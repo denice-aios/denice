@@ -162,7 +162,7 @@ public sealed class DesktopGpuTests
         IPlatformBrowser browser = CefPlatformBrowser.Create();
         try
         {
-            browser.Start(new Uri("data:text/html," + Uri.EscapeDataString(html)), OrbScene.Width, OrbScene.Height, ImportingFrameSink.Create(importer, stats), SilentAudioSink.Create(), Path.Combine(output, "cef-import-cache"), 0);
+            browser.Start(new Uri("data:text/html," + Uri.EscapeDataString(html)), OrbScene.Width, OrbScene.Height, ImportingFrameSink.Create(services, importer, stats), SilentAudioSink.Create(), Path.Combine(output, "cef-import-cache"), 0);
             FixtureChildProcess.Stage(services, "browser started");
             WaitForImportedColor(services, graphics, browser, importer, stats, red: true, Path.Combine(output, "cef-import-red.png"));
             FixtureChildProcess.Stage(services, "red button imported");
@@ -377,11 +377,14 @@ public sealed class DesktopGpuTests
     /// <summary>Imports every main-layer CEF frame through the published LinuxSharedFrame path, as the Linux desktop does.</summary>
     private sealed class ImportingFrameSink : IPlatformBrowserFrameSink
     {
+        private readonly ISystemServices _services;
         private readonly LinuxSharedFrame _importer;
         private readonly ImportStats _stats;
+        private bool _firstSeen;
 
-        private ImportingFrameSink(LinuxSharedFrame importer, ImportStats stats)
+        private ImportingFrameSink(ISystemServices services, LinuxSharedFrame importer, ImportStats stats)
         {
+            _services = services;
             _importer = importer;
             _stats = stats;
         }
@@ -394,9 +397,23 @@ public sealed class DesktopGpuTests
                 return;
             }
 
+            // GPU run 46193280658 ended in SIGSEGV (exit 139) right after "browser started" with no frame counted; these
+            // stages show whether the crash precedes CEF's first frame, is inside DENICE's import, or follows it.
+            bool first = !_firstSeen;
+            if (first)
+            {
+                _firstSeen = true;
+                FixtureChildProcess.Stage(_services, string.Create(System.Globalization.CultureInfo.InvariantCulture, $"first frame callback {width}x{height}, format {format}, planes {buffer.Planes.Length}, modifier 0x{buffer.Modifier:X}"));
+            }
+
             try
             {
                 _importer.Copy(in buffer, format, width, height);
+                if (first)
+                {
+                    FixtureChildProcess.Stage(_services, "first frame imported");
+                }
+
                 _stats.Imports++;
                 _stats.LastWidth = width;
                 _stats.LastHeight = height;
@@ -415,7 +432,7 @@ public sealed class DesktopGpuTests
         }
 
         [System.Diagnostics.CodeAnalysis.SuppressMessage("Performance", "CA1859", Justification = "Contract fakes are created behind their interface (DN0003, DN0006).")]
-        internal static IPlatformBrowserFrameSink Create(LinuxSharedFrame importer, ImportStats stats) => new ImportingFrameSink(importer, stats);
+        internal static IPlatformBrowserFrameSink Create(ISystemServices services, LinuxSharedFrame importer, ImportStats stats) => new ImportingFrameSink(services, importer, stats);
     }
 
     /// <summary>Linux CEF keeps page audio itself (no capture handler), so this sink is never called.</summary>
