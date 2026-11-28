@@ -33,8 +33,28 @@ internal static partial class MixerHarness
 
         internal bool Stopped { get; set; }
 
+        /// <summary>Gets the sink and driver events in arrival order, each with its host time in milliseconds since the
+        /// clock was set, so a capture error can be placed against the case end, the close and the last packet.</summary>
+        internal List<KeyValuePair<string, double>> Timeline { get; } = [];
+
+        /// <summary>Gets or sets the host clock the timeline reads; until it is set, nothing is recorded.</summary>
+        internal Func<double>? Now { get; set; }
+
         /// <summary>Gets or sets where the mixer's speech position is read from when a packet arrives.</summary>
         internal Func<long> SpeechProgress { get; set; } = () => 0;
+
+        /// <summary>Records one event on the timeline.</summary>
+        /// <param name="name">The event.</param>
+        internal void Mark(string name)
+        {
+            if (Now is not null)
+            {
+                lock (Timeline)
+                {
+                    Timeline.Add(new KeyValuePair<string, double>(name, Now()));
+                }
+            }
+        }
 
         /// <summary>Finds runs of sounding packets during which no speech was mixed: the page's tones, with their pitch.</summary>
         /// <returns>The tones in order.</returns>
@@ -83,7 +103,11 @@ internal static partial class MixerHarness
 
         private LoggingSink(SinkLog log) => _log = log;
 
-        public void OnAudioStarted(int channels, int sampleRate) => _log.Format = new AudioFormat(channels, sampleRate);
+        public void OnAudioStarted(int channels, int sampleRate)
+        {
+            _log.Format = new AudioFormat(channels, sampleRate);
+            _log.Mark($"audio started ({channels} ch, {sampleRate} Hz)");
+        }
 
         public void OnAudioPacket(nint planarFloatPointers, int frames, long pts)
         {
@@ -91,11 +115,23 @@ internal static partial class MixerHarness
             _log.PacketTimes.Add(pts);
             _log.RightPackets.Add(new Span<float>(*((float**)planarFloatPointers + 1), frames).ToArray());
             _log.PacketSpeech.Add(_log.SpeechProgress());
+            if (_log.Packets.Count == 1)
+            {
+                _log.Mark($"first packet (pts {pts} ms, {frames} frames)");
+            }
         }
 
-        public void OnAudioStopped() => _log.Stopped = true;
+        public void OnAudioStopped()
+        {
+            _log.Mark($"audio stopped after {_log.Packets.Count} packets, {_log.Packets.Sum(packet => (long)packet.Length)} frames, last pts {(_log.PacketTimes.Count > 0 ? _log.PacketTimes[^1] : 0)} ms");
+            _log.Stopped = true;
+        }
 
-        public void OnAudioError(string message) => _log.Errors.Add(message);
+        public void OnAudioError(string message)
+        {
+            _log.Mark($"audio error \"{message}\" after {_log.Packets.Count} packets, last pts {(_log.PacketTimes.Count > 0 ? _log.PacketTimes[^1] : 0)} ms");
+            _log.Errors.Add(message);
+        }
 
         [System.Diagnostics.CodeAnalysis.SuppressMessage("Performance", "CA1859", Justification = "Contract fakes are created behind their interface (DN0003, DN0006).")]
         internal static IPlatformBrowserAudioSink Create(SinkLog log) => new LoggingSink(log);

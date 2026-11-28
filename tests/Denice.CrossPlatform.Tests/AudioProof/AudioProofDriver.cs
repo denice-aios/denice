@@ -38,6 +38,8 @@ internal static class AudioProofDriver
         TimeProvider clock = services.Clock;
         var evidence = new Evidence();
         evidence.Log.SpeechProgress = () => core.SpeechFramesMixed;
+        long origin = clock.GetTimestamp();
+        evidence.Log.Now = () => clock.GetElapsedTime(origin).TotalMilliseconds;
         using LoopbackPageServer server = LoopbackPageServer.Start(AudioProofPage.Html);
         int port = FreePort();
         stage("starting the browser at " + server.First);
@@ -66,10 +68,13 @@ internal static class AudioProofDriver
         finally
         {
             // Right after the final ramp: close and shut down with the mixer running.
+            evidence.Log.Mark($"cases done; close requested ({evidence.Log.Packets.Count} packets so far)");
             browser.RequestClose();
             PumpUntil(browser, clock, TimeSpan.FromSeconds(15), () => browser.IsClosed, evidence);
+            evidence.Log.Mark($"browser closed ({evidence.Log.Packets.Count} packets so far)");
             evidence.Results["closed"] = browser.IsClosed ? "true" : "false";
             browser.Shutdown();
+            evidence.Log.Mark($"CEF shut down ({evidence.Log.Packets.Count} packets so far)");
             stage("CEF shut down");
         }
 

@@ -44,6 +44,7 @@ internal static class AudioProofReport
                 ["drainedFrames"] = evidence.Left.Length,
                 ["sinkErrors"] = new JsonArray([.. evidence.Log.Errors.Select(error => JsonValue.Create(error))]),
                 ["sinkStopped"] = evidence.Log.Stopped,
+                ["timeline"] = Timeline(evidence),
             },
             ["cpuPaints"] = evidence.CpuPaints,
             ["pageClock"] = new JsonObject { ["hostMinusPageMs"] = evidence.PageOffsetMilliseconds, ["uncertaintyMs"] = evidence.PageOffsetUncertaintyMilliseconds },
@@ -85,6 +86,7 @@ internal static class AudioProofReport
                 ["firstPts"] = evidence.Log.PacketTimes.Count > 0 ? evidence.Log.PacketTimes[0] : null,
                 ["lastPts"] = evidence.Log.PacketTimes.Count > 0 ? evidence.Log.PacketTimes[^1] : null,
                 ["errors"] = new JsonArray([.. evidence.Log.Errors.Select(error => JsonValue.Create(error))]),
+                ["timeline"] = Timeline(evidence),
                 ["stopped"] = evidence.Log.Stopped,
             },
             ["pageResults"] = Results(evidence),
@@ -207,4 +209,10 @@ internal static class AudioProofReport
             return JsonValue.Create(json);
         }
     }
+
+    /// <summary>The sink and driver events with their host times, for placing a capture error against the close.</summary>
+    /// <param name="evidence">The run.</param>
+    /// <returns>The timeline in arrival order.</returns>
+    private static JsonArray Timeline(AudioProofDriver.Evidence evidence) =>
+        new([.. evidence.Log.Timeline.Select(entry => new JsonObject { ["ms"] = Math.Round(entry.Value, 1), ["event"] = entry.Key })]);
 }
