@@ -568,10 +568,32 @@ jobs:
         run: |
           bash eng/start-linux-gpu-xorg.sh start evidence :99
           echo "DISPLAY=:99" >> "$GITHUB_ENV"
+      - name: Prepare native crash backtraces for the fixtures
+        # GPU runs 46193280658 and 46197049913: the CEF import child ends in SIGSEGV (exit 139) before CEF's first frame
+        # callback reaches DENICE. A core dump of the child, read with gdb, names the faulting library and stack.
+        # Cores stay outside evidence/ (they are large); only the backtraces are kept.
+        if: inputs.linux_check == 'hardware-fixtures'
+        run: |
+          sudo apt-get install -y --no-install-recommends gdb > evidence/gdb-install.txt 2>&1
+          mkdir -p "$RUNNER_TEMP/cores" && chmod 1777 "$RUNNER_TEMP/cores"
+          sudo sysctl -w "kernel.core_pattern=$RUNNER_TEMP/cores/core.%e.%p" | tee evidence/core-pattern.txt
       - name: Execute isolated linux-x64 hardware fixtures
         id: fixtures
         if: inputs.linux_check == 'hardware-fixtures'
-        run: bash eng/run-linux-desktop-smoke.sh payload evidence --hardware-fixtures
+        run: |
+          ulimit -c unlimited
+          bash eng/run-linux-desktop-smoke.sh payload evidence --hardware-fixtures
+      - name: Record native crash backtraces
+        if: always() && inputs.linux_check == 'hardware-fixtures'
+        run: |
+          shopt -s nullglob
+          for core in "$RUNNER_TEMP"/cores/core.*; do
+            exe=$(file "$core" | sed -n "s/.*execfn: '\([^']*\)'.*/\1/p")
+            echo "core $core exe ${exe:-unknown}" | tee -a evidence/crash-backtraces.txt
+            gdb -batch -ex 'info sharedlibrary' -ex 'info signals SIGSEGV' -ex 'thread apply all bt 30' \
+              ${exe:+"$exe"} "$core" >> evidence/crash-backtraces.txt 2>&1 || true
+          done
+          [ -f evidence/crash-backtraces.txt ] || echo "no core dumps" > evidence/crash-backtraces.txt
       - name: Require the NVIDIA hardware renderer in fixture evidence
         id: renderer
         if: inputs.linux_check == 'hardware-fixtures'
