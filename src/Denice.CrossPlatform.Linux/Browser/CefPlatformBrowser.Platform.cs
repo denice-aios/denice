@@ -18,7 +18,11 @@ internal sealed partial class CefPlatformBrowser
 
     private static partial void ConfigureCommandLine(CefCommandLine commandLine)
     {
-        // The shared CEF settings and switches apply unchanged on this platform.
+        // Shared-texture frames reach DENICE as DMA-BUFs, so Chromium's GPU code must import its own native pixmaps into
+        // GL. With ANGLE's default GLX backend on X11 that import fails on the NVIDIA driver (GPU run 46190731822:
+        // "OzoneImageBacking::ProduceSkiaGanesh failed to create GL representation", 0 frames); ANGLE's EGL backend
+        // imports DMA-BUFs through EGL_EXT_image_dma_buf_import on NVIDIA and Mesa alike.
+        commandLine.AppendSwitch("use-angle", "gl-egl");
 #if DENICE_AUDIO_REDIRECTION_PROOF
         // Proof build only: Chromium's Linux page speech runs only with this switch, and the fixture's explicit-device
         // case needs media permission granted without a prompt.
