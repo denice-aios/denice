@@ -78,6 +78,9 @@ jobs:
       ship: ${{ steps.ship.outputs.ship }}
       # The staged-branch stage this run evaluates per-target coverage at (eng/coverage-gate.sh --stage).
       stage: ${{ steps.stage.outputs.stage }}
+      # The macOS legs this run may use. osx-x64 runs natively on the development Mac's self-hosted runner (Tim approved
+      # 2026-11-28; the hosted Intel VM exposes only the Apple Paravirtualized Graphics Device, on which CEF exits 133).
+      mac_matrix: ${{ steps.mac.outputs.matrix }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -105,6 +108,24 @@ jobs:
             *) echo "::error::no coverage stage for event '$EVENT' on '$REF'."; exit 1 ;;
           esac
           echo "stage=$stage" >> "$GITHUB_OUTPUT"
+      - id: mac
+        # The self-hosted osx-x64 leg runs only same-repository code: a push (only repository writers can push), or a
+        # pull request from this repository whose head is the commit a maintainer approved in DENICE_MAC_INTEL_HEAD.
+        # Otherwise the leg is absent, coverage (osx-x64) has nothing to gate, and the gate fails: never a pass.
+        env:
+          EVENT: ${{ github.event_name }}
+          SAME_REPO: ${{ github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          APPROVED: ${{ vars.DENICE_MAC_INTEL_HEAD }}
+        run: |
+          arm='{"rid":"osx-arm64","runner":"\"macos-latest\"","arch":"Arm64"}'
+          intel='{"rid":"osx-x64","runner":"[\"self-hosted\",\"denice-mac-intel-gpu\"]","arch":"X64"}'
+          if [ "$SAME_REPO" = true ] && { [ "$EVENT" = push ] || [ "$HEAD_SHA" = "$APPROVED" ]; }; then
+            echo "matrix=[$arm,$intel]" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning title=osx-x64 not run::$HEAD_SHA is not an approved same-repository commit for the self-hosted Intel Mac; osx-x64 is not evaluated (not a pass)."
+            echo "matrix=[$arm]" >> "$GITHUB_OUTPUT"
+          fi
           echo "coverage stage: $stage"
       - id: ship
         env:
@@ -148,10 +169,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { rid: osx-arm64, runner: macos-latest, arch: Arm64 }
-          - { rid: osx-x64, runner: macos-15-intel, arch: X64 }
-    runs-on: ${{ matrix.runner }}
+        include: ${{ fromJSON(needs.version.outputs.mac_matrix) }}
+    runs-on: ${{ fromJSON(matrix.runner) }}
     permissions:
       contents: read
       id-token: write            # cosign keyless (ambient GitHub OIDC) on a push
@@ -168,6 +187,19 @@ jobs:
       DENICE_TAG: ${{ needs.version.outputs.tag }}
       DENICE_VERSION: ${{ needs.version.outputs.version }}
     steps:
+      - name: Refuse anything but an approved same-repository commit on the self-hosted Intel Mac
+        if: matrix.rid == 'osx-x64'
+        env:
+          REPO: ${{ github.repository }}
+          EVENT: ${{ github.event_name }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          APPROVED: ${{ vars.DENICE_MAC_INTEL_HEAD }}
+        run: |
+          test "$REPO" = denice-aios/denice && test "$HEAD_REPO" = "$REPO" || { echo "::error::not this repository's code"; exit 1; }
+          if [ "$EVENT" != push ]; then test "$HEAD_SHA" = "$APPROVED" || { echo "::error::$HEAD_SHA is not the approved commit"; exit 1; }; fi
+          # A throwaway HOME, so nothing a job does lands in the Mac user's own home (caches, settings, profiles).
+          mkdir -p "$RUNNER_TEMP/home" && echo "HOME=$RUNNER_TEMP/home" >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install pinned .NET SDK (official script, same as local)
         run: |
