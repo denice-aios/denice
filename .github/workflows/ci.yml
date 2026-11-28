@@ -202,7 +202,7 @@ jobs:
           # Job-local caches through their own variables (HOME stays the Mac user's; the install and loader tests already
           # use their own temporary HOME): NuGet packages, the .NET CLI's first-run home, XDG caches.
           mkdir -p "$RUNNER_TEMP/nuget" "$RUNNER_TEMP/dotnet-home" "$RUNNER_TEMP/xdg-cache"
-          { echo "NUGET_PACKAGES=$RUNNER_TEMP/nuget"; echo "DOTNET_CLI_HOME=$RUNNER_TEMP/dotnet-home"
+          { echo "NUGET_PACKAGES=$RUNNER_TEMP/nuget/"; echo "DOTNET_CLI_HOME=$RUNNER_TEMP/dotnet-home"
             echo "XDG_CACHE_HOME=$RUNNER_TEMP/xdg-cache"; echo "DOTNET_CLI_TELEMETRY_OPTOUT=1"; } >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install pinned .NET SDK (official script, same as local)
