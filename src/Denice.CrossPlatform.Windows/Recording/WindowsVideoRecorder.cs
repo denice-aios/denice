@@ -26,7 +26,7 @@ internal sealed class WindowsVideoRecorder : IRecorderAudio, IDisposable
     private readonly uint _height;
     private readonly SampleRelease _release;
     private readonly RecordingAudioTimeline _audioTimeline;
-    private WindowsRecordedAudio? _audio;
+    private AudioTrack? _audio;
     private WindowsVideoConverter? _converter;
     private IMFDXGIDeviceManager? _manager;
     private IMFByteStream? _stream;
@@ -156,8 +156,8 @@ internal sealed class WindowsVideoRecorder : IRecorderAudio, IDisposable
             output.Set(MediaTypeAttributeKeys.AudioAvgBytesPerSecond, AacBytesPerSecond).CheckError();
             int stream = writer.AddStream(output);
             using IMFMediaType input = CreateAudioType(AudioFormatGuids.Pcm);
-            input.Set(MediaTypeAttributeKeys.AudioBlockAlignment, (uint)(WindowsRecordedAudio.Channels * sizeof(short))).CheckError();
-            input.Set(MediaTypeAttributeKeys.AudioAvgBytesPerSecond, (uint)(RecordingAudioTimeline.SampleRate * WindowsRecordedAudio.Channels * sizeof(short))).CheckError();
+            input.Set(MediaTypeAttributeKeys.AudioBlockAlignment, (uint)(AudioTrack.Channels * sizeof(short))).CheckError();
+            input.Set(MediaTypeAttributeKeys.AudioAvgBytesPerSecond, (uint)(RecordingAudioTimeline.SampleRate * AudioTrack.Channels * sizeof(short))).CheckError();
             writer.SetInputMediaType(stream, input, null!);
             return stream;
         }
@@ -179,7 +179,7 @@ internal sealed class WindowsVideoRecorder : IRecorderAudio, IDisposable
     {
         ArgumentNullException.ThrowIfNull(writer);
         ArgumentNullException.ThrowIfNull(samples);
-        int count = checked(frames * WindowsRecordedAudio.Channels);
+        int count = checked(frames * AudioTrack.Channels);
         int bytes = count * sizeof(short);
         try
         {
@@ -219,10 +219,13 @@ internal sealed class WindowsVideoRecorder : IRecorderAudio, IDisposable
             throw new InvalidOperationException("Video recording received a non-monotonic frame or was already finalized.");
         }
 
+        // While no browser stream is active the video's time is known silence; the track keeps pace with the video.
         if (!_audioTimeline.IsStreamActive)
         {
             _audio!.AdvanceSilenceTo(RecordingAudioTimeline.FrameSamplePosition(frameIndex, FramesPerSecond));
         }
+
+        _audio!.Drain();
 
         if (_previous is not null)
         {
@@ -269,7 +272,6 @@ internal sealed class WindowsVideoRecorder : IRecorderAudio, IDisposable
         _audio!.AdvanceSilenceTo(RecordingAudioTimeline.FrameSamplePosition(_nextFrame, FramesPerSecond));
         _audio.Finish();
         _writer!.NotifyEndOfSegment(_videoStream);
-        _writer.NotifyEndOfSegment(_audioStream);
         _writer.Finalize();
         _finished = true;
     }
@@ -306,7 +308,7 @@ internal sealed class WindowsVideoRecorder : IRecorderAudio, IDisposable
             type.Set(MediaTypeAttributeKeys.MajorType, MediaTypeGuids.Audio).CheckError();
             type.Set(MediaTypeAttributeKeys.Subtype, subtype).CheckError();
             type.Set(MediaTypeAttributeKeys.AudioSamplesPerSecond, (uint)RecordingAudioTimeline.SampleRate).CheckError();
-            type.Set(MediaTypeAttributeKeys.AudioNumChannels, (uint)WindowsRecordedAudio.Channels).CheckError();
+            type.Set(MediaTypeAttributeKeys.AudioNumChannels, (uint)AudioTrack.Channels).CheckError();
             type.Set(MediaTypeAttributeKeys.AudioBitsPerSample, 16u).CheckError();
             return type;
         }
@@ -342,13 +344,15 @@ internal sealed class WindowsVideoRecorder : IRecorderAudio, IDisposable
         using IMFMediaType input = CreateVideoType(VideoFormatGuids.NV12, _width, _height);
         _writer.SetInputMediaType(_videoStream, input, null!);
         _audioStream = AddAudioStream(_writer);
-        _audio = WindowsRecordedAudio.Create(WriteAudio);
+        _audio = AudioTrack.Create(WindowsAudioInput.Create(WriteAudio, EndAudio), _clock);
         _writer.BeginWriting();
         RequireHardwareEncoder();
         OriginTimestamp = _clock.GetTimestamp();
     }
 
     private void WriteAudio(short[] samples, int frames, long position) => WriteAudioSamples(_writer!, _audioStream, samples, frames, position);
+
+    private void EndAudio() => _writer!.NotifyEndOfSegment(_audioStream);
 
     private void RequireHardwareEncoder()
     {

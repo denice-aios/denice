@@ -120,7 +120,7 @@
   <ItemGroup Condition="!$(DenicePlatformRid.StartsWith('win')) and !('$(DenicePlatformRid)' == '' and $([MSBuild]::IsOSPlatform('Windows')))">
     <Compile Include="../../src/Denice.CrossPlatform.Windows/Browser/WaveFormat.cs" Link="WindowsAudio/Pure/WaveFormat.cs" />
     <Compile Include="../../src/Denice.CrossPlatform.Windows/Browser/PeImportTable.cs" Link="WindowsAudio/Pure/PeImportTable.cs" />
-    <Compile Include="../../src/Denice.CrossPlatform.Windows/Recording/WindowsRecordedAudio.cs" Link="WindowsAudio/Pure/WindowsRecordedAudio.cs" />
+    <Compile Include="../../src/Denice.CrossPlatform.Windows/Recording/WindowsAudioInput.cs" Link="WindowsAudio/Pure/WindowsAudioInput.cs" />
   </ItemGroup>
 
   <!-- The Windows browser-audio unit tests assert the proof build's virtual endpoint where that build compiles it. -->
@@ -173,11 +173,6 @@
     <Compile Include="../../src/Denice.CrossPlatform.Linux/Browser/ElfImage.cs" Link="LinuxPure/ElfImage.cs" />
     <Compile Include="../../src/Denice.CrossPlatform.Linux/Recording/RecordingAudioBranch.cs" Link="LinuxPure/RecordingAudioBranch.cs" />
     <Compile Include="../../src/Denice.CrossPlatform.Linux/Recording/GstElementSpec.cs" Link="LinuxPure/GstElementSpec.cs" />
-  </ItemGroup>
-
-  <!-- The shared recording audio track (production-audio-core) is linked into the macOS and Linux libraries. -->
-  <ItemGroup Condition="$(DenicePlatformRid.StartsWith('win')) or ('$(DenicePlatformRid)' == '' and $([MSBuild]::IsOSPlatform('Windows')))">
-    <Compile Remove="AudioTrackTests.cs" />
   </ItemGroup>
 
 </Project>

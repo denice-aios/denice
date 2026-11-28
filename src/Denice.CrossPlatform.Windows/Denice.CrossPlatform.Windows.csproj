@@ -32,8 +32,8 @@
   </ItemGroup>
 
   <!-- The recorder side of browser audio (production-audio-core): the recorder interface, the audio timeline, the track
-       write planner and the desktop forwarding, authored once under Denice.CrossPlatform.MacOS/Recording and
-       compile-linked here. -->
+       write planner, the audio track with its packet queue and encoder input, and the desktop forwarding, authored once
+       under Denice.CrossPlatform.MacOS/Recording and compile-linked here. -->
   <ItemGroup>
     <Compile Include="../Denice.CrossPlatform.MacOS/Recording/IRecorderAudio.cs" Link="Recording/Shared/IRecorderAudio.cs" />
     <Compile Include="../Denice.CrossPlatform.MacOS/Recording/RecordingAudioTimeline.cs" Link="Recording/Shared/RecordingAudioTimeline.cs" />
@@ -41,6 +41,11 @@
     <Compile Include="../Denice.CrossPlatform.MacOS/Recording/AudioWriteKind.cs" Link="Recording/Shared/AudioWriteKind.cs" />
     <Compile Include="../Denice.CrossPlatform.MacOS/Recording/AudioWrite.cs" Link="Recording/Shared/AudioWrite.cs" />
     <Compile Include="../Denice.CrossPlatform.MacOS/Recording/AudioWritePlanner.cs" Link="Recording/Shared/AudioWritePlanner.cs" />
+    <Compile Include="../Denice.CrossPlatform.MacOS/Recording/AudioPacket.cs" Link="Recording/Shared/AudioPacket.cs" />
+    <Compile Include="../Denice.CrossPlatform.MacOS/Recording/AudioPacketQueue.cs" Link="Recording/Shared/AudioPacketQueue.cs" />
+    <Compile Include="../Denice.CrossPlatform.MacOS/Recording/PlanarAudio.cs" Link="Recording/Shared/PlanarAudio.cs" />
+    <Compile Include="../Denice.CrossPlatform.MacOS/Recording/IAudioTrackInput.cs" Link="Recording/Shared/IAudioTrackInput.cs" />
+    <Compile Include="../Denice.CrossPlatform.MacOS/Recording/AudioTrack.cs" Link="Recording/Shared/AudioTrack.cs" />
   </ItemGroup>
 
   <!-- The redirected stream's queue (production-audio-core): authored once with the Linux redirection and compile-linked

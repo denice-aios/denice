@@ -7,9 +7,9 @@ using Xunit;
 namespace Denice.CrossPlatform.Tests;
 
 /// <summary>
-/// The shared recording audio track (macOS AAC track input and the Linux audio appsrc alike), driven over a test encoder
-/// input that accepts or refuses on demand: packets in order, silence for every gap in blocks, backpressure held without
-/// loss, and the track ended once.
+/// The shared recording audio track (the macOS and Windows AAC track inputs and the Linux audio appsrc alike), driven over
+/// a test encoder input that accepts or refuses on demand: packets in order, silence for every gap in blocks, backpressure
+/// held without loss, and the track ended once.
 /// </summary>
 [System.Diagnostics.CodeAnalysis.SuppressMessage("Security", "S6640", Justification = "The track takes the mixer's borrowed planar channel pointers.")]
 public sealed unsafe class AudioTrackTests

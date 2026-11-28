@@ -6,14 +6,15 @@ using System.Text;
 using Denice.CrossPlatform.Recording;
 using Denice.CrossPlatform.Windows.Browser;
 using Denice.CrossPlatform.Windows.Recording;
+using Denice.TestHelpers;
 using Xunit;
 
 namespace Denice.CrossPlatform.Tests;
 
 /// <summary>
 /// The pure pieces of the Windows browser audio (production-audio-core), on every target: the WAVEFORMATEX reader and
-/// writer, the PE32+ import table read from a synthetic image, and the AAC track's packet, silence and PCM conversion
-/// over the shared timeline planner. On Windows they are the library's own; elsewhere the test project compiles the same
+/// writer, the PE32+ import table read from a synthetic image, and the AAC track input's PCM conversion under the shared
+/// audio track. On Windows they are the library's own; elsewhere the test project compiles the same
 /// source.
 /// </summary>
 [SuppressMessage("Security", "S6640", Justification = "The recorded-audio tests hand planar float channels as native pointers, as the mixer does.")]
@@ -140,32 +141,35 @@ public sealed unsafe class WindowsAudioPureTests
     [InlineData(0.5f, 16384)]
     public void FloatSamplesBecomeClampedPcm16(float sample, short expected)
     {
-        Assert.Equal(expected, WindowsRecordedAudio.ToPcm16(sample));
+        Assert.Equal(expected, WindowsAudioInput.ToPcm16(sample));
     }
 
     [Fact]
-    public void PlanarChannelsInterleaveIntoStereoPcm()
+    public void BlocksReachTheEncoderAsClampedInterleavedPcm16()
     {
-        float[] left = [0.5f, -0.5f, 1f];
-        float[] right = [0.25f, 0f, -1f];
-        fixed (float* l = left)
-        {
-            fixed (float* r = right)
-            {
-                nint* planes = stackalloc nint[2] { (nint)l, (nint)r };
-                Assert.Equal(new short[] { 16384, 8192, -16384, 0, 32767, -32767 }, WindowsRecordedAudio.Interleave((nint)planes, 3));
-            }
-        }
+        var writes = new List<(short[] Samples, int Frames, long Position)>();
+        var input = WindowsAudioInput.Create((samples, frames, position) => writes.Add((samples[..(frames * 2)], frames, position)), () => { });
+
+        input.Write([0.5f, 0.25f, -0.5f, 0f, 2f, -2f, 9f, 9f], 3, 480);
+
+        Assert.True(input.IsReady);
+        (short[] samples, int written, long at) = Assert.Single(writes);
+        Assert.Equal(new short[] { 16384, 8192, -16384, 0, 32767, -32767 }, samples);
+        Assert.Equal((3, 480L), (written, at));
     }
 
     [Fact]
-    public void APacketAfterAGapIsWrittenAfterSilenceUpToItsPosition()
+    public void APacketAfterALongGapLandsAfterAllTheSilenceBeforeIt()
     {
         var writes = new List<(int Frames, long Position, bool Silent)>();
-        var track = WindowsRecordedAudio.Create((samples, frames, position) => writes.Add((frames, position, samples.Take(frames * 2).All(sample => sample == 0))));
+        int ends = 0;
+        var input = WindowsAudioInput.Create((samples, frames, position) => writes.Add((frames, position, samples.Take(frames * 2).All(sample => sample == 0))), () => ends++);
+        var track = AudioTrack.Create(input, SystemServicesBuilder.Real().Build().Clock);
 
-        // Far beyond one drain's eight blocks: the packet still lands at its position after all the silence before it.
+        // Beyond one drain's eight blocks: the shared track keeps the packet until a later drain reaches its position.
         Append(track, frames: 480, position: 10_000, level: 0.5f);
+        Assert.Equal(8, writes.Count);
+        track.Drain();
 
         // 10,000 frames of silence: nine full 1024-frame blocks and one of 784, then the packet.
         Assert.Equal(11, writes.Count);
@@ -174,80 +178,20 @@ public sealed unsafe class WindowsAudioPureTests
         Assert.Equal(10_000 - (9 * AudioWritePlanner.SilenceBlockFrames), writes[9].Frames);
         Assert.Equal((480, 10_000L, false), writes[10]);
         Assert.Equal(10_480, track.WrittenPosition);
-    }
-
-    [Fact]
-    public void ContiguousPacketsAreWrittenWithoutSilence()
-    {
-        var writes = new List<(int Frames, long Position)>();
-        var track = WindowsRecordedAudio.Create((_, frames, position) => writes.Add((frames, position)));
-
-        Append(track, 480, 0, 0.25f);
-        Append(track, 480, 480, 0.25f);
-
-        Assert.Equal([(480, 0L), (480, 480L)], writes);
-    }
-
-    [Fact]
-    public void APacketOverlappingWrittenSamplesIsAnIOException()
-    {
-        var track = WindowsRecordedAudio.Create((_, _, _) => { });
-        Append(track, 480, 0, 0.25f);
-
-        IOException overlap = Assert.Throws<IOException>(() => Append(track, 480, 240, 0.25f));
-        Assert.Equal("Captured audio overlaps samples already submitted to the encoder.", overlap.Message);
-    }
-
-    [Theory]
-    [InlineData(1, 48000)]
-    [InlineData(2, 44100)]
-    public void OnlyTheMixersFortyEightKilohertzStereoIsRecorded(int channels, int rate)
-    {
-        var track = WindowsRecordedAudio.Create((_, _, _) => { });
-        float[] samples = new float[480];
-        fixed (float* data = samples)
-        {
-            nint* planes = stackalloc nint[2] { (nint)data, (nint)data };
-            IOException refusal = Assert.Throws<IOException>(() => track.Append((nint)planes, channels, 480, rate, 0));
-            Assert.Equal("Recording audio requires the configured 48 kHz stereo browser output.", refusal.Message);
-        }
-    }
-
-    [Fact]
-    public void InactiveTimeIsSilenceBoundedPerCallAndCompletedAtFinish()
-    {
-        long silent = 0;
-        int calls = 0;
-        var track = WindowsRecordedAudio.Create((samples, frames, _) =>
-        {
-            calls++;
-            silent += frames;
-            Assert.All(samples.Take(frames * 2), sample => Assert.Equal(0, sample));
-        });
-
-        // One video slot's worth of silence at a time, at most eight 1024-frame blocks per call.
-        track.AdvanceSilenceTo(800);
-        Assert.Equal(800, silent);
-        track.AdvanceSilenceTo(48000);
-        Assert.Equal(800 + (8 * AudioWritePlanner.SilenceBlockFrames), track.WrittenPosition);
 
         track.Finish();
-        Assert.Equal(48000, track.WrittenPosition);
-        Assert.Equal(48000, silent);
-        Assert.True(calls > 9);
-
-        // A target behind what is written changes nothing.
-        track.AdvanceSilenceTo(100);
-        Assert.Equal(48000, track.WrittenPosition);
+        Assert.Equal(1, ends);
     }
 
     [Fact]
-    public void TheTrackNeedsAWriter()
+    public void TheInputNeedsAWriterAndAnEnd()
     {
-        Assert.Throws<ArgumentNullException>(() => WindowsRecordedAudio.Create(null!));
+        Assert.Throws<ArgumentNullException>(() => WindowsAudioInput.Create(null!, () => { }));
+        Assert.Throws<ArgumentNullException>(() => WindowsAudioInput.Create((_, _, _) => { }, null!));
+        Assert.Throws<ArgumentNullException>(() => WindowsAudioInput.Create((_, _, _) => { }, () => { }).Write(null!, 0, 0));
     }
 
-    private static void Append(WindowsRecordedAudio track, int frames, long position, float level)
+    private static void Append(AudioTrack track, int frames, long position, float level)
     {
         float[] samples = Enumerable.Repeat(level, frames).ToArray();
         fixed (float* data = samples)

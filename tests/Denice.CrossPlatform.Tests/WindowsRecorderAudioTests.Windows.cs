@@ -13,7 +13,7 @@ namespace Denice.CrossPlatform.Tests;
 /// <summary>
 /// The Windows recorder's AAC track (production-audio-core) through Media Foundation's own encoder, on every Windows test
 /// leg with no graphics adapter: an audio-only MP4 is written through the same track creation and sample writes the
-/// recorder uses, with the shared timeline and silence planner, and decoded again.
+/// recorder uses, with the shared audio track over the Windows track input, and decoded again.
 /// </summary>
 [SuppressMessage("Security", "S6640", Justification = "Recorded audio is handed over as planar float pointers, as the mixer does.")]
 public sealed unsafe class WindowsRecorderAudioTests
@@ -33,18 +33,18 @@ public sealed unsafe class WindowsRecorderAudioTests
             using IMFSinkWriter writer = MediaFactory.MFCreateSinkWriterFromURL(path, null!, null!);
             int stream = WindowsVideoRecorder.AddAudioStream(writer);
             writer.BeginWriting();
-            var track = WindowsRecordedAudio.Create((samples, frames, position) => WindowsVideoRecorder.WriteAudioSamples(writer, stream, samples, frames, position));
+            var input = WindowsAudioInput.Create((samples, frames, position) => WindowsVideoRecorder.WriteAudioSamples(writer, stream, samples, frames, position), () => writer.NotifyEndOfSegment(stream));
+            var track = AudioTrack.Create(input, services.Clock);
 
             // Half a second of known silence, then half a second of a 0.5 full-scale 1 kHz tone in 10 ms packets.
             track.AdvanceSilenceTo(Rate / 2);
-            track.Finish();
             for (int packet = 0; packet < 50; packet++)
             {
                 AppendTone(track, Rate / 100, (Rate / 2) + (packet * (Rate / 100)));
             }
 
+            track.Finish();
             Assert.Equal(Rate, track.WrittenPosition);
-            writer.NotifyEndOfSegment(stream);
             writer.Finalize();
         }
 
@@ -92,7 +92,7 @@ public sealed unsafe class WindowsRecorderAudioTests
         Assert.StartsWith("Media Foundation rejected recorded audio: ", failure.Message, StringComparison.Ordinal);
     }
 
-    private static void AppendTone(WindowsRecordedAudio track, int frames, long position)
+    private static void AppendTone(AudioTrack track, int frames, long position)
     {
         float[] samples = new float[frames];
         for (int frame = 0; frame < frames; frame++)
