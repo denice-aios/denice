@@ -39,8 +39,8 @@ internal static class AudioProofScore
     internal static JsonArray Score(float[] left, float[] right, MediaReference mediaReference, RampAnalysis.Precision precision)
     {
         var cases = new JsonArray();
-        Add(cases, LeftCases, left, RampAnalysis.Find(left, precision), "left", null, precision);
-        Add(cases, RightCases, right, RampAnalysis.Find(right, precision), "right", mediaReference, precision);
+        Add(cases, LeftCases, left, RampAnalysis.Find(left, precision), "left", mediaRow: -1, null, precision);
+        Add(cases, RightCases, right, RampAnalysis.Find(right, precision), "right", MediaRow, mediaReference, precision);
         return cases;
     }
 
@@ -116,7 +116,7 @@ internal static class AudioProofScore
         return result;
     }
 
-    private static void Add(JsonArray cases, string[] names, float[] samples, IReadOnlyList<RampAnalysis.Run> runs, string channel, MediaReference? mediaReference, RampAnalysis.Precision precision)
+    private static void Add(JsonArray cases, string[] names, float[] samples, IReadOnlyList<RampAnalysis.Run> runs, string channel, int mediaRow, MediaReference? mediaReference, RampAnalysis.Precision precision)
     {
         for (int index = 0; index < Math.Max(names.Length, runs.Count); index++)
         {
@@ -131,7 +131,9 @@ internal static class AudioProofScore
                 ["contiguous"] = run?.Length,
                 ["accept"] = run is { Complete: true } && index < names.Length,
             };
-            if (index == MediaRow && run is { } media)
+
+            // Only the right channel's media-element row is judged by the fade model; the left channel has none.
+            if (index == mediaRow && run is { } media)
             {
                 RampAnalysis.LeadInVerdict model = RampAnalysis.CompareLeadIn(samples, media, RampAnalysis.FadeModel(precision), precision);
                 row["fadeModel"] = Verdict("Chromium's fade model", model);

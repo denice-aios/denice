@@ -271,6 +271,12 @@ public sealed class AudioProofAnalysisTests
         Assert.Equal(Lead, (int)cases[AudioProofScore.LeftCases.Length + 1]!["leadIn"]!["compared"]!);
         Assert.Equal(AudioProofPage.RampSamples, (int)cases[AudioProofScore.LeftCases.Length + 1]!["leadIn"]!["matched"]!);
 
+        // The left channel's second row is a whole ramp, not the media element: the fade model never judges it.
+        Place(left, 30_000, 0, RampAnalysis.Precision.Float);
+        System.Text.Json.Nodes.JsonNode second = AudioProofScore.Score(left, right, AudioProofScore.MediaReference.None("none"), RampAnalysis.Precision.Float)[1]!;
+        Assert.True((bool)second["accept"]!, second.ToJsonString());
+        Assert.Null(second["fadeModel"]);
+
         // The fade model decides the row; without a reference it is still judged, and the reference is evidence only.
         Assert.True((bool)AudioProofScore.Score(left, right, AudioProofScore.MediaReference.None("none"), RampAnalysis.Precision.Float)[AudioProofScore.LeftCases.Length + 1]!["accept"]!);
     }
