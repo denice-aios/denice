@@ -242,6 +242,13 @@ jobs:
       # Per-target coverage (75% independently per OS and CPU): DENICE_COVERAGE_TARGET puts each run's reports under
       # TestResults/<rid>/ (Directory.Build.props), each target's reports are retained on their own, and the `coverage`
       # job gates each target separately — the Rosetta (osx-x64) run never pools with the native (osx-arm64) run.
+      - name: Record this Mac's graphics hardware (evidence for the native CEF fixtures)
+        # CI 46187663175: on macos-15-intel every CEF fixture child exited 133 after "GLDisplayEGL::Initialize failed";
+        # this records which GPU, Metal support and displays each hosted leg actually has.
+        continue-on-error: true
+        run: |
+          mkdir -p evidence
+          { uname -m; sysctl -n machdep.cpu.brand_string hw.model; system_profiler SPDisplaysDataType; } 2>&1 | tee "evidence/graphics-${{ matrix.rid }}.txt"
       - name: Test ${{ matrix.rid }} (native, must run as ${{ matrix.arch }})
         env:
           DENICE_COVERAGE_TARGET: ${{ matrix.rid }}
@@ -294,6 +301,7 @@ jobs:
           path: |
             evidence/*.binlog
             evidence/*.lcov
+            evidence/graphics-*.txt
             **/TestResults/**/coverage.cobertura.xml
             **/TestResults/**/*.trx
             tests/Denice.CrossPlatform.Tests/bin/**/TestArtifacts/*/execution.log
