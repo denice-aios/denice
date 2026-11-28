@@ -28,9 +28,12 @@ fi
 echo $$ > "$DIR/start.pid"
 trap 'rm -f "$DIR/start.pid"' EXIT
 while :; do
-  token=$(gh api -X POST "repos/$REPO/actions/runners/registration-token" --jq .token)
-  ./config.sh --unattended --ephemeral --replace --url "https://github.com/$REPO" --token "$token" \
-    --name denice-dev-mac-intel --labels denice-mac-intel-gpu --no-default-labels --work _work --disableupdate
+  # A registration left by a runner stopped while idle (no job taken yet) is still valid for its one job; reuse it.
+  if [ ! -f .runner ]; then
+    token=$(gh api -X POST "repos/$REPO/actions/runners/registration-token" --jq .token)
+    ./config.sh --unattended --ephemeral --replace --url "https://github.com/$REPO" --token "$token" \
+      --name denice-dev-mac-intel --labels denice-mac-intel-gpu --no-default-labels --work _work --disableupdate
+  fi
   ./run.sh || true                         # returns after one job (ephemeral); the registration is then gone
   rm -rf -- "$DIR/_work"                   # this runner's own job folder only
 done
