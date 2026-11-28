@@ -139,7 +139,7 @@ jobs:
           name: ci-source
           path: ${{ runner.temp }}/denice-media-source/source.json
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 30   # a few hundred bytes; a GPU run for this head may be approved days later
 
   macos:
     needs: version
@@ -851,7 +851,7 @@ jobs:
           name: linux-media-source-${{ matrix.rid }}
           path: ${{ runner.temp }}/denice-media-source/source.json
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 30   # a few hundred bytes; the Linux GPU run checks it against its build run
 
   linux:
     needs: [version, linux-media]
