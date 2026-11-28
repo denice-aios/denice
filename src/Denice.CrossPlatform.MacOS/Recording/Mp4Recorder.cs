@@ -2,11 +2,12 @@
 
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.InteropServices;
+using Denice.CrossPlatform.Recording;
 
 namespace Denice.CrossPlatform.MacOS.Recording;
 
 /// <summary>Records composed BGRA frames with macOS's H.264 MP4 encoder.</summary>
-internal sealed class Mp4Recorder : IDisposable
+internal sealed class Mp4Recorder : IRecorderAudio, IDisposable
 {
     private const int MaximumHeldFramesPerSubmission = 8;
     private const int PixelBufferAllocationLimit = 8;
@@ -20,20 +21,13 @@ internal sealed class Mp4Recorder : IDisposable
     private readonly int _height;
     private readonly int _fps;
     private readonly TimeProvider _clock;
+    private readonly RecordingAudioTimeline _audioTimeline;
     private MediaHandle? _writerHandle;
     private MediaHandle? _videoHandle;
     private MediaHandle? _adaptorHandle;
     private MediaHandle? _allocationSettings;
     private RecordedAudio? _audio;
-    private long? _audioOrigin;
-    private long _audioStartSample;
-    private long _audioNextSample;
-    private long _audioSamples;
-    private long _audioGapSamples;
-    private long _audioPackets;
-    private long _audioLastPts;
     private bool _finished;
-    private bool _audioStreamActive;
     private long _lastFrame = -1;
     private long _lastRequestedFrame = -1;
     [SuppressMessage("Usage", "CA2213", Justification = "Release disposes the retained previous buffer, either synchronously from Finish or after its native finalization task completes.")]
@@ -54,6 +48,7 @@ internal sealed class Mp4Recorder : IDisposable
         _height = height;
         _fps = fps;
         _clock = clock;
+        _audioTimeline = RecordingAudioTimeline.Create(() => clock.GetElapsedTime(OriginTimestamp));
 
         try
         {
@@ -90,6 +85,48 @@ internal sealed class Mp4Recorder : IDisposable
     {
         Finish();
         GC.SuppressFinalize(this);
+    }
+
+    /// <inheritdoc />
+    public void BeginAudioStream()
+    {
+        lock (_gate)
+        {
+            _audioTimeline.BeginStream();
+        }
+    }
+
+    /// <inheritdoc />
+    public void EndAudioStream()
+    {
+        lock (_gate)
+        {
+            _audioTimeline.EndStream();
+        }
+    }
+
+    /// <inheritdoc />
+    public void AppendAudio(nint planarFloatPointers, int channels, int frames, int sampleRate, long ptsMilliseconds)
+    {
+        lock (_gate)
+        {
+            if (_finished || _audio is null)
+            {
+                return;
+            }
+
+            EnsureWriting();
+            long position = _audioTimeline.Place(ptsMilliseconds, frames, sampleRate);
+            try
+            {
+                _audio.Append(planarFloatPointers, channels, frames, sampleRate, position);
+                _audioTimeline.Advance(position, frames);
+            }
+            catch (IOException exception)
+            {
+                throw WriterError($"{exception.Message} Audio packet: channels={channels}, frames={frames}, rate={sampleRate}, pts={ptsMilliseconds}, position={position}");
+            }
+        }
     }
 
     /// <summary>Creates an H.264/AAC MP4 writer; an existing output causes an error.</summary>
@@ -147,9 +184,9 @@ internal sealed class Mp4Recorder : IDisposable
 
             _lastRequestedFrame = frameIndex;
             EnsureWriting();
-            if (!_audioStreamActive)
+            if (!_audioTimeline.IsStreamActive)
             {
-                _audio?.AdvanceSilenceTo(frameIndex * 48000 / _fps);
+                _audio?.AdvanceSilenceTo(RecordingAudioTimeline.FrameSamplePosition(frameIndex, _fps));
             }
 
             _audio?.Drain();
@@ -179,84 +216,6 @@ internal sealed class Mp4Recorder : IDisposable
         }
     }
 
-    /// <summary>Starts a new browser audio epoch on the current recording timeline.</summary>
-    internal void BeginAudioStream()
-    {
-        lock (_gate)
-        {
-            _audioOrigin = null;
-            _audioStreamActive = true;
-        }
-    }
-
-    /// <summary>Marks the output inactive so subsequent video time contains silence.</summary>
-    internal void EndAudioStream()
-    {
-        lock (_gate)
-        {
-            _audioStreamActive = false;
-        }
-    }
-
-    /// <summary>Copies the captured browser output into the AAC track.</summary>
-    /// <param name="planarFloatPointers">The array of channel pointers valid during this call.</param>
-    /// <param name="channels">The configured channel count.</param>
-    /// <param name="frames">The samples per channel.</param>
-    /// <param name="sampleRate">The configured sample rate.</param>
-    /// <param name="ptsMilliseconds">The browser audio timestamp in milliseconds.</param>
-    internal void AppendAudio(nint planarFloatPointers, int channels, int frames, int sampleRate, long ptsMilliseconds)
-    {
-        lock (_gate)
-        {
-            if (_finished || _audio is null)
-            {
-                return;
-            }
-
-            EnsureWriting();
-            _audioStreamActive = true;
-            if (_audioOrigin is null)
-            {
-                _audioOrigin = ptsMilliseconds;
-
-                // CEF audio_capturer.cc supplies TimeTicks milliseconds, despite the public
-                // header describing Unix time. Anchor its epoch to this shared capture clock.
-                _audioStartSample = Math.Max(_audioNextSample, _clock.GetElapsedTime(OriginTimestamp).Ticks * sampleRate / TimeSpan.TicksPerSecond);
-                _audioNextSample = _audioStartSample;
-            }
-
-            // Packet samples define the audio clock; millisecond source timestamps cannot describe
-            // individual samples. Preserve gaps larger than one packet instead of adding rounding gaps.
-            long sourcePosition = _audioStartSample + ((ptsMilliseconds - _audioOrigin.Value) * sampleRate / 1000);
-            if (_audioNextSample - sourcePosition > frames)
-            {
-                // A backwards source-clock jump starts a new epoch without rewinding encoded samples.
-                _audioOrigin = ptsMilliseconds;
-                _audioStartSample = Math.Max(_audioNextSample, _clock.GetElapsedTime(OriginTimestamp).Ticks * sampleRate / TimeSpan.TicksPerSecond);
-                sourcePosition = _audioStartSample;
-            }
-
-            long position = sourcePosition - _audioNextSample > frames ? sourcePosition : _audioNextSample;
-            if (_audioPackets > 0)
-            {
-                _audioGapSamples += position - _audioNextSample;
-            }
-
-            _audioSamples += frames;
-            _audioPackets++;
-            _audioLastPts = ptsMilliseconds;
-            try
-            {
-                _audio.Append(planarFloatPointers, channels, frames, sampleRate, position);
-                _audioNextSample = position + frames;
-            }
-            catch (IOException exception)
-            {
-                throw WriterError($"{exception.Message} Audio packet: channels={channels}, frames={frames}, rate={sampleRate}, pts={ptsMilliseconds}, position={position}");
-            }
-        }
-    }
-
     /// <summary>Finishes the tracks and flushes the MP4 before releasing native resources.</summary>
     internal void Finish()
     {
@@ -279,7 +238,7 @@ internal sealed class Mp4Recorder : IDisposable
 
                 DrainHeldFrames();
                 _ = RecordingNative.Send(VideoInput, "markAsFinished");
-                _audio?.AdvanceSilenceTo((_lastRequestedFrame + 1) * 48000 / _fps);
+                _audio?.AdvanceSilenceTo(RecordingAudioTimeline.FrameSamplePosition(_lastRequestedFrame + 1, _fps));
                 _audio?.Finish();
 
                 // The synchronous native API must run off the application main thread.
@@ -518,7 +477,7 @@ internal sealed class Mp4Recorder : IDisposable
     }
 
     private IOException WriterError(string message) =>
-        NativeError($"{message}. Audio samples={_audioSamples}, gaps={_audioGapSamples}, packets={_audioPackets}, source duration={_audioLastPts - _audioOrigin}ms", RecordingNative.Send(Writer, "error"));
+        NativeError($"{message}. {_audioTimeline.Describe()}", RecordingNative.Send(Writer, "error"));
 
     private void ReleaseAfterFinalization(Task<byte> completed)
     {

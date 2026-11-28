@@ -31,6 +31,14 @@
     <Compile Include="../Denice.CrossPlatform.MacOS/Browser/SpeechQueue.cs" Link="Browser/Shared/SpeechQueue.cs" />
   </ItemGroup>
 
+  <!-- The recorder side of browser audio (production-audio-core): the recorder interface, the audio timeline and the
+       desktop forwarding, authored once under Denice.CrossPlatform.MacOS/Recording and compile-linked here. -->
+  <ItemGroup>
+    <Compile Include="../Denice.CrossPlatform.MacOS/Recording/IRecorderAudio.cs" Link="Recording/Shared/IRecorderAudio.cs" />
+    <Compile Include="../Denice.CrossPlatform.MacOS/Recording/RecordingAudioTimeline.cs" Link="Recording/Shared/RecordingAudioTimeline.cs" />
+    <Compile Include="../Denice.CrossPlatform.MacOS/Recording/RecorderAudioForwarder.cs" Link="Recording/Shared/RecorderAudioForwarder.cs" />
+  </ItemGroup>
+
   <!-- The compile-selected browser-audio redirection proof (DeniceAudioRedirectionProof, windows-linux-audio-proof.md);
        normal builds compile none of Browser/Proof. The proof log and ring are shared with the Linux proof. -->
   <PropertyGroup Condition="'$(DeniceAudioRedirectionProof)' == 'true'">

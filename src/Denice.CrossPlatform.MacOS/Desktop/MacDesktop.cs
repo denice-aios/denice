@@ -5,6 +5,7 @@ using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using Denice.Abstractions.Contracts;
 using Denice.CrossPlatform.MacOS.Recording;
+using Denice.CrossPlatform.Recording;
 
 namespace Denice.CrossPlatform.MacOS.Desktop;
 
@@ -14,14 +15,10 @@ internal sealed class MacDesktop : IPlatformDesktop, IPlatformBrowserFrameSink, 
     private readonly Lock _recordingLock = new();
     private readonly IPlatformBrowser _browser;
     private readonly Browser.BrowserAudioMixer _audio;
-    private string? _audioError;
+    private readonly RecorderAudioForwarder _recorderAudio;
     private MacGpuWindow? _window;
     private Mp4Recorder? _recorder;
-    private int _audioChannels;
-    private int _audioSampleRate;
-    private string? _recordingError;
     private bool _hasBrowserFrame;
-    private bool _recordingActive;
     private Exception? _graphicsError;
     private int _frameCount;
     private double _renderMilliseconds;
@@ -36,13 +33,14 @@ internal sealed class MacDesktop : IPlatformDesktop, IPlatformBrowserFrameSink, 
     {
         _browser = browser;
         _audio = audio;
+        _recorderAudio = RecorderAudioForwarder.Create(_recordingLock);
     }
 
     /// <inheritdoc />
-    public string? LastRecordingError => _recordingError;
+    public string? LastRecordingError => _recorderAudio.RecordingError;
 
     /// <inheritdoc />
-    public string? LastAudioError => Volatile.Read(ref _audioError);
+    public string? LastAudioError => _recorderAudio.AudioError;
 
     /// <inheritdoc />
     public string LastFrameStatistics => string.Create(CultureInfo.InvariantCulture, $"Rendered {_frameCount} frames. Recorder accepted {_capturedVideoFrames} newly captured frames and encoded {_encodedVideoFrames} frames including holds. Mean GPU render: {_renderMilliseconds / Math.Max(1, _frameCount):F2} ms; recording GPU copy: {_gpuCopyMilliseconds / Math.Max(1, _frameCount):F2} ms; encoder submission: {_encodeMilliseconds / Math.Max(1, _frameCount):F2} ms. Browser audio: {(LastAudioError is { } audioError ? "FAILED: " + audioError : "no failures.")}");
@@ -52,8 +50,7 @@ internal sealed class MacDesktop : IPlatformDesktop, IPlatformBrowserFrameSink, 
     {
         ArgumentNullException.ThrowIfNull(application);
         ArgumentNullException.ThrowIfNull(clock);
-        _recordingError = null;
-        Volatile.Write(ref _audioError, null);
+        _recorderAudio.Reset();
         nint app = MacApplication.Create();
         nint lifetimePool = MacNative.Call(MacNative.Class("NSAutoreleasePool"), "new");
         bool browserStarted = false;
@@ -74,7 +71,7 @@ internal sealed class MacDesktop : IPlatformDesktop, IPlatformBrowserFrameSink, 
             application.RequestStop();
             lock (_recordingLock)
             {
-                _recordingActive = false;
+                _recorderAudio.IsRecording = false;
             }
 
             if (_recorder is not null && _recorder.FramesWritten == 0)
@@ -132,59 +129,16 @@ internal sealed class MacDesktop : IPlatformDesktop, IPlatformBrowserFrameSink, 
     public void OnPopup(bool visible, int x, int y, int width, int height) => _window?.Popup(visible, x, y, width, height);
 
     /// <inheritdoc />
-    public void OnAudioStarted(int channels, int sampleRate)
-    {
-        lock (_recordingLock)
-        {
-            _audioChannels = channels;
-            _audioSampleRate = sampleRate;
-            _recorder?.BeginAudioStream();
-        }
-    }
+    public void OnAudioStarted(int channels, int sampleRate) => _recorderAudio.Started(channels, sampleRate);
 
     /// <inheritdoc />
-    public void OnAudioPacket(nint planarFloatPointers, int frames, long pts)
-    {
-        lock (_recordingLock)
-        {
-            if (_recorder is null || _recordingError is not null || !_recordingActive)
-            {
-                return;
-            }
-
-            try
-            {
-                _recorder.AppendAudio(planarFloatPointers, _audioChannels, frames, _audioSampleRate, pts);
-            }
-            catch (IOException exception)
-            {
-                _recordingError = exception.Message;
-            }
-        }
-    }
+    public void OnAudioPacket(nint planarFloatPointers, int frames, long pts) => _recorderAudio.Packet(planarFloatPointers, frames, pts);
 
     /// <inheritdoc />
-    public void OnAudioStopped()
-    {
-        lock (_recordingLock)
-        {
-            _recorder?.EndAudioStream();
-        }
-    }
+    public void OnAudioStopped() => _recorderAudio.Stopped();
 
     /// <inheritdoc />
-    public void OnAudioError(string message)
-    {
-        // The first browser audio failure of the run is kept whether or not it recorded; the recording report is unchanged.
-        _ = Interlocked.CompareExchange(ref _audioError, message, null);
-        lock (_recordingLock)
-        {
-            if (_recorder is not null)
-            {
-                _recordingError ??= message;
-            }
-        }
-    }
+    public void OnAudioError(string message) => _recorderAudio.Failed(message);
 
     /// <summary>Creates the desktop with its browser collaborator.</summary>
     /// <returns>The created object or native operation result.</returns>
@@ -203,7 +157,7 @@ internal sealed class MacDesktop : IPlatformDesktop, IPlatformBrowserFrameSink, 
         }
 
         _recorder = Mp4Recorder.Create(recordingPath, _window!.RecordingWidth, _window.RecordingHeight, clock);
-        _recordingActive = true;
+        _recorderAudio.Attach(_recorder);
     }
 
     private void ShutdownBrowser(nint app, TimeProvider clock)
@@ -275,7 +229,7 @@ internal sealed class MacDesktop : IPlatformDesktop, IPlatformBrowserFrameSink, 
     {
         lock (_recordingLock)
         {
-            if (_recorder is not null && _recordingError is null)
+            if (_recorder is not null && _recorderAudio.RecordingError is null)
             {
                 try
                 {
@@ -299,13 +253,13 @@ internal sealed class MacDesktop : IPlatformDesktop, IPlatformBrowserFrameSink, 
                 }
                 catch (IOException exception) when (_recorder.FramesWritten > 0)
                 {
-                    _recordingError = exception.Message;
+                    _recorderAudio.RecordingError = exception.Message;
                 }
             }
 
-            if (_recordingError is not null)
+            if (_recorderAudio.RecordingError is { } recordingError)
             {
-                _window!.ReportRecordingError(_recordingError);
+                _window!.ReportRecordingError(recordingError);
             }
         }
     }
@@ -336,19 +290,20 @@ internal sealed class MacDesktop : IPlatformDesktop, IPlatformBrowserFrameSink, 
     {
         lock (_recordingLock)
         {
-            _recordingActive = false;
+            _recorderAudio.IsRecording = false;
             try
             {
                 _recorder?.Finish();
             }
             catch (IOException exception)
             {
-                _recordingError ??= exception.Message;
+                _recorderAudio.RecordingError ??= exception.Message;
             }
 
             _capturedVideoFrames = _recorder?.FramesWritten ?? 0;
             _encodedVideoFrames = _recorder?.EncodedFrames ?? 0;
             _recorder = null;
+            _recorderAudio.Detach();
         }
     }
 
