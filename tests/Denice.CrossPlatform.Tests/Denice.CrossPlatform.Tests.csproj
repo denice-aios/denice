@@ -89,6 +89,8 @@
   </ItemGroup>
   <ItemGroup Condition="'$(DeniceAudioRedirectionProof)' == 'true' and !$(DenicePlatformRid.StartsWith('win'))">
     <Compile Remove="AudioRedirectionProofTests.Windows.cs" />
+    <Compile Remove="AudioRedirectionProofTests.Reference.Windows.cs" />
+    <Compile Remove="AudioRedirectionProofTests.Clock.Windows.cs" />
   </ItemGroup>
 
   <!-- Windows desktop behavior that needs no graphics adapter runs on every Windows test leg. -->

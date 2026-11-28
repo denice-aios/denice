@@ -24,14 +24,14 @@ internal static class AudioProofOffline
         ArgumentNullException.ThrowIfNull(services);
         IFileReader files = services.FileSystem.GetFileReader();
         float[] baselineRight = AudioProofScore.Channel(files.ReadAllBytes(Path.Combine(root, "linux-x64-baseline", "out-sink.f32")), 1);
-        float[] reference = RampAnalysis.ReferenceLeadIn(baselineRight, 240);
+        AudioProofScore.MediaReference reference = AudioProofScore.MediaReference.FromCapture(baselineRight, "linux-x64-baseline/out-sink.f32", false);
         var result = new JsonObject
         {
             ["reference"] = new JsonObject
             {
-                ["source"] = "linux-x64-baseline/out-sink.f32, right channel, the samples before the run that starts at ramp index 240",
-                ["samples"] = reference.Length,
-                ["firstGains"] = new JsonArray([.. reference.Take(4).Select((value, index) => JsonValue.Create(value / RampAnalysis.Expected(index)))]),
+                ["source"] = $"linux-x64-baseline/out-sink.f32, right channel, the samples before the run that starts at ramp index {RampAnalysis.MediaLeadFrames}",
+                ["samples"] = reference.LeadIn.Length,
+                ["firstGains"] = new JsonArray([.. reference.LeadIn.ToArray().Take(4).Select((value, index) => JsonValue.Create(value / RampAnalysis.Expected(index)))]),
             },
         };
         foreach (string pass in new[] { "pipewire", "pulseaudio" })

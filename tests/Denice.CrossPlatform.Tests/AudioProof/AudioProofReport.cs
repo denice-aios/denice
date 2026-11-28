@@ -8,7 +8,10 @@ using Denice.CrossPlatform.Browser;
 
 namespace Denice.CrossPlatform.Tests;
 
-/// <summary>Writes one proof run's evidence: report.json, calls.log and the mixer's drained output as mix.f32.</summary>
+/// <summary>
+/// Writes one proof run's evidence: report.json, calls.log and the mixer's drained output as mix.f32; or, for the Windows
+/// media-element reference pass, reference.json and CEF's capture as media-reference.f32.
+/// </summary>
 internal static class AudioProofReport
 {
     private static readonly JsonSerializerOptions Indented = new() { WriteIndented = true };
@@ -19,25 +22,19 @@ internal static class AudioProofReport
     /// <param name="evidence">The run's evidence.</param>
     /// <param name="core">The mixer core.</param>
     /// <param name="facts">OS-specific measured facts.</param>
-    /// <param name="mediaReference">The unredirected baseline's media-element lead-in, or empty.</param>
+    /// <param name="mediaReference">The unredirected reference's media-element lead-in (or empty) and its facts.</param>
     /// <param name="precision">The precision of the path the ramps took.</param>
     /// <returns>The report.</returns>
-    internal static JsonObject Write(ISystemServices services, string directory, AudioProofDriver.Evidence evidence, MixerCore core, JsonObject facts, float[] mediaReference, RampAnalysis.Precision precision)
+    internal static JsonObject Write(ISystemServices services, string directory, AudioProofDriver.Evidence evidence, MixerCore core, JsonObject facts, AudioProofScore.MediaReference mediaReference, RampAnalysis.Precision precision)
     {
         ArgumentNullException.ThrowIfNull(services);
         ArgumentNullException.ThrowIfNull(evidence);
         ArgumentNullException.ThrowIfNull(core);
         services.FileSystem.GetDirectoryWriter().CreateDirectory(directory);
-        var results = new JsonObject();
-        foreach (KeyValuePair<string, string> result in evidence.Results)
-        {
-            results[result.Key] = Parse(result.Value);
-        }
-
         var report = new JsonObject
         {
             ["cases"] = AudioProofScore.Score(evidence.Left, evidence.Right, mediaReference, precision),
-            ["pageResults"] = results,
+            ["pageResults"] = Results(evidence),
             ["mixer"] = new JsonObject
             {
                 ["failure"] = core.Failure,
@@ -56,6 +53,81 @@ internal static class AudioProofReport
         };
         services.FileSystem.GetFileWriter().WriteAllText(Path.Combine(directory, "report.json"), report.ToJsonString(Indented));
         services.FileSystem.GetFileWriter().WriteAllText(Path.Combine(directory, "calls.log"), AudioProofLog.Events + "\n");
+        WriteInterleaved(services, Path.Combine(directory, "mix.f32"), evidence);
+        return report;
+    }
+
+    /// <summary>
+    /// Writes the Windows media-element reference pass's evidence: reference.json and CEF's capture of the page as
+    /// media-reference.f32 (interleaved stereo float32, the format DENICE_AUDIO_PROOF_MEDIA_REFERENCE names).
+    /// </summary>
+    /// <param name="services">The real system services.</param>
+    /// <param name="directory">The reference evidence directory.</param>
+    /// <param name="evidence">The reference run's evidence, whose sink received CEF's capture.</param>
+    /// <param name="facts">OS-specific measured facts.</param>
+    /// <returns>The reference report.</returns>
+    internal static JsonObject WriteReference(ISystemServices services, string directory, AudioProofDriver.Evidence evidence, JsonObject facts)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        ArgumentNullException.ThrowIfNull(evidence);
+        services.FileSystem.GetDirectoryWriter().CreateDirectory(directory);
+        string capture = Path.Combine(directory, "media-reference.f32");
+        var report = new JsonObject
+        {
+            ["reference"] = AudioProofScore.MediaReference.FromCapture(evidence.Right, capture, true).Facts,
+            ["rightRuns"] = new JsonArray([.. RampAnalysis.Find(evidence.Right).Select(run => new JsonObject { ["position"] = run.Position, ["firstIndex"] = run.FirstIndex, ["contiguous"] = run.Length })]),
+            ["capture"] = new JsonObject
+            {
+                ["channels"] = evidence.Log.Format.Channels,
+                ["rate"] = evidence.Log.Format.Rate,
+                ["packets"] = evidence.Log.Packets.Count,
+                ["frames"] = evidence.Left.Length,
+                ["firstPts"] = evidence.Log.PacketTimes.Count > 0 ? evidence.Log.PacketTimes[0] : null,
+                ["lastPts"] = evidence.Log.PacketTimes.Count > 0 ? evidence.Log.PacketTimes[^1] : null,
+                ["errors"] = new JsonArray([.. evidence.Log.Errors.Select(error => JsonValue.Create(error))]),
+                ["stopped"] = evidence.Log.Stopped,
+            },
+            ["pageResults"] = Results(evidence),
+            ["pageClock"] = new JsonObject { ["hostMinusPageMs"] = evidence.PageOffsetMilliseconds, ["uncertaintyMs"] = evidence.PageOffsetUncertaintyMilliseconds },
+            ["counters"] = AudioProofLog.CounterReport,
+            ["facts"] = facts,
+        };
+        services.FileSystem.GetFileWriter().WriteAllText(Path.Combine(directory, "reference.json"), report.ToJsonString(Indented));
+        WriteInterleaved(services, capture, evidence);
+        return report;
+    }
+
+    /// <summary>
+    /// Reads the media-element reference from the unredirected capture named by DENICE_AUDIO_PROOF_MEDIA_REFERENCE (an
+    /// interleaved stereo float32 capture: the Linux baseline pass's out-sink.f32, or the Windows reference pass's
+    /// media-reference.f32); an empty lead-in when none is named, or when a required complete reference is not complete,
+    /// which leaves the media row unaccepted.
+    /// </summary>
+    /// <param name="services">The real system services.</param>
+    /// <param name="requireComplete">Whether the capture must hold the element from its first sample.</param>
+    /// <returns>The reference lead-in, or empty, and its facts.</returns>
+    internal static AudioProofScore.MediaReference MediaReference(ISystemServices services, bool requireComplete)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        string? path = services.Environment.GetEnvironmentVariable("DENICE_AUDIO_PROOF_MEDIA_REFERENCE");
+        return string.IsNullOrEmpty(path) || !services.FileSystem.GetFileReader().Exists(path)
+            ? AudioProofScore.MediaReference.None("DENICE_AUDIO_PROOF_MEDIA_REFERENCE names no capture")
+            : AudioProofScore.MediaReference.FromCapture(AudioProofScore.Channel(services.FileSystem.GetFileReader().ReadAllBytes(path), 1), path, requireComplete);
+    }
+
+    private static JsonObject Results(AudioProofDriver.Evidence evidence)
+    {
+        var results = new JsonObject();
+        foreach (KeyValuePair<string, string> result in evidence.Results)
+        {
+            results[result.Key] = Parse(result.Value);
+        }
+
+        return results;
+    }
+
+    private static void WriteInterleaved(ISystemServices services, string path, AudioProofDriver.Evidence evidence)
+    {
         float[] interleaved = new float[evidence.Left.Length * 2];
         for (int frame = 0; frame < evidence.Left.Length; frame++)
         {
@@ -63,24 +135,7 @@ internal static class AudioProofReport
             interleaved[(2 * frame) + 1] = evidence.Right[frame];
         }
 
-        services.FileSystem.GetFileWriter().WriteAllBytesAsync(Path.Combine(directory, "mix.f32"), MemoryMarshal.AsBytes(interleaved.AsSpan()).ToArray(), CancellationToken.None).GetAwaiter().GetResult();
-        return report;
-    }
-
-    /// <summary>
-    /// Reads the media-element reference lead-in from the unredirected baseline capture named by
-    /// DENICE_AUDIO_PROOF_MEDIA_REFERENCE (an interleaved stereo float32 sink capture such as the baseline pass's
-    /// out-sink.f32); empty when none is named, which leaves the media row unaccepted.
-    /// </summary>
-    /// <param name="services">The real system services.</param>
-    /// <returns>The reference lead-in, or empty.</returns>
-    internal static float[] MediaReference(ISystemServices services)
-    {
-        ArgumentNullException.ThrowIfNull(services);
-        string? path = services.Environment.GetEnvironmentVariable("DENICE_AUDIO_PROOF_MEDIA_REFERENCE");
-        return string.IsNullOrEmpty(path) || !services.FileSystem.GetFileReader().Exists(path)
-            ? []
-            : RampAnalysis.ReferenceLeadIn(AudioProofScore.Channel(services.FileSystem.GetFileReader().ReadAllBytes(path), 1), 240);
+        services.FileSystem.GetFileWriter().WriteAllBytesAsync(path, MemoryMarshal.AsBytes(interleaved.AsSpan()).ToArray(), CancellationToken.None).GetAwaiter().GetResult();
     }
 
     private static JsonArray SpeechSegments(AudioProofDriver.Evidence evidence)

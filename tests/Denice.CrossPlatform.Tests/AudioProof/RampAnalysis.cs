@@ -14,6 +14,9 @@ namespace Denice.CrossPlatform.Tests;
 /// </summary>
 internal static class RampAnalysis
 {
+    /// <summary>The leading samples Chromium's media-element path fades in (5 ms at 48 kHz).</summary>
+    internal const int MediaLeadFrames = 240;
+
     private const int MinimumRun = 64;
     private static readonly float[] FloatRamp = Build(index => (float)(0.5 * (index + 1) / AudioProofPage.RampSamples));
     private static readonly float[] S16Ramp = Build(index => PcmMath.S16ToFloat(PcmMath.ChromiumFloatToS16(FloatRamp[index])));
@@ -87,35 +90,127 @@ internal static class RampAnalysis
     /// <summary>
     /// Judges a ramp that starts after index 0 against a reference lead-in: every leading sample must be present and equal to
     /// the reference sample at the same position, in order, directly followed by exact ramp samples from the run's first
-    /// index to the ramp's end.
+    /// index to the ramp's end. Every one of the element's samples is counted as matched or mismatched; the samples after
+    /// the lead-in are compared with the exact ramp, which a complete reference holds (<see cref="CheckReference"/>).
     /// </summary>
     /// <param name="samples">The mixed channel.</param>
     /// <param name="run">The run.</param>
     /// <param name="reference">The reference lead-in.</param>
+    /// <param name="precision">The path's precision.</param>
     /// <returns>The verdict.</returns>
-    internal static LeadInVerdict CompareLeadIn(float[] samples, Run run, float[] reference)
+    internal static LeadInVerdict CompareLeadIn(float[] samples, Run run, ReadOnlySpan<float> reference, Precision precision = Precision.Float)
     {
-        ArgumentNullException.ThrowIfNull(reference);
+        ArgumentNullException.ThrowIfNull(samples);
         float[] lead = LeadIn(samples, run);
         if (reference.Length == 0 || run.FirstIndex != reference.Length || lead.Length != reference.Length)
         {
-            return new LeadInVerdict(false, 0, 0, $"lead-in of {lead.Length} samples against a reference of {reference.Length}");
+            return new LeadInVerdict(false, 0, 0, 0, 0, $"lead-in of {lead.Length} samples against a reference of {reference.Length}");
         }
 
-        if (run.FirstIndex + run.Length != AudioProofPage.RampSamples)
-        {
-            return new LeadInVerdict(false, lead.Length, -1, $"exact ramp ends at index {run.FirstIndex + run.Length}, not {AudioProofPage.RampSamples}");
-        }
-
+        int matched = run.Length;
+        int firstMismatch = -1;
         for (int index = 0; index < lead.Length; index++)
         {
-            if (!Same(lead[index], reference[index]))
+            if (Same(lead[index], reference[index]))
             {
-                return new LeadInVerdict(false, lead.Length, index, $"lead-in sample {index} is {lead[index]:R}, reference {reference[index]:R}");
+                matched++;
+            }
+            else if (firstMismatch < 0)
+            {
+                firstMismatch = index;
             }
         }
 
-        return new LeadInVerdict(true, lead.Length, -1, "every leading sample equals the reference");
+        // After the exact run: the element's remaining samples, missing ones counted as mismatched.
+        int rampEnd = run.FirstIndex + run.Length;
+        for (int index = rampEnd; index < AudioProofPage.RampSamples; index++)
+        {
+            int position = run.Position + index - run.FirstIndex;
+            if (position < samples.Length && Same(samples[position], Expected(index, precision)))
+            {
+                matched++;
+            }
+            else if (firstMismatch < 0)
+            {
+                firstMismatch = index;
+            }
+        }
+
+        int mismatched = AudioProofPage.RampSamples - matched;
+        string detail = "every leading sample equals the reference";
+        if (rampEnd != AudioProofPage.RampSamples)
+        {
+            detail = $"exact ramp ends at index {rampEnd}, not {AudioProofPage.RampSamples}";
+        }
+        else if (firstMismatch >= 0)
+        {
+            detail = $"lead-in sample {firstMismatch} is {lead[firstMismatch]:R}, reference {reference[firstMismatch]:R}";
+        }
+
+        return new LeadInVerdict(rampEnd == AudioProofPage.RampSamples && mismatched == 0, lead.Length, matched, mismatched, firstMismatch, detail);
+    }
+
+    /// <summary>
+    /// Judges whether a reference capture holds the media element from its first output sample: it must contain a run
+    /// starting at ramp index <paramref name="leadFrames"/> that is exact to the ramp's end; at least one captured sample
+    /// must precede the element's first sample (the capture started before the element played); every lead-in sample after
+    /// the first must be non-zero (a fade, not padding where capture had not started); and every captured sample before the
+    /// element must be silence or part of an earlier exact ramp (the other streams play only on the other channel).
+    /// </summary>
+    /// <param name="samples">The reference channel.</param>
+    /// <param name="leadFrames">The faded leading samples.</param>
+    /// <returns>The verdict.</returns>
+    internal static ReferenceCheck CheckReference(float[] samples, int leadFrames)
+    {
+        ArgumentNullException.ThrowIfNull(samples);
+        IReadOnlyList<Run> runs = Find(samples);
+        int media = -1;
+        for (int index = 0; index < runs.Count && media < 0; index++)
+        {
+            media = runs[index].FirstIndex == leadFrames ? index : -1;
+        }
+
+        if (media < 0)
+        {
+            return new ReferenceCheck(false, -1, $"no exact ramp run starts at ramp index {leadFrames}");
+        }
+
+        Run run = runs[media];
+        int start = run.Position - leadFrames;
+        if (run.FirstIndex + run.Length != AudioProofPage.RampSamples)
+        {
+            return new ReferenceCheck(false, start, $"the reference's exact ramp ends at index {run.FirstIndex + run.Length}, not {AudioProofPage.RampSamples}");
+        }
+
+        if (start < 1)
+        {
+            return new ReferenceCheck(false, start, start == 0 ? "capture begins at the element's first sample: no captured sample precedes it" : $"capture begins {-start} samples into the element");
+        }
+
+        for (int index = 1; index < leadFrames; index++)
+        {
+            if (BitConverter.SingleToInt32Bits(samples[start + index]) == 0)
+            {
+                return new ReferenceCheck(false, start, $"lead-in sample {index} is zero: padding, not the fade");
+            }
+        }
+
+        int earlier = 0;
+        for (int position = 0; position < start; position++)
+        {
+            while (earlier < media && runs[earlier].Position + runs[earlier].Length <= position)
+            {
+                earlier++;
+            }
+
+            bool inEarlierRamp = earlier < media && position >= runs[earlier].Position;
+            if (!inEarlierRamp && BitConverter.SingleToInt32Bits(samples[position]) != 0)
+            {
+                return new ReferenceCheck(false, start, $"captured sample {position}, before the element's first sample at {start}, is {samples[position]:R}, not silence or an earlier ramp");
+            }
+        }
+
+        return new ReferenceCheck(true, start, $"{start} captured samples precede the element's first sample, then its {leadFrames}-sample lead-in and the exact ramp to index {AudioProofPage.RampSamples}");
     }
 
     private static Run Longest(float[] samples, int position, float[] ramp, Dictionary<float, int[]> index)
@@ -165,8 +260,17 @@ internal static class RampAnalysis
     /// <summary>The verdict on a ramp's leading samples against a reference.</summary>
     /// <param name="Accepted">Whether every leading sample is present, equal to the reference and followed by the exact ramp.</param>
     /// <param name="Compared">The leading samples compared.</param>
-    /// <param name="FirstMismatch">The first leading sample that differs, or -1.</param>
+    /// <param name="Matched">The element's samples (of 19200) equal to the reference.</param>
+    /// <param name="Mismatched">The element's samples that differ or are missing.</param>
+    /// <param name="FirstMismatch">The element index of the first sample that differs, or -1.</param>
     /// <param name="Detail">Why.</param>
     [StructLayout(LayoutKind.Auto)]
-    internal readonly record struct LeadInVerdict(bool Accepted, int Compared, int FirstMismatch, string Detail);
+    internal readonly record struct LeadInVerdict(bool Accepted, int Compared, int Matched, int Mismatched, int FirstMismatch, string Detail);
+
+    /// <summary>Whether a reference capture holds the media element from its first output sample.</summary>
+    /// <param name="Complete">Whether it does.</param>
+    /// <param name="Start">The capture position of the element's first sample, or -1 when no element run was found.</param>
+    /// <param name="Detail">Why.</param>
+    [StructLayout(LayoutKind.Auto)]
+    internal readonly record struct ReferenceCheck(bool Complete, int Start, string Detail);
 }

@@ -243,7 +243,7 @@ public sealed class AudioRedirectionProofTests
     {
         // Chromium writes 16-bit samples on its ALSA path (measured), so the no-server pass checks the exactly quantized ramp.
         RampAnalysis.Precision precision = server ? RampAnalysis.Precision.Float : RampAnalysis.Precision.Signed16;
-        JsonObject report = AudioProofReport.Write(services, directory, evidence, core, facts, AudioProofReport.MediaReference(services), precision);
+        JsonObject report = AudioProofReport.Write(services, directory, evidence, core, facts, AudioProofReport.MediaReference(services, false), precision);
         _output.WriteLine(report.ToJsonString());
         Assert.True(evidence.Results.ContainsKey("final"), "The case table must run to its final ramp.");
         Assert.All(report["cases"]!.AsArray(), item => Assert.True((bool)item!["accept"]!, item.ToJsonString()));

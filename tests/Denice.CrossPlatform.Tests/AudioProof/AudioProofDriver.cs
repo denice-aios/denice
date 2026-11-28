@@ -29,9 +29,11 @@ internal static class AudioProofDriver
     /// <param name="stage">Writes a progress marker.</param>
     /// <param name="started">Runs once the page has loaded, before the first case (the OS fixture adds always-on sources here,
     /// once the browser drains the mixer).</param>
+    /// <param name="only">The page cases to run instead of the whole table (the Windows media-element reference pass runs
+    /// only "concurrent"), or null for the whole table.</param>
     /// <returns>The evidence.</returns>
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Reliability", "CA2000", Justification = "The attached session is disposed by the using declaration once the awaited task completes.")]
-    internal static Evidence Run(ISystemServices services, IPlatformBrowser browser, MixerCore core, string cache, string explicitDevice, Action<string> stage, Action? started = null)
+    internal static Evidence Run(ISystemServices services, IPlatformBrowser browser, MixerCore core, string cache, string explicitDevice, Action<string> stage, Action? started = null, IReadOnlyList<string>? only = null)
     {
         TimeProvider clock = services.Clock;
         var evidence = new Evidence();
@@ -49,7 +51,17 @@ internal static class AudioProofDriver
             Task<DevToolsSession> attach = DevToolsSession.AttachAsync(port, clock);
             using DevToolsSession session = Await(browser, clock, attach, evidence);
             MeasurePageClock(browser, clock, session, evidence);
-            RunCases(browser, clock, session, server, explicitDevice, evidence, stage);
+            if (only is null)
+            {
+                RunCases(browser, clock, session, server, explicitDevice, evidence, stage);
+            }
+            else
+            {
+                foreach (string call in only)
+                {
+                    Case(browser, clock, session, call, evidence, stage);
+                }
+            }
         }
         finally
         {

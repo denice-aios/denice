@@ -16,6 +16,22 @@ Get-PnpDevice -Class AudioEndpoint -ErrorAction SilentlyContinue | Format-Table 
 Get-Service -Name Audiosrv, AudioEndpointBuilder -ErrorAction SilentlyContinue | Format-Table -AutoSize | Out-String | Tee-Object -Append "$Out/host.txt"
 
 $env:DENICE_AUDIO_PROOF_OUT = "$Out/evidence"
+# Media-element reference pass first, in its own test process (CEF runs once per process and mutes what it captures):
+# no redirection; CEF's own audio capture records the media-element case after Chromium's fade, to
+# evidence/reference/media-reference.f32. The redirected pass judges its media row against that capture only when the
+# capture holds the element from its first sample; without it the row stays rejected.
+dotnet test tests/Denice.CrossPlatform.Tests/Denice.CrossPlatform.Tests.csproj -c Release -r $Rid `
+    -p:DeniceAudioRedirectionProof=true --filter Category=AudioRedirectionReference `
+    --logger "console;verbosity=detailed" --logger "trx;LogFileName=$Out/audio-reference.trx" --blame `
+    --diag "$Out/diag-reference/vstest.log" 2>&1 | Tee-Object "$Out/reference-test.log"
+$referenceCode = $LASTEXITCODE
+"reference test exit=$referenceCode" | Tee-Object "$Out/reference-exit.txt"
+Copy-Item -ErrorAction SilentlyContinue "$Out/evidence/reference/cache/chromium.log" "$Out/reference-chromium.log"
+Remove-Item -Recurse -Force -ErrorAction SilentlyContinue "$Out/evidence/reference/cache"
+if (Test-Path "$Out/evidence/reference/media-reference.f32") {
+    $env:DENICE_AUDIO_PROOF_MEDIA_REFERENCE = "$Out/evidence/reference/media-reference.f32"
+}
+
 dotnet test tests/Denice.CrossPlatform.Tests/Denice.CrossPlatform.Tests.csproj -c Release -r $Rid `
     -p:DeniceAudioRedirectionProof=true --filter Category=AudioRedirectionProof `
     --logger "console;verbosity=detailed" --logger "trx;LogFileName=$Out/audio-proof.trx" --blame `
@@ -24,4 +40,5 @@ $code = $LASTEXITCODE
 "test exit=$code" | Tee-Object "$Out/test-exit.txt"
 Copy-Item -ErrorAction SilentlyContinue "$Out/evidence/cache/chromium.log" "$Out/chromium.log"
 Remove-Item -Recurse -Force -ErrorAction SilentlyContinue "$Out/evidence/cache"
+if ($code -eq 0) { $code = $referenceCode }
 exit $code

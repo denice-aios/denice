@@ -8,7 +8,12 @@ namespace Denice.CrossPlatform.Browser;
 /// <summary>Supplies platform startup and borrowed frame metadata to the shared CEF lifecycle.</summary>
 internal sealed partial class CefPlatformBrowser
 {
+#if DENICE_AUDIO_REDIRECTION_PROOF
+    // Proof build only: the media-element reference pass asks for CEF's own audio capture; every other browser gets none.
+    private static partial CefAudioHandler? CreateAudioHandler(State owner, IPlatformBrowserAudioSink sink) => CreateReferenceAudioHandler(owner, sink);
+#else
     private static partial CefAudioHandler? CreateAudioHandler(State owner, IPlatformBrowserAudioSink sink) => null;
+#endif
 
     private static partial void ConfigurePlatform(CefSettings settings)
     {

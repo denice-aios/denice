@@ -196,6 +196,9 @@ public sealed class AudioProofAnalysisTests
         RampAnalysis.LeadInVerdict verdict = RampAnalysis.CompareLeadIn(channel, run, reference);
         Assert.True(verdict.Accepted, verdict.Detail);
         Assert.Equal(Lead, verdict.Compared);
+        Assert.Equal(AudioProofPage.RampSamples, verdict.Matched);
+        Assert.Equal(0, verdict.Mismatched);
+        Assert.Equal(-1, verdict.FirstMismatch);
         Assert.Equal(reference, RampAnalysis.ReferenceLeadIn(channel, Lead));
     }
 
@@ -225,6 +228,8 @@ public sealed class AudioProofAnalysisTests
         RampAnalysis.LeadInVerdict verdict = RampAnalysis.CompareLeadIn(channel, run, Fade());
         Assert.False(verdict.Accepted);
         Assert.Equal(at, verdict.FirstMismatch);
+        Assert.Equal(string.Equals(damage, "swapped", StringComparison.Ordinal) ? 2 : 1, verdict.Mismatched);
+        Assert.Equal(AudioProofPage.RampSamples - verdict.Mismatched, verdict.Matched);
     }
 
     [Fact]
@@ -234,7 +239,10 @@ public sealed class AudioProofAnalysisTests
         float[] cut = FadedRamp(100);
         cut[100 + 10_000] = 0;
         RampAnalysis.Run first = RampAnalysis.Find(cut)[0];
-        Assert.False(RampAnalysis.CompareLeadIn(cut, first, Fade()).Accepted);
+        RampAnalysis.LeadInVerdict cutVerdict = RampAnalysis.CompareLeadIn(cut, first, Fade());
+        Assert.False(cutVerdict.Accepted);
+        Assert.Equal(10_000, cutVerdict.FirstMismatch);
+        Assert.Equal(1, cutVerdict.Mismatched);
 
         // Dropping one leading sample shortens the lead-in to 239 samples before index 240.
         float[] dropped = [.. FadedRamp(100).Where((_, index) => index != 150)];
@@ -255,13 +263,96 @@ public sealed class AudioProofAnalysisTests
         Place(right, 100, 0, RampAnalysis.Precision.Float);
         Array.Copy(FadedRamp(0), 0, right, 30_000, AudioProofPage.RampSamples);
         Place(right, 70_000, 0, RampAnalysis.Precision.Float);
-        System.Text.Json.Nodes.JsonArray cases = AudioProofScore.Score(left, right, Fade(), RampAnalysis.Precision.Float);
+        System.Text.Json.Nodes.JsonArray cases = AudioProofScore.Score(left, right, new AudioProofScore.MediaReference(Fade(), new System.Text.Json.Nodes.JsonObject()), RampAnalysis.Precision.Float);
         Assert.Equal(AudioProofScore.LeftCases.Length + AudioProofScore.RightCases.Length, cases.Count);
         Assert.True((bool)cases[0]!["accept"]!);
         Assert.False((bool)cases[1]!["accept"]!);
         Assert.True((bool)cases[AudioProofScore.LeftCases.Length + 1]!["accept"]!);
         Assert.Equal(Lead, (int)cases[AudioProofScore.LeftCases.Length + 1]!["leadIn"]!["compared"]!);
-        Assert.False((bool)AudioProofScore.Score(left, right, [], RampAnalysis.Precision.Float)[AudioProofScore.LeftCases.Length + 1]!["accept"]!);
+        Assert.Equal(AudioProofPage.RampSamples, (int)cases[AudioProofScore.LeftCases.Length + 1]!["leadIn"]!["matched"]!);
+        Assert.False((bool)AudioProofScore.Score(left, right, AudioProofScore.MediaReference.None("none"), RampAnalysis.Precision.Float)[AudioProofScore.LeftCases.Length + 1]!["accept"]!);
+    }
+
+    [Fact]
+    [Trait("Category", "AudioRedirectionProof")]
+    public void Reference_IsCompleteWhenSilenceOrAnEarlierRampPrecedesTheWholeFadedElement()
+    {
+        float[] channel = ReferenceCapture(30_000);
+        RampAnalysis.ReferenceCheck check = RampAnalysis.CheckReference(channel, Lead);
+        Assert.True(check.Complete, check.Detail);
+        Assert.Equal(30_000, check.Start);
+        Assert.Equal(Fade(), RampAnalysis.ReferenceLeadIn(channel, Lead));
+    }
+
+    [Theory]
+    [Trait("Category", "AudioRedirectionProof")]
+    [InlineData("starts at the element", 0)]
+    [InlineData("starts inside the fade", -100)]
+    [InlineData("padded fade", 0)]
+    [InlineData("other sound before", 0)]
+    [InlineData("ramp cut", 0)]
+    [InlineData("no element", 0)]
+    public void Reference_IsIncompleteWhenTheCaptureMissesTheElementsFirstSamples(string damage, int shift)
+    {
+        float[] channel = ReferenceCapture(30_000);
+        switch (damage)
+        {
+            case "starts at the element":
+            case "starts inside the fade":
+                // The capture's first packet arrives at, or after, the element's first sample.
+                channel = channel[(30_000 - shift)..];
+                break;
+            case "padded fade":
+                channel[30_000 + 10] = 0;
+                break;
+            case "other sound before":
+                channel[29_000] = 0.25f;
+                break;
+            case "ramp cut":
+                channel[30_000 + 12_000] = 0;
+                break;
+            default:
+                Array.Clear(channel, 30_000, AudioProofPage.RampSamples);
+                break;
+        }
+
+        RampAnalysis.ReferenceCheck check = RampAnalysis.CheckReference(channel, Lead);
+        Assert.False(check.Complete, check.Detail);
+        AudioProofScore.MediaReference required = AudioProofScore.MediaReference.FromCapture(channel, "synthetic", true);
+        Assert.True(required.LeadIn.IsEmpty);
+        Assert.False((bool)required.Facts["complete"]!);
+    }
+
+    [Fact]
+    [Trait("Category", "AudioRedirectionProof")]
+    public void Score_AcceptsTheMediaRowOnlyAgainstACompleteReferenceAndRecordsTheCounts()
+    {
+        float[] right = new float[100_000];
+        Place(right, 100, 0, RampAnalysis.Precision.Float);
+        Array.Copy(FadedRamp(0), 0, right, 30_000, AudioProofPage.RampSamples);
+        Place(right, 70_000, 0, RampAnalysis.Precision.Float);
+        float[] left = new float[100_000];
+        int media = AudioProofScore.LeftCases.Length + 1;
+
+        System.Text.Json.Nodes.JsonNode row = AudioProofScore.Score(left, right, AudioProofScore.MediaReference.FromCapture(ReferenceCapture(30_000), "synthetic", true), RampAnalysis.Precision.Float)[media]!;
+        Assert.True((bool)row["accept"]!, row.ToJsonString());
+        Assert.True((bool)row["reference"]!["complete"]!);
+        Assert.Equal(AudioProofPage.RampSamples, (int)row["leadIn"]!["matched"]!);
+        Assert.Equal(0, (int)row["leadIn"]!["mismatched"]!);
+        Assert.Equal(-1, (int)row["leadIn"]!["firstMismatch"]!);
+
+        // The same lead-in in a capture that began at the element's first sample is not a reference.
+        float[] late = ReferenceCapture(30_000)[30_000..];
+        System.Text.Json.Nodes.JsonNode rejected = AudioProofScore.Score(left, right, AudioProofScore.MediaReference.FromCapture(late, "synthetic", true), RampAnalysis.Precision.Float)[media]!;
+        Assert.False((bool)rejected["accept"]!);
+        Assert.False((bool)rejected["reference"]!["complete"]!);
+
+        // One redirected leading sample off is counted, and its element index recorded.
+        right[30_000 + 7] *= 1.0001f;
+        System.Text.Json.Nodes.JsonNode mismatched = AudioProofScore.Score(left, right, AudioProofScore.MediaReference.FromCapture(ReferenceCapture(30_000), "synthetic", true), RampAnalysis.Precision.Float)[media]!;
+        Assert.False((bool)mismatched["accept"]!);
+        Assert.Equal(1, (int)mismatched["leadIn"]!["mismatched"]!);
+        Assert.Equal(7, (int)mismatched["leadIn"]!["firstMismatch"]!);
     }
 
     private static float[] Sequence(int length, int start) => [.. Enumerable.Range(start, length).Select(value => (float)value)];
@@ -276,6 +367,14 @@ public sealed class AudioProofAnalysisTests
 
     // The fade measured in the unredirected baseline: ramp sample i scaled by i / 240 for the first 240 samples.
     private static float[] Fade() => [.. Enumerable.Range(0, Lead).Select(index => RampAnalysis.Expected(index) * index / Lead)];
+
+    // A reference capture's right channel: an earlier whole WebAudio ramp, silence, then the faded element from position.
+    private static float[] ReferenceCapture(int position)
+    {
+        float[] channel = FadedRamp(position);
+        Place(channel, 2000, 0, RampAnalysis.Precision.Float);
+        return channel;
+    }
 
     private static float[] FadedRamp(int position)
     {

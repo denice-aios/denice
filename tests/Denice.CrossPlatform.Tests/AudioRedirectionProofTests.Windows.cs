@@ -14,7 +14,8 @@ namespace Denice.CrossPlatform.Tests;
 /// have no audio endpoint, so the mixer runs on the test-only timer-driven <see cref="FakeMixerOutput"/> and the
 /// redirected enumerator supplies one virtual default endpoint; nothing reaches any device. Evidence goes to
 /// DENICE_AUDIO_PROOF_OUT. The explicit-device case selects the first audio output that is not "default" or
-/// "communications" (or the one whose label contains DENICE_AUDIO_EXPLICIT_LABEL).
+/// "communications" (or the one whose label contains DENICE_AUDIO_EXPLICIT_LABEL). The media-element row is judged against
+/// the reference pass's capture named by DENICE_AUDIO_PROOF_MEDIA_REFERENCE, only when that capture is complete.
 /// </summary>
 public sealed partial class AudioRedirectionProofTests
 {
@@ -49,7 +50,7 @@ public sealed partial class AudioRedirectionProofTests
             facts["fakeOutputLargestBurstCycles"] = output.LargestBurst;
         }
 
-        JsonObject report = AudioProofReport.Write(services, directory, evidence, core, facts, AudioProofReport.MediaReference(services), RampAnalysis.Precision.Float);
+        JsonObject report = AudioProofReport.Write(services, directory, evidence, core, facts, AudioProofReport.MediaReference(services, true), RampAnalysis.Precision.Float);
         _output.WriteLine(report.ToJsonString());
         Assert.True(evidence.Results.ContainsKey("final"), "The case table must run to its final ramp.");
         Assert.True(AudioProofLog.Counter("DENICE IAudioClient activations") > 0, "Chromium's WASAPI streams must be redirected.");

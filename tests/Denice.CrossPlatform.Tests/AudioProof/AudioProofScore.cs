@@ -9,7 +9,9 @@ namespace Denice.CrossPlatform.Tests;
 /// Scores the ramp runs of one mix against the case table, left then right channel, in the order the page plays them.
 /// Every row needs one whole exact ramp, except the media element: Chromium's media-element path fades its first samples
 /// in (measured in the unredirected baseline), so that row is accepted when its ramp is exact from the first unfaded index
-/// to the end and every faded leading sample equals the unredirected baseline's at the same position.
+/// to the end and every faded leading sample equals the unredirected reference's at the same position (Linux: the
+/// unredirected baseline's sink capture; Windows: CEF's own capture in a pass without redirection, accepted only when
+/// complete).
 /// </summary>
 internal static class AudioProofScore
 {
@@ -24,14 +26,15 @@ internal static class AudioProofScore
     /// <summary>Scores one mix.</summary>
     /// <param name="left">The mixed left channel.</param>
     /// <param name="right">The mixed right channel.</param>
-    /// <param name="mediaReference">The unredirected baseline's media-element lead-in, or empty when none was given.</param>
+    /// <param name="mediaReference">The unredirected reference's media-element lead-in (empty when none was given or it was
+    /// rejected) and what the report records about the reference.</param>
     /// <param name="precision">The precision of the path the ramps took.</param>
     /// <returns>One JSON object per row.</returns>
-    internal static JsonArray Score(float[] left, float[] right, float[] mediaReference, RampAnalysis.Precision precision)
+    internal static JsonArray Score(float[] left, float[] right, MediaReference mediaReference, RampAnalysis.Precision precision)
     {
         var cases = new JsonArray();
-        Add(cases, LeftCases, left, RampAnalysis.Find(left, precision), "left", null);
-        Add(cases, RightCases, right, RampAnalysis.Find(right, precision), "right", mediaReference);
+        Add(cases, LeftCases, left, RampAnalysis.Find(left, precision), "left", null, precision);
+        Add(cases, RightCases, right, RampAnalysis.Find(right, precision), "right", mediaReference, precision);
         return cases;
     }
 
@@ -52,7 +55,7 @@ internal static class AudioProofScore
         return result;
     }
 
-    private static void Add(JsonArray cases, string[] names, float[] samples, IReadOnlyList<RampAnalysis.Run> runs, string channel, float[]? mediaReference)
+    private static void Add(JsonArray cases, string[] names, float[] samples, IReadOnlyList<RampAnalysis.Run> runs, string channel, MediaReference? mediaReference, RampAnalysis.Precision precision)
     {
         for (int index = 0; index < Math.Max(names.Length, runs.Count); index++)
         {
@@ -67,20 +70,61 @@ internal static class AudioProofScore
                 ["contiguous"] = run?.Length,
                 ["accept"] = run is { Complete: true } && index < names.Length,
             };
-            if (mediaReference is not null && index == MediaRow && run is { FirstIndex: > 0 } faded)
+            if (mediaReference is { } reference && index == MediaRow)
             {
-                RampAnalysis.LeadInVerdict verdict = RampAnalysis.CompareLeadIn(samples, faded, mediaReference);
-                row["leadIn"] = new JsonObject
+                row["reference"] = reference.Facts.DeepClone();
+                if (run is { FirstIndex: > 0 } faded)
                 {
-                    ["against"] = mediaReference.Length > 0 ? "unredirected baseline lead-in" : "no reference given",
-                    ["compared"] = verdict.Compared,
-                    ["firstMismatch"] = verdict.FirstMismatch,
-                    ["detail"] = verdict.Detail,
-                };
-                row["accept"] = verdict.Accepted;
+                    RampAnalysis.LeadInVerdict verdict = RampAnalysis.CompareLeadIn(samples, faded, reference.LeadIn.Span, precision);
+                    row["leadIn"] = new JsonObject
+                    {
+                        ["against"] = !reference.LeadIn.IsEmpty ? "unredirected baseline lead-in" : "no reference given",
+                        ["compared"] = verdict.Compared,
+                        ["matched"] = verdict.Matched,
+                        ["mismatched"] = verdict.Mismatched,
+                        ["firstMismatch"] = verdict.FirstMismatch,
+                        ["detail"] = verdict.Detail,
+                    };
+                    row["accept"] = verdict.Accepted;
+                }
             }
 
             cases.Add(row);
         }
+    }
+
+    /// <summary>The media-element reference the media row is judged against, and what the report records about it.</summary>
+    /// <param name="LeadIn">The unredirected reference's lead-in: empty when none was given or a required complete
+    /// reference was not complete, which leaves the media row unaccepted.</param>
+    /// <param name="Facts">The reference facts for the report.</param>
+    [StructLayout(LayoutKind.Auto)]
+    internal readonly record struct MediaReference(ReadOnlyMemory<float> LeadIn, JsonObject Facts)
+    {
+        /// <summary>Takes the media-element reference from an unredirected capture's right channel.</summary>
+        /// <param name="right">The capture's right channel.</param>
+        /// <param name="source">Where the capture came from.</param>
+        /// <param name="requireComplete">Whether a capture that does not hold the element from its first sample
+        /// (<see cref="RampAnalysis.CheckReference"/>) is rejected.</param>
+        /// <returns>The reference.</returns>
+        internal static MediaReference FromCapture(float[] right, string source, bool requireComplete)
+        {
+            RampAnalysis.ReferenceCheck check = RampAnalysis.CheckReference(right, RampAnalysis.MediaLeadFrames);
+            float[] lead = requireComplete && !check.Complete ? [] : RampAnalysis.ReferenceLeadIn(right, RampAnalysis.MediaLeadFrames);
+            return new MediaReference(lead, new JsonObject
+            {
+                ["present"] = true,
+                ["source"] = source,
+                ["complete"] = check.Complete,
+                ["completeRequired"] = requireComplete,
+                ["elementStart"] = check.Start,
+                ["detail"] = check.Detail,
+                ["leadInSamples"] = lead.Length,
+            });
+        }
+
+        /// <summary>Gets the reference of a run given none: the media row stays unaccepted.</summary>
+        /// <param name="why">Why there is none.</param>
+        /// <returns>The empty reference.</returns>
+        internal static MediaReference None(string why) => new(ReadOnlyMemory<float>.Empty, new JsonObject { ["present"] = false, ["complete"] = false, ["detail"] = why });
     }
 }
