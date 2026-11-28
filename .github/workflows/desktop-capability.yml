@@ -545,6 +545,17 @@ jobs:
             echo "nvidia_drm.modeset=$(cat /sys/module/nvidia_drm/parameters/modeset 2>/dev/null || echo unknown)"
             echo "nvidia_drm.fbdev=$(cat /sys/module/nvidia_drm/parameters/fbdev 2>/dev/null || echo unknown)"
             echo "gbm backends:"; ls -l /usr/lib/x86_64-linux-gnu/gbm/ 2>&1 || true
+            echo "loaded nvidia modules: $(lsmod | awk '/^nvidia/ {print $1}' | tr '\n' ' ')"
+            for node in /sys/class/drm/card* /sys/class/drm/renderD*; do echo "$node -> $(basename "$(readlink -f "$node/device/driver" 2>/dev/null)")"; done
+            # Run 46186183158: GBM still had no device with the nodes open and nvidia_drm.modeset absent. Chromium on X11
+            # gets its GBM device through the X server's DRI3, which the NVIDIA driver serves only with nvidia_drm modeset;
+            # load the installed module with modeset=1 before Xorg starts (nothing is installed).
+            if [ "$(cat /sys/module/nvidia_drm/parameters/modeset 2>/dev/null)" != Y ]; then
+              if lsmod | grep -q '^nvidia_drm '; then sudo modprobe -r nvidia_drm; fi
+              sudo modprobe nvidia_drm modeset=1
+            fi
+            echo "nvidia_drm.modeset after=$(cat /sys/module/nvidia_drm/parameters/modeset 2>/dev/null || echo unknown)"
+            for node in /sys/class/drm/card* /sys/class/drm/renderD*; do echo "$node -> $(basename "$(readlink -f "$node/device/driver" 2>/dev/null)")"; done
             echo "before:"; ls -l /dev/dri/
             sudo chmod o+rw /dev/dri/renderD* /dev/dri/card*
             echo "after:"; ls -l /dev/dri/
