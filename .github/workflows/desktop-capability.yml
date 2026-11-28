@@ -580,6 +580,10 @@ jobs:
       - name: Execute isolated linux-x64 hardware fixtures
         id: fixtures
         if: inputs.linux_check == 'hardware-fixtures'
+        env:
+          # GPU run 46199429018: the crashing main-thread frames lie outside every shared library (JIT'd or generated
+          # code). .NET's perf map names each JIT'd method's address range, so the backtrace can be resolved.
+          DOTNET_PerfMapEnabled: '1'
         run: |
           ulimit -c unlimited
           bash eng/run-linux-desktop-smoke.sh payload evidence --hardware-fixtures
@@ -590,10 +594,11 @@ jobs:
           for core in "$RUNNER_TEMP"/cores/core.*; do
             exe=$(file "$core" | sed -n "s/.*execfn: '\([^']*\)'.*/\1/p")
             echo "core $core exe ${exe:-unknown}" | tee -a evidence/crash-backtraces.txt
-            gdb -batch -ex 'info sharedlibrary' -ex 'info signals SIGSEGV' -ex 'thread apply all bt 30' \
+            gdb -batch -ex 'info sharedlibrary' -ex 'info proc mappings' -ex 'info registers' -ex 'x/24i $pc-48' -ex 'thread apply all bt 30' \
               ${exe:+"$exe"} "$core" >> evidence/crash-backtraces.txt 2>&1 || true
           done
           [ -f evidence/crash-backtraces.txt ] || echo "no core dumps" > evidence/crash-backtraces.txt
+          mkdir -p evidence/perf-maps && cp /tmp/perf-*.map evidence/perf-maps/ 2>/dev/null || true
       - name: Require the NVIDIA hardware renderer in fixture evidence
         id: renderer
         if: inputs.linux_check == 'hardware-fixtures'
