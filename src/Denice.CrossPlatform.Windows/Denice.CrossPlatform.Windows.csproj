@@ -43,8 +43,15 @@
     <Compile Include="../Denice.CrossPlatform.MacOS/Recording/AudioWritePlanner.cs" Link="Recording/Shared/AudioWritePlanner.cs" />
   </ItemGroup>
 
-  <!-- The compile-selected browser-audio redirection proof (DeniceAudioRedirectionProof, windows-linux-audio-proof.md);
-       normal builds compile none of Browser/Proof. The proof log and ring are shared with the Linux proof. -->
+  <!-- The redirected stream's queue (production-audio-core): authored once with the Linux redirection and compile-linked
+       here for the normal build's redirected WASAPI and wave-out streams. -->
+  <ItemGroup>
+    <Compile Include="../Denice.CrossPlatform.Linux/Browser/Proof/Shared/RedirectedRing.cs" Link="Browser/Shared/RedirectedRing.cs" />
+  </ItemGroup>
+
+  <!-- The compile-selected browser-audio redirection proof (DeniceAudioRedirectionProof, windows-linux-audio-proof.md):
+       its diagnostics, the virtual endpoint for hosts with none, and its CEF reference capture. Normal builds compile none
+       of Browser/Proof. The proof log is shared with the Linux proof. -->
   <PropertyGroup Condition="'$(DeniceAudioRedirectionProof)' == 'true'">
     <DefineConstants>$(DefineConstants);DENICE_AUDIO_REDIRECTION_PROOF</DefineConstants>
   </PropertyGroup>
@@ -53,7 +60,6 @@
   </ItemGroup>
   <ItemGroup Condition="'$(DeniceAudioRedirectionProof)' == 'true'">
     <Compile Include="../Denice.CrossPlatform.Linux/Browser/Proof/Shared/AudioProofLog.cs" Link="Browser/Proof/Shared/AudioProofLog.cs" />
-    <Compile Include="../Denice.CrossPlatform.Linux/Browser/Proof/Shared/RedirectedRing.cs" Link="Browser/Proof/Shared/RedirectedRing.cs" />
     <Compile Include="../Denice.CrossPlatform.Linux/Browser/Proof/Shared/PcmMath.cs" Link="Browser/Proof/Shared/PcmMath.cs" />
     <Compile Include="../Denice.CrossPlatform.Linux/Browser/Proof/Shared/SpeechBurstTracker.cs" Link="Browser/Proof/Shared/SpeechBurstTracker.cs" />
     <Compile Include="../Denice.CrossPlatform.Linux/Browser/Proof/Shared/AlsaPacing.cs" Link="Browser/Proof/Shared/AlsaPacing.cs" />

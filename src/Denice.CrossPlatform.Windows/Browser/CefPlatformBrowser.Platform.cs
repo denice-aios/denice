@@ -1,13 +1,31 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using Denice.Abstractions.Contracts;
+using Denice.CrossPlatform.Windows.Browser;
 using Xilium.CefGlue;
 
 namespace Denice.CrossPlatform.Browser;
 
-/// <summary>Supplies platform startup and borrowed frame metadata to the shared CEF lifecycle.</summary>
+/// <summary>
+/// Windows: every Chromium output stream and page speech is redirected into the browser mixer
+/// (<see cref="WindowsAudioRedirection"/>), whose mixed output is the browser's sole audio channel, played on the default
+/// render endpoint and handed to the audio sink given to Start on the main thread. The desktop owns the mixer's lifetime:
+/// it starts it before Start and disposes it after Shutdown. CEF's own audio capture is not used.
+/// </summary>
 internal sealed partial class CefPlatformBrowser
 {
+    private WindowsBrowserAudio? audioMixer;
+    private IPlatformBrowserAudioSink? audioSink;
+
+    /// <summary>Creates the platform browser service whose audio goes through the given mixer.</summary>
+    /// <param name="mixer">The browser mixer; the desktop starts it before Start and disposes it after Shutdown.</param>
+    /// <returns>The browser capability.</returns>
+    internal static IPlatformBrowser Create(WindowsBrowserAudio mixer)
+    {
+        ArgumentNullException.ThrowIfNull(mixer);
+        return new CefPlatformBrowser { audioMixer = mixer };
+    }
+
 #if DENICE_AUDIO_REDIRECTION_PROOF
     // Proof build only: the media-element reference pass asks for CEF's own audio capture; every other browser gets none.
     private static partial CefAudioHandler? CreateAudioHandler(State owner, IPlatformBrowserAudioSink sink) => CreateReferenceAudioHandler(owner, sink);
@@ -29,5 +47,38 @@ internal sealed partial class CefPlatformBrowser
     {
         var buffer = new BrowserGpuBuffer(info.SharedTexture);
         ForwardBuffer(sink, type, info, in buffer);
+    }
+
+    partial void StartAudio(IPlatformBrowserAudioSink audio)
+    {
+        // After CefRuntime.Load and before Initialize: the redirection must be in place before CEF creates any audio stream.
+#if DENICE_AUDIO_REDIRECTION_PROOF
+        if (audioMixer is null && IsUnredirectedReference)
+        {
+            return;
+        }
+#endif
+
+        WindowsBrowserAudio owned = audioMixer ?? throw new InvalidOperationException("The Windows browser requires its audio mixer; create it with CefPlatformBrowser.Create(WindowsBrowserAudio).");
+        TimeProvider clock = owned.Clock ?? throw new InvalidOperationException("The browser audio output must play before the browser starts.");
+        WindowsAudioRedirection.Install(owned.Core, clock);
+        audioSink = audio;
+    }
+
+    partial void PumpAudio()
+    {
+        if (audioSink is not null)
+        {
+            audioMixer!.Core.DrainTo(audioSink);
+        }
+    }
+
+    partial void FinishAudio()
+    {
+        if (audioSink is not null)
+        {
+            audioMixer!.Core.DrainTo(audioSink);
+            audioSink.OnAudioStopped();
+        }
     }
 }

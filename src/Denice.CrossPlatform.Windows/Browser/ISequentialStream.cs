@@ -7,7 +7,7 @@ namespace Denice.CrossPlatform.Windows.Browser;
 
 /// <summary>ISequentialStream, in vtable order.</summary>
 [GeneratedComInterface]
-[System.Diagnostics.CodeAnalysis.SuppressMessage("Security", "S6640", Justification = "Audio redirection proof: the COM signature takes unmanaged pointers.")]
+[System.Diagnostics.CodeAnalysis.SuppressMessage("Security", "S6640", Justification = "Browser audio redirection: the COM signature takes unmanaged pointers.")]
 [Guid("0c733a30-2a1c-11ce-ade5-00aa0044773d")]
 internal unsafe partial interface ISequentialStream
 {

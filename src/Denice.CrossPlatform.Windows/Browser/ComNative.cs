@@ -6,11 +6,11 @@ using System.Runtime.InteropServices.Marshalling;
 namespace Denice.CrossPlatform.Windows.Browser;
 
 /// <summary>
-/// DENICE's own COM and kernel32 calls for the Windows redirection proof: its own ole32 CoCreateInstance (not libcef.dll's
-/// patched slot), CoTaskMem allocation, IUnknown calls through the vtable, and source-generated COM wrappers that expose
-/// DENICE objects to Chromium and wrap the real objects DENICE delegates to.
+/// DENICE's own COM calls for the Windows browser-audio redirection and output: its own ole32 CoCreateInstance (not
+/// libcef.dll's patched slot), CoTaskMem allocation, IUnknown calls through the vtable, and source-generated COM wrappers
+/// that expose DENICE objects to Chromium and wrap the real objects DENICE delegates to.
 /// </summary>
-[System.Diagnostics.CodeAnalysis.SuppressMessage("Security", "S6640", Justification = "Audio redirection proof: COM vtable calls take unmanaged pointers.")]
+[System.Diagnostics.CodeAnalysis.SuppressMessage("Security", "S6640", Justification = "Browser audio redirection: COM vtable calls take unmanaged pointers.")]
 internal static unsafe partial class ComNative
 {
     /// <summary>S_OK.</summary>
@@ -103,19 +103,8 @@ internal static unsafe partial class ComNative
     /// <returns>The CoTaskMem format.</returns>
     internal static nint TaskFormat(int rate, int channels, int bits, bool floating)
     {
-        nint memory = AllocateTaskMemory(40);
-        byte* format = (byte*)memory;
-        new Span<byte>(format, 40).Clear();
-        *(ushort*)format = 0xFFFE;
-        *(ushort*)(format + 2) = (ushort)channels;
-        *(uint*)(format + 4) = (uint)rate;
-        *(uint*)(format + 8) = (uint)(rate * channels * bits / 8);
-        *(ushort*)(format + 12) = (ushort)(channels * bits / 8);
-        *(ushort*)(format + 14) = (ushort)bits;
-        *(ushort*)(format + 16) = 22;
-        *(ushort*)(format + 18) = (ushort)bits;
-        *(uint*)(format + 20) = channels == 1 ? 4u : 3u;
-        *(Guid*)(format + 24) = floating ? new Guid("00000003-0000-0010-8000-00aa00389b71") : new Guid("00000001-0000-0010-8000-00aa00389b71");
+        nint memory = AllocateTaskMemory(WaveFormat.ExtensibleSize);
+        WaveFormat.WriteExtensible(new Span<byte>((void*)memory, WaveFormat.ExtensibleSize), rate, channels, bits, floating);
         return memory;
     }
 
@@ -134,10 +123,18 @@ internal static unsafe partial class ComNative
     [LibraryImport("ole32", EntryPoint = "CoCreateInstance")]
     internal static partial int CoCreateInstance(Guid* clsid, nint outer, uint context, Guid* iid, nint* instance);
 
+    /// <summary>Joins the calling thread to the multithreaded COM apartment (CoInitializeEx, COINIT_MULTITHREADED).</summary>
+    /// <returns>The HRESULT: S_OK and S_FALSE each take one reference that <see cref="Uninitialize"/> releases.</returns>
+    internal static int InitializeMultithreaded() => CoInitializeEx(0, 0);
+
+    /// <summary>Releases one successful COM initialization on the calling thread.</summary>
+    [LibraryImport("ole32", EntryPoint = "CoUninitialize")]
+    internal static partial void Uninitialize();
+
     /// <summary>
-    /// The single point that depends on the pending ole32 CoTaskMemAlloc allowance (not yet approved): COM callers free
-    /// the GetId, GetMixFormat and ISpStreamFormat::GetFormat results with CoTaskMemFree, so they must come from the COM
-    /// task allocator. Every caller goes through <see cref="TaskString"/> or <see cref="TaskFormat"/>.
+    /// The single CoTaskMemAlloc call: COM callers free the GetId, GetMixFormat and ISpStreamFormat::GetFormat results with
+    /// CoTaskMemFree, so they must come from the COM task allocator. Every caller goes through <see cref="TaskString"/> or
+    /// <see cref="TaskFormat"/>.
     /// </summary>
     /// <param name="bytes">The size.</param>
     /// <returns>The memory.</returns>
@@ -146,6 +143,9 @@ internal static unsafe partial class ComNative
         nint memory = CoTaskMemAlloc(bytes);
         return memory != 0 ? memory : throw new InvalidOperationException("CoTaskMemAlloc returned no memory for a COM out parameter.");
     }
+
+    [LibraryImport("ole32", EntryPoint = "CoInitializeEx")]
+    private static partial int CoInitializeEx(nint reserved, uint flags);
 
     [LibraryImport("ole32", EntryPoint = "CoTaskMemAlloc")]
     private static partial nint CoTaskMemAlloc(nuint bytes);

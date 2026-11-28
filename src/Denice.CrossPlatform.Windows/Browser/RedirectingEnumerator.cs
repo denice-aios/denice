@@ -1,26 +1,22 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
-using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.Marshalling;
-using Denice.CrossPlatform.Browser;
+
+// S3251: the virtual endpoint hooks are implemented only by the redirection proof build; normal builds use the real endpoints.
+#pragma warning disable S3251
 
 namespace Denice.CrossPlatform.Windows.Browser;
 
 /// <summary>
 /// The DENICE IMMDeviceEnumerator Chromium receives from libcef.dll's redirected CoCreateInstance. Enumeration and
 /// notification registration go to the real enumerator; render devices from GetDefaultAudioEndpoint and GetDevice are
-/// wrapped so their IAudioClient is DENICE's. Capture devices stay real. With no render endpoint (hosted runners), the
-/// enumerator supplies one virtual default endpoint (proof build only).
+/// wrapped so their IAudioClient is DENICE's. Capture devices stay real.
 /// </summary>
 [GeneratedComClass]
-[System.Diagnostics.CodeAnalysis.SuppressMessage("Security", "S6640", Justification = "Audio redirection proof: COM out pointers are unmanaged.")]
+[System.Diagnostics.CodeAnalysis.SuppressMessage("Security", "S6640", Justification = "Browser audio redirection: COM out pointers are unmanaged.")]
 internal sealed unsafe partial class RedirectingEnumerator : IMMDeviceEnumerator
 {
-    /// <summary>The virtual endpoint's id.</summary>
-    internal const string VirtualId = "{0.0.0.00000000}.{denice-virtual-render-endpoint}";
-
     private const int Render = 0;
-    private const int All = 2;
     private readonly IMMDeviceEnumerator _real;
     private readonly TimeProvider _clock;
 
@@ -37,23 +33,7 @@ internal sealed unsafe partial class RedirectingEnumerator : IMMDeviceEnumerator
     public int EnumAudioEndpoints(int flow, uint stateMask, nint* devices)
     {
         int status = _real.EnumAudioEndpoints(flow, stateMask, devices);
-        uint* counted = stackalloc uint[1];
-        if (status == ComNative.Ok && *devices != 0)
-        {
-            _ = ComNative.Wrap<IMMDeviceCollection>(*devices).GetCount(counted);
-        }
-
-        uint count = counted[0];
-
-        AudioProofLog.Note($"IMMDeviceEnumerator.EnumAudioEndpoints flow {flow} mask 0x{stateMask:x} -> 0x{status:x8}, {count} real endpoints");
-        if (flow is Render or All && count == 0 && (stateMask & 1) != 0)
-        {
-            _ = ComNative.Release(*devices);
-            *devices = ComNative.Expose(new VirtualCollection(this), typeof(IMMDeviceCollection).GUID);
-            AudioProofLog.Count("virtual endpoint supplied in EnumAudioEndpoints");
-            return ComNative.Ok;
-        }
-
+        SupplyVirtualEndpoints(flow, stateMask, devices, ref status);
         return status;
     }
 
@@ -61,30 +41,26 @@ internal sealed unsafe partial class RedirectingEnumerator : IMMDeviceEnumerator
     public int GetDefaultAudioEndpoint(int flow, int role, nint* endpoint)
     {
         int status = _real.GetDefaultAudioEndpoint(flow, role, endpoint);
-        AudioProofLog.Note($"IMMDeviceEnumerator.GetDefaultAudioEndpoint flow {flow} role {role} -> 0x{status:x8}");
+        RedirectionDiagnostics.Note($"IMMDeviceEnumerator.GetDefaultAudioEndpoint flow {flow} role {role} -> 0x{status:x8}");
         if (flow != Render)
         {
             return status;
         }
 
-        if (status == ComNative.NotFound)
-        {
-            AudioProofLog.Count("virtual endpoint supplied as default");
-            *endpoint = Virtual();
-            return ComNative.Ok;
-        }
-
-        return status == ComNative.Ok ? WrapInPlace(endpoint) : status;
+        bool supplied = false;
+        SupplyVirtualDefault(endpoint, ref status, ref supplied);
+        return status != ComNative.Ok || supplied ? status : WrapInPlace(endpoint);
     }
 
     /// <inheritdoc />
     public int GetDevice(nint id, nint* device)
     {
         string name = id == 0 ? string.Empty : new string((char*)id);
-        AudioProofLog.Note("IMMDeviceEnumerator.GetDevice " + name);
-        if (string.Equals(name, VirtualId, StringComparison.Ordinal))
+        RedirectionDiagnostics.Note("IMMDeviceEnumerator.GetDevice " + name);
+        bool supplied = false;
+        SupplyVirtualDevice(name, device, ref supplied);
+        if (supplied)
         {
-            *device = Virtual();
             return ComNative.Ok;
         }
 
@@ -112,37 +88,36 @@ internal sealed unsafe partial class RedirectingEnumerator : IMMDeviceEnumerator
     /// <inheritdoc />
     public int UnregisterEndpointNotificationCallback(nint client) => _real.UnregisterEndpointNotificationCallback(client);
 
-    /// <summary>Creates the virtual endpoint's COM pointer.</summary>
-    /// <returns>The IMMDevice.</returns>
-    internal nint Virtual() => ComNative.Expose(new RedirectingDevice(null, VirtualId, _clock), typeof(IMMDevice).GUID);
-
     private int WrapInPlace(nint* device)
     {
         nint real = *device;
         nint* id = stackalloc nint[1];
+        id[0] = 0;
         IMMDevice wrapped = ComNative.Wrap<IMMDevice>(real);
         _ = wrapped.GetId(id);
         string name = id[0] == 0 ? string.Empty : new string((char*)id[0]);
         *device = ComNative.Expose(new RedirectingDevice(wrapped, name, _clock), typeof(IMMDevice).GUID);
         _ = ComNative.Release(real);
-        AudioProofLog.Count("render endpoints wrapped");
+        RedirectionDiagnostics.Count("render endpoints wrapped");
         return ComNative.Ok;
     }
 
-    /// <summary>The one-device collection returned when the system has no render endpoint.</summary>
-    [GeneratedComClass]
-    private sealed partial class VirtualCollection(RedirectingEnumerator owner) : IMMDeviceCollection
-    {
-        public int GetCount(uint* count)
-        {
-            *count = 1;
-            return ComNative.Ok;
-        }
+    /// <summary>Proof build only: replaces an empty render endpoint collection with the one virtual endpoint.</summary>
+    /// <param name="flow">The data flow asked for.</param>
+    /// <param name="stateMask">The device states asked for.</param>
+    /// <param name="devices">The collection returned.</param>
+    /// <param name="status">The HRESULT returned.</param>
+    partial void SupplyVirtualEndpoints(int flow, uint stateMask, nint* devices, ref int status);
 
-        public int Item(uint index, nint* device)
-        {
-            *device = index == 0 ? owner.Virtual() : 0;
-            return index == 0 ? ComNative.Ok : unchecked((int)0x80070057);
-        }
-    }
+    /// <summary>Proof build only: supplies the virtual endpoint when the system has no default render endpoint.</summary>
+    /// <param name="endpoint">The endpoint returned.</param>
+    /// <param name="status">The HRESULT returned.</param>
+    /// <param name="supplied">Set when the virtual endpoint was supplied, which is not wrapped again.</param>
+    partial void SupplyVirtualDefault(nint* endpoint, ref int status, ref bool supplied);
+
+    /// <summary>Proof build only: returns the virtual endpoint for its own id.</summary>
+    /// <param name="id">The endpoint id asked for.</param>
+    /// <param name="device">The device returned.</param>
+    /// <param name="supplied">Set when the virtual endpoint was supplied.</param>
+    partial void SupplyVirtualDevice(string id, nint* device, ref bool supplied);
 }

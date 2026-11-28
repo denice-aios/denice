@@ -7,7 +7,7 @@ namespace Denice.CrossPlatform.Windows.Browser;
 
 /// <summary>IMMDevice, in vtable order.</summary>
 [GeneratedComInterface]
-[System.Diagnostics.CodeAnalysis.SuppressMessage("Security", "S6640", Justification = "Audio redirection proof: the COM signature takes unmanaged pointers.")]
+[System.Diagnostics.CodeAnalysis.SuppressMessage("Security", "S6640", Justification = "Browser audio redirection: the COM signature takes unmanaged pointers.")]
 [Guid("D666063F-1587-4E43-81F1-B948E807363F")]
 internal unsafe partial interface IMMDevice
 {

@@ -4,6 +4,9 @@ using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.Marshalling;
 using Denice.CrossPlatform.Browser;
 
+// S3251: the diagnostic hooks are implemented only by the redirection proof build.
+#pragma warning disable S3251
+
 namespace Denice.CrossPlatform.Windows.Browser;
 
 /// <summary>
@@ -16,19 +19,20 @@ namespace Denice.CrossPlatform.Windows.Browser;
 /// let the page's output clock run ahead of the mix (run 46174966091).
 /// </summary>
 [GeneratedComClass]
-[System.Diagnostics.CodeAnalysis.SuppressMessage("Security", "S6640", Justification = "Audio redirection proof: WASAPI buffers and formats are unmanaged.")]
+[System.Diagnostics.CodeAnalysis.SuppressMessage("Security", "S6640", Justification = "Browser audio redirection: WASAPI buffers and formats are unmanaged.")]
 internal sealed unsafe partial class WasapiRedirectedClient : IAudioClient, IAudioRenderClient, IAudioClock, IRedirectedSource, IDisposable
 {
     private const uint EventCallback = 0x00040000;
     private const uint SilentBuffer = 0x2;
     private const int UnsupportedFormat = unchecked((int)0x88890008);
     private const int NotInitialized = unchecked((int)0x88890001);
+    private const int AlreadyInitialized = unchecked((int)0x88890002);
+    private const int BufferTooLarge = unchecked((int)0x88890006);
+    private const int InvalidSize = unchecked((int)0x88890011);
     private const int MinimumBufferFrames = MixerCore.SampleRate / 25;
-    private const int PositionHistory = 64;
     private readonly RedirectedRing _ring = new(MixerCore.SampleRate * 2);
     private readonly TimeProvider _clock;
     private readonly string _device;
-    private readonly PositionAnswer[] _positions = new PositionAnswer[PositionHistory];
     private nint _buffer;
     private uint _bufferFrames;
     private int _channels;
@@ -36,12 +40,6 @@ internal sealed unsafe partial class WasapiRedirectedClient : IAudioClient, IAud
     private bool _floating;
     private BorrowedEvent? _event;
     private volatile bool _started;
-
-    // Diagnostic only (the final-tail clock question): the last answers given to Chromium's IAudioClock.GetPosition,
-    // written to the log at Stop. No behaviour depends on them.
-    private long _positionCalls;
-    private long _released;
-    private long _releasedSounding;
     private long _counter;
     private long _positionBase;
 
@@ -60,10 +58,15 @@ internal sealed unsafe partial class WasapiRedirectedClient : IAudioClient, IAud
     /// <inheritdoc />
     public int Initialize(int shareMode, uint flags, long bufferDuration, long periodicity, nint format, Guid* session)
     {
-        AudioProofLog.Count("IAudioClient.Initialize");
+        RedirectionDiagnostics.Count("IAudioClient.Initialize");
+        if (_bufferFrames != 0)
+        {
+            return AlreadyInitialized;
+        }
+
         if (shareMode != 0 || !ReadFormat(format))
         {
-            AudioProofLog.Note($"IAudioClient.Initialize refused: share mode {shareMode}, {DescribeFormat(format)}");
+            RedirectionDiagnostics.Note($"IAudioClient.Initialize refused: share mode {shareMode}, {DescribeFormat(format)}");
             return UnsupportedFormat;
         }
 
@@ -73,7 +76,7 @@ internal sealed unsafe partial class WasapiRedirectedClient : IAudioClient, IAud
         _bufferFrames = (uint)Math.Clamp(bufferDuration * MixerCore.SampleRate / 10_000_000, MinimumBufferFrames, MixerCore.SampleRate);
         _ring.PrebufferFrames = MinimumBufferFrames / 2;
         _buffer = Marshal.AllocHGlobal((int)_bufferFrames * _channels * (_bits / 8));
-        AudioProofLog.Note($"IAudioClient.Initialize on {_device}: flags 0x{flags:x} (event-driven={(flags & EventCallback) != 0}), buffer {bufferDuration} -> {_bufferFrames} frames, period {periodicity}, {DescribeFormat(format)}");
+        RedirectionDiagnostics.Note($"IAudioClient.Initialize on {_device}: flags 0x{flags:x} (event-driven={(flags & EventCallback) != 0}), buffer {bufferDuration} -> {_bufferFrames} frames, period {periodicity}, {DescribeFormat(format)}");
         Mixer?.Register(this);
         return ComNative.Ok;
     }
@@ -108,7 +111,7 @@ internal sealed unsafe partial class WasapiRedirectedClient : IAudioClient, IAud
         }
 
         bool supported = shareMode == 0 && IsMixable(format);
-        AudioProofLog.Note($"IAudioClient.IsFormatSupported {DescribeFormat(format)} -> {supported}");
+        RedirectionDiagnostics.Note($"IAudioClient.IsFormatSupported {DescribeFormat(format)} -> {supported}");
         return supported ? ComNative.Ok : UnsupportedFormat;
     }
 
@@ -139,7 +142,7 @@ internal sealed unsafe partial class WasapiRedirectedClient : IAudioClient, IAud
     public int Start()
     {
         _started = true;
-        AudioProofLog.Note("IAudioClient.Start on " + _device);
+        RedirectionDiagnostics.Note("IAudioClient.Start on " + _device);
         return ComNative.Ok;
     }
 
@@ -147,21 +150,18 @@ internal sealed unsafe partial class WasapiRedirectedClient : IAudioClient, IAud
     public int Stop()
     {
         _started = false;
-        AudioProofLog.Note($"IAudioClient.Stop on {_device} at {HostMilliseconds():F1} ms: {Accounting()}, underruns {_ring.Underruns}");
-        LogPositionHistory();
+        NoteStopped();
         return ComNative.Ok;
     }
 
     /// <inheritdoc />
     public int Reset()
     {
-        long discarded = _ring.Pending;
-        long discardedSounding = _ring.PendingSounding;
+        NoteReset();
         _ring.RequestFlush();
 
         // Chromium resets only a stopped stream, so nothing is mixed while the base moves.
         Interlocked.Exchange(ref _positionBase, _ring.Mixed);
-        AudioProofLog.Note($"IAudioClient.Reset on {_device} at {HostMilliseconds():F1} ms: discarded {discarded} queued frames ({discardedSounding} sounding); {Accounting()}");
         return ComNative.Ok;
     }
 
@@ -178,27 +178,38 @@ internal sealed unsafe partial class WasapiRedirectedClient : IAudioClient, IAud
     {
         *service = 0;
         Guid asked = *iid;
-        AudioProofLog.Count("IAudioClient.GetService " + asked);
+        RedirectionDiagnostics.Count("IAudioClient.GetService " + asked);
         if (asked == typeof(IAudioRenderClient).GUID || asked == typeof(IAudioClock).GUID)
         {
             *service = ComNative.Expose(this, asked);
             return ComNative.Ok;
         }
 
-        AudioProofLog.Note("IAudioClient.GetService E_NOINTERFACE for " + asked);
+        RedirectionDiagnostics.Note("IAudioClient.GetService E_NOINTERFACE for " + asked);
         return ComNative.NoInterface;
     }
 
     /// <inheritdoc />
     public int GetBuffer(uint frames, nint* data)
     {
+        if (_bufferFrames == 0)
+        {
+            *data = 0;
+            return NotInitialized;
+        }
+
         *data = _buffer;
-        return frames <= _bufferFrames ? ComNative.Ok : unchecked((int)0x88890006);
+        return frames <= _bufferFrames ? ComNative.Ok : BufferTooLarge;
     }
 
     /// <inheritdoc />
     public int ReleaseBuffer(uint frames, uint flags)
     {
+        if (frames > _bufferFrames)
+        {
+            return InvalidSize;
+        }
+
         int count = (int)frames;
         float[] left = new float[count];
         float[] right = new float[count];
@@ -212,17 +223,10 @@ internal sealed unsafe partial class WasapiRedirectedClient : IAudioClient, IAud
         }
         else
         {
-            AudioProofLog.Count("ReleaseBuffer AUDCLNT_BUFFERFLAGS_SILENT");
+            RedirectionDiagnostics.Count("ReleaseBuffer AUDCLNT_BUFFERFLAGS_SILENT");
         }
 
-        long sounding = 0;
-        for (int frame = 0; frame < count; frame++)
-        {
-            sounding += left[frame] != 0 || right[frame] != 0 ? 1 : 0;
-        }
-
-        Interlocked.Add(ref _released, count);
-        Interlocked.Add(ref _releasedSounding, sounding);
+        NoteReleased(left, right);
         _ = _ring.Write(left, right);
         return ComNative.Ok;
     }
@@ -245,8 +249,7 @@ internal sealed unsafe partial class WasapiRedirectedClient : IAudioClient, IAud
             *counter = (ulong)reportedCounter;
         }
 
-        long call = Interlocked.Increment(ref _positionCalls) - 1;
-        _positions[call % PositionHistory] = new PositionAnswer(HostMilliseconds(), mixed, reportedCounter / 10_000.0, _ring.Written, _ring.Pending);
+        NotePosition(mixed, reportedCounter);
         return ComNative.Ok;
     }
 
@@ -283,31 +286,21 @@ internal sealed unsafe partial class WasapiRedirectedClient : IAudioClient, IAud
         }
     }
 
-    private static bool IsMixable(nint format)
-    {
-        WaveFormat wave = WaveFormat.Read(format);
-        return wave.Rate == MixerCore.SampleRate && wave.Channels is >= 1 and <= 8 && ((wave.Floating && wave.Bits == 32) || (!wave.Floating && wave.Bits == 16));
-    }
+    private static bool IsMixable(nint format) => format != 0 && ReadWaveFormat(format).IsMixable(MixerCore.SampleRate);
 
-    private static string DescribeFormat(nint format)
-    {
-        if (format == 0)
-        {
-            return "no format";
-        }
+    private static string DescribeFormat(nint format) => format == 0 ? "no format" : ReadWaveFormat(format).Describe();
 
-        WaveFormat wave = WaveFormat.Read(format);
-        return $"format tag 0x{wave.Tag:x}, {wave.Rate} Hz, {wave.Channels} ch, {wave.Bits} bit, float={wave.Floating}";
-    }
+    private static WaveFormat ReadWaveFormat(nint format) =>
+        WaveFormat.Read(new ReadOnlySpan<byte>((void*)format, WaveFormat.SizeOf(*(ushort*)format)));
 
     private bool ReadFormat(nint format)
     {
-        if (format == 0 || !IsMixable(format))
+        if (!IsMixable(format))
         {
             return false;
         }
 
-        WaveFormat wave = WaveFormat.Read(format);
+        WaveFormat wave = ReadWaveFormat(format);
         _channels = wave.Channels;
         _bits = wave.Bits;
         _floating = wave.Floating;
@@ -316,48 +309,19 @@ internal sealed unsafe partial class WasapiRedirectedClient : IAudioClient, IAud
 
     private float Sample(int index) => _floating ? ((float*)_buffer)[index] : ((short*)_buffer)[index] / 32768f;
 
-    /// <summary>Writes the last GetPosition answers: when asked, the position and counter returned, and the frames written
-    /// and still queued at that moment. A position that stays below written minus queued would mean frames were reported
-    /// before they were mixed.</summary>
-    private void LogPositionHistory()
-    {
-        long calls = Interlocked.Read(ref _positionCalls);
-        long first = Math.Max(0, calls - PositionHistory);
-        var lines = new System.Text.StringBuilder();
-        for (long call = first; call < calls; call++)
-        {
-            PositionAnswer answer = _positions[call % PositionHistory];
-            _ = lines.Append(System.Globalization.CultureInfo.InvariantCulture, $"\n  GetPosition #{call} at {answer.HostMilliseconds:F1} ms: position {answer.Position}, counter {answer.CounterMilliseconds:F1} ms, written {answer.Written}, queued {answer.Queued}");
-        }
+    /// <summary>Proof build only: logs the stream's accounting at Stop.</summary>
+    partial void NoteStopped();
 
-        AudioProofLog.Note($"IAudioClient.GetPosition history on {_device} ({calls} calls, last {calls - first}):{lines}");
-    }
+    /// <summary>Proof build only: logs the frames a Reset discards.</summary>
+    partial void NoteReset();
 
-    /// <summary>Released, mixed and queued frames of this stream, each with its sounding count.</summary>
-    private string Accounting() =>
-        $"released {Interlocked.Read(ref _released)} ({Interlocked.Read(ref _releasedSounding)} sounding), mixed {_ring.Mixed} ({_ring.MixedSounding} sounding), queued {_ring.Pending} ({_ring.PendingSounding} sounding)";
+    /// <summary>Proof build only: counts the released and sounding frames.</summary>
+    /// <param name="left">The released left channel.</param>
+    /// <param name="right">The released right channel.</param>
+    partial void NoteReleased(float[] left, float[] right);
 
-    private double HostMilliseconds() => _clock.GetTimestamp() * 1000.0 / _clock.TimestampFrequency;
-
-    /// <summary>The fields of a WAVEFORMATEX or WAVEFORMATEXTENSIBLE the client needs.</summary>
-    [StructLayout(LayoutKind.Auto)]
-    private readonly record struct WaveFormat(int Tag, int Channels, int Rate, int Bits, bool Floating)
-    {
-        internal static WaveFormat Read(nint format)
-        {
-            byte* data = (byte*)format;
-            int tag = *(ushort*)data;
-            bool floating = tag == 3 || (tag == 0xFFFE && (*(Guid*)(data + 24)).ToString().StartsWith("00000003", StringComparison.Ordinal));
-            return new WaveFormat(tag, *(ushort*)(data + 2), (int)*(uint*)(data + 4), *(ushort*)(data + 14), floating);
-        }
-    }
-
-    /// <summary>One GetPosition answer, for the diagnostic history.</summary>
-    /// <param name="HostMilliseconds">When Chromium asked, on the host clock.</param>
-    /// <param name="Position">The position returned (frames mixed since the last Reset).</param>
-    /// <param name="CounterMilliseconds">The QPC counter returned, in milliseconds.</param>
-    /// <param name="Written">Frames Chromium had released by then.</param>
-    /// <param name="Queued">Frames released but not yet mixed by then.</param>
-    [StructLayout(LayoutKind.Auto)]
-    private readonly record struct PositionAnswer(double HostMilliseconds, long Position, double CounterMilliseconds, long Written, long Queued);
+    /// <summary>Proof build only: keeps the GetPosition answer for the history logged at Stop.</summary>
+    /// <param name="position">The position returned.</param>
+    /// <param name="counter">The QPC counter returned, in 100 ns units.</param>
+    partial void NotePosition(long position, long counter);
 }

@@ -88,11 +88,21 @@ internal static class DesktopNativeInterop
     // integration Tim requested, whose canonical amendment document-e8a1790a… (revision 48d44038…) is not yet delivered or
     // approved. Only the per-OS Browser area may import AudioToolbox, the dyld image walk and vm_protect, to redirect the
     // browser engine's audio output into the application's own mixer.
+    // Windows: the normal-build allowance of production-audio-core (production-audio-amendment.md, approved 2026-11-28,
+    // "Analyzer allowances become normal-build Browser allowances, name by name"): DENICE's own ole32 CoCreateInstance for
+    // the device enumerator and SAPI voice, CoTaskMemAlloc for COM out parameters, and kernel32 VirtualProtect to rewrite
+    // libcef.dll's import slots. GetModuleHandleW is already a Windows desktop entry point.
     private static bool IsBrowserAudioImport(string area, string assembly, string library, string entryPoint)
     {
         if (!string.Equals(area, assembly + ".Browser", StringComparison.Ordinal))
         {
             return false;
+        }
+
+        if (string.Equals(assembly, "Denice.CrossPlatform.Windows", StringComparison.Ordinal))
+        {
+            return (library is "ole32" && entryPoint is "CoCreateInstance" or "CoTaskMemAlloc")
+                || (library is "kernel32" && entryPoint is "VirtualProtect");
         }
 
         return library is "/System/Library/Frameworks/AudioToolbox.framework/AudioToolbox"
@@ -118,9 +128,10 @@ internal static class DesktopNativeInterop
                 || (library is "libasound.so.2" && entryPoint.StartsWith("snd_pcm_", StringComparison.Ordinal));
         }
 
+        // Windows: the proof's own diagnostics resolve MMDevAPI ordinal 17 by GetProcAddress; the rest is the normal-build
+        // allowance above.
         return string.Equals(assembly, "Denice.CrossPlatform.Windows", StringComparison.Ordinal)
-            && ((library is "kernel32" && entryPoint is "VirtualProtect" or "GetProcAddress")
-                || (library is "ole32" && entryPoint is "CoCreateInstance" or "CoTaskMemAlloc"));
+            && library is "kernel32" && entryPoint is "GetProcAddress";
     }
 
     private static bool IsWindowsEntryPoint(string library, string entryPoint) =>

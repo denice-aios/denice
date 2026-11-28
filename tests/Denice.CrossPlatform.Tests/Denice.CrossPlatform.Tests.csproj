@@ -78,8 +78,12 @@
   <!-- The proofs' pure product pieces (queue, PCM arithmetic, speech burst timing) live in the Linux proof library, linked
        into the Windows one. Where the referenced implementation does not contain them (every normal build, and macOS),
        the tests compile the same source themselves, so these pure tests run on every leg, this Mac included. -->
-  <ItemGroup Condition="'$(DeniceAudioRedirectionProof)' != 'true' or $(DenicePlatformRid.StartsWith('osx')) or ('$(DenicePlatformRid)' == '' and $([MSBuild]::IsOSPlatform('OSX')))">
+  <!-- The Windows library compiles the redirected-stream queue in every build (production-audio-core), so only other
+       targets compile it here. -->
+  <ItemGroup Condition="('$(DeniceAudioRedirectionProof)' != 'true' or $(DenicePlatformRid.StartsWith('osx')) or ('$(DenicePlatformRid)' == '' and $([MSBuild]::IsOSPlatform('OSX')))) and !$(DenicePlatformRid.StartsWith('win')) and !('$(DenicePlatformRid)' == '' and $([MSBuild]::IsOSPlatform('Windows')))">
     <Compile Include="../../src/Denice.CrossPlatform.Linux/Browser/Proof/Shared/RedirectedRing.cs" Link="AudioProof/Pure/RedirectedRing.cs" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(DeniceAudioRedirectionProof)' != 'true' or $(DenicePlatformRid.StartsWith('osx')) or ('$(DenicePlatformRid)' == '' and $([MSBuild]::IsOSPlatform('OSX')))">
     <Compile Include="../../src/Denice.CrossPlatform.Linux/Browser/Proof/Shared/PcmMath.cs" Link="AudioProof/Pure/PcmMath.cs" />
     <Compile Include="../../src/Denice.CrossPlatform.Linux/Browser/Proof/Shared/SpeechBurstTracker.cs" Link="AudioProof/Pure/SpeechBurstTracker.cs" />
     <Compile Include="../../src/Denice.CrossPlatform.Linux/Browser/Proof/Shared/AlsaPacing.cs" Link="AudioProof/Pure/AlsaPacing.cs" />

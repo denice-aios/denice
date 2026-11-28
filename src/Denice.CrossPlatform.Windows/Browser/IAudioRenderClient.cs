@@ -7,7 +7,7 @@ namespace Denice.CrossPlatform.Windows.Browser;
 
 /// <summary>IAudioRenderClient, in vtable order.</summary>
 [GeneratedComInterface]
-[System.Diagnostics.CodeAnalysis.SuppressMessage("Security", "S6640", Justification = "Audio redirection proof: the COM signature takes unmanaged pointers.")]
+[System.Diagnostics.CodeAnalysis.SuppressMessage("Security", "S6640", Justification = "Browser audio redirection: the COM signature takes unmanaged pointers.")]
 [Guid("F294ACFC-3146-4483-A7BF-ADDCA7C260E2")]
 internal unsafe partial interface IAudioRenderClient
 {

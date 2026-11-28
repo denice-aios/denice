@@ -7,7 +7,7 @@ namespace Denice.CrossPlatform.Windows.Browser;
 
 /// <summary>IAudioClock, in vtable order.</summary>
 [GeneratedComInterface]
-[System.Diagnostics.CodeAnalysis.SuppressMessage("Security", "S6640", Justification = "Audio redirection proof: the COM signature takes unmanaged pointers.")]
+[System.Diagnostics.CodeAnalysis.SuppressMessage("Security", "S6640", Justification = "Browser audio redirection: the COM signature takes unmanaged pointers.")]
 [Guid("CD63314F-3FBA-4a1b-812C-EF96358728E7")]
 internal unsafe partial interface IAudioClock
 {

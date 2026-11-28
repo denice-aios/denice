@@ -1,16 +1,23 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System.Diagnostics.CodeAnalysis;
+using Denice.CrossPlatform.Recording;
 using SharpGen.Runtime;
 using Vortice.Direct3D11;
 using Vortice.MediaFoundation;
 
 namespace Denice.CrossPlatform.Windows.Recording;
 
-/// <summary>Encodes GPU video through a hardware H.264 MFT. Product audio integration remains separate.</summary>
-internal sealed class WindowsVideoRecorder : IDisposable
+/// <summary>
+/// Encodes GPU video through a hardware H.264 MFT and the browser's mixed audio as an AAC track on the same sink writer
+/// (production-audio-core). Audio packets are placed on the shared <see cref="RecordingAudioTimeline"/> from the
+/// recording's origin; while no browser audio stream is active, video time is recorded as silence.
+/// </summary>
+internal sealed class WindowsVideoRecorder : IRecorderAudio, IDisposable
 {
     private const int Capacity = 8;
+    private const int FramesPerSecond = 60;
+    private const uint AacBytesPerSecond = 16_000;
     [SuppressMessage("Usage", "CA2213", Justification = "SampleRelease disposes the semaphore after native callback ownership ends.")]
     private readonly SemaphoreSlim _slots = new(Capacity, Capacity);
     private readonly Thread _thread = Thread.CurrentThread;
@@ -18,12 +25,15 @@ internal sealed class WindowsVideoRecorder : IDisposable
     private readonly uint _width;
     private readonly uint _height;
     private readonly SampleRelease _release;
+    private readonly RecordingAudioTimeline _audioTimeline;
+    private WindowsRecordedAudio? _audio;
     private WindowsVideoConverter? _converter;
     private IMFDXGIDeviceManager? _manager;
     private IMFByteStream? _stream;
     private IMFSinkWriter? _writer;
     private ID3D11Texture2D? _previous;
     private int _videoStream;
+    private int _audioStream;
     private MfNative.Session? _session;
     private bool _disposed;
     private bool _finished;
@@ -35,10 +45,17 @@ internal sealed class WindowsVideoRecorder : IDisposable
         _width = width;
         _height = height;
         _release = new SampleRelease(_slots, clock);
+        _audioTimeline = RecordingAudioTimeline.Create(() => clock.GetElapsedTime(OriginTimestamp));
     }
+
+    /// <summary>Gets the monotonic origin shared by video frame slots and audio.</summary>
+    internal long OriginTimestamp { get; private set; }
 
     /// <summary>Gets the number of encoded samples, including repeated frames.</summary>
     internal long FramesWritten => _nextFrame;
+
+    /// <summary>Gets the audio sample frames written to the AAC track, silence included.</summary>
+    internal long AudioFramesWritten => _audio?.WrittenPosition ?? 0;
 
     /// <summary>Gets the hardware encoder's device link from its MFT attributes.</summary>
     internal string HardwareEncoder { get; private set; } = string.Empty;
@@ -65,6 +82,41 @@ internal sealed class WindowsVideoRecorder : IDisposable
         _session?.Dispose();
     }
 
+    /// <inheritdoc />
+    public void BeginAudioStream()
+    {
+        RequireThread();
+        _audioTimeline.BeginStream();
+    }
+
+    /// <inheritdoc />
+    public void EndAudioStream()
+    {
+        RequireThread();
+        _audioTimeline.EndStream();
+    }
+
+    /// <inheritdoc />
+    public void AppendAudio(nint planarFloatPointers, int channels, int frames, int sampleRate, long ptsMilliseconds)
+    {
+        RequireThread();
+        if (_disposed || _finished || _audio is null)
+        {
+            return;
+        }
+
+        long position = _audioTimeline.Place(ptsMilliseconds, frames, sampleRate);
+        try
+        {
+            _audio.Append(planarFloatPointers, channels, frames, sampleRate, position);
+            _audioTimeline.Advance(position, frames);
+        }
+        catch (IOException exception)
+        {
+            throw new IOException($"{exception.Message} Audio packet: channels={channels}, frames={frames}, rate={sampleRate}, pts={ptsMilliseconds}, position={position}. {_audioTimeline.Describe()}", exception);
+        }
+    }
+
     /// <summary>Creates a video encoder for an unused output path without a software fallback.</summary>
     /// <param name="path">The new MP4 destination.</param>
     /// <param name="device">The compositor's multithread-protected hardware device.</param>
@@ -87,6 +139,74 @@ internal sealed class WindowsVideoRecorder : IDisposable
         }
     }
 
+    /// <summary>
+    /// Adds the recording's AAC track, 48 kHz stereo at 128 kbit/s from 16-bit PCM input, to a sink writer before it begins
+    /// writing. A track that cannot be created fails the recording's start with an error naming it: there is no video-only
+    /// fallback.
+    /// </summary>
+    /// <param name="writer">The sink writer.</param>
+    /// <returns>The audio stream index.</returns>
+    /// <exception cref="IOException">Media Foundation cannot create the AAC track.</exception>
+    internal static int AddAudioStream(IMFSinkWriter writer)
+    {
+        ArgumentNullException.ThrowIfNull(writer);
+        try
+        {
+            using IMFMediaType output = CreateAudioType(AudioFormatGuids.Aac);
+            output.Set(MediaTypeAttributeKeys.AudioAvgBytesPerSecond, AacBytesPerSecond).CheckError();
+            int stream = writer.AddStream(output);
+            using IMFMediaType input = CreateAudioType(AudioFormatGuids.Pcm);
+            input.Set(MediaTypeAttributeKeys.AudioBlockAlignment, (uint)(WindowsRecordedAudio.Channels * sizeof(short))).CheckError();
+            input.Set(MediaTypeAttributeKeys.AudioAvgBytesPerSecond, (uint)(RecordingAudioTimeline.SampleRate * WindowsRecordedAudio.Channels * sizeof(short))).CheckError();
+            writer.SetInputMediaType(stream, input, null!);
+            return stream;
+        }
+        catch (SharpGenException exception)
+        {
+            throw new IOException($"Recording could not start: Media Foundation could not create the AAC audio track (48 kHz stereo): {exception.Message}", exception);
+        }
+    }
+
+    /// <summary>Writes interleaved 16-bit stereo PCM to a sink writer's audio stream at its sample position.</summary>
+    /// <param name="writer">The sink writer.</param>
+    /// <param name="stream">The audio stream index.</param>
+    /// <param name="samples">The interleaved samples; only the first <paramref name="frames"/> frames are written.</param>
+    /// <param name="frames">The sample frames.</param>
+    /// <param name="position">The first sample position on the recording's 48 kHz timeline.</param>
+    /// <exception cref="IOException">Media Foundation rejected the samples.</exception>
+    [SuppressMessage("Security", "S6640", Justification = "Recording audio: the samples are copied into the locked Media Foundation buffer.")]
+    internal static unsafe void WriteAudioSamples(IMFSinkWriter writer, int stream, short[] samples, int frames, long position)
+    {
+        ArgumentNullException.ThrowIfNull(writer);
+        ArgumentNullException.ThrowIfNull(samples);
+        int count = checked(frames * WindowsRecordedAudio.Channels);
+        int bytes = count * sizeof(short);
+        try
+        {
+            using IMFMediaBuffer buffer = MediaFactory.MFCreateMemoryBuffer(bytes);
+            buffer.Lock(out nint data, out _, out _);
+            try
+            {
+                samples.AsSpan(0, count).CopyTo(new Span<short>((void*)data, count));
+            }
+            finally
+            {
+                buffer.Unlock();
+            }
+
+            buffer.CurrentLength = bytes;
+            using IMFSample sample = MediaFactory.MFCreateSample();
+            sample.AddBuffer(buffer);
+            sample.SampleTime = checked(position * 10_000_000 / RecordingAudioTimeline.SampleRate);
+            sample.SampleDuration = checked(((position + frames) * 10_000_000 / RecordingAudioTimeline.SampleRate) - sample.SampleTime);
+            writer.WriteSample(stream, sample);
+        }
+        catch (SharpGenException exception)
+        {
+            throw new IOException("Media Foundation rejected recorded audio: " + exception.Message, exception);
+        }
+    }
+
     /// <summary>Converts the latest composition and fills earlier missed slots with the previous GPU image.</summary>
     /// <param name="presentation">The completed composition texture.</param>
     /// <param name="frameIndex">The elapsed 60 Hz recording slot.</param>
@@ -97,6 +217,11 @@ internal sealed class WindowsVideoRecorder : IDisposable
         if (_finished || frameIndex < _nextFrame)
         {
             throw new InvalidOperationException("Video recording received a non-monotonic frame or was already finalized.");
+        }
+
+        if (!_audioTimeline.IsStreamActive)
+        {
+            _audio!.AdvanceSilenceTo(RecordingAudioTimeline.FrameSamplePosition(frameIndex, FramesPerSecond));
         }
 
         if (_previous is not null)
@@ -141,7 +266,10 @@ internal sealed class WindowsVideoRecorder : IDisposable
             throw new IOException("The hardware encoder accepted no video frames.");
         }
 
+        _audio!.AdvanceSilenceTo(RecordingAudioTimeline.FrameSamplePosition(_nextFrame, FramesPerSecond));
+        _audio.Finish();
         _writer!.NotifyEndOfSegment(_videoStream);
+        _writer.NotifyEndOfSegment(_audioStream);
         _writer.Finalize();
         _finished = true;
     }
@@ -154,13 +282,32 @@ internal sealed class WindowsVideoRecorder : IDisposable
             type.Set(MediaTypeAttributeKeys.MajorType, MediaTypeGuids.Video).CheckError();
             type.Set(MediaTypeAttributeKeys.Subtype, subtype).CheckError();
             type.Set(MediaTypeAttributeKeys.FrameSize, MediaFactory.PackSize(width, height)).CheckError();
-            type.Set(MediaTypeAttributeKeys.FrameRate, MediaFactory.PackRatio(60, 1)).CheckError();
+            type.Set(MediaTypeAttributeKeys.FrameRate, MediaFactory.PackRatio(FramesPerSecond, 1)).CheckError();
             type.Set(MediaTypeAttributeKeys.PixelAspectRatio, MediaFactory.PackRatio(1, 1)).CheckError();
             type.Set(MediaTypeAttributeKeys.InterlaceMode, 2u).CheckError();
             type.Set(MediaTypeAttributeKeys.VideoPrimaries, 2u).CheckError();
             type.Set(MediaTypeAttributeKeys.TransferFunction, 5u).CheckError();
             type.Set(MediaTypeAttributeKeys.YuvMatrix, 1u).CheckError();
             type.Set(MediaTypeAttributeKeys.VideoNominalRange, 1u).CheckError();
+            return type;
+        }
+        catch
+        {
+            type.Dispose();
+            throw;
+        }
+    }
+
+    private static IMFMediaType CreateAudioType(Guid subtype)
+    {
+        IMFMediaType type = MediaFactory.MFCreateMediaType();
+        try
+        {
+            type.Set(MediaTypeAttributeKeys.MajorType, MediaTypeGuids.Audio).CheckError();
+            type.Set(MediaTypeAttributeKeys.Subtype, subtype).CheckError();
+            type.Set(MediaTypeAttributeKeys.AudioSamplesPerSecond, (uint)RecordingAudioTimeline.SampleRate).CheckError();
+            type.Set(MediaTypeAttributeKeys.AudioNumChannels, (uint)WindowsRecordedAudio.Channels).CheckError();
+            type.Set(MediaTypeAttributeKeys.AudioBitsPerSample, 16u).CheckError();
             return type;
         }
         catch
@@ -194,9 +341,14 @@ internal sealed class WindowsVideoRecorder : IDisposable
         _videoStream = _writer.AddStream(output);
         using IMFMediaType input = CreateVideoType(VideoFormatGuids.NV12, _width, _height);
         _writer.SetInputMediaType(_videoStream, input, null!);
+        _audioStream = AddAudioStream(_writer);
+        _audio = WindowsRecordedAudio.Create(WriteAudio);
         _writer.BeginWriting();
         RequireHardwareEncoder();
+        OriginTimestamp = _clock.GetTimestamp();
     }
+
+    private void WriteAudio(short[] samples, int frames, long position) => WriteAudioSamples(_writer!, _audioStream, samples, frames, position);
 
     private void RequireHardwareEncoder()
     {

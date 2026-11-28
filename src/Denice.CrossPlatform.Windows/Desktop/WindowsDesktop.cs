@@ -4,18 +4,26 @@ using System.Globalization;
 using Denice.Abstractions.Contracts;
 using Denice.CrossPlatform.Browser;
 using Denice.CrossPlatform.Desktop;
+using Denice.CrossPlatform.Recording;
+using Denice.CrossPlatform.Windows.Browser;
 using SkiaSharp;
 using Xilium.CefGlue;
 
 namespace Denice.CrossPlatform.Windows.Desktop;
 
-/// <summary>Owns the Win32 window, hardware compositor and shared CEF lifetime.</summary>
+/// <summary>
+/// Owns the Win32 window, hardware compositor, browser mixer and shared CEF lifetime. The mixer plays before the browser
+/// starts and is released after CEF shutdown; its drained audio goes to the active recorder through the shared
+/// <see cref="RecorderAudioForwarder"/>.
+/// </summary>
 internal sealed class WindowsDesktop : IPlatformDesktop, IPlatformBrowserFrameSink, IPlatformBrowserAudioSink, IDisposable
 {
     private readonly Lock _graphics = new();
+    private readonly Lock _recording = new();
     private readonly IPlatformBrowser _browser;
+    private readonly WindowsBrowserAudio _audio;
     private readonly BrowserGpuCopyTermination _termination;
-    private string? _audioError;
+    private readonly RecorderAudioForwarder _recorderAudio;
     private WindowsWindow? _window;
     private WindowsGpuContext? _context;
     private WindowsSharedFrame? _view;
@@ -30,17 +38,19 @@ internal sealed class WindowsDesktop : IPlatformDesktop, IPlatformBrowserFrameSi
     private long _frames;
     private bool _cleanupFailed;
 
-    private WindowsDesktop(IPlatformBrowser browser, BrowserGpuCopyTermination termination)
+    private WindowsDesktop(IPlatformBrowser browser, WindowsBrowserAudio audio, BrowserGpuCopyTermination termination)
     {
         _browser = browser;
+        _audio = audio;
         _termination = termination;
+        _recorderAudio = RecorderAudioForwarder.Create(_recording);
     }
 
     /// <inheritdoc />
-    public string? LastRecordingError { get; private set; }
+    public string? LastRecordingError => _recorderAudio.RecordingError;
 
     /// <inheritdoc />
-    public string? LastAudioError => Volatile.Read(ref _audioError);
+    public string? LastAudioError => _recorderAudio.AudioError;
 
     /// <inheritdoc />
     public string LastFrameStatistics => string.Create(CultureInfo.InvariantCulture, $"Rendered {_frames} hardware GPU frames.");
@@ -55,8 +65,7 @@ internal sealed class WindowsDesktop : IPlatformDesktop, IPlatformBrowserFrameSi
             throw new PlatformNotSupportedException("Windows MP4 recording is not yet connected to the hardware compositor.");
         }
 
-        LastRecordingError = null;
-        Volatile.Write(ref _audioError, null);
+        _recorderAudio.Reset();
         _frames = 0;
         _hasView = false;
         _hasPopup = false;
@@ -78,6 +87,10 @@ internal sealed class WindowsDesktop : IPlatformDesktop, IPlatformBrowserFrameSi
             _window.AttachBrowser(_browser);
             long origin = clock.GetTimestamp();
             Render(_scene, 0);
+
+            // The browser's audio output plays before CEF loads, so Chromium's first stream is pulled from its first sample.
+            // An output that cannot start ends the run with its error.
+            _audio.Start(clock);
             startAttempted = true;
             _browser.Start(application.StartupPage, OrbScene.Width, OrbScene.Height, this, this, browserCachePath, browserDebugPort);
             RunFrames(_window, _scene, new ApplicationPageFollower(application, _browser, clock), origin, durationSeconds, clock);
@@ -90,6 +103,12 @@ internal sealed class WindowsDesktop : IPlatformDesktop, IPlatformBrowserFrameSi
             {
                 CloseBrowser(clock);
                 _browser.Shutdown();
+            }
+
+            // The mixer is released only after CEF shutdown, when no Chromium stream can call into it any more.
+            if (_browser.IsClosed)
+            {
+                _audio.Dispose();
             }
 
             Dispose();
@@ -165,35 +184,25 @@ internal sealed class WindowsDesktop : IPlatformDesktop, IPlatformBrowserFrameSi
     }
 
     /// <inheritdoc />
-    public void OnAudioStarted(int channels, int sampleRate)
-    {
-        // Browser playback remains CEF-owned until the capture architecture is approved.
-    }
+    public void OnAudioStarted(int channels, int sampleRate) => _recorderAudio.Started(channels, sampleRate);
 
     /// <inheritdoc />
-    public void OnAudioPacket(nint planarFloatPointers, int frames, long pts)
-    {
-        // Browser playback remains CEF-owned until the capture architecture is approved.
-    }
+    public void OnAudioPacket(nint planarFloatPointers, int frames, long pts) => _recorderAudio.Packet(planarFloatPointers, frames, pts);
 
     /// <inheritdoc />
-    public void OnAudioStopped()
-    {
-        // Browser playback remains CEF-owned until the capture architecture is approved.
-    }
+    public void OnAudioStopped() => _recorderAudio.Stopped();
 
     /// <inheritdoc />
-    public void OnAudioError(string message)
-    {
-        // The first browser audio failure of the run is kept whether or not it recorded; the existing report is unchanged.
-        _ = Interlocked.CompareExchange(ref _audioError, message, null);
-        LastRecordingError = message;
-    }
+    public void OnAudioError(string message) => _recorderAudio.Failed(message);
 
     /// <summary>Creates the platform desktop with the shared browser lifecycle.</summary>
     /// <param name="termination">Ends the process when a borrowed browser GPU frame cannot be completed safely.</param>
     /// <returns>The native desktop capability.</returns>
-    internal static IPlatformDesktop Create(BrowserGpuCopyTermination termination) => new WindowsDesktop(CrossPlatform.Browser.CefPlatformBrowser.Create(), termination);
+    internal static IPlatformDesktop Create(BrowserGpuCopyTermination termination)
+    {
+        var audio = WindowsBrowserAudio.Create();
+        return new WindowsDesktop(CrossPlatform.Browser.CefPlatformBrowser.Create(audio), audio, termination);
+    }
 
     private void RunFrames(WindowsWindow window, OrbScene scene, ApplicationPageFollower follower, long origin, double? durationSeconds, TimeProvider clock)
     {

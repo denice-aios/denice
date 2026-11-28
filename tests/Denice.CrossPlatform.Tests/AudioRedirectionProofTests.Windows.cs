@@ -3,6 +3,7 @@
 using System.Text.Json.Nodes;
 using Denice.Abstractions.Contracts;
 using Denice.CrossPlatform.Browser;
+using Denice.CrossPlatform.Windows.Browser;
 using Denice.TestHelpers;
 using Xunit;
 using Xunit.Abstractions;
@@ -35,21 +36,21 @@ public sealed partial class AudioRedirectionProofTests
         string directory = services.Environment.GetEnvironmentVariable("DENICE_AUDIO_PROOF_OUT") ?? Path.Combine(services.Environment.GetBaseDirectory(), "audio-proof");
         string label = services.Environment.GetEnvironmentVariable("DENICE_AUDIO_EXPLICIT_LABEL") ?? string.Empty;
         services.FileSystem.GetDirectoryWriter().CreateDirectory(directory);
-        var core = new MixerCore();
-        core.UseClock(clock);
         var facts = new JsonObject { ["output"] = nameof(FakeMixerOutput), ["explicitLabel"] = label };
         AudioProofDriver.Evidence evidence;
-        using (var output = new FakeMixerOutput())
+        var output = new FakeMixerOutput();
+        var audio = WindowsBrowserAudio.Create(_ => output);
+        MixerCore core = audio.Core;
+        using (audio)
         {
-            output.Start(core, clock);
-            IPlatformBrowser browser = CefPlatformBrowser.CreateWithAudioProof(core, clock);
+            audio.Start(clock);
+            IPlatformBrowser browser = CefPlatformBrowser.Create(audio);
             evidence = AudioProofDriver.Run(services, browser, core, Path.Combine(directory, "cache"), label, text => Stage(services, directory, text));
-            output.Stop();
-            facts["fakeOutputCycles"] = output.Cycles;
-            facts["fakeOutputWakes"] = output.Wakes;
-            facts["fakeOutputLargestBurstCycles"] = output.LargestBurst;
         }
 
+        facts["fakeOutputCycles"] = output.Cycles;
+        facts["fakeOutputWakes"] = output.Wakes;
+        facts["fakeOutputLargestBurstCycles"] = output.LargestBurst;
         JsonObject report = AudioProofReport.Write(services, directory, evidence, core, facts, AudioProofReport.MediaReference(services, true), RampAnalysis.Precision.Float);
         _output.WriteLine(report.ToJsonString());
         Assert.True(evidence.Results.ContainsKey("final"), "The case table must run to its final ramp.");

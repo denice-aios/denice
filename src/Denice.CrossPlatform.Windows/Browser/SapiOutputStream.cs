@@ -12,7 +12,7 @@ namespace Denice.CrossPlatform.Windows.Browser;
 /// word and end events trail playout by at most one mixer period.
 /// </summary>
 [GeneratedComClass]
-[System.Diagnostics.CodeAnalysis.SuppressMessage("Security", "S6640", Justification = "Audio redirection proof: SAPI writes unmanaged PCM.")]
+[System.Diagnostics.CodeAnalysis.SuppressMessage("Security", "S6640", Justification = "Browser audio redirection: SAPI writes unmanaged PCM.")]
 internal sealed unsafe partial class SapiOutputStream : ISpStreamFormat
 {
     private const int PeriodFrames = 480;
@@ -35,7 +35,7 @@ internal sealed unsafe partial class SapiOutputStream : ISpStreamFormat
     {
         *formatId = WaveFormatEx;
         *format = ComNative.TaskFormat(MixerCore.SampleRate, 1, 16, false);
-        AudioProofLog.Count("ISpStreamFormat.GetFormat");
+        RedirectionDiagnostics.Count("ISpStreamFormat.GetFormat");
         return ComNative.Ok;
     }
 
@@ -51,7 +51,7 @@ internal sealed unsafe partial class SapiOutputStream : ISpStreamFormat
 
         long end = _mixer.SpeechFramesQueued + frames;
         _mixer.QueueSpeech(samples);
-        AudioProofLog.Count("SAPI speech frames written", frames);
+        RedirectionDiagnostics.Count("SAPI speech frames written", frames);
         long started = _clock.GetTimestamp();
         while (_mixer.SpeechFramesDone < end - PeriodFrames && _clock.GetElapsedTime(started) < TimeSpan.FromSeconds(5))
         {

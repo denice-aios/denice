@@ -10,10 +10,11 @@ namespace Denice.CrossPlatform.Windows.Browser;
 /// pulls, so Chromium's linear wave-out fallback never reaches a device. A written header is marked done, and the
 /// handle's event signalled, once the source has room for about two more buffers. Expected opens: 0.
 /// </summary>
-[System.Diagnostics.CodeAnalysis.SuppressMessage("Security", "S6640", Justification = "Audio redirection proof: WAVEHDR and WAVEFORMATEX are unmanaged.")]
+[System.Diagnostics.CodeAnalysis.SuppressMessage("Security", "S6640", Justification = "Browser audio redirection: WAVEHDR and WAVEFORMATEX are unmanaged.")]
 internal static unsafe class WaveOutRedirection
 {
     private const uint Ok = 0;
+    private const uint BadFormat = 32;
     private const uint FormatQuery = 0x1;
     private const uint CallbackTypeMask = 0x70000;
     private const uint CallbackEvent = 0x50000;
@@ -21,7 +22,7 @@ internal static unsafe class WaveOutRedirection
     private const uint Prepared = 0x2;
     private static readonly Lock Gate = new();
     private static readonly Dictionary<nint, WaveOutSource> Handles = [];
-    private static ProofContext? context;
+    private static RedirectionContext? context;
 
     /// <summary>Gets the replacement for each wave-out import.</summary>
     internal static IReadOnlyDictionary<string, nint> Replacements { get; } = new Dictionary<string, nint>(StringComparer.Ordinal)
@@ -38,9 +39,8 @@ internal static unsafe class WaveOutRedirection
     };
 
     /// <summary>Sets the mixer and clock the redirected handles use.</summary>
-    /// <param name="target">The mixer.</param>
-    /// <param name="time">The injected clock.</param>
-    internal static void Use(MixerCore target, TimeProvider time) => context = new ProofContext(target, time);
+    /// <param name="redirection">The mixer and the injected clock.</param>
+    internal static void Use(RedirectionContext redirection) => context = redirection;
 
     private static WaveOutSource? Find(nint handle)
     {
@@ -53,22 +53,30 @@ internal static unsafe class WaveOutRedirection
     [UnmanagedCallersOnly]
     private static uint GetNumDevs()
     {
-        AudioProofLog.Count("waveOutGetNumDevs");
+        RedirectionDiagnostics.Count("waveOutGetNumDevs");
         return 1;
     }
 
     [UnmanagedCallersOnly]
     private static uint Open(nint* handle, uint device, nint format, nint callback, nint instance, uint flags)
     {
-        int channels = *(ushort*)(format + 2);
-        int bits = *(ushort*)(format + 14);
-        AudioProofLog.Note($"waveOutOpen device {device} flags 0x{flags:x}: tag 0x{*(ushort*)format:x}, {*(uint*)(format + 4)} Hz, {channels} ch, {bits} bit");
+        WaveFormat wave = WaveFormat.Read(new ReadOnlySpan<byte>((void*)format, WaveFormat.SizeOf(*(ushort*)format)));
+        int channels = wave.Channels;
+        int bits = wave.Bits;
+        RedirectionDiagnostics.Note($"waveOutOpen device {device} flags 0x{flags:x}: {wave.Describe()}");
+        if (!wave.IsMixable(MixerCore.SampleRate))
+        {
+            // Mixing another rate or layout unconverted would play it wrongly, so the stream is refused and reported.
+            context?.Mixer.Fail($"Chromium opened a wave-out stream DENICE cannot mix ({wave.Describe()}); it was refused.");
+            return BadFormat;
+        }
+
         if ((flags & FormatQuery) != 0)
         {
             return Ok;
         }
 
-        AudioProofLog.Count("waveOutOpen (redirected)");
+        RedirectionDiagnostics.Count("waveOutOpen (redirected)");
         var source = new WaveOutSource(channels, bits, (flags & CallbackTypeMask) == CallbackEvent ? callback : 0);
         nint id = Marshal.AllocHGlobal(8);
         lock (Gate)
@@ -153,7 +161,7 @@ internal static unsafe class WaveOutRedirection
             {
                 context?.Mixer.Unregister(source);
                 Marshal.FreeHGlobal(handle);
-                AudioProofLog.Note($"waveOutClose: frames mixed {source.Ring.Mixed}");
+                RedirectionDiagnostics.Note($"waveOutClose: frames mixed {source.Ring.Mixed}");
             }
         }
         finally
