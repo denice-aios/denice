@@ -100,7 +100,26 @@
   <!-- Windows desktop behavior that needs no graphics adapter runs on every Windows test leg. -->
   <ItemGroup Condition="!$(DenicePlatformRid.StartsWith('win')) and !('$(DenicePlatformRid)' == '' and $([MSBuild]::IsOSPlatform('Windows')))">
     <Compile Remove="DesktopBehaviorTests.Windows.cs" />
+    <Compile Remove="WindowsBrowserAudioTests.Windows.cs" />
+    <Compile Remove="FakeEndpoint.Windows.cs" />
+    <Compile Remove="FakeEnumerator.Windows.cs" />
+    <Compile Remove="FakeAudioClient.Windows.cs" />
+    <Compile Remove="WindowsRecorderAudioTests.Windows.cs" />
   </ItemGroup>
+
+  <!-- The pure pieces of the Windows browser audio (production-audio-core) have no native call; where the referenced
+       implementation is not the Windows library, the tests compile the same source, so WindowsAudioPureTests runs on
+       every leg, this Mac included. -->
+  <ItemGroup Condition="!$(DenicePlatformRid.StartsWith('win')) and !('$(DenicePlatformRid)' == '' and $([MSBuild]::IsOSPlatform('Windows')))">
+    <Compile Include="../../src/Denice.CrossPlatform.Windows/Browser/WaveFormat.cs" Link="WindowsAudio/Pure/WaveFormat.cs" />
+    <Compile Include="../../src/Denice.CrossPlatform.Windows/Browser/PeImportTable.cs" Link="WindowsAudio/Pure/PeImportTable.cs" />
+    <Compile Include="../../src/Denice.CrossPlatform.Windows/Recording/WindowsRecordedAudio.cs" Link="WindowsAudio/Pure/WindowsRecordedAudio.cs" />
+  </ItemGroup>
+
+  <!-- The Windows browser-audio unit tests assert the proof build's virtual endpoint where that build compiles it. -->
+  <PropertyGroup Condition="'$(DeniceAudioRedirectionProof)' == 'true'">
+    <DefineConstants>$(DefineConstants);DENICE_AUDIO_REDIRECTION_PROOF</DefineConstants>
+  </PropertyGroup>
 
   <!-- Native GPU proof is explicitly selected on a Windows graphics runner, not ordinary unit-test hosts. -->
   <ItemGroup Condition="'$(DeniceDesktopGpuTests)' != 'true' or !$(DenicePlatformRid.StartsWith('win'))">
