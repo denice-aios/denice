@@ -1,20 +1,21 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System.Runtime.InteropServices;
+using Denice.CrossPlatform.Recording;
 
 namespace Denice.CrossPlatform.MacOS.Recording;
 
 /// <summary>Copies the browser's sole output stream into the MP4's AAC track.</summary>
 internal sealed class RecordedAudio : IDisposable
 {
-    private static readonly float[] SilentSamples = new float[2048];
+    private const int MaximumSilenceBlocksPerDrain = 8;
+    private static readonly float[] SilentSamples = new float[AudioWritePlanner.SilenceBlockFrames * 2];
     private readonly MediaHandle _input;
     private readonly TimeProvider _clock;
     private readonly AudioPacketQueue _pending = AudioPacketQueue.Create(96000);
+    private readonly AudioWritePlanner _plan = AudioWritePlanner.Create(MaximumSilenceBlocksPerDrain);
     private MediaHandle? _description;
     private bool _disposed;
-    private long _encodedSamplePosition;
-    private long _silenceTarget;
 
     private RecordedAudio(MediaHandle writer, nint framework, TimeProvider clock)
     {
@@ -93,10 +94,11 @@ internal sealed class RecordedAudio : IDisposable
     /// <summary>Submits queued PCM while the native encoder can accept it.</summary>
     internal void Drain()
     {
+        _plan.BeginDrain();
         _pending.Drain(TryEncode);
         if (_pending.Count == 0)
         {
-            _ = FillSilence(_silenceTarget);
+            FillSilence();
         }
     }
 
@@ -104,7 +106,7 @@ internal sealed class RecordedAudio : IDisposable
     /// <param name="samplePosition">The end of the known silent interval.</param>
     internal void AdvanceSilenceTo(long samplePosition)
     {
-        _silenceTarget = Math.Max(_silenceTarget, samplePosition);
+        _plan.ExtendSilence(samplePosition);
         Drain();
     }
 
@@ -112,10 +114,10 @@ internal sealed class RecordedAudio : IDisposable
     internal void Finish()
     {
         long started = _clock.GetTimestamp();
-        while (_pending.Count > 0 || _encodedSamplePosition < _silenceTarget)
+        while (_pending.Count > 0 || !_plan.IsSilenceComplete)
         {
             Drain();
-            if (_pending.Count > 0 || _encodedSamplePosition < _silenceTarget)
+            if (_pending.Count > 0 || !_plan.IsSilenceComplete)
             {
                 if (_clock.GetElapsedTime(started) > TimeSpan.FromSeconds(5))
                 {
@@ -142,42 +144,39 @@ internal sealed class RecordedAudio : IDisposable
 
     private bool TryEncode(AudioPacket packet)
     {
-        if (!FillSilence(packet.Position))
+        while (true)
         {
-            return false;
-        }
-
-        if (packet.Position < _encodedSamplePosition)
-        {
-            throw new IOException("Captured audio overlaps samples already submitted to the encoder.");
-        }
-
-        if (RecordingNative.BoolMessage(_input, RecordingNative.Selector("isReadyForMoreMediaData")) == 0)
-        {
-            return false;
-        }
-
-        Encode(packet);
-        _encodedSamplePosition = packet.Position + packet.Frames;
-        return true;
-    }
-
-    private bool FillSilence(long target)
-    {
-        int submitted = 0;
-        while (_encodedSamplePosition < target)
-        {
-            if (submitted == 8 || RecordingNative.BoolMessage(_input, RecordingNative.Selector("isReadyForMoreMediaData")) == 0)
+            AudioWrite next = _plan.Next(packet.Position, packet.Frames);
+            if (!TryWrite(next, packet))
             {
                 return false;
             }
 
-            int frames = checked((int)Math.Min(1024, target - _encodedSamplePosition));
-            Encode(AudioPacket.Create(SilentSamples, frames, _encodedSamplePosition));
-            _encodedSamplePosition += frames;
-            submitted++;
+            if (next.Kind == AudioWriteKind.Packet)
+            {
+                return true;
+            }
+        }
+    }
+
+    private void FillSilence()
+    {
+        AudioWrite next = _plan.Next();
+        while (TryWrite(next, packet: null))
+        {
+            next = _plan.Next();
+        }
+    }
+
+    private bool TryWrite(AudioWrite next, AudioPacket? packet)
+    {
+        if (next.Kind == AudioWriteKind.None || RecordingNative.BoolMessage(_input, RecordingNative.Selector("isReadyForMoreMediaData")) == 0)
+        {
+            return false;
         }
 
+        Encode(next.Kind == AudioWriteKind.Packet ? packet! : AudioPacket.Create(SilentSamples, next.Frames, next.Position));
+        _plan.Written(next);
         return true;
     }
 

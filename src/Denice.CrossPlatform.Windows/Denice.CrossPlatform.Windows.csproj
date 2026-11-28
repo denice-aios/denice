@@ -31,12 +31,16 @@
     <Compile Include="../Denice.CrossPlatform.MacOS/Browser/SpeechQueue.cs" Link="Browser/Shared/SpeechQueue.cs" />
   </ItemGroup>
 
-  <!-- The recorder side of browser audio (production-audio-core): the recorder interface, the audio timeline and the
-       desktop forwarding, authored once under Denice.CrossPlatform.MacOS/Recording and compile-linked here. -->
+  <!-- The recorder side of browser audio (production-audio-core): the recorder interface, the audio timeline, the track
+       write planner and the desktop forwarding, authored once under Denice.CrossPlatform.MacOS/Recording and
+       compile-linked here. -->
   <ItemGroup>
     <Compile Include="../Denice.CrossPlatform.MacOS/Recording/IRecorderAudio.cs" Link="Recording/Shared/IRecorderAudio.cs" />
     <Compile Include="../Denice.CrossPlatform.MacOS/Recording/RecordingAudioTimeline.cs" Link="Recording/Shared/RecordingAudioTimeline.cs" />
     <Compile Include="../Denice.CrossPlatform.MacOS/Recording/RecorderAudioForwarder.cs" Link="Recording/Shared/RecorderAudioForwarder.cs" />
+    <Compile Include="../Denice.CrossPlatform.MacOS/Recording/AudioWriteKind.cs" Link="Recording/Shared/AudioWriteKind.cs" />
+    <Compile Include="../Denice.CrossPlatform.MacOS/Recording/AudioWrite.cs" Link="Recording/Shared/AudioWrite.cs" />
+    <Compile Include="../Denice.CrossPlatform.MacOS/Recording/AudioWritePlanner.cs" Link="Recording/Shared/AudioWritePlanner.cs" />
   </ItemGroup>
 
   <!-- The compile-selected browser-audio redirection proof (DeniceAudioRedirectionProof, windows-linux-audio-proof.md);
