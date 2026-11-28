@@ -143,7 +143,15 @@ jobs:
 
   macos:
     needs: version
-    runs-on: macos-latest
+    # One shared job, native on each Mac CPU (75% per OS and CPU target, no pooling): osx-arm64 on Apple Silicon,
+    # osx-x64 on Intel. Steps that cross-build, sign or ship both RIDs run once, on the osx-arm64 leg.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { rid: osx-arm64, runner: macos-latest, arch: Arm64 }
+          - { rid: osx-x64, runner: macos-15-intel, arch: X64 }
+    runs-on: ${{ matrix.runner }}
     permissions:
       contents: read
       id-token: write            # cosign keyless (ambient GitHub OIDC) on a push
@@ -170,6 +178,7 @@ jobs:
           # so it prints the exact pinned version and hard-fails if that version is not the one installed.
           "$RUNNER_TEMP/dotnet/dotnet" --version
       - name: Restore the strong-name signing key (push only; CI must ship signed)
+        # Both legs build on push, so both restore the key: every pushed build is strong-name signed as today.
         if: github.event_name == 'push'
         shell: bash
         env:
@@ -184,6 +193,7 @@ jobs:
           dotnet build -c Release $AG -bl:evidence/macos-build.binlog
       # The toolchains and cargo tools are reinstalled only when a pin changes (they took 3-7 minutes per OS every run).
       - name: Cache the pinned Rust toolchains and cargo tools
+        if: matrix.rid == 'osx-arm64'
         uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
         with:
           path: |
@@ -194,6 +204,7 @@ jobs:
             ~/.cargo/.crates2.json
           key: rust-tools-${{ runner.os }}-${{ hashFiles('rust/rust-toolchain.toml', 'rust/lints/denice_rules/rust-toolchain*') }}-llvm-cov-0.9.1-dylint-6.4.0
       - name: Install the pinned Rust toolchain (rust/rust-toolchain.toml) and the coverage tool
+        if: matrix.rid == 'osx-arm64'
         # The toolchain pin has ONE source, rust/rust-toolchain.toml (as global.json pins the .NET SDK): rustup reads it
         # and installs that exact version with its components and all six targets. cargo-llvm-cov is pinned here.
         shell: bash
@@ -204,13 +215,17 @@ jobs:
           ( cd lints/denice_rules && rustup toolchain install )
           cargo install cargo-dylint dylint-link --version 6.4.0 --locked
       - name: Rust gate — format, lint (warnings are errors), tests, coverage ≥ 75%, custom rules R1-R12 (rust/REQUIREMENTS.md F4 F5 F7 F8)
+        if: matrix.rid == 'osx-arm64'
         shell: bash
         run: eng/rust-checks.sh evidence/rust-coverage-${{ runner.os }}.lcov
       - name: Build both mac install layouts (loader + versioned entry + Denice Runtime)
         run: |
-          eng/build-install-layout.sh osx-arm64 layouts/osx-arm64
+          # The osx-arm64 leg builds both layouts (it signs, stages and ships both); the Intel leg builds the one its own
+          # checks use.
+          if [ "${{ matrix.rid }}" = osx-arm64 ]; then eng/build-install-layout.sh osx-arm64 layouts/osx-arm64; fi
           eng/build-install-layout.sh osx-x64 layouts/osx-x64
       - name: Cross-RID selects exactly one platform library (host != target)
+        if: matrix.rid == 'osx-arm64'
         # Regression guard for scan-resolutions #1: a self-contained cross-RID publish must reference and bundle
         # exactly ONE Denice.CrossPlatform.<OS> library. The per-OS legs can never catch a mis-selection
         # because each job's host matches its RID; this runs a TRUE cross-build (macOS host -> linux-x64 target).
@@ -227,44 +242,45 @@ jobs:
       # Per-target coverage (75% independently per OS and CPU): DENICE_COVERAGE_TARGET puts each run's reports under
       # TestResults/<rid>/ (Directory.Build.props), each target's reports are retained on their own, and the `coverage`
       # job gates each target separately — the Rosetta (osx-x64) run never pools with the native (osx-arm64) run.
-      - name: Test osx-arm64 (native)
+      - name: Test ${{ matrix.rid }} (native, must run as ${{ matrix.arch }})
         env:
-          DENICE_COVERAGE_TARGET: osx-arm64
-        run: dotnet test -c Release $AG --logger "trx;LogFileName=macos-native.trx"
-      - name: Retain osx-arm64 coverage for the per-target gate
+          DENICE_COVERAGE_TARGET: ${{ matrix.rid }}
+          DENICE_EXPECT_ARCH: ${{ matrix.arch }}
+        run: dotnet test -c Release $AG -l "console;verbosity=detailed" --logger "trx;LogFileName=macos-${{ matrix.rid }}.trx"
+      - name: Retain ${{ matrix.rid }} coverage for the per-target gate
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: coverage-osx-arm64
+          name: coverage-${{ matrix.rid }}
           path: |
-            TestResults/osx-arm64/**/coverage.cobertura.xml
-            !TestResults/osx-arm64/**/In/**
+            TestResults/${{ matrix.rid }}/**/coverage.cobertura.xml
+            !TestResults/${{ matrix.rid }}/**/In/**
           if-no-files-found: error
           retention-days: 30
-      - name: Test osx-x64 under Rosetta (must run as X64)
-        # The detailed console logger surfaces ProcessArchitectureTests' "ProcessArchitecture=X64" line in the
-        # CI log (Acceptance 6); DENICE_EXPECT_ARCH=X64 makes the test itself fail if this leg did not truly
-        # land on x64 under Rosetta — teeth beyond a log grep (decision intel-mac-via-rosetta).
+      - name: Rosetta diagnostic — osx-x64 tests under Rosetta on Apple Silicon (reported, not a gate or coverage source)
+        # The native Intel leg is the osx-x64 gate and coverage source; Rosetta CEF produced 0 accelerated frames
+        # (run 46171820561), so this stays as evidence only. No DENICE_COVERAGE_TARGET, so nothing is counted.
+        if: matrix.rid == 'osx-arm64'
+        continue-on-error: true
         env:
           DENICE_EXPECT_ARCH: X64
-          DENICE_COVERAGE_TARGET: osx-x64
         run: |
           bash "$RUNNER_TEMP/dotnet-install.sh" --jsonfile "$GITHUB_WORKSPACE/global.json" --architecture x64 --install-dir "$RUNNER_TEMP/dotnet-x64"
-          DOTNET_ROOT="$RUNNER_TEMP/dotnet-x64" arch -x86_64 "$RUNNER_TEMP/dotnet-x64/dotnet" test -c Release $AG -l "console;verbosity=detailed" --logger "trx;LogFileName=macos-rosetta.trx"
-      - name: Retain osx-x64 coverage for the per-target gate
+          DOTNET_ROOT="$RUNNER_TEMP/dotnet-x64" arch -x86_64 "$RUNNER_TEMP/dotnet-x64/dotnet" test -c Release $AG -l "console;verbosity=detailed" --logger "trx;LogFileName=macos-rosetta-diagnostic.trx" --results-directory "$RUNNER_TEMP/rosetta-diagnostic"
+      - name: Upload the Rosetta diagnostic
+        if: always() && matrix.rid == 'osx-arm64'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: coverage-osx-x64
-          path: |
-            TestResults/osx-x64/**/coverage.cobertura.xml
-            !TestResults/osx-x64/**/In/**
-          if-no-files-found: error
-          retention-days: 30
-      - name: End-to-end loader test on osx-arm64 (install, update, loader replacement, fallback; rust/REQUIREMENTS.md E1)
-        run: eng/loader-e2e-test.sh osx-arm64 "$RUNNER_TEMP/e2e"
+          name: rosetta-diagnostic
+          path: ${{ runner.temp }}/rosetta-diagnostic
+          if-no-files-found: warn
+          retention-days: 7
+      - name: End-to-end loader test on ${{ matrix.rid }} (install, update, loader replacement, fallback; rust/REQUIREMENTS.md E1)
+        run: eng/loader-e2e-test.sh ${{ matrix.rid }} "$RUNNER_TEMP/e2e"
       - name: Install script tests (macOS and the Linux branch; temporary HOME, no network; download verification with a fake cosign; rust/REQUIREMENTS.md I3 I4 I6 I11)
+        if: matrix.rid == 'osx-arm64'
         run: eng/install/test-install.sh
-      - name: Install the real osx-arm64 layout with the install script, run it, find it from a new login shell's PATH, uninstall (pkg-d4e90c3ce176; rust/REQUIREMENTS.md I3 I5)
-        run: eng/install/test-real-install.sh osx-arm64 layouts/osx-arm64 "$RUNNER_TEMP/real-install"
+      - name: Install the real ${{ matrix.rid }} layout with the install script, run it, find it from a new login shell's PATH, uninstall (pkg-d4e90c3ce176; rust/REQUIREMENTS.md I3 I5)
+        run: eng/install/test-real-install.sh ${{ matrix.rid }} layouts/${{ matrix.rid }} "$RUNNER_TEMP/real-install"
       - name: Upload build evidence (coverage + test results + binlog)
         # ci-uploads-build-evidence / evidence-on-pr-builds: runs on pull_request AND push, success AND failure
         # (if: always(), never push-gated) so a failing leg's diagnostics are downloadable. Evidence carries no
@@ -272,7 +288,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: evidence-macos
+          name: ${{ matrix.rid == 'osx-arm64' && 'evidence-macos' || 'evidence-macos-osx-x64' }}
           if-no-files-found: warn
           retention-days: 7
           path: |
@@ -284,7 +300,7 @@ jobs:
             tests/Denice.CrossPlatform.Tests/bin/**/TestArtifacts/*/hang-sample.txt
             tests/Denice.CrossPlatform.Tests/bin/**/TestArtifacts/*/hang-sample-status.txt
       - name: Install cosign (keyless signing)
-        if: github.event_name == 'push'
+        if: matrix.rid == 'osx-arm64' && (github.event_name == 'push')
         uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2 (installs cosign v3.1.3)
         with:
           cosign-release: 'v3.1.3'
@@ -292,7 +308,7 @@ jobs:
         # DENICE_MACOS_CERT_P12 holds the test certificate today and the Developer ID Application certificate after the
         # switch (docs/signing-switchover.md); the steps are the same, except that a Developer ID signature also gets
         # Apple's secure timestamp (--timestamp), which notarization requires and which a self-signed cert cannot get.
-        if: github.event_name == 'push'
+        if: matrix.rid == 'osx-arm64' && (github.event_name == 'push')
         env:
           P12_B64: ${{ secrets.DENICE_MACOS_CERT_P12 }}
           P12_PW: ${{ secrets.DENICE_MACOS_CERT_PASSWORD }}
@@ -354,7 +370,7 @@ jobs:
       - name: Notarize and staple Denice.app (developer-id only; skipped with a notice on the test certificate)
         # Apple notarizes only Developer ID signatures. The root app is notarized and stapled, then copied over the
         # carried copy again, because ci-stage-layout.sh requires the carried loader to equal the root one.
-        if: github.event_name == 'push'
+        if: matrix.rid == 'osx-arm64' && (github.event_name == 'push')
         env:
           APPLE_NOTARY_KEY: ${{ secrets.APPLE_NOTARY_KEY }}
           APPLE_NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
@@ -373,7 +389,7 @@ jobs:
       - name: Build and sign the drag-to-Applications DMGs; notarize and staple them (developer-id only)
         # Built on the test certificate too, so the DMG build is proven before the switch; only a Developer ID DMG is
         # notarized and uploaded. The release does not publish the DMGs yet (docs/signing-switchover.md).
-        if: github.event_name == 'push'
+        if: matrix.rid == 'osx-arm64' && (github.event_name == 'push')
         env:
           APPLE_NOTARY_KEY: ${{ secrets.APPLE_NOTARY_KEY }}
           APPLE_NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
@@ -391,7 +407,7 @@ jobs:
             fi
           done
       - name: Upload the notarized DMGs (developer-id only)
-        if: github.event_name == 'push' && env.DENICE_MACOS_SIGNING == 'developer-id'
+        if: matrix.rid == 'osx-arm64' && (github.event_name == 'push' && env.DENICE_MACOS_SIGNING == 'developer-id')
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: dmg-macos
@@ -402,7 +418,7 @@ jobs:
         # success definition + Acceptance 5: run the codesigned, hardened-runtime osx-arm64 layout through its loader and
         # require exit 0 — the entry's entitlements (allow-jit / allow-unsigned-executable-memory) let it host .NET under
         # `codesign --options runtime` (decision mac-hardened-runtime).
-        if: github.event_name == 'push'
+        if: matrix.rid == 'osx-arm64' && (github.event_name == 'push')
         run: |
           set -euo pipefail
           # The loader finds versions in ~/Library/Application Support/Denice/versions (pkg-494745156d56
@@ -412,17 +428,18 @@ jobs:
           ditto "layouts/osx-arm64/versions/$DENICE_ASSET_VERSION" "$VERSIONS/$DENICE_ASSET_VERSION"
           HOME="$LAUNCH_HOME" layouts/osx-arm64/Denice.app/Contents/MacOS/denice version
       - name: Install a quarantined download as a new standard (non-administrator) user, run it, Gatekeeper's verdict, uninstall (rust/REQUIREMENTS.md I10; on push the signed layout)
+        if: matrix.rid == 'osx-arm64'
         run: eng/install/test-standard-user.sh osx-arm64 layouts/osx-arm64
       - name: Stage, checksum, and cosign the mac layouts
-        if: github.event_name == 'push'
+        if: matrix.rid == 'osx-arm64' && (github.event_name == 'push')
         run: |
           eng/ci-stage-layout.sh layouts/osx-arm64 dist osx-arm64
           eng/ci-stage-layout.sh layouts/osx-x64 dist osx-x64
       - name: Verify mac signatures + record result artifact (verify-sigs-before-publish)
-        if: github.event_name == 'push'
+        if: matrix.rid == 'osx-arm64' && (github.event_name == 'push')
         run: eng/ci-verify-layout.sh verify/verify-macos.txt codesign "https://github.com/${{ github.repository }}/.github/workflows/ci.yml@${{ github.ref }}" dist osx-arm64 osx-x64
       - name: Upload signed mac binaries
-        if: github.event_name == 'push'
+        if: matrix.rid == 'osx-arm64' && (github.event_name == 'push')
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: signed-macos
@@ -430,7 +447,7 @@ jobs:
           if-no-files-found: error
           retention-days: 7
       - name: Upload mac verify result
-        if: github.event_name == 'push'
+        if: matrix.rid == 'osx-arm64' && (github.event_name == 'push')
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: verify-macos
