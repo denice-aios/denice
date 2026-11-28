@@ -7,11 +7,11 @@ namespace Denice.CrossPlatform.Tests;
 
 /// <summary>
 /// Scores the ramp runs of one mix against the case table, left then right channel, in the order the page plays them.
-/// Every row needs one whole exact ramp, except the media element: Chromium's media-element path fades its first samples
-/// in (measured in the unredirected baseline), so that row is accepted when its ramp is exact from the first unfaded index
-/// to the end and every faded leading sample equals the unredirected reference's at the same position (Linux: the
-/// unredirected baseline's sink capture; Windows: CEF's own capture in a pass without redirection, accepted only when
-/// complete).
+/// Every row needs one whole exact ramp, except the media element: Chromium's media-element path fades its first 240
+/// samples in, so that row is accepted when all 19,200 of its samples equal Chromium's fade model bit for bit
+/// (<see cref="RampAnalysis.FadeModel"/>, approved by Tim 2026-11-28): the faded samples at their exact positions, then the
+/// exact ramp to the end. Missing, shifted, doubled or unfaded samples fail. An unredirected reference (Linux: the baseline's
+/// sink capture; Windows: CEF's own capture without redirection) is compared too and recorded as evidence only.
 /// </summary>
 internal static class AudioProofScore
 {
@@ -131,22 +131,15 @@ internal static class AudioProofScore
                 ["contiguous"] = run?.Length,
                 ["accept"] = run is { Complete: true } && index < names.Length,
             };
-            if (mediaReference is { } reference && index == MediaRow)
+            if (index == MediaRow && run is { } media)
             {
-                row["reference"] = reference.Facts.DeepClone();
-                if (run is { FirstIndex: > 0 } faded)
+                RampAnalysis.LeadInVerdict model = RampAnalysis.CompareLeadIn(samples, media, RampAnalysis.FadeModel(precision), precision);
+                row["fadeModel"] = Verdict("Chromium's fade model", model);
+                row["accept"] = model.Accepted;
+                if (mediaReference is { } reference)
                 {
-                    RampAnalysis.LeadInVerdict verdict = RampAnalysis.CompareLeadIn(samples, faded, reference.LeadIn.Span, precision);
-                    row["leadIn"] = new JsonObject
-                    {
-                        ["against"] = !reference.LeadIn.IsEmpty ? "unredirected baseline lead-in" : "no reference given",
-                        ["compared"] = verdict.Compared,
-                        ["matched"] = verdict.Matched,
-                        ["mismatched"] = verdict.Mismatched,
-                        ["firstMismatch"] = verdict.FirstMismatch,
-                        ["detail"] = verdict.Detail,
-                    };
-                    row["accept"] = verdict.Accepted;
+                    row["reference"] = reference.Facts.DeepClone();
+                    row["leadIn"] = Verdict(!reference.LeadIn.IsEmpty ? "unredirected reference lead-in (evidence only)" : "no reference given", RampAnalysis.CompareLeadIn(samples, media, reference.LeadIn.Span, precision));
                 }
             }
 
@@ -154,7 +147,18 @@ internal static class AudioProofScore
         }
     }
 
-    /// <summary>The media-element reference the media row is judged against, and what the report records about it.</summary>
+    private static JsonObject Verdict(string against, RampAnalysis.LeadInVerdict verdict) => new()
+    {
+        ["against"] = against,
+        ["compared"] = verdict.Compared,
+        ["matched"] = verdict.Matched,
+        ["mismatched"] = verdict.Mismatched,
+        ["firstMismatch"] = verdict.FirstMismatch,
+        ["detail"] = verdict.Detail,
+        ["accept"] = verdict.Accepted,
+    };
+
+    /// <summary>The unredirected media-element reference recorded beside the media row as evidence, and what the report records about it.</summary>
     /// <param name="LeadIn">The unredirected reference's lead-in: empty when none was given or a required complete
     /// reference was not complete, which leaves the media row unaccepted.</param>
     /// <param name="Facts">The reference facts for the report.</param>

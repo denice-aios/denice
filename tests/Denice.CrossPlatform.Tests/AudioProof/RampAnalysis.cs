@@ -67,6 +67,27 @@ internal static class RampAnalysis
         return runs;
     }
 
+    /// <summary>
+    /// Chromium's media-element fade-in applied to the ramp's first <see cref="MediaLeadFrames"/> samples, with Chromium's
+    /// own float arithmetic: blink audio_renderer_mixer_input.cc ProvideInput multiplies sample i by
+    /// <c>static_cast&lt;float&gt;(start_volume + i) * fade_in_step</c>, where fade_in_step is 1/240 for the 5 ms
+    /// (kFadeInDuration) at 48 kHz. A path that converts to 16 bits does so after the fade.
+    /// </summary>
+    /// <param name="precision">The path's precision.</param>
+    /// <returns>The expected faded samples for ramp indices 0 to 239.</returns>
+    internal static float[] FadeModel(Precision precision = Precision.Float)
+    {
+        const float step = 1f / MediaLeadFrames;
+        float[] faded = new float[MediaLeadFrames];
+        for (int index = 0; index < faded.Length; index++)
+        {
+            float value = FloatRamp[index] * (index * step);
+            faded[index] = precision == Precision.Float ? value : PcmMath.S16ToFloat(PcmMath.ChromiumFloatToS16(value));
+        }
+
+        return faded;
+    }
+
     /// <summary>Gets the samples that precede a run in place of its missing leading indices.</summary>
     /// <param name="samples">The mixed channel.</param>
     /// <param name="run">A run that starts after index 0.</param>
