@@ -119,7 +119,8 @@ jobs:
           APPROVED: ${{ vars.DENICE_MAC_INTEL_HEAD }}
         run: |
           arm='{"rid":"osx-arm64","runner":"\"macos-latest\"","arch":"Arm64"}'
-          intel='{"rid":"osx-x64","runner":"[\"self-hosted\",\"denice-mac-intel-gpu\"]","arch":"X64"}'
+          # The runner registers with --no-default-labels, so it carries only this label (not self-hosted).
+          intel='{"rid":"osx-x64","runner":"\"denice-mac-intel-gpu\"","arch":"X64"}'
           if [ "$SAME_REPO" = true ] && { [ "$EVENT" = push ] || [ "$HEAD_SHA" = "$APPROVED" ]; }; then
             echo "matrix=[$arm,$intel]" >> "$GITHUB_OUTPUT"
           else
