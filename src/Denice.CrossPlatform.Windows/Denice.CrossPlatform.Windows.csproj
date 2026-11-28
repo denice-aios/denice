@@ -51,7 +51,7 @@
   <!-- The redirected stream's queue (production-audio-core): authored once with the Linux redirection and compile-linked
        here for the normal build's redirected WASAPI and wave-out streams. -->
   <ItemGroup>
-    <Compile Include="../Denice.CrossPlatform.Linux/Browser/Proof/Shared/RedirectedRing.cs" Link="Browser/Shared/RedirectedRing.cs" />
+    <Compile Include="../Denice.CrossPlatform.Linux/Browser/Shared/RedirectedRing.cs" Link="Browser/Shared/RedirectedRing.cs" />
   </ItemGroup>
 
   <!-- The compile-selected browser-audio redirection proof (DeniceAudioRedirectionProof, windows-linux-audio-proof.md):
@@ -65,9 +65,9 @@
   </ItemGroup>
   <ItemGroup Condition="'$(DeniceAudioRedirectionProof)' == 'true'">
     <Compile Include="../Denice.CrossPlatform.Linux/Browser/Proof/Shared/AudioProofLog.cs" Link="Browser/Proof/Shared/AudioProofLog.cs" />
-    <Compile Include="../Denice.CrossPlatform.Linux/Browser/Proof/Shared/PcmMath.cs" Link="Browser/Proof/Shared/PcmMath.cs" />
+    <Compile Include="../Denice.CrossPlatform.Linux/Browser/Shared/PcmMath.cs" Link="Browser/Proof/Shared/PcmMath.cs" />
     <Compile Include="../Denice.CrossPlatform.Linux/Browser/Proof/Shared/SpeechBurstTracker.cs" Link="Browser/Proof/Shared/SpeechBurstTracker.cs" />
-    <Compile Include="../Denice.CrossPlatform.Linux/Browser/Proof/Shared/AlsaPacing.cs" Link="Browser/Proof/Shared/AlsaPacing.cs" />
+    <Compile Include="../Denice.CrossPlatform.Linux/Browser/Shared/AlsaPacing.cs" Link="Browser/Proof/Shared/AlsaPacing.cs" />
   </ItemGroup>
 
   <!-- PlatformServices.Create() is internal (platform-create-internal); Denice.Engine reaches this one door

@@ -55,16 +55,14 @@
   </ItemGroup>
 
   <!-- The compile-selected browser-audio redirection proof (DeniceAudioRedirectionProof, windows-linux-audio-proof.md);
-       normal builds compile only the redirected streams' queue, PCM arithmetic and ALSA pacing from Browser/Proof/Shared
-       (production-audio-core: the interception is normal-build Browser code) and none of the rest of Browser/Proof: the
-       proof's call log, speech sink and speech burst timing stay proof-only. Browser/Proof/Shared is linked into the
-       Windows proof as well, so those files keep their paths. -->
+       normal builds compile none of Browser/Proof: the proof's call log, speech sink and speech burst timing stay
+       proof-only (production-audio-core: the interception is normal-build Browser code). The redirected streams' queue,
+       PCM arithmetic and ALSA pacing are normal-build code under Browser/Shared, which the Windows library links too. -->
   <PropertyGroup Condition="'$(DeniceAudioRedirectionProof)' == 'true'">
     <DefineConstants>$(DefineConstants);DENICE_AUDIO_REDIRECTION_PROOF</DefineConstants>
   </PropertyGroup>
   <ItemGroup Condition="'$(DeniceAudioRedirectionProof)' != 'true'">
     <Compile Remove="Browser/Proof/**" />
-    <Compile Include="Browser/Proof/Shared/RedirectedRing.cs;Browser/Proof/Shared/PcmMath.cs;Browser/Proof/Shared/AlsaPacing.cs" />
   </ItemGroup>
 
   <!-- PlatformServices.Create() is internal (platform-create-internal); Denice.Engine reaches this one door

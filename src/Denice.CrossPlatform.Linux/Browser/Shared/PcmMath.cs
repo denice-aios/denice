@@ -3,7 +3,7 @@
 namespace Denice.CrossPlatform.Browser;
 
 /// <summary>
-/// The pure sample and buffer arithmetic of the proofs' redirected PCM streams: interleaved 16-bit or float frames to the
+/// The pure sample and buffer arithmetic of the redirected PCM streams: interleaved 16-bit or float frames to the
 /// mixer's planar stereo, the 16-bit quantization Chromium applies on its ALSA path, and the free-space and delay figures
 /// a redirected ALSA handle reports from its queue.
 /// </summary>
