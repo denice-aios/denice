@@ -534,6 +534,24 @@ jobs:
           done
           if grep -E 'not found|runtime-missing' evidence/cef-ldd.txt; then echo '::error::CEF system libraries still missing (above)'; exit 1; fi
           echo 'missing=none' >> evidence/cef-ldd.txt
+      - name: Let the fixture user open the GPU's DRM nodes, and record the GBM prerequisites
+        # Run 46183869689: CEF started and the page was ready, but Chromium logged "Can't create buffer -- gbm device is
+        # missing" and imported 0 frames; /dev/dri/renderD128 is root:render 0660 and the job user could not open it.
+        # This ephemeral runner's own device nodes are opened to its job user; nothing is installed.
+        run: |
+          set -euo pipefail
+          {
+            echo "user=$(id -un) groups=$(id -nG)"
+            echo "nvidia_drm.modeset=$(cat /sys/module/nvidia_drm/parameters/modeset 2>/dev/null || echo unknown)"
+            echo "nvidia_drm.fbdev=$(cat /sys/module/nvidia_drm/parameters/fbdev 2>/dev/null || echo unknown)"
+            echo "gbm backends:"; ls -l /usr/lib/x86_64-linux-gnu/gbm/ 2>&1 || true
+            echo "before:"; ls -l /dev/dri/
+            sudo chmod o+rw /dev/dri/renderD* /dev/dri/card*
+            echo "after:"; ls -l /dev/dri/
+            for node in /dev/dri/renderD* /dev/dri/card*; do
+              [ -r "$node" ] && [ -w "$node" ] && echo "$node readable+writable by $(id -un)" || { echo "$node still not usable"; exit 1; }
+            done
+          } 2>&1 | tee evidence/gpu-drm-access.txt
       - name: Start ephemeral Xorg on the NVIDIA GPU (probes first; installs nothing; never Xvfb)
         if: inputs.linux_check == 'hardware-fixtures'
         run: |
