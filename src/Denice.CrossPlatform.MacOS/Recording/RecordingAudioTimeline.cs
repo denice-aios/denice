@@ -50,6 +50,16 @@ internal sealed class RecordingAudioTimeline
     /// <returns>The first audio sample at that video time.</returns>
     internal static long FrameSamplePosition(long frameIndex, int fps) => frameIndex * SampleRate / fps;
 
+    /// <summary>Describes one packet the encoder input refused, for the recording failure report.</summary>
+    /// <param name="channels">The packet's channel count.</param>
+    /// <param name="frames">The packet's sample frames.</param>
+    /// <param name="sampleRate">The packet's sample rate.</param>
+    /// <param name="ptsMilliseconds">The packet's browser timestamp.</param>
+    /// <param name="position">The position <see cref="Place"/> returned for it.</param>
+    /// <returns>The packet's figures.</returns>
+    internal static string DescribePacket(int channels, int frames, int sampleRate, long ptsMilliseconds, long position) =>
+        string.Create(CultureInfo.InvariantCulture, $"Audio packet: channels={channels}, frames={frames}, rate={sampleRate}, pts={ptsMilliseconds}, position={position}");
+
     /// <summary>Starts a new browser audio epoch: the next packet anchors to the recording clock.</summary>
     internal void BeginStream()
     {

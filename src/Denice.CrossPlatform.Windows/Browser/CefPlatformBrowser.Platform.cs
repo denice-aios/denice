@@ -14,13 +14,13 @@ namespace Denice.CrossPlatform.Browser;
 /// </summary>
 internal sealed partial class CefPlatformBrowser
 {
-    private WindowsBrowserAudio? audioMixer;
+    private BrowserMixer? audioMixer;
     private IPlatformBrowserAudioSink? audioSink;
 
     /// <summary>Creates the platform browser service whose audio goes through the given mixer.</summary>
     /// <param name="mixer">The browser mixer; the desktop starts it before Start and disposes it after Shutdown.</param>
     /// <returns>The browser capability.</returns>
-    internal static IPlatformBrowser Create(WindowsBrowserAudio mixer)
+    internal static IPlatformBrowser Create(BrowserMixer mixer)
     {
         ArgumentNullException.ThrowIfNull(mixer);
         return new CefPlatformBrowser { audioMixer = mixer };
@@ -59,7 +59,7 @@ internal sealed partial class CefPlatformBrowser
         }
 #endif
 
-        WindowsBrowserAudio owned = audioMixer ?? throw new InvalidOperationException("The Windows browser requires its audio mixer; create it with CefPlatformBrowser.Create(WindowsBrowserAudio).");
+        BrowserMixer owned = audioMixer ?? throw new InvalidOperationException("The Windows browser requires its audio mixer; create it with CefPlatformBrowser.Create(BrowserMixer).");
         TimeProvider clock = owned.Clock ?? throw new InvalidOperationException("The browser audio output must play before the browser starts.");
         WindowsAudioRedirection.Install(owned.Core, clock);
         audioSink = audio;

@@ -51,7 +51,7 @@ public sealed class AudioRedirectionProofTests
 
         // The product's output selection: DENICE's libpulse stream when a PulseAudio-compatible server answers, and with no
         // server an ALSA PCM on the default device (the plan's ALSA stage).
-        using LinuxBrowserAudioMixer audio = LinuxBrowserAudioMixer.Create();
+        using BrowserMixer audio = LinuxBrowserAudioMixer.Create();
         audio.Start(clock);
         MixerCore core = audio.Core;
         PulseSpeechCapture? speech = server ? PulseSpeechCapture.Start(processId, clock) : null;
@@ -216,7 +216,7 @@ public sealed class AudioRedirectionProofTests
         }
     }
 
-    private AudioProofDriver.Evidence RunCases(ISystemServices services, string directory, LinuxBrowserAudioMixer audio, PulseSpeechCapture? speech, JsonObject facts)
+    private AudioProofDriver.Evidence RunCases(ISystemServices services, string directory, BrowserMixer audio, PulseSpeechCapture? speech, JsonObject facts)
     {
         MixerCore core = audio.Core;
 

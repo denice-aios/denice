@@ -4,70 +4,19 @@ using Denice.CrossPlatform.Browser;
 
 namespace Denice.CrossPlatform.Windows.Browser;
 
-/// <summary>
-/// The Windows browser mixer: the OS-agnostic <see cref="MixerCore"/> played by its own output (normally a
-/// <see cref="WasapiMixerOutput"/>). The desktop starts it before the browser, so the redirection is installed on a
-/// running mixer and Chromium's first stream is pulled from its first sample, and disposes it after CEF shutdown.
-/// </summary>
-internal sealed class WindowsBrowserAudio : IDisposable
+/// <summary>Creates the Windows browser mixer: the shared <see cref="BrowserMixer"/> played by its own output, normally a <see cref="WasapiMixerOutput"/>.</summary>
+internal static class WindowsBrowserAudio
 {
-    private readonly Func<MixerCore, IMixerOutput> _createOutput;
-    private IMixerOutput? _output;
-
-    private WindowsBrowserAudio(Func<MixerCore, IMixerOutput> createOutput) => _createOutput = createOutput;
-
-    /// <summary>Gets the mixer core every redirected stream and page speech joins.</summary>
-    internal MixerCore Core { get; } = new();
-
-    /// <summary>Gets the injected clock given to Start, or null before the mixer has started.</summary>
-    internal TimeProvider? Clock { get; private set; }
-
-    /// <summary>Gets a value indicating whether the mixer's output is playing.</summary>
-    internal bool IsStarted => _output is not null;
-
-    /// <summary>Stops and releases the mixer's output; call only after CEF shutdown.</summary>
-    public void Dispose()
-    {
-        _output?.Dispose();
-        _output = null;
-    }
-
     /// <summary>Creates the stopped mixer on the system's default render endpoint.</summary>
     /// <returns>The mixer.</returns>
-    internal static WindowsBrowserAudio Create() => Create(core => WasapiMixerOutput.Create(core.Fail));
+    internal static BrowserMixer Create() => Create(core => WasapiMixerOutput.Create(core.Fail));
 
     /// <summary>Creates the stopped mixer with the given output.</summary>
     /// <param name="createOutput">Creates the mixer's output for its core when the mixer starts.</param>
     /// <returns>The mixer.</returns>
-    internal static WindowsBrowserAudio Create(Func<MixerCore, IMixerOutput> createOutput)
+    internal static BrowserMixer Create(Func<MixerCore, IMixerOutput> createOutput)
     {
         ArgumentNullException.ThrowIfNull(createOutput);
-        return new(createOutput);
-    }
-
-    /// <summary>Starts the mixer's output and returns only after its first render cycle; an output that cannot start throws.</summary>
-    /// <param name="clock">The injected clock for bounded waits and the redirected streams' timing.</param>
-    internal void Start(TimeProvider clock)
-    {
-        ArgumentNullException.ThrowIfNull(clock);
-        if (_output is not null)
-        {
-            throw new InvalidOperationException("The browser audio output has already started.");
-        }
-
-        Core.UseClock(clock);
-        IMixerOutput output = _createOutput(Core);
-        try
-        {
-            output.Start(Core, clock);
-        }
-        catch
-        {
-            output.Dispose();
-            throw;
-        }
-
-        _output = output;
-        Clock = clock;
+        return BrowserMixer.Create((core, _) => createOutput(core));
     }
 }

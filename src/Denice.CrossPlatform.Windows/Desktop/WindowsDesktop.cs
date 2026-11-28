@@ -21,7 +21,7 @@ internal sealed class WindowsDesktop : IPlatformDesktop, IPlatformBrowserFrameSi
     private readonly Lock _graphics = new();
     private readonly Lock _recording = new();
     private readonly IPlatformBrowser _browser;
-    private readonly WindowsBrowserAudio _audio;
+    private readonly BrowserMixer _audio;
     private readonly BrowserGpuCopyTermination _termination;
     private readonly RecorderAudioForwarder _recorderAudio;
     private WindowsWindow? _window;
@@ -38,7 +38,7 @@ internal sealed class WindowsDesktop : IPlatformDesktop, IPlatformBrowserFrameSi
     private long _frames;
     private bool _cleanupFailed;
 
-    private WindowsDesktop(IPlatformBrowser browser, WindowsBrowserAudio audio, BrowserGpuCopyTermination termination)
+    private WindowsDesktop(IPlatformBrowser browser, BrowserMixer audio, BrowserGpuCopyTermination termination)
     {
         _browser = browser;
         _audio = audio;

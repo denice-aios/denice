@@ -48,10 +48,11 @@
     <Compile Include="../Denice.CrossPlatform.MacOS/Recording/AudioTrack.cs" Link="Recording/Shared/AudioTrack.cs" />
   </ItemGroup>
 
-  <!-- The redirected stream's queue (production-audio-core): authored once with the Linux redirection and compile-linked
-       here for the normal build's redirected WASAPI and wave-out streams. -->
+  <!-- The redirected stream's queue and the started mixer (production-audio-core): authored once with the Linux browser
+       audio and compile-linked here for the normal build's redirected WASAPI and wave-out streams and their mixer. -->
   <ItemGroup>
     <Compile Include="../Denice.CrossPlatform.Linux/Browser/Shared/RedirectedRing.cs" Link="Browser/Shared/RedirectedRing.cs" />
+    <Compile Include="../Denice.CrossPlatform.Linux/Browser/Shared/BrowserMixer.cs" Link="Browser/Shared/BrowserMixer.cs" />
   </ItemGroup>
 
   <!-- The compile-selected browser-audio redirection proof (DeniceAudioRedirectionProof, windows-linux-audio-proof.md):

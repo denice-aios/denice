@@ -120,7 +120,7 @@ internal sealed class LinuxVideoRecorder : IRecorderAudio, IDisposable
             catch (Exception exception) when (exception is IOException or InvalidOperationException)
             {
                 // The desktop's forwarder turns an IOException into the recording failure; the recording stops taking audio.
-                throw new IOException(string.Create(CultureInfo.InvariantCulture, $"{exception.Message} Audio packet: channels={channels}, frames={frames}, rate={sampleRate}, pts={ptsMilliseconds}, position={position}. {_audioTimeline.Describe()}"), exception);
+                throw new IOException($"{exception.Message} {RecordingAudioTimeline.DescribePacket(channels, frames, sampleRate, ptsMilliseconds, position)}. {_audioTimeline.Describe()}", exception);
             }
         }
     }

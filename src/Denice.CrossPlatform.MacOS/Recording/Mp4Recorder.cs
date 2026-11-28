@@ -124,7 +124,7 @@ internal sealed class Mp4Recorder : IRecorderAudio, IDisposable
             }
             catch (IOException exception)
             {
-                throw WriterError($"{exception.Message} Audio packet: channels={channels}, frames={frames}, rate={sampleRate}, pts={ptsMilliseconds}, position={position}");
+                throw WriterError($"{exception.Message} {RecordingAudioTimeline.DescribePacket(channels, frames, sampleRate, ptsMilliseconds, position)}");
             }
         }
     }

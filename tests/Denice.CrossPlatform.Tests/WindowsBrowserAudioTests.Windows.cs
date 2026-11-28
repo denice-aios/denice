@@ -811,7 +811,7 @@ public sealed unsafe class WindowsBrowserAudioTests
     [Fact]
     public void TheWindowsBrowserNeedsItsMixer()
     {
-        Assert.Throws<ArgumentNullException>(() => CefPlatformBrowser.Create((WindowsBrowserAudio)null!));
+        Assert.Throws<ArgumentNullException>(() => CefPlatformBrowser.Create((BrowserMixer)null!));
     }
 
     [Fact]

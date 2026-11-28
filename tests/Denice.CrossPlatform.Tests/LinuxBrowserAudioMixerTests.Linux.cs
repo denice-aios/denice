@@ -21,7 +21,7 @@ public sealed class LinuxBrowserAudioMixerTests
     {
         using var server = new FakeMixerOutput();
         bool deviceAsked = false;
-        using LinuxBrowserAudioMixer mixer = LinuxBrowserAudioMixer.Create(_ => server, () =>
+        using BrowserMixer mixer = LinuxBrowserAudioMixer.Create(_ => server, () =>
         {
             deviceAsked = true;
             return new FakeMixerOutput();
@@ -43,7 +43,7 @@ public sealed class LinuxBrowserAudioMixerTests
     public async Task Start_UsesTheDeviceOutputWhenNoServerAnswers()
     {
         using var device = new FakeMixerOutput();
-        using LinuxBrowserAudioMixer mixer = LinuxBrowserAudioMixer.Create(_ => null, () => device);
+        using BrowserMixer mixer = LinuxBrowserAudioMixer.Create(_ => null, () => device);
 
         mixer.Start(_clock);
 
@@ -59,7 +59,7 @@ public sealed class LinuxBrowserAudioMixerTests
     public void Start_WhenTheOutputCannotStart_ThrowsAndReleasesIt()
     {
         using var failing = new FailingOutput();
-        using LinuxBrowserAudioMixer mixer = LinuxBrowserAudioMixer.Create(_ => failing, () => new FakeMixerOutput());
+        using BrowserMixer mixer = LinuxBrowserAudioMixer.Create(_ => failing, () => new FakeMixerOutput());
 
         InvalidOperationException error = Assert.Throws<InvalidOperationException>(() => mixer.Start(_clock));
 
@@ -73,7 +73,7 @@ public sealed class LinuxBrowserAudioMixerTests
     {
         Assert.Throws<ArgumentNullException>(() => LinuxBrowserAudioMixer.Create(null!, () => new FakeMixerOutput()));
         Assert.Throws<ArgumentNullException>(() => LinuxBrowserAudioMixer.Create(_ => null, null!));
-        using LinuxBrowserAudioMixer unstarted = LinuxBrowserAudioMixer.Create();
+        using BrowserMixer unstarted = LinuxBrowserAudioMixer.Create();
         Assert.False(unstarted.IsStarted);
     }
 

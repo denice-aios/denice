@@ -19,7 +19,7 @@ internal sealed class LinuxDesktop : IPlatformDesktop, IPlatformBrowserFrameSink
 
     private readonly Lock _recordingLock = new();
     private readonly IPlatformBrowser _browser;
-    private readonly LinuxBrowserAudioMixer _audio;
+    private readonly BrowserMixer _audio;
     private readonly RecorderAudioForwarder _recorderAudio;
     private LinuxGpuContext? _graphics;
     private LinuxSharedFrame? _main;
@@ -37,7 +37,7 @@ internal sealed class LinuxDesktop : IPlatformDesktop, IPlatformBrowserFrameSink
     private long _lastFrame = -1;
     private string _renderer = string.Empty;
 
-    private LinuxDesktop(IPlatformBrowser browser, LinuxBrowserAudioMixer audio)
+    private LinuxDesktop(IPlatformBrowser browser, BrowserMixer audio)
     {
         _browser = browser;
         _audio = audio;

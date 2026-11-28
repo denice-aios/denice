@@ -113,7 +113,7 @@ internal sealed class WindowsVideoRecorder : IRecorderAudio, IDisposable
         }
         catch (IOException exception)
         {
-            throw new IOException($"{exception.Message} Audio packet: channels={channels}, frames={frames}, rate={sampleRate}, pts={ptsMilliseconds}, position={position}. {_audioTimeline.Describe()}", exception);
+            throw new IOException($"{exception.Message} {RecordingAudioTimeline.DescribePacket(channels, frames, sampleRate, ptsMilliseconds, position)}. {_audioTimeline.Describe()}", exception);
         }
     }
 

@@ -14,13 +14,13 @@ namespace Denice.CrossPlatform.Browser;
 /// </summary>
 internal sealed partial class CefPlatformBrowser
 {
-    private LinuxBrowserAudioMixer? mixer;
+    private BrowserMixer? mixer;
     private IPlatformBrowserAudioSink? audioSink;
 
     /// <summary>Creates the platform browser service whose audio goes through the given mixer.</summary>
     /// <param name="mixer">The browser audio mixer; the desktop starts it before Start and disposes it after Shutdown.</param>
     /// <returns>The browser capability.</returns>
-    internal static IPlatformBrowser Create(LinuxBrowserAudioMixer mixer)
+    internal static IPlatformBrowser Create(BrowserMixer mixer)
     {
         ArgumentNullException.ThrowIfNull(mixer);
         return new CefPlatformBrowser { mixer = mixer };
