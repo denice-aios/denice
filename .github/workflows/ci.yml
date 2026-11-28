@@ -1132,6 +1132,11 @@ jobs:
           if [ "$rc" -eq 3 ]; then
             echo "::error title=Hardware coverage missing::$TARGET is not shown to meet 75% at stage $STAGE (see the PENDING line). Not a pass."
           fi
+          # A green job means no FAIL and no PENDING; it is not a 75% pass for a set reported NOT EVALUATED.
+          if [ "$rc" -eq 0 ] && grep -q '^NOT EVALUATED ' "$RUNNER_TEMP/gate.txt"; then
+            echo "**$TARGET at stage $STAGE: green means no failure; the per-OS 75% is NOT EVALUATED here (not a pass). Only the PASS lines above passed.**" >> "$GITHUB_STEP_SUMMARY"
+            echo "::notice title=$TARGET per-OS coverage not evaluated::At stage $STAGE the per-OS 75% for $TARGET is not evaluated (staged GPU policy); this job passing is not a per-OS pass."
+          fi
           exit "$rc"
 
   # The single check branch protection requires. It goes green only if every OS job, both target-test legs and every
