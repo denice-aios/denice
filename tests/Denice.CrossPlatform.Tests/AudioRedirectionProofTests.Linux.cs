@@ -16,7 +16,7 @@ namespace Denice.CrossPlatform.Tests;
 /// The Linux browser-audio redirection proof (stage L1), compiled only with DeniceAudioRedirectionProof and run by
 /// handoff/audio-proofs/linux/run-proof.sh in a container whose sinks are all null sinks. With a PulseAudio-compatible
 /// server the mixer plays through DENICE's own libpulse stream and page speech comes from a private speech-dispatcher
-/// playing to DENICE's speech sink; with no server (DENICE_AUDIO_SERVER=none) the mixer runs on the fake output and the
+/// playing to DENICE's speech sink; with no server (DENICE_AUDIO_SERVER=none) the mixer plays through DENICE's ALSA output and the
 /// run measures Chromium's ALSA call sequence. Evidence goes to DENICE_AUDIO_PROOF_OUT.
 /// </summary>
 public sealed class AudioRedirectionProofTests
@@ -49,37 +49,36 @@ public sealed class AudioRedirectionProofTests
             PulseSpeechCapture.UseSpeechAddress(socket);
         }
 
-        var core = new MixerCore();
-        core.UseClock(clock);
-
-        // With no PulseAudio-compatible server, DENICE's own output is an ALSA PCM on the default device (the plan's ALSA stage).
-        using IMixerOutput output = server ? new LinuxPulseOutput() : new LinuxAlsaOutput();
-        output.Start(core, clock);
+        // The product's output selection: DENICE's libpulse stream when a PulseAudio-compatible server answers, and with no
+        // server an ALSA PCM on the default device (the plan's ALSA stage).
+        using LinuxBrowserAudioMixer audio = LinuxBrowserAudioMixer.Create();
+        audio.Start(clock);
+        MixerCore core = audio.Core;
         PulseSpeechCapture? speech = server ? PulseSpeechCapture.Start(processId, clock) : null;
         Process? daemon = null;
-        var facts = new JsonObject { ["server"] = services.Environment.GetEnvironmentVariable("DENICE_AUDIO_SERVER"), ["output"] = output.GetType().Name };
+        var facts = new JsonObject { ["server"] = services.Environment.GetEnvironmentVariable("DENICE_AUDIO_SERVER"), ["output"] = audio.OutputName };
         AudioProofDriver.Evidence evidence;
         try
         {
             services.FileSystem.GetDirectoryWriter().CreateDirectory(directory);
-            Stage(services, directory, "mixer output started: " + output.GetType().Name);
+            Stage(services, directory, "mixer output started: " + audio.OutputName);
             if (speech is not null)
             {
                 daemon = StartSpeechDaemon(services, directory, socket, speech.Sink, facts);
             }
 
-            evidence = RunCases(services, directory, core, speech, facts);
+            evidence = RunCases(services, directory, audio, speech, facts);
         }
         finally
         {
-            output.Stop();
+            audio.Dispose();
             speech?.Dispose();
             StopSpeechDaemon(daemon, facts);
             CopySpeechLogs(services, socket, directory);
         }
 
         facts["redirectedStreamsOpenAfterShutdown"] = PulseRedirection.OpenStreams + AlsaRedirection.OpenStreams;
-        facts["alsaSequences"] = AlsaRedirection.Report;
+        facts["alsaSequences"] = AlsaCallLog.Report;
         Verify(services, directory, evidence, core, facts, server);
     }
 
@@ -217,13 +216,15 @@ public sealed class AudioRedirectionProofTests
         }
     }
 
-    private AudioProofDriver.Evidence RunCases(ISystemServices services, string directory, MixerCore core, PulseSpeechCapture? speech, JsonObject facts)
+    private AudioProofDriver.Evidence RunCases(ISystemServices services, string directory, LinuxBrowserAudioMixer audio, PulseSpeechCapture? speech, JsonObject facts)
     {
+        MixerCore core = audio.Core;
+
         // DENICE_AUDIO_PROOF_BASELINE=1 runs the same cases with the normal, unredirected browser (null sinks only), to
         // separate CEF's own behaviour in the container from the redirection's.
         bool baseline = string.Equals(services.Environment.GetEnvironmentVariable("DENICE_AUDIO_PROOF_BASELINE"), "1", StringComparison.Ordinal);
         facts["baseline"] = baseline;
-        IPlatformBrowser browser = baseline ? CefPlatformBrowser.Create() : CefPlatformBrowser.CreateWithAudioProof(core);
+        IPlatformBrowser browser = baseline ? CefPlatformBrowser.Create() : CefPlatformBrowser.Create(audio);
         AudioProofDriver.Evidence evidence = AudioProofDriver.Run(services, browser, core, Path.Combine(directory, "cache"), "denice_explicit", text => Stage(services, directory, text), () => Register(core, speech));
         if (speech is not null)
         {

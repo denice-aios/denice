@@ -75,18 +75,25 @@
     <Compile Remove="AudioRedirectionProofTests.*.cs" />
   </ItemGroup>
 
-  <!-- The proofs' pure product pieces (queue, PCM arithmetic, speech burst timing) live in the Linux proof library, linked
-       into the Windows one. Where the referenced implementation does not contain them (every normal build, and macOS),
-       the tests compile the same source themselves, so these pure tests run on every leg, this Mac included. -->
-  <!-- The Windows library compiles the redirected-stream queue in every build (production-audio-core), so only other
-       targets compile it here. -->
-  <ItemGroup Condition="('$(DeniceAudioRedirectionProof)' != 'true' or $(DenicePlatformRid.StartsWith('osx')) or ('$(DenicePlatformRid)' == '' and $([MSBuild]::IsOSPlatform('OSX')))) and !$(DenicePlatformRid.StartsWith('win')) and !('$(DenicePlatformRid)' == '' and $([MSBuild]::IsOSPlatform('Windows')))">
+  <!-- The proofs' pure product pieces (queue, PCM arithmetic, ALSA pacing, speech burst timing) live in the Linux library's
+       Browser/Proof/Shared, linked into the Windows proof. The queue, PCM arithmetic and pacing are normal-build Linux code,
+       and the Windows library compiles the queue in every build (production-audio-core); the speech burst timing is
+       proof-only. Where the referenced implementation does not contain a piece, the tests compile the same source
+       themselves, so these pure tests run on every leg, this Mac included. -->
+  <PropertyGroup>
+    <_DeniceLinuxTestTarget Condition="$(DenicePlatformRid.StartsWith('linux')) or ('$(DenicePlatformRid)' == '' and $([MSBuild]::IsOSPlatform('Linux')))">true</_DeniceLinuxTestTarget>
+    <_DeniceWindowsTestTarget Condition="$(DenicePlatformRid.StartsWith('win')) or ('$(DenicePlatformRid)' == '' and $([MSBuild]::IsOSPlatform('Windows')))">true</_DeniceWindowsTestTarget>
+    <_DeniceProofLibraryHasPure Condition="'$(DeniceAudioRedirectionProof)' == 'true' and !$(DenicePlatformRid.StartsWith('osx')) and !('$(DenicePlatformRid)' == '' and $([MSBuild]::IsOSPlatform('OSX')))">true</_DeniceProofLibraryHasPure>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(_DeniceLinuxTestTarget)' != 'true' and '$(_DeniceWindowsTestTarget)' != 'true'">
     <Compile Include="../../src/Denice.CrossPlatform.Linux/Browser/Proof/Shared/RedirectedRing.cs" Link="AudioProof/Pure/RedirectedRing.cs" />
   </ItemGroup>
-  <ItemGroup Condition="'$(DeniceAudioRedirectionProof)' != 'true' or $(DenicePlatformRid.StartsWith('osx')) or ('$(DenicePlatformRid)' == '' and $([MSBuild]::IsOSPlatform('OSX')))">
+  <ItemGroup Condition="'$(_DeniceLinuxTestTarget)' != 'true' and '$(_DeniceProofLibraryHasPure)' != 'true'">
     <Compile Include="../../src/Denice.CrossPlatform.Linux/Browser/Proof/Shared/PcmMath.cs" Link="AudioProof/Pure/PcmMath.cs" />
-    <Compile Include="../../src/Denice.CrossPlatform.Linux/Browser/Proof/Shared/SpeechBurstTracker.cs" Link="AudioProof/Pure/SpeechBurstTracker.cs" />
     <Compile Include="../../src/Denice.CrossPlatform.Linux/Browser/Proof/Shared/AlsaPacing.cs" Link="AudioProof/Pure/AlsaPacing.cs" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(_DeniceProofLibraryHasPure)' != 'true'">
+    <Compile Include="../../src/Denice.CrossPlatform.Linux/Browser/Proof/Shared/SpeechBurstTracker.cs" Link="AudioProof/Pure/SpeechBurstTracker.cs" />
   </ItemGroup>
   <ItemGroup Condition="'$(DeniceAudioRedirectionProof)' == 'true' and !$(DenicePlatformRid.StartsWith('linux'))">
     <Compile Remove="AudioRedirectionProofTests.Linux.cs" />
@@ -153,6 +160,24 @@
     <Compile Remove="CudaAbiTests.Linux.cs" />
     <Compile Remove="DesktopBehaviorTests.Linux.cs" />
     <Compile Remove="GlesBindingTests.Linux.cs" />
+    <Compile Remove="PulseRedirectionTests.Linux.cs" />
+    <Compile Remove="AlsaRedirectionTests.Linux.cs" />
+    <Compile Remove="LinuxBrowserAudioMixerTests.Linux.cs" />
+    <Compile Remove="LinuxAudioRedirectionCollection.Linux.cs" />
+    <Compile Remove="ElfJumpSlotsTests.Linux.cs" />
+  </ItemGroup>
+
+  <!-- The Linux library's pure pieces (the ELF reader behind the browser-audio redirection, the recorder's audio branch
+       description) have no native calls, so the tests compile the same source themselves on every other leg. -->
+  <ItemGroup Condition="'$(_DeniceLinuxTestTarget)' != 'true'">
+    <Compile Include="../../src/Denice.CrossPlatform.Linux/Browser/ElfImage.cs" Link="LinuxPure/ElfImage.cs" />
+    <Compile Include="../../src/Denice.CrossPlatform.Linux/Recording/RecordingAudioBranch.cs" Link="LinuxPure/RecordingAudioBranch.cs" />
+    <Compile Include="../../src/Denice.CrossPlatform.Linux/Recording/GstElementSpec.cs" Link="LinuxPure/GstElementSpec.cs" />
+  </ItemGroup>
+
+  <!-- The shared recording audio track (production-audio-core) is linked into the macOS and Linux libraries. -->
+  <ItemGroup Condition="$(DenicePlatformRid.StartsWith('win')) or ('$(DenicePlatformRid)' == '' and $([MSBuild]::IsOSPlatform('Windows')))">
+    <Compile Remove="AudioTrackTests.cs" />
   </ItemGroup>
 
 </Project>

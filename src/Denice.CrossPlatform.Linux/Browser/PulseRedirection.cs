@@ -7,13 +7,13 @@ namespace Denice.CrossPlatform.Linux.Browser;
 
 /// <summary>
 /// The DENICE implementations libcef.so's redirected dlsym hands out for Chromium's PulseAudio playback names
-/// (windows-linux-audio-proof.md, Linux interception boundary). pa_stream_new still creates Chromium's real stream;
+/// (windows-linux-audio-proof.md, Linux interception boundary, measured in proof stages L1 and L2). pa_stream_new still creates Chromium's real stream;
 /// pa_stream_connect_playback turns it into a <see cref="PulsePlaybackStream"/> pulled by the mixer, and
 /// pa_stream_connect_record leaves it real. Every call on a stream DENICE did not take over goes to the real function.
 /// pa_context_get_server_info is passed through with its sample rate set to 48000; pa_context_new is passed through and
 /// its mainloop API kept for the stream's time event.
 /// </summary>
-[System.Diagnostics.CodeAnalysis.SuppressMessage("Security", "S6640", Justification = "Audio redirection proof: UnmanagedCallersOnly replacements exchange Chromium's PulseAudio structures and callbacks.")]
+[System.Diagnostics.CodeAnalysis.SuppressMessage("Security", "S6640", Justification = "Browser audio redirection: UnmanagedCallersOnly replacements exchange Chromium's PulseAudio structures and callbacks.")]
 [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1031", Justification = "A managed exception must not cross into Chromium; the first one is recorded in the mixer.")]
 internal static unsafe partial class PulseRedirection
 {
@@ -22,6 +22,7 @@ internal static unsafe partial class PulseRedirection
     private const int OperationDone = 1;
     private const uint InvalidIndex = uint.MaxValue;
     private const uint StartCorked = 0x1;
+    private const ulong RequestPeriodMicroseconds = 2500;
     private static readonly Lock Gate = new();
     private static readonly Dictionary<nint, PulsePlaybackStream> Playback = [];
     private static readonly Dictionary<nint, PendingStream> Pending = [];
@@ -68,7 +69,7 @@ internal static unsafe partial class PulseRedirection
 
     /// <summary>Sets the mixer that pulls every redirected playback stream.</summary>
     /// <param name="target">The started mixer core.</param>
-    internal static void UseMixer(MixerCore target) => mixer = target;
+    internal static void UseMixer(MixerCore target) => mixer = target ?? throw new ArgumentNullException(nameof(target));
 
     private static nint Real(string name) => LinuxAudioRedirection.Real(name);
 
@@ -82,7 +83,7 @@ internal static unsafe partial class PulseRedirection
 
     private static void Fail(string what, Exception error)
     {
-        AudioProofLog.Note($"FAILED {what}: {error}");
+        AudioTrace.Note($"FAILED {what}: {error}");
         mixer?.Fail($"Browser audio redirection {what} failed: {error.Message}");
     }
 
@@ -114,7 +115,7 @@ internal static unsafe partial class PulseRedirection
             ContextApis[context] = api;
         }
 
-        AudioProofLog.Note($"pa_context_new {Marshal.PtrToStringUTF8(name)} -> 0x{context:x}");
+        AudioTrace.Note($"pa_context_new {Marshal.PtrToStringUTF8(name)} -> 0x{context:x}");
         return context;
     }
 
@@ -122,7 +123,7 @@ internal static unsafe partial class PulseRedirection
     private static nint GetServerInfo(nint context, nint callback, nint userdata)
     {
         var box = GCHandle.Alloc(new PulsePlaybackStream.Callback(callback, userdata));
-        AudioProofLog.Count("pa_context_get_server_info");
+        AudioTrace.Count("pa_context_get_server_info");
         return ((delegate* unmanaged<nint, nint, nint, nint>)Real("pa_context_get_server_info"))(context, (nint)(delegate* unmanaged<nint, nint, nint, void>)&ServerInfoArrived, GCHandle.ToIntPtr(box));
     }
 
@@ -143,7 +144,7 @@ internal static unsafe partial class PulseRedirection
         new ReadOnlySpan<byte>((void*)info, 200).CopyTo(new Span<byte>(copy, 200));
         uint rate = *(uint*)(copy + 36);
         *(uint*)(copy + 36) = MixerCore.SampleRate;
-        AudioProofLog.Note($"pa_context_get_server_info: server rate {rate} reported to Chromium as {MixerCore.SampleRate}, channels {copy[40]}, default sink {Marshal.PtrToStringUTF8(*(nint*)(copy + 48))}");
+        AudioTrace.Note($"pa_context_get_server_info: server rate {rate} reported to Chromium as {MixerCore.SampleRate}, channels {copy[40]}, default sink {Marshal.PtrToStringUTF8(*(nint*)(copy + 48))}");
         ((delegate* unmanaged<nint, nint, nint, void>)original.Procedure)(context, (nint)copy, original.Context);
     }
 
@@ -176,7 +177,7 @@ internal static unsafe partial class PulseRedirection
             Pending[stream] = pending;
         }
 
-        AudioProofLog.Note($"pa_stream_new {Marshal.PtrToStringUTF8(name)} -> 0x{stream:x} format {pending.Format} rate {pending.Rate} channels {pending.Channels}");
+        AudioTrace.Note($"pa_stream_new {Marshal.PtrToStringUTF8(name)} -> 0x{stream:x} format {pending.Format} rate {pending.Rate} channels {pending.Channels}");
     }
 
     [UnmanagedCallersOnly]
@@ -224,8 +225,8 @@ internal static unsafe partial class PulseRedirection
             {
                 if (!Pending.Remove(stream, out pending))
                 {
-                    AudioProofLog.Count("real playback connects");
-                    AudioProofLog.Note($"UNREDIRECTED pa_stream_connect_playback 0x{stream:x}");
+                    AudioTrace.Count("real playback connects");
+                    AudioTrace.Note($"UNREDIRECTED pa_stream_connect_playback 0x{stream:x}");
                     return ((delegate* unmanaged<nint, nint, nint, uint, nint, nint, int>)Real("pa_stream_connect_playback"))(stream, device, attributes, flags, volume, sync);
                 }
             }
@@ -258,7 +259,7 @@ internal static unsafe partial class PulseRedirection
         };
         if (pending.Format is not (PulsePlaybackStream.Float32 or PulsePlaybackStream.Signed16))
         {
-            mixer?.Fail($"A browser PulseAudio stream uses sample format {pending.Format}, which the proof does not convert.");
+            mixer?.Fail($"A browser PulseAudio stream uses sample format {pending.Format}, which DENICE does not convert.");
         }
 
         lock (Gate)
@@ -274,8 +275,8 @@ internal static unsafe partial class PulseRedirection
             ((delegate* unmanaged<nint, nint, void>)playback.StateCallback.Procedure)(stream, playback.StateCallback.Context);
         }
 
-        AudioProofLog.Count("redirected playback connects");
-        AudioProofLog.Note($"redirected pa_stream_connect_playback 0x{stream:x} device={playback.Device ?? "(default)"} format {pending.Format} rate {pending.Rate} channels {pending.Channels} flags 0x{flags:x} tlength {tlength} minreq {minreq} request {request} bytes, api 0x{playback.Api:x}");
+        AudioTrace.Count("redirected playback connects");
+        AudioTrace.Note($"redirected pa_stream_connect_playback 0x{stream:x} device={playback.Device ?? "(default)"} format {pending.Format} rate {pending.Rate} channels {pending.Channels} flags 0x{flags:x} tlength {tlength} minreq {minreq} request {request} bytes, api 0x{playback.Api:x}");
         return 0;
     }
 
@@ -287,8 +288,8 @@ internal static unsafe partial class PulseRedirection
             _ = Pending.Remove(stream);
         }
 
-        AudioProofLog.Count("record connects forwarded");
-        AudioProofLog.Note($"pa_stream_connect_record 0x{stream:x} device={Marshal.PtrToStringUTF8(device) ?? "(default)"} forwarded to the real library");
+        AudioTrace.Count("record connects forwarded");
+        AudioTrace.Note($"pa_stream_connect_record 0x{stream:x} device={Marshal.PtrToStringUTF8(device) ?? "(default)"} forwarded to the real library");
         return ((delegate* unmanaged<nint, nint, nint, uint, int>)Real("pa_stream_connect_record"))(stream, device, attributes, flags);
     }
 
@@ -322,7 +323,7 @@ internal static unsafe partial class PulseRedirection
         {
             if (offset != 0 || seek != 0)
             {
-                AudioProofLog.Count("writes with a seek");
+                AudioTrace.Count("writes with a seek");
             }
 
             playback.Write(data, (int)bytes);
@@ -349,7 +350,7 @@ internal static unsafe partial class PulseRedirection
         }
 
         playback.Corked = corked != 0;
-        AudioProofLog.Note($"pa_stream_cork 0x{stream:x} {corked} (queued {playback.Ring.Pending} frames)");
+        AudioTrace.Note($"pa_stream_cork 0x{stream:x} {corked} (queued {playback.Ring.Pending} frames)");
         return Complete(stream, callback, userdata);
     }
 
@@ -361,7 +362,7 @@ internal static unsafe partial class PulseRedirection
             return ((delegate* unmanaged<nint, nint, nint, nint>)Real("pa_stream_flush"))(stream, callback, userdata);
         }
 
-        AudioProofLog.Note($"pa_stream_flush 0x{stream:x} discards {playback.Ring.Pending} queued frames");
+        AudioTrace.Note($"pa_stream_flush 0x{stream:x} discards {playback.Ring.Pending} queued frames");
         playback.Ring.RequestFlush();
         return Complete(stream, callback, userdata);
     }
@@ -385,7 +386,7 @@ internal static unsafe partial class PulseRedirection
             return ((delegate* unmanaged<nint, ulong*, int*, int>)Real("pa_stream_get_latency"))(stream, microseconds, negative);
         }
 
-        AudioProofLog.Count("pa_stream_get_latency (redirected)");
+        AudioTrace.Count("pa_stream_get_latency (redirected)");
         *microseconds = playback.LatencyMicroseconds;
         if (negative != null)
         {
@@ -403,7 +404,7 @@ internal static unsafe partial class PulseRedirection
             return ((delegate* unmanaged<nint, uint>)Real("pa_stream_get_device_index"))(stream);
         }
 
-        AudioProofLog.Count("pa_stream_get_device_index (redirected)");
+        AudioTrace.Count("pa_stream_get_device_index (redirected)");
         return InvalidIndex;
     }
 
@@ -420,8 +421,8 @@ internal static unsafe partial class PulseRedirection
             StopTimer(playback);
             mixer?.Unregister(playback);
             playback.State = StreamTerminated;
-            AudioProofLog.Note($"pa_stream_disconnect 0x{stream:x}: requests {playback.Requests}, bytes written {playback.BytesWritten}, frames mixed {playback.Ring.Mixed}, underruns {playback.Ring.Underruns}, overflow frames {playback.Ring.Overflows}");
-            AudioProofLog.Count("redirected playback disconnects");
+            AudioTrace.Note($"pa_stream_disconnect 0x{stream:x}: requests {playback.Requests}, bytes written {playback.BytesWritten}, frames mixed {playback.Ring.Mixed}, underruns {playback.Ring.Underruns}, overflow frames {playback.Ring.Overflows}");
+            AudioTrace.Count("redirected playback disconnects");
         }
         catch (Exception error)
         {
@@ -524,7 +525,7 @@ internal static unsafe partial class PulseRedirection
             }
 
             playback.ServiceRequests();
-            PulseNative.TimeValue next = PulseNative.Now(2500);
+            PulseNative.TimeValue next = PulseNative.Now(RequestPeriodMicroseconds);
             ((delegate* unmanaged<nint, PulseNative.TimeValue*, void>)(*(nint*)(api + 48)))(timeEvent, &next);
         }
         catch (Exception error)

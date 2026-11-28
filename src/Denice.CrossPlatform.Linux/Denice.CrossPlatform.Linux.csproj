@@ -34,11 +34,12 @@
     <Compile Include="../Denice.CrossPlatform.MacOS/Browser/MixerOutputStart.cs" Link="Browser/Shared/MixerOutputStart.cs" />
     <Compile Include="../Denice.CrossPlatform.MacOS/Browser/MixedAudioQueue.cs" Link="Browser/Shared/MixedAudioQueue.cs" />
     <Compile Include="../Denice.CrossPlatform.MacOS/Browser/SpeechQueue.cs" Link="Browser/Shared/SpeechQueue.cs" />
+    <Compile Include="../Denice.CrossPlatform.MacOS/Browser/LinearResampler.cs" Link="Browser/Shared/LinearResampler.cs" />
   </ItemGroup>
 
   <!-- The recorder side of browser audio (production-audio-core): the recorder interface, the audio timeline, the track
-       write planner and the desktop forwarding, authored once under Denice.CrossPlatform.MacOS/Recording and
-       compile-linked here. -->
+       write planner, the audio track with its packet queue and encoder input, and the desktop forwarding, authored once
+       under Denice.CrossPlatform.MacOS/Recording and compile-linked here. -->
   <ItemGroup>
     <Compile Include="../Denice.CrossPlatform.MacOS/Recording/IRecorderAudio.cs" Link="Recording/Shared/IRecorderAudio.cs" />
     <Compile Include="../Denice.CrossPlatform.MacOS/Recording/RecordingAudioTimeline.cs" Link="Recording/Shared/RecordingAudioTimeline.cs" />
@@ -46,18 +47,24 @@
     <Compile Include="../Denice.CrossPlatform.MacOS/Recording/AudioWriteKind.cs" Link="Recording/Shared/AudioWriteKind.cs" />
     <Compile Include="../Denice.CrossPlatform.MacOS/Recording/AudioWrite.cs" Link="Recording/Shared/AudioWrite.cs" />
     <Compile Include="../Denice.CrossPlatform.MacOS/Recording/AudioWritePlanner.cs" Link="Recording/Shared/AudioWritePlanner.cs" />
+    <Compile Include="../Denice.CrossPlatform.MacOS/Recording/AudioPacket.cs" Link="Recording/Shared/AudioPacket.cs" />
+    <Compile Include="../Denice.CrossPlatform.MacOS/Recording/AudioPacketQueue.cs" Link="Recording/Shared/AudioPacketQueue.cs" />
+    <Compile Include="../Denice.CrossPlatform.MacOS/Recording/PlanarAudio.cs" Link="Recording/Shared/PlanarAudio.cs" />
+    <Compile Include="../Denice.CrossPlatform.MacOS/Recording/IAudioTrackInput.cs" Link="Recording/Shared/IAudioTrackInput.cs" />
+    <Compile Include="../Denice.CrossPlatform.MacOS/Recording/AudioTrack.cs" Link="Recording/Shared/AudioTrack.cs" />
   </ItemGroup>
 
   <!-- The compile-selected browser-audio redirection proof (DeniceAudioRedirectionProof, windows-linux-audio-proof.md);
-       normal builds compile none of Browser/Proof. Browser/Proof/Shared is linked into the Windows proof as well. -->
+       normal builds compile only the redirected streams' queue, PCM arithmetic and ALSA pacing from Browser/Proof/Shared
+       (production-audio-core: the interception is normal-build Browser code) and none of the rest of Browser/Proof: the
+       proof's call log, speech sink and speech burst timing stay proof-only. Browser/Proof/Shared is linked into the
+       Windows proof as well, so those files keep their paths. -->
   <PropertyGroup Condition="'$(DeniceAudioRedirectionProof)' == 'true'">
     <DefineConstants>$(DefineConstants);DENICE_AUDIO_REDIRECTION_PROOF</DefineConstants>
   </PropertyGroup>
   <ItemGroup Condition="'$(DeniceAudioRedirectionProof)' != 'true'">
     <Compile Remove="Browser/Proof/**" />
-  </ItemGroup>
-  <ItemGroup Condition="'$(DeniceAudioRedirectionProof)' == 'true'">
-    <Compile Include="../Denice.CrossPlatform.MacOS/Browser/LinearResampler.cs" Link="Browser/Shared/LinearResampler.cs" />
+    <Compile Include="Browser/Proof/Shared/RedirectedRing.cs;Browser/Proof/Shared/PcmMath.cs;Browser/Proof/Shared/AlsaPacing.cs" />
   </ItemGroup>
 
   <!-- PlatformServices.Create() is internal (platform-create-internal); Denice.Engine reaches this one door

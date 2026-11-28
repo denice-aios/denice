@@ -346,18 +346,87 @@ public class OsDivergentFilesystemOnlyInCrossPlatformAnalyzerTests
     }
 
     [Theory]
+    [InlineData("libc.so.6", "dl_iterate_phdr")]
+    [InlineData("libc.so.6", "mprotect")]
+    [InlineData("libc.so.6", "getpagesize")]
+    [InlineData("libc.so.6", "gettimeofday")]
+    [InlineData("libpulse.so.0", "pa_threaded_mainloop_new")]
+    [InlineData("libpulse.so.0", "pa_threaded_mainloop_free")]
+    [InlineData("libpulse.so.0", "pa_threaded_mainloop_start")]
+    [InlineData("libpulse.so.0", "pa_threaded_mainloop_stop")]
+    [InlineData("libpulse.so.0", "pa_threaded_mainloop_lock")]
+    [InlineData("libpulse.so.0", "pa_threaded_mainloop_unlock")]
+    [InlineData("libpulse.so.0", "pa_threaded_mainloop_signal")]
+    [InlineData("libpulse.so.0", "pa_threaded_mainloop_get_api")]
+    [InlineData("libpulse.so.0", "pa_context_new")]
+    [InlineData("libpulse.so.0", "pa_context_set_state_callback")]
+    [InlineData("libpulse.so.0", "pa_context_connect")]
+    [InlineData("libpulse.so.0", "pa_context_get_state")]
+    [InlineData("libpulse.so.0", "pa_context_errno")]
+    [InlineData("libpulse.so.0", "pa_context_disconnect")]
+    [InlineData("libpulse.so.0", "pa_context_unref")]
+    [InlineData("libpulse.so.0", "pa_stream_new")]
+    [InlineData("libpulse.so.0", "pa_stream_set_state_callback")]
+    [InlineData("libpulse.so.0", "pa_stream_set_write_callback")]
+    [InlineData("libpulse.so.0", "pa_stream_connect_playback")]
+    [InlineData("libpulse.so.0", "pa_stream_get_state")]
+    [InlineData("libpulse.so.0", "pa_stream_begin_write")]
+    [InlineData("libpulse.so.0", "pa_stream_write")]
+    [InlineData("libpulse.so.0", "pa_stream_disconnect")]
+    [InlineData("libpulse.so.0", "pa_stream_unref")]
+    [InlineData("libasound.so.2", "snd_pcm_open")]
+    [InlineData("libasound.so.2", "snd_pcm_set_params")]
+    [InlineData("libasound.so.2", "snd_pcm_writei")]
+    [InlineData("libasound.so.2", "snd_pcm_recover")]
+    [InlineData("libasound.so.2", "snd_pcm_drop")]
+    [InlineData("libasound.so.2", "snd_pcm_close")]
+    public async Task LinuxBrowserAudioImports_AreAllowedByNameInTheNormalBuildsBrowserAreaOnly(string library, string entryPoint)
+    {
+        string browser = NativeCallIn("Denice.CrossPlatform.Linux.Browser", library, entryPoint);
+        Assert.Empty(await AnalyzerRunner.RunAsync<OsDivergentFilesystemOnlyInCrossPlatformAnalyzer>(browser, "Denice.CrossPlatform.Linux"));
+        Assert.Equal("DN0101", Assert.Single(await AnalyzerRunner.RunAsync<OsDivergentFilesystemOnlyInCrossPlatformAnalyzer>(NativeCallIn("Denice.CrossPlatform.Linux.Desktop", library, entryPoint), "Denice.CrossPlatform.Linux")).Id);
+        Assert.Equal("DN0101", Assert.Single(await AnalyzerRunner.RunAsync<OsDivergentFilesystemOnlyInCrossPlatformAnalyzer>(NativeCallIn("Denice.CrossPlatform.Windows.Browser", library, entryPoint), "Denice.CrossPlatform.Windows")).Id);
+    }
+
+    [Theory]
+    [InlineData("libc.so.6", "setenv")]
+    [InlineData("libc.so.6", "dlopen")]
+    [InlineData("libpulse.so.0", "pa_context_load_module")]
+    [InlineData("libpulse.so.0", "pa_stream_peek")]
+    [InlineData("libpulse.so.0", "pa_operation_unref")]
+    [InlineData("libpulse.so.0", "pa_gettimeofday")]
+    [InlineData("libasound.so.2", "snd_pcm_readi")]
+    [InlineData("libasound.so.2", "snd_pcm_hw_params_any")]
+    public async Task LinuxBrowserAudioImports_NotNamedForTheNormalBuild_AreReported(string library, string entryPoint) =>
+        Assert.Equal("DN0101", Assert.Single(await AnalyzerRunner.RunAsync<OsDivergentFilesystemOnlyInCrossPlatformAnalyzer>(NativeCallIn("Denice.CrossPlatform.Linux.Browser", library, entryPoint), "Denice.CrossPlatform.Linux")).Id);
+
+    [Theory]
+    [InlineData("gst_buffer_new_allocate", false)]
+    [InlineData("gst_buffer_fill", false)]
+    [InlineData("gst_buffer_map", true)]
+    public async Task LinuxRecorderAudioBufferImports_AreAllowedByNameInTheRecordingArea(string entryPoint, bool reported)
+    {
+        var diagnostics = await AnalyzerRunner.RunAsync<OsDivergentFilesystemOnlyInCrossPlatformAnalyzer>(NativeCallIn("Denice.CrossPlatform.Linux.Recording", "libgstreamer-1.0.so.0", entryPoint), "Denice.CrossPlatform.Linux");
+        Assert.Equal(reported ? 1 : 0, diagnostics.Length);
+    }
+
+    [Theory]
     [InlineData("Denice.CrossPlatform.Linux", "Denice.CrossPlatform.Linux.Browser", "libc.so.6", "dl_iterate_phdr", true, false)]
-    [InlineData("Denice.CrossPlatform.Linux", "Denice.CrossPlatform.Linux.Browser", "libc.so.6", "dl_iterate_phdr", false, true)]
     [InlineData("Denice.CrossPlatform.Linux", "Denice.CrossPlatform.Linux.Browser", "libc.so.6", "mprotect", true, false)]
     [InlineData("Denice.CrossPlatform.Linux", "Denice.CrossPlatform.Linux.Browser", "libc.so.6", "getpagesize", true, false)]
     [InlineData("Denice.CrossPlatform.Linux", "Denice.CrossPlatform.Linux.Browser", "libc.so.6", "setenv", true, false)]
+    [InlineData("Denice.CrossPlatform.Linux", "Denice.CrossPlatform.Linux.Browser", "libc.so.6", "setenv", false, true)]
     [InlineData("Denice.CrossPlatform.Linux", "Denice.CrossPlatform.Linux.Browser", "libc.so.6", "unlink", true, true)]
     [InlineData("Denice.CrossPlatform.Linux", "Denice.CrossPlatform.Linux.Browser", "libpulse.so.0", "pa_stream_new", true, false)]
-    [InlineData("Denice.CrossPlatform.Linux", "Denice.CrossPlatform.Linux.Browser", "libpulse.so.0", "pa_stream_new", false, true)]
     [InlineData("Denice.CrossPlatform.Linux", "Denice.CrossPlatform.Linux.Desktop", "libpulse.so.0", "pa_stream_new", true, true)]
+    [InlineData("Denice.CrossPlatform.Linux", "Denice.CrossPlatform.Linux.Browser", "libpulse.so.0", "pa_context_load_module", true, false)]
+    [InlineData("Denice.CrossPlatform.Linux", "Denice.CrossPlatform.Linux.Browser", "libpulse.so.0", "pa_context_load_module", false, true)]
+    [InlineData("Denice.CrossPlatform.Linux", "Denice.CrossPlatform.Linux.Browser", "libpulse.so.0", "pa_stream_connect_record", true, false)]
+    [InlineData("Denice.CrossPlatform.Linux", "Denice.CrossPlatform.Linux.Browser", "libpulse.so.0", "pa_stream_connect_record", false, true)]
+    [InlineData("Denice.CrossPlatform.Linux", "Denice.CrossPlatform.Linux.Browser", "libpulse.so.0", "pa_context_set_default_sink", true, true)]
     [InlineData("Denice.CrossPlatform.Linux", "Denice.CrossPlatform.Linux.Browser", "libasound.so.2", "snd_pcm_writei", true, false)]
-    [InlineData("Denice.CrossPlatform.Linux", "Denice.CrossPlatform.Linux.Browser", "libasound.so.2", "snd_pcm_writei", false, true)]
     [InlineData("Denice.CrossPlatform.Linux", "Denice.CrossPlatform.Linux.Browser", "libasound.so.2", "snd_device_name_hint", true, true)]
+    [InlineData("Denice.CrossPlatform.Linux", "Denice.CrossPlatform.Linux.Browser", "libasound.so.2", "snd_pcm_hw_params", true, true)]
     [InlineData("Denice.CrossPlatform.Windows", "Denice.CrossPlatform.Windows.Browser", "libpulse.so.0", "pa_stream_new", true, true)]
     [InlineData("Denice.CrossPlatform.Windows", "Denice.CrossPlatform.Windows.Browser", "kernel32", "VirtualProtect", true, false)]
     [InlineData("Denice.CrossPlatform.Windows", "Denice.CrossPlatform.Windows.Browser", "kernel32", "GetProcAddress", true, false)]
@@ -459,4 +528,17 @@ public class OsDivergentFilesystemOnlyInCrossPlatformAnalyzerTests
         Assert.Equal(2, diagnostics.Length);
         Assert.All(diagnostics, diagnostic => Assert.Equal("DN0101", diagnostic.Id));
     }
+
+    private static string NativeCallIn(string area, string library, string entryPoint) => $$"""
+        using System.Runtime.InteropServices;
+        namespace {{area}}
+        {
+            public sealed class Capability
+            {
+                [DllImport("{{library}}", EntryPoint = "{{entryPoint}}")]
+                private static extern void Native();
+                public void Run() => Native();
+            }
+        }
+        """;
 }

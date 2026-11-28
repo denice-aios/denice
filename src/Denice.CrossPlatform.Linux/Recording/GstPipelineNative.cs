@@ -70,6 +70,23 @@ internal static partial class GstPipelineNative
     [LibraryImport("libgstreamer-1.0.so.0", EntryPoint = "gst_buffer_new")]
     internal static partial nint NewBuffer();
 
+    /// <summary>Invokes gst_buffer_new_allocate.</summary>
+    /// <param name="allocator">The native allocator argument, or zero for the default.</param>
+    /// <param name="size">The native size argument.</param>
+    /// <param name="parameters">The native allocation parameters argument, or zero.</param>
+    /// <returns>The native result.</returns>
+    [LibraryImport("libgstreamer-1.0.so.0", EntryPoint = "gst_buffer_new_allocate")]
+    internal static partial nint NewAllocatedBuffer(nint allocator, nuint size, nint parameters);
+
+    /// <summary>Invokes gst_buffer_fill.</summary>
+    /// <param name="buffer">The native buffer argument.</param>
+    /// <param name="offset">The native offset argument.</param>
+    /// <param name="source">The native source argument.</param>
+    /// <param name="size">The native size argument.</param>
+    /// <returns>The native result.</returns>
+    [LibraryImport("libgstreamer-1.0.so.0", EntryPoint = "gst_buffer_fill")]
+    internal static partial nuint FillBuffer(nint buffer, nuint offset, nint source, nuint size);
+
     /// <summary>Invokes gst_buffer_append_memory.</summary>
     /// <param name="buffer">The native buffer argument.</param>
     /// <param name="memory">The native memory argument.</param>
@@ -100,6 +117,26 @@ internal static partial class GstPipelineNative
     /// <returns>The native result.</returns>
     [LibraryImport("libgstapp-1.0.so.0", EntryPoint = "gst_app_src_end_of_stream")]
     internal static partial int EndStream(nint source);
+
+    /// <summary>
+    /// Configures a recording appsrc as a live, non-blocking, time-format source of the given caps that never timestamps
+    /// buffers itself; its queue is bounded by buffer count only.
+    /// </summary>
+    /// <param name="source">The appsrc.</param>
+    /// <param name="caps">Its caps; the caller keeps its own reference.</param>
+    /// <param name="maximumBuffers">The queued buffers it holds before it reports enough data; zero for no bound.</param>
+    internal static void ConfigureLiveSource(nint source, nint caps, ulong maximumBuffers)
+    {
+        SetSourceCaps(source, caps);
+        GstProperties.SetEnum(source, "format", 3);
+        GstProperties.SetBoolean(source, "is-live", true);
+        GstProperties.SetBoolean(source, "block", false);
+        GstProperties.SetBoolean(source, "do-timestamp", false);
+        GstProperties.SetBoolean(source, "emit-signals", false);
+        GstProperties.SetUInt64(source, "max-buffers", maximumBuffers);
+        GstProperties.SetUInt64(source, "max-bytes", 0);
+        GstProperties.SetUInt64(source, "max-time", 0);
+    }
 
     /// <summary>Writes only the public timestamp fields of a newly owned, writable GstBuffer.</summary>
     /// <param name="buffer">The new unshared buffer.</param>

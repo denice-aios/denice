@@ -6,11 +6,21 @@ namespace Denice.CrossPlatform.Linux.Browser;
 
 /// <summary>
 /// DENICE's own connection to the PulseAudio-compatible server: a threaded mainloop and a ready context, opened through
-/// DENICE's own libpulse imports. Every call into the context is made with the mainloop locked.
+/// DENICE's own libpulse imports. Every call into the context is made with the mainloop locked. Like Chromium's own
+/// PulseAudio client, it never autospawns a server: a server answers only if it is already running.
 /// </summary>
-[System.Diagnostics.CodeAnalysis.SuppressMessage("Security", "S6640", Justification = "Audio redirection proof: libpulse callbacks take unmanaged pointers.")]
-internal sealed unsafe class PulseConnection : IDisposable
+[System.Diagnostics.CodeAnalysis.SuppressMessage("Security", "S6640", Justification = "Browser audio redirection: libpulse callbacks take unmanaged pointers.")]
+internal sealed unsafe partial class PulseConnection : IDisposable
 {
+    /// <summary>PA_CONTEXT_NOAUTOSPAWN.</summary>
+    private const int NoAutospawn = 1;
+
+    /// <summary>PA_CONTEXT_FAILED.</summary>
+    private const int ContextFailed = 5;
+
+    /// <summary>PA_CONTEXT_TERMINATED.</summary>
+    private const int ContextTerminated = 6;
+
     private bool _disposed;
 
     private PulseConnection(nint mainloop, nint context)
@@ -21,9 +31,6 @@ internal sealed unsafe class PulseConnection : IDisposable
 
     /// <summary>Gets the callback that signals the mainloop given as its userdata (state and success callbacks).</summary>
     internal static nint SignalCallback => (nint)(delegate* unmanaged<nint, nint, void>)&Signal;
-
-    /// <summary>Gets the success callback (context, success, mainloop) that signals the mainloop given as its userdata.</summary>
-    internal static nint SuccessCallback => (nint)(delegate* unmanaged<nint, int, nint, void>)&Succeeded;
 
     /// <summary>Gets the threaded mainloop.</summary>
     internal nint Mainloop { get; }
@@ -49,26 +56,72 @@ internal sealed unsafe class PulseConnection : IDisposable
         PulseNative.MainloopFree(Mainloop);
     }
 
-    /// <summary>Connects to the default server and waits, bounded by the clock, until the context is ready.</summary>
+    /// <summary>
+    /// Connects to the default server and waits, bounded by the clock, until the context is ready; returns null when no
+    /// PulseAudio-compatible server answers: libpulse is not installed, the connection is refused or fails, or the
+    /// context is not ready within five seconds.
+    /// </summary>
     /// <param name="name">The client name.</param>
     /// <param name="clock">The injected clock.</param>
-    /// <returns>The connection.</returns>
-    internal static PulseConnection Open(string name, TimeProvider clock)
+    /// <returns>The connection, or null.</returns>
+    internal static PulseConnection? TryOpen(string name, TimeProvider clock)
     {
-        nint mainloop = PulseNative.MainloopNew();
+        ArgumentNullException.ThrowIfNull(clock);
+        nint mainloop;
+        try
+        {
+            mainloop = PulseNative.MainloopNew();
+        }
+        catch (DllNotFoundException)
+        {
+            return null;
+        }
+
         nint context = PulseNative.ContextNew(PulseNative.MainloopGetApi(mainloop), name);
         PulseNative.ContextSetStateCallback(context, SignalCallback, mainloop);
-        if (PulseNative.ContextConnect(context, 0, 0, 0) < 0 || PulseNative.MainloopStart(mainloop) < 0)
+        if (PulseNative.ContextConnect(context, 0, NoAutospawn, 0) < 0 || PulseNative.MainloopStart(mainloop) < 0)
         {
             PulseNative.ContextUnref(context);
             PulseNative.MainloopFree(mainloop);
-            throw new InvalidOperationException("DENICE could not connect to the PulseAudio-compatible server.");
+            return null;
         }
 
         var connection = new PulseConnection(mainloop, context);
-        connection.WaitUntil(() => PulseNative.ContextGetState(context) == PulseNative.ContextReady, clock, "the server connection");
-        return connection;
+        int state = 0;
+        try
+        {
+            connection.WaitUntil(
+                () =>
+                {
+                    state = PulseNative.ContextGetState(context);
+                    return Classify(state) != ServerAnswer.Pending;
+                },
+                clock,
+                "the server connection");
+        }
+        catch (TimeoutException)
+        {
+            state = 0;
+        }
+
+        if (Classify(state) == ServerAnswer.Ready)
+        {
+            return connection;
+        }
+
+        connection.Dispose();
+        return null;
     }
+
+    /// <summary>Classifies a pa_context_state_t while a connection is being made.</summary>
+    /// <param name="state">The context state.</param>
+    /// <returns>Whether the server has answered, refused, or not yet settled.</returns>
+    internal static ServerAnswer Classify(int state) => state switch
+    {
+        PulseNative.ContextReady => ServerAnswer.Ready,
+        ContextFailed or ContextTerminated => ServerAnswer.Refused,
+        _ => ServerAnswer.Pending,
+    };
 
     /// <summary>Creates a 48 kHz float stream whose state changes signal the mainloop; call with the mainloop locked.</summary>
     /// <param name="name">The stream name.</param>
@@ -118,30 +171,12 @@ internal sealed unsafe class PulseConnection : IDisposable
 
             if (clock.GetElapsedTime(started) > TimeSpan.FromSeconds(5))
             {
-                throw new InvalidOperationException($"PulseAudio did not complete {what} within five seconds.");
+                throw new TimeoutException($"PulseAudio did not complete {what} within five seconds.");
             }
 
             Task.Delay(TimeSpan.FromMilliseconds(2), clock).GetAwaiter().GetResult();
         }
     }
-
-    /// <summary>Waits for an operation to finish, then releases it.</summary>
-    /// <param name="operation">The operation.</param>
-    /// <param name="clock">The injected clock.</param>
-    /// <param name="what">What the operation does, for the failure.</param>
-    internal void Await(nint operation, TimeProvider clock, string what)
-    {
-        if (operation == 0)
-        {
-            throw new InvalidOperationException($"PulseAudio refused to {what}.");
-        }
-
-        WaitUntil(() => PulseNative.OperationGetState(operation) != PulseNative.OperationRunning, clock, what);
-        Locked(() => PulseNative.OperationUnref(operation));
-    }
-
-    [UnmanagedCallersOnly]
-    private static void Succeeded(nint source, int success, nint mainloop) => PulseNative.MainloopSignal(mainloop, 0);
 
     [UnmanagedCallersOnly]
     private static void Signal(nint source, nint mainloop) => PulseNative.MainloopSignal(mainloop, 0);

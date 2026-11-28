@@ -1,6 +1,6 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
-namespace Denice.CrossPlatform.MacOS.Recording;
+namespace Denice.CrossPlatform.Recording;
 
 /// <summary>Bounds captured PCM and keeps packets until their encoder accepts them.</summary>
 internal sealed class AudioPacketQueue

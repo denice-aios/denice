@@ -6,15 +6,21 @@ using Denice.Abstractions.Contracts;
 using Denice.CrossPlatform.Browser;
 using Denice.CrossPlatform.Desktop;
 using Denice.CrossPlatform.Linux.Browser;
+using Denice.CrossPlatform.Recording;
 using SkiaSharp;
 
 namespace Denice.CrossPlatform.Linux.Desktop;
 
-/// <summary>Coordinates X11, EGL composition and the stock CEF browser lifetime.</summary>
+/// <summary>Coordinates X11, EGL composition, the browser audio mixer and the stock CEF browser lifetime.</summary>
 internal sealed class LinuxDesktop : IPlatformDesktop, IPlatformBrowserFrameSink, IPlatformBrowserAudioSink, IDisposable
 {
+    /// <summary>The recording refusal: the GPU video recorder is not yet connected to this desktop's compositor.</summary>
+    internal const string UnconnectedRecording = "Linux MP4 recording is not yet connected to the compositor.";
+
+    private readonly Lock _recordingLock = new();
     private readonly IPlatformBrowser _browser;
-    private string? _audioError;
+    private readonly LinuxBrowserAudioMixer _audio;
+    private readonly RecorderAudioForwarder _recorderAudio;
     private LinuxGpuContext? _graphics;
     private LinuxSharedFrame? _main;
     private LinuxSharedFrame? _popup;
@@ -31,29 +37,35 @@ internal sealed class LinuxDesktop : IPlatformDesktop, IPlatformBrowserFrameSink
     private long _lastFrame = -1;
     private string _renderer = string.Empty;
 
-    private LinuxDesktop(IPlatformBrowser browser)
+    private LinuxDesktop(IPlatformBrowser browser, LinuxBrowserAudioMixer audio)
     {
         _browser = browser;
+        _audio = audio;
+        _recorderAudio = RecorderAudioForwarder.Create(_recordingLock);
     }
 
     /// <inheritdoc />
-    public string? LastRecordingError { get; private set; }
+    public string? LastRecordingError => _recorderAudio.RecordingError;
 
     /// <inheritdoc />
-    public string? LastAudioError => Volatile.Read(ref _audioError);
+    public string? LastAudioError => _recorderAudio.AudioError;
 
     /// <inheritdoc />
-    public string LastFrameStatistics => string.Create(CultureInfo.InvariantCulture, $"Renderer: {_renderer}. Presented {_frames} frames; copied {_imports} CEF DMA-BUF frames. Recording is unavailable.");
+    public string LastFrameStatistics => string.Create(CultureInfo.InvariantCulture, $"Renderer: {_renderer}. Presented {_frames} frames; copied {_imports} CEF DMA-BUF frames. Recording is unavailable. Browser audio: {(LastAudioError is { } audioError ? "FAILED: " + audioError : "no failures.")}");
 
     /// <inheritdoc />
     public int Run(IApplicationSession application, string? recordingPath, double? durationSeconds, TimeProvider clock, string browserCachePath, int browserDebugPort, TimeSpan browserGpuCopyTimeout)
     {
         ArgumentNullException.ThrowIfNull(application);
         ArgumentNullException.ThrowIfNull(clock);
-        Volatile.Write(ref _audioError, null);
+        _recorderAudio.Reset();
         if (recordingPath is not null)
         {
-            LastRecordingError = "Linux recording requires the pending GPU encoder and approved audio capture integration.";
+            lock (_recordingLock)
+            {
+                _recorderAudio.RecordingError = UnconnectedRecording;
+            }
+
             return 1;
         }
 
@@ -73,6 +85,10 @@ internal sealed class LinuxDesktop : IPlatformDesktop, IPlatformBrowserFrameSink
             _popup = new LinuxSharedFrame(_graphics);
             _scene = OrbScene.Create(_graphics.Skia);
             _graphics.Window.AttachBrowser(_browser);
+
+            // The browser's audio output plays before CEF loads, so Chromium's first stream is pulled from its first sample,
+            // and an output that cannot start fails the run here.
+            _audio.Start(clock);
             startAttempted = true;
             _browser.Start(application.StartupPage, OrbScene.Width, OrbScene.Height, this, this, browserCachePath, browserDebugPort);
             RunFrames(new ApplicationPageFollower(application, _browser, clock), durationSeconds, clock);
@@ -87,6 +103,9 @@ internal sealed class LinuxDesktop : IPlatformDesktop, IPlatformBrowserFrameSink
                 _browser.Shutdown();
             }
 
+            // Only after CEF shutdown: no Chromium stream can still call into the mixer. A browser that did not close
+            // leaves CloseBrowser's failure propagating above, with the mixer, like the graphics, still retained.
+            _audio.Dispose();
             Dispose();
         }
 
@@ -155,29 +174,27 @@ internal sealed class LinuxDesktop : IPlatformDesktop, IPlatformBrowserFrameSink
     }
 
     /// <inheritdoc />
-    public void OnAudioStarted(int channels, int sampleRate) => UnexpectedAudioCapture();
+    public void OnAudioStarted(int channels, int sampleRate) => _recorderAudio.Started(channels, sampleRate);
 
     /// <inheritdoc />
-    public void OnAudioPacket(nint planarFloatPointers, int frames, long pts) => UnexpectedAudioCapture();
+    public void OnAudioPacket(nint planarFloatPointers, int frames, long pts) => _recorderAudio.Packet(planarFloatPointers, frames, pts);
 
     /// <inheritdoc />
-    public void OnAudioStopped() => UnexpectedAudioCapture();
+    public void OnAudioStopped() => _recorderAudio.Stopped();
 
     /// <inheritdoc />
-    public void OnAudioError(string message)
-    {
-        // The first browser audio failure of the run is kept whether or not it recorded; the existing report is unchanged.
-        _ = Interlocked.CompareExchange(ref _audioError, message, null);
-        _callbackError = new IOException(message);
-    }
+    public void OnAudioError(string message) => _recorderAudio.Failed(message);
 
     /// <summary>Creates the Linux desktop service.</summary>
-    /// <returns>The desktop with its browser collaborator.</returns>
-    internal static IPlatformDesktop Create() => new LinuxDesktop(CefPlatformBrowser.Create());
+    /// <returns>The desktop with its browser and audio mixer collaborators.</returns>
+    internal static IPlatformDesktop Create()
+    {
+        var audio = LinuxBrowserAudioMixer.Create();
+        return new LinuxDesktop(CefPlatformBrowser.Create(audio), audio);
+    }
 
     private void ResetRun()
     {
-        LastRecordingError = null;
         _callbackError = null;
         _frames = 0;
         _imports = 0;
@@ -263,9 +280,7 @@ internal sealed class LinuxDesktop : IPlatformDesktop, IPlatformBrowserFrameSink
         if (_callbackError is { } error)
         {
             _callbackError = null;
-            throw new InvalidOperationException("Linux browser GPU or audio processing failed.", error);
+            throw new InvalidOperationException("Linux browser GPU processing failed.", error);
         }
     }
-
-    private void UnexpectedAudioCapture() => _callbackError = new NotSupportedException("Linux CEF must retain normal playback until native audio capture is integrated.");
 }

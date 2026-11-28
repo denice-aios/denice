@@ -1,6 +1,6 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
-namespace Denice.CrossPlatform.MacOS.Recording;
+namespace Denice.CrossPlatform.Recording;
 
 /// <summary>Owns copied interleaved PCM until the encoder accepts it.</summary>
 internal sealed class AudioPacket

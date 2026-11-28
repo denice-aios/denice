@@ -12,7 +12,7 @@ namespace Denice.CrossPlatform.Linux.Browser;
 /// never blocks (the ALSA null or file plugin with no sound card) would let the writer run unpaced, so the writer also
 /// waits on the clock whenever it is more than <see cref="AheadLimitFrames"/> ahead of real time.
 /// </summary>
-[System.Diagnostics.CodeAnalysis.SuppressMessage("Security", "S6640", Justification = "Audio redirection proof: libasound takes unmanaged buffers.")]
+[System.Diagnostics.CodeAnalysis.SuppressMessage("Security", "S6640", Justification = "Browser audio redirection: libasound takes unmanaged buffers.")]
 internal sealed unsafe partial class LinuxAlsaOutput : IMixerOutput
 {
     private const string Alsa = "libasound.so.2";
@@ -62,7 +62,7 @@ internal sealed unsafe partial class LinuxAlsaOutput : IMixerOutput
         _writer = new Thread(() => Run(render, clock)) { IsBackground = true, Name = "DENICE ALSA mixer output" };
         _writer.Start();
         MixerOutputStart.WaitForFirstCycle(() => Cycles, clock);
-        AudioProofLog.Note("DENICE mixer output: ALSA playback PCM on default, 48 kHz float stereo");
+        AudioTrace.Note("DENICE mixer output: ALSA playback PCM on default, 48 kHz float stereo");
     }
 
     /// <inheritdoc />
@@ -79,7 +79,7 @@ internal sealed unsafe partial class LinuxAlsaOutput : IMixerOutput
         _ = Drop(_pcm);
         _ = Close(_pcm);
         _pcm = 0;
-        AudioProofLog.Note($"DENICE ALSA output stopped after {Cycles} cycles, {Interlocked.Read(ref _errors)} write errors, {Interlocked.Read(ref _paced)} clock waits");
+        AudioTrace.Note($"DENICE ALSA output stopped after {Cycles} cycles, {Interlocked.Read(ref _errors)} write errors, {Interlocked.Read(ref _paced)} clock waits");
     }
 
     /// <inheritdoc />

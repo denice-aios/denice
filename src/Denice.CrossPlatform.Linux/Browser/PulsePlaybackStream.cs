@@ -13,7 +13,7 @@ namespace Denice.CrossPlatform.Linux.Browser;
 /// requests are delivered on Chromium's own PulseAudio mainloop thread by a time event on that mainloop's API, so
 /// Chromium's write callback runs under its mainloop lock, as with the real library.
 /// </summary>
-[System.Diagnostics.CodeAnalysis.SuppressMessage("Security", "S6640", Justification = "Audio redirection proof: exchanges Chromium's PulseAudio buffers and callbacks.")]
+[System.Diagnostics.CodeAnalysis.SuppressMessage("Security", "S6640", Justification = "Browser audio redirection: exchanges Chromium's PulseAudio buffers and callbacks.")]
 internal sealed unsafe class PulsePlaybackStream : IRedirectedSource, IDisposable
 {
     /// <summary>PA_SAMPLE_FLOAT32LE.</summary>

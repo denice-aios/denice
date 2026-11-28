@@ -5,13 +5,18 @@ using System.Globalization;
 using System.Runtime.InteropServices;
 using Denice.CrossPlatform.Linux.Desktop;
 using Denice.CrossPlatform.Posix;
+using Denice.CrossPlatform.Recording;
 using Microsoft.Win32.SafeHandles;
 
 namespace Denice.CrossPlatform.Linux.Recording;
 
-/// <summary>Owns the hardware-video path used by native recording validation; product audio integration is separate.</summary>
+/// <summary>
+/// Records the compositor's hardware video and the browser's mixed audio into one MP4: CUDA frames through the selected
+/// NVENC encoder and h264parse, and the audio track (<see cref="RecordingAudioBranch"/>) through avenc_aac and aacparse,
+/// both into mp4mux. Video timestamps and audio sample positions share the recorder's origin on the recording clock.
+/// </summary>
 [SuppressMessage("Design", "CA2216", Justification = "A GCHandle retains the owner until native processing stops and all resources are explicitly released.")]
-internal sealed class LinuxVideoRecorder : IDisposable
+internal sealed class LinuxVideoRecorder : IRecorderAudio, IDisposable
 {
     private const int NullState = 1;
     private const int ReadyState = 2;
@@ -19,8 +24,12 @@ internal sealed class LinuxVideoRecorder : IDisposable
     private const ulong StateTimeout = 5_000_000_000;
     private const uint EndMessage = 1;
     private const uint ErrorMessage = 2;
+    private readonly Lock _gate = new();
     private readonly int _width;
     private readonly int _height;
+    private readonly TimeProvider _clock;
+    private readonly RecordingAudioTimeline _audioTimeline;
+    private AudioTrack? _audio;
     private LinuxCudaContext? _cuda;
     private GstHardwareEncoder? _encoder;
     private SafeFileHandle? _file;
@@ -29,16 +38,22 @@ internal sealed class LinuxVideoRecorder : IDisposable
     private nint _bus;
     private nint _source;
     private ulong _lastTimestamp;
+    private ulong _lastDuration;
     private bool _streamEnded;
     private bool _endReceived;
     private bool _disposed;
     private Exception? _failure;
 
-    private LinuxVideoRecorder(int width, int height)
+    private LinuxVideoRecorder(int width, int height, TimeProvider clock)
     {
         _width = width;
         _height = height;
+        _clock = clock;
+        _audioTimeline = RecordingAudioTimeline.Create(() => clock.GetElapsedTime(OriginTimestamp));
     }
+
+    /// <summary>Gets the monotonic origin shared by video timestamps and audio sample positions.</summary>
+    internal long OriginTimestamp { get; private set; }
 
     /// <summary>Gets the actual selected hardware factory.</summary>
     internal string HardwareEncoder { get; private set; } = string.Empty;
@@ -67,25 +82,72 @@ internal sealed class LinuxVideoRecorder : IDisposable
         }
     }
 
-    /// <summary>Creates a capability-selected hardware video pipeline and an exclusive MP4 destination.</summary>
+    /// <inheritdoc />
+    public void BeginAudioStream()
+    {
+        lock (_gate)
+        {
+            _audioTimeline.BeginStream();
+        }
+    }
+
+    /// <inheritdoc />
+    public void EndAudioStream()
+    {
+        lock (_gate)
+        {
+            _audioTimeline.EndStream();
+        }
+    }
+
+    /// <inheritdoc />
+    public void AppendAudio(nint planarFloatPointers, int channels, int frames, int sampleRate, long ptsMilliseconds)
+    {
+        lock (_gate)
+        {
+            if (_disposed || _streamEnded || Finished || _audio is null)
+            {
+                return;
+            }
+
+            long position = _audioTimeline.Place(ptsMilliseconds, frames, sampleRate);
+            try
+            {
+                CheckErrors();
+                _audio.Append(planarFloatPointers, channels, frames, sampleRate, position);
+                _audioTimeline.Advance(position, frames);
+            }
+            catch (Exception exception) when (exception is IOException or InvalidOperationException)
+            {
+                // The desktop's forwarder turns an IOException into the recording failure; the recording stops taking audio.
+                throw new IOException(string.Create(CultureInfo.InvariantCulture, $"{exception.Message} Audio packet: channels={channels}, frames={frames}, rate={sampleRate}, pts={ptsMilliseconds}, position={position}. {_audioTimeline.Describe()}"), exception);
+            }
+        }
+    }
+
+    /// <summary>Creates a capability-selected hardware video pipeline with its audio track and an exclusive MP4 destination.</summary>
     /// <param name="graphics">The compositor owner, which outlives this recorder.</param>
     /// <param name="baseDirectory">The packaged application directory.</param>
     /// <param name="path">The new destination path.</param>
     /// <param name="width">The fixed recording width.</param>
     /// <param name="height">The fixed recording height.</param>
-    /// <returns>The native video recorder.</returns>
-    internal static LinuxVideoRecorder Create(LinuxGpuContext graphics, string baseDirectory, string path, int width, int height)
+    /// <param name="clock">The shared recording clock; video timestamps are measured from <see cref="OriginTimestamp"/> on it.</param>
+    /// <returns>The native recorder.</returns>
+    /// <exception cref="InvalidOperationException">An element of the audio track is unavailable; the message names it.</exception>
+    internal static LinuxVideoRecorder Create(LinuxGpuContext graphics, string baseDirectory, string path, int width, int height, TimeProvider clock)
     {
         ArgumentNullException.ThrowIfNull(graphics);
         ArgumentException.ThrowIfNullOrEmpty(path);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(width);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(height);
+        ArgumentNullException.ThrowIfNull(clock);
         GstRuntime.Initialize(baseDirectory);
-        var owner = new LinuxVideoRecorder(width, height);
+        var owner = new LinuxVideoRecorder(width, height, clock);
         owner._lifetime = GCHandle.Alloc(owner);
         try
         {
             owner.Initialize(graphics, path);
+            owner.OriginTimestamp = clock.GetTimestamp();
             return owner;
         }
         catch (Exception startup)
@@ -112,6 +174,57 @@ internal sealed class LinuxVideoRecorder : IDisposable
     internal bool TryAppend(LinuxOwnedTexture texture, ulong timestamp, ulong duration)
     {
         ArgumentNullException.ThrowIfNull(texture);
+        lock (_gate)
+        {
+            return TryAppendLocked(texture, timestamp, duration);
+        }
+    }
+
+    /// <summary>Completes MP4 muxing and stops native processing before reporting success.</summary>
+    internal void Finish()
+    {
+        lock (_gate)
+        {
+            FinishLocked();
+        }
+    }
+
+    private static void RequireFlow(int flow, string operation)
+    {
+        if (flow != 0)
+        {
+            throw new InvalidOperationException(string.Create(CultureInfo.InvariantCulture, $"GStreamer could not {operation}; flow status {flow}."));
+        }
+    }
+
+    private static InvalidOperationException ReadError(nint message)
+    {
+        GstPipelineNative.ParseError(message, out nint error, out nint debug);
+        try
+        {
+            return GstRuntime.ReadError(error, "The native hardware encoding pipeline failed.");
+        }
+        finally
+        {
+            GstNative.Free(debug);
+        }
+    }
+
+    private static void LinkAudioBranch(nint[] audio, nint muxer)
+    {
+        for (int index = 0; index < audio.Length; index++)
+        {
+            nint next = index + 1 < audio.Length ? audio[index + 1] : muxer;
+            if (GstPipelineNative.Link(audio[index], next) == 0)
+            {
+                GstElementSpec element = RecordingAudioBranch.Elements[index];
+                throw new NotSupportedException($"The recording's audio track cannot link {element.Factory} to {(index + 1 < audio.Length ? RecordingAudioBranch.Elements[index + 1].Factory : "mp4mux")}.");
+            }
+        }
+    }
+
+    private bool TryAppendLocked(LinuxOwnedTexture texture, ulong timestamp, ulong duration)
+    {
         ObjectDisposedException.ThrowIf(_disposed, this);
         if (_streamEnded || Finished)
         {
@@ -125,6 +238,14 @@ internal sealed class LinuxVideoRecorder : IDisposable
         }
 
         CheckErrors();
+
+        // While no browser stream is active the video's time is known silence; the track keeps pace with the video.
+        if (!_audioTimeline.IsStreamActive)
+        {
+            _audio!.AdvanceSilenceTo(RecordingAudioBranch.SamplePosition(timestamp));
+        }
+
+        _audio!.Drain();
         if (GstPipelineNative.QueuedBuffers(_source) >= 3 || _cuda!.OutstandingFrames >= 6)
         {
             return false;
@@ -134,6 +255,7 @@ internal sealed class LinuxVideoRecorder : IDisposable
         {
             PushTexture(texture, timestamp, duration);
             _lastTimestamp = timestamp;
+            _lastDuration = duration;
             SubmittedFrames++;
             CheckErrors();
             return true;
@@ -145,8 +267,7 @@ internal sealed class LinuxVideoRecorder : IDisposable
         }
     }
 
-    /// <summary>Completes MP4 muxing and stops native processing before reporting success.</summary>
-    internal void Finish()
+    private void FinishLocked()
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         if (Finished)
@@ -162,6 +283,9 @@ internal sealed class LinuxVideoRecorder : IDisposable
 
         if (!_streamEnded)
         {
+            // The audio track ends at the end of the last video frame, so both tracks cover the same time.
+            _audio!.AdvanceSilenceTo(RecordingAudioBranch.SamplePosition(_lastTimestamp + _lastDuration));
+            _audio.Finish();
             RequireFlow(GstPipelineNative.EndStream(_source), "end the input stream");
             _streamEnded = true;
         }
@@ -187,27 +311,6 @@ internal sealed class LinuxVideoRecorder : IDisposable
         Finished = true;
     }
 
-    private static void RequireFlow(int flow, string operation)
-    {
-        if (flow != 0)
-        {
-            throw new InvalidOperationException(string.Create(CultureInfo.InvariantCulture, $"GStreamer could not {operation}; flow status {flow}."));
-        }
-    }
-
-    private static InvalidOperationException ReadError(nint message)
-    {
-        GstPipelineNative.ParseError(message, out nint error, out nint debug);
-        try
-        {
-            return GstRuntime.ReadError(error, "The native hardware encoding pipeline failed.");
-        }
-        finally
-        {
-            GstNative.Free(debug);
-        }
-    }
-
     [SuppressMessage("Reliability", "S3869", Justification = "fdsink accepts an integer descriptor; this owner retains its SafeFileHandle until the native pipeline is NULL and released.")]
     private void Initialize(LinuxGpuContext graphics, string path)
     {
@@ -230,7 +333,11 @@ internal sealed class LinuxVideoRecorder : IDisposable
         nint parser = Add("h264parse", "libgstvideoparsersbad.so", "video-parser");
         nint muxer = Add("mp4mux", "libgstisomp4.so", "recording-muxer");
         nint sink = Add("fdsink", "libgstcoreelements.so", "recording-output");
+
+        // The audio track is part of every recording: an element it cannot have fails the start, before the file exists.
+        nint[] audio = AddAudioBranch();
         ConfigureInput();
+        _audio = AudioTrack.Create(GstAudioInput.Create(audio[0]), _clock);
         GstProperties.SetUInt(_encoder.Element, "bframes", 0);
         GstProperties.SetUInt(_encoder.Element, "rc-lookahead", 0);
         GstProperties.SetBoolean(sink, "sync", false);
@@ -244,6 +351,8 @@ internal sealed class LinuxVideoRecorder : IDisposable
         {
             throw new NotSupportedException("The selected hardware elements cannot negotiate the requested recording pipeline.");
         }
+
+        LinkAudioBranch(audio, muxer);
 
         SetStateAndWait(ReadyState);
         _encoder.RequireContext(_cuda);
@@ -266,26 +375,37 @@ internal sealed class LinuxVideoRecorder : IDisposable
         return element;
     }
 
+    private nint[] AddAudioBranch()
+    {
+        IReadOnlyList<GstElementSpec> elements = RecordingAudioBranch.Elements;
+        var added = new nint[elements.Count];
+        for (int index = 0; index < added.Length; index++)
+        {
+            GstElementSpec element = elements[index];
+            try
+            {
+                added[index] = Add(element.Factory, element.Plugin, element.Name);
+            }
+            catch (Exception exception) when (exception is NotSupportedException or InvalidOperationException)
+            {
+                throw RecordingAudioBranch.StartFailure(element, exception);
+            }
+        }
+
+        return added;
+    }
+
     private void ConfigureInput()
     {
         nint caps = GstHardwareEncoder.CreateInputCaps(_width, _height);
         try
         {
-            GstPipelineNative.SetSourceCaps(_source, caps);
+            GstPipelineNative.ConfigureLiveSource(_source, caps, 3);
         }
         finally
         {
             GstNative.UnrefMiniObject(caps);
         }
-
-        GstProperties.SetEnum(_source, "format", 3);
-        GstProperties.SetBoolean(_source, "is-live", true);
-        GstProperties.SetBoolean(_source, "block", false);
-        GstProperties.SetBoolean(_source, "do-timestamp", false);
-        GstProperties.SetBoolean(_source, "emit-signals", false);
-        GstProperties.SetUInt64(_source, "max-buffers", 3);
-        GstProperties.SetUInt64(_source, "max-bytes", 0);
-        GstProperties.SetUInt64(_source, "max-time", 0);
     }
 
     private void PushTexture(LinuxOwnedTexture texture, ulong timestamp, ulong duration)

@@ -5,10 +5,10 @@ using System.Runtime.InteropServices;
 namespace Denice.CrossPlatform.Linux.Browser;
 
 /// <summary>
-/// DENICE's own libpulse imports for the mixer output and the speech sink. They resolve through the runtime's own
+/// DENICE's own libpulse imports for the mixer output. They resolve through the runtime's own
 /// library loading, not through libcef.so's redirected dlsym, so they always reach the real library.
 /// </summary>
-[System.Diagnostics.CodeAnalysis.SuppressMessage("Security", "S6640", Justification = "Audio redirection proof: libpulse takes unmanaged structures and callbacks.")]
+[System.Diagnostics.CodeAnalysis.SuppressMessage("Security", "S6640", Justification = "Browser audio redirection: libpulse takes unmanaged structures and callbacks.")]
 internal static unsafe partial class PulseNative
 {
     /// <summary>PA_CONTEXT_READY.</summary>
@@ -17,41 +17,34 @@ internal static unsafe partial class PulseNative
     /// <summary>PA_STREAM_READY.</summary>
     internal const int StreamReady = 2;
 
-    /// <summary>PA_OPERATION_RUNNING.</summary>
-    internal const int OperationRunning = 0;
-
     /// <summary>PA_STREAM_ADJUST_LATENCY.</summary>
     internal const uint AdjustLatency = 0x2000;
 
     private const string Pulse = "libpulse.so.0";
 
-    /// <summary>Gets the current wall-clock time as libpulse's mainloop expects it, optionally later by some microseconds.</summary>
+    /// <summary>
+    /// Gets the wall-clock time libpulse's mainloop time events are due at, optionally later by some microseconds. libpulse
+    /// compares a time event against gettimeofday (its own pa_gettimeofday), so this reads the same clock.
+    /// </summary>
     /// <param name="later">Microseconds to add.</param>
     /// <returns>The time.</returns>
     internal static TimeValue Now(ulong later = 0)
     {
         TimeValue time;
-        _ = GetTimeOfDay(&time);
-        if (later > 0)
+        if (GetTimeOfDay(&time, 0) != 0)
         {
-            _ = TimeValueAdd(&time, later);
+            throw new InvalidOperationException("gettimeofday failed.");
         }
 
-        return time;
+        return time.Add(later);
     }
 
-    /// <summary>Calls pa_gettimeofday in DENICE's own libpulse.</summary>
-    /// <param name="time">The time.</param>
-    /// <returns>The result.</returns>
-    [LibraryImport(Pulse, EntryPoint = "pa_gettimeofday")]
-    internal static partial nint GetTimeOfDay(TimeValue* time);
-
-    /// <summary>Calls pa_timeval_add in DENICE's own libpulse.</summary>
-    /// <param name="time">The time.</param>
-    /// <param name="microseconds">The microseconds.</param>
-    /// <returns>The result.</returns>
-    [LibraryImport(Pulse, EntryPoint = "pa_timeval_add")]
-    internal static partial nint TimeValueAdd(TimeValue* time, ulong microseconds);
+    /// <summary>Calls libc gettimeofday.</summary>
+    /// <param name="time">Receives the time.</param>
+    /// <param name="zone">The obsolete time zone argument; zero.</param>
+    /// <returns>Zero on success.</returns>
+    [LibraryImport("libc.so.6", EntryPoint = "gettimeofday")]
+    internal static partial int GetTimeOfDay(TimeValue* time, nint zone);
 
     /// <summary>Calls pa_threaded_mainloop_new in DENICE's own libpulse.</summary>
     /// <returns>The result.</returns>
@@ -83,11 +76,6 @@ internal static unsafe partial class PulseNative
     /// <param name="mainloop">The mainloop.</param>
     [LibraryImport(Pulse, EntryPoint = "pa_threaded_mainloop_unlock")]
     internal static partial void MainloopUnlock(nint mainloop);
-
-    /// <summary>Calls pa_threaded_mainloop_wait in DENICE's own libpulse.</summary>
-    /// <param name="mainloop">The mainloop.</param>
-    [LibraryImport(Pulse, EntryPoint = "pa_threaded_mainloop_wait")]
-    internal static partial void MainloopWait(nint mainloop);
 
     /// <summary>Calls pa_threaded_mainloop_signal in DENICE's own libpulse.</summary>
     /// <param name="mainloop">The mainloop.</param>
@@ -146,33 +134,6 @@ internal static unsafe partial class PulseNative
     [LibraryImport(Pulse, EntryPoint = "pa_context_unref")]
     internal static partial void ContextUnref(nint context);
 
-    /// <summary>Calls pa_context_load_module in DENICE's own libpulse.</summary>
-    /// <param name="context">The context.</param>
-    /// <param name="name">The name.</param>
-    /// <param name="argument">The argument.</param>
-    /// <param name="callback">The callback.</param>
-    /// <param name="userdata">The userdata.</param>
-    /// <returns>The result.</returns>
-    [LibraryImport(Pulse, EntryPoint = "pa_context_load_module", StringMarshalling = StringMarshalling.Utf8)]
-    internal static partial nint ContextLoadModule(nint context, string name, string argument, nint callback, nint userdata);
-
-    /// <summary>Calls pa_context_unload_module in DENICE's own libpulse.</summary>
-    /// <param name="context">The context.</param>
-    /// <param name="index">The index.</param>
-    /// <param name="callback">The callback.</param>
-    /// <param name="userdata">The userdata.</param>
-    /// <returns>The result.</returns>
-    [LibraryImport(Pulse, EntryPoint = "pa_context_unload_module")]
-    internal static partial nint ContextUnloadModule(nint context, uint index, nint callback, nint userdata);
-
-    /// <summary>Calls pa_context_get_module_info_list in DENICE's own libpulse.</summary>
-    /// <param name="context">The context.</param>
-    /// <param name="callback">The callback.</param>
-    /// <param name="userdata">The userdata.</param>
-    /// <returns>The result.</returns>
-    [LibraryImport(Pulse, EntryPoint = "pa_context_get_module_info_list")]
-    internal static partial nint ContextGetModuleInfoList(nint context, nint callback, nint userdata);
-
     /// <summary>Calls pa_stream_new in DENICE's own libpulse.</summary>
     /// <param name="context">The context.</param>
     /// <param name="name">The name.</param>
@@ -196,13 +157,6 @@ internal static unsafe partial class PulseNative
     [LibraryImport(Pulse, EntryPoint = "pa_stream_set_write_callback")]
     internal static partial void StreamSetWriteCallback(nint stream, nint callback, nint userdata);
 
-    /// <summary>Calls pa_stream_set_read_callback in DENICE's own libpulse.</summary>
-    /// <param name="stream">The stream.</param>
-    /// <param name="callback">The callback.</param>
-    /// <param name="userdata">The userdata.</param>
-    [LibraryImport(Pulse, EntryPoint = "pa_stream_set_read_callback")]
-    internal static partial void StreamSetReadCallback(nint stream, nint callback, nint userdata);
-
     /// <summary>Calls pa_stream_connect_playback in DENICE's own libpulse.</summary>
     /// <param name="stream">The stream.</param>
     /// <param name="device">The device.</param>
@@ -213,15 +167,6 @@ internal static unsafe partial class PulseNative
     /// <returns>The result.</returns>
     [LibraryImport(Pulse, EntryPoint = "pa_stream_connect_playback")]
     internal static partial int StreamConnectPlayback(nint stream, nint device, BufferAttributes* attributes, uint flags, nint volume, nint sync);
-
-    /// <summary>Calls pa_stream_connect_record in DENICE's own libpulse.</summary>
-    /// <param name="stream">The stream.</param>
-    /// <param name="device">The device.</param>
-    /// <param name="attributes">The attributes.</param>
-    /// <param name="flags">The flags.</param>
-    /// <returns>The result.</returns>
-    [LibraryImport(Pulse, EntryPoint = "pa_stream_connect_record", StringMarshalling = StringMarshalling.Utf8)]
-    internal static partial int StreamConnectRecord(nint stream, string device, BufferAttributes* attributes, uint flags);
 
     /// <summary>Calls pa_stream_get_state in DENICE's own libpulse.</summary>
     /// <param name="stream">The stream.</param>
@@ -248,20 +193,6 @@ internal static unsafe partial class PulseNative
     [LibraryImport(Pulse, EntryPoint = "pa_stream_write")]
     internal static partial int StreamWrite(nint stream, nint data, nuint bytes, nint free, long offset, int seek);
 
-    /// <summary>Calls pa_stream_peek in DENICE's own libpulse.</summary>
-    /// <param name="stream">The stream.</param>
-    /// <param name="data">The data.</param>
-    /// <param name="bytes">The bytes.</param>
-    /// <returns>The result.</returns>
-    [LibraryImport(Pulse, EntryPoint = "pa_stream_peek")]
-    internal static partial int StreamPeek(nint stream, nint* data, nuint* bytes);
-
-    /// <summary>Calls pa_stream_drop in DENICE's own libpulse.</summary>
-    /// <param name="stream">The stream.</param>
-    /// <returns>The result.</returns>
-    [LibraryImport(Pulse, EntryPoint = "pa_stream_drop")]
-    internal static partial int StreamDrop(nint stream);
-
     /// <summary>Calls pa_stream_disconnect in DENICE's own libpulse.</summary>
     /// <param name="stream">The stream.</param>
     /// <returns>The result.</returns>
@@ -273,26 +204,24 @@ internal static unsafe partial class PulseNative
     [LibraryImport(Pulse, EntryPoint = "pa_stream_unref")]
     internal static partial void StreamUnref(nint stream);
 
-    /// <summary>Calls pa_operation_get_state in DENICE's own libpulse.</summary>
-    /// <param name="operation">The operation.</param>
-    /// <returns>The result.</returns>
-    [LibraryImport(Pulse, EntryPoint = "pa_operation_get_state")]
-    internal static partial int OperationGetState(nint operation);
-
-    /// <summary>Calls pa_operation_unref in DENICE's own libpulse.</summary>
-    /// <param name="operation">The operation.</param>
-    [LibraryImport(Pulse, EntryPoint = "pa_operation_unref")]
-    internal static partial void OperationUnref(nint operation);
-
-    /// <summary>struct timeval.</summary>
+    /// <summary>struct timeval, the wall-clock time libpulse's mainloop time events are due at.</summary>
     [StructLayout(LayoutKind.Sequential)]
     internal struct TimeValue
     {
         /// <summary>Seconds.</summary>
         public long Seconds;
 
-        /// <summary>Microseconds.</summary>
+        /// <summary>Microseconds within the second.</summary>
         public long Microseconds;
+
+        /// <summary>Gets this time later by some microseconds, normalized as pa_timeval_add does.</summary>
+        /// <param name="microseconds">The microseconds to add.</param>
+        /// <returns>The later time.</returns>
+        internal readonly TimeValue Add(ulong microseconds)
+        {
+            long total = Microseconds + checked((long)microseconds);
+            return new TimeValue { Seconds = Seconds + (total / 1_000_000), Microseconds = total % 1_000_000 };
+        }
     }
 
     /// <summary>pa_sample_spec.</summary>

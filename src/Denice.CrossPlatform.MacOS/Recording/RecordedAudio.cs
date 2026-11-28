@@ -5,21 +5,17 @@ using Denice.CrossPlatform.Recording;
 
 namespace Denice.CrossPlatform.MacOS.Recording;
 
-/// <summary>Copies the browser's sole output stream into the MP4's AAC track.</summary>
-internal sealed class RecordedAudio : IDisposable
+/// <summary>The MP4's AAC track input: the shared <see cref="AudioTrack"/> copies the browser's sole output stream into it.</summary>
+internal sealed class RecordedAudio : IAudioTrackInput, IDisposable
 {
-    private const int MaximumSilenceBlocksPerDrain = 8;
-    private static readonly float[] SilentSamples = new float[AudioWritePlanner.SilenceBlockFrames * 2];
     private readonly MediaHandle _input;
-    private readonly TimeProvider _clock;
-    private readonly AudioPacketQueue _pending = AudioPacketQueue.Create(96000);
-    private readonly AudioWritePlanner _plan = AudioWritePlanner.Create(MaximumSilenceBlocksPerDrain);
+    private readonly AudioTrack _track;
     private MediaHandle? _description;
     private bool _disposed;
 
     private RecordedAudio(MediaHandle writer, nint framework, TimeProvider clock)
     {
-        _clock = clock;
+        _track = AudioTrack.Create(this, clock);
         nint settings = RecordingNative.Send(RecordingNative.GetClass("NSMutableDictionary"), "dictionary");
         Set(settings, framework, "AVFormatIDKey", 0x61616320);
         Set(settings, framework, "AVSampleRateKey", 48000);
@@ -41,6 +37,9 @@ internal sealed class RecordedAudio : IDisposable
     }
 
     /// <inheritdoc />
+    public bool IsReady => RecordingNative.BoolMessage(_input, RecordingNative.Selector("isReadyForMoreMediaData")) != 0;
+
+    /// <inheritdoc />
     public void Dispose()
     {
         if (_disposed)
@@ -50,11 +49,17 @@ internal sealed class RecordedAudio : IDisposable
 
         GC.SuppressFinalize(this);
         _disposed = true;
-        _pending.Clear();
+        _track.Clear();
         _description?.Dispose();
         _description = null;
         _input.Dispose();
     }
+
+    /// <inheritdoc />
+    public void Write(float[] interleaved, int frames, long samplePosition) => Encode(interleaved, frames, samplePosition);
+
+    /// <inheritdoc />
+    public void End() => _ = RecordingNative.Send(_input, "markAsFinished");
 
     /// <summary>Creates the encoder audio input before writing begins.</summary>
     /// <param name="writer">The owning asset writer.</param>
@@ -69,67 +74,17 @@ internal sealed class RecordedAudio : IDisposable
     /// <param name="frames">The samples per channel.</param>
     /// <param name="sampleRate">The samples per second.</param>
     /// <param name="samplePosition">The first sample timestamp.</param>
-    internal void Append(nint planes, int channels, int frames, int sampleRate, long samplePosition)
-    {
-        if (channels != 2 || sampleRate != 48000)
-        {
-            throw new IOException("Recording audio requires the configured 48 kHz stereo browser output.");
-        }
-
-        var interleaved = new float[checked(frames * channels)];
-        for (int channel = 0; channel < channels; channel++)
-        {
-            var source = new float[frames];
-            Marshal.Copy(Marshal.ReadIntPtr(planes, channel * nint.Size), source, 0, frames);
-            for (int frame = 0; frame < frames; frame++)
-            {
-                interleaved[(frame * channels) + channel] = source[frame];
-            }
-        }
-
-        _pending.Enqueue(AudioPacket.Create(interleaved, frames, samplePosition));
-        Drain();
-    }
+    internal void Append(nint planes, int channels, int frames, int sampleRate, long samplePosition) => _track.Append(planes, channels, frames, sampleRate, samplePosition);
 
     /// <summary>Submits queued PCM while the native encoder can accept it.</summary>
-    internal void Drain()
-    {
-        _plan.BeginDrain();
-        _pending.Drain(TryEncode);
-        if (_pending.Count == 0)
-        {
-            FillSilence();
-        }
-    }
+    internal void Drain() => _track.Drain();
 
     /// <summary>Extends known inactive output with silence without allocating a gap-sized buffer.</summary>
     /// <param name="samplePosition">The end of the known silent interval.</param>
-    internal void AdvanceSilenceTo(long samplePosition)
-    {
-        _plan.ExtendSilence(samplePosition);
-        Drain();
-    }
+    internal void AdvanceSilenceTo(long samplePosition) => _track.AdvanceSilenceTo(samplePosition);
 
     /// <summary>Drains captured PCM before marking the track complete.</summary>
-    internal void Finish()
-    {
-        long started = _clock.GetTimestamp();
-        while (_pending.Count > 0 || !_plan.IsSilenceComplete)
-        {
-            Drain();
-            if (_pending.Count > 0 || !_plan.IsSilenceComplete)
-            {
-                if (_clock.GetElapsedTime(started) > TimeSpan.FromSeconds(5))
-                {
-                    throw new IOException("The audio encoder did not drain within five seconds; recoverable movie fragments are retained.");
-                }
-
-                Task.Delay(TimeSpan.FromMilliseconds(1), _clock).GetAwaiter().GetResult();
-            }
-        }
-
-        _ = RecordingNative.Send(_input, "markAsFinished");
-    }
+    internal void Finish() => _track.Finish();
 
     private static void Set(nint settings, nint framework, string key, long value) =>
         _ = RecordingNative.MessageTwo(settings, RecordingNative.Selector("setObject:forKey:"), RecordingNative.Number(value), RecordingNative.Constant(framework, key));
@@ -142,48 +97,9 @@ internal sealed class RecordedAudio : IDisposable
         }
     }
 
-    private bool TryEncode(AudioPacket packet)
+    private void Encode(float[] interleaved, int frames, long samplePosition)
     {
-        while (true)
-        {
-            AudioWrite next = _plan.Next(packet.Position, packet.Frames);
-            if (!TryWrite(next, packet))
-            {
-                return false;
-            }
-
-            if (next.Kind == AudioWriteKind.Packet)
-            {
-                return true;
-            }
-        }
-    }
-
-    private void FillSilence()
-    {
-        AudioWrite next = _plan.Next();
-        while (TryWrite(next, packet: null))
-        {
-            next = _plan.Next();
-        }
-    }
-
-    private bool TryWrite(AudioWrite next, AudioPacket? packet)
-    {
-        if (next.Kind == AudioWriteKind.None || RecordingNative.BoolMessage(_input, RecordingNative.Selector("isReadyForMoreMediaData")) == 0)
-        {
-            return false;
-        }
-
-        Encode(next.Kind == AudioWriteKind.Packet ? packet! : AudioPacket.Create(SilentSamples, next.Frames, next.Position));
-        _plan.Written(next);
-        return true;
-    }
-
-    private void Encode(AudioPacket packet)
-    {
-        float[] interleaved = packet.Samples;
-        nuint bytes = checked((nuint)packet.Frames * 8);
+        nuint bytes = checked((nuint)frames * 8);
         Check(AudioNative.CMBlockBufferCreateWithMemoryBlock(0, 0, bytes, 0, 0, 0, bytes, 1, out nint block));
         try
         {
@@ -197,9 +113,9 @@ internal sealed class RecordedAudio : IDisposable
                 pinned.Free();
             }
 
-            var timing = new AudioSampleTiming(packet.Position, 48000);
+            var timing = new AudioSampleTiming(samplePosition, 48000);
             nuint sampleSize = 8;
-            Check(AudioNative.CMSampleBufferCreateReady(0, block, _description!, packet.Frames, 1, in timing, 1, in sampleSize, out nint sampleBuffer));
+            Check(AudioNative.CMSampleBufferCreateReady(0, block, _description!, frames, 1, in timing, 1, in sampleSize, out nint sampleBuffer));
             try
             {
                 if (RecordingNative.BoolArgument(_input, RecordingNative.Selector("appendSampleBuffer:"), sampleBuffer) == 0)

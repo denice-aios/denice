@@ -3,6 +3,7 @@
 using System.Runtime.InteropServices;
 using Denice.Abstractions.Contracts;
 using Denice.CrossPlatform.MacOS.Recording;
+using Denice.CrossPlatform.Recording;
 using Denice.TestHelpers;
 using Xunit;
 using Xunit.Abstractions;

@@ -10,7 +10,7 @@ namespace Denice.CrossPlatform.Linux.Browser;
 /// never reaches libasound; Chromium's interleaved writes are converted to 48 kHz stereo float and queued for the mixer,
 /// and the handle reports free space and delay from that queue, as a device of the requested buffer size would.
 /// </summary>
-[System.Diagnostics.CodeAnalysis.SuppressMessage("Security", "S6640", Justification = "Audio redirection proof: Chromium's ALSA buffers are unmanaged.")]
+[System.Diagnostics.CodeAnalysis.SuppressMessage("Security", "S6640", Justification = "Browser audio redirection: Chromium's ALSA buffers are unmanaged.")]
 internal sealed unsafe class AlsaPlaybackStream : IRedirectedSource, IDisposable
 {
     /// <summary>SND_PCM_STATE_SETUP.</summary>

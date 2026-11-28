@@ -10,18 +10,23 @@ namespace Denice.CrossPlatform.Linux.Browser;
 /// sink, through DENICE's own libpulse imports and threaded mainloop. Each server write request is one or more mixer
 /// cycles of at most <see cref="MixerCore.MaximumCycleFrames"/> frames.
 /// </summary>
-[System.Diagnostics.CodeAnalysis.SuppressMessage("Security", "S6640", Justification = "Audio redirection proof: libpulse write callbacks exchange unmanaged buffers.")]
+[System.Diagnostics.CodeAnalysis.SuppressMessage("Security", "S6640", Justification = "Browser audio redirection: libpulse write callbacks exchange unmanaged buffers.")]
 [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1031", Justification = "A managed exception must not cross the libpulse callback; the render records its own failures.")]
 internal sealed unsafe class LinuxPulseOutput : IMixerOutput
 {
     private readonly float[] _left = new float[MixerCore.MaximumCycleFrames];
     private readonly float[] _right = new float[MixerCore.MaximumCycleFrames];
     private PulseConnection? _connection;
+    private bool _started;
     private IMixerRender? _render;
     private TimeProvider? _clock;
     private GCHandle _self;
     private nint _stream;
     private long _cycles;
+
+    /// <summary>Initializes a new instance of the <see cref="LinuxPulseOutput"/> class.</summary>
+    /// <param name="connection">The ready server connection, owned by the output from now on.</param>
+    internal LinuxPulseOutput(PulseConnection connection) => _connection = connection ?? throw new ArgumentNullException(nameof(connection));
 
     /// <summary>Gets the cycles rendered so far.</summary>
     internal long Cycles => Interlocked.Read(ref _cycles);
@@ -31,16 +36,15 @@ internal sealed unsafe class LinuxPulseOutput : IMixerOutput
     {
         ArgumentNullException.ThrowIfNull(render);
         ArgumentNullException.ThrowIfNull(clock);
-        if (_connection is not null)
+        if (_started || _connection is not { } connection)
         {
             throw new InvalidOperationException("The browser audio output has already started.");
         }
 
+        _started = true;
         _render = render;
         _clock = clock;
         _self = GCHandle.Alloc(this);
-        _connection = PulseConnection.Open("DENICE browser audio", clock);
-        PulseConnection connection = _connection;
         connection.Locked(() =>
         {
             _stream = connection.NewStream("DENICE browser mix", 2);
@@ -66,7 +70,7 @@ internal sealed unsafe class LinuxPulseOutput : IMixerOutput
         }
 
         MixerOutputStart.WaitForFirstCycle(() => Cycles, clock);
-        AudioProofLog.Note("DENICE mixer output: libpulse playback stream on the default sink, 48 kHz float stereo");
+        AudioTrace.Note("DENICE mixer output: libpulse playback stream on the default sink, 48 kHz float stereo");
     }
 
     /// <inheritdoc />
@@ -77,11 +81,15 @@ internal sealed unsafe class LinuxPulseOutput : IMixerOutput
             return;
         }
 
-        connection.Locked(() =>
+        if (_stream != 0)
         {
-            _ = PulseNative.StreamDisconnect(_stream);
-            PulseNative.StreamUnref(_stream);
-        });
+            connection.Locked(() =>
+            {
+                _ = PulseNative.StreamDisconnect(_stream);
+                PulseNative.StreamUnref(_stream);
+            });
+        }
+
         connection.Dispose();
         _connection = null;
         _stream = 0;
@@ -91,7 +99,6 @@ internal sealed unsafe class LinuxPulseOutput : IMixerOutput
     public void Dispose()
     {
         Stop();
-        _connection?.Dispose();
         if (_self.IsAllocated)
         {
             _self.Free();
@@ -110,7 +117,8 @@ internal sealed unsafe class LinuxPulseOutput : IMixerOutput
         }
         catch (Exception error)
         {
-            AudioProofLog.Note("FAILED mixer output write: " + error.Message);
+            // The render records its own failures; anything else is noted where the proof's trace is compiled.
+            AudioTrace.Note("FAILED mixer output write: " + error.Message);
         }
     }
 

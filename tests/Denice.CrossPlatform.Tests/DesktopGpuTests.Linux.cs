@@ -95,7 +95,7 @@ public sealed class DesktopGpuTests
         _output.WriteLine("Retained hardware encoder artifact: " + path);
         using var graphics = LinuxGpuContext.Create(256, 256);
         using var texture = LinuxOwnedTexture.Create(graphics, 256, 256);
-        using (var recorder = LinuxVideoRecorder.Create(graphics, baseDirectory, path, 256, 256))
+        using (var recorder = LinuxVideoRecorder.Create(graphics, baseDirectory, path, 256, 256, services.Clock))
         {
             long started = services.Clock.GetTimestamp();
             for (int frame = 0; frame < 60; frame++)
@@ -116,7 +116,7 @@ public sealed class DesktopGpuTests
             Assert.Equal(60ul, recorder.SubmittedFrames);
             Assert.False(string.IsNullOrEmpty(recorder.HardwareEncoder));
             _output.WriteLine("Hardware H.264 encoder: " + recorder.HardwareEncoder);
-            _output.WriteLine("Submitted 60 GPU frames: PTS 2.00 through 2.58 seconds, then 3.00 through 3.58 seconds; duration 0.02 seconds each. Quadrants switch at frame 30. MP4 decode must verify the retained artifact separately.");
+            _output.WriteLine("Submitted 60 GPU frames: PTS 2.00 through 2.58 seconds, then 3.00 through 3.58 seconds; duration 0.02 seconds each. Quadrants switch at frame 30. The AAC track is silence from 0 to 3.60 seconds. MP4 decode must verify the retained artifact separately.");
         }
 
         Assert.False(texture.IsRetained);
