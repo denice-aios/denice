@@ -325,6 +325,21 @@ public sealed class AudioProofAnalysisTests
 
     [Fact]
     [Trait("Category", "AudioRedirectionProof")]
+    public void CaptureErrors_AreTeardownOnlyAfterTheCloseWithAContiguousCapture()
+    {
+        long[] pts = [100, 121, 142, 164];
+        int[] frames = [1024, 1024, 1024, 1024];
+        Assert.Equal(AudioProofScore.NoCaptureError, AudioProofScore.ClassifyCaptureErrors([], [], 4, pts, frames, 48000));
+        Assert.Equal(AudioProofScore.TeardownAfterCompleteCapture, AudioProofScore.ClassifyCaptureErrors([true], [4], 4, pts, frames, 48000));
+        Assert.StartsWith("unexplained: error 0 arrived before the close", AudioProofScore.ClassifyCaptureErrors([false], [4], 4, pts, frames, 48000), StringComparison.Ordinal);
+        Assert.StartsWith("unexplained: 1 packets arrived after the close", AudioProofScore.ClassifyCaptureErrors([true], [4], 3, pts, frames, 48000), StringComparison.Ordinal);
+        Assert.StartsWith("unexplained: 1 packets arrived after error 0", AudioProofScore.ClassifyCaptureErrors([true], [3], 4, pts, frames, 48000), StringComparison.Ordinal);
+        Assert.StartsWith("unexplained: an error arrived and the close", AudioProofScore.ClassifyCaptureErrors([true], [4], null, pts, frames, 48000), StringComparison.Ordinal);
+        Assert.StartsWith("unexplained: packet 2 starts", AudioProofScore.ClassifyCaptureErrors([true], [4], 4, [100, 121, 150, 171], frames, 48000), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    [Trait("Category", "AudioRedirectionProof")]
     public void Score_AcceptsTheMediaRowOnlyAgainstACompleteReferenceAndRecordsTheCounts()
     {
         float[] right = new float[100_000];

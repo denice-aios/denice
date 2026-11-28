@@ -15,6 +15,12 @@ namespace Denice.CrossPlatform.Tests;
 /// </summary>
 internal static class AudioProofScore
 {
+    /// <summary>The verdict when a capture had no error.</summary>
+    internal const string NoCaptureError = "none";
+
+    /// <summary>The verdict for errors proven to be teardown of a complete capture.</summary>
+    internal const string TeardownAfterCompleteCapture = "teardown after complete capture";
+
     /// <summary>The left-channel rows, in play order.</summary>
     internal static readonly string[] LeftCases = ["cold ramp, 1 s after the first context", "after 3 s silence, same context", "after 3 s silence, new context", "cross-site navigation, new document", "final ramp, shutdown right after"];
 
@@ -36,6 +42,61 @@ internal static class AudioProofScore
         Add(cases, LeftCases, left, RampAnalysis.Find(left, precision), "left", null, precision);
         Add(cases, RightCases, right, RampAnalysis.Find(right, precision), "right", mediaReference, precision);
         return cases;
+    }
+
+    /// <summary>
+    /// Classifies a capture's errors. An error counts as teardown only when every one of these holds: it arrived after the
+    /// driver requested the close; no packet arrived after the close request or after the error; and the packets are
+    /// contiguous, each presentation time following the previous one by its duration within 1 ms (pts are whole
+    /// milliseconds). Anything else is unexplained and stays a failure.
+    /// </summary>
+    /// <param name="afterCloseRequest">For each error, whether it arrived after the close request.</param>
+    /// <param name="packetsAtError">For each error, the packets received when it arrived.</param>
+    /// <param name="packetsAtCloseRequest">The packets received when the close was requested; null if it never was.</param>
+    /// <param name="pts">Each packet's presentation time in milliseconds.</param>
+    /// <param name="frames">Each packet's frame count.</param>
+    /// <param name="rate">The sample rate.</param>
+    /// <returns><see cref="NoCaptureError"/>, <see cref="TeardownAfterCompleteCapture"/>, or "unexplained: …".</returns>
+    internal static string ClassifyCaptureErrors(IReadOnlyList<bool> afterCloseRequest, IReadOnlyList<int> packetsAtError, int? packetsAtCloseRequest, IReadOnlyList<long> pts, IReadOnlyList<int> frames, int rate)
+    {
+        if (afterCloseRequest.Count == 0)
+        {
+            return NoCaptureError;
+        }
+
+        if (packetsAtCloseRequest is not int atClose)
+        {
+            return "unexplained: an error arrived and the close was never requested";
+        }
+
+        if (atClose != pts.Count)
+        {
+            return $"unexplained: {pts.Count - atClose} packets arrived after the close request";
+        }
+
+        for (int error = 0; error < afterCloseRequest.Count; error++)
+        {
+            if (!afterCloseRequest[error])
+            {
+                return $"unexplained: error {error} arrived before the close request, after {packetsAtError[error]} packets";
+            }
+
+            if (packetsAtError[error] != pts.Count)
+            {
+                return $"unexplained: {pts.Count - packetsAtError[error]} packets arrived after error {error}";
+            }
+        }
+
+        for (int packet = 1; packet < pts.Count; packet++)
+        {
+            double expected = frames[packet - 1] * 1000.0 / rate;
+            if (Math.Abs(pts[packet] - pts[packet - 1] - expected) > 1)
+            {
+                return $"unexplained: packet {packet} starts {pts[packet] - pts[packet - 1]} ms after the previous one, which lasted {expected:F1} ms";
+            }
+        }
+
+        return TeardownAfterCompleteCapture;
     }
 
     /// <summary>Reads the right or left channel of an interleaved stereo float32 capture (mix.f32, a parec capture).</summary>

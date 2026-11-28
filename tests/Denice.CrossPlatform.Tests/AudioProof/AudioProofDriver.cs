@@ -68,6 +68,7 @@ internal static class AudioProofDriver
         finally
         {
             // Right after the final ramp: close and shut down with the mixer running.
+            evidence.Log.PacketsAtCloseRequest = evidence.Log.Packets.Count;
             evidence.Log.Mark($"cases done; close requested ({evidence.Log.Packets.Count} packets so far)");
             browser.RequestClose();
             PumpUntil(browser, clock, TimeSpan.FromSeconds(15), () => browser.IsClosed, evidence);

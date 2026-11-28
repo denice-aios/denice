@@ -37,6 +37,15 @@ internal static partial class MixerHarness
         /// clock was set, so a capture error can be placed against the case end, the close and the last packet.</summary>
         internal List<KeyValuePair<string, double>> Timeline { get; } = [];
 
+        /// <summary>Gets or sets the packet count when the driver requested the browser close; null before.</summary>
+        internal int? PacketsAtCloseRequest { get; set; }
+
+        /// <summary>Gets the packet count when each error arrived, in the order of <see cref="Errors"/>.</summary>
+        internal List<int> PacketsAtError { get; } = [];
+
+        /// <summary>Gets whether each error arrived after the close request, in the order of <see cref="Errors"/>.</summary>
+        internal List<bool> ErrorAfterCloseRequest { get; } = [];
+
         /// <summary>Gets or sets the host clock the timeline reads; until it is set, nothing is recorded.</summary>
         internal Func<double>? Now { get; set; }
 
@@ -130,6 +139,8 @@ internal static partial class MixerHarness
         public void OnAudioError(string message)
         {
             _log.Mark($"audio error \"{message}\" after {_log.Packets.Count} packets, last pts {(_log.PacketTimes.Count > 0 ? _log.PacketTimes[^1] : 0)} ms");
+            _log.PacketsAtError.Add(_log.Packets.Count);
+            _log.ErrorAfterCloseRequest.Add(_log.PacketsAtCloseRequest is not null);
             _log.Errors.Add(message);
         }
 

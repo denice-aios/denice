@@ -36,13 +36,14 @@ public sealed partial class AudioRedirectionProofTests
         IPlatformBrowser browser = CefPlatformBrowser.CreateWithAudioReference();
         AudioProofDriver.Evidence evidence = AudioProofDriver.Run(services, browser, core, Path.Combine(directory, "cache"), string.Empty, text => Stage(services, directory, text), only: ReferenceCases);
 
-        var facts = new JsonObject { ["capture"] = "CefAudioHandler", ["redirection"] = "not installed" };
+        string errors = AudioProofScore.ClassifyCaptureErrors(evidence.Log.ErrorAfterCloseRequest, evidence.Log.PacketsAtError, evidence.Log.PacketsAtCloseRequest, evidence.Log.PacketTimes, [.. evidence.Log.Packets.Select(packet => packet.Length)], evidence.Log.Format.Rate);
+        var facts = new JsonObject { ["capture"] = "CefAudioHandler", ["redirection"] = "not installed", ["captureErrors"] = errors };
         JsonObject report = AudioProofReport.WriteReference(services, directory, evidence, facts);
         _output.WriteLine(report.ToJsonString());
         Assert.True(evidence.Results.ContainsKey("concurrent"), "The media-element case must run.");
         Assert.Equal(0, AudioProofLog.Counter("DENICE IAudioClient activations"));
         Assert.Equal(new MixerHarness.AudioFormat(2, MixerCore.SampleRate), evidence.Log.Format);
-        Assert.Empty(evidence.Log.Errors);
+        Assert.True(errors is AudioProofScore.NoCaptureError or AudioProofScore.TeardownAfterCompleteCapture, $"{errors}: {string.Join("; ", evidence.Log.Errors)}");
         Assert.True((bool)report["reference"]!["complete"]!, report["reference"]!.ToJsonString());
     }
 }
