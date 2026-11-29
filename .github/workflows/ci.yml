@@ -212,14 +212,7 @@ jobs:
         # in <runner folder>/cache; checkout, build outputs, CARGO_HOME and the other per-job homes stay in _work.
         if: matrix.rid == 'osx-x64'
         shell: bash
-        run: |
-          cache=$(bash eng/mac-runner/cache.sh root "$RUNNER_TEMP")
-          sdk=$(bash eng/mac-runner/cache.sh dotnet "$cache")
-          rust=$(bash eng/mac-runner/cache.sh rust "$cache")
-          nuget=$(bash eng/mac-runner/cache.sh nuget "$cache")
-          { echo "$sdk"; echo "$rust"; } >> "$GITHUB_PATH"
-          { echo "DOTNET_ROOT=$sdk"; echo "NUGET_PACKAGES=$nuget"; echo "RUSTUP_HOME=$cache/rustup"; echo "CARGO_HOME=$RUNNER_TEMP/cargo"; } >> "$GITHUB_ENV"
-          "$sdk/dotnet" --version
+        run: bash eng/mac-runner/use-cache.sh "$RUNNER_TEMP" "$GITHUB_PATH" "$GITHUB_ENV"
       - name: Install pinned .NET SDK (official script, same as local)
         if: matrix.rid != 'osx-x64'
         run: |

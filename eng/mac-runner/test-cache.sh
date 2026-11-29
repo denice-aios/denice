@@ -75,5 +75,18 @@ cache root "$T/runner/_work/_temp" > /dev/null; [[ $? -ne 0 ]] && ok "root: refu
 printf '%s\n%s\n' "denice self-hosted osx-x64 runner (eng/mac-runner/start.sh)" "$(cd "$T/runner" && pwd -P)" > "$T/runner/.denice-runner-owned"
 [[ "$(cache root "$T/runner/_work/_temp")" == "$(cd "$T/runner" && pwd -P)/cache" ]] && ok "root: <runner folder>/cache inside the marked folder" || bad "root marked"
 
+# --- Shell startup noise (run 46280373774 job 141400990740): a BASH_ENV that prints must not reach any captured path.
+printf 'echo "Now using node v22.16.0 (npm v10.9.2)"\n' > "$T/noisy-bash-env"
+meta "$(shasum -a 512 "$T/sdk.tar.gz" | cut -d' ' -f1)"
+[[ "$(BASH_ENV="$T/noisy-bash-env" bash "$here/cache.sh" root "$T/runner/_work/_temp" 2> /dev/null | head -1)" == "Now using node"* ]] \
+  && ok "noise: a noisy BASH_ENV does pollute a plain captured cache.sh call (the hazard is real)" || bad "noise hazard"
+: > "$T/path"; : > "$T/env"
+BASH_ENV="$T/noisy-bash-env" bash "$here/use-cache.sh" "$T/runner/_work/_temp" "$T/path" "$T/env" > "$T/log" 2>&1
+clean=yes
+while IFS= read -r line; do [[ "$line" == /* ]] || clean=no; done < "$T/path"
+while IFS= read -r line; do [[ "$line" =~ ^[A-Z_]+=/ ]] || clean=no; done < "$T/env"
+[[ $clean == yes && $(wc -l < "$T/path") -eq 2 && $(wc -l < "$T/env") -eq 4 ]] && ! grep -q 'Now using' "$T/path" "$T/env" \
+  && ok "noise: use-cache.sh hands the job only clean absolute paths under a noisy BASH_ENV" || { cat "$T/path" "$T/env" > "$T/log"; bad "noise: use-cache.sh"; }
+
 echo "test-cache.sh: $failures failure(s); temporary folders left in $T"
 [[ $failures -eq 0 ]]
