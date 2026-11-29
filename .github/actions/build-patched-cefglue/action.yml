@@ -18,3 +18,13 @@ runs:
     - name: Verify the patched CefGlue package (inputs, package SHA-256, reproducible Xilium.CefGlue.dll)
       shell: bash
       run: bash eng/cefglue/build.sh --output eng/obj/cefglue --verify-output
+    - name: Keep the built binding for comparison when the reproducible check fails
+      if: failure()
+      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      with:
+        name: cefglue-mismatch-${{ github.job }}-${{ runner.os }}-${{ runner.arch }}
+        path: |
+          eng/obj/cefglue-src/CefGlue/obj/Release/net10.0/Xilium.CefGlue.dll
+          eng/obj/cefglue-src/CefGlue/obj/Release/net10.0/Xilium.CefGlue.pdb
+        if-no-files-found: ignore
+        retention-days: 7

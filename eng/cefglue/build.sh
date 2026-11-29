@@ -82,11 +82,18 @@ git -C "$work" checkout -q FETCH_HEAD
 git -C "$work" apply --check "$PATCH" || die "the patch does not apply to upstream $UPSTREAM_COMMIT"
 git -C "$work" apply "$PATCH"
 # The same deterministic properties for the test build and the pack, so the tested assembly is the packed one.
+# The compiler sees native paths: under Git Bash on Windows `pwd` gives /d/a/..., the compiler D:\a\... (run 46214671772:
+# the D: and C: Windows runners each produced their own hash), so the map also names the Windows form.
+pathmap="$work=/_/"
+# (%2C is an escaped comma: on the command line MSBuild would read a bare comma as the next property.)
+if command -v cygpath > /dev/null; then pathmap="$(cygpath -w "$work")=/_/%2C$pathmap"; fi
+packs="$work/.nuget-targeting-packs"
+if command -v cygpath > /dev/null; then packs="$(cygpath -w "$packs")"; fi
 # Each OS's SDK installs its own build of the reference pack, so compiling against it gives a different assembly per host
 # (the PDB id records each reference's MVID). An empty targeting-pack root makes the SDK restore the official
 # Microsoft.NETCore.App.Ref package of the same pinned version from nuget.org, byte-identical everywhere. (Package-
 # pruning data ships in that installed pack, so restore proceeds without it; the binding has no package references.)
-deterministic=(-p:Deterministic=true -p:PathMap="$work=/_/" -p:NetCoreTargetingPackRoot="$work/.nuget-targeting-packs" -p:AllowMissingPrunePackageData=true)
+deterministic=(-p:Deterministic=true -p:PathMap="$pathmap" -p:NetCoreTargetingPackRoot="$packs" -p:AllowMissingPrunePackageData=true)
 "$DOTNET" test "$work/CefGlue.Interop.Tests/CefGlue.Interop.Tests.csproj" -c Release --nologo "${deterministic[@]}"
 "$DOTNET" pack "$work/CefGlue/CefGlue.csproj" -c Release --nologo -o "$output" \
   -p:VersionPrefix="$VERSION_PREFIX" -p:VersionSuffix="$VERSION_SUFFIX" \
