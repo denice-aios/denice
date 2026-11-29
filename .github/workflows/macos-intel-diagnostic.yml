@@ -1,0 +1,73 @@
+# One-off diagnostic (Tim approved 2026-11-29, handoff/intel-mac-gpu/OPTIONS.md "Approved diagnostic"): on the free
+# standard Intel macOS runner, run only the desktop CEF fixture and keep what the earlier runs never uploaded: CEF's
+# chromium.log, the child's crash report or stack, and the machine identity ANGLE reads. One job, 30 minutes at most,
+# no retry, pinned source of working (c444c03). Runs only on a push to this branch; ci.yml and the gate are unchanged.
+name: macos-15-intel CEF diagnostic
+on:
+  push:
+    branches: [macos-intel-diagnostic]
+permissions:
+  contents: read
+jobs:
+  diagnostic:
+    runs-on: macos-15-intel
+    timeout-minutes: 30
+    env:
+      OUT: ${{ github.workspace }}/diagnostic
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Machine identity (the model ANGLE reads, graphics, OS)
+        run: |
+          mkdir -p "$OUT"
+          { echo "hw.model=$(sysctl -n hw.model)"; sysctl -n machdep.cpu.brand_string; sw_vers
+            ioreg -c IOPlatformExpertDevice -d 2 | grep -E '"model"|"product-name"|"board-id"'
+            system_profiler SPDisplaysDataType; } 2>&1 | tee "$OUT/identity.txt"
+      - uses: ./.github/actions/install-pinned-dotnet
+      - uses: ./.github/actions/build-patched-cefglue
+      - name: Build the test bundle (pinned SDK, patched CefGlue)
+        run: dotnet build tests/Denice.CrossPlatform.Tests -c Release -nologo
+      - name: Record the CEF framework UUIDs (to match CEF release symbols)
+        run: |
+          fw=$(find tests/Denice.CrossPlatform.Tests/bin/Release -path '*Chromium Embedded Framework.framework/Chromium Embedded Framework' -type f | head -1)
+          { echo "$fw"; dwarfdump --uuid "$fw"; } | tee "$OUT/cef-framework-uuid.txt"
+      - name: Execution A (plain) — the desktop fixture child, exactly as the harness launches it
+        run: |
+          app=$(find tests/Denice.CrossPlatform.Tests/bin/Release -path '*Denice.CrossPlatform.Tests.app/Contents/MacOS/Denice.CrossPlatform.Tests' -type f | head -1)
+          echo "$app" > "$OUT/child-executable.txt"
+          touch "$OUT/.marker"
+          dirA="$OUT/execution-a-plain"; mkdir -p "$dirA"
+          set +e
+          ( cd "$(dirname "$app")" && env -u DYLD_LIBRARY_PATH DOTNET_ROOT="$RUNNER_TEMP/dotnet" perl -e 'alarm 300; exec @ARGV' "$app" desktop "$dirA" ) > "$dirA/stdout.txt" 2> "$dirA/stderr.txt"
+          echo "exit_code=$? (142 would be this step's 300 s alarm)" | tee "$dirA/exit.txt"
+          set -e
+      - name: Collect the child's crash report (wait up to 60 s for ReportCrash)
+        run: |
+          mkdir -p "$OUT/crash-reports"
+          for i in $(seq 1 30); do
+            found=$(find "$HOME/Library/Logs/DiagnosticReports" /Library/Logs/DiagnosticReports -newer "$OUT/.marker" -name 'Denice.CrossPlatform.Tests*' 2>/dev/null)
+            [ -n "$found" ] && break; sleep 2
+          done
+          if [ -n "$found" ]; then echo "$found" | while read -r f; do cp "$f" "$OUT/crash-reports/"; done; echo "crash report found" > "$OUT/crash-reports/status.txt"
+          else echo "no crash report for Denice.CrossPlatform.Tests within 60 s" > "$OUT/crash-reports/status.txt"; ls -la "$HOME/Library/Logs/DiagnosticReports" >> "$OUT/crash-reports/status.txt" 2>&1 || true; fi
+          cat "$OUT/crash-reports/status.txt"
+      - name: Execution B (under lldb) — only when no crash report exists; evidence labelled debugger-launched
+        run: |
+          if grep -q '^crash report found' "$OUT/crash-reports/status.txt"; then echo "not needed: crash report captured" | tee "$OUT/execution-b-lldb-not-run.txt"; exit 0; fi
+          sudo DevToolsSecurity -enable || true
+          sudo dseditgroup -o edit -a "$(id -un)" -t user _developer || true
+          app=$(cat "$OUT/child-executable.txt"); dirB="$OUT/execution-b-lldb"; mkdir -p "$dirB"
+          set +e
+          ( cd "$(dirname "$app")" && env -u DYLD_LIBRARY_PATH DOTNET_ROOT="$RUNNER_TEMP/dotnet" \
+            perl -e 'alarm 600; exec @ARGV' lldb --batch -o "process handle SIGPIPE -n true -p true -s false" -o run -k "thread backtrace all" -k "register read" -k "image list" -k "kill" -- "$app" desktop "$dirB" ) > "$dirB/lldb.txt" 2>&1
+          echo "lldb_exit=$?" | tee "$dirB/exit.txt"
+          set -e
+          echo "DEBUGGER-LAUNCHED EXECUTION (timing differs from a plain run)" > "$dirB/README.txt"
+      - name: Keep the diagnostic evidence (chromium.log, crash report or stack, identity)
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: macos-15-intel-cef-diagnostic
+          path: diagnostic/
+          include-hidden-files: true
+          if-no-files-found: warn
+          retention-days: 30
