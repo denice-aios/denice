@@ -35,5 +35,9 @@ while :; do
       --name denice-dev-mac-intel --labels denice-mac-intel-gpu --no-default-labels --work _work --disableupdate
   fi
   ./run.sh || true                         # returns after one job (ephemeral); the registration is then gone
+  # Still configured after run.sh returned: GitHub deleted this registration (an idle one expires once its runner has
+  # been offline), so the listener can never connect with it. Drop only this runner's local registration files and
+  # register again on the next pass.
+  if [ -f .runner ]; then rm -f -- .runner .credentials .credentials_rsaparams; fi
   rm -rf -- "$DIR/_work"                   # this runner's own job folder only
 done
