@@ -11,24 +11,18 @@ namespace Denice.CrossPlatform.Tests;
 public sealed class DesktopBehaviorTests
 {
     [Fact]
-    public void RecordingIsRefusedBeforeAnyNativeDesktopStarts_AndTheRunStartsWithNoAudioFailure()
+    public void TheDesktopRequiresItsBaseDirectoryAndMixer()
     {
-        TimeProvider clock = SystemServicesBuilder.Real().Build().Clock;
-        IPlatformDesktop desktop = LinuxDesktop.Create();
-        ((IPlatformBrowserAudioSink)desktop).OnAudioError("A failure from an earlier run.");
-
-        int exit = desktop.Run(FixedApplicationSession.Create(new Uri("http://127.0.0.1/")), "capture.mp4", 1, clock, "cache", 0, TimeSpan.FromSeconds(10));
-
-        Assert.Equal(1, exit);
-        Assert.Equal(LinuxDesktop.UnconnectedRecording, desktop.LastRecordingError);
-        Assert.Null(desktop.LastAudioError);
-        Assert.Contains("Browser audio: no failures.", desktop.LastFrameStatistics, StringComparison.Ordinal);
+        string baseDirectory = SystemServicesBuilder.Real().Build().Environment.GetBaseDirectory();
+        Assert.Throws<ArgumentNullException>(() => LinuxDesktop.Create(null!));
+        Assert.Throws<ArgumentException>(() => LinuxDesktop.Create(string.Empty));
+        Assert.Throws<ArgumentNullException>(() => LinuxDesktop.Create(baseDirectory, null!));
     }
 
     [Fact]
     public void BrowserAudio_WithNoRecorder_IsPlayedOnlyAndAFailureIsReportedWithoutARecordingFailure()
     {
-        IPlatformDesktop desktop = LinuxDesktop.Create();
+        IPlatformDesktop desktop = LinuxDesktop.Create(SystemServicesBuilder.Real().Build().Environment.GetBaseDirectory());
         var sink = (IPlatformBrowserAudioSink)desktop;
 
         // The mixer's drained audio reaches the desktop on every run; with no recorder attached it is not recorded.

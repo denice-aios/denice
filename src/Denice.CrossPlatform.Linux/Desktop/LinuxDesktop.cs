@@ -6,25 +6,32 @@ using Denice.Abstractions.Contracts;
 using Denice.CrossPlatform.Browser;
 using Denice.CrossPlatform.Desktop;
 using Denice.CrossPlatform.Linux.Browser;
+using Denice.CrossPlatform.Linux.Recording;
 using Denice.CrossPlatform.Recording;
 using SkiaSharp;
 
 namespace Denice.CrossPlatform.Linux.Desktop;
 
-/// <summary>Coordinates X11, EGL composition, the browser audio mixer and the stock CEF browser lifetime.</summary>
+/// <summary>
+/// Coordinates X11, EGL composition, the optional hardware recorder, the browser audio mixer and the stock CEF browser
+/// lifetime. While recording, each frame is composed into a fixed-size owned texture that is presented in the window and
+/// submitted to the recorder with its 60 Hz slot time from the recorder's origin, the origin the audio track also uses.
+/// </summary>
 internal sealed class LinuxDesktop : IPlatformDesktop, IPlatformBrowserFrameSink, IPlatformBrowserAudioSink, IDisposable
 {
-    /// <summary>The recording refusal: the GPU video recorder is not yet connected to this desktop's compositor.</summary>
-    internal const string UnconnectedRecording = "Linux MP4 recording is not yet connected to the compositor.";
-
+    private const int FramesPerSecond = 60;
+    private const ulong NanosecondsPerSecond = 1_000_000_000;
     private readonly Lock _recordingLock = new();
     private readonly IPlatformBrowser _browser;
     private readonly BrowserMixer _audio;
+    private readonly string _baseDirectory;
     private readonly RecorderAudioForwarder _recorderAudio;
     private LinuxGpuContext? _graphics;
     private LinuxSharedFrame? _main;
     private LinuxSharedFrame? _popup;
     private OrbScene? _scene;
+    private LinuxOwnedTexture? _composition;
+    private LinuxVideoRecorder? _recorder;
     private SKRect _mainVisible;
     private SKRect _popupVisible;
     private SKRect _popupDestination;
@@ -35,12 +42,15 @@ internal sealed class LinuxDesktop : IPlatformDesktop, IPlatformBrowserFrameSink
     private long _frames;
     private long _imports;
     private long _lastFrame = -1;
+    private ulong _recordedFrames;
+    private long _skippedRecordingFrames;
     private string _renderer = string.Empty;
 
-    private LinuxDesktop(IPlatformBrowser browser, BrowserMixer audio)
+    private LinuxDesktop(IPlatformBrowser browser, BrowserMixer audio, string baseDirectory)
     {
         _browser = browser;
         _audio = audio;
+        _baseDirectory = baseDirectory;
         _recorderAudio = RecorderAudioForwarder.Create(_recordingLock);
     }
 
@@ -51,7 +61,7 @@ internal sealed class LinuxDesktop : IPlatformDesktop, IPlatformBrowserFrameSink
     public string? LastAudioError => _recorderAudio.AudioError;
 
     /// <inheritdoc />
-    public string LastFrameStatistics => string.Create(CultureInfo.InvariantCulture, $"Renderer: {_renderer}. Presented {_frames} frames; copied {_imports} CEF DMA-BUF frames. Recording is unavailable. Browser audio: {(LastAudioError is { } audioError ? "FAILED: " + audioError : "no failures.")}");
+    public string LastFrameStatistics => string.Create(CultureInfo.InvariantCulture, $"Renderer: {_renderer}. Presented {_frames} frames; copied {_imports} CEF DMA-BUF frames. Recorded {_recordedFrames} video frames; skipped {_skippedRecordingFrames} while the encoder was busy. Browser audio: {(LastAudioError is { } audioError ? "FAILED: " + audioError : "no failures.")}");
 
     /// <inheritdoc />
     public int Run(IApplicationSession application, string? recordingPath, double? durationSeconds, TimeProvider clock, string browserCachePath, int browserDebugPort, TimeSpan browserGpuCopyTimeout)
@@ -59,16 +69,6 @@ internal sealed class LinuxDesktop : IPlatformDesktop, IPlatformBrowserFrameSink
         ArgumentNullException.ThrowIfNull(application);
         ArgumentNullException.ThrowIfNull(clock);
         _recorderAudio.Reset();
-        if (recordingPath is not null)
-        {
-            lock (_recordingLock)
-            {
-                _recorderAudio.RecordingError = UnconnectedRecording;
-            }
-
-            return 1;
-        }
-
         if (_graphics is not null)
         {
             throw new InvalidOperationException("A prior Linux desktop lifetime has not finished shutdown.");
@@ -84,24 +84,28 @@ internal sealed class LinuxDesktop : IPlatformDesktop, IPlatformBrowserFrameSink
             _main = new LinuxSharedFrame(_graphics);
             _popup = new LinuxSharedFrame(_graphics);
             _scene = OrbScene.Create(_graphics.Skia);
+            StartRecording(recordingPath, clock);
             _graphics.Window.AttachBrowser(_browser);
+
+            // Video frame times and audio sample positions share the recorder's origin, so frame 0 is its first sample.
+            long origin = _recorder?.OriginTimestamp ?? clock.GetTimestamp();
+            Render(0);
 
             // The browser's audio output plays before CEF loads, so Chromium's first stream is pulled from its first sample,
             // and an output that cannot start fails the run here.
             _audio.Start(clock);
             startAttempted = true;
             _browser.Start(application.StartupPage, OrbScene.Width, OrbScene.Height, this, this, browserCachePath, browserDebugPort);
-            RunFrames(new ApplicationPageFollower(application, _browser, clock), durationSeconds, clock);
+            RunFrames(new ApplicationPageFollower(application, _browser, clock), origin, durationSeconds, clock);
+
+            // The run's frames have ended: the recording takes no more audio, and one with no video frame failed to start.
+            _recorderAudio.StopRecording(checked((long)(_recorder?.SubmittedFrames ?? 0)));
         }
         finally
         {
             // Stop the session before the browser closes, so no retry navigates after close.
             application.RequestStop();
-            if (startAttempted)
-            {
-                CloseBrowser(clock);
-                _browser.Shutdown();
-            }
+            CloseBrowserAndFinishRecording(startAttempted, clock);
 
             // Only after CEF shutdown: no Chromium stream can still call into the mixer. A browser that did not close
             // leaves CloseBrowser's failure propagating above, with the mixer, like the graphics, still retained.
@@ -122,10 +126,14 @@ internal sealed class LinuxDesktop : IPlatformDesktop, IPlatformBrowserFrameSink
             return;
         }
 
+        _recorder?.Dispose();
+        _composition?.Dispose();
         _scene?.Dispose();
         _main?.Dispose();
         _popup?.Dispose();
         _graphics?.Dispose();
+        _recorder = null;
+        _composition = null;
         _scene = null;
         _main = null;
         _popup = null;
@@ -186,11 +194,32 @@ internal sealed class LinuxDesktop : IPlatformDesktop, IPlatformBrowserFrameSink
     public void OnAudioError(string message) => _recorderAudio.Failed(message);
 
     /// <summary>Creates the Linux desktop service.</summary>
+    /// <param name="baseDirectory">The application's base directory, which holds the packaged media runtime the recorder loads.</param>
     /// <returns>The desktop with its browser and audio mixer collaborators.</returns>
-    internal static IPlatformDesktop Create()
+    internal static IPlatformDesktop Create(string baseDirectory) => Create(baseDirectory, LinuxBrowserAudioMixer.Create());
+
+    /// <summary>Creates the Linux desktop on a given browser mixer, whose output the mixer starts with each run.</summary>
+    /// <param name="baseDirectory">The application's base directory, which holds the packaged media runtime the recorder loads.</param>
+    /// <param name="audio">The stopped browser mixer.</param>
+    /// <returns>The desktop with its browser and audio mixer collaborators.</returns>
+    internal static IPlatformDesktop Create(string baseDirectory, BrowserMixer audio)
     {
-        var audio = LinuxBrowserAudioMixer.Create();
-        return new LinuxDesktop(CefPlatformBrowser.Create(audio), audio);
+        ArgumentException.ThrowIfNullOrEmpty(baseDirectory);
+        ArgumentNullException.ThrowIfNull(audio);
+        return new LinuxDesktop(CefPlatformBrowser.Create(audio), audio, baseDirectory);
+    }
+
+    private static bool IsRecorderFailure(Exception exception) => exception is IOException or InvalidOperationException or TimeoutException;
+
+    private static ulong FrameTime(long frameIndex) => checked((ulong)frameIndex * NanosecondsPerSecond / FramesPerSecond);
+
+    /// <summary>Clears the window and maps the scene's fixed coordinates into it, centered and aspect-fitted.</summary>
+    private static void FitScene(SKCanvas canvas, SKSizeI size)
+    {
+        canvas.Clear(SKColors.Black);
+        float scale = Math.Min(size.Width / (float)OrbScene.Width, size.Height / (float)OrbScene.Height);
+        canvas.Translate((size.Width - (OrbScene.Width * scale)) / 2, (size.Height - (OrbScene.Height * scale)) / 2);
+        canvas.Scale(scale);
     }
 
     private void ResetRun()
@@ -199,15 +228,90 @@ internal sealed class LinuxDesktop : IPlatformDesktop, IPlatformBrowserFrameSink
         _frames = 0;
         _imports = 0;
         _lastFrame = -1;
+        _recordedFrames = 0;
+        _skippedRecordingFrames = 0;
         _hasMain = false;
         _hasPopup = false;
         _popupShown = false;
     }
 
-    private void RunFrames(ApplicationPageFollower follower, double? durationSeconds, TimeProvider clock)
+    /// <summary>Creates the optional recorder and its fixed-size composition texture, and attaches it before the browser starts.</summary>
+    /// <remarks>A recorder that cannot start, its audio track included, ends the run with its error.</remarks>
+    private void StartRecording(string? recordingPath, TimeProvider clock)
+    {
+        if (recordingPath is null)
+        {
+            return;
+        }
+
+        LinuxGpuContext graphics = _graphics!;
+        _composition = LinuxOwnedTexture.Create(graphics, OrbScene.Width, OrbScene.Height);
+        _recorder = LinuxVideoRecorder.Create(graphics, _baseDirectory, recordingPath, OrbScene.Width, OrbScene.Height, clock);
+        _recorderAudio.Attach(_recorder);
+    }
+
+    /// <summary>
+    /// Submits the composed frame at its 60 Hz slot time. A frame the busy encoder cannot take yet is skipped, never
+    /// renumbered: the next frame keeps its own later time.
+    /// </summary>
+    private void RecordFrame(LinuxOwnedTexture composition, long frameIndex)
+    {
+        if (_recorder is not { } recorder)
+        {
+            return;
+        }
+
+        ulong timestamp = FrameTime(frameIndex);
+        ulong duration = FrameTime(frameIndex + 1) - timestamp;
+        _recorderAudio.RecordVideo(
+            () =>
+            {
+                if (!recorder.TryAppend(composition, timestamp, duration))
+                {
+                    _skippedRecordingFrames++;
+                }
+            },
+            () => recorder.SubmittedFrames > 0,
+            IsRecorderFailure);
+
+        // The recorder's CUDA interop works on the GLES texture outside Skia, so Skia must not trust its cached GL state.
+        _graphics!.Skia.ResetContext();
+    }
+
+    /// <summary>
+    /// Closes and shuts down a started browser, then finalizes the recording. After CEF shutdown no browser audio packet can
+    /// arrive; Chromium's audio reaches the recorder only through this thread's browser pump, so a browser that did not
+    /// close cannot deliver one either, and the recording is still finalized.
+    /// </summary>
+    private void CloseBrowserAndFinishRecording(bool startAttempted, TimeProvider clock)
+    {
+        try
+        {
+            if (startAttempted)
+            {
+                CloseBrowser(clock);
+                _browser.Shutdown();
+            }
+        }
+        finally
+        {
+            FinishRecording();
+        }
+    }
+
+    /// <summary>Finalizes the recording; a failure after the recording started is the run's recording error.</summary>
+    private void FinishRecording()
+    {
+        if (_recorder is { } recorder)
+        {
+            _recorderAudio.FinishRecording(recorder.Finish, IsRecorderFailure);
+            _recordedFrames = recorder.SubmittedFrames;
+        }
+    }
+
+    private void RunFrames(ApplicationPageFollower follower, long origin, double? durationSeconds, TimeProvider clock)
     {
         LinuxGpuContext graphics = _graphics!;
-        long origin = clock.GetTimestamp();
         while (!graphics.Window.CloseRequested && !_browser.IsClosed)
         {
             graphics.Window.Pump();
@@ -236,10 +340,32 @@ internal sealed class LinuxDesktop : IPlatformDesktop, IPlatformBrowserFrameSink
 
         using SKSurface target = graphics.CreateWindowTarget();
         SKCanvas canvas = target.Canvas;
+        FitScene(canvas, size);
+        if (_composition is { } composition)
+        {
+            // Recording: the scene is composed once at the recording size, then shown fitted in the window.
+            Compose(composition.Surface.Canvas, seconds);
+            composition.Surface.Flush();
+            using SKImage image = composition.Surface.Snapshot();
+            canvas.DrawImage(image, 0, 0, new SKSamplingOptions(SKFilterMode.Linear));
+            target.Flush();
+            RecordFrame(composition, index);
+        }
+        else
+        {
+            Compose(canvas, seconds);
+            target.Flush();
+        }
+
+        graphics.Present();
+        _lastFrame = index;
+        _frames++;
+    }
+
+    /// <summary>Draws the scene, the browser view and a shown popup in the scene's fixed coordinates.</summary>
+    private void Compose(SKCanvas canvas, double seconds)
+    {
         canvas.Clear(SKColors.Black);
-        float scale = Math.Min(size.Width / (float)OrbScene.Width, size.Height / (float)OrbScene.Height);
-        canvas.Translate((size.Width - (OrbScene.Width * scale)) / 2, (size.Height - (OrbScene.Height * scale)) / 2);
-        canvas.Scale(scale);
         _scene!.Draw(canvas, seconds);
         if (_hasMain)
         {
@@ -252,11 +378,6 @@ internal sealed class LinuxDesktop : IPlatformDesktop, IPlatformBrowserFrameSink
             using SKImage image = _popup!.Surface.Snapshot();
             canvas.DrawImage(image, _popupVisible, _popupDestination, new SKSamplingOptions(SKFilterMode.Linear));
         }
-
-        target.Flush();
-        graphics.Present();
-        _lastFrame = index;
-        _frames++;
     }
 
     private void CloseBrowser(TimeProvider clock)

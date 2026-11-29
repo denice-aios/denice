@@ -79,13 +79,31 @@ public sealed class DesktopBehaviorTests
     }
 
     [Fact]
-    public void RecordingIsRefusedBeforeAnyNativeDesktopStarts()
+    public void ARecordingThatCannotStart_EndsTheRunWithItsErrorBeforeTheBrowserStarts_AndKeepsAnExistingFile()
     {
-        TimeProvider clock = SystemServicesBuilder.Real().Build().Clock;
-        IPlatformDesktop desktop = WindowsDesktop.Create(Termination());
-        PlatformNotSupportedException refusal = Assert.Throws<PlatformNotSupportedException>(
-            () => desktop.Run(FixedApplicationSession.Create(new Uri("http://127.0.0.1/")), "capture.mp4", 1, clock, "cache", 0, TimeSpan.FromSeconds(10)));
-        Assert.Equal("Windows MP4 recording is not yet connected to the hardware compositor.", refusal.Message);
+        // The recorder is created on the compositor's device before the mixer and browser start. On a hardware adapter the
+        // existing destination refuses the recorder; on a host without one the compositor refuses first. Either way the run
+        // ends with that error before any frame is presented or the browser starts, and the existing file is untouched.
+        ISystemServices services = SystemServicesBuilder.Real().Build();
+        string directory = services.FileSystem.GetDirectoryWriter().CreateTempSubdirectory("denice-windows-recording-");
+        try
+        {
+            string existing = Path.Combine(directory, "existing.mp4");
+            services.FileSystem.GetFileWriter().WriteAllText(existing, "existing recording");
+            var session = FixedApplicationSession.Create(new Uri("http://127.0.0.1/"));
+            IPlatformDesktop desktop = WindowsDesktop.Create(Termination());
+
+            Exception? failure = Record.Exception(() => desktop.Run(session, existing, 1, services.Clock, Path.Combine(directory, "cache"), 0, TimeSpan.FromSeconds(10)));
+
+            Assert.NotNull(failure);
+            Assert.Equal("existing recording", services.FileSystem.GetFileReader().ReadAllText(existing));
+            Assert.StartsWith("Rendered 0 hardware GPU frames; recorded 0 video frames", desktop.LastFrameStatistics, StringComparison.Ordinal);
+            Assert.Null(desktop.LastRecordingError);
+        }
+        finally
+        {
+            services.FileSystem.GetDirectoryWriter().DeleteDirectory(directory, true);
+        }
     }
 
     [Fact]

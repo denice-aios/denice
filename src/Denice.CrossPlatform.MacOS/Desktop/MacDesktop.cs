@@ -69,16 +69,7 @@ internal sealed class MacDesktop : IPlatformDesktop, IPlatformBrowserFrameSink, 
 
             // Stop the session before the browser closes and the recording finalizes, so no retry navigates after close.
             application.RequestStop();
-            lock (_recordingLock)
-            {
-                _recorderAudio.IsRecording = false;
-            }
-
-            if (_recorder is not null && _recorder.FramesWritten == 0)
-            {
-                throw new IOException("Recording could not start: the encoder accepted no video frames.");
-            }
-
+            _recorderAudio.StopRecording(_recorder?.FramesWritten ?? 0);
             CloseBrowser(app, clock);
             return 0;
         }
@@ -147,6 +138,8 @@ internal sealed class MacDesktop : IPlatformDesktop, IPlatformBrowserFrameSink, 
         var audio = Browser.BrowserAudioMixer.Create();
         return new MacDesktop(CrossPlatform.Browser.CefPlatformBrowser.Create(audio), audio);
     }
+
+    private static bool IsRecorderFailure(Exception exception) => exception is IOException;
 
     /// <summary>Starts the optional recorder.</summary>
     private void StartRecording(string? recordingPath, TimeProvider clock)
@@ -229,38 +222,38 @@ internal sealed class MacDesktop : IPlatformDesktop, IPlatformBrowserFrameSink, 
     {
         lock (_recordingLock)
         {
-            if (_recorder is not null && _recorderAudio.RecordingError is null)
+            if (_recorder is { } recorder)
             {
-                try
-                {
-                    nint pixelBuffer = _recorder.AcquireVideoBuffer(frameIndex);
-                    if (pixelBuffer != 0)
-                    {
-                        try
-                        {
-                            long copyStart = clock.GetTimestamp();
-                            _window!.CopyRecordingFrame(pixelBuffer);
-                            _gpuCopyMilliseconds += clock.GetElapsedTime(copyStart).TotalMilliseconds;
-                            long encodeStart = clock.GetTimestamp();
-                            _recorder.AppendVideoBuffer(pixelBuffer, frameIndex);
-                            _encodeMilliseconds += clock.GetElapsedTime(encodeStart).TotalMilliseconds;
-                        }
-                        finally
-                        {
-                            RecordingNative.CFRelease(pixelBuffer);
-                        }
-                    }
-                }
-                catch (IOException exception) when (_recorder.FramesWritten > 0)
-                {
-                    _recorderAudio.RecordingError = exception.Message;
-                }
+                _recorderAudio.RecordVideo(() => AppendFrame(recorder, frameIndex, clock), () => recorder.FramesWritten > 0, IsRecorderFailure);
             }
 
             if (_recorderAudio.RecordingError is { } recordingError)
             {
                 _window!.ReportRecordingError(recordingError);
             }
+        }
+    }
+
+    private void AppendFrame(Mp4Recorder recorder, long frameIndex, TimeProvider clock)
+    {
+        nint pixelBuffer = recorder.AcquireVideoBuffer(frameIndex);
+        if (pixelBuffer == 0)
+        {
+            return;
+        }
+
+        try
+        {
+            long copyStart = clock.GetTimestamp();
+            _window!.CopyRecordingFrame(pixelBuffer);
+            _gpuCopyMilliseconds += clock.GetElapsedTime(copyStart).TotalMilliseconds;
+            long encodeStart = clock.GetTimestamp();
+            recorder.AppendVideoBuffer(pixelBuffer, frameIndex);
+            _encodeMilliseconds += clock.GetElapsedTime(encodeStart).TotalMilliseconds;
+        }
+        finally
+        {
+            RecordingNative.CFRelease(pixelBuffer);
         }
     }
 
@@ -290,20 +283,14 @@ internal sealed class MacDesktop : IPlatformDesktop, IPlatformBrowserFrameSink, 
     {
         lock (_recordingLock)
         {
-            _recorderAudio.IsRecording = false;
-            try
+            if (_recorder is { } recorder)
             {
-                _recorder?.Finish();
-            }
-            catch (IOException exception)
-            {
-                _recorderAudio.RecordingError ??= exception.Message;
+                _recorderAudio.FinishRecording(recorder.Finish, IsRecorderFailure);
             }
 
             _capturedVideoFrames = _recorder?.FramesWritten ?? 0;
             _encodedVideoFrames = _recorder?.EncodedFrames ?? 0;
             _recorder = null;
-            _recorderAudio.Detach();
         }
     }
 

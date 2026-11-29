@@ -22,12 +22,16 @@ internal sealed class FakeMixerOutput : IMixerOutput
     private long _cycles;
     private long _wakes;
     private long _largestBurst;
+    private long _audibleCycles;
 
     /// <summary>Gets the cycles rendered so far.</summary>
     internal long Cycles => Interlocked.Read(ref _cycles);
 
     /// <summary>Gets the times the loop woke from its wait (each wake renders one or more cycles).</summary>
     internal long Wakes => Interlocked.Read(ref _wakes);
+
+    /// <summary>Gets the cycles whose mix, what a device would play, held a sample above silence.</summary>
+    internal long AudibleCycles => Interlocked.Read(ref _audibleCycles);
 
     /// <summary>Gets the most cycles rendered back to back after one wake, which shows the clock's wake granularity.</summary>
     internal long LargestBurst => Interlocked.Read(ref _largestBurst);
@@ -66,6 +70,19 @@ internal sealed class FakeMixerOutput : IMixerOutput
     /// <inheritdoc />
     public void Dispose() => Stop();
 
+    private static bool IsAudible(float[] samples)
+    {
+        foreach (float sample in samples)
+        {
+            if (Math.Abs(sample) > 1e-4f)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     private void Run(IMixerRender render, TimeProvider clock, CancellationToken stop)
     {
         long origin = clock.GetTimestamp();
@@ -74,6 +91,11 @@ internal sealed class FakeMixerOutput : IMixerOutput
         while (!stop.IsCancellationRequested)
         {
             render.RenderCycle(_left, _right, (long)(clock.GetTimestamp() * (1_000_000_000.0 / clock.TimestampFrequency)));
+            if (IsAudible(_left) || IsAudible(_right))
+            {
+                _ = Interlocked.Increment(ref _audibleCycles);
+            }
+
             _ = Interlocked.Increment(ref _cycles);
             cycle++;
             burst++;

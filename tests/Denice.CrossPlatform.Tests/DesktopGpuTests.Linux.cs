@@ -1,5 +1,6 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using System.Buffers.Binary;
 using System.Globalization;
 using System.Text;
 using Denice.Abstractions.Contracts;
@@ -20,6 +21,21 @@ namespace Denice.CrossPlatform.Tests;
 public sealed class DesktopGpuTests
 {
     private const string CefImportScenario = "cef-import";
+    private const string DesktopRecordingScenario = "desktop-recording";
+
+    /// <summary>The local debugging port the recording scenario uses to start the page's tone with a user gesture.</summary>
+    private const int RecordingDebugPort = 9225;
+
+    /// <summary>
+    /// The recording scenario's page. Chromium's autoplay policy keeps an AudioContext suspended until a user gesture, so the
+    /// page waits for play(), which the scenario calls with a gesture through the debug port; play() starts a 440 Hz tone
+    /// that lasts past the recording.
+    /// </summary>
+    private const string TonePage = "<html><body style='margin:0;background:transparent'><button style='background:red;width:150px;height:80px'>Recording fixture</button>"
+        + "<script>window.play=()=>{if(window.played)return 'already';window.played=true;const c=new AudioContext({sampleRate:48000});"
+        + "return c.resume().then(()=>{const o=c.createOscillator(),g=c.createGain();g.gain.value=0.25;o.frequency.value=440;"
+        + "o.connect(g).connect(c.destination);o.start();return c.state;});};</script></body></html>";
+
     private const string ProcessInformationRoot = "/proc";
 
     private readonly ITestOutputHelper _output;
@@ -134,18 +150,37 @@ public sealed class DesktopGpuTests
         Assert.Equal(0, exitCode);
     }
 
+    [Fact]
+    [Trait("Category", "GpuHardware")]
+    public async Task DesktopRecordingCarriesVideoAndBrowserAudioFromTheFirstSample()
+    {
+        // The desktop's CEF runs on the main application thread, so the scenario runs in a bounded child of this executable.
+        ISystemServices services = SystemServicesBuilder.Real().Build();
+        string directory = Path.Combine(services.Environment.GetBaseDirectory(), "hardware-fixture-output");
+        int exitCode = await FixtureChildProcess.RunAsync(services, _output, DesktopRecordingScenario, directory, [], (processId, artifacts) => CaptureThreadStatesAsync(services, processId, artifacts));
+        Assert.Equal(0, exitCode);
+    }
+
     /// <summary>Runs only the selected CEF fixture, on the OS main thread.</summary>
     private static int Main(string[] args)
     {
         ISystemServices services = SystemServicesBuilder.Real().Build();
         FixtureChildProcess.Begin(services);
-        if (args.Length != 2 || !string.Equals(args[0], CefImportScenario, StringComparison.Ordinal))
+        if (args.Length != 2 || !(string.Equals(args[0], CefImportScenario, StringComparison.Ordinal) || string.Equals(args[0], DesktopRecordingScenario, StringComparison.Ordinal)))
         {
             return 2;
         }
 
         FixtureChildProcess.Stage(services, "start " + args[0]);
-        AssertCefImport(services, args[1]);
+        if (string.Equals(args[0], CefImportScenario, StringComparison.Ordinal))
+        {
+            AssertCefImport(services, args[1]);
+        }
+        else
+        {
+            AssertDesktopRecording(services, args[1]);
+        }
+
         services.Console.WriteLine("Native fixture completed: " + args[0]);
         return 0;
     }
@@ -180,6 +215,74 @@ public sealed class DesktopGpuTests
         }
 
         Assert.Null(stats.Failure);
+    }
+
+    /// <summary>
+    /// The Linux desktop's --record path end to end on the GPU: the compositor's frames go through the hardware encoder and
+    /// the browser mixer's drained audio, what the device output plays, goes to the same MP4's audio track. The mixer plays
+    /// through a device-free test output, so the hosted runner needs no sound device. A recording that cannot start, here
+    /// an existing destination, ends the run with its error before the browser starts and keeps the existing file; CEF
+    /// initializes once per process, so that refusal runs first.
+    /// </summary>
+    private static void AssertDesktopRecording(ISystemServices services, string output)
+    {
+        string existing = Path.Combine(output, "desktop-recording-existing.mp4");
+        services.FileSystem.GetFileWriter().WriteAllText(existing, "existing recording");
+        using var refusedOutput = new FakeMixerOutput();
+        using BrowserMixer refusedMixer = BrowserMixer.Create((_, _) => refusedOutput);
+        IPlatformDesktop refused = LinuxDesktop.Create(services.Environment.GetBaseDirectory(), refusedMixer);
+        FixtureChildProcess.Stage(services, "refused recording run");
+        Assert.Throws<IOException>(() => refused.Run(FixedApplicationSession.Create(new Uri("http://127.0.0.1/")), existing, 1, services.Clock, Path.Combine(output, "desktop-recording-refused-cache"), 0, TimeSpan.FromSeconds(10)));
+        Assert.Equal("existing recording", services.FileSystem.GetFileReader().ReadAllText(existing));
+        Assert.Equal(0, refusedOutput.Cycles);
+
+        string recording = Path.Combine(output, "linux-desktop-recording.mp4");
+        using var speakers = new FakeMixerOutput();
+        using BrowserMixer mixer = BrowserMixer.Create((_, _) => speakers);
+        IPlatformDesktop desktop = LinuxDesktop.Create(services.Environment.GetBaseDirectory(), mixer);
+        Task<string> tone = Task.Run(() => StartToneAsync(services.Clock));
+        FixtureChildProcess.Stage(services, "recording run");
+        int exit = desktop.Run(FixedApplicationSession.Create(new Uri("data:text/html," + Uri.EscapeDataString(TonePage))), recording, 3, services.Clock, Path.Combine(output, "desktop-recording-cache"), RecordingDebugPort, TimeSpan.FromSeconds(10));
+        services.Console.WriteLine(desktop.LastFrameStatistics);
+        services.Console.WriteLine("Recording artifact: " + recording);
+        Assert.Equal(0, exit);
+        Assert.Null(desktop.LastRecordingError);
+        Assert.Null(desktop.LastAudioError);
+        Assert.True(tone.IsCompleted, "The page's tone was not started during the recording.");
+        Assert.Equal("\"running\"", tone.GetAwaiter().GetResult());
+        Assert.True(speakers.AudibleCycles > 0, "The mixer's output never played the page's tone, so the recording could not carry it.");
+
+        IReadOnlyList<Mp4Track> tracks = Mp4Track.Read(services.FileSystem.GetFileReader().ReadAllBytes(recording));
+        services.Console.WriteLine("MP4 tracks: " + string.Join("; ", tracks));
+        Mp4Track video = Assert.Single(tracks, track => string.Equals(track.Handler, "vide", StringComparison.Ordinal));
+        Mp4Track audio = Assert.Single(tracks, track => string.Equals(track.Handler, "soun", StringComparison.Ordinal));
+        Assert.Equal(2, tracks.Count);
+
+        // From its first sample: the audio track presents from movie time zero, with no empty edit before it; a media start
+        // within one AAC frame is the encoder's priming, not missing audio.
+        Assert.False(audio.StartsWithEmptyEdit, "The audio track starts after the video: " + audio);
+        Assert.InRange(audio.FirstMediaSeconds, 0, 0.05);
+        Assert.False(video.StartsWithEmptyEdit, "The video track starts after the audio: " + video);
+        Assert.True(video.DurationSeconds >= 2.5, "The recording is shorter than its duration: " + video);
+        Assert.True(Math.Abs(audio.DurationSeconds - video.DurationSeconds) <= 0.1, "The audio track does not cover the video: " + audio + " / " + video);
+        services.Console.WriteLine(string.Create(CultureInfo.InvariantCulture, $"Speaker cycles with the tone: {speakers.AudibleCycles} of {speakers.Cycles}. Decoding the AAC track to compare it with the speakers' samples is not tested here."));
+    }
+
+    /// <summary>Calls the page's play() with a user gesture through the debug port, retrying until the page has loaded.</summary>
+    private static async Task<string> StartToneAsync(TimeProvider clock)
+    {
+        using DevToolsSession session = await DevToolsSession.AttachAsync(RecordingDebugPort, clock).ConfigureAwait(false);
+        long started = clock.GetTimestamp();
+        while (true)
+        {
+            string state = await session.EvaluateAsync("typeof window.play === 'function' ? window.play() : 'loading'", TimeSpan.FromSeconds(10)).ConfigureAwait(false);
+            if (!string.Equals(state, "\"loading\"", StringComparison.Ordinal) || clock.GetElapsedTime(started) > TimeSpan.FromSeconds(20))
+            {
+                return state;
+            }
+
+            await Task.Delay(TimeSpan.FromMilliseconds(100), clock).ConfigureAwait(false);
+        }
     }
 
     /// <summary>Records every thread of the timed-out child (its <c>/proc/&lt;pid&gt;/task/*/stat</c> line: name, state and
@@ -461,4 +564,103 @@ public sealed class DesktopGpuTests
         [System.Diagnostics.CodeAnalysis.SuppressMessage("Performance", "CA1859", Justification = "Contract fakes are created behind their interface (DN0003, DN0006).")]
         internal static IPlatformBrowserAudioSink Create() => new SilentAudioSink();
     }
+
+    /// <summary>One track of an MP4 file, read from its moov box: the handler, media duration and first edit.</summary>
+    private sealed record Mp4Track(string Handler, double DurationSeconds, bool StartsWithEmptyEdit, double FirstMediaSeconds)
+    {
+        /// <inheritdoc />
+        public override string ToString() => string.Create(CultureInfo.InvariantCulture, $"{Handler} {DurationSeconds:F3} s, empty first edit {StartsWithEmptyEdit}, media start {FirstMediaSeconds:F3} s");
+
+        /// <summary>Reads every track of a complete MP4 file.</summary>
+        /// <param name="file">The file's bytes.</param>
+        /// <returns>The tracks in file order.</returns>
+        internal static List<Mp4Track> Read(byte[] file)
+        {
+            ReadOnlyMemory<byte> moov = Child(file, "moov") ?? throw new InvalidDataException("The MP4 has no moov box.");
+            var tracks = new List<Mp4Track>();
+            foreach (Mp4Box box in Boxes(moov))
+            {
+                if (!string.Equals(box.Type, "trak", StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                ReadOnlyMemory<byte> trak = box.Body;
+
+                ReadOnlyMemory<byte> mdia = Child(trak, "mdia") ?? throw new InvalidDataException("An MP4 track has no mdia box.");
+                ReadOnlySpan<byte> hdlr = (Child(mdia, "hdlr") ?? throw new InvalidDataException("An MP4 track has no handler.")).Span;
+                ReadOnlySpan<byte> mdhd = (Child(mdia, "mdhd") ?? throw new InvalidDataException("An MP4 track has no media header.")).Span;
+                bool longTimes = mdhd[0] == 1;
+                uint timescale = BinaryPrimitives.ReadUInt32BigEndian(mdhd[(longTimes ? 20 : 12)..]);
+                ulong duration = longTimes ? BinaryPrimitives.ReadUInt64BigEndian(mdhd[24..]) : BinaryPrimitives.ReadUInt32BigEndian(mdhd[16..]);
+                bool emptyEdit = false;
+                long firstMedia = 0;
+                if (Child(trak, "edts") is { } edts && Child(edts, "elst") is { } elstBox)
+                {
+                    ReadOnlySpan<byte> elst = elstBox.Span;
+                    bool longEntries = elst[0] == 1;
+                    uint entries = BinaryPrimitives.ReadUInt32BigEndian(elst[4..]);
+                    if (entries > 0)
+                    {
+                        // The movie-timescale segment duration comes first, then the media start; -1 is an empty edit.
+                        firstMedia = longEntries ? BinaryPrimitives.ReadInt64BigEndian(elst[16..]) : BinaryPrimitives.ReadInt32BigEndian(elst[12..]);
+                        emptyEdit = firstMedia == -1;
+                    }
+                }
+
+                string handler = Encoding.ASCII.GetString(hdlr.Slice(8, 4));
+                tracks.Add(new Mp4Track(handler, duration / (double)timescale, emptyEdit, emptyEdit ? 0 : firstMedia / (double)timescale));
+            }
+
+            return tracks;
+        }
+
+        private static ReadOnlyMemory<byte>? Child(ReadOnlyMemory<byte> parent, string type)
+        {
+            foreach (Mp4Box box in Boxes(parent))
+            {
+                if (string.Equals(box.Type, type, StringComparison.Ordinal))
+                {
+                    return box.Body;
+                }
+            }
+
+            return null;
+        }
+
+        private static List<Mp4Box> Boxes(ReadOnlyMemory<byte> data)
+        {
+            var boxes = new List<Mp4Box>();
+            int offset = 0;
+            while (offset + 8 <= data.Length)
+            {
+                ReadOnlySpan<byte> header = data.Span[offset..];
+                long size = BinaryPrimitives.ReadUInt32BigEndian(header);
+                string type = Encoding.ASCII.GetString(header.Slice(4, 4));
+                int headerLength = 8;
+                if (size == 1)
+                {
+                    size = checked((long)BinaryPrimitives.ReadUInt64BigEndian(header[8..]));
+                    headerLength = 16;
+                }
+                else if (size == 0)
+                {
+                    size = data.Length - offset;
+                }
+
+                if (size < headerLength || offset + size > data.Length)
+                {
+                    throw new InvalidDataException("The MP4 has a truncated " + type + " box.");
+                }
+
+                boxes.Add(new Mp4Box(type, data.Slice(offset + headerLength, (int)size - headerLength)));
+                offset += (int)size;
+            }
+
+            return boxes;
+        }
+    }
+
+    /// <summary>One MP4 box: its four-character type and its body after the header.</summary>
+    private sealed record Mp4Box(string Type, ReadOnlyMemory<byte> Body);
 }

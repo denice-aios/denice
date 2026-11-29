@@ -71,8 +71,12 @@
   <!-- The proof driver and report use the Windows and Linux proof code (AudioProofLog), so a macOS build leaves them out
        even when the proof property is on; the pure analysis files stay on every leg. -->
   <ItemGroup Condition="'$(DeniceAudioRedirectionProof)' != 'true' or $(DenicePlatformRid.StartsWith('osx')) or ('$(DenicePlatformRid)' == '' and $([MSBuild]::IsOSPlatform('OSX')))">
-    <Compile Remove="AudioProof/AudioProofDriver.cs;AudioProof/AudioProofReport.cs;AudioProof/DevToolsSession.cs;AudioProof/LoopbackPageServer.cs" />
+    <Compile Remove="AudioProof/AudioProofDriver.cs;AudioProof/AudioProofReport.cs;AudioProof/LoopbackPageServer.cs" />
     <Compile Remove="AudioRedirectionProofTests.*.cs" />
+  </ItemGroup>
+  <!-- The DevTools client also starts the Linux GPU desktop-recording fixture's page tone with a user gesture. -->
+  <ItemGroup Condition="('$(DeniceAudioRedirectionProof)' != 'true' or $(DenicePlatformRid.StartsWith('osx')) or ('$(DenicePlatformRid)' == '' and $([MSBuild]::IsOSPlatform('OSX')))) and !('$(DeniceDesktopGpuTests)' == 'true' and $(DenicePlatformRid.StartsWith('linux')))">
+    <Compile Remove="AudioProof/DevToolsSession.cs" />
   </ItemGroup>
 
   <!-- The proofs' pure product pieces: the queue, PCM arithmetic and ALSA pacing are normal-build Linux code in the Linux
