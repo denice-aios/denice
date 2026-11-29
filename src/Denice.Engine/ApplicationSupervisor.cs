@@ -7,7 +7,8 @@ namespace Denice.Engine;
 /// <summary>
 /// Runs one application server attempt at a time and keeps it running: a failed start is retried after 250 ms, 500 ms,
 /// 1 s, 2 s and then every 5 s; a running server is probed every second and replaced when it stops or stops answering.
-/// Every start attempt and transition publishes a new <see cref="ApplicationPageState"/> revision.
+/// Every start attempt and transition publishes a new <see cref="ApplicationPageState"/> revision. The supervisor owns the
+/// session's attached WebSocket endpoints, which every attempt serves.
 /// </summary>
 public sealed class ApplicationSupervisor : IApplicationSession, IDisposable
 {
@@ -25,6 +26,7 @@ public sealed class ApplicationSupervisor : IApplicationSession, IDisposable
     private readonly CancellationTokenSource _stop = new();
     private readonly TaskCompletionSource _stopped = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly Lock _publish = new();
+    private readonly ApplicationEndpoints _endpoints = new();
     private ApplicationPageState _state = new(0, null, null);
     private int _phase;
     private bool _disposed;
@@ -98,6 +100,9 @@ public sealed class ApplicationSupervisor : IApplicationSession, IDisposable
         }
     }
 
+    /// <inheritdoc />
+    public IDisposable Attach(IApplicationEndpoint endpoint) => _endpoints.Attach(endpoint);
+
     /// <summary>Stops the session if needed, and releases the stop signal once the supervisor has finished.</summary>
     public void Dispose()
     {
@@ -149,7 +154,7 @@ public sealed class ApplicationSupervisor : IApplicationSession, IDisposable
             using (var limit = new CancellationTokenSource(AttemptLimit, _clock))
             using (var attempt = CancellationTokenSource.CreateLinkedTokenSource(stop, limit.Token))
             {
-                server = await _host.StartAsync(attempt.Token).ConfigureAwait(false);
+                server = await _host.StartAsync(_endpoints, attempt.Token).ConfigureAwait(false);
             }
 
             error = await ServeAsync(server, becameReady, stop).ConfigureAwait(false);

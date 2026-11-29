@@ -4,6 +4,7 @@
 # Every sink is a null sink, so no audio reaches any device.
 set -u
 SERVER=${DENICE_AUDIO_SERVER:-pipewire}
+CATEGORY=${DENICE_AUDIO_PROOF_CATEGORY:-AudioRedirectionProof}
 OUT=/out
 RID=linux-x64; [ "$(uname -m)" = aarch64 ] && RID=linux-arm64
 export PATH=/dotnet:$PATH DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1
@@ -73,10 +74,16 @@ CEFDIR=tests/Denice.CrossPlatform.Tests/bin/Release/net10.0/$RID/CEF
     done; } >"$OUT/timeout-ps.txt" 2>&1 ) &
 WATCHDOG=$!
 DENICE_AUDIO_PROOF_OUT=$OUT/evidence perl -e 'alarm 1500; exec @ARGV' dotnet test tests/Denice.CrossPlatform.Tests/Denice.CrossPlatform.Tests.csproj \
-  -c Release -r $RID -p:DeniceAudioRedirectionProof=true --no-build --filter Category=AudioRedirectionProof \
+  -c Release -r $RID -p:DeniceAudioRedirectionProof=true --no-build --filter Category=$CATEGORY \
   --logger "console;verbosity=detailed" --diag "$OUT/diag/vstest.log" --blame --blame-hang-timeout 20m --blame-hang-dump-type mini >"$OUT/test.log" 2>&1
 echo "test exit=$?" | tee "$OUT/test-exit.txt"
 kill $WATCHDOG 2>/dev/null
+if [ "$CATEGORY" = AudioRedirectionTtsExtension ]; then
+  # The Linux page speech proof (production bridge, stub engine) judges itself; its verdicts are printed here and the ramp comparisons do not apply.
+  sleep 0.5; [ -n "${P1:-}" ] && kill $P1 $P2 $P3 2>/dev/null
+  python3 -c 'import json,sys; r=json.load(open(sys.argv[1])); print("accept", r["accept"]); [print(k, v, "--", r["reasons"].get(k, "")) for k, v in r["verdicts"].items()]' "$OUT/evidence/tts-extension.json" 2>&1 | tee "$OUT/tts-verdicts.txt"
+  exit 0
+fi
 if [ "$SERVER" = none ]; then
   [ -n "${P4:-}" ] && { sleep 0.5; kill $P4 2>/dev/null; wait $P4 2>/dev/null; }
   python3 /p/compare_alsa.py "$OUT" | tee "$OUT/compare-alsa.txt"

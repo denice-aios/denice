@@ -7,7 +7,10 @@ using Denice.Abstractions.Contracts;
 
 namespace Denice.TestHelpers;
 
-/// <summary>An application session whose server is a fixed page that becomes ready as soon as the session starts.</summary>
+/// <summary>
+/// An application session whose server is a fixed page that becomes ready as soon as the session starts. It has no
+/// application server, so an attached endpoint is never served (<see cref="Unserved"/>).
+/// </summary>
 public sealed class FixedApplicationSession : IApplicationSession
 {
     private readonly Uri page;
@@ -34,6 +37,15 @@ public sealed class FixedApplicationSession : IApplicationSession
     /// <returns>The session.</returns>
     public static IApplicationSession Create(Uri page) => new FixedApplicationSession(page ?? throw new ArgumentNullException(nameof(page)));
 
+    /// <summary>Attaches an endpoint to a scripted session that has no application server: it is never served.</summary>
+    /// <param name="endpoint">The endpoint.</param>
+    /// <returns>A handle whose disposal has nothing to detach.</returns>
+    public static IDisposable Unserved(IApplicationEndpoint endpoint)
+    {
+        ArgumentNullException.ThrowIfNull(endpoint);
+        return new UnservedEndpoint();
+    }
+
     /// <inheritdoc />
     public void Start()
     {
@@ -45,4 +57,16 @@ public sealed class FixedApplicationSession : IApplicationSession
 
     /// <inheritdoc />
     public void RequestStop() => stopped.TrySetResult();
+
+    /// <inheritdoc />
+    public IDisposable Attach(IApplicationEndpoint endpoint) => Unserved(endpoint);
+
+    /// <summary>The handle of an endpoint that no server serves.</summary>
+    private sealed class UnservedEndpoint : IDisposable
+    {
+        public void Dispose()
+        {
+            // Nothing was attached to a server.
+        }
+    }
 }

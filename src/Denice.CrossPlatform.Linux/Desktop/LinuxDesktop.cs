@@ -27,6 +27,7 @@ internal sealed class LinuxDesktop : IPlatformDesktop, IPlatformBrowserFrameSink
     private readonly Lock _recordingLock = new();
     private readonly IPlatformBrowser _browser;
     private readonly BrowserMixer _audio;
+    private readonly PageSpeech? _speech;
     private readonly string _baseDirectory;
     private readonly RecorderAudioForwarder _recorderAudio;
     private LinuxGpuContext? _graphics;
@@ -51,10 +52,11 @@ internal sealed class LinuxDesktop : IPlatformDesktop, IPlatformBrowserFrameSink
     private long _skippedRecordingFrames;
     private string _renderer = string.Empty;
 
-    private LinuxDesktop(IPlatformBrowser browser, BrowserMixer audio, string baseDirectory)
+    private LinuxDesktop(IPlatformBrowser browser, BrowserMixer audio, PageSpeech? speech, string baseDirectory)
     {
         _browser = browser;
         _audio = audio;
+        _speech = speech;
         _baseDirectory = baseDirectory;
         _recorderAudio = RecorderAudioForwarder.Create(_recordingLock);
     }
@@ -99,6 +101,9 @@ internal sealed class LinuxDesktop : IPlatformDesktop, IPlatformBrowserFrameSink
             // The browser's audio output plays before CEF loads, so Chromium's first stream is pulled from its first sample,
             // and an output that cannot start fails the run here.
             _audio.Start(clock);
+
+            // Page speech, when there is a speech engine, is served by the application server from before the browser starts.
+            _speech?.Start(application, clock);
             startAttempted = true;
             _browser.Start(application.StartupPage, OrbScene.Width, OrbScene.Height, this, this, browserCachePath, browserDebugPort);
             RunFrames(new ApplicationPageFollower(application, _browser, clock), origin, durationSeconds, clock);
@@ -111,6 +116,9 @@ internal sealed class LinuxDesktop : IPlatformDesktop, IPlatformBrowserFrameSink
             // Stop the session before the browser closes, so no retry navigates after close.
             application.RequestStop();
             CloseBrowserAndFinishRecording(startAttempted, clock);
+
+            // After CEF shutdown: page speech is detached, closing its connections, before the mixer it plays through.
+            _speech?.Stop();
 
             // Only after CEF shutdown: no Chromium stream can still call into the mixer. A browser that did not close
             // leaves CloseBrowser's failure propagating above, with the mixer, like the graphics, still retained.
@@ -213,7 +221,20 @@ internal sealed class LinuxDesktop : IPlatformDesktop, IPlatformBrowserFrameSink
     {
         ArgumentException.ThrowIfNullOrEmpty(baseDirectory);
         ArgumentNullException.ThrowIfNull(audio);
-        return new LinuxDesktop(CefPlatformBrowser.Create(audio), audio, baseDirectory);
+        PageSpeech? speech = CreateSpeech(baseDirectory, audio);
+        return new LinuxDesktop(CefPlatformBrowser.Create(audio, speech), audio, speech, baseDirectory);
+    }
+
+    private static PageSpeech? CreateSpeech(string baseDirectory, BrowserMixer audio)
+    {
+        // Page speech exists only with a speech engine; none is shipped, so normal builds load no speech extension.
+        if (LinuxSpeechEngines.Create() is not { } engine)
+        {
+            return null;
+        }
+
+        CrossPlatformAdapters adapters = CrossPlatformAdapters.Create();
+        return new PageSpeech(engine, audio.Core, adapters.FileSystem, adapters.Random, baseDirectory);
     }
 
     private static bool IsRecorderFailure(Exception exception) => exception is IOException or InvalidOperationException or TimeoutException;

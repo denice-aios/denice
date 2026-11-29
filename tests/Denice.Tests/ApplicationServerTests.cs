@@ -14,7 +14,7 @@ public sealed class ApplicationServerTests
     [Fact]
     public async Task AStartedServerAnswersItsHealthCheckUntilDisposed()
     {
-        IRunningApplication server = await new ApplicationServer.Host(new FakeTimeProvider()).StartAsync(CancellationToken.None);
+        IRunningApplication server = await new ApplicationServer.Host(new FakeTimeProvider()).StartAsync(new ApplicationEndpoints(), CancellationToken.None);
         Uri address = server.Address;
         try
         {
@@ -35,7 +35,7 @@ public sealed class ApplicationServerTests
     {
         using var cancelled = new CancellationTokenSource();
         await cancelled.CancelAsync();
-        Func<Task> start = () => new ApplicationServer.Host(new FakeTimeProvider()).StartAsync(cancelled.Token);
+        Func<Task> start = () => new ApplicationServer.Host(new FakeTimeProvider()).StartAsync(new ApplicationEndpoints(), cancelled.Token);
         await start.Should().ThrowAsync<OperationCanceledException>();
     }
 

@@ -128,5 +128,7 @@ internal sealed class RecoveryScript
         {
             // Nothing to stop.
         }
+
+        public IDisposable Attach(IApplicationEndpoint endpoint) => Denice.TestHelpers.FixedApplicationSession.Unserved(endpoint);
     }
 }

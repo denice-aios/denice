@@ -48,6 +48,7 @@ internal sealed partial class CefPlatformBrowser : IPlatformBrowser
         NativeLibrary.SetDllImportResolver(typeof(CefRuntime).Assembly, (name, assembly, path) => string.Equals(name, "libcef", StringComparison.Ordinal) ? nativeHandle : nint.Zero);
         CefRuntime.Load();
         StartAudio(audio);
+        StartSpeech(cachePath);
         var settings = new CefSettings
         {
             RootCachePath = cachePath,
@@ -143,6 +144,7 @@ internal sealed partial class CefPlatformBrowser : IPlatformBrowser
         GC.KeepAlive(client);
         GC.KeepAlive(application);
         FinishAudio();
+        FinishSpeech();
         initialized = false;
         client = null;
         application = null;
@@ -184,6 +186,13 @@ internal sealed partial class CefPlatformBrowser : IPlatformBrowser
 
     /// <summary>Completes browser audio after CEF shutdown.</summary>
     partial void FinishAudio();
+
+    /// <summary>Prepares page speech before CEF reads its command line (Linux, only when a speech engine is available).</summary>
+    /// <param name="cachePath">The selected browser profile directory.</param>
+    partial void StartSpeech(string cachePath);
+
+    /// <summary>Ends page speech after CEF shutdown.</summary>
+    partial void FinishSpeech();
 
     [SuppressMessage("Maintainability", "CA1508", Justification = "The native creation result is required even if the current binding throws for a null browser.")]
     private void CreateBrowser(Uri url, IPlatformBrowserFrameSink frames, IPlatformBrowserAudioSink audio)

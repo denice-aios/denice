@@ -23,7 +23,7 @@ internal sealed class FakeApplicationHost : IApplicationHost, IAsyncDisposable
     internal int Started => Volatile.Read(ref _started);
 
     /// <inheritdoc />
-    public Task<IRunningApplication> StartAsync(CancellationToken cancellation)
+    public Task<IRunningApplication> StartAsync(ApplicationEndpoints endpoints, CancellationToken cancellation)
     {
         Interlocked.Increment(ref _started);
         return _attempts.TryDequeue(out Func<CancellationToken, Task<IRunningApplication>>? attempt)

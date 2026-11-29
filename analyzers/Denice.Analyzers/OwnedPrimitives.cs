@@ -114,11 +114,27 @@ internal static class OwnedPrimitives
         (KnownNamespaces.SystemReflection, "AssemblyInformationalVersionAttribute"),
         (KnownNamespaces.SystemReflection, "AssemblyFileVersionAttribute"));
 
-    // Process launching is not a wrapped primitive (was DN0013): System.Diagnostics.Process and ProcessStartInfo are
-    // banned everywhere; grow an owned interface first if the capability is ever needed.
+    // Process launching (was DN0013): System.Diagnostics.Process and ProcessStartInfo are owned by the one class that
+    // implements IHelperProcess in the Linux implementation library — the running bundled helper, started only by name from
+    // the installation's helper directory through IPlatformHelperProcesses (linux-speech-route) — and banned everywhere
+    // else, the macOS and Windows libraries included: a helper there widens this owner with its own approval.
     private static readonly ImmutableArray<(string Namespace, string Name)> ProcessTypes = ImmutableArray.Create(
         (KnownNamespaces.SystemDiagnostics, "Process"),
         (KnownNamespaces.SystemDiagnostics, "ProcessStartInfo"));
+
+    // The owner of process launching: the class implementing IHelperProcess, compiled into the Linux implementation library.
+    private static readonly ImmutableArray<(string Namespace, string Name)> HelperProcessOwner =
+        ImmutableArray.Create((KnownNamespaces.DeniceAbstractionsContracts, "IHelperProcess"));
+
+    // The assembly gate for process launching: the Linux implementation library only. Cached so no delegate is allocated per
+    // analyzed operation.
+    private static readonly Func<Compilation, bool> InLinux = OwnerClass.InAssembly(CrossPlatformBoundary.LinuxName);
+
+    // The redirected standard streams of a helper are reached as their underlying pipes: only BaseStream, and only on the
+    // two text wrappers Process hands out for them. Every other member of those wrappers stays banned everywhere.
+    private static readonly ImmutableArray<(string Namespace, string Name)> RedirectedStreamWrapperTypes = ImmutableArray.Create(
+        (KnownNamespaces.SystemIO, "StreamReader"),
+        (KnownNamespaces.SystemIO, "StreamWriter"));
 
     /// <summary>
     /// Resolves the single owner of a raw OS/CLR primitive reference, or <see langword="null"/> when the reference is
@@ -134,7 +150,7 @@ internal static class OwnedPrimitives
         // a carved-out member") falls through the chain and — because no later family's types match — stays null.
         return ResolveInfoTypes(type)
             ?? ResolveFileAndDirectory(member, type)
-            ?? ResolveStreamsAndEnumeration(type)
+            ?? ResolveStreamsAndEnumeration(member, type)
             ?? ResolveEnvironmentAndReflection(member, type)
             ?? ResolveRandomness(member, type)
             ?? ResolveConsoleProcess(type);
@@ -204,9 +220,15 @@ internal static class OwnedPrimitives
     }
 
     // The stream, watcher, and drive System.IO types and every System.IO.Enumeration type: no owning interface, so
-    // banned everywhere until an interface is grown (was DN0011's no-owner set).
-    private static OwnedPrimitive? ResolveStreamsAndEnumeration(INamedTypeSymbol type)
+    // banned everywhere until an interface is grown (was DN0011's no-owner set) — except BaseStream on the two text
+    // wrappers, the helper's redirected standard streams, owned with process launching by the IHelperProcess class.
+    private static OwnedPrimitive? ResolveStreamsAndEnumeration(ISymbol member, INamedTypeSymbol type)
     {
+        if (string.Equals(member.Name, "BaseStream", StringComparison.Ordinal) && WellKnownType.IsAnyOf(type, RedirectedStreamWrapperTypes))
+        {
+            return OwnedPrimitive.OwnedBy(HelperProcessOwner, InLinux);
+        }
+
         return WellKnownType.IsAnyOf(type, FilesystemMembers.StreamWatcherAndDriveTypes)
             || WellKnownType.IsInNamespace(type, KnownNamespaces.SystemIOEnumeration)
             ? OwnedPrimitive.BannedEverywhere
@@ -293,7 +315,7 @@ internal static class OwnedPrimitives
         return null;
     }
 
-    // System.Console → IConsole ; Process → banned everywhere.
+    // System.Console → IConsole ; Process → the IHelperProcess class in the Linux implementation library.
     private static OwnedPrimitive? ResolveConsoleProcess(INamedTypeSymbol type)
     {
         if (WellKnownType.Is(type, KnownNamespaces.System, "Console"))
@@ -302,7 +324,7 @@ internal static class OwnedPrimitives
         }
 
         return WellKnownType.IsAnyOf(type, ProcessTypes)
-            ? OwnedPrimitive.BannedEverywhere
+            ? OwnedPrimitive.OwnedBy(HelperProcessOwner, InLinux)
             : (OwnedPrimitive?)null;
     }
 }

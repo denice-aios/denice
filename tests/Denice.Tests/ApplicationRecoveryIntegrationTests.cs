@@ -1,5 +1,6 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using System.Net.WebSockets;
 using System.Threading.Channels;
 using Denice.Abstractions.Contracts;
 using Denice.Engine;
@@ -11,7 +12,8 @@ namespace Denice.Tests;
 
 /// <summary>
 /// The supervisor driving real loopback <see cref="ApplicationServer"/> attempts: a real server stopped underneath it is
-/// replaced at a new revision, and a stop during start, service or retry leaves no server listening. Time advances
+/// replaced at a new revision that serves the session's attached endpoints again, and a stop during start, service or
+/// retry leaves no server listening. Time advances
 /// only by the delays the supervisor itself requests (<see cref="ObservedClock"/>).
 /// </summary>
 public sealed class ApplicationRecoveryIntegrationTests : IAsyncLifetime
@@ -57,6 +59,28 @@ public sealed class ApplicationRecoveryIntegrationTests : IAsyncLifetime
         (await AnswersHealthAsync(second)).Should().BeTrue();
         (await AnswersHealthAsync(first)).Should().BeFalse();
         _host.Started.Should().Be(2);
+    }
+
+    [Fact]
+    public async Task AnAttachedEndpointIsServedAgainOnTheNewPortAfterARealServerIsReplaced()
+    {
+        IApplicationSession session = StartSession();
+        var log = new RecordingEndpoint.Log();
+        using IDisposable attached = session.Attach(RecordingEndpoint.Create(ApplicationEndpointTests.Name, ApplicationEndpointTests.Token, [ApplicationEndpointTests.Origin], log));
+        Uri first = await NextReadyAsync();
+        using ClientWebSocket before = await ApplicationEndpointTests.ConnectAsync(first, ApplicationEndpointTests.Name, ApplicationEndpointTests.Token, ApplicationEndpointTests.Origin);
+        (await ApplicationEndpointTests.ExchangeAsync(before, "first")).Should().Be("echo:first");
+
+        // The stopped attempt closes the endpoint's connection; the replacement serves the same endpoint on its new port.
+        await StopFirstServerUnderneathAsync(first);
+        await ApplicationEndpointTests.Within(log.Cancelled.Task);
+        (await ApplicationEndpointTests.EndsAsync(before)).Should().BeTrue();
+        _clock.Advance(FirstRetry);
+        Uri second = await NextReadyAsync();
+        second.Port.Should().NotBe(first.Port);
+        using ClientWebSocket after = await ApplicationEndpointTests.ConnectAsync(second, ApplicationEndpointTests.Name, ApplicationEndpointTests.Token, ApplicationEndpointTests.Origin);
+        (await ApplicationEndpointTests.ExchangeAsync(after, "second")).Should().Be("echo:second");
+        log.Connections.Should().Be(2);
     }
 
     [Fact]
@@ -108,7 +132,7 @@ public sealed class ApplicationRecoveryIntegrationTests : IAsyncLifetime
     [Fact]
     public async Task ARealProbeWhoseDeadlineHasPassedReportsNotReadyAndACallerStopThrows()
     {
-        IRunningApplication server = await new ApplicationServer.Host(new FakeTimeProvider()).StartAsync(CancellationToken.None);
+        IRunningApplication server = await new ApplicationServer.Host(new FakeTimeProvider()).StartAsync(new ApplicationEndpoints(), CancellationToken.None);
         try
         {
             (await server.ProbeAsync(TimeSpan.Zero, CancellationToken.None)).Should().BeFalse();

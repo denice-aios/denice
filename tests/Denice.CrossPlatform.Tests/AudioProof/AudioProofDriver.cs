@@ -15,6 +15,7 @@ namespace Denice.CrossPlatform.Tests;
 /// it serves <see cref="AudioProofPage"/> on two loopback sites, runs every case through the DevTools protocol while
 /// pumping the browser, closes the browser right after the final ramp and finds every ramp in the mixer's drained
 /// output. The OS fixture owns the mixer, its output and the redirection; this driver only uses the browser contract.
+/// The Linux page speech proof runs its own steps on DENICE's application page with <see cref="Drive"/>.
 /// </summary>
 internal static class AudioProofDriver
 {
@@ -32,38 +33,62 @@ internal static class AudioProofDriver
     /// <param name="only">The page cases to run instead of the whole table (the Windows media-element reference pass runs
     /// only "concurrent"), or null for the whole table.</param>
     /// <returns>The evidence.</returns>
-    [System.Diagnostics.CodeAnalysis.SuppressMessage("Reliability", "CA2000", Justification = "The attached session is disposed by the using declaration once the awaited task completes.")]
     internal static Evidence Run(ISystemServices services, IPlatformBrowser browser, MixerCore core, string cache, string explicitDevice, Action<string> stage, Action? started = null, IReadOnlyList<string>? only = null)
     {
-        TimeProvider clock = services.Clock;
-        var evidence = new Evidence();
-        evidence.Log.SpeechProgress = () => core.SpeechFramesMixed;
-        long origin = clock.GetTimestamp();
-        evidence.Log.Now = () => clock.GetElapsedTime(origin).TotalMilliseconds;
         using LoopbackPageServer server = LoopbackPageServer.Start(AudioProofPage.Html);
-        int port = FreePort();
-        stage("starting the browser at " + server.First);
-        browser.Start(server.First, 400, 200, CountingFrames.Create(), LoggingSink.Create(evidence.Log), cache, port);
-        stage($"browser started, DevTools port {port}");
-        try
+        return Drive(services, browser, core, cache, server.First, stage, started, driving =>
         {
-            PumpUntil(browser, clock, TimeSpan.FromSeconds(30), () => browser.IsReady, evidence);
-            evidence.Results["ready"] = browser.IsReady ? "true" : "false";
-            started?.Invoke();
-            Task<DevToolsSession> attach = DevToolsSession.AttachAsync(port, clock);
-            using DevToolsSession session = Await(browser, clock, attach, evidence);
-            MeasurePageClock(browser, clock, session, evidence);
             if (only is null)
             {
-                RunCases(browser, clock, session, server, explicitDevice, evidence, stage);
+                RunCases(driving, server, explicitDevice);
             }
             else
             {
                 foreach (string call in only)
                 {
-                    Case(browser, clock, session, call, evidence, stage);
+                    driving.Case(call);
                 }
             }
+        });
+    }
+
+    /// <summary>
+    /// Starts the browser on a page, attaches to it once it has loaded, measures the page clock, runs the steps while
+    /// pumping the browser, then closes and shuts the browser down with the mixer running and returns the evidence.
+    /// </summary>
+    /// <param name="services">The real system services.</param>
+    /// <param name="browser">The browser created with the proof's mixer.</param>
+    /// <param name="core">The started mixer core.</param>
+    /// <param name="cache">The browser cache directory.</param>
+    /// <param name="start">The page the browser starts on.</param>
+    /// <param name="stage">Writes a progress marker.</param>
+    /// <param name="started">Runs once the page has loaded, before the DevTools session attaches, or null.</param>
+    /// <param name="steps">The run's steps, on the thread that owns CEF.</param>
+    /// <returns>The evidence.</returns>
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Reliability", "CA2000", Justification = "The attached session is disposed by the using declaration once the awaited task completes.")]
+    internal static Evidence Drive(ISystemServices services, IPlatformBrowser browser, MixerCore core, string cache, Uri start, Action<string> stage, Action? started, Action<Driving> steps)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        ArgumentNullException.ThrowIfNull(steps);
+        TimeProvider clock = services.Clock;
+        var evidence = new Evidence();
+        evidence.Log.SpeechProgress = () => core.SpeechFramesMixed;
+        long origin = clock.GetTimestamp();
+        evidence.Log.Now = () => clock.GetElapsedTime(origin).TotalMilliseconds;
+        int port = FreePort();
+        stage("starting the browser at " + start);
+        browser.Start(start, 400, 200, CountingFrames.Create(), LoggingSink.Create(evidence.Log), cache, port);
+        stage($"browser started, DevTools port {port}");
+        var driving = new Driving(browser, clock, evidence, stage, port);
+        try
+        {
+            driving.PumpUntil(TimeSpan.FromSeconds(30), () => browser.IsReady);
+            evidence.Results["ready"] = browser.IsReady ? "true" : "false";
+            started?.Invoke();
+            using DevToolsSession session = driving.Await(DevToolsSession.AttachAsync(port, clock));
+            driving.Session = session;
+            driving.MeasurePageClock();
+            steps(driving);
         }
         finally
         {
@@ -71,7 +96,7 @@ internal static class AudioProofDriver
             evidence.Log.PacketsAtCloseRequest = evidence.Log.Packets.Count;
             evidence.Log.Mark($"cases done; close requested ({evidence.Log.Packets.Count} packets so far)");
             browser.RequestClose();
-            PumpUntil(browser, clock, TimeSpan.FromSeconds(15), () => browser.IsClosed, evidence);
+            driving.PumpUntil(TimeSpan.FromSeconds(15), () => browser.IsClosed);
             evidence.Log.Mark($"browser closed ({evidence.Log.Packets.Count} packets so far)");
             evidence.Results["closed"] = browser.IsClosed ? "true" : "false";
             browser.Shutdown();
@@ -84,76 +109,18 @@ internal static class AudioProofDriver
         return evidence;
     }
 
-    private static void RunCases(IPlatformBrowser browser, TimeProvider clock, DevToolsSession session, LoopbackPageServer server, string explicitDevice, Evidence evidence, Action<string> stage)
+    private static void RunCases(Driving driving, LoopbackPageServer server, string explicitDevice)
     {
         string[] first = ["midi", "cold", "silenceSame", "silenceNew", "concurrent", "devices", $"explicit({JsonValue.Create(explicitDevice).ToJsonString()})", "speech"];
         foreach (string call in first)
         {
-            Case(browser, clock, session, call, evidence, stage);
+            driving.Case(call);
         }
 
-        Await(browser, clock, session.NavigateAsync(server.Second, CaseLimit), evidence);
-        stage("navigated cross-site to " + server.Second);
-        Case(browser, clock, session, "navCold", evidence, stage);
-        Case(browser, clock, session, "final", evidence, stage);
-    }
-
-    private static void MeasurePageClock(IPlatformBrowser browser, TimeProvider clock, DevToolsSession session, Evidence evidence)
-    {
-        // The page's performance.now() against the host clock the mixer stamps packets with, to the evaluation's round trip.
-        double before = HostMilliseconds(clock);
-        string page = Await(browser, clock, session.EvaluateAsync("performance.now() - 0", CaseLimit), evidence);
-        double after = HostMilliseconds(clock);
-        evidence.PageOffsetMilliseconds = ((before + after) / 2) - double.Parse(page, CultureInfo.InvariantCulture);
-        evidence.PageOffsetUncertaintyMilliseconds = (after - before) / 2;
-    }
-
-    private static double HostMilliseconds(TimeProvider clock) => clock.GetTimestamp() * (1000.0 / clock.TimestampFrequency);
-
-    private static void Case(IPlatformBrowser browser, TimeProvider clock, DevToolsSession session, string call, Evidence evidence, Action<string> stage)
-    {
-        string name = call.Split('(')[0];
-        string expression = call.Contains('(', StringComparison.Ordinal) ? $"cases.{call}" : $"cases.{call}()";
-        long started = clock.GetTimestamp();
-        string result = Await(browser, clock, session.EvaluateAsync(expression, CaseLimit), evidence);
-        evidence.Results[name] = result;
-        stage(string.Create(CultureInfo.InvariantCulture, $"case {name} ({clock.GetElapsedTime(started).TotalSeconds:F1} s): {(result.Length > 600 ? result[..600] + "…" : result)}"));
-    }
-
-    private static T Await<T>(IPlatformBrowser browser, TimeProvider clock, Task<T> task, Evidence evidence)
-    {
-        PumpUntil(browser, clock, CaseLimit + TimeSpan.FromSeconds(5), () => task.IsCompleted, evidence);
-        return task.IsCompleted ? task.GetAwaiter().GetResult() : throw new TimeoutException("A proof case did not complete.");
-    }
-
-    private static void Await(IPlatformBrowser browser, TimeProvider clock, Task task, Evidence evidence)
-    {
-        PumpUntil(browser, clock, CaseLimit + TimeSpan.FromSeconds(5), () => task.IsCompleted, evidence);
-        if (!task.IsCompleted)
-        {
-            throw new TimeoutException("A proof step did not complete.");
-        }
-
-        task.GetAwaiter().GetResult();
-    }
-
-    private static void PumpUntil(IPlatformBrowser browser, TimeProvider clock, TimeSpan limit, Func<bool> done, Evidence evidence)
-    {
-        long start = clock.GetTimestamp();
-        while (!done() && clock.GetElapsedTime(start) < limit)
-        {
-            try
-            {
-                browser.Pump();
-            }
-            catch (InvalidOperationException error) when (error.Message.Contains("CPU pixels", StringComparison.Ordinal))
-            {
-                // No GPU in the proof host: CEF paints in software. Frames are not needed for the audio proof.
-                evidence.CpuPaints++;
-            }
-
-            Task.Delay(TimeSpan.FromMilliseconds(2), clock).GetAwaiter().GetResult();
-        }
+        driving.Await(driving.Session.NavigateAsync(server.Second, CaseLimit));
+        driving.Stage("navigated cross-site to " + server.Second);
+        driving.Case("navCold");
+        driving.Case("final");
     }
 
     private static int FreePort()
@@ -189,6 +156,114 @@ internal static class AudioProofDriver
 
         /// <summary>Gets or sets the software paints CEF reported.</summary>
         internal int CpuPaints { get; set; }
+    }
+
+    /// <summary>The steps' view of a run: the attached page session, pumping the browser while awaiting, and the evidence.</summary>
+    internal sealed class Driving
+    {
+        private readonly IPlatformBrowser _browser;
+        private DevToolsSession? _session;
+
+        internal Driving(IPlatformBrowser browser, TimeProvider clock, Evidence evidence, Action<string> stage, int port)
+        {
+            _browser = browser;
+            Clock = clock;
+            Evidence = evidence;
+            Stage = stage;
+            Port = port;
+        }
+
+        /// <summary>Gets the injected clock.</summary>
+        internal TimeProvider Clock { get; }
+
+        /// <summary>Gets the evidence being gathered.</summary>
+        internal Evidence Evidence { get; }
+
+        /// <summary>Gets the progress marker writer.</summary>
+        internal Action<string> Stage { get; }
+
+        /// <summary>Gets the browser's remote-debugging port.</summary>
+        internal int Port { get; }
+
+        /// <summary>Gets or sets the DevTools session attached to the page.</summary>
+        internal DevToolsSession Session
+        {
+            get => _session ?? throw new InvalidOperationException("No DevTools session is attached yet.");
+            set => _session = value;
+        }
+
+        /// <summary>Evaluates one case function of the page and records its JSON result under the case's name.</summary>
+        /// <param name="call">The call, with or without arguments.</param>
+        internal void Case(string call) => Evaluate(call.Split('(')[0], call.Contains('(', StringComparison.Ordinal) ? $"cases.{call}" : $"cases.{call}()");
+
+        /// <summary>Evaluates an expression in the page and records its JSON result under a name.</summary>
+        /// <param name="name">The result's name.</param>
+        /// <param name="expression">The expression, awaited when it is a promise.</param>
+        /// <returns>The JSON result.</returns>
+        internal string Evaluate(string name, string expression)
+        {
+            long started = Clock.GetTimestamp();
+            string result = Await(Session.EvaluateAsync(expression, CaseLimit));
+            Evidence.Results[name] = result;
+            Stage(string.Create(CultureInfo.InvariantCulture, $"case {name} ({Clock.GetElapsedTime(started).TotalSeconds:F1} s): {(result.Length > 600 ? result[..600] + "…" : result)}"));
+            return result;
+        }
+
+        /// <summary>Measures the page's performance.now() against the host clock the mixer stamps packets with.</summary>
+        internal void MeasurePageClock()
+        {
+            // To the evaluation's round trip; a navigation starts a new page clock, so it is measured again after one.
+            double before = HostClock.Milliseconds(Clock);
+            string page = Await(Session.EvaluateAsync("performance.now() - 0", CaseLimit));
+            double after = HostClock.Milliseconds(Clock);
+            Evidence.PageOffsetMilliseconds = ((before + after) / 2) - double.Parse(page, CultureInfo.InvariantCulture);
+            Evidence.PageOffsetUncertaintyMilliseconds = (after - before) / 2;
+        }
+
+        /// <summary>Pumps the browser until a task completes, at most the case limit and five seconds.</summary>
+        /// <typeparam name="T">The result type.</typeparam>
+        /// <param name="task">The task.</param>
+        /// <returns>Its result.</returns>
+        internal T Await<T>(Task<T> task)
+        {
+            PumpUntil(CaseLimit + TimeSpan.FromSeconds(5), () => task.IsCompleted);
+            return task.IsCompleted ? task.GetAwaiter().GetResult() : throw new TimeoutException("A proof case did not complete.");
+        }
+
+        /// <summary>Pumps the browser until a task completes, at most the case limit and five seconds.</summary>
+        /// <param name="task">The task.</param>
+        internal void Await(Task task)
+        {
+            PumpUntil(CaseLimit + TimeSpan.FromSeconds(5), () => task.IsCompleted);
+            if (!task.IsCompleted)
+            {
+                throw new TimeoutException("A proof step did not complete.");
+            }
+
+            task.GetAwaiter().GetResult();
+        }
+
+        /// <summary>Pumps the browser until a condition holds or the limit passes.</summary>
+        /// <param name="limit">The limit.</param>
+        /// <param name="done">The condition.</param>
+        internal void PumpUntil(TimeSpan limit, Func<bool> done)
+        {
+            long start = Clock.GetTimestamp();
+            while (!done() && Clock.GetElapsedTime(start) < limit)
+            {
+                try
+                {
+                    _browser.Pump();
+                }
+                catch (InvalidOperationException error) when (error.Message.Contains("CPU pixels", StringComparison.Ordinal))
+                {
+                    // No GPU in the proof host: CEF paints in software. Frames are not needed for the audio proof.
+                    Evidence.CpuPaints++;
+                }
+
+                Task.Delay(TimeSpan.FromMilliseconds(2), Clock).GetAwaiter().GetResult();
+            }
+        }
     }
 
     /// <summary>Counts nothing and draws nothing: the audio proof needs no frames.</summary>

@@ -66,6 +66,17 @@
     <Compile Remove="Browser/Proof/**" />
   </ItemGroup>
 
+  <!-- The bundled speech extension (linux-speech-route): its manifest, content script and worker ship beside the
+       application in speech-extension/, and a run with a speech engine loads them from there unchanged. No engine is
+       shipped, so a normal run never loads it. -->
+  <ItemGroup>
+    <Content Include="Browser/Speech/Extension/*">
+      <Link>speech-extension/%(Filename)%(Extension)</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+    </Content>
+  </ItemGroup>
+
   <!-- PlatformServices.Create() is internal (platform-create-internal); Denice.Engine reaches this one door
        through the grant, and only from SystemServices.Create() (DN0029); the grant moved here from
        Denice.Boundaries with the container itself. Keyless in source; the signing target injects the public key

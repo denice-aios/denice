@@ -61,6 +61,9 @@ internal sealed class ScriptedOutageSession : IApplicationSession
     /// <inheritdoc />
     public void RequestStop() => stopped.TrySetResult();
 
+    /// <inheritdoc />
+    public IDisposable Attach(IApplicationEndpoint endpoint) => Denice.TestHelpers.FixedApplicationSession.Unserved(endpoint);
+
     /// <summary>Creates the scripted session.</summary>
     /// <param name="page">The application page.</param>
     /// <param name="clock">The clock the script follows.</param>

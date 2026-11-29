@@ -8,13 +8,15 @@ using System.Text.Json.Nodes;
 namespace Denice.CrossPlatform.Tests;
 
 /// <summary>
-/// A minimal DevTools protocol client for the proof driver: it attaches to the browser's one page target through the
-/// remote-debugging port and evaluates case functions with a user gesture, returning their JSON results.
+/// A minimal DevTools protocol client for the proof driver: it attaches to the browser's one page target (or another
+/// target, such as an extension's service worker) through the remote-debugging port, evaluates case functions with a user
+/// gesture, returning their JSON results, and keeps every protocol event it reads (<see cref="Events"/>).
 /// </summary>
 internal sealed class DevToolsSession : IDisposable
 {
     private readonly ClientWebSocket _socket;
     private readonly TimeProvider _clock;
+    private readonly List<JsonNode> _events = [];
     private int _next;
 
     private DevToolsSession(ClientWebSocket socket, TimeProvider clock)
@@ -23,6 +25,9 @@ internal sealed class DevToolsSession : IDisposable
         _clock = clock;
     }
 
+    /// <summary>Gets a copy of the protocol events read so far, in order (an enabled domain's events, such as Network's).</summary>
+    internal IReadOnlyList<JsonNode> Events => [.. _events];
+
     /// <inheritdoc />
     public void Dispose() => _socket.Dispose();
 
@@ -30,7 +35,16 @@ internal sealed class DevToolsSession : IDisposable
     /// <param name="port">The remote-debugging port.</param>
     /// <param name="clock">The injected clock.</param>
     /// <returns>The session.</returns>
-    internal static async Task<DevToolsSession> AttachAsync(int port, TimeProvider clock)
+    internal static Task<DevToolsSession> AttachAsync(int port, TimeProvider clock) =>
+        AttachAsync(port, clock, target => string.Equals((string?)target["type"], "page", StringComparison.Ordinal), TimeSpan.FromSeconds(30));
+
+    /// <summary>Attaches to the first target the test accepts, retrying until it is listed, at most the limit.</summary>
+    /// <param name="port">The remote-debugging port.</param>
+    /// <param name="clock">The injected clock.</param>
+    /// <param name="accept">Accepts a target from /json/list (its type, url and so on).</param>
+    /// <param name="limit">How long to wait for the target.</param>
+    /// <returns>The session.</returns>
+    internal static async Task<DevToolsSession> AttachAsync(int port, TimeProvider clock, Func<JsonNode, bool> accept, TimeSpan limit)
     {
         using var http = new HttpClient();
         long started = clock.GetTimestamp();
@@ -40,7 +54,7 @@ internal sealed class DevToolsSession : IDisposable
             {
                 string list = await http.GetStringAsync(new Uri($"http://127.0.0.1:{port}/json/list")).ConfigureAwait(false);
                 string? address = JsonNode.Parse(list)?.AsArray()
-                    .FirstOrDefault(target => string.Equals((string?)target?["type"], "page", StringComparison.Ordinal))?["webSocketDebuggerUrl"]?.GetValue<string>();
+                    .FirstOrDefault(target => target is not null && accept(target))?["webSocketDebuggerUrl"]?.GetValue<string>();
                 if (address is not null)
                 {
                     var socket = new ClientWebSocket();
@@ -48,14 +62,14 @@ internal sealed class DevToolsSession : IDisposable
                     return new DevToolsSession(socket, clock);
                 }
             }
-            catch (HttpRequestException) when (clock.GetElapsedTime(started) < TimeSpan.FromSeconds(30))
+            catch (HttpRequestException) when (clock.GetElapsedTime(started) < limit)
             {
                 // The port opens once CEF has started; retried below.
             }
 
-            if (clock.GetElapsedTime(started) > TimeSpan.FromSeconds(30))
+            if (clock.GetElapsedTime(started) > limit)
             {
-                throw new InvalidOperationException("The DevTools page target did not appear within 30 seconds.");
+                throw new InvalidOperationException($"The DevTools target did not appear within {limit.TotalSeconds:F0} seconds.");
             }
 
             await Task.Delay(TimeSpan.FromMilliseconds(200), clock).ConfigureAwait(false);
@@ -103,7 +117,12 @@ internal sealed class DevToolsSession : IDisposable
         }
     }
 
-    private async Task<JsonNode> SendAsync(string method, JsonObject parameters, TimeSpan timeout)
+    /// <summary>Sends one protocol command and returns its reply; events read meanwhile are kept.</summary>
+    /// <param name="method">The method, such as Network.enable.</param>
+    /// <param name="parameters">Its parameters.</param>
+    /// <param name="timeout">The bound.</param>
+    /// <returns>The reply message.</returns>
+    internal async Task<JsonNode> SendAsync(string method, JsonObject parameters, TimeSpan timeout)
     {
         int id = ++_next;
         string request = new JsonObject { ["id"] = id, ["method"] = method, ["params"] = parameters }.ToJsonString();
@@ -129,7 +148,13 @@ internal sealed class DevToolsSession : IDisposable
             await message.WriteAsync(buffer.AsMemory(0, part.Count), cancel).ConfigureAwait(false);
             if (part.EndOfMessage)
             {
-                return JsonNode.Parse(message.ToArray()) ?? new JsonObject();
+                JsonNode received = JsonNode.Parse(message.ToArray()) ?? new JsonObject();
+                if (received["method"] is not null)
+                {
+                    _events.Add(received);
+                }
+
+                return received;
             }
         }
     }

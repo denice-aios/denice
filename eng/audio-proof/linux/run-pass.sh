@@ -2,8 +2,12 @@
 # Host side of stages L1/L2: copies the checkout (no bin/obj/.git) and runs one pass in the test-only container.
 # Usage (from the repository root): bash eng/audio-proof/linux/run-pass.sh <pipewire|pulseaudio|alsa> <out-dir> [baseline 0|1] [media reference .f32]
 # The optional media reference is an unredirected baseline sink capture; the media-element row is judged against its fade.
+# DENICE_AUDIO_PROOF_CATEGORY selects the test category (default AudioRedirectionProof); AudioRedirectionTtsExtension runs
+# the Linux page speech proof instead (the production speech bridge with the test-only stub engine), whose verdicts are in
+# <out-dir>/run/evidence/tts-extension.json.
 set -u
 PASS=$1 OUT=$2 BASELINE=${3:-0} REFERENCE=${4:-}
+CATEGORY=${DENICE_AUDIO_PROOF_CATEGORY:-AudioRedirectionProof}
 SERVER=$PASS; [ "$PASS" = alsa ] && SERVER=none
 ROOT=$(pwd)
 SRC=$OUT/src
@@ -23,8 +27,8 @@ fi
 # The ALSA pass reaches the host's kernel loopback card (snd-aloop) when one is loaded; other passes use null sinks only.
 DEV_ARGS=()
 if [ "$PASS" = alsa ] && [ -d /dev/snd ]; then DEV_ARGS=(--device /dev/snd); fi
-perl -e 'alarm 2400; exec @ARGV' docker run --rm --shm-size=1g "${DEV_ARGS[@]}" \
-  -e DENICE_AUDIO_SERVER=$SERVER -e DENICE_AUDIO_PROOF_BASELINE=$BASELINE -e REF_ENV="$REF_ENV" "${REF_ARGS[@]}" \
+perl -e 'alarm 2400; exec @ARGV' docker run --rm --shm-size=1g ${DEV_ARGS[@]+"${DEV_ARGS[@]}"} \
+  -e DENICE_AUDIO_SERVER=$SERVER -e DENICE_AUDIO_PROOF_BASELINE=$BASELINE -e DENICE_AUDIO_PROOF_CATEGORY=$CATEGORY -e REF_ENV="$REF_ENV" ${REF_ARGS[@]+"${REF_ARGS[@]}"} \
   -v "$SRC":/src -v "$OUT/run":/out -v "$OUT/p":/p:ro -v denice-audio-proof-nuget:/nuget \
-  denice-audio-proof:$PASS bash -c 'chmod 777 /nuget; [ -d /dev/snd ] && chmod a+rw /dev/snd/*; useradd -m -u 1500 tester; chown -R tester /src; su tester -c "$REF_ENV DENICE_AUDIO_SERVER=$DENICE_AUDIO_SERVER DENICE_AUDIO_PROOF_BASELINE=$DENICE_AUDIO_PROOF_BASELINE bash /p/inner.sh"'
+  denice-audio-proof:$PASS bash -c 'chmod 777 /nuget; [ -d /dev/snd ] && chmod a+rw /dev/snd/*; useradd -m -u 1500 tester; chown -R tester /src; su tester -c "$REF_ENV DENICE_AUDIO_SERVER=$DENICE_AUDIO_SERVER DENICE_AUDIO_PROOF_BASELINE=$DENICE_AUDIO_PROOF_BASELINE DENICE_AUDIO_PROOF_CATEGORY=$DENICE_AUDIO_PROOF_CATEGORY bash /p/inner.sh"'
 echo "container exit=$?"

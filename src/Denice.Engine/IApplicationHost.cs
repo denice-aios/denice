@@ -6,7 +6,8 @@ namespace Denice.Engine;
 internal interface IApplicationHost
 {
     /// <summary>Starts a server and returns once it listens.</summary>
+    /// <param name="endpoints">The session's attached WebSocket endpoints, which the server serves at request time.</param>
     /// <param name="cancellation">Cancels the attempt.</param>
     /// <returns>The running server.</returns>
-    Task<IRunningApplication> StartAsync(CancellationToken cancellation);
+    Task<IRunningApplication> StartAsync(ApplicationEndpoints endpoints, CancellationToken cancellation);
 }

@@ -28,10 +28,10 @@ internal sealed class RealApplicationHost : IApplicationHost, IAsyncDisposable
     internal IReadOnlyList<Attempt> Servers => [.. _attempts];
 
     /// <inheritdoc />
-    public async Task<IRunningApplication> StartAsync(CancellationToken cancellation)
+    public async Task<IRunningApplication> StartAsync(ApplicationEndpoints endpoints, CancellationToken cancellation)
     {
         Interlocked.Increment(ref _started);
-        var attempt = Attempt.Wrap(await _real.StartAsync(cancellation).ConfigureAwait(false));
+        var attempt = Attempt.Wrap(await _real.StartAsync(endpoints, cancellation).ConfigureAwait(false));
         _attempts.Enqueue(attempt);
         return attempt;
     }

@@ -347,6 +347,38 @@ public class RawPrimitiveOnlyInOwnerAnalyzerTests
         }
         """;
 
+    private const string HelperContractsSource = """
+        namespace Denice.Abstractions.Contracts
+        {
+            public interface IHelperProcess { }
+
+            public interface IPlatformHelperProcesses { }
+        }
+
+        """;
+
+    private const string HelperProcessSource = HelperContractsSource + """
+        namespace Denice.CrossPlatform.Linux.Helpers
+        {
+            using System.Diagnostics;
+            using System.IO;
+
+            public sealed class Helper : Denice.Abstractions.Contracts.IHelperProcess
+            {
+                public Stream Start(string path)
+                {
+                    var start = new ProcessStartInfo(path) { UseShellExecute = false, RedirectStandardInput = true, RedirectStandardOutput = true };
+                    start.ArgumentList.Add("--voices");
+                    Process process = Process.Start(start)!;
+                    Stream input = process.StandardInput.BaseStream;
+                    process.Kill(true);
+                    input.Dispose();
+                    return process.StandardOutput.BaseStream;
+                }
+            }
+        }
+        """;
+
     private const string ProcessStartSource = """
         using System.Diagnostics;
 
@@ -863,12 +895,74 @@ public class RawPrimitiveOnlyInOwnerAnalyzerTests
     }
 
     [Fact]
-    public async Task ProcessStart_IsReportedEverywhere_BannedWithNoOwner()
+    public async Task ProcessStart_OutsideTheHelperProcessClass_IsReported()
     {
-        // Process launching has no owner — banned everywhere, including Denice.Boundaries.
+        // Process launching is owned only by the IHelperProcess class in the Linux library — banned in Denice.Boundaries.
         Diagnostic diagnostic = Assert.Single(
             await AnalyzerRunner.RunAsync<RawPrimitiveOnlyInOwnerAnalyzer>(ProcessStartSource, "Denice.Boundaries"));
         Assert.Equal("DN0011", diagnostic.Id);
+        Assert.Contains("the class implementing IHelperProcess", diagnostic.GetMessage(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Process_InTheHelperProcessClassOfTheLinuxLibrary_IsNotReported()
+    {
+        // The running bundled helper (linux-speech-route): it starts the resolved helper file with piped standard streams.
+        Assert.Empty(await AnalyzerRunner.RunAsync<RawPrimitiveOnlyInOwnerAnalyzer>(HelperProcessSource, "Denice.CrossPlatform.Linux"));
+    }
+
+    [Theory]
+    [InlineData("Denice.CrossPlatform.MacOS")]
+    [InlineData("Denice.CrossPlatform.Windows")]
+    [InlineData("Denice.CrossPlatform")]
+    [InlineData("Denice.Engine")]
+    [InlineData("Denice.Boundaries")]
+    [InlineData("Denice.CrossPlatform.Tests")]
+    public async Task Process_InAHelperProcessClassOutsideTheLinuxLibrary_IsReportedAtEveryUse(string assembly)
+    {
+        // Implementing IHelperProcess in any other assembly, the macOS and Windows libraries included, does not self-grant:
+        // every Process, ProcessStartInfo and BaseStream use is reported.
+        ImmutableArray<Diagnostic> diagnostics = await AnalyzerRunner.RunAsync<RawPrimitiveOnlyInOwnerAnalyzer>(HelperProcessSource, assembly);
+        Assert.Equal(11, diagnostics.Length);
+        Assert.All(diagnostics, diagnostic => Assert.Equal("DN0011", diagnostic.Id));
+    }
+
+    [Fact]
+    public async Task Process_InAnotherClassOfAPerOsLibrary_IsReported()
+    {
+        // Only the IHelperProcess class owns it: the helper starter that implements IPlatformHelperProcesses does not.
+        const string source = HelperContractsSource + """
+            namespace Denice.CrossPlatform.Linux.Helpers
+            {
+                public sealed class Starter : Denice.Abstractions.Contracts.IPlatformHelperProcesses
+                {
+                    public System.Diagnostics.Process? Launch() => System.Diagnostics.Process.Start("denice-speech");
+                }
+            }
+            """;
+
+        Diagnostic diagnostic = Assert.Single(
+            await AnalyzerRunner.RunAsync<RawPrimitiveOnlyInOwnerAnalyzer>(source, "Denice.CrossPlatform.Linux"));
+        Assert.Equal("DN0011", diagnostic.Id);
+    }
+
+    [Fact]
+    public async Task StreamReaderMembersOtherThanBaseStream_InTheHelperProcessClass_AreStillReported()
+    {
+        // Only the redirected streams' BaseStream is owned with process launching; reading text through the wrapper is not.
+        const string source = HelperContractsSource + """
+            namespace Denice.CrossPlatform.Linux.Helpers
+            {
+                public sealed class Helper : Denice.Abstractions.Contracts.IHelperProcess
+                {
+                    public string Read(System.Diagnostics.Process process) => process.StandardOutput.ReadToEnd();
+                }
+            }
+            """;
+
+        Diagnostic diagnostic = Assert.Single(
+            await AnalyzerRunner.RunAsync<RawPrimitiveOnlyInOwnerAnalyzer>(source, "Denice.CrossPlatform.Linux"));
+        Assert.Contains("StreamReader.ReadToEnd", diagnostic.GetMessage(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal);
     }
 
     [Fact]

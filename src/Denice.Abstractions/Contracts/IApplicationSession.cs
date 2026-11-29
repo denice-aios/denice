@@ -19,4 +19,12 @@ public interface IApplicationSession
 
     /// <summary>Cancels start-up, probes and retries at once; thread-safe, nonblocking and idempotent.</summary>
     void RequestStop();
+
+    /// <summary>
+    /// Attaches a WebSocket endpoint to the application server while the returned handle is held: the current attempt
+    /// and every later one accept its connections. Thread-safe; one endpoint per name.
+    /// </summary>
+    /// <param name="endpoint">The endpoint.</param>
+    /// <returns>A handle; disposing it detaches the endpoint and closes its open connections.</returns>
+    IDisposable Attach(IApplicationEndpoint endpoint);
 }

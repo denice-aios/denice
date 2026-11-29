@@ -10,20 +10,35 @@ namespace Denice.CrossPlatform.Browser;
 /// Configures the stock Linux CEF runtime and forwards borrowed DMA-BUF planes. Every Chromium PulseAudio and ALSA playback
 /// stream is redirected into the browser audio mixer, whose mixed output is the browser's sole audio channel, played by
 /// the mixer and handed to the audio sink given to Start on the main thread. The desktop owns the mixer's lifetime: it
-/// starts it before Start and disposes it after Shutdown. CEF's own audio capture is not used.
+/// starts it before Start and disposes it after Shutdown. CEF's own audio capture is not used. With page speech attached
+/// (only when a speech engine is available, linux-speech-route; the desktop starts it before Start and stops it after
+/// Shutdown), the bundled speech extension is loaded and its speech plays through the same mixer; without it no extension
+/// is loaded and pages have no voices, as in Chromium's normal Linux build.
 /// </summary>
 internal sealed partial class CefPlatformBrowser
 {
+    // CEF reads its command line once per process, during Initialize, from the static OnBeforeCommandLineProcessing hook;
+    // the speech extension directory is set just before, by StartSpeech, and is null whenever no extension loads.
+    private static string? speechExtension;
+
     private BrowserMixer? mixer;
     private IPlatformBrowserAudioSink? audioSink;
+    private PageSpeech? speech;
 
-    /// <summary>Creates the platform browser service whose audio goes through the given mixer.</summary>
+    /// <summary>Creates the platform browser service whose audio goes through the given mixer, with no page speech.</summary>
     /// <param name="mixer">The browser audio mixer; the desktop starts it before Start and disposes it after Shutdown.</param>
     /// <returns>The browser capability.</returns>
-    internal static IPlatformBrowser Create(BrowserMixer mixer)
+    internal static IPlatformBrowser Create(BrowserMixer mixer) => Create(mixer, null);
+
+    /// <summary>Creates the platform browser service whose audio, and page speech when given, go through the given mixer.</summary>
+    /// <param name="mixer">The browser audio mixer; the desktop starts it before Start and disposes it after Shutdown.</param>
+    /// <param name="speech">The page speech over the same mixer, or null for none (no speech engine is available); its owner
+    /// starts it before Start and stops it after Shutdown.</param>
+    /// <returns>The browser capability.</returns>
+    internal static IPlatformBrowser Create(BrowserMixer mixer, PageSpeech? speech)
     {
         ArgumentNullException.ThrowIfNull(mixer);
-        return new CefPlatformBrowser { mixer = mixer };
+        return new CefPlatformBrowser { mixer = mixer, speech = speech };
     }
 
     private static partial CefAudioHandler? CreateAudioHandler(State owner, IPlatformBrowserAudioSink sink) => null;
@@ -40,10 +55,22 @@ internal sealed partial class CefPlatformBrowser
         // "OzoneImageBacking::ProduceSkiaGanesh failed to create GL representation", 0 frames); ANGLE's EGL backend
         // imports DMA-BUFs through EGL_EXT_image_dma_buf_import on NVIDIA and Mesa alike.
         commandLine.AppendSwitch("use-angle", "gl-egl");
+        if (speechExtension is { } extension)
+        {
+            // Page speech: the bundled speech extension is the only speech engine (no speech-dispatcher voices). The disabled
+            // feature keeps --load-extension honoured should this build gate it.
+            commandLine.AppendSwitch("load-extension", extension);
+            commandLine.AppendSwitch("disable-features", "DisableLoadExtensionCommandLineSwitch");
+        }
+
 #if DENICE_AUDIO_REDIRECTION_PROOF
-        // Proof build only: Chromium's Linux page speech runs only with this switch, and the fixture's explicit-device
-        // case needs media permission granted without a prompt.
-        commandLine.AppendSwitch("enable-speech-dispatcher");
+        // Proof build only: Chromium's own Linux page speech runs only with this switch, left out when the speech extension
+        // speaks instead, and the fixture's explicit-device case needs media permission granted without a prompt.
+        if (speechExtension is null)
+        {
+            commandLine.AppendSwitch("enable-speech-dispatcher");
+        }
+
         commandLine.AppendSwitch("use-fake-ui-for-media-stream");
 #endif
     }
@@ -65,6 +92,8 @@ internal sealed partial class CefPlatformBrowser
         var buffer = new BrowserGpuBuffer(planes, info.Modifier);
         ForwardBuffer(sink, type, info, in buffer);
     }
+
+    private static void LoadSpeechExtension(string? directory) => speechExtension = directory;
 
     partial void StartAudio(IPlatformBrowserAudioSink audio)
     {
@@ -91,6 +120,15 @@ internal sealed partial class CefPlatformBrowser
             mixer!.Core.DrainTo(audioSink);
         }
     }
+
+    partial void StartSpeech(string cachePath)
+    {
+        // With no page speech, or one that could not attach, no extension loads.
+        LoadSpeechExtension(speech?.ExtensionDirectory);
+    }
+
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Performance", "CA1822", Justification = "Implements the shared instance partial method.")]
+    partial void FinishSpeech() => LoadSpeechExtension(null);
 
     partial void FinishAudio()
     {

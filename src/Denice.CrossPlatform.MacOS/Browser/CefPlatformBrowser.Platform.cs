@@ -51,6 +51,18 @@ internal sealed partial class CefPlatformBrowser
         ForwardBuffer(sink, type, info, in buffer);
     }
 
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Performance", "CA1822", Justification = "Implements the shared instance partial method, which the Linux browser implements with its page speech.")]
+    partial void StartSpeech(string cachePath)
+    {
+        // macOS page speech is redirected into the mixer with the browser audio (SpeechRedirection); no speech extension is loaded.
+    }
+
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Performance", "CA1822", Justification = "Implements the shared instance partial method, which the Linux browser implements with its page speech.")]
+    partial void FinishSpeech()
+    {
+        // No speech extension was loaded.
+    }
+
     partial void StartAudio(IPlatformBrowserAudioSink audio)
     {
         // After CefRuntime.Load and before Initialize: the redirection must be in place before CEF creates any audio unit.
