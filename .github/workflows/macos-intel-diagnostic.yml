@@ -32,14 +32,23 @@ jobs:
           { echo "$fw"; dwarfdump --uuid "$fw"; } | tee "$OUT/cef-framework-uuid.txt"
       - name: Execution A (plain) — the desktop fixture child, exactly as the harness launches it
         run: |
-          app=$(find tests/Denice.CrossPlatform.Tests/bin/Release -path '*Denice.CrossPlatform.Tests.app/Contents/MacOS/Denice.CrossPlatform.Tests' -type f | head -1)
+          app=$(find "$GITHUB_WORKSPACE/tests/Denice.CrossPlatform.Tests/bin/Release" -path '*Denice.CrossPlatform.Tests.app/Contents/MacOS/Denice.CrossPlatform.Tests' -type f | head -1)
+          [ -x "$app" ] || { echo "::error::fixture child not found or not executable: '$app'"; exit 1; }
           echo "$app" > "$OUT/child-executable.txt"
           touch "$OUT/.marker"
           dirA="$OUT/execution-a-plain"; mkdir -p "$dirA"
           set +e
-          ( cd "$(dirname "$app")" && env -u DYLD_LIBRARY_PATH DOTNET_ROOT="$RUNNER_TEMP/dotnet" perl -e 'alarm 300; exec @ARGV' "$app" desktop "$dirA" ) > "$dirA/stdout.txt" 2> "$dirA/stderr.txt"
-          echo "exit_code=$? (142 would be this step's 300 s alarm)" | tee "$dirA/exit.txt"
+          ( cd "$(dirname "$app")" && env -u DYLD_LIBRARY_PATH DOTNET_ROOT="$RUNNER_TEMP/dotnet" perl -e 'alarm 300; exec @ARGV or die "exec failed: $!\n"' "$app" desktop "$dirA" ) > "$dirA/stdout.txt" 2> "$dirA/stderr.txt"
+          rc=$?
           set -e
+          echo "exit_code=$rc" > "$dirA/exit.txt"
+          # Launch status, so a failed launch can never read as a fixture result (run 46305698485 lesson).
+          if grep -q '^exec failed:' "$dirA/stderr.txt"; then status="LAUNCH FAILED: $(head -1 "$dirA/stderr.txt")"
+          elif [ "$rc" -eq 142 ]; then status="TIMED OUT: killed by this step's 300 s alarm"
+          elif [ "$rc" -gt 128 ]; then status="FIXTURE ENDED BY SIGNAL $((rc - 128)) (exit $rc)"
+          elif [ "$rc" -eq 0 ]; then status="FIXTURE COMPLETED (exit 0): no crash reproduced"
+          else status="FIXTURE FAILED (exit $rc)"; fi
+          echo "$status" | tee "$OUT/launch-status.txt"
       - name: Collect the child's crash report (wait up to 60 s for ReportCrash)
         run: |
           mkdir -p "$OUT/crash-reports"
@@ -53,14 +62,30 @@ jobs:
       - name: Execution B (under lldb) — only when no crash report exists; evidence labelled debugger-launched
         run: |
           if grep -q '^crash report found' "$OUT/crash-reports/status.txt"; then echo "not needed: crash report captured" | tee "$OUT/execution-b-lldb-not-run.txt"; exit 0; fi
+          if ! grep -q '^FIXTURE ENDED BY SIGNAL' "$OUT/launch-status.txt"; then echo "not run: execution A did not end by a signal ($(cat "$OUT/launch-status.txt"))" | tee "$OUT/execution-b-lldb-not-run.txt"; exit 0; fi
           sudo DevToolsSecurity -enable || true
           sudo dseditgroup -o edit -a "$(id -un)" -t user _developer || true
           app=$(cat "$OUT/child-executable.txt"); dirB="$OUT/execution-b-lldb"; mkdir -p "$dirB"
+          # .NET's runtime takes first-chance EXC_BAD_ACCESS/EXC_BAD_INSTRUCTION/EXC_ARITHMETIC itself; lldb must not stop
+          # (and kill the process) on those. A trap (EXC_BREAKPOINT/SIGTRAP) still stops it, and the -k commands then run.
+          lldb_run() {
+            ( cd "$(dirname "$app")" && env -u DYLD_LIBRARY_PATH DOTNET_ROOT="$RUNNER_TEMP/dotnet" \
+              perl -e 'alarm 420; exec @ARGV or die "exec failed: $!\n"' "$@" lldb --batch \
+              -O "settings set interpreter.stop-command-source-on-error false" \
+              -o "settings set platform.plugin.darwin.ignored-exceptions EXC_BAD_ACCESS|EXC_BAD_INSTRUCTION|EXC_ARITHMETIC" \
+              -o "process handle SIGPIPE -n true -p true -s false" -o run \
+              -k "thread backtrace all" -k "register read" -k "image list" -k "kill" -- "$app" desktop "$dirB" )
+          }
           set +e
-          ( cd "$(dirname "$app")" && env -u DYLD_LIBRARY_PATH DOTNET_ROOT="$RUNNER_TEMP/dotnet" \
-            perl -e 'alarm 600; exec @ARGV' lldb --batch -o "process handle SIGPIPE -n true -p true -s false" -o run -k "thread backtrace all" -k "register read" -k "image list" -k "kill" -- "$app" desktop "$dirB" ) > "$dirB/lldb.txt" 2>&1
-          echo "lldb_exit=$?" | tee "$dirB/exit.txt"
+          lldb_run > "$dirB/lldb.txt" 2>&1; rc=$?
+          launched_as=runner
+          if grep -q -E 'error: process launch failed|not allowed to attach|Not allowed to attach|lack the necessary privileges' "$dirB/lldb.txt"; then
+            # The _developer group change applies only to new logins; fall back to root for the debugger launch.
+            mv "$dirB/lldb.txt" "$dirB/lldb-as-runner-permission-failure.txt"
+            lldb_run sudo -E > "$dirB/lldb.txt" 2>&1; rc=$?; launched_as=root
+          fi
           set -e
+          echo "lldb_exit=$rc launched_as=$launched_as" | tee "$dirB/exit.txt"
           echo "DEBUGGER-LAUNCHED EXECUTION (timing differs from a plain run)" > "$dirB/README.txt"
       - name: Keep the diagnostic evidence (chromium.log, crash report or stack, identity)
         if: always()
