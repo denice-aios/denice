@@ -575,6 +575,10 @@ jobs:
         if: inputs.linux_check == 'hardware-fixtures'
         run: |
           sudo apt-get install -y --no-install-recommends gdb > evidence/gdb-install.txt 2>&1
+          # Test host only: the Linux --record GPU case decodes the recorded AAC with ffmpeg to check its audio content
+          # (DENICE's bundled FFmpeg has no decoders). The product payload is unchanged.
+          command -v ffmpeg > /dev/null || sudo apt-get install -y --no-install-recommends ffmpeg > evidence/ffmpeg-install.txt 2>&1
+          ffmpeg -hide_banner -version | head -1 | tee evidence/ffmpeg-version.txt
           mkdir -p "$RUNNER_TEMP/cores" && chmod 1777 "$RUNNER_TEMP/cores"
           sudo sysctl -w "kernel.core_pattern=$RUNNER_TEMP/cores/core.%e.%p" | tee evidence/core-pattern.txt
       - name: Execute isolated linux-x64 hardware fixtures
