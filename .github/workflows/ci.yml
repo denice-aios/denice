@@ -76,8 +76,6 @@ jobs:
       # 'true' when this push changed something Denice ships (anything but Markdown and docs/); only then is a release
       # published and proven.
       ship: ${{ steps.ship.outputs.ship }}
-      # The staged-branch stage this run evaluates per-target coverage at (eng/coverage-gate.sh --stage).
-      stage: ${{ steps.stage.outputs.stage }}
       # The macOS legs this run may use. osx-x64 runs natively on the development Mac's self-hosted runner (Tim approved
       # 2026-11-28; the hosted Intel VM exposes only the Apple Paravirtualized Graphics Device, on which CEF exits 133).
       mac_matrix: ${{ steps.mac.outputs.matrix }}
@@ -85,29 +83,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-      - id: stage
-        # Staged branch GPU policy (Tim): working = default merges (pull requests), no GPU; fast = internal releases,
-        # Linux GPU; dev = beta, Windows GPU; main = public, all GPU. Which GPU each stage runs lives in eng/coverage-gate.sh;
-        # this only names the stage. (No `fast` branch or trigger exists yet; a push to it would be the fast stage.)
-        # A pull request is judged at the stage it promotes into (its base branch), so a promotion PR into fast, dev or
-        # main is never green on working's rules; ordinary PRs into working are the working stage.
-        env:
-          EVENT: ${{ github.event_name }}
-          REF: ${{ github.ref }}
-          BASE: ${{ github.base_ref }}
-        run: |
-          case "$EVENT:$REF:$BASE" in
-            pull_request:*:working) stage=working ;;
-            pull_request:*:fast) stage=fast ;;
-            pull_request:*:dev) stage=dev ;;
-            pull_request:*:main) stage=main ;;
-            push:refs/heads/working:*) stage=working ;;
-            push:refs/heads/fast:*) stage=fast ;;
-            push:refs/heads/dev:*) stage=dev ;;
-            push:refs/heads/main:*) stage=main ;;
-            *) echo "::error::no coverage stage for event '$EVENT' on '$REF'."; exit 1 ;;
-          esac
-          echo "stage=$stage" >> "$GITHUB_OUTPUT"
       - id: mac
         # The self-hosted osx-x64 leg runs only same-repository code: a push (only repository writers can push), or a
         # pull request from this repository whose head is the commit a maintainer approved in DENICE_MAC_INTEL_HEAD.
@@ -127,7 +102,6 @@ jobs:
             echo "::warning title=osx-x64 not run::$HEAD_SHA is not an approved same-repository commit for the self-hosted Intel Mac; osx-x64 is not evaluated (not a pass)."
             echo "matrix=[$arm]" >> "$GITHUB_OUTPUT"
           fi
-          echo "coverage stage: $stage"
       - id: ship
         env:
           BEFORE: ${{ github.event.before }}
@@ -1143,9 +1117,10 @@ jobs:
             TestResults/${{ matrix.rid }}/**/*.trx
 
   # Per-target coverage (decisions threshold-75-hard-gate, covered-assemblies; Tim, 2026-11-28: "75% is independently per
-  # OS AND CPU ... no cross-architecture pooling"). One leg per target merges ONLY that target's reports — plus approved
-  # hardware coverage for the same target and exact source tree where the staged GPU policy needs it — and reports each
-  # gated assembly as PASS, FAIL, NOT EVALUATED (hardware not run at this stage; never a pass) or PENDING (blocks).
+  # OS AND CPU ... no cross-architecture pooling"). One leg per target merges ONLY that target's reports (plus approved
+  # hardware coverage for the same target and exact source tree, when one exists) and reports each gated assembly as
+  # PASS or FAIL against its floor, on every branch: aggregate and macOS 75%; Windows 55% and Linux 40% (temporary
+  # floors, Tim 2026-11-29; restoring 75% per architecture is issues #20 and #19).
   coverage:
     needs: [version, macos, windows, linux, target-tests]
     if: always() && github.event.action != 'labeled' && needs.version.result == 'success'
@@ -1171,8 +1146,8 @@ jobs:
       - name: Report a target whose tests produced no coverage
         if: steps.ordinary.outcome != 'success'
         run: |
-          echo "::error::NOT EVALUATED per-target ${{ matrix.target }}: its test run produced no coverage (the job that tests it failed or was skipped). Not a pass."
-          echo "NOT EVALUATED per-target ${{ matrix.target }}: no coverage was produced (test job failed or skipped)." >> "$GITHUB_STEP_SUMMARY"
+          echo "::error::FAIL per-target ${{ matrix.target }}: its test run produced no coverage (the job that tests it failed or was skipped)."
+          echo "FAIL per-target ${{ matrix.target }}: no coverage was produced (test job failed or skipped)." >> "$GITHUB_STEP_SUMMARY"
           exit 1
       - name: Find approved hardware coverage for ${{ matrix.target }} and this exact source tree
         if: steps.ordinary.outcome == 'success'
@@ -1180,28 +1155,19 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPOSITORY: ${{ github.repository }}
         run: eng/find-hardware-coverage.sh "${{ matrix.target }}" "$(git rev-parse 'HEAD^{tree}')" "$RUNNER_TEMP/hardware"
-      - name: Gate ${{ matrix.target }} at 75% (PASS / FAIL / NOT EVALUATED / PENDING)
+      - name: Gate ${{ matrix.target }} (aggregate and macOS 75%, Windows 55%, Linux 40%; PASS / FAIL)
         if: steps.ordinary.outcome == 'success'
         env:
           TARGET: ${{ matrix.target }}
-          STAGE: ${{ needs.version.outputs.stage }}
         run: |
           hw=()
           if [ -d "$RUNNER_TEMP/hardware" ]; then hw=(--hardware "$RUNNER_TEMP/hardware"); fi
           set +e
-          eng/coverage-gate.sh --target "$TARGET" --stage "$STAGE" "${hw[@]}" "TestResults/$TARGET" > "$RUNNER_TEMP/gate.txt" 2>&1
+          eng/coverage-gate.sh --target "$TARGET" "${hw[@]}" "TestResults/$TARGET" > "$RUNNER_TEMP/gate.txt" 2>&1
           rc=$?
           set -e
           cat "$RUNNER_TEMP/gate.txt"
-          grep -E '^(PASS|FAIL|NOT EVALUATED|PENDING) ' "$RUNNER_TEMP/gate.txt" >> "$GITHUB_STEP_SUMMARY" || true
-          if [ "$rc" -eq 3 ]; then
-            echo "::error title=Hardware coverage missing::$TARGET is not shown to meet 75% at stage $STAGE (see the PENDING line). Not a pass."
-          fi
-          # A green job means no FAIL and no PENDING; it is not a 75% pass for a set reported NOT EVALUATED.
-          if [ "$rc" -eq 0 ] && grep -q '^NOT EVALUATED ' "$RUNNER_TEMP/gate.txt"; then
-            echo "**$TARGET at stage $STAGE: green means no failure; the per-OS 75% is NOT EVALUATED here (not a pass). Only the PASS lines above passed.**" >> "$GITHUB_STEP_SUMMARY"
-            echo "::notice title=$TARGET per-OS coverage not evaluated::At stage $STAGE the per-OS 75% for $TARGET is not evaluated (staged GPU policy); this job passing is not a per-OS pass."
-          fi
+          grep -E '^(PASS|FAIL) ' "$RUNNER_TEMP/gate.txt" >> "$GITHUB_STEP_SUMMARY" || true
           exit "$rc"
 
   # The single check branch protection requires. It goes green only if every OS job, both target-test legs and every

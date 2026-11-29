@@ -22,7 +22,9 @@ its audience needs:
 | `fast` | internal releases | Linux GPU |
 | `working` | default branch, quick merges | none |
 
-Test coverage must reach 75% independently for each of the six OS and CPU targets: macOS x64, macOS arm64, Windows
-x64, Windows arm64, Linux x64 and Linux arm64. Runs combine only within the same target and the same source; coverage
-from one target never counts toward another. A target a branch does not run on GPU is reported as not evaluated
-there, never as passed.
+Test coverage is gated independently for each of the six OS and CPU targets: macOS x64, macOS arm64, Windows x64,
+Windows arm64, Linux x64 and Linux arm64. Runs combine only within the same target and the same source; coverage from
+one target never counts toward another. Every branch enforces the same numeric floors: 75% for the aggregate and for
+the macOS implementation, and temporary floors of 55% for the Windows implementation and 40% for the Linux
+implementation, on both architectures. Restoring 75% per architecture is tracked in issues
+[#20](https://github.com/denice-aios/denice/issues/20) (Windows) and [#19](https://github.com/denice-aios/denice/issues/19) (Linux).

@@ -7,9 +7,15 @@
 # evidence. Intel Mac coverage cannot raise Windows or Apple Silicon coverage; no cross-architecture pooling."
 #
 # For ONE target (--target) the gate merges only that target's ordinary cobertura reports with ReportGenerator and
-# reports, at 75% line coverage:
-#   aggregate                          Engine + Denice.Runtime + Denice.Updates + Denice.CrossPlatform + Denice.Boundaries.
-#   the per-OS implementation          Denice.CrossPlatform.MacOS (osx-*), .Windows (win-*) or .Linux (linux-*).
+# enforces, on every branch and every stage (there are no branch-dependent exemptions):
+#   aggregate                          Engine + Denice.Runtime + Denice.Updates + Denice.CrossPlatform + Denice.Boundaries,
+#                                      at 75% line coverage.
+#   the per-OS implementation          Denice.CrossPlatform.MacOS (osx-*) at 75%; Denice.CrossPlatform.Windows (win-*) at
+#                                      a temporary 55% floor; Denice.CrossPlatform.Linux (linux-*) at a temporary 40% floor.
+# Temporary floors (Tim, 2026-11-29, approved as written): "enforce platform coverage floors Linux 40% both
+# architectures, Windows 55% both architectures; Mac and aggregate remain 75%. Remove branch-dependent NOT EVALUATED
+# exemptions so numeric gates are enforced." Restoring 75% per architecture is tracked in issue #19 (Linux) and
+# issue #20 (Windows); each floor returns to 75% when its issue is resolved.
 #
 # Target tag: every ordinary report must sit under TestResults/<rid>/ (Directory.Build.props puts each `dotnet test`
 # run there when DENICE_COVERAGE_TARGET=<rid> is set). A report with no such tag, or tagged with another target, is
@@ -17,83 +23,49 @@
 # (<deployment>/In/<host>/coverage.cobertura.xml, byte-identical to the <guid>/ report) are skipped, so each run counts
 # once; of several runs of one test project, only the newest (the current run) is merged.
 #
-# Hardware coverage and the staged branch GPU policy (Tim): working = default merges (pull requests), no GPU;
-# fast = internal releases, Linux GPU; dev = beta, Windows GPU; main = public, all GPU. The Windows and Linux per-OS
-# implementations need a GPU to be exercised (their GPU fixtures run only on GPU runners); the macOS implementation's
-# fixtures run on the standard hosted macOS runner, so macOS targets and the aggregate never depend on hardware.
-#   - Stage does not run that GPU   -> "NOT EVALUATED" with the ordinary-only number; not a pass, not a failure.
-#   - Stage runs that GPU           -> needs one --hardware report for the SAME target and the SAME source tree
-#                                      (binding.json: target, tree_sha == `git rev-parse HEAD^{tree}`). Ordinary +
-#                                      hardware >= 75% passes; absent -> "PENDING" (exit 3), never a pass.
-#   - Targets with no GPU runner (win-arm64, linux-arm64: GitHub offers no arm64 GPU runner) say so explicitly in the
-#     PENDING line: their hardware coverage cannot currently be produced, so they cannot pass at such a stage.
-# Every report's file paths are normalized to repo-relative before merging (checkout roots differ between machines; the
-# source-less hardware payload says `/_/`; generated files live under `obj/<cfg>/<tfm>[/<rid>]/`), so one source line is
-# one coverable line whichever machine measured it. A hardware report whose coverable line set for the per-OS assembly
-# differs from the ordinary one is a FAIL (it measured different code).
+# Hardware coverage (optional, --hardware): one report from a GPU run for the SAME target and the SAME source tree
+# (binding.json: target, tree_sha == `git rev-parse HEAD^{tree}`) is merged into the per-OS number; anything else is
+# refused. Every report's file paths are normalized to repo-relative before merging (checkout roots differ between
+# machines; the source-less hardware payload says `/_/`; generated files live under `obj/<cfg>/<tfm>[/<rid>]/`), so one
+# source line is one coverable line whichever machine measured it. A hardware report whose coverable line set for the
+# per-OS assembly differs from the ordinary one is a FAIL (it measured different code).
 #
 # The gate FAILS loudly when a required assembly is absent from the merged report, so an un-instrumented assembly can
 # never be silently dropped from the number.
 #
-# Exit codes: 0 every evaluated check passed (NOT EVALUATED lines are not passes and are printed as such); 1 a check
-# failed or an input was refused; 2 usage; 3 PENDING hardware coverage (only when nothing failed).
+# Exit codes: 0 every check passed; 1 a check failed or an input was refused; 2 usage.
 #
-# Usage: eng/coverage-gate.sh --target <rid> --stage <working|fast|dev|main> [--hardware <dir>] <report-dir>
+# Usage: eng/coverage-gate.sh --target <rid> [--hardware <dir>] <report-dir>
 set -euo pipefail
 
-# The coverage floor is a HARD 75% with NO environment override (decisions threshold-75-hard-gate,
+# The floors are HARD, with NO environment override (decisions threshold-75-hard-gate,
 # coverage-threshold-hard-no-override): a failing coverage run has the same standing as a failing test and cannot be
-# knobbed down for a green build.
+# knobbed down for a green build. 75% everywhere except the two temporary per-OS floors below (issues #19, #20).
 MIN=75
 
 usage() {
-  echo "usage: eng/coverage-gate.sh --target <osx-arm64|osx-x64|win-x64|win-arm64|linux-x64|linux-arm64> --stage <working|fast|dev|main> [--hardware <dir>] <report-dir>" >&2
+  echo "usage: eng/coverage-gate.sh --target <osx-arm64|osx-x64|win-x64|win-arm64|linux-x64|linux-arm64> [--hardware <dir>] <report-dir>" >&2
   exit 2
 }
 
-TARGET="" STAGE="" HARDWARE_DIR="" REPORT_ARG=""
+TARGET="" HARDWARE_DIR="" REPORT_ARG=""
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --target) [ "$#" -ge 2 ] || usage; TARGET="$2"; shift 2 ;;
-    --stage) [ "$#" -ge 2 ] || usage; STAGE="$2"; shift 2 ;;
     --hardware) [ "$#" -ge 2 ] && [ -z "$HARDWARE_DIR" ] || usage; HARDWARE_DIR="$2"; shift 2 ;;
     -*) usage ;;
     *) [ -z "$REPORT_ARG" ] || usage; REPORT_ARG="$1"; shift ;;
   esac
 done
-[ -n "$TARGET" ] && [ -n "$STAGE" ] && [ -n "$REPORT_ARG" ] || usage
+[ -n "$TARGET" ] && [ -n "$REPORT_ARG" ] || usage
 
-# The six targets and, per target, its per-OS implementation and the GPU its hardware-dependent classes need.
+# The six targets: each one's per-OS implementation and its floor (temporary 55% Windows / 40% Linux, issues #20, #19).
 case "$TARGET" in
-  osx-arm64|osx-x64) PER_OS=Denice.CrossPlatform.MacOS; NEEDS_GPU="" ;;   # macOS fixtures run on standard hosted runners
-  win-x64|win-arm64) PER_OS=Denice.CrossPlatform.Windows; NEEDS_GPU=windows ;;
-  linux-x64|linux-arm64) PER_OS=Denice.CrossPlatform.Linux; NEEDS_GPU=linux ;;
+  osx-arm64|osx-x64) PER_OS=Denice.CrossPlatform.MacOS; PER_OS_MIN=$MIN ;;
+  win-x64|win-arm64) PER_OS=Denice.CrossPlatform.Windows; PER_OS_MIN=55 ;;
+  linux-x64|linux-arm64) PER_OS=Denice.CrossPlatform.Linux; PER_OS_MIN=40 ;;
   *) echo "::error::coverage-gate: unknown target '$TARGET'." >&2; usage ;;
 esac
-# Where a GPU runner exists to produce hardware coverage (.github/workflows/desktop-capability.yml): win-x64 and
-# linux-x64 only.
-case "$TARGET" in
-  win-x64|linux-x64) HARDWARE_RUNNER=yes ;;
-  *) HARDWARE_RUNNER=no ;;
-esac
-# The staged branch GPU policy: which GPUs each stage runs.
-stage_gpus() {
-  case "$1" in
-    working) echo "" ;;
-    fast) echo "linux" ;;
-    dev) echo "windows" ;;
-    main) echo "windows linux" ;;
-    *) return 1 ;;
-  esac
-}
-STAGE_GPUS="$(stage_gpus "$STAGE")" || { echo "::error::coverage-gate: unknown stage '$STAGE'." >&2; usage; }
-runs_gpu() { [ -n "$NEEDS_GPU" ] && case " $1 " in *" $NEEDS_GPU "*) true ;; *) false ;; esac; }
-REQUIRED_AT=""
-for s in working fast dev main; do
-  if runs_gpu "$(stage_gpus "$s")"; then REQUIRED_AT="${REQUIRED_AT:+$REQUIRED_AT, }$s"; fi
-done
-STAGE_RUNS_GPU=no
-if runs_gpu "$STAGE_GPUS"; then STAGE_RUNS_GPU=yes; fi
 
 # Resolve the report directory to an absolute path so report paths survive the ReportGenerator run below regardless of
 # the working directory.
@@ -236,11 +208,7 @@ if b.get("tree_sha") != tree:
 sys.stderr.write("coverage-gate: hardware coverage for %s bound to tree %s (GPU run %s).\n" % (target, tree, b.get("gpu_run_id")))
 PY
   HW_REPORT="${found[0]}"
-  if [ "$STAGE_RUNS_GPU" = yes ]; then
-    USE_HARDWARE=yes
-  else
-    echo "coverage-gate: hardware report supplied but not used: $PER_OS on $TARGET needs no hardware coverage at stage $STAGE." >&2
-  fi
+  USE_HARDWARE=yes
 fi
 
 # Normalize every report into $WORK/n (ordinary) and $WORK/h (hardware); ReportGenerator merges only normalized copies.
@@ -283,20 +251,18 @@ summarize() { # <out-dir> <report-glob-dirs...>
 summarize "$WORK/ordinary" "$WORK/n/*.xml"
 [ "$USE_HARDWARE" = no ] || summarize "$WORK/merged" "$WORK/n/*.xml" "$WORK/h/*.xml"
 
-"$PYTHON" - "$WORK" "$MIN" "${AGGREGATE[*]}" "$TARGET" "$STAGE" "$PER_OS" "$NEEDS_GPU" "$STAGE_RUNS_GPU" "$REQUIRED_AT" \
-  "$HARDWARE_RUNNER" "$USE_HARDWARE" "$TREE" <<'PY'
+"$PYTHON" - "$WORK" "$MIN" "${AGGREGATE[*]}" "$TARGET" "$PER_OS" "$PER_OS_MIN" "$USE_HARDWARE" <<'PY'
 import glob, json, os, sys, xml.etree.ElementTree as ET
 
-(work, min_pct, aggregate, target, stage, per_os, needs_gpu, stage_runs_gpu, required_at, hardware_runner,
- use_hardware, tree) = sys.argv[1:]
-min_pct, AGGREGATE = int(min_pct), aggregate.split()
+work, min_pct, aggregate, target, per_os, per_os_min, use_hardware = sys.argv[1:]
+min_pct, per_os_min, AGGREGATE = int(min_pct), int(per_os_min), aggregate.split()
 
 def load(name):
     data = json.load(open(os.path.join(work, name, 'Summary.json')))
     return {a["name"]: (a["coveredlines"], a["coverablelines"]) for a in data["coverage"]["assemblies"]}
 
 ordinary = load('ordinary')
-failed = pending = False
+failed = False
 
 def numbers(asm, names):
     return sum(asm.get(n, (0, 0))[0] for n in names), sum(asm.get(n, (0, 0))[1] for n in names)
@@ -304,7 +270,7 @@ def numbers(asm, names):
 def pct(c, t):
     return f"{c}/{t} = {100.0 * c / t:.2f}%" if t else f"{c}/{t}"
 
-def gate(label, asm, names):
+def gate(label, asm, names, floor):
     global failed
     covered, coverable = numbers(asm, names)
     if coverable == 0:
@@ -312,10 +278,10 @@ def gate(label, asm, names):
         failed = True
         return
     # Exact integer comparison for ">= min%": covered/coverable >= min/100.
-    ok = covered * 100 >= min_pct * coverable
-    print(f"{'PASS' if ok else 'FAIL'} per-target {target} {label}: {pct(covered, coverable)} (min {min_pct}%)")
+    ok = covered * 100 >= floor * coverable
+    print(f"{'PASS' if ok else 'FAIL'} per-target {target} {label}: {pct(covered, coverable)} (min {floor}%)")
     if not ok:
-        print(f"::error::per-target {target} {label} is below {min_pct}% line coverage.")
+        print(f"::error::per-target {target} {label} is below {floor}% line coverage.")
         failed = True
 
 def lines(paths, name):
@@ -340,42 +306,28 @@ if missing:
     print(f"::error::per-target {target} aggregate: required assemblies absent from the merged report: {missing}.")
     failed = True
 else:
-    gate("aggregate(Engine+Runtime+Updates+CrossPlatform+Boundaries)", ordinary, AGGREGATE)
+    gate("aggregate(Engine+Runtime+Updates+CrossPlatform+Boundaries)", ordinary, AGGREGATE, min_pct)
 
-# The per-OS implementation.
+# The per-OS implementation, at its floor on every branch.
 if per_os not in ordinary:
     print(f"::error::per-target {target} {per_os}: absent from the merged report (it was not instrumented).")
     failed = True
-elif not needs_gpu:
-    gate(per_os, ordinary, [per_os])
+elif use_hardware != 'yes':
+    gate(per_os, ordinary, [per_os], per_os_min)
 else:
-    alone = pct(*numbers(ordinary, [per_os]))
-    if stage_runs_gpu != 'yes':
-        print(f"NOT EVALUATED per-target {target} {per_os}: hardware coverage required at {required_at} (staged GPU policy); "
-              f"this run is stage {stage}. Ordinary tests alone: {alone}. Not a pass; nothing is claimed.")
-    elif use_hardware != 'yes':
-        if hardware_runner == 'yes':
-            why = f"no approved {target} hardware coverage exists for source tree {tree}"
-        else:
-            why = (f"it cannot currently be produced for {target}: no GPU runner exists for this target "
-                   f"(GitHub offers no arm64 GPU runner), so this target cannot pass at this stage")
-        print(f"PENDING per-target {target} {per_os}: hardware coverage required at {stage} (staged GPU policy), but {why}. "
-              f"Ordinary tests alone: {alone}. Not a pass; nothing is claimed.")
-        pending = True
+    n = sorted(glob.glob(os.path.join(work, 'n', '*.xml')))
+    h = sorted(glob.glob(os.path.join(work, 'h', '*.xml')))
+    base, hw = lines(n, per_os), lines(h, per_os)
+    if not hw:
+        print(f"::error::per-target {target} {per_os}: the hardware report does not contain it (not instrumented on the GPU run).")
+        failed = True
+    elif hw != base:
+        print(f"::error::per-target {target} {per_os}: hardware coverage was measured on different code "
+              f"(coverable lines differ: {len(hw - base)} only in hardware, {len(base - hw)} only in ordinary).")
+        failed = True
     else:
-        n = sorted(glob.glob(os.path.join(work, 'n', '*.xml')))
-        h = sorted(glob.glob(os.path.join(work, 'h', '*.xml')))
-        base, hw = lines(n, per_os), lines(h, per_os)
-        if not hw:
-            print(f"::error::per-target {target} {per_os}: the hardware report does not contain it (not instrumented on the GPU run).")
-            failed = True
-        elif hw != base:
-            print(f"::error::per-target {target} {per_os}: hardware coverage was measured on different code "
-                  f"(coverable lines differ: {len(hw - base)} only in hardware, {len(base - hw)} only in ordinary).")
-            failed = True
-        else:
-            print(f"coverage-gate: {per_os} ordinary tests alone: {alone}; merging the same-target, same-tree hardware report.")
-            gate(f"{per_os} (ordinary + hardware)", load('merged'), [per_os])
+        print(f"coverage-gate: {per_os} ordinary tests alone: {pct(*numbers(ordinary, [per_os]))}; merging the same-target, same-tree hardware report.")
+        gate(f"{per_os} (ordinary + hardware)", load('merged'), [per_os], per_os_min)
 
-sys.exit(1 if failed else (3 if pending else 0))
+sys.exit(1 if failed else 0)
 PY
