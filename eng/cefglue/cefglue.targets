@@ -2,23 +2,29 @@
 
   <!--
     Restore prerequisite: the patched CefGlue package (eng/cefglue/README.md) must exist in eng/obj/cefglue, the only source
-    nuget.config maps CefGlue.Next.Core to, before NuGet restores. Imported by Directory.Build.targets (project entry
-    points) and Directory.Solution.targets (Denice.sln), so `dotnet build`, `dotnet test`, `dotnet publish` and
-    eng/build-install-layout.sh obtain it from a clean checkout with no manual step. One implementation: eng/cefglue/build.sh.
-    Not while that script is building the binding itself (DENICE_CEFGLUE_BUILD).
-    On Windows, where `bash` may not be Git Bash, it runs only when the package is missing (CI builds and verifies it first,
-    .github/actions/build-patched-cefglue); elsewhere it always runs `ensure`, which verifies and rebuilds a stale package.
+    nuget.config maps CefGlue.Next.Core to, and must match its current inputs, before NuGet restores. Imported by
+    Directory.Build.targets (project entry points) and Directory.Solution.targets (Denice.sln), so `dotnet build`, `dotnet
+    test`, `dotnet publish` and eng/build-install-layout.sh obtain it from a clean checkout with no manual step.
+    One implementation on every OS: eng/cefglue/build.sh in its ensure mode verifies the inputs (upstream commit, patch,
+    build.sh), the package SHA-256 and the reproducible Xilium.CefGlue.dll SHA-256, and rebuilds when any differ. File
+    existence is never taken as validity.
+    On Windows it runs under Git for Windows' bash, the repository's existing Windows shell for its eng/*.sh entry points
+    (build-install-layout.sh, ci-stage-layout.sh, loader-e2e-test.sh), and not whatever `bash` is first on PATH (which
+    may be WSL's). Not while build.sh is building the binding itself (DENICE_CEFGLUE_BUILD).
   -->
   <PropertyGroup>
-    <DeniceCefGlueOutput>$([MSBuild]::NormalizeDirectory('$(MSBuildThisFileDirectory)', '..', 'obj', 'cefglue'))</DeniceCefGlueOutput>
-    <DeniceCefGluePackage>$(DeniceCefGlueOutput)CefGlue.Next.Core.156.8078.80-denice.1.nupkg</DeniceCefGluePackage>
+    <DeniceCefGlueOutput>$([MSBuild]::NormalizeDirectory('$(MSBuildThisFileDirectory)', '..', 'obj', 'cefglue').TrimEnd('/').TrimEnd('\'))</DeniceCefGlueOutput>
+    <DeniceCefGlueBash>bash</DeniceCefGlueBash>
+    <DeniceCefGlueBash Condition="'$(OS)' == 'Windows_NT' and Exists('$(ProgramW6432)\Git\bin\bash.exe')">$(ProgramW6432)\Git\bin\bash.exe</DeniceCefGlueBash>
+    <DeniceCefGlueBash Condition="'$(OS)' == 'Windows_NT' and '$(DeniceCefGlueBash)' == 'bash' and Exists('$(ProgramFiles)\Git\bin\bash.exe')">$(ProgramFiles)\Git\bin\bash.exe</DeniceCefGlueBash>
   </PropertyGroup>
 
-  <Target Name="DeniceEnsurePatchedCefGlue"
-          BeforeTargets="Restore"
-          Condition="'$(DENICE_CEFGLUE_BUILD)' != '1' and ('$(OS)' != 'Windows_NT' or !Exists('$(DeniceCefGluePackage)'))">
+  <Target Name="DeniceEnsurePatchedCefGlue" BeforeTargets="Restore" Condition="'$(DENICE_CEFGLUE_BUILD)' != '1'">
+    <Error Condition="'$(OS)' == 'Windows_NT' and '$(DeniceCefGlueBash)' == 'bash'"
+           Text="The patched CefGlue package needs Git for Windows (Git Bash), the repository's Windows build shell; it was not found under $(ProgramW6432)\Git or $(ProgramFiles)\Git." />
     <!-- The upstream binding's own compiler warnings stay its own; the script fails on a real error (exit code). -->
-    <Exec IgnoreStandardErrorWarningFormat="true" Command="bash &quot;$(MSBuildThisFileDirectory)build.sh&quot; --output &quot;$(DeniceCefGlueOutput.TrimEnd('/').TrimEnd('\'))&quot; --ensure" />
+    <Exec IgnoreStandardErrorWarningFormat="true"
+          Command="&quot;$(DeniceCefGlueBash)&quot; &quot;$(MSBuildThisFileDirectory)build.sh&quot; --output &quot;$(DeniceCefGlueOutput)&quot; --ensure" />
   </Target>
 
 </Project>

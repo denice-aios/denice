@@ -543,6 +543,9 @@ jobs:
           # Explicit proof of the SDK this leg builds with — resolved through global.json (rollForward disable).
           & "$env:RUNNER_TEMP/dotnet/dotnet" --version
       - uses: ./.github/actions/build-patched-cefglue
+      - name: Patched CefGlue restore prerequisite on Windows (clean built, stale and tampered rebuilt, valid kept)
+        shell: bash
+        run: bash eng/cefglue/test-ensure.sh
       - name: Restore the strong-name signing key (push only; CI must ship signed)
         if: github.event_name == 'push'
         shell: bash
