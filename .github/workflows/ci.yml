@@ -213,6 +213,7 @@ jobs:
           # Explicit proof of the SDK this leg builds with — resolved through global.json (rollForward disable),
           # so it prints the exact pinned version and hard-fails if that version is not the one installed.
           "$RUNNER_TEMP/dotnet/dotnet" --version
+      - uses: ./.github/actions/build-patched-cefglue
       - name: Restore the strong-name signing key (push only; CI must ship signed)
         # Both legs build on push, so both restore the key: every pushed build is strong-name signed as today.
         if: github.event_name == 'push'
@@ -541,6 +542,7 @@ jobs:
           "$env:RUNNER_TEMP/dotnet" | Out-File -FilePath $env:GITHUB_PATH -Append
           # Explicit proof of the SDK this leg builds with — resolved through global.json (rollForward disable).
           & "$env:RUNNER_TEMP/dotnet/dotnet" --version
+      - uses: ./.github/actions/build-patched-cefglue
       - name: Restore the strong-name signing key (push only; CI must ship signed)
         if: github.event_name == 'push'
         shell: bash
@@ -965,6 +967,7 @@ jobs:
           # Explicit proof of the SDK this leg builds with — resolved through global.json (rollForward disable),
           # so it prints the exact pinned version and hard-fails if that version is not the one installed.
           "$RUNNER_TEMP/dotnet/dotnet" --version
+      - uses: ./.github/actions/build-patched-cefglue
       - name: Restore the strong-name signing key (push only; CI must ship signed)
         if: github.event_name == 'push'
         shell: bash
@@ -1107,6 +1110,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/install-pinned-dotnet
+      - uses: ./.github/actions/build-patched-cefglue
       - name: Test ${{ matrix.rid }} (must run as ${{ matrix.arch }})
         # bash on both hosts so $AG word-splits into separate -p args, as in the OS jobs.
         shell: bash

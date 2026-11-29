@@ -7,7 +7,7 @@
   </PropertyGroup>
 
   <ItemGroup Label="Embedded Chromium">
-    <PackageVersion Include="CefGlue.Next.Core" Version="156.8078.80" />
+    <PackageVersion Include="CefGlue.Next.Core" Version="156.8078.80-denice.1" /><!-- patched managed binding, eng/cefglue/README.md -->
     <PackageVersion Include="cef.runtime.osx-x64" Version="$(DeniceCefVersion)" />
     <PackageVersion Include="cef.runtime.osx-arm64" Version="$(DeniceCefVersion)" />
     <PackageVersion Include="cef.runtime.win-x64" Version="$(DeniceCefVersion)" />

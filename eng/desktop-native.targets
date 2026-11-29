@@ -46,6 +46,12 @@
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
       <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
     </Content>
+    <Content Include="$(MSBuildThisFileDirectory)cefglue/LICENSE.txt">
+      <!-- The MIT notice of the CefGlue binding (patched build, eng/cefglue/README.md), on every platform. -->
+      <Link>licenses/CefGlue-LICENSE.txt</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+    </Content>
     <Content Include="$(_DeniceCefPackageRoot)LICENSE.txt">
       <Link>licenses/CEF-LICENSE.txt</Link>
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>

@@ -30,7 +30,7 @@ Existing output and recording-start failures return an error. A later recording 
 
 | Dependency | Version | Purpose |
 |---|---|---|
-| CefGlue.Next.Core | 156.8078.80 | Managed binding to the CEF C API. |
+| CefGlue.Next.Core | 156.8078.80-denice.1 | Managed binding to the CEF C API, built from upstream 7b75d2f3 plus one Linux struct-layout patch (eng/cefglue/README.md). |
 | cef.runtime.osx-x64 | 156.0.15 | Stock CEF framework matching Chromium 156.0.8078.80. |
 | SkiaSharp | 4.157.0 | Existing C# GPU graphics binding. |
 | SkiaSharp.NativeAssets.macOS | 4.157.0 | Native Metal-capable Skia binary. |

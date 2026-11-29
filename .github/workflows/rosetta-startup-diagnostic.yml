@@ -28,6 +28,8 @@ jobs:
         run: |
           curl -fsSL https://dot.net/v1/dotnet-install.sh -o "$RUNNER_TEMP/dotnet-install.sh"
           bash "$RUNNER_TEMP/dotnet-install.sh" --jsonfile "$GITHUB_WORKSPACE/global.json" --architecture x64 --install-dir "$RUNNER_TEMP/dotnet-x64"
+      - name: Build the patched CefGlue binding under Rosetta (eng/cefglue/README.md)
+        run: DOTNET_ROOT="$RUNNER_TEMP/dotnet-x64" DOTNET="$RUNNER_TEMP/dotnet-x64/dotnet" arch -x86_64 bash eng/cefglue/build.sh --output eng/obj/cefglue
       - name: Build the desktop fixture bundle under Rosetta
         run: DOTNET_ROOT="$RUNNER_TEMP/dotnet-x64" arch -x86_64 "$RUNNER_TEMP/dotnet-x64/dotnet" build tests/Denice.CrossPlatform.Tests/Denice.CrossPlatform.Tests.csproj -c Release
       - name: Record host and binary identity

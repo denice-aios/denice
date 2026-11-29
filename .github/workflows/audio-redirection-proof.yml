@@ -37,6 +37,7 @@ jobs:
           Invoke-WebRequest https://dot.net/v1/dotnet-install.ps1 -OutFile "$env:RUNNER_TEMP/dotnet-install.ps1"
           & "$env:RUNNER_TEMP/dotnet-install.ps1" -JSonFile "$env:GITHUB_WORKSPACE/global.json" -InstallDir "$env:RUNNER_TEMP/dotnet"
           "$env:RUNNER_TEMP/dotnet" | Out-File -FilePath $env:GITHUB_PATH -Append
+      - uses: ./.github/actions/build-patched-cefglue
       - name: Restore the target RID with the proof selected
         run: dotnet restore tests/Denice.CrossPlatform.Tests/Denice.CrossPlatform.Tests.csproj -r ${{ matrix.rid }} -p:DeniceAudioRedirectionProof=true
       - name: Browser-audio redirection proof W1 (fake mixer output, virtual endpoint; nothing reaches a device)
@@ -59,6 +60,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: ./.github/actions/install-pinned-dotnet
+      - uses: ./.github/actions/build-patched-cefglue
       - name: Build the test-only proof containers (null sinks only)
         run: |
           docker build --build-arg SERVER=pipewire   -t denice-audio-proof:pipewire   eng/audio-proof/linux

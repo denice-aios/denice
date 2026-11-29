@@ -1,0 +1,21 @@
+name: Build the patched CefGlue binding
+description: >-
+  Builds (or restores from cache) and verifies DENICE's patched CefGlue managed binding into eng/obj/cefglue, the only
+  source nuget.config maps CefGlue.Next.Core to. Managed C# binding only; native CEF is unchanged. Needs .NET on PATH
+  (install-pinned-dotnet first). See eng/cefglue/README.md.
+runs:
+  using: composite
+  steps:
+    - name: Cache the patched CefGlue package (keyed on the pinned upstream commit, patch and build script)
+      id: cache
+      uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+      with:
+        path: eng/obj/cefglue
+        key: cefglue-${{ runner.os }}-${{ hashFiles('eng/cefglue/**', 'global.json') }}
+    - name: Build the patched CefGlue binding from upstream 7b75d2f3 plus eng/cefglue's patch, with its regression tests
+      if: steps.cache.outputs.cache-hit != 'true'
+      shell: bash
+      run: bash eng/cefglue/build.sh --output eng/obj/cefglue
+    - name: Verify the patched CefGlue package (inputs, package SHA-256, reproducible Xilium.CefGlue.dll)
+      shell: bash
+      run: bash eng/cefglue/build.sh --output eng/obj/cefglue --verify-output

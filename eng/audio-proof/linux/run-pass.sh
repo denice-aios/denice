@@ -9,6 +9,8 @@ ROOT=$(pwd)
 SRC=$OUT/src
 rm -rf "$OUT" && mkdir -p "$SRC" "$OUT/run"
 rsync -a --exclude bin --exclude obj --exclude .git --exclude TestResults --exclude handoff "$ROOT/" "$SRC/"
+# The patched CefGlue package (eng/cefglue/build.sh) is the only source nuget.config maps CefGlue.Next.Core to.
+mkdir -p "$SRC/eng/obj" && cp -R "$ROOT/eng/obj/cefglue" "$SRC/eng/obj/cefglue"
 chmod 777 "$OUT/run"
 cp -R "$ROOT/eng/audio-proof/linux" "$OUT/p"
 docker volume create denice-audio-proof-nuget >/dev/null
