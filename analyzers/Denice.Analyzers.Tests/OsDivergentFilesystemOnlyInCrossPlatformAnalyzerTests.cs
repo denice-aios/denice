@@ -267,4 +267,278 @@ public class OsDivergentFilesystemOnlyInCrossPlatformAnalyzerTests
 
         Assert.Empty(await AnalyzerRunner.RunAsync<OsDivergentFilesystemOnlyInCrossPlatformAnalyzer>(source, "Denice.Engine"));
     }
+
+    [Theory]
+    [InlineData("Denice.CrossPlatform.MacOS", "Denice.CrossPlatform.MacOS.Recording", "/System/Library/Frameworks/AVFoundation.framework/AVFoundation", "AVMakeRectWithAspectRatioInsideRect", false)]
+    [InlineData("Denice.CrossPlatform.MacOS", "Denice.CrossPlatform.MacOS.Desktop", "/usr/lib/libSystem.B.dylib", "memmove", false)]
+    [InlineData("Denice.CrossPlatform.MacOS", "Denice.CrossPlatform.MacOS.Desktop", "/usr/lib/libSystem.B.dylib", "unlink", true)]
+    [InlineData("Denice.CrossPlatform.MacOS", "Denice.CrossPlatform.MacOS.Browser", "/System/Library/Frameworks/AudioToolbox.framework/AudioToolbox", "AudioOutputUnitStart", false)]
+    [InlineData("Denice.CrossPlatform.MacOS", "Denice.CrossPlatform.MacOS.Browser", "/usr/lib/libSystem.B.dylib", "vm_protect", false)]
+    [InlineData("Denice.CrossPlatform.MacOS", "Denice.CrossPlatform.MacOS.Browser", "/usr/lib/libSystem.B.dylib", "_dyld_get_image_header", false)]
+    [InlineData("Denice.CrossPlatform.MacOS", "Denice.CrossPlatform.MacOS.Browser", "/usr/lib/libSystem.B.dylib", "unlink", true)]
+    [InlineData("Denice.CrossPlatform.MacOS", "Denice.CrossPlatform.MacOS.Desktop", "/System/Library/Frameworks/AudioToolbox.framework/AudioToolbox", "AudioOutputUnitStart", true)]
+    [InlineData("Denice.CrossPlatform.MacOS", "Denice.CrossPlatform.MacOS.Desktop", "/usr/lib/libSystem.B.dylib", "vm_protect", true)]
+    [InlineData("Denice.Engine", "Denice.Engine.Browser", "/System/Library/Frameworks/AudioToolbox.framework/AudioToolbox", "AudioOutputUnitStart", true)]
+    [InlineData("Denice.CrossPlatform.MacOS", "Denice.CrossPlatform.MacOS.Desktop", "unknown", "call", true)]
+    [InlineData("Denice.CrossPlatform.MacOS", "Denice.CrossPlatform.MacOS.Sibling", "/System/Library/Frameworks/AVFoundation.framework/AVFoundation", "call", true)]
+    [InlineData("Denice.Engine", "Denice.CrossPlatform.MacOS.Desktop", "/System/Library/Frameworks/Metal.framework/Metal", "call", true)]
+    [InlineData("Denice.CrossPlatform.Windows", "Denice.CrossPlatform.Windows.Desktop", "av_libglesv2", "EGL_Initialize", false)]
+    [InlineData("Denice.CrossPlatform.Windows", "Denice.CrossPlatform.Windows.Desktop", "av_libglesv2", "unknown_entry", true)]
+    [InlineData("Denice.CrossPlatform.Linux", "Denice.CrossPlatform.Linux.Desktop", "av_libglesv2", "EGL_Initialize", true)]
+    [InlineData("Denice.CrossPlatform.Linux", "Denice.CrossPlatform.Linux.Desktop", "/System/Library/Frameworks/Metal.framework/Metal", "MTLCreateSystemDefaultDevice", true)]
+    [InlineData("Denice.CrossPlatform.Linux", "Denice.CrossPlatform.Linux.Desktop", "/usr/lib/libobjc.A.dylib", "objc_msgSend", true)]
+    [InlineData("Denice.CrossPlatform.Windows", "Denice.CrossPlatform.Windows.Desktop", "/usr/lib/libSystem.B.dylib", "memmove", true)]
+    [InlineData("Denice.CrossPlatform.Windows", "Denice.CrossPlatform.Windows.Desktop", "/usr/lib/libobjc.A.dylib", "objc_msgSend", true)]
+    [InlineData("Denice.CrossPlatform.MacOS", "Denice.CrossPlatform.MacOS.Desktop", "/usr/lib/libobjc.A.dylib", "objc_msgSend", false)]
+    [InlineData("Denice.CrossPlatform.Linux", "Denice.CrossPlatform.Linux.Desktop", "libEGL.so.1", "eglInitialize", false)]
+    [InlineData("Denice.CrossPlatform.Linux", "Denice.CrossPlatform.Linux.Browser", "libGLESv2.so.2", "glFinish", false)]
+    [InlineData("Denice.CrossPlatform.Linux", "Denice.CrossPlatform.Linux.Desktop", "libX11.so.6", "XOpenDisplay", false)]
+    [InlineData("Denice.CrossPlatform.Linux", "Denice.CrossPlatform.Linux.Recording", "libgstreamer-1.0.so.0", "gst_plugin_get_filename", false)]
+    [InlineData("Denice.CrossPlatform.Linux", "Denice.CrossPlatform.Linux.Recording", "libgstgl-1.0.so.0", "gst_gl_context_new", false)]
+    [InlineData("Denice.CrossPlatform.Linux", "Denice.CrossPlatform.Linux.Recording", "libgstgl-1.0.so.0", "gst_gl_context_create", false)]
+    [InlineData("Denice.CrossPlatform.Linux", "Denice.CrossPlatform.Linux.Recording", "libgstgl-1.0.so.0", "gst_gl_context_can_share", false)]
+    [InlineData("Denice.CrossPlatform.Linux", "Denice.CrossPlatform.Linux.Recording", "libgstcuda-1.0.so.0", "gst_cuda_allocator_alloc_wrapped", false)]
+    [InlineData("Denice.CrossPlatform.Linux", "Denice.CrossPlatform.Linux.Recording", "libgstvideo-1.0.so.0", "gst_video_info_new", false)]
+    [InlineData("Denice.CrossPlatform.Linux", "Denice.CrossPlatform.Linux.Recording", "libgstvideo-1.0.so.0", "gst_video_info_set_format", false)]
+    [InlineData("Denice.CrossPlatform.Linux", "Denice.CrossPlatform.Linux.Recording", "libgstvideo-1.0.so.0", "unknown_video_symbol", true)]
+    [InlineData("Denice.CrossPlatform.Windows", "Denice.CrossPlatform.Windows.Recording", "libgstcuda-1.0.so.0", "gst_cuda_allocator_alloc_wrapped", true)]
+    [InlineData("Denice.CrossPlatform.Linux", "Denice.CrossPlatform.Linux.Recording", "libgobject-2.0.so.0", "g_value_get_uint", false)]
+    [InlineData("Denice.CrossPlatform.Linux", "Denice.CrossPlatform.Linux.Recording", "libgobject-2.0.so.0", "unknown_gobject_symbol", true)]
+    [InlineData("Denice.CrossPlatform.Windows", "Denice.CrossPlatform.Windows.Recording", "libgobject-2.0.so.0", "g_value_get_uint", true)]
+    [InlineData("Denice.CrossPlatform.Linux", "Denice.CrossPlatform.Linux.Recording", "libcuda.so.1", "cuMemcpy2D_v2", false)]
+    [InlineData("Denice.CrossPlatform.Linux", "Denice.CrossPlatform.Linux.Recording", "libcuda.so.1", "unknown_entry", true)]
+    [InlineData("Denice.CrossPlatform.MacOS", "Denice.CrossPlatform.MacOS.Recording", "libcuda.so.1", "cuMemcpy2D_v2", true)]
+    [InlineData("Denice.CrossPlatform.Linux", "Denice.CrossPlatform.Linux.Recording", "libgstreamer-1.0.so.0", "unknown_entry", true)]
+    [InlineData("Denice.CrossPlatform.Windows", "Denice.CrossPlatform.Windows.Recording", "libgstreamer-1.0.so.0", "gst_plugin_get_filename", true)]
+    [InlineData("Denice.CrossPlatform.Windows", "Denice.CrossPlatform.Windows.Desktop", "libEGL.so.1", "eglInitialize", true)]
+    [InlineData("Denice.CrossPlatform.Linux", "Denice.CrossPlatform.Linux.Desktop", "libEGL.so.1", "unknown_entry", true)]
+    [InlineData("Denice.CrossPlatform.Linux", "Denice.CrossPlatform.Linux.Filesystem", "libEGL.so.1", "eglInitialize", true)]
+    [InlineData("Denice.CrossPlatform.Windows", "Denice.CrossPlatform.Windows.Filesystem", "av_libglesv2", "EGL_Initialize", true)]
+    [InlineData("Denice.CrossPlatform.Linux", "Denice.CrossPlatform.Linux.Recording", "libgstapp-1.0.so.0", "gst_app_src_push_buffer", false)]
+    [InlineData("Denice.CrossPlatform.Linux", "Denice.CrossPlatform.Linux.Recording", "libgstapp-1.0.so.0", "unknown_app_symbol", true)]
+    [InlineData("Denice.CrossPlatform.Windows", "Denice.CrossPlatform.Windows.Recording", "libgstapp-1.0.so.0", "gst_app_src_push_buffer", true)]
+    [InlineData("Denice.CrossPlatform.Linux", "Denice.CrossPlatform.Linux.Recording", "libgstreamer-1.0.so.0", "gst_buffer_new", false)]
+    [InlineData("Denice.CrossPlatform.Linux", "Denice.CrossPlatform.Linux.Recording", "libgobject-2.0.so.0", "g_value_set_int", false)]
+    [InlineData("Denice.CrossPlatform.MacOS", "Denice.CrossPlatform.MacOS.Recording", "libgobject-2.0.so.0", "g_value_set_int", true)]
+    public async Task DesktopNativeInterop_EnforcesLibraryAndCapabilityBoundary(string assembly, string area, string library, string entryPoint, bool reported)
+    {
+        string source = $$"""
+            using System.Runtime.InteropServices;
+            namespace {{area}}
+            {
+                public sealed class Capability
+                {
+                    [DllImport("{{library}}", EntryPoint = "{{entryPoint}}")]
+                    private static extern void Native();
+                    public void Run() => Native();
+                }
+            }
+            """;
+        var diagnostics = await AnalyzerRunner.RunAsync<OsDivergentFilesystemOnlyInCrossPlatformAnalyzer>(source, assembly);
+        if (reported)
+        {
+            Assert.Equal("DN0101", Assert.Single(diagnostics).Id);
+        }
+        else
+        {
+            Assert.Empty(diagnostics);
+        }
+    }
+
+    [Theory]
+    [InlineData("libc.so.6", "dl_iterate_phdr")]
+    [InlineData("libc.so.6", "mprotect")]
+    [InlineData("libc.so.6", "getpagesize")]
+    [InlineData("libc.so.6", "gettimeofday")]
+    [InlineData("libpulse.so.0", "pa_threaded_mainloop_new")]
+    [InlineData("libpulse.so.0", "pa_threaded_mainloop_free")]
+    [InlineData("libpulse.so.0", "pa_threaded_mainloop_start")]
+    [InlineData("libpulse.so.0", "pa_threaded_mainloop_stop")]
+    [InlineData("libpulse.so.0", "pa_threaded_mainloop_lock")]
+    [InlineData("libpulse.so.0", "pa_threaded_mainloop_unlock")]
+    [InlineData("libpulse.so.0", "pa_threaded_mainloop_signal")]
+    [InlineData("libpulse.so.0", "pa_threaded_mainloop_get_api")]
+    [InlineData("libpulse.so.0", "pa_context_new")]
+    [InlineData("libpulse.so.0", "pa_context_set_state_callback")]
+    [InlineData("libpulse.so.0", "pa_context_connect")]
+    [InlineData("libpulse.so.0", "pa_context_get_state")]
+    [InlineData("libpulse.so.0", "pa_context_errno")]
+    [InlineData("libpulse.so.0", "pa_context_disconnect")]
+    [InlineData("libpulse.so.0", "pa_context_unref")]
+    [InlineData("libpulse.so.0", "pa_stream_new")]
+    [InlineData("libpulse.so.0", "pa_stream_set_state_callback")]
+    [InlineData("libpulse.so.0", "pa_stream_set_write_callback")]
+    [InlineData("libpulse.so.0", "pa_stream_connect_playback")]
+    [InlineData("libpulse.so.0", "pa_stream_get_state")]
+    [InlineData("libpulse.so.0", "pa_stream_begin_write")]
+    [InlineData("libpulse.so.0", "pa_stream_write")]
+    [InlineData("libpulse.so.0", "pa_stream_disconnect")]
+    [InlineData("libpulse.so.0", "pa_stream_unref")]
+    [InlineData("libasound.so.2", "snd_pcm_open")]
+    [InlineData("libasound.so.2", "snd_pcm_set_params")]
+    [InlineData("libasound.so.2", "snd_pcm_writei")]
+    [InlineData("libasound.so.2", "snd_pcm_recover")]
+    [InlineData("libasound.so.2", "snd_pcm_drop")]
+    [InlineData("libasound.so.2", "snd_pcm_close")]
+    public async Task LinuxBrowserAudioImports_AreAllowedByNameInTheNormalBuildsBrowserAreaOnly(string library, string entryPoint)
+    {
+        string browser = NativeCallIn("Denice.CrossPlatform.Linux.Browser", library, entryPoint);
+        Assert.Empty(await AnalyzerRunner.RunAsync<OsDivergentFilesystemOnlyInCrossPlatformAnalyzer>(browser, "Denice.CrossPlatform.Linux"));
+        Assert.Equal("DN0101", Assert.Single(await AnalyzerRunner.RunAsync<OsDivergentFilesystemOnlyInCrossPlatformAnalyzer>(NativeCallIn("Denice.CrossPlatform.Linux.Desktop", library, entryPoint), "Denice.CrossPlatform.Linux")).Id);
+        Assert.Equal("DN0101", Assert.Single(await AnalyzerRunner.RunAsync<OsDivergentFilesystemOnlyInCrossPlatformAnalyzer>(NativeCallIn("Denice.CrossPlatform.Windows.Browser", library, entryPoint), "Denice.CrossPlatform.Windows")).Id);
+    }
+
+    [Theory]
+    [InlineData("libc.so.6", "setenv")]
+    [InlineData("libc.so.6", "dlopen")]
+    [InlineData("libpulse.so.0", "pa_context_load_module")]
+    [InlineData("libpulse.so.0", "pa_stream_peek")]
+    [InlineData("libpulse.so.0", "pa_operation_unref")]
+    [InlineData("libpulse.so.0", "pa_gettimeofday")]
+    [InlineData("libasound.so.2", "snd_pcm_readi")]
+    [InlineData("libasound.so.2", "snd_pcm_hw_params_any")]
+    public async Task LinuxBrowserAudioImports_NotNamedForTheNormalBuild_AreReported(string library, string entryPoint) =>
+        Assert.Equal("DN0101", Assert.Single(await AnalyzerRunner.RunAsync<OsDivergentFilesystemOnlyInCrossPlatformAnalyzer>(NativeCallIn("Denice.CrossPlatform.Linux.Browser", library, entryPoint), "Denice.CrossPlatform.Linux")).Id);
+
+    [Theory]
+    [InlineData("gst_buffer_new_allocate", false)]
+    [InlineData("gst_buffer_fill", false)]
+    [InlineData("gst_buffer_map", true)]
+    public async Task LinuxRecorderAudioBufferImports_AreAllowedByNameInTheRecordingArea(string entryPoint, bool reported)
+    {
+        var diagnostics = await AnalyzerRunner.RunAsync<OsDivergentFilesystemOnlyInCrossPlatformAnalyzer>(NativeCallIn("Denice.CrossPlatform.Linux.Recording", "libgstreamer-1.0.so.0", entryPoint), "Denice.CrossPlatform.Linux");
+        Assert.Equal(reported ? 1 : 0, diagnostics.Length);
+    }
+
+    [Theory]
+    [InlineData("Denice.CrossPlatform.Linux", "Denice.CrossPlatform.Linux.Browser", "libc.so.6", "dl_iterate_phdr", true, false)]
+    [InlineData("Denice.CrossPlatform.Linux", "Denice.CrossPlatform.Linux.Browser", "libc.so.6", "mprotect", true, false)]
+    [InlineData("Denice.CrossPlatform.Linux", "Denice.CrossPlatform.Linux.Browser", "libc.so.6", "getpagesize", true, false)]
+    [InlineData("Denice.CrossPlatform.Linux", "Denice.CrossPlatform.Linux.Browser", "libc.so.6", "setenv", true, false)]
+    [InlineData("Denice.CrossPlatform.Linux", "Denice.CrossPlatform.Linux.Browser", "libc.so.6", "setenv", false, true)]
+    [InlineData("Denice.CrossPlatform.Linux", "Denice.CrossPlatform.Linux.Browser", "libc.so.6", "unlink", true, true)]
+    [InlineData("Denice.CrossPlatform.Linux", "Denice.CrossPlatform.Linux.Browser", "libpulse.so.0", "pa_stream_new", true, false)]
+    [InlineData("Denice.CrossPlatform.Linux", "Denice.CrossPlatform.Linux.Desktop", "libpulse.so.0", "pa_stream_new", true, true)]
+    [InlineData("Denice.CrossPlatform.Linux", "Denice.CrossPlatform.Linux.Browser", "libpulse.so.0", "pa_context_load_module", true, false)]
+    [InlineData("Denice.CrossPlatform.Linux", "Denice.CrossPlatform.Linux.Browser", "libpulse.so.0", "pa_context_load_module", false, true)]
+    [InlineData("Denice.CrossPlatform.Linux", "Denice.CrossPlatform.Linux.Browser", "libpulse.so.0", "pa_stream_connect_record", true, false)]
+    [InlineData("Denice.CrossPlatform.Linux", "Denice.CrossPlatform.Linux.Browser", "libpulse.so.0", "pa_stream_connect_record", false, true)]
+    [InlineData("Denice.CrossPlatform.Linux", "Denice.CrossPlatform.Linux.Browser", "libpulse.so.0", "pa_context_set_default_sink", true, true)]
+    [InlineData("Denice.CrossPlatform.Linux", "Denice.CrossPlatform.Linux.Browser", "libasound.so.2", "snd_pcm_writei", true, false)]
+    [InlineData("Denice.CrossPlatform.Linux", "Denice.CrossPlatform.Linux.Browser", "libasound.so.2", "snd_device_name_hint", true, true)]
+    [InlineData("Denice.CrossPlatform.Linux", "Denice.CrossPlatform.Linux.Browser", "libasound.so.2", "snd_pcm_hw_params", true, true)]
+    [InlineData("Denice.CrossPlatform.Windows", "Denice.CrossPlatform.Windows.Browser", "libpulse.so.0", "pa_stream_new", true, true)]
+    [InlineData("Denice.CrossPlatform.Windows", "Denice.CrossPlatform.Windows.Browser", "kernel32", "VirtualProtect", true, false)]
+    [InlineData("Denice.CrossPlatform.Windows", "Denice.CrossPlatform.Windows.Browser", "kernel32", "GetProcAddress", true, false)]
+    [InlineData("Denice.CrossPlatform.Windows", "Denice.CrossPlatform.Windows.Browser", "kernel32", "GetProcAddress", false, true)]
+    [InlineData("Denice.CrossPlatform.Windows", "Denice.CrossPlatform.Windows.Browser", "kernel32", "SetEvent", true, true)]
+    [InlineData("Denice.CrossPlatform.Windows", "Denice.CrossPlatform.Windows.Browser", "ole32", "CoCreateInstance", true, false)]
+    [InlineData("Denice.CrossPlatform.Windows", "Denice.CrossPlatform.Windows.Browser", "ole32", "CoTaskMemAlloc", true, false)]
+    [InlineData("Denice.CrossPlatform.Windows", "Denice.CrossPlatform.Windows.Desktop", "ole32", "CoCreateInstance", true, true)]
+    [InlineData("Denice.CrossPlatform.Windows", "Denice.CrossPlatform.Windows.Desktop", "kernel32", "GetProcAddress", true, true)]
+    [InlineData("Denice.CrossPlatform.Windows", "Denice.CrossPlatform.Windows.Browser", "kernel32", "DeleteFileW", true, true)]
+    [InlineData("Denice.CrossPlatform.MacOS", "Denice.CrossPlatform.MacOS.Browser", "libc.so.6", "mprotect", true, true)]
+    public async Task AudioRedirectionProofImports_AreAllowedOnlyInTheProofBuildsBrowserArea(string assembly, string area, string library, string entryPoint, bool proofBuild, bool reported)
+    {
+        string source = $$"""
+            using System.Runtime.InteropServices;
+            namespace {{area}}
+            {
+                public sealed class Capability
+                {
+                    [DllImport("{{library}}", EntryPoint = "{{entryPoint}}")]
+                    private static extern void Native();
+                    public void Run() => Native();
+                }
+            }
+            """;
+        string[] symbols = proofBuild ? ["DENICE_AUDIO_REDIRECTION_PROOF"] : [];
+        var diagnostics = await AnalyzerRunner.RunWithSymbolsAsync<OsDivergentFilesystemOnlyInCrossPlatformAnalyzer>(source, assembly, symbols);
+        if (reported)
+        {
+            Assert.Equal("DN0101", Assert.Single(diagnostics).Id);
+        }
+        else
+        {
+            Assert.Empty(diagnostics);
+        }
+    }
+
+    [Theory]
+    [InlineData("Denice.CrossPlatform.Windows", "Denice.CrossPlatform.Windows.Browser", "ole32", "CoCreateInstance", false)]
+    [InlineData("Denice.CrossPlatform.Windows", "Denice.CrossPlatform.Windows.Browser", "ole32", "CoTaskMemAlloc", false)]
+    [InlineData("Denice.CrossPlatform.Windows", "Denice.CrossPlatform.Windows.Browser", "kernel32", "VirtualProtect", false)]
+    [InlineData("Denice.CrossPlatform.Windows", "Denice.CrossPlatform.Windows.Browser", "kernel32", "GetModuleHandleW", false)]
+    [InlineData("Denice.CrossPlatform.Windows", "Denice.CrossPlatform.Windows.Browser", "ole32", "CoInitializeEx", false)]
+    [InlineData("Denice.CrossPlatform.Windows", "Denice.CrossPlatform.Windows.Browser", "kernel32", "GetProcAddress", true)]
+    [InlineData("Denice.CrossPlatform.Windows", "Denice.CrossPlatform.Windows.Browser", "ole32", "CoGetClassObject", true)]
+    [InlineData("Denice.CrossPlatform.Windows", "Denice.CrossPlatform.Windows.Browser", "ole32", "CoTaskMemFree", true)]
+    [InlineData("Denice.CrossPlatform.Windows", "Denice.CrossPlatform.Windows.Browser", "kernel32", "VirtualAlloc", true)]
+    [InlineData("Denice.CrossPlatform.Windows", "Denice.CrossPlatform.Windows.Browser", "/System/Library/Frameworks/AudioToolbox.framework/AudioToolbox", "AudioUnitRender", true)]
+    [InlineData("Denice.CrossPlatform.Windows", "Denice.CrossPlatform.Windows.Desktop", "ole32", "CoCreateInstance", true)]
+    [InlineData("Denice.CrossPlatform.Windows", "Denice.CrossPlatform.Windows.Recording", "ole32", "CoTaskMemAlloc", true)]
+    [InlineData("Denice.CrossPlatform.Windows", "Denice.CrossPlatform.Windows.Desktop", "kernel32", "VirtualProtect", true)]
+    [InlineData("Denice.CrossPlatform.Linux", "Denice.CrossPlatform.Linux.Browser", "ole32", "CoCreateInstance", true)]
+    [InlineData("Denice.CrossPlatform.MacOS", "Denice.CrossPlatform.MacOS.Browser", "kernel32", "VirtualProtect", true)]
+    public async Task WindowsBrowserAudioImports_AreAllowedInTheNormalBuildsBrowserAreaNameByName(string assembly, string area, string library, string entryPoint, bool reported)
+    {
+        string source = $$"""
+            using System.Runtime.InteropServices;
+            namespace {{area}}
+            {
+                public sealed class Capability
+                {
+                    [DllImport("{{library}}", EntryPoint = "{{entryPoint}}")]
+                    private static extern void Native();
+                    public void Run() => Native();
+                }
+            }
+            """;
+        var diagnostics = await AnalyzerRunner.RunWithSymbolsAsync<OsDivergentFilesystemOnlyInCrossPlatformAnalyzer>(source, assembly, []);
+        if (reported)
+        {
+            Assert.Equal("DN0101", Assert.Single(diagnostics).Id);
+        }
+        else
+        {
+            Assert.Empty(diagnostics);
+        }
+    }
+
+    [Fact]
+    public async Task DesktopCapability_DoesNotAcquireFilesystemOrLastErrorOwnership()
+    {
+        const string source = """
+            using System.IO;
+            using System.Runtime.InteropServices;
+            namespace Denice.CrossPlatform.MacOS.Desktop
+            {
+                public sealed class Capability
+                {
+                    public void Run(string path)
+                    {
+                        File.SetUnixFileMode(path, UnixFileMode.UserRead);
+                        _ = Marshal.GetLastPInvokeError();
+                        _ = Marshal.ReadIntPtr(System.IntPtr.Zero);
+                    }
+                }
+            }
+            """;
+        var diagnostics = await AnalyzerRunner.RunAsync<OsDivergentFilesystemOnlyInCrossPlatformAnalyzer>(source, "Denice.CrossPlatform.MacOS");
+        Assert.Equal(2, diagnostics.Length);
+        Assert.All(diagnostics, diagnostic => Assert.Equal("DN0101", diagnostic.Id));
+    }
+
+    private static string NativeCallIn(string area, string library, string entryPoint) => $$"""
+        using System.Runtime.InteropServices;
+        namespace {{area}}
+        {
+            public sealed class Capability
+            {
+                [DllImport("{{library}}", EntryPoint = "{{entryPoint}}")]
+                private static extern void Native();
+                public void Run() => Native();
+            }
+        }
+        """;
 }

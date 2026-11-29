@@ -1,0 +1,12 @@
+{
+  "manifest_version": 3,
+  "name": "DENICE page speech",
+  "version": "1.0.0",
+  "description": "Speaks DENICE pages through DENICE: relays chrome.ttsEngine to DENICE's speech engine and returns each event as DENICE's mixer plays it.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA41WDVlPsYK4CNq7S31WZ4oZlOKIaZVFY2Rtjshq1aJkuAbNyxm0QZi+4LSeKEL8KBGbUZ/KktDetvFg/CB00c4GJTdXa4QT9yuO27lQHcg2Ls2v/j/NYpu0A5X7giwy5M/BkOnO1EehlkzJ9a3qWYYAFCpDs0FrcBnVJFhhxiqbBjhHTH+y9/AoPaa4yegfCBoj7a+AavUczp44kQMufSHYCCMj3P4qbLgT3RGOdW/wCsXhaKRPFYc7oNozSjYGhkCYO5E7v6+CWWlO3Y3ab3/+D7PafiqOQimSnPCSIHCO0mx0aRiVI/Cft3ILzlR80wk4nghPoZXlRo39XXVrVVQIDAQAB",
+  "permissions": ["ttsEngine", "tts", "storage"],
+  "host_permissions": ["http://127.0.0.1/*"],
+  "background": { "service_worker": "worker.js" },
+  "content_scripts": [{ "matches": ["http://127.0.0.1/*"], "js": ["content.js"], "run_at": "document_idle" }],
+  "tts_engine": { "voices": [] }
+}
