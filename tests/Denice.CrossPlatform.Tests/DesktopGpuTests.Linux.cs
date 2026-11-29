@@ -23,18 +23,33 @@ public sealed class DesktopGpuTests
     private const string CefImportScenario = "cef-import";
     private const string DesktopRecordingScenario = "desktop-recording";
 
-    /// <summary>The local debugging port the recording scenario uses to start the page's tone with a user gesture.</summary>
+    /// <summary>The local debugging port the recording scenario uses to start the page's ramps with a user gesture.</summary>
     private const int RecordingDebugPort = 9225;
 
+    /// <summary>The recording scenario's duration from the first application page.</summary>
+    private const double RecordingSeconds = 5;
+
+    /// <summary>The page's time from the lead ramp's start to the after-silence ramp's start: 0.4 s of ramp, then 2 s of silence.</summary>
+    private const double LeadToAfterSeconds = 2.4;
+
+    /// <summary>The page's time from the after-silence ramp's start to the tail ramp's start.</summary>
+    private const double AfterToTailSeconds = 0.7;
+
     /// <summary>
-    /// The recording scenario's page. Chromium's autoplay policy keeps an AudioContext suspended until a user gesture, so the
-    /// page waits for play(), which the scenario calls with a gesture through the debug port; play() starts a 440 Hz tone
-    /// that lasts past the recording.
+    /// The recording scenario's page, in the proof page's ramp style (AudioProofPage): left-channel ramps of 19200 samples,
+    /// 0.5 × (i + 1) / 19200. Chromium's autoplay policy keeps an AudioContext suspended until a user gesture, so the page
+    /// waits for play(), which the scenario calls with a gesture through the debug port as soon as the page loads. play()
+    /// schedules on one context, sample-exactly: the lead 0.1 s later, 2 s of silence after it, the after-silence ramp, and
+    /// the tail ending 3.6 s after play(), before the recording's 5 s from the first page end.
     /// </summary>
-    private const string TonePage = "<html><body style='margin:0;background:transparent'><button style='background:red;width:150px;height:80px'>Recording fixture</button>"
+    private const string RampPage = "<html><body style='margin:0;background:transparent'><button style='background:red;width:150px;height:80px'>Recording fixture</button>"
         + "<script>window.play=()=>{if(window.played)return 'already';window.played=true;const c=new AudioContext({sampleRate:48000});"
-        + "return c.resume().then(()=>{const o=c.createOscillator(),g=c.createGain();g.gain.value=0.25;o.frequency.value=440;"
-        + "o.connect(g).connect(c.destination);o.start();return c.state;});};</script></body></html>";
+        + "const N=19200,b=c.createBuffer(2,N,48000),d=b.getChannelData(0);for(let i=0;i<N;i++)d[i]=0.5*(i+1)/N;"
+        + "return c.resume().then(()=>{const t=c.currentTime+0.1;for(const o of [0,2.4,3.1]){const s=c.createBufferSource();s.buffer=b;"
+        + "s.connect(c.destination);s.start(t+o);}return c.state;});};</script></body></html>";
+
+    /// <summary>The decoder the recording check runs: ffmpeg, which the GPU fixture job's test-host step installs.</summary>
+    private const string Ffmpeg = "ffmpeg";
 
     private const string ProcessInformationRoot = "/proc";
 
@@ -152,6 +167,28 @@ public sealed class DesktopGpuTests
 
     [Fact]
     [Trait("Category", "GpuHardware")]
+    public void ADesktopRecordingThatCannotStart_EndsBeforeTheBrowserStarts_AndKeepsTheExistingFile()
+    {
+        // No CEF frame is involved: the recorder (GStreamer, CUDA and the hardware encoder) is created before the mixer and
+        // the browser start, and the existing destination refuses it. CEF is never loaded, so this runs in-process.
+        ISystemServices services = SystemServicesBuilder.Real().Build();
+        string output = Path.Combine(services.Environment.GetBaseDirectory(), "hardware-fixture-output");
+        services.FileSystem.GetDirectoryWriter().CreateDirectory(output);
+        string existing = Path.Combine(output, "desktop-recording-existing.mp4");
+        services.FileSystem.GetFileWriter().WriteAllText(existing, "existing recording");
+        using var refusedOutput = new FakeMixerOutput();
+        using BrowserMixer refusedMixer = BrowserMixer.Create((_, _) => refusedOutput);
+        IPlatformDesktop refused = LinuxDesktop.Create(services.Environment.GetBaseDirectory(), refusedMixer);
+
+        Assert.Throws<IOException>(() => refused.Run(FixedApplicationSession.Create(new Uri("http://127.0.0.1/")), existing, 1, services.Clock, Path.Combine(output, "desktop-recording-refused-cache"), 0, TimeSpan.FromSeconds(10)));
+
+        Assert.Equal("existing recording", services.FileSystem.GetFileReader().ReadAllText(existing));
+        Assert.Equal(0, refusedOutput.Cycles);
+        Assert.Contains("Presented 0 frames", refused.LastFrameStatistics, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    [Trait("Category", "GpuHardware")]
     public async Task DesktopRecordingCarriesVideoAndBrowserAudioFromTheFirstSample()
     {
         // The desktop's CEF runs on the main application thread, so the scenario runs in a bounded child of this executable.
@@ -220,37 +257,26 @@ public sealed class DesktopGpuTests
     /// <summary>
     /// The Linux desktop's --record path end to end on the GPU: the compositor's frames go through the hardware encoder and
     /// the browser mixer's drained audio, what the device output plays, goes to the same MP4's audio track. The mixer plays
-    /// through a device-free test output, so the hosted runner needs no sound device. A recording that cannot start, here
-    /// an existing destination, ends the run with its error before the browser starts and keeps the existing file; CEF
-    /// initializes once per process, so that refusal runs first.
+    /// through a device-free test output, so the runner needs no sound device. The page plays a lead ramp, 2 s of silence,
+    /// an after-silence ramp and a tail ramp; the decoded AAC track must carry all three, complete, at the page's spacing,
+    /// with silence between (<see cref="LossyRampAnalysis"/>).
     /// </summary>
     private static void AssertDesktopRecording(ISystemServices services, string output)
     {
-        string existing = Path.Combine(output, "desktop-recording-existing.mp4");
-        services.FileSystem.GetFileWriter().WriteAllText(existing, "existing recording");
-        using var refusedOutput = new FakeMixerOutput();
-        using BrowserMixer refusedMixer = BrowserMixer.Create((_, _) => refusedOutput);
-        IPlatformDesktop refused = LinuxDesktop.Create(services.Environment.GetBaseDirectory(), refusedMixer);
-        FixtureChildProcess.Stage(services, "refused recording run");
-        Assert.Throws<IOException>(() => refused.Run(FixedApplicationSession.Create(new Uri("http://127.0.0.1/")), existing, 1, services.Clock, Path.Combine(output, "desktop-recording-refused-cache"), 0, TimeSpan.FromSeconds(10)));
-        Assert.Equal("existing recording", services.FileSystem.GetFileReader().ReadAllText(existing));
-        Assert.Equal(0, refusedOutput.Cycles);
-
         string recording = Path.Combine(output, "linux-desktop-recording.mp4");
         using var speakers = new FakeMixerOutput();
         using BrowserMixer mixer = BrowserMixer.Create((_, _) => speakers);
         IPlatformDesktop desktop = LinuxDesktop.Create(services.Environment.GetBaseDirectory(), mixer);
-        Task<string> tone = Task.Run(() => StartToneAsync(services.Clock));
+        Task<string> ramps = Task.Run(() => StartRampsAsync(services.Clock));
         FixtureChildProcess.Stage(services, "recording run");
-        int exit = desktop.Run(FixedApplicationSession.Create(new Uri("data:text/html," + Uri.EscapeDataString(TonePage))), recording, 3, services.Clock, Path.Combine(output, "desktop-recording-cache"), RecordingDebugPort, TimeSpan.FromSeconds(10));
+        int exit = desktop.Run(FixedApplicationSession.Create(new Uri("data:text/html," + Uri.EscapeDataString(RampPage))), recording, RecordingSeconds, services.Clock, Path.Combine(output, "desktop-recording-cache"), RecordingDebugPort, TimeSpan.FromSeconds(10));
         services.Console.WriteLine(desktop.LastFrameStatistics);
         services.Console.WriteLine("Recording artifact: " + recording);
         Assert.Equal(0, exit);
         Assert.Null(desktop.LastRecordingError);
         Assert.Null(desktop.LastAudioError);
-        Assert.True(tone.IsCompleted, "The page's tone was not started during the recording.");
-        Assert.Equal("\"running\"", tone.GetAwaiter().GetResult());
-        Assert.True(speakers.AudibleCycles > 0, "The mixer's output never played the page's tone, so the recording could not carry it.");
+        Assert.True(ramps.IsCompleted, "The page's ramps were not started during the recording.");
+        Assert.Equal("\"running\"", ramps.GetAwaiter().GetResult());
 
         IReadOnlyList<Mp4Track> tracks = Mp4Track.Read(services.FileSystem.GetFileReader().ReadAllBytes(recording));
         services.Console.WriteLine("MP4 tracks: " + string.Join("; ", tracks));
@@ -258,21 +284,79 @@ public sealed class DesktopGpuTests
         Mp4Track audio = Assert.Single(tracks, track => string.Equals(track.Handler, "soun", StringComparison.Ordinal));
         Assert.Equal(2, tracks.Count);
 
-        // From its first sample: the audio track presents from movie time zero, with no empty edit before it; a media start
-        // within one AAC frame is the encoder's priming, not missing audio.
+        // The audio track presents from movie time zero, with no empty edit before it; a media start within one AAC frame
+        // is the encoder's priming, the only priming allowed.
         Assert.False(audio.StartsWithEmptyEdit, "The audio track starts after the video: " + audio);
         Assert.InRange(audio.FirstMediaSeconds, 0, 0.05);
         Assert.False(video.StartsWithEmptyEdit, "The video track starts after the audio: " + video);
-        Assert.True(video.DurationSeconds >= 2.5, "The recording is shorter than its duration: " + video);
+        Assert.True(video.DurationSeconds >= RecordingSeconds - 0.5, "The recording is shorter than its duration: " + video);
 
         // The recording is the presented frame at the window's pixel size; the fixture's window opens at 1024x768.
         Assert.True(video.Width == OrbScene.Width && video.Height == OrbScene.Height, "The recording is not at the window's pixel size: " + video);
         Assert.True(Math.Abs(audio.DurationSeconds - video.DurationSeconds) <= 0.1, "The audio track does not cover the video: " + audio + " / " + video);
-        services.Console.WriteLine(string.Create(CultureInfo.InvariantCulture, $"Speaker cycles with the tone: {speakers.AudibleCycles} of {speakers.Cycles}. Decoding the AAC track to compare it with the speakers' samples is not tested here."));
+
+        // The recorded audio itself: decoded, the ramps must be complete, in place and separated by silence.
+        float[] left = AudioProofScore.Channel(DecodeAudio(recording), 0);
+        foreach (LossyRampAnalysis.Segment segment in LossyRampAnalysis.Find(left))
+        {
+            services.Console.WriteLine("Recorded ramp: " + segment);
+        }
+
+        List<string> failures = LossyRampAnalysis.CheckLeadGapAfterTail(left, LeadToAfterSeconds, AfterToTailSeconds);
+        Assert.True(failures.Count == 0, string.Join("\n", failures));
+        services.Console.WriteLine(string.Create(CultureInfo.InvariantCulture, $"Speaker cycles with sound: {speakers.AudibleCycles} of {speakers.Cycles}. The decoded AAC track carries the lead, after-silence and tail ramps complete, within RMS {LossyRampAnalysis.RmsBound} and ±{LossyRampAnalysis.OnsetTolerance} samples of the page's spacing, with silence between."));
+    }
+
+    /// <summary>
+    /// Decodes the recording's audio track to interleaved 48 kHz stereo float32 with ffmpeg, as the macOS validation's
+    /// mp4-ramps.py does. A missing ffmpeg fails the check: the fixture job installs it, and the check is never skipped.
+    /// </summary>
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Denice.Architecture", "DN0011", Justification = "This hardware fixture decodes its own artifact with the test host's ffmpeg; no product process interface exists.")]
+    private static byte[] DecodeAudio(string recording)
+    {
+        var start = new System.Diagnostics.ProcessStartInfo(Ffmpeg)
+        {
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+        };
+        foreach (string argument in new[] { "-v", "error", "-i", recording, "-map", "0:a", "-f", "f32le", "-ar", "48000", "-" })
+        {
+            start.ArgumentList.Add(argument);
+        }
+
+        System.Diagnostics.Process process;
+        try
+        {
+            process = System.Diagnostics.Process.Start(start) ?? throw new InvalidOperationException("ffmpeg did not start.");
+        }
+        catch (System.ComponentModel.Win32Exception missing)
+        {
+            throw new InvalidOperationException("The recording's audio check requires ffmpeg on the test host (the GPU fixture job's test-host step installs it); it was not found: " + missing.Message, missing);
+        }
+
+        using (process)
+        using (var pcm = new MemoryStream())
+        {
+            Task<string> errors = process.StandardError.ReadToEndAsync();
+            process.StandardOutput.BaseStream.CopyTo(pcm);
+            if (!process.WaitForExit(TimeSpan.FromSeconds(60)))
+            {
+                process.Kill();
+                throw new TimeoutException("ffmpeg did not decode the recording within 60 seconds.");
+            }
+
+            if (process.ExitCode != 0)
+            {
+                throw new InvalidOperationException($"ffmpeg could not decode the recording's audio (exit {process.ExitCode}): {errors.GetAwaiter().GetResult()}");
+            }
+
+            return pcm.ToArray();
+        }
     }
 
     /// <summary>Calls the page's play() with a user gesture through the debug port, retrying until the page has loaded.</summary>
-    private static async Task<string> StartToneAsync(TimeProvider clock)
+    private static async Task<string> StartRampsAsync(TimeProvider clock)
     {
         using DevToolsSession session = await DevToolsSession.AttachAsync(RecordingDebugPort, clock).ConfigureAwait(false);
         long started = clock.GetTimestamp();
@@ -284,7 +368,7 @@ public sealed class DesktopGpuTests
                 return state;
             }
 
-            await Task.Delay(TimeSpan.FromMilliseconds(100), clock).ConfigureAwait(false);
+            await Task.Delay(TimeSpan.FromMilliseconds(50), clock).ConfigureAwait(false);
         }
     }
 

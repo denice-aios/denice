@@ -22,6 +22,7 @@ import tempfile
 import xml.etree.ElementTree as ET
 
 EXPECTED = {
+    'Denice.CrossPlatform.Tests.DesktopGpuTests.ADesktopRecordingThatCannotStart_EndsBeforeTheBrowserStarts_AndKeepsTheExistingFile',
     'Denice.CrossPlatform.Tests.DesktopGpuTests.CefDmaBufFramesImportThroughLinuxSharedFrameAndKeepTheirColors',
     'Denice.CrossPlatform.Tests.DesktopGpuTests.DesktopRecordingCarriesVideoAndBrowserAudioFromTheFirstSample',
     'Denice.CrossPlatform.Tests.DesktopGpuTests.HardwareEncoderFinalizesGpuFramesWithOriginalTimestamps',
@@ -35,7 +36,7 @@ def require(ok, message):
         raise ValueError(message)
 
 def names(actual):
-    require(collections.Counter(actual) == collections.Counter(EXPECTED), 'Expected exactly the Linux renderer, recording-destination, hardware encoder, CEF DMA-BUF import and desktop recording cases.')
+    require(collections.Counter(actual) == collections.Counter(EXPECTED), 'Expected exactly the Linux renderer, recording-destination, hardware encoder, CEF DMA-BUF import, desktop recording start-failure and desktop recording cases.')
 
 def discovery(path):
     text = Path(path).read_text()
@@ -273,8 +274,8 @@ if [[ ${3:-} == --hardware-fixtures ]]; then
     exit "$status"
   }
   trap preserve_fixture_output EXIT
-  printf '%s\n' 'Scope: X11/EGL/Skia renderer/presentation, exclusive recording destination, hardware encoder EOS/artifact creation, CEF DMA-BUF import and desktop recording with browser audio (MP4 video and audio tracks from time zero).' \
-    'Displayed scanout and a sound device: NOT_TESTED. Independent decoded MP4 colors/timestamps and decoded audio content: PENDING.' > "$output/linux-fixture-scope.txt"
+  printf '%s\n' 'Scope: X11/EGL/Skia renderer/presentation, exclusive recording destination, hardware encoder EOS/artifact creation, CEF DMA-BUF import, desktop recording start failure, and desktop recording with browser audio (decoded ramps: lead, silence, after-silence and tail).' \
+    'Displayed scanout and a sound device: NOT_TESTED. Independent decoded MP4 colors/timestamps: PENDING.' > "$output/linux-fixture-scope.txt"
   (cd "$payload/tests" && timeout --kill-after=5s 300s env GST_PLUGIN_SYSTEM_PATH_1_0= GST_PLUGIN_PATH_1_0="$payload/tests/media/lib/gstreamer-1.0" "$payload/dotnet/dotnet" vstest Denice.CrossPlatform.Tests.dll \
     --TestCaseFilter:Category=GpuHardware --TestAdapterPath:. "--Settings:$payload/tests/coverage.runsettings" "--ResultsDirectory:$output" \
     '--Logger:trx;LogFileName=hardware.trx') > "$output/hardware-fixtures.stdout.txt" 2> "$output/hardware-fixtures.stderr.txt"
@@ -285,7 +286,7 @@ if [[ ${3:-} == --hardware-fixtures ]]; then
   [[ ${#reports[@]} -eq 1 ]] || { echo "Expected exactly one hardware coverage report, found ${#reports[@]}." >&2; exit 1; }
   mkdir -p "$output/hardware-coverage" && mv "${reports[0]}" "$output/hardware-coverage/coverage.cobertura.xml"
   fixture_validation --fixture-results "$output"
-  echo 'Isolated linux-x64 graphics, destination, encoder finalization, CEF import and desktop recording fixtures passed. MP4 decode remains pending.'
+  echo 'Isolated linux-x64 graphics, destination, encoder finalization, CEF import and desktop recording fixtures passed. Decoded video colors and timestamps remain pending.'
   exit 0
 fi
 video="$output/denice-orb.mp4"
