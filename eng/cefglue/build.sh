@@ -79,7 +79,8 @@ git -C "$work" config core.eol lf
 git -C "$work" fetch -q --depth 1 "$UPSTREAM_URL" "$UPSTREAM_COMMIT"
 git -C "$work" checkout -q FETCH_HEAD
 [[ "$(git -C "$work" rev-parse HEAD)" == "$UPSTREAM_COMMIT" ]] || die "upstream commit mismatch"
-git -C "$work" apply --check "$PATCH" && git -C "$work" apply "$PATCH"
+git -C "$work" apply --check "$PATCH" || die "the patch does not apply to upstream $UPSTREAM_COMMIT"
+git -C "$work" apply "$PATCH"
 # The same deterministic properties for the test build and the pack, so the tested assembly is the packed one.
 # Each OS's SDK installs its own build of the reference pack, so compiling against it gives a different assembly per host
 # (the PDB id records each reference's MVID). An empty targeting-pack root makes the SDK restore the official
