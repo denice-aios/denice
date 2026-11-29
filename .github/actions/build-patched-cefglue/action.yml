@@ -12,10 +12,9 @@ runs:
       with:
         path: eng/obj/cefglue
         key: cefglue-${{ runner.os }}-${{ hashFiles('eng/cefglue/**', 'global.json') }}
-    - name: Build the patched CefGlue binding from upstream 7b75d2f3 plus eng/cefglue's patch, with its regression tests
-      if: steps.cache.outputs.cache-hit != 'true'
+    - name: Build the patched CefGlue binding if needed (upstream 7b75d2f3 plus eng/cefglue's patch, with its regression tests), then verify it
       shell: bash
-      run: bash eng/cefglue/build.sh --output eng/obj/cefglue
+      run: bash eng/cefglue/build.sh --output eng/obj/cefglue --ensure
     - name: Verify the patched CefGlue package (inputs, package SHA-256, reproducible Xilium.CefGlue.dll)
       shell: bash
       run: bash eng/cefglue/build.sh --output eng/obj/cefglue --verify-output

@@ -1,0 +1,24 @@
+<Project>
+
+  <!--
+    Restore prerequisite: the patched CefGlue package (eng/cefglue/README.md) must exist in eng/obj/cefglue, the only source
+    nuget.config maps CefGlue.Next.Core to, before NuGet restores. Imported by Directory.Build.targets (project entry
+    points) and Directory.Solution.targets (Denice.sln), so `dotnet build`, `dotnet test`, `dotnet publish` and
+    eng/build-install-layout.sh obtain it from a clean checkout with no manual step. One implementation: eng/cefglue/build.sh.
+    Not while that script is building the binding itself (DENICE_CEFGLUE_BUILD).
+    On Windows, where `bash` may not be Git Bash, it runs only when the package is missing (CI builds and verifies it first,
+    .github/actions/build-patched-cefglue); elsewhere it always runs `ensure`, which verifies and rebuilds a stale package.
+  -->
+  <PropertyGroup>
+    <DeniceCefGlueOutput>$([MSBuild]::NormalizeDirectory('$(MSBuildThisFileDirectory)', '..', 'obj', 'cefglue'))</DeniceCefGlueOutput>
+    <DeniceCefGluePackage>$(DeniceCefGlueOutput)CefGlue.Next.Core.156.8078.80-denice.1.nupkg</DeniceCefGluePackage>
+  </PropertyGroup>
+
+  <Target Name="DeniceEnsurePatchedCefGlue"
+          BeforeTargets="Restore"
+          Condition="'$(DENICE_CEFGLUE_BUILD)' != '1' and ('$(OS)' != 'Windows_NT' or !Exists('$(DeniceCefGluePackage)'))">
+    <!-- The upstream binding's own compiler warnings stay its own; the script fails on a real error (exit code). -->
+    <Exec IgnoreStandardErrorWarningFormat="true" Command="bash &quot;$(MSBuildThisFileDirectory)build.sh&quot; --output &quot;$(DeniceCefGlueOutput.TrimEnd('/').TrimEnd('\'))&quot; --ensure" />
+  </Target>
+
+</Project>

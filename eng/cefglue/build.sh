@@ -4,15 +4,17 @@
 # Only the managed C# binding is built. Native CEF and Chromium are not built or changed (cef.runtime.* 156.0.15 stays).
 # Runs the patch's native-layout regression tests, packs deterministically, and records the package's SHA-256.
 # --verify-output checks an existing output (from a cache or an earlier run) without rebuilding.
+# --ensure keeps a verified output as it is and otherwise builds it (the MSBuild restore prerequisite and CI use it).
 # Replace with an upstream fixed release: see eng/cefglue/README.md.
 set -euo pipefail
-usage() { echo 'Usage: build.sh --output DIR [--verify-output]'; }
+usage() { echo 'Usage: build.sh --output DIR [--verify-output | --ensure]'; }
 die() { echo "build.sh: $*" >&2; exit 1; }
-output=""; verify_only=false
+output=""; verify_only=false; ensure=false
 while (($#)); do
   case "$1" in
     --output) (($# >= 2)) || { usage >&2; exit 2; }; output="$2"; shift 2;;
     --verify-output) verify_only=true; shift;;
+    --ensure) ensure=true; shift;;
     --help) usage; exit 0;; *) usage >&2; exit 2;;
   esac
 done
@@ -44,6 +46,9 @@ verify() {
   echo "build.sh: verified $output/$PACKAGE (package $(cut -d' ' -f1 "$output/$PACKAGE.sha256"), Xilium.CefGlue.dll $dll)"
 }
 if $verify_only; then verify; exit 0; fi
+if $ensure && ( verify ) 2> /dev/null; then exit 0; fi
+# The binding's own build must not re-enter DENICE's restore prerequisite (eng/cefglue/cefglue.targets).
+export DENICE_CEFGLUE_BUILD=1
 
 # The work folder sits inside the repository (ignored eng/obj/), so the pinned .NET SDK (global.json) builds it.
 work="$repo/eng/obj/cefglue-src"

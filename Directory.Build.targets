@@ -2,6 +2,8 @@
 
   <!-- Shared build-id resolution (one MSBuild copy of the formula). -->
   <Import Project="$(MSBuildThisFileDirectory)eng/version.compute.targets" />
+  <!-- The patched CefGlue package, before restore (eng/cefglue/README.md). -->
+  <Import Project="$(MSBuildThisFileDirectory)eng/cefglue/cefglue.targets" />
 
   <!-- The SDK adds flattened transitive project references to the application after
        evaluation. They do not inherit Engine's ProjectReference.AdditionalProperties.
