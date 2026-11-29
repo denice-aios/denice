@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds DENICE's patched CefGlue managed binding (Xilium.CefGlue.dll, package CefGlue.Next.Core 156.8078.80-denice.2)
+# Builds DENICE's patched CefGlue managed binding (Xilium.CefGlue.dll, package CefGlue.Next.Core 156.8078.80-denice.3)
 # from the exact upstream commit plus one reviewed patch (Tim approved 2026-11-29; handoff/linux-cef-paint/AMENDMENT.md).
 # Only the managed C# binding is built. Native CEF and Chromium are not built or changed (cef.runtime.* 156.0.15 stays).
 # Runs the patch's native-layout regression tests, packs deterministically, and records the package's SHA-256.
@@ -28,13 +28,13 @@ PATCH="$here/0001-linux-accelerated-paint-planes-inline.patch"
 VERSION_PREFIX=156.8078.80
 # Bump the suffix whenever the built bytes change (patch, build.sh or EXPECTED_DLL_SHA256): NuGet never re-extracts a
 # version it already holds in its global packages folder. Directory.Packages.props pins the same version (checked below).
-VERSION_SUFFIX=denice.2
+VERSION_SUFFIX=denice.3
 PACKAGE="CefGlue.Next.Core.$VERSION_PREFIX-$VERSION_SUFFIX.nupkg"
 # The reproducible identity is the binding assembly: Roslyn's deterministic build, with the work folder mapped to /_/,
 # gives the same bytes on every host and run (the .nupkg zip itself carries timestamps). A different hash means the
 # inputs or the pinned SDK changed. (ContinuousIntegrationBuild is not set: it replaces PathMap and leaves the absolute
 # PDB path in the assembly. CI run 46209453362 got a different hash on each host; see also the targeting pack below.)
-EXPECTED_DLL_SHA256=3cc9ad5ab3de1a00a9adbcf59034dd4a038d107504e55d026b5c4841a6a458fc
+EXPECTED_DLL_SHA256=e4e23d5399587483f795946152a0e14135b7764b2a441d7cb2498cde15018e12
 # The inputs that define the package; the record binds the output to them.
 if command -v sha256sum > /dev/null; then SUM=(sha256sum); else SUM=(shasum -a 256); fi
 inputs() { printf '%s\n%s\n' "$UPSTREAM_URL" "$UPSTREAM_COMMIT"; "${SUM[@]}" "$PATCH" "$here/build.sh" | awk '{print $1}'; }
@@ -93,7 +93,10 @@ if command -v cygpath > /dev/null; then packs="$(cygpath -w "$packs")"; fi
 # (the PDB id records each reference's MVID). An empty targeting-pack root makes the SDK restore the official
 # Microsoft.NETCore.App.Ref package of the same pinned version from nuget.org, byte-identical everywhere. (Package-
 # pruning data ships in that installed pack, so restore proceeds without it; the binding has no package references.)
-deterministic=(-p:Deterministic=true -p:PathMap="$pathmap" -p:NetCoreTargetingPackRoot="$packs" -p:AllowMissingPrunePackageData=true)
+# No PDB (upstream's package ships none either): MSBuild writes its generated AssemblyInfo/AssemblyAttributes sources with
+# the host's line endings, and the PDB's checksums of them, through the PDB id, changed the assembly on Windows only
+# (run 46215946362: both Windows runners e83537be..., macOS and Linux 3cc9ad5a...).
+deterministic=(-p:Deterministic=true -p:DebugType=none -p:PathMap="$pathmap" -p:NetCoreTargetingPackRoot="$packs" -p:AllowMissingPrunePackageData=true)
 "$DOTNET" test "$work/CefGlue.Interop.Tests/CefGlue.Interop.Tests.csproj" -c Release --nologo "${deterministic[@]}"
 "$DOTNET" pack "$work/CefGlue/CefGlue.csproj" -c Release --nologo -o "$output" \
   -p:VersionPrefix="$VERSION_PREFIX" -p:VersionSuffix="$VERSION_SUFFIX" \

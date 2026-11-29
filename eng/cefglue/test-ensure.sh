@@ -5,7 +5,7 @@
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd -P); repo=$(cd "$here/../.." && pwd -P)
 out="$repo/eng/obj/cefglue"
-package="$out/CefGlue.Next.Core.156.8078.80-denice.2.nupkg"
+package="$out/CefGlue.Next.Core.156.8078.80-denice.3.nupkg"
 project="${1:-$repo/src/Denice.Runtime/Denice.Runtime.csproj}"
 log=$(mktemp)
 fail() { echo "test-ensure.sh: FAIL $*" >&2; sed 's/^/  /' "$log" >&2; exit 1; }
@@ -21,7 +21,7 @@ printf x >> "$package"
 restore tampered;  rebuilt || fail "tampered package: the package was not rebuilt";    check "tampered package: rebuilt"
 restore valid;     ! rebuilt || fail "valid package: rebuilt although it was valid";   check "valid package: kept"
 cached="$(dotnet nuget locals global-packages --list | sed -n 's/^global-packages: //p')"
-cached="${cached%/}/cefglue.next.core/156.8078.80-denice.2/lib/net10.0/Xilium.CefGlue.dll"
+cached="${cached%/}/cefglue.next.core/156.8078.80-denice.3/lib/net10.0/Xilium.CefGlue.dll"
 [[ -f "$cached" ]] || fail "no extracted NuGet copy at $cached"
 printf x >> "$cached"
 restore stale-cache
