@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds DENICE's patched CefGlue managed binding (Xilium.CefGlue.dll, package CefGlue.Next.Core 156.8078.80-denice.1)
+# Builds DENICE's patched CefGlue managed binding (Xilium.CefGlue.dll, package CefGlue.Next.Core 156.8078.80-denice.2)
 # from the exact upstream commit plus one reviewed patch (Tim approved 2026-11-29; handoff/linux-cef-paint/AMENDMENT.md).
 # Only the managed C# binding is built. Native CEF and Chromium are not built or changed (cef.runtime.* 156.0.15 stays).
 # Runs the patch's native-layout regression tests, packs deterministically, and records the package's SHA-256.
@@ -26,11 +26,15 @@ UPSTREAM_URL=https://github.com/Deon-Berlin/CefGlue
 UPSTREAM_COMMIT=7b75d2f3cb1da982bad84daceb7cdad8e72219d5
 PATCH="$here/0001-linux-accelerated-paint-planes-inline.patch"
 VERSION_PREFIX=156.8078.80
-VERSION_SUFFIX=denice.1
+# Bump the suffix whenever the built bytes change (patch, build.sh or EXPECTED_DLL_SHA256): NuGet never re-extracts a
+# version it already holds in its global packages folder. Directory.Packages.props pins the same version (checked below).
+VERSION_SUFFIX=denice.2
 PACKAGE="CefGlue.Next.Core.$VERSION_PREFIX-$VERSION_SUFFIX.nupkg"
-# The reproducible identity is the binding assembly: Roslyn's deterministic build gives the same bytes on every run
-# (the .nupkg zip itself carries timestamps). A different hash means the inputs or the pinned SDK changed.
-EXPECTED_DLL_SHA256=38697b700b6344995be8dc84baa56d950a8c601b2cf5ea3e048948489571aec1
+# The reproducible identity is the binding assembly: Roslyn's deterministic build, with the work folder mapped to /_/,
+# gives the same bytes on every host and run (the .nupkg zip itself carries timestamps). A different hash means the
+# inputs or the pinned SDK changed. (ContinuousIntegrationBuild is not set: it replaces PathMap and leaves the absolute
+# PDB path in the assembly. CI run 46209453362 got a different hash on each host; see also the targeting pack below.)
+EXPECTED_DLL_SHA256=3cc9ad5ab3de1a00a9adbcf59034dd4a038d107504e55d026b5c4841a6a458fc
 # The inputs that define the package; the record binds the output to them.
 if command -v sha256sum > /dev/null; then SUM=(sha256sum); else SUM=(shasum -a 256); fi
 inputs() { printf '%s\n%s\n' "$UPSTREAM_URL" "$UPSTREAM_COMMIT"; "${SUM[@]}" "$PATCH" "$here/build.sh" | awk '{print $1}'; }
@@ -43,6 +47,19 @@ verify() {
   dll=$("$(command -v python3 || command -v python)" -c 'import sys,zipfile,hashlib; print(hashlib.sha256(zipfile.ZipFile(sys.argv[1]).read("lib/net10.0/Xilium.CefGlue.dll")).hexdigest())' "$output/$PACKAGE") \
     || die "cannot read Xilium.CefGlue.dll from $output/$PACKAGE"
   [[ "$dll" == "$EXPECTED_DLL_SHA256" ]] || die "Xilium.CefGlue.dll is $dll, not the reproducible $EXPECTED_DLL_SHA256"
+  grep -q "<PackageVersion Include=\"CefGlue.Next.Core\" Version=\"$VERSION_PREFIX-$VERSION_SUFFIX\"" "$repo/Directory.Packages.props" \
+    || die "Directory.Packages.props does not pin CefGlue.Next.Core $VERSION_PREFIX-$VERSION_SUFFIX"
+  # A copy of this exact package already extracted by NuGet must hold the same assembly; NuGet would otherwise keep using
+  # stale bytes under the same version. Replace only that one package folder.
+  local cached
+  cached="$("$DOTNET" nuget locals global-packages --list 2> /dev/null | sed -n 's/^global-packages: //p')"
+  cached="${cached%/}/cefglue.next.core/$VERSION_PREFIX-$VERSION_SUFFIX"
+  if [[ -n "${cached%%/cefglue.next.core/*}" && -f "$cached/lib/net10.0/Xilium.CefGlue.dll" ]]; then
+    if [[ "$("${SUM[@]}" "$cached/lib/net10.0/Xilium.CefGlue.dll" | cut -d' ' -f1)" != "$EXPECTED_DLL_SHA256" ]]; then
+      rm -rf -- "$cached"
+      echo "build.sh: removed a stale NuGet copy of CefGlue.Next.Core $VERSION_PREFIX-$VERSION_SUFFIX at $cached"
+    fi
+  fi
   echo "build.sh: verified $output/$PACKAGE (package $(cut -d' ' -f1 "$output/$PACKAGE.sha256"), Xilium.CefGlue.dll $dll)"
 }
 if $verify_only; then verify; exit 0; fi
@@ -55,14 +72,24 @@ work="$repo/eng/obj/cefglue-src"
 [[ ! -e "$work" ]] || rm -rf -- "$work"
 mkdir -p "$work" "$output"
 git -C "$work" init -q
+# Upstream's bytes exactly, on every host: Git for Windows converts line endings by default, which would change the
+# sources (and the assembly's PDB checksum).
+git -C "$work" config core.autocrlf false
+git -C "$work" config core.eol lf
 git -C "$work" fetch -q --depth 1 "$UPSTREAM_URL" "$UPSTREAM_COMMIT"
 git -C "$work" checkout -q FETCH_HEAD
 [[ "$(git -C "$work" rev-parse HEAD)" == "$UPSTREAM_COMMIT" ]] || die "upstream commit mismatch"
 git -C "$work" apply --check "$PATCH" && git -C "$work" apply "$PATCH"
-"$DOTNET" test "$work/CefGlue.Interop.Tests/CefGlue.Interop.Tests.csproj" -c Release --nologo
+# The same deterministic properties for the test build and the pack, so the tested assembly is the packed one.
+# Each OS's SDK installs its own build of the reference pack, so compiling against it gives a different assembly per host
+# (the PDB id records each reference's MVID). An empty targeting-pack root makes the SDK restore the official
+# Microsoft.NETCore.App.Ref package of the same pinned version from nuget.org, byte-identical everywhere. (Package-
+# pruning data ships in that installed pack, so restore proceeds without it; the binding has no package references.)
+deterministic=(-p:Deterministic=true -p:PathMap="$work=/_/" -p:NetCoreTargetingPackRoot="$work/.nuget-targeting-packs" -p:AllowMissingPrunePackageData=true)
+"$DOTNET" test "$work/CefGlue.Interop.Tests/CefGlue.Interop.Tests.csproj" -c Release --nologo "${deterministic[@]}"
 "$DOTNET" pack "$work/CefGlue/CefGlue.csproj" -c Release --nologo -o "$output" \
   -p:VersionPrefix="$VERSION_PREFIX" -p:VersionSuffix="$VERSION_SUFFIX" \
-  -p:ContinuousIntegrationBuild=true -p:Deterministic=true -p:PathMap="$work=/_/"
+  "${deterministic[@]}"
 cp "$here/LICENSE.txt" "$output/CefGlue-LICENSE.txt"
 ( cd "$output" && "${SUM[@]}" "$PACKAGE" > "$PACKAGE.sha256" )
 inputs > "$output/inputs.txt"
