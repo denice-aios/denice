@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Finds the approved hardware coverage for ONE target and ONE exact source tree, validates where it came from and that
 # every required fixture passed, and extracts it to <out-dir>. Absent or untrusted -> nothing extracted, and
-# eng/coverage-gate.sh then says PENDING wherever the staged GPU policy needs it. Never pools across targets: the
+# eng/coverage-gate.sh gates the per-OS implementation on its ordinary coverage alone. Never pools across targets: the
 # artifact name, its binding.json and the gate all carry the target.
 #
 # Hardware coverage exists only where a GPU runner exists (.github/workflows/desktop-capability.yml): win-x64 and
