@@ -8,7 +8,8 @@ namespace Denice.Tests;
 
 /// <summary>
 /// Starts real <see cref="ApplicationServer"/> attempts for supervisor integration tests and keeps each one, so a test
-/// can stop a real server underneath the supervisor and check that every server it started was released.
+/// can stop a real server underneath the supervisor and check that every server it started was released. Also compiled
+/// into Denice.CrossPlatform.Tests, whose Linux GPU page speech recovery fixture stops a real attempt the same way.
 /// </summary>
 internal sealed class RealApplicationHost : IApplicationHost, IAsyncDisposable
 {
@@ -48,7 +49,12 @@ internal sealed class RealApplicationHost : IApplicationHost, IAsyncDisposable
 
     /// <summary>Creates a host of real servers whose health probes are bounded only by their callers.</summary>
     /// <returns>The host.</returns>
-    internal static RealApplicationHost Create() => new(new ApplicationServer.Host(new FakeTimeProvider()));
+    internal static RealApplicationHost Create() => Create(new FakeTimeProvider());
+
+    /// <summary>Creates a host of real servers on a given clock, which bounds their health probes and closing handshakes.</summary>
+    /// <param name="clock">The servers' clock; the real clock for a fixture that runs in real time.</param>
+    /// <returns>The host.</returns>
+    internal static RealApplicationHost Create(TimeProvider clock) => new(new ApplicationServer.Host(clock));
 
     /// <summary>One real server attempt; disposal reaches the real server exactly once, whoever asks first.</summary>
     internal sealed class Attempt : IRunningApplication
