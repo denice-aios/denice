@@ -572,6 +572,21 @@ jobs:
         run: |
           bash eng/start-linux-gpu-xorg.sh start evidence :99
           echo "DISPLAY=:99" >> "$GITHUB_ENV"
+      - name: Start a PulseAudio null sink for the fixtures (test host only; nothing reaches a device)
+        # GPU run 46222042496: with no sound server on the T4 host, Chromium fell back to ALSA, found no card and used its own
+        # FAKE output, so no page audio reached DENICE and the --record content check could not be evaluated. A user
+        # PulseAudio with only a null sink gives Chromium its Pulse path, which DENICE redirects (as the L2 containers do).
+        if: inputs.linux_check == 'hardware-fixtures'
+        run: |
+          sudo apt-get install -y --no-install-recommends pulseaudio pulseaudio-utils > evidence/pulseaudio-install.txt 2>&1
+          runtime="$RUNNER_TEMP/pulse"; mkdir -p "$runtime"
+          PULSE_RUNTIME_PATH="$runtime" pulseaudio --daemonize=yes --exit-idle-time=-1 --disallow-exit -n \
+            --load="module-native-protocol-unix socket=$runtime/native auth-anonymous=1" \
+            --load="module-null-sink sink_name=denice_null" --load="module-always-sink" --log-target=file:$PWD/evidence/pulseaudio.log
+          for _ in $(seq 1 20); do PULSE_SERVER="unix:$runtime/native" pactl info > /dev/null 2>&1 && break; sleep 0.5; done
+          PULSE_SERVER="unix:$runtime/native" pactl set-default-sink denice_null
+          PULSE_SERVER="unix:$runtime/native" pactl info | tee evidence/pactl-info.txt
+          echo "PULSE_SERVER=unix:$runtime/native" >> "$GITHUB_ENV"
       - name: Prepare native crash backtraces for the fixtures
         # GPU runs 46193280658 and 46197049913: the CEF import child ends in SIGSEGV (exit 139) before CEF's first frame
         # callback reaches DENICE. A core dump of the child, read with gdb, names the faulting library and stack.

@@ -221,7 +221,18 @@ internal sealed class LinuxDesktop : IPlatformDesktop, IPlatformBrowserFrameSink
     {
         ArgumentException.ThrowIfNullOrEmpty(baseDirectory);
         ArgumentNullException.ThrowIfNull(audio);
-        PageSpeech? speech = CreateSpeech(baseDirectory, audio);
+        return Create(baseDirectory, audio, CreateSpeech(baseDirectory, audio));
+    }
+
+    /// <summary>Creates the Linux desktop on a given browser mixer with the given page speech over that mixer.</summary>
+    /// <param name="baseDirectory">The application's base directory, which holds the packaged media runtime the recorder loads.</param>
+    /// <param name="audio">The stopped browser mixer.</param>
+    /// <param name="speech">The page speech over <paramref name="audio"/>, which the run starts and stops, or null for none.</param>
+    /// <returns>The desktop with its browser and audio mixer collaborators.</returns>
+    internal static IPlatformDesktop Create(string baseDirectory, BrowserMixer audio, PageSpeech? speech)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(baseDirectory);
+        ArgumentNullException.ThrowIfNull(audio);
         return new LinuxDesktop(CefPlatformBrowser.Create(audio, speech), audio, speech, baseDirectory);
     }
 

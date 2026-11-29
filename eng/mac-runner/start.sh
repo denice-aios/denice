@@ -25,6 +25,10 @@ if [ ! -x ./run.sh ]; then
   echo "$SHA  actions-runner-osx-x64-$VERSION.tar.gz" | shasum -a 256 -c
   tar xzf "actions-runner-osx-x64-$VERSION.tar.gz"
 fi
+# Jobs must not read the Mac user's shell startup files. BASH_ENV (and ENV for sh) would make every non-interactive
+# bash a job starts source them: run 46280373774 job 141400990740 got "Now using node v22.16.0 (npm v10.9.2)" from the
+# user's ~/.bash_env inside a captured path. The runner, and so every job, starts without them. The files are unchanged.
+unset BASH_ENV ENV
 echo $$ > "$DIR/start.pid"
 trap 'rm -f "$DIR/start.pid"' EXIT
 while :; do

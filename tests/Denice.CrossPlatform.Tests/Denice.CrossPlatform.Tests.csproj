@@ -26,6 +26,12 @@
     <ProjectReference Include="..\Denice.TestHelpers\Denice.TestHelpers.csproj" />
   </ItemGroup>
 
+  <!-- The real application server attempts the supervisor recovery tests stop underneath (Denice.Engine grants this
+       project its internals for it), shared with Denice.Tests rather than copied; compiled on every leg. -->
+  <ItemGroup>
+    <Compile Include="../Denice.Tests/RealApplicationHost.cs" Link="Recovery/RealApplicationHost.cs" />
+  </ItemGroup>
+
   <!-- The real code-signature fixtures (signed with throwaway self-signed certificates by Fixtures/CodeSignature/
        make-fixtures.sh), copied beside the test assembly so CodeSignatureSpecTests reads them from the base directory. -->
   <ItemGroup>
@@ -143,7 +149,7 @@
   </ItemGroup>
 
   <ItemGroup Condition="'$(DeniceDesktopGpuTests)' != 'true' or !$(DenicePlatformRid.StartsWith('linux'))">
-    <Compile Remove="DesktopGpuTests.Linux.cs" />
+    <Compile Remove="DesktopGpuTests.Linux.cs;DesktopGpuTests.SpeechRecovery.Linux.cs" />
   </ItemGroup>
 
   <!-- Hardware fixtures collect coverage with the SAME .runsettings as every other run, sealed into the payload. -->

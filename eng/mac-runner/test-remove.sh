@@ -46,9 +46,10 @@ h=$(newhome stranger); mkdir "$h/actions-runner-denice"; mark "$h/actions-runner
 run "$h"; check "a start.sh-named process outside the folder is not stopped" 'kill -0 $stranger 2>/dev/null' "$h.out"; kill "$stranger" 2>/dev/null
 
 h=$(newhome owned); mkdir "$h/actions-runner-denice" "$h/actions-runner-denice-other"; mark "$h/actions-runner-denice"; touch "$h/actions-runner-denice-other/keep"
+mkdir -p "$h/actions-runner-denice/cache/dotnet/10.0.400" "$h/actions-runner-denice/cache/rustup" "$h/actions-runner-denice/cache/nuget/x/1.0.0"; touch "$h/actions-runner-denice/cache/dotnet/10.0.400/dotnet"
 ( cd "$h/actions-runner-denice" && exec -a "bash eng/mac-runner/start.sh" sleep 60 ) & mine=$!
 sleep 1; run "$h"; rc=$?; sleep 1
-check "the owned folder is removed, its start.sh stopped, the sibling kept" '[ $rc -eq 0 ] && [ ! -e "$h/actions-runner-denice" ] && [ -f "$h/actions-runner-denice-other/keep" ] && ! kill -0 $mine 2>/dev/null' "$h.out"
+check "the owned folder (with its tool cache) is removed, its start.sh stopped, the sibling kept" '[ $rc -eq 0 ] && [ ! -e "$h/actions-runner-denice" ] && [ -f "$h/actions-runner-denice-other/keep" ] && ! kill -0 $mine 2>/dev/null' "$h.out"
 check "the variable and registration cleanup ran through gh" 'grep -q "variable delete DENICE_MAC_INTEL_HEAD" "$h.gh.log"' "$h.gh.log"
 
 echo "test-remove.sh: $failures failure(s); temporary folders left in $ROOT"

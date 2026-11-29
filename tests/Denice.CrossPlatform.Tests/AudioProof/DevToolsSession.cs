@@ -76,6 +76,34 @@ internal sealed class DevToolsSession : IDisposable
         }
     }
 
+    /// <summary>
+    /// Attaches to the service worker of an extension origin, such as the speech extension's, with its Network domain
+    /// enabled, so its events show the worker's WebSocket handshakes with the Origin they send.
+    /// </summary>
+    /// <param name="port">The remote-debugging port.</param>
+    /// <param name="clock">The injected clock.</param>
+    /// <param name="origin">The extension's origin.</param>
+    /// <param name="limit">How long to wait for the target.</param>
+    /// <param name="step">The bound of enabling its Network domain.</param>
+    /// <returns>The session; disposed here if enabling Network fails.</returns>
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Reliability", "CA2000", Justification = "The attached session is returned to the caller, which disposes it; it is disposed here if enabling its Network domain fails.")]
+    internal static async Task<DevToolsSession> AttachServiceWorkerAsync(int port, TimeProvider clock, string origin, TimeSpan limit, TimeSpan step)
+    {
+        string prefix = origin + "/";
+        DevToolsSession worker = await AttachAsync(port, clock, target => string.Equals((string?)target["type"], "service_worker", StringComparison.Ordinal) && ((string?)target["url"] ?? string.Empty).StartsWith(prefix, StringComparison.Ordinal), limit).ConfigureAwait(false);
+        try
+        {
+            _ = await worker.SendAsync("Network.enable", [], step).ConfigureAwait(false);
+        }
+        catch
+        {
+            worker.Dispose();
+            throw;
+        }
+
+        return worker;
+    }
+
     /// <summary>Evaluates an expression with a user gesture and awaits its promise.</summary>
     /// <param name="expression">The expression.</param>
     /// <param name="timeout">The bound.</param>

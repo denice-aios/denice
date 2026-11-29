@@ -202,10 +202,19 @@ jobs:
           # Job-local caches through their own variables (HOME stays the Mac user's; the install and loader tests already
           # use their own temporary HOME): NuGet packages, the .NET CLI's first-run home, XDG caches.
           mkdir -p "$RUNNER_TEMP/nuget" "$RUNNER_TEMP/dotnet-home" "$RUNNER_TEMP/xdg-cache"
-          { echo "NUGET_PACKAGES=$RUNNER_TEMP/nuget/"; echo "DOTNET_CLI_HOME=$RUNNER_TEMP/dotnet-home"
+          { echo "DOTNET_CLI_HOME=$RUNNER_TEMP/dotnet-home"
             echo "XDG_CACHE_HOME=$RUNNER_TEMP/xdg-cache"; echo "DOTNET_CLI_TELEMETRY_OPTOUT=1"; } >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Use the runner's verified tool cache (.NET SDK, Rust toolchain, NuGet packages; Intel runner)
+        # Approved 2026-11-29 (handoff/intel-mac-gpu/CACHE-AMENDMENT.md): PR 18 CI 46225334420 lost three Intel jobs to
+        # host network outages during the per-job downloads. eng/mac-runner/cache.sh verifies every cached file (and
+        # the SDK's published SHA-512 when filling) and refills anything stale or altered. Only tool payloads persist,
+        # in <runner folder>/cache; checkout, build outputs, CARGO_HOME and the other per-job homes stay in _work.
+        if: matrix.rid == 'osx-x64'
+        shell: bash
+        run: bash eng/mac-runner/use-cache.sh "$RUNNER_TEMP" "$GITHUB_PATH" "$GITHUB_ENV"
       - name: Install pinned .NET SDK (official script, same as local)
+        if: matrix.rid != 'osx-x64'
         run: |
           curl -fsSL https://dot.net/v1/dotnet-install.sh -o "$RUNNER_TEMP/dotnet-install.sh"
           bash "$RUNNER_TEMP/dotnet-install.sh" --jsonfile "$GITHUB_WORKSPACE/global.json" --install-dir "$RUNNER_TEMP/dotnet"
@@ -255,19 +264,6 @@ jobs:
         if: matrix.rid == 'osx-arm64'
         shell: bash
         run: eng/rust-checks.sh evidence/rust-coverage-${{ runner.os }}.lcov
-      - name: Install the pinned Rust toolchain into job folders (Intel runner; the layout build needs cargo)
-        # CI 46195034592: "cargo: command not found" on the development Mac. Hosted images ship rustup; this runner must not
-        # use or change the Mac user's own ~/.rustup and ~/.cargo, so rustup and the toolchain pinned in
-        # rust/rust-toolchain.toml go into this job's folders through RUSTUP_HOME and CARGO_HOME (HOME is unchanged).
-        if: matrix.rid == 'osx-x64'
-        shell: bash
-        run: |
-          export RUSTUP_HOME="$RUNNER_TEMP/rustup" CARGO_HOME="$RUNNER_TEMP/cargo"
-          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs -o "$RUNNER_TEMP/rustup-init.sh"
-          sh "$RUNNER_TEMP/rustup-init.sh" -y --no-modify-path --profile minimal --default-toolchain none
-          { echo "RUSTUP_HOME=$RUSTUP_HOME"; echo "CARGO_HOME=$CARGO_HOME"; } >> "$GITHUB_ENV"
-          echo "$CARGO_HOME/bin" >> "$GITHUB_PATH"
-          cd rust && "$CARGO_HOME/bin/rustup" toolchain install && "$CARGO_HOME/bin/cargo" --version
       - name: Build both mac install layouts (loader + versioned entry + Denice Runtime)
         run: |
           # The osx-arm64 leg builds both layouts (it signs, stages and ships both); the Intel leg builds the one its own
@@ -333,6 +329,11 @@ jobs:
           retention-days: 7
       - name: End-to-end loader test on ${{ matrix.rid }} (install, update, loader replacement, fallback; rust/REQUIREMENTS.md E1)
         run: eng/loader-e2e-test.sh ${{ matrix.rid }} "$RUNNER_TEMP/e2e"
+      - name: Development-Mac runner scripts (tool cache verify/refill, owned-folder removal; temporary folders, local stand-ins, no network)
+        if: matrix.rid == 'osx-arm64'
+        run: |
+          bash eng/mac-runner/test-cache.sh
+          bash eng/mac-runner/test-remove.sh
       - name: Install script tests (macOS and the Linux branch; temporary HOME, no network; download verification with a fake cosign; rust/REQUIREMENTS.md I3 I4 I6 I11)
         if: matrix.rid == 'osx-arm64'
         run: eng/install/test-install.sh
