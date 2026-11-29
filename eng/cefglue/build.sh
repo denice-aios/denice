@@ -7,18 +7,19 @@
 # --ensure keeps a verified output as it is and otherwise builds it (the MSBuild restore prerequisite and CI use it).
 # Replace with an upstream fixed release: see eng/cefglue/README.md.
 set -euo pipefail
-usage() { echo 'Usage: build.sh --output DIR [--verify-output | --ensure]'; }
+usage() { echo 'Usage: build.sh --output DIR [--verify-output | --ensure] | build.sh --nuget-copy'; }
 die() { echo "build.sh: $*" >&2; exit 1; }
-output=""; verify_only=false; ensure=false
+output=""; verify_only=false; ensure=false; print_nuget_copy=false
 while (($#)); do
   case "$1" in
     --output) (($# >= 2)) || { usage >&2; exit 2; }; output="$2"; shift 2;;
     --verify-output) verify_only=true; shift;;
     --ensure) ensure=true; shift;;
+    --nuget-copy) print_nuget_copy=true; shift;;
     --help) usage; exit 0;; *) usage >&2; exit 2;;
   esac
 done
-[[ -n "$output" ]] || { usage >&2; exit 2; }
+[[ -n "$output" ]] || $print_nuget_copy || { usage >&2; exit 2; }
 DOTNET="${DOTNET:-dotnet}"   # the pinned SDK (global.json); a job that installs .NET elsewhere passes its path
 here=$(cd "$(dirname "$0")" && pwd -P)
 repo=$(cd "$here/../.." && pwd -P)
@@ -39,6 +40,16 @@ EXPECTED_DLL_SHA256=e4e23d5399587483f795946152a0e14135b7764b2a441d7cb2498cde1501
 if command -v sha256sum > /dev/null; then SUM=(sha256sum); else SUM=(shasum -a 256); fi
 inputs() { printf '%s\n%s\n' "$UPSTREAM_URL" "$UPSTREAM_COMMIT"; "${SUM[@]}" "$PATCH" "$here/build.sh" | awk '{print $1}'; }
 
+# The folder NuGet extracts this package version to, as a path this shell can test (on Windows, `dotnet nuget locals`
+# prints C:\...; run 46216571741 job 141202209975: Git Bash could not see it). Empty when NuGet reports no folder.
+nuget_copy() {
+  local root
+  root="$("$DOTNET" nuget locals global-packages --list 2> /dev/null | sed -n 's/^global-packages: //p' | tr -d '\r')"
+  [[ -n "$root" ]] || return 0
+  if command -v cygpath > /dev/null; then root="$(cygpath -u "$root")"; fi
+  echo "${root%/}/cefglue.next.core/$VERSION_PREFIX-$VERSION_SUFFIX"
+}
+
 verify() {
   [[ -f "$output/$PACKAGE" && -f "$output/$PACKAGE.sha256" && -f "$output/inputs.txt" ]] || die "$output has no complete patched CefGlue package; run eng/cefglue/build.sh --output $output"
   diff -q <(inputs) "$output/inputs.txt" > /dev/null || die "$output was built from different inputs (upstream commit, patch or build.sh changed); rebuild"
@@ -52,9 +63,8 @@ verify() {
   # A copy of this exact package already extracted by NuGet must hold the same assembly; NuGet would otherwise keep using
   # stale bytes under the same version. Replace only that one package folder.
   local cached
-  cached="$("$DOTNET" nuget locals global-packages --list 2> /dev/null | sed -n 's/^global-packages: //p')"
-  cached="${cached%/}/cefglue.next.core/$VERSION_PREFIX-$VERSION_SUFFIX"
-  if [[ -n "${cached%%/cefglue.next.core/*}" && -f "$cached/lib/net10.0/Xilium.CefGlue.dll" ]]; then
+  cached="$(nuget_copy)"
+  if [[ -n "$cached" && -f "$cached/lib/net10.0/Xilium.CefGlue.dll" ]]; then
     if [[ "$("${SUM[@]}" "$cached/lib/net10.0/Xilium.CefGlue.dll" | cut -d' ' -f1)" != "$EXPECTED_DLL_SHA256" ]]; then
       rm -rf -- "$cached"
       echo "build.sh: removed a stale NuGet copy of CefGlue.Next.Core $VERSION_PREFIX-$VERSION_SUFFIX at $cached"
@@ -62,6 +72,7 @@ verify() {
   fi
   echo "build.sh: verified $output/$PACKAGE (package $(cut -d' ' -f1 "$output/$PACKAGE.sha256"), Xilium.CefGlue.dll $dll)"
 }
+if $print_nuget_copy; then nuget_copy; exit 0; fi
 if $verify_only; then verify; exit 0; fi
 if $ensure && ( verify ) 2> /dev/null; then exit 0; fi
 # The binding's own build must not re-enter DENICE's restore prerequisite (eng/cefglue/cefglue.targets).

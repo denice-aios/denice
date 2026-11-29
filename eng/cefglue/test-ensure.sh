@@ -20,8 +20,7 @@ restore stale;     rebuilt || fail "stale inputs: the package was not rebuilt"; 
 printf x >> "$package"
 restore tampered;  rebuilt || fail "tampered package: the package was not rebuilt";    check "tampered package: rebuilt"
 restore valid;     ! rebuilt || fail "valid package: rebuilt although it was valid";   check "valid package: kept"
-cached="$(dotnet nuget locals global-packages --list | sed -n 's/^global-packages: //p')"
-cached="${cached%/}/cefglue.next.core/156.8078.80-denice.3/lib/net10.0/Xilium.CefGlue.dll"
+cached="$(bash "$here/build.sh" --nuget-copy | tail -1)/lib/net10.0/Xilium.CefGlue.dll"   # the last line: a login shell may print first
 [[ -f "$cached" ]] || fail "no extracted NuGet copy at $cached"
 printf x >> "$cached"
 restore stale-cache
