@@ -2,6 +2,7 @@
 
 using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.Marshalling;
+using Denice.CrossPlatform.Browser;
 
 namespace Denice.CrossPlatform.Windows.Browser;
 
@@ -37,7 +38,7 @@ internal sealed unsafe partial class RedirectingDevice : IMMDevice, IMMEndpoint
             return ComNative.Ok;
         }
 
-        RedirectionDiagnostics.Note($"IMMDevice.Activate {*iid} on {_id} -> real device");
+        AudioTrace.Note($"IMMDevice.Activate {*iid} on {_id} -> real device");
         return _real.Activate(iid, context, parameters, instance);
     }
 
@@ -72,14 +73,14 @@ internal sealed unsafe partial class RedirectingDevice : IMMDevice, IMMEndpoint
     internal static bool TryActivateClient(Guid* iid, string id, TimeProvider clock, nint* instance)
     {
         Guid asked = *iid;
-        RedirectionDiagnostics.Count("IMMDevice.Activate " + asked);
+        AudioTrace.Count("IMMDevice.Activate " + asked);
         if (asked != typeof(IAudioClient).GUID)
         {
             return false;
         }
 
-        RedirectionDiagnostics.Count("DENICE IAudioClient activations");
-        RedirectionDiagnostics.Note("IMMDevice.Activate IAudioClient on " + id + " -> DENICE client");
+        AudioTrace.Count("DENICE IAudioClient activations");
+        AudioTrace.Note("IMMDevice.Activate IAudioClient on " + id + " -> DENICE client");
         *instance = ComNative.Expose(new WasapiRedirectedClient(clock, id), asked);
         return true;
     }

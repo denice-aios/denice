@@ -1,6 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System.Runtime.InteropServices;
+using Denice.CrossPlatform.Browser;
 
 namespace Denice.CrossPlatform.Windows.Browser;
 
@@ -77,7 +78,7 @@ internal sealed unsafe partial class PeImports
         nint original = *(nint*)slot;
         *(nint*)slot = replacement;
         _ = VirtualProtect(slot, (nuint)sizeof(nint), previous, &previous);
-        RedirectionDiagnostics.Note($"patched {key} slot 0x{slot:x} (was 0x{original:x}, unresolved delay-load thunk={_table.IsInside(Module, original)})");
+        AudioTrace.Note($"patched {key} slot 0x{slot:x} (was 0x{original:x}, unresolved delay-load thunk={_table.IsInside(Module, original)})");
         return original;
     }
 

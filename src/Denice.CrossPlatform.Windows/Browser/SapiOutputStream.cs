@@ -35,7 +35,7 @@ internal sealed unsafe partial class SapiOutputStream : ISpStreamFormat
     {
         *formatId = WaveFormatEx;
         *format = ComNative.TaskFormat(MixerCore.SampleRate, 1, 16, false);
-        RedirectionDiagnostics.Count("ISpStreamFormat.GetFormat");
+        AudioTrace.Count("ISpStreamFormat.GetFormat");
         return ComNative.Ok;
     }
 
@@ -51,7 +51,7 @@ internal sealed unsafe partial class SapiOutputStream : ISpStreamFormat
 
         long end = _mixer.SpeechFramesQueued + frames;
         _mixer.QueueSpeech(samples);
-        RedirectionDiagnostics.Count("SAPI speech frames written", frames);
+        AudioTrace.Count("SAPI speech frames written", frames);
         long started = _clock.GetTimestamp();
         while (_mixer.SpeechFramesDone < end - PeriodFrames && _clock.GetElapsedTime(started) < TimeSpan.FromSeconds(5))
         {

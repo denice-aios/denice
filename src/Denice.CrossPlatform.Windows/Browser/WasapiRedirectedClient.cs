@@ -58,7 +58,7 @@ internal sealed unsafe partial class WasapiRedirectedClient : IAudioClient, IAud
     /// <inheritdoc />
     public int Initialize(int shareMode, uint flags, long bufferDuration, long periodicity, nint format, Guid* session)
     {
-        RedirectionDiagnostics.Count("IAudioClient.Initialize");
+        AudioTrace.Count("IAudioClient.Initialize");
         if (_bufferFrames != 0)
         {
             return AlreadyInitialized;
@@ -66,7 +66,7 @@ internal sealed unsafe partial class WasapiRedirectedClient : IAudioClient, IAud
 
         if (shareMode != 0 || !ReadFormat(format))
         {
-            RedirectionDiagnostics.Note($"IAudioClient.Initialize refused: share mode {shareMode}, {DescribeFormat(format)}");
+            AudioTrace.Note($"IAudioClient.Initialize refused: share mode {shareMode}, {DescribeFormat(format)}");
             return UnsupportedFormat;
         }
 
@@ -76,7 +76,7 @@ internal sealed unsafe partial class WasapiRedirectedClient : IAudioClient, IAud
         _bufferFrames = (uint)Math.Clamp(bufferDuration * MixerCore.SampleRate / 10_000_000, MinimumBufferFrames, MixerCore.SampleRate);
         _ring.PrebufferFrames = MinimumBufferFrames / 2;
         _buffer = Marshal.AllocHGlobal((int)_bufferFrames * _channels * (_bits / 8));
-        RedirectionDiagnostics.Note($"IAudioClient.Initialize on {_device}: flags 0x{flags:x} (event-driven={(flags & EventCallback) != 0}), buffer {bufferDuration} -> {_bufferFrames} frames, period {periodicity}, {DescribeFormat(format)}");
+        AudioTrace.Note($"IAudioClient.Initialize on {_device}: flags 0x{flags:x} (event-driven={(flags & EventCallback) != 0}), buffer {bufferDuration} -> {_bufferFrames} frames, period {periodicity}, {DescribeFormat(format)}");
         Mixer?.Register(this);
         return ComNative.Ok;
     }
@@ -111,7 +111,7 @@ internal sealed unsafe partial class WasapiRedirectedClient : IAudioClient, IAud
         }
 
         bool supported = shareMode == 0 && IsMixable(format);
-        RedirectionDiagnostics.Note($"IAudioClient.IsFormatSupported {DescribeFormat(format)} -> {supported}");
+        AudioTrace.Note($"IAudioClient.IsFormatSupported {DescribeFormat(format)} -> {supported}");
         return supported ? ComNative.Ok : UnsupportedFormat;
     }
 
@@ -142,7 +142,7 @@ internal sealed unsafe partial class WasapiRedirectedClient : IAudioClient, IAud
     public int Start()
     {
         _started = true;
-        RedirectionDiagnostics.Note("IAudioClient.Start on " + _device);
+        AudioTrace.Note("IAudioClient.Start on " + _device);
         return ComNative.Ok;
     }
 
@@ -178,14 +178,14 @@ internal sealed unsafe partial class WasapiRedirectedClient : IAudioClient, IAud
     {
         *service = 0;
         Guid asked = *iid;
-        RedirectionDiagnostics.Count("IAudioClient.GetService " + asked);
+        AudioTrace.Count("IAudioClient.GetService " + asked);
         if (asked == typeof(IAudioRenderClient).GUID || asked == typeof(IAudioClock).GUID)
         {
             *service = ComNative.Expose(this, asked);
             return ComNative.Ok;
         }
 
-        RedirectionDiagnostics.Note("IAudioClient.GetService E_NOINTERFACE for " + asked);
+        AudioTrace.Note("IAudioClient.GetService E_NOINTERFACE for " + asked);
         return ComNative.NoInterface;
     }
 
@@ -223,7 +223,7 @@ internal sealed unsafe partial class WasapiRedirectedClient : IAudioClient, IAud
         }
         else
         {
-            RedirectionDiagnostics.Count("ReleaseBuffer AUDCLNT_BUFFERFLAGS_SILENT");
+            AudioTrace.Count("ReleaseBuffer AUDCLNT_BUFFERFLAGS_SILENT");
         }
 
         NoteReleased(left, right);

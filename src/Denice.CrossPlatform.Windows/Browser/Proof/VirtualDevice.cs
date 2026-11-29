@@ -1,6 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System.Runtime.InteropServices.Marshalling;
+using Denice.CrossPlatform.Browser;
 
 namespace Denice.CrossPlatform.Windows.Browser;
 
@@ -27,7 +28,7 @@ internal sealed unsafe partial class VirtualDevice : IMMDevice, IMMEndpoint, IPr
             return ComNative.Ok;
         }
 
-        RedirectionDiagnostics.Note($"IMMDevice.Activate {*iid} on {RedirectingEnumerator.VirtualId} -> E_NOINTERFACE (virtual)");
+        AudioTrace.Note($"IMMDevice.Activate {*iid} on {RedirectingEnumerator.VirtualId} -> E_NOINTERFACE (virtual)");
         *instance = 0;
         return ComNative.NoInterface;
     }

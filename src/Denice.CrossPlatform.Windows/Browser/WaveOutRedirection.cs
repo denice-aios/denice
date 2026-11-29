@@ -53,7 +53,7 @@ internal static unsafe class WaveOutRedirection
     [UnmanagedCallersOnly]
     private static uint GetNumDevs()
     {
-        RedirectionDiagnostics.Count("waveOutGetNumDevs");
+        AudioTrace.Count("waveOutGetNumDevs");
         return 1;
     }
 
@@ -63,7 +63,7 @@ internal static unsafe class WaveOutRedirection
         WaveFormat wave = WaveFormat.Read(new ReadOnlySpan<byte>((void*)format, WaveFormat.SizeOf(*(ushort*)format)));
         int channels = wave.Channels;
         int bits = wave.Bits;
-        RedirectionDiagnostics.Note($"waveOutOpen device {device} flags 0x{flags:x}: {wave.Describe()}");
+        AudioTrace.Note($"waveOutOpen device {device} flags 0x{flags:x}: {wave.Describe()}");
         if (!wave.IsMixable(MixerCore.SampleRate))
         {
             // Mixing another rate or layout unconverted would play it wrongly, so the stream is refused and reported.
@@ -76,7 +76,7 @@ internal static unsafe class WaveOutRedirection
             return Ok;
         }
 
-        RedirectionDiagnostics.Count("waveOutOpen (redirected)");
+        AudioTrace.Count("waveOutOpen (redirected)");
         var source = new WaveOutSource(channels, bits, (flags & CallbackTypeMask) == CallbackEvent ? callback : 0);
         nint id = Marshal.AllocHGlobal(8);
         lock (Gate)
@@ -161,7 +161,7 @@ internal static unsafe class WaveOutRedirection
             {
                 context?.Mixer.Unregister(source);
                 Marshal.FreeHGlobal(handle);
-                RedirectionDiagnostics.Note($"waveOutClose: frames mixed {source.Ring.Mixed}");
+                AudioTrace.Note($"waveOutClose: frames mixed {source.Ring.Mixed}");
             }
         }
         finally

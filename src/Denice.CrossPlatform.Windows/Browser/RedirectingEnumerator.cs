@@ -1,6 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System.Runtime.InteropServices.Marshalling;
+using Denice.CrossPlatform.Browser;
 
 // S3251: the virtual endpoint hooks are implemented only by the redirection proof build; normal builds use the real endpoints.
 #pragma warning disable S3251
@@ -41,7 +42,7 @@ internal sealed unsafe partial class RedirectingEnumerator : IMMDeviceEnumerator
     public int GetDefaultAudioEndpoint(int flow, int role, nint* endpoint)
     {
         int status = _real.GetDefaultAudioEndpoint(flow, role, endpoint);
-        RedirectionDiagnostics.Note($"IMMDeviceEnumerator.GetDefaultAudioEndpoint flow {flow} role {role} -> 0x{status:x8}");
+        AudioTrace.Note($"IMMDeviceEnumerator.GetDefaultAudioEndpoint flow {flow} role {role} -> 0x{status:x8}");
         if (flow != Render)
         {
             return status;
@@ -56,7 +57,7 @@ internal sealed unsafe partial class RedirectingEnumerator : IMMDeviceEnumerator
     public int GetDevice(nint id, nint* device)
     {
         string name = id == 0 ? string.Empty : new string((char*)id);
-        RedirectionDiagnostics.Note("IMMDeviceEnumerator.GetDevice " + name);
+        AudioTrace.Note("IMMDeviceEnumerator.GetDevice " + name);
         bool supplied = false;
         SupplyVirtualDevice(name, device, ref supplied);
         if (supplied)
@@ -98,7 +99,7 @@ internal sealed unsafe partial class RedirectingEnumerator : IMMDeviceEnumerator
         string name = id[0] == 0 ? string.Empty : new string((char*)id[0]);
         *device = ComNative.Expose(new RedirectingDevice(wrapped, name, _clock), typeof(IMMDevice).GUID);
         _ = ComNative.Release(real);
-        RedirectionDiagnostics.Count("render endpoints wrapped");
+        AudioTrace.Count("render endpoints wrapped");
         return ComNative.Ok;
     }
 

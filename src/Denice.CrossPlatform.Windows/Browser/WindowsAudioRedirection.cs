@@ -48,7 +48,7 @@ internal static unsafe partial class WindowsAudioRedirection
         WasapiRedirectedClient.Mixer = target;
         WaveOutRedirection.Use(context);
         PeImports cef = PeImports.Find("libcef.dll");
-        RedirectionDiagnostics.Note($"libcef.dll at 0x{cef.Module:x}, size 0x{cef.Size:x}, {cef.Keys.Count()} import slots");
+        AudioTrace.Note($"libcef.dll at 0x{cef.Module:x}, size 0x{cef.Size:x}, {cef.Keys.Count()} import slots");
         realCoGetClassObject = NativeLibrary.GetExport(NativeLibrary.Load("ole32.dll"), "CoGetClassObject");
         _ = cef.Patch("delay:ole32.dll!CoCreateInstance", (nint)(delegate* unmanaged<Guid*, nint, uint, Guid*, nint*, int>)&CoCreateInstance);
         _ = cef.Patch("delay:ole32.dll!CoGetClassObject", (nint)(delegate* unmanaged<Guid*, uint, nint, Guid*, nint*, int>)&CoGetClassObject);
@@ -73,7 +73,7 @@ internal static unsafe partial class WindowsAudioRedirection
     internal static int CreateInstance(RedirectionContext context, Guid* clsid, nint outer, uint classContext, Guid* iid, nint* instance)
     {
         Guid created = *clsid;
-        RedirectionDiagnostics.Count("libcef CoCreateInstance " + created);
+        AudioTrace.Count("libcef CoCreateInstance " + created);
         try
         {
             if (created == DeviceEnumerator)
@@ -92,7 +92,7 @@ internal static unsafe partial class WindowsAudioRedirection
         catch (Exception error)
         {
             context.Mixer.Fail("Browser audio redirection CoCreateInstance failed: " + error.Message);
-            RedirectionDiagnostics.Note("FAILED CoCreateInstance: " + error);
+            AudioTrace.Note("FAILED CoCreateInstance: " + error);
             return ComNative.Failed;
         }
     }
@@ -102,7 +102,7 @@ internal static unsafe partial class WindowsAudioRedirection
     /// <param name="clsid">The class asked for.</param>
     internal static void CheckClassObject(RedirectionContext context, Guid clsid)
     {
-        RedirectionDiagnostics.Count("libcef CoGetClassObject " + clsid);
+        AudioTrace.Count("libcef CoGetClassObject " + clsid);
         if (clsid == DeviceEnumerator || clsid == SpVoice)
         {
             context.Mixer.Fail($"Chromium asked CoGetClassObject for {clsid}; that path is not redirected, so its audio would play outside the mix.");
@@ -113,7 +113,7 @@ internal static unsafe partial class WindowsAudioRedirection
     {
         if (cef.Slot(key) == 0)
         {
-            RedirectionDiagnostics.Note("absent import " + key);
+            AudioTrace.Note("absent import " + key);
             return;
         }
 
@@ -133,8 +133,8 @@ internal static unsafe partial class WindowsAudioRedirection
         var wrapper = new RedirectingEnumerator(ComNative.Wrap<IMMDeviceEnumerator>(real), context.Clock);
         _ = ComNative.Release(real);
         *instance = ComNative.Expose(wrapper, *iid);
-        RedirectionDiagnostics.Count("MMDeviceEnumerator wrapped");
-        RedirectionDiagnostics.Note($"CoCreateInstance(MMDeviceEnumerator, {*iid}) -> DENICE enumerator");
+        AudioTrace.Count("MMDeviceEnumerator wrapped");
+        AudioTrace.Note($"CoCreateInstance(MMDeviceEnumerator, {*iid}) -> DENICE enumerator");
         return *instance == 0 ? ComNative.NoInterface : ComNative.Ok;
     }
 
@@ -153,8 +153,8 @@ internal static unsafe partial class WindowsAudioRedirection
         int status = ComNative.Call(voice, 13, stream, 0);
         _ = ComNative.Release(stream);
         _ = ComNative.Release(voice);
-        RedirectionDiagnostics.Count("SpVoice SetOutput");
-        RedirectionDiagnostics.Note($"CoCreateInstance(SpVoice): ISpVoice::SetOutput(DENICE 48 kHz 16-bit mono stream, FALSE) -> 0x{status:x8}");
+        AudioTrace.Count("SpVoice SetOutput");
+        AudioTrace.Note($"CoCreateInstance(SpVoice): ISpVoice::SetOutput(DENICE 48 kHz 16-bit mono stream, FALSE) -> 0x{status:x8}");
         if (status != ComNative.Ok)
         {
             context.Mixer.Fail($"ISpVoice::SetOutput failed with 0x{status:x8}; page speech would play outside the mix.");

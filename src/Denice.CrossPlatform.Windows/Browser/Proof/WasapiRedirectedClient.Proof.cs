@@ -3,6 +3,7 @@
 using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Text;
+using Denice.CrossPlatform.Browser;
 
 namespace Denice.CrossPlatform.Windows.Browser;
 
@@ -21,7 +22,7 @@ internal sealed partial class WasapiRedirectedClient
 
     partial void NoteStopped()
     {
-        RedirectionDiagnostics.Note($"IAudioClient.Stop on {_device} at {HostMilliseconds():F1} ms: {Accounting()}, underruns {_ring.Underruns}");
+        AudioTrace.Note($"IAudioClient.Stop on {_device} at {HostMilliseconds():F1} ms: {Accounting()}, underruns {_ring.Underruns}");
         long calls = Interlocked.Read(ref _positionCalls);
         long first = Math.Max(0, calls - PositionHistory);
         var lines = new StringBuilder();
@@ -31,11 +32,11 @@ internal sealed partial class WasapiRedirectedClient
             _ = lines.Append(CultureInfo.InvariantCulture, $"\n  GetPosition #{call} at {answer.HostMilliseconds:F1} ms: position {answer.Position}, counter {answer.CounterMilliseconds:F1} ms, written {answer.Written}, queued {answer.Queued}");
         }
 
-        RedirectionDiagnostics.Note($"IAudioClient.GetPosition history on {_device} ({calls} calls, last {calls - first}):{lines}");
+        AudioTrace.Note($"IAudioClient.GetPosition history on {_device} ({calls} calls, last {calls - first}):{lines}");
     }
 
     partial void NoteReset() =>
-        RedirectionDiagnostics.Note($"IAudioClient.Reset on {_device} at {HostMilliseconds():F1} ms: discarded {_ring.Pending} queued frames ({_ring.PendingSounding} sounding); {Accounting()}");
+        AudioTrace.Note($"IAudioClient.Reset on {_device} at {HostMilliseconds():F1} ms: discarded {_ring.Pending} queued frames ({_ring.PendingSounding} sounding); {Accounting()}");
 
     partial void NoteReleased(float[] left, float[] right)
     {

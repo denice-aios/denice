@@ -1,6 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System.Runtime.InteropServices.Marshalling;
+using Denice.CrossPlatform.Browser;
 
 namespace Denice.CrossPlatform.Windows.Browser;
 
@@ -31,12 +32,12 @@ internal sealed unsafe partial class RedirectingEnumerator
 
         uint count = counted[0];
 
-        RedirectionDiagnostics.Note($"IMMDeviceEnumerator.EnumAudioEndpoints flow {flow} mask 0x{stateMask:x} -> 0x{status:x8}, {count} real endpoints");
+        AudioTrace.Note($"IMMDeviceEnumerator.EnumAudioEndpoints flow {flow} mask 0x{stateMask:x} -> 0x{status:x8}, {count} real endpoints");
         if (flow is Render or All && count == 0 && (stateMask & 1) != 0)
         {
             _ = ComNative.Release(*devices);
             *devices = ComNative.Expose(new VirtualCollection(this), typeof(IMMDeviceCollection).GUID);
-            RedirectionDiagnostics.Count("virtual endpoint supplied in EnumAudioEndpoints");
+            AudioTrace.Count("virtual endpoint supplied in EnumAudioEndpoints");
             status = ComNative.Ok;
         }
     }
@@ -45,7 +46,7 @@ internal sealed unsafe partial class RedirectingEnumerator
     {
         if (status == ComNative.NotFound)
         {
-            RedirectionDiagnostics.Count("virtual endpoint supplied as default");
+            AudioTrace.Count("virtual endpoint supplied as default");
             *endpoint = Virtual();
             status = ComNative.Ok;
             supplied = true;

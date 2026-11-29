@@ -53,6 +53,8 @@
   <ItemGroup>
     <Compile Include="../Denice.CrossPlatform.Linux/Browser/Shared/RedirectedRing.cs" Link="Browser/Shared/RedirectedRing.cs" />
     <Compile Include="../Denice.CrossPlatform.Linux/Browser/Shared/BrowserMixer.cs" Link="Browser/Shared/BrowserMixer.cs" />
+    <!-- The redirection's call trace: each call is removed from normal builds and writes the proof log in the proof build. -->
+    <Compile Include="../Denice.CrossPlatform.Linux/Browser/Shared/AudioTrace.cs" Link="Browser/Shared/AudioTrace.cs" />
   </ItemGroup>
 
   <!-- The compile-selected browser-audio redirection proof (DeniceAudioRedirectionProof, windows-linux-audio-proof.md):
