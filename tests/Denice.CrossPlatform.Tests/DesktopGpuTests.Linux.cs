@@ -264,6 +264,9 @@ public sealed class DesktopGpuTests
         Assert.InRange(audio.FirstMediaSeconds, 0, 0.05);
         Assert.False(video.StartsWithEmptyEdit, "The video track starts after the audio: " + video);
         Assert.True(video.DurationSeconds >= 2.5, "The recording is shorter than its duration: " + video);
+
+        // The recording is the presented frame at the window's pixel size; the fixture's window opens at 1024x768.
+        Assert.True(video.Width == OrbScene.Width && video.Height == OrbScene.Height, "The recording is not at the window's pixel size: " + video);
         Assert.True(Math.Abs(audio.DurationSeconds - video.DurationSeconds) <= 0.1, "The audio track does not cover the video: " + audio + " / " + video);
         services.Console.WriteLine(string.Create(CultureInfo.InvariantCulture, $"Speaker cycles with the tone: {speakers.AudibleCycles} of {speakers.Cycles}. Decoding the AAC track to compare it with the speakers' samples is not tested here."));
     }
@@ -566,10 +569,10 @@ public sealed class DesktopGpuTests
     }
 
     /// <summary>One track of an MP4 file, read from its moov box: the handler, media duration and first edit.</summary>
-    private sealed record Mp4Track(string Handler, double DurationSeconds, bool StartsWithEmptyEdit, double FirstMediaSeconds)
+    private sealed record Mp4Track(string Handler, int Width, int Height, double DurationSeconds, bool StartsWithEmptyEdit, double FirstMediaSeconds)
     {
         /// <inheritdoc />
-        public override string ToString() => string.Create(CultureInfo.InvariantCulture, $"{Handler} {DurationSeconds:F3} s, empty first edit {StartsWithEmptyEdit}, media start {FirstMediaSeconds:F3} s");
+        public override string ToString() => string.Create(CultureInfo.InvariantCulture, $"{Handler} {Width}x{Height} {DurationSeconds:F3} s, empty first edit {StartsWithEmptyEdit}, media start {FirstMediaSeconds:F3} s");
 
         /// <summary>Reads every track of a complete MP4 file.</summary>
         /// <param name="file">The file's bytes.</param>
@@ -587,6 +590,10 @@ public sealed class DesktopGpuTests
 
                 ReadOnlyMemory<byte> trak = box.Body;
 
+                // The track header ends with its presentation width and height in 16.16 fixed point.
+                ReadOnlySpan<byte> tkhd = (Child(trak, "tkhd") ?? throw new InvalidDataException("An MP4 track has no header.")).Span;
+                int width = (int)(BinaryPrimitives.ReadUInt32BigEndian(tkhd[^8..]) >> 16);
+                int height = (int)(BinaryPrimitives.ReadUInt32BigEndian(tkhd[^4..]) >> 16);
                 ReadOnlyMemory<byte> mdia = Child(trak, "mdia") ?? throw new InvalidDataException("An MP4 track has no mdia box.");
                 ReadOnlySpan<byte> hdlr = (Child(mdia, "hdlr") ?? throw new InvalidDataException("An MP4 track has no handler.")).Span;
                 ReadOnlySpan<byte> mdhd = (Child(mdia, "mdhd") ?? throw new InvalidDataException("An MP4 track has no media header.")).Span;
@@ -609,7 +616,7 @@ public sealed class DesktopGpuTests
                 }
 
                 string handler = Encoding.ASCII.GetString(hdlr.Slice(8, 4));
-                tracks.Add(new Mp4Track(handler, duration / (double)timescale, emptyEdit, emptyEdit ? 0 : firstMedia / (double)timescale));
+                tracks.Add(new Mp4Track(handler, width, height, duration / (double)timescale, emptyEdit, emptyEdit ? 0 : firstMedia / (double)timescale));
             }
 
             return tracks;

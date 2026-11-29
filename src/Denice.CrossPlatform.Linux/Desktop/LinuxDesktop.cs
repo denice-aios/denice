@@ -14,8 +14,11 @@ namespace Denice.CrossPlatform.Linux.Desktop;
 
 /// <summary>
 /// Coordinates X11, EGL composition, the optional hardware recorder, the browser audio mixer and the stock CEF browser
-/// lifetime. While recording, each frame is composed into a fixed-size owned texture that is presented in the window and
-/// submitted to the recorder with its 60 Hz slot time from the recorder's origin, the origin the audio track also uses.
+/// lifetime. While recording, each frame is drawn exactly as without recording, at the window's pixel size, into an owned
+/// texture that is presented 1:1 in the window and submitted to the recorder with its 60 Hz slot time from the recorder's
+/// origin, the origin the audio track also uses. CUDA reads only GLES textures, never the EGL window surface, so the
+/// presented frame lives in a texture while recording. The encoder's size is fixed when the recording starts, at the
+/// window's even-aligned pixel size (as on macOS); a frame of another size, after a resize, is aspect-fitted into it.
 /// </summary>
 internal sealed class LinuxDesktop : IPlatformDesktop, IPlatformBrowserFrameSink, IPlatformBrowserAudioSink, IDisposable
 {
@@ -30,8 +33,10 @@ internal sealed class LinuxDesktop : IPlatformDesktop, IPlatformBrowserFrameSink
     private LinuxSharedFrame? _main;
     private LinuxSharedFrame? _popup;
     private OrbScene? _scene;
-    private LinuxOwnedTexture? _composition;
+    private LinuxOwnedTexture? _presentation;
+    private LinuxOwnedTexture? _resizedFrame;
     private LinuxVideoRecorder? _recorder;
+    private SKSizeI _recordingSize;
     private SKRect _mainVisible;
     private SKRect _popupVisible;
     private SKRect _popupDestination;
@@ -61,7 +66,7 @@ internal sealed class LinuxDesktop : IPlatformDesktop, IPlatformBrowserFrameSink
     public string? LastAudioError => _recorderAudio.AudioError;
 
     /// <inheritdoc />
-    public string LastFrameStatistics => string.Create(CultureInfo.InvariantCulture, $"Renderer: {_renderer}. Presented {_frames} frames; copied {_imports} CEF DMA-BUF frames. Recorded {_recordedFrames} video frames; skipped {_skippedRecordingFrames} while the encoder was busy. Browser audio: {(LastAudioError is { } audioError ? "FAILED: " + audioError : "no failures.")}");
+    public string LastFrameStatistics => string.Create(CultureInfo.InvariantCulture, $"Renderer: {_renderer}. Presented {_frames} frames; copied {_imports} CEF DMA-BUF frames. Recorded {_recordedFrames} video frames at {_recordingSize.Width}x{_recordingSize.Height}; skipped {_skippedRecordingFrames} while the encoder was busy. Browser audio: {(LastAudioError is { } audioError ? "FAILED: " + audioError : "no failures.")}");
 
     /// <inheritdoc />
     public int Run(IApplicationSession application, string? recordingPath, double? durationSeconds, TimeProvider clock, string browserCachePath, int browserDebugPort, TimeSpan browserGpuCopyTimeout)
@@ -127,13 +132,15 @@ internal sealed class LinuxDesktop : IPlatformDesktop, IPlatformBrowserFrameSink
         }
 
         _recorder?.Dispose();
-        _composition?.Dispose();
+        _resizedFrame?.Dispose();
+        _presentation?.Dispose();
         _scene?.Dispose();
         _main?.Dispose();
         _popup?.Dispose();
         _graphics?.Dispose();
         _recorder = null;
-        _composition = null;
+        _resizedFrame = null;
+        _presentation = null;
         _scene = null;
         _main = null;
         _popup = null;
@@ -213,13 +220,21 @@ internal sealed class LinuxDesktop : IPlatformDesktop, IPlatformBrowserFrameSink
 
     private static ulong FrameTime(long frameIndex) => checked((ulong)frameIndex * NanosecondsPerSecond / FramesPerSecond);
 
-    /// <summary>Clears the window and maps the scene's fixed coordinates into it, centered and aspect-fitted.</summary>
-    private static void FitScene(SKCanvas canvas, SKSizeI size)
+    /// <summary>Clears a target and maps a source's coordinates into it, centered and aspect-fitted.</summary>
+    private static void Fit(SKCanvas canvas, float sourceWidth, float sourceHeight, SKSizeI target)
     {
         canvas.Clear(SKColors.Black);
-        float scale = Math.Min(size.Width / (float)OrbScene.Width, size.Height / (float)OrbScene.Height);
-        canvas.Translate((size.Width - (OrbScene.Width * scale)) / 2, (size.Height - (OrbScene.Height * scale)) / 2);
+        float scale = Math.Min(target.Width / sourceWidth, target.Height / sourceHeight);
+        canvas.Translate((target.Width - (sourceWidth * scale)) / 2, (target.Height - (sourceHeight * scale)) / 2);
         canvas.Scale(scale);
+    }
+
+    /// <summary>The window's pixel size aligned up to the even dimensions H.264 chroma requires, as on macOS.</summary>
+    private static SKSizeI EncoderAligned(SKSizeI size)
+    {
+        int width = Math.Max(2, size.Width);
+        int height = Math.Max(2, size.Height);
+        return new SKSizeI(width + (width & 1), height + (height & 1));
     }
 
     private void ResetRun()
@@ -230,12 +245,13 @@ internal sealed class LinuxDesktop : IPlatformDesktop, IPlatformBrowserFrameSink
         _lastFrame = -1;
         _recordedFrames = 0;
         _skippedRecordingFrames = 0;
+        _recordingSize = default;
         _hasMain = false;
         _hasPopup = false;
         _popupShown = false;
     }
 
-    /// <summary>Creates the optional recorder and its fixed-size composition texture, and attaches it before the browser starts.</summary>
+    /// <summary>Creates the optional recorder at the window's pixel size and attaches it before the browser starts.</summary>
     /// <remarks>A recorder that cannot start, its audio track included, ends the run with its error.</remarks>
     private void StartRecording(string? recordingPath, TimeProvider clock)
     {
@@ -245,8 +261,8 @@ internal sealed class LinuxDesktop : IPlatformDesktop, IPlatformBrowserFrameSink
         }
 
         LinuxGpuContext graphics = _graphics!;
-        _composition = LinuxOwnedTexture.Create(graphics, OrbScene.Width, OrbScene.Height);
-        _recorder = LinuxVideoRecorder.Create(graphics, _baseDirectory, recordingPath, OrbScene.Width, OrbScene.Height, clock);
+        _recordingSize = EncoderAligned(graphics.Window.Size);
+        _recorder = LinuxVideoRecorder.Create(graphics, _baseDirectory, recordingPath, _recordingSize.Width, _recordingSize.Height, clock);
         _recorderAudio.Attach(_recorder);
     }
 
@@ -254,19 +270,21 @@ internal sealed class LinuxDesktop : IPlatformDesktop, IPlatformBrowserFrameSink
     /// Submits the composed frame at its 60 Hz slot time. A frame the busy encoder cannot take yet is skipped, never
     /// renumbered: the next frame keeps its own later time.
     /// </summary>
-    private void RecordFrame(LinuxOwnedTexture composition, long frameIndex)
+    private void RecordFrame(LinuxOwnedTexture presentation, long frameIndex)
     {
         if (_recorder is not { } recorder)
         {
             return;
         }
 
+        LinuxOwnedTexture frame = RecordingFrame(presentation);
+
         ulong timestamp = FrameTime(frameIndex);
         ulong duration = FrameTime(frameIndex + 1) - timestamp;
         _recorderAudio.RecordVideo(
             () =>
             {
-                if (!recorder.TryAppend(composition, timestamp, duration))
+                if (!recorder.TryAppend(frame, timestamp, duration))
                 {
                     _skippedRecordingFrames++;
                 }
@@ -339,22 +357,24 @@ internal sealed class LinuxDesktop : IPlatformDesktop, IPlatformBrowserFrameSink
         }
 
         using SKSurface target = graphics.CreateWindowTarget();
-        SKCanvas canvas = target.Canvas;
-        FitScene(canvas, size);
-        if (_composition is { } composition)
+        if (_recorder is null)
         {
-            // Recording: the scene is composed once at the recording size, then shown fitted in the window.
-            Compose(composition.Surface.Canvas, seconds);
-            composition.Surface.Flush();
-            using SKImage image = composition.Surface.Snapshot();
-            canvas.DrawImage(image, 0, 0, new SKSamplingOptions(SKFilterMode.Linear));
+            Compose(target.Canvas, size, seconds);
             target.Flush();
-            RecordFrame(composition, index);
         }
         else
         {
-            Compose(canvas, seconds);
+            // Recording: the same frame at the same size, drawn into a texture CUDA can read and presented 1:1.
+            LinuxOwnedTexture presentation = PresentationTexture(size);
+            Compose(presentation.Surface.Canvas, size, seconds);
+            presentation.Surface.Flush();
+            using (SKImage image = presentation.Surface.Snapshot())
+            {
+                target.Canvas.DrawImage(image, 0, 0, SKSamplingOptions.Default);
+            }
+
             target.Flush();
+            RecordFrame(presentation, index);
         }
 
         graphics.Present();
@@ -362,10 +382,10 @@ internal sealed class LinuxDesktop : IPlatformDesktop, IPlatformBrowserFrameSink
         _frames++;
     }
 
-    /// <summary>Draws the scene, the browser view and a shown popup in the scene's fixed coordinates.</summary>
-    private void Compose(SKCanvas canvas, double seconds)
+    /// <summary>Draws the window's frame: the scene, the browser view and a shown popup, aspect-fitted into its pixel size.</summary>
+    private void Compose(SKCanvas canvas, SKSizeI size, double seconds)
     {
-        canvas.Clear(SKColors.Black);
+        Fit(canvas, OrbScene.Width, OrbScene.Height, size);
         _scene!.Draw(canvas, seconds);
         if (_hasMain)
         {
@@ -378,6 +398,46 @@ internal sealed class LinuxDesktop : IPlatformDesktop, IPlatformBrowserFrameSink
             using SKImage image = _popup!.Surface.Snapshot();
             canvas.DrawImage(image, _popupVisible, _popupDestination, new SKSamplingOptions(SKFilterMode.Linear));
         }
+    }
+
+    /// <summary>Returns the presentation texture at the window's current pixel size, replacing it after a resize.</summary>
+    private LinuxOwnedTexture PresentationTexture(SKSizeI size)
+    {
+        if (_presentation is { } current && current.Width == size.Width && current.Height == size.Height)
+        {
+            return current;
+        }
+
+        // The recorder copies each frame synchronously, so no consumer still retains the previous texture.
+        _presentation?.Dispose();
+        _presentation = null;
+        _presentation = LinuxOwnedTexture.Create(_graphics!, size.Width, size.Height);
+        return _presentation;
+    }
+
+    /// <summary>
+    /// Returns the frame the encoder records: the presented texture itself at the recording size, or, after a resize or an
+    /// odd window dimension, that frame aspect-fitted into a texture of the recording size.
+    /// </summary>
+    private LinuxOwnedTexture RecordingFrame(LinuxOwnedTexture presentation)
+    {
+        if (presentation.Width == _recordingSize.Width && presentation.Height == _recordingSize.Height)
+        {
+            return presentation;
+        }
+
+        _resizedFrame ??= LinuxOwnedTexture.Create(_graphics!, _recordingSize.Width, _recordingSize.Height);
+        SKCanvas canvas = _resizedFrame.Surface.Canvas;
+        canvas.Save();
+        Fit(canvas, presentation.Width, presentation.Height, _recordingSize);
+        using (SKImage image = presentation.Surface.Snapshot())
+        {
+            canvas.DrawImage(image, 0, 0, new SKSamplingOptions(SKFilterMode.Linear));
+        }
+
+        canvas.Restore();
+        _resizedFrame.Surface.Flush();
+        return _resizedFrame;
     }
 
     private void CloseBrowser(TimeProvider clock)
