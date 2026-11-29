@@ -33,6 +33,7 @@ internal sealed class WindowsDesktop : IPlatformDesktop, IPlatformBrowserFrameSi
     private WindowsSharedFrame? _popup;
     private OrbScene? _scene;
     private WindowsVideoRecorder? _recorder;
+    private SKSizeI _recordingSize;
     private SKRect _viewSource;
     private SKRect _popupSource;
     private SKRect _popupDestination;
@@ -58,7 +59,7 @@ internal sealed class WindowsDesktop : IPlatformDesktop, IPlatformBrowserFrameSi
     public string? LastAudioError => _recorderAudio.AudioError;
 
     /// <inheritdoc />
-    public string LastFrameStatistics => string.Create(CultureInfo.InvariantCulture, $"Rendered {_frames} hardware GPU frames; recorded {_recordedFrames} video frames including holds.");
+    public string LastFrameStatistics => string.Create(CultureInfo.InvariantCulture, $"Rendered {_frames} hardware GPU frames; recorded {_recordedFrames} video frames including holds at {_recordingSize.Width}x{_recordingSize.Height}.");
 
     /// <inheritdoc />
     public int Run(IApplicationSession application, string? recordingPath, double? durationSeconds, TimeProvider clock, string browserCachePath, int browserDebugPort, TimeSpan browserGpuCopyTimeout)
@@ -68,6 +69,7 @@ internal sealed class WindowsDesktop : IPlatformDesktop, IPlatformBrowserFrameSi
         _recorderAudio.Reset();
         _frames = 0;
         _recordedFrames = 0;
+        _recordingSize = default;
         _hasView = false;
         _hasPopup = false;
         _popupVisible = false;
@@ -247,7 +249,11 @@ internal sealed class WindowsDesktop : IPlatformDesktop, IPlatformBrowserFrameSi
         }
     }
 
-    /// <summary>Creates the optional recorder on the compositor's device and attaches it before the browser starts.</summary>
+    /// <summary>
+    /// Creates the optional recorder on the compositor's device at the window's client pixel size, aligned up to even, and
+    /// attaches it before the browser starts. The presented composition has the client size, so it is recorded 1:1; the
+    /// encoder's converter aspect-fits a frame of another size, after a resize or an odd dimension.
+    /// </summary>
     /// <remarks>A recorder that cannot start, its AAC track included, ends the run with its error.</remarks>
     private void StartRecording(string? recordingPath, TimeProvider clock)
     {
@@ -256,7 +262,8 @@ internal sealed class WindowsDesktop : IPlatformDesktop, IPlatformBrowserFrameSi
             return;
         }
 
-        _recorder = WindowsVideoRecorder.Create(recordingPath, _context!.Device, OrbScene.Width, OrbScene.Height, clock);
+        _recordingSize = EncoderSize.Even(_window!.GetClientSize());
+        _recorder = WindowsVideoRecorder.Create(recordingPath, _context!.Device, (uint)_recordingSize.Width, (uint)_recordingSize.Height, clock);
         _recorderAudio.Attach(_recorder);
     }
 

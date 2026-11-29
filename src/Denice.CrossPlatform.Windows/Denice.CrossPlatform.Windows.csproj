@@ -46,6 +46,7 @@
     <Compile Include="../Denice.CrossPlatform.MacOS/Recording/PlanarAudio.cs" Link="Recording/Shared/PlanarAudio.cs" />
     <Compile Include="../Denice.CrossPlatform.MacOS/Recording/IAudioTrackInput.cs" Link="Recording/Shared/IAudioTrackInput.cs" />
     <Compile Include="../Denice.CrossPlatform.MacOS/Recording/AudioTrack.cs" Link="Recording/Shared/AudioTrack.cs" />
+    <Compile Include="../Denice.CrossPlatform.MacOS/Recording/EncoderSize.cs" Link="Recording/Shared/EncoderSize.cs" />
   </ItemGroup>
 
   <!-- The redirected stream's queue and the started mixer (production-audio-core): authored once with the Linux browser

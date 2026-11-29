@@ -229,14 +229,6 @@ internal sealed class LinuxDesktop : IPlatformDesktop, IPlatformBrowserFrameSink
         canvas.Scale(scale);
     }
 
-    /// <summary>The window's pixel size aligned up to the even dimensions H.264 chroma requires, as on macOS.</summary>
-    private static SKSizeI EncoderAligned(SKSizeI size)
-    {
-        int width = Math.Max(2, size.Width);
-        int height = Math.Max(2, size.Height);
-        return new SKSizeI(width + (width & 1), height + (height & 1));
-    }
-
     private void ResetRun()
     {
         _callbackError = null;
@@ -261,7 +253,7 @@ internal sealed class LinuxDesktop : IPlatformDesktop, IPlatformBrowserFrameSink
         }
 
         LinuxGpuContext graphics = _graphics!;
-        _recordingSize = EncoderAligned(graphics.Window.Size);
+        _recordingSize = EncoderSize.Even(graphics.Window.Size);
         _recorder = LinuxVideoRecorder.Create(graphics, _baseDirectory, recordingPath, _recordingSize.Width, _recordingSize.Height, clock);
         _recorderAudio.Attach(_recorder);
     }

@@ -52,6 +52,7 @@
     <Compile Include="../Denice.CrossPlatform.MacOS/Recording/PlanarAudio.cs" Link="Recording/Shared/PlanarAudio.cs" />
     <Compile Include="../Denice.CrossPlatform.MacOS/Recording/IAudioTrackInput.cs" Link="Recording/Shared/IAudioTrackInput.cs" />
     <Compile Include="../Denice.CrossPlatform.MacOS/Recording/AudioTrack.cs" Link="Recording/Shared/AudioTrack.cs" />
+    <Compile Include="../Denice.CrossPlatform.MacOS/Recording/EncoderSize.cs" Link="Recording/Shared/EncoderSize.cs" />
   </ItemGroup>
 
   <!-- The compile-selected browser-audio redirection proof (DeniceAudioRedirectionProof, windows-linux-audio-proof.md);

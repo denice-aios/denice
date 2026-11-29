@@ -3,6 +3,7 @@
 using System.Diagnostics.CodeAnalysis;
 using Denice.Abstractions.Contracts;
 using Denice.CrossPlatform.Desktop;
+using Denice.CrossPlatform.Recording;
 using SkiaSharp;
 using Xilium.CefGlue;
 
@@ -310,8 +311,7 @@ internal sealed class MacGpuWindow : IDisposable
     private static int EncoderAlignedPixels(double points, double backingScale)
     {
         // H.264 chroma dimensions must be even; the drawable uses the same aligned size as recording.
-        int pixels = Math.Max(2, checked((int)Math.Ceiling(points * backingScale)));
-        return pixels + (pixels & 1);
+        return EncoderSize.Even(checked((int)Math.Ceiling(points * backingScale)));
     }
 
     private static void DrawAspectFit(SKCanvas canvas, SKImage image, int width, int height)
