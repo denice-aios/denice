@@ -149,7 +149,7 @@
   </ItemGroup>
 
   <ItemGroup Condition="'$(DeniceDesktopGpuTests)' != 'true' or !$(DenicePlatformRid.StartsWith('linux'))">
-    <Compile Remove="DesktopGpuTests.Linux.cs" />
+    <Compile Remove="DesktopGpuTests.Linux.cs;DesktopGpuTests.SpeechRecovery.Linux.cs" />
   </ItemGroup>
 
   <!-- Hardware fixtures collect coverage with the SAME .runsettings as every other run, sealed into the payload. -->

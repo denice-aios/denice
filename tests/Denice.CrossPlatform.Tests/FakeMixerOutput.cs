@@ -7,7 +7,8 @@ namespace Denice.CrossPlatform.Tests;
 /// <summary>
 /// A test-only mixer output with no device: a background loop renders one 5 ms cycle (240 frames at 48 kHz) on the
 /// injected clock's schedule, stamped with the clock's time, so the mixer core runs at real-time pace on any OS, including hosts with no audio endpoint.
-/// Nothing reaches any device.
+/// Nothing reaches any device. A recording output also keeps every cycle's host time and its left channel (empty when
+/// silent), the drained mix a fixture reads back (<see cref="Recorded"/>).
 /// </summary>
 internal sealed class FakeMixerOutput : IMixerOutput
 {
@@ -17,12 +18,20 @@ internal sealed class FakeMixerOutput : IMixerOutput
     private static readonly TimeSpan Period = TimeSpan.FromMilliseconds(5);
     private readonly float[] _left = new float[CycleFrames];
     private readonly float[] _right = new float[CycleFrames];
+    private readonly bool _record;
+    private readonly Lock _recording = new();
+    private readonly List<float[]> _packets = [];
+    private readonly List<long> _packetTimes = [];
     private CancellationTokenSource? _stop;
     private Task? _loop;
     private long _cycles;
     private long _wakes;
     private long _largestBurst;
     private long _audibleCycles;
+
+    /// <summary>Initializes a new instance of the <see cref="FakeMixerOutput"/> class.</summary>
+    /// <param name="record">Whether to keep every cycle's host time and left channel.</param>
+    internal FakeMixerOutput(bool record = false) => _record = record;
 
     /// <summary>Gets the cycles rendered so far.</summary>
     internal long Cycles => Interlocked.Read(ref _cycles);
@@ -70,6 +79,16 @@ internal sealed class FakeMixerOutput : IMixerOutput
     /// <inheritdoc />
     public void Dispose() => Stop();
 
+    /// <summary>Gets a copy of what a recording output kept: each cycle's left channel (empty when silent) and host milliseconds.</summary>
+    /// <returns>The packets and their times, in render order.</returns>
+    internal RecordedMix Recorded()
+    {
+        lock (_recording)
+        {
+            return new RecordedMix([.. _packets], [.. _packetTimes]);
+        }
+    }
+
     private static bool IsAudible(float[] samples)
     {
         foreach (float sample in samples)
@@ -90,10 +109,21 @@ internal sealed class FakeMixerOutput : IMixerOutput
         long burst = 0;
         while (!stop.IsCancellationRequested)
         {
-            render.RenderCycle(_left, _right, (long)(clock.GetTimestamp() * (1_000_000_000.0 / clock.TimestampFrequency)));
-            if (IsAudible(_left) || IsAudible(_right))
+            long nanoseconds = (long)(clock.GetTimestamp() * (1_000_000_000.0 / clock.TimestampFrequency));
+            render.RenderCycle(_left, _right, nanoseconds);
+            bool audible = IsAudible(_left) || IsAudible(_right);
+            if (audible)
             {
                 _ = Interlocked.Increment(ref _audibleCycles);
+            }
+
+            if (_record)
+            {
+                lock (_recording)
+                {
+                    _packets.Add(_left.Any(sample => sample != 0f) ? [.. _left] : []);
+                    _packetTimes.Add(nanoseconds / 1_000_000);
+                }
             }
 
             _ = Interlocked.Increment(ref _cycles);
@@ -123,4 +153,9 @@ internal sealed class FakeMixerOutput : IMixerOutput
             }
         }
     }
+
+    /// <summary>What a recording output kept.</summary>
+    /// <param name="Packets">Each cycle's left channel, empty when silent.</param>
+    /// <param name="Times">Each cycle's host time in milliseconds.</param>
+    internal sealed record RecordedMix(IReadOnlyList<float[]> Packets, IReadOnlyList<long> Times);
 }

@@ -224,25 +224,14 @@ public sealed class AudioRedirectionTtsExtensionTests
         }
     }
 
-    [SuppressMessage("Reliability", "CA2000", Justification = "The attached session is returned to the caller, which disposes it; it is disposed here if enabling its Network domain fails.")]
+    [SuppressMessage("Reliability", "CA2000", Justification = "The attached session is returned to the caller, which disposes it.")]
     private DevToolsSession? AttachWorker(AudioProofDriver.Driving driving)
     {
         // The extension's service worker as a DevTools target: its Network events show the WebSocket handshake's Origin.
-        string prefix = SpeechExtension.Origin + "/";
         try
         {
-            DevToolsSession worker = driving.Await(DevToolsSession.AttachAsync(driving.Port, driving.Clock, target => string.Equals((string?)target["type"], "service_worker", StringComparison.Ordinal) && ((string?)target["url"] ?? string.Empty).StartsWith(prefix, StringComparison.Ordinal), TimeSpan.FromSeconds(10)));
-            try
-            {
-                _ = driving.Await(worker.SendAsync("Network.enable", [], StepLimit));
-            }
-            catch
-            {
-                worker.Dispose();
-                throw;
-            }
-
-            _observed.WorkerTarget = "attached: the service_worker target at " + prefix;
+            DevToolsSession worker = driving.Await(DevToolsSession.AttachServiceWorkerAsync(driving.Port, driving.Clock, SpeechExtension.Origin, TimeSpan.FromSeconds(10), StepLimit));
+            _observed.WorkerTarget = "attached: the service_worker target at " + SpeechExtension.Origin + "/";
             _observed.WorkerEvents = [];
             return worker;
         }

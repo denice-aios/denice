@@ -18,7 +18,7 @@ using Xunit.Abstractions;
 namespace Denice.CrossPlatform.Tests;
 
 /// <summary>Explicitly selected Linux hardware tests preceding browser and recording integration.</summary>
-public sealed class DesktopGpuTests
+public sealed partial class DesktopGpuTests
 {
     private const string CefImportScenario = "cef-import";
     private const string DesktopRecordingScenario = "desktop-recording";
@@ -203,20 +203,20 @@ public sealed class DesktopGpuTests
     {
         ISystemServices services = SystemServicesBuilder.Real().Build();
         FixtureChildProcess.Begin(services);
-        if (args.Length != 2 || !(string.Equals(args[0], CefImportScenario, StringComparison.Ordinal) || string.Equals(args[0], DesktopRecordingScenario, StringComparison.Ordinal)))
+        Action<ISystemServices, string>? scenario = args.Length != 2 ? null : args[0] switch
+        {
+            CefImportScenario => AssertCefImport,
+            DesktopRecordingScenario => AssertDesktopRecording,
+            SpeechRecoveryScenario => AssertSpeechRecovery,
+            _ => null,
+        };
+        if (scenario is null)
         {
             return 2;
         }
 
         FixtureChildProcess.Stage(services, "start " + args[0]);
-        if (string.Equals(args[0], CefImportScenario, StringComparison.Ordinal))
-        {
-            AssertCefImport(services, args[1]);
-        }
-        else
-        {
-            AssertDesktopRecording(services, args[1]);
-        }
+        scenario(services, args[1]);
 
         services.Console.WriteLine("Native fixture completed: " + args[0]);
         return 0;
