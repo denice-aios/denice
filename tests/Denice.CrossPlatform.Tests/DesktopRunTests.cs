@@ -58,7 +58,7 @@ public sealed class DesktopRunTests : IDisposable
             "encoder out.mp4",
             "audio start",
             "speech start",
-            "browser start " + StartupPage,
+            "browser start " + _session.StartupPage,
             "browser close",
             "browser shutdown",
             "speech stop",
@@ -164,7 +164,7 @@ public sealed class DesktopRunTests : IDisposable
         _host.Events.Should().NotContain(["audio start", "speech start"]);
         _host.Events.Should().NotContain(entry => entry.StartsWith("browser start", StringComparison.Ordinal));
         _host.Events.Should().EndWith(["audio release", "window dispose"]);
-        _desktop.LastRecordingError.Should().BeNull("a failure before the first frame is a start failure, not the recording error");
+        _desktop.LastRecordingError.Should().Be(RecordingPipeline.NoVideoFrames, "the pipeline cancels a recording that accepted no frame and keeps that as the recording error");
     }
 
     [Fact]

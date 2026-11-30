@@ -7,8 +7,8 @@ namespace Denice.CrossPlatform.Tests;
 /// <summary>
 /// One stretch of tone in a decoded recording channel: where it starts and ends and its pitch. The desktop recording
 /// fixtures find a page's tones in their decoded AAC track with it: a 10 ms window is sound when its RMS is above
-/// <see cref="SoundRms"/>, sound windows less than <see cref="BridgedGap"/> apart are one tone, and the pitch is the tone's
-/// rising zero crossings per second.
+/// <see cref="SoundRms"/>, sound windows less than <see cref="BridgedGap"/> apart are one tone, and the pitch is the whole
+/// cycles between the tone's first and last rising zero crossings over the time between them.
 /// </summary>
 /// <param name="StartSeconds">The tone's first sound window.</param>
 /// <param name="EndSeconds">The end of the tone's last sound window.</param>
@@ -75,15 +75,20 @@ internal sealed record ToneSegment(double StartSeconds, double EndSeconds, doubl
         }
 
         int rising = 0;
+        int firstRising = -1;
+        int lastRising = -1;
         for (int index = first + 1; index < end; index++)
         {
             if (samples[index - 1] < 0 && samples[index] >= 0)
             {
                 rising++;
+                firstRising = firstRising < 0 ? index : firstRising;
+                lastRising = index;
             }
         }
 
-        tones.Add(new ToneSegment(first / (double)sampleRate, end / (double)sampleRate, rising / seconds));
+        double hertz = rising > 1 ? (rising - 1) * (double)sampleRate / (lastRising - firstRising) : 0;
+        tones.Add(new ToneSegment(first / (double)sampleRate, end / (double)sampleRate, hertz));
     }
 
     private static double Rms(ReadOnlySpan<float> samples)

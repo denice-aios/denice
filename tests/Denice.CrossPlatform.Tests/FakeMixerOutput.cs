@@ -7,7 +7,9 @@ namespace Denice.CrossPlatform.Tests;
 
 /// <summary>
 /// A test-only mixer output with no device: a background loop renders one 5 ms cycle (240 frames at 48 kHz) on the
-/// injected clock's schedule, stamped with the clock's time, so the mixer core runs at real-time pace on any OS, including hosts with no audio endpoint.
+/// injected clock's schedule, stamped with its scheduled output time (the start plus one period per cycle, as a device stamps
+/// each cycle, even when a late wake renders several back to back), so the mixer core runs at real-time pace on any OS,
+/// including hosts with no audio endpoint.
 /// Nothing reaches any device. A recording output also keeps every cycle's host time and its left channel (empty when
 /// silent), the drained mix a fixture reads back (<see cref="Recorded"/>). An OS whose mixer renders through its own
 /// device structures (the macOS Core Audio cycle) supplies the <see cref="CycleRenderer"/> that fills one cycle.
@@ -123,11 +125,12 @@ internal sealed class FakeMixerOutput : IMixerOutput
     private void Run(IMixerRender render, TimeProvider clock, CancellationToken stop)
     {
         long origin = clock.GetTimestamp();
+        long originNanoseconds = (long)(origin * (1_000_000_000.0 / clock.TimestampFrequency));
         long cycle = 0;
         long burst = 0;
         while (!stop.IsCancellationRequested)
         {
-            long nanoseconds = (long)(clock.GetTimestamp() * (1_000_000_000.0 / clock.TimestampFrequency));
+            long nanoseconds = originNanoseconds + (cycle * Period.Ticks * 100);
             _renderCycle(render, _left, _right, nanoseconds);
             bool audible = IsAudible(_left) || IsAudible(_right);
             if (audible)
