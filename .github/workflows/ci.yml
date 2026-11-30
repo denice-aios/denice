@@ -1428,8 +1428,10 @@ jobs:
           path: verify
           merge-multiple: true
       - name: Download the per-OS build evidence (for evidence.zip)
-        # No merge-multiple: each artifact lands in its own subdir (evidence-artifacts/evidence-<os>), which the
+        # No merge-multiple: each artifact lands in its own subdir (evidence-artifacts/evidence-<build>), which the
         # packaging step reorganizes into evidence.zip's one-subdirectory-per-OS-build layout (release-zip-layout).
+        # The pattern also brings the target-tests evidence (evidence-win-arm64, evidence-linux-x64); the packaging step
+        # takes only the builds the release is built from.
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           pattern: evidence-*
@@ -1493,18 +1495,26 @@ jobs:
       - name: Package the evidence zip (release-zip-layout)
         # release-zip-layout: the per-OS jobs already produced one denice-v<version>-<rid>.zip per platform (the install
         # layout, with versions/<version>/SHA256SUMS and its cosign bundle inside, the zip's own .zip.sha256 beside it).
-        # Here: one evidence.zip organized with one subdirectory per OS/platform build.
+        # Here: one evidence.zip organized with one subdirectory per OS/platform build. The release is built from the
+        # macos job's legs (one build per Mac CPU, each uploading evidence-macos-<rid>; the legs come from the version
+        # job's mac_matrix, their single owner), the windows job (evidence-windows) and the linux job (evidence-linux).
+        # The target-tests legs only test, so their evidence is not a build's and is not packaged. Every expected build
+        # must be present, by name.
+        env:
+          MAC_MATRIX: ${{ needs.version.outputs.mac_matrix }}
         run: |
           set -euo pipefail
           rm -rf evidence-zip-root
-          for os in macos windows linux; do
-            src="evidence-artifacts/evidence-$os"
+          mac_builds="$(jq -r '.[].rid | "macos-" + .' <<< "$MAC_MATRIX")"
+          [ -n "$mac_builds" ] || { echo "::error::the version job's mac_matrix lists no macOS build: '$MAC_MATRIX'" >&2; exit 1; }
+          for build in $mac_builds windows linux; do
+            src="evidence-artifacts/evidence-$build"
             if [ ! -d "$src" ]; then
-              echo "::error::missing $src — the release would silently omit $os from evidence.zip" >&2
+              echo "::error::missing $src — the release would silently omit $build from evidence.zip" >&2
               exit 1
             fi
-            mkdir -p "evidence-zip-root/$os"
-            cp -R "$src/." "evidence-zip-root/$os/"
+            mkdir -p "evidence-zip-root/$build"
+            cp -R "$src/." "evidence-zip-root/$build/"
           done
           ( cd evidence-zip-root && zip -r "../dist/evidence.zip" . )
       - name: Create the GitHub release
