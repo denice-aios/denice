@@ -81,11 +81,11 @@ internal static partial class GstPipelineNative
     /// <summary>Invokes gst_buffer_fill.</summary>
     /// <param name="buffer">The native buffer argument.</param>
     /// <param name="offset">The native offset argument.</param>
-    /// <param name="source">The native source argument.</param>
+    /// <param name="source">The samples copied from; the generated marshaller pins them for the call only.</param>
     /// <param name="size">The native size argument.</param>
     /// <returns>The native result.</returns>
     [LibraryImport("libgstreamer-1.0.so.0", EntryPoint = "gst_buffer_fill")]
-    internal static partial nuint FillBuffer(nint buffer, nuint offset, nint source, nuint size);
+    internal static partial nuint FillBuffer(nint buffer, nuint offset, ReadOnlySpan<float> source, nuint size);
 
     /// <summary>Invokes gst_buffer_append_memory.</summary>
     /// <param name="buffer">The native buffer argument.</param>

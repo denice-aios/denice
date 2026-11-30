@@ -1,6 +1,5 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
-using System.Diagnostics.CodeAnalysis;
 using System.Runtime.InteropServices;
 using Denice.CrossPlatform.Desktop;
 using SkiaSharp;
@@ -13,8 +12,6 @@ namespace Denice.CrossPlatform.Linux.Hardware.Desktop;
 /// member is one thin native step; the decisions belong to the desktop that holds the interface. It is <c>internal</c>
 /// with a <c>private</c> constructor and handed out only as its interface.
 /// </summary>
-[SuppressMessage("Design", "CA2216", Justification = "EGL and Skia resources must be released on the creating graphics thread; the owner disposes them there in dependency order.")]
-[SuppressMessage("Security", "S6640", Justification = "EGL extension entry points use their published C ABI and checked pointers.")]
 internal sealed unsafe class EglGraphics : IEglGraphics
 {
     private const uint Texture2D = 0x0DE1;

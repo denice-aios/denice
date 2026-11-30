@@ -78,7 +78,9 @@ internal sealed class HardwareInteropProfile
                 "libgstgl-1.0.so.0",
                 "libgstvideo-1.0.so.0",
                 "libgstapp-1.0.so.0",
-                "libgstreamer-1.0.so.0"),
+                "libgstreamer-1.0.so.0",
+                "libgobject-2.0.so.0",
+                "libglib-2.0.so.0"),
             ImmutableArray.Create(SkiaGpuTypes),
             ImmutableArray.Create(
                 (KnownNamespaces.SystemRuntimeInteropServices, "NativeLibrary", "GetExport"),
