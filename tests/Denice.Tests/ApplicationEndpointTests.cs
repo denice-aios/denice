@@ -23,7 +23,7 @@ public sealed class ApplicationEndpointTests : IAsyncLifetime
     internal const string Origin = "chrome-extension://makgjfheponbbjgfklalblldnihdfoco";
     private static readonly TimeSpan StepLimit = TimeSpan.FromSeconds(30);
     private readonly ApplicationEndpoints _endpoints = new();
-    private readonly RecordingEndpoint.Log _log = new();
+    private readonly EndpointLog _log = new();
     private IRunningApplication? _server;
 
     /// <inheritdoc />

@@ -65,7 +65,6 @@ public sealed class DesktopExecutionTests(ITestOutputHelper output)
 
     /// <summary>Records the timed-out child's thread stacks with the system sampler before it is killed. Best effort: it never
     /// throws, it always stops and drains the sampler within its bound, and a failure is written beside the report.</summary>
-    [SuppressMessage("Design", "CA1031", Justification = "Sampling is best effort and must never replace the fixture's timeout failure or prevent its cleanup.")]
     private static async Task CaptureHangSampleAsync(ISystemServices services, int processId, string directory)
     {
         string? failure = null;
@@ -100,8 +99,9 @@ public sealed class DesktopExecutionTests(ITestOutputHelper output)
                 _ = await Task.WhenAll(samplerOutput, samplerError).WaitAsync(FixtureChildProcess.CleanupTimeout, services.Clock).ConfigureAwait(false);
             }
         }
-        catch (Exception exception) when (exception is not OutOfMemoryException)
+        catch (Exception exception) when (exception is System.ComponentModel.Win32Exception or InvalidOperationException or IOException or UnauthorizedAccessException or TimeoutException)
         {
+            // The sampler's start, its bounded wait and its output each fail only in these ways; anything else is a fixture bug.
             failure = "Sampling failed: " + exception.Message;
         }
 
@@ -114,7 +114,7 @@ public sealed class DesktopExecutionTests(ITestOutputHelper output)
         {
             await services.FileSystem.GetFileWriter().WriteAllBytesAsync(Path.Combine(directory, "hang-sample-status.txt"), Encoding.UTF8.GetBytes(failure), CancellationToken.None).ConfigureAwait(false);
         }
-        catch (Exception exception) when (exception is not OutOfMemoryException)
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
             // The status note is diagnostic only; the timeout failure and fixture cleanup proceed without it.
         }
@@ -243,8 +243,12 @@ public sealed class DesktopExecutionTests(ITestOutputHelper output)
         // The macOS browser needs its audio mixer; this scenario never starts its output, so nothing reaches a device.
         using var mixer = MacOS.Browser.BrowserAudioMixer.Create();
         IPlatformBrowser browser = CefPlatformBrowser.Create(mixer);
-        var frameStats = new FrameStats();
-        IPlatformBrowserFrameSink frames = FrameSink.Create(window, frameStats);
+        var frameStats = new FrameLog();
+        IPlatformBrowserFrameSink frames = RecordingFrameSink.Create(
+            frameStats,
+            (scoped in BrowserGpuBuffer buffer, int format, int width, int height, int visibleX, int visibleY, int visibleWidth, int visibleHeight, bool popup) =>
+                window.CopyBrowserSurface(buffer.SharedTexture, format, width, height, visibleX, visibleY, visibleWidth, visibleHeight, popup),
+            window.Popup);
         string cache = Path.Combine(directory, "browser-" + services.Random.NewGuid().ToString("N"));
         try
         {
@@ -273,7 +277,7 @@ public sealed class DesktopExecutionTests(ITestOutputHelper output)
         }
     }
 
-    private static void WaitForColor(ISystemServices services, IPlatformBrowser browser, MacGpuWindow window, FrameStats frameStats, bool red)
+    private static void WaitForColor(ISystemServices services, IPlatformBrowser browser, MacGpuWindow window, FrameLog frameStats, bool red)
     {
         long start = services.Clock.GetTimestamp();
         int bestMatches = 0;
@@ -333,49 +337,6 @@ public sealed class DesktopExecutionTests(ITestOutputHelper output)
         {
             MacNative.Release(pool);
             storage.Free();
-        }
-    }
-
-    private sealed class FrameSink : IPlatformBrowserFrameSink
-    {
-        private readonly MacGpuWindow _window;
-        private readonly FrameStats _stats;
-
-        private FrameSink(MacGpuWindow window, FrameStats stats)
-        {
-            _window = window;
-            _stats = stats;
-        }
-
-        public void OnAcceleratedFrame(scoped in BrowserGpuBuffer buffer, int format, int width, int height, int visibleX, int visibleY, int visibleWidth, int visibleHeight, bool popup)
-        {
-            _stats.Record(format, width, height, popup);
-            _window.CopyBrowserSurface(buffer.SharedTexture, format, width, height, visibleX, visibleY, visibleWidth, visibleHeight, popup);
-        }
-
-        public void OnPopup(bool visible, int x, int y, int width, int height) => _window.Popup(visible, x, y, width, height);
-
-        [SuppressMessage("Performance", "CA1859", Justification = "Contract factories return their interface under the project ownership rules.")]
-        internal static IPlatformBrowserFrameSink Create(MacGpuWindow window, FrameStats stats) => new FrameSink(window, stats);
-    }
-
-    /// <summary>Counts the accelerated browser frames the fixture receives, so a missing-content failure says whether frames arrived.</summary>
-    private sealed class FrameStats
-    {
-        internal int Frames { get; private set; }
-
-        internal int LastWidth { get; private set; }
-
-        internal int LastHeight { get; private set; }
-
-        internal int LastFormat { get; private set; }
-
-        internal bool LastPopup { get; private set; }
-
-        internal void Record(int format, int width, int height, bool popup)
-        {
-            Frames++;
-            (LastFormat, LastWidth, LastHeight, LastPopup) = (format, width, height, popup);
         }
     }
 }
