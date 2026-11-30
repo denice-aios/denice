@@ -129,11 +129,15 @@ PY
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 
-# Select this target's ordinary reports; refuse untagged and other-target reports.
-"$PYTHON" - "$REPORT_DIR" "$TARGET" "$WORK/reports.txt" <<'PY'
+# Select this target's ordinary reports; refuse untagged and other-target reports. Every test project
+# (tests/*/*.Tests.csproj) must have contributed one: a test run that passed but wrote no coverage report (seen on
+# win-arm64, CI 46339799816: Denice.Tests passed 349 tests and produced no report) fails here by name, instead of
+# showing up as a misleading low percentage.
+EXPECTED_PROJECTS="$(cd "$REPO_ROOT" && ls tests/*/*.Tests.csproj | xargs -n1 basename | sed 's/\.csproj$//' | sort | tr '\n' ' ')"
+"$PYTHON" - "$REPORT_DIR" "$TARGET" "$WORK/reports.txt" "$EXPECTED_PROJECTS" <<'PY'
 import os, sys
 
-report_dir, target, out_path = sys.argv[1], sys.argv[2], sys.argv[3]
+report_dir, target, out_path, expected_projects = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4].split()
 TARGETS = {"osx-arm64", "osx-x64", "win-x64", "win-arm64", "linux-x64", "linux-arm64"}
 newest = {}   # TestResults/RID/PROJECT directory: (mtime, path) of its latest report
 stale, refused = [], []
@@ -171,6 +175,13 @@ for root, _dirs, files in os.walk(report_dir):
 if refused:
     for r in refused:
         sys.stderr.write("::error::coverage-gate %s: refused %s.\n" % (target, r))
+    sys.exit(1)
+present = {os.path.basename(group) for group in newest}
+missing = [p for p in expected_projects if p not in present]
+if missing:
+    for p in missing:
+        sys.stderr.write("::error::coverage-gate %s: report missing for %s: its tests ran without writing a coverage report (or did not run), so this target's coverage cannot be measured.\n" % (target, p))
+        print("FAIL per-target %s: report missing for %s" % (target, p))
     sys.exit(1)
 selected = sorted(p for _m, p in newest.values())
 for p in sorted(stale):
