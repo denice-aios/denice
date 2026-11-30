@@ -35,11 +35,10 @@ internal sealed class SkiaGpu : ISkiaGpu
     public void FlushAndWait() => _context.Flush(true, true);
 
     /// <inheritdoc />
-    public SKSurface? WrapFramebuffer(int width, int height)
-    {
-        using var target = new GRBackendRenderTarget(width, height, 0, 0, new GRGlFramebufferInfo(0, GlRgba8));
-        return SKSurface.Create(_context, target, GRSurfaceOrigin.BottomLeft, SKColorType.Rgba8888);
-    }
+    public SKSurface? WrapFramebuffer(int width, int height) => Wrap(width, height, GRSurfaceOrigin.BottomLeft);
+
+    /// <inheritdoc />
+    public SKSurface? WrapTextureFramebuffer(int width, int height) => Wrap(width, height, GRSurfaceOrigin.TopLeft);
 
     /// <inheritdoc />
     public bool DrawTexture(uint texture, int width, int height, Action<SKImage> draw)
@@ -106,5 +105,11 @@ internal sealed class SkiaGpu : ISkiaGpu
         }
 
         return resource;
+    }
+
+    private SKSurface? Wrap(int width, int height, GRSurfaceOrigin origin)
+    {
+        using var target = new GRBackendRenderTarget(width, height, 0, 0, new GRGlFramebufferInfo(0, GlRgba8));
+        return SKSurface.Create(_context, target, origin, SKColorType.Rgba8888);
     }
 }

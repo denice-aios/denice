@@ -169,10 +169,13 @@ internal sealed class SinkWriter : ISinkWriter
         {
             manager.ResetDevice(GpuDevice.Native(device)).CheckError();
             stream = MediaFactory.MFCreateFile(FileAccessMode.MfAccessModeWrite, FileOpenMode.MfOpenModeFailIfExist, FileFlags.FlagsNone, path);
-            using IMFAttributes attributes = MediaFactory.MFCreateAttributes(4);
+
+            // MF_READWRITE_DISABLE_CONVERTERS is not set: with the D3D manager and hardware transforms it makes
+            // MFCreateSinkWriterFromURL fail with E_INVALIDARG (T4 run 46386779021). The GPU converter already supplies NV12,
+            // and RequireHardwareEncoder rejects any transform the sink writer inserts ahead of the encoder.
+            using IMFAttributes attributes = MediaFactory.MFCreateAttributes(3);
             attributes.Set(SinkWriterAttributeKeys.D3DManager, manager).CheckError();
             attributes.Set(SinkWriterAttributeKeys.ReadwriteEnableHardwareTransforms, true).CheckError();
-            attributes.Set(SinkWriterAttributeKeys.ReadwriteDisableConverters, true).CheckError();
             attributes.Set(TranscodeAttributeKeys.TranscodeContainertype, TranscodeContainerTypeGuids.Mpeg4).CheckError();
             IMFSinkWriter writer = MediaFactory.MFCreateSinkWriterFromURL(null!, stream, attributes);
             return new SinkWriter(writer, stream, manager, slots, new SampleRelease(slots, clock));
