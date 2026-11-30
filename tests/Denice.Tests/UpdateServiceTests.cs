@@ -61,7 +61,7 @@ public sealed class UpdateServiceTests : IDisposable
     }
 
     private static ReleaseTrust AcceptingCosign { get; } =
-        new((_, _, _) => Task.FromResult<string?>(null), DeniceSigningCertificates.Sha256Fingerprints.ToArray());
+        new((_, _, _, _) => Task.FromResult<string?>(null), DeniceSigningCertificates.Sha256Fingerprints.ToArray());
 
     private UpdateService Service => service ??= new UpdateService(services, github, AcceptingCosign);
 
@@ -194,6 +194,45 @@ public sealed class UpdateServiceTests : IDisposable
 
         outcome.Should().Be(UpdateOutcome.Installed(expected));
         Installed(expected).Should().BeTrue();
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("pre-release")]
+    [InlineData("stable")]
+    public async Task EveryChannelButInternal_NeverOffersAnInternalBuild(string? channel)
+    {
+        if (channel is not null)
+        {
+            new SettingsFile(services).Set("updates.channel", channel);
+        }
+
+        AddRelease("0.1.300+ccccccc", prerelease: false);
+        AddRelease("0.1.900-internal+eeeeeee", prerelease: true);
+        ServeReleases();
+
+        UpdateOutcome outcome = await Service.CheckAndInstallAsync(UpdateRequest.AtStart, null, CancellationToken.None);
+
+        outcome.Should().Be(UpdateOutcome.Installed("0.1.300+ccccccc"));
+        github.WasRequested(ZipUrl("0.1.900-internal+eeeeeee")).Should().BeFalse();
+    }
+
+    [Theory]
+    [InlineData("0.1.900-internal+eeeeeee", "0.1.400-pre-release+ddddddd", "0.1.300+ccccccc", "0.1.900-internal+eeeeeee")]
+    [InlineData("0.1.200-internal+eeeeeee", "0.1.400-pre-release+ddddddd", "0.1.300+ccccccc", "0.1.400-pre-release+ddddddd")]
+    [InlineData("0.1.200-internal+eeeeeee", "0.1.100-pre-release+ddddddd", "0.1.300+ccccccc", "0.1.300+ccccccc")]
+    public async Task TheInternalChannel_TakesTheHighestOfInternalPreReleaseAndStable(
+        string internalBuild, string preRelease, string stable, string expected)
+    {
+        new SettingsFile(services).Set("updates.channel", "internal");
+        AddRelease(stable, prerelease: false);
+        AddRelease(preRelease, prerelease: true);
+        AddRelease(internalBuild, prerelease: true);
+        ServeReleases();
+
+        UpdateOutcome outcome = await Service.CheckAndInstallAsync(UpdateRequest.AtStart, null, CancellationToken.None);
+
+        outcome.Should().Be(UpdateOutcome.Installed(expected));
     }
 
     [Fact]
@@ -374,7 +413,7 @@ public sealed class UpdateServiceTests : IDisposable
     {
         const string version = "0.1.300-pre-release+ccccccc";
         using var refusing = new UpdateService(services, github, new ReleaseTrust(
-            (signed, _, _) => Task.FromResult<string?>(IsReleaseList(signed) ? null : "not Denice's release workflow"), []));
+            (signed, _, _, _) => Task.FromResult<string?>(IsReleaseList(signed) ? null : "not Denice's release workflow"), []));
         AddRelease(version, prerelease: true);
         ServeReleases();
 
@@ -390,7 +429,7 @@ public sealed class UpdateServiceTests : IDisposable
     {
         const string version = "0.1.300-pre-release+ccccccc";
         using var refusing = new UpdateService(services, github, new ReleaseTrust(
-            (signed, _, _) => Task.FromResult<string?>(IsReleaseList(signed) ? "not Denice's release workflow" : null),
+            (signed, _, _, _) => Task.FromResult<string?>(IsReleaseList(signed) ? "not Denice's release workflow" : null),
             DeniceSigningCertificates.Sha256Fingerprints.ToArray()));
         AddRelease(version, prerelease: true);
         ServeReleases();

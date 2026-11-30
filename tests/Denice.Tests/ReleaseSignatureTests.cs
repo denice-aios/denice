@@ -23,6 +23,7 @@ public sealed class ReleaseSignatureTests
 {
     private const string CosignIdentity = "^keyless@projectsigstore\\.iam\\.gserviceaccount\\.com$";
     private const string GoogleIssuer = "https://accounts.google.com";
+    private const string Workflow = "https://github.com/denice-aios/denice/.github/workflows/ci.yml@refs/heads/";
 
     private readonly byte[] artifact;
     private readonly string bundle;
@@ -50,7 +51,7 @@ public sealed class ReleaseSignatureTests
     [Fact]
     public async Task AGenuineSignature_ByAnotherSigner_IsNotDenices()
     {
-        string? problem = await ReleaseSignature.ProblemAsync(artifact, bundle, CancellationToken.None);
+        string? problem = await ReleaseSignature.ProblemAsync(artifact, bundle, ReleaseSignature.AnyReleaseWorkflowPattern, CancellationToken.None);
 
         problem.Should().Contain("not a valid signature by Denice's release workflow");
     }
@@ -87,14 +88,40 @@ public sealed class ReleaseSignatureTests
     }
 
     [Fact]
-    public void DenicesPinnedIdentity_IsTheReleaseWorkflowOnDevAndMainOnly()
+    public void TheReleaseList_MayBeSignedByTheReleaseWorkflowOnFastDevOrMainOnly()
     {
-        var pattern = new System.Text.RegularExpressions.Regex(ReleaseSignature.DeniceWorkflowPattern, System.Text.RegularExpressions.RegexOptions.ExplicitCapture, TimeSpan.FromSeconds(1));
+        var pattern = Pattern(ReleaseSignature.AnyReleaseWorkflowPattern);
 
-        pattern.IsMatch("https://github.com/denice-aios/denice/.github/workflows/ci.yml@refs/heads/dev").Should().BeTrue();
-        pattern.IsMatch("https://github.com/denice-aios/denice/.github/workflows/ci.yml@refs/heads/main").Should().BeTrue();
+        pattern.IsMatch(Workflow + "fast").Should().BeTrue();
+        pattern.IsMatch(Workflow + "dev").Should().BeTrue();
+        pattern.IsMatch(Workflow + "main").Should().BeTrue();
+        pattern.IsMatch(Workflow + "working").Should().BeFalse();
         pattern.IsMatch("https://github.com/denice-aios/denice/.github/workflows/ci.yml@refs/pull/2/merge").Should().BeFalse();
         pattern.IsMatch("https://github.com/someone/denice/.github/workflows/ci.yml@refs/heads/main").Should().BeFalse();
         Encoding.UTF8.GetByteCount(ReleaseSignature.GitHubActionsIssuer).Should().BePositive();
     }
+
+    [Theory]
+    [InlineData("0.1.200-internal+abc1234", "fast")]
+    [InlineData("0.1.200-pre-release+abc1234", "dev")]
+    [InlineData("0.1.200+abc1234", "main")]
+    public void EachReleaseChannel_IsSignedByExactlyOneBranch(string version, string branch)
+    {
+        var pattern = Pattern(ReleaseSignature.WorkflowPatternFor(version)!);
+
+        foreach (string other in new[] { "fast", "dev", "main", "working" })
+        {
+            pattern.IsMatch(Workflow + other).Should().Be(string.Equals(other, branch, StringComparison.Ordinal), other);
+        }
+    }
+
+    [Theory]
+    [InlineData("0.1.200-working+abc1234")]
+    [InlineData("0.1.200-pr-22+abc1234")]
+    [InlineData("not a version")]
+    public void AVersionOnNoReleaseChannel_HasNoSigner(string version) =>
+        ReleaseSignature.WorkflowPatternFor(version).Should().BeNull();
+
+    private static System.Text.RegularExpressions.Regex Pattern(string pattern) =>
+        new(pattern, System.Text.RegularExpressions.RegexOptions.ExplicitCapture, TimeSpan.FromSeconds(1));
 }

@@ -29,16 +29,16 @@ name: CI
 # the same script used locally. Every third-party action is pinned by immutable commit id (pin-actions-by-commit-id).
 
 on:
-  # Pull requests into every policy branch get CI (working: ordinary checks; fast/dev/main: their GPU stages). Pushes,
-  # and so releases, stay limited to dev and main until fast's internal channel exists (handoff/landing-plan/PLAN.md);
-  # working pushes run CI but never release.
+  # Pull requests into every policy branch get CI (working: ordinary checks; fast/dev/main: their GPU stages). Pushes to
+  # fast, dev and main release (Tim, 2026-11-29: "All above fast does a release"): fast internal builds, dev
+  # pre-releases, main releases; working pushes run CI but never release.
   pull_request:
     branches: [working, fast, dev, main]
     types: [opened, synchronize, reopened, labeled]
   # working pushes build and upload the normal artifacts with releases suppressed (ship=false below);
   # dev publishes pre-releases and main public releases.
   push:
-    branches: [working, dev, main]
+    branches: [working, fast, dev, main]
 
 permissions:
   contents: read
@@ -106,8 +106,9 @@ jobs:
           echo "ships a release: $ship"
       - id: id
         # pull_request => channel 'pr-<number>' (pr-build-version-channel: a PR build is not a pre-release, and the
-        # number makes each build's evidence identifiable). push to dev => 'dev'; push to main => '' (no prerelease).
-        run: eng/compute-build-id.sh "${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || (github.ref == 'refs/heads/dev' && 'dev' || (github.ref == 'refs/heads/working' && 'working' || '')) }}"
+        # number makes each build's evidence identifiable). push to fast => 'fast' (-internal); push to dev => 'dev';
+        # push to main => '' (no prerelease).
+        run: eng/compute-build-id.sh "${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || (github.ref == 'refs/heads/dev' && 'dev' || (github.ref == 'refs/heads/fast' && 'fast' || (github.ref == 'refs/heads/working' && 'working' || ''))) }}"
       - name: Capture immutable ordinary CI checkout provenance
         env:
           SOURCE_REPOSITORY: ${{ github.repository }}
@@ -258,8 +259,20 @@ jobs:
       - name: Install script tests (macOS and the Linux branch; temporary HOME, no network; download verification with a fake cosign; rust/REQUIREMENTS.md I3 I4 I6 I11)
         if: matrix.rid == 'osx-arm64'
         run: eng/install/test-install.sh
+      - name: Build the install-test layout on a release channel (install.sh installs only internal, pre-release and stable builds)
+        # A pull-request (-pr-<n>) or working (-working) build is on no release channel, so install.sh correctly refuses
+        # it. The install tests then use a local -internal copy built from the same commit, never published; a push to
+        # fast, dev or main already builds on its release channel and is tested as built.
+        shell: bash
+        run: |
+          case "${DENICE_CHANNEL:-}" in
+            fast|dev|"") echo "INSTALL_TEST_LAYOUT=layouts/${{ matrix.rid }}" >> "$GITHUB_ENV" ;;
+            *) env -u DENICE_DAY -u DENICE_TIME -u DENICE_COMBINED -u DENICE_HASH -u DENICE_CHANNEL -u DENICE_TAG -u DENICE_VERSION \
+                 eng/build-install-layout.sh ${{ matrix.rid }} "$RUNNER_TEMP/install-test-layout" fast
+               echo "INSTALL_TEST_LAYOUT=$RUNNER_TEMP/install-test-layout" >> "$GITHUB_ENV" ;;
+          esac
       - name: Install the real ${{ matrix.rid }} layout with the install script, run it, find it from a new login shell's PATH, uninstall (pkg-d4e90c3ce176; rust/REQUIREMENTS.md I3 I5)
-        run: eng/install/test-real-install.sh ${{ matrix.rid }} layouts/${{ matrix.rid }} "$RUNNER_TEMP/real-install"
+        run: eng/install/test-real-install.sh ${{ matrix.rid }} "$INSTALL_TEST_LAYOUT" "$RUNNER_TEMP/real-install"
       - name: Upload build evidence (coverage + test results + binlog)
         # ci-uploads-build-evidence / evidence-on-pr-builds: runs on pull_request AND push, success AND failure
         # (if: always(), never push-gated) so a failing leg's diagnostics are downloadable. Evidence carries no
@@ -409,7 +422,7 @@ jobs:
           HOME="$LAUNCH_HOME" layouts/osx-arm64/Denice.app/Contents/MacOS/denice version
       - name: Install a quarantined download as a new standard (non-administrator) user, run it, Gatekeeper's verdict, uninstall (rust/REQUIREMENTS.md I10; on push the signed layout)
         if: matrix.rid == 'osx-arm64'
-        run: eng/install/test-standard-user.sh osx-arm64 layouts/osx-arm64
+        run: eng/install/test-standard-user.sh osx-arm64 "$INSTALL_TEST_LAYOUT"
       - name: Stage, checksum, and cosign the mac layouts
         if: matrix.rid == 'osx-arm64' && (github.event_name == 'push')
         run: |
@@ -966,10 +979,22 @@ jobs:
         run: eng/loader-e2e-test.sh linux-arm64 "$RUNNER_TEMP/e2e"
       - name: Install script tests on Linux (temporary HOME, no network; rust/REQUIREMENTS.md I4 I6)
         run: eng/install/test-install.sh
+      - name: Build the install-test layout on a release channel (install.sh installs only internal, pre-release and stable builds)
+        # A pull-request (-pr-<n>) or working (-working) build is on no release channel, so install.sh correctly refuses
+        # it. The install tests then use a local -internal copy built from the same commit, never published; a push to
+        # fast, dev or main already builds on its release channel and is tested as built.
+        shell: bash
+        run: |
+          case "${DENICE_CHANNEL:-}" in
+            fast|dev|"") echo "INSTALL_TEST_LAYOUT=layouts/linux-arm64" >> "$GITHUB_ENV" ;;
+            *) env -u DENICE_DAY -u DENICE_TIME -u DENICE_COMBINED -u DENICE_HASH -u DENICE_CHANNEL -u DENICE_TAG -u DENICE_VERSION \
+                 eng/build-install-layout.sh linux-arm64 "$RUNNER_TEMP/install-test-layout" fast
+               echo "INSTALL_TEST_LAYOUT=$RUNNER_TEMP/install-test-layout" >> "$GITHUB_ENV" ;;
+          esac
       - name: Install the real linux-arm64 layout with the install script, run it, find it from a new login shell's PATH, uninstall (pkg-d4e90c3ce176; rust/REQUIREMENTS.md I4 I5)
-        run: eng/install/test-real-install.sh linux-arm64 layouts/linux-arm64 "$RUNNER_TEMP/real-install"
+        run: eng/install/test-real-install.sh linux-arm64 "$INSTALL_TEST_LAYOUT" "$RUNNER_TEMP/real-install"
       - name: Install as a new standard (non-administrator) user, check the menu entry and PATH from a new login shell, uninstall (rust/REQUIREMENTS.md I10)
-        run: eng/install/test-standard-user.sh linux-arm64 layouts/linux-arm64
+        run: eng/install/test-standard-user.sh linux-arm64 "$INSTALL_TEST_LAYOUT"
       - name: Upload build evidence (coverage + test results + binlog)
         # ci-uploads-build-evidence / evidence-on-pr-builds: runs on pull_request AND push, success AND failure
         # (if: always(), never push-gated) so a failing leg's diagnostics are downloadable. Evidence carries no
@@ -1120,18 +1145,64 @@ jobs:
   # The single check branch protection requires. It goes green only if every OS job, both target-test legs and every
   # per-target coverage leg succeeded — a skipped or failed job cannot green it.
   gate:
-    needs: [macos, windows, linux, target-tests, coverage]
+    needs: [macos, windows, linux, target-tests, coverage, gpu-linux]
     if: always() && github.event.action != 'labeled'
     runs-on: ubuntu-latest
     steps:
-      - name: Assert every OS job, target-test leg and per-target coverage leg succeeded
+      - name: Assert every OS job, target-test leg and per-target coverage leg succeeded, and the stage's GPU checks
+        # The staged GPU policy (Tim, 2026-11-25, branch-ci-endpoint.md): working quick tests, no GPU; fast Linux GPU;
+        # dev Windows GPU; main ALL GPU. Until hardware exists (Tim, 2026-11-29: "PULL GPU tests back to only osx-arm and
+        # linux-x64 until we have hardware"), a target with GPU hardware is required and a target without it is reported
+        # as NOT RUN: never a pass, and not blocking. osx-arm64's GPU tests run in its ordinary macos leg on every branch.
+        env:
+          STAGE: ${{ (github.base_ref == 'main' || github.ref == 'refs/heads/main') && 'main' || ((github.base_ref == 'dev' || github.ref == 'refs/heads/dev') && 'dev' || ((github.base_ref == 'fast' || github.ref == 'refs/heads/fast') && 'fast' || 'working')) }}
+          GPU_LINUX: ${{ needs.gpu-linux.result }}
         run: |
-          echo "macos=${{ needs.macos.result }} windows=${{ needs.windows.result }} linux=${{ needs.linux.result }} target-tests=${{ needs.target-tests.result }} coverage=${{ needs.coverage.result }}"
-          test "${{ needs.macos.result }}" = "success" \
-            && test "${{ needs.windows.result }}" = "success" \
-            && test "${{ needs.linux.result }}" = "success" \
-            && test "${{ needs.target-tests.result }}" = "success" \
-            && test "${{ needs.coverage.result }}" = "success"
+          echo "macos=${{ needs.macos.result }} windows=${{ needs.windows.result }} linux=${{ needs.linux.result }} target-tests=${{ needs.target-tests.result }} coverage=${{ needs.coverage.result }} gpu-linux=$GPU_LINUX stage=$STAGE"
+          # Each required result fails the step on its own: under `bash -e` a failure inside an && chain is ignored
+          # unless the chain is the step's last command, so a chain followed by more lines would let a red job through.
+          for result in "macos=${{ needs.macos.result }}" "windows=${{ needs.windows.result }}" "linux=${{ needs.linux.result }}" \
+            "target-tests=${{ needs.target-tests.result }}" "coverage=${{ needs.coverage.result }}"; do
+            [ "${result#*=}" = success ] || { echo "::error::${result%%=*} did not succeed (${result#*=})"; exit 1; }
+          done
+          pass() { echo "- $1: PASS ($2)" >> "$GITHUB_STEP_SUMMARY"; }
+          not_run() {
+            echo "- $1: **NOT RUN: no GPU hardware** (not a pass)" >> "$GITHUB_STEP_SUMMARY"
+            echo "::warning title=$1 GPU not run::No $1 GPU hardware exists yet; its GPU tests did not run (not a pass)."
+          }
+          case "$STAGE" in
+            fast) targets="linux-x64 linux-arm64" ;;
+            dev)  targets="win-x64 win-arm64" ;;
+            main) targets="osx-arm64 osx-x64 linux-x64 linux-arm64 win-x64 win-arm64" ;;
+            *)    exit 0 ;;   # working: quick tests, no GPU stage
+          esac
+          echo "### GPU ($STAGE stage)" >> "$GITHUB_STEP_SUMMARY"
+          for t in $targets; do
+            case "$t" in
+              osx-arm64) pass "$t" "hosted Apple Silicon, in the macos job" ;;   # required: the macos job above
+              linux-x64) test "$GPU_LINUX" = success || { echo "::error::linux-x64 GPU tests did not pass ($GPU_LINUX)"; exit 1; }
+                         pass "$t" "hosted NVIDIA T4" ;;
+              *) not_run "$t" ;;
+            esac
+          done
+
+  # The Linux GPU check of the fast and main stages (Tim, 2026-11-29: "fast | Internal releases | Linux GPU tests",
+  # spend approved; main is ALL GPU): every pull request into fast or main and every push to fast or main runs the
+  # linux-x64 hardware fixtures on the hosted NVIDIA T4, on this run's own build. The gate requires it there, so a
+  # failure blocks the merge and the release.
+  gpu-linux:
+    needs: [version, linux-media]
+    if: github.event.action != 'labeled' && (github.base_ref == 'fast' || github.ref == 'refs/heads/fast' || github.base_ref == 'main' || github.ref == 'refs/heads/main')
+    uses: ./.github/workflows/desktop-capability.yml
+    permissions:
+      contents: read
+      actions: read
+    with:
+      target: hosted-linux
+      windows_check: application
+      linux_check: hardware-fixtures
+      build_run_id: ${{ format('{0}', github.run_id) }}
+      stage: ${{ (github.base_ref == 'main' || github.ref == 'refs/heads/main') && 'main' || 'fast' }}
 
   # The loader work's finish line (rust/REQUIREMENTS.md E2), as its own check (Tim, pkg-d4e90c3ce176 first-release:
   # "Publish pre-release"): it stays red, visible on every run, until every requirement row has proof; neither the
@@ -1274,6 +1345,9 @@ jobs:
           # derived from the channel here; the version string itself is never re-assembled.
           if [ "$CHANNEL" = "dev" ]; then
             PRERELEASE="--prerelease"; KIND="dev preview"; CHANNEL_LINE="dev preview (pre-release)"
+          elif [ "$CHANNEL" = "fast" ]; then
+            # Internal builds are GitHub pre-releases too; Denice offers them only on updates.channel: internal.
+            PRERELEASE="--prerelease"; KIND="internal build"; CHANNEL_LINE="internal (updates.channel: internal only)"
           else
             PRERELEASE=""; KIND="release"; CHANNEL_LINE="release"
           fi
@@ -1323,26 +1397,61 @@ jobs:
             ${TRUST[@]+"${TRUST[@]}"}
 
       # Denice and install.sh read this signed copy of GitHub's release list instead of GitHub's API, whose limit is 60
-      # requests per hour per internet address (pkg-05bdc04efda0 github-limit "c"). This one API call per release is
-      # made logged in. The list is GitHub's own answer (published releases only, minus the holder release), signed by
-      # this workflow like every release file, on the permanent pre-release "release-list".
+      # requests per hour per internet address (pkg-05bdc04efda0 github-limit "c"). The list is GitHub's own answer
+      # (published releases only, minus the holder release), signed by this workflow like every release file, on the
+      # permanent pre-release "release-list".
+      #   - Every page is read, so frequent internal builds from fast never push the newest pre-release or release off
+      #     the list; each release keeps only the fields Denice and install.sh read, so the file stays small.
+      #   - fast, dev and main release independently, so two runs can publish at the same time and the one that uploads
+      #     last may hold an older list, or pair its list with the other run's signature. After uploading, the step reads
+      #     back what is published: the pair must verify, and the list must hold every release GitHub lists now.
+      #     Otherwise it publishes again. The run that uploads last always does this check, so the published list
+      #     always ends complete and correctly signed.
       - name: Publish the signed release list
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
+          IDENTITY: https://github.com/${{ github.repository }}/.github/workflows/ci.yml@${{ github.ref }}
         run: |
           set -euo pipefail
           mkdir -p release-list && cd release-list
-          gh api "repos/$REPO/releases?per_page=100" \
-            --jq '[.[] | select(.draft | not) | select(.tag_name != "release-list")]' > releases.json
-          grep -q '"tag_name": *"'"$TAG"'"' releases.json || { echo "the list does not hold $TAG" >&2; exit 1; }
-          cosign sign-blob --yes --bundle releases.json.cosign.bundle releases.json
+          releases() {
+            gh api --paginate --slurp "repos/$REPO/releases?per_page=100" \
+              | jq 'add | [.[] | select(.draft | not) | select(.tag_name != "release-list")
+                    | {tag_name, draft, prerelease, assets: [.assets[] | {name, size, browser_download_url}]}]'
+          }
+          published() {  # downloads the published pair into published/, through the API (no CDN copy)
+            rm -rf published && mkdir published
+            gh api "repos/$REPO/releases/tags/release-list" --jq '.assets[] | select(.name == "releases.json" or .name == "releases.json.cosign.bundle") | "\(.id) \(.name)"' \
+              | while read -r id name; do
+                  gh api -H 'Accept: application/octet-stream' "repos/$REPO/releases/assets/$id" > "published/$name"
+                done
+          }
           if ! gh release view release-list --repo "$REPO" > /dev/null 2>&1; then
             gh release create release-list --repo "$REPO" --target "$GITHUB_SHA" --prerelease --latest=false \
               --title "Release list" \
               --notes "The signed list of Denice releases that Denice and install.sh read to find updates. CI replaces it at every release."
           fi
-          gh release upload release-list releases.json releases.json.cosign.bundle --repo "$REPO" --clobber
+          for attempt in 1 2 3 4 5; do
+            releases > releases.json
+            grep -q '"tag_name": *"'"$TAG"'"' releases.json || { echo "the list does not hold $TAG" >&2; exit 1; }
+            cosign sign-blob --yes --bundle releases.json.cosign.bundle releases.json
+            gh release upload release-list releases.json releases.json.cosign.bundle --repo "$REPO" --clobber
+            sleep 10   # let a run publishing at the same moment finish its upload before reading back
+            published
+            releases | jq -r '.[].tag_name' | sort > now.txt
+            if [ -f published/releases.json ] && [ -f published/releases.json.cosign.bundle ] \
+              && cosign verify-blob --certificate-identity-regexp '^https://github\.com/denice-aios/denice/\.github/workflows/ci\.yml@refs/heads/(fast|dev|main)$' \
+                   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+                   --bundle published/releases.json.cosign.bundle published/releases.json > /dev/null 2>&1 \
+              && [ -z "$(comm -23 now.txt <(jq -r '.[].tag_name' published/releases.json | sort))" ]; then
+              echo "release list published: $(wc -l < now.txt | tr -d ' ') releases, $(wc -c < published/releases.json | tr -d ' ') bytes, signed by $IDENTITY (attempt $attempt)"
+              exit 0
+            fi
+            echo "the published list is incomplete or its signature does not match it (another release published at the same time); publishing again"
+          done
+          echo "::error::the release list could not be published complete and signed after 5 attempts" >&2
+          exit 1
 
   # Proves the rows only a PUBLISHED release can prove (rust/REQUIREMENTS.md F9 F10 F11 F14 E3, and the real-download
   # halves of E1 I5 I6), from the release the job above just published, downloaded from GitHub as a user gets it. They run

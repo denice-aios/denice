@@ -45,7 +45,7 @@ public sealed class VersionInstallerTests
     }
 
     private static ReleaseTrust AcceptingCosign { get; } =
-        new((_, _, _) => Task.FromResult<string?>(null), DeniceSigningCertificates.Sha256Fingerprints.ToArray());
+        new((_, _, _, _) => Task.FromResult<string?>(null), DeniceSigningCertificates.Sha256Fingerprints.ToArray());
 
     /// <summary>A file in the version folder that shares the entry's prefix but is not the entry (a debug file).</summary>
     private static string DebugFile => $"denice-v{Version}-{Rid}.pdb";
@@ -200,7 +200,7 @@ public sealed class VersionInstallerTests
             services,
             root,
             Rid,
-            new ReleaseTrust((_, _, _) => Task.FromResult<string?>("not Denice's release workflow"), []));
+            new ReleaseTrust((_, _, _, _) => Task.FromResult<string?>("not Denice's release workflow"), []));
 
         Func<Task> act = () => refusing.InstallAsync(Release(Files()), CancellationToken.None);
 
@@ -233,7 +233,7 @@ public sealed class VersionInstallerTests
         byte[]? seenChecksums = null;
         string? seenBundle = null;
         var recording = new VersionInstaller(services, root, Rid, new ReleaseTrust(
-            (checksums, bundle, _) =>
+            (checksums, bundle, _, _) =>
             {
                 seenChecksums = checksums.ToArray();
                 seenBundle = bundle;
@@ -245,6 +245,47 @@ public sealed class VersionInstallerTests
 
         Encoding.UTF8.GetString(seenChecksums!).Should().Be(Sums(Files()));
         seenBundle.Should().Be("{}");
+    }
+
+    [Theory]
+    [InlineData("0.1.200-internal+bbbbbbb", "fast")]
+    [InlineData("0.1.200-pre-release+bbbbbbb", "dev")]
+    [InlineData("0.1.200+bbbbbbb", "main")]
+    public async Task EachChannel_MustBeSignedByItsOwnBranchsReleaseWorkflow(string version, string branch)
+    {
+        string? seenSigner = null;
+        var recording = new VersionInstaller(services, root, Rid, new ReleaseTrust(
+            (_, _, signer, _) =>
+            {
+                seenSigner = signer;
+                return Task.FromResult<string?>(null);
+            },
+            []));
+
+        await recording.InstallAsync(TestReleases.Release(version, TestReleases.Files(version)), CancellationToken.None);
+
+        seenSigner.Should().Be($@"^https://github\.com/denice-aios/denice/\.github/workflows/ci\.yml@refs/heads/{branch}$");
+    }
+
+    [Theory]
+    [InlineData("0.1.200-working+bbbbbbb")]
+    [InlineData("0.1.200-pr-22+bbbbbbb")]
+    public async Task AVersionOnNoReleaseChannel_IsRefusedWithoutACosignCheck(string version)
+    {
+        bool checkedCosign = false;
+        var recording = new VersionInstaller(services, root, Rid, new ReleaseTrust(
+            (_, _, _, _) =>
+            {
+                checkedCosign = true;
+                return Task.FromResult<string?>(null);
+            },
+            []));
+
+        Func<Task> act = () => recording.InstallAsync(TestReleases.Release(version, TestReleases.Files(version)), CancellationToken.None);
+
+        (await act.Should().ThrowAsync<InvalidDataException>()).WithMessage("*is not on a release channel*");
+        checkedCosign.Should().BeFalse();
+        Directories().DirectoryExists(Path.Combine(root, LoaderProtocol.VersionsDirectory, version)).Should().BeFalse();
     }
 
     [Fact]
@@ -277,7 +318,7 @@ public sealed class VersionInstallerTests
     {
         byte[]? seenChecksums = null;
         var recording = new VersionInstaller(services, root, Rid, new ReleaseTrust(
-            (checksums, _, _) =>
+            (checksums, _, _, _) =>
             {
                 seenChecksums = checksums.ToArray();
                 return Task.FromResult<string?>(null);

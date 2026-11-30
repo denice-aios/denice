@@ -159,6 +159,7 @@ public sealed class SettingsFileTests : IDisposable
     [Theory]
     [InlineData("pre-release", UpdateChannel.PreRelease)]
     [InlineData("stable", UpdateChannel.Stable)]
+    [InlineData("internal", UpdateChannel.Internal)]
     public void AChosenChannel_AlwaysWinsOverTheDefault(string value, UpdateChannel expected)
     {
         settings.Set("updates.channel", value);
@@ -178,7 +179,7 @@ public sealed class SettingsFileTests : IDisposable
 
     [Theory]
     [InlineData("updates.enabled", "on", "true or false")]
-    [InlineData("updates.channel", "nightly", "pre-release or stable")]
+    [InlineData("updates.channel", "nightly", "pre-release, internal or stable")]
     [InlineData("updates.checkIntervalHours", "0", "a whole number of hours from 1 to 720")]
     [InlineData("updates.checkIntervalHours", "721", "a whole number of hours from 1 to 720")]
     public void Set_OfAnInvalidValue_IsRefusedAndWritesNothing(string name, string value, string allowed)
