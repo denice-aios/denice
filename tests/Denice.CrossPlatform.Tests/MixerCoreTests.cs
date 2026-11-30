@@ -123,14 +123,23 @@ public sealed class MixerCoreTests
         _ = core.Register(blocking);
         _ = core.Register(counted);
         Task render = Task.Run(() => core.RenderCycle(new float[Frames], new float[Frames], 0));
-        Assert.True(blocking.Entered.Wait(TimeSpan.FromSeconds(5)));
-        core.Unregister(counted);
-        Task removal = Task.Run(() => core.Unregister(blocking));
-        Assert.NotNull(await ObservedClock.NextTimerAsync(clock.Waits, removal).ConfigureAwait(true));
-        Assert.False(removal.IsCompleted, "Removal must not return while the source's mix call still runs.");
-        blocking.Release.Set();
-        await removal.ConfigureAwait(true);
-        await render.ConfigureAwait(true);
+        try
+        {
+            blocking.Entered.Wait();
+            core.Unregister(counted);
+            Task removal = Task.Run(() => core.Unregister(blocking));
+            Assert.NotNull(await ObservedClock.NextTimerAsync(clock.Waits, removal).ConfigureAwait(true));
+            Assert.False(removal.IsCompleted, "Removal must not return while the source's mix call still runs.");
+            blocking.Release.Set();
+            await removal.ConfigureAwait(true);
+        }
+        finally
+        {
+            // The held mix call waits without a limit, so it is released on every path before its events are disposed.
+            blocking.Release.Set();
+            await render.ConfigureAwait(true);
+        }
+
         Assert.Equal(0, counted.Calls);
         Assert.Equal(0, core.RegisteredSources);
     }
@@ -203,7 +212,7 @@ public sealed class MixerCoreTests
         public void MixInto(Span<float> left, Span<float> right, long hostNanoseconds, long cycle)
         {
             Entered.Set();
-            _ = Release.Wait(TimeSpan.FromSeconds(10));
+            Release.Wait();
         }
 
         public void Dispose()
