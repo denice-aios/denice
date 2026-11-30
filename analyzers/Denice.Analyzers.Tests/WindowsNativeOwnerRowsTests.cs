@@ -14,9 +14,10 @@ namespace Denice.Analyzers.Tests;
 
 /// <summary>
 /// The Windows rows of the production native owner table (step 4): ANGLE, Direct3D 11, DXGI and Media Foundation are owned
-/// by the adapters in <c>Denice.CrossPlatform.Windows.Hardware</c>. The hardware assembly is enforced, so only an owner
-/// class may call its library or use <c>Marshal</c>, and it no longer inherits the per-OS
-/// <see cref="DesktopNativeInterop"/> lists. Run with the production analyzers.
+/// by the adapters in <c>Denice.CrossPlatform.Windows.Hardware</c>; user32, shcore, ole32, combase, winmm, mmdevapi and
+/// kernel32's module, page-protection and ordinal lookups by the owners in <c>Denice.CrossPlatform.Windows.Native</c>
+/// (step 10). Every Windows assembly is enforced, so only an owner class may call its library or use <c>Marshal</c>. Run
+/// with the production analyzers.
 /// </summary>
 public class WindowsNativeOwnerRowsTests
 {
@@ -74,9 +75,8 @@ public class WindowsNativeOwnerRowsTests
     [InlineData(NativeOwners.D3D11, "D3D11CreateDeviceAndSwapChain")]
     [InlineData(NativeOwners.Dxgi, "CreateDXGIFactory2")]
     [InlineData(NativeOwners.MediaFoundationPlatform, "MFCreateVideoSampleAllocatorEx")]
-    [InlineData("kernel32", "VirtualProtect")]
-    [InlineData("kernel32", "GetProcAddress")]
-    public void AnUnlistedSymbolOrAPerOsLibrary_HasNoWindowsOwnerYet(string library, string symbol) =>
+    [InlineData(NativeOwners.Kernel32, "VirtualAlloc")]
+    public void AnUnlistedSymbol_HasNoWindowsOwner(string library, string symbol) =>
         Assert.Null(NativeOwners.Resolve(library, symbol));
 
     [Theory]
@@ -99,8 +99,15 @@ public class WindowsNativeOwnerRowsTests
     [InlineData(NativeOwners.Ole32, "CoInitializeEx", "IComRuntime")]
     [InlineData(NativeOwners.Ole32, "CoCreateInstance", "IComRuntime")]
     [InlineData(NativeOwners.Ole32, "CoTaskMemAlloc", "IComRuntime")]
+    [InlineData(NativeOwners.Combase, "RoActivateInstance", "IComRuntime")]
+    [InlineData(NativeOwners.Combase, "", "IComRuntime")]
     [InlineData(NativeOwners.Kernel32, "GetModuleHandleW", "IImagePatcher")]
-    public void Ole32AndTheModuleLookup_AreOwnedInTheNativeAssembly(string library, string symbol, string owner)
+    [InlineData(NativeOwners.Kernel32, "VirtualProtect", "IImagePatcher")]
+    [InlineData(NativeOwners.Kernel32, "GetProcAddress", "IImagePatcher")]
+    [InlineData(NativeOwners.MMDevApi, "", "IImagePatcher")]
+    [InlineData(NativeOwners.WinMM, "waveOutOpen", "IWaveOutHooks")]
+    [InlineData(NativeOwners.WinMM, "", "IWaveOutHooks")]
+    public void TheComRuntimeTheModulePatcherAndTheWaveOutHooks_AreOwnedInTheNativeAssembly(string library, string symbol, string owner)
     {
         OwnerRow row = Assert.IsType<OwnerRow>(NativeOwners.Resolve(library, symbol));
 
@@ -129,20 +136,11 @@ public class WindowsNativeOwnerRowsTests
     [InlineData(NativeOwners.Ole32, "CoCreateInstance", ".Browser")]
     [InlineData(NativeOwners.Ole32, "CoInitializeEx", ".Recording")]
     [InlineData(NativeOwners.Kernel32, "GetModuleHandleW", ".Desktop")]
+    [InlineData(NativeOwners.Kernel32, "VirtualProtect", ".Browser")]
+    [InlineData(NativeOwners.Kernel32, "GetProcAddress", ".Browser")]
+    [InlineData(NativeOwners.User32, "SetWindowTextW", ".Desktop")]
     public async Task AnOwnedImport_InThePerOsAssembly_IsRefused(string library, string entryPoint, string area) =>
-        Assert.Equal(
-            OsDivergentFilesystemOnlyInCrossPlatformAnalyzer.DiagnosticId,
-            Assert.Single(await RunDn0101Async(Import(PerOs + area, string.Empty, library, entryPoint), PerOs)).Id);
-
-    [Fact]
-    public async Task AUser32Import_InThePerOsAssembly_IsRefused()
-    {
-        // The per-OS library is not enforced yet, but its DesktopNativeInterop list no longer names user32: the window
-        // calls go through IWin32Window in Denice.CrossPlatform.Windows.Native.
-        Diagnostic diagnostic = Assert.Single(await RunDn0101Async(Import(PerOs + ".Desktop", string.Empty, NativeOwners.User32, "SetWindowTextW"), PerOs));
-
-        Assert.Equal(OsDivergentFilesystemOnlyInCrossPlatformAnalyzer.DiagnosticId, diagnostic.Id);
-    }
+        AssertDeclarationAndCallReported(await RunDn0101Async(Import(PerOs + area, string.Empty, library, entryPoint), PerOs));
 
     [Fact]
     public void EveryWindowsSymbolHasExactlyOneOwner()
@@ -175,14 +173,8 @@ public class WindowsNativeOwnerRowsTests
         AssertDeclarationAndCallReported(await RunDn0101Async(Import(area, owner, NativeOwners.Angle, "EGL_Initialize"), Hardware));
 
     [Fact]
-    public async Task AnAngleImport_InThePerOsAssembly_IsRefused()
-    {
-        // The per-OS library is not enforced yet; its DesktopNativeInterop list no longer names ANGLE, so the import is
-        // refused there too (one diagnostic, the legacy call-site rule).
-        Diagnostic diagnostic = Assert.Single(await RunDn0101Async(Import(PerOs + ".Desktop", string.Empty, NativeOwners.Angle, "EGL_Initialize"), PerOs));
-
-        Assert.Equal(OsDivergentFilesystemOnlyInCrossPlatformAnalyzer.DiagnosticId, diagnostic.Id);
-    }
+    public async Task AnAngleImport_InThePerOsAssembly_IsRefused() =>
+        AssertDeclarationAndCallReported(await RunDn0101Async(Import(PerOs + ".Desktop", string.Empty, NativeOwners.Angle, "EGL_Initialize"), PerOs));
 
     [Theory]
     [InlineData(Recording, "ISinkWriter")]
@@ -196,14 +188,13 @@ public class WindowsNativeOwnerRowsTests
         Assert.Equal(OsDivergentFilesystemOnlyInCrossPlatformAnalyzer.DiagnosticId, Assert.Single(await RunDn0101Async(MarshalUse(Recording, string.Empty), Hardware)).Id);
 
     [Theory]
-    [InlineData("kernel32", "VirtualProtect", ".Recording")]
-    [InlineData("kernel32", "VirtualProtect", ".Desktop")]
-    public async Task TheHardwareAssembly_NoLongerInheritsThePerOsLists(string library, string entryPoint, string area)
+    [InlineData(NativeOwners.Kernel32, "VirtualProtect", ".Recording")]
+    [InlineData(NativeOwners.Kernel32, "VirtualProtect", ".Desktop")]
+    public async Task TheHardwareAssembly_MayNotPatchImages(string library, string entryPoint, string area)
     {
-        // Each of these is on the per-OS library's DesktopNativeInterop list, still legal in its Browser area. The hardware
-        // assembly inherits none of it.
-        Assert.Empty(await AnalyzerRunner.RunAsync<OsDivergentFilesystemOnlyInCrossPlatformAnalyzer>(Import(PerOs + ".Browser", string.Empty, library, entryPoint), PerOs));
-
+        // Page protection is the module patcher's (IImagePatcher in Denice.CrossPlatform.Windows.Native), in neither the
+        // per-OS library nor the hardware assembly.
+        AssertDeclarationAndCallReported(await RunDn0101Async(Import(PerOs + ".Browser", string.Empty, library, entryPoint), PerOs));
         AssertDeclarationAndCallReported(await RunDn0101Async(Import(Hardware + area, string.Empty, library, entryPoint), Hardware));
         Assert.False(CrossPlatformBoundary.IsOsLibrary(Hardware));
         Assert.True(CrossPlatformBoundary.IsOsLibrary(PerOs));

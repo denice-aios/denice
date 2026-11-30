@@ -17,9 +17,8 @@ namespace Denice.CrossPlatform.Windows.Browser;
 /// render endpoint changes or the stream's device is invalidated, it reopens the stream on the new default. A failure
 /// after the first cycle is reported through the mixer and the output keeps trying the default endpoint.
 /// </summary>
-[System.Diagnostics.CodeAnalysis.SuppressMessage("Security", "S6640", Justification = "Browser audio output: WASAPI buffers and formats are unmanaged.")]
 [System.Diagnostics.CodeAnalysis.SuppressMessage("Reliability", "S3869", Justification = "IAudioClient::SetEventHandle takes the raw event handle; this output owns the event and disposes it only after its thread has stopped and released every stream.")]
-internal sealed unsafe partial class WasapiMixerOutput : IMixerOutput
+internal sealed partial class WasapiMixerOutput : IMixerOutput
 {
     private const int Render = 0;
     private const int Console = 0;
@@ -30,7 +29,7 @@ internal sealed unsafe partial class WasapiMixerOutput : IMixerOutput
     private const uint SilentBuffer = 0x2;
     private const long BufferDuration = 200_000;
     private const int RetryMilliseconds = 200;
-    private static readonly IComRuntime Com = ComRuntime.Shared;
+    private static readonly IComRuntime Com = ComNative.Com;
     private readonly Func<IMMDeviceEnumerator> _createEnumerator;
     private readonly EventWaitHandle _wake = new(false, EventResetMode.AutoReset);
     private readonly float[] _left = new float[MixerCore.MaximumCycleFrames];
@@ -146,8 +145,7 @@ internal sealed unsafe partial class WasapiMixerOutput : IMixerOutput
             throw new AudioDeviceException(string.Create(CultureInfo.InvariantCulture, $"CoCreateInstance(MMDeviceEnumerator) failed with 0x{status:x8}."));
         }
 
-        IMMDeviceEnumerator wrapped = ComNative.Wrap<IMMDeviceEnumerator>(enumerator);
-        _ = ComNative.Release(enumerator);
+        IMMDeviceEnumerator wrapped = ComNative.Take<IMMDeviceEnumerator>(enumerator);
         return wrapped;
     }
 
@@ -183,7 +181,7 @@ internal sealed unsafe partial class WasapiMixerOutput : IMixerOutput
             }
 
             enumerator = _createEnumerator();
-            notifications = ComNative.Expose(new DefaultDeviceNotifications(this), typeof(IMMNotificationClient).GUID);
+            notifications = Com.Expose(new DefaultDeviceNotifications(this), typeof(IMMNotificationClient).GUID);
             _ = enumerator.RegisterEndpointNotificationCallback(notifications);
             stream = Stream.Open(enumerator, _wake.SafeWaitHandle.DangerousGetHandle());
             RenderUntilStopped(enumerator, ref stream);
@@ -204,7 +202,7 @@ internal sealed unsafe partial class WasapiMixerOutput : IMixerOutput
                 _ = enumerator.UnregisterEndpointNotificationCallback(notifications);
             }
 
-            _ = ComNative.Release(notifications);
+            _ = Com.Release(notifications);
             ReleaseWrapper(enumerator);
             if (apartment >= 0)
             {
@@ -268,8 +266,7 @@ internal sealed unsafe partial class WasapiMixerOutput : IMixerOutput
 
     private int FillCycle(Stream stream)
     {
-        uint padding;
-        int status = stream.Client.GetCurrentPadding(&padding);
+        int status = stream.Client.GetCurrentPadding(out uint padding);
         if (status != ComNative.Ok)
         {
             return status;
@@ -281,14 +278,13 @@ internal sealed unsafe partial class WasapiMixerOutput : IMixerOutput
             return ComNative.Ok;
         }
 
-        nint data;
-        status = stream.Renderer.GetBuffer((uint)frames, &data);
+        status = stream.Renderer.GetBuffer((uint)frames, out nint data);
         if (status != ComNative.Ok)
         {
             return status;
         }
 
-        var stereo = new Span<float>((void*)data, frames * 2);
+        Span<float> stereo = Com.Borrow<float>(data, frames * 2);
         uint queued = padding;
         for (int offset = 0; offset < frames; offset += MixerCore.MaximumCycleFrames)
         {
@@ -342,23 +338,16 @@ internal sealed unsafe partial class WasapiMixerOutput : IMixerOutput
             IAudioRenderClient? renderer = null;
             try
             {
-                nint pointer = 0;
-                Check(enumerator.GetDefaultAudioEndpoint(Render, Console, &pointer), "IMMDeviceEnumerator::GetDefaultAudioEndpoint");
-                device = Take<IMMDevice>(pointer);
-                Guid clientId = typeof(IAudioClient).GUID;
-                Check(device.Activate(&clientId, ComNative.AllContexts, 0, &pointer), "IMMDevice::Activate(IAudioClient)");
-                client = Take<IAudioClient>(pointer);
-                byte* format = stackalloc byte[WaveFormat.ExtensibleSize];
-                WaveFormat.WriteExtensible(new Span<byte>(format, WaveFormat.ExtensibleSize), MixerCore.SampleRate, 2, 32, floating: true);
-                Check(client.Initialize(SharedMode, EventCallback | AutoConvertPcm | SourceDefaultQuality, BufferDuration, 0, (nint)format, null), "IAudioClient::Initialize");
-                uint bufferFrames;
-                Check(client.GetBufferSize(&bufferFrames), "IAudioClient::GetBufferSize");
+                Check(enumerator.GetDefaultAudioEndpoint(Render, Console, out nint pointer), "IMMDeviceEnumerator::GetDefaultAudioEndpoint");
+                device = ComNative.Take<IMMDevice>(pointer);
+                Check(device.Activate(typeof(IAudioClient).GUID, ComNative.AllContexts, 0, out pointer), "IMMDevice::Activate(IAudioClient)");
+                client = ComNative.Take<IAudioClient>(pointer);
+                Initialize(client);
+                Check(client.GetBufferSize(out uint bufferFrames), "IAudioClient::GetBufferSize");
                 Check(client.SetEventHandle(wake), "IAudioClient::SetEventHandle");
-                Guid rendererId = typeof(IAudioRenderClient).GUID;
-                Check(client.GetService(&rendererId, &pointer), "IAudioClient::GetService(IAudioRenderClient)");
-                renderer = Take<IAudioRenderClient>(pointer);
-                nint data;
-                Check(renderer.GetBuffer(bufferFrames, &data), "IAudioRenderClient::GetBuffer");
+                Check(client.GetService(typeof(IAudioRenderClient).GUID, out pointer), "IAudioClient::GetService(IAudioRenderClient)");
+                renderer = ComNative.Take<IAudioRenderClient>(pointer);
+                Check(renderer.GetBuffer(bufferFrames, out _), "IAudioRenderClient::GetBuffer");
                 Check(renderer.ReleaseBuffer(bufferFrames, SilentBuffer), "IAudioRenderClient::ReleaseBuffer");
                 Check(client.Start(), "IAudioClient::Start");
                 return new Stream(device, client, renderer, bufferFrames);
@@ -373,12 +362,18 @@ internal sealed unsafe partial class WasapiMixerOutput : IMixerOutput
             }
         }
 
-        private static T Take<T>(nint pointer)
-            where T : class
+        // Shared mode, event driven, 48 kHz float stereo converted by the engine; the format is CoTaskMem for the call.
+        private static void Initialize(IAudioClient client)
         {
-            T wrapped = ComNative.Wrap<T>(pointer);
-            _ = ComNative.Release(pointer);
-            return wrapped;
+            nint format = ComNative.TaskFormat(MixerCore.SampleRate, 2, 32, floating: true);
+            try
+            {
+                Check(client.Initialize(SharedMode, EventCallback | AutoConvertPcm | SourceDefaultQuality, BufferDuration, 0, format, 0), "IAudioClient::Initialize");
+            }
+            finally
+            {
+                Com.FreeTaskMemory(format);
+            }
         }
 
         private static void Check(int status, string call)

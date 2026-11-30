@@ -26,6 +26,7 @@
   <ItemGroup>
     <InternalsVisibleTo Include="Denice.CrossPlatform.Windows" />
     <InternalsVisibleTo Include="Denice.CrossPlatform.Tests" />
+    <InternalsVisibleTo Include="Denice.CrossPlatform.Windows.Proof" />
   </ItemGroup>
 
 </Project>

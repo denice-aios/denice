@@ -59,6 +59,17 @@ internal sealed class PeImportTable
         return new PeImportTable(size, slots);
     }
 
+    /// <summary>Reads a zero-terminated UTF-8 name at an offset in a mapped image.</summary>
+    /// <param name="image">The mapped image.</param>
+    /// <param name="offset">The name's offset (RVA).</param>
+    /// <returns>The name.</returns>
+    internal static string Text(ReadOnlySpan<byte> image, uint offset)
+    {
+        ReadOnlySpan<byte> text = image[(int)offset..];
+        int end = text.IndexOf((byte)0);
+        return Encoding.UTF8.GetString(end < 0 ? text : text[..end]);
+    }
+
     /// <summary>Gets a slot's image-relative address.</summary>
     /// <param name="key">The import key.</param>
     /// <returns>The slot's offset from the image base, or -1 when the image has no such import.</returns>
@@ -100,12 +111,5 @@ internal sealed class PeImportTable
                 : Text(image, (uint)thunk + 2);
             slots[prefix + dll + "!" + name] = addresses + (index * 8L);
         }
-    }
-
-    private static string Text(ReadOnlySpan<byte> image, uint offset)
-    {
-        ReadOnlySpan<byte> text = image[(int)offset..];
-        int end = text.IndexOf((byte)0);
-        return Encoding.UTF8.GetString(end < 0 ? text : text[..end]);
     }
 }

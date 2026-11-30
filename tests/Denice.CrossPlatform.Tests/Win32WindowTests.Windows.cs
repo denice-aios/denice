@@ -81,8 +81,8 @@ public sealed class Win32WindowTests
 
         Assert.Throws<ArgumentOutOfRangeException>(() => Win32.SetProcessDpiAwareness(3));
         Assert.Throws<ArgumentOutOfRangeException>(() => Win32.SetProcessDpiAwareness(-1));
-        Assert.Throws<ArgumentException>(() => Win32.RegisterClass(string.Empty, 0, 1));
-        Assert.Throws<ArgumentOutOfRangeException>(() => Win32.RegisterClass("DeniceUnused", 0, 0));
+        Assert.Throws<ArgumentException>(() => Win32.RegisterClass(string.Empty, 0, IgnoringProcedure.Instance));
+        Assert.Throws<ArgumentNullException>(() => Win32.RegisterClass("DeniceUnused", 0, null!));
         Assert.Throws<ArgumentException>(() => Win32.CreateWindow(string.Empty, "title", 0, 0, 0, 1, 1, 0));
         Assert.Throws<ArgumentNullException>(() => Win32.CreateWindow("DeniceUnused", null!, 0, 0, 0, 1, 1, 0));
         Assert.Throws<ArgumentOutOfRangeException>(() => Win32.DefaultProcedure(0, 0, 0, 0));
@@ -96,5 +96,17 @@ public sealed class Win32WindowTests
         Assert.Throws<ArgumentOutOfRangeException>(() => Win32.ReadRectangle(0));
         Assert.Throws<ArgumentOutOfRangeException>(() => Win32.SetWindowText(0, "title"));
         Assert.Throws<ArgumentNullException>(() => Win32.SetWindowText(1, null!));
+    }
+
+    /// <summary>A window procedure target that handles nothing.</summary>
+    private sealed class IgnoringProcedure : IWindowProcedureTarget
+    {
+        private IgnoringProcedure()
+        {
+        }
+
+        internal static IgnoringProcedure Instance { get; } = new();
+
+        public bool Handle(nint window, uint message, nuint wParam, nint lParam) => false;
     }
 }

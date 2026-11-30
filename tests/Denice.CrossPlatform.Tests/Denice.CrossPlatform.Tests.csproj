@@ -57,6 +57,11 @@
     <ProjectReference Include="../../src/Denice.CrossPlatform.MacOS.Diagnostics/Denice.CrossPlatform.MacOS.Diagnostics.csproj" />
   </ItemGroup>
 
+  <!-- The Windows browser-audio redirection proof, a test-only assembly over the Windows library: Windows proof builds only. -->
+  <ItemGroup Condition="'$(DeniceAudioRedirectionProof)' == 'true' and ($(DenicePlatformRid.StartsWith('win')) or ('$(DenicePlatformRid)' == '' and $([MSBuild]::IsOSPlatform('Windows'))))">
+    <ProjectReference Include="../../src/Denice.CrossPlatform.Windows.Proof/Denice.CrossPlatform.Windows.Proof.csproj" />
+  </ItemGroup>
+
   <ItemGroup Condition="!$(DenicePlatformRid.StartsWith('osx')) and !('$(DenicePlatformRid)' == '' and $([MSBuild]::IsOSPlatform('OSX')))">
     <Compile Remove="RecordingSpecTests.MacOS.cs" />
     <Compile Remove="DesktopExecutionTests.MacOS.cs" />
@@ -122,6 +127,7 @@
     <Compile Remove="AudioRedirectionProofTests.Windows.cs" />
     <Compile Remove="AudioRedirectionProofTests.Reference.Windows.cs" />
     <Compile Remove="AudioRedirectionProofTests.Clock.Windows.cs" />
+    <Compile Remove="AudioRedirectionProofTests.VirtualEndpoint.Windows.cs" />
   </ItemGroup>
 
   <!-- Windows desktop behavior that needs no graphics adapter runs on every Windows test leg, with the compositor, browser
@@ -132,6 +138,7 @@
     <Compile Remove="FakeEndpoint.Windows.cs" />
     <Compile Remove="FakeEnumerator.Windows.cs" />
     <Compile Remove="FakeAudioClient.Windows.cs" />
+    <Compile Remove="TaskMemory.Windows.cs" />
     <Compile Remove="WindowsRecorderAudioTests.Windows.cs" />
     <Compile Remove="FakeGpuTexture.Windows.cs" />
     <Compile Remove="FakeGpuFence.Windows.cs" />

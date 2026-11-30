@@ -1,6 +1,5 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
-using System.Diagnostics.CodeAnalysis;
 using System.Runtime.InteropServices.Marshalling;
 using Denice.CrossPlatform.Windows.Browser;
 
@@ -13,13 +12,13 @@ namespace Denice.CrossPlatform.Tests;
 /// </summary>
 /// <param name="clock">The injected clock of the device's period.</param>
 [GeneratedComClass]
-[SuppressMessage("Security", "S6640", Justification = "Test fake of a COM interface with unmanaged buffers.")]
-internal sealed unsafe partial class FakeAudioClient(TimeProvider clock) : IAudioClient, IAudioRenderClient, IDisposable
+internal sealed partial class FakeAudioClient(TimeProvider clock) : IAudioClient, IAudioRenderClient, IDisposable
 {
     /// <summary>The fake device's buffer, in frames.</summary>
     internal const uint BufferFrames = 960;
 
-    private readonly float[] _buffer = GC.AllocateArray<float>((int)BufferFrames * 2, pinned: true);
+    // The render buffer Chromium would write, native as WASAPI's is: stereo float frames.
+    private readonly nint _buffer = ComNative.Com.CopyToTaskMemory(new byte[BufferFrames * 2 * sizeof(float)]);
     private readonly List<float> _written = [];
     private readonly Lock _gate = new();
     private BorrowedEvent? _event;
@@ -63,43 +62,47 @@ internal sealed unsafe partial class FakeAudioClient(TimeProvider clock) : IAudi
     }
 
     /// <inheritdoc />
-    public int Initialize(int shareMode, uint flags, long bufferDuration, long periodicity, nint format, Guid* session)
+    public int Initialize(int shareMode, uint flags, long bufferDuration, long periodicity, nint format, nint session)
     {
         ShareMode = shareMode;
         Flags = flags;
-        Format = WaveFormat.Read(new ReadOnlySpan<byte>((void*)format, WaveFormat.ExtensibleSize));
+        Format = ComNative.ReadFormat(format);
         return InitializeStatus;
     }
 
     /// <inheritdoc />
-    public int GetBufferSize(uint* frames)
+    public int GetBufferSize(out uint frames)
     {
-        *frames = BufferFrames;
+        frames = BufferFrames;
         return ComNative.Ok;
     }
 
     /// <inheritdoc />
-    public int GetStreamLatency(long* latency)
+    public int GetStreamLatency(out long latency)
     {
-        *latency = 0;
+        latency = 0;
         return ComNative.Ok;
     }
 
     /// <inheritdoc />
-    public int GetCurrentPadding(uint* frames)
+    public int GetCurrentPadding(out uint frames)
     {
-        *frames = (uint)Volatile.Read(ref _padding);
+        frames = (uint)Volatile.Read(ref _padding);
         return PaddingStatus;
     }
 
     /// <inheritdoc />
-    public int IsFormatSupported(int shareMode, nint format, nint* closest) => ComNative.NotImplemented;
+    public int IsFormatSupported(int shareMode, nint format, nint closest) => ComNative.NotImplemented;
 
     /// <inheritdoc />
-    public int GetMixFormat(nint* format) => ComNative.NotImplemented;
+    public int GetMixFormat(out nint format)
+    {
+        format = 0;
+        return ComNative.NotImplemented;
+    }
 
     /// <inheritdoc />
-    public int GetDevicePeriod(long* defaultPeriod, long* minimumPeriod) => ComNative.NotImplemented;
+    public int GetDevicePeriod(nint defaultPeriod, nint minimumPeriod) => ComNative.NotImplemented;
 
     /// <inheritdoc />
     public int Start()
@@ -132,20 +135,16 @@ internal sealed unsafe partial class FakeAudioClient(TimeProvider clock) : IAudi
     }
 
     /// <inheritdoc />
-    public int GetService(Guid* iid, nint* service)
+    public int GetService(in Guid iid, out nint service)
     {
-        *service = *iid == typeof(IAudioRenderClient).GUID ? ComNative.Expose(this, *iid) : 0;
-        return *service == 0 ? ComNative.NoInterface : ComNative.Ok;
+        service = iid == typeof(IAudioRenderClient).GUID ? ComNative.Com.Expose(this, iid) : 0;
+        return service == 0 ? ComNative.NoInterface : ComNative.Ok;
     }
 
     /// <inheritdoc />
-    public int GetBuffer(uint frames, nint* data)
+    public int GetBuffer(uint frames, out nint data)
     {
-        fixed (float* buffer = _buffer)
-        {
-            *data = (nint)buffer;
-        }
-
+        data = _buffer;
         return frames <= BufferFrames ? ComNative.Ok : unchecked((int)0x88890006);
     }
 
@@ -160,7 +159,7 @@ internal sealed unsafe partial class FakeAudioClient(TimeProvider clock) : IAudi
         {
             lock (_gate)
             {
-                _written.AddRange(_buffer.AsSpan(0, (int)frames * 2).ToArray());
+                _written.AddRange(ComNative.Com.Borrow<float>(_buffer, (int)frames * 2).ToArray());
             }
         }
 
@@ -175,6 +174,7 @@ internal sealed unsafe partial class FakeAudioClient(TimeProvider clock) : IAudi
         _ticks?.Dispose();
         _ticks = null;
         _event?.Dispose();
+        ComNative.Com.FreeTaskMemory(_buffer);
     }
 
     private void Tick(CancellationToken stop)

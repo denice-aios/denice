@@ -2,6 +2,7 @@
 
 using System.Buffers.Binary;
 using System.Runtime.InteropServices;
+using Denice.Desktop.Audio;
 
 namespace Denice.CrossPlatform.Windows.Browser;
 
@@ -49,6 +50,24 @@ internal readonly record struct WaveFormat(int Tag, int Channels, int Rate, int 
         int tag = BinaryPrimitives.ReadUInt16LittleEndian(format);
         bool floating = tag == FloatTag || (tag == ExtensibleTag && BinaryPrimitives.ReadUInt32LittleEndian(format[24..]) == FloatTag);
         return new WaveFormat(tag, BinaryPrimitives.ReadUInt16LittleEndian(format[2..]), (int)BinaryPrimitives.ReadUInt32LittleEndian(format[4..]), BinaryPrimitives.ReadUInt16LittleEndian(format[14..]), floating);
+    }
+
+    /// <summary>Folds interleaved 16-bit or 32-bit float frames, as a mixable format carries them, to planar stereo.</summary>
+    /// <param name="interleaved">The interleaved frames' bytes.</param>
+    /// <param name="channels">The channels per frame.</param>
+    /// <param name="floating">Whether the samples are 32-bit float; otherwise they are 16-bit.</param>
+    /// <param name="left">Receives the left channel; its length is the frame count.</param>
+    /// <param name="right">Receives the right channel.</param>
+    internal static void ToStereo(ReadOnlySpan<byte> interleaved, int channels, bool floating, Span<float> left, Span<float> right)
+    {
+        if (floating)
+        {
+            PcmMath.FloatToStereo(MemoryMarshal.Cast<byte, float>(interleaved), channels, left, right);
+        }
+        else
+        {
+            PcmMath.S16ToStereo(MemoryMarshal.Cast<byte, short>(interleaved), channels, left, right);
+        }
     }
 
     /// <summary>Writes a WAVEFORMATEXTENSIBLE with the KSDATAFORMAT_SUBTYPE_IEEE_FLOAT or _PCM sub-format.</summary>
