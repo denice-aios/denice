@@ -31,6 +31,9 @@ internal sealed class AudioTrack
     /// <summary>Gets the sample position after everything submitted so far.</summary>
     internal long WrittenPosition => _plan.WrittenPosition;
 
+    /// <summary>Gets the end of the audio the track holds: written samples or silence already committed.</summary>
+    internal long CommittedPosition => Math.Max(_plan.WrittenPosition, _plan.SilenceTarget);
+
     /// <summary>Gets the packets waiting for the encoder input.</summary>
     internal int PendingPackets => _pending.Count;
 
@@ -54,21 +57,31 @@ internal sealed class AudioTrack
     internal string DescribeState() =>
         string.Create(CultureInfo.InvariantCulture, $"audio queued={_pending.Count} packets/{_pending.Frames} frames, accepted to {_plan.WrittenPosition} samples ({(double)_plan.WrittenPosition / RecordingAudioTimeline.SampleRate:F3} s), silence target={_plan.SilenceTarget} complete={_plan.IsSilenceComplete}, ready={_input.IsReady}, ended={_ended}");
 
-    /// <summary>Copies and queues one packet of the mixer's planar audio, then submits what the input accepts.</summary>
+    /// <summary>
+    /// Copies and queues one packet of the mixer's planar audio without its trimmed leading frames, then submits what the
+    /// input accepts. A packet trimmed entirely queues nothing.
+    /// </summary>
     /// <param name="planes">One pointer per channel.</param>
     /// <param name="channels">The channel count.</param>
     /// <param name="frames">The frames per channel.</param>
     /// <param name="sampleRate">The sample rate.</param>
-    /// <param name="samplePosition">The first sample's position, from the shared timeline.</param>
+    /// <param name="placement">The packet's placement on the shared timeline.</param>
     /// <exception cref="IOException">The packet is not the mixer's 48 kHz stereo, or the queue is full.</exception>
-    internal void Append(nint planes, int channels, int frames, int sampleRate, long samplePosition)
+    internal void Append(nint planes, int channels, int frames, int sampleRate, RecordingAudioTimeline.Placement placement)
     {
         if (channels != Channels || sampleRate != RecordingAudioTimeline.SampleRate)
         {
             throw new IOException("Recording audio requires the configured 48 kHz stereo browser output.");
         }
 
-        _pending.Enqueue(AudioPacket.Create(PlanarAudio.Interleave(planes, channels, frames), frames, samplePosition));
+        int trimmed = placement.TrimmedFrames;
+        if (trimmed >= frames)
+        {
+            return;
+        }
+
+        float[] samples = PlanarAudio.Interleave(planes, channels, frames);
+        _pending.Enqueue(AudioPacket.Create(trimmed == 0 ? samples : samples[(trimmed * channels)..], frames - trimmed, placement.Position + trimmed));
         Drain();
     }
 

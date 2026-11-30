@@ -142,15 +142,15 @@ internal sealed class Mp4Recorder : IRecorderAudio, IDisposable
             }
 
             EnsureWriting();
-            long position = _audioTimeline.Place(ptsMilliseconds, frames, sampleRate);
+            RecordingAudioTimeline.Placement placement = _audioTimeline.Place(ptsMilliseconds, frames, sampleRate, _audio.CommittedPosition);
             try
             {
-                _audio.Append(planarFloatPointers, channels, frames, sampleRate, position);
-                _audioTimeline.Advance(position, frames);
+                _audio.Append(planarFloatPointers, channels, frames, sampleRate, placement);
+                _audioTimeline.Advance(placement.Position, frames);
             }
             catch (IOException exception)
             {
-                throw WriterError($"{exception.Message} {RecordingAudioTimeline.DescribePacket(channels, frames, sampleRate, ptsMilliseconds, position)}");
+                throw WriterError($"{exception.Message} {RecordingAudioTimeline.DescribePacket(channels, frames, sampleRate, ptsMilliseconds, placement.Position)}");
             }
         }
     }

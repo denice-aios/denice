@@ -110,17 +110,17 @@ internal sealed class LinuxVideoRecorder : IRecorderAudio, IDisposable
                 return;
             }
 
-            long position = _audioTimeline.Place(ptsMilliseconds, frames, sampleRate);
+            RecordingAudioTimeline.Placement placement = _audioTimeline.Place(ptsMilliseconds, frames, sampleRate, _audio.CommittedPosition);
             try
             {
                 CheckErrors();
-                _audio.Append(planarFloatPointers, channels, frames, sampleRate, position);
-                _audioTimeline.Advance(position, frames);
+                _audio.Append(planarFloatPointers, channels, frames, sampleRate, placement);
+                _audioTimeline.Advance(placement.Position, frames);
             }
             catch (Exception exception) when (exception is IOException or InvalidOperationException)
             {
                 // The desktop's forwarder turns an IOException into the recording failure; the recording stops taking audio.
-                throw new IOException($"{exception.Message} {RecordingAudioTimeline.DescribePacket(channels, frames, sampleRate, ptsMilliseconds, position)}. {_audioTimeline.Describe()}", exception);
+                throw new IOException($"{exception.Message} {RecordingAudioTimeline.DescribePacket(channels, frames, sampleRate, ptsMilliseconds, placement.Position)}. {_audioTimeline.Describe()}", exception);
             }
         }
     }
