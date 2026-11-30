@@ -135,18 +135,19 @@ public sealed class LinuxCudaContextTests : IDisposable
     }
 
     [Fact]
-    public void ADeviceFrameGstreamerOwnsCannotBeDisposedUntilItsNativeReferenceIsReleased()
+    public void ADeviceFrameIsFreedOnlyOnceItsOwnerAndEveryNativeReferenceHaveReleasedIt()
     {
         using LinuxCudaContext cuda = LinuxCudaContext.Create(_graphics, _driver);
         LinuxCudaContext.DeviceFrame frame = cuda.CopyTexture(_texture);
 
+        // A held frame is wrapped again for each held slot while its owner keeps it.
         frame.BeginNativeOwnership();
+        frame.BeginNativeOwnership();
+        frame.Dispose();
 
         frame.IsNativeOwned.Should().BeTrue();
-        Action dispose = frame.Dispose;
-        dispose.Should().Throw<InvalidOperationException>().WithMessage("The device frame belongs to GStreamer until its native reference is released.");
-        Action again = frame.BeginNativeOwnership;
-        again.Should().Throw<InvalidOperationException>().WithMessage("The device frame already belongs to GStreamer.");
+        cuda.OutstandingFrames.Should().Be(1, "GStreamer still holds two references");
+        frame.ReleaseNativeOwnership();
         cuda.OutstandingFrames.Should().Be(1);
 
         frame.ReleaseNativeOwnership();
@@ -157,6 +158,21 @@ public sealed class LinuxCudaContextTests : IDisposable
         frame.Dispose();
         Action released = frame.BeginNativeOwnership;
         released.Should().Throw<ObjectDisposedException>();
+    }
+
+    [Fact]
+    public void AFrameGstreamerReleasedStaysAllocatedWhileItsOwnerHoldsIt()
+    {
+        using LinuxCudaContext cuda = LinuxCudaContext.Create(_graphics, _driver);
+        LinuxCudaContext.DeviceFrame frame = cuda.CopyTexture(_texture);
+        frame.BeginNativeOwnership();
+
+        frame.ReleaseNativeOwnership();
+
+        cuda.OutstandingFrames.Should().Be(1, "the owner still holds the frame");
+        frame.Dispose();
+        cuda.OutstandingFrames.Should().Be(0);
+        _driver.Live.Should().BeEmpty();
     }
 
     [Fact]

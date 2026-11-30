@@ -120,6 +120,10 @@ internal sealed unsafe class WindowsWindow : IDisposable
         return new SKSizeI(rectangle.Right - rectangle.Left, rectangle.Bottom - rectangle.Top);
     }
 
+    /// <summary>Shows a title, such as the recording's failure, in the window title bar.</summary>
+    /// <param name="title">The title to display.</param>
+    internal void ShowTitle(string title) => _ = WindowNative.SetWindowText(_handle, title);
+
     /// <summary>Dispatches pending native messages without blocking the browser pump.</summary>
     internal void Pump()
     {

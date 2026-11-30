@@ -13,6 +13,7 @@ using Denice.CrossPlatform.Linux.Recording;
 using Denice.CrossPlatform.Posix;
 using Denice.Desktop.Audio;
 using Denice.Desktop.Browser;
+using Denice.Desktop.Recording;
 using Denice.TestHelpers;
 using SkiaSharp;
 using Xunit;
@@ -128,29 +129,35 @@ public sealed partial class DesktopGpuTests
         _output.WriteLine("Retained hardware encoder artifact: " + path);
         using var graphics = LinuxGpuContext.Create(256, 256, CallbackFailures.Create());
         using var texture = LinuxOwnedTexture.Create(graphics, 256, 256);
-        using (var recorder = LinuxVideoRecorder.Create(graphics, baseDirectory, path, 256, 256, services.Clock))
+
+        // The recording runs through the shared pipeline on this test's thread, at 50 frames per second so each frame
+        // lasts 0.02 seconds. Each captured frame waits for the encoder's readiness; the 0.4-second gap before frame 30
+        // is filled with held copies of frame 29, at most eight per submission, so a capture can be dropped behind them.
+        RecordingPipeline pipeline = RecordingPipeline.Create();
+        LinuxVideoEncoder? encoder = null;
+        _ = pipeline.Start(services.Clock, () => encoder = LinuxVideoEncoder.Create(graphics, baseDirectory, path, 256, 256, () => texture), _ => { }, framesPerSecond: 50);
+        long started = services.Clock.GetTimestamp();
+        for (int frame = 0; frame < 60; frame++)
         {
-            long started = services.Clock.GetTimestamp();
-            for (int frame = 0; frame < 60; frame++)
+            DrawRecordingPattern(texture.Surface.Canvas, frame >= 30);
+            while (!encoder!.IsReadyForVideo)
             {
-                DrawRecordingPattern(texture.Surface.Canvas, frame >= 30);
-                ulong timestamp = 2_000_000_000 + ((ulong)frame * 20_000_000)
-                    + (frame >= 30 ? 400_000_000ul : 0);
-                while (!recorder.TryAppend(texture, timestamp, 20_000_000))
-                {
-                    Assert.True(services.Clock.GetElapsedTime(started) < TimeSpan.FromSeconds(30), "GPU encoder did not accept its pending frame within 30 seconds.");
-                    graphics.Window.Pump();
-                    Thread.Yield();
-                }
+                Assert.True(services.Clock.GetElapsedTime(started) < TimeSpan.FromSeconds(30), "GPU encoder did not become ready within 30 seconds.");
+                graphics.Window.Pump();
+                Thread.Yield();
             }
 
-            recorder.Finish();
-            Assert.True(recorder.Finished);
-            Assert.Equal(60ul, recorder.SubmittedFrames);
-            Assert.False(string.IsNullOrEmpty(recorder.HardwareEncoder));
-            _output.WriteLine("Hardware H.264 encoder: " + recorder.HardwareEncoder);
-            _output.WriteLine("Submitted 60 GPU frames: PTS 2.00 through 2.58 seconds, then 3.00 through 3.58 seconds; duration 0.02 seconds each. Quadrants switch at frame 30. The AAC track is silence from 0 to 3.60 seconds. MP4 decode must verify the retained artifact separately.");
+            pipeline.RecordFrame(100 + frame + (frame >= 30 ? 20 : 0));
         }
+
+        pipeline.StopIntake();
+        pipeline.Finish();
+        Assert.Null(pipeline.RecordingError);
+        Assert.Equal(80, pipeline.EncodedFrames);
+        Assert.InRange(pipeline.AcceptedFrames, 31, 60);
+        Assert.False(string.IsNullOrEmpty(pipeline.EncoderName));
+        _output.WriteLine("Hardware H.264 encoder: " + pipeline.EncoderName);
+        _output.WriteLine($"Captured {pipeline.AcceptedFrames} of 60 GPU frames and encoded {pipeline.EncodedFrames}: PTS 2.00 through 2.58 seconds, then 3.00 through 3.58 seconds, the gap between held copies of frame 29; duration 0.02 seconds each. Quadrants switch at frame 30. The AAC track is silence from 0 to 3.60 seconds. MP4 decode must verify the retained artifact separately.");
 
         Assert.False(texture.IsRetained);
         Assert.NotEmpty(services.FileSystem.GetFileReader().ReadAllBytes(path));

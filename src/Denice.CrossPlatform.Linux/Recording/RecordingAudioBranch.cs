@@ -53,11 +53,4 @@ internal static class RecordingAudioBranch
     /// <param name="frames">The block's sample frames.</param>
     /// <returns>The duration in nanoseconds.</returns>
     internal static ulong Duration(long samplePosition, int frames) => Nanoseconds(samplePosition + frames) - Nanoseconds(samplePosition);
-
-    /// <summary>Gets the first audio sample at a video frame's presentation time.</summary>
-    /// <param name="videoNanoseconds">The video frame's presentation time in nanoseconds.</param>
-    /// <returns>The sample position.</returns>
-    internal static long SamplePosition(ulong videoNanoseconds) =>
-        checked((long)(videoNanoseconds / NanosecondsPerSecond * RecordingAudioTimeline.SampleRate)
-            + RecordingAudioTimeline.FrameSamplePosition((long)(videoNanoseconds % NanosecondsPerSecond), (int)NanosecondsPerSecond));
 }

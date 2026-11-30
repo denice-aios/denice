@@ -35,7 +35,7 @@ internal sealed class GstAudioInput : IAudioTrackInput
         int flow = _media.PushSamples(_source, interleaved, bytes, RecordingAudioBranch.Nanoseconds(samplePosition), RecordingAudioBranch.Duration(samplePosition, frames));
         if (flow != 0)
         {
-            throw new IOException(string.Create(CultureInfo.InvariantCulture, $"GStreamer could not queue recorded audio; flow status {flow}."));
+            throw new RecordingException(string.Create(CultureInfo.InvariantCulture, $"GStreamer could not queue recorded audio; flow status {flow}."));
         }
     }
 
@@ -45,7 +45,7 @@ internal sealed class GstAudioInput : IAudioTrackInput
         int flow = _media.EndStream(_source);
         if (flow != 0)
         {
-            throw new IOException(string.Create(CultureInfo.InvariantCulture, $"GStreamer could not end the recorded audio stream; flow status {flow}."));
+            throw new RecordingException(string.Create(CultureInfo.InvariantCulture, $"GStreamer could not end the recorded audio stream; flow status {flow}."));
         }
     }
 

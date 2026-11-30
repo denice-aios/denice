@@ -16,10 +16,9 @@ namespace Denice.CrossPlatform.MacOS.Desktop;
 /// </summary>
 internal sealed class MacDesktop : IPlatformDesktop, IPlatformBrowserFrameSink, IPlatformBrowserAudioSink
 {
-    private readonly Lock _recordingLock = new();
     private readonly IPlatformBrowser _browser;
     private readonly Browser.BrowserAudioMixer _audio;
-    private readonly RecorderAudioForwarder _recorderAudio;
+    private readonly RecordingPipeline _recording = RecordingPipeline.Create();
     private readonly FrameStatistics _statistics = FrameStatistics.Create();
     private MacFrameLoop? _frames;
 
@@ -27,14 +26,13 @@ internal sealed class MacDesktop : IPlatformDesktop, IPlatformBrowserFrameSink, 
     {
         _browser = browser;
         _audio = audio;
-        _recorderAudio = RecorderAudioForwarder.Create(_recordingLock);
     }
 
     /// <inheritdoc />
-    public string? LastRecordingError => _recorderAudio.RecordingError;
+    public string? LastRecordingError => _recording.RecordingError;
 
     /// <inheritdoc />
-    public string? LastAudioError => _recorderAudio.AudioError;
+    public string? LastAudioError => _recording.AudioError;
 
     /// <inheritdoc />
     public string LastFrameStatistics => _statistics.Describe(LastAudioError);
@@ -44,15 +42,15 @@ internal sealed class MacDesktop : IPlatformDesktop, IPlatformBrowserFrameSink, 
     {
         ArgumentNullException.ThrowIfNull(application);
         ArgumentNullException.ThrowIfNull(clock);
-        _recorderAudio.Reset();
+        _recording.Reset();
         ICocoaEventLoop cocoa = CocoaEventLoop.Create();
         nint lifetimePool = cocoa.CreatePool();
-        MacFrameLoop frames = MacFrameLoop.Create(_browser, cocoa, _recorderAudio, _recordingLock, _statistics, clock);
+        MacFrameLoop frames = MacFrameLoop.Create(_browser, cocoa, _recording, _statistics, clock);
         _frames = frames;
         bool browserStarted = false;
         try
         {
-            frames.Open(MacGpuWindow.Create(), recordingPath, (path, width, height, recordingClock) => Mp4Recorder.Create(path, width, height, recordingClock));
+            frames.Open(MacGpuWindow.Create, recordingPath, (path, width, height, capture) => MacVideoEncoder.Create(path, width, height, capture));
 
             // The browser's audio output plays before CEF loads, so Chromium's first stream is pulled from its first sample.
             _audio.Start(clock);
@@ -92,16 +90,16 @@ internal sealed class MacDesktop : IPlatformDesktop, IPlatformBrowserFrameSink, 
     public void OnPopup(bool visible, int x, int y, int width, int height) => _frames?.OnPopup(visible, x, y, width, height);
 
     /// <inheritdoc />
-    public void OnAudioStarted(int channels, int sampleRate) => _recorderAudio.Started(channels, sampleRate);
+    public void OnAudioStarted(int channels, int sampleRate) => _recording.AudioStarted(channels, sampleRate);
 
     /// <inheritdoc />
-    public void OnAudioPacket(ReadOnlySpan<float> planarSamples, int frames, long pts) => _recorderAudio.Packet(planarSamples, frames, pts);
+    public void OnAudioPacket(ReadOnlySpan<float> planarSamples, int frames, long pts) => _recording.AudioPacket(planarSamples, frames, pts);
 
     /// <inheritdoc />
-    public void OnAudioStopped() => _recorderAudio.Stopped();
+    public void OnAudioStopped() => _recording.AudioStopped();
 
     /// <inheritdoc />
-    public void OnAudioError(string message) => _recorderAudio.Failed(message);
+    public void OnAudioError(string message) => _recording.AudioFailed(message);
 
     /// <summary>Creates the desktop with its browser collaborator.</summary>
     /// <returns>The created object or native operation result.</returns>

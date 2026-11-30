@@ -32,6 +32,9 @@ internal sealed class FakeLinuxWindow : ILinuxWindow
     /// <summary>Gets a value indicating whether the window was released.</summary>
     internal bool Disposed { get; private set; }
 
+    /// <summary>Gets the titles shown, in order.</summary>
+    internal List<string> Titles { get; } = [];
+
     /// <inheritdoc />
     public void AttachBrowser(IPlatformBrowser browser)
     {
@@ -41,6 +44,9 @@ internal sealed class FakeLinuxWindow : ILinuxWindow
     public void Pump()
     {
     }
+
+    /// <inheritdoc />
+    public void ShowTitle(string title) => Titles.Add(title);
 
     /// <inheritdoc />
     public void Dispose() => Disposed = true;

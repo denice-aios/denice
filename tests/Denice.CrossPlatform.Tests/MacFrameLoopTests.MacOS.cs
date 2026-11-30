@@ -4,6 +4,7 @@ using Denice.Abstractions.Contracts;
 using Denice.CrossPlatform.Browser;
 using Denice.CrossPlatform.Failures;
 using Denice.CrossPlatform.MacOS.Desktop;
+using Denice.CrossPlatform.MacOS.Hardware.Recording;
 using Denice.CrossPlatform.MacOS.Recording;
 using Denice.Desktop.Browser;
 using Denice.Desktop.Frames;
@@ -16,31 +17,29 @@ namespace Denice.CrossPlatform.Tests;
 
 /// <summary>
 /// The macOS desktop's frame loop against fakes, off the main thread: 60 Hz frame gating, the ten-second browser close,
-/// graphics failures captured in a Chromium callback and rethrown, recorder failure routing, Cocoa event dispatch, and the
-/// frame statistics. Not hardware tests: they run on every Mac leg.
+/// graphics failures captured in a Chromium callback and rethrown, the frames' route into the shared recording pipeline,
+/// Cocoa event dispatch, and the frame statistics. Not hardware tests: they run on every Mac leg.
 /// </summary>
 public sealed class MacFrameLoopTests : IDisposable
 {
-    private static readonly Func<string, int, int, TimeProvider, Mp4Recorder> NoRecorder =
+    private static readonly Func<string, int, int, Action<IPixelBuffer>, IVideoEncoder> NoRecorder =
         (_, _, _, _) => throw new InvalidOperationException("No recording was requested.");
 
     private readonly PacingClock _clock = new();
-    private readonly Lock _recordingLock = new();
     private readonly FakeMetalWindow _gpu = new();
     private readonly FakeCocoaEventLoop _cocoa = new();
     private readonly DesktopBrowserScript _browser = new();
     private readonly FakeVideoWriter _writer = new();
     private readonly FakeAudioInput _audio = new();
-    private readonly RecorderAudioForwarder _recorderAudio;
+    private readonly RecordingPipeline _recording = RecordingPipeline.Create();
     private readonly FrameStatistics _statistics = FrameStatistics.Create();
     private readonly MacGpuWindow _window;
     private readonly MacFrameLoop _loop;
 
     public MacFrameLoopTests()
     {
-        _recorderAudio = RecorderAudioForwarder.Create(_recordingLock);
         _window = MacGpuWindow.Create(_gpu);
-        _loop = MacFrameLoop.Create(_browser.Browser(), _cocoa, _recorderAudio, _recordingLock, _statistics, _clock);
+        _loop = MacFrameLoop.Create(_browser.Browser(), _cocoa, _recording, _statistics, _clock);
     }
 
     public void Dispose()
@@ -57,7 +56,7 @@ public sealed class MacFrameLoopTests : IDisposable
     [Fact]
     public void AFrameIsRenderedOncePerSixtyHertzSlot()
     {
-        _loop.Open(_window, recordingPath: null, NoRecorder);
+        _loop.Open(() => _window, recordingPath: null, NoRecorder);
         _gpu.PresentedSizes.Should().HaveCount(1, "opening renders the first frame");
 
         _loop.RenderFrame();
@@ -80,7 +79,7 @@ public sealed class MacFrameLoopTests : IDisposable
     {
         long started = _clock.GetTimestamp();
         _gpu.VisibleWhen = () => _clock.GetElapsedTime(started) < TimeSpan.FromSeconds(1);
-        _loop.Open(_window, recordingPath: null, NoRecorder);
+        _loop.Open(() => _window, recordingPath: null, NoRecorder);
 
         _loop.Run(Follower(), durationSeconds: null);
 
@@ -93,7 +92,7 @@ public sealed class MacFrameLoopTests : IDisposable
     [Fact]
     public void TheLoopEndsWhenTheBrowserCloses()
     {
-        _loop.Open(_window, recordingPath: null, NoRecorder);
+        _loop.Open(() => _window, recordingPath: null, NoRecorder);
         _browser.ClosesAfterPumps = 3;
         _browser.Browser().RequestClose();
 
@@ -107,7 +106,7 @@ public sealed class MacFrameLoopTests : IDisposable
     {
         _gpu.AddEvent(7, new FakeCocoaEvent(1, 100, 668));
         _gpu.AddEvent(8, new FakeCocoaEvent(5, 100, 668, Own: false));
-        _loop.Open(_window, recordingPath: null, NoRecorder);
+        _loop.Open(() => _window, recordingPath: null, NoRecorder);
         _cocoa.Queue(7, 8);
         _browser.ClosesAfterPumps = 1;
         _browser.Browser().RequestClose();
@@ -121,7 +120,7 @@ public sealed class MacFrameLoopTests : IDisposable
     [Fact]
     public void ABrowserThatClosesWithinTenSecondsIsPumpedUntilClosed()
     {
-        _loop.Open(_window, recordingPath: null, NoRecorder);
+        _loop.Open(() => _window, recordingPath: null, NoRecorder);
         _browser.ClosesAfterPumps = 5;
 
         _loop.CloseBrowser();
@@ -136,7 +135,7 @@ public sealed class MacFrameLoopTests : IDisposable
     [Fact]
     public void ABrowserThatDoesNotCloseWithinTenSecondsFails()
     {
-        _loop.Open(_window, recordingPath: null, NoRecorder);
+        _loop.Open(() => _window, recordingPath: null, NoRecorder);
         long started = _clock.GetTimestamp();
 
         Action close = _loop.CloseBrowser;
@@ -149,7 +148,7 @@ public sealed class MacFrameLoopTests : IDisposable
     [Fact]
     public void AnAcceleratedFrameWithoutAnIOSurfaceIsCapturedAndRethrownByTheLoop()
     {
-        _loop.Open(_window, recordingPath: null, NoRecorder);
+        _loop.Open(() => _window, recordingPath: null, NoRecorder);
 
         _loop.OnAcceleratedFrame(default, (int)CefColorType.Bgra8888, 10, 10, 0, 0, 0, 0, popup: false);
         Action run = () => _loop.Run(Follower(), durationSeconds: null);
@@ -161,7 +160,7 @@ public sealed class MacFrameLoopTests : IDisposable
     [Fact]
     public void ANativePixmapFrameIsRejected()
     {
-        _loop.Open(_window, recordingPath: null, NoRecorder);
+        _loop.Open(() => _window, recordingPath: null, NoRecorder);
         BrowserGpuPlane[] planes = [new BrowserGpuPlane(3, 0, 64, 4096)];
 
         _loop.OnAcceleratedFrame(new BrowserGpuBuffer(planes, 0), (int)CefColorType.Bgra8888, 10, 10, 0, 0, 0, 0, popup: false);
@@ -173,7 +172,7 @@ public sealed class MacFrameLoopTests : IDisposable
     [Fact]
     public void ACompositorFailureInsideTheCallbackIsRethrownWithItsCause()
     {
-        _loop.Open(_window, recordingPath: null, NoRecorder);
+        _loop.Open(() => _window, recordingPath: null, NoRecorder);
 
         _loop.OnAcceleratedFrame(new BrowserGpuBuffer(FakeSurfaces.Page), 99, 10, 10, 0, 0, 0, 0, popup: false);
         Action run = () => _loop.Run(Follower(), durationSeconds: null);
@@ -184,7 +183,7 @@ public sealed class MacFrameLoopTests : IDisposable
     [Fact]
     public void AcceleratedFramesAndPopupsReachTheWindow()
     {
-        _loop.Open(_window, recordingPath: null, NoRecorder);
+        _loop.Open(() => _window, recordingPath: null, NoRecorder);
 
         _loop.OnPopup(true, 1, 2, 30, 40);
         _loop.OnAcceleratedFrame(new BrowserGpuBuffer(FakeSurfaces.Popup), (int)CefColorType.Bgra8888, 30, 40, 0, 0, 0, 0, popup: true);
@@ -196,7 +195,7 @@ public sealed class MacFrameLoopTests : IDisposable
     [Fact]
     public void EachRenderedFrameIsCopiedIntoTheEncoderAtItsSlot()
     {
-        _loop.Open(_window, "out.mp4", Recorders);
+        _loop.Open(() => _window, "out.mp4", Recorders);
         _clock.Advance(TimeSpan.FromMilliseconds(50));
         _loop.RenderFrame();
         _loop.StopRecording();
@@ -207,13 +206,13 @@ public sealed class MacFrameLoopTests : IDisposable
         _statistics.Describe(null).Should().StartWith("Rendered 2 frames. Recorder accepted 2 newly captured frames and encoded 4 frames including holds.")
             .And.EndWith("Browser audio: no failures.");
         _writer.LiveReferences.Should().Be(0, "every pixel buffer reference is released");
-        _recorderAudio.RecordingError.Should().BeNull();
+        _recording.RecordingError.Should().BeNull();
     }
 
     [Fact]
     public void ARecorderFailureAfterTheFirstFrameBecomesTheRecordingErrorAndTheRunContinues()
     {
-        _loop.Open(_window, "out.mp4", Recorders);
+        _loop.Open(() => _window, "out.mp4", Recorders);
         _writer.AppendResult = false;
         _clock.Advance(TimeSpan.FromMilliseconds(20));
 
@@ -221,9 +220,8 @@ public sealed class MacFrameLoopTests : IDisposable
         _clock.Advance(TimeSpan.FromMilliseconds(20));
         _loop.RenderFrame();
 
-        _recorderAudio.RecordingError.Should().StartWith("Cannot append recording frame.");
-        _gpu.Titles.Should().AllSatisfy(title => title.Should().StartWith("DENICE — Recording failed: Cannot append recording frame."));
-        _gpu.Titles.Should().HaveCount(2);
+        _recording.RecordingError.Should().StartWith("Cannot append recording frame: fake encoder error");
+        _gpu.Titles.Should().Equal(["DENICE — Recording failed: " + _recording.RecordingError], "the error is shown once, when it is first kept");
         _writer.Appended.Should().Equal([0L, 1L], "no frame is submitted after the recording failed");
         _statistics.Frames.Should().Be(3);
     }
@@ -233,32 +231,33 @@ public sealed class MacFrameLoopTests : IDisposable
     {
         _writer.AppendResult = false;
 
-        Action open = () => _loop.Open(_window, "out.mp4", Recorders);
+        Action open = () => _loop.Open(() => _window, "out.mp4", Recorders);
 
-        open.Should().Throw<IOException>().WithMessage("Cannot append recording frame.*");
-        _recorderAudio.RecordingError.Should().BeNull();
+        open.Should().Throw<RecordingException>().WithMessage("Cannot append recording frame: *");
+        _recording.RecordingError.Should().BeNull();
     }
 
     [Fact]
     public void ARecordingThatAcceptedNoFrameCannotStop()
     {
-        _writer.QueuePoolStatuses(Mp4Recorder.AllocationThresholdExceeded);
-        _loop.Open(_window, "out.mp4", Recorders);
+        _writer.QueuePoolStatuses(MacVideoEncoder.AllocationThresholdExceeded);
+        _loop.Open(() => _window, "out.mp4", Recorders);
 
         Action stop = _loop.StopRecording;
 
-        stop.Should().Throw<IOException>().WithMessage(RecorderAudioForwarder.NoVideoFrames);
+        stop.Should().Throw<RecordingException>().WithMessage(RecordingPipeline.NoVideoFrames);
+        _writer.Cancelled.Should().BeTrue("an empty recording is cancelled");
     }
 
     [Fact]
     public void AFinalizationFailureBecomesTheRecordingErrorAndTheStatisticsKeepTheCounts()
     {
         _writer.FinishResult = false;
-        _loop.Open(_window, "out.mp4", Recorders);
+        _loop.Open(() => _window, "out.mp4", Recorders);
 
         _loop.FinishRecording();
 
-        _recorderAudio.RecordingError.Should().StartWith("Cannot finalize recording; recoverable fragments remain at out.mp4.");
+        _recording.RecordingError.Should().StartWith("Cannot finalize recording; recoverable fragments remain at out.mp4: fake encoder error");
         _statistics.CapturedVideoFrames.Should().Be(1);
         _statistics.EncodedVideoFrames.Should().Be(1);
     }
@@ -267,17 +266,17 @@ public sealed class MacFrameLoopTests : IDisposable
     public void StatisticsReportMeansPerFrameAndTheAudioFailure()
     {
         FrameStatistics statistics = FrameStatistics.Create();
-        statistics.Describe("boom").Should().Be("Rendered 0 frames. Recorder accepted 0 newly captured frames and encoded 0 frames including holds. Mean GPU render: 0.00 ms; recording GPU copy: 0.00 ms; encoder submission: 0.00 ms. Browser audio: FAILED: boom");
+        statistics.Describe("boom").Should().Be("Rendered 0 frames. Recorder accepted 0 newly captured frames and encoded 0 frames including holds. Mean GPU render: 0.00 ms; recording capture: 0.00 ms; held-frame submission: 0.00 ms. Browser audio: FAILED: boom");
 
         statistics.Frames = 4;
         statistics.RenderMilliseconds = 10;
-        statistics.GpuCopyMilliseconds = 2;
-        statistics.EncodeMilliseconds = 1;
-        statistics.Describe(null).Should().Contain("Mean GPU render: 2.50 ms; recording GPU copy: 0.50 ms; encoder submission: 0.25 ms.");
+        statistics.CaptureMilliseconds = 2;
+        statistics.HeldMilliseconds = 1;
+        statistics.Describe(null).Should().Contain("Mean GPU render: 2.50 ms; recording capture: 0.50 ms; held-frame submission: 0.25 ms.");
     }
 
-    private Mp4Recorder Recorders(string path, int width, int height, TimeProvider clock) =>
-        Mp4Recorder.Create(path, width, height, clock, 60, (_, _, _) => _writer, _ => _audio);
+    private IVideoEncoder Recorders(string path, int width, int height, Action<IPixelBuffer> capture) =>
+        MacVideoEncoder.Create(path, width, height, capture, (_, _, _) => _writer, _ => _audio);
 
     private ApplicationPageFollower Follower()
     {

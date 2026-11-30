@@ -1,0 +1,434 @@
+// Copyright (c) Denice.ai. All rights reserved.
+
+using System.Globalization;
+
+namespace Denice.Desktop.Recording;
+
+/// <summary>
+/// The one recording pipeline every desktop drives, over its OS's <see cref="IVideoEncoder"/>. It holds every recording
+/// rule once: increasing frame times on the run's <see cref="FrameClock"/>; a frame the busy encoder cannot take is
+/// dropped and counted, and its time gap kept; the held frame fills missed slots, at most eight per submission while the
+/// encoder is ready, and the rest within a five-second drain at finish (traced); the audio track's silence, drain and end;
+/// finalization on a worker under one thirty-second timeout, with the encoder released only after the worker returns; an
+/// empty recording is cancelled with one <see cref="NoVideoFrames"/> failure; a failure before the first accepted frame is
+/// a recording-start failure and after it the run's recording error, shown in the window title; and every call stays on
+/// the thread that started the recording. Each desktop's browser audio sink forwards here (the audio half of this class).
+/// </summary>
+internal sealed partial class RecordingPipeline
+{
+    /// <summary>The start failure of a recording whose encoder accepted no video frame by the end of the run.</summary>
+    internal const string NoVideoFrames = "Recording could not start: the encoder accepted no video frames.";
+
+    /// <summary>The window title that shows the recording error, which follows it.</summary>
+    internal const string FailedTitle = "DENICE — Recording failed: ";
+
+    /// <summary>The held frames submitted at most with one new frame.</summary>
+    internal const int MaximumHeldFramesPerSubmission = 8;
+
+    /// <summary>The longest wait at finish for the encoder to take the remaining held frames.</summary>
+    internal static readonly TimeSpan HeldFrameDrainTimeout = TimeSpan.FromSeconds(5);
+
+    /// <summary>The interval of the held-frame drain's trace while it waits.</summary>
+    internal static readonly TimeSpan DrainTraceInterval = TimeSpan.FromMilliseconds(250);
+
+    /// <summary>The longest wait for the encoder's worker to finalize the MP4.</summary>
+    internal static readonly TimeSpan FinalizationTimeout = TimeSpan.FromSeconds(30);
+
+    private static readonly TimeSpan DrainPoll = TimeSpan.FromMilliseconds(1);
+    private IVideoEncoder? _encoder;
+    private FrameClock? _frames;
+    private RecordingAudioTimeline? _timeline;
+    private AudioTrack? _audio;
+    private Action<string>? _showTitle;
+    private Thread? _thread;
+    private long _lastFrame = -1;
+    private long _lastRequestedFrame = -1;
+    private bool _accepting;
+
+    private RecordingPipeline()
+    {
+    }
+
+    /// <summary>Gets the run's recording failure, if any; the first one is kept.</summary>
+    internal string? RecordingError { get; private set; }
+
+    /// <summary>Gets a value indicating whether a recording is attached and still takes frames and audio.</summary>
+    internal bool IsRecording => _encoder is not null && _accepting;
+
+    /// <summary>Gets the encoder the run's recording used, or <see langword="null"/> without a recording.</summary>
+    internal string? EncoderName { get; private set; }
+
+    /// <summary>Gets the newly captured frames the encoder accepted.</summary>
+    internal long AcceptedFrames { get; private set; }
+
+    /// <summary>Gets the frames the encoder accepted including held copies.</summary>
+    internal long EncodedFrames { get; private set; }
+
+    /// <summary>Gets the frames dropped because the encoder was busy (backpressure).</summary>
+    internal long DroppedFrames { get; private set; }
+
+    /// <summary>Gets the total time spent capturing and submitting new frames, in milliseconds.</summary>
+    internal double CaptureMilliseconds { get; private set; }
+
+    /// <summary>Gets the total time spent submitting held frames, in milliseconds.</summary>
+    internal double HeldMilliseconds { get; private set; }
+
+    /// <summary>
+    /// Gets the latest held-frame drain's trace, one line per reading: the state at drain start (S0), every 250 ms while the
+    /// drain waits on the encoder, and when it drained or at the five-second timeout (S1). Each line is a read-only snapshot;
+    /// <see langword="null"/> until a finish drains.
+    /// </summary>
+    internal string? LastDrainTrace { get; private set; }
+
+    private int Fps => _frames!.FramesPerSecond;
+
+    private TimeProvider Clock => _frames!.Clock;
+
+    private bool CanRecord => _encoder is not null && _accepting && RecordingError is null;
+
+    /// <summary>Creates the desktop's pipeline, with no recording attached.</summary>
+    /// <returns>The pipeline.</returns>
+    internal static RecordingPipeline Create() => new();
+
+    /// <summary>Clears the failures and counters at the start of a run.</summary>
+    /// <exception cref="InvalidOperationException">A prior recording is still attached.</exception>
+    internal void Reset()
+    {
+        if (_encoder is not null)
+        {
+            throw new InvalidOperationException("A prior recording has not finished.");
+        }
+
+        RecordingError = null;
+        Volatile.Write(ref _audioError, null);
+        EncoderName = null;
+        AcceptedFrames = 0;
+        EncodedFrames = 0;
+        DroppedFrames = 0;
+        CaptureMilliseconds = 0;
+        HeldMilliseconds = 0;
+        LastDrainTrace = null;
+    }
+
+    /// <summary>
+    /// Starts the run's frame timeline and, for a recording, the encoder, which the pipeline then owns, before the browser
+    /// starts. The timeline's origin follows the encoder's start, so frame 0 is the recording's first video frame and audio
+    /// sample. The calling thread becomes the recording's thread.
+    /// </summary>
+    /// <param name="clock">The run's clock.</param>
+    /// <param name="encoders">Creates and starts the encoder, or <see langword="null"/> for a run without a recording.</param>
+    /// <param name="showTitle">Shows a window title: <see cref="FailedTitle"/> and the recording error, once, when it is first kept.</param>
+    /// <param name="framesPerSecond">The frame slots per second.</param>
+    /// <returns>The run's frame timeline.</returns>
+    internal FrameClock Start(TimeProvider clock, Func<IVideoEncoder>? encoders, Action<string> showTitle, int framesPerSecond = FrameClock.DefaultFramesPerSecond)
+    {
+        ArgumentNullException.ThrowIfNull(clock);
+        ArgumentNullException.ThrowIfNull(showTitle);
+        if (_encoder is not null)
+        {
+            throw new InvalidOperationException("A recording is already attached.");
+        }
+
+        IVideoEncoder? encoder = encoders?.Invoke();
+        FrameClock frames = FrameClock.Start(clock, framesPerSecond);
+        if (encoder is null)
+        {
+            return frames;
+        }
+
+        _thread = Thread.CurrentThread;
+        _frames = frames;
+        _timeline = RecordingAudioTimeline.Create(() => frames.Elapsed);
+        _audio = AudioTrack.Create(encoder.Audio, clock);
+        _showTitle = showTitle;
+        _lastFrame = -1;
+        _lastRequestedFrame = -1;
+        EncoderName = encoder.Name;
+        _encoder = encoder;
+        _accepting = true;
+        return frames;
+    }
+
+    /// <summary>
+    /// Submits the presented frame at its slot while the recording takes frames and has no failure. Missed slots are
+    /// filled with the held frame first; a frame the busy encoder cannot take is dropped. A failure after the first accepted
+    /// frame becomes the recording error and the run continues without recording; before it, it is a start failure.
+    /// </summary>
+    /// <param name="frameIndex">The frame's slot on the run's <see cref="FrameClock"/>.</param>
+    /// <exception cref="RecordingException">The encoder failed before it accepted a frame.</exception>
+    internal void RecordFrame(long frameIndex)
+    {
+        if (!CanRecord)
+        {
+            return;
+        }
+
+        RequireThread();
+        try
+        {
+            SubmitFrame(_encoder!, frameIndex);
+        }
+        catch (IOException exception)
+        {
+            var failure = new RecordingException(WithTimeline(exception.Message), exception);
+            if (AcceptedFrames == 0)
+            {
+                throw failure;
+            }
+
+            Fail(failure.Message);
+        }
+    }
+
+    /// <summary>
+    /// Stops the recording taking frames and audio when the run's frames end, before the browser closes. A recording whose
+    /// encoder accepted no frame is cancelled and released: a recording-start failure.
+    /// </summary>
+    /// <exception cref="RecordingException">The encoder accepted no video frame (<see cref="NoVideoFrames"/>).</exception>
+    internal void StopIntake()
+    {
+        if (_encoder is not { } encoder)
+        {
+            return;
+        }
+
+        RequireThread();
+        _accepting = false;
+        if (AcceptedFrames > 0)
+        {
+            return;
+        }
+
+        try
+        {
+            encoder.Cancel();
+        }
+        catch (IOException exception)
+        {
+            throw new RecordingException(NoVideoFrames, exception);
+        }
+        finally
+        {
+            Release(encoder, worker: null);
+        }
+
+        throw new RecordingException(NoVideoFrames);
+    }
+
+    /// <summary>
+    /// Finalizes the attached recording and releases it: the held frames drain, the video ends, the audio track is
+    /// extended with silence to the end of the last frame and ends, and the encoder finalizes on a worker. A failure
+    /// becomes the recording error unless one was already kept; the run's result is then a nonzero exit, not an exception.
+    /// </summary>
+    internal void Finish()
+    {
+        if (_encoder is not { } encoder)
+        {
+            return;
+        }
+
+        RequireThread();
+        _accepting = false;
+        Task<bool>? worker = null;
+        try
+        {
+            if (AcceptedFrames == 0)
+            {
+                encoder.Cancel();
+                Fail(NoVideoFrames);
+                return;
+            }
+
+            DrainHeldFrames(encoder);
+            encoder.EndVideo();
+            _audio!.AdvanceSilenceTo(RecordingAudioTimeline.FrameSamplePosition(_lastRequestedFrame + 1, Fps));
+            _audio.Finish();
+
+            // The synchronous native finalization runs off the recording's thread, bounded by one timeout.
+            worker = Task.Run(encoder.FinishWriting);
+            AwaitFinalization(encoder, worker);
+        }
+        catch (IOException exception)
+        {
+            Fail(WithTimeline(exception.Message));
+        }
+        finally
+        {
+            Release(encoder, worker);
+        }
+    }
+
+    private static bool IsReady(IVideoEncoder encoder)
+    {
+        if (encoder.IsReadyForVideo)
+        {
+            return true;
+        }
+
+        encoder.ThrowIfFailed();
+        return false;
+    }
+
+    private static string Snapshot(string label, TimeSpan elapsed) =>
+        string.Create(CultureInfo.InvariantCulture, $"{label} at {elapsed.TotalMilliseconds:F1} ms");
+
+    private void AwaitFinalization(IVideoEncoder encoder, Task<bool> worker)
+    {
+        bool finalized;
+        try
+        {
+            finalized = worker.WaitAsync(FinalizationTimeout, Clock, CancellationToken.None).GetAwaiter().GetResult();
+        }
+        catch (TimeoutException exception)
+        {
+            throw new RecordingException($"The video encoder ({encoder.Name}) did not finalize the recording within thirty seconds.", exception);
+        }
+
+        if (!finalized)
+        {
+            throw new RecordingException($"The video encoder ({encoder.Name}) could not finalize the recording.");
+        }
+    }
+
+    private void SubmitFrame(IVideoEncoder encoder, long frameIndex)
+    {
+        if (frameIndex <= _lastRequestedFrame)
+        {
+            throw new ArgumentException("Recording timestamps must increase.", nameof(frameIndex));
+        }
+
+        _lastRequestedFrame = frameIndex;
+        encoder.ThrowIfFailed();
+
+        // While no browser stream is active the video's time is known silence; the track keeps pace with the video.
+        if (!_timeline!.IsStreamActive)
+        {
+            _audio!.AdvanceSilenceTo(RecordingAudioTimeline.FrameSamplePosition(frameIndex, Fps));
+        }
+
+        _audio!.Drain();
+
+        // Backpressure drops this frame and keeps its time gap; the held frame fills the gap later.
+        if (!FillHeldFrames(encoder, frameIndex) || !IsReady(encoder))
+        {
+            DroppedFrames++;
+            return;
+        }
+
+        long started = Clock.GetTimestamp();
+        encoder.CaptureAndSubmit(frameIndex, Fps);
+        CaptureMilliseconds += Clock.GetElapsedTime(started).TotalMilliseconds;
+        _lastFrame = frameIndex;
+        AcceptedFrames++;
+        EncodedFrames++;
+    }
+
+    private bool FillHeldFrames(IVideoEncoder encoder, long nextFrame)
+    {
+        int submitted = 0;
+        while (AcceptedFrames > 0 && _lastFrame + 1 < nextFrame)
+        {
+            if (submitted == MaximumHeldFramesPerSubmission || !IsReady(encoder))
+            {
+                return false;
+            }
+
+            long started = Clock.GetTimestamp();
+            encoder.SubmitHeld(_lastFrame + 1, Fps);
+            HeldMilliseconds += Clock.GetElapsedTime(started).TotalMilliseconds;
+            _lastFrame++;
+            EncodedFrames++;
+            submitted++;
+        }
+
+        return true;
+    }
+
+    private void DrainHeldFrames(IVideoEncoder encoder)
+    {
+        long started = Clock.GetTimestamp();
+        List<string> trace = [DescribeDrain("S0 drain start", TimeSpan.Zero, encoder)];
+        TimeSpan nextTrace = DrainTraceInterval;
+        try
+        {
+            while (!FillHeldFrames(encoder, _lastRequestedFrame + 1))
+            {
+                TimeSpan elapsed = Clock.GetElapsedTime(started);
+                if (elapsed > HeldFrameDrainTimeout)
+                {
+                    trace.Add(DescribeDrain("S1 drain timeout", elapsed, encoder));
+                    throw new RecordingException("The video encoder did not drain held frames within five seconds. Drain trace:\n" + string.Join('\n', trace));
+                }
+
+                if (elapsed >= nextTrace)
+                {
+                    trace.Add(DescribeDrain("drain", elapsed, encoder));
+                    while (nextTrace <= elapsed)
+                    {
+                        nextTrace += DrainTraceInterval;
+                    }
+                }
+
+                Task.Delay(DrainPoll, Clock).GetAwaiter().GetResult();
+            }
+
+            trace.Add(DescribeDrain("drained", Clock.GetElapsedTime(started), encoder));
+        }
+        finally
+        {
+            LastDrainTrace = string.Join('\n', trace);
+        }
+    }
+
+    // One read-only snapshot of the drain: figures and readiness only, so it changes no submission or wait.
+    private string DescribeDrain(string label, TimeSpan elapsed, IVideoEncoder encoder) =>
+        string.Create(CultureInfo.InvariantCulture, $"{Snapshot(label, elapsed)}: video submitted={_lastRequestedFrame + 1}, accepted={AcceptedFrames}, encoded={EncodedFrames}, last encoded frame={_lastFrame} (ends {(double)(_lastFrame + 1) / Fps:F3} s), frames to drain={_lastRequestedFrame - _lastFrame}, dropped={DroppedFrames}, video ready={encoder.IsReadyForVideo}; {_audio!.DescribeState()}");
+
+    private string WithTimeline(string message) =>
+        string.Create(CultureInfo.InvariantCulture, $"{message.TrimEnd('.')}. {_timeline!.Describe()}.");
+
+    private void Fail(string message)
+    {
+        if (RecordingError is not null)
+        {
+            return;
+        }
+
+        RecordingError = message;
+        _showTitle?.Invoke(FailedTitle + message);
+    }
+
+    private void Release(IVideoEncoder encoder, Task<bool>? worker)
+    {
+        _encoder = null;
+        _accepting = false;
+        _audio?.Clear();
+        _audio = null;
+        _showTitle = null;
+        _thread = null;
+        if (worker is { IsCompleted: false })
+        {
+            // The worker still owns the encoder: it is released once its native call returns.
+            _ = worker.ContinueWith(
+                completed =>
+                {
+                    _ = completed.Exception;
+                    encoder.Dispose();
+                },
+                CancellationToken.None,
+                TaskContinuationOptions.ExecuteSynchronously,
+                TaskScheduler.Default);
+            return;
+        }
+
+        encoder.Dispose();
+    }
+
+    private void RequireThread()
+    {
+        if (_thread != Thread.CurrentThread)
+        {
+            throw new InvalidOperationException("The recording must stay on the thread that started it.");
+        }
+    }
+}

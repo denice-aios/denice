@@ -4,7 +4,6 @@ using Denice.Abstractions.Contracts;
 using Denice.CrossPlatform.Browser;
 using Denice.CrossPlatform.Failures;
 using Denice.CrossPlatform.MacOS.Hardware.Recording;
-using Denice.CrossPlatform.MacOS.Recording;
 using Denice.Desktop;
 using Denice.Desktop.Browser;
 using Denice.Desktop.Frames;
@@ -14,35 +13,30 @@ namespace Denice.CrossPlatform.MacOS.Desktop;
 
 /// <summary>
 /// One desktop run's frame loop on the main thread: it pumps Cocoa and Chromium, renders at most once per 60 Hz frame
-/// slot, submits each frame to the recording, rethrows a graphics failure captured in a Chromium callback, routes recorder
-/// failures, bounds the browser's close, and keeps the frame statistics. It reaches AppKit through
-/// <see cref="ICocoaEventLoop"/>, the GPU through <see cref="MacGpuWindow"/>, and the encoder through <see cref="Mp4Recorder"/>,
-/// so it runs against fakes off the main thread.
+/// slot of the run's <see cref="FrameClock"/>, submits each frame to the shared <see cref="RecordingPipeline"/>, rethrows a
+/// graphics failure captured in a Chromium callback, bounds the browser's close, and keeps the frame statistics. It
+/// reaches AppKit through <see cref="ICocoaEventLoop"/>, the GPU through <see cref="MacGpuWindow"/>, and the encoder
+/// through the pipeline's <see cref="IVideoEncoder"/>, so it runs against fakes off the main thread.
 /// </summary>
 internal sealed class MacFrameLoop
 {
-    private const int FramesPerSecond = 60;
     private static readonly TimeSpan BrowserCloseTimeout = TimeSpan.FromSeconds(10);
     private static readonly TimeSpan PumpInterval = TimeSpan.FromMilliseconds(1);
-    private readonly Lock _recordingLock;
     private readonly IPlatformBrowser _browser;
     private readonly ICocoaEventLoop _cocoa;
-    private readonly RecorderAudioForwarder _recorderAudio;
+    private readonly RecordingPipeline _recording;
     private readonly FrameStatistics _statistics;
     private readonly TimeProvider _clock;
     private readonly ICallbackFailures _graphics = CallbackFailures.Create();
     private MacGpuWindow? _window;
-    private Mp4Recorder? _recorder;
+    private FrameClock? _frames;
     private bool _hasBrowserFrame;
-    private long _captureOrigin;
-    private long _lastFrameIndex = -1;
 
-    private MacFrameLoop(IPlatformBrowser browser, ICocoaEventLoop cocoa, RecorderAudioForwarder recorderAudio, Lock recordingLock, FrameStatistics statistics, TimeProvider clock)
+    private MacFrameLoop(IPlatformBrowser browser, ICocoaEventLoop cocoa, RecordingPipeline recording, FrameStatistics statistics, TimeProvider clock)
     {
         _browser = browser;
         _cocoa = cocoa;
-        _recorderAudio = recorderAudio;
-        _recordingLock = recordingLock;
+        _recording = recording;
         _statistics = statistics;
         _clock = clock;
     }
@@ -50,37 +44,31 @@ internal sealed class MacFrameLoop
     /// <summary>Creates the loop for one run.</summary>
     /// <param name="browser">The browser it pumps and closes.</param>
     /// <param name="cocoa">The Cocoa event loop it pumps.</param>
-    /// <param name="recorderAudio">The recorder's audio forwarder, which routes recording failures.</param>
-    /// <param name="recordingLock">The gate shared with the audio forwarder.</param>
+    /// <param name="recording">The desktop's recording pipeline.</param>
     /// <param name="statistics">The counters this run adds to.</param>
     /// <param name="clock">The run's clock.</param>
     /// <returns>The loop.</returns>
-    internal static MacFrameLoop Create(IPlatformBrowser browser, ICocoaEventLoop cocoa, RecorderAudioForwarder recorderAudio, Lock recordingLock, FrameStatistics statistics, TimeProvider clock)
+    internal static MacFrameLoop Create(IPlatformBrowser browser, ICocoaEventLoop cocoa, RecordingPipeline recording, FrameStatistics statistics, TimeProvider clock)
     {
         ArgumentNullException.ThrowIfNull(browser);
         ArgumentNullException.ThrowIfNull(cocoa);
-        ArgumentNullException.ThrowIfNull(recorderAudio);
+        ArgumentNullException.ThrowIfNull(recording);
         ArgumentNullException.ThrowIfNull(statistics);
         ArgumentNullException.ThrowIfNull(clock);
-        return new(browser, cocoa, recorderAudio, recordingLock, statistics, clock);
+        return new(browser, cocoa, recording, statistics, clock);
     }
 
-    /// <summary>Takes ownership of the window, starts the optional recording and renders the first frame.</summary>
-    /// <param name="window">The GPU window this loop now owns.</param>
+    /// <summary>Opens the window this loop owns, starts the optional recording and renders the first frame.</summary>
+    /// <param name="windows">Creates the GPU window.</param>
     /// <param name="recordingPath">The recording destination, or <see langword="null"/> for none.</param>
-    /// <param name="recorders">Creates the recorder for a destination, size and clock.</param>
-    internal void Open(MacGpuWindow window, string? recordingPath, Func<string, int, int, TimeProvider, Mp4Recorder> recorders)
+    /// <param name="encoders">Creates the encoder for a destination and size, capturing frames with the given copy.</param>
+    internal void Open(Func<MacGpuWindow> windows, string? recordingPath, Func<string, int, int, Action<IPixelBuffer>, IVideoEncoder> encoders)
     {
-        ArgumentNullException.ThrowIfNull(window);
-        ArgumentNullException.ThrowIfNull(recorders);
-        _window = window;
-        if (recordingPath is not null)
-        {
-            _recorder = recorders(recordingPath, window.RecordingWidth, window.RecordingHeight, _clock);
-            _recorderAudio.Attach(_recorder);
-        }
-
-        _captureOrigin = _recorder?.OriginTimestamp ?? _clock.GetTimestamp();
+        ArgumentNullException.ThrowIfNull(windows);
+        ArgumentNullException.ThrowIfNull(encoders);
+        _window = windows();
+        MacGpuWindow window = _window;
+        _frames = _recording.Start(_clock, recordingPath is null ? null : () => encoders(recordingPath, window.RecordingWidth, window.RecordingHeight, CopyRecordingFrame), ShowTitle);
         RenderFrame();
     }
 
@@ -114,9 +102,7 @@ internal sealed class MacFrameLoop
     /// <summary>Renders the frame for the current 60 Hz slot, unless that slot was already rendered, and records it.</summary>
     internal void RenderFrame()
     {
-        double seconds = _clock.GetElapsedTime(_captureOrigin).TotalSeconds;
-        long frameIndex = (long)(seconds * FramesPerSecond);
-        if (frameIndex <= _lastFrameIndex)
+        if (!_frames!.TryNextFrame(out long frameIndex, out double seconds))
         {
             return;
         }
@@ -124,13 +110,12 @@ internal sealed class MacFrameLoop
         long renderStart = _clock.GetTimestamp();
         _window!.Render(seconds);
         _statistics.RenderMilliseconds += _clock.GetElapsedTime(renderStart).TotalMilliseconds;
-        RecordFrame(frameIndex);
+        _recording.RecordFrame(frameIndex);
         _statistics.Frames++;
-        _lastFrameIndex = frameIndex;
     }
 
-    /// <summary>Stops the recording taking audio when the frames end, before the browser closes.</summary>
-    internal void StopRecording() => _recorderAudio.StopRecording(_recorder?.FramesWritten ?? 0);
+    /// <summary>Stops the recording taking frames and audio when the frames end, before the browser closes.</summary>
+    internal void StopRecording() => _recording.StopIntake();
 
     /// <summary>Requests the browser's close and pumps until it closes; fails after ten seconds.</summary>
     /// <exception cref="IOException">Chromium did not close in time.</exception>
@@ -156,27 +141,14 @@ internal sealed class MacFrameLoop
         }
     }
 
-    /// <summary>Finalizes the recording; the recorder's own failure becomes the recording error.</summary>
+    /// <summary>Finalizes the recording; its failure becomes the recording error. The statistics keep its counts.</summary>
     internal void FinishRecording()
     {
-        lock (_recordingLock)
-        {
-            if (_recorder is not { } recorder)
-            {
-                _statistics.CapturedVideoFrames = 0;
-                _statistics.EncodedVideoFrames = 0;
-                return;
-            }
-
-            using (recorder)
-            {
-                _recorderAudio.FinishRecording(recorder.Finish, IsRecorderFailure);
-            }
-
-            _statistics.CapturedVideoFrames = recorder.FramesWritten;
-            _statistics.EncodedVideoFrames = recorder.EncodedFrames;
-            _recorder = null;
-        }
+        _recording.Finish();
+        _statistics.CapturedVideoFrames = _recording.AcceptedFrames;
+        _statistics.EncodedVideoFrames = _recording.EncodedFrames;
+        _statistics.CaptureMilliseconds = _recording.CaptureMilliseconds;
+        _statistics.HeldMilliseconds = _recording.HeldMilliseconds;
     }
 
     /// <summary>Disposes the window, if one was opened.</summary>
@@ -226,39 +198,9 @@ internal sealed class MacFrameLoop
     /// <param name="height">The height.</param>
     internal void OnPopup(bool visible, int x, int y, int width, int height) => _window?.Popup(visible, x, y, width, height);
 
-    private static bool IsRecorderFailure(Exception exception) => exception is IOException;
+    private void CopyRecordingFrame(IPixelBuffer pixelBuffer) => _window!.CopyRecordingFrame(pixelBuffer);
 
-    private void RecordFrame(long frameIndex)
-    {
-        lock (_recordingLock)
-        {
-            if (_recorder is { } recorder)
-            {
-                _recorderAudio.RecordVideo(() => AppendFrame(recorder, frameIndex), () => recorder.FramesWritten > 0, IsRecorderFailure);
-            }
-
-            if (_recorderAudio.RecordingError is { } recordingError)
-            {
-                _window!.ReportRecordingError(recordingError);
-            }
-        }
-    }
-
-    private void AppendFrame(Mp4Recorder recorder, long frameIndex)
-    {
-        using IPixelBuffer? pixelBuffer = recorder.AcquireVideoBuffer(frameIndex);
-        if (pixelBuffer is null)
-        {
-            return;
-        }
-
-        long copyStart = _clock.GetTimestamp();
-        _window!.CopyRecordingFrame(pixelBuffer);
-        _statistics.GpuCopyMilliseconds += _clock.GetElapsedTime(copyStart).TotalMilliseconds;
-        long encodeStart = _clock.GetTimestamp();
-        recorder.AppendVideoBuffer(pixelBuffer, frameIndex);
-        _statistics.EncodeMilliseconds += _clock.GetElapsedTime(encodeStart).TotalMilliseconds;
-    }
+    private void ShowTitle(string title) => _window!.ShowTitle(title);
 
     private void PumpCocoa()
     {

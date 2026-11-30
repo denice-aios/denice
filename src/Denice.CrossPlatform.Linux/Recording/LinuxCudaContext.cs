@@ -233,13 +233,18 @@ internal sealed class LinuxCudaContext : IDisposable
         }
     }
 
-    /// <summary>Owns a device-only allocation until all encoder references have been released.</summary>
+    /// <summary>
+    /// Owns a device-only allocation until its own reference and every native memory reference have been released. The
+    /// encoder keeps its own reference while the frame is its held frame, so GStreamer may wrap the same allocation again
+    /// for a held slot; the allocation is freed when the last of them is released.
+    /// </summary>
     [SuppressMessage("Design", "CA2216", Justification = "The recording owner releases device frames after native consumers complete.")]
     [SuppressMessage("Usage", "CA2213", Justification = "The frame borrows its owning context, which tracks the outstanding frame count.")]
     internal sealed class DeviceFrame : ICudaFrame, IDisposable
     {
         private readonly LinuxCudaContext _owner;
-        private bool _nativeOwned;
+        private int _nativeReferences;
+        private bool _released;
 
         /// <summary>Initializes a new instance of the <see cref="DeviceFrame"/> class.</summary>
         /// <param name="owner">The owning context.</param>
@@ -266,30 +271,30 @@ internal sealed class LinuxCudaContext : IDisposable
         /// <inheritdoc />
         public int Height { get; }
 
-        /// <summary>Gets a value indicating whether GStreamer currently owns the allocation.</summary>
+        /// <summary>Gets a value indicating whether GStreamer currently holds a memory reference to the allocation.</summary>
         internal bool IsNativeOwned
         {
             get
             {
                 lock (_owner._gate)
                 {
-                    return _nativeOwned;
+                    return _nativeReferences > 0;
                 }
             }
         }
 
-        /// <inheritdoc />
-        [SuppressMessage("Design", "S3877", Justification = "Native memory ownership must prevent early release of its device allocation.")]
+        /// <summary>Releases the owner's reference; the allocation is freed now, or by GStreamer's last memory reference.</summary>
         public void Dispose()
         {
             lock (_owner._gate)
             {
-                if (_nativeOwned)
+                if (_released)
                 {
-                    throw new InvalidOperationException("The device frame belongs to GStreamer until its native reference is released.");
+                    return;
                 }
 
-                if (Pointer != 0)
+                _released = true;
+                if (_nativeReferences == 0 && Pointer != 0)
                 {
                     _owner.Release(this);
                 }
@@ -301,13 +306,8 @@ internal sealed class LinuxCudaContext : IDisposable
         {
             lock (_owner._gate)
             {
-                ObjectDisposedException.ThrowIf(Pointer == 0, this);
-                if (_nativeOwned)
-                {
-                    throw new InvalidOperationException("The device frame already belongs to GStreamer.");
-                }
-
-                _nativeOwned = true;
+                ObjectDisposedException.ThrowIf(Pointer == 0 || _released, this);
+                _nativeReferences++;
             }
         }
 
@@ -316,7 +316,7 @@ internal sealed class LinuxCudaContext : IDisposable
         {
             lock (_owner._gate)
             {
-                _nativeOwned = false;
+                _nativeReferences--;
             }
         }
 
@@ -325,8 +325,11 @@ internal sealed class LinuxCudaContext : IDisposable
         {
             lock (_owner._gate)
             {
-                _nativeOwned = false;
-                _owner.Release(this);
+                _nativeReferences--;
+                if (_nativeReferences == 0 && _released && Pointer != 0)
+                {
+                    _owner.Release(this);
+                }
             }
         }
 

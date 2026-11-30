@@ -146,6 +146,13 @@ internal static partial class WindowNative
     [LibraryImport("user32", EntryPoint = "SetWindowPos")]
     internal static partial int SetWindowPos(nint window, nint insertAfter, int x, int y, int width, int height, uint flags);
 
+    /// <summary>Invokes SetWindowTextW.</summary>
+    /// <param name="window">The native window argument.</param>
+    /// <param name="text">The native text argument.</param>
+    /// <returns>The Win32 operation result.</returns>
+    [LibraryImport("user32", EntryPoint = "SetWindowTextW", StringMarshalling = StringMarshalling.Utf16)]
+    internal static partial int SetWindowText(nint window, string text);
+
     /// <summary>The sequential Win32 WindowClass layout.</summary>
     [StructLayout(LayoutKind.Sequential)]
     internal struct WindowClass

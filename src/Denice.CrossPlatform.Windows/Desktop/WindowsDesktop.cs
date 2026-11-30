@@ -6,38 +6,37 @@ using Denice.CrossPlatform.Browser;
 using Denice.CrossPlatform.Desktop;
 using Denice.CrossPlatform.Failures;
 using Denice.CrossPlatform.Windows.Browser;
+using Denice.CrossPlatform.Windows.Hardware.Desktop;
 using Denice.CrossPlatform.Windows.Recording;
 using Denice.Desktop;
 using Denice.Desktop.Audio;
 using Denice.Desktop.Browser;
 using Denice.Desktop.Recording;
-using SharpGen.Runtime;
 using SkiaSharp;
 using Xilium.CefGlue;
 
 namespace Denice.CrossPlatform.Windows.Desktop;
 
 /// <summary>
-/// Owns the Win32 window, hardware compositor, optional hardware recorder, browser mixer and shared CEF lifetime. The mixer
-/// plays before the browser starts and is released after CEF shutdown; its drained audio goes to the active recorder through
-/// the shared <see cref="RecorderAudioForwarder"/>, and each presented composition is that recorder's video frame on the
-/// same 60 Hz timeline from the recorder's origin.
+/// Owns the Win32 window, hardware compositor, optional hardware encoder, browser mixer and shared CEF lifetime. The mixer
+/// plays before the browser starts and is released after CEF shutdown; its drained audio goes to the shared
+/// <see cref="RecordingPipeline"/>, and each presented composition is the recording's video frame on the run's 60 Hz
+/// <see cref="FrameClock"/>, whose origin the audio track shares.
 /// </summary>
 internal sealed class WindowsDesktop : IPlatformDesktop, IPlatformBrowserFrameSink, IPlatformBrowserAudioSink, IDisposable
 {
     private readonly Lock _graphics = new();
-    private readonly Lock _recording = new();
     private readonly IPlatformBrowser _browser;
     private readonly BrowserMixer _audio;
     private readonly BrowserGpuCopyTermination _termination;
-    private readonly RecorderAudioForwarder _recorderAudio;
+    private readonly RecordingPipeline _recording = RecordingPipeline.Create();
     private readonly ICallbackFailures _graphicsFailures = CallbackFailures.Create();
     private WindowsWindow? _window;
     private WindowsGpuContext? _context;
     private WindowsSharedFrame? _view;
     private WindowsSharedFrame? _popup;
     private OrbScene? _scene;
-    private WindowsVideoRecorder? _recorder;
+    private FrameClock? _frames;
     private SKSizeI _recordingSize;
     private SKRect _viewSource;
     private SKRect _popupSource;
@@ -45,8 +44,7 @@ internal sealed class WindowsDesktop : IPlatformDesktop, IPlatformBrowserFrameSi
     private bool _hasView;
     private bool _hasPopup;
     private bool _popupVisible;
-    private long _frames;
-    private long _recordedFrames;
+    private long _renderedFrames;
     private bool _cleanupFailed;
 
     private WindowsDesktop(IPlatformBrowser browser, BrowserMixer audio, BrowserGpuCopyTermination termination)
@@ -54,27 +52,25 @@ internal sealed class WindowsDesktop : IPlatformDesktop, IPlatformBrowserFrameSi
         _browser = browser;
         _audio = audio;
         _termination = termination;
-        _recorderAudio = RecorderAudioForwarder.Create(_recording);
     }
 
     /// <inheritdoc />
-    public string? LastRecordingError => _recorderAudio.RecordingError;
+    public string? LastRecordingError => _recording.RecordingError;
 
     /// <inheritdoc />
-    public string? LastAudioError => _recorderAudio.AudioError;
+    public string? LastAudioError => _recording.AudioError;
 
     /// <inheritdoc />
-    public string LastFrameStatistics => string.Create(CultureInfo.InvariantCulture, $"Rendered {_frames} hardware GPU frames; recorded {_recordedFrames} video frames including holds at {_recordingSize.Width}x{_recordingSize.Height}.");
+    public string LastFrameStatistics => string.Create(CultureInfo.InvariantCulture, $"Rendered {_renderedFrames} hardware GPU frames; recorded {_recording.EncodedFrames} video frames including holds at {_recordingSize.Width}x{_recordingSize.Height}.");
 
     /// <inheritdoc />
     public int Run(IApplicationSession application, string? recordingPath, double? durationSeconds, TimeProvider clock, string browserCachePath, int browserDebugPort, TimeSpan browserGpuCopyTimeout)
     {
         ArgumentNullException.ThrowIfNull(application);
         ArgumentNullException.ThrowIfNull(clock);
-        _recorderAudio.Reset();
+        _recording.Reset();
         _graphicsFailures.Reset();
-        _frames = 0;
-        _recordedFrames = 0;
+        _renderedFrames = 0;
         _recordingSize = default;
         _hasView = false;
         _hasPopup = false;
@@ -95,20 +91,17 @@ internal sealed class WindowsDesktop : IPlatformDesktop, IPlatformBrowserFrameSi
             _scene = _context.CreateScene();
             StartRecording(recordingPath, clock);
             _window.AttachBrowser(_browser);
-
-            // Video frame slots and audio sample positions share the recorder's origin, so frame 0 is its first sample.
-            long origin = _recorder?.OriginTimestamp ?? clock.GetTimestamp();
-            Render(_scene, 0, 0);
+            RenderNext(_scene);
 
             // The browser's audio output plays before CEF loads, so Chromium's first stream is pulled from its first sample.
             // An output that cannot start ends the run with its error.
             _audio.Start(clock);
             startAttempted = true;
             _browser.Start(application.StartupPage, OrbScene.Width, OrbScene.Height, this, this, browserCachePath, browserDebugPort);
-            RunFrames(_window, _scene, new ApplicationPageFollower(application, _browser, clock), origin, durationSeconds, clock);
+            RunFrames(_window, _scene, new ApplicationPageFollower(application, _browser, clock), durationSeconds, clock);
 
             // The run's frames have ended: the recording takes no more audio, and one with no video frame failed to start.
-            _recorderAudio.StopRecording(_recorder?.FramesWritten ?? 0);
+            _recording.StopIntake();
         }
         finally
         {
@@ -137,14 +130,13 @@ internal sealed class WindowsDesktop : IPlatformDesktop, IPlatformBrowserFrameSi
             return;
         }
 
-        _recorder?.Dispose();
         _scene?.Dispose();
         _view?.Dispose();
         _popup?.Dispose();
         _context?.Dispose();
         _window?.Dispose();
         _cleanupFailed |= _context?.CleanupFailed == true || _window?.CleanupFailed == true;
-        _recorder = null;
+        _frames = null;
         _scene = null;
         _view = null;
         _popup = null;
@@ -214,16 +206,16 @@ internal sealed class WindowsDesktop : IPlatformDesktop, IPlatformBrowserFrameSi
     }
 
     /// <inheritdoc />
-    public void OnAudioStarted(int channels, int sampleRate) => _recorderAudio.Started(channels, sampleRate);
+    public void OnAudioStarted(int channels, int sampleRate) => _recording.AudioStarted(channels, sampleRate);
 
     /// <inheritdoc />
-    public void OnAudioPacket(ReadOnlySpan<float> planarSamples, int frames, long pts) => _recorderAudio.Packet(planarSamples, frames, pts);
+    public void OnAudioPacket(ReadOnlySpan<float> planarSamples, int frames, long pts) => _recording.AudioPacket(planarSamples, frames, pts);
 
     /// <inheritdoc />
-    public void OnAudioStopped() => _recorderAudio.Stopped();
+    public void OnAudioStopped() => _recording.AudioStopped();
 
     /// <inheritdoc />
-    public void OnAudioError(string message) => _recorderAudio.Failed(message);
+    public void OnAudioError(string message) => _recording.AudioFailed(message);
 
     /// <summary>Creates the platform desktop with the shared browser lifecycle.</summary>
     /// <param name="termination">Ends the process when a borrowed browser GPU frame cannot be completed safely.</param>
@@ -234,11 +226,8 @@ internal sealed class WindowsDesktop : IPlatformDesktop, IPlatformBrowserFrameSi
         return new WindowsDesktop(CrossPlatform.Browser.CefPlatformBrowser.Create(audio), audio, termination);
     }
 
-    private static bool IsRecorderFailure(Exception exception) => exception is IOException or SharpGenException;
-
-    private void RunFrames(WindowsWindow window, OrbScene scene, ApplicationPageFollower follower, long origin, double? durationSeconds, TimeProvider clock)
+    private void RunFrames(WindowsWindow window, OrbScene scene, ApplicationPageFollower follower, double? durationSeconds, TimeProvider clock)
     {
-        long lastFrame = -1;
         while (window.IsOpen && !_browser.IsClosed)
         {
             window.Pump();
@@ -249,7 +238,6 @@ internal sealed class WindowsDesktop : IPlatformDesktop, IPlatformBrowserFrameSi
                 break;
             }
 
-            double elapsed = clock.GetElapsedTime(origin).TotalSeconds;
             bool hasView;
             lock (_graphics)
             {
@@ -262,41 +250,38 @@ internal sealed class WindowsDesktop : IPlatformDesktop, IPlatformBrowserFrameSi
                 break;
             }
 
-            long index = (long)(elapsed * 60);
-            if (index > lastFrame)
-            {
-                Render(scene, elapsed, index);
-                lastFrame = index;
-            }
-
+            RenderNext(scene);
             Task.Delay(TimeSpan.FromMilliseconds(1), clock).GetAwaiter().GetResult();
         }
     }
 
     /// <summary>
-    /// Creates the optional recorder on the compositor's device at the window's client pixel size, aligned up to even, and
-    /// attaches it before the browser starts. The presented composition has the client size, so it is recorded 1:1; the
-    /// encoder's converter aspect-fits a frame of another size, after a resize or an odd dimension.
+    /// Creates the optional encoder on the compositor's device at the window's client pixel size, aligned up to even, and
+    /// attaches it to the pipeline before the browser starts; the run's frame timeline starts with it. The presented
+    /// composition has the client size, so it is recorded 1:1; the encoder's converter aspect-fits a frame of another size,
+    /// after a resize or an odd dimension.
     /// </summary>
-    /// <remarks>A recorder that cannot start, its AAC track included, ends the run with its error.</remarks>
+    /// <remarks>An encoder that cannot start, its AAC track included, ends the run with its error.</remarks>
     private void StartRecording(string? recordingPath, TimeProvider clock)
     {
-        if (recordingPath is null)
+        if (recordingPath is not null)
         {
-            return;
+            _recordingSize = EncoderSize.Even(_window!.GetClientSize());
         }
 
-        _recordingSize = EncoderSize.Even(_window!.GetClientSize());
-        _recorder = WindowsVideoRecorder.Create(recordingPath, _context!.Device, (uint)_recordingSize.Width, (uint)_recordingSize.Height, clock);
-        _recorderAudio.Attach(_recorder);
+        _frames = _recording.Start(clock, recordingPath is null ? null : () => WindowsVideoEncoder.Create(recordingPath, _context!.Device, (uint)_recordingSize.Width, (uint)_recordingSize.Height, clock, Presentation), ShowTitle);
     }
 
-    /// <summary>Records the presented composition as its 60 Hz slot; the recorder holds the previous image through missed slots.</summary>
-    private void RecordFrame(WindowsGpuContext context, long frameIndex)
+    private IGpuTexture Presentation() => _context!.Presentation;
+
+    private void ShowTitle(string title) => _window!.ShowTitle(title);
+
+    /// <summary>Renders the current 60 Hz slot unless it was already rendered.</summary>
+    private void RenderNext(OrbScene scene)
     {
-        if (_recorder is { } recorder)
+        if (_frames!.TryNextFrame(out long frameIndex, out double seconds))
         {
-            _recorderAudio.RecordVideo(() => recorder.AppendVideo(context.Presentation, frameIndex), () => recorder.FramesWritten > 0, IsRecorderFailure);
+            Render(scene, seconds, frameIndex);
         }
     }
 
@@ -322,14 +307,7 @@ internal sealed class WindowsDesktop : IPlatformDesktop, IPlatformBrowserFrameSi
     }
 
     /// <summary>Finalizes the recording; a failure after the recording started is the run's recording error.</summary>
-    private void FinishRecording()
-    {
-        if (_recorder is { } recorder)
-        {
-            _recorderAudio.FinishRecording(recorder.Finish, IsRecorderFailure);
-            _recordedFrames = recorder.FramesWritten;
-        }
-    }
+    private void FinishRecording() => _recording.Finish();
 
     private void Render(OrbScene scene, double seconds, long frameIndex)
     {
@@ -367,9 +345,9 @@ internal sealed class WindowsDesktop : IPlatformDesktop, IPlatformBrowserFrameSi
             using SKSurface screen = context.CreateWindowTarget(size.Width, size.Height);
             context.DrawTexture(context.Presentation, screen.Canvas, SKRect.Create(size.Width, size.Height), SKRect.Create(size.Width, size.Height));
             screen.Flush();
-            RecordFrame(context, frameIndex);
+            _recording.RecordFrame(frameIndex);
             context.Present();
-            _frames++;
+            _renderedFrames++;
         }
     }
 

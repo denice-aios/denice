@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <!-- The one shared desktop core (core-layering design §1, Tim: "proper layering so core code can be centralized"): the
-       browser audio mixer (Audio), the recording's audio track and timeline (Recording), the frame counters (Frames), and
+       browser audio mixer (Audio), the one recording pipeline with its audio track and timeline (Recording), the frame counters (Frames), and
        the browser contracts with the application page follower (Browser), authored once and referenced by each per-OS
        library instead of compile-linked into it. It is an ordinary assembly, NOT one of the Denice.CrossPlatform.*
        libraries: it holds no native code (DN0008, DN0101), no unsafe code (DN0105), no OS branching (DN0009) and no Skia

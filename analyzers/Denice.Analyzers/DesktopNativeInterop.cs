@@ -161,7 +161,7 @@ internal static class DesktopNativeInterop
         || (library is "user32" && entryPoint is "RegisterClassExW" or "CreateWindowExW" or "DefWindowProcW"
             or "DestroyWindow" or "ShowWindow" or "PeekMessageW" or "TranslateMessage" or "DispatchMessageW"
             or "GetClientRect" or "IsWindow" or "SetCapture" or "ReleaseCapture" or "TrackMouseEvent"
-            or "ScreenToClient" or "SetWindowPos");
+            or "ScreenToClient" or "SetWindowPos" or "SetWindowTextW");
 
     private static bool IsLinuxEntryPoint(string library, string entryPoint) =>
         library is "libX11.so.6" && entryPoint is "XOpenDisplay"
