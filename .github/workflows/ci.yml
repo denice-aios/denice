@@ -1116,7 +1116,8 @@ jobs:
           rc=$?
           set -e
           cat "$RUNNER_TEMP/gate.txt"
-          grep -E '^(PASS|FAIL|NOT COUNTED) ' "$RUNNER_TEMP/gate.txt" >> "$GITHUB_STEP_SUMMARY" || true
+          # sed prints the matching lines and succeeds whether or not any line matches.
+          sed -n -E '/^(PASS|FAIL|NOT COUNTED) /p' "$RUNNER_TEMP/gate.txt" >> "$GITHUB_STEP_SUMMARY"
           exit "$rc"
 
   # The single check branch protection requires. It goes green only if every OS job, both target-test legs and every
