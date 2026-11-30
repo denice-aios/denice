@@ -9,7 +9,6 @@ using Denice.CrossPlatform.Windows.Hardware.Recording;
 using Denice.CrossPlatform.Windows.Recording;
 using Denice.TestHelpers;
 using SkiaSharp;
-using Vortice.MediaFoundation;
 using Xunit;
 using Xunit.Abstractions;
 
@@ -177,32 +176,26 @@ public sealed class DesktopGpuTests
         context.FlushAndWait();
     }
 
-    [SuppressMessage("Denice.Architecture", "DN0104", Justification = "This hardware fixture decodes its own artifact with Media Foundation's source reader; no product decoder interface exists.")]
     private static void AssertDecodedRecording(string path)
     {
         using var session = MfNative.OpenSession();
-        using IMFSourceReader reader = MediaFactory.MFCreateSourceReaderFromURL(path, null!);
-        using IMFMediaType type = MediaFactory.MFCreateMediaType();
-        type.Set(MediaTypeAttributeKeys.MajorType, MediaTypeGuids.Video).CheckError();
-        type.Set(MediaTypeAttributeKeys.Subtype, VideoFormatGuids.NV12).CheckError();
-        reader.SetCurrentMediaType(SourceReaderIndex.FirstVideoStream, type);
-        using IMFMediaType actual = reader.GetCurrentMediaType(SourceReaderIndex.FirstVideoStream);
-        Assert.Equal(MediaFactory.PackSize(256, 256), actual.GetUInt64(MediaTypeAttributeKeys.FrameSize));
+        using IMediaReader reader = MediaReader.Open(path);
+        Assert.Equal(new DecodedVideoFormat(256, 256), reader.DecodeVideoAsNv12());
         int samples = 0;
         bool ended = false;
         for (int reads = 0; reads < 120; reads++)
         {
-            using IMFSample? sample = reader.ReadSample(SourceReaderIndex.FirstVideoStream, SourceReaderControlFlag.None, out _, out SourceReaderFlag flags, out long timestamp);
-            if (sample is not null)
+            DecodedSample sample = reader.ReadVideo();
+            if (sample.Data is { } pixels)
             {
                 Assert.True(samples < 60, "Decoder returned more than the scheduled sixty samples.");
                 long expected = samples * 10_000_000L / 60;
-                Assert.InRange(timestamp, expected - 1, expected + 1);
-                AssertDecodedPattern(sample, samples >= 30);
+                Assert.InRange(sample.Time, expected - 1, expected + 1);
+                AssertDecodedPattern(pixels, samples >= 30);
                 samples++;
             }
 
-            if ((flags & SourceReaderFlag.EndOfStream) != SourceReaderFlag.None)
+            if (sample.EndOfStream)
             {
                 ended = true;
                 break;
@@ -213,13 +206,8 @@ public sealed class DesktopGpuTests
         Assert.Equal(60, samples);
     }
 
-    [SuppressMessage("Denice.Architecture", "DN0104", Justification = "This hardware fixture reads its own decoded artifact's NV12 planes; no product decoder interface exists.")]
-    private static void AssertDecodedPattern(IMFSample sample, bool bottomRight)
+    private static void AssertDecodedPattern(byte[] pixels, bool bottomRight)
     {
-        using IMFMediaBuffer buffer = sample.GetBufferByIndex(0);
-        using var layout = buffer.QueryInterface<IMF2DBuffer>();
-        byte[] pixels = new byte[layout.ContiguousLength];
-        layout.ContiguousCopyTo(pixels, pixels.Length);
         byte topLeft = pixels[(32 * 256) + 32];
         byte bottom = pixels[(224 * 256) + 224];
         Assert.InRange(bottomRight ? bottom : topLeft, 220, 245);

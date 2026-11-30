@@ -1,12 +1,12 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System.Diagnostics.CodeAnalysis;
+using System.Runtime.InteropServices;
 using Denice.Abstractions.Contracts;
 using Denice.CrossPlatform.Recording;
 using Denice.CrossPlatform.Windows.Hardware.Recording;
 using Denice.CrossPlatform.Windows.Recording;
 using Denice.TestHelpers;
-using Vortice.MediaFoundation;
 using Xunit;
 
 namespace Denice.CrossPlatform.Tests;
@@ -109,38 +109,21 @@ public sealed unsafe class WindowsRecorderAudioTests
         }
     }
 
-    [SuppressMessage("Denice.Architecture", "DN0104", Justification = "This fixture decodes its own audio-only artifact with Media Foundation's source reader; no product decoder interface exists.")]
     private static short[] Decode(string path)
     {
         using MfNative.Session session = MfNative.OpenSession();
-        using IMFSourceReader reader = MediaFactory.MFCreateSourceReaderFromURL(path, null!);
-        using IMFMediaType type = MediaFactory.MFCreateMediaType();
-        type.Set(MediaTypeAttributeKeys.MajorType, MediaTypeGuids.Audio).CheckError();
-        type.Set(MediaTypeAttributeKeys.Subtype, AudioFormatGuids.Pcm).CheckError();
-        type.Set(MediaTypeAttributeKeys.AudioBitsPerSample, 16u).CheckError();
-        reader.SetCurrentMediaType(SourceReaderIndex.FirstAudioStream, type);
-        using IMFMediaType actual = reader.GetCurrentMediaType(SourceReaderIndex.FirstAudioStream);
-        Assert.Equal((uint)Rate, actual.GetUInt32(MediaTypeAttributeKeys.AudioSamplesPerSecond));
-        Assert.Equal(2u, actual.GetUInt32(MediaTypeAttributeKeys.AudioNumChannels));
+        using IMediaReader reader = MediaReader.Open(path);
+        Assert.Equal(new DecodedAudioFormat(Rate, 2), reader.DecodeAudioAsPcm16());
         var decoded = new List<short>();
         for (int reads = 0; reads < 1000; reads++)
         {
-            using IMFSample? sample = reader.ReadSample(SourceReaderIndex.FirstAudioStream, SourceReaderControlFlag.None, out _, out SourceReaderFlag flags, out _);
-            if (sample is not null)
+            DecodedSample sample = reader.ReadAudio();
+            if (sample.Data is { } bytes)
             {
-                using IMFMediaBuffer buffer = sample.ConvertToContiguousBuffer();
-                buffer.Lock(out nint data, out _, out int length);
-                try
-                {
-                    decoded.AddRange(new ReadOnlySpan<short>((void*)data, length / 2).ToArray());
-                }
-                finally
-                {
-                    buffer.Unlock();
-                }
+                decoded.AddRange(MemoryMarshal.Cast<byte, short>(bytes).ToArray());
             }
 
-            if (flags.HasFlag(SourceReaderFlag.EndOfStream))
+            if (sample.EndOfStream)
             {
                 return [.. decoded];
             }
