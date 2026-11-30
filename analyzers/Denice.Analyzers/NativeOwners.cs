@@ -3,13 +3,13 @@
 namespace Denice.Analyzers;
 
 /// <summary>
-/// The production native owner table (core-layering design §2, replacing <see cref="DesktopNativeInterop"/>'s named
+/// The production native owner table (core-layering design §2, which replaced the former DesktopNativeInterop named
 /// lists): each native library — or, for an umbrella OS library, each symbol family — maps to one owner interface in one
 /// assembly, and only that owner may call it. Each operating system's rows live in its own partial file
 /// (<c>NativeOwners.MacOS.cs</c>, <c>NativeOwners.Windows.cs</c>, <c>NativeOwners.Linux.cs</c>, and the shared
 /// <c>NativeOwners.Posix.cs</c>), so the per-OS workers that land owners each edit only their own file; the shared desktop
 /// core's one row is in <c>NativeOwners.Desktop.cs</c>. The rows are read by DN0101 (the six native-use shapes) and DN0105
-/// (unsafe code) wherever <see cref="NativeOwnerRollout"/> enforces them.
+/// (unsafe code) in every assembly.
 /// </summary>
 internal static partial class NativeOwners
 {

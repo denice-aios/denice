@@ -6,7 +6,7 @@
        Video H.264 writer. Each adapter is internal sealed with a private constructor and is handed out only as its interface
        (the Denice.Boundaries pattern). Denice.CrossPlatform.MacOS keeps the logic and reaches hardware only through those
        interfaces, so the logic is unit-tested with fakes on every machine. DN0104 allows the GPU/media native libraries and
-       the Skia GPU types only here, and the native owner table (DN0101) and DN0105 are enforced here (NativeOwnerRollout):
+       the Skia GPU types only here, and the native owner table (DN0101) and DN0105 are enforced here (as in every assembly):
        each adapter is its libraries' owner and the only class that may call them. It references nothing of the per-OS
        assembly (that assembly references this one). The [LibraryImport] source generator requires unsafe blocks. -->
   <PropertyGroup>

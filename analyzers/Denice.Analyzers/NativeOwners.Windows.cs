@@ -54,7 +54,7 @@ internal static partial class NativeOwners
     private const string HardwareRecordingNamespace = CrossPlatformBoundary.WindowsHardwareName + ".Recording";
     private const string WindowsNativeNamespace = CrossPlatformBoundary.WindowsNativeName;
 
-    // Each library (or symbol family) has one owner. Denice.CrossPlatform.Windows is enforced (NativeOwnerRollout): every
+    // Each library (or symbol family) has one owner. Denice.CrossPlatform.Windows is enforced like every assembly: every
     // native use and all unsafe code of the browser audio, the window procedure and the proof is in an owner in
     // Denice.CrossPlatform.Windows.Native (S6640 option (a), core-layering design §3). There, user32 and shcore are
     // IWin32Window's (with the window procedure); ole32 and combase are IComRuntime's (with the COM wrappers, vtable calls,

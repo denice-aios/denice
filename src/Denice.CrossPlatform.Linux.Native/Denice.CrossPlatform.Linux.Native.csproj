@@ -9,7 +9,7 @@
        calls live in IPulseAudio's and IAlsaPcm's classes and only translate arguments for a pointer-free target in the per-OS
        assembly (IPulseRedirectionTarget, IAlsaRedirectionTarget). Each owner is internal sealed with a private constructor and is handed out only as its interface; its
        LibraryImport declarations are its own private members. The native owner table (DN0101) and DN0105 are enforced here
-       (NativeOwnerRollout's default), so a native use or unsafe code outside an owner class fails the build. Its calls need a
+       (as in every assembly), so a native use or unsafe code outside an owner class fails the build. Its calls need a
        display and an audio server, so it is gated like the Linux hardware assembly: counted only on a run with the GPU
        stage's device-backed coverage. It references nothing of the per-OS or hardware assemblies (the per-OS assembly
        references this one). The [LibraryImport] source generator requires unsafe blocks. -->

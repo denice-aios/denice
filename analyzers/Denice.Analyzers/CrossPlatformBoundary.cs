@@ -97,8 +97,7 @@ internal static class CrossPlatformBoundary
     /// <summary>
     /// The exact assembly names of the per-OS implementation libraries themselves — <c>.MacOS</c>, <c>.Linux</c>,
     /// <c>.Windows</c> and the shared <c>.Posix</c> implementation macOS and Linux reference — without the per-OS
-    /// <c>.Hardware</c> and <c>.Native</c> assemblies. Only these still hold the <see cref="DesktopNativeInterop"/> lists; a
-    /// <c>.Hardware</c> or <c>.Native</c> assembly inherits none of them.
+    /// <c>.Hardware</c> and <c>.Native</c> assemblies.
     /// </summary>
     private static readonly ImmutableHashSet<string> OsLibraryNames = ImmutableHashSet.Create(
         StringComparer.Ordinal,

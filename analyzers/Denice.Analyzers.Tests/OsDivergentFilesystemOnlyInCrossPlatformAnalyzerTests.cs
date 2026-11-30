@@ -452,9 +452,9 @@ public class OsDivergentFilesystemOnlyInCrossPlatformAnalyzerTests
     [InlineData("Denice.CrossPlatform.MacOS", "Denice.CrossPlatform.MacOS.Browser", "kernel32", "VirtualProtect")]
     public async Task PerOsImports_OutsideTheirOwner_AreReportedAtDeclarationAndCall_InEveryBuild(string assembly, string area, string library, string entryPoint)
     {
-        // The per-OS libraries are enforced (NativeOwnerRollout): the native owner table decides every native use there, and
-        // DesktopNativeInterop's named allowances (the browser-audio and proof lists) are gone, so an import declared and
-        // called outside its library's owner class is reported at both, in the normal build and in the proof build alike.
+        // The native owner table decides every native use in the per-OS libraries too, with no named per-OS allowance and
+        // no proof-build exception, so an import declared and called outside its library's owner class is reported at both,
+        // with or without the former proof symbol.
         string source = NativeCallIn(area, library, entryPoint);
         foreach (string[] symbols in new[] { System.Array.Empty<string>(), ["DENICE_AUDIO_REDIRECTION_PROOF"] })
         {

@@ -8,7 +8,7 @@
        (IImagePatcher), the AVSpeechSynthesizer hook (ISpeechSynthesizerHook) and the Cocoa application
        (IAppKitApplication). Every unsafe construct of the macOS assemblies lives in these owners (DN0105). Each owner is internal sealed with a private constructor and is handed out only as its interface;
        its LibraryImport declarations are its own private members. The native owner table (DN0101) and DN0105 are enforced
-       here (NativeOwnerRollout), so a native use or unsafe code outside an owner class fails the build. It references
+       here (as in every assembly), so a native use or unsafe code outside an owner class fails the build. It references
        nothing of the per-OS or hardware assemblies (they reference this one). The [LibraryImport] source generator
        requires unsafe blocks. -->
   <PropertyGroup>

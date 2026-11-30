@@ -8,7 +8,7 @@
        Denice.CrossPlatform.Windows keeps the logic and reaches hardware only through those interfaces, so the logic is
        unit-tested with fakes on every Windows leg. DN0104 allows av_libglesv2, the Vortice Direct3D11/DXGI/MediaFoundation
        types and the Skia GPU types only here, and the native owner table (DN0101) and DN0105 are enforced here
-       (NativeOwnerRollout): each adapter is its libraries' owner and the only class that may call them, and the assembly
+       (as in every assembly): each adapter is its libraries' owner and the only class that may call them, and the assembly
        holds no unsafe code. It needs no shared native runtime, so it references no .Native assembly, and nothing of the
        per-OS assembly (that assembly references this one). The [LibraryImport] source generator requires unsafe blocks. -->
   <PropertyGroup>

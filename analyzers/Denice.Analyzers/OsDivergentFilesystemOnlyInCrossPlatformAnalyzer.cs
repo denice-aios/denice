@@ -22,12 +22,9 @@ namespace Denice.Analyzers;
 /// the macOS or Linux library (core-layering design, step 13). That covers the
 /// STATIC Unix-mode members (<c>File.SetUnixFileMode</c>/<c>GetUnixFileMode</c>), the STATIC symlink members
 /// (<c>File</c>/<c>Directory.CreateSymbolicLink</c>, <c>File</c>/<c>Directory.ResolveLinkTarget</c>), <c>Marshal</c>,
-/// and filesystem or unclassified P/Invoke calls (including the native case-sensitivity query). Known desktop
-/// graphics/media interop is separately confined by <see cref="DesktopNativeInterop"/> to the per-OS capability
-/// namespaces and a fixed native-library list; it does not grant filesystem ownership. Wherever
-/// <see cref="NativeOwnerRollout"/> enforces the native owner table (every assembly with no native code today), the
-/// native half is instead the table's policy, <see cref="NativeOwnerRule"/>: each of the six native-use shapes is legal
-/// only inside its library's owner class, in that owner's assembly; the per-OS assemblies switch over as their owners land. The NATIVE-interop half
+/// and filesystem or unclassified P/Invoke calls (including the native case-sensitivity query). The native half is the
+/// native owner table's policy, <see cref="NativeOwnerRule"/>, in every assembly: each of the six native-use shapes is
+/// legal only inside its library's owner class, in that owner's assembly (core-layering design §2). The NATIVE-interop half
 /// — <c>Marshal</c> and a P/Invoke call site — is recognized through the one <see cref="NativeInteropUse"/> detector. DN0101's shared File/Directory owner
 /// identity (<c>ContractInterfaces.PlatformFileSystem</c>, used by DN0020) is untouched. The interface owner is
 /// resolved structurally (the enclosing type's implemented interfaces), paired with the platform-library assembly
@@ -70,8 +67,7 @@ public sealed class OsDivergentFilesystemOnlyInCrossPlatformAnalyzer : Diagnosti
         isEnabledByDefault: true,
         description: "An OS-divergent filesystem call — a Unix-mode or symlink member, Marshal, or a native P/Invoke call site — is allowed only in the one per-OS class that implements Denice.Abstractions.Contracts.IPlatformFileSystem, compiled into one of the per-OS implementation libraries (Denice.CrossPlatform.MacOS/.Linux/.Windows, or the shared Denice.CrossPlatform.Posix), or in its OS half, the class implementing Denice.CrossPlatform.Posix.IPosixVariant in the macOS or Linux library — not the core Denice.CrossPlatform contract assembly, not merely somewhere in a platform assembly, and NOT in the shared helper PlatformFileSystemShared (ag0101-one-owner-per-os), which must make zero raw divergent calls. The one per-OS class that implements Denice.Abstractions.Contracts.IPlatformSystem, under the same assembly gate, owns its own native calls (P/Invoke and Marshal) for system information, and nothing else. Every other type reaches OS-divergent behavior through IPlatformFileSystem or IPlatformSystem; the OS-uniform filesystem members are governed by DN0011.");
 
-    // The native owner table's diagnostic (core-layering design §2), reported under the same id wherever
-    // NativeOwnerRollout enforces the table in place of DesktopNativeInterop.
+    // The native owner table's diagnostic (core-layering design §2), reported under the same id in every assembly.
     private static readonly DiagnosticDescriptor NativeOwnerDescriptor = new(
         id: DiagnosticId,
         title: "Native code must live only in its library's owner class",
@@ -119,32 +115,7 @@ public sealed class OsDivergentFilesystemOnlyInCrossPlatformAnalyzer : Diagnosti
         context.RegisterCompilationStartAction(OnCompilationStart);
     }
 
-    private static void Inspect(OperationAnalysisContext context, ISymbol member, INamedTypeSymbol type)
-    {
-        // The one per-OS class implementing IPlatformFileSystem (resolved structurally) is exempt for EVERY
-        // OS-divergent call it makes — the native-interop half AND the File/Directory-divergent members
-        // (one-owner-class-per-primitive, ag0101-one-owner-per-os). There is no shared-helper carve-out —
-        // PlatformFileSystemShared is NOT exempt — so a raw divergent call anywhere else, including a sibling class in
-        // the same platform assembly, is RED.
-        if (context.IsGeneratedCode || IsFilesystemOwnerClass(context))
-        {
-            return;
-        }
-
-        // The NATIVE-interop family — a P/Invoke call site or a Marshal use — recognized through the one
-        // NativeInteropUse detector. It is the raw syscall site (DN0008 catches only the
-        // declaration; this confines the native case-sensitivity query too) plus any Marshal use. Banned outside the
-        // filesystem owner, except bounded desktop media interop recognized independently below.
-        if (NativeInteropUse.IsNativeUse(member, type) && !DesktopNativeInterop.IsAllowed(context, member, type) && !IsSystemOwnerClass(context))
-        {
-            Report(context, member, type);
-            return;
-        }
-
-        ReportDivergentMember(context, member, type);
-    }
-
-    // The File/Directory half alone, for a compilation where the native owner table governs every native use.
+    // The File/Directory half; the native owner table governs every native use.
     private static void InspectDivergentMember(OperationAnalysisContext context, ISymbol member, INamedTypeSymbol type)
     {
         if (context.IsGeneratedCode || IsFilesystemOwnerClass(context))
@@ -180,14 +151,6 @@ public sealed class OsDivergentFilesystemOnlyInCrossPlatformAnalyzer : Diagnosti
             || OwnerClass.IsOwner(context, PosixVariantInterfaces, CrossPlatformBoundary.IsPosixVariantLibrary);
     }
 
-    private static bool IsSystemOwnerClass(OperationAnalysisContext context)
-    {
-        // The per-OS class implementing IPlatformSystem owns its own native system calls (the machine-model read), under
-        // the same conjunction as the filesystem owner: compiled into a per-OS implementation library AND implementing the
-        // interface. It owns only the native-interop half; the File/Directory-divergent members stay the filesystem owner's.
-        return OwnerClass.IsOwner(context, ContractInterfaces.PlatformSystem, CrossPlatformBoundary.IsAnyPerOsImplementationLibrary);
-    }
-
     private static void Report(OperationAnalysisContext context, ISymbol member, INamedTypeSymbol type)
     {
         context.ReportDiagnostic(Diagnostic.Create(
@@ -196,15 +159,8 @@ public sealed class OsDivergentFilesystemOnlyInCrossPlatformAnalyzer : Diagnosti
 
     private void OnCompilationStart(CompilationStartAnalysisContext context)
     {
-        // Where the native owner table is enforced, it governs every native use and this rule keeps only its
-        // File/Directory half; elsewhere the native half stays the filesystem owner plus DesktopNativeInterop.
-        if (NativeOwnerRollout.IsEnforcedIn(context.Compilation))
-        {
-            MemberUseScanner.Register(context, InspectDivergentMember);
-            nativeOwners.Register(context);
-            return;
-        }
-
-        MemberUseScanner.Register(context, Inspect);
+        // The native owner table governs every native use in every assembly; this rule keeps its File/Directory half.
+        MemberUseScanner.Register(context, InspectDivergentMember);
+        nativeOwners.Register(context);
     }
 }
