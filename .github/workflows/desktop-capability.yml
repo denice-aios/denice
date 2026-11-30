@@ -59,15 +59,16 @@ permissions:
   contents: read
   actions: read
 
-# One queue per stage (Tim, 2026-11-30: "dev only stops other dev queues, fast only other fast queues and main only
-# other main queues"): fast, dev and main runs wait only for runs of their own stage, and the dispatch / first-proof path
-# (empty stage) has its own queue. `queue: max` keeps every waiting run instead of cancelling the older pending one.
-# Runs of different stages that need the same machine (Linux T4: fast and main; Azure VM: dev and main) wait for its
-# runner instead: GitHub keeps a job queued until a matching runner is online and idle (up to 24 hours).
+# One queue per branch (Tim, 2026-11-30: "dev only stops other dev queues, fast only other fast queues and main only
+# other main queues"). Push and merge-group runs of a stage share its queue: a newer one may supersede a waiting older
+# one, because under the HEADGREEN merge queue the newer run contains every entry ahead of it (a cancel is always
+# inclusive). Pull-request runs (a promotion PR into dev, say) queue per PR number, so two different PRs never cancel
+# each other's GPU checks. The dispatch / first-proof path (empty stage) has its own queue. Runs of different queues
+# that need the same machine (Linux T4: fast and main; Azure VM: dev and main) wait for its runner instead: GitHub keeps
+# a job queued until a matching runner is online and idle (up to 24 hours).
 concurrency:
-  group: denice-desktop-capability-${{ inputs.stage || 'proof' }}
+  group: denice-desktop-capability-${{ inputs.stage || 'proof' }}${{ github.event_name == 'pull_request' && format('-pr-{0}', github.event.pull_request.number) || '' }}
   cancel-in-progress: false
-  queue: max
 
 jobs:
   prepare:
