@@ -41,6 +41,13 @@
     <DenicePlatformRid Condition="'$(DenicePlatformRid)' == ''">$(RuntimeIdentifier)</DenicePlatformRid>
   </PropertyGroup>
 
+  <!-- The tests hold no unsafe code (DN0105 is enforced here); they use the owners' safe APIs. Only the Windows legs allow
+       unsafe blocks, because the COM source generator requires it (SYSLIB1062) for the generated COM fakes
+       (FakeAudioClient, FakeEndpoint, FakeEnumerator). -->
+  <PropertyGroup Condition="$(DenicePlatformRid.StartsWith('win')) or ('$(DenicePlatformRid)' == '' and $([MSBuild]::IsOSPlatform('Windows')))">
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+
   <!-- References the contract always and exactly one per-OS impl, selected by RuntimeIdentifier / build-host OS. -->
   <Import Project="../../src/Denice.CrossPlatform/PlatformImplementation.targets" />
 
