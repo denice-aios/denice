@@ -1,7 +1,6 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System.Runtime.InteropServices;
-using Denice.CrossPlatform.Browser;
 using Denice.CrossPlatform.Linux.Browser;
 using Denice.CrossPlatform.Linux.Native;
 using Denice.Desktop.Audio;

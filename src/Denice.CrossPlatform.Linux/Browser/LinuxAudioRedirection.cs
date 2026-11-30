@@ -2,7 +2,6 @@
 
 using System.Diagnostics;
 using System.Runtime.InteropServices;
-using Denice.CrossPlatform.Browser;
 using Denice.Desktop.Audio;
 
 namespace Denice.CrossPlatform.Linux.Browser;

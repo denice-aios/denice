@@ -2,7 +2,7 @@
 
 using System.Runtime.InteropServices;
 
-namespace Denice.CrossPlatform.Browser;
+namespace Denice.CrossPlatform.Tests;
 
 /// <summary>
 /// Times each sounding burst of a captured speech source at two points: where its first sounding frame arrives from the

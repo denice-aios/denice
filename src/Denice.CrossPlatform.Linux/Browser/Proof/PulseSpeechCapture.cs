@@ -2,7 +2,6 @@
 
 using System.Globalization;
 using System.Runtime.InteropServices;
-using Denice.CrossPlatform.Browser;
 using Denice.CrossPlatform.Failures;
 using Denice.CrossPlatform.Linux.Native;
 using Denice.Desktop;
@@ -87,7 +86,7 @@ internal sealed unsafe class PulseSpeechCapture : IRedirectedSource, IDisposable
         if (_module != uint.MaxValue)
         {
             Unload(_module);
-            AudioProofLog.Shared.Note($"unloaded speech sink {Sink} (module {_module})");
+            AudioTrace.Note($"unloaded speech sink {Sink} (module {_module})");
             _module = uint.MaxValue;
         }
 
@@ -119,7 +118,7 @@ internal sealed unsafe class PulseSpeechCapture : IRedirectedSource, IDisposable
     internal static void UseSpeechAddress(string socketPath)
     {
         Pulse.SetEnvironment("SPEECHD_ADDRESS", "unix_socket:" + socketPath);
-        AudioProofLog.Shared.Note("SPEECHD_ADDRESS=unix_socket:" + socketPath);
+        AudioTrace.Note("SPEECHD_ADDRESS=unix_socket:" + socketPath);
     }
 
     /// <summary>
@@ -185,7 +184,7 @@ internal sealed unsafe class PulseSpeechCapture : IRedirectedSource, IDisposable
         foreach (uint stale in _modules)
         {
             Unload(stale);
-            AudioProofLog.Shared.Note($"unloaded stale speech sink module {stale}");
+            AudioTrace.Note($"unloaded stale speech sink module {stale}");
         }
     }
 
@@ -200,7 +199,7 @@ internal sealed unsafe class PulseSpeechCapture : IRedirectedSource, IDisposable
             throw new InvalidOperationException("The speech sink did not load.");
         }
 
-        AudioProofLog.Shared.Note($"loaded speech sink {Sink} (module {_module})");
+        AudioTrace.Note($"loaded speech sink {Sink} (module {_module})");
     }
 
     private void Unload(uint module)
@@ -223,7 +222,7 @@ internal sealed unsafe class PulseSpeechCapture : IRedirectedSource, IDisposable
             }
         });
         _connection.WaitUntil(() => Pulse.StreamGetState(_stream) == PulseNative.StreamReady, _clock, "the speech monitor stream");
-        AudioProofLog.Shared.Note($"recording {Sink}.monitor into the mixer");
+        AudioTrace.Note($"recording {Sink}.monitor into the mixer");
     }
 
     private void Drain(nint stream)

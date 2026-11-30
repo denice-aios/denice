@@ -3,7 +3,6 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.InteropServices;
 using Denice.Abstractions.Contracts;
-using Denice.CrossPlatform.Browser;
 using Denice.CrossPlatform.Failures;
 using Denice.CrossPlatform.Windows.Browser;
 using Denice.CrossPlatform.Windows.Desktop;

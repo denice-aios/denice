@@ -106,7 +106,6 @@ internal static partial class MixerHarness
         internal readonly record struct Tone(double Hertz, long SpeechFramesBefore);
     }
 
-    [System.Diagnostics.CodeAnalysis.SuppressMessage("Security", "S6640", Justification = "The mixer's render entry point and Chromium's callbacks take unmanaged Core Audio structures.")]
     internal sealed class LoggingSink : IPlatformBrowserAudioSink
     {
         private readonly SinkLog _log;

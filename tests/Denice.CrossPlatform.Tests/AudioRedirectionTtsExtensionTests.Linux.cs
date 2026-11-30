@@ -3,7 +3,6 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Text.Json.Nodes;
 using Denice.Abstractions.Contracts;
-using Denice.CrossPlatform.Browser;
 using Denice.CrossPlatform.Linux.Browser;
 using Denice.Desktop.Audio;
 using Denice.Desktop.Browser;

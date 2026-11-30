@@ -1,6 +1,6 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
-namespace Denice.CrossPlatform.Browser;
+namespace Denice.Desktop.Audio;
 
 /// <summary>
 /// The pure sample and buffer arithmetic of the redirected PCM streams: interleaved 16-bit or float frames to the

@@ -1,6 +1,6 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
-namespace Denice.CrossPlatform.Browser;
+namespace Denice.Desktop.Audio;
 
 /// <summary>How far an output writer is ahead of real time; used to pace a device that never blocks.</summary>
 internal static class AlsaPacing

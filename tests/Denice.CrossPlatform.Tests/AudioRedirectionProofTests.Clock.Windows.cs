@@ -1,7 +1,6 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System.Diagnostics.CodeAnalysis;
-using Denice.CrossPlatform.Browser;
 using Denice.CrossPlatform.Windows.Browser;
 using Denice.Desktop.Audio;
 using Denice.TestHelpers;

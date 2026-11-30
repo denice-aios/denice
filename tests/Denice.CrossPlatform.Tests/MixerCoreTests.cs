@@ -2,7 +2,6 @@
 
 using System.Threading.Channels;
 using Denice.Abstractions.Contracts;
-using Denice.CrossPlatform.Browser;
 using Denice.CrossPlatform.Failures;
 using Denice.Desktop;
 using Denice.Desktop.Audio;

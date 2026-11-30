@@ -1,7 +1,6 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using Denice.Abstractions.Contracts;
-using Denice.CrossPlatform.Browser;
 using Denice.Desktop.Browser;
 using FluentAssertions;
 using Microsoft.Extensions.Time.Testing;

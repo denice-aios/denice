@@ -91,8 +91,9 @@
   <!-- The Windows and Linux browser-audio redirection proofs (DeniceAudioRedirectionProof, windows-linux-audio-proof.md):
        the shared case driver and each OS's fixture compile only in that build, against its proof library. The pure
        analysis (ramp, lead-in, score, offline verdict) and its tests compile in every build. -->
-  <!-- The proof driver and report use the Windows and Linux proof code (AudioProofLog), so a macOS build leaves them out
-       even when the proof property is on; the pure analysis files stay on every leg. -->
+  <!-- The proof driver and report use the Windows and Linux proof code, so a macOS build leaves them out even when the
+       proof property is on; the pure analysis files, the proof call log (AudioProof/AudioProofLog.cs) and the speech burst
+       timing (AudioProof/SpeechBurstTracker.cs) stay on every leg. -->
   <ItemGroup Condition="'$(DeniceAudioRedirectionProof)' != 'true' or $(DenicePlatformRid.StartsWith('osx')) or ('$(DenicePlatformRid)' == '' and $([MSBuild]::IsOSPlatform('OSX')))">
     <Compile Remove="AudioProof/AudioProofDriver.cs;AudioProof/AudioProofReport.cs;AudioProof/LoopbackPageServer.cs" />
     <Compile Remove="AudioRedirectionProofTests.*.cs" />
@@ -104,23 +105,6 @@
     <Compile Remove="AudioProof/DevToolsSession.cs" />
   </ItemGroup>
 
-  <!-- The proofs' pure product pieces: the queue is in Denice.Desktop, referenced on every leg; PCM arithmetic and ALSA
-       pacing are normal-build Linux code in the Linux library's Browser/Shared (production-audio-core), which the Windows
-       library links in its proof. The speech burst timing is proof-only, in Browser/Proof/Shared, linked into the Windows proof.
-       Where the referenced implementation does not contain a piece, the tests compile the same source themselves, so
-       these pure tests run on every leg, this Mac included. -->
-  <PropertyGroup>
-    <_DeniceLinuxTestTarget Condition="$(DenicePlatformRid.StartsWith('linux')) or ('$(DenicePlatformRid)' == '' and $([MSBuild]::IsOSPlatform('Linux')))">true</_DeniceLinuxTestTarget>
-    <_DeniceWindowsTestTarget Condition="$(DenicePlatformRid.StartsWith('win')) or ('$(DenicePlatformRid)' == '' and $([MSBuild]::IsOSPlatform('Windows')))">true</_DeniceWindowsTestTarget>
-    <_DeniceProofLibraryHasPure Condition="'$(DeniceAudioRedirectionProof)' == 'true' and !$(DenicePlatformRid.StartsWith('osx')) and !('$(DenicePlatformRid)' == '' and $([MSBuild]::IsOSPlatform('OSX')))">true</_DeniceProofLibraryHasPure>
-  </PropertyGroup>
-  <ItemGroup Condition="'$(_DeniceLinuxTestTarget)' != 'true' and '$(_DeniceProofLibraryHasPure)' != 'true'">
-    <Compile Include="../../src/Denice.CrossPlatform.Linux/Browser/Shared/PcmMath.cs" Link="AudioProof/Pure/PcmMath.cs" />
-    <Compile Include="../../src/Denice.CrossPlatform.Linux/Browser/Shared/AlsaPacing.cs" Link="AudioProof/Pure/AlsaPacing.cs" />
-  </ItemGroup>
-  <ItemGroup Condition="'$(_DeniceProofLibraryHasPure)' != 'true'">
-    <Compile Include="../../src/Denice.CrossPlatform.Linux/Browser/Proof/Shared/SpeechBurstTracker.cs" Link="AudioProof/Pure/SpeechBurstTracker.cs" />
-  </ItemGroup>
   <ItemGroup Condition="'$(DeniceAudioRedirectionProof)' == 'true' and !$(DenicePlatformRid.StartsWith('linux'))">
     <Compile Remove="AudioRedirectionProofTests.Linux.cs" />
     <!-- The Linux page speech proof of the production speech bridge with the stub engine: Linux proof builds only. Its stub
@@ -224,6 +208,10 @@
     <Compile Remove="GstHardwareEncoderTests.Linux.cs" />
     <Compile Remove="LinuxVideoEncoderTests.Linux.cs" />
   </ItemGroup>
+
+  <PropertyGroup>
+    <_DeniceLinuxTestTarget Condition="$(DenicePlatformRid.StartsWith('linux')) or ('$(DenicePlatformRid)' == '' and $([MSBuild]::IsOSPlatform('Linux')))">true</_DeniceLinuxTestTarget>
+  </PropertyGroup>
 
   <!-- The Linux library's pure pieces (the ELF reader behind the browser-audio redirection, the recorder's audio branch
        description) have no native calls, so the tests compile the same source themselves on every other leg. -->

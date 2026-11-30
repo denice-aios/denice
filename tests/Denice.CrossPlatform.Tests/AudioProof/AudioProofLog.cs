@@ -4,14 +4,14 @@ using System.Globalization;
 using System.Text;
 using Denice.Desktop.Audio;
 
-namespace Denice.CrossPlatform.Browser;
+namespace Denice.CrossPlatform.Tests;
 
 /// <summary>
-/// The call log of the compile-selected browser-audio redirection proof (DeniceAudioRedirectionProof): ordered events,
+/// The call log of the browser-audio redirection proofs (DeniceAudioRedirectionProof): ordered events,
 /// named counters, and every call made on each native stream handle (libcef.so's redirected snd_pcm_* calls on Linux),
 /// run-length encoded with DENICE's own handles marked. <see cref="Shared"/> is the one log of the process, which the proof
 /// installs as the redirection's trace probe (<see cref="Install"/>). It is never written from the mixer's real-time
-/// thread. Normal builds do not compile it.
+/// thread. It is test code: the proof tests install it, and nothing in the product refers to it.
 /// </summary>
 internal sealed class AudioProofLog : IRedirectionProbe
 {
