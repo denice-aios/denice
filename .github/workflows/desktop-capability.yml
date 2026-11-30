@@ -26,6 +26,10 @@ on:
         type: string
         required: false
         default: ''
+    outputs:
+      # The number of win-x64 GpuHardware fixtures that passed on the Windows GPU runner (empty when they did not run).
+      gpu_tests_win_x64:
+        value: ${{ jobs.windows.outputs.gpu_tests_win_x64 }}
   workflow_dispatch:
     inputs:
       target:
@@ -297,6 +301,8 @@ jobs:
     if: always() && needs.prepare.result == 'success' && (needs.windows-fixtures.result == 'success' || needs.windows-fixtures.result == 'skipped') && (needs.windows-start.result == 'success' || (needs.windows-start.result == 'skipped' && inputs.target == 'windows-sandbox')) && (inputs.target == 'hosted-windows' || inputs.target == 'hosted-both' || inputs.target == 'windows-sandbox')
     runs-on: ${{ inputs.target == 'windows-sandbox' && fromJSON('["self-hosted","Windows","X64","denice-sandbox"]') || vars.DENICE_WINDOWS_GPU_RUNNER }}
     timeout-minutes: 15
+    outputs:
+      gpu_tests_win_x64: ${{ steps.gpucount.outputs.win_x64 }}
     defaults:
       run:
         shell: powershell
@@ -400,6 +406,21 @@ jobs:
         id: fixtures
         if: inputs.windows_check == 'hardware-fixtures' && inputs.target != 'windows-sandbox' && (vars.DENICE_WINDOWS_DRIVER_MODEL_DIAGNOSTIC != 'true' || steps.drivermodel.outputs.hardware == 'true')
         run: ./eng/windows/run-desktop-smoke.ps1 -PayloadDirectory payload -OutputDirectory evidence -HardwareFixtures -TimeoutSeconds 300
+      # The ci.yml gate requires more than 0 on the dev and main stages (as for osx-arm64). The fixtures run only
+      # Category=GpuHardware (run-desktop-smoke.ps1), all in DesktopGpuTests; a result from any other class means the
+      # filter was not applied, and fails here instead of counting as a GPU test.
+      - name: Count the GpuHardware tests this run executed
+        id: gpucount
+        if: steps.fixtures.outcome == 'success'
+        run: |
+          [xml]$trx = Get-Content -Raw -LiteralPath evidence/hardware.trx
+          $results = @($trx.TestRun.Results.UnitTestResult)
+          $other = @($results | Where-Object { $_.testName -notlike 'Denice.CrossPlatform.Tests.DesktopGpuTests.*' })
+          if ($results.Count -eq 0) { Write-Output '::error::hardware.trx has no test results'; exit 1 }
+          if ($other.Count -ne 0) { Write-Output "::error::hardware.trx has $($other.Count) results outside DesktopGpuTests: the Category=GpuHardware filter was not applied"; exit 1 }
+          $passed = @($results | Where-Object { $_.outcome -eq 'Passed' }).Count
+          "GpuHardware tests executed on win-x64: $passed of $($results.Count)" | Tee-Object -FilePath evidence/gpu-tests-executed-win-x64.txt
+          "win_x64=$passed" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
       # win-x64 hardware coverage, bound to the exact source tree, published only after every required fixture passed.
       - name: Bind win-x64 hardware coverage to the exact source tree
         id: bind
