@@ -259,8 +259,20 @@ jobs:
       - name: Install script tests (macOS and the Linux branch; temporary HOME, no network; download verification with a fake cosign; rust/REQUIREMENTS.md I3 I4 I6 I11)
         if: matrix.rid == 'osx-arm64'
         run: eng/install/test-install.sh
+      - name: Build the install-test layout on a release channel (install.sh installs only internal, pre-release and stable builds)
+        # A pull-request (-pr-<n>) or working (-working) build is on no release channel, so install.sh correctly refuses
+        # it. The install tests then use a local -internal copy built from the same commit, never published; a push to
+        # fast, dev or main already builds on its release channel and is tested as built.
+        shell: bash
+        run: |
+          case "${DENICE_CHANNEL:-}" in
+            fast|dev|"") echo "INSTALL_TEST_LAYOUT=layouts/${{ matrix.rid }}" >> "$GITHUB_ENV" ;;
+            *) env -u DENICE_DAY -u DENICE_TIME -u DENICE_COMBINED -u DENICE_HASH -u DENICE_CHANNEL -u DENICE_TAG -u DENICE_VERSION \
+                 eng/build-install-layout.sh ${{ matrix.rid }} "$RUNNER_TEMP/install-test-layout" fast
+               echo "INSTALL_TEST_LAYOUT=$RUNNER_TEMP/install-test-layout" >> "$GITHUB_ENV" ;;
+          esac
       - name: Install the real ${{ matrix.rid }} layout with the install script, run it, find it from a new login shell's PATH, uninstall (pkg-d4e90c3ce176; rust/REQUIREMENTS.md I3 I5)
-        run: eng/install/test-real-install.sh ${{ matrix.rid }} layouts/${{ matrix.rid }} "$RUNNER_TEMP/real-install"
+        run: eng/install/test-real-install.sh ${{ matrix.rid }} "$INSTALL_TEST_LAYOUT" "$RUNNER_TEMP/real-install"
       - name: Upload build evidence (coverage + test results + binlog)
         # ci-uploads-build-evidence / evidence-on-pr-builds: runs on pull_request AND push, success AND failure
         # (if: always(), never push-gated) so a failing leg's diagnostics are downloadable. Evidence carries no
@@ -410,7 +422,7 @@ jobs:
           HOME="$LAUNCH_HOME" layouts/osx-arm64/Denice.app/Contents/MacOS/denice version
       - name: Install a quarantined download as a new standard (non-administrator) user, run it, Gatekeeper's verdict, uninstall (rust/REQUIREMENTS.md I10; on push the signed layout)
         if: matrix.rid == 'osx-arm64'
-        run: eng/install/test-standard-user.sh osx-arm64 layouts/osx-arm64
+        run: eng/install/test-standard-user.sh osx-arm64 "$INSTALL_TEST_LAYOUT"
       - name: Stage, checksum, and cosign the mac layouts
         if: matrix.rid == 'osx-arm64' && (github.event_name == 'push')
         run: |
@@ -967,10 +979,22 @@ jobs:
         run: eng/loader-e2e-test.sh linux-arm64 "$RUNNER_TEMP/e2e"
       - name: Install script tests on Linux (temporary HOME, no network; rust/REQUIREMENTS.md I4 I6)
         run: eng/install/test-install.sh
+      - name: Build the install-test layout on a release channel (install.sh installs only internal, pre-release and stable builds)
+        # A pull-request (-pr-<n>) or working (-working) build is on no release channel, so install.sh correctly refuses
+        # it. The install tests then use a local -internal copy built from the same commit, never published; a push to
+        # fast, dev or main already builds on its release channel and is tested as built.
+        shell: bash
+        run: |
+          case "${DENICE_CHANNEL:-}" in
+            fast|dev|"") echo "INSTALL_TEST_LAYOUT=layouts/linux-arm64" >> "$GITHUB_ENV" ;;
+            *) env -u DENICE_DAY -u DENICE_TIME -u DENICE_COMBINED -u DENICE_HASH -u DENICE_CHANNEL -u DENICE_TAG -u DENICE_VERSION \
+                 eng/build-install-layout.sh linux-arm64 "$RUNNER_TEMP/install-test-layout" fast
+               echo "INSTALL_TEST_LAYOUT=$RUNNER_TEMP/install-test-layout" >> "$GITHUB_ENV" ;;
+          esac
       - name: Install the real linux-arm64 layout with the install script, run it, find it from a new login shell's PATH, uninstall (pkg-d4e90c3ce176; rust/REQUIREMENTS.md I4 I5)
-        run: eng/install/test-real-install.sh linux-arm64 layouts/linux-arm64 "$RUNNER_TEMP/real-install"
+        run: eng/install/test-real-install.sh linux-arm64 "$INSTALL_TEST_LAYOUT" "$RUNNER_TEMP/real-install"
       - name: Install as a new standard (non-administrator) user, check the menu entry and PATH from a new login shell, uninstall (rust/REQUIREMENTS.md I10)
-        run: eng/install/test-standard-user.sh linux-arm64 layouts/linux-arm64
+        run: eng/install/test-standard-user.sh linux-arm64 "$INSTALL_TEST_LAYOUT"
       - name: Upload build evidence (coverage + test results + binlog)
         # ci-uploads-build-evidence / evidence-on-pr-builds: runs on pull_request AND push, success AND failure
         # (if: always(), never push-gated) so a failing leg's diagnostics are downloadable. Evidence carries no
