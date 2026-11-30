@@ -332,10 +332,13 @@ internal sealed class WindowsVideoRecorder : IRecorderAudio, IDisposable
         _manager = MediaFactory.MFCreateDXGIDeviceManager();
         _manager.ResetDevice(device).CheckError();
         _stream = MediaFactory.MFCreateFile(FileAccessMode.MfAccessModeWrite, FileOpenMode.MfOpenModeFailIfExist, FileFlags.FlagsNone, path);
-        using IMFAttributes attributes = MediaFactory.MFCreateAttributes(4);
+
+        // MF_READWRITE_DISABLE_CONVERTERS is not set: with the D3D manager and hardware transforms it makes
+        // MFCreateSinkWriterFromURL fail with E_INVALIDARG (T4 run 46386779021). The GPU converter already supplies NV12,
+        // and RequireHardwareEncoder rejects any transform the sink writer inserts ahead of the encoder.
+        using IMFAttributes attributes = MediaFactory.MFCreateAttributes(3);
         attributes.Set(SinkWriterAttributeKeys.D3DManager, _manager).CheckError();
         attributes.Set(SinkWriterAttributeKeys.ReadwriteEnableHardwareTransforms, true).CheckError();
-        attributes.Set(SinkWriterAttributeKeys.ReadwriteDisableConverters, true).CheckError();
         attributes.Set(TranscodeAttributeKeys.TranscodeContainertype, TranscodeContainerTypeGuids.Mpeg4).CheckError();
         _writer = MediaFactory.MFCreateSinkWriterFromURL(null!, _stream, attributes);
         using IMFMediaType output = CreateVideoType(VideoFormatGuids.H264, _width, _height);
