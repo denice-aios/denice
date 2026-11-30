@@ -23,6 +23,7 @@ internal sealed class LinuxVideoEncoder : IVideoEncoder
     internal const int MaximumOutstandingFrames = 6;
 
     private const ulong NanosecondsPerSecond = 1_000_000_000;
+    private readonly LinuxGpuContext _graphics;
     private readonly Func<LinuxOwnedTexture> _capture;
     private readonly int _width;
     private readonly int _height;
@@ -31,8 +32,9 @@ internal sealed class LinuxVideoEncoder : IVideoEncoder
     private LinuxCudaContext.DeviceFrame? _held;
     private bool _disposed;
 
-    private LinuxVideoEncoder(Func<LinuxOwnedTexture> capture, int width, int height)
+    private LinuxVideoEncoder(LinuxGpuContext graphics, Func<LinuxOwnedTexture> capture, int width, int height)
     {
+        _graphics = graphics;
         _capture = capture;
         _width = width;
         _height = height;
@@ -65,7 +67,17 @@ internal sealed class LinuxVideoEncoder : IVideoEncoder
 
         Guard(() =>
         {
-            LinuxCudaContext.DeviceFrame frame = Cuda.CopyTexture(texture);
+            LinuxCudaContext.DeviceFrame frame;
+            try
+            {
+                frame = Cuda.CopyTexture(texture);
+            }
+            finally
+            {
+                // The CUDA interop works on the GLES texture outside Skia, so Skia must not trust its cached GL state.
+                _graphics.Egl.ResetSkia();
+            }
+
             try
             {
                 Graph.Push(frame, FrameTime(frameIndex, fps), FrameDuration(frameIndex, fps));
@@ -162,7 +174,7 @@ internal sealed class LinuxVideoEncoder : IVideoEncoder
         ArgumentNullException.ThrowIfNull(media);
         ArgumentNullException.ThrowIfNull(cuda);
         ArgumentNullException.ThrowIfNull(createFile);
-        var encoder = new LinuxVideoEncoder(capture, width, height);
+        var encoder = new LinuxVideoEncoder(graphics, capture, width, height);
         try
         {
             encoder._cuda = LinuxCudaContext.Create(graphics, cuda);

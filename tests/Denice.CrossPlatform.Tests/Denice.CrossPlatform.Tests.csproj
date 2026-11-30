@@ -54,8 +54,6 @@
     <Compile Remove="MixerHarness.MacOS.cs" />
     <Compile Remove="BrowserAudioFixture.MacOS.cs" />
     <Compile Remove="StreamRateConverterTests.MacOS.cs" />
-    <Compile Remove="DesktopBrowserScript.MacOS.cs" />
-    <Compile Remove="ScriptedDesktopBrowser.MacOS.cs" />
     <Compile Remove="FakeAudioInput.MacOS.cs" />
     <Compile Remove="FakeCocoaEvent.MacOS.cs" />
     <Compile Remove="FakeCocoaEventLoop.MacOS.cs" />
@@ -64,7 +62,6 @@
     <Compile Remove="FakeSurfaces.MacOS.cs" />
     <Compile Remove="FakeVideoWriter.MacOS.cs" />
     <Compile Remove="MacGpuWindowTests.MacOS.cs" />
-    <Compile Remove="MacFrameLoopTests.MacOS.cs" />
     <Compile Remove="MacVideoEncoderTests.MacOS.cs" />
   </ItemGroup>
 
@@ -93,8 +90,9 @@
     <Compile Remove="AudioRedirectionProofTests.*.cs" />
     <Compile Remove="AudioRedirectionTtsExtensionTests.Linux.cs" />
   </ItemGroup>
-  <!-- The DevTools client also starts the Linux GPU desktop-recording fixture's page tone with a user gesture. -->
-  <ItemGroup Condition="('$(DeniceAudioRedirectionProof)' != 'true' or $(DenicePlatformRid.StartsWith('osx')) or ('$(DenicePlatformRid)' == '' and $([MSBuild]::IsOSPlatform('OSX')))) and !('$(DeniceDesktopGpuTests)' == 'true' and $(DenicePlatformRid.StartsWith('linux')))">
+  <!-- The DevTools client also starts the page tones of the Linux GPU desktop-recording fixture and of the macOS recovery-audio
+       fixture with a user gesture. -->
+  <ItemGroup Condition="'$(DeniceAudioRedirectionProof)' != 'true' and !($(DenicePlatformRid.StartsWith('osx')) or ('$(DenicePlatformRid)' == '' and $([MSBuild]::IsOSPlatform('OSX')))) and !('$(DeniceDesktopGpuTests)' == 'true' and $(DenicePlatformRid.StartsWith('linux')))">
     <Compile Remove="AudioProof/DevToolsSession.cs" />
   </ItemGroup>
 

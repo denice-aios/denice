@@ -3,8 +3,8 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.InteropServices;
 using Denice.Abstractions.Contracts;
-using Denice.CrossPlatform.Desktop;
 using Denice.Desktop.Browser;
+using Denice.Desktop.Frames;
 using SkiaSharp;
 
 namespace Denice.CrossPlatform.Linux.Desktop;
@@ -177,14 +177,13 @@ internal sealed class LinuxWindow : ILinuxWindow
             return;
         }
 
-        double scale = Math.Min(Size.Width / (double)OrbScene.Width, Size.Height / (double)OrbScene.Height);
-        if (scale <= 0)
+        if (!OrbScene.TryToScene(value.X, value.Y, Size.Width, Size.Height, out SKPointI scene))
         {
             return;
         }
 
-        int x = (int)((value.X - ((Size.Width - (OrbScene.Width * scale)) / 2)) / scale);
-        int y = (int)((value.Y - ((Size.Height - (OrbScene.Height * scale)) / 2)) / scale);
+        int x = scene.X;
+        int y = scene.Y;
         switch (value.Type)
         {
             case 6:

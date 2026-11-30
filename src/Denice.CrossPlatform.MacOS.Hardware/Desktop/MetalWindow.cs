@@ -1,7 +1,6 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System.Runtime.InteropServices;
-using Denice.CrossPlatform.Desktop;
 using Denice.CrossPlatform.MacOS.Native;
 using SkiaSharp;
 
@@ -31,7 +30,6 @@ internal sealed partial class MetalWindow : IMetalWindow
     private readonly GRContext _context;
     private readonly RetainedObject _window;
     private readonly RetainedObject _layer;
-    private readonly OrbScene _orb;
     private bool _disposed;
 
     // Private constructor (Wall 1): only this class's own factory constructs it.
@@ -63,7 +61,6 @@ internal sealed partial class MetalWindow : IMetalWindow
         Runtime.Call(_window, "setAcceptsMouseMovedEvents:", 1);
         Runtime.Call(_window, "center");
         Runtime.Call(_window, "makeKeyAndOrderFront:", 0);
-        _orb = OrbScene.Create(_context);
     }
 
     /// <inheritdoc />
@@ -82,9 +79,6 @@ internal sealed partial class MetalWindow : IMetalWindow
     /// <inheritdoc />
     public SKSurface CreateSurface(int width, int height) =>
         SKSurface.Create(_context, false, new SKImageInfo(width, height, SKColorType.Bgra8888, SKAlphaType.Premul));
-
-    /// <inheritdoc />
-    public void DrawOrb(SKCanvas canvas, double seconds) => _orb.Draw(canvas, seconds);
 
     /// <inheritdoc />
     public void DrawFromSharedSurface(nint surface, SKColorType colorType, int width, int height, Action<SKImage> draw)
@@ -184,7 +178,6 @@ internal sealed partial class MetalWindow : IMetalWindow
 
         _disposed = true;
         _context.Flush(true, true);
-        _orb.Dispose();
         _context.Dispose();
         Runtime.Call(_window, "close");
         _window.Dispose();

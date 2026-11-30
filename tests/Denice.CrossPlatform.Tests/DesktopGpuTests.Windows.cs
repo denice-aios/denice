@@ -2,12 +2,12 @@
 
 using System.Diagnostics.CodeAnalysis;
 using Denice.Abstractions.Contracts;
-using Denice.CrossPlatform.Desktop;
 using Denice.CrossPlatform.Failures;
 using Denice.CrossPlatform.Windows.Desktop;
 using Denice.CrossPlatform.Windows.Hardware.Desktop;
 using Denice.CrossPlatform.Windows.Hardware.Recording;
 using Denice.CrossPlatform.Windows.Recording;
+using Denice.Desktop.Frames;
 using Denice.Desktop.Recording;
 using Denice.TestHelpers;
 using SkiaSharp;
@@ -154,7 +154,7 @@ public sealed class DesktopGpuTests
         using (context)
         {
             context.AttachWindow(window.Handle);
-            using var scene = context.CreateScene();
+            using var scene = OrbScene.Create(context.CreateSurface);
             window.Pump();
             SKSizeI size = window.GetClientSize();
             Assert.True(size.Width > 0 && size.Height > 0);

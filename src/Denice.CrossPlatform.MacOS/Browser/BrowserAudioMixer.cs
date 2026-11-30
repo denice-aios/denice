@@ -28,14 +28,13 @@ internal sealed class BrowserAudioMixer : IMixerRender, IDisposable
 #endif
     private readonly MixerCore _core = new();
     private readonly CoreAudioCycle _cycle = new();
+    private readonly Func<CoreAudioCycle, IMixerOutput> _createOutput;
 #if DENICE_AUDIO_DIAGNOSTICS
     private long _cycleStarted = -1;
 #endif
-    private MacMixerOutput? _output;
+    private IMixerOutput? _output;
 
-    private BrowserAudioMixer()
-    {
-    }
+    private BrowserAudioMixer(Func<CoreAudioCycle, IMixerOutput> createOutput) => _createOutput = createOutput;
 
     /// <inheritdoc />
     public ICallbackFailures Failures => _core.Failures;
@@ -88,9 +87,20 @@ internal sealed class BrowserAudioMixer : IMixerRender, IDisposable
         _core.RenderCycle(left, right, hostNanoseconds);
     }
 
-    /// <summary>Creates a stopped mixer.</summary>
+    /// <summary>Creates a stopped mixer whose output is the default output device (<see cref="MacMixerOutput"/>).</summary>
     /// <returns>The mixer.</returns>
-    internal static BrowserAudioMixer Create() => new();
+    internal static BrowserAudioMixer Create() => Create(cycle => new MacMixerOutput(cycle));
+
+    /// <summary>Creates a stopped mixer whose output the given factory creates when the mixer starts.</summary>
+    /// <param name="createOutput">
+    /// Creates the output for the Core Audio cycle the redirected streams read; the output renders each cycle through it.
+    /// </param>
+    /// <returns>The mixer.</returns>
+    internal static BrowserAudioMixer Create(Func<CoreAudioCycle, IMixerOutput> createOutput)
+    {
+        ArgumentNullException.ThrowIfNull(createOutput);
+        return new BrowserAudioMixer(createOutput);
+    }
 
     /// <summary>Starts the mixer's own output and returns only after its first render callback.</summary>
     /// <param name="clock">The injected clock for bounded waits.</param>
@@ -103,8 +113,18 @@ internal sealed class BrowserAudioMixer : IMixerRender, IDisposable
         }
 
         UseClock(clock);
-        _output = new MacMixerOutput(_cycle);
-        _output.Start(this, clock);
+        IMixerOutput output = _createOutput(_cycle);
+        try
+        {
+            output.Start(this, clock);
+        }
+        catch
+        {
+            output.Dispose();
+            throw;
+        }
+
+        _output = output;
     }
 
     /// <summary>Sets the injected clock that bounds the mixer's waits.</summary>

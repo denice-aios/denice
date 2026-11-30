@@ -45,6 +45,7 @@ DN0038  | Denice.Architecture | Warning | TimeoutMustUseTimeProviderAnalyzer (bo
 DN0039  | Denice.Architecture | Warning | NoCallerFilePathAnalyzer ([CallerFilePath] banned production and test alike, wherever the custom analyzers are wired in; reach the base directory through IEnvironment.GetBaseDirectory())
 DN0040  | Denice.Architecture | Warning | EngineToBoundariesOneDoorAnalyzer (Engine reaches Denice.Boundaries only through the four permitted adapter factories, and only from SystemServices.Create())
 DN0041  | Denice.Architecture | Warning | EngineInternalsOneDoorAnalyzer (the CLI and Denice.TestHelpers reach only the SystemServices.Create() invocation among Denice.Engine internals)
+DN0042  | Denice.Architecture | Warning | DesktopRunOneDoorAnalyzer (a per-OS library reaches the shared desktop run only through DesktopRun.Create(), called from its PlatformServices)
 DN0101  | Denice.Architecture | Warning | OsDivergentFilesystemOnlyInCrossPlatformAnalyzer (shrunk to static OS-divergent members, Marshal, and P/Invoke; where NativeOwnerRollout enforces the native owner table, the six native-use shapes are confined to their library's owner class)
 DN0102  | Denice.Architecture | Warning | PInvokeSignatureMustBeBlittableAnalyzer (no object/dynamic/unconstrained-generic/variadic in a P/Invoke signature)
 DN0103  | Denice.Architecture | Warning | MacOsNativeBoolMustBeI1Analyzer (macOS native bool marshalled as UnmanagedType.I1)

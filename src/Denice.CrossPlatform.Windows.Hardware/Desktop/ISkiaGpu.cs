@@ -1,6 +1,5 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
-using Denice.CrossPlatform.Desktop;
 using SkiaSharp;
 
 namespace Denice.CrossPlatform.Windows.Hardware.Desktop;
@@ -38,7 +37,9 @@ internal interface ISkiaGpu : IDisposable
     /// <returns><see langword="false"/>, without drawing, when Skia could not wrap the texture.</returns>
     bool DrawTexture(uint texture, int width, int height, Action<SKImage> draw);
 
-    /// <summary>Creates the animated orb scene, whose particle sprite lives on this context.</summary>
-    /// <returns>The scene, owned by the caller and disposed before this context.</returns>
-    OrbScene CreateOrbScene();
+    /// <summary>Creates an offscreen RGBA premultiplied surface on the GPU context, such as the orb's particle sprite.</summary>
+    /// <param name="width">The pixel width.</param>
+    /// <param name="height">The pixel height.</param>
+    /// <returns>The caller-owned surface, or <see langword="null"/> when Skia could not allocate it.</returns>
+    SKSurface? CreateSurface(int width, int height);
 }

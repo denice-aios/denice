@@ -23,12 +23,6 @@
     <PackageReference Include="Vortice.MediaFoundation" />
   </ItemGroup>
 
-  <!-- The shared orb scene draws its particle sprite on the Skia GPU context, so it compiles here, beside that context,
-       as the macOS hardware assembly authors it. -->
-  <ItemGroup>
-    <Compile Include="../Denice.CrossPlatform.MacOS.Hardware/Desktop/OrbScene.cs" Link="Desktop/OrbScene.cs" />
-  </ItemGroup>
-
   <!-- The interfaces and adapter factories are internal: the per-OS assembly (the one consumer) and its tests (the fakes)
        see them, nothing else. Keyless in source; the signing target injects the public key on a signed build. -->
   <ItemGroup>

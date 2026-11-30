@@ -9,7 +9,8 @@ namespace Denice.CrossPlatform.Tests;
 /// A test-only mixer output with no device: a background loop renders one 5 ms cycle (240 frames at 48 kHz) on the
 /// injected clock's schedule, stamped with the clock's time, so the mixer core runs at real-time pace on any OS, including hosts with no audio endpoint.
 /// Nothing reaches any device. A recording output also keeps every cycle's host time and its left channel (empty when
-/// silent), the drained mix a fixture reads back (<see cref="Recorded"/>).
+/// silent), the drained mix a fixture reads back (<see cref="Recorded"/>). An OS whose mixer renders through its own
+/// device structures (the macOS Core Audio cycle) supplies the <see cref="CycleRenderer"/> that fills one cycle.
 /// </summary>
 internal sealed class FakeMixerOutput : IMixerOutput
 {
@@ -20,6 +21,7 @@ internal sealed class FakeMixerOutput : IMixerOutput
     private readonly float[] _left = new float[CycleFrames];
     private readonly float[] _right = new float[CycleFrames];
     private readonly bool _record;
+    private readonly CycleRenderer _renderCycle;
     private readonly Lock _recording = new();
     private readonly List<float[]> _packets = [];
     private readonly List<long> _packetTimes = [];
@@ -32,7 +34,19 @@ internal sealed class FakeMixerOutput : IMixerOutput
 
     /// <summary>Initializes a new instance of the <see cref="FakeMixerOutput"/> class.</summary>
     /// <param name="record">Whether to keep every cycle's host time and left channel.</param>
-    internal FakeMixerOutput(bool record = false) => _record = record;
+    /// <param name="renderCycle">Fills one cycle; by default the mixer's own <see cref="IMixerRender.RenderCycle"/>.</param>
+    internal FakeMixerOutput(bool record = false, CycleRenderer? renderCycle = null)
+    {
+        _record = record;
+        _renderCycle = renderCycle ?? RenderDirectly;
+    }
+
+    /// <summary>Fills one cycle of the mixer into the output's channels, as the OS's device callback would.</summary>
+    /// <param name="render">The mixer.</param>
+    /// <param name="left">The left channel to fill.</param>
+    /// <param name="right">The right channel to fill.</param>
+    /// <param name="hostNanoseconds">The cycle's output time on the host clock.</param>
+    internal delegate void CycleRenderer(IMixerRender render, float[] left, float[] right, long hostNanoseconds);
 
     /// <summary>Gets the cycles rendered so far.</summary>
     internal long Cycles => Interlocked.Read(ref _cycles);
@@ -90,6 +104,9 @@ internal sealed class FakeMixerOutput : IMixerOutput
         }
     }
 
+    private static void RenderDirectly(IMixerRender render, float[] left, float[] right, long hostNanoseconds) =>
+        render.RenderCycle(left, right, hostNanoseconds);
+
     private static bool IsAudible(float[] samples)
     {
         foreach (float sample in samples)
@@ -111,7 +128,7 @@ internal sealed class FakeMixerOutput : IMixerOutput
         while (!stop.IsCancellationRequested)
         {
             long nanoseconds = (long)(clock.GetTimestamp() * (1_000_000_000.0 / clock.TimestampFrequency));
-            render.RenderCycle(_left, _right, nanoseconds);
+            _renderCycle(render, _left, _right, nanoseconds);
             bool audible = IsAudible(_left) || IsAudible(_right);
             if (audible)
             {

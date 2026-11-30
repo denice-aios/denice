@@ -24,11 +24,6 @@ internal interface IMetalWindow : IDisposable
     /// <returns>The surface, owned by the caller and disposed before this window.</returns>
     SKSurface CreateSurface(int width, int height);
 
-    /// <summary>Draws the animated orb scene, whose particle sprite lives on the GPU context.</summary>
-    /// <param name="canvas">The destination canvas.</param>
-    /// <param name="seconds">The animation time in seconds.</param>
-    void DrawOrb(SKCanvas canvas, double seconds);
-
     /// <summary>
     /// Imports a borrowed IOSurface as a GPU image for the duration of <paramref name="draw"/>, then waits for the GPU to
     /// finish reading it, because its owner may reuse it as soon as this call returns.

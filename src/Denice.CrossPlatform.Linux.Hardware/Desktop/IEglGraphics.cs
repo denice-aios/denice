@@ -6,13 +6,13 @@ namespace Denice.CrossPlatform.Linux.Hardware.Desktop;
 
 /// <summary>
 /// The Linux GPU: one EGL display, configuration, GLES3 context and window surface on an X11 connection, the GLES
-/// functions resolved through EGL, the EGL DMA-BUF image import, and the Skia GL context (with the orb scene) on that
+/// functions resolved through EGL, the EGL DMA-BUF image import, and the Skia GL context on that
 /// context. It is the only way the desktop reaches EGL, GLES or the Skia GPU context. Each member is one native step that
 /// reports its native outcome; the desktop that holds the interface owns every decision (what to require, the renderer
 /// check, error wording, teardown order), so that logic runs against a fake on any machine.
 /// </summary>
 /// <remarks>
-/// <see cref="IDisposable.Dispose"/> releases the orb scene and the Skia objects only. The EGL handles are released by
+/// <see cref="IDisposable.Dispose"/> releases the Skia objects only. The EGL handles are released by
 /// the explicit teardown steps (<see cref="ReleaseCurrent"/>, <see cref="DestroySurface"/>, <see cref="DestroyContext"/>,
 /// <see cref="Terminate"/>), which stay callable after it, in the order the owner chooses.
 /// </remarks>
@@ -123,7 +123,7 @@ internal interface IEglGraphics : IDisposable
     /// <summary>Waits for submitted GLES work (glFinish).</summary>
     void Finish();
 
-    /// <summary>Creates the Skia GL interface and context on the current context, and the orb scene on it.</summary>
+    /// <summary>Creates the Skia GL interface and context on the current context.</summary>
     /// <returns>What Skia could create.</returns>
     SkiaCreation CreateSkia();
 
@@ -150,11 +150,6 @@ internal interface IEglGraphics : IDisposable
     /// <param name="height">The pixel height.</param>
     /// <returns>The surface, or <see langword="null"/> when Skia could not allocate it.</returns>
     SKSurface? CreateSurface(int width, int height);
-
-    /// <summary>Draws the animated orb scene, whose particle sprite lives on the GPU context.</summary>
-    /// <param name="canvas">The destination canvas.</param>
-    /// <param name="seconds">The animation time in seconds.</param>
-    void DrawOrb(SKCanvas canvas, double seconds);
 
     /// <summary>Allocates an owned RGBA8 GLES texture (glGenTextures, linear filtering, edge clamp, glTexStorage2D).</summary>
     /// <param name="width">The pixel width.</param>

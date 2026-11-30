@@ -4,6 +4,7 @@ using Denice.Abstractions.Contracts;
 using Denice.CrossPlatform.Browser;
 using Denice.Desktop;
 using Denice.Desktop.Audio;
+using Denice.Desktop.Browser;
 
 namespace Denice.CrossPlatform.Linux.Browser;
 
@@ -14,7 +15,7 @@ namespace Denice.CrossPlatform.Linux.Browser;
 /// --load-extension; after the browser has shut down, <see cref="Stop"/> detaches it, closing its connections. A failure to
 /// start leaves the run without page speech, as with no engine, and is reported as the run's audio error.
 /// </summary>
-internal sealed class PageSpeech
+internal sealed class PageSpeech : IPageSpeech
 {
     private readonly ISpeechEngine _engine;
     private readonly MixerCore _mixer;
@@ -53,7 +54,7 @@ internal sealed class PageSpeech
     /// <summary>Attaches the speech bridge to the application session; call after the mixer starts, before the browser starts.</summary>
     /// <param name="application">The application session whose server serves the bridge.</param>
     /// <param name="clock">The injected clock, the mixer's host time base.</param>
-    internal void Start(IApplicationSession application, TimeProvider clock)
+    public void Start(IApplicationSession application, TimeProvider clock)
     {
         ArgumentNullException.ThrowIfNull(application);
         ArgumentNullException.ThrowIfNull(clock);
@@ -93,7 +94,7 @@ internal sealed class PageSpeech
     }
 
     /// <summary>Ends page speech after the browser has shut down: the bridge is detached, the current utterance stops and the engine is released.</summary>
-    internal void Stop()
+    public void Stop()
     {
         _attachment?.Dispose();
         _attachment = null;

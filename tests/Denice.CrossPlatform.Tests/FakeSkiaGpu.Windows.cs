@@ -1,7 +1,6 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System.Runtime.InteropServices;
-using Denice.CrossPlatform.Desktop;
 using Denice.CrossPlatform.Windows.Hardware.Desktop;
 using SkiaSharp;
 
@@ -33,6 +32,9 @@ internal sealed class FakeSkiaGpu : ISkiaGpu
 
     /// <summary>Gets the framebuffer sizes wrapped.</summary>
     internal List<SKSizeI> Framebuffers { get; } = [];
+
+    /// <summary>Gets the offscreen surface sizes created.</summary>
+    internal List<SKSizeI> Surfaces { get; } = [];
 
     /// <summary>Gets the textures wrapped for drawing.</summary>
     internal List<DrawnTexture> Textures { get; } = [];
@@ -73,7 +75,11 @@ internal sealed class FakeSkiaGpu : ISkiaGpu
     }
 
     /// <inheritdoc />
-    public OrbScene CreateOrbScene() => throw new NotSupportedException("The fake Skia context has no GPU for the orb's particle sprite.");
+    public SKSurface? CreateSurface(int width, int height)
+    {
+        Surfaces.Add(new SKSizeI(width, height));
+        return SKSurface.Create(new SKImageInfo(width, height, SKColorType.Rgba8888, SKAlphaType.Premul));
+    }
 
     /// <inheritdoc />
     public void Dispose() => IsDisposed = true;
