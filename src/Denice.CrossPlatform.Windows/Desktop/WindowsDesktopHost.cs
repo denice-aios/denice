@@ -15,7 +15,7 @@ namespace Denice.CrossPlatform.Windows.Desktop;
 /// <summary>
 /// What Windows supplies to the shared desktop run: the Win32 window with its D3D11 and ANGLE compositor
 /// (<see cref="WindowsDesktopWindow"/>), the Media Foundation encoder on the compositor's device
-/// (<see cref="WindowsVideoEncoder"/>), and the CEF browser with its browser audio mixer. Page speech travels with the
+/// (<see cref="WindowsVideoEncoder"/>), and the CEF browser over its <see cref="WindowsChromiumHost"/> with its browser mixer. Page speech travels with the
 /// redirected audio, so there is no speech service.
 /// </summary>
 internal sealed class WindowsDesktopHost : IDesktopHost
@@ -27,7 +27,7 @@ internal sealed class WindowsDesktopHost : IDesktopHost
     {
         _audio = audio;
         _termination = termination;
-        Browser = CrossPlatform.Browser.CefPlatformBrowser.Create(audio);
+        Browser = WindowsChromiumHost.CreateBrowser(audio);
     }
 
     /// <inheritdoc />

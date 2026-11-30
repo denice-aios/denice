@@ -809,7 +809,21 @@ public sealed unsafe class WindowsBrowserAudioTests
     [Fact]
     public void TheWindowsBrowserNeedsItsMixer()
     {
-        Assert.Throws<ArgumentNullException>(() => CefPlatformBrowser.Create((BrowserMixer)null!));
+        Assert.Throws<ArgumentNullException>(() => WindowsChromiumHost.CreateBrowser(null!));
+    }
+
+    [Fact]
+    public void TheWindowsBrowserStartsClosedAndItsRedirectionReportsNoOpenStream()
+    {
+        using var audio = WindowsBrowserAudio.Create(_ => new FakeMixerOutput());
+        IPlatformBrowser browser = WindowsChromiumHost.CreateBrowser(audio);
+
+        browser.Pump();
+        browser.Shutdown();
+
+        Assert.True(browser.IsClosed);
+        Assert.False(browser.IsReady);
+        Assert.Equal(0, WindowsBrowserAudioRedirection.Create().OpenStreams);
     }
 
     private static void WithCom(Action body)

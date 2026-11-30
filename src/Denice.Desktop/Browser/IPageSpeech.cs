@@ -11,6 +11,9 @@ namespace Denice.Desktop.Browser;
 /// </summary>
 internal interface IPageSpeech
 {
+    /// <summary>Gets the speech extension the browser loads while page speech is started, or null for none.</summary>
+    string? ExtensionDirectory { get; }
+
     /// <summary>Starts serving page speech for the run.</summary>
     /// <param name="application">The run's application session.</param>
     /// <param name="clock">The run's clock.</param>

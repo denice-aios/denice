@@ -1,0 +1,115 @@
+// Copyright (c) Denice.ai. All rights reserved.
+
+using Denice.Desktop;
+using Denice.Desktop.Audio;
+using Denice.Desktop.Browser;
+using Denice.TestHelpers;
+using Xunit;
+using static Denice.CrossPlatform.Tests.MixerHarness;
+
+namespace Denice.CrossPlatform.Tests;
+
+/// <summary>
+/// The browser's redirected audio on every OS, over a started mixer with a test output and a redirection with no OS: it is
+/// installed only into a started mixer, drained on each pump, and finished after CEF shutdown, reporting streams that
+/// outlived CEF.
+/// </summary>
+public sealed class RedirectedBrowserAudioTests : IDisposable
+{
+    private readonly TimeProvider _clock = SystemServicesBuilder.Real().Build().Clock;
+    private readonly List<string> _events = [];
+    private readonly SinkLog _log = new();
+    private readonly FakeMixerOutput _output = new();
+    private readonly BrowserMixer _mixer;
+    private readonly FakeAudioRedirection _redirection;
+
+    public RedirectedBrowserAudioTests()
+    {
+        _mixer = BrowserMixer.Create((_, _) => _output);
+        _redirection = new FakeAudioRedirection(_events);
+    }
+
+    public void Dispose()
+    {
+        _mixer.Dispose();
+        _output.Dispose();
+    }
+
+    [Fact]
+    public void Install_IntoAStartedMixer_RedirectsIntoItsCoreOnItsClock()
+    {
+        _mixer.Start(_clock);
+        RedirectedBrowserAudio audio = RedirectedBrowserAudio.Create(_mixer, _redirection);
+
+        audio.Install(LoggingSink.Create(_log));
+
+        Assert.Equal(["redirect audio"], _events);
+        Assert.Same(_mixer.Core, _redirection.Core);
+        Assert.Same(_clock, _redirection.Clock);
+    }
+
+    [Fact]
+    public void Install_BeforeTheMixerStarted_Throws()
+    {
+        RedirectedBrowserAudio audio = RedirectedBrowserAudio.Create(_mixer, _redirection);
+
+        Assert.Throws<InvalidOperationException>(() => audio.Install(LoggingSink.Create(_log)));
+        Assert.Empty(_events);
+        Assert.Throws<ArgumentNullException>(() => audio.Install(null!));
+    }
+
+    [Fact]
+    public void PumpAndFinish_BeforeInstall_HandNothingOver()
+    {
+        RedirectedBrowserAudio audio = RedirectedBrowserAudio.Create(_mixer, _redirection);
+
+        audio.Pump();
+        audio.Finish();
+
+        Assert.False(_log.Stopped);
+        Assert.Empty(_log.Errors);
+    }
+
+    [Fact]
+    public async Task Pump_HandsTheMixedSpeechAndTheFirstFailureToTheSink()
+    {
+        _mixer.Start(_clock);
+        RedirectedBrowserAudio audio = RedirectedBrowserAudio.Create(_mixer, _redirection);
+        audio.Install(LoggingSink.Create(_log));
+        _mixer.Core.QueueSpeech([.. Enumerable.Repeat(0.5f, 480)]);
+        _ = _mixer.Core.Failures.Record(CallbackSites.MixerRender, new AudioDeviceException("device lost"));
+        long started = _clock.GetTimestamp();
+        while (_mixer.Core.SpeechFramesDone < 480 && _clock.GetElapsedTime(started) < TimeSpan.FromSeconds(5))
+        {
+            await Task.Delay(TimeSpan.FromMilliseconds(5), _clock);
+        }
+
+        audio.Pump();
+
+        Assert.Equal(new AudioFormat(2, MixerCore.SampleRate), _log.Format);
+        Assert.Contains(_log.Packets, packet => packet.Contains(0.5f));
+        Assert.Equal(["device lost"], _log.Errors);
+    }
+
+    [Fact]
+    public void Finish_ReportsStreamsThatOutlivedCef_ThenEndsTheStream()
+    {
+        _mixer.Start(_clock);
+        RedirectedBrowserAudio audio = RedirectedBrowserAudio.Create(_mixer, _redirection);
+        audio.Install(LoggingSink.Create(_log));
+        _redirection.OpenStreams = 2;
+
+        audio.Finish();
+        audio.Finish();
+
+        Assert.Equal(["2 redirected browser audio streams were still open after CEF shutdown."], _log.Errors);
+        Assert.True(_log.Stopped);
+    }
+
+    [Fact]
+    public void Create_RejectsAMissingMixerOrRedirection()
+    {
+        Assert.Throws<ArgumentNullException>(() => RedirectedBrowserAudio.Create(null!, _redirection));
+        Assert.Throws<ArgumentNullException>(() => RedirectedBrowserAudio.Create(_mixer, null!));
+    }
+}

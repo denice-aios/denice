@@ -3,6 +3,7 @@
 using System.Text.Json.Nodes;
 using Denice.Abstractions.Contracts;
 using Denice.CrossPlatform.Browser;
+using Denice.CrossPlatform.Windows.Browser;
 using Denice.Desktop.Audio;
 using Denice.Desktop.Browser;
 using Denice.TestHelpers;
@@ -35,7 +36,7 @@ public sealed partial class AudioRedirectionProofTests
 
         // No source registers with this mixer: the reference pass redirects nothing; the driver reads only its speech count.
         var core = new MixerCore();
-        IPlatformBrowser browser = CefPlatformBrowser.CreateWithAudioReference();
+        IPlatformBrowser browser = WindowsChromiumHost.CreateBrowserWithAudioReference();
         AudioProofDriver.Evidence evidence = AudioProofDriver.Run(services, browser, core, Path.Combine(directory, "cache"), string.Empty, text => Stage(services, directory, text), only: ReferenceCases);
 
         string errors = AudioProofScore.ClassifyCaptureErrors(evidence.Log.ErrorAfterCloseRequest, evidence.Log.PacketsAtError, evidence.Log.PacketsAtCloseRequest, evidence.Log.PacketTimes, [.. evidence.Log.Packets.Select(packet => packet.Length)], evidence.Log.Format.Rate);

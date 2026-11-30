@@ -14,17 +14,24 @@ namespace Denice.CrossPlatform.MacOS.Desktop;
 
 /// <summary>
 /// What macOS supplies to the shared desktop run: the Cocoa application and Metal window (<see cref="MacGpuWindow"/>), the
-/// AVFoundation encoder over that window's presented frames (<see cref="MacVideoEncoder"/>), and the CEF browser with its
-/// browser audio mixer. Page speech travels with the redirected audio, so there is no speech service.
+/// AVFoundation encoder over that window's presented frames (<see cref="MacVideoEncoder"/>), and the CEF browser over its
+/// <see cref="MacChromiumHost"/> with its browser mixer. Page speech travels with the redirected audio, so there is no
+/// speech service.
 /// </summary>
 internal sealed class MacDesktopHost : IDesktopHost
 {
-    private readonly BrowserAudioMixer _audio;
+    private readonly BrowserMixer _audio;
+#if DENICE_AUDIO_DIAGNOSTICS
+    private readonly MacAudioRedirection _redirection;
+#endif
 
-    private MacDesktopHost(BrowserAudioMixer audio)
+    private MacDesktopHost(MacAudioRedirection redirection, BrowserMixer audio)
     {
         _audio = audio;
-        Browser = CrossPlatform.Browser.CefPlatformBrowser.Create(audio);
+#if DENICE_AUDIO_DIAGNOSTICS
+        _redirection = redirection;
+#endif
+        Browser = MacChromiumHost.CreateBrowser(audio, redirection);
     }
 
     /// <inheritdoc />
@@ -52,9 +59,10 @@ internal sealed class MacDesktopHost : IDesktopHost
     {
 #if DENICE_AUDIO_DIAGNOSTICS
         // The diagnostics build (DeniceAudioDiagnostics) reports the browser audio after CEF shutdown.
-        string mixer = string.Create(System.Globalization.CultureInfo.InvariantCulture, $"cycles={_audio.Cycles}, last cycle frames={_audio.LastCycleFrames}, registered={_audio.RegisteredStreams}, speech queued/mixed={_audio.SpeechFramesQueued}/{_audio.SpeechFramesMixed}, failure={_audio.Failure ?? "none"}");
+        MixerCore core = _audio.Core;
+        string mixer = string.Create(System.Globalization.CultureInfo.InvariantCulture, $"cycles={core.Cycles}, last cycle frames={core.LastCycleFrames}, registered={core.RegisteredSources}, speech queued/mixed={core.SpeechFramesQueued}/{core.SpeechFramesMixed}, failure={core.Failure ?? "none"}");
         MacNative.LogProof(MacNative.Text($"DENICE audio diagnostics after CefRuntime.Shutdown: {AudioOutputRedirection.Report}; speech: {SpeechRedirection.Report}; mixer: {mixer}; events: {AudioDiagnostics.Events}"));
-        foreach (string line in _audio.DescribeCycles(0, long.MaxValue))
+        foreach (string line in _redirection.Cycle.DescribeCycles(0, long.MaxValue))
         {
             MacNative.LogProof(MacNative.Text(line));
         }
@@ -64,7 +72,11 @@ internal sealed class MacDesktopHost : IDesktopHost
 
     /// <summary>Creates the host whose browser audio plays on the default output device.</summary>
     /// <returns>The host.</returns>
-    internal static IDesktopHost Create() => new MacDesktopHost(BrowserAudioMixer.Create());
+    internal static IDesktopHost Create()
+    {
+        MacAudioRedirection redirection = MacAudioRedirection.Create();
+        return new MacDesktopHost(redirection, redirection.CreateMixer());
+    }
 
     /// <summary>
     /// Creates the host whose browser audio mixer plays through the given output, such as one that pulls the mixer like a
@@ -72,5 +84,9 @@ internal sealed class MacDesktopHost : IDesktopHost
     /// </summary>
     /// <param name="createOutput">Creates the mixer's output for the Core Audio cycle the redirected streams read.</param>
     /// <returns>The host.</returns>
-    internal static IDesktopHost Create(Func<CoreAudioCycle, IMixerOutput> createOutput) => new MacDesktopHost(BrowserAudioMixer.Create(createOutput));
+    internal static IDesktopHost Create(Func<CoreAudioCycle, IMixerOutput> createOutput)
+    {
+        MacAudioRedirection redirection = MacAudioRedirection.Create();
+        return new MacDesktopHost(redirection, redirection.CreateMixer(createOutput));
+    }
 }

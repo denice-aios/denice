@@ -241,7 +241,7 @@ public sealed partial class DesktopGpuTests
         using var importer = LinuxSharedFrame.Create(graphics);
         var stats = new ImportStats();
         FixtureChildProcess.Stage(services, "browser create");
-        IPlatformBrowser browser = CefPlatformBrowser.Create();
+        IPlatformBrowser browser = LinuxChromiumHost.CreateBrowser();
         try
         {
             browser.Start(new Uri("data:text/html," + Uri.EscapeDataString(html)), OrbScene.Width, OrbScene.Height, ImportingFrameSink.Create(services, importer, stats), SilentAudioSink.Create(), Path.Combine(output, "cef-import-cache"), 0);

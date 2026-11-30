@@ -181,7 +181,7 @@ public sealed class AudioRedirectionTtsExtensionTests
             throw new InvalidOperationException("page speech did not attach: " + audio.Core.Failure);
         }
 
-        IPlatformBrowser browser = CefPlatformBrowser.Create(audio, speech);
+        IPlatformBrowser browser = LinuxChromiumHost.CreateBrowser(audio, speech);
         return AudioProofDriver.Drive(services, browser, audio.Core, Path.Combine(directory, "cache"), first, text => Stage(services, directory, text), null, driving => Steps(driving, application, observer));
     }
 
