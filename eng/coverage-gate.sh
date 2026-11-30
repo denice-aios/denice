@@ -16,8 +16,11 @@
 #   the per-OS hardware assembly       Denice.CrossPlatform.MacOS.Hardware (the GPU, GPU-window and video-encode
 #                                      adapters, Option A) at 75% on osx-arm64, whose run has a GPU and runs the GPU
 #                                      tests. On osx-x64 (no GPU hardware, Category!=GpuHardware) it is NOT COUNTED:
-#                                      the gate prints its name and coverable line count and leaves it out. Windows and
-#                                      Linux have no hardware assembly yet.
+#                                      the gate prints its name and coverable line count and leaves it out.
+#                                      Denice.CrossPlatform.Linux.Hardware (Option A step 2) at 75% on linux-x64 ONLY
+#                                      when the same-target, same-tree T4 GPU run's hardware coverage is merged
+#                                      (--hardware); a linux-x64 gate without it, and every linux-arm64 gate (no GPU
+#                                      runner), report it as NOT COUNTED. Windows has no hardware assembly yet.
 # Temporary floors (Tim, 2026-11-29, approved as written): "enforce platform coverage floors Linux 40% both
 # architectures, Windows 55% both architectures; Mac and aggregate remain 75%. Remove branch-dependent NOT EVALUATED
 # exemptions so numeric gates are enforced." Restoring 75% per architecture is tracked in issue #19 (Linux) and
@@ -70,19 +73,21 @@ done
 [ -n "$TARGET" ] && [ -n "$REPORT_ARG" ] || usage
 
 # The six targets: each one's per-OS implementation and its floor (temporary 55% Windows / 40% Linux, issues #20, #19),
-# and its OS's hardware assembly with whether this target's run has GPU hardware to count it (HARDWARE_COUNTED).
+# and its OS's hardware assembly with whether this target's run has GPU hardware to count it (HARDWARE_COUNTED: yes, no,
+# or with-hardware-report, counted only when a GPU run's hardware coverage is merged).
 HARDWARE="" HARDWARE_MIN=$MIN HARDWARE_COUNTED=no
 case "$TARGET" in
   osx-arm64) PER_OS=Denice.CrossPlatform.MacOS; PER_OS_MIN=$MIN; HARDWARE=Denice.CrossPlatform.MacOS.Hardware; HARDWARE_COUNTED=yes ;;
   osx-x64) PER_OS=Denice.CrossPlatform.MacOS; PER_OS_MIN=60.47; HARDWARE=Denice.CrossPlatform.MacOS.Hardware ;;
   win-x64|win-arm64) PER_OS=Denice.CrossPlatform.Windows; PER_OS_MIN=55 ;;
-  linux-x64|linux-arm64) PER_OS=Denice.CrossPlatform.Linux; PER_OS_MIN=40 ;;
+  linux-x64) PER_OS=Denice.CrossPlatform.Linux; PER_OS_MIN=40; HARDWARE=Denice.CrossPlatform.Linux.Hardware; HARDWARE_COUNTED=with-hardware-report ;;
+  linux-arm64) PER_OS=Denice.CrossPlatform.Linux; PER_OS_MIN=40; HARDWARE=Denice.CrossPlatform.Linux.Hardware ;;
   *) echo "::error::coverage-gate: unknown target '$TARGET'." >&2; usage ;;
 esac
 
 # Every hardware assembly the gate counts on at least one target. The counted-set self-check requires the instrumented
 # hardware assemblies to be exactly these, so a new one is never measured and then silently ignored.
-HARDWARE_GATED=(Denice.CrossPlatform.MacOS.Hardware)
+HARDWARE_GATED=(Denice.CrossPlatform.MacOS.Hardware Denice.CrossPlatform.Linux.Hardware)
 
 # Resolve the report directory to an absolute path so report paths survive the ReportGenerator run below regardless of
 # the working directory.
@@ -364,12 +369,14 @@ def gate_per_os(name, floor):
 gate_per_os(per_os, per_os_min)
 
 # The OS's hardware assembly: counted only where the run has GPU hardware; otherwise named, measured, and left out.
-if hardware and hardware_counted == 'yes':
+counted = hardware_counted == 'yes' or (hardware_counted == 'with-hardware-report' and use_hardware == 'yes')
+if hardware and counted:
     gate_per_os(hardware, hardware_min)
 elif hardware:
     covered, coverable = numbers(ordinary, [hardware])
     measured = f"{coverable} coverable lines ({pct(covered, coverable)} by the tests this target runs)" if coverable else "absent from this target's reports"
-    print(f"NOT COUNTED (no GPU hardware on this target) per-target {target} {hardware}: {measured}")
+    reason = "no GPU hardware coverage merged for this target and tree" if hardware_counted == 'with-hardware-report' else "no GPU hardware on this target"
+    print(f"NOT COUNTED ({reason}) per-target {target} {hardware}: {measured}")
 
 sys.exit(1 if failed else 0)
 PY
