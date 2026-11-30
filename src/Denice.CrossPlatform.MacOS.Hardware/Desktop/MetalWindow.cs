@@ -23,6 +23,9 @@ internal sealed partial class MetalWindow : IMetalWindow
     private const nuint RgbaMetalFormat = 70;
     private const nint ShaderReadUsage = 1;
     private const nint ShaderReadRenderTargetUsage = 5;
+
+    // MTLGPUFamilyMac2 in Metal's MTLGPUFamily enumeration.
+    private const nint GpuFamilyMac2 = 2002;
     private const string QuartzCore = "/System/Library/Frameworks/QuartzCore.framework/QuartzCore";
 
     private static readonly IObjectiveCRuntime Runtime = ObjectiveCRuntime.Shared;
@@ -199,6 +202,25 @@ internal sealed partial class MetalWindow : IMetalWindow
     /// <param name="height">The initial content height in points.</param>
     /// <returns>The window, as its interface.</returns>
     internal static IMetalWindow Create(string title, int width, int height) => new MetalWindow(title, width, height);
+
+    /// <summary>
+    /// Reads the Metal device facts Chromium's Metal renderer (ANGLE) checks, without opening a window: whether the system
+    /// default device exists, its name, and whether it reports <c>supportsFamily:MTLGPUFamilyMac2</c>. This window is the
+    /// owner of the Metal library, so <see cref="MetalRendererProbe"/> reads the device through it.
+    /// </summary>
+    /// <returns>The facts.</returns>
+    internal static MetalRendererFacts ReadRendererFacts()
+    {
+        nint created = MTLCreateSystemDefaultDevice();
+        if (created == 0)
+        {
+            return new MetalRendererFacts(null, false, false);
+        }
+
+        using RetainedObject device = Runtime.Own(created);
+        string? name = Runtime.ReadString(Runtime.Call(device, "name"));
+        return new MetalRendererFacts(name, true, Runtime.SendBool(device, Runtime.Selector("supportsFamily:"), GpuFamilyMac2));
+    }
 
     [LibraryImport("/System/Library/Frameworks/Metal.framework/Metal")]
     [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]

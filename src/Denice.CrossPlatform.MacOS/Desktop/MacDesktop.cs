@@ -19,12 +19,14 @@ internal sealed class MacDesktop : IPlatformDesktop, IPlatformBrowserFrameSink, 
     private readonly Browser.BrowserAudioMixer _audio;
     private readonly RecorderAudioForwarder _recorderAudio;
     private readonly FrameStatistics _statistics = FrameStatistics.Create();
+    private readonly BrowserGraphicsCheck _graphics;
     private MacFrameLoop? _frames;
 
-    private MacDesktop(IPlatformBrowser browser, Browser.BrowserAudioMixer audio)
+    private MacDesktop(IPlatformBrowser browser, Browser.BrowserAudioMixer audio, BrowserGraphicsCheck graphics)
     {
         _browser = browser;
         _audio = audio;
+        _graphics = graphics;
         _recorderAudio = RecorderAudioForwarder.Create(_recordingLock);
     }
 
@@ -42,6 +44,10 @@ internal sealed class MacDesktop : IPlatformDesktop, IPlatformBrowserFrameSink, 
     {
         ArgumentNullException.ThrowIfNull(application);
         ArgumentNullException.ThrowIfNull(clock);
+
+        // Before any window or CEF: on a Mac whose graphics Chromium's Metal renderer refuses, CEF would end the process
+        // with SIGTRAP, so the run ends here with the reason instead.
+        _graphics.EnsureSupported();
         _recorderAudio.Reset();
         ICocoaEventLoop cocoa = CocoaEventLoop.Create();
         nint lifetimePool = cocoa.CreatePool();
@@ -103,10 +109,16 @@ internal sealed class MacDesktop : IPlatformDesktop, IPlatformBrowserFrameSink, 
 
     /// <summary>Creates the desktop with its browser collaborator.</summary>
     /// <returns>The created object or native operation result.</returns>
+    /// <remarks>
+    /// The browser graphics check reads the machine model through the macOS system-information owner and the GPU through
+    /// the Metal probe. A method cannot take the container's <see cref="IPlatformSystem"/> as a parameter (DN0031), so the
+    /// desktop gets its own instance of the same one owner class, which holds no state.
+    /// </remarks>
     internal static IPlatformDesktop Create()
     {
         var audio = Browser.BrowserAudioMixer.Create();
-        return new MacDesktop(CrossPlatform.Browser.CefPlatformBrowser.Create(audio), audio);
+        var graphics = new BrowserGraphicsCheck(Posix.PosixSystem.Create(), Hardware.Desktop.MetalRendererProbe.Create());
+        return new MacDesktop(CrossPlatform.Browser.CefPlatformBrowser.Create(audio), audio, graphics);
     }
 
     private void ShutdownBrowser(MacFrameLoop frames)

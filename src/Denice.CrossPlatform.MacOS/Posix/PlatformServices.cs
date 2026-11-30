@@ -27,11 +27,15 @@ internal sealed partial class PlatformServices : IPlatformServices
     private PlatformServices(IPlatformFileSystem fileSystem)
     {
         FileSystem = fileSystem;
+        System = CreateSystem();
         _desktop = CreateDesktop();
     }
 
     /// <inheritdoc />
     public IPlatformFileSystem FileSystem { get; }
+
+    /// <inheritdoc />
+    public IPlatformSystem System { get; }
 
     /// <inheritdoc />
     public IPlatformDesktop Desktop => _desktop ?? throw new PlatformNotSupportedException("The desktop has not been implemented for this platform.");
@@ -48,6 +52,8 @@ internal sealed partial class PlatformServices : IPlatformServices
         PlatformFileSystemParts parts = PlatformFileSystemComposition.Create();
         return new PlatformServices(PosixFileSystem.Create(parts.Shared, parts.Factory));
     }
+
+    private static partial IPlatformSystem CreateSystem();
 
     private static partial IPlatformDesktop? CreateDesktop();
 }

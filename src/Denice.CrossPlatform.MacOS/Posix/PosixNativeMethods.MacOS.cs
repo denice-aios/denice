@@ -27,4 +27,18 @@ internal static partial class PosixNativeMethods
     [LibraryImport("libc", EntryPoint = "pathconf", SetLastError = true, StringMarshalling = StringMarshalling.Utf8)]
     [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
     internal static partial long PathConf(string path, int name);
+
+    /// <summary>
+    /// Reads a system value by name (<c>sysctlbyname(3)</c>). With a <see langword="null"/> buffer it stores the value's
+    /// size in <paramref name="length"/>; otherwise it copies up to <paramref name="length"/> bytes and stores the count.
+    /// </summary>
+    /// <param name="name">The sysctl name (for example <c>hw.model</c>).</param>
+    /// <param name="value">The buffer, or <see langword="null"/> to measure.</param>
+    /// <param name="length">The buffer size on entry; the value size on return.</param>
+    /// <param name="newValue">The new value to set; zero to read only.</param>
+    /// <param name="newLength">The new value's size; zero to read only.</param>
+    /// <returns>Zero on success, or -1 with <c>errno</c> set.</returns>
+    [LibraryImport("libc", EntryPoint = "sysctlbyname", SetLastError = true, StringMarshalling = StringMarshalling.Utf8)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    internal static partial int SysctlByName(string name, [Out] byte[]? value, ref nuint length, nint newValue, nuint newLength);
 }

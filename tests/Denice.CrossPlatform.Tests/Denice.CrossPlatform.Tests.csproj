@@ -67,6 +67,9 @@
     <Compile Remove="MacGpuWindowTests.MacOS.cs" />
     <Compile Remove="MacFrameLoopTests.MacOS.cs" />
     <Compile Remove="Mp4RecorderTests.MacOS.cs" />
+    <Compile Remove="BrowserGraphicsCheckTests.MacOS.cs" />
+    <Compile Remove="FakeMetalRendererProbe.MacOS.cs" />
+    <Compile Remove="MetalRendererProbeTests.MacOS.cs" />
   </ItemGroup>
 
   <!-- Cocoa fixtures execute on a child process main thread within this existing test assembly. -->
@@ -140,6 +143,7 @@
     <Compile Remove="FakeEnumerator.Windows.cs" />
     <Compile Remove="FakeAudioClient.Windows.cs" />
     <Compile Remove="WindowsRecorderAudioTests.Windows.cs" />
+    <Compile Remove="SmbiosTableTests.Windows.cs" />
   </ItemGroup>
 
   <!-- The pure pieces of the Windows browser audio (production-audio-core) have no native call; where the referenced
