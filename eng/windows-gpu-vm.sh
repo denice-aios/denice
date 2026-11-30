@@ -4,12 +4,12 @@
 # runner (label in the DENICE_WINDOWS_GPU_RUNNER variable) comes online in an auto-logon desktop session at every boot.
 #
 #   windows-gpu-vm.sh start       start the VM (retrying transient errors) and wait until its guest agent is ready
-#   windows-gpu-vm.sh deallocate  deallocate the VM (no charge for compute while deallocated)
-#   windows-gpu-vm.sh reap        deallocate the VM if it is running and no CI run owns it (scheduled backstop)
+#   windows-gpu-vm.sh deallocate  deallocate the VM unless another CI run still needs it (ci.yml windows-stop)
+#   windows-gpu-vm.sh reap        deallocate the VM if it is running and no CI run needs it (scheduled backstop)
 #
 # Needs an `az` session (azure/login, OIDC, environment windows-gpu) whose only rights are read, instanceView/read,
-# start and deallocate on this one VM, and: AZURE_SUBSCRIPTION_ID, VM_RESOURCE_GROUP, VM_NAME. `reap` also needs GH_TOKEN
-# (actions: read) and GITHUB_REPOSITORY.
+# start and deallocate on this one VM, and: AZURE_SUBSCRIPTION_ID, VM_RESOURCE_GROUP, VM_NAME, GH_TOKEN (actions: read),
+# GITHUB_REPOSITORY, GITHUB_RUN_ID and RUNNER_LABEL (the VM runner's label, variable DENICE_WINDOWS_GPU_RUNNER).
 set -euo pipefail
 
 : "${AZURE_SUBSCRIPTION_ID:?}" "${VM_RESOURCE_GROUP:?}" "${VM_NAME:?}"
@@ -49,35 +49,51 @@ start() {
   exit 1
 }
 
-deallocate() {
+# The one check both deallocate and reap use: does a CI run other than this one still need the VM? A run needs it while
+# any of its jobs that runs on the VM's runner (RUNNER_LABEL) is not completed, and from its windows-start job until
+# its windows-stop job completes (which also covers its fixture build, before its VM job is queued). A windows-start
+# that began over two hours ago no longer counts (its own stop has had ample time).
+needed_by_other_run() {
+  : "${GH_TOKEN:?}" "${GITHUB_REPOSITORY:?}" "${GITHUB_RUN_ID:?}" "${RUNNER_LABEL:?}"
+  local cutoff status run
+  cutoff=$(date -u -d '-2 hours' +%FT%TZ)
+  for status in queued in_progress waiting pending requested; do
+    for run in $(gh api "repos/$GITHUB_REPOSITORY/actions/runs?status=$status&per_page=100" --jq '.workflow_runs[].id'); do
+      [[ $run == "$GITHUB_RUN_ID" ]] && continue
+      if gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs?per_page=100" | jq -e --arg cutoff "$cutoff" --arg label "$RUNNER_LABEL" '
+          [.[].jobs[]] as $jobs
+          | ($jobs | any(.status != "completed" and (.labels | index($label) != null)))
+            or (($jobs | any((.name | test("(^|/ )windows-start$")) and (.started_at // "9") > $cutoff and .conclusion != "skipped"))
+                and ($jobs | any((.name | test("(^|/ )windows-stop$")) and .status == "completed") | not))' >/dev/null; then
+        echo "Run $run still needs $VM_NAME."
+        return 0
+      fi
+    done
+  done
+  return 1
+}
+
+deallocate_vm() {
   az vm deallocate --ids "$vm_id"
   echo "Deallocated $VM_NAME ($(power_state))."
 }
 
-# A CI run owns the VM from its windows-start job until its windows-stop job completes. A run whose windows-start began
-# over two hours ago no longer counts (its own stop has had ample time; a job stuck queued must not hold the VM forever).
+deallocate() {
+  if needed_by_other_run; then
+    echo "Leaving $VM_NAME running for that run; its own windows-stop, the reaper or the nightly shutdown deallocates it."
+    return 0
+  fi
+  deallocate_vm
+}
+
 reap() {
-  : "${GH_TOKEN:?}" "${GITHUB_REPOSITORY:?}"
   local state
   state=$(power_state)
   echo "$VM_NAME: $state"
   [[ $state == PowerState/running || $state == PowerState/starting ]] || return 0
-  local cutoff run owned=0
-  cutoff=$(date -u -d '-2 hours' +%FT%TZ)
-  for status in queued in_progress waiting; do
-    for run in $(gh api "repos/$GITHUB_REPOSITORY/actions/runs?status=$status&per_page=100" --jq '.workflow_runs[].id'); do
-      if gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs?per_page=100" | jq -e --arg cutoff "$cutoff" '
-          [.[].jobs[]] as $jobs
-          | ($jobs | any((.name | test("(^|/ )windows-start$")) and (.started_at // "9") > $cutoff and .conclusion != "skipped"))
-            and ($jobs | any((.name | test("(^|/ )windows-stop$")) and .status == "completed") | not)' >/dev/null; then
-        echo "Run $run owns $VM_NAME; leaving it running."
-        owned=1
-      fi
-    done
-  done
-  [[ $owned == 1 ]] && return 0
-  echo "::warning title=Windows GPU VM reaped::$VM_NAME was running with no CI run owning it; deallocating."
-  deallocate
+  needed_by_other_run && return 0
+  echo "::warning title=Windows GPU VM reaped::$VM_NAME was running with no CI run needing it; deallocating."
+  deallocate_vm
 }
 
 case "${1:-}" in
