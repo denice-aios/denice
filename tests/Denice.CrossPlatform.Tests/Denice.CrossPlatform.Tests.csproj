@@ -68,11 +68,6 @@
     <Compile Remove="Mp4RecorderTests.MacOS.cs" />
   </ItemGroup>
 
-  <!-- The pacing clock serves the macOS and Windows hardware-fake tests; a Linux build has no test that uses it yet. -->
-  <ItemGroup Condition="'$(_DeniceLinuxTestTarget)' == 'true'">
-    <Compile Remove="PacingClock.cs" />
-  </ItemGroup>
-
   <!-- Cocoa fixtures execute on a child process main thread within this existing test assembly. -->
   <PropertyGroup Condition="$(DenicePlatformRid.StartsWith('osx')) or ('$(DenicePlatformRid)' == '' and $([MSBuild]::IsOSPlatform('OSX')))">
     <OutputType>Exe</OutputType>
@@ -212,6 +207,17 @@
     <Compile Remove="LinuxAudioRedirectionCollection.Linux.cs" />
     <Compile Remove="ElfJumpSlotsTests.Linux.cs" />
     <Compile Remove="LinuxHelperProcessTests.Linux.cs" />
+    <Compile Remove="FakeEglGraphics.Linux.cs" />
+    <Compile Remove="FakeGpuTexture.Linux.cs" />
+    <Compile Remove="FakeLinuxWindow.Linux.cs" />
+    <Compile Remove="FakeCudaDriver.Linux.cs" />
+    <Compile Remove="FakeGstMedia.Linux.cs" />
+    <Compile Remove="LinuxGpuContextTests.Linux.cs" />
+    <Compile Remove="LinuxOwnedTextureTests.Linux.cs" />
+    <Compile Remove="LinuxSharedFrameTests.Linux.cs" />
+    <Compile Remove="LinuxCudaContextTests.Linux.cs" />
+    <Compile Remove="GstHardwareEncoderTests.Linux.cs" />
+    <Compile Remove="LinuxVideoRecorderTests.Linux.cs" />
   </ItemGroup>
 
   <!-- The Linux library's pure pieces (the ELF reader behind the browser-audio redirection, the recorder's audio branch

@@ -20,8 +20,11 @@
 #                                      Category!=GpuHardware) they are NOT COUNTED: the gate prints each name and coverable
 #                                      line count and leaves it out. Denice.CrossPlatform.Windows.Hardware (the D3D11,
 #                                      ANGLE, Skia GPU and Media Foundation adapters) is NOT COUNTED on win-x64 and
-#                                      win-arm64: no Windows run has GPU hardware (the hosted T4 is in TCC mode). Linux has
-#                                      no such assembly yet.
+#                                      win-arm64: no Windows run has GPU hardware (the hosted T4 is in TCC mode).
+#                                      Denice.CrossPlatform.Linux.Hardware (the EGL/GLES, CUDA and GStreamer owners) at
+#                                      75% on linux-x64 ONLY when the same-target, same-tree T4 GPU run's hardware
+#                                      coverage is merged (--hardware); a linux-x64 gate without it, and every linux-arm64
+#                                      gate (no GPU runner), report it as NOT COUNTED.
 # Temporary floors (Tim, 2026-11-29, approved as written): "enforce platform coverage floors Linux 40% both
 # architectures, Windows 55% both architectures; Mac and aggregate remain 75%. Remove branch-dependent NOT EVALUATED
 # exemptions so numeric gates are enforced." Restoring 75% per architecture is tracked in issue #19 (Linux) and
@@ -75,22 +78,25 @@ done
 
 # The six targets: each one's per-OS implementation and its floor (temporary 55% Windows / 40% Linux, issues #20, #19),
 # and its OS's hardware assembly with whether this target's run has GPU hardware to count it (HARDWARE_COUNTED).
-# HARDWARE is a space-separated list: the OS's device-backed assemblies, each gated on its own.
+# HARDWARE is a space-separated list: the OS's device-backed assemblies, each gated on its own. HARDWARE_COUNTED is yes,
+# no, or with-hardware-report (counted only when a GPU run's hardware coverage is merged).
 MAC_DEVICE_BACKED=(Denice.CrossPlatform.MacOS.Hardware Denice.CrossPlatform.MacOS.Native)
 WINDOWS_DEVICE_BACKED=(Denice.CrossPlatform.Windows.Hardware)
+LINUX_DEVICE_BACKED=(Denice.CrossPlatform.Linux.Hardware)
 HARDWARE="" HARDWARE_MIN=$MIN HARDWARE_COUNTED=no
 case "$TARGET" in
   osx-arm64) PER_OS=Denice.CrossPlatform.MacOS; PER_OS_MIN=$MIN; HARDWARE="${MAC_DEVICE_BACKED[*]}"; HARDWARE_COUNTED=yes ;;
   osx-x64) PER_OS=Denice.CrossPlatform.MacOS; PER_OS_MIN=60.47; HARDWARE="${MAC_DEVICE_BACKED[*]}" ;;
   win-x64|win-arm64) PER_OS=Denice.CrossPlatform.Windows; PER_OS_MIN=55; HARDWARE="${WINDOWS_DEVICE_BACKED[*]}" ;;
-  linux-x64|linux-arm64) PER_OS=Denice.CrossPlatform.Linux; PER_OS_MIN=40 ;;
+  linux-x64) PER_OS=Denice.CrossPlatform.Linux; PER_OS_MIN=40; HARDWARE="${LINUX_DEVICE_BACKED[*]}"; HARDWARE_COUNTED=with-hardware-report ;;
+  linux-arm64) PER_OS=Denice.CrossPlatform.Linux; PER_OS_MIN=40; HARDWARE="${LINUX_DEVICE_BACKED[*]}" ;;
   *) echo "::error::coverage-gate: unknown target '$TARGET'." >&2; usage ;;
 esac
 
 # Every device-backed assembly (.Hardware or .Native) the gate reports: counted on a target whose run has GPU hardware,
 # and otherwise named NOT COUNTED with its coverable line count. The counted-set self-check requires the instrumented
 # device-backed assemblies to be exactly these, so a new one is never measured and then silently ignored.
-HARDWARE_GATED=("${MAC_DEVICE_BACKED[@]}" "${WINDOWS_DEVICE_BACKED[@]}")
+HARDWARE_GATED=("${MAC_DEVICE_BACKED[@]}" "${WINDOWS_DEVICE_BACKED[@]}" "${LINUX_DEVICE_BACKED[@]}")
 
 # Resolve the report directory to an absolute path so report paths survive the ReportGenerator run below regardless of
 # the working directory.
@@ -384,13 +390,15 @@ gate_per_os(per_os, per_os_min)
 
 # The OS's device-backed assemblies: each counted only where the run has GPU hardware; otherwise named, measured, and
 # left out.
+counted = hardware_counted == 'yes' or (hardware_counted == 'with-hardware-report' and use_hardware == 'yes')
+reason = "no GPU hardware coverage merged for this target and tree" if hardware_counted == 'with-hardware-report' else "no GPU hardware on this target"
 for device_backed in hardware.split():
-    if hardware_counted == 'yes':
+    if counted:
         gate_per_os(device_backed, hardware_min)
     else:
         covered, coverable = numbers(ordinary, [device_backed])
         measured = f"{coverable} coverable lines ({pct(covered, coverable)} by the tests this target runs)" if coverable else "absent from this target's reports"
-        print(f"NOT COUNTED (no GPU hardware on this target) per-target {target} {device_backed}: {measured}")
+        print(f"NOT COUNTED ({reason}) per-target {target} {device_backed}: {measured}")
 
 sys.exit(1 if failed else 0)
 PY

@@ -1,18 +1,21 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System.Diagnostics.CodeAnalysis;
+using Denice.CrossPlatform.Linux.Hardware.Desktop;
 using SkiaSharp;
 
 namespace Denice.CrossPlatform.Linux.Desktop;
 
-/// <summary>Owns a compositor texture whose lifetime can cover asynchronous recording.</summary>
+/// <summary>
+/// Owns a compositor texture whose lifetime can cover asynchronous recording. It keeps the consumer reference count and
+/// its guards (a retained texture is neither rendered again nor deleted) and reaches GLES and Skia only through
+/// <see cref="IEglGraphics"/> and <see cref="IGpuTexture"/>.
+/// </summary>
 [SuppressMessage("Design", "CA2216", Justification = "The compositor releases GL resources on the creating context thread after consumers complete.")]
 internal sealed class LinuxOwnedTexture : IDisposable
 {
     private readonly LinuxGpuContext _graphics;
-    private GRBackendTexture? _backend;
-    private SKSurface? _surface;
-    private uint _texture;
+    private IGpuTexture? _texture;
     private int _consumers;
 
     private LinuxOwnedTexture(LinuxGpuContext graphics)
@@ -26,8 +29,8 @@ internal sealed class LinuxOwnedTexture : IDisposable
     /// <summary>Gets the pixel height.</summary>
     internal int Height { get; private set; }
 
-    /// <summary>Gets the owned GLES texture name.</summary>
-    internal uint Texture => _texture;
+    /// <summary>Gets the owned GLES texture name, zero once disposed.</summary>
+    internal uint Texture => _texture?.Name ?? 0;
 
     /// <summary>Gets a value indicating whether an asynchronous GPU consumer still retains this image.</summary>
     internal bool IsRetained => Volatile.Read(ref _consumers) != 0;
@@ -35,14 +38,17 @@ internal sealed class LinuxOwnedTexture : IDisposable
     /// <summary>Gets the Skia render surface.</summary>
     internal SKSurface Surface => IsRetained
         ? throw new InvalidOperationException("A retained compositor texture cannot be rendered again.")
-        : _surface ?? throw new ObjectDisposedException(nameof(LinuxOwnedTexture));
+        : _texture?.Surface ?? throw new ObjectDisposedException(nameof(LinuxOwnedTexture));
 
     /// <inheritdoc />
     [SuppressMessage("Design", "S3877", Justification = "Deleting a texture retained by GPU consumers would invalidate their native resources; the owner must drain them before disposal.")]
     public void Dispose()
     {
-        if (_texture == 0)
+        if (_texture is not { Name: not 0 } texture)
         {
+            // Nothing was generated: there is no GL work to complete.
+            _texture?.Dispose();
+            _texture = null;
             return;
         }
 
@@ -51,15 +57,12 @@ internal sealed class LinuxOwnedTexture : IDisposable
             throw new InvalidOperationException("GPU consumers must release the compositor texture before disposal.");
         }
 
-        _graphics.Skia.Flush(true, true);
-        GlesNative.Finish();
-        _surface?.Dispose();
-        _backend?.Dispose();
-        GlesNative.DeleteTextures(1, in _texture);
-        _texture = 0;
-        _surface = null;
-        _backend = null;
-        _graphics.Skia.ResetContext();
+        IEglGraphics egl = _graphics.Egl;
+        egl.FlushSkiaAndWait();
+        egl.Finish();
+        texture.Dispose();
+        _texture = null;
+        egl.ResetSkia();
     }
 
     /// <summary>Allocates a texture without CPU pixel storage.</summary>
@@ -90,11 +93,12 @@ internal sealed class LinuxOwnedTexture : IDisposable
     /// <remarks>Call on the graphics thread. Lease disposal may occur on a consumer thread and never calls GL.</remarks>
     internal IDisposable Retain()
     {
-        ObjectDisposedException.ThrowIf(_texture == 0, this);
+        ObjectDisposedException.ThrowIf(Texture == 0, this);
         _graphics.MakeCurrent();
-        _graphics.Skia.Flush(true, true);
-        GlesNative.Finish();
-        if (GlesNative.GetError() != 0)
+        IEglGraphics egl = _graphics.Egl;
+        egl.FlushSkiaAndWait();
+        egl.Finish();
+        if (egl.GlError() != 0)
         {
             throw new InvalidOperationException("GLES could not complete the composition texture before recording.");
         }
@@ -107,25 +111,16 @@ internal sealed class LinuxOwnedTexture : IDisposable
     {
         Width = width;
         Height = height;
-        const uint target = 0x0DE1;
-        const uint rgba8 = 0x8058;
-        GlesNative.GenTextures(1, out _texture);
-        GlesNative.BindTexture(target, _texture);
-        GlesNative.TexParameter(target, 0x2801, 0x2601);
-        GlesNative.TexParameter(target, 0x2800, 0x2601);
-        GlesNative.TexParameter(target, 0x2802, 0x812F);
-        GlesNative.TexParameter(target, 0x2803, 0x812F);
-        GlesNative.TextureStorage(target, 1, rgba8, width, height);
-        uint error = GlesNative.GetError();
-        if (_texture == 0 || error != 0)
+        IEglGraphics egl = _graphics.Egl;
+        _texture = egl.CreateTexture(width, height);
+        uint error = egl.GlError();
+        if (_texture.Name == 0 || error != 0)
         {
             throw new InvalidOperationException("GLES could not allocate the owned composition texture.");
         }
 
-        _graphics.Skia.ResetContext();
-        _backend = new GRBackendTexture(width, height, false, new GRGlTextureInfo(target, _texture, rgba8));
-        _surface = SKSurface.Create(_graphics.Skia, _backend, GRSurfaceOrigin.TopLeft, SKColorType.Rgba8888);
-        if (_surface.Handle == 0)
+        egl.ResetSkia();
+        if (!_texture.Wrap())
         {
             throw new InvalidOperationException("Skia could not wrap the owned composition texture.");
         }

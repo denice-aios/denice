@@ -3,10 +3,13 @@
 using System.Reflection;
 using System.Runtime.InteropServices;
 
-namespace Denice.CrossPlatform.Linux.Recording;
+namespace Denice.CrossPlatform.Linux.Hardware.Recording;
 
-/// <summary>Initializes the published media prefix through native APIs.</summary>
-internal static class GstRuntime
+/// <summary>
+/// The packaged media runtime part of <see cref="GstMedia"/>: loads the published media prefix (the import resolver serves
+/// this assembly's GStreamer imports), initializes GStreamer and creates elements only from their packaged plugins.
+/// </summary>
+internal sealed partial class GstMedia
 {
     private static readonly System.Threading.Lock Gate = new();
     private static string _baseDirectory = string.Empty;
@@ -15,7 +18,7 @@ internal static class GstRuntime
 
     /// <summary>Loads the packaged media libraries and discovers their plugins.</summary>
     /// <param name="baseDirectory">The published directory supplied by the environment owner.</param>
-    internal static void Initialize(string baseDirectory)
+    private static void InitializeRuntime(string baseDirectory)
     {
         ArgumentException.ThrowIfNullOrEmpty(baseDirectory);
         if (!baseDirectory.StartsWith('/'))
@@ -33,13 +36,13 @@ internal static class GstRuntime
             _baseDirectory = baseDirectory;
             if (!_resolverInstalled)
             {
-                NativeLibrary.SetDllImportResolver(typeof(GstRuntime).Assembly, Resolve);
+                NativeLibrary.SetDllImportResolver(typeof(GstMedia).Assembly, ResolveLibrary);
                 _resolverInstalled = true;
             }
 
             // The media prefix carries no subprocess scanner. Scan its plugins
             // inside this process, with the same relocated library closure.
-            GstNative.SetRegistryFork(0);
+            GstSetRegistryFork(0);
             if (InitializeNative(out nint error) == 0)
             {
                 throw ReadError(error, "GStreamer initialization failed.");
@@ -48,7 +51,7 @@ internal static class GstRuntime
             string plugins = Path.Combine(_baseDirectory, "media", "lib", "gstreamer-1.0");
 
             // False means unchanged, including an already-current registry.
-            _ = GstNative.ScanRegistry(GstNative.GetRegistry(), plugins);
+            _ = GstScanRegistry(GstGetRegistry(), plugins);
 
             _initialized = true;
         }
@@ -58,22 +61,26 @@ internal static class GstRuntime
     /// <param name="error">The owned GError pointer, or zero.</param>
     /// <param name="fallback">The message when native details are unavailable.</param>
     /// <returns>The operation failure.</returns>
-    internal static InvalidOperationException ReadError(nint error, string fallback)
+    private static InvalidOperationException ReadError(nint error, string fallback) => new(ReadErrorText(error) ?? fallback);
+
+    /// <summary>Reads and frees a GLib error's message.</summary>
+    /// <param name="error">The owned GError pointer, or zero.</param>
+    /// <returns>The message, or <see langword="null"/> when there is no error or it carries no message.</returns>
+    private static string? ReadErrorText(nint error)
     {
         if (error == 0)
         {
-            return new InvalidOperationException(fallback);
+            return null;
         }
 
         try
         {
             // GError: GQuark (uint32), code (int32), message (pointer).
-            string? message = Marshal.PtrToStringUTF8(Marshal.ReadIntPtr(error, 8));
-            return new InvalidOperationException(message ?? fallback);
+            return Marshal.PtrToStringUTF8(Marshal.ReadIntPtr(error, 8));
         }
         finally
         {
-            GstNative.FreeError(error);
+            GstFreeError(error);
         }
     }
 
@@ -82,7 +89,7 @@ internal static class GstRuntime
     /// <param name="pluginFilename">The expected plugin basename in the packaged prefix.</param>
     /// <param name="instanceName">The pipeline instance name.</param>
     /// <returns>The owned floating element reference.</returns>
-    internal static nint CreateElement(string factoryName, string pluginFilename, string instanceName)
+    private static nint CreatePackagedElement(string factoryName, string pluginFilename, string instanceName)
     {
         ArgumentException.ThrowIfNullOrEmpty(factoryName);
         ArgumentException.ThrowIfNullOrEmpty(pluginFilename);
@@ -99,7 +106,7 @@ internal static class GstRuntime
                 throw new InvalidOperationException("Initialize packaged GStreamer before creating elements.");
             }
 
-            nint factory = GstNative.FindElementFactory(factoryName);
+            nint factory = GstFindElementFactory(factoryName);
             if (factory == 0)
             {
                 throw new NotSupportedException("The packaged GStreamer runtime has no usable " + factoryName + " factory.");
@@ -109,31 +116,31 @@ internal static class GstRuntime
             try
             {
                 RequirePackagedPlugin(factory, factoryName, pluginFilename);
-                loaded = GstNative.LoadFeature(factory);
+                loaded = GstLoadFeature(factory);
                 if (loaded == 0)
                 {
                     throw new NotSupportedException("GStreamer could not load the packaged " + factoryName + " factory.");
                 }
 
                 RequirePackagedPlugin(loaded, factoryName, pluginFilename);
-                nint element = GstNative.CreateElement(loaded, instanceName);
+                nint element = GstCreateElement(loaded, instanceName);
                 return element != 0 ? element : throw new NotSupportedException("GStreamer could not create " + factoryName + ".");
             }
             finally
             {
                 if (loaded != 0)
                 {
-                    GstNative.Unref(loaded);
+                    GstUnref(loaded);
                 }
 
-                GstNative.Unref(factory);
+                GstUnref(factory);
             }
         }
     }
 
     private static void RequirePackagedPlugin(nint factory, string factoryName, string pluginFilename)
     {
-        nint plugin = GstNative.GetFeaturePlugin(factory);
+        nint plugin = GstGetFeaturePlugin(factory);
         if (plugin == 0)
         {
             throw new NotSupportedException("GStreamer cannot identify the plugin for " + factoryName + ".");
@@ -141,7 +148,7 @@ internal static class GstRuntime
 
         try
         {
-            string? actual = Marshal.PtrToStringUTF8(GstNative.GetPluginFilename(plugin));
+            string? actual = Marshal.PtrToStringUTF8(GstGetPluginFilename(plugin));
             string expected = Path.Combine(_baseDirectory, "media", "lib", "gstreamer-1.0", pluginFilename);
             if (!string.Equals(actual, expected, StringComparison.Ordinal))
             {
@@ -150,32 +157,45 @@ internal static class GstRuntime
         }
         finally
         {
-            GstNative.Unref(plugin);
+            GstUnref(plugin);
         }
     }
 
-    [System.Diagnostics.CodeAnalysis.SuppressMessage("Security", "S6640", Justification = "GStreamer consumes a bounded, null-terminated argv through its published initialization ABI.")]
-    private static unsafe int InitializeNative(out nint error)
+    // gst_init_check(int* argc, char*** argv, GError**): the three arguments and the argv cell live in unmanaged memory
+    // written with Marshal, so no unsafe code is needed; GStreamer copies what it keeps before returning.
+    private static int InitializeNative(out nint error)
     {
-        ReadOnlySpan<byte> executable = "denice\0"u8;
-        ReadOnlySpan<byte> noUpdate = "--gst-disable-registry-update\0"u8;
-        ReadOnlySpan<byte> noFork = "--gst-disable-registry-fork\0"u8;
-        fixed (byte* name = executable)
+        string[] arguments = ["denice", "--gst-disable-registry-update", "--gst-disable-registry-fork"];
+        nint[] strings = new nint[arguments.Length];
+        nint argv = Marshal.AllocHGlobal(nint.Size * (arguments.Length + 1));
+        nint argvCell = Marshal.AllocHGlobal(nint.Size);
+        nint argc = Marshal.AllocHGlobal(sizeof(int));
+        try
         {
-            fixed (byte* update = noUpdate)
+            for (int index = 0; index < arguments.Length; index++)
             {
-                fixed (byte* fork = noFork)
-                {
-                    nint* values = stackalloc nint[4] { (nint)name, (nint)update, (nint)fork, 0 };
-                    nint argv = (nint)values;
-                    int argc = 3;
-                    return GstNative.Initialize((nint)(&argc), (nint)(&argv), out error);
-                }
+                strings[index] = Marshal.StringToCoTaskMemUTF8(arguments[index]);
+                Marshal.WriteIntPtr(argv, index * nint.Size, strings[index]);
+            }
+
+            Marshal.WriteIntPtr(argv, arguments.Length * nint.Size, 0);
+            Marshal.WriteIntPtr(argvCell, argv);
+            Marshal.WriteInt32(argc, arguments.Length);
+            return GstInitialize(argc, argvCell, out error);
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(argc);
+            Marshal.FreeHGlobal(argvCell);
+            Marshal.FreeHGlobal(argv);
+            foreach (nint value in strings)
+            {
+                Marshal.FreeCoTaskMem(value);
             }
         }
     }
 
-    private static nint Resolve(string name, Assembly assembly, DllImportSearchPath? searchPath)
+    private static nint ResolveLibrary(string name, Assembly assembly, DllImportSearchPath? searchPath)
     {
         if (name is "libgstreamer-1.0.so.0" or "libgstapp-1.0.so.0" or "libgstvideo-1.0.so.0"
             or "libgstgl-1.0.so.0" or "libgstcuda-1.0.so.0" or "libglib-2.0.so.0" or "libgobject-2.0.so.0")

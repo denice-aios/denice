@@ -37,8 +37,7 @@ internal sealed class HardwareInteropProfile
     }
 
     /// <summary>
-    /// Gets every OS profile. macOS (step 1 of Option A) and Windows (step 3) are enforced. Linux is described so its
-    /// hardware assembly can be switched on later, and is NOT enforced yet: its build stays exactly as it is.
+    /// Gets every OS profile. macOS (step 1 of Option A), Linux (step 2) and Windows (step 3) are enforced.
     /// </summary>
     internal static ImmutableArray<HardwareInteropProfile> All { get; } = ImmutableArray.Create(
         new HardwareInteropProfile(
@@ -68,7 +67,7 @@ internal sealed class HardwareInteropProfile
         new HardwareInteropProfile(
             CrossPlatformBoundary.LinuxName,
             CrossPlatformBoundary.LinuxHardwareName,
-            isEnforced: false,
+            isEnforced: true,
             ImmutableHashSet.Create(
                 StringComparer.Ordinal,
                 "libEGL.so.1",
@@ -78,7 +77,9 @@ internal sealed class HardwareInteropProfile
                 "libgstgl-1.0.so.0",
                 "libgstvideo-1.0.so.0",
                 "libgstapp-1.0.so.0",
-                "libgstreamer-1.0.so.0"),
+                "libgstreamer-1.0.so.0",
+                "libgobject-2.0.so.0",
+                "libglib-2.0.so.0"),
             ImmutableArray.Create(SkiaGpuTypes),
             ImmutableArray.Create(
                 (KnownNamespaces.SystemRuntimeInteropServices, "NativeLibrary", "GetExport"),

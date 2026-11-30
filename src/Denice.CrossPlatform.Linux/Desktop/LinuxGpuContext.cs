@@ -2,40 +2,49 @@
 
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
-using System.Runtime.InteropServices;
+using Denice.CrossPlatform.Linux.Hardware.Desktop;
 using SkiaSharp;
 
 namespace Denice.CrossPlatform.Linux.Desktop;
 
-/// <summary>Owns an X11/EGL GLES3 context and the Skia renderer on its creating thread.</summary>
+/// <summary>
+/// Owns an X11/EGL GLES3 context and the Skia renderer on its creating thread. It keeps the decisions — the start-up
+/// order, the required extensions, the hardware-renderer check, EGL error reporting and the teardown order — and reaches
+/// EGL, GLES and Skia's GPU context only through <see cref="IEglGraphics"/>, so that logic runs against a fake on any
+/// machine.
+/// </summary>
 [SuppressMessage("Design", "CA2216", Justification = "The graphics thread releases EGL and X11 resources in dependency order.")]
 internal sealed class LinuxGpuContext : IDisposable
 {
-    private nint _connection;
-    private nint _context;
-    private nint _surface;
-    private GRGlInterface? _gl;
-    private GRContext? _skia;
-    private LinuxWindow? _window;
+    /// <summary>The renderer names of software rasterizers, which the desktop refuses (matched case-insensitively).</summary>
+    internal static readonly IReadOnlyList<string> SoftwareRenderers = ["llvmpipe", "softpipe", "Software Rasterizer", "SwiftShader"];
+
+    private readonly IEglGraphics _egl;
+    private readonly nint _connection;
+    private readonly Func<int, ILinuxWindow> _createWindow;
+    private ILinuxWindow? _window;
+    private bool _contextCreated;
+    private bool _surfaceCreated;
     private bool _disposed;
 
+    private LinuxGpuContext(IEglGraphics egl, nint connection, Func<int, ILinuxWindow> createWindow)
+    {
+        _egl = egl;
+        _connection = connection;
+        _createWindow = createWindow;
+    }
+
     /// <summary>Gets the client EGL version string (EGL_NO_DISPLAY) read when GLES functions were resolved.</summary>
-    internal static string EglClientVersion => GlesNative.ClientVersion;
+    internal string EglClientVersion => _egl.ClientVersion;
 
     /// <summary>Gets the client EGL extension string (EGL_NO_DISPLAY) read when GLES functions were resolved.</summary>
-    internal static string EglClientExtensions => GlesNative.ClientExtensions;
+    internal string EglClientExtensions => _egl.ClientExtensions;
 
-    /// <summary>Gets the EGL display borrowed by image importers.</summary>
-    internal nint Display { get; private set; }
-
-    /// <summary>Gets the EGL context borrowed by the recorder on the graphics thread.</summary>
-    internal nint NativeContext => _disposed ? throw new ObjectDisposedException(nameof(LinuxGpuContext)) : _context;
+    /// <summary>Gets the GPU adapter borrowed by the texture owners, the browser importer and the recorder.</summary>
+    internal IEglGraphics Egl => _disposed ? throw new ObjectDisposedException(nameof(LinuxGpuContext)) : _egl;
 
     /// <summary>Gets the owned native window.</summary>
-    internal LinuxWindow Window => _window ?? throw new ObjectDisposedException(nameof(LinuxGpuContext));
-
-    /// <summary>Gets the context used by the shared scene and texture importer.</summary>
-    internal GRContext Skia => _skia ?? throw new ObjectDisposedException(nameof(LinuxGpuContext));
+    internal ILinuxWindow Window => _window ?? throw new ObjectDisposedException(nameof(LinuxGpuContext));
 
     /// <summary>Gets the actual GL renderer string.</summary>
     internal string Renderer { get; private set; } = string.Empty;
@@ -54,24 +63,21 @@ internal sealed class LinuxGpuContext : IDisposable
             return;
         }
 
-        _skia?.Dispose();
-        _gl?.Dispose();
-        _skia = null;
-        _gl = null;
-        if (Display != 0)
+        _egl.Dispose();
+        if (_egl.Display != 0)
         {
-            CleanupFailed |= EglNative.MakeCurrent(Display, 0, 0, 0) == 0;
-            if (_surface != 0)
+            CleanupFailed |= !_egl.ReleaseCurrent();
+            if (_surfaceCreated)
             {
-                CleanupFailed |= EglNative.DestroySurface(Display, _surface) == 0;
+                CleanupFailed |= !_egl.DestroySurface();
             }
 
-            if (_context != 0)
+            if (_contextCreated)
             {
-                CleanupFailed |= EglNative.DestroyContext(Display, _context) == 0;
+                CleanupFailed |= !_egl.DestroyContext();
             }
 
-            CleanupFailed |= EglNative.Terminate(Display) == 0;
+            CleanupFailed |= !_egl.Terminate();
         }
 
         _window?.Dispose();
@@ -90,33 +96,53 @@ internal sealed class LinuxGpuContext : IDisposable
     /// <returns>The graphics owner.</returns>
     internal static LinuxGpuContext Create(int width, int height)
     {
-        var result = new LinuxGpuContext { _connection = X11Native.OpenDisplay(0) };
-        if (result._connection == 0)
+        nint connection = X11Native.OpenDisplay(0);
+        if (connection == 0)
         {
             throw new InvalidOperationException("DENICE requires a usable X11 graphical session.");
         }
 
+        var result = new LinuxGpuContext(EglGraphics.Create(), connection, visual => LinuxWindow.Create(connection, visual, width, height));
+
         // The desktop must construct graphics before calling browser.Start,
         // which initializes CEF and its own Xlib clients.
-        using var errors = X11StartupErrors.Begin(result._connection);
-        try
-        {
-            result.Initialize(width, height);
-            errors.Complete();
-            return result;
-        }
-        catch
-        {
-            result.Dispose();
-            throw;
-        }
+        using var errors = X11StartupErrors.Begin(connection);
+        result.Start();
+        errors.Complete();
+        return result;
     }
+
+    /// <summary>Creates the context on a given GPU adapter and window factory, with no X11 connection of its own.</summary>
+    /// <param name="egl">The GPU adapter, owned by the result.</param>
+    /// <param name="createWindow">Creates the window for the chosen configuration's X11 visual; owned by the result.</param>
+    /// <returns>The graphics owner.</returns>
+    internal static LinuxGpuContext Create(IEglGraphics egl, Func<int, ILinuxWindow> createWindow)
+    {
+        ArgumentNullException.ThrowIfNull(egl);
+        ArgumentNullException.ThrowIfNull(createWindow);
+        var result = new LinuxGpuContext(egl, 0, createWindow);
+        result.Start();
+        return result;
+    }
+
+    /// <summary>Gets a value indicating whether a GL renderer string names no identifiable hardware renderer.</summary>
+    /// <param name="renderer">The GL_RENDERER string.</param>
+    /// <returns>Whether the renderer is empty or a software rasterizer.</returns>
+    internal static bool IsSoftwareRenderer(string renderer) =>
+        string.IsNullOrWhiteSpace(renderer) || SoftwareRenderers.Any(name => renderer.Contains(name, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>Gets a value indicating whether a space-separated extension list names an extension exactly.</summary>
+    /// <param name="extensions">The extension list.</param>
+    /// <param name="name">The exact extension name.</param>
+    /// <returns>Whether the list contains the name.</returns>
+    internal static bool HasExtension(string extensions, string name) =>
+        extensions.Split(' ', StringSplitOptions.RemoveEmptyEntries).Contains(name, StringComparer.Ordinal);
 
     /// <summary>Makes the owned context current before native or Skia work.</summary>
     internal void MakeCurrent()
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-        Require(EglNative.MakeCurrent(Display, _surface, _surface, _context), "make the GLES context current");
+        Require(_egl.MakeCurrent(), "make the GLES context current");
     }
 
     /// <summary>Wraps the EGL window framebuffer.</summary>
@@ -130,29 +156,22 @@ internal sealed class LinuxGpuContext : IDisposable
             throw new InvalidOperationException("The X11 drawable has no visible area.");
         }
 
-        using var target = new GRBackendRenderTarget(size.Width, size.Height, 0, 0, new GRGlFramebufferInfo(0, 0x8058));
-        SKSurface surface = SKSurface.Create(Skia, target, GRSurfaceOrigin.BottomLeft, SKColorType.Rgba8888);
-        if (surface.Handle == 0)
-        {
-            surface.Dispose();
-            throw new InvalidOperationException("Skia could not wrap the EGL window framebuffer.");
-        }
-
-        return surface;
+        return _egl.CreateWindowTarget(size.Width, size.Height)
+            ?? throw new InvalidOperationException("Skia could not wrap the EGL window framebuffer.");
     }
 
     /// <summary>Submits Skia work and presents the composed frame.</summary>
     internal void Present()
     {
-        Skia.Flush();
-        Require(EglNative.SwapBuffers(Display, _surface), "present the EGL window surface");
+        _egl.FlushSkia();
+        Require(_egl.SwapBuffers(), "present the EGL window surface");
     }
 
     /// <summary>Requires an EGL extension before invoking its entry points.</summary>
     /// <param name="name">The exact extension name.</param>
     internal void RequireExtension(string name)
     {
-        if (!Extensions.Split(' ', StringSplitOptions.RemoveEmptyEntries).Contains(name, StringComparer.Ordinal))
+        if (!HasExtension(Extensions, name))
         {
             throw new NotSupportedException("The selected EGL display does not support " + name + ".");
         }
@@ -163,10 +182,10 @@ internal sealed class LinuxGpuContext : IDisposable
     internal void RequireGlExtension(string name)
     {
         MakeCurrent();
-        GlesNative.GetInteger(0x821D, out int count);
-        for (uint index = 0; index < count; index++)
+        int count = _egl.GlExtensionCount();
+        for (int index = 0; index < count; index++)
         {
-            if (string.Equals(Marshal.PtrToStringUTF8(GlesNative.GetStringAt(0x1F03, index)), name, StringComparison.Ordinal))
+            if (string.Equals(_egl.GlExtension(index), name, StringComparison.Ordinal))
             {
                 return;
             }
@@ -175,54 +194,59 @@ internal sealed class LinuxGpuContext : IDisposable
         throw new NotSupportedException("The selected GLES context does not support " + name + ".");
     }
 
-    private static void Require(int success, string operation)
+    private void Require(bool success, string operation)
     {
-        if (success == 0)
+        if (!success)
         {
-            throw new InvalidOperationException(string.Create(CultureInfo.InvariantCulture, $"EGL could not {operation}; error 0x{EglNative.GetError():X4}."));
+            throw new InvalidOperationException(string.Create(CultureInfo.InvariantCulture, $"EGL could not {operation}; error 0x{_egl.LastError:X4}."));
         }
     }
 
-    private void Initialize(int width, int height)
+    private void Start()
     {
-        Display = EglNative.GetDisplay(_connection);
-        Require(Display == 0 ? 0 : 1, "open the X11 EGL display");
-        Require(EglNative.Initialize(Display, out _, out _), "initialize the X11 EGL display");
-        Extensions = Marshal.PtrToStringUTF8(EglNative.QueryString(Display, 0x3055)) ?? string.Empty;
+        try
+        {
+            Initialize();
+        }
+        catch
+        {
+            Dispose();
+            throw;
+        }
+    }
+
+    private void Initialize()
+    {
+        Require(_egl.OpenDisplay(_connection), "open the X11 EGL display");
+        Require(_egl.Initialize(), "initialize the X11 EGL display");
+        Extensions = _egl.QueryExtensions();
 
         // Every GLES function is resolved through EGL here, after eglInitialize and before any GL call.
-        GlesNative.Bind(Extensions);
-        Require(EglNative.BindApi(0x30A0), "select GLES");
-        int[] attributes = [0x3024, 8, 0x3023, 8, 0x3022, 8, 0x3021, 8, 0x3033, 4, 0x3040, 0x40, 0x3038];
-        Require(EglNative.ChooseConfig(Display, attributes, out nint config, 1, out int count), "choose an RGBA8 GLES3 configuration");
-        Require(count, "find an RGBA8 GLES3 configuration");
-        Require(EglNative.GetConfigAttribute(Display, config, 0x302E, out int visual), "read the X11 visual");
-        _window = LinuxWindow.Create(_connection, visual, width, height);
-        _context = EglNative.CreateContext(Display, config, 0, [0x3098, 3, 0x3038]);
-        Require(_context == 0 ? 0 : 1, "create the GLES3 context");
-        _surface = EglNative.CreateWindowSurface(Display, config, Window.Handle, [0x3038]);
-        Require(_surface == 0 ? 0 : 1, "create the presentation surface");
+        _egl.BindGles(Extensions);
+        Require(_egl.SelectGles(), "select GLES");
+        Require(_egl.ChooseConfig(out int count), "choose an RGBA8 GLES3 configuration");
+        Require(count != 0, "find an RGBA8 GLES3 configuration");
+        Require(_egl.ReadVisual(out int visual), "read the X11 visual");
+        _window = _createWindow(visual);
+        _contextCreated = _egl.CreateContext();
+        Require(_contextCreated, "create the GLES3 context");
+        _surfaceCreated = _egl.CreateWindowSurface(Window.Handle);
+        Require(_surfaceCreated, "create the presentation surface");
         MakeCurrent();
-        Renderer = Marshal.PtrToStringUTF8(GlesNative.GetString(0x1F01)) ?? string.Empty;
-        if (string.IsNullOrWhiteSpace(Renderer)
-            || Renderer.Contains("llvmpipe", StringComparison.OrdinalIgnoreCase)
-            || Renderer.Contains("softpipe", StringComparison.OrdinalIgnoreCase)
-            || Renderer.Contains("Software Rasterizer", StringComparison.OrdinalIgnoreCase)
-            || Renderer.Contains("SwiftShader", StringComparison.OrdinalIgnoreCase))
+        Renderer = _egl.ReadRenderer();
+        if (IsSoftwareRenderer(Renderer))
         {
             throw new NotSupportedException("The EGL display supplied no identifiable hardware renderer: " + Renderer);
         }
 
-        _gl = GRGlInterface.CreateGles(EglNative.GetProcAddress);
-        if (_gl.Handle == 0 || !_gl.Validate())
+        switch (_egl.CreateSkia())
         {
-            throw new InvalidOperationException("The GLES interface is incomplete for Skia.");
-        }
-
-        _skia = GRContext.CreateGl(_gl);
-        if (_skia.Handle == 0)
-        {
-            throw new InvalidOperationException("Skia could not create the Linux GPU context.");
+            case SkiaCreation.IncompleteInterface:
+                throw new InvalidOperationException("The GLES interface is incomplete for Skia.");
+            case SkiaCreation.NoContext:
+                throw new InvalidOperationException("Skia could not create the Linux GPU context.");
+            default:
+                break;
         }
     }
 }

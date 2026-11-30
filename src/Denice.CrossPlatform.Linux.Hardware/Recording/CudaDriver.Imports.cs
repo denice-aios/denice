@@ -2,16 +2,66 @@
 
 using System.Runtime.InteropServices;
 
-namespace Denice.CrossPlatform.Linux.Recording;
+namespace Denice.CrossPlatform.Linux.Hardware.Recording;
 
-/// <summary>Binds public CUDA driver graphics interop; the host supplies its GPU driver.</summary>
-internal static partial class CudaNative
+/// <summary>
+/// The libcuda and libgstcuda imports, private members of their owner (the native owner table: both libraries belong to
+/// ICudaDriver), and the public CUDA_MEMCPY2D layout they take.
+/// </summary>
+internal sealed partial class CudaDriver
 {
+    /// <summary>Initializes GStreamer's CUDA driver dispatch table.</summary>
+    /// <returns>Whether the host driver exports the required API.</returns>
+    [LibraryImport("libgstcuda-1.0.so.0", EntryPoint = "gst_cuda_load_library")]
+    private static partial int GstLoadCudaDriver();
+
+    /// <summary>Invokes gst_cuda_context_new.</summary>
+    /// <param name="device">The native device argument.</param>
+    /// <returns>The native result.</returns>
+    [LibraryImport("libgstcuda-1.0.so.0", EntryPoint = "gst_cuda_context_new")]
+    private static partial nint GstNewCudaContext(uint device);
+
+    /// <summary>Invokes gst_cuda_context_push.</summary>
+    /// <param name="context">The native context argument.</param>
+    /// <returns>The native result.</returns>
+    [LibraryImport("libgstcuda-1.0.so.0", EntryPoint = "gst_cuda_context_push")]
+    private static partial int GstPushCudaContext(nint context);
+
+    /// <summary>Invokes gst_cuda_context_pop.</summary>
+    /// <param name="context">The native context argument.</param>
+    /// <returns>The native result.</returns>
+    [LibraryImport("libgstcuda-1.0.so.0", EntryPoint = "gst_cuda_context_pop")]
+    private static partial int GstPopCudaContext(out nint context);
+
+    /// <summary>Gets the native CUDA context owned by GStreamer.</summary>
+    /// <param name="context">The GstCudaContext.</param>
+    /// <returns>The borrowed CUDA context.</returns>
+    [LibraryImport("libgstcuda-1.0.so.0", EntryPoint = "gst_cuda_context_get_handle")]
+    private static partial nint GstGetCudaContextHandle(nint context);
+
+    /// <summary>Invokes gst_cuda_allocator_alloc_wrapped.</summary>
+    /// <param name="allocator">The native allocator argument.</param>
+    /// <param name="context">The native context argument.</param>
+    /// <param name="stream">The native stream argument.</param>
+    /// <param name="info">The native info argument.</param>
+    /// <param name="pointer">The native pointer argument.</param>
+    /// <param name="userData">The native userData argument.</param>
+    /// <param name="notify">The native notify argument.</param>
+    /// <returns>The native result.</returns>
+    [LibraryImport("libgstcuda-1.0.so.0", EntryPoint = "gst_cuda_allocator_alloc_wrapped")]
+    private static partial nint GstWrapCudaMemory(nint allocator, nint context, nint stream, nint info, ulong pointer, nint userData, nint notify);
+
+    /// <summary>Creates a context message carrying the exact CUDA context.</summary>
+    /// <param name="context">The borrowed GstCudaContext.</param>
+    /// <returns>The owned GstContext.</returns>
+    [LibraryImport("libgstcuda-1.0.so.0", EntryPoint = "gst_context_new_cuda_context")]
+    private static partial nint GstNewCudaContextMessage(nint context);
+
     /// <summary>Invokes cuInit.</summary>
     /// <param name="flags">The native flags argument.</param>
     /// <returns>The CUDA status code.</returns>
     [LibraryImport("libcuda.so.1", EntryPoint = "cuInit")]
-    internal static partial int Initialize(uint flags);
+    private static partial int CudaInitialize(uint flags);
 
     /// <summary>Invokes cuGLGetDevices.</summary>
     /// <param name="count">The native count argument.</param>
@@ -20,7 +70,7 @@ internal static partial class CudaNative
     /// <param name="deviceList">The native deviceList argument.</param>
     /// <returns>The CUDA status code.</returns>
     [LibraryImport("libcuda.so.1", EntryPoint = "cuGLGetDevices")]
-    internal static partial int GetGlDevices(out uint count, out int device, uint capacity, uint deviceList);
+    private static partial int CudaGetGlDevices(out uint count, out int device, uint capacity, uint deviceList);
 
     /// <summary>Invokes cuGraphicsGLRegisterImage.</summary>
     /// <param name="resource">The native resource argument.</param>
@@ -29,7 +79,7 @@ internal static partial class CudaNative
     /// <param name="flags">The native flags argument.</param>
     /// <returns>The CUDA status code.</returns>
     [LibraryImport("libcuda.so.1", EntryPoint = "cuGraphicsGLRegisterImage")]
-    internal static partial int RegisterImage(out nint resource, uint texture, uint target, uint flags);
+    private static partial int CudaRegisterImage(out nint resource, uint texture, uint target, uint flags);
 
     /// <summary>Invokes cuGraphicsMapResources.</summary>
     /// <param name="count">The native count argument.</param>
@@ -37,7 +87,7 @@ internal static partial class CudaNative
     /// <param name="stream">The native stream argument.</param>
     /// <returns>The CUDA status code.</returns>
     [LibraryImport("libcuda.so.1", EntryPoint = "cuGraphicsMapResources")]
-    internal static partial int MapResources(uint count, in nint resource, nint stream);
+    private static partial int CudaMapResources(uint count, in nint resource, nint stream);
 
     /// <summary>Invokes cuGraphicsSubResourceGetMappedArray.</summary>
     /// <param name="array">The native array argument.</param>
@@ -46,13 +96,13 @@ internal static partial class CudaNative
     /// <param name="mipLevel">The native mipLevel argument.</param>
     /// <returns>The CUDA status code.</returns>
     [LibraryImport("libcuda.so.1", EntryPoint = "cuGraphicsSubResourceGetMappedArray")]
-    internal static partial int GetMappedArray(out nint array, nint resource, uint arrayIndex, uint mipLevel);
+    private static partial int CudaGetMappedArray(out nint array, nint resource, uint arrayIndex, uint mipLevel);
 
     /// <summary>Invokes cuMemcpy2DUnaligned_v2.</summary>
     /// <param name="copy">The native copy argument.</param>
     /// <returns>The CUDA status code.</returns>
     [LibraryImport("libcuda.so.1", EntryPoint = "cuMemcpy2DUnaligned_v2")]
-    internal static partial int Copy(in Copy2D copy);
+    private static partial int CudaCopy(in CudaCopy2D copy);
 
     /// <summary>Invokes cuGraphicsUnmapResources.</summary>
     /// <param name="count">The native count argument.</param>
@@ -60,35 +110,35 @@ internal static partial class CudaNative
     /// <param name="stream">The native stream argument.</param>
     /// <returns>The CUDA status code.</returns>
     [LibraryImport("libcuda.so.1", EntryPoint = "cuGraphicsUnmapResources")]
-    internal static partial int UnmapResources(uint count, in nint resource, nint stream);
+    private static partial int CudaUnmapResources(uint count, in nint resource, nint stream);
 
     /// <summary>Invokes cuGraphicsUnregisterResource.</summary>
     /// <param name="resource">The native resource argument.</param>
     /// <returns>The CUDA status code.</returns>
     [LibraryImport("libcuda.so.1", EntryPoint = "cuGraphicsUnregisterResource")]
-    internal static partial int UnregisterResource(nint resource);
+    private static partial int CudaUnregisterResource(nint resource);
 
     /// <summary>Invokes cuMemAlloc_v2.</summary>
     /// <param name="pointer">The native pointer argument.</param>
     /// <param name="bytes">The native bytes argument.</param>
     /// <returns>The CUDA status code.</returns>
     [LibraryImport("libcuda.so.1", EntryPoint = "cuMemAlloc_v2")]
-    internal static partial int Allocate(out ulong pointer, nuint bytes);
+    private static partial int CudaAllocate(out ulong pointer, nuint bytes);
 
     /// <summary>Invokes cuMemFree_v2.</summary>
     /// <param name="pointer">The native pointer argument.</param>
     /// <returns>The CUDA status code.</returns>
     [LibraryImport("libcuda.so.1", EntryPoint = "cuMemFree_v2")]
-    internal static partial int Free(ulong pointer);
+    private static partial int CudaFree(ulong pointer);
 
     /// <summary>Invokes cuCtxSynchronize.</summary>
     /// <returns>The CUDA status code.</returns>
     [LibraryImport("libcuda.so.1", EntryPoint = "cuCtxSynchronize")]
-    internal static partial int Synchronize();
+    private static partial int CudaSynchronize();
 
     /// <summary>Matches the public CUDA_MEMCPY2D ABI on the supported 64-bit Linux targets.</summary>
     [StructLayout(LayoutKind.Sequential)]
-    internal struct Copy2D
+    internal struct CudaCopy2D
     {
         /// <summary>The native SourceX field.</summary>
         internal nuint SourceX;

@@ -33,7 +33,6 @@ internal sealed class LinuxDesktop : IPlatformDesktop, IPlatformBrowserFrameSink
     private LinuxGpuContext? _graphics;
     private LinuxSharedFrame? _main;
     private LinuxSharedFrame? _popup;
-    private OrbScene? _scene;
     private LinuxOwnedTexture? _presentation;
     private LinuxOwnedTexture? _resizedFrame;
     private LinuxVideoRecorder? _recorder;
@@ -88,9 +87,8 @@ internal sealed class LinuxDesktop : IPlatformDesktop, IPlatformBrowserFrameSink
             // X11 startup trapping is finished and restored before CefInitialize.
             _graphics = LinuxGpuContext.Create(OrbScene.Width, OrbScene.Height);
             _renderer = _graphics.Renderer;
-            _main = new LinuxSharedFrame(_graphics);
-            _popup = new LinuxSharedFrame(_graphics);
-            _scene = OrbScene.Create(_graphics.Skia);
+            _main = LinuxSharedFrame.Create(_graphics);
+            _popup = LinuxSharedFrame.Create(_graphics);
             StartRecording(recordingPath, clock);
             _graphics.Window.AttachBrowser(_browser);
 
@@ -142,14 +140,12 @@ internal sealed class LinuxDesktop : IPlatformDesktop, IPlatformBrowserFrameSink
         _recorder?.Dispose();
         _resizedFrame?.Dispose();
         _presentation?.Dispose();
-        _scene?.Dispose();
         _main?.Dispose();
         _popup?.Dispose();
         _graphics?.Dispose();
         _recorder = null;
         _resizedFrame = null;
         _presentation = null;
-        _scene = null;
         _main = null;
         _popup = null;
         _graphics = null;
@@ -317,7 +313,7 @@ internal sealed class LinuxDesktop : IPlatformDesktop, IPlatformBrowserFrameSink
             IsRecorderFailure);
 
         // The recorder's CUDA interop works on the GLES texture outside Skia, so Skia must not trust its cached GL state.
-        _graphics!.Skia.ResetContext();
+        _graphics!.Egl.ResetSkia();
     }
 
     /// <summary>
@@ -410,7 +406,7 @@ internal sealed class LinuxDesktop : IPlatformDesktop, IPlatformBrowserFrameSink
     private void Compose(SKCanvas canvas, SKSizeI size, double seconds)
     {
         Fit(canvas, OrbScene.Width, OrbScene.Height, size);
-        _scene!.Draw(canvas, seconds);
+        _graphics!.Egl.DrawOrb(canvas, seconds);
         if (_hasMain)
         {
             using SKImage image = _main!.Surface.Snapshot();
