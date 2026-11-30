@@ -1328,7 +1328,10 @@ jobs:
   # one denice-v<version>-<rid>.zip per binary plus one evidence.zip with a subdirectory per OS/platform build.
   release:
     needs: [version, gate, macos, windows, linux]
-    if: github.event_name == 'push' && needs.version.outputs.ship == 'true'
+    # Every need's result is checked by name instead of by the implicit success(): that also requires every TRANSITIVE
+    # need to have succeeded, and the gate's GPU needs are skipped by design on some stages (gpu-windows outside
+    # dev/main), which skipped the release on the first fast push (run 46448742849) though the gate was green.
+    if: ${{ !cancelled() && github.event_name == 'push' && needs.version.result == 'success' && needs.version.outputs.ship == 'true' && needs.gate.result == 'success' && needs.macos.result == 'success' && needs.windows.result == 'success' && needs.linux.result == 'success' }}
     runs-on: macos-latest
     permissions:
       contents: write
@@ -1563,7 +1566,8 @@ jobs:
   # after publishing, so they cannot stop a release; a failure here is a defect in the published release.
   release-proof-macos:
     needs: [version, release]
-    if: github.event_name == 'push'
+    # By name, not the implicit success(), for the release job's reason: a skipped transitive need would skip it.
+    if: ${{ !cancelled() && github.event_name == 'push' && needs.version.result == 'success' && needs.release.result == 'success' }}
     runs-on: macos-latest
     permissions:
       contents: read
@@ -1604,7 +1608,8 @@ jobs:
 
   release-proof-linux:
     needs: [version, release]
-    if: github.event_name == 'push'
+    # By name, not the implicit success(), for the release job's reason: a skipped transitive need would skip it.
+    if: ${{ !cancelled() && github.event_name == 'push' && needs.version.result == 'success' && needs.release.result == 'success' }}
     strategy:
       fail-fast: false
       matrix:
@@ -1638,7 +1643,8 @@ jobs:
 
   release-proof-windows:
     needs: [version, release]
-    if: github.event_name == 'push'
+    # By name, not the implicit success(), for the release job's reason: a skipped transitive need would skip it.
+    if: ${{ !cancelled() && github.event_name == 'push' && needs.version.result == 'success' && needs.release.result == 'success' }}
     runs-on: windows-latest
     permissions:
       contents: read
