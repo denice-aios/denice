@@ -95,6 +95,37 @@ public sealed class StreamRateConverterTests(ITestOutputHelper output)
     }
 
     [Fact]
+    public void AFailedChromiumPullIsSilenceAndStillAdvancesTheSampleTime()
+    {
+        // A mono 48 kHz stream is only folded; when Chromium's callback fails, whatever it left in the buffers is not used.
+        using RedirectedStream stream = FakeSource.Stream(48000, 1, []);
+        using StreamRateConverter converter = StreamRateConverter.Create(stream);
+
+        // The stream owns its converter as the redirection does, so the converter is disposed twice; both must be safe.
+        stream.Converter = converter;
+        var timestamp = new PinnedTimestamp();
+        FakeSource.Select(FakeSource.Failing);
+
+        Assert.False(timestamp.Pull(converter, 512));
+
+        Assert.All(PinnedTimestamp.Left(converter, 512), sample => Assert.Equal(0f, sample));
+        Assert.All(PinnedTimestamp.Right(converter, 512), sample => Assert.Equal(0f, sample));
+        Assert.Equal(512, converter.SourceFrames);
+        Assert.Equal(48000, converter.SourceRate);
+        Assert.Equal(1u, converter.Channels);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(9)]
+    public void RefusesAStreamWithNoChannelsOrMoreThanEight(int channels)
+    {
+        using RedirectedStream stream = FakeSource.Stream(48000, channels, []);
+        InvalidOperationException refused = Assert.Throws<InvalidOperationException>(() => StreamRateConverter.Create(stream));
+        Assert.Contains($"{channels} channels; 1 to 8 are supported", refused.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void ResetDropsTheHistorySoOldSoundIsNotReplayed()
     {
         // Case 6: loud sine, reset, then silence: nothing from before the reset may come out.
@@ -206,6 +237,8 @@ public sealed class StreamRateConverterTests(ITestOutputHelper output)
 
         internal static nint PerChannelConstant => (nint)(delegate* unmanaged<nint, uint*, nint, uint, uint, nint, int>)&WritePerChannel;
 
+        internal static nint Failing => (nint)(delegate* unmanaged<nint, uint*, nint, uint, uint, nint, int>)&WriteThenFail;
+
         internal static List<Request> Requests { get; } = [];
 
         internal static bool Recording { get; set; } = true;
@@ -261,6 +294,13 @@ public sealed class StreamRateConverterTests(ITestOutputHelper output)
             }
 
             return 0;
+        }
+
+        [UnmanagedCallersOnly]
+        private static int WriteThenFail(nint context, uint* flags, nint timestamp, uint bus, uint frames, nint bufferList)
+        {
+            _ = Fill(timestamp, frames, bufferList, _ => 0.9f);
+            return -1;
         }
 
         private static int Fill(nint timestamp, uint frames, nint bufferList, Func<double, float> signal)

@@ -16,6 +16,14 @@ on:
       build_run_id:
         type: string
         required: true
+      # 'fast' or 'main': the staged Linux GPU check of ci.yml on every pull request into, and every push to, that
+      # branch (Tim, 2026-11-29: "fast | Internal releases | Linux GPU tests", spend approved; main is ALL GPU). It runs
+      # on its own CI run's artifacts, so it needs no first-proof approval variables. Empty: the first-proof label
+      # path, unchanged.
+      stage:
+        type: string
+        required: false
+        default: ''
   workflow_dispatch:
     inputs:
       target:
@@ -74,6 +82,11 @@ jobs:
           INVOKING_PR: ${{ github.event.pull_request.number }}
           INVOKING_HEAD: ${{ github.event.pull_request.head.sha }}
           INVOKING_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
+          INVOKING_BASE: ${{ github.event.pull_request.base.ref }}
+          INVOKING_REF: ${{ github.ref }}
+          MERGE_GROUP_BASE: ${{ github.event.merge_group.base_ref }}
+          INVOKING_RUN: ${{ github.run_id }}
+          STAGE: ${{ inputs.stage }}
           LINUX_CHECK: ${{ inputs.linux_check }}
           WINDOWS_CHECK: ${{ inputs.windows_check }}
           GPU_ENABLED: ${{ vars.DENICE_GPU_PROOF_ENABLED }}
@@ -83,7 +96,14 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$BUILD_RUN_ID" =~ ^[0-9]+$ ]] || { echo 'build_run_id must be an integer.' >&2; exit 2; }
-          if [[ "$INVOKING_EVENT" == pull_request ]]; then
+          if [[ "$STAGE" == fast || "$STAGE" == main ]]; then
+            # A staged run: only this repository's pull requests into the stage's branch and pushes to it, on this run's
+            # own build.
+            [[ "$TARGET" == hosted-linux && "$LINUX_CHECK" == hardware-fixtures && "$BUILD_RUN_ID" == "$INVOKING_RUN" ]] || { echo "The $STAGE stage runs the Linux hardware fixtures on its own CI run only." >&2; exit 2; }
+            [[ ( "$INVOKING_EVENT" == pull_request && "$INVOKING_BASE" == "$STAGE" && "$INVOKING_REPOSITORY" == "$REPOSITORY" ) || ( "$INVOKING_EVENT" == push && "$INVOKING_REF" == "refs/heads/$STAGE" ) || ( "$INVOKING_EVENT" == merge_group && "$MERGE_GROUP_BASE" == "refs/heads/$STAGE" ) ]] || { echo "The $STAGE stage runs only for pull requests into $STAGE, merge groups targeting $STAGE and pushes to $STAGE." >&2; exit 2; }
+          elif [[ -n "$STAGE" ]]; then
+            echo "Unknown stage '$STAGE'." >&2; exit 2
+          elif [[ "$INVOKING_EVENT" == pull_request ]]; then
             [[ "$TARGET" == hosted-windows || "$TARGET" == hosted-linux || "$TARGET" == hosted-both ]] || { echo 'Invalid approved proof target.' >&2; exit 2; }
             [[ "$INVOKING_ACTION" == labeled && "$INVOKING_LABEL" == denice-first-gpu-proof && "$INVOKING_PR" == "$APPROVED_PR" && "$INVOKING_HEAD" == "$APPROVED_HEAD" && "$INVOKING_REPOSITORY" == "$REPOSITORY" && "$BUILD_RUN_ID" == "$APPROVED_RUN" ]] || { echo 'First-proof approval identity mismatch.' >&2; exit 2; }
           fi
@@ -122,7 +142,7 @@ jobs:
             if [[ "$LINUX_CHECK" == hardware-fixtures || "$WINDOWS_CHECK" == hardware-fixtures ]]; then
               gh run download "$BUILD_RUN_ID" --repo "$REPOSITORY" --name ci-source --dir media-source
               jq -e --arg repository "$REPOSITORY" --arg run "$BUILD_RUN_ID" --arg head "$build_sha" '.repository == $repository and .run_id == $run and .head_sha == $head and (.checkout_sha | test("^[0-9a-f]{40}$")) and (.base_sha | test("^[0-9a-f]{40}$"))' media-source/source.json >/dev/null
-              if [[ "$INVOKING_EVENT" == pull_request ]]; then
+              if [[ "$INVOKING_EVENT" == pull_request && -z "$STAGE" ]]; then
                 jq -e --arg pr "$APPROVED_PR" --arg head "$APPROVED_HEAD" '.pr == $pr and .head_sha == $head' media-source/source.json >/dev/null
                 jq -e --argjson pr "$APPROVED_PR" '.event == "pull_request" and any(.pull_requests[]; .number == $pr)' build-run.json >/dev/null
               fi
@@ -225,6 +245,17 @@ jobs:
       run:
         shell: powershell
     steps:
+      # The job also runs when windows-fixtures was skipped, which is right only when fixtures were not requested.
+      - name: Require the fixture build when hardware fixtures were requested
+        env:
+          FIXTURES: ${{ needs.windows-fixtures.result }}
+          CHECK: ${{ inputs.windows_check }}
+        run: |
+          if ($env:CHECK -eq 'hardware-fixtures') {
+            if ($env:FIXTURES -ne 'success') { Write-Output "::error::windows_check is hardware-fixtures but the fixture build was $env:FIXTURES."; exit 1 }
+          } else {
+            Write-Output "::notice::No Windows fixture build: windows_check is '$env:CHECK' (fixture build $env:FIXTURES)."
+          }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -443,6 +474,17 @@ jobs:
     runs-on: ${{ vars.DENICE_LINUX_GPU_RUNNER }}
     timeout-minutes: 15
     steps:
+      # The job also runs when linux-fixtures was skipped, which is right only when fixtures were not requested.
+      - name: Require the fixture build when hardware fixtures were requested
+        env:
+          FIXTURES: ${{ needs.linux-fixtures.result }}
+          CHECK: ${{ inputs.linux_check }}
+        run: |
+          if [ "$CHECK" = hardware-fixtures ]; then
+            [ "$FIXTURES" = success ] || { echo "::error::linux_check is hardware-fixtures but the fixture build was $FIXTURES."; exit 1; }
+          else
+            echo "::notice::No Linux fixture build: linux_check is '$CHECK' (fixture build $FIXTURES)."
+          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -548,7 +590,8 @@ jobs:
             echo "user=$(id -un) groups=$(id -nG)"
             echo "nvidia_drm.modeset=$(cat /sys/module/nvidia_drm/parameters/modeset 2>/dev/null || echo unknown)"
             echo "nvidia_drm.fbdev=$(cat /sys/module/nvidia_drm/parameters/fbdev 2>/dev/null || echo unknown)"
-            echo "gbm backends:"; ls -l /usr/lib/x86_64-linux-gnu/gbm/ 2>&1 || true
+            echo "gbm backends:"
+            if ls -l /usr/lib/x86_64-linux-gnu/gbm/ 2>&1; then :; else echo "ls of /usr/lib/x86_64-linux-gnu/gbm/ exited $?"; fi
             echo "loaded nvidia modules: $(lsmod | awk '/^nvidia/ {print $1}' | tr '\n' ' ')"
             for node in /sys/class/drm/card* /sys/class/drm/renderD*; do echo "$node -> $(basename "$(readlink -f "$node/device/driver" 2>/dev/null)")"; done
             # Run 46186183158: GBM still had no device with the nodes open and nvidia_drm.modeset absent. Chromium on X11
@@ -617,11 +660,19 @@ jobs:
           for core in "$RUNNER_TEMP"/cores/core.*; do
             exe=$(file "$core" | sed -n "s/.*execfn: '\([^']*\)'.*/\1/p")
             echo "core $core exe ${exe:-unknown}" | tee -a evidence/crash-backtraces.txt
-            gdb -batch -ex 'info sharedlibrary' -ex 'info proc mappings' -ex 'info registers' -ex 'x/24i $pc-48' -ex 'thread apply all bt 30' \
-              ${exe:+"$exe"} "$core" >> evidence/crash-backtraces.txt 2>&1 || true
+            if gdb -batch -ex 'info sharedlibrary' -ex 'info proc mappings' -ex 'info registers' -ex 'x/24i $pc-48' -ex 'thread apply all bt 30' \
+              ${exe:+"$exe"} "$core" >> evidence/crash-backtraces.txt 2>&1; then :; else
+              echo "gdb exited $? for $core" >> evidence/crash-backtraces.txt
+            fi
           done
           [ -f evidence/crash-backtraces.txt ] || echo "no core dumps" > evidence/crash-backtraces.txt
-          mkdir -p evidence/perf-maps && cp /tmp/perf-*.map evidence/perf-maps/ 2>/dev/null || true
+          mkdir -p evidence/perf-maps
+          maps=(/tmp/perf-*.map)
+          if [ ${#maps[@]} -eq 0 ]; then
+            echo "no .NET perf maps in /tmp" > evidence/perf-maps/none.txt
+          elif cp "${maps[@]}" evidence/perf-maps/; then :; else
+            echo "copying the .NET perf maps exited $?" > evidence/perf-maps/copy-failed.txt
+          fi
       - name: Require the NVIDIA hardware renderer in fixture evidence
         id: renderer
         if: inputs.linux_check == 'hardware-fixtures'

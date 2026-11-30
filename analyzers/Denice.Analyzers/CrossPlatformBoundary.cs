@@ -7,9 +7,10 @@ using Microsoft.CodeAnalysis;
 namespace Denice.Analyzers;
 
 /// <summary>
-/// Identifies the per-OS platform implementation libraries — the <c>Denice.CrossPlatform</c> assembly and
-/// its <c>.MacOS</c>/<c>.Linux</c>/<c>.Windows</c> siblings — which are the only place native interop and
-/// platform-specific code are allowed to live. Every other assembly is OS-agnostic and must stay free of both.
+/// Identifies the per-OS platform implementation libraries — the <c>Denice.CrossPlatform</c> assembly, its
+/// <c>.MacOS</c>/<c>.Linux</c>/<c>.Windows</c> siblings, and the shared <c>.Posix</c> implementation that macOS and Linux
+/// both reference — which are the only place native interop and platform-specific code are allowed to live. Every
+/// other assembly is OS-agnostic and must stay free of both.
 /// </summary>
 internal static class CrossPlatformBoundary
 {
@@ -30,6 +31,15 @@ internal static class CrossPlatformBoundary
     /// <summary>The exact assembly name of the Windows per-OS implementation library — <c>Denice.CrossPlatform.Windows</c>.
     /// The single owner of this name so the <c>.Windows</c> suffix is spelled once (LESSON 1, DRY).</summary>
     internal const string WindowsName = RootName + ".Windows";
+
+    /// <summary>The exact assembly name of the shared POSIX implementation library — <c>Denice.CrossPlatform.Posix</c> —
+    /// which holds the one <c>PosixFileSystem</c> the macOS and Linux libraries both reference (core-layering design,
+    /// step 13). It is also the namespace of <c>IPosixVariant</c>. Spelled once here.</summary>
+    internal const string PosixName = RootName + ".Posix";
+
+    /// <summary>The simple name of the strategy interface each POSIX per-OS library implements for the shared
+    /// <c>PosixFileSystem</c> — <c>IPosixVariant</c>, declared in the <see cref="PosixName"/> namespace.</summary>
+    internal const string PosixVariantName = "IPosixVariant";
 
     /// <summary>The suffix of a per-OS hardware assembly — <c>Denice.CrossPlatform.&lt;OS&gt;.Hardware</c> — the one place that
     /// OS's GPU, GPU-window and video-encode native calls live (DN0104). Spelled once here.</summary>
@@ -69,15 +79,25 @@ internal static class CrossPlatformBoundary
         compilation => IsPerOsImplementationAssembly(compilation.AssemblyName);
 
     /// <summary>
-    /// The exact assembly names of the three per-OS implementation libraries themselves — <c>.MacOS</c>, <c>.Linux</c> and
-    /// <c>.Windows</c>, without their <c>.Hardware</c> and <c>.Native</c> assemblies. Only these still hold the
-    /// <see cref="DesktopNativeInterop"/> lists; a <c>.Hardware</c> or <c>.Native</c> assembly inherits none of them.
+    /// The cached <c>Compilation</c>-level gate for the two POSIX per-OS libraries — <c>.MacOS</c> and <c>.Linux</c> —
+    /// the only assemblies where an <c>IPosixVariant</c> implementer is the macOS or Linux half of the file system's
+    /// native owner (DN0101). Not the shared <c>.Posix</c> library itself, and not Windows.
+    /// </summary>
+    internal static readonly Func<Compilation, bool> IsPosixVariantLibrary =
+        compilation => compilation.AssemblyName is MacOsName or LinuxName;
+
+    /// <summary>
+    /// The exact assembly names of the per-OS implementation libraries themselves — <c>.MacOS</c>, <c>.Linux</c>,
+    /// <c>.Windows</c> and the shared <c>.Posix</c> implementation macOS and Linux reference — without the per-OS
+    /// <c>.Hardware</c> and <c>.Native</c> assemblies. Only these still hold the <see cref="DesktopNativeInterop"/> lists; a
+    /// <c>.Hardware</c> or <c>.Native</c> assembly inherits none of them.
     /// </summary>
     private static readonly ImmutableHashSet<string> OsLibraryNames = ImmutableHashSet.Create(
         StringComparer.Ordinal,
         MacOsName,
         LinuxName,
-        WindowsName);
+        WindowsName,
+        PosixName);
 
     /// <summary>
     /// The exact assembly names of the per-OS <c>.Hardware</c> assemblies (the GPU, GPU-window and video-encode owners,
@@ -96,7 +116,7 @@ internal static class CrossPlatformBoundary
     /// <summary>
     /// The exact assembly names of the platform libraries where native interop and platform-specific code are permitted:
     /// the <c>Denice.CrossPlatform</c> contract assembly, its per-OS <c>.MacOS</c>, <c>.Linux</c>, and <c>.Windows</c>
-    /// implementations, and each OS's <c>.Hardware</c> and created <c>.Native</c> assembly. The set is matched exactly — a sibling such as
+    /// implementations, the shared <c>.Posix</c> implementation, and each OS's <c>.Hardware</c> and created <c>.Native</c> assembly. The set is matched exactly — a sibling such as
     /// <c>Denice.CrossPlatform.Tests</c> is deliberately NOT a member and stays subject to the rules.
     /// </summary>
     private static readonly ImmutableHashSet<string> PlatformAssemblyNames = ImmutableHashSet.Create(
@@ -104,25 +124,27 @@ internal static class CrossPlatformBoundary
         RootName).Union(OsLibraryNames).Union(OwnerAssemblyNames);
 
     /// <summary>
-    /// The exact assembly names of the three per-OS implementation libraries — <c>.MacOS</c>, <c>.Linux</c>, and
-    /// <c>.Windows</c>, each with its <c>.Hardware</c> and created <c>.Native</c> assembly — WITHOUT the core <c>Denice.CrossPlatform</c> contract
-    /// assembly. A hardware or native-owner assembly has no <c>PlatformServices</c>, so DN0029 bans every reach into it. DN0029 uses this to gate
+    /// The exact assembly names of the per-OS implementation libraries — <c>.MacOS</c>, <c>.Linux</c>, and
+    /// <c>.Windows</c>, each with its <c>.Hardware</c> and created <c>.Native</c> assembly, and the shared <c>.Posix</c>
+    /// implementation macOS and Linux reference — WITHOUT the core <c>Denice.CrossPlatform</c> contract assembly. A hardware
+    /// or native-owner assembly has no <c>PlatformServices</c>, so DN0029 bans every reach into it. DN0029 uses this to gate
     /// a call from <c>Denice.Boundaries</c> into a per-OS assembly (allowed only as <c>PlatformServices.Create()</c>),
-    /// which is a different door from DN0023's call into the core assembly. Derived from
+    /// which is a different door from DN0023's call into the core assembly; DN0101 and DN0020 use it as the
+    /// <c>IPlatformFileSystem</c> owner's assembly gate, which is where the shared <c>PosixFileSystem</c> lives. Derived from
     /// <see cref="PlatformAssemblyNames"/> by removing the core assembly, so the per-OS suffixes are spelled once.
     /// </summary>
     private static readonly ImmutableHashSet<string> PerOsImplementationAssemblyNames =
         PlatformAssemblyNames.Remove(RootName);
 
     /// <summary>
-    /// Gets a value indicating whether <paramref name="compilation"/> is one of the four
-    /// <c>Denice.CrossPlatform</c> platform implementation libraries, where native interop and
-    /// platform-specific code are permitted. The match is exact: only the contract assembly and its three
-    /// per-OS siblings qualify; any other assembly (including <c>Denice.CrossPlatform.Tests</c>) does not.
+    /// Gets a value indicating whether <paramref name="compilation"/> is one of the <c>Denice.CrossPlatform</c>
+    /// platform implementation libraries, where native interop and platform-specific code are permitted. The match is
+    /// exact: only the contract assembly, its three per-OS siblings and the shared POSIX implementation qualify; any
+    /// other assembly (including <c>Denice.CrossPlatform.Tests</c>) does not.
     /// </summary>
     /// <param name="compilation">The compilation under analysis.</param>
-    /// <returns><see langword="true"/> when the assembly is exactly one of the four
-    /// <c>Denice.CrossPlatform</c> platform libraries; otherwise <see langword="false"/>.</returns>
+    /// <returns><see langword="true"/> when the assembly is exactly one of the <c>Denice.CrossPlatform</c> platform
+    /// libraries; otherwise <see langword="false"/>.</returns>
     internal static bool IsCrossPlatformLibrary(Compilation compilation)
     {
         string? assemblyName = compilation.AssemblyName;
@@ -130,9 +152,10 @@ internal static class CrossPlatformBoundary
     }
 
     /// <summary>
-    /// Gets a value indicating whether <paramref name="assemblyName"/> is one of the three per-OS implementation
-    /// libraries (<c>.MacOS</c>/<c>.Linux</c>/<c>.Windows</c>), excluding the core <c>Denice.CrossPlatform</c>
-    /// contract assembly. DN0029 uses this to identify a call from Boundaries into a per-OS assembly.
+    /// Gets a value indicating whether <paramref name="assemblyName"/> is one of the per-OS implementation libraries
+    /// (<c>.MacOS</c>/<c>.Linux</c>/<c>.Windows</c>, or the shared <c>.Posix</c>), excluding the core
+    /// <c>Denice.CrossPlatform</c> contract assembly. DN0029 uses this to identify a call from Boundaries into a per-OS
+    /// assembly.
     /// </summary>
     /// <param name="assemblyName">The assembly name to test.</param>
     /// <returns><see langword="true"/> when the assembly is a per-OS implementation library.</returns>
@@ -142,12 +165,12 @@ internal static class CrossPlatformBoundary
     }
 
     /// <summary>
-    /// Gets a value indicating whether <paramref name="assemblyName"/> is one of the three per-OS implementation libraries
-    /// themselves (<c>.MacOS</c>/<c>.Linux</c>/<c>.Windows</c>), excluding their <c>.Hardware</c> and <c>.Native</c>
-    /// assemblies.
+    /// Gets a value indicating whether <paramref name="assemblyName"/> is one of the per-OS implementation libraries
+    /// themselves (<c>.MacOS</c>/<c>.Linux</c>/<c>.Windows</c>, or the shared <c>.Posix</c>), excluding the per-OS
+    /// <c>.Hardware</c> and <c>.Native</c> assemblies.
     /// </summary>
     /// <param name="assemblyName">The assembly name to test.</param>
-    /// <returns><see langword="true"/> when the assembly is exactly one of the three per-OS libraries.</returns>
+    /// <returns><see langword="true"/> when the assembly is exactly one of the per-OS libraries or the shared POSIX one.</returns>
     internal static bool IsOsLibrary(string? assemblyName) =>
         assemblyName is not null && OsLibraryNames.Contains(assemblyName);
 

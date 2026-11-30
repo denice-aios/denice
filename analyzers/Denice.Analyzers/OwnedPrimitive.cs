@@ -27,6 +27,14 @@ internal readonly struct OwnedPrimitive
     internal ImmutableArray<OwnerRow> Rows { get; }
 
     /// <summary>
+    /// Builds an owned primitive from its owner rows, each carrying its own assembly gate — for a primitive whose owners
+    /// live in different assemblies (process launching: the Linux helper owner and the test-helpers process owner).
+    /// </summary>
+    /// <param name="rows">The owner rows; never empty (an ownerless primitive is <see cref="BannedEverywhere"/>).</param>
+    /// <returns>The owned primitive.</returns>
+    internal static OwnedPrimitive OwnedByRows(ImmutableArray<OwnerRow> rows) => new(rows);
+
+    /// <summary>
     /// Builds an owned primitive whose owning interface(s) all live behind one assembly gate — one row per interface, each
     /// with that gate.
     /// </summary>

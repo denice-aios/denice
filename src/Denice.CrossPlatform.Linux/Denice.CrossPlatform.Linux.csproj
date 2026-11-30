@@ -1,11 +1,10 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
-  <!-- Linux per-OS impl assembly. It carries NO POSIX source of its own: the same libc rename serves both kernels,
-       so it <Compile Include=… Link=…>-shares the single authored MacOS POSIX source across project directories —
-       ONE source, linked mac -> linux, NOT duplicated and NOT collapsed to a shared base class. A real second copy
-       would compile the same type+namespace twice into one assembly (a duplicate-type build error), so the
-       compiler itself forbids the copy. The [LibraryImport] source generator requires unsafe blocks. One of the
-       four Denice.CrossPlatform.* libraries the interop/OS-branching analyzers (DN0008/DN0009) exempt. -->
+  <!-- Linux per-OS impl assembly. The shared POSIX file system lives in Denice.CrossPlatform.Posix (referenced, not
+       link-shared); this assembly supplies its Linux half, LinuxPosixVariant under Posix/ (the user data folder, the
+       open/errno constants, the recording-file creation), and the self-building PlatformServices.Create factory. The
+       [LibraryImport] source generator requires unsafe blocks. One of the Denice.CrossPlatform.* platform libraries the
+       interop/OS-branching analyzers (DN0008/DN0009) exempt. -->
   <PropertyGroup>
     <RootNamespace>Denice.CrossPlatform.Linux</RootNamespace>
     <AssemblyName>Denice.CrossPlatform.Linux</AssemblyName>
@@ -21,12 +20,7 @@
     <!-- The GPU, graphics and video-encode adapters (DN0104): this assembly keeps the logic and reaches them only
          through their interfaces. -->
     <ProjectReference Include="../Denice.CrossPlatform.Linux.Hardware/Denice.CrossPlatform.Linux.Hardware.csproj" />
-  </ItemGroup>
-
-  <ItemGroup>
-    <Compile Include="../Denice.CrossPlatform.MacOS/Posix/PosixNativeMethods.cs" Link="Posix/PosixNativeMethods.cs" />
-    <Compile Include="../Denice.CrossPlatform.MacOS/Posix/PosixFileSystem.cs" Link="Posix/PosixFileSystem.cs" />
-    <Compile Include="../Denice.CrossPlatform.MacOS/Posix/PlatformServices.cs" Link="Posix/PlatformServices.cs" />
+    <ProjectReference Include="../Denice.CrossPlatform.Posix/Denice.CrossPlatform.Posix.csproj" />
   </ItemGroup>
 
   <!-- The compile-selected browser-audio redirection proof (DeniceAudioRedirectionProof, windows-linux-audio-proof.md);

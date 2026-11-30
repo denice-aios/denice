@@ -34,7 +34,10 @@ public sealed unsafe class WindowsBrowserAudioTests
     private const int BufferTooLarge = unchecked((int)0x88890006);
     private const int InvalidSize = unchecked((int)0x88890011);
     private const int DeviceInvalidated = unchecked((int)0x88890004);
-    private readonly TimeProvider _clock = SystemServicesBuilder.Real().Build().Clock;
+
+    // Short waits (first-cycle polls, the fake device's period, the test's own polls) end at once on a clock that stands
+    // still, so no deadline measured on it passes on a slow host; the outputs' threads alone decide each result.
+    private readonly InstantWaitClock _clock = InstantWaitClock.Create();
 
     [Theory]
     [InlineData(1, 0, 48000, 32, true)]

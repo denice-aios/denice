@@ -12,12 +12,14 @@ namespace Denice.Analyzers;
 /// <c>Denice.Abstractions.Contracts.IPlatformFileSystem</c> (the per-OS <c>PosixFileSystem</c>/<c>WindowsFileSystem</c>
 /// implementations). There is no shared-helper carve-out (ag0101-one-owner-per-os): the shared helper
 /// <c>Denice.CrossPlatform.PlatformFileSystemShared</c> is NOT exempt and must make zero raw divergent calls — its
-/// divergent logic moves into the per-OS class. The owner is exempt only when compiled into one of the THREE per-OS
-/// implementation libraries (<c>Denice.CrossPlatform.MacOS</c>/<c>.Linux</c>/<c>.Windows</c>), where
-/// <c>PosixFileSystem</c>/<c>WindowsFileSystem</c> live — NOT the core <c>Denice.CrossPlatform</c> contract
-/// assembly, which holds <c>PlatformFileSystemShared</c> (ag0101-one-owner-per-os): a class implementing
-/// <c>IPlatformFileSystem</c> in any other assembly, including the core assembly, stays RED (the self-grant is
-/// blocked). That covers the
+/// divergent logic moves into the per-OS class. The owner is exempt only when compiled into one of the per-OS
+/// implementation libraries (<c>Denice.CrossPlatform.MacOS</c>/<c>.Linux</c>/<c>.Windows</c>, or the shared
+/// <c>Denice.CrossPlatform.Posix</c>), where <c>PosixFileSystem</c>/<c>WindowsFileSystem</c> live — NOT the core
+/// <c>Denice.CrossPlatform</c> contract assembly, which holds <c>PlatformFileSystemShared</c>
+/// (ag0101-one-owner-per-os): a class implementing <c>IPlatformFileSystem</c> in any other assembly, including the core
+/// assembly, stays RED (the self-grant is blocked). The shared <c>PosixFileSystem</c>'s OS half — the class
+/// implementing <c>Denice.CrossPlatform.Posix.IPosixVariant</c> — is part of the same owner, but only when compiled into
+/// the macOS or Linux library (core-layering design, step 13). That covers the
 /// STATIC Unix-mode members (<c>File.SetUnixFileMode</c>/<c>GetUnixFileMode</c>), the STATIC symlink members
 /// (<c>File</c>/<c>Directory.CreateSymbolicLink</c>, <c>File</c>/<c>Directory.ResolveLinkTarget</c>), <c>Marshal</c>,
 /// and filesystem or unclassified P/Invoke calls (including the native case-sensitivity query). Known desktop
@@ -54,6 +56,11 @@ public sealed class OsDivergentFilesystemOnlyInCrossPlatformAnalyzer : Diagnosti
     private static readonly ImmutableArray<(string Namespace, string Name)> OwningInterfaces =
         ContractInterfaces.PlatformFileSystem;
 
+    // The OS half of the shared POSIX file system owner: the IPosixVariant implementer in the macOS or Linux library
+    // (core-layering design, step 13). Matched structurally like the interface above, and gated on its own two assemblies.
+    private static readonly ImmutableArray<(string Namespace, string Name)> PosixVariantInterfaces =
+        ImmutableArray.Create((CrossPlatformBoundary.PosixName, CrossPlatformBoundary.PosixVariantName));
+
     private static readonly DiagnosticDescriptor Rule = new(
         id: DiagnosticId,
         title: "OS-divergent filesystem calls must live only in the per-OS class implementing IPlatformFileSystem",
@@ -61,7 +68,7 @@ public sealed class OsDivergentFilesystemOnlyInCrossPlatformAnalyzer : Diagnosti
         category: Category,
         defaultSeverity: DiagnosticSeverity.Warning,
         isEnabledByDefault: true,
-        description: "An OS-divergent filesystem call — a Unix-mode or symlink member, Marshal, or a native P/Invoke call site — is allowed only in the one per-OS class that implements Denice.Abstractions.Contracts.IPlatformFileSystem, compiled into one of the three per-OS implementation libraries (Denice.CrossPlatform.MacOS/.Linux/.Windows) — not the core Denice.CrossPlatform contract assembly, not merely somewhere in a platform assembly, and NOT in the shared helper PlatformFileSystemShared (ag0101-one-owner-per-os), which must make zero raw divergent calls. Every other type reaches OS-divergent behavior through IPlatformFileSystem; the OS-uniform filesystem members are governed by DN0011.");
+        description: "An OS-divergent filesystem call — a Unix-mode or symlink member, Marshal, or a native P/Invoke call site — is allowed only in the one per-OS class that implements Denice.Abstractions.Contracts.IPlatformFileSystem, compiled into one of the per-OS implementation libraries (Denice.CrossPlatform.MacOS/.Linux/.Windows, or the shared Denice.CrossPlatform.Posix), or in its OS half, the class implementing Denice.CrossPlatform.Posix.IPosixVariant in the macOS or Linux library — not the core Denice.CrossPlatform contract assembly, not merely somewhere in a platform assembly, and NOT in the shared helper PlatformFileSystemShared (ag0101-one-owner-per-os), which must make zero raw divergent calls. Every other type reaches OS-divergent behavior through IPlatformFileSystem; the OS-uniform filesystem members are governed by DN0011.");
 
     // The native owner table's diagnostic (core-layering design §2), reported under the same id wherever
     // NativeOwnerRollout enforces the table in place of DesktopNativeInterop.
@@ -163,12 +170,14 @@ public sealed class OsDivergentFilesystemOnlyInCrossPlatformAnalyzer : Diagnosti
     private static bool IsFilesystemOwnerClass(OperationAnalysisContext context)
     {
         // The conjunction (owners-live-at-lowest-consumer): the operation is exempt only when it compiles into one of
-        // the THREE per-OS implementation libraries (Denice.CrossPlatform.MacOS/.Linux/.Windows) AND the enclosing
-        // type implements IPlatformFileSystem (the per-OS PosixFileSystem/WindowsFileSystem). Requiring both halves
-        // blocks the self-grant: a class implementing IPlatformFileSystem in any other assembly — including the core
-        // Denice.CrossPlatform contract assembly that holds PlatformFileSystemShared — is not exempt. There is no
-        // shared-helper additional owner (ag0101-one-owner-per-os).
-        return OwnerClass.IsOwner(context, OwningInterfaces, CrossPlatformBoundary.IsAnyPerOsImplementationLibrary);
+        // the per-OS implementation libraries (Denice.CrossPlatform.MacOS/.Linux/.Windows/.Posix) AND the enclosing
+        // type implements IPlatformFileSystem (the PosixFileSystem/WindowsFileSystem), or when it compiles into the
+        // macOS or Linux library AND the enclosing type implements IPosixVariant (the shared PosixFileSystem's OS half).
+        // Requiring both halves blocks the self-grant: a class implementing either interface in any other assembly —
+        // including the core Denice.CrossPlatform contract assembly that holds PlatformFileSystemShared — is not exempt.
+        // There is no shared-helper additional owner (ag0101-one-owner-per-os).
+        return OwnerClass.IsOwner(context, OwningInterfaces, CrossPlatformBoundary.IsAnyPerOsImplementationLibrary)
+            || OwnerClass.IsOwner(context, PosixVariantInterfaces, CrossPlatformBoundary.IsPosixVariantLibrary);
     }
 
     private static void Report(OperationAnalysisContext context, ISymbol member, INamedTypeSymbol type)

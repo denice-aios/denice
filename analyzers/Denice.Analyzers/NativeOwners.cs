@@ -6,15 +6,15 @@ namespace Denice.Analyzers;
 /// The production native owner table (core-layering design §2, replacing <see cref="DesktopNativeInterop"/>'s named
 /// lists): each native library — or, for an umbrella OS library, each symbol family — maps to one owner interface in one
 /// assembly, and only that owner may call it. Each operating system's rows live in its own partial file
-/// (<c>NativeOwners.MacOS.cs</c>, <c>NativeOwners.Windows.cs</c>, <c>NativeOwners.Linux.cs</c>), so the per-OS workers
-/// that land owners each edit only their own file. The rows are read by DN0101 (the six native-use shapes) and DN0105
+/// (<c>NativeOwners.MacOS.cs</c>, <c>NativeOwners.Windows.cs</c>, <c>NativeOwners.Linux.cs</c>, and the shared
+/// <c>NativeOwners.Posix.cs</c>), so the per-OS workers that land owners each edit only their own file. The rows are read by DN0101 (the six native-use shapes) and DN0105
 /// (unsafe code) wherever <see cref="NativeOwnerRollout"/> enforces them.
 /// </summary>
 internal static partial class NativeOwners
 {
     /// <summary>Gets the production table, built once from every operating system's rows.</summary>
     internal static NativeOwnerTable Table { get; } =
-        new(MacOsEntries().AddRange(WindowsEntries()).AddRange(LinuxEntries()));
+        new(MacOsEntries().AddRange(WindowsEntries()).AddRange(LinuxEntries()).AddRange(PosixEntries()));
 
     /// <summary>Resolves the one owner of <paramref name="symbol"/> in <paramref name="library"/> in the production table.</summary>
     /// <param name="library">The native library, as the import or load names it.</param>

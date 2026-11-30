@@ -47,6 +47,8 @@ function Install-Setup([string]$setup) {
     if ($p.ExitCode -ne 0) { throw "$setup exited with $($p.ExitCode)" }
     if (-not (Test-Path $exe)) { throw "$setup did not install $exe" }
     & $exe settings set updates.enabled false | Out-Null   # only `denice update` reaches the network
+    # An internal build (from fast) is offered only on the internal update channel.
+    if ($Tag -like '*-internal') { & $exe settings set updates.channel internal | Out-Null }
 }
 
 function Uninstall-Denice {
@@ -116,7 +118,9 @@ Write-Host 'release-install: ok: uninstalled'
 $releases = gh api "repos/$repo/releases?per_page=100" | ConvertFrom-Json
 $index = [array]::FindIndex([object[]]$releases, [Predicate[object]] { param($r) $r.tag_name -eq $Tag })
 $a = $releases | Select-Object -Skip ($index + 1) | Where-Object {
-    -not $_.draft -and ($_.assets.name -like 'denice-setup-v*-win-x64.exe') -and ($_.assets.name -like 'denice-v*-win-x64.zip.sha256')
+    -not $_.draft -and ($_.assets.name -like 'denice-setup-v*-win-x64.exe') -and ($_.assets.name -like 'denice-v*-win-x64.zip.sha256') -and
+        # For an internal B, A is an earlier internal build: only a Denice that knows the internal channel is offered B.
+        ($Tag -notlike '*-internal' -or $_.tag_name -like '*-internal')
 } | Select-Object -First 1
 if (-not $a) {
     Write-Host "release-update: NOT PROVEN: no release before $Tag is in the install layout for win-x64; the next release proves this."
