@@ -30,6 +30,25 @@ internal static class CrossPlatformBoundary
     /// The single owner of this name so the <c>.Windows</c> suffix is spelled once (LESSON 1, DRY).</summary>
     internal const string WindowsName = RootName + ".Windows";
 
+    /// <summary>The suffix of a per-OS hardware assembly — <c>Denice.CrossPlatform.&lt;OS&gt;.Hardware</c> — the one place that
+    /// OS's GPU, GPU-window and video-encode native calls live (DN0104). Spelled once here.</summary>
+    internal const string HardwareSuffix = ".Hardware";
+
+    /// <summary>The exact assembly name of the macOS hardware assembly — <c>Denice.CrossPlatform.MacOS.Hardware</c>.</summary>
+    internal const string MacOsHardwareName = MacOsName + HardwareSuffix;
+
+    /// <summary>The exact assembly name of the Linux hardware assembly — <c>Denice.CrossPlatform.Linux.Hardware</c> (not
+    /// created yet; named so DN0104's Linux profile can be switched on without touching this set).</summary>
+    internal const string LinuxHardwareName = LinuxName + HardwareSuffix;
+
+    /// <summary>The exact assembly name of the Windows hardware assembly — <c>Denice.CrossPlatform.Windows.Hardware</c> (not
+    /// created yet; named so DN0104's Windows profile can be switched on without touching this set).</summary>
+    internal const string WindowsHardwareName = WindowsName + HardwareSuffix;
+
+    /// <summary>The suffix of a <c>*.Native</c> assembly — the only kind of assembly where unsafe code may live, and only
+    /// inside a native owner class the <see cref="NativeOwners"/> table names (DN0105). Spelled once here.</summary>
+    internal const string NativeSuffix = ".Native";
+
     /// <summary>
     /// The cached <c>Compilation</c>-level gate for the three per-OS implementation libraries — the single adapter
     /// that pulls a compilation's assembly name and calls <see cref="IsPerOsImplementationAssembly"/>. Owned here,
@@ -91,6 +110,15 @@ internal static class CrossPlatformBoundary
     {
         return assemblyName is not null && PerOsImplementationAssemblyNames.Contains(assemblyName);
     }
+
+    /// <summary>
+    /// Gets a value indicating whether <paramref name="assemblyName"/> is a <c>*.Native</c> assembly — the only kind of
+    /// assembly where DN0105 lets unsafe code live, and only inside a native owner class.
+    /// </summary>
+    /// <param name="assemblyName">The assembly name to test.</param>
+    /// <returns><see langword="true"/> when the assembly name ends in <c>.Native</c>.</returns>
+    internal static bool IsNativeAssembly(string? assemblyName) =>
+        assemblyName is not null && assemblyName.EndsWith(NativeSuffix, StringComparison.Ordinal);
 
     /// <summary>
     /// Gets a value indicating whether <paramref name="assemblyName"/> is the CORE

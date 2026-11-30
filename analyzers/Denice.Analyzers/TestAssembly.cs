@@ -19,7 +19,9 @@ internal static class TestAssembly
     /// </summary>
     internal const string TestHelpersName = "Denice.TestHelpers";
 
-    private const string TestAssemblySuffix = ".Tests";
+    /// <summary>The suffix every test assembly name ends in. The single owner of this value, shared with the native owner
+    /// rollout, which names the per-OS spec test assembly from it.</summary>
+    internal const string TestAssemblySuffix = ".Tests";
 
     /// <summary>
     /// Gets a value indicating whether <paramref name="compilation"/> is a test assembly — one whose name ends in
