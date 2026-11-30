@@ -183,7 +183,10 @@ internal sealed class Program
             try
             {
                 var settings = new SettingsFile(services);
-                IApplicationSession application = ApplicationSupervisor.Create(services.Clock, address => services.Console.WriteLine($"DENICE interface: {address}"));
+                IApplicationSession application = ApplicationSupervisor.Create(
+                    services.Clock,
+                    address => services.Console.WriteLine($"DENICE interface: {address}"),
+                    services.Console.ErrorWriteLine);
                 using var release = application as IDisposable;
                 int result = RunDesktop(services, application, settings, parse.GetValue(record), seconds);
                 services.Console.WriteLine(services.Platform.Desktop.LastFrameStatistics);
