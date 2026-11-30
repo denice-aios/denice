@@ -54,6 +54,22 @@
     <Compile Remove="MixerHarness.MacOS.cs" />
     <Compile Remove="BrowserAudioFixture.MacOS.cs" />
     <Compile Remove="StreamRateConverterTests.MacOS.cs" />
+    <Compile Remove="DesktopBrowserScript.MacOS.cs" />
+    <Compile Remove="ScriptedDesktopBrowser.MacOS.cs" />
+    <Compile Remove="PacingClock.cs" />
+    <Compile Remove="FakeAudioInput.MacOS.cs" />
+    <Compile Remove="FakeCocoaEvent.MacOS.cs" />
+    <Compile Remove="FakeCocoaEventLoop.MacOS.cs" />
+    <Compile Remove="FakeMetalWindow.MacOS.cs" />
+    <Compile Remove="FakePixelBuffer.MacOS.cs" />
+    <Compile Remove="FakeSurfaces.MacOS.cs" />
+    <Compile Remove="FakeVideoWriter.MacOS.cs" />
+    <Compile Remove="MacGpuWindowTests.MacOS.cs" />
+    <Compile Remove="MacFrameLoopTests.MacOS.cs" />
+    <Compile Remove="Mp4RecorderTests.MacOS.cs" />
+    <Compile Remove="BrowserGraphicsCheckTests.MacOS.cs" />
+    <Compile Remove="FakeMetalRendererProbe.MacOS.cs" />
+    <Compile Remove="MetalRendererProbeTests.MacOS.cs" />
     <Compile Remove="MacNativeTests.MacOS.cs" />
   </ItemGroup>
 
@@ -128,6 +144,7 @@
     <Compile Remove="FakeEnumerator.Windows.cs" />
     <Compile Remove="FakeAudioClient.Windows.cs" />
     <Compile Remove="WindowsRecorderAudioTests.Windows.cs" />
+    <Compile Remove="SmbiosTableTests.Windows.cs" />
   </ItemGroup>
 
   <!-- The pure pieces of the Windows browser audio (production-audio-core) have no native call; where the referenced
@@ -173,6 +190,7 @@
   <!-- Linux unit tests that need no graphics device run on every Linux test leg (RID first, build-host OS fallback). -->
   <ItemGroup Condition="!$(DenicePlatformRid.StartsWith('linux')) and !('$(DenicePlatformRid)' == '' and $([MSBuild]::IsOSPlatform('Linux')))">
     <Compile Remove="DmaBufAttributesTests.Linux.cs" />
+    <Compile Remove="LinuxSystemTests.Linux.cs" />
     <Compile Remove="CudaAbiTests.Linux.cs" />
     <Compile Remove="DesktopBehaviorTests.Linux.cs" />
     <Compile Remove="GlesBindingTests.Linux.cs" />

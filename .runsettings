@@ -8,7 +8,10 @@
 
   The counted set is exactly the product assemblies (Include). Denice Runtime builds as `Denice.Runtime.dll`, so its
   assembly name is `Denice.Runtime`. Denice.Analyzers and every *.Tests assembly are excluded, so they are absent from
-  the coverage number (decision covered-assemblies).
+  the coverage number (decision covered-assemblies). Denice.CrossPlatform.MacOS.Hardware (the GPU, GPU-window and
+  video-encode adapters) and Denice.CrossPlatform.MacOS.Native (the Objective-C runtime, Core Foundation and native-memory
+  owners they call through) are instrumented everywhere and gated only on targets whose runs have GPU hardware
+  (eng/coverage-gate.sh).
 -->
 <RunSettings>
   <DataCollectionRunSettings>
@@ -16,7 +19,7 @@
       <DataCollector friendlyName="XPlat Code Coverage">
         <Configuration>
           <Format>cobertura</Format>
-          <Include>[Denice.Engine]*,[Denice.Runtime]*,[Denice.Updates]*,[Denice.CrossPlatform]*,[Denice.Boundaries]*,[Denice.CrossPlatform.MacOS]*,[Denice.CrossPlatform.Linux]*,[Denice.CrossPlatform.Windows]*,[Denice.CrossPlatform.Posix]*</Include>
+          <Include>[Denice.Engine]*,[Denice.Runtime]*,[Denice.Updates]*,[Denice.CrossPlatform]*,[Denice.Boundaries]*,[Denice.CrossPlatform.MacOS]*,[Denice.CrossPlatform.MacOS.Hardware]*,[Denice.CrossPlatform.MacOS.Native]*,[Denice.CrossPlatform.Linux]*,[Denice.CrossPlatform.Windows]*,[Denice.CrossPlatform.Posix]*</Include>
           <Exclude>[Denice.Analyzers]*,[*.Tests]*</Exclude>
           <SkipAutoProps>true</SkipAutoProps>
           <UseSourceLink>false</UseSourceLink>

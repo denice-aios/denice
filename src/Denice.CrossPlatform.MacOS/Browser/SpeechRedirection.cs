@@ -75,7 +75,10 @@ internal static unsafe class SpeechRedirection
 
         mixer = target;
         mixer.MainThreadTick = Tick;
-        _ = NativeLibrary.Load("/System/Library/Frameworks/AVFoundation.framework/AVFoundation");
+
+        // AVSpeechSynthesizer lives in AVFAudio (the audio half of AVFoundation); loading it registers the class without
+        // reaching the AVFoundation video and encoding API, which belongs to the hardware assembly (DN0104).
+        _ = NativeLibrary.Load("/System/Library/Frameworks/AVFAudio.framework/AVFAudio");
         nint objc = NativeLibrary.Load(ObjC);
         send = NativeLibrary.GetExport(objc, "objc_msgSend");
         var getClass = (delegate* unmanaged<byte*, nint>)NativeLibrary.GetExport(objc, "objc_getClass");

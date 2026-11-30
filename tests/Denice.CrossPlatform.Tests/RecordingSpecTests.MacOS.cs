@@ -121,7 +121,7 @@ public sealed class RecordingSpecTests : IDisposable
             }
 
             _output.WriteLine($"Submitted {totalFrames} frames; accepted {recorder.FramesWritten}; encoded {recorder.EncodedFrames}; elapsed {_services.Clock.GetElapsedTime(started).TotalMilliseconds:F2} ms at {width}x{height}.");
-            recorder.Finish();
+            FinishWithDrainTrace(recorder);
         }
         finally
         {
@@ -164,6 +164,20 @@ public sealed class RecordingSpecTests : IDisposable
             float value = (float)(0.1 * Math.Sin(2 * Math.PI * 440 * ((frame * 800) + sample) / 48000));
             left[sample] = value;
             right[sample] = value;
+        }
+    }
+
+    // Writes the held-frame drain's snapshots (S0, every 250 ms, then drained or S1 at the timeout) to the test output,
+    // whether Finish passes or fails.
+    private void FinishWithDrainTrace(Mp4Recorder recorder)
+    {
+        try
+        {
+            recorder.Finish();
+        }
+        finally
+        {
+            _output.WriteLine(recorder.LastDrainTrace ?? "No held-frame drain ran.");
         }
     }
 

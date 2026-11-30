@@ -19,8 +19,10 @@ internal static class DesktopNativeInterop
     /// <returns>Whether the bounded desktop media exemption applies.</returns>
     internal static bool IsAllowed(OperationAnalysisContext context, ISymbol member, INamedTypeSymbol type)
     {
+        // Only the per-OS libraries (and the shared .Posix one) hold these lists; a .Hardware or .Native assembly inherits
+        // none of them; its native code is confined by the native owner table instead (NativeOwnerRollout).
         string assembly = context.Compilation.AssemblyName ?? string.Empty;
-        if (!CrossPlatformBoundary.IsAnyPerOsImplementationLibrary(context.Compilation))
+        if (!CrossPlatformBoundary.IsOsLibrary(assembly))
         {
             return false;
         }
@@ -45,8 +47,7 @@ internal static class DesktopNativeInterop
             return false;
         }
 
-        AttributeData? import = method.GetAttributes().FirstOrDefault(attribute => WellKnownType.IsAnyOf(attribute.AttributeClass, PInvoke.InteropAttributes));
-        if (import is null || import.ConstructorArguments.Length == 0 || import.ConstructorArguments[0].Value is not string library)
+        if (PInvoke.LibraryOf(method, out AttributeData? import) is not string library || import is null)
         {
             return false;
         }
@@ -59,17 +60,17 @@ internal static class DesktopNativeInterop
             return true;
         }
 
-        if (string.Equals(assembly, "Denice.CrossPlatform.Windows", StringComparison.Ordinal))
+        if (string.Equals(assembly, CrossPlatformBoundary.WindowsName, StringComparison.Ordinal))
         {
             return IsWindowsEntryPoint(library, entryPoint);
         }
 
-        if (string.Equals(assembly, "Denice.CrossPlatform.Linux", StringComparison.Ordinal))
+        if (string.Equals(assembly, CrossPlatformBoundary.LinuxName, StringComparison.Ordinal))
         {
             return IsLinuxEntryPoint(library, entryPoint);
         }
 
-        return string.Equals(assembly, "Denice.CrossPlatform.MacOS", StringComparison.Ordinal)
+        return string.Equals(assembly, CrossPlatformBoundary.MacOsName, StringComparison.Ordinal)
             && ((library is "/usr/lib/libSystem.B.dylib" && entryPoint is "memmove")
                 || library is "/usr/lib/libobjc.A.dylib"
                 || IsAppleFramework(library));

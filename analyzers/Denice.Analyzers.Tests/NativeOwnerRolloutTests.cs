@@ -12,9 +12,10 @@ using static Denice.Analyzers.Tests.NativeOwnerFixture;
 namespace Denice.Analyzers.Tests;
 
 /// <summary>
-/// The per-assembly enforcement switch for the native owner table and DN0105: off for the per-OS libraries, their
-/// <c>.Hardware</c> assemblies and the per-OS spec test assembly (which still hold native code and keep
-/// <see cref="DesktopNativeInterop"/>), on for every other assembly. Run with the production analyzers.
+/// The per-assembly enforcement switch for the native owner table and DN0105: off for the per-OS libraries, the Windows
+/// and Linux <c>.Hardware</c> assemblies and the per-OS spec test assembly (which still hold native code and keep
+/// <see cref="DesktopNativeInterop"/>), on for the macOS hardware assembly (step 4) and for every other assembly, the
+/// <c>*.Native</c> owner assemblies included. Run with the production analyzers.
 /// </summary>
 public class NativeOwnerRolloutTests
 {
@@ -23,7 +24,7 @@ public class NativeOwnerRolloutTests
                 public System.IntPtr Load() => NativeLibrary.Load("libanything.so");
         """;
 
-    private static readonly string[] NotYetEnforced =
+    private static readonly string[] Switched =
     [
         "Denice.CrossPlatform.MacOS",
         "Denice.CrossPlatform.MacOS.Hardware",
@@ -37,8 +38,10 @@ public class NativeOwnerRolloutTests
     [Fact]
     public void TheSwitchIsOffExactlyForThePerOsAssembliesThatStillHoldNativeCode()
     {
-        Assert.Equal(NotYetEnforced, NativeOwnerRollout.All.Select(rollout => rollout.AssemblyName));
-        Assert.All(NativeOwnerRollout.All, rollout => Assert.False(rollout.IsEnforced));
+        Assert.Equal(Switched, NativeOwnerRollout.All.Select(rollout => rollout.AssemblyName));
+        Assert.Equal(
+            ["Denice.CrossPlatform.MacOS.Hardware"],
+            NativeOwnerRollout.All.Where(rollout => rollout.IsEnforced).Select(rollout => rollout.AssemblyName));
     }
 
     [Theory]
@@ -50,6 +53,8 @@ public class NativeOwnerRolloutTests
     [InlineData("Denice.Runtime", true)]
     [InlineData("Denice.Tests", true)]
     [InlineData("Denice.CrossPlatform.Linux.Native", true)]
+    [InlineData("Denice.CrossPlatform.MacOS.Native", true)]
+    [InlineData("Denice.CrossPlatform.MacOS.Hardware", true)]
     [InlineData("Denice.CrossPlatform.Posix", true)]
     public void IsEnforcedIn_FollowsTheAssemblysSwitch(string assemblyName, bool enforced) =>
         Assert.Equal(enforced, NativeOwnerRollout.IsEnforcedIn(CSharpCompilation.Create(assemblyName)));
@@ -70,6 +75,8 @@ public class NativeOwnerRolloutTests
     [InlineData("Denice.Engine")]
     [InlineData("Denice.CrossPlatform")]
     [InlineData("Denice.Tests")]
+    [InlineData("Denice.CrossPlatform.MacOS.Hardware")]
+    [InlineData("Denice.CrossPlatform.MacOS.Native")]
     public async Task Enforced_BothRulesReportTheNewShapes(string assemblyName)
     {
         string source = Subject(string.Empty, NativeShapes);

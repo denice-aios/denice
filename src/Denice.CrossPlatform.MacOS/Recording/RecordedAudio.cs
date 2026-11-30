@@ -1,43 +1,40 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System.Runtime.InteropServices;
-using Denice.CrossPlatform.Recording;
+using Denice.CrossPlatform.MacOS.Hardware.Recording;
 
 namespace Denice.CrossPlatform.MacOS.Recording;
 
-/// <summary>The MP4's AAC track input: the shared <see cref="AudioTrack"/> copies the browser's sole output stream into it.</summary>
-internal sealed class RecordedAudio : IAudioTrackInput, IDisposable
+/// <summary>
+/// The MP4's AAC track: it turns the recorder's PCM blocks into Core Media sample buffers and appends them to the writer's
+/// AAC input. The recorder's shared <see cref="Denice.CrossPlatform.Recording.AudioTrack"/> copies the browser's sole
+/// output stream into it. The AVFoundation input itself belongs to the hardware writer (<see cref="IAudioInput"/>, DN0104).
+/// </summary>
+internal sealed class RecordedAudio : IEncodedAudioInput
 {
-    private readonly MediaHandle _input;
-    private readonly AudioTrack _track;
+    private const int SampleRate = 48000;
+    private const int Channels = 2;
+    private const int BitRate = 128000;
+    private readonly IAudioInput _input;
     private MediaHandle? _description;
     private bool _disposed;
 
-    private RecordedAudio(MediaHandle writer, nint framework, TimeProvider clock)
+    private RecordedAudio(IVideoWriter writer)
     {
-        _track = AudioTrack.Create(this, clock);
-        nint settings = RecordingNative.Send(RecordingNative.GetClass("NSMutableDictionary"), "dictionary");
-        Set(settings, framework, "AVFormatIDKey", 0x61616320);
-        Set(settings, framework, "AVSampleRateKey", 48000);
-        Set(settings, framework, "AVNumberOfChannelsKey", 2);
-        Set(settings, framework, "AVEncoderBitRateKey", 128000);
-        nint input = RecordingNative.MessageTwo(RecordingNative.GetClass("AVAssetWriterInput"), RecordingNative.Selector("assetWriterInputWithMediaType:outputSettings:"), RecordingNative.Constant(framework, "AVMediaTypeAudio"), settings);
-        _input = MediaHandle.Own(RecordingNative.Send(input, "retain"));
-        _ = RecordingNative.Send(_input, "setExpectsMediaDataInRealTime:", 1);
-        if (RecordingNative.BoolArgument(writer, RecordingNative.Selector("canAddInput:"), _input) == 0)
+        _input = writer.AddAudioInput(SampleRate, Channels, BitRate);
+        var format = new AudioStreamFormat(SampleRate, Channels);
+        int status = AudioNative.CMAudioFormatDescriptionCreate(0, in format, 0, 0, 0, 0, 0, out nint description);
+        if (status != 0)
         {
-            Dispose();
-            throw new IOException("The MP4 writer cannot accept AAC audio.");
+            _input.Dispose();
+            Check(status);
         }
 
-        _ = RecordingNative.Send(writer, "addInput:", _input);
-        var format = new AudioStreamFormat(48000, 2);
-        Check(AudioNative.CMAudioFormatDescriptionCreate(0, in format, 0, 0, 0, 0, 0, out nint description));
         _description = MediaHandle.Own(description, coreFoundation: true);
     }
 
     /// <inheritdoc />
-    public bool IsReady => RecordingNative.BoolMessage(_input, RecordingNative.Selector("isReadyForMoreMediaData")) != 0;
+    public bool IsReady => _input.IsReady;
 
     /// <inheritdoc />
     public void Dispose()
@@ -49,7 +46,6 @@ internal sealed class RecordedAudio : IAudioTrackInput, IDisposable
 
         GC.SuppressFinalize(this);
         _disposed = true;
-        _track.Clear();
         _description?.Dispose();
         _description = null;
         _input.Dispose();
@@ -59,35 +55,12 @@ internal sealed class RecordedAudio : IAudioTrackInput, IDisposable
     public void Write(float[] interleaved, int frames, long samplePosition) => Encode(interleaved, frames, samplePosition);
 
     /// <inheritdoc />
-    public void End() => _ = RecordingNative.Send(_input, "markAsFinished");
+    public void End() => _input.Finish();
 
-    /// <summary>Creates the encoder audio input before writing begins.</summary>
-    /// <param name="writer">The owning asset writer.</param>
-    /// <param name="framework">The loaded AVFoundation framework.</param>
-    /// <param name="clock">The shared recording clock.</param>
-    /// <returns>The native result.</returns>
-    internal static RecordedAudio Create(MediaHandle writer, nint framework, TimeProvider clock) => new(writer, framework, clock);
-
-    /// <summary>Copies and appends the browser audio samples.</summary>
-    /// <param name="planes">The array of planar float channel pointers.</param>
-    /// <param name="channels">The channel count.</param>
-    /// <param name="frames">The samples per channel.</param>
-    /// <param name="sampleRate">The samples per second.</param>
-    /// <param name="samplePosition">The first sample timestamp.</param>
-    internal void Append(nint planes, int channels, int frames, int sampleRate, long samplePosition) => _track.Append(planes, channels, frames, sampleRate, samplePosition);
-
-    /// <summary>Submits queued PCM while the native encoder can accept it.</summary>
-    internal void Drain() => _track.Drain();
-
-    /// <summary>Extends known inactive output with silence without allocating a gap-sized buffer.</summary>
-    /// <param name="samplePosition">The end of the known silent interval.</param>
-    internal void AdvanceSilenceTo(long samplePosition) => _track.AdvanceSilenceTo(samplePosition);
-
-    /// <summary>Drains captured PCM before marking the track complete.</summary>
-    internal void Finish() => _track.Finish();
-
-    private static void Set(nint settings, nint framework, string key, long value) =>
-        _ = RecordingNative.MessageTwo(settings, RecordingNative.Selector("setObject:forKey:"), RecordingNative.Number(value), RecordingNative.Constant(framework, key));
+    /// <summary>Creates the AAC input and adds it to the writer before writing begins.</summary>
+    /// <param name="writer">The owning MP4 writer.</param>
+    /// <returns>The input.</returns>
+    internal static IEncodedAudioInput Create(IVideoWriter writer) => new RecordedAudio(writer ?? throw new ArgumentNullException(nameof(writer)));
 
     private static void Check(int status)
     {
@@ -113,12 +86,12 @@ internal sealed class RecordedAudio : IAudioTrackInput, IDisposable
                 pinned.Free();
             }
 
-            var timing = new AudioSampleTiming(samplePosition, 48000);
+            var timing = new AudioSampleTiming(samplePosition, SampleRate);
             nuint sampleSize = 8;
             Check(AudioNative.CMSampleBufferCreateReady(0, block, _description!, frames, 1, in timing, 1, in sampleSize, out nint sampleBuffer));
             try
             {
-                if (RecordingNative.BoolArgument(_input, RecordingNative.Selector("appendSampleBuffer:"), sampleBuffer) == 0)
+                if (!_input.Append(sampleBuffer))
                 {
                     throw new IOException("Cannot append recorded audio sample.");
                 }

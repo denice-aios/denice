@@ -51,7 +51,7 @@ internal static class PInvoke
     /// <summary>
     /// Finds the applied interop attribute of a P/Invoke method and the native library it names (its first constructor
     /// argument). The single owner of "which library does this P/Invoke import", shared by DN0101's desktop allowance and
-    /// the native owner table.
+    /// DN0104's hardware confinement and the native owner table.
     /// </summary>
     /// <param name="method">The method to inspect.</param>
     /// <param name="import">The applied <c>[DllImport]</c> or <c>[LibraryImport]</c>, or <see langword="null"/> (always for a

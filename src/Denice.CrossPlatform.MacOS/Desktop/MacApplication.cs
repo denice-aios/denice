@@ -20,7 +20,6 @@ internal static unsafe class MacApplication
     internal static nint Create()
     {
         NativeLibrary.Load("/System/Library/Frameworks/AppKit.framework/AppKit");
-        NativeLibrary.Load("/System/Library/Frameworks/QuartzCore.framework/QuartzCore");
         nint cls = MacNative.AllocateClass(MacNative.Class("NSApplication"), "DeniceApplication", 0);
         if (cls == 0)
         {

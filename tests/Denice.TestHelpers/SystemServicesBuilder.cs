@@ -46,6 +46,7 @@ public sealed class SystemServicesBuilder
     private readonly Slot<IDirectoryWriter> _directoryWriter = new();
     private readonly Slot<IPlatformFileSystem> _platform = new();
     private readonly Slot<IPlatformDesktop> _desktop = new();
+    private readonly Slot<IPlatformSystem> _system = new();
     private InMemoryFileSystemStore? _store;
 
     private SystemServicesBuilder(bool isFake, ISystemServices? real, InMemoryFileSystemStore? store)
@@ -259,7 +260,8 @@ public sealed class SystemServicesBuilder
         IFileSystem fileSystem = FakeFileSystem.Create(
             fileReader, directoryReader, fileWriter, directoryWriter, _real?.FileSystem);
         IPlatformDesktop? desktop = ResolveOptional(_desktop, () => _real!.Platform.Desktop);
-        IPlatformServices platformServices = FakePlatformServices.Create(platform, desktop);
+        IPlatformSystem? system = ResolveOptional(_system, () => _real!.Platform.System);
+        IPlatformServices platformServices = FakePlatformServices.Create(platform, system, desktop);
         return FakeSystemServices.Create(
             fileSystem, environment, random, console, platformServices, buildInfo, clock);
     }
@@ -458,6 +460,24 @@ public sealed class SystemServicesBuilder
         public PlatformBuilder With(IPlatformDesktop desktop)
         {
             _parent._desktop.Override(desktop);
+            return this;
+        }
+
+        /// <summary>Substitutes the platform's system information.</summary>
+        /// <param name="system">The system information fake to install.</param>
+        /// <returns>This sub-builder, for chaining.</returns>
+        public PlatformBuilder With(IPlatformSystem system)
+        {
+            _parent._system.Override(system);
+            return this;
+        }
+
+        /// <summary>Wraps the platform's system information.</summary>
+        /// <param name="proxy">The system information wrapper.</param>
+        /// <returns>This sub-builder, for chaining.</returns>
+        public PlatformBuilder Wrap(Func<IPlatformSystem, IPlatformSystem> proxy)
+        {
+            _parent._system.AddWrap(proxy);
             return this;
         }
 
@@ -667,11 +687,13 @@ public sealed class SystemServicesBuilder
     /// </summary>
     internal sealed class FakePlatformServices : IPlatformServices
     {
+        private readonly IPlatformSystem? _system;
         private readonly IPlatformDesktop? _desktop;
 
-        private FakePlatformServices(IPlatformFileSystem fileSystem, IPlatformDesktop? desktop)
+        private FakePlatformServices(IPlatformFileSystem fileSystem, IPlatformSystem? system, IPlatformDesktop? desktop)
         {
             FileSystem = fileSystem;
+            _system = system;
             _desktop = desktop;
         }
 
@@ -679,14 +701,18 @@ public sealed class SystemServicesBuilder
         public IPlatformFileSystem FileSystem { get; }
 
         /// <inheritdoc />
+        public IPlatformSystem System => _system ?? throw new InvalidOperationException("Supply a system information fake through OnPlatform().With().");
+
+        /// <inheritdoc />
         public IPlatformDesktop Desktop => _desktop ?? throw new InvalidOperationException("Supply a desktop fake through OnPlatform().With().");
 
         /// <summary>Creates the platform-services fake over the resolved platform capabilities.</summary>
         /// <param name="fileSystem">The resolved platform file system.</param>
+        /// <param name="system">The optional system information.</param>
         /// <param name="desktop">The optional desktop capability.</param>
         /// <returns>The platform services, as its interface.</returns>
-        internal static IPlatformServices Create(IPlatformFileSystem fileSystem, IPlatformDesktop? desktop) =>
-            new FakePlatformServices(fileSystem, desktop);
+        internal static IPlatformServices Create(IPlatformFileSystem fileSystem, IPlatformSystem? system, IPlatformDesktop? desktop) =>
+            new FakePlatformServices(fileSystem, system, desktop);
     }
 
     // One override slot plus a composed wrap for a single service. Resolve applies the override (or the supplied base)
