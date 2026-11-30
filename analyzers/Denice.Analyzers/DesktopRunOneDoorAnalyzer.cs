@@ -42,7 +42,7 @@ public sealed class DesktopRunOneDoorAnalyzer : DiagnosticAnalyzer
     private static readonly ImmutableArray<DiagnosticDescriptor> SupportedRules = ImmutableArray.Create(Rule);
 
     // Cached so no delegate is allocated per analyzed operation.
-    private static readonly Func<string?, bool> IsCallingLibrary = CrossPlatformBoundary.IsPerOsImplementationAssembly;
+    private static readonly Func<string?, bool> IsCallingLibrary = CrossPlatformBoundary.IsOsLibrary;
 
     private static readonly Func<INamedTypeSymbol, bool> IsRunType =
         type => WellKnownType.IsInAssembly(type.OriginalDefinition, CrossPlatformBoundary.DesktopName, RunTypeName, CrossPlatformBoundary.DesktopName);
