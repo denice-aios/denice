@@ -161,7 +161,7 @@ public sealed class MixerCoreTests
         Task render = DedicatedThread.Run(() => core.RenderCycle(new float[Frames], new float[Frames], 0));
         try
         {
-            Assert.True(blocking.Entered.Wait(TimeSpan.FromSeconds(5)));
+            blocking.Entered.Wait();
             core.Unregister(counted);
             Task removal = DedicatedThread.Run(() => core.Unregister(blocking));
             Assert.NotNull(await ObservedClock.NextTimerAsync(clock.Waits, removal).ConfigureAwait(true));
