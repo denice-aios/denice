@@ -167,7 +167,8 @@ internal sealed class LinuxVideoRecorder : IRecorderAudio, IDisposable
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(width);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(height);
         ArgumentNullException.ThrowIfNull(clock);
-        return Create(graphics, path, width, height, clock, GstMedia.Create(baseDirectory), CudaDriver.Create(), PosixFileSystem.CreateRecordingFile);
+        IGstMedia media = GstMedia.Create(baseDirectory);
+        return Create(graphics, path, width, height, clock, media, CudaDriver.Create(media), PosixFileSystem.CreateRecordingFile);
     }
 
     /// <summary>Creates the recorder on given media and CUDA adapters and a given exclusive destination creator.</summary>
@@ -447,7 +448,7 @@ internal sealed class LinuxVideoRecorder : IRecorderAudio, IDisposable
         LinuxCudaContext.DeviceFrame frame = _cuda!.CopyTexture(texture);
         try
         {
-            RequireFlow(_media.PushCudaFrame(_source, frame, timestamp, duration), "queue a CUDA frame");
+            RequireFlow(_media.PushCudaFrame(_source, frame, _cuda.Driver, timestamp, duration), "queue a CUDA frame");
         }
         catch
         {

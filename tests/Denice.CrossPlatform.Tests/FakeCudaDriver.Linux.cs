@@ -50,12 +50,7 @@ internal sealed class FakeCudaDriver : ICudaDriver
     public int Initialize() => Status(nameof(Initialize));
 
     /// <inheritdoc />
-    public int GetGlDevice(out uint count, out int device)
-    {
-        count = DeviceCount;
-        device = 0;
-        return Status(nameof(GetGlDevice));
-    }
+    public CudaGlDevices GetGlDevices() => new(Status(nameof(GetGlDevices)), DeviceCount, 0);
 
     /// <inheritdoc />
     public bool LoadGstCuda()
@@ -80,16 +75,11 @@ internal sealed class FakeCudaDriver : ICudaDriver
     }
 
     /// <inheritdoc />
-    public bool Pop(out nint popped)
+    public nint Pop()
     {
         Calls.Add(nameof(Pop));
-        popped = _stack.Count == 0 ? 0 : _stack.Pop();
-        if (PopReturnsAnotherContext)
-        {
-            popped = 0x7999;
-        }
-
-        return true;
+        nint popped = _stack.Count == 0 ? 0 : _stack.Pop();
+        return PopReturnsAnotherContext ? 0x7999 : popped;
     }
 
     /// <inheritdoc />
@@ -100,6 +90,21 @@ internal sealed class FakeCudaDriver : ICudaDriver
     {
         Calls.Add(nameof(Release));
         ContextsReleased++;
+    }
+
+    /// <inheritdoc />
+    public nint NewContextMessage(nint context)
+    {
+        Calls.Add(nameof(NewContextMessage));
+        return 0x7200;
+    }
+
+    /// <inheritdoc />
+    public nint WrapFrame(ICudaFrame frame, nint videoInfo)
+    {
+        Calls.Add(nameof(WrapFrame));
+        frame.BeginNativeOwnership();
+        return 0x7300;
     }
 
     /// <inheritdoc />

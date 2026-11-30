@@ -70,7 +70,7 @@ internal sealed class GstHardwareEncoder : IDisposable
                     continue;
                 }
 
-                media.ShareCudaContext(element, cuda.Context);
+                media.ShareCudaContext(element, cuda.Context, cuda.Driver);
                 media.RefSink(element);
                 retained = true;
                 return new GstHardwareEncoder(media, element, name);

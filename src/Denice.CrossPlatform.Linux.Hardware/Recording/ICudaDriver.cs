@@ -15,11 +15,9 @@ internal interface ICudaDriver
     /// <returns>The CUDA status.</returns>
     int Initialize();
 
-    /// <summary>Identifies the CUDA device of the current GL context (cuGLGetDevices, all devices, capacity one).</summary>
-    /// <param name="count">The number of devices found.</param>
-    /// <param name="device">The first device.</param>
-    /// <returns>The CUDA status.</returns>
-    int GetGlDevice(out uint count, out int device);
+    /// <summary>Identifies the CUDA devices of the current GL context (cuGLGetDevices, all devices, capacity one).</summary>
+    /// <returns>The CUDA status, the device count and the first device.</returns>
+    CudaGlDevices GetGlDevices();
 
     /// <summary>Loads GStreamer's CUDA driver binding (gst_cuda_load_library).</summary>
     /// <returns>Whether the host driver provides GStreamer's required API.</returns>
@@ -36,9 +34,8 @@ internal interface ICudaDriver
     bool Push(nint context);
 
     /// <summary>Pops this thread's current CUDA context.</summary>
-    /// <param name="popped">The popped CUcontext.</param>
-    /// <returns>Whether the pop succeeded.</returns>
-    bool Pop(out nint popped);
+    /// <returns>The popped CUcontext, or zero when the pop failed.</returns>
+    nint Pop();
 
     /// <summary>Reads a GstCudaContext's CUcontext.</summary>
     /// <param name="context">The context.</param>
@@ -48,6 +45,21 @@ internal interface ICudaDriver
     /// <summary>Releases a GstCudaContext reference.</summary>
     /// <param name="context">The context.</param>
     void Release(nint context);
+
+    /// <summary>Creates a gst.cuda.context GstContext carrying a GstCudaContext, for an element to share.</summary>
+    /// <param name="context">The GstCudaContext.</param>
+    /// <returns>The owned GstContext, or zero.</returns>
+    nint NewContextMessage(nint context);
+
+    /// <summary>
+    /// Wraps a device frame as GStreamer CUDA memory described by a video info. On success the frame belongs to GStreamer
+    /// until the memory's final reference releases it (<see cref="ICudaFrame.ReleaseNativeOwnership"/>); on failure its
+    /// native ownership is cancelled and this throws.
+    /// </summary>
+    /// <param name="frame">The device frame.</param>
+    /// <param name="videoInfo">The frame's GstVideoInfo.</param>
+    /// <returns>The owned GstMemory.</returns>
+    nint WrapFrame(ICudaFrame frame, nint videoInfo);
 
     /// <summary>Registers a GL_TEXTURE_2D texture for read-only CUDA access.</summary>
     /// <param name="resource">The graphics resource.</param>

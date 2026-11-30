@@ -147,7 +147,7 @@ internal sealed class FakeGstMedia : IGstMedia
     public ulong QueuedBuffers(nint source) => string.Equals(Name(source), "compositor-input", StringComparison.Ordinal) ? QueuedVideoBuffers : 0;
 
     /// <inheritdoc />
-    public int PushCudaFrame(nint source, ICudaFrame frame, ulong timestamp, ulong duration)
+    public int PushCudaFrame(nint source, ICudaFrame frame, ICudaDriver cuda, ulong timestamp, ulong duration)
     {
         if (FrameBufferFails)
         {
@@ -204,7 +204,7 @@ internal sealed class FakeGstMedia : IGstMedia
     }
 
     /// <inheritdoc />
-    public void ShareCudaContext(nint element, nint cudaContext) => Calls.Add($"Share {cudaContext:X} with {Name(element)}");
+    public void ShareCudaContext(nint element, nint cudaContext, ICudaDriver cuda) => Calls.Add($"Share {cudaContext:X} with {Name(element)}");
 
     /// <inheritdoc />
     public void RefSink(nint element) => Calls.Add("RefSink " + Name(element));

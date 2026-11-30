@@ -1,17 +1,31 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 
 namespace Denice.CrossPlatform.Linux.Hardware.Recording;
 
 /// <summary>
-/// The owned <see cref="IGstMedia"/> adapter over the packaged GStreamer runtime (<see cref="GstRuntime"/>), its pipeline,
-/// appsrc and video calls, GObject properties (<see cref="GstProperties"/>) and the CUDA memory wrapper
-/// (<see cref="GstCudaMemory"/>). Stateless: each member is one native step. It is <c>internal</c> with a <c>private</c>
-/// constructor and handed out only as its interface.
+/// The owned <see cref="IGstMedia"/> adapter and the native owner of libgstreamer, libgstapp, libgstvideo, libgstgl,
+/// libgobject and libglib: the packaged GStreamer runtime (GstMedia.Runtime.cs), its pipeline, appsrc and video calls, and
+/// GObject properties (GstMedia.Properties.cs). The CUDA steps a call needs (libgstcuda) go through the CUDA owner it is
+/// given. Each member is one native step. It is <c>internal</c> with a <c>private</c> constructor and handed out only as
+/// its interface.
 /// </summary>
-internal sealed class GstMedia : IGstMedia
+internal sealed partial class GstMedia : IGstMedia
 {
+    /// <summary>The offset of a GstBuffer's presentation timestamp in the pinned 64-bit GStreamer ABI.</summary>
+    internal const int BufferPresentationTimeOffset = 72;
+
+    /// <summary>The offset of a GstBuffer's decode timestamp in the pinned 64-bit GStreamer ABI.</summary>
+    internal const int BufferDecodeTimeOffset = 80;
+
+    /// <summary>The offset of a GstBuffer's duration in the pinned 64-bit GStreamer ABI.</summary>
+    internal const int BufferDurationOffset = 88;
+
+    /// <summary>The offset of a GstMessage's type, right after its 64-byte miniobject header.</summary>
+    internal const int MessageTypeOffset = 64;
+
     private const string CudaContextType = "gst.cuda.context";
 
     // Private constructor (Wall 1): only this class's own factory constructs it.
@@ -20,24 +34,24 @@ internal sealed class GstMedia : IGstMedia
     }
 
     /// <inheritdoc />
-    public nint NewPipeline(string name) => GstPipelineNative.NewPipeline(name);
+    public nint NewPipeline(string name) => GstNewPipeline(!string.IsNullOrEmpty(name) ? name : throw new ArgumentException("A pipeline needs a name.", nameof(name)));
 
     /// <inheritdoc />
-    public nint Bus(nint pipeline) => GstPipelineNative.GetBus(pipeline);
+    public nint Bus(nint pipeline) => GstGetBus(Required(pipeline));
 
     /// <inheritdoc />
-    public bool AddToPipeline(nint pipeline, nint element) => GstPipelineNative.AddElement(pipeline, element) != 0;
+    public bool AddToPipeline(nint pipeline, nint element) => GstAddElement(Required(pipeline), Required(element)) != 0;
 
     /// <inheritdoc />
-    public nint CreateElement(string factory, string plugin, string name) => GstRuntime.CreateElement(factory, plugin, name);
+    public nint CreateElement(string factory, string plugin, string name) => CreatePackagedElement(factory, plugin, name);
 
     /// <inheritdoc />
-    public bool Link(nint source, nint destination) => GstPipelineNative.Link(source, destination) != 0;
+    public bool Link(nint source, nint destination) => GstLink(Required(source), Required(destination)) != 0;
 
     /// <inheritdoc />
     public bool ConfigureLiveSource(nint source, string caps, ulong maximumBuffers)
     {
-        nint parsed = GstNative.CapsFromString(caps);
+        nint parsed = GstCapsFromString(caps);
         if (parsed == 0)
         {
             return false;
@@ -45,40 +59,50 @@ internal sealed class GstMedia : IGstMedia
 
         try
         {
-            GstPipelineNative.ConfigureLiveSource(source, parsed, maximumBuffers);
+            GstSetSourceCaps(source, parsed);
+            PropertySetEnum(source, "format", 3);
+            PropertySetBoolean(source, "is-live", true);
+            PropertySetBoolean(source, "block", false);
+            PropertySetBoolean(source, "do-timestamp", false);
+            PropertySetBoolean(source, "emit-signals", false);
+            PropertySetUInt64(source, "max-buffers", maximumBuffers);
+            PropertySetUInt64(source, "max-bytes", 0);
+            PropertySetUInt64(source, "max-time", 0);
             return true;
         }
         finally
         {
-            GstNative.UnrefMiniObject(parsed);
+            GstUnrefMiniObject(parsed);
         }
     }
 
     /// <inheritdoc />
-    public void SetInt(nint element, string name, int value) => GstProperties.SetInt(element, name, value);
+    public void SetInt(nint element, string name, int value) => PropertySetInt(element, name, value);
 
     /// <inheritdoc />
-    public void SetUInt(nint element, string name, uint value) => GstProperties.SetUInt(element, name, value);
+    public void SetUInt(nint element, string name, uint value) => PropertySetUInt(element, name, value);
 
     /// <inheritdoc />
-    public void SetBoolean(nint element, string name, bool value) => GstProperties.SetBoolean(element, name, value);
+    public void SetBoolean(nint element, string name, bool value) => PropertySetBoolean(element, name, value);
 
     /// <inheritdoc />
-    public uint? ReadUInt(nint instance, string name, bool requireReadOnly) => GstProperties.ReadUInt(instance, name, requireReadOnly);
+    public uint? ReadUInt(nint instance, string name, bool requireReadOnly) => PropertyReadUInt(instance, name, requireReadOnly);
 
     /// <inheritdoc />
-    public bool SetState(nint element, int state) => GstPipelineNative.SetState(element, state) != 0;
+    public bool SetState(nint element, int state) => GstSetState(Required(element), state) != 0;
 
     /// <inheritdoc />
-    public int GetState(nint element, out int current, ulong timeoutNanoseconds) => GstPipelineNative.GetState(element, out current, out _, timeoutNanoseconds);
+    public int GetState(nint element, out int current, ulong timeoutNanoseconds) => GstGetState(element, out current, out _, timeoutNanoseconds);
 
     /// <inheritdoc />
-    public ulong QueuedBuffers(nint source) => GstPipelineNative.QueuedBuffers(source);
+    public ulong QueuedBuffers(nint source) => GstQueuedBuffers(Required(source));
 
     /// <inheritdoc />
-    public int PushCudaFrame(nint source, ICudaFrame frame, ulong timestamp, ulong duration)
+    public int PushCudaFrame(nint source, ICudaFrame frame, ICudaDriver cuda, ulong timestamp, ulong duration)
     {
-        nint buffer = GstPipelineNative.NewBuffer();
+        ArgumentNullException.ThrowIfNull(frame);
+        ArgumentNullException.ThrowIfNull(cuda);
+        nint buffer = GstNewBuffer();
         if (buffer == 0)
         {
             throw new InvalidOperationException("GStreamer could not allocate a recording buffer.");
@@ -87,24 +111,24 @@ internal sealed class GstMedia : IGstMedia
         nint memory = 0;
         try
         {
-            memory = GstCudaMemory.Create(frame);
-            GstPipelineNative.AppendMemory(buffer, memory);
+            memory = WrapRgbaFrame(frame, cuda);
+            GstAppendMemory(buffer, memory);
             memory = 0;
-            GstPipelineNative.SetTiming(buffer, timestamp, duration);
+            SetTiming(buffer, timestamp, duration);
             nint submitted = buffer;
             buffer = 0;
-            return GstPipelineNative.PushBuffer(source, submitted);
+            return GstPushBuffer(source, submitted);
         }
         finally
         {
             if (buffer != 0)
             {
-                GstNative.UnrefMiniObject(buffer);
+                GstUnrefMiniObject(buffer);
             }
 
             if (memory != 0)
             {
-                GstNative.UnrefMiniObject(memory);
+                GstUnrefMiniObject(memory);
             }
         }
     }
@@ -118,7 +142,7 @@ internal sealed class GstMedia : IGstMedia
             throw new ArgumentOutOfRangeException(nameof(bytes), bytes, "The copy is larger than the samples.");
         }
 
-        nint buffer = GstPipelineNative.NewAllocatedBuffer(0, bytes, 0);
+        nint buffer = GstNewAllocatedBuffer(0, bytes, 0);
         if (buffer == 0)
         {
             throw new IOException("GStreamer could not allocate a recording audio buffer.");
@@ -127,58 +151,58 @@ internal sealed class GstMedia : IGstMedia
         try
         {
             // gst_buffer_fill copies into GStreamer's own memory before it returns.
-            if (GstPipelineNative.FillBuffer(buffer, 0, interleaved, bytes) != bytes)
+            if (GstFillBuffer(buffer, 0, interleaved, bytes) != bytes)
             {
                 throw new IOException("GStreamer could not fill a recording audio buffer.");
             }
 
-            GstPipelineNative.SetTiming(buffer, timestamp, duration);
+            SetTiming(buffer, timestamp, duration);
         }
         catch
         {
-            GstNative.UnrefMiniObject(buffer);
+            GstUnrefMiniObject(buffer);
             throw;
         }
 
         // gst_app_src_push_buffer takes the buffer whatever it returns.
-        return GstPipelineNative.PushBuffer(source, buffer);
+        return GstPushBuffer(source, buffer);
     }
 
     /// <inheritdoc />
-    public int EndStream(nint source) => GstPipelineNative.EndStream(source);
+    public int EndStream(nint source) => GstEndStream(Required(source));
 
     /// <inheritdoc />
-    public nint PopMessage(nint bus, ulong timeoutNanoseconds, uint types) => GstPipelineNative.PopBus(bus, timeoutNanoseconds, types);
+    public nint PopMessage(nint bus, ulong timeoutNanoseconds, uint types) => GstPopBus(Required(bus), timeoutNanoseconds, types);
 
     /// <inheritdoc />
-    public uint MessageType(nint message) => GstPipelineNative.MessageType(message);
+    public uint MessageType(nint message) => unchecked((uint)Marshal.ReadInt32(message, MessageTypeOffset));
 
     /// <inheritdoc />
     public string? ErrorText(nint message)
     {
-        GstPipelineNative.ParseError(message, out nint error, out nint debug);
+        GstParseError(message, out nint error, out nint debug);
         try
         {
-            return GstRuntime.ReadErrorText(error);
+            return ReadErrorText(error);
         }
         finally
         {
-            GstNative.Free(debug);
+            GstFree(debug);
         }
     }
 
     /// <inheritdoc />
-    public void ReleaseMessage(nint message) => GstNative.UnrefMiniObject(message);
+    public void ReleaseMessage(nint message) => GstUnrefMiniObject(Required(message));
 
     /// <inheritdoc />
-    public void Release(nint instance) => GstNative.Unref(instance);
+    public void Release(nint instance) => GstUnref(Required(instance));
 
     /// <inheritdoc />
     public IReadOnlyList<string> H264Factories(string inputCaps)
     {
-        nint input = GstNative.CapsFromString(inputCaps);
-        nint output = GstNative.CapsFromString("video/x-h264");
-        nint features = GstNative.GetPluginFeatures(GstNative.GetRegistry(), "nvcodec");
+        nint input = GstCapsFromString(inputCaps);
+        nint output = GstCapsFromString("video/x-h264");
+        nint features = GstGetPluginFeatures(GstGetRegistry(), "nvcodec");
         try
         {
             if (input == 0 || output == 0)
@@ -187,13 +211,13 @@ internal sealed class GstMedia : IGstMedia
             }
 
             var names = new List<string>();
-            nuint factoryType = GstNative.ElementFactoryType();
+            nuint factoryType = GstElementFactoryType();
             for (nint node = features; node != 0; node = Marshal.ReadIntPtr(node, 8))
             {
                 nint feature = Marshal.ReadIntPtr(node);
-                if (GObjectNative.IsInstance(feature, factoryType) != 0
-                    && GstNative.FactoryAcceptsInput(feature, input) != 0
-                    && GstNative.FactoryProducesOutput(feature, output) != 0)
+                if (GObjectIsInstance(feature, factoryType) != 0
+                    && GstFactoryAcceptsInput(feature, input) != 0
+                    && GstFactoryProducesOutput(feature, output) != 0)
                 {
                     names.Add(ReadName(feature));
                 }
@@ -205,25 +229,26 @@ internal sealed class GstMedia : IGstMedia
         {
             if (features != 0)
             {
-                GstNative.FreePluginFeatures(features);
+                GstFreePluginFeatures(features);
             }
 
             if (output != 0)
             {
-                GstNative.UnrefMiniObject(output);
+                GstUnrefMiniObject(output);
             }
 
             if (input != 0)
             {
-                GstNative.UnrefMiniObject(input);
+                GstUnrefMiniObject(input);
             }
         }
     }
 
     /// <inheritdoc />
-    public void ShareCudaContext(nint element, nint cudaContext)
+    public void ShareCudaContext(nint element, nint cudaContext, ICudaDriver cuda)
     {
-        nint context = GstNative.NewCudaContextMessage(cudaContext);
+        ArgumentNullException.ThrowIfNull(cuda);
+        nint context = cuda.NewContextMessage(cudaContext);
         if (context == 0)
         {
             throw new InvalidOperationException("GStreamer could not share the recording CUDA context.");
@@ -231,22 +256,22 @@ internal sealed class GstMedia : IGstMedia
 
         try
         {
-            GstNative.SetContext(element, context);
+            GstSetContext(element, context);
         }
         finally
         {
-            GstNative.UnrefMiniObject(context);
+            GstUnrefMiniObject(context);
         }
     }
 
     /// <inheritdoc />
-    public void RefSink(nint element) => _ = GstNative.RefSink(element);
+    public void RefSink(nint element) => _ = GstRefSink(Required(element));
 
     /// <inheritdoc />
     public bool QueryCudaContext(nint element, out nint cudaContext)
     {
         cudaContext = 0;
-        nint query = GstNative.NewContextQuery(CudaContextType);
+        nint query = GstNewContextQuery(CudaContextType);
         if (query == 0)
         {
             throw new InvalidOperationException("GStreamer could not allocate a CUDA context query.");
@@ -254,20 +279,20 @@ internal sealed class GstMedia : IGstMedia
 
         try
         {
-            if (GstNative.QueryElement(element, query) == 0)
+            if (GstQueryElement(element, query) == 0)
             {
                 return false;
             }
 
-            GstNative.ParseContextQuery(query, out nint context);
-            nint structure = context == 0 ? 0 : GstNative.ContextStructure(context);
-            nint value = structure == 0 ? 0 : GstNative.StructureValue(structure, CudaContextType);
-            cudaContext = value == 0 ? 0 : GObjectNative.GetObject(value);
+            GstParseContextQuery(query, out nint context);
+            nint structure = context == 0 ? 0 : GstContextStructure(context);
+            nint value = structure == 0 ? 0 : GstStructureValue(structure, CudaContextType);
+            cudaContext = value == 0 ? 0 : GObjectGetObject(value);
             return true;
         }
         finally
         {
-            GstNative.UnrefMiniObject(query);
+            GstUnrefMiniObject(query);
         }
     }
 
@@ -276,20 +301,58 @@ internal sealed class GstMedia : IGstMedia
     /// <returns>The adapter, as its interface.</returns>
     internal static IGstMedia Create(string baseDirectory)
     {
-        GstRuntime.Initialize(baseDirectory);
+        InitializeRuntime(baseDirectory);
         return new GstMedia();
+    }
+
+    // Every native handle a wrapper passes on must be a real one: a zero handle is a programming error caught here, not a
+    // crash inside the driver.
+    private static nint Required(nint handle, [CallerArgumentExpression(nameof(handle))] string? name = null) =>
+        handle != 0 ? handle : throw new ArgumentException("A native handle is required.", name);
+
+    // Writes only the public timestamp fields of a newly owned, writable GstBuffer, at their pinned 64-bit offsets.
+    private static void SetTiming(nint buffer, ulong timestamp, ulong duration)
+    {
+        Marshal.WriteInt64(buffer, BufferPresentationTimeOffset, unchecked((long)timestamp));
+        Marshal.WriteInt64(buffer, BufferDecodeTimeOffset, -1);
+        Marshal.WriteInt64(buffer, BufferDurationOffset, unchecked((long)duration));
+    }
+
+    // Describes the RGBA device frame (libgstvideo, owned here) and has the CUDA owner wrap it (libgstcuda).
+    private static nint WrapRgbaFrame(ICudaFrame frame, ICudaDriver cuda)
+    {
+        nint info = GstNewVideoInfo();
+        if (info == 0)
+        {
+            throw new InvalidOperationException("GStreamer could not allocate video metadata.");
+        }
+
+        try
+        {
+            int format = GstParseVideoFormat("RGBA");
+            if (format == 0 || GstSetVideoFormat(info, format, (uint)frame.Width, (uint)frame.Height) == 0)
+            {
+                throw new NotSupportedException("GStreamer could not describe the RGBA device frame.");
+            }
+
+            return cuda.WrapFrame(frame, info);
+        }
+        finally
+        {
+            GstFreeVideoInfo(info);
+        }
     }
 
     private static string ReadName(nint feature)
     {
-        nint name = GstNative.GetObjectName(feature);
+        nint name = GstGetObjectName(feature);
         try
         {
             return Marshal.PtrToStringUTF8(name) ?? throw new InvalidOperationException("GStreamer returned an unnamed encoder factory.");
         }
         finally
         {
-            GstNative.Free(name);
+            GstFree(name);
         }
     }
 }

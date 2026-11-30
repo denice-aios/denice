@@ -37,7 +37,7 @@ public sealed class LinuxCudaContextTests : IDisposable
         using LinuxCudaContext cuda = LinuxCudaContext.Create(_graphics, _driver);
 
         cuda.Context.Should().Be(FakeCudaDriver.ContextObject);
-        _driver.Calls.Should().Equal("Initialize", "GetGlDevice", "LoadGstCuda", "NewContext");
+        _driver.Calls.Should().Equal("Initialize", "GetGlDevices", "LoadGstCuda", "NewContext");
         cuda.OutstandingFrames.Should().Be(0);
     }
 

@@ -35,6 +35,9 @@ internal sealed class LinuxCudaContext : IDisposable
     /// <summary>Gets the borrowed GstCudaContext supplied to the encoder.</summary>
     internal nint Context => _context != 0 ? _context : throw new ObjectDisposedException(nameof(LinuxCudaContext));
 
+    /// <summary>Gets the CUDA owner, which also wraps this context's frames for GStreamer and creates its shared context.</summary>
+    internal ICudaDriver Driver => _driver;
+
     /// <summary>Gets the number of retained device allocations.</summary>
     internal int OutstandingFrames
     {
@@ -106,7 +109,8 @@ internal sealed class LinuxCudaContext : IDisposable
         ArgumentNullException.ThrowIfNull(driver);
         graphics.MakeCurrent();
         Require(driver.Initialize(), "initialize the CUDA driver");
-        Require(driver.GetGlDevice(out uint count, out int device), "identify the compositor CUDA device");
+        (int status, uint count, int device) = driver.GetGlDevices();
+        Require(status, "identify the compositor CUDA device");
         if (count != 1 || device < 0)
         {
             throw new NotSupportedException("CUDA recording requires one device matching the compositor GL context.");
@@ -202,7 +206,8 @@ internal sealed class LinuxCudaContext : IDisposable
     private void Pop()
     {
         nint expected = _driver.Handle(Context);
-        if (!_driver.Pop(out nint popped) || popped != expected)
+        nint popped = _driver.Pop();
+        if (popped == 0 || popped != expected)
         {
             _contextStackFailed = true;
             throw new InvalidOperationException("GStreamer could not restore the preceding CUDA context.");

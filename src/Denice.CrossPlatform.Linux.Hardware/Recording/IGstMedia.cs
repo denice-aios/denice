@@ -102,10 +102,11 @@ internal interface IGstMedia
     /// </summary>
     /// <param name="source">The appsrc.</param>
     /// <param name="frame">The device frame.</param>
+    /// <param name="cuda">The CUDA owner, which wraps the frame (libgstcuda).</param>
     /// <param name="timestamp">The presentation time in nanoseconds.</param>
     /// <param name="duration">The duration in nanoseconds.</param>
     /// <returns>The GstFlowReturn of the push.</returns>
-    int PushCudaFrame(nint source, ICudaFrame frame, ulong timestamp, ulong duration);
+    int PushCudaFrame(nint source, ICudaFrame frame, ICudaDriver cuda, ulong timestamp, ulong duration);
 
     /// <summary>
     /// Copies interleaved samples into a new timestamped buffer and pushes it; throws <see cref="IOException"/> when no
@@ -157,7 +158,8 @@ internal interface IGstMedia
     /// <summary>Supplies a GstCudaContext to an element as its gst.cuda.context.</summary>
     /// <param name="element">The element.</param>
     /// <param name="cudaContext">The GstCudaContext.</param>
-    void ShareCudaContext(nint element, nint cudaContext);
+    /// <param name="cuda">The CUDA owner, which creates the GstContext (libgstcuda).</param>
+    void ShareCudaContext(nint element, nint cudaContext, ICudaDriver cuda);
 
     /// <summary>Takes a full reference to a floating element.</summary>
     /// <param name="element">The element.</param>

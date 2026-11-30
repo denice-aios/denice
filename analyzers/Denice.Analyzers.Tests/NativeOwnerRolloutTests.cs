@@ -13,8 +13,8 @@ namespace Denice.Analyzers.Tests;
 
 /// <summary>
 /// The per-assembly enforcement switch for the native owner table and DN0105: off for the per-OS libraries, the Windows
-/// and Linux <c>.Hardware</c> assemblies and the per-OS spec test assembly (which still hold native code and keep
-/// <see cref="DesktopNativeInterop"/>), on for the macOS hardware assembly (step 4) and for every other assembly, the
+/// <c>.Hardware</c> assembly and the per-OS spec test assembly (which still hold native code and keep
+/// <see cref="DesktopNativeInterop"/>), on for the macOS and Linux hardware assemblies (step 4) and for every other assembly, the
 /// <c>*.Native</c> owner assemblies included. Run with the production analyzers.
 /// </summary>
 public class NativeOwnerRolloutTests
@@ -40,7 +40,7 @@ public class NativeOwnerRolloutTests
     {
         Assert.Equal(Switched, NativeOwnerRollout.All.Select(rollout => rollout.AssemblyName));
         Assert.Equal(
-            ["Denice.CrossPlatform.MacOS.Hardware"],
+            ["Denice.CrossPlatform.MacOS.Hardware", "Denice.CrossPlatform.Linux.Hardware"],
             NativeOwnerRollout.All.Where(rollout => rollout.IsEnforced).Select(rollout => rollout.AssemblyName));
     }
 
@@ -55,12 +55,14 @@ public class NativeOwnerRolloutTests
     [InlineData("Denice.CrossPlatform.Linux.Native", true)]
     [InlineData("Denice.CrossPlatform.MacOS.Native", true)]
     [InlineData("Denice.CrossPlatform.MacOS.Hardware", true)]
+    [InlineData("Denice.CrossPlatform.Linux.Hardware", true)]
+    [InlineData("Denice.CrossPlatform.Linux", false)]
     public void IsEnforcedIn_FollowsTheAssemblysSwitch(string assemblyName, bool enforced) =>
         Assert.Equal(enforced, NativeOwnerRollout.IsEnforcedIn(CSharpCompilation.Create(assemblyName)));
 
     [Theory]
     [InlineData("Denice.CrossPlatform.MacOS")]
-    [InlineData("Denice.CrossPlatform.Linux.Hardware")]
+    [InlineData("Denice.CrossPlatform.Windows.Hardware")]
     [InlineData("Denice.CrossPlatform.Tests")]
     public async Task NotEnforced_NeitherRuleReportsTheNewShapes(string assemblyName)
     {
@@ -76,6 +78,7 @@ public class NativeOwnerRolloutTests
     [InlineData("Denice.Tests")]
     [InlineData("Denice.CrossPlatform.MacOS.Hardware")]
     [InlineData("Denice.CrossPlatform.MacOS.Native")]
+    [InlineData("Denice.CrossPlatform.Linux.Hardware")]
     public async Task Enforced_BothRulesReportTheNewShapes(string assemblyName)
     {
         string source = Subject(string.Empty, NativeShapes);

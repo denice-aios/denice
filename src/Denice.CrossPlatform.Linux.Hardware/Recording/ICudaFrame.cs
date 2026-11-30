@@ -5,7 +5,7 @@ namespace Denice.CrossPlatform.Linux.Hardware.Recording;
 /// <summary>
 /// One owned device-only RGBA allocation, as GStreamer's CUDA memory wrapper sees it: where it is, and the ownership
 /// hand-over the wrapper drives. The recorder's CUDA context implements it and owns every ownership decision; the
-/// wrapper (<see cref="GstCudaMemory"/>) only calls these steps around the native transfer.
+/// wrapper (<see cref="ICudaDriver.WrapFrame"/>) only calls these steps around the native transfer.
 /// </summary>
 internal interface ICudaFrame
 {
