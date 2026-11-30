@@ -57,6 +57,9 @@ case "$SOURCE" in
       "$LAYOUT/versions/$VERSION/SHA256SUMS"
     ( cd "$LAYOUT" && zip -q -r -X -y "$ZIP" "$LOADER" versions )
     ( cd "$WORK" && { command -v sha256sum >/dev/null && sha256sum "$(basename "$ZIP")" || shasum -a 256 "$(basename "$ZIP")"; } > "$ZIP.sha256" )
+    # The layout must be on a release channel (-internal, -pre-release or stable), as install.sh installs nothing else;
+    # CI builds an -internal copy for pull-request and working runs ("Build the install-test layout" in ci.yml).
+    case "$VERSION" in *-internal+*|*-pre-release+*) ;; *-*) fail "$VERSION is not on a release channel; install.sh refuses it" ;; esac
     install_denice() { PATH="$FAKE_COSIGN_DIR:$PATH" sh "$SCRIPT" --from "$ZIP"; }
     ;;
 esac
@@ -68,6 +71,8 @@ case "$RID" in
   *)     SETTINGS="$HOME/.config/denice" ;;
 esac
 mkdir -p "$SETTINGS" && printf 'updates.enabled: false\n' > "$SETTINGS/settings.yaml"
+# An internal build is offered only on the internal update channel.
+case "$TAG" in *-internal) printf 'updates.channel: internal\n' >> "$SETTINGS/settings.yaml" ;; esac
 
 if [ -z "$TAG" ]; then
   case "$RID" in osx-*)

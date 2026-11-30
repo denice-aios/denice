@@ -56,9 +56,13 @@ REPO="denice-aios/denice"
 # github-limit "c"; src/Denice.Updates/UpdateService.cs ReleasesUrl reads the same file).
 LIST_URL="${DENICE_INSTALL_LIST_URL:-https://github.com/$REPO/releases/download/release-list/releases.json}"
 
-# The release signer, exactly as Denice Runtime pins it (src/Denice.Updates/ReleaseSignature.cs DeniceWorkflowPattern
-# and GitHubActionsIssuer; eng/install/test-install.sh checks the two stay equal).
-SIGNER_IDENTITY='^https://github\.com/denice-aios/denice/\.github/workflows/ci\.yml@refs/heads/(dev|main)$'
+# The release signers, exactly as Denice Runtime pins them (src/Denice.Updates/ReleaseSignature.cs
+# AnyReleaseWorkflowPattern, WorkflowPatternFor and GitHubActionsIssuer; eng/install/test-install.sh checks they stay
+# equal). The release list may be signed by the release workflow on any release branch; each release only by the
+# branch that releases its channel (Tim, 2026-11-29): an -internal build by fast, a -pre-release by dev, a stable
+# release by main.
+SIGNER_START='^https://github\.com/denice-aios/denice/\.github/workflows/ci\.yml@refs/heads/'
+LIST_SIGNER_IDENTITY="${SIGNER_START}(fast|dev|main)\$"
 SIGNER_ISSUER='https://token.actions.githubusercontent.com'
 # The cosign CI signs with (.github/workflows/ci.yml cosign-release), downloaded when no usable cosign is installed.
 COSIGN_VERSION="3.1.3"
@@ -89,7 +93,7 @@ verified first: the checksums of all its files and their cosign signature by Den
 cosign 3.0.4 or newer when installed; otherwise it downloads Sigstore's cosign (about 140 MB) for this one check and
 deletes it. Nothing is installed when a check fails or cosign is unavailable.
 
-  (no option)          install the newest Denice release (pre-releases included)
+  (no option)          install the newest Denice release (pre-releases included; internal builds need --version)
   --version <version>  install that version, e.g. 0.1.108520000-pre-release or 0.1.108520000-pre-release+abc1234
   --from <zip>         install from a downloaded release zip (denice-v<version>-<rid>.zip); a .zip.sha256 file
                        beside it is checked when present
@@ -370,14 +374,27 @@ run_cosign() {
     else TUF_ROOT="$tmp/sigstore" "$cosign" "$@"; fi
 }
 
-# verify_signed <file> <refusal>: <file> must be signed by Denice's release workflow (<file>.cosign.bundle); otherwise
-# the install is refused with <refusal>.
+# verify_signed <file> <identity> <refusal>: <file> must be signed by Denice's release workflow with the signer
+# <identity> (<file>.cosign.bundle); otherwise the install is refused with <refusal>.
 verify_signed() {
-    run_cosign verify-blob --certificate-identity-regexp "$SIGNER_IDENTITY" \
+    run_cosign verify-blob --certificate-identity-regexp "$2" \
         --certificate-oidc-issuer "$SIGNER_ISSUER" --bundle "$1.cosign.bundle" "$1" > "$tmp/cosign.log" 2>&1 || {
         sed 's/^/  cosign: /' "$tmp/cosign.log" >&2
-        refuse "$2"
+        refuse "$3"
     }
+}
+
+# release_signer <version>: the signer identity of the one branch that releases <version>'s channel; refuses a version
+# on no release channel (a pull-request or working build).
+release_signer() {
+    channel="$(printf '%s' "${1%%+*}" | sed -n 's/^[0-9]*\.[0-9]*\.[0-9]*-//p')"
+    case "${1%%+*}" in *-*) ;; *) channel="" ;; esac
+    case "$channel" in
+        internal) printf '%sfast$' "$SIGNER_START" ;;
+        pre-release) printf '%sdev$' "$SIGNER_START" ;;
+        "") printf '%smain$' "$SIGNER_START" ;;
+        *) refuse "$1 is not on a release channel (internal, pre-release or stable), so no release workflow signs it" ;;
+    esac
 }
 
 # Checks the unpacked release <root> holding versions/$version: SHA256SUMS, its cosign signature, the loader copy.
@@ -386,10 +403,11 @@ verify_release() {
     check_version_sums "$vdir"
     diff -r "$1/$loader_name" "$vdir/$loader_name" > /dev/null 2>&1 \
         || refuse "the loader $loader_name at the top of the release differs from the one in versions/$version"
+    signer="$(release_signer "$version")" || exit 1
     find_cosign
-    verify_signed "$vdir/SHA256SUMS" "the release's cosign signature is not a valid signature by Denice's release workflow"
+    verify_signed "$vdir/SHA256SUMS" "$signer" "the release's cosign signature is not a valid signature by Denice's release workflow for its channel"
     rm -rf "$tmp/cosign" "$tmp/cosign-home"
-    say "signature verified: signed by Denice's release workflow ($SIGNER_IDENTITY)"
+    say "signature verified: signed by Denice's release workflow ($signer)"
 }
 
 # ---------------------------------------------------------------- get the release zip
@@ -405,7 +423,7 @@ else
     curl -fsSL -o "$tmp/releases.json.cosign.bundle" "$LIST_URL.cosign.bundle" \
         || refuse "cannot read the release list's signature from $LIST_URL.cosign.bundle"
     find_cosign
-    verify_signed "$tmp/releases.json" "the release list is not signed by Denice's release workflow"
+    verify_signed "$tmp/releases.json" "$LIST_SIGNER_IDENTITY" "the release list is not signed by Denice's release workflow"
     say "release list verified: signed by Denice's release workflow"
     # The release list is newest first. Keep the download links of releases that are not drafts, in order; GitHub
     # writes each release's "draft" field before its assets.
@@ -418,6 +436,10 @@ else
         case "$name" in "denice-v"*"-$rid.zip") ;; *) continue ;; esac
         if [ -n "$want_version" ]; then
             case "$name" in "denice-v$want_version-$rid.zip"|"denice-v$want_version+"*"-$rid.zip") ;; *) continue ;; esac
+        else
+            # Without --version: pre-releases and stable releases only; an internal build needs --version.
+            v="${name#denice-v}"; v="${v%-"$rid".zip}"; v="${v%%+*}"
+            case "$v" in *-pre-release) ;; *-*) continue ;; esac
         fi
         grep -qxF "$url.sha256" "$tmp/urls" || continue   # releases without a checksum file use an older layout
         zip_url="$url"; zip_name="$name"; break
