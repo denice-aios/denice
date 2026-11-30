@@ -57,6 +57,9 @@ internal sealed class FakeSkiaGpu : ISkiaGpu
     }
 
     /// <inheritdoc />
+    public SKSurface? WrapTextureFramebuffer(int width, int height) => WrapFramebuffer(width, height);
+
+    /// <inheritdoc />
     public bool DrawTexture(uint texture, int width, int height, Action<SKImage> draw)
     {
         ArgumentNullException.ThrowIfNull(draw);

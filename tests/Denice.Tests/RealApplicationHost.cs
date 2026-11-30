@@ -14,12 +14,16 @@ namespace Denice.Tests;
 internal sealed class RealApplicationHost : IApplicationHost, IAsyncDisposable
 {
     private readonly IApplicationHost _real;
+    private readonly Task _startGate;
+    private readonly TimeProvider _clock;
     private readonly ConcurrentQueue<Attempt> _attempts = new();
     private int _started;
 
-    private RealApplicationHost(IApplicationHost real)
+    private RealApplicationHost(IApplicationHost real, Task startGate, TimeProvider clock)
     {
         _real = real;
+        _startGate = startGate;
+        _clock = clock;
     }
 
     /// <summary>Gets the number of start attempts so far.</summary>
@@ -31,6 +35,8 @@ internal sealed class RealApplicationHost : IApplicationHost, IAsyncDisposable
     /// <inheritdoc />
     public async Task<IRunningApplication> StartAsync(ApplicationEndpoints endpoints, CancellationToken cancellation)
     {
+        // Bounded by the caller's cancellation (the supervisor's attempt limit), not by a timeout of its own.
+        await _startGate.WaitAsync(Timeout.InfiniteTimeSpan, _clock, cancellation).ConfigureAwait(false);
         Interlocked.Increment(ref _started);
         var attempt = Attempt.Wrap(await _real.StartAsync(endpoints, cancellation).ConfigureAwait(false));
         _attempts.Enqueue(attempt);
@@ -54,7 +60,17 @@ internal sealed class RealApplicationHost : IApplicationHost, IAsyncDisposable
     /// <summary>Creates a host of real servers on a given clock, which bounds their health probes and closing handshakes.</summary>
     /// <param name="clock">The servers' clock; the real clock for a fixture that runs in real time.</param>
     /// <returns>The host.</returns>
-    internal static RealApplicationHost Create(TimeProvider clock) => new(new ApplicationServer.Host(clock));
+    internal static RealApplicationHost Create(TimeProvider clock) => Create(clock, Task.CompletedTask);
+
+    /// <summary>
+    /// Creates a host of real servers on a given clock whose attempts start only once a gate has completed, so a fixture can
+    /// finish attaching its observers before the supervisor can publish the first address. The supervisor's own attempt
+    /// limit still bounds the wait.
+    /// </summary>
+    /// <param name="clock">The servers' clock; the real clock for a fixture that runs in real time.</param>
+    /// <param name="startGate">Completes when attempts may start; once complete, every later attempt starts at once.</param>
+    /// <returns>The host.</returns>
+    internal static RealApplicationHost Create(TimeProvider clock, Task startGate) => new(new ApplicationServer.Host(clock), startGate, clock);
 
     /// <summary>One real server attempt; disposal reaches the real server exactly once, whoever asks first.</summary>
     internal sealed class Attempt : IRunningApplication

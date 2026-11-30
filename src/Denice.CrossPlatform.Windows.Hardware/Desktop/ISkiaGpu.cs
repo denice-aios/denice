@@ -24,11 +24,20 @@ internal interface ISkiaGpu : IDisposable
     /// <summary>Submits pending GPU drawing and waits until the GPU has completed it.</summary>
     void FlushAndWait();
 
-    /// <summary>Wraps the current surface's default framebuffer (RGBA8, origin at the bottom left) for drawing.</summary>
+    /// <summary>Wraps the current window surface's default framebuffer (RGBA8, origin at the bottom left) for drawing.</summary>
     /// <param name="width">The pixel width.</param>
     /// <param name="height">The pixel height.</param>
     /// <returns>The caller-owned surface, or <see langword="null"/> when Skia could not wrap the framebuffer.</returns>
     SKSurface? WrapFramebuffer(int width, int height);
+
+    /// <summary>
+    /// Wraps the current D3D11-texture pbuffer's default framebuffer (RGBA8, origin at the top left) for drawing: ANGLE
+    /// stores GL row 0 of that pbuffer in D3D row 0, so its rows stay top-down for the texture's readers.
+    /// </summary>
+    /// <param name="width">The pixel width.</param>
+    /// <param name="height">The pixel height.</param>
+    /// <returns>The caller-owned surface, or <see langword="null"/> when Skia could not wrap the framebuffer.</returns>
+    SKSurface? WrapTextureFramebuffer(int width, int height);
 
     /// <summary>Wraps an RGBA8 GLES texture (origin at the top left) as an image for the duration of <paramref name="draw"/>.</summary>
     /// <param name="texture">The GLES texture name.</param>
