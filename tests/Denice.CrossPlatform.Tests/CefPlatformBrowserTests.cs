@@ -17,7 +17,9 @@ namespace Denice.CrossPlatform.Tests;
 public sealed class CefPlatformBrowserTests : IDisposable
 {
     private static readonly Uri Page = new("http://127.0.0.1:5000/app#start");
-    private readonly TimeProvider _clock = SystemServicesBuilder.Real().Build().Clock;
+
+    // Short waits end at once on a clock that stands still, so the mixer's first-cycle wait never times out on a slow host.
+    private readonly InstantWaitClock _clock = InstantWaitClock.Create();
     private readonly FakeChromiumRuntime _runtime = new();
     private readonly SinkLog _audioLog = new();
     private readonly PopupLog _frames = new();

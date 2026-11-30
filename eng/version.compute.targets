@@ -85,6 +85,7 @@
     <PropertyGroup>
       <_AgHash Condition="'$(_AgGitRc)' != '0' or '$(_AgHash)' == ''">local</_AgHash>
       <_AgPre Condition="'$(DeniceChannel)' == 'dev'">-pre-release</_AgPre>
+      <_AgPre Condition="'$(DeniceChannel)' == 'fast'">-internal</_AgPre>
       <_AgTag>$(DeniceMajorMinor).$(_AgCombined)$(_AgPre)</_AgTag>
       <_AgVersion>$(_AgTag)+$(_AgHash)</_AgVersion>
     </PropertyGroup>

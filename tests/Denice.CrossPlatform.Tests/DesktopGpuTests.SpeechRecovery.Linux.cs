@@ -234,7 +234,6 @@ public sealed partial class DesktopGpuTests
     /// before the desktop starts, bounded at 10 s, so a missing server fails the case at once with its reason.
     /// </summary>
     /// <returns>Why the precondition fails, or null.</returns>
-    [SuppressMessage("Denice.Architecture", "DN0011", Justification = "This hardware fixture checks the test host's PulseAudio with its pactl; no product process interface exists.")]
     private static string? PulseServerMissing(ISystemServices services)
     {
         string? server = services.Environment.GetEnvironmentVariable("PULSE_SERVER");
@@ -243,12 +242,10 @@ public sealed partial class DesktopGpuTests
             return "PULSE_SERVER is not set: the fixture job must start a user PulseAudio with a null sink and export PULSE_SERVER before this case runs.";
         }
 
-        var start = new System.Diagnostics.ProcessStartInfo("pactl") { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
-        start.ArgumentList.Add("info");
-        System.Diagnostics.Process process;
+        ITestProcess process;
         try
         {
-            process = System.Diagnostics.Process.Start(start) ?? throw new InvalidOperationException("pactl did not start.");
+            process = TestProcess.Start(new TestProcessStart("pactl", ["info"], [], RedirectInput: false, RedirectOutput: true, RedirectError: true));
         }
         catch (System.ComponentModel.Win32Exception missing)
         {
@@ -257,17 +254,22 @@ public sealed partial class DesktopGpuTests
 
         using (process)
         {
-            Task<string> answer = process.StandardOutput.ReadToEndAsync();
-            Task<string> errors = process.StandardError.ReadToEndAsync();
-            if (!process.WaitForExit(TimeSpan.FromSeconds(10)))
+            Task<string> answer = FixtureChildProcess.ReadTextAsync(process.StandardOutput);
+            Task<string> errors = FixtureChildProcess.ReadTextAsync(process.StandardError);
+            int exitCode;
+            try
             {
-                process.Kill();
+                exitCode = process.WaitForExitAsync(TimeSpan.FromSeconds(10), services.Clock).GetAwaiter().GetResult();
+            }
+            catch (TimeoutException)
+            {
+                process.Kill(entireTree: false);
                 return "pactl info did not answer within 10 s for PULSE_SERVER=" + server + ".";
             }
 
-            if (process.ExitCode != 0)
+            if (exitCode != 0)
             {
-                return string.Create(CultureInfo.InvariantCulture, $"pactl info failed (exit {process.ExitCode}) for PULSE_SERVER={server}: {errors.GetAwaiter().GetResult().Trim()}");
+                return string.Create(CultureInfo.InvariantCulture, $"pactl info failed (exit {exitCode}) for PULSE_SERVER={server}: {errors.GetAwaiter().GetResult().Trim()}");
             }
 
             FixtureChildProcess.Stage(services, "PulseAudio at PULSE_SERVER=" + server + ": " + answer.GetAwaiter().GetResult().Split('\n').FirstOrDefault(line => line.StartsWith("Server Name", StringComparison.Ordinal)));

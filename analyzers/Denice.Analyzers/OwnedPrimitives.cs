@@ -1,6 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System.Collections.Immutable;
+using System.Linq;
 using Microsoft.CodeAnalysis;
 
 namespace Denice.Analyzers;
@@ -114,27 +115,29 @@ internal static class OwnedPrimitives
         (KnownNamespaces.SystemReflection, "AssemblyInformationalVersionAttribute"),
         (KnownNamespaces.SystemReflection, "AssemblyFileVersionAttribute"));
 
-    // Process launching (was DN0013): System.Diagnostics.Process and ProcessStartInfo are owned by the one class that
-    // implements IHelperProcess in the Linux implementation library — the running bundled helper, started only by name from
-    // the installation's helper directory through IPlatformHelperProcesses (linux-speech-route) — and banned everywhere
-    // else, the macOS and Windows libraries included: a helper there widens this owner with its own approval.
+    // Process launching (was DN0013): System.Diagnostics.Process and ProcessStartInfo have two owners, each one class in one
+    // assembly. The class implementing IHelperProcess in the Linux implementation library is the running bundled helper,
+    // started only by name from the installation's helper directory through IPlatformHelperProcesses (linux-speech-route).
+    // The class implementing ITestProcess in Denice.TestHelpers starts the test fixtures' own processes; DN0018 keeps every
+    // shipping assembly from referencing Denice.TestHelpers, so that owner never reaches the product. Process is banned
+    // everywhere else, the macOS and Windows libraries included: a helper there widens these owners with its own approval.
     private static readonly ImmutableArray<(string Namespace, string Name)> ProcessTypes = ImmutableArray.Create(
         (KnownNamespaces.SystemDiagnostics, "Process"),
         (KnownNamespaces.SystemDiagnostics, "ProcessStartInfo"));
 
-    // The owner of process launching: the class implementing IHelperProcess, compiled into the Linux implementation library.
-    private static readonly ImmutableArray<(string Namespace, string Name)> HelperProcessOwner =
-        ImmutableArray.Create((KnownNamespaces.DeniceAbstractionsContracts, "IHelperProcess"));
-
-    // The assembly gate for process launching: the Linux implementation library only. Cached so no delegate is allocated per
-    // analyzed operation.
-    private static readonly Func<Compilation, bool> InLinux = OwnerClass.InAssembly(CrossPlatformBoundary.LinuxName);
-
-    // The redirected standard streams of a helper are reached as their underlying pipes: only BaseStream, and only on the
-    // two text wrappers Process hands out for them. Every other member of those wrappers stays banned everywhere.
+    // The redirected standard streams Process hands out are these two text wrappers. They are owned wholesale with process
+    // launching, by the same two owner classes, so an owner reaches the underlying pipe through BaseStream; outside those
+    // classes every member of both stays banned everywhere, as the other stream types are.
     private static readonly ImmutableArray<(string Namespace, string Name)> RedirectedStreamWrapperTypes = ImmutableArray.Create(
         (KnownNamespaces.SystemIO, "StreamReader"),
         (KnownNamespaces.SystemIO, "StreamWriter"));
+
+    // The two process owners: the IHelperProcess class in the Linux implementation library and the ITestProcess class in
+    // Denice.TestHelpers (whose namespace is its assembly name). Built once, so no rows or gates are allocated per
+    // analyzed operation.
+    private static readonly OwnedPrimitive ProcessOwners = OwnedPrimitive.OwnedByRows(ImmutableArray.Create(
+        OwnerRow.Of(KnownNamespaces.DeniceAbstractionsContracts, "IHelperProcess", OwnerClass.InAssembly(CrossPlatformBoundary.LinuxName)),
+        OwnerRow.Of(TestAssembly.TestHelpersName, "ITestProcess", OwnerClass.InAssembly(TestAssembly.TestHelpersName))));
 
     /// <summary>
     /// Resolves the single owner of a raw OS/CLR primitive reference, or <see langword="null"/> when the reference is
@@ -150,15 +153,16 @@ internal static class OwnedPrimitives
         // a carved-out member") falls through the chain and — because no later family's types match — stays null.
         return ResolveInfoTypes(type)
             ?? ResolveFileAndDirectory(member, type)
-            ?? ResolveStreamsAndEnumeration(member, type)
+            ?? ResolveStreamsAndEnumeration(type)
             ?? ResolveEnvironmentAndReflection(member, type)
             ?? ResolveRandomness(member, type)
             ?? ResolveConsoleProcess(type);
     }
 
     /// <summary>
-    /// Builds a short, actionable owner label for the diagnostic message: the single owning interface's name, or
-    /// "no owner (grow an owned interface first)" for a primitive banned everywhere.
+    /// Builds a short, actionable owner label for the diagnostic message: every owner class, joined with "or" (one for
+    /// most primitives, two for process launching), or "no owner (grow an owned interface first)" for a primitive banned
+    /// everywhere.
     /// </summary>
     /// <param name="owned">The resolved owner.</param>
     /// <returns>The owner label for the diagnostic message.</returns>
@@ -166,7 +170,7 @@ internal static class OwnedPrimitives
     {
         return owned.Rows.IsEmpty
             ? "no owner (grow an owned interface first)"
-            : OwnerClass.Label(owned.Rows[0]);
+            : string.Join(" or ", owned.Rows.Select(OwnerClass.Label));
     }
 
     // The *Info family, owned wholesale by the wrapper interfaces (fileinfo-abstraction-stays-in-ag0011): raw
@@ -220,13 +224,13 @@ internal static class OwnedPrimitives
     }
 
     // The stream, watcher, and drive System.IO types and every System.IO.Enumeration type: no owning interface, so
-    // banned everywhere until an interface is grown (was DN0011's no-owner set) — except BaseStream on the two text
-    // wrappers, the helper's redirected standard streams, owned with process launching by the IHelperProcess class.
-    private static OwnedPrimitive? ResolveStreamsAndEnumeration(ISymbol member, INamedTypeSymbol type)
+    // banned everywhere until an interface is grown (was DN0011's no-owner set) — except the two text wrappers of a
+    // process's redirected standard streams, owned wholesale with process launching by the two process owner classes.
+    private static OwnedPrimitive? ResolveStreamsAndEnumeration(INamedTypeSymbol type)
     {
-        if (string.Equals(member.Name, "BaseStream", StringComparison.Ordinal) && WellKnownType.IsAnyOf(type, RedirectedStreamWrapperTypes))
+        if (WellKnownType.IsAnyOf(type, RedirectedStreamWrapperTypes))
         {
-            return OwnedPrimitive.OwnedBy(HelperProcessOwner, InLinux);
+            return ProcessOwners;
         }
 
         return WellKnownType.IsAnyOf(type, FilesystemMembers.StreamWatcherAndDriveTypes)
@@ -315,7 +319,8 @@ internal static class OwnedPrimitives
         return null;
     }
 
-    // System.Console → IConsole ; Process → the IHelperProcess class in the Linux implementation library.
+    // System.Console → IConsole ; Process → the IHelperProcess class in the Linux implementation library or the
+    // ITestProcess class in Denice.TestHelpers.
     private static OwnedPrimitive? ResolveConsoleProcess(INamedTypeSymbol type)
     {
         if (WellKnownType.Is(type, KnownNamespaces.System, "Console"))
@@ -324,7 +329,7 @@ internal static class OwnedPrimitives
         }
 
         return WellKnownType.IsAnyOf(type, ProcessTypes)
-            ? OwnedPrimitive.OwnedBy(HelperProcessOwner, InLinux)
+            ? ProcessOwners
             : (OwnedPrimitive?)null;
     }
 }

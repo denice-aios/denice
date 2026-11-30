@@ -31,6 +31,8 @@
 #                                      gate (no GPU runner), report it as NOT COUNTED.
 #                                      Denice.CrossPlatform.Linux.Native (the X11 display, PulseAudio and ALSA owners) is
 #                                      gated with it: its calls need the display and audio server only the GPU run has.
+#   the shared POSIX implementation    Denice.CrossPlatform.Posix at 75% on the four POSIX targets (osx-*, linux-*), from
+#                                      the ordinary reports (core-layering design, step 13). Windows does not build it.
 # Temporary floors (Tim, 2026-11-29, approved as written): "enforce platform coverage floors Linux 40% both
 # architectures, Windows 55% both architectures; Mac and aggregate remain 75%. Remove branch-dependent NOT EVALUATED
 # exemptions so numeric gates are enforced." Restoring 75% per architecture is tracked in issue #19 (Linux) and
@@ -82,8 +84,13 @@ while [ "$#" -gt 0 ]; do
 done
 [ -n "$TARGET" ] && [ -n "$REPORT_ARG" ] || usage
 
+# The shared POSIX implementation the macOS and Linux libraries both reference — gated at $MIN on the four POSIX targets
+# only (Windows does not build it).
+POSIX_SHARED=Denice.CrossPlatform.Posix
+
 # The six targets: each one's per-OS implementation and its floor (temporary 55% Windows / 40% Linux, issues #20, #19),
-# and its OS's hardware assembly with whether this target's run has GPU hardware to count it (HARDWARE_COUNTED).
+# its OS's hardware assembly with whether this target's run has GPU hardware to count it (HARDWARE_COUNTED), and the
+# shared POSIX implementation where the target builds it.
 # HARDWARE is a space-separated list: the OS's device-backed assemblies, each gated on its own. HARDWARE_COUNTED is yes,
 # no, or with-hardware-report (counted only when a GPU run's hardware coverage is merged).
 MAC_DEVICE_BACKED=(Denice.CrossPlatform.MacOS.Hardware Denice.CrossPlatform.MacOS.Native)
@@ -93,11 +100,11 @@ LINUX_DEVICE_BACKED=(Denice.CrossPlatform.Linux.Hardware Denice.CrossPlatform.Li
 WINDOWS_OWNER_NATIVE=Denice.CrossPlatform.Windows.Native
 HARDWARE="" HARDWARE_MIN=$MIN HARDWARE_COUNTED=no OWNER_NATIVE=""
 case "$TARGET" in
-  osx-arm64) PER_OS=Denice.CrossPlatform.MacOS; PER_OS_MIN=$MIN; HARDWARE="${MAC_DEVICE_BACKED[*]}"; HARDWARE_COUNTED=yes ;;
-  osx-x64) PER_OS=Denice.CrossPlatform.MacOS; PER_OS_MIN=60.47; HARDWARE="${MAC_DEVICE_BACKED[*]}" ;;
-  win-x64|win-arm64) PER_OS=Denice.CrossPlatform.Windows; PER_OS_MIN=55; HARDWARE="${WINDOWS_DEVICE_BACKED[*]}"; OWNER_NATIVE=$WINDOWS_OWNER_NATIVE ;;
-  linux-x64) PER_OS=Denice.CrossPlatform.Linux; PER_OS_MIN=40; HARDWARE="${LINUX_DEVICE_BACKED[*]}"; HARDWARE_COUNTED=with-hardware-report ;;
-  linux-arm64) PER_OS=Denice.CrossPlatform.Linux; PER_OS_MIN=40; HARDWARE="${LINUX_DEVICE_BACKED[*]}" ;;
+  osx-arm64) PER_OS=Denice.CrossPlatform.MacOS; PER_OS_MIN=$MIN; HARDWARE="${MAC_DEVICE_BACKED[*]}"; HARDWARE_COUNTED=yes; POSIX=$POSIX_SHARED ;;
+  osx-x64) PER_OS=Denice.CrossPlatform.MacOS; PER_OS_MIN=60.47; HARDWARE="${MAC_DEVICE_BACKED[*]}"; POSIX=$POSIX_SHARED ;;
+  win-x64|win-arm64) PER_OS=Denice.CrossPlatform.Windows; PER_OS_MIN=55; HARDWARE="${WINDOWS_DEVICE_BACKED[*]}"; OWNER_NATIVE=$WINDOWS_OWNER_NATIVE; POSIX="" ;;
+  linux-x64) PER_OS=Denice.CrossPlatform.Linux; PER_OS_MIN=40; HARDWARE="${LINUX_DEVICE_BACKED[*]}"; HARDWARE_COUNTED=with-hardware-report; POSIX=$POSIX_SHARED ;;
+  linux-arm64) PER_OS=Denice.CrossPlatform.Linux; PER_OS_MIN=40; HARDWARE="${LINUX_DEVICE_BACKED[*]}"; POSIX=$POSIX_SHARED ;;
   *) echo "::error::coverage-gate: unknown target '$TARGET'." >&2; usage ;;
 esac
 
@@ -127,16 +134,17 @@ command -v python3 >/dev/null 2>&1 || PYTHON="python"
 
 # Counted-set consistency self-check (decision counted-set-consistency-check). Every instrumented product assembly must
 # be gated SOMEWHERE, or it is measured and then silently ignored (under-measured). Parse the .runsettings <Include>
-# set, split it into the per-OS implementations (the .MacOS/.Linux/.Windows suffix, each gated on its own targets) and
-# everything else, and assert "everything else" is exactly the AGGREGATE list — so the instrumented set equals the union
-# of the aggregate-gated set and the per-OS-gated set. Runs before any report work so a drift fails the gate fast, with
+# set, split it into the per-OS implementations (the .MacOS/.Linux/.Windows suffix, each gated on its own targets), the
+# shared POSIX implementation (gated on the POSIX targets) and everything else, and assert "everything else" is exactly
+# the AGGREGATE list and the shared POSIX implementation is instrumented — so the instrumented set equals the union of
+# the aggregate-gated set, the per-OS-gated set and the POSIX-gated set. Runs before any report work so a drift fails the gate fast, with
 # no coverage run needed. This is the direction the report-presence check does NOT catch (that one fails on a gated but
 # un-instrumented assembly; this fails on an instrumented but un-gated one).
 RUNSETTINGS="$REPO_ROOT/.runsettings"
-"$PYTHON" - "$RUNSETTINGS" "${AGGREGATE[*]}" "${HARDWARE_GATED[*]}" <<'PY'
+"$PYTHON" - "$RUNSETTINGS" "${AGGREGATE[*]}" "${HARDWARE_GATED[*]}" "$POSIX_SHARED" <<'PY'
 import re, sys
 
-runsettings_path, aggregate_joined, hardware_joined = sys.argv[1], sys.argv[2], sys.argv[3]
+runsettings_path, aggregate_joined, hardware_joined, posix_shared = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
 aggregate = set(aggregate_joined.split())
 hardware_gated = set(hardware_joined.split())
 
@@ -150,13 +158,18 @@ if not match:
 included = set(re.findall(r"\[([^\]]+)\]\*", match.group(1)))
 hardware = {name for name in included if name.endswith((".Hardware", ".Native"))}
 per_os = {name for name in included if name.endswith((".MacOS", ".Linux", ".Windows"))}
-everything_else = included - per_os - hardware
+everything_else = included - per_os - hardware - {posix_shared}
 
 if hardware != hardware_gated:
     sys.stderr.write(
         "::error::counted-set consistency: the instrumented device-backed assemblies %s are not the device-backed assemblies "
         "the gate reports %s (an instrumented assembly would be measured but reported nowhere).\n"
         % (sorted(hardware), sorted(hardware_gated)))
+    sys.exit(1)
+if posix_shared not in included:
+    sys.stderr.write(
+        "::error::counted-set consistency: the shared POSIX implementation %s is gated on the POSIX targets but is not "
+        "in the .runsettings Include set (it would be gated but never measured).\n" % posix_shared)
     sys.exit(1)
 
 if everything_else != aggregate:
@@ -167,8 +180,8 @@ if everything_else != aggregate:
     sys.exit(1)
 
 sys.stderr.write(
-    "coverage-gate: counted-set consistency OK (non-per-OS Include == AGGREGATE == %s; per-OS == %s; hardware == %s).\n"
-    % (sorted(aggregate), sorted(per_os), sorted(hardware)))
+    "coverage-gate: counted-set consistency OK (non-per-OS Include == AGGREGATE == %s; per-OS == %s; hardware == %s; POSIX == %s).\n"
+    % (sorted(aggregate), sorted(per_os), sorted(hardware), posix_shared))
 PY
 
 WORK="$(mktemp -d)"
@@ -225,7 +238,7 @@ present = {os.path.basename(group) for group in newest}
 missing = [p for p in expected_projects if p not in present]
 if missing:
     for p in missing:
-        sys.stderr.write("::error::coverage-gate %s: report missing for %s: its tests ran without writing a coverage report (or did not run), so this target's coverage cannot be measured.\n" % (target, p))
+        sys.stderr.write("::error::coverage-gate %s: report missing for %s: its tests ran without writing a coverage report (or did not run), so this target's coverage cannot be measured. The test job's evidence artifact holds that run's VSTest diagnostic logs (TestResults/%s/%s/diag/) and its console log the collector's error.\n" % (target, p, target, p))
         print("FAIL per-target %s: report missing for %s" % (target, p))
     sys.exit(1)
 selected = sorted(p for _m, p in newest.values())
@@ -311,11 +324,11 @@ summarize() { # <out-dir> <report-glob-dirs...>
 summarize "$WORK/ordinary" "$WORK/n/*.xml"
 [ "$USE_HARDWARE" = no ] || summarize "$WORK/merged" "$WORK/n/*.xml" "$WORK/h/*.xml"
 
-"$PYTHON" - "$WORK" "$MIN" "${AGGREGATE[*]}" "$TARGET" "$PER_OS" "$PER_OS_MIN" "$USE_HARDWARE" "$HARDWARE" "$HARDWARE_MIN" "$HARDWARE_COUNTED" "$OWNER_NATIVE" <<'PY'
+"$PYTHON" - "$WORK" "$MIN" "${AGGREGATE[*]}" "$TARGET" "$PER_OS" "$PER_OS_MIN" "$USE_HARDWARE" "$HARDWARE" "$HARDWARE_MIN" "$HARDWARE_COUNTED" "$OWNER_NATIVE" "$POSIX" <<'PY'
 import glob, json, os, sys, xml.etree.ElementTree as ET
 from decimal import Decimal
 
-work, min_pct, aggregate, target, per_os, per_os_min, use_hardware, hardware, hardware_min, hardware_counted, owner_native = sys.argv[1:]
+work, min_pct, aggregate, target, per_os, per_os_min, use_hardware, hardware, hardware_min, hardware_counted, owner_native, posix = sys.argv[1:]
 min_pct, per_os_min, AGGREGATE = int(min_pct), Decimal(per_os_min), aggregate.split()  # exact: a floor may be fractional (60.47)
 hardware_min = Decimal(hardware_min)
 
@@ -412,6 +425,15 @@ for device_backed in hardware.split():
         covered, coverable = numbers(ordinary, [device_backed])
         measured = f"{coverable} coverable lines ({pct(covered, coverable)} by the tests this target runs)" if coverable else "absent from this target's reports"
         print(f"NOT COUNTED ({reason}) per-target {target} {device_backed}: {measured}")
+
+# The shared POSIX implementation, on the POSIX targets, from the ordinary reports.
+if posix:
+    if posix not in ordinary:
+        print(f"FAIL per-target {target} {posix}: absent from the merged report (it was not instrumented).")
+        print(f"::error::per-target {target} {posix}: absent from the merged report (it was not instrumented).")
+        failed = True
+    else:
+        gate(posix, ordinary, [posix], min_pct)
 
 sys.exit(1 if failed else 0)
 PY

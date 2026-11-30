@@ -16,7 +16,8 @@ namespace Denice.CrossPlatform.Tests;
 /// </summary>
 public sealed class RedirectedBrowserAudioTests : IDisposable
 {
-    private readonly TimeProvider _clock = SystemServicesBuilder.Real().Build().Clock;
+    // Short waits end at once on a clock that stands still, so the mixer's first-cycle wait never times out on a slow host.
+    private readonly InstantWaitClock _clock = InstantWaitClock.Create();
     private readonly List<string> _events = [];
     private readonly SinkLog _log = new();
     private readonly FakeMixerOutput _output = new();
@@ -78,8 +79,9 @@ public sealed class RedirectedBrowserAudioTests : IDisposable
         audio.Install(LoggingSink.Create(_log));
         _mixer.Core.QueueSpeech([.. Enumerable.Repeat(0.5f, 480)]);
         _ = _mixer.Core.Failures.Record(CallbackSites.MixerRender, new AudioDeviceException("device lost"));
-        long started = _clock.GetTimestamp();
-        while (_mixer.Core.SpeechFramesDone < 480 && _clock.GetElapsedTime(started) < TimeSpan.FromSeconds(5))
+
+        // The clock stands still, so the wait for the mix is bounded by a count of its (instant) pauses, not by elapsed time.
+        for (int pause = 0; _mixer.Core.SpeechFramesDone < 480 && pause < 1000; pause++)
         {
             await Task.Delay(TimeSpan.FromMilliseconds(5), _clock);
         }

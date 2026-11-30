@@ -35,13 +35,12 @@ public sealed class NoOsSkipInTestsAnalyzer : DiagnosticAnalyzer
     public const string DiagnosticId = "DN0026";
 
     private const string Category = "Denice.Architecture";
-    private const string XunitNamespace = "Xunit";
 
     // The xUnit test-method attribute base types a custom skip attribute derives from. TheoryAttribute itself derives
     // from FactAttribute in xUnit, so a subclass of either is caught by walking the base chain against both.
     private static readonly ImmutableArray<(string Namespace, string Name)> XunitTestAttributeBases = ImmutableArray.Create(
-        (XunitNamespace, "FactAttribute"),
-        (XunitNamespace, "TheoryAttribute"));
+        (KnownNamespaces.Xunit, "FactAttribute"),
+        (KnownNamespaces.Xunit, "TheoryAttribute"));
 
     private static readonly DiagnosticDescriptor Rule = new(
         id: DiagnosticId,

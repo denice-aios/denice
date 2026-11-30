@@ -2,7 +2,7 @@
 
 using Denice.CrossPlatform.Linux.Desktop;
 using Denice.CrossPlatform.Linux.Hardware.Recording;
-using Denice.CrossPlatform.Posix;
+using Denice.CrossPlatform.Linux.Posix;
 using Denice.Desktop.Recording;
 using Microsoft.Win32.SafeHandles;
 
@@ -150,7 +150,7 @@ internal sealed class LinuxVideoEncoder : IVideoEncoder
     {
         ArgumentNullException.ThrowIfNull(graphics);
         IGstMedia media = GstMedia.Create(baseDirectory);
-        return Create(graphics, path, width, height, capture, media, CudaDriver.Create(media), PosixFileSystem.CreateRecordingFile);
+        return Create(graphics, path, width, height, capture, media, CudaDriver.Create(media), LinuxPosixVariant.CreateRecordingFile);
     }
 
     /// <summary>Creates the encoder on given media and CUDA adapters and a given exclusive destination creator.</summary>
