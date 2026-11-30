@@ -21,7 +21,7 @@ on:
       # on its own CI run's artifacts, so it needs no first-proof approval variables. Empty: the first-proof label
       # path, unchanged.
       # 'dev' or 'main' with target hosted-windows: the staged Windows GPU check (Tim, 2026-11-25: dev Windows GPU; main
-      # ALL GPU) on the Azure T4 VM, started for the job and deallocated after it.
+      # ALL GPU) on the Azure T4 VM, which ci.yml starts before calling this workflow and deallocates after it.
       stage:
         type: string
         required: false
@@ -255,62 +255,12 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
-  # The Windows GPU runner is an Azure T4 VM kept deallocated (eng/windows-gpu-vm.sh): started once the fixtures are
-  # built, deallocated by windows-stop whatever happens. The workflow's concurrency group keeps one run on it at a time.
-  # The AZURE_* secrets are secrets of the windows-gpu environment, so only these environment jobs can read them.
-  windows-start:
-    needs: [prepare, windows-fixtures]
-    if: always() && needs.prepare.result == 'success' && (needs.windows-fixtures.result == 'success' || needs.windows-fixtures.result == 'skipped') && (inputs.target == 'hosted-windows' || inputs.target == 'hosted-both')
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    environment: windows-gpu
-    permissions:
-      contents: read
-      id-token: write
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          sparse-checkout: |
-            .github/actions/windows-gpu-vm
-            eng/windows-gpu-vm.sh
-      - uses: ./.github/actions/windows-gpu-vm
-        with:
-          command: start
-          client-id: ${{ secrets.AZURE_CLIENT_ID }}
-          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
-          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
-          resource-group: ${{ vars.DENICE_WINDOWS_GPU_VM_RESOURCE_GROUP }}
-          vm-name: ${{ vars.DENICE_WINDOWS_GPU_VM_NAME }}
-
-  windows-stop:
-    needs: [windows-start, windows]
-    if: always() && needs.windows-start.result != 'skipped'
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    environment: windows-gpu
-    permissions:
-      contents: read
-      id-token: write
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          sparse-checkout: |
-            .github/actions/windows-gpu-vm
-            eng/windows-gpu-vm.sh
-      - uses: ./.github/actions/windows-gpu-vm
-        with:
-          command: deallocate
-          client-id: ${{ secrets.AZURE_CLIENT_ID }}
-          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
-          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
-          resource-group: ${{ vars.DENICE_WINDOWS_GPU_VM_RESOURCE_GROUP }}
-          vm-name: ${{ vars.DENICE_WINDOWS_GPU_VM_NAME }}
-
+  # Hosted Windows targets run on the Azure T4 VM (eng/windows-gpu-vm.sh), which this workflow never starts or stops:
+  # ci.yml's windows-start / windows-stop jobs do, in the windows-gpu environment, so no Azure secret or id-token
+  # permission reaches this workflow (and no caller passes it secrets). The VM must be running when this job is queued.
   windows:
-    needs: [prepare, windows-fixtures, windows-start]
-    if: always() && needs.prepare.result == 'success' && (needs.windows-fixtures.result == 'success' || needs.windows-fixtures.result == 'skipped') && (needs.windows-start.result == 'success' || (needs.windows-start.result == 'skipped' && inputs.target == 'windows-sandbox')) && (inputs.target == 'hosted-windows' || inputs.target == 'hosted-both' || inputs.target == 'windows-sandbox')
+    needs: [prepare, windows-fixtures]
+    if: always() && needs.prepare.result == 'success' && (needs.windows-fixtures.result == 'success' || needs.windows-fixtures.result == 'skipped') && (inputs.target == 'hosted-windows' || inputs.target == 'hosted-both' || inputs.target == 'windows-sandbox')
     runs-on: ${{ inputs.target == 'windows-sandbox' && fromJSON('["self-hosted","Windows","X64","denice-sandbox"]') || vars.DENICE_WINDOWS_GPU_RUNNER }}
     timeout-minutes: 15
     outputs:
