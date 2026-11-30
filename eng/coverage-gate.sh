@@ -10,12 +10,15 @@
 # enforces, on every branch and every stage (there are no branch-dependent exemptions):
 #   aggregate                          Engine + Denice.Runtime + Denice.Updates + Denice.CrossPlatform + Denice.Boundaries,
 #                                      at 75% line coverage.
-#   the per-OS implementation          Denice.CrossPlatform.MacOS (osx-*) at 75%; Denice.CrossPlatform.Windows (win-*) at
-#                                      a temporary 55% floor; Denice.CrossPlatform.Linux (linux-*) at a temporary 40% floor.
+#   the per-OS implementation          Denice.CrossPlatform.MacOS at 75% (osx-arm64) and a temporary 50.61% floor
+#                                      (osx-x64); Denice.CrossPlatform.Windows (win-*) at a temporary 55% floor;
+#                                      Denice.CrossPlatform.Linux (linux-*) at a temporary 40% floor.
 # Temporary floors (Tim, 2026-11-29, approved as written): "enforce platform coverage floors Linux 40% both
 # architectures, Windows 55% both architectures; Mac and aggregate remain 75%. Remove branch-dependent NOT EVALUATED
 # exemptions so numeric gates are enforced." Restoring 75% per architecture is tracked in issue #19 (Linux) and
-# issue #20 (Windows); each floor returns to 75% when its issue is resolved.
+# issue #20 (Windows); each floor returns to 75% when its issue is resolved. osx-x64 (Tim, 2026-11-29): "Set osx-x64 to
+# 50.61% until we can fix the other problem": it runs on GitHub's hosted Intel Mac without the GPU tests, which measured
+# 50.61% (CI 46332182807); restoring 75% is issue #25.
 #
 # Target tag: every ordinary report must sit under TestResults/<rid>/ (Directory.Build.props puts each `dotnet test`
 # run there when DENICE_COVERAGE_TARGET=<rid> is set). A report with no such tag, or tagged with another target, is
@@ -61,7 +64,8 @@ done
 
 # The six targets: each one's per-OS implementation and its floor (temporary 55% Windows / 40% Linux, issues #20, #19).
 case "$TARGET" in
-  osx-arm64|osx-x64) PER_OS=Denice.CrossPlatform.MacOS; PER_OS_MIN=$MIN ;;
+  osx-arm64) PER_OS=Denice.CrossPlatform.MacOS; PER_OS_MIN=$MIN ;;
+  osx-x64) PER_OS=Denice.CrossPlatform.MacOS; PER_OS_MIN=50.61 ;;
   win-x64|win-arm64) PER_OS=Denice.CrossPlatform.Windows; PER_OS_MIN=55 ;;
   linux-x64|linux-arm64) PER_OS=Denice.CrossPlatform.Linux; PER_OS_MIN=40 ;;
   *) echo "::error::coverage-gate: unknown target '$TARGET'." >&2; usage ;;
@@ -253,9 +257,10 @@ summarize "$WORK/ordinary" "$WORK/n/*.xml"
 
 "$PYTHON" - "$WORK" "$MIN" "${AGGREGATE[*]}" "$TARGET" "$PER_OS" "$PER_OS_MIN" "$USE_HARDWARE" <<'PY'
 import glob, json, os, sys, xml.etree.ElementTree as ET
+from decimal import Decimal
 
 work, min_pct, aggregate, target, per_os, per_os_min, use_hardware = sys.argv[1:]
-min_pct, per_os_min, AGGREGATE = int(min_pct), int(per_os_min), aggregate.split()
+min_pct, per_os_min, AGGREGATE = int(min_pct), Decimal(per_os_min), aggregate.split()  # exact: a floor may be 50.61
 
 def load(name):
     data = json.load(open(os.path.join(work, name, 'Summary.json')))
@@ -277,7 +282,7 @@ def gate(label, asm, names, floor):
         print(f"::error::per-target {target} {label}: no coverable lines (assemblies {names} absent from the report).")
         failed = True
         return
-    # Exact integer comparison for ">= min%": covered/coverable >= min/100.
+    # Exact comparison for ">= min%" (integers, or Decimal for a fractional floor): covered/coverable >= min/100.
     ok = covered * 100 >= floor * coverable
     print(f"{'PASS' if ok else 'FAIL'} per-target {target} {label}: {pct(covered, coverable)} (min {floor}%)")
     if not ok:
