@@ -114,6 +114,15 @@ internal static partial class VideoNative
     [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
     internal static partial nint MessageArgument(RetainedHandle receiver, nint selector, nint argument);
 
+    /// <summary>Sends a message whose one argument is a retained object.</summary>
+    /// <param name="receiver">The receiver.</param>
+    /// <param name="selector">The selector.</param>
+    /// <param name="argument">The argument.</param>
+    /// <returns>The native result.</returns>
+    [LibraryImport(ObjC, EntryPoint = "objc_msgSend")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    internal static partial nint MessageArgument(RetainedHandle receiver, nint selector, RetainedHandle argument);
+
     /// <summary>Sends a message with one UTF-8 string argument.</summary>
     /// <param name="receiver">The Objective-C receiver.</param>
     /// <param name="selector">The registered Objective-C selector.</param>
@@ -170,6 +179,15 @@ internal static partial class VideoNative
     [LibraryImport(ObjC, EntryPoint = "objc_msgSend")]
     [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
     internal static partial byte BoolArgument(RetainedHandle receiver, nint selector, nint argument);
+
+    /// <summary>Sends a message with a retained object argument that returns a BOOL.</summary>
+    /// <param name="receiver">The receiver.</param>
+    /// <param name="selector">The selector.</param>
+    /// <param name="argument">The retained argument.</param>
+    /// <returns>The native boolean byte.</returns>
+    [LibraryImport(ObjC, EntryPoint = "objc_msgSend")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    internal static partial byte BoolArgument(RetainedHandle receiver, nint selector, RetainedHandle argument);
 
     /// <summary>Sends a message whose one argument is a media timestamp.</summary>
     /// <param name="receiver">The Objective-C receiver.</param>

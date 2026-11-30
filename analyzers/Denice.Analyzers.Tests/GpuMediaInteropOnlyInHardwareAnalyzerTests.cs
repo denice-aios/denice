@@ -110,6 +110,93 @@ public class GpuMediaInteropOnlyInHardwareAnalyzerTests
         Assert.Contains("MetalNative.MTLCreateSystemDefaultDevice", diagnostic.GetMessage(System.Globalization.CultureInfo.InvariantCulture), System.StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData("/System/Library/Frameworks/AVFoundation.framework/AVFoundation")]
+    [InlineData("/System/Library/Frameworks/QuartzCore.framework/QuartzCore")]
+    [InlineData("/System/Library/Frameworks/CoreVideo.framework/CoreVideo")]
+    public async Task ARuntimeLoadOfAMacGpuOrMediaLibrary_OutsideTheHardwareAssembly_IsReported(string library)
+    {
+        string source = $$"""
+            using System.Runtime.InteropServices;
+
+            internal static class Loader
+            {
+                internal static nint Load() => NativeLibrary.Load("{{library}}");
+
+                internal static bool TryLoad() => NativeLibrary.TryLoad("{{library}}", out _);
+            }
+            """;
+
+        ImmutableArray<Diagnostic> diagnostics = await AnalyzerRunner.RunAsync<GpuMediaInteropOnlyInHardwareAnalyzer>(source, MacOs);
+
+        Assert.Equal(2, diagnostics.Length);
+        Assert.All(diagnostics, diagnostic => Assert.Equal("DN0104", diagnostic.Id));
+    }
+
+    [Fact]
+    public async Task AnExportLookedUpOnAHandleFromAGpuMediaLoad_IsReported()
+    {
+        const string source = """
+            using System.Runtime.InteropServices;
+
+            internal static class Constants
+            {
+                private const string AvFoundation = "/System/Library/Frameworks/AVFoundation.framework/AVFoundation";
+                private static readonly nint Framework = NativeLibrary.Load(AvFoundation);
+
+                internal static nint FromField() => NativeLibrary.GetExport(Framework, "AVMediaTypeAudio");
+
+                internal static bool FromLocal()
+                {
+                    nint framework = NativeLibrary.Load(AvFoundation);
+                    return NativeLibrary.TryGetExport(framework, "AVFormatIDKey", out _);
+                }
+            }
+            """;
+
+        ImmutableArray<Diagnostic> diagnostics = await AnalyzerRunner.RunAsync<GpuMediaInteropOnlyInHardwareAnalyzer>(source, MacOs);
+
+        // Two loads and the two lookups on their handles.
+        Assert.Equal(4, diagnostics.Length);
+        Assert.Equal(2, diagnostics.Count(diagnostic => diagnostic.GetMessage(System.Globalization.CultureInfo.InvariantCulture).Contains("Export", System.StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public async Task RuntimeLoadsOfOtherLibrariesAndUnknownPaths_AreNotReported()
+    {
+        const string source = """
+            using System.Runtime.InteropServices;
+
+            internal static class Loader
+            {
+                internal static nint Speech() => NativeLibrary.Load("/System/Library/Frameworks/AVFAudio.framework/AVFAudio");
+
+                internal static nint Runtime() => NativeLibrary.GetExport(NativeLibrary.Load("/usr/lib/libobjc.A.dylib"), "objc_msgSend");
+
+                internal static nint Any(string path) => NativeLibrary.Load(path);
+            }
+            """;
+
+        Assert.Empty(await AnalyzerRunner.RunAsync<GpuMediaInteropOnlyInHardwareAnalyzer>(source, MacOs));
+    }
+
+    [Fact]
+    public async Task ARuntimeLoadInTheMacOsHardwareAssembly_IsNotReported()
+    {
+        const string source = """
+            using System.Runtime.InteropServices;
+
+            internal static class Loader
+            {
+                private static readonly nint Framework = NativeLibrary.Load("/System/Library/Frameworks/AVFoundation.framework/AVFoundation");
+
+                internal static nint Key() => NativeLibrary.GetExport(Framework, "AVVideoCodecKey");
+            }
+            """;
+
+        Assert.Empty(await AnalyzerRunner.RunAsync<GpuMediaInteropOnlyInHardwareAnalyzer>(source, MacOsHardware));
+    }
+
     [Fact]
     public async Task SkiaGpuTypes_InTheMacOsAssembly_AreReportedAtEachWrittenTypeAndInstanceUse()
     {

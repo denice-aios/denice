@@ -1,12 +1,10 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
-using System.Runtime.InteropServices;
-
 namespace Denice.CrossPlatform.MacOS.Hardware.Recording;
 
 /// <summary>
 /// The macOS hardware H.264 encoder: one AVFoundation MP4 writer with its real-time video input, the pixel-buffer adaptor
-/// and its pool. Each member is one native step; the recorder that holds the interface owns every decision (frame order,
+/// and its pool, and the AAC input the recording's audio track feeds. Each member is one native step; the recorder that holds the interface owns every decision (frame order,
 /// backpressure, held frames, timeouts, error wording), so that logic runs against a fake on any machine.
 /// </summary>
 internal interface IVideoWriter : IDisposable
@@ -20,10 +18,13 @@ internal interface IVideoWriter : IDisposable
     /// <summary>Gets the writer's current error as text: the description, its domain and code, and its details.</summary>
     string ErrorDescription { get; }
 
-    /// <summary>Adds another track's input (the AAC audio input) before writing starts.</summary>
-    /// <param name="input">The retained AVAssetWriterInput.</param>
-    /// <returns>Whether the writer accepted the input.</returns>
-    bool TryAddInput(SafeHandle input);
+    /// <summary>Adds the real-time AAC input before writing starts.</summary>
+    /// <param name="sampleRate">The samples per second.</param>
+    /// <param name="channels">The channel count.</param>
+    /// <param name="bitRate">The encoder bit rate.</param>
+    /// <returns>The input, owned by the caller.</returns>
+    /// <exception cref="IOException">The writer cannot accept the input.</exception>
+    IAudioInput AddAudioInput(int sampleRate, int channels, int bitRate);
 
     /// <summary>Starts writing with one-second movie fragments and opens the session at time zero.</summary>
     /// <param name="fps">The video timescale.</param>

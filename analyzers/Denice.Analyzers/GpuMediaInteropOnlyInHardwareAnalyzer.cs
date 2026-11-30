@@ -19,6 +19,8 @@ namespace Denice.Analyzers;
 /// <list type="bullet">
 /// <item>a <c>[DllImport]</c>/<c>[LibraryImport]</c> declaration naming one of the OS's GPU/media libraries;</item>
 /// <item>a call to such a P/Invoke (including the hardware assembly's own, reached through a friend grant);</item>
+/// <item>a <c>NativeLibrary.Load</c>/<c>TryLoad</c> of one of those libraries, and a <c>NativeLibrary.GetExport</c>/
+/// <c>TryGetExport</c> on the handle such a load returned;</item>
 /// <item>a written use of one of the OS's managed GPU types (SkiaSharp <c>GR*</c>; on Windows the Vortice Direct3D11, DXGI
 /// and Media Foundation types), and any instance member use of one, within that OS's build;</item>
 /// <item>a call to one of the OS's export resolvers (on Linux, <c>NativeLibrary.GetExport</c> function pointers).</item>
@@ -35,6 +37,9 @@ public sealed class GpuMediaInteropOnlyInHardwareAnalyzer : DiagnosticAnalyzer
     public const string DiagnosticId = "DN0104";
 
     private const string Category = "Denice.Architecture";
+    private const string NativeLibraryTypeName = "NativeLibrary";
+    private const string LoadMethodName = "Load";
+    private const string TryLoadMethodName = "TryLoad";
 
     private static readonly DiagnosticDescriptor Rule = new(
         id: DiagnosticId,
@@ -43,7 +48,7 @@ public sealed class GpuMediaInteropOnlyInHardwareAnalyzer : DiagnosticAnalyzer
         category: Category,
         defaultSeverity: DiagnosticSeverity.Warning,
         isEnabledByDefault: true,
-        description: "A P/Invoke declaration or call naming one of an operating system's GPU, graphics or video-encode native libraries (macOS: Metal, QuartzCore, IOSurface, CoreVideo, AVFoundation), a use of that OS's managed GPU types (SkiaSharp GR*), or a call to its export resolvers is allowed only in that OS's Denice.CrossPlatform.<OS>.Hardware assembly. The adapters there are internal sealed with private constructors and are handed out only as their interfaces; the per-OS assembly keeps the logic and reaches the hardware through those interfaces.");
+        description: "A P/Invoke declaration or call naming one of an operating system's GPU, graphics or video-encode native libraries (macOS: Metal, QuartzCore, IOSurface, CoreVideo, AVFoundation), a NativeLibrary.Load/TryLoad of one of them or a GetExport/TryGetExport on the handle it returned, a use of that OS's managed GPU types (SkiaSharp GR*), or a call to its export resolvers is allowed only in that OS's Denice.CrossPlatform.<OS>.Hardware assembly. The adapters there are internal sealed with private constructors and are handed out only as their interfaces; the per-OS assembly keeps the logic and reaches the hardware through those interfaces.");
 
     private static readonly ImmutableArray<DiagnosticDescriptor> SupportedRules = ImmutableArray.Create(Rule);
 
@@ -117,6 +122,15 @@ public sealed class GpuMediaInteropOnlyInHardwareAnalyzer : DiagnosticAnalyzer
             return;
         }
 
+        // A runtime load of a GPU/media library, and an export looked up on a handle such a load returned, are the same
+        // native code reached without a P/Invoke declaration.
+        if (DynamicallyLoadedLibrary(context.Operation, member, type) is string loaded
+            && OwningLibraryProfile(guarding, loaded) is { } dynamic)
+        {
+            Report(context, member, type, dynamic);
+            return;
+        }
+
         foreach (HardwareInteropProfile profile in builtFor)
         {
             // Static members and constructors of a GPU type are reported at the written type name; an instance member is
@@ -140,6 +154,70 @@ public sealed class GpuMediaInteropOnlyInHardwareAnalyzer : DiagnosticAnalyzer
         {
             context.ReportDiagnostic(Diagnostic.Create(Rule, context.Node.GetLocation(), type.ToDisplayString(), owner.HardwareAssembly));
         }
+    }
+
+    // NativeLibrary.Load/TryLoad name the library in their first argument. NativeLibrary.GetExport/TryGetExport take the
+    // handle a load returned: the load is traced when the handle is that call itself, or a field or local of the same file
+    // initialized by it. A load anywhere else is reported where it happens.
+    private static string? DynamicallyLoadedLibrary(IOperation operation, ISymbol member, INamedTypeSymbol type)
+    {
+        if (!WellKnownType.Is(type, KnownNamespaces.SystemRuntimeInteropServices, NativeLibraryTypeName)
+            || operation is not IInvocationOperation { Arguments.Length: > 0 } invocation)
+        {
+            return null;
+        }
+
+        if (member.Name is LoadMethodName or TryLoadMethodName)
+        {
+            return invocation.Arguments[0].Value.ConstantValue.Value as string;
+        }
+
+        if (member.Name is not ("GetExport" or "TryGetExport"))
+        {
+            return null;
+        }
+
+        IOperation handle = Unwrap(invocation.Arguments[0].Value);
+        if (handle is ILocalReferenceOperation or IFieldReferenceOperation)
+        {
+            handle = InitializerOf(handle) ?? handle;
+        }
+
+        return handle is IInvocationOperation { TargetMethod.Name: LoadMethodName or TryLoadMethodName, Arguments.Length: > 0 } load
+            && WellKnownType.Is(load.TargetMethod.ContainingType, KnownNamespaces.SystemRuntimeInteropServices, NativeLibraryTypeName)
+            ? load.Arguments[0].Value.ConstantValue.Value as string
+            : null;
+    }
+
+    private static IOperation? InitializerOf(IOperation reference)
+    {
+        ISymbol? symbol = reference switch
+        {
+            ILocalReferenceOperation local => local.Local,
+            IFieldReferenceOperation field => field.Field,
+            _ => null,
+        };
+        SemanticModel? model = reference.SemanticModel;
+        foreach (SyntaxReference declaration in symbol?.DeclaringSyntaxReferences ?? ImmutableArray<SyntaxReference>.Empty)
+        {
+            if (model is not null && declaration.SyntaxTree == model.SyntaxTree
+                && declaration.GetSyntax() is VariableDeclaratorSyntax { Initializer.Value: { } value })
+            {
+                return model.GetOperation(value) is { } initializer ? Unwrap(initializer) : null;
+            }
+        }
+
+        return null;
+    }
+
+    private static IOperation Unwrap(IOperation operation)
+    {
+        while (operation is IConversionOperation conversion)
+        {
+            operation = conversion.Operand;
+        }
+
+        return operation;
     }
 
     private static HardwareInteropProfile? OwningLibraryProfile(ImmutableArray<HardwareInteropProfile> profiles, string library) =>
