@@ -16,9 +16,10 @@ on:
       build_run_id:
         type: string
         required: true
-      # 'fast': the staged Linux GPU check of ci.yml on every pull request into fast and every push to fast (Tim,
-      # 2026-11-29: "fast | Internal releases | Linux GPU tests"; spend approved). It runs on its own CI run's
-      # artifacts, so it needs no first-proof approval variables. Empty: the first-proof label path, unchanged.
+      # 'fast' or 'main': the staged Linux GPU check of ci.yml on every pull request into, and every push to, that
+      # branch (Tim, 2026-11-29: "fast | Internal releases | Linux GPU tests", spend approved; main is ALL GPU). It runs
+      # on its own CI run's artifacts, so it needs no first-proof approval variables. Empty: the first-proof label
+      # path, unchanged.
       stage:
         type: string
         required: false
@@ -94,10 +95,11 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$BUILD_RUN_ID" =~ ^[0-9]+$ ]] || { echo 'build_run_id must be an integer.' >&2; exit 2; }
-          if [[ "$STAGE" == fast ]]; then
-            # The fast stage: only this repository's pull requests into fast and pushes to fast, on this run's own build.
-            [[ "$TARGET" == hosted-linux && "$LINUX_CHECK" == hardware-fixtures && "$BUILD_RUN_ID" == "$INVOKING_RUN" ]] || { echo 'The fast stage runs the Linux hardware fixtures on its own CI run only.' >&2; exit 2; }
-            [[ ( "$INVOKING_EVENT" == pull_request && "$INVOKING_BASE" == fast && "$INVOKING_REPOSITORY" == "$REPOSITORY" ) || ( "$INVOKING_EVENT" == push && "$INVOKING_REF" == refs/heads/fast ) ]] || { echo 'The fast stage runs only for pull requests into fast and pushes to fast.' >&2; exit 2; }
+          if [[ "$STAGE" == fast || "$STAGE" == main ]]; then
+            # A staged run: only this repository's pull requests into the stage's branch and pushes to it, on this run's
+            # own build.
+            [[ "$TARGET" == hosted-linux && "$LINUX_CHECK" == hardware-fixtures && "$BUILD_RUN_ID" == "$INVOKING_RUN" ]] || { echo "The $STAGE stage runs the Linux hardware fixtures on its own CI run only." >&2; exit 2; }
+            [[ ( "$INVOKING_EVENT" == pull_request && "$INVOKING_BASE" == "$STAGE" && "$INVOKING_REPOSITORY" == "$REPOSITORY" ) || ( "$INVOKING_EVENT" == push && "$INVOKING_REF" == "refs/heads/$STAGE" ) ]] || { echo "The $STAGE stage runs only for pull requests into $STAGE and pushes to $STAGE." >&2; exit 2; }
           elif [[ -n "$STAGE" ]]; then
             echo "Unknown stage '$STAGE'." >&2; exit 2
           elif [[ "$INVOKING_EVENT" == pull_request ]]; then
