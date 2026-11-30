@@ -171,11 +171,11 @@ public sealed class MixerCoreTests
         }
         finally
         {
-            // The mix call is held only by the test: it is released on every path, never by a time limit of its own.
+            // The held mix call waits without a limit, so it is released on every path before its events are disposed.
             blocking.Release.Set();
+            await render.ConfigureAwait(true);
         }
 
-        await render.ConfigureAwait(true);
         Assert.Equal(0, counted.Calls);
         Assert.Equal(0, core.RegisteredSources);
     }

@@ -7,7 +7,7 @@ using Microsoft.CodeAnalysis;
 namespace Denice.Analyzers;
 
 /// <summary>
-/// The NAMED set of test code that may read the real clock (DN0042): the hardware and integration fixtures that
+/// The NAMED set of test code that may read the real clock or wait in real time (DN0042): the hardware and integration fixtures that
 /// genuinely measure real time, and nothing else. It is two things, both spelled out here and nowhere else:
 /// <list type="bullet">
 /// <item>a test method (or a class) carrying <c>[Trait("Category", "GpuHardware")]</c> — the GPU hardware legs, which
