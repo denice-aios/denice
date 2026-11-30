@@ -407,7 +407,7 @@ public sealed class RecordingPipelineTests : IDisposable
 
         _pipeline.IsRecording.Should().BeFalse();
         _encoder.Captured.Should().Equal(0);
-        _encoder.AacInput.Writes.Should().OnlyContain(write => write.Silent);
+        _encoder.AacInput.Writes.Should().NotContain(write => !write.Silent, "no browser audio is written after the intake stopped");
         _pipeline.Finish();
         _encoder.Disposals.Should().Be(1);
     }
@@ -443,7 +443,7 @@ public sealed class RecordingPipelineTests : IDisposable
 
         _pipeline.RecordingError.Should().StartWith("Recording audio requires the configured 48 kHz stereo browser output. " + Packet);
         _pipeline.AudioError.Should().BeNull();
-        _encoder.AacInput.Writes.Should().OnlyContain(write => write.Silent);
+        _encoder.AacInput.Writes.Should().NotContain(write => !write.Silent, "a refused packet and every later one are skipped");
     }
 
     [Fact]

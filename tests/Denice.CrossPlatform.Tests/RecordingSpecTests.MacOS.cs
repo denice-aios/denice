@@ -35,7 +35,7 @@ public sealed class RecordingSpecTests : IDisposable
     {
         string path = Path.Combine(_directory, "existing.mp4");
         _services.FileSystem.GetFileWriter().WriteAllText(path, "existing data");
-        Assert.Throws<IOException>(() => MacVideoEncoder.Create(path, 64, 64, _ => { }));
+        Assert.Throws<RecordingException>(() => MacVideoEncoder.Create(path, 64, 64, _ => { }));
         Assert.Equal("existing data", _services.FileSystem.GetFileReader().ReadAllText(path));
     }
 
