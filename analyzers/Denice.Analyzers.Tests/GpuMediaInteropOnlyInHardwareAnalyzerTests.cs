@@ -18,6 +18,8 @@ public class GpuMediaInteropOnlyInHardwareAnalyzerTests
 {
     private const string MacOs = "Denice.CrossPlatform.MacOS";
     private const string MacOsHardware = "Denice.CrossPlatform.MacOS.Hardware";
+    private const string Linux = "Denice.CrossPlatform.Linux";
+    private const string LinuxHardware = "Denice.CrossPlatform.Linux.Hardware";
 
     // A stand-in for the SkiaSharp GPU and CPU API: the rule matches the namespace and the GR prefix, never the package.
     private const string SkiaStubs = """
@@ -301,7 +303,6 @@ public class GpuMediaInteropOnlyInHardwareAnalyzerTests
 
     [Theory]
     [InlineData("Denice.CrossPlatform.Windows")]
-    [InlineData("Denice.CrossPlatform.Linux")]
     [InlineData("Denice.Engine")]
     public async Task SkiaGpuTypes_OutsideTheMacOsBuild_AreNotReportedUntilThatOsIsSwitchedOn(string assembly)
     {
@@ -319,9 +320,6 @@ public class GpuMediaInteropOnlyInHardwareAnalyzerTests
 
     [Theory]
     [InlineData("Denice.CrossPlatform.Windows", "av_libglesv2")]
-    [InlineData("Denice.CrossPlatform.Linux", "libEGL.so.1")]
-    [InlineData("Denice.CrossPlatform.Linux", "libcuda.so.1")]
-    [InlineData("Denice.CrossPlatform.Linux", "libgstgl-1.0.so.0")]
     public async Task WindowsAndLinuxGpuImports_AreNotEnforcedYet(string assembly, string library) =>
         Assert.Empty(await AnalyzerRunner.RunAsync<GpuMediaInteropOnlyInHardwareAnalyzer>(DllImport(library), assembly));
 
@@ -331,7 +329,7 @@ public class GpuMediaInteropOnlyInHardwareAnalyzerTests
         ImmutableArray<HardwareInteropProfile> profiles = HardwareInteropProfile.All;
 
         Assert.Equal(
-            new[] { ("Denice.CrossPlatform.MacOS", MacOsHardware, true), ("Denice.CrossPlatform.Windows", "Denice.CrossPlatform.Windows.Hardware", false), ("Denice.CrossPlatform.Linux", "Denice.CrossPlatform.Linux.Hardware", false) },
+            new[] { ("Denice.CrossPlatform.MacOS", MacOsHardware, true), ("Denice.CrossPlatform.Windows", "Denice.CrossPlatform.Windows.Hardware", false), ("Denice.CrossPlatform.Linux", "Denice.CrossPlatform.Linux.Hardware", true) },
             profiles.Select(profile => (profile.OperatingSystemAssembly, profile.HardwareAssembly, profile.IsEnforced)));
     }
 
@@ -347,6 +345,153 @@ public class GpuMediaInteropOnlyInHardwareAnalyzerTests
         Assert.Contains("libGLESv2.so.2", linux.Libraries);
         Assert.Contains("libgstcuda-1.0.so.0", linux.Libraries);
         Assert.Contains(("System.Runtime.InteropServices", "NativeLibrary", "GetExport"), linux.ExportResolvers);
+    }
+
+    // Linux (step 2 of Option A): the Linux profile is enforced, with Denice.CrossPlatform.Linux.Hardware as its hardware
+    // assembly.
+    [Theory]
+    [InlineData("libEGL.so.1")]
+    [InlineData("libGLESv2.so.2")]
+    [InlineData("libcuda.so.1")]
+    [InlineData("libgstcuda-1.0.so.0")]
+    [InlineData("libgstgl-1.0.so.0")]
+    [InlineData("libgstvideo-1.0.so.0")]
+    [InlineData("libgstapp-1.0.so.0")]
+    [InlineData("libgstreamer-1.0.so.0")]
+    public async Task ALinuxGpuOrMediaImport_OutsideTheLinuxHardwareAssembly_IsReported(string library)
+    {
+        Diagnostic diagnostic = Assert.Single(await AnalyzerRunner.RunAsync<GpuMediaInteropOnlyInHardwareAnalyzer>(DllImport(library), Linux));
+
+        Assert.Equal("DN0104", diagnostic.Id);
+        Assert.Contains(LinuxHardware, diagnostic.GetMessage(System.Globalization.CultureInfo.InvariantCulture), System.StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("libX11.so.6")]
+    [InlineData("libpulse.so.0")]
+    [InlineData("libasound.so.2")]
+    [InlineData("libc.so.6")]
+    public async Task TheWindowingAudioAndRuntimeLibraries_StayInTheLinuxAssembly(string library) =>
+        Assert.Empty(await AnalyzerRunner.RunAsync<GpuMediaInteropOnlyInHardwareAnalyzer>(DllImport(library), Linux));
+
+    [Fact]
+    public async Task ACallFromTheLinuxAssemblyIntoALinuxHardwareImport_IsReported()
+    {
+        const string hardware = """
+            using System.Runtime.InteropServices;
+
+            public static class EglNative
+            {
+                [DllImport("libEGL.so.1")]
+                public static extern int eglGetError();
+            }
+            """;
+        const string source = """
+            public static class Graphics
+            {
+                public static int Error() => EglNative.eglGetError();
+            }
+            """;
+
+        Diagnostic diagnostic = Assert.Single(await AnalyzerRunner.RunWithReferenceAsync<GpuMediaInteropOnlyInHardwareAnalyzer>(source, Linux, hardware, LinuxHardware));
+
+        Assert.Contains("EglNative.eglGetError", diagnostic.GetMessage(System.Globalization.CultureInfo.InvariantCulture), System.StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task SkiaGpuTypes_InTheLinuxAssembly_AreReported()
+    {
+        const string source = """
+            using SkiaSharp;
+
+            public static class Compositor
+            {
+                public static void Draw(GRContext context) => context.Flush();
+            }
+            """;
+
+        ImmutableArray<Diagnostic> diagnostics = await AnalyzerRunner.RunWithReferenceAsync<GpuMediaInteropOnlyInHardwareAnalyzer>(source, Linux, SkiaStubs, "SkiaSharp");
+
+        Assert.Equal(2, diagnostics.Length);
+        Assert.All(diagnostics, diagnostic => Assert.Equal("DN0104", diagnostic.Id));
+    }
+
+    [Fact]
+    public async Task SkiaGpuTypes_InAnAssemblyBuiltForLinux_AreReported()
+    {
+        const string source = """
+            public static class Engine
+            {
+                public static SkiaSharp.GRMtlTextureInfo Texture() => null!;
+            }
+            """;
+
+        Assert.Equal("DN0104", Assert.Single(await AnalyzerRunner.RunWithReferenceAsync<GpuMediaInteropOnlyInHardwareAnalyzer>(source, "Denice.Engine", SkiaStubs, Linux)).Id);
+    }
+
+    [Theory]
+    [InlineData("GetExport", "NativeLibrary.GetExport(library, \"glFinish\")")]
+    [InlineData("TryGetExport", "NativeLibrary.TryGetExport(library, \"glFinish\", out _)")]
+    public async Task AnExportResolver_InTheLinuxAssembly_IsReported(string resolver, string call)
+    {
+        string source = $$"""
+            using System.Runtime.InteropServices;
+
+            public static class Resolver
+            {
+                public static void Resolve(nint library)
+                {
+                    _ = {{call}};
+                }
+            }
+            """;
+
+        Diagnostic diagnostic = Assert.Single(await AnalyzerRunner.RunAsync<GpuMediaInteropOnlyInHardwareAnalyzer>(source, Linux));
+
+        Assert.Contains("NativeLibrary." + resolver, diagnostic.GetMessage(System.Globalization.CultureInfo.InvariantCulture), System.StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task AnExportResolver_OutsideTheLinuxBuild_IsNotReported()
+    {
+        const string source = """
+            using System.Runtime.InteropServices;
+
+            public static class Resolver
+            {
+                public static nint Resolve(nint library) => NativeLibrary.GetExport(library, "glFinish");
+            }
+            """;
+
+        Assert.Empty(await AnalyzerRunner.RunAsync<GpuMediaInteropOnlyInHardwareAnalyzer>(source, "Denice.CrossPlatform.Windows"));
+    }
+
+    [Fact]
+    public async Task GpuCodeInTheLinuxHardwareAssembly_IsNotReported()
+    {
+        const string source = """
+            using System.Runtime.InteropServices;
+            using SkiaSharp;
+
+            public static class EglGraphics
+            {
+                [DllImport("libEGL.so.1")]
+                private static extern int eglGetError();
+
+                [DllImport("libgstreamer-1.0.so.0")]
+                private static extern nint gst_pipeline_new(nint name);
+
+                public static int Error() => eglGetError();
+
+                public static nint Pipeline() => gst_pipeline_new(0);
+
+                public static nint Resolve(nint library) => NativeLibrary.GetExport(library, "glFinish");
+
+                public static void Draw(GRContext context) => context.Flush();
+            }
+            """;
+
+        Assert.Empty(await AnalyzerRunner.RunWithReferenceAsync<GpuMediaInteropOnlyInHardwareAnalyzer>(source, LinuxHardware, SkiaStubs, "SkiaSharp"));
     }
 
     private static string DllImport(string library) => $$"""

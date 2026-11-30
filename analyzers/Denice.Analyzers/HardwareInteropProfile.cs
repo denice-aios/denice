@@ -68,7 +68,7 @@ internal sealed class HardwareInteropProfile
         new HardwareInteropProfile(
             CrossPlatformBoundary.LinuxName,
             CrossPlatformBoundary.LinuxHardwareName,
-            isEnforced: false,
+            isEnforced: true,
             ImmutableHashSet.Create(
                 StringComparer.Ordinal,
                 "libEGL.so.1",
