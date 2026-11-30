@@ -110,8 +110,8 @@ public sealed class StreamRateConverterTests(ITestOutputHelper output)
 
         Assert.False(converter.Pull(FakeSource.MixerHostTime, 512));
 
-        Assert.All(converter.Left[..512], sample => Assert.Equal(0f, sample));
-        Assert.All(converter.Right[..512], sample => Assert.Equal(0f, sample));
+        Assert.All(converter.Left[..512].ToArray(), sample => Assert.Equal(0f, sample));
+        Assert.All(converter.Right[..512].ToArray(), sample => Assert.Equal(0f, sample));
         Assert.Equal(512, converter.SourceFrames);
         Assert.Equal(48000, converter.SourceRate);
         Assert.Equal(1u, converter.Channels);
@@ -142,7 +142,7 @@ public sealed class StreamRateConverterTests(ITestOutputHelper output)
         converter.Reset();
         FakeSource.Select(FakeSource.Silence);
         Assert.True(converter.Pull(FakeSource.MixerHostTime, 512));
-        float worst = converter.Left[..512].Max(Math.Abs);
+        float worst = converter.Left[..512].ToArray().Max(Math.Abs);
 
         Assert.True(worst < 1e-6, $"Sound from before the reset came out after it: {worst}.");
     }
@@ -198,10 +198,10 @@ public sealed class StreamRateConverterTests(ITestOutputHelper output)
         {
             int frames = Math.Min(cycle, total - left.Count);
             Assert.True(converter.Pull(FakeSource.MixerHostTime, frames));
-            left.AddRange(converter.Left[..frames]);
+            left.AddRange(converter.Left[..frames].ToArray());
             if (right)
             {
-                rightList.AddRange(converter.Right[..frames]);
+                rightList.AddRange(converter.Right[..frames].ToArray());
             }
         }
 
@@ -237,7 +237,7 @@ public sealed class StreamRateConverterTests(ITestOutputHelper output)
         {
             for (int channel = 0; channel < channels; channel++)
             {
-                buffers.Channel(channel).AsSpan(0, frames).Fill(0.1f * (channel + 1));
+                buffers.Channel(channel)[..frames].Fill(0.1f * (channel + 1));
             }
 
             return 0;
@@ -284,7 +284,7 @@ public sealed class StreamRateConverterTests(ITestOutputHelper output)
         {
             for (int channel = 0; channel < channels; channel++)
             {
-                float[] samples = buffers.Channel(channel);
+                Span<float> samples = buffers.Channel(channel);
                 for (int frame = 0; frame < frames; frame++)
                 {
                     samples[frame] = signal(time.SampleTime.GetValueOrDefault() + frame);

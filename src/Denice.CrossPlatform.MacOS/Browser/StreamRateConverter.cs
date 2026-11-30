@@ -61,10 +61,10 @@ internal sealed class StreamRateConverter : IAudioConverterSource, IDisposable
     internal long SourceFrames => (long)_sampleTime;
 
     /// <summary>Gets the left output for the last pull.</summary>
-    internal float[] Left => _output.Channel(0);
+    internal Span<float> Left => _output.Channel(0);
 
     /// <summary>Gets the right output for the last pull.</summary>
-    internal float[] Right => _output.Channel(1);
+    internal Span<float> Right => _output.Channel(1);
 
     /// <summary>Gets the layout that was folded to its first two channels because it is not understood, if any.</summary>
     internal string? UnknownLayout { get; private init; }
@@ -120,8 +120,8 @@ internal sealed class StreamRateConverter : IAudioConverterSource, IDisposable
         int status = Toolbox.Convert(_converter, _output, frames, out int produced);
         if (status != 0 || produced < frames)
         {
-            Left.AsSpan(produced, frames - produced).Clear();
-            Right.AsSpan(produced, frames - produced).Clear();
+            Left[produced..frames].Clear();
+            Right[produced..frames].Clear();
         }
 
         return status == 0;
@@ -187,8 +187,8 @@ internal sealed class StreamRateConverter : IAudioConverterSource, IDisposable
             ? chromium.Render(new AudioRenderTime(0, _sampleTime, _hostTime), source, channels, frames)
             : -1;
         _sampleTime += frames;
-        Span<float> left = into.Channel(0).AsSpan(0, frames);
-        Span<float> right = into.Channel(1).AsSpan(0, frames);
+        Span<float> left = into.Channel(0)[..frames];
+        Span<float> right = into.Channel(1)[..frames];
         left.Clear();
         right.Clear();
         if (status != 0)
@@ -205,7 +205,7 @@ internal sealed class StreamRateConverter : IAudioConverterSource, IDisposable
                 continue;
             }
 
-            float[] samples = source.Channel(channel);
+            Span<float> samples = source.Channel(channel);
             for (int frame = 0; frame < frames; frame++)
             {
                 left[frame] += samples[frame] * l;
