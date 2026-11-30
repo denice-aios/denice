@@ -69,28 +69,28 @@ internal sealed class WindowsGpuContext : IDisposable
         _skia = null;
         if (_display != 0)
         {
-            released &= _angle.MakeCurrent(_display, 0, 0) != 0;
+            released &= _angle.MakeCurrent(_display, 0, 0);
             if (_presentationSurface != 0)
             {
-                released &= _angle.DestroySurface(_display, _presentationSurface) != 0;
+                released &= _angle.DestroySurface(_display, _presentationSurface);
             }
 
             if (_surface != 0)
             {
-                released &= _angle.DestroySurface(_display, _surface) != 0;
+                released &= _angle.DestroySurface(_display, _surface);
             }
 
             if (_context != 0)
             {
-                released &= _angle.DestroyContext(_display, _context) != 0;
+                released &= _angle.DestroyContext(_display, _context);
             }
 
-            released &= _angle.Terminate(_display) != 0;
+            released &= _angle.Terminate(_display);
         }
 
         if (_eglDevice != 0)
         {
-            released &= _angle.ReleaseDevice(_eglDevice) != 0;
+            released &= _angle.ReleaseDevice(_eglDevice);
         }
 
         _presentation?.Dispose();
@@ -102,7 +102,11 @@ internal sealed class WindowsGpuContext : IDisposable
 
     /// <summary>Creates the hardware graphics context without a software fallback.</summary>
     /// <returns>The thread-affine context owner.</returns>
-    internal static WindowsGpuContext Create() => Create(GraphicsAdapters.Create(), Angle.Create(), SkiaGpu.Create);
+    internal static WindowsGpuContext Create()
+    {
+        IAngle angle = Angle.Create();
+        return Create(GraphicsAdapters.Create(), angle, () => SkiaGpu.Create(angle));
+    }
 
     /// <summary>Creates the graphics context over the given adapters, ANGLE and Skia factory.</summary>
     /// <param name="adapters">The system's adapters; disposed once the device exists.</param>
@@ -183,8 +187,8 @@ internal sealed class WindowsGpuContext : IDisposable
     internal void AttachWindow(nint window)
     {
         nint replacement = _angle.CreateWindowSurface(_display, _config, window);
-        Require(replacement == 0 ? 0 : 1, "create the window presentation surface");
-        if (_angle.MakeCurrent(_display, replacement, _context) == 0)
+        Require(replacement != 0, "create the window presentation surface");
+        if (!_angle.MakeCurrent(_display, replacement, _context))
         {
             _ = _angle.DestroySurface(_display, replacement);
             throw new InvalidOperationException("ANGLE could not make the window surface current.");
@@ -192,7 +196,7 @@ internal sealed class WindowsGpuContext : IDisposable
 
         nint previous = _surface;
         _surface = replacement;
-        CleanupFailed |= _angle.DestroySurface(_display, previous) == 0;
+        CleanupFailed |= !_angle.DestroySurface(_display, previous);
         Skia.Reset();
     }
 
@@ -258,7 +262,7 @@ internal sealed class WindowsGpuContext : IDisposable
         ArgumentNullException.ThrowIfNull(texture);
         ArgumentNullException.ThrowIfNull(canvas);
         nint image = _angle.CreateTextureImage(_display, texture.NativePointer);
-        Require(image == 0 ? 0 : 1, "import the owned browser D3D11 texture");
+        Require(image != 0, "import the owned browser D3D11 texture");
         uint name = 0;
         try
         {
@@ -286,14 +290,14 @@ internal sealed class WindowsGpuContext : IDisposable
                 _angle.DeleteTexture(name);
             }
 
-            CleanupFailed |= _angle.DestroyImage(_display, image) == 0;
+            CleanupFailed |= !_angle.DestroyImage(_display, image);
             Skia.Reset();
         }
     }
 
-    private void Require(int result, string operation)
+    private void Require(bool succeeded, string operation)
     {
-        if (result == 0)
+        if (!succeeded)
         {
             throw new InvalidOperationException(string.Create(CultureInfo.InvariantCulture, $"ANGLE could not {operation}; EGL error 0x{_angle.GetError():X4}."));
         }
@@ -311,7 +315,7 @@ internal sealed class WindowsGpuContext : IDisposable
 
         if (_presentationSurface != 0)
         {
-            CleanupFailed |= _angle.DestroySurface(_display, _presentationSurface) == 0;
+            CleanupFailed |= !_angle.DestroySurface(_display, _presentationSurface);
         }
 
         _presentation?.Dispose();
@@ -327,20 +331,20 @@ internal sealed class WindowsGpuContext : IDisposable
         // EGL_D3D11_DEVICE_ANGLE and EGL_PLATFORM_DEVICE_EXT bind ANGLE to our device,
         // rather than allowing a second device or software renderer to be selected.
         _eglDevice = _angle.CreateDevice(_device.NativePointer);
-        Require(_eglDevice == 0 ? 0 : 1, "import the D3D11 device");
+        Require(_eglDevice != 0, "import the D3D11 device");
         _display = _angle.GetPlatformDisplay(_eglDevice);
-        Require(_display == 0 ? 0 : 1, "create the device display");
+        Require(_display != 0, "create the device display");
         Require(_angle.Initialize(_display), "initialize the device display");
         Require(_angle.BindGlesApi(), "select OpenGL ES");
 
         // The compositor uses RGBA textures on the GPU.
         // A one-pixel pbuffer makes the context current before a window exists.
         Require(_angle.ChooseConfig(_display, out _config, out int count), "choose an RGBA8 GLES3 configuration");
-        Require(count, "find an RGBA8 GLES3 configuration");
+        Require(count != 0, "find an RGBA8 GLES3 configuration");
         _context = _angle.CreateContext(_display, _config);
-        Require(_context == 0 ? 0 : 1, "create the GLES3 context");
+        Require(_context != 0, "create the GLES3 context");
         _surface = _angle.CreatePbuffer(_display, _config);
-        Require(_surface == 0 ? 0 : 1, "create the context surface");
+        Require(_surface != 0, "create the context surface");
         MakeCurrent();
         _skia = skia();
     }

@@ -18,7 +18,7 @@ internal static class MfNative
         new Result(ComNative.InitializeMultithreaded()).CheckError();
         try
         {
-            MediaFoundationRuntime.Start();
+            SinkWriter.StartRuntime();
             return new Session();
         }
         catch
@@ -46,7 +46,7 @@ internal static class MfNative
             _disposed = true;
             try
             {
-                MediaFoundationRuntime.Stop();
+                SinkWriter.StopRuntime();
             }
             finally
             {

@@ -67,12 +67,14 @@ internal sealed class SkiaGpu : ISkiaGpu
         _gl.Dispose();
     }
 
-    /// <summary>Creates the Skia GPU context on ANGLE's current GLES context.</summary>
+    /// <summary>Creates the Skia GPU context on ANGLE's current GLES context, resolving its entry points through ANGLE.</summary>
+    /// <param name="angle">ANGLE's entry points, the owner of the GLES library.</param>
     /// <returns>The context, as its interface.</returns>
     /// <exception cref="InvalidOperationException">Skia could not create or validate the GLES interface or the GPU context.</exception>
-    internal static ISkiaGpu Create()
+    internal static ISkiaGpu Create(IAngle angle)
     {
-        GRGlInterface gl = Require(GRGlInterface.CreateGles(AngleNative.GetProcAddress), "the GLES interface");
+        ArgumentNullException.ThrowIfNull(angle);
+        GRGlInterface gl = Require(GRGlInterface.CreateGles(angle.GetProcAddress), "the GLES interface");
         GRContext context;
         try
         {

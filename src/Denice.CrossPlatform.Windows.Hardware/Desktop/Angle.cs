@@ -1,14 +1,21 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using System.Runtime.InteropServices;
+
+[assembly: DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+
 namespace Denice.CrossPlatform.Windows.Hardware.Desktop;
 
 /// <summary>
-/// The owned <see cref="IAngle"/> adapter: the single owner of the EGL and GLES constants and attribute lists the
-/// compositor passes to ANGLE. It holds no state. It is <c>internal</c> with a <c>private</c> constructor and handed out only
-/// as its interface.
+/// The owned <see cref="IAngle"/> adapter: the owner of <c>av_libglesv2</c> in the native owner table (the stock combined
+/// ANGLE library shipped for Windows x64 and ARM64). Its imports are its own private members, and it is the single owner of
+/// the EGL and GLES constants and attribute lists the compositor passes to ANGLE. It holds no state. It is
+/// <c>internal</c> with a <c>private</c> constructor and handed out only as its interface. A step that acts on a display,
+/// device, context, surface or image refuses a zero handle before the native call: the compositor never passes one.
 /// </summary>
-internal sealed class Angle : IAngle
+internal sealed partial class Angle : IAngle
 {
+    private const string Library = "av_libglesv2";
     private const int EglD3D11DeviceAngle = 0x33A1;
     private const int EglPlatformDeviceExt = 0x313F;
     private const int EglOpenGlEsApi = 0x30A0;
@@ -35,80 +42,202 @@ internal sealed class Angle : IAngle
     }
 
     /// <inheritdoc />
-    public nint CreateDevice(nint d3dDevice) => AngleNative.CreateDevice(EglD3D11DeviceAngle, d3dDevice, 0);
+    public nint CreateDevice(nint d3dDevice) => EglCreateDevice(EglD3D11DeviceAngle, d3dDevice, 0);
 
     /// <inheritdoc />
-    public nint GetPlatformDisplay(nint device) => AngleNative.GetPlatformDisplay(EglPlatformDeviceExt, device, 0);
+    public nint GetPlatformDisplay(nint device) => EglGetPlatformDisplay(EglPlatformDeviceExt, device, 0);
 
     /// <inheritdoc />
-    public int Initialize(nint display) => AngleNative.Initialize(display, out _, out _);
+    public bool Initialize(nint display) => EglInitialize(display, out _, out _) != 0;
 
     /// <inheritdoc />
-    public int BindGlesApi() => AngleNative.BindApi(EglOpenGlEsApi);
+    public bool BindGlesApi() => EglBindApi(EglOpenGlEsApi) != 0;
 
     /// <inheritdoc />
-    public int ChooseConfig(nint display, out nint config, out int count) => AngleNative.ChooseConfig(display, ConfigAttributes, out config, 1, out count);
+    public bool ChooseConfig(nint display, out nint config, out int count) => EglChooseConfig(display, ConfigAttributes, out config, 1, out count) != 0;
 
     /// <inheritdoc />
-    public nint CreateContext(nint display, nint config) => AngleNative.CreateContext(display, config, 0, ContextAttributes);
+    public nint CreateContext(nint display, nint config) => EglCreateContext(display, config, 0, ContextAttributes);
 
     /// <inheritdoc />
-    public nint CreatePbuffer(nint display, nint config) => AngleNative.CreatePbuffer(display, config, PbufferAttributes);
+    public nint CreatePbuffer(nint display, nint config) => EglCreatePbuffer(display, config, PbufferAttributes);
 
     /// <inheritdoc />
-    public nint CreateWindowSurface(nint display, nint config, nint window) => AngleNative.CreateWindowSurface(display, config, window, NoAttributes);
+    public nint CreateWindowSurface(nint display, nint config, nint window) => EglCreateWindowSurface(display, config, window, NoAttributes);
 
     /// <inheritdoc />
-    public nint CreateTextureSurface(nint display, nint config, nint texture) => AngleNative.CreateTextureSurface(display, EglD3DTextureAngle, texture, config, NoAttributes);
+    public nint CreateTextureSurface(nint display, nint config, nint texture) => EglCreateTextureSurface(display, EglD3DTextureAngle, texture, config, NoAttributes);
 
     /// <inheritdoc />
-    public int MakeCurrent(nint display, nint surface, nint context) => AngleNative.MakeCurrent(display, surface, surface, context);
+    public bool MakeCurrent(nint display, nint surface, nint context)
+    {
+        ArgumentOutOfRangeException.ThrowIfZero(display);
+        return EglMakeCurrent(display, surface, surface, context) != 0;
+    }
 
     /// <inheritdoc />
-    public int SwapBuffers(nint display, nint surface) => AngleNative.SwapBuffers(display, surface);
+    public bool SwapBuffers(nint display, nint surface)
+    {
+        ArgumentOutOfRangeException.ThrowIfZero(display);
+        ArgumentOutOfRangeException.ThrowIfZero(surface);
+        return EglSwapBuffers(display, surface) != 0;
+    }
 
     /// <inheritdoc />
-    public int DestroySurface(nint display, nint surface) => AngleNative.DestroySurface(display, surface);
+    public bool DestroySurface(nint display, nint surface)
+    {
+        ArgumentOutOfRangeException.ThrowIfZero(display);
+        ArgumentOutOfRangeException.ThrowIfZero(surface);
+        return EglDestroySurface(display, surface) != 0;
+    }
 
     /// <inheritdoc />
-    public int DestroyContext(nint display, nint context) => AngleNative.DestroyContext(display, context);
+    public bool DestroyContext(nint display, nint context)
+    {
+        ArgumentOutOfRangeException.ThrowIfZero(display);
+        ArgumentOutOfRangeException.ThrowIfZero(context);
+        return EglDestroyContext(display, context) != 0;
+    }
 
     /// <inheritdoc />
-    public int Terminate(nint display) => AngleNative.Terminate(display);
+    public bool Terminate(nint display)
+    {
+        ArgumentOutOfRangeException.ThrowIfZero(display);
+        return EglTerminate(display) != 0;
+    }
 
     /// <inheritdoc />
-    public int ReleaseDevice(nint device) => AngleNative.ReleaseDevice(device);
+    public bool ReleaseDevice(nint device)
+    {
+        ArgumentOutOfRangeException.ThrowIfZero(device);
+        return EglReleaseDevice(device) != 0;
+    }
 
     /// <inheritdoc />
-    public int GetError() => AngleNative.GetError();
+    public int GetError() => EglGetError();
 
     /// <inheritdoc />
-    public nint CreateTextureImage(nint display, nint texture) => AngleNative.CreateImage(display, 0, EglD3D11TextureAngle, texture, NoAttributes);
+    public nint GetProcAddress(string name)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(name);
+        return EglGetProcAddress(name);
+    }
 
     /// <inheritdoc />
-    public int DestroyImage(nint display, nint image) => AngleNative.DestroyImage(display, image);
+    public nint CreateTextureImage(nint display, nint texture) => EglCreateImage(display, 0, EglD3D11TextureAngle, texture, NoAttributes);
+
+    /// <inheritdoc />
+    public bool DestroyImage(nint display, nint image)
+    {
+        ArgumentOutOfRangeException.ThrowIfZero(display);
+        ArgumentOutOfRangeException.ThrowIfZero(image);
+        return EglDestroyImage(display, image) != 0;
+    }
 
     /// <inheritdoc />
     public uint BindImageTexture(nint image)
     {
-        AngleNative.GenerateTexture(1, out uint name);
-        AngleNative.BindTexture(GlTexture2D, name);
-        AngleNative.TextureParameter(GlTexture2D, GlTextureMinFilter, GlLinear);
-        AngleNative.TextureParameter(GlTexture2D, GlTextureMagFilter, GlLinear);
-        AngleNative.BindImage(GlTexture2D, image);
+        GlGenTextures(1, out uint name);
+        GlBindTexture(GlTexture2D, name);
+        GlTexParameter(GlTexture2D, GlTextureMinFilter, GlLinear);
+        GlTexParameter(GlTexture2D, GlTextureMagFilter, GlLinear);
+        GlBindImage(GlTexture2D, image);
         return name;
     }
 
     /// <inheritdoc />
-    public uint GlError() => AngleNative.GlError();
+    public uint GlError() => GlGetError();
 
     /// <inheritdoc />
-    public void Finish() => AngleNative.Finish();
+    public void Finish() => GlFinish();
 
     /// <inheritdoc />
-    public void DeleteTexture(uint texture) => AngleNative.DeleteTexture(1, in texture);
+    public void DeleteTexture(uint texture)
+    {
+        // Texture name zero is GLES's default texture, never one this owner generated.
+        ArgumentOutOfRangeException.ThrowIfZero(texture);
+        GlDeleteTextures(1, in texture);
+    }
 
     /// <summary>Gets ANGLE's entry points.</summary>
     /// <returns>The entry points, as their interface.</returns>
     internal static IAngle Create() => new Angle();
+
+    [LibraryImport(Library, EntryPoint = "EGL_CreateDeviceANGLE")]
+    private static partial nint EglCreateDevice(int type, nint device, nint attributes);
+
+    [LibraryImport(Library, EntryPoint = "EGL_ReleaseDeviceANGLE")]
+    private static partial int EglReleaseDevice(nint device);
+
+    [LibraryImport(Library, EntryPoint = "EGL_GetPlatformDisplayEXT")]
+    private static partial nint EglGetPlatformDisplay(int platform, nint device, nint attributes);
+
+    [LibraryImport(Library, EntryPoint = "EGL_Initialize")]
+    private static partial int EglInitialize(nint display, out int major, out int minor);
+
+    [LibraryImport(Library, EntryPoint = "EGL_Terminate")]
+    private static partial int EglTerminate(nint display);
+
+    [LibraryImport(Library, EntryPoint = "EGL_BindAPI")]
+    private static partial int EglBindApi(int api);
+
+    [LibraryImport(Library, EntryPoint = "EGL_ChooseConfig")]
+    private static partial int EglChooseConfig(nint display, [In] int[] attributes, out nint config, int size, out int count);
+
+    [LibraryImport(Library, EntryPoint = "EGL_CreateContext")]
+    private static partial nint EglCreateContext(nint display, nint config, nint shared, [In] int[] attributes);
+
+    [LibraryImport(Library, EntryPoint = "EGL_DestroyContext")]
+    private static partial int EglDestroyContext(nint display, nint context);
+
+    [LibraryImport(Library, EntryPoint = "EGL_CreatePbufferSurface")]
+    private static partial nint EglCreatePbuffer(nint display, nint config, [In] int[] attributes);
+
+    [LibraryImport(Library, EntryPoint = "EGL_DestroySurface")]
+    private static partial int EglDestroySurface(nint display, nint surface);
+
+    [LibraryImport(Library, EntryPoint = "EGL_MakeCurrent")]
+    private static partial int EglMakeCurrent(nint display, nint draw, nint read, nint context);
+
+    [LibraryImport(Library, EntryPoint = "EGL_GetError")]
+    private static partial int EglGetError();
+
+    [LibraryImport(Library, EntryPoint = "EGL_GetProcAddress", StringMarshalling = StringMarshalling.Utf8)]
+    private static partial nint EglGetProcAddress(string name);
+
+    [LibraryImport(Library, EntryPoint = "EGL_CreateWindowSurface")]
+    private static partial nint EglCreateWindowSurface(nint display, nint config, nint window, [In] int[] attributes);
+
+    [LibraryImport(Library, EntryPoint = "EGL_SwapBuffers")]
+    private static partial int EglSwapBuffers(nint display, nint surface);
+
+    [LibraryImport(Library, EntryPoint = "EGL_CreateImageKHR")]
+    private static partial nint EglCreateImage(nint display, nint context, uint target, nint buffer, [In] int[] attributes);
+
+    [LibraryImport(Library, EntryPoint = "EGL_DestroyImageKHR")]
+    private static partial int EglDestroyImage(nint display, nint image);
+
+    [LibraryImport(Library, EntryPoint = "EGL_CreatePbufferFromClientBuffer")]
+    private static partial nint EglCreateTextureSurface(nint display, uint type, nint buffer, nint config, [In] int[] attributes);
+
+    [LibraryImport(Library, EntryPoint = "glGenTextures")]
+    private static partial void GlGenTextures(int count, out uint texture);
+
+    [LibraryImport(Library, EntryPoint = "glDeleteTextures")]
+    private static partial void GlDeleteTextures(int count, in uint texture);
+
+    [LibraryImport(Library, EntryPoint = "glBindTexture")]
+    private static partial void GlBindTexture(uint target, uint texture);
+
+    [LibraryImport(Library, EntryPoint = "glTexParameteri")]
+    private static partial void GlTexParameter(uint target, uint name, int value);
+
+    [LibraryImport(Library, EntryPoint = "glEGLImageTargetTexture2DOES")]
+    private static partial void GlBindImage(uint target, nint image);
+
+    [LibraryImport(Library, EntryPoint = "glFinish")]
+    private static partial void GlFinish();
+
+    [LibraryImport(Library, EntryPoint = "glGetError")]
+    private static partial uint GlGetError();
 }

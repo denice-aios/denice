@@ -89,13 +89,13 @@ internal sealed class FakeAngle : IAngle
     public nint GetPlatformDisplay(nint device) => Handle(nameof(GetPlatformDisplay));
 
     /// <inheritdoc />
-    public int Initialize(nint display) => Result(nameof(Initialize));
+    public bool Initialize(nint display) => Result(nameof(Initialize));
 
     /// <inheritdoc />
-    public int BindGlesApi() => Result(nameof(BindGlesApi));
+    public bool BindGlesApi() => Result(nameof(BindGlesApi));
 
     /// <inheritdoc />
-    public int ChooseConfig(nint display, out nint config, out int count)
+    public bool ChooseConfig(nint display, out nint config, out int count)
     {
         config = 0xC0;
         count = ConfigCount;
@@ -135,38 +135,41 @@ internal sealed class FakeAngle : IAngle
     }
 
     /// <inheritdoc />
-    public int MakeCurrent(nint display, nint surface, nint context)
+    public bool MakeCurrent(nint display, nint surface, nint context)
     {
         CurrentSurfaces.Add(surface);
-        return FailWindowCurrent && WindowSurfaces.Contains(surface) ? 0 : Result(nameof(MakeCurrent));
+        return !(FailWindowCurrent && WindowSurfaces.Contains(surface)) && Result(nameof(MakeCurrent));
     }
 
     /// <inheritdoc />
-    public int SwapBuffers(nint display, nint surface)
+    public bool SwapBuffers(nint display, nint surface)
     {
         Presented.Add(surface);
         return Result(nameof(SwapBuffers));
     }
 
     /// <inheritdoc />
-    public int DestroySurface(nint display, nint surface)
+    public bool DestroySurface(nint display, nint surface)
     {
         DestroyedSurfaces.Add(surface);
         Calls.Add(nameof(DestroySurface));
-        return FailDestroySurface ? 0 : 1;
+        return !FailDestroySurface;
     }
 
     /// <inheritdoc />
-    public int DestroyContext(nint display, nint context) => Result(nameof(DestroyContext));
+    public bool DestroyContext(nint display, nint context) => Result(nameof(DestroyContext));
 
     /// <inheritdoc />
-    public int Terminate(nint display) => Result(nameof(Terminate));
+    public bool Terminate(nint display) => Result(nameof(Terminate));
 
     /// <inheritdoc />
-    public int ReleaseDevice(nint device) => Result(nameof(ReleaseDevice));
+    public bool ReleaseDevice(nint device) => Result(nameof(ReleaseDevice));
 
     /// <inheritdoc />
     public int GetError() => Error;
+
+    /// <inheritdoc />
+    public nint GetProcAddress(string name) => 0;
 
     /// <inheritdoc />
     public nint CreateTextureImage(nint display, nint texture)
@@ -182,7 +185,7 @@ internal sealed class FakeAngle : IAngle
     }
 
     /// <inheritdoc />
-    public int DestroyImage(nint display, nint image)
+    public bool DestroyImage(nint display, nint image)
     {
         DestroyedImages.Add(image);
         return Result(nameof(DestroyImage));
@@ -206,9 +209,9 @@ internal sealed class FakeAngle : IAngle
         return Failing.Contains(step) ? 0 : ++_nextHandle;
     }
 
-    private int Result(string step)
+    private bool Result(string step)
     {
         Calls.Add(step);
-        return Failing.Contains(step) ? 0 : 1;
+        return !Failing.Contains(step);
     }
 }

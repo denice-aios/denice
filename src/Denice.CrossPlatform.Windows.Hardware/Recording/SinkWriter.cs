@@ -8,9 +8,10 @@ using Vortice.MediaFoundation;
 namespace Denice.CrossPlatform.Windows.Hardware.Recording;
 
 /// <summary>
-/// The owned <see cref="ISinkWriter"/> adapter: the single owner of the Media Foundation sink writer, its output byte stream,
-/// the DXGI device manager that gives the encoder the compositor's device, the media types, and the tracked-sample allocator
-/// callback. It is <c>internal</c> with a <c>private</c> constructor and handed out only as its interface.
+/// The owned <see cref="ISinkWriter"/> adapter: the owner of the Media Foundation platform exports in the native owner table
+/// (the runtime reference, media types, buffers, samples, the byte stream and the DXGI device manager) and of the sink
+/// writer itself, with the tracked-sample allocator callback. It is <c>internal</c> with a <c>private</c> constructor and
+/// handed out only as its interface.
 /// </summary>
 internal sealed class SinkWriter : ISinkWriter
 {
@@ -186,6 +187,35 @@ internal sealed class SinkWriter : ISinkWriter
     }
 
     /// <summary>
+    /// Acquires a Media Foundation runtime reference (<c>MFStartup</c>). The per-OS assembly's session balances it with the
+    /// calling thread's COM apartment reference and keeps both on that thread.
+    /// </summary>
+    internal static void StartRuntime() => MediaFactory.MFStartup().CheckError();
+
+    /// <summary>Releases a Media Foundation runtime reference (<c>MFShutdown</c>).</summary>
+    internal static void StopRuntime() => MediaFactory.MFShutdown().CheckError();
+
+    /// <summary>Creates a media type with its major type and subtype set; the caller owns it and sets the rest.</summary>
+    /// <param name="majorType">The major type.</param>
+    /// <param name="subtype">The subtype.</param>
+    /// <returns>The media type.</returns>
+    internal static IMFMediaType CreateMediaType(Guid majorType, Guid subtype)
+    {
+        IMFMediaType type = MediaFactory.MFCreateMediaType();
+        try
+        {
+            type.Set(MediaTypeAttributeKeys.MajorType, majorType).CheckError();
+            type.Set(MediaTypeAttributeKeys.Subtype, subtype).CheckError();
+            return type;
+        }
+        catch
+        {
+            type.Dispose();
+            throw;
+        }
+    }
+
+    /// <summary>
     /// Creates an MP4 writer with no GPU video input, for a recording's audio alone: the AAC track creation and sample
     /// writes are the ones the recorder uses, on machines without a graphics adapter.
     /// </summary>
@@ -196,11 +226,9 @@ internal sealed class SinkWriter : ISinkWriter
 
     private static IMFMediaType CreateVideoType(Guid subtype, uint width, uint height, int framesPerSecond)
     {
-        IMFMediaType type = MediaFactory.MFCreateMediaType();
+        IMFMediaType type = CreateMediaType(MediaTypeGuids.Video, subtype);
         try
         {
-            type.Set(MediaTypeAttributeKeys.MajorType, MediaTypeGuids.Video).CheckError();
-            type.Set(MediaTypeAttributeKeys.Subtype, subtype).CheckError();
             type.Set(MediaTypeAttributeKeys.FrameSize, MediaFactory.PackSize(width, height)).CheckError();
             type.Set(MediaTypeAttributeKeys.FrameRate, MediaFactory.PackRatio(framesPerSecond, 1)).CheckError();
             type.Set(MediaTypeAttributeKeys.PixelAspectRatio, MediaFactory.PackRatio(1, 1)).CheckError();
@@ -220,11 +248,9 @@ internal sealed class SinkWriter : ISinkWriter
 
     private static IMFMediaType CreateAudioType(Guid subtype, int sampleRate, int channels)
     {
-        IMFMediaType type = MediaFactory.MFCreateMediaType();
+        IMFMediaType type = CreateMediaType(MediaTypeGuids.Audio, subtype);
         try
         {
-            type.Set(MediaTypeAttributeKeys.MajorType, MediaTypeGuids.Audio).CheckError();
-            type.Set(MediaTypeAttributeKeys.Subtype, subtype).CheckError();
             type.Set(MediaTypeAttributeKeys.AudioSamplesPerSecond, (uint)sampleRate).CheckError();
             type.Set(MediaTypeAttributeKeys.AudioNumChannels, (uint)channels).CheckError();
             type.Set(MediaTypeAttributeKeys.AudioBitsPerSample, 16u).CheckError();

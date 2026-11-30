@@ -4,7 +4,7 @@ namespace Denice.CrossPlatform.Windows.Hardware.Desktop;
 
 /// <summary>
 /// ANGLE's EGL and GLES entry points (<c>av_libglesv2</c>) as the compositor uses them, each one native step with its fixed
-/// attribute list. Every EGL step returns its raw result (a handle, or <c>EGL_TRUE</c>/<c>EGL_FALSE</c>); the compositor
+/// attribute list. Every EGL step returns its result (a handle, zero on failure, or whether it succeeded); the compositor
 /// that holds the interface decides what a failure means, what to roll back and what to release, so that logic runs
 /// against a fake on any machine.
 /// </summary>
@@ -22,19 +22,19 @@ internal interface IAngle
 
     /// <summary>Initializes a display.</summary>
     /// <param name="display">The display.</param>
-    /// <returns>The EGL result.</returns>
-    int Initialize(nint display);
+    /// <returns>Whether EGL succeeded (<c>EGL_TRUE</c>).</returns>
+    bool Initialize(nint display);
 
     /// <summary>Selects OpenGL ES as the current rendering API.</summary>
-    /// <returns>The EGL result.</returns>
-    int BindGlesApi();
+    /// <returns>Whether EGL succeeded (<c>EGL_TRUE</c>).</returns>
+    bool BindGlesApi();
 
     /// <summary>Chooses one RGBA8, GLES3-renderable pbuffer and window configuration.</summary>
     /// <param name="display">The display.</param>
     /// <param name="config">The configuration.</param>
     /// <param name="count">The number of configurations returned.</param>
-    /// <returns>The EGL result.</returns>
-    int ChooseConfig(nint display, out nint config, out int count);
+    /// <returns>Whether EGL succeeded (<c>EGL_TRUE</c>).</returns>
+    bool ChooseConfig(nint display, out nint config, out int count);
 
     /// <summary>Creates a GLES 3 context.</summary>
     /// <param name="display">The display.</param>
@@ -66,40 +66,45 @@ internal interface IAngle
     /// <param name="display">The display.</param>
     /// <param name="surface">The surface, or zero to release the current surface.</param>
     /// <param name="context">The context, or zero to release the current context.</param>
-    /// <returns>The EGL result.</returns>
-    int MakeCurrent(nint display, nint surface, nint context);
+    /// <returns>Whether EGL succeeded (<c>EGL_TRUE</c>).</returns>
+    bool MakeCurrent(nint display, nint surface, nint context);
 
     /// <summary>Presents a window surface.</summary>
     /// <param name="display">The display.</param>
     /// <param name="surface">The window surface.</param>
-    /// <returns>The EGL result.</returns>
-    int SwapBuffers(nint display, nint surface);
+    /// <returns>Whether EGL succeeded (<c>EGL_TRUE</c>).</returns>
+    bool SwapBuffers(nint display, nint surface);
 
     /// <summary>Destroys a surface.</summary>
     /// <param name="display">The display.</param>
     /// <param name="surface">The surface.</param>
-    /// <returns>The EGL result.</returns>
-    int DestroySurface(nint display, nint surface);
+    /// <returns>Whether EGL succeeded (<c>EGL_TRUE</c>).</returns>
+    bool DestroySurface(nint display, nint surface);
 
     /// <summary>Destroys a context.</summary>
     /// <param name="display">The display.</param>
     /// <param name="context">The context.</param>
-    /// <returns>The EGL result.</returns>
-    int DestroyContext(nint display, nint context);
+    /// <returns>Whether EGL succeeded (<c>EGL_TRUE</c>).</returns>
+    bool DestroyContext(nint display, nint context);
 
     /// <summary>Terminates a display.</summary>
     /// <param name="display">The display.</param>
-    /// <returns>The EGL result.</returns>
-    int Terminate(nint display);
+    /// <returns>Whether EGL succeeded (<c>EGL_TRUE</c>).</returns>
+    bool Terminate(nint display);
 
     /// <summary>Releases an EGL device.</summary>
     /// <param name="device">The EGL device.</param>
-    /// <returns>The EGL result.</returns>
-    int ReleaseDevice(nint device);
+    /// <returns>Whether EGL succeeded (<c>EGL_TRUE</c>).</returns>
+    bool ReleaseDevice(nint device);
 
     /// <summary>Gets the calling thread's last EGL error.</summary>
     /// <returns>The EGL error code.</returns>
     int GetError();
+
+    /// <summary>Resolves a GLES or EGL entry point for the Skia GLES interface.</summary>
+    /// <param name="name">The entry point name.</param>
+    /// <returns>The entry point's address, or zero.</returns>
+    nint GetProcAddress(string name);
 
     /// <summary>Imports a Direct3D 11 texture as an EGL image (<c>EGL_D3D11_TEXTURE_ANGLE</c>).</summary>
     /// <param name="display">The display.</param>
@@ -110,8 +115,8 @@ internal interface IAngle
     /// <summary>Destroys an EGL image.</summary>
     /// <param name="display">The display.</param>
     /// <param name="image">The image.</param>
-    /// <returns>The EGL result.</returns>
-    int DestroyImage(nint display, nint image);
+    /// <returns>Whether EGL succeeded (<c>EGL_TRUE</c>).</returns>
+    bool DestroyImage(nint display, nint image);
 
     /// <summary>Generates a GLES 2D texture with linear filtering and binds an EGL image as its storage.</summary>
     /// <param name="image">The EGL image.</param>

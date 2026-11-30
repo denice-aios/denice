@@ -6,8 +6,8 @@ using Vortice.MediaFoundation;
 namespace Denice.CrossPlatform.Windows.Hardware.Recording;
 
 /// <summary>
-/// The owned <see cref="IMediaReader"/> adapter: the single owner of the Media Foundation source reader and the decoded
-/// media types. It is <c>internal</c> with a <c>private</c> constructor and handed out only as its interface.
+/// The owned <see cref="IMediaReader"/> adapter: the owner of the Media Foundation source reader in the native owner table.
+/// Its media types come from the platform exports' owner, <see cref="SinkWriter.CreateMediaType"/>. It is <c>internal</c> with a <c>private</c> constructor and handed out only as its interface.
 /// </summary>
 internal sealed class MediaReader : IMediaReader
 {
@@ -22,10 +22,8 @@ internal sealed class MediaReader : IMediaReader
     /// <inheritdoc />
     public DecodedAudioFormat DecodeAudioAsPcm16()
     {
-        using (IMFMediaType type = MediaFactory.MFCreateMediaType())
+        using (IMFMediaType type = SinkWriter.CreateMediaType(MediaTypeGuids.Audio, AudioFormatGuids.Pcm))
         {
-            type.Set(MediaTypeAttributeKeys.MajorType, MediaTypeGuids.Audio).CheckError();
-            type.Set(MediaTypeAttributeKeys.Subtype, AudioFormatGuids.Pcm).CheckError();
             type.Set(MediaTypeAttributeKeys.AudioBitsPerSample, 16u).CheckError();
             _reader.SetCurrentMediaType(SourceReaderIndex.FirstAudioStream, type);
         }
@@ -37,10 +35,8 @@ internal sealed class MediaReader : IMediaReader
     /// <inheritdoc />
     public DecodedVideoFormat DecodeVideoAsNv12()
     {
-        using (IMFMediaType type = MediaFactory.MFCreateMediaType())
+        using (IMFMediaType type = SinkWriter.CreateMediaType(MediaTypeGuids.Video, VideoFormatGuids.NV12))
         {
-            type.Set(MediaTypeAttributeKeys.MajorType, MediaTypeGuids.Video).CheckError();
-            type.Set(MediaTypeAttributeKeys.Subtype, VideoFormatGuids.NV12).CheckError();
             _reader.SetCurrentMediaType(SourceReaderIndex.FirstVideoStream, type);
         }
 

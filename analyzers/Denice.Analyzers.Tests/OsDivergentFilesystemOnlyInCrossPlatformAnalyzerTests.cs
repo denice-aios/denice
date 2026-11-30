@@ -289,7 +289,6 @@ public class OsDivergentFilesystemOnlyInCrossPlatformAnalyzerTests
     [InlineData("Denice.CrossPlatform.Windows", "Denice.CrossPlatform.Windows.Desktop", "/usr/lib/libobjc.A.dylib", "objc_msgSend", true)]
     [InlineData("Denice.CrossPlatform.MacOS", "Denice.CrossPlatform.MacOS.Desktop", "/usr/lib/libobjc.A.dylib", "objc_msgSend", false)]
     [InlineData("Denice.CrossPlatform.Linux.Hardware", "Denice.CrossPlatform.Linux.Hardware.Desktop", "libEGL.so.1", "eglInitialize", true)]
-    [InlineData("Denice.CrossPlatform.Windows.Hardware", "Denice.CrossPlatform.Windows.Hardware.Desktop", "av_libglesv2", "EGL_Initialize", true)]
     [InlineData("Denice.CrossPlatform.Linux", "Denice.CrossPlatform.Linux.Desktop", "libEGL.so.1", "eglInitialize", false)]
     [InlineData("Denice.CrossPlatform.Linux", "Denice.CrossPlatform.Linux.Browser", "libGLESv2.so.2", "glFinish", false)]
     [InlineData("Denice.CrossPlatform.Linux", "Denice.CrossPlatform.Linux.Desktop", "libX11.so.6", "XOpenDisplay", false)]

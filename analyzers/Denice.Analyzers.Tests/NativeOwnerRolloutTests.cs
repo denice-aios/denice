@@ -12,9 +12,9 @@ using static Denice.Analyzers.Tests.NativeOwnerFixture;
 namespace Denice.Analyzers.Tests;
 
 /// <summary>
-/// The per-assembly enforcement switch for the native owner table and DN0105: off for the per-OS libraries, the Windows
-/// and Linux <c>.Hardware</c> assemblies and the per-OS spec test assembly (which still hold native code and keep
-/// <see cref="DesktopNativeInterop"/>), on for the macOS hardware assembly (step 4) and for every other assembly, the
+/// The per-assembly enforcement switch for the native owner table and DN0105: off for the per-OS libraries, the Linux
+/// <c>.Hardware</c> assembly and the per-OS spec test assembly (which still hold native code and keep
+/// <see cref="DesktopNativeInterop"/>), on for the macOS and Windows hardware assemblies (step 4) and for every other assembly, the
 /// <c>*.Native</c> owner assemblies included. Run with the production analyzers.
 /// </summary>
 public class NativeOwnerRolloutTests
@@ -40,13 +40,13 @@ public class NativeOwnerRolloutTests
     {
         Assert.Equal(Switched, NativeOwnerRollout.All.Select(rollout => rollout.AssemblyName));
         Assert.Equal(
-            ["Denice.CrossPlatform.MacOS.Hardware"],
+            ["Denice.CrossPlatform.MacOS.Hardware", "Denice.CrossPlatform.Windows.Hardware"],
             NativeOwnerRollout.All.Where(rollout => rollout.IsEnforced).Select(rollout => rollout.AssemblyName));
     }
 
     [Theory]
     [InlineData("Denice.CrossPlatform.MacOS", false)]
-    [InlineData("Denice.CrossPlatform.Windows.Hardware", false)]
+    [InlineData("Denice.CrossPlatform.Windows.Hardware", true)]
     [InlineData("Denice.CrossPlatform.Tests", false)]
     [InlineData("Denice.CrossPlatform", true)]
     [InlineData("Denice.Engine", true)]
@@ -76,6 +76,7 @@ public class NativeOwnerRolloutTests
     [InlineData("Denice.Tests")]
     [InlineData("Denice.CrossPlatform.MacOS.Hardware")]
     [InlineData("Denice.CrossPlatform.MacOS.Native")]
+    [InlineData("Denice.CrossPlatform.Windows.Hardware")]
     public async Task Enforced_BothRulesReportTheNewShapes(string assemblyName)
     {
         string source = Subject(string.Empty, NativeShapes);
