@@ -37,12 +37,17 @@ internal static class KnownNamespaces
     /// compile-time source-path capture the DN0039 rule bans.</summary>
     internal const string SystemRuntimeCompilerServices = "System.Runtime.CompilerServices";
 
+    /// <summary>The <c>System.Collections.Concurrent</c> namespace, home of <c>BlockingCollection&lt;T&gt;</c> — whose
+    /// timed <c>TryTake</c>/<c>TryAdd</c> DN0042 matches against.</summary>
+    internal const string SystemCollectionsConcurrent = "System.Collections.Concurrent";
+
     /// <summary>The <c>System.Threading</c> namespace, home of <c>CancellationTokenSource</c>, <c>Thread</c>,
-    /// <c>Timer</c>, and <c>PeriodicTimer</c> — the timeout/wait types DN0038 matches against.</summary>
+    /// <c>Timer</c>, and <c>PeriodicTimer</c> — the timeout/wait types DN0038 matches against — and of the blocking
+    /// wait primitives whose timed waits DN0042 matches against.</summary>
     internal const string SystemThreading = "System.Threading";
 
     /// <summary>The <c>System.Threading.Tasks</c> namespace, home of <c>Task</c> — whose <c>Delay</c>/<c>WaitAsync</c>
-    /// bounded waits DN0038 matches against.</summary>
+    /// bounded waits DN0038 matches against, and whose timed <c>Wait</c>/<c>WaitAll</c>/<c>WaitAny</c> DN0042 does.</summary>
     internal const string SystemThreadingTasks = "System.Threading.Tasks";
 
     /// <summary>The <c>Xunit</c> namespace, home of the test framework's <c>FactAttribute</c>,
