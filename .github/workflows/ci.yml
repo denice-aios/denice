@@ -1135,11 +1135,12 @@ jobs:
           GPU_LINUX: ${{ needs.gpu-linux.result }}
         run: |
           echo "macos=${{ needs.macos.result }} windows=${{ needs.windows.result }} linux=${{ needs.linux.result }} target-tests=${{ needs.target-tests.result }} coverage=${{ needs.coverage.result }} gpu-linux=$GPU_LINUX stage=$STAGE"
-          test "${{ needs.macos.result }}" = "success" \
-            && test "${{ needs.windows.result }}" = "success" \
-            && test "${{ needs.linux.result }}" = "success" \
-            && test "${{ needs.target-tests.result }}" = "success" \
-            && test "${{ needs.coverage.result }}" = "success"
+          # Each required result fails the step on its own: under `bash -e` a failure inside an && chain is ignored
+          # unless the chain is the step's last command, so a chain followed by more lines would let a red job through.
+          for result in "macos=${{ needs.macos.result }}" "windows=${{ needs.windows.result }}" "linux=${{ needs.linux.result }}" \
+            "target-tests=${{ needs.target-tests.result }}" "coverage=${{ needs.coverage.result }}"; do
+            [ "${result#*=}" = success ] || { echo "::error::${result%%=*} did not succeed (${result#*=})"; exit 1; }
+          done
           pass() { echo "- $1: PASS ($2)" >> "$GITHUB_STEP_SUMMARY"; }
           not_run() {
             echo "- $1: **NOT RUN: no GPU hardware** (not a pass)" >> "$GITHUB_STEP_SUMMARY"
