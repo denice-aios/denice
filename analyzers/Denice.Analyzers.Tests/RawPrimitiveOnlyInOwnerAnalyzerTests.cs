@@ -379,6 +379,27 @@ public class RawPrimitiveOnlyInOwnerAnalyzerTests
         }
         """;
 
+    private const string TestProcessSource = """
+        namespace Denice.TestHelpers
+        {
+            using System.Diagnostics;
+            using System.IO;
+
+            public interface ITestProcess { }
+
+            public sealed class TestProcess : ITestProcess
+            {
+                public Stream Start(string path)
+                {
+                    var start = new ProcessStartInfo(path) { UseShellExecute = false, RedirectStandardError = true };
+                    Process process = Process.Start(start)!;
+                    process.Kill(true);
+                    return process.StandardError.BaseStream;
+                }
+            }
+        }
+        """;
+
     private const string ProcessStartSource = """
         using System.Diagnostics;
 
@@ -901,7 +922,38 @@ public class RawPrimitiveOnlyInOwnerAnalyzerTests
         Diagnostic diagnostic = Assert.Single(
             await AnalyzerRunner.RunAsync<RawPrimitiveOnlyInOwnerAnalyzer>(ProcessStartSource, "Denice.Boundaries"));
         Assert.Equal("DN0011", diagnostic.Id);
-        Assert.Contains("the class implementing IHelperProcess", diagnostic.GetMessage(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        Assert.Contains("the class implementing IHelperProcess or the class implementing ITestProcess", diagnostic.GetMessage(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ProcessStart_InATestClassThatIsNotTheTestProcessOwner_IsReported()
+    {
+        // A test fixture starts its processes through ITestProcess; calling Process itself from a test class is reported.
+        Diagnostic diagnostic = Assert.Single(
+            await AnalyzerRunner.RunAsync<RawPrimitiveOnlyInOwnerAnalyzer>(ProcessStartSource, "Denice.CrossPlatform.Tests"));
+        Assert.Equal("DN0011", diagnostic.Id);
+        Assert.Contains("the class implementing ITestProcess", diagnostic.GetMessage(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Process_InTheTestProcessClassOfTestHelpers_IsNotReported()
+    {
+        // The test-only process owner: it starts a fixture's process and hands out its redirected pipes.
+        Assert.Empty(await AnalyzerRunner.RunAsync<RawPrimitiveOnlyInOwnerAnalyzer>(TestProcessSource, "Denice.TestHelpers"));
+    }
+
+    [Theory]
+    [InlineData("Denice.CrossPlatform.Tests")]
+    [InlineData("Denice.Tests")]
+    [InlineData("Denice.CrossPlatform.Linux")]
+    [InlineData("Denice.Engine")]
+    public async Task Process_InATestProcessClassOutsideTestHelpers_IsReportedAtEveryUse(string assembly)
+    {
+        // Implementing ITestProcess in any other assembly does not self-grant: every Process, ProcessStartInfo and stream
+        // wrapper use is reported.
+        ImmutableArray<Diagnostic> diagnostics = await AnalyzerRunner.RunAsync<RawPrimitiveOnlyInOwnerAnalyzer>(TestProcessSource, assembly);
+        Assert.Equal(7, diagnostics.Length);
+        Assert.All(diagnostics, diagnostic => Assert.Equal("DN0011", diagnostic.Id));
     }
 
     [Fact]
@@ -947,9 +999,9 @@ public class RawPrimitiveOnlyInOwnerAnalyzerTests
     }
 
     [Fact]
-    public async Task StreamReaderMembersOtherThanBaseStream_InTheHelperProcessClass_AreStillReported()
+    public async Task StreamReader_InTheHelperProcessClass_IsOwnedWholesale()
     {
-        // Only the redirected streams' BaseStream is owned with process launching; reading text through the wrapper is not.
+        // The text wrappers of the redirected streams are owned wholesale with process launching, inside the owner class.
         const string source = HelperContractsSource + """
             namespace Denice.CrossPlatform.Linux.Helpers
             {
@@ -960,9 +1012,26 @@ public class RawPrimitiveOnlyInOwnerAnalyzerTests
             }
             """;
 
-        Diagnostic diagnostic = Assert.Single(
-            await AnalyzerRunner.RunAsync<RawPrimitiveOnlyInOwnerAnalyzer>(source, "Denice.CrossPlatform.Linux"));
-        Assert.Contains("StreamReader.ReadToEnd", diagnostic.GetMessage(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        Assert.Empty(await AnalyzerRunner.RunAsync<RawPrimitiveOnlyInOwnerAnalyzer>(source, "Denice.CrossPlatform.Linux"));
+    }
+
+    [Theory]
+    [InlineData("Denice.CrossPlatform.Tests")]
+    [InlineData("Denice.Engine")]
+    public async Task StreamReader_OutsideTheProcessOwners_IsStillReported(string assembly)
+    {
+        // Outside the two process owner classes the text wrappers stay banned everywhere: a test reads a redirected pipe
+        // by copying it, never through a StreamReader.
+        const string source = """
+            public class Sample
+            {
+                public string Read(System.IO.Stream pipe) => new System.IO.StreamReader(pipe).ReadToEnd();
+            }
+            """;
+
+        ImmutableArray<Diagnostic> diagnostics = await AnalyzerRunner.RunAsync<RawPrimitiveOnlyInOwnerAnalyzer>(source, assembly);
+        Assert.NotEmpty(diagnostics);
+        Assert.All(diagnostics, diagnostic => Assert.Contains("ITestProcess", diagnostic.GetMessage(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal));
     }
 
     [Fact]

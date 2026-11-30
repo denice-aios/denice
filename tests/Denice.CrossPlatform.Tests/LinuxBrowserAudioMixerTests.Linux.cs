@@ -16,7 +16,8 @@ namespace Denice.CrossPlatform.Tests;
 /// </summary>
 public sealed class LinuxBrowserAudioMixerTests
 {
-    private readonly TimeProvider _clock = SystemServicesBuilder.Real().Build().Clock;
+    // Short waits end at once on a clock that stands still, so a start's first-cycle wait never times out on a slow host.
+    private readonly InstantWaitClock _clock = InstantWaitClock.Create();
 
     [Fact]
     public void Start_UsesTheServerOutputWhenAServerAnswers_AndPlaysTheCoreFromItsFirstCycle()

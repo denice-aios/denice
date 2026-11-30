@@ -38,6 +38,9 @@ internal sealed class EnvironmentAdapter : IEnvironment
     public string? GetProcessPath() => Environment.ProcessPath;
 
     /// <inheritdoc />
+    public int GetProcessId() => Environment.ProcessId;
+
+    /// <inheritdoc />
     [SuppressMessage(
         "Security Hotspot",
         "S5443:Using publicly writable directories is security-sensitive",

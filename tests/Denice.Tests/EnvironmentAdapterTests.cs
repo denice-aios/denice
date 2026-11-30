@@ -50,6 +50,18 @@ public sealed class EnvironmentAdapterTests
         Assert.False(string.IsNullOrWhiteSpace(this.environment.GetProcessPath()));
     }
 
+    [Fact]
+    public void GetProcessId_ReturnsThePositiveIdOfTheRunningProcess()
+    {
+        Assert.True(this.environment.GetProcessId() > 0);
+    }
+
+    [Fact]
+    public void FakeGetProcessId_ReturnsTheIdTheTestChose()
+    {
+        Assert.Equal(4242, FakeEnvironment.Create(this.environment.GetHomeDirectory(), processId: 4242).GetProcessId());
+    }
+
     // Note: IEnvironment.GetTempDirectory() has no test caller by design — AG-S5443 bans every call site of the
     // shared publicly-writable temp root, so EnvironmentAdapter.GetTempDirectory is deliberately left uncovered rather
     // than reached through a suppression.

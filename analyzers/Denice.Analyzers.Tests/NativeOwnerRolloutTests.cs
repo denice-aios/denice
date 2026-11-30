@@ -58,6 +58,7 @@ public class NativeOwnerRolloutTests
     [InlineData("Denice.CrossPlatform.MacOS.Hardware", true)]
     [InlineData("Denice.CrossPlatform.Linux.Hardware", true)]
     [InlineData("Denice.CrossPlatform.Linux", false)]
+    [InlineData("Denice.CrossPlatform.Posix", true)]
     public void IsEnforcedIn_FollowsTheAssemblysSwitch(string assemblyName, bool enforced) =>
         Assert.Equal(enforced, NativeOwnerRollout.IsEnforcedIn(CSharpCompilation.Create(assemblyName)));
 

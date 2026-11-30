@@ -55,6 +55,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Denice.CrossPlatform.Linux.
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Denice.CrossPlatform.MacOS.Diagnostics", "src\Denice.CrossPlatform.MacOS.Diagnostics\Denice.CrossPlatform.MacOS.Diagnostics.csproj", "{E3B5CC68-A81F-4C85-93A1-223B44A6CCA7}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Denice.CrossPlatform.Posix", "src\Denice.CrossPlatform.Posix\Denice.CrossPlatform.Posix.csproj", "{33013BFA-0004-4844-B9FA-8A1618C6EEE1}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -341,6 +343,18 @@ Global
 		{E3B5CC68-A81F-4C85-93A1-223B44A6CCA7}.Release|x64.Build.0 = Release|Any CPU
 		{E3B5CC68-A81F-4C85-93A1-223B44A6CCA7}.Release|x86.ActiveCfg = Release|Any CPU
 		{E3B5CC68-A81F-4C85-93A1-223B44A6CCA7}.Release|x86.Build.0 = Release|Any CPU
+		{33013BFA-0004-4844-B9FA-8A1618C6EEE1}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{33013BFA-0004-4844-B9FA-8A1618C6EEE1}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{33013BFA-0004-4844-B9FA-8A1618C6EEE1}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{33013BFA-0004-4844-B9FA-8A1618C6EEE1}.Debug|x64.Build.0 = Debug|Any CPU
+		{33013BFA-0004-4844-B9FA-8A1618C6EEE1}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{33013BFA-0004-4844-B9FA-8A1618C6EEE1}.Debug|x86.Build.0 = Debug|Any CPU
+		{33013BFA-0004-4844-B9FA-8A1618C6EEE1}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{33013BFA-0004-4844-B9FA-8A1618C6EEE1}.Release|Any CPU.Build.0 = Release|Any CPU
+		{33013BFA-0004-4844-B9FA-8A1618C6EEE1}.Release|x64.ActiveCfg = Release|Any CPU
+		{33013BFA-0004-4844-B9FA-8A1618C6EEE1}.Release|x64.Build.0 = Release|Any CPU
+		{33013BFA-0004-4844-B9FA-8A1618C6EEE1}.Release|x86.ActiveCfg = Release|Any CPU
+		{33013BFA-0004-4844-B9FA-8A1618C6EEE1}.Release|x86.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
@@ -369,5 +383,6 @@ Global
 		{33D95D84-BBDD-4B1B-A7F9-A0BBE5D9F4D1} = {827E0CD3-B72D-47B6-A68D-7590B98EB39B}
 		{460AD446-83B5-4087-AD9C-238E44BD3B97} = {827E0CD3-B72D-47B6-A68D-7590B98EB39B}
 		{E3B5CC68-A81F-4C85-93A1-223B44A6CCA7} = {827E0CD3-B72D-47B6-A68D-7590B98EB39B}
+		{33013BFA-0004-4844-B9FA-8A1618C6EEE1} = {827E0CD3-B72D-47B6-A68D-7590B98EB39B}
 	EndGlobalSection
 EndGlobal

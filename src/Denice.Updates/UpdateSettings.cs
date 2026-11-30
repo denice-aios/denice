@@ -40,6 +40,7 @@ public sealed record UpdateSettings(bool Enabled, UpdateChannel Channel, TimeSpa
         {
             null => UpdateChannel.PreReleaseUntilStable,
             SettingDefinition.Stable => UpdateChannel.Stable,
+            SettingDefinition.Internal => UpdateChannel.Internal,
             _ => UpdateChannel.PreRelease,
         };
         int hours = int.Parse(Value(set, SettingDefinition.CheckIntervalHoursName), NumberStyles.None, CultureInfo.InvariantCulture);

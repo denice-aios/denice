@@ -14,7 +14,7 @@ namespace Denice.Analyzers.Tests;
 /// <summary>
 /// The native owner table's six native-use shapes, enforced by DN0101 wherever <see cref="NativeOwnerRollout"/> switches
 /// the table on: each shape is legal only inside its library's owner class, in that owner's assembly. Run against the
-/// fixture table, since the production table has no rows until the per-OS owners land.
+/// fixture table, since the production table holds only the shared POSIX libc row until the per-OS owners land.
 /// </summary>
 public class NativeOwnerRuleTests
 {
