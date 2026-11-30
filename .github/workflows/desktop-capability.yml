@@ -119,46 +119,58 @@ jobs:
           else
             [[ "$GPU_ENABLED" == true ]] || { echo 'GPU execution has not been enabled after runner provisioning approval.' >&2; exit 2; }
             case "$TARGET" in
-              hosted-windows) [[ -n "$WINDOWS_RUNNER" ]] ;;
-              hosted-linux) [[ -n "$LINUX_RUNNER" ]] ;;
-              hosted-both) [[ -n "$WINDOWS_RUNNER" && -n "$LINUX_RUNNER" ]] ;;
-              *) exit 2 ;;
+              hosted-windows) [[ -n "$WINDOWS_RUNNER" ]] || { echo 'DENICE_WINDOWS_GPU_RUNNER is not configured.' >&2; exit 2; } ;;
+              hosted-linux) [[ -n "$LINUX_RUNNER" ]] || { echo 'DENICE_LINUX_GPU_RUNNER is not configured.' >&2; exit 2; } ;;
+              hosted-both) [[ -n "$WINDOWS_RUNNER" && -n "$LINUX_RUNNER" ]] || { echo 'DENICE_WINDOWS_GPU_RUNNER and DENICE_LINUX_GPU_RUNNER must both be configured.' >&2; exit 2; } ;;
+              *) echo "Unknown target '$TARGET'." >&2; exit 2 ;;
             esac
           fi
           if [[ "$LINUX_CHECK" == hardware-fixtures && ( "$TARGET" == hosted-linux || "$TARGET" == hosted-both ) && "$BUILD_RUN_ID" == 0 ]]; then
             echo 'Linux fixtures require a successful CI run with its linux-media-linux-x64 artifact.' >&2; exit 2
           fi
+          # Requires exactly one job of that name in the selected CI run, completed with success. A staged run reads its
+          # own CI run, whose jobs API can report a job the gpu-* job needs a few seconds after that job completed
+          # (merge group run 46423041617 failed here 4 s after linux-media completed): wait, bounded, until the job is
+          # reported completed, then require success.
+          require_successful_job() {
+            local name=$1 attempt=1
+            until gh api --paginate --slurp "repos/$REPOSITORY/actions/runs/$BUILD_RUN_ID/jobs?per_page=100" > source-jobs.json &&
+              jq -e --arg name "$name" '[.[].jobs[] | select(.name == $name)] | length == 1 and .[0].status == "completed"' source-jobs.json >/dev/null; do
+              (( attempt++ < 12 )) || { echo "CI run $BUILD_RUN_ID does not report exactly one completed '$name' job." >&2; exit 2; }
+              sleep 5
+            done
+            jq -e --arg name "$name" '[.[].jobs[] | select(.name == $name)] | .[0].conclusion == "success"' source-jobs.json >/dev/null || { echo "CI run $BUILD_RUN_ID's '$name' job did not succeed." >&2; exit 2; }
+          }
           if [[ "$BUILD_RUN_ID" != 0 ]]; then
             gh api "repos/$REPOSITORY/actions/runs/$BUILD_RUN_ID" > build-run.json
-            jq -e '.path == ".github/workflows/ci.yml"' build-run.json >/dev/null
+            jq -e '.path == ".github/workflows/ci.yml"' build-run.json >/dev/null || { echo "CI run $BUILD_RUN_ID is not a ci.yml run." >&2; exit 2; }
             application_selected=false
             [[ "$TARGET" != hosted-linux && "$WINDOWS_CHECK" == application ]] && application_selected=true
             [[ ( "$TARGET" == hosted-linux || "$TARGET" == hosted-both ) && "$LINUX_CHECK" == application ]] && application_selected=true
             if [[ "$application_selected" == true ]]; then
-              jq -e '.conclusion == "success"' build-run.json >/dev/null
+              jq -e '.conclusion == "success"' build-run.json >/dev/null || { echo "Application mode requires CI run $BUILD_RUN_ID to have succeeded." >&2; exit 2; }
             fi
             if [[ ( "$TARGET" != hosted-linux && "$WINDOWS_CHECK" == hardware-fixtures ) || ( ( "$TARGET" == hosted-linux || "$TARGET" == hosted-both ) && "$LINUX_CHECK" == hardware-fixtures ) ]]; then
-              gh api --paginate --slurp "repos/$REPOSITORY/actions/runs/$BUILD_RUN_ID/jobs?per_page=100" > source-jobs.json
-              jq -e '[.[].jobs[] | select(.name == "version")] | length == 1 and .[0].conclusion == "success"' source-jobs.json >/dev/null
+              require_successful_job version
               if [[ ( "$TARGET" == hosted-linux || "$TARGET" == hosted-both ) && "$LINUX_CHECK" == hardware-fixtures ]]; then
-                jq -e '[.[].jobs[] | select(.name == "linux-media (linux-x64, ubuntu-24.04)")] | length == 1 and .[0].conclusion == "success"' source-jobs.json >/dev/null
+                require_successful_job 'linux-media (linux-x64, ubuntu-24.04)'
               fi
               printf 'Isolated fixtures use validated source/target artifacts; ordinary CI conclusion is %s and remains a separate release gate.\n' "$(jq -r '.conclusion // .status' build-run.json)" >> "$GITHUB_STEP_SUMMARY"
             fi
             build_sha=$(jq -r .head_sha build-run.json)
             if [[ "$LINUX_CHECK" == hardware-fixtures || "$WINDOWS_CHECK" == hardware-fixtures ]]; then
               gh run download "$BUILD_RUN_ID" --repo "$REPOSITORY" --name ci-source --dir media-source
-              jq -e --arg repository "$REPOSITORY" --arg run "$BUILD_RUN_ID" --arg head "$build_sha" '.repository == $repository and .run_id == $run and .head_sha == $head and (.checkout_sha | test("^[0-9a-f]{40}$")) and (.base_sha | test("^[0-9a-f]{40}$"))' media-source/source.json >/dev/null
+              jq -e --arg repository "$REPOSITORY" --arg run "$BUILD_RUN_ID" --arg head "$build_sha" '.repository == $repository and .run_id == $run and .head_sha == $head and (.checkout_sha | test("^[0-9a-f]{40}$")) and (.base_sha | test("^[0-9a-f]{40}$"))' media-source/source.json >/dev/null || { echo "ci-source/source.json does not name CI run $BUILD_RUN_ID of $REPOSITORY at $build_sha with full checkout and base SHAs." >&2; exit 2; }
               if [[ "$INVOKING_EVENT" == pull_request && -z "$STAGE" ]]; then
-                jq -e --arg pr "$APPROVED_PR" --arg head "$APPROVED_HEAD" '.pr == $pr and .head_sha == $head' media-source/source.json >/dev/null
-                jq -e --argjson pr "$APPROVED_PR" '.event == "pull_request" and any(.pull_requests[]; .number == $pr)' build-run.json >/dev/null
+                jq -e --arg pr "$APPROVED_PR" --arg head "$APPROVED_HEAD" '.pr == $pr and .head_sha == $head' media-source/source.json >/dev/null || { echo 'ci-source/source.json does not name the approved first-proof pull request and head.' >&2; exit 2; }
+                jq -e --argjson pr "$APPROVED_PR" '.event == "pull_request" and any(.pull_requests[]; .number == $pr)' build-run.json >/dev/null || { echo "CI run $BUILD_RUN_ID is not a pull_request run of the approved first-proof pull request." >&2; exit 2; }
               fi
               build_sha=$(jq -r .checkout_sha media-source/source.json)
               gh api "repos/$REPOSITORY/git/commits/$build_sha" > checkout-commit.json
-              jq -e --arg sha "$build_sha" '.sha == $sha' checkout-commit.json >/dev/null
+              jq -e --arg sha "$build_sha" '.sha == $sha' checkout-commit.json >/dev/null || { echo "The commit API did not return checkout commit $build_sha." >&2; exit 2; }
               echo "build_tree=$(jq -r .tree.sha checkout-commit.json)" >> "$GITHUB_OUTPUT"
               if [[ "$build_sha" != "$(jq -r .head_sha media-source/source.json)" ]]; then
-                jq -e --arg head "$(jq -r .head_sha media-source/source.json)" --arg base "$(jq -r .base_sha media-source/source.json)" '([.parents[].sha] | index($head) != null and index($base) != null)' checkout-commit.json >/dev/null
+                jq -e --arg head "$(jq -r .head_sha media-source/source.json)" --arg base "$(jq -r .base_sha media-source/source.json)" '([.parents[].sha] | index($head) != null and index($base) != null)' checkout-commit.json >/dev/null || { echo "Checkout commit $build_sha does not have the source head and base as parents." >&2; exit 2; }
               fi
             fi
             echo "build_sha=$build_sha" >> "$GITHUB_OUTPUT"
@@ -166,7 +178,7 @@ jobs:
               gh api --paginate --slurp "repos/$REPOSITORY/actions/runs/$BUILD_RUN_ID/artifacts?per_page=100" > media-artifacts.json
               jq -e --arg sha "$(jq -r .head_sha build-run.json)" '[.[].artifacts[] | select(.name == "linux-media-linux-x64")] | length == 1 and .[0].expired == false and .[0].workflow_run.head_sha == $sha' media-artifacts.json >/dev/null || { echo 'Expected one unexpired linux-media-linux-x64 artifact from the selected source SHA.' >&2; exit 2; }
               gh run download "$BUILD_RUN_ID" --repo "$REPOSITORY" --name linux-media-source-linux-x64 --dir native-media-source
-              cmp media-source/source.json native-media-source/source.json
+              cmp media-source/source.json native-media-source/source.json || { echo 'linux-media-source-linux-x64/source.json differs from ci-source/source.json.' >&2; exit 2; }
             fi
             printf 'Selected source/artifacts come from CI run %s, commit %s.\n' "$BUILD_RUN_ID" "$(jq -r .head_sha build-run.json)" >> "$GITHUB_STEP_SUMMARY"
           fi
