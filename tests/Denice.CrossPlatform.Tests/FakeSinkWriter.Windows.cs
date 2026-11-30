@@ -9,7 +9,7 @@ namespace Denice.CrossPlatform.Tests;
 /// <summary>
 /// An MP4 sink writer with no encoder: it records the streams, samples and segment ends the recorder asks for, and returns
 /// each video sample's capacity slot at once, or holds it while <see cref="RetainsSamples"/> is set until the test releases
-/// it, as a slow encoder would. The recorder's <see cref="Dispose"/> only marks it released.
+/// it, as a slow encoder would. It owns its capacity semaphore and disposes it with itself.
 /// </summary>
 internal sealed class FakeSinkWriter : ISinkWriter
 {
@@ -19,11 +19,13 @@ internal sealed class FakeSinkWriter : ISinkWriter
     /// <summary>The audio stream index the fake hands out.</summary>
     internal const int AudioStream = 1;
 
-    /// <summary>Gets or sets the capacity semaphore the recorder handed over.</summary>
-    internal SemaphoreSlim? Slots { get; set; }
+    private SemaphoreSlim? _slots;
 
-    /// <summary>Gets or sets the destination the writer was created for.</summary>
-    internal string? Path { get; set; }
+    /// <inheritdoc />
+    public SemaphoreSlim SampleSlots => _slots ?? throw new InvalidOperationException("The fake writer was not opened.");
+
+    /// <summary>Gets the destination the writer was opened for.</summary>
+    internal string? Path { get; private set; }
 
     /// <summary>Gets or sets the encoder selection reported.</summary>
     internal EncoderSelection Selection { get; set; } = new(true, "fake-hardware-encoder");
@@ -97,19 +99,19 @@ internal sealed class FakeSinkWriter : ISinkWriter
         Video.Add(new VideoSample(stream, texture, time, duration));
         if (!RetainsSamples)
         {
-            Slots!.Release();
+            SampleSlots.Release();
         }
     }
 
     /// <inheritdoc />
-    public void WriteAudio(int stream, ReadOnlySpan<short> samples, long time, long duration)
+    public void WriteAudio(int stream, short[] samples, int count, long time, long duration)
     {
         if (AudioFailure is { } failure)
         {
             throw failure;
         }
 
-        Audio.Add(new AudioSample(stream, samples.Length, time, duration));
+        Audio.Add(new AudioSample(stream, count, time, duration));
     }
 
     /// <inheritdoc />
@@ -119,11 +121,26 @@ internal sealed class FakeSinkWriter : ISinkWriter
     public void FinalizeFile() => Finalized = true;
 
     /// <inheritdoc />
-    public void Dispose() => IsDisposed = true;
+    public void Dispose()
+    {
+        IsDisposed = true;
+        _slots?.Dispose();
+    }
+
+    /// <summary>Opens the writer for a destination with a sample capacity, as the real writer's factory does.</summary>
+    /// <param name="path">The destination.</param>
+    /// <param name="capacity">The video samples the encoder may hold at once.</param>
+    /// <returns>This writer.</returns>
+    internal FakeSinkWriter Open(string path, int capacity)
+    {
+        Path = path;
+        _slots = new SemaphoreSlim(capacity, capacity);
+        return this;
+    }
 
     /// <summary>Releases retained video samples, as the encoder would once it has read them.</summary>
     /// <param name="count">The samples released.</param>
-    internal void ReleaseRetained(int count) => Slots!.Release(count);
+    internal void ReleaseRetained(int count) => SampleSlots.Release(count);
 
     /// <summary>The video stream's format.</summary>
     /// <param name="Width">The encoded width.</param>

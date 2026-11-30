@@ -1,6 +1,6 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
-using System.Diagnostics.CodeAnalysis;
+using System.Runtime.InteropServices;
 using Denice.CrossPlatform.Windows.Hardware.Desktop;
 using Vortice.Direct3D11;
 using Vortice.MediaFoundation;
@@ -31,6 +31,9 @@ internal sealed class SinkWriter : ISinkWriter
         _slots = slots;
         _release = release;
     }
+
+    /// <inheritdoc />
+    public SemaphoreSlim SampleSlots => _slots ?? throw new InvalidOperationException("This MP4 writer has no GPU video input.");
 
     /// <inheritdoc />
     public int AddVideoStream(uint width, uint height, int framesPerSecond)
@@ -105,15 +108,16 @@ internal sealed class SinkWriter : ISinkWriter
     }
 
     /// <inheritdoc />
-    [SuppressMessage("Security", "S6640", Justification = "Recording audio: the samples are copied into the locked Media Foundation buffer.")]
-    public unsafe void WriteAudio(int stream, ReadOnlySpan<short> samples, long time, long duration)
+    public void WriteAudio(int stream, short[] samples, int count, long time, long duration)
     {
-        int bytes = samples.Length * sizeof(short);
+        ArgumentNullException.ThrowIfNull(samples);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(count, samples.Length);
+        int bytes = count * sizeof(short);
         using IMFMediaBuffer buffer = MediaFactory.MFCreateMemoryBuffer(bytes);
         buffer.Lock(out nint data, out _, out _);
         try
         {
-            samples.CopyTo(new Span<short>((void*)data, samples.Length));
+            Marshal.Copy(samples, 0, data, count);
         }
         finally
         {
@@ -142,21 +146,22 @@ internal sealed class SinkWriter : ISinkWriter
         _manager?.Dispose();
 
         // SharpGen's native wrapper holds only a weak managed reference. The task roots the callback until native COM
-        // ownership has actually ended, then disposes the capacity semaphore.
+        // ownership has actually ended, then disposes this writer's capacity semaphore.
         _ = _release?.DisposeWhenReleasedAsync();
     }
 
     /// <summary>
-    /// Creates a hardware-transform MP4 writer for a new file on the compositor's device. Its tracked video samples return
-    /// their slots of <paramref name="slots"/>, which the writer's allocator disposes once native ownership has ended.
+    /// Creates a hardware-transform MP4 writer for a new file on the compositor's device, with a capacity of
+    /// <paramref name="capacity"/> GPU video samples held by the encoder at once.
     /// </summary>
     /// <param name="path">The new MP4 destination; an existing file fails the call.</param>
     /// <param name="device">The compositor's multithread-protected hardware device.</param>
-    /// <param name="slots">The video sample capacity semaphore, transferred to the writer for disposal.</param>
+    /// <param name="capacity">The video samples the encoder may hold at once.</param>
     /// <param name="clock">The cleanup scheduling clock.</param>
     /// <returns>The writer, as its interface.</returns>
-    internal static ISinkWriter Create(string path, IGpuDevice device, SemaphoreSlim slots, TimeProvider clock)
+    internal static ISinkWriter Create(string path, IGpuDevice device, int capacity, TimeProvider clock)
     {
+        var slots = new SemaphoreSlim(capacity, capacity);
         IMFDXGIDeviceManager manager = MediaFactory.MFCreateDXGIDeviceManager();
         IMFByteStream? stream = null;
         try
@@ -175,6 +180,7 @@ internal sealed class SinkWriter : ISinkWriter
         {
             stream?.Dispose();
             manager.Dispose();
+            slots.Dispose();
             throw;
         }
     }

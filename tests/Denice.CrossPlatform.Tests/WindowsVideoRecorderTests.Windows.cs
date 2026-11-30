@@ -52,7 +52,7 @@ public sealed class WindowsVideoRecorderTests : IDisposable
         _writer.DescribedStream.Should().Be(FakeSinkWriter.VideoStream);
         recorder.HardwareEncoder.Should().Be("fake-hardware-encoder");
         recorder.OriginTimestamp.Should().Be(_clock.GetTimestamp());
-        _writer.Slots!.CurrentCount.Should().Be(WindowsVideoRecorder.Capacity);
+        _writer.SampleSlots.CurrentCount.Should().Be(WindowsVideoRecorder.Capacity);
     }
 
     [Fact]
@@ -186,7 +186,7 @@ public sealed class WindowsVideoRecorderTests : IDisposable
         Action append = () => recorder.AppendVideo(_presentation, 0);
 
         append.Should().Throw<IOException>().WithMessage("blt failed");
-        _writer.Slots!.CurrentCount.Should().Be(WindowsVideoRecorder.Capacity);
+        _writer.SampleSlots.CurrentCount.Should().Be(WindowsVideoRecorder.Capacity);
         recorder.FramesWritten.Should().Be(0);
     }
 
@@ -282,11 +282,9 @@ public sealed class WindowsVideoRecorderTests : IDisposable
     }
 
     private WindowsVideoRecorder Create() =>
-        WindowsVideoRecorder.Create(Destination, _device, 64, 48, _clock, () => _session, (path, device, slots) =>
+        WindowsVideoRecorder.Create(Destination, _device, 64, 48, _clock, () => _session, (path, device, capacity) =>
         {
             device.Should().BeSameAs(_device);
-            _writer.Path = path;
-            _writer.Slots = slots;
-            return _writer;
+            return _writer.Open(path, capacity);
         });
 }
