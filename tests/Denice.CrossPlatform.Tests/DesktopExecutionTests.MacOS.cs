@@ -38,7 +38,10 @@ public sealed class DesktopExecutionTests(ITestOutputHelper output)
     // The fixture child starts without the inherited DYLD_LIBRARY_PATH.
     private static readonly string[] RemovedEnvironment = ["DYLD_LIBRARY_PATH"];
 
+    // GPU: CEF's GPU process needs a Metal device that passes ANGLE's checks. Only the osx-arm64 leg runs it until Intel Mac
+    // GPU hardware exists (Tim, 2026-11-29: "PULL GPU tests back to only osx-arm and linux-x64 until we have hardware").
     [Theory]
+    [Trait("Category", "GpuHardware")]
     [InlineData("browser-audio")]
     [InlineData("compositor")]
     [InlineData("desktop")]
