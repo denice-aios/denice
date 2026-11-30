@@ -1227,10 +1227,6 @@ jobs:
       contents: read
       actions: read
       id-token: write
-    secrets:
-      AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
-      AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
-      AZURE_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
     with:
       target: hosted-windows
       windows_check: hardware-fixtures
@@ -1602,10 +1598,6 @@ jobs:
       contents: read
       actions: read
       id-token: write   # GitHub requires every caller to grant what desktop-capability's windows-start/-stop request
-    secrets:
-      AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
-      AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
-      AZURE_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
     with:
       target: ${{ vars.DENICE_GPU_PROOF_TARGET }}
       windows_check: hardware-fixtures

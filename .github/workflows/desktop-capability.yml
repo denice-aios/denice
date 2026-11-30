@@ -26,15 +26,6 @@ on:
         type: string
         required: false
         default: ''
-    # The Entra app the windows-start/windows-stop jobs sign in as (OIDC, environment windows-gpu); only the hosted
-    # Windows targets need them.
-    secrets:
-      AZURE_CLIENT_ID:
-        required: false
-      AZURE_TENANT_ID:
-        required: false
-      AZURE_SUBSCRIPTION_ID:
-        required: false
   workflow_dispatch:
     inputs:
       target:
@@ -250,6 +241,7 @@ jobs:
 
   # The Windows GPU runner is an Azure T4 VM kept deallocated (eng/windows-gpu-vm.sh): started once the fixtures are
   # built, deallocated by windows-stop whatever happens. The workflow's concurrency group keeps one run on it at a time.
+  # The AZURE_* secrets are secrets of the windows-gpu environment, so only these environment jobs can read them.
   windows-start:
     needs: [prepare, windows-fixtures]
     if: always() && needs.prepare.result == 'success' && (needs.windows-fixtures.result == 'success' || needs.windows-fixtures.result == 'skipped') && (inputs.target == 'hosted-windows' || inputs.target == 'hosted-both')
