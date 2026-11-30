@@ -1,6 +1,5 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
-using System.Diagnostics.CodeAnalysis;
 using Denice.Abstractions.Contracts;
 using Denice.CrossPlatform.Browser;
 using Denice.CrossPlatform.MacOS.Hardware.Recording;
@@ -158,13 +157,20 @@ internal sealed class MacFrameLoop
     {
         lock (_recordingLock)
         {
-            if (_recorder is { } recorder)
+            if (_recorder is not { } recorder)
+            {
+                _statistics.CapturedVideoFrames = 0;
+                _statistics.EncodedVideoFrames = 0;
+                return;
+            }
+
+            using (recorder)
             {
                 _recorderAudio.FinishRecording(recorder.Finish, IsRecorderFailure);
             }
 
-            _statistics.CapturedVideoFrames = _recorder?.FramesWritten ?? 0;
-            _statistics.EncodedVideoFrames = _recorder?.EncodedFrames ?? 0;
+            _statistics.CapturedVideoFrames = recorder.FramesWritten;
+            _statistics.EncodedVideoFrames = recorder.EncodedFrames;
             _recorder = null;
         }
     }
@@ -186,7 +192,6 @@ internal sealed class MacFrameLoop
     /// <param name="visibleWidth">The visible width.</param>
     /// <param name="visibleHeight">The visible height.</param>
     /// <param name="popup">Whether the frame is the popup's.</param>
-    [SuppressMessage("Design", "CA1031", Justification = "All managed failures must be captured at this unmanaged Chromium callback and rethrown by the outer application loop.")]
     internal void OnAcceleratedFrame(scoped in BrowserGpuBuffer buffer, int format, int width, int height, int visibleX, int visibleY, int visibleWidth, int visibleHeight, bool popup)
     {
         try
@@ -203,9 +208,10 @@ internal sealed class MacFrameLoop
                 _hasBrowserFrame = true;
             }
         }
-        catch (Exception exception)
+        catch (Exception exception) when (IsGraphicsFailure(exception))
         {
-            // A native callback cannot propagate a managed exception through Chromium.
+            // A native callback cannot propagate a managed exception through Chromium: the compositor's own failures are
+            // kept and rethrown by the frame loop. Anything else is a defect, not a graphics failure, and is not caught.
             _graphicsError = exception;
         }
     }
@@ -219,6 +225,10 @@ internal sealed class MacFrameLoop
     internal void OnPopup(bool visible, int x, int y, int width, int height) => _window?.Popup(visible, x, y, width, height);
 
     private static bool IsRecorderFailure(Exception exception) => exception is IOException;
+
+    // The compositor's failures: a frame that is not a borrowed IOSurface (ArgumentException), an unsupported color format
+    // (InvalidOperationException), and an IOSurface the GPU cannot import (IOException).
+    private static bool IsGraphicsFailure(Exception exception) => exception is ArgumentException or InvalidOperationException or IOException;
 
     private void RecordFrame(long frameIndex)
     {

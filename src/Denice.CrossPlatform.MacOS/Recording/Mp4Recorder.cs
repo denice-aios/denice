@@ -1,6 +1,5 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
-using System.Diagnostics.CodeAnalysis;
 using Denice.CrossPlatform.MacOS.Hardware.Recording;
 using Denice.CrossPlatform.Recording;
 
@@ -32,9 +31,7 @@ internal sealed class Mp4Recorder : IRecorderAudio, IDisposable
     private bool _finished;
     private long _lastFrame = -1;
     private long _lastRequestedFrame = -1;
-    [SuppressMessage("Usage", "CA2213", Justification = "Release disposes the retained previous buffer, either synchronously from Finish or after its native finalization task completes.")]
     private IPixelBuffer? _previousPixelBuffer;
-    [SuppressMessage("Usage", "CA2213", Justification = "Release disposes a pending buffer on failure; successful submission transfers its ownership to the previous buffer, which Release disposes.")]
     private IPixelBuffer? _pendingPixelBuffer;
     private long _pendingFrame = -1;
 
@@ -84,10 +81,26 @@ internal sealed class Mp4Recorder : IRecorderAudio, IDisposable
 
     private IVideoWriter Writer => _writer!;
 
-    /// <inheritdoc />
+    /// <summary>
+    /// Releases the recorder. A recording that was never finished is abandoned: writing is cancelled and the writer released.
+    /// A finished one has already released (or, while its native finalization still runs, will release) its writer. The
+    /// held frames are owned by the recorder for its whole lifetime and are released here in every case; the encoder holds
+    /// its own references to every buffer it accepted.
+    /// </summary>
     public void Dispose()
     {
-        Finish();
+        lock (_gate)
+        {
+            if (!_finished)
+            {
+                _finished = true;
+                Writer.CancelWriting();
+                Release();
+            }
+        }
+
+        _pendingPixelBuffer?.Dispose();
+        _previousPixelBuffer?.Dispose();
         GC.SuppressFinalize(this);
     }
 
@@ -231,7 +244,7 @@ internal sealed class Mp4Recorder : IRecorderAudio, IDisposable
         }
     }
 
-    /// <summary>Finishes the tracks and flushes the MP4 before releasing native resources.</summary>
+    /// <summary>Finishes the tracks and flushes the MP4 before releasing the writer and its audio input; the held frames are released by <see cref="Dispose"/>, which must follow.</summary>
     internal void Finish()
     {
         lock (_gate)
@@ -384,12 +397,6 @@ internal sealed class Mp4Recorder : IRecorderAudio, IDisposable
 
     private void Release()
     {
-        _pendingPixelBuffer?.Dispose();
-        _pendingPixelBuffer = null;
-        _pendingFrame = -1;
-        _previousPixelBuffer?.Dispose();
-        _previousPixelBuffer = null;
-
         _audio?.Clear();
         _audio = null;
         _audioInput?.Dispose();

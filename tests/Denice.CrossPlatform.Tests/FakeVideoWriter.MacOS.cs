@@ -1,6 +1,5 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
-using System.Runtime.InteropServices;
 using Denice.CrossPlatform.MacOS.Hardware.Recording;
 
 namespace Denice.CrossPlatform.Tests;
@@ -57,10 +56,10 @@ internal sealed class FakeVideoWriter : IVideoWriter
     internal int LiveReferences => Buffers.Sum(buffer => buffer.References);
 
     /// <inheritdoc />
-    public bool TryAddInput(SafeHandle input)
+    public IAudioInput AddAudioInput(int sampleRate, int channels, int bitRate)
     {
         InputsAdded++;
-        return AcceptsInput;
+        return AcceptsInput ? new WriterAudioInput() : throw new IOException("The MP4 writer cannot accept AAC audio.");
     }
 
     /// <inheritdoc />
@@ -125,5 +124,20 @@ internal sealed class FakeVideoWriter : IVideoWriter
     {
         FinishEntered.Dispose();
         Disposed.Dispose();
+    }
+
+    private sealed class WriterAudioInput : IAudioInput
+    {
+        public bool IsReady => true;
+
+        public bool Append(nint sampleBuffer) => true;
+
+        public void Finish()
+        {
+        }
+
+        public void Dispose()
+        {
+        }
     }
 }

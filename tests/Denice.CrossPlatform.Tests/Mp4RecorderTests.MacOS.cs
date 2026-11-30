@@ -166,8 +166,10 @@ public sealed class Mp4RecorderTests : IDisposable
         recorder.FramesWritten.Should().Be(2);
         _writer.Appended.Should().Equal(Enumerable.Range(0, 601).Select(frame => (long)frame));
         _writer.VideoFinished.Should().BeTrue();
+        _writer.Disposed.IsSet.Should().BeTrue("finishing releases the writer");
+        _writer.LiveReferences.Should().Be(1, "the recorder holds the last frame until it is disposed");
+        recorder.Dispose();
         _writer.LiveReferences.Should().Be(0);
-        _writer.Disposed.IsSet.Should().BeTrue();
     }
 
     [Fact]
@@ -185,7 +187,26 @@ public sealed class Mp4RecorderTests : IDisposable
         finish.Should().Throw<IOException>().WithMessage($"The video encoder did not drain held frames within five seconds; recoverable fragments remain at {Destination}");
         _clock.GetElapsedTime(started).Should().BeGreaterThan(TimeSpan.FromSeconds(5)).And.BeLessThan(TimeSpan.FromSeconds(5.01));
         _writer.Disposed.IsSet.Should().BeTrue();
+        recorder.Dispose();
+        _writer.LiveReferences.Should().Be(0, "disposing releases the held and pending frames");
+    }
+
+    [Fact]
+    public void DisposingAnUnfinishedRecordingCancelsItAndReleasesEverything()
+    {
+        Mp4Recorder recorder = Create();
+        AppendFrame(recorder, 0);
+
+        recorder.Dispose();
+        recorder.Dispose();
+
+        _writer.Cancelled.Should().BeTrue();
+        _writer.VideoFinished.Should().BeFalse("an abandoned recording is not finalized");
+        _writer.Disposed.IsSet.Should().BeTrue();
+        _audio.IsDisposed.Should().BeTrue();
         _writer.LiveReferences.Should().Be(0);
+        recorder.Finish();
+        _writer.VideoFinished.Should().BeFalse("a disposed recorder does not finish");
     }
 
     [Fact]

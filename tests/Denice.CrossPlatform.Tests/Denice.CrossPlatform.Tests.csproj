@@ -55,6 +55,7 @@
     <Compile Remove="BrowserAudioFixture.MacOS.cs" />
     <Compile Remove="StreamRateConverterTests.MacOS.cs" />
     <Compile Remove="DesktopBrowserScript.MacOS.cs" />
+    <Compile Remove="ScriptedDesktopBrowser.MacOS.cs" />
     <Compile Remove="PacingClock.cs" />
     <Compile Remove="FakeAudioInput.MacOS.cs" />
     <Compile Remove="FakeCocoaEvent.MacOS.cs" />

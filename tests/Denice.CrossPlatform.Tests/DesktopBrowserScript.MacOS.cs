@@ -6,9 +6,10 @@ namespace Denice.CrossPlatform.Tests;
 
 /// <summary>
 /// Scripts a browser with no engine for the desktop's frame loop: it records the input and pumps it receives and closes
-/// after a scripted number of pumps once a close is requested. The browser itself is reached only as its interface.
+/// after a scripted number of pumps once a close is requested. The browser itself (<see cref="ScriptedDesktopBrowser"/>) is
+/// reached only as its interface.
 /// </summary>
-internal sealed class DesktopBrowserScript
+public sealed class DesktopBrowserScript
 {
     private int _pumpsUntilClosed = -1;
 
@@ -31,7 +32,8 @@ internal sealed class DesktopBrowserScript
     /// <returns>The browser, as its interface.</returns>
     internal IPlatformBrowser Browser() => ScriptedDesktopBrowser.Create(this);
 
-    private void Pump()
+    /// <summary>Records one pump; closes the browser once the scripted pumps after a close request have run.</summary>
+    internal void Pump()
     {
         Pumps++;
         if (_pumpsUntilClosed > 0 && --_pumpsUntilClosed == 0)
@@ -40,49 +42,10 @@ internal sealed class DesktopBrowserScript
         }
     }
 
-    private void RequestClose()
+    /// <summary>Records a close request.</summary>
+    internal void RequestClose()
     {
         CloseRequested = true;
         _pumpsUntilClosed = ClosesAfterPumps ?? -1;
-    }
-
-    private sealed class ScriptedDesktopBrowser : IPlatformBrowser
-    {
-        private readonly DesktopBrowserScript _script;
-
-        private ScriptedDesktopBrowser(DesktopBrowserScript script) => _script = script;
-
-        public bool IsClosed => _script.IsClosed;
-
-        public bool IsReady => false;
-
-        public string? LastLoadError => null;
-
-        [System.Diagnostics.CodeAnalysis.SuppressMessage("Performance", "CA1859", Justification = "Contract factories return their interface under the project ownership rules.")]
-        public static IPlatformBrowser Create(DesktopBrowserScript script) => new ScriptedDesktopBrowser(script);
-
-        public void Start(Uri url, int width, int height, IPlatformBrowserFrameSink frames, IPlatformBrowserAudioSink audio, string cachePath, int debugPort) => throw new NotSupportedException();
-
-        public void Pump() => _script.Pump();
-
-        public void Navigate(Uri url)
-        {
-        }
-
-        public void Resize(int width, int height)
-        {
-        }
-
-        public void RequestClose() => _script.RequestClose();
-
-        public void Shutdown()
-        {
-        }
-
-        public void MouseMove(int x, int y, bool leave) => _script.Input.Add($"move {x},{y}");
-
-        public void MouseClick(int x, int y, int button, bool mouseUp, int clickCount) => _script.Input.Add($"click {x},{y} button {button} {(mouseUp ? "up" : "down")} x{clickCount}");
-
-        public void MouseWheel(int x, int y, int deltaX, int deltaY) => _script.Input.Add($"wheel {x},{y}");
     }
 }
