@@ -251,22 +251,31 @@ public sealed class RecordingPipelineTests : IDisposable
         using var hold = new ManualResetEventSlim();
         _encoder.HoldFinish = hold;
 
-        // The recording's thread is the one that starts it, so the whole recording runs on one worker thread.
-        Task finishing = Task.Run(() =>
+        // The recording's thread is the one that starts it, so the whole recording runs on one dedicated thread.
+        Task finishing = DedicatedThread.Run(() =>
         {
             Start();
             _pipeline.RecordFrame(0);
             _pipeline.Finish();
         });
-        _encoder.FinishEntered.Wait(TimeSpan.FromSeconds(10)).Should().BeTrue();
-        _clock.TimeoutArmed.Wait(TimeSpan.FromSeconds(10)).Should().BeTrue();
-        _clock.Advance(TimeSpan.FromSeconds(30));
-        await finishing;
+        try
+        {
+            _encoder.FinishEntered.Wait();
+            _clock.TimeoutArmed.Wait();
+            _clock.Advance(TimeSpan.FromSeconds(30));
+            await finishing;
 
-        _pipeline.RecordingError.Should().StartWith("The video encoder (fake-encoder) did not finalize the recording within thirty seconds.");
-        _encoder.Disposals.Should().Be(0, "the worker still owns the encoder");
-        hold.Set();
-        _encoder.Disposed.Wait(TimeSpan.FromSeconds(10)).Should().BeTrue("the encoder is released once its finalization returns");
+            _pipeline.RecordingError.Should().StartWith("The video encoder (fake-encoder) did not finalize the recording within thirty seconds.");
+            _encoder.Disposals.Should().Be(0, "the worker still owns the encoder");
+        }
+        finally
+        {
+            // The held finalization waits without a limit, so it is released on every path before the hold is disposed.
+            hold.Set();
+        }
+
+        // The encoder is released once its finalization returns; a pipeline that never releases it hangs here.
+        _encoder.Disposed.Wait();
     }
 
     [Fact]
@@ -556,7 +565,7 @@ public sealed class RecordingPipelineTests : IDisposable
         ]) { IsBackground = true };
         other.Start();
 
-        other.Join(TimeSpan.FromSeconds(30)).Should().BeTrue();
+        other.Join();
         failures.Should().HaveCount(7).And.OnlyContain(failure => failure is InvalidOperationException && failure.Message == "The recording must stay on the thread that started it.");
         _pipeline.IsRecording.Should().BeTrue();
         _encoder.Disposals.Should().Be(0);

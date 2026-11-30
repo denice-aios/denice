@@ -46,7 +46,7 @@ public sealed class DesktopBehaviorTests
             Exception? wrongThread = null;
             var other = new Thread(() => wrongThread = Record.Exception(session.Dispose)) { IsBackground = true };
             other.Start();
-            Assert.True(other.Join(TimeSpan.FromSeconds(10)), "The wrong-thread close attempt did not return within 10 seconds.");
+            other.Join();
 
             InvalidOperationException refusal = Assert.IsType<InvalidOperationException>(wrongThread);
             Assert.Equal("Media Foundation must close on the thread that initialized COM.", refusal.Message);

@@ -49,7 +49,7 @@ internal static partial class MixerHarness
 
         /// <summary>
         /// Renders one cycle through a Core Audio cycle into the given channels, with a host time that is the cycle's
-        /// output time.
+        /// output time and no sample time, as a stamp with only its host time valid.
         /// </summary>
         /// <param name="cycle">The mixer's Core Audio cycle.</param>
         /// <param name="render">The mixer.</param>
@@ -60,7 +60,7 @@ internal static partial class MixerHarness
         {
             // The host time is in host ticks; one host-time conversion of a known tick count gives the ratio back.
             double nanosecondsPerTick = CoreMedia.Shared.HostTimeToNanoseconds(1_000_000_000) / 1e9;
-            cycle.Render(render, new AudioRenderTime(0, 0, (ulong)(hostNanoseconds / nanosecondsPerTick)), left, right);
+            cycle.Render(render, new AudioRenderTime(0, null, (ulong)(hostNanoseconds / nanosecondsPerTick)), left, right);
         }
 
         /// <summary>Renders one cycle through a Core Audio cycle into <see cref="Left"/> and <see cref="Right"/>, as the mixer's output unit does.</summary>

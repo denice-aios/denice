@@ -204,15 +204,16 @@ internal sealed unsafe partial class AudioToolbox : IAudioToolbox
 
     private static int Pull(AudioRenderCallback callback, AudioRenderTime time, RenderBufferList buffers, int channels, int frames)
     {
-        // A source pulled on its own clock gets its own AudioTimeStamp: its sample time and the cycle's host time.
+        // A source pulled on its own clock gets its own AudioTimeStamp: the cycle's host time, and its sample time only when
+        // it has one.
         long* stamp = stackalloc long[TimestampLongs];
         nint timestamp = time.Stamp;
         if (timestamp == 0)
         {
             new Span<long>(stamp, TimestampLongs).Clear();
-            *(double*)stamp = time.SampleTime;
+            *(double*)stamp = time.SampleTime.GetValueOrDefault();
             *(ulong*)(stamp + 1) = time.HostTime;
-            *(uint*)(stamp + 7) = SampleTimeValid | HostTimeValid;
+            *(uint*)(stamp + 7) = time.SampleTime is null ? HostTimeValid : SampleTimeValid | HostTimeValid;
             timestamp = (nint)stamp;
         }
 

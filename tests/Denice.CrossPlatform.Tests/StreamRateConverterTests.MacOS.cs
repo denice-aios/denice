@@ -274,7 +274,7 @@ public sealed class StreamRateConverterTests(ITestOutputHelper output)
         {
             if (Recording)
             {
-                Requests.Add(new Request(time.SampleTime, (uint)frames, time.HostTime));
+                Requests.Add(new Request(time.SampleTime.GetValueOrDefault(), (uint)frames, time.HostTime));
             }
 
             return Selected(time, buffers, channels, frames);
@@ -287,7 +287,7 @@ public sealed class StreamRateConverterTests(ITestOutputHelper output)
                 float[] samples = buffers.Channel(channel);
                 for (int frame = 0; frame < frames; frame++)
                 {
-                    samples[frame] = signal(time.SampleTime + frame);
+                    samples[frame] = signal(time.SampleTime.GetValueOrDefault() + frame);
                 }
             }
 
