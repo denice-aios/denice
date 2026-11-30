@@ -1130,15 +1130,16 @@ jobs:
           FAST_STAGE: ${{ github.base_ref == 'fast' || github.ref == 'refs/heads/fast' }}
         run: |
           echo "macos=${{ needs.macos.result }} windows=${{ needs.windows.result }} linux=${{ needs.linux.result }} target-tests=${{ needs.target-tests.result }} coverage=${{ needs.coverage.result }} gpu-linux=${{ needs.gpu-linux.result }} fast-stage=$FAST_STAGE"
-          test "${{ needs.macos.result }}" = "success" \
-            && test "${{ needs.windows.result }}" = "success" \
-            && test "${{ needs.linux.result }}" = "success" \
-            && test "${{ needs.target-tests.result }}" = "success" \
-            && test "${{ needs.coverage.result }}" = "success"
+          # Each required result fails the step on its own: under `bash -e` a failure inside an && chain is ignored
+          # unless the chain is the step's last command, so a chain followed by more lines would let a red job through.
+          for result in "macos=${{ needs.macos.result }}" "windows=${{ needs.windows.result }}" "linux=${{ needs.linux.result }}" \
+            "target-tests=${{ needs.target-tests.result }}" "coverage=${{ needs.coverage.result }}"; do
+            [ "${result#*=}" = success ] || { echo "::error::${result%%=*} did not succeed (${result#*=})"; exit 1; }
+          done
           if [ "$FAST_STAGE" = true ]; then
             # fast: linux-x64 GPU is required; linux-arm64 has no GPU hardware anywhere yet (Tim, 2026-11-29): reported,
             # never a pass, and not blocking.
-            test "${{ needs.gpu-linux.result }}" = "success"
+            [ "${{ needs.gpu-linux.result }}" = success ] || { echo "::error::linux-x64 GPU tests did not succeed (${{ needs.gpu-linux.result }})"; exit 1; }
             echo "### GPU (fast stage)" >> "$GITHUB_STEP_SUMMARY"
             echo "- linux-x64: PASS (hosted NVIDIA T4)" >> "$GITHUB_STEP_SUMMARY"
             echo "- linux-arm64: **NOT RUN: no GPU hardware** (not a pass)" >> "$GITHUB_STEP_SUMMARY"
