@@ -55,7 +55,6 @@
     <Compile Remove="BrowserAudioFixture.MacOS.cs" />
     <Compile Remove="StreamRateConverterTests.MacOS.cs" />
     <Compile Remove="DesktopBrowserScript.MacOS.cs" />
-    <Compile Remove="PacingClock.cs" />
     <Compile Remove="FakeAudioInput.MacOS.cs" />
     <Compile Remove="FakeCocoaEvent.MacOS.cs" />
     <Compile Remove="FakeCocoaEventLoop.MacOS.cs" />
@@ -66,6 +65,11 @@
     <Compile Remove="MacGpuWindowTests.MacOS.cs" />
     <Compile Remove="MacFrameLoopTests.MacOS.cs" />
     <Compile Remove="Mp4RecorderTests.MacOS.cs" />
+  </ItemGroup>
+
+  <!-- The pacing clock serves the macOS and Windows hardware-fake tests; a Linux build has no test that uses it yet. -->
+  <ItemGroup Condition="'$(_DeniceLinuxTestTarget)' == 'true'">
+    <Compile Remove="PacingClock.cs" />
   </ItemGroup>
 
   <!-- Cocoa fixtures execute on a child process main thread within this existing test assembly. -->
