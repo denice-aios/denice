@@ -54,6 +54,7 @@
     <Compile Remove="MixerHarness.MacOS.cs" />
     <Compile Remove="BrowserAudioFixture.MacOS.cs" />
     <Compile Remove="StreamRateConverterTests.MacOS.cs" />
+    <Compile Remove="MacNativeTests.MacOS.cs" />
   </ItemGroup>
 
   <!-- Cocoa fixtures execute on a child process main thread within this existing test assembly. -->

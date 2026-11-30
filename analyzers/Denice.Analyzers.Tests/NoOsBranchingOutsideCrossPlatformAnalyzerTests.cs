@@ -156,11 +156,23 @@ public class NoOsBranchingOutsideCrossPlatformAnalyzerTests
     }
 
     [Fact]
-    public async Task CrossPosixWindowsGate_InPerOsImplementationLibrary_IsNotReported()
+    public async Task SingleOsBranch_InSharedPosixLibrary_IsReportedAsAg0037()
+    {
+        // The shared POSIX library compiles into both the macOS and the Linux build, so a positive single-OS check there
+        // is permanently-dead code in one of them, exactly as in a per-OS library: the OS half belongs in IPosixVariant.
+        Diagnostic diagnostic = Assert.Single(
+            await AnalyzerRunner.RunAsync<NoOsBranchingOutsideCrossPlatformAnalyzer>(SingleOsMacBranchSource, "Denice.CrossPlatform.Posix"));
+        Assert.Equal("DN0037", diagnostic.Id);
+    }
+
+    [Theory]
+    [InlineData("Denice.CrossPlatform.MacOS")]
+    [InlineData("Denice.CrossPlatform.Posix")]
+    public async Task CrossPosixWindowsGate_InPerOsImplementationLibrary_IsNotReported(string assemblyName)
     {
         // !OperatingSystem.IsWindows() is the allowed cross-POSIX gate — live in every per-OS build, not a dead
-        // single-OS branch — so neither rule fires inside a per-OS library.
-        Assert.Empty(await AnalyzerRunner.RunAsync<NoOsBranchingOutsideCrossPlatformAnalyzer>(WindowsGateSource, "Denice.CrossPlatform.MacOS"));
+        // single-OS branch — so neither rule fires inside a per-OS library or the shared POSIX library.
+        Assert.Empty(await AnalyzerRunner.RunAsync<NoOsBranchingOutsideCrossPlatformAnalyzer>(WindowsGateSource, assemblyName));
     }
 
     [Fact]

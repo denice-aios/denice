@@ -8,8 +8,8 @@ using Denice.CrossPlatform.Browser;
 using Denice.CrossPlatform.Desktop;
 using Denice.CrossPlatform.Linux.Browser;
 using Denice.CrossPlatform.Linux.Desktop;
+using Denice.CrossPlatform.Linux.Posix;
 using Denice.CrossPlatform.Linux.Recording;
-using Denice.CrossPlatform.Posix;
 using Denice.TestHelpers;
 using SkiaSharp;
 using Xunit;
@@ -94,18 +94,18 @@ public sealed partial class DesktopGpuTests
         {
             string existing = Path.Combine(directory, "existing.mp4");
             services.FileSystem.GetFileWriter().WriteAllText(existing, "existing recording");
-            Assert.Throws<IOException>(() => PosixFileSystem.CreateRecordingFile(existing));
+            Assert.Throws<IOException>(() => LinuxPosixVariant.CreateRecordingFile(existing));
             Assert.Equal("existing recording", services.FileSystem.GetFileReader().ReadAllText(existing));
             string created = Path.Combine(directory, "new.mp4");
-            using (var handle = PosixFileSystem.CreateRecordingFile(created))
+            using (var handle = LinuxPosixVariant.CreateRecordingFile(created))
             {
                 Assert.False(handle.IsInvalid);
-                Assert.Throws<IOException>(() => PosixFileSystem.CreateRecordingFile(created));
+                Assert.Throws<IOException>(() => LinuxPosixVariant.CreateRecordingFile(created));
             }
 
             Assert.Empty(services.FileSystem.GetFileReader().ReadAllBytes(created));
             string missingParent = Path.Combine(directory, "missing", "output.mp4");
-            Assert.Throws<IOException>(() => PosixFileSystem.CreateRecordingFile(missingParent));
+            Assert.Throws<IOException>(() => LinuxPosixVariant.CreateRecordingFile(missingParent));
             Assert.False(services.FileSystem.GetFileReader().Exists(missingParent));
         }
         finally

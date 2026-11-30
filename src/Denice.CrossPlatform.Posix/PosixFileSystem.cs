@@ -1,6 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
@@ -12,9 +13,13 @@ namespace Denice.CrossPlatform.Posix;
 /// <summary>
 /// The POSIX implementation of <see cref="IPlatformFileSystem"/>: the one per-OS owner of the OS-divergent
 /// primitives (DN0101, ag0101-one-owner-per-os) — the symlink reads, the libc <c>rename</c> atomic re-point, the POSIX
-/// executable bit, the raw directory separator, and the native case-sensitivity query. This is the shared POSIX source —
-/// authored here for macOS and linked into the Linux impl unchanged (ONE source, not duplicated, not collapsed to a
-/// shared base class). Only the Windows impl, which needs an in-place reparse re-point, is written separately. Its
+/// executable bit, the raw directory separator, and the native case-sensitivity query. This is the ONE shared POSIX
+/// implementation, compiled once into <c>Denice.CrossPlatform.Posix</c> and used by macOS and Linux (core-layering
+/// design, step 13). What differs between the two kernels — the per-user data folder, the native case-sensitivity
+/// query, the code-signature check, and the open/errno constants — comes from the injected <see cref="IPosixVariant"/>
+/// that each POSIX per-OS assembly implements. Its libc bindings are private members of this owner class (the native
+/// owner table's libc file-call row). Only the Windows impl, which needs an in-place reparse re-point, is written
+/// separately. Its
 /// OS-UNIFORM operations (create a directory, delete a file, existence checks, the case-sensitivity fallback probe) are
 /// NOT authored here — they go through the injected <see cref="PlatformFileSystemShared"/>, which routes each through an
 /// owned adapter, so this class makes no raw OS-uniform filesystem call. It obtains <c>*Info</c> views through the
@@ -24,11 +29,13 @@ namespace Denice.CrossPlatform.Posix;
 /// </summary>
 internal sealed partial class PosixFileSystem : PlatformFileSystemBase, IPlatformFileSystem
 {
+    /// <summary>open(2) O_RDWR: the same value on macOS and Linux.</summary>
+    internal const int OpenReadWrite = 2;
+
     private const UnixFileMode ExecuteBits =
         UnixFileMode.UserExecute | UnixFileMode.GroupExecute | UnixFileMode.OtherExecute;
 
-    // open(2) O_RDWR and flock(2) LOCK_EX / LOCK_NB: the same values on macOS and Linux.
-    private const int OpenReadWrite = 2;
+    // flock(2) LOCK_EX / LOCK_NB: the same values on macOS and Linux.
     private const int LockExclusive = 2;
     private const int LockNonBlocking = 4;
 
@@ -37,19 +44,27 @@ internal sealed partial class PosixFileSystem : PlatformFileSystemBase, IPlatfor
 
     private readonly PlatformFileSystemShared _shared;
     private readonly IFileInfoFactory _factory;
+    private readonly IPosixVariant _variant;
 
     // Private constructor (DN0003): the per-OS PlatformServices.Create() is the only thing that builds it, through
     // Create().
-    private PosixFileSystem(PlatformFileSystemShared shared, IFileInfoFactory factory)
+    private PosixFileSystem(PlatformFileSystemShared shared, IFileInfoFactory factory, IPosixVariant variant)
     {
         _shared = shared;
         _factory = factory;
+        _variant = variant;
     }
 
     /// <inheritdoc/>
     // The BCL already gives the answer; this is now an owned read of the raw Path.DirectorySeparatorChar field
     // (DN0020 owner: the IPlatformFileSystem implementers), not a hardcode.
     public char DirectorySeparator => Path.DirectorySeparatorChar;
+
+    /// <inheritdoc />
+    public UserDataFolder UserDataFolder => _variant.UserDataFolder;
+
+    /// <inheritdoc />
+    public CodeSignatureFormat CodeSignatureFormat => _variant.CodeSignatureFormat;
 
     /// <inheritdoc />
     // The wrapper factory this per-OS class injects directly (fileinfo-factory-breaks-the-cycle); the shared base reads
@@ -70,7 +85,7 @@ internal sealed partial class PosixFileSystem : PlatformFileSystemBase, IPlatfor
         TryRemoveLink(temporaryPath);
         Directory.CreateSymbolicLink(temporaryPath, relativeTarget);
 
-        if (PosixNativeMethods.Rename(temporaryPath, linkPath) != 0)
+        if (Rename(temporaryPath, linkPath) != 0)
         {
             int error = Marshal.GetLastPInvokeError();
             TryRemoveLink(temporaryPath);
@@ -129,19 +144,28 @@ internal sealed partial class PosixFileSystem : PlatformFileSystemBase, IPlatfor
     /// <inheritdoc/>
     public bool IsCaseSensitive(string path)
     {
-        // Native-first (case-sensitivity-detected-per-filesystem): the per-OS partial method answers directly where the
-        // OS has a native query — on macOS through pathconf(path, _PC_CASE_SENSITIVE) — and reports failure otherwise.
-        // The native query is OS-divergent, so it lives in an OS-specific file (PosixFileSystem.MacOS.cs /
-        // PosixFileSystem.Linux.cs) that only its own OS's project compiles, keeping this link-shared source free of any
-        // single-OS branch (DN0037). Whenever no native query answers — Linux always, and macOS when pathconf cannot
-        // answer — the shared read-only probe is the fallback, and the probe's own documented case-sensitive default is
-        // the last resort.
-        if (TryQueryNativeCaseSensitivity(path, out bool caseSensitive))
+        // Native-first (case-sensitivity-detected-per-filesystem): the OS variant answers directly where the OS has a
+        // native query — on macOS through pathconf(path, _PC_CASE_SENSITIVE) — and reports failure otherwise. The native
+        // query is OS-divergent, so it lives in the variant each POSIX per-OS assembly implements, keeping this shared
+        // source free of any single-OS branch (DN0037). Whenever no native query answers — Linux always, and macOS when
+        // pathconf cannot answer — the shared read-only probe is the fallback, and the probe's own documented
+        // case-sensitive default is the last resort.
+        if (_variant.TryQueryCaseSensitivity(path, out bool caseSensitive))
         {
             return caseSensitive;
         }
 
         return _shared.ProbeCaseSensitive(path);
+    }
+
+    /// <inheritdoc />
+    public CodeSignatureCheck CheckCodeSignature(string path, IReadOnlyCollection<string> pinnedSignerSha256)
+    {
+        // Validated here once for both OSes, so a malformed pin fails on every OS alike; the variant then checks the
+        // OS's own signature (Linux has none).
+        ArgumentException.ThrowIfNullOrEmpty(path);
+        CodeSignatureVerdict.RequireWellFormed(pinnedSignerSha256);
+        return _variant.CheckCodeSignature(path, pinnedSignerSha256);
     }
 
     /// <inheritdoc/>
@@ -150,7 +174,7 @@ internal sealed partial class PosixFileSystem : PlatformFileSystemBase, IPlatfor
         _shared.CreateFileIfMissing(lockPath);
 
         // open(2) without O_CREAT takes no mode argument, so the variadic call is made with its fixed arguments only.
-        SafeFileHandle handle = PosixNativeMethods.Open(lockPath, OpenReadWrite | OpenCloseOnExec);
+        SafeFileHandle handle = Open(lockPath, OpenReadWrite | _variant.OpenCloseOnExec);
         if (handle.IsInvalid)
         {
             int openError = Marshal.GetLastPInvokeError();
@@ -158,25 +182,26 @@ internal sealed partial class PosixFileSystem : PlatformFileSystemBase, IPlatfor
             throw new IOException($"Cannot open the lock file '{lockPath}' (errno {openError}).");
         }
 
-        if (PosixNativeMethods.Flock(handle, LockExclusive | LockNonBlocking) == 0)
+        if (Flock(handle, LockExclusive | LockNonBlocking) == 0)
         {
             return handle;
         }
 
         int error = Marshal.GetLastPInvokeError();
         handle.Dispose();
-        return error == WouldBlockErrno ? null : throw new IOException($"Cannot lock '{lockPath}' (errno {error}).");
+        return error == _variant.WouldBlockErrno ? null : throw new IOException($"Cannot lock '{lockPath}' (errno {error}).");
     }
 
     /// <summary>
-    /// Creates the POSIX file system, wired to the shared OS-uniform helper it routes its uniform calls through and the
-    /// wrapper factory the shared base reads the OS-uniform symlink target through.
+    /// Creates the POSIX file system, wired to the shared OS-uniform helper it routes its uniform calls through, the
+    /// wrapper factory the shared base reads the OS-uniform symlink target through, and the variant of the OS it runs on.
     /// </summary>
     /// <param name="shared">The shared OS-uniform file operations, built once by the platform factory.</param>
     /// <param name="factory">The wrapper factory the symlink-target read obtains <c>*Info</c> views through.</param>
+    /// <param name="variant">What differs on this OS (macOS or Linux).</param>
     /// <returns>The file system, as its interface.</returns>
-    internal static IPlatformFileSystem Create(PlatformFileSystemShared shared, IFileInfoFactory factory) =>
-        new PosixFileSystem(shared, factory);
+    internal static IPlatformFileSystem Create(PlatformFileSystemShared shared, IFileInfoFactory factory, IPosixVariant variant) =>
+        new PosixFileSystem(shared, factory, variant);
 
     // The single Windows guard for the three POSIX-only executable-bit methods. [UnsupportedOSPlatformGuard("windows")]
     // states that a true result guarantees the code is not on Windows, so the File.Get/SetUnixFileMode calls each
@@ -184,11 +209,24 @@ internal sealed partial class PosixFileSystem : PlatformFileSystemBase, IPlatfor
     [UnsupportedOSPlatformGuard("windows")]
     private static bool IsPosix() => !OperatingSystem.IsWindows();
 
-    // The OS-divergent native case-sensitivity query, supplied per OS by an OS-specific partial fragment
-    // (PosixFileSystem.MacOS.cs answers through pathconf; PosixFileSystem.Linux.cs has no native query and defers to the
-    // shared probe). It returns a value, so C# requires each per-OS project to supply a body or fail to build — the seam
-    // that keeps the macOS pathconf query out of the Linux build as dead, uncoverable code.
-    private static partial bool TryQueryNativeCaseSensitivity(string path, out bool caseSensitive);
+    // rename(2): atomically replaces an existing symlink with another — how a version pointer is flipped without a window
+    // where it is absent. The managed File.Move/Directory.Move APIs do not replace a directory symlink atomically. The
+    // same libc rename serves macOS and Linux. Zero on success; non-zero with errno set on failure.
+    [LibraryImport("libc", EntryPoint = "rename", SetLastError = true, StringMarshalling = StringMarshalling.Utf8)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    private static partial int Rename(string oldPath, string newPath);
+
+    // open(2) without O_CREAT, so with no mode argument. The descriptor is closed when disposed; invalid with errno set
+    // on failure.
+    [LibraryImport("libc", EntryPoint = "open", SetLastError = true, StringMarshalling = StringMarshalling.Utf8)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    private static partial SafeFileHandle Open(string path, int flags);
+
+    // flock(2): applies or removes an advisory lock on an open file, the lock Rust's File::lock takes. Zero on success,
+    // minus one with errno set on failure.
+    [LibraryImport("libc", EntryPoint = "flock", SetLastError = true)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    private static partial int Flock(SafeFileHandle handle, int operation);
 
     private void TryRemoveLink(string linkPath)
     {

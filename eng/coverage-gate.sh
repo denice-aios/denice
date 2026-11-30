@@ -13,6 +13,8 @@
 #   the per-OS implementation          Denice.CrossPlatform.MacOS at 75% (osx-arm64) and a temporary 50.61% floor
 #                                      (osx-x64); Denice.CrossPlatform.Windows (win-*) at a temporary 55% floor;
 #                                      Denice.CrossPlatform.Linux (linux-*) at a temporary 40% floor.
+#   the shared POSIX implementation    Denice.CrossPlatform.Posix at 75% on the four POSIX targets (osx-*, linux-*), from
+#                                      the ordinary reports (core-layering design, step 13). Windows does not build it.
 # Temporary floors (Tim, 2026-11-29, approved as written): "enforce platform coverage floors Linux 40% both
 # architectures, Windows 55% both architectures; Mac and aggregate remain 75%. Remove branch-dependent NOT EVALUATED
 # exemptions so numeric gates are enforced." Restoring 75% per architecture is tracked in issue #19 (Linux) and
@@ -62,12 +64,17 @@ while [ "$#" -gt 0 ]; do
 done
 [ -n "$TARGET" ] && [ -n "$REPORT_ARG" ] || usage
 
-# The six targets: each one's per-OS implementation and its floor (temporary 55% Windows / 40% Linux, issues #20, #19).
+# The shared POSIX implementation the macOS and Linux libraries both reference — gated at $MIN on the four POSIX targets
+# only (Windows does not build it).
+POSIX_SHARED=Denice.CrossPlatform.Posix
+
+# The six targets: each one's per-OS implementation and its floor (temporary 55% Windows / 40% Linux, issues #20, #19),
+# and the shared POSIX implementation where the target builds it.
 case "$TARGET" in
-  osx-arm64) PER_OS=Denice.CrossPlatform.MacOS; PER_OS_MIN=$MIN ;;
-  osx-x64) PER_OS=Denice.CrossPlatform.MacOS; PER_OS_MIN=50.61 ;;
-  win-x64|win-arm64) PER_OS=Denice.CrossPlatform.Windows; PER_OS_MIN=55 ;;
-  linux-x64|linux-arm64) PER_OS=Denice.CrossPlatform.Linux; PER_OS_MIN=40 ;;
+  osx-arm64) PER_OS=Denice.CrossPlatform.MacOS; PER_OS_MIN=$MIN; POSIX=$POSIX_SHARED ;;
+  osx-x64) PER_OS=Denice.CrossPlatform.MacOS; PER_OS_MIN=50.61; POSIX=$POSIX_SHARED ;;
+  win-x64|win-arm64) PER_OS=Denice.CrossPlatform.Windows; PER_OS_MIN=55; POSIX="" ;;
+  linux-x64|linux-arm64) PER_OS=Denice.CrossPlatform.Linux; PER_OS_MIN=40; POSIX=$POSIX_SHARED ;;
   *) echo "::error::coverage-gate: unknown target '$TARGET'." >&2; usage ;;
 esac
 
@@ -91,16 +98,17 @@ command -v python3 >/dev/null 2>&1 || PYTHON="python"
 
 # Counted-set consistency self-check (decision counted-set-consistency-check). Every instrumented product assembly must
 # be gated SOMEWHERE, or it is measured and then silently ignored (under-measured). Parse the .runsettings <Include>
-# set, split it into the per-OS implementations (the .MacOS/.Linux/.Windows suffix, each gated on its own targets) and
-# everything else, and assert "everything else" is exactly the AGGREGATE list — so the instrumented set equals the union
-# of the aggregate-gated set and the per-OS-gated set. Runs before any report work so a drift fails the gate fast, with
+# set, split it into the per-OS implementations (the .MacOS/.Linux/.Windows suffix, each gated on its own targets), the
+# shared POSIX implementation (gated on the POSIX targets) and everything else, and assert "everything else" is exactly
+# the AGGREGATE list and the shared POSIX implementation is instrumented — so the instrumented set equals the union of
+# the aggregate-gated set, the per-OS-gated set and the POSIX-gated set. Runs before any report work so a drift fails the gate fast, with
 # no coverage run needed. This is the direction the report-presence check does NOT catch (that one fails on a gated but
 # un-instrumented assembly; this fails on an instrumented but un-gated one).
 RUNSETTINGS="$REPO_ROOT/.runsettings"
-"$PYTHON" - "$RUNSETTINGS" "${AGGREGATE[*]}" <<'PY'
+"$PYTHON" - "$RUNSETTINGS" "${AGGREGATE[*]}" "$POSIX_SHARED" <<'PY'
 import re, sys
 
-runsettings_path, aggregate_joined = sys.argv[1], sys.argv[2]
+runsettings_path, aggregate_joined, posix_shared = sys.argv[1], sys.argv[2], sys.argv[3]
 aggregate = set(aggregate_joined.split())
 
 text = open(runsettings_path).read()
@@ -112,7 +120,12 @@ if not match:
 # Each instrumented assembly appears as `[Name]*`.
 included = set(re.findall(r"\[([^\]]+)\]\*", match.group(1)))
 per_os = {name for name in included if name.endswith((".MacOS", ".Linux", ".Windows"))}
-everything_else = included - per_os
+if posix_shared not in included:
+    sys.stderr.write(
+        "::error::counted-set consistency: the shared POSIX implementation %s is gated on the POSIX targets but is not "
+        "in the .runsettings Include set (it would be gated but never measured).\n" % posix_shared)
+    sys.exit(1)
+everything_else = included - per_os - {posix_shared}
 
 if everything_else != aggregate:
     sys.stderr.write(
@@ -122,8 +135,8 @@ if everything_else != aggregate:
     sys.exit(1)
 
 sys.stderr.write(
-    "coverage-gate: counted-set consistency OK (non-per-OS Include == AGGREGATE == %s; per-OS == %s).\n"
-    % (sorted(aggregate), sorted(per_os)))
+    "coverage-gate: counted-set consistency OK (non-per-OS Include == AGGREGATE == %s; per-OS == %s; POSIX == %s).\n"
+    % (sorted(aggregate), sorted(per_os), posix_shared))
 PY
 
 WORK="$(mktemp -d)"
@@ -266,11 +279,11 @@ summarize() { # <out-dir> <report-glob-dirs...>
 summarize "$WORK/ordinary" "$WORK/n/*.xml"
 [ "$USE_HARDWARE" = no ] || summarize "$WORK/merged" "$WORK/n/*.xml" "$WORK/h/*.xml"
 
-"$PYTHON" - "$WORK" "$MIN" "${AGGREGATE[*]}" "$TARGET" "$PER_OS" "$PER_OS_MIN" "$USE_HARDWARE" <<'PY'
+"$PYTHON" - "$WORK" "$MIN" "${AGGREGATE[*]}" "$TARGET" "$PER_OS" "$PER_OS_MIN" "$USE_HARDWARE" "$POSIX" <<'PY'
 import glob, json, os, sys, xml.etree.ElementTree as ET
 from decimal import Decimal
 
-work, min_pct, aggregate, target, per_os, per_os_min, use_hardware = sys.argv[1:]
+work, min_pct, aggregate, target, per_os, per_os_min, use_hardware, posix = sys.argv[1:]
 min_pct, per_os_min, AGGREGATE = int(min_pct), Decimal(per_os_min), aggregate.split()  # exact: a floor may be 50.61
 
 def load(name):
@@ -344,6 +357,15 @@ else:
     else:
         print(f"coverage-gate: {per_os} ordinary tests alone: {pct(*numbers(ordinary, [per_os]))}; merging the same-target, same-tree hardware report.")
         gate(f"{per_os} (ordinary + hardware)", load('merged'), [per_os], per_os_min)
+
+# The shared POSIX implementation, on the POSIX targets, from the ordinary reports.
+if posix:
+    if posix not in ordinary:
+        print(f"FAIL per-target {target} {posix}: absent from the merged report (it was not instrumented).")
+        print(f"::error::per-target {target} {posix}: absent from the merged report (it was not instrumented).")
+        failed = True
+    else:
+        gate(posix, ordinary, [posix], min_pct)
 
 sys.exit(1 if failed else 0)
 PY
