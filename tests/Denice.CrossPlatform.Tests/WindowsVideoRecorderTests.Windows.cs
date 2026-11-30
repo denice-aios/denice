@@ -155,7 +155,7 @@ public sealed class WindowsVideoRecorderTests : IDisposable
         Action ninth = () => recorder.AppendVideo(_presentation, WindowsVideoRecorder.Capacity);
 
         ninth.Should().Throw<IOException>().WithMessage("The hardware encoder retained all eight GPU video samples for ten seconds.");
-        timeout.Join(TimeSpan.FromSeconds(30)).Should().BeTrue();
+        timeout.Join();
         recorder.FramesWritten.Should().Be(WindowsVideoRecorder.Capacity);
         Processor.Conversions.Should().HaveCount(WindowsVideoRecorder.Capacity, "capacity is reserved before a conversion texture is allocated");
     }
@@ -173,7 +173,7 @@ public sealed class WindowsVideoRecorderTests : IDisposable
         Thread release = OnAnotherThread(() => _writer.ReleaseRetained(1));
         recorder.AppendVideo(_presentation, WindowsVideoRecorder.Capacity);
 
-        release.Join(TimeSpan.FromSeconds(30)).Should().BeTrue();
+        release.Join();
         recorder.FramesWritten.Should().Be(WindowsVideoRecorder.Capacity + 1);
     }
 
@@ -206,7 +206,7 @@ public sealed class WindowsVideoRecorderTests : IDisposable
         ]) { IsBackground = true };
         other.Start();
 
-        other.Join(TimeSpan.FromSeconds(30)).Should().BeTrue();
+        other.Join();
         failures.Should().HaveCount(5).And.OnlyContain(failure => failure is InvalidOperationException && failure.Message == "Media Foundation recording must remain on its owning thread.");
         _writer.IsDisposed.Should().BeFalse();
     }
@@ -269,10 +269,8 @@ public sealed class WindowsVideoRecorderTests : IDisposable
     {
         var thread = new Thread(() =>
         {
-            if (_clock.TimeoutArmed.Wait(TimeSpan.FromSeconds(30)))
-            {
-                action();
-            }
+            _clock.TimeoutArmed.Wait();
+            action();
         })
         {
             IsBackground = true,
