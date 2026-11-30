@@ -1067,7 +1067,9 @@ jobs:
   # OS AND CPU ... no cross-architecture pooling"). One leg per target merges ONLY that target's reports (plus approved
   # hardware coverage for the same target and exact source tree, when one exists) and reports each gated assembly as
   # PASS or FAIL against its floor, on every branch: aggregate and osx-arm64 75%; osx-x64 50.61%, Windows 55% and Linux 40% (temporary
-  # floors, Tim 2026-11-29; restoring 75% per architecture is issues #20 and #19).
+  # floors, Tim 2026-11-29; restoring 75% per architecture is issues #20 and #19). The macOS hardware assembly
+  # (Denice.CrossPlatform.MacOS.Hardware, the GPU/video-encode adapters) is gated at 75% on osx-arm64, whose run has a GPU; on
+  # osx-x64 (no GPU tests) it is reported as NOT COUNTED with its coverable line count.
   coverage:
     needs: [version, macos, windows, linux, target-tests]
     if: always() && github.event.action != 'labeled' && needs.version.result == 'success'
@@ -1102,7 +1104,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPOSITORY: ${{ github.repository }}
         run: eng/find-hardware-coverage.sh "${{ matrix.target }}" "$(git rev-parse 'HEAD^{tree}')" "$RUNNER_TEMP/hardware"
-      - name: Gate ${{ matrix.target }} (aggregate and osx-arm64 75%, osx-x64 50.61%, Windows 55%, Linux 40%; PASS / FAIL)
+      - name: Gate ${{ matrix.target }} (aggregate and osx-arm64 75%, osx-x64 50.61%, Windows 55%, Linux 40%, macOS hardware 75% on osx-arm64; PASS / FAIL)
         if: steps.ordinary.outcome == 'success'
         env:
           TARGET: ${{ matrix.target }}
@@ -1114,7 +1116,7 @@ jobs:
           rc=$?
           set -e
           cat "$RUNNER_TEMP/gate.txt"
-          grep -E '^(PASS|FAIL) ' "$RUNNER_TEMP/gate.txt" >> "$GITHUB_STEP_SUMMARY" || true
+          grep -E '^(PASS|FAIL|NOT COUNTED) ' "$RUNNER_TEMP/gate.txt" >> "$GITHUB_STEP_SUMMARY" || true
           exit "$rc"
 
   # The single check branch protection requires. It goes green only if every OS job, both target-test legs and every

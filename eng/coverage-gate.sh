@@ -13,6 +13,11 @@
 #   the per-OS implementation          Denice.CrossPlatform.MacOS at 75% (osx-arm64) and a temporary 50.61% floor
 #                                      (osx-x64); Denice.CrossPlatform.Windows (win-*) at a temporary 55% floor;
 #                                      Denice.CrossPlatform.Linux (linux-*) at a temporary 40% floor.
+#   the per-OS hardware assembly       Denice.CrossPlatform.MacOS.Hardware (the GPU, GPU-window and video-encode
+#                                      adapters, Option A) at 75% on osx-arm64, whose run has a GPU and runs the GPU
+#                                      tests. On osx-x64 (no GPU hardware, Category!=GpuHardware) it is NOT COUNTED:
+#                                      the gate prints its name and coverable line count and leaves it out. Windows and
+#                                      Linux have no hardware assembly yet.
 # Temporary floors (Tim, 2026-11-29, approved as written): "enforce platform coverage floors Linux 40% both
 # architectures, Windows 55% both architectures; Mac and aggregate remain 75%. Remove branch-dependent NOT EVALUATED
 # exemptions so numeric gates are enforced." Restoring 75% per architecture is tracked in issue #19 (Linux) and
@@ -62,14 +67,20 @@ while [ "$#" -gt 0 ]; do
 done
 [ -n "$TARGET" ] && [ -n "$REPORT_ARG" ] || usage
 
-# The six targets: each one's per-OS implementation and its floor (temporary 55% Windows / 40% Linux, issues #20, #19).
+# The six targets: each one's per-OS implementation and its floor (temporary 55% Windows / 40% Linux, issues #20, #19),
+# and its OS's hardware assembly with whether this target's run has GPU hardware to count it (HARDWARE_COUNTED).
+HARDWARE="" HARDWARE_MIN=$MIN HARDWARE_COUNTED=no
 case "$TARGET" in
-  osx-arm64) PER_OS=Denice.CrossPlatform.MacOS; PER_OS_MIN=$MIN ;;
-  osx-x64) PER_OS=Denice.CrossPlatform.MacOS; PER_OS_MIN=50.61 ;;
+  osx-arm64) PER_OS=Denice.CrossPlatform.MacOS; PER_OS_MIN=$MIN; HARDWARE=Denice.CrossPlatform.MacOS.Hardware; HARDWARE_COUNTED=yes ;;
+  osx-x64) PER_OS=Denice.CrossPlatform.MacOS; PER_OS_MIN=50.61; HARDWARE=Denice.CrossPlatform.MacOS.Hardware ;;
   win-x64|win-arm64) PER_OS=Denice.CrossPlatform.Windows; PER_OS_MIN=55 ;;
   linux-x64|linux-arm64) PER_OS=Denice.CrossPlatform.Linux; PER_OS_MIN=40 ;;
   *) echo "::error::coverage-gate: unknown target '$TARGET'." >&2; usage ;;
 esac
+
+# Every hardware assembly the gate counts on at least one target. The counted-set self-check requires the instrumented
+# hardware assemblies to be exactly these, so a new one is never measured and then silently ignored.
+HARDWARE_GATED=(Denice.CrossPlatform.MacOS.Hardware)
 
 # Resolve the report directory to an absolute path so report paths survive the ReportGenerator run below regardless of
 # the working directory.
@@ -97,11 +108,12 @@ command -v python3 >/dev/null 2>&1 || PYTHON="python"
 # no coverage run needed. This is the direction the report-presence check does NOT catch (that one fails on a gated but
 # un-instrumented assembly; this fails on an instrumented but un-gated one).
 RUNSETTINGS="$REPO_ROOT/.runsettings"
-"$PYTHON" - "$RUNSETTINGS" "${AGGREGATE[*]}" <<'PY'
+"$PYTHON" - "$RUNSETTINGS" "${AGGREGATE[*]}" "${HARDWARE_GATED[*]}" <<'PY'
 import re, sys
 
-runsettings_path, aggregate_joined = sys.argv[1], sys.argv[2]
+runsettings_path, aggregate_joined, hardware_joined = sys.argv[1], sys.argv[2], sys.argv[3]
 aggregate = set(aggregate_joined.split())
+hardware_gated = set(hardware_joined.split())
 
 text = open(runsettings_path).read()
 match = re.search(r"<Include>(.*?)</Include>", text, re.DOTALL)
@@ -111,8 +123,16 @@ if not match:
 
 # Each instrumented assembly appears as `[Name]*`.
 included = set(re.findall(r"\[([^\]]+)\]\*", match.group(1)))
+hardware = {name for name in included if name.endswith(".Hardware")}
 per_os = {name for name in included if name.endswith((".MacOS", ".Linux", ".Windows"))}
-everything_else = included - per_os
+everything_else = included - per_os - hardware
+
+if hardware != hardware_gated:
+    sys.stderr.write(
+        "::error::counted-set consistency: the instrumented hardware assemblies %s are not the hardware assemblies the gate "
+        "counts %s (an instrumented assembly would be measured but gated nowhere).\n"
+        % (sorted(hardware), sorted(hardware_gated)))
+    sys.exit(1)
 
 if everything_else != aggregate:
     sys.stderr.write(
@@ -122,8 +142,8 @@ if everything_else != aggregate:
     sys.exit(1)
 
 sys.stderr.write(
-    "coverage-gate: counted-set consistency OK (non-per-OS Include == AGGREGATE == %s; per-OS == %s).\n"
-    % (sorted(aggregate), sorted(per_os)))
+    "coverage-gate: counted-set consistency OK (non-per-OS Include == AGGREGATE == %s; per-OS == %s; hardware == %s).\n"
+    % (sorted(aggregate), sorted(per_os), sorted(hardware)))
 PY
 
 WORK="$(mktemp -d)"
@@ -255,12 +275,13 @@ summarize() { # <out-dir> <report-glob-dirs...>
 summarize "$WORK/ordinary" "$WORK/n/*.xml"
 [ "$USE_HARDWARE" = no ] || summarize "$WORK/merged" "$WORK/n/*.xml" "$WORK/h/*.xml"
 
-"$PYTHON" - "$WORK" "$MIN" "${AGGREGATE[*]}" "$TARGET" "$PER_OS" "$PER_OS_MIN" "$USE_HARDWARE" <<'PY'
+"$PYTHON" - "$WORK" "$MIN" "${AGGREGATE[*]}" "$TARGET" "$PER_OS" "$PER_OS_MIN" "$USE_HARDWARE" "$HARDWARE" "$HARDWARE_MIN" "$HARDWARE_COUNTED" <<'PY'
 import glob, json, os, sys, xml.etree.ElementTree as ET
 from decimal import Decimal
 
-work, min_pct, aggregate, target, per_os, per_os_min, use_hardware = sys.argv[1:]
+work, min_pct, aggregate, target, per_os, per_os_min, use_hardware, hardware, hardware_min, hardware_counted = sys.argv[1:]
 min_pct, per_os_min, AGGREGATE = int(min_pct), Decimal(per_os_min), aggregate.split()  # exact: a floor may be 50.61
+hardware_min = Decimal(hardware_min)
 
 def load(name):
     data = json.load(open(os.path.join(work, name, 'Summary.json')))
@@ -313,26 +334,40 @@ if missing:
 else:
     gate("aggregate(Engine+Runtime+Updates+CrossPlatform+Boundaries)", ordinary, AGGREGATE, min_pct)
 
-# The per-OS implementation, at its floor on every branch.
-if per_os not in ordinary:
-    print(f"::error::per-target {target} {per_os}: absent from the merged report (it was not instrumented).")
-    failed = True
-elif use_hardware != 'yes':
-    gate(per_os, ordinary, [per_os], per_os_min)
-else:
-    n = sorted(glob.glob(os.path.join(work, 'n', '*.xml')))
-    h = sorted(glob.glob(os.path.join(work, 'h', '*.xml')))
-    base, hw = lines(n, per_os), lines(h, per_os)
-    if not hw:
-        print(f"::error::per-target {target} {per_os}: the hardware report does not contain it (not instrumented on the GPU run).")
+def gate_per_os(name, floor):
+    """One per-OS assembly at its floor: from the ordinary reports, or merged with the same-target, same-tree hardware
+    report when one was supplied (which must have measured the same coverable lines)."""
+    global failed
+    if name not in ordinary:
+        print(f"::error::per-target {target} {name}: absent from the merged report (it was not instrumented).")
         failed = True
-    elif hw != base:
-        print(f"::error::per-target {target} {per_os}: hardware coverage was measured on different code "
-              f"(coverable lines differ: {len(hw - base)} only in hardware, {len(base - hw)} only in ordinary).")
-        failed = True
+    elif use_hardware != 'yes':
+        gate(name, ordinary, [name], floor)
     else:
-        print(f"coverage-gate: {per_os} ordinary tests alone: {pct(*numbers(ordinary, [per_os]))}; merging the same-target, same-tree hardware report.")
-        gate(f"{per_os} (ordinary + hardware)", load('merged'), [per_os], per_os_min)
+        n = sorted(glob.glob(os.path.join(work, 'n', '*.xml')))
+        h = sorted(glob.glob(os.path.join(work, 'h', '*.xml')))
+        base, hw = lines(n, name), lines(h, name)
+        if not hw:
+            print(f"::error::per-target {target} {name}: the hardware report does not contain it (not instrumented on the GPU run).")
+            failed = True
+        elif hw != base:
+            print(f"::error::per-target {target} {name}: hardware coverage was measured on different code "
+                  f"(coverable lines differ: {len(hw - base)} only in hardware, {len(base - hw)} only in ordinary).")
+            failed = True
+        else:
+            print(f"coverage-gate: {name} ordinary tests alone: {pct(*numbers(ordinary, [name]))}; merging the same-target, same-tree hardware report.")
+            gate(f"{name} (ordinary + hardware)", load('merged'), [name], floor)
+
+# The per-OS implementation, at its floor on every branch.
+gate_per_os(per_os, per_os_min)
+
+# The OS's hardware assembly: counted only where the run has GPU hardware; otherwise named, measured, and left out.
+if hardware and hardware_counted == 'yes':
+    gate_per_os(hardware, hardware_min)
+elif hardware:
+    covered, coverable = numbers(ordinary, [hardware])
+    measured = f"{coverable} coverable lines ({pct(covered, coverable)} by the tests this target runs)" if coverable else "absent from this target's reports"
+    print(f"NOT COUNTED (no GPU hardware on this target) per-target {target} {hardware}: {measured}")
 
 sys.exit(1 if failed else 0)
 PY
