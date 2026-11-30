@@ -1,7 +1,6 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System.Collections.Immutable;
-using System.Linq;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Diagnostics;
 
@@ -27,7 +26,6 @@ public sealed class TimeoutMustUseTimeProviderAnalyzer : DiagnosticAnalyzer
     public const string DiagnosticId = "DN0038";
 
     private const string Category = "Denice.Architecture";
-    private const string TimeProviderName = "TimeProvider";
 
     private static readonly DiagnosticDescriptor Rule = new(
         id: DiagnosticId,
@@ -83,7 +81,7 @@ public sealed class TimeoutMustUseTimeProviderAnalyzer : DiagnosticAnalyzer
         // Task.Delay / Task.WaitAsync (the shared TimeoutMembers detector) — must take the TimeProvider overload.
         if (TimeoutMembers.IsTaskDelay(method, type) || TimeoutMembers.IsTaskWaitAsync(method, type))
         {
-            return !HasTimeProviderParameter(method);
+            return !TimeoutMembers.HasTimeProviderParameter(method);
         }
 
         // CancellationTokenSource (the shared detector) — the timeout-carrying constructors (any non-empty parameter
@@ -91,12 +89,6 @@ public sealed class TimeoutMustUseTimeProviderAnalyzer : DiagnosticAnalyzer
         // no timeout.
         return TimeoutMembers.IsCancellationTokenSourceConstructor(method, type)
             && !method.Parameters.IsEmpty
-            && !HasTimeProviderParameter(method);
-    }
-
-    private static bool HasTimeProviderParameter(IMethodSymbol method)
-    {
-        return method.Parameters.Any(
-            parameter => WellKnownType.Is(parameter.Type as INamedTypeSymbol, KnownNamespaces.System, TimeProviderName));
+            && !TimeoutMembers.HasTimeProviderParameter(method);
     }
 }
