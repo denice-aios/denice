@@ -22,4 +22,13 @@ internal static partial class NativeOwners
     /// <param name="symbol">The entry point.</param>
     /// <returns>The owner, or <see langword="null"/> when the library has no row (no owner: banned everywhere).</returns>
     internal static OwnerRow? Resolve(string library, string symbol) => Table.Resolve(library, symbol);
+
+    /// <summary>Builds the row of the per-OS system-information owner (<c>IPlatformSystem</c>, design §6) in
+    /// <paramref name="assemblyName"/>.</summary>
+    /// <param name="assemblyName">The per-OS assembly the owner class compiles into.</param>
+    /// <returns>The owner row.</returns>
+    private static OwnerRow PlatformSystemIn(string assemblyName) => OwnerRow.Of(
+        ContractInterfaces.PlatformSystem[0].Namespace,
+        ContractInterfaces.PlatformSystem[0].Name,
+        OwnerClass.InAssembly(assemblyName));
 }

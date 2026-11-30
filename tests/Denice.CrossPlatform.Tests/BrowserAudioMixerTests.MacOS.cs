@@ -324,12 +324,6 @@ public sealed class BrowserAudioMixerTests
 
     private static float[] Block(int length, float value) => Enumerable.Repeat(value, length).ToArray();
 
-    /// <summary>A render callback held inside a stream's Chromium callback.</summary>
-    /// <param name="Stream">The stream being pulled.</param>
-    /// <param name="Render">The render cycle, finishing once released.</param>
-    [StructLayout(LayoutKind.Auto)]
-    private readonly record struct BlockedRender(RedirectedStream Stream, Task Render);
-
     /// <summary>Fake Chromium streams, each pulled through a managed render source.</summary>
     private static class FakeStreams
     {

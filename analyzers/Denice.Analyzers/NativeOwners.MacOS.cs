@@ -94,13 +94,7 @@ internal static partial class NativeOwners
             NativeOwnerEntry.Family(AppKit, OwnerRow.Of(NativeNamespace, "IAppKitApplication", inMacOsNative), "NSApplication"),
             NativeOwnerEntry.WholeLibrary(Security, posixVariant),
             NativeOwnerEntry.Family(PosixLibC, posixVariant, "pathconf"),
-            NativeOwnerEntry.Family(
-                PosixLibC,
-                OwnerRow.Of(
-                    ContractInterfaces.PlatformSystem[0].Namespace,
-                    ContractInterfaces.PlatformSystem[0].Name,
-                    OwnerClass.InAssembly(CrossPlatformBoundary.MacOsName)),
-                "sysctlbyname"));
+            NativeOwnerEntry.Family(PosixLibC, PlatformSystemIn(CrossPlatformBoundary.MacOsName), "sysctlbyname"));
     }
 
     // Denice.CrossPlatform.MacOS.Hardware: the GPU window and the video writer (DN0104's macOS libraries).

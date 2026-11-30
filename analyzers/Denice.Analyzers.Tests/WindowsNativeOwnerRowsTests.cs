@@ -143,6 +143,17 @@ public class WindowsNativeOwnerRowsTests
         AssertDeclarationAndCallReported(await RunDn0101Async(Import(PerOs + area, string.Empty, library, entryPoint), PerOs));
 
     [Fact]
+    public void TheMachineModelRead_IsOwnedByThePlatformSystemInThePerOsAssembly()
+    {
+        OwnerRow row = Assert.IsType<OwnerRow>(NativeOwners.Resolve(NativeOwners.Kernel32Dll, "GetSystemFirmwareTable"));
+
+        Assert.Equal("Denice.Abstractions.Contracts", row.Namespace);
+        Assert.Equal("IPlatformSystem", row.Name);
+        Assert.True(row.Gate(CSharpCompilation.Create(PerOs)));
+        Assert.False(row.Gate(CSharpCompilation.Create(WindowsNative)));
+    }
+
+    [Fact]
     public void EveryWindowsSymbolHasExactlyOneOwner()
     {
         // A family's symbols never overlap another family of the same library: one key, one owner.

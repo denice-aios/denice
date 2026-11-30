@@ -61,7 +61,8 @@ internal static partial class NativeOwners
     // borrowed COM memory and libcef.dll's activation replacements); kernel32's module lookup, page protection and ordinal
     // lookup, and mmdevapi.dll's exports, are IImagePatcher's (with libcef.dll's mapped image and slot rewrite); and winmm
     // is IWaveOutHooks' (libcef.dll's wave-out replacements, which call no real WINMM function). The kernel32.dll file
-    // calls and wintrust.dll are the filesystem owner's (WindowsFileSystem, IPlatformFileSystem) in
+    // calls and wintrust.dll are the filesystem owner's (WindowsFileSystem, IPlatformFileSystem), and kernel32.dll's
+    // GetSystemFirmwareTable (the machine model) is the system-information owner's (WindowsSystem, IPlatformSystem), both in
     // Denice.CrossPlatform.Windows.
     // ANGLE is imported directly, so its whole library is IAngle's. Direct3D 11, DXGI and Media Foundation are reached
     // through the managed Vortice bindings, which call each library's exports and its COM objects' methods; a family's
@@ -93,7 +94,8 @@ internal static partial class NativeOwners
             NativeOwnerEntry.WholeLibrary(MMDevApi, imagePatcher),
             NativeOwnerEntry.WholeLibrary(WinMM, OwnerRow.Of(WindowsNativeNamespace, "IWaveOutHooks", inWindowsNative)),
             NativeOwnerEntry.Family(Kernel32Dll, fileSystem, "CreateFileW", "DeviceIoControl", "LockFileEx", "GetFileInformationByHandleEx"),
-            NativeOwnerEntry.WholeLibrary(WinTrust, fileSystem))
+            NativeOwnerEntry.WholeLibrary(WinTrust, fileSystem),
+            NativeOwnerEntry.Family(Kernel32Dll, PlatformSystemIn(CrossPlatformBoundary.WindowsName), "GetSystemFirmwareTable"))
             .AddRange(WindowsHardwareEntries());
     }
 
