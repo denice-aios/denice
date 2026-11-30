@@ -131,7 +131,8 @@
     <Compile Remove="AudioRedirectionProofTests.Clock.Windows.cs" />
   </ItemGroup>
 
-  <!-- Windows desktop behavior that needs no graphics adapter runs on every Windows test leg. -->
+  <!-- Windows desktop behavior that needs no graphics adapter runs on every Windows test leg, with the compositor, browser
+       frame import, converter and recorder logic tested against the hardware-assembly fakes. -->
   <ItemGroup Condition="!$(DenicePlatformRid.StartsWith('win')) and !('$(DenicePlatformRid)' == '' and $([MSBuild]::IsOSPlatform('Windows')))">
     <Compile Remove="DesktopBehaviorTests.Windows.cs" />
     <Compile Remove="WindowsBrowserAudioTests.Windows.cs" />
@@ -139,6 +140,19 @@
     <Compile Remove="FakeEnumerator.Windows.cs" />
     <Compile Remove="FakeAudioClient.Windows.cs" />
     <Compile Remove="WindowsRecorderAudioTests.Windows.cs" />
+    <Compile Remove="FakeGpuTexture.Windows.cs" />
+    <Compile Remove="FakeGpuFence.Windows.cs" />
+    <Compile Remove="FakeGpuDevice.Windows.cs" />
+    <Compile Remove="FakeGraphicsAdapters.Windows.cs" />
+    <Compile Remove="FakeAngle.Windows.cs" />
+    <Compile Remove="FakeSkiaGpu.Windows.cs" />
+    <Compile Remove="FakeVideoProcessor.Windows.cs" />
+    <Compile Remove="FakeSinkWriter.Windows.cs" />
+    <Compile Remove="FakeMediaSession.Windows.cs" />
+    <Compile Remove="WindowsGpuContextTests.Windows.cs" />
+    <Compile Remove="WindowsSharedFrameTests.Windows.cs" />
+    <Compile Remove="WindowsVideoConverterTests.Windows.cs" />
+    <Compile Remove="WindowsVideoRecorderTests.Windows.cs" />
   </ItemGroup>
 
   <!-- The pure pieces of the Windows browser audio (production-audio-core) have no native call; where the referenced
