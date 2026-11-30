@@ -21,13 +21,15 @@ namespace Denice.CrossPlatform.MacOS.Desktop;
 internal sealed class MacDesktopHost : IDesktopHost
 {
     private readonly BrowserMixer _audio;
+    private readonly BrowserGraphicsCheck _graphics;
 #if DENICE_AUDIO_DIAGNOSTICS
     private readonly MacAudioRedirection _redirection;
 #endif
 
-    private MacDesktopHost(MacAudioRedirection redirection, BrowserMixer audio)
+    private MacDesktopHost(MacAudioRedirection redirection, BrowserMixer audio, BrowserGraphicsCheck graphics)
     {
         _audio = audio;
+        _graphics = graphics;
 #if DENICE_AUDIO_DIAGNOSTICS
         _redirection = redirection;
 #endif
@@ -41,8 +43,13 @@ internal sealed class MacDesktopHost : IDesktopHost
     public IPageSpeech Speech => NoPageSpeech.Instance;
 
     /// <inheritdoc />
-    public IDesktopWindow OpenWindow(int width, int height, ICallbackFailures graphics, TimeSpan browserGpuCopyTimeout, TimeProvider clock) =>
-        MacGpuWindow.Create(CocoaEventLoop.Create());
+    public IDesktopWindow OpenWindow(int width, int height, ICallbackFailures graphics, TimeSpan browserGpuCopyTimeout, TimeProvider clock)
+    {
+        // Before any window or CEF: on a Mac whose graphics Chromium's Metal renderer refuses, CEF would end the process
+        // with SIGTRAP, so the run ends here with the reason instead.
+        _graphics.EnsureSupported();
+        return MacGpuWindow.Create(CocoaEventLoop.Create());
+    }
 
     /// <inheritdoc />
     public IVideoEncoder CreateEncoder(IDesktopWindow window, string path, SKSizeI size, TimeProvider clock)
@@ -72,10 +79,15 @@ internal sealed class MacDesktopHost : IDesktopHost
 
     /// <summary>Creates the host whose browser audio plays on the default output device.</summary>
     /// <returns>The host.</returns>
+    /// <remarks>
+    /// The browser graphics check reads the machine model through the macOS system-information owner and the GPU through
+    /// the Metal probe. A method cannot take the container's <see cref="Abstractions.Contracts.IPlatformSystem"/> as a
+    /// parameter (DN0031), so the host gets its own instance of the same one owner class, which holds no state.
+    /// </remarks>
     internal static IDesktopHost Create()
     {
         MacAudioRedirection redirection = MacAudioRedirection.Create();
-        return new MacDesktopHost(redirection, redirection.CreateMixer());
+        return new MacDesktopHost(redirection, redirection.CreateMixer(), Graphics());
     }
 
     /// <summary>
@@ -87,6 +99,8 @@ internal sealed class MacDesktopHost : IDesktopHost
     internal static IDesktopHost Create(Func<CoreAudioCycle, IMixerOutput> createOutput)
     {
         MacAudioRedirection redirection = MacAudioRedirection.Create();
-        return new MacDesktopHost(redirection, redirection.CreateMixer(createOutput));
+        return new MacDesktopHost(redirection, redirection.CreateMixer(createOutput), Graphics());
     }
+
+    private static BrowserGraphicsCheck Graphics() => new(Posix.PosixSystem.Create(), Hardware.Desktop.MetalRendererProbe.Create());
 }
