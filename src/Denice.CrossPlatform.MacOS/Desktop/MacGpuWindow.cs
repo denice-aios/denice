@@ -1,16 +1,21 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
-using System.Diagnostics.CodeAnalysis;
 using Denice.Abstractions.Contracts;
 using Denice.CrossPlatform.Desktop;
+using Denice.CrossPlatform.MacOS.Hardware.Desktop;
+using Denice.CrossPlatform.MacOS.Hardware.Recording;
 using Denice.CrossPlatform.Recording;
 using SkiaSharp;
 using Xilium.CefGlue;
 
 namespace Denice.CrossPlatform.MacOS.Desktop;
 
-/// <summary>Owns a Metal-backed Skia scene and composites Chromium GPU images above it.</summary>
-[SuppressMessage("Design", "CA2216", Justification = "Cocoa and Metal resources must be released on the owning main thread; the desktop lifetime always disposes this window there.")]
+/// <summary>
+/// Composes the orb scene, the Chromium page and its popup into the presented window and the recording. It decides the
+/// sizes (the encoder-aligned drawable), the aspect fit, the popup placement, the mouse mapping and when to recreate the
+/// presentation surface; every GPU, Metal and window call goes through <see cref="IMetalWindow"/>, so this logic runs
+/// against a fake on any machine.
+/// </summary>
 internal sealed class MacGpuWindow : IDisposable
 {
     /// <summary>The initial scene width in pixels.</summary>
@@ -19,17 +24,14 @@ internal sealed class MacGpuWindow : IDisposable
     /// <summary>The initial scene height in pixels.</summary>
     internal const int Height = OrbScene.Height;
 
-    private readonly nint _window;
-    private readonly nint _view;
-    private readonly nint _layer;
-    private readonly nint _device;
-    private readonly nint _queue;
-    private readonly GRContext _context;
+    private const string Title = "DENICE — Native GPU Prototype";
+    private const string RecordingFailedTitle = "DENICE — Recording failed: ";
+
+    private readonly IMetalWindow _gpu;
     private readonly SKSurface _scene;
     private readonly SKSurface _browser;
     private readonly SKSurface _popup;
     private readonly SKSurface _recording;
-    private readonly OrbScene _orb;
     private SKSurface? _presentation;
     private int _presentationWidth;
     private int _presentationHeight;
@@ -37,42 +39,18 @@ internal sealed class MacGpuWindow : IDisposable
     private bool _popupVisible;
     private bool _disposed;
 
-    private MacGpuWindow()
+    private MacGpuWindow(IMetalWindow gpu)
     {
-        _device = MacNative.MTLCreateSystemDefaultDevice();
-        if (_device == 0)
-        {
-            throw new InvalidOperationException("DENICE requires a Metal GPU.");
-        }
-
-        _queue = MacNative.Call(_device, "newCommandQueue");
-        using var backend = new GRMtlBackendContext { DeviceHandle = _device, QueueHandle = _queue };
-        _context = GRContext.CreateMetal(backend);
-        var info = new SKImageInfo(Width, Height, SKColorType.Bgra8888, SKAlphaType.Premul);
-        _scene = SKSurface.Create(_context, false, info);
-        _browser = SKSurface.Create(_context, false, info);
-        _popup = SKSurface.Create(_context, false, info);
+        _gpu = gpu;
+        _scene = gpu.CreateSurface(Width, Height);
+        _browser = gpu.CreateSurface(Width, Height);
+        _popup = gpu.CreateSurface(Width, Height);
         _browser.Canvas.Clear(SKColors.Transparent);
         _popup.Canvas.Clear(SKColors.Transparent);
-        _window = MacNative.Window(MacNative.Call(MacNative.Class("NSWindow"), "alloc"), MacNative.Selector("initWithContentRect:styleMask:backing:defer:"), new MacNative.Rect(new MacNative.Point(120, 100), new MacNative.Size(Width, Height)), 15, 2, 0);
-        MacNative.Call(_window, "setReleasedWhenClosed:", 0);
-        MacNative.Call(_window, "setTitle:", MacNative.Text("DENICE — Native GPU Prototype"));
-        _view = MacNative.Call(_window, "contentView");
-        MacNative.Call(_view, "setWantsLayer:", 1);
-        _layer = MacNative.Call(MacNative.Class("CAMetalLayer"), "new");
-        MacNative.Call(_layer, "setDevice:", _device);
-        MacNative.Call(_layer, "setPixelFormat:", 80);
-        MacNative.Call(_layer, "setFramebufferOnly:", 0);
-        MacNative.Call(_view, "setLayer:", _layer);
-        MacNative.Call(_window, "setAcceptsMouseMovedEvents:", 1);
-        MacNative.Call(_window, "center");
-        MacNative.Call(_window, "makeKeyAndOrderFront:", 0);
-        MacNative.GetRect(out MacNative.Rect initialBounds, _view, MacNative.Selector("bounds"));
-        double backingScale = MacNative.GetDouble(_window, MacNative.Selector("backingScaleFactor"));
-        RecordingWidth = EncoderAlignedPixels(initialBounds.Size.Width, backingScale);
-        RecordingHeight = EncoderAlignedPixels(initialBounds.Size.Height, backingScale);
-        _recording = SKSurface.Create(_context, false, new SKImageInfo(RecordingWidth, RecordingHeight, SKColorType.Bgra8888, SKAlphaType.Premul));
-        _orb = OrbScene.Create(_context);
+        WindowGeometry geometry = gpu.Geometry;
+        RecordingWidth = EncoderAlignedPixels(geometry.Width, geometry.BackingScale);
+        RecordingHeight = EncoderAlignedPixels(geometry.Height, geometry.BackingScale);
+        _recording = gpu.CreateSurface(RecordingWidth, RecordingHeight);
     }
 
     /// <summary>Gets the initial drawable pixel width, aligned to an even codec dimension.</summary>
@@ -82,7 +60,7 @@ internal sealed class MacGpuWindow : IDisposable
     internal int RecordingHeight { get; }
 
     /// <summary>Gets a value indicating whether the window remains open.</summary>
-    internal bool IsOpen => MacNative.GetBool(_window, MacNative.Selector("isVisible")) != 0 && !MacApplication.QuitRequested;
+    internal bool IsOpen => _gpu.IsVisible && !MacApplication.QuitRequested;
 
     /// <inheritdoc />
     public void Dispose()
@@ -93,26 +71,47 @@ internal sealed class MacGpuWindow : IDisposable
         }
 
         _disposed = true;
-        _context.Flush(true, true);
-        _orb.Dispose();
+        _gpu.WaitForGpu();
         _presentation?.Dispose();
         _recording.Dispose();
         _popup.Dispose();
         _browser.Dispose();
         _scene.Dispose();
-        _context.Dispose();
-        MacNative.Call(_window, "close");
-        MacNative.Release(_window);
-        MacNative.Release(_layer);
-        MacNative.Release(_queue);
-        MacNative.Release(_device);
+        _gpu.Dispose();
     }
 
-    /// <summary>Provides the Create operation for the desktop compositor.</summary>
-    /// <returns>The created object or native operation result.</returns>
-    internal static MacGpuWindow Create() => new();
+    /// <summary>Opens the GPU window on screen.</summary>
+    /// <returns>The window.</returns>
+    internal static MacGpuWindow Create() => Create(MetalWindow.Create(Title, Width, Height));
 
-    /// <summary>Provides the Popup operation for the desktop compositor.</summary>
+    /// <summary>Composes over the given GPU window, which this window then owns.</summary>
+    /// <param name="gpu">The GPU window.</param>
+    /// <returns>The window.</returns>
+    internal static MacGpuWindow Create(IMetalWindow gpu) => new(gpu ?? throw new ArgumentNullException(nameof(gpu)));
+
+    /// <summary>Converts a size in points to the even pixel dimension the drawable and the H.264 encoder share.</summary>
+    /// <param name="points">The size in points.</param>
+    /// <param name="backingScale">The pixels per point.</param>
+    /// <returns>The even pixel dimension.</returns>
+    internal static int EncoderAlignedPixels(double points, double backingScale)
+    {
+        // H.264 chroma dimensions must be even; the drawable uses the same aligned size as recording.
+        return EncoderSize.Even(checked((int)Math.Ceiling(points * backingScale)));
+    }
+
+    /// <summary>Gets the centered rectangle that fits an image into a target without changing its aspect ratio.</summary>
+    /// <param name="imageWidth">The image width.</param>
+    /// <param name="imageHeight">The image height.</param>
+    /// <param name="width">The target width.</param>
+    /// <param name="height">The target height.</param>
+    /// <returns>The letterboxed or pillarboxed destination rectangle.</returns>
+    internal static SKRect AspectFit(int imageWidth, int imageHeight, int width, int height)
+    {
+        float scale = Math.Min(width / (float)imageWidth, height / (float)imageHeight);
+        return SKRect.Create((width - (imageWidth * scale)) / 2, (height - (imageHeight * scale)) / 2, imageWidth * scale, imageHeight * scale);
+    }
+
+    /// <summary>Records the popup's placement and visibility.</summary>
     /// <param name="visible">Whether the popup is visible.</param>
     /// <param name="x">The page-relative horizontal position.</param>
     /// <param name="y">The page-relative vertical position.</param>
@@ -124,9 +123,9 @@ internal sealed class MacGpuWindow : IDisposable
         _popupRect = SKRect.Create(x, y, width, height);
     }
 
-    /// <summary>Provides the CopyBrowserSurface operation for the desktop compositor.</summary>
+    /// <summary>Copies a borrowed Chromium IOSurface into the page or popup layer.</summary>
     /// <param name="surface">The borrowed IOSurface pointer.</param>
-    /// <param name="format">The native texture pixel format.</param>
+    /// <param name="format">The Chromium color type.</param>
     /// <param name="width">The pixel width.</param>
     /// <param name="height">The pixel height.</param>
     /// <param name="visibleX">The source image horizontal offset.</param>
@@ -147,36 +146,26 @@ internal sealed class MacGpuWindow : IDisposable
             CefColorType.Rgba8888 => SKColorType.Rgba8888,
             _ => throw new InvalidOperationException($"Unsupported Chromium GPU color format {format}."),
         };
-        nuint metalFormat = colorType == SKColorType.Bgra8888 ? 80u : 70u;
-        nint texture = ImportSurface(surface, metalFormat, width, height, 1);
+        SKSurface target = popup ? _popup : _browser;
+        SKRect source = SKRect.Create(visibleX, visibleY, visibleWidth > 0 ? visibleWidth : width, visibleHeight > 0 ? visibleHeight : height);
+        SKRect destination = popup ? SKRect.Create(0, 0, _popupRect.Width, _popupRect.Height) : SKRect.Create(Width, Height);
 
-        try
+        // The borrowed IOSurface may be reused as soon as this callback returns; the GPU window waits for the copy.
+        _gpu.DrawFromSharedSurface(surface, colorType, width, height, image =>
         {
-            using var backend = new GRBackendTexture(width, height, false, new GRMtlTextureInfo(texture));
-            using SKImage image = SKImage.FromTexture(_context, backend, GRSurfaceOrigin.TopLeft, colorType, SKAlphaType.Premul);
-            SKSurface target = popup ? _popup : _browser;
             target.Canvas.Clear(SKColors.Transparent);
-            SKRect source = SKRect.Create(visibleX, visibleY, visibleWidth > 0 ? visibleWidth : width, visibleHeight > 0 ? visibleHeight : height);
-            SKRect destination = popup ? SKRect.Create(0, 0, _popupRect.Width, _popupRect.Height) : SKRect.Create(Width, Height);
             target.Canvas.DrawImage(image, source, destination, SKSamplingOptions.Default);
             target.Flush();
-            _context.Flush(true, true);
-
-            // The borrowed IOSurface may be reused as soon as this callback returns.
-        }
-        finally
-        {
-            MacNative.Release(texture);
-        }
+        });
     }
 
-    /// <summary>Provides the Render operation for the desktop compositor.</summary>
+    /// <summary>Composes the scene and presents it, aspect-fit into the window's current encoder-aligned drawable size.</summary>
     /// <param name="seconds">The animation elapsed time in seconds.</param>
     internal void Render(double seconds)
     {
         SKCanvas canvas = _scene.Canvas;
         canvas.Clear(new SKColor(5, 8, 18));
-        _orb.Draw(canvas, seconds);
+        _gpu.DrawOrb(canvas, seconds);
         using (SKImage image = _browser.Snapshot())
         {
             canvas.DrawImage(image, 0, 0, SKSamplingOptions.Default);
@@ -189,53 +178,33 @@ internal sealed class MacGpuWindow : IDisposable
         }
 
         _scene.Flush();
-        MacNative.GetRect(out MacNative.Rect bounds, _view, MacNative.Selector("bounds"));
-        double backingScale = MacNative.GetDouble(_window, MacNative.Selector("backingScaleFactor"));
-        int width = EncoderAlignedPixels(bounds.Size.Width, backingScale);
-        int height = EncoderAlignedPixels(bounds.Size.Height, backingScale);
-        MacNative.SetSize(_layer, MacNative.Selector("setDrawableSize:"), new MacNative.Size(width, height));
-        nint drawable = MacNative.Call(_layer, "nextDrawable");
-        if (drawable == 0)
+        WindowGeometry geometry = _gpu.Geometry;
+        int width = EncoderAlignedPixels(geometry.Width, geometry.BackingScale);
+        int height = EncoderAlignedPixels(geometry.Height, geometry.BackingScale);
+        _ = _gpu.Present(width, height, destination =>
         {
-            return;
-        }
+            SKSurface presentation = EnsurePresentationSurface(width, height);
+            using (SKImage scene = _scene.Snapshot())
+            {
+                DrawAspectFit(presentation.Canvas, scene, width, height);
+            }
 
-        nint texture = MacNative.Call(drawable, "texture");
-        using var backend = new GRBackendTexture(width, height, false, new GRMtlTextureInfo(texture));
-        using SKSurface destination = WrapSurface(backend);
-        EnsurePresentationSurface(width, height);
-        using (SKImage scene = _scene.Snapshot())
-        {
-            DrawAspectFit(_presentation!.Canvas, scene, width, height);
-        }
-
-        using (SKImage presentation = _presentation!.Snapshot())
-        {
-            destination.Canvas.DrawImage(presentation, 0, 0, SKSamplingOptions.Default);
-        }
-
-        destination.Flush();
-        _context.Flush();
-        nint command = MacNative.Call(_queue, "commandBuffer");
-        MacNative.Call(command, "presentDrawable:", drawable);
-        MacNative.Call(command, "commit");
+            using SKImage presented = presentation.Snapshot();
+            destination.DrawImage(presented, 0, 0, SKSamplingOptions.Default);
+        });
     }
 
-    /// <summary>Provides the ReportRecordingError operation for the desktop compositor.</summary>
+    /// <summary>Shows a recording failure in the window title.</summary>
     /// <param name="message">The recording error to display.</param>
-    internal void ReportRecordingError(string message) => MacNative.Call(_window, "setTitle:", MacNative.Text("DENICE — Recording failed: " + message));
+    internal void ReportRecordingError(string message) => _gpu.SetTitle(RecordingFailedTitle + message);
 
-    /// <summary>Provides the ReadFrame operation for the desktop compositor.</summary>
+    /// <summary>Reads the last presented frame, aspect-fit to the recording size, as BGRA pixels.</summary>
     /// <param name="destination">The BGRA pixel destination.</param>
     /// <param name="stride">The destination bytes per row.</param>
     internal void ReadFrame(nint destination, int stride)
     {
-        if (_presentation is null)
-        {
-            throw new IOException("No completed window frame is available for recording.");
-        }
-
-        using (SKImage presentation = _presentation.Snapshot())
+        SKImage presentation = SnapshotPresentation();
+        using (presentation)
         {
             DrawAspectFit(_recording.Canvas, presentation, RecordingWidth, RecordingHeight);
         }
@@ -246,49 +215,27 @@ internal sealed class MacGpuWindow : IDisposable
         }
     }
 
-    /// <summary>Copies the completed presentation directly into the encoder's GPU-backed buffer.</summary>
-    /// <param name="pixelBuffer">The encoder-owned Core Video buffer.</param>
-    internal void CopyRecordingFrame(nint pixelBuffer)
+    /// <summary>Copies the last presented frame directly into the encoder's GPU-backed buffer.</summary>
+    /// <param name="pixelBuffer">The encoder-owned buffer.</param>
+    internal void CopyRecordingFrame(IPixelBuffer pixelBuffer)
     {
-        if (_presentation is null)
-        {
-            throw new IOException("No completed window frame is available for recording.");
-        }
-
-        nint surface = Recording.RecordingNative.CVPixelBufferGetIOSurface(pixelBuffer);
-        nint texture = ImportSurface(surface, 80, RecordingWidth, RecordingHeight, 5);
-
-        try
-        {
-            using var backend = new GRBackendTexture(RecordingWidth, RecordingHeight, false, new GRMtlTextureInfo(texture));
-            using SKSurface target = WrapSurface(backend);
-            using SKImage presentation = _presentation.Snapshot();
-            DrawAspectFit(target.Canvas, presentation, RecordingWidth, RecordingHeight);
-            target.Flush();
-            _context.Flush(true, true);
-        }
-        finally
-        {
-            MacNative.Release(texture);
-        }
+        ArgumentNullException.ThrowIfNull(pixelBuffer);
+        using SKImage presentation = SnapshotPresentation();
+        _gpu.DrawToSharedSurface(pixelBuffer.Surface, RecordingWidth, RecordingHeight, target => DrawAspectFit(target, presentation, RecordingWidth, RecordingHeight));
     }
 
-    /// <summary>Provides the HandleEvent operation for the desktop compositor.</summary>
+    /// <summary>Maps a Cocoa mouse event in this window to the page's logical coordinates and forwards it to the browser.</summary>
     /// <param name="evt">The Cocoa input event.</param>
     /// <param name="browser">The browser receiving page input.</param>
     internal void HandleEvent(nint evt, IPlatformBrowser browser)
     {
-        int type = (int)MacNative.Call(evt, "type");
-        if (MacNative.Call(evt, "window") != _window)
+        ArgumentNullException.ThrowIfNull(browser);
+        int type = _gpu.EventType(evt);
+        if (!_gpu.OwnsEvent(evt))
         {
             return;
         }
 
-        MacNative.Point point = MacNative.GetPoint(evt, MacNative.Selector("locationInWindow"));
-        MacNative.GetRect(out MacNative.Rect bounds, _view, MacNative.Selector("bounds"));
-        double scale = Math.Min(bounds.Size.Width / Width, bounds.Size.Height / Height);
-        int x = (int)((point.X - ((bounds.Size.Width - (Width * scale)) / 2)) / scale);
-        int y = (int)(((bounds.Size.Height - point.Y) - ((bounds.Size.Height - (Height * scale)) / 2)) / scale);
         switch (type)
         {
             case 1:
@@ -297,53 +244,49 @@ internal sealed class MacGpuWindow : IDisposable
             case 4:
             case 25:
             case 26:
-                browser.MouseClick(x, y, type switch { 3 or 4 => 2, 25 or 26 => 1, _ => 0 }, type is 2 or 4 or 26, (int)MacNative.Call(evt, "clickCount"));
+                SKPointI click = PageLocation(evt);
+                browser.MouseClick(click.X, click.Y, type switch { 3 or 4 => 2, 25 or 26 => 1, _ => 0 }, type is 2 or 4 or 26, _gpu.ClickCount(evt));
                 break;
             case 5:
             case 6:
             case 7:
             case 27:
-                browser.MouseMove(x, y, false);
+                SKPointI move = PageLocation(evt);
+                browser.MouseMove(move.X, move.Y, false);
                 break;
         }
-    }
-
-    private static int EncoderAlignedPixels(double points, double backingScale)
-    {
-        // H.264 chroma dimensions must be even; the drawable uses the same aligned size as recording.
-        return EncoderSize.Even(checked((int)Math.Ceiling(points * backingScale)));
     }
 
     private static void DrawAspectFit(SKCanvas canvas, SKImage image, int width, int height)
     {
         canvas.Clear(SKColors.Black);
-        float scale = Math.Min(width / (float)image.Width, height / (float)image.Height);
-        var target = SKRect.Create((width - (image.Width * scale)) / 2, (height - (image.Height * scale)) / 2, image.Width * scale, image.Height * scale);
-        canvas.DrawImage(image, target, SKSamplingOptions.Default);
+        canvas.DrawImage(image, AspectFit(image.Width, image.Height, width, height), SKSamplingOptions.Default);
     }
 
-    private SKSurface WrapSurface(GRBackendTexture texture) =>
-        SKSurface.Create(_context, texture, GRSurfaceOrigin.TopLeft, SKColorType.Bgra8888);
-
-    private nint ImportSurface(nint surface, nuint format, int width, int height, nint usage)
+    private SKPointI PageLocation(nint evt)
     {
-        nint descriptor = MacNative.TextureDescriptor(MacNative.Class("MTLTextureDescriptor"), MacNative.Selector("texture2DDescriptorWithPixelFormat:width:height:mipmapped:"), format, (nuint)width, (nuint)height, 0);
-        MacNative.Call(descriptor, "setUsage:", usage);
-        MacNative.Call(descriptor, "setStorageMode:", 0);
-        nint texture = MacNative.Send(_device, MacNative.Selector("newTextureWithDescriptor:iosurface:plane:"), descriptor, surface, 0);
-        return texture != 0 ? texture : throw new IOException("Cannot import the shared IOSurface as a Metal texture.");
+        WindowPoint point = _gpu.EventLocation(evt);
+        WindowGeometry bounds = _gpu.Geometry;
+        double scale = Math.Min(bounds.Width / Width, bounds.Height / Height);
+        int x = (int)((point.X - ((bounds.Width - (Width * scale)) / 2)) / scale);
+        int y = (int)(((bounds.Height - point.Y) - ((bounds.Height - (Height * scale)) / 2)) / scale);
+        return new SKPointI(x, y);
     }
 
-    private void EnsurePresentationSurface(int width, int height)
+    private SKImage SnapshotPresentation() =>
+        (_presentation ?? throw new IOException("No completed window frame is available for recording.")).Snapshot();
+
+    private SKSurface EnsurePresentationSurface(int width, int height)
     {
         if (_presentation is not null && _presentationWidth == width && _presentationHeight == height)
         {
-            return;
+            return _presentation;
         }
 
         _presentation?.Dispose();
-        _presentation = SKSurface.Create(_context, false, new SKImageInfo(width, height, SKColorType.Bgra8888, SKAlphaType.Premul));
+        _presentation = _gpu.CreateSurface(width, height);
         _presentationWidth = width;
         _presentationHeight = height;
+        return _presentation;
     }
 }

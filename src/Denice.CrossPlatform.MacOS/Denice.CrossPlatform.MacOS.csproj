@@ -19,6 +19,9 @@
   <ItemGroup>
     <ProjectReference Include="../Denice.Abstractions/Denice.Abstractions.csproj" />
     <ProjectReference Include="../Denice.CrossPlatform/Denice.CrossPlatform.csproj" />
+    <!-- The GPU, GPU-window and video-encode adapters (DN0104): this assembly keeps the logic and reaches them only
+         through their interfaces. -->
+    <ProjectReference Include="../Denice.CrossPlatform.MacOS.Hardware/Denice.CrossPlatform.MacOS.Hardware.csproj" />
   </ItemGroup>
 
 
