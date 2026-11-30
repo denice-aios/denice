@@ -125,6 +125,88 @@ public sealed class BrowserAudioMixerTests
     }
 
     [Fact]
+    public void Render_MixesAConvertedStreamAndLeavesOutAFailedOrUnconnectedOne()
+    {
+        // A mono stream goes through its converter (folded to both sides); a stream whose Chromium callback fails, and one
+        // Chromium has not given a callback yet, add nothing to the mix.
+        var buffers = new RenderBuffers(Frames);
+        using var mixer = BrowserAudioMixer.Create();
+        using RedirectedStream mono = FakeStreams.Create(1, FakeStreams.EveryChannel);
+        mono.Format = new RedirectedStream.StreamFormat(48000, 0x29, 1, 32);
+        mono.Converter = StreamRateConverter.Create(mono);
+        using RedirectedStream failed = FakeStreams.Create(2, FakeStreams.Failing);
+        using RedirectedStream unconnected = FakeStreams.Create(3, 0);
+        mixer.Register(mono);
+        mixer.Register(failed);
+        mixer.Register(unconnected);
+
+        buffers.Render(mixer);
+
+        Assert.Equal(3, mixer.RegisteredStreams);
+        Assert.Equal(1, mixer.Cycles);
+        Assert.Equal(Frames, mixer.LastCycleFrames);
+        Assert.Equal(0.25f, buffers.Left[10], 6);
+        Assert.Equal(0.25f, buffers.Right[10], 6);
+    }
+
+    [Fact]
+    public void Speech_HeldThenClearedThroughTheMixer_KeepsTheUtteranceCounters()
+    {
+        var buffers = new RenderBuffers(Frames);
+        using var mixer = BrowserAudioMixer.Create();
+        int ticks = 0;
+        mixer.MainThreadTick = () => ticks++;
+        Assert.NotNull(mixer.MainThreadTick);
+        mixer.QueueSpeech(Block(100, 0.1f));
+        mixer.HoldSpeech(true);
+        buffers.Render(mixer);
+        Assert.Equal(0, mixer.SpeechFramesMixed);
+        Assert.Equal(0f, buffers.Left[0]);
+
+        mixer.HoldSpeech(false);
+        buffers.Render(mixer);
+        Assert.Equal(100, mixer.SpeechFramesMixed);
+        Assert.Equal(0.1f, buffers.Left[0], 6);
+        Assert.Equal(0f, buffers.Left[150]);
+
+        mixer.QueueSpeech(Block(1000, 0.2f));
+        buffers.Render(mixer);
+        Assert.Equal(100 + Frames, mixer.SpeechFramesDone);
+
+        // Clearing counts the rest of the block being mixed as done at the next cycle, without mixing it.
+        mixer.ClearSpeech();
+        buffers.Render(mixer);
+        Assert.Equal(1100, mixer.SpeechFramesQueued);
+        Assert.Equal(mixer.SpeechFramesQueued, mixer.SpeechFramesDone);
+        Assert.Equal(100 + Frames, mixer.SpeechFramesMixed);
+        Assert.Equal(0f, buffers.Left[0]);
+
+        var log = new SinkLog();
+        mixer.DrainTo(LoggingSink.Create(log));
+        Assert.Equal(2, log.Packets.Count);
+        Assert.Equal(1, ticks);
+    }
+
+    [Fact]
+    public void DrainTo_ReportsBlocksDroppedWhileTheMainThreadFellBehind()
+    {
+        // The mixed queue holds two seconds; 400 undrained cycles of 256 frames overflow it by 25 blocks.
+        var buffers = new RenderBuffers(Frames);
+        using var mixer = BrowserAudioMixer.Create();
+        using RedirectedStream stream = FakeStreams.Create(1, FakeStreams.Constant);
+        mixer.Register(stream);
+        for (int cycle = 0; cycle < 400; cycle++)
+        {
+            buffers.Render(mixer);
+        }
+
+        var log = new SinkLog();
+        mixer.DrainTo(LoggingSink.Create(log));
+        Assert.Equal(["25 mixed audio blocks were dropped because the main thread fell behind."], log.Errors);
+        Assert.Equal(375, log.Packets.Count);
+    }
+
+    [Fact]
     public void Unregister_WithNoCallbackRunning_ReturnsAtOnce()
     {
         var buffers = new RenderBuffers(Frames);
@@ -247,6 +329,10 @@ public sealed class BrowserAudioMixerTests
 
         internal static nint Blocking => (nint)(delegate* unmanaged<nint, uint*, nint, uint, uint, nint, int>)&BlockUntilReleased;
 
+        internal static nint EveryChannel => (nint)(delegate* unmanaged<nint, uint*, nint, uint, uint, nint, int>)&WriteEveryChannel;
+
+        internal static nint Failing => (nint)(delegate* unmanaged<nint, uint*, nint, uint, uint, nint, int>)&WriteThenFail;
+
         internal static nint Counting => (nint)(delegate* unmanaged<nint, uint*, nint, uint, uint, nint, int>)&Count;
 
         internal static int CountingCalls { get; set; }
@@ -271,6 +357,27 @@ public sealed class BrowserAudioMixerTests
             }
 
             return 0;
+        }
+
+        [UnmanagedCallersOnly]
+        private static int WriteEveryChannel(nint context, uint* flags, nint timestamp, uint bus, uint frames, nint bufferList)
+        {
+            int channels = *(int*)bufferList;
+            for (int channel = 0; channel < channels; channel++)
+            {
+                new Span<float>(*(float**)(bufferList + 8 + (16 * channel) + 8), (int)frames).Fill(0.25f);
+            }
+
+            return 0;
+        }
+
+        [UnmanagedCallersOnly]
+        private static int WriteThenFail(nint context, uint* flags, nint timestamp, uint bus, uint frames, nint bufferList)
+        {
+            // Chromium reports a failed render; whatever it left in the buffers must not reach the mix.
+            new Span<float>(*(float**)(bufferList + 8 + 8), (int)frames).Fill(0.9f);
+            new Span<float>(*(float**)(bufferList + 8 + 16 + 8), (int)frames).Fill(0.9f);
+            return -1;
         }
 
         [UnmanagedCallersOnly]
