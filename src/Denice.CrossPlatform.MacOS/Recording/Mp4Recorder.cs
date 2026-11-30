@@ -1,5 +1,6 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using System.Globalization;
 using Denice.CrossPlatform.MacOS.Hardware.Recording;
 using Denice.CrossPlatform.Recording;
 
@@ -18,6 +19,7 @@ internal sealed class Mp4Recorder : IRecorderAudio, IDisposable
 
     private const int MaximumHeldFramesPerSubmission = 8;
     private static readonly TimeSpan HeldFrameDrainTimeout = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan DrainTraceInterval = TimeSpan.FromMilliseconds(250);
     private static readonly TimeSpan FinalizationTimeout = TimeSpan.FromSeconds(15);
     private readonly Lock _gate = new();
     private readonly string _destination;
@@ -78,6 +80,13 @@ internal sealed class Mp4Recorder : IRecorderAudio, IDisposable
 
     /// <summary>Gets the number of frames skipped because the fixed buffer pool was fully retained.</summary>
     internal long PoolBackpressureCount { get; private set; }
+
+    /// <summary>
+    /// Gets the latest held-frame drain's trace, one line per reading: the recorder's state at drain start (S0), every
+    /// 250 ms while the drain waits on the encoder, and when it drained or at the five-second timeout (S1). Each line is a
+    /// read-only snapshot; <see langword="null"/> until <see cref="Finish"/> drains.
+    /// </summary>
+    internal string? LastDrainTrace { get; private set; }
 
     private IVideoWriter Writer => _writer!;
 
@@ -338,17 +347,43 @@ internal sealed class Mp4Recorder : IRecorderAudio, IDisposable
     private void DrainHeldFrames()
     {
         long started = _clock.GetTimestamp();
-        while (!DrainPendingFrame() || !FillHeldFrames(_lastRequestedFrame + 1))
+        List<string> trace = [DescribeDrainState("S0 drain start", TimeSpan.Zero)];
+        TimeSpan nextTrace = DrainTraceInterval;
+        try
         {
-            EnsureWriting();
-            if (_clock.GetElapsedTime(started) > HeldFrameDrainTimeout)
+            while (!DrainPendingFrame() || !FillHeldFrames(_lastRequestedFrame + 1))
             {
-                throw new IOException("The video encoder did not drain held frames within five seconds; recoverable fragments remain at " + _destination);
+                EnsureWriting();
+                TimeSpan elapsed = _clock.GetElapsedTime(started);
+                if (elapsed > HeldFrameDrainTimeout)
+                {
+                    trace.Add(DescribeDrainState("S1 drain timeout", elapsed));
+                    throw new IOException("The video encoder did not drain held frames within five seconds; recoverable fragments remain at " + _destination + ". Drain trace:\n" + string.Join('\n', trace));
+                }
+
+                if (elapsed >= nextTrace)
+                {
+                    trace.Add(DescribeDrainState("drain", elapsed));
+                    while (nextTrace <= elapsed)
+                    {
+                        nextTrace += DrainTraceInterval;
+                    }
+                }
+
+                Task.Delay(TimeSpan.FromMilliseconds(1), _clock).GetAwaiter().GetResult();
             }
 
-            Task.Delay(TimeSpan.FromMilliseconds(1), _clock).GetAwaiter().GetResult();
+            trace.Add(DescribeDrainState("drained", _clock.GetElapsedTime(started)));
+        }
+        finally
+        {
+            LastDrainTrace = string.Join('\n', trace);
         }
     }
+
+    // One read-only snapshot of the drain: property reads only, so it changes no append, readiness action or wait.
+    private string DescribeDrainState(string label, TimeSpan elapsed) =>
+        string.Create(CultureInfo.InvariantCulture, $"{label} at {elapsed.TotalMilliseconds:F1} ms: video submitted={_lastRequestedFrame + 1}, accepted={FramesWritten}, encoded={EncodedFrames}, last encoded frame={_lastFrame} (ends {(double)(_lastFrame + 1) / _fps:F3} s), pending frame={_pendingFrame}, frames to drain={_lastRequestedFrame - _lastFrame}, pool backpressure={PoolBackpressureCount}, video ready={Writer.IsReadyForVideo}, writing={Writer.IsWriting}; {_audio?.DescribeState() ?? "no audio track"}");
 
     private bool FillHeldFrames(long nextFrame)
     {

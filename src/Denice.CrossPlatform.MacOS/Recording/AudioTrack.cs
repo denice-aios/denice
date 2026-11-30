@@ -1,5 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using System.Globalization;
+
 namespace Denice.CrossPlatform.Recording;
 
 /// <summary>
@@ -42,6 +44,15 @@ internal sealed class AudioTrack
         ArgumentNullException.ThrowIfNull(clock);
         return new(input, clock);
     }
+
+    /// <summary>
+    /// Describes the track for a recorder's drain trace without changing it: the queued packets and frames, the sample
+    /// position the input accepted up to, the silence target and whether it is reached, the input's readiness, and whether
+    /// the track ended.
+    /// </summary>
+    /// <returns>One line of figures.</returns>
+    internal string DescribeState() =>
+        string.Create(CultureInfo.InvariantCulture, $"audio queued={_pending.Count} packets/{_pending.Frames} frames, accepted to {_plan.WrittenPosition} samples ({(double)_plan.WrittenPosition / RecordingAudioTimeline.SampleRate:F3} s), silence target={_plan.SilenceTarget} complete={_plan.IsSilenceComplete}, ready={_input.IsReady}, ended={_ended}");
 
     /// <summary>Copies and queues one packet of the mixer's planar audio, then submits what the input accepts.</summary>
     /// <param name="planes">One pointer per channel.</param>
