@@ -1,7 +1,7 @@
 name: Windows GPU VM reaper
 
 # Backstop for the Azure Windows GPU VM (eng/windows-gpu-vm.sh): every 30 minutes, deallocate it if it is running and no
-# CI run owns it (a run owns it from its windows-start job until its windows-stop job completes, for at most two hours).
+# CI run needs it (eng/windows-gpu-vm.sh needed_by_other_run, the same check windows-stop uses).
 # Azure's nightly auto-shutdown (08:00 UTC) is the second backstop. Scheduled workflows run from the default branch only.
 on:
   schedule:
@@ -33,8 +33,6 @@ jobs:
             .github/actions/windows-gpu-vm
             eng/windows-gpu-vm.sh
       - uses: ./.github/actions/windows-gpu-vm
-        env:
-          GH_TOKEN: ${{ github.token }}
         with:
           command: reap
           client-id: ${{ secrets.AZURE_CLIENT_ID }}
@@ -42,3 +40,5 @@ jobs:
           subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
           resource-group: ${{ vars.DENICE_WINDOWS_GPU_VM_RESOURCE_GROUP }}
           vm-name: ${{ vars.DENICE_WINDOWS_GPU_VM_NAME }}
+          github-token: ${{ github.token }}
+          runner-label: ${{ vars.DENICE_WINDOWS_GPU_RUNNER }}
