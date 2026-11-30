@@ -7,6 +7,7 @@ using System.Text.Json.Nodes;
 using Denice.Abstractions.Contracts;
 using Denice.Desktop.Audio;
 using Denice.Desktop.Browser;
+using Denice.TestHelpers;
 using static Denice.CrossPlatform.Tests.MixerHarness;
 
 namespace Denice.CrossPlatform.Tests;
@@ -78,7 +79,7 @@ internal static class AudioProofDriver
         evidence.Log.Now = () => clock.GetElapsedTime(origin).TotalMilliseconds;
         int port = FreePort();
         stage("starting the browser at " + start);
-        browser.Start(start, 400, 200, CountingFrames.Create(), LoggingSink.Create(evidence.Log), cache, port);
+        browser.Start(start, 400, 200, RecordingFrameSink.Create(new FrameLog()), LoggingSink.Create(evidence.Log), cache, port);
         stage($"browser started, DevTools port {port}");
         var driving = new Driving(browser, clock, evidence, stage, port);
         try
@@ -265,24 +266,5 @@ internal static class AudioProofDriver
                 Task.Delay(TimeSpan.FromMilliseconds(2), Clock).GetAwaiter().GetResult();
             }
         }
-    }
-
-    /// <summary>Counts nothing and draws nothing: the audio proof needs no frames.</summary>
-    private sealed class CountingFrames : IPlatformBrowserFrameSink
-    {
-        private CountingFrames()
-        {
-        }
-
-        public void OnAcceleratedFrame(scoped in BrowserGpuBuffer buffer, int format, int width, int height, int visibleX, int visibleY, int visibleWidth, int visibleHeight, bool popup)
-        {
-        }
-
-        public void OnPopup(bool visible, int x, int y, int width, int height)
-        {
-        }
-
-        [System.Diagnostics.CodeAnalysis.SuppressMessage("Performance", "CA1859", Justification = "Contract fakes are created behind their interface (DN0003, DN0006).")]
-        internal static IPlatformBrowserFrameSink Create() => new CountingFrames();
     }
 }

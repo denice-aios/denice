@@ -1,5 +1,6 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using System.Collections.Immutable;
 using System.Threading.Tasks;
 using Denice.Analyzers;
 using Microsoft.CodeAnalysis;
@@ -58,6 +59,36 @@ public class OsDivergentFilesystemOnlyInCrossPlatformAnalyzerTests
             public sealed class Sibling
             {
                 public void Link(string a, string b) => Directory.CreateSymbolicLink(a, b);
+            }
+        }
+        """;
+
+    // The system-information owner proof: the class implementing IPlatformSystem and a sibling in the same Posix area,
+    // each making one native call.
+    private const string PlatformSystemOwnerAndSiblingSource = """
+        using System.Runtime.InteropServices;
+
+        namespace Denice.Abstractions.Contracts
+        {
+            public interface IPlatformSystem { }
+        }
+
+        namespace Denice.CrossPlatform.Posix
+        {
+            public sealed class PosixSystem : Denice.Abstractions.Contracts.IPlatformSystem
+            {
+                public int Model() => OwnerSysctl("hw.model");
+
+                [DllImport("libc", EntryPoint = "sysctlbyname")]
+                private static extern int OwnerSysctl(string name);
+            }
+
+            public sealed class Sibling
+            {
+                public int Model() => SiblingSysctl("hw.model");
+
+                [DllImport("libc", EntryPoint = "sysctlbyname")]
+                private static extern int SiblingSysctl(string name);
             }
         }
         """;
@@ -167,6 +198,59 @@ public class OsDivergentFilesystemOnlyInCrossPlatformAnalyzerTests
         Assert.Equal("DN0101", diagnostic.Id);
         Assert.Contains(
             "CreateSymbolicLink", AnalyzerRunner.SpanText(OwnerAndSiblingSource, diagnostic), System.StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task PlatformSystemOwner_MayMakeItsNativeCall_ASiblingInTheSameArea_IsStillReported()
+    {
+        // The class implementing IPlatformSystem owns its own native system calls (the macOS sysctlbyname machine-model
+        // read, its row in the native owner table); another class in the same Posix area declaring and making the same
+        // call is RED at both.
+        ImmutableArray<Diagnostic> diagnostics =
+            await AnalyzerRunner.RunAsync<OsDivergentFilesystemOnlyInCrossPlatformAnalyzer>(PlatformSystemOwnerAndSiblingSource, "Denice.CrossPlatform.MacOS");
+        Assert.Equal(2, diagnostics.Length);
+        Assert.All(diagnostics, diagnostic => Assert.Equal("DN0101", diagnostic.Id));
+        Assert.Contains(diagnostics, diagnostic => AnalyzerRunner.SpanText(PlatformSystemOwnerAndSiblingSource, diagnostic).Contains("SiblingSysctl(\"hw.model\")", System.StringComparison.Ordinal));
+        Assert.DoesNotContain(diagnostics, diagnostic => AnalyzerRunner.SpanText(PlatformSystemOwnerAndSiblingSource, diagnostic).Contains("Owner", System.StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("Denice.Engine")]
+    [InlineData("Denice.CrossPlatform")]
+    public async Task PlatformSystemOwner_OutsideAPerOsLibrary_IsReported_SelfGrantBlocked(string assembly)
+    {
+        // The same conjunction as the filesystem owner: implementing IPlatformSystem grants nothing outside the three
+        // per-OS implementation libraries, so both native calls are RED (an assembly under the native owner table also
+        // reports the declarations).
+        ImmutableArray<Diagnostic> diagnostics = await AnalyzerRunner.RunAsync<OsDivergentFilesystemOnlyInCrossPlatformAnalyzer>(PlatformSystemOwnerAndSiblingSource, assembly);
+        Assert.All(diagnostics, diagnostic => Assert.Equal("DN0101", diagnostic.Id));
+        Assert.Contains(diagnostics, diagnostic => AnalyzerRunner.SpanText(PlatformSystemOwnerAndSiblingSource, diagnostic).Contains("OwnerSysctl(\"hw.model\")", System.StringComparison.Ordinal));
+        Assert.Contains(diagnostics, diagnostic => AnalyzerRunner.SpanText(PlatformSystemOwnerAndSiblingSource, diagnostic).Contains("SiblingSysctl(\"hw.model\")", System.StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task PlatformSystemOwner_DoesNotOwnTheFilesystemDivergentMembers()
+    {
+        // The IPlatformSystem implementer owns only native interop; File.SetUnixFileMode stays the filesystem owner's.
+        const string source = """
+            using System.IO;
+
+            namespace Denice.Abstractions.Contracts
+            {
+                public interface IPlatformSystem { }
+            }
+
+            namespace Denice.CrossPlatform.Posix
+            {
+                public sealed class PosixSystem : Denice.Abstractions.Contracts.IPlatformSystem
+                {
+                    public void Chmod(string path) => File.SetUnixFileMode(path, UnixFileMode.UserRead);
+                }
+            }
+            """;
+
+        Diagnostic diagnostic = Assert.Single(await AnalyzerRunner.RunAsync<OsDivergentFilesystemOnlyInCrossPlatformAnalyzer>(source, "Denice.CrossPlatform.MacOS"));
+        Assert.Contains("SetUnixFileMode", AnalyzerRunner.SpanText(source, diagnostic), System.StringComparison.Ordinal);
     }
 
     [Fact]

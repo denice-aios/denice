@@ -59,7 +59,7 @@ internal static partial class NativeOwners
     // unsafe code (the AUHAL and converter callbacks, the CEF image's GOT rewrite, the AVSpeechSynthesizer hook and the
     // CEF-protocol application class) lives in the owners of Denice.CrossPlatform.MacOS.Native, and the code-signature
     // check and the case query are the macOS IPosixVariant's own Security and libc pathconf calls (the OS half of the
-    // file system's owner, step 13). A family's symbols are the entry points, exported constants or Objective-C classes
+    // file system's owner, step 13); the machine model's libc sysctlbyname is the macOS IPlatformSystem's (design §6). A family's symbols are the entry points, exported constants or Objective-C classes
     // of that family. The rows are built inside the method, not in static fields: the production Table is a static
     // initializer in another partial file, and static initializers of different partial files run in no defined order.
     private static ImmutableArray<NativeOwnerEntry> MacOsEntries() => MacOsNativeEntries().AddRange(MacOsHardwareEntries());
@@ -93,7 +93,14 @@ internal static partial class NativeOwners
             NativeOwnerEntry.WholeLibrary(AVFAudio, OwnerRow.Of(NativeNamespace, "ISpeechSynthesizerHook", inMacOsNative)),
             NativeOwnerEntry.Family(AppKit, OwnerRow.Of(NativeNamespace, "IAppKitApplication", inMacOsNative), "NSApplication"),
             NativeOwnerEntry.WholeLibrary(Security, posixVariant),
-            NativeOwnerEntry.Family("libc", posixVariant, "pathconf"));
+            NativeOwnerEntry.Family(PosixLibC, posixVariant, "pathconf"),
+            NativeOwnerEntry.Family(
+                PosixLibC,
+                OwnerRow.Of(
+                    ContractInterfaces.PlatformSystem[0].Namespace,
+                    ContractInterfaces.PlatformSystem[0].Name,
+                    OwnerClass.InAssembly(CrossPlatformBoundary.MacOsName)),
+                "sysctlbyname"));
     }
 
     // Denice.CrossPlatform.MacOS.Hardware: the GPU window and the video writer (DN0104's macOS libraries).

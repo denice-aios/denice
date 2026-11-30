@@ -49,7 +49,7 @@ public sealed class HelperProcessesTests
         IPlatformHelperProcesses helpers = LinuxHelperProcesses.Create(directory, services.FileSystem, (_, _) =>
         {
             launches++;
-            return FakeHelper.Create();
+            return ExitedHelperProcess.Create();
         });
         _ = Assert.Throws<FileNotFoundException>(() => helpers.Start("denice-speech", []));
         Assert.Equal(0, launches);
@@ -69,8 +69,8 @@ public sealed class HelperProcessesTests
     public void Create_RequiresADirectoryFileSystemAndLauncher()
     {
         ISystemServices services = SystemServicesBuilder.Fake().Build();
-        _ = Assert.Throws<ArgumentException>(() => LinuxHelperProcesses.Create(string.Empty, services.FileSystem, (_, _) => FakeHelper.Create()));
-        _ = Assert.Throws<ArgumentNullException>(() => LinuxHelperProcesses.Create("helpers", null!, (_, _) => FakeHelper.Create()));
+        _ = Assert.Throws<ArgumentException>(() => LinuxHelperProcesses.Create(string.Empty, services.FileSystem, (_, _) => ExitedHelperProcess.Create()));
+        _ = Assert.Throws<ArgumentNullException>(() => LinuxHelperProcesses.Create("helpers", null!, (_, _) => ExitedHelperProcess.Create()));
         _ = Assert.Throws<ArgumentNullException>(() => LinuxHelperProcesses.Create("helpers", services.FileSystem, null!));
     }
 
@@ -83,7 +83,7 @@ public sealed class HelperProcessesTests
         IPlatformHelperProcesses helpers = LinuxHelperProcesses.Create(directory, services.FileSystem, (path, arguments) =>
         {
             launched.Add(new Launch(path, [.. arguments]));
-            return FakeHelper.Create();
+            return ExitedHelperProcess.Create();
         });
         return new Installation(helpers, directory, launched);
     }
@@ -93,31 +93,4 @@ public sealed class HelperProcessesTests
 
     /// <summary>A helper directory holding denice-speech, its starter, and the launches it asked for.</summary>
     private sealed record Installation(IPlatformHelperProcesses Helpers, string Directory, List<Launch> Launched);
-
-    /// <summary>A helper that never ran.</summary>
-    private sealed class FakeHelper : IHelperProcess
-    {
-        private FakeHelper()
-        {
-        }
-
-        public Stream Input { get; } = new MemoryStream();
-
-        public Stream Output { get; } = new MemoryStream();
-
-        public int? ExitCode => 0;
-
-        public void Kill()
-        {
-        }
-
-        public void Dispose()
-        {
-            Input.Dispose();
-            Output.Dispose();
-        }
-
-        [System.Diagnostics.CodeAnalysis.SuppressMessage("Performance", "CA1859", Justification = "A contract implementation is handed out only as its interface (DN0005).")]
-        internal static IHelperProcess Create() => new FakeHelper();
-    }
 }

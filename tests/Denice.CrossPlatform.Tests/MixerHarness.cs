@@ -3,6 +3,7 @@
 using System.Runtime.InteropServices;
 using Denice.Abstractions.Contracts;
 using Denice.Desktop.Browser;
+using Denice.TestHelpers;
 
 namespace Denice.CrossPlatform.Tests;
 
@@ -106,7 +107,8 @@ internal static partial class MixerHarness
         internal readonly record struct Tone(double Hertz, long SpeechFramesBefore);
     }
 
-    internal sealed class LoggingSink : IPlatformBrowserAudioSink
+    /// <summary>Records what the browser audio sink receives; the browser reaches it through <see cref="DelegatingAudioSink"/>.</summary>
+    internal sealed class LoggingSink
     {
         private readonly SinkLog _log;
 
@@ -144,7 +146,13 @@ internal static partial class MixerHarness
             _log.Errors.Add(message);
         }
 
-        [System.Diagnostics.CodeAnalysis.SuppressMessage("Performance", "CA1859", Justification = "Contract fakes are created behind their interface (DN0003, DN0006).")]
-        internal static IPlatformBrowserAudioSink Create(SinkLog log) => new LoggingSink(log);
+        /// <summary>Creates the shared delegating audio sink over a logger that records what it receives.</summary>
+        /// <param name="log">Where it records.</param>
+        /// <returns>The audio sink.</returns>
+        internal static IPlatformBrowserAudioSink Create(SinkLog log)
+        {
+            var logger = new LoggingSink(log);
+            return DelegatingAudioSink.Create(logger.OnAudioStarted, logger.OnAudioPacket, logger.OnAudioStopped, logger.OnAudioError);
+        }
     }
 }

@@ -99,6 +99,17 @@ public class MacNativeOwnerRowsTests
     }
 
     [Fact]
+    public void TheMachineModelRead_IsOwnedByThePlatformSystemInThePerOsAssembly()
+    {
+        OwnerRow row = Assert.IsType<OwnerRow>(NativeOwners.Resolve(NativeOwners.PosixLibC, "sysctlbyname"));
+
+        Assert.Equal("Denice.Abstractions.Contracts", row.Namespace);
+        Assert.Equal("IPlatformSystem", row.Name);
+        Assert.True(row.Gate(CSharpCompilation.Create(PerOs)));
+        Assert.False(row.Gate(CSharpCompilation.Create(Native)));
+    }
+
+    [Fact]
     public void EveryDn0104MacLibrary_IsOwnedOnlyByTheHardwareAssembly() =>
         AssertEveryDn0104LibraryIsOwnedOnlyBy(Hardware);
 

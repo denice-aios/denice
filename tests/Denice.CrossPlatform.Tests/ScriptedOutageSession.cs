@@ -8,7 +8,7 @@ namespace Denice.CrossPlatform.Tests;
 /// An application session that follows a fixed outage script after it starts: the page is ready, then the server is
 /// unavailable, then ready again at the same address with a new revision, the way the supervisor publishes a restart.
 /// </summary>
-internal sealed class ScriptedOutageSession : IApplicationSession
+public sealed class ScriptedOutageSession : IApplicationSession
 {
     /// <summary>The status the scripted outage shows.</summary>
     internal const string OutageStatus = "The DENICE server stopped. Restarting it.";
@@ -55,6 +55,15 @@ internal sealed class ScriptedOutageSession : IApplicationSession
     /// <inheritdoc />
     public Task Stopped => stopped.Task;
 
+    /// <summary>Creates the scripted session.</summary>
+    /// <param name="page">The application page.</param>
+    /// <param name="clock">The clock the script follows.</param>
+    /// <param name="outageAt">When, after start, the server becomes unavailable.</param>
+    /// <param name="restartAt">When, after start, it is ready again with a new revision.</param>
+    /// <returns>The session.</returns>
+    public static IApplicationSession Create(Uri page, TimeProvider clock, TimeSpan outageAt, TimeSpan restartAt) =>
+        new ScriptedOutageSession(page ?? throw new ArgumentNullException(nameof(page)), clock ?? throw new ArgumentNullException(nameof(clock)), outageAt, restartAt);
+
     /// <inheritdoc />
     public void Start() => Interlocked.CompareExchange(ref started, clock.GetTimestamp(), -1);
 
@@ -63,13 +72,4 @@ internal sealed class ScriptedOutageSession : IApplicationSession
 
     /// <inheritdoc />
     public IDisposable Attach(IApplicationEndpoint endpoint) => Denice.TestHelpers.FixedApplicationSession.Unserved(endpoint);
-
-    /// <summary>Creates the scripted session.</summary>
-    /// <param name="page">The application page.</param>
-    /// <param name="clock">The clock the script follows.</param>
-    /// <param name="outageAt">When, after start, the server becomes unavailable.</param>
-    /// <param name="restartAt">When, after start, it is ready again with a new revision.</param>
-    /// <returns>The session.</returns>
-    [System.Diagnostics.CodeAnalysis.SuppressMessage("Performance", "CA1859", Justification = "Contract fakes are handed back through their interface (DN0004).")]
-    internal static IApplicationSession Create(Uri page, TimeProvider clock, TimeSpan outageAt, TimeSpan restartAt) => new ScriptedOutageSession(page, clock, outageAt, restartAt);
 }

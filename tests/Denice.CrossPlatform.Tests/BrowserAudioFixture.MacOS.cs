@@ -6,6 +6,7 @@ using Denice.CrossPlatform.MacOS.Desktop;
 using Denice.CrossPlatform.MacOS.Native;
 using Denice.Desktop.Audio;
 using Denice.Desktop.Browser;
+using Denice.TestHelpers;
 using Xunit;
 using static Denice.CrossPlatform.Tests.MixerHarness;
 
@@ -41,11 +42,11 @@ internal static class BrowserAudioFixture
         var log = new SinkLog { SpeechProgress = () => mixer.SpeechFramesMixed };
         IPlatformBrowserAudioSink sink = LoggingSink.Create(log);
         IPlatformBrowser browser = MacChromiumHost.CreateBrowser(audio, redirection);
-        var frames = new FrameCount();
+        var frames = new FrameLog();
         string cache = Path.Combine(directory, "browser-" + services.Random.NewGuid().ToString("N"));
         try
         {
-            browser.Start(new Uri("data:text/html," + Uri.EscapeDataString(Html)), 400, 200, FrameCounter.Create(frames), sink, cache, 0);
+            browser.Start(new Uri("data:text/html," + Uri.EscapeDataString(Html)), 400, 200, RecordingFrameSink.Create(frames), sink, cache, 0);
             stage("browser started with the audio redirection installed");
             ClickUntilTone(app, browser, clock, frames, log, stage);
 
@@ -74,11 +75,11 @@ internal static class BrowserAudioFixture
         stage("browser audio verified: " + AudioOutputRedirection.Report + "; " + SpeechRedirection.Report);
     }
 
-    private static void ClickUntilTone(IAppKitApplication app, IPlatformBrowser browser, TimeProvider clock, FrameCount frames, SinkLog log, Action<string> stage)
+    private static void ClickUntilTone(IAppKitApplication app, IPlatformBrowser browser, TimeProvider clock, FrameLog frames, SinkLog log, Action<string> stage)
     {
         // A click before the page has painted hits nothing; wait for rendered frames, and click again if no tone follows.
-        PumpUntil(app, browser, clock, TimeSpan.FromSeconds(30), () => browser.IsReady && frames.Value >= 1);
-        Assert.True(browser.IsReady && frames.Value >= 1, $"The fixture page did not load and paint (ready {browser.IsReady}, frames {frames.Value}).");
+        PumpUntil(app, browser, clock, TimeSpan.FromSeconds(30), () => browser.IsReady && frames.Frames >= 1);
+        Assert.True(browser.IsReady && frames.Frames >= 1, $"The fixture page did not load and paint (ready {browser.IsReady}, frames {frames.Frames}).");
         long painted = clock.GetTimestamp();
         PumpUntil(app, browser, clock, TimeSpan.FromMilliseconds(500), () => clock.GetElapsedTime(painted) >= TimeSpan.FromMilliseconds(500));
         for (int attempt = 1; attempt <= 3 && log.Tones().Count == 0; attempt++)
@@ -86,7 +87,7 @@ internal static class BrowserAudioFixture
             browser.MouseMove(40, 40, false);
             browser.MouseClick(40, 40, 0, false, 1);
             browser.MouseClick(40, 40, 0, true, 1);
-            stage($"button clicked (attempt {attempt}, {frames.Value} frames painted)");
+            stage($"button clicked (attempt {attempt}, {frames.Frames} frames painted)");
             PumpUntil(app, browser, clock, TimeSpan.FromSeconds(4), () => log.Tones().Count > 0);
         }
     }
@@ -115,28 +116,5 @@ internal static class BrowserAudioFixture
 
             Task.Delay(TimeSpan.FromMilliseconds(2), clock).GetAwaiter().GetResult();
         }
-    }
-
-    /// <summary>Counts accelerated frames without drawing them; this scenario needs only the browser running.</summary>
-    private sealed class FrameCounter : IPlatformBrowserFrameSink
-    {
-        private readonly FrameCount _count;
-
-        private FrameCounter(FrameCount count) => _count = count;
-
-        public void OnAcceleratedFrame(scoped in BrowserGpuBuffer buffer, int format, int width, int height, int visibleX, int visibleY, int visibleWidth, int visibleHeight, bool popup) => _count.Value++;
-
-        public void OnPopup(bool visible, int x, int y, int width, int height)
-        {
-        }
-
-        [System.Diagnostics.CodeAnalysis.SuppressMessage("Performance", "CA1859", Justification = "Contract fakes are created behind their interface (DN0003, DN0006).")]
-        internal static IPlatformBrowserFrameSink Create(FrameCount count) => new FrameCounter(count);
-    }
-
-    /// <summary>The number of accelerated frames painted so far.</summary>
-    private sealed class FrameCount
-    {
-        internal int Value { get; set; }
     }
 }

@@ -153,4 +153,17 @@ internal sealed partial class WindowsFileSystem
         int fileInformationClass,
         out uint fileInformation,
         uint bufferSize);
+
+    /// <summary>
+    /// Copies a firmware table (<c>GetSystemFirmwareTable</c>); used for the raw SMBIOS table (<c>'RSMB'</c>) that holds
+    /// the system product name. With a <see langword="null"/> buffer it returns the size the table needs.
+    /// </summary>
+    /// <param name="firmwareTableProviderSignature">The provider, for example <c>'RSMB'</c>.</param>
+    /// <param name="firmwareTableId">The table identifier; zero for the raw SMBIOS table.</param>
+    /// <param name="firmwareTableBuffer">The buffer, or <see langword="null"/> to measure.</param>
+    /// <param name="bufferSize">The buffer's byte length.</param>
+    /// <returns>The bytes written, the bytes needed when the buffer is too small, or zero on failure.</returns>
+    [LibraryImport("kernel32.dll", EntryPoint = "GetSystemFirmwareTable", SetLastError = true)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    internal static partial uint GetSystemFirmwareTable(uint firmwareTableProviderSignature, uint firmwareTableId, [Out] byte[]? firmwareTableBuffer, uint bufferSize);
 }
