@@ -1069,7 +1069,8 @@ jobs:
   # PASS or FAIL against its floor, on every branch: aggregate and osx-arm64 75%; osx-x64 60.47%, Windows 55% and Linux 40% (temporary
   # floors, Tim 2026-11-29; restoring 75% per architecture is issues #20 and #19). The macOS hardware assembly
   # (Denice.CrossPlatform.MacOS.Hardware, the GPU/video-encode adapters) is gated at 75% on osx-arm64, whose run has a GPU; on
-  # osx-x64 (no GPU tests) it is reported as NOT COUNTED with its coverable line count.
+  # osx-x64 (no GPU tests) it is reported as NOT COUNTED with its coverable line count. The Windows hardware assembly
+  # (Denice.CrossPlatform.Windows.Hardware) is NOT COUNTED on win-x64 and win-arm64: no Windows run has GPU hardware.
   coverage:
     needs: [version, macos, windows, linux, target-tests]
     if: always() && github.event.action != 'labeled' && needs.version.result == 'success'
@@ -1104,7 +1105,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPOSITORY: ${{ github.repository }}
         run: eng/find-hardware-coverage.sh "${{ matrix.target }}" "$(git rev-parse 'HEAD^{tree}')" "$RUNNER_TEMP/hardware"
-      - name: Gate ${{ matrix.target }} (aggregate and osx-arm64 75%, osx-x64 60.47%, Windows 55%, Linux 40%, macOS hardware 75% on osx-arm64; PASS / FAIL)
+      - name: Gate ${{ matrix.target }} (aggregate and osx-arm64 75%, osx-x64 60.47%, Windows 55%, Linux 40%, macOS hardware 75% on osx-arm64, Windows hardware NOT COUNTED; PASS / FAIL)
         if: steps.ordinary.outcome == 'success'
         env:
           TARGET: ${{ matrix.target }}
