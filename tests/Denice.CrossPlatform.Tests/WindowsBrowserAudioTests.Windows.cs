@@ -1,11 +1,13 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using System.Buffers.Binary;
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.InteropServices;
 using Denice.Abstractions.Contracts;
 using Denice.CrossPlatform.Failures;
 using Denice.CrossPlatform.Windows.Browser;
 using Denice.CrossPlatform.Windows.Desktop;
+using Denice.CrossPlatform.Windows.Native;
 using Denice.CrossPlatform.Windows.Recording;
 using Denice.Desktop;
 using Denice.Desktop.Audio;
@@ -22,9 +24,8 @@ namespace Denice.CrossPlatform.Tests;
 /// its default-device changes, and the mixer's lifetime. The tests that use the redirection's process-wide state
 /// are all in this class, whose tests xUnit runs one at a time.
 /// </summary>
-[SuppressMessage("Security", "S6640", Justification = "The WASAPI, SAPI and wave-out contracts take unmanaged buffers and formats.")]
 [SuppressMessage("Reliability", "S3869", Justification = "The tests hand their own event handles to the redirected client, as Chromium does.")]
-public sealed unsafe class WindowsBrowserAudioTests
+public sealed class WindowsBrowserAudioTests
 {
     private const uint EventCallback = 0x00040000;
     private const int UnsupportedFormat = unchecked((int)0x88890008);
@@ -48,23 +49,22 @@ public sealed unsafe class WindowsBrowserAudioTests
     public void InitializeAcceptsOnlySharedModeMixableFormats(int shareMode, int expectedStatus, int rate, int bits, bool floating)
     {
         using var client = new WasapiRedirectedClient(_clock, "endpoint");
-        byte* format = stackalloc byte[WaveFormat.ExtensibleSize];
-        WaveFormat.WriteExtensible(new Span<byte>(format, WaveFormat.ExtensibleSize), rate, 2, bits, floating);
+        using TaskMemory format = TaskMemory.Format(rate, 2, bits, floating);
         bool mixable = shareMode == 0 && rate == 48000 && (bits == 16 || (bits == 32 && floating));
 
-        int status = client.Initialize(shareMode, EventCallback, 400_000, 0, (nint)format, null);
+        int status = client.Initialize(shareMode, EventCallback, 400_000, 0, format.Address, 0);
 
         Assert.Equal(mixable ? expectedStatus : UnsupportedFormat, status);
-        Assert.Equal(mixable ? 0 : UnsupportedFormat, client.IsFormatSupported(shareMode, (nint)format, null));
+        Assert.Equal(mixable ? 0 : UnsupportedFormat, client.IsFormatSupported(shareMode, format.Address, 0));
     }
 
     [Fact]
     public void InitializeOnlyOnceAndNotWithoutAFormat()
     {
         using var client = new WasapiRedirectedClient(_clock, "endpoint");
-        Assert.Equal(UnsupportedFormat, client.Initialize(0, EventCallback, 400_000, 0, 0, null));
+        Assert.Equal(UnsupportedFormat, client.Initialize(0, EventCallback, 400_000, 0, 0, 0));
         Initialize(client, 2, 400_000);
-        Assert.Equal(AlreadyInitialized, client.Initialize(0, EventCallback, 400_000, 0, 0, null));
+        Assert.Equal(AlreadyInitialized, client.Initialize(0, EventCallback, 400_000, 0, 0, 0));
     }
 
     [Theory]
@@ -77,9 +77,9 @@ public sealed unsafe class WindowsBrowserAudioTests
     {
         using var client = new WasapiRedirectedClient(_clock, "endpoint");
         uint size;
-        Assert.Equal(NotInitialized, client.GetBufferSize(&size));
+        Assert.Equal(NotInitialized, client.GetBufferSize(out size));
         Initialize(client, 2, duration);
-        Assert.Equal(0, client.GetBufferSize(&size));
+        Assert.Equal(0, client.GetBufferSize(out size));
         Assert.Equal(frames, size);
     }
 
@@ -87,37 +87,33 @@ public sealed unsafe class WindowsBrowserAudioTests
     public void TheClientReportsTheMixersFormatAndFixedTiming()
     {
         using var client = new WasapiRedirectedClient(_clock, "endpoint");
-        nint mix;
-        Assert.Equal(0, client.GetMixFormat(&mix));
-        Assert.Equal(new WaveFormat(0xFFFE, 2, 48000, 32, true), WaveFormat.Read(new ReadOnlySpan<byte>((void*)mix, WaveFormat.ExtensibleSize)));
+        Assert.Equal(0, client.GetMixFormat(out nint mix));
+        Assert.Equal(new WaveFormat(0xFFFE, 2, 48000, 32, true), ComNative.ReadFormat(mix));
+        ComNative.Com.FreeTaskMemory(mix);
 
-        long latency;
-        long period;
-        long minimum;
-        ulong frequency;
-        uint characteristics;
-        nint closest = 1;
-        Assert.Equal(0, client.GetStreamLatency(&latency));
-        Assert.Equal(0, client.GetDevicePeriod(&period, &minimum));
-        Assert.Equal(0, client.GetDevicePeriod(null, null));
-        Assert.Equal(0, client.GetFrequency(&frequency));
-        Assert.Equal(0, client.GetCharacteristics(&characteristics));
-        Assert.Equal((100_000L, 100_000L, 30_000L, 48000ul, 0u), (latency, period, minimum, frequency, characteristics));
-        Assert.Equal(UnsupportedFormat, client.IsFormatSupported(0, 0, &closest));
-        Assert.Equal(0, closest);
+        using TaskMemory period = TaskMemory.Zeroed(sizeof(long));
+        using TaskMemory minimum = TaskMemory.Zeroed(sizeof(long));
+        using TaskMemory closest = TaskMemory.Of(BitConverter.GetBytes(1L));
+        Assert.Equal(0, client.GetStreamLatency(out long latency));
+        Assert.Equal(0, client.GetDevicePeriod(period.Address, minimum.Address));
+        Assert.Equal(0, client.GetDevicePeriod(0, 0));
+        Assert.Equal(0, client.GetFrequency(out ulong frequency));
+        Assert.Equal(0, client.GetCharacteristics(out uint characteristics));
+        Assert.Equal((100_000L, 100_000L, 30_000L, 48000ul, 0u), (latency, period.Read<long>(), minimum.Read<long>(), frequency, characteristics));
+        Assert.Equal(UnsupportedFormat, client.IsFormatSupported(0, 0, closest.Address));
+        Assert.Equal(0, closest.Read<nint>());
     }
 
     [Fact]
     public void BuffersAreRefusedBeforeInitializeAndBeyondTheirSize()
     {
         using var client = new WasapiRedirectedClient(_clock, "endpoint");
-        nint data = 1;
-        Assert.Equal(NotInitialized, client.GetBuffer(10, &data));
+        Assert.Equal(NotInitialized, client.GetBuffer(10, out nint data));
         Assert.Equal(0, data);
         Initialize(client, 2, 400_000);
-        Assert.Equal(BufferTooLarge, client.GetBuffer(1921, &data));
+        Assert.Equal(BufferTooLarge, client.GetBuffer(1921, out data));
         Assert.Equal(InvalidSize, client.ReleaseBuffer(1921, 0));
-        Assert.Equal(0, client.GetBuffer(1920, &data));
+        Assert.Equal(0, client.GetBuffer(1920, out data));
         Assert.NotEqual(0, data);
     }
 
@@ -154,12 +150,10 @@ public sealed unsafe class WindowsBrowserAudioTests
     public void SixteenBitAndMonoStreamsBecomeFloatStereo()
     {
         using var client = new WasapiRedirectedClient(_clock, "endpoint");
-        byte* format = stackalloc byte[WaveFormat.ExtensibleSize];
-        WaveFormat.WriteExtensible(new Span<byte>(format, WaveFormat.ExtensibleSize), 48000, 1, 16, floating: false);
-        Assert.Equal(0, client.Initialize(0, EventCallback, 400_000, 0, (nint)format, null));
-        nint data;
-        Assert.Equal(0, client.GetBuffer(1920, &data));
-        new Span<short>((void*)data, 1920).Fill(16384);
+        using TaskMemory format = TaskMemory.Format(48000, 1, 16, floating: false);
+        Assert.Equal(0, client.Initialize(0, EventCallback, 400_000, 0, format.Address, 0));
+        Assert.Equal(0, client.GetBuffer(1920, out nint data));
+        ComNative.Com.Borrow<short>(data, 1920).Fill(16384);
         Assert.Equal(0, client.ReleaseBuffer(1920, 0));
         Assert.Equal(0, client.Start());
 
@@ -176,9 +170,8 @@ public sealed unsafe class WindowsBrowserAudioTests
     {
         using var client = new WasapiRedirectedClient(_clock, "endpoint");
         Initialize(client, 2, 400_000);
-        nint data;
-        Assert.Equal(0, client.GetBuffer(1920, &data));
-        new Span<float>((void*)data, 3840).Fill(0.75f);
+        Assert.Equal(0, client.GetBuffer(1920, out nint data));
+        ComNative.Com.Borrow<float>(data, 3840).Fill(0.75f);
         Assert.Equal(0, client.ReleaseBuffer(1920, 0x2));
         Assert.Equal(0, client.Start());
 
@@ -208,15 +201,13 @@ public sealed unsafe class WindowsBrowserAudioTests
         Guid render = typeof(IAudioRenderClient).GUID;
         Guid clock = typeof(IAudioClock).GUID;
         Guid volume = new("93014887-242D-4068-8A15-CF5E93B90FE3");
-        nint service;
-
-        Assert.Equal(0, client.GetService(&render, &service));
+        Assert.Equal(0, client.GetService(render, out nint service));
         Assert.NotEqual(0, service);
-        _ = ComNative.Release(service);
-        Assert.Equal(0, client.GetService(&clock, &service));
+        _ = ComNative.Com.Release(service);
+        Assert.Equal(0, client.GetService(clock, out service));
         Assert.NotEqual(0, service);
-        _ = ComNative.Release(service);
-        Assert.Equal(ComNative.NoInterface, client.GetService(&volume, &service));
+        _ = ComNative.Com.Release(service);
+        Assert.Equal(ComNative.NoInterface, client.GetService(volume, out service));
         Assert.Equal(0, service);
     }
 
@@ -229,17 +220,23 @@ public sealed unsafe class WindowsBrowserAudioTests
         try
         {
             var client = new WasapiRedirectedClient(_clock, "endpoint");
-            Initialize(client, 2, 400_000);
-            Assert.Equal(1, core.RegisteredSources);
-            Assert.Equal(0, client.Start());
-            Write(client, 1920, 0.125f);
+            try
+            {
+                Initialize(client, 2, 400_000);
+                Assert.Equal(1, core.RegisteredSources);
+                Assert.Equal(0, client.Start());
+                Write(client, 1920, 0.125f);
 
-            float[] left = new float[480];
-            float[] right = new float[480];
-            core.RenderCycle(left, right, 0);
-            Assert.All(left, sample => Assert.Equal(0.125f, sample));
+                float[] left = new float[480];
+                float[] right = new float[480];
+                core.RenderCycle(left, right, 0);
+                Assert.All(left, sample => Assert.Equal(0.125f, sample));
+            }
+            finally
+            {
+                client.Dispose();
+            }
 
-            client.Dispose();
             Assert.Equal(0, core.RegisteredSources);
         }
         finally
@@ -255,9 +252,8 @@ public sealed unsafe class WindowsBrowserAudioTests
         var enumerator = new FakeEnumerator { Default = _ => real };
         var redirecting = new RedirectingEnumerator(enumerator, _clock);
 
-        nint device;
-        Assert.Equal(0, redirecting.GetDefaultAudioEndpoint(0, 0, &device));
-        IMMDevice wrapped = ComNative.Wrap<IMMDevice>(device);
+        Assert.Equal(0, redirecting.GetDefaultAudioEndpoint(0, 0, out nint device));
+        IMMDevice wrapped = ComNative.Com.Wrap<IMMDevice>(device);
 
         Assert.Equal("{render}", Id(wrapped));
         AssertDeniceClient(wrapped);
@@ -265,23 +261,19 @@ public sealed unsafe class WindowsBrowserAudioTests
 
         // Every other interface is the real device's.
         Guid other = new("C02216F6-8C67-4B5B-9D00-D008E73E0064");
-        nint instance;
-        Assert.Equal(ComNative.NoInterface, wrapped.Activate(&other, ComNative.AllContexts, 0, &instance));
+        Assert.Equal(ComNative.NoInterface, wrapped.Activate(other, ComNative.AllContexts, 0, out _));
         Assert.Equal(1, real.Activations);
-        uint state;
-        Assert.Equal(0, wrapped.GetState(&state));
+        Assert.Equal(0, wrapped.GetState(out uint state));
         Assert.Equal(1u, state);
-        nint store;
-        Assert.Equal(ComNative.NotImplemented, wrapped.OpenPropertyStore(0, &store));
+        Assert.Equal(ComNative.NotImplemented, wrapped.OpenPropertyStore(0, out _));
 
         // The wrapper is a render endpoint.
-        nint endpoint = ComNative.QueryInterface(device, typeof(IMMEndpoint).GUID);
+        nint endpoint = ComNative.Com.QueryInterface(device, typeof(IMMEndpoint).GUID);
         Assert.NotEqual(0, endpoint);
-        int flow;
-        Assert.Equal(0, ComNative.Wrap<IMMEndpoint>(endpoint).GetDataFlow(&flow));
+        Assert.Equal(0, ComNative.Com.Wrap<IMMEndpoint>(endpoint).GetDataFlow(out int flow));
         Assert.Equal(0, flow);
-        _ = ComNative.Release(endpoint);
-        _ = ComNative.Release(device);
+        _ = ComNative.Com.Release(endpoint);
+        _ = ComNative.Com.Release(device);
     }
 
     [Fact]
@@ -290,29 +282,19 @@ public sealed unsafe class WindowsBrowserAudioTests
         var real = new FakeEndpoint("{capture}", 1);
         var redirecting = new RedirectingEnumerator(new FakeEnumerator { Default = _ => real }, _clock);
 
-        nint device;
-        Assert.Equal(0, redirecting.GetDefaultAudioEndpoint(1, 0, &device));
+        Assert.Equal(0, redirecting.GetDefaultAudioEndpoint(1, 0, out nint device));
         Assert.True(ComWrappers.TryGetObject(device, out object? managed));
         Assert.Same(real, managed);
-        _ = ComNative.Release(device);
+        _ = ComNative.Com.Release(device);
     }
 
     [Fact]
     public void WithNoDefaultRenderEndpointTheNormalBuildReportsNone()
     {
         var redirecting = new RedirectingEnumerator(new FakeEnumerator(), _clock);
-        nint device;
-        int status = redirecting.GetDefaultAudioEndpoint(0, 0, &device);
-#if DENICE_AUDIO_REDIRECTION_PROOF
-        // The proof build supplies its one virtual endpoint on hosts with none.
-        Assert.Equal(0, status);
-        IMMDevice virtualDevice = ComNative.Wrap<IMMDevice>(device);
-        Assert.Equal(RedirectingEnumerator.VirtualId, Id(virtualDevice));
-        AssertDeniceClient(virtualDevice);
-#else
+        int status = redirecting.GetDefaultAudioEndpoint(0, 0, out nint device);
         Assert.Equal(ComNative.NotFound, status);
         Assert.Equal(0, device);
-#endif
     }
 
     [Fact]
@@ -324,31 +306,31 @@ public sealed unsafe class WindowsBrowserAudioTests
         enumerator.Add("{speakers}", speakers);
         enumerator.Add("{microphone}", microphone);
         var redirecting = new RedirectingEnumerator(enumerator, _clock);
-
         nint device;
-        fixed (char* id = "{speakers}")
+
+        using (TaskMemory id = TaskMemory.Text("{speakers}"))
         {
-            Assert.Equal(0, redirecting.GetDevice((nint)id, &device));
+            Assert.Equal(0, redirecting.GetDevice(id.Address, out device));
         }
 
-        IMMDevice wrapped = ComNative.Wrap<IMMDevice>(device);
-        _ = ComNative.Release(device);
+        IMMDevice wrapped = ComNative.Com.Wrap<IMMDevice>(device);
+        _ = ComNative.Com.Release(device);
         Assert.Equal("{speakers}", Id(wrapped));
         AssertDeniceClient(wrapped);
         Assert.Equal(0, speakers.Activations);
 
-        fixed (char* id = "{microphone}")
+        using (TaskMemory id = TaskMemory.Text("{microphone}"))
         {
-            Assert.Equal(0, redirecting.GetDevice((nint)id, &device));
+            Assert.Equal(0, redirecting.GetDevice(id.Address, out device));
         }
 
         Assert.True(ComWrappers.TryGetObject(device, out object? managed));
         Assert.Same(microphone, managed);
-        _ = ComNative.Release(device);
+        _ = ComNative.Com.Release(device);
 
-        fixed (char* id = "{missing}")
+        using (TaskMemory id = TaskMemory.Text("{missing}"))
         {
-            Assert.Equal(ComNative.NotFound, redirecting.GetDevice((nint)id, &device));
+            Assert.Equal(ComNative.NotFound, redirecting.GetDevice(id.Address, out device));
         }
     }
 
@@ -357,8 +339,7 @@ public sealed unsafe class WindowsBrowserAudioTests
     {
         var enumerator = new FakeEnumerator { EnumStatus = ComNative.NotImplemented };
         var redirecting = new RedirectingEnumerator(enumerator, _clock);
-        nint devices;
-        int status = redirecting.EnumAudioEndpoints(1, 1, &devices);
+        int status = redirecting.EnumAudioEndpoints(1, 1, out _);
         Assert.Equal(ComNative.NotImplemented, status);
 
         Assert.Equal(0, redirecting.RegisterEndpointNotificationCallback(42));
@@ -375,14 +356,10 @@ public sealed unsafe class WindowsBrowserAudioTests
         {
             var core = new MixerCore();
             var context = new RedirectionContext(core, _clock);
-            Guid clsid = WindowsAudioRedirection.DeviceEnumerator;
-            Guid iid = typeof(IMMDeviceEnumerator).GUID;
-            nint instance;
-
-            Assert.Equal(0, WindowsAudioRedirection.CreateInstance(context, &clsid, 0, ComNative.AllContexts, &iid, &instance));
+            Assert.Equal(0, WindowsAudioRedirection.Create(context, WindowsAudioRedirection.DeviceEnumerator, 0, ComNative.AllContexts, typeof(IMMDeviceEnumerator).GUID, out nint instance));
             Assert.True(ComWrappers.TryGetObject(instance, out object? managed));
             Assert.IsType<RedirectingEnumerator>(managed);
-            _ = ComNative.Release(instance);
+            _ = ComNative.Com.Release(instance);
             Assert.Null(core.Failure);
         });
     }
@@ -394,14 +371,12 @@ public sealed unsafe class WindowsBrowserAudioTests
         {
             var core = new MixerCore();
             var context = new RedirectionContext(core, _clock);
-            Guid clsid = WindowsAudioRedirection.SpVoice;
             Guid unknown = new("00000000-0000-0000-C000-000000000046");
-            nint voice;
 
-            Assert.Equal(0, WindowsAudioRedirection.CreateInstance(context, &clsid, 0, ComNative.AllContexts, &unknown, &voice));
+            Assert.Equal(0, WindowsAudioRedirection.Create(context, WindowsAudioRedirection.SpVoice, 0, ComNative.AllContexts, unknown, out nint voice));
             Assert.NotEqual(0, voice);
             Assert.False(ComWrappers.TryGetObject(voice, out _));
-            _ = ComNative.Release(voice);
+            _ = ComNative.Com.Release(voice);
 
             // ISpVoice::SetOutput accepted DENICE's 48 kHz 16-bit mono stream; a refusal would be the mixer's failure.
             Assert.Null(core.Failure);
@@ -418,12 +393,11 @@ public sealed unsafe class WindowsBrowserAudioTests
             Guid globalInterfaceTable = new("00000323-0000-0000-C000-000000000046");
             Guid unregistered = new("D3B1C1A0-1E5B-4F3A-9C77-0DE41CE00001");
             Guid unknown = new("00000000-0000-0000-C000-000000000046");
-            nint instance;
 
-            Assert.Equal(0, WindowsAudioRedirection.CreateInstance(context, &globalInterfaceTable, 0, ComNative.AllContexts, &unknown, &instance));
+            Assert.Equal(0, WindowsAudioRedirection.Create(context, globalInterfaceTable, 0, ComNative.AllContexts, unknown, out nint instance));
             Assert.False(ComWrappers.TryGetObject(instance, out _));
-            _ = ComNative.Release(instance);
-            Assert.Equal(unchecked((int)0x80040154), WindowsAudioRedirection.CreateInstance(context, &unregistered, 0, ComNative.AllContexts, &unknown, &instance));
+            _ = ComNative.Com.Release(instance);
+            Assert.Equal(unchecked((int)0x80040154), WindowsAudioRedirection.Create(context, unregistered, 0, ComNative.AllContexts, unknown, out instance));
             Assert.Null(core.Failure);
         });
     }
@@ -447,20 +421,17 @@ public sealed unsafe class WindowsBrowserAudioTests
         var core = new MixerCore();
         core.UseClock(_clock);
         var stream = new SapiOutputStream(core, _clock);
-        Guid formatId;
-        nint format;
-        Assert.Equal(0, stream.GetFormat(&formatId, &format));
+        Assert.Equal(0, stream.GetFormat(out Guid formatId, out nint format));
         Assert.Equal(new Guid("C31ADBAE-527F-4ff5-A230-F62BB61FF70C"), formatId);
-        Assert.Equal(new WaveFormat(0xFFFE, 1, 48000, 16, false), WaveFormat.Read(new ReadOnlySpan<byte>((void*)format, WaveFormat.ExtensibleSize)));
+        Assert.Equal(new WaveFormat(0xFFFE, 1, 48000, 16, false), ComNative.ReadFormat(format));
+        ComNative.Com.FreeTaskMemory(format);
 
         short[] speech = Enumerable.Repeat((short)8192, 480).ToArray();
-        uint written;
-        fixed (short* data = speech)
-        {
-            Assert.Equal(0, stream.Write(data, 960, &written));
-        }
+        using TaskMemory data = TaskMemory.Of(MemoryMarshal.AsBytes(speech.AsSpan()));
+        using TaskMemory written = TaskMemory.Zeroed(sizeof(uint));
+        Assert.Equal(0, stream.Write(data.Address, 960, written.Address));
 
-        Assert.Equal(960u, written);
+        Assert.Equal(960u, written.Read<uint>());
         Assert.Equal(480, core.SpeechFramesQueued);
         float[] left = new float[480];
         float[] right = new float[480];
@@ -469,21 +440,20 @@ public sealed unsafe class WindowsBrowserAudioTests
         Assert.All(right, sample => Assert.Equal(0.25f, sample));
         Assert.Equal(480, core.SpeechFramesMixed);
 
-        ulong position;
-        Assert.Equal(0, stream.Seek(0, 1, &position));
-        Assert.Equal(960ul, position);
-        Assert.Equal(ComNative.NotImplemented, stream.Seek(4, 0, null));
-        byte* statistics = stackalloc byte[80];
-        Assert.Equal(0, stream.Stat(statistics, 0));
-        Assert.Equal(960ul, *(ulong*)(statistics + 8));
-        nint clone;
-        Assert.Equal(ComNative.NotImplemented, stream.Clone(&clone));
+        using TaskMemory position = TaskMemory.Zeroed(sizeof(ulong));
+        Assert.Equal(0, stream.Seek(0, 1, position.Address));
+        Assert.Equal(960ul, position.Read<ulong>());
+        Assert.Equal(ComNative.NotImplemented, stream.Seek(4, 0, 0));
+        using TaskMemory statistics = TaskMemory.Zeroed(80);
+        Assert.Equal(0, stream.Stat(statistics.Address, 0));
+        Assert.Equal(960ul, BinaryPrimitives.ReadUInt64LittleEndian(statistics.Bytes[8..]));
+        Assert.Equal(ComNative.NotImplemented, stream.Clone(out nint clone));
         Assert.Equal(0, clone);
-        Assert.Equal(ComNative.NotImplemented, stream.Read(null, 0, null));
+        Assert.Equal(ComNative.NotImplemented, stream.Read(0, 0, 0));
         Assert.Equal(0, stream.SetSize(0));
         Assert.Equal(0, stream.Commit(0));
         Assert.Equal(ComNative.NotImplemented, stream.Revert());
-        Assert.Equal(ComNative.NotImplemented, stream.CopyTo(0, 0, null, null));
+        Assert.Equal(ComNative.NotImplemented, stream.CopyTo(0, 0, 0, 0));
         Assert.Equal(ComNative.NotImplemented, stream.LockRegion(0, 0, 0));
         Assert.Equal(ComNative.NotImplemented, stream.UnlockRegion(0, 0, 0));
     }
@@ -493,44 +463,42 @@ public sealed unsafe class WindowsBrowserAudioTests
     {
         var core = new MixerCore();
         core.UseClock(_clock);
-        WaveOutRedirection.Use(new RedirectionContext(core, _clock));
+        var waveOut = new WaveOutRedirection(new RedirectionContext(core, _clock));
+        _ = WaveOutHooks.Shared.Hook(waveOut);
         using var completion = new EventWaitHandle(false, EventResetMode.AutoReset);
-        byte* header = stackalloc byte[48];
-        new Span<byte>(header, 48).Clear();
         short[] samples = Enumerable.Repeat((short)-16384, 1920 * 2).ToArray();
+        using TaskMemory data = TaskMemory.Of(MemoryMarshal.AsBytes(samples.AsSpan()));
+        using TaskMemory header = TaskMemory.Zeroed(48);
+        BinaryPrimitives.WriteInt64LittleEndian(header.Bytes, data.Address);
+        BinaryPrimitives.WriteUInt32LittleEndian(header.Bytes[8..], (uint)(samples.Length * 2));
 
-        Assert.Equal(1u, ((delegate* unmanaged<uint>)WaveOut("waveOutGetNumDevs"))());
+        Assert.Equal(1u, waveOut.DeviceCount());
         Assert.Equal(0u, OpenWaveOut(48000, 0, 0x1, out _));
         Assert.Equal(0, core.RegisteredSources);
         Assert.Equal(0u, OpenWaveOut(48000, completion.SafeWaitHandle.DangerousGetHandle(), 0x50000, out nint handle));
         Assert.Equal(1, core.RegisteredSources);
-        fixed (short* data = samples)
-        {
-            *(nint*)header = (nint)data;
-            *(uint*)(header + 8) = (uint)(samples.Length * 2);
-            Assert.Equal(0u, HeaderCall("waveOutPrepareHeader", handle, header));
-            Assert.Equal(2u, *(uint*)(header + 24));
-            Assert.Equal(0u, HeaderCall("waveOutWrite", handle, header));
-        }
+        Assert.Equal(0u, WaveOutHooks.PrepareCall(header.Address, prepared: true));
+        Assert.Equal(2u, HeaderFlags(header));
+        Assert.Equal(0u, WaveOutHooks.WriteCall(handle, header.Address));
 
         // Written means done: the header is marked done and Chromium's event is signalled.
-        Assert.Equal(3u, *(uint*)(header + 24));
+        Assert.Equal(3u, HeaderFlags(header));
         Assert.True(completion.WaitOne(0));
         AssertCycle(core, -0.5f);
 
         // Paused, nothing is mixed; restarted, the stream continues; reset discards what is queued.
-        Assert.Equal(0u, HandleCall("waveOutPause", handle));
+        Assert.Equal(0u, waveOut.Pause(handle));
         AssertCycle(core, 0f);
-        Assert.Equal(0u, HandleCall("waveOutRestart", handle));
+        Assert.Equal(0u, waveOut.Restart(handle));
         AssertCycle(core, -0.5f);
-        Assert.Equal(0u, HandleCall("waveOutReset", handle));
+        Assert.Equal(0u, waveOut.Reset(handle));
         AssertCycle(core, 0f);
 
-        Assert.Equal(0u, HeaderCall("waveOutUnprepareHeader", handle, header));
-        Assert.Equal(1u, *(uint*)(header + 24));
-        Assert.Equal(0u, HandleCall("waveOutClose", handle));
+        Assert.Equal(0u, WaveOutHooks.PrepareCall(header.Address, prepared: false));
+        Assert.Equal(1u, HeaderFlags(header));
+        Assert.Equal(0u, waveOut.Close(handle));
         Assert.Equal(0, core.RegisteredSources);
-        Assert.Equal(5u, HeaderCall("waveOutWrite", handle, header));
+        Assert.Equal(5u, WaveOutHooks.WriteCall(handle, header.Address));
         Assert.Null(core.Failure);
     }
 
@@ -538,7 +506,7 @@ public sealed unsafe class WindowsBrowserAudioTests
     public void AWaveOutFormatTheMixerCannotTakeIsRefusedAndReported()
     {
         var core = new MixerCore();
-        WaveOutRedirection.Use(new RedirectionContext(core, _clock));
+        _ = WaveOutHooks.Shared.Hook(new WaveOutRedirection(new RedirectionContext(core, _clock)));
 
         Assert.Equal(32u, OpenWaveOut(44100, 0, 0, out nint handle));
 
@@ -560,9 +528,9 @@ public sealed unsafe class WindowsBrowserAudioTests
             Assert.InRange(slot, ole32.Module, ole32.Module + (nint)ole32.Size - 1);
 
             // Patching a slot with the value it already holds proves the write path and changes nothing.
-            nint current = *(nint*)slot;
+            nint current = ComNative.Com.Borrow<nint>(slot, 1)[0];
             Assert.Equal(current, ole32.Patch(key, current));
-            Assert.Equal(current, *(nint*)slot);
+            Assert.Equal(current, ComNative.Com.Borrow<nint>(slot, 1)[0]);
 
             Assert.Equal(0, ole32.Slot("ole32.dll!NoSuchImport"));
             Assert.Equal("libcef.dll has no import slot ole32.dll!NoSuchImport.", Assert.Throws<InvalidOperationException>(() => ole32.Patch("ole32.dll!NoSuchImport", 0)).Message);
@@ -671,7 +639,7 @@ public sealed unsafe class WindowsBrowserAudioTests
         var render = new ConstantRender(0.5f, 0.5f);
         using var output = new WasapiMixerOutput(() => enumerator);
         output.Start(render, _clock);
-        IMMNotificationClient notifications = ComNative.Wrap<IMMNotificationClient>(enumerator.Registered);
+        IMMNotificationClient notifications = ComNative.Com.Wrap<IMMNotificationClient>(enumerator.Registered);
 
         // Other roles, flows and notifications do not move the output.
         Assert.Equal(0, notifications.OnDefaultDeviceChanged(0, 2, 0));
@@ -828,6 +796,82 @@ public sealed unsafe class WindowsBrowserAudioTests
         Assert.Equal(0, WindowsBrowserAudioRedirection.Create().OpenStreams);
     }
 
+    /// <summary>Initializes a client in shared, event-driven mode with 48 kHz float frames.</summary>
+    /// <param name="client">The client.</param>
+    /// <param name="channels">The channels.</param>
+    /// <param name="duration">The buffer duration in 100 ns.</param>
+    internal static void Initialize(WasapiRedirectedClient client, int channels, long duration)
+    {
+        using TaskMemory format = TaskMemory.Format(48000, channels, 32, floating: true);
+        Assert.Equal(0, client.Initialize(0, EventCallback, duration, 0, format.Address, 0));
+    }
+
+    /// <summary>Writes and releases frames of one level, as Chromium does.</summary>
+    /// <param name="client">The client.</param>
+    /// <param name="frames">The frames.</param>
+    /// <param name="level">The level of every sample.</param>
+    internal static void Write(WasapiRedirectedClient client, int frames, float level)
+    {
+        Assert.Equal(0, client.GetBuffer((uint)frames, out nint data));
+        ComNative.Com.Borrow<float>(data, frames * 2).Fill(level);
+        Assert.Equal(0, client.ReleaseBuffer((uint)frames, 0));
+    }
+
+    /// <summary>Mixes the client as the mixer does.</summary>
+    /// <param name="client">The client.</param>
+    /// <param name="frames">The frames.</param>
+    /// <returns>The left channel.</returns>
+    internal static float[] Mix(WasapiRedirectedClient client, int frames)
+    {
+        float[] left = new float[frames];
+        float[] right = new float[frames];
+        client.MixInto(left, right, 0, 0);
+        return left;
+    }
+
+    /// <summary>Asks the client's clock for its position, with and without the counter.</summary>
+    /// <param name="client">The client.</param>
+    /// <param name="counter">Receives the QPC counter reported.</param>
+    /// <returns>The position.</returns>
+    internal static ulong Position(WasapiRedirectedClient client, out ulong counter)
+    {
+        using TaskMemory reported = TaskMemory.Zeroed(sizeof(ulong));
+        Assert.Equal(0, client.GetPosition(out ulong position, reported.Address));
+        Assert.Equal(0, client.GetPosition(out position, 0));
+        counter = reported.Read<ulong>();
+        return position;
+    }
+
+    /// <summary>Asks the client for its padding.</summary>
+    /// <param name="client">The client.</param>
+    /// <returns>The frames queued.</returns>
+    internal static uint Padding(WasapiRedirectedClient client)
+    {
+        Assert.Equal(0, client.GetCurrentPadding(out uint frames));
+        return frames;
+    }
+
+    /// <summary>Reads a device's id.</summary>
+    /// <param name="device">The device.</param>
+    /// <returns>The id.</returns>
+    internal static string Id(IMMDevice device)
+    {
+        Assert.Equal(0, device.GetId(out nint id));
+        string text = ComNative.Com.ReadString(id);
+        ComNative.Com.FreeTaskMemory(id);
+        return text;
+    }
+
+    /// <summary>Asserts that a device's IAudioClient is DENICE's redirected client.</summary>
+    /// <param name="device">The device.</param>
+    internal static void AssertDeniceClient(IMMDevice device)
+    {
+        Assert.Equal(0, device.Activate(typeof(IAudioClient).GUID, ComNative.AllContexts, 0, out nint client));
+        Assert.True(ComWrappers.TryGetObject(client, out object? managed));
+        Assert.IsType<WasapiRedirectedClient>(managed);
+        _ = ComNative.Com.Release(client);
+    }
+
     private static void WithCom(Action body)
     {
         // The recorder's balanced COM lifetime joins the test thread to the multithreaded apartment.
@@ -835,22 +879,17 @@ public sealed unsafe class WindowsBrowserAudioTests
         body();
     }
 
-    private static nint WaveOut(string name) => WaveOutRedirection.Replacements["winmm.dll!" + name];
-
     private static uint OpenWaveOut(int rate, nint callback, uint flags, out nint handle)
     {
-        byte* format = stackalloc byte[WaveFormat.ExtensibleSize];
-        WaveFormat.WriteExtensible(new Span<byte>(format, WaveFormat.ExtensibleSize), rate, 2, 16, floating: false);
-        nint opened = 0;
-        uint status = ((delegate* unmanaged<nint*, uint, nint, nint, nint, uint, uint>)WaveOut("waveOutOpen"))(&opened, 0, (nint)format, callback, 0, flags);
-        handle = opened;
+        using TaskMemory format = TaskMemory.Format(rate, 2, 16, floating: false);
+        using TaskMemory opened = TaskMemory.Zeroed(sizeof(long));
+        uint status = WaveOutHooks.OpenCall(opened.Address, 0, format.Address, callback, flags);
+        handle = opened.Read<nint>();
         return status;
     }
 
-    private static uint HeaderCall(string name, nint handle, byte* header) =>
-        ((delegate* unmanaged<nint, nint, uint, uint>)WaveOut(name))(handle, (nint)header, 48);
-
-    private static uint HandleCall(string name, nint handle) => ((delegate* unmanaged<nint, uint>)WaveOut(name))(handle);
+    // WAVEHDR's dwFlags.
+    private static uint HeaderFlags(TaskMemory header) => BinaryPrimitives.ReadUInt32LittleEndian(header.Bytes[24..]);
 
     private static void AssertCycle(MixerCore core, float expected)
     {
@@ -859,63 +898,6 @@ public sealed unsafe class WindowsBrowserAudioTests
         core.RenderCycle(left, right, 0);
         Assert.All(left, sample => Assert.Equal(expected, sample));
         Assert.All(right, sample => Assert.Equal(expected, sample));
-    }
-
-    private static string Id(IMMDevice device)
-    {
-        nint id;
-        Assert.Equal(0, device.GetId(&id));
-        return new string((char*)id);
-    }
-
-    private static void AssertDeniceClient(IMMDevice device)
-    {
-        Guid iid = typeof(IAudioClient).GUID;
-        nint client;
-        Assert.Equal(0, device.Activate(&iid, ComNative.AllContexts, 0, &client));
-        Assert.True(ComWrappers.TryGetObject(client, out object? managed));
-        Assert.IsType<WasapiRedirectedClient>(managed);
-        _ = ComNative.Release(client);
-    }
-
-    private static void Initialize(WasapiRedirectedClient client, int channels, long duration)
-    {
-        byte* format = stackalloc byte[WaveFormat.ExtensibleSize];
-        WaveFormat.WriteExtensible(new Span<byte>(format, WaveFormat.ExtensibleSize), 48000, channels, 32, floating: true);
-        Assert.Equal(0, client.Initialize(0, EventCallback, duration, 0, (nint)format, null));
-    }
-
-    private static void Write(WasapiRedirectedClient client, int frames, float level)
-    {
-        nint data;
-        Assert.Equal(0, client.GetBuffer((uint)frames, &data));
-        new Span<float>((void*)data, frames * 2).Fill(level);
-        Assert.Equal(0, client.ReleaseBuffer((uint)frames, 0));
-    }
-
-    private static float[] Mix(WasapiRedirectedClient client, int frames)
-    {
-        float[] left = new float[frames];
-        float[] right = new float[frames];
-        client.MixInto(left, right, 0, 0);
-        return left;
-    }
-
-    private static ulong Position(WasapiRedirectedClient client, out ulong counter)
-    {
-        ulong position;
-        ulong reported;
-        Assert.Equal(0, client.GetPosition(&position, &reported));
-        Assert.Equal(0, client.GetPosition(&position, null));
-        counter = reported;
-        return position;
-    }
-
-    private static uint Padding(WasapiRedirectedClient client)
-    {
-        uint frames;
-        Assert.Equal(0, client.GetCurrentPadding(&frames));
-        return frames;
     }
 
     private void WaitUntil(Func<bool> condition, string failure)

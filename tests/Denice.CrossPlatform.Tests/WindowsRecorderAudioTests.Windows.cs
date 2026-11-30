@@ -1,6 +1,5 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
-using System.Diagnostics.CodeAnalysis;
 using System.Runtime.InteropServices;
 using Denice.Abstractions.Contracts;
 using Denice.CrossPlatform.Windows.Hardware.Recording;
@@ -18,7 +17,6 @@ namespace Denice.CrossPlatform.Tests;
 /// recorder uses (the hardware assembly's sink writer, without a GPU video input), with the shared audio track over the
 /// Windows track input, and decoded again.
 /// </summary>
-[SuppressMessage("Security", "S6640", Justification = "Recorded audio is handed over as planar float pointers, as the mixer does.")]
 public sealed class WindowsRecorderAudioTests
 {
     private const int Rate = RecordingAudioTimeline.SampleRate;

@@ -1,7 +1,6 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System.Buffers.Binary;
-using System.Diagnostics.CodeAnalysis;
 using System.Text;
 using Denice.CrossPlatform.Windows.Browser;
 using Denice.CrossPlatform.Windows.Recording;
@@ -17,7 +16,6 @@ namespace Denice.CrossPlatform.Tests;
 /// audio track. On Windows they are the library's own; elsewhere the test project compiles the same
 /// source.
 /// </summary>
-[SuppressMessage("Security", "S6640", Justification = "The recorded-audio tests hand planar float channels as native pointers, as the mixer does.")]
 public sealed class WindowsAudioPureTests
 {
     [Fact]
