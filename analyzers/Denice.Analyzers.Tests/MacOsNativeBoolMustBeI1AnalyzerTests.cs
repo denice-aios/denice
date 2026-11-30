@@ -29,6 +29,19 @@ public class MacOsNativeBoolMustBeI1AnalyzerTests
         Assert.Equal(DiagnosticSeverity.Warning, diagnostic.Severity);
     }
 
+    [Theory]
+    [InlineData("Denice.CrossPlatform.MacOS.Hardware")]
+    [InlineData("Denice.CrossPlatform.MacOS.Native")]
+    public async Task BoolReturnWithoutMarshalAs_InTheMacOsHardwareAndNativeAssemblies_IsReported(string assembly)
+    {
+        // The macOS hardware and native-owner assemblies call the same Darwin ABI, so their native bools are one byte too.
+        Assert.Equal("DN0103", Assert.Single(await AnalyzerRunner.RunAsync<MacOsNativeBoolMustBeI1Analyzer>(BoolReturnSource, assembly)).Id);
+    }
+
+    [Fact]
+    public async Task BoolReturnWithoutMarshalAs_InTheWindowsHardwareAssembly_IsNotReported() =>
+        Assert.Empty(await AnalyzerRunner.RunAsync<MacOsNativeBoolMustBeI1Analyzer>(BoolReturnSource, "Denice.CrossPlatform.Windows.Hardware"));
+
     [Fact]
     public async Task BoolParameterWithoutMarshalAs_InMacOs_IsReported()
     {

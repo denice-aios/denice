@@ -59,6 +59,20 @@ internal static class WrittenNameScanner
             return;
         }
 
+        Register(context, inspect);
+    }
+
+    /// <summary>
+    /// Registers the written-name scan for <paramref name="inspect"/> on whatever compilation is being analyzed; the
+    /// caller has already decided the compilation is in scope (DN0104 gates on its OS profiles). Mirrors
+    /// <see cref="MemberUseScanner.Register"/>.
+    /// </summary>
+    /// <param name="context">The compilation-start context to register on.</param>
+    /// <param name="inspect">The rule's inspector, given the syntax-node context and the symbol the name binds to.</param>
+    internal static void Register(
+        CompilationStartAnalysisContext context,
+        Action<SyntaxNodeAnalysisContext, ISymbol> inspect)
+    {
         context.RegisterSyntaxNodeAction(nodeContext => Dispatch(nodeContext, inspect), NameKinds);
     }
 

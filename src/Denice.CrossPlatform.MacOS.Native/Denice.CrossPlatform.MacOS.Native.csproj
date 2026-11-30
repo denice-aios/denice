@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- The macOS native-owner assembly (core-layering design §2/§3; Tim: "Yes, bottle them up using best practices" and
+       the owner table: "Each native library maps to one owner interface in one assembly, and only that owner may call
+       it"). It holds ONLY the non-GPU native owners the hardware assembly reaches the operating system through: the
+       Objective-C runtime (IObjectiveCRuntime), Core Foundation (ICoreFoundation) and native-to-native memory copies
+       (INativeMemory). Each owner is internal sealed with a private constructor and is handed out only as its interface;
+       its LibraryImport declarations are its own private members. The native owner table (DN0101) and DN0105 are enforced
+       here (NativeOwnerRollout), so a native use or unsafe code outside an owner class fails the build. It references
+       nothing of the per-OS or hardware assemblies (they reference this one). The [LibraryImport] source generator
+       requires unsafe blocks. -->
+  <PropertyGroup>
+    <RootNamespace>Denice.CrossPlatform.MacOS.Native</RootNamespace>
+    <AssemblyName>Denice.CrossPlatform.MacOS.Native</AssemblyName>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+
+  <!-- The owners and their handle type are internal: the hardware assembly (the consumer), the per-OS assembly (which
+       moves onto these owners in step 10) and the tests see them, nothing else. Keyless in source; the signing target
+       injects the public key on a signed build. -->
+  <ItemGroup>
+    <InternalsVisibleTo Include="Denice.CrossPlatform.MacOS.Hardware" />
+    <InternalsVisibleTo Include="Denice.CrossPlatform.MacOS" />
+    <InternalsVisibleTo Include="Denice.CrossPlatform.Tests" />
+  </ItemGroup>
+
+</Project>

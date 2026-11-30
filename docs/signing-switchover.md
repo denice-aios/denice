@@ -163,7 +163,8 @@ To go back, delete the variable (or set it to `test`) and make sure the test-cer
 `.github/actions/windows-sign` is the one place signing happens on Windows, run twice by `ci.yml`:
 
 1. hand off — the unsigned files are uploaded as a workflow artifact (`windows-sign-layouts`, then `windows-sign-setup`);
-2. sign — `test`: the artifact is downloaded and `eng/windows/sign-with-test-cert.ps1` signs every file in it
+2. sign — `test`: the handed-off files are copied from the unsigned folder (not downloaded back: a download right
+   after the upload can find nothing yet) and `eng/windows/sign-with-test-cert.ps1` signs every one
    (signtool, DigiCert timestamp with Sectigo fallback, cert-expiry check); `signpath`:
    `signpath/github-action-submit-signing-request` (v3.0, pinned by commit) submits the artifact by id, waits, and
    downloads the signed result;

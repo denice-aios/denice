@@ -1,0 +1,601 @@
+// Copyright (c) Denice.ai. All rights reserved.
+
+using System.Diagnostics.CodeAnalysis;
+using System.Globalization;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Threading.Channels;
+using Denice.Abstractions.Contracts;
+using Denice.CrossPlatform.Browser;
+using Denice.CrossPlatform.Linux.Browser;
+using Denice.CrossPlatform.Linux.Desktop;
+using Denice.Engine;
+using Denice.TestHelpers;
+using Denice.Tests;
+using Xunit;
+
+namespace Denice.CrossPlatform.Tests;
+
+/// <summary>
+/// The Linux page speech recovery fixture: the real Linux desktop run (<see cref="LinuxDesktop"/>.Run, with its real page
+/// follower) over the real <see cref="ApplicationSupervisor"/>, whose attempts are real application servers
+/// (<see cref="RealApplicationHost"/>), with the production page speech and the test-only stub engine attached through
+/// IApplicationSession.Attach as the desktop attaches it. While an utterance is sounding, the supervisor's current attempt is
+/// stopped underneath it (<see cref="RealApplicationHost.Attempt.StopUnderneathAsync"/>, as ApplicationRecoveryIntegrationTests
+/// does): its host stops, closing its listener and the speech connection, the supervisor's watch sees the attempt stopping
+/// and starts a new one on a new port, the follower navigates the browser there, the extension's content script stores the
+/// new origin and the worker reconnects; then the page speaks again. DevTools only observes and evaluates the page's own
+/// speak calls; it never navigates. Its page session is attached, with the Page domain enabled, before the host may start the
+/// first attempt (<see cref="SpeechRecoveryRun.ObserversAttached"/>), so the follower's first navigation is always among its
+/// Page.frameNavigated events. The seven verdicts (<see cref="SpeechRecoveryVerdicts"/>) are written with the bridge's
+/// journal to speech-recovery.json in the fixture's output directory after a normal run, after a failure, and by the
+/// watchdog before it ends a run that has not finished.
+/// </summary>
+public sealed partial class DesktopGpuTests
+{
+    private const string SpeechRecoveryScenario = "speech-recovery";
+
+    /// <summary>The recovery scenario's local debugging port, through which the fixture observes the page.</summary>
+    private const int SpeechRecoveryDebugPort = 9226;
+
+    /// <summary>The recovery scenario's duration from the first application page; a normal run's steps take about 10 s.</summary>
+    private const double SpeechRecoverySeconds = 30;
+
+    /// <summary>The evidence file's name.</summary>
+    private const string SpeechRecoveryEvidence = "speech-recovery.json";
+
+    /// <summary>Twenty words, 6 s of stub speech, so the utterance is still sounding when the attempt stops after its second word.</summary>
+    private const string InterruptedText = "one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty";
+
+    private const string SubsequentText = "after recovery speech";
+
+    private static readonly TimeSpan FirstReadyLimit = TimeSpan.FromSeconds(45);
+    private static readonly TimeSpan RecoveryStepLimit = TimeSpan.FromSeconds(15);
+    private static readonly TimeSpan RecoveryConnectLimit = TimeSpan.FromSeconds(20);
+
+    /// <summary>The whole scenario's bound, inside the child's 90 s: only a call that never returns reaches it.</summary>
+    private static readonly TimeSpan SpeechRecoveryWatchdog = TimeSpan.FromSeconds(80);
+
+    private static readonly JsonSerializerOptions IndentedJson = new() { WriteIndented = true };
+
+    [Fact]
+    [Trait("Category", "GpuHardware")]
+    public async Task PageSpeechDuringAnUtteranceRecoversThroughTheSupervisorsNewAttemptAndTheFollowersNavigation()
+    {
+        // The desktop's CEF runs on the main application thread, so the scenario runs in a bounded child of this executable.
+        ISystemServices services = SystemServicesBuilder.Real().Build();
+        string directory = Path.Combine(services.Environment.GetBaseDirectory(), "hardware-fixture-output");
+        int exitCode = await FixtureChildProcess.RunAsync(services, _output, SpeechRecoveryScenario, directory, [], (processId, artifacts) => CaptureThreadStatesAsync(services, processId, artifacts));
+        Assert.Equal(0, exitCode);
+    }
+
+    [SuppressMessage("Design", "CA1031", Justification = "Any failure of the run is recorded in the evidence file, which is always written, and then fails the fixture.")]
+    [SuppressMessage("Reliability", "CA2000", Justification = "The run's mixer, engine and output are disposed with it; the desktop run disposes the mixer and the page speech itself.")]
+    [SuppressMessage("Reliability", "CA2025", Justification = "The steps are awaited within their bound; every step is itself bounded and, once the desktop run has closed the browser, fails at once, and a step failure only records it.")]
+    private static void AssertSpeechRecovery(ISystemServices services, string output)
+    {
+        using var recovery = new SpeechRecoveryRun(services, output);
+        if (PulseServerMissing(services) is { } missing)
+        {
+            _ = recovery.Write("precondition: " + missing);
+            Assert.Fail(missing);
+        }
+
+        using ITimer watchdog = services.Clock.CreateTimer(_ => recovery.Abandon(), null, SpeechRecoveryWatchdog, Timeout.InfiniteTimeSpan);
+        string? failure = null;
+        try
+        {
+            var speech = new PageSpeech(recovery.Engine, recovery.Mixer.Core, services.FileSystem, services.Random, recovery.BaseDirectory, recovery.Observer);
+            IPlatformDesktop desktop = LinuxDesktop.Create(recovery.BaseDirectory, recovery.Mixer, speech);
+            Task drive = Task.Run(() => DriveSpeechRecoveryAsync(services, recovery));
+            recovery.Observed.Stage("speech recovery run");
+            int exit = desktop.Run(recovery.Session, null, SpeechRecoverySeconds, services.Clock, Path.Combine(output, "speech-recovery-cache"), SpeechRecoveryDebugPort, TimeSpan.FromSeconds(10));
+            recovery.DesktopStatistics = desktop.LastFrameStatistics;
+            services.Console.WriteLine(recovery.DesktopStatistics);
+            failure = exit == 0 ? desktop.LastAudioError : "the desktop run exited " + exit.ToString(CultureInfo.InvariantCulture);
+            drive.WaitAsync(RecoveryConnectLimit, services.Clock).GetAwaiter().GetResult();
+        }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        {
+            failure ??= error.ToString();
+        }
+        finally
+        {
+            // Released on every path; a release failure is reported only when nothing failed before it.
+            string? released = recovery.Release();
+            failure ??= released;
+            _ = watchdog.Change(Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+        }
+
+        JsonObject? report = recovery.Write(failure ?? recovery.Observed.Failure);
+        Assert.NotNull(report);
+        services.Console.WriteLine("Speech recovery verdicts: " + report["verdicts"]!.ToJsonString() + " reasons: " + report["reasons"]!.ToJsonString());
+        Assert.True((bool)report["accept"]!, report["verdicts"]!.ToJsonString() + " " + report["reasons"]!.ToJsonString());
+    }
+
+    /// <summary>
+    /// The scenario's steps beside the desktop run, each bounded: attach to the page and enable its Page domain, then let the
+    /// host start the first attempt, so no main-frame navigation of the follower precedes the observation (PR #32's GPU run
+    /// 46358678387 attempt 1 attached after the follower had already navigated to the first attempt, and recorded only the
+    /// startup page and the new attempt); wait for the first attempt and the extension's connection,
+    /// speak the long utterance, stop the attempt once two of its words have sounded, wait for the new attempt, the worker's
+    /// reconnection and the follower's navigation, then speak again. Every failure is recorded in the observation; it never throws.
+    /// </summary>
+    [SuppressMessage("Design", "CA1031", Justification = "Any failure of a step is recorded in the evidence file, which is always written.")]
+    [SuppressMessage("Reliability", "CA2000", Justification = "Both DevTools sessions are disposed in the finally block on every path.")]
+    private static async Task DriveSpeechRecoveryAsync(ISystemServices services, SpeechRecoveryRun recovery)
+    {
+        TimeProvider clock = services.Clock;
+        SpeechRecoveryObservation run = recovery.Observed;
+        DevToolsSession? page = null;
+        DevToolsSession? worker = null;
+        try
+        {
+            try
+            {
+                page = await DevToolsSession.AttachAsync(SpeechRecoveryDebugPort, clock).ConfigureAwait(false);
+                _ = await run.SendAsync(page, "Runtime.enable").ConfigureAwait(false);
+                _ = await run.SendAsync(page, "Page.enable").ConfigureAwait(false);
+                run.Stage("page observed before the first attempt may start");
+            }
+            finally
+            {
+                // Released on every path, so a failed attach is recorded rather than holding the supervisor's first attempt.
+                recovery.ObserversAttached.TrySetResult();
+            }
+
+            ReadyAddress first = await recovery.Ready.Reader.ReadAsync().AsTask().WaitAsync(FirstReadyLimit, clock).ConfigureAwait(false);
+            run.FirstAddress = first.Address;
+            run.Stage("first attempt ready at " + first.Address);
+            worker = await AttachSpeechWorkerAsync(clock, run).ConfigureAwait(false);
+            await SpeakUntilSoundingAsync(clock, recovery, page, first.Address).ConfigureAwait(false);
+
+            // The outage: the supervisor's current attempt is stopped underneath it, as a real server outage ends it.
+            run.InducedMs = HostMilliseconds(clock);
+            await recovery.Host.Servers[0].StopUnderneathAsync().WaitAsync(RecoveryStepLimit, clock).ConfigureAwait(false);
+            run.StoppedMs = HostMilliseconds(clock);
+            run.Stage("first attempt stopped underneath the supervisor");
+            await RecoverAndSpeakAsync(clock, recovery, page, first.Address).ConfigureAwait(false);
+            if (worker is not null)
+            {
+                // Reads the worker's pending Network events, the reconnection's handshake among them.
+                run.Command("Runtime.evaluate");
+                _ = await worker.SendAsync("Runtime.evaluate", new JsonObject { ["expression"] = "1" }, RecoveryStepLimit).ConfigureAwait(false);
+            }
+
+            run.Stage("steps finished");
+        }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        {
+            run.Fail(error.ToString());
+        }
+        finally
+        {
+            if (worker is not null)
+            {
+                run.WorkerEvents = worker.Events;
+                worker.Dispose();
+            }
+
+            if (page is not null)
+            {
+                run.PageEvents = page.Events;
+                page.Dispose();
+            }
+        }
+    }
+
+    /// <summary>Attaches to the speech extension's service worker, or records why it could not.</summary>
+    private static async Task<DevToolsSession?> AttachSpeechWorkerAsync(TimeProvider clock, SpeechRecoveryObservation run)
+    {
+        try
+        {
+            run.Command("Network.enable");
+            DevToolsSession worker = await DevToolsSession.AttachServiceWorkerAsync(SpeechRecoveryDebugPort, clock, SpeechExtension.Origin, TimeSpan.FromSeconds(10), RecoveryStepLimit).ConfigureAwait(false);
+            run.WorkerTarget = "attached: the service_worker target at " + SpeechExtension.Origin + "/";
+            return worker;
+        }
+        catch (Exception error) when (error is InvalidOperationException or TimeoutException or System.Net.WebSockets.WebSocketException or HttpRequestException)
+        {
+            run.WorkerTarget = "not attached: " + error.Message;
+            return null;
+        }
+    }
+
+    /// <summary>Waits for the extension on the first attempt's page, then speaks the long utterance until two words have sounded.</summary>
+    private static async Task SpeakUntilSoundingAsync(TimeProvider clock, SpeechRecoveryRun recovery, DevToolsSession page, Uri first)
+    {
+        await DefineOnAttemptPageAsync(clock, recovery, page, first, "the first attempt").ConfigureAwait(false);
+        string speaking = await recovery.Observed.EvaluateAsync(page, Speak(SpeechRecoveryVerdicts.Interrupted, InterruptedText, wait: false), RecoveryStepLimit).ConfigureAwait(false);
+        recovery.Observed.Stage("interrupted utterance: " + speaking);
+        await UntilAsync(clock, () => Task.FromResult(recovery.Observer.Dispatches.Count(item => string.Equals(item.Event.Type, "word", StringComparison.Ordinal)) >= 2), RecoveryStepLimit, "the interrupted utterance did not sound two words").ConfigureAwait(false);
+    }
+
+    /// <summary>Waits for the new attempt, the worker's reconnection and the follower's navigation, then speaks again.</summary>
+    private static async Task RecoverAndSpeakAsync(TimeProvider clock, SpeechRecoveryRun recovery, DevToolsSession page, Uri first)
+    {
+        SpeechRecoveryObservation run = recovery.Observed;
+        ReadyAddress second = await NextAddressAsync(recovery.Ready.Reader, first).WaitAsync(RecoveryConnectLimit, clock).ConfigureAwait(false);
+        run.SecondAddress = second.Address;
+        run.SecondReadyMs = second.HostMs;
+        run.Stage("new attempt ready at " + second.Address);
+        await DefineOnAttemptPageAsync(clock, recovery, page, second.Address, "the new attempt").ConfigureAwait(false);
+        string after = await run.EvaluateAsync(page, Speak(SpeechRecoveryVerdicts.After, SubsequentText, wait: true), RecoveryStepLimit).ConfigureAwait(false);
+        run.Stage("utterance after recovery: " + after);
+        await Task.Delay(TimeSpan.FromMilliseconds(300), clock).ConfigureAwait(false);
+        run.FinalPageUrl = JsonNode.Parse(await run.EvaluateAsync(page, "location.href", RecoveryStepLimit).ConfigureAwait(false))?.GetValue<string>();
+    }
+
+    /// <summary>
+    /// Waits until the extension's worker has connected to an attempt (and declared its voice) and the page shows that
+    /// attempt, which only the follower navigates to, then defines the page code there.
+    /// </summary>
+    private static async Task DefineOnAttemptPageAsync(TimeProvider clock, SpeechRecoveryRun recovery, DevToolsSession page, Uri attempt, string name)
+    {
+        SpeechRecoveryObservation run = recovery.Observed;
+        string origin = attempt.GetLeftPart(UriPartial.Authority);
+        await UntilAsync(clock, () => Task.FromResult(ConnectedTo(recovery.Observer, origin) && recovery.Observer.Logged("declared")), RecoveryConnectLimit, "the speech extension did not connect to " + name + " and declare its voice").ConfigureAwait(false);
+        await UntilAsync(clock, async () => string.Equals(await PageOriginAsync(run, page).ConfigureAwait(false), origin, StringComparison.Ordinal), RecoveryConnectLimit, "the page did not show " + name).ConfigureAwait(false);
+        run.Stage("extension connected and page shown at " + origin);
+        _ = await run.EvaluateAsync(page, SpeechRecoveryScript.Define, RecoveryStepLimit).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// The fixture job's PulseAudio precondition: it starts a user PulseAudio with only a null sink and exports PULSE_SERVER,
+    /// so Chromium's audio takes its Pulse path, which DENICE redirects, rather than falling back to a fake output. Checked
+    /// before the desktop starts, bounded at 10 s, so a missing server fails the case at once with its reason.
+    /// </summary>
+    /// <returns>Why the precondition fails, or null.</returns>
+    private static string? PulseServerMissing(ISystemServices services)
+    {
+        string? server = services.Environment.GetEnvironmentVariable("PULSE_SERVER");
+        if (string.IsNullOrEmpty(server))
+        {
+            return "PULSE_SERVER is not set: the fixture job must start a user PulseAudio with a null sink and export PULSE_SERVER before this case runs.";
+        }
+
+        ITestProcess process;
+        try
+        {
+            process = TestProcess.Start(new TestProcessStart("pactl", ["info"], [], RedirectInput: false, RedirectOutput: true, RedirectError: true));
+        }
+        catch (System.ComponentModel.Win32Exception missing)
+        {
+            return "pactl was not found on the test host, so the PulseAudio server at PULSE_SERVER=" + server + " could not be checked: " + missing.Message;
+        }
+
+        using (process)
+        {
+            Task<string> answer = FixtureChildProcess.ReadTextAsync(process.StandardOutput);
+            Task<string> errors = FixtureChildProcess.ReadTextAsync(process.StandardError);
+            int exitCode;
+            try
+            {
+                exitCode = process.WaitForExitAsync(TimeSpan.FromSeconds(10), services.Clock).GetAwaiter().GetResult();
+            }
+            catch (TimeoutException)
+            {
+                process.Kill(entireTree: false);
+                return "pactl info did not answer within 10 s for PULSE_SERVER=" + server + ".";
+            }
+
+            if (exitCode != 0)
+            {
+                return string.Create(CultureInfo.InvariantCulture, $"pactl info failed (exit {exitCode}) for PULSE_SERVER={server}: {errors.GetAwaiter().GetResult().Trim()}");
+            }
+
+            FixtureChildProcess.Stage(services, "PulseAudio at PULSE_SERVER=" + server + ": " + answer.GetAwaiter().GetResult().Split('\n').FirstOrDefault(line => line.StartsWith("Server Name", StringComparison.Ordinal)));
+            return null;
+        }
+    }
+
+    private static string Speak(string tag, string text, bool wait) =>
+        $"deniceRecovery({new JsonObject { ["tag"] = tag, ["text"] = text, ["voice"] = StubSpeechEngine.VoiceName, ["wait"] = wait }.ToJsonString()})";
+
+    private static async Task<string?> PageOriginAsync(SpeechRecoveryObservation run, DevToolsSession page)
+    {
+        // During a navigation the evaluation finds no context and returns no value; the caller polls again.
+        string origin = await run.EvaluateAsync(page, "location.origin", TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+        return JsonNode.Parse(origin) is JsonValue value && value.TryGetValue(out string? text) ? text : null;
+    }
+
+    private static async Task<ReadyAddress> NextAddressAsync(ChannelReader<ReadyAddress> ready, Uri previous)
+    {
+        while (true)
+        {
+            ReadyAddress next = await ready.ReadAsync().ConfigureAwait(false);
+            if (next.Address != previous)
+            {
+                return next;
+            }
+        }
+    }
+
+    private static async Task UntilAsync(TimeProvider clock, Func<Task<bool>> condition, TimeSpan limit, string failure)
+    {
+        long started = clock.GetTimestamp();
+        while (!await condition().ConfigureAwait(false))
+        {
+            if (clock.GetElapsedTime(started) > limit)
+            {
+                throw new TimeoutException(string.Create(CultureInfo.InvariantCulture, $"{failure} within {limit.TotalSeconds:F0} s."));
+            }
+
+            await Task.Delay(TimeSpan.FromMilliseconds(50), clock).ConfigureAwait(false);
+        }
+    }
+
+    private static bool ConnectedTo(RecordingSpeechObserver observer, string origin) =>
+        observer.Journal().Any(entry => string.Equals(entry?["body"]?["kind"]?.ToString(), "connected", StringComparison.Ordinal) && string.Equals(entry?["body"]?["details"]?["origin"]?.ToString(), origin, StringComparison.Ordinal));
+
+    private static double HostMilliseconds(TimeProvider clock) => clock.GetTimestamp() * (1000.0 / clock.TimestampFrequency);
+
+    /// <summary>One ready address the supervisor published, with the host milliseconds at which it did.</summary>
+    /// <param name="Address">The attempt's address.</param>
+    /// <param name="HostMs">The host time in milliseconds.</param>
+    private sealed record ReadyAddress(Uri Address, double HostMs);
+
+    /// <summary>
+    /// One recovery run's parts: the recorded mixer output and mixer, the stub engine and the bridge's observer, the real
+    /// supervisor over real server attempts, and what the steps observed; it writes the evidence file exactly once.
+    /// </summary>
+    private sealed class SpeechRecoveryRun : IDisposable
+    {
+        private readonly ISystemServices _services;
+        private readonly string _output;
+        private readonly FakeMixerOutput _speakers = new(record: true);
+        private int _written;
+
+        internal SpeechRecoveryRun(ISystemServices services, string output)
+        {
+            _services = services;
+            _output = output;
+            BaseDirectory = services.Environment.GetBaseDirectory();
+            Mixer = BrowserMixer.Create((_, _) => _speakers);
+            Observed = new SpeechRecoveryObservation(services);
+            Host = RealApplicationHost.Create(services.Clock, ObserversAttached.Task);
+            Session = ApplicationSupervisor.Create(Host, services.Clock, address => Ready.Writer.TryWrite(new ReadyAddress(address, HostMilliseconds(services.Clock))));
+        }
+
+        internal string BaseDirectory { get; }
+
+        /// <summary>Gets the gate the host's attempts wait on: completed once the page's DevTools session observes navigations.</summary>
+        internal TaskCompletionSource ObserversAttached { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        internal BrowserMixer Mixer { get; }
+
+        internal StubSpeechEngine Engine { get; } = new();
+
+        internal RecordingSpeechObserver Observer { get; } = new();
+
+        internal SpeechRecoveryObservation Observed { get; }
+
+        internal RealApplicationHost Host { get; }
+
+        internal IApplicationSession Session { get; }
+
+        internal Channel<ReadyAddress> Ready { get; } = Channel.CreateUnbounded<ReadyAddress>();
+
+        internal string DesktopStatistics { get; set; } = string.Empty;
+
+        public void Dispose()
+        {
+            Engine.Dispose();
+            Mixer.Dispose();
+            _speakers.Dispose();
+        }
+
+        /// <summary>Stops the supervisor and releases every server attempt, each within its bound.</summary>
+        /// <returns>Why the release failed, or null.</returns>
+        internal string? Release()
+        {
+            // The desktop stopped the session before closing the browser; its last attempt is released within its bound.
+            Session.RequestStop();
+            if (!Session.Stopped.Wait(TimeSpan.FromSeconds(10)))
+            {
+                return "the supervisor did not stop within 10 s";
+            }
+
+            return Host.DisposeAsync().AsTask().Wait(TimeSpan.FromSeconds(10)) ? null : "the application server attempts were not released within 10 s";
+        }
+
+        /// <summary>The watchdog's end of a stuck run: the evidence is written, then the child ends.</summary>
+        internal void Abandon()
+        {
+            string failure = $"watchdog: the run did not finish within {SpeechRecoveryWatchdog.TotalSeconds:F0} s; last stage: {Observed.LastStage}";
+            if (Write(failure) is not null)
+            {
+                _services.Environment.FailFast(failure);
+            }
+        }
+
+        /// <summary>Evaluates the verdicts and writes the evidence file, once; a later call writes nothing.</summary>
+        /// <param name="failure">Why the run ended early, or null.</param>
+        /// <returns>The report written, or null if it had already been written.</returns>
+        internal JsonObject? Write(string? failure)
+        {
+            if (Interlocked.Exchange(ref _written, 1) != 0)
+            {
+                return null;
+            }
+
+            JsonObject report = SpeechRecoveryVerdicts.Evaluate(Verdicts(failure));
+            report["run"] = Facts();
+            report["relay"] = new JsonObject
+            {
+                ["journal"] = Observer.Journal(),
+                ["dispatches"] = new JsonArray([.. Observer.Dispatches.Select(dispatch => dispatch.ToJson())]),
+            };
+            _services.FileSystem.GetDirectoryWriter().CreateDirectory(_output);
+            _services.FileSystem.GetFileWriter().WriteAllText(Path.Combine(_output, SpeechRecoveryEvidence), report.ToJsonString(IndentedJson));
+            return report;
+        }
+
+        private SpeechRecoveryVerdicts.Run Verdicts(string? failure)
+        {
+            FakeMixerOutput.RecordedMix mix = _speakers.Recorded();
+            IReadOnlyList<JsonNode> pageEvents = Observed.PageEvents;
+            return new SpeechRecoveryVerdicts.Run
+            {
+                Plans = Engine.Plans,
+                RequestIds = [.. Engine.Requests.Select(request => request.Id)],
+                Journal = Observer.Journal(),
+                Dispatches = Observer.Dispatches,
+                Packets = mix.Packets,
+                PacketTimes = mix.Times,
+                PageLog = SpeechRecoveryVerdicts.ReadPageLog(pageEvents),
+                Navigations = SpeechRecoveryVerdicts.MainFrameNavigations(pageEvents),
+                DevToolsCommands = Observed.Commands,
+                FirstAddress = Observed.FirstAddress,
+                SecondAddress = Observed.SecondAddress,
+                FinalPageUrl = Observed.FinalPageUrl,
+                InducedMs = Observed.InducedMs,
+                StoppedMs = Observed.StoppedMs,
+                SecondReadyMs = Observed.SecondReadyMs,
+                WorkerEvents = Observed.WorkerEvents,
+                WorkerTarget = Observed.WorkerTarget,
+                ExpectedOrigin = SpeechExtension.Origin,
+                InterruptedText = InterruptedText,
+                SubsequentText = SubsequentText,
+                MixerFailure = Mixer.Core.Failure,
+                Failure = failure,
+            };
+        }
+
+        private JsonObject Facts() => new()
+        {
+            ["desktop"] = "the real LinuxDesktop.Run and its ApplicationPageFollower, over the real ApplicationSupervisor of real ApplicationServer attempts",
+            ["outage"] = "RealApplicationHost.Attempt.StopUnderneathAsync() on the first attempt: its host stops (listener closed, ApplicationStopping fired), and the supervisor's watch replaces it",
+            ["bridge"] = "production PageSpeech/SpeechBridge attached through IApplicationSession.Attach, with the test-only stub engine",
+            ["extensionDirectory"] = Path.Combine(BaseDirectory, SpeechExtension.DirectoryName),
+            ["pulseServer"] = _services.Environment.GetEnvironmentVariable("PULSE_SERVER"),
+            ["attemptsStarted"] = Host.Started,
+            ["desktopStatistics"] = DesktopStatistics,
+            ["engineCancels"] = Engine.Cancels,
+            ["engineDisposed"] = Engine.Disposed,
+            ["speechFramesQueued"] = Mixer.Core.SpeechFramesQueued,
+            ["speechFramesMixed"] = Mixer.Core.SpeechFramesMixed,
+            ["speakerCycles"] = _speakers.Cycles,
+            ["stages"] = new JsonArray([.. Observed.Stages.Select(stage => JsonValue.Create(stage))]),
+        };
+    }
+
+    /// <summary>What the recovery scenario observed, filled in by its steps and read by the evidence writer on any thread.</summary>
+    private sealed class SpeechRecoveryObservation(ISystemServices services)
+    {
+        private readonly Lock _gate = new();
+        private readonly List<string> _commands = [];
+        private readonly List<string> _stages = [];
+        private IReadOnlyList<JsonNode> _pageEvents = [];
+
+        internal Uri? FirstAddress { get; set; }
+
+        internal Uri? SecondAddress { get; set; }
+
+        internal double? InducedMs { get; set; }
+
+        internal double? StoppedMs { get; set; }
+
+        internal double? SecondReadyMs { get; set; }
+
+        internal string? FinalPageUrl { get; set; }
+
+        internal IReadOnlyList<JsonNode>? WorkerEvents { get; set; }
+
+        internal string WorkerTarget { get; set; } = "not attempted";
+
+        internal string? Failure { get; private set; }
+
+        internal IReadOnlyList<JsonNode> PageEvents
+        {
+            get
+            {
+                lock (_gate)
+                {
+                    return _pageEvents;
+                }
+            }
+
+            set
+            {
+                lock (_gate)
+                {
+                    _pageEvents = value;
+                }
+            }
+        }
+
+        internal IReadOnlyList<string> Commands
+        {
+            get
+            {
+                lock (_gate)
+                {
+                    return [.. _commands];
+                }
+            }
+        }
+
+        internal IReadOnlyList<string> Stages
+        {
+            get
+            {
+                lock (_gate)
+                {
+                    return [.. _stages];
+                }
+            }
+        }
+
+        internal string LastStage
+        {
+            get
+            {
+                lock (_gate)
+                {
+                    return _stages.Count > 0 ? _stages[^1] : "(none)";
+                }
+            }
+        }
+
+        internal void Stage(string text)
+        {
+            lock (_gate)
+            {
+                _stages.Add(text);
+            }
+
+            FixtureChildProcess.Stage(services, text);
+        }
+
+        internal void Fail(string failure)
+        {
+            Failure ??= failure;
+            Stage("step failed: " + failure);
+        }
+
+        internal void Command(string method)
+        {
+            lock (_gate)
+            {
+                _commands.Add(method);
+            }
+        }
+
+        internal async Task<JsonNode> SendAsync(DevToolsSession page, string method)
+        {
+            Command(method);
+            JsonNode reply = await page.SendAsync(method, [], RecoveryStepLimit).ConfigureAwait(false);
+            PageEvents = page.Events;
+            return reply;
+        }
+
+        internal async Task<string> EvaluateAsync(DevToolsSession page, string expression, TimeSpan timeout)
+        {
+            Command("Runtime.evaluate");
+            string value = await page.EvaluateAsync(expression, timeout).ConfigureAwait(false);
+            PageEvents = page.Events;
+            return value;
+        }
+    }
+}

@@ -21,13 +21,21 @@ internal sealed class PlatformServices : IPlatformServices
     // Private constructor (DN0003, Wall 1): the built OS-divergent file system arrives by
     // constructor injection; only this class's own Create() builds them, so no second container can be assembled to
     // bypass the one door.
-    private PlatformServices(IPlatformFileSystem fileSystem)
+    private PlatformServices(IPlatformFileSystem fileSystem, IPlatformSystem system, IPlatformDesktop desktop)
     {
         FileSystem = fileSystem;
+        System = system;
+        Desktop = desktop;
     }
 
     /// <inheritdoc />
     public IPlatformFileSystem FileSystem { get; }
+
+    /// <inheritdoc />
+    public IPlatformSystem System { get; }
+
+    /// <inheritdoc />
+    public IPlatformDesktop Desktop { get; }
 
     /// <summary>
     /// Builds the platform-capability container for Windows. It obtains the OS-uniform owned adapters from the one
@@ -39,6 +47,7 @@ internal sealed class PlatformServices : IPlatformServices
     public static IPlatformServices Create()
     {
         PlatformFileSystemParts parts = PlatformFileSystemComposition.Create();
-        return new PlatformServices(WindowsFileSystem.Create(parts.Shared, parts.Factory));
+        var termination = new Windows.Desktop.BrowserGpuCopyTermination(CrossPlatformAdapters.Create().Environment);
+        return new PlatformServices(WindowsFileSystem.Create(parts.Shared, parts.Factory), WindowsSystem.Create(), Windows.Desktop.WindowsDesktop.Create(termination));
     }
 }

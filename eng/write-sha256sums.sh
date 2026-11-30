@@ -15,6 +15,6 @@ set -euo pipefail
 if command -v sha256sum >/dev/null 2>&1; then SUM=(sha256sum); else SUM=(shasum -a 256); fi
 cd "$1"
 rm -f SHA256SUMS SHA256SUMS.cosign.bundle .started .bad .running
-find . -type f ! -name SHA256SUMS ! -name SHA256SUMS.cosign.bundle | sed 's#^\./##' | LC_ALL=C sort \
+find . -type f ! -path ./SHA256SUMS ! -path ./SHA256SUMS.cosign.bundle | sed 's#^\./##' | LC_ALL=C sort \
   | while IFS= read -r file; do "${SUM[@]}" "$file"; done | sed 's/^\([0-9a-f]\{64\}\) \*/\1  /' > SHA256SUMS
 "${SUM[@]}" -c SHA256SUMS > /dev/null      # proof in the build

@@ -30,6 +30,17 @@
          (not here) because `$(DeniceIsAnalyzerProject)` is set in that project's body, which MSBuild evaluates
          after this props import — so a condition here would not yet see it. -->
     <RunSettingsFilePath>$(MSBuildThisFileDirectory).runsettings</RunSettingsFilePath>
+    <!-- Per-target coverage (Tim, 2026-11-28: 75% independently per OS and CPU, no cross-architecture pooling). When the
+         environment names the target (DENICE_COVERAGE_TARGET=<rid>, set by each CI test step), every test project writes
+         its results to TestResults/<rid>/<project>/ at the repo root, so eng/coverage-gate.sh can tell the targets apart
+         and never merges one target's reports into another's. An explicit results directory still wins. -->
+    <VSTestResultsDirectory Condition="'$(VSTestResultsDirectory)' == '' and '$(DENICE_COVERAGE_TARGET)' != ''">$(MSBuildThisFileDirectory)TestResults/$(DENICE_COVERAGE_TARGET)/$(MSBuildProjectName)</VSTestResultsDirectory>
+    <!-- Issue #30: a CI run sometimes loses a whole project's report because the coverage collector, at session end, finds
+         a hits file still open by another process. Each CI test run therefore keeps the VSTest diagnostic logs (vstest
+         console, test host and data collector, with the in-process collector's per-module flush lines and their times)
+         under TestResults/<rid>/<project>/diag/, which the evidence uploads retain, so the next loss shows which process
+         held the file. One file per project: test projects run in parallel and must not share a log. -->
+    <VSTestDiag Condition="'$(VSTestDiag)' == '' and '$(DENICE_COVERAGE_TARGET)' != ''">$(VSTestResultsDirectory)/diag/vstest.log</VSTestDiag>
   </PropertyGroup>
 
   <PropertyGroup Label="Warnings and static analysis">

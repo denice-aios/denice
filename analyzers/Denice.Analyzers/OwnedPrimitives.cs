@@ -1,6 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System.Collections.Immutable;
+using System.Linq;
 using Microsoft.CodeAnalysis;
 
 namespace Denice.Analyzers;
@@ -114,16 +115,34 @@ internal static class OwnedPrimitives
         (KnownNamespaces.SystemReflection, "AssemblyInformationalVersionAttribute"),
         (KnownNamespaces.SystemReflection, "AssemblyFileVersionAttribute"));
 
-    // Process launching is not a wrapped primitive (was DN0013): System.Diagnostics.Process and ProcessStartInfo are
-    // banned everywhere; grow an owned interface first if the capability is ever needed.
+    // Process launching (was DN0013): System.Diagnostics.Process and ProcessStartInfo have two owners, each one class in one
+    // assembly. The class implementing IHelperProcess in the Linux implementation library is the running bundled helper,
+    // started only by name from the installation's helper directory through IPlatformHelperProcesses (linux-speech-route).
+    // The class implementing ITestProcess in Denice.TestHelpers starts the test fixtures' own processes; DN0018 keeps every
+    // shipping assembly from referencing Denice.TestHelpers, so that owner never reaches the product. Process is banned
+    // everywhere else, the macOS and Windows libraries included: a helper there widens these owners with its own approval.
     private static readonly ImmutableArray<(string Namespace, string Name)> ProcessTypes = ImmutableArray.Create(
         (KnownNamespaces.SystemDiagnostics, "Process"),
         (KnownNamespaces.SystemDiagnostics, "ProcessStartInfo"));
 
+    // The redirected standard streams Process hands out are these two text wrappers. They are owned wholesale with process
+    // launching, by the same two owner classes, so an owner reaches the underlying pipe through BaseStream; outside those
+    // classes every member of both stays banned everywhere, as the other stream types are.
+    private static readonly ImmutableArray<(string Namespace, string Name)> RedirectedStreamWrapperTypes = ImmutableArray.Create(
+        (KnownNamespaces.SystemIO, "StreamReader"),
+        (KnownNamespaces.SystemIO, "StreamWriter"));
+
+    // The two process owners: the IHelperProcess class in the Linux implementation library and the ITestProcess class in
+    // Denice.TestHelpers (whose namespace is its assembly name). Built once, so no rows or gates are allocated per
+    // analyzed operation.
+    private static readonly OwnedPrimitive ProcessOwners = OwnedPrimitive.OwnedByRows(ImmutableArray.Create(
+        OwnerRow.Of(KnownNamespaces.DeniceAbstractionsContracts, "IHelperProcess", OwnerClass.InAssembly(CrossPlatformBoundary.LinuxName)),
+        OwnerRow.Of(TestAssembly.TestHelpersName, "ITestProcess", OwnerClass.InAssembly(TestAssembly.TestHelpersName))));
+
     /// <summary>
     /// Resolves the single owner of a raw OS/CLR primitive reference, or <see langword="null"/> when the reference is
     /// not a primitive this rule governs (including the members a different standalone rule owns). A non-null result
-    /// with an empty <see cref="OwnedPrimitive.Owners"/> means the primitive is banned everywhere.
+    /// with an empty <see cref="OwnedPrimitive.Rows"/> means the primitive is banned everywhere.
     /// </summary>
     /// <param name="member">The referenced member.</param>
     /// <param name="type">The type that declares the member.</param>
@@ -141,16 +160,17 @@ internal static class OwnedPrimitives
     }
 
     /// <summary>
-    /// Builds a short, actionable owner label for the diagnostic message: the single owning interface's name, or
-    /// "no owner (grow an owned interface first)" for a primitive banned everywhere.
+    /// Builds a short, actionable owner label for the diagnostic message: every owner class, joined with "or" (one for
+    /// most primitives, two for process launching), or "no owner (grow an owned interface first)" for a primitive banned
+    /// everywhere.
     /// </summary>
     /// <param name="owned">The resolved owner.</param>
     /// <returns>The owner label for the diagnostic message.</returns>
     internal static string OwnerLabel(OwnedPrimitive owned)
     {
-        return owned.Owners.IsEmpty
+        return owned.Rows.IsEmpty
             ? "no owner (grow an owned interface first)"
-            : "the class implementing " + owned.Owners[0].Name;
+            : string.Join(" or ", owned.Rows.Select(OwnerClass.Label));
     }
 
     // The *Info family, owned wholesale by the wrapper interfaces (fileinfo-abstraction-stays-in-ag0011): raw
@@ -194,7 +214,7 @@ internal static class OwnedPrimitives
         // by IEnvironment in Boundaries (was DN0012), not by the filesystem interfaces.
         if (FilesystemMembers.IsCurrentDirectoryMember(member))
         {
-            return OwnedPrimitive.OwnedBy(EnvironmentOwner, InBoundaries);
+            return OwnedPrimitive.OwnedBy(EnvironmentOwner, InCrossPlatform);
         }
 
         // Every other File/Directory member → its one filesystem interface (IFileReader/IDirectoryEnumerator/
@@ -204,17 +224,23 @@ internal static class OwnedPrimitives
     }
 
     // The stream, watcher, and drive System.IO types and every System.IO.Enumeration type: no owning interface, so
-    // banned everywhere until an interface is grown (was DN0011's no-owner set).
+    // banned everywhere until an interface is grown (was DN0011's no-owner set) — except the two text wrappers of a
+    // process's redirected standard streams, owned wholesale with process launching by the two process owner classes.
     private static OwnedPrimitive? ResolveStreamsAndEnumeration(INamedTypeSymbol type)
     {
+        if (WellKnownType.IsAnyOf(type, RedirectedStreamWrapperTypes))
+        {
+            return ProcessOwners;
+        }
+
         return WellKnownType.IsAnyOf(type, FilesystemMembers.StreamWatcherAndDriveTypes)
             || WellKnownType.IsInNamespace(type, KnownNamespaces.SystemIOEnumeration)
             ? OwnedPrimitive.BannedEverywhere
             : (OwnedPrimitive?)null;
     }
 
-    // Environment, the deployment-path reads, and the version-reflection reads — all owned in Boundaries, split between
-    // IEnvironment (deployment paths) and IBuildInfo (version) and disambiguated by member name where a type carries
+    // Environment, the deployment-path reads, and the version-reflection reads — split between IEnvironment (deployment
+    // paths, owned in CrossPlatform since the Windows desktop consumes it) and IBuildInfo (version, owned in Boundaries) and disambiguated by member name where a type carries
     // both (System.Reflection.Assembly).
     private static OwnedPrimitive? ResolveEnvironmentAndReflection(ISymbol member, INamedTypeSymbol type)
     {
@@ -223,7 +249,7 @@ internal static class OwnedPrimitives
         {
             return TimeMembers.IsEnvironmentClockMember(member)
                 ? (OwnedPrimitive?)null
-                : OwnedPrimitive.OwnedBy(EnvironmentOwner, InBoundaries);
+                : OwnedPrimitive.OwnedBy(EnvironmentOwner, InCrossPlatform);
         }
 
         // System.Reflection.Assembly carries both version reads (the entry points → IBuildInfo) and a deployment-path
@@ -236,7 +262,7 @@ internal static class OwnedPrimitives
             }
 
             return string.Equals(member.Name, "Location", StringComparison.Ordinal)
-                ? OwnedPrimitive.OwnedBy(EnvironmentOwner, InBoundaries)
+                ? OwnedPrimitive.OwnedBy(EnvironmentOwner, InCrossPlatform)
                 : (OwnedPrimitive?)null;
         }
 
@@ -245,7 +271,7 @@ internal static class OwnedPrimitives
             || WellKnownType.Is(type, KnownNamespaces.System, "AppDomain"))
         {
             return string.Equals(member.Name, "BaseDirectory", StringComparison.Ordinal)
-                ? OwnedPrimitive.OwnedBy(EnvironmentOwner, InBoundaries)
+                ? OwnedPrimitive.OwnedBy(EnvironmentOwner, InCrossPlatform)
                 : (OwnedPrimitive?)null;
         }
 
@@ -254,7 +280,7 @@ internal static class OwnedPrimitives
         if (WellKnownType.Is(type, KnownNamespaces.SystemRuntimeInteropServices, "RuntimeInformation"))
         {
             return member.Kind == SymbolKind.Property
-                ? OwnedPrimitive.OwnedBy(EnvironmentOwner, InBoundaries)
+                ? OwnedPrimitive.OwnedBy(EnvironmentOwner, InCrossPlatform)
                 : (OwnedPrimitive?)null;
         }
 
@@ -293,7 +319,8 @@ internal static class OwnedPrimitives
         return null;
     }
 
-    // System.Console → IConsole ; Process → banned everywhere.
+    // System.Console → IConsole ; Process → the IHelperProcess class in the Linux implementation library or the
+    // ITestProcess class in Denice.TestHelpers.
     private static OwnedPrimitive? ResolveConsoleProcess(INamedTypeSymbol type)
     {
         if (WellKnownType.Is(type, KnownNamespaces.System, "Console"))
@@ -302,7 +329,7 @@ internal static class OwnedPrimitives
         }
 
         return WellKnownType.IsAnyOf(type, ProcessTypes)
-            ? OwnedPrimitive.BannedEverywhere
+            ? ProcessOwners
             : (OwnedPrimitive?)null;
     }
 }

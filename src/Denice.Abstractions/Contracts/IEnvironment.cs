@@ -1,5 +1,6 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using System.Diagnostics.CodeAnalysis;
 using System.Runtime.InteropServices;
 
 namespace Denice.Abstractions.Contracts;
@@ -37,6 +38,13 @@ public interface IEnvironment
     string? GetProcessPath();
 
     /// <summary>
+    /// Gets the operating system's identifier for the running process — an ambient environment read that wraps
+    /// <c>System.Environment.ProcessId</c>.
+    /// </summary>
+    /// <returns>The running process's id.</returns>
+    int GetProcessId();
+
+    /// <summary>
     /// Gets the system's temporary-directory root — an ambient environment read that wraps
     /// <c>System.IO.Path.GetTempPath()</c>. It is the standalone temp-root tool; an atomic, uniquely-named temp
     /// subdirectory is created through <see cref="IDirectoryWriter.CreateTempSubdirectory(string)"/>.
@@ -67,4 +75,12 @@ public interface IEnvironment
     /// </summary>
     /// <returns>The CPU architecture of the operating system.</returns>
     Architecture GetOSArchitecture();
+
+    /// <summary>
+    /// Ends the process at once, without unwinding or running finalizers, after recording <paramref name="message"/> in the
+    /// operating system's error report — for a state in which continuing could corrupt memory another component still owns.
+    /// </summary>
+    /// <param name="message">Why the process must end.</param>
+    [DoesNotReturn]
+    void FailFast(string message);
 }
