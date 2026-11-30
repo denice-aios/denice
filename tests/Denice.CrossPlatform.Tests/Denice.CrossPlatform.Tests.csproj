@@ -46,6 +46,11 @@
   <!-- References the contract always and exactly one per-OS impl, selected by RuntimeIdentifier / build-host OS. -->
   <Import Project="../../src/Denice.CrossPlatform/PlatformImplementation.targets" />
 
+  <!-- The macOS browser-audio diagnostics probe, a separate assembly over the macOS library: macOS targets only. -->
+  <ItemGroup Condition="$(DenicePlatformRid.StartsWith('osx')) or ('$(DenicePlatformRid)' == '' and $([MSBuild]::IsOSPlatform('OSX')))">
+    <ProjectReference Include="../../src/Denice.CrossPlatform.MacOS.Diagnostics/Denice.CrossPlatform.MacOS.Diagnostics.csproj" />
+  </ItemGroup>
+
   <ItemGroup Condition="!$(DenicePlatformRid.StartsWith('osx')) and !('$(DenicePlatformRid)' == '' and $([MSBuild]::IsOSPlatform('OSX')))">
     <Compile Remove="RecordingSpecTests.MacOS.cs" />
     <Compile Remove="DesktopExecutionTests.MacOS.cs" />
@@ -55,6 +60,7 @@
     <Compile Remove="BrowserAudioFixture.MacOS.cs" />
     <Compile Remove="StreamRateConverterTests.MacOS.cs" />
     <Compile Remove="MacNativeOwnersTests.MacOS.cs" />
+    <Compile Remove="MacAudioDiagnosticsTests.MacOS.cs" />
     <Compile Remove="FakeAudioInput.MacOS.cs" />
     <Compile Remove="FakeCocoaEvent.MacOS.cs" />
     <Compile Remove="FakeCocoaEventLoop.MacOS.cs" />

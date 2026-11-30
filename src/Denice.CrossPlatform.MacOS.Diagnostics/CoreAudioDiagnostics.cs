@@ -2,16 +2,17 @@
 
 using System.Globalization;
 using System.Text;
+using Denice.CrossPlatform.MacOS.Browser;
 using Denice.CrossPlatform.MacOS.Native;
 using Denice.Desktop.Audio;
 
-namespace Denice.CrossPlatform.MacOS.Browser;
+namespace Denice.CrossPlatform.MacOS.Diagnostics;
 
 /// <summary>
-/// The audio diagnostics build's probe (DeniceAudioDiagnostics): the browser-audio event log, a ring of the latest render
-/// cycles, each stream's first and latest pulled and sounding cycles, and the timed control-thread events, written to the
-/// system log (Foundation NSLog) after CEF shutdown. The render-thread members make plain stores only. Normal builds do not
-/// compile this file.
+/// The macOS browser-audio diagnostics probe: the browser-audio event log, a ring of the latest render cycles, each stream's
+/// first and latest pulled and sounding cycles, and the timed control-thread events, written to the system log (Foundation
+/// NSLog, through <see cref="IObjectiveCRuntime"/>) after CEF shutdown. The render-thread members make plain stores only.
+/// A run that wants it calls <see cref="Install"/> before it creates the desktop host.
 /// </summary>
 internal sealed class CoreAudioDiagnostics : ICoreAudioProbe
 {
@@ -28,6 +29,11 @@ internal sealed class CoreAudioDiagnostics : ICoreAudioProbe
     private readonly Pulls[] _pulls = Enumerable.Range(0, MaximumStreams).Select(_ => new Pulls()).ToArray();
     private long _cycleStarted = -1;
     private long _cycles;
+
+    /// <summary>Initializes a new instance of the <see cref="CoreAudioDiagnostics"/> class.</summary>
+    internal CoreAudioDiagnostics()
+    {
+    }
 
     /// <inheritdoc />
     public void Note(string text)
@@ -138,6 +144,15 @@ internal sealed class CoreAudioDiagnostics : ICoreAudioProbe
             int slot = (int)(cycle % CycleRingSize);
             runtime.Log(string.Create(CultureInfo.InvariantCulture, $"DENICE-ICPT-CYCLE {cycle} host={_cycleHost[slot]} callback={_cycleCallback[slot]} frames={_cycleFrames[slot]} streams={_cycleStreams[slot]}"));
         }
+    }
+
+    /// <summary>Installs a new probe as the browser audio's diagnostics and trace probe, for the rest of the process.</summary>
+    /// <returns>The installed probe.</returns>
+    internal static CoreAudioDiagnostics Install()
+    {
+        var probe = new CoreAudioDiagnostics();
+        MacAudioDiagnostics.Use(probe);
+        return probe;
     }
 
     // The stream's slot, found by reference without locks; with claim, a stream seen for the first time takes a free slot.

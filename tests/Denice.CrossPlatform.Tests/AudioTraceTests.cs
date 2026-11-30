@@ -10,8 +10,12 @@ namespace Denice.CrossPlatform.Tests;
 /// an installed probe receives every event, counter and handle call, formatted with the invariant culture. The trace is
 /// process-wide and other tests' redirection code may report into it meanwhile, so each test looks for its own entries.
 /// </summary>
+[Collection(Collection)]
 public sealed class AudioTraceTests
 {
+    /// <summary>The tests that install a process-wide trace probe run one at a time.</summary>
+    internal const string Collection = "Process-wide audio trace";
+
     [Fact]
     public void WithNoProbeAMessageIsNeverFormatted()
     {

@@ -24,11 +24,6 @@ internal sealed class MacDesktopHost : IDesktopHost
 
     private MacDesktopHost(MacAudioRedirection redirection, BrowserMixer audio)
     {
-        if (MacAudioDiagnostics.Probe is { } diagnostics)
-        {
-            AudioTrace.Use(diagnostics);
-        }
-
         _audio = audio;
         Browser = MacChromiumHost.CreateBrowser(audio, redirection);
     }

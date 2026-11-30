@@ -11,16 +11,6 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
 
-  <!-- Browser audio diagnostics build (DeniceAudioDiagnostics; never set in the normal build): Browser/Diagnostics compiles
-       in place of the normal build's Browser/MacAudioDiagnostics.cs, whose probe is none. Its probe keeps the event log,
-       the cycle ring and the per-stream pull counters and writes them to the system log after CEF shutdown. -->
-  <ItemGroup Condition="'$(DeniceAudioDiagnostics)' != 'true'">
-    <Compile Remove="Browser/Diagnostics/**" />
-  </ItemGroup>
-  <ItemGroup Condition="'$(DeniceAudioDiagnostics)' == 'true'">
-    <Compile Remove="Browser/MacAudioDiagnostics.cs" />
-  </ItemGroup>
-
   <ItemGroup>
     <ProjectReference Include="../Denice.Abstractions/Denice.Abstractions.csproj" />
     <ProjectReference Include="../Denice.CrossPlatform/Denice.CrossPlatform.csproj" />
@@ -40,6 +30,8 @@
   <ItemGroup>
     <InternalsVisibleTo Include="Denice.Engine" />
     <InternalsVisibleTo Include="Denice.CrossPlatform.Tests" />
+    <!-- The browser-audio diagnostics probe (ICoreAudioProbe), installed by a run that wants it. -->
+    <InternalsVisibleTo Include="Denice.CrossPlatform.MacOS.Diagnostics" />
   </ItemGroup>
 
   <PropertyGroup>
