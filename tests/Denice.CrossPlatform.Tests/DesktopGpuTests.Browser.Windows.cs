@@ -60,6 +60,10 @@ public sealed partial class DesktopGpuTests
         var frames = new FrameLog();
         Action pump = browser.Pump;
         Action<string> stage = text => FixtureChildProcess.Stage(services, text);
+
+        // The redirection's trace (endpoint lookups, SAPI voice, streams) goes to the fixture log, so a missing tone or
+        // speech says where it stopped.
+        AudioTrace.Use(new StageProbe(stage));
         try
         {
             browser.Start(new Uri("data:text/html," + Uri.EscapeDataString(BrowserAudioScenario.ToneSpeechTonePage)), 400, 200, RecordingFrameSink.Create(frames), LoggingSink.Create(log), Path.Combine(output, "browser-audio-cache"), 0);
@@ -73,5 +77,24 @@ public sealed partial class DesktopGpuTests
 
         stage($"accelerated frames {frames.Frames}; mixer output cycles {speakers.Cycles}");
         BrowserAudioScenario.AssertToneSpeechTone(log, mixer);
+    }
+
+    /// <summary>Writes the redirection's trace events to the fixture log.</summary>
+    /// <param name="stage">Writes a progress marker.</param>
+    private sealed class StageProbe(Action<string> stage) : IRedirectionProbe
+    {
+        public void Note(string text) => stage("trace: " + text);
+
+        public void Count(string name, long amount)
+        {
+        }
+
+        public void Call(nint handle, string call, string? detail)
+        {
+        }
+
+        public void OwnHandle(nint handle)
+        {
+        }
     }
 }
