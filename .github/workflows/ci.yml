@@ -1408,26 +1408,61 @@ jobs:
             ${TRUST[@]+"${TRUST[@]}"}
 
       # Denice and install.sh read this signed copy of GitHub's release list instead of GitHub's API, whose limit is 60
-      # requests per hour per internet address (pkg-05bdc04efda0 github-limit "c"). This one API call per release is
-      # made logged in. The list is GitHub's own answer (published releases only, minus the holder release), signed by
-      # this workflow like every release file, on the permanent pre-release "release-list".
+      # requests per hour per internet address (pkg-05bdc04efda0 github-limit "c"). The list is GitHub's own answer
+      # (published releases only, minus the holder release), signed by this workflow like every release file, on the
+      # permanent pre-release "release-list".
+      #   - Every page is read, so frequent internal builds from fast never push the newest pre-release or release off
+      #     the list; each release keeps only the fields Denice and install.sh read, so the file stays small.
+      #   - fast, dev and main release independently, so two runs can publish at the same time and the one that uploads
+      #     last may hold an older list, or pair its list with the other run's signature. After uploading, the step reads
+      #     back what is published: the pair must verify, and the list must hold every release GitHub lists now.
+      #     Otherwise it publishes again. The run that uploads last always does this check, so the published list
+      #     always ends complete and correctly signed.
       - name: Publish the signed release list
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
+          IDENTITY: https://github.com/${{ github.repository }}/.github/workflows/ci.yml@${{ github.ref }}
         run: |
           set -euo pipefail
           mkdir -p release-list && cd release-list
-          gh api "repos/$REPO/releases?per_page=100" \
-            --jq '[.[] | select(.draft | not) | select(.tag_name != "release-list")]' > releases.json
-          grep -q '"tag_name": *"'"$TAG"'"' releases.json || { echo "the list does not hold $TAG" >&2; exit 1; }
-          cosign sign-blob --yes --bundle releases.json.cosign.bundle releases.json
+          releases() {
+            gh api --paginate --slurp "repos/$REPO/releases?per_page=100" \
+              | jq 'add | [.[] | select(.draft | not) | select(.tag_name != "release-list")
+                    | {tag_name, draft, prerelease, assets: [.assets[] | {name, size, browser_download_url}]}]'
+          }
+          published() {  # downloads the published pair into published/, through the API (no CDN copy)
+            rm -rf published && mkdir published
+            gh api "repos/$REPO/releases/tags/release-list" --jq '.assets[] | select(.name == "releases.json" or .name == "releases.json.cosign.bundle") | "\(.id) \(.name)"' \
+              | while read -r id name; do
+                  gh api -H 'Accept: application/octet-stream' "repos/$REPO/releases/assets/$id" > "published/$name"
+                done
+          }
           if ! gh release view release-list --repo "$REPO" > /dev/null 2>&1; then
             gh release create release-list --repo "$REPO" --target "$GITHUB_SHA" --prerelease --latest=false \
               --title "Release list" \
               --notes "The signed list of Denice releases that Denice and install.sh read to find updates. CI replaces it at every release."
           fi
-          gh release upload release-list releases.json releases.json.cosign.bundle --repo "$REPO" --clobber
+          for attempt in 1 2 3 4 5; do
+            releases > releases.json
+            grep -q '"tag_name": *"'"$TAG"'"' releases.json || { echo "the list does not hold $TAG" >&2; exit 1; }
+            cosign sign-blob --yes --bundle releases.json.cosign.bundle releases.json
+            gh release upload release-list releases.json releases.json.cosign.bundle --repo "$REPO" --clobber
+            sleep 10   # let a run publishing at the same moment finish its upload before reading back
+            published
+            releases | jq -r '.[].tag_name' | sort > now.txt
+            if [ -f published/releases.json ] && [ -f published/releases.json.cosign.bundle ] \
+              && cosign verify-blob --certificate-identity-regexp '^https://github\.com/denice-aios/denice/\.github/workflows/ci\.yml@refs/heads/(fast|dev|main)$' \
+                   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+                   --bundle published/releases.json.cosign.bundle published/releases.json > /dev/null 2>&1 \
+              && [ -z "$(comm -23 now.txt <(jq -r '.[].tag_name' published/releases.json | sort))" ]; then
+              echo "release list published: $(wc -l < now.txt | tr -d ' ') releases, $(wc -c < published/releases.json | tr -d ' ') bytes, signed by $IDENTITY (attempt $attempt)"
+              exit 0
+            fi
+            echo "the published list is incomplete or its signature does not match it (another release published at the same time); publishing again"
+          done
+          echo "::error::the release list could not be published complete and signed after 5 attempts" >&2
+          exit 1
 
   # Proves the rows only a PUBLISHED release can prove (rust/REQUIREMENTS.md F9 F10 F11 F14 E3, and the real-download
   # halves of E1 I5 I6), from the release the job above just published, downloaded from GitHub as a user gets it. They run
