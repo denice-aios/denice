@@ -7,7 +7,7 @@ namespace Denice.CrossPlatform.Linux.Native;
 /// native environment the audio clients Chromium loads read their server addresses from (libc <c>setenv</c>): the one
 /// owner of these in the native owner table. The imports resolve through the runtime's own library loading, not
 /// through libcef.so's redirected <c>dlsym</c>, so they always reach the real library. Each call is one libpulse function
-/// with the same arguments; callbacks are unmanaged function addresses with their userdata.
+/// with the same arguments; callbacks reach managed writers, readers and actions, and samples cross as spans valid only for the call.
 /// </summary>
 internal interface IPulseAudio
 {
@@ -71,11 +71,10 @@ internal interface IPulseAudio
     /// <returns>The context.</returns>
     nint ContextNew(nint api, string name);
 
-    /// <summary>Sets the context's state callback (<c>pa_context_set_state_callback</c>).</summary>
+    /// <summary>Makes each of the context's state changes signal a threaded mainloop (<c>pa_context_set_state_callback</c>).</summary>
     /// <param name="context">The context.</param>
-    /// <param name="callback">The unmanaged callback.</param>
-    /// <param name="userdata">The callback's userdata.</param>
-    void ContextSetStateCallback(nint context, nint callback, nint userdata);
+    /// <param name="mainloop">The threaded mainloop to signal.</param>
+    void ContextSignalOnStateChange(nint context, nint mainloop);
 
     /// <summary>Connects the context (<c>pa_context_connect</c>).</summary>
     /// <param name="context">The context.</param>
@@ -110,17 +109,26 @@ internal interface IPulseAudio
     /// <returns>The stream.</returns>
     nint StreamNew(nint context, string name, in PulseSampleSpec spec);
 
-    /// <summary>Sets the stream's state callback (<c>pa_stream_set_state_callback</c>).</summary>
+    /// <summary>Makes each of the stream's state changes signal a threaded mainloop (<c>pa_stream_set_state_callback</c>).</summary>
     /// <param name="stream">The stream.</param>
-    /// <param name="callback">The unmanaged callback.</param>
-    /// <param name="userdata">The callback's userdata.</param>
-    void StreamSetStateCallback(nint stream, nint callback, nint userdata);
+    /// <param name="mainloop">The threaded mainloop to signal.</param>
+    void StreamSignalOnStateChange(nint stream, nint mainloop);
 
-    /// <summary>Sets the stream's write callback (<c>pa_stream_set_write_callback</c>).</summary>
+    /// <summary>
+    /// Delivers the stream's write requests to <paramref name="writer"/> (<c>pa_stream_set_write_callback</c>), until the
+    /// stream is released (<see cref="StreamUnref"/>).
+    /// </summary>
     /// <param name="stream">The stream.</param>
-    /// <param name="callback">The unmanaged callback.</param>
-    /// <param name="userdata">The callback's userdata.</param>
-    void StreamSetWriteCallback(nint stream, nint callback, nint userdata);
+    /// <param name="writer">The writer.</param>
+    void StreamSetWriter(nint stream, IPulseStreamWriter writer);
+
+    /// <summary>
+    /// Delivers the stream's read notifications to <paramref name="reader"/> (<c>pa_stream_set_read_callback</c>), until the
+    /// stream is released (<see cref="StreamUnref"/>).
+    /// </summary>
+    /// <param name="stream">The stream.</param>
+    /// <param name="reader">The reader.</param>
+    void StreamSetReader(nint stream, IPulseStreamReader reader);
 
     /// <summary>Connects a playback stream to the default sink (<c>pa_stream_connect_playback</c>) with the default volume and no sync.</summary>
     /// <param name="stream">The stream.</param>
@@ -134,19 +142,67 @@ internal interface IPulseAudio
     /// <returns>The pa_stream_state_t.</returns>
     int StreamGetState(nint stream);
 
-    /// <summary>Gets the server's own buffer to write into (<c>pa_stream_begin_write</c>).</summary>
+    /// <summary>
+    /// Fills the server's own buffer in place and writes it at the current position: <c>pa_stream_begin_write</c> for some
+    /// bytes, <see cref="IPulseStreamWriter.Fill"/> with the granted bytes as interleaved floats, then <c>pa_stream_write</c>
+    /// (<c>PA_SEEK_RELATIVE</c>).
+    /// </summary>
     /// <param name="stream">The stream.</param>
-    /// <param name="data">Receives the buffer.</param>
-    /// <param name="bytes">The bytes asked for; receives the bytes granted.</param>
-    /// <returns>Negative on failure.</returns>
-    int StreamBeginWrite(nint stream, out nint data, ref nuint bytes);
+    /// <param name="bytes">The bytes asked for.</param>
+    /// <param name="writer">What fills the buffer.</param>
+    /// <returns>The bytes written, or negative when the server gave no buffer or refused the write.</returns>
+    int StreamWriteInterleaved(nint stream, int bytes, IPulseStreamWriter writer);
 
-    /// <summary>Writes the buffer from <see cref="StreamBeginWrite"/> at the current position (<c>pa_stream_write</c>, <c>PA_SEEK_RELATIVE</c>).</summary>
+    /// <summary>Connects a record stream to a source (<c>pa_stream_connect_record</c>).</summary>
     /// <param name="stream">The stream.</param>
-    /// <param name="data">The buffer.</param>
-    /// <param name="bytes">The bytes written.</param>
+    /// <param name="device">The source.</param>
+    /// <param name="attributes">The buffer attributes.</param>
+    /// <param name="flags">The pa_stream_flags.</param>
     /// <returns>Negative on failure.</returns>
-    int StreamWrite(nint stream, nint data, nuint bytes);
+    int StreamConnectRecord(nint stream, string device, in PulseBufferAttributes attributes, uint flags);
+
+    /// <summary>
+    /// Hands every fragment the record stream holds now to <see cref="IPulseStreamReader.Captured"/> and drops it
+    /// (<c>pa_stream_peek</c>, <c>pa_stream_drop</c>).
+    /// </summary>
+    /// <param name="stream">The stream.</param>
+    /// <param name="reader">The reader.</param>
+    void StreamDrain(nint stream, IPulseStreamReader reader);
+
+    /// <summary>
+    /// Lists the server's modules (<c>pa_context_get_module_info_list</c>); each one reaches <paramref name="listed"/> on the
+    /// mainloop's thread, and every callback signals <paramref name="mainloop"/>.
+    /// </summary>
+    /// <param name="context">The context.</param>
+    /// <param name="mainloop">The threaded mainloop to signal.</param>
+    /// <param name="listed">Receives each module.</param>
+    /// <returns>The operation, or zero when refused.</returns>
+    nint ContextListModules(nint context, nint mainloop, Action<PulseModuleInfo> listed);
+
+    /// <summary>Loads a module (<c>pa_context_load_module</c>); its index reaches <paramref name="loaded"/>, then <paramref name="mainloop"/> is signalled.</summary>
+    /// <param name="context">The context.</param>
+    /// <param name="name">The module.</param>
+    /// <param name="argument">Its argument.</param>
+    /// <param name="mainloop">The threaded mainloop to signal.</param>
+    /// <param name="loaded">Receives the module's index.</param>
+    /// <returns>The operation, or zero when refused.</returns>
+    nint ContextLoadModule(nint context, string name, string argument, nint mainloop, Action<uint> loaded);
+
+    /// <summary>Unloads a module (<c>pa_context_unload_module</c>), signalling <paramref name="mainloop"/> when done.</summary>
+    /// <param name="context">The context.</param>
+    /// <param name="index">The module's index.</param>
+    /// <param name="mainloop">The threaded mainloop to signal.</param>
+    /// <returns>The operation, or zero when refused.</returns>
+    nint ContextUnloadModule(nint context, uint index, nint mainloop);
+
+    /// <summary>Gets an operation's state (<c>pa_operation_get_state</c>).</summary>
+    /// <param name="operation">The operation.</param>
+    /// <returns>The pa_operation_state_t.</returns>
+    int OperationGetState(nint operation);
+
+    /// <summary>Releases an operation (<c>pa_operation_unref</c>).</summary>
+    /// <param name="operation">The operation.</param>
+    void OperationUnref(nint operation);
 
     /// <summary>Disconnects the stream (<c>pa_stream_disconnect</c>).</summary>
     /// <param name="stream">The stream.</param>

@@ -9,11 +9,14 @@ namespace Denice.CrossPlatform.Linux.Native;
 /// <c>LibraryImport</c> declarations are its own private members. It is <c>internal</c> with a <c>private</c>
 /// constructor and handed out only as its interface.
 /// </summary>
-internal sealed partial class X11Display : IX11Display
+internal sealed unsafe partial class X11Display : IX11Display
 {
     private const string Library = "libX11.so.6";
     private const nint VisualIdMask = 1;
     private const uint InputOutput = 1;
+
+    private static IX11ErrorTarget? errorTarget;
+    private static nint earlierErrorHandler;
 
     // Private constructor (Wall 1): only this class constructs it.
     private X11Display()
@@ -144,13 +147,14 @@ internal sealed partial class X11Display : IX11Display
     }
 
     /// <inheritdoc />
-    public nint SetErrorHandler(nint handler)
+    public void BeginErrorCapture(IX11ErrorTarget target)
     {
-        // Never zero: Xlib reports its own default handler as the previous one when none was installed, so a restore
-        // always hands a real handler back.
-        ArgumentOutOfRangeException.ThrowIfZero(handler);
-        return XSetErrorHandler(handler);
+        ArgumentNullException.ThrowIfNull(target);
+        BeginCapture(target);
     }
+
+    /// <inheritdoc />
+    public void EndErrorCapture() => EndCapture();
 
     /// <inheritdoc />
     public int Sync(nint display)
@@ -222,6 +226,44 @@ internal sealed partial class X11Display : IX11Display
     [LibraryImport(Library, EntryPoint = "XFlush")]
     [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
     private static partial int XFlush(nint display);
+
+    // The handler is static (an [UnmanagedCallersOnly] function), so the capture is process-wide.
+    private static void BeginCapture(IX11ErrorTarget target)
+    {
+        if (Interlocked.CompareExchange(ref errorTarget, target, null) is not null)
+        {
+            throw new InvalidOperationException("An X11 error capture is already installed.");
+        }
+
+        // Xlib reports its own default handler as the earlier one when none was installed, so the restore always hands a
+        // real handler back.
+        earlierErrorHandler = XSetErrorHandler((nint)(delegate* unmanaged<nint, byte*, int>)&OnError);
+    }
+
+    private static void EndCapture()
+    {
+        if (Volatile.Read(ref errorTarget) is null)
+        {
+            return;
+        }
+
+        _ = XSetErrorHandler(earlierErrorHandler);
+        earlierErrorHandler = 0;
+        Volatile.Write(ref errorTarget, null);
+    }
+
+    [UnmanagedCallersOnly]
+    private static int OnError(nint display, byte* error)
+    {
+        // XErrorEvent: type, display, resource ID and serial, then error_code (32). The error is data: the target decides.
+        if (Volatile.Read(ref errorTarget) is { } target && target.OnError(display, error[32]))
+        {
+            return 0;
+        }
+
+        nint earlier = earlierErrorHandler;
+        return earlier != 0 ? ((delegate* unmanaged<nint, byte*, int>)earlier)(display, error) : 0;
+    }
 
     [LibraryImport(Library, EntryPoint = "XSetErrorHandler")]
     [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]

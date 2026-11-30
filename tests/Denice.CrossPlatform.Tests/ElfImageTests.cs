@@ -1,6 +1,6 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
-using System.Runtime.InteropServices;
+using System.Buffers.Binary;
 using System.Text;
 using Denice.CrossPlatform.Linux.Browser;
 using Xunit;
@@ -8,12 +8,11 @@ using Xunit;
 namespace Denice.CrossPlatform.Tests;
 
 /// <summary>
-/// The ELF reader behind the Linux browser-audio redirection, on a synthetic loaded image built in memory: program headers,
-/// a dynamic section, JUMP_SLOT relocations for both architectures, a symbol table and a string table. Pure, so it runs on
-/// every leg.
+/// The ELF reader behind the Linux browser-audio redirection, on a synthetic loaded image built in an array at a made-up
+/// load address: program headers, a dynamic section, JUMP_SLOT relocations for both architectures, a symbol table and a
+/// string table. The reader sees it through the same view the loaded-image owner hands out. Pure, so it runs on every leg.
 /// </summary>
-[System.Diagnostics.CodeAnalysis.SuppressMessage("Security", "S6640", Justification = "Builds a synthetic loaded ELF image in native memory.")]
-public sealed unsafe class ElfImageTests : IDisposable
+public sealed class ElfImageTests
 {
     private const int ImageBytes = 0x800;
     private const int Headers = 0x000;
@@ -22,19 +21,15 @@ public sealed unsafe class ElfImageTests : IDisposable
     private const int Relocations = 0x400;
     private const int Symbols = 0x500;
     private const int Strings = 0x600;
-    private readonly byte* _image = (byte*)NativeMemory.AllocZeroed(ImageBytes);
-
-    private nint Bias => (nint)_image;
-
-    /// <inheritdoc />
-    public void Dispose() => NativeMemory.Free(_image);
+    private static readonly nint Bias = unchecked((nint)0x7f00_0000_0000L);
+    private readonly byte[] _image = new byte[ImageBytes];
 
     [Fact]
     public void ReadSegments_FindsTheDynamicSectionAndTheRelroRangeAtTheLoadBias()
     {
         WriteProgramHeaders();
 
-        ElfImage.Segments segments = ElfImage.ReadSegments(Bias, Bias + Headers, 3);
+        ElfImage.Segments segments = ElfImage.ReadSegments(View, Bias, Bias + Headers, 3);
 
         Assert.Equal(Bias + Dynamic, segments.Dynamic);
         Assert.Equal(Bias + Relro, segments.RelroStart);
@@ -46,7 +41,7 @@ public sealed unsafe class ElfImageTests : IDisposable
     {
         WriteProgramHeader(0, 1, 0, 0x800);
 
-        ElfImage.Segments segments = ElfImage.ReadSegments(Bias, Bias + Headers, 1);
+        ElfImage.Segments segments = ElfImage.ReadSegments(View, Bias, Bias + Headers, 1);
 
         Assert.Equal(default, segments);
     }
@@ -56,7 +51,7 @@ public sealed unsafe class ElfImageTests : IDisposable
     {
         WriteImage(relocatedSymbolTable: true);
 
-        Dictionary<string, nint> slots = ElfImage.ReadJumpSlots(Bias, Bias + Dynamic);
+        Dictionary<string, nint> slots = ElfImage.ReadJumpSlots(View, Bias, Bias + Dynamic);
 
         Assert.Equal(2, slots.Count);
         Assert.Equal(Bias + Relro, slots["dlsym"]);
@@ -69,7 +64,7 @@ public sealed unsafe class ElfImageTests : IDisposable
     {
         WriteImage(relocatedSymbolTable: false);
 
-        Dictionary<string, nint> slots = ElfImage.ReadJumpSlots(Bias, Bias + Dynamic);
+        Dictionary<string, nint> slots = ElfImage.ReadJumpSlots(View, Bias, Bias + Dynamic);
 
         Assert.Equal(Bias + Relro, slots["dlsym"]);
     }
@@ -77,23 +72,23 @@ public sealed unsafe class ElfImageTests : IDisposable
     [Fact]
     public void ReadJumpSlots_WithNoDynamicSectionOrNoTables_ReadsNothing()
     {
-        Assert.Empty(ElfImage.ReadJumpSlots(Bias, 0));
+        Assert.Empty(ElfImage.ReadJumpSlots(View, Bias, 0));
 
         // A dynamic section with only DT_NULL names no tables.
-        Assert.Empty(ElfImage.ReadJumpSlots(Bias, Bias + Dynamic));
+        Assert.Empty(ElfImage.ReadJumpSlots(View, Bias, Bias + Dynamic));
     }
 
     [Fact]
     public void Text_ReadsATerminatedUtf8StringAndTreatsNullAsEmpty()
     {
-        byte[] bytes = "pa_stream_new\0rest"u8.ToArray();
-        fixed (byte* text = bytes)
-        {
-            Assert.Equal("pa_stream_new", ElfImage.Text((nint)text));
-        }
+        "pa_stream_new\0rest"u8.CopyTo(_image.AsSpan(Strings));
 
-        Assert.Equal(string.Empty, ElfImage.Text(0));
+        Assert.Equal("pa_stream_new", ElfImage.Text(View, Bias + Strings));
+        Assert.Equal(string.Empty, ElfImage.Text(View, 0));
     }
+
+    // The image's bytes at their made-up addresses; an address outside the image fails the test, as it would fault.
+    private ReadOnlySpan<byte> View(nint address, int length) => _image.AsSpan(checked((int)(address - Bias)), length);
 
     private void WriteProgramHeaders()
     {
@@ -104,27 +99,28 @@ public sealed unsafe class ElfImageTests : IDisposable
 
     private void WriteProgramHeader(int index, uint type, ulong address, ulong size)
     {
-        byte* header = _image + Headers + (ElfImage.ProgramHeaderSize * index);
-        *(uint*)header = type;
-        *(ulong*)(header + 16) = address;
-        *(ulong*)(header + 40) = size;
+        Span<byte> header = _image.AsSpan(Headers + (ElfImage.ProgramHeaderSize * index), ElfImage.ProgramHeaderSize);
+        BinaryPrimitives.WriteUInt32LittleEndian(header, type);
+        BinaryPrimitives.WriteUInt64LittleEndian(header[16..], address);
+        BinaryPrimitives.WriteUInt64LittleEndian(header[40..], size);
     }
 
     private void WriteImage(bool relocatedSymbolTable)
     {
         // Dynamic section: DT_JMPREL is image-relative (unrelocated), DT_SYMTAB either form, DT_STRTAB image-relative.
-        long* dynamic = (long*)(_image + Dynamic);
-        dynamic[0] = ElfImage.JumpRelocations;
-        dynamic[1] = Relocations;
-        dynamic[2] = ElfImage.JumpRelocationsSize;
-        dynamic[3] = 3 * ElfImage.RelocationSize;
-        dynamic[4] = ElfImage.SymbolTable;
-        dynamic[5] = relocatedSymbolTable ? (long)(Bias + Symbols) : Symbols;
-        dynamic[6] = ElfImage.StringTable;
-        dynamic[7] = Strings;
+        long[] dynamic =
+        [
+            ElfImage.JumpRelocations, Relocations,
+            ElfImage.JumpRelocationsSize, 3 * ElfImage.RelocationSize,
+            ElfImage.SymbolTable, relocatedSymbolTable ? Bias + Symbols : Symbols,
+            ElfImage.StringTable, Strings,
+        ];
+        for (int index = 0; index < dynamic.Length; index++)
+        {
+            BinaryPrimitives.WriteInt64LittleEndian(_image.AsSpan(Dynamic + (index * sizeof(long))), dynamic[index]);
+        }
 
-        byte[] names = Encoding.UTF8.GetBytes("\0dlsym\0snd_pcm_open\0relative\0");
-        names.CopyTo(new Span<byte>(_image + Strings, names.Length));
+        Encoding.UTF8.GetBytes("\0dlsym\0snd_pcm_open\0relative\0").CopyTo(_image.AsSpan(Strings));
         WriteSymbol(1, 1);
         WriteSymbol(2, 7);
         WriteSymbol(3, 20);
@@ -133,12 +129,13 @@ public sealed unsafe class ElfImageTests : IDisposable
         WriteRelocation(2, Relro + 16, 8, 3);
     }
 
-    private void WriteSymbol(int index, uint nameOffset) => *(uint*)(_image + Symbols + (ElfImage.SymbolSize * index)) = nameOffset;
+    private void WriteSymbol(int index, uint nameOffset) =>
+        BinaryPrimitives.WriteUInt32LittleEndian(_image.AsSpan(Symbols + (ElfImage.SymbolSize * index)), nameOffset);
 
     private void WriteRelocation(int index, ulong slot, uint type, uint symbol)
     {
-        byte* relocation = _image + Relocations + (ElfImage.RelocationSize * index);
-        *(ulong*)relocation = slot;
-        *(ulong*)(relocation + 8) = ((ulong)symbol << 32) | type;
+        Span<byte> relocation = _image.AsSpan(Relocations + (ElfImage.RelocationSize * index), ElfImage.RelocationSize);
+        BinaryPrimitives.WriteUInt64LittleEndian(relocation, slot);
+        BinaryPrimitives.WriteUInt64LittleEndian(relocation[8..], ((ulong)symbol << 32) | type);
     }
 }

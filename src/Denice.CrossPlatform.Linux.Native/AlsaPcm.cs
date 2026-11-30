@@ -9,12 +9,14 @@ namespace Denice.CrossPlatform.Linux.Native;
 /// <c>LibraryImport</c> declarations are its own private members. It is <c>internal</c> with a <c>private</c>
 /// constructor and handed out only as its interface.
 /// </summary>
-internal sealed partial class AlsaPcm : IAlsaPcm
+internal sealed partial class AlsaPcm : IAlsaPcm, IAlsaRedirectionHost
 {
     private const string Library = "libasound.so.2";
     private const int Playback = 0;
     private const int Blocking = 0;
     private const int Silent = 1;
+
+    private static readonly AlsaPcm Instance = new();
 
     // Private constructor (Wall 1): only this class constructs it.
     private AlsaPcm()
@@ -22,7 +24,10 @@ internal sealed partial class AlsaPcm : IAlsaPcm
     }
 
     /// <summary>Gets the ALSA owner, as its interface.</summary>
-    internal static IAlsaPcm Shared { get; } = new AlsaPcm();
+    internal static IAlsaPcm Shared => Instance;
+
+    /// <summary>Gets the ALSA owner's browser-redirection side, as its interface.</summary>
+    internal static IAlsaRedirectionHost RedirectionHost => Instance;
 
     /// <inheritdoc />
     public int OpenPlayback(string name, out nint pcm) => SndPcmOpen(out pcm, name, Playback, Blocking);

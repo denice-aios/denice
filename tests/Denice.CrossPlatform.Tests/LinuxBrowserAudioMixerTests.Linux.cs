@@ -103,7 +103,7 @@ public sealed class LinuxBrowserAudioMixerTests
         Assert.True(redirected.IsClosed);
         Assert.True(unredirected.IsClosed);
         Assert.False(redirected.IsReady);
-        Assert.Equal(PulseRedirection.OpenStreams + AlsaRedirection.OpenStreams, LinuxBrowserAudioRedirection.Create().OpenStreams);
+        Assert.Equal(0, LinuxBrowserAudioRedirection.Create().OpenStreams);
         Assert.Throws<ArgumentNullException>(() => LinuxChromiumHost.CreateBrowser(mixer, null!));
     }
 
