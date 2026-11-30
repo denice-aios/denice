@@ -633,7 +633,10 @@ jobs:
       - name: Prepare native crash backtraces for the fixtures
         # GPU runs 46193280658 and 46197049913: the CEF import child ends in SIGSEGV (exit 139) before CEF's first frame
         # callback reaches DENICE. A core dump of the child, read with gdb, names the faulting library and stack.
-        # Cores stay outside evidence/ (they are large); only the backtraces are kept.
+        # Cores stay outside evidence/ (they are large); only the backtraces are kept. The pattern names the crashing
+        # executable's full path (%E, '/' written as '!'), so gdb gets the executable without parsing the core: GPU run
+        # 46358678387 attempt 1 read no execfn from the fixture child's core, passed the core to gdb as the program, and got
+        # "not in executable format".
         if: inputs.linux_check == 'hardware-fixtures'
         run: |
           sudo apt-get install -y --no-install-recommends gdb > evidence/gdb-install.txt 2>&1
@@ -642,7 +645,7 @@ jobs:
           command -v ffmpeg > /dev/null || sudo apt-get install -y --no-install-recommends ffmpeg > evidence/ffmpeg-install.txt 2>&1
           ffmpeg -hide_banner -version | head -1 | tee evidence/ffmpeg-version.txt
           mkdir -p "$RUNNER_TEMP/cores" && chmod 1777 "$RUNNER_TEMP/cores"
-          sudo sysctl -w "kernel.core_pattern=$RUNNER_TEMP/cores/core.%e.%p" | tee evidence/core-pattern.txt
+          sudo sysctl -w "kernel.core_pattern=$RUNNER_TEMP/cores/core.%p.%E" | tee evidence/core-pattern.txt
       - name: Execute isolated linux-x64 hardware fixtures
         id: fixtures
         if: inputs.linux_check == 'hardware-fixtures'
@@ -658,10 +661,15 @@ jobs:
         run: |
           shopt -s nullglob
           for core in "$RUNNER_TEMP"/cores/core.*; do
-            exe=$(file "$core" | sed -n "s/.*execfn: '\([^']*\)'.*/\1/p")
+            # core.<pid>.<executable path with '/' as '!'>; the core is always passed as the core, never as the program.
+            exe=$(basename "$core"); exe=${exe#core.*.}; exe=${exe//!//}
+            [ -f "$exe" ] || exe=""
             echo "core $core exe ${exe:-unknown}" | tee -a evidence/crash-backtraces.txt
+            # A gdb failure is recorded in the evidence; it does not fail this diagnostic step. In the else branch $? is gdb's status.
             if gdb -batch -ex 'info sharedlibrary' -ex 'info proc mappings' -ex 'info registers' -ex 'x/24i $pc-48' -ex 'thread apply all bt 30' \
-              ${exe:+"$exe"} "$core" >> evidence/crash-backtraces.txt 2>&1; then :; else
+              ${exe:+"$exe"} --core="$core" >> evidence/crash-backtraces.txt 2>&1; then
+              :
+            else
               echo "gdb exited $? for $core" >> evidence/crash-backtraces.txt
             fi
           done
