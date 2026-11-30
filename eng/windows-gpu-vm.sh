@@ -3,13 +3,15 @@
 # It stays deallocated; CI starts it for the Windows GPU job and deallocates it afterwards. Its persistent self-hosted
 # runner (label in the DENICE_WINDOWS_GPU_RUNNER variable) comes online in an auto-logon desktop session at every boot.
 #
-#   windows-gpu-vm.sh start       start the VM (retrying transient errors) and wait until its guest agent is ready
+#   windows-gpu-vm.sh start       stamp the run's start on the VM, start it (retrying transient errors) and wait until its
+#                                 guest agent is ready
 #   windows-gpu-vm.sh deallocate  deallocate the VM unless another CI run still needs it (ci.yml windows-stop)
 #   windows-gpu-vm.sh reap        deallocate the VM if it is running and no CI run needs it (scheduled backstop)
 #
 # Needs an `az` session (azure/login, OIDC, environment windows-gpu) whose only rights are read, instanceView/read,
-# start and deallocate on this one VM, and: AZURE_SUBSCRIPTION_ID, VM_RESOURCE_GROUP, VM_NAME, GH_TOKEN (actions: read),
-# GITHUB_REPOSITORY, GITHUB_RUN_ID and RUNNER_LABEL (the VM runner's label, variable DENICE_WINDOWS_GPU_RUNNER).
+# start, deallocate and tags/write on this one VM, and: AZURE_SUBSCRIPTION_ID, VM_RESOURCE_GROUP, VM_NAME, GH_TOKEN
+# (actions: read), GITHUB_REPOSITORY, GITHUB_RUN_ID and RUNNER_LABEL (the VM runner's label, variable
+# DENICE_WINDOWS_GPU_RUNNER).
 set -euo pipefail
 
 : "${AZURE_SUBSCRIPTION_ID:?}" "${VM_RESOURCE_GROUP:?}" "${VM_NAME:?}"
@@ -19,8 +21,27 @@ power_state() {
   az vm get-instance-view --ids "$vm_id" --query "instanceView.statuses[?starts_with(code, 'PowerState/')].code | [0]" -o tsv
 }
 
+# The Azure backstop (Logic App denice-win-gpu-backstop in the VM's resource group, hourly) deallocates the VM once the
+# later of its last start and this tag is over 90 minutes old. Every run stamps the tag before starting the VM, so
+# back-to-back runs that keep it running (their stops leave it for each other) are never cut off. Only the Tags API is
+# used: the role's narrowest write (Microsoft.Resources/tags/write), not virtualMachines/write.
+stamp_run_start() {
+  local attempt now
+  now=$(date -u +%FT%TZ)
+  for attempt in 1 2 3 4; do
+    if az rest --method patch --url "https://management.azure.com$vm_id/providers/Microsoft.Resources/tags/default?api-version=2021-04-01" \
+        --body "{\"operation\":\"Merge\",\"properties\":{\"tags\":{\"denice-ci-last-run-start\":\"$now\"}}}" -o none; then
+      echo "Stamped denice-ci-last-run-start=$now on $VM_NAME."
+      return 0
+    fi
+    [[ $attempt -lt 4 ]] || { echo "::error title=Windows GPU VM not stamped::$VM_NAME's denice-ci-last-run-start tag could not be set after $attempt attempts; without it the Azure backstop could deallocate the VM under a later run."; exit 1; }
+    sleep $((attempt * 10))
+  done
+}
+
 start() {
   local attempt output
+  stamp_run_start
   for attempt in 1 2 3 4; do
     if output=$(az vm start --ids "$vm_id" 2>&1); then
       echo "Started $VM_NAME (attempt $attempt)."
