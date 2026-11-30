@@ -14,12 +14,12 @@ namespace Denice.TestHelpers;
 /// </summary>
 public sealed class ChannelConnection : IApplicationConnection
 {
-    private readonly ChannelReader<string?> incoming;
+    private readonly PendingChannelRead<string?> incoming;
     private readonly ChannelWriter<string> outgoing;
 
     private ChannelConnection(ChannelReader<string?> incoming, ChannelWriter<string> outgoing)
     {
-        this.incoming = incoming;
+        this.incoming = new PendingChannelRead<string?>(incoming);
         this.outgoing = outgoing;
     }
 
@@ -31,7 +31,7 @@ public sealed class ChannelConnection : IApplicationConnection
         new ChannelConnection(incoming ?? throw new ArgumentNullException(nameof(incoming)), outgoing ?? throw new ArgumentNullException(nameof(outgoing)));
 
     /// <inheritdoc />
-    public ValueTask<string?> ReceiveAsync(CancellationToken cancellation) => incoming.ReadAsync(cancellation);
+    public ValueTask<string?> ReceiveAsync(CancellationToken cancellation) => new(incoming.ReadAsync(cancellation));
 
     /// <inheritdoc />
     public ValueTask SendAsync(string message, CancellationToken cancellation)
