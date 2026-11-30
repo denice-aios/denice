@@ -11,10 +11,15 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
 
-  <!-- Browser audio diagnostics build (event log, cycle ring, per-stream counters); never set in the normal build. -->
-  <PropertyGroup Condition="'$(DeniceAudioDiagnostics)' == 'true'">
-    <DefineConstants>$(DefineConstants);DENICE_AUDIO_DIAGNOSTICS</DefineConstants>
-  </PropertyGroup>
+  <!-- Browser audio diagnostics build (DeniceAudioDiagnostics; never set in the normal build): Browser/Diagnostics compiles
+       in place of the normal build's Browser/MacAudioDiagnostics.cs, whose probe is none. Its probe keeps the event log,
+       the cycle ring and the per-stream pull counters and writes them to the system log after CEF shutdown. -->
+  <ItemGroup Condition="'$(DeniceAudioDiagnostics)' != 'true'">
+    <Compile Remove="Browser/Diagnostics/**" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(DeniceAudioDiagnostics)' == 'true'">
+    <Compile Remove="Browser/MacAudioDiagnostics.cs" />
+  </ItemGroup>
 
   <ItemGroup>
     <ProjectReference Include="../Denice.Abstractions/Denice.Abstractions.csproj" />

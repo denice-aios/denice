@@ -5,8 +5,8 @@ using System.Runtime.InteropServices;
 namespace Denice.CrossPlatform.Linux.Native;
 
 /// <summary>
-/// The owned <see cref="IPulseAudio"/> adapter: the single owner of <c>libpulse</c> and of libc's <c>gettimeofday</c> in
-/// the native owner table. Its <c>LibraryImport</c> declarations are its own private members. It is <c>internal</c> with a
+/// The owned <see cref="IPulseAudio"/> adapter: the single owner of <c>libpulse</c> and of libc's <c>gettimeofday</c> and
+/// <c>setenv</c> in the native owner table. Its <c>LibraryImport</c> declarations are its own private members. It is <c>internal</c> with a
 /// <c>private</c> constructor and handed out only as its interface.
 /// </summary>
 internal sealed partial class PulseAudio : IPulseAudio
@@ -30,6 +30,17 @@ internal sealed partial class PulseAudio : IPulseAudio
         }
 
         return time.Add(later);
+    }
+
+    /// <inheritdoc />
+    public void SetEnvironment(string name, string value)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(name);
+        ArgumentNullException.ThrowIfNull(value);
+        if (SetEnv(name, value, 1) != 0)
+        {
+            throw new InvalidOperationException($"setenv {name} failed.");
+        }
     }
 
     /// <inheritdoc />
@@ -200,6 +211,10 @@ internal sealed partial class PulseAudio : IPulseAudio
     [LibraryImport("libc.so.6", EntryPoint = "gettimeofday")]
     [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
     private static partial int GetTimeOfDay(out PulseTimeValue time, nint zone);
+
+    [LibraryImport("libc.so.6", EntryPoint = "setenv", StringMarshalling = StringMarshalling.Utf8)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    private static partial int SetEnv(string name, string value, int overwrite);
 
     [LibraryImport(Library, EntryPoint = "pa_threaded_mainloop_new")]
     [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]

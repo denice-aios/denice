@@ -125,7 +125,7 @@ internal static unsafe class SpeechRedirection
             throw new InvalidOperationException("AVSpeechSynthesizer dispatch does not reach the speech replacement.");
         }
 
-        AudioDiagnostics.Note($"replaced {replaced} AVSpeechSynthesizer method entries");
+        AudioTrace.Note($"replaced {replaced} AVSpeechSynthesizer method entries");
         proxy = CreateProxyDelegate();
         bufferBlock = GlobalBlock((nint)(delegate* unmanaged<nint, nint, void>)&OnBuffer);
         markerBlock = GlobalBlock((nint)(delegate* unmanaged<nint, nint, void>)&OnMarkers);
@@ -261,8 +261,7 @@ internal static unsafe class SpeechRedirection
         return block;
     }
 
-    [System.Diagnostics.Conditional("DENICE_AUDIO_DIAGNOSTICS")]
-    private static void Mark(string point) => AudioDiagnostics.Note($"timing {point} host={Media.HostNanoseconds()}");
+    private static void Mark(string point) => AudioTrace.Note($"timing {point} host={Media.HostNanoseconds()}");
 
     private static bool Record(Exception error) => mixer is { } owner && owner.Failures.Record(CallbackSites.SpeechHook, error);
 
@@ -365,7 +364,7 @@ internal static unsafe class SpeechRedirection
                 }
 
                 _ = Send(cancelled, ReleaseSelector);
-                AudioDiagnostics.Note("speech stopped");
+                AudioTrace.Note("speech stopped");
             }
 
             return 1;
@@ -453,7 +452,7 @@ internal static unsafe class SpeechRedirection
         else if (utterance != 0)
         {
             finishTarget = utteranceBase + utteranceFrames;
-            AudioDiagnostics.Note($"rendered {sourceFrames} speech frames at {sourceRate} Hz into {utteranceFrames} mixer frames");
+            AudioTrace.Note($"rendered {sourceFrames} speech frames at {sourceRate} Hz into {utteranceFrames} mixer frames");
         }
 
         if (finishTarget < 0 && Pending.TryDequeue(out var next))
@@ -547,7 +546,7 @@ internal static unsafe class SpeechRedirection
         int late = ReplaceAll();
         if (late > 0)
         {
-            AudioDiagnostics.Note($"re-applied {late} AVSpeechSynthesizer entries after a late category");
+            AudioTrace.Note($"re-applied {late} AVSpeechSynthesizer entries after a late category");
         }
 
         // Deliver Chromium's delegate events once the mixer has played up to them.

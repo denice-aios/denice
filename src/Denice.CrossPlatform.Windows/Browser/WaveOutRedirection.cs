@@ -1,7 +1,6 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System.Runtime.InteropServices;
-using Denice.CrossPlatform.Browser;
 using Denice.Desktop.Audio;
 
 namespace Denice.CrossPlatform.Windows.Browser;

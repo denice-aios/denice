@@ -43,6 +43,7 @@ public class MacNativeOwnerRowsTests
     [InlineData(NativeOwners.CoreMedia, "CMClockGetHostTimeClock", Native, "ICoreMedia")]
     [InlineData(NativeOwners.CoreMedia, "CMSampleBufferCreateReady", Native, "ICoreMedia")]
     [InlineData(NativeOwners.LibObjC, "objc_msgSendSuper", Native, "IObjectiveCRuntime")]
+    [InlineData(NativeOwners.Foundation, "NSLog", Native, "IObjectiveCRuntime")]
     [InlineData(NativeOwners.Metal, "MTLCreateSystemDefaultDevice", Desktop, "IMetalWindow")]
     [InlineData(NativeOwners.QuartzCore, "", Desktop, "IMetalWindow")]
     [InlineData(NativeOwners.IOSurface, "", Desktop, "IMetalWindow")]
@@ -69,6 +70,7 @@ public class MacNativeOwnerRowsTests
     [InlineData(NativeOwners.AppKit, "NSApplication")]
     [InlineData(NativeOwners.AVFoundation, "AVSpeechSynthesizer")]
     [InlineData(NativeOwners.CoreVideo, "CVPixelBufferRelease")]
+    [InlineData(NativeOwners.Foundation, "NSStringFromClass")]
     public void AnUnlistedSymbolOfAnUmbrellaOrSharedLibrary_HasNoMacOwnerYet(string library, string symbol) =>
         Assert.Null(NativeOwners.Resolve(library, symbol));
 
@@ -107,7 +109,6 @@ public class MacNativeOwnerRowsTests
 
     [Theory]
     [InlineData("/System/Library/Frameworks/AudioToolbox.framework/AudioToolbox", "AudioOutputUnitStart", PerOs + ".Browser")]
-    [InlineData("/System/Library/Frameworks/Foundation.framework/Foundation", "NSLog", PerOs + ".Desktop")]
     public async Task TheHardwareAssembly_NoLongerInheritsThePerOsLists(string library, string entryPoint, string perOsArea)
     {
         // Each of these is on Denice.CrossPlatform.MacOS's DesktopNativeInterop list (still legal in its Desktop/Browser

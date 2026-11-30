@@ -36,7 +36,10 @@
        normal builds compile none of Browser/Proof: the proof's call log, speech sink and speech burst timing stay
        proof-only (production-audio-core: the interception is normal-build Browser code). The redirected streams' queue is
        in Denice.Desktop; PCM arithmetic and ALSA pacing are normal-build code under Browser/Shared, which the Windows proof
-       links too. -->
+       links too. The proof tests install the call log as the redirection's trace probe (Denice.Desktop's AudioTrace) and
+       add the proof's CEF switches with a proof IChromiumHost decorator. No code tests the proof symbol: it only scopes
+       the analyzer's proof import allowance (DesktopNativeInterop) until the proof's native calls move to owners (step 11,
+       part 2). -->
   <PropertyGroup Condition="'$(DeniceAudioRedirectionProof)' == 'true'">
     <DefineConstants>$(DefineConstants);DENICE_AUDIO_REDIRECTION_PROOF</DefineConstants>
   </PropertyGroup>

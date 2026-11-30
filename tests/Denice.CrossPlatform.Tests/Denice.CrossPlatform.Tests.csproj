@@ -54,6 +54,7 @@
     <Compile Remove="MixerHarness.MacOS.cs" />
     <Compile Remove="BrowserAudioFixture.MacOS.cs" />
     <Compile Remove="StreamRateConverterTests.MacOS.cs" />
+    <Compile Remove="MacNativeOwnersTests.MacOS.cs" />
     <Compile Remove="FakeAudioInput.MacOS.cs" />
     <Compile Remove="FakeCocoaEvent.MacOS.cs" />
     <Compile Remove="FakeCocoaEventLoop.MacOS.cs" />
@@ -88,7 +89,7 @@
   <ItemGroup Condition="'$(DeniceAudioRedirectionProof)' != 'true' or $(DenicePlatformRid.StartsWith('osx')) or ('$(DenicePlatformRid)' == '' and $([MSBuild]::IsOSPlatform('OSX')))">
     <Compile Remove="AudioProof/AudioProofDriver.cs;AudioProof/AudioProofReport.cs;AudioProof/LoopbackPageServer.cs" />
     <Compile Remove="AudioRedirectionProofTests.*.cs" />
-    <Compile Remove="AudioRedirectionTtsExtensionTests.Linux.cs" />
+    <Compile Remove="AudioRedirectionTtsExtensionTests.Linux.cs;ProofChromiumHost.Linux.cs" />
   </ItemGroup>
   <!-- The DevTools client also starts the page tones of the Linux GPU desktop-recording fixture and of the macOS recovery-audio
        fixture with a user gesture. -->
@@ -118,7 +119,7 @@
     <!-- The Linux page speech proof of the production speech bridge with the stub engine: Linux proof builds only. Its stub
          engine, mix read-back, verdicts and evidence under AudioProof/TtsExtension and Speech are pure and compile, with
          their tests, on every leg. -->
-    <Compile Remove="AudioRedirectionTtsExtensionTests.Linux.cs" />
+    <Compile Remove="AudioRedirectionTtsExtensionTests.Linux.cs;ProofChromiumHost.Linux.cs" />
   </ItemGroup>
   <ItemGroup Condition="'$(DeniceAudioRedirectionProof)' == 'true' and !$(DenicePlatformRid.StartsWith('win'))">
     <Compile Remove="AudioRedirectionProofTests.Windows.cs" />

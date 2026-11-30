@@ -321,20 +321,14 @@ internal static unsafe partial class AudioOutputRedirection
         *(nint*)slot = replacement;
         _ = VmProtect(task, page, 0x4000, 0, 0x1);
         replacedSlots++;
-        AudioDiagnostics.Note($"replaced {name} at 0x{slot:x} (was 0x{original:x})");
+        AudioTrace.Note($"replaced {name} at 0x{slot:x} (was 0x{original:x})");
     }
 
-    [System.Diagnostics.Conditional("DENICE_AUDIO_DIAGNOSTICS")]
-    private static void Timed(string what, nint unit, RedirectedStream? stream)
-    {
-#if DENICE_AUDIO_DIAGNOSTICS
-        // Diagnostic timing on Chromium's control thread: host time, completed cycles and the cycle in progress, if any.
-        long completed = mixer?.Cycles ?? -1;
-        long started = cycle?.CycleStarted ?? -1;
-        string pulls = stream is null ? string.Empty : $" firstPull={stream.FirstPullCycle} lastPull={stream.LastPullCycle} firstSound={stream.FirstSoundCycle}@{stream.FirstSoundFrame} lastSound={stream.LastSoundCycle}@{stream.LastSoundFrameEnd}";
-        AudioDiagnostics.Note($"DENICE-ICPT-EVENT {what} unit=0x{unit:x} device={stream?.Device ?? 0} host={Native.CoreMedia.Shared.HostNanoseconds()} completedCycles={completed} cycleInProgress={(started >= completed ? started : -1)}{pulls}");
-#endif
-    }
+    /// <summary>Hands a timed control-thread event to the audio diagnostics probe; a normal build has none.</summary>
+    /// <param name="what">The event.</param>
+    /// <param name="unit">The HAL output unit.</param>
+    /// <param name="stream">The unit's stream, or null.</param>
+    private static void Timed(string what, nint unit, RedirectedStream? stream) => MacAudioDiagnostics.Probe?.OnControl(what, unit, stream, mixer);
 
     private static void PrepareConverter(RedirectedStream stream)
     {
@@ -359,7 +353,7 @@ internal static unsafe partial class AudioOutputRedirection
             Refuse($"A browser audio stream's channel layout is not understood ({layout}); its first two channels are played as left and right.");
         }
 
-        AudioDiagnostics.Note($"converter for device {stream.Device}: {stream.Format.SampleRate} Hz, {stream.Format.ChannelsPerFrame} channels, resamples={stream.Converter.Resamples}, prime leading/trailing={stream.Converter.PrimeLeadingFrames}/{stream.Converter.PrimeTrailingFrames}");
+        AudioTrace.Note($"converter for device {stream.Device}: {stream.Format.SampleRate} Hz, {stream.Format.ChannelsPerFrame} channels, resamples={stream.Converter.Resamples}, prime leading/trailing={stream.Converter.PrimeLeadingFrames}/{stream.Converter.PrimeTrailingFrames}");
     }
 
     private static uint[] ReadChannelLabels(void* data, uint size)
@@ -417,7 +411,7 @@ internal static unsafe partial class AudioOutputRedirection
                     unitsTracked++;
                 }
 
-                AudioDiagnostics.Note($"tracked CEF HAL output unit 0x{*instance:x}");
+                AudioTrace.Note($"tracked CEF HAL output unit 0x{*instance:x}");
             }
         }
         catch (Exception error) when (Record(error))
@@ -454,7 +448,7 @@ internal static unsafe partial class AudioOutputRedirection
             if (stream is not null && property == ChannelLayoutProperty && scope == 1 && data != null && size >= 12)
             {
                 stream.ChannelLabels = ReadChannelLabels(data, size);
-                AudioDiagnostics.Note($"unit 0x{unit:x} channel labels [{string.Join(", ", stream.ChannelLabels)}]");
+                AudioTrace.Note($"unit 0x{unit:x} channel labels [{string.Join(", ", stream.ChannelLabels)}]");
             }
             else if (stream is not null && property == StreamFormatProperty && scope == 1 && data != null)
             {
@@ -473,12 +467,12 @@ internal static unsafe partial class AudioOutputRedirection
                     Join(stream);
                 }
 
-                AudioDiagnostics.Note($"unit 0x{unit:x} format {format.SampleRate} Hz, flags 0x{format.Flags:x}, {format.ChannelsPerFrame} channels, {format.BitsPerChannel} bits");
+                AudioTrace.Note($"unit 0x{unit:x} format {format.SampleRate} Hz, flags 0x{format.Flags:x}, {format.ChannelsPerFrame} channels, {format.BitsPerChannel} bits");
             }
             else if (stream is not null && property == CurrentDeviceProperty && data != null)
             {
                 stream.Device = *(uint*)data;
-                AudioDiagnostics.Note($"unit 0x{unit:x} device {stream.Device}");
+                AudioTrace.Note($"unit 0x{unit:x} device {stream.Device}");
             }
         }
         catch (Exception error) when (Record(error))
@@ -513,7 +507,7 @@ internal static unsafe partial class AudioOutputRedirection
                     startsRedirected++;
                 }
 
-                AudioDiagnostics.Note($"redirected start of unit 0x{unit:x} (device {stream.Device}, {stream.Format.SampleRate} Hz)");
+                AudioTrace.Note($"redirected start of unit 0x{unit:x} (device {stream.Device}, {stream.Format.SampleRate} Hz)");
                 return 0;
             }
         }
@@ -545,7 +539,7 @@ internal static unsafe partial class AudioOutputRedirection
                 Timed("stop-before-unregister", unit, stream);
                 Leave(stream);
                 Timed("stop-after-unregister", unit, stream);
-                AudioDiagnostics.Note($"redirected stop of unit 0x{unit:x}");
+                AudioTrace.Note($"redirected stop of unit 0x{unit:x}");
                 return 0;
             }
         }

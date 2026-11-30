@@ -3,8 +3,9 @@
 namespace Denice.CrossPlatform.Linux.Native;
 
 /// <summary>
-/// DENICE's own PulseAudio client (<c>libpulse</c>) and the wall clock libpulse schedules on (libc <c>gettimeofday</c>):
-/// the one owner of both in the native owner table. The imports resolve through the runtime's own library loading, not
+/// DENICE's own PulseAudio client (<c>libpulse</c>), the wall clock libpulse schedules on (libc <c>gettimeofday</c>) and the
+/// native environment the audio clients Chromium loads read their server addresses from (libc <c>setenv</c>): the one
+/// owner of these in the native owner table. The imports resolve through the runtime's own library loading, not
 /// through libcef.so's redirected <c>dlsym</c>, so they always reach the real library. Each call is one libpulse function
 /// with the same arguments; callbacks are unmanaged function addresses with their userdata.
 /// </summary>
@@ -18,6 +19,15 @@ internal interface IPulseAudio
     /// <returns>The time.</returns>
     /// <exception cref="InvalidOperationException">gettimeofday failed.</exception>
     PulseTimeValue Now(ulong later);
+
+    /// <summary>
+    /// Sets a variable in the native environment (libc <c>setenv</c>, overwriting), which the native audio clients loaded
+    /// into this process read: libspeechd, for one, reads SPEECHD_ADDRESS there, not in the managed environment.
+    /// </summary>
+    /// <param name="name">The variable.</param>
+    /// <param name="value">Its value.</param>
+    /// <exception cref="InvalidOperationException">setenv failed.</exception>
+    void SetEnvironment(string name, string value);
 
     /// <summary>Creates a threaded mainloop (<c>pa_threaded_mainloop_new</c>).</summary>
     /// <returns>The mainloop.</returns>

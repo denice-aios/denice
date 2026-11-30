@@ -38,6 +38,9 @@ internal static partial class NativeOwners
     /// <summary>The AVFoundation framework.</summary>
     internal const string AVFoundation = Frameworks + "AVFoundation.framework/AVFoundation";
 
+    /// <summary>The Foundation framework.</summary>
+    internal const string Foundation = Frameworks + "Foundation.framework/Foundation";
+
     private const string Frameworks = "/System/Library/Frameworks/";
     private const string NativeNamespace = CrossPlatformBoundary.MacOsNativeName;
     private const string DesktopNamespace = CrossPlatformBoundary.MacOsHardwareName + ".Desktop";
@@ -68,6 +71,7 @@ internal static partial class NativeOwners
             NativeOwnerEntry.WholeLibrary(LibObjC, objectiveCRuntime),
             NativeOwnerEntry.WholeLibrary(CoreFoundation, coreFoundation),
             NativeOwnerEntry.Family(LibSystem, nativeMemory, "memmove"),
+            NativeOwnerEntry.Family(Foundation, objectiveCRuntime, "NSLog"),
             NativeOwnerEntry.WholeLibrary(CoreMedia, OwnerRow.Of(NativeNamespace, "ICoreMedia", inMacOsNative)),
             NativeOwnerEntry.WholeLibrary(Metal, metalWindow),
             NativeOwnerEntry.WholeLibrary(QuartzCore, metalWindow),

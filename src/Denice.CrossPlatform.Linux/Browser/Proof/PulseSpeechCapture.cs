@@ -14,11 +14,11 @@ namespace Denice.CrossPlatform.Linux.Browser;
 /// Page speech on Linux: a DENICE null sink, denice_speech_&lt;pid&gt;, that a DENICE-private speech-dispatcher plays to
 /// (its configuration names the sink in AudioPulseDevice), and a DENICE record stream on that sink's monitor whose
 /// 48 kHz mono samples the mixer adds to both channels. Stale denice_speech_* sinks from earlier runs are unloaded
-/// first; the sink is unloaded on disposal. SPEECHD_ADDRESS is set with libc setenv, so Chromium's libspeechd, which
-/// reads the native environment, connects to the private daemon.
+/// first; the sink is unloaded on disposal. SPEECHD_ADDRESS is set in the native environment (IPulseAudio), so Chromium's
+/// libspeechd, which reads the native environment, connects to the private daemon.
 /// </summary>
 [System.Diagnostics.CodeAnalysis.SuppressMessage("Security", "S6640", Justification = "Audio redirection proof: libpulse callbacks exchange unmanaged buffers.")]
-internal sealed unsafe partial class PulseSpeechCapture : IRedirectedSource, IDisposable
+internal sealed unsafe class PulseSpeechCapture : IRedirectedSource, IDisposable
 {
     private const string SinkPrefix = "denice_speech_";
     private static readonly IPulseAudio Pulse = PulseAudio.Shared;
@@ -87,7 +87,7 @@ internal sealed unsafe partial class PulseSpeechCapture : IRedirectedSource, IDi
         if (_module != uint.MaxValue)
         {
             Unload(_module);
-            AudioProofLog.Note($"unloaded speech sink {Sink} (module {_module})");
+            AudioProofLog.Shared.Note($"unloaded speech sink {Sink} (module {_module})");
             _module = uint.MaxValue;
         }
 
@@ -118,12 +118,8 @@ internal sealed unsafe partial class PulseSpeechCapture : IRedirectedSource, IDi
     /// <param name="socketPath">The daemon's unix socket.</param>
     internal static void UseSpeechAddress(string socketPath)
     {
-        if (SetEnvironment("SPEECHD_ADDRESS", "unix_socket:" + socketPath, 1) != 0)
-        {
-            throw new InvalidOperationException("setenv SPEECHD_ADDRESS failed.");
-        }
-
-        AudioProofLog.Note("SPEECHD_ADDRESS=unix_socket:" + socketPath);
+        Pulse.SetEnvironment("SPEECHD_ADDRESS", "unix_socket:" + socketPath);
+        AudioProofLog.Shared.Note("SPEECHD_ADDRESS=unix_socket:" + socketPath);
     }
 
     /// <summary>
@@ -131,9 +127,6 @@ internal sealed unsafe partial class PulseSpeechCapture : IRedirectedSource, IDi
     /// backlog captured before the source joined it (a full queue of earlier silence measured as a 2.8 s speech lag).
     /// </summary>
     internal void Arm() => _armed = true;
-
-    [LibraryImport("libc.so.6", EntryPoint = "setenv", StringMarshalling = StringMarshalling.Utf8)]
-    private static partial int SetEnvironment(string name, string value, int overwrite);
 
     [UnmanagedCallersOnly]
     private static void ModuleListed(nint context, nint info, int last, nint userdata)
@@ -192,7 +185,7 @@ internal sealed unsafe partial class PulseSpeechCapture : IRedirectedSource, IDi
         foreach (uint stale in _modules)
         {
             Unload(stale);
-            AudioProofLog.Note($"unloaded stale speech sink module {stale}");
+            AudioProofLog.Shared.Note($"unloaded stale speech sink module {stale}");
         }
     }
 
@@ -207,7 +200,7 @@ internal sealed unsafe partial class PulseSpeechCapture : IRedirectedSource, IDi
             throw new InvalidOperationException("The speech sink did not load.");
         }
 
-        AudioProofLog.Note($"loaded speech sink {Sink} (module {_module})");
+        AudioProofLog.Shared.Note($"loaded speech sink {Sink} (module {_module})");
     }
 
     private void Unload(uint module)
@@ -230,7 +223,7 @@ internal sealed unsafe partial class PulseSpeechCapture : IRedirectedSource, IDi
             }
         });
         _connection.WaitUntil(() => Pulse.StreamGetState(_stream) == PulseNative.StreamReady, _clock, "the speech monitor stream");
-        AudioProofLog.Note($"recording {Sink}.monitor into the mixer");
+        AudioProofLog.Shared.Note($"recording {Sink}.monitor into the mixer");
     }
 
     private void Drain(nint stream)

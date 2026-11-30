@@ -106,14 +106,14 @@ internal static unsafe class AlsaRedirection
     private static int Refuse(nint pcm, string call)
     {
         // The hw/sw parameter path was not in Chromium's measured sequence; on a DENICE handle it is refused, not emulated.
-        AudioTrace.AlsaCall(pcm, call + " refused");
+        AudioTrace.Call(pcm, call + " refused");
         Report($"Chromium called {call} on a redirected ALSA handle; DENICE answers only the measured snd_pcm_set_params sequence.");
         return Invalid;
     }
 
     private static int Control(nint pcm, string call, Func<AlsaPlaybackStream, int> own)
     {
-        AudioTrace.AlsaCall(pcm, call);
+        AudioTrace.Call(pcm, call);
         return Find(pcm) is { } stream ? own(stream) : ((delegate* unmanaged<nint, int>)Original("snd_pcm_" + call))(pcm);
     }
 
@@ -136,7 +136,7 @@ internal static unsafe class AlsaRedirection
             AudioTrace.Note($"snd_pcm_open {device} capture mode={mode} -> {real} (real libasound)");
             if (real == 0)
             {
-                AudioTrace.AlsaCall(*pcm, "open", device + ",capture");
+                AudioTrace.Call(*pcm, "open", $"{device},capture");
             }
 
             return real;
@@ -149,8 +149,8 @@ internal static unsafe class AlsaRedirection
         }
 
         *pcm = playback.Handle;
-        AudioTrace.AlsaDeniceHandle(playback.Handle);
-        AudioTrace.AlsaCall(playback.Handle, "open", $"{device},playback,mode={mode}");
+        AudioTrace.OwnHandle(playback.Handle);
+        AudioTrace.Call(playback.Handle, "open", $"{device},playback,mode={mode}");
         AudioTrace.Count("redirected ALSA playback opens");
         AudioTrace.Note($"snd_pcm_open {device} playback mode={mode} -> DENICE handle 0x{playback.Handle:x}");
         return 0;
@@ -159,7 +159,7 @@ internal static unsafe class AlsaRedirection
     [UnmanagedCallersOnly]
     private static int SetParams(nint pcm, int format, int access, uint channels, uint rate, int resample, uint latency)
     {
-        AudioTrace.AlsaCall(pcm, "set_params", $"format={format},access={access},channels={channels},rate={rate},resample={resample},latency={latency}us");
+        AudioTrace.Call(pcm, "set_params", $"format={format},access={access},channels={channels},rate={rate},resample={resample},latency={latency}us");
         if (Find(pcm) is not { } stream)
         {
             return ((delegate* unmanaged<nint, int, int, uint, uint, int, uint, int>)Original("snd_pcm_set_params"))(pcm, format, access, channels, rate, resample, latency);
@@ -214,7 +214,7 @@ internal static unsafe class AlsaRedirection
     [UnmanagedCallersOnly]
     private static int CloseHandle(nint pcm)
     {
-        AudioTrace.AlsaCall(pcm, "close", string.Empty);
+        AudioTrace.Call(pcm, "close", string.Empty);
         AlsaPlaybackStream? stream = null;
         try
         {
@@ -246,14 +246,14 @@ internal static unsafe class AlsaRedirection
     [UnmanagedCallersOnly]
     private static long AvailUpdate(nint pcm)
     {
-        AudioTrace.AlsaCall(pcm, "avail_update");
+        AudioTrace.Call(pcm, "avail_update");
         return Find(pcm) is { } stream ? stream.Available : ((delegate* unmanaged<nint, long>)Original("snd_pcm_avail_update"))(pcm);
     }
 
     [UnmanagedCallersOnly]
     private static long WriteInterleaved(nint pcm, nint buffer, ulong frames)
     {
-        AudioTrace.AlsaCall(pcm, "writei");
+        AudioTrace.Call(pcm, "writei");
         if (Find(pcm) is not { } stream)
         {
             return ((delegate* unmanaged<nint, nint, ulong, long>)Original("snd_pcm_writei"))(pcm, buffer, frames);
@@ -279,7 +279,7 @@ internal static unsafe class AlsaRedirection
     [UnmanagedCallersOnly]
     private static int Delay(nint pcm, long* delay)
     {
-        AudioTrace.AlsaCall(pcm, "delay");
+        AudioTrace.Call(pcm, "delay");
         if (Find(pcm) is not { } stream)
         {
             return ((delegate* unmanaged<nint, long*, int>)Original("snd_pcm_delay"))(pcm, delay);
@@ -292,7 +292,7 @@ internal static unsafe class AlsaRedirection
     [UnmanagedCallersOnly]
     private static int Recover(nint pcm, int error, int silent)
     {
-        AudioTrace.AlsaCall(pcm, "recover", error.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        AudioTrace.Call(pcm, "recover", $"{error}");
         if (Find(pcm) is not { } stream)
         {
             return ((delegate* unmanaged<nint, int, int, int>)Original("snd_pcm_recover"))(pcm, error, silent);

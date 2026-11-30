@@ -6,7 +6,8 @@ namespace Denice.CrossPlatform.MacOS.Native;
 /// The Objective-C runtime (<c>libobjc</c>): class and selector lookup, and every <c>objc_msgSend</c> shape the macOS
 /// adapters send. It is the one owner of <c>libobjc</c> in the native owner table, so every Objective-C message — to Metal,
 /// Core Animation, AppKit, AVFoundation or Foundation — goes through it. Each overload is one native call signature; the
-/// receiver is a raw reference (borrowed or autoreleased) or a <see cref="RetainedObject"/> (owned).
+/// receiver is a raw reference (borrowed or autoreleased) or a <see cref="RetainedObject"/> (owned). It also owns
+/// Foundation's <c>NSLog</c>, which logs an <c>NSString</c> it creates.
 /// </summary>
 internal interface IObjectiveCRuntime
 {
@@ -38,6 +39,10 @@ internal interface IObjectiveCRuntime
     /// <param name="text">The text.</param>
     /// <returns>The string.</returns>
     nint NewString(string text);
+
+    /// <summary>Writes one line to the system log (Foundation <c>NSLog</c>), exactly as given: no format substitution.</summary>
+    /// <param name="text">The line.</param>
+    void Log(string text);
 
     /// <summary>Creates an autoreleased <c>NSNumber</c>.</summary>
     /// <param name="value">The value.</param>

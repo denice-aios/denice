@@ -28,7 +28,13 @@ public sealed class AudioRedirectionProofTests
 
     /// <summary>Initializes a new instance of the <see cref="AudioRedirectionProofTests"/> class.</summary>
     /// <param name="output">The evidence log.</param>
-    public AudioRedirectionProofTests(ITestOutputHelper output) => _output = output;
+    public AudioRedirectionProofTests(ITestOutputHelper output)
+    {
+        _output = output;
+
+        // The redirection reports its calls to the proof log from the browser's creation on.
+        AudioProofLog.Install();
+    }
 
     [Fact]
     [Trait("Category", "AudioRedirectionProof")]
@@ -80,7 +86,7 @@ public sealed class AudioRedirectionProofTests
         }
 
         facts["redirectedStreamsOpenAfterShutdown"] = PulseRedirection.OpenStreams + AlsaRedirection.OpenStreams;
-        facts["alsaSequences"] = AlsaCallLog.Report;
+        facts["alsaSequences"] = AudioProofLog.Shared.HandleReport;
         Verify(services, directory, evidence, core, facts, server);
     }
 
@@ -226,7 +232,8 @@ public sealed class AudioRedirectionProofTests
         // separate CEF's own behaviour in the container from the redirection's.
         bool baseline = string.Equals(services.Environment.GetEnvironmentVariable("DENICE_AUDIO_PROOF_BASELINE"), "1", StringComparison.Ordinal);
         facts["baseline"] = baseline;
-        IPlatformBrowser browser = baseline ? LinuxChromiumHost.CreateBrowser() : LinuxChromiumHost.CreateBrowser(audio, NoPageSpeech.Instance);
+        var host = new ProofChromiumHost(LinuxChromiumHost.CreateHost(), NoPageSpeech.Instance);
+        IPlatformBrowser browser = baseline ? LinuxChromiumHost.CreateBrowser(host) : LinuxChromiumHost.CreateBrowser(host, audio, NoPageSpeech.Instance);
         AudioProofDriver.Evidence evidence = AudioProofDriver.Run(services, browser, core, Path.Combine(directory, "cache"), "denice_explicit", text => Stage(services, directory, text), () => Register(core, speech));
         if (speech is not null)
         {
@@ -253,12 +260,12 @@ public sealed class AudioRedirectionProofTests
         Assert.Null(core.Failure);
         if (server)
         {
-            Assert.Equal(0, AudioProofLog.Counter("real playback connects"));
-            Assert.True(AudioProofLog.Counter("redirected playback connects") > 0, "Chromium's playback streams must be redirected.");
+            Assert.Equal(0, AudioProofLog.Shared.Counter("real playback connects"));
+            Assert.True(AudioProofLog.Shared.Counter("redirected playback connects") > 0, "Chromium's playback streams must be redirected.");
         }
         else
         {
-            Assert.True(AudioProofLog.Counter("redirected ALSA playback opens") > 0, "Chromium's ALSA playback must be redirected.");
+            Assert.True(AudioProofLog.Shared.Counter("redirected ALSA playback opens") > 0, "Chromium's ALSA playback must be redirected.");
         }
     }
 
@@ -267,6 +274,6 @@ public sealed class AudioRedirectionProofTests
         // Kept on disk at every stage, so a run that ends the test host still shows how far it got.
         _output.WriteLine(text);
         _progress.Add(text);
-        services.FileSystem.GetFileWriter().WriteAllText(Path.Combine(directory, "progress.log"), string.Join('\n', _progress) + "\n\n" + AudioProofLog.Events);
+        services.FileSystem.GetFileWriter().WriteAllText(Path.Combine(directory, "progress.log"), string.Join('\n', _progress) + "\n\n" + AudioProofLog.Shared.Events);
     }
 }

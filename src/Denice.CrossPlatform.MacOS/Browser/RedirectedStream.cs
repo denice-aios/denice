@@ -52,26 +52,6 @@ internal sealed unsafe class RedirectedStream : IRedirectedSource, IDisposable
     /// <summary>Gets or sets where the stream is in its lifetime.</summary>
     internal StreamState State { get; set; }
 
-#if DENICE_AUDIO_DIAGNOSTICS
-    /// <summary>Gets or sets the mixer cycle of the first pull, or -1; written only by the render thread.</summary>
-    internal long FirstPullCycle { get; set; } = -1;
-
-    /// <summary>Gets or sets the mixer cycle of the latest pull, or -1.</summary>
-    internal long LastPullCycle { get; set; } = -1;
-
-    /// <summary>Gets or sets the first mixer cycle whose pulled samples were not all zero, or -1.</summary>
-    internal long FirstSoundCycle { get; set; } = -1;
-
-    /// <summary>Gets or sets the latest mixer cycle whose pulled samples were not all zero, or -1.</summary>
-    internal long LastSoundCycle { get; set; } = -1;
-
-    /// <summary>Gets or sets the frame within that cycle where the stream's first non-zero sample sits, or -1.</summary>
-    internal int FirstSoundFrame { get; set; } = -1;
-
-    /// <summary>Gets or sets the frame within its last sounding cycle after which the stream's samples stayed zero.</summary>
-    internal int LastSoundFrameEnd { get; set; } = -1;
-#endif
-
     /// <summary>Gets or sets the Core Audio cycle whose AudioTimeStamp this stream's callback receives; set at registration.</summary>
     internal CoreAudioCycle? Cycle { get; set; }
 
@@ -187,47 +167,6 @@ internal sealed unsafe class RedirectedStream : IRedirectedSource, IDisposable
         }
     }
 
-    /// <summary>Records one pull for diagnostic builds; removed from normal builds. Render thread: plain stores only.</summary>
-    /// <param name="cycle">The mixer cycle.</param>
-    /// <param name="first">The first channel.</param>
-    /// <param name="second">The second channel.</param>
-    /// <param name="frames">The frames pulled.</param>
-    [System.Diagnostics.Conditional("DENICE_AUDIO_DIAGNOSTICS")]
-    [System.Diagnostics.CodeAnalysis.SuppressMessage("Performance", "CA1822", Justification = "Uses instance data in diagnostic builds (DeniceAudioDiagnostics); empty otherwise.")]
-    internal void NotePull(long cycle, float* first, float* second, int frames)
-    {
-#if DENICE_AUDIO_DIAGNOSTICS
-        int firstSound = -1;
-        int lastSound = -1;
-        for (int frame = 0; frame < frames; frame++)
-        {
-            if (first[frame] != 0 || second[frame] != 0)
-            {
-                lastSound = frame;
-                firstSound = firstSound < 0 ? frame : firstSound;
-            }
-        }
-
-        if (FirstPullCycle < 0)
-        {
-            FirstPullCycle = cycle;
-        }
-
-        LastPullCycle = cycle;
-        if (lastSound >= 0)
-        {
-            if (FirstSoundCycle < 0)
-            {
-                FirstSoundCycle = cycle;
-                FirstSoundFrame = firstSound;
-            }
-
-            LastSoundCycle = cycle;
-            LastSoundFrameEnd = lastSound + 1;
-        }
-#endif
-    }
-
     private static void Add(Span<float> left, Span<float> right, float* first, float* second, int frames)
     {
         for (int frame = 0; frame < frames; frame++)
@@ -236,6 +175,14 @@ internal sealed unsafe class RedirectedStream : IRedirectedSource, IDisposable
             right[frame] += second[frame];
         }
     }
+
+    /// <summary>Hands one pull to the audio diagnostics probe; a normal build has none. Render thread.</summary>
+    /// <param name="cycle">The mixer cycle.</param>
+    /// <param name="first">The first channel.</param>
+    /// <param name="second">The second channel.</param>
+    /// <param name="frames">The frames pulled.</param>
+    private void NotePull(long cycle, float* first, float* second, int frames) =>
+        MacAudioDiagnostics.Probe?.OnPull(this, cycle, new ReadOnlySpan<float>(first, frames), new ReadOnlySpan<float>(second, frames));
 
     /// <summary>The render callback and context Chromium registered.</summary>
     /// <param name="Procedure">The AURenderCallback.</param>

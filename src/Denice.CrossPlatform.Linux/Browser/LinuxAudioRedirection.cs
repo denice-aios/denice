@@ -98,13 +98,12 @@ internal static unsafe class LinuxAudioRedirection
         return Resolve(name, real);
     }
 
-    [Conditional("DENICE_AUDIO_REDIRECTION_PROOF")]
     private static void TraceLookup(string? name)
     {
         AudioTrace.Count("dlsym lookups by libcef");
         if (name is not null && (name.StartsWith("pa_", StringComparison.Ordinal) || name.StartsWith("spd_", StringComparison.Ordinal) || name.StartsWith("snd_", StringComparison.Ordinal)))
         {
-            AudioTrace.Count("dlsym " + name[..name.IndexOf('_', StringComparison.Ordinal)] + "_* lookups");
+            AudioTrace.Count($"dlsym {name[..name.IndexOf('_', StringComparison.Ordinal)]}_* lookups");
         }
     }
 }

@@ -49,7 +49,13 @@ public sealed class AudioRedirectionTtsExtensionTests
 
     /// <summary>Initializes a new instance of the <see cref="AudioRedirectionTtsExtensionTests"/> class.</summary>
     /// <param name="output">The evidence log.</param>
-    public AudioRedirectionTtsExtensionTests(ITestOutputHelper output) => _output = output;
+    public AudioRedirectionTtsExtensionTests(ITestOutputHelper output)
+    {
+        _output = output;
+
+        // The redirection reports its calls to the proof log from the browser's creation on.
+        AudioProofLog.Install();
+    }
 
     [Fact]
     [Trait("Category", "AudioRedirectionTtsExtension")]
@@ -103,7 +109,7 @@ public sealed class AudioRedirectionTtsExtensionTests
         Assert.True((bool)report["accept"]!, report["verdicts"]!.ToJsonString() + " " + report["reasons"]!.ToJsonString());
     }
 
-    private static long? PlaybackConnects(bool server) => server ? AudioProofLog.Counter("real playback connects") : null;
+    private static long? PlaybackConnects(bool server) => server ? AudioProofLog.Shared.Counter("real playback connects") : null;
 
     private static string Origin(Uri address) => address.GetLeftPart(UriPartial.Authority);
 
@@ -146,9 +152,9 @@ public sealed class AudioRedirectionTtsExtensionTests
         ["speechFramesQueued"] = core.SpeechFramesQueued,
         ["speechFramesMixed"] = core.SpeechFramesMixed,
         ["sinkErrors"] = evidence is null ? null : new JsonArray([.. evidence.Log.Errors.Select(error => JsonValue.Create(error))]),
-        ["redirectedPlaybackConnects"] = AudioProofLog.Counter("redirected playback connects"),
+        ["redirectedPlaybackConnects"] = AudioProofLog.Shared.Counter("redirected playback connects"),
         ["redirectedStreamsOpenAfterShutdown"] = PulseRedirection.OpenStreams + AlsaRedirection.OpenStreams,
-        ["counters"] = AudioProofLog.CounterReport,
+        ["counters"] = AudioProofLog.Shared.CounterReport,
         ["pageResult"] = Page(evidence),
     };
 
@@ -181,7 +187,7 @@ public sealed class AudioRedirectionTtsExtensionTests
             throw new InvalidOperationException("page speech did not attach: " + audio.Core.Failure);
         }
 
-        IPlatformBrowser browser = LinuxChromiumHost.CreateBrowser(audio, speech);
+        IPlatformBrowser browser = LinuxChromiumHost.CreateBrowser(new ProofChromiumHost(LinuxChromiumHost.CreateHost(), speech), audio, speech);
         return AudioProofDriver.Drive(services, browser, audio.Core, Path.Combine(directory, "cache"), first, text => Stage(services, directory, text), null, driving => Steps(driving, application, observer));
     }
 
@@ -260,7 +266,7 @@ public sealed class AudioRedirectionTtsExtensionTests
         }
 
         string failure = $"watchdog: the run did not finish within {Watchdog.TotalSeconds:F0} s; last stage: {last}";
-        var facts = new JsonObject { ["server"] = services.Environment.GetEnvironmentVariable("DENICE_AUDIO_SERVER"), ["extensionId"] = SpeechExtension.Id, ["counters"] = AudioProofLog.CounterReport };
+        var facts = new JsonObject { ["server"] = services.Environment.GetEnvironmentVariable("DENICE_AUDIO_SERVER"), ["extensionId"] = SpeechExtension.Id, ["counters"] = AudioProofLog.Shared.CounterReport };
         _ = TtsExtensionEvidence.Write(services, directory, TtsExtensionEvidence.Incomplete(observer, engine, failure, PlaybackConnects(server), Texts, Connection(observer)), facts);
         services.Environment.FailFast(failure);
     }
@@ -276,7 +282,7 @@ public sealed class AudioRedirectionTtsExtensionTests
             log = string.Join('\n', _progress);
         }
 
-        services.FileSystem.GetFileWriter().WriteAllText(Path.Combine(directory, "tts-progress.log"), log + "\n\n" + AudioProofLog.Events);
+        services.FileSystem.GetFileWriter().WriteAllText(Path.Combine(directory, "tts-progress.log"), log + "\n\n" + AudioProofLog.Shared.Events);
     }
 
     /// <summary>What the run observed about the extension's connection, filled in as the steps go.</summary>

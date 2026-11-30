@@ -55,7 +55,8 @@ internal static partial class NativeOwners
     private const string LinuxNativeNamespace = CrossPlatformBoundary.LinuxNativeName;
 
     // Each Linux GPU/media library has one owner in Denice.CrossPlatform.Linux.Hardware (DN0104's Linux libraries); X11,
-    // DENICE's own PulseAudio client with the wall clock it schedules on, and ALSA have theirs in
+    // DENICE's own PulseAudio client with the wall clock it schedules on and the native environment the audio clients
+    // Chromium loads read (setenv), and ALSA have theirs in
     // Denice.CrossPlatform.Linux.Native. Denice.CrossPlatform.Linux itself is not enforced yet (NativeOwnerRollout): it
     // keeps DesktopNativeInterop only for what still needs unsafe code (the ELF import rewriting) until the S6640 decision. The GStreamer owner loads the
     // packaged media libraries by the path its import resolver computes, so its row loads a packaged library. The rows are
@@ -84,7 +85,7 @@ internal static partial class NativeOwners
             NativeOwnerEntry.WholeLibrary(LibGlib, gstMedia),
             NativeOwnerEntry.WholeLibrary(LibX11, OwnerRow.Of(LinuxNativeNamespace, "IX11Display", inLinuxNative)),
             NativeOwnerEntry.WholeLibrary(LibPulse, pulseAudio),
-            NativeOwnerEntry.Family(LibC, pulseAudio, "gettimeofday"),
+            NativeOwnerEntry.Family(LibC, pulseAudio, "gettimeofday", "setenv"),
             NativeOwnerEntry.WholeLibrary(LibAsound, OwnerRow.Of(LinuxNativeNamespace, "IAlsaPcm", inLinuxNative)));
     }
 }

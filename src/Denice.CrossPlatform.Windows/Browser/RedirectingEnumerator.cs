@@ -1,7 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System.Runtime.InteropServices.Marshalling;
-using Denice.CrossPlatform.Browser;
+using Denice.Desktop.Audio;
 
 // S3251: the virtual endpoint hooks are implemented only by the redirection proof build; normal builds use the real endpoints.
 #pragma warning disable S3251
@@ -57,7 +57,7 @@ internal sealed unsafe partial class RedirectingEnumerator : IMMDeviceEnumerator
     public int GetDevice(nint id, nint* device)
     {
         string name = id == 0 ? string.Empty : new string((char*)id);
-        AudioTrace.Note("IMMDeviceEnumerator.GetDevice " + name);
+        AudioTrace.Note($"IMMDeviceEnumerator.GetDevice {name}");
         bool supplied = false;
         SupplyVirtualDevice(name, device, ref supplied);
         if (supplied)

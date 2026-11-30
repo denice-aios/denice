@@ -44,7 +44,7 @@ public sealed partial class AudioRedirectionProofTests
         JsonObject report = AudioProofReport.WriteReference(services, directory, evidence, facts);
         _output.WriteLine(report.ToJsonString());
         Assert.True(evidence.Results.ContainsKey("concurrent"), "The media-element case must run.");
-        Assert.Equal(0, AudioProofLog.Counter("DENICE IAudioClient activations"));
+        Assert.Equal(0, AudioProofLog.Shared.Counter("DENICE IAudioClient activations"));
         Assert.Equal(new MixerHarness.AudioFormat(2, MixerCore.SampleRate), evidence.Log.Format);
         Assert.True(errors is AudioProofScore.NoCaptureError or AudioProofScore.TeardownAfterCompleteCapture, $"{errors}: {string.Join("; ", evidence.Log.Errors)}");
 

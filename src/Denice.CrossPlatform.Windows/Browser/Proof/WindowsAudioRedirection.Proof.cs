@@ -1,7 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System.Runtime.InteropServices;
-using Denice.CrossPlatform.Browser;
+using Denice.Desktop.Audio;
 
 namespace Denice.CrossPlatform.Windows.Browser;
 
@@ -53,14 +53,14 @@ internal static unsafe partial class WindowsAudioRedirection
     [UnmanagedCallersOnly]
     private static int RoActivateInstance(nint classId, nint* instance)
     {
-        AudioTrace.Count("libcef RoActivateInstance " + ClassName(classId));
+        AudioTrace.Count($"libcef RoActivateInstance {ClassName(classId)}");
         return ((delegate* unmanaged<nint, nint*, int>)realRoActivateInstance)(classId, instance);
     }
 
     [UnmanagedCallersOnly]
     private static int RoGetActivationFactory(nint classId, Guid* iid, nint* factory)
     {
-        AudioTrace.Count("libcef RoGetActivationFactory " + ClassName(classId));
+        AudioTrace.Count($"libcef RoGetActivationFactory {ClassName(classId)}");
         return ((delegate* unmanaged<nint, Guid*, nint*, int>)realRoGetActivationFactory)(classId, iid, factory);
     }
 
@@ -68,7 +68,7 @@ internal static unsafe partial class WindowsAudioRedirection
     private static int ActivateAudioInterfaceAsync(nint path, Guid* iid, nint parameters, nint handler, nint* operation)
     {
         string device = path == 0 ? string.Empty : new string((char*)path);
-        AudioTrace.Count("libcef ActivateAudioInterfaceAsync " + *iid);
+        AudioTrace.Count($"libcef ActivateAudioInterfaceAsync {*iid}");
         AudioTrace.Note($"ActivateAudioInterfaceAsync {device} {*iid} passed through (not redirected by the proof)");
         return ((delegate* unmanaged<nint, Guid*, nint, nint, nint*, int>)realActivateAudioInterfaceAsync)(path, iid, parameters, handler, operation);
     }

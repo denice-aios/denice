@@ -250,6 +250,15 @@ public sealed unsafe class PulseRedirectionTests : IDisposable
         Assert.InRange(PulseAudio.Shared.Now(0).Seconds, 1_700_000_000, long.MaxValue);
     }
 
+    [Fact]
+    public void TheNativeEnvironmentTakesAVariableAndRefusesAnInvalidName()
+    {
+        PulseAudio.Shared.SetEnvironment("DENICE_NATIVE_ENVIRONMENT_TEST", "set");
+
+        Assert.Throws<InvalidOperationException>(() => PulseAudio.Shared.SetEnvironment("DENICE=INVALID", "set"));
+        Assert.Throws<ArgumentException>(() => PulseAudio.Shared.SetEnvironment(string.Empty, "set"));
+    }
+
     private static float Ramp(int index) => index * 1e-4f;
 
     private static void Remember(string name, nint real) => Assert.Equal(PulseRedirection.Replacements[name], LinuxAudioRedirection.Resolve(name, real));

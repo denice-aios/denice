@@ -5,9 +5,9 @@ using System.Runtime.InteropServices;
 namespace Denice.CrossPlatform.MacOS.Native;
 
 /// <summary>
-/// The owned <see cref="IObjectiveCRuntime"/> adapter: the single owner of <c>libobjc</c> in the native owner table. Its
-/// <c>LibraryImport</c> declarations are its own private members; every other class reaches the runtime through the
-/// interface. It is <c>internal</c> with a <c>private</c> constructor and handed out only as its interface.
+/// The owned <see cref="IObjectiveCRuntime"/> adapter: the single owner of <c>libobjc</c> and of Foundation's <c>NSLog</c>
+/// in the native owner table. Its <c>LibraryImport</c> declarations are its own private members; every other class
+/// reaches the runtime through the interface. It is <c>internal</c> with a <c>private</c> constructor and handed out only as its interface.
 /// </summary>
 internal sealed partial class ObjectiveCRuntime : IObjectiveCRuntime
 {
@@ -49,6 +49,15 @@ internal sealed partial class ObjectiveCRuntime : IObjectiveCRuntime
 
     /// <inheritdoc />
     public nint NewString(string text) => StringMessage(GetClass("NSString"), RegisterSelector("stringWithUTF8String:"), text);
+
+    /// <inheritdoc />
+    public void Log(string text)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+
+        // NSLog's argument is a format: each % is doubled so the line is written as given.
+        LogFormat(NewString(text.Replace("%", "%%", StringComparison.Ordinal)));
+    }
 
     /// <inheritdoc />
     public nint NewNumber(long value) => Message(GetClass("NSNumber"), RegisterSelector("numberWithLongLong:"), (nint)value);
@@ -189,6 +198,10 @@ internal sealed partial class ObjectiveCRuntime : IObjectiveCRuntime
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
         return name;
     }
+
+    [LibraryImport("/System/Library/Frameworks/Foundation.framework/Foundation", EntryPoint = "NSLog")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    private static partial void LogFormat(nint format);
 
     [LibraryImport(Library, EntryPoint = "objc_getClass", StringMarshalling = StringMarshalling.Utf8)]
     [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]

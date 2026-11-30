@@ -21,16 +21,15 @@ namespace Denice.CrossPlatform.MacOS.Desktop;
 internal sealed class MacDesktopHost : IDesktopHost
 {
     private readonly BrowserMixer _audio;
-#if DENICE_AUDIO_DIAGNOSTICS
-    private readonly MacAudioRedirection _redirection;
-#endif
 
     private MacDesktopHost(MacAudioRedirection redirection, BrowserMixer audio)
     {
+        if (MacAudioDiagnostics.Probe is { } diagnostics)
+        {
+            AudioTrace.Use(diagnostics);
+        }
+
         _audio = audio;
-#if DENICE_AUDIO_DIAGNOSTICS
-        _redirection = redirection;
-#endif
         Browser = MacChromiumHost.CreateBrowser(audio, redirection);
     }
 
@@ -57,16 +56,7 @@ internal sealed class MacDesktopHost : IDesktopHost
     /// <inheritdoc />
     public void ReleaseAudio()
     {
-#if DENICE_AUDIO_DIAGNOSTICS
-        // The diagnostics build (DeniceAudioDiagnostics) reports the browser audio after CEF shutdown.
-        MixerCore core = _audio.Core;
-        string mixer = string.Create(System.Globalization.CultureInfo.InvariantCulture, $"cycles={core.Cycles}, last cycle frames={core.LastCycleFrames}, registered={core.RegisteredSources}, speech queued/mixed={core.SpeechFramesQueued}/{core.SpeechFramesMixed}, failure={core.Failure ?? "none"}");
-        MacNative.LogProof(Native.ObjectiveCRuntime.Shared.NewString($"DENICE audio diagnostics after CefRuntime.Shutdown: {AudioOutputRedirection.Report}; speech: {SpeechRedirection.Report}; mixer: {mixer}; events: {AudioDiagnostics.Events}"));
-        foreach (string line in _redirection.Cycle.DescribeCycles(0, long.MaxValue))
-        {
-            MacNative.LogProof(Native.ObjectiveCRuntime.Shared.NewString(line));
-        }
-#endif
+        MacAudioDiagnostics.Probe?.Report(_audio.Core);
         _audio.Dispose();
     }
 

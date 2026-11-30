@@ -1,7 +1,6 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System.Runtime.InteropServices;
-using Denice.CrossPlatform.Browser;
 using Denice.CrossPlatform.Windows.Native;
 using Denice.Desktop.Audio;
 
@@ -75,7 +74,7 @@ internal static unsafe partial class WindowsAudioRedirection
     internal static int CreateInstance(RedirectionContext context, Guid* clsid, nint outer, uint classContext, Guid* iid, nint* instance)
     {
         Guid created = *clsid;
-        AudioTrace.Count("libcef CoCreateInstance " + created);
+        AudioTrace.Count($"libcef CoCreateInstance {created}");
         try
         {
             if (created == DeviceEnumerator)
@@ -103,7 +102,7 @@ internal static unsafe partial class WindowsAudioRedirection
     /// <param name="clsid">The class asked for.</param>
     internal static void CheckClassObject(RedirectionContext context, Guid clsid)
     {
-        AudioTrace.Count("libcef CoGetClassObject " + clsid);
+        AudioTrace.Count($"libcef CoGetClassObject {clsid}");
         if (clsid == DeviceEnumerator || clsid == SpVoice)
         {
             context.Refuse($"Chromium asked CoGetClassObject for {clsid}; that path is not redirected, so its audio would play outside the mix.");
@@ -114,7 +113,7 @@ internal static unsafe partial class WindowsAudioRedirection
     {
         if (cef.Slot(key) == 0)
         {
-            AudioTrace.Note("absent import " + key);
+            AudioTrace.Note($"absent import {key}");
             return;
         }
 

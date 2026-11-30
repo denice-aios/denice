@@ -2,7 +2,6 @@
 
 using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.Marshalling;
-using Denice.CrossPlatform.Browser;
 using Denice.Desktop.Audio;
 
 // S3251: the diagnostic hooks are implemented only by the redirection proof build.
@@ -143,7 +142,7 @@ internal sealed unsafe partial class WasapiRedirectedClient : IAudioClient, IAud
     public int Start()
     {
         _started = true;
-        AudioTrace.Note("IAudioClient.Start on " + _device);
+        AudioTrace.Note($"IAudioClient.Start on {_device}");
         return ComNative.Ok;
     }
 
@@ -179,14 +178,14 @@ internal sealed unsafe partial class WasapiRedirectedClient : IAudioClient, IAud
     {
         *service = 0;
         Guid asked = *iid;
-        AudioTrace.Count("IAudioClient.GetService " + asked);
+        AudioTrace.Count($"IAudioClient.GetService {asked}");
         if (asked == typeof(IAudioRenderClient).GUID || asked == typeof(IAudioClock).GUID)
         {
             *service = ComNative.Expose(this, asked);
             return ComNative.Ok;
         }
 
-        AudioTrace.Note("IAudioClient.GetService E_NOINTERFACE for " + asked);
+        AudioTrace.Note($"IAudioClient.GetService E_NOINTERFACE for {asked}");
         return ComNative.NoInterface;
     }
 

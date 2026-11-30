@@ -70,6 +70,7 @@ public class LinuxNativeOwnerRowsTests
     [InlineData(NativeOwners.LibPulse, "pa_stream_write", "IPulseAudio")]
     [InlineData(NativeOwners.LibPulse, "pa_threaded_mainloop_new", "IPulseAudio")]
     [InlineData(NativeOwners.LibC, "gettimeofday", "IPulseAudio")]
+    [InlineData(NativeOwners.LibC, "setenv", "IPulseAudio")]
     [InlineData(NativeOwners.LibAsound, "snd_pcm_writei", "IAlsaPcm")]
     public void EachLinuxNativeRow_ResolvesToItsOwnerInTheNativeAssembly(string library, string symbol, string owner)
     {
@@ -92,6 +93,7 @@ public class LinuxNativeOwnerRowsTests
     [InlineData(NativeOwners.LibX11, "XOpenDisplay", "IX11Display")]
     [InlineData(NativeOwners.LibPulse, "pa_stream_write", "IPulseAudio")]
     [InlineData(NativeOwners.LibC, "gettimeofday", "IPulseAudio")]
+    [InlineData(NativeOwners.LibC, "setenv", "IPulseAudio")]
     [InlineData(NativeOwners.LibAsound, "snd_pcm_writei", "IAlsaPcm")]
     public async Task TheOwnerClassInTheNativeAssembly_MayCallItsLibrary_AndNoOtherClassMay(string library, string entryPoint, string owner)
     {

@@ -53,13 +53,10 @@ internal static class DesktopNativeInterop
 
         string entryPoint = PInvoke.EntryPointOf(method, import);
 
-        // Every other per-OS import has its owner in the native owner table (NativeOwners), except the macOS audio
-        // diagnostics log line, which moves with the diagnostics probe (step 11).
+        // Every other per-OS import has its owner in the native owner table (NativeOwners).
         return IsBrowserAudioImport(area, assembly, library, entryPoint)
             || IsLinuxBrowserAudioImport(area, assembly, library, entryPoint)
-            || IsAudioRedirectionProofImport(context, area, assembly, library, entryPoint)
-            || (string.Equals(assembly, CrossPlatformBoundary.MacOsName, StringComparison.Ordinal)
-                && library is "/System/Library/Frameworks/Foundation.framework/Foundation" && entryPoint is "NSLog");
+            || IsAudioRedirectionProofImport(context, area, assembly, library, entryPoint);
     }
 
     // Browser-audio allowance: approved for the proof by document-0b78de34…; widened to the normal build by the browser audio
@@ -114,13 +111,13 @@ internal static class DesktopNativeInterop
             return false;
         }
 
-        // Linux: what only the proof's private speech sink needs beyond the normal-build allowance above.
+        // Linux: what only the proof's private speech sink needs beyond the normal-build allowance above. Its libc setenv is
+        // IPulseAudio's (Denice.CrossPlatform.Linux.Native).
         if (string.Equals(assembly, "Denice.CrossPlatform.Linux", StringComparison.Ordinal))
         {
-            return (library is "libc.so.6" && entryPoint is "setenv")
-                || (library is "libpulse.so.0" && entryPoint is "pa_context_load_module" or "pa_context_unload_module"
-                    or "pa_context_get_module_info_list" or "pa_stream_set_read_callback" or "pa_stream_connect_record"
-                    or "pa_stream_peek" or "pa_stream_drop" or "pa_operation_get_state" or "pa_operation_unref");
+            return library is "libpulse.so.0" && entryPoint is "pa_context_load_module" or "pa_context_unload_module"
+                or "pa_context_get_module_info_list" or "pa_stream_set_read_callback" or "pa_stream_connect_record"
+                or "pa_stream_peek" or "pa_stream_drop" or "pa_operation_get_state" or "pa_operation_unref";
         }
 
         // Windows: the proof's own diagnostics resolve MMDevAPI ordinal 17 by GetProcAddress; the rest is the normal-build

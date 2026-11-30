@@ -27,16 +27,11 @@
     <ProjectReference Include="../Denice.CrossPlatform.Windows.Native/Denice.CrossPlatform.Windows.Native.csproj" />
   </ItemGroup>
 
-  <!-- The redirection's call trace, authored with the Linux browser audio and compile-linked here: each call is removed
-       from normal builds and writes the proof log in the proof build. It becomes IRedirectionProbe in step 11 of the core
-       layering, which ends this link. -->
-  <ItemGroup>
-    <Compile Include="../Denice.CrossPlatform.Linux/Browser/Shared/AudioTrace.cs" Link="Browser/Shared/AudioTrace.cs" />
-  </ItemGroup>
-
   <!-- The compile-selected browser-audio redirection proof (DeniceAudioRedirectionProof, windows-linux-audio-proof.md):
        its diagnostics, the virtual endpoint for hosts with none, and its CEF reference capture. Normal builds compile none
-       of Browser/Proof. The proof log is shared with the Linux proof. -->
+       of Browser/Proof. The proof log is shared with the Linux proof; the proof tests install it as the redirection's trace
+       probe (Denice.Desktop's AudioTrace). No code tests the proof symbol: it only scopes the analyzer's proof import
+       allowance (DesktopNativeInterop) until the proof's native calls move to owners (step 11, part 2). -->
   <PropertyGroup Condition="'$(DeniceAudioRedirectionProof)' == 'true'">
     <DefineConstants>$(DefineConstants);DENICE_AUDIO_REDIRECTION_PROOF</DefineConstants>
   </PropertyGroup>

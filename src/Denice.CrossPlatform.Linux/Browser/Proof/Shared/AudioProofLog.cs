@@ -2,41 +2,57 @@
 
 using System.Globalization;
 using System.Text;
+using Denice.Desktop.Audio;
 
 namespace Denice.CrossPlatform.Browser;
 
 /// <summary>
-/// The call log of the compile-selected browser-audio redirection proof (DeniceAudioRedirectionProof): ordered events
-/// and named counters. It is never written from the mixer's real-time thread. Normal builds do not compile it.
+/// The call log of the compile-selected browser-audio redirection proof (DeniceAudioRedirectionProof): ordered events,
+/// named counters, and every call made on each native stream handle (libcef.so's redirected snd_pcm_* calls on Linux),
+/// run-length encoded with DENICE's own handles marked. <see cref="Shared"/> is the one log of the process, which the proof
+/// installs as the redirection's trace probe (<see cref="Install"/>). It is never written from the mixer's real-time
+/// thread. Normal builds do not compile it.
 /// </summary>
-internal static class AudioProofLog
+internal sealed class AudioProofLog : IRedirectionProbe
 {
     private const int MaximumLines = 20000;
-    private static readonly Lock Gate = new();
-    private static readonly List<string> Lines = [];
-    private static readonly SortedDictionary<string, long> Counters = new(StringComparer.Ordinal);
+    private const int MaximumSequence = 6000;
+    private readonly Lock _gate = new();
+    private readonly List<string> _lines = [];
+    private readonly SortedDictionary<string, long> _counters = new(StringComparer.Ordinal);
+    private readonly Dictionary<nint, StringBuilder> _sequences = [];
+    private readonly Dictionary<nint, string> _lastCall = [];
+    private readonly Dictionary<nint, int> _repeats = [];
+    private readonly HashSet<nint> _ownHandles = [];
+
+    private AudioProofLog()
+    {
+    }
+
+    /// <summary>Gets the proof's one call log.</summary>
+    internal static AudioProofLog Shared { get; } = new();
 
     /// <summary>Gets the events in order, one per line.</summary>
-    internal static string Events
+    internal string Events
     {
         get
         {
-            lock (Gate)
+            lock (_gate)
             {
-                return string.Join('\n', Lines);
+                return string.Join('\n', _lines);
             }
         }
     }
 
     /// <summary>Gets every counter as name=value lines.</summary>
-    internal static string CounterReport
+    internal string CounterReport
     {
         get
         {
-            lock (Gate)
+            lock (_gate)
             {
                 var text = new StringBuilder();
-                foreach (KeyValuePair<string, long> counter in Counters)
+                foreach (KeyValuePair<string, long> counter in _counters)
                 {
                     text.Append(counter.Key).Append('=').Append(counter.Value.ToString(CultureInfo.InvariantCulture)).Append('\n');
                 }
@@ -46,38 +62,99 @@ internal static class AudioProofLog
         }
     }
 
-    /// <summary>Appends one event.</summary>
-    /// <param name="text">The event.</param>
-    internal static void Note(string text)
+    /// <summary>Gets each handle's call sequence; DENICE's own handles are marked "denice".</summary>
+    internal string HandleReport
     {
-        lock (Gate)
+        get
         {
-            if (Lines.Count < MaximumLines)
+            lock (_gate)
             {
-                Lines.Add(text);
+                var text = new StringBuilder();
+                foreach (KeyValuePair<nint, StringBuilder> handle in _sequences)
+                {
+                    text.Append(_ownHandles.Contains(handle.Key) ? "denice pcm 0x" : "pcm 0x").Append(handle.Key.ToString("x", CultureInfo.InvariantCulture)).Append(": ").Append(handle.Value).Append(RunLength(handle.Key)).Append('\n');
+                }
+
+                return text.ToString();
             }
         }
     }
 
-    /// <summary>Adds to a named counter.</summary>
-    /// <param name="name">The counter.</param>
-    /// <param name="amount">The amount.</param>
-    internal static void Count(string name, long amount = 1)
+    /// <inheritdoc />
+    public void Note(string text)
     {
-        lock (Gate)
+        lock (_gate)
         {
-            Counters[name] = Counters.GetValueOrDefault(name) + amount;
+            if (_lines.Count < MaximumLines)
+            {
+                _lines.Add(text);
+            }
         }
     }
+
+    /// <inheritdoc />
+    public void Count(string name, long amount)
+    {
+        lock (_gate)
+        {
+            _counters[name] = _counters.GetValueOrDefault(name) + amount;
+        }
+    }
+
+    /// <inheritdoc />
+    public void Call(nint handle, string call, string? detail)
+    {
+        Count("alsa " + call, 1);
+        lock (_gate)
+        {
+            if (!_sequences.TryGetValue(handle, out StringBuilder? sequence))
+            {
+                sequence = new StringBuilder();
+                _sequences[handle] = sequence;
+            }
+
+            if (detail is null && string.Equals(_lastCall.GetValueOrDefault(handle), call, StringComparison.Ordinal))
+            {
+                _repeats[handle] = _repeats.GetValueOrDefault(handle) + 1;
+                return;
+            }
+
+            if (sequence.Length < MaximumSequence)
+            {
+                sequence.Append(RunLength(handle)).Append(sequence.Length > 0 ? " " : string.Empty).Append(call);
+                if (detail is not null)
+                {
+                    sequence.Append('(').Append(detail).Append(')');
+                }
+            }
+
+            _lastCall[handle] = detail is null ? call : string.Empty;
+            _repeats[handle] = 1;
+        }
+    }
+
+    /// <inheritdoc />
+    public void OwnHandle(nint handle)
+    {
+        lock (_gate)
+        {
+            _ = _ownHandles.Add(handle);
+        }
+    }
+
+    /// <summary>Installs the log as the redirection's trace probe, before the proof creates its browser.</summary>
+    internal static void Install() => AudioTrace.Use(Shared);
 
     /// <summary>Reads a named counter.</summary>
     /// <param name="name">The counter.</param>
     /// <returns>Its value, or zero.</returns>
-    internal static long Counter(string name)
+    internal long Counter(string name)
     {
-        lock (Gate)
+        lock (_gate)
         {
-            return Counters.GetValueOrDefault(name);
+            return _counters.GetValueOrDefault(name);
         }
     }
+
+    private string RunLength(nint handle) => _repeats.TryGetValue(handle, out int count) && count > 1 ? $"x{count}" : string.Empty;
 }
