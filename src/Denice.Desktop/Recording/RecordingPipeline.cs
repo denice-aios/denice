@@ -138,7 +138,7 @@ internal sealed partial class RecordingPipeline
 
         _thread = Thread.CurrentThread;
         _frames = frames;
-        _timeline = RecordingAudioTimeline.Create(() => frames.Elapsed);
+        _timeline = RecordingAudioTimeline.Create(clock, () => frames.OriginTimestamp);
         _audio = AudioTrack.Create(encoder.Audio, clock);
         _showTitle = showTitle;
         _lastFrame = -1;
