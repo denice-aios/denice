@@ -146,6 +146,19 @@ internal sealed class RecorderAudioForwarder
         }
     }
 
+    /// <summary>
+    /// Starts the attached recorder's audio stream when the browser mixer that feeds this forwarder starts. From then on the
+    /// mixer's packets, placed where they were produced, define the recording's audio, so video time does not pre-fill
+    /// silence for audio the mixer has queued but not yet delivered; gaps and the end of the recording are still silence.
+    /// </summary>
+    internal void MixerStarted()
+    {
+        lock (_gate)
+        {
+            _recorder?.BeginAudioStream();
+        }
+    }
+
     /// <summary>Records the stream format and starts the recorder's audio stream.</summary>
     /// <param name="channels">The channel count.</param>
     /// <param name="sampleRate">Samples per second.</param>

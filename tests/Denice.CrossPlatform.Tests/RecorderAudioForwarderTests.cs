@@ -25,6 +25,18 @@ public sealed class RecorderAudioForwarderTests
     }
 
     [Fact]
+    public void MixerStarted_BeginsTheAttachedRecordersAudioStream_BeforeAnyPacketIsDrained()
+    {
+        _forwarder.MixerStarted();
+        Assert.Empty(_recorder.Calls);
+
+        _forwarder.Attach(_recorder);
+        _forwarder.MixerStarted();
+
+        Assert.Equal(["begin"], _recorder.Calls);
+    }
+
+    [Fact]
     public void WithoutARecorder_NothingIsForwardedAndNoFailureIsRecorded()
     {
         _forwarder.Started(2, 48000);

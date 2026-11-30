@@ -37,6 +37,41 @@ public sealed unsafe class AudioTrackTests
     }
 
     [Fact]
+    public void ATrimmedPacket_WritesOnlyItsFramesAfterTheTrim_AtTheirOwnPosition()
+    {
+        Append(0, 2, 0.1f);
+
+        // Placed at 1, one frame before the end of the audio already written.
+        Append(1, 3, 0.25f, trimmed: 1);
+
+        Assert.Equal(2, _input.Blocks.Count);
+        TestInput.Block written = _input.Blocks[1];
+        Assert.Equal(new TestInput.Block(false, 2, 2, FirstPacket[2..]), written with { Samples = written.Samples[..4] });
+        Assert.Equal(4, _track.WrittenPosition);
+    }
+
+    [Fact]
+    public void APacketTrimmedEntirely_QueuesAndWritesNothing()
+    {
+        Append(0, 3, 0.25f, trimmed: 3);
+
+        Assert.Empty(_input.Blocks);
+        Assert.Equal(0, _track.PendingPackets);
+    }
+
+    [Fact]
+    public void CommittedPosition_CoversWrittenAudioAndCommittedSilence()
+    {
+        Append(0, 480, 0.1f);
+        Assert.Equal(480, _track.CommittedPosition);
+
+        _input.Ready = false;
+        _track.AdvanceSilenceTo(2000);
+        Assert.Equal(480, _track.WrittenPosition);
+        Assert.Equal(2000, _track.CommittedPosition);
+    }
+
+    [Fact]
     public void AGapBeforeAPacket_IsFilledWithSilenceInBlocks()
     {
         Append(0, 480, 0.1f);
@@ -95,8 +130,8 @@ public sealed unsafe class AudioTrackTests
         fixed (float* samples = left)
         {
             nint* planes = stackalloc nint[2] { (nint)samples, (nint)samples };
-            Assert.Throws<IOException>(() => _track.Append((nint)planes, 1, 4, RecordingAudioTimeline.SampleRate, 0));
-            Assert.Throws<IOException>(() => _track.Append((nint)planes, 2, 4, 44_100, 0));
+            Assert.Throws<IOException>(() => _track.Append((nint)planes, 1, 4, RecordingAudioTimeline.SampleRate, default));
+            Assert.Throws<IOException>(() => _track.Append((nint)planes, 2, 4, 44_100, default));
         }
 
         Append(0, 100, 0.1f);
@@ -123,7 +158,7 @@ public sealed unsafe class AudioTrackTests
         Assert.Throws<ArgumentNullException>(() => PlanarAudio.Interleave(0, 2, 3));
     }
 
-    private void Append(long position, int frames, float scale)
+    private void Append(long position, int frames, float scale, int trimmed = 0)
     {
         float[] left = Enumerable.Range(1, frames).Select(frame => frame * scale).ToArray();
         float[] right = left.Select(sample => -sample).ToArray();
@@ -132,7 +167,7 @@ public sealed unsafe class AudioTrackTests
             fixed (float* r = right)
             {
                 nint* planes = stackalloc nint[2] { (nint)l, (nint)r };
-                _track.Append((nint)planes, 2, frames, RecordingAudioTimeline.SampleRate, position);
+                _track.Append((nint)planes, 2, frames, RecordingAudioTimeline.SampleRate, new RecordingAudioTimeline.Placement(position, trimmed));
             }
         }
     }
