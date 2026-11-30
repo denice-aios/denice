@@ -1,6 +1,5 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
-using System.Diagnostics.CodeAnalysis;
 using SkiaSharp;
 
 namespace Denice.CrossPlatform.Linux.Hardware.Desktop;
@@ -9,7 +8,6 @@ namespace Denice.CrossPlatform.Linux.Hardware.Desktop;
 /// The owned <see cref="IGpuTexture"/> adapter: one GLES texture with immutable RGBA8 storage, its Skia backend texture
 /// and render surface. It is <c>internal</c> with a <c>private</c> constructor and handed out only as its interface.
 /// </summary>
-[SuppressMessage("Design", "CA2216", Justification = "GL resources are released on the creating context thread after the owner drained its consumers.")]
 internal sealed class GpuTexture : IGpuTexture
 {
     private const uint Texture2D = 0x0DE1;

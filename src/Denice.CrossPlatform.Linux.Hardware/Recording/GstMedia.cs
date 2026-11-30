@@ -1,6 +1,5 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
-using System.Diagnostics.CodeAnalysis;
 using System.Runtime.InteropServices;
 
 namespace Denice.CrossPlatform.Linux.Hardware.Recording;
@@ -111,10 +110,14 @@ internal sealed class GstMedia : IGstMedia
     }
 
     /// <inheritdoc />
-    [SuppressMessage("Security", "S6640", Justification = "GStreamer copies the pinned block into its own buffer before the call returns.")]
-    public unsafe int PushSamples(nint source, float[] interleaved, nuint bytes, ulong timestamp, ulong duration)
+    public int PushSamples(nint source, float[] interleaved, nuint bytes, ulong timestamp, ulong duration)
     {
         ArgumentNullException.ThrowIfNull(interleaved);
+        if (bytes > (nuint)interleaved.Length * sizeof(float))
+        {
+            throw new ArgumentOutOfRangeException(nameof(bytes), bytes, "The copy is larger than the samples.");
+        }
+
         nint buffer = GstPipelineNative.NewAllocatedBuffer(0, bytes, 0);
         if (buffer == 0)
         {
@@ -123,12 +126,10 @@ internal sealed class GstMedia : IGstMedia
 
         try
         {
-            fixed (float* samples = interleaved)
+            // gst_buffer_fill copies into GStreamer's own memory before it returns.
+            if (GstPipelineNative.FillBuffer(buffer, 0, interleaved, bytes) != bytes)
             {
-                if (GstPipelineNative.FillBuffer(buffer, 0, (nint)samples, bytes) != bytes)
-                {
-                    throw new IOException("GStreamer could not fill a recording audio buffer.");
-                }
+                throw new IOException("GStreamer could not fill a recording audio buffer.");
             }
 
             GstPipelineNative.SetTiming(buffer, timestamp, duration);

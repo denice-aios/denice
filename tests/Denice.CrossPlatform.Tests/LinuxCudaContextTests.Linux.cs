@@ -206,19 +206,24 @@ public sealed class LinuxCudaContextTests : IDisposable
     }
 
     [Fact]
-    [System.Diagnostics.CodeAnalysis.SuppressMessage("Reliability", "CA2000", Justification = "A corrupted context stack refuses teardown by design; the test asserts exactly that.")]
     public void ACorruptedContextStackRetainsEverythingUntilProcessTeardown()
     {
-        LinuxCudaContext cuda = LinuxCudaContext.Create(_graphics, _driver);
-        _driver.PopReturnsAnotherContext = true;
+        Exception? copyFailure = null;
+        Exception? nextFailure = null;
 
-        Action copy = () => cuda.CopyTexture(_texture);
+        // The context is disposed by its using declaration; after a corrupted stack that disposal refuses, which is the
+        // failure the outer assertion expects. Inner failures are recorded, never thrown, so the refusal cannot mask them.
+        InvalidOperationException teardownFailure = Assert.Throws<InvalidOperationException>(() =>
+        {
+            using LinuxCudaContext cuda = LinuxCudaContext.Create(_graphics, _driver);
+            _driver.PopReturnsAnotherContext = true;
+            copyFailure = Record.Exception(() => cuda.CopyTexture(_texture));
+            nextFailure = Record.Exception(() => cuda.CopyTexture(_texture));
+        });
 
-        copy.Should().Throw<InvalidOperationException>().WithMessage("GStreamer could not restore the preceding CUDA context.");
-        Action next = () => cuda.CopyTexture(_texture);
-        next.Should().Throw<InvalidOperationException>().WithMessage("A prior CUDA transfer requires cleanup before another frame.");
-        Action dispose = cuda.Dispose;
-        dispose.Should().Throw<InvalidOperationException>().WithMessage("CUDA context teardown requires released frames and a valid context stack.");
+        copyFailure!.Message.Should().Be("GStreamer could not restore the preceding CUDA context.");
+        nextFailure!.Message.Should().Be("A prior CUDA transfer requires cleanup before another frame.");
+        teardownFailure.Message.Should().Be("CUDA context teardown requires released frames and a valid context stack.");
         _driver.ContextsReleased.Should().Be(0);
     }
 }

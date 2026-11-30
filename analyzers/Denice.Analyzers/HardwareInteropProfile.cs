@@ -78,7 +78,9 @@ internal sealed class HardwareInteropProfile
                 "libgstgl-1.0.so.0",
                 "libgstvideo-1.0.so.0",
                 "libgstapp-1.0.so.0",
-                "libgstreamer-1.0.so.0"),
+                "libgstreamer-1.0.so.0",
+                "libgobject-2.0.so.0",
+                "libglib-2.0.so.0"),
             ImmutableArray.Create(SkiaGpuTypes),
             ImmutableArray.Create(
                 (KnownNamespaces.SystemRuntimeInteropServices, "NativeLibrary", "GetExport"),
@@ -101,6 +103,17 @@ internal sealed class HardwareInteropProfile
 
     /// <summary>Gets the members that resolve native GPU entry points as function pointers.</summary>
     internal ImmutableArray<(string Namespace, string TypeName, string MemberName)> ExportResolvers { get; }
+
+    /// <summary>
+    /// Gets a value indicating whether a P/Invoke of <paramref name="library"/> compiled into <paramref name="assembly"/> is
+    /// owned by DN0104: the assembly is an OS's hardware assembly and the library is one of that OS's GPU/media libraries.
+    /// The one owner of that answer, so DN0101's desktop allowance needs no per-library list for hardware code.
+    /// </summary>
+    /// <param name="assembly">The compilation's assembly name.</param>
+    /// <param name="library">The imported native library.</param>
+    /// <returns>Whether the hardware assembly owns the import.</returns>
+    internal static bool IsOwnedImport(string assembly, string library) =>
+        All.Any(profile => string.Equals(profile.HardwareAssembly, assembly, StringComparison.Ordinal) && profile.Libraries.Contains(library));
 
     /// <summary>Gets a value indicating whether <paramref name="compilation"/> may hold this OS's GPU/media native code.</summary>
     /// <param name="compilation">The compilation under analysis.</param>
