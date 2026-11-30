@@ -45,6 +45,9 @@ on:
   # merge makes).
   merge_group:
     types: [checks_requested]
+  # On-demand Windows GPU proof (Tim, 2026-11-30, the Azure T4 runner): runs ONLY gpu-windows, building the hardware
+  # fixtures from the dispatched ref, starting the VM, running them on it and deallocating it. Every other job skips.
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -66,7 +69,7 @@ env:
 
 jobs:
   version:
-    if: github.event.action != 'labeled'
+    if: github.event.action != 'labeled' && github.event_name != 'workflow_dispatch'
     runs-on: ubuntu-latest
     outputs:
       day: ${{ steps.id.outputs.day }}
@@ -1152,7 +1155,7 @@ jobs:
   # per-target coverage leg succeeded — a skipped or failed job cannot green it.
   gate:
     needs: [macos, windows, linux, target-tests, coverage, gpu-linux]
-    if: always() && github.event.action != 'labeled'
+    if: always() && github.event.action != 'labeled' && github.event_name != 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
       - name: Assert every OS job, target-test leg and per-target coverage leg succeeded, and the stage's GPU checks
@@ -1203,6 +1206,7 @@ jobs:
     permissions:
       contents: read
       actions: read
+      id-token: write   # GitHub requires every caller to grant what desktop-capability's windows-start/-stop request
     with:
       target: hosted-linux
       windows_check: application
@@ -1210,11 +1214,35 @@ jobs:
       build_run_id: ${{ format('{0}', github.run_id) }}
       stage: ${{ (github.base_ref == 'main' || github.ref == 'refs/heads/main' || github.event.merge_group.base_ref == 'refs/heads/main') && 'main' || 'fast' }}
 
+  # The Windows GPU check of the dev and main stages (Tim, 2026-11-25: dev Windows GPU; main ALL GPU; 2026-11-30: the
+  # Azure T4 VM, "a stopped T4 started per job"): every pull request into dev or main, merge group targeting them and push
+  # to them builds the win-x64 hardware fixtures from this run's source, starts the VM, runs them on its runner in a
+  # desktop session and deallocates it. A workflow_dispatch runs only this job, on the dispatched ref (the proof run).
+  # The gate reports win-x64 NOT RUN until that proof has passed.
+  gpu-windows:
+    needs: version
+    if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || (needs.version.result == 'success' && github.event.action != 'labeled' && (github.base_ref == 'dev' || github.ref == 'refs/heads/dev' || github.event.merge_group.base_ref == 'refs/heads/dev' || github.base_ref == 'main' || github.ref == 'refs/heads/main' || github.event.merge_group.base_ref == 'refs/heads/main'))) }}
+    uses: ./.github/workflows/desktop-capability.yml
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+    secrets:
+      AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+      AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+      AZURE_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+    with:
+      target: hosted-windows
+      windows_check: hardware-fixtures
+      linux_check: application
+      build_run_id: ${{ github.event_name == 'workflow_dispatch' && '0' || format('{0}', github.run_id) }}
+      stage: ${{ github.event_name != 'workflow_dispatch' && ((github.base_ref == 'main' || github.ref == 'refs/heads/main' || github.event.merge_group.base_ref == 'refs/heads/main') && 'main' || 'dev') || '' }}
+
   # The loader work's finish line (rust/REQUIREMENTS.md E2), as its own check (Tim, pkg-d4e90c3ce176 first-release:
   # "Publish pre-release"): it stays red, visible on every run, until every requirement row has proof; neither the
   # gate nor the release waits for it, because the release rows can only be proven from a published release.
   requirements:
-    if: github.event.action != 'labeled'
+    if: github.event.action != 'labeled' && github.event_name != 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1573,6 +1601,11 @@ jobs:
     permissions:
       contents: read
       actions: read
+      id-token: write   # GitHub requires every caller to grant what desktop-capability's windows-start/-stop request
+    secrets:
+      AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+      AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+      AZURE_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
     with:
       target: ${{ vars.DENICE_GPU_PROOF_TARGET }}
       windows_check: hardware-fixtures
