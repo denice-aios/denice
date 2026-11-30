@@ -23,8 +23,8 @@ namespace Denice.Analyzers;
 /// and Media Foundation types), and any instance member use of one, within that OS's build;</item>
 /// <item>a call to one of the OS's export resolvers (on Linux, <c>NativeLibrary.GetExport</c> function pointers).</item>
 /// </list>
-/// Each OS is a <see cref="HardwareInteropProfile"/>; only enforced profiles are checked, so macOS is enforced now and the
-/// Windows and Linux builds stay untouched until their hardware assemblies exist.
+/// Each OS is a <see cref="HardwareInteropProfile"/>; only enforced profiles are checked, so macOS and Windows are enforced
+/// now and the Linux build stays untouched until its hardware assembly exists.
 /// </summary>
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class GpuMediaInteropOnlyInHardwareAnalyzer : DiagnosticAnalyzer
@@ -43,7 +43,7 @@ public sealed class GpuMediaInteropOnlyInHardwareAnalyzer : DiagnosticAnalyzer
         category: Category,
         defaultSeverity: DiagnosticSeverity.Warning,
         isEnabledByDefault: true,
-        description: "A P/Invoke declaration or call naming one of an operating system's GPU, graphics or video-encode native libraries (macOS: Metal, QuartzCore, IOSurface, CoreVideo, AVFoundation), a use of that OS's managed GPU types (SkiaSharp GR*), or a call to its export resolvers is allowed only in that OS's Denice.CrossPlatform.<OS>.Hardware assembly. The adapters there are internal sealed with private constructors and are handed out only as their interfaces; the per-OS assembly keeps the logic and reaches the hardware through those interfaces.");
+        description: "A P/Invoke declaration or call naming one of an operating system's GPU, graphics or video-encode native libraries (macOS: Metal, QuartzCore, IOSurface, CoreVideo, AVFoundation; Windows: ANGLE's av_libglesv2), a use of that OS's managed GPU types (SkiaSharp GR*; on Windows also the Vortice Direct3D11, DXGI and MediaFoundation types), or a call to its export resolvers is allowed only in that OS's Denice.CrossPlatform.<OS>.Hardware assembly. The adapters there are internal sealed with private constructors and are handed out only as their interfaces; the per-OS assembly keeps the logic and reaches the hardware through those interfaces.");
 
     private static readonly ImmutableArray<DiagnosticDescriptor> SupportedRules = ImmutableArray.Create(Rule);
 
