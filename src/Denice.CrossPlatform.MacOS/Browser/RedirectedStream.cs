@@ -130,7 +130,7 @@ internal sealed class RedirectedStream : IRedirectedSource, IDisposable
         State = StreamState.Unregistered;
     }
 
-    private void Add(Span<float> left, Span<float> right, float[] first, float[] second, int frames, long cycle)
+    private void Add(Span<float> left, Span<float> right, ReadOnlySpan<float> first, ReadOnlySpan<float> second, int frames, long cycle)
     {
         for (int frame = 0; frame < frames; frame++)
         {
@@ -139,7 +139,7 @@ internal sealed class RedirectedStream : IRedirectedSource, IDisposable
         }
 
         // Hands the pull to the audio diagnostics probe; a normal build has none.
-        MacAudioDiagnostics.Probe?.OnPull(this, cycle, first.AsSpan(0, frames), second.AsSpan(0, frames));
+        MacAudioDiagnostics.Probe?.OnPull(this, cycle, first[..frames], second[..frames]);
     }
 
     /// <summary>The input-scope stream format Chromium set.</summary>

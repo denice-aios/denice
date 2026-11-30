@@ -14,6 +14,10 @@ namespace Denice.CrossPlatform.MacOS.Native;
 /// </summary>
 internal sealed unsafe partial class AudioToolbox : IAudioToolbox
 {
+    /// <summary>The byte alignment of a channel buffer handed to a render callback: Chromium's AudioBus requires 16
+    /// (AudioBus::kChannelAlignment) and stops the process otherwise.</summary>
+    internal const int ChannelAlignment = 16;
+
     /// <summary>kAudioUnitProperty_SetRenderCallback.</summary>
     private const uint SetRenderCallbackProperty = 23;
 
@@ -170,6 +174,18 @@ internal sealed unsafe partial class AudioToolbox : IAudioToolbox
         }
     }
 
+    /// <summary>
+    /// Gets the index of the first element of <paramref name="pinned"/> that starts on a <see cref="ChannelAlignment"/>
+    /// boundary, for <see cref="RenderBufferList"/>.
+    /// </summary>
+    /// <param name="pinned">A pinned float array at least <see cref="ChannelAlignment"/> bytes long.</param>
+    /// <returns>The aligned start index.</returns>
+    internal static int AlignedStart(float[] pinned)
+    {
+        long misalignment = Marshal.UnsafeAddrOfPinnedArrayElement(pinned, 0) % ChannelAlignment;
+        return (int)((ChannelAlignment - misalignment) % ChannelAlignment) / sizeof(float);
+    }
+
     private static void Check(int status, string operation)
     {
         if (status != 0)
@@ -187,19 +203,19 @@ internal sealed unsafe partial class AudioToolbox : IAudioToolbox
         *(int*)list = channels;
         for (int channel = 0; channel < channels; channel++)
         {
-            SetBuffer(list, channel, buffers.Channel(channel), frames);
+            SetBuffer(list, channel, buffers, channel, frames);
         }
 
         return list;
     }
 
-    // One AudioBuffer of a non-interleaved list: one channel, its byte size, and its data, a pinned array.
-    private static void SetBuffer(nint list, int index, float[] samples, int frames)
+    // One AudioBuffer of a non-interleaved list: one channel, its byte size, and its data, an aligned pinned window.
+    private static void SetBuffer(nint list, int index, RenderBufferList buffers, int channel, int frames)
     {
         nint buffer = list + 8 + (16 * index);
         *(int*)buffer = 1;
         *(int*)(buffer + 4) = frames * sizeof(float);
-        *(nint*)(buffer + 8) = Marshal.UnsafeAddrOfPinnedArrayElement(samples, 0);
+        *(nint*)(buffer + 8) = Marshal.UnsafeAddrOfPinnedArrayElement(buffers.Storage(channel), buffers.Start(channel));
     }
 
     private static int Pull(AudioRenderCallback callback, AudioRenderTime time, RenderBufferList buffers, int channels, int frames)
@@ -267,8 +283,8 @@ internal sealed unsafe partial class AudioToolbox : IAudioToolbox
 
         int frames = source.Provide((int)Math.Min(*packets, int.MaxValue), out RenderBufferList input);
         *(int*)data = 2;
-        SetBuffer(data, 0, input.Channel(0), frames);
-        SetBuffer(data, 1, input.Channel(1), frames);
+        SetBuffer(data, 0, input, 0, frames);
+        SetBuffer(data, 1, input, 1, frames);
         *packets = (uint)frames;
         return 0;
     }

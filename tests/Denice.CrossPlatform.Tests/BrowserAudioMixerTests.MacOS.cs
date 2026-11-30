@@ -334,8 +334,8 @@ public sealed class BrowserAudioMixerTests
         internal static RenderFunction Constant { get; } = (time, buffers, channels, frames) =>
         {
             // 0.25 on the first channel, 0.5 on the second.
-            buffers.Channel(0).AsSpan(0, frames).Fill(0.25f);
-            buffers.Channel(1).AsSpan(0, frames).Fill(0.5f);
+            buffers.Channel(0)[..frames].Fill(0.25f);
+            buffers.Channel(1)[..frames].Fill(0.5f);
             return 0;
         };
 
@@ -350,7 +350,7 @@ public sealed class BrowserAudioMixerTests
         {
             for (int channel = 0; channel < channels; channel++)
             {
-                buffers.Channel(channel).AsSpan(0, frames).Fill(0.25f);
+                buffers.Channel(channel)[..frames].Fill(0.25f);
             }
 
             return 0;
@@ -359,8 +359,8 @@ public sealed class BrowserAudioMixerTests
         internal static RenderFunction Failing { get; } = (time, buffers, channels, frames) =>
         {
             // Chromium reports a failed render; whatever it left in the buffers must not reach the mix.
-            buffers.Channel(0).AsSpan(0, frames).Fill(0.9f);
-            buffers.Channel(1).AsSpan(0, frames).Fill(0.9f);
+            buffers.Channel(0)[..frames].Fill(0.9f);
+            buffers.Channel(1)[..frames].Fill(0.9f);
             return -1;
         };
 
