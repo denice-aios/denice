@@ -4,11 +4,11 @@ using System.Diagnostics.CodeAnalysis;
 using Denice.Abstractions.Contracts;
 using Denice.CrossPlatform.Desktop;
 using Denice.CrossPlatform.Windows.Desktop;
+using Denice.CrossPlatform.Windows.Hardware.Desktop;
+using Denice.CrossPlatform.Windows.Hardware.Recording;
 using Denice.CrossPlatform.Windows.Recording;
 using Denice.TestHelpers;
 using SkiaSharp;
-using Vortice.Direct3D11;
-using Vortice.DXGI;
 using Vortice.MediaFoundation;
 using Xunit;
 using Xunit.Abstractions;
@@ -32,7 +32,7 @@ public sealed class DesktopGpuTests
     {
         TimeProvider clock = SystemServicesBuilder.Real().Build().Clock;
         using var slots = new SemaphoreSlim(0, 1);
-        using var callback = new WindowsVideoRecorder.SampleRelease(slots, clock);
+        using var callback = new SampleRelease(slots, clock);
         Assert.Equal(2u, callback.AddRef());
         Task cleanup = callback.DisposeWhenReleasedAsync();
         Assert.False(cleanup.IsCompleted);
@@ -52,11 +52,11 @@ public sealed class DesktopGpuTests
     {
         TimeProvider clock = SystemServicesBuilder.Real().Build().Clock;
         var slots = new SemaphoreSlim(0, 1);
-        Task cleanup = BeginDetachedCleanup(slots, clock, out WeakReference<WindowsVideoRecorder.SampleRelease> reference);
+        Task cleanup = BeginDetachedCleanup(slots, clock, out WeakReference<SampleRelease> reference);
         GC.Collect();
         GC.WaitForPendingFinalizers();
         GC.Collect();
-        Assert.True(reference.TryGetTarget(out WindowsVideoRecorder.SampleRelease? callback));
+        Assert.True(reference.TryGetTarget(out SampleRelease? callback));
         Assert.True(callback.Invoke(null!).Success);
         Assert.Equal(1u, callback.Release());
         await cleanup.WaitAsync(TimeSpan.FromSeconds(5), clock);
@@ -92,11 +92,12 @@ public sealed class DesktopGpuTests
     }
 
     [Theory]
-    [InlineData(Format.R8G8B8A8_UNorm, SKColorType.Rgba8888)]
-    [InlineData(Format.B8G8R8A8_UNorm, SKColorType.Bgra8888)]
+    [InlineData((int)GpuFormat.Rgba8, SKColorType.Rgba8888)]
+    [InlineData((int)GpuFormat.Bgra8, SKColorType.Bgra8888)]
     [Trait("Category", "GpuHardware")]
-    public void ImportedTexturePreservesColorAndOrientation(Format format, SKColorType colorType)
+    public void ImportedTexturePreservesColorAndOrientation(int textureFormat, SKColorType colorType)
     {
+        var format = (GpuFormat)textureFormat;
         using var window = WindowsWindow.Create(64, 64);
         using var context = WindowsGpuContext.Create();
         context.AttachWindow(window.Handle);
@@ -111,18 +112,7 @@ public sealed class DesktopGpuTests
             }
         }
 
-        var description = new Texture2DDescription
-        {
-            Width = 8,
-            Height = 8,
-            MipLevels = 1,
-            ArraySize = 1,
-            Format = format,
-            SampleDescription = new SampleDescription(1, 0),
-            Usage = ResourceUsage.Default,
-            BindFlags = BindFlags.ShaderResource | BindFlags.RenderTarget,
-        };
-        using ID3D11Texture2D texture = context.Device.CreateTexture2D(description, new SubresourceData(pattern.GetPixels(), (uint)pattern.RowBytes, 0));
+        using IGpuTexture texture = context.Device.CreateTexture(8, 8, format, GpuTextureUse.ShaderResource | GpuTextureUse.RenderTarget, pattern.GetPixels(), (uint)pattern.RowBytes);
         using (SKSurface target = context.CreatePresentationTarget(64, 64))
         {
             context.DrawTexture(texture, target.Canvas, new SKRect(0, 0, 8, 8), new SKRect(0, 0, 64, 64));
@@ -149,14 +139,14 @@ public sealed class DesktopGpuTests
         using (context)
         {
             context.AttachWindow(window.Handle);
-            using var scene = OrbScene.Create(context.Skia);
+            using var scene = context.CreateScene();
             window.Pump();
             SKSizeI size = window.GetClientSize();
             Assert.True(size.Width > 0 && size.Height > 0);
             using SKBitmap first = DrawFrame(context, scene, size, 0);
             using SKBitmap second = DrawFrame(context, scene, size, 5);
             Assert.False(first.Bytes.AsSpan().SequenceEqual(second.Bytes));
-            _output.WriteLine($"Hardware D3D11/ANGLE/Skia framebuffer contains distinct frames with successful Present calls at {size.Width}x{size.Height}; backend={context.Skia.Backend}.");
+            _output.WriteLine($"Hardware D3D11/ANGLE/Skia framebuffer contains distinct frames with successful Present calls at {size.Width}x{size.Height}; backend={context.SkiaBackend}.");
             _output.WriteLine(context.DescribeAdapter());
             _output.WriteLine("CEF texture import, audio and encoding were not exercised by this test.");
         }
@@ -168,11 +158,11 @@ public sealed class DesktopGpuTests
     }
 
     [SuppressMessage("Reliability", "CA2000", Justification = "The cleanup task owns and disposes the callback after the simulated native reference is released.")]
-    private static Task BeginDetachedCleanup(SemaphoreSlim slots, TimeProvider clock, out WeakReference<WindowsVideoRecorder.SampleRelease> reference)
+    private static Task BeginDetachedCleanup(SemaphoreSlim slots, TimeProvider clock, out WeakReference<SampleRelease> reference)
     {
-        var callback = new WindowsVideoRecorder.SampleRelease(slots, clock);
+        var callback = new SampleRelease(slots, clock);
         _ = callback.AddRef();
-        reference = new WeakReference<WindowsVideoRecorder.SampleRelease>(callback);
+        reference = new WeakReference<SampleRelease>(callback);
         return callback.DisposeWhenReleasedAsync();
     }
 
@@ -184,9 +174,10 @@ public sealed class DesktopGpuTests
         int offset = bottomRight ? 128 : 0;
         target.Canvas.DrawRect(offset, offset, 128, 128, paint);
         target.Flush();
-        context.Skia.Flush(true, true);
+        context.FlushAndWait();
     }
 
+    [SuppressMessage("Denice.Architecture", "DN0104", Justification = "This hardware fixture decodes its own artifact with Media Foundation's source reader; no product decoder interface exists.")]
     private static void AssertDecodedRecording(string path)
     {
         using var session = MfNative.OpenSession();
@@ -222,6 +213,7 @@ public sealed class DesktopGpuTests
         Assert.Equal(60, samples);
     }
 
+    [SuppressMessage("Denice.Architecture", "DN0104", Justification = "This hardware fixture reads its own decoded artifact's NV12 planes; no product decoder interface exists.")]
     private static void AssertDecodedPattern(IMFSample sample, bool bottomRight)
     {
         using IMFMediaBuffer buffer = sample.GetBufferByIndex(0);
@@ -254,7 +246,7 @@ public sealed class DesktopGpuTests
         canvas.Scale(scale);
         scene.Draw(canvas, seconds);
         target.Flush();
-        context.Skia.Flush(true, true);
+        context.FlushAndWait();
         var pixels = new SKBitmap(new SKImageInfo(size.Width, size.Height, SKColorType.Rgba8888, SKAlphaType.Premul));
         if (!target.ReadPixels(pixels.Info, pixels.GetPixels(), pixels.RowBytes, 0, 0))
         {

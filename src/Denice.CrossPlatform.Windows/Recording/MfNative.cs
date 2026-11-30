@@ -1,8 +1,8 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using Denice.CrossPlatform.Windows.Browser;
+using Denice.CrossPlatform.Windows.Hardware.Recording;
 using SharpGen.Runtime;
-using Vortice.MediaFoundation;
 
 namespace Denice.CrossPlatform.Windows.Recording;
 
@@ -18,7 +18,7 @@ internal static class MfNative
         new Result(ComNative.InitializeMultithreaded()).CheckError();
         try
         {
-            MediaFactory.MFStartup().CheckError();
+            MediaFoundationRuntime.Start();
             return new Session();
         }
         catch
@@ -46,7 +46,7 @@ internal static class MfNative
             _disposed = true;
             try
             {
-                MediaFactory.MFShutdown().CheckError();
+                MediaFoundationRuntime.Stop();
             }
             finally
             {

@@ -1,0 +1,44 @@
+// Copyright (c) Denice.ai. All rights reserved.
+
+using Denice.CrossPlatform.Desktop;
+using SkiaSharp;
+
+namespace Denice.CrossPlatform.Windows.Hardware.Desktop;
+
+/// <summary>
+/// The Skia GPU context over ANGLE's current GLES context: the only way the compositor reaches Skia's GPU API (GRContext,
+/// GRGlInterface, GRBackendRenderTarget, GRBackendTexture). It hands out CPU-API wrappers (surfaces, images) only, so the
+/// compositor's logic runs against a fake on any machine.
+/// </summary>
+internal interface ISkiaGpu : IDisposable
+{
+    /// <summary>Gets the Skia backend's name.</summary>
+    string Backend { get; }
+
+    /// <summary>Tells Skia that GLES state was changed outside it.</summary>
+    void Reset();
+
+    /// <summary>Submits pending GPU drawing.</summary>
+    void Flush();
+
+    /// <summary>Submits pending GPU drawing and waits until the GPU has completed it.</summary>
+    void FlushAndWait();
+
+    /// <summary>Wraps the current surface's default framebuffer (RGBA8, origin at the bottom left) for drawing.</summary>
+    /// <param name="width">The pixel width.</param>
+    /// <param name="height">The pixel height.</param>
+    /// <returns>The caller-owned surface, or <see langword="null"/> when Skia could not wrap the framebuffer.</returns>
+    SKSurface? WrapFramebuffer(int width, int height);
+
+    /// <summary>Wraps an RGBA8 GLES texture (origin at the top left) as an image for the duration of <paramref name="draw"/>.</summary>
+    /// <param name="texture">The GLES texture name.</param>
+    /// <param name="width">The pixel width.</param>
+    /// <param name="height">The pixel height.</param>
+    /// <param name="draw">Draws the wrapped image.</param>
+    /// <returns><see langword="false"/>, without drawing, when Skia could not wrap the texture.</returns>
+    bool DrawTexture(uint texture, int width, int height, Action<SKImage> draw);
+
+    /// <summary>Creates the animated orb scene, whose particle sprite lives on this context.</summary>
+    /// <returns>The scene, owned by the caller and disposed before this context.</returns>
+    OrbScene CreateOrbScene();
+}
