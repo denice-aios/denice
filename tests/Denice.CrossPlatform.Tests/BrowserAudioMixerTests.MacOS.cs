@@ -1,10 +1,12 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System.Runtime.InteropServices;
+using System.Threading.Channels;
 using Denice.Abstractions.Contracts;
 using Denice.CrossPlatform.Browser;
 using Denice.CrossPlatform.MacOS.Browser;
 using Denice.TestHelpers;
+using Microsoft.Extensions.Time.Testing;
 using Xunit;
 using static Denice.CrossPlatform.Tests.MixerHarness;
 
@@ -141,18 +143,26 @@ public sealed class BrowserAudioMixerTests
     public async Task Unregister_WaitsForTheStreamsOwnRunningCallbackWithoutTimeout(int callbackMilliseconds, bool reportsLongWait)
     {
         // There is no timeout. Chromium frees the callback's context once the stop returns, so returning early would be
-        // unsafe. A callback running past two seconds is reported while the wait continues.
-        TimeProvider clock = SystemServicesBuilder.Real().Build().Clock;
+        // unsafe. A callback running past two seconds is reported while the wait continues. Time is a fake clock moved
+        // only while the removal waits on it, so the callback's length is exact on any host.
+        var time = new FakeTimeProvider();
+        var pauses = Channel.CreateUnbounded<TimeSpan>();
         using var mixer = BrowserAudioMixer.Create();
-        (RedirectedStream stream, Task render) = StartBlockedRender(mixer, clock, null);
+        (RedirectedStream stream, Task render) = StartBlockedRender(mixer, ObservedClock.Create(time, pauses.Writer), null);
         using RedirectedStream owned = stream;
-        Task release = ReleaseAfter(clock, TimeSpan.FromMilliseconds(callbackMilliseconds));
-        long before = clock.GetTimestamp();
-        mixer.Unregister(stream);
-        Assert.True(clock.GetElapsedTime(before) >= TimeSpan.FromMilliseconds(callbackMilliseconds - 100), "Removal must not return while the stream's callback still runs.");
-        Assert.False(stream.InCallback);
+        Task unregister = Task.Run(() => mixer.Unregister(stream));
+
+        // The removal's first pause on the clock comes after it reads its start time.
+        await NextPause(pauses.Reader, unregister).ConfigureAwait(true);
+        time.Advance(TimeSpan.FromMilliseconds(callbackMilliseconds));
+
+        // The next pause comes after its elapsed-time check, with the callback still inside Chromium.
+        await NextPause(pauses.Reader, unregister).ConfigureAwait(true);
+        FakeStreams.Release.Set();
         await render.ConfigureAwait(true);
-        await release.ConfigureAwait(true);
+        time.Advance(TimeSpan.FromMilliseconds(1));
+        await unregister.ConfigureAwait(true);
+        Assert.False(stream.InCallback);
         var log = new SinkLog();
         mixer.DrainTo(LoggingSink.Create(log));
         Assert.Equal(reportsLongWait, log.Errors.Any(error => error.Contains("more than two seconds", StringComparison.Ordinal)));
@@ -163,15 +173,14 @@ public sealed class BrowserAudioMixerTests
     {
         // Regression: a cycle that read its snapshot before the removal must not call the removed stream afterwards,
         // because Chromium frees that stream's callback context once its stop returns.
-        TimeProvider clock = SystemServicesBuilder.Real().Build().Clock;
+        var pauses = Channel.CreateUnbounded<TimeSpan>();
         using var mixer = BrowserAudioMixer.Create();
         using RedirectedStream counted = FakeStreams.Create(2, FakeStreams.Counting);
         FakeStreams.CountingCalls = 0;
-        (RedirectedStream stuck, Task render) = StartBlockedRender(mixer, clock, counted);
+        (RedirectedStream stuck, Task render) = StartBlockedRender(mixer, ObservedClock.Create(new FakeTimeProvider(), pauses.Writer), counted);
         using RedirectedStream owned = stuck;
-        long before = clock.GetTimestamp();
         mixer.Unregister(counted);
-        Assert.True(clock.GetElapsedTime(before) < TimeSpan.FromSeconds(1), "Removing an idle stream must not wait for another stream's callback.");
+        Assert.False(pauses.Reader.TryRead(out _), "Removing an idle stream must not wait for another stream's callback.");
         FakeStreams.Release.Set();
         await render.ConfigureAwait(true);
         Assert.Equal(0, FakeStreams.CountingCalls);
@@ -191,11 +200,12 @@ public sealed class BrowserAudioMixerTests
         Assert.Equal("3 browser audio streams were still open after CEF shutdown.", desktop.LastAudioError);
     }
 
-    private static Task ReleaseAfter(TimeProvider clock, TimeSpan delay) => Task.Run(async () =>
+    private static async Task NextPause(ChannelReader<TimeSpan> pauses, Task unregister)
     {
-        await Task.Delay(delay, clock).ConfigureAwait(false);
-        FakeStreams.Release.Set();
-    });
+        // The removal waits in one-millisecond pauses on the injected clock; returning instead means it stopped waiting.
+        Task<TimeSpan> pause = pauses.ReadAsync().AsTask();
+        Assert.True(await Task.WhenAny(pause, unregister).ConfigureAwait(true) == pause, "Removal must not return while the stream's callback still runs.");
+    }
 
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Reliability", "CA2000", Justification = "The stream is returned to the caller, which owns and disposes it.")]
     private static BlockedRender StartBlockedRender(BrowserAudioMixer mixer, TimeProvider clock, RedirectedStream? after)
