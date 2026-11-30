@@ -426,8 +426,9 @@ test_lookup() {
         contains "$FAKE_COSIGN_LOG" "--certificate-identity-regexp ${CS_START}fast\$ "
     unset FAKE_COSIGN_LOG
     H="$WORK/home-lookup-working-$(basename "$shell")"
-    out="$(run_install "$shell" "$H" --version "$VW" --no-run 2>&1)" || true
-    check "a working build is refused: no release workflow signs it" contains <(echo "$out") "is not on a release channel"
+    if out="$(run_install "$shell" "$H" --version "$VW" --no-run 2>&1)"; then refused_status=0; else refused_status=$?; fi
+    check "a working build is refused: install.sh exits non-zero" test "$refused_status" -ne 0
+    check "...naming the reason: no release workflow signs it" contains <(echo "$out") "is not on a release channel"
     check "...and installs nothing" not test -e "$H/.local/share/denice/versions/$VW"
 
     H="$WORK/home-lookup-v-$(basename "$shell")"
