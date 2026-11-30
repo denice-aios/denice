@@ -342,7 +342,7 @@ public sealed class BrowserAudioMixerTests
         internal static RenderFunction Blocking { get; } = (time, buffers, channels, frames) =>
         {
             Entered.Set();
-            _ = Release.Wait(TimeSpan.FromSeconds(10));
+            Release.Wait();
             return 0;
         };
 
