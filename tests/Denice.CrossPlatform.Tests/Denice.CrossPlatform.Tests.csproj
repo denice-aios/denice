@@ -76,6 +76,12 @@
     <Compile Remove="MacNativeTests.MacOS.cs" />
   </ItemGroup>
 
+  <!-- The software-graphics browser host compiles where a Category=SoftwareGraphics fixture uses it: the macOS desktop
+       fixtures today. The Linux and Windows CEF fixtures build only with DeniceDesktopGpuTests, on GPU runners. -->
+  <ItemGroup Condition="!$(DenicePlatformRid.StartsWith('osx')) and !('$(DenicePlatformRid)' == '' and $([MSBuild]::IsOSPlatform('OSX')))">
+    <Compile Remove="SoftwareGraphicsChromiumHost.cs" />
+  </ItemGroup>
+
   <!-- Cocoa fixtures execute on a child process main thread within this existing test assembly. -->
   <PropertyGroup Condition="$(DenicePlatformRid.StartsWith('osx')) or ('$(DenicePlatformRid)' == '' and $([MSBuild]::IsOSPlatform('OSX')))">
     <OutputType>Exe</OutputType>

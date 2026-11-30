@@ -27,9 +27,10 @@ internal static class BrowserAudioFixture
 
     /// <summary>Runs the scenario; throws on any failed expectation.</summary>
     /// <param name="services">The real system services.</param>
+    /// <param name="chromium">The browser host, as created or decorated.</param>
     /// <param name="directory">The fixture's working directory.</param>
     /// <param name="stage">Writes a progress marker.</param>
-    internal static void Run(ISystemServices services, string directory, Action<string> stage)
+    internal static void Run(ISystemServices services, IChromiumHost chromium, string directory, Action<string> stage)
     {
         TimeProvider clock = services.Clock;
         nint app = MacApplication.Create();
@@ -41,7 +42,7 @@ internal static class BrowserAudioFixture
         MixerCore mixer = audio.Core;
         var log = new SinkLog { SpeechProgress = () => mixer.SpeechFramesMixed };
         IPlatformBrowserAudioSink sink = LoggingSink.Create(log);
-        IPlatformBrowser browser = MacChromiumHost.CreateBrowser(audio, redirection);
+        IPlatformBrowser browser = MacChromiumHost.CreateBrowser(chromium, audio, redirection);
         var frames = new FrameLog();
         string cache = Path.Combine(directory, "browser-" + services.Random.NewGuid().ToString("N"));
         try

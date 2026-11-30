@@ -100,9 +100,11 @@ jobs:
         # Both Mac CPUs on GitHub-hosted runners. GPU tests (Category=GpuHardware: the CEF desktop fixtures and the
         # hardware encoder) run only on osx-arm64 until Intel Mac GPU hardware exists (Tim, 2026-11-29: "PULL GPU tests
         # back to only osx-arm and linux-x64 until we have hardware"): the hosted Intel VM's paravirtual GPU fails
-        # ANGLE's Metal check, so CEF exits 133 there.
+        # ANGLE's Metal check, so CEF exits 133 there. The Intel leg runs the same CEF desktop fixtures with Chromium on
+        # SwiftShader instead (Category=SoftwareGraphics), so their code counts in its coverage; osx-arm64 leaves them out,
+        # since its GpuHardware run already covers that code.
         run: |
-          arm='{"rid":"osx-arm64","runner":"\"macos-latest\"","arch":"Arm64","filter":""}'
+          arm='{"rid":"osx-arm64","runner":"\"macos-latest\"","arch":"Arm64","filter":"Category!=SoftwareGraphics"}'
           intel='{"rid":"osx-x64","runner":"\"macos-15-intel\"","arch":"X64","filter":"Category!=GpuHardware"}'
           echo "matrix=[$arm,$intel]" >> "$GITHUB_OUTPUT"
       - id: ship

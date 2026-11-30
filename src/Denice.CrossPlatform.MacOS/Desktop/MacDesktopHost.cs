@@ -21,13 +21,13 @@ namespace Denice.CrossPlatform.MacOS.Desktop;
 internal sealed class MacDesktopHost : IDesktopHost
 {
     private readonly BrowserMixer _audio;
-    private readonly BrowserGraphicsCheck _graphics;
+    private readonly Action _ensureGraphicsSupported;
 
-    private MacDesktopHost(MacAudioRedirection redirection, BrowserMixer audio, BrowserGraphicsCheck graphics)
+    private MacDesktopHost(IChromiumHost chromium, MacAudioRedirection redirection, BrowserMixer audio, Action ensureGraphicsSupported)
     {
         _audio = audio;
-        _graphics = graphics;
-        Browser = MacChromiumHost.CreateBrowser(audio, redirection);
+        _ensureGraphicsSupported = ensureGraphicsSupported;
+        Browser = MacChromiumHost.CreateBrowser(chromium, audio, redirection);
     }
 
     /// <inheritdoc />
@@ -41,7 +41,7 @@ internal sealed class MacDesktopHost : IDesktopHost
     {
         // Before any window or CEF: on a Mac whose graphics Chromium's Metal renderer refuses, CEF would end the process
         // with SIGTRAP, so the run ends here with the reason instead.
-        _graphics.EnsureSupported();
+        _ensureGraphicsSupported();
         return MacGpuWindow.Create(CocoaEventLoop.Create());
     }
 
@@ -69,11 +69,7 @@ internal sealed class MacDesktopHost : IDesktopHost
     /// the Metal probe. A method cannot take the container's <see cref="Abstractions.Contracts.IPlatformSystem"/> as a
     /// parameter (DN0031), so the host gets its own instance of the same one owner class, which holds no state.
     /// </remarks>
-    internal static IDesktopHost Create()
-    {
-        MacAudioRedirection redirection = MacAudioRedirection.Create();
-        return new MacDesktopHost(redirection, redirection.CreateMixer(), Graphics());
-    }
+    internal static IDesktopHost Create() => Create(MacChromiumHost.CreateHost(), Graphics().EnsureSupported, null);
 
     /// <summary>
     /// Creates the host whose browser audio mixer plays through the given output, such as one that pulls the mixer like a
@@ -83,8 +79,25 @@ internal sealed class MacDesktopHost : IDesktopHost
     /// <returns>The host.</returns>
     internal static IDesktopHost Create(Func<CoreAudioCycle, IMixerOutput> createOutput)
     {
+        ArgumentNullException.ThrowIfNull(createOutput);
+        return Create(MacChromiumHost.CreateHost(), Graphics().EnsureSupported, createOutput);
+    }
+
+    /// <summary>
+    /// Creates the host over a browser host from <see cref="MacChromiumHost.CreateHost"/>, as created or decorated, with the
+    /// graphics check that host's renderer needs: the product host needs Chromium's Metal renderer
+    /// (<see cref="BrowserGraphicsCheck"/>); a host that renders another way (a test's software renderer) brings its own.
+    /// </summary>
+    /// <param name="chromium">The browser host.</param>
+    /// <param name="ensureGraphicsSupported">Throws, before any window or CEF, when this Mac's graphics cannot run that host's renderer.</param>
+    /// <param name="createOutput">Creates the mixer's output for the Core Audio cycle the redirected streams read, or null for the default output device.</param>
+    /// <returns>The host.</returns>
+    internal static IDesktopHost Create(IChromiumHost chromium, Action ensureGraphicsSupported, Func<CoreAudioCycle, IMixerOutput>? createOutput)
+    {
+        ArgumentNullException.ThrowIfNull(chromium);
+        ArgumentNullException.ThrowIfNull(ensureGraphicsSupported);
         MacAudioRedirection redirection = MacAudioRedirection.Create();
-        return new MacDesktopHost(redirection, redirection.CreateMixer(createOutput), Graphics());
+        return new MacDesktopHost(chromium, redirection, createOutput is null ? redirection.CreateMixer() : redirection.CreateMixer(createOutput), ensureGraphicsSupported);
     }
 
     private static BrowserGraphicsCheck Graphics() => new(Posix.PosixSystem.Create(), Hardware.Desktop.MetalRendererProbe.Create());
