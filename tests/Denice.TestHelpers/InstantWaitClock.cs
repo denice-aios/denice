@@ -15,16 +15,26 @@ namespace Denice.TestHelpers;
 /// clock (give up after three seconds) can never pass by itself: the result no longer depends on how fast the host runs
 /// the other thread, only on what that thread does. A wait longer than <see cref="InstantLimit"/> is a timeout or a guard
 /// and stays on the fake clock until the test moves it. Every wait's due time is reported on <see cref="Waits"/>, so a
-/// test can tell when the code under test has started waiting.
+/// test can tell when the code under test has started waiting. Like a host's performance counter, its timestamps count
+/// from boot (an hour before the clock was created) rather than from the fake calendar's year 2000, so code that turns
+/// a timestamp into host nanoseconds stays far from overflow and gets a positive stamp, as on a real host.
 /// </summary>
 public sealed class InstantWaitClock : TimeProvider
 {
     /// <summary>The longest one-shot wait that ends at once.</summary>
     public static readonly TimeSpan InstantLimit = TimeSpan.FromSeconds(1);
 
+    private static readonly TimeSpan Uptime = TimeSpan.FromHours(1);
+
     private readonly Channel<TimeSpan> _waits = Channel.CreateUnbounded<TimeSpan>();
 
-    private InstantWaitClock(FakeTimeProvider time) => Time = time;
+    private readonly long _boot;
+
+    private InstantWaitClock(FakeTimeProvider time)
+    {
+        Time = time;
+        _boot = time.GetTimestamp() - (long)(Uptime.TotalSeconds * time.TimestampFrequency);
+    }
 
     /// <summary>Gets the fake clock that owns the time and every wait longer than <see cref="InstantLimit"/>.</summary>
     public FakeTimeProvider Time { get; }
@@ -46,7 +56,7 @@ public sealed class InstantWaitClock : TimeProvider
     public override DateTimeOffset GetUtcNow() => Time.GetUtcNow();
 
     /// <inheritdoc />
-    public override long GetTimestamp() => Time.GetTimestamp();
+    public override long GetTimestamp() => Time.GetTimestamp() - _boot;
 
     /// <inheritdoc />
     public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
