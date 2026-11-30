@@ -155,21 +155,13 @@ internal static class DesktopNativeInterop
     }
 
     private static bool IsWindowsEntryPoint(string library, string entryPoint) =>
-        (library is "av_libglesv2" && IsAngleEntryPoint(entryPoint))
-        || (library is "ole32" && entryPoint is "CoInitializeEx" or "CoUninitialize")
+        (library is "ole32" && entryPoint is "CoInitializeEx" or "CoUninitialize")
         || (library is "shcore" && entryPoint is "SetProcessDpiAwareness" or "GetProcessDpiAwareness")
         || (library is "kernel32" && entryPoint is "GetModuleHandleW")
         || (library is "user32" && entryPoint is "RegisterClassExW" or "CreateWindowExW" or "DefWindowProcW"
             or "DestroyWindow" or "ShowWindow" or "PeekMessageW" or "TranslateMessage" or "DispatchMessageW"
             or "GetClientRect" or "IsWindow" or "SetCapture" or "ReleaseCapture" or "TrackMouseEvent"
             or "ScreenToClient" or "SetWindowPos");
-
-    private static bool IsAngleEntryPoint(string entryPoint) => entryPoint is "EGL_CreateDeviceANGLE" or "EGL_ReleaseDeviceANGLE" or "EGL_GetPlatformDisplayEXT"
-        or "EGL_Initialize" or "EGL_Terminate" or "EGL_BindAPI" or "EGL_ChooseConfig"
-        or "EGL_CreateContext" or "EGL_DestroyContext" or "EGL_CreatePbufferSurface"
-        or "EGL_CreatePbufferFromClientBuffer" or "EGL_CreateImageKHR" or "EGL_DestroyImageKHR" or "glGenTextures" or "glDeleteTextures"
-        or "glBindTexture" or "glTexParameteri" or "glEGLImageTargetTexture2DOES" or "glFinish" or "glGetError"
-        or "EGL_CreateWindowSurface" or "EGL_SwapBuffers" or "EGL_DestroySurface" or "EGL_MakeCurrent" or "EGL_GetError" or "EGL_GetProcAddress";
 
     private static bool IsLinuxEntryPoint(string library, string entryPoint) =>
         IsLinuxMediaEntryPoint(library, entryPoint)
