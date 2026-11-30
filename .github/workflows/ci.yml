@@ -76,32 +76,21 @@ jobs:
       # 'true' when this push changed something Denice ships (anything but Markdown and docs/); only then is a release
       # published and proven.
       ship: ${{ steps.ship.outputs.ship }}
-      # The macOS legs this run may use. osx-x64 runs natively on the development Mac's self-hosted runner (Tim approved
-      # 2026-11-28; the hosted Intel VM exposes only the Apple Paravirtualized Graphics Device, on which CEF exits 133).
+      # The macOS legs: osx-arm64 and osx-x64, both GitHub-hosted (no personal hardware).
       mac_matrix: ${{ steps.mac.outputs.matrix }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
       - id: mac
-        # The self-hosted osx-x64 leg runs only same-repository code: a push (only repository writers can push), or a
-        # pull request from this repository whose head is the commit a maintainer approved in DENICE_MAC_INTEL_HEAD.
-        # Otherwise the leg is absent, coverage (osx-x64) has nothing to gate, and the gate fails: never a pass.
-        env:
-          EVENT: ${{ github.event_name }}
-          SAME_REPO: ${{ github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-          APPROVED: ${{ vars.DENICE_MAC_INTEL_HEAD }}
+        # Both Mac CPUs on GitHub-hosted runners. GPU tests (Category=GpuHardware: the CEF desktop fixtures and the
+        # hardware encoder) run only on osx-arm64 until Intel Mac GPU hardware exists (Tim, 2026-11-29: "PULL GPU tests
+        # back to only osx-arm and linux-x64 until we have hardware"): the hosted Intel VM's paravirtual GPU fails
+        # ANGLE's Metal check, so CEF exits 133 there.
         run: |
-          arm='{"rid":"osx-arm64","runner":"\"macos-latest\"","arch":"Arm64"}'
-          # The runner registers with --no-default-labels, so it carries only this label (not self-hosted).
-          intel='{"rid":"osx-x64","runner":"\"denice-mac-intel-gpu\"","arch":"X64"}'
-          if [ "$SAME_REPO" = true ] && { [ "$EVENT" = push ] || [ "$HEAD_SHA" = "$APPROVED" ]; }; then
-            echo "matrix=[$arm,$intel]" >> "$GITHUB_OUTPUT"
-          else
-            echo "::warning title=osx-x64 not run::$HEAD_SHA is not an approved same-repository commit for the self-hosted Intel Mac; osx-x64 is not evaluated (not a pass)."
-            echo "matrix=[$arm]" >> "$GITHUB_OUTPUT"
-          fi
+          arm='{"rid":"osx-arm64","runner":"\"macos-latest\"","arch":"Arm64","filter":""}'
+          intel='{"rid":"osx-x64","runner":"\"macos-15-intel\"","arch":"X64","filter":"Category!=GpuHardware"}'
+          echo "matrix=[$arm,$intel]" >> "$GITHUB_OUTPUT"
       - id: ship
         env:
           BEFORE: ${{ github.event.before }}
@@ -162,33 +151,8 @@ jobs:
       DENICE_TAG: ${{ needs.version.outputs.tag }}
       DENICE_VERSION: ${{ needs.version.outputs.version }}
     steps:
-      - name: Refuse anything but an approved same-repository commit on the self-hosted Intel Mac
-        if: matrix.rid == 'osx-x64'
-        env:
-          REPO: ${{ github.repository }}
-          EVENT: ${{ github.event_name }}
-          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-          APPROVED: ${{ vars.DENICE_MAC_INTEL_HEAD }}
-        run: |
-          test "$REPO" = denice-aios/denice && test "$HEAD_REPO" = "$REPO" || { echo "::error::not this repository's code"; exit 1; }
-          if [ "$EVENT" != push ]; then test "$HEAD_SHA" = "$APPROVED" || { echo "::error::$HEAD_SHA is not the approved commit"; exit 1; }; fi
-          # Job-local caches through their own variables (HOME stays the Mac user's; the install and loader tests already
-          # use their own temporary HOME): NuGet packages, the .NET CLI's first-run home, XDG caches.
-          mkdir -p "$RUNNER_TEMP/nuget" "$RUNNER_TEMP/dotnet-home" "$RUNNER_TEMP/xdg-cache"
-          { echo "DOTNET_CLI_HOME=$RUNNER_TEMP/dotnet-home"
-            echo "XDG_CACHE_HOME=$RUNNER_TEMP/xdg-cache"; echo "DOTNET_CLI_TELEMETRY_OPTOUT=1"; } >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Use the runner's verified tool cache (.NET SDK, Rust toolchain, NuGet packages; Intel runner)
-        # Approved 2026-11-29 (handoff/intel-mac-gpu/CACHE-AMENDMENT.md): PR 18 CI 46225334420 lost three Intel jobs to
-        # host network outages during the per-job downloads. eng/mac-runner/cache.sh verifies every cached file (and
-        # the SDK's published SHA-512 when filling) and refills anything stale or altered. Only tool payloads persist,
-        # in <runner folder>/cache; checkout, build outputs, CARGO_HOME and the other per-job homes stay in _work.
-        if: matrix.rid == 'osx-x64'
-        shell: bash
-        run: bash eng/mac-runner/use-cache.sh "$RUNNER_TEMP" "$GITHUB_PATH" "$GITHUB_ENV"
       - name: Install pinned .NET SDK (official script, same as local)
-        if: matrix.rid != 'osx-x64'
         run: |
           curl -fsSL https://dot.net/v1/dotnet-install.sh -o "$RUNNER_TEMP/dotnet-install.sh"
           bash "$RUNNER_TEMP/dotnet-install.sh" --jsonfile "$GITHUB_WORKSPACE/global.json" --install-dir "$RUNNER_TEMP/dotnet"
@@ -273,7 +237,8 @@ jobs:
         env:
           DENICE_COVERAGE_TARGET: ${{ matrix.rid }}
           DENICE_EXPECT_ARCH: ${{ matrix.arch }}
-        run: dotnet test -c Release $AG -l "console;verbosity=detailed" --logger "trx;LogFileName=macos-${{ matrix.rid }}.trx"
+          TEST_FILTER: ${{ matrix.filter }}
+        run: dotnet test -c Release $AG ${TEST_FILTER:+--filter "$TEST_FILTER"} -l "console;verbosity=detailed" --logger "trx;LogFileName=macos-${{ matrix.rid }}.trx"
       - name: Retain ${{ matrix.rid }} coverage for the per-target gate
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
@@ -283,24 +248,6 @@ jobs:
             !TestResults/${{ matrix.rid }}/**/In/**
           if-no-files-found: error
           retention-days: 30
-      - name: Rosetta diagnostic — osx-x64 tests under Rosetta on Apple Silicon (reported, not a gate or coverage source)
-        # The native Intel leg is the osx-x64 gate and coverage source; Rosetta CEF produced 0 accelerated frames
-        # (run 46171820561), so this stays as evidence only. No DENICE_COVERAGE_TARGET, so nothing is counted.
-        if: matrix.rid == 'osx-arm64'
-        continue-on-error: true
-        env:
-          DENICE_EXPECT_ARCH: X64
-        run: |
-          bash "$RUNNER_TEMP/dotnet-install.sh" --jsonfile "$GITHUB_WORKSPACE/global.json" --architecture x64 --install-dir "$RUNNER_TEMP/dotnet-x64"
-          DOTNET_ROOT="$RUNNER_TEMP/dotnet-x64" arch -x86_64 "$RUNNER_TEMP/dotnet-x64/dotnet" test -c Release $AG -l "console;verbosity=detailed" --logger "trx;LogFileName=macos-rosetta-diagnostic.trx" --results-directory "$RUNNER_TEMP/rosetta-diagnostic"
-      - name: Upload the Rosetta diagnostic
-        if: always() && matrix.rid == 'osx-arm64'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: rosetta-diagnostic
-          path: ${{ runner.temp }}/rosetta-diagnostic
-          if-no-files-found: warn
-          retention-days: 7
       - name: End-to-end loader test on ${{ matrix.rid }} (install, update, loader replacement, fallback; rust/REQUIREMENTS.md E1)
         run: eng/loader-e2e-test.sh ${{ matrix.rid }} "$RUNNER_TEMP/e2e"
       - name: Development-Mac runner scripts (tool cache verify/refill, owned-folder removal; temporary folders, local stand-ins, no network)

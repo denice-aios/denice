@@ -64,7 +64,9 @@ public sealed class RecordingSpecTests : IDisposable
         }
     }
 
+    // GPU: the hardware video encoder (VideoToolbox). Only the osx-arm64 leg runs it until Intel Mac GPU hardware exists.
     [Theory]
+    [Trait("Category", "GpuHardware")]
     [InlineData(64, 64, 60, 60, false, 0, 0)]
     [InlineData(1024, 768, 60, 60, false, 0, 0)]
     [InlineData(1024, 768, 240, 162, true, 0, 0)]
