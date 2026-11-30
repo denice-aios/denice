@@ -63,6 +63,11 @@ concurrency:
 env:
   DENICE_MACOS_SIGNING: ${{ vars.DENICE_MACOS_SIGNING || 'test' }}
   DENICE_WINDOWS_SIGNING: ${{ vars.DENICE_WINDOWS_SIGNING || 'test' }}
+  # Issue #30: coverlet's in-process collector drops any failure to flush a module's hits at session end unless this is
+  # 1; with it, the failure (and any module it could not find) is written to the test host's VSTest diagnostic log, which
+  # every CI test run keeps (Directory.Build.props, VSTestDiag). A module it skips is flushed at process exit instead,
+  # racing the collector's read of the same file.
+  COVERLET_DATACOLLECTOR_INPROC_EXCEPTIONLOG_ENABLED: 1
 
 jobs:
   version:
@@ -295,6 +300,7 @@ jobs:
             evidence/graphics-*.txt
             **/TestResults/**/coverage.cobertura.xml
             **/TestResults/**/*.trx
+            **/TestResults/**/diag/*
             tests/Denice.CrossPlatform.Tests/bin/**/TestArtifacts/*/execution.log
             tests/Denice.CrossPlatform.Tests/bin/**/TestArtifacts/*/hang-sample.txt
             tests/Denice.CrossPlatform.Tests/bin/**/TestArtifacts/*/hang-sample-status.txt
@@ -674,6 +680,7 @@ jobs:
             evidence/*.lcov
             **/TestResults/**/coverage.cobertura.xml
             **/TestResults/**/*.trx
+            **/TestResults/**/diag/*
       - name: Install cosign (keyless signing)
         if: github.event_name == 'push'
         uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2 (installs cosign v3.1.3)
@@ -1016,6 +1023,7 @@ jobs:
             evidence/*.lcov
             **/TestResults/**/coverage.cobertura.xml
             **/TestResults/**/*.trx
+            **/TestResults/**/diag/*
       - name: Install cosign (keyless signing)
         if: github.event_name == 'push'
         uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2 (installs cosign v3.1.3)
@@ -1083,7 +1091,7 @@ jobs:
             !TestResults/${{ matrix.rid }}/**/In/**
           if-no-files-found: error
           retention-days: 30
-      - name: Upload test evidence (coverage + test results)
+      - name: Upload test evidence (coverage + test results + VSTest diagnostic logs)
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
@@ -1093,6 +1101,7 @@ jobs:
           path: |
             TestResults/${{ matrix.rid }}/**/coverage.cobertura.xml
             TestResults/${{ matrix.rid }}/**/*.trx
+            TestResults/${{ matrix.rid }}/**/diag/*
 
   # Per-target coverage (decisions threshold-75-hard-gate, covered-assemblies; Tim, 2026-11-28: "75% is independently per
   # OS AND CPU ... no cross-architecture pooling"). One leg per target merges ONLY that target's reports (plus approved
