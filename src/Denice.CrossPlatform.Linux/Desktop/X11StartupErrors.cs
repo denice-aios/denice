@@ -3,6 +3,8 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Runtime.InteropServices;
+using Denice.CrossPlatform.Failures;
+using Denice.Desktop;
 
 namespace Denice.CrossPlatform.Linux.Desktop;
 
@@ -14,13 +16,15 @@ internal sealed unsafe class X11StartupErrors : IDisposable
     private static readonly object Gate = new();
     private static X11StartupErrors? _active;
     private readonly nint _display;
+    private readonly ICallbackFailures _failures;
     private nint _previous;
     private int _error;
     private bool _disposed;
 
-    private X11StartupErrors(nint display)
+    private X11StartupErrors(nint display, ICallbackFailures failures)
     {
         _display = display;
+        _failures = failures;
     }
 
     /// <inheritdoc />
@@ -35,9 +39,11 @@ internal sealed unsafe class X11StartupErrors : IDisposable
 
     /// <summary>Begins a startup scope before other Xlib clients start.</summary>
     /// <param name="display">The startup connection.</param>
+    /// <param name="failures">The run's graphics recorder, which the error handler reports its own failures through.</param>
     /// <returns>The scope restoring the prior handler.</returns>
-    internal static X11StartupErrors Begin(nint display)
+    internal static X11StartupErrors Begin(nint display, ICallbackFailures failures)
     {
+        ArgumentNullException.ThrowIfNull(failures);
         Monitor.Enter(Gate);
         if (_active is not null)
         {
@@ -45,7 +51,7 @@ internal sealed unsafe class X11StartupErrors : IDisposable
             throw new InvalidOperationException("X11 startup error scopes cannot be nested.");
         }
 
-        var scope = new X11StartupErrors(display);
+        var scope = new X11StartupErrors(display, failures);
         try
         {
             _active = scope;
@@ -86,13 +92,22 @@ internal sealed unsafe class X11StartupErrors : IDisposable
             return 0;
         }
 
-        if (display == scope._display)
+        try
         {
-            // XErrorEvent.error_code follows display, resource ID and serial.
-            scope._error = *((byte*)error + 32);
+            if (display == scope._display)
+            {
+                // The protocol error is data: XErrorEvent.error_code follows display, resource ID and serial, and Complete
+                // reports it on the startup thread.
+                scope._error = *((byte*)error + 32);
+                return 0;
+            }
+
+            return scope._previous != 0 ? ((delegate* unmanaged<nint, nint, int>)scope._previous)(display, error) : 0;
+        }
+        catch (Exception failure) when (scope._failures.Record(CallbackSites.X11Error, failure))
+        {
+            // A managed exception must not unwind into Xlib; the frame loop rethrows it.
             return 0;
         }
-
-        return scope._previous != 0 ? ((delegate* unmanaged<nint, nint, int>)scope._previous)(display, error) : 0;
     }
 }

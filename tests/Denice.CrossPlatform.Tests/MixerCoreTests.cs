@@ -2,6 +2,8 @@
 
 using Denice.Abstractions.Contracts;
 using Denice.CrossPlatform.Browser;
+using Denice.CrossPlatform.Failures;
+using Denice.Desktop;
 using Denice.Desktop.Audio;
 using Denice.Desktop.Browser;
 using Denice.TestHelpers;
@@ -74,9 +76,41 @@ public sealed class MixerCoreTests
         var core = new MixerCore();
         _ = core.Register(new ThrowingSource());
         core.RenderCycle(new float[Frames], new float[Frames], 0);
-        Assert.Equal("source failed", core.Failure);
+        CallbackFailure failure = Assert.IsType<CallbackFailure>(core.Failures.First);
+        Assert.Same(CallbackSites.MixerRender, failure.Site);
+        Assert.False(failure.Expected);
+        Assert.IsType<InvalidOperationException>(failure.Exception);
+        Assert.Equal("Unexpected System.InvalidOperationException at the MixerRender callback: source failed", core.Failure);
         Assert.Equal(1, core.Cycles);
         Assert.Equal(0, core.RegisteredSources - 1);
+    }
+
+    [Fact]
+    public void RenderCycle_RecordsADocumentedDeviceFailureAsExpectedAtTheRenderSite()
+    {
+        var core = new MixerCore();
+        var device = new AudioDeviceException("the device stopped");
+        _ = core.Register(new FailingSource(device));
+
+        core.RenderCycle(new float[Frames], new float[Frames], 0);
+
+        CallbackFailure failure = Assert.IsType<CallbackFailure>(core.Failures.First);
+        Assert.Same(CallbackSites.MixerRender, failure.Site);
+        Assert.True(failure.Expected);
+        Assert.Same(device, failure.Exception);
+        Assert.Equal("the device stopped", core.Failure);
+    }
+
+    [Fact]
+    public void RenderCycle_DoesNotSwallowAFatalFailure()
+    {
+        var core = new MixerCore();
+        _ = core.Register(new FailingSource(new InsufficientExecutionStackException()));
+
+        Assert.Throws<InsufficientExecutionStackException>(() => core.RenderCycle(new float[Frames], new float[Frames], 0));
+
+        Assert.Null(core.Failures.First);
+        Assert.Equal(1, core.Cycles);
     }
 
     [Fact]
@@ -101,8 +135,8 @@ public sealed class MixerCoreTests
         var core = new MixerCore();
         int ticks = 0;
         core.MainThreadTick = () => ticks++;
-        core.Fail("first");
-        core.Fail("second");
+        _ = core.Failures.Record(CallbackSites.MixerRender, new AudioDeviceException("first"));
+        _ = core.Failures.Record(CallbackSites.MixerRender, new AudioDeviceException("second"));
         var log = new SinkLog();
         IPlatformBrowserAudioSink sink = LoggingSink.Create(log);
         core.DrainTo(sink);
@@ -175,6 +209,11 @@ public sealed class MixerCoreTests
     private sealed class ThrowingSource : IRedirectedSource
     {
         public void MixInto(Span<float> left, Span<float> right, long hostNanoseconds, long cycle) => throw new InvalidOperationException("source failed");
+    }
+
+    private sealed class FailingSource(Exception failure) : IRedirectedSource
+    {
+        public void MixInto(Span<float> left, Span<float> right, long hostNanoseconds, long cycle) => throw failure;
     }
 
     private sealed class CountingSource : IRedirectedSource

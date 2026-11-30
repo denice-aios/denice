@@ -2,6 +2,7 @@
 
 using System.Runtime.InteropServices;
 using Denice.CrossPlatform.Browser;
+using Denice.Desktop;
 using Denice.Desktop.Audio;
 
 namespace Denice.CrossPlatform.Linux.Browser;
@@ -14,7 +15,6 @@ namespace Denice.CrossPlatform.Linux.Browser;
 /// call on a handle DENICE did not open go to the real libasound; device listing is not patched.
 /// </summary>
 [System.Diagnostics.CodeAnalysis.SuppressMessage("Security", "S6640", Justification = "Browser audio redirection: ALSA replacements exchange unmanaged PCM handles and buffers.")]
-[System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1031", Justification = "A managed exception must not cross into Chromium; the first one is recorded in the mixer.")]
 internal static unsafe class AlsaRedirection
 {
     private const int Invalid = -22;
@@ -99,11 +99,15 @@ internal static unsafe class AlsaRedirection
         }
     }
 
+    private static bool Record(Exception error) => mixer is { } owner && owner.Failures.Record(CallbackSites.Redirection, error);
+
+    private static void Report(string message) => _ = mixer?.Failures.Record(CallbackSites.Redirection, new RedirectionException(message));
+
     private static int Refuse(nint pcm, string call)
     {
         // The hw/sw parameter path was not in Chromium's measured sequence; on a DENICE handle it is refused, not emulated.
         AudioTrace.AlsaCall(pcm, call + " refused");
-        mixer?.Fail($"Chromium called {call} on a redirected ALSA handle; DENICE answers only the measured snd_pcm_set_params sequence.");
+        Report($"Chromium called {call} on a redirected ALSA handle; DENICE answers only the measured snd_pcm_set_params sequence.");
         return Invalid;
     }
 
@@ -163,7 +167,7 @@ internal static unsafe class AlsaRedirection
 
         if (!stream.Configure(format, access, channels, rate, latency))
         {
-            mixer?.Fail($"A redirected ALSA stream asked for format {format}, access {access}, {channels} channels at {rate} Hz, which DENICE does not convert.");
+            Report($"A redirected ALSA stream asked for format {format}, access {access}, {channels} channels at {rate} Hz, which DENICE does not convert.");
             return Invalid;
         }
 
@@ -228,9 +232,9 @@ internal static unsafe class AlsaRedirection
             AudioTrace.Note($"closed redirected ALSA stream 0x{pcm:x}: frames written {stream.FramesWritten}, mixed {stream.Ring.Mixed}, underruns {stream.Ring.Underruns}");
             return 0;
         }
-        catch (Exception error)
+        catch (Exception error) when (Record(error))
         {
-            mixer?.Fail("Closing a redirected ALSA stream failed: " + error.Message);
+            // Recorded for the main thread: a managed exception must not cross into Chromium.
             return 0;
         }
         finally
@@ -261,9 +265,9 @@ internal static unsafe class AlsaRedirection
             AudioTrace.Count("alsa frames redirected", taken);
             return taken > 0 ? taken : Again;
         }
-        catch (Exception error)
+        catch (Exception error) when (Record(error))
         {
-            mixer?.Fail("A redirected ALSA write failed: " + error.Message);
+            // Recorded for the main thread: a managed exception must not cross into Chromium.
             return Invalid;
         }
     }

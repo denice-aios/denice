@@ -2,6 +2,7 @@
 
 using Denice.Abstractions.Contracts;
 using Denice.CrossPlatform.Browser;
+using Denice.CrossPlatform.Failures;
 using Denice.CrossPlatform.MacOS.Desktop;
 using Denice.CrossPlatform.MacOS.Recording;
 using Denice.Desktop.Browser;
@@ -153,8 +154,8 @@ public sealed class MacFrameLoopTests : IDisposable
         _loop.OnAcceleratedFrame(default, (int)CefColorType.Bgra8888, 10, 10, 0, 0, 0, 0, popup: false);
         Action run = () => _loop.Run(Follower(), durationSeconds: null);
 
-        run.Should().Throw<IOException>().WithMessage("Chromium GPU frame import failed.")
-            .WithInnerException<ArgumentException>().WithMessage("*borrowed IOSurface*");
+        run.Should().Throw<CallbackFailedException>().WithMessage("The native BrowserFrame callback failed: *borrowed IOSurface*")
+            .WithInnerException<BrowserFrameException>().WithMessage("*borrowed IOSurface*");
     }
 
     [Fact]
@@ -166,7 +167,7 @@ public sealed class MacFrameLoopTests : IDisposable
         _loop.OnAcceleratedFrame(new BrowserGpuBuffer(planes, 0), (int)CefColorType.Bgra8888, 10, 10, 0, 0, 0, 0, popup: false);
         Action run = () => _loop.Run(Follower(), durationSeconds: null);
 
-        run.Should().Throw<IOException>().WithInnerException<ArgumentException>();
+        run.Should().Throw<CallbackFailedException>().WithInnerException<BrowserFrameException>();
     }
 
     [Fact]
@@ -177,7 +178,7 @@ public sealed class MacFrameLoopTests : IDisposable
         _loop.OnAcceleratedFrame(new BrowserGpuBuffer(FakeSurfaces.Page), 99, 10, 10, 0, 0, 0, 0, popup: false);
         Action run = () => _loop.Run(Follower(), durationSeconds: null);
 
-        run.Should().Throw<IOException>().WithInnerException<InvalidOperationException>().WithMessage("*color format 99*");
+        run.Should().Throw<CallbackFailedException>().WithInnerException<BrowserFrameException>().WithMessage("*color format 99*");
     }
 
     [Fact]

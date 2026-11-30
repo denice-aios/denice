@@ -3,6 +3,7 @@
 using System.Diagnostics.CodeAnalysis;
 using Denice.Abstractions.Contracts;
 using Denice.CrossPlatform.Desktop;
+using Denice.CrossPlatform.Failures;
 using Denice.CrossPlatform.Windows.Desktop;
 using Denice.CrossPlatform.Windows.Hardware.Desktop;
 using Denice.CrossPlatform.Windows.Hardware.Recording;
@@ -97,7 +98,7 @@ public sealed class DesktopGpuTests
     public void ImportedTexturePreservesColorAndOrientation(int textureFormat, SKColorType colorType)
     {
         var format = (GpuFormat)textureFormat;
-        using var window = WindowsWindow.Create(64, 64);
+        using var window = WindowsWindow.Create(64, 64, CallbackFailures.Create());
         using var context = WindowsGpuContext.Create();
         context.AttachWindow(window.Handle);
         using var pattern = new SKBitmap(new SKImageInfo(8, 8, colorType, SKAlphaType.Premul));
@@ -133,7 +134,7 @@ public sealed class DesktopGpuTests
     [Trait("Category", "GpuHardware")]
     public void HardwareWindowSubmitsDistinctGpuFramesAndCloses()
     {
-        using var window = WindowsWindow.Create(OrbScene.Width, OrbScene.Height);
+        using var window = WindowsWindow.Create(OrbScene.Width, OrbScene.Height, CallbackFailures.Create());
         var context = WindowsGpuContext.Create();
         using (context)
         {

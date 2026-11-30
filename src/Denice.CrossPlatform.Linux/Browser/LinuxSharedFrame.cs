@@ -60,7 +60,7 @@ internal sealed class LinuxSharedFrame : IDisposable
         nint image = egl.CreateDmaBufImage(attributes);
         if (image == 0)
         {
-            throw new InvalidOperationException("EGL rejected the CEF DMA-BUF format, planes or modifier.");
+            throw new BrowserFrameException("EGL rejected the CEF DMA-BUF format, planes or modifier.");
         }
 
         uint texture = 0;
@@ -70,12 +70,12 @@ internal sealed class LinuxSharedFrame : IDisposable
             texture = egl.TextureFromImage(image);
             if (texture == 0 || egl.GlError() != 0)
             {
-                throw new InvalidOperationException("GLES cannot sample this DMA-BUF as a two-dimensional texture.");
+                throw new BrowserFrameException("GLES cannot sample this DMA-BUF as a two-dimensional texture.");
             }
 
             egl.ResetSkia();
             using SKImage source = egl.WrapTexture(texture, width, height)
-                ?? throw new InvalidOperationException("Skia could not wrap the imported DMA-BUF texture.");
+                ?? throw new BrowserFrameException("Skia could not wrap the imported DMA-BUF texture.");
             EnsureSurface(egl, width, height);
             Surface.Canvas.Clear(SKColors.Transparent);
             submitted = true;

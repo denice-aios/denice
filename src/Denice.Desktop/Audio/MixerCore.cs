@@ -1,6 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using Denice.Abstractions.Contracts;
+using Denice.CrossPlatform.Failures;
 using Denice.Desktop.Browser;
 
 namespace Denice.Desktop.Audio;
@@ -31,7 +32,9 @@ internal sealed class MixerCore : IMixerRender
     private bool _sinkStarted;
     private bool _failureReported;
     private long _droppedReported;
-    private string? _failure;
+
+    /// <inheritdoc />
+    public ICallbackFailures Failures { get; } = CallbackFailures.Create();
 
     /// <summary>Gets the number of completed render cycles.</summary>
     internal long Cycles => Interlocked.Read(ref _cycles);
@@ -51,14 +54,13 @@ internal sealed class MixerCore : IMixerRender
     /// <summary>Gets the number of sources currently registered.</summary>
     internal int RegisteredSources => Volatile.Read(ref _claims).Length;
 
-    /// <summary>Gets the first audio failure, from the render thread or a bounded wait, if any.</summary>
-    internal string? Failure => Volatile.Read(ref _failure);
+    /// <summary>Gets the first audio failure, from the render thread, a redirected stream or a bounded wait, if any.</summary>
+    internal string? Failure => Failures.First?.Message;
 
     /// <summary>Gets the frames per device cycle seen most recently.</summary>
     internal int LastCycleFrames { get; private set; }
 
     /// <inheritdoc />
-    [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1031", Justification = "A managed exception must not cross the device's render callback; the first one is recorded and reported on the main thread.")]
     public void RenderCycle(Span<float> left, Span<float> right, long hostNanoseconds)
     {
         // Real-time thread: no locks, no allocation; sources are read from an immutable snapshot.
@@ -87,9 +89,9 @@ internal sealed class MixerCore : IMixerRender
                 _ = _mixed.TryWrite(mixLeft, mixRight, hostNanoseconds);
             }
         }
-        catch (Exception error)
+        catch (Exception error) when (Failures.Record(CallbackSites.MixerRender, error))
         {
-            Fail(error.Message);
+            // Recorded for the main thread: a managed exception must not cross the device's render callback.
         }
         finally
         {
@@ -161,10 +163,6 @@ internal sealed class MixerCore : IMixerRender
     /// <param name="held">Whether speech is held.</param>
     internal void HoldSpeech(bool held) => _speech.Hold(held);
 
-    /// <summary>Records the first audio failure; later ones are ignored.</summary>
-    /// <param name="message">The failure.</param>
-    internal void Fail(string message) => Interlocked.CompareExchange(ref _failure, message, null);
-
     /// <summary>Hands mixed blocks, and any first failure, to the sink on the main thread.</summary>
     /// <param name="sink">The browser's audio sink.</param>
     internal void DrainTo(IPlatformBrowserAudioSink sink)
@@ -188,7 +186,7 @@ internal sealed class MixerCore : IMixerRender
         if (dropped != _droppedReported)
         {
             _droppedReported = dropped;
-            Fail($"{dropped} mixed audio blocks were dropped because the main thread fell behind.");
+            _ = Failures.Record(CallbackSites.MixerRender, new AudioDeviceException($"{dropped} mixed audio blocks were dropped because the main thread fell behind."));
         }
 
         if (!_failureReported && Failure is { } failure)
@@ -234,7 +232,7 @@ internal sealed class MixerCore : IMixerRender
             if (!reported && clock.GetElapsedTime(started) > TimeSpan.FromSeconds(2))
             {
                 reported = true;
-                Fail("A browser audio stream's Chromium callback ran for more than two seconds while the stream was being stopped; its removal waits for it to return.");
+                _ = Failures.Record(CallbackSites.Redirection, new RedirectionException("A browser audio stream's Chromium callback ran for more than two seconds while the stream was being stopped; its removal waits for it to return."));
             }
 
             Task.Delay(TimeSpan.FromMilliseconds(1), clock).GetAwaiter().GetResult();

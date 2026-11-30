@@ -68,7 +68,7 @@ internal static unsafe class WaveOutRedirection
         if (!wave.IsMixable(MixerCore.SampleRate))
         {
             // Mixing another rate or layout unconverted would play it wrongly, so the stream is refused and reported.
-            context?.Mixer.Fail($"Chromium opened a wave-out stream DENICE cannot mix ({wave.Describe()}); it was refused.");
+            context?.Refuse($"Chromium opened a wave-out stream DENICE cannot mix ({wave.Describe()}); it was refused.");
             return BadFormat;
         }
 

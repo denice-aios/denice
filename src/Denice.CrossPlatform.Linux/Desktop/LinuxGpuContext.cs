@@ -2,6 +2,7 @@
 
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
+using Denice.CrossPlatform.Failures;
 using Denice.CrossPlatform.Linux.Hardware.Desktop;
 using SkiaSharp;
 
@@ -93,9 +94,11 @@ internal sealed class LinuxGpuContext : IDisposable
     /// <summary>Creates a GLES3 window using the current graphical session.</summary>
     /// <param name="width">The initial client width.</param>
     /// <param name="height">The initial client height.</param>
+    /// <param name="failures">The run's graphics recorder, which the startup X error handler reports its failures through.</param>
     /// <returns>The graphics owner.</returns>
-    internal static LinuxGpuContext Create(int width, int height)
+    internal static LinuxGpuContext Create(int width, int height, ICallbackFailures failures)
     {
+        ArgumentNullException.ThrowIfNull(failures);
         nint connection = X11Native.OpenDisplay(0);
         if (connection == 0)
         {
@@ -106,7 +109,7 @@ internal sealed class LinuxGpuContext : IDisposable
 
         // The desktop must construct graphics before calling browser.Start,
         // which initializes CEF and its own Xlib clients.
-        using var errors = X11StartupErrors.Begin(connection);
+        using var errors = X11StartupErrors.Begin(connection, failures);
         result.Start();
         errors.Complete();
         return result;

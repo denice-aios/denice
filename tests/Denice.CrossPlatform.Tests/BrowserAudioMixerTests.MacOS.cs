@@ -4,6 +4,7 @@ using System.Runtime.InteropServices;
 using Denice.Abstractions.Contracts;
 using Denice.CrossPlatform.Browser;
 using Denice.CrossPlatform.MacOS.Browser;
+using Denice.Desktop;
 using Denice.Desktop.Audio;
 using Denice.Desktop.Browser;
 using Denice.TestHelpers;
@@ -115,8 +116,8 @@ public sealed class BrowserAudioMixerTests
     public void DrainTo_ReportsTheFirstFailureOnce()
     {
         using var mixer = BrowserAudioMixer.Create();
-        mixer.Fail("first");
-        mixer.Fail("second");
+        _ = mixer.Failures.Record(CallbackSites.MixerRender, new AudioDeviceException("first"));
+        _ = mixer.Failures.Record(CallbackSites.MixerRender, new AudioDeviceException("second"));
         var log = new SinkLog();
         IPlatformBrowserAudioSink sink = LoggingSink.Create(log);
         mixer.DrainTo(sink);

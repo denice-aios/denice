@@ -5,6 +5,8 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Denice.Abstractions.Contracts;
 using Denice.CrossPlatform.Desktop;
+using Denice.CrossPlatform.Failures;
+using Denice.Desktop;
 using Denice.Desktop.Browser;
 using SkiaSharp;
 
@@ -19,16 +21,17 @@ internal sealed unsafe class WindowsWindow : IDisposable
     private static readonly Dictionary<nint, WindowsWindow> Windows = [];
     private static bool _classRegistered;
     private readonly nint _handle;
+    private readonly ICallbackFailures _failures;
     private IPlatformBrowser? _browser;
-    private Exception? _callbackError;
     private bool _closed;
     private bool _closeRequested;
     private bool _disposed;
     private bool _trackingLeave;
 
-    private WindowsWindow(nint handle)
+    private WindowsWindow(nint handle, ICallbackFailures failures)
     {
         _handle = handle;
+        _failures = failures;
     }
 
     /// <summary>Gets the native window handle used by GPU presentation.</summary>
@@ -60,9 +63,11 @@ internal sealed unsafe class WindowsWindow : IDisposable
     /// <summary>Creates and shows a native desktop window.</summary>
     /// <param name="width">Initial window width.</param>
     /// <param name="height">Initial window height.</param>
+    /// <param name="failures">The run's graphics recorder, which the window procedure reports its failures through.</param>
     /// <returns>The owner of the created window.</returns>
-    internal static WindowsWindow Create(int width, int height)
+    internal static WindowsWindow Create(int width, int height, ICallbackFailures failures)
     {
+        ArgumentNullException.ThrowIfNull(failures);
         EnsurePhysicalCoordinates();
         nint instance = WindowNative.Module(null);
         if (!_classRegistered)
@@ -93,7 +98,7 @@ internal sealed unsafe class WindowsWindow : IDisposable
             throw new InvalidOperationException("Win32 could not create the native desktop window.");
         }
 
-        var window = new WindowsWindow(handle);
+        var window = new WindowsWindow(handle, failures);
         Windows.Add(handle, window);
         _ = WindowNative.ShowWindow(handle, 5);
         return window;
@@ -129,12 +134,6 @@ internal sealed unsafe class WindowsWindow : IDisposable
             _ = WindowNative.TranslateMessage(in message);
             _ = WindowNative.DispatchMessage(in message);
         }
-
-        if (_callbackError is { } failure)
-        {
-            _callbackError = null;
-            throw new InvalidOperationException("Native desktop message processing failed.", failure);
-        }
     }
 
     private static void EnsurePhysicalCoordinates()
@@ -153,7 +152,6 @@ internal sealed unsafe class WindowsWindow : IDisposable
         }
     }
 
-    [SuppressMessage("Design", "CA1031", Justification = "Managed exceptions must be captured at the Win32 ABI and rethrown by the managed message pump.")]
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvStdcall)])]
     private static nint Procedure(nint handle, uint message, nuint wParam, nint lParam)
     {
@@ -176,7 +174,8 @@ internal sealed unsafe class WindowsWindow : IDisposable
                     WindowNative.Rectangle rect = Marshal.PtrToStructure<WindowNative.Rectangle>(lParam);
                     if (WindowNative.SetWindowPos(handle, 0, rect.Left, rect.Top, rect.Right - rect.Left, rect.Bottom - rect.Top, 0x0014) == 0)
                     {
-                        throw new InvalidOperationException("Win32 could not apply the monitor's new DPI rectangle.");
+                        // Checked, not thrown: recorded for the frame loop, which rethrows it.
+                        _ = window._failures.Record(CallbackSites.WindowProcedure, new InvalidOperationException("Win32 could not apply the monitor's new DPI rectangle."));
                     }
                 }
                 else
@@ -184,10 +183,9 @@ internal sealed unsafe class WindowsWindow : IDisposable
                     window.PointerMessage(message, wParam, lParam);
                 }
             }
-            catch (Exception error)
+            catch (Exception error) when (window._failures.Record(CallbackSites.WindowProcedure, error))
             {
-                // Never unwind a managed exception across the Win32 callback ABI.
-                window._callbackError = error;
+                // Never unwind a managed exception across the Win32 callback ABI; the frame loop rethrows it.
             }
         }
 

@@ -6,6 +6,7 @@ using System.Text;
 using Denice.Abstractions.Contracts;
 using Denice.CrossPlatform.Browser;
 using Denice.CrossPlatform.Desktop;
+using Denice.CrossPlatform.Failures;
 using Denice.CrossPlatform.Linux.Browser;
 using Denice.CrossPlatform.Linux.Desktop;
 using Denice.CrossPlatform.Linux.Recording;
@@ -68,7 +69,7 @@ public sealed partial class DesktopGpuTests
     [Trait("Category", "GpuHardware")]
     public void HardwareWindowRendersDistinctFramebuffersAndPresents()
     {
-        using var graphics = LinuxGpuContext.Create(OrbScene.Width, OrbScene.Height);
+        using var graphics = LinuxGpuContext.Create(OrbScene.Width, OrbScene.Height, CallbackFailures.Create());
         graphics.Window.Pump();
         using (SKBitmap first = DrawFrame(graphics, 0))
         using (SKBitmap second = DrawFrame(graphics, 5))
@@ -125,7 +126,7 @@ public sealed partial class DesktopGpuTests
         services.FileSystem.GetDirectoryWriter().CreateDirectory(directory);
         string path = Path.Combine(directory, "linux-hardware.mp4");
         _output.WriteLine("Retained hardware encoder artifact: " + path);
-        using var graphics = LinuxGpuContext.Create(256, 256);
+        using var graphics = LinuxGpuContext.Create(256, 256, CallbackFailures.Create());
         using var texture = LinuxOwnedTexture.Create(graphics, 256, 256);
         using (var recorder = LinuxVideoRecorder.Create(graphics, baseDirectory, path, 256, 256, services.Clock))
         {
@@ -228,7 +229,7 @@ public sealed partial class DesktopGpuTests
         // Real CEF offscreen with shared textures: every accelerated frame goes through the published LinuxSharedFrame
         // import (DMA-BUF to EGLImage to an owned GLES texture), and the imported pixels are read back and checked.
         const string html = "<html><body style='margin:0;background:#000'><button onclick=\"this.style.background='lime'\" style='border:0;background:red;width:150px;height:80px'>Click</button></body></html>";
-        using var graphics = LinuxGpuContext.Create(OrbScene.Width, OrbScene.Height);
+        using var graphics = LinuxGpuContext.Create(OrbScene.Width, OrbScene.Height, CallbackFailures.Create());
         using var importer = LinuxSharedFrame.Create(graphics);
         var stats = new ImportStats();
         FixtureChildProcess.Stage(services, "browser create");

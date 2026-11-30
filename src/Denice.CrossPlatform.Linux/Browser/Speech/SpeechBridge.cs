@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Denice.Abstractions.Contracts;
 using Denice.CrossPlatform.Browser;
+using Denice.Desktop;
 using Denice.Desktop.Audio;
 
 namespace Denice.CrossPlatform.Linux.Browser;
@@ -167,7 +168,7 @@ internal sealed class SpeechBridge
             return;
         }
 
-        _mixer.Fail("Linux page speech unavailable: the speech extension could not declare its voices: " + (Text(request["details"]?["error"]) ?? "no reason given"));
+        _ = _mixer.Failures.Record(CallbackSites.SpeechHook, new RedirectionException("Linux page speech unavailable: the speech extension could not declare its voices: " + (Text(request["details"]?["error"]) ?? "no reason given")));
     }
 
     /// <summary>One connection's exchange: its messages, the utterances it started and their pushed events.</summary>

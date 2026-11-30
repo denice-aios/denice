@@ -56,7 +56,7 @@ public sealed class AudioRedirectionProofTests
         using BrowserMixer audio = LinuxBrowserAudioMixer.Create();
         audio.Start(clock);
         MixerCore core = audio.Core;
-        PulseSpeechCapture? speech = server ? PulseSpeechCapture.Start(processId, clock) : null;
+        PulseSpeechCapture? speech = server ? PulseSpeechCapture.Start(processId, clock, audio.Core.Failures) : null;
         Process? daemon = null;
         var facts = new JsonObject { ["server"] = services.Environment.GetEnvironmentVariable("DENICE_AUDIO_SERVER"), ["output"] = audio.OutputName };
         AudioProofDriver.Evidence evidence;

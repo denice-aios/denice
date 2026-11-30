@@ -145,7 +145,7 @@ internal sealed class MacGpuWindow : IDisposable
         {
             CefColorType.Bgra8888 => SKColorType.Bgra8888,
             CefColorType.Rgba8888 => SKColorType.Rgba8888,
-            _ => throw new InvalidOperationException($"Unsupported Chromium GPU color format {format}."),
+            _ => throw new BrowserFrameException($"Unsupported Chromium GPU color format {format}."),
         };
         SKSurface target = popup ? _popup : _browser;
         SKRect source = SKRect.Create(visibleX, visibleY, visibleWidth > 0 ? visibleWidth : width, visibleHeight > 0 ? visibleHeight : height);

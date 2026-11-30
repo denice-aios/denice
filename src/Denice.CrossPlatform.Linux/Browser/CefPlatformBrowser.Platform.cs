@@ -2,6 +2,7 @@
 
 using Denice.Abstractions.Contracts;
 using Denice.CrossPlatform.Linux.Browser;
+using Denice.Desktop;
 using Denice.Desktop.Audio;
 using Denice.Desktop.Browser;
 using Xilium.CefGlue;
@@ -142,7 +143,7 @@ internal sealed partial class CefPlatformBrowser
         // CEF has closed its streams by now; a stream still held would mean Chromium audio outlived CEF.
         if (PulseRedirection.OpenStreams != 0 || AlsaRedirection.OpenStreams != 0)
         {
-            mixer!.Core.Fail($"{PulseRedirection.OpenStreams} PulseAudio and {AlsaRedirection.OpenStreams} ALSA redirected browser streams were still open after CEF shutdown.");
+            _ = mixer!.Core.Failures.Record(CallbackSites.Redirection, new RedirectionException($"{PulseRedirection.OpenStreams} PulseAudio and {AlsaRedirection.OpenStreams} ALSA redirected browser streams were still open after CEF shutdown."));
         }
 
         mixer!.Core.DrainTo(audioSink);

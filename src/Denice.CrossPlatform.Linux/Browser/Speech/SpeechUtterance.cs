@@ -1,6 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using Denice.CrossPlatform.Browser;
+using Denice.Desktop;
 using Denice.Desktop.Audio;
 
 namespace Denice.CrossPlatform.Linux.Browser;
@@ -309,7 +310,7 @@ internal sealed class SpeechUtterance : ISpeechEngineSink
         Error = message;
         _mixer.ClearSpeech();
         _mixer.HoldSpeech(false);
-        _mixer.Fail("Linux page speech failed: " + message);
+        _ = _mixer.Failures.Record(CallbackSites.SpeechHook, new RedirectionException("Linux page speech failed: " + message));
     }
 
     /// <summary>One word's position from the engine.</summary>

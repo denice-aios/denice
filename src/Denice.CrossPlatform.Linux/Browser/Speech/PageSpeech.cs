@@ -2,6 +2,7 @@
 
 using Denice.Abstractions.Contracts;
 using Denice.CrossPlatform.Browser;
+using Denice.Desktop;
 using Denice.Desktop.Audio;
 
 namespace Denice.CrossPlatform.Linux.Browser;
@@ -63,7 +64,7 @@ internal sealed class PageSpeech
 
         if (_engine.Voices.Count == 0)
         {
-            _mixer.Fail("Linux page speech unavailable: the speech engine offers no voices.");
+            Unavailable("the speech engine offers no voices.");
             return;
         }
 
@@ -72,7 +73,7 @@ internal sealed class PageSpeech
             .FirstOrDefault(file => !reader.Exists(Path.Combine(_bundled, file)));
         if (missing is not null)
         {
-            _mixer.Fail($"Linux page speech unavailable: the bundled speech extension has no {missing} in {_bundled}.");
+            Unavailable($"the bundled speech extension has no {missing} in {_bundled}.");
             return;
         }
 
@@ -83,7 +84,7 @@ internal sealed class PageSpeech
         }
         catch (InvalidOperationException error)
         {
-            _mixer.Fail("Linux page speech unavailable: " + error.Message);
+            Unavailable(error.Message, error);
             return;
         }
 
@@ -100,5 +101,11 @@ internal sealed class PageSpeech
         _bridge = null;
         ExtensionDirectory = null;
         _engine.Dispose();
+    }
+
+    private void Unavailable(string reason, Exception? cause = null)
+    {
+        string message = "Linux page speech unavailable: " + reason;
+        _ = _mixer.Failures.Record(CallbackSites.SpeechHook, cause is null ? new RedirectionException(message) : new RedirectionException(message, cause));
     }
 }

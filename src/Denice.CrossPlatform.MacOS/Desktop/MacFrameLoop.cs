@@ -2,8 +2,10 @@
 
 using Denice.Abstractions.Contracts;
 using Denice.CrossPlatform.Browser;
+using Denice.CrossPlatform.Failures;
 using Denice.CrossPlatform.MacOS.Hardware.Recording;
 using Denice.CrossPlatform.MacOS.Recording;
+using Denice.Desktop;
 using Denice.Desktop.Browser;
 using Denice.Desktop.Frames;
 using Denice.Desktop.Recording;
@@ -28,10 +30,10 @@ internal sealed class MacFrameLoop
     private readonly RecorderAudioForwarder _recorderAudio;
     private readonly FrameStatistics _statistics;
     private readonly TimeProvider _clock;
+    private readonly ICallbackFailures _graphics = CallbackFailures.Create();
     private MacGpuWindow? _window;
     private Mp4Recorder? _recorder;
     private bool _hasBrowserFrame;
-    private Exception? _graphicsError;
     private long _captureOrigin;
     private long _lastFrameIndex = -1;
 
@@ -96,7 +98,7 @@ internal sealed class MacFrameLoop
             {
                 PumpCocoa();
                 _browser.Pump();
-                ThrowGraphicsError();
+                _graphics.ThrowIfFailed();
                 follower.Tick(_hasBrowserFrame);
                 RenderFrame();
             }
@@ -196,25 +198,23 @@ internal sealed class MacFrameLoop
     /// <param name="popup">Whether the frame is the popup's.</param>
     internal void OnAcceleratedFrame(scoped in BrowserGpuBuffer buffer, int format, int width, int height, int visibleX, int visibleY, int visibleWidth, int visibleHeight, bool popup)
     {
+        if (buffer.IsNativePixmap || buffer.SharedTexture == 0)
+        {
+            _ = _graphics.Record(CallbackSites.BrowserFrame, new BrowserFrameException("The macOS compositor requires a borrowed IOSurface."));
+            return;
+        }
+
         try
         {
-            if (buffer.IsNativePixmap || buffer.SharedTexture == 0)
-            {
-                throw new ArgumentException("The macOS compositor requires a borrowed IOSurface.", nameof(buffer));
-            }
-
-            nint surface = buffer.SharedTexture;
-            _window?.CopyBrowserSurface(surface, format, width, height, visibleX, visibleY, visibleWidth, visibleHeight, popup);
+            _window?.CopyBrowserSurface(buffer.SharedTexture, format, width, height, visibleX, visibleY, visibleWidth, visibleHeight, popup);
             if (!popup)
             {
                 _hasBrowserFrame = true;
             }
         }
-        catch (Exception exception) when (IsGraphicsFailure(exception))
+        catch (Exception exception) when (_graphics.Record(CallbackSites.BrowserFrame, exception))
         {
-            // A native callback cannot propagate a managed exception through Chromium: the compositor's own failures are
-            // kept and rethrown by the frame loop. Anything else is a defect, not a graphics failure, and is not caught.
-            _graphicsError = exception;
+            // A native callback cannot propagate a managed exception through Chromium: the failure is rethrown by the loop.
         }
     }
 
@@ -227,10 +227,6 @@ internal sealed class MacFrameLoop
     internal void OnPopup(bool visible, int x, int y, int width, int height) => _window?.Popup(visible, x, y, width, height);
 
     private static bool IsRecorderFailure(Exception exception) => exception is IOException;
-
-    // The compositor's failures: a frame that is not a borrowed IOSurface (ArgumentException), an unsupported color format
-    // (InvalidOperationException), and an IOSurface the GPU cannot import (IOException).
-    private static bool IsGraphicsFailure(Exception exception) => exception is ArgumentException or InvalidOperationException or IOException;
 
     private void RecordFrame(long frameIndex)
     {
@@ -262,14 +258,6 @@ internal sealed class MacFrameLoop
         long encodeStart = _clock.GetTimestamp();
         recorder.AppendVideoBuffer(pixelBuffer, frameIndex);
         _statistics.EncodeMilliseconds += _clock.GetElapsedTime(encodeStart).TotalMilliseconds;
-    }
-
-    private void ThrowGraphicsError()
-    {
-        if (_graphicsError is not null)
-        {
-            throw new IOException("Chromium GPU frame import failed.", _graphicsError);
-        }
     }
 
     private void PumpCocoa()

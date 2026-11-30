@@ -115,7 +115,7 @@ internal sealed class WindowsSharedFrame : IDisposable
             || layout.ArraySize != 1 || layout.MipLevels != 1 || layout.SampleCount != 1
             || layout.Format is not (GpuFormat.Bgra8 or GpuFormat.Rgba8))
         {
-            throw new InvalidOperationException("CEF supplied an unsupported D3D11 browser texture layout.");
+            throw new BrowserFrameException("CEF supplied an unsupported D3D11 browser texture layout.");
         }
 
         EnsureTexture(layout);
