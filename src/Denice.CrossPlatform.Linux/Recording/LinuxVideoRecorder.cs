@@ -49,7 +49,7 @@ internal sealed class LinuxVideoRecorder : IRecorderAudio, IDisposable
         _width = width;
         _height = height;
         _clock = clock;
-        _audioTimeline = RecordingAudioTimeline.Create(() => clock.GetElapsedTime(OriginTimestamp));
+        _audioTimeline = RecordingAudioTimeline.Create(clock, () => OriginTimestamp);
     }
 
     /// <summary>Gets the monotonic origin shared by video timestamps and audio sample positions.</summary>

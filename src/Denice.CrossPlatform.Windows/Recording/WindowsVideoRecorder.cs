@@ -45,7 +45,7 @@ internal sealed class WindowsVideoRecorder : IRecorderAudio, IDisposable
         _width = width;
         _height = height;
         _release = new SampleRelease(_slots, clock);
-        _audioTimeline = RecordingAudioTimeline.Create(() => clock.GetElapsedTime(OriginTimestamp));
+        _audioTimeline = RecordingAudioTimeline.Create(clock, () => OriginTimestamp);
     }
 
     /// <summary>Gets the monotonic origin shared by video frame slots and audio.</summary>

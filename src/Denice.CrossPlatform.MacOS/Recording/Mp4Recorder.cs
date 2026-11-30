@@ -48,7 +48,7 @@ internal sealed class Mp4Recorder : IRecorderAudio, IDisposable
         _width = width;
         _fps = fps;
         _clock = clock;
-        _audioTimeline = RecordingAudioTimeline.Create(() => clock.GetElapsedTime(OriginTimestamp));
+        _audioTimeline = RecordingAudioTimeline.Create(clock, () => OriginTimestamp);
 
         try
         {
