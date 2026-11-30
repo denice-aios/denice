@@ -57,7 +57,9 @@ case "$SOURCE" in
       "$LAYOUT/versions/$VERSION/SHA256SUMS"
     ( cd "$LAYOUT" && zip -q -r -X -y "$ZIP" "$LOADER" versions )
     ( cd "$WORK" && { command -v sha256sum >/dev/null && sha256sum "$(basename "$ZIP")" || shasum -a 256 "$(basename "$ZIP")"; } > "$ZIP.sha256" )
-    install_denice() { PATH="$FAKE_COSIGN_DIR:$PATH" sh "$SCRIPT" --from "$ZIP"; }
+    # A local layout is an unreleased build (-pr-<n>, -working): no release workflow signs its channel, so the test names
+    # the fake signer it was "signed" by.
+    install_denice() { PATH="$FAKE_COSIGN_DIR:$PATH" DENICE_INSTALL_SIGNER='^local-layout-test$' sh "$SCRIPT" --from "$ZIP"; }
     ;;
 esac
 

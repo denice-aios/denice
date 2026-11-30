@@ -46,6 +46,9 @@
 #                                 point it at a file:// URL)
 #   DENICE_INSTALL_COSIGN_URL=<url>  where to download cosign-<os>-<arch> from (tests point it at a file:// URL; the
 #                                 download must still match the SHA-256 written in this script)
+#   DENICE_INSTALL_SIGNER=<regexp>  the signer identity every release must carry, whatever its channel (CI's local-layout
+#                                 installs of an unreleased pull-request or working build, checked by the fake cosign in
+#                                 eng/install/fake-cosign; a real cosign still needs a real signature by that identity)
 #
 # POSIX sh only: it runs piped into `sh`, which is dash on many Linux systems.
 set -eu
@@ -387,6 +390,7 @@ verify_signed() {
 # release_signer <version>: the signer identity of the one branch that releases <version>'s channel; refuses a version
 # on no release channel (a pull-request or working build).
 release_signer() {
+    if [ -n "${DENICE_INSTALL_SIGNER:-}" ]; then printf '%s' "$DENICE_INSTALL_SIGNER"; return 0; fi
     channel="$(printf '%s' "${1%%+*}" | sed -n 's/^[0-9]*\.[0-9]*\.[0-9]*-//p')"
     case "${1%%+*}" in *-*) ;; *) channel="" ;; esac
     case "$channel" in
