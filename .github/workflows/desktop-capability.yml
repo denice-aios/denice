@@ -245,6 +245,17 @@ jobs:
       run:
         shell: powershell
     steps:
+      # The job also runs when windows-fixtures was skipped, which is right only when fixtures were not requested.
+      - name: Require the fixture build when hardware fixtures were requested
+        env:
+          FIXTURES: ${{ needs.windows-fixtures.result }}
+          CHECK: ${{ inputs.windows_check }}
+        run: |
+          if ($env:CHECK -eq 'hardware-fixtures') {
+            if ($env:FIXTURES -ne 'success') { Write-Output "::error::windows_check is hardware-fixtures but the fixture build was $env:FIXTURES."; exit 1 }
+          } else {
+            Write-Output "::notice::No Windows fixture build: windows_check is '$env:CHECK' (fixture build $env:FIXTURES)."
+          }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -463,6 +474,17 @@ jobs:
     runs-on: ${{ vars.DENICE_LINUX_GPU_RUNNER }}
     timeout-minutes: 15
     steps:
+      # The job also runs when linux-fixtures was skipped, which is right only when fixtures were not requested.
+      - name: Require the fixture build when hardware fixtures were requested
+        env:
+          FIXTURES: ${{ needs.linux-fixtures.result }}
+          CHECK: ${{ inputs.linux_check }}
+        run: |
+          if [ "$CHECK" = hardware-fixtures ]; then
+            [ "$FIXTURES" = success ] || { echo "::error::linux_check is hardware-fixtures but the fixture build was $FIXTURES."; exit 1; }
+          else
+            echo "::notice::No Linux fixture build: linux_check is '$CHECK' (fixture build $FIXTURES)."
+          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -568,7 +590,8 @@ jobs:
             echo "user=$(id -un) groups=$(id -nG)"
             echo "nvidia_drm.modeset=$(cat /sys/module/nvidia_drm/parameters/modeset 2>/dev/null || echo unknown)"
             echo "nvidia_drm.fbdev=$(cat /sys/module/nvidia_drm/parameters/fbdev 2>/dev/null || echo unknown)"
-            echo "gbm backends:"; ls -l /usr/lib/x86_64-linux-gnu/gbm/ 2>&1 || true
+            echo "gbm backends:"
+            if ls -l /usr/lib/x86_64-linux-gnu/gbm/ 2>&1; then :; else echo "ls of /usr/lib/x86_64-linux-gnu/gbm/ exited $?"; fi
             echo "loaded nvidia modules: $(lsmod | awk '/^nvidia/ {print $1}' | tr '\n' ' ')"
             for node in /sys/class/drm/card* /sys/class/drm/renderD*; do echo "$node -> $(basename "$(readlink -f "$node/device/driver" 2>/dev/null)")"; done
             # Run 46186183158: GBM still had no device with the nodes open and nvidia_drm.modeset absent. Chromium on X11
@@ -637,11 +660,19 @@ jobs:
           for core in "$RUNNER_TEMP"/cores/core.*; do
             exe=$(file "$core" | sed -n "s/.*execfn: '\([^']*\)'.*/\1/p")
             echo "core $core exe ${exe:-unknown}" | tee -a evidence/crash-backtraces.txt
-            gdb -batch -ex 'info sharedlibrary' -ex 'info proc mappings' -ex 'info registers' -ex 'x/24i $pc-48' -ex 'thread apply all bt 30' \
-              ${exe:+"$exe"} "$core" >> evidence/crash-backtraces.txt 2>&1 || true
+            if gdb -batch -ex 'info sharedlibrary' -ex 'info proc mappings' -ex 'info registers' -ex 'x/24i $pc-48' -ex 'thread apply all bt 30' \
+              ${exe:+"$exe"} "$core" >> evidence/crash-backtraces.txt 2>&1; then :; else
+              echo "gdb exited $? for $core" >> evidence/crash-backtraces.txt
+            fi
           done
           [ -f evidence/crash-backtraces.txt ] || echo "no core dumps" > evidence/crash-backtraces.txt
-          mkdir -p evidence/perf-maps && cp /tmp/perf-*.map evidence/perf-maps/ 2>/dev/null || true
+          mkdir -p evidence/perf-maps
+          maps=(/tmp/perf-*.map)
+          if [ ${#maps[@]} -eq 0 ]; then
+            echo "no .NET perf maps in /tmp" > evidence/perf-maps/none.txt
+          elif cp "${maps[@]}" evidence/perf-maps/; then :; else
+            echo "copying the .NET perf maps exited $?" > evidence/perf-maps/copy-failed.txt
+          fi
       - name: Require the NVIDIA hardware renderer in fixture evidence
         id: renderer
         if: inputs.linux_check == 'hardware-fixtures'
