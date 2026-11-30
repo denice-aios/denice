@@ -2,7 +2,7 @@
 
 using System.Buffers.Binary;
 using System.Runtime.InteropServices;
-using Denice.CrossPlatform.Linux.Recording;
+using Denice.CrossPlatform.Linux.Hardware.Recording;
 using Xunit;
 
 namespace Denice.CrossPlatform.Tests;

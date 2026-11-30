@@ -15,6 +15,9 @@
   <ItemGroup>
     <ProjectReference Include="../Denice.Abstractions/Denice.Abstractions.csproj" />
     <ProjectReference Include="../Denice.CrossPlatform/Denice.CrossPlatform.csproj" />
+    <!-- The GPU, graphics and video-encode adapters (DN0104): this assembly keeps the logic and reaches them only
+         through their interfaces. -->
+    <ProjectReference Include="../Denice.CrossPlatform.Linux.Hardware/Denice.CrossPlatform.Linux.Hardware.csproj" />
   </ItemGroup>
 
   <ItemGroup>

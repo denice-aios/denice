@@ -1,9 +1,8 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System.Diagnostics.CodeAnalysis;
-using Denice.CrossPlatform.Linux.Desktop;
 
-namespace Denice.CrossPlatform.Linux.Recording;
+namespace Denice.CrossPlatform.Linux.Hardware.Recording;
 
 /// <summary>Wraps the compositor context for GStreamer while retaining its external ownership.</summary>
 [SuppressMessage("Design", "CA2216", Justification = "The graphics owner disposes the wrapper on its context thread before destroying EGL.")]
@@ -49,15 +48,15 @@ internal sealed class GstSharedContext : IDisposable
     }
 
     /// <summary>Creates wrappers while the compositor context is current on this thread.</summary>
-    /// <param name="graphics">The graphics owner which outlives this wrapper and all submitted frames.</param>
+    /// <param name="eglDisplay">The compositor's EGL display, which outlives this wrapper and all submitted frames.</param>
+    /// <param name="eglContext">The compositor's EGL context, current on this thread.</param>
     /// <returns>The initialized wrapper.</returns>
-    internal static GstSharedContext Create(LinuxGpuContext graphics)
+    internal static GstSharedContext Create(nint eglDisplay, nint eglContext)
     {
-        ArgumentNullException.ThrowIfNull(graphics);
         var owner = new GstSharedContext();
         try
         {
-            owner.Initialize(graphics);
+            owner.Initialize(eglDisplay, eglContext);
             return owner;
         }
         catch
@@ -67,9 +66,9 @@ internal sealed class GstSharedContext : IDisposable
         }
     }
 
-    private void Initialize(LinuxGpuContext graphics)
+    private void Initialize(nint eglDisplay, nint eglContext)
     {
-        Display = GstGlNative.WrapDisplay(graphics.Display);
+        Display = GstGlNative.WrapDisplay(eglDisplay);
         if (Display == 0)
         {
             throw new InvalidOperationException("GStreamer could not wrap the compositor EGL display.");
@@ -77,7 +76,7 @@ internal sealed class GstSharedContext : IDisposable
 
         const uint gles = 1U << 16;
         GstGlNative.FilterApi(Display, gles);
-        Context = GstGlNative.WrapContext(Display, (nuint)graphics.NativeContext, 1, gles);
+        Context = GstGlNative.WrapContext(Display, (nuint)eglContext, 1, gles);
         if (Context == 0 || GstGlNative.Activate(Context, 1) == 0)
         {
             throw new InvalidOperationException("GStreamer could not activate the compositor context wrapper.");

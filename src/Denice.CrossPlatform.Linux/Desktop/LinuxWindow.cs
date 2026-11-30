@@ -10,7 +10,7 @@ namespace Denice.CrossPlatform.Linux.Desktop;
 
 /// <summary>Owns an X11 window while its display connection remains borrowed.</summary>
 [SuppressMessage("Design", "CA2216", Justification = "X11 resources are released by the owning desktop thread.")]
-internal sealed class LinuxWindow : IDisposable
+internal sealed class LinuxWindow : ILinuxWindow
 {
     private readonly nint _display;
     private readonly nuint _colormap;
@@ -30,14 +30,14 @@ internal sealed class LinuxWindow : IDisposable
         _deleteWindow = X11Native.InternAtom(display, "WM_DELETE_WINDOW", 0);
     }
 
-    /// <summary>Gets the drawable X11 window identifier.</summary>
-    internal nuint Handle { get; }
+    /// <inheritdoc />
+    public nuint Handle { get; }
 
-    /// <summary>Gets the latest drawable dimensions.</summary>
-    internal SKSizeI Size { get; private set; }
+    /// <inheritdoc />
+    public SKSizeI Size { get; private set; }
 
-    /// <summary>Gets a value indicating whether the owner should begin ordered shutdown.</summary>
-    internal bool CloseRequested { get; private set; }
+    /// <inheritdoc />
+    public bool CloseRequested { get; private set; }
 
     /// <inheritdoc />
     public void Dispose()
@@ -54,6 +54,36 @@ internal sealed class LinuxWindow : IDisposable
 
         _ = X11Native.FreeColormap(_display, _colormap);
         _disposed = true;
+    }
+
+    /// <inheritdoc />
+    public void AttachBrowser(IPlatformBrowser browser) => _browser = browser;
+
+    /// <inheritdoc />
+    public void Pump()
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        while (X11Native.Pending(_display) != 0)
+        {
+            _ = X11Native.NextEvent(_display, out X11Native.Event value);
+            if (value.Type == 22 && value.MessageType == Handle)
+            {
+                Size = new SKSizeI(value.Width, value.Height);
+            }
+            else if (value.Type == 33 && value.Window == Handle && value.MessageType == _protocols && value.Format == 32 && (nuint)value.Data == _deleteWindow)
+            {
+                CloseRequested = true;
+            }
+            else if (value.Type == 17 && value.MessageType == Handle)
+            {
+                _destroyed = true;
+                CloseRequested = true;
+            }
+            else if (value.Window == Handle && _browser is not null)
+            {
+                SendPointer(value);
+            }
+        }
     }
 
     /// <summary>Creates the X11 window using the visual selected by EGL.</summary>
@@ -102,37 +132,6 @@ internal sealed class LinuxWindow : IDisposable
 
             _ = X11Native.FreeColormap(display, colormap);
             throw;
-        }
-    }
-
-    /// <summary>Attaches the browser owned by the desktop lifetime.</summary>
-    /// <param name="browser">The borrowed browser.</param>
-    internal void AttachBrowser(IPlatformBrowser browser) => _browser = browser;
-
-    /// <summary>Processes pending X11 events without blocking the CEF pump.</summary>
-    internal void Pump()
-    {
-        ObjectDisposedException.ThrowIf(_disposed, this);
-        while (X11Native.Pending(_display) != 0)
-        {
-            _ = X11Native.NextEvent(_display, out X11Native.Event value);
-            if (value.Type == 22 && value.MessageType == Handle)
-            {
-                Size = new SKSizeI(value.Width, value.Height);
-            }
-            else if (value.Type == 33 && value.Window == Handle && value.MessageType == _protocols && value.Format == 32 && (nuint)value.Data == _deleteWindow)
-            {
-                CloseRequested = true;
-            }
-            else if (value.Type == 17 && value.MessageType == Handle)
-            {
-                _destroyed = true;
-                CloseRequested = true;
-            }
-            else if (value.Window == Handle && _browser is not null)
-            {
-                SendPointer(value);
-            }
         }
     }
 
