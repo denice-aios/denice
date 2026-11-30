@@ -641,8 +641,13 @@ jobs:
             exe=$(basename "$core"); exe=${exe#core.*.}; exe=${exe//!//}
             [ -f "$exe" ] || exe=""
             echo "core $core exe ${exe:-unknown}" | tee -a evidence/crash-backtraces.txt
-            gdb -batch -ex 'info sharedlibrary' -ex 'info proc mappings' -ex 'info registers' -ex 'x/24i $pc-48' -ex 'thread apply all bt 30' \
-              ${exe:+"$exe"} --core="$core" >> evidence/crash-backtraces.txt 2>&1 || true
+            # A gdb failure is recorded in the evidence; it does not fail this diagnostic step. In the else branch $? is gdb's status.
+            if gdb -batch -ex 'info sharedlibrary' -ex 'info proc mappings' -ex 'info registers' -ex 'x/24i $pc-48' -ex 'thread apply all bt 30' \
+              ${exe:+"$exe"} --core="$core" >> evidence/crash-backtraces.txt 2>&1; then
+              :
+            else
+              echo "gdb exited $? for $core" >> evidence/crash-backtraces.txt
+            fi
           done
           [ -f evidence/crash-backtraces.txt ] || echo "no core dumps" > evidence/crash-backtraces.txt
           mkdir -p evidence/perf-maps && cp /tmp/perf-*.map evidence/perf-maps/ 2>/dev/null || true
