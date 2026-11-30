@@ -205,7 +205,8 @@ public sealed class DesktopExecutionTests(ITestOutputHelper output)
         IApplicationSession session = ScriptedOutageSession.Create(new Uri("data:text/html," + Uri.EscapeDataString(html)), services.Clock, OutageAt, RestartAt);
 
         // The tone run plays its page audio through an output that pulls the mixer like a device and reaches none.
-        IPlatformDesktop desktop = DesktopRun.Create(tone ? new MacDesktopHost(MacOS.Posix.PosixSystem.Create(), MixerHarness.SilentCoreAudioOutput) : new MacDesktopHost(MacOS.Posix.PosixSystem.Create()));
+        FakeMixerOutput? silent = null;
+        IPlatformDesktop desktop = DesktopRun.Create(tone ? new MacDesktopHost(MacOS.Posix.PosixSystem.Create(), cycle => silent = MixerHarness.SilentCoreAudioOutput(cycle)) : new MacDesktopHost(MacOS.Posix.PosixSystem.Create()));
         using var stopPlaying = new CancellationTokenSource();
         Task<int> plays = tone ? Task.Run(() => PlayOnEachLoadAsync(services.Clock, stopPlaying.Token)) : Task.FromResult(0);
         FixtureChildProcess.Stage(services, "recovery run");
@@ -216,6 +217,11 @@ public sealed class DesktopExecutionTests(ITestOutputHelper output)
         int played = plays.WaitAsync(TimeSpan.FromSeconds(30), services.Clock).GetAwaiter().GetResult();
         services.Console.WriteLine(desktop.LastFrameStatistics);
         services.Console.WriteLine(string.Create(CultureInfo.InvariantCulture, $"Recovery run lasted {seconds:F2} s. Recording artifact: {recording}"));
+        if (silent is { } output)
+        {
+            services.Console.WriteLine(string.Create(CultureInfo.InvariantCulture, $"Silent output: {output.Cycles} cycles, {output.Wakes} wakes, {output.LateWakes} late wakes, {output.SkippedCycles} skipped cycles, longest late {output.LongestLate.TotalMilliseconds:F1} ms."));
+        }
+
         Assert.Equal(0, exit);
         Assert.Null(desktop.LastRecordingError);
         Assert.Null(desktop.LastAudioError);
@@ -254,6 +260,12 @@ public sealed class DesktopExecutionTests(ITestOutputHelper output)
         float[] left = DecodeLeftChannel(recording, out int sampleRate);
         IReadOnlyList<ToneSegment> tones = ToneSegment.Find(left, sampleRate);
         services.Console.WriteLine(string.Create(CultureInfo.InvariantCulture, $"Decoded {left.Length / (double)sampleRate:F2} s at {sampleRate} Hz; tones: {string.Join(", ", tones)}"));
+        foreach (ToneSegment segment in tones)
+        {
+            IReadOnlyList<double> jumps = segment.Discontinuities(left, sampleRate, ToneHertz);
+            services.Console.WriteLine(string.Create(CultureInfo.InvariantCulture, $"Tone at {segment.StartSeconds:F3} s: {jumps.Count} discontinuities at {string.Join(", ", jumps.Take(40).Select(at => (at * 1000).ToString("F1", CultureInfo.InvariantCulture)))} ms from its start."));
+        }
+
         Assert.True(left.Length >= video.DurationSeconds * sampleRate * 0.98, "The decoded audio is shorter than the video.");
         Assert.True(tones.Count == 2, "Expected the tone before the outage and the tone after the restart: " + string.Join(", ", tones));
         foreach (ToneSegment segment in tones)
