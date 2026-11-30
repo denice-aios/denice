@@ -3,7 +3,7 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.InteropServices;
 
-namespace Denice.CrossPlatform.Linux.Recording;
+namespace Denice.CrossPlatform.Linux.Hardware.Recording;
 
 /// <summary>Binds the core and app APIs used to own a bounded native encoder pipeline.</summary>
 internal static partial class GstPipelineNative

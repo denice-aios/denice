@@ -2,7 +2,7 @@
 
 using System.Runtime.InteropServices;
 
-namespace Denice.CrossPlatform.Linux.Recording;
+namespace Denice.CrossPlatform.Linux.Hardware.Recording;
 
 /// <summary>Binds public CUDA driver graphics interop; the host supplies its GPU driver.</summary>
 internal static partial class CudaNative

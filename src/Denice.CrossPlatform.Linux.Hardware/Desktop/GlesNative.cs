@@ -3,7 +3,7 @@
 using System.Globalization;
 using System.Runtime.InteropServices;
 
-namespace Denice.CrossPlatform.Linux.Desktop;
+namespace Denice.CrossPlatform.Linux.Hardware.Desktop;
 
 /// <summary>
 /// The Linux desktop's ten OpenGL ES functions, resolved once per process through EGL's eglGetProcAddress after the EGL

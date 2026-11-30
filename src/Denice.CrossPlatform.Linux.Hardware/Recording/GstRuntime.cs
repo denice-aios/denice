@@ -3,7 +3,7 @@
 using System.Reflection;
 using System.Runtime.InteropServices;
 
-namespace Denice.CrossPlatform.Linux.Recording;
+namespace Denice.CrossPlatform.Linux.Hardware.Recording;
 
 /// <summary>Initializes the published media prefix through native APIs.</summary>
 internal static class GstRuntime
@@ -58,18 +58,22 @@ internal static class GstRuntime
     /// <param name="error">The owned GError pointer, or zero.</param>
     /// <param name="fallback">The message when native details are unavailable.</param>
     /// <returns>The operation failure.</returns>
-    internal static InvalidOperationException ReadError(nint error, string fallback)
+    internal static InvalidOperationException ReadError(nint error, string fallback) => new(ReadErrorText(error) ?? fallback);
+
+    /// <summary>Reads and frees a GLib error's message.</summary>
+    /// <param name="error">The owned GError pointer, or zero.</param>
+    /// <returns>The message, or <see langword="null"/> when there is no error or it carries no message.</returns>
+    internal static string? ReadErrorText(nint error)
     {
         if (error == 0)
         {
-            return new InvalidOperationException(fallback);
+            return null;
         }
 
         try
         {
             // GError: GQuark (uint32), code (int32), message (pointer).
-            string? message = Marshal.PtrToStringUTF8(Marshal.ReadIntPtr(error, 8));
-            return new InvalidOperationException(message ?? fallback);
+            return Marshal.PtrToStringUTF8(Marshal.ReadIntPtr(error, 8));
         }
         finally
         {

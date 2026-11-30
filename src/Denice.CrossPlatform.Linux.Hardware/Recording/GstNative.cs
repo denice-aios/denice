@@ -2,7 +2,7 @@
 
 using System.Runtime.InteropServices;
 
-namespace Denice.CrossPlatform.Linux.Recording;
+namespace Denice.CrossPlatform.Linux.Hardware.Recording;
 
 /// <summary>Binds the packaged GStreamer initialization API.</summary>
 internal static partial class GstNative

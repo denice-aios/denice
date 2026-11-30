@@ -3,7 +3,7 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.InteropServices;
 
-namespace Denice.CrossPlatform.Linux.Recording;
+namespace Denice.CrossPlatform.Linux.Hardware.Recording;
 
 /// <summary>Transfers an owned device frame to GStreamer's public CUDA memory allocator.</summary>
 internal static class GstCudaMemory
@@ -17,7 +17,7 @@ internal static class GstCudaMemory
     /// <summary>Wraps device-only RGBA storage without making a CPU pixel copy.</summary>
     /// <param name="frame">The frame, transferred to native ownership only on success.</param>
     /// <returns>The owned GstMemory reference; its final unref releases the frame.</returns>
-    internal static nint Create(LinuxCudaContext.DeviceFrame frame)
+    internal static nint Create(ICudaFrame frame)
     {
         ArgumentNullException.ThrowIfNull(frame);
         frame.BeginNativeOwnership();
@@ -71,7 +71,7 @@ internal static class GstCudaMemory
     private static void Release(nint userData)
     {
         GCHandle handle = GCHandle.FromIntPtr(userData);
-        var frame = (LinuxCudaContext.DeviceFrame)handle.Target!;
+        var frame = (ICudaFrame)handle.Target!;
         try
         {
             frame.ReleaseNativeOwnership();

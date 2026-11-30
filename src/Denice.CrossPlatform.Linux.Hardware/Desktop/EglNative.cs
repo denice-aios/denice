@@ -4,7 +4,7 @@ using System.Runtime.InteropServices;
 
 [assembly: DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
 
-namespace Denice.CrossPlatform.Linux.Desktop;
+namespace Denice.CrossPlatform.Linux.Hardware.Desktop;
 
 /// <summary>Binds the system libEGL.so.1 native API.</summary>
 internal static partial class EglNative

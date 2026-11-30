@@ -67,16 +67,15 @@ public sealed partial class DesktopGpuTests
     public void HardwareWindowRendersDistinctFramebuffersAndPresents()
     {
         using var graphics = LinuxGpuContext.Create(OrbScene.Width, OrbScene.Height);
-        using (var scene = OrbScene.Create(graphics.Skia))
+        graphics.Window.Pump();
+        using (SKBitmap first = DrawFrame(graphics, 0))
+        using (SKBitmap second = DrawFrame(graphics, 5))
         {
-            graphics.Window.Pump();
-            using SKBitmap first = DrawFrame(graphics, scene, 0);
-            using SKBitmap second = DrawFrame(graphics, scene, 5);
             Assert.False(first.Bytes.AsSpan().SequenceEqual(second.Bytes));
             _output.WriteLine("GL renderer: " + graphics.Renderer);
             _output.WriteLine("EGL extensions: " + graphics.Extensions);
-            _output.WriteLine("EGL client version: " + LinuxGpuContext.EglClientVersion);
-            _output.WriteLine("EGL client extensions: " + LinuxGpuContext.EglClientExtensions);
+            _output.WriteLine("EGL client version: " + graphics.EglClientVersion);
+            _output.WriteLine("EGL client extensions: " + graphics.EglClientExtensions);
             _output.WriteLine("Distinct GPU framebuffers and successful EGL presentation calls; displayed scanout, CEF import, audio and encoding were not tested.");
         }
 
@@ -228,7 +227,7 @@ public sealed partial class DesktopGpuTests
         // import (DMA-BUF to EGLImage to an owned GLES texture), and the imported pixels are read back and checked.
         const string html = "<html><body style='margin:0;background:#000'><button onclick=\"this.style.background='lime'\" style='border:0;background:red;width:150px;height:80px'>Click</button></body></html>";
         using var graphics = LinuxGpuContext.Create(OrbScene.Width, OrbScene.Height);
-        using var importer = new LinuxSharedFrame(graphics);
+        using var importer = LinuxSharedFrame.Create(graphics);
         var stats = new ImportStats();
         FixtureChildProcess.Stage(services, "browser create");
         IPlatformBrowser browser = CefPlatformBrowser.Create();
@@ -475,7 +474,7 @@ public sealed partial class DesktopGpuTests
     {
         SKSurface surface = importer.Surface;
         SKRectI bounds = surface.Canvas.DeviceClipBounds;
-        graphics.Skia.Flush(true, true);
+        graphics.Egl.FlushSkiaAndWait();
         var bitmap = new SKBitmap(new SKImageInfo(bounds.Width, bounds.Height, SKColorType.Rgba8888, SKAlphaType.Premul));
         if (!surface.ReadPixels(bitmap.Info, bitmap.GetPixels(), bitmap.RowBytes, 0, 0))
         {
@@ -524,7 +523,7 @@ public sealed partial class DesktopGpuTests
         canvas.DrawRect(128, 128, 128, 128, paint);
     }
 
-    private static SKBitmap DrawFrame(LinuxGpuContext graphics, OrbScene scene, double seconds)
+    private static SKBitmap DrawFrame(LinuxGpuContext graphics, double seconds)
     {
         using SKSurface surface = graphics.CreateWindowTarget();
         SKSizeI size = graphics.Window.Size;
@@ -532,9 +531,9 @@ public sealed partial class DesktopGpuTests
         float scale = Math.Min(size.Width / (float)OrbScene.Width, size.Height / (float)OrbScene.Height);
         surface.Canvas.Translate((size.Width - (OrbScene.Width * scale)) / 2, (size.Height - (OrbScene.Height * scale)) / 2);
         surface.Canvas.Scale(scale);
-        scene.Draw(surface.Canvas, seconds);
+        graphics.Egl.DrawOrb(surface.Canvas, seconds);
         surface.Flush();
-        graphics.Skia.Flush(true, true);
+        graphics.Egl.FlushSkiaAndWait();
         var bitmap = new SKBitmap(new SKImageInfo(size.Width, size.Height, SKColorType.Rgba8888, SKAlphaType.Premul));
         if (!surface.ReadPixels(bitmap.Info, bitmap.GetPixels(), bitmap.RowBytes, 0, 0))
         {
