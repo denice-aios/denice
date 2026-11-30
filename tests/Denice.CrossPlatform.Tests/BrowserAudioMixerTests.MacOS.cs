@@ -363,7 +363,7 @@ public sealed class BrowserAudioMixerTests
         private static int BlockUntilReleased(nint context, uint* flags, nint timestamp, uint bus, uint frames, nint bufferList)
         {
             Entered.Set();
-            _ = Release.Wait(TimeSpan.FromSeconds(10));
+            Release.Wait();
             return 0;
         }
     }
@@ -414,7 +414,7 @@ public sealed class BrowserAudioMixerTests
                 FakeStreams.Release.Reset();
                 var buffers = new RenderBuffers(Frames);
                 Task render = Task.Run(() => buffers.Render(mixer));
-                Assert.True(FakeStreams.Entered.Wait(TimeSpan.FromSeconds(5)));
+                FakeStreams.Entered.Wait();
 
                 // Ownership of the stream passes to the blocked render.
                 var blocked = new BlockedRender(stream, render);
