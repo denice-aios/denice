@@ -30,6 +30,17 @@ public class MacOsNativeBoolMustBeI1AnalyzerTests
     }
 
     [Fact]
+    public async Task BoolReturnWithoutMarshalAs_InTheMacOsHardwareAssembly_IsReported()
+    {
+        // The macOS hardware assembly calls the same Darwin ABI, so its native bools are one byte too.
+        Assert.Equal("DN0103", Assert.Single(await AnalyzerRunner.RunAsync<MacOsNativeBoolMustBeI1Analyzer>(BoolReturnSource, "Denice.CrossPlatform.MacOS.Hardware")).Id);
+    }
+
+    [Fact]
+    public async Task BoolReturnWithoutMarshalAs_InTheWindowsHardwareAssembly_IsNotReported() =>
+        Assert.Empty(await AnalyzerRunner.RunAsync<MacOsNativeBoolMustBeI1Analyzer>(BoolReturnSource, "Denice.CrossPlatform.Windows.Hardware"));
+
+    [Fact]
     public async Task BoolParameterWithoutMarshalAs_InMacOs_IsReported()
     {
         const string source = """

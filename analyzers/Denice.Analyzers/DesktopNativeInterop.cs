@@ -19,8 +19,11 @@ internal static class DesktopNativeInterop
     /// <returns>Whether the bounded desktop media exemption applies.</returns>
     internal static bool IsAllowed(OperationAnalysisContext context, ISymbol member, INamedTypeSymbol type)
     {
+        // A hardware assembly (Denice.CrossPlatform.<OS>.Hardware) has its OS's desktop allowances: the capability areas
+        // are its own namespaces (<assembly>.Desktop/.Browser/.Recording) and the library list is its OS's.
         string assembly = context.Compilation.AssemblyName ?? string.Empty;
-        if (!CrossPlatformBoundary.IsAnyPerOsImplementationLibrary(context.Compilation))
+        string? os = CrossPlatformBoundary.OperatingSystemOf(assembly);
+        if (os is null)
         {
             return false;
         }
@@ -45,31 +48,33 @@ internal static class DesktopNativeInterop
             return false;
         }
 
-        AttributeData? import = method.GetAttributes().FirstOrDefault(attribute => WellKnownType.IsAnyOf(attribute.AttributeClass, PInvoke.InteropAttributes));
-        if (import is null || import.ConstructorArguments.Length == 0 || import.ConstructorArguments[0].Value is not string library)
+        if (PInvoke.LibraryOf(method, out AttributeData? import) is not string library || import is null)
         {
             return false;
         }
 
         string entryPoint = EntryPointOf(method, import);
-        if (IsBrowserAudioImport(area, assembly, library, entryPoint)
-            || IsLinuxBrowserAudioImport(area, assembly, library, entryPoint)
-            || IsAudioRedirectionProofImport(context, area, assembly, library, entryPoint))
+
+        // The browser-audio allowances belong to the per-OS library's Browser area only; audio is not hardware.
+        if (!CrossPlatformBoundary.IsHardwareAssembly(assembly)
+            && (IsBrowserAudioImport(area, assembly, library, entryPoint)
+                || IsLinuxBrowserAudioImport(area, assembly, library, entryPoint)
+                || IsAudioRedirectionProofImport(context, area, assembly, library, entryPoint)))
         {
             return true;
         }
 
-        if (string.Equals(assembly, "Denice.CrossPlatform.Windows", StringComparison.Ordinal))
+        if (string.Equals(os, CrossPlatformBoundary.WindowsName, StringComparison.Ordinal))
         {
             return IsWindowsEntryPoint(library, entryPoint);
         }
 
-        if (string.Equals(assembly, "Denice.CrossPlatform.Linux", StringComparison.Ordinal))
+        if (string.Equals(os, CrossPlatformBoundary.LinuxName, StringComparison.Ordinal))
         {
             return IsLinuxEntryPoint(library, entryPoint);
         }
 
-        return string.Equals(assembly, "Denice.CrossPlatform.MacOS", StringComparison.Ordinal)
+        return string.Equals(os, CrossPlatformBoundary.MacOsName, StringComparison.Ordinal)
             && ((library is "/usr/lib/libSystem.B.dylib" && entryPoint is "memmove")
                 || library is "/usr/lib/libobjc.A.dylib"
                 || IsAppleFramework(library));

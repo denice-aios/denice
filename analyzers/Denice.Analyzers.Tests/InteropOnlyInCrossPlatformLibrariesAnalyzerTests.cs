@@ -75,6 +75,24 @@ public class InteropOnlyInCrossPlatformLibrariesAnalyzerTests
         Assert.Empty(await AnalyzerRunner.RunAsync<InteropOnlyInCrossPlatformLibrariesAnalyzer>(DllImportSource, "Denice.CrossPlatform.MacOS"));
     }
 
+    [Theory]
+    [InlineData("Denice.CrossPlatform.MacOS.Hardware")]
+    [InlineData("Denice.CrossPlatform.Windows.Hardware")]
+    [InlineData("Denice.CrossPlatform.Linux.Hardware")]
+    public async Task DllImport_InAPerOsHardwareLibrary_IsNotReported(string assembly)
+    {
+        // A per-OS hardware assembly is part of its OS's implementation (CrossPlatformBoundary): DN0104 narrows the GPU and
+        // media libraries to it, so DN0008 must accept its P/Invoke.
+        Assert.Empty(await AnalyzerRunner.RunAsync<InteropOnlyInCrossPlatformLibrariesAnalyzer>(DllImportSource, assembly));
+    }
+
+    [Fact]
+    public async Task DllImport_InAnUnknownHardwareLikeLibrary_IsReported()
+    {
+        // The set is exact: only the three per-OS hardware assemblies qualify.
+        Assert.Single(await AnalyzerRunner.RunAsync<InteropOnlyInCrossPlatformLibrariesAnalyzer>(DllImportSource, "Denice.CrossPlatform.Hardware"));
+    }
+
     [Fact]
     public async Task LibraryImport_InLinkSharedLinuxLibrary_IsNotReported()
     {

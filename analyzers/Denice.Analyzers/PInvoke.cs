@@ -48,6 +48,26 @@ internal static class PInvoke
         return method.GetDllImportData() is not null || method.GetAttributes().Any(IsInteropAttribute);
     }
 
+    /// <summary>
+    /// Finds the applied interop attribute of a P/Invoke method and the native library it names (its first constructor
+    /// argument). The single owner of "which library does this P/Invoke import", shared by DN0101's desktop allowance and
+    /// DN0104's hardware confinement.
+    /// </summary>
+    /// <param name="method">The method to inspect.</param>
+    /// <param name="import">The applied <c>[DllImport]</c> or <c>[LibraryImport]</c>, or <see langword="null"/> (always for a
+    /// <c>[DllImport]</c> read from metadata, where it is a pseudo-attribute that survives only as import data).</param>
+    /// <returns>The library the attribute or the metadata import data names, or <see langword="null"/> when the method imports none.</returns>
+    internal static string? LibraryOf(IMethodSymbol method, out AttributeData? import)
+    {
+        import = method.GetAttributes().FirstOrDefault(IsInteropAttribute);
+        if (import is not null)
+        {
+            return import.ConstructorArguments.Length > 0 && import.ConstructorArguments[0].Value is string library ? library : null;
+        }
+
+        return method.GetDllImportData()?.ModuleName;
+    }
+
     private static bool IsInteropAttribute(AttributeData attribute)
     {
         return WellKnownType.IsAnyOf(attribute.AttributeClass, InteropAttributes);
