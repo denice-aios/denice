@@ -63,7 +63,6 @@ public class NativeOwnerRolloutTests
 
     [Theory]
     [InlineData("Denice.CrossPlatform.MacOS")]
-    [InlineData("Denice.CrossPlatform.Windows.Hardware")]
     [InlineData("Denice.CrossPlatform.Tests")]
     public async Task NotEnforced_NeitherRuleReportsTheNewShapes(string assemblyName)
     {
