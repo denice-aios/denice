@@ -1,9 +1,8 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
-using System.Diagnostics;
-using System.Diagnostics.CodeAnalysis;
 using System.Text;
 using Denice.Abstractions.Contracts;
+using Denice.TestHelpers;
 using Xunit.Abstractions;
 
 namespace Denice.CrossPlatform.Tests;
@@ -29,30 +28,17 @@ internal static class FixtureChildProcess
     /// <param name="removedEnvironment">The inherited environment variables the child must not see.</param>
     /// <param name="captureHang">Records a timed-out child's state from its process id and the artifact directory; best effort, it must not throw.</param>
     /// <returns>The child's exit code.</returns>
-    [SuppressMessage("Denice.Architecture", "DN0011", Justification = "This native integration fixture owns a bounded child process so the scenario executes on its OS main thread; no product process interface exists. All other environment, file and clock operations use Systemservices.")]
     internal static async Task<int> RunAsync(ISystemServices services, ITestOutputHelper output, string scenario, string directory, IReadOnlyList<string> removedEnvironment, Func<int, string, Task> captureHang)
     {
         string executable = Path.Combine(services.Environment.GetBaseDirectory(), "Denice.CrossPlatform.Tests");
         services.FileSystem.GetDirectoryWriter().CreateDirectory(directory);
-        var start = new ProcessStartInfo(executable)
-        {
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            UseShellExecute = false,
-        };
-        start.ArgumentList.Add(scenario);
-        start.ArgumentList.Add(directory);
-        foreach (string name in removedEnvironment)
-        {
-            _ = start.Environment.Remove(name);
-        }
-
-        using Process process = Process.Start(start) ?? throw new InvalidOperationException("Cannot start the native desktop fixture.");
-        Task<string> stdout = process.StandardOutput.ReadToEndAsync();
-        Task<string> stderr = process.StandardError.ReadToEndAsync();
+        using ITestProcess process = TestProcess.Start(new TestProcessStart(executable, [scenario, directory], removedEnvironment, RedirectInput: false, RedirectOutput: true, RedirectError: true));
+        Task<string> stdout = ReadTextAsync(process.StandardOutput);
+        Task<string> stderr = ReadTextAsync(process.StandardError);
+        int exitCode;
         try
         {
-            await process.WaitForExitAsync().WaitAsync(FixtureTimeout, services.Clock).ConfigureAwait(false);
+            exitCode = await process.WaitForExitAsync(FixtureTimeout, services.Clock).ConfigureAwait(false);
         }
         catch (TimeoutException timeout)
         {
@@ -80,7 +66,17 @@ internal static class FixtureChildProcess
             output.WriteLine(log);
         }
 
-        return process.ExitCode;
+        return exitCode;
+    }
+
+    /// <summary>Reads a test process's redirected pipe to its end as UTF-8 text.</summary>
+    /// <param name="pipe">The redirected standard output or standard error of an <see cref="ITestProcess"/>.</param>
+    /// <returns>The text the process wrote.</returns>
+    internal static async Task<string> ReadTextAsync(Stream pipe)
+    {
+        using var text = new MemoryStream();
+        await pipe.CopyToAsync(text).ConfigureAwait(false);
+        return Encoding.UTF8.GetString(text.GetBuffer(), 0, (int)text.Length);
     }
 
     /// <summary>Marks the start of the fixture child, the origin of its stage markers' elapsed time.</summary>
@@ -95,8 +91,7 @@ internal static class FixtureChildProcess
 
     /// <summary>Captures a timed-out fixture's state, then always stops it, whatever happened to the best-effort capture.</summary>
     /// <returns>The failure to stop the fixture, or null when it exited.</returns>
-    [SuppressMessage("Denice.Architecture", "DN0011", Justification = "Stops this bounded native fixture's own child process; no product process interface exists.")]
-    private static async Task<Exception?> CaptureAndStopAsync(ISystemServices services, Process process, string directory, Func<int, string, Task> captureHang)
+    private static async Task<Exception?> CaptureAndStopAsync(ISystemServices services, ITestProcess process, string directory, Func<int, string, Task> captureHang)
     {
         Exception? stopFailure = null;
         try
@@ -107,8 +102,8 @@ internal static class FixtureChildProcess
         {
             try
             {
-                process.Kill(entireProcessTree: true);
-                await process.WaitForExitAsync().WaitAsync(CleanupTimeout, services.Clock).ConfigureAwait(false);
+                process.Kill(entireTree: true);
+                _ = await process.WaitForExitAsync(CleanupTimeout, services.Clock).ConfigureAwait(false);
             }
             catch (Exception exception) when (exception is InvalidOperationException or TimeoutException or System.ComponentModel.Win32Exception)
             {

@@ -8,6 +8,7 @@ using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
+using System.Threading.Channels;
 using System.Threading.Tasks;
 using Denice.Abstractions.Contracts;
 using Denice.TestHelpers;
@@ -333,20 +334,30 @@ public sealed class VersionInstallerTests
     [Fact]
     public async Task Install_WhileAnotherDeniceKeepsTheInstallLock_GivesUpAfterTwoMinutesWithAClearError()
     {
+        // Time moves only by the poll delays the installer itself requests (ObservedClock): stepping the clock blind
+        // raced the installer's continuation on the thread pool, which could finish between two reads of IsCompleted.
         var clock = new FakeTimeProvider();
+        var timers = Channel.CreateUnbounded<TimeSpan>();
         DateTimeOffset start = clock.GetUtcNow();
-        ISystemServices waiting = SystemServicesBuilder.Real().SimulateFileSystem().With(clock).Build();
+        ISystemServices waiting =
+            SystemServicesBuilder.Real().SimulateFileSystem().With(ObservedClock.Create(clock, timers.Writer)).Build();
         string waitingRoot = waiting.FileSystem.GetDirectoryWriter().CreateTempSubdirectory("denice-install-");
         string lockPath = Path.Combine(waitingRoot, LoaderProtocol.VersionsDirectory, LoaderProtocol.InstallLock);
         using IDisposable? held = waiting.Platform.FileSystem.TryLockExclusive(lockPath);
 
         Task<InstallOutcome> install =
             new VersionInstaller(waiting, waitingRoot, Rid, AcceptingCosign).InstallAsync(Release(Files()), CancellationToken.None);
-        for (int step = 0; step < 100_000 && !install.IsCompleted; step++)
+        while (true)
         {
+            Task<TimeSpan> poll = timers.Reader.ReadAsync().AsTask();
+            if (await Task.WhenAny(poll, install) == install)
+            {
+                break;
+            }
+
+            // The installer is parked in the poll delay it just requested; it cannot finish until the clock moves.
             install.IsCompleted.Should().BeFalse();
-            clock.Advance(TimeSpan.FromSeconds(1));
-            await Task.Yield();
+            clock.Advance(await poll);
         }
 
         (await install.Awaiting(task => task).Should().ThrowAsync<IOException>())
