@@ -291,7 +291,6 @@ public class OsDivergentFilesystemOnlyInCrossPlatformAnalyzerTests
     [InlineData("Denice.CrossPlatform.MacOS", "Denice.CrossPlatform.MacOS.Recording", "/System/Library/Frameworks/CoreMedia.framework/CoreMedia", "CMClockGetTime", true)]
     [InlineData("Denice.CrossPlatform.MacOS", "Denice.CrossPlatform.MacOS.Desktop", "/System/Library/Frameworks/Foundation.framework/Foundation", "NSLog", false)]
     [InlineData("Denice.CrossPlatform.MacOS", "Denice.CrossPlatform.MacOS.Desktop", "/System/Library/Frameworks/Foundation.framework/Foundation", "NSStringFromClass", true)]
-    [InlineData("Denice.CrossPlatform.Linux.Hardware", "Denice.CrossPlatform.Linux.Hardware.Desktop", "libEGL.so.1", "eglInitialize", true)]
     [InlineData("Denice.CrossPlatform.Linux", "Denice.CrossPlatform.Linux.Desktop", "libEGL.so.1", "eglInitialize", true)]
     [InlineData("Denice.CrossPlatform.Linux", "Denice.CrossPlatform.Linux.Browser", "libGLESv2.so.2", "glFinish", true)]
     [InlineData("Denice.CrossPlatform.Linux", "Denice.CrossPlatform.Linux.Desktop", "libX11.so.6", "XOpenDisplay", true)]

@@ -2,6 +2,7 @@
 
 using System.Runtime.InteropServices;
 using Denice.CrossPlatform.MacOS.Browser;
+using Denice.Desktop.Audio;
 using Xunit;
 using Xunit.Abstractions;
 
@@ -121,7 +122,7 @@ public sealed class StreamRateConverterTests(ITestOutputHelper output)
     public void RefusesAStreamWithNoChannelsOrMoreThanEight(int channels)
     {
         using RedirectedStream stream = FakeSource.Stream(48000, channels, []);
-        InvalidOperationException refused = Assert.Throws<InvalidOperationException>(() => StreamRateConverter.Create(stream));
+        RedirectionException refused = Assert.Throws<RedirectionException>(() => StreamRateConverter.Create(stream));
         Assert.Contains($"{channels} channels; 1 to 8 are supported", refused.Message, StringComparison.Ordinal);
     }
 
