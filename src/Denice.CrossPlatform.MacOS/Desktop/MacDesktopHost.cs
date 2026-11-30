@@ -1,5 +1,6 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using Denice.Abstractions.Contracts;
 using Denice.CrossPlatform.Failures;
 using Denice.CrossPlatform.MacOS.Browser;
 using Denice.CrossPlatform.MacOS.Recording;
@@ -22,10 +23,29 @@ internal sealed class MacDesktopHost : IDesktopHost
     private readonly BrowserAudioMixer _audio;
     private readonly BrowserGraphicsCheck _graphics;
 
-    private MacDesktopHost(BrowserAudioMixer audio, BrowserGraphicsCheck graphics)
+    /// <summary>Initializes a new instance of the <see cref="MacDesktopHost"/> class whose browser audio plays on the default output device.</summary>
+    /// <param name="system">The container's system information, which the browser graphics check reads the machine model from.</param>
+    internal MacDesktopHost(IPlatformSystem system)
+        : this(BrowserAudioMixer.Create(), system)
     {
+    }
+
+    /// <summary>
+    /// Initializes a new instance of the <see cref="MacDesktopHost"/> class whose browser audio mixer plays through the given
+    /// output, such as one that pulls the mixer like a device without reaching one.
+    /// </summary>
+    /// <param name="system">The container's system information, which the browser graphics check reads the machine model from.</param>
+    /// <param name="createOutput">Creates the mixer's output for the Core Audio cycle the redirected streams read.</param>
+    internal MacDesktopHost(IPlatformSystem system, Func<CoreAudioCycle, IMixerOutput> createOutput)
+        : this(BrowserAudioMixer.Create(createOutput), system)
+    {
+    }
+
+    private MacDesktopHost(BrowserAudioMixer audio, IPlatformSystem system)
+    {
+        ArgumentNullException.ThrowIfNull(system);
         _audio = audio;
-        _graphics = graphics;
+        _graphics = new BrowserGraphicsCheck(system, Hardware.Desktop.MetalRendererProbe.Create());
         Browser = CrossPlatform.Browser.CefPlatformBrowser.Create(audio);
     }
 
@@ -68,23 +88,4 @@ internal sealed class MacDesktopHost : IDesktopHost
 #endif
         _audio.Dispose();
     }
-
-    /// <summary>Creates the host whose browser audio plays on the default output device.</summary>
-    /// <returns>The host.</returns>
-    /// <remarks>
-    /// The browser graphics check reads the machine model through the macOS system-information owner and the GPU through
-    /// the Metal probe. A method cannot take the container's <see cref="Abstractions.Contracts.IPlatformSystem"/> as a parameter (DN0031), so the
-    /// host gets its own instance of the same one owner class, which holds no state.
-    /// </remarks>
-    internal static IDesktopHost Create() => new MacDesktopHost(BrowserAudioMixer.Create(), Graphics());
-
-    /// <summary>
-    /// Creates the host whose browser audio mixer plays through the given output, such as one that pulls the mixer like a
-    /// device without reaching one.
-    /// </summary>
-    /// <param name="createOutput">Creates the mixer's output for the Core Audio cycle the redirected streams read.</param>
-    /// <returns>The host.</returns>
-    internal static IDesktopHost Create(Func<CoreAudioCycle, IMixerOutput> createOutput) => new MacDesktopHost(BrowserAudioMixer.Create(createOutput), Graphics());
-
-    private static BrowserGraphicsCheck Graphics() => new(Posix.PosixSystem.Create(), Hardware.Desktop.MetalRendererProbe.Create());
 }

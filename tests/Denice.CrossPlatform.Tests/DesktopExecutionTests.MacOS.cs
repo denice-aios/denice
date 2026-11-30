@@ -183,7 +183,7 @@ public sealed class DesktopExecutionTests(ITestOutputHelper output)
         string recording = Path.Combine(directory, "desktop-" + services.Random.NewGuid().ToString("N") + ".mp4");
         string cache = Path.Combine(directory, "cache-" + services.Random.NewGuid().ToString("N"));
         const string html = "<html><body style='margin:0;background:transparent'><button style='background:red;width:150px;height:80px'>Native fixture</button></body></html>";
-        IPlatformDesktop desktop = DesktopRun.Create(MacDesktopHost.Create());
+        IPlatformDesktop desktop = DesktopRun.Create(new MacDesktopHost(MacOS.Posix.PosixSystem.Create()));
         FixtureChildProcess.Stage(services, "desktop run");
         int exit = desktop.Run(FixedApplicationSession.Create(new Uri("data:text/html," + Uri.EscapeDataString(html))), recording, 2, services.Clock, cache, 0, TimeSpan.FromSeconds(10));
         Assert.Equal(0, exit);
@@ -205,7 +205,7 @@ public sealed class DesktopExecutionTests(ITestOutputHelper output)
         IApplicationSession session = ScriptedOutageSession.Create(new Uri("data:text/html," + Uri.EscapeDataString(html)), services.Clock, OutageAt, RestartAt);
 
         // The tone run plays its page audio through an output that pulls the mixer like a device and reaches none.
-        IPlatformDesktop desktop = DesktopRun.Create(tone ? MacDesktopHost.Create(MixerHarness.SilentCoreAudioOutput) : MacDesktopHost.Create());
+        IPlatformDesktop desktop = DesktopRun.Create(tone ? new MacDesktopHost(MacOS.Posix.PosixSystem.Create(), MixerHarness.SilentCoreAudioOutput) : new MacDesktopHost(MacOS.Posix.PosixSystem.Create()));
         using var stopPlaying = new CancellationTokenSource();
         Task<int> plays = tone ? Task.Run(() => PlayOnEachLoadAsync(services.Clock, stopPlaying.Token)) : Task.FromResult(0);
         FixtureChildProcess.Stage(services, "recovery run");
@@ -430,7 +430,7 @@ public sealed class DesktopExecutionTests(ITestOutputHelper output)
         string cache = Path.Combine(directory, "browser-" + services.Random.NewGuid().ToString("N"));
         try
         {
-            browser.Start(new Uri("data:text/html," + Uri.EscapeDataString(html)), MacGpuWindow.Width, MacGpuWindow.Height, sink, (IPlatformBrowserAudioSink)DesktopRun.Create(MacDesktopHost.Create()), cache, 0);
+            browser.Start(new Uri("data:text/html," + Uri.EscapeDataString(html)), MacGpuWindow.Width, MacGpuWindow.Height, sink, (IPlatformBrowserAudioSink)DesktopRun.Create(new MacDesktopHost(MacOS.Posix.PosixSystem.Create())), cache, 0);
             FixtureChildProcess.Stage(services, "browser started");
             WaitForColor(services, browser, window, frames, frameStats, red: true);
             FixtureChildProcess.Stage(services, "browser content rendered");
