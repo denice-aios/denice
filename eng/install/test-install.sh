@@ -85,7 +85,6 @@ envs() {
     [ -n "${FAKE_COSIGN_VERSION:-}" ] && ENVS+=(FAKE_COSIGN_VERSION="$FAKE_COSIGN_VERSION")
     [ -n "${FAKE_COSIGN_LOG:-}" ] && ENVS+=(FAKE_COSIGN_LOG="$FAKE_COSIGN_LOG")
     [ -n "${COSIGN_URL:-}" ] && ENVS+=(DENICE_INSTALL_COSIGN_URL="$COSIGN_URL")
-    [ -n "${INSTALL_SIGNER:-}" ] && ENVS+=(DENICE_INSTALL_SIGNER="$INSTALL_SIGNER")
     [ -n "${XDG:-}" ] && ENVS+=(XDG_DATA_HOME="$XDG")
     [ -n "${TEST_OS:-}" ] && ENVS+=(DENICE_INSTALL_OS="$TEST_OS")
     [ -n "${LIST:-}" ] && ENVS+=(DENICE_INSTALL_LIST_URL="$LIST")
@@ -430,12 +429,6 @@ test_lookup() {
     out="$(run_install "$shell" "$H" --version "$VW" --no-run 2>&1)" || true
     check "a working build is refused: no release workflow signs it" contains <(echo "$out") "is not on a release channel"
     check "...and installs nothing" not test -e "$H/.local/share/denice/versions/$VW"
-    H="$WORK/home-lookup-test-signer-$(basename "$shell")"
-    FAKE_COSIGN_LOG="$WORK/cosign-test-signer-$(basename "$shell").log"; rm -f "$FAKE_COSIGN_LOG"
-    INSTALL_SIGNER='^local-layout-test$' run_install "$shell" "$H" --from "$R/denice-v$VW-$rid.zip" --no-run >/dev/null
-    check "the test-only DENICE_INSTALL_SIGNER installs an unreleased local build" test -d "$H/.local/share/denice/versions/$VW"
-    check "...checked against exactly that signer" contains "$FAKE_COSIGN_LOG" "--certificate-identity-regexp ^local-layout-test\$ "
-    unset FAKE_COSIGN_LOG
 
     H="$WORK/home-lookup-v-$(basename "$shell")"
     run_install "$shell" "$H" --version "${V0%%+*}" --no-run >/dev/null
