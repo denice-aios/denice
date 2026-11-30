@@ -63,6 +63,9 @@
     <Compile Remove="FakeVideoWriter.MacOS.cs" />
     <Compile Remove="MacGpuWindowTests.MacOS.cs" />
     <Compile Remove="MacVideoEncoderTests.MacOS.cs" />
+    <Compile Remove="BrowserGraphicsCheckTests.MacOS.cs" />
+    <Compile Remove="FakeMetalRendererProbe.MacOS.cs" />
+    <Compile Remove="MetalRendererProbeTests.MacOS.cs" />
     <Compile Remove="MacNativeTests.MacOS.cs" />
   </ItemGroup>
 
@@ -150,6 +153,7 @@
     <Compile Remove="WindowsVideoConverterTests.Windows.cs" />
     <Compile Remove="WindowsVideoEncoderTests.Windows.cs" />
     <Compile Remove="Win32WindowTests.Windows.cs" />
+    <Compile Remove="SmbiosTableTests.Windows.cs" />
   </ItemGroup>
 
   <!-- The pure pieces of the Windows browser audio (production-audio-core) have no native call; where the referenced
@@ -195,6 +199,7 @@
   <!-- Linux unit tests that need no graphics device run on every Linux test leg (RID first, build-host OS fallback). -->
   <ItemGroup Condition="!$(DenicePlatformRid.StartsWith('linux')) and !('$(DenicePlatformRid)' == '' and $([MSBuild]::IsOSPlatform('Linux')))">
     <Compile Remove="DmaBufAttributesTests.Linux.cs" />
+    <Compile Remove="LinuxSystemTests.Linux.cs" />
     <Compile Remove="CudaAbiTests.Linux.cs" />
     <Compile Remove="DesktopBehaviorTests.Linux.cs" />
     <Compile Remove="GlesBindingTests.Linux.cs" />

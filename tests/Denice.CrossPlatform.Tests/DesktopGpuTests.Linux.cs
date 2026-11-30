@@ -244,7 +244,7 @@ public sealed partial class DesktopGpuTests
         IPlatformBrowser browser = CefPlatformBrowser.Create();
         try
         {
-            browser.Start(new Uri("data:text/html," + Uri.EscapeDataString(html)), OrbScene.Width, OrbScene.Height, ImportingFrameSink.Create(services, importer, stats), SilentAudioSink.Create(), Path.Combine(output, "cef-import-cache"), 0);
+            browser.Start(new Uri("data:text/html," + Uri.EscapeDataString(html)), OrbScene.Width, OrbScene.Height, ImportingFrameSink.Create(services, importer, stats), DelegatingAudioSink.Silent(), Path.Combine(output, "cef-import-cache"), 0);
             FixtureChildProcess.Stage(services, "browser started");
             WaitForImportedColor(services, graphics, browser, importer, stats, red: true, Path.Combine(output, "cef-import-red.png"));
             FixtureChildProcess.Stage(services, "red button imported");
@@ -378,7 +378,6 @@ public sealed partial class DesktopGpuTests
 
     /// <summary>Records every thread of the timed-out child (its <c>/proc/&lt;pid&gt;/task/*/stat</c> line: name, state and
     /// CPU times) before it is killed. Best effort: it never throws, and a failure is written into the report.</summary>
-    [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1031", Justification = "Capturing thread states is best effort and must never replace the fixture's timeout failure or prevent its cleanup.")]
     private static async Task CaptureThreadStatesAsync(ISystemServices services, int processId, string directory)
     {
         var report = new StringBuilder();
@@ -398,7 +397,7 @@ public sealed partial class DesktopGpuTests
                 }
             }
         }
-        catch (Exception exception) when (exception is not OutOfMemoryException)
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
             _ = report.Append("Reading the thread states failed: ").Append(exception.Message).Append('\n');
         }
@@ -407,7 +406,7 @@ public sealed partial class DesktopGpuTests
         {
             await services.FileSystem.GetFileWriter().WriteAllBytesAsync(Path.Combine(directory, "thread-states.txt"), Encoding.UTF8.GetBytes(report.ToString()), CancellationToken.None).ConfigureAwait(false);
         }
-        catch (Exception exception) when (exception is not OutOfMemoryException)
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
             // The report is diagnostic only; the timeout failure and fixture cleanup proceed without it.
         }
@@ -568,8 +567,11 @@ public sealed partial class DesktopGpuTests
         internal Exception? Failure { get; set; }
     }
 
-    /// <summary>Imports every main-layer CEF frame through the published LinuxSharedFrame path, as the Linux desktop does.</summary>
-    private sealed class ImportingFrameSink : IPlatformBrowserFrameSink
+    /// <summary>
+    /// Imports every main-layer CEF frame through the published LinuxSharedFrame path, as the Linux desktop does, behind the
+    /// shared recording frame sink.
+    /// </summary>
+    private sealed class ImportingFrameSink
     {
         private readonly ISystemServices _services;
         private readonly LinuxSharedFrame _importer;
@@ -621,38 +623,6 @@ public sealed partial class DesktopGpuTests
             }
         }
 
-        public void OnPopup(bool visible, int x, int y, int width, int height)
-        {
-        }
-
-        [System.Diagnostics.CodeAnalysis.SuppressMessage("Performance", "CA1859", Justification = "Contract fakes are created behind their interface (DN0003, DN0006).")]
-        internal static IPlatformBrowserFrameSink Create(ISystemServices services, LinuxSharedFrame importer, ImportStats stats) => new ImportingFrameSink(services, importer, stats);
-    }
-
-    /// <summary>Linux CEF keeps page audio itself (no capture handler), so this sink is never called.</summary>
-    private sealed class SilentAudioSink : IPlatformBrowserAudioSink
-    {
-        private SilentAudioSink()
-        {
-        }
-
-        public void OnAudioStarted(int channels, int sampleRate)
-        {
-        }
-
-        public void OnAudioPacket(ReadOnlySpan<float> planarSamples, int frames, long pts)
-        {
-        }
-
-        public void OnAudioStopped()
-        {
-        }
-
-        public void OnAudioError(string message)
-        {
-        }
-
-        [System.Diagnostics.CodeAnalysis.SuppressMessage("Performance", "CA1859", Justification = "Contract fakes are created behind their interface (DN0003, DN0006).")]
-        internal static IPlatformBrowserAudioSink Create() => new SilentAudioSink();
+        internal static IPlatformBrowserFrameSink Create(ISystemServices services, LinuxSharedFrame importer, ImportStats stats) => RecordingFrameSink.Create(new FrameLog(), new ImportingFrameSink(services, importer, stats).OnAcceleratedFrame);
     }
 }

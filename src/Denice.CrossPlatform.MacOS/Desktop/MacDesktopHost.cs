@@ -20,10 +20,12 @@ namespace Denice.CrossPlatform.MacOS.Desktop;
 internal sealed class MacDesktopHost : IDesktopHost
 {
     private readonly BrowserAudioMixer _audio;
+    private readonly BrowserGraphicsCheck _graphics;
 
-    private MacDesktopHost(BrowserAudioMixer audio)
+    private MacDesktopHost(BrowserAudioMixer audio, BrowserGraphicsCheck graphics)
     {
         _audio = audio;
+        _graphics = graphics;
         Browser = CrossPlatform.Browser.CefPlatformBrowser.Create(audio);
     }
 
@@ -34,8 +36,13 @@ internal sealed class MacDesktopHost : IDesktopHost
     public IPageSpeech Speech => NoPageSpeech.Instance;
 
     /// <inheritdoc />
-    public IDesktopWindow OpenWindow(int width, int height, ICallbackFailures graphics, TimeSpan browserGpuCopyTimeout, TimeProvider clock) =>
-        MacGpuWindow.Create(CocoaEventLoop.Create());
+    public IDesktopWindow OpenWindow(int width, int height, ICallbackFailures graphics, TimeSpan browserGpuCopyTimeout, TimeProvider clock)
+    {
+        // Before any window or CEF: on a Mac whose graphics Chromium's Metal renderer refuses, CEF would end the process
+        // with SIGTRAP, so the run ends here with the reason instead.
+        _graphics.EnsureSupported();
+        return MacGpuWindow.Create(CocoaEventLoop.Create());
+    }
 
     /// <inheritdoc />
     public IVideoEncoder CreateEncoder(IDesktopWindow window, string path, SKSizeI size, TimeProvider clock)
@@ -64,7 +71,12 @@ internal sealed class MacDesktopHost : IDesktopHost
 
     /// <summary>Creates the host whose browser audio plays on the default output device.</summary>
     /// <returns>The host.</returns>
-    internal static IDesktopHost Create() => new MacDesktopHost(BrowserAudioMixer.Create());
+    /// <remarks>
+    /// The browser graphics check reads the machine model through the macOS system-information owner and the GPU through
+    /// the Metal probe. A method cannot take the container's <see cref="Abstractions.Contracts.IPlatformSystem"/> as a parameter (DN0031), so the
+    /// host gets its own instance of the same one owner class, which holds no state.
+    /// </remarks>
+    internal static IDesktopHost Create() => new MacDesktopHost(BrowserAudioMixer.Create(), Graphics());
 
     /// <summary>
     /// Creates the host whose browser audio mixer plays through the given output, such as one that pulls the mixer like a
@@ -72,5 +84,7 @@ internal sealed class MacDesktopHost : IDesktopHost
     /// </summary>
     /// <param name="createOutput">Creates the mixer's output for the Core Audio cycle the redirected streams read.</param>
     /// <returns>The host.</returns>
-    internal static IDesktopHost Create(Func<CoreAudioCycle, IMixerOutput> createOutput) => new MacDesktopHost(BrowserAudioMixer.Create(createOutput));
+    internal static IDesktopHost Create(Func<CoreAudioCycle, IMixerOutput> createOutput) => new MacDesktopHost(BrowserAudioMixer.Create(createOutput), Graphics());
+
+    private static BrowserGraphicsCheck Graphics() => new(Posix.PosixSystem.Create(), Hardware.Desktop.MetalRendererProbe.Create());
 }

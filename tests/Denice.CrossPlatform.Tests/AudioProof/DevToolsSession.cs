@@ -57,9 +57,7 @@ internal sealed class DevToolsSession : IDisposable
                     .FirstOrDefault(target => target is not null && accept(target))?["webSocketDebuggerUrl"]?.GetValue<string>();
                 if (address is not null)
                 {
-                    var socket = new ClientWebSocket();
-                    await socket.ConnectAsync(new Uri(address), CancellationToken.None).ConfigureAwait(false);
-                    return new DevToolsSession(socket, clock);
+                    return await ConnectAsync(new Uri(address), clock).ConfigureAwait(false);
                 }
             }
             catch (HttpRequestException) when (clock.GetElapsedTime(started) < limit)
@@ -86,22 +84,24 @@ internal sealed class DevToolsSession : IDisposable
     /// <param name="limit">How long to wait for the target.</param>
     /// <param name="step">The bound of enabling its Network domain.</param>
     /// <returns>The session; disposed here if enabling Network fails.</returns>
-    [System.Diagnostics.CodeAnalysis.SuppressMessage("Reliability", "CA2000", Justification = "The attached session is returned to the caller, which disposes it; it is disposed here if enabling its Network domain fails.")]
     internal static async Task<DevToolsSession> AttachServiceWorkerAsync(int port, TimeProvider clock, string origin, TimeSpan limit, TimeSpan step)
     {
         string prefix = origin + "/";
-        DevToolsSession worker = await AttachAsync(port, clock, target => string.Equals((string?)target["type"], "service_worker", StringComparison.Ordinal) && ((string?)target["url"] ?? string.Empty).StartsWith(prefix, StringComparison.Ordinal), limit).ConfigureAwait(false);
+        DevToolsSession? worker = null;
         try
         {
+            worker = await AttachAsync(port, clock, target => string.Equals((string?)target["type"], "service_worker", StringComparison.Ordinal) && ((string?)target["url"] ?? string.Empty).StartsWith(prefix, StringComparison.Ordinal), limit).ConfigureAwait(false);
             _ = await worker.SendAsync("Network.enable", [], step).ConfigureAwait(false);
-        }
-        catch
-        {
-            worker.Dispose();
-            throw;
-        }
 
-        return worker;
+            // Ownership passes to the caller, which disposes it.
+            DevToolsSession attached = worker;
+            worker = null;
+            return attached;
+        }
+        finally
+        {
+            worker?.Dispose();
+        }
     }
 
     /// <summary>Evaluates an expression with a user gesture and awaits its promise.</summary>
@@ -163,6 +163,28 @@ internal sealed class DevToolsSession : IDisposable
             {
                 return message;
             }
+        }
+    }
+
+    /// <summary>Connects to a target's DevTools socket; the socket is disposed here if the connection fails.</summary>
+    /// <param name="address">The target's WebSocket debugger URL.</param>
+    /// <param name="clock">The injected clock.</param>
+    /// <returns>The session, which owns the socket.</returns>
+    private static async Task<DevToolsSession> ConnectAsync(Uri address, TimeProvider clock)
+    {
+        ClientWebSocket? socket = new();
+        try
+        {
+            await socket.ConnectAsync(address, CancellationToken.None).ConfigureAwait(false);
+
+            // Ownership passes to the session.
+            var session = new DevToolsSession(socket, clock);
+            socket = null;
+            return session;
+        }
+        finally
+        {
+            socket?.Dispose();
         }
     }
 
