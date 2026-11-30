@@ -44,4 +44,8 @@ internal static class KnownNamespaces
     /// <summary>The <c>System.Threading.Tasks</c> namespace, home of <c>Task</c> — whose <c>Delay</c>/<c>WaitAsync</c>
     /// bounded waits DN0038 matches against.</summary>
     internal const string SystemThreadingTasks = "System.Threading.Tasks";
+
+    /// <summary>The <c>Xunit</c> namespace, home of the test framework's <c>FactAttribute</c>,
+    /// <c>TheoryAttribute</c>, and <c>TraitAttribute</c> — which DN0026 and DN0042 match against.</summary>
+    internal const string Xunit = "Xunit";
 }

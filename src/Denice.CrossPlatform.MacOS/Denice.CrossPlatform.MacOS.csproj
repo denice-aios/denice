@@ -1,10 +1,10 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
-  <!-- macOS per-OS impl assembly. Authors the shared POSIX source under Posix/ (the libc rename binding, the
-       IPlatformFileSystem implementation, and the self-building PlatformServices.Create factory). The Linux impl
-       link-shares these same files (see Denice.CrossPlatform.Linux.csproj); Windows authors its own. The
-       [LibraryImport] source generator for the rename P/Invoke requires unsafe blocks. One of the four
-       Denice.CrossPlatform.* libraries the interop/OS-branching analyzers (DN0008/DN0009) exempt. -->
+  <!-- macOS per-OS impl assembly. The shared POSIX file system lives in Denice.CrossPlatform.Posix (referenced, not
+       link-shared); this assembly supplies its macOS half, MacPosixVariant under Posix/ (the user data folder, the
+       pathconf case query, the Apple code-signature check), and the self-building PlatformServices.Create factory.
+       The [LibraryImport] source generator requires unsafe blocks. One of the Denice.CrossPlatform.* platform libraries
+       the interop/OS-branching analyzers (DN0008/DN0009) exempt. -->
   <PropertyGroup>
     <RootNamespace>Denice.CrossPlatform.MacOS</RootNamespace>
     <AssemblyName>Denice.CrossPlatform.MacOS</AssemblyName>
@@ -19,6 +19,7 @@
   <ItemGroup>
     <ProjectReference Include="../Denice.Abstractions/Denice.Abstractions.csproj" />
     <ProjectReference Include="../Denice.CrossPlatform/Denice.CrossPlatform.csproj" />
+    <ProjectReference Include="../Denice.CrossPlatform.Posix/Denice.CrossPlatform.Posix.csproj" />
   </ItemGroup>
 
 

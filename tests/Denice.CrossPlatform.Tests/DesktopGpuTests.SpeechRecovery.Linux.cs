@@ -25,7 +25,9 @@ namespace Denice.CrossPlatform.Tests;
 /// does): its host stops, closing its listener and the speech connection, the supervisor's watch sees the attempt stopping
 /// and starts a new one on a new port, the follower navigates the browser there, the extension's content script stores the
 /// new origin and the worker reconnects; then the page speaks again. DevTools only observes and evaluates the page's own
-/// speak calls; it never navigates. The seven verdicts (<see cref="SpeechRecoveryVerdicts"/>) are written with the bridge's
+/// speak calls; it never navigates. Its page session is attached, with the Page domain enabled, before the host may start the
+/// first attempt (<see cref="SpeechRecoveryRun.ObserversAttached"/>), so the follower's first navigation is always among its
+/// Page.frameNavigated events. The seven verdicts (<see cref="SpeechRecoveryVerdicts"/>) are written with the bridge's
 /// journal to speech-recovery.json in the fixture's output directory after a normal run, after a failure, and by the
 /// watchdog before it ends a run that has not finished.
 /// </summary>
@@ -119,7 +121,10 @@ public sealed partial class DesktopGpuTests
     }
 
     /// <summary>
-    /// The scenario's steps beside the desktop run, each bounded: wait for the first attempt and the extension's connection,
+    /// The scenario's steps beside the desktop run, each bounded: attach to the page and enable its Page domain, then let the
+    /// host start the first attempt, so no main-frame navigation of the follower precedes the observation (PR #32's GPU run
+    /// 46358678387 attempt 1 attached after the follower had already navigated to the first attempt, and recorded only the
+    /// startup page and the new attempt); wait for the first attempt and the extension's connection,
     /// speak the long utterance, stop the attempt once two of its words have sounded, wait for the new attempt, the worker's
     /// reconnection and the follower's navigation, then speak again. A step's failure (a bound passed, a DevTools or server
     /// connection failed, a reply was malformed) is recorded in the observation; any other exception is a fixture bug and
@@ -131,14 +136,12 @@ public sealed partial class DesktopGpuTests
         SpeechRecoveryObservation run = recovery.Observed;
         try
         {
-            ReadyAddress first = await recovery.Ready.Reader.ReadAsync().AsTask().WaitAsync(FirstReadyLimit, clock).ConfigureAwait(false);
-            run.FirstAddress = first.Address;
-            run.Stage("first attempt ready at " + first.Address);
-            using DevToolsSession page = await DevToolsSession.AttachAsync(SpeechRecoveryDebugPort, clock).ConfigureAwait(false);
+            using DevToolsSession page = await ObservePageBeforeTheFirstAttemptAsync(clock, recovery).ConfigureAwait(false);
             try
             {
-                _ = await run.SendAsync(page, "Runtime.enable").ConfigureAwait(false);
-                _ = await run.SendAsync(page, "Page.enable").ConfigureAwait(false);
+                ReadyAddress first = await recovery.Ready.Reader.ReadAsync().AsTask().WaitAsync(FirstReadyLimit, clock).ConfigureAwait(false);
+                run.FirstAddress = first.Address;
+                run.Stage("first attempt ready at " + first.Address);
                 using DevToolsSession? worker = await AttachSpeechWorkerAsync(clock, run).ConfigureAwait(false);
                 try
                 {
@@ -175,6 +178,43 @@ public sealed partial class DesktopGpuTests
         catch (Exception error) when (error is TimeoutException or OperationCanceledException or InvalidOperationException or IOException or System.Net.WebSockets.WebSocketException or HttpRequestException or JsonException)
         {
             run.Fail(error.ToString());
+        }
+    }
+
+    /// <summary>
+    /// Attaches to the page and enables its Runtime and Page domains, then lets the host start the first attempt; the gate is
+    /// released on every path, so a failed attach is recorded rather than holding the supervisor's first attempt.
+    /// </summary>
+    /// <param name="clock">The fixture's clock.</param>
+    /// <param name="recovery">The recovery run's steps.</param>
+    /// <returns>The page's DevTools session, owned by the caller.</returns>
+    private static async Task<DevToolsSession> ObservePageBeforeTheFirstAttemptAsync(TimeProvider clock, RecoverySteps recovery)
+    {
+        SpeechRecoveryObservation run = recovery.Observed;
+        DevToolsSession? page = null;
+        try
+        {
+            page = await DevToolsSession.AttachAsync(SpeechRecoveryDebugPort, clock).ConfigureAwait(false);
+            _ = await run.SendAsync(page, "Runtime.enable").ConfigureAwait(false);
+            _ = await run.SendAsync(page, "Page.enable").ConfigureAwait(false);
+            run.Stage("page observed before the first attempt may start");
+
+            // Ownership of the session passes to the caller.
+            DevToolsSession observed = page;
+            page = null;
+            return observed;
+        }
+        finally
+        {
+            recovery.ObserversAttached.TrySetResult();
+
+            // A page whose domains could not be enabled keeps its events in the evidence and is released here.
+            if (page is not null)
+            {
+                run.PageEvents = page.Events;
+            }
+
+            page?.Dispose();
         }
     }
 
@@ -239,7 +279,6 @@ public sealed partial class DesktopGpuTests
     /// before the desktop starts, bounded at 10 s, so a missing server fails the case at once with its reason.
     /// </summary>
     /// <returns>Why the precondition fails, or null.</returns>
-    [SuppressMessage("Denice.Architecture", "DN0011", Justification = "This hardware fixture checks the test host's PulseAudio with its pactl; no product process interface exists.")]
     private static string? PulseServerMissing(ISystemServices services)
     {
         string? server = services.Environment.GetEnvironmentVariable("PULSE_SERVER");
@@ -248,12 +287,10 @@ public sealed partial class DesktopGpuTests
             return "PULSE_SERVER is not set: the fixture job must start a user PulseAudio with a null sink and export PULSE_SERVER before this case runs.";
         }
 
-        var start = new System.Diagnostics.ProcessStartInfo("pactl") { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
-        start.ArgumentList.Add("info");
-        System.Diagnostics.Process process;
+        ITestProcess process;
         try
         {
-            process = System.Diagnostics.Process.Start(start) ?? throw new InvalidOperationException("pactl did not start.");
+            process = TestProcess.Start(new TestProcessStart("pactl", ["info"], [], RedirectInput: false, RedirectOutput: true, RedirectError: true));
         }
         catch (System.ComponentModel.Win32Exception missing)
         {
@@ -262,17 +299,22 @@ public sealed partial class DesktopGpuTests
 
         using (process)
         {
-            Task<string> answer = process.StandardOutput.ReadToEndAsync();
-            Task<string> errors = process.StandardError.ReadToEndAsync();
-            if (!process.WaitForExit(TimeSpan.FromSeconds(10)))
+            Task<string> answer = FixtureChildProcess.ReadTextAsync(process.StandardOutput);
+            Task<string> errors = FixtureChildProcess.ReadTextAsync(process.StandardError);
+            int exitCode;
+            try
             {
-                process.Kill();
+                exitCode = process.WaitForExitAsync(TimeSpan.FromSeconds(10), services.Clock).GetAwaiter().GetResult();
+            }
+            catch (TimeoutException)
+            {
+                process.Kill(entireTree: false);
                 return "pactl info did not answer within 10 s for PULSE_SERVER=" + server + ".";
             }
 
-            if (process.ExitCode != 0)
+            if (exitCode != 0)
             {
-                return string.Create(CultureInfo.InvariantCulture, $"pactl info failed (exit {process.ExitCode}) for PULSE_SERVER={server}: {errors.GetAwaiter().GetResult().Trim()}");
+                return string.Create(CultureInfo.InvariantCulture, $"pactl info failed (exit {exitCode}) for PULSE_SERVER={server}: {errors.GetAwaiter().GetResult().Trim()}");
             }
 
             FixtureChildProcess.Stage(services, "PulseAudio at PULSE_SERVER=" + server + ": " + answer.GetAwaiter().GetResult().Split('\n').FirstOrDefault(line => line.StartsWith("Server Name", StringComparison.Ordinal)));
@@ -334,7 +376,8 @@ public sealed partial class DesktopGpuTests
     /// <param name="Ready">The ready addresses the supervisor publishes.</param>
     /// <param name="Observer">The speech bridge's observer.</param>
     /// <param name="Host">The real application server attempts.</param>
-    private sealed record RecoverySteps(SpeechRecoveryObservation Observed, Channel<ReadyAddress> Ready, RecordingSpeechObserver Observer, RealApplicationHost Host);
+    /// <param name="ObserversAttached">The gate the host's first attempt waits on, released once the page is observed.</param>
+    private sealed record RecoverySteps(SpeechRecoveryObservation Observed, Channel<ReadyAddress> Ready, RecordingSpeechObserver Observer, RealApplicationHost Host, TaskCompletionSource ObserversAttached);
 
     /// <summary>
     /// One recovery run's parts: the recorded mixer output and mixer, the stub engine and the bridge's observer, the real
@@ -354,11 +397,14 @@ public sealed partial class DesktopGpuTests
             BaseDirectory = services.Environment.GetBaseDirectory();
             Mixer = BrowserMixer.Create((_, _) => _speakers);
             Observed = new SpeechRecoveryObservation(services);
-            Host = RealApplicationHost.Create(services.Clock);
+            Host = RealApplicationHost.Create(services.Clock, ObserversAttached.Task);
             Session = ApplicationSupervisor.Create(Host, services.Clock, address => Ready.Writer.TryWrite(new ReadyAddress(address, HostMilliseconds(services.Clock))));
         }
 
         internal string BaseDirectory { get; }
+
+        /// <summary>Gets the gate the host's attempts wait on: completed once the page's DevTools session observes navigations.</summary>
+        internal TaskCompletionSource ObserversAttached { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         internal BrowserMixer Mixer { get; }
 
@@ -377,7 +423,7 @@ public sealed partial class DesktopGpuTests
         internal string DesktopStatistics { get; set; } = string.Empty;
 
         /// <summary>Gets the parts the steps beside the desktop run use.</summary>
-        internal RecoverySteps Steps => new(Observed, Ready, Observer, Host);
+        internal RecoverySteps Steps => new(Observed, Ready, Observer, Host, ObserversAttached);
 
         public void Dispose()
         {

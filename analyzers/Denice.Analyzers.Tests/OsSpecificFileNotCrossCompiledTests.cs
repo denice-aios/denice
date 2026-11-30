@@ -44,6 +44,22 @@ public class OsSpecificFileNotCrossCompiledTests
     }
 
     [Fact]
+    public void SharedPosixProject_CompilesNoOsSpecificFile()
+    {
+        // The shared POSIX assembly compiles into both the macOS and the Linux build, so every OS-suffixed file is foreign
+        // to it: each OS's half lives in that OS's own IPosixVariant.
+        string repositoryRoot = RepositoryFiles.FindRepositoryRoot();
+        string projectDirectory = Path.Combine(repositoryRoot, "src", "Denice.CrossPlatform.Posix");
+        Assert.True(Directory.Exists(projectDirectory), $"The shared POSIX project directory must exist: {projectDirectory}");
+
+        List<string> offenders = CrossCompiledOsFiles("Posix", CompiledFileNames(projectDirectory));
+
+        Assert.True(
+            offenders.Count == 0,
+            $"Denice.CrossPlatform.Posix compiles OS-specific file(s): {string.Join(", ", offenders)}. Move each OS's half into that OS's IPosixVariant.");
+    }
+
+    [Fact]
     public void CrossCompiledOsFiles_FlagsAPlantedForeignOsFile()
     {
         // Planted regression: a macOS-only file link-shared into (or dropped in) the Linux project is caught.

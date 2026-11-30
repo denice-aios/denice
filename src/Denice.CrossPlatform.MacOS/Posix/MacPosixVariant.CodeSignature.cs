@@ -6,20 +6,20 @@ using System.Runtime.InteropServices;
 using System.Text;
 using Denice.Abstractions.Contracts;
 
-namespace Denice.CrossPlatform.Posix;
+namespace Denice.CrossPlatform.MacOS.Posix;
 
 /// <summary>
-/// The macOS-only code-signature fragment of the POSIX file system (os-specific-file-naming-convention): the Apple code
-/// signature of an app bundle or Mach-O executable, checked with the Security framework. It lives on the class that
-/// implements <see cref="IPlatformFileSystem"/> because that class is the one per-OS owner of native interop (DN0101).
+/// The code-signature half of the macOS POSIX variant: the Apple code signature of an app bundle or Mach-O executable,
+/// checked with the Security framework. It lives on the macOS <c>IPosixVariant</c>, the macOS half of the file system's
+/// native owner (DN0101).
 /// <c>SecStaticCodeCheckValidity</c> (strict, all architectures, nested code, no requirement) proves the signature
 /// intact — the same check <c>codesign --verify --strict</c> makes, which does not need the signer to chain to a
 /// trusted root, so Denice's self-signed certificate passes it. The leaf signing certificate is then read with
 /// <c>SecCodeCopySigningInformation</c> and judged against the pinned fingerprints by the shared
-/// <see cref="CodeSignatureVerdict"/>. Compiled only into the macOS project; the Linux project compiles its own
-/// fragment (Linux has no OS code signature).
+/// <see cref="CodeSignatureVerdict"/>. Compiled only into the macOS project; the Linux variant reports that Linux has no
+/// OS code signature.
 /// </summary>
-internal sealed partial class PosixFileSystem
+internal sealed partial class MacPosixVariant
 {
     // The exported CFStringRef key of the signing-information dictionary entry that holds the certificate chain, leaf
     // first. Read from the Security framework's export table, never re-spelled as its string value.
@@ -31,9 +31,6 @@ internal sealed partial class PosixFileSystem
     /// <inheritdoc />
     public CodeSignatureCheck CheckCodeSignature(string path, IReadOnlyCollection<string> pinnedSignerSha256)
     {
-        ArgumentException.ThrowIfNullOrEmpty(path);
-        CodeSignatureVerdict.RequireWellFormed(pinnedSignerSha256);
-
         byte[] utf8 = Encoding.UTF8.GetBytes(path);
         IntPtr url = AppleSecurityNativeMethods.CFURLCreateFromFileSystemRepresentation(
             IntPtr.Zero, utf8, utf8.Length, isDirectory: false);

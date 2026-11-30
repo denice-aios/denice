@@ -71,16 +71,24 @@ public sealed class VersionInstallerSignatureTests
         byte[] release = SignedRelease();
         ReleaseTrust trust = Trust(MacFixtureSigner, WindowsFixtureSigner);
         services.FileSystem.GetDirectoryWriter().CreateDirectory(versions);
+
+        // The lock polls end at once on a clock that stands still, so the installers' two-minute give-up never passes.
+        InstantWaitClock clock = InstantWaitClock.Create();
+        ISystemServices racing = SystemServicesBuilder.Real().With(clock).Build();
         Task<InstallOutcome>[] installs;
         using (IDisposable? held = services.Platform.FileSystem.TryLockExclusive(Path.Combine(versions, LoaderProtocol.InstallLock)))
         {
             held.Should().NotBeNull();
             installs =
             [
-                new VersionInstaller(services, root, Rid, trust).InstallAsync(release, CancellationToken.None),
-                new VersionInstaller(services, root, Rid, trust).InstallAsync(release, CancellationToken.None),
+                new VersionInstaller(racing, root, Rid, trust).InstallAsync(release, CancellationToken.None),
+                new VersionInstaller(racing, root, Rid, trust).InstallAsync(release, CancellationToken.None),
             ];
-            await Task.Delay(TimeSpan.FromMilliseconds(300), services.Clock);
+
+            // Each installer has put a lock poll on the clock: both are waiting for the lock.
+            Task bothDone = Task.WhenAll(installs);
+            (await ObservedClock.NextTimerAsync(clock.Waits, bothDone)).Should().NotBeNull();
+            (await ObservedClock.NextTimerAsync(clock.Waits, bothDone)).Should().NotBeNull();
             installs.Should().OnlyContain(install => !install.IsCompleted, "both wait while another Denice holds the lock");
             services.FileSystem.GetDirectoryReader().DirectoryExists(final + LoaderProtocol.PartialSuffix).Should().BeFalse();
         }
