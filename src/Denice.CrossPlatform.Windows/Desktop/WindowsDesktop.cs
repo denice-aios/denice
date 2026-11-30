@@ -96,6 +96,7 @@ internal sealed class WindowsDesktop : IPlatformDesktop, IPlatformBrowserFrameSi
             // The browser's audio output plays before CEF loads, so Chromium's first stream is pulled from its first sample.
             // An output that cannot start ends the run with its error.
             _audio.Start(clock);
+            _recording.MixerStarted();
             startAttempted = true;
             _browser.Start(application.StartupPage, OrbScene.Width, OrbScene.Height, this, this, browserCachePath, browserDebugPort);
             RunFrames(_window, _scene, new ApplicationPageFollower(application, _browser, clock), durationSeconds, clock);

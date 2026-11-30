@@ -19,6 +19,22 @@ internal sealed partial class RecordingPipeline
     /// <summary>Gets the first browser audio failure of the run, whether or not it recorded.</summary>
     internal string? AudioError => Volatile.Read(ref _audioError);
 
+    /// <summary>
+    /// Starts the recording's audio stream when the browser mixer that feeds this pipeline starts. From then on the mixer's
+    /// packets, placed where they were produced, define the recording's audio, so video time does not pre-fill silence for
+    /// audio the mixer has queued but not yet delivered; gaps and the end of the recording are still silence.
+    /// </summary>
+    internal void MixerStarted()
+    {
+        if (_encoder is null)
+        {
+            return;
+        }
+
+        RequireThread();
+        _timeline!.BeginStream();
+    }
+
     /// <summary>Records the stream format and starts a new audio epoch on the recording's timeline.</summary>
     /// <param name="channels">The channel count.</param>
     /// <param name="sampleRate">Samples per second.</param>
@@ -38,7 +54,7 @@ internal sealed partial class RecordingPipeline
     /// <summary>Places one drained packet on the recording's timeline and appends it, while the recording takes audio.</summary>
     /// <param name="planarSamples">The planar float samples, channel by channel: channel c is the <paramref name="frames"/> samples from c × frames.</param>
     /// <param name="frames">The sample frames per channel.</param>
-    /// <param name="pts">The presentation time in milliseconds on the host clock.</param>
+    /// <param name="pts">The presentation time in milliseconds on the recording clock's timestamp base.</param>
     internal void AudioPacket(ReadOnlySpan<float> planarSamples, int frames, long pts)
     {
         if (!CanRecord)
@@ -47,16 +63,16 @@ internal sealed partial class RecordingPipeline
         }
 
         RequireThread();
-        long position = _timeline!.Place(pts, frames, _sampleRate);
+        RecordingAudioTimeline.Placement placement = _timeline!.Place(pts, frames, _sampleRate, _audio!.CommittedPosition);
         try
         {
             _encoder!.ThrowIfFailed();
-            _audio!.Append(planarSamples, _channels, frames, _sampleRate, position);
-            _timeline.Advance(position, frames);
+            _audio.Append(planarSamples, _channels, frames, _sampleRate, placement);
+            _timeline.Advance(placement.Position, frames);
         }
         catch (IOException exception)
         {
-            Fail(WithTimeline(string.Create(CultureInfo.InvariantCulture, $"{exception.Message.TrimEnd('.')}. {RecordingAudioTimeline.DescribePacket(_channels, frames, _sampleRate, pts, position)}")));
+            Fail(WithTimeline(string.Create(CultureInfo.InvariantCulture, $"{exception.Message.TrimEnd('.')}. {RecordingAudioTimeline.DescribePacket(_channels, frames, _sampleRate, pts, placement.Position)}")));
         }
     }
 

@@ -431,6 +431,53 @@ public sealed class RecordingPipelineTests : IDisposable
     }
 
     [Fact]
+    public void AudioTheMixerQueuedWhileVideoRanLandsWhereItWasProduced_WithNoSilencePrefilledByTheVideo()
+    {
+        FrameClock frames = _pipeline.Start(_clock, () => _encoder, _titles.Add);
+
+        // The mixer starts with the recording; the main thread drains its first packet only after a second of video.
+        _pipeline.MixerStarted();
+        for (long frame = 0; frame <= 60; frame++)
+        {
+            _pipeline.RecordFrame(frame);
+        }
+
+        _encoder.AacInput.Writes.Should().BeEmpty("video does not pre-fill silence while the mixer's audio stream is active");
+        _pipeline.AudioStarted(2, RecordingAudioTimeline.SampleRate);
+        _pipeline.AudioPacket([.. Enumerable.Repeat(0.25f, 480), .. Enumerable.Repeat(0.5f, 480)], 480, OriginMilliseconds(frames) + 500);
+        _pipeline.Finish();
+
+        _encoder.AacInput.Writes.Should().ContainSingle(write => !write.Silent).Which.Should().Be(new FakeVideoEncoder.AudioBlock(24_000, 480, false), "the packet was produced 0.5 s after the origin");
+        _encoder.AacInput.Writes.Where(write => write.Silent && write.Position < 24_000).Sum(write => (long)write.Frames).Should().Be(24_000);
+    }
+
+    [Fact]
+    public void AudioProducedJustBeforeSilenceTheVideoAlreadyCommittedIsTrimmedThere_NotAFailure()
+    {
+        FrameClock frames = _pipeline.Start(_clock, () => _encoder, _titles.Add);
+
+        // No audio stream yet: frame 72 commits silence up to 1.2 s (57 600 samples).
+        for (long frame = 0; frame <= 72; frame++)
+        {
+            _pipeline.RecordFrame(frame);
+        }
+
+        _pipeline.AudioStarted(2, RecordingAudioTimeline.SampleRate);
+        _pipeline.AudioPacket([.. Enumerable.Repeat(0.25f, 480), .. Enumerable.Repeat(0.5f, 480)], 480, OriginMilliseconds(frames) + 1199);
+        _pipeline.Finish();
+
+        _pipeline.RecordingError.Should().BeNull();
+        _encoder.AacInput.Writes.Should().ContainSingle(write => !write.Silent).Which.Should().Be(new FakeVideoEncoder.AudioBlock(57_600, 432, false), "the 48 samples before the committed silence's end are trimmed");
+    }
+
+    [Fact]
+    public void MixerStarted_WithoutARecording_DoesNothing()
+    {
+        _pipeline.MixerStarted();
+        _pipeline.RecordingError.Should().BeNull();
+    }
+
+    [Fact]
     public void APacketTheTrackRefusesBecomesTheRecordingErrorWithItsFiguresAndLaterPacketsAreSkipped()
     {
         Start();
@@ -538,4 +585,6 @@ public sealed class RecordingPipelineTests : IDisposable
     }
 
     private void Start() => _pipeline.Start(_clock, () => _encoder, _titles.Add);
+
+    private long OriginMilliseconds(FrameClock frames) => frames.OriginTimestamp / (_clock.TimestampFrequency / 1000);
 }
