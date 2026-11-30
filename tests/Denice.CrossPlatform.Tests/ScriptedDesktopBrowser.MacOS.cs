@@ -1,15 +1,15 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using Denice.Abstractions.Contracts;
+using Denice.Desktop.Browser;
 
 namespace Denice.CrossPlatform.Tests;
 
 /// <summary>
-/// The browser a <see cref="DesktopBrowserScript"/> scripts. It is a contract implementation, so it is created only through
-/// its public factory and handed out as its interface; the factory is public, the way a contract hands out its
-/// implementation, so returning the interface is its public surface.
+/// The browser a <see cref="DesktopBrowserScript"/> scripts. It implements the internal browser contract of Denice.Desktop,
+/// so it is created only through its factory and handed out as its interface.
 /// </summary>
-public sealed class ScriptedDesktopBrowser : IPlatformBrowser
+internal sealed class ScriptedDesktopBrowser : IPlatformBrowser
 {
     private readonly DesktopBrowserScript _script;
 
@@ -20,11 +20,6 @@ public sealed class ScriptedDesktopBrowser : IPlatformBrowser
     public bool IsReady => false;
 
     public string? LastLoadError => null;
-
-    /// <summary>Creates a browser over a script.</summary>
-    /// <param name="script">The script.</param>
-    /// <returns>The browser, as its interface.</returns>
-    public static IPlatformBrowser Create(DesktopBrowserScript script) => new ScriptedDesktopBrowser(script);
 
     public void Start(Uri url, int width, int height, IPlatformBrowserFrameSink frames, IPlatformBrowserAudioSink audio, string cachePath, int debugPort) => throw new NotSupportedException();
 
@@ -49,4 +44,9 @@ public sealed class ScriptedDesktopBrowser : IPlatformBrowser
     public void MouseClick(int x, int y, int button, bool mouseUp, int clickCount) => _script.Input.Add($"click {x},{y} button {button} {(mouseUp ? "up" : "down")} x{clickCount}");
 
     public void MouseWheel(int x, int y, int deltaX, int deltaY) => _script.Input.Add($"wheel {x},{y}");
+
+    /// <summary>Creates a browser over a script.</summary>
+    /// <param name="script">The script.</param>
+    /// <returns>The browser, as its interface.</returns>
+    internal static IPlatformBrowser Create(DesktopBrowserScript script) => new ScriptedDesktopBrowser(script);
 }

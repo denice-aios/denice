@@ -3,6 +3,8 @@
 using System.Runtime.InteropServices;
 using Denice.CrossPlatform.Browser;
 using Denice.CrossPlatform.MacOS.Recording;
+using Denice.Desktop;
+using Denice.Desktop.Audio;
 
 namespace Denice.CrossPlatform.MacOS.Browser;
 
@@ -365,7 +367,7 @@ internal static unsafe partial class AudioOutputRedirection
         stream.Converter = StreamRateConverter.Create(stream);
         if (stream.Converter.UnknownLayout is { } layout)
         {
-            mixer?.Fail($"A browser audio stream's channel layout is not understood ({layout}); its first two channels are played as left and right.");
+            Refuse($"A browser audio stream's channel layout is not understood ({layout}); its first two channels are played as left and right.");
         }
 
         AudioDiagnostics.Note($"converter for device {stream.Device}: {stream.Format.SampleRate} Hz, {stream.Format.ChannelsPerFrame} channels, resamples={stream.Converter.Resamples}, prime leading/trailing={stream.Converter.PrimeLeadingFrames}/{stream.Converter.PrimeTrailingFrames}");
@@ -398,10 +400,11 @@ internal static unsafe partial class AudioOutputRedirection
         }
     }
 
-    private static void Fail(Exception error) => mixer?.Fail("Browser audio redirection failed: " + error.Message);
+    private static bool Record(Exception error) => mixer is { } owner && owner.Failures.Record(CallbackSites.Redirection, error);
+
+    private static void Refuse(string message) => _ = mixer?.Failures.Record(CallbackSites.Redirection, new RedirectionException(message));
 
     [UnmanagedCallersOnly]
-    [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1031", Justification = "A managed exception must not cross into Chromium; the first one is reported through the browser audio sink.")]
     private static int ReplaceAudioComponentInstanceNew(nint component, nint* instance)
     {
         int status = AudioComponentInstanceNew(component, instance);
@@ -418,16 +421,15 @@ internal static unsafe partial class AudioOutputRedirection
                 AudioDiagnostics.Note($"tracked CEF HAL output unit 0x{*instance:x}");
             }
         }
-        catch (Exception error)
+        catch (Exception error) when (Record(error))
         {
-            Fail(error);
+            // Recorded for the main thread: a managed exception must not cross into Chromium.
         }
 
         return status;
     }
 
     [UnmanagedCallersOnly]
-    [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1031", Justification = "A managed exception must not cross into Chromium; the first one is reported through the browser audio sink.")]
     private static int ReplaceAudioUnitSetProperty(nint unit, uint property, uint scope, uint element, void* data, uint size)
     {
         try
@@ -480,16 +482,15 @@ internal static unsafe partial class AudioOutputRedirection
                 AudioDiagnostics.Note($"unit 0x{unit:x} device {stream.Device}");
             }
         }
-        catch (Exception error)
+        catch (Exception error) when (Record(error))
         {
-            Fail(error);
+            // Recorded for the main thread: a managed exception must not cross into Chromium.
         }
 
         return AudioUnitSetProperty(unit, property, scope, element, data, size);
     }
 
     [UnmanagedCallersOnly]
-    [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1031", Justification = "A managed exception must not cross into Chromium; the first one is reported through the browser audio sink.")]
     private static int ReplaceAudioOutputUnitStart(nint unit)
     {
         try
@@ -499,7 +500,7 @@ internal static unsafe partial class AudioOutputRedirection
             {
                 if (stream.Format.Flags != FloatPackedNonInterleaved)
                 {
-                    mixer.Fail($"A browser audio stream was not played or recorded: its format flags 0x{stream.Format.Flags:x} are not non-interleaved float.");
+                    Refuse($"A browser audio stream was not played or recorded: its format flags 0x{stream.Format.Flags:x} are not non-interleaved float.");
                     return 0;
                 }
 
@@ -517,9 +518,9 @@ internal static unsafe partial class AudioOutputRedirection
                 return 0;
             }
         }
-        catch (Exception error)
+        catch (Exception error) when (Record(error))
         {
-            Fail(error);
+            // Recorded for the main thread: a managed exception must not cross into Chromium.
             return -50;
         }
 
@@ -535,7 +536,6 @@ internal static unsafe partial class AudioOutputRedirection
     }
 
     [UnmanagedCallersOnly]
-    [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1031", Justification = "A managed exception must not cross into Chromium; the first one is reported through the browser audio sink.")]
     private static int ReplaceAudioOutputUnitStop(nint unit)
     {
         try
@@ -550,9 +550,9 @@ internal static unsafe partial class AudioOutputRedirection
                 return 0;
             }
         }
-        catch (Exception error)
+        catch (Exception error) when (Record(error))
         {
-            Fail(error);
+            // Recorded for the main thread: a managed exception must not cross into Chromium.
             return -50;
         }
 
@@ -560,7 +560,6 @@ internal static unsafe partial class AudioOutputRedirection
     }
 
     [UnmanagedCallersOnly]
-    [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1031", Justification = "A managed exception must not cross into Chromium; the first one is reported through the browser audio sink.")]
     private static int ReplaceAudioComponentInstanceDispose(nint unit)
     {
         try
@@ -581,9 +580,9 @@ internal static unsafe partial class AudioOutputRedirection
                 stream.Dispose();
             }
         }
-        catch (Exception error)
+        catch (Exception error) when (Record(error))
         {
-            Fail(error);
+            // Recorded for the main thread: a managed exception must not cross into Chromium.
         }
 
         return AudioComponentInstanceDispose(unit);

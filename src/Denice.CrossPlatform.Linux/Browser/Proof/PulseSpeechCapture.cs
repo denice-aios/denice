@@ -3,6 +3,9 @@
 using System.Globalization;
 using System.Runtime.InteropServices;
 using Denice.CrossPlatform.Browser;
+using Denice.CrossPlatform.Failures;
+using Denice.Desktop;
+using Denice.Desktop.Audio;
 
 namespace Denice.CrossPlatform.Linux.Browser;
 
@@ -14,7 +17,6 @@ namespace Denice.CrossPlatform.Linux.Browser;
 /// reads the native environment, connects to the private daemon.
 /// </summary>
 [System.Diagnostics.CodeAnalysis.SuppressMessage("Security", "S6640", Justification = "Audio redirection proof: libpulse callbacks exchange unmanaged buffers.")]
-[System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1031", Justification = "A managed exception must not cross the libpulse callback.")]
 internal sealed unsafe partial class PulseSpeechCapture : IRedirectedSource, IDisposable
 {
     private const string SinkPrefix = "denice_speech_";
@@ -22,6 +24,7 @@ internal sealed unsafe partial class PulseSpeechCapture : IRedirectedSource, IDi
     private readonly float[] _scratch = new float[MixerCore.SampleRate];
     private readonly PulseConnection _connection;
     private readonly TimeProvider _clock;
+    private readonly ICallbackFailures _failures;
     private readonly SpeechBurstTracker _bursts = new(256);
     private readonly List<uint> _modules = [];
     private GCHandle _self;
@@ -32,10 +35,11 @@ internal sealed unsafe partial class PulseSpeechCapture : IRedirectedSource, IDi
     private volatile bool _armed;
     private long _trimmedFrames;
 
-    private PulseSpeechCapture(PulseConnection connection, TimeProvider clock, string sink)
+    private PulseSpeechCapture(PulseConnection connection, TimeProvider clock, ICallbackFailures failures, string sink)
     {
         _connection = connection;
         _clock = clock;
+        _failures = failures;
         Sink = sink;
         _self = GCHandle.Alloc(this);
     }
@@ -95,11 +99,13 @@ internal sealed unsafe partial class PulseSpeechCapture : IRedirectedSource, IDi
     /// <summary>Loads the speech sink and starts capturing its monitor.</summary>
     /// <param name="processId">This process's id, which names the sink.</param>
     /// <param name="clock">The injected clock.</param>
+    /// <param name="failures">The run's audio recorder, which the capture callback reports its failures through.</param>
     /// <returns>The capture.</returns>
-    internal static PulseSpeechCapture Start(int processId, TimeProvider clock)
+    internal static PulseSpeechCapture Start(int processId, TimeProvider clock, ICallbackFailures failures)
     {
+        ArgumentNullException.ThrowIfNull(failures);
         PulseConnection connection = PulseConnection.Open("DENICE browser speech", clock);
-        var capture = new PulseSpeechCapture(connection, clock, SinkPrefix + processId.ToString(CultureInfo.InvariantCulture));
+        var capture = new PulseSpeechCapture(connection, clock, failures, SinkPrefix + processId.ToString(CultureInfo.InvariantCulture));
         capture.RemoveStaleSinks();
         capture.LoadSink();
         capture.StartMonitor();
@@ -161,16 +167,18 @@ internal sealed unsafe partial class PulseSpeechCapture : IRedirectedSource, IDi
     [UnmanagedCallersOnly]
     private static void Captured(nint stream, nuint bytes, nint userdata)
     {
+        if (GCHandle.FromIntPtr(userdata).Target is not PulseSpeechCapture capture)
+        {
+            return;
+        }
+
         try
         {
-            if (GCHandle.FromIntPtr(userdata).Target is PulseSpeechCapture capture)
-            {
-                capture.Drain(stream);
-            }
+            capture.Drain(stream);
         }
-        catch (Exception error)
+        catch (Exception error) when (capture._failures.Record(CallbackSites.Redirection, error))
         {
-            AudioProofLog.Note("FAILED speech capture: " + error.Message);
+            // Recorded for the main thread: a managed exception must not cross the libpulse callback.
         }
     }
 

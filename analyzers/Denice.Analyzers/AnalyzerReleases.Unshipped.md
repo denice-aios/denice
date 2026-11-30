@@ -49,6 +49,6 @@ DN0042  | Denice.Architecture | Warning | NoRealClockInTestsAnalyzer (test code 
 DN0101  | Denice.Architecture | Warning | OsDivergentFilesystemOnlyInCrossPlatformAnalyzer (shrunk to static OS-divergent members, Marshal, and P/Invoke; where NativeOwnerRollout enforces the native owner table, the six native-use shapes are confined to their library's owner class)
 DN0102  | Denice.Architecture | Warning | PInvokeSignatureMustBeBlittableAnalyzer (no object/dynamic/unconstrained-generic/variadic in a P/Invoke signature)
 DN0103  | Denice.Architecture | Warning | MacOsNativeBoolMustBeI1Analyzer (macOS native bool marshalled as UnmanagedType.I1)
-DN0104  | Denice.Architecture | Warning | GpuMediaInteropOnlyInHardwareAnalyzer (GPU/graphics/video-encode native libraries and Skia GPU types only in the OS's Denice.CrossPlatform.<OS>.Hardware assembly; macOS enforced)
+DN0104  | Denice.Architecture | Warning | GpuMediaInteropOnlyInHardwareAnalyzer (GPU/graphics/video-encode native libraries and Skia GPU types only in the OS's Denice.CrossPlatform.<OS>.Hardware assembly; macOS and Windows enforced)
 DN0105  | Denice.Architecture | Warning | UnsafeOnlyInNativeOwnerAnalyzer (unsafe, pointer and function-pointer types, fixed and address-of only inside a native owner class in a *.Native assembly)
 AGS5443 | Denice.Architecture | Warning | TempRootBackDoorAnalyzer (IEnvironment.GetTempDirectory call sites; owned equivalent of Sonar S5443)

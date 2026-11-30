@@ -3,8 +3,8 @@
 namespace Denice.TestHelpers;
 
 /// <summary>
-/// What a <see cref="RecordingFrameSink"/> has received: the number of accelerated frames and the last one's format, coded
-/// size and layer. The browser calls its frame sink on the thread that pumps it, so a test reads this on that thread.
+/// What a recording frame sink (the per-OS spec tests' <c>RecordingFrameSink</c>) has received: the number of accelerated
+/// frames and the last one's format, coded size and layer. The browser calls its frame sink on the thread that pumps it, so a test reads this on that thread.
 /// </summary>
 public sealed class FrameLog
 {
@@ -28,7 +28,7 @@ public sealed class FrameLog
     /// <param name="width">The coded width.</param>
     /// <param name="height">The coded height.</param>
     /// <param name="popup">Whether it belongs to the popup layer.</param>
-    internal void Record(int format, int width, int height, bool popup)
+    public void Record(int format, int width, int height, bool popup)
     {
         Frames++;
         LastFormat = format;

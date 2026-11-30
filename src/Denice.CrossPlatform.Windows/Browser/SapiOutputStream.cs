@@ -2,6 +2,7 @@
 
 using System.Runtime.InteropServices.Marshalling;
 using Denice.CrossPlatform.Browser;
+using Denice.Desktop.Audio;
 
 namespace Denice.CrossPlatform.Windows.Browser;
 

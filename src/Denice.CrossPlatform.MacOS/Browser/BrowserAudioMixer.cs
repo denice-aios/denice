@@ -2,6 +2,9 @@
 
 using Denice.Abstractions.Contracts;
 using Denice.CrossPlatform.Browser;
+using Denice.CrossPlatform.Failures;
+using Denice.Desktop.Audio;
+using Denice.Desktop.Browser;
 
 namespace Denice.CrossPlatform.MacOS.Browser;
 
@@ -33,6 +36,9 @@ internal sealed class BrowserAudioMixer : IMixerRender, IDisposable
     private BrowserAudioMixer()
     {
     }
+
+    /// <inheritdoc />
+    public ICallbackFailures Failures => _core.Failures;
 
     /// <summary>Gets the number of completed render cycles.</summary>
     internal long Cycles => _core.Cycles;
@@ -138,10 +144,6 @@ internal sealed class BrowserAudioMixer : IMixerRender, IDisposable
     /// <summary>Holds speech at the next buffer boundary, or resumes it.</summary>
     /// <param name="held">Whether speech is held.</param>
     internal void HoldSpeech(bool held) => _core.HoldSpeech(held);
-
-    /// <summary>Records the first audio failure; later ones are ignored.</summary>
-    /// <param name="message">The failure.</param>
-    internal void Fail(string message) => _core.Fail(message);
 
     /// <summary>Hands mixed blocks, and any first failure, to the sink on the main thread.</summary>
     /// <param name="sink">The browser's audio sink.</param>

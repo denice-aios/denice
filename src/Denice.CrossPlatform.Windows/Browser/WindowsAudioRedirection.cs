@@ -2,6 +2,7 @@
 
 using System.Runtime.InteropServices;
 using Denice.CrossPlatform.Browser;
+using Denice.Desktop.Audio;
 
 // S3251: the diagnostic hook is implemented only by the redirection proof build.
 #pragma warning disable S3251
@@ -18,7 +19,6 @@ namespace Denice.CrossPlatform.Windows.Browser;
 /// activations and MMDevAPI ordinal 17.
 /// </summary>
 [System.Diagnostics.CodeAnalysis.SuppressMessage("Security", "S6640", Justification = "Browser audio redirection: replacements exchange unmanaged COM pointers.")]
-[System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1031", Justification = "A managed exception must not cross into Chromium; the first one is recorded in the mixer.")]
 internal static unsafe partial class WindowsAudioRedirection
 {
     /// <summary>CLSID_MMDeviceEnumerator.</summary>
@@ -89,10 +89,9 @@ internal static unsafe partial class WindowsAudioRedirection
 
             return status;
         }
-        catch (Exception error)
+        catch (Exception error) when (context.Record(error))
         {
-            context.Mixer.Fail("Browser audio redirection CoCreateInstance failed: " + error.Message);
-            AudioTrace.Note("FAILED CoCreateInstance: " + error);
+            // Recorded for the main thread: a managed exception must not cross into Chromium.
             return ComNative.Failed;
         }
     }
@@ -105,7 +104,7 @@ internal static unsafe partial class WindowsAudioRedirection
         AudioTrace.Count("libcef CoGetClassObject " + clsid);
         if (clsid == DeviceEnumerator || clsid == SpVoice)
         {
-            context.Mixer.Fail($"Chromium asked CoGetClassObject for {clsid}; that path is not redirected, so its audio would play outside the mix.");
+            context.Refuse($"Chromium asked CoGetClassObject for {clsid}; that path is not redirected, so its audio would play outside the mix.");
         }
     }
 
@@ -143,7 +142,7 @@ internal static unsafe partial class WindowsAudioRedirection
         nint voice = ComNative.QueryInterface(created, SpVoiceInterface);
         if (voice == 0)
         {
-            context.Mixer.Fail("Chromium's SAPI voice has no ISpVoice interface.");
+            context.Refuse("Chromium's SAPI voice has no ISpVoice interface.");
             return;
         }
 
@@ -157,7 +156,7 @@ internal static unsafe partial class WindowsAudioRedirection
         AudioTrace.Note($"CoCreateInstance(SpVoice): ISpVoice::SetOutput(DENICE 48 kHz 16-bit mono stream, FALSE) -> 0x{status:x8}");
         if (status != ComNative.Ok)
         {
-            context.Mixer.Fail($"ISpVoice::SetOutput failed with 0x{status:x8}; page speech would play outside the mix.");
+            context.Refuse($"ISpVoice::SetOutput failed with 0x{status:x8}; page speech would play outside the mix.");
         }
     }
 

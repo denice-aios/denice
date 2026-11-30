@@ -4,9 +4,13 @@ using System.Diagnostics.CodeAnalysis;
 using System.Runtime.InteropServices;
 using Denice.Abstractions.Contracts;
 using Denice.CrossPlatform.Browser;
+using Denice.CrossPlatform.Failures;
 using Denice.CrossPlatform.Windows.Browser;
 using Denice.CrossPlatform.Windows.Desktop;
 using Denice.CrossPlatform.Windows.Recording;
+using Denice.Desktop;
+using Denice.Desktop.Audio;
+using Denice.Desktop.Browser;
 using Denice.TestHelpers;
 using Xunit;
 
@@ -616,9 +620,8 @@ public sealed unsafe class WindowsBrowserAudioTests
     {
         using var client = new FakeAudioClient(_clock);
         var enumerator = new FakeEnumerator { Default = flow => new FakeEndpoint("{default}", flow, client) };
-        var failures = new List<string>();
         var render = new ConstantRender(0.25f, -0.5f);
-        using var output = new WasapiMixerOutput(() => enumerator, failures.Add);
+        using var output = new WasapiMixerOutput(() => enumerator);
 
         output.Start(render, _clock);
 
@@ -642,7 +645,7 @@ public sealed unsafe class WindowsBrowserAudioTests
         Assert.False(client.IsStarted);
         Assert.Equal(0, enumerator.Registered);
         Assert.Equal(1, enumerator.Unregistered);
-        Assert.Empty(failures);
+        Assert.Null(render.Failures.First);
 
         // A second Stop changes nothing.
         output.Stop();
@@ -666,9 +669,9 @@ public sealed unsafe class WindowsBrowserAudioTests
                 return new FakeEndpoint("{default}", flow, client);
             },
         };
-        var failures = new List<string>();
-        using var output = new WasapiMixerOutput(() => enumerator, failures.Add);
-        output.Start(new ConstantRender(0.5f, 0.5f), _clock);
+        var render = new ConstantRender(0.5f, 0.5f);
+        using var output = new WasapiMixerOutput(() => enumerator);
+        output.Start(render, _clock);
         IMMNotificationClient notifications = ComNative.Wrap<IMMNotificationClient>(enumerator.Registered);
 
         // Other roles, flows and notifications do not move the output.
@@ -685,7 +688,7 @@ public sealed unsafe class WindowsBrowserAudioTests
         WaitUntil(() => clients[1].Written.Length > 0, "the reopened stream rendered nothing");
         Assert.Equal(1, clients[0].Stops);
         Assert.Equal(2, enumerator.DefaultCalls);
-        Assert.Empty(failures);
+        Assert.Null(render.Failures.First);
         output.Stop();
         foreach (FakeAudioClient client in clients)
         {
@@ -706,47 +709,43 @@ public sealed unsafe class WindowsBrowserAudioTests
             reopened = true;
             return new FakeEndpoint("{default}", flow, client);
         };
-        var failures = new List<string>();
-        using var output = new WasapiMixerOutput(() => enumerator, message =>
-        {
-            lock (failures)
-            {
-                failures.Add(message);
-            }
-        });
-        output.Start(new ConstantRender(0.5f, 0.5f), _clock);
+        var render = new ConstantRender(0.5f, 0.5f);
+        using var output = new WasapiMixerOutput(() => enumerator);
+        output.Start(render, _clock);
 
         // The device disappears and, for a while, no default endpoint exists: one failure, then retries.
         Func<int, FakeEndpoint>? factory = enumerator.Default;
         enumerator.Default = null;
         first.PaddingStatus = DeviceInvalidated;
         WaitUntil(() => enumerator.DefaultCalls >= 3, "the output did not retry the default endpoint");
-        Assert.Single(failures);
-        Assert.Contains("lost its render endpoint (the stream failed with 0x88890004)", failures[0], StringComparison.Ordinal);
+        CallbackFailure lost = Assert.IsType<CallbackFailure>(render.Failures.First);
+        Assert.Same(CallbackSites.MixerRender, lost.Site);
+        Assert.True(lost.Expected);
+        Assert.Contains("lost its render endpoint (the stream failed with 0x88890004)", lost.Message, StringComparison.Ordinal);
 
         enumerator.Default = factory;
         WaitUntil(() => second.Written.Length > 0, "the output did not resume on the returned endpoint");
-        Assert.Single(failures);
+        Assert.Same(lost, render.Failures.First);
         output.Stop();
     }
 
     [Fact]
     public void AnOutputThatCannotOpenTheDefaultEndpointFailsItsStartWithTheCause()
     {
-        using var output = new WasapiMixerOutput(() => new FakeEnumerator(), _ => { });
+        using var output = new WasapiMixerOutput(() => new FakeEnumerator());
         InvalidOperationException failure = Assert.Throws<InvalidOperationException>(() => output.Start(new ConstantRender(0, 0), _clock));
         Assert.Equal("The Windows audio output could not start on the default render endpoint: IMMDeviceEnumerator::GetDefaultAudioEndpoint failed with 0x80070490.", failure.Message);
 
         using var client = new FakeAudioClient(_clock) { InitializeStatus = UnsupportedFormat };
-        using var refused = new WasapiMixerOutput(() => new FakeEnumerator { Default = flow => new FakeEndpoint("{default}", flow, client) }, _ => { });
+        using var refused = new WasapiMixerOutput(() => new FakeEnumerator { Default = flow => new FakeEndpoint("{default}", flow, client) });
         failure = Assert.Throws<InvalidOperationException>(() => refused.Start(new ConstantRender(0, 0), _clock));
         Assert.EndsWith("IAudioClient::Initialize failed with 0x88890008.", failure.Message, StringComparison.Ordinal);
 
-        using var noClient = new WasapiMixerOutput(() => new FakeEnumerator { Default = flow => new FakeEndpoint("{default}", flow) }, _ => { });
+        using var noClient = new WasapiMixerOutput(() => new FakeEnumerator { Default = flow => new FakeEndpoint("{default}", flow) });
         failure = Assert.Throws<InvalidOperationException>(() => noClient.Start(new ConstantRender(0, 0), _clock));
         Assert.EndsWith("IMMDevice::Activate(IAudioClient) failed with 0x80004002.", failure.Message, StringComparison.Ordinal);
 
-        using var broken = new WasapiMixerOutput(() => throw new InvalidOperationException("no enumerator"), _ => { });
+        using var broken = new WasapiMixerOutput(() => throw new InvalidOperationException("no enumerator"));
         failure = Assert.Throws<InvalidOperationException>(() => broken.Start(new ConstantRender(0, 0), _clock));
         Assert.EndsWith("no enumerator", failure.Message, StringComparison.Ordinal);
     }
@@ -755,21 +754,20 @@ public sealed unsafe class WindowsBrowserAudioTests
     public void TheSystemOutputPlaysOrFailsItsStartWithTheEndpointCause()
     {
         // Hosted runners have no render endpoint; a machine with one plays this silent render briefly.
-        var failures = new List<string>();
-        using WasapiMixerOutput output = WasapiMixerOutput.Create(failures.Add);
-        Exception? failure = Record.Exception(() => output.Start(new ConstantRender(0, 0), _clock));
+        var render = new ConstantRender(0, 0);
+        using WasapiMixerOutput output = WasapiMixerOutput.Create();
+        Exception? failure = Record.Exception(() => output.Start(render, _clock));
         if (failure is null)
         {
             Assert.True(output.Cycles > 0);
             output.Stop();
+            Assert.Null(render.Failures.First);
         }
         else
         {
             InvalidOperationException refusal = Assert.IsType<InvalidOperationException>(failure);
             Assert.StartsWith("The Windows audio output could not start on the default render endpoint: ", refusal.Message, StringComparison.Ordinal);
         }
-
-        Assert.Empty(failures);
     }
 
     [Fact]
@@ -822,14 +820,9 @@ public sealed unsafe class WindowsBrowserAudioTests
     {
         IPlatformDesktop desktop = WindowsDesktop.Create(new BrowserGpuCopyTermination(FakeEnvironment.Create(SystemServicesBuilder.Real().Build().Environment.GetHomeDirectory())));
         var sink = (IPlatformBrowserAudioSink)desktop;
-        float[] samples = new float[480];
-        fixed (float* data = samples)
-        {
-            nint* planes = stackalloc nint[2] { (nint)data, (nint)data };
-            sink.OnAudioStarted(2, 48000);
-            sink.OnAudioPacket((nint)planes, 480, 1000);
-            sink.OnAudioStopped();
-        }
+        sink.OnAudioStarted(2, 48000);
+        sink.OnAudioPacket(new float[480 * 2], 480, 1000);
+        sink.OnAudioStopped();
 
         sink.OnAudioError("The browser audio output failed.");
 
@@ -943,6 +936,8 @@ public sealed unsafe class WindowsBrowserAudioTests
     private sealed class ConstantRender(float leftLevel, float rightLevel) : IMixerRender
     {
         private long _host;
+
+        public ICallbackFailures Failures { get; } = CallbackFailures.Create();
 
         internal long LastHostNanoseconds => Interlocked.Read(ref _host);
 

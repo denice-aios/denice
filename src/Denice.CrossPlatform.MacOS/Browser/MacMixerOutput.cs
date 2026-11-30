@@ -2,6 +2,8 @@
 
 using System.Runtime.InteropServices;
 using Denice.CrossPlatform.Browser;
+using Denice.Desktop;
+using Denice.Desktop.Audio;
 
 namespace Denice.CrossPlatform.MacOS.Browser;
 
@@ -63,12 +65,21 @@ internal sealed unsafe class MacMixerOutput : IMixerOutput
     [UnmanagedCallersOnly]
     private static int Render(nint context, uint* flags, nint timestamp, uint bus, uint frames, nint bufferList)
     {
-        if (GCHandle.FromIntPtr(context).Target is MacMixerOutput { _render: { } render } output)
+        if (GCHandle.FromIntPtr(context).Target is not MacMixerOutput { _render: { } render } output)
         {
-            output._cycle.Render(render, timestamp, (int)frames, bufferList);
-            _ = Interlocked.Increment(ref output._cycles);
+            return 0;
         }
 
+        try
+        {
+            output._cycle.Render(render, timestamp, (int)frames, bufferList);
+        }
+        catch (Exception error) when (render.Failures.Record(CallbackSites.MixerRender, error))
+        {
+            // Recorded for the main thread: a managed exception must not cross the Core Audio render callback.
+        }
+
+        _ = Interlocked.Increment(ref output._cycles);
         return 0;
     }
 }

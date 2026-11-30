@@ -1,6 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using Denice.CrossPlatform.Browser;
+using Denice.Desktop.Audio;
 
 namespace Denice.CrossPlatform.Windows.Browser;
 
@@ -9,7 +10,7 @@ internal static class WindowsBrowserAudio
 {
     /// <summary>Creates the stopped mixer on the system's default render endpoint.</summary>
     /// <returns>The mixer.</returns>
-    internal static BrowserMixer Create() => Create(core => WasapiMixerOutput.Create(core.Fail));
+    internal static BrowserMixer Create() => Create(_ => WasapiMixerOutput.Create());
 
     /// <summary>Creates the stopped mixer with the given output.</summary>
     /// <param name="createOutput">Creates the mixer's output for its core when the mixer starts.</param>

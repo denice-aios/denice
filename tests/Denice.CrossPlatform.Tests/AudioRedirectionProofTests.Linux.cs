@@ -4,6 +4,8 @@ using System.Text.Json.Nodes;
 using Denice.Abstractions.Contracts;
 using Denice.CrossPlatform.Browser;
 using Denice.CrossPlatform.Linux.Browser;
+using Denice.Desktop.Audio;
+using Denice.Desktop.Browser;
 using Denice.TestHelpers;
 using Xunit;
 using Xunit.Abstractions;
@@ -51,7 +53,7 @@ public sealed class AudioRedirectionProofTests
         using BrowserMixer audio = LinuxBrowserAudioMixer.Create();
         audio.Start(clock);
         MixerCore core = audio.Core;
-        PulseSpeechCapture? speech = server ? PulseSpeechCapture.Start(processId, clock) : null;
+        PulseSpeechCapture? speech = server ? PulseSpeechCapture.Start(processId, clock, audio.Core.Failures) : null;
         ITestProcess? daemon = null;
         var facts = new JsonObject { ["server"] = services.Environment.GetEnvironmentVariable("DENICE_AUDIO_SERVER"), ["output"] = audio.OutputName };
         AudioProofDriver.Evidence evidence;

@@ -2,7 +2,7 @@
 
 using System.Globalization;
 using Denice.CrossPlatform.MacOS.Hardware.Recording;
-using Denice.CrossPlatform.Recording;
+using Denice.Desktop.Recording;
 
 namespace Denice.CrossPlatform.MacOS.Recording;
 
@@ -132,7 +132,7 @@ internal sealed class Mp4Recorder : IRecorderAudio, IDisposable
     }
 
     /// <inheritdoc />
-    public void AppendAudio(nint planarFloatPointers, int channels, int frames, int sampleRate, long ptsMilliseconds)
+    public void AppendAudio(ReadOnlySpan<float> planarSamples, int channels, int frames, int sampleRate, long ptsMilliseconds)
     {
         lock (_gate)
         {
@@ -145,7 +145,7 @@ internal sealed class Mp4Recorder : IRecorderAudio, IDisposable
             RecordingAudioTimeline.Placement placement = _audioTimeline.Place(ptsMilliseconds, frames, sampleRate, _audio.CommittedPosition);
             try
             {
-                _audio.Append(planarFloatPointers, channels, frames, sampleRate, placement);
+                _audio.Append(planarSamples, channels, frames, sampleRate, placement);
                 _audioTimeline.Advance(placement.Position, frames);
             }
             catch (IOException exception)

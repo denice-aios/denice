@@ -1,0 +1,39 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- The Windows hardware assembly (Option A, Tim: "the new assemblies and rules like the pattern of this codebase
+       demonstrates"). It holds ONLY the thin owned adapters for the GPU, graphics and video-encode native calls: DXGI
+       adapter enumeration, the Direct3D 11 device with its textures, completion queries and video processor, ANGLE's
+       EGL/GLES (av_libglesv2), the Skia GL context, and the Media Foundation sink writer. Each adapter is internal sealed
+       with a private constructor and is handed out only as its interface (the Denice.Boundaries pattern).
+       Denice.CrossPlatform.Windows keeps the logic and reaches hardware only through those interfaces, so the logic is
+       unit-tested with fakes on every Windows leg. DN0104 allows av_libglesv2, the Vortice Direct3D11/DXGI/MediaFoundation
+       types and the Skia GPU types only here, and the native owner table (DN0101) and DN0105 are enforced here
+       (NativeOwnerRollout): each adapter is its libraries' owner and the only class that may call them, and the assembly
+       holds no unsafe code. It needs no shared native runtime, so it references no .Native assembly, and nothing of the
+       per-OS assembly (that assembly references this one). The [LibraryImport] source generator requires unsafe blocks. -->
+  <PropertyGroup>
+    <RootNamespace>Denice.CrossPlatform.Windows.Hardware</RootNamespace>
+    <AssemblyName>Denice.CrossPlatform.Windows.Hardware</AssemblyName>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="SkiaSharp" />
+    <PackageReference Include="Vortice.Direct3D11" />
+    <PackageReference Include="Vortice.MediaFoundation" />
+  </ItemGroup>
+
+  <!-- The shared orb scene draws its particle sprite on the Skia GPU context, so it compiles here, beside that context,
+       as the macOS hardware assembly authors it. -->
+  <ItemGroup>
+    <Compile Include="../Denice.CrossPlatform.MacOS.Hardware/Desktop/OrbScene.cs" Link="Desktop/OrbScene.cs" />
+  </ItemGroup>
+
+  <!-- The interfaces and adapter factories are internal: the per-OS assembly (the one consumer) and its tests (the fakes)
+       see them, nothing else. Keyless in source; the signing target injects the public key on a signed build. -->
+  <ItemGroup>
+    <InternalsVisibleTo Include="Denice.CrossPlatform.Windows" />
+    <InternalsVisibleTo Include="Denice.CrossPlatform.Tests" />
+  </ItemGroup>
+
+</Project>

@@ -4,6 +4,7 @@ using System.Security.Cryptography;
 using System.Text.Json.Nodes;
 using Denice.Abstractions.Contracts;
 using Denice.CrossPlatform.Linux.Browser;
+using Denice.Desktop.Audio;
 using Denice.Engine;
 using Denice.TestHelpers;
 using Microsoft.Extensions.Time.Testing;
@@ -64,7 +65,7 @@ public sealed class SpeechExtensionTests
     public async Task PageSpeech_Start_AttachesTheBridgeToTheApplicationServerAndStopDetachesItAndReleasesTheEngine()
     {
         ISystemServices services = SystemServicesBuilder.Real().Build();
-        var core = new Browser.MixerCore();
+        var core = new MixerCore();
         using var engine = new StubSpeechEngine();
         var speech = new PageSpeech(engine, core, services.FileSystem, services.Random, services.Environment.GetBaseDirectory());
         IApplicationSession session = ApplicationSupervisor.Create(services.Clock, null);
@@ -98,7 +99,7 @@ public sealed class SpeechExtensionTests
         ISystemServices services = SystemServicesBuilder.Real().Build();
         IApplicationSession session = FixedApplicationSession.Create(new Uri("http://127.0.0.1:9/"));
         string empty = services.FileSystem.GetDirectoryWriter().CreateTempSubdirectory("speech-no-bundle-");
-        var core = new Browser.MixerCore();
+        var core = new MixerCore();
         using var engine = new StubSpeechEngine();
         var speech = new PageSpeech(engine, core, services.FileSystem, services.Random, empty);
         speech.Start(session, services.Clock);
@@ -106,7 +107,7 @@ public sealed class SpeechExtensionTests
         Assert.StartsWith("Linux page speech unavailable: the bundled speech extension has no manifest.json", core.Failure, StringComparison.Ordinal);
         speech.Stop();
 
-        var silent = new Browser.MixerCore();
+        var silent = new MixerCore();
         using var none = new Voiceless();
         var voiceless = new PageSpeech(none, silent, services.FileSystem, services.Random, services.Environment.GetBaseDirectory());
         voiceless.Start(session, new FakeTimeProvider());
@@ -114,7 +115,7 @@ public sealed class SpeechExtensionTests
         Assert.Equal("Linux page speech unavailable: the speech engine offers no voices.", silent.Failure);
 
         IApplicationSession taken = ApplicationSupervisor.Create(services.Clock, null);
-        var refused = new Browser.MixerCore();
+        var refused = new MixerCore();
         using var other = new StubSpeechEngine();
         using IDisposable first = taken.Attach(new SpeechBridge(other, refused, services.Clock, null).Endpoint("first"));
         var second = new PageSpeech(other, refused, services.FileSystem, services.Random, services.Environment.GetBaseDirectory());

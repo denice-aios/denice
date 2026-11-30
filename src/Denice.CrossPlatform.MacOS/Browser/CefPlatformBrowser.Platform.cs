@@ -2,6 +2,9 @@
 
 using Denice.Abstractions.Contracts;
 using Denice.CrossPlatform.MacOS.Browser;
+using Denice.Desktop;
+using Denice.Desktop.Audio;
+using Denice.Desktop.Browser;
 using Xilium.CefGlue;
 
 namespace Denice.CrossPlatform.Browser;
@@ -85,7 +88,7 @@ internal sealed partial class CefPlatformBrowser
         // CEF has disposed its audio units by now; a unit still tracked would mean Chromium audio outlived CEF.
         if (AudioOutputRedirection.TrackedUnits != 0)
         {
-            mixer!.Fail($"{AudioOutputRedirection.TrackedUnits} browser audio streams were still open after CEF shutdown.");
+            _ = mixer!.Failures.Record(CallbackSites.Redirection, new RedirectionException($"{AudioOutputRedirection.TrackedUnits} browser audio streams were still open after CEF shutdown."));
         }
 
         if (audioSink is not null)

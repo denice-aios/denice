@@ -1,6 +1,9 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using Denice.Abstractions.Contracts;
+using Denice.CrossPlatform.Windows.Browser;
+using Denice.Desktop.Audio;
+using Denice.Desktop.Browser;
 using Xilium.CefGlue;
 
 namespace Denice.CrossPlatform.Browser;
@@ -38,6 +41,8 @@ internal sealed partial class CefPlatformBrowser
     /// <summary>CEF's audio capture of the page, 48 kHz stereo planar float, forwarded to the sink.</summary>
     private sealed class ReferenceAudio(State owner, IPlatformBrowserAudioSink sink) : CefAudioHandler
     {
+        private int _channels;
+
         protected override bool GetAudioParameters(CefBrowser browser, CefAudioParameters parameters)
         {
             // CEF's default is 44.1 kHz; the mixer and the proof's ramps are 48 kHz.
@@ -49,10 +54,16 @@ internal sealed partial class CefPlatformBrowser
         protected override void OnAudioStreamStarted(CefBrowser browser, in CefAudioParameters parameters, int channels)
         {
             int rate = parameters.SampleRate;
+            _channels = channels;
             owner.Invoke(() => sink.OnAudioStarted(channels, rate));
         }
 
-        protected override void OnAudioStreamPacket(CefBrowser browser, nint data, int frames, long pts) => owner.Invoke(() => sink.OnAudioPacket(data, frames, pts));
+        protected override void OnAudioStreamPacket(CefBrowser browser, nint data, int frames, long pts)
+        {
+            // CEF's data is one borrowed float pointer per channel, valid only during this call: copy it planar here.
+            float[] planar = CefAudioPlanes.Copy(data, _channels, frames);
+            owner.Invoke(() => sink.OnAudioPacket(planar, frames, pts));
+        }
 
         protected override void OnAudioStreamStopped(CefBrowser browser) => owner.Invoke(sink.OnAudioStopped);
 

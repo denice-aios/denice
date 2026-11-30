@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- The one shared desktop core (core-layering design §1, Tim: "proper layering so core code can be centralized"): the
+       browser audio mixer (Audio), the recording's audio track and timeline (Recording), the frame counters (Frames), and
+       the browser contracts with the application page follower (Browser), authored once and referenced by each per-OS
+       library instead of compile-linked into it. It is an ordinary assembly, NOT one of the Denice.CrossPlatform.*
+       libraries: it holds no native code (DN0008, DN0101), no unsafe code (DN0105), no OS branching (DN0009) and no Skia
+       GPU types (DN0104), only the SkiaSharp CPU types. -->
+  <PropertyGroup>
+    <RootNamespace>Denice.Desktop</RootNamespace>
+    <AssemblyName>Denice.Desktop</AssemblyName>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="SkiaSharp" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../Denice.Abstractions/Denice.Abstractions.csproj" />
+    <ProjectReference Include="../Denice.CrossPlatform/Denice.CrossPlatform.csproj" />
+  </ItemGroup>
+
+  <!-- Every type is internal: the three per-OS libraries (the consumers) and the platform tests see them, nothing else.
+       Keyless in source; the signing target injects the public key on a signed build. -->
+  <ItemGroup>
+    <InternalsVisibleTo Include="Denice.CrossPlatform.MacOS" />
+    <InternalsVisibleTo Include="Denice.CrossPlatform.Linux" />
+    <InternalsVisibleTo Include="Denice.CrossPlatform.Windows" />
+    <InternalsVisibleTo Include="Denice.CrossPlatform.Tests" />
+  </ItemGroup>
+
+</Project>

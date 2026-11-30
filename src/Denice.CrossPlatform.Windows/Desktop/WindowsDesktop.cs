@@ -4,9 +4,13 @@ using System.Globalization;
 using Denice.Abstractions.Contracts;
 using Denice.CrossPlatform.Browser;
 using Denice.CrossPlatform.Desktop;
-using Denice.CrossPlatform.Recording;
+using Denice.CrossPlatform.Failures;
 using Denice.CrossPlatform.Windows.Browser;
 using Denice.CrossPlatform.Windows.Recording;
+using Denice.Desktop;
+using Denice.Desktop.Audio;
+using Denice.Desktop.Browser;
+using Denice.Desktop.Recording;
 using SharpGen.Runtime;
 using SkiaSharp;
 using Xilium.CefGlue;
@@ -27,6 +31,7 @@ internal sealed class WindowsDesktop : IPlatformDesktop, IPlatformBrowserFrameSi
     private readonly BrowserMixer _audio;
     private readonly BrowserGpuCopyTermination _termination;
     private readonly RecorderAudioForwarder _recorderAudio;
+    private readonly ICallbackFailures _graphicsFailures = CallbackFailures.Create();
     private WindowsWindow? _window;
     private WindowsGpuContext? _context;
     private WindowsSharedFrame? _view;
@@ -67,6 +72,7 @@ internal sealed class WindowsDesktop : IPlatformDesktop, IPlatformBrowserFrameSi
         ArgumentNullException.ThrowIfNull(application);
         ArgumentNullException.ThrowIfNull(clock);
         _recorderAudio.Reset();
+        _graphicsFailures.Reset();
         _frames = 0;
         _recordedFrames = 0;
         _recordingSize = default;
@@ -81,12 +87,12 @@ internal sealed class WindowsDesktop : IPlatformDesktop, IPlatformBrowserFrameSi
         bool startAttempted = false;
         try
         {
-            _window = WindowsWindow.Create(OrbScene.Width, OrbScene.Height);
+            _window = WindowsWindow.Create(OrbScene.Width, OrbScene.Height, _graphicsFailures);
             _context = WindowsGpuContext.Create();
             _context.AttachWindow(_window.Handle);
             _view = new WindowsSharedFrame(_context.Device, browserGpuCopyTimeout, _termination, clock);
             _popup = new WindowsSharedFrame(_context.Device, browserGpuCopyTimeout, _termination, clock);
-            _scene = OrbScene.Create(_context.Skia);
+            _scene = _context.CreateScene();
             StartRecording(recordingPath, clock);
             _window.AttachBrowser(_browser);
 
@@ -150,9 +156,11 @@ internal sealed class WindowsDesktop : IPlatformDesktop, IPlatformBrowserFrameSi
     /// <inheritdoc />
     public void OnAcceleratedFrame(scoped in BrowserGpuBuffer buffer, int format, int width, int height, int visibleX, int visibleY, int visibleWidth, int visibleHeight, bool popup)
     {
+        // Checked conditions are recorded without being thrown; the frame loop rethrows the first failure.
         if ((CefColorType)format is not (CefColorType.Bgra8888 or CefColorType.Rgba8888))
         {
-            throw new InvalidOperationException("CEF supplied an unsupported Windows GPU color format.");
+            _ = _graphicsFailures.Record(CallbackSites.BrowserFrame, new BrowserFrameException("CEF supplied an unsupported Windows GPU color format."));
+            return;
         }
 
         int cropWidth = visibleWidth > 0 ? visibleWidth : width;
@@ -160,13 +168,28 @@ internal sealed class WindowsDesktop : IPlatformDesktop, IPlatformBrowserFrameSi
         if (visibleX < 0 || visibleY < 0 || cropWidth <= 0 || cropHeight <= 0
             || (long)visibleX + cropWidth > width || (long)visibleY + cropHeight > height)
         {
-            throw new InvalidOperationException("CEF supplied a visible rectangle outside its GPU texture.");
+            _ = _graphicsFailures.Record(CallbackSites.BrowserFrame, new BrowserFrameException("CEF supplied a visible rectangle outside its GPU texture."));
+            return;
         }
 
         lock (_graphics)
         {
-            WindowsSharedFrame target = (popup ? _popup : _view) ?? throw new InvalidOperationException("The desktop GPU importer is unavailable.");
-            target.Copy(in buffer, width, height);
+            if ((popup ? _popup : _view) is not { } target)
+            {
+                _ = _graphicsFailures.Record(CallbackSites.BrowserFrame, new BrowserFrameException("The desktop GPU importer is unavailable."));
+                return;
+            }
+
+            try
+            {
+                target.Copy(in buffer, width, height);
+            }
+            catch (Exception error) when (_graphicsFailures.Record(CallbackSites.BrowserFrame, error))
+            {
+                // A managed exception must not unwind into Chromium; the frame loop rethrows it.
+                return;
+            }
+
             var source = SKRect.Create(visibleX, visibleY, cropWidth, cropHeight);
             if (popup)
             {
@@ -195,7 +218,7 @@ internal sealed class WindowsDesktop : IPlatformDesktop, IPlatformBrowserFrameSi
     public void OnAudioStarted(int channels, int sampleRate) => _recorderAudio.Started(channels, sampleRate);
 
     /// <inheritdoc />
-    public void OnAudioPacket(nint planarFloatPointers, int frames, long pts) => _recorderAudio.Packet(planarFloatPointers, frames, pts);
+    public void OnAudioPacket(ReadOnlySpan<float> planarSamples, int frames, long pts) => _recorderAudio.Packet(planarSamples, frames, pts);
 
     /// <inheritdoc />
     public void OnAudioStopped() => _recorderAudio.Stopped();
@@ -221,6 +244,7 @@ internal sealed class WindowsDesktop : IPlatformDesktop, IPlatformBrowserFrameSi
         {
             window.Pump();
             _browser.Pump();
+            _graphicsFailures.ThrowIfFailed();
             if (!window.IsOpen)
             {
                 break;
@@ -338,9 +362,9 @@ internal sealed class WindowsDesktop : IPlatformDesktop, IPlatformBrowserFrameSi
             }
 
             target.Flush();
-            context.Skia.Flush(true, true);
+            context.FlushAndWait();
             context.MakeCurrent();
-            context.Skia.ResetContext();
+            context.ResetSkia();
             using SKSurface screen = context.CreateWindowTarget(size.Width, size.Height);
             context.DrawTexture(context.Presentation, screen.Canvas, SKRect.Create(size.Width, size.Height), SKRect.Create(size.Width, size.Height));
             screen.Flush();

@@ -4,6 +4,7 @@ using Denice.Abstractions.Contracts;
 using Denice.CrossPlatform.Browser;
 using Denice.CrossPlatform.MacOS.Browser;
 using Denice.CrossPlatform.MacOS.Desktop;
+using Denice.Desktop.Browser;
 using Denice.TestHelpers;
 using Xunit;
 using static Denice.CrossPlatform.Tests.MixerHarness;

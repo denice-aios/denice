@@ -3,9 +3,9 @@
 using System.Buffers.Binary;
 using System.Diagnostics.CodeAnalysis;
 using System.Text;
-using Denice.CrossPlatform.Recording;
 using Denice.CrossPlatform.Windows.Browser;
 using Denice.CrossPlatform.Windows.Recording;
+using Denice.Desktop.Recording;
 using Microsoft.Extensions.Time.Testing;
 using Xunit;
 
@@ -18,7 +18,7 @@ namespace Denice.CrossPlatform.Tests;
 /// source.
 /// </summary>
 [SuppressMessage("Security", "S6640", Justification = "The recorded-audio tests hand planar float channels as native pointers, as the mixer does.")]
-public sealed unsafe class WindowsAudioPureTests
+public sealed class WindowsAudioPureTests
 {
     [Fact]
     public void ExtensibleFloatStereoFormatRoundTripsThroughItsBytes()
@@ -193,12 +193,8 @@ public sealed unsafe class WindowsAudioPureTests
 
     private static void Append(AudioTrack track, int frames, long position, float level)
     {
-        float[] samples = Enumerable.Repeat(level, frames).ToArray();
-        fixed (float* data = samples)
-        {
-            nint* planes = stackalloc nint[2] { (nint)data, (nint)data };
-            track.Append((nint)planes, 2, frames, RecordingAudioTimeline.SampleRate, new RecordingAudioTimeline.Placement(position, 0));
-        }
+        float[] planar = Enumerable.Repeat(level, frames * 2).ToArray();
+        track.Append(planar, 2, frames, RecordingAudioTimeline.SampleRate, new RecordingAudioTimeline.Placement(position, 0));
     }
 
     /// <summary>A minimal PE32+ image: one ordinary import descriptor, one bound-only descriptor, one delay descriptor.</summary>

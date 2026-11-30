@@ -1,6 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using Denice.Abstractions.Contracts;
+using Denice.CrossPlatform.Failures;
 using Denice.CrossPlatform.Windows.Desktop;
 using Denice.CrossPlatform.Windows.Recording;
 using Denice.TestHelpers;
@@ -15,7 +16,7 @@ public sealed class DesktopBehaviorTests
     [Fact]
     public void WindowOpensWithAClientAreaPumpsAndDisposesCleanly()
     {
-        WindowsWindow window = WindowsWindow.Create(320, 240);
+        WindowsWindow window = WindowsWindow.Create(320, 240, CallbackFailures.Create());
         try
         {
             Assert.True(window.IsOpen);

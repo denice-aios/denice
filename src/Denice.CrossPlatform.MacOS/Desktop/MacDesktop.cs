@@ -4,7 +4,9 @@ using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using Denice.Abstractions.Contracts;
 using Denice.CrossPlatform.MacOS.Recording;
-using Denice.CrossPlatform.Recording;
+using Denice.Desktop.Browser;
+using Denice.Desktop.Frames;
+using Denice.Desktop.Recording;
 
 namespace Denice.CrossPlatform.MacOS.Desktop;
 
@@ -63,7 +65,7 @@ internal sealed class MacDesktop : IPlatformDesktop, IPlatformBrowserFrameSink, 
             _recorderAudio.MixerStarted();
             _browser.Start(application.StartupPage, MacGpuWindow.Width, MacGpuWindow.Height, this, this, browserCachePath, browserDebugPort);
             browserStarted = true;
-            frames.Run(new CrossPlatform.Browser.ApplicationPageFollower(application, _browser, clock), durationSeconds);
+            frames.Run(new ApplicationPageFollower(application, _browser, clock), durationSeconds);
 
             // Stop the session before the browser closes and the recording finalizes, so no retry navigates after close.
             application.RequestStop();
@@ -100,7 +102,7 @@ internal sealed class MacDesktop : IPlatformDesktop, IPlatformBrowserFrameSink, 
     public void OnAudioStarted(int channels, int sampleRate) => _recorderAudio.Started(channels, sampleRate);
 
     /// <inheritdoc />
-    public void OnAudioPacket(nint planarFloatPointers, int frames, long pts) => _recorderAudio.Packet(planarFloatPointers, frames, pts);
+    public void OnAudioPacket(ReadOnlySpan<float> planarSamples, int frames, long pts) => _recorderAudio.Packet(planarSamples, frames, pts);
 
     /// <inheritdoc />
     public void OnAudioStopped() => _recorderAudio.Stopped();

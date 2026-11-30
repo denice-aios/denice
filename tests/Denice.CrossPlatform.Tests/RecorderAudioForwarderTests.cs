@@ -1,7 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System.Globalization;
-using Denice.CrossPlatform.Recording;
+using Denice.Desktop.Recording;
 using Xunit;
 
 namespace Denice.CrossPlatform.Tests;
@@ -9,6 +9,9 @@ namespace Denice.CrossPlatform.Tests;
 /// <summary>The shared desktop forwarding of drained browser audio to the recorder, through a fake recorder on every OS.</summary>
 public sealed class RecorderAudioForwarderTests
 {
+    // One drained 480-frame stereo packet, planar.
+    private static readonly float[] Packet480 = new float[480 * 2];
+
     private readonly RecorderAudioForwarder _forwarder = RecorderAudioForwarder.Create(new Lock());
     private readonly FakeRecorder _recorder = new();
 
@@ -17,10 +20,10 @@ public sealed class RecorderAudioForwarderTests
     {
         _forwarder.Attach(_recorder);
         _forwarder.Started(2, 48000);
-        _forwarder.Packet(0x1234, 480, 7000);
+        _forwarder.Packet(Packet480, 480, 7000);
         _forwarder.Stopped();
 
-        Assert.Equal(["begin", "append 4660 2 480 48000 7000", "end"], _recorder.Calls);
+        Assert.Equal(["begin", "append 960 2 480 48000 7000", "end"], _recorder.Calls);
         Assert.Null(_forwarder.RecordingError);
     }
 
@@ -40,7 +43,7 @@ public sealed class RecorderAudioForwarderTests
     public void WithoutARecorder_NothingIsForwardedAndNoFailureIsRecorded()
     {
         _forwarder.Started(2, 48000);
-        _forwarder.Packet(0x1234, 480, 7000);
+        _forwarder.Packet(Packet480, 480, 7000);
         _forwarder.Stopped();
         _forwarder.Failed("The output failed.");
 
@@ -55,7 +58,7 @@ public sealed class RecorderAudioForwarderTests
         _forwarder.Attach(_recorder);
         _forwarder.IsRecording = false;
         _forwarder.Started(2, 48000);
-        _forwarder.Packet(0x1234, 480, 7000);
+        _forwarder.Packet(Packet480, 480, 7000);
         _forwarder.Stopped();
 
         Assert.Equal(["begin", "end"], _recorder.Calls);
@@ -67,9 +70,9 @@ public sealed class RecorderAudioForwarderTests
         _forwarder.Attach(_recorder);
         _forwarder.Started(2, 48000);
         _recorder.Failure = new IOException("The encoder refused audio.");
-        _forwarder.Packet(0x1234, 480, 7000);
+        _forwarder.Packet(Packet480, 480, 7000);
         _recorder.Failure = null;
-        _forwarder.Packet(0x1234, 480, 7010);
+        _forwarder.Packet(Packet480, 480, 7010);
 
         Assert.Equal("The encoder refused audio.", _forwarder.RecordingError);
         Assert.Equal(["begin"], _recorder.Calls);
@@ -102,7 +105,7 @@ public sealed class RecorderAudioForwarderTests
 
         Assert.False(_forwarder.IsRecording);
         _forwarder.Started(2, 48000);
-        _forwarder.Packet(0x1234, 480, 7000);
+        _forwarder.Packet(Packet480, 480, 7000);
         _forwarder.Failed("The output failed.");
 
         Assert.Empty(_recorder.Calls);
@@ -160,7 +163,7 @@ public sealed class RecorderAudioForwarderTests
         _forwarder.RecordVideo(() => throw new IOException("The encoder retained every GPU sample."), () => true, IsIOException);
         int submitted = 0;
         _forwarder.RecordVideo(() => submitted++, () => true, IsIOException);
-        _forwarder.Packet(0x1234, 480, 7000);
+        _forwarder.Packet(Packet480, 480, 7000);
 
         Assert.Equal("The encoder retained every GPU sample.", _forwarder.RecordingError);
         Assert.Equal(0, submitted);
@@ -194,7 +197,7 @@ public sealed class RecorderAudioForwarderTests
         _forwarder.Started(2, 48000);
 
         IOException failure = Assert.Throws<IOException>(() => _forwarder.StopRecording(0));
-        _forwarder.Packet(0x1234, 480, 7000);
+        _forwarder.Packet(Packet480, 480, 7000);
 
         Assert.Equal(RecorderAudioForwarder.NoVideoFrames, failure.Message);
         Assert.Equal("Recording could not start: the encoder accepted no video frames.", RecorderAudioForwarder.NoVideoFrames);
@@ -227,7 +230,7 @@ public sealed class RecorderAudioForwarderTests
             },
             IsIOException);
         forwarder.Started(2, 48000);
-        forwarder.Packet(0x1234, 480, 7000);
+        forwarder.Packet(Packet480, 480, 7000);
         int finishedAgain = 0;
         forwarder.FinishRecording(() => finishedAgain++, IsIOException);
 
@@ -273,14 +276,14 @@ public sealed class RecorderAudioForwarderTests
 
         public void BeginAudioStream() => Calls.Add("begin");
 
-        public void AppendAudio(nint planarFloatPointers, int channels, int frames, int sampleRate, long ptsMilliseconds)
+        public void AppendAudio(ReadOnlySpan<float> planarSamples, int channels, int frames, int sampleRate, long ptsMilliseconds)
         {
             if (Failure is not null)
             {
                 throw Failure;
             }
 
-            Calls.Add(string.Create(CultureInfo.InvariantCulture, $"append {planarFloatPointers} {channels} {frames} {sampleRate} {ptsMilliseconds}"));
+            Calls.Add(string.Create(CultureInfo.InvariantCulture, $"append {planarSamples.Length} {channels} {frames} {sampleRate} {ptsMilliseconds}"));
         }
 
         public void EndAudioStream() => Calls.Add("end");

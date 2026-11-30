@@ -2,6 +2,7 @@
 
 using Denice.CrossPlatform.Browser;
 using Denice.CrossPlatform.Linux.Browser;
+using Denice.Desktop.Audio;
 using Denice.TestHelpers;
 using Xunit;
 

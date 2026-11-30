@@ -4,6 +4,8 @@ using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.Marshalling;
 using Denice.CrossPlatform.Browser;
+using Denice.Desktop;
+using Denice.Desktop.Audio;
 
 namespace Denice.CrossPlatform.Windows.Browser;
 
@@ -16,7 +18,6 @@ namespace Denice.CrossPlatform.Windows.Browser;
 /// after the first cycle is reported through the mixer and the output keeps trying the default endpoint.
 /// </summary>
 [System.Diagnostics.CodeAnalysis.SuppressMessage("Security", "S6640", Justification = "Browser audio output: WASAPI buffers and formats are unmanaged.")]
-[System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1031", Justification = "The render thread must not end the process on a device failure; the failure is reported through the mixer.")]
 [System.Diagnostics.CodeAnalysis.SuppressMessage("Reliability", "S3869", Justification = "IAudioClient::SetEventHandle takes the raw event handle; this output owns the event and disposes it only after its thread has stopped and released every stream.")]
 internal sealed unsafe partial class WasapiMixerOutput : IMixerOutput
 {
@@ -30,7 +31,6 @@ internal sealed unsafe partial class WasapiMixerOutput : IMixerOutput
     private const long BufferDuration = 200_000;
     private const int RetryMilliseconds = 200;
     private readonly Func<IMMDeviceEnumerator> _createEnumerator;
-    private readonly Action<string> _fail;
     private readonly EventWaitHandle _wake = new(false, EventResetMode.AutoReset);
     private readonly float[] _left = new float[MixerCore.MaximumCycleFrames];
     private readonly float[] _right = new float[MixerCore.MaximumCycleFrames];
@@ -46,12 +46,9 @@ internal sealed unsafe partial class WasapiMixerOutput : IMixerOutput
 
     /// <summary>Initializes a new instance of the <see cref="WasapiMixerOutput"/> class.</summary>
     /// <param name="createEnumerator">Creates the device enumerator on the output's thread.</param>
-    /// <param name="fail">Reports a failure after the first cycle (the mixer's first audio failure).</param>
-    internal WasapiMixerOutput(Func<IMMDeviceEnumerator> createEnumerator, Action<string> fail)
-    {
+    /// <remarks>A failure after the first cycle is recorded in the render's audio recorder (the run's first audio failure).</remarks>
+    internal WasapiMixerOutput(Func<IMMDeviceEnumerator> createEnumerator) =>
         _createEnumerator = createEnumerator ?? throw new ArgumentNullException(nameof(createEnumerator));
-        _fail = fail ?? throw new ArgumentNullException(nameof(fail));
-    }
 
     /// <summary>Gets the cycles rendered so far.</summary>
     internal long Cycles => Interlocked.Read(ref _cycles);
@@ -107,9 +104,8 @@ internal sealed unsafe partial class WasapiMixerOutput : IMixerOutput
     }
 
     /// <summary>Creates the output on the system's default render endpoint.</summary>
-    /// <param name="fail">Reports a failure after the first cycle.</param>
     /// <returns>The stopped output.</returns>
-    internal static WasapiMixerOutput Create(Action<string> fail) => new(CreateSystemEnumerator, fail);
+    internal static WasapiMixerOutput Create() => new(CreateSystemEnumerator);
 
     /// <summary>Gets the frames a cycle writes: the stream buffer's free part.</summary>
     /// <param name="bufferFrames">The stream buffer's size.</param>
@@ -147,7 +143,7 @@ internal sealed unsafe partial class WasapiMixerOutput : IMixerOutput
         int status = ComNative.CoCreateInstance(&clsid, 0, ComNative.AllContexts, &iid, &enumerator);
         if (status != ComNative.Ok)
         {
-            throw new InvalidOperationException(string.Create(CultureInfo.InvariantCulture, $"CoCreateInstance(MMDeviceEnumerator) failed with 0x{status:x8}."));
+            throw new AudioDeviceException(string.Create(CultureInfo.InvariantCulture, $"CoCreateInstance(MMDeviceEnumerator) failed with 0x{status:x8}."));
         }
 
         IMMDeviceEnumerator wrapped = ComNative.Wrap<IMMDeviceEnumerator>(enumerator);
@@ -183,7 +179,7 @@ internal sealed unsafe partial class WasapiMixerOutput : IMixerOutput
         {
             if (apartment < 0)
             {
-                throw new InvalidOperationException(string.Create(CultureInfo.InvariantCulture, $"CoInitializeEx failed with 0x{apartment:x8}."));
+                throw new AudioDeviceException(string.Create(CultureInfo.InvariantCulture, $"CoInitializeEx failed with 0x{apartment:x8}."));
             }
 
             enumerator = _createEnumerator();
@@ -192,15 +188,12 @@ internal sealed unsafe partial class WasapiMixerOutput : IMixerOutput
             stream = Stream.Open(enumerator, _wake.SafeWaitHandle.DangerousGetHandle());
             RenderUntilStopped(enumerator, ref stream);
         }
-        catch (Exception error)
+        catch (Exception error) when (_render!.Failures.Record(CallbackSites.MixerRender, error))
         {
+            // Recorded for the main thread; before the first cycle the failure also ends Start with its cause.
             if (Cycles == 0)
             {
                 Volatile.Write(ref _startFailure, error);
-            }
-            else
-            {
-                _fail("The Windows audio output failed: " + error.Message);
             }
         }
         finally
@@ -269,7 +262,7 @@ internal sealed unsafe partial class WasapiMixerOutput : IMixerOutput
         if (!_endpointFailureReported)
         {
             _endpointFailureReported = true;
-            _fail("The Windows audio output lost its render endpoint (" + reason + "); it keeps reopening the default endpoint.");
+            _ = _render!.Failures.Record(CallbackSites.MixerRender, new AudioDeviceException("The Windows audio output lost its render endpoint (" + reason + "); it keeps reopening the default endpoint."));
         }
     }
 
@@ -392,7 +385,7 @@ internal sealed unsafe partial class WasapiMixerOutput : IMixerOutput
         {
             if (status != ComNative.Ok)
             {
-                throw new InvalidOperationException(string.Create(CultureInfo.InvariantCulture, $"{call} failed with 0x{status:x8}."));
+                throw new AudioDeviceException(string.Create(CultureInfo.InvariantCulture, $"{call} failed with 0x{status:x8}."));
             }
         }
     }

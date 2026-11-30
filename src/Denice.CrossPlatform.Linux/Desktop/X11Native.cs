@@ -2,6 +2,8 @@
 
 using System.Runtime.InteropServices;
 
+[assembly: DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+
 namespace Denice.CrossPlatform.Linux.Desktop;
 
 /// <summary>Binds the system libX11.so.6 native API.</summary>

@@ -2,6 +2,7 @@
 
 using System.Runtime.InteropServices;
 using Denice.CrossPlatform.Browser;
+using Denice.Desktop.Audio;
 
 namespace Denice.CrossPlatform.MacOS.Browser;
 
@@ -142,7 +143,7 @@ internal sealed unsafe partial class StreamRateConverter : IDisposable
         int channels = (int)stream.Format.ChannelsPerFrame;
         if (channels is < 1 or > 8)
         {
-            throw new InvalidOperationException($"A browser audio stream has {channels} channels; 1 to 8 are supported.");
+            throw new RedirectionException($"A browser audio stream has {channels} channels; 1 to 8 are supported.");
         }
 
         FoldPlan plan = FoldGains(stream.ChannelLabels, channels);
@@ -263,7 +264,7 @@ internal sealed unsafe partial class StreamRateConverter : IDisposable
         int status = AudioConverterNew(&input, &output, &converter);
         if (status != 0)
         {
-            throw new InvalidOperationException($"AudioConverterNew failed for {rate} Hz: OSStatus {status}.");
+            throw new RedirectionException($"AudioConverterNew failed for {rate} Hz: OSStatus {status}.");
         }
 
         uint quality = QualityHigh;

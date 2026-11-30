@@ -2,6 +2,7 @@
 
 using Denice.CrossPlatform.Browser;
 using Denice.CrossPlatform.MacOS.Browser;
+using Denice.Desktop.Audio;
 using Xunit;
 
 namespace Denice.CrossPlatform.Tests;

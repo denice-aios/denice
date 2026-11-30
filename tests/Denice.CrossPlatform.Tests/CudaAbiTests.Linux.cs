@@ -2,7 +2,7 @@
 
 using System.Buffers.Binary;
 using System.Runtime.InteropServices;
-using Denice.CrossPlatform.Linux.Recording;
+using Denice.CrossPlatform.Linux.Hardware.Recording;
 using Xunit;
 
 namespace Denice.CrossPlatform.Tests;
@@ -13,7 +13,7 @@ public sealed class CudaAbiTests
     [Fact]
     public void CopyDescriptorMatchesPublic64BitDriverLayout()
     {
-        CudaNative.Copy2D[] descriptor =
+        CudaDriver.CudaCopy2D[] descriptor =
         [
             new()
             {
@@ -51,9 +51,9 @@ public sealed class CudaAbiTests
     [Fact]
     public void GObjectHeadersMatchThePublic64BitAbi()
     {
-        GObjectNative.Value[] value = [default];
+        GstMedia.GObjectValue[] value = [default];
         Assert.Equal(24, MemoryMarshal.AsBytes(value.AsSpan()).Length);
-        GObjectNative.ParamSpecHeader[] header =
+        GstMedia.GObjectParamSpecHeader[] header =
         [
             new() { Class = 1, Name = 2, Flags = 3, ValueType = 28, OwnerType = 5 },
         ];
@@ -67,16 +67,13 @@ public sealed class CudaAbiTests
     }
 
     [Fact]
-    public void BufferTimestampsMatchThePinnedGStreamer64BitAbi()
+    public void BufferTimestampsAndMessageTypeUseThePinnedGStreamer64BitOffsets()
     {
-        GstPipelineNative.BufferHeader[] buffer =
-        [
-            new() { PresentationTime = 1, DecodeTime = ulong.MaxValue, Duration = 3 },
-        ];
-        ReadOnlySpan<byte> bytes = MemoryMarshal.AsBytes(buffer.AsSpan());
-        Assert.Equal(112, bytes.Length);
-        Assert.Equal(1UL, BinaryPrimitives.ReadUInt64LittleEndian(bytes[72..]));
-        Assert.Equal(ulong.MaxValue, BinaryPrimitives.ReadUInt64LittleEndian(bytes[80..]));
-        Assert.Equal(3UL, BinaryPrimitives.ReadUInt64LittleEndian(bytes[88..]));
+        // The public GstBuffer timestamp fields follow the 64-byte GstMiniObject header and the pool pointer; the GstMessage
+        // type follows the same header. The owner writes and reads them at these offsets with Marshal.
+        Assert.Equal(72, GstMedia.BufferPresentationTimeOffset);
+        Assert.Equal(80, GstMedia.BufferDecodeTimeOffset);
+        Assert.Equal(88, GstMedia.BufferDurationOffset);
+        Assert.Equal(64, GstMedia.MessageTypeOffset);
     }
 }

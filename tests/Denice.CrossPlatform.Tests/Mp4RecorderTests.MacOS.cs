@@ -4,7 +4,7 @@ using System.Globalization;
 using System.Runtime.InteropServices;
 using Denice.CrossPlatform.MacOS.Hardware.Recording;
 using Denice.CrossPlatform.MacOS.Recording;
-using Denice.CrossPlatform.Recording;
+using Denice.Desktop.Recording;
 using FluentAssertions;
 using Xunit;
 
@@ -490,20 +490,8 @@ public sealed class Mp4RecorderTests : IDisposable
 
     private static void AppendAudio(Mp4Recorder recorder, float[] left, float[]? right, long ptsMilliseconds)
     {
-        GCHandle first = GCHandle.Alloc(left, GCHandleType.Pinned);
-        GCHandle second = GCHandle.Alloc(right ?? left, GCHandleType.Pinned);
-        nint[] planes = [first.AddrOfPinnedObject(), second.AddrOfPinnedObject()];
-        GCHandle channels = GCHandle.Alloc(planes, GCHandleType.Pinned);
-        try
-        {
-            recorder.AppendAudio(channels.AddrOfPinnedObject(), right is null ? 1 : 2, left.Length, RecordingAudioTimeline.SampleRate, ptsMilliseconds);
-        }
-        finally
-        {
-            channels.Free();
-            second.Free();
-            first.Free();
-        }
+        float[] planar = right is null ? left : [.. left, .. right];
+        recorder.AppendAudio(planar, right is null ? 1 : 2, left.Length, RecordingAudioTimeline.SampleRate, ptsMilliseconds);
     }
 
     private long OriginMilliseconds(Mp4Recorder recorder) => recorder.OriginTimestamp / (_clock.TimestampFrequency / 1000);

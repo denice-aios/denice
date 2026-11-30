@@ -2,6 +2,8 @@
 
 using System.Runtime.InteropServices;
 using Denice.CrossPlatform.Browser;
+using Denice.Desktop;
+using Denice.Desktop.Audio;
 
 namespace Denice.CrossPlatform.Linux.Browser;
 
@@ -14,7 +16,6 @@ namespace Denice.CrossPlatform.Linux.Browser;
 /// its mainloop API kept for the stream's time event.
 /// </summary>
 [System.Diagnostics.CodeAnalysis.SuppressMessage("Security", "S6640", Justification = "Browser audio redirection: UnmanagedCallersOnly replacements exchange Chromium's PulseAudio structures and callbacks.")]
-[System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1031", Justification = "A managed exception must not cross into Chromium; the first one is recorded in the mixer.")]
 internal static unsafe partial class PulseRedirection
 {
     private const int StreamReady = 2;
@@ -81,11 +82,9 @@ internal static unsafe partial class PulseRedirection
         }
     }
 
-    private static void Fail(string what, Exception error)
-    {
-        AudioTrace.Note($"FAILED {what}: {error}");
-        mixer?.Fail($"Browser audio redirection {what} failed: {error.Message}");
-    }
+    private static bool Record(Exception error) => mixer is { } owner && owner.Failures.Record(CallbackSites.Redirection, error);
+
+    private static void Report(string message) => _ = mixer?.Failures.Record(CallbackSites.Redirection, new RedirectionException(message));
 
     private static nint NewOperation()
     {
@@ -233,9 +232,9 @@ internal static unsafe partial class PulseRedirection
 
             return Redirect(stream, pending, device, attributes, flags);
         }
-        catch (Exception error)
+        catch (Exception error) when (Record(error))
         {
-            Fail("pa_stream_connect_playback", error);
+            // Recorded for the main thread: a managed exception must not cross into Chromium.
             return -1;
         }
     }
@@ -259,7 +258,7 @@ internal static unsafe partial class PulseRedirection
         };
         if (pending.Format is not (PulsePlaybackStream.Float32 or PulsePlaybackStream.Signed16))
         {
-            mixer?.Fail($"A browser PulseAudio stream uses sample format {pending.Format}, which DENICE does not convert.");
+            Report($"A browser PulseAudio stream uses sample format {pending.Format}, which DENICE does not convert.");
         }
 
         lock (Gate)
@@ -334,9 +333,9 @@ internal static unsafe partial class PulseRedirection
 
             return 0;
         }
-        catch (Exception error)
+        catch (Exception error) when (Record(error))
         {
-            Fail("pa_stream_write", error);
+            // Recorded for the main thread: a managed exception must not cross into Chromium.
             return -1;
         }
     }
@@ -424,9 +423,9 @@ internal static unsafe partial class PulseRedirection
             AudioTrace.Note($"pa_stream_disconnect 0x{stream:x}: requests {playback.Requests}, bytes written {playback.BytesWritten}, frames mixed {playback.Ring.Mixed}, underruns {playback.Ring.Underruns}, overflow frames {playback.Ring.Overflows}");
             AudioTrace.Count("redirected playback disconnects");
         }
-        catch (Exception error)
+        catch (Exception error) when (Record(error))
         {
-            Fail("pa_stream_disconnect", error);
+            // Recorded for the main thread: a managed exception must not cross into Chromium.
         }
 
         return 0;
@@ -493,7 +492,7 @@ internal static unsafe partial class PulseRedirection
     {
         if (playback.Api == 0)
         {
-            mixer?.Fail("A browser PulseAudio stream's mainloop API is unknown, so no write request can be delivered.");
+            Report("A browser PulseAudio stream's mainloop API is unknown, so no write request can be delivered.");
             return;
         }
 
@@ -528,9 +527,9 @@ internal static unsafe partial class PulseRedirection
             PulseNative.TimeValue next = PulseNative.Now(RequestPeriodMicroseconds);
             ((delegate* unmanaged<nint, PulseNative.TimeValue*, void>)(*(nint*)(api + 48)))(timeEvent, &next);
         }
-        catch (Exception error)
+        catch (Exception error) when (Record(error))
         {
-            Fail("write request", error);
+            // Recorded for the main thread: a managed exception must not cross into Chromium.
         }
     }
 

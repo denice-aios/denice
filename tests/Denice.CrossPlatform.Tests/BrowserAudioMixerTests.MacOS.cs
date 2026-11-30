@@ -5,6 +5,9 @@ using System.Threading.Channels;
 using Denice.Abstractions.Contracts;
 using Denice.CrossPlatform.Browser;
 using Denice.CrossPlatform.MacOS.Browser;
+using Denice.Desktop;
+using Denice.Desktop.Audio;
+using Denice.Desktop.Browser;
 using Denice.TestHelpers;
 using Microsoft.Extensions.Time.Testing;
 using Xunit;
@@ -115,8 +118,8 @@ public sealed class BrowserAudioMixerTests
     public void DrainTo_ReportsTheFirstFailureOnce()
     {
         using var mixer = BrowserAudioMixer.Create();
-        mixer.Fail("first");
-        mixer.Fail("second");
+        _ = mixer.Failures.Record(CallbackSites.MixerRender, new AudioDeviceException("first"));
+        _ = mixer.Failures.Record(CallbackSites.MixerRender, new AudioDeviceException("second"));
         var log = new SinkLog();
         IPlatformBrowserAudioSink sink = LoggingSink.Create(log);
         mixer.DrainTo(sink);
@@ -231,7 +234,7 @@ public sealed class BrowserAudioMixerTests
         var pauses = Channel.CreateUnbounded<TimeSpan>();
         using var mixer = BrowserAudioMixer.Create();
         await using BlockedRender blocked = BlockedRender.Start(mixer, ObservedClock.Create(time, pauses.Writer), null);
-        Task unregister = Task.Run(() => mixer.Unregister(blocked.Stream));
+        Task unregister = DedicatedThread.Run(() => mixer.Unregister(blocked.Stream));
 
         // The removal's first pause on the clock comes after it reads its start time.
         await NextPause(pauses.Reader, unregister).ConfigureAwait(true);
@@ -413,7 +416,7 @@ public sealed class BrowserAudioMixerTests
                 FakeStreams.Entered.Reset();
                 FakeStreams.Release.Reset();
                 var buffers = new RenderBuffers(Frames);
-                Task render = Task.Run(() => buffers.Render(mixer));
+                Task render = DedicatedThread.Run(() => buffers.Render(mixer));
                 FakeStreams.Entered.Wait();
 
                 // Ownership of the stream passes to the blocked render.
@@ -423,7 +426,12 @@ public sealed class BrowserAudioMixerTests
             }
             finally
             {
-                stream?.Dispose();
+                if (stream is not null)
+                {
+                    // The start failed: the held callback is released here, since no blocked render owns it.
+                    FakeStreams.Release.Set();
+                    stream.Dispose();
+                }
             }
         }
     }

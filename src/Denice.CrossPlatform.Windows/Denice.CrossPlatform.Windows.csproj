@@ -16,45 +16,18 @@
   <ItemGroup>
     <ProjectReference Include="../Denice.Abstractions/Denice.Abstractions.csproj" />
     <ProjectReference Include="../Denice.CrossPlatform/Denice.CrossPlatform.csproj" />
+    <!-- The shared desktop core: the browser audio mixer, the recording's audio track, the frame counters and the browser
+         contracts. -->
+    <ProjectReference Include="../Denice.Desktop/Denice.Desktop.csproj" />
+    <!-- The GPU, graphics and video-encode adapters (DN0104): this assembly keeps the logic and reaches them only
+         through their interfaces. -->
+    <ProjectReference Include="../Denice.CrossPlatform.Windows.Hardware/Denice.CrossPlatform.Windows.Hardware.csproj" />
   </ItemGroup>
 
-  <!-- The OS-agnostic browser mixer core (approved shared mixer refactor, windows-linux-audio-proof.md): authored once under
-       Denice.CrossPlatform.MacOS/Browser and compile-linked here, like the POSIX source; macOS adds its own output. -->
+  <!-- The redirection's call trace, authored with the Linux browser audio and compile-linked here: each call is removed
+       from normal builds and writes the proof log in the proof build. It becomes IRedirectionProbe in step 11 of the core
+       layering, which ends this link. -->
   <ItemGroup>
-    <Compile Include="../Denice.CrossPlatform.MacOS/Browser/IMixerOutput.cs" Link="Browser/Shared/IMixerOutput.cs" />
-    <Compile Include="../Denice.CrossPlatform.MacOS/Browser/IMixerRender.cs" Link="Browser/Shared/IMixerRender.cs" />
-    <Compile Include="../Denice.CrossPlatform.MacOS/Browser/IRedirectedSource.cs" Link="Browser/Shared/IRedirectedSource.cs" />
-    <Compile Include="../Denice.CrossPlatform.MacOS/Browser/MixerClaim.cs" Link="Browser/Shared/MixerClaim.cs" />
-    <Compile Include="../Denice.CrossPlatform.MacOS/Browser/MixerCore.cs" Link="Browser/Shared/MixerCore.cs" />
-    <Compile Include="../Denice.CrossPlatform.MacOS/Browser/MixerOutputStart.cs" Link="Browser/Shared/MixerOutputStart.cs" />
-    <Compile Include="../Denice.CrossPlatform.MacOS/Browser/MixedAudioQueue.cs" Link="Browser/Shared/MixedAudioQueue.cs" />
-    <Compile Include="../Denice.CrossPlatform.MacOS/Browser/SpeechQueue.cs" Link="Browser/Shared/SpeechQueue.cs" />
-  </ItemGroup>
-
-  <!-- The recorder side of browser audio (production-audio-core): the recorder interface, the audio timeline, the track
-       write planner, the audio track with its packet queue and encoder input, and the desktop forwarding, authored once
-       under Denice.CrossPlatform.MacOS/Recording and compile-linked here. -->
-  <ItemGroup>
-    <Compile Include="../Denice.CrossPlatform.MacOS/Recording/IRecorderAudio.cs" Link="Recording/Shared/IRecorderAudio.cs" />
-    <Compile Include="../Denice.CrossPlatform.MacOS/Recording/RecordingAudioTimeline.cs" Link="Recording/Shared/RecordingAudioTimeline.cs" />
-    <Compile Include="../Denice.CrossPlatform.MacOS/Recording/RecorderAudioForwarder.cs" Link="Recording/Shared/RecorderAudioForwarder.cs" />
-    <Compile Include="../Denice.CrossPlatform.MacOS/Recording/AudioWriteKind.cs" Link="Recording/Shared/AudioWriteKind.cs" />
-    <Compile Include="../Denice.CrossPlatform.MacOS/Recording/AudioWrite.cs" Link="Recording/Shared/AudioWrite.cs" />
-    <Compile Include="../Denice.CrossPlatform.MacOS/Recording/AudioWritePlanner.cs" Link="Recording/Shared/AudioWritePlanner.cs" />
-    <Compile Include="../Denice.CrossPlatform.MacOS/Recording/AudioPacket.cs" Link="Recording/Shared/AudioPacket.cs" />
-    <Compile Include="../Denice.CrossPlatform.MacOS/Recording/AudioPacketQueue.cs" Link="Recording/Shared/AudioPacketQueue.cs" />
-    <Compile Include="../Denice.CrossPlatform.MacOS/Recording/PlanarAudio.cs" Link="Recording/Shared/PlanarAudio.cs" />
-    <Compile Include="../Denice.CrossPlatform.MacOS/Recording/IAudioTrackInput.cs" Link="Recording/Shared/IAudioTrackInput.cs" />
-    <Compile Include="../Denice.CrossPlatform.MacOS/Recording/AudioTrack.cs" Link="Recording/Shared/AudioTrack.cs" />
-    <Compile Include="../Denice.CrossPlatform.MacOS/Recording/EncoderSize.cs" Link="Recording/Shared/EncoderSize.cs" />
-  </ItemGroup>
-
-  <!-- The redirected stream's queue and the started mixer (production-audio-core): authored once with the Linux browser
-       audio and compile-linked here for the normal build's redirected WASAPI and wave-out streams and their mixer. -->
-  <ItemGroup>
-    <Compile Include="../Denice.CrossPlatform.Linux/Browser/Shared/RedirectedRing.cs" Link="Browser/Shared/RedirectedRing.cs" />
-    <Compile Include="../Denice.CrossPlatform.Linux/Browser/Shared/BrowserMixer.cs" Link="Browser/Shared/BrowserMixer.cs" />
-    <!-- The redirection's call trace: each call is removed from normal builds and writes the proof log in the proof build. -->
     <Compile Include="../Denice.CrossPlatform.Linux/Browser/Shared/AudioTrace.cs" Link="Browser/Shared/AudioTrace.cs" />
   </ItemGroup>
 

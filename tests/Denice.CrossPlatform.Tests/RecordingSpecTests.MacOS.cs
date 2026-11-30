@@ -3,7 +3,7 @@
 using System.Runtime.InteropServices;
 using Denice.Abstractions.Contracts;
 using Denice.CrossPlatform.MacOS.Recording;
-using Denice.CrossPlatform.Recording;
+using Denice.Desktop.Recording;
 using Denice.TestHelpers;
 using Xunit;
 using Xunit.Abstractions;
@@ -83,10 +83,6 @@ public sealed class RecordingSpecTests : IDisposable
         var left = new float[800];
         var right = new float[800];
         GCHandle video = GCHandle.Alloc(pixels, GCHandleType.Pinned);
-        GCHandle first = GCHandle.Alloc(left, GCHandleType.Pinned);
-        GCHandle second = GCHandle.Alloc(right, GCHandleType.Pinned);
-        nint[] channelAddresses = [first.AddrOfPinnedObject(), second.AddrOfPinnedObject()];
-        GCHandle channels = GCHandle.Alloc(channelAddresses, GCHandleType.Pinned);
         long started = _services.Clock.GetTimestamp();
 
         // Packet timestamps are milliseconds on the recording clock's base: each packet is produced at its frame's time.
@@ -103,7 +99,7 @@ public sealed class RecordingSpecTests : IDisposable
 
                 if (audioBeforeVideo && frame >= audioStartFrame && frame < audioFrameLimit)
                 {
-                    recorder.AppendAudio(channels.AddrOfPinnedObject(), 2, 800, 48000, originMilliseconds + (frame * 1000 / 60));
+                    recorder.AppendAudio([.. left, .. right], 2, 800, 48000, originMilliseconds + (frame * 1000 / 60));
                 }
 
                 if (frame == 0 || frame > startupSkipFrames)
@@ -113,7 +109,7 @@ public sealed class RecordingSpecTests : IDisposable
 
                 if (!audioBeforeVideo && frame >= audioStartFrame && frame < audioFrameLimit)
                 {
-                    recorder.AppendAudio(channels.AddrOfPinnedObject(), 2, 800, 48000, originMilliseconds + (frame * 1000 / 60));
+                    recorder.AppendAudio([.. left, .. right], 2, 800, 48000, originMilliseconds + (frame * 1000 / 60));
                 }
 
                 TimeSpan wait = TimeSpan.FromSeconds((frame + 1d) / 60) - _services.Clock.GetElapsedTime(started);
@@ -128,9 +124,6 @@ public sealed class RecordingSpecTests : IDisposable
         }
         finally
         {
-            channels.Free();
-            second.Free();
-            first.Free();
             video.Free();
         }
 

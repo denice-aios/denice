@@ -1,0 +1,55 @@
+// Copyright (c) Denice.ai. All rights reserved.
+
+using Denice.CrossPlatform.Windows.Hardware.Desktop;
+
+namespace Denice.CrossPlatform.Tests;
+
+/// <summary>
+/// An event query with no GPU: each poll returns the next scripted HRESULT and then keeps returning the last one (zero,
+/// done, when nothing is scripted), after running <see cref="OnPoll"/>, which a test uses to move a fake clock.
+/// </summary>
+internal sealed class FakeGpuFence : IGpuFence
+{
+    private readonly Queue<int> _results = new();
+
+    /// <summary>Gets or sets the action run at each poll, before its result is returned.</summary>
+    internal Action? OnPoll { get; set; }
+
+    /// <summary>Gets the number of signals.</summary>
+    internal int Signals { get; private set; }
+
+    /// <summary>Gets the number of polls.</summary>
+    internal int Polls { get; private set; }
+
+    /// <summary>Gets a value indicating whether the fence was released.</summary>
+    internal bool IsDisposed { get; private set; }
+
+    /// <inheritdoc />
+    public void Signal() => Signals++;
+
+    /// <inheritdoc />
+    public int Poll()
+    {
+        Polls++;
+        OnPoll?.Invoke();
+        return _results.Count switch
+        {
+            0 => 0,
+            1 => _results.Peek(),
+            _ => _results.Dequeue(),
+        };
+    }
+
+    /// <inheritdoc />
+    public void Dispose() => IsDisposed = true;
+
+    /// <summary>Scripts the poll results in order; the last repeats.</summary>
+    /// <param name="results">The HRESULTs.</param>
+    internal void Returns(params int[] results)
+    {
+        foreach (int result in results)
+        {
+            _results.Enqueue(result);
+        }
+    }
+}

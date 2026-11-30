@@ -1,13 +1,16 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
-using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using Denice.Abstractions.Contracts;
 using Denice.CrossPlatform.Browser;
 using Denice.CrossPlatform.Desktop;
+using Denice.CrossPlatform.Failures;
 using Denice.CrossPlatform.Linux.Browser;
 using Denice.CrossPlatform.Linux.Recording;
-using Denice.CrossPlatform.Recording;
+using Denice.Desktop;
+using Denice.Desktop.Audio;
+using Denice.Desktop.Browser;
+using Denice.Desktop.Recording;
 using SkiaSharp;
 
 namespace Denice.CrossPlatform.Linux.Desktop;
@@ -30,10 +33,10 @@ internal sealed class LinuxDesktop : IPlatformDesktop, IPlatformBrowserFrameSink
     private readonly PageSpeech? _speech;
     private readonly string _baseDirectory;
     private readonly RecorderAudioForwarder _recorderAudio;
+    private readonly ICallbackFailures _graphicsFailures = CallbackFailures.Create();
     private LinuxGpuContext? _graphics;
     private LinuxSharedFrame? _main;
     private LinuxSharedFrame? _popup;
-    private OrbScene? _scene;
     private LinuxOwnedTexture? _presentation;
     private LinuxOwnedTexture? _resizedFrame;
     private LinuxVideoRecorder? _recorder;
@@ -44,7 +47,6 @@ internal sealed class LinuxDesktop : IPlatformDesktop, IPlatformBrowserFrameSink
     private bool _popupShown;
     private bool _hasMain;
     private bool _hasPopup;
-    private Exception? _callbackError;
     private long _frames;
     private long _imports;
     private long _lastFrame = -1;
@@ -86,11 +88,10 @@ internal sealed class LinuxDesktop : IPlatformDesktop, IPlatformBrowserFrameSink
         try
         {
             // X11 startup trapping is finished and restored before CefInitialize.
-            _graphics = LinuxGpuContext.Create(OrbScene.Width, OrbScene.Height);
+            _graphics = LinuxGpuContext.Create(OrbScene.Width, OrbScene.Height, _graphicsFailures);
             _renderer = _graphics.Renderer;
-            _main = new LinuxSharedFrame(_graphics);
-            _popup = new LinuxSharedFrame(_graphics);
-            _scene = OrbScene.Create(_graphics.Skia);
+            _main = LinuxSharedFrame.Create(_graphics);
+            _popup = LinuxSharedFrame.Create(_graphics);
             StartRecording(recordingPath, clock);
             _graphics.Window.AttachBrowser(_browser);
 
@@ -143,32 +144,36 @@ internal sealed class LinuxDesktop : IPlatformDesktop, IPlatformBrowserFrameSink
         _recorder?.Dispose();
         _resizedFrame?.Dispose();
         _presentation?.Dispose();
-        _scene?.Dispose();
         _main?.Dispose();
         _popup?.Dispose();
         _graphics?.Dispose();
         _recorder = null;
         _resizedFrame = null;
         _presentation = null;
-        _scene = null;
         _main = null;
         _popup = null;
         _graphics = null;
     }
 
     /// <inheritdoc />
-    [SuppressMessage("Design", "CA1031", Justification = "The managed application loop rethrows errors captured at the unmanaged browser callback boundary.")]
     public void OnAcceleratedFrame(scoped in BrowserGpuBuffer buffer, int format, int width, int height, int visibleX, int visibleY, int visibleWidth, int visibleHeight, bool popup)
     {
+        // Checked conditions are recorded without being thrown; the frame loop rethrows the first failure.
+        if (visibleX < 0 || visibleY < 0 || visibleWidth <= 0 || visibleHeight <= 0
+            || (long)visibleX + visibleWidth > width || (long)visibleY + visibleHeight > height)
+        {
+            _ = _graphicsFailures.Record(CallbackSites.BrowserFrame, new BrowserFrameException("CEF supplied a visible rectangle outside its coded GPU frame."));
+            return;
+        }
+
+        if ((popup ? _popup : _main) is not { } importer)
+        {
+            _ = _graphicsFailures.Record(CallbackSites.BrowserFrame, new BrowserFrameException("The Linux GPU importer is unavailable."));
+            return;
+        }
+
         try
         {
-            if (visibleX < 0 || visibleY < 0 || visibleWidth <= 0 || visibleHeight <= 0
-                || (long)visibleX + visibleWidth > width || (long)visibleY + visibleHeight > height)
-            {
-                throw new ArgumentException("CEF supplied a visible rectangle outside its coded GPU frame.", nameof(visibleWidth));
-            }
-
-            LinuxSharedFrame importer = (popup ? _popup : _main) ?? throw new InvalidOperationException("The Linux GPU importer is unavailable.");
             importer.Copy(in buffer, format, width, height);
             var visible = new SKRect(visibleX, visibleY, visibleX + visibleWidth, visibleY + visibleHeight);
             if (popup)
@@ -184,9 +189,9 @@ internal sealed class LinuxDesktop : IPlatformDesktop, IPlatformBrowserFrameSink
 
             _imports++;
         }
-        catch (Exception error)
+        catch (Exception error) when (_graphicsFailures.Record(CallbackSites.BrowserFrame, error))
         {
-            _callbackError = error;
+            // A managed exception must not unwind into Chromium; the frame loop rethrows it.
         }
     }
 
@@ -201,7 +206,7 @@ internal sealed class LinuxDesktop : IPlatformDesktop, IPlatformBrowserFrameSink
     public void OnAudioStarted(int channels, int sampleRate) => _recorderAudio.Started(channels, sampleRate);
 
     /// <inheritdoc />
-    public void OnAudioPacket(nint planarFloatPointers, int frames, long pts) => _recorderAudio.Packet(planarFloatPointers, frames, pts);
+    public void OnAudioPacket(ReadOnlySpan<float> planarSamples, int frames, long pts) => _recorderAudio.Packet(planarSamples, frames, pts);
 
     /// <inheritdoc />
     public void OnAudioStopped() => _recorderAudio.Stopped();
@@ -264,7 +269,7 @@ internal sealed class LinuxDesktop : IPlatformDesktop, IPlatformBrowserFrameSink
 
     private void ResetRun()
     {
-        _callbackError = null;
+        _graphicsFailures.Reset();
         _frames = 0;
         _imports = 0;
         _lastFrame = -1;
@@ -318,7 +323,7 @@ internal sealed class LinuxDesktop : IPlatformDesktop, IPlatformBrowserFrameSink
             IsRecorderFailure);
 
         // The recorder's CUDA interop works on the GLES texture outside Skia, so Skia must not trust its cached GL state.
-        _graphics!.Skia.ResetContext();
+        _graphics!.Egl.ResetSkia();
     }
 
     /// <summary>
@@ -359,7 +364,7 @@ internal sealed class LinuxDesktop : IPlatformDesktop, IPlatformBrowserFrameSink
         {
             graphics.Window.Pump();
             _browser.Pump();
-            ThrowCallbackError();
+            _graphicsFailures.ThrowIfFailed();
             follower.Tick(_hasMain);
             if (follower.FirstApplicationReady is { } ready && durationSeconds.HasValue && clock.GetElapsedTime(ready).TotalSeconds >= durationSeconds.Value)
             {
@@ -411,7 +416,7 @@ internal sealed class LinuxDesktop : IPlatformDesktop, IPlatformBrowserFrameSink
     private void Compose(SKCanvas canvas, SKSizeI size, double seconds)
     {
         Fit(canvas, OrbScene.Width, OrbScene.Height, size);
-        _scene!.Draw(canvas, seconds);
+        _graphics!.Egl.DrawOrb(canvas, seconds);
         if (_hasMain)
         {
             using SKImage image = _main!.Surface.Snapshot();
@@ -478,15 +483,6 @@ internal sealed class LinuxDesktop : IPlatformDesktop, IPlatformBrowserFrameSink
         if (!_browser.IsClosed)
         {
             throw new IOException("CEF did not complete Linux browser shutdown within ten seconds; graphics resources remain borrowed.");
-        }
-    }
-
-    private void ThrowCallbackError()
-    {
-        if (_callbackError is { } error)
-        {
-            _callbackError = null;
-            throw new InvalidOperationException("Linux browser GPU processing failed.", error);
         }
     }
 }

@@ -3,6 +3,8 @@
 using System.Runtime.InteropServices;
 using System.Text;
 using Denice.CrossPlatform.Browser;
+using Denice.Desktop;
+using Denice.Desktop.Audio;
 
 namespace Denice.CrossPlatform.MacOS.Browser;
 
@@ -260,7 +262,7 @@ internal static unsafe class SpeechRedirection
     [System.Diagnostics.Conditional("DENICE_AUDIO_DIAGNOSTICS")]
     private static void Mark(string point) => AudioDiagnostics.Note($"timing {point} host={Recording.RecordingNative.HostNanoseconds()}");
 
-    private static void Fail(string what, Exception error) => mixer?.Fail($"Browser speech {what} failed: {error.Message}");
+    private static bool Record(Exception error) => mixer is { } owner && owner.Failures.Record(CallbackSites.SpeechHook, error);
 
     private static void Begin(nint speaker, nint spoken)
     {
@@ -301,7 +303,6 @@ internal static unsafe class SpeechRedirection
     }
 
     [UnmanagedCallersOnly]
-    [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1031", Justification = "A managed exception must not cross into Chromium; the first one is reported through the browser audio sink.")]
     private static void SpeakUtterance(nint self, nint command, nint spoken)
     {
         if (writing)
@@ -325,14 +326,13 @@ internal static unsafe class SpeechRedirection
                 Begin(self, spoken);
             }
         }
-        catch (Exception error)
+        catch (Exception error) when (Record(error))
         {
-            Fail("speak", error);
+            // Recorded for the main thread: a managed exception must not cross into Chromium.
         }
     }
 
     [UnmanagedCallersOnly]
-    [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1031", Justification = "A managed exception must not cross into Chromium; the first one is reported through the browser audio sink.")]
     private static byte StopSpeaking(nint self, nint command, nint boundary)
     {
         try
@@ -368,9 +368,9 @@ internal static unsafe class SpeechRedirection
 
             return 1;
         }
-        catch (Exception error)
+        catch (Exception error) when (Record(error))
         {
-            Fail("stop", error);
+            // Recorded for the main thread: a managed exception must not cross into Chromium.
             return 0;
         }
     }
@@ -401,7 +401,6 @@ internal static unsafe class SpeechRedirection
     }
 
     [UnmanagedCallersOnly]
-    [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1031", Justification = "A managed exception must not cross into AVFoundation; the first one is reported through the browser audio sink.")]
     private static void OnBuffer(nint block, nint buffer)
     {
         try
@@ -420,15 +419,19 @@ internal static unsafe class SpeechRedirection
                     return;
                 }
 
-                float[] source = ReadChannel(buffer, frames);
+                if (ReadChannel(buffer, frames) is not { } source)
+                {
+                    return;
+                }
+
                 float[] converted = Resample(source);
                 utteranceFrames += converted.Length;
                 mixer!.QueueSpeech(converted);
             }
         }
-        catch (Exception error)
+        catch (Exception error) when (Record(error))
         {
-            Fail("buffer", error);
+            // Recorded for the main thread: a managed exception must not cross into AVFoundation.
         }
     }
 
@@ -457,7 +460,7 @@ internal static unsafe class SpeechRedirection
         }
     }
 
-    private static float[] ReadChannel(nint buffer, uint frames)
+    private static float[]? ReadChannel(nint buffer, uint frames)
     {
         nint format = Send(buffer, "format");
         double rate = ((delegate* unmanaged<nint, nint, double>)send)(format, Selector("sampleRate"));
@@ -487,7 +490,9 @@ internal static unsafe class SpeechRedirection
         }
         else
         {
-            throw new InvalidOperationException($"Speech buffer common format {common} is not supported.");
+            // A format AVFoundation does not document for speech buffers: recorded, and the buffer is not mixed.
+            _ = mixer?.Failures.Record(CallbackSites.SpeechHook, new RedirectionException($"Speech buffer common format {common} is not supported."));
+            return null;
         }
 
         if (first)
@@ -505,7 +510,6 @@ internal static unsafe class SpeechRedirection
     }
 
     [UnmanagedCallersOnly]
-    [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1031", Justification = "A managed exception must not cross into AVFoundation; the first one is reported through the browser audio sink.")]
     private static void OnMarkers(nint block, nint markers)
     {
         try
@@ -529,9 +533,9 @@ internal static unsafe class SpeechRedirection
                 }
             }
         }
-        catch (Exception error)
+        catch (Exception error) when (Record(error))
         {
-            Fail("marker", error);
+            // Recorded for the main thread: a managed exception must not cross into AVFoundation.
         }
     }
 

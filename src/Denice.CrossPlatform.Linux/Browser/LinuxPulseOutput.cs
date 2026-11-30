@@ -2,6 +2,8 @@
 
 using System.Runtime.InteropServices;
 using Denice.CrossPlatform.Browser;
+using Denice.Desktop;
+using Denice.Desktop.Audio;
 
 namespace Denice.CrossPlatform.Linux.Browser;
 
@@ -11,7 +13,6 @@ namespace Denice.CrossPlatform.Linux.Browser;
 /// cycles of at most <see cref="MixerCore.MaximumCycleFrames"/> frames.
 /// </summary>
 [System.Diagnostics.CodeAnalysis.SuppressMessage("Security", "S6640", Justification = "Browser audio redirection: libpulse write callbacks exchange unmanaged buffers.")]
-[System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1031", Justification = "A managed exception must not cross the libpulse callback; the render records its own failures.")]
 internal sealed unsafe class LinuxPulseOutput : IMixerOutput
 {
     private readonly float[] _left = new float[MixerCore.MaximumCycleFrames];
@@ -108,17 +109,18 @@ internal sealed unsafe class LinuxPulseOutput : IMixerOutput
     [UnmanagedCallersOnly]
     private static void WriteRequested(nint stream, nuint bytes, nint userdata)
     {
+        if (GCHandle.FromIntPtr(userdata).Target is not LinuxPulseOutput { _render: { } render } output)
+        {
+            return;
+        }
+
         try
         {
-            if (GCHandle.FromIntPtr(userdata).Target is LinuxPulseOutput output)
-            {
-                output.Fill(stream, (int)bytes / 8);
-            }
+            output.Fill(stream, (int)bytes / 8);
         }
-        catch (Exception error)
+        catch (Exception error) when (render.Failures.Record(CallbackSites.MixerRender, error))
         {
-            // The render records its own failures; anything else is noted where the proof's trace is compiled.
-            AudioTrace.Note("FAILED mixer output write: " + error.Message);
+            // Recorded for the main thread: a managed exception must not cross the libpulse callback.
         }
     }
 
