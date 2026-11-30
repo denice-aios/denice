@@ -20,7 +20,7 @@ internal sealed class AudioInput : IAudioInput
     public bool IsReady => Runtime.SendBool(_input, Runtime.Selector("isReadyForMoreMediaData"));
 
     /// <inheritdoc />
-    public bool Append(nint sampleBuffer) => Runtime.SendBool(_input, Runtime.Selector("appendSampleBuffer:"), sampleBuffer);
+    public bool Append(RetainedObject sampleBuffer) => Runtime.SendBool(_input, Runtime.Selector("appendSampleBuffer:"), sampleBuffer);
 
     /// <inheritdoc />
     public void Finish() => _ = Runtime.Call(_input, "markAsFinished");

@@ -37,9 +37,8 @@ internal static class DesktopNativeInterop
 
         if (NativeInteropUse.IsMarshalUse(type))
         {
-            return member.Name is "ReadIntPtr" or "ReadInt32" or "PtrToStringUTF8" or "Copy" or "SizeOf"
-                or "AllocHGlobal" or "FreeHGlobal"
-                or "PtrToStructure" or "StructureToPtr" or "GetFunctionPointerForDelegate";
+            return member.Name is "ReadIntPtr" or "ReadInt32" or "PtrToStringUTF8" or "Copy"
+                or "AllocHGlobal" or "FreeHGlobal";
         }
 
         if (member is not IMethodSymbol method)
@@ -53,27 +52,14 @@ internal static class DesktopNativeInterop
         }
 
         string entryPoint = PInvoke.EntryPointOf(method, import);
-        if (IsBrowserAudioImport(area, assembly, library, entryPoint)
+
+        // Every other per-OS import has its owner in the native owner table (NativeOwners), except the macOS audio
+        // diagnostics log line, which moves with the diagnostics probe (step 11).
+        return IsBrowserAudioImport(area, assembly, library, entryPoint)
             || IsLinuxBrowserAudioImport(area, assembly, library, entryPoint)
-            || IsAudioRedirectionProofImport(context, area, assembly, library, entryPoint))
-        {
-            return true;
-        }
-
-        if (string.Equals(assembly, CrossPlatformBoundary.WindowsName, StringComparison.Ordinal))
-        {
-            return IsWindowsEntryPoint(library, entryPoint);
-        }
-
-        if (string.Equals(assembly, CrossPlatformBoundary.LinuxName, StringComparison.Ordinal))
-        {
-            return IsLinuxEntryPoint(library, entryPoint);
-        }
-
-        return string.Equals(assembly, CrossPlatformBoundary.MacOsName, StringComparison.Ordinal)
-            && ((library is "/usr/lib/libSystem.B.dylib" && entryPoint is "memmove")
-                || library is "/usr/lib/libobjc.A.dylib"
-                || IsAppleFramework(library));
+            || IsAudioRedirectionProofImport(context, area, assembly, library, entryPoint)
+            || (string.Equals(assembly, CrossPlatformBoundary.MacOsName, StringComparison.Ordinal)
+                && library is "/System/Library/Frameworks/Foundation.framework/Foundation" && entryPoint is "NSLog");
     }
 
     // Browser-audio allowance: approved for the proof by document-0b78de34…; widened to the normal build by the browser audio
@@ -81,9 +67,9 @@ internal static class DesktopNativeInterop
     // approved. Only the per-OS Browser area may import AudioToolbox, the dyld image walk and vm_protect, to redirect the
     // browser engine's audio output into the application's own mixer.
     // Windows: the normal-build allowance of production-audio-core (production-audio-amendment.md, approved 2026-11-28,
-    // "Analyzer allowances become normal-build Browser allowances, name by name"): DENICE's own ole32 CoCreateInstance for
-    // the device enumerator and SAPI voice, CoTaskMemAlloc for COM out parameters, and kernel32 VirtualProtect to rewrite
-    // libcef.dll's import slots. GetModuleHandleW is already a Windows desktop entry point.
+    // "Analyzer allowances become normal-build Browser allowances, name by name"): kernel32 VirtualProtect to rewrite
+    // libcef.dll's import slots. DENICE's own ole32 calls are IComRuntime's and GetModuleHandleW is IImagePatcher's
+    // (Denice.CrossPlatform.Windows.Native).
     private static bool IsBrowserAudioImport(string area, string assembly, string library, string entryPoint)
     {
         if (!string.Equals(area, assembly + BrowserArea, StringComparison.Ordinal))
@@ -93,8 +79,7 @@ internal static class DesktopNativeInterop
 
         if (string.Equals(assembly, "Denice.CrossPlatform.Windows", StringComparison.Ordinal))
         {
-            return (library is "ole32" && entryPoint is "CoCreateInstance" or "CoTaskMemAlloc")
-                || (library is "kernel32" && entryPoint is "VirtualProtect");
+            return library is "kernel32" && entryPoint is "VirtualProtect";
         }
 
         return library is "/System/Library/Frameworks/AudioToolbox.framework/AudioToolbox"
@@ -104,9 +89,9 @@ internal static class DesktopNativeInterop
 
     // Linux browser-audio allowance: production-audio-core (production-audio-amendment.md, approved 2026-11-28: "Analyzer
     // allowances become normal-build Browser allowances, name by name"). Only the Linux Browser area may walk the loaded
-    // images and rewrite libcef.so's import slots (dl_iterate_phdr, mprotect, getpagesize), read the wall clock libpulse
-    // schedules its mainloop time events on (gettimeofday), and make DENICE's own mixer output calls into libpulse and
-    // libasound; each entry point is named.
+    // images and rewrite libcef.so's import slots (dl_iterate_phdr, mprotect, getpagesize); each entry point is named.
+    // DENICE's own libpulse and libasound calls and the gettimeofday clock are IPulseAudio's and IAlsaPcm's
+    // (Denice.CrossPlatform.Linux.Native).
     private static bool IsLinuxBrowserAudioImport(string area, string assembly, string library, string entryPoint)
     {
         if (!string.Equals(assembly, "Denice.CrossPlatform.Linux", StringComparison.Ordinal)
@@ -115,17 +100,7 @@ internal static class DesktopNativeInterop
             return false;
         }
 
-        return (library is "libc.so.6" && entryPoint is "dl_iterate_phdr" or "mprotect" or "getpagesize" or "gettimeofday")
-            || (library is "libpulse.so.0" && entryPoint is "pa_threaded_mainloop_new" or "pa_threaded_mainloop_free"
-                or "pa_threaded_mainloop_start" or "pa_threaded_mainloop_stop" or "pa_threaded_mainloop_lock"
-                or "pa_threaded_mainloop_unlock" or "pa_threaded_mainloop_signal" or "pa_threaded_mainloop_get_api"
-                or "pa_context_new" or "pa_context_set_state_callback" or "pa_context_connect" or "pa_context_get_state"
-                or "pa_context_errno" or "pa_context_disconnect" or "pa_context_unref"
-                or "pa_stream_new" or "pa_stream_set_state_callback" or "pa_stream_set_write_callback"
-                or "pa_stream_connect_playback" or "pa_stream_get_state" or "pa_stream_begin_write" or "pa_stream_write"
-                or "pa_stream_disconnect" or "pa_stream_unref")
-            || (library is "libasound.so.2" && entryPoint is "snd_pcm_open" or "snd_pcm_set_params" or "snd_pcm_writei"
-                or "snd_pcm_recover" or "snd_pcm_drop" or "snd_pcm_close");
+        return library is "libc.so.6" && entryPoint is "dl_iterate_phdr" or "mprotect" or "getpagesize";
     }
 
     // Browser-audio redirection proof allowance: approved with windows-linux-audio-proof.md ("the proof-scoped analyzer
@@ -152,43 +127,5 @@ internal static class DesktopNativeInterop
         // allowance above.
         return string.Equals(assembly, "Denice.CrossPlatform.Windows", StringComparison.Ordinal)
             && library is "kernel32" && entryPoint is "GetProcAddress";
-    }
-
-    private static bool IsWindowsEntryPoint(string library, string entryPoint) =>
-        (library is "ole32" && entryPoint is "CoInitializeEx" or "CoUninitialize")
-        || (library is "kernel32" && entryPoint is "GetModuleHandleW");
-
-    private static bool IsLinuxEntryPoint(string library, string entryPoint) =>
-        library is "libX11.so.6" && entryPoint is "XOpenDisplay"
-            or "XCloseDisplay"
-            or "XRootWindow"
-            or "XGetVisualInfo"
-            or "XFree"
-            or "XCreateColormap"
-            or "XFreeColormap"
-            or "XCreateWindow"
-            or "XDestroyWindow"
-            or "XMapWindow"
-            or "XStoreName"
-            or "XInternAtom"
-            or "XSetWMProtocols"
-            or "XPending"
-            or "XNextEvent"
-            or "XFlush" or "XSetErrorHandler" or "XSync";
-
-    private static bool IsAppleFramework(string library)
-    {
-        const string root = "/System/Library/Frameworks/";
-        if (!library.StartsWith(root, StringComparison.Ordinal))
-        {
-            return false;
-        }
-
-        string framework = library.Substring(root.Length);
-        return framework is "AppKit.framework/AppKit" or "Foundation.framework/Foundation"
-            or "QuartzCore.framework/QuartzCore" or "Metal.framework/Metal"
-            or "CoreGraphics.framework/CoreGraphics" or "IOSurface.framework/IOSurface"
-            or "AVFoundation.framework/AVFoundation" or "CoreMedia.framework/CoreMedia"
-            or "CoreVideo.framework/CoreVideo" or "CoreFoundation.framework/CoreFoundation";
     }
 }

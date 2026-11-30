@@ -3,6 +3,7 @@
 using System.Runtime.InteropServices;
 using System.Text;
 using Denice.CrossPlatform.Browser;
+using Denice.CrossPlatform.MacOS.Native;
 using Denice.Desktop;
 using Denice.Desktop.Audio;
 
@@ -23,6 +24,7 @@ internal static unsafe class SpeechRedirection
     private const int BlockHasSignature = 1 << 30;
     private const nint WordMark = 1;
     private const string ReleaseSelector = "release";
+    private static readonly ICoreMedia Media = CoreMedia.Shared;
     private static readonly Lock Gate = new();
     private static readonly List<WordMarker> Markers = [];
     private static readonly Queue<(nint Synthesizer, nint Utterance)> Pending = new();
@@ -260,7 +262,7 @@ internal static unsafe class SpeechRedirection
     }
 
     [System.Diagnostics.Conditional("DENICE_AUDIO_DIAGNOSTICS")]
-    private static void Mark(string point) => AudioDiagnostics.Note($"timing {point} host={Recording.RecordingNative.HostNanoseconds()}");
+    private static void Mark(string point) => AudioDiagnostics.Note($"timing {point} host={Media.HostNanoseconds()}");
 
     private static bool Record(Exception error) => mixer is { } owner && owner.Failures.Record(CallbackSites.SpeechHook, error);
 

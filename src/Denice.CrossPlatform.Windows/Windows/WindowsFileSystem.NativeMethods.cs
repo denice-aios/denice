@@ -16,7 +16,7 @@ namespace Denice.CrossPlatform.Windows;
 /// marshalling, <c>SetLastError</c>, a System32-only search path, and explicit bool-return marshalling
 /// (scan-resolutions #2, Tim approved 2026-08-09). Native interop lives ONLY in per-OS impl assemblies.
 /// </summary>
-internal static partial class WindowsNativeMethods
+internal sealed partial class WindowsFileSystem
 {
     /// <summary>Right to write data/attributes, required to set a reparse point.</summary>
     internal const uint GenericWrite = 0x40000000;

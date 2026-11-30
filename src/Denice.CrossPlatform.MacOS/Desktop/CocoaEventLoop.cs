@@ -1,5 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using Denice.CrossPlatform.MacOS.Native;
+
 namespace Denice.CrossPlatform.MacOS.Desktop;
 
 /// <summary>
@@ -8,25 +10,26 @@ namespace Denice.CrossPlatform.MacOS.Desktop;
 /// </summary>
 internal sealed class CocoaEventLoop : ICocoaEventLoop
 {
+    private static readonly IObjectiveCRuntime Runtime = ObjectiveCRuntime.Shared;
     private readonly nint _application;
 
     // Private constructor (Wall 1): only this class's own factory constructs it.
     private CocoaEventLoop(nint application) => _application = application;
 
     /// <inheritdoc />
-    public nint CreatePool() => MacNative.Call(MacNative.Class("NSAutoreleasePool"), "new");
+    public nint CreatePool() => Runtime.Call(Runtime.Class("NSAutoreleasePool"), "new");
 
     /// <inheritdoc />
-    public void ReleasePool(nint pool) => MacNative.Release(pool);
+    public void ReleasePool(nint pool) => Runtime.Release(pool);
 
     /// <inheritdoc />
     public nint NextEvent() => MacApplication.NextEvent(_application);
 
     /// <inheritdoc />
-    public void SendEvent(nint evt) => MacNative.Call(_application, "sendEvent:", evt);
+    public void SendEvent(nint evt) => Runtime.Call(_application, "sendEvent:", evt);
 
     /// <inheritdoc />
-    public void UpdateWindows() => MacNative.Call(_application, "updateWindows");
+    public void UpdateWindows() => Runtime.Call(_application, "updateWindows");
 
     /// <summary>Registers and starts the DENICE Cocoa application; once per process, on the main thread.</summary>
     /// <returns>The event loop, as its interface.</returns>

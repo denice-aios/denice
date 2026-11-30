@@ -1,6 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System.Runtime.InteropServices;
+using Denice.CrossPlatform.Linux.Native;
 
 namespace Denice.CrossPlatform.Linux.Browser;
 
@@ -12,6 +13,8 @@ internal static unsafe partial class PulseNative
 {
     /// <summary>PA_OPERATION_RUNNING.</summary>
     internal const int OperationRunning = 0;
+
+    private const string Pulse = "libpulse.so.0";
 
     /// <summary>Calls pa_context_load_module in DENICE's own libpulse.</summary>
     /// <param name="context">The context.</param>
@@ -54,7 +57,7 @@ internal static unsafe partial class PulseNative
     /// <param name="flags">The flags.</param>
     /// <returns>The result.</returns>
     [LibraryImport(Pulse, EntryPoint = "pa_stream_connect_record", StringMarshalling = StringMarshalling.Utf8)]
-    internal static partial int StreamConnectRecord(nint stream, string device, BufferAttributes* attributes, uint flags);
+    internal static partial int StreamConnectRecord(nint stream, string device, PulseBufferAttributes* attributes, uint flags);
 
     /// <summary>Calls pa_stream_peek in DENICE's own libpulse.</summary>
     /// <param name="stream">The stream.</param>

@@ -194,6 +194,42 @@ internal interface IObjectiveCRuntime
     /// <returns>The point.</returns>
     CocoaPoint SendPoint(nint receiver, nint selector);
 
+    /// <summary>Looks up a registered Objective-C protocol by name.</summary>
+    /// <param name="name">The protocol name.</param>
+    /// <returns>The protocol, or zero when no such protocol is registered.</returns>
+    nint Protocol(string name);
+
+    /// <summary>Creates a new Objective-C class under a superclass; it is usable once registered.</summary>
+    /// <param name="superclass">The superclass.</param>
+    /// <param name="name">The new class name.</param>
+    /// <returns>The class, or zero when a class with that name already exists.</returns>
+    nint AllocateClass(nint superclass, string name);
+
+    /// <summary>Registers a class created by <see cref="AllocateClass"/>.</summary>
+    /// <param name="cls">The class.</param>
+    void RegisterClass(nint cls);
+
+    /// <summary>Adds a method implementation to a class.</summary>
+    /// <param name="cls">The class.</param>
+    /// <param name="selector">The selector.</param>
+    /// <param name="implementation">The unmanaged implementation.</param>
+    /// <param name="types">The Objective-C type encoding.</param>
+    /// <returns><see langword="true"/> when the method was added.</returns>
+    bool AddMethod(nint cls, nint selector, nint implementation, string types);
+
+    /// <summary>Declares that a class conforms to a protocol.</summary>
+    /// <param name="cls">The class.</param>
+    /// <param name="protocol">The protocol.</param>
+    /// <returns><see langword="true"/> when the protocol was added.</returns>
+    bool AddProtocol(nint cls, nint protocol);
+
+    /// <summary>Sends a message with one pointer-sized argument to the superclass implementation (<c>objc_msgSendSuper</c>).</summary>
+    /// <param name="receiver">The receiver.</param>
+    /// <param name="superclass">The superclass whose implementation runs.</param>
+    /// <param name="selector">The selector.</param>
+    /// <param name="argument">The argument.</param>
+    void SendSuper(nint receiver, nint superclass, nint selector, nint argument);
+
     /// <summary>Reads an Objective-C property that returns a rectangle, using the struct-return convention of the running architecture.</summary>
     /// <param name="receiver">The receiver.</param>
     /// <param name="selector">The selector.</param>

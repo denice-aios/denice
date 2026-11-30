@@ -74,8 +74,8 @@ public class WindowsNativeOwnerRowsTests
     [InlineData(NativeOwners.D3D11, "D3D11CreateDeviceAndSwapChain")]
     [InlineData(NativeOwners.Dxgi, "CreateDXGIFactory2")]
     [InlineData(NativeOwners.MediaFoundationPlatform, "MFCreateVideoSampleAllocatorEx")]
-    [InlineData("ole32", "CoInitializeEx")]
-    [InlineData("kernel32", "GetModuleHandleW")]
+    [InlineData("kernel32", "VirtualProtect")]
+    [InlineData("kernel32", "GetProcAddress")]
     public void AnUnlistedSymbolOrAPerOsLibrary_HasNoWindowsOwnerYet(string library, string symbol) =>
         Assert.Null(NativeOwners.Resolve(library, symbol));
 
@@ -94,6 +94,45 @@ public class WindowsNativeOwnerRowsTests
         Assert.False(row.Gate(CSharpCompilation.Create(PerOs)));
         Assert.False(row.Gate(CSharpCompilation.Create(Hardware)));
     }
+
+    [Theory]
+    [InlineData(NativeOwners.Ole32, "CoInitializeEx", "IComRuntime")]
+    [InlineData(NativeOwners.Ole32, "CoCreateInstance", "IComRuntime")]
+    [InlineData(NativeOwners.Ole32, "CoTaskMemAlloc", "IComRuntime")]
+    [InlineData(NativeOwners.Kernel32, "GetModuleHandleW", "IImagePatcher")]
+    public void Ole32AndTheModuleLookup_AreOwnedInTheNativeAssembly(string library, string symbol, string owner)
+    {
+        OwnerRow row = Assert.IsType<OwnerRow>(NativeOwners.Resolve(library, symbol));
+
+        Assert.Equal(WindowsNative, row.Namespace);
+        Assert.Equal(owner, row.Name);
+        Assert.True(row.Gate(CSharpCompilation.Create(WindowsNative)));
+        Assert.False(row.Gate(CSharpCompilation.Create(PerOs)));
+    }
+
+    [Theory]
+    [InlineData(NativeOwners.Kernel32Dll, "CreateFileW")]
+    [InlineData(NativeOwners.Kernel32Dll, "LockFileEx")]
+    [InlineData(NativeOwners.WinTrust, "WinVerifyTrust")]
+    [InlineData(NativeOwners.WinTrust, "")]
+    public void TheFileCallsAndAuthenticode_AreOwnedByTheFilesystemOwnerInThePerOsAssembly(string library, string symbol)
+    {
+        OwnerRow row = Assert.IsType<OwnerRow>(NativeOwners.Resolve(library, symbol));
+
+        Assert.Equal("Denice.Abstractions.Contracts", row.Namespace);
+        Assert.Equal("IPlatformFileSystem", row.Name);
+        Assert.True(row.Gate(CSharpCompilation.Create(PerOs)));
+        Assert.False(row.Gate(CSharpCompilation.Create(WindowsNative)));
+    }
+
+    [Theory]
+    [InlineData(NativeOwners.Ole32, "CoCreateInstance", ".Browser")]
+    [InlineData(NativeOwners.Ole32, "CoInitializeEx", ".Recording")]
+    [InlineData(NativeOwners.Kernel32, "GetModuleHandleW", ".Desktop")]
+    public async Task AnOwnedImport_InThePerOsAssembly_IsRefused(string library, string entryPoint, string area) =>
+        Assert.Equal(
+            OsDivergentFilesystemOnlyInCrossPlatformAnalyzer.DiagnosticId,
+            Assert.Single(await RunDn0101Async(Import(PerOs + area, string.Empty, library, entryPoint), PerOs)).Id);
 
     [Fact]
     public async Task AUser32Import_InThePerOsAssembly_IsRefused()
@@ -157,13 +196,13 @@ public class WindowsNativeOwnerRowsTests
         Assert.Equal(OsDivergentFilesystemOnlyInCrossPlatformAnalyzer.DiagnosticId, Assert.Single(await RunDn0101Async(MarshalUse(Recording, string.Empty), Hardware)).Id);
 
     [Theory]
-    [InlineData("ole32", "CoInitializeEx", ".Recording")]
-    [InlineData("kernel32", "GetModuleHandleW", ".Desktop")]
+    [InlineData("kernel32", "VirtualProtect", ".Recording")]
+    [InlineData("kernel32", "VirtualProtect", ".Desktop")]
     public async Task TheHardwareAssembly_NoLongerInheritsThePerOsLists(string library, string entryPoint, string area)
     {
-        // Each of these is on the per-OS library's DesktopNativeInterop list, still legal in its Desktop area. The hardware
+        // Each of these is on the per-OS library's DesktopNativeInterop list, still legal in its Browser area. The hardware
         // assembly inherits none of it.
-        Assert.Empty(await AnalyzerRunner.RunAsync<OsDivergentFilesystemOnlyInCrossPlatformAnalyzer>(Import(PerOs + ".Desktop", string.Empty, library, entryPoint), PerOs));
+        Assert.Empty(await AnalyzerRunner.RunAsync<OsDivergentFilesystemOnlyInCrossPlatformAnalyzer>(Import(PerOs + ".Browser", string.Empty, library, entryPoint), PerOs));
 
         AssertDeclarationAndCallReported(await RunDn0101Async(Import(Hardware + area, string.Empty, library, entryPoint), Hardware));
         Assert.False(CrossPlatformBoundary.IsOsLibrary(Hardware));

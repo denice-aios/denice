@@ -2,6 +2,7 @@
 
 using System.Runtime.InteropServices;
 using Denice.CrossPlatform.Browser;
+using Denice.CrossPlatform.Windows.Native;
 using Denice.Desktop.Audio;
 
 // S3251: the diagnostic hook is implemented only by the redirection proof build.
@@ -28,6 +29,7 @@ internal static unsafe partial class WindowsAudioRedirection
     internal static readonly Guid SpVoice = new("96749377-3391-11D2-9EE3-00C04F797396");
 
     private static readonly Guid SpVoiceInterface = new("6C44DF74-72B9-4992-A1EC-EF996E0422D4");
+    private static readonly IComRuntime Com = ComRuntime.Shared;
     private static RedirectionContext? installed;
     private static nint realCoGetClassObject;
 
@@ -81,7 +83,7 @@ internal static unsafe partial class WindowsAudioRedirection
                 return CreateEnumerator(context, clsid, classContext, iid, instance);
             }
 
-            int status = ComNative.CoCreateInstance(clsid, outer, classContext, iid, instance);
+            int status = Com.CreateInstance(in *clsid, outer, classContext, in *iid, out *instance);
             if (created == SpVoice && status == ComNative.Ok)
             {
                 RedirectVoice(context, *instance);
@@ -122,8 +124,7 @@ internal static unsafe partial class WindowsAudioRedirection
     private static int CreateEnumerator(RedirectionContext context, Guid* clsid, uint classContext, Guid* iid, nint* instance)
     {
         Guid enumerator = typeof(IMMDeviceEnumerator).GUID;
-        nint real = 0;
-        int status = ComNative.CoCreateInstance(clsid, 0, classContext, &enumerator, &real);
+        int status = Com.CreateInstance(in *clsid, 0, classContext, in enumerator, out nint real);
         if (status != ComNative.Ok)
         {
             return status;
@@ -162,7 +163,7 @@ internal static unsafe partial class WindowsAudioRedirection
 
     [UnmanagedCallersOnly]
     private static int CoCreateInstance(Guid* clsid, nint outer, uint context, Guid* iid, nint* instance) =>
-        installed is { } redirection ? CreateInstance(redirection, clsid, outer, context, iid, instance) : ComNative.CoCreateInstance(clsid, outer, context, iid, instance);
+        installed is { } redirection ? CreateInstance(redirection, clsid, outer, context, iid, instance) : Com.CreateInstance(in *clsid, outer, context, in *iid, out *instance);
 
     [UnmanagedCallersOnly]
     private static int CoGetClassObject(Guid* clsid, uint context, nint server, Guid* iid, nint* instance)

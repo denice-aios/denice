@@ -4,6 +4,7 @@ using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.Marshalling;
 using Denice.CrossPlatform.Browser;
+using Denice.CrossPlatform.Windows.Native;
 using Denice.Desktop;
 using Denice.Desktop.Audio;
 
@@ -30,6 +31,7 @@ internal sealed unsafe partial class WasapiMixerOutput : IMixerOutput
     private const uint SilentBuffer = 0x2;
     private const long BufferDuration = 200_000;
     private const int RetryMilliseconds = 200;
+    private static readonly IComRuntime Com = ComRuntime.Shared;
     private readonly Func<IMMDeviceEnumerator> _createEnumerator;
     private readonly EventWaitHandle _wake = new(false, EventResetMode.AutoReset);
     private readonly float[] _left = new float[MixerCore.MaximumCycleFrames];
@@ -139,8 +141,7 @@ internal sealed unsafe partial class WasapiMixerOutput : IMixerOutput
     {
         Guid clsid = WindowsAudioRedirection.DeviceEnumerator;
         Guid iid = typeof(IMMDeviceEnumerator).GUID;
-        nint enumerator = 0;
-        int status = ComNative.CoCreateInstance(&clsid, 0, ComNative.AllContexts, &iid, &enumerator);
+        int status = Com.CreateInstance(in clsid, 0, ComNative.AllContexts, in iid, out nint enumerator);
         if (status != ComNative.Ok)
         {
             throw new AudioDeviceException(string.Create(CultureInfo.InvariantCulture, $"CoCreateInstance(MMDeviceEnumerator) failed with 0x{status:x8}."));
@@ -174,7 +175,7 @@ internal sealed unsafe partial class WasapiMixerOutput : IMixerOutput
         IMMDeviceEnumerator? enumerator = null;
         nint notifications = 0;
         Stream? stream = null;
-        int apartment = ComNative.InitializeMultithreaded();
+        int apartment = Com.InitializeMultithreaded();
         try
         {
             if (apartment < 0)
@@ -208,7 +209,7 @@ internal sealed unsafe partial class WasapiMixerOutput : IMixerOutput
             ReleaseWrapper(enumerator);
             if (apartment >= 0)
             {
-                ComNative.Uninitialize();
+                Com.Uninitialize();
             }
         }
     }

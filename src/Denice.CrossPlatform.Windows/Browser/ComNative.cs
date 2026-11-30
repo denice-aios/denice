@@ -2,13 +2,14 @@
 
 using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.Marshalling;
+using Denice.CrossPlatform.Windows.Native;
 
 namespace Denice.CrossPlatform.Windows.Browser;
 
 /// <summary>
-/// DENICE's own COM calls for the Windows browser-audio redirection and output: its own ole32 CoCreateInstance (not
-/// libcef.dll's patched slot), CoTaskMem allocation, IUnknown calls through the vtable, and source-generated COM wrappers
-/// that expose DENICE objects to Chromium and wrap the real objects DENICE delegates to.
+/// DENICE's own COM calls for the Windows browser-audio redirection and output: COM task-memory results, IUnknown calls
+/// through the vtable, and source-generated COM wrappers that expose DENICE objects to Chromium and wrap the real objects
+/// DENICE delegates to. Its ole32 calls (CoCreateInstance, the apartment, CoTaskMemAlloc) are <see cref="IComRuntime"/>'s.
 /// </summary>
 [System.Diagnostics.CodeAnalysis.SuppressMessage("Security", "S6640", Justification = "Browser audio redirection: COM vtable calls take unmanaged pointers.")]
 internal static unsafe partial class ComNative
@@ -34,6 +35,8 @@ internal static unsafe partial class ComNative
     /// <summary>CLSCTX_ALL.</summary>
     internal const uint AllContexts = 0x17;
 
+    // DENICE's own ole32 calls (the apartment, CoCreateInstance and the COM task allocator) are IComRuntime's.
+    private static readonly IComRuntime Com = ComRuntime.Shared;
     private static readonly StrategyBasedComWrappers Wrappers = new();
 
     /// <summary>Gets the COM interface pointer of a DENICE object, with one reference for the caller.</summary>
@@ -85,7 +88,7 @@ internal static unsafe partial class ComNative
     /// <returns>The CoTaskMem copy.</returns>
     internal static nint TaskString(string text)
     {
-        nint memory = AllocateTaskMemory((nuint)((text.Length + 1) * 2));
+        nint memory = Com.AllocateTaskMemory((nuint)((text.Length + 1) * 2));
         fixed (char* source = text)
         {
             new ReadOnlySpan<char>(source, text.Length).CopyTo(new Span<char>((void*)memory, text.Length));
@@ -103,7 +106,7 @@ internal static unsafe partial class ComNative
     /// <returns>The CoTaskMem format.</returns>
     internal static nint TaskFormat(int rate, int channels, int bits, bool floating)
     {
-        nint memory = AllocateTaskMemory(WaveFormat.ExtensibleSize);
+        nint memory = Com.AllocateTaskMemory(WaveFormat.ExtensibleSize);
         WaveFormat.WriteExtensible(new Span<byte>((void*)memory, WaveFormat.ExtensibleSize), rate, channels, bits, floating);
         return memory;
     }
@@ -112,41 +115,4 @@ internal static unsafe partial class ComNative
     /// <param name="clock">The clock.</param>
     /// <returns>The time.</returns>
     internal static ulong Counter100ns(TimeProvider clock) => (ulong)(clock.GetTimestamp() * (10_000_000.0 / clock.TimestampFrequency));
-
-    /// <summary>DENICE's own CoCreateInstance; libcef.dll's patched delay-load slot is never involved.</summary>
-    /// <param name="clsid">The class.</param>
-    /// <param name="outer">The aggregating object.</param>
-    /// <param name="context">The CLSCTX.</param>
-    /// <param name="iid">The interface.</param>
-    /// <param name="instance">Receives the object.</param>
-    /// <returns>The HRESULT.</returns>
-    [LibraryImport("ole32", EntryPoint = "CoCreateInstance")]
-    internal static partial int CoCreateInstance(Guid* clsid, nint outer, uint context, Guid* iid, nint* instance);
-
-    /// <summary>Joins the calling thread to the multithreaded COM apartment (CoInitializeEx, COINIT_MULTITHREADED).</summary>
-    /// <returns>The HRESULT: S_OK and S_FALSE each take one reference that <see cref="Uninitialize"/> releases.</returns>
-    internal static int InitializeMultithreaded() => CoInitializeEx(0, 0);
-
-    /// <summary>Releases one successful COM initialization on the calling thread.</summary>
-    [LibraryImport("ole32", EntryPoint = "CoUninitialize")]
-    internal static partial void Uninitialize();
-
-    /// <summary>
-    /// The single CoTaskMemAlloc call: COM callers free the GetId, GetMixFormat and ISpStreamFormat::GetFormat results with
-    /// CoTaskMemFree, so they must come from the COM task allocator. Every caller goes through <see cref="TaskString"/> or
-    /// <see cref="TaskFormat"/>.
-    /// </summary>
-    /// <param name="bytes">The size.</param>
-    /// <returns>The memory.</returns>
-    private static nint AllocateTaskMemory(nuint bytes)
-    {
-        nint memory = CoTaskMemAlloc(bytes);
-        return memory != 0 ? memory : throw new InvalidOperationException("CoTaskMemAlloc returned no memory for a COM out parameter.");
-    }
-
-    [LibraryImport("ole32", EntryPoint = "CoInitializeEx")]
-    private static partial int CoInitializeEx(nint reserved, uint flags);
-
-    [LibraryImport("ole32", EntryPoint = "CoTaskMemAlloc")]
-    private static partial nint CoTaskMemAlloc(nuint bytes);
 }

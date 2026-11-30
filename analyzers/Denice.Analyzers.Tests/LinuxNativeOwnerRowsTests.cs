@@ -23,6 +23,7 @@ public class LinuxNativeOwnerRowsTests
 {
     private const string Hardware = "Denice.CrossPlatform.Linux.Hardware";
     private const string PerOs = "Denice.CrossPlatform.Linux";
+    private const string LinuxNative = "Denice.CrossPlatform.Linux.Native";
     private const string Desktop = Hardware + ".Desktop";
     private const string Recording = Hardware + ".Recording";
 
@@ -30,6 +31,7 @@ public class LinuxNativeOwnerRowsTests
     private const string OwnerInterfaces = """
         namespace Denice.CrossPlatform.Linux.Hardware.Desktop { public interface IEglGraphics { } public interface IGpuTexture { } }
         namespace Denice.CrossPlatform.Linux.Hardware.Recording { public interface ICudaDriver { } public interface IGstMedia { } }
+        namespace Denice.CrossPlatform.Linux.Native { public interface IX11Display { } public interface IPulseAudio { } public interface IAlsaPcm { } }
         """;
 
     [Theory]
@@ -63,12 +65,42 @@ public class LinuxNativeOwnerRowsTests
         Assert.Equal(loadsPackaged, Assert.IsType<OwnerRow>(NativeOwners.Resolve(library, string.Empty)).LoadsPackagedLibrary);
 
     [Theory]
-    [InlineData("libX11.so.6", "XOpenDisplay")]
-    [InlineData("libpulse.so.0", "pa_stream_write")]
-    [InlineData("libasound.so.2", "snd_pcm_writei")]
+    [InlineData(NativeOwners.LibX11, "XOpenDisplay", "IX11Display")]
+    [InlineData(NativeOwners.LibX11, "XSetErrorHandler", "IX11Display")]
+    [InlineData(NativeOwners.LibPulse, "pa_stream_write", "IPulseAudio")]
+    [InlineData(NativeOwners.LibPulse, "pa_threaded_mainloop_new", "IPulseAudio")]
+    [InlineData(NativeOwners.LibC, "gettimeofday", "IPulseAudio")]
+    [InlineData(NativeOwners.LibAsound, "snd_pcm_writei", "IAlsaPcm")]
+    public void EachLinuxNativeRow_ResolvesToItsOwnerInTheNativeAssembly(string library, string symbol, string owner)
+    {
+        OwnerRow row = Assert.IsType<OwnerRow>(NativeOwners.Resolve(library, symbol));
+
+        Assert.Equal(LinuxNative, row.Namespace);
+        Assert.Equal(owner, row.Name);
+        Assert.True(row.Gate(CSharpCompilation.Create(LinuxNative)));
+        Assert.False(row.Gate(CSharpCompilation.Create(PerOs)));
+        Assert.False(row.Gate(CSharpCompilation.Create(Hardware)));
+    }
+
+    [Theory]
     [InlineData("libc.so.6", "mprotect")]
-    public void TheWindowingAudioAndImagePatchingLibraries_HaveNoOwnerYet(string library, string symbol) =>
+    [InlineData("libc.so.6", "dl_iterate_phdr")]
+    public void TheImagePatchingCalls_HaveNoOwnerYet(string library, string symbol) =>
         Assert.Null(NativeOwners.Resolve(library, symbol));
+
+    [Theory]
+    [InlineData(NativeOwners.LibX11, "XOpenDisplay", "IX11Display")]
+    [InlineData(NativeOwners.LibPulse, "pa_stream_write", "IPulseAudio")]
+    [InlineData(NativeOwners.LibC, "gettimeofday", "IPulseAudio")]
+    [InlineData(NativeOwners.LibAsound, "snd_pcm_writei", "IAlsaPcm")]
+    public async Task TheOwnerClassInTheNativeAssembly_MayCallItsLibrary_AndNoOtherClassMay(string library, string entryPoint, string owner)
+    {
+        Assert.Empty(await RunDn0101Async(Import(LinuxNative, owner, library, entryPoint), LinuxNative));
+        AssertDeclarationAndCallReported(await RunDn0101Async(Import(LinuxNative, string.Empty, library, entryPoint), LinuxNative));
+
+        // The per-OS library is not enforced yet, but its DesktopNativeInterop list no longer names these.
+        Assert.Single(await AnalyzerRunner.RunAsync<OsDivergentFilesystemOnlyInCrossPlatformAnalyzer>(Import(PerOs + ".Browser", string.Empty, library, entryPoint), PerOs));
+    }
 
     [Fact]
     public void EveryDn0104LinuxLibrary_IsOwnedOnlyByTheHardwareAssembly() =>
@@ -125,8 +157,8 @@ public class LinuxNativeOwnerRowsTests
     }
 
     [Theory]
-    [InlineData("libX11.so.6", "XOpenDisplay", PerOs + ".Desktop")]
-    [InlineData("libpulse.so.0", "pa_stream_write", PerOs + ".Browser")]
+    [InlineData("libc.so.6", "mprotect", PerOs + ".Browser")]
+    [InlineData("libc.so.6", "dl_iterate_phdr", PerOs + ".Browser")]
     public async Task TheHardwareAssembly_InheritsNoPerOsList(string library, string entryPoint, string perOsArea)
     {
         // Each of these is on Denice.CrossPlatform.Linux's DesktopNativeInterop list; the hardware assembly inherits none.
@@ -203,5 +235,10 @@ public class LinuxNativeOwnerRowsTests
     private static string Implements(string owner) =>
         string.IsNullOrEmpty(owner) ? string.Empty : " : " + OwnerNamespaceOf(owner) + "." + owner;
 
-    private static string OwnerNamespaceOf(string owner) => owner is "IEglGraphics" or "IGpuTexture" ? Desktop : Recording;
+    private static string OwnerNamespaceOf(string owner) => owner switch
+    {
+        "IEglGraphics" or "IGpuTexture" => Desktop,
+        "IX11Display" or "IPulseAudio" or "IAlsaPcm" => LinuxNative,
+        _ => Recording,
+    };
 }

@@ -2,7 +2,6 @@
 
 using System.Runtime.InteropServices;
 using Denice.CrossPlatform.Browser;
-using Denice.CrossPlatform.MacOS.Recording;
 using Denice.Desktop;
 using Denice.Desktop.Audio;
 
@@ -26,7 +25,6 @@ internal static unsafe partial class AudioOutputRedirection
     internal const uint StreamFormatProperty = 8;
 
     private const string AudioToolbox = "/System/Library/Frameworks/AudioToolbox.framework/AudioToolbox";
-    private const string CoreMedia = "/System/Library/Frameworks/CoreMedia.framework/CoreMedia";
     private const string LibSystem = "/usr/lib/libSystem.B.dylib";
     private const uint CurrentDeviceProperty = 2000;
     private const uint ChannelLayoutProperty = 19;
@@ -149,15 +147,6 @@ internal static unsafe partial class AudioOutputRedirection
         _ = AudioComponentInstanceDispose(unit);
     }
 
-    /// <summary>Converts a Core Audio host time to nanoseconds on the host clock.</summary>
-    /// <param name="hostTime">The host time in system units.</param>
-    /// <returns>The nanoseconds.</returns>
-    internal static long HostTimeToNanoseconds(ulong hostTime)
-    {
-        MediaTime time = CMClockMakeHostTimeFromSystemUnits(hostTime);
-        return checked((long)((Int128)time.Value * 1_000_000_000 / time.Timescale));
-    }
-
     /// <summary>Finds an audio component matching a description.</summary>
     /// <param name="component">The component to search after, or zero.</param>
     /// <param name="description">The description to match.</param>
@@ -215,9 +204,6 @@ internal static unsafe partial class AudioOutputRedirection
 
     [LibraryImport(AudioToolbox)]
     private static partial int AudioComponentGetDescription(nint component, out ComponentDescription description);
-
-    [LibraryImport(CoreMedia)]
-    private static partial MediaTime CMClockMakeHostTimeFromSystemUnits(ulong hostTime);
 
     [LibraryImport(LibSystem, EntryPoint = "_dyld_image_count")]
     private static partial uint DyldImageCount();
@@ -346,7 +332,7 @@ internal static unsafe partial class AudioOutputRedirection
         long completed = mixer?.Cycles ?? -1;
         long started = cycle?.CycleStarted ?? -1;
         string pulls = stream is null ? string.Empty : $" firstPull={stream.FirstPullCycle} lastPull={stream.LastPullCycle} firstSound={stream.FirstSoundCycle}@{stream.FirstSoundFrame} lastSound={stream.LastSoundCycle}@{stream.LastSoundFrameEnd}";
-        AudioDiagnostics.Note($"DENICE-ICPT-EVENT {what} unit=0x{unit:x} device={stream?.Device ?? 0} host={RecordingNative.HostNanoseconds()} completedCycles={completed} cycleInProgress={(started >= completed ? started : -1)}{pulls}");
+        AudioDiagnostics.Note($"DENICE-ICPT-EVENT {what} unit=0x{unit:x} device={stream?.Device ?? 0} host={Native.CoreMedia.Shared.HostNanoseconds()} completedCycles={completed} cycleInProgress={(started >= completed ? started : -1)}{pulls}");
 #endif
     }
 

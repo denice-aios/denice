@@ -2,7 +2,7 @@
 
 using System.Runtime.InteropServices;
 
-namespace Denice.CrossPlatform.MacOS.Recording;
+namespace Denice.CrossPlatform.MacOS.Native;
 
 /// <summary>Core Audio's interleaved 48 kHz stereo float PCM format.</summary>
 [StructLayout(LayoutKind.Sequential)]

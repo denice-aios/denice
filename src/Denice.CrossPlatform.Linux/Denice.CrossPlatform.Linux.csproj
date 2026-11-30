@@ -21,6 +21,9 @@
     <!-- The GPU, graphics and video-encode adapters (DN0104): this assembly keeps the logic and reaches them only
          through their interfaces. -->
     <ProjectReference Include="../Denice.CrossPlatform.Linux.Hardware/Denice.CrossPlatform.Linux.Hardware.csproj" />
+    <!-- The non-GPU native owners (the X11 display, DENICE's own PulseAudio client and the ALSA playback PCM): this
+         assembly reaches libX11, libpulse and libasound only through them. -->
+    <ProjectReference Include="../Denice.CrossPlatform.Linux.Native/Denice.CrossPlatform.Linux.Native.csproj" />
   </ItemGroup>
 
   <ItemGroup>

@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- The Linux native-owner assembly (core-layering design §2/§3, the owner table: "libX11 → IX11Display, libpulse and
+       libc gettimeofday → IPulseAudio, libasound → IAlsaPcm → Linux.Native"). It holds ONLY the non-GPU native owners the
+       per-OS Linux assembly reaches the operating system through: the X11 display and window calls (IX11Display), DENICE's
+       own PulseAudio client calls with the wall clock libpulse schedules on (IPulseAudio), and the ALSA playback PCM
+       (IAlsaPcm). Each owner is internal sealed with a private constructor and is handed out only as its interface; its
+       LibraryImport declarations are its own private members. The native owner table (DN0101) and DN0105 are enforced here
+       (NativeOwnerRollout's default), so a native use or unsafe code outside an owner class fails the build. Its calls need a
+       display and an audio server, so it is gated like the Linux hardware assembly: counted only on a run with the GPU
+       stage's device-backed coverage. It references nothing of the per-OS or hardware assemblies (the per-OS assembly
+       references this one). The [LibraryImport] source generator requires unsafe blocks. -->
+  <PropertyGroup>
+    <RootNamespace>Denice.CrossPlatform.Linux.Native</RootNamespace>
+    <AssemblyName>Denice.CrossPlatform.Linux.Native</AssemblyName>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+
+  <!-- The owners and their value types are internal: the per-OS assembly (the consumer) and the tests see them, nothing
+       else. Keyless in source; the signing target injects the public key on a signed build. -->
+  <ItemGroup>
+    <InternalsVisibleTo Include="Denice.CrossPlatform.Linux" />
+    <InternalsVisibleTo Include="Denice.CrossPlatform.Tests" />
+  </ItemGroup>
+
+</Project>

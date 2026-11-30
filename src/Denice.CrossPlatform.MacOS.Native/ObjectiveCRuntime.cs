@@ -133,6 +133,29 @@ internal sealed partial class ObjectiveCRuntime : IObjectiveCRuntime
         return RectMessageDirect(receiver, Required(selector));
     }
 
+    /// <inheritdoc />
+    public nint Protocol(string name) => GetProtocol(Required(name));
+
+    /// <inheritdoc />
+    public nint AllocateClass(nint superclass, string name) => AllocateClassPair(Required(superclass), Required(name), 0);
+
+    /// <inheritdoc />
+    public void RegisterClass(nint cls) => RegisterClassPair(Required(cls));
+
+    /// <inheritdoc />
+    public bool AddMethod(nint cls, nint selector, nint implementation, string types) =>
+        AddMethodNative(Required(cls), Required(selector), Required(implementation), Required(types)) != 0;
+
+    /// <inheritdoc />
+    public bool AddProtocol(nint cls, nint protocol) => AddProtocolNative(Required(cls), Required(protocol)) != 0;
+
+    /// <inheritdoc />
+    public void SendSuper(nint receiver, nint superclass, nint selector, nint argument)
+    {
+        var target = new SuperTarget(receiver, Required(superclass));
+        SuperMessage(ref target, Required(selector), argument);
+    }
+
     /// <summary>
     /// Releases a retained object for <see cref="RetainedObject"/>. A main-thread object released anywhere but the main
     /// thread (the finalizer thread, after an abandoned window) is handed to the main thread with
@@ -270,4 +293,42 @@ internal sealed partial class ObjectiveCRuntime : IObjectiveCRuntime
     [LibraryImport(Library, EntryPoint = "objc_msgSend")]
     [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
     private static partial CocoaRect RectMessageDirect(nint receiver, nint selector);
+
+    [LibraryImport(Library, EntryPoint = "objc_msgSendSuper")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    private static partial void SuperMessage(ref SuperTarget target, nint selector, nint argument);
+
+    [LibraryImport(Library, EntryPoint = "objc_getProtocol", StringMarshalling = StringMarshalling.Utf8)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    private static partial nint GetProtocol(string name);
+
+    [LibraryImport(Library, EntryPoint = "class_addProtocol")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    private static partial byte AddProtocolNative(nint cls, nint protocol);
+
+    [LibraryImport(Library, EntryPoint = "objc_allocateClassPair", StringMarshalling = StringMarshalling.Utf8)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    private static partial nint AllocateClassPair(nint superclass, string name, nuint extraBytes);
+
+    [LibraryImport(Library, EntryPoint = "objc_registerClassPair")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    private static partial void RegisterClassPair(nint cls);
+
+    [LibraryImport(Library, EntryPoint = "class_addMethod", StringMarshalling = StringMarshalling.Utf8)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    private static partial byte AddMethodNative(nint cls, nint selector, nint implementation, string types);
+
+    /// <summary>The <c>objc_super</c> record <c>objc_msgSendSuper</c> dispatches through.</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    private readonly struct SuperTarget
+    {
+        private readonly nint _receiver;
+        private readonly nint _superclass;
+
+        internal SuperTarget(nint receiver, nint superclass)
+        {
+            _receiver = receiver;
+            _superclass = superclass;
+        }
+    }
 }

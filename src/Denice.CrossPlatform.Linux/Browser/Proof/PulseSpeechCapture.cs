@@ -4,6 +4,7 @@ using System.Globalization;
 using System.Runtime.InteropServices;
 using Denice.CrossPlatform.Browser;
 using Denice.CrossPlatform.Failures;
+using Denice.CrossPlatform.Linux.Native;
 using Denice.Desktop;
 using Denice.Desktop.Audio;
 
@@ -20,6 +21,7 @@ namespace Denice.CrossPlatform.Linux.Browser;
 internal sealed unsafe partial class PulseSpeechCapture : IRedirectedSource, IDisposable
 {
     private const string SinkPrefix = "denice_speech_";
+    private static readonly IPulseAudio Pulse = PulseAudio.Shared;
     private readonly RedirectedRing _ring = new(MixerCore.SampleRate * 2) { PrebufferFrames = 960 };
     private readonly float[] _scratch = new float[MixerCore.SampleRate];
     private readonly PulseConnection _connection;
@@ -76,8 +78,8 @@ internal sealed unsafe partial class PulseSpeechCapture : IRedirectedSource, IDi
         {
             _connection.Locked(() =>
             {
-                _ = PulseNative.StreamDisconnect(_stream);
-                PulseNative.StreamUnref(_stream);
+                _ = Pulse.StreamDisconnect(_stream);
+                Pulse.StreamUnref(_stream);
             });
             _stream = 0;
         }
@@ -151,7 +153,7 @@ internal sealed unsafe partial class PulseSpeechCapture : IRedirectedSource, IDi
             }
         }
 
-        PulseNative.MainloopSignal(capture._connection.Mainloop, 0);
+        Pulse.MainloopSignal(capture._connection.Mainloop, 0);
     }
 
     [UnmanagedCallersOnly]
@@ -160,7 +162,7 @@ internal sealed unsafe partial class PulseSpeechCapture : IRedirectedSource, IDi
         if (GCHandle.FromIntPtr(userdata).Target is PulseSpeechCapture capture)
         {
             capture._module = index;
-            PulseNative.MainloopSignal(capture._connection.Mainloop, 0);
+            Pulse.MainloopSignal(capture._connection.Mainloop, 0);
         }
     }
 
@@ -221,13 +223,13 @@ internal sealed unsafe partial class PulseSpeechCapture : IRedirectedSource, IDi
         {
             _stream = _connection.NewStream("DENICE speech capture", 1);
             PulseNative.StreamSetReadCallback(_stream, (nint)(delegate* unmanaged<nint, nuint, nint, void>)&Captured, GCHandle.ToIntPtr(_self));
-            var attributes = new PulseNative.BufferAttributes { MaximumLength = uint.MaxValue, TargetLength = uint.MaxValue, Prebuffer = uint.MaxValue, MinimumRequest = uint.MaxValue, FragmentSize = 480 * 4 };
+            var attributes = new PulseBufferAttributes { MaximumLength = uint.MaxValue, TargetLength = uint.MaxValue, Prebuffer = uint.MaxValue, MinimumRequest = uint.MaxValue, FragmentSize = 480 * 4 };
             if (PulseNative.StreamConnectRecord(_stream, Sink + ".monitor", &attributes, PulseNative.AdjustLatency) < 0)
             {
                 throw new InvalidOperationException("The speech sink's monitor could not be recorded.");
             }
         });
-        _connection.WaitUntil(() => PulseNative.StreamGetState(_stream) == PulseNative.StreamReady, _clock, "the speech monitor stream");
+        _connection.WaitUntil(() => Pulse.StreamGetState(_stream) == PulseNative.StreamReady, _clock, "the speech monitor stream");
         AudioProofLog.Note($"recording {Sink}.monitor into the mixer");
     }
 

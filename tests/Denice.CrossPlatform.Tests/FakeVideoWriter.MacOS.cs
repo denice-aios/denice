@@ -1,6 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using Denice.CrossPlatform.MacOS.Hardware.Recording;
+using Denice.CrossPlatform.MacOS.Native;
 
 namespace Denice.CrossPlatform.Tests;
 
@@ -130,7 +131,7 @@ internal sealed class FakeVideoWriter : IVideoWriter
     {
         public bool IsReady => true;
 
-        public bool Append(nint sampleBuffer) => true;
+        public bool Append(RetainedObject sampleBuffer) => true;
 
         public void Finish()
         {

@@ -42,15 +42,15 @@ internal sealed partial class WindowsFileSystem
             var data = new WintrustData
             {
                 StructSize = (uint)Marshal.SizeOf<WintrustData>(),
-                UiChoice = WinTrustNativeMethods.UiNone,
-                RevocationChecks = WinTrustNativeMethods.RevokeNone,
-                UnionChoice = WinTrustNativeMethods.ChoiceFile,
+                UiChoice = UiNone,
+                RevocationChecks = RevokeNone,
+                UnionChoice = ChoiceFile,
                 File = file,
-                StateAction = WinTrustNativeMethods.StateActionVerify,
-                ProviderFlags = WinTrustNativeMethods.OfflineProviderFlags,
+                StateAction = StateActionVerify,
+                ProviderFlags = OfflineProviderFlags,
             };
-            Guid action = WinTrustNativeMethods.GenericVerifyV2;
-            int result = WinTrustNativeMethods.WinVerifyTrust(NoInteractiveUser, ref action, ref data);
+            Guid action = GenericVerifyV2;
+            int result = WinVerifyTrust(NoInteractiveUser, ref action, ref data);
             int lastError = Marshal.GetLastPInvokeError();
             try
             {
@@ -58,8 +58,8 @@ internal sealed partial class WindowsFileSystem
             }
             finally
             {
-                data.StateAction = WinTrustNativeMethods.StateActionClose;
-                _ = WinTrustNativeMethods.WinVerifyTrust(NoInteractiveUser, ref action, ref data);
+                data.StateAction = StateActionClose;
+                _ = WinVerifyTrust(NoInteractiveUser, ref action, ref data);
             }
         }
         finally
@@ -75,15 +75,15 @@ internal sealed partial class WindowsFileSystem
     private static CodeSignatureCheck JudgeAuthenticode(
         string path, int result, int lastError, IntPtr state, IReadOnlyCollection<string> pinned)
     {
-        if (result == WinTrustNativeMethods.NoSignature
-            && lastError is WinTrustNativeMethods.NoSignature
-                or WinTrustNativeMethods.SubjectFormUnknown
-                or WinTrustNativeMethods.ProviderUnknown)
+        if (result == NoSignature
+            && lastError is NoSignature
+                or SubjectFormUnknown
+                or ProviderUnknown)
         {
             return CodeSignatureVerdict.NotSigned(path);
         }
 
-        if (result is not (0 or WinTrustNativeMethods.UntrustedRoot or WinTrustNativeMethods.Chaining))
+        if (result is not (0 or UntrustedRoot or Chaining))
         {
             string code = result.ToString("X8", CultureInfo.InvariantCulture);
             string error = lastError.ToString("X8", CultureInfo.InvariantCulture);
@@ -103,13 +103,13 @@ internal sealed partial class WindowsFileSystem
     // the pointer size, so pCert and pbCertEncoded sit at offset IntPtr.Size and cbCertEncoded at 2 * IntPtr.Size.
     private static byte[]? LeafCertificate(IntPtr state)
     {
-        IntPtr providerData = WinTrustNativeMethods.WTHelperProvDataFromStateData(state);
+        IntPtr providerData = WTHelperProvDataFromStateData(state);
         IntPtr signer = providerData == IntPtr.Zero
             ? IntPtr.Zero
-            : WinTrustNativeMethods.WTHelperGetProvSignerFromChain(providerData, 0, 0, 0);
+            : WTHelperGetProvSignerFromChain(providerData, 0, 0, 0);
         IntPtr providerCertificate = signer == IntPtr.Zero
             ? IntPtr.Zero
-            : WinTrustNativeMethods.WTHelperGetProvCertFromChain(signer, 0);
+            : WTHelperGetProvCertFromChain(signer, 0);
         IntPtr context = providerCertificate == IntPtr.Zero
             ? IntPtr.Zero
             : Marshal.ReadIntPtr(providerCertificate, IntPtr.Size);

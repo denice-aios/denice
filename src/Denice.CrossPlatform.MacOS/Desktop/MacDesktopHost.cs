@@ -61,10 +61,10 @@ internal sealed class MacDesktopHost : IDesktopHost
         // The diagnostics build (DeniceAudioDiagnostics) reports the browser audio after CEF shutdown.
         MixerCore core = _audio.Core;
         string mixer = string.Create(System.Globalization.CultureInfo.InvariantCulture, $"cycles={core.Cycles}, last cycle frames={core.LastCycleFrames}, registered={core.RegisteredSources}, speech queued/mixed={core.SpeechFramesQueued}/{core.SpeechFramesMixed}, failure={core.Failure ?? "none"}");
-        MacNative.LogProof(MacNative.Text($"DENICE audio diagnostics after CefRuntime.Shutdown: {AudioOutputRedirection.Report}; speech: {SpeechRedirection.Report}; mixer: {mixer}; events: {AudioDiagnostics.Events}"));
+        MacNative.LogProof(Native.ObjectiveCRuntime.Shared.NewString($"DENICE audio diagnostics after CefRuntime.Shutdown: {AudioOutputRedirection.Report}; speech: {SpeechRedirection.Report}; mixer: {mixer}; events: {AudioDiagnostics.Events}"));
         foreach (string line in _redirection.Cycle.DescribeCycles(0, long.MaxValue))
         {
-            MacNative.LogProof(MacNative.Text(line));
+            MacNative.LogProof(Native.ObjectiveCRuntime.Shared.NewString(line));
         }
 #endif
         _audio.Dispose();

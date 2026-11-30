@@ -14,8 +14,9 @@
 #   the per-OS implementation          Denice.CrossPlatform.MacOS at 75% (osx-arm64) and a temporary 60.47% floor
 #                                      (osx-x64); Denice.CrossPlatform.Windows (win-*) at a temporary 55% floor;
 #                                      Denice.CrossPlatform.Linux (linux-*) at a temporary 40% floor.
-#   the per-OS native owners            Denice.CrossPlatform.Windows.Native (the Win32 window owner: user32, shcore) at 75%
-#                                      on win-x64 and win-arm64. It is not GPU code, so every Windows run measures it.
+#   the per-OS native owners            Denice.CrossPlatform.Windows.Native (the Win32 window, COM runtime and loaded-module
+#                                      owners: user32, shcore, ole32, kernel32 GetModuleHandleW) at 75% on win-x64 and
+#                                      win-arm64. It is not GPU code, so every Windows run measures it.
 #   the per-OS device-backed assemblies Denice.CrossPlatform.MacOS.Hardware (the GPU, GPU-window and video-encode
 #                                      adapters, Option A) and Denice.CrossPlatform.MacOS.Native (the Objective-C runtime,
 #                                      Core Foundation and native-memory owners the adapters call through), each at 75% on
@@ -28,6 +29,8 @@
 #                                      75% on linux-x64 ONLY when the same-target, same-tree T4 GPU run's hardware
 #                                      coverage is merged (--hardware); a linux-x64 gate without it, and every linux-arm64
 #                                      gate (no GPU runner), report it as NOT COUNTED.
+#                                      Denice.CrossPlatform.Linux.Native (the X11 display, PulseAudio and ALSA owners) is
+#                                      gated with it: its calls need the display and audio server only the GPU run has.
 # Temporary floors (Tim, 2026-11-29, approved as written): "enforce platform coverage floors Linux 40% both
 # architectures, Windows 55% both architectures; Mac and aggregate remain 75%. Remove branch-dependent NOT EVALUATED
 # exemptions so numeric gates are enforced." Restoring 75% per architecture is tracked in issue #19 (Linux) and
@@ -85,7 +88,7 @@ done
 # no, or with-hardware-report (counted only when a GPU run's hardware coverage is merged).
 MAC_DEVICE_BACKED=(Denice.CrossPlatform.MacOS.Hardware Denice.CrossPlatform.MacOS.Native)
 WINDOWS_DEVICE_BACKED=(Denice.CrossPlatform.Windows.Hardware)
-LINUX_DEVICE_BACKED=(Denice.CrossPlatform.Linux.Hardware)
+LINUX_DEVICE_BACKED=(Denice.CrossPlatform.Linux.Hardware Denice.CrossPlatform.Linux.Native)
 # The Windows native-owner assembly: not device-backed, so counted at 75% on every Windows target (OWNER_NATIVE).
 WINDOWS_OWNER_NATIVE=Denice.CrossPlatform.Windows.Native
 HARDWARE="" HARDWARE_MIN=$MIN HARDWARE_COUNTED=no OWNER_NATIVE=""

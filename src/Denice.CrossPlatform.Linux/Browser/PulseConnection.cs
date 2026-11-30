@@ -1,6 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System.Runtime.InteropServices;
+using Denice.CrossPlatform.Linux.Native;
 using Denice.Desktop.Audio;
 
 namespace Denice.CrossPlatform.Linux.Browser;
@@ -21,6 +22,7 @@ internal sealed unsafe partial class PulseConnection : IDisposable
 
     /// <summary>PA_CONTEXT_TERMINATED.</summary>
     private const int ContextTerminated = 6;
+    private static readonly IPulseAudio Pulse = PulseAudio.Shared;
 
     private bool _disposed;
 
@@ -50,11 +52,11 @@ internal sealed unsafe partial class PulseConnection : IDisposable
         _disposed = true;
         Locked(() =>
         {
-            PulseNative.ContextDisconnect(Context);
-            PulseNative.ContextUnref(Context);
+            Pulse.ContextDisconnect(Context);
+            Pulse.ContextUnref(Context);
         });
-        PulseNative.MainloopStop(Mainloop);
-        PulseNative.MainloopFree(Mainloop);
+        Pulse.MainloopStop(Mainloop);
+        Pulse.MainloopFree(Mainloop);
     }
 
     /// <summary>
@@ -71,19 +73,19 @@ internal sealed unsafe partial class PulseConnection : IDisposable
         nint mainloop;
         try
         {
-            mainloop = PulseNative.MainloopNew();
+            mainloop = Pulse.MainloopNew();
         }
         catch (DllNotFoundException)
         {
             return null;
         }
 
-        nint context = PulseNative.ContextNew(PulseNative.MainloopGetApi(mainloop), name);
-        PulseNative.ContextSetStateCallback(context, SignalCallback, mainloop);
-        if (PulseNative.ContextConnect(context, 0, NoAutospawn, 0) < 0 || PulseNative.MainloopStart(mainloop) < 0)
+        nint context = Pulse.ContextNew(Pulse.MainloopGetApi(mainloop), name);
+        Pulse.ContextSetStateCallback(context, SignalCallback, mainloop);
+        if (Pulse.ContextConnect(context, 0, NoAutospawn, 0) < 0 || Pulse.MainloopStart(mainloop) < 0)
         {
-            PulseNative.ContextUnref(context);
-            PulseNative.MainloopFree(mainloop);
+            Pulse.ContextUnref(context);
+            Pulse.MainloopFree(mainloop);
             return null;
         }
 
@@ -94,7 +96,7 @@ internal sealed unsafe partial class PulseConnection : IDisposable
             connection.WaitUntil(
                 () =>
                 {
-                    state = PulseNative.ContextGetState(context);
+                    state = Pulse.ContextGetState(context);
                     return Classify(state) != ServerAnswer.Pending;
                 },
                 clock,
@@ -130,9 +132,9 @@ internal sealed unsafe partial class PulseConnection : IDisposable
     /// <returns>The stream.</returns>
     internal nint NewStream(string name, byte channels)
     {
-        var spec = new PulseNative.SampleSpec { Format = PulsePlaybackStream.Float32, Rate = MixerCore.SampleRate, Channels = channels };
-        nint stream = PulseNative.StreamNew(Context, name, &spec, 0);
-        PulseNative.StreamSetStateCallback(stream, SignalCallback, Mainloop);
+        var spec = new PulseSampleSpec { Format = PulsePlaybackStream.Float32, Rate = MixerCore.SampleRate, Channels = channels };
+        nint stream = Pulse.StreamNew(Context, name, in spec);
+        Pulse.StreamSetStateCallback(stream, SignalCallback, Mainloop);
         return stream;
     }
 
@@ -141,14 +143,14 @@ internal sealed unsafe partial class PulseConnection : IDisposable
     internal void Locked(Action work)
     {
         ArgumentNullException.ThrowIfNull(work);
-        PulseNative.MainloopLock(Mainloop);
+        Pulse.MainloopLock(Mainloop);
         try
         {
             work();
         }
         finally
         {
-            PulseNative.MainloopUnlock(Mainloop);
+            Pulse.MainloopUnlock(Mainloop);
         }
     }
 
@@ -180,5 +182,5 @@ internal sealed unsafe partial class PulseConnection : IDisposable
     }
 
     [UnmanagedCallersOnly]
-    private static void Signal(nint source, nint mainloop) => PulseNative.MainloopSignal(mainloop, 0);
+    private static void Signal(nint source, nint mainloop) => Pulse.MainloopSignal(mainloop, 0);
 }

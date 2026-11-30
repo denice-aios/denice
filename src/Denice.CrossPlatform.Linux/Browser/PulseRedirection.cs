@@ -2,6 +2,7 @@
 
 using System.Runtime.InteropServices;
 using Denice.CrossPlatform.Browser;
+using Denice.CrossPlatform.Linux.Native;
 using Denice.Desktop;
 using Denice.Desktop.Audio;
 
@@ -24,6 +25,7 @@ internal static unsafe partial class PulseRedirection
     private const uint InvalidIndex = uint.MaxValue;
     private const uint StartCorked = 0x1;
     private const ulong RequestPeriodMicroseconds = 2500;
+    private static readonly IPulseAudio Pulse = PulseAudio.Shared;
     private static readonly Lock Gate = new();
     private static readonly Dictionary<nint, PulsePlaybackStream> Playback = [];
     private static readonly Dictionary<nint, PendingStream> Pending = [];
@@ -497,9 +499,9 @@ internal static unsafe partial class PulseRedirection
         }
 
         // pa_mainloop_api: userdata, io_new, io_enable, io_free, io_set_destroy, time_new (40), time_restart (48), time_free (56).
-        PulseNative.TimeValue due = PulseNative.Now();
+        PulseTimeValue due = Pulse.Now(0);
         nint timeNew = *(nint*)(playback.Api + 40);
-        playback.TimeEvent = ((delegate* unmanaged<nint, PulseNative.TimeValue*, nint, nint, nint>)timeNew)(playback.Api, &due, (nint)(delegate* unmanaged<nint, nint, PulseNative.TimeValue*, nint, void>)&TimerFired, playback.Context);
+        playback.TimeEvent = ((delegate* unmanaged<nint, PulseTimeValue*, nint, nint, nint>)timeNew)(playback.Api, &due, (nint)(delegate* unmanaged<nint, nint, PulseTimeValue*, nint, void>)&TimerFired, playback.Context);
     }
 
     private static void StopTimer(PulsePlaybackStream playback)
@@ -514,7 +516,7 @@ internal static unsafe partial class PulseRedirection
     }
 
     [UnmanagedCallersOnly]
-    private static void TimerFired(nint api, nint timeEvent, PulseNative.TimeValue* time, nint userdata)
+    private static void TimerFired(nint api, nint timeEvent, PulseTimeValue* time, nint userdata)
     {
         try
         {
@@ -524,8 +526,8 @@ internal static unsafe partial class PulseRedirection
             }
 
             playback.ServiceRequests();
-            PulseNative.TimeValue next = PulseNative.Now(RequestPeriodMicroseconds);
-            ((delegate* unmanaged<nint, PulseNative.TimeValue*, void>)(*(nint*)(api + 48)))(timeEvent, &next);
+            PulseTimeValue next = Pulse.Now(RequestPeriodMicroseconds);
+            ((delegate* unmanaged<nint, PulseTimeValue*, void>)(*(nint*)(api + 48)))(timeEvent, &next);
         }
         catch (Exception error) when (Record(error))
         {

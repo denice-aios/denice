@@ -74,7 +74,7 @@ internal sealed unsafe class WindowsWindow : IDisposable
     {
         ArgumentNullException.ThrowIfNull(failures);
         EnsurePhysicalCoordinates();
-        nint instance = WindowNative.Module(null);
+        nint instance = WindowsImagePatcher.Shared.FindModule(null);
         if (!_classRegistered)
         {
             // A registered class is process-owned and reused by subsequent windows.

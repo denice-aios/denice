@@ -3,6 +3,7 @@
 using Denice.Abstractions.Contracts;
 using Denice.CrossPlatform.MacOS.Browser;
 using Denice.CrossPlatform.MacOS.Desktop;
+using Denice.CrossPlatform.MacOS.Native;
 using Denice.Desktop.Audio;
 using Denice.Desktop.Browser;
 using Xunit;
@@ -96,20 +97,20 @@ internal static class BrowserAudioFixture
         while (!done() && clock.GetElapsedTime(start) < limit)
         {
             // The main dispatch queue, where AVFoundation delivers rendered speech, drains while the run loop runs.
-            nint pool = MacNative.Call(MacNative.Class("NSAutoreleasePool"), "new");
+            nint pool = ObjectiveCRuntime.Shared.Call(ObjectiveCRuntime.Shared.Class("NSAutoreleasePool"), "new");
             try
             {
                 nint evt = MacApplication.NextEvent(app);
                 if (evt != 0)
                 {
-                    _ = MacNative.Call(app, "sendEvent:", evt);
+                    _ = ObjectiveCRuntime.Shared.Call(app, "sendEvent:", evt);
                 }
 
                 browser.Pump();
             }
             finally
             {
-                MacNative.Release(pool);
+                ObjectiveCRuntime.Shared.Release(pool);
             }
 
             Task.Delay(TimeSpan.FromMilliseconds(2), clock).GetAwaiter().GetResult();

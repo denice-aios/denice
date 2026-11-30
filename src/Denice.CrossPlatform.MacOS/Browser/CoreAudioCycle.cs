@@ -2,6 +2,7 @@
 
 using System.Runtime.InteropServices;
 using Denice.CrossPlatform.Browser;
+using Denice.CrossPlatform.MacOS.Native;
 using Denice.Desktop.Audio;
 
 namespace Denice.CrossPlatform.MacOS.Browser;
@@ -39,11 +40,11 @@ internal sealed unsafe class CoreAudioCycle
         Timestamp = timestamp;
         float* left = (float*)Marshal.ReadIntPtr(bufferList + 8 + 8);
         float* right = (float*)Marshal.ReadIntPtr(bufferList + 8 + 16 + 8);
-        long host = AudioOutputRedirection.HostTimeToNanoseconds(*(ulong*)(timestamp + 8));
+        long host = CoreMedia.Shared.HostTimeToNanoseconds(*(ulong*)(timestamp + 8));
 #if DENICE_AUDIO_DIAGNOSTICS
         long cycle = Interlocked.Increment(ref _cycles) - 1;
         int slot = (int)(cycle % CycleRingSize);
-        _cycleCallback[slot] = Recording.RecordingNative.HostNanoseconds();
+        _cycleCallback[slot] = CoreMedia.Shared.HostNanoseconds();
         Interlocked.Exchange(ref _cycleStarted, cycle);
         _cycleHost[slot] = host;
         _cycleFrames[slot] = frames;

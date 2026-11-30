@@ -31,7 +31,7 @@ public class MacNativeOwnerRowsTests
     private const string OwnerInterfaces = """
         namespace Denice.CrossPlatform.MacOS.Hardware.Desktop { public interface IMetalWindow { } }
         namespace Denice.CrossPlatform.MacOS.Hardware.Recording { public interface IVideoWriter { } public interface IPixelBuffer { } }
-        namespace Denice.CrossPlatform.MacOS.Native { public interface IObjectiveCRuntime { } public interface ICoreFoundation { } public interface INativeMemory { } }
+        namespace Denice.CrossPlatform.MacOS.Native { public interface IObjectiveCRuntime { } public interface ICoreFoundation { } public interface INativeMemory { } public interface ICoreMedia { } }
         """;
 
     [Theory]
@@ -40,6 +40,9 @@ public class MacNativeOwnerRowsTests
     [InlineData(NativeOwners.LibObjC, "", Native, "IObjectiveCRuntime")]
     [InlineData(NativeOwners.CoreFoundation, "CFRelease", Native, "ICoreFoundation")]
     [InlineData(NativeOwners.LibSystem, "memmove", Native, "INativeMemory")]
+    [InlineData(NativeOwners.CoreMedia, "CMClockGetHostTimeClock", Native, "ICoreMedia")]
+    [InlineData(NativeOwners.CoreMedia, "CMSampleBufferCreateReady", Native, "ICoreMedia")]
+    [InlineData(NativeOwners.LibObjC, "objc_msgSendSuper", Native, "IObjectiveCRuntime")]
     [InlineData(NativeOwners.Metal, "MTLCreateSystemDefaultDevice", Desktop, "IMetalWindow")]
     [InlineData(NativeOwners.QuartzCore, "", Desktop, "IMetalWindow")]
     [InlineData(NativeOwners.IOSurface, "", Desktop, "IMetalWindow")]
@@ -103,8 +106,6 @@ public class MacNativeOwnerRowsTests
     }
 
     [Theory]
-    [InlineData(NativeOwners.LibObjC, "objc_msgSend", PerOs + ".Desktop")]
-    [InlineData(NativeOwners.LibSystem, "memmove", PerOs + ".Desktop")]
     [InlineData("/System/Library/Frameworks/AudioToolbox.framework/AudioToolbox", "AudioOutputUnitStart", PerOs + ".Browser")]
     [InlineData("/System/Library/Frameworks/Foundation.framework/Foundation", "NSLog", PerOs + ".Desktop")]
     public async Task TheHardwareAssembly_NoLongerInheritsThePerOsLists(string library, string entryPoint, string perOsArea)
@@ -117,6 +118,20 @@ public class MacNativeOwnerRowsTests
         Assert.False(CrossPlatformBoundary.IsOsLibrary(Hardware));
         Assert.False(CrossPlatformBoundary.IsOsLibrary(Native));
         Assert.True(CrossPlatformBoundary.IsOsLibrary(PerOs));
+    }
+
+    [Theory]
+    [InlineData(NativeOwners.LibObjC, "objc_msgSend", PerOs + ".Desktop")]
+    [InlineData(NativeOwners.LibSystem, "memmove", PerOs + ".Desktop")]
+    [InlineData(NativeOwners.CoreMedia, "CMClockGetTime", PerOs + ".Recording")]
+    [InlineData(NativeOwners.CoreFoundation, "CFRelease", PerOs + ".Recording")]
+    public async Task AnOwnedLibrary_InThePerOsAssembly_IsRefused(string library, string entryPoint, string perOsArea)
+    {
+        // The per-OS library is not enforced yet, but its DesktopNativeInterop list no longer names these: they go through
+        // their owners in Denice.CrossPlatform.MacOS.Native.
+        Diagnostic diagnostic = Assert.Single(await AnalyzerRunner.RunAsync<OsDivergentFilesystemOnlyInCrossPlatformAnalyzer>(Import(perOsArea, string.Empty, library, entryPoint), PerOs));
+
+        Assert.Equal(OsDivergentFilesystemOnlyInCrossPlatformAnalyzer.DiagnosticId, diagnostic.Id);
     }
 
     [Fact]

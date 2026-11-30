@@ -3,6 +3,7 @@
 using System.Runtime.InteropServices;
 using Denice.CrossPlatform.Browser;
 using Denice.CrossPlatform.Linux.Browser;
+using Denice.CrossPlatform.Linux.Native;
 using Denice.Desktop.Audio;
 using Xunit;
 
@@ -41,8 +42,8 @@ public sealed unsafe class PulseRedirectionTests : IDisposable
         realCalls = realUnrefs = realConnects = stateCallbacks = successCallbacks = timerRestarts = timerFrees = rampIndex = 0;
         timerCallback = timerUserdata = 0;
         reportedRate = 0;
-        *(nint*)(_api + 40) = (nint)(delegate* unmanaged<nint, PulseNative.TimeValue*, nint, nint, nint>)&TimeNew;
-        *(nint*)(_api + 48) = (nint)(delegate* unmanaged<nint, PulseNative.TimeValue*, void>)&TimeRestart;
+        *(nint*)(_api + 40) = (nint)(delegate* unmanaged<nint, PulseTimeValue*, nint, nint, nint>)&TimeNew;
+        *(nint*)(_api + 48) = (nint)(delegate* unmanaged<nint, PulseTimeValue*, void>)&TimeRestart;
         *(nint*)(_api + 56) = (nint)(delegate* unmanaged<nint, void>)&TimeFree;
         PulseRedirection.UseMixer(_core);
         Remember("pa_context_new", (nint)(delegate* unmanaged<nint, nint, nint>)&RealContextNew);
@@ -240,13 +241,13 @@ public sealed unsafe class PulseRedirectionTests : IDisposable
     [Fact]
     public void PulseTimeValue_AddsMicrosecondsAcrossTheSecondBoundary()
     {
-        var time = new PulseNative.TimeValue { Seconds = 10, Microseconds = 999_000 };
+        var time = new PulseTimeValue { Seconds = 10, Microseconds = 999_000 };
 
-        PulseNative.TimeValue later = time.Add(2500);
+        PulseTimeValue later = time.Add(2500);
 
         Assert.Equal(11, later.Seconds);
         Assert.Equal(1500, later.Microseconds);
-        Assert.InRange(PulseNative.Now().Seconds, 1_700_000_000, long.MaxValue);
+        Assert.InRange(PulseAudio.Shared.Now(0).Seconds, 1_700_000_000, long.MaxValue);
     }
 
     private static float Ramp(int index) => index * 1e-4f;
@@ -286,7 +287,7 @@ public sealed unsafe class PulseRedirectionTests : IDisposable
     }
 
     [UnmanagedCallersOnly]
-    private static nint TimeNew(nint api, PulseNative.TimeValue* due, nint callback, nint userdata)
+    private static nint TimeNew(nint api, PulseTimeValue* due, nint callback, nint userdata)
     {
         timerCallback = callback;
         timerUserdata = userdata;
@@ -294,7 +295,7 @@ public sealed unsafe class PulseRedirectionTests : IDisposable
     }
 
     [UnmanagedCallersOnly]
-    private static void TimeRestart(nint timeEvent, PulseNative.TimeValue* due) => timerRestarts++;
+    private static void TimeRestart(nint timeEvent, PulseTimeValue* due) => timerRestarts++;
 
     [UnmanagedCallersOnly]
     private static void TimeFree(nint timeEvent) => timerFrees++;
@@ -395,7 +396,7 @@ public sealed unsafe class PulseRedirectionTests : IDisposable
             : ((delegate* unmanaged<nint, nint, nint, nint, nint>)Replacement("pa_stream_new"))(context, (nint)name, (nint)spec, 0);
     }
 
-    private void FireTimer() => ((delegate* unmanaged<nint, nint, PulseNative.TimeValue*, nint, void>)timerCallback)(_api, 0xE000, null, timerUserdata);
+    private void FireTimer() => ((delegate* unmanaged<nint, nint, PulseTimeValue*, nint, void>)timerCallback)(_api, 0xE000, null, timerUserdata);
 
     private nint NewContext()
     {

@@ -149,6 +149,7 @@
     <Compile Remove="WindowsVideoConverterTests.Windows.cs" />
     <Compile Remove="WindowsVideoEncoderTests.Windows.cs" />
     <Compile Remove="Win32WindowTests.Windows.cs" />
+    <Compile Remove="WindowsNativeOwnersTests.Windows.cs" />
   </ItemGroup>
 
   <!-- The pure pieces of the Windows browser audio (production-audio-core) have no native call; where the referenced

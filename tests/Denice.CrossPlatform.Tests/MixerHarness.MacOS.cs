@@ -1,6 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using Denice.CrossPlatform.MacOS.Browser;
+using Denice.CrossPlatform.MacOS.Native;
 using Denice.Desktop.Audio;
 
 namespace Denice.CrossPlatform.Tests;
@@ -65,7 +66,7 @@ internal static partial class MixerHarness
         internal void Render(CoreAudioCycle cycle, IMixerRender render, float[] left, float[] right, long hostNanoseconds)
         {
             // mHostTime is in host ticks; one host-time conversion of a known tick count gives the ratio back.
-            double nanosecondsPerTick = AudioOutputRedirection.HostTimeToNanoseconds(1_000_000_000) / 1e9;
+            double nanosecondsPerTick = CoreMedia.Shared.HostTimeToNanoseconds(1_000_000_000) / 1e9;
             fixed (byte* timestamp = _timestamp)
             {
                 fixed (byte* list = _bufferList)

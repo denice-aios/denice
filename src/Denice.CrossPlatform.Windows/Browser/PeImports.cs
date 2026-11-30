@@ -2,6 +2,7 @@
 
 using System.Runtime.InteropServices;
 using Denice.CrossPlatform.Browser;
+using Denice.CrossPlatform.Windows.Native;
 
 namespace Denice.CrossPlatform.Windows.Browser;
 
@@ -36,7 +37,7 @@ internal sealed unsafe partial class PeImports
     /// <returns>The slots.</returns>
     internal static PeImports Find(string moduleName)
     {
-        nint module = GetModuleHandle(moduleName);
+        nint module = WindowsImagePatcher.Shared.FindModule(moduleName);
         if (module == 0)
         {
             throw new InvalidOperationException(moduleName + " is not loaded.");
@@ -81,9 +82,6 @@ internal sealed unsafe partial class PeImports
         AudioTrace.Note($"patched {key} slot 0x{slot:x} (was 0x{original:x}, unresolved delay-load thunk={_table.IsInside(Module, original)})");
         return original;
     }
-
-    [LibraryImport("kernel32", EntryPoint = "GetModuleHandleW", StringMarshalling = StringMarshalling.Utf16)]
-    private static partial nint GetModuleHandle(string name);
 
     [LibraryImport("kernel32", EntryPoint = "VirtualProtect")]
     private static partial int VirtualProtect(nint address, nuint size, uint protection, uint* previous);

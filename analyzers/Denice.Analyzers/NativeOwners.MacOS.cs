@@ -29,6 +29,9 @@ internal static partial class NativeOwners
     /// <summary>The AppKit framework.</summary>
     internal const string AppKit = Frameworks + "AppKit.framework/AppKit";
 
+    /// <summary>The Core Media framework.</summary>
+    internal const string CoreMedia = Frameworks + "CoreMedia.framework/CoreMedia";
+
     /// <summary>The Core Video framework.</summary>
     internal const string CoreVideo = Frameworks + "CoreVideo.framework/CoreVideo";
 
@@ -41,8 +44,9 @@ internal static partial class NativeOwners
     private const string RecordingNamespace = CrossPlatformBoundary.MacOsHardwareName + ".Recording";
 
     // Each library (or umbrella-library symbol family) has one owner. Denice.CrossPlatform.MacOS itself is not enforced
-    // yet (NativeOwnerRollout): it keeps DesktopNativeInterop, and its own libobjc/Core Foundation imports move onto these
-    // owners in step 10. A family's symbols are the entry points, exported constants or Objective-C classes of that family.
+    // yet (NativeOwnerRollout): its Objective-C runtime, Core Foundation and Core Media calls go through these owners, and
+    // it keeps DesktopNativeInterop only for what still needs unsafe code (AudioToolbox, the dyld walk and vm_protect)
+    // until the S6640 decision. A family's symbols are the entry points, exported constants or Objective-C classes of that family.
     // The rows are built inside the method, not in static fields: the production Table is a static initializer in another
     // partial file, and static initializers of different partial files run in no defined order.
     private static ImmutableArray<NativeOwnerEntry> MacOsEntries()
@@ -64,6 +68,7 @@ internal static partial class NativeOwners
             NativeOwnerEntry.WholeLibrary(LibObjC, objectiveCRuntime),
             NativeOwnerEntry.WholeLibrary(CoreFoundation, coreFoundation),
             NativeOwnerEntry.Family(LibSystem, nativeMemory, "memmove"),
+            NativeOwnerEntry.WholeLibrary(CoreMedia, OwnerRow.Of(NativeNamespace, "ICoreMedia", inMacOsNative)),
             NativeOwnerEntry.WholeLibrary(Metal, metalWindow),
             NativeOwnerEntry.WholeLibrary(QuartzCore, metalWindow),
             NativeOwnerEntry.WholeLibrary(IOSurface, metalWindow),

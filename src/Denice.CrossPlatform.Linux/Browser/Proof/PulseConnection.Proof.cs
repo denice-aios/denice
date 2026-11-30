@@ -33,5 +33,5 @@ internal sealed unsafe partial class PulseConnection
     }
 
     [UnmanagedCallersOnly]
-    private static void Succeeded(nint source, int success, nint mainloop) => PulseNative.MainloopSignal(mainloop, 0);
+    private static void Succeeded(nint source, int success, nint mainloop) => Pulse.MainloopSignal(mainloop, 0);
 }

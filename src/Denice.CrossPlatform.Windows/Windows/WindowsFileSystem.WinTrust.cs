@@ -12,7 +12,7 @@ namespace Denice.CrossPlatform.Windows;
 /// <c>BOOL</c> is <see cref="int"/>, and the two structures are blittable — and binds with a System32-only search path.
 /// Native interop lives ONLY in per-OS impl assemblies.
 /// </summary>
-internal static partial class WinTrustNativeMethods
+internal sealed partial class WindowsFileSystem
 {
     /// <summary>WTD_UI_NONE: never show UI.</summary>
     internal const uint UiNone = 2;

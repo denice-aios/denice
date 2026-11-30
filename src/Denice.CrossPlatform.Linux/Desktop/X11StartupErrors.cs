@@ -4,6 +4,7 @@ using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Runtime.InteropServices;
 using Denice.CrossPlatform.Failures;
+using Denice.CrossPlatform.Linux.Native;
 using Denice.Desktop;
 
 namespace Denice.CrossPlatform.Linux.Desktop;
@@ -13,6 +14,7 @@ namespace Denice.CrossPlatform.Linux.Desktop;
 [SuppressMessage("Security", "S6640", Justification = "The Xlib error callback uses the published LP64 XErrorEvent ABI.")]
 internal sealed unsafe class X11StartupErrors : IDisposable
 {
+    private static readonly IX11Display X11 = X11Display.Shared;
     private static readonly object Gate = new();
     private static X11StartupErrors? _active;
     private readonly nint _display;
@@ -55,7 +57,7 @@ internal sealed unsafe class X11StartupErrors : IDisposable
         try
         {
             _active = scope;
-            scope._previous = X11Native.SetErrorHandler((nint)(delegate* unmanaged<nint, nint, int>)&OnError);
+            scope._previous = X11.SetErrorHandler((nint)(delegate* unmanaged<nint, nint, int>)&OnError);
             return scope;
         }
         catch
@@ -69,7 +71,7 @@ internal sealed unsafe class X11StartupErrors : IDisposable
     /// <summary>Drains asynchronous protocol errors while the startup callback is installed.</summary>
     internal void Complete()
     {
-        _ = X11Native.Sync(_display, 0);
+        _ = X11.Sync(_display);
         if (_error != 0)
         {
             throw new InvalidOperationException(string.Create(CultureInfo.InvariantCulture, $"X11 rejected desktop startup with protocol error {_error}."));
@@ -78,7 +80,7 @@ internal sealed unsafe class X11StartupErrors : IDisposable
 
     private static void End(X11StartupErrors scope)
     {
-        _ = X11Native.SetErrorHandler(scope._previous);
+        _ = X11.SetErrorHandler(scope._previous);
         _active = null;
         Monitor.Exit(Gate);
     }
