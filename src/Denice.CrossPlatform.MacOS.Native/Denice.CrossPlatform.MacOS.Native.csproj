@@ -2,9 +2,11 @@
 
   <!-- The macOS native-owner assembly (core-layering design §2/§3; Tim: "Yes, bottle them up using best practices" and
        the owner table: "Each native library maps to one owner interface in one assembly, and only that owner may call
-       it"). It holds ONLY the non-GPU native owners the hardware assembly reaches the operating system through: the
-       Objective-C runtime (IObjectiveCRuntime), Core Foundation (ICoreFoundation) and native-to-native memory copies
-       (INativeMemory). Each owner is internal sealed with a private constructor and is handed out only as its interface;
+       it"). It holds ONLY the non-GPU native owners the hardware and per-OS assemblies reach the operating system
+       through: the Objective-C runtime (IObjectiveCRuntime), Core Foundation (ICoreFoundation), Core Media (ICoreMedia),
+       native-to-native memory copies (INativeMemory), AudioToolbox (IAudioToolbox), the loaded-image patcher
+       (IImagePatcher), the AVSpeechSynthesizer hook (ISpeechSynthesizerHook) and the Cocoa application
+       (IAppKitApplication). Every unsafe construct of the macOS assemblies lives in these owners (DN0105). Each owner is internal sealed with a private constructor and is handed out only as its interface;
        its LibraryImport declarations are its own private members. The native owner table (DN0101) and DN0105 are enforced
        here (NativeOwnerRollout), so a native use or unsafe code outside an owner class fails the build. It references
        nothing of the per-OS or hardware assemblies (they reference this one). The [LibraryImport] source generator

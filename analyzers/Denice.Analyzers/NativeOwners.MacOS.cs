@@ -41,38 +41,70 @@ internal static partial class NativeOwners
     /// <summary>The Foundation framework.</summary>
     internal const string Foundation = Frameworks + "Foundation.framework/Foundation";
 
+    /// <summary>The AudioToolbox framework.</summary>
+    internal const string AudioToolbox = Frameworks + "AudioToolbox.framework/AudioToolbox";
+
+    /// <summary>The AVFAudio framework (the audio half of AVFoundation, home of the <c>AVSpeech*</c> classes).</summary>
+    internal const string AVFAudio = Frameworks + "AVFAudio.framework/AVFAudio";
+
+    /// <summary>The Security framework.</summary>
+    internal const string Security = Frameworks + "Security.framework/Security";
+
     private const string Frameworks = "/System/Library/Frameworks/";
     private const string NativeNamespace = CrossPlatformBoundary.MacOsNativeName;
     private const string DesktopNamespace = CrossPlatformBoundary.MacOsHardwareName + ".Desktop";
     private const string RecordingNamespace = CrossPlatformBoundary.MacOsHardwareName + ".Recording";
 
-    // Each library (or umbrella-library symbol family) has one owner. Denice.CrossPlatform.MacOS itself is not enforced
-    // yet (NativeOwnerRollout): its Objective-C runtime, Core Foundation and Core Media calls go through these owners, and
-    // it keeps DesktopNativeInterop only for what still needs unsafe code (AudioToolbox, the dyld walk and vm_protect)
-    // until the S6640 decision. A family's symbols are the entry points, exported constants or Objective-C classes of that family.
-    // The rows are built inside the method, not in static fields: the production Table is a static initializer in another
-    // partial file, and static initializers of different partial files run in no defined order.
-    private static ImmutableArray<NativeOwnerEntry> MacOsEntries()
+    // Each library (or umbrella-library symbol family) has one owner. Denice.CrossPlatform.MacOS is enforced (step 10): its
+    // unsafe code (the AUHAL and converter callbacks, the CEF image's GOT rewrite, the AVSpeechSynthesizer hook and the
+    // CEF-protocol application class) lives in the owners of Denice.CrossPlatform.MacOS.Native, and the code-signature
+    // check and the case query are the macOS IPosixVariant's own Security and libc pathconf calls (the OS half of the
+    // file system's owner, step 13). A family's symbols are the entry points, exported constants or Objective-C classes
+    // of that family. The rows are built inside the method, not in static fields: the production Table is a static
+    // initializer in another partial file, and static initializers of different partial files run in no defined order.
+    private static ImmutableArray<NativeOwnerEntry> MacOsEntries() => MacOsNativeEntries().AddRange(MacOsHardwareEntries());
+
+    // Denice.CrossPlatform.MacOS.Native: the non-GPU owners the per-OS and hardware assemblies reach the operating system
+    // through; and Denice.CrossPlatform.MacOS: the OS half of the shared POSIX file system's owner.
+    private static ImmutableArray<NativeOwnerEntry> MacOsNativeEntries()
     {
         Func<Compilation, bool> inMacOsNative = OwnerClass.InAssembly(CrossPlatformBoundary.MacOsNativeName);
-        Func<Compilation, bool> inMacOsHardware = OwnerClass.InAssembly(CrossPlatformBoundary.MacOsHardwareName);
-
-        // Denice.CrossPlatform.MacOS.Native: the non-GPU owners the hardware assembly reaches the operating system through.
         OwnerRow objectiveCRuntime = OwnerRow.Of(NativeNamespace, "IObjectiveCRuntime", inMacOsNative);
-        OwnerRow coreFoundation = OwnerRow.Of(NativeNamespace, "ICoreFoundation", inMacOsNative);
-        OwnerRow nativeMemory = OwnerRow.Of(NativeNamespace, "INativeMemory", inMacOsNative);
+        OwnerRow posixVariant = OwnerRow.Of(
+            CrossPlatformBoundary.PosixName, CrossPlatformBoundary.PosixVariantName, OwnerClass.InAssembly(CrossPlatformBoundary.MacOsName));
 
-        // Denice.CrossPlatform.MacOS.Hardware: the GPU window and the video writer (DN0104's macOS libraries).
+        return ImmutableArray.Create(
+            NativeOwnerEntry.WholeLibrary(LibObjC, objectiveCRuntime),
+            NativeOwnerEntry.WholeLibrary(CoreFoundation, OwnerRow.Of(NativeNamespace, "ICoreFoundation", inMacOsNative)),
+            NativeOwnerEntry.Family(LibSystem, OwnerRow.Of(NativeNamespace, "INativeMemory", inMacOsNative), "memmove"),
+            NativeOwnerEntry.Family(LibSystem, objectiveCRuntime, "free", "_NSConcreteGlobalBlock"),
+            NativeOwnerEntry.Family(
+                LibSystem,
+                OwnerRow.Of(NativeNamespace, "IImagePatcher", inMacOsNative),
+                "_dyld_image_count",
+                "_dyld_get_image_name",
+                "_dyld_get_image_header",
+                "_dyld_get_image_vmaddr_slide",
+                "vm_protect",
+                "mach_task_self_"),
+            NativeOwnerEntry.Family(Foundation, objectiveCRuntime, "NSLog"),
+            NativeOwnerEntry.WholeLibrary(CoreMedia, OwnerRow.Of(NativeNamespace, "ICoreMedia", inMacOsNative)),
+            NativeOwnerEntry.WholeLibrary(AudioToolbox, OwnerRow.Of(NativeNamespace, "IAudioToolbox", inMacOsNative)),
+            NativeOwnerEntry.WholeLibrary(AVFAudio, OwnerRow.Of(NativeNamespace, "ISpeechSynthesizerHook", inMacOsNative)),
+            NativeOwnerEntry.Family(AppKit, OwnerRow.Of(NativeNamespace, "IAppKitApplication", inMacOsNative), "NSApplication"),
+            NativeOwnerEntry.WholeLibrary(Security, posixVariant),
+            NativeOwnerEntry.Family("libc", posixVariant, "pathconf"));
+    }
+
+    // Denice.CrossPlatform.MacOS.Hardware: the GPU window and the video writer (DN0104's macOS libraries).
+    private static ImmutableArray<NativeOwnerEntry> MacOsHardwareEntries()
+    {
+        Func<Compilation, bool> inMacOsHardware = OwnerClass.InAssembly(CrossPlatformBoundary.MacOsHardwareName);
         OwnerRow metalWindow = OwnerRow.Of(DesktopNamespace, "IMetalWindow", inMacOsHardware);
         OwnerRow videoWriter = OwnerRow.Of(RecordingNamespace, "IVideoWriter", inMacOsHardware);
         OwnerRow pixelBuffer = OwnerRow.Of(RecordingNamespace, "IPixelBuffer", inMacOsHardware);
 
         return ImmutableArray.Create(
-            NativeOwnerEntry.WholeLibrary(LibObjC, objectiveCRuntime),
-            NativeOwnerEntry.WholeLibrary(CoreFoundation, coreFoundation),
-            NativeOwnerEntry.Family(LibSystem, nativeMemory, "memmove"),
-            NativeOwnerEntry.Family(Foundation, objectiveCRuntime, "NSLog"),
-            NativeOwnerEntry.WholeLibrary(CoreMedia, OwnerRow.Of(NativeNamespace, "ICoreMedia", inMacOsNative)),
             NativeOwnerEntry.WholeLibrary(Metal, metalWindow),
             NativeOwnerEntry.WholeLibrary(QuartzCore, metalWindow),
             NativeOwnerEntry.WholeLibrary(IOSurface, metalWindow),

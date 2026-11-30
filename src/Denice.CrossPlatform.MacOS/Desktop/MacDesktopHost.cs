@@ -2,6 +2,7 @@
 
 using Denice.CrossPlatform.Failures;
 using Denice.CrossPlatform.MacOS.Browser;
+using Denice.CrossPlatform.MacOS.Native;
 using Denice.CrossPlatform.MacOS.Recording;
 using Denice.Desktop;
 using Denice.Desktop.Audio;
@@ -36,7 +37,7 @@ internal sealed class MacDesktopHost : IDesktopHost
 
     /// <inheritdoc />
     public IDesktopWindow OpenWindow(int width, int height, ICallbackFailures graphics, TimeSpan browserGpuCopyTimeout, TimeProvider clock) =>
-        MacGpuWindow.Create(CocoaEventLoop.Create());
+        MacGpuWindow.Create(AppKitApplication.Create());
 
     /// <inheritdoc />
     public IVideoEncoder CreateEncoder(IDesktopWindow window, string path, SKSizeI size, TimeProvider clock)
