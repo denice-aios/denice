@@ -25,7 +25,9 @@ namespace Denice.CrossPlatform.Tests;
 /// does): its host stops, closing its listener and the speech connection, the supervisor's watch sees the attempt stopping
 /// and starts a new one on a new port, the follower navigates the browser there, the extension's content script stores the
 /// new origin and the worker reconnects; then the page speaks again. DevTools only observes and evaluates the page's own
-/// speak calls; it never navigates. The seven verdicts (<see cref="SpeechRecoveryVerdicts"/>) are written with the bridge's
+/// speak calls; it never navigates. Its page session is attached, with the Page domain enabled, before the host may start the
+/// first attempt (<see cref="SpeechRecoveryRun.ObserversAttached"/>), so the follower's first navigation is always among its
+/// Page.frameNavigated events. The seven verdicts (<see cref="SpeechRecoveryVerdicts"/>) are written with the bridge's
 /// journal to speech-recovery.json in the fixture's output directory after a normal run, after a failure, and by the
 /// watchdog before it ends a run that has not finished.
 /// </summary>
@@ -112,7 +114,10 @@ public sealed partial class DesktopGpuTests
     }
 
     /// <summary>
-    /// The scenario's steps beside the desktop run, each bounded: wait for the first attempt and the extension's connection,
+    /// The scenario's steps beside the desktop run, each bounded: attach to the page and enable its Page domain, then let the
+    /// host start the first attempt, so no main-frame navigation of the follower precedes the observation (PR #32's GPU run
+    /// 46358678387 attempt 1 attached after the follower had already navigated to the first attempt, and recorded only the
+    /// startup page and the new attempt); wait for the first attempt and the extension's connection,
     /// speak the long utterance, stop the attempt once two of its words have sounded, wait for the new attempt, the worker's
     /// reconnection and the follower's navigation, then speak again. Every failure is recorded in the observation; it never throws.
     /// </summary>
@@ -126,12 +131,22 @@ public sealed partial class DesktopGpuTests
         DevToolsSession? worker = null;
         try
         {
+            try
+            {
+                page = await DevToolsSession.AttachAsync(SpeechRecoveryDebugPort, clock).ConfigureAwait(false);
+                _ = await run.SendAsync(page, "Runtime.enable").ConfigureAwait(false);
+                _ = await run.SendAsync(page, "Page.enable").ConfigureAwait(false);
+                run.Stage("page observed before the first attempt may start");
+            }
+            finally
+            {
+                // Released on every path, so a failed attach is recorded rather than holding the supervisor's first attempt.
+                recovery.ObserversAttached.TrySetResult();
+            }
+
             ReadyAddress first = await recovery.Ready.Reader.ReadAsync().AsTask().WaitAsync(FirstReadyLimit, clock).ConfigureAwait(false);
             run.FirstAddress = first.Address;
             run.Stage("first attempt ready at " + first.Address);
-            page = await DevToolsSession.AttachAsync(SpeechRecoveryDebugPort, clock).ConfigureAwait(false);
-            _ = await run.SendAsync(page, "Runtime.enable").ConfigureAwait(false);
-            _ = await run.SendAsync(page, "Page.enable").ConfigureAwait(false);
             worker = await AttachSpeechWorkerAsync(clock, run).ConfigureAwait(false);
             await SpeakUntilSoundingAsync(clock, recovery, page, first.Address).ConfigureAwait(false);
 
@@ -336,11 +351,14 @@ public sealed partial class DesktopGpuTests
             BaseDirectory = services.Environment.GetBaseDirectory();
             Mixer = BrowserMixer.Create((_, _) => _speakers);
             Observed = new SpeechRecoveryObservation(services);
-            Host = RealApplicationHost.Create(services.Clock);
+            Host = RealApplicationHost.Create(services.Clock, ObserversAttached.Task);
             Session = ApplicationSupervisor.Create(Host, services.Clock, address => Ready.Writer.TryWrite(new ReadyAddress(address, HostMilliseconds(services.Clock))));
         }
 
         internal string BaseDirectory { get; }
+
+        /// <summary>Gets the gate the host's attempts wait on: completed once the page's DevTools session observes navigations.</summary>
+        internal TaskCompletionSource ObserversAttached { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         internal BrowserMixer Mixer { get; }
 
