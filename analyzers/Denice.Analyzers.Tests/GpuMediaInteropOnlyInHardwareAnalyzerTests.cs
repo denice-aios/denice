@@ -11,13 +11,70 @@ namespace Denice.Analyzers.Tests;
 /// <summary>
 /// DN0104: an operating system's GPU, graphics and video-encode native code — P/Invoke declarations and calls naming its
 /// GPU/media libraries, its managed GPU types (SkiaSharp GR*), and its export resolvers — lives only in that OS's
-/// <c>Denice.CrossPlatform.&lt;OS&gt;.Hardware</c> assembly. macOS is enforced; the Windows and Linux profiles are described
-/// but not enforced, so their builds stay untouched.
+/// <c>Denice.CrossPlatform.&lt;OS&gt;.Hardware</c> assembly. macOS and Windows are enforced; the Linux profile is described
+/// but not enforced, so its build stays untouched.
 /// </summary>
 public class GpuMediaInteropOnlyInHardwareAnalyzerTests
 {
     private const string MacOs = "Denice.CrossPlatform.MacOS";
     private const string MacOsHardware = "Denice.CrossPlatform.MacOS.Hardware";
+    private const string Windows = "Denice.CrossPlatform.Windows";
+    private const string WindowsHardware = "Denice.CrossPlatform.Windows.Hardware";
+
+    // A stand-in for the Vortice Direct3D 11, DXGI and Media Foundation bindings and the Skia GPU context: the rule matches
+    // the namespaces and the GR prefix, never the packages.
+    private const string VorticeStubs = """
+        namespace Vortice.Direct3D11
+        {
+            public class ID3D11Device
+            {
+                public void Flush() { }
+            }
+        }
+
+        namespace Vortice.DXGI
+        {
+            public enum Format
+            {
+                Unknown,
+                NV12,
+            }
+        }
+
+        namespace Vortice.MediaFoundation
+        {
+            public class IMFSinkWriter
+            {
+                public void BeginWriting() { }
+            }
+
+            public static class MediaFactory
+            {
+                public static IMFSinkWriter Create() => new IMFSinkWriter();
+            }
+        }
+
+        namespace SkiaSharp
+        {
+            public class GRContext
+            {
+                public void Flush() { }
+            }
+        }
+        """;
+
+    private const string VorticeUse = """
+        public static class Compositor
+        {
+            public static void Draw(Vortice.Direct3D11.ID3D11Device device) => device.Flush();
+
+            public static object Pick() => Vortice.DXGI.Format.NV12;
+
+            public static void Write() => Vortice.MediaFoundation.MediaFactory.Create().BeginWriting();
+
+            public static void Compose(SkiaSharp.GRContext context) => context.Flush();
+        }
+        """;
 
     // A stand-in for the SkiaSharp GPU and CPU API: the rule matches the namespace and the GR prefix, never the package.
     private const string SkiaStubs = """
@@ -300,10 +357,9 @@ public class GpuMediaInteropOnlyInHardwareAnalyzerTests
     }
 
     [Theory]
-    [InlineData("Denice.CrossPlatform.Windows")]
     [InlineData("Denice.CrossPlatform.Linux")]
     [InlineData("Denice.Engine")]
-    public async Task SkiaGpuTypes_OutsideTheMacOsBuild_AreNotReportedUntilThatOsIsSwitchedOn(string assembly)
+    public async Task SkiaGpuTypes_OutsideTheMacOsAndWindowsBuilds_AreNotReportedUntilThatOsIsSwitchedOn(string assembly)
     {
         const string source = """
             using SkiaSharp;
@@ -318,20 +374,19 @@ public class GpuMediaInteropOnlyInHardwareAnalyzerTests
     }
 
     [Theory]
-    [InlineData("Denice.CrossPlatform.Windows", "av_libglesv2")]
     [InlineData("Denice.CrossPlatform.Linux", "libEGL.so.1")]
     [InlineData("Denice.CrossPlatform.Linux", "libcuda.so.1")]
     [InlineData("Denice.CrossPlatform.Linux", "libgstgl-1.0.so.0")]
-    public async Task WindowsAndLinuxGpuImports_AreNotEnforcedYet(string assembly, string library) =>
+    public async Task LinuxGpuImports_AreNotEnforcedYet(string assembly, string library) =>
         Assert.Empty(await AnalyzerRunner.RunAsync<GpuMediaInteropOnlyInHardwareAnalyzer>(DllImport(library), assembly));
 
     [Fact]
-    public void OnlyTheMacOsProfileIsEnforced_AndEachOsNamesItsHardwareAssembly()
+    public void TheMacOsAndWindowsProfilesAreEnforced_AndEachOsNamesItsHardwareAssembly()
     {
         ImmutableArray<HardwareInteropProfile> profiles = HardwareInteropProfile.All;
 
         Assert.Equal(
-            new[] { ("Denice.CrossPlatform.MacOS", MacOsHardware, true), ("Denice.CrossPlatform.Windows", "Denice.CrossPlatform.Windows.Hardware", false), ("Denice.CrossPlatform.Linux", "Denice.CrossPlatform.Linux.Hardware", false) },
+            new[] { ("Denice.CrossPlatform.MacOS", MacOsHardware, true), (Windows, WindowsHardware, true), ("Denice.CrossPlatform.Linux", "Denice.CrossPlatform.Linux.Hardware", false) },
             profiles.Select(profile => (profile.OperatingSystemAssembly, profile.HardwareAssembly, profile.IsEnforced)));
     }
 
@@ -348,6 +403,118 @@ public class GpuMediaInteropOnlyInHardwareAnalyzerTests
         Assert.Contains("libgstcuda-1.0.so.0", linux.Libraries);
         Assert.Contains(("System.Runtime.InteropServices", "NativeLibrary", "GetExport"), linux.ExportResolvers);
     }
+
+    [Theory]
+    [InlineData(Windows)]
+    [InlineData("Denice.Engine")]
+    [InlineData("Denice.CrossPlatform.Tests")]
+    [InlineData("Denice.CrossPlatform")]
+    public async Task AnAngleImport_OutsideTheWindowsHardwareAssembly_IsReported(string assembly)
+    {
+        Diagnostic diagnostic = Assert.Single(await AnalyzerRunner.RunAsync<GpuMediaInteropOnlyInHardwareAnalyzer>(DllImport("av_libglesv2"), assembly));
+
+        Assert.Equal("DN0104", diagnostic.Id);
+        Assert.Contains(WindowsHardware, diagnostic.GetMessage(System.Globalization.CultureInfo.InvariantCulture), System.StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ACallFromTheWindowsAssemblyIntoAnAngleImport_IsReported()
+    {
+        const string hardware = """
+            using System.Runtime.InteropServices;
+
+            public static class AngleNative
+            {
+                [DllImport("av_libglesv2", EntryPoint = "EGL_GetError")]
+                public static extern int GetError();
+            }
+            """;
+        const string source = """
+            public static class Context
+            {
+                public static int Error() => AngleNative.GetError();
+            }
+            """;
+
+        Diagnostic diagnostic = Assert.Single(await AnalyzerRunner.RunWithReferenceAsync<GpuMediaInteropOnlyInHardwareAnalyzer>(source, Windows, hardware, WindowsHardware));
+
+        Assert.Contains("AngleNative.GetError", diagnostic.GetMessage(System.Globalization.CultureInfo.InvariantCulture), System.StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task VorticeAndSkiaGpuTypes_InTheWindowsAssembly_AreReportedAtEachWrittenTypeAndInstanceUse()
+    {
+        ImmutableArray<Diagnostic> diagnostics = await AnalyzerRunner.RunWithReferenceAsync<GpuMediaInteropOnlyInHardwareAnalyzer>(VorticeUse, Windows, VorticeStubs, "Vortice");
+        string[] messages = diagnostics.Select(diagnostic => diagnostic.GetMessage(System.Globalization.CultureInfo.InvariantCulture)).ToArray();
+
+        Assert.All(diagnostics, diagnostic => Assert.Equal("DN0104", diagnostic.Id));
+        Assert.All(messages, message => Assert.Contains(WindowsHardware, message, System.StringComparison.Ordinal));
+        foreach (string type in new[] { "Vortice.Direct3D11.ID3D11Device", "Vortice.DXGI.Format", "Vortice.MediaFoundation.MediaFactory", "SkiaSharp.GRContext" })
+        {
+            Assert.Contains(messages, message => message.Contains(type, System.StringComparison.Ordinal));
+        }
+
+        // The parameter's written ID3D11Device and its Flush; Format; MediaFactory and BeginWriting on the sink writer it
+        // returns, though the source never spells IMFSinkWriter; the written GRContext and its Flush.
+        Assert.Equal(7, diagnostics.Length);
+    }
+
+    [Fact]
+    public async Task VorticeTypes_InAnAssemblyBuiltForWindows_AreReported()
+    {
+        // The reference is the Windows per-OS assembly (carrying the stand-in Vortice types), so the engine is in the Windows build.
+        const string source = """
+            public static class Engine
+            {
+                public static Vortice.Direct3D11.ID3D11Device Device() => null!;
+            }
+            """;
+
+        Assert.Equal("DN0104", Assert.Single(await AnalyzerRunner.RunWithReferenceAsync<GpuMediaInteropOnlyInHardwareAnalyzer>(source, "Denice.Engine", VorticeStubs, Windows)).Id);
+    }
+
+    [Fact]
+    public async Task GpuCodeInTheWindowsHardwareAssembly_IsNotReported()
+    {
+        const string source = """
+            using System.Runtime.InteropServices;
+
+            public static class Adapters
+            {
+                [DllImport("av_libglesv2", EntryPoint = "EGL_GetError")]
+                private static extern int GetError();
+
+                public static int Error() => GetError();
+
+                public static void Draw(Vortice.Direct3D11.ID3D11Device device, SkiaSharp.GRContext context)
+                {
+                    device.Flush();
+                    context.Flush();
+                    Vortice.MediaFoundation.MediaFactory.Create().BeginWriting();
+                }
+            }
+            """;
+
+        Assert.Empty(await AnalyzerRunner.RunWithReferenceAsync<GpuMediaInteropOnlyInHardwareAnalyzer>(source, WindowsHardware, VorticeStubs, "Vortice"));
+    }
+
+    [Fact]
+    public async Task VorticeTypes_OutsideTheWindowsBuild_AreNotReported()
+    {
+        // In the macOS build only the shared Skia GPU type is confined; the Vortice bindings are Windows' own.
+        ImmutableArray<Diagnostic> diagnostics = await AnalyzerRunner.RunWithReferenceAsync<GpuMediaInteropOnlyInHardwareAnalyzer>(VorticeUse, MacOs, VorticeStubs, "Vortice");
+
+        Assert.DoesNotContain(diagnostics, diagnostic => diagnostic.GetMessage(System.Globalization.CultureInfo.InvariantCulture).Contains("Vortice", System.StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("user32.dll")]
+    [InlineData("kernel32.dll")]
+    [InlineData("ole32.dll")]
+    [InlineData("wintrust.dll")]
+    [InlineData("winmm.dll")]
+    public async Task TheWindowingAudioAndSystemLibraries_StayInTheWindowsAssembly(string library) =>
+        Assert.Empty(await AnalyzerRunner.RunAsync<GpuMediaInteropOnlyInHardwareAnalyzer>(DllImport(library), Windows));
 
     private static string DllImport(string library) => $$"""
         using System.Runtime.InteropServices;

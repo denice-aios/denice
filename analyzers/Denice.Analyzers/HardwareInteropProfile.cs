@@ -37,8 +37,8 @@ internal sealed class HardwareInteropProfile
     }
 
     /// <summary>
-    /// Gets every OS profile. macOS is enforced (step 1 of Option A). Windows and Linux are described so their hardware
-    /// assemblies can be switched on later, and are NOT enforced yet: their builds stay exactly as they are.
+    /// Gets every OS profile. macOS (step 1 of Option A) and Windows (step 3) are enforced. Linux is described so its
+    /// hardware assembly can be switched on later, and is NOT enforced yet: its build stays exactly as it is.
     /// </summary>
     internal static ImmutableArray<HardwareInteropProfile> All { get; } = ImmutableArray.Create(
         new HardwareInteropProfile(
@@ -57,7 +57,7 @@ internal sealed class HardwareInteropProfile
         new HardwareInteropProfile(
             CrossPlatformBoundary.WindowsName,
             CrossPlatformBoundary.WindowsHardwareName,
-            isEnforced: false,
+            isEnforced: true,
             ImmutableHashSet.Create(StringComparer.Ordinal, "av_libglesv2"),
             ImmutableArray.Create(
                 SkiaGpuTypes,

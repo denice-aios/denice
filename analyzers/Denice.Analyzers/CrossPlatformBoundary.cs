@@ -42,8 +42,7 @@ internal static class CrossPlatformBoundary
     /// created yet; named so DN0104's Linux profile can be switched on without touching this set).</summary>
     internal const string LinuxHardwareName = LinuxName + HardwareSuffix;
 
-    /// <summary>The exact assembly name of the Windows hardware assembly — <c>Denice.CrossPlatform.Windows.Hardware</c> (not
-    /// created yet; named so DN0104's Windows profile can be switched on without touching this set).</summary>
+    /// <summary>The exact assembly name of the Windows hardware assembly — <c>Denice.CrossPlatform.Windows.Hardware</c>.</summary>
     internal const string WindowsHardwareName = WindowsName + HardwareSuffix;
 
     /// <summary>The suffix of a <c>*.Native</c> assembly — the only kind of assembly where unsafe code may live, and only
