@@ -46,7 +46,7 @@ public sealed class LongRunningCliTests
             .With(FakeEnvironment.Create(
                 home: home,
                 variables: new Dictionary<string, string>(StringComparer.Ordinal) { ["LOCALAPPDATA"] = home }))
-            .With(new ObservedClock(clock, timers.Writer))
+            .With(ObservedClock.Create(clock, timers.Writer))
             .With(console.Console)
             .Build();
         services.FileSystem.GetDirectoryWriter().CreateDirectory(home);
@@ -133,24 +133,5 @@ public sealed class LongRunningCliTests
 
         Task<TimeSpan> timer = timers.Reader.ReadAsync().AsTask();
         return await Task.WhenAny(timer, run).ConfigureAwait(false) == timer ? await timer.ConfigureAwait(false) : null;
-    }
-
-    // The fake clock, telling the test each time a timer is put on it.
-    private sealed class ObservedClock(FakeTimeProvider inner, ChannelWriter<TimeSpan> timers) : TimeProvider
-    {
-        public override TimeZoneInfo LocalTimeZone => inner.LocalTimeZone;
-
-        public override long TimestampFrequency => inner.TimestampFrequency;
-
-        public override DateTimeOffset GetUtcNow() => inner.GetUtcNow();
-
-        public override long GetTimestamp() => inner.GetTimestamp();
-
-        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
-        {
-            ITimer timer = inner.CreateTimer(callback, state, dueTime, period);
-            timers.TryWrite(dueTime);
-            return timer;
-        }
     }
 }
