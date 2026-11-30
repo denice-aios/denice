@@ -389,7 +389,7 @@ public sealed class DesktopExecutionTests(ITestOutputHelper output)
 
     private static void AssertCompositor(ISystemServices services, string directory)
     {
-        using MacGpuWindow window = MacGpuWindow.Create(CocoaEventLoop.Create());
+        using MacGpuWindow window = MacGpuWindow.Create(AppKitApplication.Create());
         FixtureChildProcess.Stage(services, "application and GPU window created");
         using (DesktopFrames frames = DesktopFrames.Create(window, RecordingPipeline.Create(), FrameStatistics.Create(), services.Clock))
         {

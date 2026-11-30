@@ -2,9 +2,11 @@
 
 using System.Runtime.InteropServices;
 using Denice.CrossPlatform.MacOS.Browser;
+using Denice.CrossPlatform.MacOS.Native;
 using Denice.Desktop.Audio;
 using Xunit;
 using Xunit.Abstractions;
+using static Denice.CrossPlatform.Tests.MixerHarness;
 
 namespace Denice.CrossPlatform.Tests;
 
@@ -104,13 +106,12 @@ public sealed class StreamRateConverterTests(ITestOutputHelper output)
 
         // The stream owns its converter as the redirection does, so the converter is disposed twice; both must be safe.
         stream.Converter = converter;
-        var timestamp = new PinnedTimestamp();
         FakeSource.Select(FakeSource.Failing);
 
-        Assert.False(timestamp.Pull(converter, 512));
+        Assert.False(converter.Pull(FakeSource.MixerHostTime, 512));
 
-        Assert.All(PinnedTimestamp.Left(converter, 512), sample => Assert.Equal(0f, sample));
-        Assert.All(PinnedTimestamp.Right(converter, 512), sample => Assert.Equal(0f, sample));
+        Assert.All(converter.Left[..512], sample => Assert.Equal(0f, sample));
+        Assert.All(converter.Right[..512], sample => Assert.Equal(0f, sample));
         Assert.Equal(512, converter.SourceFrames);
         Assert.Equal(48000, converter.SourceRate);
         Assert.Equal(1u, converter.Channels);
@@ -132,17 +133,16 @@ public sealed class StreamRateConverterTests(ITestOutputHelper output)
         // Case 6: loud sine, reset, then silence: nothing from before the reset may come out.
         using RedirectedStream stream = FakeSource.Stream(SourceRate, 2, []);
         using StreamRateConverter converter = StreamRateConverter.Create(stream);
-        var timestamp = new PinnedTimestamp();
         FakeSource.Select(FakeSource.Sine);
         for (int cycle = 0; cycle < 20; cycle++)
         {
-            Assert.True(timestamp.Pull(converter, 512));
+            Assert.True(converter.Pull(FakeSource.MixerHostTime, 512));
         }
 
         converter.Reset();
         FakeSource.Select(FakeSource.Silence);
-        Assert.True(timestamp.Pull(converter, 512));
-        float worst = PinnedTimestamp.Left(converter, 512).Max(Math.Abs);
+        Assert.True(converter.Pull(FakeSource.MixerHostTime, 512));
+        float worst = converter.Left[..512].Max(Math.Abs);
 
         Assert.True(worst < 1e-6, $"Sound from before the reset came out after it: {worst}.");
     }
@@ -153,12 +153,11 @@ public sealed class StreamRateConverterTests(ITestOutputHelper output)
         // Case 7 (managed half): the render-thread path must not allocate. Native allocation is measured separately.
         using RedirectedStream stream = FakeSource.Stream(SourceRate, 2, []);
         using StreamRateConverter converter = StreamRateConverter.Create(stream);
-        var timestamp = new PinnedTimestamp();
         FakeSource.Select(FakeSource.Sine);
         FakeSource.Recording = false;
         for (int cycle = 0; cycle < 100; cycle++)
         {
-            _ = timestamp.Pull(converter, 512);
+            _ = converter.Pull(FakeSource.MixerHostTime, 512);
         }
 
         // One-time runtime work (tiered recompilation, stub creation) can land in a window and allocate a few thousand bytes
@@ -170,7 +169,7 @@ public sealed class StreamRateConverterTests(ITestOutputHelper output)
             long before = GC.GetAllocatedBytesForCurrentThread();
             for (int cycle = 0; cycle < 10000; cycle++)
             {
-                _ = timestamp.Pull(converter, 512);
+                _ = converter.Pull(FakeSource.MixerHostTime, 512);
             }
 
             windows.Add(GC.GetAllocatedBytesForCurrentThread() - before);
@@ -182,28 +181,27 @@ public sealed class StreamRateConverterTests(ITestOutputHelper output)
         Assert.Equal(0, windows[^1]);
     }
 
-    private static float[] Convert(nint source, int channels, uint[] labels, int cycle, int total) => Convert(source, channels, labels, cycle, total, out _);
+    private static float[] Convert(RenderFunction source, int channels, uint[] labels, int cycle, int total) => Convert(source, channels, labels, cycle, total, out _);
 
-    private static float[] Convert(nint source, int channels, uint[] labels, int cycle, int total, out Priming measured) =>
+    private static float[] Convert(RenderFunction source, int channels, uint[] labels, int cycle, int total, out Priming measured) =>
         Convert(source, channels, labels, cycle, total, out measured, SourceRate, right: false, out _);
 
-    private static float[] Convert(nint source, int channels, uint[] labels, int cycle, int total, out Priming measured, double rate, bool right, out float[] rightOutput)
+    private static float[] Convert(RenderFunction source, int channels, uint[] labels, int cycle, int total, out Priming measured, double rate, bool right, out float[] rightOutput)
     {
         using RedirectedStream stream = FakeSource.Stream(rate, channels, labels);
         using StreamRateConverter converter = StreamRateConverter.Create(stream);
         measured = new Priming(converter.PrimeLeadingFrames, converter.PrimeTrailingFrames);
         FakeSource.Select(source);
-        var timestamp = new PinnedTimestamp();
         var left = new List<float>(total);
         var rightList = new List<float>(right ? total : 0);
         while (left.Count < total)
         {
             int frames = Math.Min(cycle, total - left.Count);
-            Assert.True(timestamp.Pull(converter, frames));
-            left.AddRange(PinnedTimestamp.Left(converter, frames));
+            Assert.True(converter.Pull(FakeSource.MixerHostTime, frames));
+            left.AddRange(converter.Left[..frames]);
             if (right)
             {
-                rightList.AddRange(PinnedTimestamp.Right(converter, frames));
+                rightList.AddRange(converter.Right[..frames]);
             }
         }
 
@@ -225,30 +223,41 @@ public sealed class StreamRateConverterTests(ITestOutputHelper output)
     private readonly record struct Request(double SampleTime, uint Frames, ulong Host);
 
     /// <summary>Fake Chromium render callbacks whose signal is indexed by the sample time Chromium is given.</summary>
-    [System.Diagnostics.CodeAnalysis.SuppressMessage("Security", "S6640", Justification = "Chromium's render callback takes unmanaged Core Audio structures.")]
-    private static unsafe class FakeSource
+    private static class FakeSource
     {
         internal const ulong MixerHostTime = 123456789;
 
-        internal static nint Sine => (nint)(delegate* unmanaged<nint, uint*, nint, uint, uint, nint, int>)&WriteSine;
+        internal static RenderFunction Sine { get; } = (time, buffers, channels, frames) => Fill(time, buffers, channels, frames, n => (float)(0.5 * Math.Sin(2 * Math.PI * 1000 * n / SourceRate)));
 
-        internal static nint Ramp => (nint)(delegate* unmanaged<nint, uint*, nint, uint, uint, nint, int>)&WriteRamp;
+        internal static RenderFunction Ramp { get; } = (time, buffers, channels, frames) => Fill(time, buffers, channels, frames, n => (float)(0.5 * (n + 1) / SourceRate));
 
-        internal static nint Silence => (nint)(delegate* unmanaged<nint, uint*, nint, uint, uint, nint, int>)&WriteSilence;
+        internal static RenderFunction Silence { get; } = (time, buffers, channels, frames) => Fill(time, buffers, channels, frames, _ => 0f);
 
-        internal static nint PerChannelConstant => (nint)(delegate* unmanaged<nint, uint*, nint, uint, uint, nint, int>)&WritePerChannel;
+        internal static RenderFunction PerChannelConstant { get; } = (time, buffers, channels, frames) =>
+        {
+            for (int channel = 0; channel < channels; channel++)
+            {
+                buffers.Channel(channel).AsSpan(0, frames).Fill(0.1f * (channel + 1));
+            }
 
-        internal static nint Failing => (nint)(delegate* unmanaged<nint, uint*, nint, uint, uint, nint, int>)&WriteThenFail;
+            return 0;
+        };
+
+        internal static RenderFunction Failing { get; } = (time, buffers, channels, frames) =>
+        {
+            _ = Fill(time, buffers, channels, frames, _ => 0.9f);
+            return -1;
+        };
 
         internal static List<Request> Requests { get; } = [];
 
         internal static bool Recording { get; set; } = true;
 
-        private static nint Selected { get; set; }
+        private static RenderFunction Selected { get; set; } = Silence;
 
-        internal static void Select(nint callback)
+        internal static void Select(RenderFunction source)
         {
-            Selected = callback;
+            Selected = source;
             Requests.Clear();
         }
 
@@ -257,94 +266,32 @@ public sealed class StreamRateConverterTests(ITestOutputHelper output)
             RedirectedStream stream = RedirectedStream.Create(1);
             stream.Format = new RedirectedStream.StreamFormat(rate, 0x29, (uint)channels, 32);
             stream.ChannelLabels = labels;
-            stream.RenderCallback = new RedirectedStream.RenderCallbackTarget((nint)(delegate* unmanaged<nint, uint*, nint, uint, uint, nint, int>)&Dispatch, 0);
+            stream.Source = new RenderSource(Dispatch);
             return stream;
         }
 
-        [UnmanagedCallersOnly]
-        private static int Dispatch(nint context, uint* flags, nint timestamp, uint bus, uint frames, nint bufferList)
+        private static int Dispatch(AudioRenderTime time, RenderBufferList buffers, int channels, int frames)
         {
             if (Recording)
             {
-                Requests.Add(new Request(*(double*)timestamp, frames, *(ulong*)(timestamp + 8)));
+                Requests.Add(new Request(time.SampleTime, (uint)frames, time.HostTime));
             }
 
-            return ((delegate* unmanaged<nint, uint*, nint, uint, uint, nint, int>)Selected)(context, flags, timestamp, bus, frames, bufferList);
+            return Selected(time, buffers, channels, frames);
         }
 
-        [UnmanagedCallersOnly]
-        private static int WriteSine(nint context, uint* flags, nint timestamp, uint bus, uint frames, nint bufferList) => Fill(timestamp, frames, bufferList, n => (float)(0.5 * Math.Sin(2 * Math.PI * 1000 * n / SourceRate)));
-
-        [UnmanagedCallersOnly]
-        private static int WriteRamp(nint context, uint* flags, nint timestamp, uint bus, uint frames, nint bufferList) => Fill(timestamp, frames, bufferList, n => (float)(0.5 * (n + 1) / SourceRate));
-
-        [UnmanagedCallersOnly]
-        private static int WriteSilence(nint context, uint* flags, nint timestamp, uint bus, uint frames, nint bufferList) => Fill(timestamp, frames, bufferList, _ => 0f);
-
-        [UnmanagedCallersOnly]
-        private static int WritePerChannel(nint context, uint* flags, nint timestamp, uint bus, uint frames, nint bufferList)
+        private static int Fill(AudioRenderTime time, RenderBufferList buffers, int channels, int frames, Func<double, float> signal)
         {
-            int channels = *(int*)bufferList;
             for (int channel = 0; channel < channels; channel++)
             {
-                float* samples = *(float**)(bufferList + 8 + (16 * channel) + 8);
+                float[] samples = buffers.Channel(channel);
                 for (int frame = 0; frame < frames; frame++)
                 {
-                    samples[frame] = 0.1f * (channel + 1);
+                    samples[frame] = signal(time.SampleTime + frame);
                 }
             }
 
             return 0;
-        }
-
-        [UnmanagedCallersOnly]
-        private static int WriteThenFail(nint context, uint* flags, nint timestamp, uint bus, uint frames, nint bufferList)
-        {
-            _ = Fill(timestamp, frames, bufferList, _ => 0.9f);
-            return -1;
-        }
-
-        private static int Fill(nint timestamp, uint frames, nint bufferList, Func<double, float> signal)
-        {
-            double start = *(double*)timestamp;
-            int channels = *(int*)bufferList;
-            for (int channel = 0; channel < channels; channel++)
-            {
-                float* samples = *(float**)(bufferList + 8 + (16 * channel) + 8);
-                for (int frame = 0; frame < frames; frame++)
-                {
-                    samples[frame] = signal(start + frame);
-                }
-            }
-
-            return 0;
-        }
-    }
-
-    /// <summary>A pinned mixer AudioTimeStamp with a known host time.</summary>
-    [System.Diagnostics.CodeAnalysis.SuppressMessage("Security", "S6640", Justification = "The converter takes the mixer's unmanaged AudioTimeStamp.")]
-    private sealed unsafe class PinnedTimestamp
-    {
-        private readonly byte[] _bytes = GC.AllocateArray<byte>(64, pinned: true);
-
-        internal PinnedTimestamp()
-        {
-            fixed (byte* bytes = _bytes)
-            {
-                *(ulong*)(bytes + 8) = FakeSource.MixerHostTime;
-            }
-        }
-
-        internal static float[] Left(StreamRateConverter converter, int frames) => new Span<float>(converter.Left, frames).ToArray();
-
-        internal static float[] Right(StreamRateConverter converter, int frames) => new Span<float>(converter.Right, frames).ToArray();
-
-        internal bool Pull(StreamRateConverter converter, int frames)
-        {
-            fixed (byte* bytes = _bytes)
-            {
-                return converter.Pull((nint)bytes, frames);
-            }
         }
     }
 }

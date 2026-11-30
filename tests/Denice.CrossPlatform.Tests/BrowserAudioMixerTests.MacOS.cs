@@ -141,7 +141,7 @@ public sealed class BrowserAudioMixerTests
         mono.Format = new RedirectedStream.StreamFormat(48000, 0x29, 1, 32);
         mono.Converter = StreamRateConverter.Create(mono);
         using RedirectedStream failed = FakeStreams.Create(2, FakeStreams.Failing);
-        using RedirectedStream unconnected = FakeStreams.Create(3, 0);
+        using RedirectedStream unconnected = FakeStreams.Create(3, null);
         mono.Join(mixer, cycle);
         failed.Join(mixer, cycle);
         unconnected.Join(mixer, cycle);
@@ -296,7 +296,7 @@ public sealed class BrowserAudioMixerTests
 
         Assert.Same(redirection.Cycle, rendered);
         Assert.True(mixer.Core.Cycles > 0);
-        Assert.NotEqual(0, redirection.Cycle.Timestamp);
+        Assert.NotNull(redirection.Cycle.Time);
         Assert.Equal(AudioOutputRedirection.TrackedUnits, redirection.OpenStreams);
     }
 
@@ -352,82 +352,60 @@ public sealed class BrowserAudioMixerTests
     [StructLayout(LayoutKind.Auto)]
     private readonly record struct BlockedRender(RedirectedStream Stream, Task Render);
 
-    /// <summary>Fake Chromium render callbacks.</summary>
-    [System.Diagnostics.CodeAnalysis.SuppressMessage("Security", "S6640", Justification = "The mixer's render entry point and Chromium's callbacks take unmanaged Core Audio structures.")]
-    private static unsafe class FakeStreams
+    /// <summary>Fake Chromium streams, each pulled through a managed render source.</summary>
+    private static class FakeStreams
     {
         internal static ManualResetEventSlim Entered { get; } = new(false);
 
         internal static ManualResetEventSlim Release { get; } = new(true);
 
-        internal static nint Constant => (nint)(delegate* unmanaged<nint, uint*, nint, uint, uint, nint, int>)&WriteConstant;
-
-        internal static nint Blocking => (nint)(delegate* unmanaged<nint, uint*, nint, uint, uint, nint, int>)&BlockUntilReleased;
-
-        internal static nint EveryChannel => (nint)(delegate* unmanaged<nint, uint*, nint, uint, uint, nint, int>)&WriteEveryChannel;
-
-        internal static nint Failing => (nint)(delegate* unmanaged<nint, uint*, nint, uint, uint, nint, int>)&WriteThenFail;
-
-        internal static nint Counting => (nint)(delegate* unmanaged<nint, uint*, nint, uint, uint, nint, int>)&Count;
-
-        internal static int CountingCalls { get; set; }
-
-        internal static RedirectedStream Create(nint unit, nint callback)
+        internal static RenderFunction Constant { get; } = (time, buffers, channels, frames) =>
         {
-            RedirectedStream stream = RedirectedStream.Create(unit);
-            stream.RenderCallback = new RedirectedStream.RenderCallbackTarget(callback, 0);
-            stream.Format = new RedirectedStream.StreamFormat(48000, 0x29, 2, 32);
-            return stream;
-        }
-
-        [UnmanagedCallersOnly]
-        private static int WriteConstant(nint context, uint* flags, nint timestamp, uint bus, uint frames, nint bufferList)
-        {
-            float* first = *(float**)(bufferList + 8 + 8);
-            float* second = *(float**)(bufferList + 8 + 16 + 8);
-            for (int frame = 0; frame < frames; frame++)
-            {
-                first[frame] = 0.25f;
-                second[frame] = 0.5f;
-            }
-
+            // 0.25 on the first channel, 0.5 on the second.
+            buffers.Channel(0).AsSpan(0, frames).Fill(0.25f);
+            buffers.Channel(1).AsSpan(0, frames).Fill(0.5f);
             return 0;
-        }
+        };
 
-        [UnmanagedCallersOnly]
-        private static int WriteEveryChannel(nint context, uint* flags, nint timestamp, uint bus, uint frames, nint bufferList)
-        {
-            int channels = *(int*)bufferList;
-            for (int channel = 0; channel < channels; channel++)
-            {
-                new Span<float>(*(float**)(bufferList + 8 + (16 * channel) + 8), (int)frames).Fill(0.25f);
-            }
-
-            return 0;
-        }
-
-        [UnmanagedCallersOnly]
-        private static int WriteThenFail(nint context, uint* flags, nint timestamp, uint bus, uint frames, nint bufferList)
-        {
-            // Chromium reports a failed render; whatever it left in the buffers must not reach the mix.
-            new Span<float>(*(float**)(bufferList + 8 + 8), (int)frames).Fill(0.9f);
-            new Span<float>(*(float**)(bufferList + 8 + 16 + 8), (int)frames).Fill(0.9f);
-            return -1;
-        }
-
-        [UnmanagedCallersOnly]
-        private static int Count(nint context, uint* flags, nint timestamp, uint bus, uint frames, nint bufferList)
-        {
-            CountingCalls++;
-            return 0;
-        }
-
-        [UnmanagedCallersOnly]
-        private static int BlockUntilReleased(nint context, uint* flags, nint timestamp, uint bus, uint frames, nint bufferList)
+        internal static RenderFunction Blocking { get; } = (time, buffers, channels, frames) =>
         {
             Entered.Set();
             _ = Release.Wait(TimeSpan.FromSeconds(10));
             return 0;
+        };
+
+        internal static RenderFunction EveryChannel { get; } = (time, buffers, channels, frames) =>
+        {
+            for (int channel = 0; channel < channels; channel++)
+            {
+                buffers.Channel(channel).AsSpan(0, frames).Fill(0.25f);
+            }
+
+            return 0;
+        };
+
+        internal static RenderFunction Failing { get; } = (time, buffers, channels, frames) =>
+        {
+            // Chromium reports a failed render; whatever it left in the buffers must not reach the mix.
+            buffers.Channel(0).AsSpan(0, frames).Fill(0.9f);
+            buffers.Channel(1).AsSpan(0, frames).Fill(0.9f);
+            return -1;
+        };
+
+        internal static RenderFunction Counting { get; } = (time, buffers, channels, frames) =>
+        {
+            CountingCalls++;
+            return 0;
+        };
+
+        internal static int CountingCalls { get; set; }
+
+        internal static RedirectedStream Create(nint unit, RenderFunction? render)
+        {
+            RedirectedStream stream = RedirectedStream.Create(unit);
+            stream.Source = render is null ? null : new RenderSource(render);
+            stream.Format = new RedirectedStream.StreamFormat(48000, 0x29, 2, 32);
+            return stream;
         }
     }
 }

@@ -31,7 +31,7 @@ internal static class BrowserAudioFixture
     internal static void Run(ISystemServices services, string directory, Action<string> stage)
     {
         TimeProvider clock = services.Clock;
-        nint app = MacApplication.Create();
+        IAppKitApplication app = AppKitApplication.Create();
         MacAudioRedirection redirection = MacAudioRedirection.Create();
 
         // The mixer's output pulls it like a device, through the Core Audio cycle the redirected streams read, without reaching one.
@@ -74,7 +74,7 @@ internal static class BrowserAudioFixture
         stage("browser audio verified: " + AudioOutputRedirection.Report + "; " + SpeechRedirection.Report);
     }
 
-    private static void ClickUntilTone(nint app, IPlatformBrowser browser, TimeProvider clock, FrameCount frames, SinkLog log, Action<string> stage)
+    private static void ClickUntilTone(IAppKitApplication app, IPlatformBrowser browser, TimeProvider clock, FrameCount frames, SinkLog log, Action<string> stage)
     {
         // A click before the page has painted hits nothing; wait for rendered frames, and click again if no tone follows.
         PumpUntil(app, browser, clock, TimeSpan.FromSeconds(30), () => browser.IsReady && frames.Value >= 1);
@@ -91,26 +91,26 @@ internal static class BrowserAudioFixture
         }
     }
 
-    private static void PumpUntil(nint app, IPlatformBrowser browser, TimeProvider clock, TimeSpan limit, Func<bool> done)
+    private static void PumpUntil(IAppKitApplication app, IPlatformBrowser browser, TimeProvider clock, TimeSpan limit, Func<bool> done)
     {
         long start = clock.GetTimestamp();
         while (!done() && clock.GetElapsedTime(start) < limit)
         {
             // The main dispatch queue, where AVFoundation delivers rendered speech, drains while the run loop runs.
-            nint pool = ObjectiveCRuntime.Shared.Call(ObjectiveCRuntime.Shared.Class("NSAutoreleasePool"), "new");
+            nint pool = app.CreatePool();
             try
             {
-                nint evt = MacApplication.NextEvent(app);
+                nint evt = app.NextEvent();
                 if (evt != 0)
                 {
-                    _ = ObjectiveCRuntime.Shared.Call(app, "sendEvent:", evt);
+                    app.SendEvent(evt);
                 }
 
                 browser.Pump();
             }
             finally
             {
-                ObjectiveCRuntime.Shared.Release(pool);
+                app.ReleasePool(pool);
             }
 
             Task.Delay(TimeSpan.FromMilliseconds(2), clock).GetAwaiter().GetResult();
