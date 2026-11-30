@@ -14,6 +14,8 @@
 #   the per-OS implementation          Denice.CrossPlatform.MacOS at 75% (osx-arm64) and a temporary 60.47% floor
 #                                      (osx-x64); Denice.CrossPlatform.Windows (win-*) at a temporary 55% floor;
 #                                      Denice.CrossPlatform.Linux (linux-*) at a temporary 40% floor.
+#   the per-OS native owners            Denice.CrossPlatform.Windows.Native (the Win32 window owner: user32, shcore) at 75%
+#                                      on win-x64 and win-arm64. It is not GPU code, so every Windows run measures it.
 #   the per-OS device-backed assemblies Denice.CrossPlatform.MacOS.Hardware (the GPU, GPU-window and video-encode
 #                                      adapters, Option A) and Denice.CrossPlatform.MacOS.Native (the Objective-C runtime,
 #                                      Core Foundation and native-memory owners the adapters call through), each at 75% on
@@ -84,20 +86,23 @@ done
 MAC_DEVICE_BACKED=(Denice.CrossPlatform.MacOS.Hardware Denice.CrossPlatform.MacOS.Native)
 WINDOWS_DEVICE_BACKED=(Denice.CrossPlatform.Windows.Hardware)
 LINUX_DEVICE_BACKED=(Denice.CrossPlatform.Linux.Hardware)
-HARDWARE="" HARDWARE_MIN=$MIN HARDWARE_COUNTED=no
+# The Windows native-owner assembly: not device-backed, so counted at 75% on every Windows target (OWNER_NATIVE).
+WINDOWS_OWNER_NATIVE=Denice.CrossPlatform.Windows.Native
+HARDWARE="" HARDWARE_MIN=$MIN HARDWARE_COUNTED=no OWNER_NATIVE=""
 case "$TARGET" in
   osx-arm64) PER_OS=Denice.CrossPlatform.MacOS; PER_OS_MIN=$MIN; HARDWARE="${MAC_DEVICE_BACKED[*]}"; HARDWARE_COUNTED=yes ;;
   osx-x64) PER_OS=Denice.CrossPlatform.MacOS; PER_OS_MIN=60.47; HARDWARE="${MAC_DEVICE_BACKED[*]}" ;;
-  win-x64|win-arm64) PER_OS=Denice.CrossPlatform.Windows; PER_OS_MIN=55; HARDWARE="${WINDOWS_DEVICE_BACKED[*]}" ;;
+  win-x64|win-arm64) PER_OS=Denice.CrossPlatform.Windows; PER_OS_MIN=55; HARDWARE="${WINDOWS_DEVICE_BACKED[*]}"; OWNER_NATIVE=$WINDOWS_OWNER_NATIVE ;;
   linux-x64) PER_OS=Denice.CrossPlatform.Linux; PER_OS_MIN=40; HARDWARE="${LINUX_DEVICE_BACKED[*]}"; HARDWARE_COUNTED=with-hardware-report ;;
   linux-arm64) PER_OS=Denice.CrossPlatform.Linux; PER_OS_MIN=40; HARDWARE="${LINUX_DEVICE_BACKED[*]}" ;;
   *) echo "::error::coverage-gate: unknown target '$TARGET'." >&2; usage ;;
 esac
 
-# Every device-backed assembly (.Hardware or .Native) the gate reports: counted on a target whose run has GPU hardware,
-# and otherwise named NOT COUNTED with its coverable line count. The counted-set self-check requires the instrumented
-# device-backed assemblies to be exactly these, so a new one is never measured and then silently ignored.
-HARDWARE_GATED=("${MAC_DEVICE_BACKED[@]}" "${WINDOWS_DEVICE_BACKED[@]}" "${LINUX_DEVICE_BACKED[@]}")
+# Every .Hardware or .Native assembly the gate reports: each device-backed one counted on a target whose run has GPU
+# hardware and otherwise named NOT COUNTED with its coverable line count, and the Windows native owners counted on every
+# Windows target. The counted-set self-check requires the instrumented .Hardware/.Native assemblies to be exactly these,
+# so a new one is never measured and then silently ignored.
+HARDWARE_GATED=("${MAC_DEVICE_BACKED[@]}" "${WINDOWS_DEVICE_BACKED[@]}" "${LINUX_DEVICE_BACKED[@]}" "$WINDOWS_OWNER_NATIVE")
 
 # Resolve the report directory to an absolute path so report paths survive the ReportGenerator run below regardless of
 # the working directory.
@@ -303,11 +308,11 @@ summarize() { # <out-dir> <report-glob-dirs...>
 summarize "$WORK/ordinary" "$WORK/n/*.xml"
 [ "$USE_HARDWARE" = no ] || summarize "$WORK/merged" "$WORK/n/*.xml" "$WORK/h/*.xml"
 
-"$PYTHON" - "$WORK" "$MIN" "${AGGREGATE[*]}" "$TARGET" "$PER_OS" "$PER_OS_MIN" "$USE_HARDWARE" "$HARDWARE" "$HARDWARE_MIN" "$HARDWARE_COUNTED" <<'PY'
+"$PYTHON" - "$WORK" "$MIN" "${AGGREGATE[*]}" "$TARGET" "$PER_OS" "$PER_OS_MIN" "$USE_HARDWARE" "$HARDWARE" "$HARDWARE_MIN" "$HARDWARE_COUNTED" "$OWNER_NATIVE" <<'PY'
 import glob, json, os, sys, xml.etree.ElementTree as ET
 from decimal import Decimal
 
-work, min_pct, aggregate, target, per_os, per_os_min, use_hardware, hardware, hardware_min, hardware_counted = sys.argv[1:]
+work, min_pct, aggregate, target, per_os, per_os_min, use_hardware, hardware, hardware_min, hardware_counted, owner_native = sys.argv[1:]
 min_pct, per_os_min, AGGREGATE = int(min_pct), Decimal(per_os_min), aggregate.split()  # exact: a floor may be fractional (60.47)
 hardware_min = Decimal(hardware_min)
 
@@ -388,6 +393,10 @@ def gate_per_os(name, floor):
 
 # The per-OS implementation, at its floor on every branch.
 gate_per_os(per_os, per_os_min)
+
+# The OS's native owners that are not device-backed (Windows), at 75% on every run of the target.
+for native_owner in owner_native.split():
+    gate_per_os(native_owner, min_pct)
 
 # The OS's device-backed assemblies: each counted only where the run has GPU hardware; otherwise named, measured, and
 # left out.

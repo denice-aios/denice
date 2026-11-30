@@ -11,6 +11,7 @@
   video-encode adapters), Denice.CrossPlatform.MacOS.Native (the Objective-C runtime, Core Foundation and native-memory
   owners they call through), Denice.CrossPlatform.Windows.Hardware (the D3D11, ANGLE, Skia GPU and Media Foundation
   adapters) and Denice.CrossPlatform.Linux.Hardware (the EGL/GLES, CUDA and GStreamer owners) are instrumented everywhere and gated only on targets whose runs have GPU hardware (eng/coverage-gate.sh).
+  Denice.CrossPlatform.Windows.Native (the Win32 window owner) is not GPU code and is gated at 75% on every Windows target.
 -->
 <RunSettings>
   <DataCollectionRunSettings>
@@ -18,7 +19,7 @@
       <DataCollector friendlyName="XPlat Code Coverage">
         <Configuration>
           <Format>cobertura</Format>
-          <Include>[Denice.Engine]*,[Denice.Runtime]*,[Denice.Updates]*,[Denice.CrossPlatform]*,[Denice.Boundaries]*,[Denice.Desktop]*,[Denice.CrossPlatform.MacOS]*,[Denice.CrossPlatform.MacOS.Hardware]*,[Denice.CrossPlatform.MacOS.Native]*,[Denice.CrossPlatform.Linux]*,[Denice.CrossPlatform.Linux.Hardware]*,[Denice.CrossPlatform.Windows]*,[Denice.CrossPlatform.Windows.Hardware]*</Include>
+          <Include>[Denice.Engine]*,[Denice.Runtime]*,[Denice.Updates]*,[Denice.CrossPlatform]*,[Denice.Boundaries]*,[Denice.Desktop]*,[Denice.CrossPlatform.MacOS]*,[Denice.CrossPlatform.MacOS.Hardware]*,[Denice.CrossPlatform.MacOS.Native]*,[Denice.CrossPlatform.Linux]*,[Denice.CrossPlatform.Linux.Hardware]*,[Denice.CrossPlatform.Windows]*,[Denice.CrossPlatform.Windows.Hardware]*,[Denice.CrossPlatform.Windows.Native]*</Include>
           <Exclude>[Denice.Analyzers]*,[*.Tests]*</Exclude>
           <SkipAutoProps>true</SkipAutoProps>
           <UseSourceLink>false</UseSourceLink>

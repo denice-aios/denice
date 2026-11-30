@@ -54,6 +54,7 @@ public class NativeOwnerRolloutTests
     [InlineData("Denice.Tests", true)]
     [InlineData("Denice.CrossPlatform.Linux.Native", true)]
     [InlineData("Denice.CrossPlatform.MacOS.Native", true)]
+    [InlineData("Denice.CrossPlatform.Windows.Native", true)]
     [InlineData("Denice.CrossPlatform.MacOS.Hardware", true)]
     [InlineData("Denice.CrossPlatform.Linux.Hardware", true)]
     [InlineData("Denice.CrossPlatform.Linux", false)]
@@ -78,6 +79,7 @@ public class NativeOwnerRolloutTests
     [InlineData("Denice.Tests")]
     [InlineData("Denice.CrossPlatform.MacOS.Hardware")]
     [InlineData("Denice.CrossPlatform.MacOS.Native")]
+    [InlineData("Denice.CrossPlatform.Windows.Native")]
     [InlineData("Denice.CrossPlatform.Windows.Hardware")]
     [InlineData("Denice.CrossPlatform.Linux.Hardware")]
     public async Task Enforced_BothRulesReportTheNewShapes(string assemblyName)

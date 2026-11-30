@@ -23,11 +23,19 @@ internal static partial class NativeOwners
     /// <summary>The Media Foundation source reader and sink writer library.</summary>
     internal const string MediaFoundationReadWrite = "mfreadwrite";
 
+    /// <summary>The Win32 window and message-loop library.</summary>
+    internal const string User32 = "user32";
+
+    /// <summary>The Windows shell-core library (process DPI awareness).</summary>
+    internal const string Shcore = "shcore";
+
     private const string HardwareDesktopNamespace = CrossPlatformBoundary.WindowsHardwareName + ".Desktop";
     private const string HardwareRecordingNamespace = CrossPlatformBoundary.WindowsHardwareName + ".Recording";
+    private const string WindowsNativeNamespace = CrossPlatformBoundary.WindowsNativeName;
 
     // Each library (or symbol family) has one owner. Denice.CrossPlatform.Windows itself is not enforced yet
-    // (NativeOwnerRollout): it keeps DesktopNativeInterop until its owners land in Denice.CrossPlatform.Windows.Native.
+    // (NativeOwnerRollout): it keeps DesktopNativeInterop for the libraries whose owners have not landed in
+    // Denice.CrossPlatform.Windows.Native yet; user32 and shcore are IWin32Window's there.
     // ANGLE is imported directly, so its whole library is IAngle's. Direct3D 11, DXGI and Media Foundation are reached
     // through the managed Vortice bindings, which call each library's exports and its COM objects' methods; a family's
     // symbols are the exports an owner calls and the COM interface of the object that owner wraps (creates, holds and
@@ -37,6 +45,10 @@ internal static partial class NativeOwners
     private static ImmutableArray<NativeOwnerEntry> WindowsEntries()
     {
         Func<Compilation, bool> inWindowsHardware = OwnerClass.InAssembly(CrossPlatformBoundary.WindowsHardwareName);
+        Func<Compilation, bool> inWindowsNative = OwnerClass.InAssembly(CrossPlatformBoundary.WindowsNativeName);
+
+        // Denice.CrossPlatform.Windows.Native: the non-GPU owners the per-OS assembly reaches the operating system through.
+        OwnerRow win32Window = OwnerRow.Of(WindowsNativeNamespace, "IWin32Window", inWindowsNative);
 
         // Denice.CrossPlatform.Windows.Hardware: the GPU, graphics and video-encode owners (DN0104's Windows library).
         OwnerRow angle = OwnerRow.Of(HardwareDesktopNamespace, "IAngle", inWindowsHardware);
@@ -49,6 +61,8 @@ internal static partial class NativeOwners
         OwnerRow mediaReader = OwnerRow.Of(HardwareRecordingNamespace, "IMediaReader", inWindowsHardware);
 
         return ImmutableArray.Create(
+            NativeOwnerEntry.WholeLibrary(User32, win32Window),
+            NativeOwnerEntry.WholeLibrary(Shcore, win32Window),
             NativeOwnerEntry.WholeLibrary(Angle, angle),
             NativeOwnerEntry.Family(Dxgi, graphicsAdapters, "CreateDXGIFactory1", "IDXGIFactory1"),
             NativeOwnerEntry.Family(D3D11, graphicsAdapters, "D3D11CreateDevice"),

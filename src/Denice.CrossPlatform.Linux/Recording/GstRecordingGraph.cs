@@ -1,6 +1,5 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
-using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Runtime.InteropServices;
 using Denice.CrossPlatform.Linux.Hardware.Recording;
@@ -16,7 +15,6 @@ namespace Denice.CrossPlatform.Linux.Recording;
 /// end-of-stream and state waits, error latching and the start-up cleanup) and reaches GStreamer and CUDA only through
 /// <see cref="IGstMedia"/> and <see cref="LinuxCudaContext"/>, so the logic runs against fakes on any machine.
 /// </summary>
-[SuppressMessage("Design", "CA2216", Justification = "A GCHandle retains the owner until native processing stops and all resources are explicitly released.")]
 internal sealed class GstRecordingGraph : IDisposable
 {
     /// <summary>The appsrc queue depth at which a frame is refused (backpressure).</summary>
@@ -247,7 +245,6 @@ internal sealed class GstRecordingGraph : IDisposable
         }
     }
 
-    [SuppressMessage("Reliability", "S3869", Justification = "fdsink accepts an integer descriptor; this owner retains its SafeFileHandle until the native pipeline is NULL and released.")]
     private void Initialize(LinuxCudaContext cuda, string path, Func<string, SafeFileHandle> createFile)
     {
         _cuda = cuda;
@@ -279,7 +276,9 @@ internal sealed class GstRecordingGraph : IDisposable
         _media.SetBoolean(sink, "sync", false);
         _media.SetBoolean(sink, "async", false);
         _file = createFile(path);
-        _media.SetInt(sink, "fd", checked((int)_file.DangerousGetHandle()));
+
+        // fdsink takes the descriptor; this owner keeps the file open until the native pipeline is NULL and released.
+        _media.SetFileDescriptor(sink, "fd", _file);
         if (!_media.Link(_source, _encoder.Element)
             || !_media.Link(_encoder.Element, parser)
             || !_media.Link(parser, muxer)

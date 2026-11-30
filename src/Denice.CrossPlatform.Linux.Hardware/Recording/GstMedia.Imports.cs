@@ -1,6 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
 
 namespace Denice.CrossPlatform.Linux.Hardware.Recording;
 
@@ -371,6 +372,14 @@ internal sealed partial class GstMedia
     /// <param name="item">The native item argument.</param>
     [LibraryImport("libgobject-2.0.so.0", EntryPoint = "g_value_set_int")]
     private static partial void GObjectSetInt(ref GObjectValue value, int item);
+
+    /// <summary>Invokes g_value_set_int with a file descriptor: the generated marshaller passes the owning handle's
+    /// descriptor and holds a reference to the handle for the call. A gint argument takes the register's low 32 bits on
+    /// both supported ABIs (System V x86-64, AAPCS64), and a descriptor always fits them.</summary>
+    /// <param name="value">The native value argument.</param>
+    /// <param name="descriptor">The open file.</param>
+    [LibraryImport("libgobject-2.0.so.0", EntryPoint = "g_value_set_int")]
+    private static partial void GObjectSetDescriptor(ref GObjectValue value, SafeFileHandle descriptor);
 
     /// <summary>Invokes g_value_set_uint.</summary>
     /// <param name="value">The native value argument.</param>

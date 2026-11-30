@@ -1,5 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using Microsoft.Win32.SafeHandles;
+
 namespace Denice.CrossPlatform.Linux.Hardware.Recording;
 
 /// <summary>
@@ -57,6 +59,16 @@ internal interface IGstMedia
     /// <param name="name">The property.</param>
     /// <param name="value">The value.</param>
     void SetInt(nint element, string name, int value);
+
+    /// <summary>
+    /// Sets an integer file-descriptor property (fdsink's <c>fd</c>) from the owning handle and checks its type, range and
+    /// applied value. The handle is passed through the generated marshaller, which keeps it alive for the call; the caller
+    /// keeps it open until the element no longer writes through it.
+    /// </summary>
+    /// <param name="element">The element.</param>
+    /// <param name="name">The property.</param>
+    /// <param name="file">The open file whose descriptor the element writes through.</param>
+    void SetFileDescriptor(nint element, string name, SafeFileHandle file);
 
     /// <summary>Sets an unsigned integer property and checks its type, range and applied value.</summary>
     /// <param name="element">The element.</param>

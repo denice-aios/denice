@@ -1,6 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using Denice.CrossPlatform.Linux.Hardware.Recording;
+using Microsoft.Win32.SafeHandles;
 
 namespace Denice.CrossPlatform.Tests;
 
@@ -108,6 +109,9 @@ internal sealed class FakeGstMedia : IGstMedia
 
     /// <inheritdoc />
     public void SetInt(nint element, string name, int value) => Calls.Add($"Set {Name(element)} {name}");
+
+    /// <inheritdoc />
+    public void SetFileDescriptor(nint element, string name, SafeFileHandle file) => Calls.Add($"Set {Name(element)} {name}");
 
     /// <inheritdoc />
     public void SetUInt(nint element, string name, uint value) => Calls.Add($"Set {Name(element)} {name}={value}");

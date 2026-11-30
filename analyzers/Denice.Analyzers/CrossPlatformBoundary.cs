@@ -52,6 +52,10 @@ internal static class CrossPlatformBoundary
     /// Objective-C runtime, Core Foundation and native-buffer owners, the only macOS home of unsafe code (DN0105).</summary>
     internal const string MacOsNativeName = MacOsName + NativeSuffix;
 
+    /// <summary>The exact assembly name of the Windows native-owner assembly — <c>Denice.CrossPlatform.Windows.Native</c>: the
+    /// Win32 window owner (user32, shcore), the only Windows home of unsafe code (DN0105).</summary>
+    internal const string WindowsNativeName = WindowsName + NativeSuffix;
+
     /// <summary>
     /// The cached <c>Compilation</c>-level gate for the three per-OS implementation libraries — the single adapter
     /// that pulls a compilation's assembly name and calls <see cref="IsPerOsImplementationAssembly"/>. Owned here,
@@ -86,7 +90,8 @@ internal static class CrossPlatformBoundary
         MacOsHardwareName,
         LinuxHardwareName,
         WindowsHardwareName,
-        MacOsNativeName);
+        MacOsNativeName,
+        WindowsNativeName);
 
     /// <summary>
     /// The exact assembly names of the platform libraries where native interop and platform-specific code are permitted:

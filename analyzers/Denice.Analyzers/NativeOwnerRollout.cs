@@ -13,7 +13,8 @@ namespace Denice.Analyzers;
 /// each per-OS library and the per-OS spec test assembly whose unsafe
 /// tests move to the owners' safe APIs later — and they keep <see cref="DesktopNativeInterop"/> until their owners land.
 /// An assembly is switched on by setting its <see cref="IsEnforced"/>, never by editing the rules; every assembly with no
-/// native code, and every <c>*.Native</c> owner assembly (<c>Denice.CrossPlatform.MacOS.Native</c>), is enforced by default,
+/// native code, and every <c>*.Native</c> owner assembly (<c>Denice.CrossPlatform.MacOS.Native</c>,
+/// <c>Denice.CrossPlatform.Windows.Native</c>), is enforced by default,
 /// so nothing there can regress. <c>Denice.CrossPlatform.MacOS.Hardware</c>, <c>Denice.CrossPlatform.Windows.Hardware</c>
 /// and <c>Denice.CrossPlatform.Linux.Hardware</c> are switched on: their adapters are the owners of their rows in <see cref="NativeOwners"/> (step 4).
 /// </summary>
