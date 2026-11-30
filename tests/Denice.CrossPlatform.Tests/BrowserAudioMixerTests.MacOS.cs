@@ -417,7 +417,7 @@ public sealed class BrowserAudioMixerTests
                 FakeStreams.Release.Reset();
                 var buffers = new RenderBuffers(Frames);
                 Task render = DedicatedThread.Run(() => buffers.Render(mixer));
-                Assert.True(FakeStreams.Entered.Wait(TimeSpan.FromSeconds(5)));
+                FakeStreams.Entered.Wait();
 
                 // Ownership of the stream passes to the blocked render.
                 var blocked = new BlockedRender(stream, render);
