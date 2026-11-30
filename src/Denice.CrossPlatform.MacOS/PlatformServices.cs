@@ -20,14 +20,15 @@ namespace Denice.CrossPlatform;
 /// </summary>
 internal sealed class PlatformServices : IPlatformServices
 {
-    // Private constructor (DN0003, Wall 1): the built OS-divergent file system and desktop arrive by constructor
-    // injection; only this class's own Create() builds them, so no second container can be assembled to bypass the one
-    // door.
-    private PlatformServices(IPlatformFileSystem fileSystem, IPlatformSystem system, IPlatformDesktop desktop)
+    // Private constructor (DN0003, Wall 1): the built OS-divergent file system and system information arrive by
+    // constructor injection; only this class's own Create() builds them, so no second container can be assembled to bypass
+    // the one door. The desktop host receives the container's one IPlatformSystem through its constructor (DN0031 allows a
+    // service only as a constructor parameter), and the one shared desktop run is built over that host here.
+    private PlatformServices(IPlatformFileSystem fileSystem, IPlatformSystem system)
     {
         FileSystem = fileSystem;
         System = system;
-        Desktop = desktop;
+        Desktop = DesktopRun.Create(new MacOS.Desktop.MacDesktopHost(system));
     }
 
     /// <inheritdoc />
@@ -52,7 +53,6 @@ internal sealed class PlatformServices : IPlatformServices
         PlatformFileSystemParts parts = PlatformFileSystemComposition.Create();
         return new PlatformServices(
             PosixFileSystem.Create(parts.Shared, parts.Factory, MacPosixVariant.Create()),
-            PosixSystem.Create(),
-            DesktopRun.Create(MacOS.Desktop.MacDesktopHost.Create()));
+            PosixSystem.Create());
     }
 }
