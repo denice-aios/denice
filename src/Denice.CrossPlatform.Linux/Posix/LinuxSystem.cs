@@ -5,37 +5,29 @@ using Denice.Abstractions.Contracts;
 namespace Denice.CrossPlatform.Posix;
 
 /// <summary>
-/// The Linux <see cref="IPlatformSystem"/>: reads the machine model from the DMI product name the kernel publishes, through
+/// The Linux <see cref="IPlatformSystem"/>: the machine model is the DMI product name the kernel publishes, read through
 /// the owned file reader. It is <c>internal</c> with a <c>private</c> constructor and handed out only as its interface.
 /// </summary>
 internal sealed class LinuxSystem : IPlatformSystem
 {
-    private const string ProductNamePath = "/sys/devices/virtual/dmi/id/product_name";
-    private readonly IFileReader _files;
+    private readonly DmiProductName _productName;
 
-    // Private constructor (Wall 1): only this class's own factory constructs it.
-    private LinuxSystem(IFileReader files) => _files = files;
+    // Private constructor (Wall 1): only this class's own factories construct it.
+    private LinuxSystem(DmiProductName productName) => _productName = productName;
 
     /// <inheritdoc />
-    public string? GetMachineModel()
-    {
-        try
-        {
-            if (!_files.Exists(ProductNamePath))
-            {
-                return null;
-            }
-
-            string model = _files.ReadAllText(ProductNamePath).Trim();
-            return model.Length == 0 ? null : model;
-        }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-        {
-            return null;
-        }
-    }
+    public string? GetMachineModel() => _productName.Read();
 
     /// <summary>Creates the Linux system information over the owned file reader.</summary>
     /// <returns>The system information, as its interface.</returns>
-    internal static IPlatformSystem Create() => new LinuxSystem(CrossPlatformAdapters.Create().FileReader);
+    internal static IPlatformSystem Create() => Create(new DmiProductName(CrossPlatformAdapters.Create().FileReader));
+
+    /// <summary>Creates the Linux system information over a DMI product name reader.</summary>
+    /// <param name="productName">Reads the DMI product name.</param>
+    /// <returns>The system information, as its interface.</returns>
+    internal static IPlatformSystem Create(DmiProductName productName)
+    {
+        ArgumentNullException.ThrowIfNull(productName);
+        return new LinuxSystem(productName);
+    }
 }
