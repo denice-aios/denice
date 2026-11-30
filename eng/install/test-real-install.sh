@@ -68,6 +68,8 @@ case "$RID" in
   *)     SETTINGS="$HOME/.config/denice" ;;
 esac
 mkdir -p "$SETTINGS" && printf 'updates.enabled: false\n' > "$SETTINGS/settings.yaml"
+# An internal build is offered only on the internal update channel.
+case "$TAG" in *-internal) printf 'updates.channel: internal\n' >> "$SETTINGS/settings.yaml" ;; esac
 
 if [ -z "$TAG" ]; then
   case "$RID" in osx-*)

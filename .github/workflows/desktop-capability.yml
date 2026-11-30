@@ -16,6 +16,13 @@ on:
       build_run_id:
         type: string
         required: true
+      # 'fast': the staged Linux GPU check of ci.yml on every pull request into fast and every push to fast (Tim,
+      # 2026-11-29: "fast | Internal releases | Linux GPU tests"; spend approved). It runs on its own CI run's
+      # artifacts, so it needs no first-proof approval variables. Empty: the first-proof label path, unchanged.
+      stage:
+        type: string
+        required: false
+        default: ''
   workflow_dispatch:
     inputs:
       target:
@@ -74,6 +81,10 @@ jobs:
           INVOKING_PR: ${{ github.event.pull_request.number }}
           INVOKING_HEAD: ${{ github.event.pull_request.head.sha }}
           INVOKING_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
+          INVOKING_BASE: ${{ github.event.pull_request.base.ref }}
+          INVOKING_REF: ${{ github.ref }}
+          INVOKING_RUN: ${{ github.run_id }}
+          STAGE: ${{ inputs.stage }}
           LINUX_CHECK: ${{ inputs.linux_check }}
           WINDOWS_CHECK: ${{ inputs.windows_check }}
           GPU_ENABLED: ${{ vars.DENICE_GPU_PROOF_ENABLED }}
@@ -83,7 +94,13 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$BUILD_RUN_ID" =~ ^[0-9]+$ ]] || { echo 'build_run_id must be an integer.' >&2; exit 2; }
-          if [[ "$INVOKING_EVENT" == pull_request ]]; then
+          if [[ "$STAGE" == fast ]]; then
+            # The fast stage: only this repository's pull requests into fast and pushes to fast, on this run's own build.
+            [[ "$TARGET" == hosted-linux && "$LINUX_CHECK" == hardware-fixtures && "$BUILD_RUN_ID" == "$INVOKING_RUN" ]] || { echo 'The fast stage runs the Linux hardware fixtures on its own CI run only.' >&2; exit 2; }
+            [[ ( "$INVOKING_EVENT" == pull_request && "$INVOKING_BASE" == fast && "$INVOKING_REPOSITORY" == "$REPOSITORY" ) || ( "$INVOKING_EVENT" == push && "$INVOKING_REF" == refs/heads/fast ) ]] || { echo 'The fast stage runs only for pull requests into fast and pushes to fast.' >&2; exit 2; }
+          elif [[ -n "$STAGE" ]]; then
+            echo "Unknown stage '$STAGE'." >&2; exit 2
+          elif [[ "$INVOKING_EVENT" == pull_request ]]; then
             [[ "$TARGET" == hosted-windows || "$TARGET" == hosted-linux || "$TARGET" == hosted-both ]] || { echo 'Invalid approved proof target.' >&2; exit 2; }
             [[ "$INVOKING_ACTION" == labeled && "$INVOKING_LABEL" == denice-first-gpu-proof && "$INVOKING_PR" == "$APPROVED_PR" && "$INVOKING_HEAD" == "$APPROVED_HEAD" && "$INVOKING_REPOSITORY" == "$REPOSITORY" && "$BUILD_RUN_ID" == "$APPROVED_RUN" ]] || { echo 'First-proof approval identity mismatch.' >&2; exit 2; }
           fi
@@ -122,7 +139,7 @@ jobs:
             if [[ "$LINUX_CHECK" == hardware-fixtures || "$WINDOWS_CHECK" == hardware-fixtures ]]; then
               gh run download "$BUILD_RUN_ID" --repo "$REPOSITORY" --name ci-source --dir media-source
               jq -e --arg repository "$REPOSITORY" --arg run "$BUILD_RUN_ID" --arg head "$build_sha" '.repository == $repository and .run_id == $run and .head_sha == $head and (.checkout_sha | test("^[0-9a-f]{40}$")) and (.base_sha | test("^[0-9a-f]{40}$"))' media-source/source.json >/dev/null
-              if [[ "$INVOKING_EVENT" == pull_request ]]; then
+              if [[ "$INVOKING_EVENT" == pull_request && -z "$STAGE" ]]; then
                 jq -e --arg pr "$APPROVED_PR" --arg head "$APPROVED_HEAD" '.pr == $pr and .head_sha == $head' media-source/source.json >/dev/null
                 jq -e --argjson pr "$APPROVED_PR" '.event == "pull_request" and any(.pull_requests[]; .number == $pr)' build-run.json >/dev/null
               fi

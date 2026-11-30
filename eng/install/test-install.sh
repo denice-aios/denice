@@ -112,14 +112,23 @@ check "no bash-only [[ in install.sh" not grep -n '\[\[' "$INSTALL"
 check "--help exits 0" bash -c "sh '$INSTALL' --help | grep -q 'Usage: install.sh'"
 
 echo "== one signer rule (pkg-3480bb950ef7): install.sh pins what Denice Runtime pins, and the cosign CI uses"
-CS_IDENTITY="$(grep -A1 'DeniceWorkflowPattern =' "$RELEASE_SIGNATURE" | sed -n 's/.*@"\(.*\)";.*/\1/p')"
+CS_LIST_IDENTITY="$(grep -A1 'AnyReleaseWorkflowPattern =' "$RELEASE_SIGNATURE" | sed -n 's/.*@"\(.*\)";.*/\1/p')"
+CS_START="$(sed -n 's/.*WorkflowPatternStart = @"\(.*\)";.*/\1/p' "$RELEASE_SIGNATURE")"
+# V1 is a -pre-release: only the dev branch's release workflow may sign it.
+CS_IDENTITY="${CS_START}dev\$"
 CS_ISSUER="$(sed -n 's/.*GitHubActionsIssuer = "\(.*\)";.*/\1/p' "$RELEASE_SIGNATURE")"
-SH_IDENTITY="$(sed -n "s/^SIGNER_IDENTITY='\(.*\)'\$/\1/p" "$INSTALL")"
+SH_START="$(sed -n "s/^SIGNER_START='\(.*\)'\$/\1/p" "$INSTALL")"
 SH_ISSUER="$(sed -n "s/^SIGNER_ISSUER='\(.*\)'\$/\1/p" "$INSTALL")"
 SH_COSIGN="$(sed -n 's/^COSIGN_VERSION="\(.*\)"$/\1/p' "$INSTALL")"
-check "ReleaseSignature.cs's identity pattern is found" test -n "$CS_IDENTITY"
+check "ReleaseSignature.cs's identity patterns are found" test -n "$CS_LIST_IDENTITY" -a -n "$CS_START"
 check "ReleaseSignature.cs's issuer is found" test -n "$CS_ISSUER"
-check "install.sh's signer identity equals ReleaseSignature.DeniceWorkflowPattern" test "$SH_IDENTITY" = "$CS_IDENTITY"
+check "install.sh's signer start equals ReleaseSignature.WorkflowPatternStart" test "$SH_START" = "$CS_START"
+check "the release list's signers are the release workflow on fast, dev or main" \
+    test "$CS_LIST_IDENTITY" = "${CS_START}(fast|dev|main)\$"
+check "install.sh pins the same three branches for the release list" \
+    grep -qF 'LIST_SIGNER_IDENTITY="${SIGNER_START}(fast|dev|main)\$"' "$INSTALL"
+check "install.sh signs each channel by its own branch (internal: fast, pre-release: dev, stable: main)" \
+    test "$(grep -cE "^        (internal\) printf '%sfast\\\$'|pre-release\) printf '%sdev\\\$'|\"\"\) printf '%smain\\\$')" "$INSTALL")" = 3
 check "install.sh's issuer equals ReleaseSignature.GitHubActionsIssuer" test "$SH_ISSUER" = "$CS_ISSUER"
 check "every cosign-release in ci.yml is install.sh's COSIGN_VERSION (v$SH_COSIGN)" \
     test "$(grep -o "cosign-release: '[^']*'" "$CI_YML" | sort -u)" = "cosign-release: 'v$SH_COSIGN'"
@@ -364,8 +373,10 @@ test_lookup() {
     echo "== release lookup under $shell (file:// release list, DENICE_INSTALL_OS=linux)"
     TEST_OS=linux; unset XDG
     local V3="0.1.300-pre-release+ccc3333" V0="0.1.050-pre-release+zzz0000"
+    local VI="0.1.400-internal+iii4444" VW="0.1.500-working+www5555"
     mkdir -p "$R"
     make_zip linux "$V3" "$R" >/dev/null; make_zip linux "$V0" "$R" >/dev/null
+    make_zip linux "$VI" "$R" >/dev/null; make_zip linux "$VW" "$R" >/dev/null
     cp "$ZIPS/denice-v$V2-linux-$ARCH.zip" "$ZIPS/denice-v$V2-linux-$ARCH.zip.sha256" "$R/"
     cp "$ZIPS/denice-v$V1-linux-$ARCH.zip" "$R/"     # V1 without its .sha256: an older-layout release
     url() { local n="$1"; n="${n//+/%2B}"; echo "file://$R/$n"; }
@@ -376,8 +387,10 @@ test_lookup() {
         a="$a,$(asset "denice-v$2-win-x64.zip")"
         printf '{"tag_name":"%s","author":{"login":"bot"},"draft":%s,"prerelease":true,"assets":[%s]}' "${2%%+*}" "$1" "$a"
     }
-    # Newest first: a draft (skipped), a release without a checksum file (skipped), then V2, V0.
-    printf '[%s,%s,%s,%s]' "$(rel true "$V3" yes)" "$(rel false "$V1" no)" "$(rel false "$V2" yes)" "$(rel false "$V0" yes)" > "$R/releases.json"
+    # Newest first: a working build and an internal build (both skipped unless asked for by --version), a draft
+    # (skipped), a release without a checksum file (skipped), then V2, V0.
+    printf '[%s,%s,%s,%s,%s,%s]' "$(rel false "$VW" yes)" "$(rel false "$VI" yes)" "$(rel true "$V3" yes)" \
+        "$(rel false "$V1" no)" "$(rel false "$V2" yes)" "$(rel false "$V0" yes)" > "$R/releases.json"
     "$FAKE_COSIGN_DIR/cosign" sign-blob --yes --bundle "$R/releases.json.cosign.bundle" "$R/releases.json"
     LIST="file://$R/releases.json"
 
@@ -385,6 +398,7 @@ test_lookup() {
     out="$(run_install "$shell" "$H" --no-run)"
     check "newest non-draft release with a checksum is chosen" test -d "$H/.local/share/denice/versions/$V2"
     check "the draft release is not installed" not test -e "$H/.local/share/denice/versions/$V3"
+    check "a newer internal build is not installed without --version" not test -e "$H/.local/share/denice/versions/$VI"
     check "the download's checksum is verified" contains <(echo "$out") "checksum verified"
     check "the download's signature is verified" contains <(echo "$out") "signature verified"
     check "the release list's signature is verified first" contains <(echo "$out") "release list verified: signed by Denice's release workflow"
@@ -401,6 +415,20 @@ test_lookup() {
     check "a release list without its signature is refused" contains <(echo "$out") "cannot read the release list's signature"
     check "...and installs nothing" test "$(tree_of "$H")" = "."
     mv "$R/list-bundle.keep" "$R/releases.json.cosign.bundle"
+
+    H="$WORK/home-lookup-internal-$(basename "$shell")"
+    FAKE_COSIGN_LOG="$WORK/cosign-internal-$(basename "$shell").log"; rm -f "$FAKE_COSIGN_LOG"
+    run_install "$shell" "$H" --version "$VI" --no-run >/dev/null
+    check "--version installs an internal build" test -d "$H/.local/share/denice/versions/$VI"
+    check "...checking the release list against the release workflow on fast, dev or main" \
+        contains "$FAKE_COSIGN_LOG" "--certificate-identity-regexp $CS_LIST_IDENTITY "
+    check "...and the internal build against the fast branch's release workflow only" \
+        contains "$FAKE_COSIGN_LOG" "--certificate-identity-regexp ${CS_START}fast\$ "
+    unset FAKE_COSIGN_LOG
+    H="$WORK/home-lookup-working-$(basename "$shell")"
+    out="$(run_install "$shell" "$H" --version "$VW" --no-run 2>&1)" || true
+    check "a working build is refused: no release workflow signs it" contains <(echo "$out") "is not on a release channel"
+    check "...and installs nothing" not test -e "$H/.local/share/denice/versions/$VW"
 
     H="$WORK/home-lookup-v-$(basename "$shell")"
     run_install "$shell" "$H" --version "${V0%%+*}" --no-run >/dev/null

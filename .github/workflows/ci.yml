@@ -29,16 +29,16 @@ name: CI
 # the same script used locally. Every third-party action is pinned by immutable commit id (pin-actions-by-commit-id).
 
 on:
-  # Pull requests into every policy branch get CI (working: ordinary checks; fast/dev/main: their GPU stages). Pushes,
-  # and so releases, stay limited to dev and main until fast's internal channel exists (handoff/landing-plan/PLAN.md);
-  # working pushes run CI but never release.
+  # Pull requests into every policy branch get CI (working: ordinary checks; fast/dev/main: their GPU stages). Pushes to
+  # fast, dev and main release (Tim, 2026-11-29: "All above fast does a release"): fast internal builds, dev
+  # pre-releases, main releases; working pushes run CI but never release.
   pull_request:
     branches: [working, fast, dev, main]
     types: [opened, synchronize, reopened, labeled]
   # working pushes build and upload the normal artifacts with releases suppressed (ship=false below);
   # dev publishes pre-releases and main public releases.
   push:
-    branches: [working, dev, main]
+    branches: [working, fast, dev, main]
 
 permissions:
   contents: read
@@ -117,8 +117,9 @@ jobs:
           echo "ships a release: $ship"
       - id: id
         # pull_request => channel 'pr-<number>' (pr-build-version-channel: a PR build is not a pre-release, and the
-        # number makes each build's evidence identifiable). push to dev => 'dev'; push to main => '' (no prerelease).
-        run: eng/compute-build-id.sh "${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || (github.ref == 'refs/heads/dev' && 'dev' || (github.ref == 'refs/heads/working' && 'working' || '')) }}"
+        # number makes each build's evidence identifiable). push to fast => 'fast' (-internal); push to dev => 'dev';
+        # push to main => '' (no prerelease).
+        run: eng/compute-build-id.sh "${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || (github.ref == 'refs/heads/dev' && 'dev' || (github.ref == 'refs/heads/fast' && 'fast' || (github.ref == 'refs/heads/working' && 'working' || ''))) }}"
       - name: Capture immutable ordinary CI checkout provenance
         env:
           SOURCE_REPOSITORY: ${{ github.repository }}
@@ -1173,18 +1174,46 @@ jobs:
   # The single check branch protection requires. It goes green only if every OS job, both target-test legs and every
   # per-target coverage leg succeeded — a skipped or failed job cannot green it.
   gate:
-    needs: [macos, windows, linux, target-tests, coverage]
+    needs: [macos, windows, linux, target-tests, coverage, gpu-linux]
     if: always() && github.event.action != 'labeled'
     runs-on: ubuntu-latest
     steps:
-      - name: Assert every OS job, target-test leg and per-target coverage leg succeeded
+      - name: Assert every OS job, target-test leg and per-target coverage leg succeeded, and the fast stage's Linux GPU check
+        env:
+          FAST_STAGE: ${{ github.base_ref == 'fast' || github.ref == 'refs/heads/fast' }}
         run: |
-          echo "macos=${{ needs.macos.result }} windows=${{ needs.windows.result }} linux=${{ needs.linux.result }} target-tests=${{ needs.target-tests.result }} coverage=${{ needs.coverage.result }}"
+          echo "macos=${{ needs.macos.result }} windows=${{ needs.windows.result }} linux=${{ needs.linux.result }} target-tests=${{ needs.target-tests.result }} coverage=${{ needs.coverage.result }} gpu-linux=${{ needs.gpu-linux.result }} fast-stage=$FAST_STAGE"
           test "${{ needs.macos.result }}" = "success" \
             && test "${{ needs.windows.result }}" = "success" \
             && test "${{ needs.linux.result }}" = "success" \
             && test "${{ needs.target-tests.result }}" = "success" \
             && test "${{ needs.coverage.result }}" = "success"
+          if [ "$FAST_STAGE" = true ]; then
+            # fast: linux-x64 GPU is required; linux-arm64 has no GPU hardware anywhere yet (Tim, 2026-11-29): reported,
+            # never a pass, and not blocking.
+            test "${{ needs.gpu-linux.result }}" = "success"
+            echo "### GPU (fast stage)" >> "$GITHUB_STEP_SUMMARY"
+            echo "- linux-x64: PASS (hosted NVIDIA T4)" >> "$GITHUB_STEP_SUMMARY"
+            echo "- linux-arm64: **NOT RUN: no GPU hardware** (not a pass)" >> "$GITHUB_STEP_SUMMARY"
+            echo "::warning title=linux-arm64 GPU not run::No arm64 GPU runner exists yet; the linux-arm64 GPU tests did not run (not a pass)."
+          fi
+
+  # The fast stage's Linux GPU check (Tim, 2026-11-29: "fast | Internal releases | Linux GPU tests", spend approved):
+  # every pull request into fast and every push to fast runs the linux-x64 hardware fixtures on the hosted NVIDIA T4,
+  # on this run's own build. The gate requires it on fast, so a failure blocks the merge and the release.
+  gpu-linux:
+    needs: [version, linux-media]
+    if: github.event.action != 'labeled' && (github.base_ref == 'fast' || github.ref == 'refs/heads/fast')
+    uses: ./.github/workflows/desktop-capability.yml
+    permissions:
+      contents: read
+      actions: read
+    with:
+      target: hosted-linux
+      windows_check: application
+      linux_check: hardware-fixtures
+      build_run_id: ${{ format('{0}', github.run_id) }}
+      stage: fast
 
   # The loader work's finish line (rust/REQUIREMENTS.md E2), as its own check (Tim, pkg-d4e90c3ce176 first-release:
   # "Publish pre-release"): it stays red, visible on every run, until every requirement row has proof; neither the
@@ -1327,6 +1356,9 @@ jobs:
           # derived from the channel here; the version string itself is never re-assembled.
           if [ "$CHANNEL" = "dev" ]; then
             PRERELEASE="--prerelease"; KIND="dev preview"; CHANNEL_LINE="dev preview (pre-release)"
+          elif [ "$CHANNEL" = "fast" ]; then
+            # Internal builds are GitHub pre-releases too; Denice offers them only on updates.channel: internal.
+            PRERELEASE="--prerelease"; KIND="internal build"; CHANNEL_LINE="internal (updates.channel: internal only)"
           else
             PRERELEASE=""; KIND="release"; CHANNEL_LINE="release"
           fi
