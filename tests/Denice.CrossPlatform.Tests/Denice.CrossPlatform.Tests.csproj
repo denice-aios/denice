@@ -32,6 +32,12 @@
     <Compile Include="../Denice.Tests/RealApplicationHost.cs" Link="Recovery/RealApplicationHost.cs" />
   </ItemGroup>
 
+  <!-- The fake clock that reports each timer it creates, shared with Denice.Tests rather than copied: the mixer's
+       unregister-wait tests advance time only once the removal is waiting on it. -->
+  <ItemGroup>
+    <Compile Include="../Denice.Tests/ObservedClock.cs" Link="Shared/ObservedClock.cs" />
+  </ItemGroup>
+
   <!-- The real code-signature fixtures (signed with throwaway self-signed certificates by Fixtures/CodeSignature/
        make-fixtures.sh), copied beside the test assembly so CodeSignatureSpecTests reads them from the base directory. -->
   <ItemGroup>
