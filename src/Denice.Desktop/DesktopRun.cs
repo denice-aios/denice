@@ -66,8 +66,10 @@ internal sealed class DesktopRun : IPlatformDesktop, IPlatformBrowserFrameSink, 
             StartFrames(window, _frames, recordingPath, clock);
 
             // The browser's audio output plays before CEF loads, so Chromium's first stream is pulled from its first sample.
-            // An output that cannot start ends the run with its error.
+            // An output that cannot start ends the run with its error. From the mixer's start its packets, placed where they
+            // were produced, define the recording's audio (MixerStarted).
             _host.StartAudio(clock);
+            _recording.MixerStarted();
 
             // Page speech, when the OS serves it, is up before the browser starts.
             _host.Speech.Start(application, clock);

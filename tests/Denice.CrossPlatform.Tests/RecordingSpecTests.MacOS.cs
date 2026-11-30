@@ -94,8 +94,11 @@ public sealed class RecordingSpecTests : IDisposable
             // The whole recording runs on this test's thread, the recording's thread.
             RecordingPipeline pipeline = RecordingPipeline.Create();
             nint bgra = video.AddrOfPinnedObject();
-            _ = pipeline.Start(_services.Clock, () => MacVideoEncoder.Create(path, width, height, buffer => buffer.CopyFrom(bgra, width * 4)), _ => { });
+            FrameClock frames = pipeline.Start(_services.Clock, () => MacVideoEncoder.Create(path, width, height, buffer => buffer.CopyFrom(bgra, width * 4)), _ => { });
             long started = _services.Clock.GetTimestamp();
+
+            // Packet timestamps are milliseconds on the recording clock's base: each packet is produced at its frame's time.
+            long originMilliseconds = frames.OriginTimestamp / (_services.Clock.TimestampFrequency / 1000);
             for (int frame = 0; frame < totalFrames; frame++)
             {
                 Array.Fill(pixels, (byte)((frame % 64) * 4));
@@ -112,7 +115,7 @@ public sealed class RecordingSpecTests : IDisposable
 
                 if (audioBeforeVideo && frame >= audioStartFrame && frame < audioFrameLimit)
                 {
-                    pipeline.AudioPacket([.. left, .. right], 800, 100000 + (frame * 1000 / 60));
+                    pipeline.AudioPacket([.. left, .. right], 800, originMilliseconds + (frame * 1000 / 60));
                 }
 
                 if (frame == 0 || frame > startupSkipFrames)
@@ -122,7 +125,7 @@ public sealed class RecordingSpecTests : IDisposable
 
                 if (!audioBeforeVideo && frame >= audioStartFrame && frame < audioFrameLimit)
                 {
-                    pipeline.AudioPacket([.. left, .. right], 800, 100000 + (frame * 1000 / 60));
+                    pipeline.AudioPacket([.. left, .. right], 800, originMilliseconds + (frame * 1000 / 60));
                 }
 
                 Pace(TimeSpan.FromSeconds((frame + 1d) / 60) - _services.Clock.GetElapsedTime(started), _services.Clock);
