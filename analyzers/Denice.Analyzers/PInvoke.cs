@@ -48,6 +48,53 @@ internal static class PInvoke
         return method.GetDllImportData() is not null || method.GetAttributes().Any(IsInteropAttribute);
     }
 
+    /// <summary>
+    /// Finds the applied interop attribute of a P/Invoke method and the native library it names (its first constructor
+    /// argument). The single owner of "which library does this P/Invoke import", shared by DN0101's desktop allowance and
+    /// the native owner table.
+    /// </summary>
+    /// <param name="method">The method to inspect.</param>
+    /// <param name="import">The applied <c>[DllImport]</c> or <c>[LibraryImport]</c>, or <see langword="null"/> (always for a
+    /// <c>[DllImport]</c> read from metadata, where it is a pseudo-attribute that survives only as import data).</param>
+    /// <returns>The library the attribute or the metadata import data names, or <see langword="null"/> when the method imports none.</returns>
+    internal static string? LibraryOf(IMethodSymbol method, out AttributeData? import)
+    {
+        import = method.GetAttributes().FirstOrDefault(IsInteropAttribute);
+        if (import is not null)
+        {
+            return import.ConstructorArguments.Length > 0 && import.ConstructorArguments[0].Value is string library ? library : null;
+        }
+
+        return method.GetDllImportData()?.ModuleName;
+    }
+
+    /// <summary>
+    /// Gets the native entry point a P/Invoke method binds to: the attribute's <c>EntryPoint</c> when it names one, the
+    /// metadata import data's entry point for a <c>[DllImport]</c> read from metadata, and otherwise the method's own name.
+    /// The single owner of "which symbol does this P/Invoke import", shared by DN0101's desktop allowance and the native
+    /// owner table.
+    /// </summary>
+    /// <param name="method">The P/Invoke method.</param>
+    /// <param name="import">The applied interop attribute <see cref="LibraryOf"/> found, or <see langword="null"/>.</param>
+    /// <returns>The entry point name.</returns>
+    internal static string EntryPointOf(IMethodSymbol method, AttributeData? import)
+    {
+        if (import is null)
+        {
+            return method.GetDllImportData()?.EntryPointName ?? method.Name;
+        }
+
+        foreach (var argument in import.NamedArguments)
+        {
+            if (argument.Key is "EntryPoint" && argument.Value.Value is string name)
+            {
+                return name;
+            }
+        }
+
+        return method.Name;
+    }
+
     private static bool IsInteropAttribute(AttributeData attribute)
     {
         return WellKnownType.IsAnyOf(attribute.AttributeClass, InteropAttributes);

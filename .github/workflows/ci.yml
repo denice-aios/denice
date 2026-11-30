@@ -1149,33 +1149,50 @@ jobs:
     if: always() && github.event.action != 'labeled'
     runs-on: ubuntu-latest
     steps:
-      - name: Assert every OS job, target-test leg and per-target coverage leg succeeded, and the fast stage's Linux GPU check
+      - name: Assert every OS job, target-test leg and per-target coverage leg succeeded, and the stage's GPU checks
+        # The staged GPU policy (Tim, 2026-11-25, branch-ci-endpoint.md): working quick tests, no GPU; fast Linux GPU;
+        # dev Windows GPU; main ALL GPU. Until hardware exists (Tim, 2026-11-29: "PULL GPU tests back to only osx-arm and
+        # linux-x64 until we have hardware"), a target with GPU hardware is required and a target without it is reported
+        # as NOT RUN: never a pass, and not blocking. osx-arm64's GPU tests run in its ordinary macos leg on every branch.
         env:
-          FAST_STAGE: ${{ github.base_ref == 'fast' || github.ref == 'refs/heads/fast' }}
+          STAGE: ${{ (github.base_ref == 'main' || github.ref == 'refs/heads/main') && 'main' || ((github.base_ref == 'dev' || github.ref == 'refs/heads/dev') && 'dev' || ((github.base_ref == 'fast' || github.ref == 'refs/heads/fast') && 'fast' || 'working')) }}
+          GPU_LINUX: ${{ needs.gpu-linux.result }}
         run: |
-          echo "macos=${{ needs.macos.result }} windows=${{ needs.windows.result }} linux=${{ needs.linux.result }} target-tests=${{ needs.target-tests.result }} coverage=${{ needs.coverage.result }} gpu-linux=${{ needs.gpu-linux.result }} fast-stage=$FAST_STAGE"
+          echo "macos=${{ needs.macos.result }} windows=${{ needs.windows.result }} linux=${{ needs.linux.result }} target-tests=${{ needs.target-tests.result }} coverage=${{ needs.coverage.result }} gpu-linux=$GPU_LINUX stage=$STAGE"
           # Each required result fails the step on its own: under `bash -e` a failure inside an && chain is ignored
           # unless the chain is the step's last command, so a chain followed by more lines would let a red job through.
           for result in "macos=${{ needs.macos.result }}" "windows=${{ needs.windows.result }}" "linux=${{ needs.linux.result }}" \
             "target-tests=${{ needs.target-tests.result }}" "coverage=${{ needs.coverage.result }}"; do
             [ "${result#*=}" = success ] || { echo "::error::${result%%=*} did not succeed (${result#*=})"; exit 1; }
           done
-          if [ "$FAST_STAGE" = true ]; then
-            # fast: linux-x64 GPU is required; linux-arm64 has no GPU hardware anywhere yet (Tim, 2026-11-29): reported,
-            # never a pass, and not blocking.
-            [ "${{ needs.gpu-linux.result }}" = success ] || { echo "::error::linux-x64 GPU tests did not succeed (${{ needs.gpu-linux.result }})"; exit 1; }
-            echo "### GPU (fast stage)" >> "$GITHUB_STEP_SUMMARY"
-            echo "- linux-x64: PASS (hosted NVIDIA T4)" >> "$GITHUB_STEP_SUMMARY"
-            echo "- linux-arm64: **NOT RUN: no GPU hardware** (not a pass)" >> "$GITHUB_STEP_SUMMARY"
-            echo "::warning title=linux-arm64 GPU not run::No arm64 GPU runner exists yet; the linux-arm64 GPU tests did not run (not a pass)."
-          fi
+          pass() { echo "- $1: PASS ($2)" >> "$GITHUB_STEP_SUMMARY"; }
+          not_run() {
+            echo "- $1: **NOT RUN: no GPU hardware** (not a pass)" >> "$GITHUB_STEP_SUMMARY"
+            echo "::warning title=$1 GPU not run::No $1 GPU hardware exists yet; its GPU tests did not run (not a pass)."
+          }
+          case "$STAGE" in
+            fast) targets="linux-x64 linux-arm64" ;;
+            dev)  targets="win-x64 win-arm64" ;;
+            main) targets="osx-arm64 osx-x64 linux-x64 linux-arm64 win-x64 win-arm64" ;;
+            *)    exit 0 ;;   # working: quick tests, no GPU stage
+          esac
+          echo "### GPU ($STAGE stage)" >> "$GITHUB_STEP_SUMMARY"
+          for t in $targets; do
+            case "$t" in
+              osx-arm64) pass "$t" "hosted Apple Silicon, in the macos job" ;;   # required: the macos job above
+              linux-x64) test "$GPU_LINUX" = success || { echo "::error::linux-x64 GPU tests did not pass ($GPU_LINUX)"; exit 1; }
+                         pass "$t" "hosted NVIDIA T4" ;;
+              *) not_run "$t" ;;
+            esac
+          done
 
-  # The fast stage's Linux GPU check (Tim, 2026-11-29: "fast | Internal releases | Linux GPU tests", spend approved):
-  # every pull request into fast and every push to fast runs the linux-x64 hardware fixtures on the hosted NVIDIA T4,
-  # on this run's own build. The gate requires it on fast, so a failure blocks the merge and the release.
+  # The Linux GPU check of the fast and main stages (Tim, 2026-11-29: "fast | Internal releases | Linux GPU tests",
+  # spend approved; main is ALL GPU): every pull request into fast or main and every push to fast or main runs the
+  # linux-x64 hardware fixtures on the hosted NVIDIA T4, on this run's own build. The gate requires it there, so a
+  # failure blocks the merge and the release.
   gpu-linux:
     needs: [version, linux-media]
-    if: github.event.action != 'labeled' && (github.base_ref == 'fast' || github.ref == 'refs/heads/fast')
+    if: github.event.action != 'labeled' && (github.base_ref == 'fast' || github.ref == 'refs/heads/fast' || github.base_ref == 'main' || github.ref == 'refs/heads/main')
     uses: ./.github/workflows/desktop-capability.yml
     permissions:
       contents: read
@@ -1185,7 +1202,7 @@ jobs:
       windows_check: application
       linux_check: hardware-fixtures
       build_run_id: ${{ format('{0}', github.run_id) }}
-      stage: fast
+      stage: ${{ (github.base_ref == 'main' || github.ref == 'refs/heads/main') && 'main' || 'fast' }}
 
   # The loader work's finish line (rust/REQUIREMENTS.md E2), as its own check (Tim, pkg-d4e90c3ce176 first-release:
   # "Publish pre-release"): it stays red, visible on every run, until every requirement row has proof; neither the

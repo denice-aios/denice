@@ -71,7 +71,7 @@ public sealed class RawPrimitiveOnlyInOwnerAnalyzer : DiagnosticAnalyzer
             return;
         }
 
-        if (OwnerClass.IsOwner(context, primitive.Owners, primitive.Gate))
+        if (OwnerClass.IsOwnerOfAny(context, primitive.Rows))
         {
             return;
         }

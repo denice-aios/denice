@@ -139,7 +139,7 @@ internal static class OwnedPrimitives
     /// <summary>
     /// Resolves the single owner of a raw OS/CLR primitive reference, or <see langword="null"/> when the reference is
     /// not a primitive this rule governs (including the members a different standalone rule owns). A non-null result
-    /// with an empty <see cref="OwnedPrimitive.Owners"/> means the primitive is banned everywhere.
+    /// with an empty <see cref="OwnedPrimitive.Rows"/> means the primitive is banned everywhere.
     /// </summary>
     /// <param name="member">The referenced member.</param>
     /// <param name="type">The type that declares the member.</param>
@@ -164,9 +164,9 @@ internal static class OwnedPrimitives
     /// <returns>The owner label for the diagnostic message.</returns>
     internal static string OwnerLabel(OwnedPrimitive owned)
     {
-        return owned.Owners.IsEmpty
+        return owned.Rows.IsEmpty
             ? "no owner (grow an owned interface first)"
-            : "the class implementing " + owned.Owners[0].Name;
+            : OwnerClass.Label(owned.Rows[0]);
     }
 
     // The *Info family, owned wholesale by the wrapper interfaces (fileinfo-abstraction-stays-in-ag0011): raw
