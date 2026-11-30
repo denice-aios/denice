@@ -8,6 +8,7 @@ using Denice.Analyzers;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Xunit;
+using static Denice.Analyzers.Tests.ProductionOwnerRows;
 
 namespace Denice.Analyzers.Tests;
 
@@ -70,20 +71,8 @@ public class LinuxNativeOwnerRowsTests
         Assert.Null(NativeOwners.Resolve(library, symbol));
 
     [Fact]
-    public void EveryDn0104LinuxLibrary_IsOwnedOnlyByTheHardwareAssembly()
-    {
-        // DN0104's library list is a self-check against the table: every Linux GPU/media library has rows, and every row of
-        // it is gated to the hardware assembly.
-        HardwareInteropProfile linux = HardwareInteropProfile.All.Single(profile => string.Equals(profile.HardwareAssembly, Hardware, StringComparison.Ordinal));
-        Compilation hardware = CSharpCompilation.Create(Hardware);
-
-        Assert.All(linux.Libraries, library =>
-        {
-            ImmutableArray<NativeOwnerEntry> rows = NativeOwners.Table.Entries.Where(entry => string.Equals(entry.Library, library, StringComparison.Ordinal)).ToImmutableArray();
-            Assert.NotEmpty(rows);
-            Assert.All(rows, entry => Assert.True(entry.Owner.Gate(hardware)));
-        });
-    }
+    public void EveryDn0104LinuxLibrary_IsOwnedOnlyByTheHardwareAssembly() =>
+        AssertEveryDn0104LibraryIsOwnedOnlyBy(Hardware);
 
     [Theory]
     [InlineData(NativeOwners.LibEgl, "eglGetDisplay", Desktop, "IEglGraphics")]
@@ -215,13 +204,4 @@ public class LinuxNativeOwnerRowsTests
         string.IsNullOrEmpty(owner) ? string.Empty : " : " + OwnerNamespaceOf(owner) + "." + owner;
 
     private static string OwnerNamespaceOf(string owner) => owner is "IEglGraphics" or "IGpuTexture" ? Desktop : Recording;
-
-    private static Task<ImmutableArray<Diagnostic>> RunDn0101Async(string source, string assembly) =>
-        AnalyzerRunner.RunAsync(new OsDivergentFilesystemOnlyInCrossPlatformAnalyzer(), source, assembly, allowUnsafe: true);
-
-    private static void AssertDeclarationAndCallReported(ImmutableArray<Diagnostic> diagnostics)
-    {
-        Assert.Equal(2, diagnostics.Length);
-        Assert.All(diagnostics, diagnostic => Assert.Equal(OsDivergentFilesystemOnlyInCrossPlatformAnalyzer.DiagnosticId, diagnostic.Id));
-    }
 }
