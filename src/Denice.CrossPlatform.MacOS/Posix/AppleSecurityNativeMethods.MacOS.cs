@@ -3,7 +3,7 @@
 using System;
 using System.Runtime.InteropServices;
 
-namespace Denice.CrossPlatform.Posix;
+namespace Denice.CrossPlatform.MacOS.Posix;
 
 /// <summary>
 /// The macOS Security and CoreFoundation bindings the Apple code-signature check needs, compiled only into the macOS

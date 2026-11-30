@@ -96,10 +96,13 @@ public class InteropOnlyInCrossPlatformLibrariesAnalyzerTests
         Assert.Single(await AnalyzerRunner.RunAsync<InteropOnlyInCrossPlatformLibrariesAnalyzer>(DllImportSource, "Denice.CrossPlatform.Hardware"));
     }
 
-    [Fact]
-    public async Task LibraryImport_InLinkSharedLinuxLibrary_IsNotReported()
+    [Theory]
+    [InlineData("Denice.CrossPlatform.Linux")]
+    [InlineData("Denice.CrossPlatform.Posix")]
+    public async Task LibraryImport_InLinuxOrSharedPosixLibrary_IsNotReported(string assemblyName)
     {
-        Assert.Empty(await AnalyzerRunner.RunAsync<InteropOnlyInCrossPlatformLibrariesAnalyzer>(LibraryImportSource, "Denice.CrossPlatform.Linux"));
+        // The shared POSIX library holds the one PosixFileSystem and its libc bindings, so it is a platform library too.
+        Assert.Empty(await AnalyzerRunner.RunAsync<InteropOnlyInCrossPlatformLibrariesAnalyzer>(LibraryImportSource, assemblyName));
     }
 
     [Fact]

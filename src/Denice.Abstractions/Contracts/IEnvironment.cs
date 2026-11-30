@@ -38,6 +38,13 @@ public interface IEnvironment
     string? GetProcessPath();
 
     /// <summary>
+    /// Gets the operating system's identifier for the running process — an ambient environment read that wraps
+    /// <c>System.Environment.ProcessId</c>.
+    /// </summary>
+    /// <returns>The running process's id.</returns>
+    int GetProcessId();
+
+    /// <summary>
     /// Gets the system's temporary-directory root — an ambient environment read that wraps
     /// <c>System.IO.Path.GetTempPath()</c>. It is the standalone temp-root tool; an atomic, uniquely-named temp
     /// subdirectory is created through <see cref="IDirectoryWriter.CreateTempSubdirectory(string)"/>.

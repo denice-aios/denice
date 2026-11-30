@@ -298,17 +298,18 @@ public sealed class SpeechBridgeTests
     [Fact]
     public async Task RunAsync_SendsTheVoicesThenPushesEachEventAsTheMixReachesItAndStopsOnCloseOfThePeer()
     {
-        ISystemServices services = SystemServicesBuilder.Real().Build();
+        // The bridge's pump steps and the test's polls end at once on a clock that stands still, so no deadline passes on a slow host.
+        InstantWaitClock clock = InstantWaitClock.Create();
         var core = new MixerCore();
         using var engine = new StubSpeechEngine();
         var observer = new RecordingSpeechObserver();
-        var bridge = new SpeechBridge(engine, core, services.Clock, observer);
-        var connection = MemoryConnection.Create(services.Clock);
+        var bridge = new SpeechBridge(engine, core, clock, observer);
+        var connection = MemoryConnection.Create(clock);
         Task running = bridge.RunAsync(connection.Connection, CancellationToken.None);
         Assert.Equal("voices", (string)JsonNode.Parse((await connection.NextAsync())!)!["type"]!);
 
         connection.Deliver("""{"op":"speak","id":1,"utterance":"alpha"}""");
-        await WaitUntil(services.Clock, () => core.SpeechFramesQueued > 0);
+        await WaitUntil(clock, () => core.SpeechFramesQueued > 0);
         var left = new float[CycleFrames];
         var right = new float[CycleFrames];
         var types = new List<string>();
@@ -326,9 +327,9 @@ public sealed class SpeechBridgeTests
 
         // A second utterance still sounding when the peer closes is stopped with its engine.
         connection.Deliver("""{"op":"speak","id":2,"utterance":"bravo"}""");
-        await WaitUntil(services.Clock, () => engine.Requests.Count == 2);
+        await WaitUntil(clock, () => engine.Requests.Count == 2);
         connection.Deliver(null);
-        await running.WaitAsync(TimeSpan.FromSeconds(10), services.Clock);
+        await running.WaitAsync(TimeSpan.FromSeconds(10), clock);
         Assert.Equal(1, engine.Cancels);
         Assert.Equal(["speak", "speak"], observer.Journal().Select(entry => (string)entry!["path"]!));
     }
@@ -336,18 +337,19 @@ public sealed class SpeechBridgeTests
     [Fact]
     public async Task RunAsync_EndsWhenCancelledAndStopsItsUtterance()
     {
-        ISystemServices services = SystemServicesBuilder.Real().Build();
+        // The bridge's pump steps and the test's polls end at once on a clock that stands still, so no deadline passes on a slow host.
+        InstantWaitClock clock = InstantWaitClock.Create();
         var core = new MixerCore();
         using var engine = new StubSpeechEngine();
-        var bridge = new SpeechBridge(engine, core, services.Clock, null);
-        var connection = MemoryConnection.Create(services.Clock);
+        var bridge = new SpeechBridge(engine, core, clock, null);
+        var connection = MemoryConnection.Create(clock);
         using var detach = new CancellationTokenSource();
         Task running = bridge.RunAsync(connection.Connection, detach.Token);
         _ = await connection.NextAsync();
         connection.Deliver("""{"op":"speak","id":1,"utterance":"alpha bravo"}""");
-        await WaitUntil(services.Clock, () => engine.Requests.Count == 1);
+        await WaitUntil(clock, () => engine.Requests.Count == 1);
         await detach.CancelAsync();
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => running.WaitAsync(TimeSpan.FromSeconds(10), services.Clock));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => running.WaitAsync(TimeSpan.FromSeconds(10), clock));
         Assert.Equal(1, engine.Cancels);
     }
 
