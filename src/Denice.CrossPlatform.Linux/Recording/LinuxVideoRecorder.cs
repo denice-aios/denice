@@ -4,7 +4,7 @@ using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Runtime.InteropServices;
 using Denice.CrossPlatform.Linux.Desktop;
-using Denice.CrossPlatform.Posix;
+using Denice.CrossPlatform.Linux.Posix;
 using Denice.CrossPlatform.Recording;
 using Microsoft.Win32.SafeHandles;
 
@@ -342,7 +342,7 @@ internal sealed class LinuxVideoRecorder : IRecorderAudio, IDisposable
         GstProperties.SetUInt(_encoder.Element, "rc-lookahead", 0);
         GstProperties.SetBoolean(sink, "sync", false);
         GstProperties.SetBoolean(sink, "async", false);
-        _file = PosixFileSystem.CreateRecordingFile(path);
+        _file = LinuxPosixVariant.CreateRecordingFile(path);
         GstProperties.SetInt(sink, "fd", checked((int)_file.DangerousGetHandle()));
         if (GstPipelineNative.Link(_source, _encoder.Element) == 0
             || GstPipelineNative.Link(_encoder.Element, parser) == 0

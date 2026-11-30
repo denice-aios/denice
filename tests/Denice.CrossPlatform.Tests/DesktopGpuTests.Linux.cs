@@ -8,8 +8,8 @@ using Denice.CrossPlatform.Browser;
 using Denice.CrossPlatform.Desktop;
 using Denice.CrossPlatform.Linux.Browser;
 using Denice.CrossPlatform.Linux.Desktop;
+using Denice.CrossPlatform.Linux.Posix;
 using Denice.CrossPlatform.Linux.Recording;
-using Denice.CrossPlatform.Posix;
 using Denice.TestHelpers;
 using SkiaSharp;
 using Xunit;
@@ -94,18 +94,18 @@ public sealed partial class DesktopGpuTests
         {
             string existing = Path.Combine(directory, "existing.mp4");
             services.FileSystem.GetFileWriter().WriteAllText(existing, "existing recording");
-            Assert.Throws<IOException>(() => PosixFileSystem.CreateRecordingFile(existing));
+            Assert.Throws<IOException>(() => LinuxPosixVariant.CreateRecordingFile(existing));
             Assert.Equal("existing recording", services.FileSystem.GetFileReader().ReadAllText(existing));
             string created = Path.Combine(directory, "new.mp4");
-            using (var handle = PosixFileSystem.CreateRecordingFile(created))
+            using (var handle = LinuxPosixVariant.CreateRecordingFile(created))
             {
                 Assert.False(handle.IsInvalid);
-                Assert.Throws<IOException>(() => PosixFileSystem.CreateRecordingFile(created));
+                Assert.Throws<IOException>(() => LinuxPosixVariant.CreateRecordingFile(created));
             }
 
             Assert.Empty(services.FileSystem.GetFileReader().ReadAllBytes(created));
             string missingParent = Path.Combine(directory, "missing", "output.mp4");
-            Assert.Throws<IOException>(() => PosixFileSystem.CreateRecordingFile(missingParent));
+            Assert.Throws<IOException>(() => LinuxPosixVariant.CreateRecordingFile(missingParent));
             Assert.False(services.FileSystem.GetFileReader().Exists(missingParent));
         }
         finally
@@ -296,7 +296,7 @@ public sealed partial class DesktopGpuTests
         Assert.True(Math.Abs(audio.DurationSeconds - video.DurationSeconds) <= 0.1, "The audio track does not cover the video: " + audio + " / " + video);
 
         // The recorded audio itself: decoded, the ramps must be complete, in place and separated by silence.
-        float[] left = AudioProofScore.Channel(DecodeAudio(recording), 0);
+        float[] left = AudioProofScore.Channel(DecodeAudio(recording, services.Clock), 0);
         foreach (LossyRampAnalysis.Segment segment in LossyRampAnalysis.Find(left))
         {
             services.Console.WriteLine("Recorded ramp: " + segment);
@@ -311,24 +311,13 @@ public sealed partial class DesktopGpuTests
     /// Decodes the recording's audio track to interleaved 48 kHz stereo float32 with ffmpeg, as the macOS validation's
     /// mp4-ramps.py does. A missing ffmpeg fails the check: the fixture job installs it, and the check is never skipped.
     /// </summary>
-    [System.Diagnostics.CodeAnalysis.SuppressMessage("Denice.Architecture", "DN0011", Justification = "This hardware fixture decodes its own artifact with the test host's ffmpeg; no product process interface exists.")]
-    private static byte[] DecodeAudio(string recording)
+    private static byte[] DecodeAudio(string recording, TimeProvider clock)
     {
-        var start = new System.Diagnostics.ProcessStartInfo(Ffmpeg)
-        {
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            UseShellExecute = false,
-        };
-        foreach (string argument in new[] { "-v", "error", "-i", recording, "-map", "0:a", "-f", "f32le", "-ar", "48000", "-" })
-        {
-            start.ArgumentList.Add(argument);
-        }
-
-        System.Diagnostics.Process process;
+        string[] arguments = ["-v", "error", "-i", recording, "-map", "0:a", "-f", "f32le", "-ar", "48000", "-"];
+        ITestProcess process;
         try
         {
-            process = System.Diagnostics.Process.Start(start) ?? throw new InvalidOperationException("ffmpeg did not start.");
+            process = TestProcess.Start(new TestProcessStart(Ffmpeg, arguments, [], RedirectInput: false, RedirectOutput: true, RedirectError: true));
         }
         catch (System.ComponentModel.Win32Exception missing)
         {
@@ -338,17 +327,22 @@ public sealed partial class DesktopGpuTests
         using (process)
         using (var pcm = new MemoryStream())
         {
-            Task<string> errors = process.StandardError.ReadToEndAsync();
-            process.StandardOutput.BaseStream.CopyTo(pcm);
-            if (!process.WaitForExit(TimeSpan.FromSeconds(60)))
+            Task<string> errors = FixtureChildProcess.ReadTextAsync(process.StandardError);
+            process.StandardOutput.CopyTo(pcm);
+            int exitCode;
+            try
             {
-                process.Kill();
-                throw new TimeoutException("ffmpeg did not decode the recording within 60 seconds.");
+                exitCode = process.WaitForExitAsync(TimeSpan.FromSeconds(60), clock).GetAwaiter().GetResult();
+            }
+            catch (TimeoutException timeout)
+            {
+                process.Kill(entireTree: false);
+                throw new TimeoutException("ffmpeg did not decode the recording within 60 seconds.", timeout);
             }
 
-            if (process.ExitCode != 0)
+            if (exitCode != 0)
             {
-                throw new InvalidOperationException($"ffmpeg could not decode the recording's audio (exit {process.ExitCode}): {errors.GetAwaiter().GetResult()}");
+                throw new InvalidOperationException($"ffmpeg could not decode the recording's audio (exit {exitCode}): {errors.GetAwaiter().GetResult()}");
             }
 
             return pcm.ToArray();

@@ -41,6 +41,39 @@ public class TestHelpersOnlyInTestsAnalyzerTests
         Assert.Equal(DiagnosticSeverity.Warning, diagnostic.Severity);
     }
 
+    [Theory]
+    [InlineData("Denice.CrossPlatform.Linux")]
+    [InlineData("Denice.CrossPlatform")]
+    [InlineData("Denice.Engine")]
+    public async Task TestProcess_UsedFromShippingAssembly_IsReported(string assembly)
+    {
+        // The test-only process owner can never become a product process launcher: no shipping assembly may reach it.
+        const string testProcess = """
+            namespace Denice.TestHelpers
+            {
+                public interface ITestProcess { }
+
+                public sealed class TestProcess : ITestProcess
+                {
+                    private TestProcess() { }
+
+                    public static ITestProcess Start(string executable) => new TestProcess();
+                }
+            }
+            """;
+        const string use = """
+            public class Sample
+            {
+                public object Launch() => Denice.TestHelpers.TestProcess.Start("denice-speech");
+            }
+            """;
+
+        Diagnostic diagnostic = Assert.Single(
+            await AnalyzerRunner.RunWithReferenceAsync<TestHelpersOnlyInTestsAnalyzer>(use, assembly, testProcess, "Denice.TestHelpers"));
+        Assert.Equal("DN0018", diagnostic.Id);
+        Assert.Contains("TestProcess", diagnostic.GetMessage(System.Globalization.CultureInfo.InvariantCulture), System.StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task TestHelpersType_UsedFromTestAssembly_IsNotReported()
     {

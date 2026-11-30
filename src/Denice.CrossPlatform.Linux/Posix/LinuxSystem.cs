@@ -2,7 +2,7 @@
 
 using Denice.Abstractions.Contracts;
 
-namespace Denice.CrossPlatform.Posix;
+namespace Denice.CrossPlatform.Linux.Posix;
 
 /// <summary>
 /// The Linux <see cref="IPlatformSystem"/>: the machine model is the DMI product name the kernel publishes, read through

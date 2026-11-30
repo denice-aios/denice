@@ -1,7 +1,5 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
-using System.Diagnostics;
-using System.Diagnostics.CodeAnalysis;
 using System.Text.Json.Nodes;
 using Denice.Abstractions.Contracts;
 using Denice.CrossPlatform.Browser;
@@ -30,14 +28,13 @@ public sealed class AudioRedirectionProofTests
 
     [Fact]
     [Trait("Category", "AudioRedirectionProof")]
-    [SuppressMessage("Denice.Architecture", "DN0011", Justification = "This bounded proof fixture starts and stops its own private speech-dispatcher; no product process interface exists.")]
     public void ChromiumAudioReachesOnlyTheMixer()
     {
         ISystemServices services = SystemServicesBuilder.Real().Build();
         TimeProvider clock = services.Clock;
         string directory = services.Environment.GetEnvironmentVariable("DENICE_AUDIO_PROOF_OUT") ?? Path.Combine(services.Environment.GetBaseDirectory(), "audio-proof");
         bool server = !string.Equals(services.Environment.GetEnvironmentVariable("DENICE_AUDIO_SERVER"), "none", StringComparison.Ordinal);
-        int processId = Environment.ProcessId;
+        int processId = services.Environment.GetProcessId();
 
         // The socket lives in a private temporary directory: the evidence directory may be a bind mount that cannot hold unix
         // sockets (measured in the Docker-on-macOS container).
@@ -55,7 +52,7 @@ public sealed class AudioRedirectionProofTests
         audio.Start(clock);
         MixerCore core = audio.Core;
         PulseSpeechCapture? speech = server ? PulseSpeechCapture.Start(processId, clock) : null;
-        Process? daemon = null;
+        ITestProcess? daemon = null;
         var facts = new JsonObject { ["server"] = services.Environment.GetEnvironmentVariable("DENICE_AUDIO_SERVER"), ["output"] = audio.OutputName };
         AudioProofDriver.Evidence evidence;
         try
@@ -64,7 +61,7 @@ public sealed class AudioRedirectionProofTests
             Stage(services, directory, "mixer output started: " + audio.OutputName);
             if (speech is not null)
             {
-                daemon = StartSpeechDaemon(services, directory, socket, speech.Sink, facts);
+                daemon = StartSpeechDaemon(services, socket, speech.Sink, facts);
             }
 
             evidence = RunCases(services, directory, audio, speech, facts);
@@ -115,8 +112,7 @@ public sealed class AudioRedirectionProofTests
         }
     }
 
-    [SuppressMessage("Denice.Architecture", "DN0011", Justification = "Starts this proof fixture's own private speech-dispatcher daemon.")]
-    private static Process? StartSpeechDaemon(ISystemServices services, string directory, string socket, string sink, JsonObject facts)
+    private static ITestProcess StartSpeechDaemon(ISystemServices services, string socket, string sink, JsonObject facts)
     {
         // Everything the daemon writes stays on the container's own filesystem: its line-by-line logging to the evidence
         // bind mount delayed its socket by about 50 seconds (measured). Its logs are copied to the evidence afterwards.
@@ -141,16 +137,19 @@ public sealed class AudioRedirectionProofTests
         string pidFile = Path.Combine(root, "speechd.pid");
 
         // The daemon keeps the launcher's output, so it is sent to its own log rather than the test's.
-        var start = new ProcessStartInfo("sh") { UseShellExecute = false };
-        start.ArgumentList.Add("-c");
-        start.ArgumentList.Add("exec speech-dispatcher -d -c unix_socket -S \"$1\" -C \"$2\" -P \"$3\" -t 0 -L \"$4\" >\"$4/stdout.log\" 2>&1");
-        foreach (string argument in new[] { "sh", socket, config, pidFile, Path.Combine(root, "logs") })
-        {
-            start.ArgumentList.Add(argument);
-        }
+        string[] arguments =
+        [
+            "-c",
+            "exec speech-dispatcher -d -c unix_socket -S \"$1\" -C \"$2\" -P \"$3\" -t 0 -L \"$4\" >\"$4/stdout.log\" 2>&1",
+            "sh",
+            socket,
+            config,
+            pidFile,
+            Path.Combine(root, "logs"),
+        ];
 
         // speech-dispatcher 0.12 stays in the foreground with -d; exec makes this process the daemon itself.
-        Process daemon = Process.Start(start) ?? throw new InvalidOperationException("speech-dispatcher did not start.");
+        ITestProcess daemon = TestProcess.Start(new TestProcessStart("sh", arguments, [], RedirectInput: false, RedirectOutput: false, RedirectError: false));
 
         // The daemon creates its socket only after its module has listed every voice; libspeechd connects once, when
         // Chromium's speech starts up, so the browser starts only after the socket exists.
@@ -198,8 +197,7 @@ public sealed class AudioRedirectionProofTests
         }
     }
 
-    [SuppressMessage("Denice.Architecture", "DN0011", Justification = "Stops this proof fixture's own private speech-dispatcher daemon.")]
-    private static void StopSpeechDaemon(Process? daemon, JsonObject facts)
+    private static void StopSpeechDaemon(ITestProcess? daemon, JsonObject facts)
     {
         if (daemon is null)
         {
@@ -211,7 +209,7 @@ public sealed class AudioRedirectionProofTests
             facts["speechDaemonRunningAtEnd"] = !daemon.HasExited;
             if (!daemon.HasExited)
             {
-                daemon.Kill();
+                daemon.Kill(entireTree: false);
             }
         }
     }

@@ -1,8 +1,10 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using System.Threading.Channels;
 using Denice.Abstractions.Contracts;
 using Denice.CrossPlatform.Browser;
 using Denice.TestHelpers;
+using Microsoft.Extensions.Time.Testing;
 using Xunit;
 using static Denice.CrossPlatform.Tests.MixerHarness;
 
@@ -112,7 +114,8 @@ public sealed class MixerCoreTests
     [Fact]
     public async Task Unregister_WaitsForTheRunningMixCallAndTheRunningCycleSkipsALaterRemovedSource()
     {
-        TimeProvider clock = SystemServicesBuilder.Real().Build().Clock;
+        // Its pauses end at once on a clock that stands still, so the removal waits exactly as long as the mix call runs.
+        InstantWaitClock clock = InstantWaitClock.Create();
         var core = new MixerCore();
         core.UseClock(clock);
         using var blocking = new BlockingSource();
@@ -123,7 +126,7 @@ public sealed class MixerCoreTests
         Assert.True(blocking.Entered.Wait(TimeSpan.FromSeconds(5)));
         core.Unregister(counted);
         Task removal = Task.Run(() => core.Unregister(blocking));
-        await Task.Delay(TimeSpan.FromMilliseconds(100), clock).ConfigureAwait(true);
+        Assert.NotNull(await ObservedClock.NextTimerAsync(clock.Waits, removal).ConfigureAwait(true));
         Assert.False(removal.IsCompleted, "Removal must not return while the source's mix call still runs.");
         blocking.Release.Set();
         await removal.ConfigureAwait(true);
@@ -135,7 +138,7 @@ public sealed class MixerCoreTests
     [Fact]
     public void FakeOutput_StartsAfterItsFirstCycleAndStops()
     {
-        TimeProvider clock = SystemServicesBuilder.Real().Build().Clock;
+        InstantWaitClock clock = InstantWaitClock.Create();
         var core = new MixerCore();
         _ = core.Register(new ConstantSource(0.5f, 0.5f));
         using var output = new FakeMixerOutput();
@@ -150,11 +153,20 @@ public sealed class MixerCoreTests
     }
 
     [Fact]
-    public void WaitForFirstCycle_FailsAfterThreeSecondsWithoutACycle()
+    public async Task WaitForFirstCycle_FailsAfterThreeSecondsWithoutACycle()
     {
-        TimeProvider clock = SystemServicesBuilder.Real().Build().Clock;
+        // Time moves only by each pause the wait asks for, so its three seconds pass on the fake clock alone.
+        var time = new FakeTimeProvider();
+        var pauses = Channel.CreateUnbounded<TimeSpan>();
+        TimeProvider clock = ObservedClock.Create(time, pauses.Writer);
         long before = clock.GetTimestamp();
-        Assert.Throws<InvalidOperationException>(() => MixerOutputStart.WaitForFirstCycle(() => 0, clock));
+        Task wait = Task.Run(() => MixerOutputStart.WaitForFirstCycle(() => 0, clock));
+        while (await ObservedClock.NextTimerAsync(pauses.Reader, wait).ConfigureAwait(true) is { } pause)
+        {
+            time.Advance(pause);
+        }
+
+        _ = await Assert.ThrowsAsync<InvalidOperationException>(() => wait).ConfigureAwait(true);
         Assert.True(clock.GetElapsedTime(before) >= TimeSpan.FromSeconds(3));
     }
 

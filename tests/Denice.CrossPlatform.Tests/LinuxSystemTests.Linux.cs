@@ -1,7 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using Denice.Abstractions.Contracts;
-using Denice.CrossPlatform.Posix;
+using Denice.CrossPlatform.Linux.Posix;
 using Denice.TestHelpers;
 using FluentAssertions;
 using Xunit;

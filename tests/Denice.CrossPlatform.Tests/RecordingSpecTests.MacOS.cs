@@ -15,6 +15,10 @@ public sealed class RecordingSpecTests : IDisposable
     private static readonly float[] ExpectedFirstSamples = [0.1f, 0.2f, 0.3f, 0.4f];
 
     private readonly ISystemServices _services = SystemServicesBuilder.Real().Build();
+
+    // The recorder's drain polls end at once on a clock that stands still, so its five-second give-up never passes while
+    // the encoder works; only the GpuHardware leg below measures real time.
+    private readonly InstantWaitClock _clock = InstantWaitClock.Create();
     private readonly string _directory;
     private readonly ITestOutputHelper _output;
 
@@ -31,21 +35,21 @@ public sealed class RecordingSpecTests : IDisposable
     {
         string path = Path.Combine(_directory, "existing.mp4");
         _services.FileSystem.GetFileWriter().WriteAllText(path, "existing data");
-        Assert.Throws<IOException>(() => Mp4Recorder.Create(path, 64, 64, _services.Clock));
+        Assert.Throws<IOException>(() => Mp4Recorder.Create(path, 64, 64, _clock));
         Assert.Equal("existing data", _services.FileSystem.GetFileReader().ReadAllText(path));
     }
 
     [Fact]
     public void EmptyRecordingCannotReportSuccessfulFinalization()
     {
-        using var recorder = Mp4Recorder.Create(Path.Combine(_directory, "empty.mp4"), 64, 64, _services.Clock);
+        using var recorder = Mp4Recorder.Create(Path.Combine(_directory, "empty.mp4"), 64, 64, _clock);
         Assert.Throws<IOException>(recorder.Finish);
     }
 
     [Fact]
     public void HeldFrameCatchupIsBoundedAndFinalizesLongGap()
     {
-        using var recorder = Mp4Recorder.Create(Path.Combine(_directory, "held-gap.mp4"), 64, 64, _services.Clock);
+        using var recorder = Mp4Recorder.Create(Path.Combine(_directory, "held-gap.mp4"), 64, 64, _clock);
         var pixels = new byte[64 * 64 * 4];
         GCHandle video = GCHandle.Alloc(pixels, GCHandleType.Pinned);
         try

@@ -2,7 +2,7 @@
 
 using Denice.Abstractions.Contracts;
 
-namespace Denice.CrossPlatform.Posix;
+namespace Denice.CrossPlatform.Linux.Posix;
 
 /// <summary>
 /// The DMI product name the Linux kernel publishes (<c>/sys/devices/virtual/dmi/id/product_name</c>), read through the owned

@@ -70,6 +70,7 @@
     <Compile Remove="BrowserGraphicsCheckTests.MacOS.cs" />
     <Compile Remove="FakeMetalRendererProbe.MacOS.cs" />
     <Compile Remove="MetalRendererProbeTests.MacOS.cs" />
+    <Compile Remove="MacNativeTests.MacOS.cs" />
   </ItemGroup>
 
   <!-- Cocoa fixtures execute on a child process main thread within this existing test assembly. -->

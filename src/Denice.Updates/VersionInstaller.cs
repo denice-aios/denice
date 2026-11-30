@@ -101,7 +101,7 @@ public sealed class VersionInstaller
         directoryWriter.CreateDirectory(partial);
         await UnpackAsync(archive, version, partial, ct).ConfigureAwait(false);
         string? problem = ChecksumProblem(partial)
-            ?? await CosignProblemAsync(partial, ct).ConfigureAwait(false)
+            ?? await CosignProblemAsync(partial, version, ct).ConfigureAwait(false)
             ?? CodeSignatureProblem(partial, version);
         if (problem is not null)
         {
@@ -197,9 +197,18 @@ public sealed class VersionInstaller
         }
     }
 
-    /// <summary>The cosign signature over <c>SHA256SUMS</c> must be Denice's release workflow's.</summary>
-    private async Task<string?> CosignProblemAsync(string partial, CancellationToken ct)
+    /// <summary>
+    /// The cosign signature over <c>SHA256SUMS</c> must be Denice's release workflow's, on the branch that releases the
+    /// version's channel (an internal build: fast; a pre-release: dev; a stable release: main).
+    /// </summary>
+    private async Task<string?> CosignProblemAsync(string partial, string version, CancellationToken ct)
     {
+        string? signer = ReleaseSignature.WorkflowPatternFor(version);
+        if (signer is null)
+        {
+            return $"{version} is not on a release channel (internal, pre-release or stable), so no release workflow signs it";
+        }
+
         IFileReader reader = _services.FileSystem.GetFileReader();
         string bundlePath = Path.Combine(partial, ChecksumsSignatureFile);
         if (!reader.Exists(bundlePath))
@@ -208,7 +217,7 @@ public sealed class VersionInstaller
         }
 
         byte[] checksums = reader.ReadAllBytes(Path.Combine(partial, ChecksumsFile));
-        return await _trust.CosignProblem(checksums, reader.ReadAllText(bundlePath), ct).ConfigureAwait(false);
+        return await _trust.CosignProblem(checksums, reader.ReadAllText(bundlePath), signer, ct).ConfigureAwait(false);
     }
 
     /// <summary>
