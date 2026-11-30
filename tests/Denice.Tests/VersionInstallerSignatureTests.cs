@@ -148,7 +148,7 @@ public sealed class VersionInstallerSignatureTests
     }
 
     private static ReleaseTrust Trust(params string[] pins) =>
-        new((_, _, _) => Task.FromResult<string?>(null), pins);
+        new((_, _, _, _) => Task.FromResult<string?>(null), pins);
 
     private static string Sums(Dictionary<string, byte[]> files) => string.Concat(
         files.OrderBy(pair => pair.Key, StringComparer.Ordinal)

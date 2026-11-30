@@ -29,7 +29,8 @@ internal sealed record ReleaseCandidate(DeniceVersion Version, Uri Zip, long Zip
     /// <summary>
     /// Picks the highest version on the channel from GitHub's list of releases (<c>GET /repos/{owner}/{repo}/releases</c>):
     /// drafts are skipped, the stable channel skips pre-releases, the default channel skips them once the list has any
-    /// stable release (on any platform), and a release without this platform's file is skipped.
+    /// stable release (on any platform), every channel but <c>internal</c> skips internal builds, and a release without
+    /// this platform's file is skipped.
     /// </summary>
     /// <param name="releasesJson">GitHub's JSON list of releases.</param>
     /// <param name="channel">The channel the settings choose.</param>
@@ -51,6 +52,8 @@ internal sealed record ReleaseCandidate(DeniceVersion Version, Uri Zip, long Zip
             .Where(release => !stableOnly || !IsTrue(release, PreRelease))
             .Select(release => FromRelease(release, rid))
             .OfType<ReleaseCandidate>()
+            .Where(candidate => channel == UpdateChannel.Internal
+                || !string.Equals(candidate.Version.Channel, ReleaseSignature.InternalChannel, StringComparison.Ordinal))
             .Max(ByVersion);
     }
 
