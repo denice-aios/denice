@@ -17,7 +17,7 @@ using Xunit.Abstractions;
 namespace Denice.CrossPlatform.Tests;
 
 /// <summary>Windows callback lifetime tests and opt-in hardware composition and encoding fixtures.</summary>
-public sealed class DesktopGpuTests
+public sealed partial class DesktopGpuTests
 {
     private readonly ITestOutputHelper _output;
 

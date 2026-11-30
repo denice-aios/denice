@@ -72,7 +72,7 @@ public sealed partial class DesktopGpuTests
         Assert.Equal(0, exitCode);
     }
 
-    private static void AssertSpeechRecovery(ISystemServices services, string output, IChromiumHost chromium)
+    private static void AssertSpeechRecovery(ISystemServices services, string output)
     {
         using var recovery = new SpeechRecoveryRun(services, output);
         if (PulseServerMissing(services) is { } missing)
@@ -88,7 +88,7 @@ public sealed partial class DesktopGpuTests
         try
         {
             var speech = new PageSpeech(recovery.Engine, recovery.Mixer.Core, services.FileSystem, services.Random, recovery.BaseDirectory, recovery.Observer);
-            IPlatformDesktop desktop = DesktopRun.Create(LinuxDesktopHost.Create(recovery.BaseDirectory, recovery.Mixer, speech, chromium));
+            IPlatformDesktop desktop = DesktopRun.Create(LinuxDesktopHost.Create(recovery.BaseDirectory, recovery.Mixer, speech));
             RecoverySteps steps = recovery.Steps;
             drive = Task.Run(() => DriveSpeechRecoveryAsync(services, steps));
             recovery.Observed.Stage("speech recovery run");

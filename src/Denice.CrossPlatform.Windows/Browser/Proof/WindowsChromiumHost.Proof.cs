@@ -8,7 +8,7 @@ namespace Denice.CrossPlatform.Windows.Browser;
 
 /// <summary>
 /// Windows, compile-selected browser-audio redirection proof only (DeniceAudioRedirectionProof): the redirected pass uses
-/// the normal browser (<see cref="CreateBrowser"/>) over the proof's mixer. The media-element reference pass instead
+/// the normal browser (<see cref="CreateBrowser(BrowserMixer)"/>) over the proof's mixer. The media-element reference pass instead
 /// installs no redirection and hands CEF's own audio capture (Chromium's audio-service output, after the page's media fade)
 /// to the audio sink, at 48 kHz stereo so its samples compare one for one with the mixer's. Normal builds do not compile
 /// this file; the proof's CEF part moves to a proof IChromiumHost decorator in step 11 of the core layering.

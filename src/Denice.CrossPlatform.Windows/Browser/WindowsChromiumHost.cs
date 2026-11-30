@@ -33,9 +33,19 @@ internal sealed partial class WindowsChromiumHost : IChromiumHost
     public void ForwardFrame(IPlatformBrowserFrameSink sink, CefPaintElementType type, CefAcceleratedPaintInfo info) =>
         ChromiumFrames.ForwardSharedTexture(sink, type, info);
 
+    /// <summary>Creates the Windows part of the browser, for a caller that decorates it (a test adds its own switches).</summary>
+    /// <returns>The host.</returns>
+    internal static IChromiumHost CreateHost() => new WindowsChromiumHost();
+
     /// <summary>Creates the Windows browser whose audio and page speech go through the given mixer.</summary>
     /// <param name="mixer">The browser mixer; the desktop starts it before the browser starts and disposes it after CEF shutdown.</param>
     /// <returns>The browser capability.</returns>
-    internal static IPlatformBrowser CreateBrowser(BrowserMixer mixer) =>
-        CefPlatformBrowser.Create(new WindowsChromiumHost(), NoPageSpeech.Instance, RedirectedBrowserAudio.Create(mixer, WindowsBrowserAudioRedirection.Create()));
+    internal static IPlatformBrowser CreateBrowser(BrowserMixer mixer) => CreateBrowser(CreateHost(), mixer);
+
+    /// <summary>Creates the Windows browser over a host from <see cref="CreateHost"/>, its audio and page speech through the given mixer.</summary>
+    /// <param name="host">The host, as created or decorated.</param>
+    /// <param name="mixer">The browser mixer; the desktop starts it before the browser starts and disposes it after CEF shutdown.</param>
+    /// <returns>The browser capability.</returns>
+    internal static IPlatformBrowser CreateBrowser(IChromiumHost host, BrowserMixer mixer) =>
+        CefPlatformBrowser.Create(host, NoPageSpeech.Instance, RedirectedBrowserAudio.Create(mixer, WindowsBrowserAudioRedirection.Create()));
 }

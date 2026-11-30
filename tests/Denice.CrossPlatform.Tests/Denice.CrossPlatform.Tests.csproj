@@ -76,12 +76,6 @@
     <Compile Remove="MacNativeTests.MacOS.cs" />
   </ItemGroup>
 
-  <!-- The software-graphics browser host compiles where a Category=SoftwareGraphics fixture uses it: the macOS and Linux
-       CEF fixtures. -->
-  <ItemGroup Condition="!$(DenicePlatformRid.StartsWith('osx')) and !('$(DenicePlatformRid)' == '' and $([MSBuild]::IsOSPlatform('OSX'))) and !$(DenicePlatformRid.StartsWith('linux')) and !('$(DenicePlatformRid)' == '' and $([MSBuild]::IsOSPlatform('Linux')))">
-    <Compile Remove="SoftwareGraphicsChromiumHost.cs" />
-  </ItemGroup>
-
   <!-- Cocoa fixtures execute on a child process main thread within this existing test assembly. -->
   <PropertyGroup Condition="$(DenicePlatformRid.StartsWith('osx')) or ('$(DenicePlatformRid)' == '' and $([MSBuild]::IsOSPlatform('OSX')))">
     <OutputType>Exe</OutputType>
@@ -184,9 +178,10 @@
     <DefineConstants>$(DefineConstants);DENICE_AUDIO_REDIRECTION_PROOF</DefineConstants>
   </PropertyGroup>
 
-  <!-- Native GPU proof is explicitly selected on a Windows graphics runner, not ordinary unit-test hosts. -->
-  <ItemGroup Condition="'$(DeniceDesktopGpuTests)' != 'true' or !$(DenicePlatformRid.StartsWith('win'))">
-    <Compile Remove="DesktopGpuTests.Windows.cs" />
+  <!-- The Windows desktop fixtures compile on every Windows leg: the GPU runner runs Category=GpuHardware, the hosted legs
+       run Category=SoftwareGraphics (Chromium on Direct3D 11 with WARP) and leave GpuHardware out. -->
+  <ItemGroup Condition="'$(_DeniceWindowsTestTarget)' != 'true'">
+    <Compile Remove="DesktopGpuTests.Windows.cs;DesktopGpuTests.Browser.Windows.cs" />
   </ItemGroup>
 
   <!-- The Linux CEF fixtures compile on every Linux leg: the GPU runner runs Category=GpuHardware, the hosted legs run
@@ -200,16 +195,12 @@
     <None Include="$(RunSettingsFilePath)" Link="coverage.runsettings" CopyToOutputDirectory="Never" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 
-  <!-- The Linux CEF fixtures execute on a child process main thread within this test assembly, as the Cocoa fixtures do. -->
-  <PropertyGroup Condition="'$(_DeniceLinuxTestTarget)' == 'true'">
+  <!-- The Linux and Windows CEF fixtures execute on a child process main thread within this test assembly, as the Cocoa
+       fixtures do. -->
+  <PropertyGroup Condition="'$(_DeniceLinuxTestTarget)' == 'true' or '$(_DeniceWindowsTestTarget)' == 'true'">
     <OutputType>Exe</OutputType>
     <StartupObject>Denice.CrossPlatform.Tests.DesktopGpuTests</StartupObject>
   </PropertyGroup>
-
-  <!-- The bounded child-process fixture runner serves the macOS and Linux CEF fixtures. -->
-  <ItemGroup Condition="!$(DenicePlatformRid.StartsWith('osx')) and !('$(DenicePlatformRid)' == '' and $([MSBuild]::IsOSPlatform('OSX'))) and '$(_DeniceLinuxTestTarget)' != 'true'">
-    <Compile Remove="FixtureChildProcess.cs" />
-  </ItemGroup>
 
   <!-- Linux unit tests that need no graphics device run on every Linux test leg (RID first, build-host OS fallback). -->
   <ItemGroup Condition="!$(DenicePlatformRid.StartsWith('linux')) and !('$(DenicePlatformRid)' == '' and $([MSBuild]::IsOSPlatform('Linux')))">

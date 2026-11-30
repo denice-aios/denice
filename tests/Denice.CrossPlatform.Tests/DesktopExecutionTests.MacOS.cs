@@ -564,7 +564,7 @@ public sealed class DesktopExecutionTests(ITestOutputHelper output)
         /// <returns>The fixture's browser.</returns>
         internal static FixtureBrowser Software()
         {
-            var chromium = new SoftwareGraphicsChromiumHost(MacChromiumHost.CreateHost());
+            var chromium = new SoftwareGraphicsChromiumHost(MacChromiumHost.CreateHost(), SoftwareGraphicsChromiumHost.SwiftShader);
             return new(chromium, output => new MacDesktopHost(chromium, static () => { }, output));
         }
     }

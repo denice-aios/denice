@@ -587,10 +587,11 @@ jobs:
           eng/build-install-layout.sh win-x64 layouts/win-x64
           eng/build-install-layout.sh win-arm64 layouts/win-arm64
       - name: Test win-x64 (win-arm64 runs in the target-tests job)
+        # No GPU here: the CEF fixture runs with software graphics (Category=SoftwareGraphics); GpuHardware runs on the T4 VM.
         shell: bash
         env:
           DENICE_COVERAGE_TARGET: win-x64
-        run: dotnet test -c Release $AG --logger "trx;LogFileName=windows.trx"
+        run: dotnet test -c Release $AG --filter "Category!=GpuHardware" --logger "trx;LogFileName=windows.trx"
       - name: Retain win-x64 coverage for the per-target gate
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
@@ -729,6 +730,7 @@ jobs:
             **/TestResults/**/coverage.cobertura.xml
             **/TestResults/**/*.trx
             **/TestResults/**/diag/*
+            tests/Denice.CrossPlatform.Tests/bin/**/software-fixture-output/**/execution.log
       - name: Install cosign (keyless signing)
         if: github.event_name == 'push'
         uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2 (installs cosign v3.1.3)

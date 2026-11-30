@@ -22,12 +22,12 @@ internal sealed class LinuxDesktopHost : IDesktopHost
     private readonly BrowserMixer _audio;
     private readonly string _baseDirectory;
 
-    private LinuxDesktopHost(IChromiumHost chromium, BrowserMixer audio, PageSpeech? speech, string baseDirectory)
+    private LinuxDesktopHost(BrowserMixer audio, PageSpeech? speech, string baseDirectory)
     {
         _audio = audio;
         _baseDirectory = baseDirectory;
         Speech = speech ?? NoPageSpeech.Instance;
-        Browser = LinuxChromiumHost.CreateBrowser(chromium, audio, Speech);
+        Browser = LinuxChromiumHost.CreateBrowser(audio, Speech);
     }
 
     /// <inheritdoc />
@@ -67,7 +67,7 @@ internal sealed class LinuxDesktopHost : IDesktopHost
     {
         ArgumentException.ThrowIfNullOrEmpty(baseDirectory);
         ArgumentNullException.ThrowIfNull(audio);
-        return Create(baseDirectory, audio, CreateSpeech(baseDirectory, audio), LinuxChromiumHost.CreateHost());
+        return Create(baseDirectory, audio, CreateSpeech(baseDirectory, audio));
     }
 
     /// <summary>Creates the Linux desktop host on a given browser mixer with the given page speech over that mixer.</summary>
@@ -75,24 +75,11 @@ internal sealed class LinuxDesktopHost : IDesktopHost
     /// <param name="audio">The stopped browser mixer.</param>
     /// <param name="speech">The page speech over <paramref name="audio"/>, which the run starts and stops, or null for none.</param>
     /// <returns>The host with its browser and audio mixer.</returns>
-    internal static IDesktopHost Create(string baseDirectory, BrowserMixer audio, PageSpeech? speech) =>
-        Create(baseDirectory, audio, speech, LinuxChromiumHost.CreateHost());
-
-    /// <summary>
-    /// Creates the Linux desktop host on a given browser mixer with the given page speech over that mixer, its browser over
-    /// a host from <see cref="LinuxChromiumHost.CreateHost"/>, as created or decorated (a test adds its own switches).
-    /// </summary>
-    /// <param name="baseDirectory">The application's base directory, which holds the packaged media runtime the recorder loads.</param>
-    /// <param name="audio">The stopped browser mixer.</param>
-    /// <param name="speech">The page speech over <paramref name="audio"/>, which the run starts and stops, or null for none.</param>
-    /// <param name="chromium">The browser host.</param>
-    /// <returns>The host with its browser and audio mixer.</returns>
-    internal static IDesktopHost Create(string baseDirectory, BrowserMixer audio, PageSpeech? speech, IChromiumHost chromium)
+    internal static IDesktopHost Create(string baseDirectory, BrowserMixer audio, PageSpeech? speech)
     {
         ArgumentException.ThrowIfNullOrEmpty(baseDirectory);
         ArgumentNullException.ThrowIfNull(audio);
-        ArgumentNullException.ThrowIfNull(chromium);
-        return new LinuxDesktopHost(chromium, audio, speech, baseDirectory);
+        return new LinuxDesktopHost(audio, speech, baseDirectory);
     }
 
     private static PageSpeech? CreateSpeech(string baseDirectory, BrowserMixer audio)

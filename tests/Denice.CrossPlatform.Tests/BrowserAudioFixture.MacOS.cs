@@ -20,11 +20,6 @@ namespace Denice.CrossPlatform.Tests;
 /// </summary>
 internal static class BrowserAudioFixture
 {
-    private const string Html = "<html><body style='margin:0'><button style='width:150px;height:80px' onclick='go()'>Audio</button><script>"
-        + "function tone(f){const c=new AudioContext({sampleRate:48000});const o=c.createOscillator();const g=c.createGain();g.gain.value=0.25;o.frequency.value=f;o.connect(g).connect(c.destination);o.start();o.stop(c.currentTime+0.4);o.onended=()=>setTimeout(()=>c.close(),200);}"
-        + "function go(){tone(440);const u=new SpeechSynthesisUtterance('fixture speech');u.onend=()=>tone(880);setTimeout(()=>speechSynthesis.speak(u),800);}"
-        + "</script></body></html>";
-
     /// <summary>Runs the scenario; throws on any failed expectation.</summary>
     /// <param name="services">The real system services.</param>
     /// <param name="chromium">The browser host, as created or decorated.</param>
@@ -48,29 +43,18 @@ internal static class BrowserAudioFixture
         Action pump = Pump(app, browser);
         try
         {
-            browser.Start(new Uri("data:text/html," + Uri.EscapeDataString(Html)), 400, 200, RecordingFrameSink.Create(frames), sink, cache, 0);
+            browser.Start(new Uri("data:text/html," + Uri.EscapeDataString(BrowserAudioScenario.ToneSpeechTonePage)), 400, 200, RecordingFrameSink.Create(frames), sink, cache, 0);
             stage("browser started with the audio redirection installed");
-            BrowserAudioScenario.ClickUntilTone(browser, pump, clock, frames, log, stage);
-
-            BrowserAudioScenario.PumpUntil(pump, clock, TimeSpan.FromSeconds(30), () => log.Tones().Count >= 2);
-            stage($"tones heard by the mixer: {string.Join(", ", log.Tones().Select(tone => $"{tone.Hertz:F0} Hz after {tone.SpeechFramesBefore} speech frames"))}; speech mixed {mixer.SpeechFramesMixed} frames");
+            BrowserAudioScenario.PlayToneSpeechTone(browser, pump, clock, () => browser.IsReady && frames.Frames >= 1, log, mixer, stage);
         }
         finally
         {
             BrowserAudioScenario.Close(browser, pump, clock);
         }
 
-        IReadOnlyList<SinkLog.Tone> tones = log.Tones();
-        Assert.True(tones.Count >= 2, $"Expected the first tone and the tone started by the speech end event; saw {tones.Count}.");
-        Assert.InRange(tones[0].Hertz, 400, 480);
-        Assert.True(mixer.SpeechFramesMixed > MixerCore.SampleRate / 4, $"Page speech must reach the mixer; mixed {mixer.SpeechFramesMixed} frames.");
-        Assert.InRange(tones[^1].Hertz, 820, 940);
-        Assert.True(tones[^1].SpeechFramesBefore > 0, "The second tone must follow the speech the page waited for.");
+        BrowserAudioScenario.AssertToneSpeechTone(log, mixer);
         Assert.Equal(0, AudioOutputRedirection.TrackedUnits);
         Assert.Contains("real starts of CEF units=0", AudioOutputRedirection.Report, StringComparison.Ordinal);
-        Assert.Null(mixer.Failure);
-        Assert.Empty(log.Errors);
-        Assert.True(log.Stopped, "Shutdown must end the audio stream.");
         stage("browser audio verified: " + AudioOutputRedirection.Report + "; " + SpeechRedirection.Report);
     }
 
