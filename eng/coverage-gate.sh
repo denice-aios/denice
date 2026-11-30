@@ -40,10 +40,6 @@
 # 2026-11-30: "WE can move the floor with it").
 # osx-x64 at 50.44% (issue #25): the value CI measured, rounded down (run 46471603594), once step 9's browser integration
 # moved out of Denice.CrossPlatform.MacOS.
-# osx-x64 at 44.64% (issue #25): the value CI measured, rounded down (run 46471152889), once step 8's desktop run and frame loop
-# moved out of Denice.CrossPlatform.MacOS.
-# osx-x64 at 46.96% (issue #25): the value CI measured, rounded down (run 46467335647), once step 7's recording pipeline
-# moved out of Denice.CrossPlatform.MacOS.
 #
 # Target tag: every ordinary report must sit under TestResults/<rid>/ (Directory.Build.props puts each `dotnet test`
 # run there when DENICE_COVERAGE_TARGET=<rid> is set). A report with no such tag, or tagged with another target, is
