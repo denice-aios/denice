@@ -59,9 +59,15 @@ permissions:
   contents: read
   actions: read
 
+# One queue per stage (Tim, 2026-11-30: "dev only stops other dev queues, fast only other fast queues and main only
+# other main queues"): fast, dev and main runs wait only for runs of their own stage, and the dispatch / first-proof path
+# (empty stage) has its own queue. `queue: max` keeps every waiting run instead of cancelling the older pending one.
+# Runs of different stages that need the same machine (Linux T4: fast and main; Azure VM: dev and main) wait for its
+# runner instead: GitHub keeps a job queued until a matching runner is online and idle (up to 24 hours).
 concurrency:
-  group: denice-desktop-capability
+  group: denice-desktop-capability-${{ inputs.stage || 'proof' }}
   cancel-in-progress: false
+  queue: max
 
 jobs:
   prepare:

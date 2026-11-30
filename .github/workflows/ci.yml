@@ -1307,9 +1307,10 @@ jobs:
 
   # The Windows GPU runner is an Azure T4 VM kept deallocated (eng/windows-gpu-vm.sh). windows-start starts it before
   # the Windows GPU call (gpu-windows, or gpu-proof for a hosted-windows/hosted-both target) and windows-stop deallocates
-  # it after that call whatever happens. Both run here, in the windows-gpu environment, because only its jobs can read
-  # the AZURE_* secrets: desktop-capability.yml is called with no secrets and no id-token permission. The reaper
-  # (windows-gpu-reaper.yml) treats a run as owning the VM from its windows-start until its windows-stop completes.
+  # it after that call whatever happens, unless another run still needs it (a job of it queued or running on the VM's
+  # runner, or between its own windows-start and windows-stop): then that run's stop, the reaper or the nightly shutdown
+  # does. Both run here, in the windows-gpu environment, because only its jobs can read the AZURE_* secrets:
+  # desktop-capability.yml is called with no secrets and no id-token permission.
   windows-start:
     needs: version
     if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || (needs.version.result == 'success' && github.event.action != 'labeled' && (github.base_ref == 'dev' || github.ref == 'refs/heads/dev' || github.event.merge_group.base_ref == 'refs/heads/dev' || github.base_ref == 'main' || github.ref == 'refs/heads/main' || github.event.merge_group.base_ref == 'refs/heads/main')) || (github.event_name == 'pull_request' && github.event.action == 'labeled' && github.event.label.name == 'denice-first-gpu-proof' && github.event.pull_request.head.repo.full_name == github.repository && format('{0}', github.event.pull_request.number) == vars.DENICE_GPU_PROOF_PR && github.event.pull_request.head.sha == vars.DENICE_GPU_PROOF_HEAD && vars.DENICE_GPU_PROOF_BUILD_RUN != '')) }}
@@ -1318,6 +1319,7 @@ jobs:
     environment: windows-gpu
     permissions:
       contents: read
+      actions: read
       id-token: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1336,6 +1338,8 @@ jobs:
           subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
           resource-group: ${{ vars.DENICE_WINDOWS_GPU_VM_RESOURCE_GROUP }}
           vm-name: ${{ vars.DENICE_WINDOWS_GPU_VM_NAME }}
+          github-token: ${{ github.token }}
+          runner-label: ${{ vars.DENICE_WINDOWS_GPU_RUNNER }}
 
   windows-stop:
     needs: [windows-start, gpu-windows, gpu-proof]
@@ -1345,6 +1349,7 @@ jobs:
     environment: windows-gpu
     permissions:
       contents: read
+      actions: read
       id-token: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1361,6 +1366,8 @@ jobs:
           subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
           resource-group: ${{ vars.DENICE_WINDOWS_GPU_VM_RESOURCE_GROUP }}
           vm-name: ${{ vars.DENICE_WINDOWS_GPU_VM_NAME }}
+          github-token: ${{ github.token }}
+          runner-label: ${{ vars.DENICE_WINDOWS_GPU_RUNNER }}
 
   # The loader work's finish line (rust/REQUIREMENTS.md E2), as its own check (Tim, pkg-d4e90c3ce176 first-release:
   # "Publish pre-release"): it stays red, visible on every run, until every requirement row has proof; neither the
