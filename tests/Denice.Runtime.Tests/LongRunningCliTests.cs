@@ -60,11 +60,11 @@ public sealed class LongRunningCliTests
 
         for (int interval = 0; interval < 3; interval++)
         {
-            (await NextTimerAsync(run)).Should().Be(SixHours);
+            (await ObservedClock.NextTimerAsync(timers.Reader, run)).Should().Be(SixHours);
             clock.Advance(SixHours);
         }
 
-        (await NextTimerAsync(run)).Should().Be(SixHours, "each check found nothing to restart into, so the checks go on");
+        (await ObservedClock.NextTimerAsync(timers.Reader, run)).Should().Be(SixHours, "each check found nothing to restart into, so the checks go on");
         command.IsRunning.Should().BeTrue();
         command.Finish(0);
         (await run).Should().Be(0);
@@ -74,14 +74,14 @@ public sealed class LongRunningCliTests
     public async Task ALongRunningCommand_EndingOnItsOwn_ExitsWithItsCode_AndTheChecksStop()
     {
         Task<int> run = Run(host: null);
-        (await NextTimerAsync(run)).Should().Be(SixHours);
+        (await ObservedClock.NextTimerAsync(timers.Reader, run)).Should().Be(SixHours);
 
         command.Finish(7);
 
         (await run).Should().Be(7);
         command.WasStopped.Should().BeFalse();
         clock.Advance(SixHours);
-        (await NextTimerAsync(Task.CompletedTask)).Should().BeNull("no check waits once the command has ended");
+        (await ObservedClock.NextTimerAsync(timers.Reader, Task.CompletedTask)).Should().BeNull("no check waits once the command has ended");
     }
 
     [Fact]
@@ -121,17 +121,4 @@ public sealed class LongRunningCliTests
 
     private LongRunningCommand TestCommand() =>
         new(new Command(CommandName, "Test only: runs until the test ends it."), (_, ct) => command.RunAsync(ct));
-
-    // The due time of the next timer on the clock (the update loop's wait for the next check, now on the fake clock so
-    // moving the clock on reaches it), or null when the run ends instead, or no timer follows a finished run.
-    private async Task<TimeSpan?> NextTimerAsync(Task run)
-    {
-        if (run.IsCompleted)
-        {
-            return timers.Reader.TryRead(out TimeSpan pending) ? pending : null;
-        }
-
-        Task<TimeSpan> timer = timers.Reader.ReadAsync().AsTask();
-        return await Task.WhenAny(timer, run).ConfigureAwait(false) == timer ? await timer.ConfigureAwait(false) : null;
-    }
 }

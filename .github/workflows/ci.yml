@@ -147,6 +147,9 @@ jobs:
       matrix:
         include: ${{ fromJSON(needs.version.outputs.mac_matrix) }}
     runs-on: ${{ fromJSON(matrix.runner) }}
+    outputs:
+      # Only the osx-arm64 leg sets it; a leg whose value is empty does not overwrite another leg's (matrix job outputs).
+      gpu_tests_osx_arm64: ${{ steps.gpu.outputs.osx_arm64 }}
     permissions:
       contents: read
       id-token: write            # cosign keyless (ambient GitHub OIDC) on a push
@@ -240,17 +243,56 @@ jobs:
       # job gates each target separately — the Rosetta (osx-x64) run never pools with the native (osx-arm64) run.
       - name: Record this Mac's graphics hardware (evidence for the native CEF fixtures)
         # CI 46187663175: on macos-15-intel every CEF fixture child exited 133 after "GLDisplayEGL::Initialize failed";
-        # this records which GPU, Metal support and displays each hosted leg actually has.
-        continue-on-error: true
+        # this records which GPU, Metal support and displays each hosted leg actually has. A command that fails is recorded
+        # in the evidence and as a warning, by name and exit code; the evidence file itself must be written.
         run: |
           mkdir -p evidence
-          { uname -m; sysctl -n machdep.cpu.brand_string hw.model; system_profiler SPDisplaysDataType; } 2>&1 | tee "evidence/graphics-${{ matrix.rid }}.txt"
+          out="evidence/graphics-${{ matrix.rid }}.txt"
+          : > "$out"
+          record() {
+            if "$@" >> "$out" 2>&1; then :; else
+              rc=$?
+              echo "$* exited $rc" >> "$out"
+              echo "::warning title=Graphics evidence incomplete::$* exited $rc on ${{ matrix.rid }}"
+            fi
+          }
+          record uname -m
+          record sysctl -n machdep.cpu.brand_string hw.model
+          record system_profiler SPDisplaysDataType
+          cat "$out"
       - name: Test ${{ matrix.rid }} (native, must run as ${{ matrix.arch }})
         env:
           DENICE_COVERAGE_TARGET: ${{ matrix.rid }}
           DENICE_EXPECT_ARCH: ${{ matrix.arch }}
           TEST_FILTER: ${{ matrix.filter }}
         run: dotnet test -c Release $AG ${TEST_FILTER:+--filter "$TEST_FILTER"} -l "console;verbosity=detailed" --logger "trx;LogFileName=macos-${{ matrix.rid }}.trx"
+      - name: Count the GpuHardware tests this leg executed (the gate requires more than 0 on the main stage)
+        # osx-arm64 is the only Mac leg that runs Category=GpuHardware (the Intel leg filters it out, see the `mac` step).
+        # TRX carries no xUnit traits, so the GpuHardware test names come from discovery with the same filter the GPU
+        # fixture checks use, and each TRX result of one of those tests with outcome Passed counts as executed. A filter
+        # that discovery ignored (every test listed) fails here instead of counting every test as a GPU test.
+        id: gpu
+        if: matrix.rid == 'osx-arm64'
+        run: |
+          set -euo pipefail
+          listing="evidence/gpu-tests-discovered-${{ matrix.rid }}.txt"
+          dotnet test tests/Denice.CrossPlatform.Tests/Denice.CrossPlatform.Tests.csproj -c Release $AG --no-build --list-tests \
+            --filter Category=GpuHardware 2>&1 | tee "$listing"
+          count="$(python3 - "$listing" "TestResults/${{ matrix.rid }}/Denice.CrossPlatform.Tests/macos-${{ matrix.rid }}.trx" <<'PY'
+          import re, sys, xml.etree.ElementTree as ET
+          listing, trx = sys.argv[1], sys.argv[2]
+          def base(name): return name.split("(", 1)[0].strip()
+          discovered = {base(line) for line in open(listing) if re.match(r"^\s+Denice\.", line)}
+          results = [r for r in ET.parse(trx).getroot().iter() if r.tag.endswith("UnitTestResult")]
+          if not discovered:
+              sys.exit("::error::discovery listed no Category=GpuHardware tests")
+          if len(discovered) >= len({base(r.get("testName")) for r in results}):
+              sys.exit("::error::discovery listed every test: the Category=GpuHardware filter was not applied")
+          print(sum(1 for r in results if base(r.get("testName")) in discovered and r.get("outcome") == "Passed"))
+          PY
+          )"
+          echo "GpuHardware tests executed on ${{ matrix.rid }}: $count" | tee -a "$listing"
+          echo "osx_arm64=$count" >> "$GITHUB_OUTPUT"
       - name: Retain ${{ matrix.rid }} coverage for the per-target gate
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
@@ -298,6 +340,7 @@ jobs:
             evidence/*.binlog
             evidence/*.lcov
             evidence/graphics-*.txt
+            evidence/gpu-tests-discovered-*.txt
             **/TestResults/**/coverage.cobertura.xml
             **/TestResults/**/*.trx
             **/TestResults/**/diag/*
@@ -1154,7 +1197,9 @@ jobs:
           rc=$?
           set -e
           cat "$RUNNER_TEMP/gate.txt"
-          grep -E '^(PASS|FAIL) ' "$RUNNER_TEMP/gate.txt" >> "$GITHUB_STEP_SUMMARY" || true
+          if grep -E '^(PASS|FAIL) ' "$RUNNER_TEMP/gate.txt" >> "$GITHUB_STEP_SUMMARY"; then :; else
+            echo "- $TARGET: the coverage gate printed no PASS/FAIL line (grep exited $?); its output is in the log" >> "$GITHUB_STEP_SUMMARY"
+          fi
           exit "$rc"
 
   # The single check branch protection requires. It goes green only if every OS job, both target-test legs and every
@@ -1172,6 +1217,7 @@ jobs:
         env:
           STAGE: ${{ (github.base_ref == 'main' || github.ref == 'refs/heads/main' || github.event.merge_group.base_ref == 'refs/heads/main') && 'main' || ((github.base_ref == 'dev' || github.ref == 'refs/heads/dev' || github.event.merge_group.base_ref == 'refs/heads/dev') && 'dev' || ((github.base_ref == 'fast' || github.ref == 'refs/heads/fast' || github.event.merge_group.base_ref == 'refs/heads/fast') && 'fast' || 'working')) }}
           GPU_LINUX: ${{ needs.gpu-linux.result }}
+          GPU_OSX_ARM64: ${{ needs.macos.outputs.gpu_tests_osx_arm64 }}
         run: |
           echo "macos=${{ needs.macos.result }} windows=${{ needs.windows.result }} linux=${{ needs.linux.result }} target-tests=${{ needs.target-tests.result }} coverage=${{ needs.coverage.result }} gpu-linux=$GPU_LINUX stage=$STAGE"
           # Each required result fails the step on its own: under `bash -e` a failure inside an && chain is ignored
@@ -1194,7 +1240,10 @@ jobs:
           echo "### GPU ($STAGE stage)" >> "$GITHUB_STEP_SUMMARY"
           for t in $targets; do
             case "$t" in
-              osx-arm64) pass "$t" "hosted Apple Silicon, in the macos job" ;;   # required: the macos job above
+              osx-arm64) # required: the macos job above, and its osx-arm64 leg must have executed GpuHardware tests
+                         [[ "$GPU_OSX_ARM64" =~ ^[0-9]+$ ]] && [ "$GPU_OSX_ARM64" -gt 0 ] \
+                           || { echo "::error::osx-arm64 executed no GpuHardware tests (count '$GPU_OSX_ARM64')"; exit 1; }
+                         pass "$t" "hosted Apple Silicon, $GPU_OSX_ARM64 GpuHardware tests executed in the macos job" ;;
               linux-x64) test "$GPU_LINUX" = success || { echo "::error::linux-x64 GPU tests did not pass ($GPU_LINUX)"; exit 1; }
                          pass "$t" "hosted NVIDIA T4" ;;
               *) not_run "$t" ;;

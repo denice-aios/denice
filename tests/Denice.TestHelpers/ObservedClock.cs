@@ -3,6 +3,7 @@
 using System;
 using System.Threading;
 using System.Threading.Channels;
+using System.Threading.Tasks;
 using Microsoft.Extensions.Time.Testing;
 
 namespace Denice.TestHelpers;
@@ -33,6 +34,27 @@ public sealed class ObservedClock : TimeProvider
     /// <param name="timers">Receives each new timer's due time, after the timer exists.</param>
     /// <returns>The observing clock.</returns>
     public static ObservedClock Create(FakeTimeProvider inner, ChannelWriter<TimeSpan> timers) => new(inner, timers);
+
+    /// <summary>
+    /// Waits for the next timer reported on <paramref name="timers"/>, or for <paramref name="work"/> to end instead. Once
+    /// the work has ended only a timer already reported counts, so a finished run that put no timer on the clock reads
+    /// null rather than waiting.
+    /// </summary>
+    /// <param name="timers">The due times an <see cref="ObservedClock"/> or an <see cref="InstantWaitClock"/> reports.</param>
+    /// <param name="work">The code under test, whose end stops the wait.</param>
+    /// <returns>The next timer's due time, or null when the work ended without one.</returns>
+    public static async Task<TimeSpan?> NextTimerAsync(ChannelReader<TimeSpan> timers, Task work)
+    {
+        ArgumentNullException.ThrowIfNull(timers);
+        ArgumentNullException.ThrowIfNull(work);
+        if (work.IsCompleted)
+        {
+            return timers.TryRead(out TimeSpan pending) ? pending : null;
+        }
+
+        Task<TimeSpan> timer = timers.ReadAsync().AsTask();
+        return await Task.WhenAny(timer, work).ConfigureAwait(false) == timer ? await timer.ConfigureAwait(false) : null;
+    }
 
     /// <inheritdoc />
     public override DateTimeOffset GetUtcNow() => _inner.GetUtcNow();

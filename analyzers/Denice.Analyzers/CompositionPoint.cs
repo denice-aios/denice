@@ -149,6 +149,19 @@ internal static class CompositionPoint
             type, EngineAssembly.Name, ContainerFactoryTypeName, EngineAssembly.Name);
     }
 
+    /// <summary>
+    /// Gets a value indicating whether <paramref name="enclosing"/> is the test <c>SystemServicesBuilder</c> in
+    /// <c>Denice.TestHelpers</c>, matched on namespace, name, and compiled assembly together. Exposed so DN0042 can
+    /// trace a container back to the builder chain that made it against the same identity the exemptions use.
+    /// </summary>
+    /// <param name="enclosing">The type to test.</param>
+    /// <returns><see langword="true"/> when the type is the test <c>SystemServicesBuilder</c>.</returns>
+    internal static bool IsBuilderInTestHelpers(INamedTypeSymbol? enclosing)
+    {
+        return WellKnownType.IsInAssembly(
+            enclosing, TestAssembly.TestHelpersName, BuilderTypeName, TestAssembly.TestHelpersName);
+    }
+
     private static bool EnclosedBy(ISymbol containingSymbol, Func<INamedTypeSymbol?, bool> isSite)
     {
         for (INamedTypeSymbol? enclosing = OwnerClass.EnclosingType(containingSymbol);
@@ -187,11 +200,5 @@ internal static class CompositionPoint
         // point (LESSON 1).
         return WellKnownType.IsInAssembly(
             enclosing, RuntimeAssembly.RootNamespace, CompositionTypeName, RuntimeAssembly.CompiledName);
-    }
-
-    private static bool IsBuilderInTestHelpers(INamedTypeSymbol? enclosing)
-    {
-        return WellKnownType.IsInAssembly(
-            enclosing, TestAssembly.TestHelpersName, BuilderTypeName, TestAssembly.TestHelpersName);
     }
 }
