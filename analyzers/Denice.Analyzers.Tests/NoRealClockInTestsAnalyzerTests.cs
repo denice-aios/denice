@@ -3,6 +3,7 @@
 using System;
 using System.Collections.Immutable;
 using System.Globalization;
+using System.Linq;
 using System.Threading.Tasks;
 using Denice.Analyzers;
 using Microsoft.CodeAnalysis;
@@ -15,7 +16,8 @@ namespace Denice.Analyzers.Tests;
 /// assembly is reported unless the container provably carries a fake clock (a <c>SystemServicesBuilder</c> chain with
 /// <c>With(TimeProvider)</c> or from <c>Fake()</c>, traced through locals); an untraceable origin is reported too. The
 /// real clock is allowed only in the named real-time fixtures: GpuHardware-tagged tests and the listed classes. Product
-/// assemblies are not affected. The container, the test builder and xUnit's trait live in a referenced assembly named
+/// assemblies are not affected. A timed wait — a wait or block with a time limit — is the real clock too and is reported
+/// on the same terms, unless its limit is infinite or zero. The container, the test builder and xUnit's trait live in a referenced assembly named
 /// <c>Denice.TestHelpers</c>, as the builder does in reality, so the builder identity check (namespace AND assembly) holds.
 /// </summary>
 public class NoRealClockInTestsAnalyzerTests
@@ -236,6 +238,166 @@ public class NoRealClockInTestsAnalyzerTests
                 public sealed class Updater
                 {
                     public System.TimeProvider Clock() => SystemServicesBuilder.Real().Build().Clock;
+                }
+            }
+            """;
+
+        Assert.Empty(await RunAsync(source, "Denice.Engine"));
+    }
+
+    [Fact]
+    public async Task ATimedWait_InAUnitTest_IsReported_ForEveryWaitWithALimit()
+    {
+        const string source = """
+            using System;
+            using System.Collections.Concurrent;
+            using System.Threading;
+            using System.Threading.Tasks;
+            namespace Denice.CrossPlatform.Tests
+            {
+                public sealed class BlockingSourceTests
+                {
+                    public async Task Waits(ManualResetEventSlim gate, SemaphoreSlim slots, WaitHandle handle, Task task, object sync, Thread thread, Barrier barrier, CountdownEvent countdown, BlockingCollection<int> queue, CancellationTokenSource source)
+                    {
+                        TimeSpan limit = TimeSpan.FromSeconds(10);
+                        _ = gate.Wait(TimeSpan.FromSeconds(10));
+                        _ = slots.Wait(limit);
+                        _ = await slots.WaitAsync(limit);
+                        _ = handle.WaitOne(limit);
+                        _ = WaitHandle.WaitAll(new[] { handle }, limit);
+                        _ = WaitHandle.WaitAny(new[] { handle }, limit);
+                        _ = task.Wait(limit);
+                        _ = Task.WaitAll(new[] { task }, limit);
+                        _ = Task.WaitAny(new[] { task }, limit);
+                        _ = Monitor.Wait(sync, limit);
+                        _ = thread.Join(limit);
+                        _ = barrier.SignalAndWait(limit);
+                        _ = countdown.Wait(limit);
+                        _ = queue.TryTake(out int taken, limit);
+                        _ = queue.TryAdd(1, limit);
+                        source.CancelAfter(limit);
+                        using var bounded = new CancellationTokenSource(limit);
+                    }
+                }
+            }
+            """;
+
+        ImmutableArray<Diagnostic> diagnostics = await RunAsync(source);
+        Assert.Equal(17, diagnostics.Length);
+        Assert.All(diagnostics, diagnostic => Assert.Equal("DN0042", diagnostic.Id));
+        Assert.Contains("gate.Wait(TimeSpan.FromSeconds(10))", diagnostics.Select(diagnostic => AnalyzerRunner.SpanText(source, diagnostic)));
+        Assert.Contains("new CancellationTokenSource(limit)", diagnostics.Select(diagnostic => AnalyzerRunner.SpanText(source, diagnostic)));
+        Assert.All(diagnostics, diagnostic => Assert.Contains("timed wait", diagnostic.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task ATimedWait_InMilliseconds_IsReported()
+    {
+        const string source = """
+            using System.Threading;
+            using System.Threading.Tasks;
+            namespace Denice.CrossPlatform.Tests
+            {
+                public sealed class JoinTests
+                {
+                    public void Waits(ManualResetEventSlim gate, Thread thread, Task task, CancellationTokenSource source, int milliseconds)
+                    {
+                        _ = gate.Wait(5000);
+                        _ = thread.Join(milliseconds);
+                        _ = task.Wait(100, CancellationToken.None);
+                        source.CancelAfter(1);
+                        using var bounded = new CancellationTokenSource(250);
+                    }
+                }
+            }
+            """;
+
+        ImmutableArray<Diagnostic> diagnostics = await RunAsync(source);
+        Assert.Equal(5, diagnostics.Length);
+        Assert.All(diagnostics, diagnostic => Assert.Equal("DN0042", diagnostic.Id));
+    }
+
+    [Fact]
+    public async Task AWaitWithoutALimit_AnInfiniteLimit_AZeroPoll_OrAClockDrivenSource_IsFine()
+    {
+        const string source = """
+            using System;
+            using System.Collections.Concurrent;
+            using System.Threading;
+            using System.Threading.Tasks;
+            namespace Denice.CrossPlatform.Tests
+            {
+                public sealed class UnboundedTests
+                {
+                    private const int Forever = Timeout.Infinite;
+
+                    public async Task Waits(ManualResetEventSlim gate, SemaphoreSlim slots, WaitHandle handle, Task task, Thread thread, BlockingCollection<int> queue, TimeProvider clock)
+                    {
+                        gate.Wait();
+                        gate.Wait(CancellationToken.None);
+                        _ = gate.Wait(Timeout.Infinite);
+                        _ = gate.Wait(Timeout.InfiniteTimeSpan);
+                        _ = gate.Wait(Forever);
+                        _ = gate.Wait(-1);
+                        _ = gate.Wait(0);
+                        _ = gate.Wait(TimeSpan.Zero);
+                        await slots.WaitAsync();
+                        _ = await slots.WaitAsync(Timeout.InfiniteTimeSpan);
+                        _ = handle.WaitOne();
+                        _ = handle.WaitOne(0);
+                        task.Wait();
+                        Task.WaitAll(task);
+                        thread.Join();
+                        _ = queue.TryTake(out int taken);
+                        _ = queue.TryAdd(1);
+                        using var manual = new CancellationTokenSource();
+                        using var clocked = new CancellationTokenSource(TimeSpan.FromSeconds(10), clock);
+                    }
+                }
+            }
+            """;
+
+        Assert.Empty(await RunAsync(source));
+    }
+
+    [Fact]
+    public async Task ATimedWait_InTheNamedFixtures_IsFine_ButNotInAnUnnamedClass()
+    {
+        const string source = """
+            using System;
+            using System.Threading;
+            namespace Denice.CrossPlatform.Tests
+            {
+                internal static class FixtureChildProcess
+                {
+                    internal static bool Bounded(ManualResetEventSlim exited) => exited.Wait(TimeSpan.FromSeconds(30));
+                }
+
+                public sealed class EncoderTests
+                {
+                    [Xunit.Trait("Category", "GpuHardware")]
+                    public bool MeasuresTheEncoder(ManualResetEventSlim done) => done.Wait(TimeSpan.FromSeconds(30));
+
+                    public bool IsNotNamed(ManualResetEventSlim done) => done.Wait(TimeSpan.FromSeconds(30));
+                }
+            }
+            """;
+
+        Diagnostic diagnostic = Assert.Single(await RunAsync(source));
+        Assert.True(diagnostic.Location.SourceSpan.Start > source.IndexOf("IsNotNamed", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task ATimedWait_InAProductAssembly_IsNotAffected()
+    {
+        const string source = """
+            using System;
+            using System.Threading;
+            namespace Denice.Engine
+            {
+                public sealed class Updater
+                {
+                    public bool Waits(ManualResetEventSlim done) => done.Wait(TimeSpan.FromSeconds(30));
                 }
             }
             """;
