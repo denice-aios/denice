@@ -86,7 +86,7 @@ internal sealed class WindowsDesktop : IPlatformDesktop, IPlatformBrowserFrameSi
             _context.AttachWindow(_window.Handle);
             _view = new WindowsSharedFrame(_context.Device, browserGpuCopyTimeout, _termination, clock);
             _popup = new WindowsSharedFrame(_context.Device, browserGpuCopyTimeout, _termination, clock);
-            _scene = OrbScene.Create(_context.Skia);
+            _scene = _context.CreateScene();
             StartRecording(recordingPath, clock);
             _window.AttachBrowser(_browser);
 
@@ -337,9 +337,9 @@ internal sealed class WindowsDesktop : IPlatformDesktop, IPlatformBrowserFrameSi
             }
 
             target.Flush();
-            context.Skia.Flush(true, true);
+            context.FlushAndWait();
             context.MakeCurrent();
-            context.Skia.ResetContext();
+            context.ResetSkia();
             using SKSurface screen = context.CreateWindowTarget(size.Width, size.Height);
             context.DrawTexture(context.Presentation, screen.Canvas, SKRect.Create(size.Width, size.Height), SKRect.Create(size.Width, size.Height));
             screen.Flush();

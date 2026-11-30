@@ -4,7 +4,7 @@ using System.Runtime.InteropServices;
 
 [assembly: DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
 
-namespace Denice.CrossPlatform.Windows.Desktop;
+namespace Denice.CrossPlatform.Windows.Hardware.Desktop;
 
 /// <summary>Binds the stock combined ANGLE library shipped for Windows x64 and ARM64.</summary>
 internal static partial class AngleNative

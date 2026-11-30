@@ -16,6 +16,9 @@
   <ItemGroup>
     <ProjectReference Include="../Denice.Abstractions/Denice.Abstractions.csproj" />
     <ProjectReference Include="../Denice.CrossPlatform/Denice.CrossPlatform.csproj" />
+    <!-- The GPU, graphics and video-encode adapters (DN0104): this assembly keeps the logic and reaches them only
+         through their interfaces. -->
+    <ProjectReference Include="../Denice.CrossPlatform.Windows.Hardware/Denice.CrossPlatform.Windows.Hardware.csproj" />
   </ItemGroup>
 
   <!-- The OS-agnostic browser mixer core (approved shared mixer refactor, windows-linux-audio-proof.md): authored once under

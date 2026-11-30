@@ -2,6 +2,10 @@
 
 using System.Runtime.InteropServices;
 
+// Every P/Invoke of this assembly searches only the safe directories (moved here when ANGLE's bindings moved to
+// Denice.CrossPlatform.Windows.Hardware, which declares the same for its own).
+[assembly: DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+
 namespace Denice.CrossPlatform.Windows.Desktop;
 
 /// <summary>Win32 window and message-loop bindings for the native desktop.</summary>
