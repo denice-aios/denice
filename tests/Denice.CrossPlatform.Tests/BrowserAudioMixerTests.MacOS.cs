@@ -240,9 +240,8 @@ public sealed class BrowserAudioMixerTests
         var pauses = Channel.CreateUnbounded<TimeSpan>();
         var mixer = new MixerCore();
         var cycle = new CoreAudioCycle();
-        (RedirectedStream stream, Task render) = StartBlockedRender(mixer, cycle, ObservedClock.Create(time, pauses.Writer), null);
-        using RedirectedStream owned = stream;
-        Task unregister = Task.Run(() => stream.Leave(mixer));
+        await using BlockedRender blocked = BlockedRender.Start(mixer, cycle, ObservedClock.Create(time, pauses.Writer), null);
+        Task unregister = Task.Run(() => blocked.Stream.Leave(mixer));
 
         // The removal's first pause on the clock comes after it reads its start time.
         await NextPause(pauses.Reader, unregister).ConfigureAwait(true);
@@ -251,10 +250,10 @@ public sealed class BrowserAudioMixerTests
         // The next pause comes after its elapsed-time check, with the callback still inside Chromium.
         await NextPause(pauses.Reader, unregister).ConfigureAwait(true);
         FakeStreams.Release.Set();
-        await render.ConfigureAwait(true);
+        await blocked.Render.ConfigureAwait(true);
         time.Advance(TimeSpan.FromMilliseconds(1));
         await unregister.ConfigureAwait(true);
-        Assert.False(stream.InCallback);
+        Assert.False(blocked.Stream.InCallback);
         var log = new SinkLog();
         mixer.DrainTo(LoggingSink.Create(log));
         Assert.Equal(reportsLongWait, log.Errors.Any(error => error.Contains("more than two seconds", StringComparison.Ordinal)));
@@ -270,12 +269,11 @@ public sealed class BrowserAudioMixerTests
         var cycle = new CoreAudioCycle();
         using RedirectedStream counted = FakeStreams.Create(2, FakeStreams.Counting);
         FakeStreams.CountingCalls = 0;
-        (RedirectedStream stuck, Task render) = StartBlockedRender(mixer, cycle, ObservedClock.Create(new FakeTimeProvider(), pauses.Writer), counted);
-        using RedirectedStream owned = stuck;
+        await using BlockedRender blocked = BlockedRender.Start(mixer, cycle, ObservedClock.Create(new FakeTimeProvider(), pauses.Writer), counted);
         counted.Leave(mixer);
         Assert.False(pauses.Reader.TryRead(out _), "Removing an idle stream must not wait for another stream's callback.");
         FakeStreams.Release.Set();
-        await render.ConfigureAwait(true);
+        await blocked.Render.ConfigureAwait(true);
         Assert.Equal(0, FakeStreams.CountingCalls);
     }
 
@@ -324,33 +322,7 @@ public sealed class BrowserAudioMixerTests
         Assert.True(await Task.WhenAny(pause, unregister).ConfigureAwait(true) == pause, "Removal must not return while the stream's callback still runs.");
     }
 
-    [System.Diagnostics.CodeAnalysis.SuppressMessage("Reliability", "CA2000", Justification = "The stream is returned to the caller, which owns and disposes it.")]
-    private static BlockedRender StartBlockedRender(MixerCore mixer, CoreAudioCycle cycle, TimeProvider clock, RedirectedStream? after)
-    {
-        // One render cycle that blocks inside the first stream's Chromium callback until the test releases it.
-        mixer.UseClock(clock);
-        RedirectedStream stream = FakeStreams.Create(1, FakeStreams.Blocking);
-        stream.Join(mixer, cycle);
-        if (after is not null)
-        {
-            after.Join(mixer, cycle);
-        }
-
-        FakeStreams.Entered.Reset();
-        FakeStreams.Release.Reset();
-        var buffers = new RenderBuffers(Frames);
-        Task render = Task.Run(() => buffers.Render(cycle, mixer));
-        Assert.True(FakeStreams.Entered.Wait(TimeSpan.FromSeconds(5)));
-        return new BlockedRender(stream, render);
-    }
-
     private static float[] Block(int length, float value) => Enumerable.Repeat(value, length).ToArray();
-
-    /// <summary>A render callback held inside a stream's Chromium callback.</summary>
-    /// <param name="Stream">The stream being pulled.</param>
-    /// <param name="Render">The render cycle, finishing once released.</param>
-    [StructLayout(LayoutKind.Auto)]
-    private readonly record struct BlockedRender(RedirectedStream Stream, Task Render);
 
     /// <summary>Fake Chromium render callbacks.</summary>
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Security", "S6640", Justification = "The mixer's render entry point and Chromium's callbacks take unmanaged Core Audio structures.")]
@@ -428,6 +400,64 @@ public sealed class BrowserAudioMixerTests
             Entered.Set();
             _ = Release.Wait(TimeSpan.FromSeconds(10));
             return 0;
+        }
+    }
+
+    /// <summary>
+    /// One render cycle held inside a stream's Chromium callback until the test releases it. It owns that stream; disposing
+    /// it releases the callback and waits for the cycle before the stream is disposed.
+    /// </summary>
+    private sealed class BlockedRender : IAsyncDisposable
+    {
+        private BlockedRender(RedirectedStream stream, Task render)
+        {
+            Stream = stream;
+            Render = render;
+        }
+
+        /// <summary>Gets the stream whose callback blocks.</summary>
+        internal RedirectedStream Stream { get; }
+
+        /// <summary>Gets the render cycle, finishing once released.</summary>
+        internal Task Render { get; }
+
+        public async ValueTask DisposeAsync()
+        {
+            FakeStreams.Release.Set();
+            await Render.ConfigureAwait(true);
+            Stream.Dispose();
+        }
+
+        /// <summary>Starts one render cycle that blocks inside a new stream's Chromium callback.</summary>
+        /// <param name="mixer">The mixer to render.</param>
+        /// <param name="cycle">The Core Audio cycle the streams read.</param>
+        /// <param name="clock">The mixer's clock.</param>
+        /// <param name="after">A second stream registered after the blocking one, or null.</param>
+        /// <returns>The blocked render, which owns the blocking stream.</returns>
+        internal static BlockedRender Start(MixerCore mixer, CoreAudioCycle cycle, TimeProvider clock, RedirectedStream? after)
+        {
+            mixer.UseClock(clock);
+            RedirectedStream? stream = FakeStreams.Create(1, FakeStreams.Blocking);
+            try
+            {
+                stream.Join(mixer, cycle);
+                after?.Join(mixer, cycle);
+
+                FakeStreams.Entered.Reset();
+                FakeStreams.Release.Reset();
+                var buffers = new RenderBuffers(Frames);
+                Task render = Task.Run(() => buffers.Render(cycle, mixer));
+                Assert.True(FakeStreams.Entered.Wait(TimeSpan.FromSeconds(5)));
+
+                // Ownership of the stream passes to the blocked render.
+                var blocked = new BlockedRender(stream, render);
+                stream = null;
+                return blocked;
+            }
+            finally
+            {
+                stream?.Dispose();
+            }
         }
     }
 }

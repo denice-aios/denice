@@ -6,13 +6,13 @@ namespace Denice.Tests;
 
 /// <summary>
 /// A test WebSocket endpoint: it answers each message with "echo:" and the message, or "length:" and its length for a
-/// message longer than 64 characters, and records in its <see cref="Log"/> how each connection ended.
+/// message longer than 64 characters, and records in its <see cref="EndpointLog"/> how each connection ended.
 /// </summary>
-internal sealed class RecordingEndpoint : IApplicationEndpoint
+public sealed class RecordingEndpoint : IApplicationEndpoint
 {
-    private readonly Log _log;
+    private readonly EndpointLog _log;
 
-    private RecordingEndpoint(string name, string token, IReadOnlyCollection<string> origins, Log log)
+    private RecordingEndpoint(string name, string token, IReadOnlyCollection<string> origins, EndpointLog log)
     {
         Name = name;
         Token = token;
@@ -29,10 +29,19 @@ internal sealed class RecordingEndpoint : IApplicationEndpoint
     /// <inheritdoc />
     public IReadOnlyCollection<string> AllowedOrigins { get; }
 
+    /// <summary>Creates the endpoint.</summary>
+    /// <param name="name">Its name.</param>
+    /// <param name="token">Its token.</param>
+    /// <param name="origins">The origins it allows.</param>
+    /// <param name="log">Where it records its connections.</param>
+    /// <returns>The endpoint.</returns>
+    public static IApplicationEndpoint Create(string name, string token, IReadOnlyCollection<string> origins, EndpointLog log) =>
+        new RecordingEndpoint(name, token, origins, log ?? throw new ArgumentNullException(nameof(log)));
+
     /// <inheritdoc />
-    [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1031", Justification = "Any failure after cancellation is how a cancelled connection ends; it is recorded as cancelled.")]
     public async Task RunAsync(IApplicationConnection connection, CancellationToken cancellation)
     {
+        ArgumentNullException.ThrowIfNull(connection);
         _log.Connected();
         try
         {
@@ -44,35 +53,10 @@ internal sealed class RecordingEndpoint : IApplicationEndpoint
 
             _log.PeerClosed.TrySetResult();
         }
-        catch (Exception) when (cancellation.IsCancellationRequested)
+        catch (Exception ended) when (cancellation.IsCancellationRequested && ended is OperationCanceledException or IOException or ObjectDisposedException or System.Net.WebSockets.WebSocketException)
         {
+            // How a cancelled connection ends: the receive or send is cancelled, or the closing socket fails it.
             _log.Cancelled.TrySetResult();
         }
-    }
-
-    /// <summary>Creates the endpoint.</summary>
-    /// <param name="name">Its name.</param>
-    /// <param name="token">Its token.</param>
-    /// <param name="origins">The origins it allows.</param>
-    /// <param name="log">Where it records its connections.</param>
-    /// <returns>The endpoint.</returns>
-    [System.Diagnostics.CodeAnalysis.SuppressMessage("Performance", "CA1859", Justification = "Contract fakes are handed back through their interface (DN0004).")]
-    internal static IApplicationEndpoint Create(string name, string token, IReadOnlyCollection<string> origins, Log log) => new RecordingEndpoint(name, token, origins, log);
-
-    /// <summary>What the endpoint saw.</summary>
-    internal sealed class Log
-    {
-        private int _connections;
-
-        /// <summary>Gets the connections accepted so far.</summary>
-        internal int Connections => Volatile.Read(ref _connections);
-
-        /// <summary>Gets a task completed once a connection ended because its token was cancelled.</summary>
-        internal TaskCompletionSource Cancelled { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
-
-        /// <summary>Gets a task completed once a connection's peer closed it.</summary>
-        internal TaskCompletionSource PeerClosed { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
-
-        internal void Connected() => Interlocked.Increment(ref _connections);
     }
 }
