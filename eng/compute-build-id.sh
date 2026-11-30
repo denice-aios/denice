@@ -45,6 +45,7 @@ case "$CHANNEL" in
   dev)  PRE="-pre-release" ;;
   fast) PRE="-internal" ;;
   working) PRE="-working" ;;
+  merge-queue) PRE="-merge-queue" ;;   # a merge-queue group build: never released
   pr-*) PRE="-$CHANNEL" ;;
   *)    PRE="" ;;
 esac

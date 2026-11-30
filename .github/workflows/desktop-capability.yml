@@ -84,6 +84,7 @@ jobs:
           INVOKING_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
           INVOKING_BASE: ${{ github.event.pull_request.base.ref }}
           INVOKING_REF: ${{ github.ref }}
+          MERGE_GROUP_BASE: ${{ github.event.merge_group.base_ref }}
           INVOKING_RUN: ${{ github.run_id }}
           STAGE: ${{ inputs.stage }}
           LINUX_CHECK: ${{ inputs.linux_check }}
@@ -99,7 +100,7 @@ jobs:
             # A staged run: only this repository's pull requests into the stage's branch and pushes to it, on this run's
             # own build.
             [[ "$TARGET" == hosted-linux && "$LINUX_CHECK" == hardware-fixtures && "$BUILD_RUN_ID" == "$INVOKING_RUN" ]] || { echo "The $STAGE stage runs the Linux hardware fixtures on its own CI run only." >&2; exit 2; }
-            [[ ( "$INVOKING_EVENT" == pull_request && "$INVOKING_BASE" == "$STAGE" && "$INVOKING_REPOSITORY" == "$REPOSITORY" ) || ( "$INVOKING_EVENT" == push && "$INVOKING_REF" == "refs/heads/$STAGE" ) ]] || { echo "The $STAGE stage runs only for pull requests into $STAGE and pushes to $STAGE." >&2; exit 2; }
+            [[ ( "$INVOKING_EVENT" == pull_request && "$INVOKING_BASE" == "$STAGE" && "$INVOKING_REPOSITORY" == "$REPOSITORY" ) || ( "$INVOKING_EVENT" == push && "$INVOKING_REF" == "refs/heads/$STAGE" ) || ( "$INVOKING_EVENT" == merge_group && "$MERGE_GROUP_BASE" == "refs/heads/$STAGE" ) ]] || { echo "The $STAGE stage runs only for pull requests into $STAGE, merge groups targeting $STAGE and pushes to $STAGE." >&2; exit 2; }
           elif [[ -n "$STAGE" ]]; then
             echo "Unknown stage '$STAGE'." >&2; exit 2
           elif [[ "$INVOKING_EVENT" == pull_request ]]; then
