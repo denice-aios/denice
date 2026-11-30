@@ -1,7 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using Denice.CrossPlatform.Linux.Recording;
-using Denice.CrossPlatform.Recording;
+using Denice.Desktop.Recording;
 using Xunit;
 
 namespace Denice.CrossPlatform.Tests;

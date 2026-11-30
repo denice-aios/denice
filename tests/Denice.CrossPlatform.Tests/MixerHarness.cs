@@ -2,6 +2,7 @@
 
 using System.Runtime.InteropServices;
 using Denice.Abstractions.Contracts;
+using Denice.Desktop.Browser;
 
 namespace Denice.CrossPlatform.Tests;
 
@@ -106,7 +107,7 @@ internal static partial class MixerHarness
     }
 
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Security", "S6640", Justification = "The mixer's render entry point and Chromium's callbacks take unmanaged Core Audio structures.")]
-    internal sealed unsafe class LoggingSink : IPlatformBrowserAudioSink
+    internal sealed class LoggingSink : IPlatformBrowserAudioSink
     {
         private readonly SinkLog _log;
 
@@ -118,11 +119,11 @@ internal static partial class MixerHarness
             _log.Mark($"audio started ({channels} ch, {sampleRate} Hz)");
         }
 
-        public void OnAudioPacket(nint planarFloatPointers, int frames, long pts)
+        public void OnAudioPacket(ReadOnlySpan<float> planarSamples, int frames, long pts)
         {
-            _log.Packets.Add(new Span<float>(*(float**)planarFloatPointers, frames).ToArray());
+            _log.Packets.Add(planarSamples[..frames].ToArray());
             _log.PacketTimes.Add(pts);
-            _log.RightPackets.Add(new Span<float>(*((float**)planarFloatPointers + 1), frames).ToArray());
+            _log.RightPackets.Add(planarSamples.Slice(frames, frames).ToArray());
             _log.PacketSpeech.Add(_log.SpeechProgress());
             if (_log.Packets.Count == 1)
             {

@@ -7,7 +7,9 @@ using Denice.CrossPlatform.Browser;
 using Denice.CrossPlatform.Desktop;
 using Denice.CrossPlatform.Linux.Browser;
 using Denice.CrossPlatform.Linux.Recording;
-using Denice.CrossPlatform.Recording;
+using Denice.Desktop.Audio;
+using Denice.Desktop.Browser;
+using Denice.Desktop.Recording;
 using SkiaSharp;
 
 namespace Denice.CrossPlatform.Linux.Desktop;
@@ -196,7 +198,7 @@ internal sealed class LinuxDesktop : IPlatformDesktop, IPlatformBrowserFrameSink
     public void OnAudioStarted(int channels, int sampleRate) => _recorderAudio.Started(channels, sampleRate);
 
     /// <inheritdoc />
-    public void OnAudioPacket(nint planarFloatPointers, int frames, long pts) => _recorderAudio.Packet(planarFloatPointers, frames, pts);
+    public void OnAudioPacket(ReadOnlySpan<float> planarSamples, int frames, long pts) => _recorderAudio.Packet(planarSamples, frames, pts);
 
     /// <inheritdoc />
     public void OnAudioStopped() => _recorderAudio.Stopped();

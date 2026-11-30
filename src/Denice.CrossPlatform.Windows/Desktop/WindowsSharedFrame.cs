@@ -3,6 +3,7 @@
 using System.Globalization;
 using Denice.Abstractions.Contracts;
 using Denice.CrossPlatform.Windows.Hardware.Desktop;
+using Denice.Desktop.Browser;
 
 namespace Denice.CrossPlatform.Windows.Desktop;
 

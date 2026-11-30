@@ -4,6 +4,8 @@ using Denice.Abstractions.Contracts;
 using Denice.CrossPlatform.Browser;
 using Denice.CrossPlatform.Linux.Browser;
 using Denice.CrossPlatform.Linux.Desktop;
+using Denice.Desktop.Audio;
+using Denice.Desktop.Browser;
 using Denice.TestHelpers;
 using Xunit;
 
@@ -52,7 +54,7 @@ public sealed class DesktopBehaviorTests
 
         // The mixer's drained audio reaches the desktop on every run; with no recorder attached it is not recorded.
         sink.OnAudioStarted(2, 48_000);
-        sink.OnAudioPacket(0, 240, 5);
+        sink.OnAudioPacket(new float[240 * 2], 240, 5);
         sink.OnAudioStopped();
         sink.OnAudioError("The output device was lost.");
 

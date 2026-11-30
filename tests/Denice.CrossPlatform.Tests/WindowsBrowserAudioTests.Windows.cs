@@ -7,6 +7,8 @@ using Denice.CrossPlatform.Browser;
 using Denice.CrossPlatform.Windows.Browser;
 using Denice.CrossPlatform.Windows.Desktop;
 using Denice.CrossPlatform.Windows.Recording;
+using Denice.Desktop.Audio;
+using Denice.Desktop.Browser;
 using Denice.TestHelpers;
 using Xunit;
 
@@ -819,14 +821,9 @@ public sealed unsafe class WindowsBrowserAudioTests
     {
         IPlatformDesktop desktop = WindowsDesktop.Create(new BrowserGpuCopyTermination(FakeEnvironment.Create(SystemServicesBuilder.Real().Build().Environment.GetHomeDirectory())));
         var sink = (IPlatformBrowserAudioSink)desktop;
-        float[] samples = new float[480];
-        fixed (float* data = samples)
-        {
-            nint* planes = stackalloc nint[2] { (nint)data, (nint)data };
-            sink.OnAudioStarted(2, 48000);
-            sink.OnAudioPacket((nint)planes, 480, 1000);
-            sink.OnAudioStopped();
-        }
+        sink.OnAudioStarted(2, 48000);
+        sink.OnAudioPacket(new float[480 * 2], 480, 1000);
+        sink.OnAudioStopped();
 
         sink.OnAudioError("The browser audio output failed.");
 

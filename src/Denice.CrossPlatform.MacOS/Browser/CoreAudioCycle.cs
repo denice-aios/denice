@@ -2,6 +2,7 @@
 
 using System.Runtime.InteropServices;
 using Denice.CrossPlatform.Browser;
+using Denice.Desktop.Audio;
 
 namespace Denice.CrossPlatform.MacOS.Browser;
 

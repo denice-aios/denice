@@ -4,7 +4,9 @@ using Denice.Abstractions.Contracts;
 using Denice.CrossPlatform.Browser;
 using Denice.CrossPlatform.MacOS.Hardware.Recording;
 using Denice.CrossPlatform.MacOS.Recording;
-using Denice.CrossPlatform.Recording;
+using Denice.Desktop.Browser;
+using Denice.Desktop.Frames;
+using Denice.Desktop.Recording;
 
 namespace Denice.CrossPlatform.MacOS.Desktop;
 

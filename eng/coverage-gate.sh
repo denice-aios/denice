@@ -8,7 +8,8 @@
 #
 # For ONE target (--target) the gate merges only that target's ordinary cobertura reports with ReportGenerator and
 # enforces, on every branch and every stage (there are no branch-dependent exemptions):
-#   aggregate                          Engine + Denice.Runtime + Denice.Updates + Denice.CrossPlatform + Denice.Boundaries,
+#   aggregate                          Engine + Denice.Runtime + Denice.Updates + Denice.CrossPlatform + Denice.Boundaries
+#                                      + Denice.Desktop (the shared desktop core),
 #                                      at 75% line coverage.
 #   the per-OS implementation          Denice.CrossPlatform.MacOS at 75% (osx-arm64) and a temporary 60.47% floor
 #                                      (osx-x64); Denice.CrossPlatform.Windows (win-*) at a temporary 55% floor;
@@ -110,7 +111,7 @@ TREE="$(git -C "$REPO_ROOT" rev-parse 'HEAD^{tree}' 2>/dev/null || echo unknown)
 
 # The aggregate counted set — the single source of truth, shared by the counted-set self-check below and the gate math
 # at the end. Denice Runtime builds as `Denice.Runtime.dll` (assembly `Denice.Runtime`).
-AGGREGATE=(Denice.Engine Denice.Runtime Denice.Updates Denice.CrossPlatform Denice.Boundaries)
+AGGREGATE=(Denice.Engine Denice.Runtime Denice.Updates Denice.CrossPlatform Denice.Boundaries Denice.Desktop)
 
 # Resolve the Python used for the self-check, report selection, and the gate math below.
 PYTHON="python3"
@@ -359,7 +360,7 @@ if missing:
     print(f"::error::per-target {target} aggregate: required assemblies absent from the merged report: {missing}.")
     failed = True
 else:
-    gate("aggregate(Engine+Runtime+Updates+CrossPlatform+Boundaries)", ordinary, AGGREGATE, min_pct)
+    gate("aggregate(Engine+Runtime+Updates+CrossPlatform+Boundaries+Desktop)", ordinary, AGGREGATE, min_pct)
 
 def gate_per_os(name, floor):
     """One per-OS assembly at its floor: from the ordinary reports, or merged with the same-target, same-tree hardware

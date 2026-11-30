@@ -2,6 +2,8 @@
 
 using Denice.Abstractions.Contracts;
 using Denice.CrossPlatform.Browser;
+using Denice.Desktop.Audio;
+using Denice.Desktop.Browser;
 
 namespace Denice.CrossPlatform.MacOS.Browser;
 

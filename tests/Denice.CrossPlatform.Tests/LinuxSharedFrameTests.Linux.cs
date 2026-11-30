@@ -3,6 +3,7 @@
 using Denice.Abstractions.Contracts;
 using Denice.CrossPlatform.Linux.Browser;
 using Denice.CrossPlatform.Linux.Desktop;
+using Denice.Desktop.Browser;
 using FluentAssertions;
 using SkiaSharp;
 using Xilium.CefGlue;

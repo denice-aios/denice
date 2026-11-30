@@ -4,6 +4,7 @@ using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Runtime.InteropServices;
 using Denice.Abstractions.Contracts;
+using Denice.Desktop.Browser;
 using Xilium.CefGlue;
 
 namespace Denice.CrossPlatform.Browser;

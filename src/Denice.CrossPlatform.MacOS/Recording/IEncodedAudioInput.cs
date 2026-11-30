@@ -1,6 +1,6 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
-using Denice.CrossPlatform.Recording;
+using Denice.Desktop.Recording;
 
 namespace Denice.CrossPlatform.MacOS.Recording;
 

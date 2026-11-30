@@ -1,6 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using Denice.Abstractions.Contracts;
+using Denice.Desktop.Browser;
 using Xilium.CefGlue;
 
 namespace Denice.CrossPlatform.Linux.Browser;

@@ -4,6 +4,7 @@ using System.Diagnostics.CodeAnalysis;
 using System.Runtime.InteropServices;
 using Denice.Abstractions.Contracts;
 using Denice.CrossPlatform.Desktop;
+using Denice.Desktop.Browser;
 using SkiaSharp;
 
 namespace Denice.CrossPlatform.Linux.Desktop;

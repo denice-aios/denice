@@ -1,6 +1,6 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
-using Denice.CrossPlatform.Recording;
+using Denice.Desktop.Recording;
 using Denice.TestHelpers;
 using Xunit;
 
@@ -12,7 +12,7 @@ namespace Denice.CrossPlatform.Tests;
 /// held without loss, and the track ended once.
 /// </summary>
 [System.Diagnostics.CodeAnalysis.SuppressMessage("Security", "S6640", Justification = "The track takes the mixer's borrowed planar channel pointers.")]
-public sealed unsafe class AudioTrackTests
+public sealed class AudioTrackTests
 {
     private const int Block = AudioWritePlanner.SilenceBlockFrames;
     private static readonly (bool Silent, long Position, int Frames)[] GapWrites = [(false, 0L, 480), (true, 480L, Block), (true, 480L + Block, 100), (false, 480L + Block + 100, 480)];
@@ -91,13 +91,9 @@ public sealed unsafe class AudioTrackTests
     [Fact]
     public void Append_RejectsAnythingButTheMixers48KilohertzStereo_AndAnOverlappingPacket()
     {
-        float[] left = new float[4];
-        fixed (float* samples = left)
-        {
-            nint* planes = stackalloc nint[2] { (nint)samples, (nint)samples };
-            Assert.Throws<IOException>(() => _track.Append((nint)planes, 1, 4, RecordingAudioTimeline.SampleRate, 0));
-            Assert.Throws<IOException>(() => _track.Append((nint)planes, 2, 4, 44_100, 0));
-        }
+        float[] samples = new float[8];
+        Assert.Throws<IOException>(() => _track.Append(samples, 1, 4, RecordingAudioTimeline.SampleRate, 0));
+        Assert.Throws<IOException>(() => _track.Append(samples, 2, 4, 44_100, 0));
 
         Append(0, 100, 0.1f);
         Assert.Throws<IOException>(() => Append(50, 100, 0.1f));
@@ -106,35 +102,19 @@ public sealed unsafe class AudioTrackTests
     [Fact]
     public void PlanarAudio_Interleave_CopiesEachChannelFrameByFrame_AndRejectsInvalidInput()
     {
-        float[] left = [1f, 2f, 3f];
-        float[] right = [-1f, -2f, -3f];
-        fixed (float* l = left)
-        {
-            fixed (float* r = right)
-            {
-                nint* planes = stackalloc nint[2] { (nint)l, (nint)r };
-                Assert.Equal(Interleaved, PlanarAudio.Interleave((nint)planes, 2, 3));
-                Assert.Equal(FirstChannel, PlanarAudio.Interleave((nint)planes, 1, 2));
-                Assert.Empty(PlanarAudio.Interleave((nint)planes, 2, 0));
-                Assert.Throws<ArgumentOutOfRangeException>(() => PlanarAudio.Interleave((nint)planes, 0, 3));
-            }
-        }
-
-        Assert.Throws<ArgumentNullException>(() => PlanarAudio.Interleave(0, 2, 3));
+        float[] planar = [1f, 2f, 3f, -1f, -2f, -3f];
+        Assert.Equal(Interleaved, PlanarAudio.Interleave(planar, 2, 3));
+        Assert.Equal(FirstChannel, PlanarAudio.Interleave(planar, 1, 2));
+        Assert.Empty(PlanarAudio.Interleave(planar, 2, 0));
+        Assert.Throws<ArgumentOutOfRangeException>(() => PlanarAudio.Interleave(planar, 0, 3));
+        Assert.Throws<ArgumentException>(() => PlanarAudio.Interleave(planar.AsSpan(0, 5), 2, 3));
     }
 
     private void Append(long position, int frames, float scale)
     {
         float[] left = Enumerable.Range(1, frames).Select(frame => frame * scale).ToArray();
-        float[] right = left.Select(sample => -sample).ToArray();
-        fixed (float* l = left)
-        {
-            fixed (float* r = right)
-            {
-                nint* planes = stackalloc nint[2] { (nint)l, (nint)r };
-                _track.Append((nint)planes, 2, frames, RecordingAudioTimeline.SampleRate, position);
-            }
-        }
+        float[] planar = [.. left, .. left.Select(sample => -sample)];
+        _track.Append(planar, 2, frames, RecordingAudioTimeline.SampleRate, position);
     }
 
     /// <summary>An encoder input that records each block and accepts while <see cref="Ready"/>.</summary>

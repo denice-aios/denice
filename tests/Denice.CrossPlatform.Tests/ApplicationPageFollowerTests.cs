@@ -2,6 +2,7 @@
 
 using Denice.Abstractions.Contracts;
 using Denice.CrossPlatform.Browser;
+using Denice.Desktop.Browser;
 using FluentAssertions;
 using Microsoft.Extensions.Time.Testing;
 using Xunit;

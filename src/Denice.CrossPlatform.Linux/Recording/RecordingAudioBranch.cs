@@ -1,7 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System.Globalization;
-using Denice.CrossPlatform.Recording;
+using Denice.Desktop.Recording;
 
 namespace Denice.CrossPlatform.Linux.Recording;
 

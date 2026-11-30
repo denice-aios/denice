@@ -2,12 +2,13 @@
 
 using System.Runtime.InteropServices;
 using Denice.CrossPlatform.MacOS.Hardware.Recording;
+using Denice.Desktop.Recording;
 
 namespace Denice.CrossPlatform.MacOS.Recording;
 
 /// <summary>
 /// The MP4's AAC track: it turns the recorder's PCM blocks into Core Media sample buffers and appends them to the writer's
-/// AAC input. The recorder's shared <see cref="Denice.CrossPlatform.Recording.AudioTrack"/> copies the browser's sole
+/// AAC input. The recorder's shared <see cref="AudioTrack"/> copies the browser's sole
 /// output stream into it. The AVFoundation input itself belongs to the hardware writer (<see cref="IAudioInput"/>, DN0104).
 /// </summary>
 internal sealed class RecordedAudio : IEncodedAudioInput

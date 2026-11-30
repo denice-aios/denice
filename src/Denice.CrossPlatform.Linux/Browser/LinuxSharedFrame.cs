@@ -3,6 +3,7 @@
 using Denice.Abstractions.Contracts;
 using Denice.CrossPlatform.Linux.Desktop;
 using Denice.CrossPlatform.Linux.Hardware.Desktop;
+using Denice.Desktop.Browser;
 using SkiaSharp;
 
 namespace Denice.CrossPlatform.Linux.Browser;

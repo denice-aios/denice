@@ -6,6 +6,8 @@ using System.Net.Sockets;
 using System.Text.Json.Nodes;
 using Denice.Abstractions.Contracts;
 using Denice.CrossPlatform.Browser;
+using Denice.Desktop.Audio;
+using Denice.Desktop.Browser;
 using static Denice.CrossPlatform.Tests.MixerHarness;
 
 namespace Denice.CrossPlatform.Tests;

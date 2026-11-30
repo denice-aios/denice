@@ -1,6 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using Denice.CrossPlatform.Linux.Browser;
+using Denice.Desktop.Audio;
 
 namespace Denice.CrossPlatform.Tests;
 
@@ -87,7 +88,7 @@ internal sealed class StubSpeechEngine : ISpeechEngine
 
         for (int start = 0; start < plan.Pcm.Length; start += ChunkFrames)
         {
-            sink.OnSamples(plan.Pcm.AsSpan(start, Math.Min(ChunkFrames, plan.Pcm.Length - start)), Browser.MixerCore.SampleRate);
+            sink.OnSamples(plan.Pcm.AsSpan(start, Math.Min(ChunkFrames, plan.Pcm.Length - start)), MixerCore.SampleRate);
         }
 
         sink.OnEnd();

@@ -2,6 +2,7 @@
 
 using Denice.Abstractions.Contracts;
 using Denice.CrossPlatform.MacOS.Browser;
+using Denice.Desktop.Browser;
 using Xilium.CefGlue;
 
 namespace Denice.CrossPlatform.Browser;

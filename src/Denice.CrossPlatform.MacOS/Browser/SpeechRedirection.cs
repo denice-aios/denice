@@ -3,6 +3,7 @@
 using System.Runtime.InteropServices;
 using System.Text;
 using Denice.CrossPlatform.Browser;
+using Denice.Desktop.Audio;
 
 namespace Denice.CrossPlatform.MacOS.Browser;
 

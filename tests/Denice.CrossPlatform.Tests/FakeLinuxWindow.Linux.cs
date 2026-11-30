@@ -2,6 +2,7 @@
 
 using Denice.Abstractions.Contracts;
 using Denice.CrossPlatform.Linux.Desktop;
+using Denice.Desktop.Browser;
 using SkiaSharp;
 
 namespace Denice.CrossPlatform.Tests;

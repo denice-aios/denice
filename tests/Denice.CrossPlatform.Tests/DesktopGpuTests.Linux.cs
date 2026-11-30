@@ -10,6 +10,8 @@ using Denice.CrossPlatform.Linux.Browser;
 using Denice.CrossPlatform.Linux.Desktop;
 using Denice.CrossPlatform.Linux.Recording;
 using Denice.CrossPlatform.Posix;
+using Denice.Desktop.Audio;
+using Denice.Desktop.Browser;
 using Denice.TestHelpers;
 using SkiaSharp;
 using Xunit;
@@ -635,7 +637,7 @@ public sealed partial class DesktopGpuTests
         {
         }
 
-        public void OnAudioPacket(nint planarFloatPointers, int frames, long pts)
+        public void OnAudioPacket(ReadOnlySpan<float> planarSamples, int frames, long pts)
         {
         }
 

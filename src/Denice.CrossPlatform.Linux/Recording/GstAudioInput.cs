@@ -2,7 +2,7 @@
 
 using System.Globalization;
 using Denice.CrossPlatform.Linux.Hardware.Recording;
-using Denice.CrossPlatform.Recording;
+using Denice.Desktop.Recording;
 
 namespace Denice.CrossPlatform.Linux.Recording;
 

@@ -22,8 +22,9 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <!-- The CEF browser is one partial class with a per-OS part in each library, so it stays compile-linked until it
+         moves into Denice.Desktop behind IChromiumHost (step 9 of the core layering). -->
     <Compile Include="$(MSBuildThisFileDirectory)../src/Denice.CrossPlatform.MacOS/Browser/CefPlatformBrowser.cs" Link="Browser/CefPlatformBrowser.cs" Condition="'$(DeniceDesktopPlatform)' != 'osx'" />
-    <Compile Include="$(MSBuildThisFileDirectory)../src/Denice.CrossPlatform.MacOS/Browser/ApplicationPageFollower.cs" Link="Browser/ApplicationPageFollower.cs" Condition="'$(DeniceDesktopPlatform)' != 'osx'" />
     <PackageReference Include="CefGlue.Next.Core" />
     <PackageReference Include="cef.runtime.$(DeniceDesktopRid)" ExcludeAssets="build;buildTransitive" />
     <!-- Skia already brings the Windows and macOS native packages transitively. -->

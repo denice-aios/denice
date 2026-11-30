@@ -2,6 +2,7 @@
 
 using System.Runtime.InteropServices;
 using Denice.CrossPlatform.Browser;
+using Denice.Desktop.Audio;
 
 // S3251: the diagnostic hook is implemented only by the redirection proof build.
 #pragma warning disable S3251

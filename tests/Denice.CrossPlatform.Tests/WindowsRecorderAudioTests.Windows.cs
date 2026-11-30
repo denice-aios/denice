@@ -3,9 +3,9 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.InteropServices;
 using Denice.Abstractions.Contracts;
-using Denice.CrossPlatform.Recording;
 using Denice.CrossPlatform.Windows.Hardware.Recording;
 using Denice.CrossPlatform.Windows.Recording;
+using Denice.Desktop.Recording;
 using Denice.TestHelpers;
 using Xunit;
 
@@ -18,7 +18,7 @@ namespace Denice.CrossPlatform.Tests;
 /// Windows track input, and decoded again.
 /// </summary>
 [SuppressMessage("Security", "S6640", Justification = "Recorded audio is handed over as planar float pointers, as the mixer does.")]
-public sealed unsafe class WindowsRecorderAudioTests
+public sealed class WindowsRecorderAudioTests
 {
     private const int Rate = RecordingAudioTimeline.SampleRate;
 
@@ -102,11 +102,7 @@ public sealed unsafe class WindowsRecorderAudioTests
             samples[frame] = 0.5f * MathF.Sin(2 * MathF.PI * 1000 * (position + frame) / Rate);
         }
 
-        fixed (float* data = samples)
-        {
-            nint* planes = stackalloc nint[2] { (nint)data, (nint)data };
-            track.Append((nint)planes, 2, frames, Rate, position);
-        }
+        track.Append([.. samples, .. samples], 2, frames, Rate, position);
     }
 
     private static short[] Decode(string path)

@@ -9,6 +9,7 @@ using System.Text.RegularExpressions;
 using Denice.Abstractions.Contracts;
 using Denice.CrossPlatform.Browser;
 using Denice.CrossPlatform.MacOS.Desktop;
+using Denice.Desktop.Browser;
 using Denice.TestHelpers;
 using Xunit;
 using Xunit.Abstractions;

@@ -6,7 +6,7 @@ using System.Runtime.InteropServices;
 using Denice.CrossPlatform.Linux.Desktop;
 using Denice.CrossPlatform.Linux.Hardware.Recording;
 using Denice.CrossPlatform.Posix;
-using Denice.CrossPlatform.Recording;
+using Denice.Desktop.Recording;
 using Microsoft.Win32.SafeHandles;
 
 namespace Denice.CrossPlatform.Linux.Recording;
@@ -127,7 +127,7 @@ internal sealed class LinuxVideoRecorder : IRecorderAudio, IDisposable
     }
 
     /// <inheritdoc />
-    public void AppendAudio(nint planarFloatPointers, int channels, int frames, int sampleRate, long ptsMilliseconds)
+    public void AppendAudio(ReadOnlySpan<float> planarSamples, int channels, int frames, int sampleRate, long ptsMilliseconds)
     {
         lock (_gate)
         {
@@ -140,7 +140,7 @@ internal sealed class LinuxVideoRecorder : IRecorderAudio, IDisposable
             try
             {
                 CheckErrors();
-                _audio.Append(planarFloatPointers, channels, frames, sampleRate, position);
+                _audio.Append(planarSamples, channels, frames, sampleRate, position);
                 _audioTimeline.Advance(position, frames);
             }
             catch (Exception exception) when (exception is IOException or InvalidOperationException)

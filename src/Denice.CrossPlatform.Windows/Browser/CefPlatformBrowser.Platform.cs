@@ -2,6 +2,8 @@
 
 using Denice.Abstractions.Contracts;
 using Denice.CrossPlatform.Windows.Browser;
+using Denice.Desktop.Audio;
+using Denice.Desktop.Browser;
 using Xilium.CefGlue;
 
 namespace Denice.CrossPlatform.Browser;

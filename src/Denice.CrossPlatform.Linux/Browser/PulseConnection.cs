@@ -1,6 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System.Runtime.InteropServices;
+using Denice.Desktop.Audio;
 
 namespace Denice.CrossPlatform.Linux.Browser;
 
@@ -129,7 +130,7 @@ internal sealed unsafe partial class PulseConnection : IDisposable
     /// <returns>The stream.</returns>
     internal nint NewStream(string name, byte channels)
     {
-        var spec = new PulseNative.SampleSpec { Format = PulsePlaybackStream.Float32, Rate = Denice.CrossPlatform.Browser.MixerCore.SampleRate, Channels = channels };
+        var spec = new PulseNative.SampleSpec { Format = PulsePlaybackStream.Float32, Rate = MixerCore.SampleRate, Channels = channels };
         nint stream = PulseNative.StreamNew(Context, name, &spec, 0);
         PulseNative.StreamSetStateCallback(stream, SignalCallback, Mainloop);
         return stream;

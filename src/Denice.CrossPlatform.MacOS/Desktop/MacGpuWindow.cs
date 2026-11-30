@@ -4,7 +4,8 @@ using Denice.Abstractions.Contracts;
 using Denice.CrossPlatform.Desktop;
 using Denice.CrossPlatform.MacOS.Hardware.Desktop;
 using Denice.CrossPlatform.MacOS.Hardware.Recording;
-using Denice.CrossPlatform.Recording;
+using Denice.Desktop.Browser;
+using Denice.Desktop.Recording;
 using SkiaSharp;
 using Xilium.CefGlue;
 
