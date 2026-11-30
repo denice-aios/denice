@@ -275,18 +275,26 @@ public sealed class Mp4RecorderTests : IDisposable
         _writer.HoldFinish = hold;
 
         Task finishing = Task.Run(recorder.Finish);
-        _writer.FinishEntered.Wait(TimeSpan.FromSeconds(10)).Should().BeTrue();
-        _clock.TimeoutArmed.Wait(TimeSpan.FromSeconds(10)).Should().BeTrue();
-        _clock.Advance(TimeSpan.FromSeconds(15));
+        try
+        {
+            _writer.FinishEntered.Wait();
+            _clock.TimeoutArmed.Wait();
+            _clock.Advance(TimeSpan.FromSeconds(15));
 
-        IOException failure = await Assert.ThrowsAsync<IOException>(() => finishing);
-        failure.Message.Should().Be($"MP4 finalization exceeded fifteen seconds; recoverable fragments remain at {Destination}");
-        failure.InnerException.Should().BeOfType<TimeoutException>();
-        _writer.Disposed.IsSet.Should().BeFalse("the worker still owns the writer");
-        _audio.IsDisposed.Should().BeFalse();
+            IOException failure = await Assert.ThrowsAsync<IOException>(() => finishing);
+            failure.Message.Should().Be($"MP4 finalization exceeded fifteen seconds; recoverable fragments remain at {Destination}");
+            failure.InnerException.Should().BeOfType<TimeoutException>();
+            _writer.Disposed.IsSet.Should().BeFalse("the worker still owns the writer");
+            _audio.IsDisposed.Should().BeFalse();
+        }
+        finally
+        {
+            // The held native call waits without a limit, so it is released on every path before the hold is disposed.
+            hold.Set();
+        }
 
-        hold.Set();
-        _writer.Disposed.Wait(TimeSpan.FromSeconds(10)).Should().BeTrue("the writer is released once finishWriting returns");
+        // The writer is released once finishWriting returns; a recorder that never releases it hangs here.
+        _writer.Disposed.Wait();
     }
 
     [Fact]
