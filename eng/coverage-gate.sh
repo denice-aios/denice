@@ -18,7 +18,10 @@
 #                                      Core Foundation and native-memory owners the adapters call through), each at 75% on
 #                                      osx-arm64, whose run has a GPU and runs the GPU tests. On osx-x64 (no GPU hardware,
 #                                      Category!=GpuHardware) they are NOT COUNTED: the gate prints each name and coverable
-#                                      line count and leaves it out. Windows and Linux have no such assembly yet.
+#                                      line count and leaves it out. Denice.CrossPlatform.Windows.Hardware (the D3D11,
+#                                      ANGLE, Skia GPU and Media Foundation adapters) is NOT COUNTED on win-x64 and
+#                                      win-arm64: no Windows run has GPU hardware (the hosted T4 is in TCC mode). Linux has
+#                                      no such assembly yet.
 # Temporary floors (Tim, 2026-11-29, approved as written): "enforce platform coverage floors Linux 40% both
 # architectures, Windows 55% both architectures; Mac and aggregate remain 75%. Remove branch-dependent NOT EVALUATED
 # exemptions so numeric gates are enforced." Restoring 75% per architecture is tracked in issue #19 (Linux) and
@@ -74,19 +77,20 @@ done
 # and its OS's hardware assembly with whether this target's run has GPU hardware to count it (HARDWARE_COUNTED).
 # HARDWARE is a space-separated list: the OS's device-backed assemblies, each gated on its own.
 MAC_DEVICE_BACKED=(Denice.CrossPlatform.MacOS.Hardware Denice.CrossPlatform.MacOS.Native)
+WINDOWS_DEVICE_BACKED=(Denice.CrossPlatform.Windows.Hardware)
 HARDWARE="" HARDWARE_MIN=$MIN HARDWARE_COUNTED=no
 case "$TARGET" in
   osx-arm64) PER_OS=Denice.CrossPlatform.MacOS; PER_OS_MIN=$MIN; HARDWARE="${MAC_DEVICE_BACKED[*]}"; HARDWARE_COUNTED=yes ;;
   osx-x64) PER_OS=Denice.CrossPlatform.MacOS; PER_OS_MIN=60.47; HARDWARE="${MAC_DEVICE_BACKED[*]}" ;;
-  win-x64|win-arm64) PER_OS=Denice.CrossPlatform.Windows; PER_OS_MIN=55 ;;
+  win-x64|win-arm64) PER_OS=Denice.CrossPlatform.Windows; PER_OS_MIN=55; HARDWARE="${WINDOWS_DEVICE_BACKED[*]}" ;;
   linux-x64|linux-arm64) PER_OS=Denice.CrossPlatform.Linux; PER_OS_MIN=40 ;;
   *) echo "::error::coverage-gate: unknown target '$TARGET'." >&2; usage ;;
 esac
 
-# Every device-backed assembly (.Hardware or .Native) the gate counts on at least one target. The counted-set self-check
-# requires the instrumented device-backed assemblies to be exactly these, so a new one is never measured and then
-# silently ignored.
-HARDWARE_GATED=("${MAC_DEVICE_BACKED[@]}")
+# Every device-backed assembly (.Hardware or .Native) the gate reports: counted on a target whose run has GPU hardware,
+# and otherwise named NOT COUNTED with its coverable line count. The counted-set self-check requires the instrumented
+# device-backed assemblies to be exactly these, so a new one is never measured and then silently ignored.
+HARDWARE_GATED=("${MAC_DEVICE_BACKED[@]}" "${WINDOWS_DEVICE_BACKED[@]}")
 
 # Resolve the report directory to an absolute path so report paths survive the ReportGenerator run below regardless of
 # the working directory.
@@ -136,7 +140,7 @@ everything_else = included - per_os - hardware
 if hardware != hardware_gated:
     sys.stderr.write(
         "::error::counted-set consistency: the instrumented device-backed assemblies %s are not the device-backed assemblies "
-        "the gate counts %s (an instrumented assembly would be measured but gated nowhere).\n"
+        "the gate reports %s (an instrumented assembly would be measured but reported nowhere).\n"
         % (sorted(hardware), sorted(hardware_gated)))
     sys.exit(1)
 
