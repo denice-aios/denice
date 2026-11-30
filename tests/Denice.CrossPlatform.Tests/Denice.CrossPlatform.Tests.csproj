@@ -10,8 +10,6 @@
     <DeniceIsTestProject>true</DeniceIsTestProject>
     <RootNamespace>Denice.CrossPlatform.Tests</RootNamespace>
     <AssemblyName>Denice.CrossPlatform.Tests</AssemblyName>
-    <!-- The browser-audio tests drive the mixer's render entry point with unmanaged Core Audio structures. -->
-    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
 
   <ItemGroup>
