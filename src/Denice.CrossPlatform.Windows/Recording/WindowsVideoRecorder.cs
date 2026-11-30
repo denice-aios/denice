@@ -1,6 +1,5 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
-using System.Diagnostics.CodeAnalysis;
 using Denice.CrossPlatform.Recording;
 using Denice.CrossPlatform.Windows.Hardware.Desktop;
 using Denice.CrossPlatform.Windows.Hardware.Recording;
@@ -26,8 +25,6 @@ internal sealed class WindowsVideoRecorder : IRecorderAudio, IDisposable
 
     private const long TicksPerSecond = 10_000_000;
     private static readonly TimeSpan SlotTimeout = TimeSpan.FromSeconds(10);
-    [SuppressMessage("Usage", "CA2213", Justification = "The sink writer's sample release disposes the semaphore after native callback ownership ends; Dispose disposes it only when no writer was created.")]
-    private readonly SemaphoreSlim _slots = new(Capacity, Capacity);
     private readonly Thread _thread = Thread.CurrentThread;
     private readonly TimeProvider _clock;
     private readonly uint _width;
@@ -64,6 +61,9 @@ internal sealed class WindowsVideoRecorder : IRecorderAudio, IDisposable
     /// <summary>Gets the hardware encoder's device link from its MFT attributes.</summary>
     internal string HardwareEncoder { get; private set; } = string.Empty;
 
+    /// <summary>Gets the writer's video sample capacity, which the writer owns.</summary>
+    private SemaphoreSlim Slots => _writer!.SampleSlots;
+
     /// <inheritdoc />
     public void Dispose()
     {
@@ -74,16 +74,7 @@ internal sealed class WindowsVideoRecorder : IRecorderAudio, IDisposable
 
         RequireThread();
         _disposed = true;
-        if (_writer is null)
-        {
-            _slots.Dispose();
-        }
-        else
-        {
-            // The writer's sample release disposes the semaphore once native ownership of every sample has ended.
-            _writer.Dispose();
-        }
-
+        _writer?.Dispose();
         _previous?.Dispose();
         _converter?.Dispose();
         _session?.Dispose();
@@ -132,7 +123,7 @@ internal sealed class WindowsVideoRecorder : IRecorderAudio, IDisposable
     /// <param name="clock">The injected scheduling clock.</param>
     /// <returns>The encoder lifetime owner.</returns>
     internal static WindowsVideoRecorder Create(string path, IGpuDevice device, uint width, uint height, TimeProvider clock) =>
-        Create(path, device, width, height, clock, MfNative.OpenSession, (destination, gpu, slots) => SinkWriter.Create(destination, gpu, slots, clock));
+        Create(path, device, width, height, clock, MfNative.OpenSession, (destination, gpu, capacity) => SinkWriter.Create(destination, gpu, capacity, clock));
 
     /// <summary>Creates a video encoder over the given Media Foundation session and sink writer factories.</summary>
     /// <param name="path">The new MP4 destination.</param>
@@ -141,9 +132,9 @@ internal sealed class WindowsVideoRecorder : IRecorderAudio, IDisposable
     /// <param name="height">The even encoded height.</param>
     /// <param name="clock">The injected scheduling clock.</param>
     /// <param name="sessions">Opens the calling thread's Media Foundation session.</param>
-    /// <param name="writers">Creates the sink writer for the destination on the device, given the sample capacity semaphore.</param>
+    /// <param name="writers">Creates the sink writer for the destination on the device with the given sample capacity.</param>
     /// <returns>The encoder lifetime owner.</returns>
-    internal static WindowsVideoRecorder Create(string path, IGpuDevice device, uint width, uint height, TimeProvider clock, Func<IDisposable> sessions, Func<string, IGpuDevice, SemaphoreSlim, ISinkWriter> writers)
+    internal static WindowsVideoRecorder Create(string path, IGpuDevice device, uint width, uint height, TimeProvider clock, Func<IDisposable> sessions, Func<string, IGpuDevice, int, ISinkWriter> writers)
     {
         ArgumentNullException.ThrowIfNull(device);
         ArgumentNullException.ThrowIfNull(clock);
@@ -199,7 +190,7 @@ internal sealed class WindowsVideoRecorder : IRecorderAudio, IDisposable
         long duration = SampleTime(position + frames, RecordingAudioTimeline.SampleRate) - time;
         try
         {
-            writer.WriteAudio(stream, samples.AsSpan(0, count), time, duration);
+            writer.WriteAudio(stream, samples, count, time, duration);
         }
         catch (SharpGenException exception)
         {
@@ -251,7 +242,7 @@ internal sealed class WindowsVideoRecorder : IRecorderAudio, IDisposable
         }
         catch
         {
-            _slots.Release();
+            Slots.Release();
             throw;
         }
 
@@ -282,7 +273,7 @@ internal sealed class WindowsVideoRecorder : IRecorderAudio, IDisposable
         _finished = true;
     }
 
-    private void Initialize(string path, IGpuDevice device, Func<IDisposable> sessions, Func<string, IGpuDevice, SemaphoreSlim, ISinkWriter> writers)
+    private void Initialize(string path, IGpuDevice device, Func<IDisposable> sessions, Func<string, IGpuDevice, int, ISinkWriter> writers)
     {
         _session = sessions();
         if (!device.IsMultithreadProtected)
@@ -291,7 +282,7 @@ internal sealed class WindowsVideoRecorder : IRecorderAudio, IDisposable
         }
 
         _converter = WindowsVideoConverter.Create(device, _width, _height, _clock);
-        _writer = writers(path, device, _slots);
+        _writer = writers(path, device, Capacity);
         _videoStream = _writer.AddVideoStream(_width, _height, FramesPerSecond);
         _audioStream = AddAudioStream(_writer);
         _audio = AudioTrack.Create(WindowsAudioInput.Create(WriteAudio, EndAudio), _clock);
@@ -335,7 +326,7 @@ internal sealed class WindowsVideoRecorder : IRecorderAudio, IDisposable
 
     private void AcquireSlot()
     {
-        if (_slots.Wait(0))
+        if (Slots.Wait(0))
         {
             return;
         }
@@ -343,7 +334,7 @@ internal sealed class WindowsVideoRecorder : IRecorderAudio, IDisposable
         using var timeout = new CancellationTokenSource(SlotTimeout, _clock);
         try
         {
-            _slots.WaitAsync(timeout.Token).GetAwaiter().GetResult();
+            Slots.WaitAsync(timeout.Token).GetAwaiter().GetResult();
         }
         catch (OperationCanceledException exception)
         {

@@ -1,6 +1,5 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
-using System.Diagnostics.CodeAnalysis;
 using SharpGen.Runtime;
 using Vortice.MediaFoundation;
 
@@ -20,7 +19,10 @@ internal sealed class SampleRelease(SemaphoreSlim slots, TimeProvider clock) : C
     }
 
     /// <inheritdoc />
-    [SuppressMessage("Design", "CA1031", Justification = "An allocator callback must return an HRESULT rather than unwind across the native ABI.")]
+    /// <remarks>
+    /// An allocator callback returns an HRESULT rather than unwinding across the native ABI. Releasing a slot can fail in
+    /// exactly two ways, each reported as <c>E_FAIL</c>: more releases than reservations, or a semaphore already disposed.
+    /// </remarks>
     public Result Invoke(IMFAsyncResult asyncResult)
     {
         try
@@ -28,7 +30,11 @@ internal sealed class SampleRelease(SemaphoreSlim slots, TimeProvider clock) : C
             slots.Release();
             return Result.Ok;
         }
-        catch (Exception)
+        catch (SemaphoreFullException)
+        {
+            return Result.Fail;
+        }
+        catch (ObjectDisposedException)
         {
             return Result.Fail;
         }

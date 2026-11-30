@@ -12,6 +12,13 @@ namespace Denice.CrossPlatform.Windows.Hardware.Recording;
 /// </summary>
 internal interface ISinkWriter : IDisposable
 {
+    /// <summary>
+    /// Gets the capacity of GPU video samples the encoder may hold at once: one slot is reserved for each video sample
+    /// before it is written and returned when the encoder releases it. The writer owns the semaphore and disposes it once
+    /// native ownership of every sample has ended; the holder only waits on and releases it.
+    /// </summary>
+    SemaphoreSlim SampleSlots { get; }
+
     /// <summary>Adds the H.264 video stream (12 Mbit/s, progressive, BT.709) with NV12 input, before writing starts.</summary>
     /// <param name="width">The even encoded width.</param>
     /// <param name="height">The even encoded height.</param>
@@ -34,9 +41,9 @@ internal interface ISinkWriter : IDisposable
     EncoderSelection DescribeEncoder(int stream);
 
     /// <summary>
-    /// Writes one NV12 texture as a video sample. The call returns its reserved slot of the writer's capacity semaphore
-    /// exactly once: through the sample's allocator when the encoder releases the sample, or at once when the sample could
-    /// not be tracked.
+    /// Writes one NV12 texture as a video sample, for which the caller has reserved a slot of <see cref="SampleSlots"/>.
+    /// The call returns that slot exactly once: through the sample's allocator when the encoder releases the sample, or at
+    /// once when the sample could not be tracked.
     /// </summary>
     /// <param name="stream">The video stream index.</param>
     /// <param name="texture">The NV12 texture, read by the encoder until it releases the sample.</param>
@@ -47,9 +54,10 @@ internal interface ISinkWriter : IDisposable
     /// <summary>Writes interleaved 16-bit PCM as an audio sample.</summary>
     /// <param name="stream">The audio stream index.</param>
     /// <param name="samples">The interleaved samples, copied during the call.</param>
+    /// <param name="count">The number of leading samples written.</param>
     /// <param name="time">The sample time in 100 ns units.</param>
     /// <param name="duration">The sample duration in 100 ns units.</param>
-    void WriteAudio(int stream, ReadOnlySpan<short> samples, long time, long duration);
+    void WriteAudio(int stream, short[] samples, int count, long time, long duration);
 
     /// <summary>Marks the end of a stream's segment.</summary>
     /// <param name="stream">The stream index.</param>

@@ -1,6 +1,5 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
-using System.Diagnostics.CodeAnalysis;
 using Denice.CrossPlatform.Desktop;
 using SkiaSharp;
 
@@ -44,7 +43,6 @@ internal sealed class SkiaGpu : ISkiaGpu
     }
 
     /// <inheritdoc />
-    [SuppressMessage("Maintainability", "CA1508", Justification = "The native Skia factory can return null on GPU failure despite the binding annotation.")]
     public bool DrawTexture(uint texture, int width, int height, Action<SKImage> draw)
     {
         ArgumentNullException.ThrowIfNull(draw);
@@ -96,7 +94,6 @@ internal sealed class SkiaGpu : ISkiaGpu
         return new SkiaGpu(gl, context);
     }
 
-    [SuppressMessage("Maintainability", "CA1508", Justification = "Skia native factories can return null on GPU allocation failure despite the binding annotation.")]
     private static T Require<T>(T? resource, string description)
         where T : SKObject
     {
