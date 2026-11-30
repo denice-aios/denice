@@ -17,7 +17,7 @@
   <!-- The owners and their value types are internal: the per-OS assembly (the consumer) and the tests see them, nothing
        else. Keyless in source; the signing target injects the public key on a signed build. -->
   <!-- S6640 (core-layering design §3, option (a); Tim, 2026-11-30: "Yes, bottle them up using best practices"): this
-       *.Native owner assembly, and only the *.Native ones, sets the hotspot's severity through the one shared file.
+       *.Native owner assembly, and only the *.Native ones, configures the hotspot through the one shared file.
        DN0105 confines unsafe code to the native owner classes here; CODEOWNERS makes their review mandatory. -->
   <ItemGroup>
     <GlobalAnalyzerConfigFiles Include="$(MSBuildThisFileDirectory)../../eng/native-owner.globalconfig" />

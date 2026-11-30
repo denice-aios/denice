@@ -166,11 +166,6 @@
     <Compile Include="../../src/Denice.CrossPlatform.Windows/Recording/WindowsAudioInput.cs" Link="WindowsAudio/Pure/WindowsAudioInput.cs" />
   </ItemGroup>
 
-  <!-- The Windows browser-audio unit tests assert the proof build's virtual endpoint where that build compiles it. -->
-  <PropertyGroup Condition="'$(DeniceAudioRedirectionProof)' == 'true'">
-    <DefineConstants>$(DefineConstants);DENICE_AUDIO_REDIRECTION_PROOF</DefineConstants>
-  </PropertyGroup>
-
   <!-- Native GPU proof is explicitly selected on a Windows graphics runner, not ordinary unit-test hosts. -->
   <ItemGroup Condition="'$(DeniceDesktopGpuTests)' != 'true' or !$(DenicePlatformRid.StartsWith('win'))">
     <Compile Remove="DesktopGpuTests.Windows.cs" />
