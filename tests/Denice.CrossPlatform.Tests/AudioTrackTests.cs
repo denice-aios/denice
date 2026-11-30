@@ -39,11 +39,15 @@ public sealed unsafe class AudioTrackTests
     [Fact]
     public void ATrimmedPacket_WritesOnlyItsFramesAfterTheTrim_AtTheirOwnPosition()
     {
-        Append(0, 3, 0.25f, trimmed: 1);
+        Append(0, 2, 0.1f);
 
-        TestInput.Block written = Assert.Single(_input.Blocks);
-        Assert.Equal(new TestInput.Block(false, 1, 2, FirstPacket[2..]), written with { Samples = written.Samples[..4] });
-        Assert.Equal(3, _track.WrittenPosition);
+        // Placed at 1, one frame before the end of the audio already written.
+        Append(1, 3, 0.25f, trimmed: 1);
+
+        Assert.Equal(2, _input.Blocks.Count);
+        TestInput.Block written = _input.Blocks[1];
+        Assert.Equal(new TestInput.Block(false, 2, 2, FirstPacket[2..]), written with { Samples = written.Samples[..4] });
+        Assert.Equal(4, _track.WrittenPosition);
     }
 
     [Fact]
