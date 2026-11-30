@@ -54,6 +54,45 @@ internal static partial class MetalNative
     [LibraryImport(ObjC, EntryPoint = "objc_msgSend")]
     internal static partial nint Send(nint obj, nint sel, nint a, nint b, nint c);
 
+    /// <summary>Sends a message with no argument to an owned receiver.</summary>
+    /// <param name="obj">The owned receiver.</param>
+    /// <param name="sel">The registered Objective-C selector.</param>
+    /// <returns>The native result.</returns>
+    [LibraryImport(ObjC, EntryPoint = "objc_msgSend")]
+    internal static partial nint Send(MetalObject obj, nint sel);
+
+    /// <summary>Sends a message with one pointer-sized argument to an owned receiver.</summary>
+    /// <param name="obj">The owned receiver.</param>
+    /// <param name="sel">The registered Objective-C selector.</param>
+    /// <param name="arg">The native message argument.</param>
+    /// <returns>The native result.</returns>
+    [LibraryImport(ObjC, EntryPoint = "objc_msgSend")]
+    internal static partial nint Send(MetalObject obj, nint sel, nint arg);
+
+    /// <summary>Sends a message with three pointer-sized arguments to an owned receiver.</summary>
+    /// <param name="obj">The owned receiver.</param>
+    /// <param name="sel">The registered Objective-C selector.</param>
+    /// <param name="a">The first native argument.</param>
+    /// <param name="b">The second native argument.</param>
+    /// <param name="c">The third native argument.</param>
+    /// <returns>The native result.</returns>
+    [LibraryImport(ObjC, EntryPoint = "objc_msgSend")]
+    internal static partial nint Send(MetalObject obj, nint sel, nint a, nint b, nint c);
+
+    /// <summary>Sends a message whose one argument is a size to an owned receiver.</summary>
+    /// <param name="obj">The owned receiver.</param>
+    /// <param name="sel">The registered Objective-C selector.</param>
+    /// <param name="size">The drawable dimensions.</param>
+    [LibraryImport(ObjC, EntryPoint = "objc_msgSend")]
+    internal static partial void SetSize(MetalObject obj, nint sel, Size size);
+
+    /// <summary>Reads an Objective-C floating-point property of an owned receiver.</summary>
+    /// <param name="obj">The owned receiver.</param>
+    /// <param name="sel">The registered property selector.</param>
+    /// <returns>The property value.</returns>
+    [LibraryImport(ObjC, EntryPoint = "objc_msgSend")]
+    internal static partial double GetDouble(MetalObject obj, nint sel);
+
     /// <summary>Sends <c>initWithContentRect:styleMask:backing:defer:</c>.</summary>
     /// <param name="obj">The native receiver.</param>
     /// <param name="sel">The registered Objective-C selector.</param>
@@ -64,13 +103,6 @@ internal static partial class MetalNative
     /// <returns>The window.</returns>
     [LibraryImport(ObjC, EntryPoint = "objc_msgSend")]
     internal static partial nint Window(nint obj, nint sel, Rect rect, nuint style, nuint backing, byte defer);
-
-    /// <summary>Sends a message whose one argument is a size.</summary>
-    /// <param name="obj">The native receiver.</param>
-    /// <param name="sel">The registered Objective-C selector.</param>
-    /// <param name="size">The drawable dimensions.</param>
-    [LibraryImport(ObjC, EntryPoint = "objc_msgSend")]
-    internal static partial void SetSize(nint obj, nint sel, Size size);
 
     /// <summary>Sends <c>texture2DDescriptorWithPixelFormat:width:height:mipmapped:</c>.</summary>
     /// <param name="obj">The native receiver.</param>
@@ -90,19 +122,19 @@ internal static partial class MetalNative
     [LibraryImport(ObjC, EntryPoint = "objc_msgSend")]
     internal static partial Point GetPoint(nint obj, nint sel);
 
-    /// <summary>Reads an Objective-C floating-point property.</summary>
-    /// <param name="obj">The native receiver.</param>
-    /// <param name="sel">The registered property selector.</param>
-    /// <returns>The property value.</returns>
-    [LibraryImport(ObjC, EntryPoint = "objc_msgSend")]
-    internal static partial double GetDouble(nint obj, nint sel);
-
     /// <summary>Reads an Objective-C BOOL without interpreting unused return-register bits.</summary>
     /// <param name="obj">The native receiver.</param>
     /// <param name="sel">The registered property selector.</param>
     /// <returns>The native boolean byte.</returns>
     [LibraryImport(ObjC, EntryPoint = "objc_msgSend")]
     internal static partial byte GetBool(nint obj, nint sel);
+
+    /// <summary>Reads an Objective-C BOOL of an owned receiver without interpreting unused return-register bits.</summary>
+    /// <param name="obj">The owned receiver.</param>
+    /// <param name="sel">The registered property selector.</param>
+    /// <returns>The native boolean byte.</returns>
+    [LibraryImport(ObjC, EntryPoint = "objc_msgSend")]
+    internal static partial byte GetBool(MetalObject obj, nint sel);
 
     /// <summary>Creates an NSString from UTF-8 text.</summary>
     /// <param name="obj">The NSString class.</param>
@@ -145,6 +177,19 @@ internal static partial class MetalNative
     /// <param name="arg">The native message argument.</param>
     /// <returns>The native result.</returns>
     internal static nint Call(nint obj, string selector, nint arg) => Send(obj, Selector(selector), arg);
+
+    /// <summary>Sends a selector, named as text, with no argument to an owned receiver.</summary>
+    /// <param name="obj">The owned receiver.</param>
+    /// <param name="selector">The Objective-C selector name.</param>
+    /// <returns>The native result.</returns>
+    internal static nint Call(MetalObject obj, string selector) => Send(obj, Selector(selector));
+
+    /// <summary>Sends a selector, named as text, with one pointer-sized argument to an owned receiver.</summary>
+    /// <param name="obj">The owned receiver.</param>
+    /// <param name="selector">The Objective-C selector name.</param>
+    /// <param name="arg">The native message argument.</param>
+    /// <returns>The native result.</returns>
+    internal static nint Call(MetalObject obj, string selector, nint arg) => Send(obj, Selector(selector), arg);
 
     /// <summary>Creates an autoreleased NSString.</summary>
     /// <param name="value">The managed text.</param>

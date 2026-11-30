@@ -1,6 +1,5 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
-using System.Diagnostics.CodeAnalysis;
 using System.Runtime.InteropServices;
 using Denice.CrossPlatform.Desktop;
 using SkiaSharp;
@@ -11,9 +10,10 @@ namespace Denice.CrossPlatform.MacOS.Hardware.Desktop;
 /// The owned <see cref="IMetalWindow"/> adapter: the single owner of the AppKit window, its <c>CAMetalLayer</c>, the
 /// Metal device and queue, IOSurface texture import, and the Skia Metal context. Each member is one thin native step;
 /// the decisions about what to draw, at which size, and when, belong to the desktop that holds the interface. It is
-/// <c>internal</c> with a <c>private</c> constructor and handed out only as its interface.
+/// <c>internal</c> with a <c>private</c> constructor and handed out only as its interface. Every retained native object is
+/// a <see cref="MetalObject"/>, which releases it, on the main thread where AppKit requires it, even if the window is
+/// abandoned.
 /// </summary>
-[SuppressMessage("Design", "CA2216", Justification = "Cocoa and Metal resources must be released on the owning main thread; the desktop lifetime always disposes this window there.")]
 internal sealed class MetalWindow : IMetalWindow
 {
     private const nuint BgraMetalFormat = 80;
@@ -22,38 +22,40 @@ internal sealed class MetalWindow : IMetalWindow
     private const nint ShaderReadRenderTargetUsage = 5;
     private const string QuartzCore = "/System/Library/Frameworks/QuartzCore.framework/QuartzCore";
 
-    private readonly nint _device;
-    private readonly nint _queue;
+    private readonly MetalObject _device;
+    private readonly MetalObject _queue;
     private readonly GRContext _context;
-    private readonly nint _window;
-    private readonly nint _view;
-    private readonly nint _layer;
+    private readonly MetalObject _window;
+    private readonly MetalObject _layer;
     private readonly OrbScene _orb;
     private bool _disposed;
 
     // Private constructor (Wall 1): only this class's own factory constructs it.
     private MetalWindow(string title, int width, int height)
     {
-        _device = MetalNative.MTLCreateSystemDefaultDevice();
-        if (_device == 0)
+        nint device = MetalNative.MTLCreateSystemDefaultDevice();
+        if (device == 0)
         {
             throw new InvalidOperationException("DENICE requires a Metal GPU.");
         }
 
-        _queue = MetalNative.Call(_device, "newCommandQueue");
-        using var backend = new GRMtlBackendContext { DeviceHandle = _device, QueueHandle = _queue };
+        _device = MetalObject.Metal(device);
+        nint queue = MetalNative.Call(_device, "newCommandQueue");
+        _queue = MetalObject.Metal(queue);
+        using var backend = new GRMtlBackendContext { DeviceHandle = device, QueueHandle = queue };
         _context = GRContext.CreateMetal(backend);
         _ = NativeLibrary.Load(QuartzCore);
-        _window = MetalNative.Window(MetalNative.Call(MetalNative.GetClass("NSWindow"), "alloc"), MetalNative.Selector("initWithContentRect:styleMask:backing:defer:"), new MetalNative.Rect(new MetalNative.Point(120, 100), new MetalNative.Size(width, height)), 15, 2, 0);
+        _window = MetalObject.MainThread(MetalNative.Window(MetalNative.Call(MetalNative.GetClass("NSWindow"), "alloc"), MetalNative.Selector("initWithContentRect:styleMask:backing:defer:"), new MetalNative.Rect(new MetalNative.Point(120, 100), new MetalNative.Size(width, height)), 15, 2, 0));
         MetalNative.Call(_window, "setReleasedWhenClosed:", 0);
         SetTitle(title);
-        _view = MetalNative.Call(_window, "contentView");
-        MetalNative.Call(_view, "setWantsLayer:", 1);
-        _layer = MetalNative.Call(MetalNative.GetClass("CAMetalLayer"), "new");
-        MetalNative.Call(_layer, "setDevice:", _device);
-        MetalNative.Call(_layer, "setPixelFormat:", (nint)BgraMetalFormat);
-        MetalNative.Call(_layer, "setFramebufferOnly:", 0);
-        MetalNative.Call(_view, "setLayer:", _layer);
+        nint view = MetalNative.Call(_window, "contentView");
+        MetalNative.Call(view, "setWantsLayer:", 1);
+        nint layer = MetalNative.Call(MetalNative.GetClass("CAMetalLayer"), "new");
+        _layer = MetalObject.MainThread(layer);
+        MetalNative.Call(layer, "setDevice:", device);
+        MetalNative.Call(layer, "setPixelFormat:", (nint)BgraMetalFormat);
+        MetalNative.Call(layer, "setFramebufferOnly:", 0);
+        MetalNative.Call(view, "setLayer:", layer);
         MetalNative.Call(_window, "setAcceptsMouseMovedEvents:", 1);
         MetalNative.Call(_window, "center");
         MetalNative.Call(_window, "makeKeyAndOrderFront:", 0);
@@ -68,7 +70,7 @@ internal sealed class MetalWindow : IMetalWindow
     {
         get
         {
-            MetalNative.GetRect(out MetalNative.Rect bounds, _view, MetalNative.Selector("bounds"));
+            MetalNative.GetRect(out MetalNative.Rect bounds, MetalNative.Call(_window, "contentView"), MetalNative.Selector("bounds"));
             return new WindowGeometry(bounds.Size.Width, bounds.Size.Height, MetalNative.GetDouble(_window, MetalNative.Selector("backingScaleFactor")));
         }
     }
@@ -153,7 +155,7 @@ internal sealed class MetalWindow : IMetalWindow
     public void SetTitle(string title) => MetalNative.Call(_window, "setTitle:", MetalNative.Text(title));
 
     /// <inheritdoc />
-    public bool OwnsEvent(nint evt) => MetalNative.Call(evt, "window") == _window;
+    public bool OwnsEvent(nint evt) => MetalNative.Call(evt, "windowNumber") == MetalNative.Call(_window, "windowNumber");
 
     /// <inheritdoc />
     public int EventType(nint evt) => (int)MetalNative.Call(evt, "type");
@@ -181,10 +183,10 @@ internal sealed class MetalWindow : IMetalWindow
         _orb.Dispose();
         _context.Dispose();
         MetalNative.Call(_window, "close");
-        MetalNative.Release(_window);
-        MetalNative.Release(_layer);
-        MetalNative.Release(_queue);
-        MetalNative.Release(_device);
+        _window.Dispose();
+        _layer.Dispose();
+        _queue.Dispose();
+        _device.Dispose();
     }
 
     /// <summary>Creates the window on screen with its Metal device, layer and Skia context.</summary>
