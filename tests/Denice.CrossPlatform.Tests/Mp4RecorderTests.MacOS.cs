@@ -1,5 +1,6 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using System.Globalization;
 using System.Runtime.InteropServices;
 using Denice.CrossPlatform.MacOS.Hardware.Recording;
 using Denice.CrossPlatform.MacOS.Recording;
@@ -184,7 +185,7 @@ public sealed class Mp4RecorderTests : IDisposable
 
         Action finish = recorder.Finish;
 
-        finish.Should().Throw<IOException>().WithMessage($"The video encoder did not drain held frames within five seconds; recoverable fragments remain at {Destination}");
+        finish.Should().Throw<IOException>().WithMessage($"The video encoder did not drain held frames within five seconds; recoverable fragments remain at {Destination}. Drain trace:\nS0 drain start at 0.0 ms: *\nS1 drain timeout at 5*");
         _clock.GetElapsedTime(started).Should().BeGreaterThan(TimeSpan.FromSeconds(5)).And.BeLessThan(TimeSpan.FromSeconds(5.01));
         _writer.Disposed.IsSet.Should().BeTrue();
         recorder.Dispose();
@@ -207,6 +208,62 @@ public sealed class Mp4RecorderTests : IDisposable
         _writer.LiveReferences.Should().Be(0);
         recorder.Finish();
         _writer.VideoFinished.Should().BeFalse("a disposed recorder does not finish");
+    }
+
+    [Fact]
+    public void ADrainStalledWhileAudioIsWithheldShowsBothInputsAtTheStartEveryQuarterSecondAndAtTheTimeout()
+    {
+        using Mp4Recorder recorder = Create();
+        AppendFrame(recorder, 0);
+        recorder.BeginAudioStream();
+        _audio.Ready = false;
+        AppendAudio(recorder, new float[480], new float[480], ptsMilliseconds: 5_000);
+        AppendFrame(recorder, 1);
+        _writer.ReadyForVideo = () => false;
+        AppendFrame(recorder, 2);
+
+        Action finish = recorder.Finish;
+
+        IOException failure = finish.Should().Throw<IOException>().Which;
+        string[] lines = recorder.LastDrainTrace!.Split('\n');
+        failure.Message.Should().EndWith(recorder.LastDrainTrace);
+        lines[0].Should().Match("S0 drain start at 0.0 ms: video submitted=3, accepted=2, encoded=2, last encoded frame=1 (ends 0.033 s), pending frame=2, frames to drain=1, pool backpressure=0, video ready=False, writing=True; audio queued=1 packets/480 frames, accepted to 0 samples (0.000 s), silence target=0 complete=True, ready=False, ended=False");
+        lines[^1].Should().Match("S1 drain timeout at 50??.? ms: video submitted=3, accepted=2, encoded=2, * pending frame=2, frames to drain=1, * video ready=False, writing=True; audio queued=1 packets/480 frames, * ready=False, ended=False");
+        string[] trace = lines[1..^1];
+        trace.Should().HaveCount(20).And.OnlyContain(line => line.StartsWith("drain at ", StringComparison.Ordinal) && line.Contains("video ready=False", StringComparison.Ordinal) && line.Contains("audio queued=1 packets/480 frames", StringComparison.Ordinal));
+        trace.Select(ElapsedMilliseconds).Should().Equal(Enumerable.Range(1, 20).Select(step => step * 250d));
+    }
+
+    [Fact]
+    public void ADrainThatIsSlowThroughoutShowsTheEncodedCountRisingUntilTheTimeout()
+    {
+        using Mp4Recorder recorder = Create();
+        AppendFrame(recorder, 0);
+        AppendFrame(recorder, 600);
+        long started = _clock.GetTimestamp();
+        _writer.ReadyForVideo = () => (long)_clock.GetElapsedTime(started).TotalMilliseconds % 100 == 0;
+
+        Action finish = recorder.Finish;
+
+        finish.Should().Throw<IOException>();
+        long[] encoded = recorder.LastDrainTrace!.Split('\n').Select(EncodedCount).ToArray();
+        encoded[0].Should().Be(9, "frame 0 and eight held copies were encoded before the drain");
+        encoded.Should().BeInAscendingOrder();
+        encoded[^1].Should().BeGreaterThan(encoded[0]).And.BeLessThan(601);
+    }
+
+    [Fact]
+    public void ADrainThatCompletesKeepsItsStartAndEndSnapshots()
+    {
+        using Mp4Recorder recorder = Create();
+        AppendFrame(recorder, 0);
+        AppendFrame(recorder, 600);
+
+        recorder.Finish();
+
+        string[] lines = recorder.LastDrainTrace!.Split('\n');
+        lines[0].Should().StartWith("S0 drain start at 0.0 ms: video submitted=601, accepted=1, encoded=9, ");
+        lines[^1].Should().Match("drained at * ms: video submitted=601, accepted=2, encoded=601, last encoded frame=600 (ends 10.017 s), pending frame=-1, frames to drain=0, *");
     }
 
     [Fact]
@@ -363,6 +420,18 @@ public sealed class Mp4RecorderTests : IDisposable
 
         _writer.Buffers.Should().ContainSingle().Which.Copies.Should().Be(1);
         _writer.Appended.Should().Equal(0);
+    }
+
+    private static double ElapsedMilliseconds(string traceLine) =>
+        double.Parse(Between(traceLine, " at ", " ms:"), CultureInfo.InvariantCulture);
+
+    private static long EncodedCount(string traceLine) =>
+        long.Parse(Between(traceLine, " encoded=", ","), CultureInfo.InvariantCulture);
+
+    private static string Between(string text, string before, string after)
+    {
+        int start = text.IndexOf(before, StringComparison.Ordinal) + before.Length;
+        return text[start..text.IndexOf(after, start, StringComparison.Ordinal)];
     }
 
     private static void AppendFrame(Mp4Recorder recorder, long frameIndex)

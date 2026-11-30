@@ -13,7 +13,7 @@ namespace Denice.CrossPlatform.Tests;
 /// supervisor's own recovery does: unavailable, then ready at a new address. (The supervisor offers no public way to stop
 /// only its current attempt; its own recovery serving the same endpoints on the new port is proven in Denice.Tests.)
 /// </summary>
-internal sealed class RestartingApplication
+public sealed class RestartingApplication
 {
     private readonly TimeProvider _clock;
     private readonly Lock _gate = new();
@@ -25,7 +25,7 @@ internal sealed class RestartingApplication
     {
         _clock = clock;
         _current = ApplicationSupervisor.Create(clock, null);
-        Session = Restartable.For(this);
+        Session = RestartableSession.Create(this);
     }
 
     /// <summary>Gets the session the desktop run is given.</summary>
@@ -65,7 +65,9 @@ internal sealed class RestartingApplication
         return previous.Stopped;
     }
 
-    private IApplicationSession Current()
+    /// <summary>Gets the supervisor that runs now.</summary>
+    /// <returns>The current supervisor's session.</returns>
+    internal IApplicationSession Current()
     {
         lock (_gate)
         {
@@ -73,45 +75,28 @@ internal sealed class RestartingApplication
         }
     }
 
-    /// <summary>The session over whichever supervisor runs now.</summary>
-    private sealed class Restartable : IApplicationSession
+    /// <summary>Gets the current supervisor's state, its revision continued past every replaced supervisor's.</summary>
+    /// <returns>The state.</returns>
+    internal ApplicationPageState State()
     {
-        private readonly RestartingApplication _owner;
-
-        private Restartable(RestartingApplication owner) => _owner = owner;
-
-        public Uri StartupPage => _owner.Current().StartupPage;
-
-        public ApplicationPageState State
+        lock (_gate)
         {
-            get
-            {
-                lock (_owner._gate)
-                {
-                    ApplicationPageState state = _owner._current.State;
-                    return state with { Revision = _owner._revisions + state.Revision };
-                }
-            }
+            ApplicationPageState state = _current.State;
+            return state with { Revision = _revisions + state.Revision };
         }
+    }
 
-        public Task Stopped => _owner.Current().Stopped;
-
-        public void Start() => _owner.Current().Start();
-
-        public void RequestStop() => _owner.Current().RequestStop();
-
-        public IDisposable Attach(IApplicationEndpoint endpoint)
+    /// <summary>Attaches an endpoint to the current supervisor and to each one that replaces it, until it is disposed.</summary>
+    /// <param name="endpoint">The endpoint.</param>
+    /// <returns>The attachment.</returns>
+    internal IDisposable Attach(IApplicationEndpoint endpoint)
+    {
+        lock (_gate)
         {
-            lock (_owner._gate)
-            {
-                var attachment = new Attachment(_owner, endpoint, _owner._current.Attach(endpoint));
-                _owner._attached.Add(attachment);
-                return attachment;
-            }
+            var attachment = new Attachment(this, endpoint, _current.Attach(endpoint));
+            _attached.Add(attachment);
+            return attachment;
         }
-
-        [System.Diagnostics.CodeAnalysis.SuppressMessage("Performance", "CA1859", Justification = "Contract fakes are handed back through their interface (DN0004).")]
-        internal static IApplicationSession For(RestartingApplication owner) => new Restartable(owner);
     }
 
     /// <summary>One attached endpoint, re-attached to each new supervisor until it is disposed.</summary>

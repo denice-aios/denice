@@ -22,14 +22,18 @@ internal sealed class PlatformServices : IPlatformServices
     // Private constructor (DN0003, Wall 1): the built OS-divergent file system and desktop arrive by constructor
     // injection; only this class's own Create() builds them, so no second container can be assembled to bypass the one
     // door.
-    private PlatformServices(IPlatformFileSystem fileSystem, IPlatformDesktop desktop)
+    private PlatformServices(IPlatformFileSystem fileSystem, IPlatformSystem system, IPlatformDesktop desktop)
     {
         FileSystem = fileSystem;
+        System = system;
         Desktop = desktop;
     }
 
     /// <inheritdoc />
     public IPlatformFileSystem FileSystem { get; }
+
+    /// <inheritdoc />
+    public IPlatformSystem System { get; }
 
     /// <inheritdoc />
     public IPlatformDesktop Desktop { get; }
@@ -38,7 +42,7 @@ internal sealed class PlatformServices : IPlatformServices
     /// Builds the platform-capability container for macOS. It obtains the OS-uniform owned adapters from the one
     /// <see cref="CrossPlatformAdapters"/> factory, wraps them in the shared OS-uniform helper, injects that helper, the
     /// wrapper factory (the shared base reads the OS-uniform symlink target through it) and the macOS variant into the
-    /// shared <see cref="PosixFileSystem"/>, and assembles the container with the macOS desktop.
+    /// shared <see cref="PosixFileSystem"/>, and assembles the container with the system information and the macOS desktop.
     /// </summary>
     /// <returns>The platform services container, as its interface.</returns>
     public static IPlatformServices Create()
@@ -46,6 +50,7 @@ internal sealed class PlatformServices : IPlatformServices
         PlatformFileSystemParts parts = PlatformFileSystemComposition.Create();
         return new PlatformServices(
             PosixFileSystem.Create(parts.Shared, parts.Factory, MacPosixVariant.Create()),
+            PosixSystem.Create(),
             MacOS.Desktop.MacDesktop.Create());
     }
 }

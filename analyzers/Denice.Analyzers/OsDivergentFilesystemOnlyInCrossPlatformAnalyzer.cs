@@ -68,7 +68,7 @@ public sealed class OsDivergentFilesystemOnlyInCrossPlatformAnalyzer : Diagnosti
         category: Category,
         defaultSeverity: DiagnosticSeverity.Warning,
         isEnabledByDefault: true,
-        description: "An OS-divergent filesystem call — a Unix-mode or symlink member, Marshal, or a native P/Invoke call site — is allowed only in the one per-OS class that implements Denice.Abstractions.Contracts.IPlatformFileSystem, compiled into one of the per-OS implementation libraries (Denice.CrossPlatform.MacOS/.Linux/.Windows, or the shared Denice.CrossPlatform.Posix), or in its OS half, the class implementing Denice.CrossPlatform.Posix.IPosixVariant in the macOS or Linux library — not the core Denice.CrossPlatform contract assembly, not merely somewhere in a platform assembly, and NOT in the shared helper PlatformFileSystemShared (ag0101-one-owner-per-os), which must make zero raw divergent calls. Every other type reaches OS-divergent behavior through IPlatformFileSystem; the OS-uniform filesystem members are governed by DN0011.");
+        description: "An OS-divergent filesystem call — a Unix-mode or symlink member, Marshal, or a native P/Invoke call site — is allowed only in the one per-OS class that implements Denice.Abstractions.Contracts.IPlatformFileSystem, compiled into one of the per-OS implementation libraries (Denice.CrossPlatform.MacOS/.Linux/.Windows, or the shared Denice.CrossPlatform.Posix), or in its OS half, the class implementing Denice.CrossPlatform.Posix.IPosixVariant in the macOS or Linux library — not the core Denice.CrossPlatform contract assembly, not merely somewhere in a platform assembly, and NOT in the shared helper PlatformFileSystemShared (ag0101-one-owner-per-os), which must make zero raw divergent calls. The one per-OS class that implements Denice.Abstractions.Contracts.IPlatformSystem, under the same assembly gate, owns its own native calls (P/Invoke and Marshal) for system information, and nothing else. Every other type reaches OS-divergent behavior through IPlatformFileSystem or IPlatformSystem; the OS-uniform filesystem members are governed by DN0011.");
 
     // The native owner table's diagnostic (core-layering design §2), reported under the same id wherever
     // NativeOwnerRollout enforces the table in place of DesktopNativeInterop.
@@ -135,7 +135,7 @@ public sealed class OsDivergentFilesystemOnlyInCrossPlatformAnalyzer : Diagnosti
         // NativeInteropUse detector. It is the raw syscall site (DN0008 catches only the
         // declaration; this confines the native case-sensitivity query too) plus any Marshal use. Banned outside the
         // filesystem owner, except bounded desktop media interop recognized independently below.
-        if (NativeInteropUse.IsNativeUse(member, type) && !DesktopNativeInterop.IsAllowed(context, member, type))
+        if (NativeInteropUse.IsNativeUse(member, type) && !DesktopNativeInterop.IsAllowed(context, member, type) && !IsSystemOwnerClass(context))
         {
             Report(context, member, type);
             return;
@@ -178,6 +178,14 @@ public sealed class OsDivergentFilesystemOnlyInCrossPlatformAnalyzer : Diagnosti
         // There is no shared-helper additional owner (ag0101-one-owner-per-os).
         return OwnerClass.IsOwner(context, OwningInterfaces, CrossPlatformBoundary.IsAnyPerOsImplementationLibrary)
             || OwnerClass.IsOwner(context, PosixVariantInterfaces, CrossPlatformBoundary.IsPosixVariantLibrary);
+    }
+
+    private static bool IsSystemOwnerClass(OperationAnalysisContext context)
+    {
+        // The per-OS class implementing IPlatformSystem owns its own native system calls (the machine-model read), under
+        // the same conjunction as the filesystem owner: compiled into a per-OS implementation library AND implementing the
+        // interface. It owns only the native-interop half; the File/Directory-divergent members stay the filesystem owner's.
+        return OwnerClass.IsOwner(context, ContractInterfaces.PlatformSystem, CrossPlatformBoundary.IsAnyPerOsImplementationLibrary);
     }
 
     private static void Report(OperationAnalysisContext context, ISymbol member, INamedTypeSymbol type)

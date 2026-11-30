@@ -18,6 +18,9 @@ internal sealed class AudioPacketQueue
     /// <summary>Gets the number of packets waiting for their encoder.</summary>
     internal int Count => _packets.Count;
 
+    /// <summary>Gets the sample frames waiting for their encoder.</summary>
+    internal int Frames => _frames;
+
     /// <summary>Creates a queue with a fixed sample-frame capacity.</summary>
     /// <param name="maximumFrames">The maximum queued sample frames.</param>
     /// <returns>The bounded queue.</returns>
