@@ -136,4 +136,39 @@ internal static class OwnerClass
         INamedTypeSymbol? enclosingType = EnclosingType(context);
         return Implements(enclosingType, owningInterfaces);
     }
+
+    /// <summary>
+    /// Gets a value indicating whether the analyzed operation is inside the owner class of any of
+    /// <paramref name="rows"/> — each row applying its own conjunction of assembly gate and implemented interface. Empty
+    /// rows (a primitive with no owner) are never satisfied.
+    /// </summary>
+    /// <param name="context">The operation analysis context.</param>
+    /// <param name="rows">The owner rows, each an interface with its own assembly gate.</param>
+    /// <returns><see langword="true"/> when the operation is inside one row's owner class in that row's assembly.</returns>
+    internal static bool IsOwnerOfAny(OperationAnalysisContext context, ImmutableArray<OwnerRow> rows)
+    {
+        INamedTypeSymbol? enclosingType = EnclosingType(context);
+        return rows.Any(row => IsRowOwner(context.Compilation, enclosingType, row));
+    }
+
+    /// <summary>
+    /// Gets a value indicating whether <paramref name="enclosingType"/> is <paramref name="row"/>'s owner class: the
+    /// compilation passes the row's assembly gate AND the type implements the row's interface. The one place the
+    /// single-row conjunction lives, shared by DN0011's rows and the native owner table's.
+    /// </summary>
+    /// <param name="compilation">The compilation under analysis.</param>
+    /// <param name="enclosingType">The type that encloses the analyzed code.</param>
+    /// <param name="row">The owner row.</param>
+    /// <returns><see langword="true"/> when the type is the row's owner class in the row's assembly.</returns>
+    internal static bool IsRowOwner(Compilation compilation, INamedTypeSymbol? enclosingType, OwnerRow row)
+    {
+        return row.Gate(compilation)
+            && enclosingType is not null
+            && enclosingType.AllInterfaces.Any(implemented => WellKnownType.Is(implemented, row.Namespace, row.Name));
+    }
+
+    /// <summary>Builds the diagnostic label that names a row's owner class.</summary>
+    /// <param name="row">The owner row.</param>
+    /// <returns>"the class implementing" followed by the row's interface name.</returns>
+    internal static string Label(OwnerRow row) => "the class implementing " + row.Name;
 }

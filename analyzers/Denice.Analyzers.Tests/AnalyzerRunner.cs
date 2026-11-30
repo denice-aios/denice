@@ -47,15 +47,38 @@ internal static class AnalyzerRunner
         params string[] expectedCompilerErrors)
         where TAnalyzer : DiagnosticAnalyzer, new()
     {
+        return await RunAsync(new TAnalyzer(), source, assemblyName, allowUnsafe: false, expectedCompilerErrors).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Compiles <paramref name="source"/> against the net9.0 reference assemblies, runs the given
+    /// <paramref name="analyzer"/> instance over it, and returns exactly the diagnostics it produced. An analyzer that
+    /// takes its policy table through a constructor (the native owner table) is exercised this way against a fixture
+    /// table; <paramref name="allowUnsafe"/> compiles the source as <c>AllowUnsafeBlocks</c> does.
+    /// </summary>
+    /// <param name="analyzer">The analyzer instance to run.</param>
+    /// <param name="source">The C# source to analyze.</param>
+    /// <param name="assemblyName">The assembly name to compile the source into.</param>
+    /// <param name="allowUnsafe">Whether unsafe code is allowed in the compilation.</param>
+    /// <param name="expectedCompilerErrors">The compiler error identifiers this fixture is expected to produce, one
+    /// entry per expected occurrence. Empty means the fixture must compile cleanly.</param>
+    /// <returns>The diagnostics the analyzer reported.</returns>
+    internal static async Task<ImmutableArray<Diagnostic>> RunAsync(
+        DiagnosticAnalyzer analyzer,
+        string source,
+        string assemblyName,
+        bool allowUnsafe,
+        params string[] expectedCompilerErrors)
+    {
         ImmutableArray<MetadataReference> references = await ResolveReferencesAsync().ConfigureAwait(false);
 
         CSharpCompilation compilation = CSharpCompilation.Create(
             assemblyName: assemblyName,
             syntaxTrees: new[] { CSharpSyntaxTree.ParseText(source) },
             references: references,
-            options: new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+            options: new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, allowUnsafe: allowUnsafe));
 
-        return await RunAnalyzerAsync<TAnalyzer>(compilation, expectedCompilerErrors).ConfigureAwait(false);
+        return await RunAnalyzerAsync(analyzer, compilation, expectedCompilerErrors).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -78,7 +101,7 @@ internal static class AnalyzerRunner
             references: references,
             options: new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
 
-        return await RunAnalyzerAsync<TAnalyzer>(compilation, Array.Empty<string>()).ConfigureAwait(false);
+        return await RunAnalyzerAsync(new TAnalyzer(), compilation, Array.Empty<string>()).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -122,7 +145,7 @@ internal static class AnalyzerRunner
             references: references.Add(referenceCompilation.ToMetadataReference()),
             options: new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
 
-        return await RunAnalyzerAsync<TAnalyzer>(compilation, expectedCompilerErrors).ConfigureAwait(false);
+        return await RunAnalyzerAsync(new TAnalyzer(), compilation, expectedCompilerErrors).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -175,23 +198,22 @@ internal static class AnalyzerRunner
     }
 
     /// <summary>
-    /// Runs <typeparamref name="TAnalyzer"/> over <paramref name="compilation"/> and returns exactly the
+    /// Runs <paramref name="analyzer"/> over <paramref name="compilation"/> and returns exactly the
     /// diagnostics it produced.
     /// </summary>
-    /// <typeparam name="TAnalyzer">The analyzer to run.</typeparam>
+    /// <param name="analyzer">The analyzer to run.</param>
     /// <param name="compilation">The compilation to analyze.</param>
     /// <param name="expectedCompilerErrors">The compiler error identifiers the compilation is expected to produce,
     /// one entry per expected occurrence.</param>
     /// <returns>The diagnostics the analyzer reported.</returns>
-    private static async Task<ImmutableArray<Diagnostic>> RunAnalyzerAsync<TAnalyzer>(
-        CSharpCompilation compilation, string[] expectedCompilerErrors)
-        where TAnalyzer : DiagnosticAnalyzer, new()
+    private static async Task<ImmutableArray<Diagnostic>> RunAnalyzerAsync(
+        DiagnosticAnalyzer analyzer, CSharpCompilation compilation, string[] expectedCompilerErrors)
     {
         ThrowOnUnexpectedCompilerErrors(
             compilation, compilation.AssemblyName ?? "<unnamed>", expectedCompilerErrors);
 
         CompilationWithAnalyzers withAnalyzers = compilation.WithAnalyzers(
-            ImmutableArray.Create<DiagnosticAnalyzer>(new TAnalyzer()));
+            ImmutableArray.Create(analyzer));
 
         return await withAnalyzers.GetAnalyzerDiagnosticsAsync().ConfigureAwait(false);
     }
