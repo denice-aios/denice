@@ -1,8 +1,10 @@
 # The Windows signing hand-off, in the shape SignPath works (docs/signing-switchover.md):
 #
 #   1. hand off  — the unsigned files are uploaded as one workflow artifact (SignPath reads it from GitHub by its id);
-#   2. sign      — test:     the artifact is downloaded and eng/windows/sign-with-test-cert.ps1 signs every file in it
-#                            with the self-signed CI certificate (secret DENICE_WINDOWS_PFX);
+#   2. sign      — test:     the handed-off files are copied from unsigned-dir and eng/windows/sign-with-test-cert.ps1
+#                            signs every one with the self-signed CI certificate (secret DENICE_WINDOWS_PFX). It does
+#                            not download the artifact back: a download right after the upload can find nothing yet
+#                            (CI 46300139550, both attempts);
 #                  signpath: SignPath's action submits the artifact, SignPath signs it on its servers, and the action
 #                            downloads the signed artifact;
 #   3. take back — the signed files must be exactly the handed-off files, each one changed, and are copied over the
@@ -79,13 +81,17 @@ runs:
         if-no-files-found: error
         retention-days: 1
 
-    # --- Sign: TEST certificate. Takes the files from the artifact, as SignPath does. ---
-    - name: Sign (test certificate) — download the handed-off artifact
+    # --- Sign: TEST certificate. Signs a copy of the handed-off files; the take-back check below is the same as SignPath's. ---
+    - name: Sign (test certificate) — copy the handed-off files
       if: inputs.mode == 'test'
-      uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-      with:
-        name: ${{ inputs.artifact-name }}
-        path: ${{ inputs.signed-dir }}
+      shell: pwsh
+      env:
+        UNSIGNED_DIR: ${{ inputs.unsigned-dir }}
+        SIGNED_DIR: ${{ inputs.signed-dir }}
+      run: |
+        $ErrorActionPreference = 'Stop'
+        New-Item -ItemType Directory -Force -Path $env:SIGNED_DIR | Out-Null
+        Copy-Item -Recurse -Force -Path (Join-Path $env:UNSIGNED_DIR '*') -Destination $env:SIGNED_DIR
     - name: Sign (test certificate) — signtool + RFC 3161 timestamp
       if: inputs.mode == 'test'
       shell: pwsh

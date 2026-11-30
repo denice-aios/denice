@@ -2,6 +2,7 @@
 
 using System.Runtime.InteropServices;
 using Denice.CrossPlatform.Desktop;
+using Denice.CrossPlatform.MacOS.Native;
 using SkiaSharp;
 
 namespace Denice.CrossPlatform.MacOS.Hardware.Desktop;
@@ -10,11 +11,13 @@ namespace Denice.CrossPlatform.MacOS.Hardware.Desktop;
 /// The owned <see cref="IMetalWindow"/> adapter: the single owner of the AppKit window, its <c>CAMetalLayer</c>, the
 /// Metal device and queue, IOSurface texture import, and the Skia Metal context. Each member is one thin native step;
 /// the decisions about what to draw, at which size, and when, belong to the desktop that holds the interface. It is
-/// <c>internal</c> with a <c>private</c> constructor and handed out only as its interface. Every retained native object is
-/// a <see cref="MetalObject"/>, which releases it, on the main thread where AppKit requires it, even if the window is
-/// abandoned.
+/// <c>internal</c> with a <c>private</c> constructor and handed out only as its interface. It is the native owner of Metal,
+/// QuartzCore and IOSurface (its <c>LibraryImport</c> declarations are its own private members) and reaches every
+/// Objective-C object — the AppKit window and view hosting the layer included — through <see cref="IObjectiveCRuntime"/>.
+/// Every retained native object is a <see cref="RetainedObject"/>, which releases it, on the main thread where AppKit
+/// requires it, even if the window is abandoned.
 /// </summary>
-internal sealed class MetalWindow : IMetalWindow
+internal sealed partial class MetalWindow : IMetalWindow
 {
     private const nuint BgraMetalFormat = 80;
     private const nuint RgbaMetalFormat = 70;
@@ -22,56 +25,57 @@ internal sealed class MetalWindow : IMetalWindow
     private const nint ShaderReadRenderTargetUsage = 5;
     private const string QuartzCore = "/System/Library/Frameworks/QuartzCore.framework/QuartzCore";
 
-    private readonly MetalObject _device;
-    private readonly MetalObject _queue;
+    private static readonly IObjectiveCRuntime Runtime = ObjectiveCRuntime.Shared;
+    private readonly RetainedObject _device;
+    private readonly RetainedObject _queue;
     private readonly GRContext _context;
-    private readonly MetalObject _window;
-    private readonly MetalObject _layer;
+    private readonly RetainedObject _window;
+    private readonly RetainedObject _layer;
     private readonly OrbScene _orb;
     private bool _disposed;
 
     // Private constructor (Wall 1): only this class's own factory constructs it.
     private MetalWindow(string title, int width, int height)
     {
-        nint device = MetalNative.MTLCreateSystemDefaultDevice();
+        nint device = MTLCreateSystemDefaultDevice();
         if (device == 0)
         {
             throw new InvalidOperationException("DENICE requires a Metal GPU.");
         }
 
-        _device = MetalObject.Metal(device);
-        nint queue = MetalNative.Call(_device, "newCommandQueue");
-        _queue = MetalObject.Metal(queue);
+        _device = Runtime.Own(device);
+        nint queue = Runtime.Call(_device, "newCommandQueue");
+        _queue = Runtime.Own(queue);
         using var backend = new GRMtlBackendContext { DeviceHandle = device, QueueHandle = queue };
         _context = GRContext.CreateMetal(backend);
         _ = NativeLibrary.Load(QuartzCore);
-        _window = MetalObject.MainThread(MetalNative.Window(MetalNative.Call(MetalNative.GetClass("NSWindow"), "alloc"), MetalNative.Selector("initWithContentRect:styleMask:backing:defer:"), new MetalNative.Rect(new MetalNative.Point(120, 100), new MetalNative.Size(width, height)), 15, 2, 0));
-        MetalNative.Call(_window, "setReleasedWhenClosed:", 0);
+        _window = Runtime.OwnOnMainThread(Runtime.Send(Runtime.Call(Runtime.Class("NSWindow"), "alloc"), Runtime.Selector("initWithContentRect:styleMask:backing:defer:"), new CocoaRect(new CocoaPoint(120, 100), new CocoaSize(width, height)), 15, 2, 0));
+        Runtime.Call(_window, "setReleasedWhenClosed:", 0);
         SetTitle(title);
-        nint view = MetalNative.Call(_window, "contentView");
-        MetalNative.Call(view, "setWantsLayer:", 1);
-        nint layer = MetalNative.Call(MetalNative.GetClass("CAMetalLayer"), "new");
-        _layer = MetalObject.MainThread(layer);
-        MetalNative.Call(layer, "setDevice:", device);
-        MetalNative.Call(layer, "setPixelFormat:", (nint)BgraMetalFormat);
-        MetalNative.Call(layer, "setFramebufferOnly:", 0);
-        MetalNative.Call(view, "setLayer:", layer);
-        MetalNative.Call(_window, "setAcceptsMouseMovedEvents:", 1);
-        MetalNative.Call(_window, "center");
-        MetalNative.Call(_window, "makeKeyAndOrderFront:", 0);
+        nint view = Runtime.Call(_window, "contentView");
+        Runtime.Call(view, "setWantsLayer:", 1);
+        nint layer = Runtime.Call(Runtime.Class("CAMetalLayer"), "new");
+        _layer = Runtime.OwnOnMainThread(layer);
+        Runtime.Call(layer, "setDevice:", device);
+        Runtime.Call(layer, "setPixelFormat:", (nint)BgraMetalFormat);
+        Runtime.Call(layer, "setFramebufferOnly:", 0);
+        Runtime.Call(view, "setLayer:", layer);
+        Runtime.Call(_window, "setAcceptsMouseMovedEvents:", 1);
+        Runtime.Call(_window, "center");
+        Runtime.Call(_window, "makeKeyAndOrderFront:", 0);
         _orb = OrbScene.Create(_context);
     }
 
     /// <inheritdoc />
-    public bool IsVisible => MetalNative.GetBool(_window, MetalNative.Selector("isVisible")) != 0;
+    public bool IsVisible => Runtime.SendBool(_window, Runtime.Selector("isVisible"));
 
     /// <inheritdoc />
     public WindowGeometry Geometry
     {
         get
         {
-            MetalNative.GetRect(out MetalNative.Rect bounds, MetalNative.Call(_window, "contentView"), MetalNative.Selector("bounds"));
-            return new WindowGeometry(bounds.Size.Width, bounds.Size.Height, MetalNative.GetDouble(_window, MetalNative.Selector("backingScaleFactor")));
+            CocoaRect bounds = Runtime.SendRect(Runtime.Call(_window, "contentView"), Runtime.Selector("bounds"));
+            return new WindowGeometry(bounds.Size.Width, bounds.Size.Height, Runtime.SendDouble(_window, Runtime.Selector("backingScaleFactor")));
         }
     }
 
@@ -102,7 +106,7 @@ internal sealed class MetalWindow : IMetalWindow
         }
         finally
         {
-            MetalNative.Release(texture);
+            Runtime.Release(texture);
         }
     }
 
@@ -121,7 +125,7 @@ internal sealed class MetalWindow : IMetalWindow
         }
         finally
         {
-            MetalNative.Release(texture);
+            Runtime.Release(texture);
         }
     }
 
@@ -129,22 +133,22 @@ internal sealed class MetalWindow : IMetalWindow
     public bool Present(int width, int height, Action<SKCanvas> draw)
     {
         ArgumentNullException.ThrowIfNull(draw);
-        MetalNative.SetSize(_layer, MetalNative.Selector("setDrawableSize:"), new MetalNative.Size(width, height));
-        nint drawable = MetalNative.Call(_layer, "nextDrawable");
+        Runtime.Send(_layer, Runtime.Selector("setDrawableSize:"), new CocoaSize(width, height));
+        nint drawable = Runtime.Call(_layer, "nextDrawable");
         if (drawable == 0)
         {
             return false;
         }
 
-        nint texture = MetalNative.Call(drawable, "texture");
+        nint texture = Runtime.Call(drawable, "texture");
         using var backend = new GRBackendTexture(width, height, false, new GRMtlTextureInfo(texture));
         using SKSurface destination = Wrap(backend);
         draw(destination.Canvas);
         destination.Flush();
         _context.Flush();
-        nint command = MetalNative.Call(_queue, "commandBuffer");
-        MetalNative.Call(command, "presentDrawable:", drawable);
-        MetalNative.Call(command, "commit");
+        nint command = Runtime.Call(_queue, "commandBuffer");
+        Runtime.Call(command, "presentDrawable:", drawable);
+        Runtime.Call(command, "commit");
         return true;
     }
 
@@ -152,23 +156,23 @@ internal sealed class MetalWindow : IMetalWindow
     public void WaitForGpu() => _context.Flush(true, true);
 
     /// <inheritdoc />
-    public void SetTitle(string title) => MetalNative.Call(_window, "setTitle:", MetalNative.Text(title));
+    public void SetTitle(string title) => Runtime.Call(_window, "setTitle:", Runtime.NewString(title));
 
     /// <inheritdoc />
-    public bool OwnsEvent(nint evt) => MetalNative.Call(evt, "windowNumber") == MetalNative.Call(_window, "windowNumber");
+    public bool OwnsEvent(nint evt) => Runtime.Call(evt, "windowNumber") == Runtime.Call(_window, "windowNumber");
 
     /// <inheritdoc />
-    public int EventType(nint evt) => (int)MetalNative.Call(evt, "type");
+    public int EventType(nint evt) => (int)Runtime.Call(evt, "type");
 
     /// <inheritdoc />
     public WindowPoint EventLocation(nint evt)
     {
-        MetalNative.Point point = MetalNative.GetPoint(evt, MetalNative.Selector("locationInWindow"));
+        CocoaPoint point = Runtime.SendPoint(evt, Runtime.Selector("locationInWindow"));
         return new WindowPoint(point.X, point.Y);
     }
 
     /// <inheritdoc />
-    public int ClickCount(nint evt) => (int)MetalNative.Call(evt, "clickCount");
+    public int ClickCount(nint evt) => (int)Runtime.Call(evt, "clickCount");
 
     /// <inheritdoc />
     public void Dispose()
@@ -182,7 +186,7 @@ internal sealed class MetalWindow : IMetalWindow
         _context.Flush(true, true);
         _orb.Dispose();
         _context.Dispose();
-        MetalNative.Call(_window, "close");
+        Runtime.Call(_window, "close");
         _window.Dispose();
         _layer.Dispose();
         _queue.Dispose();
@@ -196,15 +200,19 @@ internal sealed class MetalWindow : IMetalWindow
     /// <returns>The window, as its interface.</returns>
     internal static IMetalWindow Create(string title, int width, int height) => new MetalWindow(title, width, height);
 
+    [LibraryImport("/System/Library/Frameworks/Metal.framework/Metal")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    private static partial nint MTLCreateSystemDefaultDevice();
+
     private SKSurface Wrap(GRBackendTexture texture) =>
         SKSurface.Create(_context, texture, GRSurfaceOrigin.TopLeft, SKColorType.Bgra8888);
 
     private nint ImportSurface(nint surface, nuint format, int width, int height, nint usage)
     {
-        nint descriptor = MetalNative.TextureDescriptor(MetalNative.GetClass("MTLTextureDescriptor"), MetalNative.Selector("texture2DDescriptorWithPixelFormat:width:height:mipmapped:"), format, (nuint)width, (nuint)height, 0);
-        MetalNative.Call(descriptor, "setUsage:", usage);
-        MetalNative.Call(descriptor, "setStorageMode:", 0);
-        nint texture = MetalNative.Send(_device, MetalNative.Selector("newTextureWithDescriptor:iosurface:plane:"), descriptor, surface, 0);
+        nint descriptor = Runtime.Send(Runtime.Class("MTLTextureDescriptor"), Runtime.Selector("texture2DDescriptorWithPixelFormat:width:height:mipmapped:"), format, (nuint)width, (nuint)height, 0);
+        Runtime.Call(descriptor, "setUsage:", usage);
+        Runtime.Call(descriptor, "setStorageMode:", 0);
+        nint texture = Runtime.Send(_device, Runtime.Selector("newTextureWithDescriptor:iosurface:plane:"), descriptor, surface, 0);
         return texture != 0 ? texture : throw new IOException("Cannot import the shared IOSurface as a Metal texture.");
     }
 }

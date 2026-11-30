@@ -2,9 +2,9 @@
 
 using System.Runtime.InteropServices;
 
-namespace Denice.CrossPlatform.MacOS.Hardware.Recording;
+namespace Denice.CrossPlatform.MacOS.Native;
 
-/// <summary>The blittable Core Media <c>CMTime</c> the video writer passes to AVFoundation.</summary>
+/// <summary>The blittable Core Media <c>CMTime</c> an Objective-C message passes to AVFoundation.</summary>
 [StructLayout(LayoutKind.Sequential)]
 internal readonly struct PresentationTime
 {

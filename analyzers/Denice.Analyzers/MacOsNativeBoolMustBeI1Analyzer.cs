@@ -34,10 +34,12 @@ public sealed class MacOsNativeBoolMustBeI1Analyzer : DiagnosticAnalyzer
     // argument, which is the UnmanagedType enum's underlying integral value.
     private const int UnmanagedTypeI1 = 3;
 
-    /// <summary>The assembly gate for the macOS per-OS implementation library and its hardware assembly. Cached so no
-    /// delegate is allocated per compilation start.</summary>
+    /// <summary>The assembly gate for the macOS per-OS implementation library, its hardware assembly and its native-owner
+    /// assembly, each named exactly. Cached so no delegate is allocated per compilation start.</summary>
     private static readonly Func<Compilation, bool> InMacOs = compilation =>
-        string.Equals(CrossPlatformBoundary.OperatingSystemOf(compilation.AssemblyName), CrossPlatformBoundary.MacOsName, StringComparison.Ordinal);
+        compilation.AssemblyName is CrossPlatformBoundary.MacOsName
+            or CrossPlatformBoundary.MacOsHardwareName
+            or CrossPlatformBoundary.MacOsNativeName;
 
     private static readonly DiagnosticDescriptor Rule = new(
         id: DiagnosticId,

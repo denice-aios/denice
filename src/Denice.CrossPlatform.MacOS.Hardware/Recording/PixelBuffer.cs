@@ -1,18 +1,28 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using System.Runtime.InteropServices;
+using Denice.CrossPlatform.MacOS.Native;
+
 namespace Denice.CrossPlatform.MacOS.Hardware.Recording;
 
 /// <summary>
 /// The owned <see cref="IPixelBuffer"/> adapter: one retained <c>CVPixelBuffer</c> reference. It is <c>internal</c> with a
-/// <c>private</c> constructor and handed out only as its interface, by the video writer that allocates the buffers.
+/// <c>private</c> constructor and handed out only as its interface, by the video writer that allocates the buffers. It is
+/// the native owner of the Core Video pixel-buffer access family (its <c>LibraryImport</c> declarations are its own private
+/// members); its reference counting goes through <see cref="ICoreFoundation"/> and its row copies through
+/// <see cref="INativeMemory"/>.
 /// </summary>
-internal sealed class PixelBuffer : IPixelBuffer
+internal sealed partial class PixelBuffer : IPixelBuffer
 {
+    private const string CoreVideo = "/System/Library/Frameworks/CoreVideo.framework/CoreVideo";
+
+    private static readonly ICoreFoundation CoreFoundationOwner = CoreFoundation.Shared;
+    private static readonly INativeMemory Memory = NativeMemoryCopier.Shared;
     private readonly int _width;
     private readonly int _height;
 
     // Private constructor (Wall 1): only the writer's pool and Retain construct it.
-    private PixelBuffer(RetainedHandle handle, int width, int height)
+    private PixelBuffer(RetainedObject handle, int width, int height)
     {
         Handle = handle;
         _width = width;
@@ -20,15 +30,15 @@ internal sealed class PixelBuffer : IPixelBuffer
     }
 
     /// <inheritdoc />
-    public nint Surface => VideoNative.CVPixelBufferGetIOSurface(Handle);
+    public nint Surface => CVPixelBufferGetIOSurface(Handle);
 
     /// <summary>Gets the retained Core Video reference, for the writer that appends it.</summary>
-    internal RetainedHandle Handle { get; }
+    internal RetainedObject Handle { get; }
 
     /// <inheritdoc />
     public void CopyFrom(nint bgra, int stride)
     {
-        int result = VideoNative.CVPixelBufferLockBaseAddress(Handle, 0);
+        int result = CVPixelBufferLockBaseAddress(Handle, 0);
         if (result != 0)
         {
             throw new IOException($"Cannot lock recording pixel buffer: {result}.");
@@ -36,21 +46,18 @@ internal sealed class PixelBuffer : IPixelBuffer
 
         try
         {
-            nint target = VideoNative.CVPixelBufferGetBaseAddress(Handle);
-            int targetStride = checked((int)VideoNative.CVPixelBufferGetBytesPerRow(Handle));
-            for (int row = 0; row < _height; row++)
-            {
-                _ = VideoNative.CopyMemory(target + (row * targetStride), bgra + (row * stride), (nuint)(_width * 4));
-            }
+            nint target = CVPixelBufferGetBaseAddress(Handle);
+            int targetStride = checked((int)CVPixelBufferGetBytesPerRow(Handle));
+            Memory.CopyRows(target, targetStride, bgra, stride, _width * 4, _height);
         }
         finally
         {
-            _ = VideoNative.CVPixelBufferUnlockBaseAddress(Handle, 0);
+            _ = CVPixelBufferUnlockBaseAddress(Handle, 0);
         }
     }
 
     /// <inheritdoc />
-    public IPixelBuffer Retain() => new PixelBuffer(RetainedHandle.Own(VideoNative.CFRetain(Handle), coreFoundation: true), _width, _height);
+    public IPixelBuffer Retain() => new PixelBuffer(CoreFoundationOwner.Retain(Handle), _width, _height);
 
     /// <inheritdoc />
     public void Dispose() => Handle.Dispose();
@@ -60,5 +67,25 @@ internal sealed class PixelBuffer : IPixelBuffer
     /// <param name="width">The buffer's pixel width.</param>
     /// <param name="height">The buffer's pixel height.</param>
     /// <returns>The buffer, as its interface.</returns>
-    internal static IPixelBuffer Own(nint buffer, int width, int height) => new PixelBuffer(RetainedHandle.Own(buffer, coreFoundation: true), width, height);
+    internal static IPixelBuffer Own(nint buffer, int width, int height) => new PixelBuffer(CoreFoundationOwner.Own(buffer), width, height);
+
+    [LibraryImport(CoreVideo)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    private static partial nint CVPixelBufferGetIOSurface(RetainedObject buffer);
+
+    [LibraryImport(CoreVideo)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    private static partial int CVPixelBufferLockBaseAddress(RetainedObject buffer, nuint flags);
+
+    [LibraryImport(CoreVideo)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    private static partial int CVPixelBufferUnlockBaseAddress(RetainedObject buffer, nuint flags);
+
+    [LibraryImport(CoreVideo)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    private static partial nint CVPixelBufferGetBaseAddress(RetainedObject buffer);
+
+    [LibraryImport(CoreVideo)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    private static partial nuint CVPixelBufferGetBytesPerRow(RetainedObject buffer);
 }

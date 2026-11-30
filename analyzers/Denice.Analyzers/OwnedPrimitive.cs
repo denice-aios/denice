@@ -6,38 +6,42 @@ using Microsoft.CodeAnalysis;
 namespace Denice.Analyzers;
 
 /// <summary>
-/// The single owner a raw OS/CLR primitive resolves to: the interface(s) whose implementing class may make the raw
-/// call, and the assembly gate that class compiles into. An empty <see cref="Owners"/> means the primitive has NO
-/// owner and is banned everywhere (the stream/drive/watcher types, a directory-side <c>Move</c>)
-/// until an interface is deliberately grown for it. This is the pair the consolidated owner rule (DN0011) hands to
-/// <see cref="OwnerClass.IsOwner"/>; it replaces the per-primitive owner/assembly pair each folded boundary analyzer
-/// used to spell out for itself.
+/// The owners a raw OS/CLR primitive resolves to: one <see cref="OwnerRow"/> per owning interface, each carrying the
+/// assembly gate its implementing class compiles into. Empty <see cref="Rows"/> means the primitive has NO owner and is
+/// banned everywhere (the stream/drive/watcher types, a directory-side <c>Move</c>) until an interface is deliberately
+/// grown for it. This is what the consolidated owner rule (DN0011) hands to
+/// <see cref="OwnerClass.IsOwnerOfAny"/>;
+/// its rows are the same type the native owner table uses.
 /// </summary>
 internal readonly struct OwnedPrimitive
 {
-    private OwnedPrimitive(ImmutableArray<(string Namespace, string Name)> owners, Func<Compilation, bool> gate)
+    private OwnedPrimitive(ImmutableArray<OwnerRow> rows)
     {
-        Owners = owners;
-        Gate = gate;
+        Rows = rows;
     }
 
     /// <summary>Gets a primitive with no owner: never exempt anywhere, so always reported.</summary>
-    internal static OwnedPrimitive BannedEverywhere { get; } =
-        new(ImmutableArray<(string Namespace, string Name)>.Empty, static _ => false);
+    internal static OwnedPrimitive BannedEverywhere { get; } = new(ImmutableArray<OwnerRow>.Empty);
 
-    /// <summary>Gets the owning interface(s); empty means banned everywhere (no owner).</summary>
-    internal ImmutableArray<(string Namespace, string Name)> Owners { get; }
+    /// <summary>Gets the owner rows; empty means banned everywhere (no owner).</summary>
+    internal ImmutableArray<OwnerRow> Rows { get; }
 
-    /// <summary>Gets the assembly gate the owner class must compile into.</summary>
-    internal Func<Compilation, bool> Gate { get; }
-
-    /// <summary>Builds an owned primitive from its owning interface(s) and its assembly gate.</summary>
+    /// <summary>
+    /// Builds an owned primitive whose owning interface(s) all live behind one assembly gate — one row per interface, each
+    /// with that gate.
+    /// </summary>
     /// <param name="owners">The owning interface(s) whose implementing class is exempt.</param>
     /// <param name="gate">The assembly gate the owner class must compile into.</param>
     /// <returns>The owned primitive.</returns>
     internal static OwnedPrimitive OwnedBy(
         ImmutableArray<(string Namespace, string Name)> owners, Func<Compilation, bool> gate)
     {
-        return new OwnedPrimitive(owners, gate);
+        ImmutableArray<OwnerRow>.Builder rows = ImmutableArray.CreateBuilder<OwnerRow>(owners.Length);
+        foreach ((string ownerNamespace, string name) in owners)
+        {
+            rows.Add(OwnerRow.Of(ownerNamespace, name, gate));
+        }
+
+        return new OwnedPrimitive(rows.MoveToImmutable());
     }
 }

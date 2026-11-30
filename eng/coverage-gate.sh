@@ -13,11 +13,12 @@
 #   the per-OS implementation          Denice.CrossPlatform.MacOS at 75% (osx-arm64) and a temporary 60.47% floor
 #                                      (osx-x64); Denice.CrossPlatform.Windows (win-*) at a temporary 55% floor;
 #                                      Denice.CrossPlatform.Linux (linux-*) at a temporary 40% floor.
-#   the per-OS hardware assembly       Denice.CrossPlatform.MacOS.Hardware (the GPU, GPU-window and video-encode
-#                                      adapters, Option A) at 75% on osx-arm64, whose run has a GPU and runs the GPU
-#                                      tests. On osx-x64 (no GPU hardware, Category!=GpuHardware) it is NOT COUNTED:
-#                                      the gate prints its name and coverable line count and leaves it out. Windows and
-#                                      Linux have no hardware assembly yet.
+#   the per-OS device-backed assemblies Denice.CrossPlatform.MacOS.Hardware (the GPU, GPU-window and video-encode
+#                                      adapters, Option A) and Denice.CrossPlatform.MacOS.Native (the Objective-C runtime,
+#                                      Core Foundation and native-memory owners the adapters call through), each at 75% on
+#                                      osx-arm64, whose run has a GPU and runs the GPU tests. On osx-x64 (no GPU hardware,
+#                                      Category!=GpuHardware) they are NOT COUNTED: the gate prints each name and coverable
+#                                      line count and leaves it out. Windows and Linux have no such assembly yet.
 # Temporary floors (Tim, 2026-11-29, approved as written): "enforce platform coverage floors Linux 40% both
 # architectures, Windows 55% both architectures; Mac and aggregate remain 75%. Remove branch-dependent NOT EVALUATED
 # exemptions so numeric gates are enforced." Restoring 75% per architecture is tracked in issue #19 (Linux) and
@@ -71,18 +72,21 @@ done
 
 # The six targets: each one's per-OS implementation and its floor (temporary 55% Windows / 40% Linux, issues #20, #19),
 # and its OS's hardware assembly with whether this target's run has GPU hardware to count it (HARDWARE_COUNTED).
+# HARDWARE is a space-separated list: the OS's device-backed assemblies, each gated on its own.
+MAC_DEVICE_BACKED=(Denice.CrossPlatform.MacOS.Hardware Denice.CrossPlatform.MacOS.Native)
 HARDWARE="" HARDWARE_MIN=$MIN HARDWARE_COUNTED=no
 case "$TARGET" in
-  osx-arm64) PER_OS=Denice.CrossPlatform.MacOS; PER_OS_MIN=$MIN; HARDWARE=Denice.CrossPlatform.MacOS.Hardware; HARDWARE_COUNTED=yes ;;
-  osx-x64) PER_OS=Denice.CrossPlatform.MacOS; PER_OS_MIN=60.47; HARDWARE=Denice.CrossPlatform.MacOS.Hardware ;;
+  osx-arm64) PER_OS=Denice.CrossPlatform.MacOS; PER_OS_MIN=$MIN; HARDWARE="${MAC_DEVICE_BACKED[*]}"; HARDWARE_COUNTED=yes ;;
+  osx-x64) PER_OS=Denice.CrossPlatform.MacOS; PER_OS_MIN=60.47; HARDWARE="${MAC_DEVICE_BACKED[*]}" ;;
   win-x64|win-arm64) PER_OS=Denice.CrossPlatform.Windows; PER_OS_MIN=55 ;;
   linux-x64|linux-arm64) PER_OS=Denice.CrossPlatform.Linux; PER_OS_MIN=40 ;;
   *) echo "::error::coverage-gate: unknown target '$TARGET'." >&2; usage ;;
 esac
 
-# Every hardware assembly the gate counts on at least one target. The counted-set self-check requires the instrumented
-# hardware assemblies to be exactly these, so a new one is never measured and then silently ignored.
-HARDWARE_GATED=(Denice.CrossPlatform.MacOS.Hardware)
+# Every device-backed assembly (.Hardware or .Native) the gate counts on at least one target. The counted-set self-check
+# requires the instrumented device-backed assemblies to be exactly these, so a new one is never measured and then
+# silently ignored.
+HARDWARE_GATED=("${MAC_DEVICE_BACKED[@]}")
 
 # Resolve the report directory to an absolute path so report paths survive the ReportGenerator run below regardless of
 # the working directory.
@@ -125,14 +129,14 @@ if not match:
 
 # Each instrumented assembly appears as `[Name]*`.
 included = set(re.findall(r"\[([^\]]+)\]\*", match.group(1)))
-hardware = {name for name in included if name.endswith(".Hardware")}
+hardware = {name for name in included if name.endswith((".Hardware", ".Native"))}
 per_os = {name for name in included if name.endswith((".MacOS", ".Linux", ".Windows"))}
 everything_else = included - per_os - hardware
 
 if hardware != hardware_gated:
     sys.stderr.write(
-        "::error::counted-set consistency: the instrumented hardware assemblies %s are not the hardware assemblies the gate "
-        "counts %s (an instrumented assembly would be measured but gated nowhere).\n"
+        "::error::counted-set consistency: the instrumented device-backed assemblies %s are not the device-backed assemblies "
+        "the gate counts %s (an instrumented assembly would be measured but gated nowhere).\n"
         % (sorted(hardware), sorted(hardware_gated)))
     sys.exit(1)
 
@@ -151,11 +155,15 @@ PY
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 
-# Select this target's ordinary reports; refuse untagged and other-target reports.
-"$PYTHON" - "$REPORT_DIR" "$TARGET" "$WORK/reports.txt" <<'PY'
+# Select this target's ordinary reports; refuse untagged and other-target reports. Every test project
+# (tests/*/*.Tests.csproj) must have contributed one: a test run that passed but wrote no coverage report (seen on
+# win-arm64, CI 46339799816: Denice.Tests passed 349 tests and produced no report) fails here by name, instead of
+# showing up as a misleading low percentage.
+EXPECTED_PROJECTS="$(cd "$REPO_ROOT" && ls tests/*/*.Tests.csproj | xargs -n1 basename | sed 's/\.csproj$//' | sort | tr '\n' ' ')"
+"$PYTHON" - "$REPORT_DIR" "$TARGET" "$WORK/reports.txt" "$EXPECTED_PROJECTS" <<'PY'
 import os, sys
 
-report_dir, target, out_path = sys.argv[1], sys.argv[2], sys.argv[3]
+report_dir, target, out_path, expected_projects = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4].split()
 TARGETS = {"osx-arm64", "osx-x64", "win-x64", "win-arm64", "linux-x64", "linux-arm64"}
 newest = {}   # TestResults/RID/PROJECT directory: (mtime, path) of its latest report
 stale, refused = [], []
@@ -193,6 +201,13 @@ for root, _dirs, files in os.walk(report_dir):
 if refused:
     for r in refused:
         sys.stderr.write("::error::coverage-gate %s: refused %s.\n" % (target, r))
+    sys.exit(1)
+present = {os.path.basename(group) for group in newest}
+missing = [p for p in expected_projects if p not in present]
+if missing:
+    for p in missing:
+        sys.stderr.write("::error::coverage-gate %s: report missing for %s: its tests ran without writing a coverage report (or did not run), so this target's coverage cannot be measured.\n" % (target, p))
+        print("FAIL per-target %s: report missing for %s" % (target, p))
     sys.exit(1)
 selected = sorted(p for _m, p in newest.values())
 for p in sorted(stale):
@@ -363,13 +378,15 @@ def gate_per_os(name, floor):
 # The per-OS implementation, at its floor on every branch.
 gate_per_os(per_os, per_os_min)
 
-# The OS's hardware assembly: counted only where the run has GPU hardware; otherwise named, measured, and left out.
-if hardware and hardware_counted == 'yes':
-    gate_per_os(hardware, hardware_min)
-elif hardware:
-    covered, coverable = numbers(ordinary, [hardware])
-    measured = f"{coverable} coverable lines ({pct(covered, coverable)} by the tests this target runs)" if coverable else "absent from this target's reports"
-    print(f"NOT COUNTED (no GPU hardware on this target) per-target {target} {hardware}: {measured}")
+# The OS's device-backed assemblies: each counted only where the run has GPU hardware; otherwise named, measured, and
+# left out.
+for device_backed in hardware.split():
+    if hardware_counted == 'yes':
+        gate_per_os(device_backed, hardware_min)
+    else:
+        covered, coverable = numbers(ordinary, [device_backed])
+        measured = f"{coverable} coverable lines ({pct(covered, coverable)} by the tests this target runs)" if coverable else "absent from this target's reports"
+        print(f"NOT COUNTED (no GPU hardware on this target) per-target {target} {device_backed}: {measured}")
 
 sys.exit(1 if failed else 0)
 PY

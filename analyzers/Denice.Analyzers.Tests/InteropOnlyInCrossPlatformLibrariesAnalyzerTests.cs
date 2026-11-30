@@ -79,17 +79,19 @@ public class InteropOnlyInCrossPlatformLibrariesAnalyzerTests
     [InlineData("Denice.CrossPlatform.MacOS.Hardware")]
     [InlineData("Denice.CrossPlatform.Windows.Hardware")]
     [InlineData("Denice.CrossPlatform.Linux.Hardware")]
+    [InlineData("Denice.CrossPlatform.MacOS.Native")]
     public async Task DllImport_InAPerOsHardwareLibrary_IsNotReported(string assembly)
     {
-        // A per-OS hardware assembly is part of its OS's implementation (CrossPlatformBoundary): DN0104 narrows the GPU and
-        // media libraries to it, so DN0008 must accept its P/Invoke.
+        // A per-OS hardware or native-owner assembly is part of its OS's implementation (CrossPlatformBoundary): DN0104
+        // narrows the GPU and media libraries to the hardware assembly and the native owner table confines each library to
+        // its owner, so DN0008 must accept their P/Invoke.
         Assert.Empty(await AnalyzerRunner.RunAsync<InteropOnlyInCrossPlatformLibrariesAnalyzer>(DllImportSource, assembly));
     }
 
     [Fact]
     public async Task DllImport_InAnUnknownHardwareLikeLibrary_IsReported()
     {
-        // The set is exact: only the three per-OS hardware assemblies qualify.
+        // The set is exact: only the per-OS hardware assemblies and the created native-owner assemblies qualify.
         Assert.Single(await AnalyzerRunner.RunAsync<InteropOnlyInCrossPlatformLibrariesAnalyzer>(DllImportSource, "Denice.CrossPlatform.Hardware"));
     }
 

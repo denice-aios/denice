@@ -1067,9 +1067,10 @@ jobs:
   # OS AND CPU ... no cross-architecture pooling"). One leg per target merges ONLY that target's reports (plus approved
   # hardware coverage for the same target and exact source tree, when one exists) and reports each gated assembly as
   # PASS or FAIL against its floor, on every branch: aggregate and osx-arm64 75%; osx-x64 60.47%, Windows 55% and Linux 40% (temporary
-  # floors, Tim 2026-11-29; restoring 75% per architecture is issues #20 and #19). The macOS hardware assembly
-  # (Denice.CrossPlatform.MacOS.Hardware, the GPU/video-encode adapters) is gated at 75% on osx-arm64, whose run has a GPU; on
-  # osx-x64 (no GPU tests) it is reported as NOT COUNTED with its coverable line count.
+  # floors, Tim 2026-11-29; restoring 75% per architecture is issues #20 and #19). The macOS device-backed assemblies
+  # (Denice.CrossPlatform.MacOS.Hardware, the GPU/video-encode adapters, and Denice.CrossPlatform.MacOS.Native, the
+  # Objective-C runtime, Core Foundation and native-memory owners) are each gated at 75% on osx-arm64, whose run has a GPU;
+  # on osx-x64 (no GPU tests) each is reported as NOT COUNTED with its coverable line count.
   coverage:
     needs: [version, macos, windows, linux, target-tests]
     if: always() && github.event.action != 'labeled' && needs.version.result == 'success'

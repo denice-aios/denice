@@ -46,6 +46,14 @@ internal static class CrossPlatformBoundary
     /// created yet; named so DN0104's Windows profile can be switched on without touching this set).</summary>
     internal const string WindowsHardwareName = WindowsName + HardwareSuffix;
 
+    /// <summary>The suffix of a <c>*.Native</c> assembly — the only kind of assembly where unsafe code may live, and only
+    /// inside a native owner class the <see cref="NativeOwners"/> table names (DN0105). Spelled once here.</summary>
+    internal const string NativeSuffix = ".Native";
+
+    /// <summary>The exact assembly name of the macOS native-owner assembly — <c>Denice.CrossPlatform.MacOS.Native</c>: the
+    /// Objective-C runtime, Core Foundation and native-buffer owners, the only macOS home of unsafe code (DN0105).</summary>
+    internal const string MacOsNativeName = MacOsName + NativeSuffix;
+
     /// <summary>
     /// The cached <c>Compilation</c>-level gate for the three per-OS implementation libraries — the single adapter
     /// that pulls a compilation's assembly name and calls <see cref="IsPerOsImplementationAssembly"/>. Owned here,
@@ -59,37 +67,43 @@ internal static class CrossPlatformBoundary
         compilation => IsPerOsImplementationAssembly(compilation.AssemblyName);
 
     /// <summary>
-    /// Each per-OS hardware assembly mapped to the per-OS implementation library it serves — the one owner of "which OS is
-    /// this hardware assembly's". A hardware assembly is part of its OS's implementation: native interop and OS-specific
-    /// code are permitted there exactly as in the per-OS library (DN0008, DN0009/DN0037, DN0101), and DN0104 narrows the
-    /// GPU/media native calls to it.
+    /// The exact assembly names of the three per-OS implementation libraries themselves — <c>.MacOS</c>, <c>.Linux</c> and
+    /// <c>.Windows</c>, without their <c>.Hardware</c> and <c>.Native</c> assemblies. Only these still hold the
+    /// <see cref="DesktopNativeInterop"/> lists; a <c>.Hardware</c> or <c>.Native</c> assembly inherits none of them.
     /// </summary>
-    private static readonly ImmutableDictionary<string, string> HardwareAssemblyOs = ImmutableDictionary.CreateRange(
+    private static readonly ImmutableHashSet<string> OsLibraryNames = ImmutableHashSet.Create(
         StringComparer.Ordinal,
-        new[]
-        {
-            new KeyValuePair<string, string>(MacOsHardwareName, MacOsName),
-            new KeyValuePair<string, string>(LinuxHardwareName, LinuxName),
-            new KeyValuePair<string, string>(WindowsHardwareName, WindowsName),
-        });
+        MacOsName,
+        LinuxName,
+        WindowsName);
+
+    /// <summary>
+    /// The exact assembly names of the per-OS <c>.Hardware</c> assemblies (the GPU, GPU-window and video-encode owners,
+    /// DN0104) and the created <c>.Native</c> assemblies (the non-GPU native owners, the only home of unsafe code, DN0105).
+    /// Each is part of its OS's implementation, so DN0008 and DN0009/DN0037 treat it as a platform assembly; what native
+    /// code it may hold is the native owner table's decision, not an inherited list.
+    /// </summary>
+    private static readonly ImmutableHashSet<string> OwnerAssemblyNames = ImmutableHashSet.Create(
+        StringComparer.Ordinal,
+        MacOsHardwareName,
+        LinuxHardwareName,
+        WindowsHardwareName,
+        MacOsNativeName);
 
     /// <summary>
     /// The exact assembly names of the platform libraries where native interop and platform-specific code are permitted:
     /// the <c>Denice.CrossPlatform</c> contract assembly, its per-OS <c>.MacOS</c>, <c>.Linux</c>, and <c>.Windows</c>
-    /// implementations, and each OS's <c>.Hardware</c> assembly. The set is matched exactly — a sibling such as
+    /// implementations, and each OS's <c>.Hardware</c> and created <c>.Native</c> assembly. The set is matched exactly — a sibling such as
     /// <c>Denice.CrossPlatform.Tests</c> is deliberately NOT a member and stays subject to the rules.
     /// </summary>
     private static readonly ImmutableHashSet<string> PlatformAssemblyNames = ImmutableHashSet.Create(
         StringComparer.Ordinal,
-        RootName,
-        MacOsName,
-        LinuxName,
-        WindowsName).Union(HardwareAssemblyOs.Keys);
+        RootName).Union(OsLibraryNames).Union(OwnerAssemblyNames);
 
     /// <summary>
     /// The exact assembly names of the three per-OS implementation libraries — <c>.MacOS</c>, <c>.Linux</c>, and
-    /// <c>.Windows</c>, each with its <c>.Hardware</c> assembly — WITHOUT the core <c>Denice.CrossPlatform</c> contract
-    /// assembly. A hardware assembly has no <c>PlatformServices</c>, so DN0029 bans every reach into it. DN0029 uses this to gate
+    /// <c>.Windows</c>, each with its <c>.Hardware</c> and created <c>.Native</c> assembly — WITHOUT the core <c>Denice.CrossPlatform</c> contract
+    /// assembly. A hardware or native-owner assembly has no <c>PlatformServices</c>, so DN0029 bans every reach into it. DN0029 uses this to gate
     /// a call from <c>Denice.Boundaries</c> into a per-OS assembly (allowed only as <c>PlatformServices.Create()</c>),
     /// which is a different door from DN0023's call into the core assembly. Derived from
     /// <see cref="PlatformAssemblyNames"/> by removing the core assembly, so the per-OS suffixes are spelled once.
@@ -125,32 +139,23 @@ internal static class CrossPlatformBoundary
     }
 
     /// <summary>
-    /// Gets the per-OS implementation library an assembly belongs to: the library itself for <c>.MacOS</c>/<c>.Linux</c>/
-    /// <c>.Windows</c>, the served library for a <c>.Hardware</c> assembly, and <see langword="null"/> for anything else. The
-    /// rules that grant per-OS allowances key on this, so a hardware assembly inherits its OS's allowances by construction.
+    /// Gets a value indicating whether <paramref name="assemblyName"/> is one of the three per-OS implementation libraries
+    /// themselves (<c>.MacOS</c>/<c>.Linux</c>/<c>.Windows</c>), excluding their <c>.Hardware</c> and <c>.Native</c>
+    /// assemblies.
     /// </summary>
     /// <param name="assemblyName">The assembly name to test.</param>
-    /// <returns>The per-OS implementation library name, or <see langword="null"/>.</returns>
-    internal static string? OperatingSystemOf(string? assemblyName)
-    {
-        if (assemblyName is null)
-        {
-            return null;
-        }
+    /// <returns><see langword="true"/> when the assembly is exactly one of the three per-OS libraries.</returns>
+    internal static bool IsOsLibrary(string? assemblyName) =>
+        assemblyName is not null && OsLibraryNames.Contains(assemblyName);
 
-        if (HardwareAssemblyOs.TryGetValue(assemblyName, out string? os))
-        {
-            return os;
-        }
-
-        return PerOsImplementationAssemblyNames.Contains(assemblyName) ? assemblyName : null;
-    }
-
-    /// <summary>Gets a value indicating whether <paramref name="assemblyName"/> is a per-OS <c>.Hardware</c> assembly.</summary>
+    /// <summary>
+    /// Gets a value indicating whether <paramref name="assemblyName"/> is a <c>*.Native</c> assembly — the only kind of
+    /// assembly where DN0105 lets unsafe code live, and only inside a native owner class.
+    /// </summary>
     /// <param name="assemblyName">The assembly name to test.</param>
-    /// <returns><see langword="true"/> when the assembly is one of the per-OS hardware assemblies.</returns>
-    internal static bool IsHardwareAssembly(string? assemblyName) =>
-        assemblyName is not null && HardwareAssemblyOs.ContainsKey(assemblyName);
+    /// <returns><see langword="true"/> when the assembly name ends in <c>.Native</c>.</returns>
+    internal static bool IsNativeAssembly(string? assemblyName) =>
+        assemblyName is not null && assemblyName.EndsWith(NativeSuffix, StringComparison.Ordinal);
 
     /// <summary>
     /// Gets a value indicating whether <paramref name="assemblyName"/> is the CORE

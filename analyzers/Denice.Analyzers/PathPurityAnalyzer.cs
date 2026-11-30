@@ -105,7 +105,7 @@ public sealed class PathPurityAnalyzer : DiagnosticAnalyzer
         // The three reused impure members are legal only inside their single owner — the same OwnerClass.IsOwner
         // conjunction (implements the owning interface AND compiles into the owner assembly) DN0011 applies. Every
         // other impure member has no owner and is banned everywhere (default-deny).
-        if (ResolveImpureOwner(member) is { } owned && OwnerClass.IsOwner(context, owned.Owners, owned.Gate))
+        if (ResolveImpureOwner(member) is { } owned && OwnerClass.IsOwnerOfAny(context, owned.Rows))
         {
             return;
         }

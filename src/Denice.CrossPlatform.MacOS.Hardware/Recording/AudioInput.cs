@@ -1,5 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using Denice.CrossPlatform.MacOS.Native;
+
 namespace Denice.CrossPlatform.MacOS.Hardware.Recording;
 
 /// <summary>
@@ -8,19 +10,20 @@ namespace Denice.CrossPlatform.MacOS.Hardware.Recording;
 /// </summary>
 internal sealed class AudioInput : IAudioInput
 {
-    private readonly RetainedHandle _input;
+    private static readonly IObjectiveCRuntime Runtime = ObjectiveCRuntime.Shared;
+    private readonly RetainedObject _input;
 
     // Private constructor (Wall 1): only the writer that adds the input constructs it.
-    private AudioInput(RetainedHandle input) => _input = input;
+    private AudioInput(RetainedObject input) => _input = input;
 
     /// <inheritdoc />
-    public bool IsReady => VideoNative.BoolMessage(_input, VideoNative.Selector("isReadyForMoreMediaData")) != 0;
+    public bool IsReady => Runtime.SendBool(_input, Runtime.Selector("isReadyForMoreMediaData"));
 
     /// <inheritdoc />
-    public bool Append(nint sampleBuffer) => VideoNative.BoolArgument(_input, VideoNative.Selector("appendSampleBuffer:"), sampleBuffer) != 0;
+    public bool Append(nint sampleBuffer) => Runtime.SendBool(_input, Runtime.Selector("appendSampleBuffer:"), sampleBuffer);
 
     /// <inheritdoc />
-    public void Finish() => _ = VideoNative.Send(_input, "markAsFinished");
+    public void Finish() => _ = Runtime.Call(_input, "markAsFinished");
 
     /// <inheritdoc />
     public void Dispose() => _input.Dispose();
@@ -28,5 +31,5 @@ internal sealed class AudioInput : IAudioInput
     /// <summary>Takes ownership of an input the writer accepted.</summary>
     /// <param name="input">The retained input.</param>
     /// <returns>The input, as its interface.</returns>
-    internal static IAudioInput Own(RetainedHandle input) => new AudioInput(input);
+    internal static IAudioInput Own(RetainedObject input) => new AudioInput(input);
 }
