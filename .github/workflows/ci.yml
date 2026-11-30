@@ -45,6 +45,9 @@ on:
   # merge makes).
   merge_group:
     types: [checks_requested]
+  # On-demand Windows GPU proof (Tim, 2026-11-30, the Azure T4 runner): runs ONLY gpu-windows, building the hardware
+  # fixtures from the dispatched ref, starting the VM, running them on it and deallocating it. Every other job skips.
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -71,7 +74,7 @@ env:
 
 jobs:
   version:
-    if: github.event.action != 'labeled'
+    if: github.event.action != 'labeled' && github.event_name != 'workflow_dispatch'
     runs-on: ubuntu-latest
     outputs:
       day: ${{ steps.id.outputs.day }}
@@ -1205,8 +1208,8 @@ jobs:
   # The single check branch protection requires. It goes green only if every OS job, both target-test legs and every
   # per-target coverage leg succeeded — a skipped or failed job cannot green it.
   gate:
-    needs: [macos, windows, linux, target-tests, coverage, gpu-linux]
-    if: always() && github.event.action != 'labeled'
+    needs: [macos, windows, linux, target-tests, coverage, gpu-linux, gpu-windows]
+    if: always() && github.event.action != 'labeled' && github.event_name != 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
       - name: Assert every OS job, target-test leg and per-target coverage leg succeeded, and the stage's GPU checks
@@ -1214,10 +1217,14 @@ jobs:
         # dev Windows GPU; main ALL GPU. Until hardware exists (Tim, 2026-11-29: "PULL GPU tests back to only osx-arm and
         # linux-x64 until we have hardware"), a target with GPU hardware is required and a target without it is reported
         # as NOT RUN: never a pass, and not blocking. osx-arm64's GPU tests run in its ordinary macos leg on every branch.
+        # win-x64 (Tim, 2026-11-30: the Azure T4 VM, proven by dispatch runs on PR #50) is required on dev and main: the
+        # gpu-windows job must succeed and report more than 0 GpuHardware tests passed. win-arm64 has no GPU hardware.
         env:
           STAGE: ${{ (github.base_ref == 'main' || github.ref == 'refs/heads/main' || github.event.merge_group.base_ref == 'refs/heads/main') && 'main' || ((github.base_ref == 'dev' || github.ref == 'refs/heads/dev' || github.event.merge_group.base_ref == 'refs/heads/dev') && 'dev' || ((github.base_ref == 'fast' || github.ref == 'refs/heads/fast' || github.event.merge_group.base_ref == 'refs/heads/fast') && 'fast' || 'working')) }}
           GPU_LINUX: ${{ needs.gpu-linux.result }}
           GPU_OSX_ARM64: ${{ needs.macos.outputs.gpu_tests_osx_arm64 }}
+          GPU_WINDOWS: ${{ needs.gpu-windows.result }}
+          GPU_WIN_X64: ${{ needs.gpu-windows.outputs.gpu_tests_win_x64 }}
         run: |
           echo "macos=${{ needs.macos.result }} windows=${{ needs.windows.result }} linux=${{ needs.linux.result }} target-tests=${{ needs.target-tests.result }} coverage=${{ needs.coverage.result }} gpu-linux=$GPU_LINUX stage=$STAGE"
           # Each required result fails the step on its own: under `bash -e` a failure inside an && chain is ignored
@@ -1227,6 +1234,10 @@ jobs:
             [ "${result#*=}" = success ] || { echo "::error::${result%%=*} did not succeed (${result#*=})"; exit 1; }
           done
           pass() { echo "- $1: PASS ($2)" >> "$GITHUB_STEP_SUMMARY"; }
+          # A target's GPU check counts only if it executed GpuHardware tests: its reported count is a number above 0.
+          require_gpu_tests() {
+            [[ "$2" =~ ^[0-9]+$ ]] && [ "$2" -gt 0 ] || { echo "::error::$1 executed no GpuHardware tests (count '$2')"; exit 1; }
+          }
           not_run() {
             echo "- $1: **NOT RUN: no GPU hardware** (not a pass)" >> "$GITHUB_STEP_SUMMARY"
             echo "::warning title=$1 GPU not run::No $1 GPU hardware exists yet; its GPU tests did not run (not a pass)."
@@ -1241,11 +1252,13 @@ jobs:
           for t in $targets; do
             case "$t" in
               osx-arm64) # required: the macos job above, and its osx-arm64 leg must have executed GpuHardware tests
-                         [[ "$GPU_OSX_ARM64" =~ ^[0-9]+$ ]] && [ "$GPU_OSX_ARM64" -gt 0 ] \
-                           || { echo "::error::osx-arm64 executed no GpuHardware tests (count '$GPU_OSX_ARM64')"; exit 1; }
+                         require_gpu_tests "$t" "$GPU_OSX_ARM64"
                          pass "$t" "hosted Apple Silicon, $GPU_OSX_ARM64 GpuHardware tests executed in the macos job" ;;
               linux-x64) test "$GPU_LINUX" = success || { echo "::error::linux-x64 GPU tests did not pass ($GPU_LINUX)"; exit 1; }
                          pass "$t" "hosted NVIDIA T4" ;;
+              win-x64)   test "$GPU_WINDOWS" = success || { echo "::error::win-x64 GPU tests did not pass ($GPU_WINDOWS)"; exit 1; }
+                         require_gpu_tests "$t" "$GPU_WIN_X64"
+                         pass "$t" "Azure NVIDIA T4, $GPU_WIN_X64 GpuHardware tests executed" ;;
               *) not_run "$t" ;;
             esac
           done
@@ -1261,6 +1274,7 @@ jobs:
     permissions:
       contents: read
       actions: read
+      id-token: write   # GitHub requires every caller to grant what desktop-capability's windows-start/-stop request
     with:
       target: hosted-linux
       windows_check: application
@@ -1268,11 +1282,35 @@ jobs:
       build_run_id: ${{ format('{0}', github.run_id) }}
       stage: ${{ (github.base_ref == 'main' || github.ref == 'refs/heads/main' || github.event.merge_group.base_ref == 'refs/heads/main') && 'main' || 'fast' }}
 
+  # The Windows GPU check of the dev and main stages (Tim, 2026-11-25: dev Windows GPU; main ALL GPU; 2026-11-30: the
+  # Azure T4 VM, "a stopped T4 started per job"): every pull request into dev or main, merge group targeting them and push
+  # to them builds the win-x64 hardware fixtures from this run's source, starts the VM, runs them on its runner in a
+  # desktop session and deallocates it. A workflow_dispatch runs only this job, on the dispatched ref (the proof run).
+  # The gate requires it on dev and main, with more than 0 GpuHardware tests passed.
+  gpu-windows:
+    needs: version
+    if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || (needs.version.result == 'success' && github.event.action != 'labeled' && (github.base_ref == 'dev' || github.ref == 'refs/heads/dev' || github.event.merge_group.base_ref == 'refs/heads/dev' || github.base_ref == 'main' || github.ref == 'refs/heads/main' || github.event.merge_group.base_ref == 'refs/heads/main'))) }}
+    uses: ./.github/workflows/desktop-capability.yml
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+    # A called workflow's environment jobs see their environment's secrets (here windows-gpu's AZURE_*) only when the
+    # caller inherits secrets (run 46380955392: azure/login got empty client-id and tenant-id without it). Only the
+    # secrets a job references are sent to it.
+    secrets: inherit
+    with:
+      target: hosted-windows
+      windows_check: hardware-fixtures
+      linux_check: application
+      build_run_id: ${{ github.event_name == 'workflow_dispatch' && '0' || format('{0}', github.run_id) }}
+      stage: ${{ github.event_name != 'workflow_dispatch' && ((github.base_ref == 'main' || github.ref == 'refs/heads/main' || github.event.merge_group.base_ref == 'refs/heads/main') && 'main' || 'dev') || '' }}
+
   # The loader work's finish line (rust/REQUIREMENTS.md E2), as its own check (Tim, pkg-d4e90c3ce176 first-release:
   # "Publish pre-release"): it stays red, visible on every run, until every requirement row has proof; neither the
   # gate nor the release waits for it, because the release rows can only be proven from a published release.
   requirements:
-    if: github.event.action != 'labeled'
+    if: github.event.action != 'labeled' && github.event_name != 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1631,6 +1669,8 @@ jobs:
     permissions:
       contents: read
       actions: read
+      id-token: write   # GitHub requires every caller to grant what desktop-capability's windows-start/-stop request
+    secrets: inherit   # windows-gpu environment secrets for a hosted-windows/hosted-both target (see gpu-windows)
     with:
       target: ${{ vars.DENICE_GPU_PROOF_TARGET }}
       windows_check: hardware-fixtures
