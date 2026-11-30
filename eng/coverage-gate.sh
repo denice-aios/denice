@@ -10,7 +10,7 @@
 # enforces, on every branch and every stage (there are no branch-dependent exemptions):
 #   aggregate                          Engine + Denice.Runtime + Denice.Updates + Denice.CrossPlatform + Denice.Boundaries,
 #                                      at 75% line coverage.
-#   the per-OS implementation          Denice.CrossPlatform.MacOS at 75% (osx-arm64) and a temporary 50.61% floor
+#   the per-OS implementation          Denice.CrossPlatform.MacOS at 75% (osx-arm64) and a temporary 60.47% floor
 #                                      (osx-x64); Denice.CrossPlatform.Windows (win-*) at a temporary 55% floor;
 #                                      Denice.CrossPlatform.Linux (linux-*) at a temporary 40% floor.
 #   the per-OS hardware assembly       Denice.CrossPlatform.MacOS.Hardware (the GPU, GPU-window and video-encode
@@ -23,7 +23,9 @@
 # exemptions so numeric gates are enforced." Restoring 75% per architecture is tracked in issue #19 (Linux) and
 # issue #20 (Windows); each floor returns to 75% when its issue is resolved. osx-x64 (Tim, 2026-11-29): "Set osx-x64 to
 # 50.61% until we can fix the other problem": it runs on GitHub's hosted Intel Mac without the GPU tests, which measured
-# 50.61% (CI 46332182807); restoring 75% is issue #25.
+# 50.61% (CI 46332182807); restoring 75% is issue #25. Raised to 60.47%, the measured value once the GPU and encoder
+# native calls moved to Denice.CrossPlatform.MacOS.Hardware and the logic got unit tests (CI 46343285115; Tim,
+# 2026-11-30: "WE can move the floor with it").
 #
 # Target tag: every ordinary report must sit under TestResults/<rid>/ (Directory.Build.props puts each `dotnet test`
 # run there when DENICE_COVERAGE_TARGET=<rid> is set). A report with no such tag, or tagged with another target, is
@@ -72,7 +74,7 @@ done
 HARDWARE="" HARDWARE_MIN=$MIN HARDWARE_COUNTED=no
 case "$TARGET" in
   osx-arm64) PER_OS=Denice.CrossPlatform.MacOS; PER_OS_MIN=$MIN; HARDWARE=Denice.CrossPlatform.MacOS.Hardware; HARDWARE_COUNTED=yes ;;
-  osx-x64) PER_OS=Denice.CrossPlatform.MacOS; PER_OS_MIN=50.61; HARDWARE=Denice.CrossPlatform.MacOS.Hardware ;;
+  osx-x64) PER_OS=Denice.CrossPlatform.MacOS; PER_OS_MIN=60.47; HARDWARE=Denice.CrossPlatform.MacOS.Hardware ;;
   win-x64|win-arm64) PER_OS=Denice.CrossPlatform.Windows; PER_OS_MIN=55 ;;
   linux-x64|linux-arm64) PER_OS=Denice.CrossPlatform.Linux; PER_OS_MIN=40 ;;
   *) echo "::error::coverage-gate: unknown target '$TARGET'." >&2; usage ;;
@@ -280,7 +282,7 @@ import glob, json, os, sys, xml.etree.ElementTree as ET
 from decimal import Decimal
 
 work, min_pct, aggregate, target, per_os, per_os_min, use_hardware, hardware, hardware_min, hardware_counted = sys.argv[1:]
-min_pct, per_os_min, AGGREGATE = int(min_pct), Decimal(per_os_min), aggregate.split()  # exact: a floor may be 50.61
+min_pct, per_os_min, AGGREGATE = int(min_pct), Decimal(per_os_min), aggregate.split()  # exact: a floor may be fractional (60.47)
 hardware_min = Decimal(hardware_min)
 
 def load(name):
