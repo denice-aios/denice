@@ -13,8 +13,8 @@ namespace Denice.Analyzers;
 /// <c>IFileWriter</c>/<c>IDirectoryWriter</c>, and the <c>FileInfo</c>/<c>DirectoryInfo</c>/<c>FileSystemInfo</c>
 /// wrappers owned wholesale by <c>IFileInfo</c>/<c>IDirectoryInfo</c>/<c>IFileSystemInfo</c>), environment
 /// (<c>IEnvironment</c>), randomness (<c>IRandomGenerator</c>), console (<c>IConsole</c>),
-/// version reflection (<c>IBuildInfo</c>), process launching (<c>Process</c>/<c>ProcessStartInfo</c>, and <c>BaseStream</c> of
-/// the redirected standard streams, owned by the <c>IHelperProcess</c> class in the Linux implementation library), and the
+/// version reflection (<c>IBuildInfo</c>), process launching (<c>Process</c>/<c>ProcessStartInfo</c> and the text wrappers of
+/// the redirected standard streams, owned by the <c>IHelperProcess</c> class in the Linux implementation library and the <c>ITestProcess</c> class in Denice.TestHelpers), and the
 /// ownerless primitives banned everywhere (the stream/drive/watcher types). Every mapping lives once in <see cref="OwnedPrimitives"/>; a raw
 /// call is legal only in the class that implements the owning interface AND compiles into the owner assembly — the
 /// conjunction <see cref="OwnerClass.IsOwner"/> applies — so a class cannot self-grant by declaring the interface in
@@ -39,7 +39,7 @@ public sealed class RawPrimitiveOnlyInOwnerAnalyzer : DiagnosticAnalyzer
         category: Category,
         defaultSeverity: DiagnosticSeverity.Warning,
         isEnabledByDefault: true,
-        description: "A raw OS/CLR primitive — a System.IO filesystem type, System.Environment, a version-reflection read, System.Random/Guid.NewGuid/RandomNumberGenerator, System.Console, or a BouncyCastle Ed25519 type — is allowed only in the single class that implements its owning interface (IFileReader/IDirectoryEnumerator/IFileWriter/IDirectoryWriter, IFileInfo/IDirectoryInfo/IFileSystemInfo, IEnvironment, IRandomGenerator, IConsole, ISignatureService, IBuildInfo, and IHelperProcess for Process/ProcessStartInfo in the Linux implementation library only), compiled into the assembly where that owner lives — not merely somewhere in that assembly. Every other type reaches the primitive through the owned interface so the engine stays mockable. A primitive with no owner (the stream/drive/watcher types) is a build error everywhere; the OS-divergent static members are governed by DN0101.");
+        description: "A raw OS/CLR primitive — a System.IO filesystem type, System.Environment, a version-reflection read, System.Random/Guid.NewGuid/RandomNumberGenerator, System.Console, or a BouncyCastle Ed25519 type — is allowed only in the single class that implements its owning interface (IFileReader/IDirectoryEnumerator/IFileWriter/IDirectoryWriter, IFileInfo/IDirectoryInfo/IFileSystemInfo, IEnvironment, IRandomGenerator, IConsole, ISignatureService, IBuildInfo, and, for Process/ProcessStartInfo and their redirected-stream wrappers, IHelperProcess in the Linux implementation library or ITestProcess in Denice.TestHelpers), compiled into the assembly where that owner lives — not merely somewhere in that assembly. Every other type reaches the primitive through the owned interface so the engine stays mockable. A primitive with no owner (the stream/drive/watcher types) is a build error everywhere; the OS-divergent static members are governed by DN0101.");
 
     private static readonly ImmutableArray<DiagnosticDescriptor> SupportedRules = ImmutableArray.Create(Rule);
 

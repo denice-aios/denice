@@ -1,7 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using Denice.Desktop.Recording;
-using Denice.TestHelpers;
+using Microsoft.Extensions.Time.Testing;
 using Xunit;
 
 namespace Denice.CrossPlatform.Tests;
@@ -24,7 +24,7 @@ public sealed class AudioTrackTests
     private readonly AudioTrack _track;
 
     /// <summary>Initializes a new instance of the <see cref="AudioTrackTests"/> class.</summary>
-    public AudioTrackTests() => _track = AudioTrack.Create(_input, SystemServicesBuilder.Real().Build().Clock);
+    public AudioTrackTests() => _track = AudioTrack.Create(_input, new FakeTimeProvider());
 
     [Fact]
     public void Append_InterleavesThePlanarChannelsAndWritesThePacketAtItsPosition()

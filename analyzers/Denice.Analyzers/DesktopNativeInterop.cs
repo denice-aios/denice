@@ -19,8 +19,8 @@ internal static class DesktopNativeInterop
     /// <returns>Whether the bounded desktop media exemption applies.</returns>
     internal static bool IsAllowed(OperationAnalysisContext context, ISymbol member, INamedTypeSymbol type)
     {
-        // Only the three per-OS libraries hold these lists; a .Hardware or .Native assembly inherits none of them; its
-        // native code is confined by the native owner table instead (NativeOwnerRollout).
+        // Only the per-OS libraries (and the shared .Posix one) hold these lists; a .Hardware or .Native assembly inherits
+        // none of them; its native code is confined by the native owner table instead (NativeOwnerRollout).
         string assembly = context.Compilation.AssemblyName ?? string.Empty;
         if (!CrossPlatformBoundary.IsOsLibrary(assembly))
         {

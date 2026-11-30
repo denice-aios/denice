@@ -33,6 +33,19 @@
     <RunSettingsFilePath />
   </PropertyGroup>
 
+  <!-- coverlet's in-process collector (.runsettings, issue #30) is named by a relative codebase, which the test host looks
+       for only beside the test assembly. coverlet.collector copies its files there only on publish, so an ordinary build
+       copies the two the in-process collector needs (coverlet.collector.dll and its coverlet.core.dll) from the package.
+       Without them the in-process collector never loads, every hits file is written by the exiting test host while the
+       out-of-process collector reads it, and on Windows a project's whole report is lost (CI run 46392341804). -->
+  <ItemGroup>
+    <PackageReference Update="coverlet.collector" GeneratePathProperty="true" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(Pkgcoverlet_collector)' != ''">
+    <None Include="$(Pkgcoverlet_collector)/build/net6.0/coverlet.collector.dll;$(Pkgcoverlet_collector)/build/net6.0/coverlet.core.dll"
+          CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="Never" Visible="false" />
+  </ItemGroup>
+
   <!--
     Stamp the two version forms (decisions 15-17) after the id is resolved, before the SDK turns them into
     assembly attributes.

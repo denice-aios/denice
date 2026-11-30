@@ -9,8 +9,8 @@ using Microsoft.CodeAnalysis.Diagnostics;
 namespace Denice.Analyzers.Tests;
 
 /// <summary>
-/// The fixture native owner table the native-owner tests run the analyzers against (the production table has no rows
-/// until the per-OS owners land), and the source scaffolding that declares its owner interfaces. Every row is gated to
+/// The fixture native owner table the native-owner tests run the analyzers against (the production table holds only the
+/// shared POSIX libc row until the per-OS owners land), and the source scaffolding that declares its owner interfaces. Every row is gated to
 /// the Linux <c>*.Native</c> assembly except <c>IPlatformSystem</c>, gated to an ordinary enforced assembly so the tests
 /// can tell "owner class" from "owner class in a *.Native assembly".
 /// </summary>

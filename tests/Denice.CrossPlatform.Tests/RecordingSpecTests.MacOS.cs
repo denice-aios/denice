@@ -15,6 +15,10 @@ public sealed class RecordingSpecTests : IDisposable
     private static readonly float[] ExpectedFirstSamples = [0.1f, 0.2f, 0.3f, 0.4f];
 
     private readonly ISystemServices _services = SystemServicesBuilder.Real().Build();
+
+    // The recorder's drain polls end at once on a clock that stands still, so its five-second give-up never passes while
+    // the encoder works; only the GpuHardware leg below measures real time.
+    private readonly InstantWaitClock _clock = InstantWaitClock.Create();
     private readonly string _directory;
     private readonly ITestOutputHelper _output;
 
@@ -39,7 +43,7 @@ public sealed class RecordingSpecTests : IDisposable
     public void EmptyRecordingCannotReportSuccessfulFinalization()
     {
         RecordingPipeline pipeline = RecordingPipeline.Create();
-        _ = pipeline.Start(_services.Clock, () => MacVideoEncoder.Create(Path.Combine(_directory, "empty.mp4"), 64, 64, _ => { }), _ => { });
+        _ = pipeline.Start(_clock, () => MacVideoEncoder.Create(Path.Combine(_directory, "empty.mp4"), 64, 64, _ => { }), _ => { });
 
         pipeline.Finish();
 
@@ -55,7 +59,7 @@ public sealed class RecordingSpecTests : IDisposable
         {
             RecordingPipeline pipeline = RecordingPipeline.Create();
             nint bgra = video.AddrOfPinnedObject();
-            _ = pipeline.Start(_services.Clock, () => MacVideoEncoder.Create(Path.Combine(_directory, "held-gap.mp4"), 64, 64, buffer => buffer.CopyFrom(bgra, 64 * 4)), _ => { });
+            _ = pipeline.Start(_clock, () => MacVideoEncoder.Create(Path.Combine(_directory, "held-gap.mp4"), 64, 64, buffer => buffer.CopyFrom(bgra, 64 * 4)), _ => { });
             pipeline.RecordFrame(0);
             pipeline.RecordFrame(600);
             Assert.Equal(1, pipeline.AcceptedFrames);

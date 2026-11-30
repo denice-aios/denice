@@ -6,7 +6,7 @@ using System.Text;
 using Denice.CrossPlatform.Windows.Browser;
 using Denice.CrossPlatform.Windows.Recording;
 using Denice.Desktop.Recording;
-using Denice.TestHelpers;
+using Microsoft.Extensions.Time.Testing;
 using Xunit;
 
 namespace Denice.CrossPlatform.Tests;
@@ -164,7 +164,7 @@ public sealed class WindowsAudioPureTests
         var writes = new List<(int Frames, long Position, bool Silent)>();
         int ends = 0;
         var input = WindowsAudioInput.Create((samples, frames, position) => writes.Add((frames, position, samples.Take(frames * 2).All(sample => sample == 0))), () => ends++);
-        var track = AudioTrack.Create(input, SystemServicesBuilder.Real().Build().Clock);
+        var track = AudioTrack.Create(input, new FakeTimeProvider());
 
         // Beyond one drain's eight blocks: the shared track keeps the packet until a later drain reaches its position.
         Append(track, frames: 480, position: 10_000, level: 0.5f);
