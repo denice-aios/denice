@@ -51,7 +51,7 @@ internal static class DesktopNativeInterop
             return false;
         }
 
-        string entryPoint = EntryPointOf(method, import);
+        string entryPoint = PInvoke.EntryPointOf(method, import);
         if (IsBrowserAudioImport(area, assembly, library, entryPoint)
             || IsLinuxBrowserAudioImport(area, assembly, library, entryPoint)
             || IsAudioRedirectionProofImport(context, area, assembly, library, entryPoint))
@@ -73,19 +73,6 @@ internal static class DesktopNativeInterop
             && ((library is "/usr/lib/libSystem.B.dylib" && entryPoint is "memmove")
                 || library is "/usr/lib/libobjc.A.dylib"
                 || IsAppleFramework(library));
-    }
-
-    private static string EntryPointOf(IMethodSymbol method, AttributeData import)
-    {
-        foreach (var argument in import.NamedArguments)
-        {
-            if (argument.Key is "EntryPoint" && argument.Value.Value is string name)
-            {
-                return name;
-            }
-        }
-
-        return method.Name;
     }
 
     // Browser-audio allowance: approved for the proof by document-0b78de34…; widened to the normal build by the browser audio

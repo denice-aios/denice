@@ -22,7 +22,10 @@ namespace Denice.Analyzers;
 /// (<c>File</c>/<c>Directory.CreateSymbolicLink</c>, <c>File</c>/<c>Directory.ResolveLinkTarget</c>), <c>Marshal</c>,
 /// and filesystem or unclassified P/Invoke calls (including the native case-sensitivity query). Known desktop
 /// graphics/media interop is separately confined by <see cref="DesktopNativeInterop"/> to the per-OS capability
-/// namespaces and a fixed native-library list; it does not grant filesystem ownership. The NATIVE-interop half
+/// namespaces and a fixed native-library list; it does not grant filesystem ownership. Wherever
+/// <see cref="NativeOwnerRollout"/> enforces the native owner table (every assembly with no native code today), the
+/// native half is instead the table's policy, <see cref="NativeOwnerRule"/>: each of the six native-use shapes is legal
+/// only inside its library's owner class, in that owner's assembly; the per-OS assemblies switch over as their owners land. The NATIVE-interop half
 /// — <c>Marshal</c> and a P/Invoke call site — is recognized through the one <see cref="NativeInteropUse"/> detector. DN0101's shared File/Directory owner
 /// identity (<c>ContractInterfaces.PlatformFileSystem</c>, used by DN0020) is untouched. The interface owner is
 /// resolved structurally (the enclosing type's implemented interfaces), paired with the platform-library assembly
@@ -60,7 +63,35 @@ public sealed class OsDivergentFilesystemOnlyInCrossPlatformAnalyzer : Diagnosti
         isEnabledByDefault: true,
         description: "An OS-divergent filesystem call — a Unix-mode or symlink member, Marshal, or a native P/Invoke call site — is allowed only in the one per-OS class that implements Denice.Abstractions.Contracts.IPlatformFileSystem, compiled into one of the three per-OS implementation libraries (Denice.CrossPlatform.MacOS/.Linux/.Windows) — not the core Denice.CrossPlatform contract assembly, not merely somewhere in a platform assembly, and NOT in the shared helper PlatformFileSystemShared (ag0101-one-owner-per-os), which must make zero raw divergent calls. Every other type reaches OS-divergent behavior through IPlatformFileSystem; the OS-uniform filesystem members are governed by DN0011.");
 
-    private static readonly ImmutableArray<DiagnosticDescriptor> SupportedRules = ImmutableArray.Create(Rule);
+    // The native owner table's diagnostic (core-layering design §2), reported under the same id wherever
+    // NativeOwnerRollout enforces the table in place of DesktopNativeInterop.
+    private static readonly DiagnosticDescriptor NativeOwnerDescriptor = new(
+        id: DiagnosticId,
+        title: "Native code must live only in its library's owner class",
+        messageFormat: "Native use '{0}' is outside {1}; each native library has one owner interface in one assembly, and only that owner class may use it",
+        category: Category,
+        defaultSeverity: DiagnosticSeverity.Warning,
+        isEnabledByDefault: true,
+        description: "Each native library (or, for an umbrella OS library, each symbol family) maps to one owner interface in one assembly in the native owner table, and only the class implementing that interface, compiled into that assembly, may use it. Six shapes are confined: a P/Invoke declaration or call (to the owner of its library and entry point), a Marshal member, any NativeLibrary member (a Load must name the owner's own library as a constant unless the owner's row loads a packaged library), a function-pointer invocation, the address of an [UnmanagedCallersOnly] method, and a ComWrappers creation (each inside a native owner class).");
+
+    private static readonly ImmutableArray<DiagnosticDescriptor> SupportedRules = ImmutableArray.Create(Rule, NativeOwnerDescriptor);
+
+    private readonly NativeOwnerRule nativeOwners;
+
+    /// <summary>Initializes a new instance of the <see cref="OsDivergentFilesystemOnlyInCrossPlatformAnalyzer"/> class
+    /// over the production native owner table.</summary>
+    public OsDivergentFilesystemOnlyInCrossPlatformAnalyzer()
+        : this(NativeOwners.Table)
+    {
+    }
+
+    /// <summary>Initializes a new instance of the <see cref="OsDivergentFilesystemOnlyInCrossPlatformAnalyzer"/> class
+    /// over <paramref name="table"/>, so the native owner policy can be exercised against a fixture table.</summary>
+    /// <param name="table">The native owner table.</param>
+    internal OsDivergentFilesystemOnlyInCrossPlatformAnalyzer(NativeOwnerTable table)
+    {
+        nativeOwners = new NativeOwnerRule(table, NativeOwnerDescriptor);
+    }
 
     /// <inheritdoc />
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => SupportedRules;
@@ -73,9 +104,12 @@ public sealed class OsDivergentFilesystemOnlyInCrossPlatformAnalyzer : Diagnosti
             throw new ArgumentNullException(nameof(context));
         }
 
-        context.ConfigureGeneratedCodeAnalysis(GeneratedCodeAnalysisFlags.None);
+        // Generated code is analyzed only so the native owner table sees a [LibraryImport] declaration, whose partial
+        // method the generator marks as generated; every operation callback skips generated code itself, exactly as
+        // GeneratedCodeAnalysisFlags.None did.
+        context.ConfigureGeneratedCodeAnalysis(GeneratedCodeAnalysisFlags.Analyze);
         context.EnableConcurrentExecution();
-        context.RegisterCompilationStartAction(context => MemberUseScanner.Register(context, Inspect));
+        context.RegisterCompilationStartAction(OnCompilationStart);
     }
 
     private static void Inspect(OperationAnalysisContext context, ISymbol member, INamedTypeSymbol type)
@@ -85,7 +119,7 @@ public sealed class OsDivergentFilesystemOnlyInCrossPlatformAnalyzer : Diagnosti
         // (one-owner-class-per-primitive, ag0101-one-owner-per-os). There is no shared-helper carve-out —
         // PlatformFileSystemShared is NOT exempt — so a raw divergent call anywhere else, including a sibling class in
         // the same platform assembly, is RED.
-        if (IsFilesystemOwnerClass(context))
+        if (context.IsGeneratedCode || IsFilesystemOwnerClass(context))
         {
             return;
         }
@@ -100,6 +134,22 @@ public sealed class OsDivergentFilesystemOnlyInCrossPlatformAnalyzer : Diagnosti
             return;
         }
 
+        ReportDivergentMember(context, member, type);
+    }
+
+    // The File/Directory half alone, for a compilation where the native owner table governs every native use.
+    private static void InspectDivergentMember(OperationAnalysisContext context, ISymbol member, INamedTypeSymbol type)
+    {
+        if (context.IsGeneratedCode || IsFilesystemOwnerClass(context))
+        {
+            return;
+        }
+
+        ReportDivergentMember(context, member, type);
+    }
+
+    private static void ReportDivergentMember(OperationAnalysisContext context, ISymbol member, INamedTypeSymbol type)
+    {
         // The OS-divergent STATIC symlink and Unix-mode members on File/Directory (CreateSymbolicLink,
         // ResolveLinkTarget, Get/SetUnixFileMode). This ban is FILESYSTEM-owner-only. The *Info construction and the *Info instance members (LinkTarget, UnixFileMode) are no longer this
         // rule's: they are owned wholesale by the wrapper interfaces under DN0011 (fileinfo-abstraction-stays-in-ag0011).
@@ -125,5 +175,19 @@ public sealed class OsDivergentFilesystemOnlyInCrossPlatformAnalyzer : Diagnosti
     {
         context.ReportDiagnostic(Diagnostic.Create(
             Rule, context.Operation.Syntax.GetLocation(), MemberUseScanner.Describe(member, type)));
+    }
+
+    private void OnCompilationStart(CompilationStartAnalysisContext context)
+    {
+        // Where the native owner table is enforced, it governs every native use and this rule keeps only its
+        // File/Directory half; elsewhere the native half stays the filesystem owner plus DesktopNativeInterop.
+        if (NativeOwnerRollout.IsEnforcedIn(context.Compilation))
+        {
+            MemberUseScanner.Register(context, InspectDivergentMember);
+            nativeOwners.Register(context);
+            return;
+        }
+
+        MemberUseScanner.Register(context, Inspect);
     }
 }
