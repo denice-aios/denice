@@ -5,7 +5,7 @@ using System.Threading.Channels;
 using Denice.Abstractions.Contracts;
 using Denice.CrossPlatform.Browser;
 using Denice.CrossPlatform.MacOS.Browser;
-using Denice.Tests;
+using Denice.TestHelpers;
 using Microsoft.Extensions.Time.Testing;
 using Xunit;
 using static Denice.CrossPlatform.Tests.MixerHarness;
