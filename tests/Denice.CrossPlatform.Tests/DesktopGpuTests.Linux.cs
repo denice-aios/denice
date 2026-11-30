@@ -26,6 +26,18 @@ public sealed partial class DesktopGpuTests
 {
     private const string CefImportScenario = "cef-import";
     private const string DesktopRecordingScenario = "desktop-recording";
+    private const string BrowserAudioScenarioName = "browser-audio";
+
+    /// <summary>Selects the software-graphics browser host (<see cref="SoftwareGraphicsChromiumHost"/>) for the scenario it prefixes.</summary>
+    private const string SoftwareGraphicsPrefix = "software-";
+
+    /// <summary>
+    /// The browser-audio page: a click plays a 0.4 s 440 Hz tone through an AudioContext, which Chromium opens as a
+    /// PulseAudio playback stream that DENICE redirects into the browser mixer.
+    /// </summary>
+    private const string TonePage = "<html><body style='margin:0'><button style='width:150px;height:80px' onclick='tone(440)'>Audio</button><script>"
+        + "function tone(f){const c=new AudioContext({sampleRate:48000});const o=c.createOscillator();const g=c.createGain();g.gain.value=0.25;o.frequency.value=f;o.connect(g).connect(c.destination);o.start();o.stop(c.currentTime+0.4);o.onended=()=>setTimeout(()=>c.close(),200);}"
+        + "</script></body></html>";
 
     /// <summary>The local debugging port the recording scenario uses to start the page's ramps with a user gesture.</summary>
     private const int RecordingDebugPort = 9225;
@@ -164,6 +176,26 @@ public sealed partial class DesktopGpuTests
         Assert.NotEmpty(services.FileSystem.GetFileReader().ReadAllBytes(path));
     }
 
+    /// <summary>
+    /// The browser fixtures with Chromium rendering through SwiftShader (<see cref="SoftwareGraphicsChromiumHost"/>), for the
+    /// hosted Linux legs, which have no GPU: the CEF frame import, the redirected browser audio, and page speech through a
+    /// desktop run that records nothing.
+    /// </summary>
+    /// <param name="scenario">The fixture scenario.</param>
+    /// <returns>The fixture run.</returns>
+    [Theory]
+    [Trait("Category", "SoftwareGraphics")]
+    [InlineData(CefImportScenario)]
+    [InlineData(BrowserAudioScenarioName)]
+    [InlineData(SpeechRecoveryScenario)]
+    public async Task BrowserFixtureCompletesWithSoftwareGraphics(string scenario)
+    {
+        ISystemServices services = SystemServicesBuilder.Real().Build();
+        string directory = Path.Combine(services.Environment.GetBaseDirectory(), "software-fixture-output", scenario);
+        int exitCode = await FixtureChildProcess.RunAsync(services, _output, SoftwareGraphicsPrefix + scenario, directory, [], (processId, artifacts) => CaptureThreadStatesAsync(services, processId, artifacts));
+        Assert.Equal(0, exitCode);
+    }
+
     [Fact]
     [Trait("Category", "GpuHardware")]
     public async Task CefDmaBufFramesImportThroughLinuxSharedFrameAndKeepTheirColors()
@@ -213,11 +245,19 @@ public sealed partial class DesktopGpuTests
     {
         ISystemServices services = SystemServicesBuilder.Real().Build();
         FixtureChildProcess.Begin(services);
-        Action<ISystemServices, string>? scenario = args.Length != 2 ? null : args[0] switch
+        if (args.Length != 2)
+        {
+            return 2;
+        }
+
+        // A software-graphics scenario runs the product's host on SwiftShader; the recording runs need the GPU encoder.
+        bool software = args[0].StartsWith(SoftwareGraphicsPrefix, StringComparison.Ordinal);
+        Action<ISystemServices, string, IChromiumHost>? scenario = (software ? args[0][SoftwareGraphicsPrefix.Length..] : args[0]) switch
         {
             CefImportScenario => AssertCefImport,
-            DesktopRecordingScenario => AssertDesktopRecording,
+            BrowserAudioScenarioName => AssertBrowserAudio,
             SpeechRecoveryScenario => AssertSpeechRecovery,
+            DesktopRecordingScenario when !software => (fixture, output, _) => AssertDesktopRecording(fixture, output),
             _ => null,
         };
         if (scenario is null)
@@ -226,13 +266,14 @@ public sealed partial class DesktopGpuTests
         }
 
         FixtureChildProcess.Stage(services, "start " + args[0]);
-        scenario(services, args[1]);
+        IChromiumHost host = LinuxChromiumHost.CreateHost();
+        scenario(services, args[1], software ? new SoftwareGraphicsChromiumHost(host) : host);
 
         services.Console.WriteLine("Native fixture completed: " + args[0]);
         return 0;
     }
 
-    private static void AssertCefImport(ISystemServices services, string output)
+    private static void AssertCefImport(ISystemServices services, string output, IChromiumHost chromium)
     {
         // Real CEF offscreen with shared textures: every accelerated frame goes through the published LinuxSharedFrame
         // import (DMA-BUF to EGLImage to an owned GLES texture), and the imported pixels are read back and checked.
@@ -241,7 +282,7 @@ public sealed partial class DesktopGpuTests
         using var importer = LinuxSharedFrame.Create(graphics);
         var stats = new ImportStats();
         FixtureChildProcess.Stage(services, "browser create");
-        IPlatformBrowser browser = LinuxChromiumHost.CreateBrowser();
+        IPlatformBrowser browser = LinuxChromiumHost.CreateBrowser(chromium);
         try
         {
             browser.Start(new Uri("data:text/html," + Uri.EscapeDataString(html)), OrbScene.Width, OrbScene.Height, ImportingFrameSink.Create(services, importer, stats), DelegatingAudioSink.Silent(), Path.Combine(output, "cef-import-cache"), 0);
@@ -262,6 +303,41 @@ public sealed partial class DesktopGpuTests
         }
 
         Assert.Null(stats.Failure);
+    }
+
+    /// <summary>
+    /// Real CEF with the Linux browser-audio redirection: a click on the page plays a tone, which Chromium opens as a
+    /// PulseAudio stream; it must reach the browser mixer, whose output pulls it like a device without reaching one, and the
+    /// browser's audio sink. CEF shutdown must leave no redirected stream open, which the browser reports as a mixer failure.
+    /// </summary>
+    private static void AssertBrowserAudio(ISystemServices services, string output, IChromiumHost chromium)
+    {
+        TimeProvider clock = services.Clock;
+        using var speakers = new FakeMixerOutput();
+        using BrowserMixer mixer = BrowserMixer.Create((_, _) => speakers);
+        mixer.Start(clock);
+        var log = new MixerHarness.SinkLog();
+        IPlatformBrowser browser = LinuxChromiumHost.CreateBrowser(chromium, mixer, NoPageSpeech.Instance);
+        var frames = new FrameLog();
+        Action pump = browser.Pump;
+        try
+        {
+            browser.Start(new Uri("data:text/html," + Uri.EscapeDataString(TonePage)), 400, 200, RecordingFrameSink.Create(frames), MixerHarness.LoggingSink.Create(log), Path.Combine(output, "browser-audio-cache"), 0);
+            FixtureChildProcess.Stage(services, "browser started with the audio redirection installed");
+            BrowserAudioScenario.ClickUntilTone(browser, pump, clock, frames, log, stage => FixtureChildProcess.Stage(services, stage));
+        }
+        finally
+        {
+            BrowserAudioScenario.Close(browser, pump, clock);
+        }
+
+        IReadOnlyList<MixerHarness.SinkLog.Tone> tones = log.Tones();
+        FixtureChildProcess.Stage(services, $"tones heard by the mixer: {string.Join(", ", tones.Select(tone => tone.Hertz.ToString("F0", CultureInfo.InvariantCulture) + " Hz"))}; mixer output cycles {speakers.Cycles}");
+        Assert.NotEmpty(tones);
+        Assert.InRange(tones[0].Hertz, 400, 480);
+        Assert.Null(mixer.Core.Failure);
+        Assert.Empty(log.Errors);
+        Assert.True(log.Stopped, "Shutdown must end the audio stream.");
     }
 
     /// <summary>

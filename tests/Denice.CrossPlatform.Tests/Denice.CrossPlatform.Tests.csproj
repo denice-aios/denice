@@ -76,9 +76,9 @@
     <Compile Remove="MacNativeTests.MacOS.cs" />
   </ItemGroup>
 
-  <!-- The software-graphics browser host compiles where a Category=SoftwareGraphics fixture uses it: the macOS desktop
-       fixtures today. The Linux and Windows CEF fixtures build only with DeniceDesktopGpuTests, on GPU runners. -->
-  <ItemGroup Condition="!$(DenicePlatformRid.StartsWith('osx')) and !('$(DenicePlatformRid)' == '' and $([MSBuild]::IsOSPlatform('OSX')))">
+  <!-- The software-graphics browser host compiles where a Category=SoftwareGraphics fixture uses it: the macOS and Linux
+       CEF fixtures. -->
+  <ItemGroup Condition="!$(DenicePlatformRid.StartsWith('osx')) and !('$(DenicePlatformRid)' == '' and $([MSBuild]::IsOSPlatform('OSX'))) and !$(DenicePlatformRid.StartsWith('linux')) and !('$(DenicePlatformRid)' == '' and $([MSBuild]::IsOSPlatform('Linux')))">
     <Compile Remove="SoftwareGraphicsChromiumHost.cs" />
   </ItemGroup>
 
@@ -107,9 +107,9 @@
     <Compile Remove="AudioRedirectionProofTests.*.cs" />
     <Compile Remove="AudioRedirectionTtsExtensionTests.Linux.cs;ProofChromiumHost.Linux.cs" />
   </ItemGroup>
-  <!-- The DevTools client also starts the page tones of the Linux GPU desktop-recording fixture and of the macOS recovery-audio
-       fixture with a user gesture. -->
-  <ItemGroup Condition="'$(DeniceAudioRedirectionProof)' != 'true' and !($(DenicePlatformRid.StartsWith('osx')) or ('$(DenicePlatformRid)' == '' and $([MSBuild]::IsOSPlatform('OSX')))) and !('$(DeniceDesktopGpuTests)' == 'true' and $(DenicePlatformRid.StartsWith('linux')))">
+  <!-- The DevTools client also starts the page tones of the Linux desktop fixtures and of the macOS recovery-audio fixture
+       with a user gesture. -->
+  <ItemGroup Condition="'$(DeniceAudioRedirectionProof)' != 'true' and !($(DenicePlatformRid.StartsWith('osx')) or ('$(DenicePlatformRid)' == '' and $([MSBuild]::IsOSPlatform('OSX')))) and '$(_DeniceLinuxTestTarget)' != 'true'">
     <Compile Remove="AudioProof/DevToolsSession.cs" />
   </ItemGroup>
 
@@ -189,7 +189,9 @@
     <Compile Remove="DesktopGpuTests.Windows.cs" />
   </ItemGroup>
 
-  <ItemGroup Condition="'$(DeniceDesktopGpuTests)' != 'true' or !$(DenicePlatformRid.StartsWith('linux'))">
+  <!-- The Linux CEF fixtures compile on every Linux leg: the GPU runner runs Category=GpuHardware, the hosted legs run
+       Category=SoftwareGraphics (Chromium on SwiftShader) and leave GpuHardware out. -->
+  <ItemGroup Condition="'$(_DeniceLinuxTestTarget)' != 'true'">
     <Compile Remove="DesktopGpuTests.Linux.cs;DesktopGpuTests.SpeechRecovery.Linux.cs" />
   </ItemGroup>
 
@@ -198,15 +200,14 @@
     <None Include="$(RunSettingsFilePath)" Link="coverage.runsettings" CopyToOutputDirectory="Never" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 
-  <!-- The Linux CEF fixture executes on a child process main thread within this test assembly, as the Cocoa fixtures do;
-       ordinary Linux test builds stay a library. -->
-  <PropertyGroup Condition="'$(DeniceDesktopGpuTests)' == 'true' and $(DenicePlatformRid.StartsWith('linux'))">
+  <!-- The Linux CEF fixtures execute on a child process main thread within this test assembly, as the Cocoa fixtures do. -->
+  <PropertyGroup Condition="'$(_DeniceLinuxTestTarget)' == 'true'">
     <OutputType>Exe</OutputType>
     <StartupObject>Denice.CrossPlatform.Tests.DesktopGpuTests</StartupObject>
   </PropertyGroup>
 
-  <!-- The bounded child-process fixture runner serves the macOS fixtures and the Linux GPU fixture only. -->
-  <ItemGroup Condition="!$(DenicePlatformRid.StartsWith('osx')) and !('$(DenicePlatformRid)' == '' and $([MSBuild]::IsOSPlatform('OSX'))) and !('$(DeniceDesktopGpuTests)' == 'true' and $(DenicePlatformRid.StartsWith('linux')))">
+  <!-- The bounded child-process fixture runner serves the macOS and Linux CEF fixtures. -->
+  <ItemGroup Condition="!$(DenicePlatformRid.StartsWith('osx')) and !('$(DenicePlatformRid)' == '' and $([MSBuild]::IsOSPlatform('OSX'))) and '$(_DeniceLinuxTestTarget)' != 'true'">
     <Compile Remove="FixtureChildProcess.cs" />
   </ItemGroup>
 

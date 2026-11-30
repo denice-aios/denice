@@ -1023,10 +1023,13 @@ jobs:
           sudo apt-get install -y -q binutils-x86-64-linux-gnu
           eng/check-glibc.sh layouts/linux-arm64 linux-arm64
           OBJDUMP=x86_64-linux-gnu-objdump eng/check-glibc.sh layouts/linux-x64 linux-x64
+      - name: Prepare the browser fixtures with software graphics (CEF libraries, Mesa, Xvfb, PulseAudio null sink)
+        run: bash eng/start-linux-browser-test-host.sh evidence
       - name: Test linux-arm64 (linux-x64 runs in the target-tests job)
+        # No GPU here: the CEF fixtures run with software graphics (Category=SoftwareGraphics); GpuHardware runs on the T4.
         env:
           DENICE_COVERAGE_TARGET: linux-arm64
-        run: dotnet test -c Release $AG --logger "trx;LogFileName=linux.trx"
+        run: dotnet test -c Release $AG --filter "Category!=GpuHardware" --logger "trx;LogFileName=linux.trx"
       - name: Retain linux-arm64 coverage for the per-target gate
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
@@ -1069,9 +1072,13 @@ jobs:
           path: |
             evidence/*.binlog
             evidence/*.lcov
+            evidence/*.txt
+            evidence/*.log
             **/TestResults/**/coverage.cobertura.xml
             **/TestResults/**/*.trx
             **/TestResults/**/diag/*
+            tests/Denice.CrossPlatform.Tests/bin/**/software-fixture-output/**/execution.log
+            tests/Denice.CrossPlatform.Tests/bin/**/software-fixture-output/**/*.json
       - name: Install cosign (keyless signing)
         if: github.event_name == 'push'
         uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2 (installs cosign v3.1.3)
@@ -1112,8 +1119,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { rid: win-arm64, runner: windows-11-arm, arch: Arm64 }
-          - { rid: linux-x64, runner: ubuntu-24.04, arch: X64 }
+          # Neither runner has a GPU: GpuHardware is left out, and the CEF fixtures run with software graphics.
+          - { rid: win-arm64, runner: windows-11-arm, arch: Arm64, filter: "Category!=GpuHardware" }
+          - { rid: linux-x64, runner: ubuntu-24.04, arch: X64, filter: "Category!=GpuHardware" }
     runs-on: ${{ matrix.runner }}
     permissions:
       contents: read
@@ -1123,13 +1131,17 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/install-pinned-dotnet
       - uses: ./.github/actions/build-patched-cefglue
+      - name: Prepare the browser fixtures with software graphics (CEF libraries, Mesa, Xvfb, PulseAudio null sink)
+        if: startsWith(matrix.rid, 'linux')
+        run: bash eng/start-linux-browser-test-host.sh evidence
       - name: Test ${{ matrix.rid }} (must run as ${{ matrix.arch }})
         # bash on both hosts so $AG word-splits into separate -p args, as in the OS jobs.
         shell: bash
         env:
           DENICE_COVERAGE_TARGET: ${{ matrix.rid }}
           DENICE_EXPECT_ARCH: ${{ matrix.arch }}
-        run: dotnet test -c Release $AG --logger "trx;LogFileName=${{ matrix.rid }}.trx"
+          TEST_FILTER: ${{ matrix.filter }}
+        run: dotnet test -c Release $AG --filter "$TEST_FILTER" --logger "trx;LogFileName=${{ matrix.rid }}.trx"
       - name: Retain ${{ matrix.rid }} coverage for the per-target gate
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
@@ -1150,6 +1162,10 @@ jobs:
             TestResults/${{ matrix.rid }}/**/coverage.cobertura.xml
             TestResults/${{ matrix.rid }}/**/*.trx
             TestResults/${{ matrix.rid }}/**/diag/*
+            evidence/*.txt
+            evidence/*.log
+            tests/Denice.CrossPlatform.Tests/bin/**/software-fixture-output/**/execution.log
+            tests/Denice.CrossPlatform.Tests/bin/**/software-fixture-output/**/*.json
 
   # Per-target coverage (decisions threshold-75-hard-gate, covered-assemblies; Tim, 2026-11-28: "75% is independently per
   # OS AND CPU ... no cross-architecture pooling"). One leg per target merges ONLY that target's reports (plus approved
