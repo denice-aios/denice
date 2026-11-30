@@ -20,7 +20,7 @@ public sealed class DesktopRunOneDoorAnalyzer : DiagnosticAnalyzer
     /// <summary>
     /// The diagnostic identifier reported by this analyzer.
     /// </summary>
-    public const string DiagnosticId = "DN0042";
+    public const string DiagnosticId = "DN0043";
 
     private const string Category = "Denice.Architecture";
 

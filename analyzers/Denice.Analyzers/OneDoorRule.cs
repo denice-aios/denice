@@ -143,7 +143,7 @@ internal static class OneDoorRule
     /// Registers a CALL gate for the calling assemblies <paramref name="isCallingAssembly"/> admits: a member use that
     /// reaches the guarded type is reported unless it is the door AND the call site satisfies
     /// <paramref name="isPermittedSite"/>. This is the shape of a door INSIDE the platform layer, such as the one door into
-    /// the shared desktop run (DN0042), where the caller is a per-OS library rather than Denice.Engine or Denice.Boundaries.
+    /// the shared desktop run (DN0043), where the caller is a per-OS library rather than Denice.Engine or Denice.Boundaries.
     /// </summary>
     /// <param name="context">The analysis context to register on.</param>
     /// <param name="rule">The descriptor to report.</param>
