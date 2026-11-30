@@ -358,6 +358,43 @@ public sealed class Mp4RecorderTests : IDisposable
     }
 
     [Fact]
+    public void AudioTheMixerQueuedWhileVideoRanLandsWhereItWasProduced_WithNoSilencePrefilledByTheVideo()
+    {
+        using Mp4Recorder recorder = Create();
+
+        // The mixer starts with the recording; the main thread drains its first packet only after a second of video.
+        recorder.BeginAudioStream();
+        for (long frame = 0; frame <= 60; frame++)
+        {
+            AppendFrame(recorder, frame);
+        }
+
+        _audio.Writes.Should().BeEmpty("video does not pre-fill silence while the mixer's audio stream is active");
+        AppendAudio(recorder, Enumerable.Repeat(0.25f, 480).ToArray(), Enumerable.Repeat(0.5f, 480).ToArray(), OriginMilliseconds(recorder) + 500);
+        recorder.Finish();
+
+        _audio.Writes.Should().ContainSingle(write => !write.Silent).Which.Should().Be(new FakeAudioInput.AudioBlock(24_000, 480, false), "the packet was produced 0.5 s after the origin");
+        _audio.Writes.Where(write => write.Silent && write.Position < 24_000).Sum(write => (long)write.Frames).Should().Be(24_000);
+    }
+
+    [Fact]
+    public void AudioProducedJustBeforeSilenceTheVideoAlreadyCommittedIsTrimmedThere_NotAFailure()
+    {
+        using Mp4Recorder recorder = Create();
+
+        // No audio stream yet: frame 72 commits silence up to 1.2 s (57 600 samples).
+        for (long frame = 0; frame <= 72; frame++)
+        {
+            AppendFrame(recorder, frame);
+        }
+
+        AppendAudio(recorder, Enumerable.Repeat(0.25f, 480).ToArray(), Enumerable.Repeat(0.5f, 480).ToArray(), OriginMilliseconds(recorder) + 1199);
+        recorder.Finish();
+
+        _audio.Writes.Should().ContainSingle(write => !write.Silent).Which.Should().Be(new FakeAudioInput.AudioBlock(57_600, 432, false), "the 48 samples before the committed silence's end are trimmed");
+    }
+
+    [Fact]
     public void AudioThatTheTrackRejectsFailsWithTheWriterErrorAndThePacket()
     {
         using Mp4Recorder recorder = Create();
@@ -460,6 +497,8 @@ public sealed class Mp4RecorderTests : IDisposable
             first.Free();
         }
     }
+
+    private long OriginMilliseconds(Mp4Recorder recorder) => recorder.OriginTimestamp / (_clock.TimestampFrequency / 1000);
 
     private Mp4Recorder Create() => Mp4Recorder.Create(Destination, 64, 64, _clock, 60, (_, _, _) => _writer, _ => _audio);
 }

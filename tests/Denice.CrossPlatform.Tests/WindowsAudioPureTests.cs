@@ -197,7 +197,7 @@ public sealed unsafe class WindowsAudioPureTests
         fixed (float* data = samples)
         {
             nint* planes = stackalloc nint[2] { (nint)data, (nint)data };
-            track.Append((nint)planes, 2, frames, RecordingAudioTimeline.SampleRate, position);
+            track.Append((nint)planes, 2, frames, RecordingAudioTimeline.SampleRate, new RecordingAudioTimeline.Placement(position, 0));
         }
     }
 

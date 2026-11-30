@@ -1,17 +1,23 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using System.Globalization;
 using Denice.Abstractions.Contracts;
 
 namespace Denice.Engine;
 
 /// <summary>
 /// Runs one application server attempt at a time and keeps it running: a failed start is retried after 250 ms, 500 ms,
-/// 1 s, 2 s and then every 5 s; a running server is probed every second and replaced when it stops or stops answering.
+/// 1 s, 2 s and then every 5 s. A running server is checked every second: it is replaced at that check once it has
+/// stopped, and replaced after <see cref="MissedProbeLimit"/> failed health probes in a row (a probe fails when it takes
+/// longer than one second, cannot connect, or does not answer "ready"); any probe that answers ready resets the count.
+/// Each missed probe is reported to the note callback with its count.
 /// Every start attempt and transition publishes a new <see cref="ApplicationPageState"/> revision. The supervisor owns the
 /// session's attached WebSocket endpoints, which every attempt serves.
 /// </summary>
 public sealed class ApplicationSupervisor : IApplicationSession, IDisposable
 {
+    /// <summary>The number of failed health probes in a row after which a running server is replaced.</summary>
+    internal const int MissedProbeLimit = 3;
     private const int Created = 0;
     private const int Running = 1;
     private const int Stopping = 2;
@@ -23,6 +29,7 @@ public sealed class ApplicationSupervisor : IApplicationSession, IDisposable
     private readonly IApplicationHost _host;
     private readonly TimeProvider _clock;
     private readonly Action<Uri>? _ready;
+    private readonly Action<string>? _note;
     private readonly CancellationTokenSource _stop = new();
     private readonly TaskCompletionSource _stopped = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly Lock _publish = new();
@@ -35,11 +42,13 @@ public sealed class ApplicationSupervisor : IApplicationSession, IDisposable
     /// <param name="host">Starts server attempts.</param>
     /// <param name="clock">The clock for limits, probes and back-off.</param>
     /// <param name="ready">Called with each newly ready address, on a worker thread.</param>
-    private ApplicationSupervisor(IApplicationHost host, TimeProvider clock, Action<Uri>? ready)
+    /// <param name="note">Called with each missed health probe's explanation, on a worker thread.</param>
+    private ApplicationSupervisor(IApplicationHost host, TimeProvider clock, Action<Uri>? ready, Action<string>? note)
     {
         _host = host ?? throw new ArgumentNullException(nameof(host));
         _clock = clock ?? throw new ArgumentNullException(nameof(clock));
         _ready = ready;
+        _note = note;
     }
 
     /// <inheritdoc />
@@ -55,7 +64,15 @@ public sealed class ApplicationSupervisor : IApplicationSession, IDisposable
     /// <param name="clock">The clock for limits, probes and back-off.</param>
     /// <param name="ready">Called with each newly ready address, on a worker thread.</param>
     /// <returns>A supervisor that has not started.</returns>
-    public static IApplicationSession Create(TimeProvider clock, Action<Uri>? ready) => Create(new ApplicationServer.Host(clock), clock, ready);
+    public static IApplicationSession Create(TimeProvider clock, Action<Uri>? ready) => Create(clock, ready, null);
+
+    /// <summary>Creates a supervisor of the real application server that reports each missed health probe.</summary>
+    /// <param name="clock">The clock for limits, probes and back-off.</param>
+    /// <param name="ready">Called with each newly ready address, on a worker thread.</param>
+    /// <param name="note">Called with each missed health probe's explanation, on a worker thread.</param>
+    /// <returns>A supervisor that has not started.</returns>
+    public static IApplicationSession Create(TimeProvider clock, Action<Uri>? ready, Action<string>? note) =>
+        Create(new ApplicationServer.Host(clock), clock, ready, note);
 
     /// <inheritdoc />
     public void Start()
@@ -122,7 +139,16 @@ public sealed class ApplicationSupervisor : IApplicationSession, IDisposable
     /// <param name="clock">The clock for limits, probes and back-off.</param>
     /// <param name="ready">Called with each newly ready address, on a worker thread.</param>
     /// <returns>A supervisor that has not started.</returns>
-    internal static IApplicationSession Create(IApplicationHost host, TimeProvider clock, Action<Uri>? ready) => new ApplicationSupervisor(host, clock, ready);
+    internal static IApplicationSession Create(IApplicationHost host, TimeProvider clock, Action<Uri>? ready) => Create(host, clock, ready, null);
+
+    /// <summary>Creates a supervisor of the given server host that reports each missed health probe.</summary>
+    /// <param name="host">Starts server attempts.</param>
+    /// <param name="clock">The clock for limits, probes and back-off.</param>
+    /// <param name="ready">Called with each newly ready address, on a worker thread.</param>
+    /// <param name="note">Called with each missed health probe's explanation, on a worker thread.</param>
+    /// <returns>A supervisor that has not started.</returns>
+    internal static IApplicationSession Create(IApplicationHost host, TimeProvider clock, Action<Uri>? ready, Action<string>? note) =>
+        new ApplicationSupervisor(host, clock, ready, note);
 
     private async Task SuperviseAsync(CancellationToken stop)
     {
@@ -195,17 +221,35 @@ public sealed class ApplicationSupervisor : IApplicationSession, IDisposable
         return await WatchAsync(server, stop).ConfigureAwait(false);
     }
 
+    /// <summary>
+    /// Checks the server every second until it must be replaced: at once when it has stopped, or after
+    /// <see cref="MissedProbeLimit"/> failed probes in a row; a probe that answers ready resets the count.
+    /// </summary>
     private async Task<string> WatchAsync(IRunningApplication server, CancellationToken stop)
     {
+        int missed = 0;
         while (true)
         {
             await Task.Delay(ProbeInterval, _clock, stop).ConfigureAwait(false);
+
+            // A stopped server, including one that stopped while it was probed, is a definite failure, not a stall.
+            bool answered = !server.Stopping.IsCancellationRequested && await server.ProbeAsync(ProbeTimeout, stop).ConfigureAwait(false);
             if (server.Stopping.IsCancellationRequested)
             {
                 return "The DENICE server stopped. Restarting it.";
             }
 
-            if (!await server.ProbeAsync(ProbeTimeout, stop).ConfigureAwait(false))
+            if (answered)
+            {
+                missed = 0;
+                continue;
+            }
+
+            missed++;
+            _note?.Invoke(string.Create(
+                CultureInfo.InvariantCulture,
+                $"The DENICE server at {server.Address} missed a health check ({missed} of {MissedProbeLimit} in a row before it is restarted)."));
+            if (missed == MissedProbeLimit)
             {
                 return "The DENICE server stopped answering. Restarting it.";
             }

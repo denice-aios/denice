@@ -101,6 +101,7 @@ internal sealed class LinuxDesktop : IPlatformDesktop, IPlatformBrowserFrameSink
             // The browser's audio output plays before CEF loads, so Chromium's first stream is pulled from its first sample,
             // and an output that cannot start fails the run here.
             _audio.Start(clock);
+            _recorderAudio.MixerStarted();
 
             // Page speech, when there is a speech engine, is served by the application server from before the browser starts.
             _speech?.Start(application, clock);

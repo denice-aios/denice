@@ -60,6 +60,7 @@ internal sealed class MacDesktop : IPlatformDesktop, IPlatformBrowserFrameSink, 
 
             // The browser's audio output plays before CEF loads, so Chromium's first stream is pulled from its first sample.
             _audio.Start(clock);
+            _recorderAudio.MixerStarted();
             _browser.Start(application.StartupPage, MacGpuWindow.Width, MacGpuWindow.Height, this, this, browserCachePath, browserDebugPort);
             browserStarted = true;
             frames.Run(new CrossPlatform.Browser.ApplicationPageFollower(application, _browser, clock), durationSeconds);
