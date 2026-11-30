@@ -1,6 +1,5 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
-using System.Runtime.InteropServices;
 using Denice.Desktop.Audio;
 using Denice.Desktop.Browser;
 using Xilium.CefGlue;
@@ -8,7 +7,7 @@ using Xilium.CefGlue;
 namespace Denice.CrossPlatform.Linux.Browser;
 
 /// <summary>
-/// The Linux part of the one CEF browser: the deployed libcef.so, ANGLE's EGL backend, and borrowed DMA-BUF planes. Every
+/// The Linux part of the one CEF browser: ANGLE's EGL backend and borrowed DMA-BUF planes. Every
 /// Chromium PulseAudio and ALSA playback stream is redirected into the browser mixer
 /// (<see cref="LinuxBrowserAudioRedirection"/>). With page speech started (only when a speech engine is available,
 /// linux-speech-route), the browser loads the bundled speech extension and its speech plays through the same mixer;
@@ -19,14 +18,6 @@ internal sealed class LinuxChromiumHost : IChromiumHost
     private readonly IPageSpeech _speech;
 
     private LinuxChromiumHost(IPageSpeech speech) => _speech = speech;
-
-    /// <inheritdoc />
-    public void LoadRuntime()
-    {
-        string nativeLibrary = CefRuntimeLocator.FindLibrary() ?? throw new InvalidOperationException("The CEF native library was not deployed.");
-        nint nativeHandle = NativeLibrary.Load(nativeLibrary);
-        NativeLibrary.SetDllImportResolver(typeof(CefRuntime).Assembly, (name, assembly, path) => string.Equals(name, "libcef", StringComparison.Ordinal) ? nativeHandle : nint.Zero);
-    }
 
     /// <inheritdoc />
     public void ConfigureSettings(CefSettings settings)

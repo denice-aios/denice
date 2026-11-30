@@ -1,6 +1,5 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
-using System.Runtime.InteropServices;
 using Denice.Desktop.Audio;
 using Denice.Desktop.Browser;
 using Xilium.CefGlue;
@@ -8,22 +7,14 @@ using Xilium.CefGlue;
 namespace Denice.CrossPlatform.Windows.Browser;
 
 /// <summary>
-/// The Windows part of the one CEF browser: the deployed libcef.dll and D3D11 shared-texture frames; the shared CEF
-/// settings and switches apply unchanged. Every Chromium output stream and page speech is redirected into the browser
+/// The Windows part of the one CEF browser: D3D11 shared-texture frames; the shared CEF settings and switches apply
+/// unchanged. Every Chromium output stream and page speech is redirected into the browser
 /// mixer (<see cref="WindowsBrowserAudioRedirection"/>); no speech extension is loaded.
 /// </summary>
 internal sealed partial class WindowsChromiumHost : IChromiumHost
 {
     private WindowsChromiumHost()
     {
-    }
-
-    /// <inheritdoc />
-    public void LoadRuntime()
-    {
-        string nativeLibrary = CefRuntimeLocator.FindLibrary() ?? throw new InvalidOperationException("The CEF native library was not deployed.");
-        nint nativeHandle = NativeLibrary.Load(nativeLibrary);
-        NativeLibrary.SetDllImportResolver(typeof(CefRuntime).Assembly, (name, assembly, path) => string.Equals(name, "libcef", StringComparison.Ordinal) ? nativeHandle : nint.Zero);
     }
 
     /// <inheritdoc />

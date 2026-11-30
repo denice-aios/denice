@@ -5,16 +5,14 @@ using Xilium.CefGlue;
 namespace Denice.Desktop.Browser;
 
 /// <summary>
-/// What one OS supplies to the one CEF browser (<see cref="CefPlatformBrowser"/>): the native CEF runtime it deploys, its
-/// CEF settings and Chromium switches, and how a GPU frame reaches the frame sink. One class per OS (MacChromiumHost,
+/// What one OS supplies to the one CEF browser (<see cref="CefPlatformBrowser"/>): its CEF settings and Chromium switches,
+/// and how a GPU frame reaches the frame sink. The CEF library itself is loaded the same way on every OS
+/// (<see cref="CefRuntimeLoader"/>). One class per OS (MacChromiumHost,
 /// WindowsChromiumHost, LinuxChromiumHost). A test may wrap a host to add Chromium switches of its own (software
 /// graphics, for one): the browser reads no environment variable or setting to choose them.
 /// </summary>
 internal interface IChromiumHost
 {
-    /// <summary>Loads the deployed native CEF library and binds the CEF binding's imports to it; called once, before CefRuntime.Load.</summary>
-    void LoadRuntime();
-
     /// <summary>Adds the OS's CEF settings to the shared ones, just before CefRuntime.Initialize.</summary>
     /// <param name="settings">The shared settings.</param>
     void ConfigureSettings(CefSettings settings);

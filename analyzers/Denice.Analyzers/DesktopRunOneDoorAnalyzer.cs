@@ -24,8 +24,6 @@ public sealed class DesktopRunOneDoorAnalyzer : DiagnosticAnalyzer
 
     private const string Category = "Denice.Architecture";
 
-    private const string DesktopAssemblyName = "Denice.Desktop";
-
     private const string RunTypeName = "DesktopRun";
 
     private const string DoorMethodName = "Create";
@@ -47,7 +45,7 @@ public sealed class DesktopRunOneDoorAnalyzer : DiagnosticAnalyzer
     private static readonly Func<string?, bool> IsCallingLibrary = CrossPlatformBoundary.IsPerOsImplementationAssembly;
 
     private static readonly Func<INamedTypeSymbol, bool> IsRunType =
-        type => WellKnownType.IsInAssembly(type.OriginalDefinition, DesktopAssemblyName, RunTypeName, DesktopAssemblyName);
+        type => WellKnownType.IsInAssembly(type.OriginalDefinition, CrossPlatformBoundary.DesktopName, RunTypeName, CrossPlatformBoundary.DesktopName);
 
     private static readonly Func<ISymbol, INamedTypeSymbol, bool> IsDoorMember =
         (member, type) => member is IMethodSymbol { IsStatic: true } method

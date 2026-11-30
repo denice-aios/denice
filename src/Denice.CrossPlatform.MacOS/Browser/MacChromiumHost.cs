@@ -1,6 +1,5 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
-using System.Runtime.InteropServices;
 using Denice.Desktop.Audio;
 using Denice.Desktop.Browser;
 using Xilium.CefGlue;
@@ -8,7 +7,7 @@ using Xilium.CefGlue;
 namespace Denice.CrossPlatform.MacOS.Browser;
 
 /// <summary>
-/// The macOS part of the one CEF browser: the deployed Chromium Embedded Framework, the CEF application protocol on
+/// The macOS part of the one CEF browser: the Chromium Embedded Framework's location, the CEF application protocol on
 /// DENICE's NSApplication, the mock keychain, and IOSurface frames. Every Chromium output stream and page speech is
 /// redirected into the browser mixer (<see cref="MacAudioRedirection"/>); no speech extension is loaded.
 /// </summary>
@@ -16,14 +15,6 @@ internal sealed class MacChromiumHost : IChromiumHost
 {
     private MacChromiumHost()
     {
-    }
-
-    /// <inheritdoc />
-    public void LoadRuntime()
-    {
-        string nativeLibrary = CefRuntimeLocator.FindLibrary() ?? throw new InvalidOperationException("The CEF native library was not deployed.");
-        nint nativeHandle = NativeLibrary.Load(nativeLibrary);
-        NativeLibrary.SetDllImportResolver(typeof(CefRuntime).Assembly, (name, assembly, path) => string.Equals(name, "libcef", StringComparison.Ordinal) ? nativeHandle : nint.Zero);
     }
 
     /// <inheritdoc />

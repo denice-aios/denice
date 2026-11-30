@@ -11,21 +11,19 @@ namespace Denice.Desktop.Browser;
 internal sealed class CefChromiumRuntime : IChromiumRuntime
 {
     private readonly IChromiumHost _host;
+    private readonly ICefRuntimeLoader _loader;
     private readonly Application _application;
     private Client? _client;
 
-    private CefChromiumRuntime(IChromiumHost host, IPageSpeech speech)
+    private CefChromiumRuntime(IChromiumHost host, IPageSpeech speech, ICefRuntimeLoader loader)
     {
         _host = host;
+        _loader = loader;
         _application = new Application(host, speech);
     }
 
     /// <inheritdoc />
-    public void Load()
-    {
-        _host.LoadRuntime();
-        CefRuntime.Load();
-    }
+    public void Load() => _loader.Load();
 
     /// <inheritdoc />
     public void Initialize(string cachePath, int debugPort)
@@ -105,7 +103,7 @@ internal sealed class CefChromiumRuntime : IChromiumRuntime
     {
         ArgumentNullException.ThrowIfNull(host);
         ArgumentNullException.ThrowIfNull(speech);
-        return new CefChromiumRuntime(host, speech);
+        return new CefChromiumRuntime(host, speech, CefRuntimeLoader.Instance);
     }
 
     /// <summary>The live CEF browser.</summary>
