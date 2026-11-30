@@ -1227,6 +1227,10 @@ jobs:
       contents: read
       actions: read
       id-token: write
+    # A called workflow's environment jobs see their environment's secrets (here windows-gpu's AZURE_*) only when the
+    # caller inherits secrets (run 46380955392: azure/login got empty client-id and tenant-id without it). Only the
+    # secrets a job references are sent to it.
+    secrets: inherit
     with:
       target: hosted-windows
       windows_check: hardware-fixtures
@@ -1598,6 +1602,7 @@ jobs:
       contents: read
       actions: read
       id-token: write   # GitHub requires every caller to grant what desktop-capability's windows-start/-stop request
+    secrets: inherit   # windows-gpu environment secrets for a hosted-windows/hosted-both target (see gpu-windows)
     with:
       target: ${{ vars.DENICE_GPU_PROOF_TARGET }}
       windows_check: hardware-fixtures
