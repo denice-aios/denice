@@ -39,6 +39,12 @@ on:
   # dev publishes pre-releases and main public releases.
   push:
     branches: [working, fast, dev, main]
+  # GitHub's merge queue (Tim, 2026-11-30: batch merges so CI is not one PR at a time): each queued group of PRs is
+  # built on top of the latest target branch and must pass `gate` before the whole group merges; a failing group is
+  # split by GitHub until the breaking PR is found. A merge group never signs or releases (those run on the push the
+  # merge makes).
+  merge_group:
+    types: [checks_requested]
 
 permissions:
   contents: read
@@ -57,6 +63,11 @@ concurrency:
 env:
   DENICE_MACOS_SIGNING: ${{ vars.DENICE_MACOS_SIGNING || 'test' }}
   DENICE_WINDOWS_SIGNING: ${{ vars.DENICE_WINDOWS_SIGNING || 'test' }}
+  # Issue #30: coverlet's in-process collector drops any failure to flush a module's hits at session end unless this is
+  # 1; with it, the failure (and any module it could not find) is written to the test host's VSTest diagnostic log, which
+  # every CI test run keeps (Directory.Build.props, VSTestDiag). A module it skips is flushed at process exit instead,
+  # racing the collector's read of the same file.
+  COVERLET_DATACOLLECTOR_INPROC_EXCEPTIONLOG_ENABLED: 1
 
 jobs:
   version:
@@ -108,7 +119,7 @@ jobs:
         # pull_request => channel 'pr-<number>' (pr-build-version-channel: a PR build is not a pre-release, and the
         # number makes each build's evidence identifiable). push to fast => 'fast' (-internal); push to dev => 'dev';
         # push to main => '' (no prerelease).
-        run: eng/compute-build-id.sh "${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || (github.ref == 'refs/heads/dev' && 'dev' || (github.ref == 'refs/heads/fast' && 'fast' || (github.ref == 'refs/heads/working' && 'working' || ''))) }}"
+        run: eng/compute-build-id.sh "${{ github.event_name == 'merge_group' && 'merge-queue' || github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || (github.ref == 'refs/heads/dev' && 'dev' || (github.ref == 'refs/heads/fast' && 'fast' || (github.ref == 'refs/heads/working' && 'working' || ''))) }}"
       - name: Capture immutable ordinary CI checkout provenance
         env:
           SOURCE_REPOSITORY: ${{ github.repository }}
@@ -289,6 +300,7 @@ jobs:
             evidence/graphics-*.txt
             **/TestResults/**/coverage.cobertura.xml
             **/TestResults/**/*.trx
+            **/TestResults/**/diag/*
             tests/Denice.CrossPlatform.Tests/bin/**/TestArtifacts/*/execution.log
             tests/Denice.CrossPlatform.Tests/bin/**/TestArtifacts/*/hang-sample.txt
             tests/Denice.CrossPlatform.Tests/bin/**/TestArtifacts/*/hang-sample-status.txt
@@ -668,6 +680,7 @@ jobs:
             evidence/*.lcov
             **/TestResults/**/coverage.cobertura.xml
             **/TestResults/**/*.trx
+            **/TestResults/**/diag/*
       - name: Install cosign (keyless signing)
         if: github.event_name == 'push'
         uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2 (installs cosign v3.1.3)
@@ -1010,6 +1023,7 @@ jobs:
             evidence/*.lcov
             **/TestResults/**/coverage.cobertura.xml
             **/TestResults/**/*.trx
+            **/TestResults/**/diag/*
       - name: Install cosign (keyless signing)
         if: github.event_name == 'push'
         uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2 (installs cosign v3.1.3)
@@ -1077,7 +1091,7 @@ jobs:
             !TestResults/${{ matrix.rid }}/**/In/**
           if-no-files-found: error
           retention-days: 30
-      - name: Upload test evidence (coverage + test results)
+      - name: Upload test evidence (coverage + test results + VSTest diagnostic logs)
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
@@ -1087,6 +1101,7 @@ jobs:
           path: |
             TestResults/${{ matrix.rid }}/**/coverage.cobertura.xml
             TestResults/${{ matrix.rid }}/**/*.trx
+            TestResults/${{ matrix.rid }}/**/diag/*
 
   # Per-target coverage (decisions threshold-75-hard-gate, covered-assemblies; Tim, 2026-11-28: "75% is independently per
   # OS AND CPU ... no cross-architecture pooling"). One leg per target merges ONLY that target's reports (plus approved
@@ -1155,7 +1170,7 @@ jobs:
         # linux-x64 until we have hardware"), a target with GPU hardware is required and a target without it is reported
         # as NOT RUN: never a pass, and not blocking. osx-arm64's GPU tests run in its ordinary macos leg on every branch.
         env:
-          STAGE: ${{ (github.base_ref == 'main' || github.ref == 'refs/heads/main') && 'main' || ((github.base_ref == 'dev' || github.ref == 'refs/heads/dev') && 'dev' || ((github.base_ref == 'fast' || github.ref == 'refs/heads/fast') && 'fast' || 'working')) }}
+          STAGE: ${{ (github.base_ref == 'main' || github.ref == 'refs/heads/main' || github.event.merge_group.base_ref == 'refs/heads/main') && 'main' || ((github.base_ref == 'dev' || github.ref == 'refs/heads/dev' || github.event.merge_group.base_ref == 'refs/heads/dev') && 'dev' || ((github.base_ref == 'fast' || github.ref == 'refs/heads/fast' || github.event.merge_group.base_ref == 'refs/heads/fast') && 'fast' || 'working')) }}
           GPU_LINUX: ${{ needs.gpu-linux.result }}
         run: |
           echo "macos=${{ needs.macos.result }} windows=${{ needs.windows.result }} linux=${{ needs.linux.result }} target-tests=${{ needs.target-tests.result }} coverage=${{ needs.coverage.result }} gpu-linux=$GPU_LINUX stage=$STAGE"
@@ -1192,7 +1207,7 @@ jobs:
   # failure blocks the merge and the release.
   gpu-linux:
     needs: [version, linux-media]
-    if: github.event.action != 'labeled' && (github.base_ref == 'fast' || github.ref == 'refs/heads/fast' || github.base_ref == 'main' || github.ref == 'refs/heads/main')
+    if: github.event.action != 'labeled' && (github.base_ref == 'fast' || github.ref == 'refs/heads/fast' || github.event.merge_group.base_ref == 'refs/heads/fast' || github.base_ref == 'main' || github.ref == 'refs/heads/main' || github.event.merge_group.base_ref == 'refs/heads/main')
     uses: ./.github/workflows/desktop-capability.yml
     permissions:
       contents: read
@@ -1202,7 +1217,7 @@ jobs:
       windows_check: application
       linux_check: hardware-fixtures
       build_run_id: ${{ format('{0}', github.run_id) }}
-      stage: ${{ (github.base_ref == 'main' || github.ref == 'refs/heads/main') && 'main' || 'fast' }}
+      stage: ${{ (github.base_ref == 'main' || github.ref == 'refs/heads/main' || github.event.merge_group.base_ref == 'refs/heads/main') && 'main' || 'fast' }}
 
   # The loader work's finish line (rust/REQUIREMENTS.md E2), as its own check (Tim, pkg-d4e90c3ce176 first-release:
   # "Publish pre-release"): it stays red, visible on every run, until every requirement row has proof; neither the
