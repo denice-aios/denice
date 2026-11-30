@@ -1,5 +1,6 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using Denice.Abstractions.Contracts;
 using Denice.CrossPlatform.Failures;
 using Denice.CrossPlatform.MacOS.Browser;
 using Denice.CrossPlatform.MacOS.Recording;
@@ -23,8 +24,39 @@ internal sealed class MacDesktopHost : IDesktopHost
     private readonly BrowserMixer _audio;
     private readonly Action _ensureGraphicsSupported;
 
-    private MacDesktopHost(IChromiumHost chromium, MacAudioRedirection redirection, BrowserMixer audio, Action ensureGraphicsSupported)
+    /// <summary>Initializes a new instance of the <see cref="MacDesktopHost"/> class whose browser audio plays on the default output device.</summary>
+    /// <param name="system">The container's system information, which the browser graphics check reads the machine model from.</param>
+    internal MacDesktopHost(IPlatformSystem system)
+        : this(MacChromiumHost.CreateHost(), new BrowserGraphicsCheck(system, Hardware.Desktop.MetalRendererProbe.Create()).EnsureSupported, null)
     {
+    }
+
+    /// <summary>
+    /// Initializes a new instance of the <see cref="MacDesktopHost"/> class whose browser audio mixer plays through the given
+    /// output, such as one that pulls the mixer like a device without reaching one.
+    /// </summary>
+    /// <param name="system">The container's system information, which the browser graphics check reads the machine model from.</param>
+    /// <param name="createOutput">Creates the mixer's output for the Core Audio cycle the redirected streams read.</param>
+    internal MacDesktopHost(IPlatformSystem system, Func<CoreAudioCycle, IMixerOutput> createOutput)
+        : this(MacChromiumHost.CreateHost(), new BrowserGraphicsCheck(system, Hardware.Desktop.MetalRendererProbe.Create()).EnsureSupported, createOutput ?? throw new ArgumentNullException(nameof(createOutput)))
+    {
+    }
+
+    /// <summary>
+    /// Initializes a new instance of the <see cref="MacDesktopHost"/> class over a browser host from
+    /// <see cref="MacChromiumHost.CreateHost"/>, as created or decorated, with the graphics check that host's renderer needs:
+    /// the product host needs Chromium's Metal renderer (<see cref="BrowserGraphicsCheck"/>); a host that renders another way
+    /// (a test's software renderer) brings its own.
+    /// </summary>
+    /// <param name="chromium">The browser host.</param>
+    /// <param name="ensureGraphicsSupported">Throws, before any window or CEF, when this Mac's graphics cannot run that host's renderer.</param>
+    /// <param name="createOutput">Creates the mixer's output for the Core Audio cycle the redirected streams read, or null for the default output device.</param>
+    internal MacDesktopHost(IChromiumHost chromium, Action ensureGraphicsSupported, Func<CoreAudioCycle, IMixerOutput>? createOutput)
+    {
+        ArgumentNullException.ThrowIfNull(chromium);
+        ArgumentNullException.ThrowIfNull(ensureGraphicsSupported);
+        MacAudioRedirection redirection = MacAudioRedirection.Create();
+        BrowserMixer audio = createOutput is null ? redirection.CreateMixer() : redirection.CreateMixer(createOutput);
         _audio = audio;
         _ensureGraphicsSupported = ensureGraphicsSupported;
         Browser = MacChromiumHost.CreateBrowser(chromium, audio, redirection);
@@ -61,44 +93,4 @@ internal sealed class MacDesktopHost : IDesktopHost
         MacAudioDiagnostics.Probe?.Report(_audio.Core);
         _audio.Dispose();
     }
-
-    /// <summary>Creates the host whose browser audio plays on the default output device.</summary>
-    /// <returns>The host.</returns>
-    /// <remarks>
-    /// The browser graphics check reads the machine model through the macOS system-information owner and the GPU through
-    /// the Metal probe. A method cannot take the container's <see cref="Abstractions.Contracts.IPlatformSystem"/> as a
-    /// parameter (DN0031), so the host gets its own instance of the same one owner class, which holds no state.
-    /// </remarks>
-    internal static IDesktopHost Create() => Create(MacChromiumHost.CreateHost(), Graphics().EnsureSupported, null);
-
-    /// <summary>
-    /// Creates the host whose browser audio mixer plays through the given output, such as one that pulls the mixer like a
-    /// device without reaching one.
-    /// </summary>
-    /// <param name="createOutput">Creates the mixer's output for the Core Audio cycle the redirected streams read.</param>
-    /// <returns>The host.</returns>
-    internal static IDesktopHost Create(Func<CoreAudioCycle, IMixerOutput> createOutput)
-    {
-        ArgumentNullException.ThrowIfNull(createOutput);
-        return Create(MacChromiumHost.CreateHost(), Graphics().EnsureSupported, createOutput);
-    }
-
-    /// <summary>
-    /// Creates the host over a browser host from <see cref="MacChromiumHost.CreateHost"/>, as created or decorated, with the
-    /// graphics check that host's renderer needs: the product host needs Chromium's Metal renderer
-    /// (<see cref="BrowserGraphicsCheck"/>); a host that renders another way (a test's software renderer) brings its own.
-    /// </summary>
-    /// <param name="chromium">The browser host.</param>
-    /// <param name="ensureGraphicsSupported">Throws, before any window or CEF, when this Mac's graphics cannot run that host's renderer.</param>
-    /// <param name="createOutput">Creates the mixer's output for the Core Audio cycle the redirected streams read, or null for the default output device.</param>
-    /// <returns>The host.</returns>
-    internal static IDesktopHost Create(IChromiumHost chromium, Action ensureGraphicsSupported, Func<CoreAudioCycle, IMixerOutput>? createOutput)
-    {
-        ArgumentNullException.ThrowIfNull(chromium);
-        ArgumentNullException.ThrowIfNull(ensureGraphicsSupported);
-        MacAudioRedirection redirection = MacAudioRedirection.Create();
-        return new MacDesktopHost(chromium, redirection, createOutput is null ? redirection.CreateMixer() : redirection.CreateMixer(createOutput), ensureGraphicsSupported);
-    }
-
-    private static BrowserGraphicsCheck Graphics() => new(Posix.PosixSystem.Create(), Hardware.Desktop.MetalRendererProbe.Create());
 }

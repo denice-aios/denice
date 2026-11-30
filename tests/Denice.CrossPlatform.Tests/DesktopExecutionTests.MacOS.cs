@@ -457,7 +457,7 @@ public sealed class DesktopExecutionTests(ITestOutputHelper output)
         string cache = Path.Combine(directory, "browser-" + services.Random.NewGuid().ToString("N"));
         try
         {
-            browser.Start(new Uri("data:text/html," + Uri.EscapeDataString(html)), MacGpuWindow.Width, MacGpuWindow.Height, sink, (IPlatformBrowserAudioSink)DesktopRun.Create(MacDesktopHost.Create()), cache, 0);
+            browser.Start(new Uri("data:text/html," + Uri.EscapeDataString(html)), MacGpuWindow.Width, MacGpuWindow.Height, sink, (IPlatformBrowserAudioSink)DesktopRun.Create(new MacDesktopHost(MacOS.Posix.PosixSystem.Create())), cache, 0);
             FixtureChildProcess.Stage(services, "browser started");
             WaitForColor(services, browser, window, frames, frameStats, red: true);
             FixtureChildProcess.Stage(services, "browser content rendered");
@@ -555,7 +555,7 @@ public sealed class DesktopExecutionTests(ITestOutputHelper output)
         /// <summary>The product's browser host, with the product's check for Chromium's Metal renderer.</summary>
         /// <returns>The fixture's browser.</returns>
         internal static FixtureBrowser Product() =>
-            new(MacChromiumHost.CreateHost(), output => output is null ? MacDesktopHost.Create() : MacDesktopHost.Create(output));
+            new(MacChromiumHost.CreateHost(), output => output is null ? new MacDesktopHost(MacOS.Posix.PosixSystem.Create()) : new MacDesktopHost(MacOS.Posix.PosixSystem.Create(), output));
 
         /// <summary>
         /// The product's browser host on SwiftShader. SwiftShader renders on the CPU, so the product's check for Chromium's
@@ -565,7 +565,7 @@ public sealed class DesktopExecutionTests(ITestOutputHelper output)
         internal static FixtureBrowser Software()
         {
             var chromium = new SoftwareGraphicsChromiumHost(MacChromiumHost.CreateHost());
-            return new(chromium, output => MacDesktopHost.Create(chromium, static () => { }, output));
+            return new(chromium, output => new MacDesktopHost(chromium, static () => { }, output));
         }
     }
 }
