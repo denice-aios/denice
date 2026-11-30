@@ -80,8 +80,10 @@ public sealed class RedirectedBrowserAudioTests : IDisposable
         _mixer.Core.QueueSpeech([.. Enumerable.Repeat(0.5f, 480)]);
         _ = _mixer.Core.Failures.Record(CallbackSites.MixerRender, new AudioDeviceException("device lost"));
 
-        // The clock stands still, so the wait for the mix is bounded by a count of its (instant) pauses, not by elapsed time.
-        for (int pause = 0; _mixer.Core.SpeechFramesDone < 480 && pause < 1000; pause++)
+        // The clock stands still, so the wait for the mix is bounded by the output's rendered cycles, not by elapsed time or
+        // a count of pauses: 480 speech frames fit in the first cycles, so 100 cycles without them is a failure.
+        long started = _output.Cycles;
+        while (_mixer.Core.SpeechFramesDone < 480 && _output.Cycles - started < 100)
         {
             await Task.Delay(TimeSpan.FromMilliseconds(5), _clock);
         }
