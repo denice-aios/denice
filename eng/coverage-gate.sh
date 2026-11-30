@@ -180,7 +180,7 @@ present = {os.path.basename(group) for group in newest}
 missing = [p for p in expected_projects if p not in present]
 if missing:
     for p in missing:
-        sys.stderr.write("::error::coverage-gate %s: report missing for %s: its tests ran without writing a coverage report (or did not run), so this target's coverage cannot be measured.\n" % (target, p))
+        sys.stderr.write("::error::coverage-gate %s: report missing for %s: its tests ran without writing a coverage report (or did not run), so this target's coverage cannot be measured. The test job's evidence artifact holds that run's VSTest diagnostic logs (TestResults/%s/%s/diag/) and its console log the collector's error.\n" % (target, p, target, p))
         print("FAIL per-target %s: report missing for %s" % (target, p))
     sys.exit(1)
 selected = sorted(p for _m, p in newest.values())

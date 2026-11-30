@@ -93,7 +93,7 @@ public sealed class DesktopBehaviorTests
             var session = FixedApplicationSession.Create(new Uri("http://127.0.0.1/"));
             IPlatformDesktop desktop = WindowsDesktop.Create(Termination());
 
-            Exception? failure = Record.Exception(() => desktop.Run(session, existing, 1, services.Clock, Path.Combine(directory, "cache"), 0, TimeSpan.FromSeconds(10)));
+            Exception? failure = Record.Exception(() => desktop.Run(session, existing, 1, InstantWaitClock.Create(), Path.Combine(directory, "cache"), 0, TimeSpan.FromSeconds(10)));
 
             Assert.NotNull(failure);
             Assert.Equal("existing recording", services.FileSystem.GetFileReader().ReadAllText(existing));

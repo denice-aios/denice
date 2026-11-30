@@ -34,8 +34,12 @@
     collector enabled through runsettings, as here, gets it only when this element is present. Without it the hits are written by the test
     host's process-exit handler, racing the collector's read: on Windows the read hit the file while the exit handler held
     it ("The process cannot access the file '...\Temp\Denice.Boundaries_<guid>' because it is being used by another
-    process", the whole report dropped), or ran before any file existed (every module 0%, silently). The codebase resolves
-    through the test adapter path coverlet.collector's build targets add (and the fixture payload's TestAdapterPath).
+    process", the whole report dropped), or ran before any file existed (every module 0%, silently). The test host
+    resolves a relative codebase only in the test assembly's own directory (and in data-collector paths it is sent, which
+    never include coverlet's package folder), so coverlet.collector.dll and coverlet.core.dll must sit beside the test
+    assembly: a publish (the fixture payload) puts them there through coverlet's own target, and an ordinary build through
+    Directory.Build.targets. Without them the test host logs 'Path "coverlet.collector.dll" is not an absolute path' and
+    this element does nothing (CI run 46392341804).
   -->
   <InProcDataCollectionRunSettings>
     <InProcDataCollectors>
