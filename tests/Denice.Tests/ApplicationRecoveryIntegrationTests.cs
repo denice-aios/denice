@@ -65,7 +65,7 @@ public sealed class ApplicationRecoveryIntegrationTests : IAsyncLifetime
     public async Task AnAttachedEndpointIsServedAgainOnTheNewPortAfterARealServerIsReplaced()
     {
         IApplicationSession session = StartSession();
-        var log = new RecordingEndpoint.Log();
+        var log = new EndpointLog();
         using IDisposable attached = session.Attach(RecordingEndpoint.Create(ApplicationEndpointTests.Name, ApplicationEndpointTests.Token, [ApplicationEndpointTests.Origin], log));
         Uri first = await NextReadyAsync();
         using ClientWebSocket before = await ApplicationEndpointTests.ConnectAsync(first, ApplicationEndpointTests.Name, ApplicationEndpointTests.Token, ApplicationEndpointTests.Origin);

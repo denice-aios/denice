@@ -1,6 +1,5 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
-using System.Diagnostics.CodeAnalysis;
 using System.Text.Json.Nodes;
 using Denice.Abstractions.Contracts;
 using Denice.CrossPlatform.Browser;
@@ -51,7 +50,6 @@ public sealed class AudioRedirectionTtsExtensionTests
 
     [Fact]
     [Trait("Category", "AudioRedirectionTtsExtension")]
-    [SuppressMessage("Design", "CA1031", Justification = "Any failure of the run is recorded in the verdict file, which is always written, and then fails the test.")]
     public void ExtensionTtsEngineSpeaksThroughTheMixerOverTheApplicationServerAndReconnectsAfterARestart()
     {
         ISystemServices services = SystemServicesBuilder.Real().Build();
@@ -69,14 +67,17 @@ public sealed class AudioRedirectionTtsExtensionTests
         var speech = new PageSpeech(engine, audio.Core, services.FileSystem, services.Random, services.Environment.GetBaseDirectory(), observer);
         AudioProofDriver.Evidence? evidence = null;
         string? failure = null;
+        JsonObject? report;
         try
         {
             evidence = Execute(services, directory, audio, speech, application, observer);
         }
-        catch (Exception error) when (error is not OutOfMemoryException)
+        catch (Exception error)
         {
+            // Recorded for the verdict file, then the test fails with the run's own exception.
             failure = error.ToString();
             Stage(services, directory, "run failed: " + error.Message);
+            throw;
         }
         finally
         {
@@ -84,19 +85,15 @@ public sealed class AudioRedirectionTtsExtensionTests
             speech.Stop();
             application.Session.RequestStop();
             audio.Dispose();
+            _ = watchdog.Change(Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+            report = WriteVerdicts(services, directory, observer, engine, server, audio, evidence, failure);
         }
 
-        _ = watchdog.Change(Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
-        if (Interlocked.Exchange(ref _written, 1) != 0)
+        if (report is null)
         {
             return;
         }
 
-        TtsConnectionVerdicts.Connection connection = Connection(observer);
-        TtsExtensionVerdicts.Run run = evidence is null ? TtsExtensionEvidence.Incomplete(observer, engine, failure!, PlaybackConnects(server), Texts, connection) : Complete(evidence, observer, engine, server, connection);
-        JsonObject report = TtsExtensionEvidence.Write(services, directory, run, Facts(services, audio.OutputName, evidence, audio.Core, engine));
-        Stage(services, directory, "verdicts: " + report["verdicts"]!.ToJsonString());
-        Assert.Null(failure);
         Assert.Null(audio.Core.Failure);
         Assert.True((bool)report["accept"]!, report["verdicts"]!.ToJsonString() + " " + report["reasons"]!.ToJsonString());
     }
@@ -150,6 +147,21 @@ public sealed class AudioRedirectionTtsExtensionTests
         ["pageResult"] = Page(evidence),
     };
 
+    private JsonObject? WriteVerdicts(ISystemServices services, string directory, RecordingSpeechObserver observer, StubSpeechEngine engine, bool server, BrowserMixer audio, AudioProofDriver.Evidence? evidence, string? failure)
+    {
+        // Written once, on every path: the watchdog may have written it already.
+        if (Interlocked.Exchange(ref _written, 1) != 0)
+        {
+            return null;
+        }
+
+        TtsConnectionVerdicts.Connection connection = Connection(observer);
+        TtsExtensionVerdicts.Run run = evidence is null ? TtsExtensionEvidence.Incomplete(observer, engine, failure ?? "the run ended without evidence", PlaybackConnects(server), Texts, connection) : Complete(evidence, observer, engine, server, connection);
+        JsonObject report = TtsExtensionEvidence.Write(services, directory, run, Facts(services, audio.OutputName, evidence, audio.Core, engine));
+        Stage(services, directory, "verdicts: " + report["verdicts"]!.ToJsonString());
+        return report;
+    }
+
     private TtsConnectionVerdicts.Connection Connection(RecordingSpeechObserver observer) => new()
     {
         Journal = observer.Journal(),
@@ -183,13 +195,11 @@ public sealed class AudioRedirectionTtsExtensionTests
         return AudioProofDriver.Drive(services, browser, audio.Core, Path.Combine(directory, "cache"), first, text => Stage(services, directory, text), null, driving => Steps(driving, application, observer));
     }
 
-    [SuppressMessage("Reliability", "CA2000", Justification = "The worker session is disposed by the using statement once it is attached.")]
     private void Steps(AudioProofDriver.Driving driving, RestartingApplication application, RecordingSpeechObserver observer)
     {
         // The page's Network events show the content script's same-origin requests on the next application page.
         _ = driving.Await(driving.Session.SendAsync("Network.enable", [], StepLimit));
-        DevToolsSession? worker = AttachWorker(driving);
-        using (worker)
+        using (DevToolsSession? worker = AttachWorker(driving))
         {
             driving.PumpUntil(ConnectLimit, () => ConnectedTo(observer, _observed.FirstOrigin) && observer.Logged("declared"));
             driving.Stage($"first connection: {ConnectedTo(observer, _observed.FirstOrigin)}; voice declared: {observer.Logged("declared")}");
@@ -224,22 +234,30 @@ public sealed class AudioRedirectionTtsExtensionTests
         }
     }
 
-    [SuppressMessage("Reliability", "CA2000", Justification = "The attached session is returned to the caller, which disposes it.")]
     private DevToolsSession? AttachWorker(AudioProofDriver.Driving driving)
     {
         // The extension's service worker as a DevTools target: its Network events show the WebSocket handshake's Origin.
+        DevToolsSession? worker = null;
         try
         {
-            DevToolsSession worker = driving.Await(DevToolsSession.AttachServiceWorkerAsync(driving.Port, driving.Clock, SpeechExtension.Origin, TimeSpan.FromSeconds(10), StepLimit));
+            worker = driving.Await(DevToolsSession.AttachServiceWorkerAsync(driving.Port, driving.Clock, SpeechExtension.Origin, TimeSpan.FromSeconds(10), StepLimit));
             _observed.WorkerTarget = "attached: the service_worker target at " + SpeechExtension.Origin + "/";
             _observed.WorkerEvents = [];
-            return worker;
+
+            // Ownership passes to the caller, which disposes it.
+            DevToolsSession attached = worker;
+            worker = null;
+            return attached;
         }
         catch (Exception error) when (error is InvalidOperationException or TimeoutException or System.Net.WebSockets.WebSocketException or HttpRequestException)
         {
             _observed.WorkerTarget = "not attached: " + error.Message;
             driving.Stage(_observed.WorkerTarget);
             return null;
+        }
+        finally
+        {
+            worker?.Dispose();
         }
     }
 
