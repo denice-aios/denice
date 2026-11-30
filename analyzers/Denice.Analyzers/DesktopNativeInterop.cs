@@ -66,7 +66,7 @@ internal static class DesktopNativeInterop
 
         if (string.Equals(os, CrossPlatformBoundary.WindowsName, StringComparison.Ordinal))
         {
-            return IsWindowsEntryPoint(library, entryPoint);
+            return IsWindowsImport(assembly, library, entryPoint);
         }
 
         if (string.Equals(os, CrossPlatformBoundary.LinuxName, StringComparison.Ordinal))
@@ -171,9 +171,15 @@ internal static class DesktopNativeInterop
             && library is "kernel32" && entryPoint is "GetProcAddress";
     }
 
+    // Windows: ANGLE's entry points belong to the hardware assembly alone, and the windowing, COM and DPI entry points to
+    // the per-OS library alone.
+    private static bool IsWindowsImport(string assembly, string library, string entryPoint) =>
+        CrossPlatformBoundary.IsHardwareAssembly(assembly)
+            ? library is "av_libglesv2" && IsAngleEntryPoint(entryPoint)
+            : IsWindowsEntryPoint(library, entryPoint);
+
     private static bool IsWindowsEntryPoint(string library, string entryPoint) =>
-        (library is "av_libglesv2" && IsAngleEntryPoint(entryPoint))
-        || (library is "ole32" && entryPoint is "CoInitializeEx" or "CoUninitialize")
+        (library is "ole32" && entryPoint is "CoInitializeEx" or "CoUninitialize")
         || (library is "shcore" && entryPoint is "SetProcessDpiAwareness" or "GetProcessDpiAwareness")
         || (library is "kernel32" && entryPoint is "GetModuleHandleW")
         || (library is "user32" && entryPoint is "RegisterClassExW" or "CreateWindowExW" or "DefWindowProcW"
