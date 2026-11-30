@@ -1,5 +1,6 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using System.Collections.Immutable;
 using System.Threading.Tasks;
 using Denice.Analyzers;
 using Microsoft.CodeAnalysis;
@@ -219,10 +220,12 @@ public class OsDivergentFilesystemOnlyInCrossPlatformAnalyzerTests
     public async Task PlatformSystemOwner_OutsideAPerOsLibrary_IsReported_SelfGrantBlocked(string assembly)
     {
         // The same conjunction as the filesystem owner: implementing IPlatformSystem grants nothing outside the three
-        // per-OS implementation libraries, so both native calls are RED.
-        Assert.Equal(
-            2,
-            (await AnalyzerRunner.RunAsync<OsDivergentFilesystemOnlyInCrossPlatformAnalyzer>(PlatformSystemOwnerAndSiblingSource, assembly)).Length);
+        // per-OS implementation libraries, so both native calls are RED (an assembly under the native owner table also
+        // reports the declarations).
+        ImmutableArray<Diagnostic> diagnostics = await AnalyzerRunner.RunAsync<OsDivergentFilesystemOnlyInCrossPlatformAnalyzer>(PlatformSystemOwnerAndSiblingSource, assembly);
+        Assert.All(diagnostics, diagnostic => Assert.Equal("DN0101", diagnostic.Id));
+        Assert.Contains(diagnostics, diagnostic => AnalyzerRunner.SpanText(PlatformSystemOwnerAndSiblingSource, diagnostic).Contains("OwnerSysctl(\"hw.model\")", System.StringComparison.Ordinal));
+        Assert.Contains(diagnostics, diagnostic => AnalyzerRunner.SpanText(PlatformSystemOwnerAndSiblingSource, diagnostic).Contains("SiblingSysctl(\"hw.model\")", System.StringComparison.Ordinal));
     }
 
     [Fact]
