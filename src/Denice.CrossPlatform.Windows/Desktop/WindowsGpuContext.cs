@@ -161,8 +161,12 @@ internal sealed class WindowsGpuContext : IDisposable
 
         Require(AngleNative.MakeCurrent(_display, _presentationSurface, _presentationSurface, _context), "select the composition surface");
         Skia.ResetContext();
+
+        // ANGLE stores GL row 0 of this D3D11-texture pbuffer in D3D row 0. A top-left origin keeps the texture's rows
+        // top-down, as DrawTexture's import and the encoder read them; a bottom-left origin stored the frame upside down
+        // (T4 run 46381677513: window corners read blue where red was drawn).
         using var target = new GRBackendRenderTarget(width, height, 0, 0, new GRGlFramebufferInfo(0, 0x8058));
-        return SKSurface.Create(Skia, target, GRSurfaceOrigin.BottomLeft, SKColorType.Rgba8888)
+        return SKSurface.Create(Skia, target, GRSurfaceOrigin.TopLeft, SKColorType.Rgba8888)
             ?? throw new InvalidOperationException("Skia could not wrap the composition framebuffer.");
     }
 
