@@ -23,6 +23,9 @@ internal sealed partial class LinuxPosixVariant : IPosixVariant
     // open(2) O_CLOEXEC on Linux (asm-generic/fcntl.h: 02000000 octal).
     private const int CloseOnExec = 0x80000;
 
+    // openat(2) AT_FDCWD on Linux (fcntl.h: -100): a relative path is resolved against the working directory.
+    private const int WorkingDirectory = -100;
+
     // Private constructor: the Linux PlatformServices.Create() builds the one variant through Create().
     private LinuxPosixVariant()
     {
@@ -102,11 +105,14 @@ internal sealed partial class LinuxPosixVariant : IPosixVariant
         }
     }
 
-    // open(2) with an explicit creation mode (filtered by the process umask). The owned descriptor, or an invalid handle
-    // with errno set.
-    [LibraryImport("libc", EntryPoint = "open", SetLastError = true, StringMarshalling = StringMarshalling.Utf8)]
+    // openat(2) relative to the working directory (AT_FDCWD), with an explicit creation mode (filtered by the process
+    // umask): open(2)'s exact behavior for this path. libc open is the shared PosixFileSystem's, which takes no mode. The
+    // owned descriptor, or an invalid handle with errno set.
+    private static SafeFileHandle OpenCreate(string path, int flags, uint mode) => OpenAt(WorkingDirectory, path, flags, mode);
+
+    [LibraryImport("libc", EntryPoint = "openat", SetLastError = true, StringMarshalling = StringMarshalling.Utf8)]
     [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
-    private static partial SafeFileHandle OpenCreate(string path, int flags, uint mode);
+    private static partial SafeFileHandle OpenAt(int directory, string path, int flags, uint mode);
 
     // lseek(2): moves the file offset of the opened descriptor. The new position, or minus one with errno set.
     [LibraryImport("libc", EntryPoint = "lseek", SetLastError = true)]

@@ -1,6 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System.Runtime.InteropServices;
+using Denice.CrossPlatform.Linux.Native;
 using Denice.Desktop.Audio;
 
 namespace Denice.CrossPlatform.Linux.Browser;
@@ -10,8 +11,7 @@ namespace Denice.CrossPlatform.Linux.Browser;
 /// never reaches libasound; Chromium's interleaved writes are converted to 48 kHz stereo float and queued for the mixer,
 /// and the handle reports free space and delay from that queue, as a device of the requested buffer size would.
 /// </summary>
-[System.Diagnostics.CodeAnalysis.SuppressMessage("Security", "S6640", Justification = "Browser audio redirection: Chromium's ALSA buffers are unmanaged.")]
-internal sealed unsafe class AlsaPlaybackStream : IRedirectedSource, IDisposable
+internal sealed class AlsaPlaybackStream : IRedirectedSource, IDisposable
 {
     /// <summary>SND_PCM_STATE_SETUP.</summary>
     internal const int Setup = 1;
@@ -32,16 +32,19 @@ internal sealed unsafe class AlsaPlaybackStream : IRedirectedSource, IDisposable
     internal const int PeriodFrames = 240;
 
     private readonly RedirectedRing _ring = new(MixerCore.SampleRate * 2);
+    private readonly IAlsaRedirectionHost _host;
     private LinearResampler? _leftResampler;
     private LinearResampler? _rightResampler;
     private volatile int _state = Setup;
 
     /// <summary>Initializes a new instance of the <see cref="AlsaPlaybackStream"/> class.</summary>
+    /// <param name="host">The ALSA owner, which allocates the handle.</param>
     /// <param name="device">The device name Chromium opened.</param>
-    internal AlsaPlaybackStream(string device)
+    internal AlsaPlaybackStream(IAlsaRedirectionHost host, string device)
     {
+        _host = host ?? throw new ArgumentNullException(nameof(host));
         Device = device;
-        Handle = Marshal.AllocHGlobal(16);
+        Handle = host.NewHandle();
     }
 
     /// <summary>Gets the token Chromium holds as its snd_pcm_t*.</summary>
@@ -55,6 +58,9 @@ internal sealed unsafe class AlsaPlaybackStream : IRedirectedSource, IDisposable
 
     /// <summary>Gets the channels per frame.</summary>
     internal int Channels { get; private set; }
+
+    /// <summary>Gets the bytes one interleaved frame takes.</summary>
+    internal int FrameBytes => Channels * (Format == Signed16 ? sizeof(short) : sizeof(float));
 
     /// <summary>Gets the rate.</summary>
     internal int Rate { get; private set; }
@@ -91,7 +97,7 @@ internal sealed unsafe class AlsaPlaybackStream : IRedirectedSource, IDisposable
     }
 
     /// <inheritdoc />
-    public void Dispose() => Marshal.FreeHGlobal(Handle);
+    public void Dispose() => _host.FreeHandle(Handle);
 
     /// <summary>Applies snd_pcm_set_params; only interleaved 16-bit or float is accepted.</summary>
     /// <param name="format">The SND_PCM_FORMAT_*.</param>
@@ -119,10 +125,10 @@ internal sealed unsafe class AlsaPlaybackStream : IRedirectedSource, IDisposable
     }
 
     /// <summary>Chromium's thread: snd_pcm_writei; takes at most the free frames, as a non-blocking device would.</summary>
-    /// <param name="buffer">The interleaved frames.</param>
+    /// <param name="interleaved">The interleaved frames, in place.</param>
     /// <param name="frames">The frames offered.</param>
     /// <returns>The frames taken.</returns>
-    internal long Write(nint buffer, long frames)
+    internal long Write(ReadOnlySpan<byte> interleaved, long frames)
     {
         int count = (int)Math.Min(frames, Available);
         if (count <= 0)
@@ -134,11 +140,11 @@ internal sealed unsafe class AlsaPlaybackStream : IRedirectedSource, IDisposable
         float[] right = new float[count];
         if (Format == Signed16)
         {
-            PcmMath.S16ToStereo(new ReadOnlySpan<short>((void*)buffer, count * Channels), Channels, left, right);
+            PcmMath.S16ToStereo(MemoryMarshal.Cast<byte, short>(interleaved)[..(count * Channels)], Channels, left, right);
         }
         else
         {
-            PcmMath.FloatToStereo(new ReadOnlySpan<float>((void*)buffer, count * Channels), Channels, left, right);
+            PcmMath.FloatToStereo(MemoryMarshal.Cast<byte, float>(interleaved)[..(count * Channels)], Channels, left, right);
         }
 
         if (_leftResampler is not null && _rightResampler is not null)

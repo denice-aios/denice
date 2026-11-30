@@ -3,6 +3,7 @@
 using System.Text.Json.Nodes;
 using Denice.Abstractions.Contracts;
 using Denice.CrossPlatform.Linux.Browser;
+using Denice.CrossPlatform.Linux.Proof;
 using Denice.Desktop.Audio;
 using Denice.Desktop.Browser;
 using Denice.TestHelpers;
@@ -20,6 +21,8 @@ namespace Denice.CrossPlatform.Tests;
 /// </summary>
 public sealed class AudioRedirectionProofTests
 {
+    private readonly IBrowserAudioRedirection _redirection = LinuxBrowserAudioRedirection.Create();
+    private readonly SpeechBurstTracker _bursts = new(256);
     private readonly ITestOutputHelper _output;
     private readonly List<string> _progress = [];
 
@@ -58,7 +61,7 @@ public sealed class AudioRedirectionProofTests
         using BrowserMixer audio = LinuxBrowserAudioMixer.Create();
         audio.Start(clock);
         MixerCore core = audio.Core;
-        PulseSpeechCapture? speech = server ? PulseSpeechCapture.Start(processId, clock, audio.Core.Failures) : null;
+        PulseSpeechCapture? speech = server ? PulseSpeechCapture.Start(processId, clock, audio.Core.Failures, new BurstObserver(_bursts)) : null;
         ITestProcess? daemon = null;
         var facts = new JsonObject { ["server"] = services.Environment.GetEnvironmentVariable("DENICE_AUDIO_SERVER"), ["output"] = audio.OutputName };
         AudioProofDriver.Evidence evidence;
@@ -81,16 +84,16 @@ public sealed class AudioRedirectionProofTests
             CopySpeechLogs(services, socket, directory);
         }
 
-        facts["redirectedStreamsOpenAfterShutdown"] = PulseRedirection.OpenStreams + AlsaRedirection.OpenStreams;
+        facts["redirectedStreamsOpenAfterShutdown"] = _redirection.OpenStreams;
         facts["alsaSequences"] = AudioProofLog.Shared.HandleReport;
         Verify(services, directory, evidence, core, facts, server);
     }
 
-    private static JsonArray SpeechBursts(PulseSpeechCapture speech, double hostMinusPageMs)
+    private static JsonArray SpeechBursts(SpeechBurstTracker tracker, double hostMinusPageMs)
     {
         // Host milliseconds on the clock the mixer stamps packets with; page milliseconds = host - pageClock.hostMinusPageMs.
         var bursts = new JsonArray();
-        foreach (SpeechBurstTracker.Burst burst in speech.Bursts)
+        foreach (SpeechBurstTracker.Burst burst in tracker.Bursts)
         {
             double captured = burst.CapturedHostNanoseconds / 1e6;
             bool mixed = burst.MixedHostNanoseconds >= 0;
@@ -230,7 +233,7 @@ public sealed class AudioRedirectionProofTests
         bool baseline = string.Equals(services.Environment.GetEnvironmentVariable("DENICE_AUDIO_PROOF_BASELINE"), "1", StringComparison.Ordinal);
         facts["baseline"] = baseline;
         var host = new ProofChromiumHost(LinuxChromiumHost.CreateHost(), NoPageSpeech.Instance);
-        IPlatformBrowser browser = baseline ? LinuxChromiumHost.CreateBrowser(host) : LinuxChromiumHost.CreateBrowser(host, audio, NoPageSpeech.Instance);
+        IPlatformBrowser browser = baseline ? LinuxChromiumHost.CreateBrowser(host) : LinuxChromiumHost.CreateBrowser(host, audio, NoPageSpeech.Instance, _redirection);
         AudioProofDriver.Evidence evidence = AudioProofDriver.Run(services, browser, core, Path.Combine(directory, "cache"), "denice_explicit", text => Stage(services, directory, text), () => Register(core, speech));
         if (speech is not null)
         {
@@ -239,7 +242,7 @@ public sealed class AudioRedirectionProofTests
             facts["speechTrimmedFrames"] = speech.TrimmedFrames;
             facts["speechFramesMixed"] = speech.FramesMixed;
             facts["speechSink"] = speech.Sink;
-            facts["speechBursts"] = SpeechBursts(speech, evidence.PageOffsetMilliseconds);
+            facts["speechBursts"] = SpeechBursts(_bursts, evidence.PageOffsetMilliseconds);
             core.Unregister(speech);
         }
 
@@ -272,5 +275,17 @@ public sealed class AudioRedirectionProofTests
         _output.WriteLine(text);
         _progress.Add(text);
         services.FileSystem.GetFileWriter().WriteAllText(Path.Combine(directory, "progress.log"), string.Join('\n', _progress) + "\n\n" + AudioProofLog.Shared.Events);
+    }
+
+    /// <summary>The speech capture's burst timing, kept by the proof's tracker.</summary>
+    /// <param name="tracker">The tracker.</param>
+    private sealed class BurstObserver(SpeechBurstTracker tracker) : ISpeechCaptureObserver
+    {
+        /// <inheritdoc />
+        public void OnCaptured(ReadOnlySpan<float> samples, long queuedFrom, long pendingBefore, long overflows, long hostNanoseconds) =>
+            tracker.OnCaptured(samples, queuedFrom, pendingBefore, overflows, hostNanoseconds);
+
+        /// <inheritdoc />
+        public void OnMixed(long mixedFrames, long hostNanoseconds) => tracker.OnMixed(mixedFrames, hostNanoseconds);
     }
 }

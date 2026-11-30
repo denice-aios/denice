@@ -15,9 +15,10 @@ namespace Denice.Analyzers.Tests;
 /// <summary>
 /// The Linux rows of the production native owner table (step 4, Linux): in <c>Denice.CrossPlatform.Linux.Hardware</c>
 /// IEglGraphics owns libEGL and libGLESv2, ICudaDriver owns libcuda and libgstcuda, and IGstMedia owns the GStreamer,
-/// GObject and GLib libraries and loads the packaged media libraries. The hardware assembly is enforced, so only an owner
-/// class may make a native use, it holds no unsafe code, and it inherits none of the per-OS
-/// <see cref="DesktopNativeInterop"/> lists. Run with the production analyzers.
+/// GObject and GLib libraries and loads the packaged media libraries; in <c>Denice.CrossPlatform.Linux.Native</c> the X11,
+/// PulseAudio, ALSA and loaded-image owners own theirs (step 10); in <c>Denice.CrossPlatform.Linux</c> the POSIX file
+/// system's Linux half owns the recording file's openat and lseek. Every one of these assemblies is enforced, so only an
+/// owner class may make a native use. Run with the production analyzers.
 /// </summary>
 public class LinuxNativeOwnerRowsTests
 {
@@ -31,7 +32,7 @@ public class LinuxNativeOwnerRowsTests
     private const string OwnerInterfaces = """
         namespace Denice.CrossPlatform.Linux.Hardware.Desktop { public interface IEglGraphics { } public interface IGpuTexture { } }
         namespace Denice.CrossPlatform.Linux.Hardware.Recording { public interface ICudaDriver { } public interface IGstMedia { } }
-        namespace Denice.CrossPlatform.Linux.Native { public interface IX11Display { } public interface IPulseAudio { } public interface IAlsaPcm { } }
+        namespace Denice.CrossPlatform.Linux.Native { public interface IX11Display { } public interface IPulseAudio { } public interface IAlsaPcm { } public interface IImagePatcher { } }
         """;
 
     [Theory]
@@ -72,6 +73,10 @@ public class LinuxNativeOwnerRowsTests
     [InlineData(NativeOwners.LibC, "gettimeofday", "IPulseAudio")]
     [InlineData(NativeOwners.LibC, "setenv", "IPulseAudio")]
     [InlineData(NativeOwners.LibAsound, "snd_pcm_writei", "IAlsaPcm")]
+    [InlineData(NativeOwners.LibC, "dl_iterate_phdr", "IImagePatcher")]
+    [InlineData(NativeOwners.LibC, "mprotect", "IImagePatcher")]
+    [InlineData(NativeOwners.LibC, "getpagesize", "IImagePatcher")]
+    [InlineData(NativeOwners.LibC, "dlsym", "IImagePatcher")]
     public void EachLinuxNativeRow_ResolvesToItsOwnerInTheNativeAssembly(string library, string symbol, string owner)
     {
         OwnerRow row = Assert.IsType<OwnerRow>(NativeOwners.Resolve(library, symbol));
@@ -84,10 +89,27 @@ public class LinuxNativeOwnerRowsTests
     }
 
     [Theory]
-    [InlineData("libc.so.6", "mprotect")]
-    [InlineData("libc.so.6", "dl_iterate_phdr")]
-    public void TheImagePatchingCalls_HaveNoOwnerYet(string library, string symbol) =>
-        Assert.Null(NativeOwners.Resolve(library, symbol));
+    [InlineData("openat")]
+    [InlineData("lseek")]
+    public void TheRecordingFileCalls_AreOwnedByThePosixVariantInTheLinuxLibraryOnly(string symbol)
+    {
+        OwnerRow row = Assert.IsType<OwnerRow>(NativeOwners.Resolve(NativeOwners.PosixLibC, symbol));
+
+        Assert.Equal(CrossPlatformBoundary.PosixName, row.Namespace);
+        Assert.Equal(CrossPlatformBoundary.PosixVariantName, row.Name);
+        Assert.True(row.Gate(CSharpCompilation.Create(PerOs)));
+        Assert.False(row.Gate(CSharpCompilation.Create(CrossPlatformBoundary.MacOsName)));
+        Assert.False(row.Gate(CSharpCompilation.Create(CrossPlatformBoundary.PosixName)));
+    }
+
+    [Fact]
+    public void LibcOpen_StaysTheSharedPosixFileSystems()
+    {
+        OwnerRow row = Assert.IsType<OwnerRow>(NativeOwners.Resolve(NativeOwners.PosixLibC, "open"));
+
+        Assert.True(row.Gate(CSharpCompilation.Create(CrossPlatformBoundary.PosixName)));
+        Assert.False(row.Gate(CSharpCompilation.Create(PerOs)));
+    }
 
     [Theory]
     [InlineData(NativeOwners.LibX11, "XOpenDisplay", "IX11Display")]
@@ -95,13 +117,15 @@ public class LinuxNativeOwnerRowsTests
     [InlineData(NativeOwners.LibC, "gettimeofday", "IPulseAudio")]
     [InlineData(NativeOwners.LibC, "setenv", "IPulseAudio")]
     [InlineData(NativeOwners.LibAsound, "snd_pcm_writei", "IAlsaPcm")]
+    [InlineData(NativeOwners.LibC, "mprotect", "IImagePatcher")]
+    [InlineData(NativeOwners.LibC, "dl_iterate_phdr", "IImagePatcher")]
     public async Task TheOwnerClassInTheNativeAssembly_MayCallItsLibrary_AndNoOtherClassMay(string library, string entryPoint, string owner)
     {
         Assert.Empty(await RunDn0101Async(Import(LinuxNative, owner, library, entryPoint), LinuxNative));
         AssertDeclarationAndCallReported(await RunDn0101Async(Import(LinuxNative, string.Empty, library, entryPoint), LinuxNative));
 
-        // The per-OS library is not enforced yet, but its DesktopNativeInterop list no longer names these.
-        Assert.Single(await AnalyzerRunner.RunAsync<OsDivergentFilesystemOnlyInCrossPlatformAnalyzer>(Import(PerOs + ".Browser", string.Empty, library, entryPoint), PerOs));
+        // The per-OS library is enforced: no class there may make the call, even in its browser area.
+        AssertDeclarationAndCallReported(await RunDn0101Async(Import(PerOs + ".Browser", string.Empty, library, entryPoint), PerOs));
     }
 
     [Fact]
@@ -128,15 +152,8 @@ public class LinuxNativeOwnerRowsTests
         AssertDeclarationAndCallReported(await RunDn0101Async(Import(area, owner, library, entryPoint), Hardware));
 
     [Fact]
-    public async Task TheOwnerClassCompiledIntoThePerOsLibrary_IsNotTheOwner()
-    {
-        // The per-OS library is not enforced yet, so it keeps DesktopNativeInterop, which no longer names any Linux GPU or
-        // media library: the import is reported there too.
-        ImmutableArray<Diagnostic> diagnostics = await AnalyzerRunner.RunAsync<OsDivergentFilesystemOnlyInCrossPlatformAnalyzer>(
-            Import(PerOs + ".Desktop", "IEglGraphics", NativeOwners.LibEgl, "eglGetDisplay"), PerOs);
-
-        Assert.Equal(OsDivergentFilesystemOnlyInCrossPlatformAnalyzer.DiagnosticId, Assert.Single(diagnostics).Id);
-    }
+    public async Task TheOwnerClassCompiledIntoThePerOsLibrary_IsNotTheOwner() =>
+        AssertDeclarationAndCallReported(await RunDn0101Async(Import(PerOs + ".Desktop", "IEglGraphics", NativeOwners.LibEgl, "eglGetDisplay"), PerOs));
 
     [Fact]
     public async Task OnlyTheGstreamerOwner_MayLoadAComputedLibraryPath()
@@ -159,14 +176,14 @@ public class LinuxNativeOwnerRowsTests
     }
 
     [Theory]
-    [InlineData("libc.so.6", "mprotect", PerOs + ".Browser")]
-    [InlineData("libc.so.6", "dl_iterate_phdr", PerOs + ".Browser")]
-    public async Task TheHardwareAssembly_InheritsNoPerOsList(string library, string entryPoint, string perOsArea)
+    [InlineData("libc.so.6", "mprotect")]
+    [InlineData("libc.so.6", "dl_iterate_phdr")]
+    public async Task TheImagePatchingCalls_AreReportedOutsideTheirNativeOwner(string library, string entryPoint)
     {
-        // Each of these is on Denice.CrossPlatform.Linux's DesktopNativeInterop list; the hardware assembly inherits none.
-        Assert.Empty(await AnalyzerRunner.RunAsync<OsDivergentFilesystemOnlyInCrossPlatformAnalyzer>(Import(perOsArea, string.Empty, library, entryPoint), PerOs));
-
+        // The image walk and slot rewrite are IImagePatcher's alone: neither the hardware assembly's owners nor the per-OS
+        // library may make them.
         AssertDeclarationAndCallReported(await RunDn0101Async(Import(Desktop, "IEglGraphics", library, entryPoint), Hardware));
+        AssertDeclarationAndCallReported(await RunDn0101Async(Import(PerOs + ".Browser", "IImagePatcher", library, entryPoint), PerOs));
         Assert.False(CrossPlatformBoundary.IsOsLibrary(Hardware));
     }
 
@@ -240,7 +257,7 @@ public class LinuxNativeOwnerRowsTests
     private static string OwnerNamespaceOf(string owner) => owner switch
     {
         "IEglGraphics" or "IGpuTexture" => Desktop,
-        "IX11Display" or "IPulseAudio" or "IAlsaPcm" => LinuxNative,
+        "IX11Display" or "IPulseAudio" or "IAlsaPcm" or "IImagePatcher" => LinuxNative,
         _ => Recording,
     };
 }

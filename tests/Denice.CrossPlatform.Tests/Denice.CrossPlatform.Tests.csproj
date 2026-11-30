@@ -46,6 +46,12 @@
   <!-- References the contract always and exactly one per-OS impl, selected by RuntimeIdentifier / build-host OS. -->
   <Import Project="../../src/Denice.CrossPlatform/PlatformImplementation.targets" />
 
+  <!-- The Linux browser-audio redirection proof's speech sink, a test-only assembly over the Linux library: Linux proof
+       builds only. -->
+  <ItemGroup Condition="'$(DeniceAudioRedirectionProof)' == 'true' and ($(DenicePlatformRid.StartsWith('linux')) or ('$(DenicePlatformRid)' == '' and $([MSBuild]::IsOSPlatform('Linux'))))">
+    <ProjectReference Include="../../src/Denice.CrossPlatform.Linux.Proof/Denice.CrossPlatform.Linux.Proof.csproj" />
+  </ItemGroup>
+
   <!-- The macOS browser-audio diagnostics probe, a separate assembly over the macOS library: macOS targets only. -->
   <ItemGroup Condition="$(DenicePlatformRid.StartsWith('osx')) or ('$(DenicePlatformRid)' == '' and $([MSBuild]::IsOSPlatform('OSX')))">
     <ProjectReference Include="../../src/Denice.CrossPlatform.MacOS.Diagnostics/Denice.CrossPlatform.MacOS.Diagnostics.csproj" />
