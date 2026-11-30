@@ -1,0 +1,259 @@
+// Copyright (c) Denice.ai. All rights reserved.
+
+using System.Runtime.InteropServices;
+
+namespace Denice.CrossPlatform.Windows.Native;
+
+/// <summary>
+/// The owned <see cref="IWin32Window"/> adapter: the single owner of <c>user32</c> and <c>shcore</c> in the native owner
+/// table. Its <c>LibraryImport</c> declarations are its own private members. It is <c>internal</c> with a <c>private</c>
+/// constructor and handed out only as its interface.
+/// </summary>
+internal sealed partial class Win32Window : IWin32Window
+{
+    private const string User32 = "user32";
+    private const string Shcore = "shcore";
+    private const uint QuitMessage = 0x0012;
+
+    // Private constructor (Wall 1): only this class constructs it.
+    private Win32Window()
+    {
+    }
+
+    /// <summary>Gets the Win32 window owner, as its interface.</summary>
+    internal static IWin32Window Shared { get; } = new Win32Window();
+
+    /// <inheritdoc />
+    public int ReadProcessDpiAwareness() => GetProcessDpiAwarenessNative(0, out int awareness) == 0 ? awareness : -1;
+
+    /// <inheritdoc />
+    public bool SetProcessDpiAwareness(int awareness)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(awareness);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(awareness, 2);
+        return SetProcessDpiAwarenessNative(awareness) == 0;
+    }
+
+    /// <inheritdoc />
+    public ushort RegisterClass(string className, nint instance, nint procedure)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(className);
+        ArgumentOutOfRangeException.ThrowIfZero(procedure);
+        nint name = Marshal.StringToHGlobalUni(className);
+        try
+        {
+            var definition = new WindowClass
+            {
+                Size = (uint)Marshal.SizeOf<WindowClass>(),
+                Instance = instance,
+                ClassName = name,
+                Procedure = procedure,
+            };
+            return RegisterClassNative(in definition);
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(name);
+        }
+    }
+
+    /// <inheritdoc />
+    public nint CreateWindow(string className, string title, uint style, int x, int y, int width, int height, nint instance)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(className);
+        ArgumentNullException.ThrowIfNull(title);
+        return CreateWindowNative(0, className, title, style, x, y, width, height, 0, 0, instance, 0);
+    }
+
+    /// <inheritdoc />
+    public nint DefaultProcedure(nint window, uint message, nuint wParam, nint lParam)
+    {
+        ArgumentOutOfRangeException.ThrowIfZero(window);
+        return DefaultProcedureNative(window, message, wParam, lParam);
+    }
+
+    /// <inheritdoc />
+    public bool DestroyWindow(nint window)
+    {
+        ArgumentOutOfRangeException.ThrowIfZero(window);
+        return DestroyWindowNative(window) != 0;
+    }
+
+    /// <inheritdoc />
+    public void ShowWindow(nint window, int command)
+    {
+        ArgumentOutOfRangeException.ThrowIfZero(window);
+        _ = ShowWindowNative(window, command);
+    }
+
+    /// <inheritdoc />
+    public bool PumpMessage(out WindowMessage message)
+    {
+        if (PeekMessageNative(out message, 0, 0, 0, 1) == 0)
+        {
+            return false;
+        }
+
+        if (message.Id != QuitMessage)
+        {
+            _ = TranslateMessageNative(in message);
+            _ = DispatchMessageNative(in message);
+        }
+
+        return true;
+    }
+
+    /// <inheritdoc />
+    public bool GetClientRect(nint window, out WindowRectangle rectangle)
+    {
+        ArgumentOutOfRangeException.ThrowIfZero(window);
+        return GetClientRectNative(window, out rectangle) != 0;
+    }
+
+    /// <inheritdoc />
+    public void CaptureMouse(nint window, bool capture)
+    {
+        ArgumentOutOfRangeException.ThrowIfZero(window);
+        if (capture)
+        {
+            _ = SetCaptureNative(window);
+        }
+        else
+        {
+            _ = ReleaseCaptureNative();
+        }
+    }
+
+    /// <inheritdoc />
+    public bool TrackMouseLeave(nint window)
+    {
+        ArgumentOutOfRangeException.ThrowIfZero(window);
+        var tracking = new MouseTracking { Size = (uint)Marshal.SizeOf<MouseTracking>(), Flags = 2, Window = window };
+        return TrackMouseEventNative(ref tracking) != 0;
+    }
+
+    /// <inheritdoc />
+    public bool ScreenToClient(nint window, ref WindowPoint point)
+    {
+        ArgumentOutOfRangeException.ThrowIfZero(window);
+        return ScreenToClientNative(window, ref point) != 0;
+    }
+
+    /// <inheritdoc />
+    public bool SetWindowPosition(nint window, WindowRectangle rectangle)
+    {
+        ArgumentOutOfRangeException.ThrowIfZero(window);
+        return SetWindowPosNative(window, 0, rectangle.Left, rectangle.Top, rectangle.Right - rectangle.Left, rectangle.Bottom - rectangle.Top, 0x0014) != 0;
+    }
+
+    /// <inheritdoc />
+    public WindowRectangle ReadRectangle(nint rectangle)
+    {
+        ArgumentOutOfRangeException.ThrowIfZero(rectangle);
+        return Marshal.PtrToStructure<WindowRectangle>(rectangle);
+    }
+
+    /// <inheritdoc />
+    public bool SetWindowText(nint window, string text)
+    {
+        ArgumentOutOfRangeException.ThrowIfZero(window);
+        ArgumentNullException.ThrowIfNull(text);
+        return SetWindowTextNative(window, text) != 0;
+    }
+
+    [LibraryImport(Shcore, EntryPoint = "SetProcessDpiAwareness")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    private static partial int SetProcessDpiAwarenessNative(int awareness);
+
+    [LibraryImport(Shcore, EntryPoint = "GetProcessDpiAwareness")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    private static partial int GetProcessDpiAwarenessNative(nint process, out int awareness);
+
+    [LibraryImport(User32, EntryPoint = "RegisterClassExW")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    private static partial ushort RegisterClassNative(in WindowClass value);
+
+    [LibraryImport(User32, EntryPoint = "CreateWindowExW", StringMarshalling = StringMarshalling.Utf16)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    private static partial nint CreateWindowNative(uint extendedStyle, string className, string title, uint style, int x, int y, int width, int height, nint parent, nint menu, nint instance, nint parameter);
+
+    [LibraryImport(User32, EntryPoint = "DefWindowProcW")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    private static partial nint DefaultProcedureNative(nint window, uint message, nuint wParam, nint lParam);
+
+    [LibraryImport(User32, EntryPoint = "DestroyWindow")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    private static partial int DestroyWindowNative(nint window);
+
+    [LibraryImport(User32, EntryPoint = "ShowWindow")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    private static partial int ShowWindowNative(nint window, int command);
+
+    [LibraryImport(User32, EntryPoint = "PeekMessageW")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    private static partial int PeekMessageNative(out WindowMessage message, nint window, uint minimum, uint maximum, uint remove);
+
+    [LibraryImport(User32, EntryPoint = "TranslateMessage")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    private static partial int TranslateMessageNative(in WindowMessage message);
+
+    [LibraryImport(User32, EntryPoint = "DispatchMessageW")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    private static partial nint DispatchMessageNative(in WindowMessage message);
+
+    [LibraryImport(User32, EntryPoint = "GetClientRect")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    private static partial int GetClientRectNative(nint window, out WindowRectangle rectangle);
+
+    [LibraryImport(User32, EntryPoint = "SetCapture")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    private static partial nint SetCaptureNative(nint window);
+
+    [LibraryImport(User32, EntryPoint = "ReleaseCapture")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    private static partial int ReleaseCaptureNative();
+
+    [LibraryImport(User32, EntryPoint = "TrackMouseEvent")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    private static partial int TrackMouseEventNative(ref MouseTracking tracking);
+
+    [LibraryImport(User32, EntryPoint = "ScreenToClient")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    private static partial int ScreenToClientNative(nint window, ref WindowPoint point);
+
+    [LibraryImport(User32, EntryPoint = "SetWindowPos")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    private static partial int SetWindowPosNative(nint window, nint insertAfter, int x, int y, int width, int height, uint flags);
+
+    [LibraryImport(User32, EntryPoint = "SetWindowTextW", StringMarshalling = StringMarshalling.Utf16)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    private static partial int SetWindowTextNative(nint window, string text);
+
+    /// <summary>The sequential Win32 WNDCLASSEXW layout.</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    private struct WindowClass
+    {
+        internal uint Size;
+        internal uint Style;
+        internal nint Procedure;
+        internal int ClassExtra;
+        internal int WindowExtra;
+        internal nint Instance;
+        internal nint Icon;
+        internal nint Cursor;
+        internal nint Background;
+        internal nint MenuName;
+        internal nint ClassName;
+        internal nint SmallIcon;
+    }
+
+    /// <summary>The sequential Win32 TRACKMOUSEEVENT layout.</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MouseTracking
+    {
+        internal uint Size;
+        internal uint Flags;
+        internal nint Window;
+        internal uint HoverTime;
+    }
+}

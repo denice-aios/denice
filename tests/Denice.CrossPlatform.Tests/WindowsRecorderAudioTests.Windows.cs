@@ -34,9 +34,9 @@ public sealed class WindowsRecorderAudioTests
         using (MfNative.Session session = MfNative.OpenSession())
         {
             using ISinkWriter writer = SinkWriter.CreateForAudio(path);
-            int stream = WindowsVideoRecorder.AddAudioStream(writer);
+            int stream = WindowsVideoEncoder.AddAudioStream(writer);
             writer.BeginWriting();
-            var input = WindowsAudioInput.Create((samples, frames, position) => WindowsVideoRecorder.WriteAudioSamples(writer, stream, samples, frames, position), () => writer.EndSegment(stream));
+            var input = WindowsAudioInput.Create((samples, frames, position) => WindowsVideoEncoder.WriteAudioSamples(writer, stream, samples, frames, position), () => writer.EndSegment(stream));
             var track = AudioTrack.Create(input, new FakeTimeProvider());
 
             // Half a second of known silence, then half a second of a 0.5 full-scale 1 kHz tone in 10 ms packets.
@@ -69,17 +69,17 @@ public sealed class WindowsRecorderAudioTests
 
         using MfNative.Session session = MfNative.OpenSession();
         using ISinkWriter writer = SinkWriter.CreateForAudio(path);
-        _ = WindowsVideoRecorder.AddAudioStream(writer);
+        _ = WindowsVideoEncoder.AddAudioStream(writer);
         writer.BeginWriting();
 
         // A sink writer that is already writing takes no new stream (MF_E_INVALIDREQUEST).
-        IOException failure = Assert.Throws<IOException>(() => WindowsVideoRecorder.AddAudioStream(writer));
+        RecordingException failure = Assert.Throws<RecordingException>(() => WindowsVideoEncoder.AddAudioStream(writer));
         Assert.StartsWith("Recording could not start: Media Foundation could not create the AAC audio track (48 kHz stereo): ", failure.Message, StringComparison.Ordinal);
-        Assert.Throws<ArgumentNullException>(() => WindowsVideoRecorder.AddAudioStream(null!));
+        Assert.Throws<ArgumentNullException>(() => WindowsVideoEncoder.AddAudioStream(null!));
     }
 
     [Fact]
-    public void AudioTheEncoderRejectsIsAnIOException()
+    public void AudioTheEncoderRejectsIsARecordingException()
     {
         ISystemServices services = SystemServicesBuilder.Real().Build();
         string directory = Path.Combine(services.Environment.GetBaseDirectory(), "recorder-audio-fixture");
@@ -88,10 +88,10 @@ public sealed class WindowsRecorderAudioTests
 
         using MfNative.Session session = MfNative.OpenSession();
         using ISinkWriter writer = SinkWriter.CreateForAudio(path);
-        int stream = WindowsVideoRecorder.AddAudioStream(writer);
+        int stream = WindowsVideoEncoder.AddAudioStream(writer);
 
         // Samples before BeginWriting are refused by the sink writer.
-        IOException failure = Assert.Throws<IOException>(() => WindowsVideoRecorder.WriteAudioSamples(writer, stream, new short[960], 480, 0));
+        RecordingException failure = Assert.Throws<RecordingException>(() => WindowsVideoEncoder.WriteAudioSamples(writer, stream, new short[960], 480, 0));
         Assert.StartsWith("Media Foundation rejected recorded audio: ", failure.Message, StringComparison.Ordinal);
     }
 

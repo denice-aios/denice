@@ -61,6 +61,13 @@ internal sealed class LinuxWindow : ILinuxWindow
     public void AttachBrowser(IPlatformBrowser browser) => _browser = browser;
 
     /// <inheritdoc />
+    public void ShowTitle(string title)
+    {
+        _ = X11Native.StoreName(_display, Handle, title);
+        _ = X11Native.Flush(_display);
+    }
+
+    /// <inheritdoc />
     public void Pump()
     {
         ObjectDisposedException.ThrowIf(_disposed, this);

@@ -156,12 +156,7 @@ internal static class DesktopNativeInterop
 
     private static bool IsWindowsEntryPoint(string library, string entryPoint) =>
         (library is "ole32" && entryPoint is "CoInitializeEx" or "CoUninitialize")
-        || (library is "shcore" && entryPoint is "SetProcessDpiAwareness" or "GetProcessDpiAwareness")
-        || (library is "kernel32" && entryPoint is "GetModuleHandleW")
-        || (library is "user32" && entryPoint is "RegisterClassExW" or "CreateWindowExW" or "DefWindowProcW"
-            or "DestroyWindow" or "ShowWindow" or "PeekMessageW" or "TranslateMessage" or "DispatchMessageW"
-            or "GetClientRect" or "IsWindow" or "SetCapture" or "ReleaseCapture" or "TrackMouseEvent"
-            or "ScreenToClient" or "SetWindowPos");
+        || (library is "kernel32" && entryPoint is "GetModuleHandleW");
 
     private static bool IsLinuxEntryPoint(string library, string entryPoint) =>
         library is "libX11.so.6" && entryPoint is "XOpenDisplay"

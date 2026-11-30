@@ -17,11 +17,11 @@ internal sealed class FrameStatistics
     /// <summary>Gets or sets the total GPU render time in milliseconds.</summary>
     internal double RenderMilliseconds { get; set; }
 
-    /// <summary>Gets or sets the total recording GPU copy time in milliseconds.</summary>
-    internal double GpuCopyMilliseconds { get; set; }
+    /// <summary>Gets or sets the total time capturing and submitting new recording frames, in milliseconds.</summary>
+    internal double CaptureMilliseconds { get; set; }
 
-    /// <summary>Gets or sets the total encoder submission time in milliseconds.</summary>
-    internal double EncodeMilliseconds { get; set; }
+    /// <summary>Gets or sets the total time submitting held recording frames, in milliseconds.</summary>
+    internal double HeldMilliseconds { get; set; }
 
     /// <summary>Gets or sets the newly captured frames the recorder accepted.</summary>
     internal long CapturedVideoFrames { get; set; }
@@ -39,6 +39,6 @@ internal sealed class FrameStatistics
     internal string Describe(string? audioError)
     {
         int frames = Math.Max(1, Frames);
-        return string.Create(CultureInfo.InvariantCulture, $"Rendered {Frames} frames. Recorder accepted {CapturedVideoFrames} newly captured frames and encoded {EncodedVideoFrames} frames including holds. Mean GPU render: {RenderMilliseconds / frames:F2} ms; recording GPU copy: {GpuCopyMilliseconds / frames:F2} ms; encoder submission: {EncodeMilliseconds / frames:F2} ms. Browser audio: {(audioError is { } failure ? "FAILED: " + failure : "no failures.")}");
+        return string.Create(CultureInfo.InvariantCulture, $"Rendered {Frames} frames. Recorder accepted {CapturedVideoFrames} newly captured frames and encoded {EncodedVideoFrames} frames including holds. Mean GPU render: {RenderMilliseconds / frames:F2} ms; recording capture: {CaptureMilliseconds / frames:F2} ms; held-frame submission: {HeldMilliseconds / frames:F2} ms. Browser audio: {(audioError is { } failure ? "FAILED: " + failure : "no failures.")}");
     }
 }

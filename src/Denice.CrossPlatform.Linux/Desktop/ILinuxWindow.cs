@@ -28,4 +28,8 @@ internal interface ILinuxWindow : IDisposable
 
     /// <summary>Processes pending X11 events without blocking the CEF pump.</summary>
     void Pump();
+
+    /// <summary>Shows a title, such as the recording's failure, in the window title bar.</summary>
+    /// <param name="title">The title to display.</param>
+    void ShowTitle(string title);
 }

@@ -2,6 +2,7 @@
 
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
 
 namespace Denice.CrossPlatform.Linux.Hardware.Recording;
 
@@ -78,6 +79,14 @@ internal sealed partial class GstMedia : IGstMedia
 
     /// <inheritdoc />
     public void SetInt(nint element, string name, int value) => PropertySetInt(element, name, value);
+
+    /// <inheritdoc />
+    public void SetFileDescriptor(nint element, string name, SafeFileHandle file)
+    {
+        ArgumentNullException.ThrowIfNull(file);
+        ObjectDisposedException.ThrowIf(file.IsClosed || file.IsInvalid, file);
+        PropertySet(element, name, file, 24, GObjectSetDescriptor);
+    }
 
     /// <inheritdoc />
     public void SetUInt(nint element, string name, uint value) => PropertySetUInt(element, name, value);

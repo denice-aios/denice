@@ -65,7 +65,7 @@
     <Compile Remove="FakeVideoWriter.MacOS.cs" />
     <Compile Remove="MacGpuWindowTests.MacOS.cs" />
     <Compile Remove="MacFrameLoopTests.MacOS.cs" />
-    <Compile Remove="Mp4RecorderTests.MacOS.cs" />
+    <Compile Remove="MacVideoEncoderTests.MacOS.cs" />
     <Compile Remove="BrowserGraphicsCheckTests.MacOS.cs" />
     <Compile Remove="FakeMetalRendererProbe.MacOS.cs" />
     <Compile Remove="MetalRendererProbeTests.MacOS.cs" />
@@ -153,7 +153,8 @@
     <Compile Remove="WindowsGpuContextTests.Windows.cs" />
     <Compile Remove="WindowsSharedFrameTests.Windows.cs" />
     <Compile Remove="WindowsVideoConverterTests.Windows.cs" />
-    <Compile Remove="WindowsVideoRecorderTests.Windows.cs" />
+    <Compile Remove="WindowsVideoEncoderTests.Windows.cs" />
+    <Compile Remove="Win32WindowTests.Windows.cs" />
     <Compile Remove="SmbiosTableTests.Windows.cs" />
   </ItemGroup>
 
@@ -220,7 +221,7 @@
     <Compile Remove="LinuxSharedFrameTests.Linux.cs" />
     <Compile Remove="LinuxCudaContextTests.Linux.cs" />
     <Compile Remove="GstHardwareEncoderTests.Linux.cs" />
-    <Compile Remove="LinuxVideoRecorderTests.Linux.cs" />
+    <Compile Remove="LinuxVideoEncoderTests.Linux.cs" />
   </ItemGroup>
 
   <!-- The Linux library's pure pieces (the ELF reader behind the browser-audio redirection, the recorder's audio branch

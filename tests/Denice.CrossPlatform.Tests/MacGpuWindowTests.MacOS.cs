@@ -253,7 +253,7 @@ public sealed class MacGpuWindowTests
         gpu.Visible = false;
         window.IsOpen.Should().BeFalse();
 
-        window.ReportRecordingError("disk full");
+        window.ShowTitle("DENICE — Recording failed: disk full");
         window.Render(0);
         window.Dispose();
         window.Dispose();

@@ -80,6 +80,7 @@ public class InteropOnlyInCrossPlatformLibrariesAnalyzerTests
     [InlineData("Denice.CrossPlatform.Windows.Hardware")]
     [InlineData("Denice.CrossPlatform.Linux.Hardware")]
     [InlineData("Denice.CrossPlatform.MacOS.Native")]
+    [InlineData("Denice.CrossPlatform.Windows.Native")]
     public async Task DllImport_InAPerOsHardwareLibrary_IsNotReported(string assembly)
     {
         // A per-OS hardware or native-owner assembly is part of its OS's implementation (CrossPlatformBoundary): DN0104

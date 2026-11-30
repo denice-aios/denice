@@ -26,8 +26,6 @@ internal sealed class MacGpuWindow : IDisposable
     internal const int Height = OrbScene.Height;
 
     private const string Title = "DENICE — Native GPU Prototype";
-    private const string RecordingFailedTitle = "DENICE — Recording failed: ";
-
     private readonly IMetalWindow _gpu;
     private readonly SKSurface _scene;
     private readonly SKSurface _browser;
@@ -195,9 +193,9 @@ internal sealed class MacGpuWindow : IDisposable
         });
     }
 
-    /// <summary>Shows a recording failure in the window title.</summary>
-    /// <param name="message">The recording error to display.</param>
-    internal void ReportRecordingError(string message) => _gpu.SetTitle(RecordingFailedTitle + message);
+    /// <summary>Shows a title, such as the recording's failure, in the window title bar.</summary>
+    /// <param name="title">The title to display.</param>
+    internal void ShowTitle(string title) => _gpu.SetTitle(title);
 
     /// <summary>Reads the last presented frame, aspect-fit to the recording size, as BGRA pixels.</summary>
     /// <param name="destination">The BGRA pixel destination.</param>

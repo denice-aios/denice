@@ -67,7 +67,7 @@ internal sealed class RecordedAudio : IEncodedAudioInput
     {
         if (status != 0)
         {
-            throw new IOException($"Core Media audio recording failed: {status}.");
+            throw new RecordingException($"Core Media audio recording failed: {status}.");
         }
     }
 
@@ -94,7 +94,7 @@ internal sealed class RecordedAudio : IEncodedAudioInput
             {
                 if (!_input.Append(sampleBuffer))
                 {
-                    throw new IOException("Cannot append recorded audio sample.");
+                    throw new RecordingException("Cannot append recorded audio sample.");
                 }
             }
             finally

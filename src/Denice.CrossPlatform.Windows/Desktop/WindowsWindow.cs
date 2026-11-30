@@ -6,19 +6,24 @@ using System.Runtime.InteropServices;
 using Denice.Abstractions.Contracts;
 using Denice.CrossPlatform.Desktop;
 using Denice.CrossPlatform.Failures;
+using Denice.CrossPlatform.Windows.Native;
 using Denice.Desktop;
 using Denice.Desktop.Browser;
 using SkiaSharp;
 
 namespace Denice.CrossPlatform.Windows.Desktop;
 
-/// <summary>Owns a Win32 desktop window and dispatches its messages on the calling thread.</summary>
+/// <summary>
+/// Owns a Win32 desktop window and dispatches its messages on the calling thread. It reaches user32 and shcore only
+/// through their owner, <see cref="IWin32Window"/>.
+/// </summary>
 [SuppressMessage("Security", "S6640", Justification = "The registered Win32 window procedure uses a stable UnmanagedCallersOnly entry point.")]
 [SuppressMessage("Design", "CA2216", Justification = "Win32 windows must be destroyed on their owning UI thread.")]
 internal sealed unsafe class WindowsWindow : IDisposable
 {
     private const string ClassName = "DeniceGpuDesktop";
     private static readonly Dictionary<nint, WindowsWindow> Windows = [];
+    private static readonly IWin32Window Win32 = Win32Window.Shared;
     private static bool _classRegistered;
     private readonly nint _handle;
     private readonly ICallbackFailures _failures;
@@ -51,7 +56,7 @@ internal sealed unsafe class WindowsWindow : IDisposable
             return;
         }
 
-        if (!_closed && WindowNative.DestroyWindow(_handle) == 0)
+        if (!_closed && !Win32.DestroyWindow(_handle))
         {
             CleanupFailed = true;
         }
@@ -72,27 +77,16 @@ internal sealed unsafe class WindowsWindow : IDisposable
         nint instance = WindowNative.Module(null);
         if (!_classRegistered)
         {
-            fixed (char* name = ClassName)
+            // A registered class is process-owned and reused by subsequent windows.
+            if (Win32.RegisterClass(ClassName, instance, (nint)(delegate* unmanaged[Stdcall]<nint, uint, nuint, nint, nint>)&Procedure) == 0)
             {
-                var definition = new WindowNative.WindowClass
-                {
-                    Size = (uint)sizeof(WindowNative.WindowClass),
-                    Instance = instance,
-                    ClassName = (nint)name,
-                    Procedure = (nint)(delegate* unmanaged[Stdcall]<nint, uint, nuint, nint, nint>)&Procedure,
-                };
-
-                // A registered class is process-owned and reused by subsequent windows.
-                if (WindowNative.RegisterClass(in definition) == 0)
-                {
-                    throw new InvalidOperationException("Win32 could not register the desktop window class.");
-                }
-
-                _classRegistered = true;
+                throw new InvalidOperationException("Win32 could not register the desktop window class.");
             }
+
+            _classRegistered = true;
         }
 
-        nint handle = WindowNative.CreateWindow(0, ClassName, "DENICE — Native GPU Prototype", 0x00CF0000, 0x100, 0x100, width, height, 0, 0, instance, 0);
+        nint handle = Win32.CreateWindow(ClassName, "DENICE — Native GPU Prototype", 0x00CF0000, 0x100, 0x100, width, height, instance);
         if (handle == 0)
         {
             throw new InvalidOperationException("Win32 could not create the native desktop window.");
@@ -100,7 +94,7 @@ internal sealed unsafe class WindowsWindow : IDisposable
 
         var window = new WindowsWindow(handle, failures);
         Windows.Add(handle, window);
-        _ = WindowNative.ShowWindow(handle, 5);
+        Win32.ShowWindow(handle, 5);
         return window;
     }
 
@@ -112,7 +106,7 @@ internal sealed unsafe class WindowsWindow : IDisposable
     /// <returns>The client width and height.</returns>
     internal SKSizeI GetClientSize()
     {
-        if (WindowNative.GetClientRect(_handle, out WindowNative.Rectangle rectangle) == 0)
+        if (!Win32.GetClientRect(_handle, out WindowRectangle rectangle))
         {
             throw new InvalidOperationException("Win32 could not read the desktop client dimensions.");
         }
@@ -120,19 +114,21 @@ internal sealed unsafe class WindowsWindow : IDisposable
         return new SKSizeI(rectangle.Right - rectangle.Left, rectangle.Bottom - rectangle.Top);
     }
 
+    /// <summary>Shows a title, such as the recording's failure, in the window title bar.</summary>
+    /// <param name="title">The title to display.</param>
+    internal void ShowTitle(string title) => _ = Win32.SetWindowText(_handle, title);
+
     /// <summary>Dispatches pending native messages without blocking the browser pump.</summary>
     internal void Pump()
     {
-        while (WindowNative.PeekMessage(out WindowNative.Message message, 0, 0, 0, 1) != 0)
+        while (Win32.PumpMessage(out WindowMessage message))
         {
+            // WM_QUIT is not dispatched: it requests the ordered close.
             if (message.Id == 0x0012)
             {
                 _closeRequested = true;
                 break;
             }
-
-            _ = WindowNative.TranslateMessage(in message);
-            _ = WindowNative.DispatchMessage(in message);
         }
     }
 
@@ -140,13 +136,12 @@ internal sealed unsafe class WindowsWindow : IDisposable
     {
         // Windows 8.1+ provides this API. Per-monitor awareness keeps drawable and
         // mouse coordinates physical without requiring a newer Windows 10 API.
-        if (WindowNative.GetProcessDpiAwareness(0, out int awareness) == 0 && awareness == 2)
+        if (Win32.ReadProcessDpiAwareness() == 2)
         {
             return;
         }
 
-        if (WindowNative.SetProcessDpiAwareness(2) != 0
-            || WindowNative.GetProcessDpiAwareness(0, out awareness) != 0 || awareness != 2)
+        if (!Win32.SetProcessDpiAwareness(2) || Win32.ReadProcessDpiAwareness() != 2)
         {
             throw new InvalidOperationException("DENICE requires per-monitor DPI awareness before native windows are created.");
         }
@@ -171,8 +166,7 @@ internal sealed unsafe class WindowsWindow : IDisposable
                 }
                 else if (message == 0x02E0)
                 {
-                    WindowNative.Rectangle rect = Marshal.PtrToStructure<WindowNative.Rectangle>(lParam);
-                    if (WindowNative.SetWindowPos(handle, 0, rect.Left, rect.Top, rect.Right - rect.Left, rect.Bottom - rect.Top, 0x0014) == 0)
+                    if (!Win32.SetWindowPosition(handle, Win32.ReadRectangle(lParam)))
                     {
                         // Checked, not thrown: recorded for the frame loop, which rethrows it.
                         _ = window._failures.Record(CallbackSites.WindowProcedure, new InvalidOperationException("Win32 could not apply the monitor's new DPI rectangle."));
@@ -189,7 +183,7 @@ internal sealed unsafe class WindowsWindow : IDisposable
             }
         }
 
-        return WindowNative.DefaultProcedure(handle, message, wParam, lParam);
+        return Win32.DefaultProcedure(handle, message, wParam, lParam);
     }
 
     private void PointerMessage(uint message, nuint buttons, nint position)
@@ -211,8 +205,8 @@ internal sealed unsafe class WindowsWindow : IDisposable
             return;
         }
 
-        var point = new WindowNative.Point { X = (short)(position.ToInt64() & 0xFFFF), Y = (short)((position.ToInt64() >> 16) & 0xFFFF) };
-        if (message is 0x020A or 0x020E && WindowNative.ScreenToClient(_handle, ref point) == 0)
+        var point = new WindowPoint { X = (short)(position.ToInt64() & 0xFFFF), Y = (short)((position.ToInt64() >> 16) & 0xFFFF) };
+        if (message is 0x020A or 0x020E && !Win32.ScreenToClient(_handle, ref point))
         {
             throw new InvalidOperationException("Win32 could not translate mouse wheel coordinates.");
         }
@@ -233,11 +227,11 @@ internal sealed unsafe class WindowsWindow : IDisposable
             bool up = message is 0x0202 or 0x0205 or 0x0208;
             if (up && (buttons & 0x0013) == 0)
             {
-                _ = WindowNative.ReleaseCapture();
+                Win32.CaptureMouse(_handle, capture: false);
             }
             else if (!up)
             {
-                _ = WindowNative.SetCapture(_handle);
+                Win32.CaptureMouse(_handle, capture: true);
             }
 
             int button = message switch { 0x0201 or 0x0202 => 0, 0x0207 or 0x0208 => 1, _ => 2 };
@@ -245,7 +239,7 @@ internal sealed unsafe class WindowsWindow : IDisposable
         }
     }
 
-    private SKPointI ToScene(WindowNative.Point point)
+    private SKPointI ToScene(WindowPoint point)
     {
         SKSizeI size = GetClientSize();
         int width = size.Width;
@@ -263,8 +257,7 @@ internal sealed unsafe class WindowsWindow : IDisposable
     {
         if (!_trackingLeave)
         {
-            var tracking = new WindowNative.MouseTracking { Size = (uint)sizeof(WindowNative.MouseTracking), Flags = 2, Window = _handle };
-            _trackingLeave = WindowNative.TrackMouseEvent(ref tracking) != 0;
+            _trackingLeave = Win32.TrackMouseLeave(_handle);
         }
     }
 }

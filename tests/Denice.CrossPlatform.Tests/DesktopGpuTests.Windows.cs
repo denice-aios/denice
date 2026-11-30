@@ -8,6 +8,7 @@ using Denice.CrossPlatform.Windows.Desktop;
 using Denice.CrossPlatform.Windows.Hardware.Desktop;
 using Denice.CrossPlatform.Windows.Hardware.Recording;
 using Denice.CrossPlatform.Windows.Recording;
+using Denice.Desktop.Recording;
 using Denice.TestHelpers;
 using SkiaSharp;
 using Xunit;
@@ -76,18 +77,32 @@ public sealed class DesktopGpuTests
         string path = Path.Combine(directory, "hardware.mp4");
         _output.WriteLine($"Retained hardware encoder artifact: {path}");
         using (var context = WindowsGpuContext.Create())
-        using (var recorder = WindowsVideoRecorder.Create(path, context.Device, 256, 256, services.Clock))
         {
+            // The recording runs through the shared pipeline on this test's thread. Each captured frame waits for a free
+            // encoder sample; the last slots are held copies, filled at most eight per submission and the rest at finish.
+            RecordingPipeline pipeline = RecordingPipeline.Create();
+            WindowsVideoEncoder? encoder = null;
+            _ = pipeline.Start(services.Clock, () => encoder = WindowsVideoEncoder.Create(path, context.Device, 256, 256, services.Clock, () => context.Presentation), _ => { });
             DrawRecordingPattern(context, bottomRight: false);
-            recorder.AppendVideo(context.Presentation, 0);
-            recorder.AppendVideo(context.Presentation, 29);
-            DrawRecordingPattern(context, bottomRight: true);
-            recorder.AppendVideo(context.Presentation, 30);
-            recorder.AppendVideo(context.Presentation, 59);
-            recorder.Finish();
-            Assert.Equal(60, recorder.FramesWritten);
-            Assert.False(string.IsNullOrEmpty(recorder.HardwareEncoder));
-            _output.WriteLine($"Hardware H.264 encoder: {recorder.HardwareEncoder}. Encoded 60 samples from two distinct patterns, including held frames.");
+            for (int frame = 0; frame < 50; frame++)
+            {
+                if (frame == 30)
+                {
+                    DrawRecordingPattern(context, bottomRight: true);
+                }
+
+                WaitUntilReady(encoder!, services.Clock);
+                pipeline.RecordFrame(frame);
+            }
+
+            pipeline.RecordFrame(59);
+            pipeline.StopIntake();
+            pipeline.Finish();
+            Assert.Null(pipeline.RecordingError);
+            Assert.Equal(50, pipeline.AcceptedFrames);
+            Assert.Equal(60, pipeline.EncodedFrames);
+            Assert.False(string.IsNullOrEmpty(pipeline.EncoderName));
+            _output.WriteLine($"Hardware H.264 encoder: {pipeline.EncoderName}. Encoded 60 samples from two distinct patterns, including {pipeline.EncodedFrames - pipeline.AcceptedFrames} held frames.");
         }
 
         AssertDecodedRecording(path);
@@ -166,6 +181,16 @@ public sealed class DesktopGpuTests
         _ = callback.AddRef();
         reference = new WeakReference<SampleRelease>(callback);
         return callback.DisposeWhenReleasedAsync();
+    }
+
+    private static void WaitUntilReady(WindowsVideoEncoder encoder, TimeProvider clock)
+    {
+        long started = clock.GetTimestamp();
+        while (!encoder.IsReadyForVideo)
+        {
+            Assert.True(clock.GetElapsedTime(started) < TimeSpan.FromSeconds(30), "The hardware encoder did not release a GPU sample within 30 seconds.");
+            Thread.Yield();
+        }
     }
 
     private static void DrawRecordingPattern(WindowsGpuContext context, bool bottomRight)

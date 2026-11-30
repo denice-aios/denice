@@ -22,6 +22,7 @@ public class WindowsNativeOwnerRowsTests
 {
     private const string Hardware = "Denice.CrossPlatform.Windows.Hardware";
     private const string PerOs = "Denice.CrossPlatform.Windows";
+    private const string WindowsNative = "Denice.CrossPlatform.Windows.Native";
     private const string Desktop = Hardware + ".Desktop";
     private const string Recording = Hardware + ".Recording";
 
@@ -73,10 +74,36 @@ public class WindowsNativeOwnerRowsTests
     [InlineData(NativeOwners.D3D11, "D3D11CreateDeviceAndSwapChain")]
     [InlineData(NativeOwners.Dxgi, "CreateDXGIFactory2")]
     [InlineData(NativeOwners.MediaFoundationPlatform, "MFCreateVideoSampleAllocatorEx")]
-    [InlineData("user32", "CreateWindowExW")]
     [InlineData("ole32", "CoInitializeEx")]
+    [InlineData("kernel32", "GetModuleHandleW")]
     public void AnUnlistedSymbolOrAPerOsLibrary_HasNoWindowsOwnerYet(string library, string symbol) =>
         Assert.Null(NativeOwners.Resolve(library, symbol));
+
+    [Theory]
+    [InlineData(NativeOwners.User32, "CreateWindowExW")]
+    [InlineData(NativeOwners.User32, "SetWindowTextW")]
+    [InlineData(NativeOwners.User32, "")]
+    [InlineData(NativeOwners.Shcore, "SetProcessDpiAwareness")]
+    public void User32AndShcore_AreOwnedByTheWin32WindowInTheNativeAssembly(string library, string symbol)
+    {
+        OwnerRow row = Assert.IsType<OwnerRow>(NativeOwners.Resolve(library, symbol));
+
+        Assert.Equal(WindowsNative, row.Namespace);
+        Assert.Equal("IWin32Window", row.Name);
+        Assert.True(row.Gate(CSharpCompilation.Create(WindowsNative)));
+        Assert.False(row.Gate(CSharpCompilation.Create(PerOs)));
+        Assert.False(row.Gate(CSharpCompilation.Create(Hardware)));
+    }
+
+    [Fact]
+    public async Task AUser32Import_InThePerOsAssembly_IsRefused()
+    {
+        // The per-OS library is not enforced yet, but its DesktopNativeInterop list no longer names user32: the window
+        // calls go through IWin32Window in Denice.CrossPlatform.Windows.Native.
+        Diagnostic diagnostic = Assert.Single(await RunDn0101Async(Import(PerOs + ".Desktop", string.Empty, NativeOwners.User32, "SetWindowTextW"), PerOs));
+
+        Assert.Equal(OsDivergentFilesystemOnlyInCrossPlatformAnalyzer.DiagnosticId, diagnostic.Id);
+    }
 
     [Fact]
     public void EveryWindowsSymbolHasExactlyOneOwner()
@@ -130,7 +157,6 @@ public class WindowsNativeOwnerRowsTests
         Assert.Equal(OsDivergentFilesystemOnlyInCrossPlatformAnalyzer.DiagnosticId, Assert.Single(await RunDn0101Async(MarshalUse(Recording, string.Empty), Hardware)).Id);
 
     [Theory]
-    [InlineData("user32", "CreateWindowExW", ".Desktop")]
     [InlineData("ole32", "CoInitializeEx", ".Recording")]
     [InlineData("kernel32", "GetModuleHandleW", ".Desktop")]
     public async Task TheHardwareAssembly_NoLongerInheritsThePerOsLists(string library, string entryPoint, string area)

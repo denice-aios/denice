@@ -49,7 +49,7 @@ internal sealed class AudioTrack
     }
 
     /// <summary>
-    /// Describes the track for a recorder's drain trace without changing it: the queued packets and frames, the sample
+    /// Describes the track for the recording's drain trace without changing it: the queued packets and frames, the sample
     /// position the input accepted up to, the silence target and whether it is reached, the input's readiness, and whether
     /// the track ended.
     /// </summary>

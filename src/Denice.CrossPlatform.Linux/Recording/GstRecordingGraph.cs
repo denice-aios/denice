@@ -1,0 +1,376 @@
+// Copyright (c) Denice.ai. All rights reserved.
+
+using System.Globalization;
+using System.Runtime.InteropServices;
+using Denice.CrossPlatform.Linux.Hardware.Recording;
+using Microsoft.Win32.SafeHandles;
+
+namespace Denice.CrossPlatform.Linux.Recording;
+
+/// <summary>
+/// Writes the compositor's hardware video and the browser's mixed audio into one MP4: CUDA frames through the selected
+/// NVENC encoder and h264parse, and the audio track (<see cref="RecordingAudioBranch"/>) through avenc_aac and aacparse,
+/// both into mp4mux and an fdsink on the exclusively created output file. It is the Linux encoder's GStreamer graph and
+/// keeps the graph's decisions (the pipeline shape, the
+/// end-of-stream and state waits, error latching and the start-up cleanup) and reaches GStreamer and CUDA only through
+/// <see cref="IGstMedia"/> and <see cref="LinuxCudaContext"/>, so the logic runs against fakes on any machine.
+/// </summary>
+internal sealed class GstRecordingGraph : IDisposable
+{
+    /// <summary>The appsrc queue depth at which a frame is refused (backpressure).</summary>
+    internal const ulong MaximumQueuedFrames = 3;
+
+    /// <summary>The longest wait for a requested pipeline state, in nanoseconds.</summary>
+    internal const ulong StateTimeout = 5_000_000_000;
+
+    /// <summary>GST_CLOCK_TIME_NONE: the muxer's end of stream is awaited without a native bound; the recording pipeline's timeout bounds it.</summary>
+    internal const ulong Unbounded = ulong.MaxValue;
+
+    /// <summary>GST_STATE_NULL.</summary>
+    internal const int NullState = 1;
+
+    /// <summary>GST_STATE_READY.</summary>
+    internal const int ReadyState = 2;
+
+    /// <summary>GST_STATE_PLAYING.</summary>
+    internal const int PlayingState = 4;
+
+    /// <summary>GST_MESSAGE_EOS.</summary>
+    internal const uint EndMessage = 1;
+
+    /// <summary>GST_MESSAGE_ERROR.</summary>
+    internal const uint ErrorMessage = 2;
+    private readonly int _width;
+    private readonly int _height;
+    private readonly IGstMedia _media;
+    private LinuxCudaContext? _cuda;
+    private GstHardwareEncoder? _encoder;
+    private SafeFileHandle? _file;
+    private GCHandle _lifetime;
+    private nint _pipeline;
+    private nint _bus;
+    private nint _source;
+    private bool _streamEnded;
+    private bool _endReceived;
+    private bool _disposed;
+    private Exception? _failure;
+
+    private GstRecordingGraph(IGstMedia media, int width, int height)
+    {
+        _media = media;
+        _width = width;
+        _height = height;
+    }
+
+    /// <summary>Gets the actual selected hardware factory.</summary>
+    internal string HardwareEncoder { get; private set; } = string.Empty;
+
+    /// <summary>Gets the audio track's appsrc input.</summary>
+    internal GstAudioInput? Audio { get; private set; }
+
+    /// <summary>Gets the video frames queued in the appsrc.</summary>
+    internal ulong QueuedFrames => _media.QueuedBuffers(_source);
+
+    /// <inheritdoc />
+    public void Dispose()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        StopPipeline();
+        _disposed = true;
+        if (_lifetime.IsAllocated)
+        {
+            _lifetime.Free();
+        }
+    }
+
+    /// <summary>Builds the video and audio graph on the recording's CUDA context, creates the destination and plays.</summary>
+    /// <param name="media">The initialized packaged media runtime.</param>
+    /// <param name="cuda">The recording's CUDA context, which outlives the graph.</param>
+    /// <param name="path">The new destination path.</param>
+    /// <param name="width">The fixed recording width.</param>
+    /// <param name="height">The fixed recording height.</param>
+    /// <param name="createFile">Creates the destination exclusively and returns its descriptor.</param>
+    /// <returns>The playing graph, rooted until it is disposed.</returns>
+    /// <exception cref="InvalidOperationException">An element of the audio track is unavailable; the message names it.</exception>
+    /// <exception cref="AggregateException">The start failed and so did its native cleanup; resources remain retained.</exception>
+    internal static GstRecordingGraph Create(IGstMedia media, LinuxCudaContext cuda, string path, int width, int height, Func<string, SafeFileHandle> createFile)
+    {
+        ArgumentNullException.ThrowIfNull(media);
+        ArgumentNullException.ThrowIfNull(cuda);
+        ArgumentNullException.ThrowIfNull(createFile);
+        var graph = new GstRecordingGraph(media, width, height);
+        graph._lifetime = GCHandle.Alloc(graph);
+        try
+        {
+            graph.Initialize(cuda, path, createFile);
+            return graph;
+        }
+        catch (Exception startup)
+        {
+            try
+            {
+                graph.Dispose();
+            }
+            catch (Exception cleanup)
+            {
+                throw new AggregateException("Linux encoder startup and native cleanup failed; resources remain retained.", startup, cleanup);
+            }
+
+            throw;
+        }
+    }
+
+    /// <summary>Queues one device frame at its presentation time; a refused push is latched as the graph's failure.</summary>
+    /// <param name="frame">The device frame; GStreamer takes one native reference to it.</param>
+    /// <param name="timestamp">Its presentation time in nanoseconds.</param>
+    /// <param name="duration">Its duration in nanoseconds.</param>
+    internal void Push(LinuxCudaContext.DeviceFrame frame, ulong timestamp, ulong duration)
+    {
+        if (_streamEnded)
+        {
+            throw new InvalidOperationException("The Linux recording stream has ended.");
+        }
+
+        try
+        {
+            RequireFlow(_media.PushCudaFrame(_source, frame, _cuda!.Driver, timestamp, duration), "queue a CUDA frame");
+            CheckErrors();
+        }
+        catch (Exception error)
+        {
+            _failure ??= error;
+            throw;
+        }
+    }
+
+    /// <summary>Ends the video input stream once.</summary>
+    internal void EndVideo()
+    {
+        CheckErrors();
+        if (!_streamEnded)
+        {
+            RequireFlow(_media.EndStream(_source), "end the input stream");
+            _streamEnded = true;
+        }
+    }
+
+    /// <summary>Waits for the muxer's end of stream, then stops native processing; the caller bounds the wait.</summary>
+    internal void WaitForEnd()
+    {
+        if (!_endReceived)
+        {
+            nint message = _media.PopMessage(_bus, Unbounded, EndMessage | ErrorMessage);
+            if (message == 0)
+            {
+                throw new InvalidOperationException("The Linux MP4 muxer stopped without an end of stream.");
+            }
+
+            ConsumeMessage(message);
+        }
+
+        StopPipeline();
+        CheckErrors();
+    }
+
+    /// <summary>Throws the graph's latched failure, a CUDA release failure, or the bus's pending error.</summary>
+    internal void CheckErrors()
+    {
+        _failure ??= _cuda?.ReleaseFailure;
+        if (_failure is not null)
+        {
+            throw new InvalidOperationException("Linux recording failed.", _failure);
+        }
+
+        if (_bus == 0)
+        {
+            return;
+        }
+
+        nint message;
+        while ((message = _media.PopMessage(_bus, 0, EndMessage | ErrorMessage)) != 0)
+        {
+            ConsumeMessage(message);
+        }
+    }
+
+    /// <summary>Stops native processing; a failure leaves the pipeline, the file handle and the self-root retained.</summary>
+    internal void StopPipeline()
+    {
+        if (_pipeline != 0)
+        {
+            // A native worker must never write through a recycled descriptor.
+            SetStateAndWait(NullState);
+            if (_bus != 0)
+            {
+                _media.Release(_bus);
+                _bus = 0;
+            }
+
+            _media.Release(_pipeline);
+            _pipeline = 0;
+            _source = 0;
+        }
+
+        _encoder?.Dispose();
+        _encoder = null;
+        _file?.Dispose();
+        _file = null;
+    }
+
+    private static void RequireFlow(int flow, string operation)
+    {
+        if (flow != 0)
+        {
+            throw new InvalidOperationException(string.Create(CultureInfo.InvariantCulture, $"GStreamer could not {operation}; flow status {flow}."));
+        }
+    }
+
+    private InvalidOperationException ReadError(nint message) =>
+        new(_media.ErrorText(message) ?? "The native hardware encoding pipeline failed.");
+
+    private void LinkAudioBranch(nint[] audio, nint muxer)
+    {
+        for (int index = 0; index < audio.Length; index++)
+        {
+            nint next = index + 1 < audio.Length ? audio[index + 1] : muxer;
+            if (!_media.Link(audio[index], next))
+            {
+                GstElementSpec element = RecordingAudioBranch.Elements[index];
+                throw new NotSupportedException($"The recording's audio track cannot link {element.Factory} to {(index + 1 < audio.Length ? RecordingAudioBranch.Elements[index + 1].Factory : "mp4mux")}.");
+            }
+        }
+    }
+
+    private void Initialize(LinuxCudaContext cuda, string path, Func<string, SafeFileHandle> createFile)
+    {
+        _cuda = cuda;
+        _encoder = GstHardwareEncoder.Create(_media, _cuda, _width, _height);
+        HardwareEncoder = _encoder.FactoryName;
+        _pipeline = _media.NewPipeline("denice-video-recording");
+        if (_pipeline == 0)
+        {
+            throw new InvalidOperationException("GStreamer could not create the recording pipeline.");
+        }
+
+        _bus = _media.Bus(_pipeline);
+        if (_bus == 0 || !_media.AddToPipeline(_pipeline, _encoder.Element))
+        {
+            throw new InvalidOperationException("GStreamer could not retain the hardware encoder in its pipeline.");
+        }
+
+        _source = Add("appsrc", "libgstapp.so", "compositor-input");
+        nint parser = Add("h264parse", "libgstvideoparsersbad.so", "video-parser");
+        nint muxer = Add("mp4mux", "libgstisomp4.so", "recording-muxer");
+        nint sink = Add("fdsink", "libgstcoreelements.so", "recording-output");
+
+        // The audio track is part of every recording: an element it cannot have fails the start, before the file exists.
+        nint[] audio = AddAudioBranch();
+        ConfigureInput();
+        Audio = GstAudioInput.Create(_media, audio[0]);
+        _media.SetUInt(_encoder.Element, "bframes", 0);
+        _media.SetUInt(_encoder.Element, "rc-lookahead", 0);
+        _media.SetBoolean(sink, "sync", false);
+        _media.SetBoolean(sink, "async", false);
+        _file = createFile(path);
+
+        // fdsink takes the descriptor; this owner keeps the file open until the native pipeline is NULL and released.
+        _media.SetFileDescriptor(sink, "fd", _file);
+        if (!_media.Link(_source, _encoder.Element)
+            || !_media.Link(_encoder.Element, parser)
+            || !_media.Link(parser, muxer)
+            || !_media.Link(muxer, sink))
+        {
+            throw new NotSupportedException("The selected hardware elements cannot negotiate the requested recording pipeline.");
+        }
+
+        LinkAudioBranch(audio, muxer);
+
+        SetStateAndWait(ReadyState);
+        _encoder.RequireContext(_cuda);
+        if (!_media.SetState(_pipeline, PlayingState))
+        {
+            CheckErrors();
+            throw new InvalidOperationException("The Linux recording pipeline could not start.");
+        }
+    }
+
+    private nint Add(string factory, string plugin, string name)
+    {
+        nint element = _media.CreateElement(factory, plugin, name);
+        if (!_media.AddToPipeline(_pipeline, element))
+        {
+            _media.Release(element);
+            throw new InvalidOperationException("GStreamer could not add " + factory + " to the recording pipeline.");
+        }
+
+        return element;
+    }
+
+    private nint[] AddAudioBranch()
+    {
+        IReadOnlyList<GstElementSpec> elements = RecordingAudioBranch.Elements;
+        var added = new nint[elements.Count];
+        for (int index = 0; index < added.Length; index++)
+        {
+            GstElementSpec element = elements[index];
+            try
+            {
+                added[index] = Add(element.Factory, element.Plugin, element.Name);
+            }
+            catch (Exception exception) when (exception is NotSupportedException or InvalidOperationException)
+            {
+                throw RecordingAudioBranch.StartFailure(element, exception);
+            }
+        }
+
+        return added;
+    }
+
+    private void ConfigureInput()
+    {
+        if (!_media.ConfigureLiveSource(_source, GstHardwareEncoder.InputCaps(_width, _height), MaximumQueuedFrames))
+        {
+            throw new InvalidOperationException("GStreamer could not describe the recording input caps.");
+        }
+    }
+
+    private void ConsumeMessage(nint message)
+    {
+        try
+        {
+            uint type = _media.MessageType(message);
+            if (type == EndMessage && _streamEnded)
+            {
+                _endReceived = true;
+                return;
+            }
+
+            _failure = type == ErrorMessage
+                ? ReadError(message) : new InvalidOperationException("The native recording pipeline ended before the requested finalization.");
+            throw _failure;
+        }
+        finally
+        {
+            _media.ReleaseMessage(message);
+        }
+    }
+
+    private void SetStateAndWait(int state)
+    {
+        if (!_media.SetState(_pipeline, state))
+        {
+            throw new InvalidOperationException("The Linux media pipeline rejected its requested state.");
+        }
+
+        // SetState itself can block synchronously; this timeout only bounds the subsequent query.
+        int result = _media.GetState(_pipeline, out int current, StateTimeout);
+        if (result is 0 or 2 || current != state)
+        {
+            throw new InvalidOperationException("The Linux media pipeline did not complete its requested state transition.");
+        }
+    }
+}

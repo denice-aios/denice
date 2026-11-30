@@ -21,13 +21,13 @@ internal interface ICudaFrame
     /// <summary>Gets the pixel height.</summary>
     int Height { get; }
 
-    /// <summary>Reserves the allocation for exactly one native memory wrapper.</summary>
+    /// <summary>Takes one native memory reference for a wrapper; a held frame may be wrapped again while it is retained.</summary>
     void BeginNativeOwnership();
 
-    /// <summary>Returns ownership when native wrapping fails before transfer.</summary>
+    /// <summary>Returns the reference when native wrapping fails before transfer.</summary>
     void CancelNativeOwnership();
 
-    /// <summary>Releases the allocation after its final native memory reference completes.</summary>
+    /// <summary>Releases one native memory reference once that memory's final reference completes.</summary>
     void ReleaseNativeOwnership();
 
     /// <summary>Records a failed native release while the allocation stays retained by its owner.</summary>
