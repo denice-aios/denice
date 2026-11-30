@@ -75,7 +75,7 @@ internal sealed class LinuxVideoRecorder : IRecorderAudio, IDisposable
         _width = width;
         _height = height;
         _clock = clock;
-        _audioTimeline = RecordingAudioTimeline.Create(() => clock.GetElapsedTime(OriginTimestamp));
+        _audioTimeline = RecordingAudioTimeline.Create(clock, () => OriginTimestamp);
     }
 
     /// <summary>Gets the monotonic origin shared by video timestamps and audio sample positions.</summary>
@@ -136,17 +136,17 @@ internal sealed class LinuxVideoRecorder : IRecorderAudio, IDisposable
                 return;
             }
 
-            long position = _audioTimeline.Place(ptsMilliseconds, frames, sampleRate);
+            RecordingAudioTimeline.Placement placement = _audioTimeline.Place(ptsMilliseconds, frames, sampleRate, _audio.CommittedPosition);
             try
             {
                 CheckErrors();
-                _audio.Append(planarSamples, channels, frames, sampleRate, position);
-                _audioTimeline.Advance(position, frames);
+                _audio.Append(planarSamples, channels, frames, sampleRate, placement);
+                _audioTimeline.Advance(placement.Position, frames);
             }
             catch (Exception exception) when (exception is IOException or InvalidOperationException)
             {
                 // The desktop's forwarder turns an IOException into the recording failure; the recording stops taking audio.
-                throw new IOException($"{exception.Message} {RecordingAudioTimeline.DescribePacket(channels, frames, sampleRate, ptsMilliseconds, position)}. {_audioTimeline.Describe()}", exception);
+                throw new IOException($"{exception.Message} {RecordingAudioTimeline.DescribePacket(channels, frames, sampleRate, ptsMilliseconds, placement.Position)}. {_audioTimeline.Describe()}", exception);
             }
         }
     }

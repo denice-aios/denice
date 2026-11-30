@@ -46,7 +46,7 @@ internal sealed class WindowsVideoRecorder : IRecorderAudio, IDisposable
         _clock = clock;
         _width = width;
         _height = height;
-        _audioTimeline = RecordingAudioTimeline.Create(() => clock.GetElapsedTime(OriginTimestamp));
+        _audioTimeline = RecordingAudioTimeline.Create(clock, () => OriginTimestamp);
     }
 
     /// <summary>Gets the monotonic origin shared by video frame slots and audio.</summary>
@@ -103,15 +103,15 @@ internal sealed class WindowsVideoRecorder : IRecorderAudio, IDisposable
             return;
         }
 
-        long position = _audioTimeline.Place(ptsMilliseconds, frames, sampleRate);
+        RecordingAudioTimeline.Placement placement = _audioTimeline.Place(ptsMilliseconds, frames, sampleRate, _audio.CommittedPosition);
         try
         {
-            _audio.Append(planarSamples, channels, frames, sampleRate, position);
-            _audioTimeline.Advance(position, frames);
+            _audio.Append(planarSamples, channels, frames, sampleRate, placement);
+            _audioTimeline.Advance(placement.Position, frames);
         }
         catch (IOException exception)
         {
-            throw new IOException($"{exception.Message} {RecordingAudioTimeline.DescribePacket(channels, frames, sampleRate, ptsMilliseconds, position)}. {_audioTimeline.Describe()}", exception);
+            throw new IOException($"{exception.Message} {RecordingAudioTimeline.DescribePacket(channels, frames, sampleRate, ptsMilliseconds, placement.Position)}. {_audioTimeline.Describe()}", exception);
         }
     }
 

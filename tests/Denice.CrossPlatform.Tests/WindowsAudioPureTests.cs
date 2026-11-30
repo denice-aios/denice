@@ -194,7 +194,7 @@ public sealed class WindowsAudioPureTests
     private static void Append(AudioTrack track, int frames, long position, float level)
     {
         float[] planar = Enumerable.Repeat(level, frames * 2).ToArray();
-        track.Append(planar, 2, frames, RecordingAudioTimeline.SampleRate, position);
+        track.Append(planar, 2, frames, RecordingAudioTimeline.SampleRate, new RecordingAudioTimeline.Placement(position, 0));
     }
 
     /// <summary>A minimal PE32+ image: one ordinary import descriptor, one bound-only descriptor, one delay descriptor.</summary>

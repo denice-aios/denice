@@ -84,6 +84,9 @@ public sealed class RecordingSpecTests : IDisposable
         var right = new float[800];
         GCHandle video = GCHandle.Alloc(pixels, GCHandleType.Pinned);
         long started = _services.Clock.GetTimestamp();
+
+        // Packet timestamps are milliseconds on the recording clock's base: each packet is produced at its frame's time.
+        long originMilliseconds = recorder.OriginTimestamp / (_services.Clock.TimestampFrequency / 1000);
         try
         {
             for (int frame = 0; frame < totalFrames; frame++)
@@ -96,7 +99,7 @@ public sealed class RecordingSpecTests : IDisposable
 
                 if (audioBeforeVideo && frame >= audioStartFrame && frame < audioFrameLimit)
                 {
-                    recorder.AppendAudio([.. left, .. right], 2, 800, 48000, 100000 + (frame * 1000 / 60));
+                    recorder.AppendAudio([.. left, .. right], 2, 800, 48000, originMilliseconds + (frame * 1000 / 60));
                 }
 
                 if (frame == 0 || frame > startupSkipFrames)
@@ -106,7 +109,7 @@ public sealed class RecordingSpecTests : IDisposable
 
                 if (!audioBeforeVideo && frame >= audioStartFrame && frame < audioFrameLimit)
                 {
-                    recorder.AppendAudio([.. left, .. right], 2, 800, 48000, 100000 + (frame * 1000 / 60));
+                    recorder.AppendAudio([.. left, .. right], 2, 800, 48000, originMilliseconds + (frame * 1000 / 60));
                 }
 
                 TimeSpan wait = TimeSpan.FromSeconds((frame + 1d) / 60) - _services.Clock.GetElapsedTime(started);

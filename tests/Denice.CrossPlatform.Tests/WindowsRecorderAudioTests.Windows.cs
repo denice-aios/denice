@@ -103,7 +103,7 @@ public sealed class WindowsRecorderAudioTests
             samples[frame] = 0.5f * MathF.Sin(2 * MathF.PI * 1000 * (position + frame) / Rate);
         }
 
-        track.Append([.. samples, .. samples], 2, frames, Rate, position);
+        track.Append([.. samples, .. samples], 2, frames, Rate, new RecordingAudioTimeline.Placement(position, 0));
     }
 
     private static short[] Decode(string path)
