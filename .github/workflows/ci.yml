@@ -350,6 +350,7 @@ jobs:
             **/TestResults/**/*.trx
             **/TestResults/**/diag/*
             tests/Denice.CrossPlatform.Tests/bin/**/TestArtifacts/*/execution.log
+            tests/Denice.CrossPlatform.Tests/bin/**/TestArtifacts/*/audio-*
             tests/Denice.CrossPlatform.Tests/bin/**/TestArtifacts/*/hang-sample.txt
             tests/Denice.CrossPlatform.Tests/bin/**/TestArtifacts/*/hang-sample-status.txt
       - name: Install cosign (keyless signing)

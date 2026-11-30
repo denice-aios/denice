@@ -24,6 +24,7 @@ using Xunit.Abstractions;
 namespace Denice.CrossPlatform.Tests;
 
 /// <summary>Exercises Cocoa on the process main thread using the instrumented product assemblies.</summary>
+[Collection(CefFixtures.Name)]
 public sealed class DesktopExecutionTests(ITestOutputHelper output)
 {
     private const string SamplerPath = "/usr/bin/sample";

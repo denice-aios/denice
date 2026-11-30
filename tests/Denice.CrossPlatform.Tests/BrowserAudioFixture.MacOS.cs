@@ -50,6 +50,7 @@ internal static class BrowserAudioFixture
         finally
         {
             BrowserAudioScenario.Close(browser, pump, clock);
+            BrowserAudioScenario.WriteEvidence(services, log, directory);
         }
 
         BrowserAudioScenario.AssertToneSpeechTone(log, mixer);

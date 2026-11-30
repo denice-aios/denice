@@ -22,6 +22,7 @@ using Xunit.Abstractions;
 namespace Denice.CrossPlatform.Tests;
 
 /// <summary>Explicitly selected Linux hardware tests preceding browser and recording integration.</summary>
+[Collection(CefFixtures.Name)]
 public sealed partial class DesktopGpuTests
 {
     private const string CefImportScenario = "cef-import";
