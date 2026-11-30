@@ -66,6 +66,7 @@
     <Compile Remove="MacGpuWindowTests.MacOS.cs" />
     <Compile Remove="MacFrameLoopTests.MacOS.cs" />
     <Compile Remove="Mp4RecorderTests.MacOS.cs" />
+    <Compile Remove="MacNativeTests.MacOS.cs" />
   </ItemGroup>
 
   <!-- Cocoa fixtures execute on a child process main thread within this existing test assembly. -->

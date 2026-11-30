@@ -1,6 +1,5 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
-using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Runtime.InteropServices;
@@ -67,24 +66,25 @@ public sealed class DesktopExecutionTests(ITestOutputHelper output)
 
     /// <summary>Records the timed-out child's thread stacks with the system sampler before it is killed. Best effort: it never
     /// throws, it always stops and drains the sampler within its bound, and a failure is written beside the report.</summary>
-    [SuppressMessage("Denice.Architecture", "DN0011", Justification = "Diagnostic for this bounded native fixture: samples its own timed-out child process with the system sampler; no product process interface exists.")]
     [SuppressMessage("Design", "CA1031", Justification = "Sampling is best effort and must never replace the fixture's timeout failure or prevent its cleanup.")]
     private static async Task CaptureHangSampleAsync(ISystemServices services, int processId, string directory)
     {
         string? failure = null;
         try
         {
-            var start = new ProcessStartInfo(SamplerPath) { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true };
-            start.ArgumentList.Add(processId.ToString(System.Globalization.CultureInfo.InvariantCulture));
-            start.ArgumentList.Add(SampleSeconds.ToString(System.Globalization.CultureInfo.InvariantCulture));
-            start.ArgumentList.Add("-file");
-            start.ArgumentList.Add(Path.Combine(directory, "hang-sample.txt"));
-            using Process sampler = Process.Start(start) ?? throw new InvalidOperationException("Cannot start the system sampler.");
-            Task<string> samplerOutput = sampler.StandardOutput.ReadToEndAsync();
-            Task<string> samplerError = sampler.StandardError.ReadToEndAsync();
+            string[] arguments =
+            [
+                processId.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                SampleSeconds.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                "-file",
+                Path.Combine(directory, "hang-sample.txt"),
+            ];
+            using ITestProcess sampler = TestProcess.Start(new TestProcessStart(SamplerPath, arguments, [], RedirectInput: false, RedirectOutput: true, RedirectError: true));
+            Task<string> samplerOutput = FixtureChildProcess.ReadTextAsync(sampler.StandardOutput);
+            Task<string> samplerError = FixtureChildProcess.ReadTextAsync(sampler.StandardError);
             try
             {
-                await sampler.WaitForExitAsync().WaitAsync(SamplerTimeout, services.Clock).ConfigureAwait(false);
+                _ = await sampler.WaitForExitAsync(SamplerTimeout, services.Clock).ConfigureAwait(false);
             }
             catch (TimeoutException)
             {
@@ -94,8 +94,8 @@ public sealed class DesktopExecutionTests(ITestOutputHelper output)
             {
                 if (!sampler.HasExited)
                 {
-                    sampler.Kill(entireProcessTree: true);
-                    await sampler.WaitForExitAsync().WaitAsync(FixtureChildProcess.CleanupTimeout, services.Clock).ConfigureAwait(false);
+                    sampler.Kill(entireTree: true);
+                    _ = await sampler.WaitForExitAsync(FixtureChildProcess.CleanupTimeout, services.Clock).ConfigureAwait(false);
                 }
 
                 _ = await Task.WhenAll(samplerOutput, samplerError).WaitAsync(FixtureChildProcess.CleanupTimeout, services.Clock).ConfigureAwait(false);

@@ -30,7 +30,8 @@ public sealed class DesktopGpuTests
     [Fact]
     public async Task AllocatorCleanupWaitsForNativeReleaseAfterInvoke()
     {
-        TimeProvider clock = SystemServicesBuilder.Real().Build().Clock;
+        // The cleanup's release polls end at once on a clock that stands still; the native reference count alone decides.
+        InstantWaitClock clock = InstantWaitClock.Create();
         using var slots = new SemaphoreSlim(0, 1);
         using var callback = new SampleRelease(slots, clock);
         Assert.Equal(2u, callback.AddRef());
@@ -50,7 +51,8 @@ public sealed class DesktopGpuTests
     [SuppressMessage("Reliability", "CA2000", Justification = "Semaphore ownership transfers to the callback cleanup task, which this test awaits.")]
     public async Task AllocatorCleanupRootsCallbackUntilNativeOwnershipEnds()
     {
-        TimeProvider clock = SystemServicesBuilder.Real().Build().Clock;
+        // The cleanup's release polls end at once on a clock that stands still; the native reference count alone decides.
+        InstantWaitClock clock = InstantWaitClock.Create();
         var slots = new SemaphoreSlim(0, 1);
         Task cleanup = BeginDetachedCleanup(slots, clock, out WeakReference<SampleRelease> reference);
         GC.Collect();

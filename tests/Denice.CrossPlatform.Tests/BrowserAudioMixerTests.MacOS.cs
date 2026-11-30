@@ -1,6 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System.Runtime.InteropServices;
+using System.Threading.Channels;
 using Denice.Abstractions.Contracts;
 using Denice.CrossPlatform.Browser;
 using Denice.CrossPlatform.MacOS.Browser;
@@ -8,6 +9,7 @@ using Denice.Desktop;
 using Denice.Desktop.Audio;
 using Denice.Desktop.Browser;
 using Denice.TestHelpers;
+using Microsoft.Extensions.Time.Testing;
 using Xunit;
 using static Denice.CrossPlatform.Tests.MixerHarness;
 
@@ -126,6 +128,88 @@ public sealed class BrowserAudioMixerTests
     }
 
     [Fact]
+    public void Render_MixesAConvertedStreamAndLeavesOutAFailedOrUnconnectedOne()
+    {
+        // A mono stream goes through its converter (folded to both sides); a stream whose Chromium callback fails, and one
+        // Chromium has not given a callback yet, add nothing to the mix.
+        var buffers = new RenderBuffers(Frames);
+        using var mixer = BrowserAudioMixer.Create();
+        using RedirectedStream mono = FakeStreams.Create(1, FakeStreams.EveryChannel);
+        mono.Format = new RedirectedStream.StreamFormat(48000, 0x29, 1, 32);
+        mono.Converter = StreamRateConverter.Create(mono);
+        using RedirectedStream failed = FakeStreams.Create(2, FakeStreams.Failing);
+        using RedirectedStream unconnected = FakeStreams.Create(3, 0);
+        mixer.Register(mono);
+        mixer.Register(failed);
+        mixer.Register(unconnected);
+
+        buffers.Render(mixer);
+
+        Assert.Equal(3, mixer.RegisteredStreams);
+        Assert.Equal(1, mixer.Cycles);
+        Assert.Equal(Frames, mixer.LastCycleFrames);
+        Assert.Equal(0.25f, buffers.Left[10], 6);
+        Assert.Equal(0.25f, buffers.Right[10], 6);
+    }
+
+    [Fact]
+    public void Speech_HeldThenClearedThroughTheMixer_KeepsTheUtteranceCounters()
+    {
+        var buffers = new RenderBuffers(Frames);
+        using var mixer = BrowserAudioMixer.Create();
+        int ticks = 0;
+        mixer.MainThreadTick = () => ticks++;
+        Assert.NotNull(mixer.MainThreadTick);
+        mixer.QueueSpeech(Block(100, 0.1f));
+        mixer.HoldSpeech(true);
+        buffers.Render(mixer);
+        Assert.Equal(0, mixer.SpeechFramesMixed);
+        Assert.Equal(0f, buffers.Left[0]);
+
+        mixer.HoldSpeech(false);
+        buffers.Render(mixer);
+        Assert.Equal(100, mixer.SpeechFramesMixed);
+        Assert.Equal(0.1f, buffers.Left[0], 6);
+        Assert.Equal(0f, buffers.Left[150]);
+
+        mixer.QueueSpeech(Block(1000, 0.2f));
+        buffers.Render(mixer);
+        Assert.Equal(100 + Frames, mixer.SpeechFramesDone);
+
+        // Clearing counts the rest of the block being mixed as done at the next cycle, without mixing it.
+        mixer.ClearSpeech();
+        buffers.Render(mixer);
+        Assert.Equal(1100, mixer.SpeechFramesQueued);
+        Assert.Equal(mixer.SpeechFramesQueued, mixer.SpeechFramesDone);
+        Assert.Equal(100 + Frames, mixer.SpeechFramesMixed);
+        Assert.Equal(0f, buffers.Left[0]);
+
+        var log = new SinkLog();
+        mixer.DrainTo(LoggingSink.Create(log));
+        Assert.Equal(2, log.Packets.Count);
+        Assert.Equal(1, ticks);
+    }
+
+    [Fact]
+    public void DrainTo_ReportsBlocksDroppedWhileTheMainThreadFellBehind()
+    {
+        // The mixed queue holds two seconds; 400 undrained cycles of 256 frames overflow it by 25 blocks.
+        var buffers = new RenderBuffers(Frames);
+        using var mixer = BrowserAudioMixer.Create();
+        using RedirectedStream stream = FakeStreams.Create(1, FakeStreams.Constant);
+        mixer.Register(stream);
+        for (int cycle = 0; cycle < 400; cycle++)
+        {
+            buffers.Render(mixer);
+        }
+
+        var log = new SinkLog();
+        mixer.DrainTo(LoggingSink.Create(log));
+        Assert.Equal(["25 mixed audio blocks were dropped because the main thread fell behind."], log.Errors);
+        Assert.Equal(375, log.Packets.Count);
+    }
+
+    [Fact]
     public void Unregister_WithNoCallbackRunning_ReturnsAtOnce()
     {
         var buffers = new RenderBuffers(Frames);
@@ -144,18 +228,26 @@ public sealed class BrowserAudioMixerTests
     public async Task Unregister_WaitsForTheStreamsOwnRunningCallbackWithoutTimeout(int callbackMilliseconds, bool reportsLongWait)
     {
         // There is no timeout. Chromium frees the callback's context once the stop returns, so returning early would be
-        // unsafe. A callback running past two seconds is reported while the wait continues.
-        TimeProvider clock = SystemServicesBuilder.Real().Build().Clock;
+        // unsafe. A callback running past two seconds is reported while the wait continues. Time is a fake clock moved
+        // only while the removal waits on it, so the callback's length is exact on any host.
+        var time = new FakeTimeProvider();
+        var pauses = Channel.CreateUnbounded<TimeSpan>();
         using var mixer = BrowserAudioMixer.Create();
-        (RedirectedStream stream, Task render) = StartBlockedRender(mixer, clock, null);
+        (RedirectedStream stream, Task render) = StartBlockedRender(mixer, ObservedClock.Create(time, pauses.Writer), null);
         using RedirectedStream owned = stream;
-        Task release = ReleaseAfter(clock, TimeSpan.FromMilliseconds(callbackMilliseconds));
-        long before = clock.GetTimestamp();
-        mixer.Unregister(stream);
-        Assert.True(clock.GetElapsedTime(before) >= TimeSpan.FromMilliseconds(callbackMilliseconds - 100), "Removal must not return while the stream's callback still runs.");
-        Assert.False(stream.InCallback);
+        Task unregister = Task.Run(() => mixer.Unregister(stream));
+
+        // The removal's first pause on the clock comes after it reads its start time.
+        await NextPause(pauses.Reader, unregister).ConfigureAwait(true);
+        time.Advance(TimeSpan.FromMilliseconds(callbackMilliseconds));
+
+        // The next pause comes after its elapsed-time check, with the callback still inside Chromium.
+        await NextPause(pauses.Reader, unregister).ConfigureAwait(true);
+        FakeStreams.Release.Set();
         await render.ConfigureAwait(true);
-        await release.ConfigureAwait(true);
+        time.Advance(TimeSpan.FromMilliseconds(1));
+        await unregister.ConfigureAwait(true);
+        Assert.False(stream.InCallback);
         var log = new SinkLog();
         mixer.DrainTo(LoggingSink.Create(log));
         Assert.Equal(reportsLongWait, log.Errors.Any(error => error.Contains("more than two seconds", StringComparison.Ordinal)));
@@ -166,15 +258,14 @@ public sealed class BrowserAudioMixerTests
     {
         // Regression: a cycle that read its snapshot before the removal must not call the removed stream afterwards,
         // because Chromium frees that stream's callback context once its stop returns.
-        TimeProvider clock = SystemServicesBuilder.Real().Build().Clock;
+        var pauses = Channel.CreateUnbounded<TimeSpan>();
         using var mixer = BrowserAudioMixer.Create();
         using RedirectedStream counted = FakeStreams.Create(2, FakeStreams.Counting);
         FakeStreams.CountingCalls = 0;
-        (RedirectedStream stuck, Task render) = StartBlockedRender(mixer, clock, counted);
+        (RedirectedStream stuck, Task render) = StartBlockedRender(mixer, ObservedClock.Create(new FakeTimeProvider(), pauses.Writer), counted);
         using RedirectedStream owned = stuck;
-        long before = clock.GetTimestamp();
         mixer.Unregister(counted);
-        Assert.True(clock.GetElapsedTime(before) < TimeSpan.FromSeconds(1), "Removing an idle stream must not wait for another stream's callback.");
+        Assert.False(pauses.Reader.TryRead(out _), "Removing an idle stream must not wait for another stream's callback.");
         FakeStreams.Release.Set();
         await render.ConfigureAwait(true);
         Assert.Equal(0, FakeStreams.CountingCalls);
@@ -194,11 +285,12 @@ public sealed class BrowserAudioMixerTests
         Assert.Equal("3 browser audio streams were still open after CEF shutdown.", desktop.LastAudioError);
     }
 
-    private static Task ReleaseAfter(TimeProvider clock, TimeSpan delay) => Task.Run(async () =>
+    private static async Task NextPause(ChannelReader<TimeSpan> pauses, Task unregister)
     {
-        await Task.Delay(delay, clock).ConfigureAwait(false);
-        FakeStreams.Release.Set();
-    });
+        // The removal waits in one-millisecond pauses on the injected clock; returning instead means it stopped waiting.
+        Task<TimeSpan> pause = pauses.ReadAsync().AsTask();
+        Assert.True(await Task.WhenAny(pause, unregister).ConfigureAwait(true) == pause, "Removal must not return while the stream's callback still runs.");
+    }
 
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Reliability", "CA2000", Justification = "The stream is returned to the caller, which owns and disposes it.")]
     private static BlockedRender StartBlockedRender(BrowserAudioMixer mixer, TimeProvider clock, RedirectedStream? after)
@@ -240,6 +332,10 @@ public sealed class BrowserAudioMixerTests
 
         internal static nint Blocking => (nint)(delegate* unmanaged<nint, uint*, nint, uint, uint, nint, int>)&BlockUntilReleased;
 
+        internal static nint EveryChannel => (nint)(delegate* unmanaged<nint, uint*, nint, uint, uint, nint, int>)&WriteEveryChannel;
+
+        internal static nint Failing => (nint)(delegate* unmanaged<nint, uint*, nint, uint, uint, nint, int>)&WriteThenFail;
+
         internal static nint Counting => (nint)(delegate* unmanaged<nint, uint*, nint, uint, uint, nint, int>)&Count;
 
         internal static int CountingCalls { get; set; }
@@ -264,6 +360,27 @@ public sealed class BrowserAudioMixerTests
             }
 
             return 0;
+        }
+
+        [UnmanagedCallersOnly]
+        private static int WriteEveryChannel(nint context, uint* flags, nint timestamp, uint bus, uint frames, nint bufferList)
+        {
+            int channels = *(int*)bufferList;
+            for (int channel = 0; channel < channels; channel++)
+            {
+                new Span<float>(*(float**)(bufferList + 8 + (16 * channel) + 8), (int)frames).Fill(0.25f);
+            }
+
+            return 0;
+        }
+
+        [UnmanagedCallersOnly]
+        private static int WriteThenFail(nint context, uint* flags, nint timestamp, uint bus, uint frames, nint bufferList)
+        {
+            // Chromium reports a failed render; whatever it left in the buffers must not reach the mix.
+            new Span<float>(*(float**)(bufferList + 8 + 8), (int)frames).Fill(0.9f);
+            new Span<float>(*(float**)(bufferList + 8 + 16 + 8), (int)frames).Fill(0.9f);
+            return -1;
         }
 
         [UnmanagedCallersOnly]

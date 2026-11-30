@@ -28,6 +28,9 @@ internal sealed class SettingDefinition
     /// <summary>The <c>updates.channel</c> value for stable releases only.</summary>
     internal const string Stable = "stable";
 
+    /// <summary>The <c>updates.channel</c> value that adds the internal builds from the <c>fast</c> branch.</summary>
+    internal const string Internal = "internal";
+
     /// <summary>
     /// What <c>updates.channel</c> does when nothing sets it (<see cref="UpdateChannel.PreReleaseUntilStable"/>), as
     /// <c>denice settings</c> shows it. Tim: "default pre-release while no stable release exists". It describes a
@@ -81,7 +84,7 @@ internal sealed class SettingDefinition
             value => int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out int seconds) && seconds is >= 1 and <= MaxBrowserGpuCopyTimeoutSeconds),
         new(BrowserProfileName, BrowserProfileDefault, "1 to 64 letters, digits, underscores, or hyphens", value => value.Length is > 0 and <= 64 && value.All(character => char.IsAsciiLetterOrDigit(character) || character is '_' or '-')),
         new(EnabledName, True, $"{True} or {False}", value => value is True or False),
-        new(ChannelName, ChannelDefault, $"{PreRelease} or {Stable}", value => value is PreRelease or Stable),
+        new(ChannelName, ChannelDefault, $"{PreRelease}, {Internal} or {Stable}", value => value is PreRelease or Internal or Stable),
         new(
             CheckIntervalHoursName,
             "6",

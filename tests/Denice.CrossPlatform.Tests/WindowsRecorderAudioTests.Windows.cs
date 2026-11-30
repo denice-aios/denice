@@ -7,6 +7,7 @@ using Denice.CrossPlatform.Windows.Hardware.Recording;
 using Denice.CrossPlatform.Windows.Recording;
 using Denice.Desktop.Recording;
 using Denice.TestHelpers;
+using Microsoft.Extensions.Time.Testing;
 using Xunit;
 
 namespace Denice.CrossPlatform.Tests;
@@ -36,7 +37,7 @@ public sealed class WindowsRecorderAudioTests
             int stream = WindowsVideoRecorder.AddAudioStream(writer);
             writer.BeginWriting();
             var input = WindowsAudioInput.Create((samples, frames, position) => WindowsVideoRecorder.WriteAudioSamples(writer, stream, samples, frames, position), () => writer.EndSegment(stream));
-            var track = AudioTrack.Create(input, services.Clock);
+            var track = AudioTrack.Create(input, new FakeTimeProvider());
 
             // Half a second of known silence, then half a second of a 0.5 full-scale 1 kHz tone in 10 ms packets.
             track.AdvanceSilenceTo(Rate / 2);

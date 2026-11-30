@@ -31,6 +31,12 @@ internal sealed class DeniceVersion
     /// <summary>Gets the version exactly as it was written.</summary>
     internal string Text { get; }
 
+    /// <summary>
+    /// Gets the channel the version was built for: its pre-release part, e.g. <c>pre-release</c> or <c>internal</c>, or
+    /// empty for a stable release.
+    /// </summary>
+    internal string Channel => PreRelease;
+
     private ulong Major { get; }
 
     private ulong Minor { get; }

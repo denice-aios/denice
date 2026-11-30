@@ -5,7 +5,7 @@ using System.Globalization;
 using System.Runtime.InteropServices;
 using Denice.CrossPlatform.Linux.Desktop;
 using Denice.CrossPlatform.Linux.Hardware.Recording;
-using Denice.CrossPlatform.Posix;
+using Denice.CrossPlatform.Linux.Posix;
 using Denice.Desktop.Recording;
 using Microsoft.Win32.SafeHandles;
 
@@ -168,7 +168,7 @@ internal sealed class LinuxVideoRecorder : IRecorderAudio, IDisposable
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(height);
         ArgumentNullException.ThrowIfNull(clock);
         IGstMedia media = GstMedia.Create(baseDirectory);
-        return Create(graphics, path, width, height, clock, media, CudaDriver.Create(media), PosixFileSystem.CreateRecordingFile);
+        return Create(graphics, path, width, height, clock, media, CudaDriver.Create(media), LinuxPosixVariant.CreateRecordingFile);
     }
 
     /// <summary>Creates the recorder on given media and CUDA adapters and a given exclusive destination creator.</summary>

@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- The shared POSIX implementation assembly (core-layering design, step 13): the ONE PosixFileSystem that macOS and
+       Linux both use, with its libc bindings (rename, open, flock) as private members of that owner class. What differs
+       between the two kernels (the per-user data folder, the native case-sensitivity query, the code-signature check, the
+       open/errno constants) sits behind IPosixVariant, implemented once in Denice.CrossPlatform.MacOS and once in
+       Denice.CrossPlatform.Linux. Both reference this project; nothing is link-shared. The [LibraryImport] source
+       generator requires unsafe blocks. One of the Denice.CrossPlatform.* platform libraries the interop/OS-branching
+       analyzers (DN0008/DN0009) exempt; the native owner table (DN0101) is enforced here. -->
+  <PropertyGroup>
+    <RootNamespace>Denice.CrossPlatform.Posix</RootNamespace>
+    <AssemblyName>Denice.CrossPlatform.Posix</AssemblyName>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../Denice.Abstractions/Denice.Abstractions.csproj" />
+    <ProjectReference Include="../Denice.CrossPlatform/Denice.CrossPlatform.csproj" />
+  </ItemGroup>
+
+  <!-- The two POSIX per-OS assemblies implement IPosixVariant and build the file system from their own
+       PlatformServices.Create(). Keyless in source; the signing target injects the public key on a signed build. -->
+  <ItemGroup>
+    <InternalsVisibleTo Include="Denice.CrossPlatform.MacOS" />
+    <InternalsVisibleTo Include="Denice.CrossPlatform.Linux" />
+  </ItemGroup>
+
+</Project>
