@@ -56,7 +56,6 @@
     <Compile Remove="StreamRateConverterTests.MacOS.cs" />
     <Compile Remove="DesktopBrowserScript.MacOS.cs" />
     <Compile Remove="ScriptedDesktopBrowser.MacOS.cs" />
-    <Compile Remove="PacingClock.cs" />
     <Compile Remove="FakeAudioInput.MacOS.cs" />
     <Compile Remove="FakeCocoaEvent.MacOS.cs" />
     <Compile Remove="FakeCocoaEventLoop.MacOS.cs" />
@@ -194,6 +193,23 @@
     <Compile Remove="LinuxAudioRedirectionCollection.Linux.cs" />
     <Compile Remove="ElfJumpSlotsTests.Linux.cs" />
     <Compile Remove="LinuxHelperProcessTests.Linux.cs" />
+    <Compile Remove="FakeEglGraphics.Linux.cs" />
+    <Compile Remove="FakeGpuTexture.Linux.cs" />
+    <Compile Remove="FakeLinuxWindow.Linux.cs" />
+    <Compile Remove="FakeCudaDriver.Linux.cs" />
+    <Compile Remove="FakeGstMedia.Linux.cs" />
+    <Compile Remove="LinuxGpuContextTests.Linux.cs" />
+    <Compile Remove="LinuxOwnedTextureTests.Linux.cs" />
+    <Compile Remove="LinuxSharedFrameTests.Linux.cs" />
+    <Compile Remove="LinuxCudaContextTests.Linux.cs" />
+    <Compile Remove="GstHardwareEncoderTests.Linux.cs" />
+    <Compile Remove="LinuxVideoRecorderTests.Linux.cs" />
+  </ItemGroup>
+
+  <!-- The fake pacing clock serves the macOS frame-loop and recorder tests and the Linux recorder tests; no Windows test
+       uses it yet. -->
+  <ItemGroup Condition="'$(_DeniceWindowsTestTarget)' == 'true'">
+    <Compile Remove="PacingClock.cs" />
   </ItemGroup>
 
   <!-- The Linux library's pure pieces (the ELF reader behind the browser-audio redirection, the recorder's audio branch
