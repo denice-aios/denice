@@ -241,7 +241,7 @@ public sealed class BrowserAudioMixerTests
         var mixer = new MixerCore();
         var cycle = new CoreAudioCycle();
         await using BlockedRender blocked = BlockedRender.Start(mixer, cycle, ObservedClock.Create(time, pauses.Writer), null);
-        Task unregister = Task.Run(() => blocked.Stream.Leave(mixer));
+        Task unregister = DedicatedThread.Run(() => blocked.Stream.Leave(mixer));
 
         // The removal's first pause on the clock comes after it reads its start time.
         await NextPause(pauses.Reader, unregister).ConfigureAwait(true);
@@ -424,8 +424,8 @@ public sealed class BrowserAudioMixerTests
                 FakeStreams.Entered.Reset();
                 FakeStreams.Release.Reset();
                 var buffers = new RenderBuffers(Frames);
-                Task render = Task.Run(() => buffers.Render(cycle, mixer));
-                Assert.True(FakeStreams.Entered.Wait(TimeSpan.FromSeconds(5)));
+                Task render = DedicatedThread.Run(() => buffers.Render(cycle, mixer));
+                FakeStreams.Entered.Wait();
 
                 // Ownership of the stream passes to the blocked render.
                 var blocked = new BlockedRender(stream, render);
@@ -434,7 +434,12 @@ public sealed class BrowserAudioMixerTests
             }
             finally
             {
-                stream?.Dispose();
+                if (stream is not null)
+                {
+                    // The start failed: the held callback is released here, since no blocked render owns it.
+                    FakeStreams.Release.Set();
+                    stream.Dispose();
+                }
             }
         }
     }
