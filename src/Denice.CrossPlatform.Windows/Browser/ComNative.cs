@@ -1,18 +1,15 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
-using System.Runtime.InteropServices;
-using System.Runtime.InteropServices.Marshalling;
 using Denice.CrossPlatform.Windows.Native;
 
 namespace Denice.CrossPlatform.Windows.Browser;
 
 /// <summary>
-/// DENICE's own COM calls for the Windows browser-audio redirection and output: COM task-memory results, IUnknown calls
-/// through the vtable, and source-generated COM wrappers that expose DENICE objects to Chromium and wrap the real objects
-/// DENICE delegates to. Its ole32 calls (CoCreateInstance, the apartment, CoTaskMemAlloc) are <see cref="IComRuntime"/>'s.
+/// The HRESULTs and COM shapes of the Windows browser-audio redirection and output, over the COM runtime owner: every COM
+/// call, wrapper and borrowed pointer is <see cref="IComRuntime"/>'s (Denice.CrossPlatform.Windows.Native), so this class
+/// holds no pointer.
 /// </summary>
-[System.Diagnostics.CodeAnalysis.SuppressMessage("Security", "S6640", Justification = "Browser audio redirection: COM vtable calls take unmanaged pointers.")]
-internal static unsafe partial class ComNative
+internal static class ComNative
 {
     /// <summary>S_OK.</summary>
     internal const int Ok = 0;
@@ -35,68 +32,13 @@ internal static unsafe partial class ComNative
     /// <summary>CLSCTX_ALL.</summary>
     internal const uint AllContexts = 0x17;
 
-    // DENICE's own ole32 calls (the apartment, CoCreateInstance and the COM task allocator) are IComRuntime's.
-    private static readonly IComRuntime Com = ComRuntime.Shared;
-    private static readonly StrategyBasedComWrappers Wrappers = new();
+    /// <summary>Gets the COM runtime owner every COM call goes through.</summary>
+    internal static IComRuntime Com { get; } = ComRuntime.Shared;
 
-    /// <summary>Gets the COM interface pointer of a DENICE object, with one reference for the caller.</summary>
-    /// <param name="instance">The object.</param>
-    /// <param name="iid">The interface.</param>
-    /// <returns>The pointer, or zero if the object does not implement it.</returns>
-    internal static nint Expose(object instance, Guid iid)
-    {
-        nint unknown = Wrappers.GetOrCreateComInterfaceForObject(instance, CreateComInterfaceFlags.None);
-        nint result = QueryInterface(unknown, iid);
-        _ = Release(unknown);
-        return result;
-    }
-
-    /// <summary>Wraps a real COM object for managed calls; the wrapper takes its own reference.</summary>
-    /// <typeparam name="T">The generated COM interface.</typeparam>
-    /// <param name="pointer">The object.</param>
-    /// <returns>The wrapper.</returns>
-    internal static T Wrap<T>(nint pointer)
-        where T : class => (T)Wrappers.GetOrCreateObjectForComInstance(pointer, CreateObjectFlags.UniqueInstance);
-
-    /// <summary>Calls IUnknown::QueryInterface.</summary>
-    /// <param name="unknown">The object.</param>
-    /// <param name="iid">The interface.</param>
-    /// <returns>The interface with one reference, or zero.</returns>
-    internal static nint QueryInterface(nint unknown, Guid iid)
-    {
-        nint result = 0;
-        int status = ((delegate* unmanaged[MemberFunction]<nint, Guid*, nint*, int>)(*(nint**)unknown)[0])(unknown, &iid, &result);
-        return status == Ok ? result : 0;
-    }
-
-    /// <summary>Calls IUnknown::Release.</summary>
-    /// <param name="unknown">The object.</param>
-    /// <returns>The remaining count.</returns>
-    internal static uint Release(nint unknown) => unknown == 0 ? 0 : ((delegate* unmanaged[MemberFunction]<nint, uint>)(*(nint**)unknown)[2])(unknown);
-
-    /// <summary>Calls a vtable method that takes one pointer and one int and returns an HRESULT.</summary>
-    /// <param name="instance">The object.</param>
-    /// <param name="slot">The vtable slot.</param>
-    /// <param name="pointer">The pointer argument.</param>
-    /// <param name="value">The int argument.</param>
-    /// <returns>The HRESULT.</returns>
-    internal static int Call(nint instance, int slot, nint pointer, int value) =>
-        ((delegate* unmanaged[MemberFunction]<nint, nint, int, int>)(*(nint**)instance)[slot])(instance, pointer, value);
-
-    /// <summary>Copies a string into CoTaskMem, as GetId returns it.</summary>
+    /// <summary>Copies a string into CoTaskMem, zero-terminated, as GetId returns it.</summary>
     /// <param name="text">The string.</param>
     /// <returns>The CoTaskMem copy.</returns>
-    internal static nint TaskString(string text)
-    {
-        nint memory = Com.AllocateTaskMemory((nuint)((text.Length + 1) * 2));
-        fixed (char* source = text)
-        {
-            new ReadOnlySpan<char>(source, text.Length).CopyTo(new Span<char>((void*)memory, text.Length));
-        }
-
-        ((char*)memory)[text.Length] = '\0';
-        return memory;
-    }
+    internal static nint TaskString(string text) => Com.CopyToTaskMemory(System.Runtime.InteropServices.MemoryMarshal.AsBytes((text + '\0').AsSpan()));
 
     /// <summary>Writes a WAVEFORMATEXTENSIBLE into CoTaskMem.</summary>
     /// <param name="rate">The rate.</param>
@@ -106,9 +48,27 @@ internal static unsafe partial class ComNative
     /// <returns>The CoTaskMem format.</returns>
     internal static nint TaskFormat(int rate, int channels, int bits, bool floating)
     {
-        nint memory = Com.AllocateTaskMemory(WaveFormat.ExtensibleSize);
-        WaveFormat.WriteExtensible(new Span<byte>((void*)memory, WaveFormat.ExtensibleSize), rate, channels, bits, floating);
-        return memory;
+        Span<byte> format = stackalloc byte[WaveFormat.ExtensibleSize];
+        WaveFormat.WriteExtensible(format, rate, channels, bits, floating);
+        return Com.CopyToTaskMemory(format);
+    }
+
+    /// <summary>Reads the WAVEFORMATEX a native caller lends for one call.</summary>
+    /// <param name="format">The format; never zero.</param>
+    /// <returns>The format.</returns>
+    internal static WaveFormat ReadFormat(nint format) =>
+        WaveFormat.Read(Com.Borrow<byte>(format, WaveFormat.SizeOf(Com.Borrow<ushort>(format, 1)[0])));
+
+    /// <summary>Wraps a real COM object and releases the caller's reference to it, leaving the wrapper's own.</summary>
+    /// <typeparam name="T">The generated COM interface.</typeparam>
+    /// <param name="pointer">The object.</param>
+    /// <returns>The wrapper.</returns>
+    internal static T Take<T>(nint pointer)
+        where T : class
+    {
+        T wrapped = Com.Wrap<T>(pointer);
+        _ = Com.Release(pointer);
+        return wrapped;
     }
 
     /// <summary>Gets the QPC time in 100 ns units from the injected clock (on Windows its timestamps are QPC ticks).</summary>

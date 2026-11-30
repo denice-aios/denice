@@ -17,9 +17,8 @@ namespace Denice.CrossPlatform.Windows.Desktop;
 /// Owns a Win32 desktop window and dispatches its messages on the calling thread. It reaches user32 and shcore only
 /// through their owner, <see cref="IWin32Window"/>.
 /// </summary>
-[SuppressMessage("Security", "S6640", Justification = "The registered Win32 window procedure uses a stable UnmanagedCallersOnly entry point.")]
 [SuppressMessage("Design", "CA2216", Justification = "Win32 windows must be destroyed on their owning UI thread.")]
-internal sealed unsafe class WindowsWindow : IDisposable
+internal sealed class WindowsWindow : IDisposable
 {
     private const string ClassName = "DeniceGpuDesktop";
     private static readonly Dictionary<nint, WindowsWindow> Windows = [];
@@ -78,7 +77,7 @@ internal sealed unsafe class WindowsWindow : IDisposable
         if (!_classRegistered)
         {
             // A registered class is process-owned and reused by subsequent windows.
-            if (Win32.RegisterClass(ClassName, instance, (nint)(delegate* unmanaged[Stdcall]<nint, uint, nuint, nint, nint>)&Procedure) == 0)
+            if (Win32.RegisterClass(ClassName, instance, Procedure.Instance) == 0)
             {
                 throw new InvalidOperationException("Win32 could not register the desktop window class.");
             }
@@ -147,43 +146,41 @@ internal sealed unsafe class WindowsWindow : IDisposable
         }
     }
 
-    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvStdcall)])]
-    private static nint Procedure(nint handle, uint message, nuint wParam, nint lParam)
+    // Called from the window class's procedure (IWin32Window's trampoline): true returns zero, false defers to
+    // DefWindowProcW.
+    private bool HandleMessage(uint message, nuint wParam, nint lParam)
     {
-        if (Windows.TryGetValue(handle, out WindowsWindow? window))
+        try
         {
-            try
+            if (message == 0x0082)
             {
-                if (message == 0x0082)
+                _closed = true;
+                Windows.Remove(_handle);
+            }
+            else if (message == 0x0010)
+            {
+                _closeRequested = true;
+                return true;
+            }
+            else if (message == 0x02E0)
+            {
+                if (!Win32.SetWindowPosition(_handle, Win32.ReadRectangle(lParam)))
                 {
-                    window._closed = true;
-                    Windows.Remove(handle);
-                }
-                else if (message == 0x0010)
-                {
-                    window._closeRequested = true;
-                    return 0;
-                }
-                else if (message == 0x02E0)
-                {
-                    if (!Win32.SetWindowPosition(handle, Win32.ReadRectangle(lParam)))
-                    {
-                        // Checked, not thrown: recorded for the frame loop, which rethrows it.
-                        _ = window._failures.Record(CallbackSites.WindowProcedure, new InvalidOperationException("Win32 could not apply the monitor's new DPI rectangle."));
-                    }
-                }
-                else
-                {
-                    window.PointerMessage(message, wParam, lParam);
+                    // Checked, not thrown: recorded for the frame loop, which rethrows it.
+                    _ = _failures.Record(CallbackSites.WindowProcedure, new InvalidOperationException("Win32 could not apply the monitor's new DPI rectangle."));
                 }
             }
-            catch (Exception error) when (window._failures.Record(CallbackSites.WindowProcedure, error))
+            else
             {
-                // Never unwind a managed exception across the Win32 callback ABI; the frame loop rethrows it.
+                PointerMessage(message, wParam, lParam);
             }
         }
+        catch (Exception error) when (_failures.Record(CallbackSites.WindowProcedure, error))
+        {
+            // Never unwind a managed exception across the Win32 callback ABI; the frame loop rethrows it.
+        }
 
-        return Win32.DefaultProcedure(handle, message, wParam, lParam);
+        return false;
     }
 
     private void PointerMessage(uint message, nuint buttons, nint position)
@@ -252,5 +249,18 @@ internal sealed unsafe class WindowsWindow : IDisposable
         {
             _trackingLeave = Win32.TrackMouseLeave(_handle);
         }
+    }
+
+    /// <summary>The desktop window class's procedure target: each message goes to the window it belongs to.</summary>
+    private sealed class Procedure : IWindowProcedureTarget
+    {
+        private Procedure()
+        {
+        }
+
+        internal static Procedure Instance { get; } = new();
+
+        public bool Handle(nint window, uint message, nuint wParam, nint lParam) =>
+            Windows.TryGetValue(window, out WindowsWindow? owner) && owner.HandleMessage(message, wParam, lParam);
     }
 }

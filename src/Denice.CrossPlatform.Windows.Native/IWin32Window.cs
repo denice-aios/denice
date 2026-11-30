@@ -21,9 +21,10 @@ internal interface IWin32Window
     /// <summary>Registers a window class (<c>RegisterClassExW</c>); Win32 copies the class name.</summary>
     /// <param name="className">The class name.</param>
     /// <param name="instance">The module instance.</param>
-    /// <param name="procedure">The address of the class's window procedure.</param>
+    /// <param name="procedure">What the class's window procedure hands each message to. The owner's procedure translates
+    /// the call and passes every message the target does not handle to <c>DefWindowProcW</c>.</param>
     /// <returns>The class atom, or zero when registration failed.</returns>
-    ushort RegisterClass(string className, nint instance, nint procedure);
+    ushort RegisterClass(string className, nint instance, IWindowProcedureTarget procedure);
 
     /// <summary>Creates a top-level window of a registered class (<c>CreateWindowExW</c>).</summary>
     /// <param name="className">The class name.</param>

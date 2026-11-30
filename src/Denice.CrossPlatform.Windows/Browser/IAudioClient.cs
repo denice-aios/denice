@@ -7,9 +7,8 @@ namespace Denice.CrossPlatform.Windows.Browser;
 
 /// <summary>IAudioClient (audioclient.h), in vtable order.</summary>
 [GeneratedComInterface]
-[System.Diagnostics.CodeAnalysis.SuppressMessage("Security", "S6640", Justification = "Browser audio redirection: the COM signature takes unmanaged pointers.")]
 [Guid("1CB9AD4C-DBFA-4c32-B178-C2F568A703B2")]
-internal unsafe partial interface IAudioClient
+internal partial interface IAudioClient
 {
     /// <summary>Initialize.</summary>
     /// <param name="shareMode">The AUDCLNT_SHAREMODE.</param>
@@ -20,25 +19,25 @@ internal unsafe partial interface IAudioClient
     /// <param name="session">The session GUID.</param>
     /// <returns>The HRESULT.</returns>
     [PreserveSig]
-    int Initialize(int shareMode, uint flags, long bufferDuration, long periodicity, nint format, Guid* session);
+    int Initialize(int shareMode, uint flags, long bufferDuration, long periodicity, nint format, nint session);
 
     /// <summary>GetBufferSize.</summary>
     /// <param name="frames">Receives the frames.</param>
     /// <returns>The HRESULT.</returns>
     [PreserveSig]
-    int GetBufferSize(uint* frames);
+    int GetBufferSize(out uint frames);
 
     /// <summary>GetStreamLatency.</summary>
     /// <param name="latency">Receives 100 ns units.</param>
     /// <returns>The HRESULT.</returns>
     [PreserveSig]
-    int GetStreamLatency(long* latency);
+    int GetStreamLatency(out long latency);
 
     /// <summary>GetCurrentPadding.</summary>
     /// <param name="frames">Receives the frames queued.</param>
     /// <returns>The HRESULT.</returns>
     [PreserveSig]
-    int GetCurrentPadding(uint* frames);
+    int GetCurrentPadding(out uint frames);
 
     /// <summary>IsFormatSupported.</summary>
     /// <param name="shareMode">The AUDCLNT_SHAREMODE.</param>
@@ -46,20 +45,20 @@ internal unsafe partial interface IAudioClient
     /// <param name="closest">Receives the closest match.</param>
     /// <returns>The HRESULT.</returns>
     [PreserveSig]
-    int IsFormatSupported(int shareMode, nint format, nint* closest);
+    int IsFormatSupported(int shareMode, nint format, nint closest);
 
     /// <summary>GetMixFormat.</summary>
     /// <param name="format">Receives a CoTaskMem WAVEFORMATEX.</param>
     /// <returns>The HRESULT.</returns>
     [PreserveSig]
-    int GetMixFormat(nint* format);
+    int GetMixFormat(out nint format);
 
     /// <summary>GetDevicePeriod.</summary>
     /// <param name="defaultPeriod">Receives the default period.</param>
     /// <param name="minimumPeriod">Receives the minimum period.</param>
     /// <returns>The HRESULT.</returns>
     [PreserveSig]
-    int GetDevicePeriod(long* defaultPeriod, long* minimumPeriod);
+    int GetDevicePeriod(nint defaultPeriod, nint minimumPeriod);
 
     /// <summary>Start.</summary>
     /// <returns>The HRESULT.</returns>
@@ -87,5 +86,5 @@ internal unsafe partial interface IAudioClient
     /// <param name="service">Receives it.</param>
     /// <returns>The HRESULT.</returns>
     [PreserveSig]
-    int GetService(Guid* iid, nint* service);
+    int GetService(in Guid iid, out nint service);
 }

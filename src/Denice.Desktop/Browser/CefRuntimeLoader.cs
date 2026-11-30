@@ -26,4 +26,23 @@ internal sealed class CefRuntimeLoader : ICefRuntimeLoader
         NativeLibrary.SetDllImportResolver(typeof(CefRuntime).Assembly, (name, assembly, path) => string.Equals(name, "libcef", StringComparison.Ordinal) ? nativeHandle : nint.Zero);
         CefRuntime.Load();
     }
+
+    /// <inheritdoc />
+    public void CopyAudioPlanes(nint data, int channels, int frames, Span<float> planar)
+    {
+        ArgumentOutOfRangeException.ThrowIfZero(data);
+        ArgumentOutOfRangeException.ThrowIfNegative(channels);
+        ArgumentOutOfRangeException.ThrowIfNegative(frames);
+        if (planar.Length < channels * frames)
+        {
+            throw new ArgumentException("The planar buffer holds fewer samples than the packet.", nameof(planar));
+        }
+
+        float[] plane = new float[frames];
+        for (int channel = 0; channel < channels; channel++)
+        {
+            Marshal.Copy(Marshal.ReadIntPtr(data, channel * nint.Size), plane, 0, frames);
+            plane.CopyTo(planar.Slice(channel * frames, frames));
+        }
+    }
 }

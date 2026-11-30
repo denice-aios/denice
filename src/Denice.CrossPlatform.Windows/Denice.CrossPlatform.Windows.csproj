@@ -22,22 +22,14 @@
     <!-- The GPU, graphics and video-encode adapters (DN0104): this assembly keeps the logic and reaches them only
          through their interfaces. -->
     <ProjectReference Include="../Denice.CrossPlatform.Windows.Hardware/Denice.CrossPlatform.Windows.Hardware.csproj" />
-    <!-- The non-GPU native owners (the Win32 window and DPI awareness, IWin32Window): this assembly reaches user32 and
-         shcore only through them. -->
+    <!-- The non-GPU native owners (the Win32 window and its procedure, the COM runtime, the loaded-module patcher and the
+         wave-out replacements): this assembly reaches every native library and holds no unsafe code. -->
     <ProjectReference Include="../Denice.CrossPlatform.Windows.Native/Denice.CrossPlatform.Windows.Native.csproj" />
   </ItemGroup>
 
-  <!-- The compile-selected browser-audio redirection proof (DeniceAudioRedirectionProof, windows-linux-audio-proof.md):
-       its diagnostics, the virtual endpoint for hosts with none, and its CEF reference capture. Normal builds compile none
-       of Browser/Proof. The proof log is shared with the Linux proof; the proof tests install it as the redirection's trace
-       probe (Denice.Desktop's AudioTrace). No code tests the proof symbol: it only scopes the analyzer's proof import
-       allowance (DesktopNativeInterop) until the proof's native calls move to owners (step 11, part 2). -->
-  <PropertyGroup Condition="'$(DeniceAudioRedirectionProof)' == 'true'">
-    <DefineConstants>$(DefineConstants);DENICE_AUDIO_REDIRECTION_PROOF</DefineConstants>
-  </PropertyGroup>
-  <ItemGroup Condition="'$(DeniceAudioRedirectionProof)' != 'true'">
-    <Compile Remove="Browser/Proof/**" />
-  </ItemGroup>
+  <!-- The browser-audio redirection proof (windows-linux-audio-proof.md) is not part of this library: it lives in the
+       test-only Denice.CrossPlatform.Windows.Proof and reaches the shipped redirection through its probe
+       (IWindowsRedirectionProbe, none in production) and the CEF host decorator seam (IChromiumHost). -->
 
   <!-- PlatformServices.Create() is internal (platform-create-internal); Denice.Engine reaches this one door
        through the grant, and only from SystemServices.Create() (DN0029); the grant moved here from
@@ -46,6 +38,7 @@
   <ItemGroup>
     <InternalsVisibleTo Include="Denice.Engine" />
     <InternalsVisibleTo Include="Denice.CrossPlatform.Tests" />
+    <InternalsVisibleTo Include="Denice.CrossPlatform.Windows.Proof" />
   </ItemGroup>
 
   <PropertyGroup>
