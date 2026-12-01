@@ -11,8 +11,8 @@
 #   aggregate                          Engine + Denice.Runtime + Denice.Updates + Denice.CrossPlatform + Denice.Boundaries
 #                                      + Denice.Desktop (the shared desktop core),
 #                                      at 75% line coverage.
-#   the per-OS implementation          Denice.CrossPlatform.MacOS at 75% (osx-arm64) and a temporary 48.34% floor
-#                                      (osx-x64); Denice.CrossPlatform.Windows (win-*) at a temporary 55% floor;
+#   the per-OS implementation          Denice.CrossPlatform.MacOS at a temporary 72.63% floor (osx-arm64) and a
+#                                      temporary 48.34% floor (osx-x64); Denice.CrossPlatform.Windows (win-*) at a temporary 55% floor;
 #                                      Denice.CrossPlatform.Linux (linux-*) at a temporary 40% floor.
 #   the per-OS native owners            Denice.CrossPlatform.Windows.Native (the Win32 window, COM runtime and loaded-module
 #                                      owners: user32, shcore, ole32, kernel32 GetModuleHandleW) at 75% on win-x64 and
@@ -43,6 +43,9 @@
 # 2026-11-30: "WE can move the floor with it").
 # osx-x64 at 48.34% (issue #25): the value CI measured, rounded down (run 46492612023), once step 10's native owners
 # moved out of Denice.CrossPlatform.MacOS.
+# osx-arm64 at 72.63% (issue #81): the value CI measured, rounded down (run 46575350241), once the real-time audio
+# scenarios (browser-audio, recovery-audio) were skipped on the hosted runner; it returns to 75% when they run on real
+# Mac hardware.
 #
 # Target tag: every ordinary report must sit under TestResults/<rid>/ (Directory.Build.props puts each `dotnet test`
 # run there when DENICE_COVERAGE_TARGET=<rid> is set). A report with no such tag, or tagged with another target, is
@@ -102,7 +105,7 @@ LINUX_DEVICE_BACKED=(Denice.CrossPlatform.Linux.Hardware Denice.CrossPlatform.Li
 WINDOWS_OWNER_NATIVE=Denice.CrossPlatform.Windows.Native
 HARDWARE="" HARDWARE_MIN=$MIN HARDWARE_COUNTED=no OWNER_NATIVE=""
 case "$TARGET" in
-  osx-arm64) PER_OS=Denice.CrossPlatform.MacOS; PER_OS_MIN=$MIN; HARDWARE="${MAC_DEVICE_BACKED[*]}"; HARDWARE_COUNTED=yes; POSIX=$POSIX_SHARED ;;
+  osx-arm64) PER_OS=Denice.CrossPlatform.MacOS; PER_OS_MIN=72.63; HARDWARE="${MAC_DEVICE_BACKED[*]}"; HARDWARE_COUNTED=yes; POSIX=$POSIX_SHARED ;;
   osx-x64) PER_OS=Denice.CrossPlatform.MacOS; PER_OS_MIN=48.34; HARDWARE="${MAC_DEVICE_BACKED[*]}"; POSIX=$POSIX_SHARED ;;
   win-x64|win-arm64) PER_OS=Denice.CrossPlatform.Windows; PER_OS_MIN=55; HARDWARE="${WINDOWS_DEVICE_BACKED[*]}"; OWNER_NATIVE=$WINDOWS_OWNER_NATIVE; POSIX="" ;;
   linux-x64) PER_OS=Denice.CrossPlatform.Linux; PER_OS_MIN=40; HARDWARE="${LINUX_DEVICE_BACKED[*]}"; HARDWARE_COUNTED=with-hardware-report; POSIX=$POSIX_SHARED ;;
