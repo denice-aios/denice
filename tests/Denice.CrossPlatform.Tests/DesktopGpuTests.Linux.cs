@@ -151,33 +151,37 @@ public sealed partial class DesktopGpuTests
         using var texture = LinuxOwnedTexture.Create(graphics, 256, 256);
 
         // The recording runs through the shared pipeline on this test's thread, at 50 frames per second so each frame
-        // lasts 0.02 seconds. Each captured frame waits for the pipeline's readiness, which keeps the silent audio track
-        // moving: mp4mux takes video only as far as the audio reaches. The 0.4-second gap before frame 30 is filled with
-        // held copies of frame 29, at most eight per submission, so a capture can be dropped behind them.
+        // lasts 0.02 seconds, and no frame is submitted before its slot, as the desktop's frame clock paces it. Each
+        // captured frame also waits for the pipeline's readiness, which keeps the silent audio track moving: mp4mux takes
+        // video only as far as the audio reaches. The 0.4-second gap before frame 30 is filled with held copies of frame
+        // 29, at most eight per submission while the encoder is ready, so captures are dropped behind them until the held
+        // copies catch up.
         RecordingPipeline pipeline = RecordingPipeline.Create();
         _ = pipeline.Start(services.Clock, () => LinuxVideoEncoder.Create(graphics, baseDirectory, path, 256, 256, () => texture), _ => { }, framesPerSecond: 50);
         long started = services.Clock.GetTimestamp();
         for (int frame = 0; frame < 60; frame++)
         {
             DrawRecordingPattern(texture.Surface.Canvas, frame >= 30);
-            while (!pipeline.IsReadyForFrame())
+            long frameIndex = 100 + frame + (frame >= 30 ? 20 : 0);
+            TimeSpan slot = TimeSpan.FromSeconds((frameIndex - 100) / 50d);
+            while (!pipeline.IsReadyForFrame() || services.Clock.GetElapsedTime(started) < slot)
             {
                 Assert.True(services.Clock.GetElapsedTime(started) < TimeSpan.FromSeconds(30), "GPU encoder did not become ready within 30 seconds.");
                 graphics.Window.Pump();
                 Thread.Yield();
             }
 
-            pipeline.RecordFrame(100 + frame + (frame >= 30 ? 20 : 0));
+            pipeline.RecordFrame(frameIndex);
         }
 
         pipeline.StopIntake();
         pipeline.Finish();
+        _output.WriteLine("Hardware H.264 encoder: " + pipeline.EncoderName);
+        _output.WriteLine($"Captured {pipeline.AcceptedFrames} of 60 GPU frames and encoded {pipeline.EncodedFrames}, dropped {pipeline.DroppedFrames}: PTS 2.00 through 2.58 seconds, then 3.00 through 3.58 seconds, the gap between held copies of frame 29; duration 0.02 seconds each. Quadrants switch at frame 30. The AAC track is silence from 0 to 3.60 seconds. MP4 decode must verify the retained artifact separately.");
         Assert.Null(pipeline.RecordingError);
         Assert.Equal(80, pipeline.EncodedFrames);
         Assert.InRange(pipeline.AcceptedFrames, 31, 60);
         Assert.False(string.IsNullOrEmpty(pipeline.EncoderName));
-        _output.WriteLine("Hardware H.264 encoder: " + pipeline.EncoderName);
-        _output.WriteLine($"Captured {pipeline.AcceptedFrames} of 60 GPU frames and encoded {pipeline.EncodedFrames}: PTS 2.00 through 2.58 seconds, then 3.00 through 3.58 seconds, the gap between held copies of frame 29; duration 0.02 seconds each. Quadrants switch at frame 30. The AAC track is silence from 0 to 3.60 seconds. MP4 decode must verify the retained artifact separately.");
 
         Assert.False(texture.IsRetained);
         Assert.NotEmpty(services.FileSystem.GetFileReader().ReadAllBytes(path));
