@@ -142,6 +142,31 @@ internal sealed unsafe class RedirectedStream : IRedirectedSource, IDisposable
     /// <returns>The tracked stream.</returns>
     internal static RedirectedStream Create(nint unit) => new(unit);
 
+    /// <summary>Joins the mixer: the stream is added to the snapshot the render callback reads, on the given Core Audio cycle.</summary>
+    /// <param name="core">The mixer core.</param>
+    /// <param name="cycle">The Core Audio cycle of the mixer's output, whose AudioTimeStamp this stream's callback receives.</param>
+    internal void Join(MixerCore core, CoreAudioCycle cycle)
+    {
+        ArgumentNullException.ThrowIfNull(core);
+        ArgumentNullException.ThrowIfNull(cycle);
+        Cycle = cycle;
+        Claim = core.Register(this);
+        State = StreamState.Registered;
+    }
+
+    /// <summary>
+    /// Leaves the mixer and returns only when the render thread is not inside this stream's Chromium callback and can never
+    /// enter it again, keeping Core Audio's promise that no callback runs after a stop returns. Chromium frees the
+    /// callback's context after that (AUHALStream::Close), so there is no timeout (see <see cref="MixerCore.Unregister"/>).
+    /// </summary>
+    /// <param name="core">The mixer core.</param>
+    internal void Leave(MixerCore core)
+    {
+        ArgumentNullException.ThrowIfNull(core);
+        core.Unregister(this);
+        State = StreamState.Unregistered;
+    }
+
     /// <summary>Gets one channel's buffer.</summary>
     /// <param name="channel">The channel index.</param>
     /// <returns>The buffer address.</returns>

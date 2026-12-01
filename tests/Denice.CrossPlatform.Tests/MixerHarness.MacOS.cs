@@ -85,13 +85,16 @@ internal static partial class MixerHarness
             }
         }
 
-        internal void Render(BrowserAudioMixer mixer)
+        /// <summary>Renders one cycle through a Core Audio cycle into <see cref="Left"/> and <see cref="Right"/>, as the mixer's output unit does.</summary>
+        /// <param name="cycle">The mixer's Core Audio cycle.</param>
+        /// <param name="render">The mixer core.</param>
+        internal void Render(CoreAudioCycle cycle, IMixerRender render)
         {
             fixed (byte* timestamp = _timestamp)
             {
                 fixed (byte* list = _bufferList)
                 {
-                    mixer.RenderCycle((nint)timestamp, Left.Length, (nint)list);
+                    cycle.Render(render, (nint)timestamp, Left.Length, (nint)list);
                 }
             }
         }

@@ -46,7 +46,7 @@ public sealed partial class AudioRedirectionProofTests
         using (audio)
         {
             audio.Start(clock);
-            IPlatformBrowser browser = CefPlatformBrowser.Create(audio);
+            IPlatformBrowser browser = WindowsChromiumHost.CreateBrowser(audio);
             evidence = AudioProofDriver.Run(services, browser, core, Path.Combine(directory, "cache"), label, text => Stage(services, directory, text));
         }
 

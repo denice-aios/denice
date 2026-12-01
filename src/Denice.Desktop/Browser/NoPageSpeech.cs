@@ -14,6 +14,9 @@ internal sealed class NoPageSpeech : IPageSpeech
     {
     }
 
+    /// <inheritdoc />
+    public string? ExtensionDirectory => null;
+
     /// <summary>Gets the shared instance.</summary>
     internal static IPageSpeech Instance { get; } = new NoPageSpeech();
 

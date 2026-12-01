@@ -224,7 +224,7 @@ public sealed class AudioRedirectionProofTests
         // separate CEF's own behaviour in the container from the redirection's.
         bool baseline = string.Equals(services.Environment.GetEnvironmentVariable("DENICE_AUDIO_PROOF_BASELINE"), "1", StringComparison.Ordinal);
         facts["baseline"] = baseline;
-        IPlatformBrowser browser = baseline ? CefPlatformBrowser.Create() : CefPlatformBrowser.Create(audio);
+        IPlatformBrowser browser = baseline ? LinuxChromiumHost.CreateBrowser() : LinuxChromiumHost.CreateBrowser(audio, NoPageSpeech.Instance);
         AudioProofDriver.Evidence evidence = AudioProofDriver.Run(services, browser, core, Path.Combine(directory, "cache"), "denice_explicit", text => Stage(services, directory, text), () => Register(core, speech));
         if (speech is not null)
         {

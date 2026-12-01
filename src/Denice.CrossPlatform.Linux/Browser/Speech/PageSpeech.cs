@@ -48,8 +48,8 @@ internal sealed class PageSpeech : IPageSpeech
         _observer = observer;
     }
 
-    /// <summary>Gets the bundled extension's directory while page speech is attached, or null.</summary>
-    internal string? ExtensionDirectory { get; private set; }
+    /// <inheritdoc />
+    public string? ExtensionDirectory { get; private set; }
 
     /// <summary>Attaches the speech bridge to the application session; call after the mixer starts, before the browser starts.</summary>
     /// <param name="application">The application session whose server serves the bridge.</param>

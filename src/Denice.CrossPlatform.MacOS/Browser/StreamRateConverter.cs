@@ -55,7 +55,7 @@ internal sealed unsafe partial class StreamRateConverter : IDisposable
         new Span<byte>((void*)_timestamp, TimestampSize).Clear();
         *(uint*)(_timestamp + 56) = SampleTimeValid | HostTimeValid;
         double rate = stream.Format.SampleRate;
-        if (Math.Abs(rate - BrowserAudioMixer.SampleRate) > 0.5)
+        if (Math.Abs(rate - MixerCore.SampleRate) > 0.5)
         {
             _converter = CreateConverter(rate);
             _self = GCHandle.Alloc(this);
@@ -132,7 +132,7 @@ internal sealed unsafe partial class StreamRateConverter : IDisposable
     /// <param name="stream">The stream.</param>
     /// <returns>Whether to build one.</returns>
     internal static bool IsNeeded(RedirectedStream stream) =>
-        Math.Abs(stream.Format.SampleRate - BrowserAudioMixer.SampleRate) > 0.5 || stream.Format.ChannelsPerFrame != 2;
+        Math.Abs(stream.Format.SampleRate - MixerCore.SampleRate) > 0.5 || stream.Format.ChannelsPerFrame != 2;
 
     /// <summary>Control thread: builds the converter for a stream's current format and channel layout.</summary>
     /// <param name="stream">The stream.</param>
@@ -259,7 +259,7 @@ internal sealed unsafe partial class StreamRateConverter : IDisposable
     private static nint CreateConverter(double rate)
     {
         var input = new AudioOutputRedirection.StreamDescription(rate, 0x6C70636D, 0x29, 4, 1, 4, 2, 32, 0);
-        var output = new AudioOutputRedirection.StreamDescription(BrowserAudioMixer.SampleRate, 0x6C70636D, 0x29, 4, 1, 4, 2, 32, 0);
+        var output = new AudioOutputRedirection.StreamDescription(MixerCore.SampleRate, 0x6C70636D, 0x29, 4, 1, 4, 2, 32, 0);
         nint converter;
         int status = AudioConverterNew(&input, &output, &converter);
         if (status != 0)

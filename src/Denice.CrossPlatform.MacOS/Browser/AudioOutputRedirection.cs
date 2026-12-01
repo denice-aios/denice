@@ -39,7 +39,8 @@ internal static unsafe partial class AudioOutputRedirection
     private const uint FloatPackedNonInterleaved = 0x29;
     private static readonly Lock Gate = new();
     private static readonly Dictionary<nint, RedirectedStream> Streams = [];
-    private static BrowserAudioMixer? mixer;
+    private static MixerCore? mixer;
+    private static CoreAudioCycle? cycle;
     private static int replacedSlots;
     private static int unitsTracked;
     private static int startsRedirected;
@@ -74,16 +75,19 @@ internal static unsafe partial class AudioOutputRedirection
     /// Replaces the CEF image's GOT entries for the redirected AudioToolbox calls, once per process, while no CEF audio
     /// unit exists.
     /// </summary>
-    /// <param name="target">The started mixer that will pull every redirected stream.</param>
-    internal static void Install(BrowserAudioMixer target)
+    /// <param name="target">The started mixer core that will pull every redirected stream.</param>
+    /// <param name="renderCycle">The Core Audio cycle of the mixer's output, whose AudioTimeStamp the redirected streams receive.</param>
+    internal static void Install(MixerCore target, CoreAudioCycle renderCycle)
     {
         ArgumentNullException.ThrowIfNull(target);
+        ArgumentNullException.ThrowIfNull(renderCycle);
         if (mixer is not null)
         {
             throw new InvalidOperationException("Browser audio redirection is already installed in this process.");
         }
 
         mixer = target;
+        cycle = renderCycle;
         var replacements = new Dictionary<string, nint>(StringComparer.Ordinal)
         {
             ["_AudioComponentInstanceNew"] = (nint)(delegate* unmanaged<nint, nint*, int>)&ReplaceAudioComponentInstanceNew,
@@ -339,9 +343,8 @@ internal static unsafe partial class AudioOutputRedirection
     {
 #if DENICE_AUDIO_DIAGNOSTICS
         // Diagnostic timing on Chromium's control thread: host time, completed cycles and the cycle in progress, if any.
-        BrowserAudioMixer? owner = mixer;
-        long completed = owner?.Cycles ?? -1;
-        long started = owner?.CycleStarted ?? -1;
+        long completed = mixer?.Cycles ?? -1;
+        long started = cycle?.CycleStarted ?? -1;
         string pulls = stream is null ? string.Empty : $" firstPull={stream.FirstPullCycle} lastPull={stream.LastPullCycle} firstSound={stream.FirstSoundCycle}@{stream.FirstSoundFrame} lastSound={stream.LastSoundCycle}@{stream.LastSoundFrameEnd}";
         AudioDiagnostics.Note($"DENICE-ICPT-EVENT {what} unit=0x{unit:x} device={stream?.Device ?? 0} host={RecordingNative.HostNanoseconds()} completedCycles={completed} cycleInProgress={(started >= completed ? started : -1)}{pulls}");
 #endif
@@ -400,6 +403,16 @@ internal static unsafe partial class AudioOutputRedirection
         }
     }
 
+    private static void Join(RedirectedStream stream) => stream.Join(mixer!, cycle!);
+
+    private static void Leave(RedirectedStream stream)
+    {
+        if (mixer is { } core)
+        {
+            stream.Leave(core);
+        }
+    }
+
     private static bool Record(Exception error) => mixer is { } owner && owner.Failures.Record(CallbackSites.Redirection, error);
 
     private static void Refuse(string message) => _ = mixer?.Failures.Record(CallbackSites.Redirection, new RedirectionException(message));
@@ -440,7 +453,7 @@ internal static unsafe partial class AudioOutputRedirection
                 var callback = *(RenderCallbackStruct*)data;
                 if (callback.Procedure == 0 && stream.State == StreamState.Registered)
                 {
-                    mixer?.Unregister(stream);
+                    Leave(stream);
                 }
 
                 stream.RenderCallback = new RedirectedStream.RenderCallbackTarget(callback.Procedure, callback.Context);
@@ -464,14 +477,14 @@ internal static unsafe partial class AudioOutputRedirection
                 if (restart)
                 {
                     // A format change on a playing stream: stop pulling it, rebuild its converter, then pull it again.
-                    mixer!.Unregister(stream);
+                    Leave(stream);
                 }
 
                 stream.Format = new RedirectedStream.StreamFormat(format.SampleRate, format.Flags, format.ChannelsPerFrame, format.BitsPerChannel);
                 if (restart)
                 {
                     PrepareConverter(stream);
-                    mixer!.Register(stream);
+                    Join(stream);
                 }
 
                 AudioDiagnostics.Note($"unit 0x{unit:x} format {format.SampleRate} Hz, flags 0x{format.Flags:x}, {format.ChannelsPerFrame} channels, {format.BitsPerChannel} bits");
@@ -507,7 +520,7 @@ internal static unsafe partial class AudioOutputRedirection
                 PrepareConverter(stream);
 
                 Timed("start-before-register", unit, stream);
-                mixer.Register(stream);
+                Join(stream);
                 Timed("start-after-register", unit, stream);
                 lock (Gate)
                 {
@@ -544,7 +557,7 @@ internal static unsafe partial class AudioOutputRedirection
             if (stream is not null)
             {
                 Timed("stop-before-unregister", unit, stream);
-                mixer?.Unregister(stream);
+                Leave(stream);
                 Timed("stop-after-unregister", unit, stream);
                 AudioDiagnostics.Note($"redirected stop of unit 0x{unit:x}");
                 return 0;
@@ -567,7 +580,7 @@ internal static unsafe partial class AudioOutputRedirection
             RedirectedStream? stream = Tracked(unit);
             if (stream is not null)
             {
-                mixer?.Unregister(stream);
+                Leave(stream);
                 Timed("dispose", unit, stream);
                 lock (Gate)
                 {
