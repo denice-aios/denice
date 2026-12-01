@@ -66,6 +66,38 @@ internal sealed record ToneSegment(double StartSeconds, double EndSeconds, doubl
         return tones;
     }
 
+    /// <summary>
+    /// Finds the sample-to-sample jumps inside the tone that its own sine cannot make: a step larger than twice the steepest
+    /// slope of a sine at the nominal pitch and the tone's peak amplitude is a splice, click or dropout.
+    /// </summary>
+    /// <param name="samples">The channel the tone was found in.</param>
+    /// <param name="sampleRate">The samples per second.</param>
+    /// <param name="nominalHertz">The pitch the tone was played at.</param>
+    /// <returns>Each jump's time from the tone's start, in seconds.</returns>
+    internal IReadOnlyList<double> Discontinuities(float[] samples, int sampleRate, double nominalHertz)
+    {
+        ArgumentNullException.ThrowIfNull(samples);
+        int first = (int)(StartSeconds * sampleRate);
+        int end = Math.Min(samples.Length, (int)(EndSeconds * sampleRate));
+        double peak = 0;
+        for (int index = first; index < end; index++)
+        {
+            peak = Math.Max(peak, Math.Abs(samples[index]));
+        }
+
+        double limit = 2 * (2 * Math.PI * nominalHertz / sampleRate) * peak;
+        var jumps = new List<double>();
+        for (int index = first + 1; index < end; index++)
+        {
+            if (Math.Abs(samples[index] - samples[index - 1]) > limit)
+            {
+                jumps.Add((index - first) / (double)sampleRate);
+            }
+        }
+
+        return jumps;
+    }
+
     private static void AddTone(List<ToneSegment> tones, float[] samples, int sampleRate, int first, int end)
     {
         double seconds = (end - first) / (double)sampleRate;

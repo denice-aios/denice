@@ -41,6 +41,24 @@ public sealed class ToneSegmentTests
     }
 
     [Fact]
+    public void AContinuousTone_HasNoDiscontinuity_AndASpliceIsFoundWhereItIs()
+    {
+        float[] samples = new float[Rate * 2];
+        Tone(samples, 0.5, 1, 440);
+        ToneSegment clean = Assert.Single(ToneSegment.Find(samples, Rate));
+        Assert.Empty(clean.Discontinuities(samples, Rate, 440));
+
+        // Drop a quarter cycle 0.25 s into the tone: the waveform steps where the samples were removed.
+        int splice = (int)(0.75 * Rate);
+        int quarter = Rate / 440 / 4;
+        Array.Copy(samples, splice + quarter, samples, splice, samples.Length - splice - quarter);
+
+        ToneSegment spliced = Assert.Single(ToneSegment.Find(samples, Rate));
+        double at = Assert.Single(spliced.Discontinuities(samples, Rate, 440));
+        Assert.InRange(at, 0.249, 0.251);
+    }
+
+    [Fact]
     public void Silence_HasNoTone()
     {
         Assert.Empty(ToneSegment.Find(new float[Rate], Rate));
