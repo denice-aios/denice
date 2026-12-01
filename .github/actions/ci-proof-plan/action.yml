@@ -4,7 +4,10 @@ description: >
   (proof-<key>, saved by .github/actions/ci-proof-save) for each. A key changes only when something that should rerun
   the unit changed: the source (the repository tree without .github/, docs/ and *.md: the ship step's docs rule), the
   unit's own job definition (its YAML block, the workflow's env/permissions/defaults, and every local action or called
-  workflow it uses), its matrix values, extra paths it reads, or the key of a unit whose outputs it consumes. Branch,
+  workflow it uses), its matrix values, extra paths it reads, or the key of a unit whose outputs it consumes. A unit
+  with `source: <dir>` is keyed on that subtree instead of the whole source, and its proof is reused only while the
+  inputs it learned on its passing run (manifest `learned`: files with object ids, environment variables with values)
+  still match. Branch,
   event, PR number, attempt, commit metadata, other jobs and comments never change it. Outputs the run plan: which units
   run, the matrices of the matrix jobs, which outputs to restore and every unit's result for the gate.
 inputs:
@@ -78,8 +81,9 @@ runs:
         def load_yaml(path):
             return json.loads(run("yq", "-o=json", "-I=0", ".", path))
 
-        def obj(path):  # the git object id of a file or directory at HEAD
-            return run("git", "rev-parse", "HEAD:" + path).strip()
+        def obj(path):  # the git object id of a file or directory at HEAD ("" when it does not exist)
+            r = subprocess.run(["git", "rev-parse", "--verify", "--quiet", "HEAD:" + path], capture_output=True, text=True)
+            return r.stdout.strip() if r.returncode == 0 else ""
 
         def local_uses(node, acc):
             if isinstance(node, dict):
@@ -138,7 +142,10 @@ runs:
         def key(uid):
             if uid not in keys:
                 u = by_id[uid]
-                keys[uid] = sha({"v": 1, "source": source, "definition": definition(u["job"]), "matrix": u.get("matrix"),
+                # A unit with `source: <dir>` is keyed on that subtree instead of the whole source (the Rust gate: rust/).
+                scope = obj(u["source"]) if "source" in u else source
+                assert scope, f"{uid}: source {u.get('source')} does not exist"
+                keys[uid] = sha({"v": 1, "source": scope, "definition": definition(u["job"]), "matrix": u.get("matrix"),
                                  "paths": {p: obj(p) for p in u.get("paths", [])},
                                  "upstream": {x: key(x) for x in u.get("upstream", [])}})
             return keys[uid]
@@ -197,6 +204,14 @@ runs:
                     continue
                 if (m.get("unit"), m.get("key"), m.get("result"), str(m.get("run_id"))) != (uid, keys[uid], "success", str(run_id)):
                     print(f"{uid}: run {run_id}: the manifest is not a pass of this unit and key")
+                    continue
+                # Inputs the unit learned on its passing run (the Rust gate's dep-info): each must still match.
+                learned = m.get("learned") or {}
+                job_env = {**(wf.get("env") or {}), **(wf["jobs"][by_id[uid]["job"]].get("env") or {})}
+                changed = [f for f, oid in (learned.get("files") or {}).items() if obj(f) != oid]
+                changed += ["$" + n for n, v in (learned.get("env") or {}).items() if str(job_env.get(n, "")) != v]
+                if changed:
+                    print(f"{uid}: run {run_id}: learned inputs changed: {changed}")
                     continue
                 present = artifacts_of(run_id)
                 missing = [n for n in m.get("artifacts", []) if present is None or n not in present]

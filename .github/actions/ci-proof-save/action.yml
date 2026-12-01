@@ -19,6 +19,12 @@ inputs:
     description: JSON object of the unit's outputs the gate or later jobs read.
     required: false
     default: '{}'
+  learned:
+    description: >
+      JSON {files: {path: git object id}, env: {name: value}}: inputs outside the unit's key that its run read; the plan
+      reuses the proof only while each still matches.
+    required: false
+    default: '{}'
 runs:
   using: composite
   steps:
@@ -29,6 +35,7 @@ runs:
         KEYS: ${{ inputs.keys }}
         ARTIFACTS: ${{ inputs.artifacts }}
         OUTPUTS: ${{ inputs.outputs }}
+        LEARNED: ${{ inputs.learned }}
       run: |
         set -euo pipefail
         key="$(jq -r --arg u "$UNIT" '.[$u] // ""' <<< "$KEYS")"
@@ -37,9 +44,9 @@ runs:
         rm -rf "$dir" && mkdir -p "$dir"
         # shellcheck disable=SC2086 # the artifact names are space-separated words
         jq -n --arg unit "$UNIT" --arg key "$key" --arg run "$GITHUB_RUN_ID" --arg attempt "$GITHUB_RUN_ATTEMPT" \
-          --arg event "$GITHUB_EVENT_NAME" --arg ref "$GITHUB_REF" --arg sha "$GITHUB_SHA" --argjson outputs "$OUTPUTS" \
+          --arg event "$GITHUB_EVENT_NAME" --arg ref "$GITHUB_REF" --arg sha "$GITHUB_SHA" --argjson outputs "$OUTPUTS" --argjson learned "$LEARNED" \
           --args '{unit: $unit, key: $key, run_id: $run, run_attempt: $attempt, event: $event, ref: $ref, sha: $sha,
-                   result: "success", outputs: $outputs, artifacts: $ARGS.positional}' $ARTIFACTS > "$dir/manifest.json"
+                   result: "success", outputs: $outputs, learned: $learned, artifacts: $ARGS.positional}' $ARTIFACTS > "$dir/manifest.json"
         cat "$dir/manifest.json"
         echo "key=$key" >> "$GITHUB_OUTPUT"
     - name: Upload proof-${{ steps.manifest.outputs.key }}

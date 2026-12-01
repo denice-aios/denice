@@ -17,8 +17,8 @@ name: CI
 # What ships (Tim, 14-16 November 2026; rust/REQUIREMENTS.md): per platform one install layout, built by
 # eng/build-install-layout.sh from ONE build id for both halves: the Rust loader `denice`, and versions/<version>/ with
 # the versioned Rust entry `denice-v<version>-<rid>` (named by the build itself), Denice Runtime (.NET, a DLL) with its
-# self-contained runtime, and the loader that version carries. Each OS job also runs the Rust gate (eng/rust-checks.sh)
-# and the end-to-end loader test (eng/loader-e2e-test.sh) on its native platform.
+# self-contained runtime, and the loader that version carries. Each OS job also runs the end-to-end loader test
+# (eng/loader-e2e-test.sh) on its native platform; the Rust gate (eng/rust-checks.sh) runs per OS in rust-gate.
 #
 # A single runner cannot host both `codesign` (macOS-only) and `signtool` (Windows-only), so each OS job
 # verifies its own native signature right after signing (a hard `needs:` dependency of the release), and the
@@ -187,6 +187,33 @@ jobs:
             - {id: coverage/linux-x64, job: coverage, matrix: {target: linux-x64}, gate: true, upstream: [target-tests/linux-x64]}
             - {id: coverage/linux-arm64, job: coverage, matrix: {target: linux-arm64}, gate: true, upstream: [linux]}
             - {id: requirements, job: requirements, paths: [rust/REQUIREMENTS.md]}
+            # The Rust gate is keyed on the rust/ subtree only (source: rust), the scripts and files it reads outside it
+            # (eng/loader-protocol.json is read at run time by a test, which dep-info cannot see), and the inputs outside
+            # rust/ that its last passing run's dep-info named (checked by the plan against that proof's manifest).
+            - id: rust-gate/macOS
+              job: rust-gate
+              matrix: {os: macOS, runner: macos-latest}
+              gate: true
+              source: rust
+              paths: [eng/rust-checks.sh, eng/loader-protocol.json]
+              artifacts:
+                - {name: evidence-rust-macOS, for: release}
+            - id: rust-gate/Windows
+              job: rust-gate
+              matrix: {os: Windows, runner: windows-latest}
+              gate: true
+              source: rust
+              paths: [eng/rust-checks.sh, eng/loader-protocol.json]
+              artifacts:
+                - {name: evidence-rust-Windows, for: release}
+            - id: rust-gate/Linux
+              job: rust-gate
+              matrix: {os: Linux, runner: ubuntu-24.04-arm}
+              gate: true
+              source: rust
+              paths: [eng/rust-checks.sh, eng/loader-protocol.json]
+              artifacts:
+                - {name: evidence-rust-Linux, for: release}
             # desktop-capability.yml requires its own run's version and linux-media (linux-x64) jobs, so they run with it.
             - id: gpu-linux
               job: gpu-linux
@@ -357,10 +384,6 @@ jobs:
           # The custom rules (dylint, pkg-697310396f74) build on their own pinned nightly with rustc-dev.
           ( cd lints/denice_rules && rustup toolchain install )
           cargo install cargo-dylint dylint-link --version 6.4.0 --locked
-      - name: Rust gate — format, lint (warnings are errors), tests, coverage ≥ 75%, custom rules R1-R12 (rust/REQUIREMENTS.md F4 F5 F7 F8)
-        if: (matrix.rid == 'osx-arm64') && env.TESTS_PROVEN != 'true'
-        shell: bash
-        run: eng/rust-checks.sh evidence/rust-coverage-${{ runner.os }}.lcov
       - name: Build both mac install layouts (loader + versioned entry + Denice Runtime)
         run: |
           # The osx-arm64 leg builds both layouts (it signs, stages and ships both); the Intel leg builds the one its own
@@ -738,10 +761,6 @@ jobs:
           # The custom rules (dylint, pkg-697310396f74) build on their own pinned nightly with rustc-dev.
           ( cd lints/denice_rules && rustup toolchain install )
           cargo install cargo-dylint dylint-link --version 6.4.0 --locked
-      - name: Rust gate — format, lint (warnings are errors), tests, coverage ≥ 75%, custom rules R1-R12 (rust/REQUIREMENTS.md F4 F5 F7 F8)
-        if: env.TESTS_PROVEN != 'true'
-        shell: bash
-        run: eng/rust-checks.sh evidence/rust-coverage-${{ runner.os }}.lcov
       - name: Build both windows install layouts (loader + versioned entry + Denice Runtime)
         shell: bash
         run: |
@@ -1184,10 +1203,6 @@ jobs:
           # The custom rules (dylint, pkg-697310396f74) build on their own pinned nightly with rustc-dev.
           ( cd lints/denice_rules && rustup toolchain install )
           cargo install cargo-dylint dylint-link --version 6.4.0 --locked
-      - name: Rust gate — format, lint (warnings are errors), tests, coverage ≥ 75%, custom rules R1-R12 (rust/REQUIREMENTS.md F4 F5 F7 F8)
-        if: env.TESTS_PROVEN != 'true'
-        shell: bash
-        run: eng/rust-checks.sh evidence/rust-coverage-${{ runner.os }}.lcov
       - name: Install Zig 0.15.2 and cargo-zigbuild 0.24.1 (Linux Rust programs link against glibc 2.17; pkg-2a7c75112d13)
         run: |
           curl -fsSL -o "$RUNNER_TEMP/zig.tar.xz" https://ziglang.org/download/0.15.2/zig-aarch64-linux-0.15.2.tar.xz
@@ -1354,6 +1369,127 @@ jobs:
             TestResults/${{ matrix.rid }}/**/*.dmp
             TestResults/${{ matrix.rid }}/**/Sequence_*.xml
 
+  # The Rust quality gate per OS (rust/REQUIREMENTS.md F4 F5 F7 F8: format, lint with warnings as errors, tests with
+  # coverage >= 75%, custom rules R1-R12), on its own so it no longer lengthens the OS jobs, and with a narrow proof key
+  # (the rust-gate units in the plan). A run that misses restores the target directories from the cache.
+  rust-gate:
+    needs: plan
+    if: contains(needs.plan.outputs.run, '"rust-gate"')
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.matrices)['rust-gate'] }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # The toolchains and cargo tools are reinstalled only when a pin changes (they took 3-7 minutes per OS every run).
+      - name: Cache the pinned Rust toolchains and cargo tools
+        uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          path: |
+            ~/.rustup/toolchains
+            ~/.rustup/update-hashes
+            ~/.cargo/bin
+            ~/.cargo/.crates.toml
+            ~/.cargo/.crates2.json
+          key: rust-tools-${{ runner.os }}-${{ hashFiles('rust/rust-toolchain.toml', 'rust/lints/denice_rules/rust-toolchain*') }}-llvm-cov-0.9.1-dylint-6.4.0
+      - name: Cache the Rust build outputs (incremental compile on a miss; keyed on the lock files and toolchain pins)
+        uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          path: |
+            rust/target
+            rust/lints/denice_rules/target
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: rust-target-${{ runner.os }}-${{ hashFiles('rust/Cargo.lock', 'rust/lints/denice_rules/Cargo.lock', 'rust/rust-toolchain.toml', 'rust/lints/denice_rules/rust-toolchain*') }}
+      - name: Install the pinned Rust toolchain (rust/rust-toolchain.toml) and the coverage tool
+        # The toolchain pin has ONE source, rust/rust-toolchain.toml (as global.json pins the .NET SDK): rustup reads it
+        # and installs that exact version with its components and all six targets. cargo-llvm-cov is pinned here.
+        shell: bash
+        run: |
+          cd rust && rustup toolchain install && rustc --version && cargo --version
+          cargo install cargo-llvm-cov --version 0.9.1 --locked
+          # The custom rules (dylint, pkg-697310396f74) build on their own pinned nightly with rustc-dev.
+          ( cd lints/denice_rules && rustup toolchain install )
+          cargo install cargo-dylint dylint-link --version 6.4.0 --locked
+      - name: Rust gate — format, lint (warnings are errors), tests, coverage ≥ 75%, custom rules R1-R12 (rust/REQUIREMENTS.md F4 F5 F7 F8)
+        shell: bash
+        run: eng/rust-checks.sh evidence/rust-coverage-${{ runner.os }}.lcov
+      - name: Upload the Rust gate evidence (coverage)
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: evidence-rust-${{ matrix.os }}
+          path: evidence/rust-coverage-${{ runner.os }}.lcov
+          if-no-files-found: error
+          retention-days: 90  # as long as a proof that records it (ci-proof-save)
+      - name: Learn the inputs outside rust/ that this build read (cargo dep-info, build-script env)
+        # Every file cargo's dep-info names outside rust/ (other than the Cargo registry and the pinned toolchain, which
+        # Cargo.lock and rust-toolchain.toml cover) is recorded with its git object id in the proof manifest, and every
+        # environment variable a build script reruns on, with its value: the plan reuses the proof only while each still
+        # matches. A file outside the repository that neither covers means no proof is saved, so the gate runs again.
+        id: learn
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import glob, json, os, re, subprocess
+          ws = os.path.normcase(os.path.realpath(os.environ["GITHUB_WORKSPACE"]))
+          home = os.path.expanduser("~")
+          covered = [os.path.normcase(os.path.realpath(d)) for d in (
+              os.path.join(ws, "rust"),
+              os.environ.get("CARGO_HOME", os.path.join(home, ".cargo")),
+              os.environ.get("RUSTUP_HOME", os.path.join(home, ".rustup")))]
+          files, env, rustc_env, uncovered = {}, {}, set(), set()
+          for out in glob.glob("rust/**/target/**/build/*/output", recursive=True) + glob.glob("rust/target/**/build/*/output", recursive=True):
+              for line in open(out, errors="replace"):
+                  m = re.match(r"cargo::?rerun-if-env-changed=(.+)", line.strip())
+                  if m:
+                      env[m.group(1)] = os.environ.get(m.group(1), "")
+                  m = re.match(r"cargo::?rustc-env=([^=]+)=", line.strip())
+                  if m:
+                      rustc_env.add(m.group(1))
+          for dep in set(glob.glob("rust/**/target/**/*.d", recursive=True)):
+              for line in open(dep, errors="replace"):
+                  line = line.rstrip("\n")
+                  m = re.match(r"# env-dep:([^=]+)(?:=.*)?$", line)
+                  if m:
+                      name = m.group(1)
+                      if not name.startswith("CARGO_") and name not in rustc_env:
+                          env[name] = os.environ.get(name, "")
+                      continue
+                  if line.startswith("#") or ":" not in line:
+                      continue
+                  # "<target>: <dep> <dep> ..." with spaces in paths escaped as "\ "; the target may be a Windows path.
+                  _, _, deps = line.partition(": ")
+                  for raw in re.findall(r"(?:\\ |\S)+", deps):
+                      path = os.path.normcase(os.path.realpath(raw.replace("\\ ", " ")))
+                      if any(path == c or path.startswith(c + os.sep) for c in covered):
+                          continue
+                      if path.startswith(ws + os.sep):
+                          rel = os.path.relpath(path, ws).replace(os.sep, "/")
+                          files[rel] = subprocess.run(["git", "rev-parse", "HEAD:" + rel], capture_output=True, text=True).stdout.strip()
+                      else:
+                          uncovered.add(path)
+          learned = {"files": dict(sorted(files.items())), "env": dict(sorted(env.items()))}
+          print(json.dumps(learned, indent=1))
+          for path in sorted(uncovered):
+              print(f"::warning title=Rust gate proof not saved::dep-info names {path}, outside the repository, the registry and the toolchain")
+          with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+              f.write("learned=" + json.dumps(learned, separators=(",", ":")) + "\n")
+              f.write("savable=" + ("false" if uncovered else "true") + "\n")
+          PY
+      - name: Save this leg's proof
+        if: steps.learn.outputs.savable == 'true'
+        uses: ./.github/actions/ci-proof-save
+        with:
+          unit: rust-gate/${{ matrix.os }}
+          keys: ${{ needs.plan.outputs.keys }}
+          artifacts: evidence-rust-${{ matrix.os }}
+          learned: ${{ steps.learn.outputs.learned }}
+
   # Per-target coverage (decisions threshold-75-hard-gate, covered-assemblies; Tim, 2026-11-28: "75% is independently per
   # OS AND CPU ... no cross-architecture pooling"). One leg per target merges ONLY that target's reports (plus approved
   # hardware coverage for the same target and exact source tree, when one exists) and reports each gated assembly as
@@ -1434,7 +1570,7 @@ jobs:
           keys: ${{ needs.plan.outputs.keys }}
 
   gate:
-    needs: [plan, macos, windows, linux, target-tests, coverage, gpu-linux, gpu-windows]
+    needs: [plan, macos, windows, linux, target-tests, rust-gate, coverage, gpu-linux, gpu-windows]
     if: always() && github.event.action != 'labeled' && github.event_name != 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
@@ -1773,8 +1909,9 @@ jobs:
         # Here: one evidence.zip organized with one subdirectory per OS/platform build. The release is built from the
         # macos job's legs (one build per Mac CPU, each uploading evidence-macos-<rid>; the legs come from the plan
         # job's units, their single owner), the windows job (evidence-windows) and the linux job (evidence-linux).
-        # The target-tests legs only test, so their evidence is not a build's and is not packaged. Every expected build
-        # must be present, by name.
+        # The Rust gate's coverage (once in each OS build's evidence) comes from the rust-gate legs (evidence-rust-<OS>,
+        # packaged as rust-<OS>/). The target-tests legs only test, so their evidence is not a build's and is not
+        # packaged. Every expected build must be present, by name.
         env:
           MAC_MATRIX: ${{ needs.plan.outputs.mac_matrix }}
         run: |
@@ -1782,7 +1919,7 @@ jobs:
           rm -rf evidence-zip-root
           mac_builds="$(jq -r '.[].rid | "macos-" + .' <<< "$MAC_MATRIX")"
           [ -n "$mac_builds" ] || { echo "::error::the version plan's mac_matrix lists no macOS build: '$MAC_MATRIX'" >&2; exit 1; }
-          for build in $mac_builds windows linux; do
+          for build in $mac_builds windows linux rust-macOS rust-Windows rust-Linux; do
             src="evidence-artifacts/evidence-$build"
             if [ ! -d "$src" ]; then
               echo "::error::missing $src — the release would silently omit $build from evidence.zip" >&2
