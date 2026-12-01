@@ -4,7 +4,9 @@ namespace Denice.CrossPlatform.Tests;
 
 /// <summary>
 /// The traits that flag a test as unstable and name why, with the issue that tracks it: one definition for every fixture
-/// that carries them.
+/// that carries them. A flag only: a flagged test still runs in its category and still gates. The Linux GPU job's step
+/// summary names each failed test that carries it, with its <see cref="CauseTrait"/>, read from the test assembly through
+/// <see cref="UnstableTestsListing"/>.
 /// </summary>
 internal static class TestStability
 {
@@ -16,4 +18,10 @@ internal static class TestStability
 
     /// <summary>The trait naming why an <see cref="Unstable"/> test is flagged, with the issue that tracks it.</summary>
     internal const string CauseTrait = "UnstableCause";
+
+    /// <summary>
+    /// The test executable's argument that writes each <see cref="Unstable"/> test's full name and cause, tab-separated, one
+    /// per line. eng/run-linux-desktop-smoke.sh passes it.
+    /// </summary>
+    internal const string UnstableTestsListing = "unstable-tests";
 }

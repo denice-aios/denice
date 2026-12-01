@@ -302,7 +302,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/denice-media-source"
           jq -n --arg repository "$SOURCE_REPOSITORY" --arg run "$SOURCE_RUN_ID" --arg pr "$SOURCE_PR" --arg head "$SOURCE_HEAD" --arg base "$SOURCE_BASE" --arg checkout "$(git rev-parse HEAD)" '{repository:$repository,run_id:$run,pr:$pr,head_sha:$head,base_sha:$base,checkout_sha:$checkout}' > "$RUNNER_TEMP/denice-media-source/source.json"
       - name: Retain immutable ordinary CI source provenance
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ci-source
           path: ${{ runner.temp }}/denice-media-source/source.json
@@ -373,7 +373,7 @@ jobs:
       # The toolchains and cargo tools are reinstalled only when a pin changes (they took 3-7 minutes per OS every run).
       - name: Cache the pinned Rust toolchains and cargo tools
         if: matrix.rid == 'osx-arm64'
-        uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.rustup/toolchains
@@ -473,7 +473,7 @@ jobs:
           echo "osx_arm64=$count" >> "$GITHUB_OUTPUT"
       - name: Retain ${{ matrix.rid }} coverage for the per-target gate
         if: env.TESTS_PROVEN != 'true'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: coverage-${{ matrix.rid }}
           path: |
@@ -513,7 +513,7 @@ jobs:
         # (if: always(), never push-gated) so a failing leg's diagnostics are downloadable. Evidence carries no
         # binaries or signing material — a different risk class than the push-only signed artifacts below.
         if: (always()) && env.TESTS_PROVEN != 'true'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: evidence-macos-${{ matrix.rid }}
           if-no-files-found: warn
@@ -642,7 +642,7 @@ jobs:
           done
       - name: Upload the notarized DMGs (developer-id only)
         if: matrix.rid == 'osx-arm64' && (github.event_name == 'push' && env.DENICE_MACOS_SIGNING == 'developer-id')
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dmg-macos
           path: dmg/
@@ -674,7 +674,7 @@ jobs:
         run: eng/ci-verify-layout.sh verify/verify-macos.txt codesign "https://github.com/${{ github.repository }}/.github/workflows/ci.yml@${{ github.ref }}" dist osx-arm64 osx-x64
       - name: Upload signed mac binaries
         if: matrix.rid == 'osx-arm64' && (github.event_name == 'push')
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: signed-macos
           path: dist/
@@ -682,7 +682,7 @@ jobs:
           retention-days: 7
       - name: Upload mac verify result
         if: matrix.rid == 'osx-arm64' && (github.event_name == 'push')
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: verify-macos
           path: verify/verify-macos.txt
@@ -757,7 +757,7 @@ jobs:
           version: ${{ needs.version.outputs.version }}
       # The toolchains and cargo tools are reinstalled only when a pin changes (they took 3-7 minutes per OS every run).
       - name: Cache the pinned Rust toolchains and cargo tools
-        uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.rustup/toolchains
@@ -790,7 +790,7 @@ jobs:
         run: dotnet test -c Release $AG --filter "Category!=GpuHardware" --logger "trx;LogFileName=windows.trx"
       - name: Retain win-x64 coverage for the per-target gate
         if: env.TESTS_PROVEN != 'true'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: coverage-win-x64
           path: |
@@ -999,7 +999,7 @@ jobs:
         # (if: always(), never push-gated) so a failing leg's diagnostics are downloadable. Evidence carries no
         # binaries or signing material — a different risk class than the push-only signed artifacts below.
         if: (always()) && env.TESTS_PROVEN != 'true'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: evidence-windows
           if-no-files-found: warn
@@ -1068,7 +1068,7 @@ jobs:
         run: eng/ci-verify-layout.sh verify/verify-windows.txt signtool "https://github.com/${{ github.repository }}/.github/workflows/ci.yml@${{ github.ref }}" dist win-x64 win-arm64
       - name: Upload signed windows binaries
         if: github.event_name == 'push'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: signed-windows
           path: dist/
@@ -1076,7 +1076,7 @@ jobs:
           retention-days: 7
       - name: Upload windows verify result
         if: github.event_name == 'push'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: verify-windows
           path: verify/verify-windows.txt
@@ -1104,7 +1104,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Obtain ordinary CI source provenance
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: ci-source
           path: ${{ runner.temp }}/denice-media-source
@@ -1112,7 +1112,7 @@ jobs:
         run: jq -e --arg sha "$(git rev-parse HEAD)" '.checkout_sha == $sha' "$RUNNER_TEMP/denice-media-source/source.json" >/dev/null
       - name: Cache pinned native media payload
         id: media-cache
-        uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: eng/obj/native-media/${{ matrix.rid }}
           key: linux-media-${{ matrix.rid }}-${{ hashFiles('eng/build-linux-media.sh') }}
@@ -1122,7 +1122,7 @@ jobs:
       - name: Verify cached or built media payload
         run: bash eng/build-linux-media.sh --rid '${{ matrix.rid }}' --output "$GITHUB_WORKSPACE/eng/obj/native-media/${{ matrix.rid }}" --verify-output
       - name: Pass native dependencies to the existing Linux packaging job
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: linux-media-${{ matrix.rid }}
           path: eng/obj/native-media/${{ matrix.rid }}/
@@ -1130,7 +1130,7 @@ jobs:
           retention-days: 90  # as long as a proof that records it (ci-proof-save)
 
       - name: Retain exact native-media source provenance
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: linux-media-source-${{ matrix.rid }}
           path: ${{ runner.temp }}/denice-media-source/source.json
@@ -1169,12 +1169,12 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Obtain native x64 media dependencies
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: linux-media-linux-x64
           path: eng/obj/native-media/linux-x64
       - name: Obtain native ARM64 media dependencies
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: linux-media-linux-arm64
           path: eng/obj/native-media/linux-arm64
@@ -1205,9 +1205,16 @@ jobs:
         with:
           rid: linux-arm64
           version: ${{ needs.version.outputs.version }}
+      # Issue #90: the dev-key generator is run only by developers (eng/generate-dev-keys.sh/.ps1), never by CI, so it
+      # is compiled here with its own gate (warnings are errors, the latest analyzers) to keep it from silently breaking.
+      # Build only: nothing runs it and no key is minted. A check, like the job's tests: a reused proof (same source,
+      # eng/dev-keys included) already compiled it.
+      - name: Compile the dev-key generator (build only)
+        if: env.TESTS_PROVEN != 'true'
+        run: dotnet build eng/dev-keys/generate-dev-keys.cs
       # The toolchains and cargo tools are reinstalled only when a pin changes (they took 3-7 minutes per OS every run).
       - name: Cache the pinned Rust toolchains and cargo tools
-        uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.rustup/toolchains
@@ -1257,7 +1264,7 @@ jobs:
         run: dotnet test -c Release $AG --filter "Category!=GpuHardware" --logger "trx;LogFileName=linux.trx"
       - name: Retain linux-arm64 coverage for the per-target gate
         if: env.TESTS_PROVEN != 'true'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: coverage-linux-arm64
           path: |
@@ -1295,7 +1302,7 @@ jobs:
         # (if: always(), never push-gated) so a failing leg's diagnostics are downloadable. Evidence carries no
         # binaries or signing material — a different risk class than the push-only signed artifacts below.
         if: (always()) && env.TESTS_PROVEN != 'true'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: evidence-linux
           if-no-files-found: warn
@@ -1328,7 +1335,7 @@ jobs:
         run: eng/ci-verify-layout.sh verify/verify-linux.txt none "https://github.com/${{ github.repository }}/.github/workflows/ci.yml@${{ github.ref }}" dist linux-arm64 linux-x64
       - name: Upload signed linux binaries
         if: github.event_name == 'push'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: signed-linux
           path: dist/
@@ -1336,7 +1343,7 @@ jobs:
           retention-days: 7
       - name: Upload linux verify result
         if: github.event_name == 'push'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: verify-linux
           path: verify/verify-linux.txt
@@ -1391,7 +1398,7 @@ jobs:
           TEST_FILTER: ${{ matrix.filter }}
         run: dotnet test -c Release $AG --filter "$TEST_FILTER" --logger "trx;LogFileName=${{ matrix.rid }}.trx"
       - name: Retain ${{ matrix.rid }} coverage for the per-target gate
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: coverage-${{ matrix.rid }}
           path: |
@@ -1401,7 +1408,7 @@ jobs:
           retention-days: 90  # as long as a proof that records it (ci-proof-save)
       - name: Upload test evidence (coverage + test results + VSTest diagnostic logs)
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: evidence-${{ matrix.rid }}
           if-no-files-found: warn
@@ -1442,7 +1449,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # The toolchains and cargo tools are reinstalled only when a pin changes (they took 3-7 minutes per OS every run).
       - name: Cache the pinned Rust toolchains and cargo tools
-        uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.rustup/toolchains
@@ -1452,7 +1459,7 @@ jobs:
             ~/.cargo/.crates2.json
           key: rust-tools-${{ runner.os }}-${{ hashFiles('rust/rust-toolchain.toml', 'rust/lints/denice_rules/rust-toolchain*') }}-llvm-cov-0.9.1-dylint-6.4.0
       - name: Cache the Rust build outputs (incremental compile on a miss; keyed on the lock files and toolchain pins)
-        uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             rust/target
@@ -1475,7 +1482,7 @@ jobs:
         run: eng/rust-checks.sh evidence/rust-coverage-${{ runner.os }}.lcov
       - name: Upload the Rust gate evidence (coverage)
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: evidence-rust-${{ matrix.os }}
           path: evidence/rust-coverage-${{ runner.os }}.lcov
@@ -1585,7 +1592,7 @@ jobs:
       - name: Obtain ${{ matrix.target }} coverage (only this target's reports)
         id: ordinary
         continue-on-error: true
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: coverage-${{ matrix.target }}
           path: TestResults/${{ matrix.target }}
@@ -1882,13 +1889,13 @@ jobs:
         with:
           cosign-release: 'v3.1.3'
       - name: Download all six signed install layouts
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: signed-*
           path: dist
           merge-multiple: true
       - name: Download the three per-platform verify results
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: verify-*
           path: verify
@@ -1898,7 +1905,7 @@ jobs:
         # packaging step reorganizes into evidence.zip's one-subdirectory-per-OS-build layout (release-zip-layout).
         # The pattern also brings the target-tests evidence (evidence-win-arm64, evidence-linux-x64); the packaging step
         # takes only the builds the release is built from.
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: evidence-*
           path: evidence-artifacts
@@ -2140,7 +2147,7 @@ jobs:
         run: eng/install/test-release-update.sh osx-arm64 "$TAG" "$RUNNER_TEMP/release-update"
       - name: Upload the release check result
         if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-proof-macos
           path: ${{ runner.temp }}/release-check/check-release.txt

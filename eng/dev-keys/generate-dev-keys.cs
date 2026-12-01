@@ -1,7 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 // Denice dev-key generator (decision 36): a single-file C# program, run by
-// generate-dev-keys.sh / .ps1 via `dotnet run generate-dev-keys.cs -- <outDir>`.
+// eng/generate-dev-keys.sh / .ps1 via `dotnet run eng/dev-keys/generate-dev-keys.cs -- <outDir>`.
 // No SLN/csproj, no openssl. Cross-platform (pure .NET crypto), so it produces the
 // identical key material on macOS, Windows, and Linux.
 //
@@ -15,10 +15,14 @@
 // The strong-name key material must be a Microsoft CAPI blob; openssl cannot emit it and `sn` is Windows-only,
 // which is exactly why this is a .NET program rather than a shell + openssl pipeline.
 
-// MA0048 (file name must match type name) is a false positive here: a file-based program compiles to a
-// compiler-synthesized 'Program' type that no source name can match. This is the single, scoped suppression.
-#pragma warning disable MA0048
+// Its own gate (eng/dev-keys/Directory.Build.props keeps the product's analyzers and version stamp off this tool):
+// warnings are errors and the latest .NET analyzers run. Never published, so no native AOT, which would also pull the
+// ILCompiler package (and its advisories) into every run. CI compiles it (build only) so it cannot silently break.
+#:property TreatWarningsAsErrors=true
+#:property AnalysisLevel=latest-recommended
+#:property PublishAot=false
 
+using System.Globalization;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 
@@ -33,12 +37,12 @@ using (var rsa = RSA.Create(2048))
     byte[] snk = ToCapiPrivateKeyBlob(p);
     string snkPath = Path.Combine(outDir, "denice-strongname.snk");
     await File.WriteAllBytesAsync(snkPath, snk).ConfigureAwait(false);
-    Console.WriteLine($"wrote {snkPath} ({snk.Length} bytes)");
+    Console.WriteLine(string.Create(CultureInfo.InvariantCulture, $"wrote {snkPath} ({snk.Length} bytes)"));
 
     string pubHex = Convert.ToHexString(ToStrongNamePublicKey(p));
     string pubPath = Path.Combine(outDir, "denice-strongname.publickey");
     await File.WriteAllTextAsync(pubPath, pubHex).ConfigureAwait(false);
-    Console.WriteLine($"wrote {pubPath} ({pubHex.Length} hex chars)");
+    Console.WriteLine(string.Create(CultureInfo.InvariantCulture, $"wrote {pubPath} ({pubHex.Length} hex chars)"));
 }
 
 // --- code-signing cert (.pfx, no password) : self-signed, Code Signing EKU (1.3.6.1.5.5.7.3.3) ---
@@ -62,14 +66,14 @@ using (var certRsa = RSA.Create(2048))
     byte[] pfx = cert.Export(X509ContentType.Pkcs12); // empty password (decision 22)
     string pfxPath = Path.Combine(outDir, "denice-codesign.pfx");
     await File.WriteAllBytesAsync(pfxPath, pfx).ConfigureAwait(false);
-    Console.WriteLine($"wrote {pfxPath} ({pfx.Length} bytes), expires {cert.NotAfter:yyyy-MM-dd}");
+    Console.WriteLine(string.Create(CultureInfo.InvariantCulture, $"wrote {pfxPath} ({pfx.Length} bytes), expires {cert.NotAfter:yyyy-MM-dd}"));
 
     // Public-only cert (DER) that a tester installs to trust the signature (decision 24). Emitted by the
     // generator itself so no openssl is needed anywhere in the chain.
     byte[] cer = cert.Export(X509ContentType.Cert);
     string cerPath = Path.Combine(outDir, "denice-codesign.cer");
     await File.WriteAllBytesAsync(cerPath, cer).ConfigureAwait(false);
-    Console.WriteLine($"wrote {cerPath} ({cer.Length} bytes)");
+    Console.WriteLine(string.Create(CultureInfo.InvariantCulture, $"wrote {cerPath} ({cer.Length} bytes)"));
 }
 
 // The strong-name PUBLIC key blob = a 12-byte header (SigAlgId, HashAlgId, cbPublicKey) in front of a CAPI
