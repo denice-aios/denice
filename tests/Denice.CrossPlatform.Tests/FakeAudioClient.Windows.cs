@@ -43,6 +43,9 @@ internal sealed partial class FakeAudioClient(TimeProvider clock) : IAudioClient
     /// <summary>Gets or sets the HRESULT GetCurrentPadding returns; anything but S_OK stands for a lost device.</summary>
     internal int PaddingStatus { get; set; }
 
+    /// <summary>Gets or sets the HRESULT GetBuffer returns when the free part would fit; anything but S_OK stands for a lost device.</summary>
+    internal int BufferStatus { get; set; }
+
     /// <summary>Gets or sets a value indicating whether the device has stopped playing while it still signals its period.</summary>
     internal bool Stalled
     {
@@ -163,7 +166,12 @@ internal sealed partial class FakeAudioClient(TimeProvider clock) : IAudioClient
     public int GetBuffer(uint frames, out nint data)
     {
         data = _buffer;
-        return frames <= BufferFrames - (uint)Volatile.Read(ref _padding) ? ComNative.Ok : unchecked((int)0x88890006);
+        if (frames > BufferFrames - (uint)Volatile.Read(ref _padding))
+        {
+            return unchecked((int)0x88890006);
+        }
+
+        return BufferStatus;
     }
 
     /// <inheritdoc />

@@ -147,6 +147,47 @@ public sealed class WindowsBrowserAudioTests
     }
 
     [Fact]
+    public void ChromiumsCallsThroughEveryClientRenderAndClockSlotReachTheClient()
+    {
+        // Chromium holds the client only as COM pointers and calls it through their vtables: each IAudioClient,
+        // IAudioRenderClient and IAudioClock slot is called here through them, through a stream's whole life.
+        using var managed = new WasapiRedirectedClient(_clock, "endpoint");
+        using var signal = new EventWaitHandle(false, EventResetMode.AutoReset);
+        IAudioClient client = ThroughCom<IAudioClient>(managed);
+        Assert.Equal(0, client.GetService(typeof(IAudioRenderClient).GUID, out nint renderPointer));
+        Assert.Equal(0, client.GetService(typeof(IAudioClock).GUID, out nint clockPointer));
+        IAudioRenderClient render = ComNative.Take<IAudioRenderClient>(renderPointer);
+        IAudioClock audioClock = ComNative.Take<IAudioClock>(clockPointer);
+
+        InitializeThroughCom(client, audioClock, signal.SafeWaitHandle.DangerousGetHandle());
+
+        // Chromium fills the buffer, starts the stream and reads the clock as the mixer plays it.
+        Assert.Equal(0, render.GetBuffer(1920, out nint data));
+        ComNative.Com.Borrow<float>(data, 3840).Fill(0.25f);
+        Assert.Equal(0, render.ReleaseBuffer(1920, 0));
+        Assert.Equal(0, client.Start());
+        Assert.All(Mix(managed, 1440), sample => Assert.Equal(0.25f, sample));
+        Assert.True(signal.WaitOne(0));
+        Assert.Equal(0, client.GetCurrentPadding(out uint padding));
+        using TaskMemory counter = TaskMemory.Zeroed(sizeof(ulong));
+        Assert.Equal(0, audioClock.GetPosition(out ulong position, counter.Address));
+        Assert.Equal((480u, 1440ul), (padding, position));
+        Assert.True(counter.Read<ulong>() > 0);
+
+        // Stop holds the position and mixes nothing more; Reset discards the queue and returns the position to 0, as
+        // WASAPI documents, so Chromium's next Start counts from 0.
+        Assert.Equal(0, client.Stop());
+        Assert.All(Mix(managed, 480), sample => Assert.Equal(0f, sample));
+        Assert.False(signal.WaitOne(0));
+        Assert.Equal(0, audioClock.GetPosition(out position, 0));
+        Assert.Equal(1440ul, position);
+        Assert.Equal(0, client.Reset());
+        Assert.Equal(0, audioClock.GetPosition(out position, 0));
+        Assert.Equal(0, client.GetCurrentPadding(out padding));
+        Assert.Equal((0ul, 0u), (position, padding));
+    }
+
+    [Fact]
     public void SixteenBitAndMonoStreamsBecomeFloatStereo()
     {
         using var client = new WasapiRedirectedClient(_clock, "endpoint");
@@ -305,7 +346,9 @@ public sealed class WindowsBrowserAudioTests
         var microphone = new FakeEndpoint("{microphone}", 1);
         enumerator.Add("{speakers}", speakers);
         enumerator.Add("{microphone}", microphone);
-        var redirecting = new RedirectingEnumerator(enumerator, _clock);
+
+        // Chromium calls the enumerator through its COM vtable, as every call here does.
+        IMMDeviceEnumerator redirecting = ThroughCom<IMMDeviceEnumerator>(new RedirectingEnumerator(enumerator, _clock));
         nint device;
 
         using (TaskMemory id = TaskMemory.Text("{speakers}"))
@@ -338,7 +381,7 @@ public sealed class WindowsBrowserAudioTests
     public void EnumerationAndNotificationsGoToTheRealEnumerator()
     {
         var enumerator = new FakeEnumerator { EnumStatus = ComNative.NotImplemented };
-        var redirecting = new RedirectingEnumerator(enumerator, _clock);
+        IMMDeviceEnumerator redirecting = ThroughCom<IMMDeviceEnumerator>(new RedirectingEnumerator(enumerator, _clock));
         int status = redirecting.EnumAudioEndpoints(1, 1, out _);
         Assert.Equal(ComNative.NotImplemented, status);
 
@@ -420,7 +463,10 @@ public sealed class WindowsBrowserAudioTests
     {
         var core = new MixerCore();
         core.UseClock(_clock);
-        var stream = new SapiOutputStream(core, _clock);
+
+        // SAPI calls the stream through its COM vtable (ISpStreamFormat over IStream over ISequentialStream), so every
+        // call here goes through it: a slot out of order would reach the wrong method.
+        ISpStreamFormat stream = ThroughCom<ISpStreamFormat>(new SapiOutputStream(core, _clock));
         Assert.Equal(0, stream.GetFormat(out Guid formatId, out nint format));
         Assert.Equal(new Guid("C31ADBAE-527F-4ff5-A230-F62BB61FF70C"), formatId);
         Assert.Equal(new WaveFormat(0xFFFE, 1, 48000, 16, false), ComNative.ReadFormat(format));
@@ -593,6 +639,7 @@ public sealed class WindowsBrowserAudioTests
         output.Start(render, _clock);
 
         Assert.True(output.Cycles > 0);
+        Assert.Equal("The browser audio output has already started.", Assert.Throws<InvalidOperationException>(() => output.Start(render, _clock)).Message);
         Assert.Equal(0, client.ShareMode);
         Assert.Equal(0x88040000u, client.Flags);
         Assert.Equal(new WaveFormat(0xFFFE, 2, 48000, 32, true), client.Format);
@@ -686,8 +733,10 @@ public sealed class WindowsBrowserAudioTests
         }
     }
 
-    [Fact]
-    public void ALostEndpointIsReportedOnceAndTheOutputKeepsReopeningTheDefault()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ALostEndpointIsReportedOnceAndTheOutputKeepsReopeningTheDefault(bool lostAtPadding)
     {
         using var first = new FakeAudioClient(_clock);
         using var second = new FakeAudioClient(_clock);
@@ -706,7 +755,17 @@ public sealed class WindowsBrowserAudioTests
         // The device disappears and, for a while, no default endpoint exists: one failure, then retries.
         Func<int, FakeEndpoint>? factory = enumerator.Default;
         enumerator.Default = null;
-        first.PaddingStatus = DeviceInvalidated;
+
+        // The stream fails at either call a cycle makes before it writes: GetCurrentPadding or GetBuffer.
+        if (lostAtPadding)
+        {
+            first.PaddingStatus = DeviceInvalidated;
+        }
+        else
+        {
+            first.BufferStatus = DeviceInvalidated;
+        }
+
         WaitUntil(() => enumerator.DefaultCalls >= 3, "the output did not retry the default endpoint");
         CallbackFailure lost = Assert.IsType<CallbackFailure>(render.Failures.First);
         Assert.Same(CallbackSites.MixerRender, lost.Site);
@@ -894,6 +953,29 @@ public sealed class WindowsBrowserAudioTests
         Assert.IsType<WasapiRedirectedClient>(managed);
         _ = ComNative.Com.Release(client);
     }
+
+    // Chromium's setup of a stream through the vtables: the mix format, Initialize in it, the fixed timing, the event.
+    private static void InitializeThroughCom(IAudioClient client, IAudioClock audioClock, nint signal)
+    {
+        Assert.Equal(0, client.GetMixFormat(out nint mix));
+        Assert.Equal(new WaveFormat(0xFFFE, 2, 48000, 32, true), ComNative.ReadFormat(mix));
+        Assert.Equal(0, client.IsFormatSupported(0, mix, 0));
+        Assert.Equal(0, client.Initialize(0, EventCallback, 400_000, 0, mix, 0));
+        ComNative.Com.FreeTaskMemory(mix);
+        using TaskMemory period = TaskMemory.Zeroed(sizeof(long));
+        using TaskMemory minimum = TaskMemory.Zeroed(sizeof(long));
+        Assert.Equal(0, client.GetDevicePeriod(period.Address, minimum.Address));
+        Assert.Equal(0, client.GetBufferSize(out uint size));
+        Assert.Equal(0, client.GetStreamLatency(out long latency));
+        Assert.Equal(0, audioClock.GetFrequency(out ulong frequency));
+        Assert.Equal(0, audioClock.GetCharacteristics(out uint characteristics));
+        Assert.Equal((100_000L, 30_000L, 1920u, 100_000L, 48000ul, 0u), (period.Read<long>(), minimum.Read<long>(), size, latency, frequency, characteristics));
+        Assert.Equal(0, client.SetEventHandle(signal));
+    }
+
+    // A managed COM object as its native caller holds it: exposed as the interface and called through its vtable.
+    private static T ThroughCom<T>(object managed)
+        where T : class => ComNative.Take<T>(ComNative.Com.Expose(managed, typeof(T).GUID));
 
     private static void WithCom(Action body)
     {
