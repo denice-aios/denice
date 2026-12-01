@@ -274,7 +274,7 @@ public sealed partial class DesktopGpuTests
     private static void AssertDesktopRecording(ISystemServices services, string output)
     {
         string recording = Path.Combine(output, "linux-desktop-recording.mp4");
-        using var speakers = new FakeMixerOutput(realTime: true);
+        using var speakers = new FakeMixerOutput();
         using BrowserMixer mixer = BrowserMixer.Create((_, _) => speakers);
         IPlatformDesktop desktop = DesktopRun.Create(LinuxDesktopHost.Create(services.Environment.GetBaseDirectory(), mixer));
         Task<string> ramps = Task.Run(() => StartRampsAsync(services.Clock));

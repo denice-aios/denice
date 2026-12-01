@@ -11,10 +11,7 @@ namespace Denice.CrossPlatform.Tests;
 /// period, and one cycle of frames, per slot), so the mixer core runs at real-time pace on any OS, including hosts with no
 /// audio endpoint. Like a Core Audio device it never renders cycles back to back to catch up: a wake later than the next
 /// cycle's slot renders the slot due now, and the slots it missed are skipped, counted (<see cref="SkippedCycles"/>,
-/// <see cref="LateWakes"/>) and visible to the mixer as the jump in host and sample time. A fixture on the system clock asks
-/// for real-time pacing: like a device's I/O thread the loop then runs on its own highest-priority thread and waits for each
-/// slot by spinning on the clock, because a timer wake through the thread pool came up to 50 ms late beside CEF in CI (run
-/// 46516479610: 331 of 497 wakes late, 945 cycles skipped). Unit tests on a fake clock keep the clock's own waits.
+/// <see cref="LateWakes"/>) and visible to the mixer as the jump in host and sample time.
 /// Nothing reaches any device. A recording output also keeps every cycle's host time and its left channel (empty when
 /// silent), the drained mix a fixture reads back (<see cref="Recorded"/>). An OS whose mixer renders through its own
 /// device structures (the macOS Core Audio cycle) supplies the <see cref="CycleRenderer"/> that fills one cycle.
@@ -29,14 +26,12 @@ internal sealed class FakeMixerOutput : IMixerOutput
     private readonly float[] _left = new float[CycleFrames];
     private readonly float[] _right = new float[CycleFrames];
     private readonly bool _record;
-    private readonly bool _realTime;
     private readonly CycleRenderer _renderCycle;
     private readonly Lock _recording = new();
     private readonly List<float[]> _packets = [];
     private readonly List<long> _packetTimes = [];
     private CancellationTokenSource? _stop;
     private Task? _loop;
-    private Thread? _thread;
     private long _cycles;
     private long _wakes;
     private long _lateWakes;
@@ -47,11 +42,9 @@ internal sealed class FakeMixerOutput : IMixerOutput
     /// <summary>Initializes a new instance of the <see cref="FakeMixerOutput"/> class.</summary>
     /// <param name="record">Whether to keep every cycle's host time and left channel.</param>
     /// <param name="renderCycle">Fills one cycle; by default the mixer's own <see cref="IMixerRender.RenderCycle"/>.</param>
-    /// <param name="realTime">Whether to pace like a device's I/O thread, on the system clock: its own thread, spinning to each slot.</param>
-    internal FakeMixerOutput(bool record = false, CycleRenderer? renderCycle = null, bool realTime = false)
+    internal FakeMixerOutput(bool record = false, CycleRenderer? renderCycle = null)
     {
         _record = record;
-        _realTime = realTime;
         _renderCycle = renderCycle ?? RenderDirectly;
     }
 
@@ -86,39 +79,28 @@ internal sealed class FakeMixerOutput : IMixerOutput
     {
         ArgumentNullException.ThrowIfNull(render);
         ArgumentNullException.ThrowIfNull(clock);
-        if (_stop is not null)
+        if (_loop is not null)
         {
             throw new InvalidOperationException("The fake mixer output has already started.");
         }
 
         _stop = new CancellationTokenSource();
         CancellationToken token = _stop.Token;
-        if (_realTime)
-        {
-            _thread = new Thread(() => Run(render, clock, token)) { IsBackground = true, Priority = ThreadPriority.Highest, Name = "Fake mixer output" };
-            _thread.Start();
-        }
-        else
-        {
-            _loop = Task.Run(() => Run(render, clock, token), token);
-        }
-
+        _loop = Task.Run(() => Run(render, clock, token), token);
         MixerOutputStart.WaitForFirstCycle(() => Cycles, clock);
     }
 
     /// <inheritdoc />
     public void Stop()
     {
-        if (_stop is null)
+        if (_loop is null || _stop is null)
         {
             return;
         }
 
         _stop.Cancel();
-        _loop?.GetAwaiter().GetResult();
-        _thread?.Join();
+        _loop.GetAwaiter().GetResult();
         _loop = null;
-        _thread = null;
         _stop.Dispose();
         _stop = null;
     }
@@ -175,50 +157,21 @@ internal sealed class FakeMixerOutput : IMixerOutput
 
             _ = Interlocked.Increment(ref _cycles);
             long next = cycle + 1;
-            if (!WaitForSlot(Period * next, clock, origin, stop))
+            TimeSpan wait = (Period * next) - clock.GetElapsedTime(origin);
+            if (wait > TimeSpan.Zero)
             {
-                return;
+                try
+                {
+                    Task.Delay(wait, clock, stop).GetAwaiter().GetResult();
+                }
+                catch (TaskCanceledException)
+                {
+                    return;
+                }
             }
 
             _ = Interlocked.Increment(ref _wakes);
             cycle = NextCycle(next, clock.GetElapsedTime(origin));
-        }
-    }
-
-    /// <summary>Waits until a slot's time; false when the output stopped meanwhile.</summary>
-    private bool WaitForSlot(TimeSpan slot, TimeProvider clock, long origin, CancellationToken stop)
-    {
-        if (_realTime)
-        {
-            // A device's I/O thread runs at its slot; spinning on the clock keeps this one there, as a timer wake does not.
-            var spin = default(SpinWait);
-            while (clock.GetElapsedTime(origin) < slot)
-            {
-                if (stop.IsCancellationRequested)
-                {
-                    return false;
-                }
-
-                spin.SpinOnce(sleep1Threshold: -1);
-            }
-
-            return !stop.IsCancellationRequested;
-        }
-
-        TimeSpan wait = slot - clock.GetElapsedTime(origin);
-        if (wait <= TimeSpan.Zero)
-        {
-            return !stop.IsCancellationRequested;
-        }
-
-        try
-        {
-            Task.Delay(wait, clock, stop).GetAwaiter().GetResult();
-            return true;
-        }
-        catch (TaskCanceledException)
-        {
-            return false;
         }
     }
 

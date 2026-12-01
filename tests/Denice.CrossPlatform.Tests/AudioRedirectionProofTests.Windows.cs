@@ -40,7 +40,7 @@ public sealed partial class AudioRedirectionProofTests
         services.FileSystem.GetDirectoryWriter().CreateDirectory(directory);
         var facts = new JsonObject { ["output"] = nameof(FakeMixerOutput), ["explicitLabel"] = label };
         AudioProofDriver.Evidence evidence;
-        var output = new FakeMixerOutput(realTime: true);
+        var output = new FakeMixerOutput();
         var audio = WindowsBrowserAudio.Create(_ => output);
         MixerCore core = audio.Core;
         using (audio)

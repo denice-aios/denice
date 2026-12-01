@@ -18,7 +18,7 @@ internal static partial class MixerHarness
     internal static FakeMixerOutput SilentCoreAudioOutput(CoreAudioCycle cycle)
     {
         var buffers = new RenderBuffers(FakeMixerOutput.CycleFrames);
-        return new FakeMixerOutput(renderCycle: (render, left, right, hostNanoseconds, sampleTime) => buffers.Render(cycle, render, left, right, hostNanoseconds, sampleTime), realTime: true);
+        return new FakeMixerOutput(renderCycle: (render, left, right, hostNanoseconds, sampleTime) => buffers.Render(cycle, render, left, right, hostNanoseconds, sampleTime));
     }
 
     /// <summary>Pinned Core Audio structures for one render cycle.</summary>
