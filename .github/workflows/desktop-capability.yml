@@ -727,6 +727,11 @@ jobs:
           elif cp "${maps[@]}" evidence/perf-maps/; then :; else
             echo "copying the .NET perf maps exited $?" > evidence/perf-maps/copy-failed.txt
           fi
+      # Lists the failed fixtures in the step summary, each with its Stability=Unstable cause when it carries one (for example
+      # cef#4384), so a red run from a known cause is recognisable at a glance. The flag changes no gate.
+      - name: Summarize failed Linux fixtures and their Unstable causes
+        if: always() && inputs.linux_check == 'hardware-fixtures'
+        run: bash eng/run-linux-desktop-smoke.sh --fixture-unstable evidence | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Require the NVIDIA hardware renderer in fixture evidence
         id: renderer
         if: inputs.linux_check == 'hardware-fixtures'
