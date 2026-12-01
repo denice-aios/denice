@@ -121,6 +121,25 @@ internal sealed class DesktopFrames : IDisposable
         }
     }
 
+    /// <summary>SPIKE: copies a borrowed frame of an embedded tab into that tab's own layer.</summary>
+    internal void ImportTab(int tab, scoped in BrowserGpuBuffer buffer, int format, int width, int height, SKRect visible)
+    {
+        lock (_layers)
+        {
+            _window.ImportTabFrame(tab, in buffer, format, width, height, visible);
+            _statistics.Imports++;
+        }
+    }
+
+    /// <summary>SPIKE: keeps a copy of a tab's current layer, the page that leaves during a transition.</summary>
+    internal void FreezeTab(int tab)
+    {
+        lock (_layers)
+        {
+            _window.FreezeTab(tab);
+        }
+    }
+
     /// <summary>Shows or hides the popup at its rectangle in scene coordinates.</summary>
     /// <param name="visible">Whether the popup is shown.</param>
     /// <param name="x">The horizontal position.</param>
@@ -176,7 +195,8 @@ internal sealed class DesktopFrames : IDisposable
             OrbScene.AspectFit(OrbScene.Width, OrbScene.Height, size.Width, size.Height),
             _pageSource,
             _popupShown ? _popupFrame : null,
-            _popupDestination);
+            _popupDestination,
+            Spike.SpikeDisplay.Current?.Compose());
         _window.Present(seconds, in layout);
     }
 }

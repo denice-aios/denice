@@ -77,6 +77,18 @@ internal interface IMetalWindow : IDisposable
     /// <returns>The location.</returns>
     WindowPoint EventLocation(nint evt);
 
+    /// <summary>SPIKE: posts a mouse NSEvent (1 down, 2 up, 5 moved) into the app's own Cocoa queue at a window point.</summary>
+    void PostMouse(double x, double y, int type) => throw new NotSupportedException();
+
+    /// <summary>SPIKE: posts a key NSEvent (down or up) into the app's own Cocoa queue.</summary>
+    void PostKey(bool down, ushort keyCode, string characters, string unmodified, nuint flags) => throw new NotSupportedException();
+
+    /// <summary>SPIKE: reads a key event's code, characters and modifier flags.</summary>
+    (int KeyCode, string Characters, string Unmodified, int Flags) KeyInfo(nint evt) => throw new NotSupportedException();
+
+    /// <summary>SPIKE: sets NSApp's appearance ("light", "dark", or "system").</summary>
+    void SetAppearance(string mode) => throw new NotSupportedException();
+
     /// <summary>Reads a Cocoa mouse-button event's click count; only valid for button events.</summary>
     /// <param name="evt">The Cocoa event.</param>
     /// <returns>The click count.</returns>

@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>{{TITLE}}</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@700&family=Inter:wght@400;500&display=swap" rel="stylesheet">
+<style>
+/* SPIKE sample page: the mock-up's .pg rules. It sets no background, so the system default page colour shows. */
+:root{color-scheme:light dark}
+body{margin:0;padding:16px;font:16px/1.5 Inter,system-ui,sans-serif;color:CanvasText}
+h3{margin:0 0 6px;font:700 18px/1.2 'Inter Tight',sans-serif}
+p{margin:0 0 10px;font-size:14px;color:color-mix(in srgb,CanvasText 70%,transparent)}
+a{color:#2b8fd6;cursor:pointer;text-decoration:underline}
+.line{height:10px;border-radius:5px;background:color-mix(in srgb,CanvasText 13%,transparent);margin:8px 0}
+</style>
+</head>
+<body>
+<h3>{{TITLE}}</h3><p>{{BODY}}</p>{{LINKS}}<div class="line" style="width:92%"></div><div class="line" style="width:74%"></div><div class="line" style="width:84%"></div>
+<script>
+  const report = () => console.log('PAGE ' + JSON.stringify({ url: location.href, dark: matchMedia('(prefers-color-scheme: dark)').matches }));
+  report();
+  matchMedia('(prefers-color-scheme: dark)').addEventListener('change', report);
+</script>
+</body>
+</html>

@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Denice display spike</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@600;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<link href="display.css" rel="stylesheet">
+<style>
+/* SPIKE (throwaway): Denice's main page (instance 1). Transparent, so the GPU scene shows; it holds the Diagnostics button
+   and one layout region with the display in it. The caption is demo narration only, not part of the design. */
+:root{color-scheme:light dark;--acc:#73c8fa;--acc-rgb:115,200,250}
+html,body{margin:0;width:100%;height:100%;background:transparent;overflow:hidden;font:16px/1.5 Inter,system-ui,sans-serif}
+.region{position:absolute;inset:0}
+/* JARVIS .control-button + its Diagnostics icon */
+.control-button{position:absolute;top:16px;right:16px;z-index:5;width:36px;height:36px;border:1px solid rgba(var(--acc-rgb),.15);border-radius:8px;background:rgba(var(--acc-rgb),.05);color:var(--acc);cursor:pointer;display:flex;align-items:center;justify-content:center;transition:all .2s;padding:0}
+.control-button:hover{background:rgba(var(--acc-rgb),.12);border-color:rgba(var(--acc-rgb),.3)}
+.control-button[aria-pressed=true]{background:rgba(var(--acc-rgb),.15);border-color:rgba(var(--acc-rgb),.45)}
+.caption{position:absolute;left:20px;bottom:14px;right:80px;color:#9daec5;font-size:13px;line-height:1.35;pointer-events:none}
+.caption b{color:#e7edf8;font-weight:600}
+</style>
+</head>
+<body>
+<button class="control-button" id="diag" title="Diagnostics" aria-label="Diagnostics" aria-pressed="false"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><polyline points="2,12 6,12 9,4 15,20 18,12 22,12"/></svg></button>
+<div class="region" id="region"></div>
+<div class="caption" id="caption"></div>
+<script src="display.js"></script>
+<script src="demo.js"></script>
+<script>
+  document.getElementById('diag').onclick = (e) => {
+    const b = e.currentTarget;
+    b.setAttribute('aria-pressed', b.getAttribute('aria-pressed') !== 'true');
+  };
+  window.display = DeniceDisplay.mount(document.getElementById('region'));
+  window.deniceDisplayEvent = (evt) => {
+    if (evt.type === 'state') window.display.apply(evt);
+    if (window.demo) window.demo.event(evt);
+  };
+  DeniceDisplay.send('ready');
+  const mode = new URLSearchParams(location.search).get('demo');
+  if (mode === '1' && window.startDemo) window.startDemo();
+  if (mode === 'slide' && window.startSlideCheck) window.startSlideCheck();
+</script>
+</body>
+</html>

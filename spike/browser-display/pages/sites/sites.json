@@ -1,0 +1,6 @@
+{
+  "https://denice.ai/": { "t": "Denice", "b": "Welcome. This page is running in the embedded browser.", "links": ["https://denice.ai/docs", "https://denice.ai/status"] },
+  "https://denice.ai/docs": { "t": "Docs", "b": "Design notes for the embedded display.", "links": ["https://denice.ai/", "https://denice.ai/status"] },
+  "https://denice.ai/status": { "t": "Status", "b": "All systems normal.", "links": ["https://denice.ai/"] },
+  "http://example.test/": { "t": "Not secure", "b": "A plain http page, so the address bar shows it as not secure.", "links": ["https://denice.ai/"] }
+}

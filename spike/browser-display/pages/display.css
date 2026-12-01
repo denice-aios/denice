@@ -1,0 +1,23 @@
+/* SPIKE (throwaway): the one browser display, self-contained. Its rules are the approved mock-up's
+   (~/Desktop/denice-spike/display-mockup.html), copied, not redrawn. It sits inside any positioned layout region.
+   The host draws the embedded tab inside .view and blurs the GPU scene under .browser (CSS backdrop-filter cannot see
+   the GPU scene: that scene is not part of this page). */
+.denice-display-region{--acc:#73c8fa;--acc-rgb:115,200,250}
+/* The one display: JARVIS border, slides away and back */
+.display{position:absolute;left:10%;top:12%;width:80%;height:78%;display:flex;flex-direction:column;padding:8px;gap:6px;border:1px solid rgba(var(--acc-rgb),.6);border-radius:8px;background:rgba(var(--acc-rgb),.04);box-shadow:0 0 10px rgba(var(--acc-rgb),.6);transition:transform .45s cubic-bezier(.2,.8,.2,1),opacity .45s;box-sizing:border-box}
+.display *{box-sizing:border-box;min-width:0}
+.display.away{transform:translateX(130%);opacity:0;pointer-events:none}
+/* the browser: system-default light or dark, frosted over the GPU scene */
+.browser{flex:1;display:flex;flex-direction:column;border:1px solid #607892;border-radius:6px;overflow:hidden;color-scheme:light dark;color:CanvasText;background:color-mix(in srgb,Canvas 62%,transparent);font:16px/1.5 Inter,system-ui,sans-serif}
+.bar{display:flex;align-items:center;gap:4px;padding:6px;border-bottom:1px solid color-mix(in srgb,CanvasText 14%,transparent);background:color-mix(in srgb,Canvas 70%,transparent)}
+.ib{width:30px;height:30px;flex:none;border:0;border-radius:6px;background:none;color:CanvasText;cursor:pointer;display:flex;align-items:center;justify-content:center;padding:0}
+.ib:hover:not(:disabled){background:color-mix(in srgb,CanvasText 10%,transparent)}
+.ib:disabled{opacity:.35;cursor:default}
+.ib svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.url{flex:1;display:flex;align-items:center;gap:6px;height:30px;padding:0 10px;border-radius:15px;background:color-mix(in srgb,CanvasText 7%,transparent);font-size:13px;margin:0}
+.url svg{width:13px;height:13px;flex:none;fill:none;stroke:currentColor;stroke-width:2}
+.url.secure svg{stroke:#16a34a}.url.insecure svg{stroke:#dc2626}
+.url input{flex:1;border:0;background:none;color:inherit;font:inherit;outline:none}
+.view{position:relative;flex:1;overflow:hidden}
+.prog{position:absolute;left:0;top:0;height:2px;background:#2b8fd6;width:0;transition:width .5s}
+@media(prefers-reduced-motion:reduce){.display,.prog{transition:none}}
