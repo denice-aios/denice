@@ -41,10 +41,13 @@ public sealed class DesktopExecutionTests(ITestOutputHelper output)
         + "o.connect(g).connect(c.destination);o.start(c.currentTime+0.5);o.stop(c.currentTime+1.5);return c.state;});};</script></body></html>";
 
     /// <summary>
-    /// Why the recovery-audio fixture is unstable: on the hosted macOS runner the device stand-in's cycles come late (up to
-    /// 50 ms), so the tones are recorded with dropouts. It needs real Mac hardware.
+    /// Why the audio fixtures are unstable: on the hosted macOS runner the device stand-in's cycles come late (up to 50 ms),
+    /// so the page's tones reach the mixer and the recording with dropouts. They need real Mac hardware.
     /// </summary>
     private const string HostedRunnerRealTimeAudio = "hosted runner misses real-time audio cycles https://github.com/denice-aios/denice/issues/81";
+
+    /// <summary>The skip reason of the audio fixtures until they run on real Mac hardware (#81).</summary>
+    private const string NeedsRealMacHardware = "Needs real Mac hardware: the hosted runner can't keep real-time audio on schedule (#81)";
 
     /// <summary>The local debugging port the recovery-audio driver uses to call play() with a user gesture.</summary>
     private const int RecoveryAudioDebugPort = 9224;
@@ -71,7 +74,6 @@ public sealed class DesktopExecutionTests(ITestOutputHelper output)
     // GPU hardware exists (Tim, 2026-11-29: "PULL GPU tests back to only osx-arm and linux-x64 until we have hardware").
     [Theory]
     [Trait("Category", "GpuHardware")]
-    [InlineData("browser-audio")]
     [InlineData("compositor")]
     [InlineData("desktop")]
     [InlineData("recovery")]
@@ -84,13 +86,24 @@ public sealed class DesktopExecutionTests(ITestOutputHelper output)
     }
 
     /// <summary>
+    /// Plays a page tone, page speech and a second tone in real CEF through the browser-audio redirection, silently, and
+    /// checks each reaches the mixer at its pitch (<see cref="BrowserAudioFixture"/>).
+    /// </summary>
+    /// <returns>The fixture run.</returns>
+    [Fact(Skip = NeedsRealMacHardware)]
+    [Trait("Category", "GpuHardware")]
+    [Trait(TestStability.Trait, TestStability.Unstable)]
+    [Trait(TestStability.CauseTrait, HostedRunnerRealTimeAudio)]
+    public Task BrowserAudioReachesTheMixer() => NativeDesktopCompletesWithRenderedContent("browser-audio");
+
+    /// <summary>
     /// Records a tone, the scripted outage's silence, and a tone again after the restart reloads the page, silently: the
     /// desktop's browser mixer is pulled by an output that reaches no device. The fixture calls the page's play() with a user
     /// gesture on each load through the debug port, then decodes the MP4 offline: one continuous audio track as long as the
     /// video, carrying a 440 Hz tone, silence through the outage, and the tone again.
     /// </summary>
     /// <returns>The fixture run.</returns>
-    [Fact(Skip = "Needs real Mac hardware: the hosted runner can't keep real-time audio on schedule (#81)")]
+    [Fact(Skip = NeedsRealMacHardware)]
     [Trait("Category", "GpuHardware")]
     [Trait(TestStability.Trait, TestStability.Unstable)]
     [Trait(TestStability.CauseTrait, HostedRunnerRealTimeAudio)]
