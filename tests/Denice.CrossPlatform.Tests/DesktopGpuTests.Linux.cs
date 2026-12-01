@@ -21,6 +21,7 @@ using Xunit.Abstractions;
 namespace Denice.CrossPlatform.Tests;
 
 /// <summary>Explicitly selected Linux hardware tests preceding browser and recording integration.</summary>
+[Collection(CefFixtures.Name)]
 public sealed partial class DesktopGpuTests
 {
     /// <summary>
@@ -49,6 +50,17 @@ public sealed partial class DesktopGpuTests
 
     private const string CefImportScenario = "cef-import";
     private const string DesktopRecordingScenario = "desktop-recording";
+
+    /// <summary>The browser-audio scenario, which runs the product's host on SwiftShader (<see cref="SoftwareGraphicsChromiumHost"/>).</summary>
+    private const string SoftwareBrowserAudioScenario = "software-browser-audio";
+
+    /// <summary>
+    /// The browser-audio page: a click plays a 0.4 s 440 Hz tone through an AudioContext, which Chromium opens as a
+    /// PulseAudio playback stream that DENICE redirects into the browser mixer.
+    /// </summary>
+    private const string TonePage = "<html><body style='margin:0'><button style='width:150px;height:80px' onclick='tone(440)'>Audio</button><script>"
+        + "function tone(f){const c=new AudioContext({sampleRate:48000});const o=c.createOscillator();const g=c.createGain();g.gain.value=0.25;o.frequency.value=f;o.connect(g).connect(c.destination);o.start();o.stop(c.currentTime+0.4);o.onended=()=>setTimeout(()=>c.close(),200);}"
+        + "</script></body></html>";
 
     /// <summary>The local debugging port the recording scenario uses to start the page's ramps with a user gesture.</summary>
     private const int RecordingDebugPort = 9225;
@@ -187,6 +199,23 @@ public sealed partial class DesktopGpuTests
         Assert.NotEmpty(services.FileSystem.GetFileReader().ReadAllBytes(path));
     }
 
+    /// <summary>
+    /// The browser-audio fixture with Chromium rendering through SwiftShader (<see cref="SoftwareGraphicsChromiumHost"/>), for
+    /// the hosted Linux legs, which have no GPU. The CEF frame import and the desktop runs stay GpuHardware: on these legs
+    /// Chromium paints no accelerated frame ("Can't create buffer -- gbm device is missing", Xvfb has no DRI3), and the
+    /// desktop window refuses Mesa's llvmpipe ("The EGL display supplied no identifiable hardware renderer"), CI 46474160528.
+    /// </summary>
+    /// <returns>The fixture run.</returns>
+    [Fact]
+    [Trait("Category", "SoftwareGraphics")]
+    public async Task RedirectedBrowserAudioReachesTheMixerWithSoftwareGraphics()
+    {
+        ISystemServices services = SystemServicesBuilder.Real().Build();
+        string directory = Path.Combine(services.Environment.GetBaseDirectory(), "software-fixture-output", SoftwareBrowserAudioScenario);
+        int exitCode = await FixtureChildProcess.RunAsync(services, _output, SoftwareBrowserAudioScenario, directory, [], (processId, artifacts) => CaptureThreadStatesAsync(services, processId, artifacts));
+        Assert.Equal(0, exitCode);
+    }
+
     [Fact]
     [Trait("Category", "GpuHardware")]
     [Trait(StabilityTrait, Unstable)]
@@ -251,6 +280,7 @@ public sealed partial class DesktopGpuTests
             CefImportScenario => AssertCefImport,
             DesktopRecordingScenario => AssertDesktopRecording,
             SpeechRecoveryScenario => AssertSpeechRecovery,
+            SoftwareBrowserAudioScenario => AssertSoftwareBrowserAudio,
             _ => null,
         };
         if (scenario is null)
@@ -310,6 +340,40 @@ public sealed partial class DesktopGpuTests
         }
 
         Assert.Null(stats.Failure);
+    }
+
+    /// <summary>
+    /// Real CEF on SwiftShader with the Linux browser-audio redirection: a click on the page plays a tone, which Chromium
+    /// opens as a PulseAudio stream; it must reach the browser mixer, whose output pulls it like a device without reaching
+    /// one, and the browser's audio sink. CEF shutdown must leave no redirected stream open, which the browser reports as a
+    /// mixer failure. No accelerated frame arrives on a host without a GBM device, so the click waits for the loaded page.
+    /// </summary>
+    private static void AssertSoftwareBrowserAudio(ISystemServices services, string output)
+    {
+        TimeProvider clock = services.Clock;
+        using var speakers = new FakeMixerOutput();
+        using BrowserMixer mixer = BrowserMixer.Create((_, _) => speakers);
+        mixer.Start(clock);
+        var log = new MixerHarness.SinkLog();
+        IPlatformBrowser browser = LinuxChromiumHost.CreateBrowser(new SoftwareGraphicsChromiumHost(LinuxChromiumHost.CreateHost(), SoftwareGraphicsChromiumHost.SwiftShader), mixer, NoPageSpeech.Instance);
+        var frames = new FrameLog();
+        Action pump = browser.Pump;
+        try
+        {
+            browser.Start(new Uri("data:text/html," + Uri.EscapeDataString(TonePage)), 400, 200, RecordingFrameSink.Create(frames), MixerHarness.LoggingSink.Create(log), Path.Combine(output, "browser-audio-cache"), 0);
+            FixtureChildProcess.Stage(services, "browser started with the audio redirection installed");
+            BrowserAudioScenario.ClickUntilTone(browser, pump, clock, () => browser.IsReady, log, stage => FixtureChildProcess.Stage(services, stage));
+        }
+        finally
+        {
+            BrowserAudioScenario.Close(browser, pump, clock);
+        }
+
+        IReadOnlyList<MixerHarness.SinkLog.Tone> tones = log.Tones();
+        FixtureChildProcess.Stage(services, $"tones heard by the mixer: {string.Join(", ", tones.Select(tone => tone.Hertz.ToString("F0", CultureInfo.InvariantCulture) + " Hz"))}; mixer output cycles {speakers.Cycles}; accelerated frames {frames.Frames}");
+        Assert.NotEmpty(tones);
+        Assert.InRange(tones[0].Hertz, 400, 480);
+        BrowserAudioScenario.AssertEndedCleanly(log, mixer.Core);
     }
 
     /// <summary>

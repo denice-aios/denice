@@ -9,9 +9,11 @@ using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using Denice.Abstractions.Contracts;
 using Denice.CrossPlatform.Browser;
+using Denice.CrossPlatform.MacOS.Browser;
 using Denice.CrossPlatform.MacOS.Desktop;
 using Denice.CrossPlatform.MacOS.Native;
 using Denice.Desktop;
+using Denice.Desktop.Audio;
 using Denice.Desktop.Browser;
 using Denice.Desktop.Frames;
 using Denice.Desktop.Recording;
@@ -22,6 +24,7 @@ using Xunit.Abstractions;
 namespace Denice.CrossPlatform.Tests;
 
 /// <summary>Exercises Cocoa on the process main thread using the instrumented product assemblies.</summary>
+[Collection(CefFixtures.Name)]
 public sealed class DesktopExecutionTests(ITestOutputHelper output)
 {
     private const string SamplerPath = "/usr/bin/sample";
@@ -54,6 +57,9 @@ public sealed class DesktopExecutionTests(ITestOutputHelper output)
 
     /// <summary>The length of the recovery page's tone.</summary>
     private const double ToneSeconds = 1;
+
+    /// <summary>Selects the software-graphics browser host (<see cref="SoftwareGraphicsChromiumHost"/>) for the scenario it prefixes.</summary>
+    private const string SoftwareGraphicsPrefix = "software-";
 
     /// <summary>When, after the session starts, the scripted outage begins and the restarted server is ready again.</summary>
     private static readonly TimeSpan OutageAt = TimeSpan.FromSeconds(2.5);
@@ -102,6 +108,22 @@ public sealed class DesktopExecutionTests(ITestOutputHelper output)
     [Trait(TestStability.Trait, TestStability.Unstable)]
     [Trait(TestStability.CauseTrait, HostedRunnerRealTimeAudio)]
     public Task RecordingCarriesAudioAcrossARecovery() => NativeDesktopCompletesWithRenderedContent("recovery-audio");
+
+    /// <summary>
+    /// The same scenarios with Chromium rendering through SwiftShader (<see cref="SoftwareGraphicsChromiumHost"/>), for the
+    /// Mac legs whose graphics Chromium's Metal renderer refuses (osx-x64: "GLDisplayEGL::Initialize failed"). The
+    /// recovery-audio check of audio against video timing (within 0.1 s) stays GpuHardware: on the hosted Intel Mac with
+    /// SwiftShader the audio track ran 0.103 s past the video (7.936 s against 7.833 s, CI 46476456030).
+    /// </summary>
+    /// <param name="scenario">The fixture scenario.</param>
+    /// <returns>The fixture run.</returns>
+    [Theory]
+    [Trait("Category", "SoftwareGraphics")]
+    [InlineData("browser-audio")]
+    [InlineData("compositor")]
+    [InlineData("desktop")]
+    [InlineData("recovery")]
+    public Task NativeDesktopCompletesWithSoftwareGraphics(string scenario) => NativeDesktopCompletesWithRenderedContent(SoftwareGraphicsPrefix + scenario);
 
     /// <summary>Records the timed-out child's thread stacks with the system sampler before it is killed. Best effort: it never
     /// throws, it always stops and drains the sampler within its bound, and a failure is written beside the report.</summary>
@@ -172,39 +194,47 @@ public sealed class DesktopExecutionTests(ITestOutputHelper output)
             return 0;
         }
 
-        if (args.Length != 2 || args[0] is not ("browser-audio" or "compositor" or "desktop" or "recovery" or "recovery-audio"))
+        if (args.Length != 2)
         {
             return 2;
         }
 
+        bool software = args[0].StartsWith(SoftwareGraphicsPrefix, StringComparison.Ordinal);
+        string scenario = software ? args[0][SoftwareGraphicsPrefix.Length..] : args[0];
+        if (scenario is not ("browser-audio" or "compositor" or "desktop" or "recovery" or "recovery-audio"))
+        {
+            return 2;
+        }
+
+        FixtureBrowser browser = software ? FixtureBrowser.Software() : FixtureBrowser.Product();
         FixtureChildProcess.Stage(services, $"start {args[0]}, process architecture {services.Environment.GetProcessArchitecture()}");
-        if (string.Equals(args[0], "browser-audio", StringComparison.Ordinal))
+        if (string.Equals(scenario, "browser-audio", StringComparison.Ordinal))
         {
-            BrowserAudioFixture.Run(services, args[1], stage => FixtureChildProcess.Stage(services, stage));
+            BrowserAudioFixture.Run(services, browser.Chromium, args[1], stage => FixtureChildProcess.Stage(services, stage));
         }
-        else if (string.Equals(args[0], "compositor", StringComparison.Ordinal))
+        else if (string.Equals(scenario, "compositor", StringComparison.Ordinal))
         {
-            AssertCompositor(services, args[1]);
+            AssertCompositor(services, browser, args[1]);
         }
-        else if (args[0] is "recovery" or "recovery-audio")
+        else if (scenario is "recovery" or "recovery-audio")
         {
-            AssertRecoveryContinuity(services, args[1], tone: string.Equals(args[0], "recovery-audio", StringComparison.Ordinal));
+            AssertRecoveryContinuity(services, browser, args[1], tone: string.Equals(scenario, "recovery-audio", StringComparison.Ordinal));
         }
         else
         {
-            AssertDesktop(services, args[1]);
+            AssertDesktop(services, browser, args[1]);
         }
 
         services.Console.WriteLine("Native fixture completed: " + args[0]);
         return 0;
     }
 
-    private static void AssertDesktop(ISystemServices services, string directory)
+    private static void AssertDesktop(ISystemServices services, FixtureBrowser browser, string directory)
     {
         string recording = Path.Combine(directory, "desktop-" + services.Random.NewGuid().ToString("N") + ".mp4");
         string cache = Path.Combine(directory, "cache-" + services.Random.NewGuid().ToString("N"));
         const string html = "<html><body style='margin:0;background:transparent'><button style='background:red;width:150px;height:80px'>Native fixture</button></body></html>";
-        IPlatformDesktop desktop = DesktopRun.Create(new MacDesktopHost(MacOS.Posix.PosixSystem.Create()));
+        IPlatformDesktop desktop = DesktopRun.Create(browser.CreateDesktopHost(null));
         FixtureChildProcess.Stage(services, "desktop run");
         int exit = desktop.Run(FixedApplicationSession.Create(new Uri("data:text/html," + Uri.EscapeDataString(html))), recording, 2, services.Clock, cache, 0, TimeSpan.FromSeconds(10));
         Assert.Equal(0, exit);
@@ -218,7 +248,7 @@ public sealed class DesktopExecutionTests(ITestOutputHelper output)
     /// Records through a scripted server outage and restart: the window, browser and recording must stay alive, the
     /// recording must keep one continuous 60 FPS timeline, and the run must end normally after its duration.
     /// </summary>
-    private static void AssertRecoveryContinuity(ISystemServices services, string directory, bool tone)
+    private static void AssertRecoveryContinuity(ISystemServices services, FixtureBrowser browser, string directory, bool tone)
     {
         string recording = Path.Combine(directory, "recovery-" + services.Random.NewGuid().ToString("N") + ".mp4");
         string cache = Path.Combine(directory, "cache-" + services.Random.NewGuid().ToString("N"));
@@ -227,7 +257,7 @@ public sealed class DesktopExecutionTests(ITestOutputHelper output)
 
         // The tone run plays its page audio through an output that pulls the mixer like a device and reaches none.
         FakeMixerOutput? silent = null;
-        IPlatformDesktop desktop = DesktopRun.Create(tone ? new MacDesktopHost(MacOS.Posix.PosixSystem.Create(), cycle => silent = MixerHarness.SilentCoreAudioOutput(cycle)) : new MacDesktopHost(MacOS.Posix.PosixSystem.Create()));
+        IPlatformDesktop desktop = DesktopRun.Create(browser.CreateDesktopHost(tone ? cycle => silent = MixerHarness.SilentCoreAudioOutput(cycle) : null));
         using var stopPlaying = new CancellationTokenSource();
         Task<int> plays = tone ? Task.Run(() => PlayOnEachLoadAsync(services.Clock, stopPlaying.Token)) : Task.FromResult(0);
         FixtureChildProcess.Stage(services, "recovery run");
@@ -420,7 +450,7 @@ public sealed class DesktopExecutionTests(ITestOutputHelper output)
 
     private static bool IsPage(JsonNode target) => string.Equals((string?)target["type"], "page", StringComparison.Ordinal);
 
-    private static void AssertCompositor(ISystemServices services, string directory)
+    private static void AssertCompositor(ISystemServices services, FixtureBrowser browser, string directory)
     {
         using MacGpuWindow window = MacGpuWindow.Create(AppKitApplication.Create());
         FixtureChildProcess.Stage(services, "application and GPU window created");
@@ -436,18 +466,18 @@ public sealed class DesktopExecutionTests(ITestOutputHelper output)
                 first.AsSpan(center, 3).SequenceEqual(first.AsSpan(0, 3)),
                 "The center of the rendered orb must differ from the background.");
             FixtureChildProcess.Stage(services, "native frames rendered");
-            AssertBrowserContent(services, window, frames, directory);
+            AssertBrowserContent(services, browser.Chromium, window, frames, directory);
             services.Console.WriteLine($"Native rendered content: {window.RecordingWidth}x{window.RecordingHeight}.");
         }
     }
 
-    private static void AssertBrowserContent(ISystemServices services, MacGpuWindow window, DesktopFrames frames, string directory)
+    private static void AssertBrowserContent(ISystemServices services, IChromiumHost chromium, MacGpuWindow window, DesktopFrames frames, string directory)
     {
         const string html = "<html><body style='margin:0;background:transparent'><button onclick=\"this.style.background='lime'\" style='border:0;background:red;width:150px;height:80px'>Click</button></body></html>";
         FixtureChildProcess.Stage(services, "browser create");
 
         // The page plays nothing, so this browser keeps Chromium's own audio output: no mixer, no redirection.
-        IPlatformBrowser browser = MacOS.Browser.MacChromiumHost.CreateBrowser();
+        IPlatformBrowser browser = MacChromiumHost.CreateBrowser(chromium);
         var frameStats = new FrameLog();
         IPlatformBrowserFrameSink sink = RecordingFrameSink.Create(
             frameStats,
@@ -549,6 +579,28 @@ public sealed class DesktopExecutionTests(ITestOutputHelper output)
         finally
         {
             storage.Free();
+        }
+    }
+
+    /// <summary>The browser host a fixture child runs, and the desktop host over it.</summary>
+    /// <param name="Chromium">The browser host.</param>
+    /// <param name="CreateDesktopHost">Creates the desktop host over <paramref name="Chromium"/>, its browser mixer playing through the given output or, for null, the default output device.</param>
+    private sealed record FixtureBrowser(IChromiumHost Chromium, Func<Func<CoreAudioCycle, IMixerOutput>?, IDesktopHost> CreateDesktopHost)
+    {
+        /// <summary>The product's browser host, with the product's check for Chromium's Metal renderer.</summary>
+        /// <returns>The fixture's browser.</returns>
+        internal static FixtureBrowser Product() =>
+            new(MacChromiumHost.CreateHost(), output => output is null ? new MacDesktopHost(MacOS.Posix.PosixSystem.Create()) : new MacDesktopHost(MacOS.Posix.PosixSystem.Create(), output));
+
+        /// <summary>
+        /// The product's browser host on SwiftShader. SwiftShader renders on the CPU, so the product's check for Chromium's
+        /// Metal renderer does not apply to it.
+        /// </summary>
+        /// <returns>The fixture's browser.</returns>
+        internal static FixtureBrowser Software()
+        {
+            var chromium = new SoftwareGraphicsChromiumHost(MacChromiumHost.CreateHost(), SoftwareGraphicsChromiumHost.SwiftShader);
+            return new(chromium, output => new MacDesktopHost(chromium, static () => { }, output));
         }
     }
 }
