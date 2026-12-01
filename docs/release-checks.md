@@ -59,3 +59,5 @@ Run on each desktop.
 | L1 | Run `curl -fsSL <release>/install.sh \| sh`. Open a new terminal window from the desktop (an interactive non-login shell) and run `denice version`. | The version is printed without editing PATH. |
 | L2 | GNOME: open Activities and type "Denice". KDE: open the Application Launcher and type "Denice". Start the entry. | The entry is listed, possibly only after logging out and in; write down which. It opens a terminal window that runs Denice. |
 | L3 | Run `sh install.sh --uninstall`, then search the menu again. | The entry is gone, and so is `denice` in a new terminal. |
+
+<!-- reuse check 2 (throwaway): docs-only change -->
