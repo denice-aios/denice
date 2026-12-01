@@ -379,12 +379,14 @@ internal static class AssemblyNormalizer
         canon.Keep((long)optional.DllCharacteristics);
         canon.Blank(Normalization.PeChecksum, optional.CheckSum);
 
+        // A signature is blanked whether or not it is present: Blank also writes the normalization's name into the
+        // normalized hash, so blanking only a present one made every signed-vs-unsigned build (a PR or merge-queue build
+        // against a branch push) a "real change".
         // The certificate table's "RVA" is a file offset (PE/COFF spec, "The Attribute Certificate Table").
         DirectoryEntry certificates = optional.CertificateTableDirectory;
-        if (certificates.Size > 0)
-        {
-            canon.Blank(Normalization.Authenticode, bytes.AsSpan(certificates.RelativeVirtualAddress, certificates.Size));
-        }
+        canon.Blank(
+            Normalization.Authenticode,
+            certificates.Size > 0 ? bytes.AsSpan(certificates.RelativeVirtualAddress, certificates.Size) : []);
 
         foreach (DebugDirectoryEntry entry in pe.ReadDebugDirectory())
         {
@@ -397,10 +399,9 @@ internal static class AssemblyNormalizer
         canon.Blank(Normalization.StrongNameKey, (long)(cor.Flags & CorFlags.StrongNameSigned));
         canon.Keep(cor.EntryPointTokenOrRelativeVirtualAddress);
         DirectoryEntry signature = cor.StrongNameSignatureDirectory;
-        if (signature.Size > 0)
-        {
-            canon.Blank(Normalization.StrongNameSignature, Section(pe, signature.RelativeVirtualAddress, signature.Size).AsSpan());
-        }
+        canon.Blank(
+            Normalization.StrongNameSignature,
+            signature.Size > 0 ? Section(pe, signature.RelativeVirtualAddress, signature.Size).AsSpan() : []);
 
         if (cor.ManagedNativeHeaderDirectory.Size > 0)
         {
