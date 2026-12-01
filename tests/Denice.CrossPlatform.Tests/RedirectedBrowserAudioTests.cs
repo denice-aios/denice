@@ -88,8 +88,8 @@ public sealed class RedirectedBrowserAudioTests : IDisposable
         long started = _output.Cycles;
         while (_mixer.Core.SpeechFramesDone < 480 && _output.Cycles - started < 100)
         {
-            _clock.Time.Advance(FakeMixerOutput.Period);
-            await Task.Delay(FakeMixerOutput.Period, _clock);
+            _clock.Time.Advance(_output.Period);
+            await Task.Delay(_output.Period, _clock);
         }
 
         audio.Pump();

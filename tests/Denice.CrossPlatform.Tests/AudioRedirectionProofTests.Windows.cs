@@ -52,7 +52,8 @@ public sealed partial class AudioRedirectionProofTests
 
         facts["fakeOutputCycles"] = output.Cycles;
         facts["fakeOutputWakes"] = output.Wakes;
-        facts["fakeOutputLargestBurstCycles"] = output.LargestBurst;
+        facts["fakeOutputLateWakes"] = output.LateWakes;
+        facts["fakeOutputSkippedCycles"] = output.SkippedCycles;
         JsonObject report = AudioProofReport.Write(services, directory, evidence, core, facts, AudioProofReport.MediaReference(services, true), RampAnalysis.Precision.Float);
         _output.WriteLine(report.ToJsonString());
         Assert.True(evidence.Results.ContainsKey("final"), "The case table must run to its final ramp.");
