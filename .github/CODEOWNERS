@@ -1,0 +1,4 @@
+# Unsafe code is confined to the *.Native owner assemblies (core-layering design §3, option (a): DN0105 plus
+# eng/native-owner.globalconfig). Every change there needs the owner's review.
+/src/*.Native/** @tistocks
+/eng/native-owner.globalconfig @tistocks

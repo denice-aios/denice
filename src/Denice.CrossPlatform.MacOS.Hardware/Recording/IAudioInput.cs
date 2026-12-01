@@ -1,5 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using Denice.CrossPlatform.MacOS.Native;
+
 namespace Denice.CrossPlatform.MacOS.Hardware.Recording;
 
 /// <summary>
@@ -12,9 +14,9 @@ internal interface IAudioInput : IDisposable
     bool IsReady { get; }
 
     /// <summary>Appends one Core Media sample buffer.</summary>
-    /// <param name="sampleBuffer">The sample buffer, borrowed for the call.</param>
+    /// <param name="sampleBuffer">The owned sample buffer, borrowed for the call.</param>
     /// <returns>Whether the input accepted it.</returns>
-    bool Append(nint sampleBuffer);
+    bool Append(RetainedObject sampleBuffer);
 
     /// <summary>Marks the input finished after its last sample buffer.</summary>
     void Finish();

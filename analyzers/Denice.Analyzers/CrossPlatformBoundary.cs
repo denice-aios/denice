@@ -70,6 +70,10 @@ internal static class CrossPlatformBoundary
     /// Win32 window owner (user32, shcore), the only Windows home of unsafe code (DN0105).</summary>
     internal const string WindowsNativeName = WindowsName + NativeSuffix;
 
+    /// <summary>The exact assembly name of the Linux native-owner assembly — <c>Denice.CrossPlatform.Linux.Native</c>: the
+    /// X11 display, PulseAudio client and ALSA PCM owners, the only Linux home of unsafe code (DN0105).</summary>
+    internal const string LinuxNativeName = LinuxName + NativeSuffix;
+
     /// <summary>
     /// The cached <c>Compilation</c>-level gate for the three per-OS implementation libraries — the single adapter
     /// that pulls a compilation's assembly name and calls <see cref="IsPerOsImplementationAssembly"/>. Owned here,
@@ -93,8 +97,7 @@ internal static class CrossPlatformBoundary
     /// <summary>
     /// The exact assembly names of the per-OS implementation libraries themselves — <c>.MacOS</c>, <c>.Linux</c>,
     /// <c>.Windows</c> and the shared <c>.Posix</c> implementation macOS and Linux reference — without the per-OS
-    /// <c>.Hardware</c> and <c>.Native</c> assemblies. Only these still hold the <see cref="DesktopNativeInterop"/> lists; a
-    /// <c>.Hardware</c> or <c>.Native</c> assembly inherits none of them.
+    /// <c>.Hardware</c> and <c>.Native</c> assemblies.
     /// </summary>
     private static readonly ImmutableHashSet<string> OsLibraryNames = ImmutableHashSet.Create(
         StringComparer.Ordinal,
@@ -115,7 +118,8 @@ internal static class CrossPlatformBoundary
         LinuxHardwareName,
         WindowsHardwareName,
         MacOsNativeName,
-        WindowsNativeName);
+        WindowsNativeName,
+        LinuxNativeName);
 
     /// <summary>
     /// The exact assembly names of the platform libraries where native interop and platform-specific code are permitted:

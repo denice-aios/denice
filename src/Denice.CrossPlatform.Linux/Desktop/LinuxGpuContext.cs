@@ -4,6 +4,7 @@ using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using Denice.CrossPlatform.Failures;
 using Denice.CrossPlatform.Linux.Hardware.Desktop;
+using Denice.CrossPlatform.Linux.Native;
 using SkiaSharp;
 
 namespace Denice.CrossPlatform.Linux.Desktop;
@@ -19,6 +20,8 @@ internal sealed class LinuxGpuContext : IDisposable
 {
     /// <summary>The renderer names of software rasterizers, which the desktop refuses (matched case-insensitively).</summary>
     internal static readonly IReadOnlyList<string> SoftwareRenderers = ["llvmpipe", "softpipe", "Software Rasterizer", "SwiftShader"];
+
+    private static readonly IX11Display X11 = X11Display.Shared;
 
     private readonly IEglGraphics _egl;
     private readonly nint _connection;
@@ -85,7 +88,7 @@ internal sealed class LinuxGpuContext : IDisposable
         _window = null;
         if (_connection != 0)
         {
-            _ = X11Native.CloseDisplay(_connection);
+            _ = X11.CloseDisplay(_connection);
         }
 
         _disposed = true;
@@ -99,7 +102,7 @@ internal sealed class LinuxGpuContext : IDisposable
     internal static LinuxGpuContext Create(int width, int height, ICallbackFailures failures)
     {
         ArgumentNullException.ThrowIfNull(failures);
-        nint connection = X11Native.OpenDisplay(0);
+        nint connection = X11.OpenDefaultDisplay();
         if (connection == 0)
         {
             throw new InvalidOperationException("DENICE requires a usable X11 graphical session.");

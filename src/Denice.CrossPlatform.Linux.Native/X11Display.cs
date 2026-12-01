@@ -1,0 +1,275 @@
+// Copyright (c) Denice.ai. All rights reserved.
+
+using System.Runtime.InteropServices;
+
+namespace Denice.CrossPlatform.Linux.Native;
+
+/// <summary>
+/// The owned <see cref="IX11Display"/> adapter: the single owner of <c>libX11</c> in the native owner table. Its
+/// <c>LibraryImport</c> declarations are its own private members. It is <c>internal</c> with a <c>private</c>
+/// constructor and handed out only as its interface.
+/// </summary>
+internal sealed unsafe partial class X11Display : IX11Display
+{
+    private const string Library = "libX11.so.6";
+    private const nint VisualIdMask = 1;
+    private const uint InputOutput = 1;
+
+    private static IX11ErrorTarget? errorTarget;
+    private static nint earlierErrorHandler;
+
+    // Private constructor (Wall 1): only this class constructs it.
+    private X11Display()
+    {
+    }
+
+    /// <summary>Gets the Xlib owner, as its interface.</summary>
+    internal static IX11Display Shared { get; } = new X11Display();
+
+    /// <inheritdoc />
+    public nint OpenDefaultDisplay() => XOpenDisplay(0);
+
+    /// <inheritdoc />
+    public int CloseDisplay(nint display)
+    {
+        ArgumentOutOfRangeException.ThrowIfZero(display);
+        return XCloseDisplay(display);
+    }
+
+    /// <inheritdoc />
+    public nuint RootWindow(nint display, int screen)
+    {
+        ArgumentOutOfRangeException.ThrowIfZero(display);
+        return XRootWindow(display, screen);
+    }
+
+    /// <inheritdoc />
+    public X11VisualInfo FindVisual(nint display, int visualId)
+    {
+        ArgumentOutOfRangeException.ThrowIfZero(display);
+        var template = new X11VisualInfo { Id = (nuint)(uint)visualId };
+        nint found = XGetVisualInfo(display, VisualIdMask, ref template, out int count);
+        if (found == 0)
+        {
+            throw new InvalidOperationException("X11 did not provide the EGL configuration's visual.");
+        }
+
+        try
+        {
+            if (count != 1)
+            {
+                throw new InvalidOperationException("The EGL native visual did not resolve uniquely.");
+            }
+
+            return Marshal.PtrToStructure<X11VisualInfo>(found);
+        }
+        finally
+        {
+            _ = XFree(found);
+        }
+    }
+
+    /// <inheritdoc />
+    public nuint CreateColormap(nint display, nuint window, nint visual)
+    {
+        ArgumentOutOfRangeException.ThrowIfZero(display);
+        return XCreateColormap(display, window, visual, 0);
+    }
+
+    /// <inheritdoc />
+    public int FreeColormap(nint display, nuint colormap)
+    {
+        ArgumentOutOfRangeException.ThrowIfZero(display);
+        return XFreeColormap(display, colormap);
+    }
+
+    /// <inheritdoc />
+    public nuint CreateWindow(nint display, nuint parent, in X11VisualInfo visual, uint width, uint height, nuint valueMask, in X11WindowAttributes attributes)
+    {
+        ArgumentOutOfRangeException.ThrowIfZero(display);
+        return XCreateWindow(display, parent, 0, 0, width, height, 0, visual.Depth, InputOutput, visual.Visual, valueMask, in attributes);
+    }
+
+    /// <inheritdoc />
+    public int DestroyWindow(nint display, nuint window)
+    {
+        ArgumentOutOfRangeException.ThrowIfZero(display);
+        return XDestroyWindow(display, window);
+    }
+
+    /// <inheritdoc />
+    public int MapWindow(nint display, nuint window)
+    {
+        ArgumentOutOfRangeException.ThrowIfZero(display);
+        return XMapWindow(display, window);
+    }
+
+    /// <inheritdoc />
+    public int StoreName(nint display, nuint window, string name)
+    {
+        ArgumentOutOfRangeException.ThrowIfZero(display);
+        return XStoreName(display, window, name);
+    }
+
+    /// <inheritdoc />
+    public nuint InternAtom(nint display, string name)
+    {
+        ArgumentOutOfRangeException.ThrowIfZero(display);
+        return XInternAtom(display, name, 0);
+    }
+
+    /// <inheritdoc />
+    public int SetProtocol(nint display, nuint window, nuint protocol)
+    {
+        ArgumentOutOfRangeException.ThrowIfZero(display);
+        return XSetWMProtocols(display, window, ref protocol, 1);
+    }
+
+    /// <inheritdoc />
+    public int Pending(nint display)
+    {
+        ArgumentOutOfRangeException.ThrowIfZero(display);
+        return XPending(display);
+    }
+
+    /// <inheritdoc />
+    public X11Event NextEvent(nint display)
+    {
+        _ = XNextEvent(display, out X11Event value);
+        return value;
+    }
+
+    /// <inheritdoc />
+    public int Flush(nint display)
+    {
+        ArgumentOutOfRangeException.ThrowIfZero(display);
+        return XFlush(display);
+    }
+
+    /// <inheritdoc />
+    public void BeginErrorCapture(IX11ErrorTarget target)
+    {
+        ArgumentNullException.ThrowIfNull(target);
+        BeginCapture(target);
+    }
+
+    /// <inheritdoc />
+    public void EndErrorCapture() => EndCapture();
+
+    /// <inheritdoc />
+    public int Sync(nint display)
+    {
+        ArgumentOutOfRangeException.ThrowIfZero(display);
+        return XSync(display, 0);
+    }
+
+    [LibraryImport(Library, EntryPoint = "XOpenDisplay")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    private static partial nint XOpenDisplay(nint name);
+
+    [LibraryImport(Library, EntryPoint = "XCloseDisplay")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    private static partial int XCloseDisplay(nint display);
+
+    [LibraryImport(Library, EntryPoint = "XRootWindow")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    private static partial nuint XRootWindow(nint display, int screen);
+
+    [LibraryImport(Library, EntryPoint = "XGetVisualInfo")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    private static partial nint XGetVisualInfo(nint display, nint mask, ref X11VisualInfo template, out int count);
+
+    [LibraryImport(Library, EntryPoint = "XFree")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    private static partial int XFree(nint data);
+
+    [LibraryImport(Library, EntryPoint = "XCreateColormap")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    private static partial nuint XCreateColormap(nint display, nuint window, nint visual, int allocate);
+
+    [LibraryImport(Library, EntryPoint = "XFreeColormap")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    private static partial int XFreeColormap(nint display, nuint colormap);
+
+    [LibraryImport(Library, EntryPoint = "XCreateWindow")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    private static partial nuint XCreateWindow(nint display, nuint parent, int x, int y, uint width, uint height, uint border, int depth, uint windowClass, nint visual, nuint valueMask, in X11WindowAttributes attributes);
+
+    [LibraryImport(Library, EntryPoint = "XDestroyWindow")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    private static partial int XDestroyWindow(nint display, nuint window);
+
+    [LibraryImport(Library, EntryPoint = "XMapWindow")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    private static partial int XMapWindow(nint display, nuint window);
+
+    [LibraryImport(Library, EntryPoint = "XStoreName", StringMarshalling = StringMarshalling.Utf8)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    private static partial int XStoreName(nint display, nuint window, string name);
+
+    [LibraryImport(Library, EntryPoint = "XInternAtom", StringMarshalling = StringMarshalling.Utf8)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    private static partial nuint XInternAtom(nint display, string name, int onlyIfExists);
+
+    [LibraryImport(Library, EntryPoint = "XSetWMProtocols")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    private static partial int XSetWMProtocols(nint display, nuint window, ref nuint protocols, int count);
+
+    [LibraryImport(Library, EntryPoint = "XPending")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    private static partial int XPending(nint display);
+
+    [LibraryImport(Library, EntryPoint = "XNextEvent")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    private static partial int XNextEvent(nint display, out X11Event value);
+
+    [LibraryImport(Library, EntryPoint = "XFlush")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    private static partial int XFlush(nint display);
+
+    // The handler is static (an [UnmanagedCallersOnly] function), so the capture is process-wide.
+    private static void BeginCapture(IX11ErrorTarget target)
+    {
+        if (Interlocked.CompareExchange(ref errorTarget, target, null) is not null)
+        {
+            throw new InvalidOperationException("An X11 error capture is already installed.");
+        }
+
+        // Xlib reports its own default handler as the earlier one when none was installed, so the restore always hands a
+        // real handler back.
+        earlierErrorHandler = XSetErrorHandler((nint)(delegate* unmanaged<nint, byte*, int>)&OnError);
+    }
+
+    private static void EndCapture()
+    {
+        if (Volatile.Read(ref errorTarget) is null)
+        {
+            return;
+        }
+
+        _ = XSetErrorHandler(earlierErrorHandler);
+        earlierErrorHandler = 0;
+        Volatile.Write(ref errorTarget, null);
+    }
+
+    [UnmanagedCallersOnly]
+    private static int OnError(nint display, byte* error)
+    {
+        // XErrorEvent: type, display, resource ID and serial, then error_code (32). The error is data: the target decides.
+        if (Volatile.Read(ref errorTarget) is { } target && target.OnError(display, error[32]))
+        {
+            return 0;
+        }
+
+        nint earlier = earlierErrorHandler;
+        return earlier != 0 ? ((delegate* unmanaged<nint, byte*, int>)earlier)(display, error) : 0;
+    }
+
+    [LibraryImport(Library, EntryPoint = "XSetErrorHandler")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    private static partial nint XSetErrorHandler(nint handler);
+
+    [LibraryImport(Library, EntryPoint = "XSync")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    private static partial int XSync(nint display, int discard);
+}

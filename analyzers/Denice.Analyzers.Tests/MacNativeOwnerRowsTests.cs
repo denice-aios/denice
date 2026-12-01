@@ -13,11 +13,12 @@ using static Denice.Analyzers.Tests.ProductionOwnerRows;
 namespace Denice.Analyzers.Tests;
 
 /// <summary>
-/// The macOS rows of the production native owner table (step 4): the hardware adapters own their GPU, window and encode
-/// libraries in <c>Denice.CrossPlatform.MacOS.Hardware</c>; the Objective-C runtime, Core Foundation and native-memory
-/// owners live in <c>Denice.CrossPlatform.MacOS.Native</c>. Both assemblies are enforced, so only an owner class may call
-/// its library, and the hardware assembly no longer inherits the per-OS <see cref="DesktopNativeInterop"/> lists. Run with
-/// the production analyzers.
+/// The macOS rows of the production native owner table (steps 4 and 10): the hardware adapters own their GPU, window and
+/// encode libraries in <c>Denice.CrossPlatform.MacOS.Hardware</c>; the Objective-C runtime, Core Foundation, Core Media,
+/// native-memory, AudioToolbox, image-patcher, speech-hook and AppKit-application owners live in
+/// <c>Denice.CrossPlatform.MacOS.Native</c>; the POSIX variant owns Security and libc <c>pathconf</c> in
+/// <c>Denice.CrossPlatform.MacOS</c>. Every macOS assembly is enforced, so only an owner class may call its library. Run
+/// with the production analyzers.
 /// </summary>
 public class MacNativeOwnerRowsTests
 {
@@ -31,7 +32,7 @@ public class MacNativeOwnerRowsTests
     private const string OwnerInterfaces = """
         namespace Denice.CrossPlatform.MacOS.Hardware.Desktop { public interface IMetalWindow { } }
         namespace Denice.CrossPlatform.MacOS.Hardware.Recording { public interface IVideoWriter { } public interface IPixelBuffer { } }
-        namespace Denice.CrossPlatform.MacOS.Native { public interface IObjectiveCRuntime { } public interface ICoreFoundation { } public interface INativeMemory { } }
+        namespace Denice.CrossPlatform.MacOS.Native { public interface IObjectiveCRuntime { } public interface ICoreFoundation { } public interface INativeMemory { } public interface ICoreMedia { } public interface IAudioToolbox { } }
         """;
 
     [Theory]
@@ -40,6 +41,20 @@ public class MacNativeOwnerRowsTests
     [InlineData(NativeOwners.LibObjC, "", Native, "IObjectiveCRuntime")]
     [InlineData(NativeOwners.CoreFoundation, "CFRelease", Native, "ICoreFoundation")]
     [InlineData(NativeOwners.LibSystem, "memmove", Native, "INativeMemory")]
+    [InlineData(NativeOwners.CoreMedia, "CMClockGetHostTimeClock", Native, "ICoreMedia")]
+    [InlineData(NativeOwners.CoreMedia, "CMSampleBufferCreateReady", Native, "ICoreMedia")]
+    [InlineData(NativeOwners.LibObjC, "objc_msgSendSuper", Native, "IObjectiveCRuntime")]
+    [InlineData(NativeOwners.Foundation, "NSLog", Native, "IObjectiveCRuntime")]
+    [InlineData(NativeOwners.LibSystem, "free", Native, "IObjectiveCRuntime")]
+    [InlineData(NativeOwners.LibSystem, "_NSConcreteGlobalBlock", Native, "IObjectiveCRuntime")]
+    [InlineData(NativeOwners.LibSystem, "_dyld_image_count", Native, "IImagePatcher")]
+    [InlineData(NativeOwners.LibSystem, "_dyld_get_image_vmaddr_slide", Native, "IImagePatcher")]
+    [InlineData(NativeOwners.LibSystem, "vm_protect", Native, "IImagePatcher")]
+    [InlineData(NativeOwners.LibSystem, "mach_task_self_", Native, "IImagePatcher")]
+    [InlineData(NativeOwners.AudioToolbox, "AudioOutputUnitStart", Native, "IAudioToolbox")]
+    [InlineData(NativeOwners.AudioToolbox, "AudioConverterFillComplexBuffer", Native, "IAudioToolbox")]
+    [InlineData(NativeOwners.AVFAudio, "", Native, "ISpeechSynthesizerHook")]
+    [InlineData(NativeOwners.AppKit, "NSApplication", Native, "IAppKitApplication")]
     [InlineData(NativeOwners.Metal, "MTLCreateSystemDefaultDevice", Desktop, "IMetalWindow")]
     [InlineData(NativeOwners.QuartzCore, "", Desktop, "IMetalWindow")]
     [InlineData(NativeOwners.IOSurface, "", Desktop, "IMetalWindow")]
@@ -63,11 +78,36 @@ public class MacNativeOwnerRowsTests
 
     [Theory]
     [InlineData(NativeOwners.LibSystem, "unlink")]
-    [InlineData(NativeOwners.AppKit, "NSApplication")]
+    [InlineData(NativeOwners.AppKit, "NSMenu")]
     [InlineData(NativeOwners.AVFoundation, "AVSpeechSynthesizer")]
     [InlineData(NativeOwners.CoreVideo, "CVPixelBufferRelease")]
+    [InlineData(NativeOwners.Foundation, "NSStringFromClass")]
     public void AnUnlistedSymbolOfAnUmbrellaOrSharedLibrary_HasNoMacOwnerYet(string library, string symbol) =>
         Assert.Null(NativeOwners.Resolve(library, symbol));
+
+    [Theory]
+    [InlineData(NativeOwners.Security, "SecStaticCodeCheckValidity")]
+    [InlineData("libc", "pathconf")]
+    public void TheCodeSignatureAndCaseQuery_AreOwnedByThePosixVariantInThePerOsAssembly(string library, string symbol)
+    {
+        OwnerRow row = Assert.IsType<OwnerRow>(NativeOwners.Resolve(library, symbol));
+
+        Assert.Equal("Denice.CrossPlatform.Posix", row.Namespace);
+        Assert.Equal("IPosixVariant", row.Name);
+        Assert.True(row.Gate(CSharpCompilation.Create(PerOs)));
+        Assert.False(row.Gate(CSharpCompilation.Create(Native)));
+    }
+
+    [Fact]
+    public void TheMachineModelRead_IsOwnedByThePlatformSystemInThePerOsAssembly()
+    {
+        OwnerRow row = Assert.IsType<OwnerRow>(NativeOwners.Resolve(NativeOwners.PosixLibC, "sysctlbyname"));
+
+        Assert.Equal("Denice.Abstractions.Contracts", row.Namespace);
+        Assert.Equal("IPlatformSystem", row.Name);
+        Assert.True(row.Gate(CSharpCompilation.Create(PerOs)));
+        Assert.False(row.Gate(CSharpCompilation.Create(Native)));
+    }
 
     [Fact]
     public void EveryDn0104MacLibrary_IsOwnedOnlyByTheHardwareAssembly() =>
@@ -102,21 +142,28 @@ public class MacNativeOwnerRowsTests
         AssertDeclarationAndCallReported(await RunDn0101Async(native, Hardware));
     }
 
-    [Theory]
-    [InlineData(NativeOwners.LibObjC, "objc_msgSend", PerOs + ".Desktop")]
-    [InlineData(NativeOwners.LibSystem, "memmove", PerOs + ".Desktop")]
-    [InlineData("/System/Library/Frameworks/AudioToolbox.framework/AudioToolbox", "AudioOutputUnitStart", PerOs + ".Browser")]
-    [InlineData("/System/Library/Frameworks/Foundation.framework/Foundation", "NSLog", PerOs + ".Desktop")]
-    public async Task TheHardwareAssembly_NoLongerInheritsThePerOsLists(string library, string entryPoint, string perOsArea)
+    [Fact]
+    public async Task AudioToolbox_IsCalledOnlyByItsNativeOwner()
     {
-        // Each of these is on Denice.CrossPlatform.MacOS's DesktopNativeInterop list (still legal in its Desktop/Browser
-        // areas); the hardware assembly inherits none of it.
-        Assert.Empty(await AnalyzerRunner.RunAsync<OsDivergentFilesystemOnlyInCrossPlatformAnalyzer>(Import(perOsArea, string.Empty, library, entryPoint), PerOs));
-
-        AssertDeclarationAndCallReported(await RunDn0101Async(Import(Desktop, string.Empty, library, entryPoint), Hardware));
+        // The per-OS library and the hardware assembly no longer have a list that allows AudioToolbox: only the
+        // IAudioToolbox owner in the native assembly may call it.
+        Assert.Empty(await RunDn0101Async(Import(Native, "IAudioToolbox", NativeOwners.AudioToolbox, "AudioOutputUnitStart"), Native));
+        AssertDeclarationAndCallReported(await RunDn0101Async(Import(PerOs + ".Browser", string.Empty, NativeOwners.AudioToolbox, "AudioOutputUnitStart"), PerOs));
+        AssertDeclarationAndCallReported(await RunDn0101Async(Import(Desktop, string.Empty, NativeOwners.AudioToolbox, "AudioOutputUnitStart"), Hardware));
         Assert.False(CrossPlatformBoundary.IsOsLibrary(Hardware));
         Assert.False(CrossPlatformBoundary.IsOsLibrary(Native));
         Assert.True(CrossPlatformBoundary.IsOsLibrary(PerOs));
+    }
+
+    [Theory]
+    [InlineData(NativeOwners.LibObjC, "objc_msgSend", PerOs + ".Desktop")]
+    [InlineData(NativeOwners.LibSystem, "memmove", PerOs + ".Desktop")]
+    [InlineData(NativeOwners.CoreMedia, "CMClockGetTime", PerOs + ".Recording")]
+    [InlineData(NativeOwners.CoreFoundation, "CFRelease", PerOs + ".Recording")]
+    public async Task AnOwnedLibrary_InThePerOsAssembly_IsRefused(string library, string entryPoint, string perOsArea)
+    {
+        // The per-OS library is enforced: these go through their owners in Denice.CrossPlatform.MacOS.Native.
+        AssertDeclarationAndCallReported(await RunDn0101Async(Import(perOsArea, string.Empty, library, entryPoint), PerOs));
     }
 
     [Fact]

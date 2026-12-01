@@ -1,6 +1,5 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
-using Denice.CrossPlatform.Browser;
 using Denice.CrossPlatform.Linux.Browser;
 using Denice.Desktop.Audio;
 using Denice.Desktop.Browser;
@@ -104,7 +103,7 @@ public sealed class LinuxBrowserAudioMixerTests
         Assert.True(redirected.IsClosed);
         Assert.True(unredirected.IsClosed);
         Assert.False(redirected.IsReady);
-        Assert.Equal(PulseRedirection.OpenStreams + AlsaRedirection.OpenStreams, LinuxBrowserAudioRedirection.Create().OpenStreams);
+        Assert.Equal(0, LinuxBrowserAudioRedirection.Create().OpenStreams);
         Assert.Throws<ArgumentNullException>(() => LinuxChromiumHost.CreateBrowser(mixer, null!));
     }
 

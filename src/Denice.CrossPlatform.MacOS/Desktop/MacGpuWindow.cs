@@ -2,6 +2,7 @@
 
 using Denice.CrossPlatform.MacOS.Hardware.Desktop;
 using Denice.CrossPlatform.MacOS.Hardware.Recording;
+using Denice.CrossPlatform.MacOS.Native;
 using Denice.Desktop.Browser;
 using Denice.Desktop.Frames;
 using Denice.Desktop.Recording;
@@ -14,7 +15,7 @@ namespace Denice.CrossPlatform.MacOS.Desktop;
 /// The macOS desktop window: the Cocoa event loop and autorelease pools, and the Metal compositor that draws the core's
 /// <see cref="SceneLayout"/> into the encoder-aligned drawable and copies the presented frame into the encoder's buffers.
 /// Every GPU, Metal and window call goes through <see cref="IMetalWindow"/>, and every AppKit call through
-/// <see cref="ICocoaEventLoop"/>, so this logic runs against fakes on any machine.
+/// <see cref="IAppKitApplication"/>, so this logic runs against fakes on any machine.
 /// </summary>
 internal sealed class MacGpuWindow : IDesktopWindow
 {
@@ -27,7 +28,7 @@ internal sealed class MacGpuWindow : IDesktopWindow
     private const string Title = "DENICE — Native GPU Prototype";
     private static readonly SKColor SceneBackground = new(5, 8, 18);
     private readonly IMetalWindow _gpu;
-    private readonly ICocoaEventLoop _cocoa;
+    private readonly IAppKitApplication _cocoa;
     private readonly nint _lifetimePool;
     private readonly SKSurface _scene;
     private readonly SKSurface _recording;
@@ -39,7 +40,7 @@ internal sealed class MacGpuWindow : IDesktopWindow
     private SKSizeI _presentationSize;
     private bool _disposed;
 
-    private MacGpuWindow(IMetalWindow gpu, ICocoaEventLoop cocoa, nint lifetimePool)
+    private MacGpuWindow(IMetalWindow gpu, IAppKitApplication cocoa, nint lifetimePool)
     {
         _gpu = gpu;
         _cocoa = cocoa;
@@ -52,7 +53,7 @@ internal sealed class MacGpuWindow : IDesktopWindow
     }
 
     /// <inheritdoc />
-    public bool IsOpen => _gpu.IsVisible && !MacApplication.QuitRequested;
+    public bool IsOpen => _gpu.IsVisible && !_cocoa.QuitRequested;
 
     /// <inheritdoc />
     public SKSizeI PixelSize
@@ -181,7 +182,7 @@ internal sealed class MacGpuWindow : IDesktopWindow
     /// <summary>Opens the GPU window on screen, in an autorelease pool that lives as long as the window.</summary>
     /// <param name="cocoa">The Cocoa application's event loop.</param>
     /// <returns>The window.</returns>
-    internal static MacGpuWindow Create(ICocoaEventLoop cocoa)
+    internal static MacGpuWindow Create(IAppKitApplication cocoa)
     {
         ArgumentNullException.ThrowIfNull(cocoa);
         nint pool = cocoa.CreatePool();
@@ -200,7 +201,7 @@ internal sealed class MacGpuWindow : IDesktopWindow
     /// <param name="gpu">The GPU window.</param>
     /// <param name="cocoa">The Cocoa application's event loop.</param>
     /// <returns>The window.</returns>
-    internal static MacGpuWindow Create(IMetalWindow gpu, ICocoaEventLoop cocoa)
+    internal static MacGpuWindow Create(IMetalWindow gpu, IAppKitApplication cocoa)
     {
         ArgumentNullException.ThrowIfNull(gpu);
         ArgumentNullException.ThrowIfNull(cocoa);
@@ -311,10 +312,10 @@ internal sealed class MacGpuWindow : IDesktopWindow
     /// <summary>One loop iteration's autorelease pool.</summary>
     private sealed class Pool : IDisposable
     {
-        private readonly ICocoaEventLoop _cocoa;
+        private readonly IAppKitApplication _cocoa;
         private readonly nint _pool;
 
-        internal Pool(ICocoaEventLoop cocoa)
+        internal Pool(IAppKitApplication cocoa)
         {
             _cocoa = cocoa;
             _pool = cocoa.CreatePool();

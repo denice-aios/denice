@@ -1,6 +1,5 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
-using Denice.CrossPlatform.Browser;
 using Denice.Desktop;
 using Denice.Desktop.Audio;
 
