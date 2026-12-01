@@ -122,8 +122,9 @@ function Assert-DeniceHardwareFixtureNames {
         }
     }
     $imports = @($Names | Where-Object { $_ -match '(^|\.)ImportedTexturePreservesColorAndOrientation\(' })
-    foreach ($format in @('R8G8B8A8_UNorm', 'B8G8R8A8_UNorm')) {
-        if (@($imports | Where-Object { $_ -match $format }).Count -ne 1) {
+    # Each case names its GpuFormat member: ImportedTexturePreservesColorAndOrientation(textureFormat: "Rgba8", ...).
+    foreach ($format in @('Rgba8', 'Bgra8')) {
+        if (@($imports | Where-Object { $_.Contains('(textureFormat: "' + $format + '",') }).Count -ne 1) {
             throw "Required texture import fixture is absent or duplicated: $format"
         }
     }
