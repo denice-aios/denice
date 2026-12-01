@@ -19,7 +19,9 @@ internal sealed class FakeMixerOutput : IMixerOutput
     /// <summary>The frames rendered per cycle.</summary>
     internal const int CycleFrames = 240;
 
-    private static readonly TimeSpan Period = TimeSpan.FromMilliseconds(5);
+    /// <summary>The time one cycle covers: the loop renders a cycle each period on the injected clock.</summary>
+    internal static readonly TimeSpan Period = TimeSpan.FromMilliseconds(5);
+
     private readonly float[] _left = new float[CycleFrames];
     private readonly float[] _right = new float[CycleFrames];
     private readonly bool _record;
