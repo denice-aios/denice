@@ -353,6 +353,7 @@ jobs:
             tests/Denice.CrossPlatform.Tests/bin/**/TestArtifacts/*/execution.log
             tests/Denice.CrossPlatform.Tests/bin/**/TestArtifacts/*/hang-sample.txt
             tests/Denice.CrossPlatform.Tests/bin/**/TestArtifacts/*/hang-sample-status.txt
+            tests/Denice.CrossPlatform.Tests/bin/**/TestArtifacts/desktop-recovery-audio/*.mp4
       - name: Install cosign (keyless signing)
         if: matrix.rid == 'osx-arm64' && (github.event_name == 'push')
         uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2 (installs cosign v3.1.3)
