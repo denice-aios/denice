@@ -11,7 +11,7 @@
 #   aggregate                          Engine + Denice.Runtime + Denice.Updates + Denice.CrossPlatform + Denice.Boundaries
 #                                      + Denice.Desktop (the shared desktop core),
 #                                      at 75% line coverage.
-#   the per-OS implementation          Denice.CrossPlatform.MacOS at a temporary 65.39% floor (osx-arm64) and at 75%
+#   the per-OS implementation          Denice.CrossPlatform.MacOS at a locked 65% floor (osx-arm64, issue #116) and at 75%
 #                                      (osx-x64); Denice.CrossPlatform.Windows at 75% on win-x64 when the same-target,
 #                                      same-tree Azure T4 GPU run's hardware coverage is merged (--hardware), and otherwise
 #                                      (win-x64 without it, and every win-arm64 gate) at a temporary 74.92% floor;
@@ -34,7 +34,7 @@
 #                                      coverage is merged (--hardware); a linux-x64 gate without it, and every linux-arm64
 #                                      gate (no GPU runner), report it as NOT COUNTED.
 #                                      Denice.CrossPlatform.Linux.Native (the X11 display, PulseAudio and ALSA owners) is
-#                                      gated with it, at a temporary 52.21% floor (issue #19): its calls need the display
+#                                      gated with it, at a locked 50% floor (issue #103): its calls need the display
 #                                      and audio server only the GPU run has.
 #   the shared POSIX implementation    Denice.CrossPlatform.Posix at 75% on the four POSIX targets (osx-*, linux-*), from
 #                                      the ordinary reports (core-layering design, step 13). Windows does not build it.
@@ -51,6 +51,9 @@
 # osx-arm64 at 72.63% (issue #81): the value CI measured, rounded down (run 46575350241), once the real-time audio
 # scenarios (browser-audio, recovery-audio) were skipped on the hosted runner; it returns to 75% when they run on real
 # Mac hardware.
+# LOCKED (Tim, 2026-12-01): "I WANT them set and LOCKED now and if we misS THE code must get fixed." Set by Tim: osx-arm64
+# MacOS 65% (issue #116; measured 65.58%) and linux-x64 Linux.Native 50% with GPU coverage (issue #103; measured 52.21%).
+# Floors are never lowered; a miss means fixing the code or tests. The history below is how they got here.
 # osx-arm64 at 65.39% (issues #81 and #25): the value CI measured, rounded down (run 46585116822), once steps 10-11 part 2
 # moved the macOS audio redirection's native code out of Denice.CrossPlatform.MacOS into Denice.CrossPlatform.MacOS.Native.
 # Linux (issue #19) and osx-x64 (issue #25) back at 75%, each floor returning "to 75% when its issue is resolved": CI
@@ -126,11 +129,11 @@ WINDOWS_OWNER_NATIVE=Denice.CrossPlatform.Windows.Native
 # HARDWARE_FLOORS: space-separated name=floor pairs for device-backed assemblies held below HARDWARE_MIN (issue #19).
 HARDWARE="" HARDWARE_MIN=$MIN HARDWARE_FLOORS="" HARDWARE_COUNTED=no OWNER_NATIVE="" PER_OS_HARDWARE_MIN=""
 case "$TARGET" in
-  osx-arm64) PER_OS=Denice.CrossPlatform.MacOS; PER_OS_MIN=65.39; HARDWARE="${MAC_DEVICE_BACKED[*]}"; HARDWARE_COUNTED=yes; POSIX=$POSIX_SHARED ;;
+  osx-arm64) PER_OS=Denice.CrossPlatform.MacOS; PER_OS_MIN=65; HARDWARE="${MAC_DEVICE_BACKED[*]}"; HARDWARE_COUNTED=yes; POSIX=$POSIX_SHARED ;;
   osx-x64) PER_OS=Denice.CrossPlatform.MacOS; PER_OS_MIN=$MIN; HARDWARE="${MAC_DEVICE_BACKED[*]}"; POSIX=$POSIX_SHARED ;;
   win-x64) PER_OS=Denice.CrossPlatform.Windows; PER_OS_MIN=74.92; PER_OS_HARDWARE_MIN=$MIN; HARDWARE="${WINDOWS_DEVICE_BACKED[*]}"; HARDWARE_COUNTED=with-hardware-report; OWNER_NATIVE=$WINDOWS_OWNER_NATIVE; POSIX="" ;;
   win-arm64) PER_OS=Denice.CrossPlatform.Windows; PER_OS_MIN=74.92; HARDWARE="${WINDOWS_DEVICE_BACKED[*]}"; OWNER_NATIVE=$WINDOWS_OWNER_NATIVE; POSIX="" ;;
-  linux-x64) PER_OS=Denice.CrossPlatform.Linux; PER_OS_MIN=$MIN; HARDWARE="${LINUX_DEVICE_BACKED[*]}"; HARDWARE_FLOORS="Denice.CrossPlatform.Linux.Native=52.21"; HARDWARE_COUNTED=with-hardware-report; POSIX=$POSIX_SHARED ;;
+  linux-x64) PER_OS=Denice.CrossPlatform.Linux; PER_OS_MIN=$MIN; HARDWARE="${LINUX_DEVICE_BACKED[*]}"; HARDWARE_FLOORS="Denice.CrossPlatform.Linux.Native=50"; HARDWARE_COUNTED=with-hardware-report; POSIX=$POSIX_SHARED ;;
   linux-arm64) PER_OS=Denice.CrossPlatform.Linux; PER_OS_MIN=$MIN; HARDWARE="${LINUX_DEVICE_BACKED[*]}"; POSIX=$POSIX_SHARED ;;
   *) echo "::error::coverage-gate: unknown target '$TARGET'." >&2; usage ;;
 esac
