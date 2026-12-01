@@ -206,7 +206,7 @@ public sealed class RecordingPipelineTests : IDisposable
 
         string[] lines = _pipeline.LastDrainTrace!.Split('\n');
         _pipeline.RecordingError.Should().Contain(_pipeline.LastDrainTrace);
-        lines[0].Should().Be("S0 drain start at 0.0 ms: video submitted=3, accepted=2, encoded=2, last encoded frame=1 (ends 0.033 s), frames to drain=1, dropped=1, video ready=False; audio queued=1 packets/480 frames, accepted to 0 samples (0.000 s), silence target=0 complete=True, ready=False, ended=False");
+        lines[0].Should().Be("S0 drain start at 0.0 ms: video submitted=3, accepted=2, encoded=2, last encoded frame=1 (ends 0.033 s), frames to drain=1, dropped=1, video ready=False; audio queued=1 packets/480 frames, accepted to 0 samples (0.000 s), silence target=2400 complete=False, ready=False, ended=False", "the silence reaches the end of the last frame before the held frames drain");
         lines[^1].Should().Match("S1 drain timeout at 50??.? ms: video submitted=3, accepted=2, encoded=2, * frames to drain=1, * video ready=False; audio queued=1 packets/480 frames, * ready=False, ended=False");
         string[] trace = lines[1..^1];
         trace.Should().HaveCount(20).And.OnlyContain(line => line.StartsWith("drain at ", StringComparison.Ordinal) && line.Contains("video ready=False", StringComparison.Ordinal) && line.Contains("audio queued=1 packets/480 frames", StringComparison.Ordinal));
@@ -243,6 +243,57 @@ public sealed class RecordingPipelineTests : IDisposable
         string[] lines = _pipeline.LastDrainTrace!.Split('\n');
         lines[0].Should().StartWith("S0 drain start at 0.0 ms: video submitted=601, accepted=1, encoded=9, ");
         lines[^1].Should().Match("drained at * ms: video submitted=601, accepted=1, encoded=601, last encoded frame=600 (ends 10.017 s), frames to drain=0, *");
+    }
+
+    [Fact]
+    public void HeldFramesThatWaitOnTheAudioDrainBecauseTheAudioKeepsMovingWhileTheyWait()
+    {
+        // Like Linux mp4mux, the encoder takes a frame only once the audio reaches its start: T4 runs 46624563544 and
+        // 46624620769 timed out here when the audio advanced only after the held frames drained.
+        Start();
+        _pipeline.RecordFrame(0);
+        _pipeline.RecordFrame(600);
+        _encoder.Ready = () => _encoder.AacInput.Writes.Sum(write => (long)write.Frames) >= _encoder.Submitted.Count * 800L;
+
+        _pipeline.Finish();
+
+        _pipeline.RecordingError.Should().BeNull();
+        _encoder.Submitted.Should().Equal(Enumerable.Range(0, 601).Select(frame => (long)frame));
+        _encoder.AacInput.Writes.Sum(write => (long)write.Frames).Should().Be(601 * 800, "silence runs to the end of frame 600");
+        _encoder.AacInput.Ended.Should().BeTrue();
+    }
+
+    [Fact]
+    public void ACallerWaitingForTheEncoderKeepsTheAudioMovingTowardTheLastFrame()
+    {
+        Start();
+        _pipeline.RecordFrame(0);
+        _pipeline.RecordFrame(600);
+        _encoder.Ready = () => _encoder.AacInput.Writes.Sum(write => (long)write.Frames) >= 600 * 800L;
+        long written = _encoder.AacInput.Writes.Sum(write => (long)write.Frames);
+        written.Should().BeLessThan(600 * 800, "one submission writes at most eight silence blocks");
+
+        int polls = 0;
+        while (!_pipeline.IsReadyForFrame())
+        {
+            polls++;
+            polls.Should().BeLessThan(100, "every poll writes more silence");
+        }
+
+        _encoder.AacInput.Writes.Sum(write => (long)write.Frames).Should().Be(600 * 800, "the silence reaches frame 600's start");
+        _encoder.Captured.Should().Equal([0L], "polling submits no frame");
+    }
+
+    [Fact]
+    public void WithoutARecordingThePipelineIsNotReadyForAFrame()
+    {
+        _pipeline.IsReadyForFrame().Should().BeFalse();
+        Start();
+        _pipeline.RecordFrame(0);
+        _pipeline.StopIntake();
+
+        _pipeline.IsReadyForFrame().Should().BeFalse("a stopped recording takes no frames");
+        _pipeline.Finish();
     }
 
     [Fact]
