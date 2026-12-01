@@ -43,6 +43,10 @@
 //                            every PR-to-branch comparison would be a "real change"
 //   deps-versions            in a *.deps.json, the version of every project library (the Denice projects): its
 //                            Name/Version keys, its version as a dependency, its runtime files' assembly and file versions
+//   deps-package-hashes      in a *.deps.json, each package library's sha512: the hash of the .nupkg archive, not of what
+//                            the build copied out of it (those files are fingerprinted themselves). The patched CefGlue
+//                            package is rebuilt on Windows in every run (eng/cefglue/test-ensure.sh) and its zip carries
+//                            timestamps, so its sha512 changed every run there (CI 46716141871 vs 46712142928, win-x64)
 // A native .exe (the apphost) is normalized too: its PE/COFF fields, its Win32 resources (the version resource blanked)
 // and every other section's content. Every other file (and an assembly the walk cannot read, which then carries an
 // error) is compared by raw hash only.
@@ -118,9 +122,10 @@ internal static class ManifestCommand
     /// <summary>
     /// The manifest schema. Raise it whenever a hash changes meaning (what the walk keeps or blanks), so a comparison
     /// with a manifest written by another version of this tool is refused instead of reported as "real change".
-    /// 2: signatures are blanked whether or not they are present. 3: deps.json and apphosts are normalized.
+    /// 2: signatures are blanked whether or not they are present. 3: deps.json and apphosts are normalized. 4: package
+    /// hashes in deps.json are blanked.
     /// </summary>
-    public const int Schema = 3;
+    public const int Schema = 4;
 
     public static int Run(string root, string output, string[] context)
     {
@@ -363,6 +368,7 @@ internal static class Normalization
     public const string Win32VersionResource = "win32-version-resource";
     public const string StrongNameKey = "strong-name-key";
     public const string DepsVersions = "deps-versions";
+    public const string DepsPackageHashes = "deps-package-hashes";
 }
 
 /// <summary>Canonicalizes one managed assembly (PE headers, Win32 resources, then the metadata walk).</summary>
@@ -545,10 +551,12 @@ internal static class NativeExecutableNormalizer
 /// <summary>
 /// Canonicalizes a <c>*.deps.json</c>: every value in document order, with the version of each project library (the
 /// Denice projects, <c>"type": "project"</c>) blanked wherever it appears: in its <c>Name/Version</c> keys, as a
-/// dependency's version, and as the assembly and file versions of its runtime files.
+/// dependency's version, and as the assembly and file versions of its runtime files; and with each library's
+/// <c>sha512</c> (the package archive's hash) blanked.
 /// </summary>
 internal static class DepsNormalizer
 {
+    private const string PackageHash = "sha512";
     private static readonly string[] ProjectFileVersions = ["assemblyVersion", "fileVersion"];
 
     public static FileFingerprint Fingerprint(byte[] bytes, string raw)
@@ -623,6 +631,10 @@ internal static class DepsNormalizer
                 if (dependencyVersion || fileVersion)
                 {
                     canon.Blank(Normalization.DepsVersions, text);
+                }
+                else if (string.Equals(name, PackageHash, StringComparison.Ordinal))
+                {
+                    canon.Blank(Normalization.DepsPackageHashes, text);
                 }
                 else
                 {
