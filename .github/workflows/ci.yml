@@ -1875,11 +1875,11 @@ jobs:
           keys: ${{ needs.plan.outputs.keys }}
           outputs: '{"gpu_tests_win_x64": "${{ needs.gpu-windows.outputs.gpu_tests_win_x64 }}"}'
 
-  # The Windows GPU runner is an Azure T4 VM kept deallocated (eng/windows-gpu-vm.sh). windows-start starts it before
-  # the Windows GPU call (gpu-windows, or gpu-proof for a hosted-windows/hosted-both target) and windows-stop deallocates
-  # it after that call whatever happens, unless another run still needs it (a job of it queued or running on the VM's
-  # runner, or between its own windows-start and windows-stop): then that run's stop, the reaper or the nightly shutdown
-  # does. Both run here, in the windows-gpu environment, because only its jobs can read the AZURE_* secrets:
+  # The Windows GPU runner is one of several Azure T4 VMs, one per region, kept deallocated (eng/windows-gpu-vm.sh).
+  # windows-start starts the first one with Azure capacity before the Windows GPU call (gpu-windows, or gpu-proof for a
+  # hosted-windows/hosted-both target) and windows-stop deallocates every one after that call whatever happens, unless
+  # another run still needs them (a job of it queued or running on their runners' label, or between its own windows-start
+  # and windows-stop): then that run's stop, the reaper or the Azure backstop does. Both run here, in the windows-gpu environment, because only its jobs can read the AZURE_* secrets:
   # desktop-capability.yml is called with no secrets and no id-token permission.
   windows-start:
     needs: [version, plan]
@@ -1909,7 +1909,7 @@ jobs:
           tenant-id: ${{ secrets.AZURE_TENANT_ID }}
           subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
           resource-group: ${{ vars.DENICE_WINDOWS_GPU_VM_RESOURCE_GROUP }}
-          vm-name: ${{ vars.DENICE_WINDOWS_GPU_VM_NAME }}
+          vm-names: ${{ vars.DENICE_WINDOWS_GPU_VM_NAMES }}
           github-token: ${{ github.token }}
           runner-label: ${{ vars.DENICE_WINDOWS_GPU_RUNNER }}
 
@@ -1937,7 +1937,7 @@ jobs:
           tenant-id: ${{ secrets.AZURE_TENANT_ID }}
           subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
           resource-group: ${{ vars.DENICE_WINDOWS_GPU_VM_RESOURCE_GROUP }}
-          vm-name: ${{ vars.DENICE_WINDOWS_GPU_VM_NAME }}
+          vm-names: ${{ vars.DENICE_WINDOWS_GPU_VM_NAMES }}
           github-token: ${{ github.token }}
           runner-label: ${{ vars.DENICE_WINDOWS_GPU_RUNNER }}
 
