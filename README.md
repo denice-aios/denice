@@ -24,7 +24,8 @@ its audience needs:
 
 Test coverage is gated independently for each of the six OS and CPU targets: macOS x64, macOS arm64, Windows x64,
 Windows arm64, Linux x64 and Linux arm64. Runs combine only within the same target and the same source; coverage from
-one target never counts toward another. Every branch enforces the same numeric floors: 75% for the aggregate and for
-the macOS implementation, and temporary floors of 55% for the Windows implementation and 40% for the Linux
-implementation, on both architectures. Restoring 75% per architecture is tracked in issues
-[#20](https://github.com/denice-aios/denice/issues/20) (Windows) and [#19](https://github.com/denice-aios/denice/issues/19) (Linux).
+one target never counts toward another. Every branch enforces the same numeric floors: 75% for the aggregate, for the
+Linux implementation on both architectures and for the macOS implementation on macOS x64. The Windows implementation is
+held to 75% on Windows x64 when the Azure GPU run's coverage for the same source is merged, and otherwise to a temporary
+74.97% floor; the macOS implementation on macOS arm64 to a temporary 65.39% floor. Restoring 75% is tracked in issues
+[#20](https://github.com/denice-aios/denice/issues/20) (Windows), and [#81](https://github.com/denice-aios/denice/issues/81) and [#25](https://github.com/denice-aios/denice/issues/25) (macOS arm64).
