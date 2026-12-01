@@ -41,6 +41,12 @@
     <DenicePlatformRid Condition="'$(DenicePlatformRid)' == ''">$(RuntimeIdentifier)</DenicePlatformRid>
   </PropertyGroup>
 
+  <!-- The target OS (RID first, build-host OS fallback), for the Linux and Windows selections below. -->
+  <PropertyGroup>
+    <_DeniceLinuxTestTarget Condition="$(DenicePlatformRid.StartsWith('linux')) or ('$(DenicePlatformRid)' == '' and $([MSBuild]::IsOSPlatform('Linux')))">true</_DeniceLinuxTestTarget>
+    <_DeniceWindowsTestTarget Condition="$(DenicePlatformRid.StartsWith('win')) or ('$(DenicePlatformRid)' == '' and $([MSBuild]::IsOSPlatform('Windows')))">true</_DeniceWindowsTestTarget>
+  </PropertyGroup>
+
   <!-- The tests hold no unsafe code (DN0105 is enforced here); they use the owners' safe APIs. Only the Windows legs allow
        unsafe blocks, because the COM source generator requires it (SYSLIB1062) for the generated COM fakes
        (FakeAudioClient, FakeEndpoint, FakeEnumerator). -->
@@ -118,9 +124,9 @@
     <Compile Remove="AudioRedirectionProofTests.*.cs" />
     <Compile Remove="AudioRedirectionTtsExtensionTests.Linux.cs;ProofChromiumHost.Linux.cs" />
   </ItemGroup>
-  <!-- The DevTools client also starts the page tones of the Linux GPU desktop-recording fixture and of the macOS recovery-audio
-       fixture with a user gesture. -->
-  <ItemGroup Condition="'$(DeniceAudioRedirectionProof)' != 'true' and !($(DenicePlatformRid.StartsWith('osx')) or ('$(DenicePlatformRid)' == '' and $([MSBuild]::IsOSPlatform('OSX')))) and !('$(DeniceDesktopGpuTests)' == 'true' and $(DenicePlatformRid.StartsWith('linux')))">
+  <!-- The DevTools client also starts the page tones of the Linux desktop fixtures and of the macOS recovery-audio fixture
+       with a user gesture. -->
+  <ItemGroup Condition="'$(DeniceAudioRedirectionProof)' != 'true' and !($(DenicePlatformRid.StartsWith('osx')) or ('$(DenicePlatformRid)' == '' and $([MSBuild]::IsOSPlatform('OSX')))) and '$(_DeniceLinuxTestTarget)' != 'true'">
     <Compile Remove="AudioProof/DevToolsSession.cs" />
   </ItemGroup>
 
@@ -175,12 +181,15 @@
     <Compile Include="../../src/Denice.CrossPlatform.Windows/Recording/WindowsAudioInput.cs" Link="WindowsAudio/Pure/WindowsAudioInput.cs" />
   </ItemGroup>
 
-  <!-- Native GPU proof is explicitly selected on a Windows graphics runner, not ordinary unit-test hosts. -->
-  <ItemGroup Condition="'$(DeniceDesktopGpuTests)' != 'true' or !$(DenicePlatformRid.StartsWith('win'))">
-    <Compile Remove="DesktopGpuTests.Windows.cs" />
+  <!-- The Windows desktop fixtures compile on every Windows leg: the GPU runner runs Category=GpuHardware, the hosted legs
+       run Category=SoftwareGraphics (Chromium on Direct3D 11 with WARP) and leave GpuHardware out. -->
+  <ItemGroup Condition="'$(_DeniceWindowsTestTarget)' != 'true'">
+    <Compile Remove="DesktopGpuTests.Windows.cs;DesktopGpuTests.Browser.Windows.cs" />
   </ItemGroup>
 
-  <ItemGroup Condition="'$(DeniceDesktopGpuTests)' != 'true' or !$(DenicePlatformRid.StartsWith('linux'))">
+  <!-- The Linux CEF fixtures compile on every Linux leg: the GPU runner runs Category=GpuHardware, the hosted legs run
+       Category=SoftwareGraphics (Chromium on SwiftShader) and leave GpuHardware out. -->
+  <ItemGroup Condition="'$(_DeniceLinuxTestTarget)' != 'true'">
     <Compile Remove="DesktopGpuTests.Linux.cs;DesktopGpuTests.SpeechRecovery.Linux.cs" />
   </ItemGroup>
 
@@ -189,17 +198,12 @@
     <None Include="$(RunSettingsFilePath)" Link="coverage.runsettings" CopyToOutputDirectory="Never" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 
-  <!-- The Linux CEF fixture executes on a child process main thread within this test assembly, as the Cocoa fixtures do;
-       ordinary Linux test builds stay a library. -->
-  <PropertyGroup Condition="'$(DeniceDesktopGpuTests)' == 'true' and $(DenicePlatformRid.StartsWith('linux'))">
+  <!-- The Linux and Windows CEF fixtures execute on a child process main thread within this test assembly, as the Cocoa
+       fixtures do. -->
+  <PropertyGroup Condition="'$(_DeniceLinuxTestTarget)' == 'true' or '$(_DeniceWindowsTestTarget)' == 'true'">
     <OutputType>Exe</OutputType>
     <StartupObject>Denice.CrossPlatform.Tests.DesktopGpuTests</StartupObject>
   </PropertyGroup>
-
-  <!-- The bounded child-process fixture runner serves the macOS fixtures and the Linux GPU fixture only. -->
-  <ItemGroup Condition="!$(DenicePlatformRid.StartsWith('osx')) and !('$(DenicePlatformRid)' == '' and $([MSBuild]::IsOSPlatform('OSX'))) and !('$(DeniceDesktopGpuTests)' == 'true' and $(DenicePlatformRid.StartsWith('linux')))">
-    <Compile Remove="FixtureChildProcess.cs" />
-  </ItemGroup>
 
   <!-- Linux unit tests that need no graphics device run on every Linux test leg (RID first, build-host OS fallback). -->
   <ItemGroup Condition="!$(DenicePlatformRid.StartsWith('linux')) and !('$(DenicePlatformRid)' == '' and $([MSBuild]::IsOSPlatform('Linux')))">
@@ -226,10 +230,6 @@
     <Compile Remove="GstHardwareEncoderTests.Linux.cs" />
     <Compile Remove="LinuxVideoEncoderTests.Linux.cs" />
   </ItemGroup>
-
-  <PropertyGroup>
-    <_DeniceLinuxTestTarget Condition="$(DenicePlatformRid.StartsWith('linux')) or ('$(DenicePlatformRid)' == '' and $([MSBuild]::IsOSPlatform('Linux')))">true</_DeniceLinuxTestTarget>
-  </PropertyGroup>
 
   <!-- The Linux library's pure pieces (the ELF reader behind the browser-audio redirection, the recorder's audio branch
        description) have no native calls, so the tests compile the same source themselves on every other leg. -->
