@@ -32,6 +32,10 @@ internal static class CrossPlatformBoundary
     /// The single owner of this name so the <c>.Windows</c> suffix is spelled once (LESSON 1, DRY).</summary>
     internal const string WindowsName = RootName + ".Windows";
 
+    /// <summary>The exact assembly name of the shared desktop core — <c>Denice.Desktop</c> — that each per-OS library
+    /// references: the one desktop run, its frames, recording pipeline, browser mixer and CEF browser. Spelled once here.</summary>
+    internal const string DesktopName = "Denice.Desktop";
+
     /// <summary>The exact assembly name of the shared POSIX implementation library — <c>Denice.CrossPlatform.Posix</c> —
     /// which holds the one <c>PosixFileSystem</c> the macOS and Linux libraries both reference (core-layering design,
     /// step 13). It is also the namespace of <c>IPosixVariant</c>. Spelled once here.</summary>
@@ -48,12 +52,10 @@ internal static class CrossPlatformBoundary
     /// <summary>The exact assembly name of the macOS hardware assembly — <c>Denice.CrossPlatform.MacOS.Hardware</c>.</summary>
     internal const string MacOsHardwareName = MacOsName + HardwareSuffix;
 
-    /// <summary>The exact assembly name of the Linux hardware assembly — <c>Denice.CrossPlatform.Linux.Hardware</c> (not
-    /// created yet; named so DN0104's Linux profile can be switched on without touching this set).</summary>
+    /// <summary>The exact assembly name of the Linux hardware assembly — <c>Denice.CrossPlatform.Linux.Hardware</c>.</summary>
     internal const string LinuxHardwareName = LinuxName + HardwareSuffix;
 
-    /// <summary>The exact assembly name of the Windows hardware assembly — <c>Denice.CrossPlatform.Windows.Hardware</c> (not
-    /// created yet; named so DN0104's Windows profile can be switched on without touching this set).</summary>
+    /// <summary>The exact assembly name of the Windows hardware assembly — <c>Denice.CrossPlatform.Windows.Hardware</c>.</summary>
     internal const string WindowsHardwareName = WindowsName + HardwareSuffix;
 
     /// <summary>The suffix of a <c>*.Native</c> assembly — the only kind of assembly where unsafe code may live, and only
@@ -63,6 +65,14 @@ internal static class CrossPlatformBoundary
     /// <summary>The exact assembly name of the macOS native-owner assembly — <c>Denice.CrossPlatform.MacOS.Native</c>: the
     /// Objective-C runtime, Core Foundation and native-buffer owners, the only macOS home of unsafe code (DN0105).</summary>
     internal const string MacOsNativeName = MacOsName + NativeSuffix;
+
+    /// <summary>The exact assembly name of the Windows native-owner assembly — <c>Denice.CrossPlatform.Windows.Native</c>: the
+    /// Win32 window owner (user32, shcore), the only Windows home of unsafe code (DN0105).</summary>
+    internal const string WindowsNativeName = WindowsName + NativeSuffix;
+
+    /// <summary>The exact assembly name of the Linux native-owner assembly — <c>Denice.CrossPlatform.Linux.Native</c>: the
+    /// X11 display, PulseAudio client and ALSA PCM owners, the only Linux home of unsafe code (DN0105).</summary>
+    internal const string LinuxNativeName = LinuxName + NativeSuffix;
 
     /// <summary>
     /// The cached <c>Compilation</c>-level gate for the three per-OS implementation libraries — the single adapter
@@ -87,8 +97,7 @@ internal static class CrossPlatformBoundary
     /// <summary>
     /// The exact assembly names of the per-OS implementation libraries themselves — <c>.MacOS</c>, <c>.Linux</c>,
     /// <c>.Windows</c> and the shared <c>.Posix</c> implementation macOS and Linux reference — without the per-OS
-    /// <c>.Hardware</c> and <c>.Native</c> assemblies. Only these still hold the <see cref="DesktopNativeInterop"/> lists; a
-    /// <c>.Hardware</c> or <c>.Native</c> assembly inherits none of them.
+    /// <c>.Hardware</c> and <c>.Native</c> assemblies.
     /// </summary>
     private static readonly ImmutableHashSet<string> OsLibraryNames = ImmutableHashSet.Create(
         StringComparer.Ordinal,
@@ -108,7 +117,9 @@ internal static class CrossPlatformBoundary
         MacOsHardwareName,
         LinuxHardwareName,
         WindowsHardwareName,
-        MacOsNativeName);
+        MacOsNativeName,
+        WindowsNativeName,
+        LinuxNativeName);
 
     /// <summary>
     /// The exact assembly names of the platform libraries where native interop and platform-specific code are permitted:

@@ -4,7 +4,7 @@ using System.Runtime.InteropServices;
 
 namespace Denice.CrossPlatform.MacOS.Native;
 
-/// <summary>The blittable Core Media <c>CMTime</c> an Objective-C message passes to AVFoundation.</summary>
+/// <summary>The blittable Core Media <c>CMTime</c>: what an Objective-C message passes to AVFoundation and what the Core Media clock and sample-buffer calls take and return.</summary>
 [StructLayout(LayoutKind.Sequential)]
 internal readonly struct PresentationTime
 {

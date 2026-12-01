@@ -26,6 +26,10 @@
     <InternalsVisibleTo Include="Denice.CrossPlatform.MacOS" />
     <InternalsVisibleTo Include="Denice.CrossPlatform.Linux" />
     <InternalsVisibleTo Include="Denice.CrossPlatform.Windows" />
+    <!-- The desktop core reports its native callback failures through the shared recorder (Failures, core-layering §4). -->
+    <InternalsVisibleTo Include="Denice.Desktop" />
+    <!-- The test-only Linux redirection proof's speech sink records its libpulse callback failures there too. -->
+    <InternalsVisibleTo Include="Denice.CrossPlatform.Linux.Proof" />
     <InternalsVisibleTo Include="Denice.CrossPlatform.Posix" />
     <!-- The platform spec tests reach internal shared helpers (PlatformFileSystemComposition, PlatformFileSystemShared)
          through this grant. Keyless in source; the signing target injects the public key on a signed build. -->

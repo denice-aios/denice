@@ -1,39 +1,48 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
-using Denice.Abstractions.Contracts;
-using Denice.CrossPlatform.Browser;
 using Denice.CrossPlatform.Linux.Browser;
 using Denice.CrossPlatform.Linux.Desktop;
+using Denice.Desktop;
+using Denice.Desktop.Audio;
+using Denice.Desktop.Browser;
+using Denice.Desktop.Frames;
 using Denice.TestHelpers;
+using FluentAssertions;
+using SkiaSharp;
 using Xunit;
 
 namespace Denice.CrossPlatform.Tests;
 
-/// <summary>Linux desktop behavior that needs no display or graphics device, run on every Linux test leg.</summary>
+/// <summary>
+/// The Linux desktop host's behavior, and its window's own part against a GPU and an X11 window with no hardware, that need
+/// no display or graphics device, run on every Linux test leg.
+/// </summary>
 public sealed class DesktopBehaviorTests
 {
+    private static readonly OrbScene Scene = OrbScene.Create((width, height) => SKSurface.Create(new SKImageInfo(width, height)));
+
     [Fact]
-    public void TheDesktopRequiresItsBaseDirectoryAndMixer()
+    public void TheHostRequiresItsBaseDirectoryAndMixer()
     {
         string baseDirectory = SystemServicesBuilder.Real().Build().Environment.GetBaseDirectory();
-        Assert.Throws<ArgumentNullException>(() => LinuxDesktop.Create(null!));
-        Assert.Throws<ArgumentException>(() => LinuxDesktop.Create(string.Empty));
-        Assert.Throws<ArgumentNullException>(() => LinuxDesktop.Create(baseDirectory, null!));
+        Assert.Throws<ArgumentNullException>(() => LinuxDesktopHost.Create(null!));
+        Assert.Throws<ArgumentException>(() => LinuxDesktopHost.Create(string.Empty));
+        Assert.Throws<ArgumentNullException>(() => LinuxDesktopHost.Create(baseDirectory, null!));
     }
 
     [Fact]
-    public void TheDesktopWithGivenPageSpeechRequiresItsBaseDirectoryAndMixer()
+    public void TheHostWithGivenPageSpeechRequiresItsBaseDirectoryAndMixer()
     {
         string baseDirectory = SystemServicesBuilder.Real().Build().Environment.GetBaseDirectory();
         using BrowserMixer audio = LinuxBrowserAudioMixer.Create();
-        Assert.Throws<ArgumentNullException>(() => LinuxDesktop.Create(null!, audio, null));
-        Assert.Throws<ArgumentException>(() => LinuxDesktop.Create(string.Empty, audio, null));
-        Assert.Throws<ArgumentNullException>(() => LinuxDesktop.Create(baseDirectory, null!, null));
-        Assert.NotNull(LinuxDesktop.Create(baseDirectory, audio, null));
+        Assert.Throws<ArgumentNullException>(() => LinuxDesktopHost.Create(null!, audio, null));
+        Assert.Throws<ArgumentException>(() => LinuxDesktopHost.Create(string.Empty, audio, null));
+        Assert.Throws<ArgumentNullException>(() => LinuxDesktopHost.Create(baseDirectory, null!, null));
+        Assert.NotNull(DesktopRun.Create(LinuxDesktopHost.Create(baseDirectory, audio, null)));
     }
 
     [Fact]
-    public void TheProductionDesktopGetsPageSpeechOnlyFromTheSpeechEngineSeam_WhichShipsNone()
+    public void TheProductionHostGetsPageSpeechOnlyFromTheSpeechEngineSeam_WhichShipsNone()
     {
         // The two-argument factory builds its speech only through CreateSpeech, which needs an engine from the speech engine
         // seam. That seam ships no engine, so a production desktop has no page speech and loads no speech extension. Only
@@ -41,23 +50,83 @@ public sealed class DesktopBehaviorTests
         using ISpeechEngine? engine = LinuxSpeechEngines.Create();
         Assert.Null(engine);
         using BrowserMixer audio = LinuxBrowserAudioMixer.Create();
-        Assert.NotNull(LinuxDesktop.Create(SystemServicesBuilder.Real().Build().Environment.GetBaseDirectory(), audio));
+        IDesktopHost host = LinuxDesktopHost.Create(SystemServicesBuilder.Real().Build().Environment.GetBaseDirectory(), audio);
+        Assert.Same(NoPageSpeech.Instance, host.Speech);
     }
 
     [Fact]
-    public void BrowserAudio_WithNoRecorder_IsPlayedOnlyAndAFailureIsReportedWithoutARecordingFailure()
+    public void TheWindowReportsTheContextsSizeRendererAndTitleAndReleasesItsContext()
     {
-        IPlatformDesktop desktop = LinuxDesktop.Create(SystemServicesBuilder.Real().Build().Environment.GetBaseDirectory());
-        var sink = (IPlatformBrowserAudioSink)desktop;
+        using var egl = new FakeEglGraphics();
+        using LinuxGpuContext graphics = egl.Open();
+        LinuxDesktopWindow window = LinuxDesktopWindow.Create(graphics);
 
-        // The mixer's drained audio reaches the desktop on every run; with no recorder attached it is not recorded.
-        sink.OnAudioStarted(2, 48_000);
-        sink.OnAudioPacket(0, 240, 5);
-        sink.OnAudioStopped();
-        sink.OnAudioError("The output device was lost.");
+        window.IsOpen.Should().BeTrue();
+        window.PixelSize.Should().Be(new SKSizeI(64, 48));
+        window.Renderer.Should().Be(egl.Renderer);
+        window.BeginIteration().Should().BeSameAs(NoIterationScope.Instance);
+        window.ShowStatus("DENICE — Recording failed: disk full");
+        egl.Window!.Titles.Should().Equal("DENICE — Recording failed: disk full");
+        window.Dispose();
+        window.Dispose();
 
-        Assert.Equal("The output device was lost.", desktop.LastAudioError);
-        Assert.Null(desktop.LastRecordingError);
-        Assert.Contains("Browser audio: FAILED: The output device was lost.", desktop.LastFrameStatistics, StringComparison.Ordinal);
+        egl.Window.Disposed.Should().BeTrue();
+        window.ReleaseFailed.Should().BeFalse();
+    }
+
+    [Fact]
+    public void WithoutARecordingTheLayoutIsDrawnStraightIntoTheWindowSurface()
+    {
+        using var egl = new FakeEglGraphics();
+        using LinuxGpuContext graphics = egl.Open();
+        using LinuxDesktopWindow window = LinuxDesktopWindow.Create(graphics);
+        egl.Calls.Clear();
+
+        window.Present(0, Layout(window));
+
+        egl.Calls.Should().ContainInOrder("CreateWindowTarget", "SwapBuffers");
+        egl.Textures.Should().BeEmpty("no texture is needed when nothing records the frame");
+        Action recorded = () => window.RecordedTexture();
+        recorded.Should().Throw<InvalidOperationException>().WithMessage("No frame has been presented for recording.");
+    }
+
+    [Fact]
+    public void WhileRecordingTheFrameIsDrawnIntoAnOwnedTexturePresentedOneToOneAndRecorded()
+    {
+        using var egl = new FakeEglGraphics();
+        using LinuxGpuContext graphics = egl.Open();
+        using LinuxDesktopWindow window = LinuxDesktopWindow.Create(graphics);
+        window.StartRecording(new SKSizeI(64, 48));
+
+        window.Present(0, Layout(window));
+        window.Present(0.1, Layout(window));
+
+        egl.Textures.Should().ContainSingle("the presentation texture is kept while the window's size holds");
+        LinuxOwnedTexture recorded = window.RecordedTexture();
+        recorded.Width.Should().Be(64);
+        recorded.Height.Should().Be(48);
+        recorded.Texture.Should().Be(egl.Textures[0].Name, "at the recording size the presented texture itself is recorded");
+    }
+
+    [Fact]
+    public void AFrameOfAnotherSizeThanTheRecordingIsFittedIntoATextureOfTheRecordingSize()
+    {
+        using var egl = new FakeEglGraphics();
+        using LinuxGpuContext graphics = egl.Open();
+        using LinuxDesktopWindow window = LinuxDesktopWindow.Create(graphics);
+        window.StartRecording(new SKSizeI(32, 24));
+        window.Present(0, Layout(window));
+
+        LinuxOwnedTexture recorded = window.RecordedTexture();
+
+        recorded.Width.Should().Be(32);
+        recorded.Height.Should().Be(24);
+        egl.Textures.Should().HaveCount(2);
+    }
+
+    private static SceneLayout Layout(LinuxDesktopWindow window)
+    {
+        SKSizeI size = window.PixelSize;
+        return new SceneLayout(Scene, OrbScene.AspectFit(OrbScene.Width, OrbScene.Height, size.Width, size.Height), null, null, default);
     }
 }

@@ -1,0 +1,58 @@
+// Copyright (c) Denice.ai. All rights reserved.
+
+using Denice.CrossPlatform.Windows.Browser;
+using Denice.CrossPlatform.Windows.Native;
+using Denice.Desktop.Audio;
+
+namespace Denice.CrossPlatform.Windows.Proof;
+
+/// <summary>
+/// The proof's activation diagnostics: libcef.dll's WinRT activations (RoActivateInstance, RoGetActivationFactory) are
+/// counted by class, and MMDevAPI ordinal 17 is identified and, when it is ActivateAudioInterfaceAsync, its calls are
+/// logged; every call then runs the real function unchanged. The replacements are <see cref="IComRuntime"/>'s and the
+/// export lookups <see cref="IImagePatcher"/>'s (Denice.CrossPlatform.Windows.Native); this class is their probe.
+/// </summary>
+internal sealed class ActivationDiagnostics : IComActivationProbe
+{
+    private const string ActivateAudioInterface = "delay:mmdevapi.dll!#17";
+    private static readonly IImagePatcher Patcher = WindowsImagePatcher.Shared;
+
+    private ActivationDiagnostics()
+    {
+    }
+
+    /// <inheritdoc />
+    public void OnWinRtActivation(string call, string className) => AudioTrace.Count($"libcef {call} {className}");
+
+    /// <inheritdoc />
+    public void OnAudioInterfaceActivation(string device, in Guid iid)
+    {
+        AudioTrace.Count($"libcef ActivateAudioInterfaceAsync {iid}");
+        AudioTrace.Note($"ActivateAudioInterfaceAsync {device} {iid} passed through (not redirected by the proof)");
+    }
+
+    /// <summary>Patches the diagnostics into libcef.dll's import slots.</summary>
+    /// <param name="cef">libcef.dll's import slots.</param>
+    internal static void Install(PeImports cef)
+    {
+        WinRtActivationHooks hooks = ComNative.Com.HookWinRtActivation(new ActivationDiagnostics(), Ordinal17(cef));
+        cef.PatchIfPresent("delay:api-ms-win-core-winrt-l1-1-0.dll!RoActivateInstance", hooks.ActivateInstance);
+        cef.PatchIfPresent("delay:api-ms-win-core-winrt-l1-1-0.dll!RoGetActivationFactory", hooks.GetActivationFactory);
+        if (hooks.ActivateAudioInterface != 0)
+        {
+            _ = cef.Patch(ActivateAudioInterface, hooks.ActivateAudioInterface);
+        }
+    }
+
+    // MMDevAPI ordinal 17, logged with its export names; it is hooked only when it is ActivateAudioInterfaceAsync and
+    // libcef.dll imports it.
+    private static nint Ordinal17(PeImports cef)
+    {
+        nint mmdevapi = Patcher.LoadAudioEndpointModule();
+        nint function = Patcher.ResolveOrdinal(mmdevapi, 17);
+        string identity = PeExports.NameAt(Patcher.MappedImage(mmdevapi), mmdevapi, function);
+        bool activate = function != 0 && Patcher.ResolveExport(mmdevapi, "ActivateAudioInterfaceAsync") == function;
+        AudioTrace.Note($"MMDevAPI ordinal 17 = 0x{function:x}: export name '{identity}', equals ActivateAudioInterfaceAsync={activate}");
+        return activate && cef.Slot(ActivateAudioInterface) != 0 ? function : 0;
+    }
+}

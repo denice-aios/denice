@@ -2,7 +2,7 @@
 
 using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.Marshalling;
-using Denice.CrossPlatform.Browser;
+using Denice.Desktop.Audio;
 
 namespace Denice.CrossPlatform.Windows.Browser;
 
@@ -12,8 +12,7 @@ namespace Denice.CrossPlatform.Windows.Browser;
 /// device.
 /// </summary>
 [GeneratedComClass]
-[System.Diagnostics.CodeAnalysis.SuppressMessage("Security", "S6640", Justification = "Browser audio redirection: COM out pointers are unmanaged.")]
-internal sealed unsafe partial class RedirectingDevice : IMMDevice, IMMEndpoint
+internal sealed partial class RedirectingDevice : IMMDevice, IMMEndpoint
 {
     private readonly IMMDevice _real;
     private readonly string _id;
@@ -31,35 +30,35 @@ internal sealed unsafe partial class RedirectingDevice : IMMDevice, IMMEndpoint
     }
 
     /// <inheritdoc />
-    public int Activate(Guid* iid, uint context, nint parameters, nint* instance)
+    public int Activate(in Guid iid, uint context, nint parameters, out nint instance)
     {
-        if (TryActivateClient(iid, _id, _clock, instance))
+        if (TryActivateClient(iid, _id, _clock, out instance))
         {
             return ComNative.Ok;
         }
 
-        AudioTrace.Note($"IMMDevice.Activate {*iid} on {_id} -> real device");
-        return _real.Activate(iid, context, parameters, instance);
+        AudioTrace.Note($"IMMDevice.Activate {iid} on {_id} -> real device");
+        return _real.Activate(iid, context, parameters, out instance);
     }
 
     /// <inheritdoc />
-    public int OpenPropertyStore(uint access, nint* store) => _real.OpenPropertyStore(access, store);
+    public int OpenPropertyStore(uint access, out nint store) => _real.OpenPropertyStore(access, out store);
 
     /// <inheritdoc />
-    public int GetId(nint* id)
+    public int GetId(out nint id)
     {
-        *id = ComNative.TaskString(_id);
+        id = ComNative.TaskString(_id);
         return ComNative.Ok;
     }
 
     /// <inheritdoc />
-    public int GetState(uint* state) => _real.GetState(state);
+    public int GetState(out uint state) => _real.GetState(out state);
 
     /// <inheritdoc />
-    public int GetDataFlow(int* flow)
+    public int GetDataFlow(out int flow)
     {
         // Only render endpoints are wrapped.
-        *flow = 0;
+        flow = 0;
         return ComNative.Ok;
     }
 
@@ -70,18 +69,19 @@ internal sealed unsafe partial class RedirectingDevice : IMMDevice, IMMEndpoint
     /// <param name="instance">Receives the client.</param>
     /// <returns>Whether a DENICE client was returned.</returns>
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Reliability", "CA2000", Justification = "The client's lifetime belongs to Chromium's COM reference; it stays registered (silent once stopped) until the process exits.")]
-    internal static bool TryActivateClient(Guid* iid, string id, TimeProvider clock, nint* instance)
+    internal static bool TryActivateClient(in Guid iid, string id, TimeProvider clock, out nint instance)
     {
-        Guid asked = *iid;
-        AudioTrace.Count("IMMDevice.Activate " + asked);
+        Guid asked = iid;
+        instance = 0;
+        AudioTrace.Count($"IMMDevice.Activate {asked}");
         if (asked != typeof(IAudioClient).GUID)
         {
             return false;
         }
 
         AudioTrace.Count("DENICE IAudioClient activations");
-        AudioTrace.Note("IMMDevice.Activate IAudioClient on " + id + " -> DENICE client");
-        *instance = ComNative.Expose(new WasapiRedirectedClient(clock, id), asked);
+        AudioTrace.Note($"IMMDevice.Activate IAudioClient on {id} -> DENICE client");
+        instance = ComNative.Com.Expose(new WasapiRedirectedClient(clock, id), asked);
         return true;
     }
 }

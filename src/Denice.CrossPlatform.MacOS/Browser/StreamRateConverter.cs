@@ -1,75 +1,44 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System.Runtime.InteropServices;
-using Denice.CrossPlatform.Browser;
+using Denice.CrossPlatform.MacOS.Native;
+using Denice.Desktop.Audio;
 
 namespace Denice.CrossPlatform.MacOS.Browser;
 
 /// <summary>
 /// Turns one Chromium stream at its own rate and channel layout into 48 kHz stereo for the mixer (approved per-stream
 /// conversion amendment). Channels are folded to stereo first; a stream at another rate is then converted with
-/// AudioToolbox's AudioConverter, which pulls Chromium's render callback from its input procedure. Everything the render
-/// thread touches is allocated here, on the control thread.
+/// AudioToolbox's AudioConverter (<see cref="IAudioToolbox"/>), which pulls this converter's folded frames from its input
+/// procedure. Everything the render thread touches is allocated here, on the control thread.
 /// </summary>
-[System.Diagnostics.CodeAnalysis.SuppressMessage("Security", "S6640", Justification = "Audio interop: AudioConverter and Chromium callbacks exchange stable unmanaged buffers and function pointers.")]
-internal sealed unsafe partial class StreamRateConverter : IDisposable
+internal sealed class StreamRateConverter : IAudioConverterSource, IDisposable
 {
-    private const string AudioToolbox = "/System/Library/Frameworks/AudioToolbox.framework/AudioToolbox";
-    private const uint QualityProperty = 0x73726371; // 'srcq'
-    private const uint QualityHigh = 0x60;
-    private const uint PrimeMethodProperty = 0x70726D6D; // 'prmm'
-    private const uint PrimeMethodNormal = 1;
-    private const uint PrimeInfoProperty = 0x7072696D; // 'prim'
-    private const uint SampleTimeValid = 1;
-    private const uint HostTimeValid = 2;
-    private const int TimestampSize = 64;
     private const int MaximumFrames = 4096;
     private const float Half = 0.70710678f;
+    private static readonly IAudioToolbox Toolbox = AudioToolbox.Shared;
     private readonly RedirectedStream _stream;
     private readonly float[] _leftGains;
     private readonly float[] _rightGains;
-    private readonly nint _foldedLeft;
-    private readonly nint _foldedRight;
-    private readonly nint _outputLeft;
-    private readonly nint _outputRight;
-    private readonly nint _outputList;
-    private readonly nint _timestamp;
-    private readonly nint _converter;
-    private GCHandle _self;
+    private readonly RenderBufferList _folded = new(2, MaximumFrames);
+    private readonly RenderBufferList _output = new(2, MaximumFrames);
+    private readonly AudioConverterHandle? _converter;
     private ulong _hostTime;
     private double _sampleTime;
-    private bool _disposed;
 
     private StreamRateConverter(RedirectedStream stream, float[] leftGains, float[] rightGains)
     {
         _stream = stream;
         _leftGains = leftGains;
         _rightGains = rightGains;
-        _foldedLeft = Marshal.AllocHGlobal(MaximumFrames * sizeof(float));
-        _foldedRight = Marshal.AllocHGlobal(MaximumFrames * sizeof(float));
-        _outputLeft = Marshal.AllocHGlobal(MaximumFrames * sizeof(float));
-        _outputRight = Marshal.AllocHGlobal(MaximumFrames * sizeof(float));
-        _outputList = Marshal.AllocHGlobal(8 + (16 * 2));
-        _timestamp = Marshal.AllocHGlobal(TimestampSize);
-        new Span<byte>((void*)_timestamp, TimestampSize).Clear();
-        *(uint*)(_timestamp + 56) = SampleTimeValid | HostTimeValid;
         double rate = stream.Format.SampleRate;
-        if (Math.Abs(rate - BrowserAudioMixer.SampleRate) > 0.5)
+        if (Math.Abs(rate - MixerCore.SampleRate) > 0.5)
         {
-            _converter = CreateConverter(rate);
-            _self = GCHandle.Alloc(this);
-            uint leading = 0;
-            uint trailing = 0;
-            uint size = 8;
-            var info = stackalloc uint[2];
-            if (AudioConverterGetProperty(_converter, PrimeInfoProperty, &size, info) == 0)
+            int status = Toolbox.CreateConverter(rate, MixerCore.SampleRate, this, out _converter);
+            if (status != 0)
             {
-                leading = info[0];
-                trailing = info[1];
+                throw new RedirectionException($"AudioConverterNew failed for {rate} Hz: OSStatus {status}.");
             }
-
-            PrimeLeadingFrames = (int)leading;
-            PrimeTrailingFrames = (int)trailing;
         }
     }
 
@@ -80,58 +49,45 @@ internal sealed unsafe partial class StreamRateConverter : IDisposable
     internal uint Channels => (uint)_leftGains.Length;
 
     /// <summary>Gets a value indicating whether the stream is resampled (otherwise only folded to stereo).</summary>
-    internal bool Resamples => _converter != 0;
+    internal bool Resamples => _converter is not null;
 
     /// <summary>Gets the converter's reported leading priming frames, measured from kAudioConverterPrimeInfo.</summary>
-    internal int PrimeLeadingFrames { get; }
+    internal int PrimeLeadingFrames => _converter?.PrimeLeadingFrames ?? 0;
 
     /// <summary>Gets the converter's reported trailing priming frames.</summary>
-    internal int PrimeTrailingFrames { get; }
+    internal int PrimeTrailingFrames => _converter?.PrimeTrailingFrames ?? 0;
 
     /// <summary>Gets the stream frames Chromium has delivered so far.</summary>
     internal long SourceFrames => (long)_sampleTime;
 
     /// <summary>Gets the left output for the last pull.</summary>
-    internal float* Left => (float*)_outputLeft;
+    internal Span<float> Left => _output.Channel(0);
 
     /// <summary>Gets the right output for the last pull.</summary>
-    internal float* Right => (float*)_outputRight;
+    internal Span<float> Right => _output.Channel(1);
 
     /// <summary>Gets the layout that was folded to its first two channels because it is not understood, if any.</summary>
     internal string? UnknownLayout { get; private init; }
 
     /// <inheritdoc />
-    public void Dispose()
+    public void Dispose() => _converter?.Dispose();
+
+    /// <inheritdoc />
+    public int Provide(int requested, out RenderBufferList input)
     {
-        if (_disposed)
-        {
-            return;
-        }
-
-        _disposed = true;
-        if (_converter != 0)
-        {
-            _ = AudioConverterDispose(_converter);
-        }
-
-        if (_self.IsAllocated)
-        {
-            _self.Free();
-        }
-
-        Marshal.FreeHGlobal(_foldedLeft);
-        Marshal.FreeHGlobal(_foldedRight);
-        Marshal.FreeHGlobal(_outputLeft);
-        Marshal.FreeHGlobal(_outputRight);
-        Marshal.FreeHGlobal(_outputList);
-        Marshal.FreeHGlobal(_timestamp);
+        // AudioConverter's input procedure, on the render thread: one Chromium pull, folded to stereo. A failed Chromium pull
+        // is zero-filled by Fold; the converter still receives the frames it asked for.
+        int frames = Math.Min(requested, MaximumFrames);
+        _ = Fold(frames, _folded);
+        input = _folded;
+        return frames;
     }
 
     /// <summary>Whether a stream needs a converter: anything but 48 kHz stereo.</summary>
     /// <param name="stream">The stream.</param>
     /// <returns>Whether to build one.</returns>
     internal static bool IsNeeded(RedirectedStream stream) =>
-        Math.Abs(stream.Format.SampleRate - BrowserAudioMixer.SampleRate) > 0.5 || stream.Format.ChannelsPerFrame != 2;
+        Math.Abs(stream.Format.SampleRate - MixerCore.SampleRate) > 0.5 || stream.Format.ChannelsPerFrame != 2;
 
     /// <summary>Control thread: builds the converter for a stream's current format and channel layout.</summary>
     /// <param name="stream">The stream.</param>
@@ -142,7 +98,7 @@ internal sealed unsafe partial class StreamRateConverter : IDisposable
         int channels = (int)stream.Format.ChannelsPerFrame;
         if (channels is < 1 or > 8)
         {
-            throw new InvalidOperationException($"A browser audio stream has {channels} channels; 1 to 8 are supported.");
+            throw new RedirectionException($"A browser audio stream has {channels} channels; 1 to 8 are supported.");
         }
 
         FoldPlan plan = FoldGains(stream.ChannelLabels, channels);
@@ -150,26 +106,22 @@ internal sealed unsafe partial class StreamRateConverter : IDisposable
     }
 
     /// <summary>Render thread: produces the cycle's 48 kHz stereo frames into <see cref="Left"/> and <see cref="Right"/>.</summary>
-    /// <param name="mixerTimestamp">The mixer cycle's AudioTimeStamp, whose host time is passed on to Chromium.</param>
+    /// <param name="hostTime">The mixer cycle's host time, in host ticks, which is passed on to Chromium.</param>
     /// <param name="frames">The frames to produce.</param>
     /// <returns>Whether the frames were produced.</returns>
-    internal bool Pull(nint mixerTimestamp, int frames)
+    internal bool Pull(ulong hostTime, int frames)
     {
-        _hostTime = *(ulong*)(mixerTimestamp + 8);
-        if (_converter == 0)
+        _hostTime = hostTime;
+        if (_converter is null)
         {
-            return Fold(frames, (float*)_outputLeft, (float*)_outputRight);
+            return Fold(frames, _output);
         }
 
-        *(int*)_outputList = 2;
-        SetBuffer(_outputList, 0, _outputLeft, frames);
-        SetBuffer(_outputList, 1, _outputRight, frames);
-        uint produced = (uint)frames;
-        int status = AudioConverterFillComplexBuffer(_converter, (nint)(delegate* unmanaged<nint, uint*, nint, nint*, nint, int>)&ProvideInput, GCHandle.ToIntPtr(_self), &produced, _outputList, 0);
+        int status = Toolbox.Convert(_converter, _output, frames, out int produced);
         if (status != 0 || produced < frames)
         {
-            new Span<float>((void*)(_outputLeft + ((int)produced * sizeof(float))), frames - (int)produced).Clear();
-            new Span<float>((void*)(_outputRight + ((int)produced * sizeof(float))), frames - (int)produced).Clear();
+            Left[produced..frames].Clear();
+            Right[produced..frames].Clear();
         }
 
         return status == 0;
@@ -178,9 +130,9 @@ internal sealed unsafe partial class StreamRateConverter : IDisposable
     /// <summary>Control thread: forgets the converter's history so samples from before a stop are not replayed.</summary>
     internal void Reset()
     {
-        if (_converter != 0)
+        if (_converter is not null)
         {
-            _ = AudioConverterReset(_converter);
+            Toolbox.ResetConverter(_converter);
         }
     }
 
@@ -226,91 +178,24 @@ internal sealed unsafe partial class StreamRateConverter : IDisposable
         return new FoldPlan(left, right, $"{channels} channels with labels [{string.Join(", ", labels)}]");
     }
 
-    private static void SetBuffer(nint list, int index, nint data, int frames)
-    {
-        nint buffer = list + 8 + (16 * index);
-        *(int*)buffer = 1;
-        *(int*)(buffer + 4) = frames * sizeof(float);
-        *(nint*)(buffer + 8) = data;
-    }
-
-    [UnmanagedCallersOnly]
-    private static int ProvideInput(nint converter, uint* packets, nint data, nint* descriptions, nint context)
-    {
-        // AudioConverter's input procedure, on the render thread: one Chromium pull, folded to stereo.
-        if (GCHandle.FromIntPtr(context).Target is not StreamRateConverter self)
-        {
-            *packets = 0;
-            return -50;
-        }
-
-        int frames = (int)Math.Min(*packets, MaximumFrames);
-
-        // A failed Chromium pull is zero-filled by Fold; the converter still receives the frames it asked for.
-        _ = self.Fold(frames, (float*)self._foldedLeft, (float*)self._foldedRight);
-        *(int*)data = 2;
-        SetBuffer(data, 0, self._foldedLeft, frames);
-        SetBuffer(data, 1, self._foldedRight, frames);
-        *packets = (uint)frames;
-        return 0;
-    }
-
-    private static nint CreateConverter(double rate)
-    {
-        var input = new AudioOutputRedirection.StreamDescription(rate, 0x6C70636D, 0x29, 4, 1, 4, 2, 32, 0);
-        var output = new AudioOutputRedirection.StreamDescription(BrowserAudioMixer.SampleRate, 0x6C70636D, 0x29, 4, 1, 4, 2, 32, 0);
-        nint converter;
-        int status = AudioConverterNew(&input, &output, &converter);
-        if (status != 0)
-        {
-            throw new InvalidOperationException($"AudioConverterNew failed for {rate} Hz: OSStatus {status}.");
-        }
-
-        uint quality = QualityHigh;
-        uint prime = PrimeMethodNormal;
-        _ = AudioConverterSetProperty(converter, QualityProperty, sizeof(uint), &quality);
-        _ = AudioConverterSetProperty(converter, PrimeMethodProperty, sizeof(uint), &prime);
-        return converter;
-    }
-
-    [LibraryImport(AudioToolbox)]
-    private static partial int AudioConverterNew(AudioOutputRedirection.StreamDescription* source, AudioOutputRedirection.StreamDescription* destination, nint* converter);
-
-    [LibraryImport(AudioToolbox)]
-    private static partial int AudioConverterDispose(nint converter);
-
-    [LibraryImport(AudioToolbox)]
-    private static partial int AudioConverterReset(nint converter);
-
-    [LibraryImport(AudioToolbox)]
-    private static partial int AudioConverterSetProperty(nint converter, uint property, uint size, void* data);
-
-    [LibraryImport(AudioToolbox)]
-    private static partial int AudioConverterGetProperty(nint converter, uint property, uint* size, void* data);
-
-    [LibraryImport(AudioToolbox)]
-    private static partial int AudioConverterFillComplexBuffer(nint converter, nint inputProcedure, nint context, uint* packets, nint output, nint descriptions);
-
-    private bool Fold(int frames, float* left, float* right)
+    private bool Fold(int frames, RenderBufferList into)
     {
         // Calls Chromium's render callback for this stream's own frames, with a sample time in those frames.
-        RedirectedStream stream = _stream;
+        RenderBufferList source = _stream.Buffers;
         int channels = _leftGains.Length;
-        stream.PrepareBufferList(channels, frames);
-        *(double*)_timestamp = _sampleTime;
-        *(ulong*)(_timestamp + 8) = _hostTime;
-        uint flags = 0;
-        int status = ((delegate* unmanaged<nint, uint*, nint, uint, uint, nint, int>)stream.RenderCallback.Procedure)(stream.RenderCallback.Context, &flags, _timestamp, 0, (uint)frames, stream.BufferList);
+        int status = _stream.Source is { } chromium
+            ? chromium.Render(new AudioRenderTime(0, _sampleTime, _hostTime), source, channels, frames)
+            : -1;
         _sampleTime += frames;
+        Span<float> left = into.Channel(0)[..frames];
+        Span<float> right = into.Channel(1)[..frames];
+        left.Clear();
+        right.Clear();
         if (status != 0)
         {
-            new Span<float>(left, frames).Clear();
-            new Span<float>(right, frames).Clear();
             return false;
         }
 
-        new Span<float>(left, frames).Clear();
-        new Span<float>(right, frames).Clear();
         for (int channel = 0; channel < channels; channel++)
         {
             float l = _leftGains[channel];
@@ -320,11 +205,11 @@ internal sealed unsafe partial class StreamRateConverter : IDisposable
                 continue;
             }
 
-            float* source = (float*)stream.Channel(channel);
+            Span<float> samples = source.Channel(channel);
             for (int frame = 0; frame < frames; frame++)
             {
-                left[frame] += source[frame] * l;
-                right[frame] += source[frame] * r;
+                left[frame] += samples[frame] * l;
+                right[frame] += samples[frame] * r;
             }
         }
 

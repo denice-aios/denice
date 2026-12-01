@@ -2,25 +2,28 @@
 
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
-using System.Runtime.InteropServices;
+using Denice.CrossPlatform.Failures;
+using Denice.CrossPlatform.Linux.Native;
+using Denice.Desktop;
 
 namespace Denice.CrossPlatform.Linux.Desktop;
 
 /// <summary>Captures startup protocol errors before CEF initializes, then restores the original Xlib handler.</summary>
 [SuppressMessage("Design", "CA2216", Justification = "The startup thread must restore the global Xlib callback and release its monitor; a finalizer cannot do either safely.")]
-[SuppressMessage("Security", "S6640", Justification = "The Xlib error callback uses the published LP64 XErrorEvent ABI.")]
-internal sealed unsafe class X11StartupErrors : IDisposable
+internal sealed class X11StartupErrors : IDisposable, IX11ErrorTarget
 {
+    private static readonly IX11Display X11 = X11Display.Shared;
     private static readonly object Gate = new();
     private static X11StartupErrors? _active;
     private readonly nint _display;
-    private nint _previous;
+    private readonly ICallbackFailures _failures;
     private int _error;
     private bool _disposed;
 
-    private X11StartupErrors(nint display)
+    private X11StartupErrors(nint display, ICallbackFailures failures)
     {
         _display = display;
+        _failures = failures;
     }
 
     /// <inheritdoc />
@@ -28,16 +31,39 @@ internal sealed unsafe class X11StartupErrors : IDisposable
     {
         if (!_disposed)
         {
-            End(this);
+            End();
             _disposed = true;
+        }
+    }
+
+    /// <inheritdoc />
+    public bool OnError(nint display, byte errorCode)
+    {
+        try
+        {
+            if (display != _display || !ReferenceEquals(_active, this))
+            {
+                return false;
+            }
+
+            // The protocol error is data: Complete reports it on the startup thread.
+            _error = errorCode;
+            return true;
+        }
+        catch (Exception failure) when (_failures.Record(CallbackSites.X11Error, failure))
+        {
+            // A managed exception must not unwind into Xlib; the frame loop rethrows it.
+            return true;
         }
     }
 
     /// <summary>Begins a startup scope before other Xlib clients start.</summary>
     /// <param name="display">The startup connection.</param>
+    /// <param name="failures">The run's graphics recorder, which the error handler reports its own failures through.</param>
     /// <returns>The scope restoring the prior handler.</returns>
-    internal static X11StartupErrors Begin(nint display)
+    internal static X11StartupErrors Begin(nint display, ICallbackFailures failures)
     {
+        ArgumentNullException.ThrowIfNull(failures);
         Monitor.Enter(Gate);
         if (_active is not null)
         {
@@ -45,11 +71,11 @@ internal sealed unsafe class X11StartupErrors : IDisposable
             throw new InvalidOperationException("X11 startup error scopes cannot be nested.");
         }
 
-        var scope = new X11StartupErrors(display);
+        var scope = new X11StartupErrors(display, failures);
         try
         {
             _active = scope;
-            scope._previous = X11Native.SetErrorHandler((nint)(delegate* unmanaged<nint, nint, int>)&OnError);
+            X11.BeginErrorCapture(scope);
             return scope;
         }
         catch
@@ -63,36 +89,17 @@ internal sealed unsafe class X11StartupErrors : IDisposable
     /// <summary>Drains asynchronous protocol errors while the startup callback is installed.</summary>
     internal void Complete()
     {
-        _ = X11Native.Sync(_display, 0);
+        _ = X11.Sync(_display);
         if (_error != 0)
         {
             throw new InvalidOperationException(string.Create(CultureInfo.InvariantCulture, $"X11 rejected desktop startup with protocol error {_error}."));
         }
     }
 
-    private static void End(X11StartupErrors scope)
+    private static void End()
     {
-        _ = X11Native.SetErrorHandler(scope._previous);
+        X11.EndErrorCapture();
         _active = null;
         Monitor.Exit(Gate);
-    }
-
-    [UnmanagedCallersOnly]
-    private static int OnError(nint display, nint error)
-    {
-        X11StartupErrors? scope = _active;
-        if (scope is null)
-        {
-            return 0;
-        }
-
-        if (display == scope._display)
-        {
-            // XErrorEvent.error_code follows display, resource ID and serial.
-            scope._error = *((byte*)error + 32);
-            return 0;
-        }
-
-        return scope._previous != 0 ? ((delegate* unmanaged<nint, nint, int>)scope._previous)(display, error) : 0;
     }
 }

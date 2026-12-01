@@ -1,21 +1,20 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
-using System.Runtime.InteropServices;
-using Denice.CrossPlatform.Browser;
+using Denice.CrossPlatform.MacOS.Native;
+using Denice.Desktop;
+using Denice.Desktop.Audio;
 
 namespace Denice.CrossPlatform.MacOS.Browser;
 
 /// <summary>
-/// The macOS mixer output: a default-output HAL unit opened through DENICE's own AudioToolbox imports, which do not go
-/// through the CEF framework's redirected entries.
+/// The macOS mixer output: a default-output HAL unit opened through DENICE's own AudioToolbox imports
+/// (<see cref="IAudioToolbox"/>), which do not go through the CEF framework's redirected entries.
 /// </summary>
-[System.Diagnostics.CodeAnalysis.SuppressMessage("Security", "S6640", Justification = "Audio interop: render callbacks exchange stable unmanaged function pointers and buffers with AudioToolbox.")]
-internal sealed unsafe class MacMixerOutput : IMixerOutput
+internal sealed class MacMixerOutput : IMixerOutput, IAudioRenderTarget
 {
     private readonly CoreAudioCycle _cycle;
     private IMixerRender? _render;
-    private GCHandle _self;
-    private nint _unit;
+    private AudioOutputUnit? _unit;
     private long _cycles;
 
     /// <summary>Initializes a new instance of the <see cref="MacMixerOutput"/> class.</summary>
@@ -27,48 +26,43 @@ internal sealed unsafe class MacMixerOutput : IMixerOutput
     {
         ArgumentNullException.ThrowIfNull(render);
         ArgumentNullException.ThrowIfNull(clock);
-        if (_unit != 0)
+        if (_unit is not null)
         {
             throw new InvalidOperationException("The browser audio output has already started.");
         }
 
         _render = render;
-        _self = GCHandle.Alloc(this);
-        _unit = AudioOutputRedirection.StartOutputUnit((nint)(delegate* unmanaged<nint, uint*, nint, uint, uint, nint, int>)&Render, GCHandle.ToIntPtr(_self), MixerCore.SampleRate);
+        _unit = AudioToolbox.Shared.StartOutputUnit(this, MixerCore.SampleRate);
         MixerOutputStart.WaitForFirstCycle(() => Interlocked.Read(ref _cycles), clock);
     }
 
     /// <inheritdoc />
     public void Stop()
     {
-        if (_unit == 0)
+        _unit?.Dispose();
+        _unit = null;
+    }
+
+    /// <inheritdoc />
+    public void Dispose() => Stop();
+
+    /// <inheritdoc />
+    void IAudioRenderTarget.Render(AudioRenderTime time, Span<float> left, Span<float> right)
+    {
+        if (_render is not { } render)
         {
             return;
         }
 
-        AudioOutputRedirection.StopOutputUnit(_unit);
-        _unit = 0;
-    }
-
-    /// <inheritdoc />
-    public void Dispose()
-    {
-        Stop();
-        if (_self.IsAllocated)
+        try
         {
-            _self.Free();
+            _cycle.Render(render, time, left, right);
         }
-    }
-
-    [UnmanagedCallersOnly]
-    private static int Render(nint context, uint* flags, nint timestamp, uint bus, uint frames, nint bufferList)
-    {
-        if (GCHandle.FromIntPtr(context).Target is MacMixerOutput { _render: { } render } output)
+        catch (Exception error) when (render.Failures.Record(CallbackSites.MixerRender, error))
         {
-            output._cycle.Render(render, timestamp, (int)frames, bufferList);
-            _ = Interlocked.Increment(ref output._cycles);
+            // Recorded for the main thread: a managed exception must not cross the Core Audio render callback.
         }
 
-        return 0;
+        _ = Interlocked.Increment(ref _cycles);
     }
 }

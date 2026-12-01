@@ -2,6 +2,7 @@
 
 using Denice.Abstractions.Contracts;
 using Denice.CrossPlatform.Linux.Browser;
+using Denice.Desktop.Browser;
 using Xilium.CefGlue;
 using Xunit;
 

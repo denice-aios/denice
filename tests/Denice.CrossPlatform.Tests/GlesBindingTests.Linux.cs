@@ -1,11 +1,11 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
-using Denice.CrossPlatform.Linux.Desktop;
+using Denice.CrossPlatform.Linux.Hardware.Desktop;
 using Xunit;
 
 namespace Denice.CrossPlatform.Tests;
 
-/// <summary>The EGL condition under which GlesNative resolves its GLES functions through eglGetProcAddress.</summary>
+/// <summary>The EGL condition under which EglGraphics resolves its GLES functions through eglGetProcAddress.</summary>
 public sealed class GlesBindingTests
 {
     [Theory]
@@ -22,6 +22,6 @@ public sealed class GlesBindingTests
     [InlineData("1", "", "", false)]
     public void EglMustGuaranteeCoreFunctionsThroughGetProcAddress(string clientVersion, string clientExtensions, string displayExtensions, bool guaranteed)
     {
-        Assert.Equal(guaranteed, GlesNative.GuaranteesAllProcAddresses(clientVersion, clientExtensions, displayExtensions));
+        Assert.Equal(guaranteed, EglGraphics.GuaranteesAllProcAddresses(clientVersion, clientExtensions, displayExtensions));
     }
 }

@@ -38,6 +38,12 @@ internal static class OneDoorRule
 
     private const string FailureSeparator = "; and ";
 
+    // The site requirement of the two gates that pin a door to Denice.Engine.SystemServices.Create(), and of the gate that
+    // places no requirement on the site.
+    private static readonly SiteRequirement ContainerFactorySite = new(CompositionPoint.IsContainerFactoryMethod, CallSiteFailure);
+
+    private static readonly SiteRequirement AnySite = new(_ => true, CallSiteFailure);
+
     /// <summary>
     /// Registers the single <c>Denice.Engine</c> CALL gate: a member use that reaches the guarded assembly is
     /// reported unless it is the door AND the call site is <c>Denice.Engine.SystemServices.Create()</c>. This is
@@ -58,7 +64,7 @@ internal static class OneDoorRule
             startContext,
             EngineAssembly.Name,
             (operationContext, member, type) => InspectCall(
-                operationContext, rule, member, type, isInScope, isDoorMember, requireContainerFactorySite: true)));
+                operationContext, rule, member, type, isInScope, isDoorMember, ContainerFactorySite)));
     }
 
     /// <summary>
@@ -106,7 +112,7 @@ internal static class OneDoorRule
                     type,
                     isInScopeFromBoundaries,
                     isDoorMember,
-                    requireContainerFactorySite: false));
+                    AnySite));
 
             MemberUseScanner.RegisterForAssembly(
                 startContext,
@@ -118,7 +124,7 @@ internal static class OneDoorRule
                     type,
                     isInScopeFromEngine,
                     isDoorMember,
-                    requireContainerFactorySite: true));
+                    ContainerFactorySite));
 
             WrittenNameScanner.RegisterForAssembly(
                 startContext,
@@ -133,6 +139,42 @@ internal static class OneDoorRule
         });
     }
 
+    /// <summary>
+    /// Registers a CALL gate for the calling assemblies <paramref name="isCallingAssembly"/> admits: a member use that
+    /// reaches the guarded type is reported unless it is the door AND the call site satisfies
+    /// <paramref name="isPermittedSite"/>. This is the shape of a door INSIDE the platform layer, such as the one door into
+    /// the shared desktop run (DN0043), where the caller is a per-OS library rather than Denice.Engine or Denice.Boundaries.
+    /// </summary>
+    /// <param name="context">The analysis context to register on.</param>
+    /// <param name="rule">The descriptor to report.</param>
+    /// <param name="isCallingAssembly">Whether a compilation, by its assembly name, is guarded by the gate.</param>
+    /// <param name="isInScope">The rule's target filter — true when the used type is guarded.</param>
+    /// <param name="isDoorMember">The rule's door test for a used member.</param>
+    /// <param name="isPermittedSite">The rule's site test for the symbol enclosing a call to the door.</param>
+    /// <param name="siteFailure">The condition the message names when the site test fails.</param>
+    internal static void RegisterCallGate(
+        AnalysisContext context,
+        DiagnosticDescriptor rule,
+        Func<string?, bool> isCallingAssembly,
+        Func<INamedTypeSymbol, bool> isInScope,
+        Func<ISymbol, INamedTypeSymbol, bool> isDoorMember,
+        Func<ISymbol?, bool> isPermittedSite,
+        string siteFailure)
+    {
+        var site = new SiteRequirement(isPermittedSite, siteFailure);
+        context.RegisterCompilationStartAction(startContext =>
+        {
+            if (!isCallingAssembly(startContext.Compilation.AssemblyName))
+            {
+                return;
+            }
+
+            MemberUseScanner.Register(
+                startContext,
+                (operationContext, member, type) => InspectCall(operationContext, rule, member, type, isInScope, isDoorMember, site));
+        });
+    }
+
     // A member use: the target filter first — a use that does not reach the guarded assembly at all is not this rule's
     // business, so neither the door nor the site is considered for it.
     private static void InspectCall(
@@ -142,7 +184,7 @@ internal static class OneDoorRule
         INamedTypeSymbol type,
         Func<INamedTypeSymbol, bool> isInScope,
         Func<ISymbol, INamedTypeSymbol, bool> isDoorMember,
-        bool requireContainerFactorySite)
+        SiteRequirement site)
     {
         if (!isInScope(type))
         {
@@ -150,12 +192,11 @@ internal static class OneDoorRule
         }
 
         bool doorFailed = !isDoorMember(member, type);
-        bool siteFailed = requireContainerFactorySite
-            && !CompositionPoint.IsContainerFactoryMethod(SymbolResolution.EnclosingSymbol(
-                context.Operation.SemanticModel,
-                context.Operation.Syntax,
-                context.ContainingSymbol,
-                context.CancellationToken));
+        bool siteFailed = !site.IsPermitted(SymbolResolution.EnclosingSymbol(
+            context.Operation.SemanticModel,
+            context.Operation.Syntax,
+            context.ContainingSymbol,
+            context.CancellationToken));
 
         if (!doorFailed && !siteFailed)
         {
@@ -167,7 +208,7 @@ internal static class OneDoorRule
             rule,
             context.Operation.Syntax.GetLocation(),
             context.Compilation.AssemblyName,
-            Failure(subject, doorFailed, siteFailed, CallSiteFailure)));
+            Failure(subject, doorFailed, siteFailed, site.Description)));
     }
 
     // A written name: only a TYPE reference is this half's business, because a member reach is already the call half's.
@@ -238,5 +279,19 @@ internal static class OneDoorRule
         }
 
         return subjectFailed ? subject : siteFailure;
+    }
+
+    // Where a call to a gate's door may be made, and the condition a message names when it is made elsewhere.
+    private sealed class SiteRequirement
+    {
+        internal SiteRequirement(Func<ISymbol?, bool> isPermitted, string description)
+        {
+            IsPermitted = isPermitted;
+            Description = description;
+        }
+
+        internal Func<ISymbol?, bool> IsPermitted { get; }
+
+        internal string Description { get; }
     }
 }

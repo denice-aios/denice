@@ -3,6 +3,7 @@
 using Denice.Abstractions.Contracts;
 using Denice.CrossPlatform.Linux.Posix;
 using Denice.CrossPlatform.Posix;
+using Denice.Desktop;
 
 namespace Denice.CrossPlatform;
 
@@ -42,7 +43,8 @@ internal sealed class PlatformServices : IPlatformServices
     /// Builds the platform-capability container for Linux. It obtains the OS-uniform owned adapters from the one
     /// <see cref="CrossPlatformAdapters"/> factory, wraps them in the shared OS-uniform helper, injects that helper, the
     /// wrapper factory (the shared base reads the OS-uniform symlink target through it) and the Linux variant into the
-    /// shared <see cref="PosixFileSystem"/>, and assembles the container with the system information and the Linux desktop.
+    /// shared <see cref="PosixFileSystem"/>, and assembles the container with the system information and the one shared
+    /// desktop run over the Linux desktop host.
     /// </summary>
     /// <returns>The platform services container, as its interface.</returns>
     public static IPlatformServices Create()
@@ -51,6 +53,6 @@ internal sealed class PlatformServices : IPlatformServices
         return new PlatformServices(
             PosixFileSystem.Create(parts.Shared, parts.Factory, LinuxPosixVariant.Create()),
             LinuxSystem.Create(),
-            Linux.Desktop.LinuxDesktop.Create(CrossPlatformAdapters.Create().Environment.GetBaseDirectory()));
+            DesktopRun.Create(Linux.Desktop.LinuxDesktopHost.Create(CrossPlatformAdapters.Create().Environment.GetBaseDirectory())));
     }
 }

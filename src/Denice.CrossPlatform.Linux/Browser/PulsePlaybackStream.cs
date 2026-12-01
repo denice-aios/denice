@@ -1,7 +1,9 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using System.Buffers.Binary;
 using System.Runtime.InteropServices;
-using Denice.CrossPlatform.Browser;
+using Denice.CrossPlatform.Linux.Native;
+using Denice.Desktop.Audio;
 
 namespace Denice.CrossPlatform.Linux.Browser;
 
@@ -13,8 +15,7 @@ namespace Denice.CrossPlatform.Linux.Browser;
 /// requests are delivered on Chromium's own PulseAudio mainloop thread by a time event on that mainloop's API, so
 /// Chromium's write callback runs under its mainloop lock, as with the real library.
 /// </summary>
-[System.Diagnostics.CodeAnalysis.SuppressMessage("Security", "S6640", Justification = "Browser audio redirection: exchanges Chromium's PulseAudio buffers and callbacks.")]
-internal sealed unsafe class PulsePlaybackStream : IRedirectedSource, IDisposable
+internal sealed class PulsePlaybackStream : IRedirectedSource, IDisposable
 {
     /// <summary>PA_SAMPLE_FLOAT32LE.</summary>
     internal const int Float32 = 5;
@@ -26,8 +27,6 @@ internal sealed unsafe class PulsePlaybackStream : IRedirectedSource, IDisposabl
     private readonly RedirectedRing _ring = new(RingFrames);
     private readonly LinearResampler? _leftResampler;
     private readonly LinearResampler? _rightResampler;
-    private nint _writeBuffer;
-    private int _writeBufferBytes;
     private GCHandle _self;
     private volatile bool _corked;
 
@@ -83,10 +82,10 @@ internal sealed unsafe class PulsePlaybackStream : IRedirectedSource, IDisposabl
     internal int State { get; set; }
 
     /// <summary>Gets or sets Chromium's state callback.</summary>
-    internal Callback StateCallback { get; set; }
+    internal PulseCallback StateCallback { get; set; }
 
     /// <summary>Gets or sets Chromium's write callback.</summary>
-    internal Callback WriteCallback { get; set; }
+    internal PulseCallback WriteCallback { get; set; }
 
     /// <summary>Gets or sets the mainloop API whose time event delivers write requests.</summary>
     internal nint Api { get; set; }
@@ -132,40 +131,14 @@ internal sealed unsafe class PulsePlaybackStream : IRedirectedSource, IDisposabl
         {
             _self.Free();
         }
-
-        if (_writeBuffer != 0)
-        {
-            Marshal.FreeHGlobal(_writeBuffer);
-            _writeBuffer = 0;
-        }
-    }
-
-    /// <summary>Chromium's thread: the buffer pa_stream_begin_write hands out.</summary>
-    /// <param name="bytes">The bytes asked for.</param>
-    /// <returns>The buffer.</returns>
-    internal nint WriteBuffer(int bytes)
-    {
-        if (bytes > _writeBufferBytes)
-        {
-            if (_writeBuffer != 0)
-            {
-                Marshal.FreeHGlobal(_writeBuffer);
-            }
-
-            _writeBuffer = Marshal.AllocHGlobal(bytes);
-            _writeBufferBytes = bytes;
-        }
-
-        return _writeBuffer;
     }
 
     /// <summary>Chromium's thread: queues interleaved samples as 48 kHz stereo.</summary>
-    /// <param name="data">The samples.</param>
-    /// <param name="bytes">Their size.</param>
-    internal void Write(nint data, int bytes)
+    /// <param name="data">The samples, in place.</param>
+    internal void Write(ReadOnlySpan<byte> data)
     {
-        BytesWritten += bytes;
-        int frames = bytes / BytesPerFrame;
+        BytesWritten += data.Length;
+        int frames = data.Length / BytesPerFrame;
         float[] left = new float[frames];
         float[] right = new float[frames];
         for (int frame = 0; frame < frames; frame++)
@@ -184,21 +157,20 @@ internal sealed unsafe class PulsePlaybackStream : IRedirectedSource, IDisposabl
     }
 
     /// <summary>Chromium's mainloop thread, under its lock: asks Chromium for data until the queue holds its target.</summary>
-    internal void ServiceRequests()
+    /// <param name="host">The PulseAudio owner, which calls Chromium's write callback.</param>
+    internal void ServiceRequests(IPulseRedirectionHost host)
     {
-        Callback write = WriteCallback;
-        for (int round = 0; round < 8 && !_corked && write.Procedure != 0 && State == 2 && _ring.Pending < TargetFrames; round++)
+        ArgumentNullException.ThrowIfNull(host);
+        PulseCallback write = WriteCallback;
+        for (int round = 0; round < 8 && !_corked && write.IsSet && State == 2 && _ring.Pending < TargetFrames; round++)
         {
             Requests++;
-            ((delegate* unmanaged<nint, nuint, nint, void>)write.Procedure)(Handle, (nuint)RequestBytes, write.Context);
+            host.Request(write, Handle, RequestBytes);
         }
     }
 
-    private float Sample(nint data, int index) => Format == Signed16 ? ((short*)data)[index] / 32768f : ((float*)data)[index];
-
-    /// <summary>A Chromium callback and its userdata.</summary>
-    /// <param name="Procedure">The function.</param>
-    /// <param name="Context">The userdata.</param>
-    [StructLayout(LayoutKind.Auto)]
-    internal readonly record struct Callback(nint Procedure, nint Context);
+    private float Sample(ReadOnlySpan<byte> data, int index) =>
+        Format == Signed16
+            ? BinaryPrimitives.ReadInt16LittleEndian(data[(index * sizeof(short))..]) / 32768f
+            : BinaryPrimitives.ReadSingleLittleEndian(data[(index * sizeof(float))..]);
 }

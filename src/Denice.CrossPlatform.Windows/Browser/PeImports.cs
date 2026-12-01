@@ -1,19 +1,19 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
-using System.Runtime.InteropServices;
-using Denice.CrossPlatform.Browser;
+using Denice.CrossPlatform.Windows.Native;
+using Denice.Desktop.Audio;
 
 namespace Denice.CrossPlatform.Windows.Browser;
 
 /// <summary>
 /// The import slots of one loaded module (libcef.dll), from its <see cref="PeImportTable"/>, and the patching of one
 /// slot. A delay-load slot still holding an address inside the image is the unresolved delay-load thunk; replacing it
-/// means the delay-load helper never runs for that import.
+/// means the delay-load helper never runs for that import. The mapped image and the slot write are
+/// <see cref="IImagePatcher"/>'s (Denice.CrossPlatform.Windows.Native).
 /// </summary>
-[System.Diagnostics.CodeAnalysis.SuppressMessage("Security", "S6640", Justification = "Browser audio redirection: reads the loaded PE image and rewrites its import slots.")]
-internal sealed unsafe partial class PeImports
+internal sealed class PeImports
 {
-    private const uint ReadWrite = 0x04;
+    private static readonly IImagePatcher Patcher = WindowsImagePatcher.Shared;
     private readonly PeImportTable _table;
 
     private PeImports(nint module, PeImportTable table)
@@ -36,16 +36,13 @@ internal sealed unsafe partial class PeImports
     /// <returns>The slots.</returns>
     internal static PeImports Find(string moduleName)
     {
-        nint module = GetModuleHandle(moduleName);
+        nint module = Patcher.FindModule(moduleName);
         if (module == 0)
         {
             throw new InvalidOperationException(moduleName + " is not loaded.");
         }
 
-        // SizeOfImage bounds the mapped image; the headers that hold it are read first.
-        byte* image = (byte*)module;
-        uint size = *(uint*)(image + *(int*)(image + 0x3C) + 24 + 56);
-        return new PeImports(module, PeImportTable.Read(new ReadOnlySpan<byte>(image, (int)size)));
+        return new PeImports(module, PeImportTable.Read(Patcher.MappedImage(module)));
     }
 
     /// <summary>Gets a slot.</summary>
@@ -69,22 +66,26 @@ internal sealed unsafe partial class PeImports
             throw new InvalidOperationException("libcef.dll has no import slot " + key + ".");
         }
 
-        uint previous;
-        if (VirtualProtect(slot, (nuint)sizeof(nint), ReadWrite, &previous) == 0)
+        if (!Patcher.TryReplaceSlot(slot, replacement, out nint original))
         {
             throw new InvalidOperationException("VirtualProtect failed for " + key + ".");
         }
 
-        nint original = *(nint*)slot;
-        *(nint*)slot = replacement;
-        _ = VirtualProtect(slot, (nuint)sizeof(nint), previous, &previous);
         AudioTrace.Note($"patched {key} slot 0x{slot:x} (was 0x{original:x}, unresolved delay-load thunk={_table.IsInside(Module, original)})");
         return original;
     }
 
-    [LibraryImport("kernel32", EntryPoint = "GetModuleHandleW", StringMarshalling = StringMarshalling.Utf16)]
-    private static partial nint GetModuleHandle(string name);
+    /// <summary>Replaces a slot's target when the module imports it; an absent import is noted and left alone.</summary>
+    /// <param name="key">The import key.</param>
+    /// <param name="replacement">The new target.</param>
+    internal void PatchIfPresent(string key, nint replacement)
+    {
+        if (Slot(key) == 0)
+        {
+            AudioTrace.Note($"absent import {key}");
+            return;
+        }
 
-    [LibraryImport("kernel32", EntryPoint = "VirtualProtect")]
-    private static partial int VirtualProtect(nint address, nuint size, uint protection, uint* previous);
+        _ = Patch(key, replacement);
+    }
 }

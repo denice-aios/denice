@@ -1,8 +1,10 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using Denice.Abstractions.Contracts;
+using Denice.CrossPlatform.Failures;
 using Denice.CrossPlatform.Windows.Desktop;
 using Denice.CrossPlatform.Windows.Recording;
+using Denice.Desktop;
 using Denice.TestHelpers;
 using SkiaSharp;
 using Xunit;
@@ -15,7 +17,7 @@ public sealed class DesktopBehaviorTests
     [Fact]
     public void WindowOpensWithAClientAreaPumpsAndDisposesCleanly()
     {
-        WindowsWindow window = WindowsWindow.Create(320, 240);
+        WindowsWindow window = WindowsWindow.Create(320, 240, CallbackFailures.Create());
         try
         {
             Assert.True(window.IsOpen);
@@ -91,13 +93,13 @@ public sealed class DesktopBehaviorTests
             string existing = Path.Combine(directory, "existing.mp4");
             services.FileSystem.GetFileWriter().WriteAllText(existing, "existing recording");
             var session = FixedApplicationSession.Create(new Uri("http://127.0.0.1/"));
-            IPlatformDesktop desktop = WindowsDesktop.Create(Termination());
+            IPlatformDesktop desktop = DesktopRun.Create(WindowsDesktopHost.Create(Termination()));
 
             Exception? failure = Record.Exception(() => desktop.Run(session, existing, 1, InstantWaitClock.Create(), Path.Combine(directory, "cache"), 0, TimeSpan.FromSeconds(10)));
 
             Assert.NotNull(failure);
             Assert.Equal("existing recording", services.FileSystem.GetFileReader().ReadAllText(existing));
-            Assert.StartsWith("Rendered 0 hardware GPU frames; recorded 0 video frames", desktop.LastFrameStatistics, StringComparison.Ordinal);
+            Assert.Contains("Rendered 0 frames;", desktop.LastFrameStatistics, StringComparison.Ordinal);
             Assert.Null(desktop.LastRecordingError);
         }
         finally

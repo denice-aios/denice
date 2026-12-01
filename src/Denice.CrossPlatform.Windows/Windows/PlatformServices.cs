@@ -2,6 +2,7 @@
 
 using Denice.Abstractions.Contracts;
 using Denice.CrossPlatform.Windows;
+using Denice.Desktop;
 
 namespace Denice.CrossPlatform;
 
@@ -48,6 +49,6 @@ internal sealed class PlatformServices : IPlatformServices
     {
         PlatformFileSystemParts parts = PlatformFileSystemComposition.Create();
         var termination = new Windows.Desktop.BrowserGpuCopyTermination(CrossPlatformAdapters.Create().Environment);
-        return new PlatformServices(WindowsFileSystem.Create(parts.Shared, parts.Factory), WindowsSystem.Create(), Windows.Desktop.WindowsDesktop.Create(termination));
+        return new PlatformServices(WindowsFileSystem.Create(parts.Shared, parts.Factory), WindowsSystem.Create(), DesktopRun.Create(Windows.Desktop.WindowsDesktopHost.Create(termination)));
     }
 }

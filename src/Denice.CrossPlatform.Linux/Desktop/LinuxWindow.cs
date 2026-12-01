@@ -1,17 +1,19 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System.Diagnostics.CodeAnalysis;
-using System.Runtime.InteropServices;
 using Denice.Abstractions.Contracts;
-using Denice.CrossPlatform.Desktop;
+using Denice.CrossPlatform.Linux.Native;
+using Denice.Desktop.Browser;
+using Denice.Desktop.Frames;
 using SkiaSharp;
 
 namespace Denice.CrossPlatform.Linux.Desktop;
 
 /// <summary>Owns an X11 window while its display connection remains borrowed.</summary>
 [SuppressMessage("Design", "CA2216", Justification = "X11 resources are released by the owning desktop thread.")]
-internal sealed class LinuxWindow : IDisposable
+internal sealed class LinuxWindow : ILinuxWindow
 {
+    private static readonly IX11Display X11 = X11Display.Shared;
     private readonly nint _display;
     private readonly nuint _colormap;
     private readonly nuint _protocols;
@@ -26,18 +28,18 @@ internal sealed class LinuxWindow : IDisposable
         Handle = handle;
         _colormap = colormap;
         Size = new SKSizeI(width, height);
-        _protocols = X11Native.InternAtom(display, "WM_PROTOCOLS", 0);
-        _deleteWindow = X11Native.InternAtom(display, "WM_DELETE_WINDOW", 0);
+        _protocols = X11.InternAtom(display, "WM_PROTOCOLS");
+        _deleteWindow = X11.InternAtom(display, "WM_DELETE_WINDOW");
     }
 
-    /// <summary>Gets the drawable X11 window identifier.</summary>
-    internal nuint Handle { get; }
+    /// <inheritdoc />
+    public nuint Handle { get; }
 
-    /// <summary>Gets the latest drawable dimensions.</summary>
-    internal SKSizeI Size { get; private set; }
+    /// <inheritdoc />
+    public SKSizeI Size { get; private set; }
 
-    /// <summary>Gets a value indicating whether the owner should begin ordered shutdown.</summary>
-    internal bool CloseRequested { get; private set; }
+    /// <inheritdoc />
+    public bool CloseRequested { get; private set; }
 
     /// <inheritdoc />
     public void Dispose()
@@ -49,73 +51,30 @@ internal sealed class LinuxWindow : IDisposable
 
         if (!_destroyed)
         {
-            _ = X11Native.DestroyWindow(_display, Handle);
+            _ = X11.DestroyWindow(_display, Handle);
         }
 
-        _ = X11Native.FreeColormap(_display, _colormap);
+        _ = X11.FreeColormap(_display, _colormap);
         _disposed = true;
     }
 
-    /// <summary>Creates the X11 window using the visual selected by EGL.</summary>
-    /// <param name="display">The borrowed X11 connection.</param>
-    /// <param name="visualId">The EGL configuration's native visual.</param>
-    /// <param name="width">Initial drawable width.</param>
-    /// <param name="height">Initial drawable height.</param>
-    /// <returns>The window owner.</returns>
-    internal static LinuxWindow Create(nint display, int visualId, int width, int height)
+    /// <inheritdoc />
+    public void AttachBrowser(IPlatformBrowser browser) => _browser = browser;
+
+    /// <inheritdoc />
+    public void ShowTitle(string title)
     {
-        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(width);
-        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(height);
-        X11Native.VisualInfo visual = FindVisual(display, visualId);
-        nuint root = X11Native.RootWindow(display, visual.Screen);
-        nuint colormap = X11Native.CreateColormap(display, root, visual.Visual, 0);
-        nuint handle = 0;
-        try
-        {
-            // Pointer buttons/motion/leave and structure notifications. The window
-            // manager receives WM_DELETE_WINDOW so the GPU owner can release first.
-            var attributes = new X11Native.WindowAttributes { Colormap = colormap, EventMask = (1 << 2) | (1 << 3) | (1 << 5) | (1 << 6) | (1 << 17) };
-            handle = X11Native.CreateWindow(display, root, 0, 0, (uint)width, (uint)height, 0, visual.Depth, 1, visual.Visual, (1U << 11) | (1U << 13), ref attributes);
-            if (handle == 0)
-            {
-                throw new InvalidOperationException("X11 could not create the desktop window.");
-            }
-
-            var window = new LinuxWindow(display, handle, colormap, width, height);
-            nuint protocol = window._deleteWindow;
-            if (X11Native.SetProtocols(display, handle, ref protocol, 1) == 0)
-            {
-                throw new InvalidOperationException("X11 could not register ordered window shutdown.");
-            }
-
-            _ = X11Native.StoreName(display, handle, "DENICE — Native GPU Prototype");
-            _ = X11Native.MapWindow(display, handle);
-            _ = X11Native.Flush(display);
-            return window;
-        }
-        catch
-        {
-            if (handle != 0)
-            {
-                _ = X11Native.DestroyWindow(display, handle);
-            }
-
-            _ = X11Native.FreeColormap(display, colormap);
-            throw;
-        }
+        _ = X11.StoreName(_display, Handle, title);
+        _ = X11.Flush(_display);
     }
 
-    /// <summary>Attaches the browser owned by the desktop lifetime.</summary>
-    /// <param name="browser">The borrowed browser.</param>
-    internal void AttachBrowser(IPlatformBrowser browser) => _browser = browser;
-
-    /// <summary>Processes pending X11 events without blocking the CEF pump.</summary>
-    internal void Pump()
+    /// <inheritdoc />
+    public void Pump()
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-        while (X11Native.Pending(_display) != 0)
+        while (X11.Pending(_display) != 0)
         {
-            _ = X11Native.NextEvent(_display, out X11Native.Event value);
+            X11Event value = X11.NextEvent(_display);
             if (value.Type == 22 && value.MessageType == Handle)
             {
                 Size = new SKSizeI(value.Width, value.Height);
@@ -136,48 +95,68 @@ internal sealed class LinuxWindow : IDisposable
         }
     }
 
-    private static X11Native.VisualInfo FindVisual(nint display, int visualId)
+    /// <summary>Creates the X11 window using the visual selected by EGL.</summary>
+    /// <param name="display">The borrowed X11 connection.</param>
+    /// <param name="visualId">The EGL configuration's native visual.</param>
+    /// <param name="width">Initial drawable width.</param>
+    /// <param name="height">Initial drawable height.</param>
+    /// <returns>The window owner.</returns>
+    internal static LinuxWindow Create(nint display, int visualId, int width, int height)
     {
-        var template = new X11Native.VisualInfo { Id = (nuint)(uint)visualId };
-        nint found = X11Native.GetVisualInfo(display, 1, ref template, out int count);
-        if (found == 0)
-        {
-            throw new InvalidOperationException("X11 did not provide the EGL configuration's visual.");
-        }
-
-        X11Native.VisualInfo visual;
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(width);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(height);
+        X11VisualInfo visual = X11.FindVisual(display, visualId);
+        nuint root = X11.RootWindow(display, visual.Screen);
+        nuint colormap = X11.CreateColormap(display, root, visual.Visual);
+        nuint handle = 0;
         try
         {
-            if (count != 1)
+            // Pointer buttons/motion/leave and structure notifications. The window
+            // manager receives WM_DELETE_WINDOW so the GPU owner can release first.
+            var attributes = new X11WindowAttributes { Colormap = colormap, EventMask = (1 << 2) | (1 << 3) | (1 << 5) | (1 << 6) | (1 << 17) };
+            handle = X11.CreateWindow(display, root, in visual, (uint)width, (uint)height, (1U << 11) | (1U << 13), in attributes);
+            if (handle == 0)
             {
-                throw new InvalidOperationException("The EGL native visual did not resolve uniquely.");
+                throw new InvalidOperationException("X11 could not create the desktop window.");
             }
 
-            visual = Marshal.PtrToStructure<X11Native.VisualInfo>(found);
-        }
-        finally
-        {
-            _ = X11Native.Free(found);
-        }
+            var window = new LinuxWindow(display, handle, colormap, width, height);
+            if (X11.SetProtocol(display, handle, window._deleteWindow) == 0)
+            {
+                throw new InvalidOperationException("X11 could not register ordered window shutdown.");
+            }
 
-        return visual;
+            _ = X11.StoreName(display, handle, "DENICE — Native GPU Prototype");
+            _ = X11.MapWindow(display, handle);
+            _ = X11.Flush(display);
+            return window;
+        }
+        catch
+        {
+            if (handle != 0)
+            {
+                _ = X11.DestroyWindow(display, handle);
+            }
+
+            _ = X11.FreeColormap(display, colormap);
+            throw;
+        }
     }
 
-    private void SendPointer(X11Native.Event value)
+    private void SendPointer(X11Event value)
     {
         if (_browser is null)
         {
             return;
         }
 
-        double scale = Math.Min(Size.Width / (double)OrbScene.Width, Size.Height / (double)OrbScene.Height);
-        if (scale <= 0)
+        if (!OrbScene.TryToScene(value.X, value.Y, Size.Width, Size.Height, out SKPointI scene))
         {
             return;
         }
 
-        int x = (int)((value.X - ((Size.Width - (OrbScene.Width * scale)) / 2)) / scale);
-        int y = (int)((value.Y - ((Size.Height - (OrbScene.Height * scale)) / 2)) / scale);
+        int x = scene.X;
+        int y = scene.Y;
         switch (value.Type)
         {
             case 6:

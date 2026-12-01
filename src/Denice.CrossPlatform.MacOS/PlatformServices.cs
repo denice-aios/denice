@@ -3,6 +3,7 @@
 using Denice.Abstractions.Contracts;
 using Denice.CrossPlatform.MacOS.Posix;
 using Denice.CrossPlatform.Posix;
+using Denice.Desktop;
 
 namespace Denice.CrossPlatform;
 
@@ -19,14 +20,15 @@ namespace Denice.CrossPlatform;
 /// </summary>
 internal sealed class PlatformServices : IPlatformServices
 {
-    // Private constructor (DN0003, Wall 1): the built OS-divergent file system and desktop arrive by constructor
-    // injection; only this class's own Create() builds them, so no second container can be assembled to bypass the one
-    // door.
-    private PlatformServices(IPlatformFileSystem fileSystem, IPlatformSystem system, IPlatformDesktop desktop)
+    // Private constructor (DN0003, Wall 1): the built OS-divergent file system and system information arrive by
+    // constructor injection; only this class's own Create() builds them, so no second container can be assembled to bypass
+    // the one door. The desktop host receives the container's one IPlatformSystem through its constructor (DN0031 allows a
+    // service only as a constructor parameter), and the one shared desktop run is built over that host here.
+    private PlatformServices(IPlatformFileSystem fileSystem, IPlatformSystem system)
     {
         FileSystem = fileSystem;
         System = system;
-        Desktop = desktop;
+        Desktop = DesktopRun.Create(new MacOS.Desktop.MacDesktopHost(system));
     }
 
     /// <inheritdoc />
@@ -42,7 +44,8 @@ internal sealed class PlatformServices : IPlatformServices
     /// Builds the platform-capability container for macOS. It obtains the OS-uniform owned adapters from the one
     /// <see cref="CrossPlatformAdapters"/> factory, wraps them in the shared OS-uniform helper, injects that helper, the
     /// wrapper factory (the shared base reads the OS-uniform symlink target through it) and the macOS variant into the
-    /// shared <see cref="PosixFileSystem"/>, and assembles the container with the system information and the macOS desktop.
+    /// shared <see cref="PosixFileSystem"/>, and assembles the container with the system information and the one shared
+    /// desktop run over the macOS desktop host.
     /// </summary>
     /// <returns>The platform services container, as its interface.</returns>
     public static IPlatformServices Create()
@@ -50,7 +53,6 @@ internal sealed class PlatformServices : IPlatformServices
         PlatformFileSystemParts parts = PlatformFileSystemComposition.Create();
         return new PlatformServices(
             PosixFileSystem.Create(parts.Shared, parts.Factory, MacPosixVariant.Create()),
-            PosixSystem.Create(),
-            MacOS.Desktop.MacDesktop.Create());
+            PosixSystem.Create());
     }
 }

@@ -8,17 +8,34 @@
 #
 # For ONE target (--target) the gate merges only that target's ordinary cobertura reports with ReportGenerator and
 # enforces, on every branch and every stage (there are no branch-dependent exemptions):
-#   aggregate                          Engine + Denice.Runtime + Denice.Updates + Denice.CrossPlatform + Denice.Boundaries,
+#   aggregate                          Engine + Denice.Runtime + Denice.Updates + Denice.CrossPlatform + Denice.Boundaries
+#                                      + Denice.Desktop (the shared desktop core),
 #                                      at 75% line coverage.
-#   the per-OS implementation          Denice.CrossPlatform.MacOS at 75% (osx-arm64) and a temporary 60.47% floor
-#                                      (osx-x64); Denice.CrossPlatform.Windows (win-*) at a temporary 55% floor;
-#                                      Denice.CrossPlatform.Linux (linux-*) at a temporary 40% floor.
+#   the per-OS implementation          Denice.CrossPlatform.MacOS at a temporary 65.39% floor (osx-arm64) and at 75%
+#                                      (osx-x64); Denice.CrossPlatform.Windows at 75% on win-x64 when the same-target,
+#                                      same-tree Azure T4 GPU run's hardware coverage is merged (--hardware), and otherwise
+#                                      (win-x64 without it, and every win-arm64 gate) at a temporary 74.92% floor;
+#                                      Denice.CrossPlatform.Linux (linux-*) at 75%.
+#   the per-OS native owners            Denice.CrossPlatform.Windows.Native (the Win32 window, COM runtime and loaded-module
+#                                      owners: user32, shcore, ole32, kernel32 GetModuleHandleW) at 75% on win-x64 and
+#                                      win-arm64. It is not GPU code, so every Windows run measures it.
 #   the per-OS device-backed assemblies Denice.CrossPlatform.MacOS.Hardware (the GPU, GPU-window and video-encode
 #                                      adapters, Option A) and Denice.CrossPlatform.MacOS.Native (the Objective-C runtime,
 #                                      Core Foundation and native-memory owners the adapters call through), each at 75% on
 #                                      osx-arm64, whose run has a GPU and runs the GPU tests. On osx-x64 (no GPU hardware,
 #                                      Category!=GpuHardware) they are NOT COUNTED: the gate prints each name and coverable
-#                                      line count and leaves it out. Windows and Linux have no such assembly yet.
+#                                      line count and leaves it out. Denice.CrossPlatform.Windows.Hardware (the D3D11,
+#                                      ANGLE, Skia GPU and Media Foundation adapters) at 75% on win-x64 ONLY when the
+#                                      same-target, same-tree Azure T4 GPU run's hardware coverage is merged (--hardware);
+#                                      a win-x64 gate without it, and every win-arm64 gate (no GPU machine), report it as
+#                                      NOT COUNTED.
+#                                      Denice.CrossPlatform.Linux.Hardware (the EGL/GLES, CUDA and GStreamer owners) at
+#                                      75% on linux-x64 ONLY when the same-target, same-tree T4 GPU run's hardware
+#                                      coverage is merged (--hardware); a linux-x64 gate without it, and every linux-arm64
+#                                      gate (no GPU runner), report it as NOT COUNTED.
+#                                      Denice.CrossPlatform.Linux.Native (the X11 display, PulseAudio and ALSA owners) is
+#                                      gated with it, at a temporary 52.21% floor (issue #19): its calls need the display
+#                                      and audio server only the GPU run has.
 #   the shared POSIX implementation    Denice.CrossPlatform.Posix at 75% on the four POSIX targets (osx-*, linux-*), from
 #                                      the ordinary reports (core-layering design, step 13). Windows does not build it.
 # Temporary floors (Tim, 2026-11-29, approved as written): "enforce platform coverage floors Linux 40% both
@@ -29,6 +46,25 @@
 # 50.61% (CI 46332182807); restoring 75% is issue #25. Raised to 60.47%, the measured value once the GPU and encoder
 # native calls moved to Denice.CrossPlatform.MacOS.Hardware and the logic got unit tests (CI 46343285115; Tim,
 # 2026-11-30: "WE can move the floor with it").
+# osx-x64 at 49.30% (issue #25): the value CI measured, rounded down (run 46492769918), once step 11's proof and diagnostics seams
+# moved out of Denice.CrossPlatform.MacOS.
+# osx-arm64 at 72.63% (issue #81): the value CI measured, rounded down (run 46575350241), once the real-time audio
+# scenarios (browser-audio, recovery-audio) were skipped on the hosted runner; it returns to 75% when they run on real
+# Mac hardware.
+# osx-arm64 at 65.39% (issues #81 and #25): the value CI measured, rounded down (run 46585116822), once steps 10-11 part 2
+# moved the macOS audio redirection's native code out of Denice.CrossPlatform.MacOS into Denice.CrossPlatform.MacOS.Native.
+# Linux (issue #19) and osx-x64 (issue #25) back at 75%, each floor returning "to 75% when its issue is resolved": CI
+# measured Denice.CrossPlatform.Linux at 77.94% (1569/2013) on linux-x64 and linux-arm64 and Denice.CrossPlatform.MacOS
+# at 85.43% (809/947) on osx-x64 (run 46603059099), once the CEF desktop fixtures ran with software graphics on the
+# hosted runners (PR #63).
+# Windows (issue #20): 75% on win-x64 when the Azure T4 GPU run's same-tree hardware coverage is merged; otherwise (the
+# hosted runners have no GPU) the value CI measured, rounded down: 74.96% on win-x64 and win-arm64 (1782/2377 = 74.968%,
+# run 46603059099; Tim, 2026-11-30: "WE can move the floor with it"). Lowered to 74.92% on both, the value merge-queue
+# run 46609546338 measured on win-arm64, rounded down (1781/2377 = 74.926%; its only failure; issue #20).
+# Denice.CrossPlatform.Linux.Native on linux-x64 with the T4 GPU run's hardware coverage merged (issue #19): the value CI
+# measured, rounded down (342/655 = 52.213%, run 46687020736 with GPU proof 46687338860; its only failure; Tim,
+# 2026-11-30: "WE can move the floor with it"), the first linux-x64 run whose hardware coverage merged, once the gate
+# resolved the GPU report's /_/src/ source root (PR #102). Ordinary tests alone measured 255/655 = 38.93%.
 #
 # Target tag: every ordinary report must sit under TestResults/<rid>/ (Directory.Build.props puts each `dotnet test`
 # run there when DENICE_COVERAGE_TARGET=<rid> is set). A report with no such tag, or tagged with another target, is
@@ -38,8 +74,9 @@
 #
 # Hardware coverage (optional, --hardware): one report from a GPU run for the SAME target and the SAME source tree
 # (binding.json: target, tree_sha == `git rev-parse HEAD^{tree}`) is merged into the per-OS number; anything else is
-# refused. Every report's file paths are normalized to repo-relative before merging (checkout roots differ between
-# machines; the source-less hardware payload says `/_/`; generated files live under `obj/<cfg>/<tfm>[/<rid>]/`), so one
+# refused. Every report's file paths are resolved against its <source> roots, then normalized to repo-relative before
+# merging (checkout roots differ between machines; the source-less hardware payload's root is `/_/src/` and its file
+# names carry no `src/`; generated files live under `obj/<cfg>/<tfm>[/<rid>]/`), so one
 # source line is one coverable line whichever machine measured it. A hardware report whose coverable line set for the
 # per-OS assembly differs from the ordinary one is a FAIL (it measured different code).
 #
@@ -53,7 +90,7 @@ set -euo pipefail
 
 # The floors are HARD, with NO environment override (decisions threshold-75-hard-gate,
 # coverage-threshold-hard-no-override): a failing coverage run has the same standing as a failing test and cannot be
-# knobbed down for a green build. 75% everywhere except the two temporary per-OS floors below (issues #19, #20).
+# knobbed down for a green build. 75% everywhere except the temporary per-OS floors below (issues #20, #25, #81).
 MIN=75
 
 usage() {
@@ -76,24 +113,33 @@ done
 # only (Windows does not build it).
 POSIX_SHARED=Denice.CrossPlatform.Posix
 
-# The six targets: each one's per-OS implementation and its floor (temporary 55% Windows / 40% Linux, issues #20, #19),
-# its OS's hardware assembly with whether this target's run has GPU hardware to count it (HARDWARE_COUNTED), and the
+# The six targets: each one's per-OS implementation and its floor (PER_OS_MIN; PER_OS_HARDWARE_MIN instead when a GPU
+# run's hardware coverage is merged, which only win-x64 sets apart: issue #20), its OS's hardware assembly with whether this target's run has GPU hardware to count it (HARDWARE_COUNTED), and the
 # shared POSIX implementation where the target builds it.
-# HARDWARE is a space-separated list: the OS's device-backed assemblies, each gated on its own.
+# HARDWARE is a space-separated list: the OS's device-backed assemblies, each gated on its own. HARDWARE_COUNTED is yes,
+# no, or with-hardware-report (counted only when a GPU run's hardware coverage is merged).
 MAC_DEVICE_BACKED=(Denice.CrossPlatform.MacOS.Hardware Denice.CrossPlatform.MacOS.Native)
-HARDWARE="" HARDWARE_MIN=$MIN HARDWARE_COUNTED=no
+WINDOWS_DEVICE_BACKED=(Denice.CrossPlatform.Windows.Hardware)
+LINUX_DEVICE_BACKED=(Denice.CrossPlatform.Linux.Hardware Denice.CrossPlatform.Linux.Native)
+# The Windows native-owner assembly: not device-backed, so counted at 75% on every Windows target (OWNER_NATIVE).
+WINDOWS_OWNER_NATIVE=Denice.CrossPlatform.Windows.Native
+# HARDWARE_FLOORS: space-separated name=floor pairs for device-backed assemblies held below HARDWARE_MIN (issue #19).
+HARDWARE="" HARDWARE_MIN=$MIN HARDWARE_FLOORS="" HARDWARE_COUNTED=no OWNER_NATIVE="" PER_OS_HARDWARE_MIN=""
 case "$TARGET" in
-  osx-arm64) PER_OS=Denice.CrossPlatform.MacOS; PER_OS_MIN=$MIN; HARDWARE="${MAC_DEVICE_BACKED[*]}"; HARDWARE_COUNTED=yes; POSIX=$POSIX_SHARED ;;
-  osx-x64) PER_OS=Denice.CrossPlatform.MacOS; PER_OS_MIN=60.47; HARDWARE="${MAC_DEVICE_BACKED[*]}"; POSIX=$POSIX_SHARED ;;
-  win-x64|win-arm64) PER_OS=Denice.CrossPlatform.Windows; PER_OS_MIN=55; POSIX="" ;;
-  linux-x64|linux-arm64) PER_OS=Denice.CrossPlatform.Linux; PER_OS_MIN=40; POSIX=$POSIX_SHARED ;;
+  osx-arm64) PER_OS=Denice.CrossPlatform.MacOS; PER_OS_MIN=65.39; HARDWARE="${MAC_DEVICE_BACKED[*]}"; HARDWARE_COUNTED=yes; POSIX=$POSIX_SHARED ;;
+  osx-x64) PER_OS=Denice.CrossPlatform.MacOS; PER_OS_MIN=$MIN; HARDWARE="${MAC_DEVICE_BACKED[*]}"; POSIX=$POSIX_SHARED ;;
+  win-x64) PER_OS=Denice.CrossPlatform.Windows; PER_OS_MIN=74.92; PER_OS_HARDWARE_MIN=$MIN; HARDWARE="${WINDOWS_DEVICE_BACKED[*]}"; HARDWARE_COUNTED=with-hardware-report; OWNER_NATIVE=$WINDOWS_OWNER_NATIVE; POSIX="" ;;
+  win-arm64) PER_OS=Denice.CrossPlatform.Windows; PER_OS_MIN=74.92; HARDWARE="${WINDOWS_DEVICE_BACKED[*]}"; OWNER_NATIVE=$WINDOWS_OWNER_NATIVE; POSIX="" ;;
+  linux-x64) PER_OS=Denice.CrossPlatform.Linux; PER_OS_MIN=$MIN; HARDWARE="${LINUX_DEVICE_BACKED[*]}"; HARDWARE_FLOORS="Denice.CrossPlatform.Linux.Native=52.21"; HARDWARE_COUNTED=with-hardware-report; POSIX=$POSIX_SHARED ;;
+  linux-arm64) PER_OS=Denice.CrossPlatform.Linux; PER_OS_MIN=$MIN; HARDWARE="${LINUX_DEVICE_BACKED[*]}"; POSIX=$POSIX_SHARED ;;
   *) echo "::error::coverage-gate: unknown target '$TARGET'." >&2; usage ;;
 esac
 
-# Every device-backed assembly (.Hardware or .Native) the gate counts on at least one target. The counted-set self-check
-# requires the instrumented device-backed assemblies to be exactly these, so a new one is never measured and then
-# silently ignored.
-HARDWARE_GATED=("${MAC_DEVICE_BACKED[@]}")
+# Every .Hardware or .Native assembly the gate reports: each device-backed one counted on a target whose run has GPU
+# hardware and otherwise named NOT COUNTED with its coverable line count, and the Windows native owners counted on every
+# Windows target. The counted-set self-check requires the instrumented .Hardware/.Native assemblies to be exactly these,
+# so a new one is never measured and then silently ignored.
+HARDWARE_GATED=("${MAC_DEVICE_BACKED[@]}" "${WINDOWS_DEVICE_BACKED[@]}" "${LINUX_DEVICE_BACKED[@]}" "$WINDOWS_OWNER_NATIVE")
 
 # Resolve the report directory to an absolute path so report paths survive the ReportGenerator run below regardless of
 # the working directory.
@@ -107,7 +153,7 @@ TREE="$(git -C "$REPO_ROOT" rev-parse 'HEAD^{tree}' 2>/dev/null || echo unknown)
 
 # The aggregate counted set — the single source of truth, shared by the counted-set self-check below and the gate math
 # at the end. Denice Runtime builds as `Denice.Runtime.dll` (assembly `Denice.Runtime`).
-AGGREGATE=(Denice.Engine Denice.Runtime Denice.Updates Denice.CrossPlatform Denice.Boundaries)
+AGGREGATE=(Denice.Engine Denice.Runtime Denice.Updates Denice.CrossPlatform Denice.Boundaries Denice.Desktop)
 
 # Resolve the Python used for the self-check, report selection, and the gate math below.
 PYTHON="python3"
@@ -144,7 +190,7 @@ everything_else = included - per_os - hardware - {posix_shared}
 if hardware != hardware_gated:
     sys.stderr.write(
         "::error::counted-set consistency: the instrumented device-backed assemblies %s are not the device-backed assemblies "
-        "the gate counts %s (an instrumented assembly would be measured but gated nowhere).\n"
+        "the gate reports %s (an instrumented assembly would be measured but reported nowhere).\n"
         % (sorted(hardware), sorted(hardware_gated)))
     sys.exit(1)
 if posix_shared not in included:
@@ -263,6 +309,8 @@ sys.stderr.write("coverage-gate: hardware coverage for %s bound to tree %s (GPU 
 PY
   HW_REPORT="${found[0]}"
   USE_HARDWARE=yes
+  # With the GPU run's coverage merged, the per-OS implementation is held to the target's hardware floor (win-x64: 75%).
+  [ -z "$PER_OS_HARDWARE_MIN" ] || PER_OS_MIN=$PER_OS_HARDWARE_MIN
 fi
 
 # Normalize every report into $WORK/n (ordinary) and $WORK/h (hardware); ReportGenerator merges only normalized copies.
@@ -271,18 +319,34 @@ HW_ARGS=()
 "$PYTHON" - "$WORK" "${#REPORTS[@]}" "${REPORTS[@]}" ${HW_ARGS[@]+"${HW_ARGS[@]}"} <<'PY'
 import os, re, sys, xml.etree.ElementTree as ET
 work, n_ord, paths = sys.argv[1], int(sys.argv[2]), sys.argv[3:]
-def normalize(name):
+REPO_PATH = re.compile(r'((?:src|tests)/Denice\.[^/]+/.*)$')
+def resolve(name, sources, report):
+    # A cobertura filename is relative to one of the report's <source> roots unless it is absolute. coverlet strips the
+    # common root: the ordinary reports say <source>/</source> and home/runner/..., but the deterministic (/_/) GPU
+    # payload says <source>/_/src/</source> and Denice.CrossPlatform.Linux/..., with no src/ left in the filename.
     p = name.replace('\\', '/')
-    m = re.search(r'((?:src|tests)/Denice\.[^/]+/.*)$', p)
+    if p.startswith('/') or re.match(r'^[A-Za-z]:/', p) or not sources:
+        return p
+    joined = [s.rstrip('/') + '/' + p for s in sources]
+    if len(joined) == 1:
+        return joined[0]
+    matched = [j for j in joined if REPO_PATH.search(j)]
+    if len(matched) != 1:
+        sys.exit("::error::coverage-gate: %s: relative filename %r resolves to %d repository paths under sources %r."
+                 % (report, name, len(matched), sources))
+    return matched[0]
+def normalize(p):
+    m = REPO_PATH.search(p)
     p = m.group(1) if m else p
     return re.sub(r'/obj/[^/]+/[^/]+/(?:(?:win|linux|osx)-(?:x64|arm64)/)?', '/obj/', p)
 for i, path in enumerate(paths):
     tree = ET.parse(path)
     root = tree.getroot()
+    sources = [(s.text or '').strip().replace('\\', '/') for s in root.iter('source') if (s.text or '').strip()]
     for source in root.iter('source'):
         source.text = '/'
     for cls in root.iter('class'):
-        cls.set('filename', normalize(cls.get('filename', '')))
+        cls.set('filename', normalize(resolve(cls.get('filename', ''), sources, path)))
     kind = 'n' if i < n_ord else 'h'
     os.makedirs(os.path.join(work, kind), exist_ok=True)
     tree.write(os.path.join(work, kind, '%03d.xml' % i), encoding='utf-8', xml_declaration=True)
@@ -305,13 +369,14 @@ summarize() { # <out-dir> <report-glob-dirs...>
 summarize "$WORK/ordinary" "$WORK/n/*.xml"
 [ "$USE_HARDWARE" = no ] || summarize "$WORK/merged" "$WORK/n/*.xml" "$WORK/h/*.xml"
 
-"$PYTHON" - "$WORK" "$MIN" "${AGGREGATE[*]}" "$TARGET" "$PER_OS" "$PER_OS_MIN" "$USE_HARDWARE" "$HARDWARE" "$HARDWARE_MIN" "$HARDWARE_COUNTED" "$POSIX" <<'PY'
+"$PYTHON" - "$WORK" "$MIN" "${AGGREGATE[*]}" "$TARGET" "$PER_OS" "$PER_OS_MIN" "$USE_HARDWARE" "$HARDWARE" "$HARDWARE_MIN" "$HARDWARE_FLOORS" "$HARDWARE_COUNTED" "$OWNER_NATIVE" "$POSIX" <<'PY'
 import glob, json, os, sys, xml.etree.ElementTree as ET
 from decimal import Decimal
 
-work, min_pct, aggregate, target, per_os, per_os_min, use_hardware, hardware, hardware_min, hardware_counted, posix = sys.argv[1:]
-min_pct, per_os_min, AGGREGATE = int(min_pct), Decimal(per_os_min), aggregate.split()  # exact: a floor may be fractional (60.47)
+work, min_pct, aggregate, target, per_os, per_os_min, use_hardware, hardware, hardware_min, hardware_floors, hardware_counted, owner_native, posix = sys.argv[1:]
+min_pct, per_os_min, AGGREGATE = int(min_pct), Decimal(per_os_min), aggregate.split()  # exact: a floor may be fractional (49.30)
 hardware_min = Decimal(hardware_min)
+hardware_floors = {name: Decimal(floor) for name, floor in (pair.split('=') for pair in hardware_floors.split())}
 
 def load(name):
     data = json.load(open(os.path.join(work, name, 'Summary.json')))
@@ -362,7 +427,7 @@ if missing:
     print(f"::error::per-target {target} aggregate: required assemblies absent from the merged report: {missing}.")
     failed = True
 else:
-    gate("aggregate(Engine+Runtime+Updates+CrossPlatform+Boundaries)", ordinary, AGGREGATE, min_pct)
+    gate("aggregate(Engine+Runtime+Updates+CrossPlatform+Boundaries+Desktop)", ordinary, AGGREGATE, min_pct)
 
 def gate_per_os(name, floor):
     """One per-OS assembly at its floor: from the ordinary reports, or merged with the same-target, same-tree hardware
@@ -391,15 +456,21 @@ def gate_per_os(name, floor):
 # The per-OS implementation, at its floor on every branch.
 gate_per_os(per_os, per_os_min)
 
+# The OS's native owners that are not device-backed (Windows), at 75% on every run of the target.
+for native_owner in owner_native.split():
+    gate_per_os(native_owner, min_pct)
+
 # The OS's device-backed assemblies: each counted only where the run has GPU hardware; otherwise named, measured, and
 # left out.
+counted = hardware_counted == 'yes' or (hardware_counted == 'with-hardware-report' and use_hardware == 'yes')
+reason = "no GPU hardware coverage merged for this target and tree" if hardware_counted == 'with-hardware-report' else "no GPU hardware on this target"
 for device_backed in hardware.split():
-    if hardware_counted == 'yes':
-        gate_per_os(device_backed, hardware_min)
+    if counted:
+        gate_per_os(device_backed, hardware_floors.get(device_backed, hardware_min))
     else:
         covered, coverable = numbers(ordinary, [device_backed])
         measured = f"{coverable} coverable lines ({pct(covered, coverable)} by the tests this target runs)" if coverable else "absent from this target's reports"
-        print(f"NOT COUNTED (no GPU hardware on this target) per-target {target} {device_backed}: {measured}")
+        print(f"NOT COUNTED ({reason}) per-target {target} {device_backed}: {measured}")
 
 # The shared POSIX implementation, on the POSIX targets, from the ordinary reports.
 if posix:

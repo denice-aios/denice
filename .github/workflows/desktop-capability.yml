@@ -245,7 +245,7 @@ jobs:
             $hash = Get-FileHash -Algorithm SHA256 -LiteralPath $_.FullName
             [PSCustomObject]@{ path = $_.FullName.Substring((Join-Path $PWD 'fixture-payload').Length + 1); sha256 = $hash.Hash }
           } | ConvertTo-Json -Depth 3 | Set-Content -Encoding UTF8 fixture-payload/payload-sha256.json
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: windows-hardware-fixtures
           path: fixture-payload/
@@ -255,7 +255,7 @@ jobs:
           retention-days: 1
       - name: Preserve fixture build diagnostics
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: windows-hardware-fixture-build
           path: evidence/
@@ -336,7 +336,7 @@ jobs:
       - name: Inspect Windows graphics and desktop session
         run: ./eng/windows/inspect-gpu-host.ps1 -OutputDirectory evidence
       - if: inputs.build_run_id != '0' && inputs.windows_check == 'application'
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: signed-windows
           path: downloaded
@@ -370,7 +370,7 @@ jobs:
           bash native-check-source/eng/check-desktop-native.sh "${versions[0]}" win-x64 | tee evidence/native-payload.txt
       - name: Download offline Windows hardware fixtures
         if: inputs.windows_check == 'hardware-fixtures'
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: windows-hardware-fixtures
           path: payload
@@ -415,7 +415,7 @@ jobs:
         run: bash eng/bind-hardware-coverage.sh "$TARGET" "$MP4"
       - name: Publish tree-bound win-x64 hardware coverage
         if: steps.bind.outcome == 'success'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: hardware-coverage-win-x64-${{ needs.prepare.outputs.build_tree }}
           path: hardware-coverage/
@@ -435,7 +435,7 @@ jobs:
           ./eng/windows/run-sandbox-smoke.ps1 -PayloadDirectory payload -WorkDirectory $work -HardwareFixtures:($env:WINDOWS_CHECK -eq 'hardware-fixtures') -TimeoutSeconds 600
       - name: Preserve evidence even after failure
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: desktop-${{ inputs.target }}-windows-${{ github.run_attempt }}
           path: evidence/
@@ -443,7 +443,7 @@ jobs:
           retention-days: 7
       - name: Preserve Sandbox outputs outside the disposable checkout
         if: always() && steps.sandbox.outputs.work != ''
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: sandbox-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
@@ -463,7 +463,7 @@ jobs:
           ref: ${{ needs.prepare.outputs.build_sha }}
           persist-credentials: false
       - name: Reuse native media from the selected successful CI revision
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: linux-media-linux-x64
           path: native-media
@@ -498,7 +498,7 @@ jobs:
           bash eng/run-linux-desktop-smoke.sh --fixture-verify fixture-payload "$EXPECTED_FIXTURE_COMMIT"
           tar -czf linux-hardware-fixtures.tar.gz -C fixture-payload .
           sha256sum linux-hardware-fixtures.tar.gz > linux-hardware-fixtures.tar.gz.sha256
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: linux-hardware-fixtures
           path: linux-hardware-fixtures.tar.gz*
@@ -507,7 +507,7 @@ jobs:
           retention-days: 1
       - name: Preserve Linux fixture build diagnostics
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: linux-hardware-fixture-build
           path: evidence/
@@ -547,7 +547,7 @@ jobs:
       - name: Inspect Linux graphics devices and display session
         run: bash eng/inspect-linux-gpu.sh evidence
       - if: inputs.build_run_id != '0' && inputs.linux_check == 'application'
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: signed-linux
           path: downloaded
@@ -586,7 +586,7 @@ jobs:
         run: bash eng/run-linux-desktop-smoke.sh payload evidence
       - name: Download offline Linux hardware fixtures
         if: inputs.linux_check == 'hardware-fixtures'
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: linux-hardware-fixtures
           path: downloaded-fixtures
@@ -603,16 +603,7 @@ jobs:
       - name: Install the Ubuntu 24.04 system libraries CEF and the desktop need, then require every CEF dependency to resolve
         run: |
           set -euo pipefail
-          # Test-host provisioning only (the product does not install system packages). Source: DT_NEEDED of the pinned
-          # cef.runtime.linux-x64 156.0.15 ELFs plus libSkiaSharp.so, and libraries libcef.so opens at runtime
-          # (handoff/linux-cef-deps/AUDIT.md).
-          sudo apt-get update -q
-          sudo apt-get install -y -q --no-install-recommends \
-            libasound2t64 libatk1.0-0t64 libatk-bridge2.0-0t64 libatspi2.0-0t64 libcairo2 libcups2t64 libdbus-1-3 \
-            libdrm2 libexpat1 libfontconfig1 libgbm1 libglib2.0-0t64 libnspr4 libnss3 libpango-1.0-0 libudev1 \
-            libx11-6 libx11-xcb1 libxcb1 libxcb-dri3-0 libxcomposite1 libxcursor1 libxdamage1 libxext6 libxfixes3 \
-            libxkbcommon0 libxrandr2 libxshmfence1 libegl1 libgles2 libgl1 libpulse0 libpci3 libicu74 \
-            2>&1 | tee evidence/apt-desktop-prerequisites.txt
+          bash eng/install-linux-cef-libraries.sh 2>&1 | tee evidence/apt-desktop-prerequisites.txt
           shopt -s nullglob globstar
           : > evidence/cef-ldd.txt
           for elf in payload/**/CEF/libcef.so payload/**/CEF/chrome-sandbox payload/**/CEF/libvk_swiftshader.so payload/**/libSkiaSharp.so; do
@@ -666,16 +657,7 @@ jobs:
         # FAKE output, so no page audio reached DENICE and the --record content check could not be evaluated. A user
         # PulseAudio with only a null sink gives Chromium its Pulse path, which DENICE redirects (as the L2 containers do).
         if: inputs.linux_check == 'hardware-fixtures'
-        run: |
-          sudo apt-get install -y --no-install-recommends pulseaudio pulseaudio-utils > evidence/pulseaudio-install.txt 2>&1
-          runtime="$RUNNER_TEMP/pulse"; mkdir -p "$runtime"
-          PULSE_RUNTIME_PATH="$runtime" pulseaudio --daemonize=yes --exit-idle-time=-1 --disallow-exit -n \
-            --load="module-native-protocol-unix socket=$runtime/native auth-anonymous=1" \
-            --load="module-null-sink sink_name=denice_null" --load="module-always-sink" --log-target=file:$PWD/evidence/pulseaudio.log
-          for _ in $(seq 1 20); do PULSE_SERVER="unix:$runtime/native" pactl info > /dev/null 2>&1 && break; sleep 0.5; done
-          PULSE_SERVER="unix:$runtime/native" pactl set-default-sink denice_null
-          PULSE_SERVER="unix:$runtime/native" pactl info | tee evidence/pactl-info.txt
-          echo "PULSE_SERVER=unix:$runtime/native" >> "$GITHUB_ENV"
+        run: bash eng/start-linux-pulse-null-sink.sh evidence
       - name: Prepare native crash backtraces for the fixtures
         # GPU runs 46193280658 and 46197049913: the CEF import child ends in SIGSEGV (exit 139) before CEF's first frame
         # callback reaches DENICE. A core dump of the child, read with gdb, names the faulting library and stack.
@@ -727,6 +709,11 @@ jobs:
           elif cp "${maps[@]}" evidence/perf-maps/; then :; else
             echo "copying the .NET perf maps exited $?" > evidence/perf-maps/copy-failed.txt
           fi
+      # Lists the failed fixtures in the step summary, each with its Stability=Unstable cause when it carries one (for example
+      # cef#4384), so a red run from a known cause is recognisable at a glance. The flag changes no gate.
+      - name: Summarize failed Linux fixtures and their Unstable causes
+        if: always() && inputs.linux_check == 'hardware-fixtures'
+        run: bash eng/run-linux-desktop-smoke.sh --fixture-unstable evidence | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Require the NVIDIA hardware renderer in fixture evidence
         id: renderer
         if: inputs.linux_check == 'hardware-fixtures'
@@ -747,7 +734,7 @@ jobs:
         run: bash eng/bind-hardware-coverage.sh "$TARGET" "$MP4"
       - name: Publish tree-bound linux-x64 hardware coverage
         if: steps.bind.outcome == 'success'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: hardware-coverage-linux-x64-${{ needs.prepare.outputs.build_tree }}
           path: hardware-coverage/
@@ -758,7 +745,7 @@ jobs:
         run: bash eng/start-linux-gpu-xorg.sh stop evidence
       - name: Preserve evidence even after failure
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: desktop-${{ inputs.target }}-linux-${{ github.run_attempt }}
           path: evidence/

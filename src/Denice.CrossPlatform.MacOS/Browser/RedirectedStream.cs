@@ -2,29 +2,25 @@
 
 using System.Runtime.InteropServices;
 using Denice.CrossPlatform.Browser;
+using Denice.CrossPlatform.MacOS.Native;
+using Denice.Desktop.Audio;
 
 namespace Denice.CrossPlatform.MacOS.Browser;
 
-/// <summary>One Chromium output stream the redirection has taken over, with what the mixer needs to pull its samples.</summary>
-[System.Diagnostics.CodeAnalysis.SuppressMessage("Security", "S6640", Justification = "Audio interop: render callbacks exchange stable unmanaged buffers with Chromium.")]
-internal sealed unsafe class RedirectedStream : IRedirectedSource, IDisposable
+/// <summary>
+/// One Chromium output stream the redirection has taken over, with what the mixer needs to pull its samples. Chromium's
+/// render callback is reached as an <see cref="IAudioRenderSource"/> and fills the stream's pinned channel buffers, so the
+/// stream holds no pointers.
+/// </summary>
+internal sealed class RedirectedStream : IRedirectedSource, IDisposable
 {
     private const int MaximumFrames = 4096;
     private const int MaximumChannels = 8;
-    private readonly nint _bufferList;
-    private readonly nint[] _channels = new nint[MaximumChannels];
     private bool _disposed;
 
     private RedirectedStream(nint unit)
     {
         Unit = unit;
-
-        // AudioBufferList: a 4-byte count padded to 8, then one 16-byte AudioBuffer per channel.
-        _bufferList = Marshal.AllocHGlobal(8 + (16 * MaximumChannels));
-        for (int channel = 0; channel < MaximumChannels; channel++)
-        {
-            _channels[channel] = Marshal.AllocHGlobal(MaximumFrames * sizeof(float));
-        }
     }
 
     /// <summary>Gets the largest frame count one pull may request.</summary>
@@ -33,8 +29,11 @@ internal sealed unsafe class RedirectedStream : IRedirectedSource, IDisposable
     /// <summary>Gets the real, never-started HAL output unit Chromium created.</summary>
     internal nint Unit { get; }
 
-    /// <summary>Gets or sets the render callback and its context that Chromium passed with kAudioUnitProperty_SetRenderCallback.</summary>
-    internal RenderCallbackTarget RenderCallback { get; set; }
+    /// <summary>
+    /// Gets or sets Chromium's render callback, which it passed with kAudioUnitProperty_SetRenderCallback, as a source; null
+    /// until Chromium sets one, or after it removes it.
+    /// </summary>
+    internal IAudioRenderSource? Source { get; set; }
 
     /// <summary>Gets or sets the stream format Chromium set: the device's rate, 1 to 8 non-interleaved float channels.</summary>
     internal StreamFormat Format { get; set; }
@@ -51,26 +50,6 @@ internal sealed unsafe class RedirectedStream : IRedirectedSource, IDisposable
     /// <summary>Gets or sets where the stream is in its lifetime.</summary>
     internal StreamState State { get; set; }
 
-#if DENICE_AUDIO_DIAGNOSTICS
-    /// <summary>Gets or sets the mixer cycle of the first pull, or -1; written only by the render thread.</summary>
-    internal long FirstPullCycle { get; set; } = -1;
-
-    /// <summary>Gets or sets the mixer cycle of the latest pull, or -1.</summary>
-    internal long LastPullCycle { get; set; } = -1;
-
-    /// <summary>Gets or sets the first mixer cycle whose pulled samples were not all zero, or -1.</summary>
-    internal long FirstSoundCycle { get; set; } = -1;
-
-    /// <summary>Gets or sets the latest mixer cycle whose pulled samples were not all zero, or -1.</summary>
-    internal long LastSoundCycle { get; set; } = -1;
-
-    /// <summary>Gets or sets the frame within that cycle where the stream's first non-zero sample sits, or -1.</summary>
-    internal int FirstSoundFrame { get; set; } = -1;
-
-    /// <summary>Gets or sets the frame within its last sounding cycle after which the stream's samples stayed zero.</summary>
-    internal int LastSoundFrameEnd { get; set; } = -1;
-#endif
-
     /// <summary>Gets or sets the Core Audio cycle whose AudioTimeStamp this stream's callback receives; set at registration.</summary>
     internal CoreAudioCycle? Cycle { get; set; }
 
@@ -80,8 +59,8 @@ internal sealed unsafe class RedirectedStream : IRedirectedSource, IDisposable
     /// <summary>Gets a value indicating whether the render thread is inside this stream's Chromium callback.</summary>
     internal bool InCallback => Claim?.InCallback ?? false;
 
-    /// <summary>Gets the preallocated non-interleaved buffer list handed to Chromium's render callback.</summary>
-    internal nint BufferList => _bufferList;
+    /// <summary>Gets the preallocated non-interleaved channel buffers Chromium's render callback fills.</summary>
+    internal RenderBufferList Buffers { get; } = new(MaximumChannels, MaximumFrames);
 
     /// <inheritdoc />
     public void Dispose()
@@ -93,21 +72,13 @@ internal sealed unsafe class RedirectedStream : IRedirectedSource, IDisposable
 
         _disposed = true;
         Converter?.Dispose();
-        foreach (nint channel in _channels)
-        {
-            Marshal.FreeHGlobal(channel);
-        }
-
-        Marshal.FreeHGlobal(_bufferList);
     }
 
     /// <inheritdoc />
     public void MixInto(Span<float> left, Span<float> right, long hostNanoseconds, long cycle)
     {
         // Called with the stream's claim held, so Chromium has not freed the callback's context.
-        nint procedure = RenderCallback.Procedure;
-        nint timestamp = Cycle?.Timestamp ?? 0;
-        if (procedure == 0 || timestamp == 0)
+        if (Source is not { } source || Cycle?.Time is not { } time)
         {
             return;
         }
@@ -115,25 +86,18 @@ internal sealed unsafe class RedirectedStream : IRedirectedSource, IDisposable
         int frames = Math.Min(left.Length, right.Length);
         if (Converter is { } converter)
         {
-            _ = converter.Pull(timestamp, frames);
-            Add(left, right, converter.Left, converter.Right, frames);
-            NotePull(cycle, converter.Left, converter.Right, frames);
+            _ = converter.Pull(time.HostTime, frames);
+            Add(left, right, converter.Left, converter.Right, frames, cycle);
             return;
         }
 
         int channels = (int)Math.Clamp(Format.ChannelsPerFrame, 1, 8);
-        PrepareBufferList(channels, frames);
-        uint flags = 0;
-        int status = ((delegate* unmanaged<nint, uint*, nint, uint, uint, nint, int>)procedure)(RenderCallback.Context, &flags, timestamp, 0, (uint)frames, _bufferList);
-        if (status != 0)
+        if (source.Render(time, Buffers, channels, frames) != 0)
         {
             return;
         }
 
-        float* first = (float*)Channel(0);
-        float* second = (float*)Channel(channels > 1 ? 1 : 0);
-        Add(left, right, first, second, frames);
-        NotePull(cycle, first, second, frames);
+        Add(left, right, Buffers.Channel(0), Buffers.Channel(channels > 1 ? 1 : 0), frames, cycle);
     }
 
     /// <summary>Creates a tracked stream for a new HAL output unit.</summary>
@@ -141,81 +105,42 @@ internal sealed unsafe class RedirectedStream : IRedirectedSource, IDisposable
     /// <returns>The tracked stream.</returns>
     internal static RedirectedStream Create(nint unit) => new(unit);
 
-    /// <summary>Gets one channel's buffer.</summary>
-    /// <param name="channel">The channel index.</param>
-    /// <returns>The buffer address.</returns>
-    internal nint Channel(int channel) => _channels[channel];
-
-    /// <summary>Points the buffer list at this stream's channel buffers for one pull.</summary>
-    /// <param name="channels">The channel count.</param>
-    /// <param name="frames">The frames requested.</param>
-    internal void PrepareBufferList(int channels, int frames)
+    /// <summary>Joins the mixer: the stream is added to the snapshot the render callback reads, on the given Core Audio cycle.</summary>
+    /// <param name="core">The mixer core.</param>
+    /// <param name="cycle">The Core Audio cycle of the mixer's output, whose AudioTimeStamp this stream's callback receives.</param>
+    internal void Join(MixerCore core, CoreAudioCycle cycle)
     {
-        *(int*)_bufferList = channels;
-        for (int channel = 0; channel < channels; channel++)
-        {
-            nint buffer = _bufferList + 8 + (16 * channel);
-            *(int*)buffer = 1;
-            *(int*)(buffer + 4) = frames * sizeof(float);
-            *(nint*)(buffer + 8) = _channels[channel];
-        }
+        ArgumentNullException.ThrowIfNull(core);
+        ArgumentNullException.ThrowIfNull(cycle);
+        Cycle = cycle;
+        Claim = core.Register(this);
+        State = StreamState.Registered;
     }
 
-    /// <summary>Records one pull for diagnostic builds; removed from normal builds. Render thread: plain stores only.</summary>
-    /// <param name="cycle">The mixer cycle.</param>
-    /// <param name="first">The first channel.</param>
-    /// <param name="second">The second channel.</param>
-    /// <param name="frames">The frames pulled.</param>
-    [System.Diagnostics.Conditional("DENICE_AUDIO_DIAGNOSTICS")]
-    [System.Diagnostics.CodeAnalysis.SuppressMessage("Performance", "CA1822", Justification = "Uses instance data in diagnostic builds (DeniceAudioDiagnostics); empty otherwise.")]
-    internal void NotePull(long cycle, float* first, float* second, int frames)
+    /// <summary>
+    /// Leaves the mixer and returns only when the render thread is not inside this stream's Chromium callback and can never
+    /// enter it again, keeping Core Audio's promise that no callback runs after a stop returns. Chromium frees the
+    /// callback's context after that (AUHALStream::Close), so there is no timeout (see <see cref="MixerCore.Unregister"/>).
+    /// </summary>
+    /// <param name="core">The mixer core.</param>
+    internal void Leave(MixerCore core)
     {
-#if DENICE_AUDIO_DIAGNOSTICS
-        int firstSound = -1;
-        int lastSound = -1;
-        for (int frame = 0; frame < frames; frame++)
-        {
-            if (first[frame] != 0 || second[frame] != 0)
-            {
-                lastSound = frame;
-                firstSound = firstSound < 0 ? frame : firstSound;
-            }
-        }
-
-        if (FirstPullCycle < 0)
-        {
-            FirstPullCycle = cycle;
-        }
-
-        LastPullCycle = cycle;
-        if (lastSound >= 0)
-        {
-            if (FirstSoundCycle < 0)
-            {
-                FirstSoundCycle = cycle;
-                FirstSoundFrame = firstSound;
-            }
-
-            LastSoundCycle = cycle;
-            LastSoundFrameEnd = lastSound + 1;
-        }
-#endif
+        ArgumentNullException.ThrowIfNull(core);
+        core.Unregister(this);
+        State = StreamState.Unregistered;
     }
 
-    private static void Add(Span<float> left, Span<float> right, float* first, float* second, int frames)
+    private void Add(Span<float> left, Span<float> right, ReadOnlySpan<float> first, ReadOnlySpan<float> second, int frames, long cycle)
     {
         for (int frame = 0; frame < frames; frame++)
         {
             left[frame] += first[frame];
             right[frame] += second[frame];
         }
-    }
 
-    /// <summary>The render callback and context Chromium registered.</summary>
-    /// <param name="Procedure">The AURenderCallback.</param>
-    /// <param name="Context">Its refCon.</param>
-    [StructLayout(LayoutKind.Auto)]
-    internal readonly record struct RenderCallbackTarget(nint Procedure, nint Context);
+        // Hands the pull to the audio diagnostics probe; a normal build has none.
+        MacAudioDiagnostics.Probe?.OnPull(this, cycle, first[..frames], second[..frames]);
+    }
 
     /// <summary>The input-scope stream format Chromium set.</summary>
     /// <param name="SampleRate">The sample rate.</param>

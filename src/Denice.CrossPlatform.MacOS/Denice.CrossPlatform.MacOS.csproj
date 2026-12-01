@@ -11,14 +11,12 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
 
-  <!-- Browser audio diagnostics build (event log, cycle ring, per-stream counters); never set in the normal build. -->
-  <PropertyGroup Condition="'$(DeniceAudioDiagnostics)' == 'true'">
-    <DefineConstants>$(DefineConstants);DENICE_AUDIO_DIAGNOSTICS</DefineConstants>
-  </PropertyGroup>
-
   <ItemGroup>
     <ProjectReference Include="../Denice.Abstractions/Denice.Abstractions.csproj" />
     <ProjectReference Include="../Denice.CrossPlatform/Denice.CrossPlatform.csproj" />
+    <!-- The shared desktop core: the browser audio mixer, the recording's audio track, the frame counters and the browser
+         contracts. -->
+    <ProjectReference Include="../Denice.Desktop/Denice.Desktop.csproj" />
     <!-- The GPU, GPU-window and video-encode adapters (DN0104): this assembly keeps the logic and reaches them only
          through their interfaces. -->
     <ProjectReference Include="../Denice.CrossPlatform.MacOS.Hardware/Denice.CrossPlatform.MacOS.Hardware.csproj" />
@@ -33,6 +31,8 @@
   <ItemGroup>
     <InternalsVisibleTo Include="Denice.Engine" />
     <InternalsVisibleTo Include="Denice.CrossPlatform.Tests" />
+    <!-- The browser-audio diagnostics probe (ICoreAudioProbe), installed by a run that wants it. -->
+    <InternalsVisibleTo Include="Denice.CrossPlatform.MacOS.Diagnostics" />
   </ItemGroup>
 
   <PropertyGroup>

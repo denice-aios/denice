@@ -1,15 +1,18 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
-using System.Buffers.Binary;
 using System.Globalization;
 using System.Text;
 using Denice.Abstractions.Contracts;
-using Denice.CrossPlatform.Browser;
-using Denice.CrossPlatform.Desktop;
+using Denice.CrossPlatform.Failures;
 using Denice.CrossPlatform.Linux.Browser;
 using Denice.CrossPlatform.Linux.Desktop;
 using Denice.CrossPlatform.Linux.Posix;
 using Denice.CrossPlatform.Linux.Recording;
+using Denice.Desktop;
+using Denice.Desktop.Audio;
+using Denice.Desktop.Browser;
+using Denice.Desktop.Frames;
+using Denice.Desktop.Recording;
 using Denice.TestHelpers;
 using SkiaSharp;
 using Xunit;
@@ -18,10 +21,30 @@ using Xunit.Abstractions;
 namespace Denice.CrossPlatform.Tests;
 
 /// <summary>Explicitly selected Linux hardware tests preceding browser and recording integration.</summary>
+[Collection(CefFixtures.Name)]
 public sealed partial class DesktopGpuTests
 {
+    /// <summary>
+    /// Every CEF start on an NVIDIA GPU under X11 reaches ANGLE's GetNvidiaDriverVersionWithXNVCtrl: libcef allocates the
+    /// driver-version string with its own internal malloc, and the system libX11's XFree releases it with glibc's free.
+    /// glibc aborts with "free(): invalid pointer" when the bytes before it fail its checks (GPU run 46531037844) and
+    /// otherwise accepts the foreign pointer silently. The fixtures that start CEF carry it.
+    /// </summary>
+    private const string CefXFreeAllocatorMismatch = "cef#4384 XFree allocator mismatch https://github.com/chromiumembedded/cef/issues/4384";
+
     private const string CefImportScenario = "cef-import";
     private const string DesktopRecordingScenario = "desktop-recording";
+
+    /// <summary>The browser-audio scenario, which runs the product's host on SwiftShader (<see cref="SoftwareGraphicsChromiumHost"/>).</summary>
+    private const string SoftwareBrowserAudioScenario = "software-browser-audio";
+
+    /// <summary>
+    /// The browser-audio page: a click plays a 0.4 s 440 Hz tone through an AudioContext, which Chromium opens as a
+    /// PulseAudio playback stream that DENICE redirects into the browser mixer.
+    /// </summary>
+    private const string TonePage = "<html><body style='margin:0'><button style='width:150px;height:80px' onclick='tone(440)'>Audio</button><script>"
+        + "function tone(f){const c=new AudioContext({sampleRate:48000});const o=c.createOscillator();const g=c.createGain();g.gain.value=0.25;o.frequency.value=f;o.connect(g).connect(c.destination);o.start();o.stop(c.currentTime+0.4);o.onended=()=>setTimeout(()=>c.close(),200);}"
+        + "</script></body></html>";
 
     /// <summary>The local debugging port the recording scenario uses to start the page's ramps with a user gesture.</summary>
     private const int RecordingDebugPort = 9225;
@@ -66,17 +89,17 @@ public sealed partial class DesktopGpuTests
     [Trait("Category", "GpuHardware")]
     public void HardwareWindowRendersDistinctFramebuffersAndPresents()
     {
-        using var graphics = LinuxGpuContext.Create(OrbScene.Width, OrbScene.Height);
-        using (var scene = OrbScene.Create(graphics.Skia))
+        using var graphics = LinuxGpuContext.Create(OrbScene.Width, OrbScene.Height, CallbackFailures.Create());
+        graphics.Window.Pump();
+        using (OrbScene scene = OrbScene.Create((width, height) => graphics.Egl.CreateSurface(width, height) ?? throw new InvalidOperationException("Skia could not allocate the orb's particle sprite.")))
+        using (SKBitmap first = DrawFrame(graphics, scene, 0))
+        using (SKBitmap second = DrawFrame(graphics, scene, 5))
         {
-            graphics.Window.Pump();
-            using SKBitmap first = DrawFrame(graphics, scene, 0);
-            using SKBitmap second = DrawFrame(graphics, scene, 5);
             Assert.False(first.Bytes.AsSpan().SequenceEqual(second.Bytes));
             _output.WriteLine("GL renderer: " + graphics.Renderer);
             _output.WriteLine("EGL extensions: " + graphics.Extensions);
-            _output.WriteLine("EGL client version: " + LinuxGpuContext.EglClientVersion);
-            _output.WriteLine("EGL client extensions: " + LinuxGpuContext.EglClientExtensions);
+            _output.WriteLine("EGL client version: " + graphics.EglClientVersion);
+            _output.WriteLine("EGL client extensions: " + graphics.EglClientExtensions);
             _output.WriteLine("Distinct GPU framebuffers and successful EGL presentation calls; displayed scanout, CEF import, audio and encoding were not tested.");
         }
 
@@ -124,38 +147,67 @@ public sealed partial class DesktopGpuTests
         services.FileSystem.GetDirectoryWriter().CreateDirectory(directory);
         string path = Path.Combine(directory, "linux-hardware.mp4");
         _output.WriteLine("Retained hardware encoder artifact: " + path);
-        using var graphics = LinuxGpuContext.Create(256, 256);
+        using var graphics = LinuxGpuContext.Create(256, 256, CallbackFailures.Create());
         using var texture = LinuxOwnedTexture.Create(graphics, 256, 256);
-        using (var recorder = LinuxVideoRecorder.Create(graphics, baseDirectory, path, 256, 256, services.Clock))
+
+        // The recording runs through the shared pipeline on this test's thread, at 50 frames per second so each frame
+        // lasts 0.02 seconds, and no frame is submitted before its slot, as the desktop's frame clock paces it. Each
+        // captured frame also waits for the pipeline's readiness, which keeps the silent audio track moving: mp4mux takes
+        // video only as far as the audio reaches. The 0.4-second gap before frame 30 is filled with held copies of frame
+        // 29, at most eight per submission while the encoder is ready, so captures are dropped behind them until the held
+        // copies catch up.
+        RecordingPipeline pipeline = RecordingPipeline.Create();
+        _ = pipeline.Start(services.Clock, () => LinuxVideoEncoder.Create(graphics, baseDirectory, path, 256, 256, () => texture), _ => { }, framesPerSecond: 50);
+        long started = services.Clock.GetTimestamp();
+        for (int frame = 0; frame < 60; frame++)
         {
-            long started = services.Clock.GetTimestamp();
-            for (int frame = 0; frame < 60; frame++)
+            DrawRecordingPattern(texture.Surface.Canvas, frame >= 30);
+            long frameIndex = 100 + frame + (frame >= 30 ? 20 : 0);
+            TimeSpan slot = TimeSpan.FromSeconds((frameIndex - 100) / 50d);
+            while (!pipeline.IsReadyForFrame() || services.Clock.GetElapsedTime(started) < slot)
             {
-                DrawRecordingPattern(texture.Surface.Canvas, frame >= 30);
-                ulong timestamp = 2_000_000_000 + ((ulong)frame * 20_000_000)
-                    + (frame >= 30 ? 400_000_000ul : 0);
-                while (!recorder.TryAppend(texture, timestamp, 20_000_000))
-                {
-                    Assert.True(services.Clock.GetElapsedTime(started) < TimeSpan.FromSeconds(30), "GPU encoder did not accept its pending frame within 30 seconds.");
-                    graphics.Window.Pump();
-                    Thread.Yield();
-                }
+                Assert.True(services.Clock.GetElapsedTime(started) < TimeSpan.FromSeconds(30), "GPU encoder did not become ready within 30 seconds.");
+                graphics.Window.Pump();
+                Thread.Yield();
             }
 
-            recorder.Finish();
-            Assert.True(recorder.Finished);
-            Assert.Equal(60ul, recorder.SubmittedFrames);
-            Assert.False(string.IsNullOrEmpty(recorder.HardwareEncoder));
-            _output.WriteLine("Hardware H.264 encoder: " + recorder.HardwareEncoder);
-            _output.WriteLine("Submitted 60 GPU frames: PTS 2.00 through 2.58 seconds, then 3.00 through 3.58 seconds; duration 0.02 seconds each. Quadrants switch at frame 30. The AAC track is silence from 0 to 3.60 seconds. MP4 decode must verify the retained artifact separately.");
+            pipeline.RecordFrame(frameIndex);
         }
+
+        pipeline.StopIntake();
+        pipeline.Finish();
+        _output.WriteLine("Hardware H.264 encoder: " + pipeline.EncoderName);
+        _output.WriteLine($"Captured {pipeline.AcceptedFrames} of 60 GPU frames and encoded {pipeline.EncodedFrames}, dropped {pipeline.DroppedFrames}: PTS 2.00 through 2.58 seconds, then 3.00 through 3.58 seconds, the gap between held copies of frame 29; duration 0.02 seconds each. Quadrants switch at frame 30. The AAC track is silence from 0 to 3.60 seconds. MP4 decode must verify the retained artifact separately.");
+        Assert.Null(pipeline.RecordingError);
+        Assert.Equal(80, pipeline.EncodedFrames);
+        Assert.InRange(pipeline.AcceptedFrames, 31, 60);
+        Assert.False(string.IsNullOrEmpty(pipeline.EncoderName));
 
         Assert.False(texture.IsRetained);
         Assert.NotEmpty(services.FileSystem.GetFileReader().ReadAllBytes(path));
     }
 
+    /// <summary>
+    /// The browser-audio fixture with Chromium rendering through SwiftShader (<see cref="SoftwareGraphicsChromiumHost"/>), for
+    /// the hosted Linux legs, which have no GPU. The CEF frame import and the desktop runs stay GpuHardware: on these legs
+    /// Chromium paints no accelerated frame ("Can't create buffer -- gbm device is missing", Xvfb has no DRI3), and the
+    /// desktop window refuses Mesa's llvmpipe ("The EGL display supplied no identifiable hardware renderer"), CI 46474160528.
+    /// </summary>
+    /// <returns>The fixture run.</returns>
+    [Fact]
+    [Trait("Category", "SoftwareGraphics")]
+    public async Task RedirectedBrowserAudioReachesTheMixerWithSoftwareGraphics()
+    {
+        ISystemServices services = SystemServicesBuilder.Real().Build();
+        string directory = Path.Combine(services.Environment.GetBaseDirectory(), "software-fixture-output", SoftwareBrowserAudioScenario);
+        int exitCode = await FixtureChildProcess.RunAsync(services, _output, SoftwareBrowserAudioScenario, directory, [], (processId, artifacts) => CaptureThreadStatesAsync(services, processId, artifacts));
+        Assert.Equal(0, exitCode);
+    }
+
     [Fact]
     [Trait("Category", "GpuHardware")]
+    [Trait(TestStability.Trait, TestStability.Unstable)]
+    [Trait(TestStability.CauseTrait, CefXFreeAllocatorMismatch)]
     public async Task CefDmaBufFramesImportThroughLinuxSharedFrameAndKeepTheirColors()
     {
         // CEF must run on the main application thread, so the scenario runs in a bounded child of this executable.
@@ -178,17 +230,19 @@ public sealed partial class DesktopGpuTests
         services.FileSystem.GetFileWriter().WriteAllText(existing, "existing recording");
         using var refusedOutput = new FakeMixerOutput();
         using BrowserMixer refusedMixer = BrowserMixer.Create((_, _) => refusedOutput);
-        IPlatformDesktop refused = LinuxDesktop.Create(services.Environment.GetBaseDirectory(), refusedMixer);
+        IPlatformDesktop refused = DesktopRun.Create(LinuxDesktopHost.Create(services.Environment.GetBaseDirectory(), refusedMixer));
 
         Assert.Throws<IOException>(() => refused.Run(FixedApplicationSession.Create(new Uri("http://127.0.0.1/")), existing, 1, services.Clock, Path.Combine(output, "desktop-recording-refused-cache"), 0, TimeSpan.FromSeconds(10)));
 
         Assert.Equal("existing recording", services.FileSystem.GetFileReader().ReadAllText(existing));
         Assert.Equal(0, refusedOutput.Cycles);
-        Assert.Contains("Presented 0 frames", refused.LastFrameStatistics, StringComparison.Ordinal);
+        Assert.Contains("Rendered 0 frames;", refused.LastFrameStatistics, StringComparison.Ordinal);
     }
 
     [Fact]
     [Trait("Category", "GpuHardware")]
+    [Trait(TestStability.Trait, TestStability.Unstable)]
+    [Trait(TestStability.CauseTrait, CefXFreeAllocatorMismatch)]
     public async Task DesktopRecordingCarriesVideoAndBrowserAudioFromTheFirstSample()
     {
         // The desktop's CEF runs on the main application thread, so the scenario runs in a bounded child of this executable.
@@ -202,12 +256,19 @@ public sealed partial class DesktopGpuTests
     private static int Main(string[] args)
     {
         ISystemServices services = SystemServicesBuilder.Real().Build();
+        if (args is [TestStability.UnstableTestsListing])
+        {
+            WriteUnstableTests(services);
+            return 0;
+        }
+
         FixtureChildProcess.Begin(services);
         Action<ISystemServices, string>? scenario = args.Length != 2 ? null : args[0] switch
         {
             CefImportScenario => AssertCefImport,
             DesktopRecordingScenario => AssertDesktopRecording,
             SpeechRecoveryScenario => AssertSpeechRecovery,
+            SoftwareBrowserAudioScenario => AssertSoftwareBrowserAudio,
             _ => null,
         };
         if (scenario is null)
@@ -222,16 +283,31 @@ public sealed partial class DesktopGpuTests
         return 0;
     }
 
+    /// <summary>Writes each <see cref="TestStability.Unstable"/> test of this class with its cause, read from the tests' own traits.</summary>
+    private static void WriteUnstableTests(ISystemServices services)
+    {
+        foreach (System.Reflection.MethodInfo method in typeof(DesktopGpuTests).GetMethods())
+        {
+            Dictionary<string, string> traits = method.GetCustomAttributesData()
+                .Where(attribute => attribute.AttributeType == typeof(TraitAttribute))
+                .ToDictionary(attribute => (string)attribute.ConstructorArguments[0].Value!, attribute => (string)attribute.ConstructorArguments[1].Value!, StringComparer.Ordinal);
+            if (traits.TryGetValue(TestStability.Trait, out string? stability) && string.Equals(stability, TestStability.Unstable, StringComparison.Ordinal))
+            {
+                services.Console.WriteLine(method.DeclaringType!.FullName + "." + method.Name + "\t" + traits[TestStability.CauseTrait]);
+            }
+        }
+    }
+
     private static void AssertCefImport(ISystemServices services, string output)
     {
         // Real CEF offscreen with shared textures: every accelerated frame goes through the published LinuxSharedFrame
         // import (DMA-BUF to EGLImage to an owned GLES texture), and the imported pixels are read back and checked.
         const string html = "<html><body style='margin:0;background:#000'><button onclick=\"this.style.background='lime'\" style='border:0;background:red;width:150px;height:80px'>Click</button></body></html>";
-        using var graphics = LinuxGpuContext.Create(OrbScene.Width, OrbScene.Height);
-        using var importer = new LinuxSharedFrame(graphics);
+        using var graphics = LinuxGpuContext.Create(OrbScene.Width, OrbScene.Height, CallbackFailures.Create());
+        using var importer = LinuxSharedFrame.Create(graphics);
         var stats = new ImportStats();
         FixtureChildProcess.Stage(services, "browser create");
-        IPlatformBrowser browser = CefPlatformBrowser.Create();
+        IPlatformBrowser browser = LinuxChromiumHost.CreateBrowser();
         try
         {
             browser.Start(new Uri("data:text/html," + Uri.EscapeDataString(html)), OrbScene.Width, OrbScene.Height, ImportingFrameSink.Create(services, importer, stats), DelegatingAudioSink.Silent(), Path.Combine(output, "cef-import-cache"), 0);
@@ -255,6 +331,40 @@ public sealed partial class DesktopGpuTests
     }
 
     /// <summary>
+    /// Real CEF on SwiftShader with the Linux browser-audio redirection: a click on the page plays a tone, which Chromium
+    /// opens as a PulseAudio stream; it must reach the browser mixer, whose output pulls it like a device without reaching
+    /// one, and the browser's audio sink. CEF shutdown must leave no redirected stream open, which the browser reports as a
+    /// mixer failure. No accelerated frame arrives on a host without a GBM device, so the click waits for the loaded page.
+    /// </summary>
+    private static void AssertSoftwareBrowserAudio(ISystemServices services, string output)
+    {
+        TimeProvider clock = services.Clock;
+        using var speakers = new FakeMixerOutput();
+        using BrowserMixer mixer = BrowserMixer.Create((_, _) => speakers);
+        mixer.Start(clock);
+        var log = new MixerHarness.SinkLog();
+        IPlatformBrowser browser = LinuxChromiumHost.CreateBrowser(new SoftwareGraphicsChromiumHost(LinuxChromiumHost.CreateHost(), SoftwareGraphicsChromiumHost.SwiftShader), mixer, NoPageSpeech.Instance);
+        var frames = new FrameLog();
+        Action pump = browser.Pump;
+        try
+        {
+            browser.Start(new Uri("data:text/html," + Uri.EscapeDataString(TonePage)), 400, 200, RecordingFrameSink.Create(frames), MixerHarness.LoggingSink.Create(log), Path.Combine(output, "browser-audio-cache"), 0);
+            FixtureChildProcess.Stage(services, "browser started with the audio redirection installed");
+            BrowserAudioScenario.ClickUntilTone(browser, pump, clock, () => browser.IsReady, log, stage => FixtureChildProcess.Stage(services, stage));
+        }
+        finally
+        {
+            BrowserAudioScenario.Close(browser, pump, clock);
+        }
+
+        IReadOnlyList<MixerHarness.SinkLog.Tone> tones = log.Tones();
+        FixtureChildProcess.Stage(services, $"tones heard by the mixer: {string.Join(", ", tones.Select(tone => tone.Hertz.ToString("F0", CultureInfo.InvariantCulture) + " Hz"))}; mixer output cycles {speakers.Cycles}; accelerated frames {frames.Frames}");
+        Assert.NotEmpty(tones);
+        Assert.InRange(tones[0].Hertz, 400, 480);
+        BrowserAudioScenario.AssertEndedCleanly(log, mixer.Core);
+    }
+
+    /// <summary>
     /// The Linux desktop's --record path end to end on the GPU: the compositor's frames go through the hardware encoder and
     /// the browser mixer's drained audio, what the device output plays, goes to the same MP4's audio track. The mixer plays
     /// through a device-free test output, so the runner needs no sound device. The page plays a lead ramp, 2 s of silence,
@@ -266,7 +376,7 @@ public sealed partial class DesktopGpuTests
         string recording = Path.Combine(output, "linux-desktop-recording.mp4");
         using var speakers = new FakeMixerOutput();
         using BrowserMixer mixer = BrowserMixer.Create((_, _) => speakers);
-        IPlatformDesktop desktop = LinuxDesktop.Create(services.Environment.GetBaseDirectory(), mixer);
+        IPlatformDesktop desktop = DesktopRun.Create(LinuxDesktopHost.Create(services.Environment.GetBaseDirectory(), mixer));
         Task<string> ramps = Task.Run(() => StartRampsAsync(services.Clock));
         FixtureChildProcess.Stage(services, "recording run");
         int exit = desktop.Run(FixedApplicationSession.Create(new Uri("data:text/html," + Uri.EscapeDataString(RampPage))), recording, RecordingSeconds, services.Clock, Path.Combine(output, "desktop-recording-cache"), RecordingDebugPort, TimeSpan.FromSeconds(10));
@@ -468,7 +578,7 @@ public sealed partial class DesktopGpuTests
     {
         SKSurface surface = importer.Surface;
         SKRectI bounds = surface.Canvas.DeviceClipBounds;
-        graphics.Skia.Flush(true, true);
+        graphics.Egl.FlushSkiaAndWait();
         var bitmap = new SKBitmap(new SKImageInfo(bounds.Width, bounds.Height, SKColorType.Rgba8888, SKAlphaType.Premul));
         if (!surface.ReadPixels(bitmap.Info, bitmap.GetPixels(), bitmap.RowBytes, 0, 0))
         {
@@ -527,7 +637,7 @@ public sealed partial class DesktopGpuTests
         surface.Canvas.Scale(scale);
         scene.Draw(surface.Canvas, seconds);
         surface.Flush();
-        graphics.Skia.Flush(true, true);
+        graphics.Egl.FlushSkiaAndWait();
         var bitmap = new SKBitmap(new SKImageInfo(size.Width, size.Height, SKColorType.Rgba8888, SKAlphaType.Premul));
         if (!surface.ReadPixels(bitmap.Info, bitmap.GetPixels(), bitmap.RowBytes, 0, 0))
         {
@@ -615,107 +725,4 @@ public sealed partial class DesktopGpuTests
 
         internal static IPlatformBrowserFrameSink Create(ISystemServices services, LinuxSharedFrame importer, ImportStats stats) => RecordingFrameSink.Create(new FrameLog(), new ImportingFrameSink(services, importer, stats).OnAcceleratedFrame);
     }
-
-    /// <summary>One track of an MP4 file, read from its moov box: the handler, media duration and first edit.</summary>
-    private sealed record Mp4Track(string Handler, int Width, int Height, double DurationSeconds, bool StartsWithEmptyEdit, double FirstMediaSeconds)
-    {
-        /// <inheritdoc />
-        public override string ToString() => string.Create(CultureInfo.InvariantCulture, $"{Handler} {Width}x{Height} {DurationSeconds:F3} s, empty first edit {StartsWithEmptyEdit}, media start {FirstMediaSeconds:F3} s");
-
-        /// <summary>Reads every track of a complete MP4 file.</summary>
-        /// <param name="file">The file's bytes.</param>
-        /// <returns>The tracks in file order.</returns>
-        internal static List<Mp4Track> Read(byte[] file)
-        {
-            ReadOnlyMemory<byte> moov = Child(file, "moov") ?? throw new InvalidDataException("The MP4 has no moov box.");
-            var tracks = new List<Mp4Track>();
-            foreach (Mp4Box box in Boxes(moov))
-            {
-                if (!string.Equals(box.Type, "trak", StringComparison.Ordinal))
-                {
-                    continue;
-                }
-
-                ReadOnlyMemory<byte> trak = box.Body;
-
-                // The track header ends with its presentation width and height in 16.16 fixed point.
-                ReadOnlySpan<byte> tkhd = (Child(trak, "tkhd") ?? throw new InvalidDataException("An MP4 track has no header.")).Span;
-                int width = (int)(BinaryPrimitives.ReadUInt32BigEndian(tkhd[^8..]) >> 16);
-                int height = (int)(BinaryPrimitives.ReadUInt32BigEndian(tkhd[^4..]) >> 16);
-                ReadOnlyMemory<byte> mdia = Child(trak, "mdia") ?? throw new InvalidDataException("An MP4 track has no mdia box.");
-                ReadOnlySpan<byte> hdlr = (Child(mdia, "hdlr") ?? throw new InvalidDataException("An MP4 track has no handler.")).Span;
-                ReadOnlySpan<byte> mdhd = (Child(mdia, "mdhd") ?? throw new InvalidDataException("An MP4 track has no media header.")).Span;
-                bool longTimes = mdhd[0] == 1;
-                uint timescale = BinaryPrimitives.ReadUInt32BigEndian(mdhd[(longTimes ? 20 : 12)..]);
-                ulong duration = longTimes ? BinaryPrimitives.ReadUInt64BigEndian(mdhd[24..]) : BinaryPrimitives.ReadUInt32BigEndian(mdhd[16..]);
-                bool emptyEdit = false;
-                long firstMedia = 0;
-                if (Child(trak, "edts") is { } edts && Child(edts, "elst") is { } elstBox)
-                {
-                    ReadOnlySpan<byte> elst = elstBox.Span;
-                    bool longEntries = elst[0] == 1;
-                    uint entries = BinaryPrimitives.ReadUInt32BigEndian(elst[4..]);
-                    if (entries > 0)
-                    {
-                        // The movie-timescale segment duration comes first, then the media start; -1 is an empty edit.
-                        firstMedia = longEntries ? BinaryPrimitives.ReadInt64BigEndian(elst[16..]) : BinaryPrimitives.ReadInt32BigEndian(elst[12..]);
-                        emptyEdit = firstMedia == -1;
-                    }
-                }
-
-                string handler = Encoding.ASCII.GetString(hdlr.Slice(8, 4));
-                tracks.Add(new Mp4Track(handler, width, height, duration / (double)timescale, emptyEdit, emptyEdit ? 0 : firstMedia / (double)timescale));
-            }
-
-            return tracks;
-        }
-
-        private static ReadOnlyMemory<byte>? Child(ReadOnlyMemory<byte> parent, string type)
-        {
-            foreach (Mp4Box box in Boxes(parent))
-            {
-                if (string.Equals(box.Type, type, StringComparison.Ordinal))
-                {
-                    return box.Body;
-                }
-            }
-
-            return null;
-        }
-
-        private static List<Mp4Box> Boxes(ReadOnlyMemory<byte> data)
-        {
-            var boxes = new List<Mp4Box>();
-            int offset = 0;
-            while (offset + 8 <= data.Length)
-            {
-                ReadOnlySpan<byte> header = data.Span[offset..];
-                long size = BinaryPrimitives.ReadUInt32BigEndian(header);
-                string type = Encoding.ASCII.GetString(header.Slice(4, 4));
-                int headerLength = 8;
-                if (size == 1)
-                {
-                    size = checked((long)BinaryPrimitives.ReadUInt64BigEndian(header[8..]));
-                    headerLength = 16;
-                }
-                else if (size == 0)
-                {
-                    size = data.Length - offset;
-                }
-
-                if (size < headerLength || offset + size > data.Length)
-                {
-                    throw new InvalidDataException("The MP4 has a truncated " + type + " box.");
-                }
-
-                boxes.Add(new Mp4Box(type, data.Slice(offset + headerLength, (int)size - headerLength)));
-                offset += (int)size;
-            }
-
-            return boxes;
-        }
-    }
-
-    /// <summary>One MP4 box: its four-character type and its body after the header.</summary>
-    private sealed record Mp4Box(string Type, ReadOnlyMemory<byte> Body);
 }

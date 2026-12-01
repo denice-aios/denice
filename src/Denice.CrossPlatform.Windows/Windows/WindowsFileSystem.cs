@@ -137,13 +137,13 @@ internal sealed partial class WindowsFileSystem : PlatformFileSystemBase, IPlatf
     {
         // Opened as Rust's OpenOptions::new().create(true).write(true) opens it (OPEN_ALWAYS, all sharing allowed), so
         // only the LockFileEx lock below decides who holds it.
-        SafeFileHandle handle = WindowsNativeMethods.CreateFile(
+        SafeFileHandle handle = CreateFile(
             lockPath,
-            WindowsNativeMethods.GenericWrite,
-            WindowsNativeMethods.FileShareReadWriteDelete,
+            GenericWrite,
+            FileShareReadWriteDelete,
             IntPtr.Zero,
-            WindowsNativeMethods.OpenAlways,
-            WindowsNativeMethods.FileAttributeNormal,
+            OpenAlways,
+            FileAttributeNormal,
             IntPtr.Zero);
         if (handle.IsInvalid)
         {
@@ -160,7 +160,7 @@ internal sealed partial class WindowsFileSystem : PlatformFileSystemBase, IPlatf
 
         int error = Marshal.GetLastPInvokeError();
         handle.Dispose();
-        return error == WindowsNativeMethods.ErrorLockViolation
+        return error == ErrorLockViolation
             ? null
             : throw new IOException($"Cannot lock '{lockPath}' (Win32 error {error}).");
     }
@@ -180,9 +180,9 @@ internal sealed partial class WindowsFileSystem : PlatformFileSystemBase, IPlatf
     private static bool LockWholeFile(SafeFileHandle handle)
     {
         var overlapped = default(Overlapped);
-        return WindowsNativeMethods.LockFileEx(
+        return LockFileEx(
             handle,
-            WindowsNativeMethods.LockfileExclusiveLock | WindowsNativeMethods.LockfileFailImmediately,
+            LockfileExclusiveLock | LockfileFailImmediately,
             0,
             uint.MaxValue,
             uint.MaxValue,
@@ -197,13 +197,13 @@ internal sealed partial class WindowsFileSystem : PlatformFileSystemBase, IPlatf
     {
         caseSensitive = false;
 
-        using SafeFileHandle handle = WindowsNativeMethods.CreateFile(
+        using SafeFileHandle handle = CreateFile(
             path,
-            WindowsNativeMethods.FileReadAttributes,
-            WindowsNativeMethods.FileShareReadWriteDelete,
+            FileReadAttributes,
+            FileShareReadWriteDelete,
             IntPtr.Zero,
-            WindowsNativeMethods.OpenExisting,
-            WindowsNativeMethods.FileFlagBackupSemantics,
+            OpenExisting,
+            FileFlagBackupSemantics,
             IntPtr.Zero);
 
         if (handle.IsInvalid)
@@ -211,16 +211,16 @@ internal sealed partial class WindowsFileSystem : PlatformFileSystemBase, IPlatf
             return false;
         }
 
-        if (!WindowsNativeMethods.GetFileInformationByHandleEx(
+        if (!GetFileInformationByHandleEx(
                 handle,
-                WindowsNativeMethods.FileCaseSensitiveInfo,
+                FileCaseSensitiveInfo,
                 out uint flags,
                 sizeof(uint)))
         {
             return false;
         }
 
-        caseSensitive = (flags & WindowsNativeMethods.FileCsFlagCaseSensitiveDir) != 0;
+        caseSensitive = (flags & FileCsFlagCaseSensitiveDir) != 0;
         return true;
     }
 
@@ -242,9 +242,9 @@ internal sealed partial class WindowsFileSystem : PlatformFileSystemBase, IPlatf
         byte[] reparseData = BuildSymbolicLinkReparseData(relativeTarget);
         using SafeFileHandle handle = OpenLinkForReparseWrite(linkPath);
 
-        if (!WindowsNativeMethods.DeviceIoControl(
+        if (!DeviceIoControl(
                 handle,
-                WindowsNativeMethods.FsctlSetReparsePoint,
+                FsctlSetReparsePoint,
                 reparseData,
                 (uint)reparseData.Length,
                 outBuffer: null,
@@ -262,13 +262,13 @@ internal sealed partial class WindowsFileSystem : PlatformFileSystemBase, IPlatf
 
     private static SafeFileHandle OpenLinkForReparseWrite(string linkPath)
     {
-        SafeFileHandle handle = WindowsNativeMethods.CreateFile(
+        SafeFileHandle handle = CreateFile(
             linkPath,
-            WindowsNativeMethods.GenericWrite,
-            WindowsNativeMethods.FileShareReadWriteDelete,
+            GenericWrite,
+            FileShareReadWriteDelete,
             IntPtr.Zero,
-            WindowsNativeMethods.OpenExisting,
-            WindowsNativeMethods.FileFlagBackupSemantics | WindowsNativeMethods.FileFlagOpenReparsePoint,
+            OpenExisting,
+            FileFlagBackupSemantics | FileFlagOpenReparsePoint,
             IntPtr.Zero);
 
         if (handle.IsInvalid)

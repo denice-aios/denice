@@ -1,13 +1,14 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
-using System.Runtime.InteropServices;
 using Denice.CrossPlatform.MacOS.Hardware.Recording;
+using Denice.CrossPlatform.MacOS.Native;
+using Denice.Desktop.Recording;
 
 namespace Denice.CrossPlatform.MacOS.Recording;
 
 /// <summary>
 /// The MP4's AAC track: it turns the recorder's PCM blocks into Core Media sample buffers and appends them to the writer's
-/// AAC input. The recorder's shared <see cref="Denice.CrossPlatform.Recording.AudioTrack"/> copies the browser's sole
+/// AAC input. The recorder's shared <see cref="AudioTrack"/> copies the browser's sole
 /// output stream into it. The AVFoundation input itself belongs to the hardware writer (<see cref="IAudioInput"/>, DN0104).
 /// </summary>
 internal sealed class RecordedAudio : IEncodedAudioInput
@@ -15,22 +16,23 @@ internal sealed class RecordedAudio : IEncodedAudioInput
     private const int SampleRate = 48000;
     private const int Channels = 2;
     private const int BitRate = 128000;
+    private static readonly ICoreMedia Media = CoreMedia.Shared;
     private readonly IAudioInput _input;
-    private MediaHandle? _description;
+    private RetainedObject? _description;
     private bool _disposed;
 
     private RecordedAudio(IVideoWriter writer)
     {
         _input = writer.AddAudioInput(SampleRate, Channels, BitRate);
-        var format = new AudioStreamFormat(SampleRate, Channels);
-        int status = AudioNative.CMAudioFormatDescriptionCreate(0, in format, 0, 0, 0, 0, 0, out nint description);
+        int status = Media.CreatePcmFormat(SampleRate, Channels, out RetainedObject description);
         if (status != 0)
         {
+            description.Dispose();
             _input.Dispose();
             Check(status);
         }
 
-        _description = MediaHandle.Own(description, coreFoundation: true);
+        _description = description;
     }
 
     /// <inheritdoc />
@@ -66,44 +68,20 @@ internal sealed class RecordedAudio : IEncodedAudioInput
     {
         if (status != 0)
         {
-            throw new IOException($"Core Media audio recording failed: {status}.");
+            throw new RecordingException($"Core Media audio recording failed: {status}.");
         }
     }
 
     private void Encode(float[] interleaved, int frames, long samplePosition)
     {
-        nuint bytes = checked((nuint)frames * 8);
-        Check(AudioNative.CMBlockBufferCreateWithMemoryBlock(0, 0, bytes, 0, 0, 0, bytes, 1, out nint block));
-        try
+        int status = Media.CreatePcmSampleBuffer(_description!, interleaved.AsSpan(0, checked(frames * Channels)), Channels, samplePosition, SampleRate, out RetainedObject sampleBuffer);
+        using (sampleBuffer)
         {
-            GCHandle pinned = GCHandle.Alloc(interleaved, GCHandleType.Pinned);
-            try
+            Check(status);
+            if (!_input.Append(sampleBuffer))
             {
-                Check(AudioNative.CMBlockBufferReplaceDataBytes(pinned.AddrOfPinnedObject(), block, 0, bytes));
+                throw new RecordingException("Cannot append recorded audio sample.");
             }
-            finally
-            {
-                pinned.Free();
-            }
-
-            var timing = new AudioSampleTiming(samplePosition, SampleRate);
-            nuint sampleSize = 8;
-            Check(AudioNative.CMSampleBufferCreateReady(0, block, _description!, frames, 1, in timing, 1, in sampleSize, out nint sampleBuffer));
-            try
-            {
-                if (!_input.Append(sampleBuffer))
-                {
-                    throw new IOException("Cannot append recorded audio sample.");
-                }
-            }
-            finally
-            {
-                RecordingNative.CFRelease(sampleBuffer);
-            }
-        }
-        finally
-        {
-            RecordingNative.CFRelease(block);
         }
     }
 }

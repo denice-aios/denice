@@ -1,12 +1,12 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
-using System.Diagnostics.CodeAnalysis;
+using System.Runtime.InteropServices;
 using Denice.Abstractions.Contracts;
-using Denice.CrossPlatform.Recording;
+using Denice.CrossPlatform.Windows.Hardware.Recording;
 using Denice.CrossPlatform.Windows.Recording;
+using Denice.Desktop.Recording;
 using Denice.TestHelpers;
 using Microsoft.Extensions.Time.Testing;
-using Vortice.MediaFoundation;
 using Xunit;
 
 namespace Denice.CrossPlatform.Tests;
@@ -14,10 +14,10 @@ namespace Denice.CrossPlatform.Tests;
 /// <summary>
 /// The Windows recorder's AAC track (production-audio-core) through Media Foundation's own encoder, on every Windows test
 /// leg with no graphics adapter: an audio-only MP4 is written through the same track creation and sample writes the
-/// recorder uses, with the shared audio track over the Windows track input, and decoded again.
+/// recorder uses (the hardware assembly's sink writer, without a GPU video input), with the shared audio track over the
+/// Windows track input, and decoded again.
 /// </summary>
-[SuppressMessage("Security", "S6640", Justification = "Recorded audio is handed over as planar float pointers, as the mixer does.")]
-public sealed unsafe class WindowsRecorderAudioTests
+public sealed class WindowsRecorderAudioTests
 {
     private const int Rate = RecordingAudioTimeline.SampleRate;
 
@@ -31,10 +31,10 @@ public sealed unsafe class WindowsRecorderAudioTests
 
         using (MfNative.Session session = MfNative.OpenSession())
         {
-            using IMFSinkWriter writer = MediaFactory.MFCreateSinkWriterFromURL(path, null!, null!);
-            int stream = WindowsVideoRecorder.AddAudioStream(writer);
+            using ISinkWriter writer = SinkWriter.CreateForAudio(path);
+            int stream = WindowsVideoEncoder.AddAudioStream(writer);
             writer.BeginWriting();
-            var input = WindowsAudioInput.Create((samples, frames, position) => WindowsVideoRecorder.WriteAudioSamples(writer, stream, samples, frames, position), () => writer.NotifyEndOfSegment(stream));
+            var input = WindowsAudioInput.Create((samples, frames, position) => WindowsVideoEncoder.WriteAudioSamples(writer, stream, samples, frames, position), () => writer.EndSegment(stream));
             var track = AudioTrack.Create(input, new FakeTimeProvider());
 
             // Half a second of known silence, then half a second of a 0.5 full-scale 1 kHz tone in 10 ms packets.
@@ -46,7 +46,7 @@ public sealed unsafe class WindowsRecorderAudioTests
 
             track.Finish();
             Assert.Equal(Rate, track.WrittenPosition);
-            writer.Finalize();
+            writer.FinalizeFile();
         }
 
         short[] decoded = Decode(path);
@@ -66,18 +66,18 @@ public sealed unsafe class WindowsRecorderAudioTests
         string path = Path.Combine(directory, services.Random.NewGuid().ToString("N") + ".mp4");
 
         using MfNative.Session session = MfNative.OpenSession();
-        using IMFSinkWriter writer = MediaFactory.MFCreateSinkWriterFromURL(path, null!, null!);
-        _ = WindowsVideoRecorder.AddAudioStream(writer);
+        using ISinkWriter writer = SinkWriter.CreateForAudio(path);
+        _ = WindowsVideoEncoder.AddAudioStream(writer);
         writer.BeginWriting();
 
         // A sink writer that is already writing takes no new stream (MF_E_INVALIDREQUEST).
-        IOException failure = Assert.Throws<IOException>(() => WindowsVideoRecorder.AddAudioStream(writer));
+        RecordingException failure = Assert.Throws<RecordingException>(() => WindowsVideoEncoder.AddAudioStream(writer));
         Assert.StartsWith("Recording could not start: Media Foundation could not create the AAC audio track (48 kHz stereo): ", failure.Message, StringComparison.Ordinal);
-        Assert.Throws<ArgumentNullException>(() => WindowsVideoRecorder.AddAudioStream(null!));
+        Assert.Throws<ArgumentNullException>(() => WindowsVideoEncoder.AddAudioStream(null!));
     }
 
     [Fact]
-    public void AudioTheEncoderRejectsIsAnIOException()
+    public void AudioTheEncoderRejectsIsARecordingException()
     {
         ISystemServices services = SystemServicesBuilder.Real().Build();
         string directory = Path.Combine(services.Environment.GetBaseDirectory(), "recorder-audio-fixture");
@@ -85,11 +85,11 @@ public sealed unsafe class WindowsRecorderAudioTests
         string path = Path.Combine(directory, services.Random.NewGuid().ToString("N") + ".mp4");
 
         using MfNative.Session session = MfNative.OpenSession();
-        using IMFSinkWriter writer = MediaFactory.MFCreateSinkWriterFromURL(path, null!, null!);
-        int stream = WindowsVideoRecorder.AddAudioStream(writer);
+        using ISinkWriter writer = SinkWriter.CreateForAudio(path);
+        int stream = WindowsVideoEncoder.AddAudioStream(writer);
 
         // Samples before BeginWriting are refused by the sink writer.
-        IOException failure = Assert.Throws<IOException>(() => WindowsVideoRecorder.WriteAudioSamples(writer, stream, new short[960], 480, 0));
+        RecordingException failure = Assert.Throws<RecordingException>(() => WindowsVideoEncoder.WriteAudioSamples(writer, stream, new short[960], 480, 0));
         Assert.StartsWith("Media Foundation rejected recorded audio: ", failure.Message, StringComparison.Ordinal);
     }
 
@@ -101,44 +101,24 @@ public sealed unsafe class WindowsRecorderAudioTests
             samples[frame] = 0.5f * MathF.Sin(2 * MathF.PI * 1000 * (position + frame) / Rate);
         }
 
-        fixed (float* data = samples)
-        {
-            nint* planes = stackalloc nint[2] { (nint)data, (nint)data };
-            track.Append((nint)planes, 2, frames, Rate, new RecordingAudioTimeline.Placement(position, 0));
-        }
+        track.Append([.. samples, .. samples], 2, frames, Rate, new RecordingAudioTimeline.Placement(position, 0));
     }
 
     private static short[] Decode(string path)
     {
         using MfNative.Session session = MfNative.OpenSession();
-        using IMFSourceReader reader = MediaFactory.MFCreateSourceReaderFromURL(path, null!);
-        using IMFMediaType type = MediaFactory.MFCreateMediaType();
-        type.Set(MediaTypeAttributeKeys.MajorType, MediaTypeGuids.Audio).CheckError();
-        type.Set(MediaTypeAttributeKeys.Subtype, AudioFormatGuids.Pcm).CheckError();
-        type.Set(MediaTypeAttributeKeys.AudioBitsPerSample, 16u).CheckError();
-        reader.SetCurrentMediaType(SourceReaderIndex.FirstAudioStream, type);
-        using IMFMediaType actual = reader.GetCurrentMediaType(SourceReaderIndex.FirstAudioStream);
-        Assert.Equal((uint)Rate, actual.GetUInt32(MediaTypeAttributeKeys.AudioSamplesPerSecond));
-        Assert.Equal(2u, actual.GetUInt32(MediaTypeAttributeKeys.AudioNumChannels));
+        using IMediaReader reader = MediaReader.Open(path);
+        Assert.Equal(new DecodedAudioFormat(Rate, 2), reader.DecodeAudioAsPcm16());
         var decoded = new List<short>();
         for (int reads = 0; reads < 1000; reads++)
         {
-            using IMFSample? sample = reader.ReadSample(SourceReaderIndex.FirstAudioStream, SourceReaderControlFlag.None, out _, out SourceReaderFlag flags, out _);
-            if (sample is not null)
+            DecodedSample sample = reader.ReadAudio();
+            if (sample.Data is { } bytes)
             {
-                using IMFMediaBuffer buffer = sample.ConvertToContiguousBuffer();
-                buffer.Lock(out nint data, out _, out int length);
-                try
-                {
-                    decoded.AddRange(new ReadOnlySpan<short>((void*)data, length / 2).ToArray());
-                }
-                finally
-                {
-                    buffer.Unlock();
-                }
+                decoded.AddRange(MemoryMarshal.Cast<byte, short>(bytes).ToArray());
             }
 
-            if (flags.HasFlag(SourceReaderFlag.EndOfStream))
+            if (sample.EndOfStream)
             {
                 return [.. decoded];
             }

@@ -1,7 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using Denice.CrossPlatform.Linux.Recording;
-using Denice.CrossPlatform.Recording;
+using Denice.Desktop.Recording;
 using Xunit;
 
 namespace Denice.CrossPlatform.Tests;
@@ -61,14 +61,4 @@ public sealed class RecordingAudioBranchTests
         Assert.Equal(RecordingAudioBranch.Nanoseconds(position), total);
         Assert.Throws<ArgumentOutOfRangeException>(() => RecordingAudioBranch.Nanoseconds(-1));
     }
-
-    [Theory]
-    [InlineData(0UL, 0L)]
-    [InlineData(20_833UL, 0L)]
-    [InlineData(20_834UL, 1L)]
-    [InlineData(2_000_000_000UL, 96_000L)]
-    [InlineData(3_600_000_000_000UL, 172_800_000L)]
-    [InlineData(360_000_000_000_000UL, 17_280_000_000L)]
-    public void SamplePosition_IsTheFirstSampleAtAVideoTimestamp(ulong nanoseconds, long expected) =>
-        Assert.Equal(expected, RecordingAudioBranch.SamplePosition(nanoseconds));
 }

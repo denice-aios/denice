@@ -1,6 +1,5 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
-using System.Diagnostics.CodeAnalysis;
 using System.Runtime.InteropServices.Marshalling;
 using Denice.CrossPlatform.Windows.Browser;
 
@@ -8,8 +7,7 @@ namespace Denice.CrossPlatform.Tests;
 
 /// <summary>A managed device enumerator whose default render endpoint is created on demand.</summary>
 [GeneratedComClass]
-[SuppressMessage("Security", "S6640", Justification = "Test fake of a COM interface with unmanaged out pointers.")]
-internal sealed unsafe partial class FakeEnumerator : IMMDeviceEnumerator
+internal sealed partial class FakeEnumerator : IMMDeviceEnumerator
 {
     private readonly Dictionary<string, FakeEndpoint> _devices = new(StringComparer.Ordinal);
     private int _defaultCalls;
@@ -31,36 +29,36 @@ internal sealed unsafe partial class FakeEnumerator : IMMDeviceEnumerator
     internal int Unregistered { get; private set; }
 
     /// <inheritdoc />
-    public int EnumAudioEndpoints(int flow, uint stateMask, nint* devices)
+    public int EnumAudioEndpoints(int flow, uint stateMask, out nint devices)
     {
-        *devices = 0;
+        devices = 0;
         return EnumStatus;
     }
 
     /// <inheritdoc />
-    public int GetDefaultAudioEndpoint(int flow, int role, nint* endpoint)
+    public int GetDefaultAudioEndpoint(int flow, int role, out nint endpoint)
     {
         _ = Interlocked.Increment(ref _defaultCalls);
         if (Default is not { } create)
         {
-            *endpoint = 0;
+            endpoint = 0;
             return ComNative.NotFound;
         }
 
-        *endpoint = ComNative.Expose(create(flow), typeof(IMMDevice).GUID);
+        endpoint = ComNative.Com.Expose(create(flow), typeof(IMMDevice).GUID);
         return ComNative.Ok;
     }
 
     /// <inheritdoc />
-    public int GetDevice(nint id, nint* device)
+    public int GetDevice(nint id, out nint device)
     {
-        if (_devices.TryGetValue(new string((char*)id), out FakeEndpoint? found))
+        if (_devices.TryGetValue(ComNative.Com.ReadString(id), out FakeEndpoint? found))
         {
-            *device = ComNative.Expose(found, typeof(IMMDevice).GUID);
+            device = ComNative.Com.Expose(found, typeof(IMMDevice).GUID);
             return ComNative.Ok;
         }
 
-        *device = 0;
+        device = 0;
         return ComNative.NotFound;
     }
 

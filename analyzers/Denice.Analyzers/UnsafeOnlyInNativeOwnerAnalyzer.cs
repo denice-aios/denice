@@ -14,7 +14,7 @@ namespace Denice.Analyzers;
 /// anywhere else: an <c>unsafe</c> modifier or block, a pointer or function-pointer type, a <c>fixed</c> statement, and an
 /// address-of expression. <c>AllowUnsafeBlocks</c> cannot be confined further, because the LibraryImport generator needs it
 /// wherever imports are declared; this rule is the real confinement. Generated code (the LibraryImport stubs) is not
-/// analyzed. The rule applies wherever <see cref="NativeOwnerRollout"/> enforces the native owner table.
+/// analyzed. The rule applies in every assembly.
 /// </summary>
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class UnsafeOnlyInNativeOwnerAnalyzer : DiagnosticAnalyzer
@@ -111,11 +111,6 @@ public sealed class UnsafeOnlyInNativeOwnerAnalyzer : DiagnosticAnalyzer
 
     private void OnCompilationStart(CompilationStartAnalysisContext context)
     {
-        if (!NativeOwnerRollout.IsEnforcedIn(context.Compilation))
-        {
-            return;
-        }
-
         bool nativeAssembly = CrossPlatformBoundary.IsNativeAssembly(context.Compilation.AssemblyName);
         context.RegisterSyntaxNodeAction(node => AnalyzeConstruct(node, nativeAssembly), UnsafeConstructs);
         context.RegisterSyntaxNodeAction(node => AnalyzeModifier(node, nativeAssembly), ModifiedDeclarations);

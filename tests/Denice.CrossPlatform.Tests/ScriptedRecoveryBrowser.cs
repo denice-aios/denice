@@ -1,11 +1,11 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
-using Denice.Abstractions.Contracts;
+using Denice.Desktop.Browser;
 
 namespace Denice.CrossPlatform.Tests;
 
 /// <summary>A browser whose load results come from a <see cref="RecoveryScript"/>.</summary>
-public sealed class ScriptedRecoveryBrowser : IPlatformBrowser
+internal sealed class ScriptedRecoveryBrowser : IPlatformBrowser
 {
     private readonly RecoveryScript script;
 

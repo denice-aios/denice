@@ -1,7 +1,9 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using Denice.Abstractions.Contracts;
-using Denice.CrossPlatform.Browser;
+using Denice.Desktop;
+using Denice.Desktop.Audio;
+using Denice.Desktop.Browser;
 
 namespace Denice.CrossPlatform.Linux.Browser;
 
@@ -12,7 +14,7 @@ namespace Denice.CrossPlatform.Linux.Browser;
 /// --load-extension; after the browser has shut down, <see cref="Stop"/> detaches it, closing its connections. A failure to
 /// start leaves the run without page speech, as with no engine, and is reported as the run's audio error.
 /// </summary>
-internal sealed class PageSpeech
+internal sealed class PageSpeech : IPageSpeech
 {
     private readonly ISpeechEngine _engine;
     private readonly MixerCore _mixer;
@@ -45,13 +47,13 @@ internal sealed class PageSpeech
         _observer = observer;
     }
 
-    /// <summary>Gets the bundled extension's directory while page speech is attached, or null.</summary>
-    internal string? ExtensionDirectory { get; private set; }
+    /// <inheritdoc />
+    public string? ExtensionDirectory { get; private set; }
 
     /// <summary>Attaches the speech bridge to the application session; call after the mixer starts, before the browser starts.</summary>
     /// <param name="application">The application session whose server serves the bridge.</param>
     /// <param name="clock">The injected clock, the mixer's host time base.</param>
-    internal void Start(IApplicationSession application, TimeProvider clock)
+    public void Start(IApplicationSession application, TimeProvider clock)
     {
         ArgumentNullException.ThrowIfNull(application);
         ArgumentNullException.ThrowIfNull(clock);
@@ -62,7 +64,7 @@ internal sealed class PageSpeech
 
         if (_engine.Voices.Count == 0)
         {
-            _mixer.Fail("Linux page speech unavailable: the speech engine offers no voices.");
+            Unavailable("the speech engine offers no voices.");
             return;
         }
 
@@ -71,7 +73,7 @@ internal sealed class PageSpeech
             .FirstOrDefault(file => !reader.Exists(Path.Combine(_bundled, file)));
         if (missing is not null)
         {
-            _mixer.Fail($"Linux page speech unavailable: the bundled speech extension has no {missing} in {_bundled}.");
+            Unavailable($"the bundled speech extension has no {missing} in {_bundled}.");
             return;
         }
 
@@ -82,7 +84,7 @@ internal sealed class PageSpeech
         }
         catch (InvalidOperationException error)
         {
-            _mixer.Fail("Linux page speech unavailable: " + error.Message);
+            Unavailable(error.Message, error);
             return;
         }
 
@@ -91,7 +93,7 @@ internal sealed class PageSpeech
     }
 
     /// <summary>Ends page speech after the browser has shut down: the bridge is detached, the current utterance stops and the engine is released.</summary>
-    internal void Stop()
+    public void Stop()
     {
         _attachment?.Dispose();
         _attachment = null;
@@ -99,5 +101,11 @@ internal sealed class PageSpeech
         _bridge = null;
         ExtensionDirectory = null;
         _engine.Dispose();
+    }
+
+    private void Unavailable(string reason, Exception? cause = null)
+    {
+        string message = "Linux page speech unavailable: " + reason;
+        _ = _mixer.Failures.Record(CallbackSites.SpeechHook, cause is null ? new RedirectionException(message) : new RedirectionException(message, cause));
     }
 }

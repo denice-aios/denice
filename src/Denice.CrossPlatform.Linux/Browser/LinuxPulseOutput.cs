@@ -1,7 +1,8 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
-using System.Runtime.InteropServices;
-using Denice.CrossPlatform.Browser;
+using Denice.CrossPlatform.Linux.Native;
+using Denice.Desktop;
+using Denice.Desktop.Audio;
 
 namespace Denice.CrossPlatform.Linux.Browser;
 
@@ -10,17 +11,16 @@ namespace Denice.CrossPlatform.Linux.Browser;
 /// sink, through DENICE's own libpulse imports and threaded mainloop. Each server write request is one or more mixer
 /// cycles of at most <see cref="MixerCore.MaximumCycleFrames"/> frames.
 /// </summary>
-[System.Diagnostics.CodeAnalysis.SuppressMessage("Security", "S6640", Justification = "Browser audio redirection: libpulse write callbacks exchange unmanaged buffers.")]
-[System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1031", Justification = "A managed exception must not cross the libpulse callback; the render records its own failures.")]
-internal sealed unsafe class LinuxPulseOutput : IMixerOutput
+internal sealed class LinuxPulseOutput : IMixerOutput, IPulseStreamWriter
 {
+    private const int FrameBytes = 2 * sizeof(float);
+    private static readonly IPulseAudio Pulse = PulseAudio.Shared;
     private readonly float[] _left = new float[MixerCore.MaximumCycleFrames];
     private readonly float[] _right = new float[MixerCore.MaximumCycleFrames];
     private PulseConnection? _connection;
     private bool _started;
     private IMixerRender? _render;
     private TimeProvider? _clock;
-    private GCHandle _self;
     private nint _stream;
     private long _cycles;
 
@@ -44,13 +44,12 @@ internal sealed unsafe class LinuxPulseOutput : IMixerOutput
         _started = true;
         _render = render;
         _clock = clock;
-        _self = GCHandle.Alloc(this);
         connection.Locked(() =>
         {
             _stream = connection.NewStream("DENICE browser mix", 2);
-            PulseNative.StreamSetWriteCallback(_stream, (nint)(delegate* unmanaged<nint, nuint, nint, void>)&WriteRequested, GCHandle.ToIntPtr(_self));
-            var attributes = new PulseNative.BufferAttributes { MaximumLength = uint.MaxValue, TargetLength = 960 * 8, Prebuffer = uint.MaxValue, MinimumRequest = 240 * 8, FragmentSize = uint.MaxValue };
-            if (PulseNative.StreamConnectPlayback(_stream, 0, &attributes, PulseNative.AdjustLatency, 0, 0) < 0)
+            Pulse.StreamSetWriter(_stream, this);
+            var attributes = new PulseBufferAttributes { MaximumLength = uint.MaxValue, TargetLength = 960 * 8, Prebuffer = uint.MaxValue, MinimumRequest = 240 * 8, FragmentSize = uint.MaxValue };
+            if (Pulse.StreamConnectPlayback(_stream, in attributes, PulseNative.AdjustLatency) < 0)
             {
                 throw new InvalidOperationException("DENICE's mixer stream could not connect to the default sink.");
             }
@@ -59,14 +58,14 @@ internal sealed unsafe class LinuxPulseOutput : IMixerOutput
         connection.WaitUntil(
             () =>
             {
-                state = PulseNative.StreamGetState(_stream);
+                state = Pulse.StreamGetState(_stream);
                 return state is PulseNative.StreamReady or 3;
             },
             clock,
             "the mixer stream");
         if (state != PulseNative.StreamReady)
         {
-            throw new InvalidOperationException($"DENICE's mixer stream failed (state {state}, context error {PulseNative.ContextErrno(connection.Context)}).");
+            throw new InvalidOperationException($"DENICE's mixer stream failed (state {state}, context error {Pulse.ContextErrno(connection.Context)}).");
         }
 
         MixerOutputStart.WaitForFirstCycle(() => Cycles, clock);
@@ -85,8 +84,8 @@ internal sealed unsafe class LinuxPulseOutput : IMixerOutput
         {
             connection.Locked(() =>
             {
-                _ = PulseNative.StreamDisconnect(_stream);
-                PulseNative.StreamUnref(_stream);
+                _ = Pulse.StreamDisconnect(_stream);
+                Pulse.StreamUnref(_stream);
             });
         }
 
@@ -96,57 +95,53 @@ internal sealed unsafe class LinuxPulseOutput : IMixerOutput
     }
 
     /// <inheritdoc />
-    public void Dispose()
-    {
-        Stop();
-        if (_self.IsAllocated)
-        {
-            _self.Free();
-        }
-    }
+    public void Dispose() => Stop();
 
-    [UnmanagedCallersOnly]
-    private static void WriteRequested(nint stream, nuint bytes, nint userdata)
+    /// <inheritdoc />
+    public void WriteRequested(nint stream, int bytes)
     {
+        if (_render is not { } render)
+        {
+            return;
+        }
+
         try
         {
-            if (GCHandle.FromIntPtr(userdata).Target is LinuxPulseOutput output)
+            // Each chunk is one mixer cycle of at most MaximumCycleFrames frames, rendered into the server's own buffer.
+            for (int frames = bytes / FrameBytes; frames > 0;)
             {
-                output.Fill(stream, (int)bytes / 8);
+                int written = Pulse.StreamWriteInterleaved(stream, Math.Min(frames, MixerCore.MaximumCycleFrames) * FrameBytes, this);
+                if (written <= 0)
+                {
+                    return;
+                }
+
+                _ = Interlocked.Increment(ref _cycles);
+                frames -= written / FrameBytes;
             }
         }
-        catch (Exception error)
+        catch (Exception error) when (render.Failures.Record(CallbackSites.MixerRender, error))
         {
-            // The render records its own failures; anything else is noted where the proof's trace is compiled.
-            AudioTrace.Note("FAILED mixer output write: " + error.Message);
+            // Recorded for the main thread: a managed exception must not cross the libpulse callback.
         }
     }
 
-    private void Fill(nint stream, int frames)
+    /// <inheritdoc />
+    public void Fill(Span<float> interleaved)
     {
-        while (frames > 0 && _render is { } render && _clock is { } clock)
+        if (_render is not { } render || _clock is not { } clock)
         {
-            int chunk = Math.Min(frames, MixerCore.MaximumCycleFrames);
-            nint data;
-            nuint size = (nuint)(chunk * 8);
-            if (PulseNative.StreamBeginWrite(stream, &data, &size) < 0 || data == 0)
-            {
-                return;
-            }
+            interleaved.Clear();
+            return;
+        }
 
-            chunk = (int)size / 8;
-            long host = (long)(clock.GetTimestamp() * (1_000_000_000.0 / clock.TimestampFrequency));
-            render.RenderCycle(_left.AsSpan(0, chunk), _right.AsSpan(0, chunk), host);
-            float* samples = (float*)data;
-            for (int frame = 0; frame < chunk; frame++)
-            {
-                samples[2 * frame] = _left[frame];
-                samples[(2 * frame) + 1] = _right[frame];
-            }
-
-            _ = PulseNative.StreamWrite(stream, data, (nuint)(chunk * 8), 0, 0, 0);
-            _ = Interlocked.Increment(ref _cycles);
-            frames -= chunk;
+        int chunk = Math.Min(interleaved.Length / 2, MixerCore.MaximumCycleFrames);
+        long host = (long)(clock.GetTimestamp() * (1_000_000_000.0 / clock.TimestampFrequency));
+        render.RenderCycle(_left.AsSpan(0, chunk), _right.AsSpan(0, chunk), host);
+        for (int frame = 0; frame < chunk; frame++)
+        {
+            interleaved[2 * frame] = _left[frame];
+            interleaved[(2 * frame) + 1] = _right[frame];
         }
     }
 }

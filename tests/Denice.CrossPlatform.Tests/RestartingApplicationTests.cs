@@ -3,6 +3,7 @@
 using System.Net;
 using Denice.Abstractions.Contracts;
 using Denice.CrossPlatform.Linux.Browser;
+using Denice.Desktop.Audio;
 using Denice.TestHelpers;
 using Xunit;
 
@@ -18,7 +19,7 @@ public sealed class RestartingApplicationTests
         var application = RestartingApplication.Create(services.Clock);
         IApplicationSession session = application.Session;
         using var engine = new StubSpeechEngine();
-        var bridge = new SpeechBridge(engine, new Browser.MixerCore(), services.Clock, null);
+        var bridge = new SpeechBridge(engine, new MixerCore(), services.Clock, null);
         using var http = new HttpClient();
         try
         {

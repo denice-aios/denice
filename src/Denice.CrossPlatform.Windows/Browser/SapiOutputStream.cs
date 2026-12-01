@@ -1,7 +1,9 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.Marshalling;
-using Denice.CrossPlatform.Browser;
+using Denice.CrossPlatform.Windows.Native;
+using Denice.Desktop.Audio;
 
 namespace Denice.CrossPlatform.Windows.Browser;
 
@@ -12,10 +14,14 @@ namespace Denice.CrossPlatform.Windows.Browser;
 /// word and end events trail playout by at most one mixer period.
 /// </summary>
 [GeneratedComClass]
-[System.Diagnostics.CodeAnalysis.SuppressMessage("Security", "S6640", Justification = "Browser audio redirection: SAPI writes unmanaged PCM.")]
-internal sealed unsafe partial class SapiOutputStream : ISpStreamFormat
+internal sealed partial class SapiOutputStream : ISpStreamFormat
 {
     private const int PeriodFrames = 480;
+
+    // STATSTG on 64-bit: 80 bytes, the size field (cbSize) at offset 8.
+    private const int StatisticsBytes = 80;
+    private const int StatisticsSizeOffset = 8;
+    private static readonly IComRuntime Com = ComNative.Com;
     private static readonly Guid WaveFormatEx = new("C31ADBAE-527F-4ff5-A230-F62BB61FF70C");
     private readonly MixerCore _mixer;
     private readonly TimeProvider _clock;
@@ -31,22 +37,23 @@ internal sealed unsafe partial class SapiOutputStream : ISpStreamFormat
     }
 
     /// <inheritdoc />
-    public int GetFormat(Guid* formatId, nint* format)
+    public int GetFormat(out Guid formatId, out nint format)
     {
-        *formatId = WaveFormatEx;
-        *format = ComNative.TaskFormat(MixerCore.SampleRate, 1, 16, false);
+        formatId = WaveFormatEx;
+        format = ComNative.TaskFormat(MixerCore.SampleRate, 1, 16, false);
         AudioTrace.Count("ISpStreamFormat.GetFormat");
         return ComNative.Ok;
     }
 
     /// <inheritdoc />
-    public int Write(void* data, uint bytes, uint* written)
+    public int Write(nint data, uint bytes, nint written)
     {
         int frames = (int)bytes / 2;
         float[] samples = new float[frames];
+        ReadOnlySpan<short> pcm = MemoryMarshal.Cast<byte, short>(Com.Borrow<byte>(data, frames * 2));
         for (int frame = 0; frame < frames; frame++)
         {
-            samples[frame] = ((short*)data)[frame] / 32768f;
+            samples[frame] = PcmMath.S16ToFloat(pcm[frame]);
         }
 
         long end = _mixer.SpeechFramesQueued + frames;
@@ -59,24 +66,18 @@ internal sealed unsafe partial class SapiOutputStream : ISpStreamFormat
         }
 
         _position += bytes;
-        if (written != null)
-        {
-            *written = bytes;
-        }
+        _ = Com.Store(written, bytes);
 
         return ComNative.Ok;
     }
 
     /// <inheritdoc />
-    public int Read(void* data, uint bytes, uint* read) => ComNative.NotImplemented;
+    public int Read(nint data, uint bytes, nint read) => ComNative.NotImplemented;
 
     /// <inheritdoc />
-    public int Seek(long move, uint origin, ulong* position)
+    public int Seek(long move, uint origin, nint position)
     {
-        if (position != null)
-        {
-            *position = _position;
-        }
+        _ = Com.Store(position, _position);
 
         return move == 0 ? ComNative.Ok : ComNative.NotImplemented;
     }
@@ -85,7 +86,7 @@ internal sealed unsafe partial class SapiOutputStream : ISpStreamFormat
     public int SetSize(ulong size) => ComNative.Ok;
 
     /// <inheritdoc />
-    public int CopyTo(nint target, ulong bytes, ulong* read, ulong* written) => ComNative.NotImplemented;
+    public int CopyTo(nint target, ulong bytes, nint read, nint written) => ComNative.NotImplemented;
 
     /// <inheritdoc />
     public int Commit(uint flags) => ComNative.Ok;
@@ -100,18 +101,18 @@ internal sealed unsafe partial class SapiOutputStream : ISpStreamFormat
     public int UnlockRegion(ulong offset, ulong bytes, uint kind) => ComNative.NotImplemented;
 
     /// <inheritdoc />
-    public int Stat(void* statistics, uint flags)
+    public int Stat(nint statistics, uint flags)
     {
-        // STATSTG: the size field (cbSize) is at offset 8 on 64-bit.
-        new Span<byte>(statistics, 80).Clear();
-        *(ulong*)((byte*)statistics + 8) = _position;
+        Span<byte> statistic = Com.Borrow<byte>(statistics, StatisticsBytes);
+        statistic.Clear();
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt64LittleEndian(statistic[StatisticsSizeOffset..], _position);
         return ComNative.Ok;
     }
 
     /// <inheritdoc />
-    public int Clone(nint* clone)
+    public int Clone(out nint clone)
     {
-        *clone = 0;
+        clone = 0;
         return ComNative.NotImplemented;
     }
 }

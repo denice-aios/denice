@@ -1,95 +1,68 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System.Globalization;
-using Denice.CrossPlatform.Recording;
+using Denice.CrossPlatform.Linux.Hardware.Recording;
+using Denice.Desktop.Recording;
 
 namespace Denice.CrossPlatform.Linux.Recording;
 
 /// <summary>
-/// The Linux recording's audio track input: the branch's appsrc, whose buffers carry the planned blocks at their sample
-/// positions on the recording timeline. It accepts another block while fewer than <see cref="MaximumQueuedBuffers"/> wait.
+/// The recording's audio track input: the audio branch's appsrc, fed timestamped interleaved float32 buffers. It keeps the
+/// queue bound, the timestamps and the error wording, and reaches the appsrc only through <see cref="IGstMedia"/>.
 /// </summary>
-[System.Diagnostics.CodeAnalysis.SuppressMessage("Security", "S6640", Justification = "GStreamer copies the pinned block into its own buffer before the call returns.")]
 internal sealed class GstAudioInput : IAudioTrackInput
 {
-    /// <summary>The most blocks queued in the appsrc before the track waits.</summary>
+    /// <summary>The appsrc queue depth the track keeps below.</summary>
     internal const ulong MaximumQueuedBuffers = 32;
 
+    private readonly IGstMedia _media;
     private readonly nint _source;
 
-    private GstAudioInput(nint source) => _source = source;
+    private GstAudioInput(IGstMedia media, nint source)
+    {
+        _media = media;
+        _source = source;
+    }
 
     /// <inheritdoc />
-    public bool IsReady => GstPipelineNative.QueuedBuffers(_source) < MaximumQueuedBuffers;
+    public bool IsReady => _media.QueuedBuffers(_source) < MaximumQueuedBuffers;
 
     /// <inheritdoc />
-    public unsafe void Write(float[] interleaved, int frames, long samplePosition)
+    public void Write(float[] interleaved, int frames, long samplePosition)
     {
         ArgumentNullException.ThrowIfNull(interleaved);
         nuint bytes = checked((nuint)frames * AudioTrack.Channels * sizeof(float));
-        nint buffer = GstPipelineNative.NewAllocatedBuffer(0, bytes, 0);
-        if (buffer == 0)
-        {
-            throw new IOException("GStreamer could not allocate a recording audio buffer.");
-        }
-
-        try
-        {
-            fixed (float* samples = interleaved)
-            {
-                if (GstPipelineNative.FillBuffer(buffer, 0, (nint)samples, bytes) != bytes)
-                {
-                    throw new IOException("GStreamer could not fill a recording audio buffer.");
-                }
-            }
-
-            GstPipelineNative.SetTiming(buffer, RecordingAudioBranch.Nanoseconds(samplePosition), RecordingAudioBranch.Duration(samplePosition, frames));
-        }
-        catch
-        {
-            GstNative.UnrefMiniObject(buffer);
-            throw;
-        }
-
-        // gst_app_src_push_buffer takes the buffer whatever it returns.
-        int flow = GstPipelineNative.PushBuffer(_source, buffer);
+        int flow = _media.PushSamples(_source, interleaved, bytes, RecordingAudioBranch.Nanoseconds(samplePosition), RecordingAudioBranch.Duration(samplePosition, frames));
         if (flow != 0)
         {
-            throw new IOException(string.Create(CultureInfo.InvariantCulture, $"GStreamer could not queue recorded audio; flow status {flow}."));
+            throw new RecordingException(string.Create(CultureInfo.InvariantCulture, $"GStreamer could not queue recorded audio; flow status {flow}."));
         }
     }
 
     /// <inheritdoc />
     public void End()
     {
-        int flow = GstPipelineNative.EndStream(_source);
+        int flow = _media.EndStream(_source);
         if (flow != 0)
         {
-            throw new IOException(string.Create(CultureInfo.InvariantCulture, $"GStreamer could not end the recorded audio stream; flow status {flow}."));
+            throw new RecordingException(string.Create(CultureInfo.InvariantCulture, $"GStreamer could not end the recorded audio stream; flow status {flow}."));
         }
     }
 
-    /// <summary>Configures the branch's appsrc as the mixer's live 48 kHz stereo float input.</summary>
-    /// <param name="source">The audio appsrc, owned by its pipeline.</param>
+    /// <summary>Configures the audio branch's appsrc and creates the input on it.</summary>
+    /// <param name="media">The packaged media runtime.</param>
+    /// <param name="source">The audio appsrc.</param>
     /// <returns>The input.</returns>
-    internal static GstAudioInput Create(nint source)
+    internal static GstAudioInput Create(IGstMedia media, nint source)
     {
-        nint caps = GstNative.CapsFromString(RecordingAudioBranch.Caps);
-        if (caps == 0)
+        ArgumentNullException.ThrowIfNull(media);
+
+        // The track bounds the queue itself (IsReady), so the appsrc holds whatever it is given.
+        if (!media.ConfigureLiveSource(source, RecordingAudioBranch.Caps, 0))
         {
             throw new InvalidOperationException("GStreamer could not parse the recording audio caps.");
         }
 
-        try
-        {
-            // The track bounds the queue itself (IsReady), so the appsrc holds whatever it is given.
-            GstPipelineNative.ConfigureLiveSource(source, caps, 0);
-        }
-        finally
-        {
-            GstNative.UnrefMiniObject(caps);
-        }
-
-        return new GstAudioInput(source);
+        return new GstAudioInput(media, source);
     }
 }

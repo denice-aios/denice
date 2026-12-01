@@ -41,8 +41,6 @@ internal sealed class FakeMetalWindow : IMetalWindow
 
     internal List<SharedWrite> SharedWrites { get; } = [];
 
-    internal List<double> OrbTimes { get; } = [];
-
     internal List<string> Titles { get; } = [];
 
     internal SKBitmap? LastPresented { get; private set; }
@@ -59,9 +57,6 @@ internal sealed class FakeMetalWindow : IMetalWindow
         CreatedSurfaces.Add(new SKSizeI(width, height));
         return SKSurface.Create(new SKImageInfo(width, height, SKColorType.Bgra8888, SKAlphaType.Premul));
     }
-
-    /// <inheritdoc />
-    public void DrawOrb(SKCanvas canvas, double seconds) => OrbTimes.Add(seconds);
 
     /// <inheritdoc />
     public void DrawFromSharedSurface(nint surface, SKColorType colorType, int width, int height, Action<SKImage> draw)

@@ -2,7 +2,10 @@
 
 using System.Text.Json.Nodes;
 using Denice.Abstractions.Contracts;
-using Denice.CrossPlatform.Browser;
+using Denice.CrossPlatform.Windows.Browser;
+using Denice.CrossPlatform.Windows.Proof;
+using Denice.Desktop.Audio;
+using Denice.Desktop.Browser;
 using Denice.TestHelpers;
 using Xunit;
 
@@ -33,7 +36,7 @@ public sealed partial class AudioRedirectionProofTests
 
         // No source registers with this mixer: the reference pass redirects nothing; the driver reads only its speech count.
         var core = new MixerCore();
-        IPlatformBrowser browser = CefPlatformBrowser.CreateWithAudioReference();
+        IPlatformBrowser browser = ReferenceCaptureHost.CreateBrowser();
         AudioProofDriver.Evidence evidence = AudioProofDriver.Run(services, browser, core, Path.Combine(directory, "cache"), string.Empty, text => Stage(services, directory, text), only: ReferenceCases);
 
         string errors = AudioProofScore.ClassifyCaptureErrors(evidence.Log.ErrorAfterCloseRequest, evidence.Log.PacketsAtError, evidence.Log.PacketsAtCloseRequest, evidence.Log.PacketTimes, [.. evidence.Log.Packets.Select(packet => packet.Length)], evidence.Log.Format.Rate);
@@ -41,7 +44,7 @@ public sealed partial class AudioRedirectionProofTests
         JsonObject report = AudioProofReport.WriteReference(services, directory, evidence, facts);
         _output.WriteLine(report.ToJsonString());
         Assert.True(evidence.Results.ContainsKey("concurrent"), "The media-element case must run.");
-        Assert.Equal(0, AudioProofLog.Counter("DENICE IAudioClient activations"));
+        Assert.Equal(0, AudioProofLog.Shared.Counter("DENICE IAudioClient activations"));
         Assert.Equal(new MixerHarness.AudioFormat(2, MixerCore.SampleRate), evidence.Log.Format);
         Assert.True(errors is AudioProofScore.NoCaptureError or AudioProofScore.TeardownAfterCompleteCapture, $"{errors}: {string.Join("; ", evidence.Log.Errors)}");
 

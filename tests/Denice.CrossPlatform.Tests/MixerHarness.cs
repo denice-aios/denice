@@ -2,6 +2,7 @@
 
 using System.Runtime.InteropServices;
 using Denice.Abstractions.Contracts;
+using Denice.Desktop.Browser;
 using Denice.TestHelpers;
 
 namespace Denice.CrossPlatform.Tests;
@@ -89,8 +90,7 @@ internal static partial class MixerHarness
                 float[] run = [.. Packets.Skip(first).Take(index - first).SelectMany(packet => packet)];
                 if (run.Length >= 4800 && PacketSpeech[Math.Min(index, Packets.Count - 1)] == PacketSpeech[first])
                 {
-                    int crossings = run.Zip(run.Skip(1)).Count(pair => (pair.First < 0) != (pair.Second < 0));
-                    tones.Add(new Tone(crossings / 2.0 * 48000 / run.Length, PacketSpeech[first]));
+                    tones.Add(new Tone(Crossings(run) / 2.0 * 48000 / run.Length, PacketSpeech[first]));
                 }
             }
 
@@ -98,6 +98,37 @@ internal static partial class MixerHarness
         }
 
         private static float Peak(float[] samples) => samples.Max(Math.Abs);
+
+        /// <summary>
+        /// Counts the run's zero crossings with hysteresis: a crossing is a move from above +0.01 to below -0.01 or back, the
+        /// level below which a packet is quiet. Near-zero sign flips are not crossings: a stream's short dropout inside a tone
+        /// (CI 46501666173, osx-x64: 4 ms of Chromium's render callback returning silence) leaves the rate converter's
+        /// ringing at its edges, whose tiny alternating samples would otherwise count as dozens of crossings and raise an
+        /// 880 Hz tone to 1117 Hz.
+        /// </summary>
+        /// <param name="run">The run's left-channel samples.</param>
+        /// <returns>The crossings.</returns>
+        private static int Crossings(float[] run)
+        {
+            int crossings = 0;
+            int side = 0;
+            foreach (float sample in run)
+            {
+                if (Math.Abs(sample) <= 0.01f)
+                {
+                    continue;
+                }
+
+                int now = Math.Sign(sample);
+                if (now != side)
+                {
+                    crossings += side != 0 ? 1 : 0;
+                    side = now;
+                }
+            }
+
+            return crossings;
+        }
 
         /// <summary>A tone heard by the mixer.</summary>
         /// <param name="Hertz">Its pitch from zero crossings.</param>
@@ -107,8 +138,7 @@ internal static partial class MixerHarness
     }
 
     /// <summary>Records what the browser audio sink receives; the browser reaches it through <see cref="DelegatingAudioSink"/>.</summary>
-    [System.Diagnostics.CodeAnalysis.SuppressMessage("Security", "S6640", Justification = "The mixer's render entry point and Chromium's callbacks take unmanaged Core Audio structures.")]
-    internal sealed unsafe class LoggingSink
+    internal sealed class LoggingSink
     {
         private readonly SinkLog _log;
 
@@ -120,11 +150,11 @@ internal static partial class MixerHarness
             _log.Mark($"audio started ({channels} ch, {sampleRate} Hz)");
         }
 
-        public void OnAudioPacket(nint planarFloatPointers, int frames, long pts)
+        public void OnAudioPacket(ReadOnlySpan<float> planarSamples, int frames, long pts)
         {
-            _log.Packets.Add(new Span<float>(*(float**)planarFloatPointers, frames).ToArray());
+            _log.Packets.Add(planarSamples[..frames].ToArray());
             _log.PacketTimes.Add(pts);
-            _log.RightPackets.Add(new Span<float>(*((float**)planarFloatPointers + 1), frames).ToArray());
+            _log.RightPackets.Add(planarSamples.Slice(frames, frames).ToArray());
             _log.PacketSpeech.Add(_log.SpeechProgress());
             if (_log.Packets.Count == 1)
             {

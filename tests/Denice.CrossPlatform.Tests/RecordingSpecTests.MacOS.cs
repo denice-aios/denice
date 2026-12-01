@@ -3,7 +3,7 @@
 using System.Runtime.InteropServices;
 using Denice.Abstractions.Contracts;
 using Denice.CrossPlatform.MacOS.Recording;
-using Denice.CrossPlatform.Recording;
+using Denice.Desktop.Recording;
 using Denice.TestHelpers;
 using Xunit;
 using Xunit.Abstractions;
@@ -35,32 +35,39 @@ public sealed class RecordingSpecTests : IDisposable
     {
         string path = Path.Combine(_directory, "existing.mp4");
         _services.FileSystem.GetFileWriter().WriteAllText(path, "existing data");
-        Assert.Throws<IOException>(() => Mp4Recorder.Create(path, 64, 64, _clock));
+        Assert.Throws<RecordingException>(() => MacVideoEncoder.Create(path, 64, 64, _ => { }));
         Assert.Equal("existing data", _services.FileSystem.GetFileReader().ReadAllText(path));
     }
 
     [Fact]
     public void EmptyRecordingCannotReportSuccessfulFinalization()
     {
-        using var recorder = Mp4Recorder.Create(Path.Combine(_directory, "empty.mp4"), 64, 64, _clock);
-        Assert.Throws<IOException>(recorder.Finish);
+        RecordingPipeline pipeline = RecordingPipeline.Create();
+        _ = pipeline.Start(_clock, () => MacVideoEncoder.Create(Path.Combine(_directory, "empty.mp4"), 64, 64, _ => { }), _ => { });
+
+        pipeline.Finish();
+
+        Assert.Equal(RecordingPipeline.NoVideoFrames, pipeline.RecordingError);
     }
 
     [Fact]
     public void HeldFrameCatchupIsBoundedAndFinalizesLongGap()
     {
-        using var recorder = Mp4Recorder.Create(Path.Combine(_directory, "held-gap.mp4"), 64, 64, _clock);
         var pixels = new byte[64 * 64 * 4];
         GCHandle video = GCHandle.Alloc(pixels, GCHandleType.Pinned);
         try
         {
-            recorder.AppendVideo(video.AddrOfPinnedObject(), 64 * 4, 0);
-            recorder.AppendVideo(video.AddrOfPinnedObject(), 64 * 4, 600);
-            Assert.Equal(1, recorder.FramesWritten);
-            Assert.InRange(recorder.EncodedFrames, 1, 9);
-            recorder.Finish();
-            Assert.Equal(601, recorder.EncodedFrames);
-            Assert.Equal(2, recorder.FramesWritten);
+            RecordingPipeline pipeline = RecordingPipeline.Create();
+            nint bgra = video.AddrOfPinnedObject();
+            _ = pipeline.Start(_clock, () => MacVideoEncoder.Create(Path.Combine(_directory, "held-gap.mp4"), 64, 64, buffer => buffer.CopyFrom(bgra, 64 * 4)), _ => { });
+            pipeline.RecordFrame(0);
+            pipeline.RecordFrame(600);
+            Assert.Equal(1, pipeline.AcceptedFrames);
+            Assert.InRange(pipeline.EncodedFrames, 1, 9);
+            FinishWithDrainTrace(pipeline);
+            Assert.Null(pipeline.RecordingError);
+            Assert.Equal(601, pipeline.EncodedFrames);
+            Assert.Equal(1, pipeline.AcceptedFrames);
         }
         finally
         {
@@ -75,24 +82,23 @@ public sealed class RecordingSpecTests : IDisposable
     [InlineData(1024, 768, 60, 60, false, 0, 0)]
     [InlineData(1024, 768, 240, 162, true, 0, 0)]
     [InlineData(2048, 1450, 240, 230, false, 72, 65)]
-    public async Task NativeEncoderFinalizesVideoAndCapturedPcm(int width, int height, int totalFrames, int audioFrameLimit, bool audioBeforeVideo, int audioStartFrame, int startupSkipFrames)
+    public void NativeEncoderFinalizesVideoAndCapturedPcm(int width, int height, int totalFrames, int audioFrameLimit, bool audioBeforeVideo, int audioStartFrame, int startupSkipFrames)
     {
         string path = Path.Combine(_directory, $"encoder-fixture-{width}x{height}-{totalFrames}-{audioBeforeVideo}.mp4");
-        using var recorder = Mp4Recorder.Create(path, width, height, _services.Clock);
         var pixels = new byte[width * height * 4];
         var left = new float[800];
         var right = new float[800];
         GCHandle video = GCHandle.Alloc(pixels, GCHandleType.Pinned);
-        GCHandle first = GCHandle.Alloc(left, GCHandleType.Pinned);
-        GCHandle second = GCHandle.Alloc(right, GCHandleType.Pinned);
-        nint[] channelAddresses = [first.AddrOfPinnedObject(), second.AddrOfPinnedObject()];
-        GCHandle channels = GCHandle.Alloc(channelAddresses, GCHandleType.Pinned);
-        long started = _services.Clock.GetTimestamp();
-
-        // Packet timestamps are milliseconds on the recording clock's base: each packet is produced at its frame's time.
-        long originMilliseconds = recorder.OriginTimestamp / (_services.Clock.TimestampFrequency / 1000);
         try
         {
+            // The whole recording runs on this test's thread, the recording's thread.
+            RecordingPipeline pipeline = RecordingPipeline.Create();
+            nint bgra = video.AddrOfPinnedObject();
+            FrameClock frames = pipeline.Start(_services.Clock, () => MacVideoEncoder.Create(path, width, height, buffer => buffer.CopyFrom(bgra, width * 4)), _ => { });
+            long started = _services.Clock.GetTimestamp();
+
+            // Packet timestamps are milliseconds on the recording clock's base: each packet is produced at its frame's time.
+            long originMilliseconds = frames.OriginTimestamp / (_services.Clock.TimestampFrequency / 1000);
             for (int frame = 0; frame < totalFrames; frame++)
             {
                 Array.Fill(pixels, (byte)((frame % 64) * 4));
@@ -101,36 +107,37 @@ public sealed class RecordingSpecTests : IDisposable
                     FillTone(left, right, frame);
                 }
 
+                // The browser's stream starts with its first packet, as the mixer reports it.
+                if (frame == audioStartFrame)
+                {
+                    pipeline.AudioStarted(2, 48000);
+                }
+
                 if (audioBeforeVideo && frame >= audioStartFrame && frame < audioFrameLimit)
                 {
-                    recorder.AppendAudio(channels.AddrOfPinnedObject(), 2, 800, 48000, originMilliseconds + (frame * 1000 / 60));
+                    pipeline.AudioPacket([.. left, .. right], 800, originMilliseconds + (frame * 1000 / 60));
                 }
 
                 if (frame == 0 || frame > startupSkipFrames)
                 {
-                    recorder.AppendVideo(video.AddrOfPinnedObject(), width * 4, frame);
+                    pipeline.RecordFrame(frame);
                 }
 
                 if (!audioBeforeVideo && frame >= audioStartFrame && frame < audioFrameLimit)
                 {
-                    recorder.AppendAudio(channels.AddrOfPinnedObject(), 2, 800, 48000, originMilliseconds + (frame * 1000 / 60));
+                    pipeline.AudioPacket([.. left, .. right], 800, originMilliseconds + (frame * 1000 / 60));
                 }
 
-                TimeSpan wait = TimeSpan.FromSeconds((frame + 1d) / 60) - _services.Clock.GetElapsedTime(started);
-                if (wait > TimeSpan.Zero)
-                {
-                    await Task.Delay(wait, _services.Clock, CancellationToken.None).ConfigureAwait(true);
-                }
+                Pace(TimeSpan.FromSeconds((frame + 1d) / 60) - _services.Clock.GetElapsedTime(started), _services.Clock);
             }
 
-            _output.WriteLine($"Submitted {totalFrames} frames; accepted {recorder.FramesWritten}; encoded {recorder.EncodedFrames}; elapsed {_services.Clock.GetElapsedTime(started).TotalMilliseconds:F2} ms at {width}x{height}.");
-            FinishWithDrainTrace(recorder);
+            _output.WriteLine($"Submitted {totalFrames} frames; accepted {pipeline.AcceptedFrames}; encoded {pipeline.EncodedFrames}; dropped {pipeline.DroppedFrames}; elapsed {_services.Clock.GetElapsedTime(started).TotalMilliseconds:F2} ms at {width}x{height}.");
+            pipeline.StopIntake();
+            FinishWithDrainTrace(pipeline);
+            Assert.Null(pipeline.RecordingError);
         }
         finally
         {
-            channels.Free();
-            second.Free();
-            first.Free();
             video.Free();
         }
 
@@ -160,6 +167,15 @@ public sealed class RecordingSpecTests : IDisposable
         Assert.Equal(2, accepted[1].Position);
     }
 
+    // Paces the fixture in real time on the recording's thread.
+    private static void Pace(TimeSpan wait, TimeProvider clock)
+    {
+        if (wait > TimeSpan.Zero)
+        {
+            Task.Delay(wait, clock).GetAwaiter().GetResult();
+        }
+    }
+
     private static void FillTone(float[] left, float[] right, int frame)
     {
         for (int sample = 0; sample < left.Length; sample++)
@@ -171,17 +187,12 @@ public sealed class RecordingSpecTests : IDisposable
     }
 
     // Writes the held-frame drain's snapshots (S0, every 250 ms, then drained or S1 at the timeout) to the test output,
-    // whether Finish passes or fails.
-    private void FinishWithDrainTrace(Mp4Recorder recorder)
+    // whether the recording finalized or failed.
+    private void FinishWithDrainTrace(RecordingPipeline pipeline)
     {
-        try
-        {
-            recorder.Finish();
-        }
-        finally
-        {
-            _output.WriteLine(recorder.LastDrainTrace ?? "No held-frame drain ran.");
-        }
+        pipeline.Finish();
+        _output.WriteLine(pipeline.LastDrainTrace ?? "No held-frame drain ran.");
+        _output.WriteLine(pipeline.RecordingError ?? "The recording finalized.");
     }
 
     private void InspectFixture(string path)
