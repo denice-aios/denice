@@ -41,6 +41,13 @@
          under TestResults/<rid>/<project>/diag/, which the evidence uploads retain, so the next loss shows which process
          held the file. One file per project: test projects run in parallel and must not share a log. -->
     <VSTestDiag Condition="'$(VSTestDiag)' == '' and '$(DENICE_COVERAGE_TARGET)' != ''">$(VSTestResultsDirectory)/diag/vstest.log</VSTestDiag>
+    <!-- A CI test that never ends fails its run instead of holding the job until it is cancelled (merge-queue run
+         46550747103: one test held linux-x64 for over an hour). When one test has run for ten minutes the blame collector
+         writes a full dump of the test host and its test sequence under TestResults/<rid>/<project>/, which the evidence
+         uploads retain, and kills the host, so the step fails with the hung test named. -->
+    <VSTestBlameHang Condition="'$(VSTestBlameHang)' == '' and '$(DENICE_COVERAGE_TARGET)' != ''">true</VSTestBlameHang>
+    <VSTestBlameHangTimeout Condition="'$(VSTestBlameHangTimeout)' == '' and '$(DENICE_COVERAGE_TARGET)' != ''">10m</VSTestBlameHangTimeout>
+    <VSTestBlameHangDumpType Condition="'$(VSTestBlameHangDumpType)' == '' and '$(DENICE_COVERAGE_TARGET)' != ''">full</VSTestBlameHangDumpType>
   </PropertyGroup>
 
   <PropertyGroup Label="Warnings and static analysis">

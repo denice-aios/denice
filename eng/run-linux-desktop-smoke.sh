@@ -63,6 +63,31 @@ def results(directory):
         packages = [p for p in ET.parse(coverage).getroot().iter('package') if p.get('name') == 'Denice.CrossPlatform.Linux']
         require(len(packages) == 1 and any(True for _ in packages[0].iter('line')), 'Hardware coverage does not instrument Denice.CrossPlatform.Linux.')
 
+def unstable(directory):
+    # The step summary's list of failed cases. The TRX carries no xUnit traits, so the Stability=Unstable flags and their
+    # causes come from the test assembly itself (its 'unstable-tests' listing, written before the run). A flag never
+    # changes the gate: results() still requires every case to pass.
+    report, listing = Path(directory) / 'hardware.trx', Path(directory) / 'unstable-tests.txt'
+    if not report.is_file():
+        print('No hardware.trx: the Linux GPU fixtures did not produce results.')
+        return
+    require(listing.is_file(), 'Missing unstable-tests.txt beside hardware.trx.')
+    causes = {}
+    for line in listing.read_text().splitlines():
+        name, separator, cause = line.partition('\t')
+        require(separator == '\t' and name in EXPECTED and cause and name not in causes, 'Invalid Unstable test listing line: ' + line)
+        causes[name] = cause
+    rows = ET.parse(report).getroot().findall('t:Results/t:UnitTestResult', NS)
+    failed = sorted(row.get('testName') for row in rows if row.get('outcome') != 'Passed')
+    if not failed:
+        print('Linux GPU fixtures: no failed tests.')
+        return
+    print('Linux GPU fixtures failed:')
+    print()
+    for name in failed:
+        flag = ' - Unstable: ' + causes[name] if name in causes else ''
+        print('- `' + name.rsplit('.', 1)[-1] + '`' + flag)
+
 def inventory(root):
     root = Path(root)
     require(root.is_dir() and not root.is_symlink(), 'Fixture root must be a regular directory.')
@@ -174,6 +199,17 @@ def self_test():
         for invalid in ('broken XML', valid.replace('outcome="Passed"', 'outcome="NotExecuted"'), valid.replace('executed="' + str(len(EXPECTED)) + '"', 'executed="0"'), valid.replace(sorted(EXPECTED)[0], 'UnknownTest'), valid.replace(sorted(EXPECTED)[0], sorted(EXPECTED)[1]), valid.replace(cases, '')):
             report.write_text(invalid)
             rejected(lambda: results(root))
+        listing = root / 'unstable-tests.txt'
+        listing.write_text(sorted(EXPECTED)[0] + '\tcef#0 synthetic cause\n')
+        report.write_text(valid.replace('outcome="Passed"', 'outcome="Failed"', 1))
+        unstable(root)
+        listing.write_text('UnknownTest\tcause\n')
+        rejected(lambda: unstable(root))
+        listing.write_text(sorted(EXPECTED)[0] + '\n')
+        rejected(lambda: unstable(root))
+        listing.unlink()
+        rejected(lambda: unstable(root))
+        report.write_text(valid)
         log = root / 'discovery.txt'
         log.write_text('\n'.join('    ' + name for name in sorted(EXPECTED)))
         discovery(log)
@@ -241,7 +277,8 @@ def self_test():
 mode, args = sys.argv[1], sys.argv[2:]
 try:
     {'--fixture-seal': seal, '--fixture-verify': verify, '--fixture-extract': extract,
-     '--fixture-discovery': discovery, '--fixture-results': results, '--fixture-self-test': self_test}[mode](*args)
+     '--fixture-discovery': discovery, '--fixture-results': results, '--fixture-unstable': unstable,
+     '--fixture-self-test': self_test}[mode](*args)
 except (ValueError, KeyError, OSError, ET.ParseError, TypeError) as error:
     sys.exit('Linux fixture validation failed: ' + str(error))
 PYTHON
@@ -277,6 +314,8 @@ if [[ ${3:-} == --hardware-fixtures ]]; then
   trap preserve_fixture_output EXIT
   printf '%s\n' 'Scope: X11/EGL/Skia renderer/presentation, exclusive recording destination, hardware encoder EOS/artifact creation, CEF DMA-BUF import, desktop recording start failure, desktop recording with browser audio (decoded ramps: lead, silence, after-silence and tail), and page speech recovery during an utterance (supervisor restart, follower navigation, extension reconnection; verdicts in speech-recovery.json).' \
     'Displayed scanout and a sound device: NOT_TESTED. Independent decoded MP4 colors/timestamps: PENDING.' > "$output/linux-fixture-scope.txt"
+  # The Stability=Unstable tests and their causes, from the test assembly's own traits, for the step summary (--fixture-unstable).
+  "$payload/tests/Denice.CrossPlatform.Tests" unstable-tests > "$output/unstable-tests.txt"
   (cd "$payload/tests" && timeout --kill-after=5s 300s env GST_PLUGIN_SYSTEM_PATH_1_0= GST_PLUGIN_PATH_1_0="$payload/tests/media/lib/gstreamer-1.0" "$payload/dotnet/dotnet" vstest Denice.CrossPlatform.Tests.dll \
     --TestCaseFilter:Category=GpuHardware --TestAdapterPath:. "--Settings:$payload/tests/coverage.runsettings" "--ResultsDirectory:$output" \
     '--Logger:trx;LogFileName=hardware.trx') > "$output/hardware-fixtures.stdout.txt" 2> "$output/hardware-fixtures.stderr.txt"
