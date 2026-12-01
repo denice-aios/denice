@@ -1,0 +1,86 @@
+name: Fingerprint the .NET build output (report only)
+description: >-
+  Writes a manifest of this RID's .NET build output with eng/fingerprint/fingerprint.cs (a raw hash for every file, and
+  for every managed assembly a hash with only per-build values blanked: versions, MVID, PE time stamp and checksum,
+  debug directory, signatures), keeps it as the build-fingerprint-<rid> artifact, and adds a step-summary section that
+  compares it with the same RID's manifest from the last successful push run on the comparison branch: the pull
+  request's base branch, a merge group's target branch, or a push's own branch. Says per assembly "identical",
+  "version/signature-only difference" or "real change", and per test project whether its results would be reusable.
+  REPORT ONLY: nothing is skipped, reused or failed because of it. Run it right after the build, before anything else
+  writes into bin/. Needs .NET on PATH and `actions: read`.
+inputs:
+  rid:
+    description: The RID this job built (names the artifact and the summary section).
+    required: true
+  version:
+    description: This run's build version (needs.version.outputs.version), recorded in the manifest.
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Write the build-output manifest
+      shell: bash
+      env:
+        RID: ${{ inputs.rid }}
+        VERSION: ${{ inputs.version }}
+        SOURCE_REF: ${{ github.head_ref || github.ref_name }}
+        SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+      run: |
+        dotnet run eng/fingerprint/fingerprint.cs -- manifest . "$RUNNER_TEMP/build-fingerprint/build-fingerprint-$RID.json" \
+          "rid=$RID" "run=$GITHUB_RUN_ID" "attempt=$GITHUB_RUN_ATTEMPT" "event=$GITHUB_EVENT_NAME" \
+          "ref=$SOURCE_REF" "commit=$SOURCE_SHA" "version=$VERSION"
+    - name: Keep the manifest as run evidence
+      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      with:
+        name: build-fingerprint-${{ inputs.rid }}
+        path: ${{ runner.temp }}/build-fingerprint/build-fingerprint-${{ inputs.rid }}.json
+        if-no-files-found: error
+        retention-days: 30   # the comparison base for the next runs on this branch
+    - name: Find the comparison manifest (last successful push run on the comparison branch)
+      id: baseline
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        RID: ${{ inputs.rid }}
+        BRANCH: ${{ github.base_ref || (github.event_name == 'merge_group' && github.event.merge_group.base_ref) || github.ref_name }}
+        WORKFLOW_REF: ${{ github.workflow_ref }}
+      run: |
+        branch="${BRANCH#refs/heads/}"
+        workflow="$(basename "${WORKFLOW_REF%@*}")"
+        name="build-fingerprint-$RID"
+        dir="$RUNNER_TEMP/build-fingerprint/baseline"
+        # A lookup that fails leaves the report without a comparison (said in the summary and as a warning); it never fails
+        # the job, because this report decides nothing.
+        unavailable() {
+          echo "::warning title=Build fingerprint ($RID)::$1"
+          echo "reason=$1" >> "$GITHUB_OUTPUT"
+          exit 0
+        }
+        runs="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$workflow/runs?branch=$branch&event=push&status=success&per_page=30" --jq '.workflow_runs[].id')" \
+          || unavailable "could not list the successful $workflow push runs on $branch"
+        for run in $runs; do
+          found="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/artifacts?name=$name" --jq '[.artifacts[] | select(.expired | not)] | length')" \
+            || unavailable "could not list the artifacts of run $run"
+          if [ "$found" != 0 ]; then
+            gh run download "$run" --repo "$GITHUB_REPOSITORY" --name "$name" --dir "$dir" \
+              || unavailable "could not download $name from run $run"
+            echo "manifest=$dir/$name.json" >> "$GITHUB_OUTPUT"
+            echo "comparing with $name from run $run on $branch"
+            exit 0
+          fi
+        done
+        echo "reason=no successful push run on $branch has a $name manifest yet" >> "$GITHUB_OUTPUT"
+    - name: Report version-only and real changes in the step summary
+      shell: bash
+      env:
+        RID: ${{ inputs.rid }}
+        BASELINE: ${{ steps.baseline.outputs.manifest }}
+        REASON: ${{ steps.baseline.outputs.reason }}
+      run: |
+        current="$RUNNER_TEMP/build-fingerprint/build-fingerprint-$RID.json"
+        if [ -n "$BASELINE" ]; then
+          dotnet run eng/fingerprint/fingerprint.cs -- compare "$current" "$BASELINE" >> "$GITHUB_STEP_SUMMARY"
+        else
+          dotnet run eng/fingerprint/fingerprint.cs -- compare "$current" >> "$GITHUB_STEP_SUMMARY"
+          echo "($REASON)" >> "$GITHUB_STEP_SUMMARY"
+        fi

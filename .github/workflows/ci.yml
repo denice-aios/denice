@@ -157,6 +157,7 @@ jobs:
     permissions:
       contents: read
       id-token: write            # cosign keyless (ambient GitHub OIDC) on a push
+      actions: read              # the build fingerprint reads the comparison run's manifest
     env:
       AG: -p:DeniceDay=${{ needs.version.outputs.day }} -p:DeniceTime=${{ needs.version.outputs.time }} -p:DeniceCombined=${{ needs.version.outputs.combined }} -p:DeniceHash=${{ needs.version.outputs.hash }} -p:DeniceChannel=${{ needs.version.outputs.channel }} -p:DeniceTag=${{ needs.version.outputs.tag }} -p:DeniceVersion=${{ needs.version.outputs.version }}
       # Release file names carry the full build version (Tim, pkg-fcfb11e1ba8c semver-form b): denice-v<version>-<rid>.
@@ -194,6 +195,11 @@ jobs:
         run: |
           mkdir -p evidence
           dotnet build -c Release $AG -bl:evidence/macos-build.binlog
+      # Report only (eng/fingerprint/fingerprint.cs): version-only vs real changes in the build output; decides nothing.
+      - uses: ./.github/actions/build-fingerprint
+        with:
+          rid: ${{ matrix.rid }}
+          version: ${{ needs.version.outputs.version }}
       # The toolchains and cargo tools are reinstalled only when a pin changes (they took 3-7 minutes per OS every run).
       - name: Cache the pinned Rust toolchains and cargo tools
         if: matrix.rid == 'osx-arm64'
@@ -559,6 +565,11 @@ jobs:
         run: |
           mkdir -p evidence
           dotnet build -c Release $AG -bl:evidence/windows-build.binlog
+      # Report only (eng/fingerprint/fingerprint.cs): version-only vs real changes in the build output; decides nothing.
+      - uses: ./.github/actions/build-fingerprint
+        with:
+          rid: win-x64
+          version: ${{ needs.version.outputs.version }}
       # The toolchains and cargo tools are reinstalled only when a pin changes (they took 3-7 minutes per OS every run).
       - name: Cache the pinned Rust toolchains and cargo tools
         uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
@@ -938,6 +949,7 @@ jobs:
     permissions:
       contents: read
       id-token: write            # cosign keyless (ambient GitHub OIDC) on a push
+      actions: read              # the build fingerprint reads the comparison run's manifest
     env:
       AG: -p:DeniceDay=${{ needs.version.outputs.day }} -p:DeniceTime=${{ needs.version.outputs.time }} -p:DeniceCombined=${{ needs.version.outputs.combined }} -p:DeniceHash=${{ needs.version.outputs.hash }} -p:DeniceChannel=${{ needs.version.outputs.channel }} -p:DeniceTag=${{ needs.version.outputs.tag }} -p:DeniceVersion=${{ needs.version.outputs.version }}
       # Release file names carry the full build version (Tim, pkg-fcfb11e1ba8c semver-form b): denice-v<version>-<rid>.
@@ -984,6 +996,11 @@ jobs:
         run: |
           mkdir -p evidence
           dotnet build -c Release $AG -bl:evidence/linux-build.binlog
+      # Report only (eng/fingerprint/fingerprint.cs): version-only vs real changes in the build output; decides nothing.
+      - uses: ./.github/actions/build-fingerprint
+        with:
+          rid: linux-arm64
+          version: ${{ needs.version.outputs.version }}
       # The toolchains and cargo tools are reinstalled only when a pin changes (they took 3-7 minutes per OS every run).
       - name: Cache the pinned Rust toolchains and cargo tools
         uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
@@ -1123,12 +1140,21 @@ jobs:
     runs-on: ${{ matrix.runner }}
     permissions:
       contents: read
+      actions: read              # the build fingerprint reads the comparison run's manifest
     env:
       AG: -p:DeniceDay=${{ needs.version.outputs.day }} -p:DeniceTime=${{ needs.version.outputs.time }} -p:DeniceCombined=${{ needs.version.outputs.combined }} -p:DeniceHash=${{ needs.version.outputs.hash }} -p:DeniceChannel=${{ needs.version.outputs.channel }} -p:DeniceTag=${{ needs.version.outputs.tag }} -p:DeniceVersion=${{ needs.version.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/install-pinned-dotnet
       - uses: ./.github/actions/build-patched-cefglue
+      - name: Build (fingerprinted before the tests write into bin/)
+        shell: bash
+        run: dotnet build -c Release $AG
+      # Report only (eng/fingerprint/fingerprint.cs): version-only vs real changes in the build output; decides nothing.
+      - uses: ./.github/actions/build-fingerprint
+        with:
+          rid: ${{ matrix.rid }}
+          version: ${{ needs.version.outputs.version }}
       - name: Test ${{ matrix.rid }} (must run as ${{ matrix.arch }})
         # bash on both hosts so $AG word-splits into separate -p args, as in the OS jobs.
         shell: bash
