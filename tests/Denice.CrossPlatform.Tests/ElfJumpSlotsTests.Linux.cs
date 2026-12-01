@@ -1,6 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using Denice.CrossPlatform.Linux.Browser;
+using Denice.CrossPlatform.Linux.Native;
 using Xunit;
 
 namespace Denice.CrossPlatform.Tests;
@@ -14,7 +15,7 @@ public sealed class ElfJumpSlotsTests
     [Fact]
     public void Find_LocatesALoadedImageBySuffix_AndAnswersOnlyForItsOwnImports()
     {
-        ElfJumpSlots image = ElfJumpSlots.Find("/libSystem.Native.so");
+        ElfJumpSlots image = ElfJumpSlots.Find(LinuxImagePatcher.Shared, "/libSystem.Native.so");
 
         Assert.EndsWith("/libSystem.Native.so", image.Path, StringComparison.Ordinal);
         Assert.NotEqual(0, image.BaseAddress);
@@ -26,5 +27,5 @@ public sealed class ElfJumpSlotsTests
 
     [Fact]
     public void Find_ForAnImageThatIsNotLoaded_Throws() =>
-        Assert.Throws<InvalidOperationException>(() => ElfJumpSlots.Find("/libdenice-not-loaded.so"));
+        Assert.Throws<InvalidOperationException>(() => ElfJumpSlots.Find(LinuxImagePatcher.Shared, "/libdenice-not-loaded.so"));
 }

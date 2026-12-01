@@ -1,7 +1,6 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
-using System.Runtime.InteropServices;
-using Denice.CrossPlatform.Browser;
+using Denice.CrossPlatform.Linux.Native;
 using Denice.Desktop.Audio;
 
 namespace Denice.CrossPlatform.Linux.Browser;
@@ -13,16 +12,15 @@ namespace Denice.CrossPlatform.Linux.Browser;
 /// never blocks (the ALSA null or file plugin with no sound card) would let the writer run unpaced, so the writer also
 /// waits on the clock whenever it is more than <see cref="AheadLimitFrames"/> ahead of real time.
 /// </summary>
-[System.Diagnostics.CodeAnalysis.SuppressMessage("Security", "S6640", Justification = "Browser audio redirection: libasound takes unmanaged buffers.")]
-internal sealed unsafe partial class LinuxAlsaOutput : IMixerOutput
+internal sealed class LinuxAlsaOutput : IMixerOutput
 {
-    private const string Alsa = "libasound.so.2";
     private const int Frames = 240;
     private const int FloatLittleEndian = 14;
     private const int Interleaved = 3;
 
     /// <summary>The frames the writer may run ahead of real time before it waits: two cycles.</summary>
     private const int AheadLimitFrames = 2 * Frames;
+    private static readonly IAlsaPcm Alsa = AlsaPcm.Shared;
     private readonly float[] _left = new float[Frames];
     private readonly float[] _right = new float[Frames];
     private readonly float[] _interleaved = new float[Frames * 2];
@@ -46,14 +44,13 @@ internal sealed unsafe partial class LinuxAlsaOutput : IMixerOutput
             throw new InvalidOperationException("The browser audio output has already started.");
         }
 
-        nint pcm;
-        if (Open(&pcm, "default", 0, 0) < 0)
+        if (Alsa.OpenPlayback("default", out nint pcm) < 0)
         {
             throw new InvalidOperationException("DENICE could not open the ALSA default device.");
         }
 
         _pcm = pcm;
-        if (SetParams(_pcm, FloatLittleEndian, Interleaved, 2, MixerCore.SampleRate, 1, 20_000) < 0)
+        if (Alsa.SetParams(_pcm, FloatLittleEndian, Interleaved, 2, MixerCore.SampleRate, true, 20_000) < 0)
         {
             Stop();
             throw new InvalidOperationException("The ALSA default device refused 48 kHz float stereo.");
@@ -77,32 +74,14 @@ internal sealed unsafe partial class LinuxAlsaOutput : IMixerOutput
             return;
         }
 
-        _ = Drop(_pcm);
-        _ = Close(_pcm);
+        _ = Alsa.Drop(_pcm);
+        _ = Alsa.Close(_pcm);
         _pcm = 0;
         AudioTrace.Note($"DENICE ALSA output stopped after {Cycles} cycles, {Interlocked.Read(ref _errors)} write errors, {Interlocked.Read(ref _paced)} clock waits");
     }
 
     /// <inheritdoc />
     public void Dispose() => Stop();
-
-    [LibraryImport(Alsa, EntryPoint = "snd_pcm_open", StringMarshalling = StringMarshalling.Utf8)]
-    private static partial int Open(nint* pcm, string name, int stream, int mode);
-
-    [LibraryImport(Alsa, EntryPoint = "snd_pcm_set_params")]
-    private static partial int SetParams(nint pcm, int format, int access, uint channels, uint rate, int resample, uint latency);
-
-    [LibraryImport(Alsa, EntryPoint = "snd_pcm_writei")]
-    private static partial long WriteInterleaved(nint pcm, float* buffer, ulong frames);
-
-    [LibraryImport(Alsa, EntryPoint = "snd_pcm_recover")]
-    private static partial int Recover(nint pcm, int error, int silent);
-
-    [LibraryImport(Alsa, EntryPoint = "snd_pcm_drop")]
-    private static partial int Drop(nint pcm);
-
-    [LibraryImport(Alsa, EntryPoint = "snd_pcm_close")]
-    private static partial int Close(nint pcm);
 
     private void Run(IMixerRender render, TimeProvider clock)
     {
@@ -118,14 +97,11 @@ internal sealed unsafe partial class LinuxAlsaOutput : IMixerOutput
                 _interleaved[(2 * frame) + 1] = _right[frame];
             }
 
-            fixed (float* samples = _interleaved)
+            long written = Alsa.WriteInterleaved(_pcm, _interleaved, 2);
+            if (written < 0)
             {
-                long written = WriteInterleaved(_pcm, samples, Frames);
-                if (written < 0)
-                {
-                    _ = Interlocked.Increment(ref _errors);
-                    _ = Recover(_pcm, (int)written, 1);
-                }
+                _ = Interlocked.Increment(ref _errors);
+                _ = Alsa.Recover(_pcm, (int)written);
             }
 
             _ = Interlocked.Increment(ref _cycles);

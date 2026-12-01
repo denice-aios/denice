@@ -9,7 +9,7 @@
        keeps the logic and reaches hardware only through those interfaces, so the logic is unit-tested with fakes on every
        machine. X11 windowing, PulseAudio/ALSA and the ELF import rewriting stay in Denice.CrossPlatform.Linux. DN0104
        allows the Linux GPU/media native libraries and the Skia GPU types only here, and the native owner table (DN0101) and
-       DN0105 are enforced here (NativeOwnerRollout): EglGraphics owns libEGL/libGLESv2, CudaDriver owns libcuda/libgstcuda
+       DN0105 are enforced here (as in every assembly): EglGraphics owns libEGL/libGLESv2, CudaDriver owns libcuda/libgstcuda
        and GstMedia owns the GStreamer, GObject and GLib libraries; each holds its imports as private members, and no class
        here has unsafe code (GLES and EGL extension functions are called through managed delegates). It references nothing
        of the per-OS assembly (that assembly references this one). GstMedia's import resolver serves THIS assembly's

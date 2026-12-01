@@ -1,32 +1,28 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
-using System.Runtime.InteropServices;
-using Denice.CrossPlatform.Browser;
+using Denice.CrossPlatform.Linux.Native;
+using Denice.Desktop.Audio;
 
 namespace Denice.CrossPlatform.Linux.Browser;
 
 /// <summary>
-/// The JUMP_SLOT relocations of one loaded ELF image (found with dl_iterate_phdr and read by <see cref="ElfImage"/>), and
-/// the patching of a slot even inside the image's read-only GNU_RELRO segment. Only the named image's own imports change;
-/// every other image keeps its bindings.
+/// The JUMP_SLOT relocations of one loaded ELF image (found among the loaded images and read by <see cref="ElfImage"/>
+/// through the loaded-image owner's view), and the patching of a slot even inside the image's read-only GNU_RELRO segment.
+/// Only the named image's own imports change; every other image keeps its bindings.
 /// </summary>
-[System.Diagnostics.CodeAnalysis.SuppressMessage("Security", "S6640", Justification = "Browser audio redirection: reads loaded ELF structures and rewrites one image's import slots.")]
-internal sealed unsafe partial class ElfJumpSlots
+internal sealed class ElfJumpSlots
 {
-    private const string LibC = "libc.so.6";
-    private const int ReadOnly = 1;
-    private const int ReadWrite = 3;
-    private static string? wantedSuffix;
-    private static ElfJumpSlots? found;
+    private readonly IImagePatcher _patcher;
     private readonly Dictionary<string, nint> _slots;
 
-    private ElfJumpSlots(string path, nint baseAddress, Dictionary<string, nint> slots, nint relroStart, nint relroEnd)
+    private ElfJumpSlots(IImagePatcher patcher, string path, nint baseAddress, Dictionary<string, nint> slots, ElfImage.Segments segments)
     {
+        _patcher = patcher;
         Path = path;
         BaseAddress = baseAddress;
         _slots = slots;
-        RelroStart = relroStart;
-        RelroEnd = relroEnd;
+        RelroStart = segments.RelroStart;
+        RelroEnd = segments.RelroEnd;
     }
 
     /// <summary>Gets the image's path.</summary>
@@ -48,14 +44,20 @@ internal sealed unsafe partial class ElfJumpSlots
     internal IEnumerable<string> Names => _slots.Keys;
 
     /// <summary>Finds a loaded image by path suffix and reads its JUMP_SLOTs.</summary>
+    /// <param name="patcher">The loaded-image owner.</param>
     /// <param name="suffix">The path suffix, such as "/libcef.so".</param>
     /// <returns>The image's slots.</returns>
-    internal static ElfJumpSlots Find(string suffix)
+    internal static ElfJumpSlots Find(IImagePatcher patcher, string suffix)
     {
-        wantedSuffix = suffix;
-        found = null;
-        _ = DlIteratePhdr(&Visit, 0);
-        return Volatile.Read(ref found) ?? throw new InvalidOperationException($"No loaded image ends with {suffix}.");
+        ArgumentNullException.ThrowIfNull(patcher);
+        LoadedImage image = patcher.LoadedImages().FirstOrDefault(candidate => candidate.Name.EndsWith(suffix, StringComparison.Ordinal));
+        if (image.Name is null)
+        {
+            throw new InvalidOperationException($"No loaded image ends with {suffix}.");
+        }
+
+        ElfImage.Segments segments = ElfImage.ReadSegments(patcher.View, image.Bias, image.Headers, image.HeaderCount);
+        return new ElfJumpSlots(patcher, image.Name, image.Bias, ElfImage.ReadJumpSlots(patcher.View, image.Bias, segments.Dynamic), segments);
     }
 
     /// <summary>Gets one import's slot address.</summary>
@@ -75,51 +77,9 @@ internal sealed unsafe partial class ElfJumpSlots
             throw new InvalidOperationException($"{Path} has no JUMP_SLOT for {name}.");
         }
 
-        nint page = GetPageSize();
-        nint start = slot & ~(page - 1);
-        if (MemoryProtect(start, (nuint)page, ReadWrite) != 0)
-        {
-            throw new InvalidOperationException($"mprotect could not make the {name} slot writable.");
-        }
-
-        nint original = *(nint*)slot;
-        *(nint*)slot = replacement;
         bool relro = slot >= RelroStart && slot < RelroEnd;
-        if (relro)
-        {
-            _ = MemoryProtect(start, (nuint)page, ReadOnly);
-        }
-
+        nint original = _patcher.ReplaceSlot(slot, replacement, relro);
         AudioTrace.Note($"patched {name} slot 0x{slot:x} (image offset 0x{slot - BaseAddress:x}, in GNU_RELRO={relro}, bound before patch={original != 0}) from 0x{original:x}");
         return original;
     }
-
-    [UnmanagedCallersOnly]
-    private static int Visit(nint info, nuint size, nint data)
-    {
-        // struct dl_phdr_info: dlpi_addr (0), dlpi_name (8), dlpi_phdr (16), dlpi_phnum (24).
-        string name = ElfImage.Text(*(nint*)(info + 8));
-        if (found is not null || wantedSuffix is null || !name.EndsWith(wantedSuffix, StringComparison.Ordinal))
-        {
-            return 0;
-        }
-
-        nint bias = *(nint*)info;
-        ElfImage.Segments segments = ElfImage.ReadSegments(bias, *(nint*)(info + 16), *(ushort*)(info + 24));
-        found = new ElfJumpSlots(name, bias, ElfImage.ReadJumpSlots(bias, segments.Dynamic), segments.RelroStart, segments.RelroEnd);
-        return 1;
-    }
-
-    [LibraryImport(LibC, EntryPoint = "dl_iterate_phdr")]
-    private static partial int DlIteratePhdr(delegate* unmanaged<nint, nuint, nint, int> callback, nint data);
-
-    [LibraryImport(LibC, EntryPoint = "mprotect")]
-    private static partial int MemoryProtect(nint address, nuint length, int protection);
-
-    [LibraryImport(LibC, EntryPoint = "getpagesize")]
-    private static partial int GetPageSizeNative();
-
-    /// <summary>The page size every JUMP_SLOT patch (<see cref="Patch"/>: dlsym and every snd_pcm_* slot) aligns its mprotect call with.</summary>
-    /// <returns>The page size.</returns>
-    private static nint GetPageSize() => GetPageSizeNative();
 }

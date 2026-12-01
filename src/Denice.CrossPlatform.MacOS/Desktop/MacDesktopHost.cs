@@ -3,6 +3,7 @@
 using Denice.Abstractions.Contracts;
 using Denice.CrossPlatform.Failures;
 using Denice.CrossPlatform.MacOS.Browser;
+using Denice.CrossPlatform.MacOS.Native;
 using Denice.CrossPlatform.MacOS.Recording;
 using Denice.Desktop;
 using Denice.Desktop.Audio;
@@ -23,9 +24,6 @@ internal sealed class MacDesktopHost : IDesktopHost
 {
     private readonly BrowserMixer _audio;
     private readonly BrowserGraphicsCheck _graphics;
-#if DENICE_AUDIO_DIAGNOSTICS
-    private readonly MacAudioRedirection _redirection;
-#endif
 
     /// <summary>Initializes a new instance of the <see cref="MacDesktopHost"/> class whose browser audio plays on the default output device.</summary>
     /// <param name="system">The container's system information, which the browser graphics check reads the machine model from.</param>
@@ -51,9 +49,6 @@ internal sealed class MacDesktopHost : IDesktopHost
         BrowserMixer audio = createOutput is null ? redirection.CreateMixer() : redirection.CreateMixer(createOutput);
         _audio = audio;
         _graphics = new BrowserGraphicsCheck(system, Hardware.Desktop.MetalRendererProbe.Create());
-#if DENICE_AUDIO_DIAGNOSTICS
-        _redirection = redirection;
-#endif
         Browser = MacChromiumHost.CreateBrowser(audio, redirection);
     }
 
@@ -69,7 +64,7 @@ internal sealed class MacDesktopHost : IDesktopHost
         // Before any window or CEF: on a Mac whose graphics Chromium's Metal renderer refuses, CEF would end the process
         // with SIGTRAP, so the run ends here with the reason instead.
         _graphics.EnsureSupported();
-        return MacGpuWindow.Create(CocoaEventLoop.Create());
+        return MacGpuWindow.Create(AppKitApplication.Create());
     }
 
     /// <inheritdoc />
@@ -85,16 +80,7 @@ internal sealed class MacDesktopHost : IDesktopHost
     /// <inheritdoc />
     public void ReleaseAudio()
     {
-#if DENICE_AUDIO_DIAGNOSTICS
-        // The diagnostics build (DeniceAudioDiagnostics) reports the browser audio after CEF shutdown.
-        MixerCore core = _audio.Core;
-        string mixer = string.Create(System.Globalization.CultureInfo.InvariantCulture, $"cycles={core.Cycles}, last cycle frames={core.LastCycleFrames}, registered={core.RegisteredSources}, speech queued/mixed={core.SpeechFramesQueued}/{core.SpeechFramesMixed}, failure={core.Failure ?? "none"}");
-        MacNative.LogProof(MacNative.Text($"DENICE audio diagnostics after CefRuntime.Shutdown: {AudioOutputRedirection.Report}; speech: {SpeechRedirection.Report}; mixer: {mixer}; events: {AudioDiagnostics.Events}"));
-        foreach (string line in _redirection.Cycle.DescribeCycles(0, long.MaxValue))
-        {
-            MacNative.LogProof(MacNative.Text(line));
-        }
-#endif
+        MacAudioDiagnostics.Probe?.Report(_audio.Core);
         _audio.Dispose();
     }
 }

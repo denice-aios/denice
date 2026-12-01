@@ -1,6 +1,5 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
-using System.Diagnostics.CodeAnalysis;
 using System.Runtime.InteropServices.Marshalling;
 using Denice.CrossPlatform.Windows.Browser;
 
@@ -11,8 +10,7 @@ namespace Denice.CrossPlatform.Tests;
 /// <param name="endpointFlow">The EDataFlow (0 render, 1 capture).</param>
 /// <param name="client">The client Activate(IAudioClient) returns, or null for none.</param>
 [GeneratedComClass]
-[SuppressMessage("Security", "S6640", Justification = "Test fake of a COM interface with unmanaged out pointers.")]
-internal sealed unsafe partial class FakeEndpoint(string endpointId, int endpointFlow, FakeAudioClient? client = null) : IMMDevice, IMMEndpoint
+internal sealed partial class FakeEndpoint(string endpointId, int endpointFlow, FakeAudioClient? client = null) : IMMDevice, IMMEndpoint
 {
     private int _activations;
 
@@ -20,44 +18,44 @@ internal sealed unsafe partial class FakeEndpoint(string endpointId, int endpoin
     internal int Activations => Volatile.Read(ref _activations);
 
     /// <inheritdoc />
-    public int Activate(Guid* iid, uint context, nint parameters, nint* instance)
+    public int Activate(in Guid iid, uint context, nint parameters, out nint instance)
     {
         _ = Interlocked.Increment(ref _activations);
-        if (*iid == typeof(IAudioClient).GUID && client is not null)
+        if (iid == typeof(IAudioClient).GUID && client is not null)
         {
-            *instance = ComNative.Expose(client, *iid);
+            instance = ComNative.Com.Expose(client, iid);
             return ComNative.Ok;
         }
 
-        *instance = 0;
+        instance = 0;
         return ComNative.NoInterface;
     }
 
     /// <inheritdoc />
-    public int OpenPropertyStore(uint access, nint* store)
+    public int OpenPropertyStore(uint access, out nint store)
     {
-        *store = 0;
+        store = 0;
         return ComNative.NotImplemented;
     }
 
     /// <inheritdoc />
-    public int GetId(nint* id)
+    public int GetId(out nint id)
     {
-        *id = ComNative.TaskString(endpointId);
+        id = ComNative.TaskString(endpointId);
         return ComNative.Ok;
     }
 
     /// <inheritdoc />
-    public int GetState(uint* state)
+    public int GetState(out uint state)
     {
-        *state = 1;
+        state = 1;
         return ComNative.Ok;
     }
 
     /// <inheritdoc />
-    public int GetDataFlow(int* flow)
+    public int GetDataFlow(out int flow)
     {
-        *flow = endpointFlow;
+        flow = endpointFlow;
         return ComNative.Ok;
     }
 }

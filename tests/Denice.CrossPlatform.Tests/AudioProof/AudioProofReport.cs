@@ -4,7 +4,6 @@ using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Denice.Abstractions.Contracts;
-using Denice.CrossPlatform.Browser;
 using Denice.Desktop.Audio;
 
 namespace Denice.CrossPlatform.Tests;
@@ -50,11 +49,11 @@ internal static class AudioProofReport
             ["cpuPaints"] = evidence.CpuPaints,
             ["pageClock"] = new JsonObject { ["hostMinusPageMs"] = evidence.PageOffsetMilliseconds, ["uncertaintyMs"] = evidence.PageOffsetUncertaintyMilliseconds },
             ["speechInMix"] = SpeechSegments(evidence),
-            ["counters"] = AudioProofLog.CounterReport,
+            ["counters"] = AudioProofLog.Shared.CounterReport,
             ["facts"] = facts,
         };
         services.FileSystem.GetFileWriter().WriteAllText(Path.Combine(directory, "report.json"), report.ToJsonString(Indented));
-        services.FileSystem.GetFileWriter().WriteAllText(Path.Combine(directory, "calls.log"), AudioProofLog.Events + "\n");
+        services.FileSystem.GetFileWriter().WriteAllText(Path.Combine(directory, "calls.log"), AudioProofLog.Shared.Events + "\n");
         WriteInterleaved(services, Path.Combine(directory, "mix.f32"), evidence);
         return report;
     }
@@ -92,7 +91,7 @@ internal static class AudioProofReport
             },
             ["pageResults"] = Results(evidence),
             ["pageClock"] = new JsonObject { ["hostMinusPageMs"] = evidence.PageOffsetMilliseconds, ["uncertaintyMs"] = evidence.PageOffsetUncertaintyMilliseconds },
-            ["counters"] = AudioProofLog.CounterReport,
+            ["counters"] = AudioProofLog.Shared.CounterReport,
             ["facts"] = facts,
         };
         services.FileSystem.GetFileWriter().WriteAllText(Path.Combine(directory, "reference.json"), report.ToJsonString(Indented));

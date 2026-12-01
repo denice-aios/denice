@@ -11,7 +11,7 @@ namespace Denice.CrossPlatform.Windows.Browser;
 /// unchanged. Every Chromium output stream and page speech is redirected into the browser
 /// mixer (<see cref="WindowsBrowserAudioRedirection"/>); no speech extension is loaded.
 /// </summary>
-internal sealed partial class WindowsChromiumHost : IChromiumHost
+internal sealed class WindowsChromiumHost : IChromiumHost
 {
     private WindowsChromiumHost()
     {
@@ -33,9 +33,14 @@ internal sealed partial class WindowsChromiumHost : IChromiumHost
     public void ForwardFrame(IPlatformBrowserFrameSink sink, CefPaintElementType type, CefAcceleratedPaintInfo info) =>
         ChromiumFrames.ForwardSharedTexture(sink, type, info);
 
+    /// <summary>Creates the Windows part of the browser, for a caller that decorates it (the redirection proof's reference
+    /// capture supplies the CEF audio handler).</summary>
+    /// <returns>The host.</returns>
+    internal static IChromiumHost CreateHost() => new WindowsChromiumHost();
+
     /// <summary>Creates the Windows browser whose audio and page speech go through the given mixer.</summary>
     /// <param name="mixer">The browser mixer; the desktop starts it before the browser starts and disposes it after CEF shutdown.</param>
     /// <returns>The browser capability.</returns>
     internal static IPlatformBrowser CreateBrowser(BrowserMixer mixer) =>
-        CefPlatformBrowser.Create(new WindowsChromiumHost(), NoPageSpeech.Instance, RedirectedBrowserAudio.Create(mixer, WindowsBrowserAudioRedirection.Create()));
+        CefPlatformBrowser.Create(CreateHost(), NoPageSpeech.Instance, RedirectedBrowserAudio.Create(mixer, WindowsBrowserAudioRedirection.Create()));
 }

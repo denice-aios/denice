@@ -1,8 +1,8 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System.Diagnostics.CodeAnalysis;
-using System.Runtime.InteropServices;
 using Denice.Abstractions.Contracts;
+using Denice.CrossPlatform.Linux.Native;
 using Denice.Desktop.Browser;
 using Denice.Desktop.Frames;
 using SkiaSharp;
@@ -13,6 +13,7 @@ namespace Denice.CrossPlatform.Linux.Desktop;
 [SuppressMessage("Design", "CA2216", Justification = "X11 resources are released by the owning desktop thread.")]
 internal sealed class LinuxWindow : ILinuxWindow
 {
+    private static readonly IX11Display X11 = X11Display.Shared;
     private readonly nint _display;
     private readonly nuint _colormap;
     private readonly nuint _protocols;
@@ -27,8 +28,8 @@ internal sealed class LinuxWindow : ILinuxWindow
         Handle = handle;
         _colormap = colormap;
         Size = new SKSizeI(width, height);
-        _protocols = X11Native.InternAtom(display, "WM_PROTOCOLS", 0);
-        _deleteWindow = X11Native.InternAtom(display, "WM_DELETE_WINDOW", 0);
+        _protocols = X11.InternAtom(display, "WM_PROTOCOLS");
+        _deleteWindow = X11.InternAtom(display, "WM_DELETE_WINDOW");
     }
 
     /// <inheritdoc />
@@ -50,10 +51,10 @@ internal sealed class LinuxWindow : ILinuxWindow
 
         if (!_destroyed)
         {
-            _ = X11Native.DestroyWindow(_display, Handle);
+            _ = X11.DestroyWindow(_display, Handle);
         }
 
-        _ = X11Native.FreeColormap(_display, _colormap);
+        _ = X11.FreeColormap(_display, _colormap);
         _disposed = true;
     }
 
@@ -63,17 +64,17 @@ internal sealed class LinuxWindow : ILinuxWindow
     /// <inheritdoc />
     public void ShowTitle(string title)
     {
-        _ = X11Native.StoreName(_display, Handle, title);
-        _ = X11Native.Flush(_display);
+        _ = X11.StoreName(_display, Handle, title);
+        _ = X11.Flush(_display);
     }
 
     /// <inheritdoc />
     public void Pump()
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-        while (X11Native.Pending(_display) != 0)
+        while (X11.Pending(_display) != 0)
         {
-            _ = X11Native.NextEvent(_display, out X11Native.Event value);
+            X11Event value = X11.NextEvent(_display);
             if (value.Type == 22 && value.MessageType == Handle)
             {
                 Size = new SKSizeI(value.Width, value.Height);
@@ -104,73 +105,45 @@ internal sealed class LinuxWindow : ILinuxWindow
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(width);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(height);
-        X11Native.VisualInfo visual = FindVisual(display, visualId);
-        nuint root = X11Native.RootWindow(display, visual.Screen);
-        nuint colormap = X11Native.CreateColormap(display, root, visual.Visual, 0);
+        X11VisualInfo visual = X11.FindVisual(display, visualId);
+        nuint root = X11.RootWindow(display, visual.Screen);
+        nuint colormap = X11.CreateColormap(display, root, visual.Visual);
         nuint handle = 0;
         try
         {
             // Pointer buttons/motion/leave and structure notifications. The window
             // manager receives WM_DELETE_WINDOW so the GPU owner can release first.
-            var attributes = new X11Native.WindowAttributes { Colormap = colormap, EventMask = (1 << 2) | (1 << 3) | (1 << 5) | (1 << 6) | (1 << 17) };
-            handle = X11Native.CreateWindow(display, root, 0, 0, (uint)width, (uint)height, 0, visual.Depth, 1, visual.Visual, (1U << 11) | (1U << 13), ref attributes);
+            var attributes = new X11WindowAttributes { Colormap = colormap, EventMask = (1 << 2) | (1 << 3) | (1 << 5) | (1 << 6) | (1 << 17) };
+            handle = X11.CreateWindow(display, root, in visual, (uint)width, (uint)height, (1U << 11) | (1U << 13), in attributes);
             if (handle == 0)
             {
                 throw new InvalidOperationException("X11 could not create the desktop window.");
             }
 
             var window = new LinuxWindow(display, handle, colormap, width, height);
-            nuint protocol = window._deleteWindow;
-            if (X11Native.SetProtocols(display, handle, ref protocol, 1) == 0)
+            if (X11.SetProtocol(display, handle, window._deleteWindow) == 0)
             {
                 throw new InvalidOperationException("X11 could not register ordered window shutdown.");
             }
 
-            _ = X11Native.StoreName(display, handle, "DENICE — Native GPU Prototype");
-            _ = X11Native.MapWindow(display, handle);
-            _ = X11Native.Flush(display);
+            _ = X11.StoreName(display, handle, "DENICE — Native GPU Prototype");
+            _ = X11.MapWindow(display, handle);
+            _ = X11.Flush(display);
             return window;
         }
         catch
         {
             if (handle != 0)
             {
-                _ = X11Native.DestroyWindow(display, handle);
+                _ = X11.DestroyWindow(display, handle);
             }
 
-            _ = X11Native.FreeColormap(display, colormap);
+            _ = X11.FreeColormap(display, colormap);
             throw;
         }
     }
 
-    private static X11Native.VisualInfo FindVisual(nint display, int visualId)
-    {
-        var template = new X11Native.VisualInfo { Id = (nuint)(uint)visualId };
-        nint found = X11Native.GetVisualInfo(display, 1, ref template, out int count);
-        if (found == 0)
-        {
-            throw new InvalidOperationException("X11 did not provide the EGL configuration's visual.");
-        }
-
-        X11Native.VisualInfo visual;
-        try
-        {
-            if (count != 1)
-            {
-                throw new InvalidOperationException("The EGL native visual did not resolve uniquely.");
-            }
-
-            visual = Marshal.PtrToStructure<X11Native.VisualInfo>(found);
-        }
-        finally
-        {
-            _ = X11Native.Free(found);
-        }
-
-        return visual;
-    }
-
-    private void SendPointer(X11Native.Event value)
+    private void SendPointer(X11Event value)
     {
         if (_browser is null)
         {

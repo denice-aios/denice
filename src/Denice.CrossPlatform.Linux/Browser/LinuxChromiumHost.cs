@@ -15,9 +15,9 @@ namespace Denice.CrossPlatform.Linux.Browser;
 /// </summary>
 internal sealed class LinuxChromiumHost : IChromiumHost
 {
-    private readonly IPageSpeech _speech;
-
-    private LinuxChromiumHost(IPageSpeech speech) => _speech = speech;
+    private LinuxChromiumHost()
+    {
+    }
 
     /// <inheritdoc />
     public void ConfigureSettings(CefSettings settings)
@@ -35,18 +35,6 @@ internal sealed class LinuxChromiumHost : IChromiumHost
         // "OzoneImageBacking::ProduceSkiaGanesh failed to create GL representation", 0 frames); ANGLE's EGL backend
         // imports DMA-BUFs through EGL_EXT_image_dma_buf_import on NVIDIA and Mesa alike.
         commandLine.AppendSwitch("use-angle", "gl-egl");
-
-#if DENICE_AUDIO_REDIRECTION_PROOF
-        // Proof build only: Chromium's own Linux page speech runs only with this switch, left out when the speech extension
-        // speaks instead, and the fixture's explicit-device case needs media permission granted without a prompt. Moves to
-        // a proof IChromiumHost decorator in step 11 of the core layering.
-        if (_speech.ExtensionDirectory is null)
-        {
-            commandLine.AppendSwitch("enable-speech-dispatcher");
-        }
-
-        commandLine.AppendSwitch("use-fake-ui-for-media-stream");
-#endif
     }
 
     /// <inheritdoc />
@@ -69,17 +57,42 @@ internal sealed class LinuxChromiumHost : IChromiumHost
         ChromiumFrames.Forward(sink, type, info, in buffer);
     }
 
+    /// <summary>Creates the Linux part of the browser, for a caller that decorates it (the redirection proof adds its switches).</summary>
+    /// <returns>The host.</returns>
+    internal static IChromiumHost CreateHost() => new LinuxChromiumHost();
+
     /// <summary>Creates the Linux browser whose audio, and page speech when started, go through the given mixer.</summary>
     /// <param name="mixer">The browser mixer; the desktop starts it before the browser starts and disposes it after CEF shutdown.</param>
     /// <param name="speech">The page speech over the same mixer, or <see cref="NoPageSpeech"/>; its owner starts it before the browser starts and stops it after CEF shutdown.</param>
     /// <returns>The browser capability.</returns>
-    internal static IPlatformBrowser CreateBrowser(BrowserMixer mixer, IPageSpeech speech)
+    internal static IPlatformBrowser CreateBrowser(BrowserMixer mixer, IPageSpeech speech) => CreateBrowser(CreateHost(), mixer, speech);
+
+    /// <summary>Creates the Linux browser over a host from <see cref="CreateHost"/>, its audio and page speech through the given mixer.</summary>
+    /// <param name="host">The host, as created or decorated.</param>
+    /// <param name="mixer">The browser mixer; the desktop starts it before the browser starts and disposes it after CEF shutdown.</param>
+    /// <param name="speech">The page speech over the same mixer, or <see cref="NoPageSpeech"/>.</param>
+    /// <returns>The browser capability.</returns>
+    internal static IPlatformBrowser CreateBrowser(IChromiumHost host, BrowserMixer mixer, IPageSpeech speech) =>
+        CreateBrowser(host, mixer, speech, LinuxBrowserAudioRedirection.Create());
+
+    /// <summary>Creates the Linux browser over a host, its audio led into the mixer by a redirection the caller keeps (the proofs read its open streams).</summary>
+    /// <param name="host">The host, as created or decorated.</param>
+    /// <param name="mixer">The browser mixer; the desktop starts it before the browser starts and disposes it after CEF shutdown.</param>
+    /// <param name="speech">The page speech over the same mixer, or <see cref="NoPageSpeech"/>.</param>
+    /// <param name="redirection">The browser-audio redirection, from <see cref="LinuxBrowserAudioRedirection.Create"/>.</param>
+    /// <returns>The browser capability.</returns>
+    internal static IPlatformBrowser CreateBrowser(IChromiumHost host, BrowserMixer mixer, IPageSpeech speech, IBrowserAudioRedirection redirection)
     {
         ArgumentNullException.ThrowIfNull(speech);
-        return CefPlatformBrowser.Create(new LinuxChromiumHost(speech), speech, RedirectedBrowserAudio.Create(mixer, LinuxBrowserAudioRedirection.Create()));
+        return CefPlatformBrowser.Create(host, speech, RedirectedBrowserAudio.Create(mixer, redirection));
     }
 
     /// <summary>Creates the Linux browser with Chromium's own audio output and no page speech, for fixtures that measure no audio.</summary>
     /// <returns>The browser capability.</returns>
-    internal static IPlatformBrowser CreateBrowser() => CefPlatformBrowser.Create(new LinuxChromiumHost(NoPageSpeech.Instance), NoPageSpeech.Instance, null);
+    internal static IPlatformBrowser CreateBrowser() => CreateBrowser(CreateHost());
+
+    /// <summary>Creates the Linux browser over a host from <see cref="CreateHost"/> with Chromium's own audio output and no page speech.</summary>
+    /// <param name="host">The host, as created or decorated.</param>
+    /// <returns>The browser capability.</returns>
+    internal static IPlatformBrowser CreateBrowser(IChromiumHost host) => CefPlatformBrowser.Create(host, NoPageSpeech.Instance, null);
 }

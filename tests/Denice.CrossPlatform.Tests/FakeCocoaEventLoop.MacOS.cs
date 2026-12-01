@@ -1,13 +1,16 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
-using Denice.CrossPlatform.MacOS.Desktop;
+using Denice.CrossPlatform.MacOS.Native;
 
 namespace Denice.CrossPlatform.Tests;
 
-/// <summary>A Cocoa event loop with no application: it hands out scripted events and counts pools and dispatches.</summary>
-internal sealed class FakeCocoaEventLoop : ICocoaEventLoop
+/// <summary>A Cocoa application with no AppKit behind it: it hands out scripted events and counts pools and dispatches.</summary>
+internal sealed class FakeCocoaEventLoop : IAppKitApplication
 {
     private readonly Queue<nint> _events = new();
+
+    /// <inheritdoc />
+    public bool QuitRequested => false;
 
     internal int OpenPools { get; private set; }
 
