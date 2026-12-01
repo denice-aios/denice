@@ -605,12 +605,90 @@ jobs:
       - name: End-to-end loader test on win-x64 (install, update, loader replacement, fallback; rust/REQUIREMENTS.md E1)
         shell: bash
         run: eng/loader-e2e-test.sh win-x64 "$RUNNER_TEMP/e2e"
+      # Windows signing is one bounded hand-off (.github/actions/windows-sign), run twice: unsigned files go out as an
+      # artifact, come back signed, and are checked and copied into place. Only the signer inside it changes with
+      # DENICE_WINDOWS_SIGNING: `test` (unset) signs with the self-signed DENICE_WINDOWS_PFX and signtool, `signpath`
+      # sends the artifact to SignPath (docs/signing-switchover.md). Round 1 is Denice's own files in the layouts;
+      # round 2 is the setup programs, built from the signed layouts. On a push both rounds run before the installer
+      # tests, so the setup programs are built once (from the signed layouts), signed, and the tests below install the
+      # signed setup that ships; a pull request (no signing) builds and tests the unsigned setup, as before.
+      - name: Signing hand-off 1 of 2 — collect Denice's unsigned files from both layouts
+        # Denice's own files in each layout: the root loader, the versioned entry and the Denice.*.dll assemblies. The
+        # carried loader is not handed off: it is copied from the signed root one afterwards, because two separate
+        # signatures differ (each has its own timestamp) and ci-stage-layout.sh requires the two to be equal. The .NET
+        # runtime's own files keep Microsoft's signatures.
+        if: github.event_name == 'push'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $out = Join-Path $env:RUNNER_TEMP 'winsign\layouts-unsigned'
+          foreach ($rid in 'win-x64','win-arm64') {
+            $layout = "layouts\$rid"; $versionRel = "versions\$env:DENICE_ASSET_VERSION"
+            $rels = @('denice.exe', "$versionRel\denice-v$env:DENICE_ASSET_VERSION-$rid.exe") +
+                    @(Get-ChildItem -Path (Join-Path $layout $versionRel) -Filter 'Denice.*.dll' | ForEach-Object { "$versionRel\$($_.Name)" })
+            foreach ($rel in $rels) {
+              $dest = Join-Path $out "$rid\$rel"
+              New-Item -ItemType Directory -Force -Path (Split-Path $dest) | Out-Null
+              Copy-Item -LiteralPath (Join-Path $layout $rel) -Destination $dest
+            }
+          }
+          Get-ChildItem -Path $out -Recurse -File | ForEach-Object { Write-Host "hand off: $($_.FullName.Substring($out.Length + 1))" }
+      - name: Signing hand-off 1 of 2 — sign Denice's files and put them back into the layouts
+        if: github.event_name == 'push'
+        uses: ./.github/actions/windows-sign
+        with:
+          artifact-name: windows-sign-layouts
+          unsigned-dir: ${{ runner.temp }}/winsign/layouts-unsigned
+          signed-dir: ${{ runner.temp }}/winsign/layouts-signed
+          restore-to: ${{ github.workspace }}/layouts
+          mode: ${{ env.DENICE_WINDOWS_SIGNING }}
+          pfx-base64: ${{ secrets.DENICE_WINDOWS_PFX }}
+          pfx-password: ${{ secrets.DENICE_WINDOWS_PFX_PASSWORD }}
+          signpath-api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          signpath-organization-id: ${{ secrets.SIGNPATH_ORGANIZATION_ID }}
+          signpath-project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG || 'denice' }}
+          signpath-signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG || 'release-signing' }}
+          signpath-artifact-configuration-slug: ${{ vars.SIGNPATH_FILES_CONFIGURATION_SLUG || 'denice-files' }}
+      - name: Carry the signed root loader into each version folder (ci-stage-layout.sh requires them equal)
+        if: github.event_name == 'push'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          foreach ($rid in 'win-x64','win-arm64') {
+            $layout = "layouts\$rid"
+            Copy-Item -Force (Join-Path $layout 'denice.exe') (Join-Path $layout "versions\$env:DENICE_ASSET_VERSION\denice.exe")
+          }
       - name: Build both per-user Inno Setup installers (pkg-494745156d56 windows-install; rust/REQUIREMENTS.md I2)
         shell: pwsh
         run: |
           foreach ($rid in 'win-x64','win-arm64') {
             ./eng/windows/build-installer.ps1 -Rid $rid -Version $env:DENICE_VERSION -Layout "layouts/$rid" -Out installers
           }
+      - name: Signing hand-off 2 of 2 — collect the setup programs (built above from the signed layouts)
+        if: github.event_name == 'push'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $out = Join-Path $env:RUNNER_TEMP 'winsign\setup-unsigned'
+          New-Item -ItemType Directory -Force -Path $out | Out-Null
+          Copy-Item -Path 'installers\denice-setup-*.exe' -Destination $out
+          Get-ChildItem -Path $out -File | ForEach-Object { Write-Host "hand off: $($_.Name)" }
+      - name: Signing hand-off 2 of 2 — sign the setup programs and put them back
+        if: github.event_name == 'push'
+        uses: ./.github/actions/windows-sign
+        with:
+          artifact-name: windows-sign-setup
+          unsigned-dir: ${{ runner.temp }}/winsign/setup-unsigned
+          signed-dir: ${{ runner.temp }}/winsign/setup-signed
+          restore-to: ${{ github.workspace }}/installers
+          mode: ${{ env.DENICE_WINDOWS_SIGNING }}
+          pfx-base64: ${{ secrets.DENICE_WINDOWS_PFX }}
+          pfx-password: ${{ secrets.DENICE_WINDOWS_PFX_PASSWORD }}
+          signpath-api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          signpath-organization-id: ${{ secrets.SIGNPATH_ORGANIZATION_ID }}
+          signpath-project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG || 'denice' }}
+          signpath-signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG || 'release-signing' }}
+          signpath-artifact-configuration-slug: ${{ vars.SIGNPATH_SETUP_CONFIGURATION_SLUG || 'denice-setup' }}
       - name: Install, run and uninstall the win-x64 setup silently as this user (no admin; user PATH per pkg-d4e90c3ce176; rust/REQUIREMENTS.md I1 I2)
         shell: pwsh
         run: |
@@ -738,86 +816,6 @@ jobs:
         uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2 (installs cosign v3.1.3)
         with:
           cosign-release: 'v3.1.3'
-      # Windows signing is one bounded hand-off (.github/actions/windows-sign), run twice: unsigned files go out as an
-      # artifact, come back signed, and are checked and copied into place. Only the signer inside it changes with
-      # DENICE_WINDOWS_SIGNING: `test` (unset) signs with the self-signed DENICE_WINDOWS_PFX and signtool, `signpath`
-      # sends the artifact to SignPath (docs/signing-switchover.md). Round 1 is Denice's own files in the layouts;
-      # round 2 is the setup programs, built from the signed layouts.
-      - name: Signing hand-off 1 of 2 — collect Denice's unsigned files from both layouts
-        # Denice's own files in each layout: the root loader, the versioned entry and the Denice.*.dll assemblies. The
-        # carried loader is not handed off: it is copied from the signed root one afterwards, because two separate
-        # signatures differ (each has its own timestamp) and ci-stage-layout.sh requires the two to be equal. The .NET
-        # runtime's own files keep Microsoft's signatures.
-        if: github.event_name == 'push'
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $out = Join-Path $env:RUNNER_TEMP 'winsign\layouts-unsigned'
-          foreach ($rid in 'win-x64','win-arm64') {
-            $layout = "layouts\$rid"; $versionRel = "versions\$env:DENICE_ASSET_VERSION"
-            $rels = @('denice.exe', "$versionRel\denice-v$env:DENICE_ASSET_VERSION-$rid.exe") +
-                    @(Get-ChildItem -Path (Join-Path $layout $versionRel) -Filter 'Denice.*.dll' | ForEach-Object { "$versionRel\$($_.Name)" })
-            foreach ($rel in $rels) {
-              $dest = Join-Path $out "$rid\$rel"
-              New-Item -ItemType Directory -Force -Path (Split-Path $dest) | Out-Null
-              Copy-Item -LiteralPath (Join-Path $layout $rel) -Destination $dest
-            }
-          }
-          Get-ChildItem -Path $out -Recurse -File | ForEach-Object { Write-Host "hand off: $($_.FullName.Substring($out.Length + 1))" }
-      - name: Signing hand-off 1 of 2 — sign Denice's files and put them back into the layouts
-        if: github.event_name == 'push'
-        uses: ./.github/actions/windows-sign
-        with:
-          artifact-name: windows-sign-layouts
-          unsigned-dir: ${{ runner.temp }}/winsign/layouts-unsigned
-          signed-dir: ${{ runner.temp }}/winsign/layouts-signed
-          restore-to: ${{ github.workspace }}/layouts
-          mode: ${{ env.DENICE_WINDOWS_SIGNING }}
-          pfx-base64: ${{ secrets.DENICE_WINDOWS_PFX }}
-          pfx-password: ${{ secrets.DENICE_WINDOWS_PFX_PASSWORD }}
-          signpath-api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
-          signpath-organization-id: ${{ secrets.SIGNPATH_ORGANIZATION_ID }}
-          signpath-project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG || 'denice' }}
-          signpath-signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG || 'release-signing' }}
-          signpath-artifact-configuration-slug: ${{ vars.SIGNPATH_FILES_CONFIGURATION_SLUG || 'denice-files' }}
-      - name: Carry the signed root loader into each version folder (ci-stage-layout.sh requires them equal)
-        if: github.event_name == 'push'
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          foreach ($rid in 'win-x64','win-arm64') {
-            $layout = "layouts\$rid"
-            Copy-Item -Force (Join-Path $layout 'denice.exe') (Join-Path $layout "versions\$env:DENICE_ASSET_VERSION\denice.exe")
-          }
-      - name: Signing hand-off 2 of 2 — rebuild the setup programs from the signed layouts and collect them
-        if: github.event_name == 'push'
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          Remove-Item -Recurse -Force installers -ErrorAction SilentlyContinue
-          foreach ($rid in 'win-x64','win-arm64') {
-            ./eng/windows/build-installer.ps1 -Rid $rid -Version $env:DENICE_VERSION -Layout "layouts/$rid" -Out installers
-          }
-          $out = Join-Path $env:RUNNER_TEMP 'winsign\setup-unsigned'
-          New-Item -ItemType Directory -Force -Path $out | Out-Null
-          Copy-Item -Path 'installers\denice-setup-*.exe' -Destination $out
-          Get-ChildItem -Path $out -File | ForEach-Object { Write-Host "hand off: $($_.Name)" }
-      - name: Signing hand-off 2 of 2 — sign the setup programs and put them back
-        if: github.event_name == 'push'
-        uses: ./.github/actions/windows-sign
-        with:
-          artifact-name: windows-sign-setup
-          unsigned-dir: ${{ runner.temp }}/winsign/setup-unsigned
-          signed-dir: ${{ runner.temp }}/winsign/setup-signed
-          restore-to: ${{ github.workspace }}/installers
-          mode: ${{ env.DENICE_WINDOWS_SIGNING }}
-          pfx-base64: ${{ secrets.DENICE_WINDOWS_PFX }}
-          pfx-password: ${{ secrets.DENICE_WINDOWS_PFX_PASSWORD }}
-          signpath-api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
-          signpath-organization-id: ${{ secrets.SIGNPATH_ORGANIZATION_ID }}
-          signpath-project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG || 'denice' }}
-          signpath-signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG || 'release-signing' }}
-          signpath-artifact-configuration-slug: ${{ vars.SIGNPATH_SETUP_CONFIGURATION_SLUG || 'denice-setup' }}
       - name: TEST CERTIFICATE ONLY — trust the self-signed cert on this runner so `signtool verify /pa` chains
         # Only for DENICE_WINDOWS_SIGNING=test: SignPath's certificate chains to a public root, so this step is skipped
         # after the switch and goes away with the test certificate. This is the RUNNER, not a tester's machine — the
