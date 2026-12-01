@@ -151,16 +151,16 @@ public sealed partial class DesktopGpuTests
         using var texture = LinuxOwnedTexture.Create(graphics, 256, 256);
 
         // The recording runs through the shared pipeline on this test's thread, at 50 frames per second so each frame
-        // lasts 0.02 seconds. Each captured frame waits for the encoder's readiness; the 0.4-second gap before frame 30
-        // is filled with held copies of frame 29, at most eight per submission, so a capture can be dropped behind them.
+        // lasts 0.02 seconds. Each captured frame waits for the pipeline's readiness, which keeps the silent audio track
+        // moving: mp4mux takes video only as far as the audio reaches. The 0.4-second gap before frame 30 is filled with
+        // held copies of frame 29, at most eight per submission, so a capture can be dropped behind them.
         RecordingPipeline pipeline = RecordingPipeline.Create();
-        LinuxVideoEncoder? encoder = null;
-        _ = pipeline.Start(services.Clock, () => encoder = LinuxVideoEncoder.Create(graphics, baseDirectory, path, 256, 256, () => texture), _ => { }, framesPerSecond: 50);
+        _ = pipeline.Start(services.Clock, () => LinuxVideoEncoder.Create(graphics, baseDirectory, path, 256, 256, () => texture), _ => { }, framesPerSecond: 50);
         long started = services.Clock.GetTimestamp();
         for (int frame = 0; frame < 60; frame++)
         {
             DrawRecordingPattern(texture.Surface.Canvas, frame >= 30);
-            while (!encoder!.IsReadyForVideo)
+            while (!pipeline.IsReadyForFrame())
             {
                 Assert.True(services.Clock.GetElapsedTime(started) < TimeSpan.FromSeconds(30), "GPU encoder did not become ready within 30 seconds.");
                 graphics.Window.Pump();
