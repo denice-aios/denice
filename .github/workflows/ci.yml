@@ -1310,11 +1310,6 @@ jobs:
           path: verify/verify-linux.txt
           if-no-files-found: error
           retention-days: 7
-
-  # The two targets the OS jobs build but do not test — win-arm64 and linux-x64 — run the same test projects here, each on
-  # a free standard hosted runner of its own architecture (bringing baseline/tests/coverage to completion). Building,
-  # signing, install layouts and the release stay in the OS jobs; DENICE_EXPECT_ARCH makes ProcessArchitectureTests fail
-  # unless the run truly executed on the target's CPU.
       - name: Save this job's proof (it passed; signing is never reused)
         if: env.TESTS_PROVEN != 'true'
         uses: ./.github/actions/ci-proof-save
@@ -1323,6 +1318,10 @@ jobs:
           keys: ${{ needs.plan.outputs.keys }}
           artifacts: coverage-linux-arm64 evidence-linux
 
+  # The two targets the OS jobs build but do not test — win-arm64 and linux-x64 — run the same test projects here, each on
+  # a free standard hosted runner of its own architecture (bringing baseline/tests/coverage to completion). Building,
+  # signing, install layouts and the release stay in the OS jobs; DENICE_EXPECT_ARCH makes ProcessArchitectureTests fail
+  # unless the run truly executed on the target's CPU.
   target-tests:
     needs: [version, plan]
     if: contains(needs.plan.outputs.run, '"target-tests"')
@@ -1368,6 +1367,12 @@ jobs:
             TestResults/${{ matrix.rid }}/**/diag/*
             TestResults/${{ matrix.rid }}/**/*.dmp
             TestResults/${{ matrix.rid }}/**/Sequence_*.xml
+      - name: Save this leg's proof
+        uses: ./.github/actions/ci-proof-save
+        with:
+          unit: target-tests/${{ matrix.rid }}
+          keys: ${{ needs.plan.outputs.keys }}
+          artifacts: coverage-${{ matrix.rid }} evidence-${{ matrix.rid }}
 
   # The Rust quality gate per OS (rust/REQUIREMENTS.md F4 F5 F7 F8: format, lint with warnings as errors, tests with
   # coverage >= 75%, custom rules R1-R12), on its own so it no longer lengthens the OS jobs, and with a narrow proof key
@@ -1436,7 +1441,7 @@ jobs:
         run: |
           python3 - <<'PY'
           import glob, json, os, re, subprocess
-          ws = os.path.normcase(os.path.realpath(os.environ["GITHUB_WORKSPACE"]))
+          ws = os.path.realpath(os.environ["GITHUB_WORKSPACE"])
           home = os.path.expanduser("~")
           covered = [os.path.normcase(os.path.realpath(d)) for d in (
               os.path.join(ws, "rust"),
@@ -1452,6 +1457,10 @@ jobs:
                   if m:
                       rustc_env.add(m.group(1))
           for dep in set(glob.glob("rust/**/target/**/*.d", recursive=True)):
+              # Cargo writes a workspace's own paths relative to that workspace (rust/ or rust/lints/denice_rules), the
+              # directory that holds the target/ this file is in.
+              unix = dep.replace(os.sep, "/")
+              base = os.path.realpath(unix[:unix.index("/target/")])
               for line in open(dep, errors="replace"):
                   line = line.rstrip("\n")
                   m = re.match(r"# env-dep:([^=]+)(?:=.*)?$", line)
@@ -1465,18 +1474,22 @@ jobs:
                   # "<target>: <dep> <dep> ..." with spaces in paths escaped as "\ "; the target may be a Windows path.
                   _, _, deps = line.partition(": ")
                   for raw in re.findall(r"(?:\\ |\S)+", deps):
-                      path = os.path.normcase(os.path.realpath(raw.replace("\\ ", " ")))
-                      if any(path == c or path.startswith(c + os.sep) for c in covered):
+                      real = os.path.realpath(os.path.join(base, raw.replace("\\ ", " ")))
+                      key = os.path.normcase(real)
+                      if any(key == c or key.startswith(c + os.sep) for c in covered):
                           continue
-                      if path.startswith(ws + os.sep):
-                          rel = os.path.relpath(path, ws).replace(os.sep, "/")
-                          files[rel] = subprocess.run(["git", "rev-parse", "HEAD:" + rel], capture_output=True, text=True).stdout.strip()
-                      else:
-                          uncovered.add(path)
+                      if key.startswith(os.path.normcase(ws) + os.sep):
+                          rel = os.path.relpath(real, ws).replace(os.sep, "/")
+                          oid = subprocess.run(["git", "rev-parse", "--verify", "--quiet", "HEAD:" + rel], capture_output=True, text=True)
+                          if oid.returncode == 0:
+                              files[rel] = oid.stdout.strip()
+                              continue
+                      # Outside the repository, or a file git does not track: nothing could key it.
+                      uncovered.add(real)
           learned = {"files": dict(sorted(files.items())), "env": dict(sorted(env.items()))}
           print(json.dumps(learned, indent=1))
           for path in sorted(uncovered):
-              print(f"::warning title=Rust gate proof not saved::dep-info names {path}, outside the repository, the registry and the toolchain")
+              print(f"::warning title=Rust gate proof not saved::dep-info names {path}, which no key covers (not under rust/, the registry or the toolchain, and not a tracked file)")
           with open(os.environ["GITHUB_OUTPUT"], "a") as f:
               f.write("learned=" + json.dumps(learned, separators=(",", ":")) + "\n")
               f.write("savable=" + ("false" if uncovered else "true") + "\n")
@@ -1502,13 +1515,6 @@ jobs:
   # The Linux device-backed
   # assembly (Denice.CrossPlatform.Linux.Hardware, the EGL/GLES, CUDA and GStreamer owners) is gated at 75% on linux-x64
   # only when the same-tree T4 GPU run's hardware coverage is merged; otherwise, and always on linux-arm64, NOT COUNTED.
-      - name: Save this leg's proof
-        uses: ./.github/actions/ci-proof-save
-        with:
-          unit: target-tests/${{ matrix.rid }}
-          keys: ${{ needs.plan.outputs.keys }}
-          artifacts: coverage-${{ matrix.rid }} evidence-${{ matrix.rid }}
-
   coverage:
     needs: [plan, macos, windows, linux, target-tests, restore]
     # A reused test unit's reports come from the restore job.
@@ -1560,15 +1566,14 @@ jobs:
             echo "- $TARGET: the coverage gate printed no PASS/FAIL/NOT COUNTED line (grep exited $?); its output is in the log" >> "$GITHUB_STEP_SUMMARY"
           fi
           exit "$rc"
-
-  # The single check branch protection requires. It goes green only if every OS job, both target-test legs and every
-  # per-target coverage leg succeeded — a skipped or failed job cannot green it.
       - name: Save this leg's proof
         uses: ./.github/actions/ci-proof-save
         with:
           unit: coverage/${{ matrix.target }}
           keys: ${{ needs.plan.outputs.keys }}
 
+  # The single check branch protection requires. It goes green only if every OS job, both target-test legs and every
+  # per-target coverage leg succeeded — a skipped or failed job cannot green it.
   gate:
     needs: [plan, macos, windows, linux, target-tests, rust-gate, coverage, gpu-linux, gpu-windows]
     if: always() && github.event.action != 'labeled' && github.event_name != 'workflow_dispatch'
@@ -1790,17 +1795,16 @@ jobs:
           fetch-depth: 0
       - name: Every loader requirement has a valid status; open ones are listed in the run summary (rust/REQUIREMENTS.md)
         run: eng/check-requirements.sh
-
-  # Publishes ONE release from the six signed binaries — pre-release from dev, full release from main. Runs only
-  # on a push (PRs publish nothing) and only after the gate is green (needs: gate). On macOS so it can re-verify
-  # the mac codesign seals; cosign verify-blob covers all six. The assets are packaged as zips (release-zip-layout):
-  # one denice-v<version>-<rid>.zip per binary plus one evidence.zip with a subdirectory per OS/platform build.
       - name: Save this job's proof
         uses: ./.github/actions/ci-proof-save
         with:
           unit: requirements
           keys: ${{ needs.plan.outputs.keys }}
 
+  # Publishes ONE release from the six signed binaries — pre-release from dev, full release from main. Runs only
+  # on a push (PRs publish nothing) and only after the gate is green (needs: gate). On macOS so it can re-verify
+  # the mac codesign seals; cosign verify-blob covers all six. The assets are packaged as zips (release-zip-layout):
+  # one denice-v<version>-<rid>.zip per binary plus one evidence.zip with a subdirectory per OS/platform build.
   release:
     needs: [version, plan, restore, gate, macos, windows, linux]
     # Every need's result is checked by name instead of by the implicit success(): that also requires every TRANSITIVE
