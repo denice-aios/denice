@@ -45,8 +45,9 @@ on:
   # merge makes).
   merge_group:
     types: [checks_requested]
-  # On-demand Windows GPU proof (Tim, 2026-11-30, the Azure T4 runner): runs ONLY gpu-windows, building the hardware
-  # fixtures from the dispatched ref, starting the VM, running them on it and deallocating it. Every other job skips.
+  # On-demand Windows GPU proof (Tim, 2026-11-30, the Azure T4 runner): runs ONLY windows-start, gpu-windows and
+  # windows-stop: starting the VM, building the hardware fixtures from the dispatched ref, running them on it and
+  # deallocating it. Every other job skips.
   workflow_dispatch:
 
 permissions:
@@ -1282,7 +1283,6 @@ jobs:
     permissions:
       contents: read
       actions: read
-      id-token: write   # GitHub requires every caller to grant what desktop-capability's windows-start/-stop request
     with:
       target: hosted-linux
       windows_check: application
@@ -1294,25 +1294,85 @@ jobs:
   # Azure T4 VM, "a stopped T4 started per job"): every pull request into dev or main, merge group targeting them and push
   # to them builds the win-x64 hardware fixtures from this run's source, starts the VM, runs them on its runner in a
   # desktop session and deallocates it. A workflow_dispatch runs only this job, on the dispatched ref (the proof run).
-  # The gate requires it on dev and main, with more than 0 GpuHardware tests passed.
+  # The gate requires it on dev and main, with more than 0 GpuHardware tests passed. windows-start (which holds this
+  # job's run condition) starts the VM first; windows-stop deallocates it after.
   gpu-windows:
-    needs: version
-    if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || (needs.version.result == 'success' && github.event.action != 'labeled' && (github.base_ref == 'dev' || github.ref == 'refs/heads/dev' || github.event.merge_group.base_ref == 'refs/heads/dev' || github.base_ref == 'main' || github.ref == 'refs/heads/main' || github.event.merge_group.base_ref == 'refs/heads/main'))) }}
+    needs: windows-start
+    if: ${{ !cancelled() && github.event.action != 'labeled' && needs.windows-start.result == 'success' }}
     uses: ./.github/workflows/desktop-capability.yml
     permissions:
       contents: read
       actions: read
-      id-token: write
-    # A called workflow's environment jobs see their environment's secrets (here windows-gpu's AZURE_*) only when the
-    # caller inherits secrets (run 46380955392: azure/login got empty client-id and tenant-id without it). Only the
-    # secrets a job references are sent to it.
-    secrets: inherit
     with:
       target: hosted-windows
       windows_check: hardware-fixtures
       linux_check: application
       build_run_id: ${{ github.event_name == 'workflow_dispatch' && '0' || format('{0}', github.run_id) }}
       stage: ${{ github.event_name != 'workflow_dispatch' && ((github.base_ref == 'main' || github.ref == 'refs/heads/main' || github.event.merge_group.base_ref == 'refs/heads/main') && 'main' || 'dev') || '' }}
+
+  # The Windows GPU runner is an Azure T4 VM kept deallocated (eng/windows-gpu-vm.sh). windows-start starts it before
+  # the Windows GPU call (gpu-windows, or gpu-proof for a hosted-windows/hosted-both target) and windows-stop deallocates
+  # it after that call whatever happens, unless another run still needs it (a job of it queued or running on the VM's
+  # runner, or between its own windows-start and windows-stop): then that run's stop, the reaper or the nightly shutdown
+  # does. Both run here, in the windows-gpu environment, because only its jobs can read the AZURE_* secrets:
+  # desktop-capability.yml is called with no secrets and no id-token permission.
+  windows-start:
+    needs: version
+    if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || (needs.version.result == 'success' && github.event.action != 'labeled' && (github.base_ref == 'dev' || github.ref == 'refs/heads/dev' || github.event.merge_group.base_ref == 'refs/heads/dev' || github.base_ref == 'main' || github.ref == 'refs/heads/main' || github.event.merge_group.base_ref == 'refs/heads/main')) || (github.event_name == 'pull_request' && github.event.action == 'labeled' && github.event.label.name == 'denice-first-gpu-proof' && github.event.pull_request.head.repo.full_name == github.repository && format('{0}', github.event.pull_request.number) == vars.DENICE_GPU_PROOF_PR && github.event.pull_request.head.sha == vars.DENICE_GPU_PROOF_HEAD && vars.DENICE_GPU_PROOF_BUILD_RUN != '')) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: windows-gpu
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .github/actions/windows-gpu-vm
+            eng/windows-gpu-vm.sh
+      - uses: ./.github/actions/windows-gpu-vm
+        # The first-proof label path starts the VM only for a target with a Windows GPU leg.
+        if: github.event.action != 'labeled' || vars.DENICE_GPU_PROOF_TARGET == 'hosted-windows' || vars.DENICE_GPU_PROOF_TARGET == 'hosted-both'
+        with:
+          command: start
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+          resource-group: ${{ vars.DENICE_WINDOWS_GPU_VM_RESOURCE_GROUP }}
+          vm-name: ${{ vars.DENICE_WINDOWS_GPU_VM_NAME }}
+          github-token: ${{ github.token }}
+          runner-label: ${{ vars.DENICE_WINDOWS_GPU_RUNNER }}
+
+  windows-stop:
+    needs: [windows-start, gpu-windows, gpu-proof]
+    if: always() && needs.windows-start.result != 'skipped'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: windows-gpu
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .github/actions/windows-gpu-vm
+            eng/windows-gpu-vm.sh
+      - uses: ./.github/actions/windows-gpu-vm
+        with:
+          command: deallocate
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+          resource-group: ${{ vars.DENICE_WINDOWS_GPU_VM_RESOURCE_GROUP }}
+          vm-name: ${{ vars.DENICE_WINDOWS_GPU_VM_NAME }}
+          github-token: ${{ github.token }}
+          runner-label: ${{ vars.DENICE_WINDOWS_GPU_RUNNER }}
 
   # The loader work's finish line (rust/REQUIREMENTS.md E2), as its own check (Tim, pkg-d4e90c3ce176 first-release:
   # "Publish pre-release"): it stays red, visible on every run, until every requirement row has proof; neither the
@@ -1369,8 +1429,10 @@ jobs:
           path: verify
           merge-multiple: true
       - name: Download the per-OS build evidence (for evidence.zip)
-        # No merge-multiple: each artifact lands in its own subdir (evidence-artifacts/evidence-<os>), which the
+        # No merge-multiple: each artifact lands in its own subdir (evidence-artifacts/evidence-<build>), which the
         # packaging step reorganizes into evidence.zip's one-subdirectory-per-OS-build layout (release-zip-layout).
+        # The pattern also brings the target-tests evidence (evidence-win-arm64, evidence-linux-x64); the packaging step
+        # takes only the builds the release is built from.
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           pattern: evidence-*
@@ -1434,18 +1496,26 @@ jobs:
       - name: Package the evidence zip (release-zip-layout)
         # release-zip-layout: the per-OS jobs already produced one denice-v<version>-<rid>.zip per platform (the install
         # layout, with versions/<version>/SHA256SUMS and its cosign bundle inside, the zip's own .zip.sha256 beside it).
-        # Here: one evidence.zip organized with one subdirectory per OS/platform build.
+        # Here: one evidence.zip organized with one subdirectory per OS/platform build. The release is built from the
+        # macos job's legs (one build per Mac CPU, each uploading evidence-macos-<rid>; the legs come from the version
+        # job's mac_matrix, their single owner), the windows job (evidence-windows) and the linux job (evidence-linux).
+        # The target-tests legs only test, so their evidence is not a build's and is not packaged. Every expected build
+        # must be present, by name.
+        env:
+          MAC_MATRIX: ${{ needs.version.outputs.mac_matrix }}
         run: |
           set -euo pipefail
           rm -rf evidence-zip-root
-          for os in macos windows linux; do
-            src="evidence-artifacts/evidence-$os"
+          mac_builds="$(jq -r '.[].rid | "macos-" + .' <<< "$MAC_MATRIX")"
+          [ -n "$mac_builds" ] || { echo "::error::the version job's mac_matrix lists no macOS build: '$MAC_MATRIX'" >&2; exit 1; }
+          for build in $mac_builds windows linux; do
+            src="evidence-artifacts/evidence-$build"
             if [ ! -d "$src" ]; then
-              echo "::error::missing $src — the release would silently omit $os from evidence.zip" >&2
+              echo "::error::missing $src — the release would silently omit $build from evidence.zip" >&2
               exit 1
             fi
-            mkdir -p "evidence-zip-root/$os"
-            cp -R "$src/." "evidence-zip-root/$os/"
+            mkdir -p "evidence-zip-root/$build"
+            cp -R "$src/." "evidence-zip-root/$build/"
           done
           ( cd evidence-zip-root && zip -r "../dist/evidence.zip" . )
       - name: Create the GitHub release
@@ -1677,14 +1747,15 @@ jobs:
         shell: bash
         run: eng/check-release-runtime.sh win-x64 "$RUNNER_TEMP/assets" "$RUNNER_TEMP/release-runtime"
 
+  # The approved first-proof label path: windows-start holds its run condition (and starts the VM only for a target with
+  # a Windows GPU leg); windows-stop deallocates the VM after it.
   gpu-proof:
-    if: github.event_name == 'pull_request' && github.event.action == 'labeled' && github.event.label.name == 'denice-first-gpu-proof' && github.event.pull_request.head.repo.full_name == github.repository && format('{0}', github.event.pull_request.number) == vars.DENICE_GPU_PROOF_PR && github.event.pull_request.head.sha == vars.DENICE_GPU_PROOF_HEAD && vars.DENICE_GPU_PROOF_BUILD_RUN != ''
+    needs: windows-start
+    if: ${{ !cancelled() && github.event.action == 'labeled' && needs.windows-start.result == 'success' }}
     uses: ./.github/workflows/desktop-capability.yml
     permissions:
       contents: read
       actions: read
-      id-token: write   # GitHub requires every caller to grant what desktop-capability's windows-start/-stop request
-    secrets: inherit   # windows-gpu environment secrets for a hosted-windows/hosted-both target (see gpu-windows)
     with:
       target: ${{ vars.DENICE_GPU_PROOF_TARGET }}
       windows_check: hardware-fixtures
