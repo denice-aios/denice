@@ -1,11 +1,13 @@
 name: The commit's version file
 description: >
   Tim: "WE MAKE THE VErsion FILE ONCE!  ITS LIVES THE LIFE OF THE COMMIT -> TROUGH JOINS UP TO FINAL BRANCH -> THAT file
-  is used to compute any BUILDS... BUT THE channel indicator CAN GET CHANGED on later builds." Finds this run's commit's
-  version file (version-<commit SHA>, kept like the build proofs: an artifact of this repository's ci.yml runs, 90 days
-  from its last save, looked up by name), or the file it carries from a merge, then runs eng/compute-build-id.sh with it:
-  the number comes from the file and the channel from this run. Only the first run for a commit, with no file to find,
-  computes a new number and writes the file. The file is saved again under this run's commit.
+  is used to compute any BUILDS... BUT THE channel indicator CAN GET CHANGED on later builds." The number of this run's
+  commit, in this order: 1. a release whose tag points at the commit (the number is the tag without its channel
+  indicator; a promotion from fast to dev or dev to main pins the released commit); 2. the commit's version file
+  (version-<commit SHA>, kept like the build proofs: an artifact of this repository's ci.yml runs, 90 days from its last
+  save, looked up by name), or the number it carries from a merge; 3. otherwise this is the commit's first run, which
+  computes a new number and writes the file. eng/compute-build-id.sh adds this run's channel; the hash is the commit's
+  own SHA. The file is saved again under this run's commit.
   The commit: a pull request's head, a merge group's head, a push's commit.
   Carried through merges: a merge group, or a push whose commit is a pull request merge, with no file of its own uses the
   file of the merged pull request whose head contains the most of the others' heads (Tim: "WHICH ever has the "most
@@ -86,7 +88,40 @@ runs:
           echo "no $name"
         }
 
-        find_file "$commit"
+        # find_release <sha>: a published release whose tag points at <sha> (a promotion pins the released commit) sets
+        # found=true and the release and number-commit outputs: eng/compute-build-id.sh takes the number from its tag
+        # without the channel indicator. Releases that disagree on the number fail the step.
+        find_release() {
+          local matched numbers
+          gh api --paginate --slurp "repos/$REPOSITORY/tags?per_page=100" > "$dir/tags.json"
+          gh api --paginate --slurp "repos/$REPOSITORY/releases?per_page=100" > "$dir/releases.json"
+          matched="$(jq -nr --arg sha "$1" --slurpfile tags "$dir/tags.json" --slurpfile releases "$dir/releases.json" \
+            '[$tags[0][][] | select(.commit.sha == $sha) | .name] as $t | $releases[0][][] | select((.draft | not) and (.tag_name | IN($t[]))) | .tag_name')"
+          if [ -z "$matched" ]; then
+            echo "no release of $1"
+            return 0
+          fi
+          numbers="$(sed 's/-.*//' <<< "$matched" | sort -u)"
+          if [ "$(wc -l <<< "$numbers")" -ne 1 ]; then
+            echo "::error::the releases of $1 disagree on its number: $(tr '\n' ' ' <<< "$matched")"
+            exit 1
+          fi
+          release="$(head -n 1 <<< "$matched")"
+          echo "found release $release of $1"
+          echo "### Version: the number of release $release (commit $1)" >> "$GITHUB_STEP_SUMMARY"
+          echo "release=$release" >> "$GITHUB_OUTPUT"
+          echo "number_commit=$1" >> "$GITHUB_OUTPUT"
+          found=true
+        }
+
+        # lookup <sha>: Tim's order: a release first, then the saved version file.
+        lookup() {
+          find_release "$1"
+          if [ -n "$found" ]; then return 0; fi
+          find_file "$1"
+        }
+
+        lookup "$commit"
         if [ -n "$found" ]; then exit 0; fi
 
         # Carried through a merge: only a merge group, or a push whose commit is a pull request merge.
@@ -125,10 +160,10 @@ runs:
             fi
           done
           if [ "$best" -ge 0 ]; then
-            echo "carrying pull request #${numbers[$best]}'s file (head ${heads[$best]})"
-            find_file "${heads[$best]}"
+            echo "carrying pull request #${numbers[$best]}'s number (head ${heads[$best]})"
+            lookup "${heads[$best]}"
             if [ -n "$found" ]; then exit 0; fi
-            echo "::warning::pull request #${numbers[$best]}'s head ${heads[$best]} has no version file (none saved, or expired); this run makes $commit's"
+            echo "::warning::pull request #${numbers[$best]}'s head ${heads[$best]} has no release and no version file (none saved, or expired); this run makes $commit's"
           fi
         fi
         echo "### Version file: made here (the first run for $commit)" >> "$GITHUB_STEP_SUMMARY"
@@ -137,7 +172,10 @@ runs:
       env:
         CHANNEL: ${{ inputs.channel }}
         FILE: ${{ steps.find.outputs.file }}
-      run: eng/compute-build-id.sh "$CHANNEL" "$FILE"
+        # The hash is the commit's own SHA: a release's commit, else this run's commit (never the temporary merge commit).
+        NUMBER_COMMIT: ${{ steps.find.outputs.number_commit || steps.find.outputs.commit }}
+        RELEASE: ${{ steps.find.outputs.release }}
+      run: eng/compute-build-id.sh "$CHANNEL" "$FILE" "$NUMBER_COMMIT" "$RELEASE"
     # Saved again under this run's commit on every run, so the file lives as long as the commit keeps running; the build
     # proofs' storage and retention (.github/actions/ci-proof-save).
     - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

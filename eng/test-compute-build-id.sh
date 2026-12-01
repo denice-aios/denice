@@ -5,7 +5,10 @@
 #   1. A first run (no file yet) computes the number and writes the file: the number only, no channel.
 #   2. A second run of the same commit, later and on another channel, reads the file: the same Day, Time, combined and
 #      hash, and a tag and version that differ only in the channel indicator.
-#   3. A file that does not hold together (combined is not day*43200+time) fails instead of stamping it.
+#   3. The hash is the given commit's own short SHA.
+#   4. Release first: a release tag gives the number without its channel indicator, over an existing file, and
+#      rewrites the file; a tag that is not MAJOR.MINOR.combined[-channel] fails.
+#   5. A file that does not hold together (combined is not day*43200+time) fails instead of stamping it.
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -38,6 +41,29 @@ hash="$(jq -r .hash "$file")"
 [ "$(value version "$second")" = "$number-working+$hash" ] || fail "second version $(value version "$second")"
 [ "$(value channel "$second")" = working ] || fail "second channel $(value channel "$second")"
 echo "test-compute-build-id.sh: ok  second run of the same commit: $(value version "$first") -> $(value version "$second")"
+
+# The hash is the given commit's own short SHA (a pull request run's head, not GitHub's temporary merge commit).
+parent="$(git rev-parse HEAD~1)"
+own="$(GITHUB_OUTPUT='' "$here/compute-build-id.sh" pr-7 "$work/own.json" "$parent")"
+[ "$(value hash "$own")" = "$(git rev-parse --short=7 "$parent")" ] || fail "hash $(value hash "$own") is not the given commit's"
+[ "$(jq -r .hash "$work/own.json")" = "$(git rev-parse --short=7 "$parent")" ] || fail "the file's hash is not the given commit's"
+echo "test-compute-build-id.sh: ok  the hash is the given commit's own ($(value hash "$own"))"
+
+# Release first: a release tag that points at the commit gives the number, without its channel indicator, even when a
+# version file with another number exists; the file is rewritten from the release.
+released="$(GITHUB_OUTPUT='' "$here/compute-build-id.sh" dev "$file" "$parent" 0.1.109154872-internal)"
+[ "$(value tag "$released")" = 0.1.109154872-pre-release ] || fail "release-first tag $(value tag "$released") is not 0.1.109154872-pre-release"
+[ "$(value version "$released")" = "0.1.109154872-pre-release+$(git rev-parse --short=7 "$parent")" ] \
+  || fail "release-first version $(value version "$released")"
+[ "$(value day "$released")" = 2526 ] && [ "$(value time "$released")" = 31672 ] \
+  || fail "release-first day/time $(value day "$released")/$(value time "$released") are not 2526/31672"
+[ "$(jq -c '[.major_minor, .combined]' "$file")" = '["0.1",109154872]' ] || fail "the file was not rewritten from the release"
+main="$(GITHUB_OUTPUT='' "$here/compute-build-id.sh" '' "$work/main.json" "$parent" 0.1.109154872-pre-release)"
+[ "$(value tag "$main")" = 0.1.109154872 ] || fail "a main build of the released commit got tag $(value tag "$main")"
+echo "test-compute-build-id.sh: ok  release first: 0.1.109154872-internal -> $(value version "$released"), main $(value tag "$main")"
+if GITHUB_OUTPUT='' "$here/compute-build-id.sh" dev "$work/bad.json" "$parent" v0.1-internal > /dev/null 2>&1; then
+  fail "a release tag that is not MAJOR.MINOR.combined[-channel] was accepted"
+fi
 
 jq '.combined += 1' "$file" > "$work/broken.json"
 if GITHUB_OUTPUT='' "$here/compute-build-id.sh" working "$work/broken.json" > /dev/null 2>&1; then

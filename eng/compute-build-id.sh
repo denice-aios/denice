@@ -4,22 +4,43 @@
 # -p:Denice... so the 3 per-OS machine jobs + the release job all stamp the identical id. The Day/Time math
 # here intentionally mirrors the pre-solution MSBuild target (authorized to live in these two places).
 #
-# Usage: eng/compute-build-id.sh [channel] [version-file]
+# Usage: eng/compute-build-id.sh [channel] [version-file] [commit] [release-tag]
 #   channel       "dev" => -pre-release; "fast" => -internal; "working" => -working; "merge-queue" => -merge-queue;
 #                 "pr-<number>" => -pr-<number> (pr-build-version-channel); else release.
 #   version-file  the commit's version file (Tim: "WE MAKE THE VErsion FILE ONCE!  ITS LIVES THE LIFE OF THE COMMIT"):
-#                 JSON {major_minor, day, time, combined, hash}, no channel. If it exists, the number is read from it and
-#                 nothing is computed (Tim: "WE ARE ONLY GOING TO embed what's in the file."); if not, the number is
-#                 computed as below and written to it. Either way the channel is this run's own ("THE channel indicator
-#                 CAN GET CHANGED on later builds"). .github/actions/ci-version-file finds and keeps the file.
+#                 JSON {major_minor, day, time, combined, hash}, no channel.
+#   commit        the commit whose short SHA is the hash (default HEAD): the pull request head, merge group head or push
+#                 commit, never GitHub's temporary merge commit.
+#   release-tag   a release tag that points at the commit (e.g. 0.1.109154872-internal).
+# The number, in this order (.github/actions/ci-version-file finds the release and the file):
+#   1. release-tag given: MAJOR.MINOR and combined from the tag without its channel indicator, the hash from commit; the
+#      version file is written from them. A promotion pins the released commit, so it keeps the release's number.
+#   2. version-file exists: read from it, nothing computed (Tim: "WE ARE ONLY GOING TO embed what's in the file.").
+#   3. otherwise the first run for this commit: computed as below and, given a version-file, written to it.
+# Either way the channel is this run's own ("THE channel indicator CAN GET CHANGED on later builds").
 # If $GITHUB_OUTPUT is set, the values are also appended there for use as job outputs.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CHANNEL="${1:-${DENICE_CHANNEL:-}}"
 VERSION_FILE="${2:-}"
+COMMIT="${3:-HEAD}"
+RELEASE_TAG="${4:-}"
+WRITE_FILE=false
 
-if [ -n "$VERSION_FILE" ] && [ -e "$VERSION_FILE" ]; then
+if [ -n "$RELEASE_TAG" ]; then
+  # The release's number: the tag without its channel indicator.
+  if [[ ! $RELEASE_TAG =~ ^([0-9]+\.[0-9]+)\.([0-9]+)(-.+)?$ ]]; then
+    echo "compute-build-id: release tag '$RELEASE_TAG' is not MAJOR.MINOR.combined[-channel]" >&2
+    exit 1
+  fi
+  MAJOR_MINOR="${BASH_REMATCH[1]}"
+  COMBINED="${BASH_REMATCH[2]}"
+  DAY=$(( COMBINED / 43200 ))
+  TIME=$(( COMBINED % 43200 ))
+  HASH=$(git rev-parse --short=7 "$COMMIT")
+  WRITE_FILE=true
+elif [ -n "$VERSION_FILE" ] && [ -e "$VERSION_FILE" ]; then
   # The commit's number, exactly as its first run made it.
   MAJOR_MINOR=$(jq -er '.major_minor | select(test("^[0-9]+\\.[0-9]+$"))' "$VERSION_FILE")
   DAY=$(jq -er '.day | select(type == "number" and . >= 0 and . <= 65535)' "$VERSION_FILE")
@@ -36,7 +57,7 @@ else
   DAY=$(( (NOW - EPOCH) / 86400 ))
   TIME=$(( (NOW % 86400) / 2 ))
   COMBINED=$(( DAY * 43200 + TIME ))
-  if ! HASH=$(git rev-parse --short=7 HEAD 2>/dev/null); then
+  if ! HASH=$(git rev-parse --short=7 "$COMMIT" 2>/dev/null); then
     # A local build with no git may carry the placeholder; a CI build stamping a release as +local may not.
     if [ -n "${CI:-}" ] || [ -n "${GITHUB_OUTPUT:-}" ]; then
       echo "compute-build-id: git rev-parse failed in CI, so the build would be stamped +local" >&2
@@ -44,6 +65,7 @@ else
     fi
     HASH=local
   fi
+  [ -z "$VERSION_FILE" ] || WRITE_FILE=true
 fi
 
 # The SINGLE owner of the assembled version string on the CI side (decisions compute-version-once /
@@ -59,8 +81,8 @@ if [ -z "$MAJOR_MINOR" ]; then
   echo "compute-build-id: could not read <DeniceMajorMinor> from $SCRIPT_DIR/version.props" >&2
   exit 1
 fi
-if [ -n "$VERSION_FILE" ] && [ ! -e "$VERSION_FILE" ]; then
-  # The first run for this commit: write its version file (the number only; never the channel).
+if [ "$WRITE_FILE" = true ]; then
+  # The commit's version file: the number only, never the channel.
   jq -n --arg mm "$MAJOR_MINOR" --argjson day "$DAY" --argjson time "$TIME" --argjson combined "$COMBINED" --arg hash "$HASH" \
     '{major_minor: $mm, day: $day, time: $time, combined: $combined, hash: $hash}' > "$VERSION_FILE"
 fi
