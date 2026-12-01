@@ -7,7 +7,9 @@ Signing material and config for Denice builds.
   (`allow-jit`, `allow-unsigned-executable-memory`).
 - `../signing.props` — strong-naming + the keyless-`InternalsVisibleTo` transform, imported by
   `Directory.Build.props`. Signed iff a strong-name key is present; otherwise the build is unsigned.
-- `../generate-dev-keys.cs` / `.sh` / `.ps1` — mint the local dev keys.
+- `../generate-dev-keys.sh` / `.ps1` — mint the local dev keys through the single-file C# program
+  `../dev-keys/generate-dev-keys.cs` (its own folder keeps the product's build settings and analyzers off it; CI
+  compiles it so it cannot silently break).
 
 ## What's NOT here (generated, git-ignored)
 `local/` holds keys minted by `eng/generate-dev-keys.sh` (or `.ps1` on Windows):

@@ -982,6 +982,11 @@ jobs:
         run: |
           mkdir -p evidence
           dotnet build -c Release $AG -bl:evidence/linux-build.binlog
+      # Issue #90: the dev-key generator is run only by developers (eng/generate-dev-keys.sh/.ps1), never by CI, so it
+      # is compiled here with its own gate (warnings are errors, the latest analyzers) to keep it from silently breaking.
+      # Build only: nothing runs it and no key is minted.
+      - name: Compile the dev-key generator (build only)
+        run: dotnet build eng/dev-keys/generate-dev-keys.cs
       # The toolchains and cargo tools are reinstalled only when a pin changes (they took 3-7 minutes per OS every run).
       - name: Cache the pinned Rust toolchains and cargo tools
         uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
