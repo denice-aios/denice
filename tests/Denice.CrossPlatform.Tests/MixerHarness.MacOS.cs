@@ -9,16 +9,22 @@ namespace Denice.CrossPlatform.Tests;
 internal static partial class MixerHarness
 {
     /// <summary>
+    /// The I/O buffer a macOS output device runs at by default: 512 frames, about 10.7 ms at 48 kHz, the buffer frame size
+    /// (kAudioDevicePropertyBufferFrameSize) Core Audio gives an output device unless a client asks for another.
+    /// </summary>
+    internal const int CoreAudioBufferFrames = 512;
+
+    /// <summary>
     /// Creates a mixer output that pulls the macOS mixer like the default output device, through the Core Audio cycle the
-    /// redirected Chromium streams read, at real-time pace and stamped with the host and sample time, without reaching any
-    /// device.
+    /// redirected Chromium streams read, one Core Audio default I/O buffer per cycle (<see cref="CoreAudioBufferFrames"/>), at
+    /// real-time pace and stamped with the host and sample time, without reaching any device.
     /// </summary>
     /// <param name="cycle">The mixer's Core Audio cycle.</param>
     /// <returns>The silent output.</returns>
     internal static FakeMixerOutput SilentCoreAudioOutput(CoreAudioCycle cycle)
     {
-        var buffers = new RenderBuffers(FakeMixerOutput.CycleFrames);
-        return new FakeMixerOutput(renderCycle: (render, left, right, hostNanoseconds, sampleTime) => buffers.Render(cycle, render, left, right, hostNanoseconds, sampleTime));
+        var buffers = new RenderBuffers(CoreAudioBufferFrames);
+        return new FakeMixerOutput(renderCycle: (render, left, right, hostNanoseconds, sampleTime) => buffers.Render(cycle, render, left, right, hostNanoseconds, sampleTime), bufferFrames: CoreAudioBufferFrames);
     }
 
     /// <summary>Pinned Core Audio structures for one render cycle.</summary>

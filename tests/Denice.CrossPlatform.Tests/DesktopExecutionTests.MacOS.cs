@@ -219,7 +219,7 @@ public sealed class DesktopExecutionTests(ITestOutputHelper output)
         services.Console.WriteLine(string.Create(CultureInfo.InvariantCulture, $"Recovery run lasted {seconds:F2} s. Recording artifact: {recording}"));
         if (silent is { } output)
         {
-            services.Console.WriteLine(string.Create(CultureInfo.InvariantCulture, $"Silent output: {output.Cycles} cycles, {output.Wakes} wakes, {output.LateWakes} late wakes, {output.SkippedCycles} skipped cycles, longest late {output.LongestLate.TotalMilliseconds:F1} ms."));
+            services.Console.WriteLine(string.Create(CultureInfo.InvariantCulture, $"Silent output ({MixerHarness.CoreAudioBufferFrames}-frame buffer): {output.Cycles} cycles, {output.Wakes} wakes, {output.LateWakes} wakes a whole buffer late, {output.SkippedCycles} skipped cycles, longest late {output.LongestLate.TotalMilliseconds:F1} ms."));
         }
 
         Assert.Equal(0, exit);
