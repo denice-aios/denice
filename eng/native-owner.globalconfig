@@ -1,0 +1,8 @@
+is_global = true
+
+# The *.Native owner assemblies only (core-layering design §3, option (a); Tim, 2026-11-30: "Yes, bottle them up using
+# best practices"). Only the Denice.CrossPlatform.MacOS.Native, .Windows.Native and .Linux.Native project files reference
+# this file; nothing else does. S6640 is a security hotspot asking that unsafe code exist only where necessary and be
+# reviewed. DN0105 (UnsafeOnlyInNativeOwner) makes "only where necessary" a build error everywhere: unsafe code compiles
+# only inside a native owner class in a *.Native assembly, and CODEOWNERS makes review of src/*.Native/** mandatory.
+dotnet_diagnostic.S6640.severity = none

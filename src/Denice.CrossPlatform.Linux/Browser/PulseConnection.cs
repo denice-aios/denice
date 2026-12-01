@@ -1,6 +1,6 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
-using System.Runtime.InteropServices;
+using Denice.CrossPlatform.Linux.Native;
 using Denice.Desktop.Audio;
 
 namespace Denice.CrossPlatform.Linux.Browser;
@@ -10,8 +10,7 @@ namespace Denice.CrossPlatform.Linux.Browser;
 /// DENICE's own libpulse imports. Every call into the context is made with the mainloop locked. Like Chromium's own
 /// PulseAudio client, it never autospawns a server: a server answers only if it is already running.
 /// </summary>
-[System.Diagnostics.CodeAnalysis.SuppressMessage("Security", "S6640", Justification = "Browser audio redirection: libpulse callbacks take unmanaged pointers.")]
-internal sealed unsafe partial class PulseConnection : IDisposable
+internal sealed class PulseConnection : IDisposable
 {
     /// <summary>PA_CONTEXT_NOAUTOSPAWN.</summary>
     private const int NoAutospawn = 1;
@@ -21,6 +20,7 @@ internal sealed unsafe partial class PulseConnection : IDisposable
 
     /// <summary>PA_CONTEXT_TERMINATED.</summary>
     private const int ContextTerminated = 6;
+    private static readonly IPulseAudio Pulse = PulseAudio.Shared;
 
     private bool _disposed;
 
@@ -29,9 +29,6 @@ internal sealed unsafe partial class PulseConnection : IDisposable
         Mainloop = mainloop;
         Context = context;
     }
-
-    /// <summary>Gets the callback that signals the mainloop given as its userdata (state and success callbacks).</summary>
-    internal static nint SignalCallback => (nint)(delegate* unmanaged<nint, nint, void>)&Signal;
 
     /// <summary>Gets the threaded mainloop.</summary>
     internal nint Mainloop { get; }
@@ -50,11 +47,11 @@ internal sealed unsafe partial class PulseConnection : IDisposable
         _disposed = true;
         Locked(() =>
         {
-            PulseNative.ContextDisconnect(Context);
-            PulseNative.ContextUnref(Context);
+            Pulse.ContextDisconnect(Context);
+            Pulse.ContextUnref(Context);
         });
-        PulseNative.MainloopStop(Mainloop);
-        PulseNative.MainloopFree(Mainloop);
+        Pulse.MainloopStop(Mainloop);
+        Pulse.MainloopFree(Mainloop);
     }
 
     /// <summary>
@@ -71,19 +68,19 @@ internal sealed unsafe partial class PulseConnection : IDisposable
         nint mainloop;
         try
         {
-            mainloop = PulseNative.MainloopNew();
+            mainloop = Pulse.MainloopNew();
         }
         catch (DllNotFoundException)
         {
             return null;
         }
 
-        nint context = PulseNative.ContextNew(PulseNative.MainloopGetApi(mainloop), name);
-        PulseNative.ContextSetStateCallback(context, SignalCallback, mainloop);
-        if (PulseNative.ContextConnect(context, 0, NoAutospawn, 0) < 0 || PulseNative.MainloopStart(mainloop) < 0)
+        nint context = Pulse.ContextNew(Pulse.MainloopGetApi(mainloop), name);
+        Pulse.ContextSignalOnStateChange(context, mainloop);
+        if (Pulse.ContextConnect(context, 0, NoAutospawn, 0) < 0 || Pulse.MainloopStart(mainloop) < 0)
         {
-            PulseNative.ContextUnref(context);
-            PulseNative.MainloopFree(mainloop);
+            Pulse.ContextUnref(context);
+            Pulse.MainloopFree(mainloop);
             return null;
         }
 
@@ -94,7 +91,7 @@ internal sealed unsafe partial class PulseConnection : IDisposable
             connection.WaitUntil(
                 () =>
                 {
-                    state = PulseNative.ContextGetState(context);
+                    state = Pulse.ContextGetState(context);
                     return Classify(state) != ServerAnswer.Pending;
                 },
                 clock,
@@ -130,9 +127,9 @@ internal sealed unsafe partial class PulseConnection : IDisposable
     /// <returns>The stream.</returns>
     internal nint NewStream(string name, byte channels)
     {
-        var spec = new PulseNative.SampleSpec { Format = PulsePlaybackStream.Float32, Rate = MixerCore.SampleRate, Channels = channels };
-        nint stream = PulseNative.StreamNew(Context, name, &spec, 0);
-        PulseNative.StreamSetStateCallback(stream, SignalCallback, Mainloop);
+        var spec = new PulseSampleSpec { Format = PulsePlaybackStream.Float32, Rate = MixerCore.SampleRate, Channels = channels };
+        nint stream = Pulse.StreamNew(Context, name, in spec);
+        Pulse.StreamSignalOnStateChange(stream, Mainloop);
         return stream;
     }
 
@@ -141,14 +138,14 @@ internal sealed unsafe partial class PulseConnection : IDisposable
     internal void Locked(Action work)
     {
         ArgumentNullException.ThrowIfNull(work);
-        PulseNative.MainloopLock(Mainloop);
+        Pulse.MainloopLock(Mainloop);
         try
         {
             work();
         }
         finally
         {
-            PulseNative.MainloopUnlock(Mainloop);
+            Pulse.MainloopUnlock(Mainloop);
         }
     }
 
@@ -178,7 +175,4 @@ internal sealed unsafe partial class PulseConnection : IDisposable
             Task.Delay(TimeSpan.FromMilliseconds(2), clock).GetAwaiter().GetResult();
         }
     }
-
-    [UnmanagedCallersOnly]
-    private static void Signal(nint source, nint mainloop) => PulseNative.MainloopSignal(mainloop, 0);
 }

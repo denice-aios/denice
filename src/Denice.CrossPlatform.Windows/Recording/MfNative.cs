@@ -1,7 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
-using Denice.CrossPlatform.Windows.Browser;
 using Denice.CrossPlatform.Windows.Hardware.Recording;
+using Denice.CrossPlatform.Windows.Native;
 using SharpGen.Runtime;
 
 namespace Denice.CrossPlatform.Windows.Recording;
@@ -9,13 +9,15 @@ namespace Denice.CrossPlatform.Windows.Recording;
 /// <summary>Balances COM initialization on the recording owner thread.</summary>
 internal static class MfNative
 {
+    private static readonly IComRuntime Com = ComRuntime.Shared;
+
     /// <summary>Begins a balanced COM and Media Foundation lifetime on the calling thread.</summary>
     /// <returns>The thread-affine lifetime owner.</returns>
     internal static Session OpenSession()
     {
         // S_OK and S_FALSE both acquire a reference; RPC_E_CHANGED_MODE fails
         // before either runtime is acquired and is never silently accepted.
-        new Result(ComNative.InitializeMultithreaded()).CheckError();
+        new Result(Com.InitializeMultithreaded()).CheckError();
         try
         {
             SinkWriter.StartRuntime();
@@ -23,7 +25,7 @@ internal static class MfNative
         }
         catch
         {
-            ComNative.Uninitialize();
+            Com.Uninitialize();
             throw;
         }
     }
@@ -50,7 +52,7 @@ internal static class MfNative
             }
             finally
             {
-                ComNative.Uninitialize();
+                Com.Uninitialize();
             }
         }
 

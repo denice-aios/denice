@@ -3,7 +3,6 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Denice.Abstractions.Contracts;
-using Denice.CrossPlatform.Browser;
 using Denice.Desktop;
 using Denice.Desktop.Audio;
 

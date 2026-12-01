@@ -1,11 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
-using System.Runtime.InteropServices;
-using Denice.CrossPlatform.Browser;
+using Denice.CrossPlatform.Windows.Native;
 using Denice.Desktop.Audio;
-
-// S3251: the diagnostic hook is implemented only by the redirection proof build.
-#pragma warning disable S3251
 
 namespace Denice.CrossPlatform.Windows.Browser;
 
@@ -14,12 +10,13 @@ namespace Denice.CrossPlatform.Windows.Browser;
 /// libcef.dll's own import slots (windows-linux-audio-proof.md, Windows interception boundary; production-audio-core):
 /// the delay-load CoCreateInstance (MMDeviceEnumerator → <see cref="RedirectingEnumerator"/>; SpVoice → the real voice
 /// after ISpVoice::SetOutput to a <see cref="SapiOutputStream"/>), a guard on CoGetClassObject for those two classes, and
-/// the WINMM wave-out imports (<see cref="WaveOutRedirection"/>). The real functions are DENICE's own lookups, never the
-/// slots' previous values, which may be unresolved delay-load thunks. The redirection proof build also logs the WinRT
-/// activations and MMDevAPI ordinal 17.
+/// the WINMM wave-out imports (<see cref="WaveOutRedirection"/>). The replacements are the native owners'
+/// (<see cref="IComRuntime.HookActivation"/>, <see cref="IWaveOutHooks"/>); this class is their pointer-free target. The real
+/// functions are DENICE's own, never the slots' previous values, which may be unresolved delay-load thunks. A redirection
+/// probe (<see cref="Probe"/>, none in production) sees the installed slots, supplies the endpoints and observes each
+/// redirected client.
 /// </summary>
-[System.Diagnostics.CodeAnalysis.SuppressMessage("Security", "S6640", Justification = "Browser audio redirection: replacements exchange unmanaged COM pointers.")]
-internal static unsafe partial class WindowsAudioRedirection
+internal static class WindowsAudioRedirection
 {
     /// <summary>CLSID_MMDeviceEnumerator.</summary>
     internal static readonly Guid DeviceEnumerator = new("BCDE0395-E52F-467C-8E3D-C4579291692E");
@@ -28,8 +25,12 @@ internal static unsafe partial class WindowsAudioRedirection
     internal static readonly Guid SpVoice = new("96749377-3391-11D2-9EE3-00C04F797396");
 
     private static readonly Guid SpVoiceInterface = new("6C44DF74-72B9-4992-A1EC-EF996E0422D4");
+    private static readonly IComRuntime Com = ComNative.Com;
     private static RedirectionContext? installed;
-    private static nint realCoGetClassObject;
+
+    /// <summary>Gets or sets the redirection probe: <see cref="WindowsRedirectionProbe.None"/> unless a proof run installs one
+    /// before <see cref="Install"/>.</summary>
+    internal static IWindowsRedirectionProbe Probe { get; set; } = WindowsRedirectionProbe.None;
 
     /// <summary>Patches libcef.dll's audio import slots, once per process.</summary>
     /// <param name="target">The started mixer core.</param>
@@ -46,16 +47,15 @@ internal static unsafe partial class WindowsAudioRedirection
         var context = new RedirectionContext(target, time);
         installed = context;
         WasapiRedirectedClient.Mixer = target;
-        WaveOutRedirection.Use(context);
         PeImports cef = PeImports.Find("libcef.dll");
         AudioTrace.Note($"libcef.dll at 0x{cef.Module:x}, size 0x{cef.Size:x}, {cef.Keys.Count()} import slots");
-        realCoGetClassObject = NativeLibrary.GetExport(NativeLibrary.Load("ole32.dll"), "CoGetClassObject");
-        _ = cef.Patch("delay:ole32.dll!CoCreateInstance", (nint)(delegate* unmanaged<Guid*, nint, uint, Guid*, nint*, int>)&CoCreateInstance);
-        _ = cef.Patch("delay:ole32.dll!CoGetClassObject", (nint)(delegate* unmanaged<Guid*, uint, nint, Guid*, nint*, int>)&CoGetClassObject);
-        InstallDiagnostics(cef);
-        foreach (KeyValuePair<string, nint> wave in WaveOutRedirection.Replacements)
+        ComActivationHooks activation = Com.HookActivation(new Activation(context));
+        _ = cef.Patch("delay:ole32.dll!CoCreateInstance", activation.CreateInstance);
+        _ = cef.Patch("delay:ole32.dll!CoGetClassObject", activation.GetClassObject);
+        Probe.OnInstalled(cef);
+        foreach (KeyValuePair<string, nint> wave in WaveOutHooks.Shared.Hook(new WaveOutRedirection(context)))
         {
-            PatchIfPresent(cef, wave.Key, wave.Value);
+            cef.PatchIfPresent("winmm.dll!" + wave.Key, wave.Value);
         }
     }
 
@@ -70,21 +70,21 @@ internal static unsafe partial class WindowsAudioRedirection
     /// <param name="iid">The interface.</param>
     /// <param name="instance">Receives the object.</param>
     /// <returns>The HRESULT.</returns>
-    internal static int CreateInstance(RedirectionContext context, Guid* clsid, nint outer, uint classContext, Guid* iid, nint* instance)
+    internal static int Create(RedirectionContext context, in Guid clsid, nint outer, uint classContext, in Guid iid, out nint instance)
     {
-        Guid created = *clsid;
-        AudioTrace.Count("libcef CoCreateInstance " + created);
+        instance = 0;
+        AudioTrace.Count($"libcef CoCreateInstance {clsid}");
         try
         {
-            if (created == DeviceEnumerator)
+            if (clsid == DeviceEnumerator)
             {
-                return CreateEnumerator(context, clsid, classContext, iid, instance);
+                return CreateEnumerator(context, clsid, classContext, iid, out instance);
             }
 
-            int status = ComNative.CoCreateInstance(clsid, outer, classContext, iid, instance);
-            if (created == SpVoice && status == ComNative.Ok)
+            int status = Com.CreateInstance(in clsid, outer, classContext, in iid, out instance);
+            if (clsid == SpVoice && status == ComNative.Ok)
             {
-                RedirectVoice(context, *instance);
+                RedirectVoice(context, instance);
             }
 
             return status;
@@ -101,57 +101,45 @@ internal static unsafe partial class WindowsAudioRedirection
     /// <param name="clsid">The class asked for.</param>
     internal static void CheckClassObject(RedirectionContext context, Guid clsid)
     {
-        AudioTrace.Count("libcef CoGetClassObject " + clsid);
+        AudioTrace.Count($"libcef CoGetClassObject {clsid}");
         if (clsid == DeviceEnumerator || clsid == SpVoice)
         {
             context.Refuse($"Chromium asked CoGetClassObject for {clsid}; that path is not redirected, so its audio would play outside the mix.");
         }
     }
 
-    private static void PatchIfPresent(PeImports cef, string key, nint replacement)
+    private static int CreateEnumerator(RedirectionContext context, in Guid clsid, uint classContext, in Guid iid, out nint instance)
     {
-        if (cef.Slot(key) == 0)
-        {
-            AudioTrace.Note("absent import " + key);
-            return;
-        }
-
-        _ = cef.Patch(key, replacement);
-    }
-
-    private static int CreateEnumerator(RedirectionContext context, Guid* clsid, uint classContext, Guid* iid, nint* instance)
-    {
+        instance = 0;
         Guid enumerator = typeof(IMMDeviceEnumerator).GUID;
-        nint real = 0;
-        int status = ComNative.CoCreateInstance(clsid, 0, classContext, &enumerator, &real);
+        int status = Com.CreateInstance(in clsid, 0, classContext, in enumerator, out nint real);
         if (status != ComNative.Ok)
         {
             return status;
         }
 
-        var wrapper = new RedirectingEnumerator(ComNative.Wrap<IMMDeviceEnumerator>(real), context.Clock);
-        _ = ComNative.Release(real);
-        *instance = ComNative.Expose(wrapper, *iid);
+        IMMDeviceEnumerator endpoints = Probe.Endpoints(ComNative.Take<IMMDeviceEnumerator>(real), context.Clock);
+        instance = Com.Expose(new RedirectingEnumerator(endpoints, context.Clock), iid);
         AudioTrace.Count("MMDeviceEnumerator wrapped");
-        AudioTrace.Note($"CoCreateInstance(MMDeviceEnumerator, {*iid}) -> DENICE enumerator");
-        return *instance == 0 ? ComNative.NoInterface : ComNative.Ok;
+        AudioTrace.Note($"CoCreateInstance(MMDeviceEnumerator, {iid}) -> DENICE enumerator");
+        return instance == 0 ? ComNative.NoInterface : ComNative.Ok;
     }
 
     private static void RedirectVoice(RedirectionContext context, nint created)
     {
-        nint voice = ComNative.QueryInterface(created, SpVoiceInterface);
+        nint voice = Com.QueryInterface(created, SpVoiceInterface);
         if (voice == 0)
         {
             context.Refuse("Chromium's SAPI voice has no ISpVoice interface.");
             return;
         }
 
-        nint stream = ComNative.Expose(new SapiOutputStream(context.Mixer, context.Clock), typeof(ISpStreamFormat).GUID);
+        nint stream = Com.Expose(new SapiOutputStream(context.Mixer, context.Clock), typeof(ISpStreamFormat).GUID);
 
         // ISpVoice::SetOutput: IUnknown (3) + ISpNotifySource (7) + ISpEventSource (3), then SetOutput at slot 13.
-        int status = ComNative.Call(voice, 13, stream, 0);
-        _ = ComNative.Release(stream);
-        _ = ComNative.Release(voice);
+        int status = Com.CallMethod(voice, 13, stream, 0);
+        _ = Com.Release(stream);
+        _ = Com.Release(voice);
         AudioTrace.Count("SpVoice SetOutput");
         AudioTrace.Note($"CoCreateInstance(SpVoice): ISpVoice::SetOutput(DENICE 48 kHz 16-bit mono stream, FALSE) -> 0x{status:x8}");
         if (status != ComNative.Ok)
@@ -160,22 +148,13 @@ internal static unsafe partial class WindowsAudioRedirection
         }
     }
 
-    [UnmanagedCallersOnly]
-    private static int CoCreateInstance(Guid* clsid, nint outer, uint context, Guid* iid, nint* instance) =>
-        installed is { } redirection ? CreateInstance(redirection, clsid, outer, context, iid, instance) : ComNative.CoCreateInstance(clsid, outer, context, iid, instance);
-
-    [UnmanagedCallersOnly]
-    private static int CoGetClassObject(Guid* clsid, uint context, nint server, Guid* iid, nint* instance)
+    /// <summary>The target of libcef.dll's COM activation replacements.</summary>
+    /// <param name="redirection">The mixer and clock the redirected objects use.</param>
+    private sealed class Activation(RedirectionContext redirection) : IComActivationTarget
     {
-        if (installed is { } redirection)
-        {
-            CheckClassObject(redirection, *clsid);
-        }
+        public int CreateInstance(in Guid clsid, nint outer, uint context, in Guid iid, out nint instance) =>
+            Create(redirection, clsid, outer, context, iid, out instance);
 
-        return ((delegate* unmanaged<Guid*, uint, nint, Guid*, nint*, int>)realCoGetClassObject)(clsid, context, server, iid, instance);
+        public void OnClassObject(in Guid clsid) => CheckClassObject(redirection, clsid);
     }
-
-    /// <summary>Redirection proof build only: logs the WinRT activations and identifies MMDevAPI ordinal 17.</summary>
-    /// <param name="cef">libcef.dll's import slots.</param>
-    static partial void InstallDiagnostics(PeImports cef);
 }

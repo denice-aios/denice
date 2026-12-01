@@ -15,6 +15,9 @@ internal sealed partial class Win32Window : IWin32Window
     private const string Shcore = "shcore";
     private const uint QuitMessage = 0x0012;
 
+    // The one window procedure's target: the process registers one desktop window class.
+    private static IWindowProcedureTarget? target;
+
     // Private constructor (Wall 1): only this class constructs it.
     private Win32Window()
     {
@@ -35,10 +38,11 @@ internal sealed partial class Win32Window : IWin32Window
     }
 
     /// <inheritdoc />
-    public ushort RegisterClass(string className, nint instance, nint procedure)
+    public unsafe ushort RegisterClass(string className, nint instance, IWindowProcedureTarget procedure)
     {
         ArgumentException.ThrowIfNullOrEmpty(className);
-        ArgumentOutOfRangeException.ThrowIfZero(procedure);
+        ArgumentNullException.ThrowIfNull(procedure);
+        Volatile.Write(ref target, procedure);
         nint name = Marshal.StringToHGlobalUni(className);
         try
         {
@@ -47,7 +51,7 @@ internal sealed partial class Win32Window : IWin32Window
                 Size = (uint)Marshal.SizeOf<WindowClass>(),
                 Instance = instance,
                 ClassName = name,
-                Procedure = procedure,
+                Procedure = (nint)(delegate* unmanaged[Stdcall]<nint, uint, nuint, nint, nint>)&WindowProcedure,
             };
             return RegisterClassNative(in definition);
         }
@@ -160,6 +164,24 @@ internal sealed partial class Win32Window : IWin32Window
         ArgumentNullException.ThrowIfNull(text);
         return SetWindowTextNative(window, text) != 0;
     }
+
+    /// <summary>
+    /// One window-procedure call, translated: the target sees the message first, and every message it does not handle goes
+    /// to <c>DefWindowProcW</c>. The registered procedure only forwards here, so the tests drive the same path.
+    /// </summary>
+    /// <param name="window">The window.</param>
+    /// <param name="message">The message.</param>
+    /// <param name="wParam">The message's first parameter.</param>
+    /// <param name="lParam">The message's second parameter.</param>
+    /// <returns>Zero for a handled message, otherwise <c>DefWindowProcW</c>'s result.</returns>
+    internal nint Dispatch(nint window, uint message, nuint wParam, nint lParam) =>
+        Volatile.Read(ref target) is { } procedure && procedure.Handle(window, message, wParam, lParam)
+            ? 0
+            : DefaultProcedure(window, message, wParam, lParam);
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(System.Runtime.CompilerServices.CallConvStdcall)])]
+    private static nint WindowProcedure(nint window, uint message, nuint wParam, nint lParam) =>
+        ((Win32Window)Shared).Dispatch(window, message, wParam, lParam);
 
     [LibraryImport(Shcore, EntryPoint = "SetProcessDpiAwareness")]
     [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]

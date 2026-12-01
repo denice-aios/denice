@@ -3,6 +3,7 @@
 using Denice.Abstractions.Contracts;
 using Denice.CrossPlatform.Failures;
 using Denice.CrossPlatform.MacOS.Browser;
+using Denice.CrossPlatform.MacOS.Native;
 using Denice.CrossPlatform.MacOS.Recording;
 using Denice.Desktop;
 using Denice.Desktop.Audio;
@@ -22,15 +23,12 @@ namespace Denice.CrossPlatform.MacOS.Desktop;
 internal sealed class MacDesktopHost : IDesktopHost
 {
     private readonly BrowserMixer _audio;
-    private readonly BrowserGraphicsCheck _graphics;
-#if DENICE_AUDIO_DIAGNOSTICS
-    private readonly MacAudioRedirection _redirection;
-#endif
+    private readonly Action _ensureGraphicsSupported;
 
     /// <summary>Initializes a new instance of the <see cref="MacDesktopHost"/> class whose browser audio plays on the default output device.</summary>
     /// <param name="system">The container's system information, which the browser graphics check reads the machine model from.</param>
     internal MacDesktopHost(IPlatformSystem system)
-        : this(MacAudioRedirection.Create(), system, null)
+        : this(MacChromiumHost.CreateHost(), new BrowserGraphicsCheck(system, Hardware.Desktop.MetalRendererProbe.Create()).EnsureSupported, null)
     {
     }
 
@@ -41,20 +39,28 @@ internal sealed class MacDesktopHost : IDesktopHost
     /// <param name="system">The container's system information, which the browser graphics check reads the machine model from.</param>
     /// <param name="createOutput">Creates the mixer's output for the Core Audio cycle the redirected streams read.</param>
     internal MacDesktopHost(IPlatformSystem system, Func<CoreAudioCycle, IMixerOutput> createOutput)
-        : this(MacAudioRedirection.Create(), system, createOutput ?? throw new ArgumentNullException(nameof(createOutput)))
+        : this(MacChromiumHost.CreateHost(), new BrowserGraphicsCheck(system, Hardware.Desktop.MetalRendererProbe.Create()).EnsureSupported, createOutput ?? throw new ArgumentNullException(nameof(createOutput)))
     {
     }
 
-    private MacDesktopHost(MacAudioRedirection redirection, IPlatformSystem system, Func<CoreAudioCycle, IMixerOutput>? createOutput)
+    /// <summary>
+    /// Initializes a new instance of the <see cref="MacDesktopHost"/> class over a browser host from
+    /// <see cref="MacChromiumHost.CreateHost"/>, as created or decorated, with the graphics check that host's renderer needs:
+    /// the product host needs Chromium's Metal renderer (<see cref="BrowserGraphicsCheck"/>); a host that renders another way
+    /// (a test's software renderer) brings its own.
+    /// </summary>
+    /// <param name="chromium">The browser host.</param>
+    /// <param name="ensureGraphicsSupported">Throws, before any window or CEF, when this Mac's graphics cannot run that host's renderer.</param>
+    /// <param name="createOutput">Creates the mixer's output for the Core Audio cycle the redirected streams read, or null for the default output device.</param>
+    internal MacDesktopHost(IChromiumHost chromium, Action ensureGraphicsSupported, Func<CoreAudioCycle, IMixerOutput>? createOutput)
     {
-        ArgumentNullException.ThrowIfNull(system);
+        ArgumentNullException.ThrowIfNull(chromium);
+        ArgumentNullException.ThrowIfNull(ensureGraphicsSupported);
+        MacAudioRedirection redirection = MacAudioRedirection.Create();
         BrowserMixer audio = createOutput is null ? redirection.CreateMixer() : redirection.CreateMixer(createOutput);
         _audio = audio;
-        _graphics = new BrowserGraphicsCheck(system, Hardware.Desktop.MetalRendererProbe.Create());
-#if DENICE_AUDIO_DIAGNOSTICS
-        _redirection = redirection;
-#endif
-        Browser = MacChromiumHost.CreateBrowser(audio, redirection);
+        _ensureGraphicsSupported = ensureGraphicsSupported;
+        Browser = MacChromiumHost.CreateBrowser(chromium, audio, redirection);
     }
 
     /// <inheritdoc />
@@ -68,8 +74,8 @@ internal sealed class MacDesktopHost : IDesktopHost
     {
         // Before any window or CEF: on a Mac whose graphics Chromium's Metal renderer refuses, CEF would end the process
         // with SIGTRAP, so the run ends here with the reason instead.
-        _graphics.EnsureSupported();
-        return MacGpuWindow.Create(CocoaEventLoop.Create());
+        _ensureGraphicsSupported();
+        return MacGpuWindow.Create(AppKitApplication.Create());
     }
 
     /// <inheritdoc />
@@ -85,16 +91,7 @@ internal sealed class MacDesktopHost : IDesktopHost
     /// <inheritdoc />
     public void ReleaseAudio()
     {
-#if DENICE_AUDIO_DIAGNOSTICS
-        // The diagnostics build (DeniceAudioDiagnostics) reports the browser audio after CEF shutdown.
-        MixerCore core = _audio.Core;
-        string mixer = string.Create(System.Globalization.CultureInfo.InvariantCulture, $"cycles={core.Cycles}, last cycle frames={core.LastCycleFrames}, registered={core.RegisteredSources}, speech queued/mixed={core.SpeechFramesQueued}/{core.SpeechFramesMixed}, failure={core.Failure ?? "none"}");
-        MacNative.LogProof(MacNative.Text($"DENICE audio diagnostics after CefRuntime.Shutdown: {AudioOutputRedirection.Report}; speech: {SpeechRedirection.Report}; mixer: {mixer}; events: {AudioDiagnostics.Events}"));
-        foreach (string line in _redirection.Cycle.DescribeCycles(0, long.MaxValue))
-        {
-            MacNative.LogProof(MacNative.Text(line));
-        }
-#endif
+        MacAudioDiagnostics.Probe?.Report(_audio.Core);
         _audio.Dispose();
     }
 }

@@ -2,8 +2,8 @@
 
 using System.Text.Json.Nodes;
 using Denice.Abstractions.Contracts;
-using Denice.CrossPlatform.Browser;
 using Denice.CrossPlatform.Windows.Browser;
+using Denice.CrossPlatform.Windows.Proof;
 using Denice.Desktop.Audio;
 using Denice.Desktop.Browser;
 using Denice.TestHelpers;
@@ -27,7 +27,15 @@ public sealed partial class AudioRedirectionProofTests
 
     /// <summary>Initializes a new instance of the <see cref="AudioRedirectionProofTests"/> class.</summary>
     /// <param name="output">The evidence log.</param>
-    public AudioRedirectionProofTests(ITestOutputHelper output) => _output = output;
+    public AudioRedirectionProofTests(ITestOutputHelper output)
+    {
+        _output = output;
+
+        // The redirection reports its calls to the proof log from the browser's creation on, and the proof (virtual
+        // endpoint, activation diagnostics, client history) is its probe.
+        AudioProofLog.Install();
+        WindowsRedirectionProof.Install();
+    }
 
     [Fact]
     [Trait("Category", "AudioRedirectionProof")]
@@ -57,8 +65,8 @@ public sealed partial class AudioRedirectionProofTests
         JsonObject report = AudioProofReport.Write(services, directory, evidence, core, facts, AudioProofReport.MediaReference(services, true), RampAnalysis.Precision.Float);
         _output.WriteLine(report.ToJsonString());
         Assert.True(evidence.Results.ContainsKey("final"), "The case table must run to its final ramp.");
-        Assert.True(AudioProofLog.Counter("DENICE IAudioClient activations") > 0, "Chromium's WASAPI streams must be redirected.");
-        Assert.Equal(0, AudioProofLog.Counter("waveOutOpen (redirected)"));
+        Assert.True(AudioProofLog.Shared.Counter("DENICE IAudioClient activations") > 0, "Chromium's WASAPI streams must be redirected.");
+        Assert.Equal(0, AudioProofLog.Shared.Counter("waveOutOpen (redirected)"));
         Assert.All(report["cases"]!.AsArray(), item => Assert.True((bool)item!["accept"]!, item.ToJsonString()));
         Assert.Null(core.Failure);
     }
@@ -68,6 +76,6 @@ public sealed partial class AudioRedirectionProofTests
         // Kept on disk at every stage, so a run that ends the test host still shows how far it got.
         _output.WriteLine(text);
         _progress.Add(text);
-        services.FileSystem.GetFileWriter().WriteAllText(Path.Combine(directory, "progress.log"), string.Join('\n', _progress) + "\n\n" + AudioProofLog.Events);
+        services.FileSystem.GetFileWriter().WriteAllText(Path.Combine(directory, "progress.log"), string.Join('\n', _progress) + "\n\n" + AudioProofLog.Shared.Events);
     }
 }
