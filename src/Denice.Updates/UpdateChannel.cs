@@ -19,4 +19,10 @@ public enum UpdateChannel
 
     /// <summary>Stable releases only (<c>stable</c>).</summary>
     Stable,
+
+    /// <summary>
+    /// Internal builds from the <c>fast</c> branch as well as pre-release and stable ones (<c>internal</c>). Tim, 2026-11-29:
+    /// "All above fast does a release (fast, dev, main)". No other channel ever offers an internal build.
+    /// </summary>
+    Internal,
 }

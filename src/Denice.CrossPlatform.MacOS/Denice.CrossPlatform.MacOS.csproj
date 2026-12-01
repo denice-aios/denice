@@ -1,10 +1,10 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
-  <!-- macOS per-OS impl assembly. Authors the shared POSIX source under Posix/ (the libc rename binding, the
-       IPlatformFileSystem implementation, and the self-building PlatformServices.Create factory). The Linux impl
-       link-shares these same files (see Denice.CrossPlatform.Linux.csproj); Windows authors its own. The
-       [LibraryImport] source generator for the rename P/Invoke requires unsafe blocks. One of the four
-       Denice.CrossPlatform.* libraries the interop/OS-branching analyzers (DN0008/DN0009) exempt. -->
+  <!-- macOS per-OS impl assembly. The shared POSIX file system lives in Denice.CrossPlatform.Posix (referenced, not
+       link-shared); this assembly supplies its macOS half, MacPosixVariant under Posix/ (the user data folder, the
+       pathconf case query, the Apple code-signature check), and the self-building PlatformServices.Create factory.
+       The [LibraryImport] source generator requires unsafe blocks. One of the Denice.CrossPlatform.* platform libraries
+       the interop/OS-branching analyzers (DN0008/DN0009) exempt. -->
   <PropertyGroup>
     <RootNamespace>Denice.CrossPlatform.MacOS</RootNamespace>
     <AssemblyName>Denice.CrossPlatform.MacOS</AssemblyName>
@@ -14,7 +14,15 @@
   <ItemGroup>
     <ProjectReference Include="../Denice.Abstractions/Denice.Abstractions.csproj" />
     <ProjectReference Include="../Denice.CrossPlatform/Denice.CrossPlatform.csproj" />
+    <!-- The shared desktop core: the browser audio mixer, the recording's audio track, the frame counters and the browser
+         contracts. -->
+    <ProjectReference Include="../Denice.Desktop/Denice.Desktop.csproj" />
+    <!-- The GPU, GPU-window and video-encode adapters (DN0104): this assembly keeps the logic and reaches them only
+         through their interfaces. -->
+    <ProjectReference Include="../Denice.CrossPlatform.MacOS.Hardware/Denice.CrossPlatform.MacOS.Hardware.csproj" />
+    <ProjectReference Include="../Denice.CrossPlatform.Posix/Denice.CrossPlatform.Posix.csproj" />
   </ItemGroup>
+
 
   <!-- PlatformServices.Create() is internal (platform-create-internal); Denice.Engine reaches this one door
        through the grant, and only from SystemServices.Create() (DN0029); the grant moved here from
@@ -22,6 +30,14 @@
        on a signed build. -->
   <ItemGroup>
     <InternalsVisibleTo Include="Denice.Engine" />
+    <InternalsVisibleTo Include="Denice.CrossPlatform.Tests" />
+    <!-- The browser-audio diagnostics probe (ICoreAudioProbe), installed by a run that wants it. -->
+    <InternalsVisibleTo Include="Denice.CrossPlatform.MacOS.Diagnostics" />
   </ItemGroup>
+
+  <PropertyGroup>
+    <DeniceDesktopPlatform>osx</DeniceDesktopPlatform>
+  </PropertyGroup>
+  <Import Project="../../eng/desktop-native.targets" />
 
 </Project>

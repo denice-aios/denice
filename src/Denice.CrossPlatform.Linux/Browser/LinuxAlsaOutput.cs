@@ -1,0 +1,121 @@
+// Copyright (c) Denice.ai. All rights reserved.
+
+using Denice.CrossPlatform.Linux.Native;
+using Denice.Desktop.Audio;
+
+namespace Denice.CrossPlatform.Linux.Browser;
+
+/// <summary>
+/// The Linux mixer output when no PulseAudio-compatible server is reachable: one 48 kHz float stereo playback PCM on the
+/// ALSA "default" device, through DENICE's own libasound imports (not libcef.so's redirected slots). A writer thread
+/// renders one 240-frame cycle at a time and blocks in snd_pcm_writei, which paces it at the device's rate. A device that
+/// never blocks (the ALSA null or file plugin with no sound card) would let the writer run unpaced, so the writer also
+/// waits on the clock whenever it is more than <see cref="AheadLimitFrames"/> ahead of real time.
+/// </summary>
+internal sealed class LinuxAlsaOutput : IMixerOutput
+{
+    private const int Frames = 240;
+    private const int FloatLittleEndian = 14;
+    private const int Interleaved = 3;
+
+    /// <summary>The frames the writer may run ahead of real time before it waits: two cycles.</summary>
+    private const int AheadLimitFrames = 2 * Frames;
+    private static readonly IAlsaPcm Alsa = AlsaPcm.Shared;
+    private readonly float[] _left = new float[Frames];
+    private readonly float[] _right = new float[Frames];
+    private readonly float[] _interleaved = new float[Frames * 2];
+    private nint _pcm;
+    private Thread? _writer;
+    private volatile bool _stopping;
+    private long _cycles;
+    private long _errors;
+    private long _paced;
+
+    /// <summary>Gets the cycles written so far.</summary>
+    internal long Cycles => Interlocked.Read(ref _cycles);
+
+    /// <inheritdoc />
+    public void Start(IMixerRender render, TimeProvider clock)
+    {
+        ArgumentNullException.ThrowIfNull(render);
+        ArgumentNullException.ThrowIfNull(clock);
+        if (_pcm != 0)
+        {
+            throw new InvalidOperationException("The browser audio output has already started.");
+        }
+
+        if (Alsa.OpenPlayback("default", out nint pcm) < 0)
+        {
+            throw new InvalidOperationException("DENICE could not open the ALSA default device.");
+        }
+
+        _pcm = pcm;
+        if (Alsa.SetParams(_pcm, FloatLittleEndian, Interleaved, 2, MixerCore.SampleRate, true, 20_000) < 0)
+        {
+            Stop();
+            throw new InvalidOperationException("The ALSA default device refused 48 kHz float stereo.");
+        }
+
+        _stopping = false;
+        _writer = new Thread(() => Run(render, clock)) { IsBackground = true, Name = "DENICE ALSA mixer output" };
+        _writer.Start();
+        MixerOutputStart.WaitForFirstCycle(() => Cycles, clock);
+        AudioTrace.Note("DENICE mixer output: ALSA playback PCM on default, 48 kHz float stereo");
+    }
+
+    /// <inheritdoc />
+    public void Stop()
+    {
+        _stopping = true;
+        _writer?.Join();
+        _writer = null;
+        if (_pcm == 0)
+        {
+            return;
+        }
+
+        _ = Alsa.Drop(_pcm);
+        _ = Alsa.Close(_pcm);
+        _pcm = 0;
+        AudioTrace.Note($"DENICE ALSA output stopped after {Cycles} cycles, {Interlocked.Read(ref _errors)} write errors, {Interlocked.Read(ref _paced)} clock waits");
+    }
+
+    /// <inheritdoc />
+    public void Dispose() => Stop();
+
+    private void Run(IMixerRender render, TimeProvider clock)
+    {
+        long started = clock.GetTimestamp();
+        while (!_stopping)
+        {
+            PaceAgainstClock(clock, started);
+            long host = (long)(clock.GetTimestamp() * (1_000_000_000.0 / clock.TimestampFrequency));
+            render.RenderCycle(_left, _right, host);
+            for (int frame = 0; frame < Frames; frame++)
+            {
+                _interleaved[2 * frame] = _left[frame];
+                _interleaved[(2 * frame) + 1] = _right[frame];
+            }
+
+            long written = Alsa.WriteInterleaved(_pcm, _interleaved, 2);
+            if (written < 0)
+            {
+                _ = Interlocked.Increment(ref _errors);
+                _ = Alsa.Recover(_pcm, (int)written);
+            }
+
+            _ = Interlocked.Increment(ref _cycles);
+        }
+    }
+
+    /// <summary>Waits while the frames written so far are more than two cycles ahead of the clock.</summary>
+    private void PaceAgainstClock(TimeProvider clock, long started)
+    {
+        long ahead = AlsaPacing.FramesAhead(Interlocked.Read(ref _cycles) * Frames, clock.GetElapsedTime(started), MixerCore.SampleRate);
+        if (ahead > AheadLimitFrames)
+        {
+            _ = Interlocked.Increment(ref _paced);
+            Task.Delay(TimeSpan.FromSeconds((double)(ahead - Frames) / MixerCore.SampleRate), clock).GetAwaiter().GetResult();
+        }
+    }
+}

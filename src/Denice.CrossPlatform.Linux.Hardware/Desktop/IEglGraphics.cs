@@ -1,0 +1,191 @@
+// Copyright (c) Denice.ai. All rights reserved.
+
+using SkiaSharp;
+
+namespace Denice.CrossPlatform.Linux.Hardware.Desktop;
+
+/// <summary>
+/// The Linux GPU: one EGL display, configuration, GLES3 context and window surface on an X11 connection, the GLES
+/// functions resolved through EGL, the EGL DMA-BUF image import, and the Skia GL context on that
+/// context. It is the only way the desktop reaches EGL, GLES or the Skia GPU context. Each member is one native step that
+/// reports its native outcome; the desktop that holds the interface owns every decision (what to require, the renderer
+/// check, error wording, teardown order), so that logic runs against a fake on any machine.
+/// </summary>
+/// <remarks>
+/// <see cref="IDisposable.Dispose"/> releases the Skia objects only. The EGL handles are released by
+/// the explicit teardown steps (<see cref="ReleaseCurrent"/>, <see cref="DestroySurface"/>, <see cref="DestroyContext"/>,
+/// <see cref="Terminate"/>), which stay callable after it, in the order the owner chooses.
+/// </remarks>
+internal interface IEglGraphics : IDisposable
+{
+    /// <summary>Gets the EGL display, or zero before <see cref="OpenDisplay"/> succeeds.</summary>
+    nint Display { get; }
+
+    /// <summary>Gets the EGL context, or zero before <see cref="CreateContext"/> succeeds.</summary>
+    nint NativeContext { get; }
+
+    /// <summary>Gets the most recent EGL error code (eglGetError).</summary>
+    int LastError { get; }
+
+    /// <summary>Gets the client EGL version string (EGL_NO_DISPLAY) read when the GLES functions were bound, or empty.</summary>
+    string ClientVersion { get; }
+
+    /// <summary>Gets the client EGL extension string (EGL_NO_DISPLAY) read when the GLES functions were bound, or empty.</summary>
+    string ClientExtensions { get; }
+
+    /// <summary>Gets a value indicating whether the Skia context was abandoned after a failed flush.</summary>
+    bool IsSkiaAbandoned { get; }
+
+    /// <summary>Opens the EGL display of an X11 connection (eglGetDisplay).</summary>
+    /// <param name="x11Display">The X11 connection.</param>
+    /// <returns>Whether EGL returned a display.</returns>
+    bool OpenDisplay(nint x11Display);
+
+    /// <summary>Initializes the display (eglInitialize).</summary>
+    /// <returns>Whether initialization succeeded.</returns>
+    bool Initialize();
+
+    /// <summary>Reads the display's EGL_EXTENSIONS string.</summary>
+    /// <returns>The extension list, or empty.</returns>
+    string QueryExtensions();
+
+    /// <summary>
+    /// Resolves the GLES functions through eglGetProcAddress, once per process; throws <see cref="NotSupportedException"/>
+    /// naming the EGL requirement when EGL does not guarantee them.
+    /// </summary>
+    /// <param name="displayExtensions">The display's EGL_EXTENSIONS string.</param>
+    void BindGles(string displayExtensions);
+
+    /// <summary>Selects the GLES client API (eglBindAPI).</summary>
+    /// <returns>Whether the API was selected.</returns>
+    bool SelectGles();
+
+    /// <summary>Chooses an RGBA8 GLES3 window configuration (eglChooseConfig).</summary>
+    /// <param name="count">The number of configurations returned.</param>
+    /// <returns>Whether the call succeeded.</returns>
+    bool ChooseConfig(out int count);
+
+    /// <summary>Reads the chosen configuration's X11 visual (EGL_NATIVE_VISUAL_ID).</summary>
+    /// <param name="visual">The visual id.</param>
+    /// <returns>Whether the call succeeded.</returns>
+    bool ReadVisual(out int visual);
+
+    /// <summary>Creates the GLES3 context on the chosen configuration.</summary>
+    /// <returns>Whether EGL returned a context.</returns>
+    bool CreateContext();
+
+    /// <summary>Creates the presentation surface on an X11 window.</summary>
+    /// <param name="window">The X11 window created with the chosen visual.</param>
+    /// <returns>Whether EGL returned a surface.</returns>
+    bool CreateWindowSurface(nuint window);
+
+    /// <summary>Makes the context and surface current on this thread.</summary>
+    /// <returns>Whether the call succeeded.</returns>
+    bool MakeCurrent();
+
+    /// <summary>Releases the current context from this thread.</summary>
+    /// <returns>Whether the call succeeded.</returns>
+    bool ReleaseCurrent();
+
+    /// <summary>Presents the window surface (eglSwapBuffers).</summary>
+    /// <returns>Whether the call succeeded.</returns>
+    bool SwapBuffers();
+
+    /// <summary>Destroys the window surface.</summary>
+    /// <returns>Whether the call succeeded.</returns>
+    bool DestroySurface();
+
+    /// <summary>Destroys the context.</summary>
+    /// <returns>Whether the call succeeded.</returns>
+    bool DestroyContext();
+
+    /// <summary>Terminates the display.</summary>
+    /// <returns>Whether the call succeeded.</returns>
+    bool Terminate();
+
+    /// <summary>Reads the GL renderer string (GL_RENDERER).</summary>
+    /// <returns>The renderer, or empty.</returns>
+    string ReadRenderer();
+
+    /// <summary>Reads the number of GLES extensions (GL_NUM_EXTENSIONS).</summary>
+    /// <returns>The count.</returns>
+    int GlExtensionCount();
+
+    /// <summary>Reads one GLES extension name (glGetStringi).</summary>
+    /// <param name="index">The index.</param>
+    /// <returns>The name, or <see langword="null"/>.</returns>
+    string? GlExtension(int index);
+
+    /// <summary>Reads and clears the GLES error (glGetError).</summary>
+    /// <returns>The error, zero for none.</returns>
+    uint GlError();
+
+    /// <summary>Waits for submitted GLES work (glFinish).</summary>
+    void Finish();
+
+    /// <summary>Creates the Skia GL interface and context on the current context.</summary>
+    /// <returns>What Skia could create.</returns>
+    SkiaCreation CreateSkia();
+
+    /// <summary>Submits Skia work.</summary>
+    void FlushSkia();
+
+    /// <summary>Submits Skia work and waits for the GPU to complete it.</summary>
+    void FlushSkiaAndWait();
+
+    /// <summary>Tells Skia that GL state changed outside it.</summary>
+    void ResetSkia();
+
+    /// <summary>Abandons the Skia context, discarding its deferred references.</summary>
+    void AbandonSkia();
+
+    /// <summary>Wraps the window framebuffer (RGBA8, bottom-left origin) as a Skia surface.</summary>
+    /// <param name="width">The pixel width.</param>
+    /// <param name="height">The pixel height.</param>
+    /// <returns>The surface, or <see langword="null"/> when Skia could not wrap it.</returns>
+    SKSurface? CreateWindowTarget(int width, int height);
+
+    /// <summary>Creates an offscreen RGBA premultiplied surface on the GPU context.</summary>
+    /// <param name="width">The pixel width.</param>
+    /// <param name="height">The pixel height.</param>
+    /// <returns>The surface, or <see langword="null"/> when Skia could not allocate it.</returns>
+    SKSurface? CreateSurface(int width, int height);
+
+    /// <summary>Allocates an owned RGBA8 GLES texture (glGenTextures, linear filtering, edge clamp, glTexStorage2D).</summary>
+    /// <param name="width">The pixel width.</param>
+    /// <param name="height">The pixel height.</param>
+    /// <returns>The texture; its name is zero when GLES generated none. Read <see cref="GlError"/> for the allocation.</returns>
+    IGpuTexture CreateTexture(int width, int height);
+
+    /// <summary>
+    /// Resolves the DMA-BUF image import entry points (eglCreateImageKHR, eglDestroyImageKHR,
+    /// glEGLImageTargetTexture2DOES); throws <see cref="NotSupportedException"/> when EGL does not expose one.
+    /// </summary>
+    void BindImageImport();
+
+    /// <summary>Creates an EGL image from DMA-BUF attributes (EGL_LINUX_DMA_BUF_EXT).</summary>
+    /// <param name="attributes">The EGL_NONE-terminated attribute list.</param>
+    /// <returns>The image, or zero when EGL rejected it.</returns>
+    nint CreateDmaBufImage(int[] attributes);
+
+    /// <summary>Destroys an EGL image.</summary>
+    /// <param name="image">The image.</param>
+    /// <returns>Whether the call succeeded.</returns>
+    bool DestroyImage(nint image);
+
+    /// <summary>Generates a texture and binds an EGL image to it as a two-dimensional texture.</summary>
+    /// <param name="image">The image.</param>
+    /// <returns>The texture name, zero when GLES generated none. Read <see cref="GlError"/> for the binding.</returns>
+    uint TextureFromImage(nint image);
+
+    /// <summary>Deletes a texture created by <see cref="TextureFromImage"/>.</summary>
+    /// <param name="texture">The texture name.</param>
+    void DeleteTexture(uint texture);
+
+    /// <summary>Wraps an RGBA8 texture as a Skia GPU image (top-left origin, premultiplied).</summary>
+    /// <param name="texture">The texture name.</param>
+    /// <param name="width">The pixel width.</param>
+    /// <param name="height">The pixel height.</param>
+    /// <returns>The image, or <see langword="null"/> when Skia could not wrap it.</returns>
+    SKImage? WrapTexture(uint texture, int width, int height);
+}

@@ -258,7 +258,7 @@ public sealed class PlatformFileSystemSpecTests : IDisposable
         // The real PosixFileSystem answers pathconf(_PC_CASE_SENSITIVE) natively on macOS (and falls back to the shared
         // probe on Linux). Either way its verdict for the fixture directory must equal the case folding the filesystem
         // was just observed to perform in that same directory — a wrong native answer or an inverted return would fail
-        // here. Exercises the real IsCaseSensitive and, on macOS, the PosixNativeMethods.PathConf P/Invoke.
+        // here. Exercises the real IsCaseSensitive and, on macOS, the MacPosixVariant pathconf P/Invoke.
         fileSystem.IsCaseSensitive(root).Should().Be(observedCaseSensitive);
     }
 

@@ -1,0 +1,178 @@
+// Copyright (c) Denice.ai. All rights reserved.
+
+using System.Globalization;
+
+namespace Denice.Desktop.Browser;
+
+/// <summary>
+/// The browser's state and the rules CEF's callbacks apply to it, apart from the CEF handler shells that only translate
+/// each callback into one call here (<see cref="CefChromiumRuntime"/>): the live browser, the viewport, the current
+/// navigation's readiness and failure, the popup layer, and the first failure a native callback contained for the main
+/// thread.
+/// </summary>
+internal sealed class BrowserState
+{
+    private int _popupX;
+    private int _popupY;
+    private int _popupWidth;
+    private int _popupHeight;
+    private bool _popupVisible;
+
+    /// <summary>Gets or sets the live browser, or null before CEF created it and after it closed.</summary>
+    internal IBrowserView? Browser { get; set; }
+
+    /// <summary>Gets or sets a value indicating whether close was requested; frames are no longer forwarded after it.</summary>
+    internal bool Closing { get; set; }
+
+    /// <summary>Gets or sets the viewport width.</summary>
+    internal int Width { get; set; }
+
+    /// <summary>Gets or sets the viewport height.</summary>
+    internal int Height { get; set; }
+
+    /// <summary>Gets or sets a callback failure for the main loop.</summary>
+    internal string? Failure { get; set; }
+
+    /// <summary>Gets or sets a value indicating whether the current main-document navigation loaded.</summary>
+    internal bool Ready { get; set; }
+
+    /// <summary>Gets or sets the failure of the current main-document navigation.</summary>
+    internal string? LoadError { get; set; }
+
+    /// <summary>Gets or sets the main-document URL most recently requested through Navigate or Start.</summary>
+    internal Uri? Requested { get; set; }
+
+    /// <summary>Gets or sets a value indicating whether the requested navigation has not started loading yet.</summary>
+    internal bool Pending { get; set; }
+
+    /// <summary>Whether a main-frame load result belongs to the requested navigation; fragments are ignored.</summary>
+    /// <param name="url">The frame URL CEF reported.</param>
+    /// <returns>Whether it is the current navigation.</returns>
+    internal bool IsCurrent(string url) =>
+        Requested is { } requested
+        && string.Equals(WithoutFragment(url), WithoutFragment(requested.AbsoluteUri), StringComparison.Ordinal);
+
+    /// <summary>Requests a new main-document navigation: it is pending, not ready and has no failure yet.</summary>
+    /// <param name="url">The requested document.</param>
+    internal void Request(Uri url)
+    {
+        Requested = url;
+        Pending = true;
+        Ready = false;
+        LoadError = null;
+    }
+
+    /// <summary>A load started; every main-document load that starts is the current navigation, whether DENICE or the page started it.</summary>
+    /// <param name="isMain">Whether the frame is the main frame.</param>
+    internal void OnLoadStart(bool isMain)
+    {
+        if (isMain)
+        {
+            Pending = false;
+            Ready = false;
+        }
+    }
+
+    /// <summary>
+    /// A load ended. A load that ends before the requested one has started belongs to the previous document. A load
+    /// failure is not fatal: the desktop follows it with the application session. A bundled data URL loads with status zero.
+    /// </summary>
+    /// <param name="isMain">Whether the frame is the main frame.</param>
+    /// <param name="url">The frame's URL.</param>
+    /// <param name="httpStatusCode">The HTTP status, zero for a data URL.</param>
+    internal void OnLoadEnd(bool isMain, string url, int httpStatusCode)
+    {
+        if (!isMain || Pending)
+        {
+            return;
+        }
+
+        bool bundled = url.StartsWith("data:", StringComparison.Ordinal);
+        Ready = httpStatusCode is >= 200 and < 400 || (bundled && httpStatusCode == 0);
+        LoadError = Ready ? null : LoadError ?? string.Create(CultureInfo.InvariantCulture, $"The application page returned HTTP {httpStatusCode}.");
+    }
+
+    /// <summary>
+    /// A load failed. A superseded navigation reports Aborted. Before the requested load starts, only its own failure counts.
+    /// </summary>
+    /// <param name="isMain">Whether the frame is the main frame.</param>
+    /// <param name="aborted">Whether CEF reported the load as aborted.</param>
+    /// <param name="errorText">CEF's error text.</param>
+    /// <param name="errorCode">CEF's error code.</param>
+    /// <param name="failedUrl">The URL that failed.</param>
+    internal void OnLoadError(bool isMain, bool aborted, string errorText, int errorCode, string failedUrl)
+    {
+        if (isMain && !aborted && (!Pending || IsCurrent(failedUrl)))
+        {
+            Pending = false;
+            Ready = false;
+            LoadError = string.Create(CultureInfo.InvariantCulture, $"The application page could not load: {errorText} ({errorCode}).");
+        }
+    }
+
+    /// <summary>CEF created a browser: it is the live one.</summary>
+    /// <param name="browser">The created browser.</param>
+    internal void OnAfterCreated(IBrowserView browser) => Browser = browser;
+
+    /// <summary>CEF is about to close the browser: it is released and the browser is closed.</summary>
+    internal void OnBeforeClose()
+    {
+        Browser?.Dispose();
+        Browser = null;
+    }
+
+    /// <summary>CEF painted CPU pixels, which DENICE never accepts.</summary>
+    internal void OnCpuPaint() => Failure = "CEF produced CPU pixels instead of the required GPU buffer.";
+
+    /// <summary>Shows or hides the popup layer at its last size.</summary>
+    /// <param name="sink">The frame sink.</param>
+    /// <param name="show">Whether the popup is visible.</param>
+    internal void OnPopupShow(IPlatformBrowserFrameSink sink, bool show)
+    {
+        _popupVisible = show;
+        Contain(() => sink.OnPopup(show, _popupX, _popupY, _popupWidth, _popupHeight));
+    }
+
+    /// <summary>Moves or resizes the popup layer, keeping its visibility.</summary>
+    /// <param name="sink">The frame sink.</param>
+    /// <param name="x">The horizontal coordinate.</param>
+    /// <param name="y">The vertical coordinate.</param>
+    /// <param name="width">The width in pixels.</param>
+    /// <param name="height">The height in pixels.</param>
+    internal void OnPopupSize(IPlatformBrowserFrameSink sink, int x, int y, int width, int height)
+    {
+        (_popupX, _popupY, _popupWidth, _popupHeight) = (x, y, width, height);
+        Contain(() => sink.OnPopup(_popupVisible, x, y, width, height));
+    }
+
+    /// <summary>Contains a managed callback's exception at the native boundary, keeping it for the main loop.</summary>
+    /// <param name="callback">The synchronous managed callback.</param>
+    internal void Contain(Action callback) => Contain(static action => action(), callback);
+
+    /// <summary>Contains a managed callback's exception at the native boundary without allocating, keeping it for the main loop.</summary>
+    /// <typeparam name="T">The callback's argument.</typeparam>
+    /// <param name="callback">The synchronous managed callback.</param>
+    /// <param name="argument">Its argument.</param>
+    internal void Contain<T>(Action<T> callback, T argument)
+    {
+        try
+        {
+            callback(argument);
+        }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        {
+            Failure = error.ToString();
+        }
+    }
+
+    /// <summary>Takes the failure kept for the main loop, once.</summary>
+    /// <returns>The failure, or null.</returns>
+    internal string? TakeFailure()
+    {
+        string? failure = Failure;
+        Failure = null;
+        return failure;
+    }
+
+    private static string WithoutFragment(string url) => url.IndexOf('#', StringComparison.Ordinal) is var hash and >= 0 ? url[..hash] : url;
+}

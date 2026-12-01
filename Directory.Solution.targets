@@ -3,6 +3,8 @@
   <!-- MAJOR.MINOR (for the log line) + the shared build-id resolution. -->
   <Import Project="$(MSBuildThisFileDirectory)eng/version.props" />
   <Import Project="$(MSBuildThisFileDirectory)eng/version.compute.targets" />
+  <!-- The patched CefGlue package, before restore (eng/cefglue/README.md). -->
+  <Import Project="$(MSBuildThisFileDirectory)eng/cefglue/cefglue.targets" />
 
   <!--
     Pre-solution build target (decision 25). Runs ONCE, before any project in the solution builds/rebuilds/

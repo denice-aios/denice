@@ -1,13 +1,14 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 using System.Runtime.InteropServices;
 using Denice.Abstractions.Contracts;
 
 namespace Denice.TestHelpers;
 
 /// <summary>
-/// The in-memory <see cref="IEnvironment"/> fake: the current directory, the user's home directory, the process path, the
+/// The in-memory <see cref="IEnvironment"/> fake: the current directory, the user's home directory, the process path and id, the
 /// temp root, the base directory, and the environment variables are all values the test chooses through
 /// <see cref="Create"/>, so a fake run
 /// reads a test-controlled environment instead of the real process environment. A CLI test points the home directory at a
@@ -26,6 +27,7 @@ public sealed class FakeEnvironment : IEnvironment
     private readonly IReadOnlyDictionary<string, string> _variables;
     private readonly Architecture _processArchitecture;
     private readonly Architecture _osArchitecture;
+    private readonly int _processId;
 
     private FakeEnvironment(
         string home,
@@ -36,7 +38,8 @@ public sealed class FakeEnvironment : IEnvironment
         string? processPath,
         IReadOnlyDictionary<string, string> variables,
         Architecture processArchitecture,
-        Architecture osArchitecture)
+        Architecture osArchitecture,
+        int processId)
     {
         _home = home;
         _current = current;
@@ -47,6 +50,7 @@ public sealed class FakeEnvironment : IEnvironment
         _variables = variables;
         _processArchitecture = processArchitecture;
         _osArchitecture = osArchitecture;
+        _processId = processId;
     }
 
     /// <summary>
@@ -73,6 +77,8 @@ public sealed class FakeEnvironment : IEnvironment
     /// <param name="osArchitecture">The operating-system CPU architecture the fake reports. The parameter default is
     /// <see cref="Architecture.X64"/>; like <paramref name="processArchitecture"/>, the <see cref="SystemServicesBuilder.Fake"/>
     /// default sources the real host value from the builder, and it is injectable for the same reasons.</param>
+    /// <param name="processId">The process id the fake reports; a fake run is not the test host, so it is a value the test
+    /// chooses.</param>
     /// <returns>The environment fake, as its interface.</returns>
     public static IEnvironment Create(
         string home,
@@ -82,7 +88,8 @@ public sealed class FakeEnvironment : IEnvironment
         string? processPath = null,
         IReadOnlyDictionary<string, string>? variables = null,
         Architecture processArchitecture = Architecture.X64,
-        Architecture osArchitecture = Architecture.X64) =>
+        Architecture osArchitecture = Architecture.X64,
+        int processId = 1) =>
         new FakeEnvironment(
             home,
             currentDirectory ?? home,
@@ -92,7 +99,8 @@ public sealed class FakeEnvironment : IEnvironment
             processPath,
             variables ?? new Dictionary<string, string>(System.StringComparer.Ordinal),
             processArchitecture,
-            osArchitecture);
+            osArchitecture,
+            processId);
 
     /// <inheritdoc />
     public string GetCurrentDirectory() => _current;
@@ -106,6 +114,9 @@ public sealed class FakeEnvironment : IEnvironment
 
     /// <inheritdoc />
     public string? GetProcessPath() => _processPath;
+
+    /// <inheritdoc />
+    public int GetProcessId() => _processId;
 
     /// <inheritdoc />
     public string GetTempDirectory() => _temp;
@@ -125,4 +136,9 @@ public sealed class FakeEnvironment : IEnvironment
 
     /// <inheritdoc />
     public Architecture GetOSArchitecture() => _osArchitecture;
+
+    /// <inheritdoc />
+    /// <remarks>The fake never ends the test process: it throws <see cref="FakeFailFastException"/> carrying the message.</remarks>
+    [DoesNotReturn]
+    public void FailFast(string message) => throw new FakeFailFastException(message);
 }

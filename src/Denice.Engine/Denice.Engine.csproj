@@ -16,6 +16,9 @@
     <InternalsVisibleTo Include="Denice.Tests" />
     <InternalsVisibleTo Include="Denice.Runtime" />
     <InternalsVisibleTo Include="Denice.TestHelpers" />
+    <!-- Test-only: the Linux GPU page speech recovery fixture runs the real supervisor over real server attempts it can
+         stop underneath (the linked tests/Denice.Tests/RealApplicationHost.cs), as Denice.Tests' recovery tests do. -->
+    <InternalsVisibleTo Include="Denice.CrossPlatform.Tests" />
   </ItemGroup>
 
   <!-- Every engine type other than the container consumes OS/CLR capability through the interfaces it owns in
@@ -25,6 +28,7 @@
   <ItemGroup>
     <ProjectReference Include="../Denice.Abstractions/Denice.Abstractions.csproj" />
     <ProjectReference Include="../Denice.Boundaries/Denice.Boundaries.csproj" />
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
   </ItemGroup>
 
   <!-- SystemServices.Create() reaches the OS-uniform adapters through the one CrossPlatformAdapters factory (DN0023)

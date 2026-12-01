@@ -1,0 +1,284 @@
+// Copyright (c) Denice.ai. All rights reserved.
+
+using System.Diagnostics.CodeAnalysis;
+using Denice.Abstractions.Contracts;
+using Denice.CrossPlatform.Failures;
+using Denice.CrossPlatform.Windows.Desktop;
+using Denice.CrossPlatform.Windows.Hardware.Desktop;
+using Denice.CrossPlatform.Windows.Hardware.Recording;
+using Denice.CrossPlatform.Windows.Recording;
+using Denice.Desktop.Frames;
+using Denice.Desktop.Recording;
+using Denice.TestHelpers;
+using SkiaSharp;
+using Xunit;
+using Xunit.Abstractions;
+
+namespace Denice.CrossPlatform.Tests;
+
+/// <summary>Windows callback lifetime tests and opt-in hardware composition and encoding fixtures.</summary>
+[Collection(CefFixtures.Name)]
+public sealed partial class DesktopGpuTests
+{
+    // Fails at random on win-arm64 (refcount 2, expected 1); still runs and gates (Tim: "IF it randomly FAILS it get's the tag.").
+    private const string AllocatorCleanupRandomRefCount = "issue #100 random refcount on win-arm64 https://github.com/denice-aios/denice/issues/100";
+
+    private readonly ITestOutputHelper _output;
+
+    /// <summary>Initializes a new instance of the <see cref="DesktopGpuTests"/> class.</summary>
+    /// <param name="output">The test evidence output.</param>
+    public DesktopGpuTests(ITestOutputHelper output)
+    {
+        _output = output;
+    }
+
+    [Fact]
+    public async Task AllocatorCleanupWaitsForNativeReleaseAfterInvoke()
+    {
+        // The cleanup's release polls end at once on a clock that stands still; the native reference count alone decides.
+        InstantWaitClock clock = InstantWaitClock.Create();
+        using var slots = new SemaphoreSlim(0, 1);
+        using var callback = new SampleRelease(slots, clock);
+        Assert.Equal(2u, callback.AddRef());
+        Task cleanup = callback.DisposeWhenReleasedAsync();
+        Assert.False(cleanup.IsCompleted);
+        Assert.True(callback.Invoke(null!).Success);
+        Assert.Equal(1, slots.CurrentCount);
+        Assert.False(cleanup.IsCompleted);
+        Assert.Equal(1u, callback.Release());
+        await cleanup.WaitAsync(TimeSpan.FromSeconds(5), clock);
+        await cleanup;
+        Assert.Throws<ObjectDisposedException>(() => slots.Wait(0));
+    }
+
+    [Fact]
+    [Trait(TestStability.Trait, TestStability.Unstable)]
+    [Trait(TestStability.CauseTrait, AllocatorCleanupRandomRefCount)]
+    [SuppressMessage("CodeQuality", "S1215", Justification = "This regression must force collection to detect a native callback retained only by a weak GCHandle.")]
+    [SuppressMessage("Reliability", "CA2000", Justification = "Semaphore ownership transfers to the callback cleanup task, which this test awaits.")]
+    public async Task AllocatorCleanupRootsCallbackUntilNativeOwnershipEnds()
+    {
+        // The cleanup's release polls end at once on a clock that stands still; the native reference count alone decides.
+        InstantWaitClock clock = InstantWaitClock.Create();
+        var slots = new SemaphoreSlim(0, 1);
+        Task cleanup = BeginDetachedCleanup(slots, clock, out WeakReference<SampleRelease> reference);
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
+        Assert.True(reference.TryGetTarget(out SampleRelease? callback));
+        Assert.True(callback.Invoke(null!).Success);
+        Assert.Equal(1u, callback.Release());
+        await cleanup.WaitAsync(TimeSpan.FromSeconds(5), clock);
+        await cleanup;
+        Assert.Throws<ObjectDisposedException>(() => slots.Wait(0));
+    }
+
+    [Fact]
+    [Trait("Category", "GpuHardware")]
+    public void HardwareEncoderDecodesHeldFramesWithCorrectOrientationAndTimes()
+    {
+        ISystemServices services = SystemServicesBuilder.Real().Build();
+        string directory = Path.Combine(services.Environment.GetBaseDirectory(), "hardware-fixture-output");
+        services.FileSystem.GetDirectoryWriter().CreateDirectory(directory);
+        string path = Path.Combine(directory, "hardware.mp4");
+        _output.WriteLine($"Retained hardware encoder artifact: {path}");
+        using (var context = WindowsGpuContext.Create())
+        {
+            // The recording runs through the shared pipeline on this test's thread. Each captured frame waits for a free
+            // encoder sample; the last slots are held copies, filled at most eight per submission and the rest at finish.
+            RecordingPipeline pipeline = RecordingPipeline.Create();
+            WindowsVideoEncoder? encoder = null;
+            _ = pipeline.Start(services.Clock, () => encoder = WindowsVideoEncoder.Create(path, context.Device, 256, 256, services.Clock, () => context.Presentation), _ => { });
+            DrawRecordingPattern(context, bottomRight: false);
+            for (int frame = 0; frame < 50; frame++)
+            {
+                if (frame == 30)
+                {
+                    DrawRecordingPattern(context, bottomRight: true);
+                }
+
+                WaitUntilReady(encoder!, services.Clock);
+                pipeline.RecordFrame(frame);
+            }
+
+            pipeline.RecordFrame(59);
+            pipeline.StopIntake();
+            pipeline.Finish();
+            Assert.Null(pipeline.RecordingError);
+            Assert.Equal(50, pipeline.AcceptedFrames);
+            Assert.Equal(60, pipeline.EncodedFrames);
+            Assert.False(string.IsNullOrEmpty(pipeline.EncoderName));
+            _output.WriteLine($"Hardware H.264 encoder: {pipeline.EncoderName}. Encoded 60 samples from two distinct patterns, including {pipeline.EncodedFrames - pipeline.AcceptedFrames} held frames.");
+        }
+
+        AssertDecodedRecording(path);
+    }
+
+    // GpuFormat is internal, so this public theory takes the member's name: each case shows as textureFormat: "Rgba8"
+    // (an int showed as 1), the name eng/windows/read-sandbox-result.ps1 requires once each.
+    [Theory]
+    [InlineData(nameof(GpuFormat.Rgba8), SKColorType.Rgba8888)]
+    [InlineData(nameof(GpuFormat.Bgra8), SKColorType.Bgra8888)]
+    [Trait("Category", "GpuHardware")]
+    public void ImportedTexturePreservesColorAndOrientation(string textureFormat, SKColorType colorType)
+    {
+        GpuFormat format = Enum.Parse<GpuFormat>(textureFormat);
+        using var window = WindowsWindow.Create(64, 64, CallbackFailures.Create());
+        using var context = WindowsGpuContext.Create();
+        context.AttachWindow(window.Handle);
+        using var pattern = new SKBitmap(new SKImageInfo(8, 8, colorType, SKAlphaType.Premul));
+        for (int y = 0; y < 8; y++)
+        {
+            for (int x = 0; x < 8; x++)
+            {
+                SKColor left = y < 4 ? SKColors.Red : SKColors.Blue;
+                SKColor right = y < 4 ? SKColors.Lime : SKColors.Yellow;
+                pattern.SetPixel(x, y, x < 4 ? left : right);
+            }
+        }
+
+        using IGpuTexture texture = context.Device.CreateTexture(8, 8, format, GpuTextureUse.ShaderResource | GpuTextureUse.RenderTarget, pattern.GetPixels(), (uint)pattern.RowBytes);
+        using (SKSurface target = context.CreatePresentationTarget(64, 64))
+        {
+            context.DrawTexture(texture, target.Canvas, new SKRect(0, 0, 8, 8), new SKRect(0, 0, 64, 64));
+            AssertCornerColors(target, 64, 64);
+        }
+
+        SKSizeI size = window.GetClientSize();
+        using (SKSurface target = context.CreateWindowTarget(size.Width, size.Height))
+        {
+            context.DrawTexture(context.Presentation, target.Canvas, new SKRect(0, 0, 64, 64), new SKRect(0, 0, size.Width, size.Height));
+            AssertCornerColors(target, size.Width, size.Height);
+            context.Present();
+        }
+
+        _output.WriteLine($"{format} imported with red/green/blue/yellow corners preserved through owned composition and window presentation.");
+    }
+
+    [Fact]
+    [Trait("Category", "GpuHardware")]
+    public void HardwareWindowSubmitsDistinctGpuFramesAndCloses()
+    {
+        using var window = WindowsWindow.Create(OrbScene.Width, OrbScene.Height, CallbackFailures.Create());
+        var context = WindowsGpuContext.Create();
+        using (context)
+        {
+            context.AttachWindow(window.Handle);
+            using var scene = OrbScene.Create(context.CreateSurface);
+            window.Pump();
+            SKSizeI size = window.GetClientSize();
+            Assert.True(size.Width > 0 && size.Height > 0);
+            using SKBitmap first = DrawFrame(context, scene, size, 0);
+            using SKBitmap second = DrawFrame(context, scene, size, 5);
+            Assert.False(first.Bytes.AsSpan().SequenceEqual(second.Bytes));
+            _output.WriteLine($"Hardware D3D11/ANGLE/Skia framebuffer contains distinct frames with successful Present calls at {size.Width}x{size.Height}; backend={context.SkiaBackend}.");
+            _output.WriteLine(context.DescribeAdapter());
+            _output.WriteLine("CEF texture import, audio and encoding were not exercised by this test.");
+        }
+
+        Assert.False(context.CleanupFailed);
+        window.Dispose();
+        Assert.False(window.IsOpen);
+        Assert.False(window.CleanupFailed);
+    }
+
+    [SuppressMessage("Reliability", "CA2000", Justification = "The cleanup task owns and disposes the callback after the simulated native reference is released.")]
+    private static Task BeginDetachedCleanup(SemaphoreSlim slots, TimeProvider clock, out WeakReference<SampleRelease> reference)
+    {
+        var callback = new SampleRelease(slots, clock);
+        _ = callback.AddRef();
+        reference = new WeakReference<SampleRelease>(callback);
+        return callback.DisposeWhenReleasedAsync();
+    }
+
+    private static void WaitUntilReady(WindowsVideoEncoder encoder, TimeProvider clock)
+    {
+        long started = clock.GetTimestamp();
+        while (!encoder.IsReadyForVideo)
+        {
+            Assert.True(clock.GetElapsedTime(started) < TimeSpan.FromSeconds(30), "The hardware encoder did not release a GPU sample within 30 seconds.");
+            Thread.Yield();
+        }
+    }
+
+    private static void DrawRecordingPattern(WindowsGpuContext context, bool bottomRight)
+    {
+        using SKSurface target = context.CreatePresentationTarget(256, 256);
+        target.Canvas.Clear(SKColors.Black);
+        using var paint = new SKPaint { Color = SKColors.White };
+        int offset = bottomRight ? 128 : 0;
+        target.Canvas.DrawRect(offset, offset, 128, 128, paint);
+        target.Flush();
+        context.FlushAndWait();
+    }
+
+    private static void AssertDecodedRecording(string path)
+    {
+        using var session = MfNative.OpenSession();
+        using IMediaReader reader = MediaReader.Open(path);
+        Assert.Equal(new DecodedVideoFormat(256, 256), reader.DecodeVideoAsNv12());
+        int samples = 0;
+        bool ended = false;
+        for (int reads = 0; reads < 120; reads++)
+        {
+            DecodedSample sample = reader.ReadVideo();
+            if (sample.Data is { } pixels)
+            {
+                Assert.True(samples < 60, "Decoder returned more than the scheduled sixty samples.");
+                long expected = samples * 10_000_000L / 60;
+                Assert.InRange(sample.Time, expected - 1, expected + 1);
+                AssertDecodedPattern(pixels, samples >= 30);
+                samples++;
+            }
+
+            if (sample.EndOfStream)
+            {
+                ended = true;
+                break;
+            }
+        }
+
+        Assert.True(ended, "Decoder did not reach end of stream.");
+        Assert.Equal(60, samples);
+    }
+
+    private static void AssertDecodedPattern(byte[] pixels, bool bottomRight)
+    {
+        byte topLeft = pixels[(32 * 256) + 32];
+        byte bottom = pixels[(224 * 256) + 224];
+        Assert.InRange(bottomRight ? bottom : topLeft, 220, 245);
+        Assert.InRange(bottomRight ? topLeft : bottom, 8, 28);
+    }
+
+    private static void AssertCornerColors(SKSurface target, int width, int height)
+    {
+        using var pixels = new SKBitmap(new SKImageInfo(width, height, SKColorType.Rgba8888, SKAlphaType.Premul));
+        Assert.True(target.ReadPixels(pixels.Info, pixels.GetPixels(), pixels.RowBytes, 0, 0));
+        Assert.Equal(SKColors.Red, pixels.GetPixel(width / 8, height / 8));
+        Assert.Equal(SKColors.Lime, pixels.GetPixel(width * 7 / 8, height / 8));
+        Assert.Equal(SKColors.Blue, pixels.GetPixel(width / 8, height * 7 / 8));
+        Assert.Equal(SKColors.Yellow, pixels.GetPixel(width * 7 / 8, height * 7 / 8));
+    }
+
+    private static SKBitmap DrawFrame(WindowsGpuContext context, OrbScene scene, SKSizeI size, double seconds)
+    {
+        using SKSurface target = context.CreateWindowTarget(size.Width, size.Height);
+        SKCanvas canvas = target.Canvas;
+        canvas.Clear(SKColors.Black);
+        float scale = Math.Min(size.Width / (float)OrbScene.Width, size.Height / (float)OrbScene.Height);
+        canvas.Translate((size.Width - (OrbScene.Width * scale)) / 2, (size.Height - (OrbScene.Height * scale)) / 2);
+        canvas.Scale(scale);
+        scene.Draw(canvas, seconds);
+        target.Flush();
+        context.FlushAndWait();
+        var pixels = new SKBitmap(new SKImageInfo(size.Width, size.Height, SKColorType.Rgba8888, SKAlphaType.Premul));
+        if (!target.ReadPixels(pixels.Info, pixels.GetPixels(), pixels.RowBytes, 0, 0))
+        {
+            pixels.Dispose();
+            throw new InvalidOperationException("GPU validation readback failed.");
+        }
+
+        context.Present();
+        return pixels;
+    }
+}

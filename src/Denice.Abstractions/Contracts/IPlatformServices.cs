@@ -14,4 +14,10 @@ public interface IPlatformServices
     /// Gets the platform's file-system capability.
     /// </summary>
     IPlatformFileSystem FileSystem { get; }
+
+    /// <summary>Gets the platform's system information.</summary>
+    IPlatformSystem System { get; }
+
+    /// <summary>Gets the native desktop capability.</summary>
+    IPlatformDesktop Desktop { get; }
 }

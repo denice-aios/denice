@@ -9,7 +9,7 @@ namespace Denice.Updates;
 
 /// <summary>
 /// One setting Denice knows: its name, its default, and which values it accepts. Settings are deliberately few and
-/// temporary (they move to the database later), so there are exactly three and every value is a single plain word.
+/// temporary (they move to the database later), and every value is a single plain word.
 /// </summary>
 internal sealed class SettingDefinition
 {
@@ -28,6 +28,9 @@ internal sealed class SettingDefinition
     /// <summary>The <c>updates.channel</c> value for stable releases only.</summary>
     internal const string Stable = "stable";
 
+    /// <summary>The <c>updates.channel</c> value that adds the internal builds from the <c>fast</c> branch.</summary>
+    internal const string Internal = "internal";
+
     /// <summary>
     /// What <c>updates.channel</c> does when nothing sets it (<see cref="UpdateChannel.PreReleaseUntilStable"/>), as
     /// <c>denice settings</c> shows it. Tim: "default pre-release while no stable release exists". It describes a
@@ -41,6 +44,21 @@ internal sealed class SettingDefinition
     /// any overflow when it becomes a <see cref="TimeSpan"/>.
     /// </summary>
     internal const int MaxCheckIntervalHours = 720;
+
+    /// <summary>The local browser cache profile setting.</summary>
+    internal const string BrowserProfileName = "browser.profile";
+
+    /// <summary>The optional localhost browser debugging port.</summary>
+    internal const string BrowserDebugPortName = "browser.debugPort";
+
+    /// <summary>How long the Windows browser compositor waits for one GPU frame copy before ending the process.</summary>
+    internal const string BrowserGpuCopyTimeoutSecondsName = "browser.gpuCopyTimeoutSeconds";
+
+    /// <summary>The largest browser GPU copy deadline, in seconds.</summary>
+    internal const int MaxBrowserGpuCopyTimeoutSeconds = 300;
+
+    /// <summary>The default local browser profile.</summary>
+    internal const string BrowserProfileDefault = "default";
 
     private const string False = "false";
     private const string PreRelease = "pre-release";
@@ -58,8 +76,15 @@ internal sealed class SettingDefinition
     /// <summary>Gets every setting, in the order they are listed and written.</summary>
     internal static IReadOnlyList<SettingDefinition> All { get; } =
     [
+        new(BrowserDebugPortName, "0", "0 to disable, or a port from 1024 to 65535", value => int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out int port) && (port == 0 || port is >= 1024 and <= 65535)),
+        new(
+            BrowserGpuCopyTimeoutSecondsName,
+            "10",
+            $"a whole number of seconds from 1 to {MaxBrowserGpuCopyTimeoutSeconds.ToString(CultureInfo.InvariantCulture)}",
+            value => int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out int seconds) && seconds is >= 1 and <= MaxBrowserGpuCopyTimeoutSeconds),
+        new(BrowserProfileName, BrowserProfileDefault, "1 to 64 letters, digits, underscores, or hyphens", value => value.Length is > 0 and <= 64 && value.All(character => char.IsAsciiLetterOrDigit(character) || character is '_' or '-')),
         new(EnabledName, True, $"{True} or {False}", value => value is True or False),
-        new(ChannelName, ChannelDefault, $"{PreRelease} or {Stable}", value => value is PreRelease or Stable),
+        new(ChannelName, ChannelDefault, $"{PreRelease}, {Internal} or {Stable}", value => value is PreRelease or Internal or Stable),
         new(
             CheckIntervalHoursName,
             "6",
