@@ -19,6 +19,12 @@ inputs:
     description: JSON object of the unit's outputs the gate or later jobs read.
     required: false
     default: '{}'
+  files:
+    description: >
+      A directory whose contents the proof itself carries, under files/ (a test project's results: its TRX and coverage,
+      .github/actions/ci-test-reuse). A run that reuses the proof gets them with the manifest, so no separate artifact.
+    required: false
+    default: ''
   learned:
     description: >
       JSON {files: {path: git object id}, env: {name: value}}: inputs outside the unit's key that its run read; the plan
@@ -36,12 +42,17 @@ runs:
         ARTIFACTS: ${{ inputs.artifacts }}
         OUTPUTS: ${{ inputs.outputs }}
         LEARNED: ${{ inputs.learned }}
+        FILES: ${{ inputs.files }}
       run: |
         set -euo pipefail
         key="$(jq -r --arg u "$UNIT" '.[$u] // ""' <<< "$KEYS")"
         [[ $key =~ ^[0-9a-f]{64}$ ]] || { echo "::error::the plan has no proof key for $UNIT ('$key')"; exit 1; }
         dir="$RUNNER_TEMP/ci-proof-save"
         rm -rf "$dir" && mkdir -p "$dir"
+        if [ -n "$FILES" ]; then
+          [ -d "$FILES" ] || { echo "::error::$UNIT: the proof's files directory $FILES does not exist"; exit 1; }
+          mkdir "$dir/files" && cp -R "$FILES/." "$dir/files/"
+        fi
         # shellcheck disable=SC2086 # the artifact names are space-separated words
         jq -n --arg unit "$UNIT" --arg key "$key" --arg run "$GITHUB_RUN_ID" --arg attempt "$GITHUB_RUN_ATTEMPT" \
           --arg event "$GITHUB_EVENT_NAME" --arg ref "$GITHUB_REF" --arg sha "$GITHUB_SHA" --argjson outputs "$OUTPUTS" --argjson learned "$LEARNED" \

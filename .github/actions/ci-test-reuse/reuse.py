@@ -1,0 +1,92 @@
+# Layer 4 of #83 for one test leg: a proof key per test project from its build output, the lookup of each key's proof
+# (the plan job's lookup, .github/actions/ci-proof-plan/proofs.py), the restore of the reused projects' results, and the
+# solution filter the leg's `dotnet test` runs.
+#
+# Reuse rule (Tim's decision D1 on #97, as recorded there): "reuse test results on a version/signature-only match, and
+# the version-stamp and signing tests always run".
+import json, os, re, shutil, sys
+
+sys.path.insert(0, os.path.join(os.environ["GITHUB_WORKSPACE"], ".github", "actions", "ci-proof-plan"))
+from proofs import Lookup, sha  # noqa: E402
+
+# Never reused, so they run in every leg that tests:
+# - the analyzer tests read the repository itself (RepositoryFiles: the .csproj files, the source tree, ci.yml), so
+#   their build output says nothing about their inputs;
+# - the version-stamp tests: VersionStampTests asserts this build's stamp, and BoundariesBuildInfoTests reads it through
+#   the real BuildInfoReader. A reused project still runs these classes against this build.
+# No test project tests the strong-name signature: signing is checked by the push-only signing steps, which are never
+# reused.
+ALWAYS_RUN_PROJECTS = ["Denice.Analyzers.Tests"]
+ALWAYS_RUN_CLASSES = {"Denice.Tests": ["Denice.Tests.VersionStampTests", "Denice.Tests.BoundariesBuildInfoTests"]}
+
+env = os.environ
+leg, job, rid, test_filter = env["UNIT"], env["JOB"], env["RID"], env["FILTER"]
+matrix = json.loads(env["MATRIX"])
+inputs = json.loads(env["TEST_INPUTS"])
+outputs = json.load(open(env["OUTPUTS"]))
+work = os.path.join(env["RUNNER_TEMP"], "ci-test-reuse")
+results = f"TestResults/{rid}"  # "/" on every OS: bash on Windows reads it too
+
+unknown = [p for p in list(ALWAYS_RUN_PROJECTS) + list(ALWAYS_RUN_CLASSES) if p not in outputs]
+if unknown:
+    sys.exit(f"::error::ci-test-reuse: always-run test projects {unknown} are not in this build's output")
+
+# The solution's projects: (name, path as the solution spells it).
+projects = re.findall(r'^Project\("\{[^}]+\}"\) = "([^"]+)", "([^"]+\.csproj)"', open("Denice.sln", encoding="utf-8-sig").read(), re.MULTILINE)
+by_name = {name: path for name, path in projects}
+missing = [p for p in outputs if p not in by_name]
+if missing:
+    sys.exit(f"::error::ci-test-reuse: test projects {missing} built but are not in Denice.sln")
+
+runner = {k: env.get(k, "") for k in ("ImageOS", "ImageVersion", "RUNNER_OS", "RUNNER_ARCH")}
+keys, hits, notes = {}, {}, {}
+lookup = Lookup(env["WORKFLOW"], work)
+for project in sorted(outputs):
+    uid = f"{leg}/test/{project}"
+    if project in ALWAYS_RUN_PROJECTS:
+        notes[uid] = "always runs"
+        continue
+    keys[uid] = sha({"v": 1, "unit": uid, "definition": inputs["definitions"][job], "matrix": matrix, "filter": test_filter,
+                     "runner": runner, "support": inputs["support"], "outputs": outputs[project]})
+    hit, notes[uid] = lookup.find(uid, keys[uid])
+    if hit:
+        files = os.path.join(hit["dir"], "files")
+        if not os.path.isdir(files):
+            notes[uid] = f"run {hit['run_id']}: its proof carries no results"
+            continue
+        target = f"{results}/{project}"
+        shutil.rmtree(target, ignore_errors=True)
+        shutil.copytree(files, target)
+        hits[uid] = hit
+
+reused = {uid.rsplit("/", 1)[1] for uid in hits}
+to_run = [p for p in sorted(outputs) if p not in reused]
+always = [{"project": by_name[p].replace("\\", "/"), "name": p, "classes": ALWAYS_RUN_CLASSES[p]}
+          for p in sorted(ALWAYS_RUN_CLASSES) if p in reused]
+
+# `dotnet test` on a solution filter of every project but the reused test projects: the build stays the solution's.
+solution = "Denice.sln"
+if reused:
+    solution = "Denice.ci-tests.slnf"
+    with open(solution, "w") as f:
+        json.dump({"solution": {"path": "Denice.sln", "projects": [path for name, path in projects if name not in reused]}}, f, indent=1)
+
+out = {
+    "run": "true" if to_run else "false",
+    "solution": solution,
+    "keys": {uid: k for uid, k in keys.items() if uid not in hits},
+    "save": [{"unit": uid, "files": f"{results}/{uid.rsplit('/', 1)[1]}"} for uid in keys if uid not in hits],
+    "always": always,
+}
+with open(env["GITHUB_OUTPUT"], "a", newline="\n") as f:
+    for k, v in out.items():
+        f.write(f"{k}={v if isinstance(v, str) else json.dumps(v, separators=(',', ':'))}\n")
+with open(env["GITHUB_STEP_SUMMARY"], "a", newline="\n") as f:
+    f.write(f"### Test results reused by build output ({leg})\n\n| test project | key | proof | this run |\n|---|---|---|---|\n")
+    for project in sorted(outputs):
+        uid = f"{leg}/test/{project}"
+        hit = hits.get(uid)
+        proof = f"[run {hit['run_id']}](https://github.com/{lookup.repo}/actions/runs/{hit['run_id']})" if hit else notes[uid]
+        mode = "reused" + (" (always-run classes run)" if project in ALWAYS_RUN_CLASSES else "") if hit else "runs"
+        f.write(f"| {project} | `{keys.get(uid, '')[:12]}` | {proof} | {mode} |\n")
+print(json.dumps(out, indent=1))

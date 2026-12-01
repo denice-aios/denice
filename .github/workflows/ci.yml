@@ -109,6 +109,7 @@ jobs:
       restore: ${{ steps.plan.outputs.restore }}
       units: ${{ steps.plan.outputs.units }}
       keys: ${{ steps.plan.outputs.keys }}
+      test_inputs: ${{ steps.plan.outputs.test_inputs }}
       need_version: ${{ steps.plan.outputs.need_version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -381,8 +382,9 @@ jobs:
         run: |
           mkdir -p evidence
           dotnet build -c Release $AG -bl:evidence/macos-build.binlog
-      # Report only (eng/fingerprint/fingerprint.cs): version-only vs real changes in the build output; decides nothing.
-      - uses: ./.github/actions/build-fingerprint
+      # The report (eng/fingerprint/fingerprint.cs) decides nothing; its manifest keys the test results (ci-test-reuse).
+      - id: fingerprint
+        uses: ./.github/actions/build-fingerprint
         with:
           rid: ${{ matrix.rid }}
           version: ${{ needs.version.outputs.version }}
@@ -453,13 +455,33 @@ jobs:
           record sysctl -n machdep.cpu.brand_string hw.model
           record system_profiler SPDisplaysDataType
           cat "$out"
-      - name: Test ${{ matrix.rid }} (native, must run as ${{ matrix.arch }})
+      - name: Reuse the test projects whose build output has a passing proof (layer 4 of #83)
+        id: tests
         if: env.TESTS_PROVEN != 'true'
+        uses: ./.github/actions/ci-test-reuse
+        with:
+          unit: macos/${{ matrix.rid }}
+          job: macos
+          rid: ${{ matrix.rid }}
+          matrix: ${{ toJSON(matrix) }}
+          filter: ${{ matrix.filter }}
+          manifest: ${{ steps.fingerprint.outputs.manifest }}
+          test-inputs: ${{ needs.plan.outputs.test_inputs }}
+          github-token: ${{ github.token }}
+      - name: Test ${{ matrix.rid }} (native, must run as ${{ matrix.arch }})
+        if: env.TESTS_PROVEN != 'true' && steps.tests.outputs.run == 'true'
         env:
           DENICE_COVERAGE_TARGET: ${{ matrix.rid }}
           DENICE_EXPECT_ARCH: ${{ matrix.arch }}
           TEST_FILTER: ${{ matrix.filter }}
-        run: dotnet test -c Release $AG ${TEST_FILTER:+--filter "$TEST_FILTER"} -l "console;verbosity=detailed" --logger "trx;LogFileName=macos-${{ matrix.rid }}.trx"
+          SOLUTION: ${{ steps.tests.outputs.solution }}
+        run: dotnet test "$SOLUTION" -c Release $AG ${TEST_FILTER:+--filter "$TEST_FILTER"} -l "console;verbosity=detailed" --logger "trx;LogFileName=macos-${{ matrix.rid }}.trx"
+      - name: Save a proof for each test project that ran here
+        if: env.TESTS_PROVEN != 'true' && steps.tests.outputs.run == 'true'
+        uses: ./.github/actions/ci-test-reuse/save
+        with:
+          keys: ${{ steps.tests.outputs.keys }}
+          save: ${{ steps.tests.outputs.save }}
       - name: Count the GpuHardware tests this leg executed (the gate requires more than 0 on the main stage)
         # osx-arm64 is the only Mac leg that runs Category=GpuHardware (the Intel leg filters it out, see the `mac` step).
         # TRX carries no xUnit traits, so the GpuHardware test names come from discovery with the same filter the GPU
@@ -763,8 +785,9 @@ jobs:
         run: |
           mkdir -p evidence
           dotnet build -c Release $AG -bl:evidence/windows-build.binlog
-      # Report only (eng/fingerprint/fingerprint.cs): version-only vs real changes in the build output; decides nothing.
-      - uses: ./.github/actions/build-fingerprint
+      # The report (eng/fingerprint/fingerprint.cs) decides nothing; its manifest keys the test results (ci-test-reuse).
+      - id: fingerprint
+        uses: ./.github/actions/build-fingerprint
         with:
           rid: win-x64
           version: ${{ needs.version.outputs.version }}
@@ -794,13 +817,33 @@ jobs:
         run: |
           eng/build-install-layout.sh win-x64 layouts/win-x64
           eng/build-install-layout.sh win-arm64 layouts/win-arm64
+      - name: Reuse the test projects whose build output has a passing proof (layer 4 of #83)
+        id: tests
+        if: env.TESTS_PROVEN != 'true'
+        uses: ./.github/actions/ci-test-reuse
+        with:
+          unit: windows
+          job: windows
+          rid: win-x64
+          matrix: ${{ toJSON(matrix) }}
+          filter: Category!=GpuHardware
+          manifest: ${{ steps.fingerprint.outputs.manifest }}
+          test-inputs: ${{ needs.plan.outputs.test_inputs }}
+          github-token: ${{ github.token }}
       - name: Test win-x64 (win-arm64 runs in the target-tests job)
         # No GPU here: the CEF fixture runs with software graphics (Category=SoftwareGraphics); GpuHardware runs on the T4 VM.
-        if: env.TESTS_PROVEN != 'true'
+        if: env.TESTS_PROVEN != 'true' && steps.tests.outputs.run == 'true'
         shell: bash
         env:
           DENICE_COVERAGE_TARGET: win-x64
-        run: dotnet test -c Release $AG --filter "Category!=GpuHardware" --logger "trx;LogFileName=windows.trx"
+          SOLUTION: ${{ steps.tests.outputs.solution }}
+        run: dotnet test "$SOLUTION" -c Release $AG --filter "Category!=GpuHardware" --logger "trx;LogFileName=windows.trx"
+      - name: Save a proof for each test project that ran here
+        if: env.TESTS_PROVEN != 'true' && steps.tests.outputs.run == 'true'
+        uses: ./.github/actions/ci-test-reuse/save
+        with:
+          keys: ${{ steps.tests.outputs.keys }}
+          save: ${{ steps.tests.outputs.save }}
       - name: Retain win-x64 coverage for the per-target gate
         if: env.TESTS_PROVEN != 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -1210,8 +1253,9 @@ jobs:
         run: |
           mkdir -p evidence
           dotnet build -c Release $AG -bl:evidence/linux-build.binlog
-      # Report only (eng/fingerprint/fingerprint.cs): version-only vs real changes in the build output; decides nothing.
-      - uses: ./.github/actions/build-fingerprint
+      # The report (eng/fingerprint/fingerprint.cs) decides nothing; its manifest keys the test results (ci-test-reuse).
+      - id: fingerprint
+        uses: ./.github/actions/build-fingerprint
         with:
           rid: linux-arm64
           version: ${{ needs.version.outputs.version }}
@@ -1266,12 +1310,32 @@ jobs:
       - name: Prepare the browser fixtures with software graphics (CEF libraries, Mesa, Xvfb, PulseAudio null sink)
         if: env.TESTS_PROVEN != 'true'
         run: bash eng/start-linux-browser-test-host.sh evidence
+      - name: Reuse the test projects whose build output has a passing proof (layer 4 of #83)
+        id: tests
+        if: env.TESTS_PROVEN != 'true'
+        uses: ./.github/actions/ci-test-reuse
+        with:
+          unit: linux
+          job: linux
+          rid: linux-arm64
+          matrix: ${{ toJSON(matrix) }}
+          filter: Category!=GpuHardware
+          manifest: ${{ steps.fingerprint.outputs.manifest }}
+          test-inputs: ${{ needs.plan.outputs.test_inputs }}
+          github-token: ${{ github.token }}
       - name: Test linux-arm64 (linux-x64 runs in the target-tests job)
         # No GPU here: the CEF fixtures run with software graphics (Category=SoftwareGraphics); GpuHardware runs on the T4.
-        if: env.TESTS_PROVEN != 'true'
+        if: env.TESTS_PROVEN != 'true' && steps.tests.outputs.run == 'true'
         env:
           DENICE_COVERAGE_TARGET: linux-arm64
-        run: dotnet test -c Release $AG --filter "Category!=GpuHardware" --logger "trx;LogFileName=linux.trx"
+          SOLUTION: ${{ steps.tests.outputs.solution }}
+        run: dotnet test "$SOLUTION" -c Release $AG --filter "Category!=GpuHardware" --logger "trx;LogFileName=linux.trx"
+      - name: Save a proof for each test project that ran here
+        if: env.TESTS_PROVEN != 'true' && steps.tests.outputs.run == 'true'
+        uses: ./.github/actions/ci-test-reuse/save
+        with:
+          keys: ${{ steps.tests.outputs.keys }}
+          save: ${{ steps.tests.outputs.save }}
       - name: Retain linux-arm64 coverage for the per-target gate
         if: env.TESTS_PROVEN != 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -1397,22 +1461,43 @@ jobs:
       - name: Build (fingerprinted before the tests write into bin/)
         shell: bash
         run: dotnet build -c Release $AG
-      # Report only (eng/fingerprint/fingerprint.cs): version-only vs real changes in the build output; decides nothing.
-      - uses: ./.github/actions/build-fingerprint
+      # The report (eng/fingerprint/fingerprint.cs) decides nothing; its manifest keys the test results (ci-test-reuse).
+      - id: fingerprint
+        uses: ./.github/actions/build-fingerprint
         with:
           rid: ${{ matrix.rid }}
           version: ${{ needs.version.outputs.version }}
       - name: Prepare the browser fixtures with software graphics (CEF libraries, Mesa, Xvfb, PulseAudio null sink)
         if: startsWith(matrix.rid, 'linux')
         run: bash eng/start-linux-browser-test-host.sh evidence
+      - name: Reuse the test projects whose build output has a passing proof (layer 4 of #83)
+        id: tests
+        uses: ./.github/actions/ci-test-reuse
+        with:
+          unit: target-tests/${{ matrix.rid }}
+          job: target-tests
+          rid: ${{ matrix.rid }}
+          matrix: ${{ toJSON(matrix) }}
+          filter: ${{ matrix.filter }}
+          manifest: ${{ steps.fingerprint.outputs.manifest }}
+          test-inputs: ${{ needs.plan.outputs.test_inputs }}
+          github-token: ${{ github.token }}
       - name: Test ${{ matrix.rid }} (must run as ${{ matrix.arch }})
+        if: steps.tests.outputs.run == 'true'
         # bash on both hosts so $AG word-splits into separate -p args, as in the OS jobs.
         shell: bash
         env:
           DENICE_COVERAGE_TARGET: ${{ matrix.rid }}
           DENICE_EXPECT_ARCH: ${{ matrix.arch }}
           TEST_FILTER: ${{ matrix.filter }}
-        run: dotnet test -c Release $AG --filter "$TEST_FILTER" --logger "trx;LogFileName=${{ matrix.rid }}.trx"
+          SOLUTION: ${{ steps.tests.outputs.solution }}
+        run: dotnet test "$SOLUTION" -c Release $AG --filter "$TEST_FILTER" --logger "trx;LogFileName=${{ matrix.rid }}.trx"
+      - name: Save a proof for each test project that ran here
+        if: steps.tests.outputs.run == 'true'
+        uses: ./.github/actions/ci-test-reuse/save
+        with:
+          keys: ${{ steps.tests.outputs.keys }}
+          save: ${{ steps.tests.outputs.save }}
       - name: Retain ${{ matrix.rid }} coverage for the per-target gate
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
