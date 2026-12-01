@@ -1556,13 +1556,14 @@ jobs:
   # Per-target coverage (decisions threshold-75-hard-gate, covered-assemblies; Tim, 2026-11-28: "75% is independently per
   # OS AND CPU ... no cross-architecture pooling"). One leg per target merges ONLY that target's reports (plus approved
   # hardware coverage for the same target and exact source tree, when one exists) and reports each gated assembly as
-  # PASS or FAIL against its floor, on every branch: aggregate and osx-arm64 75%; osx-x64 60.47%, Windows 55% and Linux 40% (temporary
-  # floors, Tim 2026-11-29; restoring 75% per architecture is issues #20 and #19). The macOS device-backed assemblies
+  # PASS or FAIL against its floor, on every branch: aggregate, Linux and osx-x64 75%; osx-arm64 65.39% (temporary, issues
+  # #81 and #25); Windows 75% on win-x64 with the same-tree Azure T4 GPU run's hardware coverage merged, otherwise a
+  # temporary 74.96% (issue #20; eng/coverage-gate.sh holds each floor and its history). The macOS device-backed assemblies
   # (Denice.CrossPlatform.MacOS.Hardware, the GPU/video-encode adapters, and Denice.CrossPlatform.MacOS.Native, the
   # Objective-C runtime, Core Foundation and native-memory owners) are each gated at 75% on osx-arm64, whose run has a GPU;
   # on osx-x64 (no GPU tests) each is reported as NOT COUNTED with its coverable line count. The Windows hardware assembly
-  # (Denice.CrossPlatform.Windows.Hardware) is NOT COUNTED on win-x64 and win-arm64: no Windows run has GPU hardware.
-  # The Linux device-backed
+  # (Denice.CrossPlatform.Windows.Hardware) is gated at 75% on win-x64 only when the same-tree Azure T4 GPU run's hardware
+  # coverage is merged; otherwise, and always on win-arm64 (no GPU machine), NOT COUNTED. The Linux device-backed
   # assembly (Denice.CrossPlatform.Linux.Hardware, the EGL/GLES, CUDA and GStreamer owners) is gated at 75% on linux-x64
   # only when the same-tree T4 GPU run's hardware coverage is merged; otherwise, and always on linux-arm64, NOT COUNTED.
   coverage:
@@ -1600,7 +1601,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPOSITORY: ${{ github.repository }}
         run: eng/find-hardware-coverage.sh "${{ matrix.target }}" "$(git rev-parse 'HEAD^{tree}')" "$RUNNER_TEMP/hardware"
-      - name: Gate ${{ matrix.target }} (aggregate and osx-arm64 75%, osx-x64 60.47%, Windows 55%, Linux 40%, macOS hardware 75% on osx-arm64, Windows hardware NOT COUNTED, Linux hardware 75% on linux-x64 with GPU coverage; PASS / FAIL)
+      - name: Gate ${{ matrix.target }} (aggregate, Linux and osx-x64 75%, osx-arm64 65.39%, Windows 74.96% or 75% on win-x64 with GPU coverage, macOS hardware 75% on osx-arm64, Windows and Linux hardware 75% on win-x64 and linux-x64 with GPU coverage; PASS / FAIL)
         if: steps.ordinary.outcome == 'success'
         env:
           TARGET: ${{ matrix.target }}
