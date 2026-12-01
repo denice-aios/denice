@@ -7,7 +7,6 @@ namespace Denice.CrossPlatform.Windows.Browser;
 
 /// <summary>IMMNotificationClient (mmdeviceapi.h), in vtable order: the endpoint changes the mixer output follows.</summary>
 [GeneratedComInterface]
-[System.Diagnostics.CodeAnalysis.SuppressMessage("Security", "S6640", Justification = "Browser audio output: the COM signature takes unmanaged pointers.")]
 [Guid("7991EEC9-7E89-4D85-8390-6C703CEC60C0")]
 internal partial interface IMMNotificationClient
 {

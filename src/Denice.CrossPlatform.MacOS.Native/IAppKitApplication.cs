@@ -1,0 +1,35 @@
+// Copyright (c) Denice.ai. All rights reserved.
+
+namespace Denice.CrossPlatform.MacOS.Native;
+
+/// <summary>
+/// The DENICE Cocoa application and its event loop as the desktop drives it on the main thread: the one owner of AppKit's
+/// <c>NSApplication</c> family in the native owner table (core-layering design §2, absorbing the former
+/// <c>ICocoaEventLoop</c>). It owns the application subclass that implements the CefAppProtocol send-event nesting
+/// contract with <c>[UnmanagedCallersOnly]</c> methods, so the desktop's frame loop reaches AppKit only through this, and its
+/// pacing, timeouts and error handling run against a fake off the main thread.
+/// </summary>
+internal interface IAppKitApplication
+{
+    /// <summary>Gets a value indicating whether Cocoa requested application termination.</summary>
+    bool QuitRequested { get; }
+
+    /// <summary>Pushes a new autorelease pool.</summary>
+    /// <returns>The pool.</returns>
+    nint CreatePool();
+
+    /// <summary>Drains and releases an autorelease pool.</summary>
+    /// <param name="pool">The pool from <see cref="CreatePool"/>.</param>
+    void ReleasePool(nint pool);
+
+    /// <summary>Takes the next pending event without waiting; running the main run loop also drains the main dispatch queue.</summary>
+    /// <returns>The event, or zero when none is pending.</returns>
+    nint NextEvent();
+
+    /// <summary>Dispatches an event through the application.</summary>
+    /// <param name="evt">The event.</param>
+    void SendEvent(nint evt);
+
+    /// <summary>Lets the application update its windows after a batch of events.</summary>
+    void UpdateWindows();
+}

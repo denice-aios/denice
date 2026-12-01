@@ -2,7 +2,6 @@
 
 using System.Text.Json.Nodes;
 using Denice.Abstractions.Contracts;
-using Denice.CrossPlatform.Browser;
 using Denice.CrossPlatform.Linux.Browser;
 using Denice.Desktop.Audio;
 using Denice.Desktop.Browser;
@@ -41,6 +40,7 @@ public sealed class AudioRedirectionTtsExtensionTests
     private static readonly TimeSpan ConnectLimit = TimeSpan.FromSeconds(20);
     private static readonly TimeSpan StepLimit = TimeSpan.FromSeconds(15);
 
+    private readonly IBrowserAudioRedirection _redirection = LinuxBrowserAudioRedirection.Create();
     private readonly ITestOutputHelper _output;
     private readonly List<string> _progress = [];
     private readonly Observed _observed = new();
@@ -133,7 +133,7 @@ public sealed class AudioRedirectionTtsExtensionTests
     private static bool ConnectedTo(RecordingSpeechObserver observer, string? origin) =>
         observer.Journal().Any(entry => string.Equals(entry?["body"]?["kind"]?.ToString(), "connected", StringComparison.Ordinal) && string.Equals(entry?["body"]?["details"]?["origin"]?.ToString(), origin, StringComparison.Ordinal));
 
-    private static JsonObject Facts(ISystemServices services, string? output, AudioProofDriver.Evidence? evidence, MixerCore core, StubSpeechEngine engine) => new()
+    private JsonObject Facts(ISystemServices services, string? output, AudioProofDriver.Evidence? evidence, MixerCore core, StubSpeechEngine engine) => new()
     {
         ["server"] = services.Environment.GetEnvironmentVariable("DENICE_AUDIO_SERVER"),
         ["output"] = output,
@@ -150,7 +150,7 @@ public sealed class AudioRedirectionTtsExtensionTests
         ["speechFramesMixed"] = core.SpeechFramesMixed,
         ["sinkErrors"] = evidence is null ? null : new JsonArray([.. evidence.Log.Errors.Select(error => JsonValue.Create(error))]),
         ["redirectedPlaybackConnects"] = AudioProofLog.Shared.Counter("redirected playback connects"),
-        ["redirectedStreamsOpenAfterShutdown"] = PulseRedirection.OpenStreams + AlsaRedirection.OpenStreams,
+        ["redirectedStreamsOpenAfterShutdown"] = _redirection.OpenStreams,
         ["counters"] = AudioProofLog.Shared.CounterReport,
         ["pageResult"] = Page(evidence),
     };
@@ -199,7 +199,7 @@ public sealed class AudioRedirectionTtsExtensionTests
             throw new InvalidOperationException("page speech did not attach: " + audio.Core.Failure);
         }
 
-        IPlatformBrowser browser = LinuxChromiumHost.CreateBrowser(new ProofChromiumHost(LinuxChromiumHost.CreateHost(), speech), audio, speech);
+        IPlatformBrowser browser = LinuxChromiumHost.CreateBrowser(new ProofChromiumHost(LinuxChromiumHost.CreateHost(), speech), audio, speech, _redirection);
         return AudioProofDriver.Drive(services, browser, audio.Core, Path.Combine(directory, "cache"), first, text => Stage(services, directory, text), null, driving => Steps(driving, application, observer));
     }
 

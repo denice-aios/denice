@@ -6,7 +6,7 @@ using Denice.Desktop.Audio;
 
 namespace Denice.CrossPlatform.Tests;
 
-/// <summary>The macOS half of the mixer harness: Core Audio render structures for the macOS mixer's render entry point.</summary>
+/// <summary>The macOS half of the mixer harness: Core Audio render cycles for the macOS mixer's render entry point.</summary>
 internal static partial class MixerHarness
 {
     /// <summary>
@@ -15,6 +15,14 @@ internal static partial class MixerHarness
     /// </summary>
     internal const int CoreAudioBufferFrames = 512;
 
+    /// <summary>A managed stand-in for a Chromium render callback: it fills the first channels of the buffers.</summary>
+    /// <param name="time">The time the callback is given.</param>
+    /// <param name="buffers">The buffers to fill.</param>
+    /// <param name="channels">The channels to fill.</param>
+    /// <param name="frames">The frames to fill.</param>
+    /// <returns>The OSStatus.</returns>
+    internal delegate int RenderFunction(AudioRenderTime time, RenderBufferList buffers, int channels, int frames);
+
     /// <summary>
     /// Creates a mixer output that pulls the macOS mixer like the default output device, through the Core Audio cycle the
     /// redirected Chromium streams read, one Core Audio default I/O buffer per cycle (<see cref="CoreAudioBufferFrames"/>), at
@@ -22,39 +30,24 @@ internal static partial class MixerHarness
     /// </summary>
     /// <param name="cycle">The mixer's Core Audio cycle.</param>
     /// <returns>The silent output.</returns>
-    internal static FakeMixerOutput SilentCoreAudioOutput(CoreAudioCycle cycle)
+    internal static FakeMixerOutput SilentCoreAudioOutput(CoreAudioCycle cycle) =>
+        new(renderCycle: (render, left, right, hostNanoseconds, sampleTime) => RenderBuffers.Render(cycle, render, left, right, hostNanoseconds, sampleTime), bufferFrames: CoreAudioBufferFrames);
+
+    /// <summary>A fake Chromium stream source, pulled exactly as the redirection pulls Chromium's render callback.</summary>
+    /// <param name="render">What one pull does.</param>
+    internal sealed class RenderSource(RenderFunction render) : IAudioRenderSource
     {
-        var buffers = new RenderBuffers(CoreAudioBufferFrames);
-        return new FakeMixerOutput(renderCycle: (render, left, right, hostNanoseconds, sampleTime) => buffers.Render(cycle, render, left, right, hostNanoseconds, sampleTime), bufferFrames: CoreAudioBufferFrames);
+        /// <inheritdoc />
+        public int Render(AudioRenderTime time, RenderBufferList buffers, int channels, int frames) => render(time, buffers, channels, frames);
     }
 
-    /// <summary>Pinned Core Audio structures for one render cycle.</summary>
-    [System.Diagnostics.CodeAnalysis.SuppressMessage("Security", "S6640", Justification = "The mixer's render entry point and Chromium's callbacks take unmanaged Core Audio structures.")]
-    internal sealed unsafe class RenderBuffers
+    /// <summary>The output channels of one Core Audio render cycle, as the mixer's output unit hands them over.</summary>
+    internal sealed class RenderBuffers
     {
-        // kAudioTimeStampSampleTimeValid | kAudioTimeStampHostTimeValid: the stamp's mSampleTime and mHostTime are set.
-        private const uint SampleAndHostTimeValid = 1 | 2;
-        private readonly byte[] _timestamp = GC.AllocateArray<byte>(64, pinned: true);
-        private readonly byte[] _bufferList = GC.AllocateArray<byte>(8 + (16 * 2), pinned: true);
-
         internal RenderBuffers(int frames)
         {
-            Left = GC.AllocateArray<float>(frames, pinned: true);
-            Right = GC.AllocateArray<float>(frames, pinned: true);
-            fixed (byte* list = _bufferList)
-            {
-                *(int*)list = 2;
-                for (int channel = 0; channel < 2; channel++)
-                {
-                    byte* buffer = list + 8 + (16 * channel);
-                    *(int*)buffer = 1;
-                    *(int*)(buffer + 4) = frames * sizeof(float);
-                    fixed (float* samples = channel == 0 ? Left : Right)
-                    {
-                        *(nint*)(buffer + 8) = (nint)samples;
-                    }
-                }
-            }
+            Left = new float[frames];
+            Right = new float[frames];
         }
 
         internal float[] Left { get; }
@@ -62,8 +55,8 @@ internal static partial class MixerHarness
         internal float[] Right { get; }
 
         /// <summary>
-        /// Renders one cycle through a Core Audio cycle into the given channels, with an AudioTimeStamp whose host time is
-        /// the cycle's output time and whose sample time is its first frame on the device's sample timeline.
+        /// Renders one cycle through a Core Audio cycle into the given channels, with a time whose host time is the cycle's
+        /// output time and whose sample time is its first frame on the device's sample timeline, as a stamp with both valid.
         /// </summary>
         /// <param name="cycle">The mixer's Core Audio cycle.</param>
         /// <param name="render">The mixer.</param>
@@ -71,42 +64,16 @@ internal static partial class MixerHarness
         /// <param name="right">The right channel.</param>
         /// <param name="hostNanoseconds">The cycle's output time on the host clock.</param>
         /// <param name="sampleTime">The cycle's first frame on the device's sample timeline.</param>
-        internal void Render(CoreAudioCycle cycle, IMixerRender render, float[] left, float[] right, long hostNanoseconds, long sampleTime)
+        internal static void Render(CoreAudioCycle cycle, IMixerRender render, float[] left, float[] right, long hostNanoseconds, long sampleTime)
         {
-            // mHostTime is in host ticks; one host-time conversion of a known tick count gives the ratio back.
+            // The host time is in host ticks; one host-time conversion of a known tick count gives the ratio back.
             double nanosecondsPerTick = CoreMedia.Shared.HostTimeToNanoseconds(1_000_000_000) / 1e9;
-            fixed (byte* timestamp = _timestamp)
-            {
-                fixed (byte* list = _bufferList)
-                {
-                    fixed (float* leftSamples = left)
-                    {
-                        fixed (float* rightSamples = right)
-                        {
-                            *(double*)timestamp = sampleTime;
-                            *(ulong*)(timestamp + 8) = (ulong)(hostNanoseconds / nanosecondsPerTick);
-                            *(uint*)(timestamp + 56) = SampleAndHostTimeValid;
-                            *(nint*)(list + 8 + 8) = (nint)leftSamples;
-                            *(nint*)(list + 8 + 16 + 8) = (nint)rightSamples;
-                            cycle.Render(render, (nint)timestamp, left.Length, (nint)list);
-                        }
-                    }
-                }
-            }
+            cycle.Render(render, new AudioRenderTime(0, sampleTime, (ulong)(hostNanoseconds / nanosecondsPerTick)), left, right);
         }
 
         /// <summary>Renders one cycle through a Core Audio cycle into <see cref="Left"/> and <see cref="Right"/>, as the mixer's output unit does.</summary>
         /// <param name="cycle">The mixer's Core Audio cycle.</param>
         /// <param name="render">The mixer core.</param>
-        internal void Render(CoreAudioCycle cycle, IMixerRender render)
-        {
-            fixed (byte* timestamp = _timestamp)
-            {
-                fixed (byte* list = _bufferList)
-                {
-                    cycle.Render(render, (nint)timestamp, Left.Length, (nint)list);
-                }
-            }
-        }
+        internal void Render(CoreAudioCycle cycle, IMixerRender render) => cycle.Render(render, default, Left, Right);
     }
 }

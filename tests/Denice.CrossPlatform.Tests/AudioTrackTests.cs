@@ -11,7 +11,6 @@ namespace Denice.CrossPlatform.Tests;
 /// a test encoder input that accepts or refuses on demand: packets in order, silence for every gap in blocks, backpressure
 /// held without loss, and the track ended once.
 /// </summary>
-[System.Diagnostics.CodeAnalysis.SuppressMessage("Security", "S6640", Justification = "The track takes the mixer's borrowed planar channel pointers.")]
 public sealed class AudioTrackTests
 {
     private const int Block = AudioWritePlanner.SilenceBlockFrames;

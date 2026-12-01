@@ -1,168 +1,99 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
-using System.Runtime.InteropServices;
-using Denice.CrossPlatform.Browser;
+using Denice.CrossPlatform.Linux.Native;
 using Denice.Desktop;
 using Denice.Desktop.Audio;
 
 namespace Denice.CrossPlatform.Linux.Browser;
 
 /// <summary>
-/// Chromium's ALSA output, used when no PulseAudio-compatible server answers (windows-linux-audio-proof.md, ALSA stage).
-/// libcef.so's snd_pcm_* JUMP_SLOTs are replaced: snd_pcm_open for playback returns a DENICE
-/// <see cref="AlsaPlaybackStream"/> token that never reaches libasound, and the measured sequence (set_params, drop,
-/// prepare, avail_update, writei, state, delay, recover, drain, close) is answered from its queue. Capture handles and every
-/// call on a handle DENICE did not open go to the real libasound; device listing is not patched.
+/// Chromium's ALSA output, used when no PulseAudio-compatible server answers (windows-linux-audio-proof.md, ALSA stage),
+/// answered with no pointers: the replacements in libcef.so's snd_pcm_* JUMP_SLOTs are the ALSA owner's
+/// (<see cref="IAlsaRedirectionHost"/>). snd_pcm_open for playback returns a DENICE <see cref="AlsaPlaybackStream"/> handle
+/// that never reaches libasound, and the measured sequence (set_params, drop, prepare, avail_update, writei, state, delay,
+/// recover, drain, close) is answered from its queue. Capture handles and every call on a handle DENICE did not open go to
+/// the real libasound; device listing is not patched.
 /// </summary>
-[System.Diagnostics.CodeAnalysis.SuppressMessage("Security", "S6640", Justification = "Browser audio redirection: ALSA replacements exchange unmanaged PCM handles and buffers.")]
-internal static unsafe class AlsaRedirection
+internal sealed class AlsaRedirection : IAlsaRedirectionTarget
 {
     private const int Invalid = -22;
     private const int Again = -11;
-    private static readonly Lock Gate = new();
-    private static readonly Dictionary<string, nint> Originals = new(StringComparer.Ordinal);
-    private static readonly Dictionary<nint, AlsaPlaybackStream> Streams = [];
-    private static readonly GCHandle DefaultName = GCHandle.Alloc("default\0"u8.ToArray(), GCHandleType.Pinned);
-    private static MixerCore? mixer;
+    private readonly IAlsaRedirectionHost _host;
+    private readonly MixerCore _mixer;
+    private readonly Lock _gate = new();
+    private readonly Dictionary<string, nint> _originals = new(StringComparer.Ordinal);
+    private readonly Dictionary<nint, AlsaPlaybackStream> _streams = [];
 
-    /// <summary>Gets the DENICE playback handles open now.</summary>
-    internal static int OpenStreams
+    /// <summary>Initializes a new instance of the <see cref="AlsaRedirection"/> class and installs it with the owner.</summary>
+    /// <param name="host">The ALSA owner's redirection side.</param>
+    /// <param name="mixer">The mixer that pulls every redirected playback handle.</param>
+    internal AlsaRedirection(IAlsaRedirectionHost host, MixerCore mixer)
     {
-        get
-        {
-            lock (Gate)
-            {
-                return Streams.Count;
-            }
-        }
+        _host = host ?? throw new ArgumentNullException(nameof(host));
+        _mixer = mixer ?? throw new ArgumentNullException(nameof(mixer));
+        Replacements = host.Redirect(this);
     }
 
     /// <summary>Gets the replacement function for each redirected snd_pcm_* name.</summary>
-    internal static IReadOnlyDictionary<string, nint> Replacements { get; } = new Dictionary<string, nint>(StringComparer.Ordinal)
-    {
-        ["snd_pcm_open"] = (nint)(delegate* unmanaged<nint*, byte*, int, int, int>)&Open,
-        ["snd_pcm_set_params"] = (nint)(delegate* unmanaged<nint, int, int, uint, uint, int, uint, int>)&SetParams,
-        ["snd_pcm_prepare"] = (nint)(delegate* unmanaged<nint, int>)&Prepare,
-        ["snd_pcm_drop"] = (nint)(delegate* unmanaged<nint, int>)&Drop,
-        ["snd_pcm_drain"] = (nint)(delegate* unmanaged<nint, int>)&Drain,
-        ["snd_pcm_start"] = (nint)(delegate* unmanaged<nint, int>)&Start,
-        ["snd_pcm_resume"] = (nint)(delegate* unmanaged<nint, int>)&Resume,
-        ["snd_pcm_close"] = (nint)(delegate* unmanaged<nint, int>)&CloseHandle,
-        ["snd_pcm_state"] = (nint)(delegate* unmanaged<nint, int>)&State,
-        ["snd_pcm_avail_update"] = (nint)(delegate* unmanaged<nint, long>)&AvailUpdate,
-        ["snd_pcm_writei"] = (nint)(delegate* unmanaged<nint, nint, ulong, long>)&WriteInterleaved,
-        ["snd_pcm_readi"] = (nint)(delegate* unmanaged<nint, nint, ulong, long>)&ReadInterleaved,
-        ["snd_pcm_delay"] = (nint)(delegate* unmanaged<nint, long*, int>)&Delay,
-        ["snd_pcm_recover"] = (nint)(delegate* unmanaged<nint, int, int, int>)&Recover,
-        ["snd_pcm_name"] = (nint)(delegate* unmanaged<nint, byte*>)&Name,
-        ["snd_pcm_get_params"] = (nint)(delegate* unmanaged<nint, ulong*, ulong*, int>)&GetParams,
-        ["snd_pcm_hw_params_any"] = (nint)(delegate* unmanaged<nint, nint, int>)&HwParamsAny,
-        ["snd_pcm_hw_params"] = (nint)(delegate* unmanaged<nint, nint, int>)&HwParams,
-        ["snd_pcm_sw_params_current"] = (nint)(delegate* unmanaged<nint, nint, int>)&SwParamsCurrent,
-        ["snd_pcm_sw_params"] = (nint)(delegate* unmanaged<nint, nint, int>)&SwParams,
-        ["snd_pcm_hw_params_set_access"] = (nint)(delegate* unmanaged<nint, nint, nint, int>)&SetAccess,
-        ["snd_pcm_hw_params_set_format"] = (nint)(delegate* unmanaged<nint, nint, nint, int>)&SetFormat,
-        ["snd_pcm_hw_params_set_channels"] = (nint)(delegate* unmanaged<nint, nint, nint, int>)&SetChannels,
-        ["snd_pcm_hw_params_set_rate_resample"] = (nint)(delegate* unmanaged<nint, nint, nint, int>)&SetRateResample,
-        ["snd_pcm_hw_params_test_format"] = (nint)(delegate* unmanaged<nint, nint, nint, int>)&TestFormat,
-        ["snd_pcm_hw_params_set_buffer_size_near"] = (nint)(delegate* unmanaged<nint, nint, nint, int>)&SetBufferSizeNear,
-        ["snd_pcm_sw_params_set_avail_min"] = (nint)(delegate* unmanaged<nint, nint, nint, int>)&SetAvailMin,
-        ["snd_pcm_sw_params_set_start_threshold"] = (nint)(delegate* unmanaged<nint, nint, nint, int>)&SetStartThreshold,
-        ["snd_pcm_hw_params_set_rate_near"] = (nint)(delegate* unmanaged<nint, nint, nint, nint, int>)&SetRateNear,
-        ["snd_pcm_hw_params_set_period_size_near"] = (nint)(delegate* unmanaged<nint, nint, nint, nint, int>)&SetPeriodSizeNear,
-    };
+    internal IReadOnlyDictionary<string, nint> Replacements { get; }
 
-    /// <summary>Replaces libcef.so's snd_pcm_* slots that are present.</summary>
-    /// <param name="cef">libcef.so's slots.</param>
-    /// <param name="target">The mixer that pulls every redirected playback handle.</param>
-    internal static void Install(ElfJumpSlots cef, MixerCore target)
+    /// <summary>Gets the DENICE playback handles open now.</summary>
+    internal int OpenStreams
     {
-        ArgumentNullException.ThrowIfNull(cef);
-        UseMixer(target);
-        foreach (KeyValuePair<string, nint> replacement in Replacements.Where(replacement => cef.Slot(replacement.Key) != 0))
+        get
         {
-            Originals[replacement.Key] = cef.Patch(replacement.Key, replacement.Value);
-        }
-    }
-
-    /// <summary>Sets the mixer that pulls every redirected playback handle.</summary>
-    /// <param name="target">The started mixer core.</param>
-    internal static void UseMixer(MixerCore target) => mixer = target ?? throw new ArgumentNullException(nameof(target));
-
-    private static nint Original(string name) => Originals[name];
-
-    private static AlsaPlaybackStream? Find(nint pcm)
-    {
-        lock (Gate)
-        {
-            return Streams.GetValueOrDefault(pcm);
-        }
-    }
-
-    private static bool Record(Exception error) => mixer is { } owner && owner.Failures.Record(CallbackSites.Redirection, error);
-
-    private static void Report(string message) => _ = mixer?.Failures.Record(CallbackSites.Redirection, new RedirectionException(message));
-
-    private static int Refuse(nint pcm, string call)
-    {
-        // The hw/sw parameter path was not in Chromium's measured sequence; on a DENICE handle it is refused, not emulated.
-        AudioTrace.Call(pcm, call + " refused");
-        Report($"Chromium called {call} on a redirected ALSA handle; DENICE answers only the measured snd_pcm_set_params sequence.");
-        return Invalid;
-    }
-
-    private static int Control(nint pcm, string call, Func<AlsaPlaybackStream, int> own)
-    {
-        AudioTrace.Call(pcm, call);
-        return Find(pcm) is { } stream ? own(stream) : ((delegate* unmanaged<nint, int>)Original("snd_pcm_" + call))(pcm);
-    }
-
-    private static int Guarded2(string name, nint pcm, nint first) =>
-        Find(pcm) is null ? ((delegate* unmanaged<nint, nint, int>)Original(name))(pcm, first) : Refuse(pcm, name);
-
-    private static int Guarded3(string name, nint pcm, nint first, nint second) =>
-        Find(pcm) is null ? ((delegate* unmanaged<nint, nint, nint, int>)Original(name))(pcm, first, second) : Refuse(pcm, name);
-
-    private static int Guarded4(string name, nint pcm, nint first, nint second, nint third) =>
-        Find(pcm) is null ? ((delegate* unmanaged<nint, nint, nint, nint, int>)Original(name))(pcm, first, second, third) : Refuse(pcm, name);
-
-    [UnmanagedCallersOnly]
-    private static int Open(nint* pcm, byte* name, int stream, int mode)
-    {
-        string device = Marshal.PtrToStringUTF8((nint)name) ?? "(null)";
-        if (stream != 0)
-        {
-            int real = ((delegate* unmanaged<nint*, byte*, int, int, int>)Original("snd_pcm_open"))(pcm, name, stream, mode);
-            AudioTrace.Note($"snd_pcm_open {device} capture mode={mode} -> {real} (real libasound)");
-            if (real == 0)
+            lock (_gate)
             {
-                AudioTrace.Call(*pcm, "open", $"{device},capture");
+                return _streams.Count;
             }
-
-            return real;
         }
+    }
 
-        var playback = new AlsaPlaybackStream(device);
-        lock (Gate)
+    /// <inheritdoc />
+    public nint Original(string name)
+    {
+        lock (_gate)
         {
-            Streams[playback.Handle] = playback;
+            return _originals[name];
+        }
+    }
+
+    /// <inheritdoc />
+    public nint OpenPlayback(string device, int mode)
+    {
+        var playback = new AlsaPlaybackStream(_host, device);
+        lock (_gate)
+        {
+            _streams[playback.Handle] = playback;
         }
 
-        *pcm = playback.Handle;
         AudioTrace.OwnHandle(playback.Handle);
         AudioTrace.Call(playback.Handle, "open", $"{device},playback,mode={mode}");
         AudioTrace.Count("redirected ALSA playback opens");
         AudioTrace.Note($"snd_pcm_open {device} playback mode={mode} -> DENICE handle 0x{playback.Handle:x}");
-        return 0;
+        return playback.Handle;
     }
 
-    [UnmanagedCallersOnly]
-    private static int SetParams(nint pcm, int format, int access, uint channels, uint rate, int resample, uint latency)
+    /// <inheritdoc />
+    public void CaptureOpened(string device, int mode, int result, nint pcm)
+    {
+        AudioTrace.Note($"snd_pcm_open {device} capture mode={mode} -> {result} (real libasound)");
+        if (result == 0)
+        {
+            AudioTrace.Call(pcm, "open", $"{device},capture");
+        }
+    }
+
+    /// <inheritdoc />
+    public bool Holds(nint pcm) => Find(pcm) is not null;
+
+    /// <inheritdoc />
+    public int? SetParams(nint pcm, int format, int access, uint channels, uint rate, int resample, uint latency)
     {
         AudioTrace.Call(pcm, "set_params", $"format={format},access={access},channels={channels},rate={rate},resample={resample},latency={latency}us");
         if (Find(pcm) is not { } stream)
         {
-            return ((delegate* unmanaged<nint, int, int, uint, uint, int, uint, int>)Original("snd_pcm_set_params"))(pcm, format, access, channels, rate, resample, latency);
+            return null;
         }
 
         if (!stream.Configure(format, access, channels, rate, latency))
@@ -171,64 +102,59 @@ internal static unsafe class AlsaRedirection
             return Invalid;
         }
 
-        mixer?.Register(stream);
+        _mixer.Register(stream);
         AudioTrace.Note($"redirected ALSA stream 0x{pcm:x}: buffer {stream.BufferFrames} frames");
         return 0;
     }
 
-    [UnmanagedCallersOnly]
-    private static int Prepare(nint pcm) => Control(pcm, "prepare", stream =>
+    /// <inheritdoc />
+    public int? Control(nint pcm, string call)
     {
-        stream.State = AlsaPlaybackStream.Prepared;
-        return 0;
-    });
+        AudioTrace.Call(pcm, call);
+        if (Find(pcm) is not { } stream)
+        {
+            return null;
+        }
 
-    [UnmanagedCallersOnly]
-    private static int Drop(nint pcm) => Control(pcm, "drop", stream =>
-    {
-        stream.Ring.RequestFlush();
-        stream.State = AlsaPlaybackStream.Setup;
-        return 0;
-    });
+        switch (call)
+        {
+            case "prepare":
+                stream.State = AlsaPlaybackStream.Prepared;
+                return 0;
+            case "drop":
+                stream.Ring.RequestFlush();
+                stream.State = AlsaPlaybackStream.Setup;
+                return 0;
+            case "start":
+                stream.State = AlsaPlaybackStream.Running;
+                return 0;
+            case "state":
+                return stream.State;
+            default:
+                // drain is non-blocking (what is queued still plays, as the mixer keeps pulling a running handle); resume
+                // has nothing to resume.
+                return 0;
+        }
+    }
 
-    [UnmanagedCallersOnly]
-    private static int Drain(nint pcm) => Control(pcm, "drain", stream =>
-    {
-        // Non-blocking: what is queued still plays, as the mixer keeps pulling a running handle.
-        return 0;
-    });
-
-    [UnmanagedCallersOnly]
-    private static int Start(nint pcm) => Control(pcm, "start", stream =>
-    {
-        stream.State = AlsaPlaybackStream.Running;
-        return 0;
-    });
-
-    [UnmanagedCallersOnly]
-    private static int Resume(nint pcm) => Control(pcm, "resume", stream => 0);
-
-    [UnmanagedCallersOnly]
-    private static int State(nint pcm) => Control(pcm, "state", stream => stream.State);
-
-    [UnmanagedCallersOnly]
-    private static int CloseHandle(nint pcm)
+    /// <inheritdoc />
+    public int? Close(nint pcm)
     {
         AudioTrace.Call(pcm, "close", string.Empty);
         AlsaPlaybackStream? stream = null;
         try
         {
-            lock (Gate)
+            lock (_gate)
             {
-                _ = Streams.Remove(pcm, out stream);
+                _ = _streams.Remove(pcm, out stream);
             }
 
             if (stream is null)
             {
-                return ((delegate* unmanaged<nint, int>)Original("snd_pcm_close"))(pcm);
+                return null;
             }
 
-            mixer?.Unregister(stream);
+            _mixer.Unregister(stream);
             AudioTrace.Note($"closed redirected ALSA stream 0x{pcm:x}: frames written {stream.FramesWritten}, mixed {stream.Ring.Mixed}, underruns {stream.Ring.Underruns}");
             return 0;
         }
@@ -243,25 +169,27 @@ internal static unsafe class AlsaRedirection
         }
     }
 
-    [UnmanagedCallersOnly]
-    private static long AvailUpdate(nint pcm)
+    /// <inheritdoc />
+    public long? Available(nint pcm)
     {
         AudioTrace.Call(pcm, "avail_update");
-        return Find(pcm) is { } stream ? stream.Available : ((delegate* unmanaged<nint, long>)Original("snd_pcm_avail_update"))(pcm);
+        return Find(pcm)?.Available;
     }
 
-    [UnmanagedCallersOnly]
-    private static long WriteInterleaved(nint pcm, nint buffer, ulong frames)
+    /// <inheritdoc />
+    public int? FrameBytes(nint pcm)
     {
         AudioTrace.Call(pcm, "writei");
-        if (Find(pcm) is not { } stream)
-        {
-            return ((delegate* unmanaged<nint, nint, ulong, long>)Original("snd_pcm_writei"))(pcm, buffer, frames);
-        }
+        return Find(pcm)?.FrameBytes;
+    }
 
+    /// <inheritdoc />
+    public long Write(nint pcm, ReadOnlySpan<byte> interleaved, long frames)
+    {
         try
         {
-            long taken = stream.Write(buffer, (long)frames);
+            AlsaPlaybackStream stream = Find(pcm) ?? throw new InvalidOperationException($"DENICE holds no ALSA handle 0x{pcm:x}.");
+            long taken = stream.Write(interleaved, frames);
             AudioTrace.Count("alsa frames redirected", taken);
             return taken > 0 ? taken : Again;
         }
@@ -272,92 +200,74 @@ internal static unsafe class AlsaRedirection
         }
     }
 
-    [UnmanagedCallersOnly]
-    private static long ReadInterleaved(nint pcm, nint buffer, ulong frames) =>
-        Find(pcm) is null ? ((delegate* unmanaged<nint, nint, ulong, long>)Original("snd_pcm_readi"))(pcm, buffer, frames) : Refuse(pcm, "snd_pcm_readi");
-
-    [UnmanagedCallersOnly]
-    private static int Delay(nint pcm, long* delay)
+    /// <inheritdoc />
+    public long? Delay(nint pcm)
     {
         AudioTrace.Call(pcm, "delay");
-        if (Find(pcm) is not { } stream)
-        {
-            return ((delegate* unmanaged<nint, long*, int>)Original("snd_pcm_delay"))(pcm, delay);
-        }
-
-        *delay = stream.Delay;
-        return 0;
+        return Find(pcm)?.Delay;
     }
 
-    [UnmanagedCallersOnly]
-    private static int Recover(nint pcm, int error, int silent)
+    /// <inheritdoc />
+    public int? Recover(nint pcm, int error)
     {
         AudioTrace.Call(pcm, "recover", $"{error}");
         if (Find(pcm) is not { } stream)
         {
-            return ((delegate* unmanaged<nint, int, int, int>)Original("snd_pcm_recover"))(pcm, error, silent);
+            return null;
         }
 
         stream.State = AlsaPlaybackStream.Prepared;
         return 0;
     }
 
-    [UnmanagedCallersOnly]
-    private static byte* Name(nint pcm) =>
-        Find(pcm) is null ? ((delegate* unmanaged<nint, byte*>)Original("snd_pcm_name"))(pcm) : (byte*)DefaultName.AddrOfPinnedObject();
-
-    [UnmanagedCallersOnly]
-    private static int GetParams(nint pcm, ulong* buffer, ulong* period)
+    /// <inheritdoc />
+    public bool TryGetParams(nint pcm, out ulong bufferFrames, out ulong periodFrames)
     {
+        bufferFrames = 0;
+        periodFrames = 0;
         if (Find(pcm) is not { } stream)
         {
-            return ((delegate* unmanaged<nint, ulong*, ulong*, int>)Original("snd_pcm_get_params"))(pcm, buffer, period);
+            return false;
         }
 
-        *buffer = (ulong)stream.BufferFrames;
-        *period = AlsaPlaybackStream.PeriodFrames;
-        return 0;
+        bufferFrames = (ulong)stream.BufferFrames;
+        periodFrames = AlsaPlaybackStream.PeriodFrames;
+        return true;
     }
 
-    [UnmanagedCallersOnly]
-    private static int HwParamsAny(nint pcm, nint parameters) => Guarded2("snd_pcm_hw_params_any", pcm, parameters);
+    /// <inheritdoc />
+    public int Refuse(nint pcm, string call)
+    {
+        // The hw/sw parameter path was not in Chromium's measured sequence; on a DENICE handle it is refused, not emulated.
+        AudioTrace.Call(pcm, call + " refused");
+        Report($"Chromium called {call} on a redirected ALSA handle; DENICE answers only the measured snd_pcm_set_params sequence.");
+        return Invalid;
+    }
 
-    [UnmanagedCallersOnly]
-    private static int HwParams(nint pcm, nint parameters) => Guarded2("snd_pcm_hw_params", pcm, parameters);
+    /// <summary>Replaces libcef.so's snd_pcm_* slots that are present.</summary>
+    /// <param name="cef">libcef.so's slots.</param>
+    internal void Install(ElfJumpSlots cef)
+    {
+        ArgumentNullException.ThrowIfNull(cef);
+        foreach (KeyValuePair<string, nint> replacement in Replacements.Where(replacement => cef.Slot(replacement.Key) != 0))
+        {
+            nint original = cef.Patch(replacement.Key, replacement.Value);
+            lock (_gate)
+            {
+                _originals[replacement.Key] = original;
+            }
+        }
+    }
 
-    [UnmanagedCallersOnly]
-    private static int SwParamsCurrent(nint pcm, nint parameters) => Guarded2("snd_pcm_sw_params_current", pcm, parameters);
+    private AlsaPlaybackStream? Find(nint pcm)
+    {
+        lock (_gate)
+        {
+            return _streams.GetValueOrDefault(pcm);
+        }
+    }
 
-    [UnmanagedCallersOnly]
-    private static int SwParams(nint pcm, nint parameters) => Guarded2("snd_pcm_sw_params", pcm, parameters);
+    private bool Record(Exception error) => _mixer.Failures.Record(CallbackSites.Redirection, error);
 
-    [UnmanagedCallersOnly]
-    private static int SetAccess(nint pcm, nint parameters, nint value) => Guarded3("snd_pcm_hw_params_set_access", pcm, parameters, value);
-
-    [UnmanagedCallersOnly]
-    private static int SetFormat(nint pcm, nint parameters, nint value) => Guarded3("snd_pcm_hw_params_set_format", pcm, parameters, value);
-
-    [UnmanagedCallersOnly]
-    private static int SetChannels(nint pcm, nint parameters, nint value) => Guarded3("snd_pcm_hw_params_set_channels", pcm, parameters, value);
-
-    [UnmanagedCallersOnly]
-    private static int SetRateResample(nint pcm, nint parameters, nint value) => Guarded3("snd_pcm_hw_params_set_rate_resample", pcm, parameters, value);
-
-    [UnmanagedCallersOnly]
-    private static int TestFormat(nint pcm, nint parameters, nint value) => Guarded3("snd_pcm_hw_params_test_format", pcm, parameters, value);
-
-    [UnmanagedCallersOnly]
-    private static int SetBufferSizeNear(nint pcm, nint parameters, nint value) => Guarded3("snd_pcm_hw_params_set_buffer_size_near", pcm, parameters, value);
-
-    [UnmanagedCallersOnly]
-    private static int SetAvailMin(nint pcm, nint parameters, nint value) => Guarded3("snd_pcm_sw_params_set_avail_min", pcm, parameters, value);
-
-    [UnmanagedCallersOnly]
-    private static int SetStartThreshold(nint pcm, nint parameters, nint value) => Guarded3("snd_pcm_sw_params_set_start_threshold", pcm, parameters, value);
-
-    [UnmanagedCallersOnly]
-    private static int SetRateNear(nint pcm, nint parameters, nint value, nint direction) => Guarded4("snd_pcm_hw_params_set_rate_near", pcm, parameters, value, direction);
-
-    [UnmanagedCallersOnly]
-    private static int SetPeriodSizeNear(nint pcm, nint parameters, nint value, nint direction) => Guarded4("snd_pcm_hw_params_set_period_size_near", pcm, parameters, value, direction);
+    private void Report(string message) => _ = _mixer.Failures.Record(CallbackSites.Redirection, new RedirectionException(message));
 }

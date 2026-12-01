@@ -2,8 +2,8 @@
 
 using System.Text.Json.Nodes;
 using Denice.Abstractions.Contracts;
-using Denice.CrossPlatform.Browser;
 using Denice.CrossPlatform.Windows.Browser;
+using Denice.CrossPlatform.Windows.Proof;
 using Denice.Desktop.Audio;
 using Denice.Desktop.Browser;
 using Denice.TestHelpers;
@@ -31,8 +31,10 @@ public sealed partial class AudioRedirectionProofTests
     {
         _output = output;
 
-        // The redirection reports its calls to the proof log from the browser's creation on.
+        // The redirection reports its calls to the proof log from the browser's creation on, and the proof (virtual
+        // endpoint, activation diagnostics, client history) is its probe.
         AudioProofLog.Install();
+        WindowsRedirectionProof.Install();
     }
 
     [Fact]

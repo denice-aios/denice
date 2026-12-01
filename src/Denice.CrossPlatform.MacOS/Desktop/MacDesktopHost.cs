@@ -3,6 +3,7 @@
 using Denice.Abstractions.Contracts;
 using Denice.CrossPlatform.Failures;
 using Denice.CrossPlatform.MacOS.Browser;
+using Denice.CrossPlatform.MacOS.Native;
 using Denice.CrossPlatform.MacOS.Recording;
 using Denice.Desktop;
 using Denice.Desktop.Audio;
@@ -74,7 +75,7 @@ internal sealed class MacDesktopHost : IDesktopHost
         // Before any window or CEF: on a Mac whose graphics Chromium's Metal renderer refuses, CEF would end the process
         // with SIGTRAP, so the run ends here with the reason instead.
         _ensureGraphicsSupported();
-        return MacGpuWindow.Create(CocoaEventLoop.Create());
+        return MacGpuWindow.Create(AppKitApplication.Create());
     }
 
     /// <inheritdoc />

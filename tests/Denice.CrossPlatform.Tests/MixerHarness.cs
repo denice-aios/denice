@@ -138,7 +138,6 @@ internal static partial class MixerHarness
     }
 
     /// <summary>Records what the browser audio sink receives; the browser reaches it through <see cref="DelegatingAudioSink"/>.</summary>
-    [System.Diagnostics.CodeAnalysis.SuppressMessage("Security", "S6640", Justification = "The mixer's render entry point and Chromium's callbacks take unmanaged Core Audio structures.")]
     internal sealed class LoggingSink
     {
         private readonly SinkLog _log;

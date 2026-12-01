@@ -9,9 +9,11 @@ namespace Denice.CrossPlatform.Linux.Native;
 /// <c>setenv</c> in the native owner table. Its <c>LibraryImport</c> declarations are its own private members. It is <c>internal</c> with a
 /// <c>private</c> constructor and handed out only as its interface.
 /// </summary>
-internal sealed partial class PulseAudio : IPulseAudio
+internal sealed partial class PulseAudio : IPulseAudio, IPulseRedirectionHost
 {
     private const string Library = "libpulse.so.0";
+
+    private static readonly PulseAudio Instance = new();
 
     // Private constructor (Wall 1): only this class constructs it.
     private PulseAudio()
@@ -19,18 +21,14 @@ internal sealed partial class PulseAudio : IPulseAudio
     }
 
     /// <summary>Gets the PulseAudio owner, as its interface.</summary>
-    internal static IPulseAudio Shared { get; } = new PulseAudio();
+    internal static IPulseAudio Shared => Instance;
+
+    /// <summary>Gets the PulseAudio owner's browser-redirection side, as its interface.</summary>
+    internal static IPulseRedirectionHost RedirectionHost => Instance;
 
     /// <inheritdoc />
-    public PulseTimeValue Now(ulong later)
-    {
-        if (GetTimeOfDay(out PulseTimeValue time, 0) != 0)
-        {
-            throw new InvalidOperationException("gettimeofday failed.");
-        }
-
-        return time.Add(later);
-    }
+    public PulseTimeValue Now(ulong later) =>
+        TryNow(later, out PulseTimeValue time) ? time : throw new InvalidOperationException("gettimeofday failed.");
 
     /// <inheritdoc />
     public void SetEnvironment(string name, string value)
@@ -103,10 +101,11 @@ internal sealed partial class PulseAudio : IPulseAudio
     }
 
     /// <inheritdoc />
-    public void ContextSetStateCallback(nint context, nint callback, nint userdata)
+    public void ContextSignalOnStateChange(nint context, nint mainloop)
     {
         ArgumentOutOfRangeException.ThrowIfZero(context);
-        PaContextSetStateCallback(context, callback, userdata);
+        ArgumentOutOfRangeException.ThrowIfZero(mainloop);
+        PaContextSetStateCallback(context, SignalCallback, mainloop);
     }
 
     /// <inheritdoc />
@@ -152,17 +151,19 @@ internal sealed partial class PulseAudio : IPulseAudio
     }
 
     /// <inheritdoc />
-    public void StreamSetStateCallback(nint stream, nint callback, nint userdata)
+    public void StreamSignalOnStateChange(nint stream, nint mainloop)
     {
         ArgumentOutOfRangeException.ThrowIfZero(stream);
-        PaStreamSetStateCallback(stream, callback, userdata);
+        ArgumentOutOfRangeException.ThrowIfZero(mainloop);
+        PaStreamSetStateCallback(stream, SignalCallback, mainloop);
     }
 
     /// <inheritdoc />
-    public void StreamSetWriteCallback(nint stream, nint callback, nint userdata)
+    public void StreamSetWriter(nint stream, IPulseStreamWriter writer)
     {
         ArgumentOutOfRangeException.ThrowIfZero(stream);
-        PaStreamSetWriteCallback(stream, callback, userdata);
+        ArgumentNullException.ThrowIfNull(writer);
+        PaStreamSetWriteCallback(stream, WriteRequestedCallback, Hold(stream, writer));
     }
 
     /// <inheritdoc />
@@ -180,18 +181,20 @@ internal sealed partial class PulseAudio : IPulseAudio
     }
 
     /// <inheritdoc />
-    public int StreamBeginWrite(nint stream, out nint data, ref nuint bytes)
+    public int StreamWriteInterleaved(nint stream, int bytes, IPulseStreamWriter writer)
     {
         ArgumentOutOfRangeException.ThrowIfZero(stream);
-        return PaStreamBeginWrite(stream, out data, ref bytes);
-    }
+        ArgumentNullException.ThrowIfNull(writer);
+        nuint size = (nuint)bytes;
+        if (PaStreamBeginWrite(stream, out nint data, ref size) < 0 || data == 0)
+        {
+            return -1;
+        }
 
-    /// <inheritdoc />
-    public int StreamWrite(nint stream, nint data, nuint bytes)
-    {
-        ArgumentOutOfRangeException.ThrowIfZero(stream);
-        ArgumentOutOfRangeException.ThrowIfZero(data);
-        return PaStreamWrite(stream, data, bytes, 0, 0, 0);
+        // The server may grant less than asked; never more is written.
+        int granted = (int)Math.Min(size, (nuint)bytes);
+        writer.Fill(Floats(data, granted / sizeof(float)));
+        return PaStreamWrite(stream, data, (nuint)granted, 0, 0, 0) < 0 ? -1 : granted;
     }
 
     /// <inheritdoc />
@@ -206,6 +209,20 @@ internal sealed partial class PulseAudio : IPulseAudio
     {
         ArgumentOutOfRangeException.ThrowIfZero(stream);
         PaStreamUnref(stream);
+        Release(stream);
+    }
+
+    // The wall-clock time later by some microseconds; false when gettimeofday failed. Callbacks use it, as they must not
+    // throw.
+    private static bool TryNow(ulong later, out PulseTimeValue time)
+    {
+        if (GetTimeOfDay(out time, 0) != 0)
+        {
+            return false;
+        }
+
+        time = time.Add(later);
+        return true;
     }
 
     [LibraryImport("libc.so.6", EntryPoint = "gettimeofday")]

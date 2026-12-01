@@ -4,6 +4,7 @@ using System.Collections.Immutable;
 using System.Threading.Tasks;
 using Denice.Analyzers;
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
 using Xunit;
 
 namespace Denice.Analyzers.Tests;
@@ -11,8 +12,8 @@ namespace Denice.Analyzers.Tests;
 /// <summary>
 /// The shared POSIX file system's owners under DN0101 (core-layering design, step 13), run with the production native
 /// owner table. In the enforced <c>Denice.CrossPlatform.Posix</c> assembly the table's libc row lets only the class
-/// implementing <c>IPlatformFileSystem</c> declare and call <c>rename</c>/<c>open</c>/<c>flock</c>. In the macOS and Linux
-/// libraries, the class implementing <c>IPosixVariant</c> is the file system's OS half and may make its own native calls;
+/// implementing <c>IPlatformFileSystem</c> declare and call <c>rename</c>/<c>open</c>/<c>flock</c>. In the macOS library
+/// the class implementing <c>IPosixVariant</c> is the file system's OS half and owns its own rows (libc <c>pathconf</c>, Security);
 /// in any other assembly it may not.
 /// </summary>
 public class PosixFileSystemOwnerTests
@@ -127,9 +128,19 @@ public class PosixFileSystemOwnerTests
         Assert.False(row.LoadsPackagedLibrary);
     }
 
+    [Fact]
+    public void ProductionTable_OwnsPathconfByThePosixVariantInTheMacOsAssembly()
+    {
+        OwnerRow row = Assert.IsType<OwnerRow>(NativeOwners.Resolve("libc", "pathconf"));
+
+        Assert.Equal("Denice.CrossPlatform.Posix", row.Namespace);
+        Assert.Equal("IPosixVariant", row.Name);
+        Assert.True(row.Gate(CSharpCompilation.Create("Denice.CrossPlatform.MacOS")));
+        Assert.False(row.Gate(CSharpCompilation.Create(PosixAssembly)));
+    }
+
     [Theory]
     [InlineData("unlink")]
-    [InlineData("pathconf")]
     [InlineData("")]
     public void ProductionTable_OwnsNoOtherLibcSymbol(string symbol) =>
         Assert.Null(NativeOwners.Resolve("libc", symbol));
@@ -150,11 +161,9 @@ public class PosixFileSystemOwnerTests
     public async Task OwnedLibcCall_InThePlatformFileSystemInAnotherEnforcedAssembly_IsReported() =>
         AssertReported(await RunAsync(PosixOwnerSource, "Denice.Engine"));
 
-    [Theory]
-    [InlineData("Denice.CrossPlatform.MacOS")]
-    [InlineData("Denice.CrossPlatform.Linux")]
-    public async Task NativeCall_InThePosixVariantInMacOsOrLinux_IsNotReported(string assemblyName) =>
-        Assert.Empty(await RunAsync(VariantSource, assemblyName));
+    [Fact]
+    public async Task NativeCall_InThePosixVariantInMacOs_IsNotReported() =>
+        Assert.Empty(await RunAsync(VariantSource, "Denice.CrossPlatform.MacOS"));
 
     [Theory]
     [InlineData("Denice.CrossPlatform.Windows")]

@@ -102,10 +102,16 @@ internal interface IX11Display
     /// <returns>The Xlib result.</returns>
     int Flush(nint display);
 
-    /// <summary>Installs the process-wide error handler (<c>XSetErrorHandler</c>).</summary>
-    /// <param name="handler">The unmanaged handler, or the previous one to restore.</param>
-    /// <returns>The handler it replaced.</returns>
-    nint SetErrorHandler(nint handler);
+    /// <summary>
+    /// Installs the owner's process-wide error handler (<c>XSetErrorHandler</c>): each protocol error reaches
+    /// <paramref name="target"/>, and one it leaves alone reaches the handler installed before. One capture at a time.
+    /// </summary>
+    /// <param name="target">What receives the errors.</param>
+    /// <exception cref="InvalidOperationException">A capture is already installed.</exception>
+    void BeginErrorCapture(IX11ErrorTarget target);
+
+    /// <summary>Restores the error handler installed before <see cref="BeginErrorCapture"/>.</summary>
+    void EndErrorCapture();
 
     /// <summary>Flushes and waits until the server has processed every request (<c>XSync</c>), keeping queued events.</summary>
     /// <param name="display">The display connection.</param>

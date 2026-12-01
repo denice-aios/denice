@@ -1,5 +1,6 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using Denice.CrossPlatform.MacOS.Native;
 using Denice.Desktop.Audio;
 using Denice.Desktop.Browser;
 using Xilium.CefGlue;
@@ -21,7 +22,7 @@ internal sealed class MacChromiumHost : IChromiumHost
     public void ConfigureSettings(CefSettings settings)
     {
         ArgumentNullException.ThrowIfNull(settings);
-        Desktop.MacApplication.AttachCefProtocol();
+        AppKitApplication.AttachCefProtocol();
         settings.FrameworkDirPath = CefRuntimeLocator.GetFrameworkDirPath();
     }
 

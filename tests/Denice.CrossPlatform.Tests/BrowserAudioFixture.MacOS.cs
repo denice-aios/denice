@@ -28,7 +28,7 @@ internal static class BrowserAudioFixture
     internal static void Run(ISystemServices services, IChromiumHost chromium, string directory, Action<string> stage)
     {
         TimeProvider clock = services.Clock;
-        nint app = MacApplication.Create();
+        IAppKitApplication app = AppKitApplication.Create();
         MacAudioRedirection redirection = MacAudioRedirection.Create();
 
         // The mixer's output pulls it like a device, through the Core Audio cycle the redirected streams read, without reaching one.
@@ -59,27 +59,27 @@ internal static class BrowserAudioFixture
         stage("browser audio verified: " + AudioOutputRedirection.Report + "; " + SpeechRedirection.Report);
     }
 
-    /// <summary>One pump of the browser and of the Cocoa main thread.</summary>
-    /// <param name="app">The NSApplication.</param>
+    /// <summary>One pump of the browser and of the AppKit main thread.</summary>
+    /// <param name="app">The AppKit application.</param>
     /// <param name="browser">The browser.</param>
     /// <returns>The pump.</returns>
-    private static Action Pump(nint app, IPlatformBrowser browser) => () =>
+    private static Action Pump(IAppKitApplication app, IPlatformBrowser browser) => () =>
     {
         // The main dispatch queue, where AVFoundation delivers rendered speech, drains while the run loop runs.
-        nint pool = ObjectiveCRuntime.Shared.Call(ObjectiveCRuntime.Shared.Class("NSAutoreleasePool"), "new");
+        nint pool = app.CreatePool();
         try
         {
-            nint evt = MacApplication.NextEvent(app);
+            nint evt = app.NextEvent();
             if (evt != 0)
             {
-                _ = ObjectiveCRuntime.Shared.Call(app, "sendEvent:", evt);
+                app.SendEvent(evt);
             }
 
             browser.Pump();
         }
         finally
         {
-            ObjectiveCRuntime.Shared.Release(pool);
+            app.ReleasePool(pool);
         }
     };
 }

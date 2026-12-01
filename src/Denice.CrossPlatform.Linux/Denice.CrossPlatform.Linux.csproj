@@ -20,25 +20,12 @@
     <!-- The GPU, graphics and video-encode adapters (DN0104): this assembly keeps the logic and reaches them only
          through their interfaces. -->
     <ProjectReference Include="../Denice.CrossPlatform.Linux.Hardware/Denice.CrossPlatform.Linux.Hardware.csproj" />
-    <!-- The non-GPU native owners (the X11 display, DENICE's own PulseAudio client and the ALSA playback PCM): this
-         assembly reaches libX11, libpulse and libasound only through them. -->
+    <!-- The non-GPU native owners (the X11 display, DENICE's own PulseAudio client, the ALSA playback PCM and the
+         loaded-image patcher): this assembly reaches libX11, libpulse, libasound and libc's image family only through them,
+         and holds no unsafe code (the browser audio redirection answers the owners' replacements with no pointers). The
+         browser-audio redirection proof's speech sink is the test-only Denice.CrossPlatform.Linux.Proof. -->
     <ProjectReference Include="../Denice.CrossPlatform.Linux.Native/Denice.CrossPlatform.Linux.Native.csproj" />
     <ProjectReference Include="../Denice.CrossPlatform.Posix/Denice.CrossPlatform.Posix.csproj" />
-  </ItemGroup>
-
-  <!-- The compile-selected browser-audio redirection proof (DeniceAudioRedirectionProof, windows-linux-audio-proof.md);
-       normal builds compile none of Browser/Proof: the proof's call log, speech sink and speech burst timing stay
-       proof-only (production-audio-core: the interception is normal-build Browser code). The redirected streams' queue is
-       in Denice.Desktop; PCM arithmetic and ALSA pacing are normal-build code under Browser/Shared, which the Windows proof
-       links too. The proof tests install the call log as the redirection's trace probe (Denice.Desktop's AudioTrace) and
-       add the proof's CEF switches with a proof IChromiumHost decorator. No code tests the proof symbol: it only scopes
-       the analyzer's proof import allowance (DesktopNativeInterop) until the proof's native calls move to owners (step 11,
-       part 2). -->
-  <PropertyGroup Condition="'$(DeniceAudioRedirectionProof)' == 'true'">
-    <DefineConstants>$(DefineConstants);DENICE_AUDIO_REDIRECTION_PROOF</DefineConstants>
-  </PropertyGroup>
-  <ItemGroup Condition="'$(DeniceAudioRedirectionProof)' != 'true'">
-    <Compile Remove="Browser/Proof/**" />
   </ItemGroup>
 
   <!-- The bundled speech extension (linux-speech-route): its manifest, content script and worker ship beside the
@@ -58,6 +45,8 @@
        on a signed build. -->
   <ItemGroup>
     <InternalsVisibleTo Include="Denice.Engine" />
+    <!-- The test-only redirection proof's speech sink opens its server connection through PulseConnection. -->
+    <InternalsVisibleTo Include="Denice.CrossPlatform.Linux.Proof" />
     <InternalsVisibleTo Include="Denice.CrossPlatform.Tests" />
   </ItemGroup>
 

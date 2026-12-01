@@ -32,6 +32,15 @@ internal static partial class NativeOwners
     /// <summary>The COM runtime library.</summary>
     internal const string Ole32 = "ole32";
 
+    /// <summary>The WinRT and COM base library, whose activation functions the audio redirection proof observes.</summary>
+    internal const string Combase = "combase.dll";
+
+    /// <summary>The multimedia library, whose wave-out functions libcef.dll's redirected imports replace.</summary>
+    internal const string WinMM = "winmm";
+
+    /// <summary>The audio endpoint library (MMDevAPI), whose exports the audio redirection proof resolves.</summary>
+    internal const string MMDevApi = "mmdevapi.dll";
+
     /// <summary>The kernel library, as the process-module and image-patching imports name it.</summary>
     internal const string Kernel32 = "kernel32";
 
@@ -45,11 +54,16 @@ internal static partial class NativeOwners
     private const string HardwareRecordingNamespace = CrossPlatformBoundary.WindowsHardwareName + ".Recording";
     private const string WindowsNativeNamespace = CrossPlatformBoundary.WindowsNativeName;
 
-    // Each library (or symbol family) has one owner. Denice.CrossPlatform.Windows itself is not enforced yet
-    // (NativeOwnerRollout): it keeps DesktopNativeInterop only for what still needs unsafe code (kernel32 VirtualProtect)
-    // until the S6640 decision. In Denice.CrossPlatform.Windows.Native, user32 and shcore are IWin32Window's, ole32 is
-    // IComRuntime's and kernel32's module lookup is IImagePatcher's. The kernel32.dll file calls and wintrust.dll are the
-    // filesystem owner's (WindowsFileSystem, IPlatformFileSystem) in Denice.CrossPlatform.Windows.
+    // Each library (or symbol family) has one owner. Denice.CrossPlatform.Windows is enforced like every assembly: every
+    // native use and all unsafe code of the browser audio, the window procedure and the proof is in an owner in
+    // Denice.CrossPlatform.Windows.Native (S6640 option (a), core-layering design §3). There, user32 and shcore are
+    // IWin32Window's (with the window procedure); ole32 and combase are IComRuntime's (with the COM wrappers, vtable calls,
+    // borrowed COM memory and libcef.dll's activation replacements); kernel32's module lookup, page protection and ordinal
+    // lookup, and mmdevapi.dll's exports, are IImagePatcher's (with libcef.dll's mapped image and slot rewrite); and winmm
+    // is IWaveOutHooks' (libcef.dll's wave-out replacements, which call no real WINMM function). The kernel32.dll file
+    // calls and wintrust.dll are the filesystem owner's (WindowsFileSystem, IPlatformFileSystem), and kernel32.dll's
+    // GetSystemFirmwareTable (the machine model) is the system-information owner's (WindowsSystem, IPlatformSystem), both in
+    // Denice.CrossPlatform.Windows.
     // ANGLE is imported directly, so its whole library is IAngle's. Direct3D 11, DXGI and Media Foundation are reached
     // through the managed Vortice bindings, which call each library's exports and its COM objects' methods; a family's
     // symbols are the exports an owner calls and the COM interface of the object that owner wraps (creates, holds and
@@ -58,11 +72,12 @@ internal static partial class NativeOwners
     // different partial files run in no defined order.
     private static ImmutableArray<NativeOwnerEntry> WindowsEntries()
     {
-        Func<Compilation, bool> inWindowsHardware = OwnerClass.InAssembly(CrossPlatformBoundary.WindowsHardwareName);
         Func<Compilation, bool> inWindowsNative = OwnerClass.InAssembly(CrossPlatformBoundary.WindowsNativeName);
 
         // Denice.CrossPlatform.Windows.Native: the non-GPU owners the per-OS assembly reaches the operating system through.
         OwnerRow win32Window = OwnerRow.Of(WindowsNativeNamespace, "IWin32Window", inWindowsNative);
+        OwnerRow comRuntime = OwnerRow.Of(WindowsNativeNamespace, "IComRuntime", inWindowsNative);
+        OwnerRow imagePatcher = OwnerRow.Of(WindowsNativeNamespace, "IImagePatcher", inWindowsNative);
 
         // Denice.CrossPlatform.Windows: the pre-existing filesystem owner.
         OwnerRow fileSystem = OwnerRow.Of(
@@ -70,32 +85,41 @@ internal static partial class NativeOwners
             ContractInterfaces.PlatformFileSystem[0].Name,
             OwnerClass.InAssembly(CrossPlatformBoundary.WindowsName));
 
-        // Denice.CrossPlatform.Windows.Hardware: the GPU, graphics and video-encode owners (DN0104's Windows library).
-        OwnerRow angle = OwnerRow.Of(HardwareDesktopNamespace, "IAngle", inWindowsHardware);
-        OwnerRow graphicsAdapters = OwnerRow.Of(HardwareDesktopNamespace, "IGraphicsAdapters", inWindowsHardware);
-        OwnerRow gpuDevice = OwnerRow.Of(HardwareDesktopNamespace, "IGpuDevice", inWindowsHardware);
-        OwnerRow gpuTexture = OwnerRow.Of(HardwareDesktopNamespace, "IGpuTexture", inWindowsHardware);
-        OwnerRow gpuFence = OwnerRow.Of(HardwareDesktopNamespace, "IGpuFence", inWindowsHardware);
-        OwnerRow videoProcessor = OwnerRow.Of(HardwareRecordingNamespace, "IVideoProcessor", inWindowsHardware);
-        OwnerRow sinkWriter = OwnerRow.Of(HardwareRecordingNamespace, "ISinkWriter", inWindowsHardware);
-        OwnerRow mediaReader = OwnerRow.Of(HardwareRecordingNamespace, "IMediaReader", inWindowsHardware);
-
         return ImmutableArray.Create(
             NativeOwnerEntry.WholeLibrary(User32, win32Window),
             NativeOwnerEntry.WholeLibrary(Shcore, win32Window),
-            NativeOwnerEntry.WholeLibrary(Ole32, OwnerRow.Of(WindowsNativeNamespace, "IComRuntime", inWindowsNative)),
-            NativeOwnerEntry.Family(Kernel32, OwnerRow.Of(WindowsNativeNamespace, "IImagePatcher", inWindowsNative), "GetModuleHandleW"),
+            NativeOwnerEntry.WholeLibrary(Ole32, comRuntime),
+            NativeOwnerEntry.WholeLibrary(Combase, comRuntime),
+            NativeOwnerEntry.Family(Kernel32, imagePatcher, "GetModuleHandleW", "VirtualProtect", "GetProcAddress"),
+            NativeOwnerEntry.WholeLibrary(MMDevApi, imagePatcher),
+            NativeOwnerEntry.WholeLibrary(WinMM, OwnerRow.Of(WindowsNativeNamespace, "IWaveOutHooks", inWindowsNative)),
             NativeOwnerEntry.Family(Kernel32Dll, fileSystem, "CreateFileW", "DeviceIoControl", "LockFileEx", "GetFileInformationByHandleEx"),
             NativeOwnerEntry.WholeLibrary(WinTrust, fileSystem),
-            NativeOwnerEntry.WholeLibrary(Angle, angle),
+            NativeOwnerEntry.Family(Kernel32Dll, PlatformSystemIn(CrossPlatformBoundary.WindowsName), "GetSystemFirmwareTable"))
+            .AddRange(WindowsHardwareEntries());
+    }
+
+    // Denice.CrossPlatform.Windows.Hardware's rows (built in a method for the same reason as WindowsEntries).
+    private static ImmutableArray<NativeOwnerEntry> WindowsHardwareEntries()
+    {
+        Func<Compilation, bool> inWindowsHardware = OwnerClass.InAssembly(CrossPlatformBoundary.WindowsHardwareName);
+
+        // Denice.CrossPlatform.Windows.Hardware: the GPU, graphics and video-encode owners (DN0104's Windows library).
+        OwnerRow Desktop(string name) => OwnerRow.Of(HardwareDesktopNamespace, name, inWindowsHardware);
+        OwnerRow Recording(string name) => OwnerRow.Of(HardwareRecordingNamespace, name, inWindowsHardware);
+        OwnerRow graphicsAdapters = Desktop("IGraphicsAdapters");
+        OwnerRow sinkWriter = Recording("ISinkWriter");
+
+        return ImmutableArray.Create(
+            NativeOwnerEntry.WholeLibrary(Angle, Desktop("IAngle")),
             NativeOwnerEntry.Family(Dxgi, graphicsAdapters, "CreateDXGIFactory1", "IDXGIFactory1"),
             NativeOwnerEntry.Family(D3D11, graphicsAdapters, "D3D11CreateDevice"),
-            NativeOwnerEntry.Family(D3D11, gpuDevice, "ID3D11Device"),
-            NativeOwnerEntry.Family(D3D11, gpuTexture, "ID3D11Texture2D"),
-            NativeOwnerEntry.Family(D3D11, gpuFence, "ID3D11Query"),
+            NativeOwnerEntry.Family(D3D11, Desktop("IGpuDevice"), "ID3D11Device"),
+            NativeOwnerEntry.Family(D3D11, Desktop("IGpuTexture"), "ID3D11Texture2D"),
+            NativeOwnerEntry.Family(D3D11, Desktop("IGpuFence"), "ID3D11Query"),
             NativeOwnerEntry.Family(
                 D3D11,
-                videoProcessor,
+                Recording("IVideoProcessor"),
                 "ID3D11VideoDevice",
                 "ID3D11VideoContext",
                 "ID3D11VideoProcessorEnumerator",
@@ -116,6 +140,6 @@ internal static partial class NativeOwners
                 "IMFDXGIDeviceManager",
                 "IMFByteStream"),
             NativeOwnerEntry.Family(MediaFoundationReadWrite, sinkWriter, "MFCreateSinkWriterFromURL", "IMFSinkWriter"),
-            NativeOwnerEntry.Family(MediaFoundationReadWrite, mediaReader, "MFCreateSourceReaderFromURL", "IMFSourceReader"));
+            NativeOwnerEntry.Family(MediaFoundationReadWrite, Recording("IMediaReader"), "MFCreateSourceReaderFromURL", "IMFSourceReader"));
     }
 }

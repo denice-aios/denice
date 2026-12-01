@@ -5,13 +5,17 @@ using System.Runtime.InteropServices;
 namespace Denice.CrossPlatform.MacOS.Native;
 
 /// <summary>
-/// The owned <see cref="IObjectiveCRuntime"/> adapter: the single owner of <c>libobjc</c> and of Foundation's <c>NSLog</c>
-/// in the native owner table. Its <c>LibraryImport</c> declarations are its own private members; every other class
+/// The owned <see cref="IObjectiveCRuntime"/> adapter: the single owner of <c>libobjc</c>, of Foundation's <c>NSLog</c>
+/// and of libSystem's <c>free</c> and <c>_NSConcreteGlobalBlock</c> in the native owner table. Its <c>LibraryImport</c> declarations are its own private members; every other class
 /// reaches the runtime through the interface. It is <c>internal</c> with a <c>private</c> constructor and handed out only as its interface.
 /// </summary>
-internal sealed partial class ObjectiveCRuntime : IObjectiveCRuntime
+internal sealed unsafe partial class ObjectiveCRuntime : IObjectiveCRuntime
 {
     private const string Library = "/usr/lib/libobjc.A.dylib";
+    private const string LibSystem = "/usr/lib/libSystem.B.dylib";
+    private const int BlockIsGlobal = 1 << 28;
+    private const int BlockHasSignature = 1 << 30;
+    private const int BlockSize = 32;
 
     // x86_64 returns a 32-byte CGRect through hidden memory and requires objc_msgSend_stret; arm64 has no
     // objc_msgSend_stret and returns CGRect, a homogeneous aggregate of four doubles, in registers through objc_msgSend.
@@ -109,7 +113,18 @@ internal sealed partial class ObjectiveCRuntime : IObjectiveCRuntime
         UnsignedMessage(receiver, Required(selector), first, second, third, flag);
 
     /// <inheritdoc />
+    public nint Send(nint receiver, nint selector, nint first, nint second, nint third) =>
+        Message(receiver, Required(selector), first, second, third);
+
+    /// <inheritdoc />
+    public void Send(nint receiver, nint selector, nint first, CocoaRange range, nint second) =>
+        RangeArgumentMessage(receiver, Required(selector), first, range, second);
+
+    /// <inheritdoc />
     public bool SendBool(nint receiver, nint selector) => BoolMessage(receiver, Required(selector)) != 0;
+
+    /// <inheritdoc />
+    public bool SendBool(nint receiver, nint selector, nint argument) => BoolMessage(receiver, Required(selector), argument) != 0;
 
     /// <inheritdoc />
     public bool SendBool(RetainedObject receiver, nint selector) => BoolMessage(receiver, Required(selector)) != 0;
@@ -126,6 +141,9 @@ internal sealed partial class ObjectiveCRuntime : IObjectiveCRuntime
 
     /// <inheritdoc />
     public double SendDouble(RetainedObject receiver, nint selector) => DoubleMessage(receiver, Required(selector));
+
+    /// <inheritdoc />
+    public double SendDouble(nint receiver, nint selector) => DoubleMessage(receiver, Required(selector));
 
     /// <inheritdoc />
     public CocoaPoint SendPoint(nint receiver, nint selector) => PointMessage(receiver, Required(selector));
@@ -163,6 +181,67 @@ internal sealed partial class ObjectiveCRuntime : IObjectiveCRuntime
     {
         var target = new SuperTarget(receiver, Required(superclass));
         SuperMessage(ref target, Required(selector), argument);
+    }
+
+    /// <inheritdoc />
+    public CocoaRange SendRange(nint receiver, nint selector) => RangeMessage(receiver, Required(selector));
+
+    /// <inheritdoc />
+    public nint InstanceMethod(nint cls, nint selector) => GetInstanceMethod(Required(cls), Required(selector));
+
+    /// <inheritdoc />
+    public nint MethodImplementation(nint cls, nint selector) => GetMethodImplementation(Required(cls), Required(selector));
+
+    /// <inheritdoc />
+    public int ReplaceMethods(nint cls, IReadOnlyList<MethodReplacement> replacements)
+    {
+        ArgumentNullException.ThrowIfNull(replacements);
+        nint list = CopyMethodList(Required(cls), out uint count);
+        try
+        {
+            var methods = new ReadOnlySpan<nint>((void*)list, (int)count);
+            int replaced = 0;
+            foreach (MethodReplacement replacement in replacements)
+            {
+                foreach (nint method in methods)
+                {
+                    if (MethodName(method) == replacement.Selector && GetImplementation(method) != replacement.Implementation)
+                    {
+                        _ = SetImplementation(method, replacement.Implementation);
+                        replaced++;
+                    }
+                }
+            }
+
+            return replaced;
+        }
+        finally
+        {
+            Free(list);
+        }
+    }
+
+    /// <inheritdoc />
+    public nint GlobalBlock(nint invoke, string signature)
+    {
+        ArgumentOutOfRangeException.ThrowIfZero(invoke);
+        ArgumentException.ThrowIfNullOrEmpty(signature);
+
+        // A global block: isa, flags, reserved, invoke, descriptor {reserved, size, signature}; never freed.
+        byte[] text = System.Text.Encoding.UTF8.GetBytes(signature + "\0");
+        nint types = Marshal.AllocHGlobal(text.Length);
+        text.CopyTo(new Span<byte>((void*)types, text.Length));
+        nint descriptor = Marshal.AllocHGlobal(3 * sizeof(nint));
+        *(nint*)descriptor = 0;
+        *(nint*)(descriptor + 8) = BlockSize;
+        *(nint*)(descriptor + 16) = types;
+        nint block = Marshal.AllocHGlobal(BlockSize);
+        *(nint*)block = NativeLibrary.GetExport(NativeLibrary.Load(LibSystem), "_NSConcreteGlobalBlock");
+        *(int*)(block + 8) = BlockIsGlobal | BlockHasSignature;
+        *(int*)(block + 12) = 0;
+        *(nint*)(block + 16) = invoke;
+        *(nint*)(block + 24) = descriptor;
+        return block;
     }
 
     /// <summary>
@@ -277,6 +356,10 @@ internal sealed partial class ObjectiveCRuntime : IObjectiveCRuntime
 
     [LibraryImport(Library, EntryPoint = "objc_msgSend")]
     [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    private static partial byte BoolMessage(nint receiver, nint selector, nint argument);
+
+    [LibraryImport(Library, EntryPoint = "objc_msgSend")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
     private static partial byte BoolMessage(RetainedObject receiver, nint selector);
 
     [LibraryImport(Library, EntryPoint = "objc_msgSend")]
@@ -290,6 +373,10 @@ internal sealed partial class ObjectiveCRuntime : IObjectiveCRuntime
     [LibraryImport(Library, EntryPoint = "objc_msgSend")]
     [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
     private static partial byte BoolTimeMessage(RetainedObject receiver, nint selector, RetainedObject argument, PresentationTime time);
+
+    [LibraryImport(Library, EntryPoint = "objc_msgSend")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    private static partial double DoubleMessage(nint receiver, nint selector);
 
     [LibraryImport(Library, EntryPoint = "objc_msgSend")]
     [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
@@ -330,6 +417,42 @@ internal sealed partial class ObjectiveCRuntime : IObjectiveCRuntime
     [LibraryImport(Library, EntryPoint = "class_addMethod", StringMarshalling = StringMarshalling.Utf8)]
     [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
     private static partial byte AddMethodNative(nint cls, nint selector, nint implementation, string types);
+
+    [LibraryImport(Library, EntryPoint = "objc_msgSend")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    private static partial void RangeArgumentMessage(nint receiver, nint selector, nint first, CocoaRange range, nint second);
+
+    [LibraryImport(Library, EntryPoint = "objc_msgSend")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    private static partial CocoaRange RangeMessage(nint receiver, nint selector);
+
+    [LibraryImport(Library, EntryPoint = "class_getInstanceMethod")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    private static partial nint GetInstanceMethod(nint cls, nint selector);
+
+    [LibraryImport(Library, EntryPoint = "class_getMethodImplementation")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    private static partial nint GetMethodImplementation(nint cls, nint selector);
+
+    [LibraryImport(Library, EntryPoint = "class_copyMethodList")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    private static partial nint CopyMethodList(nint cls, out uint count);
+
+    [LibraryImport(Library, EntryPoint = "method_getName")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    private static partial nint MethodName(nint method);
+
+    [LibraryImport(Library, EntryPoint = "method_getImplementation")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    private static partial nint GetImplementation(nint method);
+
+    [LibraryImport(Library, EntryPoint = "method_setImplementation")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    private static partial nint SetImplementation(nint method, nint implementation);
+
+    [LibraryImport(LibSystem, EntryPoint = "free")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    private static partial void Free(nint memory);
 
     /// <summary>The <c>objc_super</c> record <c>objc_msgSendSuper</c> dispatches through.</summary>
     [StructLayout(LayoutKind.Sequential)]
