@@ -1,18 +1,18 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
-using System.Buffers.Binary;
 using System.Globalization;
 using System.Text;
 using Denice.Abstractions.Contracts;
 using Denice.CrossPlatform.Browser;
-using Denice.CrossPlatform.Desktop;
 using Denice.CrossPlatform.Failures;
 using Denice.CrossPlatform.Linux.Browser;
 using Denice.CrossPlatform.Linux.Desktop;
 using Denice.CrossPlatform.Linux.Posix;
 using Denice.CrossPlatform.Linux.Recording;
+using Denice.Desktop;
 using Denice.Desktop.Audio;
 using Denice.Desktop.Browser;
+using Denice.Desktop.Frames;
 using Denice.Desktop.Recording;
 using Denice.TestHelpers;
 using SkiaSharp;
@@ -72,8 +72,9 @@ public sealed partial class DesktopGpuTests
     {
         using var graphics = LinuxGpuContext.Create(OrbScene.Width, OrbScene.Height, CallbackFailures.Create());
         graphics.Window.Pump();
-        using (SKBitmap first = DrawFrame(graphics, 0))
-        using (SKBitmap second = DrawFrame(graphics, 5))
+        using (OrbScene scene = OrbScene.Create((width, height) => graphics.Egl.CreateSurface(width, height) ?? throw new InvalidOperationException("Skia could not allocate the orb's particle sprite.")))
+        using (SKBitmap first = DrawFrame(graphics, scene, 0))
+        using (SKBitmap second = DrawFrame(graphics, scene, 5))
         {
             Assert.False(first.Bytes.AsSpan().SequenceEqual(second.Bytes));
             _output.WriteLine("GL renderer: " + graphics.Renderer);
@@ -187,13 +188,13 @@ public sealed partial class DesktopGpuTests
         services.FileSystem.GetFileWriter().WriteAllText(existing, "existing recording");
         using var refusedOutput = new FakeMixerOutput();
         using BrowserMixer refusedMixer = BrowserMixer.Create((_, _) => refusedOutput);
-        IPlatformDesktop refused = LinuxDesktop.Create(services.Environment.GetBaseDirectory(), refusedMixer);
+        IPlatformDesktop refused = DesktopRun.Create(LinuxDesktopHost.Create(services.Environment.GetBaseDirectory(), refusedMixer));
 
         Assert.Throws<IOException>(() => refused.Run(FixedApplicationSession.Create(new Uri("http://127.0.0.1/")), existing, 1, services.Clock, Path.Combine(output, "desktop-recording-refused-cache"), 0, TimeSpan.FromSeconds(10)));
 
         Assert.Equal("existing recording", services.FileSystem.GetFileReader().ReadAllText(existing));
         Assert.Equal(0, refusedOutput.Cycles);
-        Assert.Contains("Presented 0 frames", refused.LastFrameStatistics, StringComparison.Ordinal);
+        Assert.Contains("Rendered 0 frames;", refused.LastFrameStatistics, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -275,7 +276,7 @@ public sealed partial class DesktopGpuTests
         string recording = Path.Combine(output, "linux-desktop-recording.mp4");
         using var speakers = new FakeMixerOutput();
         using BrowserMixer mixer = BrowserMixer.Create((_, _) => speakers);
-        IPlatformDesktop desktop = LinuxDesktop.Create(services.Environment.GetBaseDirectory(), mixer);
+        IPlatformDesktop desktop = DesktopRun.Create(LinuxDesktopHost.Create(services.Environment.GetBaseDirectory(), mixer));
         Task<string> ramps = Task.Run(() => StartRampsAsync(services.Clock));
         FixtureChildProcess.Stage(services, "recording run");
         int exit = desktop.Run(FixedApplicationSession.Create(new Uri("data:text/html," + Uri.EscapeDataString(RampPage))), recording, RecordingSeconds, services.Clock, Path.Combine(output, "desktop-recording-cache"), RecordingDebugPort, TimeSpan.FromSeconds(10));
@@ -526,7 +527,7 @@ public sealed partial class DesktopGpuTests
         canvas.DrawRect(128, 128, 128, 128, paint);
     }
 
-    private static SKBitmap DrawFrame(LinuxGpuContext graphics, double seconds)
+    private static SKBitmap DrawFrame(LinuxGpuContext graphics, OrbScene scene, double seconds)
     {
         using SKSurface surface = graphics.CreateWindowTarget();
         SKSizeI size = graphics.Window.Size;
@@ -534,7 +535,7 @@ public sealed partial class DesktopGpuTests
         float scale = Math.Min(size.Width / (float)OrbScene.Width, size.Height / (float)OrbScene.Height);
         surface.Canvas.Translate((size.Width - (OrbScene.Width * scale)) / 2, (size.Height - (OrbScene.Height * scale)) / 2);
         surface.Canvas.Scale(scale);
-        graphics.Egl.DrawOrb(surface.Canvas, seconds);
+        scene.Draw(surface.Canvas, seconds);
         surface.Flush();
         graphics.Egl.FlushSkiaAndWait();
         var bitmap = new SKBitmap(new SKImageInfo(size.Width, size.Height, SKColorType.Rgba8888, SKAlphaType.Premul));
@@ -624,107 +625,4 @@ public sealed partial class DesktopGpuTests
 
         internal static IPlatformBrowserFrameSink Create(ISystemServices services, LinuxSharedFrame importer, ImportStats stats) => RecordingFrameSink.Create(new FrameLog(), new ImportingFrameSink(services, importer, stats).OnAcceleratedFrame);
     }
-
-    /// <summary>One track of an MP4 file, read from its moov box: the handler, media duration and first edit.</summary>
-    private sealed record Mp4Track(string Handler, int Width, int Height, double DurationSeconds, bool StartsWithEmptyEdit, double FirstMediaSeconds)
-    {
-        /// <inheritdoc />
-        public override string ToString() => string.Create(CultureInfo.InvariantCulture, $"{Handler} {Width}x{Height} {DurationSeconds:F3} s, empty first edit {StartsWithEmptyEdit}, media start {FirstMediaSeconds:F3} s");
-
-        /// <summary>Reads every track of a complete MP4 file.</summary>
-        /// <param name="file">The file's bytes.</param>
-        /// <returns>The tracks in file order.</returns>
-        internal static List<Mp4Track> Read(byte[] file)
-        {
-            ReadOnlyMemory<byte> moov = Child(file, "moov") ?? throw new InvalidDataException("The MP4 has no moov box.");
-            var tracks = new List<Mp4Track>();
-            foreach (Mp4Box box in Boxes(moov))
-            {
-                if (!string.Equals(box.Type, "trak", StringComparison.Ordinal))
-                {
-                    continue;
-                }
-
-                ReadOnlyMemory<byte> trak = box.Body;
-
-                // The track header ends with its presentation width and height in 16.16 fixed point.
-                ReadOnlySpan<byte> tkhd = (Child(trak, "tkhd") ?? throw new InvalidDataException("An MP4 track has no header.")).Span;
-                int width = (int)(BinaryPrimitives.ReadUInt32BigEndian(tkhd[^8..]) >> 16);
-                int height = (int)(BinaryPrimitives.ReadUInt32BigEndian(tkhd[^4..]) >> 16);
-                ReadOnlyMemory<byte> mdia = Child(trak, "mdia") ?? throw new InvalidDataException("An MP4 track has no mdia box.");
-                ReadOnlySpan<byte> hdlr = (Child(mdia, "hdlr") ?? throw new InvalidDataException("An MP4 track has no handler.")).Span;
-                ReadOnlySpan<byte> mdhd = (Child(mdia, "mdhd") ?? throw new InvalidDataException("An MP4 track has no media header.")).Span;
-                bool longTimes = mdhd[0] == 1;
-                uint timescale = BinaryPrimitives.ReadUInt32BigEndian(mdhd[(longTimes ? 20 : 12)..]);
-                ulong duration = longTimes ? BinaryPrimitives.ReadUInt64BigEndian(mdhd[24..]) : BinaryPrimitives.ReadUInt32BigEndian(mdhd[16..]);
-                bool emptyEdit = false;
-                long firstMedia = 0;
-                if (Child(trak, "edts") is { } edts && Child(edts, "elst") is { } elstBox)
-                {
-                    ReadOnlySpan<byte> elst = elstBox.Span;
-                    bool longEntries = elst[0] == 1;
-                    uint entries = BinaryPrimitives.ReadUInt32BigEndian(elst[4..]);
-                    if (entries > 0)
-                    {
-                        // The movie-timescale segment duration comes first, then the media start; -1 is an empty edit.
-                        firstMedia = longEntries ? BinaryPrimitives.ReadInt64BigEndian(elst[16..]) : BinaryPrimitives.ReadInt32BigEndian(elst[12..]);
-                        emptyEdit = firstMedia == -1;
-                    }
-                }
-
-                string handler = Encoding.ASCII.GetString(hdlr.Slice(8, 4));
-                tracks.Add(new Mp4Track(handler, width, height, duration / (double)timescale, emptyEdit, emptyEdit ? 0 : firstMedia / (double)timescale));
-            }
-
-            return tracks;
-        }
-
-        private static ReadOnlyMemory<byte>? Child(ReadOnlyMemory<byte> parent, string type)
-        {
-            foreach (Mp4Box box in Boxes(parent))
-            {
-                if (string.Equals(box.Type, type, StringComparison.Ordinal))
-                {
-                    return box.Body;
-                }
-            }
-
-            return null;
-        }
-
-        private static List<Mp4Box> Boxes(ReadOnlyMemory<byte> data)
-        {
-            var boxes = new List<Mp4Box>();
-            int offset = 0;
-            while (offset + 8 <= data.Length)
-            {
-                ReadOnlySpan<byte> header = data.Span[offset..];
-                long size = BinaryPrimitives.ReadUInt32BigEndian(header);
-                string type = Encoding.ASCII.GetString(header.Slice(4, 4));
-                int headerLength = 8;
-                if (size == 1)
-                {
-                    size = checked((long)BinaryPrimitives.ReadUInt64BigEndian(header[8..]));
-                    headerLength = 16;
-                }
-                else if (size == 0)
-                {
-                    size = data.Length - offset;
-                }
-
-                if (size < headerLength || offset + size > data.Length)
-                {
-                    throw new InvalidDataException("The MP4 has a truncated " + type + " box.");
-                }
-
-                boxes.Add(new Mp4Box(type, data.Slice(offset + headerLength, (int)size - headerLength)));
-                offset += (int)size;
-            }
-
-            return boxes;
-        }
-    }
-
-    /// <summary>One MP4 box: its four-character type and its body after the header.</summary>
-    private sealed record Mp4Box(string Type, ReadOnlyMemory<byte> Body);
 }

@@ -2,7 +2,6 @@
 
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
-using Denice.CrossPlatform.Desktop;
 using Denice.CrossPlatform.Windows.Hardware.Desktop;
 using SkiaSharp;
 
@@ -244,9 +243,15 @@ internal sealed class WindowsGpuContext : IDisposable
     /// <summary>Tells Skia that GLES state was changed outside it.</summary>
     internal void ResetSkia() => Skia.Reset();
 
-    /// <summary>Creates the animated orb scene on this context's GPU.</summary>
-    /// <returns>The scene, owned by the caller and disposed before this context.</returns>
-    internal OrbScene CreateScene() => Skia.CreateOrbScene();
+    /// <summary>Creates an offscreen surface on this context's GPU, such as the orb's particle sprite.</summary>
+    /// <param name="width">The pixel width.</param>
+    /// <param name="height">The pixel height.</param>
+    /// <returns>The caller-owned surface, disposed before this context.</returns>
+    internal SKSurface CreateSurface(int width, int height)
+    {
+        MakeCurrent();
+        return Skia.CreateSurface(width, height) ?? throw new InvalidOperationException("Skia could not allocate an offscreen GPU surface.");
+    }
 
     /// <summary>Reads the adapter selected for this hardware D3D11 device.</summary>
     /// <returns>The adapter name and PCI vendor/device identifiers.</returns>

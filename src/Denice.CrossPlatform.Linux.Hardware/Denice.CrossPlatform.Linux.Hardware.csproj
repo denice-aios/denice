@@ -25,11 +25,6 @@
     <PackageReference Include="SkiaSharp" />
   </ItemGroup>
 
-  <!-- The orb scene draws on the Skia GPU context, so on Linux it compiles here, from its one authored source. -->
-  <ItemGroup>
-    <Compile Include="../Denice.CrossPlatform.MacOS.Hardware/Desktop/OrbScene.cs" Link="Desktop/OrbScene.cs" />
-  </ItemGroup>
-
   <!-- The interfaces and adapter factories are internal: the per-OS assembly (the one consumer) and its tests (the fakes)
        see them, nothing else. Keyless in source; the signing target injects the public key on a signed build. -->
   <ItemGroup>

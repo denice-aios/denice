@@ -1,6 +1,5 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
-using Denice.CrossPlatform.Desktop;
 using SkiaSharp;
 
 namespace Denice.CrossPlatform.Windows.Hardware.Desktop;
@@ -57,7 +56,8 @@ internal sealed class SkiaGpu : ISkiaGpu
     }
 
     /// <inheritdoc />
-    public OrbScene CreateOrbScene() => OrbScene.Create(_context);
+    public SKSurface? CreateSurface(int width, int height) =>
+        SKSurface.Create(_context, false, new SKImageInfo(width, height, SKColorType.Rgba8888, SKAlphaType.Premul));
 
     /// <inheritdoc />
     public void Dispose()

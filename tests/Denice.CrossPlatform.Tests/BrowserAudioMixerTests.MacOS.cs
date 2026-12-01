@@ -269,20 +269,6 @@ public sealed class BrowserAudioMixerTests
         Assert.Equal(0, FakeStreams.CountingCalls);
     }
 
-    [Fact]
-    public void Desktop_KeepsAnAudioFailureWithoutARecordingAndReportsItInTheRunStatistics()
-    {
-        // Regression: OnAudioError used to discard the failure unless a recording was active.
-        IPlatformDesktop desktop = Denice.CrossPlatform.MacOS.Desktop.MacDesktop.Create();
-        var sink = Assert.IsAssignableFrom<IPlatformBrowserAudioSink>(desktop);
-        Assert.Contains("Browser audio: no failures.", desktop.LastFrameStatistics, StringComparison.Ordinal);
-        sink.OnAudioError("3 browser audio streams were still open after CEF shutdown.");
-        sink.OnAudioError("a later failure");
-        Assert.Contains("Browser audio: FAILED: 3 browser audio streams were still open after CEF shutdown.", desktop.LastFrameStatistics, StringComparison.Ordinal);
-        Assert.Null(desktop.LastRecordingError);
-        Assert.Equal("3 browser audio streams were still open after CEF shutdown.", desktop.LastAudioError);
-    }
-
     private static async Task NextPause(ChannelReader<TimeSpan> pauses, Task unregister)
     {
         // The removal waits in one-millisecond pauses on the injected clock; returning instead means it stopped waiting.

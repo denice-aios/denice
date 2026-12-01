@@ -2,7 +2,6 @@
 
 using System.Globalization;
 using System.Runtime.InteropServices;
-using Denice.CrossPlatform.Desktop;
 using SkiaSharp;
 
 namespace Denice.CrossPlatform.Linux.Hardware.Desktop;
@@ -10,8 +9,7 @@ namespace Denice.CrossPlatform.Linux.Hardware.Desktop;
 /// <summary>
 /// The owned <see cref="IEglGraphics"/> adapter and the native owner of libEGL and libGLESv2: the single owner of the EGL
 /// display, configuration, context and window surface, the GLES functions (resolved through eglGetProcAddress and called
-/// as managed delegates, so no unsafe code), the EGL DMA-BUF image import entry points, and the Skia GL context with the
-/// orb scene. Each member is one thin native step; the decisions belong to the desktop that holds the interface. It is
+/// as managed delegates, so no unsafe code), the EGL DMA-BUF image import entry points, and the Skia GL context. Each member is one thin native step; the decisions belong to the desktop that holds the interface. It is
 /// <c>internal</c> with a <c>private</c> constructor and handed out only as its interface.
 /// </summary>
 internal sealed partial class EglGraphics : IEglGraphics
@@ -31,7 +29,6 @@ internal sealed partial class EglGraphics : IEglGraphics
     private GlesFunctions? _gles;
     private GRGlInterface? _gl;
     private GRContext? _skia;
-    private OrbScene? _orb;
     private CreateImageFunction? _createImage;
     private DestroyImageFunction? _destroyImage;
     private ImageTargetFunction? _imageTarget;
@@ -187,7 +184,6 @@ internal sealed partial class EglGraphics : IEglGraphics
             return SkiaCreation.NoContext;
         }
 
-        _orb = OrbScene.Create(_skia);
         return SkiaCreation.Ready;
     }
 
@@ -213,13 +209,6 @@ internal sealed partial class EglGraphics : IEglGraphics
     /// <inheritdoc />
     public SKSurface? CreateSurface(int width, int height) =>
         Checked(SKSurface.Create(Skia, false, new SKImageInfo(width, height, SKColorType.Rgba8888, SKAlphaType.Premul)));
-
-    /// <inheritdoc />
-    public void DrawOrb(SKCanvas canvas, double seconds)
-    {
-        OrbScene orb = _orb ?? throw new InvalidOperationException("The Skia GPU context has not been created.");
-        orb.Draw(canvas, seconds);
-    }
 
     /// <inheritdoc />
     public IGpuTexture CreateTexture(int width, int height) => GpuTexture.Allocate(Gles, Skia, width, height);
@@ -270,10 +259,8 @@ internal sealed partial class EglGraphics : IEglGraphics
     /// <inheritdoc />
     public void Dispose()
     {
-        _orb?.Dispose();
         _skia?.Dispose();
         _gl?.Dispose();
-        _orb = null;
         _skia = null;
         _gl = null;
     }

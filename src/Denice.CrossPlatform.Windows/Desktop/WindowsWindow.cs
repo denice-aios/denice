@@ -4,11 +4,11 @@ using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Denice.Abstractions.Contracts;
-using Denice.CrossPlatform.Desktop;
 using Denice.CrossPlatform.Failures;
 using Denice.CrossPlatform.Windows.Native;
 using Denice.Desktop;
 using Denice.Desktop.Browser;
+using Denice.Desktop.Frames;
 using SkiaSharp;
 
 namespace Denice.CrossPlatform.Windows.Desktop;
@@ -242,15 +242,8 @@ internal sealed unsafe class WindowsWindow : IDisposable
     private SKPointI ToScene(WindowPoint point)
     {
         SKSizeI size = GetClientSize();
-        int width = size.Width;
-        int height = size.Height;
-        double scale = Math.Min(width / (double)OrbScene.Width, height / (double)OrbScene.Height);
-        if (scale <= 0)
-        {
-            return new SKPointI(-1, -1);
-        }
-
-        return new SKPointI((int)((point.X - ((width - (OrbScene.Width * scale)) / 2)) / scale), (int)((point.Y - ((height - (OrbScene.Height * scale)) / 2)) / scale));
+        _ = OrbScene.TryToScene(point.X, point.Y, size.Width, size.Height, out SKPointI scene);
+        return scene;
     }
 
     private void TrackPointerLeave()

@@ -1,16 +1,31 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using Denice.CrossPlatform.MacOS.Browser;
+using Denice.Desktop.Audio;
 
 namespace Denice.CrossPlatform.Tests;
 
 /// <summary>The macOS half of the mixer harness: Core Audio render structures for the macOS mixer's render entry point.</summary>
 internal static partial class MixerHarness
 {
+    /// <summary>
+    /// Creates a mixer output that pulls the macOS mixer like the default output device, through the Core Audio cycle the
+    /// redirected Chromium streams read, at real-time pace and stamped with the host time, without reaching any device.
+    /// </summary>
+    /// <param name="cycle">The mixer's Core Audio cycle.</param>
+    /// <returns>The silent output.</returns>
+    internal static IMixerOutput SilentCoreAudioOutput(CoreAudioCycle cycle)
+    {
+        var buffers = new RenderBuffers(FakeMixerOutput.CycleFrames);
+        return new FakeMixerOutput(renderCycle: (render, left, right, hostNanoseconds) => buffers.Render(cycle, render, left, right, hostNanoseconds));
+    }
+
     /// <summary>Pinned Core Audio structures for one render cycle.</summary>
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Security", "S6640", Justification = "The mixer's render entry point and Chromium's callbacks take unmanaged Core Audio structures.")]
     internal sealed unsafe class RenderBuffers
     {
+        // kAudioTimeStampHostTimeValid: the stamp's mHostTime is set.
+        private const uint HostTimeValid = 2;
         private readonly byte[] _timestamp = GC.AllocateArray<byte>(64, pinned: true);
         private readonly byte[] _bufferList = GC.AllocateArray<byte>(8 + (16 * 2), pinned: true);
 
@@ -37,6 +52,38 @@ internal static partial class MixerHarness
         internal float[] Left { get; }
 
         internal float[] Right { get; }
+
+        /// <summary>
+        /// Renders one cycle through a Core Audio cycle into the given channels, with an AudioTimeStamp whose host time is
+        /// the cycle's output time.
+        /// </summary>
+        /// <param name="cycle">The mixer's Core Audio cycle.</param>
+        /// <param name="render">The mixer.</param>
+        /// <param name="left">The left channel; its length is the cycle's frames.</param>
+        /// <param name="right">The right channel.</param>
+        /// <param name="hostNanoseconds">The cycle's output time on the host clock.</param>
+        internal void Render(CoreAudioCycle cycle, IMixerRender render, float[] left, float[] right, long hostNanoseconds)
+        {
+            // mHostTime is in host ticks; one host-time conversion of a known tick count gives the ratio back.
+            double nanosecondsPerTick = AudioOutputRedirection.HostTimeToNanoseconds(1_000_000_000) / 1e9;
+            fixed (byte* timestamp = _timestamp)
+            {
+                fixed (byte* list = _bufferList)
+                {
+                    fixed (float* leftSamples = left)
+                    {
+                        fixed (float* rightSamples = right)
+                        {
+                            *(ulong*)(timestamp + 8) = (ulong)(hostNanoseconds / nanosecondsPerTick);
+                            *(uint*)(timestamp + 56) = HostTimeValid;
+                            *(nint*)(list + 8 + 8) = (nint)leftSamples;
+                            *(nint*)(list + 8 + 16 + 8) = (nint)rightSamples;
+                            cycle.Render(render, (nint)timestamp, left.Length, (nint)list);
+                        }
+                    }
+                }
+            }
+        }
 
         internal void Render(BrowserAudioMixer mixer)
         {

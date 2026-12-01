@@ -9,6 +9,7 @@ using Denice.Abstractions.Contracts;
 using Denice.CrossPlatform.Browser;
 using Denice.CrossPlatform.Linux.Browser;
 using Denice.CrossPlatform.Linux.Desktop;
+using Denice.Desktop;
 using Denice.Desktop.Audio;
 using Denice.Desktop.Browser;
 using Denice.Engine;
@@ -19,7 +20,7 @@ using Xunit;
 namespace Denice.CrossPlatform.Tests;
 
 /// <summary>
-/// The Linux page speech recovery fixture: the real Linux desktop run (<see cref="LinuxDesktop"/>.Run, with its real page
+/// The Linux page speech recovery fixture: the real Linux desktop run (<see cref="DesktopRun"/>.Run over the <see cref="LinuxDesktopHost"/>, with its real page
 /// follower) over the real <see cref="ApplicationSupervisor"/>, whose attempts are real application servers
 /// (<see cref="RealApplicationHost"/>), with the production page speech and the test-only stub engine attached through
 /// IApplicationSession.Attach as the desktop attaches it. While an utterance is sounding, the supervisor's current attempt is
@@ -87,7 +88,7 @@ public sealed partial class DesktopGpuTests
         try
         {
             var speech = new PageSpeech(recovery.Engine, recovery.Mixer.Core, services.FileSystem, services.Random, recovery.BaseDirectory, recovery.Observer);
-            IPlatformDesktop desktop = LinuxDesktop.Create(recovery.BaseDirectory, recovery.Mixer, speech);
+            IPlatformDesktop desktop = DesktopRun.Create(LinuxDesktopHost.Create(recovery.BaseDirectory, recovery.Mixer, speech));
             RecoverySteps steps = recovery.Steps;
             drive = Task.Run(() => DriveSpeechRecoveryAsync(services, steps));
             recovery.Observed.Stage("speech recovery run");
@@ -513,7 +514,7 @@ public sealed partial class DesktopGpuTests
 
         private JsonObject Facts() => new()
         {
-            ["desktop"] = "the real LinuxDesktop.Run and its ApplicationPageFollower, over the real ApplicationSupervisor of real ApplicationServer attempts",
+            ["desktop"] = "the real DesktopRun over the LinuxDesktopHost and its ApplicationPageFollower, over the real ApplicationSupervisor of real ApplicationServer attempts",
             ["outage"] = "RealApplicationHost.Attempt.StopUnderneathAsync() on the first attempt: its host stops (listener closed, ApplicationStopping fired), and the supervisor's watch replaces it",
             ["bridge"] = "production PageSpeech/SpeechBridge attached through IApplicationSession.Attach, with the test-only stub engine",
             ["extensionDirectory"] = Path.Combine(BaseDirectory, SpeechExtension.DirectoryName),

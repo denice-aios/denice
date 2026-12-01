@@ -2,6 +2,7 @@
 
 using Denice.CrossPlatform.Windows.Desktop;
 using Denice.CrossPlatform.Windows.Hardware.Desktop;
+using Denice.Desktop.Frames;
 using FluentAssertions;
 using SkiaSharp;
 using Xunit;
@@ -357,6 +358,19 @@ public sealed class WindowsGpuContextTests : IDisposable
         using WindowsGpuContext context = Open();
 
         context.DescribeAdapter().Should().Be("Fake GPU; vendor=0x10DE; device=0x2204");
+    }
+
+    [Fact]
+    public void TheOrbsParticleSpriteIsAnOffscreenSurfaceOnTheContextsSkia()
+    {
+        using WindowsGpuContext context = Open();
+
+        using (OrbScene scene = OrbScene.Create(context.CreateSurface))
+        {
+            _skia.Surfaces.Should().Equal(new SKSizeI(16, 16));
+        }
+
+        _angle.Calls.Should().Contain("MakeCurrent", "the surface is created on the current context");
     }
 
     private WindowsGpuContext Open() => WindowsGpuContext.Create(_adapters, _angle, () => _skia);

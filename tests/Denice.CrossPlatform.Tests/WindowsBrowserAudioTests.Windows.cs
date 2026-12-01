@@ -815,21 +815,6 @@ public sealed unsafe class WindowsBrowserAudioTests
         Assert.Throws<ArgumentNullException>(() => CefPlatformBrowser.Create((BrowserMixer)null!));
     }
 
-    [Fact]
-    public void WithoutARecorderABrowserAudioFailureIsNotARecordingFailure()
-    {
-        IPlatformDesktop desktop = WindowsDesktop.Create(new BrowserGpuCopyTermination(FakeEnvironment.Create(SystemServicesBuilder.Real().Build().Environment.GetHomeDirectory())));
-        var sink = (IPlatformBrowserAudioSink)desktop;
-        sink.OnAudioStarted(2, 48000);
-        sink.OnAudioPacket(new float[480 * 2], 480, 1000);
-        sink.OnAudioStopped();
-
-        sink.OnAudioError("The browser audio output failed.");
-
-        Assert.Equal("The browser audio output failed.", desktop.LastAudioError);
-        Assert.Null(desktop.LastRecordingError);
-    }
-
     private static void WithCom(Action body)
     {
         // The recorder's balanced COM lifetime joins the test thread to the multithreaded apartment.

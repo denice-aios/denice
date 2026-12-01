@@ -21,7 +21,7 @@ internal sealed class ScriptedDesktopBrowser : IPlatformBrowser
 
     public string? LastLoadError => null;
 
-    public void Start(Uri url, int width, int height, IPlatformBrowserFrameSink frames, IPlatformBrowserAudioSink audio, string cachePath, int debugPort) => throw new NotSupportedException();
+    public void Start(Uri url, int width, int height, IPlatformBrowserFrameSink frames, IPlatformBrowserAudioSink audio, string cachePath, int debugPort) => _script.Start(url, frames);
 
     public void Pump() => _script.Pump();
 
@@ -35,9 +35,7 @@ internal sealed class ScriptedDesktopBrowser : IPlatformBrowser
 
     public void RequestClose() => _script.RequestClose();
 
-    public void Shutdown()
-    {
-    }
+    public void Shutdown() => _script.Shutdown();
 
     public void MouseMove(int x, int y, bool leave) => _script.Input.Add($"move {x},{y}");
 

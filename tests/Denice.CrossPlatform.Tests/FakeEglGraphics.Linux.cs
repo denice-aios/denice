@@ -215,9 +215,6 @@ internal sealed class FakeEglGraphics : IEglGraphics
         Step(nameof(CreateSurface)) ? Raster(width, height) : null;
 
     /// <inheritdoc />
-    public void DrawOrb(SKCanvas canvas, double seconds) => Calls.Add(nameof(DrawOrb));
-
-    /// <inheritdoc />
     public IGpuTexture CreateTexture(int width, int height)
     {
         Calls.Add(nameof(CreateTexture));
