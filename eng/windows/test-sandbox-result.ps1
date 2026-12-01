@@ -54,8 +54,8 @@ try {
 <Results>
 <UnitTestResult testName="HardwareWindowSubmitsDistinctGpuFramesAndCloses" outcome="Passed" />
 <UnitTestResult testName="HardwareEncoderDecodesHeldFramesWithCorrectOrientationAndTimes" outcome="Passed" />
-<UnitTestResult testName="ImportedTexturePreservesColorAndOrientation(format: R8G8B8A8_UNorm)" outcome="Passed" />
-<UnitTestResult testName="ImportedTexturePreservesColorAndOrientation(format: B8G8R8A8_UNorm)" outcome="Passed" />
+<UnitTestResult testName="ImportedTexturePreservesColorAndOrientation(textureFormat: &quot;Rgba8&quot;, colorType: Rgba8888)" outcome="Passed" />
+<UnitTestResult testName="ImportedTexturePreservesColorAndOrientation(textureFormat: &quot;Bgra8&quot;, colorType: Bgra8888)" outcome="Passed" />
 </Results>
 <ResultSummary outcome="Completed"><Counters total="4" executed="4" passed="4" /></ResultSummary>
 </TestRun>
@@ -65,7 +65,7 @@ try {
     Assert-Rejected 'skipped hardware fixtures' $readHardware
     $trx.Replace('HardwareEncoderDecodesHeldFramesWithCorrectOrientationAndTimes', 'SomeOtherTest') | Set-Content $trxPath
     Assert-Rejected 'encoder fixture absent' $readHardware
-    $trx.Replace('B8G8R8A8_UNorm', 'R8G8B8A8_UNorm') | Set-Content $trxPath
+    $trx.Replace('&quot;Bgra8&quot;', '&quot;Rgba8&quot;') | Set-Content $trxPath
     Assert-Rejected 'BGRA fixture absent and RGBA duplicated' $readHardware
     $trx.Replace('executed="4"', 'executed="3"') | Set-Content $trxPath
     Assert-Rejected 'incomplete execution counters' $readHardware

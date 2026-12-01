@@ -114,13 +114,15 @@ public sealed partial class DesktopGpuTests
         AssertDecodedRecording(path);
     }
 
+    // GpuFormat is internal, so this public theory takes the member's name: each case shows as textureFormat: "Rgba8"
+    // (an int showed as 1), the name eng/windows/read-sandbox-result.ps1 requires once each.
     [Theory]
-    [InlineData((int)GpuFormat.Rgba8, SKColorType.Rgba8888)]
-    [InlineData((int)GpuFormat.Bgra8, SKColorType.Bgra8888)]
+    [InlineData(nameof(GpuFormat.Rgba8), SKColorType.Rgba8888)]
+    [InlineData(nameof(GpuFormat.Bgra8), SKColorType.Bgra8888)]
     [Trait("Category", "GpuHardware")]
-    public void ImportedTexturePreservesColorAndOrientation(int textureFormat, SKColorType colorType)
+    public void ImportedTexturePreservesColorAndOrientation(string textureFormat, SKColorType colorType)
     {
-        var format = (GpuFormat)textureFormat;
+        GpuFormat format = Enum.Parse<GpuFormat>(textureFormat);
         using var window = WindowsWindow.Create(64, 64, CallbackFailures.Create());
         using var context = WindowsGpuContext.Create();
         context.AttachWindow(window.Handle);
