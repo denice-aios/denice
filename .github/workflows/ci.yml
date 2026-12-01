@@ -17,8 +17,8 @@ name: CI
 # What ships (Tim, 14-16 November 2026; rust/REQUIREMENTS.md): per platform one install layout, built by
 # eng/build-install-layout.sh from ONE build id for both halves: the Rust loader `denice`, and versions/<version>/ with
 # the versioned Rust entry `denice-v<version>-<rid>` (named by the build itself), Denice Runtime (.NET, a DLL) with its
-# self-contained runtime, and the loader that version carries. Each OS job also runs the Rust gate (eng/rust-checks.sh)
-# and the end-to-end loader test (eng/loader-e2e-test.sh) on its native platform.
+# self-contained runtime, and the loader that version carries. Each OS job also runs the end-to-end loader test
+# (eng/loader-e2e-test.sh) on its native platform; the Rust gate (eng/rust-checks.sh) runs per OS in rust-gate.
 #
 # A single runner cannot host both `codesign` (macOS-only) and `signtool` (Windows-only), so each OS job
 # verifies its own native signature right after signing (a hard `needs:` dependency of the release), and the
@@ -27,6 +27,15 @@ name: CI
 #
 # The .NET SDK version is read straight from global.json (dotnet-install --jsonfile) so the pin has ONE source (pin-sdk-10.0.100-ga, moved to the current patch after the macOS 26 upgrade); installed with Microsoft's official dotnet-install script,
 # the same script used locally. Every third-party action is pinned by immutable commit id (pin-actions-by-commit-id).
+#
+# Build proof reuse (Tim, 2026-11-30: "WE need to capture the passing build and have the build step CHECK and rerun if
+# needed"; "have that applied for EVERY stage/job"). Every job unit (a job, or one matrix leg) has a proof key: the source
+# without .github/, docs/ and *.md, the unit's own job definition with the local actions and workflows it uses, its matrix
+# values and the keys of the units whose outputs it consumes (.github/actions/ci-proof-plan). The plan job looks up a
+# passing proof for each; a unit with one does not start, a restore leg republishes its artifacts for the jobs that read
+# them, and the gate takes its recorded result. A unit without one runs and its last step saves proof-<key> if it passed
+# (.github/actions/ci-proof-save). Signing, publishing and release-proof are never reused: a push builds and signs in its
+# own run (the version, channel and strong-name key are baked in at build time), with its tests skipped when proven.
 
 on:
   # Pull requests into every policy branch get CI (working: ordinary checks; fast/dev/main: their GPU stages). Pushes to
@@ -74,8 +83,177 @@ env:
   COVERLET_DATACOLLECTOR_INPROC_EXCEPTIONLOG_ENABLED: 1
 
 jobs:
-  version:
+  # The run plan (see "Build proof reuse" above): which units run here and which reuse a passing proof.
+  plan:
     if: github.event.action != 'labeled' && github.event_name != 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read              # proof lookup and download across runs
+    outputs:
+      stage: ${{ steps.plan.outputs.stage }}
+      run: ${{ steps.plan.outputs.run }}
+      matrices: ${{ steps.plan.outputs.matrices }}
+      mac_matrix: ${{ steps.plan.outputs.mac_matrix }}
+      proven: ${{ steps.plan.outputs.proven }}
+      restore: ${{ steps.plan.outputs.restore }}
+      units: ${{ steps.plan.outputs.units }}
+      keys: ${{ steps.plan.outputs.keys }}
+      need_version: ${{ steps.plan.outputs.need_version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: plan
+        uses: ./.github/actions/ci-proof-plan
+        with:
+          github-token: ${{ github.token }}
+          # Every unit, with the matrix legs of the matrix jobs (their single source). The macOS legs: osx-arm64 and
+          # osx-x64, both GitHub-hosted (no personal hardware). GPU tests (Category=GpuHardware: the CEF desktop fixtures
+          # and the hardware encoder) run only on osx-arm64 until Intel Mac GPU hardware exists (Tim, 2026-11-29: "PULL
+          # GPU tests back to only osx-arm and linux-x64 until we have hardware"): the hosted Intel VM's paravirtual GPU
+          # fails ANGLE's Metal check, so CEF exits 133 there. The Intel leg runs the same CEF desktop fixtures with Chromium
+          # on SwiftShader instead (Category=SoftwareGraphics), so their code counts in its coverage; osx-arm64 leaves them
+          # out, since its GpuHardware run already covers that code. target-tests' runners have no GPU: GpuHardware is
+          # left out there, and the CEF fixtures run with software graphics. The GPU stages are keyed by target, not stage, so main
+          # reuses the fast promotion's Linux and the dev promotion's Windows GPU proofs for the same source.
+          units: |
+            - id: macos/osx-arm64
+              job: macos
+              matrix: {rid: osx-arm64, runner: '"macos-latest"', arch: Arm64, filter: 'Category!=SoftwareGraphics'}
+              gate: true
+              signs: true
+              version: true
+              artifacts:
+                - {name: coverage-osx-arm64, for: coverage/osx-arm64}
+                - {name: evidence-macos-osx-arm64, for: release}
+            - id: macos/osx-x64
+              job: macos
+              matrix: {rid: osx-x64, runner: '"macos-15-intel"', arch: X64, filter: 'Category!=GpuHardware'}
+              gate: true
+              version: true
+              artifacts:
+                - {name: coverage-osx-x64, for: coverage/osx-x64}
+                - {name: evidence-macos-osx-x64, for: release}
+            - id: windows
+              job: windows
+              gate: true
+              signs: true
+              version: true
+              artifacts:
+                - {name: coverage-win-x64, for: coverage/win-x64}
+                - {name: evidence-windows, for: release}
+            - id: linux-media/linux-x64
+              job: linux-media
+              matrix: {rid: linux-x64, runner: ubuntu-24.04}
+              version: true
+              artifacts:
+                - {name: linux-media-linux-x64, for: linux}
+                - {name: linux-media-source-linux-x64, for: gpu-linux}
+            - id: linux-media/linux-arm64
+              job: linux-media
+              matrix: {rid: linux-arm64, runner: ubuntu-24.04-arm}
+              version: true
+              artifacts:
+                - {name: linux-media-linux-arm64, for: linux}
+                - {name: linux-media-source-linux-arm64, for: none}
+            - id: linux
+              job: linux
+              gate: true
+              signs: true
+              version: true
+              upstream: [linux-media/linux-x64, linux-media/linux-arm64]
+              artifacts:
+                - {name: coverage-linux-arm64, for: coverage/linux-arm64}
+                - {name: evidence-linux, for: release}
+            - id: target-tests/win-arm64
+              job: target-tests
+              matrix: {rid: win-arm64, runner: windows-11-arm, arch: Arm64, filter: 'Category!=GpuHardware'}
+              gate: true
+              version: true
+              artifacts:
+                - {name: coverage-win-arm64, for: coverage/win-arm64}
+                - {name: evidence-win-arm64, for: none}
+            - id: target-tests/linux-x64
+              job: target-tests
+              matrix: {rid: linux-x64, runner: ubuntu-24.04, arch: X64, filter: 'Category!=GpuHardware'}
+              gate: true
+              version: true
+              artifacts:
+                - {name: coverage-linux-x64, for: coverage/linux-x64}
+                - {name: evidence-linux-x64, for: none}
+            - {id: coverage/osx-arm64, job: coverage, matrix: {target: osx-arm64}, gate: true, upstream: [macos/osx-arm64]}
+            - {id: coverage/osx-x64, job: coverage, matrix: {target: osx-x64}, gate: true, upstream: [macos/osx-x64]}
+            - {id: coverage/win-x64, job: coverage, matrix: {target: win-x64}, gate: true, upstream: [windows]}
+            - {id: coverage/win-arm64, job: coverage, matrix: {target: win-arm64}, gate: true, upstream: [target-tests/win-arm64]}
+            - {id: coverage/linux-x64, job: coverage, matrix: {target: linux-x64}, gate: true, upstream: [target-tests/linux-x64]}
+            - {id: coverage/linux-arm64, job: coverage, matrix: {target: linux-arm64}, gate: true, upstream: [linux]}
+            - {id: requirements, job: requirements, paths: [rust/REQUIREMENTS.md]}
+            # The Rust gate is keyed on the rust/ subtree only (source: rust), the scripts and files it reads outside it
+            # (eng/loader-protocol.json is read at run time by a test, which dep-info cannot see), and the inputs outside
+            # rust/ that its last passing run's dep-info named (checked by the plan against that proof's manifest).
+            - id: rust-gate/macOS
+              job: rust-gate
+              matrix: {os: macOS, runner: macos-latest}
+              gate: true
+              source: rust
+              paths: [eng/rust-checks.sh, eng/loader-protocol.json]
+              artifacts:
+                - {name: evidence-rust-macOS, for: release}
+            - id: rust-gate/Windows
+              job: rust-gate
+              matrix: {os: Windows, runner: windows-latest}
+              gate: true
+              source: rust
+              paths: [eng/rust-checks.sh, eng/loader-protocol.json]
+              artifacts:
+                - {name: evidence-rust-Windows, for: release}
+            - id: rust-gate/Linux
+              job: rust-gate
+              matrix: {os: Linux, runner: ubuntu-24.04-arm}
+              gate: true
+              source: rust
+              paths: [eng/rust-checks.sh, eng/loader-protocol.json]
+              artifacts:
+                - {name: evidence-rust-Linux, for: release}
+            # desktop-capability.yml requires its own run's version and linux-media (linux-x64) jobs, so they run with it.
+            - id: gpu-linux
+              job: gpu-linux
+              gate: true
+              stages: [fast, main]
+              version: true
+              upstream: [linux-media/linux-x64]
+              forces: [linux-media/linux-x64]
+            - {id: gpu-windows, job: gpu-windows, gate: true, stages: [dev, main], version: true}
+
+  # Republishes the artifacts of reused units that a job running here reads (the plan's restore list).
+  restore:
+    needs: plan
+    if: needs.plan.outputs.restore != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.restore) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/actions/ci-proof-restore
+      - uses: ./.github/actions/ci-proof-restore
+        with:
+          name: ${{ matrix.name }}
+          run-id: ${{ matrix.run_id }}
+          github-token: ${{ github.token }}
+
+  version:
+    needs: plan
+    if: github.event.action != 'labeled' && github.event_name != 'workflow_dispatch' && needs.plan.outputs.need_version == 'true'
     runs-on: ubuntu-latest
     outputs:
       day: ${{ steps.id.outputs.day }}
@@ -91,23 +269,10 @@ jobs:
       # 'true' when this push changed something Denice ships (anything but Markdown and docs/); only then is a release
       # published and proven.
       ship: ${{ steps.ship.outputs.ship }}
-      # The macOS legs: osx-arm64 and osx-x64, both GitHub-hosted (no personal hardware).
-      mac_matrix: ${{ steps.mac.outputs.matrix }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-      - id: mac
-        # Both Mac CPUs on GitHub-hosted runners. GPU tests (Category=GpuHardware: the CEF desktop fixtures and the
-        # hardware encoder) run only on osx-arm64 until Intel Mac GPU hardware exists (Tim, 2026-11-29: "PULL GPU tests
-        # back to only osx-arm and linux-x64 until we have hardware"): the hosted Intel VM's paravirtual GPU fails
-        # ANGLE's Metal check, so CEF exits 133 there. The Intel leg runs the same CEF desktop fixtures with Chromium on
-        # SwiftShader instead (Category=SoftwareGraphics), so their code counts in its coverage; osx-arm64 leaves them out,
-        # since its GpuHardware run already covers that code.
-        run: |
-          arm='{"rid":"osx-arm64","runner":"\"macos-latest\"","arch":"Arm64","filter":"Category!=SoftwareGraphics"}'
-          intel='{"rid":"osx-x64","runner":"\"macos-15-intel\"","arch":"X64","filter":"Category!=GpuHardware"}'
-          echo "matrix=[$arm,$intel]" >> "$GITHUB_OUTPUT"
       - id: ship
         env:
           BEFORE: ${{ github.event.before }}
@@ -145,13 +310,14 @@ jobs:
           retention-days: 30   # a few hundred bytes; a GPU run for this head may be approved days later
 
   macos:
-    needs: version
+    needs: [version, plan]
+    if: contains(needs.plan.outputs.run, '"macos"')
     # One shared job, native on each Mac CPU (75% per OS and CPU target, no pooling): osx-arm64 on Apple Silicon,
     # osx-x64 on Intel. Steps that cross-build, sign or ship both RIDs run once, on the osx-arm64 leg.
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON(needs.version.outputs.mac_matrix) }}
+        include: ${{ fromJSON(needs.plan.outputs.matrices).macos }}
     runs-on: ${{ fromJSON(matrix.runner) }}
     outputs:
       # Only the osx-arm64 leg sets it; a leg whose value is empty does not overwrite another leg's (matrix job outputs).
@@ -160,6 +326,8 @@ jobs:
       contents: read
       id-token: write            # cosign keyless (ambient GitHub OIDC) on a push
     env:
+      # 'true' when this unit's tests are proven by a reused proof, so it runs only to build and sign (a push).
+      TESTS_PROVEN: ${{ contains(fromJSON(needs.plan.outputs.proven), format('macos/{0}', matrix.rid)) }}
       AG: -p:DeniceDay=${{ needs.version.outputs.day }} -p:DeniceTime=${{ needs.version.outputs.time }} -p:DeniceCombined=${{ needs.version.outputs.combined }} -p:DeniceHash=${{ needs.version.outputs.hash }} -p:DeniceChannel=${{ needs.version.outputs.channel }} -p:DeniceTag=${{ needs.version.outputs.tag }} -p:DeniceVersion=${{ needs.version.outputs.version }}
       # Release file names carry the full build version (Tim, pkg-fcfb11e1ba8c semver-form b): denice-v<version>-<rid>.
       DENICE_ASSET_VERSION: ${{ needs.version.outputs.version }}
@@ -219,10 +387,6 @@ jobs:
           # The custom rules (dylint, pkg-697310396f74) build on their own pinned nightly with rustc-dev.
           ( cd lints/denice_rules && rustup toolchain install )
           cargo install cargo-dylint dylint-link --version 6.4.0 --locked
-      - name: Rust gate — format, lint (warnings are errors), tests, coverage ≥ 75%, custom rules R1-R12 (rust/REQUIREMENTS.md F4 F5 F7 F8)
-        if: matrix.rid == 'osx-arm64'
-        shell: bash
-        run: eng/rust-checks.sh evidence/rust-coverage-${{ runner.os }}.lcov
       - name: Build both mac install layouts (loader + versioned entry + Denice Runtime)
         run: |
           # The osx-arm64 leg builds both layouts (it signs, stages and ships both); the Intel leg builds the one its own
@@ -230,7 +394,7 @@ jobs:
           if [ "${{ matrix.rid }}" = osx-arm64 ]; then eng/build-install-layout.sh osx-arm64 layouts/osx-arm64; fi
           eng/build-install-layout.sh osx-x64 layouts/osx-x64
       - name: Cross-RID selects exactly one platform library (host != target)
-        if: matrix.rid == 'osx-arm64'
+        if: (matrix.rid == 'osx-arm64') && env.TESTS_PROVEN != 'true'
         # Regression guard for scan-resolutions #1: a self-contained cross-RID publish must reference and bundle
         # exactly ONE Denice.CrossPlatform.<OS> library. The per-OS legs can never catch a mis-selection
         # because each job's host matches its RID; this runs a TRUE cross-build (macOS host -> linux-x64 target).
@@ -248,6 +412,7 @@ jobs:
       # TestResults/<rid>/ (Directory.Build.props), each target's reports are retained on their own, and the `coverage`
       # job gates each target separately — the Rosetta (osx-x64) run never pools with the native (osx-arm64) run.
       - name: Record this Mac's graphics hardware (evidence for the native CEF fixtures)
+        if: env.TESTS_PROVEN != 'true'
         # CI 46187663175: on macos-15-intel every CEF fixture child exited 133 after "GLDisplayEGL::Initialize failed";
         # this records which GPU, Metal support and displays each hosted leg actually has. A command that fails is recorded
         # in the evidence and as a warning, by name and exit code; the evidence file itself must be written.
@@ -267,6 +432,7 @@ jobs:
           record system_profiler SPDisplaysDataType
           cat "$out"
       - name: Test ${{ matrix.rid }} (native, must run as ${{ matrix.arch }})
+        if: env.TESTS_PROVEN != 'true'
         env:
           DENICE_COVERAGE_TARGET: ${{ matrix.rid }}
           DENICE_EXPECT_ARCH: ${{ matrix.arch }}
@@ -278,7 +444,7 @@ jobs:
         # fixture checks use, and each TRX result of one of those tests with outcome Passed counts as executed. A filter
         # that discovery ignored (every test listed) fails here instead of counting every test as a GPU test.
         id: gpu
-        if: matrix.rid == 'osx-arm64'
+        if: (matrix.rid == 'osx-arm64') && env.TESTS_PROVEN != 'true'
         run: |
           set -euo pipefail
           listing="evidence/gpu-tests-discovered-${{ matrix.rid }}.txt"
@@ -300,6 +466,7 @@ jobs:
           echo "GpuHardware tests executed on ${{ matrix.rid }}: $count" | tee -a "$listing"
           echo "osx_arm64=$count" >> "$GITHUB_OUTPUT"
       - name: Retain ${{ matrix.rid }} coverage for the per-target gate
+        if: env.TESTS_PROVEN != 'true'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: coverage-${{ matrix.rid }}
@@ -307,18 +474,20 @@ jobs:
             TestResults/${{ matrix.rid }}/**/coverage.cobertura.xml
             !TestResults/${{ matrix.rid }}/**/In/**
           if-no-files-found: error
-          retention-days: 30
+          retention-days: 90  # as long as a proof that records it (ci-proof-save)
       - name: End-to-end loader test on ${{ matrix.rid }} (install, update, loader replacement, fallback; rust/REQUIREMENTS.md E1)
+        if: env.TESTS_PROVEN != 'true'
         run: eng/loader-e2e-test.sh ${{ matrix.rid }} "$RUNNER_TEMP/e2e"
       - name: Development-Mac runner scripts (tool cache verify/refill, owned-folder removal; temporary folders, local stand-ins, no network)
-        if: matrix.rid == 'osx-arm64'
+        if: (matrix.rid == 'osx-arm64') && env.TESTS_PROVEN != 'true'
         run: |
           bash eng/mac-runner/test-cache.sh
           bash eng/mac-runner/test-remove.sh
       - name: Install script tests (macOS and the Linux branch; temporary HOME, no network; download verification with a fake cosign; rust/REQUIREMENTS.md I3 I4 I6 I11)
-        if: matrix.rid == 'osx-arm64'
+        if: (matrix.rid == 'osx-arm64') && env.TESTS_PROVEN != 'true'
         run: eng/install/test-install.sh
       - name: Build the install-test layout on a release channel (install.sh installs only internal, pre-release and stable builds)
+        if: env.TESTS_PROVEN != 'true'
         # A pull-request (-pr-<n>) or working (-working) build is on no release channel, so install.sh correctly refuses
         # it. The install tests then use a local -internal copy built from the same commit, never published; a push to
         # fast, dev or main already builds on its release channel and is tested as built.
@@ -331,17 +500,18 @@ jobs:
                echo "INSTALL_TEST_LAYOUT=$RUNNER_TEMP/install-test-layout" >> "$GITHUB_ENV" ;;
           esac
       - name: Install the real ${{ matrix.rid }} layout with the install script, run it, find it from a new login shell's PATH, uninstall (pkg-d4e90c3ce176; rust/REQUIREMENTS.md I3 I5)
+        if: env.TESTS_PROVEN != 'true'
         run: eng/install/test-real-install.sh ${{ matrix.rid }} "$INSTALL_TEST_LAYOUT" "$RUNNER_TEMP/real-install"
       - name: Upload build evidence (coverage + test results + binlog)
         # ci-uploads-build-evidence / evidence-on-pr-builds: runs on pull_request AND push, success AND failure
         # (if: always(), never push-gated) so a failing leg's diagnostics are downloadable. Evidence carries no
         # binaries or signing material — a different risk class than the push-only signed artifacts below.
-        if: always()
+        if: (always()) && env.TESTS_PROVEN != 'true'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: evidence-macos-${{ matrix.rid }}
           if-no-files-found: warn
-          retention-days: 7
+          retention-days: 90  # as long as a proof that records it (ci-proof-save)
           path: |
             evidence/*.binlog
             evidence/*.lcov
@@ -486,7 +656,7 @@ jobs:
           ditto "layouts/osx-arm64/versions/$DENICE_ASSET_VERSION" "$VERSIONS/$DENICE_ASSET_VERSION"
           HOME="$LAUNCH_HOME" layouts/osx-arm64/Denice.app/Contents/MacOS/denice version
       - name: Install a quarantined download as a new standard (non-administrator) user, run it, Gatekeeper's verdict, uninstall (rust/REQUIREMENTS.md I10; on push the signed layout)
-        if: matrix.rid == 'osx-arm64'
+        if: (matrix.rid == 'osx-arm64') && env.TESTS_PROVEN != 'true'
         run: eng/install/test-standard-user.sh osx-arm64 "$INSTALL_TEST_LAYOUT"
       - name: Stage, checksum, and cosign the mac layouts
         if: matrix.rid == 'osx-arm64' && (github.event_name == 'push')
@@ -512,15 +682,26 @@ jobs:
           path: verify/verify-macos.txt
           if-no-files-found: error
           retention-days: 7
+      - name: Save this leg's proof (it passed; signing is never reused)
+        if: env.TESTS_PROVEN != 'true'
+        uses: ./.github/actions/ci-proof-save
+        with:
+          unit: macos/${{ matrix.rid }}
+          keys: ${{ needs.plan.outputs.keys }}
+          artifacts: coverage-${{ matrix.rid }} evidence-macos-${{ matrix.rid }}
+          outputs: '{"gpu_tests_osx_arm64": "${{ steps.gpu.outputs.osx_arm64 }}"}'
 
   windows:
-    needs: version
+    needs: [version, plan]
+    if: contains(needs.plan.outputs.run, '"windows"')
     runs-on: windows-latest
     permissions:
       contents: read
       id-token: write            # cosign keyless (ambient GitHub OIDC) on a push
       actions: read              # SignPath reads the handed-off artifact with this job's token (DENICE_WINDOWS_SIGNING=signpath)
     env:
+      # 'true' when this unit's tests are proven by a reused proof, so it runs only to build and sign (a push).
+      TESTS_PROVEN: ${{ contains(fromJSON(needs.plan.outputs.proven), 'windows') }}
       AG: -p:DeniceDay=${{ needs.version.outputs.day }} -p:DeniceTime=${{ needs.version.outputs.time }} -p:DeniceCombined=${{ needs.version.outputs.combined }} -p:DeniceHash=${{ needs.version.outputs.hash }} -p:DeniceChannel=${{ needs.version.outputs.channel }} -p:DeniceTag=${{ needs.version.outputs.tag }} -p:DeniceVersion=${{ needs.version.outputs.version }}
       # Release file names carry the full build version (Tim, pkg-fcfb11e1ba8c semver-form b): denice-v<version>-<rid>.
       DENICE_ASSET_VERSION: ${{ needs.version.outputs.version }}
@@ -544,6 +725,7 @@ jobs:
           & "$env:RUNNER_TEMP/dotnet/dotnet" --version
       - uses: ./.github/actions/build-patched-cefglue
       - name: Patched CefGlue restore prerequisite on Windows (clean built, stale and tampered rebuilt, valid kept)
+        if: env.TESTS_PROVEN != 'true'
         shell: bash
         run: bash eng/cefglue/test-ensure.sh
       - name: Restore the strong-name signing key (push only; CI must ship signed)
@@ -583,9 +765,6 @@ jobs:
           # The custom rules (dylint, pkg-697310396f74) build on their own pinned nightly with rustc-dev.
           ( cd lints/denice_rules && rustup toolchain install )
           cargo install cargo-dylint dylint-link --version 6.4.0 --locked
-      - name: Rust gate — format, lint (warnings are errors), tests, coverage ≥ 75%, custom rules R1-R12 (rust/REQUIREMENTS.md F4 F5 F7 F8)
-        shell: bash
-        run: eng/rust-checks.sh evidence/rust-coverage-${{ runner.os }}.lcov
       - name: Build both windows install layouts (loader + versioned entry + Denice Runtime)
         shell: bash
         run: |
@@ -593,11 +772,13 @@ jobs:
           eng/build-install-layout.sh win-arm64 layouts/win-arm64
       - name: Test win-x64 (win-arm64 runs in the target-tests job)
         # No GPU here: the CEF fixture runs with software graphics (Category=SoftwareGraphics); GpuHardware runs on the T4 VM.
+        if: env.TESTS_PROVEN != 'true'
         shell: bash
         env:
           DENICE_COVERAGE_TARGET: win-x64
         run: dotnet test -c Release $AG --filter "Category!=GpuHardware" --logger "trx;LogFileName=windows.trx"
       - name: Retain win-x64 coverage for the per-target gate
+        if: env.TESTS_PROVEN != 'true'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: coverage-win-x64
@@ -605,8 +786,9 @@ jobs:
             TestResults/win-x64/**/coverage.cobertura.xml
             !TestResults/win-x64/**/In/**
           if-no-files-found: error
-          retention-days: 30
+          retention-days: 90  # as long as a proof that records it (ci-proof-save)
       - name: End-to-end loader test on win-x64 (install, update, loader replacement, fallback; rust/REQUIREMENTS.md E1)
+        if: env.TESTS_PROVEN != 'true'
         shell: bash
         run: eng/loader-e2e-test.sh win-x64 "$RUNNER_TEMP/e2e"
       # Windows signing is one bounded hand-off (.github/actions/windows-sign), run twice: unsigned files go out as an
@@ -663,6 +845,8 @@ jobs:
             Copy-Item -Force (Join-Path $layout 'denice.exe') (Join-Path $layout "versions\$env:DENICE_ASSET_VERSION\denice.exe")
           }
       - name: Build both per-user Inno Setup installers (pkg-494745156d56 windows-install; rust/REQUIREMENTS.md I2)
+        # A push always builds them: they ship, signed, even when this job's tests are proven.
+        if: env.TESTS_PROVEN != 'true' || github.event_name == 'push'
         shell: pwsh
         run: |
           foreach ($rid in 'win-x64','win-arm64') {
@@ -694,6 +878,7 @@ jobs:
           signpath-signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG || 'release-signing' }}
           signpath-artifact-configuration-slug: ${{ vars.SIGNPATH_SETUP_CONFIGURATION_SLUG || 'denice-setup' }}
       - name: Install, run and uninstall the win-x64 setup silently as this user (no admin; user PATH per pkg-d4e90c3ce176; rust/REQUIREMENTS.md I1 I2)
+        if: env.TESTS_PROVEN != 'true'
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -746,6 +931,7 @@ jobs:
           if ($pathAfter -cne $pathBefore) { throw "uninstall changed the rest of the user's PATH: before '$pathBefore', after '$pathAfter'" }
           Write-Host "installed, ran ($out), uninstalled"
       - name: Install and run the win-x64 setup as a standard (non-administrator) user (rust/REQUIREMENTS.md I1 I10)
+        if: env.TESTS_PROVEN != 'true'
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -801,12 +987,12 @@ jobs:
         # ci-uploads-build-evidence / evidence-on-pr-builds: runs on pull_request AND push, success AND failure
         # (if: always(), never push-gated) so a failing leg's diagnostics are downloadable. Evidence carries no
         # binaries or signing material — a different risk class than the push-only signed artifacts below.
-        if: always()
+        if: (always()) && env.TESTS_PROVEN != 'true'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: evidence-windows
           if-no-files-found: warn
-          retention-days: 7
+          retention-days: 90  # as long as a proof that records it (ci-proof-save)
           path: |
             evidence/*.binlog
             evidence/*.lcov
@@ -885,17 +1071,21 @@ jobs:
           path: verify/verify-windows.txt
           if-no-files-found: error
           retention-days: 7
+      - name: Save this job's proof (it passed; signing is never reused)
+        if: env.TESTS_PROVEN != 'true'
+        uses: ./.github/actions/ci-proof-save
+        with:
+          unit: windows
+          keys: ${{ needs.plan.outputs.keys }}
+          artifacts: coverage-win-x64 evidence-windows
 
   linux-media:
-    needs: version
+    needs: [version, plan]
+    if: contains(needs.plan.outputs.run, '"linux-media"')
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - rid: linux-x64
-            runner: ubuntu-24.04
-          - rid: linux-arm64
-            runner: ubuntu-24.04-arm
+        include: ${{ fromJSON(needs.plan.outputs.matrices)['linux-media'] }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
     permissions:
@@ -926,7 +1116,7 @@ jobs:
           name: linux-media-${{ matrix.rid }}
           path: eng/obj/native-media/${{ matrix.rid }}/
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 90  # as long as a proof that records it (ci-proof-save)
 
       - name: Retain exact native-media source provenance
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -934,15 +1124,25 @@ jobs:
           name: linux-media-source-${{ matrix.rid }}
           path: ${{ runner.temp }}/denice-media-source/source.json
           if-no-files-found: error
-          retention-days: 30   # a few hundred bytes; the Linux GPU run checks it against its build run
+          retention-days: 90  # as long as a proof that records it (ci-proof-save); a few hundred bytes
+      - name: Save this leg's proof
+        uses: ./.github/actions/ci-proof-save
+        with:
+          unit: linux-media/${{ matrix.rid }}
+          keys: ${{ needs.plan.outputs.keys }}
+          artifacts: linux-media-${{ matrix.rid }} linux-media-source-${{ matrix.rid }}
 
   linux:
-    needs: [version, linux-media]
+    needs: [version, linux-media, plan, restore]
+    # The media of a reused linux-media leg comes from the restore job.
+    if: ${{ !cancelled() && contains(needs.plan.outputs.run, '"linux"') && needs.version.result == 'success' && contains(fromJSON('["success","skipped"]'), needs.linux-media.result) && contains(fromJSON('["success","skipped"]'), needs.restore.result) }}
     runs-on: ubuntu-24.04-arm
     permissions:
       contents: read
       id-token: write            # cosign keyless (ambient GitHub OIDC) on a push
     env:
+      # 'true' when this unit's tests are proven by a reused proof, so it runs only to build and sign (a push).
+      TESTS_PROVEN: ${{ contains(fromJSON(needs.plan.outputs.proven), 'linux') }}
       AG: -p:DeniceDay=${{ needs.version.outputs.day }} -p:DeniceTime=${{ needs.version.outputs.time }} -p:DeniceCombined=${{ needs.version.outputs.combined }} -p:DeniceHash=${{ needs.version.outputs.hash }} -p:DeniceChannel=${{ needs.version.outputs.channel }} -p:DeniceTag=${{ needs.version.outputs.tag }} -p:DeniceVersion=${{ needs.version.outputs.version }}
       # Release file names carry the full build version (Tim, pkg-fcfb11e1ba8c semver-form b): denice-v<version>-<rid>.
       DENICE_ASSET_VERSION: ${{ needs.version.outputs.version }}
@@ -1009,9 +1209,6 @@ jobs:
           # The custom rules (dylint, pkg-697310396f74) build on their own pinned nightly with rustc-dev.
           ( cd lints/denice_rules && rustup toolchain install )
           cargo install cargo-dylint dylint-link --version 6.4.0 --locked
-      - name: Rust gate — format, lint (warnings are errors), tests, coverage ≥ 75%, custom rules R1-R12 (rust/REQUIREMENTS.md F4 F5 F7 F8)
-        shell: bash
-        run: eng/rust-checks.sh evidence/rust-coverage-${{ runner.os }}.lcov
       - name: Install Zig 0.15.2 and cargo-zigbuild 0.24.1 (Linux Rust programs link against glibc 2.17; pkg-2a7c75112d13)
         run: |
           curl -fsSL -o "$RUNNER_TEMP/zig.tar.xz" https://ziglang.org/download/0.15.2/zig-aarch64-linux-0.15.2.tar.xz
@@ -1025,6 +1222,7 @@ jobs:
           eng/build-install-layout.sh linux-arm64 layouts/linux-arm64
           eng/build-install-layout.sh linux-x64 layouts/linux-x64
       - name: The Linux Rust programs need no newer glibc than Denice Runtime's .NET (rust/REQUIREMENTS.md F12)
+        if: env.TESTS_PROVEN != 'true'
         run: |
           # The runner image's package index can name a binutils build the archive has removed (404); refresh it first.
           sudo apt-get update -q
@@ -1032,13 +1230,16 @@ jobs:
           eng/check-glibc.sh layouts/linux-arm64 linux-arm64
           OBJDUMP=x86_64-linux-gnu-objdump eng/check-glibc.sh layouts/linux-x64 linux-x64
       - name: Prepare the browser fixtures with software graphics (CEF libraries, Mesa, Xvfb, PulseAudio null sink)
+        if: env.TESTS_PROVEN != 'true'
         run: bash eng/start-linux-browser-test-host.sh evidence
       - name: Test linux-arm64 (linux-x64 runs in the target-tests job)
         # No GPU here: the CEF fixtures run with software graphics (Category=SoftwareGraphics); GpuHardware runs on the T4.
+        if: env.TESTS_PROVEN != 'true'
         env:
           DENICE_COVERAGE_TARGET: linux-arm64
         run: dotnet test -c Release $AG --filter "Category!=GpuHardware" --logger "trx;LogFileName=linux.trx"
       - name: Retain linux-arm64 coverage for the per-target gate
+        if: env.TESTS_PROVEN != 'true'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: coverage-linux-arm64
@@ -1046,12 +1247,15 @@ jobs:
             TestResults/linux-arm64/**/coverage.cobertura.xml
             !TestResults/linux-arm64/**/In/**
           if-no-files-found: error
-          retention-days: 30
+          retention-days: 90  # as long as a proof that records it (ci-proof-save)
       - name: End-to-end loader test on linux-arm64 (install, update, loader replacement, fallback; rust/REQUIREMENTS.md E1)
+        if: env.TESTS_PROVEN != 'true'
         run: eng/loader-e2e-test.sh linux-arm64 "$RUNNER_TEMP/e2e"
       - name: Install script tests on Linux (temporary HOME, no network; rust/REQUIREMENTS.md I4 I6)
+        if: env.TESTS_PROVEN != 'true'
         run: eng/install/test-install.sh
       - name: Build the install-test layout on a release channel (install.sh installs only internal, pre-release and stable builds)
+        if: env.TESTS_PROVEN != 'true'
         # A pull-request (-pr-<n>) or working (-working) build is on no release channel, so install.sh correctly refuses
         # it. The install tests then use a local -internal copy built from the same commit, never published; a push to
         # fast, dev or main already builds on its release channel and is tested as built.
@@ -1064,19 +1268,21 @@ jobs:
                echo "INSTALL_TEST_LAYOUT=$RUNNER_TEMP/install-test-layout" >> "$GITHUB_ENV" ;;
           esac
       - name: Install the real linux-arm64 layout with the install script, run it, find it from a new login shell's PATH, uninstall (pkg-d4e90c3ce176; rust/REQUIREMENTS.md I4 I5)
+        if: env.TESTS_PROVEN != 'true'
         run: eng/install/test-real-install.sh linux-arm64 "$INSTALL_TEST_LAYOUT" "$RUNNER_TEMP/real-install"
       - name: Install as a new standard (non-administrator) user, check the menu entry and PATH from a new login shell, uninstall (rust/REQUIREMENTS.md I10)
+        if: env.TESTS_PROVEN != 'true'
         run: eng/install/test-standard-user.sh linux-arm64 "$INSTALL_TEST_LAYOUT"
       - name: Upload build evidence (coverage + test results + binlog)
         # ci-uploads-build-evidence / evidence-on-pr-builds: runs on pull_request AND push, success AND failure
         # (if: always(), never push-gated) so a failing leg's diagnostics are downloadable. Evidence carries no
         # binaries or signing material — a different risk class than the push-only signed artifacts below.
-        if: always()
+        if: (always()) && env.TESTS_PROVEN != 'true'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: evidence-linux
           if-no-files-found: warn
-          retention-days: 7
+          retention-days: 90  # as long as a proof that records it (ci-proof-save)
           path: |
             evidence/*.binlog
             evidence/*.lcov
@@ -1119,20 +1325,25 @@ jobs:
           path: verify/verify-linux.txt
           if-no-files-found: error
           retention-days: 7
+      - name: Save this job's proof (it passed; signing is never reused)
+        if: env.TESTS_PROVEN != 'true'
+        uses: ./.github/actions/ci-proof-save
+        with:
+          unit: linux
+          keys: ${{ needs.plan.outputs.keys }}
+          artifacts: coverage-linux-arm64 evidence-linux
 
   # The two targets the OS jobs build but do not test — win-arm64 and linux-x64 — run the same test projects here, each on
   # a free standard hosted runner of its own architecture (bringing baseline/tests/coverage to completion). Building,
   # signing, install layouts and the release stay in the OS jobs; DENICE_EXPECT_ARCH makes ProcessArchitectureTests fail
   # unless the run truly executed on the target's CPU.
   target-tests:
-    needs: version
+    needs: [version, plan]
+    if: contains(needs.plan.outputs.run, '"target-tests"')
     strategy:
       fail-fast: false
       matrix:
-        include:
-          # Neither runner has a GPU: GpuHardware is left out, and the CEF fixtures run with software graphics.
-          - { rid: win-arm64, runner: windows-11-arm, arch: Arm64, filter: "Category!=GpuHardware" }
-          - { rid: linux-x64, runner: ubuntu-24.04, arch: X64, filter: "Category!=GpuHardware" }
+        include: ${{ fromJSON(needs.plan.outputs.matrices)['target-tests'] }}
     runs-on: ${{ matrix.runner }}
     permissions:
       contents: read
@@ -1161,14 +1372,14 @@ jobs:
             TestResults/${{ matrix.rid }}/**/coverage.cobertura.xml
             !TestResults/${{ matrix.rid }}/**/In/**
           if-no-files-found: error
-          retention-days: 30
+          retention-days: 90  # as long as a proof that records it (ci-proof-save)
       - name: Upload test evidence (coverage + test results + VSTest diagnostic logs)
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: evidence-${{ matrix.rid }}
           if-no-files-found: warn
-          retention-days: 7
+          retention-days: 90  # as long as a proof that records it (ci-proof-save)
           path: |
             TestResults/${{ matrix.rid }}/**/coverage.cobertura.xml
             TestResults/${{ matrix.rid }}/**/*.trx
@@ -1180,6 +1391,141 @@ jobs:
             tests/Denice.CrossPlatform.Tests/bin/**/software-fixture-output/**/*.json
             TestResults/${{ matrix.rid }}/**/*.dmp
             TestResults/${{ matrix.rid }}/**/Sequence_*.xml
+      - name: Save this leg's proof
+        uses: ./.github/actions/ci-proof-save
+        with:
+          unit: target-tests/${{ matrix.rid }}
+          keys: ${{ needs.plan.outputs.keys }}
+          artifacts: coverage-${{ matrix.rid }} evidence-${{ matrix.rid }}
+
+  # The Rust quality gate per OS (rust/REQUIREMENTS.md F4 F5 F7 F8: format, lint with warnings as errors, tests with
+  # coverage >= 75%, custom rules R1-R12), on its own so it no longer lengthens the OS jobs, and with a narrow proof key
+  # (the rust-gate units in the plan). A run that misses restores the target directories from the cache.
+  rust-gate:
+    needs: plan
+    if: contains(needs.plan.outputs.run, '"rust-gate"')
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.matrices)['rust-gate'] }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # The toolchains and cargo tools are reinstalled only when a pin changes (they took 3-7 minutes per OS every run).
+      - name: Cache the pinned Rust toolchains and cargo tools
+        uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          path: |
+            ~/.rustup/toolchains
+            ~/.rustup/update-hashes
+            ~/.cargo/bin
+            ~/.cargo/.crates.toml
+            ~/.cargo/.crates2.json
+          key: rust-tools-${{ runner.os }}-${{ hashFiles('rust/rust-toolchain.toml', 'rust/lints/denice_rules/rust-toolchain*') }}-llvm-cov-0.9.1-dylint-6.4.0
+      - name: Cache the Rust build outputs (incremental compile on a miss; keyed on the lock files and toolchain pins)
+        uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          path: |
+            rust/target
+            rust/lints/denice_rules/target
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: rust-target-${{ runner.os }}-${{ hashFiles('rust/Cargo.lock', 'rust/lints/denice_rules/Cargo.lock', 'rust/rust-toolchain.toml', 'rust/lints/denice_rules/rust-toolchain*') }}
+      - name: Install the pinned Rust toolchain (rust/rust-toolchain.toml) and the coverage tool
+        # The toolchain pin has ONE source, rust/rust-toolchain.toml (as global.json pins the .NET SDK): rustup reads it
+        # and installs that exact version with its components and all six targets. cargo-llvm-cov is pinned here.
+        shell: bash
+        run: |
+          cd rust && rustup toolchain install && rustc --version && cargo --version
+          cargo install cargo-llvm-cov --version 0.9.1 --locked
+          # The custom rules (dylint, pkg-697310396f74) build on their own pinned nightly with rustc-dev.
+          ( cd lints/denice_rules && rustup toolchain install )
+          cargo install cargo-dylint dylint-link --version 6.4.0 --locked
+      - name: Rust gate — format, lint (warnings are errors), tests, coverage ≥ 75%, custom rules R1-R12 (rust/REQUIREMENTS.md F4 F5 F7 F8)
+        shell: bash
+        run: eng/rust-checks.sh evidence/rust-coverage-${{ runner.os }}.lcov
+      - name: Upload the Rust gate evidence (coverage)
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: evidence-rust-${{ matrix.os }}
+          path: evidence/rust-coverage-${{ runner.os }}.lcov
+          if-no-files-found: error
+          retention-days: 90  # as long as a proof that records it (ci-proof-save)
+      - name: Learn the inputs outside rust/ that this build read (cargo dep-info, build-script env)
+        # Every file cargo's dep-info names outside rust/ (other than the Cargo registry and the pinned toolchain, which
+        # Cargo.lock and rust-toolchain.toml cover) is recorded with its git object id in the proof manifest, and every
+        # environment variable a build script reruns on, with its value: the plan reuses the proof only while each still
+        # matches. A file outside the repository that neither covers means no proof is saved, so the gate runs again.
+        id: learn
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import glob, json, os, re, subprocess
+          ws = os.path.realpath(os.environ["GITHUB_WORKSPACE"])
+          home = os.path.expanduser("~")
+          covered = [os.path.normcase(os.path.realpath(d)) for d in (
+              os.path.join(ws, "rust"),
+              os.environ.get("CARGO_HOME", os.path.join(home, ".cargo")),
+              os.environ.get("RUSTUP_HOME", os.path.join(home, ".rustup")))]
+          files, env, rustc_env, uncovered = {}, {}, set(), set()
+          for out in glob.glob("rust/**/target/**/build/*/output", recursive=True) + glob.glob("rust/target/**/build/*/output", recursive=True):
+              for line in open(out, errors="replace"):
+                  m = re.match(r"cargo::?rerun-if-env-changed=(.+)", line.strip())
+                  if m:
+                      env[m.group(1)] = os.environ.get(m.group(1), "")
+                  m = re.match(r"cargo::?rustc-env=([^=]+)=", line.strip())
+                  if m:
+                      rustc_env.add(m.group(1))
+          for dep in set(glob.glob("rust/**/target/**/*.d", recursive=True)):
+              # Cargo writes a workspace's own paths relative to that workspace (rust/ or rust/lints/denice_rules), the
+              # directory that holds the target/ this file is in.
+              unix = dep.replace(os.sep, "/")
+              base = os.path.realpath(unix[:unix.index("/target/")])
+              for line in open(dep, errors="replace"):
+                  line = line.rstrip("\n")
+                  m = re.match(r"# env-dep:([^=]+)(?:=.*)?$", line)
+                  if m:
+                      name = m.group(1)
+                      if not name.startswith("CARGO_") and name not in rustc_env:
+                          env[name] = os.environ.get(name, "")
+                      continue
+                  if line.startswith("#") or ":" not in line:
+                      continue
+                  # "<target>: <dep> <dep> ..." with spaces in paths escaped as "\ "; the target may be a Windows path.
+                  _, _, deps = line.partition(": ")
+                  for raw in re.findall(r"(?:\\ |\S)+", deps):
+                      real = os.path.realpath(os.path.join(base, raw.replace("\\ ", " ")))
+                      key = os.path.normcase(real)
+                      if any(key == c or key.startswith(c + os.sep) for c in covered):
+                          continue
+                      if key.startswith(os.path.normcase(ws) + os.sep):
+                          rel = os.path.relpath(real, ws).replace(os.sep, "/")
+                          oid = subprocess.run(["git", "rev-parse", "--verify", "--quiet", "HEAD:" + rel], capture_output=True, text=True)
+                          if oid.returncode == 0:
+                              files[rel] = oid.stdout.strip()
+                              continue
+                      # Outside the repository, or a file git does not track: nothing could key it.
+                      uncovered.add(real)
+          learned = {"files": dict(sorted(files.items())), "env": dict(sorted(env.items()))}
+          print(json.dumps(learned, indent=1))
+          for path in sorted(uncovered):
+              print(f"::warning title=Rust gate proof not saved::dep-info names {path}, which no key covers (not under rust/, the registry or the toolchain, and not a tracked file)")
+          with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+              f.write("learned=" + json.dumps(learned, separators=(",", ":")) + "\n")
+              f.write("savable=" + ("false" if uncovered else "true") + "\n")
+          PY
+      - name: Save this leg's proof
+        if: steps.learn.outputs.savable == 'true'
+        uses: ./.github/actions/ci-proof-save
+        with:
+          unit: rust-gate/${{ matrix.os }}
+          keys: ${{ needs.plan.outputs.keys }}
+          artifacts: evidence-rust-${{ matrix.os }}
+          learned: ${{ steps.learn.outputs.learned }}
 
   # Per-target coverage (decisions threshold-75-hard-gate, covered-assemblies; Tim, 2026-11-28: "75% is independently per
   # OS AND CPU ... no cross-architecture pooling"). One leg per target merges ONLY that target's reports (plus approved
@@ -1195,12 +1541,13 @@ jobs:
   # assembly (Denice.CrossPlatform.Linux.Hardware, the EGL/GLES, CUDA and GStreamer owners) is gated at 75% on linux-x64
   # only when the same-tree T4 GPU run's hardware coverage is merged; otherwise, and always on linux-arm64, NOT COUNTED.
   coverage:
-    needs: [version, macos, windows, linux, target-tests]
-    if: always() && github.event.action != 'labeled' && needs.version.result == 'success'
+    needs: [plan, macos, windows, linux, target-tests, restore]
+    # A reused test unit's reports come from the restore job.
+    if: always() && github.event.action != 'labeled' && contains(needs.plan.outputs.run, '"coverage"') && contains(fromJSON('["success","skipped"]'), needs.restore.result)
     strategy:
       fail-fast: false
       matrix:
-        target: [osx-arm64, osx-x64, win-x64, win-arm64, linux-x64, linux-arm64]
+        include: ${{ fromJSON(needs.plan.outputs.matrices).coverage }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -1244,15 +1591,20 @@ jobs:
             echo "- $TARGET: the coverage gate printed no PASS/FAIL/NOT COUNTED line (grep exited $?); its output is in the log" >> "$GITHUB_STEP_SUMMARY"
           fi
           exit "$rc"
+      - name: Save this leg's proof
+        uses: ./.github/actions/ci-proof-save
+        with:
+          unit: coverage/${{ matrix.target }}
+          keys: ${{ needs.plan.outputs.keys }}
 
   # The single check branch protection requires. It goes green only if every OS job, both target-test legs and every
   # per-target coverage leg succeeded — a skipped or failed job cannot green it.
   gate:
-    needs: [macos, windows, linux, target-tests, coverage, gpu-linux, gpu-windows]
+    needs: [plan, macos, windows, linux, target-tests, rust-gate, coverage, gpu-linux, gpu-windows]
     if: always() && github.event.action != 'labeled' && github.event_name != 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
-      - name: Assert every OS job, target-test leg and per-target coverage leg succeeded, and the stage's GPU checks
+      - name: Assert every OS job, target-test leg and per-target coverage leg succeeded (here or by a reused proof), and the stage's GPU checks
         # The staged GPU policy (Tim, 2026-11-25, branch-ci-endpoint.md): working quick tests, no GPU; fast Linux GPU;
         # dev Windows GPU; main ALL GPU. Until hardware exists (Tim, 2026-11-29: "PULL GPU tests back to only osx-arm and
         # linux-x64 until we have hardware"), a target with GPU hardware is required and a target without it is reported
@@ -1260,19 +1612,41 @@ jobs:
         # win-x64 (Tim, 2026-11-30: the Azure T4 VM, proven by dispatch runs on PR #50) is required on dev and main: the
         # gpu-windows job must succeed and report more than 0 GpuHardware tests passed. win-arm64 has no GPU hardware.
         env:
-          STAGE: ${{ (github.base_ref == 'main' || github.ref == 'refs/heads/main' || github.event.merge_group.base_ref == 'refs/heads/main') && 'main' || ((github.base_ref == 'dev' || github.ref == 'refs/heads/dev' || github.event.merge_group.base_ref == 'refs/heads/dev') && 'dev' || ((github.base_ref == 'fast' || github.ref == 'refs/heads/fast' || github.event.merge_group.base_ref == 'refs/heads/fast') && 'fast' || 'working')) }}
-          GPU_LINUX: ${{ needs.gpu-linux.result }}
-          GPU_OSX_ARM64: ${{ needs.macos.outputs.gpu_tests_osx_arm64 }}
-          GPU_WINDOWS: ${{ needs.gpu-windows.result }}
-          GPU_WIN_X64: ${{ needs.gpu-windows.outputs.gpu_tests_win_x64 }}
+          STAGE: ${{ needs.plan.outputs.stage }}
+          PLAN: ${{ needs.plan.result }}
+          # Every unit the plan considered, whether it ran here (scheduled) and its reused proof (hit), and this run's jobs.
+          UNITS: ${{ needs.plan.outputs.units }}
+          NEEDS: ${{ toJSON(needs) }}
         run: |
-          echo "macos=${{ needs.macos.result }} windows=${{ needs.windows.result }} linux=${{ needs.linux.result }} target-tests=${{ needs.target-tests.result }} coverage=${{ needs.coverage.result }} gpu-linux=$GPU_LINUX stage=$STAGE"
+          [ "$PLAN" = success ] || { echo "::error::plan did not succeed ($PLAN)"; exit 1; }
+          # A unit passes when its reused proof passed (if it has one) and its job succeeded here (if it ran here): a
+          # skipped, failed, missing or unproven unit fails by name.
+          status_of() {
+            jq -r --arg u "$1" --argjson needs "$NEEDS" '.[$u] as $x
+              | if $x == null then "it is not in the plan"
+                else [ (if $x.hit != null and $x.hit.result != "success" then "its reused proof did not pass" else empty end),
+                       (if $x.scheduled and ($needs[$x.job].result // "missing") != "success" then "\($x.job) \($needs[$x.job].result // "missing")" else empty end),
+                       (if $x.hit == null and ($x.scheduled | not) then "it neither ran nor has a proof" else empty end) ]
+                     | if length == 0 then "success" else join("; ") end end' <<< "$UNITS"
+          }
+          required="$(jq -r 'to_entries[] | select(.value.gate) | .key' <<< "$UNITS")"
+          [ -n "$required" ] || { echo "::error::the plan lists no units the gate requires"; exit 1; }
+          echo "### Units (stage $STAGE)" >> "$GITHUB_STEP_SUMMARY"
           # Each required result fails the step on its own: under `bash -e` a failure inside an && chain is ignored
           # unless the chain is the step's last command, so a chain followed by more lines would let a red job through.
-          for result in "macos=${{ needs.macos.result }}" "windows=${{ needs.windows.result }}" "linux=${{ needs.linux.result }}" \
-            "target-tests=${{ needs.target-tests.result }}" "coverage=${{ needs.coverage.result }}"; do
-            [ "${result#*=}" = success ] || { echo "::error::${result%%=*} did not succeed (${result#*=})"; exit 1; }
+          for unit in $required; do
+            status="$(status_of "$unit")"
+            from="$(jq -r --arg u "$unit" '.[$u] | if .hit != null then "reused from run \(.hit.run_id)" else "ran here" end' <<< "$UNITS")"
+            echo "$unit: $status ($from)"
+            [ "$status" = success ] || { echo "::error::$unit did not pass: $status"; exit 1; }
+            echo "- $unit: PASS ($from)" >> "$GITHUB_STEP_SUMMARY"
           done
+          GPU_LINUX="$(status_of gpu-linux)"
+          GPU_WINDOWS="$(status_of gpu-windows)"
+          # The GPU counts of a reused unit are its proof's; otherwise this run's job output.
+          count_of() { jq -r --arg u "$1" --arg o "$2" --argjson needs "$NEEDS" '.[$u] as $x | if $x == null then "" else ($x.hit.outputs[$o] // $needs[$x.job].outputs[$o] // "") end' <<< "$UNITS"; }
+          GPU_OSX_ARM64="$(count_of macos/osx-arm64 gpu_tests_osx_arm64)"
+          GPU_WIN_X64="$(count_of gpu-windows gpu_tests_win_x64)"
           pass() { echo "- $1: PASS ($2)" >> "$GITHUB_STEP_SUMMARY"; }
           # A target's GPU check counts only if it executed GpuHardware tests: its reported count is a number above 0.
           require_gpu_tests() {
@@ -1308,8 +1682,9 @@ jobs:
   # linux-x64 hardware fixtures on the hosted NVIDIA T4, on this run's own build. The gate requires it there, so a
   # failure blocks the merge and the release.
   gpu-linux:
-    needs: [version, linux-media]
-    if: github.event.action != 'labeled' && (github.base_ref == 'fast' || github.ref == 'refs/heads/fast' || github.event.merge_group.base_ref == 'refs/heads/fast' || github.base_ref == 'main' || github.ref == 'refs/heads/main' || github.event.merge_group.base_ref == 'refs/heads/main')
+    needs: [version, linux-media, plan]
+    # The plan runs it on the fast and main stages unless a passing linux-x64 GPU proof of the same source exists.
+    if: github.event.action != 'labeled' && contains(needs.plan.outputs.run, '"gpu-linux"')
     uses: ./.github/workflows/desktop-capability.yml
     permissions:
       contents: read
@@ -1341,6 +1716,31 @@ jobs:
       build_run_id: ${{ github.event_name == 'workflow_dispatch' && '0' || format('{0}', github.run_id) }}
       stage: ${{ github.event_name != 'workflow_dispatch' && ((github.base_ref == 'main' || github.ref == 'refs/heads/main' || github.event.merge_group.base_ref == 'refs/heads/main') && 'main' || 'dev') || '' }}
 
+  # The GPU stages are called workflows, so their proofs are saved here, once each passed.
+  gpu-proof-save:
+    needs: [plan, gpu-linux, gpu-windows]
+    if: always() && (needs.gpu-linux.result == 'success' || needs.gpu-windows.result == 'success')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/actions/ci-proof-save
+      - if: needs.gpu-linux.result == 'success'
+        uses: ./.github/actions/ci-proof-save
+        with:
+          unit: gpu-linux
+          keys: ${{ needs.plan.outputs.keys }}
+      - if: needs.gpu-windows.result == 'success'
+        uses: ./.github/actions/ci-proof-save
+        with:
+          unit: gpu-windows
+          keys: ${{ needs.plan.outputs.keys }}
+          outputs: '{"gpu_tests_win_x64": "${{ needs.gpu-windows.outputs.gpu_tests_win_x64 }}"}'
+
   # The Windows GPU runner is an Azure T4 VM kept deallocated (eng/windows-gpu-vm.sh). windows-start starts it before
   # the Windows GPU call (gpu-windows, or gpu-proof for a hosted-windows/hosted-both target) and windows-stop deallocates
   # it after that call whatever happens, unless another run still needs it (a job of it queued or running on the VM's
@@ -1348,8 +1748,10 @@ jobs:
   # does. Both run here, in the windows-gpu environment, because only its jobs can read the AZURE_* secrets:
   # desktop-capability.yml is called with no secrets and no id-token permission.
   windows-start:
-    needs: version
-    if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || (needs.version.result == 'success' && github.event.action != 'labeled' && (github.base_ref == 'dev' || github.ref == 'refs/heads/dev' || github.event.merge_group.base_ref == 'refs/heads/dev' || github.base_ref == 'main' || github.ref == 'refs/heads/main' || github.event.merge_group.base_ref == 'refs/heads/main')) || (github.event_name == 'pull_request' && github.event.action == 'labeled' && github.event.label.name == 'denice-first-gpu-proof' && github.event.pull_request.head.repo.full_name == github.repository && format('{0}', github.event.pull_request.number) == vars.DENICE_GPU_PROOF_PR && github.event.pull_request.head.sha == vars.DENICE_GPU_PROOF_HEAD && vars.DENICE_GPU_PROOF_BUILD_RUN != '')) }}
+    needs: [version, plan]
+    # On the dev and main stages the plan runs gpu-windows (and so boots the VM) only without a passing win-x64 GPU proof
+    # of the same source.
+    if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || (needs.version.result == 'success' && github.event.action != 'labeled' && contains(needs.plan.outputs.run, '"gpu-windows"')) || (github.event_name == 'pull_request' && github.event.action == 'labeled' && github.event.label.name == 'denice-first-gpu-proof' && github.event.pull_request.head.repo.full_name == github.repository && format('{0}', github.event.pull_request.number) == vars.DENICE_GPU_PROOF_PR && github.event.pull_request.head.sha == vars.DENICE_GPU_PROOF_HEAD && vars.DENICE_GPU_PROOF_BUILD_RUN != '')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment: windows-gpu
@@ -1409,7 +1811,8 @@ jobs:
   # "Publish pre-release"): it stays red, visible on every run, until every requirement row has proof; neither the
   # gate nor the release waits for it, because the release rows can only be proven from a published release.
   requirements:
-    if: github.event.action != 'labeled' && github.event_name != 'workflow_dispatch'
+    needs: plan
+    if: contains(needs.plan.outputs.run, '"requirements"')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1417,17 +1820,22 @@ jobs:
           fetch-depth: 0
       - name: Every loader requirement has a valid status; open ones are listed in the run summary (rust/REQUIREMENTS.md)
         run: eng/check-requirements.sh
+      - name: Save this job's proof
+        uses: ./.github/actions/ci-proof-save
+        with:
+          unit: requirements
+          keys: ${{ needs.plan.outputs.keys }}
 
   # Publishes ONE release from the six signed binaries — pre-release from dev, full release from main. Runs only
   # on a push (PRs publish nothing) and only after the gate is green (needs: gate). On macOS so it can re-verify
   # the mac codesign seals; cosign verify-blob covers all six. The assets are packaged as zips (release-zip-layout):
   # one denice-v<version>-<rid>.zip per binary plus one evidence.zip with a subdirectory per OS/platform build.
   release:
-    needs: [version, gate, macos, windows, linux]
+    needs: [version, plan, restore, gate, macos, windows, linux]
     # Every need's result is checked by name instead of by the implicit success(): that also requires every TRANSITIVE
     # need to have succeeded, and the gate's GPU needs are skipped by design on some stages (gpu-windows outside
     # dev/main), which skipped the release on the first fast push (run 46448742849) though the gate was green.
-    if: ${{ !cancelled() && github.event_name == 'push' && needs.version.result == 'success' && needs.version.outputs.ship == 'true' && needs.gate.result == 'success' && needs.macos.result == 'success' && needs.windows.result == 'success' && needs.linux.result == 'success' }}
+    if: ${{ !cancelled() && github.event_name == 'push' && needs.version.result == 'success' && needs.version.outputs.ship == 'true' && needs.gate.result == 'success' && needs.macos.result == 'success' && needs.windows.result == 'success' && needs.linux.result == 'success' && contains(fromJSON('["success","skipped"]'), needs.restore.result) }}
     runs-on: macos-latest
     permissions:
       contents: write
@@ -1528,18 +1936,19 @@ jobs:
         # release-zip-layout: the per-OS jobs already produced one denice-v<version>-<rid>.zip per platform (the install
         # layout, with versions/<version>/SHA256SUMS and its cosign bundle inside, the zip's own .zip.sha256 beside it).
         # Here: one evidence.zip organized with one subdirectory per OS/platform build. The release is built from the
-        # macos job's legs (one build per Mac CPU, each uploading evidence-macos-<rid>; the legs come from the version
-        # job's mac_matrix, their single owner), the windows job (evidence-windows) and the linux job (evidence-linux).
-        # The target-tests legs only test, so their evidence is not a build's and is not packaged. Every expected build
-        # must be present, by name.
+        # macos job's legs (one build per Mac CPU, each uploading evidence-macos-<rid>; the legs come from the plan
+        # job's units, their single owner), the windows job (evidence-windows) and the linux job (evidence-linux).
+        # The Rust gate's coverage (once in each OS build's evidence) comes from the rust-gate legs (evidence-rust-<OS>,
+        # packaged as rust-<OS>/). The target-tests legs only test, so their evidence is not a build's and is not
+        # packaged. Every expected build must be present, by name.
         env:
-          MAC_MATRIX: ${{ needs.version.outputs.mac_matrix }}
+          MAC_MATRIX: ${{ needs.plan.outputs.mac_matrix }}
         run: |
           set -euo pipefail
           rm -rf evidence-zip-root
           mac_builds="$(jq -r '.[].rid | "macos-" + .' <<< "$MAC_MATRIX")"
-          [ -n "$mac_builds" ] || { echo "::error::the version job's mac_matrix lists no macOS build: '$MAC_MATRIX'" >&2; exit 1; }
-          for build in $mac_builds windows linux; do
+          [ -n "$mac_builds" ] || { echo "::error::the version plan's mac_matrix lists no macOS build: '$MAC_MATRIX'" >&2; exit 1; }
+          for build in $mac_builds windows linux rust-macOS rust-Windows rust-Linux; do
             src="evidence-artifacts/evidence-$build"
             if [ ! -d "$src" ]; then
               echo "::error::missing $src — the release would silently omit $build from evidence.zip" >&2
