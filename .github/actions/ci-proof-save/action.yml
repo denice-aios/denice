@@ -1,0 +1,59 @@
+name: Save the proof of a passing CI run
+description: >
+  Saves proof-<tree> for a run whose gate passed: every target's coverage reports (TestResults/<rid>/, laid out as
+  the coverage job reads them) and ci-proof/manifest.json (the tree, this run, its checkout commit and every job result
+  and output the gate reads). A later run of the same tree finds it with .github/actions/ci-proof-lookup.
+inputs:
+  tree:
+    description: The source tree the proof job computed for this run.
+    required: true
+  needs:
+    description: toJSON(needs) of the calling job (the job results and outputs to record).
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Require this checkout to be the tree the run looked up
+      shell: bash
+      env:
+        TREE: ${{ inputs.tree }}
+      run: |
+        set -euo pipefail
+        actual="$(git rev-parse 'HEAD^{tree}')"
+        [ "$actual" = "$TREE" ] || { echo "::error::this checkout's tree $actual is not the run's tree '$TREE'"; exit 1; }
+    - name: Obtain every target's coverage reports from this run
+      uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      with:
+        pattern: coverage-*
+        path: ${{ runner.temp }}/ci-proof-coverage
+    - name: Lay out the proof and write its manifest
+      shell: bash
+      env:
+        TREE: ${{ inputs.tree }}
+        NEEDS: ${{ inputs.needs }}
+      run: |
+        set -euo pipefail
+        stage="$RUNNER_TEMP/ci-proof-stage"
+        rm -rf "$stage" && mkdir -p "$stage/TestResults" "$stage/ci-proof"
+        targets=()
+        for dir in "$RUNNER_TEMP"/ci-proof-coverage/coverage-*/; do
+          [ -d "$dir" ] || continue
+          target="$(basename "$dir")"; target="${target#coverage-}"
+          mv "$dir" "$stage/TestResults/$target"
+          targets+=("$target")
+        done
+        [ "${#targets[@]}" -gt 0 ] || { echo "::error::this run uploaded no coverage-<rid> artifacts"; exit 1; }
+        jq -n --arg tree "$TREE" --arg run "$GITHUB_RUN_ID" --arg attempt "$GITHUB_RUN_ATTEMPT" --arg event "$GITHUB_EVENT_NAME" \
+          --arg ref "$GITHUB_REF" --arg checkout "$(git rev-parse HEAD)" --arg created "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+          --argjson needs "$NEEDS" --args '{tree: $tree, run_id: $run, run_attempt: $attempt, event: $event, ref: $ref,
+            checkout_sha: $checkout, created: $created, coverage_targets: $ARGS.positional, jobs: ($needs | del(.proof))}' \
+          "${targets[@]}" > "$stage/ci-proof/manifest.json"
+        cat "$stage/ci-proof/manifest.json"
+    - name: Upload proof-${{ inputs.tree }}
+      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      with:
+        name: proof-${{ inputs.tree }}
+        path: ${{ runner.temp }}/ci-proof-stage/
+        if-no-files-found: error
+        overwrite: true
+        retention-days: 30

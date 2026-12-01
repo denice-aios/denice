@@ -27,6 +27,13 @@ name: CI
 #
 # The .NET SDK version is read straight from global.json (dotnet-install --jsonfile) so the pin has ONE source (pin-sdk-10.0.100-ga, moved to the current patch after the macOS 26 upgrade); installed with Microsoft's official dotnet-install script,
 # the same script used locally. Every third-party action is pinned by immutable commit id (pin-actions-by-commit-id).
+#
+# Build proof reuse (Tim, 2026-11-30: "WE need to capture the passing build and have the build step CHECK and rerun if
+# needed"): a run whose gate passes saves proof-<tree> (proof-save, .github/actions/ci-proof-save), keyed by the git tree
+# of the code it built. The first job of every run (proof, .github/actions/ci-proof-lookup) looks for that proof from a
+# successful ci.yml run; when it is found and complete, the build and test jobs (CI_PROOF_JOBS) skip, coverage is gated
+# again on the proof's reports, and the gate requires the proof's recorded results in place of theirs. Otherwise the run
+# builds and tests everything itself. A push to fast, dev or main never reuses: it signs and publishes from its own build.
 
 on:
   # Pull requests into every policy branch get CI (working: ordinary checks; fast/dev/main: their GPU stages). Pushes to
@@ -72,8 +79,37 @@ env:
   # every CI test run keeps (Directory.Build.props, VSTestDiag). A module it skips is flushed at process exit instead,
   # racing the collector's read of the same file.
   COVERLET_DATACOLLECTOR_INPROC_EXCEPTIONLOG_ENABLED: 1
+  # The jobs a reused proof stands in for (see "Build proof reuse" above): each skips when the proof job reuses a passing
+  # run of this exact source tree, and the gate then requires that run's recorded result for it.
+  CI_PROOF_JOBS: macos windows linux target-tests
 
 jobs:
+  # Build proof reuse: computes this checkout's source tree and looks for a passing run of it (see the header).
+  proof:
+    if: github.event.action != 'labeled' && github.event_name != 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read              # artifact lookup and download across runs
+    outputs:
+      tree: ${{ steps.lookup.outputs.tree }}
+      reuse: ${{ steps.lookup.outputs.reuse }}
+      run_id: ${{ steps.lookup.outputs.run_id }}
+      jobs: ${{ steps.lookup.outputs.jobs }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/actions/ci-proof-lookup
+      - id: lookup
+        uses: ./.github/actions/ci-proof-lookup
+        with:
+          # A push to fast, dev or main signs and publishes, so it always builds in its own run.
+          allow-reuse: ${{ github.event_name != 'push' || github.ref == 'refs/heads/working' }}
+          required-jobs: ${{ env.CI_PROOF_JOBS }} coverage gate
+          github-token: ${{ github.token }}
+
   version:
     if: github.event.action != 'labeled' && github.event_name != 'workflow_dispatch'
     runs-on: ubuntu-latest
@@ -143,7 +179,8 @@ jobs:
           retention-days: 30   # a few hundred bytes; a GPU run for this head may be approved days later
 
   macos:
-    needs: version
+    needs: [version, proof]
+    if: needs.proof.outputs.reuse != 'true'
     # One shared job, native on each Mac CPU (75% per OS and CPU target, no pooling): osx-arm64 on Apple Silicon,
     # osx-x64 on Intel. Steps that cross-build, sign or ship both RIDs run once, on the osx-arm64 leg.
     strategy:
@@ -510,7 +547,8 @@ jobs:
           retention-days: 7
 
   windows:
-    needs: version
+    needs: [version, proof]
+    if: needs.proof.outputs.reuse != 'true'
     runs-on: windows-latest
     permissions:
       contents: read
@@ -932,7 +970,8 @@ jobs:
           retention-days: 30   # a few hundred bytes; the Linux GPU run checks it against its build run
 
   linux:
-    needs: [version, linux-media]
+    needs: [version, linux-media, proof]
+    if: needs.proof.outputs.reuse != 'true'
     runs-on: ubuntu-24.04-arm
     permissions:
       contents: read
@@ -1112,7 +1151,8 @@ jobs:
   # signing, install layouts and the release stay in the OS jobs; DENICE_EXPECT_ARCH makes ProcessArchitectureTests fail
   # unless the run truly executed on the target's CPU.
   target-tests:
-    needs: version
+    needs: [version, proof]
+    if: needs.proof.outputs.reuse != 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -1171,7 +1211,7 @@ jobs:
   # assembly (Denice.CrossPlatform.Linux.Hardware, the EGL/GLES, CUDA and GStreamer owners) is gated at 75% on linux-x64
   # only when the same-tree T4 GPU run's hardware coverage is merged; otherwise, and always on linux-arm64, NOT COUNTED.
   coverage:
-    needs: [version, macos, windows, linux, target-tests]
+    needs: [version, macos, windows, linux, target-tests, proof]
     if: always() && github.event.action != 'labeled' && needs.version.result == 'success'
     strategy:
       fail-fast: false
@@ -1190,8 +1230,12 @@ jobs:
         continue-on-error: true
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          name: coverage-${{ matrix.target }}
-          path: TestResults/${{ matrix.target }}
+          # A reused run's reports come from its proof, which holds TestResults/<rid>/ for every target (the gate step
+          # reads only this target's).
+          name: ${{ needs.proof.outputs.reuse == 'true' && format('proof-{0}', needs.proof.outputs.tree) || format('coverage-{0}', matrix.target) }}
+          path: ${{ needs.proof.outputs.reuse == 'true' && '.' || format('TestResults/{0}', matrix.target) }}
+          run-id: ${{ needs.proof.outputs.reuse == 'true' && needs.proof.outputs.run_id || github.run_id }}
+          github-token: ${{ needs.proof.outputs.reuse == 'true' && github.token || '' }}
       - name: Report a target whose tests produced no coverage
         if: steps.ordinary.outcome != 'success'
         run: |
@@ -1224,7 +1268,7 @@ jobs:
   # The single check branch protection requires. It goes green only if every OS job, both target-test legs and every
   # per-target coverage leg succeeded — a skipped or failed job cannot green it.
   gate:
-    needs: [macos, windows, linux, target-tests, coverage, gpu-linux, gpu-windows]
+    needs: [proof, macos, windows, linux, target-tests, coverage, gpu-linux, gpu-windows]
     if: always() && github.event.action != 'labeled' && github.event_name != 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
@@ -1238,15 +1282,28 @@ jobs:
         env:
           STAGE: ${{ (github.base_ref == 'main' || github.ref == 'refs/heads/main' || github.event.merge_group.base_ref == 'refs/heads/main') && 'main' || ((github.base_ref == 'dev' || github.ref == 'refs/heads/dev' || github.event.merge_group.base_ref == 'refs/heads/dev') && 'dev' || ((github.base_ref == 'fast' || github.ref == 'refs/heads/fast' || github.event.merge_group.base_ref == 'refs/heads/fast') && 'fast' || 'working')) }}
           GPU_LINUX: ${{ needs.gpu-linux.result }}
-          GPU_OSX_ARM64: ${{ needs.macos.outputs.gpu_tests_osx_arm64 }}
           GPU_WINDOWS: ${{ needs.gpu-windows.result }}
           GPU_WIN_X64: ${{ needs.gpu-windows.outputs.gpu_tests_win_x64 }}
+          # This run's job results; when the proof job reused a passing run of this exact source tree, the CI_PROOF_JOBS
+          # results (and the osx-arm64 GPU count) are that run's recorded ones. proof and coverage are always this run's.
+          NEEDS: ${{ toJSON(needs) }}
+          REUSE: ${{ needs.proof.outputs.reuse }}
+          PROOF_JOBS: ${{ needs.proof.outputs.jobs }}
+          PROOF_RUN: ${{ needs.proof.outputs.run_id }}
         run: |
-          echo "macos=${{ needs.macos.result }} windows=${{ needs.windows.result }} linux=${{ needs.linux.result }} target-tests=${{ needs.target-tests.result }} coverage=${{ needs.coverage.result }} gpu-linux=$GPU_LINUX stage=$STAGE"
+          built="$NEEDS"
+          if [ "$REUSE" = true ]; then
+            built="$PROOF_JOBS"
+            echo "Build and test results reused from run $PROOF_RUN (the same source tree); coverage was gated again in this run." | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+          result_of() { jq -r --arg j "$2" '.[$j].result // "missing"' <<< "$1"; }
+          set -- "proof=$(result_of "$NEEDS" proof)" "coverage=$(result_of "$NEEDS" coverage)"
+          for job in $CI_PROOF_JOBS; do set -- "$@" "$job=$(result_of "$built" "$job")"; done
+          GPU_OSX_ARM64="$(jq -r '.macos.outputs.gpu_tests_osx_arm64 // ""' <<< "$built")"
+          echo "$* gpu-linux=$GPU_LINUX stage=$STAGE"
           # Each required result fails the step on its own: under `bash -e` a failure inside an && chain is ignored
           # unless the chain is the step's last command, so a chain followed by more lines would let a red job through.
-          for result in "macos=${{ needs.macos.result }}" "windows=${{ needs.windows.result }}" "linux=${{ needs.linux.result }}" \
-            "target-tests=${{ needs.target-tests.result }}" "coverage=${{ needs.coverage.result }}"; do
+          for result in "$@"; do
             [ "${result#*=}" = success ] || { echo "::error::${result%%=*} did not succeed (${result#*=})"; exit 1; }
           done
           pass() { echo "- $1: PASS ($2)" >> "$GITHUB_STEP_SUMMARY"; }
@@ -1278,6 +1335,25 @@ jobs:
               *) not_run "$t" ;;
             esac
           done
+
+  # Build proof reuse: a run that built and tested itself and whose gate passed saves proof-<tree> for later runs of the
+  # same source tree (see the header). A run that reused a proof saves none: the proof stays the run that built.
+  proof-save:
+    needs: [proof, gate, macos, windows, linux, target-tests, coverage]
+    if: always() && needs.gate.result == 'success' && needs.proof.result == 'success' && needs.proof.outputs.reuse == 'false'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/actions/ci-proof-save
+      - uses: ./.github/actions/ci-proof-save
+        with:
+          tree: ${{ needs.proof.outputs.tree }}
+          needs: ${{ toJSON(needs) }}
 
   # The Linux GPU check of the fast and main stages (Tim, 2026-11-29: "fast | Internal releases | Linux GPU tests",
   # spend approved; main is ALL GPU): every pull request into fast or main and every push to fast or main runs the

@@ -1,0 +1,102 @@
+name: Look up a passing CI run of this exact source tree
+description: >
+  Computes the git tree of the checked-out commit and looks for an unexpired proof-<tree> artifact saved by a
+  successful ci.yml run of this repository (.github/actions/ci-proof-save). It is reused only when the producing run
+  completed with success, its checkout commit has this tree and descends from the run's own head, its manifest records
+  every required job as passed, and every target's coverage reports are in it. Anything else (no proof, expired,
+  unreadable, incomplete, or reuse not allowed) answers reuse=false, and the run builds and tests everything itself.
+inputs:
+  allow-reuse:
+    description: "'true' to look for a proof; anything else always builds (a push that signs and publishes)."
+    required: true
+  required-jobs:
+    description: Space-separated job names the proof's manifest must record as success.
+    required: true
+  github-token:
+    description: Token with actions:read.
+    required: true
+outputs:
+  tree:
+    description: The git tree of the checked-out commit.
+    value: ${{ steps.lookup.outputs.tree }}
+  reuse:
+    description: "'true' when a passing run of this tree is reused, else 'false'."
+    value: ${{ steps.lookup.outputs.reuse }}
+  run_id:
+    description: The reused run (empty when not reused).
+    value: ${{ steps.lookup.outputs.run_id }}
+  jobs:
+    description: The reused run's recorded job results and outputs as compact JSON ({} when not reused).
+    value: ${{ steps.lookup.outputs.jobs }}
+runs:
+  using: composite
+  steps:
+    - id: lookup
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.github-token }}
+        REPOSITORY: ${{ github.repository }}
+        REPOSITORY_ID: ${{ github.repository_id }}
+        ALLOW_REUSE: ${{ inputs.allow-reuse }}
+        REQUIRED_JOBS: ${{ inputs.required-jobs }}
+      run: |
+        set -euo pipefail
+        tree="$(git rev-parse 'HEAD^{tree}')"
+        [[ $tree =~ ^[0-9a-f]{40}$ ]] || { echo "::error::git rev-parse gave no tree for HEAD ('$tree')"; exit 1; }
+        echo "tree=$tree" >> "$GITHUB_OUTPUT"
+        name="proof-$tree"
+        work="$RUNNER_TEMP/ci-proof-lookup"
+        rm -rf "$work" && mkdir -p "$work"
+
+        build_here() {
+          { echo "reuse=false"; echo "run_id="; echo "jobs={}"; } >> "$GITHUB_OUTPUT"
+          echo "::notice title=Full build::$1"
+          echo "Full build and tests for source tree \`$tree\`: $1" >> "$GITHUB_STEP_SUMMARY"
+          exit 0
+        }
+        reject() { echo "run $1: not reused: $2"; return 1; }
+
+        # Every check returns non-zero with its reason; nothing here may let an unproven run through.
+        acceptable() {
+          local run=$1 dir="$work/$1"
+          # The proof is uploaded right after the gate passes, so its run may still be finishing: wait for it, up to one
+          # deadline shared by every candidate (the lookup never outlasts its job's timeout).
+          until gh api "repos/$REPOSITORY/actions/runs/$run" > "$work/run-$run.json" && jq -e '.status == "completed"' "$work/run-$run.json" > /dev/null; do
+            (( SECONDS < deadline )) || { reject "$run" "it had not completed (or could not be read) by the lookup's 5-minute deadline"; return 1; }
+            sleep 30
+          done
+          jq -e --arg r "$REPOSITORY" '.path == ".github/workflows/ci.yml" and .conclusion == "success" and .repository.full_name == $r and .head_repository.full_name == $r' \
+            "$work/run-$run.json" > /dev/null || { reject "$run" "not a successful ci.yml run of $REPOSITORY ($(jq -r '"\(.path) \(.conclusion)"' "$work/run-$run.json"))"; return 1; }
+          gh run download "$run" --repo "$REPOSITORY" -n "$name" -D "$dir" || { reject "$run" "its $name artifact could not be downloaded"; return 1; }
+          local manifest="$dir/ci-proof/manifest.json"
+          jq -e --arg t "$tree" --arg run "$run" '.tree == $t and (.run_id | tostring) == $run' "$manifest" > /dev/null || { reject "$run" "its manifest is missing or names another tree or run"; return 1; }
+          for job in $REQUIRED_JOBS; do
+            jq -e --arg j "$job" '.jobs[$j].result == "success"' "$manifest" > /dev/null || { reject "$run" "its manifest does not record $job as passed"; return 1; }
+          done
+          # The checkout commit must have this tree and be the run's head (push, merge group) or its merge commit (pull request).
+          local checkout head
+          checkout="$(jq -r .checkout_sha "$manifest")"
+          head="$(jq -r .head_sha "$work/run-$run.json")"
+          gh api "repos/$REPOSITORY/git/commits/$checkout" > "$work/commit-$run.json" || { reject "$run" "its checkout commit '$checkout' could not be read"; return 1; }
+          jq -e --arg t "$tree" --arg c "$checkout" --arg h "$head" '.sha == $c and .tree.sha == $t and ($c == $h or ([.parents[].sha] | index($h) != null))' \
+            "$work/commit-$run.json" > /dev/null || { reject "$run" "its checkout commit $checkout is not tree $tree at the run's head $head"; return 1; }
+          jq -e '.coverage_targets | length > 0' "$manifest" > /dev/null || { reject "$run" "its manifest lists no coverage targets"; return 1; }
+          for target in $(jq -r '.coverage_targets[]' "$manifest"); do
+            [ -n "$(find "$dir/TestResults/$target" -name coverage.cobertura.xml -print -quit 2> /dev/null)" ] || { reject "$run" "it holds no $target coverage report"; return 1; }
+          done
+        }
+
+        deadline=$(( SECONDS + 300 ))
+        [ "$ALLOW_REUSE" = true ] || build_here "a push to $GITHUB_REF signs and publishes, so it always builds and tests in its own run"
+        gh api "repos/$REPOSITORY/actions/artifacts?name=$name&per_page=100" > "$work/artifacts.json" || build_here "the artifacts API did not answer for $name"
+        for run in $(jq -r --argjson repo "$REPOSITORY_ID" --argjson self "$GITHUB_RUN_ID" '.artifacts
+                       | map(select(.expired == false and .workflow_run.head_repository_id == $repo and .workflow_run.id != $self))
+                       | sort_by(.created_at) | reverse | .[].workflow_run.id' "$work/artifacts.json"); do
+          if acceptable "$run"; then
+            { echo "reuse=true"; echo "run_id=$run"; echo "jobs=$(jq -c '.jobs' "$work/$run/ci-proof/manifest.json")"; } >> "$GITHUB_OUTPUT"
+            echo "::notice title=Build reused::run $run passed on this exact source tree; the build and test jobs skip and the gate uses its results"
+            echo "Reusing run [$run](https://github.com/$REPOSITORY/actions/runs/$run): it passed on this exact source tree \`$tree\`. The build and test jobs skip; coverage is gated again here on its reports; the gate requires its recorded results." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+        done
+        build_here "no unexpired, complete proof from a successful run of this exact tree"
