@@ -620,6 +620,29 @@ public sealed class WindowsBrowserAudioTests
     }
 
     [Fact]
+    public void AFullDeviceBufferIsWaitedOnAndPlaybackResumesWhenItDrains()
+    {
+        // The device stops playing but keeps signalling its period, so every wake finds the buffer full: the output asks
+        // for no buffer (more than the free part is AUDCLNT_E_BUFFER_TOO_LARGE, a stream failure that would reopen it)
+        // and reports nothing, then writes again once the device drains.
+        using var client = new FakeAudioClient(_clock);
+        var enumerator = new FakeEnumerator { Default = flow => new FakeEndpoint("{default}", flow, client) };
+        var render = new ConstantRender(0.5f, 0.5f);
+        using var output = new WasapiMixerOutput(() => enumerator);
+        output.Start(render, _clock);
+
+        client.Stalled = true;
+        WaitUntil(() => client.FullPolls >= 3, "the output never woke to a full device buffer");
+        int writtenWhileStalled = client.Written.Length;
+
+        client.Stalled = false;
+        WaitUntil(() => client.Written.Length > writtenWhileStalled, "the output did not resume once the device drained");
+        Assert.Equal(0, output.Reopened);
+        Assert.Null(render.Failures.First);
+        output.Stop();
+    }
+
+    [Fact]
     public void TheOutputReopensOnANewDefaultRenderEndpoint()
     {
         var clients = new List<FakeAudioClient>();

@@ -211,9 +211,12 @@ internal sealed partial class WasapiMixerOutput : IMixerOutput
         }
     }
 
+    // Stop is seen in one place only, right after the wait it wakes: Stop sets the stopping flag and then the event, so a
+    // Stop that lands while a cycle is being filled or a stream reopened is seen on the very next wait, which returns at
+    // once. A second check at the top of the loop would only split the same exit between two places by thread timing.
     private void RenderUntilStopped(IMMDeviceEnumerator enumerator, ref Stream? stream)
     {
-        while (!_stopping)
+        while (true)
         {
             bool signalled = _wake.WaitOne(RetryMilliseconds);
             if (_stopping)

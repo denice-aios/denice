@@ -8,7 +8,8 @@ namespace Denice.CrossPlatform.Tests;
 /// <summary>
 /// A managed shared-mode IAudioClient and IAudioRenderClient standing in for a device: while started it consumes one
 /// 5 ms period (240 frames) of padding and signals its event every 5 ms of the injected clock, and it keeps every frame
-/// written to it.
+/// written to it. As WASAPI's does, its GetBuffer refuses more frames than the buffer has free. A stalled device keeps
+/// signalling but plays nothing, so its buffer stays full.
 /// </summary>
 /// <param name="clock">The injected clock of the device's period.</param>
 [GeneratedComClass]
@@ -24,6 +25,8 @@ internal sealed partial class FakeAudioClient(TimeProvider clock) : IAudioClient
     private BorrowedEvent? _event;
     private CancellationTokenSource? _ticks;
     private int _padding;
+    private int _fullPolls;
+    private volatile bool _stalled;
 
     /// <summary>Gets the AUDCLNT_SHAREMODE Initialize received.</summary>
     internal int ShareMode { get; private set; } = -1;
@@ -39,6 +42,16 @@ internal sealed partial class FakeAudioClient(TimeProvider clock) : IAudioClient
 
     /// <summary>Gets or sets the HRESULT GetCurrentPadding returns; anything but S_OK stands for a lost device.</summary>
     internal int PaddingStatus { get; set; }
+
+    /// <summary>Gets or sets a value indicating whether the device has stopped playing while it still signals its period.</summary>
+    internal bool Stalled
+    {
+        get => _stalled;
+        set => _stalled = value;
+    }
+
+    /// <summary>Gets the GetCurrentPadding calls that found the buffer full.</summary>
+    internal int FullPolls => Volatile.Read(ref _fullPolls);
 
     /// <summary>Gets the frames released with AUDCLNT_BUFFERFLAGS_SILENT.</summary>
     internal long SilentFrames { get; private set; }
@@ -88,6 +101,11 @@ internal sealed partial class FakeAudioClient(TimeProvider clock) : IAudioClient
     public int GetCurrentPadding(out uint frames)
     {
         frames = (uint)Volatile.Read(ref _padding);
+        if (frames >= BufferFrames)
+        {
+            _ = Interlocked.Increment(ref _fullPolls);
+        }
+
         return PaddingStatus;
     }
 
@@ -145,7 +163,7 @@ internal sealed partial class FakeAudioClient(TimeProvider clock) : IAudioClient
     public int GetBuffer(uint frames, out nint data)
     {
         data = _buffer;
-        return frames <= BufferFrames ? ComNative.Ok : unchecked((int)0x88890006);
+        return frames <= BufferFrames - (uint)Volatile.Read(ref _padding) ? ComNative.Ok : unchecked((int)0x88890006);
     }
 
     /// <inheritdoc />
@@ -190,8 +208,12 @@ internal sealed partial class FakeAudioClient(TimeProvider clock) : IAudioClient
                 return;
             }
 
-            int padding = Volatile.Read(ref _padding);
-            _ = Interlocked.Add(ref _padding, -Math.Min(padding, 240));
+            if (!_stalled)
+            {
+                int padding = Volatile.Read(ref _padding);
+                _ = Interlocked.Add(ref _padding, -Math.Min(padding, 240));
+            }
+
             _event?.Set();
         }
     }
