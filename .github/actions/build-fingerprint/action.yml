@@ -6,7 +6,8 @@ description: >-
   compares it with the same RID's manifest from the last successful push run on the comparison branch: the pull
   request's base branch, a merge group's target branch, or a push's own branch. Says per assembly "identical",
   "version/signature-only difference" or "real change", and per test project whether its results would be reusable.
-  REPORT ONLY: nothing is skipped, reused or failed because of it. Run it right after the build, before anything else
+  The report is REPORT ONLY: nothing is skipped, reused or failed because of it; ./.github/actions/ci-test-reuse reuses
+  test results from the manifest. Run it right after the build, before anything else
   writes into bin/. Needs .NET on PATH and `actions: read`.
 inputs:
   rid:
@@ -15,6 +16,10 @@ inputs:
   version:
     description: This run's build version (needs.version.outputs.version), recorded in the manifest.
     required: true
+outputs:
+  manifest:
+    description: The path of this build's manifest (what ./.github/actions/ci-test-reuse keys test results on).
+    value: ${{ runner.temp }}/build-fingerprint/build-fingerprint-${{ inputs.rid }}.json
 runs:
   using: composite
   steps:

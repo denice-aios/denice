@@ -1,0 +1,100 @@
+name: Reuse test results by build output (layer 4 of #83)
+description: >
+  Run after the build and its fingerprint, before the leg's tests. Keys every test project on what its run loads from
+  this build (eng/fingerprint/fingerprint.cs test-outputs: its bin/ folder with versions and signatures normalized away),
+  the leg's job definition, matrix and test filter, the runner image and the repository files outside the compiled
+  sources (the plan job's test_inputs). A project with a passing proof for its key (the plan job's lookup,
+  .github/actions/ci-proof-plan/proofs.py) is reused: its results (TRX, coverage) are restored to
+  TestResults/<rid>/<project>/, its always-run classes run against this build, and the leg's `dotnet test` runs the
+  `solution` output, which leaves it out. Save the projects that ran with ./.github/actions/ci-test-reuse/save.
+inputs:
+  unit:
+    description: The leg's unit id in the plan (macos/osx-arm64, windows, linux, target-tests/win-arm64, ...).
+    required: true
+  job:
+    description: The leg's job id.
+    required: true
+  rid:
+    description: The RID the leg tests (DENICE_COVERAGE_TARGET).
+    required: true
+  matrix:
+    description: The leg's matrix values (toJSON(matrix); null for a job without a matrix).
+    required: true
+  filter:
+    description: The leg's test filter (empty for none).
+    required: false
+    default: ''
+  manifest:
+    description: The build-fingerprint manifest of this build (the build-fingerprint action's `manifest` output).
+    required: true
+  test-inputs:
+    description: The plan job's test_inputs output.
+    required: true
+  github-token:
+    description: Token with actions:read.
+    required: true
+outputs:
+  run:
+    description: "'true' when at least one test project runs in full here."
+    value: ${{ steps.reuse.outputs.run }}
+  solution:
+    description: What the leg's `dotnet test` runs (Denice.sln, or a solution filter without the reused test projects).
+    value: ${{ steps.reuse.outputs.solution }}
+  keys:
+    description: JSON object, test unit id -> proof key, for the projects that run here.
+    value: ${{ steps.reuse.outputs.keys }}
+  save:
+    description: JSON list of {unit, files} for the projects that run here (the save action's input).
+    value: ${{ steps.reuse.outputs.save }}
+runs:
+  using: composite
+  steps:
+    - name: Hash each test project's build output
+      shell: bash
+      env:
+        MANIFEST: ${{ inputs.manifest }}
+      run: |
+        mkdir -p "$RUNNER_TEMP/ci-test-reuse"
+        dotnet run eng/fingerprint/fingerprint.cs -- test-outputs "$MANIFEST" > "$RUNNER_TEMP/ci-test-reuse/outputs.json"
+        cat "$RUNNER_TEMP/ci-test-reuse/outputs.json"
+    - name: Look up each test project's proof and restore the reused results
+      id: reuse
+      shell: bash
+      env:
+        PYTHON: ${{ runner.os == 'Windows' && 'python' || 'python3' }}  # Windows images name it python
+        GH_TOKEN: ${{ inputs.github-token }}
+        UNIT: ${{ inputs.unit }}
+        JOB: ${{ inputs.job }}
+        RID: ${{ inputs.rid }}
+        MATRIX: ${{ inputs.matrix }}
+        FILTER: ${{ inputs.filter }}
+        TEST_INPUTS: ${{ inputs.test-inputs }}
+        WORKFLOW: .github/workflows/ci.yml
+        OUTPUTS: ${{ runner.temp }}/ci-test-reuse/outputs.json
+      run: |
+        set -euo pipefail
+        "$PYTHON" -I "$GITHUB_ACTION_PATH/reuse.py"
+    - name: Run the always-run classes of the reused test projects against this build
+      if: steps.reuse.outputs.always != '[]'
+      shell: bash
+      env:
+        PYTHON: ${{ runner.os == 'Windows' && 'python' || 'python3' }}  # Windows images name it python
+        ALWAYS: ${{ steps.reuse.outputs.always }}
+        RID: ${{ inputs.rid }}
+        FILTER: ${{ inputs.filter }}
+        DENICE_COVERAGE_TARGET: ${{ inputs.rid }}
+      run: |
+        set -euo pipefail
+        # One line per reused project: its .csproj, its name, and its always-run filter (the leg's filter and the classes).
+        "$PYTHON" -I -c '
+        import json, os
+        for a in json.loads(os.environ["ALWAYS"]):
+            classes = "|".join("FullyQualifiedName~" + c + "." for c in a["classes"])
+            leg = os.environ["FILTER"]
+            print(a["project"], a["name"], "(" + leg + ")&(" + classes + ")" if leg else classes, sep="\t")
+        ' | while IFS=$'\t' read -r project name filter; do
+          filter="${filter%$'\r'}"  # Python on Windows ends its lines with CRLF
+          # A results directory of its own: the coverage gate merges it with the reused project's report.
+          dotnet test "$project" -c Release $AG --no-build --filter "$filter" \
+            --results-directory "TestResults/$RID/$name.always" --logger "trx;LogFileName=$name.always.trx"
+        done
