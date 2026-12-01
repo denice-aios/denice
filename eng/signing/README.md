@@ -19,7 +19,11 @@ Signing material and config for Denice builds.
 
 **These keys are UNTRUSTED, developer-only, and never committed.** They exist to rehearse the signing
 pipeline locally. Real release keys live only in GitHub secrets. A build with no keys is simply unsigned;
-CI sets `DENICE_REQUIRE_SIGNED=true` so a missing key fails the build instead of shipping unsigned.
+a build with only the public key (`denice-strongname.publickey` plus its binary form `denice-strongname-public.snk`)
+is public-signed: the signed assembly identity with an empty signature. CI restores the public key on every build
+(`eng/ci-restore-signing-key.sh public`, which sets `DENICE_REQUIRE_PUBLIC_KEY=true`) and the private key on push
+builds only (`eng/ci-restore-signing-key.sh private`, which sets `DENICE_REQUIRE_SIGNED=true`), so a missing key
+fails the build instead of building without the identity or shipping unsigned.
 
 ## Generate them
 ```sh
