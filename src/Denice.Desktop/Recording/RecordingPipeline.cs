@@ -181,6 +181,25 @@ internal sealed partial class RecordingPipeline
     }
 
     /// <summary>
+    /// Submits what the audio track's input accepts, then reports whether the encoder takes a frame now. A muxer that
+    /// interleaves the tracks (Linux mp4mux) takes video only as far as the audio reaches, so a caller that waits for the
+    /// encoder must keep the audio moving, as <see cref="RecordFrame"/> does before it submits.
+    /// </summary>
+    /// <returns><see langword="true"/> when the recording takes frames and the encoder is ready for one.</returns>
+    /// <exception cref="RecordingException">The encoder failed.</exception>
+    internal bool IsReadyForFrame()
+    {
+        if (!CanRecord)
+        {
+            return false;
+        }
+
+        RequireThread();
+        _audio!.Drain();
+        return IsReady(_encoder!);
+    }
+
+    /// <summary>
     /// Stops the recording taking frames and audio when the run's frames end, before the browser closes. A recording whose
     /// encoder accepted no frame is cancelled and released: a recording-start failure.
     /// </summary>
@@ -239,9 +258,11 @@ internal sealed partial class RecordingPipeline
                 return;
             }
 
+            // The audio track is extended to the end of the last frame before the held frames drain, and keeps draining
+            // while they wait: a muxer that interleaves the tracks (Linux mp4mux) takes video only as far as audio reaches.
+            _audio!.AdvanceSilenceTo(RecordingAudioTimeline.FrameSamplePosition(_lastRequestedFrame + 1, Fps));
             DrainHeldFrames(encoder);
             encoder.EndVideo();
-            _audio!.AdvanceSilenceTo(RecordingAudioTimeline.FrameSamplePosition(_lastRequestedFrame + 1, Fps));
             _audio.Finish();
 
             // The synchronous native finalization runs off the recording's thread, bounded by one timeout.
@@ -353,6 +374,7 @@ internal sealed partial class RecordingPipeline
         {
             while (!FillHeldFrames(encoder, _lastRequestedFrame + 1))
             {
+                _audio!.Drain();
                 TimeSpan elapsed = Clock.GetElapsedTime(started);
                 if (elapsed > HeldFrameDrainTimeout)
                 {

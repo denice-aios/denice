@@ -1609,7 +1609,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPOSITORY: ${{ github.repository }}
         run: eng/find-hardware-coverage.sh "${{ matrix.target }}" "$(git rev-parse 'HEAD^{tree}')" "$RUNNER_TEMP/hardware"
-      - name: Gate ${{ matrix.target }} (aggregate, Linux and osx-x64 75%, osx-arm64 65.39%, Windows 74.96% or 75% on win-x64 with GPU coverage, macOS hardware 75% on osx-arm64, Windows and Linux hardware 75% on win-x64 and linux-x64 with GPU coverage; PASS / FAIL)
+      - name: Gate ${{ matrix.target }} (aggregate, Linux and osx-x64 75%, osx-arm64 65.39%, Windows 74.96% or 75% on win-x64 with GPU coverage, macOS hardware 75% on osx-arm64, Windows and Linux hardware 75% on win-x64 and linux-x64 with GPU coverage (Linux.Native 52.21%); PASS / FAIL)
         if: steps.ordinary.outcome == 'success'
         env:
           TARGET: ${{ matrix.target }}

@@ -20,6 +20,9 @@ namespace Denice.CrossPlatform.Tests;
 [Collection(CefFixtures.Name)]
 public sealed partial class DesktopGpuTests
 {
+    // Fails at random on win-arm64 (refcount 2, expected 1); still runs and gates (Tim: "IF it randomly FAILS it get's the tag.").
+    private const string AllocatorCleanupRandomRefCount = "issue #100 random refcount on win-arm64 https://github.com/denice-aios/denice/issues/100";
+
     private readonly ITestOutputHelper _output;
 
     /// <summary>Initializes a new instance of the <see cref="DesktopGpuTests"/> class.</summary>
@@ -49,6 +52,8 @@ public sealed partial class DesktopGpuTests
     }
 
     [Fact]
+    [Trait(TestStability.Trait, TestStability.Unstable)]
+    [Trait(TestStability.CauseTrait, AllocatorCleanupRandomRefCount)]
     [SuppressMessage("CodeQuality", "S1215", Justification = "This regression must force collection to detect a native callback retained only by a weak GCHandle.")]
     [SuppressMessage("Reliability", "CA2000", Justification = "Semaphore ownership transfers to the callback cleanup task, which this test awaits.")]
     public async Task AllocatorCleanupRootsCallbackUntilNativeOwnershipEnds()
