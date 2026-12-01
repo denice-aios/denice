@@ -14,7 +14,7 @@
 #   the per-OS implementation          Denice.CrossPlatform.MacOS at a temporary 65.39% floor (osx-arm64) and at 75%
 #                                      (osx-x64); Denice.CrossPlatform.Windows at 75% on win-x64 when the same-target,
 #                                      same-tree Azure T4 GPU run's hardware coverage is merged (--hardware), and otherwise
-#                                      (win-x64 without it, and every win-arm64 gate) at a temporary 74.97% floor;
+#                                      (win-x64 without it, and every win-arm64 gate) at a temporary 74.96% floor;
 #                                      Denice.CrossPlatform.Linux (linux-*) at 75%.
 #   the per-OS native owners            Denice.CrossPlatform.Windows.Native (the Win32 window, COM runtime and loaded-module
 #                                      owners: user32, shcore, ole32, kernel32 GetModuleHandleW) at 75% on win-x64 and
@@ -53,11 +53,12 @@
 # osx-arm64 at 65.39% (issues #81 and #25): the value CI measured, rounded down (run 46585116822), once steps 10-11 part 2
 # moved the macOS audio redirection's native code out of Denice.CrossPlatform.MacOS into Denice.CrossPlatform.MacOS.Native.
 # Linux (issue #19) and osx-x64 (issue #25) back at 75%, each floor returning "to 75% when its issue is resolved": CI
-# measured Denice.CrossPlatform.Linux at 77.94% on linux-x64 and linux-arm64 and Denice.CrossPlatform.MacOS at 85.43% on
-# osx-x64 (run 46597042698), once the CEF desktop fixtures ran with software graphics on the hosted runners (PR #63).
+# measured Denice.CrossPlatform.Linux at 77.94% (1569/2013) on linux-x64 and linux-arm64 and Denice.CrossPlatform.MacOS
+# at 85.43% (809/947) on osx-x64 (run 46603059099), once the CEF desktop fixtures ran with software graphics on the
+# hosted runners (PR #63).
 # Windows (issue #20): 75% on win-x64 when the Azure T4 GPU run's same-tree hardware coverage is merged; otherwise (the
-# hosted runners have no GPU) the value CI measured, rounded down: 74.97% on win-x64 and win-arm64 (run 46597042698;
-# Tim, 2026-11-30: "WE can move the floor with it").
+# hosted runners have no GPU) the value CI measured, rounded down: 74.96% on win-x64 and win-arm64 (1782/2377 = 74.968%,
+# run 46603059099; Tim, 2026-11-30: "WE can move the floor with it").
 #
 # Target tag: every ordinary report must sit under TestResults/<rid>/ (Directory.Build.props puts each `dotnet test`
 # run there when DENICE_COVERAGE_TARGET=<rid> is set). A report with no such tag, or tagged with another target, is
@@ -119,8 +120,8 @@ HARDWARE="" HARDWARE_MIN=$MIN HARDWARE_COUNTED=no OWNER_NATIVE="" PER_OS_HARDWAR
 case "$TARGET" in
   osx-arm64) PER_OS=Denice.CrossPlatform.MacOS; PER_OS_MIN=65.39; HARDWARE="${MAC_DEVICE_BACKED[*]}"; HARDWARE_COUNTED=yes; POSIX=$POSIX_SHARED ;;
   osx-x64) PER_OS=Denice.CrossPlatform.MacOS; PER_OS_MIN=$MIN; HARDWARE="${MAC_DEVICE_BACKED[*]}"; POSIX=$POSIX_SHARED ;;
-  win-x64) PER_OS=Denice.CrossPlatform.Windows; PER_OS_MIN=74.97; PER_OS_HARDWARE_MIN=$MIN; HARDWARE="${WINDOWS_DEVICE_BACKED[*]}"; HARDWARE_COUNTED=with-hardware-report; OWNER_NATIVE=$WINDOWS_OWNER_NATIVE; POSIX="" ;;
-  win-arm64) PER_OS=Denice.CrossPlatform.Windows; PER_OS_MIN=74.97; HARDWARE="${WINDOWS_DEVICE_BACKED[*]}"; OWNER_NATIVE=$WINDOWS_OWNER_NATIVE; POSIX="" ;;
+  win-x64) PER_OS=Denice.CrossPlatform.Windows; PER_OS_MIN=74.96; PER_OS_HARDWARE_MIN=$MIN; HARDWARE="${WINDOWS_DEVICE_BACKED[*]}"; HARDWARE_COUNTED=with-hardware-report; OWNER_NATIVE=$WINDOWS_OWNER_NATIVE; POSIX="" ;;
+  win-arm64) PER_OS=Denice.CrossPlatform.Windows; PER_OS_MIN=74.96; HARDWARE="${WINDOWS_DEVICE_BACKED[*]}"; OWNER_NATIVE=$WINDOWS_OWNER_NATIVE; POSIX="" ;;
   linux-x64) PER_OS=Denice.CrossPlatform.Linux; PER_OS_MIN=$MIN; HARDWARE="${LINUX_DEVICE_BACKED[*]}"; HARDWARE_COUNTED=with-hardware-report; POSIX=$POSIX_SHARED ;;
   linux-arm64) PER_OS=Denice.CrossPlatform.Linux; PER_OS_MIN=$MIN; HARDWARE="${LINUX_DEVICE_BACKED[*]}"; POSIX=$POSIX_SHARED ;;
   *) echo "::error::coverage-gate: unknown target '$TARGET'." >&2; usage ;;
