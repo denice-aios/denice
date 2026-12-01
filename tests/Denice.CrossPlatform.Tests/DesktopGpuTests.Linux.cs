@@ -24,6 +24,30 @@ namespace Denice.CrossPlatform.Tests;
 /// <summary>Explicitly selected Linux hardware tests preceding browser and recording integration.</summary>
 public sealed partial class DesktopGpuTests
 {
+    /// <summary>
+    /// The trait that flags a test whose failures can come from a known cause outside Denice. It is a flag only: a flagged
+    /// test still runs in its category and still gates. The Linux GPU job's step summary names each failed test that carries
+    /// it, with its <see cref="UnstableCauseTrait"/>, read from the test assembly through <see cref="UnstableTestsListing"/>.
+    /// </summary>
+    private const string StabilityTrait = "Stability";
+
+    /// <summary>The <see cref="StabilityTrait"/> value of a flagged test.</summary>
+    private const string Unstable = "Unstable";
+
+    /// <summary>The trait naming why an <see cref="Unstable"/> test is flagged, with its upstream issue.</summary>
+    private const string UnstableCauseTrait = "UnstableCause";
+
+    /// <summary>
+    /// Every CEF start on an NVIDIA GPU under X11 reaches ANGLE's GetNvidiaDriverVersionWithXNVCtrl: libcef allocates the
+    /// driver-version string with its own internal malloc, and the system libX11's XFree releases it with glibc's free.
+    /// glibc aborts with "free(): invalid pointer" when the bytes before it fail its checks (GPU run 46531037844) and
+    /// otherwise accepts the foreign pointer silently. The fixtures that start CEF carry it.
+    /// </summary>
+    private const string CefXFreeAllocatorMismatch = "cef#4384 XFree allocator mismatch https://github.com/chromiumembedded/cef/issues/4384";
+
+    /// <summary>The child's argument that writes each Unstable test's full name and cause, tab-separated, one per line.</summary>
+    private const string UnstableTestsListing = "unstable-tests";
+
     private const string CefImportScenario = "cef-import";
     private const string DesktopRecordingScenario = "desktop-recording";
 
@@ -166,6 +190,8 @@ public sealed partial class DesktopGpuTests
 
     [Fact]
     [Trait("Category", "GpuHardware")]
+    [Trait(StabilityTrait, Unstable)]
+    [Trait(UnstableCauseTrait, CefXFreeAllocatorMismatch)]
     public async Task CefDmaBufFramesImportThroughLinuxSharedFrameAndKeepTheirColors()
     {
         // CEF must run on the main application thread, so the scenario runs in a bounded child of this executable.
@@ -199,6 +225,8 @@ public sealed partial class DesktopGpuTests
 
     [Fact]
     [Trait("Category", "GpuHardware")]
+    [Trait(StabilityTrait, Unstable)]
+    [Trait(UnstableCauseTrait, CefXFreeAllocatorMismatch)]
     public async Task DesktopRecordingCarriesVideoAndBrowserAudioFromTheFirstSample()
     {
         // The desktop's CEF runs on the main application thread, so the scenario runs in a bounded child of this executable.
@@ -212,6 +240,12 @@ public sealed partial class DesktopGpuTests
     private static int Main(string[] args)
     {
         ISystemServices services = SystemServicesBuilder.Real().Build();
+        if (args is [UnstableTestsListing])
+        {
+            WriteUnstableTests(services);
+            return 0;
+        }
+
         FixtureChildProcess.Begin(services);
         Action<ISystemServices, string>? scenario = args.Length != 2 ? null : args[0] switch
         {
@@ -232,6 +266,21 @@ public sealed partial class DesktopGpuTests
         return 0;
     }
 
+    /// <summary>Writes each <see cref="Unstable"/> test of this class with its cause, read from the tests' own traits.</summary>
+    private static void WriteUnstableTests(ISystemServices services)
+    {
+        foreach (System.Reflection.MethodInfo method in typeof(DesktopGpuTests).GetMethods())
+        {
+            Dictionary<string, string> traits = method.GetCustomAttributesData()
+                .Where(attribute => attribute.AttributeType == typeof(TraitAttribute))
+                .ToDictionary(attribute => (string)attribute.ConstructorArguments[0].Value!, attribute => (string)attribute.ConstructorArguments[1].Value!, StringComparer.Ordinal);
+            if (traits.TryGetValue(StabilityTrait, out string? stability) && string.Equals(stability, Unstable, StringComparison.Ordinal))
+            {
+                services.Console.WriteLine(method.DeclaringType!.FullName + "." + method.Name + "\t" + traits[UnstableCauseTrait]);
+            }
+        }
+    }
+
     private static void AssertCefImport(ISystemServices services, string output)
     {
         // Real CEF offscreen with shared textures: every accelerated frame goes through the published LinuxSharedFrame
@@ -241,7 +290,7 @@ public sealed partial class DesktopGpuTests
         using var importer = LinuxSharedFrame.Create(graphics);
         var stats = new ImportStats();
         FixtureChildProcess.Stage(services, "browser create");
-        IPlatformBrowser browser = CefPlatformBrowser.Create();
+        IPlatformBrowser browser = LinuxChromiumHost.CreateBrowser();
         try
         {
             browser.Start(new Uri("data:text/html," + Uri.EscapeDataString(html)), OrbScene.Width, OrbScene.Height, ImportingFrameSink.Create(services, importer, stats), DelegatingAudioSink.Silent(), Path.Combine(output, "cef-import-cache"), 0);

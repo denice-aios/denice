@@ -3,7 +3,8 @@
   <!-- The one shared desktop core (core-layering design §1, Tim: "proper layering so core code can be centralized"): the
        one desktop run loop over each OS's IDesktopHost (DesktopRun), the run's frames, layout and orb scene over each OS's
        IDesktopWindow (Frames), the browser audio mixer (Audio), the one recording pipeline with its audio track and timeline
-       (Recording), and the browser contracts with the application page follower (Browser), authored once and referenced by
+       (Recording), and the one CEF browser over each OS's IChromiumHost with the browser contracts and the application
+       page follower (Browser), authored once and referenced by
        each per-OS library instead of compile-linked into it. Each per-OS PlatformServices is the one door into the run
        (DN0043). It is an ordinary assembly, NOT one of the Denice.CrossPlatform.*
        libraries: it holds no native code (DN0008, DN0101), no unsafe code (DN0105), no OS branching (DN0009) and no Skia
@@ -15,6 +16,9 @@
 
   <ItemGroup>
     <PackageReference Include="SkiaSharp" />
+    <!-- The one CEF browser integration (Browser/CefPlatformBrowser) uses the managed binding only; each OS's IChromiumHost
+         loads the native libcef it deploys. -->
+    <PackageReference Include="CefGlue.Next.Core" />
   </ItemGroup>
 
   <ItemGroup>

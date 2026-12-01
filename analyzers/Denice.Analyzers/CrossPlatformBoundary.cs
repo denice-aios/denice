@@ -32,6 +32,10 @@ internal static class CrossPlatformBoundary
     /// The single owner of this name so the <c>.Windows</c> suffix is spelled once (LESSON 1, DRY).</summary>
     internal const string WindowsName = RootName + ".Windows";
 
+    /// <summary>The exact assembly name of the shared desktop core — <c>Denice.Desktop</c> — that each per-OS library
+    /// references: the one desktop run, its frames, recording pipeline, browser mixer and CEF browser. Spelled once here.</summary>
+    internal const string DesktopName = "Denice.Desktop";
+
     /// <summary>The exact assembly name of the shared POSIX implementation library — <c>Denice.CrossPlatform.Posix</c> —
     /// which holds the one <c>PosixFileSystem</c> the macOS and Linux libraries both reference (core-layering design,
     /// step 13). It is also the namespace of <c>IPosixVariant</c>. Spelled once here.</summary>

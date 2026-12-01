@@ -27,7 +27,7 @@ internal static unsafe class SpeechRedirection
     private static readonly List<WordMarker> Markers = [];
     private static readonly Queue<(nint Synthesizer, nint Utterance)> Pending = new();
     private static readonly HashSet<nuint> WordLocations = [];
-    private static BrowserAudioMixer? mixer;
+    private static MixerCore? mixer;
     private static nint send;
     private static nint bufferBlock;
     private static nint markerBlock;
@@ -67,7 +67,7 @@ internal static unsafe class SpeechRedirection
 
     /// <summary>Replaces AVSpeechSynthesizer's speaking methods, once per process, before CefRuntime.Initialize.</summary>
     /// <param name="target">The started mixer that plays the speech.</param>
-    internal static void Install(BrowserAudioMixer target)
+    internal static void Install(MixerCore target)
     {
         ArgumentNullException.ThrowIfNull(target);
         if (mixer is not null)
@@ -505,7 +505,7 @@ internal static unsafe class SpeechRedirection
 
     private static float[] Resample(float[] source)
     {
-        resampler ??= new LinearResampler(sourceRate, BrowserAudioMixer.SampleRate);
+        resampler ??= new LinearResampler(sourceRate, MixerCore.SampleRate);
         return resampler.Process(source);
     }
 
@@ -529,7 +529,7 @@ internal static unsafe class SpeechRedirection
                     nint offset = Send(marker, "byteSampleOffset");
                     double rate = sourceRate > 0 ? sourceRate : 22050;
                     int bytes = sourceBytesPerFrame > 0 ? sourceBytesPerFrame : 4;
-                    AddWord(utteranceBase + (long)(offset / bytes * BrowserAudioMixer.SampleRate / rate), range);
+                    AddWord(utteranceBase + (long)(offset / bytes * MixerCore.SampleRate / rate), range);
                 }
             }
         }

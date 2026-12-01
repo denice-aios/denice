@@ -110,7 +110,9 @@ pinned_mach_o() { # <path>: hardened runtime + leaf certificate pinned
     [ "$odd" = 0 ] && pass "SHA256SUMS is in the form Denice Runtime reads: $rid" \
       || fail "SHA256SUMS has $odd lines Denice Runtime refuses as malformed (not '<sha256>  <name>'), e.g. '$(grep -vE '^[0-9a-f]{64}  [^ *]' "$v/SHA256SUMS" | head -1)': $rid"
     listed="$(sed -E 's/^[0-9a-f]{64} [ *]//' "$v/SHA256SUMS" | LC_ALL=C sort)"
-    present="$(cd "$v" && find . -type f ! -name SHA256SUMS ! -name SHA256SUMS.cosign.bundle | sed 's#^\./##' | LC_ALL=C sort)"
+    # Only the version root's SHA256SUMS and its bundle are left out, by path: a payload file of the same name deeper
+    # down (the Linux layouts carry media/SHA256SUMS) is a version file SHA256SUMS must list.
+    present="$(cd "$v" && find . -type f ! -path ./SHA256SUMS ! -path ./SHA256SUMS.cosign.bundle | sed 's#^\./##' | LC_ALL=C sort)"
     [ "$listed" = "$present" ] && pass "SHA256SUMS lists exactly the $(wc -l <<< "$present" | tr -d ' ') files: $rid" \
       || fail "SHA256SUMS does not list exactly the version's files: $rid"
     ( cd "$v" && "${SUM[@]}" -c --quiet SHA256SUMS ) 2>&1 && pass "SHA256SUMS matches: $rid" || fail "SHA256SUMS: $rid"

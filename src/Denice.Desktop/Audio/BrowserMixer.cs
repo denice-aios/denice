@@ -3,8 +3,8 @@
 namespace Denice.Desktop.Audio;
 
 /// <summary>
-/// The Windows and Linux browser mixer (production-audio-core): the OS-agnostic <see cref="MixerCore"/> played by the
-/// output its platform creates when the mixer starts. The desktop starts it before the browser, so the redirection is
+/// The browser mixer on every OS (production-audio-core): the OS-agnostic <see cref="MixerCore"/> played by the output its
+/// platform creates when the mixer starts (MacMixerOutput, WasapiMixerOutput, LinuxPulseOutput or LinuxAlsaOutput). The desktop starts it before the browser, so the redirection is
 /// installed on a running mixer and Chromium's first stream is pulled from its first sample, and disposes it only after
 /// CEF shutdown, when no Chromium stream can call the mixer.
 /// </summary>

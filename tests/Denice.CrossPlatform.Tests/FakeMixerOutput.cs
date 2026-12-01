@@ -62,6 +62,9 @@ internal sealed class FakeMixerOutput : IMixerOutput
     /// <param name="sampleTime">The cycle's first frame on the device's sample timeline, which a skipped cycle leaves a gap in.</param>
     internal delegate void CycleRenderer(IMixerRender render, float[] left, float[] right, long hostNanoseconds, long sampleTime);
 
+    /// <summary>Gets the time one cycle covers, one buffer at 48 kHz: the loop renders a cycle each period on the injected clock.</summary>
+    internal TimeSpan Period => Slot(1);
+
     /// <summary>Gets the cycles rendered so far.</summary>
     internal long Cycles => Interlocked.Read(ref _cycles);
 

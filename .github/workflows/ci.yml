@@ -348,6 +348,8 @@ jobs:
             **/TestResults/**/coverage.cobertura.xml
             **/TestResults/**/*.trx
             **/TestResults/**/diag/*
+            **/TestResults/**/*.dmp
+            **/TestResults/**/Sequence_*.xml
             tests/Denice.CrossPlatform.Tests/bin/**/TestArtifacts/*/execution.log
             tests/Denice.CrossPlatform.Tests/bin/**/TestArtifacts/*/hang-sample.txt
             tests/Denice.CrossPlatform.Tests/bin/**/TestArtifacts/*/hang-sample-status.txt
@@ -729,6 +731,8 @@ jobs:
             **/TestResults/**/coverage.cobertura.xml
             **/TestResults/**/*.trx
             **/TestResults/**/diag/*
+            **/TestResults/**/*.dmp
+            **/TestResults/**/Sequence_*.xml
       - name: Install cosign (keyless signing)
         if: github.event_name == 'push'
         uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2 (installs cosign v3.1.3)
@@ -1072,6 +1076,8 @@ jobs:
             **/TestResults/**/coverage.cobertura.xml
             **/TestResults/**/*.trx
             **/TestResults/**/diag/*
+            **/TestResults/**/*.dmp
+            **/TestResults/**/Sequence_*.xml
       - name: Install cosign (keyless signing)
         if: github.event_name == 'push'
         uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2 (installs cosign v3.1.3)
@@ -1150,6 +1156,8 @@ jobs:
             TestResults/${{ matrix.rid }}/**/coverage.cobertura.xml
             TestResults/${{ matrix.rid }}/**/*.trx
             TestResults/${{ matrix.rid }}/**/diag/*
+            TestResults/${{ matrix.rid }}/**/*.dmp
+            TestResults/${{ matrix.rid }}/**/Sequence_*.xml
 
   # Per-target coverage (decisions threshold-75-hard-gate, covered-assemblies; Tim, 2026-11-28: "75% is independently per
   # OS AND CPU ... no cross-architecture pooling"). One leg per target merges ONLY that target's reports (plus approved

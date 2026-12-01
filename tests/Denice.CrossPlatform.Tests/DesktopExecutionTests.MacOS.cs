@@ -433,9 +433,8 @@ public sealed class DesktopExecutionTests(ITestOutputHelper output)
         const string html = "<html><body style='margin:0;background:transparent'><button onclick=\"this.style.background='lime'\" style='border:0;background:red;width:150px;height:80px'>Click</button></body></html>";
         FixtureChildProcess.Stage(services, "browser create");
 
-        // The macOS browser needs its audio mixer; this scenario never starts its output, so nothing reaches a device.
-        using var mixer = MacOS.Browser.BrowserAudioMixer.Create();
-        IPlatformBrowser browser = CefPlatformBrowser.Create(mixer);
+        // The page plays nothing, so this browser keeps Chromium's own audio output: no mixer, no redirection.
+        IPlatformBrowser browser = MacOS.Browser.MacChromiumHost.CreateBrowser();
         var frameStats = new FrameLog();
         IPlatformBrowserFrameSink sink = RecordingFrameSink.Create(
             frameStats,

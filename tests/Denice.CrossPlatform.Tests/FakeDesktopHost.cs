@@ -86,6 +86,8 @@ internal sealed class FakeDesktopHost : IDesktopHost
     /// <summary>Records the page speech's start and stop in the event log.</summary>
     private sealed class LoggedSpeech(List<string> events) : IPageSpeech
     {
+        public string? ExtensionDirectory => null;
+
         public void Start(IApplicationSession application, TimeProvider clock) => events.Add("speech start");
 
         public void Stop() => events.Add("speech stop");

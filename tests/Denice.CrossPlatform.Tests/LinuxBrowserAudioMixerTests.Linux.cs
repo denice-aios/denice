@@ -3,6 +3,7 @@
 using Denice.CrossPlatform.Browser;
 using Denice.CrossPlatform.Linux.Browser;
 using Denice.Desktop.Audio;
+using Denice.Desktop.Browser;
 using Denice.TestHelpers;
 using Xunit;
 
@@ -89,6 +90,23 @@ public sealed class LinuxBrowserAudioMixerTests
     [InlineData(6, "Refused")]
     public void ServerAnswer_IsReadyOnlyForAReadyContextAndRefusedForAFailedOrTerminatedOne(int state, string expected) =>
         Assert.Equal(expected, PulseConnection.Classify(state).ToString());
+
+    [Fact]
+    public void TheLinuxBrowserStartsClosed_AndItsRedirectionCountsPulseAndAlsaStreams()
+    {
+        using BrowserMixer mixer = LinuxBrowserAudioMixer.Create(_ => null, () => new FakeMixerOutput());
+        IPlatformBrowser redirected = LinuxChromiumHost.CreateBrowser(mixer, NoPageSpeech.Instance);
+        IPlatformBrowser unredirected = LinuxChromiumHost.CreateBrowser();
+
+        redirected.Pump();
+        unredirected.Shutdown();
+
+        Assert.True(redirected.IsClosed);
+        Assert.True(unredirected.IsClosed);
+        Assert.False(redirected.IsReady);
+        Assert.Equal(PulseRedirection.OpenStreams + AlsaRedirection.OpenStreams, LinuxBrowserAudioRedirection.Create().OpenStreams);
+        Assert.Throws<ArgumentNullException>(() => LinuxChromiumHost.CreateBrowser(mixer, null!));
+    }
 
     /// <summary>An output whose device cannot start.</summary>
     private sealed class FailingOutput : IMixerOutput

@@ -1,6 +1,5 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
-using Denice.CrossPlatform.Browser;
 using Denice.CrossPlatform.Failures;
 using Denice.CrossPlatform.Linux.Browser;
 using Denice.CrossPlatform.Linux.Recording;
@@ -16,7 +15,7 @@ namespace Denice.CrossPlatform.Linux.Desktop;
 /// <summary>
 /// What Linux supplies to the shared desktop run: the X11 window with its EGL compositor (<see cref="LinuxDesktopWindow"/>),
 /// the CUDA and GStreamer encoder over that window's presented texture (<see cref="LinuxVideoEncoder"/>), the CEF browser
-/// with its browser audio mixer, and page speech when a speech engine is installed.
+/// over its <see cref="LinuxChromiumHost"/> with its browser mixer, and page speech when a speech engine is installed.
 /// </summary>
 internal sealed class LinuxDesktopHost : IDesktopHost
 {
@@ -28,7 +27,7 @@ internal sealed class LinuxDesktopHost : IDesktopHost
         _audio = audio;
         _baseDirectory = baseDirectory;
         Speech = speech ?? NoPageSpeech.Instance;
-        Browser = CefPlatformBrowser.Create(audio, speech);
+        Browser = LinuxChromiumHost.CreateBrowser(audio, Speech);
     }
 
     /// <inheritdoc />
