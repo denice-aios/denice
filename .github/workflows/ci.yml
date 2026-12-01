@@ -464,8 +464,8 @@ jobs:
         if: env.TESTS_PROVEN != 'true' && steps.tests.outputs.run == 'true'
         uses: ./.github/actions/ci-test-reuse/save
         with:
-          keys: ${ steps.tests.outputs.keys }
-          save: ${ steps.tests.outputs.save }
+          keys: ${{ steps.tests.outputs.keys }}
+          save: ${{ steps.tests.outputs.save }}
       - name: Count the GpuHardware tests this leg executed (the gate requires more than 0 on the main stage)
         # osx-arm64 is the only Mac leg that runs Category=GpuHardware (the Intel leg filters it out, see the `mac` step).
         # TRX carries no xUnit traits, so the GpuHardware test names come from discovery with the same filter the GPU
@@ -812,7 +812,7 @@ jobs:
           unit: windows
           job: windows
           rid: win-x64
-          matrix: null
+          matrix: ${{ toJSON(matrix) }}
           filter: Category!=GpuHardware
           manifest: ${{ steps.fingerprint.outputs.manifest }}
           test-inputs: ${{ needs.plan.outputs.test_inputs }}
@@ -829,8 +829,8 @@ jobs:
         if: env.TESTS_PROVEN != 'true' && steps.tests.outputs.run == 'true'
         uses: ./.github/actions/ci-test-reuse/save
         with:
-          keys: ${ steps.tests.outputs.keys }
-          save: ${ steps.tests.outputs.save }
+          keys: ${{ steps.tests.outputs.keys }}
+          save: ${{ steps.tests.outputs.save }}
       - name: Retain win-x64 coverage for the per-target gate
         if: env.TESTS_PROVEN != 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -1308,7 +1308,7 @@ jobs:
           unit: linux
           job: linux
           rid: linux-arm64
-          matrix: null
+          matrix: ${{ toJSON(matrix) }}
           filter: Category!=GpuHardware
           manifest: ${{ steps.fingerprint.outputs.manifest }}
           test-inputs: ${{ needs.plan.outputs.test_inputs }}
@@ -1324,8 +1324,8 @@ jobs:
         if: env.TESTS_PROVEN != 'true' && steps.tests.outputs.run == 'true'
         uses: ./.github/actions/ci-test-reuse/save
         with:
-          keys: ${ steps.tests.outputs.keys }
-          save: ${ steps.tests.outputs.save }
+          keys: ${{ steps.tests.outputs.keys }}
+          save: ${{ steps.tests.outputs.save }}
       - name: Retain linux-arm64 coverage for the per-target gate
         if: env.TESTS_PROVEN != 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -1480,8 +1480,8 @@ jobs:
         if: steps.tests.outputs.run == 'true'
         uses: ./.github/actions/ci-test-reuse/save
         with:
-          keys: ${ steps.tests.outputs.keys }
-          save: ${ steps.tests.outputs.save }
+          keys: ${{ steps.tests.outputs.keys }}
+          save: ${{ steps.tests.outputs.save }}
       - name: Retain ${{ matrix.rid }} coverage for the per-target gate
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
