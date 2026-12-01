@@ -14,7 +14,12 @@ namespace Denice.CrossPlatform.Tests;
 /// <summary>Windows desktop behavior that needs no graphics adapter, run on every Windows test leg.</summary>
 public sealed class DesktopBehaviorTests
 {
+    // Fails at random on Windows (DPI awareness not yet set); still runs and gates (Tim: "IF it randomly FAILS it get's the tag.").
+    private const string WindowDpiAwarenessRandom = "issue #106 random DPI-awareness failure https://github.com/denice-aios/denice/issues/106";
+
     [Fact]
+    [Trait(TestStability.Trait, TestStability.Unstable)]
+    [Trait(TestStability.CauseTrait, WindowDpiAwarenessRandom)]
     public void WindowOpensWithAClientAreaPumpsAndDisposesCleanly()
     {
         WindowsWindow window = WindowsWindow.Create(320, 240, CallbackFailures.Create());
