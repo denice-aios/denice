@@ -69,8 +69,9 @@
 #
 # Hardware coverage (optional, --hardware): one report from a GPU run for the SAME target and the SAME source tree
 # (binding.json: target, tree_sha == `git rev-parse HEAD^{tree}`) is merged into the per-OS number; anything else is
-# refused. Every report's file paths are normalized to repo-relative before merging (checkout roots differ between
-# machines; the source-less hardware payload says `/_/`; generated files live under `obj/<cfg>/<tfm>[/<rid>]/`), so one
+# refused. Every report's file paths are resolved against its <source> roots, then normalized to repo-relative before
+# merging (checkout roots differ between machines; the source-less hardware payload's root is `/_/src/` and its file
+# names carry no `src/`; generated files live under `obj/<cfg>/<tfm>[/<rid>]/`), so one
 # source line is one coverable line whichever machine measured it. A hardware report whose coverable line set for the
 # per-OS assembly differs from the ordinary one is a FAIL (it measured different code).
 #
@@ -312,18 +313,34 @@ HW_ARGS=()
 "$PYTHON" - "$WORK" "${#REPORTS[@]}" "${REPORTS[@]}" ${HW_ARGS[@]+"${HW_ARGS[@]}"} <<'PY'
 import os, re, sys, xml.etree.ElementTree as ET
 work, n_ord, paths = sys.argv[1], int(sys.argv[2]), sys.argv[3:]
-def normalize(name):
+REPO_PATH = re.compile(r'((?:src|tests)/Denice\.[^/]+/.*)$')
+def resolve(name, sources, report):
+    # A cobertura filename is relative to one of the report's <source> roots unless it is absolute. coverlet strips the
+    # common root: the ordinary reports say <source>/</source> and home/runner/..., but the deterministic (/_/) GPU
+    # payload says <source>/_/src/</source> and Denice.CrossPlatform.Linux/..., with no src/ left in the filename.
     p = name.replace('\\', '/')
-    m = re.search(r'((?:src|tests)/Denice\.[^/]+/.*)$', p)
+    if p.startswith('/') or re.match(r'^[A-Za-z]:/', p) or not sources:
+        return p
+    joined = [s.rstrip('/') + '/' + p for s in sources]
+    if len(joined) == 1:
+        return joined[0]
+    matched = [j for j in joined if REPO_PATH.search(j)]
+    if len(matched) != 1:
+        sys.exit("::error::coverage-gate: %s: relative filename %r resolves to %d repository paths under sources %r."
+                 % (report, name, len(matched), sources))
+    return matched[0]
+def normalize(p):
+    m = REPO_PATH.search(p)
     p = m.group(1) if m else p
     return re.sub(r'/obj/[^/]+/[^/]+/(?:(?:win|linux|osx)-(?:x64|arm64)/)?', '/obj/', p)
 for i, path in enumerate(paths):
     tree = ET.parse(path)
     root = tree.getroot()
+    sources = [(s.text or '').strip().replace('\\', '/') for s in root.iter('source') if (s.text or '').strip()]
     for source in root.iter('source'):
         source.text = '/'
     for cls in root.iter('class'):
-        cls.set('filename', normalize(cls.get('filename', '')))
+        cls.set('filename', normalize(resolve(cls.get('filename', ''), sources, path)))
     kind = 'n' if i < n_ord else 'h'
     os.makedirs(os.path.join(work, kind), exist_ok=True)
     tree.write(os.path.join(work, kind, '%03d.xml' % i), encoding='utf-8', xml_declaration=True)
