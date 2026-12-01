@@ -840,7 +840,8 @@ jobs:
             Copy-Item -Force (Join-Path $layout 'denice.exe') (Join-Path $layout "versions\$env:DENICE_ASSET_VERSION\denice.exe")
           }
       - name: Build both per-user Inno Setup installers (pkg-494745156d56 windows-install; rust/REQUIREMENTS.md I2)
-        if: env.TESTS_PROVEN != 'true'
+        # A push always builds them: they ship, signed, even when this job's tests are proven.
+        if: env.TESTS_PROVEN != 'true' || github.event_name == 'push'
         shell: pwsh
         run: |
           foreach ($rid in 'win-x64','win-arm64') {
