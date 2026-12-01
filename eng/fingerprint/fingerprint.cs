@@ -35,9 +35,8 @@
 //   authenticode             the certificate table (Authenticode signature)
 //   win32-version-resource   the Win32 VERSIONINFO resource (file and product version strings)
 //   strong-name-key          the public key / public key tokens of Denice assemblies and the strong-name-signed flag:
-//                            builds before #87 public-signed every CI build were not strong-name signed on pull
-//                            requests and were on branch pushes, so without this every comparison against such a
-//                            baseline would be a "real change"
+//                            pull request builds are not strong-name signed and branch pushes are, so without this
+//                            every PR-to-branch comparison would be a "real change"
 // Every other file (and an assembly the walk cannot read, which then carries an error) is compared by raw hash only.
 
 // Its own gate (eng/fingerprint/Directory.Build.props keeps the product's analyzers and version stamp off this tool):

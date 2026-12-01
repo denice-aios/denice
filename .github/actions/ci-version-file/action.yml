@@ -1,0 +1,149 @@
+name: The commit's version file
+description: >
+  Tim: "WE MAKE THE VErsion FILE ONCE!  ITS LIVES THE LIFE OF THE COMMIT -> TROUGH JOINS UP TO FINAL BRANCH -> THAT file
+  is used to compute any BUILDS... BUT THE channel indicator CAN GET CHANGED on later builds." Finds this run's commit's
+  version file (version-<commit SHA>, kept like the build proofs: an artifact of this repository's ci.yml runs, 90 days
+  from its last save, looked up by name), or the file it carries from a merge, then runs eng/compute-build-id.sh with it:
+  the number comes from the file and the channel from this run. Only the first run for a commit, with no file to find,
+  computes a new number and writes the file. The file is saved again under this run's commit.
+  The commit: a pull request's head, a merge group's head, a push's commit.
+  Carried through merges: a merge group, or a push whose commit is a pull request merge, with no file of its own uses the
+  file of the merged pull request whose head contains the most of the others' heads (Tim: "WHICH ever has the "most
+  inclusive" commit so that the build of that "includes the other""), and when that leaves a tie the highest pull request
+  number (Tim: "if still in doubt (no specific order and no relation)... WHICHEVER is highest #"). A promotion pull
+  request's head is the promoted commit, so the promotion and the push it merges find that commit's file.
+inputs:
+  channel:
+    description: This run's channel (eng/compute-build-id.sh's first argument).
+    required: true
+  github-token:
+    description: Token with actions:read.
+    required: true
+outputs:
+  day:
+    value: ${{ steps.compute.outputs.day }}
+  time:
+    value: ${{ steps.compute.outputs.time }}
+  combined:
+    value: ${{ steps.compute.outputs.combined }}
+  hash:
+    value: ${{ steps.compute.outputs.hash }}
+  channel:
+    value: ${{ steps.compute.outputs.channel }}
+  tag:
+    value: ${{ steps.compute.outputs.tag }}
+  version:
+    value: ${{ steps.compute.outputs.version }}
+  commit:
+    description: The commit the file belongs to (its artifact is version-<commit>).
+    value: ${{ steps.find.outputs.commit }}
+runs:
+  using: composite
+  steps:
+    - id: find
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.github-token }}
+        REPOSITORY: ${{ github.repository }}
+        REPOSITORY_ID: ${{ github.repository_id }}
+        WORKFLOW: .github/workflows/ci.yml
+        PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        MERGE_GROUP_HEAD: ${{ github.event.merge_group.head_sha }}
+        MERGE_GROUP_BASE: ${{ github.event.merge_group.base_sha }}
+        BEFORE: ${{ github.event.before }}
+      run: |
+        set -euo pipefail
+        commit="${PR_HEAD:-${MERGE_GROUP_HEAD:-$GITHUB_SHA}}"
+        dir="$RUNNER_TEMP/ci-version-file"
+        rm -rf "$dir" && mkdir -p "$dir"
+        echo "commit=$commit" >> "$GITHUB_OUTPUT"
+        echo "file=$dir/version.json" >> "$GITHUB_OUTPUT"
+
+        # find_file <sha>: copy the oldest unexpired version-<sha> of this repository's ci.yml runs to $dir/version.json (the
+        # first run's file; every later save is the same file) and set found=true, or leave found empty when there is none.
+        # Always called as a plain command, so set -e holds inside it: an API answer that cannot be read fails the step
+        # instead of reading as "no file" (a new number would break the commit's version file).
+        found=""
+        find_file() {
+          local name="version-$1" listing ids id path
+          listing="$(gh api --paginate --slurp "repos/$REPOSITORY/actions/artifacts?name=$name&per_page=100")"
+          ids="$(jq -r --argjson repo "$REPOSITORY_ID" '[.[].artifacts[] | select((.expired | not) and .workflow_run.head_repository_id == $repo)]
+                                                       | sort_by(.created_at) | .[].workflow_run.id' <<< "$listing")"
+          for id in $ids; do
+            path="$(gh api "repos/$REPOSITORY/actions/runs/$id" --jq .path)"
+            if [ "$path" != "$WORKFLOW" ]; then
+              echo "run $id is not a $WORKFLOW run of $REPOSITORY"
+              continue
+            fi
+            rm -rf "$dir/download"
+            gh run download "$id" --repo "$REPOSITORY" -n "$name" -D "$dir/download"
+            mv "$dir/download/version.json" "$dir/version.json"
+            echo "found $name in run $id: $(jq -c . "$dir/version.json")"
+            echo "### Version file: $name from [run $id](https://github.com/$REPOSITORY/actions/runs/$id)" >> "$GITHUB_STEP_SUMMARY"
+            found=true
+            return 0
+          done
+          echo "no $name"
+        }
+
+        find_file "$commit"
+        if [ -n "$found" ]; then exit 0; fi
+
+        # Carried through a merge: only a merge group, or a push whose commit is a pull request merge.
+        pr_of() { git log -1 --format=%s "$1" | sed -nE 's/^Merge pull request #([0-9]+) from .*/\1/p'; }
+        base="${MERGE_GROUP_BASE:-$BEFORE}"
+        merged=""
+        if [ "$GITHUB_EVENT_NAME" = merge_group ] || [ "$GITHUB_EVENT_NAME" = push ]; then
+          checkout="$(git rev-parse HEAD)"
+          if [ "$checkout" != "$commit" ]; then
+            echo "::error::the checkout ($checkout) is not this run's commit ($commit)"
+            exit 1
+          fi
+          merged="$(pr_of "$commit")"
+        fi
+        if [ -n "$merged" ]; then
+          range=("$commit" -1)
+          if [ -n "$base" ] && git cat-file -e "$base^{commit}" 2>/dev/null; then range=("$base..$commit"); fi
+          commits="$(git rev-list --first-parent "${range[@]}")"
+          numbers=(); heads=()
+          for c in $commits; do
+            n="$(pr_of "$c")"
+            if [ -n "$n" ]; then
+              h="$(git rev-parse "$c^2")"
+              numbers+=("$n"); heads+=("$h")
+            fi
+          done
+          best=-1; best_count=-1
+          for i in "${!numbers[@]}"; do
+            count=0
+            for j in "${!numbers[@]}"; do
+              if [ "$i" != "$j" ] && git merge-base --is-ancestor "${heads[$j]}" "${heads[$i]}"; then count=$((count + 1)); fi
+            done
+            echo "pull request #${numbers[$i]} head ${heads[$i]} contains $count of the other merged heads"
+            if [ "$count" -gt "$best_count" ] || { [ "$count" -eq "$best_count" ] && [ "${numbers[$i]}" -gt "${numbers[$best]}" ]; }; then
+              best=$i; best_count=$count
+            fi
+          done
+          if [ "$best" -ge 0 ]; then
+            echo "carrying pull request #${numbers[$best]}'s file (head ${heads[$best]})"
+            find_file "${heads[$best]}"
+            if [ -n "$found" ]; then exit 0; fi
+            echo "::warning::pull request #${numbers[$best]}'s head ${heads[$best]} has no version file (none saved, or expired); this run makes $commit's"
+          fi
+        fi
+        echo "### Version file: made here (the first run for $commit)" >> "$GITHUB_STEP_SUMMARY"
+    - id: compute
+      shell: bash
+      env:
+        CHANNEL: ${{ inputs.channel }}
+        FILE: ${{ steps.find.outputs.file }}
+      run: eng/compute-build-id.sh "$CHANNEL" "$FILE"
+    # Saved again under this run's commit on every run, so the file lives as long as the commit keeps running; the build
+    # proofs' storage and retention (.github/actions/ci-proof-save).
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: version-${{ steps.find.outputs.commit }}
+        path: ${{ steps.find.outputs.file }}
+        if-no-files-found: error
+        overwrite: true
+        retention-days: 90

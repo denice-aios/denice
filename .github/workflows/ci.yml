@@ -5,7 +5,11 @@ name: CI
 #
 # Version id: one leading `version` job computes it once (compute-version-once) and passes it to every OS job
 # and the release job as -p:Denice* args / outputs, so all jobs stamp the identical id. dev => -pre-release,
-# main => none.
+# main => none. The number (MAJOR.MINOR, Day, Time, combined, hash) is made once per commit and kept as its version file
+# (version-<commit SHA>), carried through merges and promotions; every later run of the commit reads it and adds only its
+# own channel (Tim: "WE MAKE THE VErsion FILE ONCE!  ITS LIVES THE LIFE OF THE COMMIT -> TROUGH JOINS UP TO FINAL BRANCH
+# -> THAT file is used to compute any BUILDS... BUT THE channel indicator CAN GET CHANGED on later builds.";
+# .github/actions/ci-version-file).
 #
 # Strong-name identity on every build (#87): every .NET build is public-signed with the strong-name public key (the
 # DENICE_STRONGNAME_PUBLICKEY secret; DENICE_REQUIRE_PUBLIC_KEY makes a missing key a hard fail), so a tested build
@@ -258,8 +262,13 @@ jobs:
 
   version:
     needs: plan
-    if: github.event.action != 'labeled' && github.event_name != 'workflow_dispatch' && needs.plan.outputs.need_version == 'true'
+    # Every run (not only one that builds), so each run's commit has its version file and a later run of the commit, or
+    # the merge that carries it, finds it (.github/actions/ci-version-file).
+    if: github.event.action != 'labeled' && github.event_name != 'workflow_dispatch'
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read              # version file lookup and download across runs
     outputs:
       day: ${{ steps.id.outputs.day }}
       time: ${{ steps.id.outputs.time }}
@@ -291,11 +300,17 @@ jobs:
           fi
           echo "ship=$ship" >> "$GITHUB_OUTPUT"
           echo "ships a release: $ship"
+      - name: Test the version file (a second run of a commit keeps its number and changes only the channel)
+        run: eng/test-compute-build-id.sh
       - id: id
-        # pull_request => channel 'pr-<number>' (pr-build-version-channel: a PR build is not a pre-release, and the
-        # number makes each build's evidence identifiable). push to fast => 'fast' (-internal); push to dev => 'dev';
-        # push to main => '' (no prerelease).
-        run: eng/compute-build-id.sh "${{ github.event_name == 'merge_group' && 'merge-queue' || github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || (github.ref == 'refs/heads/dev' && 'dev' || (github.ref == 'refs/heads/fast' && 'fast' || (github.ref == 'refs/heads/working' && 'working' || ''))) }}"
+        # The number comes from the commit's version file, made once by the commit's first run (Tim: "WE MAKE THE VErsion
+        # FILE ONCE!"); the channel is this run's own. pull_request => channel 'pr-<number>' (pr-build-version-channel: a
+        # PR build is not a pre-release, and the number makes each build's evidence identifiable). push to fast => 'fast'
+        # (-internal); push to dev => 'dev'; push to main => '' (no prerelease).
+        uses: ./.github/actions/ci-version-file
+        with:
+          github-token: ${{ github.token }}
+          channel: ${{ github.event_name == 'merge_group' && 'merge-queue' || github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || (github.ref == 'refs/heads/dev' && 'dev' || (github.ref == 'refs/heads/fast' && 'fast' || (github.ref == 'refs/heads/working' && 'working' || ''))) }}
       - name: Capture immutable ordinary CI checkout provenance
         env:
           SOURCE_REPOSITORY: ${{ github.repository }}
@@ -1373,12 +1388,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/install-pinned-dotnet
       - uses: ./.github/actions/build-patched-cefglue
-      - name: Restore the strong-name keys (public key on every build; private key on push only)
+      # The public key on every build; this job never signs or ships, so it never gets the private key.
+      - name: Restore the strong-name public key
         shell: bash
         env:
           DENICE_STRONGNAME_PUBLICKEY: ${{ secrets.DENICE_STRONGNAME_PUBLICKEY }}
-          DENICE_STRONGNAME_SNK: ${{ github.event_name == 'push' && secrets.DENICE_STRONGNAME_SNK || '' }}
-        run: eng/ci-restore-signing-key.sh ${{ github.event_name == 'push' && 'private' || 'public' }}
+        run: eng/ci-restore-signing-key.sh public
       - name: Build (fingerprinted before the tests write into bin/)
         shell: bash
         run: dotnet build -c Release $AG
