@@ -12,7 +12,7 @@ OUT_DIR="${1:-$SCRIPT_DIR/signing/local}"
 mkdir -p "$OUT_DIR"
 
 echo "==> minting keys into $OUT_DIR"
-dotnet run "$SCRIPT_DIR/generate-dev-keys.cs" -- "$OUT_DIR"
+dotnet run "$SCRIPT_DIR/dev-keys/generate-dev-keys.cs" -- "$OUT_DIR"
 
 PFX="$OUT_DIR/denice-codesign.pfx"
 CER="$OUT_DIR/denice-codesign.cer"

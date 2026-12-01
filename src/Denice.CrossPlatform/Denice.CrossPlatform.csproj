@@ -19,13 +19,18 @@
        Denice.Engine reaches the one factory through this grant, and only from SystemServices.Create() (DN0023);
        the grant moved here from Denice.Boundaries with the container itself. The three per-OS implementation
        assemblies reach it too, so each PlatformServices.Create() wires the same owned adapters
-       into its platform file system. Keyless in source; the signing target injects the public key on a signed build
+       into its platform file system, and the shared POSIX assembly builds its file system on the shared base. Keyless in source; the signing target injects the public key on a signed build
        (decision 35). -->
   <ItemGroup>
     <InternalsVisibleTo Include="Denice.Engine" />
     <InternalsVisibleTo Include="Denice.CrossPlatform.MacOS" />
     <InternalsVisibleTo Include="Denice.CrossPlatform.Linux" />
     <InternalsVisibleTo Include="Denice.CrossPlatform.Windows" />
+    <!-- The desktop core reports its native callback failures through the shared recorder (Failures, core-layering §4). -->
+    <InternalsVisibleTo Include="Denice.Desktop" />
+    <!-- The test-only Linux redirection proof's speech sink records its libpulse callback failures there too. -->
+    <InternalsVisibleTo Include="Denice.CrossPlatform.Linux.Proof" />
+    <InternalsVisibleTo Include="Denice.CrossPlatform.Posix" />
     <!-- The platform spec tests reach internal shared helpers (PlatformFileSystemComposition, PlatformFileSystemShared)
          through this grant. Keyless in source; the signing target injects the public key on a signed build. -->
     <InternalsVisibleTo Include="Denice.CrossPlatform.Tests" />

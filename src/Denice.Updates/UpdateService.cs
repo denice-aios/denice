@@ -195,12 +195,12 @@ public sealed class UpdateService : IDisposable
         return bytes.ToArray();
     }
 
-    // The release list, refused unless Denice's release workflow signed it.
+    // The release list, refused unless Denice's release workflow signed it on one of the release branches.
     private async Task<string> GetSignedListAsync(CancellationToken ct)
     {
         byte[] list = await GetBytesAsync(ReleasesUrl, ct).ConfigureAwait(false);
         string bundle = await GetTextAsync(ReleasesSignatureUrl, ct).ConfigureAwait(false);
-        string? problem = await _trust.CosignProblem(list, bundle, ct).ConfigureAwait(false);
+        string? problem = await _trust.CosignProblem(list, bundle, ReleaseSignature.AnyReleaseWorkflowPattern, ct).ConfigureAwait(false);
         if (problem is not null)
         {
             throw new InvalidDataException($"The release list was not used: {problem}.");

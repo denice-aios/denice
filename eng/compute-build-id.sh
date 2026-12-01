@@ -4,7 +4,7 @@
 # -p:Denice... so the 3 per-OS machine jobs + the release job all stamp the identical id. The Day/Time math
 # here intentionally mirrors the pre-solution MSBuild target (authorized to live in these two places).
 #
-# Usage: eng/compute-build-id.sh [channel]     channel "dev" => -pre-release; "pr-<number>" => -pr-<number>
+# Usage: eng/compute-build-id.sh [channel]     channel "dev" => -pre-release; "fast" => -internal; "working" => -working; "pr-<number>" => -pr-<number>
 #                                              (pr-build-version-channel); else release.
 # If $GITHUB_OUTPUT is set, the values are also appended there for use as job outputs.
 set -euo pipefail
@@ -38,9 +38,14 @@ if [ -z "$MAJOR_MINOR" ]; then
 fi
 # The prerelease suffix is applied HERE and nowhere else. `dev` => `-pre-release`; a pull-request channel
 # `pr-<number>` stamps `-pr-<number>` so a PR build is labelled by its PR, not as a pre-release
-# (decision pr-build-version-channel); anything else (main) => no suffix.
+# (decision pr-build-version-channel); `fast` => `-internal` (internal builds, released only to the internal update
+# channel; Tim, 2026-11-29); `working` => `-working` (artifacts only, never released); anything else
+# (main) => no suffix.
 case "$CHANNEL" in
   dev)  PRE="-pre-release" ;;
+  fast) PRE="-internal" ;;
+  working) PRE="-working" ;;
+  merge-queue) PRE="-merge-queue" ;;   # a merge-queue group build: never released
   pr-*) PRE="-$CHANNEL" ;;
   *)    PRE="" ;;
 esac

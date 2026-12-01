@@ -1,0 +1,120 @@
+// Copyright (c) Denice.ai. All rights reserved.
+
+namespace Denice.CrossPlatform.Linux.Native;
+
+/// <summary>
+/// Xlib (<c>libX11</c>): the one owner of libX11 in the native owner table. The desktop opens its display connection,
+/// creates and maps its window, reads its events and scopes its startup errors through it. Each call takes the borrowed
+/// display connection; window, colormap and atom ids are the X server's.
+/// </summary>
+internal interface IX11Display
+{
+    /// <summary>Opens the default display (<c>XOpenDisplay(NULL)</c>, the <c>DISPLAY</c> environment variable).</summary>
+    /// <returns>The display connection, or zero when no X server answers.</returns>
+    nint OpenDefaultDisplay();
+
+    /// <summary>Closes a display connection (<c>XCloseDisplay</c>).</summary>
+    /// <param name="display">The display connection.</param>
+    /// <returns>The Xlib result.</returns>
+    int CloseDisplay(nint display);
+
+    /// <summary>Gets a screen's root window (<c>XRootWindow</c>).</summary>
+    /// <param name="display">The display connection.</param>
+    /// <param name="screen">The screen.</param>
+    /// <returns>The root window.</returns>
+    nuint RootWindow(nint display, int screen);
+
+    /// <summary>Finds the one visual with an id (<c>XGetVisualInfo</c> with <c>VisualIDMask</c>, then <c>XFree</c>).</summary>
+    /// <param name="display">The display connection.</param>
+    /// <param name="visualId">The visual id.</param>
+    /// <returns>The visual.</returns>
+    /// <exception cref="InvalidOperationException">The server has no such visual, or more than one.</exception>
+    X11VisualInfo FindVisual(nint display, int visualId);
+
+    /// <summary>Creates a colormap for a visual (<c>XCreateColormap</c>, <c>AllocNone</c>).</summary>
+    /// <param name="display">The display connection.</param>
+    /// <param name="window">A window on the visual's screen.</param>
+    /// <param name="visual">The visual.</param>
+    /// <returns>The colormap.</returns>
+    nuint CreateColormap(nint display, nuint window, nint visual);
+
+    /// <summary>Frees a colormap (<c>XFreeColormap</c>).</summary>
+    /// <param name="display">The display connection.</param>
+    /// <param name="colormap">The colormap.</param>
+    /// <returns>The Xlib result.</returns>
+    int FreeColormap(nint display, nuint colormap);
+
+    /// <summary>Creates an <c>InputOutput</c> window at the parent's origin with no border (<c>XCreateWindow</c>).</summary>
+    /// <param name="display">The display connection.</param>
+    /// <param name="parent">The parent window.</param>
+    /// <param name="visual">The window's visual and depth.</param>
+    /// <param name="width">The width.</param>
+    /// <param name="height">The height.</param>
+    /// <param name="valueMask">The attributes set in <paramref name="attributes"/>.</param>
+    /// <param name="attributes">The window attributes.</param>
+    /// <returns>The window, or zero.</returns>
+    nuint CreateWindow(nint display, nuint parent, in X11VisualInfo visual, uint width, uint height, nuint valueMask, in X11WindowAttributes attributes);
+
+    /// <summary>Destroys a window (<c>XDestroyWindow</c>).</summary>
+    /// <param name="display">The display connection.</param>
+    /// <param name="window">The window.</param>
+    /// <returns>The Xlib result.</returns>
+    int DestroyWindow(nint display, nuint window);
+
+    /// <summary>Maps a window (<c>XMapWindow</c>).</summary>
+    /// <param name="display">The display connection.</param>
+    /// <param name="window">The window.</param>
+    /// <returns>The Xlib result.</returns>
+    int MapWindow(nint display, nuint window);
+
+    /// <summary>Sets a window's title (<c>XStoreName</c>).</summary>
+    /// <param name="display">The display connection.</param>
+    /// <param name="window">The window.</param>
+    /// <param name="name">The title.</param>
+    /// <returns>The Xlib result.</returns>
+    int StoreName(nint display, nuint window, string name);
+
+    /// <summary>Gets an atom, creating it if it does not exist (<c>XInternAtom</c>).</summary>
+    /// <param name="display">The display connection.</param>
+    /// <param name="name">The atom name.</param>
+    /// <returns>The atom.</returns>
+    nuint InternAtom(nint display, string name);
+
+    /// <summary>Sets a window's one window-manager protocol (<c>XSetWMProtocols</c>).</summary>
+    /// <param name="display">The display connection.</param>
+    /// <param name="window">The window.</param>
+    /// <param name="protocol">The protocol atom.</param>
+    /// <returns>Zero when Xlib failed.</returns>
+    int SetProtocol(nint display, nuint window, nuint protocol);
+
+    /// <summary>Gets the number of events already received and not yet read (<c>XPending</c>).</summary>
+    /// <param name="display">The display connection.</param>
+    /// <returns>The number of pending events.</returns>
+    int Pending(nint display);
+
+    /// <summary>Reads the next event, waiting for one (<c>XNextEvent</c>).</summary>
+    /// <param name="display">The display connection.</param>
+    /// <returns>The event.</returns>
+    X11Event NextEvent(nint display);
+
+    /// <summary>Flushes the output buffer (<c>XFlush</c>).</summary>
+    /// <param name="display">The display connection.</param>
+    /// <returns>The Xlib result.</returns>
+    int Flush(nint display);
+
+    /// <summary>
+    /// Installs the owner's process-wide error handler (<c>XSetErrorHandler</c>): each protocol error reaches
+    /// <paramref name="target"/>, and one it leaves alone reaches the handler installed before. One capture at a time.
+    /// </summary>
+    /// <param name="target">What receives the errors.</param>
+    /// <exception cref="InvalidOperationException">A capture is already installed.</exception>
+    void BeginErrorCapture(IX11ErrorTarget target);
+
+    /// <summary>Restores the error handler installed before <see cref="BeginErrorCapture"/>.</summary>
+    void EndErrorCapture();
+
+    /// <summary>Flushes and waits until the server has processed every request (<c>XSync</c>), keeping queued events.</summary>
+    /// <param name="display">The display connection.</param>
+    /// <returns>The Xlib result.</returns>
+    int Sync(nint display);
+}

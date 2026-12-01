@@ -1,0 +1,59 @@
+name: Save a job unit's proof
+description: >
+  The last step of a job unit that passed: uploads proof-<key> (manifest.json: the unit, its key from the plan job,
+  this run, the result and the outputs the gate reads, and the names of the artifacts it uploaded). A later run whose
+  plan computes the same key reuses it (.github/actions/ci-proof-plan) and republishes those artifacts
+  (.github/actions/ci-proof-restore) instead of running the unit.
+inputs:
+  unit:
+    description: The unit id (as in the plan job's units).
+    required: true
+  keys:
+    description: The plan job's keys output.
+    required: true
+  artifacts:
+    description: Space-separated names of the artifacts this unit uploaded (kept as long as the proof).
+    required: false
+    default: ''
+  outputs:
+    description: JSON object of the unit's outputs the gate or later jobs read.
+    required: false
+    default: '{}'
+  learned:
+    description: >
+      JSON {files: {path: git object id}, env: {name: value}}: inputs outside the unit's key that its run read; the plan
+      reuses the proof only while each still matches.
+    required: false
+    default: '{}'
+runs:
+  using: composite
+  steps:
+    - id: manifest
+      shell: bash
+      env:
+        UNIT: ${{ inputs.unit }}
+        KEYS: ${{ inputs.keys }}
+        ARTIFACTS: ${{ inputs.artifacts }}
+        OUTPUTS: ${{ inputs.outputs }}
+        LEARNED: ${{ inputs.learned }}
+      run: |
+        set -euo pipefail
+        key="$(jq -r --arg u "$UNIT" '.[$u] // ""' <<< "$KEYS")"
+        [[ $key =~ ^[0-9a-f]{64}$ ]] || { echo "::error::the plan has no proof key for $UNIT ('$key')"; exit 1; }
+        dir="$RUNNER_TEMP/ci-proof-save"
+        rm -rf "$dir" && mkdir -p "$dir"
+        # shellcheck disable=SC2086 # the artifact names are space-separated words
+        jq -n --arg unit "$UNIT" --arg key "$key" --arg run "$GITHUB_RUN_ID" --arg attempt "$GITHUB_RUN_ATTEMPT" \
+          --arg event "$GITHUB_EVENT_NAME" --arg ref "$GITHUB_REF" --arg sha "$GITHUB_SHA" --argjson outputs "$OUTPUTS" --argjson learned "$LEARNED" \
+          --args '{unit: $unit, key: $key, run_id: $run, run_attempt: $attempt, event: $event, ref: $ref, sha: $sha,
+                   result: "success", outputs: $outputs, learned: $learned, artifacts: $ARGS.positional}' $ARTIFACTS > "$dir/manifest.json"
+        cat "$dir/manifest.json"
+        echo "key=$key" >> "$GITHUB_OUTPUT"
+    - name: Upload proof-${{ steps.manifest.outputs.key }}
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: proof-${{ steps.manifest.outputs.key }}
+        path: ${{ runner.temp }}/ci-proof-save/
+        if-no-files-found: error
+        overwrite: true
+        retention-days: 90

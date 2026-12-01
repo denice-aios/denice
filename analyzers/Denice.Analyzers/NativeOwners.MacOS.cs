@@ -1,0 +1,149 @@
+// Copyright (c) Denice.ai. All rights reserved.
+
+using System.Collections.Immutable;
+using Microsoft.CodeAnalysis;
+
+namespace Denice.Analyzers;
+
+/// <summary>The macOS rows of the native owner table.</summary>
+internal static partial class NativeOwners
+{
+    /// <summary>The Objective-C runtime library.</summary>
+    internal const string LibObjC = "/usr/lib/libobjc.A.dylib";
+
+    /// <summary>The libSystem umbrella library.</summary>
+    internal const string LibSystem = "/usr/lib/libSystem.B.dylib";
+
+    /// <summary>The Core Foundation framework.</summary>
+    internal const string CoreFoundation = Frameworks + "CoreFoundation.framework/CoreFoundation";
+
+    /// <summary>The Metal framework.</summary>
+    internal const string Metal = Frameworks + "Metal.framework/Metal";
+
+    /// <summary>The QuartzCore (Core Animation) framework.</summary>
+    internal const string QuartzCore = Frameworks + "QuartzCore.framework/QuartzCore";
+
+    /// <summary>The IOSurface framework.</summary>
+    internal const string IOSurface = Frameworks + "IOSurface.framework/IOSurface";
+
+    /// <summary>The AppKit framework.</summary>
+    internal const string AppKit = Frameworks + "AppKit.framework/AppKit";
+
+    /// <summary>The Core Media framework.</summary>
+    internal const string CoreMedia = Frameworks + "CoreMedia.framework/CoreMedia";
+
+    /// <summary>The Core Video framework.</summary>
+    internal const string CoreVideo = Frameworks + "CoreVideo.framework/CoreVideo";
+
+    /// <summary>The AVFoundation framework.</summary>
+    internal const string AVFoundation = Frameworks + "AVFoundation.framework/AVFoundation";
+
+    /// <summary>The Foundation framework.</summary>
+    internal const string Foundation = Frameworks + "Foundation.framework/Foundation";
+
+    /// <summary>The AudioToolbox framework.</summary>
+    internal const string AudioToolbox = Frameworks + "AudioToolbox.framework/AudioToolbox";
+
+    /// <summary>The AVFAudio framework (the audio half of AVFoundation, home of the <c>AVSpeech*</c> classes).</summary>
+    internal const string AVFAudio = Frameworks + "AVFAudio.framework/AVFAudio";
+
+    /// <summary>The Security framework.</summary>
+    internal const string Security = Frameworks + "Security.framework/Security";
+
+    private const string Frameworks = "/System/Library/Frameworks/";
+    private const string NativeNamespace = CrossPlatformBoundary.MacOsNativeName;
+    private const string DesktopNamespace = CrossPlatformBoundary.MacOsHardwareName + ".Desktop";
+    private const string RecordingNamespace = CrossPlatformBoundary.MacOsHardwareName + ".Recording";
+
+    // Each library (or umbrella-library symbol family) has one owner. Denice.CrossPlatform.MacOS is enforced (step 10): its
+    // unsafe code (the AUHAL and converter callbacks, the CEF image's GOT rewrite, the AVSpeechSynthesizer hook and the
+    // CEF-protocol application class) lives in the owners of Denice.CrossPlatform.MacOS.Native, and the code-signature
+    // check and the case query are the macOS IPosixVariant's own Security and libc pathconf calls (the OS half of the
+    // file system's owner, step 13); the machine model's libc sysctlbyname is the macOS IPlatformSystem's (design §6). A family's symbols are the entry points, exported constants or Objective-C classes
+    // of that family. The rows are built inside the method, not in static fields: the production Table is a static
+    // initializer in another partial file, and static initializers of different partial files run in no defined order.
+    private static ImmutableArray<NativeOwnerEntry> MacOsEntries() => MacOsNativeEntries().AddRange(MacOsHardwareEntries());
+
+    // Denice.CrossPlatform.MacOS.Native: the non-GPU owners the per-OS and hardware assemblies reach the operating system
+    // through; and Denice.CrossPlatform.MacOS: the OS half of the shared POSIX file system's owner.
+    private static ImmutableArray<NativeOwnerEntry> MacOsNativeEntries()
+    {
+        Func<Compilation, bool> inMacOsNative = OwnerClass.InAssembly(CrossPlatformBoundary.MacOsNativeName);
+        OwnerRow objectiveCRuntime = OwnerRow.Of(NativeNamespace, "IObjectiveCRuntime", inMacOsNative);
+        OwnerRow posixVariant = OwnerRow.Of(
+            CrossPlatformBoundary.PosixName, CrossPlatformBoundary.PosixVariantName, OwnerClass.InAssembly(CrossPlatformBoundary.MacOsName));
+
+        return ImmutableArray.Create(
+            NativeOwnerEntry.WholeLibrary(LibObjC, objectiveCRuntime),
+            NativeOwnerEntry.WholeLibrary(CoreFoundation, OwnerRow.Of(NativeNamespace, "ICoreFoundation", inMacOsNative)),
+            NativeOwnerEntry.Family(LibSystem, OwnerRow.Of(NativeNamespace, "INativeMemory", inMacOsNative), "memmove"),
+            NativeOwnerEntry.Family(LibSystem, objectiveCRuntime, "free", "_NSConcreteGlobalBlock"),
+            NativeOwnerEntry.Family(
+                LibSystem,
+                OwnerRow.Of(NativeNamespace, "IImagePatcher", inMacOsNative),
+                "_dyld_image_count",
+                "_dyld_get_image_name",
+                "_dyld_get_image_header",
+                "_dyld_get_image_vmaddr_slide",
+                "vm_protect",
+                "mach_task_self_"),
+            NativeOwnerEntry.Family(Foundation, objectiveCRuntime, "NSLog"),
+            NativeOwnerEntry.WholeLibrary(CoreMedia, OwnerRow.Of(NativeNamespace, "ICoreMedia", inMacOsNative)),
+            NativeOwnerEntry.WholeLibrary(AudioToolbox, OwnerRow.Of(NativeNamespace, "IAudioToolbox", inMacOsNative)),
+            NativeOwnerEntry.WholeLibrary(AVFAudio, OwnerRow.Of(NativeNamespace, "ISpeechSynthesizerHook", inMacOsNative)),
+            NativeOwnerEntry.Family(AppKit, OwnerRow.Of(NativeNamespace, "IAppKitApplication", inMacOsNative), "NSApplication"),
+            NativeOwnerEntry.WholeLibrary(Security, posixVariant),
+            NativeOwnerEntry.Family(PosixLibC, posixVariant, "pathconf"),
+            NativeOwnerEntry.Family(PosixLibC, PlatformSystemIn(CrossPlatformBoundary.MacOsName), "sysctlbyname"));
+    }
+
+    // Denice.CrossPlatform.MacOS.Hardware: the GPU window and the video writer (DN0104's macOS libraries).
+    private static ImmutableArray<NativeOwnerEntry> MacOsHardwareEntries()
+    {
+        Func<Compilation, bool> inMacOsHardware = OwnerClass.InAssembly(CrossPlatformBoundary.MacOsHardwareName);
+        OwnerRow metalWindow = OwnerRow.Of(DesktopNamespace, "IMetalWindow", inMacOsHardware);
+        OwnerRow videoWriter = OwnerRow.Of(RecordingNamespace, "IVideoWriter", inMacOsHardware);
+        OwnerRow pixelBuffer = OwnerRow.Of(RecordingNamespace, "IPixelBuffer", inMacOsHardware);
+
+        return ImmutableArray.Create(
+            NativeOwnerEntry.WholeLibrary(Metal, metalWindow),
+            NativeOwnerEntry.WholeLibrary(QuartzCore, metalWindow),
+            NativeOwnerEntry.WholeLibrary(IOSurface, metalWindow),
+            NativeOwnerEntry.Family(AppKit, metalWindow, "NSWindow", "NSView"),
+            NativeOwnerEntry.Family(
+                CoreVideo,
+                videoWriter,
+                "CVPixelBufferPoolCreatePixelBufferWithAuxAttributes",
+                "kCVPixelBufferPixelFormatTypeKey",
+                "kCVPixelBufferWidthKey",
+                "kCVPixelBufferHeightKey",
+                "kCVPixelBufferMetalCompatibilityKey",
+                "kCVPixelBufferIOSurfacePropertiesKey",
+                "kCVPixelBufferPoolAllocationThresholdKey"),
+            NativeOwnerEntry.Family(
+                CoreVideo,
+                pixelBuffer,
+                "CVPixelBufferGetIOSurface",
+                "CVPixelBufferLockBaseAddress",
+                "CVPixelBufferUnlockBaseAddress",
+                "CVPixelBufferGetBaseAddress",
+                "CVPixelBufferGetBytesPerRow"),
+            NativeOwnerEntry.Family(
+                AVFoundation,
+                videoWriter,
+                "AVAssetWriter",
+                "AVAssetWriterInput",
+                "AVAssetWriterInputPixelBufferAdaptor",
+                "AVFileTypeMPEG4",
+                "AVMediaTypeVideo",
+                "AVMediaTypeAudio",
+                "AVVideoCodecKey",
+                "AVVideoCodecTypeH264",
+                "AVVideoWidthKey",
+                "AVVideoHeightKey",
+                "AVFormatIDKey",
+                "AVSampleRateKey",
+                "AVNumberOfChannelsKey",
+                "AVEncoderBitRateKey"));
+    }
+}

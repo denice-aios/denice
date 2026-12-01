@@ -1,0 +1,155 @@
+diff --git a/CefGlue.Interop.Tests/CefGlue.Interop.Tests.csproj b/CefGlue.Interop.Tests/CefGlue.Interop.Tests.csproj
+new file mode 100644
+index 0000000..6b1fc66
+--- /dev/null
++++ b/CefGlue.Interop.Tests/CefGlue.Interop.Tests.csproj
+@@ -0,0 +1,20 @@
++<Project Sdk="Microsoft.NET.Sdk">
++
++  <!-- Native-layout tests for interop structs. They need no CEF runtime, so they run on any OS. -->
++  <PropertyGroup>
++    <TargetFramework>$(DotnetVersion)</TargetFramework>
++    <IsPackable>false</IsPackable>
++    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
++  </PropertyGroup>
++
++  <ItemGroup>
++    <PackageReference Include="nunit" />
++    <PackageReference Include="NUnit3TestAdapter" />
++    <PackageReference Include="Microsoft.NET.Test.Sdk" />
++  </ItemGroup>
++
++  <ItemGroup>
++    <ProjectReference Include="..\CefGlue\CefGlue.csproj" />
++  </ItemGroup>
++
++</Project>
+diff --git a/CefGlue.Interop.Tests/LinuxAcceleratedPaintInfoTests.cs b/CefGlue.Interop.Tests/LinuxAcceleratedPaintInfoTests.cs
+new file mode 100644
+index 0000000..d54f784
+--- /dev/null
++++ b/CefGlue.Interop.Tests/LinuxAcceleratedPaintInfoTests.cs
+@@ -0,0 +1,46 @@
++using System;
++using NUnit.Framework;
++using Xilium.CefGlue.Interop;
++using Xilium.CefGlue.Platform;
++
++namespace Xilium.CefGlue.Interop.Tests;
++
++/// <summary>
++/// cef_accelerated_paint_info_t_linux must match CEF's include/internal/cef_types_linux.h, because
++/// CefAcceleratedPaintInfoLinuxImpl reads it through a pointer to CEF's memory.
++/// </summary>
++public unsafe class LinuxAcceleratedPaintInfoTests
++{
++    [Test]
++    public void LinuxAcceleratedPaintInfoMatchesTheNativeLayout()
++    {
++        Assert.That(sizeof(cef_accelerated_paint_native_pixmap_plane_t), Is.EqualTo(32));
++        Assert.That(sizeof(cef_accelerated_paint_info_t_linux), Is.EqualTo(272));
++        cef_accelerated_paint_info_t_linux s = default;
++        byte* b = (byte*)&s;
++        Assert.That((byte*)&s.planes - b, Is.EqualTo(8));
++        Assert.That((byte*)&s.plane_count - b, Is.EqualTo(136));
++        Assert.That((byte*)&s.modifier - b, Is.EqualTo(144));
++        Assert.That((byte*)&s.format - b, Is.EqualTo(152));
++        Assert.That((byte*)&s.extra - b, Is.EqualTo(160));
++    }
++
++    [Test]
++    public void LinuxAcceleratedPaintInfoReadsItsPlanesFromNativeMemory()
++    {
++        cef_accelerated_paint_info_t_linux s = default;
++        s.size = (UIntPtr)sizeof(cef_accelerated_paint_info_t_linux);
++        s.plane_count = 2;
++        s.modifier = 0x0300000000606014;
++        s.planes[0] = new cef_accelerated_paint_native_pixmap_plane_t { stride = 4096, offset = 0, size = 4194304, fd = 37 };
++        s.planes[1] = new cef_accelerated_paint_native_pixmap_plane_t { stride = 2048, offset = 4194304, size = 1048576, fd = 38 };
++
++        var info = new CefAcceleratedPaintInfoLinuxImpl((cef_accelerated_paint_info_t*)&s);
++
++        Assert.That(info.PlaneCount, Is.EqualTo(2));
++        Assert.That(info.Modifier, Is.EqualTo(0x0300000000606014UL));
++        Assert.That(info.Planes, Has.Length.EqualTo(4));
++        Assert.That((info.Planes[0].Stride, info.Planes[0].Offset, info.Planes[0].Size, info.Planes[0].FileDescriptor), Is.EqualTo((4096u, 0UL, 4194304UL, 37)));
++        Assert.That((info.Planes[1].Stride, info.Planes[1].Offset, info.Planes[1].Size, info.Planes[1].FileDescriptor), Is.EqualTo((2048u, 4194304UL, 1048576UL, 38)));
++    }
++}
+diff --git a/CefGlue/CefGlue.csproj b/CefGlue/CefGlue.csproj
+index 73aac6b..79e5796 100644
+--- a/CefGlue/CefGlue.csproj
++++ b/CefGlue/CefGlue.csproj
+@@ -17,6 +17,10 @@
+     <Compile Remove="Interop\Base\cef_string_t.disabled.cs" />
+   </ItemGroup>
+ 
++  <ItemGroup>
++    <InternalsVisibleTo Include="CefGlue.Interop.Tests" />
++  </ItemGroup>
++
+   <!-- Disabled Sources -->
+   <ItemGroup>
+     <None Include="Interop\Base\cef_string_t.disabled.cs" />
+diff --git a/CefGlue/Interop/Structs/cef_accelerated_paint_info_t.cs b/CefGlue/Interop/Structs/cef_accelerated_paint_info_t.cs
+index 2118249..48aed45 100644
+--- a/CefGlue/Interop/Structs/cef_accelerated_paint_info_t.cs
++++ b/CefGlue/Interop/Structs/cef_accelerated_paint_info_t.cs
+@@ -7,6 +7,7 @@
+ namespace Xilium.CefGlue.Interop
+ {
+     using System;
++    using System.Runtime.CompilerServices;
+     using System.Runtime.InteropServices;
+ 
+     internal struct cef_accelerated_paint_info_t
+@@ -35,10 +36,9 @@ namespace Xilium.CefGlue.Interop
+     internal unsafe struct cef_accelerated_paint_info_t_linux
+     {
+         public UIntPtr size;
+-
+-        [MarshalAs(UnmanagedType.ByValArray, SizeConst = 4)]
+-        public cef_accelerated_paint_native_pixmap_plane_t[] planes;
+-
++        // cef_types_linux.h: cef_accelerated_paint_native_pixmap_plane_t planes[kAcceleratedPaintMaxPlanes] (4), inline,
++        // so the struct stays blittable and is read correctly through a pointer.
++        public cef_accelerated_paint_native_pixmap_planes_t planes;
+         public int plane_count;
+         public ulong modifier;
+         public CefColorType format;
+@@ -53,4 +53,10 @@ namespace Xilium.CefGlue.Interop
+         public ulong size;
+         public int fd;
+     }
++
++    [InlineArray(4)]
++    internal struct cef_accelerated_paint_native_pixmap_planes_t
++    {
++        private cef_accelerated_paint_native_pixmap_plane_t _element0;
++    }
+ }
+diff --git a/CefGlue/Platform/Linux/CefAcceleratedPaintInfoLinuxImpl.cs b/CefGlue/Platform/Linux/CefAcceleratedPaintInfoLinuxImpl.cs
+index 07b2593..1415a86 100644
+--- a/CefGlue/Platform/Linux/CefAcceleratedPaintInfoLinuxImpl.cs
++++ b/CefGlue/Platform/Linux/CefAcceleratedPaintInfoLinuxImpl.cs
+@@ -1,5 +1,4 @@
+ ﻿using System;
+-using System.Linq;
+ using Xilium.CefGlue.Interop;
+ 
+ namespace Xilium.CefGlue.Platform;
+@@ -14,7 +13,13 @@ internal sealed unsafe class CefAcceleratedPaintInfoLinuxImpl : CefAcceleratedPa
+ 
+         Modifier = _self->modifier;
+         PlaneCount = _self->plane_count;
+-        Planes = _self->planes.Select(CefAcceleratedPaintNativePixmapPlane.FromNative).ToArray();
++        var planes = new CefAcceleratedPaintNativePixmapPlane[4];
++        for (int index = 0; index < planes.Length; index++)
++        {
++            planes[index] = CefAcceleratedPaintNativePixmapPlane.FromNative(_self->planes[index]);
++        }
++
++        Planes = planes;
+         Format = _self->format;
+         Extra = CefAcceleratedPaintInfoCommon.FromNative(_self->extra);
+     }

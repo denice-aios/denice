@@ -1,0 +1,181 @@
+// Copyright (c) Denice.ai. All rights reserved.
+
+using System.Runtime.InteropServices;
+using Denice.Desktop.Recording;
+
+namespace Denice.CrossPlatform.Tests;
+
+/// <summary>
+/// A video encoder with no encoder, for the shared recording pipeline on every OS: it records each step the pipeline asks
+/// for, scripts readiness, failures and a slow finalization, and its AAC input records every block. The test that creates
+/// it disposes its events with <see cref="Release"/>; the pipeline's <see cref="Dispose"/> only counts.
+/// </summary>
+internal sealed class FakeVideoEncoder : IVideoEncoder
+{
+    /// <inheritdoc />
+    public string Name => "fake-encoder";
+
+    /// <inheritdoc />
+    public IAudioTrackInput Audio => AacInput;
+
+    /// <inheritdoc />
+    public bool IsReadyForVideo
+    {
+        get
+        {
+            ReadinessChecks++;
+            return Ready();
+        }
+    }
+
+    /// <summary>Gets the AAC input.</summary>
+    internal AudioInput AacInput { get; } = new();
+
+    /// <summary>Gets or sets the readiness the encoder reports.</summary>
+    internal Func<bool> Ready { get; set; } = () => true;
+
+    /// <summary>Gets or sets the failure <see cref="ThrowIfFailed"/> reports.</summary>
+    internal RecordingException? Failure { get; set; }
+
+    /// <summary>Gets or sets the failure the next capture throws.</summary>
+    internal RecordingException? CaptureFailure { get; set; }
+
+    /// <summary>Gets or sets the failure ending the video throws.</summary>
+    internal RecordingException? EndFailure { get; set; }
+
+    /// <summary>Gets or sets the failure finalization throws.</summary>
+    internal RecordingException? FinishFailure { get; set; }
+
+    /// <summary>Gets or sets the result finalization returns.</summary>
+    internal bool FinishResult { get; set; } = true;
+
+    /// <summary>Gets or sets an event finalization waits for, as a slow native finalization does.</summary>
+    internal ManualResetEventSlim? HoldFinish { get; set; }
+
+    /// <summary>Gets an event set once finalization has started.</summary>
+    internal ManualResetEventSlim FinishEntered { get; } = new();
+
+    /// <summary>Gets an event set once the encoder is released.</summary>
+    internal ManualResetEventSlim Disposed { get; } = new();
+
+    /// <summary>Gets the steps, in order.</summary>
+    internal List<string> Calls { get; } = [];
+
+    /// <summary>Gets every frame submitted, captured or held, in order.</summary>
+    internal List<long> Submitted { get; } = [];
+
+    /// <summary>Gets the newly captured frames, in order.</summary>
+    internal List<long> Captured { get; } = [];
+
+    /// <summary>Gets the timestamp rate of the last submission.</summary>
+    internal int LastFps { get; private set; }
+
+    /// <summary>Gets the number of readiness checks.</summary>
+    internal int ReadinessChecks { get; private set; }
+
+    /// <summary>Gets the thread that finalized the recording.</summary>
+    internal Thread? FinishThread { get; private set; }
+
+    /// <summary>Gets the number of times the encoder was released.</summary>
+    internal int Disposals { get; private set; }
+
+    /// <inheritdoc />
+    public void ThrowIfFailed()
+    {
+        if (Failure is { } failure)
+        {
+            throw failure;
+        }
+    }
+
+    /// <inheritdoc />
+    public void CaptureAndSubmit(long frameIndex, int fps)
+    {
+        if (CaptureFailure is { } failure)
+        {
+            throw failure;
+        }
+
+        Calls.Add("capture " + frameIndex);
+        Captured.Add(frameIndex);
+        Submitted.Add(frameIndex);
+        LastFps = fps;
+    }
+
+    /// <inheritdoc />
+    public void SubmitHeld(long frameIndex, int fps)
+    {
+        Calls.Add("held " + frameIndex);
+        Submitted.Add(frameIndex);
+        LastFps = fps;
+    }
+
+    /// <inheritdoc />
+    public void EndVideo()
+    {
+        if (EndFailure is { } failure)
+        {
+            throw failure;
+        }
+
+        Calls.Add("end video");
+    }
+
+    /// <inheritdoc />
+    public bool FinishWriting()
+    {
+        FinishThread = Thread.CurrentThread;
+        FinishEntered.Set();
+        HoldFinish?.Wait();
+        if (FinishFailure is { } failure)
+        {
+            throw failure;
+        }
+
+        return FinishResult;
+    }
+
+    /// <inheritdoc />
+    public void Cancel() => Calls.Add("cancel");
+
+    /// <inheritdoc />
+    public void Dispose()
+    {
+        Disposals++;
+        Disposed.Set();
+    }
+
+    /// <summary>Disposes the encoder's events at the end of the test.</summary>
+    internal void Release()
+    {
+        FinishEntered.Dispose();
+        Disposed.Dispose();
+    }
+
+    /// <summary>One block written to the track.</summary>
+    /// <param name="Position">The first sample's position.</param>
+    /// <param name="Frames">The stereo frames.</param>
+    /// <param name="Silent">Whether every sample is zero.</param>
+    [StructLayout(LayoutKind.Auto)]
+    internal readonly record struct AudioBlock(long Position, int Frames, bool Silent);
+
+    /// <summary>An AAC input with no encoder: it records every block written, scripts readiness, and records its end.</summary>
+    internal sealed class AudioInput : IAudioTrackInput
+    {
+        /// <inheritdoc />
+        public bool IsReady => Ready;
+
+        internal bool Ready { get; set; } = true;
+
+        internal List<AudioBlock> Writes { get; } = [];
+
+        internal bool Ended { get; private set; }
+
+        /// <inheritdoc />
+        public void Write(float[] interleaved, int frames, long samplePosition) =>
+            Writes.Add(new AudioBlock(samplePosition, frames, interleaved.AsSpan(0, frames * 2).IndexOfAnyExcept(0f) < 0));
+
+        /// <inheritdoc />
+        public void End() => Ended = true;
+    }
+}

@@ -1,0 +1,37 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- The macOS native-owner assembly (core-layering design §2/§3; Tim: "Yes, bottle them up using best practices" and
+       the owner table: "Each native library maps to one owner interface in one assembly, and only that owner may call
+       it"). It holds ONLY the non-GPU native owners the hardware and per-OS assemblies reach the operating system
+       through: the Objective-C runtime (IObjectiveCRuntime), Core Foundation (ICoreFoundation), Core Media (ICoreMedia),
+       native-to-native memory copies (INativeMemory), AudioToolbox (IAudioToolbox), the loaded-image patcher
+       (IImagePatcher), the AVSpeechSynthesizer hook (ISpeechSynthesizerHook) and the Cocoa application
+       (IAppKitApplication). Every unsafe construct of the macOS assemblies lives in these owners (DN0105). Each owner is internal sealed with a private constructor and is handed out only as its interface;
+       its LibraryImport declarations are its own private members. The native owner table (DN0101) and DN0105 are enforced
+       here (as in every assembly), so a native use or unsafe code outside an owner class fails the build. It references
+       nothing of the per-OS or hardware assemblies (they reference this one). The [LibraryImport] source generator
+       requires unsafe blocks. -->
+  <PropertyGroup>
+    <RootNamespace>Denice.CrossPlatform.MacOS.Native</RootNamespace>
+    <AssemblyName>Denice.CrossPlatform.MacOS.Native</AssemblyName>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+
+  <!-- The owners and their handle type are internal: the hardware assembly (the consumer), the per-OS assembly (which
+       moves onto these owners in step 10) and the tests see them, nothing else. Keyless in source; the signing target
+       injects the public key on a signed build. -->
+  <!-- S6640 (core-layering design §3, option (a); Tim, 2026-11-30: "Yes, bottle them up using best practices"): this
+       *.Native owner assembly, and only the *.Native ones, configures the hotspot through the one shared file.
+       DN0105 confines unsafe code to the native owner classes here; CODEOWNERS makes their review mandatory. -->
+  <ItemGroup>
+    <GlobalAnalyzerConfigFiles Include="$(MSBuildThisFileDirectory)../../eng/native-owner.globalconfig" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Denice.CrossPlatform.MacOS.Hardware" />
+    <InternalsVisibleTo Include="Denice.CrossPlatform.MacOS" />
+    <InternalsVisibleTo Include="Denice.CrossPlatform.Tests" />
+    <InternalsVisibleTo Include="Denice.CrossPlatform.MacOS.Diagnostics" />
+  </ItemGroup>
+
+</Project>

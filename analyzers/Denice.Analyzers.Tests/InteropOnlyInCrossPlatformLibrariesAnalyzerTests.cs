@@ -75,10 +75,35 @@ public class InteropOnlyInCrossPlatformLibrariesAnalyzerTests
         Assert.Empty(await AnalyzerRunner.RunAsync<InteropOnlyInCrossPlatformLibrariesAnalyzer>(DllImportSource, "Denice.CrossPlatform.MacOS"));
     }
 
-    [Fact]
-    public async Task LibraryImport_InLinkSharedLinuxLibrary_IsNotReported()
+    [Theory]
+    [InlineData("Denice.CrossPlatform.MacOS.Hardware")]
+    [InlineData("Denice.CrossPlatform.Windows.Hardware")]
+    [InlineData("Denice.CrossPlatform.Linux.Hardware")]
+    [InlineData("Denice.CrossPlatform.MacOS.Native")]
+    [InlineData("Denice.CrossPlatform.Windows.Native")]
+    [InlineData("Denice.CrossPlatform.Linux.Native")]
+    public async Task DllImport_InAPerOsHardwareLibrary_IsNotReported(string assembly)
     {
-        Assert.Empty(await AnalyzerRunner.RunAsync<InteropOnlyInCrossPlatformLibrariesAnalyzer>(LibraryImportSource, "Denice.CrossPlatform.Linux"));
+        // A per-OS hardware or native-owner assembly is part of its OS's implementation (CrossPlatformBoundary): DN0104
+        // narrows the GPU and media libraries to the hardware assembly and the native owner table confines each library to
+        // its owner, so DN0008 must accept their P/Invoke.
+        Assert.Empty(await AnalyzerRunner.RunAsync<InteropOnlyInCrossPlatformLibrariesAnalyzer>(DllImportSource, assembly));
+    }
+
+    [Fact]
+    public async Task DllImport_InAnUnknownHardwareLikeLibrary_IsReported()
+    {
+        // The set is exact: only the per-OS hardware assemblies and the created native-owner assemblies qualify.
+        Assert.Single(await AnalyzerRunner.RunAsync<InteropOnlyInCrossPlatformLibrariesAnalyzer>(DllImportSource, "Denice.CrossPlatform.Hardware"));
+    }
+
+    [Theory]
+    [InlineData("Denice.CrossPlatform.Linux")]
+    [InlineData("Denice.CrossPlatform.Posix")]
+    public async Task LibraryImport_InLinuxOrSharedPosixLibrary_IsNotReported(string assemblyName)
+    {
+        // The shared POSIX library holds the one PosixFileSystem and its libc bindings, so it is a platform library too.
+        Assert.Empty(await AnalyzerRunner.RunAsync<InteropOnlyInCrossPlatformLibrariesAnalyzer>(LibraryImportSource, assemblyName));
     }
 
     [Fact]

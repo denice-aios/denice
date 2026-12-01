@@ -48,7 +48,7 @@ public sealed class VersionStampTests
     }
 
     /// <summary>
-    /// The SemVer (informational) version is <c>MAJOR.MINOR.&lt;Day*43200+Time&gt;[-pre-release|-pr-&lt;number&gt;]+&lt;hash&gt;</c>
+    /// The SemVer (informational) version is <c>MAJOR.MINOR.&lt;Day*43200+Time&gt;[-pre-release|-internal|-working|-merge-queue|-pr-&lt;number&gt;]+&lt;hash&gt;</c>
     /// with a single <c>+hash</c> segment (decisions 15-17); the prerelease label is <c>-pre-release</c> on a dev
     /// build or <c>-pr-&lt;number&gt;</c> on a pull-request build (pr-build-version-channel), and is absent on a release;
     /// the hash is a short git hash (7+ hex, since <c>--short=7</c> is a minimum) or the local fallback.
@@ -58,7 +58,7 @@ public sealed class VersionStampTests
     {
         string semVer = typeof(VersionStampTests).Assembly
             .GetCustomAttribute<AssemblyInformationalVersionAttribute>()!.InformationalVersion;
-        Assert.Matches(@"^\d+\.\d+\.\d+(-pre-release|-pr-\d+)?\+([0-9a-f]{7,}|local)$", semVer);
+        Assert.Matches(@"^\d+\.\d+\.\d+(-pre-release|-internal|-working|-merge-queue|-pr-\d+)?\+([0-9a-f]{7,}|local)$", semVer);
     }
 
     /// <summary>

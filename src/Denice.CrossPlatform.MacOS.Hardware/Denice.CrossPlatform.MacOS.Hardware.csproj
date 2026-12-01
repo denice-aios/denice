@@ -1,0 +1,36 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- The macOS hardware assembly (Option A, Tim: "the new assemblies and rules like the pattern of this codebase
+       demonstrates"). It holds ONLY the thin owned adapters for the GPU, GPU windowing/presentation and video-encode native
+       calls: Metal, CAMetalLayer, IOSurface import, the Skia Metal context, the AppKit GPU window, and the AVFoundation/Core
+       Video H.264 writer. Each adapter is internal sealed with a private constructor and is handed out only as its interface
+       (the Denice.Boundaries pattern). Denice.CrossPlatform.MacOS keeps the logic and reaches hardware only through those
+       interfaces, so the logic is unit-tested with fakes on every machine. DN0104 allows the GPU/media native libraries and
+       the Skia GPU types only here, and the native owner table (DN0101) and DN0105 are enforced here (as in every assembly):
+       each adapter is its libraries' owner and the only class that may call them. It references nothing of the per-OS
+       assembly (that assembly references this one). The [LibraryImport] source generator requires unsafe blocks. -->
+  <PropertyGroup>
+    <RootNamespace>Denice.CrossPlatform.MacOS.Hardware</RootNamespace>
+    <AssemblyName>Denice.CrossPlatform.MacOS.Hardware</AssemblyName>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="SkiaSharp" />
+  </ItemGroup>
+
+  <!-- The Objective-C runtime, Core Foundation and native-memory owners (core-layering design: "<OS>.Hardware ──►
+       <OS>.Native (macOS: ObjC/CF runtime)"). This assembly owns only its GPU, window and encode libraries in the native
+       owner table and reaches every Objective-C object through IObjectiveCRuntime; it holds no unsafe code (DN0105). -->
+  <ItemGroup>
+    <ProjectReference Include="../Denice.CrossPlatform.MacOS.Native/Denice.CrossPlatform.MacOS.Native.csproj" />
+  </ItemGroup>
+
+  <!-- The interfaces and adapter factories are internal: the per-OS assembly (the one consumer) and its tests (the fakes)
+       see them, nothing else. Keyless in source; the signing target injects the public key on a signed build. -->
+  <ItemGroup>
+    <InternalsVisibleTo Include="Denice.CrossPlatform.MacOS" />
+    <InternalsVisibleTo Include="Denice.CrossPlatform.Tests" />
+  </ItemGroup>
+
+</Project>
