@@ -1,0 +1,29 @@
+name: Restore a reused unit's artifact
+description: >
+  Republishes one artifact a reused proof recorded (from the run that passed) under the same name in this run, so the
+  jobs that consume it download it exactly as if its unit had run here.
+inputs:
+  name:
+    description: The artifact name.
+    required: true
+  run-id:
+    description: The run whose proof recorded it.
+    required: true
+  github-token:
+    description: Token with actions:read.
+    required: true
+runs:
+  using: composite
+  steps:
+    - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      with:
+        name: ${{ inputs.name }}
+        run-id: ${{ inputs.run-id }}
+        github-token: ${{ inputs.github-token }}
+        path: ${{ runner.temp }}/ci-proof-restore/${{ inputs.name }}
+    - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      with:
+        name: ${{ inputs.name }}
+        path: ${{ runner.temp }}/ci-proof-restore/${{ inputs.name }}/
+        if-no-files-found: error
+        retention-days: 7

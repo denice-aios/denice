@@ -1,59 +1,52 @@
-name: Save the proof of a passing CI run
+name: Save a job unit's proof
 description: >
-  Saves proof-<tree> for a run whose gate passed: every target's coverage reports (TestResults/<rid>/, laid out as
-  the coverage job reads them) and ci-proof/manifest.json (the tree, this run, its checkout commit and every job result
-  and output the gate reads). A later run of the same tree finds it with .github/actions/ci-proof-lookup.
+  The last step of a job unit that passed: uploads proof-<key> (manifest.json: the unit, its key from the plan job,
+  this run, the result and the outputs the gate reads, and the names of the artifacts it uploaded). A later run whose
+  plan computes the same key reuses it (.github/actions/ci-proof-plan) and republishes those artifacts
+  (.github/actions/ci-proof-restore) instead of running the unit.
 inputs:
-  tree:
-    description: The source tree the proof job computed for this run.
+  unit:
+    description: The unit id (as in the plan job's units).
     required: true
-  needs:
-    description: toJSON(needs) of the calling job (the job results and outputs to record).
+  keys:
+    description: The plan job's keys output.
     required: true
+  artifacts:
+    description: Space-separated names of the artifacts this unit uploaded (kept as long as the proof).
+    required: false
+    default: ''
+  outputs:
+    description: JSON object of the unit's outputs the gate or later jobs read.
+    required: false
+    default: '{}'
 runs:
   using: composite
   steps:
-    - name: Require this checkout to be the tree the run looked up
+    - id: manifest
       shell: bash
       env:
-        TREE: ${{ inputs.tree }}
+        UNIT: ${{ inputs.unit }}
+        KEYS: ${{ inputs.keys }}
+        ARTIFACTS: ${{ inputs.artifacts }}
+        OUTPUTS: ${{ inputs.outputs }}
       run: |
         set -euo pipefail
-        actual="$(git rev-parse 'HEAD^{tree}')"
-        [ "$actual" = "$TREE" ] || { echo "::error::this checkout's tree $actual is not the run's tree '$TREE'"; exit 1; }
-    - name: Obtain every target's coverage reports from this run
-      uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-      with:
-        pattern: coverage-*
-        path: ${{ runner.temp }}/ci-proof-coverage
-    - name: Lay out the proof and write its manifest
-      shell: bash
-      env:
-        TREE: ${{ inputs.tree }}
-        NEEDS: ${{ inputs.needs }}
-      run: |
-        set -euo pipefail
-        stage="$RUNNER_TEMP/ci-proof-stage"
-        rm -rf "$stage" && mkdir -p "$stage/TestResults" "$stage/ci-proof"
-        targets=()
-        for dir in "$RUNNER_TEMP"/ci-proof-coverage/coverage-*/; do
-          [ -d "$dir" ] || continue
-          target="$(basename "$dir")"; target="${target#coverage-}"
-          mv "$dir" "$stage/TestResults/$target"
-          targets+=("$target")
-        done
-        [ "${#targets[@]}" -gt 0 ] || { echo "::error::this run uploaded no coverage-<rid> artifacts"; exit 1; }
-        jq -n --arg tree "$TREE" --arg run "$GITHUB_RUN_ID" --arg attempt "$GITHUB_RUN_ATTEMPT" --arg event "$GITHUB_EVENT_NAME" \
-          --arg ref "$GITHUB_REF" --arg checkout "$(git rev-parse HEAD)" --arg created "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-          --argjson needs "$NEEDS" --args '{tree: $tree, run_id: $run, run_attempt: $attempt, event: $event, ref: $ref,
-            checkout_sha: $checkout, created: $created, coverage_targets: $ARGS.positional, jobs: ($needs | del(.proof))}' \
-          "${targets[@]}" > "$stage/ci-proof/manifest.json"
-        cat "$stage/ci-proof/manifest.json"
-    - name: Upload proof-${{ inputs.tree }}
+        key="$(jq -r --arg u "$UNIT" '.[$u] // ""' <<< "$KEYS")"
+        [[ $key =~ ^[0-9a-f]{64}$ ]] || { echo "::error::the plan has no proof key for $UNIT ('$key')"; exit 1; }
+        dir="$RUNNER_TEMP/ci-proof-save"
+        rm -rf "$dir" && mkdir -p "$dir"
+        # shellcheck disable=SC2086 # the artifact names are space-separated words
+        jq -n --arg unit "$UNIT" --arg key "$key" --arg run "$GITHUB_RUN_ID" --arg attempt "$GITHUB_RUN_ATTEMPT" \
+          --arg event "$GITHUB_EVENT_NAME" --arg ref "$GITHUB_REF" --arg sha "$GITHUB_SHA" --argjson outputs "$OUTPUTS" \
+          --args '{unit: $unit, key: $key, run_id: $run, run_attempt: $attempt, event: $event, ref: $ref, sha: $sha,
+                   result: "success", outputs: $outputs, artifacts: $ARGS.positional}' $ARTIFACTS > "$dir/manifest.json"
+        cat "$dir/manifest.json"
+        echo "key=$key" >> "$GITHUB_OUTPUT"
+    - name: Upload proof-${{ steps.manifest.outputs.key }}
       uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
       with:
-        name: proof-${{ inputs.tree }}
-        path: ${{ runner.temp }}/ci-proof-stage/
+        name: proof-${{ steps.manifest.outputs.key }}
+        path: ${{ runner.temp }}/ci-proof-save/
         if-no-files-found: error
         overwrite: true
-        retention-days: 30
+        retention-days: 90
