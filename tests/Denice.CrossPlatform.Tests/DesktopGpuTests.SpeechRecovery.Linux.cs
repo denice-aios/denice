@@ -62,8 +62,8 @@ public sealed partial class DesktopGpuTests
 
     [Fact]
     [Trait("Category", "GpuHardware")]
-    [Trait(StabilityTrait, Unstable)]
-    [Trait(UnstableCauseTrait, CefXFreeAllocatorMismatch)]
+    [Trait(TestStability.Trait, TestStability.Unstable)]
+    [Trait(TestStability.CauseTrait, CefXFreeAllocatorMismatch)]
     public async Task PageSpeechDuringAnUtteranceRecoversThroughTheSupervisorsNewAttemptAndTheFollowersNavigation()
     {
         // The desktop's CEF runs on the main application thread, so the scenario runs in a bounded child of this executable.
