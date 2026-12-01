@@ -14,7 +14,7 @@
 #   the per-OS implementation          Denice.CrossPlatform.MacOS at a temporary 65.39% floor (osx-arm64) and at 75%
 #                                      (osx-x64); Denice.CrossPlatform.Windows at 75% on win-x64 when the same-target,
 #                                      same-tree Azure T4 GPU run's hardware coverage is merged (--hardware), and otherwise
-#                                      (win-x64 without it, and every win-arm64 gate) at a temporary 74.93% floor;
+#                                      (win-x64 without it, and every win-arm64 gate) at a temporary 74.92% floor;
 #                                      Denice.CrossPlatform.Linux (linux-*) at 75%.
 #   the per-OS native owners            Denice.CrossPlatform.Windows.Native (the Win32 window, COM runtime and loaded-module
 #                                      owners: user32, shcore, ole32, kernel32 GetModuleHandleW) at 75% on win-x64 and
@@ -58,7 +58,7 @@
 # hosted runners (PR #63).
 # Windows (issue #20): 75% on win-x64 when the Azure T4 GPU run's same-tree hardware coverage is merged; otherwise (the
 # hosted runners have no GPU) the value CI measured, rounded down: 74.96% on win-x64 and win-arm64 (1782/2377 = 74.968%,
-# run 46603059099; Tim, 2026-11-30: "WE can move the floor with it"). Lowered to 74.93% on both, the value merge-queue
+# run 46603059099; Tim, 2026-11-30: "WE can move the floor with it"). Lowered to 74.92% on both, the value merge-queue
 # run 46609546338 measured on win-arm64, rounded down (1781/2377 = 74.926%; its only failure; issue #20).
 #
 # Target tag: every ordinary report must sit under TestResults/<rid>/ (Directory.Build.props puts each `dotnet test`
@@ -121,8 +121,8 @@ HARDWARE="" HARDWARE_MIN=$MIN HARDWARE_COUNTED=no OWNER_NATIVE="" PER_OS_HARDWAR
 case "$TARGET" in
   osx-arm64) PER_OS=Denice.CrossPlatform.MacOS; PER_OS_MIN=65.39; HARDWARE="${MAC_DEVICE_BACKED[*]}"; HARDWARE_COUNTED=yes; POSIX=$POSIX_SHARED ;;
   osx-x64) PER_OS=Denice.CrossPlatform.MacOS; PER_OS_MIN=$MIN; HARDWARE="${MAC_DEVICE_BACKED[*]}"; POSIX=$POSIX_SHARED ;;
-  win-x64) PER_OS=Denice.CrossPlatform.Windows; PER_OS_MIN=74.93; PER_OS_HARDWARE_MIN=$MIN; HARDWARE="${WINDOWS_DEVICE_BACKED[*]}"; HARDWARE_COUNTED=with-hardware-report; OWNER_NATIVE=$WINDOWS_OWNER_NATIVE; POSIX="" ;;
-  win-arm64) PER_OS=Denice.CrossPlatform.Windows; PER_OS_MIN=74.93; HARDWARE="${WINDOWS_DEVICE_BACKED[*]}"; OWNER_NATIVE=$WINDOWS_OWNER_NATIVE; POSIX="" ;;
+  win-x64) PER_OS=Denice.CrossPlatform.Windows; PER_OS_MIN=74.92; PER_OS_HARDWARE_MIN=$MIN; HARDWARE="${WINDOWS_DEVICE_BACKED[*]}"; HARDWARE_COUNTED=with-hardware-report; OWNER_NATIVE=$WINDOWS_OWNER_NATIVE; POSIX="" ;;
+  win-arm64) PER_OS=Denice.CrossPlatform.Windows; PER_OS_MIN=74.92; HARDWARE="${WINDOWS_DEVICE_BACKED[*]}"; OWNER_NATIVE=$WINDOWS_OWNER_NATIVE; POSIX="" ;;
   linux-x64) PER_OS=Denice.CrossPlatform.Linux; PER_OS_MIN=$MIN; HARDWARE="${LINUX_DEVICE_BACKED[*]}"; HARDWARE_COUNTED=with-hardware-report; POSIX=$POSIX_SHARED ;;
   linux-arm64) PER_OS=Denice.CrossPlatform.Linux; PER_OS_MIN=$MIN; HARDWARE="${LINUX_DEVICE_BACKED[*]}"; POSIX=$POSIX_SHARED ;;
   *) echo "::error::coverage-gate: unknown target '$TARGET'." >&2; usage ;;
