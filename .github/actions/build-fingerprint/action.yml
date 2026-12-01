@@ -22,13 +22,14 @@ runs:
       shell: bash
       env:
         RID: ${{ inputs.rid }}
-        VERSION: ${{ inputs.version }}
+        # Not VERSION: MSBuild reads environment variables as properties, and $(Version) would stamp the tool itself.
+        BUILD_VERSION: ${{ inputs.version }}
         SOURCE_REF: ${{ github.head_ref || github.ref_name }}
         SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
       run: |
         dotnet run eng/fingerprint/fingerprint.cs -- manifest . "$RUNNER_TEMP/build-fingerprint/build-fingerprint-$RID.json" \
           "rid=$RID" "run=$GITHUB_RUN_ID" "attempt=$GITHUB_RUN_ATTEMPT" "event=$GITHUB_EVENT_NAME" \
-          "ref=$SOURCE_REF" "commit=$SOURCE_SHA" "version=$VERSION"
+          "ref=$SOURCE_REF" "commit=$SOURCE_SHA" "version=$BUILD_VERSION"
     - name: Keep the manifest as run evidence
       uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
       with:
