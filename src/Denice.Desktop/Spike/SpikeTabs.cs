@@ -86,6 +86,46 @@ internal sealed class SpikeTabs
 
     internal void Attach(IChromiumHost host) => _host = host;
 
+    private Action<double, double, bool>? _injector;
+    private (double X, double Y)? _clickTarget;
+    private long _injectAt;
+    private bool _osMouseSeen;
+    private bool _injected;
+    private int _injectStep;
+
+    internal void SetClickInjector(Action<double, double, bool> injector) => _injector = injector;
+
+    internal void NoteOsMouse() => _osMouseSeen = true;
+
+    /// <summary>Main loop tick: when the driver's OS click did not arrive in 6 s, post one into the app's Cocoa queue.</summary>
+    internal void Tick()
+    {
+        if (_clickTarget is not { } target || _injector is null || Stopwatch.GetTimestamp() < _injectAt)
+        {
+            return;
+        }
+
+        if (_osMouseSeen && _injectStep == 0)
+        {
+            _clickTarget = null;
+            return;
+        }
+
+        if (_injectStep == 0)
+        {
+            Log(string.Create(CultureInfo.InvariantCulture, $"no OS click arrived in 6 s (screen locked?); posting mouse down/up NSEvents into the app's Cocoa queue at scene {target.X:F0},{target.Y:F0}"));
+            _injected = true;
+            _injector(target.X, target.Y, false);
+            _injectStep = 1;
+            _injectAt = Stopwatch.GetTimestamp() + (Stopwatch.Frequency / 10);
+        }
+        else
+        {
+            _injector(target.X, target.Y, true);
+            _clickTarget = null;
+        }
+    }
+
     internal void SetRootCache(string root) => _rootCache = root;
 
     /// <summary>Gets the spike's own CEF root cache (profile) folder, so the spike never touches the user's profile.</summary>
@@ -377,8 +417,9 @@ internal sealed class SpikeTabs
             if (tab.AwaitingClick && state["clicks"] is { } clicks && (int)clicks > tab.ClicksBefore)
             {
                 tab.AwaitingClick = false;
-                Log($"tab {tab.Id} received a real mouse click: {state.ToJsonString()}");
-                Emit(new JsonObject { ["type"] = "clicked", ["tab"] = tab.Id, ["state"] = state.DeepClone() });
+                string via = _injected ? "an NSEvent posted into the app's own Cocoa event queue (screen locked: macOS gives no app hardware clicks)" : "a hardware-level OS click (CGEvent)";
+                Log($"tab {tab.Id} received a mouse click via {via}: {state.ToJsonString()}");
+                Emit(new JsonObject { ["type"] = "clicked", ["tab"] = tab.Id, ["via"] = via, ["state"] = state.DeepClone() });
             }
 
             Emit(new JsonObject { ["type"] = "tab", ["tab"] = tab.Id, ["state"] = state.DeepClone() });
@@ -403,6 +444,9 @@ internal sealed class SpikeTabs
             // The external driver reads this line and posts a real OS mouse click at that scene point.
             Log(string.Create(CultureInfo.InvariantCulture, $"CLICK_TARGET {x:F0} {y:F0}"));
             File.WriteAllText(Path.Combine(Dir, "out", "click-target.txt"), string.Create(CultureInfo.InvariantCulture, $"{x:F0} {y:F0}"));
+            _clickTarget = (x, y);
+            _injectAt = Stopwatch.GetTimestamp() + (Stopwatch.Frequency * 6);
+            _osMouseSeen = false;
         }
     }
 
@@ -788,6 +832,11 @@ internal sealed class SpikeTabs
         public void MouseClick(int x, int y, int button, bool mouseUp, int clickCount)
         {
             spike.Log($"OS mouse {(mouseUp ? "up" : "down")} button {button} at scene {x},{y}");
+            if (!spike._injected)
+            {
+                spike.NoteOsMouse();
+            }
+
             if (Hit(x, y) is { } hit)
             {
                 spike.Log($"OS mouse {(mouseUp ? "up" : "down")} at scene {x},{y} routed to tab {hit.Tab} at {hit.X},{hit.Y}");

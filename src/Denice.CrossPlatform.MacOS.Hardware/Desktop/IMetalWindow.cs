@@ -77,6 +77,12 @@ internal interface IMetalWindow : IDisposable
     /// <returns>The location.</returns>
     WindowPoint EventLocation(nint evt);
 
+    /// <summary>SPIKE: posts a left mouse down or up NSEvent into the app's own Cocoa queue at a window point.</summary>
+    /// <param name="x">Window x in points.</param>
+    /// <param name="y">Window y in points, bottom-left origin.</param>
+    /// <param name="up">Whether it is the button release.</param>
+    void PostMouse(double x, double y, bool up) => throw new NotSupportedException();
+
     /// <summary>Reads a Cocoa mouse-button event's click count; only valid for button events.</summary>
     /// <param name="evt">The Cocoa event.</param>
     /// <returns>The click count.</returns>

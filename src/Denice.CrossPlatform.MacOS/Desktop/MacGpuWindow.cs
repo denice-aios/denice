@@ -51,6 +51,14 @@ internal sealed class MacGpuWindow : IDesktopWindow
         RecordingWidth = EncoderAlignedPixels(geometry.Width, geometry.BackingScale);
         RecordingHeight = EncoderAlignedPixels(geometry.Height, geometry.BackingScale);
         _recording = gpu.CreateSurface(RecordingWidth, RecordingHeight);
+        Denice.Desktop.Spike.SpikeTabs.Current?.SetClickInjector((sx, sy, up) =>
+        {
+            WindowGeometry g = _gpu.Geometry;
+            SKRect fit = OrbScene.AspectFit(OrbScene.Width, OrbScene.Height, (float)g.Width, (float)g.Height);
+            double wx = fit.Left + (sx * fit.Width / OrbScene.Width);
+            double wyTop = fit.Top + (sy * fit.Height / OrbScene.Height);
+            _gpu.PostMouse(wx, g.Height - wyTop, up);
+        });
     }
 
     /// <inheritdoc />

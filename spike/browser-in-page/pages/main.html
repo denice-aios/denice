@@ -119,10 +119,10 @@ async function run() {
   panel(costTable('<div style="margin-top:6px"><b>Tab 1 history:</b> ' + h1.entries.length + ' entries, current = page ' + (tabState[1] && tabState[1].page) + ', canGoBack=' + h1.canGoBack + '</div>'));
   await sleep(1500);
 
-  caption('4. A real OS mouse click on the button inside view B (tab 2)');
+  caption('4. Mouse click on the button inside view B (tab 2), through the window mouse path and hit-test');
   host({ cmd: 'await-click', tab: 2 });
   var clicked = await waitFor(function (e) { return e.type === 'clicked'; }, 30000);
-  var clickNote = clicked ? '<span class=ok>Tab 2 received the click: clicks=' + clicked.state.clicks + ', isTrusted=' + clicked.state.lastClick.trusted + ' at ' + clicked.state.lastClick.x + ',' + clicked.state.lastClick.y + '</span>' : '<span class=no>No click arrived within 30 s</span>';
+  var clickNote = clicked ? '<span class=ok>Tab 2 received the click: clicks=' + clicked.state.clicks + ', isTrusted=' + clicked.state.lastClick.trusted + ' at ' + clicked.state.lastClick.x + ',' + clicked.state.lastClick.y + '</span><br><span class=dim>Delivered by ' + clicked.via + ', then the window hit-test routed it to tab 2</span>' : '<span class=no>No click arrived within 30 s</span>';
   panel(costTable('<div style="margin-top:6px">' + clickNote + '</div>'));
   await sleep(2500);
 

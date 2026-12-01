@@ -191,6 +191,7 @@ internal sealed class DesktopRun : IPlatformDesktop, IPlatformBrowserFrameSink, 
                 }
 
                 follower?.Tick(frames.HasPage);
+                spike?.Tick();
                 if (follower?.FirstApplicationReady is { } ready && durationSeconds.HasValue && clock.GetElapsedTime(ready).TotalSeconds >= durationSeconds.Value)
                 {
                     break;
