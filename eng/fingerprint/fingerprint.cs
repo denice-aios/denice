@@ -103,6 +103,13 @@ internal sealed partial class ManifestJson : JsonSerializerContext;
 /// <summary>Writes a build's manifest.</summary>
 internal static class ManifestCommand
 {
+    /// <summary>
+    /// The manifest schema. Raise it whenever a hash changes meaning (what the walk keeps or blanks), so a comparison
+    /// with a manifest written by another version of this tool is refused instead of reported as "real change".
+    /// 2: signatures are blanked whether or not they are present.
+    /// </summary>
+    public const int Schema = 2;
+
     public static int Run(string root, string output, string[] context)
     {
         string fullRoot = Path.GetFullPath(root);
@@ -116,7 +123,7 @@ internal static class ManifestCommand
         Parallel.ForEach(paths, path => files[Paths.Relative(fullRoot, path)] = FileHasher.Fingerprint(path, own));
 
         var manifest = new BuildManifest(
-            Schema: 1,
+            Schema,
             ParseContext(context),
             projects,
             new SortedDictionary<string, FileFingerprint>(files, StringComparer.Ordinal));
@@ -1034,6 +1041,14 @@ internal static class CompareCommand
     {
         BuildManifest current = Load(currentPath);
         BuildManifest? baseline = baselinePath is null ? null : Load(baselinePath);
+        if (baseline is not null && baseline.Schema != current.Schema)
+        {
+            Console.Write(Report.Render(current, baseline: null));
+            Console.WriteLine(
+                $"(the comparison manifest has schema {baseline.Schema} and this one {current.Schema}: their hashes do not compare)");
+            return 0;
+        }
+
         Console.Write(Report.Render(current, baseline));
         return 0;
     }
