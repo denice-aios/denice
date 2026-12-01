@@ -37,6 +37,12 @@ public sealed class DesktopExecutionTests(ITestOutputHelper output)
         + "return c.resume().then(()=>{const o=c.createOscillator(),g=c.createGain();g.gain.value=0.25;o.frequency.value=440;"
         + "o.connect(g).connect(c.destination);o.start(c.currentTime+0.5);o.stop(c.currentTime+1.5);return c.state;});};</script></body></html>";
 
+    /// <summary>
+    /// Why the recovery-audio fixture is unstable: on the hosted macOS runner the device stand-in's cycles come late (up to
+    /// 50 ms), so the tones are recorded with dropouts. It needs real Mac hardware.
+    /// </summary>
+    private const string HostedRunnerRealTimeAudio = "hosted runner misses real-time audio cycles https://github.com/denice-aios/denice/issues/81";
+
     /// <summary>The local debugging port the recovery-audio driver uses to call play() with a user gesture.</summary>
     private const int RecoveryAudioDebugPort = 9224;
 
@@ -78,8 +84,10 @@ public sealed class DesktopExecutionTests(ITestOutputHelper output)
     /// video, carrying a 440 Hz tone, silence through the outage, and the tone again.
     /// </summary>
     /// <returns>The fixture run.</returns>
-    [Fact]
+    [Fact(Skip = "Needs real Mac hardware: the hosted runner can't keep real-time audio on schedule (#81)")]
     [Trait("Category", "GpuHardware")]
+    [Trait(TestStability.Trait, TestStability.Unstable)]
+    [Trait(TestStability.CauseTrait, HostedRunnerRealTimeAudio)]
     public Task RecordingCarriesAudioAcrossARecovery() => NativeDesktopCompletesWithRenderedContent("recovery-audio");
 
     /// <summary>Records the timed-out child's thread stacks with the system sampler before it is killed. Best effort: it never
