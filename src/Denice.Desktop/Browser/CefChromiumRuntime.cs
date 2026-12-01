@@ -28,6 +28,8 @@ internal sealed class CefChromiumRuntime : IChromiumRuntime
     /// <inheritdoc />
     public void Initialize(string cachePath, int debugPort)
     {
+        cachePath = Spike.SpikeTabs.Current?.CacheRoot ?? cachePath;
+        Directory.CreateDirectory(cachePath);
         var settings = new CefSettings
         {
             RootCachePath = cachePath,
@@ -42,6 +44,12 @@ internal sealed class CefChromiumRuntime : IChromiumRuntime
             ResourcesDirPath = CefRuntimeLocator.GetResourceDirPath(),
         };
         _host.ConfigureSettings(settings);
+        if (Spike.SpikeTabs.Current is { } spike)
+        {
+            settings.PersistSessionCookies = true;
+            spike.SetRootCache(cachePath);
+        }
+
         CefRuntime.Initialize(new CefMainArgs(["denice"]), settings, _application, nint.Zero);
     }
 
@@ -51,6 +59,7 @@ internal sealed class CefChromiumRuntime : IChromiumRuntime
         ArgumentNullException.ThrowIfNull(url);
         ArgumentNullException.ThrowIfNull(state);
         _client = new Client(_host, state, frames, audio);
+        Spike.SpikeTabs.Current?.Attach(_host);
         var window = CefWindowInfo.Create();
         window.SetAsWindowless(nint.Zero, true);
         window.SharedTextureEnabled = true;
@@ -168,11 +177,30 @@ internal sealed class CefChromiumRuntime : IChromiumRuntime
         protected override CefAudioHandler GetAudioHandler() => _audio!;
 
         protected override CefLoadHandler GetLoadHandler() => _loading;
+
+        protected override CefDisplayHandler GetDisplayHandler() => SpikeDisplay.Instance;
+    }
+
+    /// <summary>SPIKE: the main page's console carries its host commands ("SPIKE {json}").</summary>
+    private sealed class SpikeDisplay : CefDisplayHandler
+    {
+        internal static readonly SpikeDisplay Instance = new();
+
+        protected override bool OnConsoleMessage(CefBrowser browser, CefLogSeverity level, string message, string source, int line) =>
+            Spike.SpikeTabs.Current?.OnMainConsole(message) ?? false;
     }
 
     private sealed class Lifetime(BrowserState state) : CefLifeSpanHandler
     {
-        protected override void OnAfterCreated(CefBrowser browser) => state.OnAfterCreated(new View(browser));
+        protected override void OnAfterCreated(CefBrowser browser)
+        {
+            if (Spike.SpikeTabs.Current is { } spike)
+            {
+                spike.Main = browser;
+            }
+
+            state.OnAfterCreated(new View(browser));
+        }
 
         protected override void OnBeforeClose(CefBrowser browser) => state.OnBeforeClose();
     }

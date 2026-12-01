@@ -74,8 +74,19 @@ internal sealed class DesktopRun : IPlatformDesktop, IPlatformBrowserFrameSink, 
             // Page speech, when the OS serves it, is up before the browser starts.
             _host.Speech.Start(application, clock);
             browserStartAttempted = true;
-            Browser.Start(application.StartupPage, OrbScene.Width, OrbScene.Height, this, this, browserCachePath, browserDebugPort);
-            RunFrames(window, _frames, new ApplicationPageFollower(application, Browser, clock), durationSeconds, clock);
+            Spike.SpikeTabs? spike = Spike.SpikeTabs.Current;
+            if (spike is not null)
+            {
+                // SPIKE: the main page is the spike's page (its controls host the embedded views); no application follower.
+                spike.Frames = _frames;
+                Browser.Start(spike.MainUrl, OrbScene.Width, OrbScene.Height, this, this, browserCachePath, browserDebugPort);
+                RunFrames(window, _frames, null, durationSeconds, clock);
+            }
+            else
+            {
+                Browser.Start(application.StartupPage, OrbScene.Width, OrbScene.Height, this, this, browserCachePath, browserDebugPort);
+                RunFrames(window, _frames, new ApplicationPageFollower(application, Browser, clock), durationSeconds, clock);
+            }
 
             // Stop the session before the browser closes, so no retry navigates after close. The run's frames have ended:
             // the recording takes no more audio, and one with no video frame failed to start.
@@ -163,13 +174,15 @@ internal sealed class DesktopRun : IPlatformDesktop, IPlatformBrowserFrameSink, 
         frames.Start(() => _host.CreateEncoder(window, recordingPath, size, clock));
     }
 
-    private void RunFrames(IDesktopWindow window, DesktopFrames frames, ApplicationPageFollower follower, double? durationSeconds, TimeProvider clock)
+    private void RunFrames(IDesktopWindow window, DesktopFrames frames, ApplicationPageFollower? follower, double? durationSeconds, TimeProvider clock)
     {
-        while (window.IsOpen && !Browser.IsClosed)
+        Spike.SpikeTabs? spike = Spike.SpikeTabs.Current;
+        IPlatformBrowser input = spike?.Route(Browser) ?? Browser;
+        while (window.IsOpen && !Browser.IsClosed && !(spike?.Finished ?? false))
         {
             using (window.BeginIteration())
             {
-                window.PumpEvents(Browser);
+                window.PumpEvents(input);
                 Browser.Pump();
                 _graphics.ThrowIfFailed();
                 if (!window.IsOpen)
@@ -177,8 +190,8 @@ internal sealed class DesktopRun : IPlatformDesktop, IPlatformBrowserFrameSink, 
                     break;
                 }
 
-                follower.Tick(frames.HasPage);
-                if (follower.FirstApplicationReady is { } ready && durationSeconds.HasValue && clock.GetElapsedTime(ready).TotalSeconds >= durationSeconds.Value)
+                follower?.Tick(frames.HasPage);
+                if (follower?.FirstApplicationReady is { } ready && durationSeconds.HasValue && clock.GetElapsedTime(ready).TotalSeconds >= durationSeconds.Value)
                 {
                     break;
                 }
@@ -215,14 +228,17 @@ internal sealed class DesktopRun : IPlatformDesktop, IPlatformBrowserFrameSink, 
     /// <exception cref="IOException">Chromium did not close in time.</exception>
     private void CloseBrowser(TimeProvider clock)
     {
-        if (Browser.IsClosed)
+        Spike.SpikeTabs? spike = Spike.SpikeTabs.Current;
+        spike?.CloseAll();
+        if (Browser.IsClosed && !(spike?.HasOpenTabs ?? false))
         {
+            spike?.ReleaseContext();
             return;
         }
 
         Browser.RequestClose();
         long closing = clock.GetTimestamp();
-        while (!Browser.IsClosed && clock.GetElapsedTime(closing) < BrowserCloseTimeout)
+        while ((!Browser.IsClosed || (spike?.HasOpenTabs ?? false)) && clock.GetElapsedTime(closing) < BrowserCloseTimeout)
         {
             if (_window is { } window)
             {
@@ -240,6 +256,8 @@ internal sealed class DesktopRun : IPlatformDesktop, IPlatformBrowserFrameSink, 
             Task.Delay(PumpInterval, clock).GetAwaiter().GetResult();
         }
 
+        spike?.Log("all browsers closed; CEF shutting down");
+        spike?.ReleaseContext();
         if (!Browser.IsClosed)
         {
             throw new IOException("Chromium did not close within ten seconds; the desktop's graphics and audio remain retained.");

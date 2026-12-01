@@ -16,7 +16,7 @@ namespace Denice.Desktop.Frames;
 /// <param name="PopupSource">The visible rectangle of the last popup frame while the popup is shown, otherwise <see langword="null"/>.</param>
 /// <param name="PopupDestination">The popup's rectangle in scene coordinates.</param>
 [StructLayout(LayoutKind.Auto)]
-internal readonly record struct SceneLayout(OrbScene Scene, SKRect SceneDestination, SKRect? PageSource, SKRect? PopupSource, SKRect PopupDestination)
+internal readonly record struct SceneLayout(OrbScene Scene, SKRect SceneDestination, SKRect? PageSource, SKRect? PopupSource, SKRect PopupDestination, IReadOnlyList<Spike.EmbeddedDraw>? Embedded = null)
 {
     /// <summary>Maps the canvas's following drawing from the scene's logical coordinates onto <see cref="SceneDestination"/>.</summary>
     /// <param name="canvas">The window-sized canvas.</param>

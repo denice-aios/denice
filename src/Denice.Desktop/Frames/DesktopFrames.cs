@@ -25,6 +25,8 @@ internal sealed class DesktopFrames : IDisposable
     private SKRect? _popupFrame;
     private SKRect _popupDestination;
     private bool _popupShown;
+    private readonly Dictionary<int, SKRect> _tabSources = [];
+    private List<Spike.EmbeddedView> _embedded = [];
 
     private DesktopFrames(IDesktopWindow window, RecordingPipeline recording, FrameStatistics statistics, TimeProvider clock)
     {
@@ -121,6 +123,26 @@ internal sealed class DesktopFrames : IDisposable
         }
     }
 
+    /// <summary>SPIKE: copies a tab's frame into its own layer.</summary>
+    internal void ImportTab(int tab, scoped in BrowserGpuBuffer buffer, int format, int width, int height, SKRect visible)
+    {
+        lock (_layers)
+        {
+            _window.ImportTabFrame(tab, in buffer, format, width, height);
+            _tabSources[tab] = visible;
+            _statistics.Imports++;
+        }
+    }
+
+    /// <summary>SPIKE: which tabs are shown, and where in the scene.</summary>
+    internal void SetEmbedded(List<Spike.EmbeddedView> views)
+    {
+        lock (_layers)
+        {
+            _embedded = views;
+        }
+    }
+
     /// <summary>Shows or hides the popup at its rectangle in scene coordinates.</summary>
     /// <param name="visible">Whether the popup is shown.</param>
     /// <param name="x">The horizontal position.</param>
@@ -171,12 +193,22 @@ internal sealed class DesktopFrames : IDisposable
 
     private void Present(double seconds, SKSizeI size)
     {
+        var draws = new List<Spike.EmbeddedDraw>(_embedded.Count);
+        foreach (Spike.EmbeddedView view in _embedded)
+        {
+            if (_tabSources.TryGetValue(view.Tab, out SKRect source))
+            {
+                draws.Add(new Spike.EmbeddedDraw(view.Tab, source, view.Destination));
+            }
+        }
+
         var layout = new SceneLayout(
             _scene,
             OrbScene.AspectFit(OrbScene.Width, OrbScene.Height, size.Width, size.Height),
             _pageSource,
             _popupShown ? _popupFrame : null,
-            _popupDestination);
+            _popupDestination,
+            draws);
         _window.Present(seconds, in layout);
     }
 }

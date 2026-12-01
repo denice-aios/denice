@@ -1,0 +1,72 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Spike tab</title>
+<style>
+  html, body { margin: 0; font-family: -apple-system, Helvetica, sans-serif; color: #111; }
+  #head { position: fixed; left: 0; right: 0; top: 0; padding: 8px 12px; background: var(--c); border-bottom: 2px solid #0003; z-index: 2; }
+  h1 { margin: 0; font-size: 18px; }
+  #counter { font-size: 40px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .row { font-size: 12px; margin-top: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  button { font-size: 14px; padding: 4px 10px; }
+  input { font-size: 14px; width: 150px; }
+  #body { padding-top: 190px; }
+  .mark { height: 100px; border-top: 1px solid #0002; font-size: 22px; padding-left: 12px; color: #0007; }
+</style>
+</head>
+<body>
+<div id="head">
+  <h1 id="title"></h1>
+  <div><span id="counter">0</span> <span style="font-size:12px">live JS counter (in memory)</span></div>
+  <div class="row"><button id="btn">Click me</button> <span id="clicks">clicks: 0</span>
+    &nbsp; <input id="field" placeholder="form field"></div>
+  <div class="row" id="ck"></div>
+  <div class="row" id="ls"></div>
+  <div class="row" id="ss"></div>
+  <div class="row" id="sc"></div>
+</div>
+<div id="body"></div>
+<script>
+  var q = new URLSearchParams(location.search);
+  var tab = q.get('tab') || '?';
+  var page = q.get('page') || '1';
+  document.documentElement.style.setProperty('--c', 'hsl(' + (tab * 67 % 360) + ',70%,80%)');
+  document.body.style.background = 'hsl(' + (tab * 67 % 360) + ',60%,93%)';
+  document.getElementById('title').textContent = 'Tab ' + tab + ' · page ' + page;
+  var body = document.getElementById('body');
+  for (var i = 0; i < 40; i++) {
+    var d = document.createElement('div'); d.className = 'mark'; d.textContent = 'scroll mark ' + (i * 100) + ' px'; body.appendChild(d);
+  }
+  function now() { var d = new Date(); return d.toLocaleTimeString(); }
+  function cookie(name) { var m = document.cookie.match(new RegExp('(?:^|; )' + name + '=([^;]*)')); return m ? decodeURIComponent(m[1]) : null; }
+  // Persistent cookie, session cookie, localStorage and sessionStorage: each written once, then only read.
+  if (!cookie('ck' + tab)) document.cookie = 'ck' + tab + '=' + encodeURIComponent('set ' + now()) + '; max-age=604800; path=/';
+  if (!cookie('sck' + tab)) document.cookie = 'sck' + tab + '=' + encodeURIComponent('set ' + now()) + '; path=/';
+  if (!localStorage.getItem('ls' + tab)) localStorage.setItem('ls' + tab, 'set ' + now());
+  if (!sessionStorage.getItem('ss' + tab)) sessionStorage.setItem('ss' + tab, 'set ' + now());
+  var n = 0, clicks = 0, lastClick = null;
+  var btn = document.getElementById('btn');
+  btn.addEventListener('click', function (e) { clicks++; lastClick = { trusted: e.isTrusted, x: e.clientX, y: e.clientY }; });
+  setInterval(function () { n++; document.getElementById('counter').textContent = n; }, 100);
+  function rect(el) { var r = el.getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height }; }
+  function report() {
+    var field = document.getElementById('field');
+    document.getElementById('clicks').textContent = 'clicks: ' + clicks + (lastClick ? ' (trusted=' + lastClick.trusted + ')' : '');
+    document.getElementById('ck').textContent = 'cookie: ck' + tab + '=' + cookie('ck' + tab) + ' | session cookie: ' + cookie('sck' + tab);
+    document.getElementById('ls').textContent = 'localStorage: ' + localStorage.getItem('ls' + tab);
+    document.getElementById('ss').textContent = 'sessionStorage: ' + sessionStorage.getItem('ss' + tab);
+    document.getElementById('sc').textContent = 'scrollY: ' + Math.round(scrollY) + ' | history.length: ' + history.length + ' | field: "' + field.value + '"';
+    console.log('TAB ' + JSON.stringify({
+      tab: +tab, page: +page, href: location.href, counter: n, clicks: clicks, lastClick: lastClick,
+      field: Object.assign(rect(field), { value: field.value }), btn: rect(btn),
+      cookie: cookie('ck' + tab), sessionCookie: cookie('sck' + tab),
+      ls: localStorage.getItem('ls' + tab), ss: sessionStorage.getItem('ss' + tab),
+      scrollY: Math.round(scrollY), historyLength: history.length, w: innerWidth, h: innerHeight
+    }));
+  }
+  setInterval(report, 300);
+  report();
+</script>
+</body>
+</html>

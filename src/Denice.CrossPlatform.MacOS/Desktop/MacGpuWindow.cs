@@ -36,6 +36,7 @@ internal sealed class MacGpuWindow : IDesktopWindow
     private SKSizeI _pageSize;
     private SKSurface? _popup;
     private SKSizeI _popupSize;
+    private readonly Dictionary<int, (SKSurface Surface, SKSizeI Size)> _tabs = [];
     private SKSurface? _presentation;
     private SKSizeI _presentationSize;
     private bool _disposed;
@@ -90,6 +91,11 @@ internal sealed class MacGpuWindow : IDesktopWindow
         _presentation?.Dispose();
         _popup?.Dispose();
         _page?.Dispose();
+        foreach ((SKSurface surface, SKSizeI _) in _tabs.Values)
+        {
+            surface.Dispose();
+        }
+
         _recording.Dispose();
         _scene.Dispose();
         _gpu.Dispose();
@@ -142,6 +148,33 @@ internal sealed class MacGpuWindow : IDesktopWindow
     }
 
     /// <inheritdoc />
+    public void ImportTabFrame(int tab, scoped in BrowserGpuBuffer buffer, int format, int width, int height)
+    {
+        if (buffer.IsNativePixmap || buffer.SharedTexture == 0)
+        {
+            throw new BrowserFrameException("The macOS compositor requires a borrowed IOSurface.");
+        }
+
+        SKColorType colorType = (CefColorType)format switch
+        {
+            CefColorType.Bgra8888 => SKColorType.Bgra8888,
+            CefColorType.Rgba8888 => SKColorType.Rgba8888,
+            _ => throw new BrowserFrameException($"Unsupported Chromium GPU color format {format}."),
+        };
+        var size = new SKSizeI(width, height);
+        SKSurface? surface = _tabs.TryGetValue(tab, out var existing) ? existing.Surface : null;
+        SKSizeI current = existing.Size;
+        SKSurface target = Layer(ref surface, ref current, size);
+        _tabs[tab] = (target, current);
+        _gpu.DrawFromSharedSurface(buffer.SharedTexture, colorType, width, height, image =>
+        {
+            target.Canvas.Clear(SKColors.Transparent);
+            target.Canvas.DrawImage(image, 0, 0, SKSamplingOptions.Default);
+            target.Flush();
+        });
+    }
+
+    /// <inheritdoc />
     public void Present(double seconds, in SceneLayout layout)
     {
         SKCanvas canvas = _scene.Canvas;
@@ -151,6 +184,22 @@ internal sealed class MacGpuWindow : IDesktopWindow
         {
             using SKImage page = _page.Snapshot();
             canvas.DrawImage(page, pageSource, OrbScene.Bounds, SKSamplingOptions.Default);
+        }
+
+        // SPIKE: each embedded view draws its tab's layer at the view's rectangle, clipped to it, over the main page.
+        if (layout.Embedded is { } embedded)
+        {
+            foreach (var draw in embedded)
+            {
+                if (_tabs.TryGetValue(draw.Tab, out var tab))
+                {
+                    using SKImage image = tab.Surface.Snapshot();
+                    canvas.Save();
+                    canvas.ClipRect(draw.Destination);
+                    canvas.DrawImage(image, draw.Source, draw.Destination, new SKSamplingOptions(SKFilterMode.Linear));
+                    canvas.Restore();
+                }
+            }
         }
 
         if (layout.PopupSource is { } popupSource && _popup is not null)

@@ -47,6 +47,9 @@ internal interface IDesktopWindow : IDisposable
     /// <exception cref="BrowserFrameException">The frame cannot be imported.</exception>
     void ImportBrowserFrame(BrowserLayer layer, scoped in BrowserGpuBuffer buffer, int format, int width, int height);
 
+    /// <summary>SPIKE: copies a borrowed frame of an embedded tab into that tab's own layer.</summary>
+    void ImportTabFrame(int tab, scoped in BrowserGpuBuffer buffer, int format, int width, int height) => throw new NotSupportedException("Embedded tabs are a macOS spike.");
+
     /// <summary>Draws the layout at the window's current pixel size and presents it; the frame is then the one a recording captures.</summary>
     /// <param name="seconds">The frame's time on the run's frame clock, which animates the orb.</param>
     /// <param name="layout">What the frame shows and where.</param>

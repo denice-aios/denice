@@ -1,0 +1,214 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Denice spike main page</title>
+<style>
+  html, body { margin: 0; width: 1024px; height: 768px; overflow: hidden; background: #0b1020; color: #e7edf8;
+    font-family: -apple-system, Helvetica, sans-serif; }
+  #top { position: absolute; left: 16px; right: 16px; top: 8px; height: 54px; }
+  #brand { font-size: 12px; letter-spacing: .2em; color: #8fa3c0; }
+  #caption { font-size: 19px; font-weight: 600; margin-top: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .view { position: absolute; border: 2px dashed #5b7bd6; box-sizing: border-box; }
+  .view .label { position: absolute; left: 0; top: -18px; font-size: 12px; color: #9fb4e8; }
+  #A { left: 16px; top: 86px; width: 500px; height: 320px; }
+  #B { left: 532px; top: 86px; width: 476px; height: 320px; }
+  #C { left: 16px; top: 436px; width: 500px; height: 320px; transition: left 1.2s ease, top 1.2s ease, width 1.2s ease, height 1.2s ease; }
+  #panel { position: absolute; left: 532px; top: 436px; width: 476px; height: 320px; background: #121a33; border-radius: 6px;
+    padding: 8px 10px; box-sizing: border-box; font-size: 11.5px; line-height: 1.35; overflow: hidden; }
+  #panel table { border-collapse: collapse; width: 100%; }
+  #panel td, #panel th { padding: 1px 4px; text-align: left; border-bottom: 1px solid #ffffff14; white-space: nowrap; }
+  .ok { color: #6ee7a8; } .no { color: #ff8a8a; } .dim { color: #8fa3c0; }
+  #verdict { font-size: 15px; font-weight: 700; margin-top: 6px; }
+</style>
+</head>
+<body>
+<div id="top"><div id="brand">DENICE SPIKE &middot; BROWSER IN PAGE CONTROL &middot; main page = Denice's main browser</div><div id="caption">Starting</div></div>
+<div class="view" id="A"><div class="label">control A (div)</div></div>
+<div class="view" id="B"><div class="label">control B (div)</div></div>
+<div class="view" id="C"><div class="label">control C (div)</div></div>
+<div id="panel"><div id="panelBody"></div></div>
+<script>
+var restoreMode = new URLSearchParams(location.search).get('restore') === '1';
+var ORIGIN = location.origin;
+function host(o) { console.log('SPIKE ' + JSON.stringify(o)); }
+function caption(t) { document.getElementById('caption').textContent = t; host({ cmd: 'log', text: 'CAPTION ' + t }); }
+function panel(html) { document.getElementById('panelBody').innerHTML = html; }
+function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+var waiters = [], tabState = {}, lastHistory = {};
+window.spikeEvent = function (e) {
+  if (e.type === 'tab') tabState[e.tab] = e.state;
+  if (e.type === 'history') lastHistory[e.tab] = e;
+  if (e.type !== 'tab') host({ cmd: 'log', text: 'event ' + JSON.stringify(e).slice(0, 400) });
+  waiters = waiters.filter(function (w) { if (w.pred(e)) { clearTimeout(w.timer); w.resolve(e); return false; } return true; });
+};
+function waitFor(pred, ms) {
+  return new Promise(function (resolve) {
+    var w = { pred: pred, resolve: resolve };
+    w.timer = setTimeout(function () { waiters = waiters.filter(function (x) { return x !== w; }); resolve(null); }, ms || 15000);
+    waiters.push(w);
+  });
+}
+// Geometry channel: every animation frame the controls' rectangles go to the host, which places the views there.
+var views = [{ id: 1, el: 'A' }, { id: 2, el: 'B' }, { id: 3, el: 'C' }];
+function sendViews() {
+  host({ cmd: 'views', views: views.map(function (v) {
+    var r = document.getElementById(v.el).getBoundingClientRect();
+    return { id: v.id, x: r.left + 2, y: r.top + 2, w: r.width - 4, h: r.height - 4 };
+  }) });
+}
+var lastRects = '';
+(function loop() {
+  var s = views.map(function (v) { var r = document.getElementById(v.el).getBoundingClientRect(); return [r.left, r.top, r.width, r.height].join(','); }).join(';');
+  if (s !== lastRects) { lastRects = s; sendViews(); }
+  requestAnimationFrame(loop);
+})();
+var VIEW_NAME = { 1: 'A', 2: 'B', 3: 'C' };
+function url(tab, page) { return ORIGIN + '/tab.html?tab=' + tab + '&page=' + (page || 1); }
+function measure(label) { var p = waitFor(function (e) { return e.type === 'measure' && e.label === label; }); host({ cmd: 'measure', label: label }); return p; }
+function frameOf(tab) { return waitFor(function (e) { return e.type === 'frame' && e.tab === tab; }, 10000); }
+function history(tab) { var p = waitFor(function (e) { return e.type === 'history' && e.tab === tab; }); host({ cmd: 'history', tab: tab }); return p; }
+function swapFrames() {
+  var got = [];
+  return new Promise(function (resolve) {
+    var w = { pred: function (e) { if (e.type === 'frame' && e.what.indexOf('swap') === 0) { got.push(e.ms); return got.length === 2; } return false; },
+      resolve: function () { resolve({ ms: Math.max(got[0], got[1]) }); } };
+    w.timer = setTimeout(function () { waiters = waiters.filter(function (x) { return x !== w; }); resolve(got.length ? { ms: Math.max.apply(null, got) } : null); }, 10000);
+    waiters.push(w);
+  });
+}
+function fmt(n) { return n == null ? '-' : n; }
+
+var rows = [];
+function costTable(extra) {
+  var h = '<b>Cost per added view (tab in ONE second browser instance)</b><table><tr><th>step</th><th>create&rarr;1st frame</th><th>RSS MB</th><th>threads</th><th>child procs</th></tr>';
+  rows.forEach(function (r) { h += '<tr><td>' + r.label + '</td><td>' + (r.ms == null ? '' : r.ms + ' ms') + '</td><td>' + r.rss + (r.drss != null ? ' <span class=dim>(+' + r.drss + ')</span>' : '') + '</td><td>' + r.threads + (r.dth != null ? ' <span class=dim>(+' + r.dth + ')</span>' : '') + '</td><td>' + r.children + '</td></tr>'; });
+  return h + '</table>' + (extra || '');
+}
+
+async function run() {
+  await sleep(1500);
+  caption('1. The main page has three controls (divs A, B, C). Nothing is embedded yet.');
+  var base = await measure('main page only');
+  rows.push({ label: 'main page only', rss: base.rssMB, threads: base.threads, children: base.childProcesses });
+  panel(costTable());
+  await sleep(2500);
+
+  caption('2. Creating tabs 1-5 in ONE second browser instance (one CEF runtime, one request context)');
+  var prev = base;
+  for (var t = 1; t <= 5; t++) {
+    var f = frameOf(t);
+    host({ cmd: 'create', tab: t, url: url(t, 1), view: t <= 3 ? t : null });
+    var fe = await f;
+    await sleep(1500);
+    var m = await measure('after tab ' + t);
+    rows.push({ label: 'tab ' + t + (t <= 3 ? ' in ' + VIEW_NAME[t] : ' (hidden)'), ms: fe && fe.ms, rss: m.rssMB, drss: Math.round((m.rssMB - prev.rssMB) * 10) / 10, threads: m.threads, dth: m.threads - prev.threads, children: m.childProcesses });
+    prev = m;
+    panel(costTable());
+  }
+  await sleep(2000);
+
+  caption('3. Navigation inside view A: tab 1 goes to page 2, page 3, then Back, then Forward');
+  host({ cmd: 'navigate', tab: 1, url: url(1, 2) }); await sleep(1800);
+  host({ cmd: 'navigate', tab: 1, url: url(1, 3) }); await sleep(1800);
+  caption('3. Navigation inside view A: Back (tab 1 returns to page 2)');
+  host({ cmd: 'back', tab: 1 }); await sleep(1800);
+  caption('3. Navigation inside view A: Forward (tab 1 returns to page 3)');
+  host({ cmd: 'forward', tab: 1 }); await sleep(1800);
+  var h1 = await history(1);
+  panel(costTable('<div style="margin-top:6px"><b>Tab 1 history:</b> ' + h1.entries.length + ' entries, current = page ' + (tabState[1] && tabState[1].page) + ', canGoBack=' + h1.canGoBack + '</div>'));
+  await sleep(1500);
+
+  caption('4. A real OS mouse click on the button inside view B (tab 2)');
+  host({ cmd: 'await-click', tab: 2 });
+  var clicked = await waitFor(function (e) { return e.type === 'clicked'; }, 30000);
+  var clickNote = clicked ? '<span class=ok>Tab 2 received the click: clicks=' + clicked.state.clicks + ', isTrusted=' + clicked.state.lastClick.trusted + ' at ' + clicked.state.lastClick.x + ',' + clicked.state.lastClick.y + '</span>' : '<span class=no>No click arrived within 30 s</span>';
+  panel(costTable('<div style="margin-top:6px">' + clickNote + '</div>'));
+  await sleep(2500);
+
+  caption('5. Typing into tab 1\'s form field (CEF key events) and scrolling it (CEF wheel events)');
+  host({ cmd: 'type', tab: 1, text: 'Hello Tim' }); await sleep(1200);
+  for (var i = 0; i < 3; i++) { host({ cmd: 'wheel', tab: 1, dy: 200 }); await sleep(400); }
+  await sleep(1500);
+
+  caption('6. Tab swap: show tab 4 in view A (tab 1 is hidden, still alive)');
+  var before1 = tabState[1];
+  var swaps = [];
+  var p = frameOf(4); host({ cmd: 'show', view: 1, tab: 4 }); var e = await p; swaps.push(['tab 4 into A', e && e.ms]);
+  await sleep(2000);
+  caption('6. Swap views A and B (tab 4 <-> tab 2, different sizes)');
+  p = swapFrames();
+  host({ cmd: 'swap', a: 1, b: 2 }); e = await p; swaps.push(['swap A<->B', e && e.ms]);
+  await sleep(2000);
+  caption('6. Show tab 1 again, in view C: its counter kept running, its typed text and scroll survived');
+  p = frameOf(1); host({ cmd: 'show', view: 3, tab: 1 }); e = await p; swaps.push(['tab 1 into C', e && e.ms]);
+  await sleep(1500);
+  var after1 = tabState[1];
+  var survive = '<div style="margin-top:4px"><b>Tab 1 before hide / after show:</b> counter ' + before1.counter + ' &rarr; ' + after1.counter +
+    ', field "' + before1.field.value + '" &rarr; "' + after1.field.value + '", scrollY ' + before1.scrollY + ' &rarr; ' + after1.scrollY + '</div>';
+  var swapHtml = function () { return '<b>Tab swap timings (request &rarr; first frame at the new size)</b><br>' + swaps.map(function (s) { return s[0] + ': <b>' + fmt(s[1]) + ' ms</b>'; }).join(' &middot; ') + survive; };
+  panel(swapHtml());
+  await sleep(3000);
+  caption('6. Rapid swaps: views A <-> C, ten times');
+  var times = [];
+  for (var k = 0; k < 10; k++) {
+    p = swapFrames();
+    host({ cmd: 'swap', a: 1, b: 3 }); e = await p; if (e) times.push(e.ms);
+    await sleep(350);
+  }
+  var mean = Math.round(times.reduce(function (a, b) { return a + b; }, 0) / times.length * 10) / 10;
+  swaps.push(['10 swaps A<->C (both views) mean', mean]); swaps.push(['max', Math.max.apply(null, times)]);
+  host({ cmd: 'log', text: 'RAPID_SWAPS ' + JSON.stringify(times) });
+  panel(swapHtml());
+  await sleep(3000);
+
+  caption('7. The view follows its control: div C moves and resizes, the embedded view tracks it');
+  var C = document.getElementById('C');
+  C.style.left = '120px'; C.style.top = '470px'; C.style.width = '380px'; C.style.height = '260px';
+  await sleep(1800);
+  C.style.left = '16px'; C.style.top = '436px'; C.style.width = '500px'; C.style.height = '320px';
+  await sleep(1800);
+
+  caption('8. Hibernate: write state to disk, close every browser and exit the app process');
+  panel(swapHtml() + '<div id=verdict>Hibernating&hellip; the app will exit; a NEW process restores.</div>');
+  await sleep(2500);
+  host({ cmd: 'hibernate' });
+}
+
+function mark(ok) { return ok ? '<span class=ok>restored</span>' : '<span class=no>NOT restored</span>'; }
+async function restore() {
+  await sleep(1200);
+  caption('9. New app process (new PID). Restoring tabs from the files on disk');
+  var man = waitFor(function (e) { return e.type === 'manifest'; });
+  host({ cmd: 'restore' });
+  var m = (await man).manifest;
+  await sleep(4000);
+  var h1 = await history(1);
+  var t1 = m.tabs.filter(function (t) { return t.id === 1; })[0];
+  var b = t1.stateBefore, a = tabState[1];
+  var html = '<b>Tab 1: before hibernate &rarr; after restore</b><table>' +
+    '<tr><td>page URL</td><td>page ' + b.page + ' &rarr; page ' + a.page + '</td><td>' + (b.page === a.page ? '<span class=ok>same (URL reloaded)</span>' : '<span class=no>different</span>') + '</td></tr>' +
+    '<tr><td>back/forward history</td><td>' + t1.entries.length + ' entries &rarr; ' + h1.entries.length + ', canGoBack ' + t1.canGoBack + ' &rarr; ' + h1.canGoBack + '</td><td>' + mark(h1.entries.length === t1.entries.length) + '</td></tr>' +
+    '<tr><td>persistent cookie</td><td>' + b.cookie + ' &rarr; ' + a.cookie + '</td><td>' + mark(b.cookie === a.cookie) + '</td></tr>' +
+    '<tr><td>session cookie</td><td>' + b.sessionCookie + ' &rarr; ' + a.sessionCookie + '</td><td>' + mark(b.sessionCookie === a.sessionCookie) + '</td></tr>' +
+    '<tr><td>localStorage</td><td>' + b.ls + ' &rarr; ' + a.ls + '</td><td>' + mark(b.ls === a.ls) + '</td></tr>' +
+    '<tr><td>sessionStorage</td><td>' + b.ss + ' &rarr; ' + a.ss + '</td><td>' + mark(b.ss === a.ss) + '</td></tr>' +
+    '<tr><td>scroll position</td><td>' + b.scrollY + ' &rarr; ' + a.scrollY + '</td><td>' + mark(b.scrollY === a.scrollY) + '</td></tr>' +
+    '<tr><td>form field</td><td>"' + b.field.value + '" &rarr; "' + a.field.value + '"</td><td>' + mark(b.field.value === a.field.value) + '</td></tr>' +
+    '<tr><td>live JS counter</td><td>' + b.counter + ' &rarr; ' + a.counter + '</td><td>' + mark(a.counter >= b.counter) + '</td></tr>' +
+    '</table>';
+  host({ cmd: 'log', text: 'RESTORE_COMPARE ' + JSON.stringify({ before: b, after: a, entriesBefore: t1.entries, entriesAfter: h1.entries, canGoBackAfter: h1.canGoBack }) });
+  panel(html);
+  caption('9. Restored from disk: cookies + localStorage only. Trying Back in tab 1...');
+  await sleep(4000);
+  host({ cmd: 'back', tab: 1 }); await sleep(1500);
+  var h2 = await history(1);
+  caption('10. Back does nothing: CEF cannot restore history, scroll, form or JS state. Hibernate ENTIRE state: NO');
+  panel(html + '<div id=verdict class=no>Hibernate the ENTIRE browser state to disk: NO</div>');
+  await sleep(9000);
+  host({ cmd: 'done' });
+}
+window.addEventListener('load', function () { (restoreMode ? restore() : run()).catch(function (err) { host({ cmd: 'log', text: 'SCRIPT ERROR ' + err + ' ' + err.stack }); caption('Script error: ' + err); }); });
+</script>
+</body>
+</html>
