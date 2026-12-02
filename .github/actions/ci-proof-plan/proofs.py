@@ -1,0 +1,154 @@
+# The one owner of CI proof keys and proof lookup (#83), shared by the plan job (.github/actions/ci-proof-plan, per-unit
+# source keys) and the test legs (.github/actions/ci-test-reuse, per-test-project output keys). A proof is the
+# proof-<key> artifact .github/actions/ci-proof-save uploads when a unit passes.
+import hashlib, json, os, subprocess
+
+
+def run(*args, stdin=None):
+    return subprocess.run(args, input=stdin, capture_output=True, text=True, check=True).stdout
+
+
+def load_yaml(path):
+    return json.loads(run("yq", "-o=json", "-I=0", ".", path))
+
+
+def obj(path):  # the git object id of a file or directory at HEAD ("" when it does not exist)
+    r = subprocess.run(["git", "rev-parse", "--verify", "--quiet", "HEAD:" + path], capture_output=True, text=True)
+    return r.stdout.strip() if r.returncode == 0 else ""
+
+
+def sha(value):
+    return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+def tree_hash(skip):
+    """The hash of every tracked file at HEAD (mode, object id, path) except the paths `skip` returns True for."""
+    h = hashlib.sha256()
+    for entry in subprocess.run(["git", "ls-tree", "-r", "-z", "--full-tree", "HEAD"], capture_output=True, check=True).stdout.split(b"\0"):
+        if not entry:
+            continue
+        if skip(entry.split(b"\t", 1)[1].decode()):
+            continue
+        h.update(entry + b"\0")
+    return h.hexdigest()
+
+
+def local_uses(node, acc):
+    if isinstance(node, dict):
+        for k, v in node.items():
+            if k == "uses" and isinstance(v, str) and v.startswith("./"):
+                acc.add(v[2:].rstrip("/"))
+            else:
+                local_uses(v, acc)
+    elif isinstance(node, list):
+        for x in node:
+            local_uses(x, acc)
+
+
+def closure(paths):  # every local action / called workflow reached, with what they use in turn
+    seen, stack = set(), list(paths)
+    while stack:
+        p = stack.pop()
+        if p in seen:
+            continue
+        seen.add(p)
+        acc = set()
+        local_uses(load_yaml(p if p.endswith((".yml", ".yaml")) else p + "/action.yml"), acc)
+        stack.extend(acc)
+    return sorted(seen)
+
+
+class Definitions:
+    """A job's definition hash: its YAML block, the workflow's env/permissions/defaults, and every local action or called
+    workflow it uses (by git object id)."""
+
+    def __init__(self, workflow):
+        self.wf = load_yaml(workflow)
+        self.shared = {k: self.wf.get(k) for k in ("env", "permissions", "defaults")}
+        self.cache = {}
+
+    def __call__(self, job):
+        if job not in self.cache:
+            block = self.wf["jobs"][job]
+            acc = set()
+            local_uses(block, acc)
+            self.cache[job] = sha({"job": block, "workflow": self.shared, "local": {p: obj(p) for p in closure(acc)}})
+        return self.cache[job]
+
+    def env(self, job):
+        return {**(self.wf.get("env") or {}), **(self.wf["jobs"][job].get("env") or {})}
+
+
+class Lookup:
+    """Finds the newest unexpired proof-<key> from this repository's workflow whose manifest is a pass of this unit and
+    key, whose learned inputs still match and whose recorded artifacts still exist. Anything unreadable is a miss: the
+    unit runs. It never guesses."""
+
+    def __init__(self, workflow, work, job_env=None):
+        env = os.environ
+        self.workflow = workflow
+        self.work = work
+        self.job_env = job_env or (lambda: {})
+        self.repo, self.repo_id, self.self_run = env["GITHUB_REPOSITORY"], int(env["GITHUB_REPOSITORY_ID"]), int(env["GITHUB_RUN_ID"])
+        self.runs, self.run_artifacts = {}, {}
+
+    def api(self, path):
+        r = subprocess.run(["gh", "api", "--paginate", "--slurp", path], capture_output=True, text=True)
+        return json.loads(r.stdout) if r.returncode == 0 else None
+
+    def ci_run(self, run_id):
+        if run_id not in self.runs:
+            r = self.api(f"repos/{self.repo}/actions/runs/{run_id}")
+            self.runs[run_id] = bool(r) and r[0].get("path") == self.workflow and r[0]["repository"]["full_name"] == self.repo
+        return self.runs[run_id]
+
+    def artifacts_of(self, run_id):
+        if run_id not in self.run_artifacts:
+            r = self.api(f"repos/{self.repo}/actions/runs/{run_id}/artifacts?per_page=100")
+            self.run_artifacts[run_id] = None if r is None else {a["name"] for page in r for a in page["artifacts"] if not a["expired"]}
+        return self.run_artifacts[run_id]
+
+    def find(self, uid, key):
+        """(hit, note): hit is {run_id, result, outputs, artifacts, dir} (dir: the downloaded proof) or None."""
+        name = "proof-" + key
+        listing = self.api(f"repos/{self.repo}/actions/artifacts?name={name}&per_page=100")
+        if listing is None:
+            return None, "artifacts API did not answer"
+        candidates = sorted((a for page in listing for a in page["artifacts"]
+                             if not a["expired"] and a["workflow_run"]["head_repository_id"] == self.repo_id and a["workflow_run"]["id"] != self.self_run),
+                            key=lambda a: a["created_at"], reverse=True)
+        note = "no proof" if not candidates else "no acceptable proof"
+        for a in candidates:
+            run_id = a["workflow_run"]["id"]
+            if not self.ci_run(run_id):
+                print(f"{uid}: run {run_id} is not a {self.workflow} run of {self.repo}")
+                continue
+            dest = os.path.join(self.work, str(run_id), name)
+            if subprocess.run(["gh", "run", "download", str(run_id), "--repo", self.repo, "-n", name, "-D", dest]).returncode != 0:
+                print(f"{uid}: run {run_id}: {name} could not be downloaded")
+                continue
+            try:
+                m = json.load(open(os.path.join(dest, "manifest.json")))
+            except (OSError, ValueError) as e:
+                print(f"{uid}: run {run_id}: unreadable manifest ({e})")
+                continue
+            if (m.get("unit"), m.get("key"), m.get("result"), str(m.get("run_id"))) != (uid, key, "success", str(run_id)):
+                print(f"{uid}: run {run_id}: the manifest is not a pass of this unit and key")
+                continue
+            # Inputs the unit learned on its passing run (the Rust gate's dep-info): each must still match.
+            learned = m.get("learned") or {}
+            changed = [f for f, oid in (learned.get("files") or {}).items() if obj(f) != oid]
+            if learned.get("env"):
+                job_env = self.job_env()
+                changed += ["$" + n for n, v in learned["env"].items() if str(job_env.get(n, "")) != v]
+            if changed:
+                print(f"{uid}: run {run_id}: learned inputs changed: {changed}")
+                continue
+            present = self.artifacts_of(run_id)
+            missing = [n for n in m.get("artifacts", []) if present is None or n not in present]
+            if missing:
+                print(f"{uid}: run {run_id}: its artifacts {missing} are gone")
+                continue
+            return {"run_id": str(run_id), "result": m["result"], "outputs": m.get("outputs", {}),
+                    "artifacts": m.get("artifacts", []), "dir": dest}, note
+        return None, note

@@ -5,7 +5,16 @@ name: CI
 #
 # Version id: one leading `version` job computes it once (compute-version-once) and passes it to every OS job
 # and the release job as -p:Denice* args / outputs, so all jobs stamp the identical id. dev => -pre-release,
-# main => none.
+# main => none. The number (MAJOR.MINOR, Day, Time, combined, hash) is made once per commit and kept as its version file
+# (version-<commit SHA>), carried through merges and promotions; every later run of the commit reads it and adds only its
+# own channel (Tim: "WE MAKE THE VErsion FILE ONCE!  ITS LIVES THE LIFE OF THE COMMIT -> TROUGH JOINS UP TO FINAL BRANCH
+# -> THAT file is used to compute any BUILDS... BUT THE channel indicator CAN GET CHANGED on later builds.";
+# .github/actions/ci-version-file).
+#
+# Strong-name identity on every build (#87): every .NET build is public-signed with the strong-name public key (the
+# DENICE_STRONGNAME_PUBLICKEY secret; DENICE_REQUIRE_PUBLIC_KEY makes a missing key a hard fail), so a tested build
+# has the shipped build's assembly identity (Tim: "Make the fix, as part of 87."). The private key reaches push builds
+# only (each job's "Restore the strong-name keys" step, eng/ci-restore-signing-key.sh public|private).
 #
 # Signing (push only, decision signing-mechanisms): each OS job strong-name-signs its build (from the
 # DENICE_STRONGNAME_SNK secret; DENICE_REQUIRE_SIGNED makes a missing key a hard fail so CI never ships
@@ -100,6 +109,7 @@ jobs:
       restore: ${{ steps.plan.outputs.restore }}
       units: ${{ steps.plan.outputs.units }}
       keys: ${{ steps.plan.outputs.keys }}
+      test_inputs: ${{ steps.plan.outputs.test_inputs }}
       need_version: ${{ steps.plan.outputs.need_version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -253,8 +263,13 @@ jobs:
 
   version:
     needs: plan
-    if: github.event.action != 'labeled' && github.event_name != 'workflow_dispatch' && needs.plan.outputs.need_version == 'true'
+    # Every run (not only one that builds), so each run's commit has its version file and a later run of the commit, or
+    # the merge that carries it, finds it (.github/actions/ci-version-file).
+    if: github.event.action != 'labeled' && github.event_name != 'workflow_dispatch'
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read              # version file lookup and download across runs
     outputs:
       day: ${{ steps.id.outputs.day }}
       time: ${{ steps.id.outputs.time }}
@@ -286,11 +301,17 @@ jobs:
           fi
           echo "ship=$ship" >> "$GITHUB_OUTPUT"
           echo "ships a release: $ship"
+      - name: Test the version file (a second run of a commit keeps its number and changes only the channel)
+        run: eng/test-compute-build-id.sh
       - id: id
-        # pull_request => channel 'pr-<number>' (pr-build-version-channel: a PR build is not a pre-release, and the
-        # number makes each build's evidence identifiable). push to fast => 'fast' (-internal); push to dev => 'dev';
-        # push to main => '' (no prerelease).
-        run: eng/compute-build-id.sh "${{ github.event_name == 'merge_group' && 'merge-queue' || github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || (github.ref == 'refs/heads/dev' && 'dev' || (github.ref == 'refs/heads/fast' && 'fast' || (github.ref == 'refs/heads/working' && 'working' || ''))) }}"
+        # The number comes from the commit's version file, made once by the commit's first run (Tim: "WE MAKE THE VErsion
+        # FILE ONCE!"); the channel is this run's own. pull_request => channel 'pr-<number>' (pr-build-version-channel: a
+        # PR build is not a pre-release, and the number makes each build's evidence identifiable). push to fast => 'fast'
+        # (-internal); push to dev => 'dev'; push to main => '' (no prerelease).
+        uses: ./.github/actions/ci-version-file
+        with:
+          github-token: ${{ github.token }}
+          channel: ${{ github.event_name == 'merge_group' && 'merge-queue' || github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || (github.ref == 'refs/heads/dev' && 'dev' || (github.ref == 'refs/heads/fast' && 'fast' || (github.ref == 'refs/heads/working' && 'working' || ''))) }}
       - name: Capture immutable ordinary CI checkout provenance
         env:
           SOURCE_REPOSITORY: ${{ github.repository }}
@@ -351,22 +372,19 @@ jobs:
           # so it prints the exact pinned version and hard-fails if that version is not the one installed.
           "$RUNNER_TEMP/dotnet/dotnet" --version
       - uses: ./.github/actions/build-patched-cefglue
-      - name: Restore the strong-name signing key (push only; CI must ship signed)
-        # Both legs build on push, so both restore the key: every pushed build is strong-name signed as today.
-        if: github.event_name == 'push'
+      - name: Restore the strong-name keys (public key on every build; private key on push only)
         shell: bash
         env:
-          DENICE_STRONGNAME_SNK: ${{ secrets.DENICE_STRONGNAME_SNK }}
           DENICE_STRONGNAME_PUBLICKEY: ${{ secrets.DENICE_STRONGNAME_PUBLICKEY }}
-        run: |
-          eng/ci-restore-signing-key.sh
-          echo "DENICE_REQUIRE_SIGNED=true" >> "$GITHUB_ENV"
+          DENICE_STRONGNAME_SNK: ${{ github.event_name == 'push' && secrets.DENICE_STRONGNAME_SNK || '' }}
+        run: eng/ci-restore-signing-key.sh ${{ github.event_name == 'push' && 'private' || 'public' }}
       - name: Build (the lint/analyzer gate too)
         run: |
           mkdir -p evidence
           dotnet build -c Release $AG -bl:evidence/macos-build.binlog
-      # Report only (eng/fingerprint/fingerprint.cs): version-only vs real changes in the build output; decides nothing.
-      - uses: ./.github/actions/build-fingerprint
+      # The report (eng/fingerprint/fingerprint.cs) decides nothing; its manifest keys the test results (ci-test-reuse).
+      - id: fingerprint
+        uses: ./.github/actions/build-fingerprint
         with:
           rid: ${{ matrix.rid }}
           version: ${{ needs.version.outputs.version }}
@@ -437,13 +455,33 @@ jobs:
           record sysctl -n machdep.cpu.brand_string hw.model
           record system_profiler SPDisplaysDataType
           cat "$out"
-      - name: Test ${{ matrix.rid }} (native, must run as ${{ matrix.arch }})
+      - name: Reuse the test projects whose build output has a passing proof (layer 4 of #83)
+        id: tests
         if: env.TESTS_PROVEN != 'true'
+        uses: ./.github/actions/ci-test-reuse
+        with:
+          unit: macos/${{ matrix.rid }}
+          job: macos
+          rid: ${{ matrix.rid }}
+          matrix: ${{ toJSON(matrix) }}
+          filter: ${{ matrix.filter }}
+          manifest: ${{ steps.fingerprint.outputs.manifest }}
+          test-inputs: ${{ needs.plan.outputs.test_inputs }}
+          github-token: ${{ github.token }}
+      - name: Test ${{ matrix.rid }} (native, must run as ${{ matrix.arch }})
+        if: env.TESTS_PROVEN != 'true' && steps.tests.outputs.run == 'true'
         env:
           DENICE_COVERAGE_TARGET: ${{ matrix.rid }}
           DENICE_EXPECT_ARCH: ${{ matrix.arch }}
           TEST_FILTER: ${{ matrix.filter }}
-        run: dotnet test -c Release $AG ${TEST_FILTER:+--filter "$TEST_FILTER"} -l "console;verbosity=detailed" --logger "trx;LogFileName=macos-${{ matrix.rid }}.trx"
+          SOLUTION: ${{ steps.tests.outputs.solution }}
+        run: dotnet test "$SOLUTION" -c Release $AG ${TEST_FILTER:+--filter "$TEST_FILTER"} -l "console;verbosity=detailed" --logger "trx;LogFileName=macos-${{ matrix.rid }}.trx"
+      - name: Save a proof for each test project that ran here
+        if: env.TESTS_PROVEN != 'true' && steps.tests.outputs.run == 'true'
+        uses: ./.github/actions/ci-test-reuse/save
+        with:
+          keys: ${{ steps.tests.outputs.keys }}
+          save: ${{ steps.tests.outputs.save }}
       - name: Count the GpuHardware tests this leg executed (the gate requires more than 0 on the main stage)
         # osx-arm64 is the only Mac leg that runs Category=GpuHardware (the Intel leg filters it out, see the `mac` step).
         # TRX carries no xUnit traits, so the GpuHardware test names come from discovery with the same filter the GPU
@@ -734,15 +772,12 @@ jobs:
         if: env.TESTS_PROVEN != 'true'
         shell: bash
         run: bash eng/cefglue/test-ensure.sh
-      - name: Restore the strong-name signing key (push only; CI must ship signed)
-        if: github.event_name == 'push'
+      - name: Restore the strong-name keys (public key on every build; private key on push only)
         shell: bash
         env:
-          DENICE_STRONGNAME_SNK: ${{ secrets.DENICE_STRONGNAME_SNK }}
           DENICE_STRONGNAME_PUBLICKEY: ${{ secrets.DENICE_STRONGNAME_PUBLICKEY }}
-        run: |
-          eng/ci-restore-signing-key.sh
-          echo "DENICE_REQUIRE_SIGNED=true" >> "$GITHUB_ENV"
+          DENICE_STRONGNAME_SNK: ${{ github.event_name == 'push' && secrets.DENICE_STRONGNAME_SNK || '' }}
+        run: eng/ci-restore-signing-key.sh ${{ github.event_name == 'push' && 'private' || 'public' }}
       - name: Build (the lint/analyzer gate too)
         # bash (not the default pwsh) so $AG word-splits into separate -p args, matching the mac/linux jobs;
         # under pwsh "$env:AG" is passed as ONE malformed argument and DeniceStampVersion fails the build.
@@ -750,8 +785,9 @@ jobs:
         run: |
           mkdir -p evidence
           dotnet build -c Release $AG -bl:evidence/windows-build.binlog
-      # Report only (eng/fingerprint/fingerprint.cs): version-only vs real changes in the build output; decides nothing.
-      - uses: ./.github/actions/build-fingerprint
+      # The report (eng/fingerprint/fingerprint.cs) decides nothing; its manifest keys the test results (ci-test-reuse).
+      - id: fingerprint
+        uses: ./.github/actions/build-fingerprint
         with:
           rid: win-x64
           version: ${{ needs.version.outputs.version }}
@@ -781,13 +817,33 @@ jobs:
         run: |
           eng/build-install-layout.sh win-x64 layouts/win-x64
           eng/build-install-layout.sh win-arm64 layouts/win-arm64
+      - name: Reuse the test projects whose build output has a passing proof (layer 4 of #83)
+        id: tests
+        if: env.TESTS_PROVEN != 'true'
+        uses: ./.github/actions/ci-test-reuse
+        with:
+          unit: windows
+          job: windows
+          rid: win-x64
+          matrix: ${{ toJSON(matrix) }}
+          filter: Category!=GpuHardware
+          manifest: ${{ steps.fingerprint.outputs.manifest }}
+          test-inputs: ${{ needs.plan.outputs.test_inputs }}
+          github-token: ${{ github.token }}
       - name: Test win-x64 (win-arm64 runs in the target-tests job)
         # No GPU here: the CEF fixture runs with software graphics (Category=SoftwareGraphics); GpuHardware runs on the T4 VM.
-        if: env.TESTS_PROVEN != 'true'
+        if: env.TESTS_PROVEN != 'true' && steps.tests.outputs.run == 'true'
         shell: bash
         env:
           DENICE_COVERAGE_TARGET: win-x64
-        run: dotnet test -c Release $AG --filter "Category!=GpuHardware" --logger "trx;LogFileName=windows.trx"
+          SOLUTION: ${{ steps.tests.outputs.solution }}
+        run: dotnet test "$SOLUTION" -c Release $AG --filter "Category!=GpuHardware" --logger "trx;LogFileName=windows.trx"
+      - name: Save a proof for each test project that ran here
+        if: env.TESTS_PROVEN != 'true' && steps.tests.outputs.run == 'true'
+        uses: ./.github/actions/ci-test-reuse/save
+        with:
+          keys: ${{ steps.tests.outputs.keys }}
+          save: ${{ steps.tests.outputs.save }}
       - name: Retain win-x64 coverage for the per-target gate
         if: env.TESTS_PROVEN != 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -1187,21 +1243,19 @@ jobs:
           # so it prints the exact pinned version and hard-fails if that version is not the one installed.
           "$RUNNER_TEMP/dotnet/dotnet" --version
       - uses: ./.github/actions/build-patched-cefglue
-      - name: Restore the strong-name signing key (push only; CI must ship signed)
-        if: github.event_name == 'push'
+      - name: Restore the strong-name keys (public key on every build; private key on push only)
         shell: bash
         env:
-          DENICE_STRONGNAME_SNK: ${{ secrets.DENICE_STRONGNAME_SNK }}
           DENICE_STRONGNAME_PUBLICKEY: ${{ secrets.DENICE_STRONGNAME_PUBLICKEY }}
-        run: |
-          eng/ci-restore-signing-key.sh
-          echo "DENICE_REQUIRE_SIGNED=true" >> "$GITHUB_ENV"
+          DENICE_STRONGNAME_SNK: ${{ github.event_name == 'push' && secrets.DENICE_STRONGNAME_SNK || '' }}
+        run: eng/ci-restore-signing-key.sh ${{ github.event_name == 'push' && 'private' || 'public' }}
       - name: Build (the lint/analyzer gate too)
         run: |
           mkdir -p evidence
           dotnet build -c Release $AG -bl:evidence/linux-build.binlog
-      # Report only (eng/fingerprint/fingerprint.cs): version-only vs real changes in the build output; decides nothing.
-      - uses: ./.github/actions/build-fingerprint
+      # The report (eng/fingerprint/fingerprint.cs) decides nothing; its manifest keys the test results (ci-test-reuse).
+      - id: fingerprint
+        uses: ./.github/actions/build-fingerprint
         with:
           rid: linux-arm64
           version: ${{ needs.version.outputs.version }}
@@ -1256,12 +1310,32 @@ jobs:
       - name: Prepare the browser fixtures with software graphics (CEF libraries, Mesa, Xvfb, PulseAudio null sink)
         if: env.TESTS_PROVEN != 'true'
         run: bash eng/start-linux-browser-test-host.sh evidence
+      - name: Reuse the test projects whose build output has a passing proof (layer 4 of #83)
+        id: tests
+        if: env.TESTS_PROVEN != 'true'
+        uses: ./.github/actions/ci-test-reuse
+        with:
+          unit: linux
+          job: linux
+          rid: linux-arm64
+          matrix: ${{ toJSON(matrix) }}
+          filter: Category!=GpuHardware
+          manifest: ${{ steps.fingerprint.outputs.manifest }}
+          test-inputs: ${{ needs.plan.outputs.test_inputs }}
+          github-token: ${{ github.token }}
       - name: Test linux-arm64 (linux-x64 runs in the target-tests job)
         # No GPU here: the CEF fixtures run with software graphics (Category=SoftwareGraphics); GpuHardware runs on the T4.
-        if: env.TESTS_PROVEN != 'true'
+        if: env.TESTS_PROVEN != 'true' && steps.tests.outputs.run == 'true'
         env:
           DENICE_COVERAGE_TARGET: linux-arm64
-        run: dotnet test -c Release $AG --filter "Category!=GpuHardware" --logger "trx;LogFileName=linux.trx"
+          SOLUTION: ${{ steps.tests.outputs.solution }}
+        run: dotnet test "$SOLUTION" -c Release $AG --filter "Category!=GpuHardware" --logger "trx;LogFileName=linux.trx"
+      - name: Save a proof for each test project that ran here
+        if: env.TESTS_PROVEN != 'true' && steps.tests.outputs.run == 'true'
+        uses: ./.github/actions/ci-test-reuse/save
+        with:
+          keys: ${{ steps.tests.outputs.keys }}
+          save: ${{ steps.tests.outputs.save }}
       - name: Retain linux-arm64 coverage for the per-target gate
         if: env.TESTS_PROVEN != 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -1378,25 +1452,52 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/install-pinned-dotnet
       - uses: ./.github/actions/build-patched-cefglue
+      # The public key on every build; this job never signs or ships, so it never gets the private key.
+      - name: Restore the strong-name public key
+        shell: bash
+        env:
+          DENICE_STRONGNAME_PUBLICKEY: ${{ secrets.DENICE_STRONGNAME_PUBLICKEY }}
+        run: eng/ci-restore-signing-key.sh public
       - name: Build (fingerprinted before the tests write into bin/)
         shell: bash
         run: dotnet build -c Release $AG
-      # Report only (eng/fingerprint/fingerprint.cs): version-only vs real changes in the build output; decides nothing.
-      - uses: ./.github/actions/build-fingerprint
+      # The report (eng/fingerprint/fingerprint.cs) decides nothing; its manifest keys the test results (ci-test-reuse).
+      - id: fingerprint
+        uses: ./.github/actions/build-fingerprint
         with:
           rid: ${{ matrix.rid }}
           version: ${{ needs.version.outputs.version }}
       - name: Prepare the browser fixtures with software graphics (CEF libraries, Mesa, Xvfb, PulseAudio null sink)
         if: startsWith(matrix.rid, 'linux')
         run: bash eng/start-linux-browser-test-host.sh evidence
+      - name: Reuse the test projects whose build output has a passing proof (layer 4 of #83)
+        id: tests
+        uses: ./.github/actions/ci-test-reuse
+        with:
+          unit: target-tests/${{ matrix.rid }}
+          job: target-tests
+          rid: ${{ matrix.rid }}
+          matrix: ${{ toJSON(matrix) }}
+          filter: ${{ matrix.filter }}
+          manifest: ${{ steps.fingerprint.outputs.manifest }}
+          test-inputs: ${{ needs.plan.outputs.test_inputs }}
+          github-token: ${{ github.token }}
       - name: Test ${{ matrix.rid }} (must run as ${{ matrix.arch }})
+        if: steps.tests.outputs.run == 'true'
         # bash on both hosts so $AG word-splits into separate -p args, as in the OS jobs.
         shell: bash
         env:
           DENICE_COVERAGE_TARGET: ${{ matrix.rid }}
           DENICE_EXPECT_ARCH: ${{ matrix.arch }}
           TEST_FILTER: ${{ matrix.filter }}
-        run: dotnet test -c Release $AG --filter "$TEST_FILTER" --logger "trx;LogFileName=${{ matrix.rid }}.trx"
+          SOLUTION: ${{ steps.tests.outputs.solution }}
+        run: dotnet test "$SOLUTION" -c Release $AG --filter "$TEST_FILTER" --logger "trx;LogFileName=${{ matrix.rid }}.trx"
+      - name: Save a proof for each test project that ran here
+        if: steps.tests.outputs.run == 'true'
+        uses: ./.github/actions/ci-test-reuse/save
+        with:
+          keys: ${{ steps.tests.outputs.keys }}
+          save: ${{ steps.tests.outputs.save }}
       - name: Retain ${{ matrix.rid }} coverage for the per-target gate
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -1563,9 +1664,8 @@ jobs:
   # Per-target coverage (decisions threshold-75-hard-gate, covered-assemblies; Tim, 2026-11-28: "75% is independently per
   # OS AND CPU ... no cross-architecture pooling"). One leg per target merges ONLY that target's reports (plus approved
   # hardware coverage for the same target and exact source tree, when one exists) and reports each gated assembly as
-  # PASS or FAIL against its floor, on every branch: aggregate, Linux and osx-x64 75%; osx-arm64 65.39% (temporary, issues
-  # #81 and #25); Windows 75% on win-x64 with the same-tree Azure T4 GPU run's hardware coverage merged, otherwise a
-  # temporary 74.96% (issue #20; eng/coverage-gate.sh holds each floor and its history). The macOS device-backed assemblies
+  # PASS or FAIL against its floor, on every branch: aggregate, Windows, Linux and osx-x64 75%; osx-arm64 65% (locked,
+  # issues #81 and #25; eng/coverage-gate.sh holds each floor and its history). The macOS device-backed assemblies
   # (Denice.CrossPlatform.MacOS.Hardware, the GPU/video-encode adapters, and Denice.CrossPlatform.MacOS.Native, the
   # Objective-C runtime, Core Foundation and native-memory owners) are each gated at 75% on osx-arm64, whose run has a GPU;
   # on osx-x64 (no GPU tests) each is reported as NOT COUNTED with its coverable line count. The Windows hardware assembly
@@ -1608,7 +1708,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPOSITORY: ${{ github.repository }}
         run: eng/find-hardware-coverage.sh "${{ matrix.target }}" "$(git rev-parse 'HEAD^{tree}')" "$RUNNER_TEMP/hardware"
-      - name: Gate ${{ matrix.target }} (aggregate, Linux and osx-x64 75%, osx-arm64 65.39%, Windows 74.96% or 75% on win-x64 with GPU coverage, macOS hardware 75% on osx-arm64, Windows and Linux hardware 75% on win-x64 and linux-x64 with GPU coverage (Linux.Native 52.21%); PASS / FAIL)
+      - name: Gate ${{ matrix.target }} (aggregate, Windows, Linux and osx-x64 75%, osx-arm64 65%, macOS hardware 75% on osx-arm64, Windows and Linux hardware 75% on win-x64 and linux-x64 with GPU coverage (Linux.Native 52.21%); PASS / FAIL)
         if: steps.ordinary.outcome == 'success'
         env:
           TARGET: ${{ matrix.target }}
@@ -1774,11 +1874,11 @@ jobs:
           keys: ${{ needs.plan.outputs.keys }}
           outputs: '{"gpu_tests_win_x64": "${{ needs.gpu-windows.outputs.gpu_tests_win_x64 }}"}'
 
-  # The Windows GPU runner is an Azure T4 VM kept deallocated (eng/windows-gpu-vm.sh). windows-start starts it before
-  # the Windows GPU call (gpu-windows, or gpu-proof for a hosted-windows/hosted-both target) and windows-stop deallocates
-  # it after that call whatever happens, unless another run still needs it (a job of it queued or running on the VM's
-  # runner, or between its own windows-start and windows-stop): then that run's stop, the reaper or the nightly shutdown
-  # does. Both run here, in the windows-gpu environment, because only its jobs can read the AZURE_* secrets:
+  # The Windows GPU runner is one of several Azure T4 VMs, one per region, kept deallocated (eng/windows-gpu-vm.sh).
+  # windows-start starts the first one with Azure capacity before the Windows GPU call (gpu-windows, or gpu-proof for a
+  # hosted-windows/hosted-both target) and windows-stop deallocates every one after that call whatever happens, unless
+  # another run still needs them (a job of it queued or running on their runners' label, or between its own windows-start
+  # and windows-stop): then that run's stop, the reaper or the Azure backstop does. Both run here, in the windows-gpu environment, because only its jobs can read the AZURE_* secrets:
   # desktop-capability.yml is called with no secrets and no id-token permission.
   windows-start:
     needs: [version, plan]
@@ -1808,7 +1908,7 @@ jobs:
           tenant-id: ${{ secrets.AZURE_TENANT_ID }}
           subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
           resource-group: ${{ vars.DENICE_WINDOWS_GPU_VM_RESOURCE_GROUP }}
-          vm-name: ${{ vars.DENICE_WINDOWS_GPU_VM_NAME }}
+          vm-names: ${{ vars.DENICE_WINDOWS_GPU_VM_NAMES }}
           github-token: ${{ github.token }}
           runner-label: ${{ vars.DENICE_WINDOWS_GPU_RUNNER }}
 
@@ -1836,7 +1936,7 @@ jobs:
           tenant-id: ${{ secrets.AZURE_TENANT_ID }}
           subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
           resource-group: ${{ vars.DENICE_WINDOWS_GPU_VM_RESOURCE_GROUP }}
-          vm-name: ${{ vars.DENICE_WINDOWS_GPU_VM_NAME }}
+          vm-names: ${{ vars.DENICE_WINDOWS_GPU_VM_NAMES }}
           github-token: ${{ github.token }}
           runner-label: ${{ vars.DENICE_WINDOWS_GPU_RUNNER }}
 

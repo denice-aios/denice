@@ -51,6 +51,12 @@ outputs:
   keys:
     description: JSON object, unit id -> proof key.
     value: ${{ steps.plan.outputs.keys }}
+  test_inputs:
+    description: >
+      JSON {support, definitions}: what the test legs' per-test-project proof keys add to a test project's build output
+      (.github/actions/ci-test-reuse): the hash of the repository files outside the compiled sources, and each job's
+      definition hash.
+    value: ${{ steps.plan.outputs.test_inputs }}
   need_version:
     description: "'true' when a unit that runs needs the version job."
     value: ${{ steps.plan.outputs.need_version }}
@@ -63,8 +69,6 @@ runs:
         GH_TOKEN: ${{ inputs.github-token }}
         UNITS: ${{ inputs.units }}
         WORKFLOW: ${{ inputs.workflow }}
-        REPOSITORY: ${{ github.repository }}
-        REPOSITORY_ID: ${{ github.repository_id }}
         EVENT: ${{ github.event_name }}
         BASE_REF: ${{ github.base_ref }}
         MERGE_GROUP_BASE: ${{ github.event.merge_group.base_ref }}
@@ -72,198 +76,4 @@ runs:
         set -euo pipefail
         command -v yq > /dev/null || { echo "::error::yq is not on this runner"; exit 1; }
         yq -o=json -I=0 '.' - <<< "$UNITS" > "$RUNNER_TEMP/ci-proof-units.json"
-        python3 -I - "$RUNNER_TEMP/ci-proof-units.json" <<'PY'
-        import hashlib, json, os, subprocess, sys
-
-        def run(*args, stdin=None):
-            return subprocess.run(args, input=stdin, capture_output=True, text=True, check=True).stdout
-
-        def load_yaml(path):
-            return json.loads(run("yq", "-o=json", "-I=0", ".", path))
-
-        def obj(path):  # the git object id of a file or directory at HEAD ("" when it does not exist)
-            r = subprocess.run(["git", "rev-parse", "--verify", "--quiet", "HEAD:" + path], capture_output=True, text=True)
-            return r.stdout.strip() if r.returncode == 0 else ""
-
-        def local_uses(node, acc):
-            if isinstance(node, dict):
-                for k, v in node.items():
-                    if k == "uses" and isinstance(v, str) and v.startswith("./"):
-                        acc.add(v[2:].rstrip("/"))
-                    else:
-                        local_uses(v, acc)
-            elif isinstance(node, list):
-                for x in node:
-                    local_uses(x, acc)
-
-        def closure(paths):  # every local action / called workflow reached, with what they use in turn
-            seen, stack = set(), list(paths)
-            while stack:
-                p = stack.pop()
-                if p in seen:
-                    continue
-                seen.add(p)
-                acc = set()
-                local_uses(load_yaml(p if p.endswith((".yml", ".yaml")) else p + "/action.yml"), acc)
-                stack.extend(acc)
-            return sorted(seen)
-
-        def sha(value):
-            return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
-
-        env = os.environ
-        units = json.load(open(sys.argv[1]))
-        by_id = {u["id"]: u for u in units}
-        assert len(by_id) == len(units), "duplicate unit ids"
-
-        # Source: the tree without .github/ (job definitions are keyed per job below) and docs (the ship step's rule).
-        h = hashlib.sha256()
-        for entry in subprocess.run(["git", "ls-tree", "-r", "-z", "--full-tree", "HEAD"], capture_output=True, check=True).stdout.split(b"\0"):
-            if not entry:
-                continue
-            path = entry.split(b"\t", 1)[1].decode()
-            if path.startswith((".github/", "docs/")) or path.endswith(".md"):
-                continue
-            h.update(entry + b"\0")
-        source = h.hexdigest()
-
-        wf = load_yaml(env["WORKFLOW"])
-        shared = {k: wf.get(k) for k in ("env", "permissions", "defaults")}
-        definitions = {}
-        def definition(job):
-            if job not in definitions:
-                block = wf["jobs"][job]
-                acc = set()
-                local_uses(block, acc)
-                definitions[job] = sha({"job": block, "workflow": shared, "local": {p: obj(p) for p in closure(acc)}})
-            return definitions[job]
-
-        keys = {}
-        def key(uid):
-            if uid not in keys:
-                u = by_id[uid]
-                # A unit with `source: <dir>` is keyed on that subtree instead of the whole source (the Rust gate: rust/).
-                scope = obj(u["source"]) if "source" in u else source
-                assert scope, f"{uid}: source {u.get('source')} does not exist"
-                keys[uid] = sha({"v": 1, "source": scope, "definition": definition(u["job"]), "matrix": u.get("matrix"),
-                                 "paths": {p: obj(p) for p in u.get("paths", [])},
-                                 "upstream": {x: key(x) for x in u.get("upstream", [])}})
-            return keys[uid]
-        for uid in by_id:
-            key(uid)
-
-        def is_ref(name):
-            return env["GITHUB_REF"] == "refs/heads/" + name or env["BASE_REF"] == name or env["MERGE_GROUP_BASE"] == "refs/heads/" + name
-        stage = next((s for s in ("main", "dev", "fast") if is_ref(s)), "working")
-        push = env["EVENT"] == "push"
-        releasing = push and env["GITHUB_REF"] in ("refs/heads/fast", "refs/heads/dev", "refs/heads/main")
-        relevant = [uid for uid, u in by_id.items() if "stages" not in u or stage in u["stages"]]
-
-        # Lookup: the newest unexpired proof-<key> from this repository's ci.yml whose manifest is this unit, this key and
-        # a pass, and whose recorded artifacts still exist. Anything unreadable is a miss: the unit runs.
-        repo, repo_id, self_run = env["REPOSITORY"], int(env["REPOSITORY_ID"]), int(env["GITHUB_RUN_ID"])
-        def api(path):
-            r = subprocess.run(["gh", "api", "--paginate", "--slurp", path], capture_output=True, text=True)
-            return json.loads(r.stdout) if r.returncode == 0 else None
-        runs, run_artifacts = {}, {}
-        def ci_run(run_id):
-            if run_id not in runs:
-                r = api(f"repos/{repo}/actions/runs/{run_id}")
-                runs[run_id] = bool(r) and r[0].get("path") == env["WORKFLOW"] and r[0]["repository"]["full_name"] == repo
-            return runs[run_id]
-        def artifacts_of(run_id):
-            if run_id not in run_artifacts:
-                r = api(f"repos/{repo}/actions/runs/{run_id}/artifacts?per_page=100")
-                run_artifacts[run_id] = None if r is None else {a["name"] for page in r for a in page["artifacts"] if not a["expired"]}
-            return run_artifacts[run_id]
-        hits, notes = {}, {}
-        work = os.path.join(env["RUNNER_TEMP"], "ci-proof-plan")
-        for uid in relevant:
-            name = "proof-" + keys[uid]
-            listing = api(f"repos/{repo}/actions/artifacts?name={name}&per_page=100")
-            if listing is None:
-                notes[uid] = "artifacts API did not answer"
-                continue
-            candidates = sorted((a for page in listing for a in page["artifacts"]
-                                 if not a["expired"] and a["workflow_run"]["head_repository_id"] == repo_id and a["workflow_run"]["id"] != self_run),
-                                key=lambda a: a["created_at"], reverse=True)
-            notes[uid] = "no proof" if not candidates else "no acceptable proof"
-            for a in candidates:
-                run_id = a["workflow_run"]["id"]
-                if not ci_run(run_id):
-                    print(f"{uid}: run {run_id} is not a {env['WORKFLOW']} run of {repo}")
-                    continue
-                dest = os.path.join(work, str(run_id), name)
-                if subprocess.run(["gh", "run", "download", str(run_id), "--repo", repo, "-n", name, "-D", dest]).returncode != 0:
-                    print(f"{uid}: run {run_id}: {name} could not be downloaded")
-                    continue
-                try:
-                    m = json.load(open(os.path.join(dest, "manifest.json")))
-                except (OSError, ValueError) as e:
-                    print(f"{uid}: run {run_id}: unreadable manifest ({e})")
-                    continue
-                if (m.get("unit"), m.get("key"), m.get("result"), str(m.get("run_id"))) != (uid, keys[uid], "success", str(run_id)):
-                    print(f"{uid}: run {run_id}: the manifest is not a pass of this unit and key")
-                    continue
-                # Inputs the unit learned on its passing run (the Rust gate's dep-info): each must still match.
-                learned = m.get("learned") or {}
-                job_env = {**(wf.get("env") or {}), **(wf["jobs"][by_id[uid]["job"]].get("env") or {})}
-                changed = [f for f, oid in (learned.get("files") or {}).items() if obj(f) != oid]
-                changed += ["$" + n for n, v in (learned.get("env") or {}).items() if str(job_env.get(n, "")) != v]
-                if changed:
-                    print(f"{uid}: run {run_id}: learned inputs changed: {changed}")
-                    continue
-                present = artifacts_of(run_id)
-                missing = [n for n in m.get("artifacts", []) if present is None or n not in present]
-                if missing:
-                    print(f"{uid}: run {run_id}: its artifacts {missing} are gone")
-                    continue
-                hits[uid] = {"run_id": str(run_id), "result": m["result"], "outputs": m.get("outputs", {}), "artifacts": m.get("artifacts", [])}
-                break
-
-        # Schedule: a unit runs when it has no proof, or to sign on a push; a unit that runs brings the units it forces.
-        scheduled = {uid for uid in relevant if uid not in hits or (push and by_id[uid].get("signs"))}
-        for uid in sorted(scheduled):
-            scheduled.update(by_id[uid].get("forces", []))
-        def consumer_runs(target):
-            return releasing if target == "release" else target in scheduled
-        restore = []
-        for uid, hit in hits.items():
-            if uid in scheduled and not by_id[uid].get("signs"):
-                continue  # it runs in full here and uploads its own outputs
-            for a in by_id[uid].get("artifacts", []):
-                if consumer_runs(a["for"]):
-                    restore.append({"name": a["name"], "run_id": hit["run_id"]})
-
-        matrices, jobs_run = {}, []
-        for uid, u in by_id.items():
-            if "matrix" in u:
-                matrices.setdefault(u["job"], [])
-                if uid in scheduled:
-                    matrices[u["job"]].append(u["matrix"])
-            if uid in scheduled and u["job"] not in jobs_run:
-                jobs_run.append(u["job"])
-        out = {
-            "stage": stage,
-            "run": jobs_run,
-            "matrices": matrices,
-            "mac_matrix": [u["matrix"] for u in units if u["job"] == "macos"],
-            "proven": sorted(hits),
-            "restore": restore,
-            "units": {uid: {"job": by_id[uid]["job"], "gate": bool(by_id[uid].get("gate")), "scheduled": uid in scheduled,
-                            "hit": hits.get(uid)} for uid in relevant},
-            "keys": keys,
-            "need_version": "true" if any(by_id[uid].get("version") for uid in scheduled) else "false",
-        }
-        with open(env["GITHUB_OUTPUT"], "a") as f:
-            for k, v in out.items():
-                f.write(f"{k}={v if isinstance(v, str) else json.dumps(v, separators=(',', ':'))}\n")
-        with open(env["GITHUB_STEP_SUMMARY"], "a") as f:
-            f.write(f"### Run plan ({stage} stage, source {source[:12]})\n\n| unit | key | proof | this run |\n|---|---|---|---|\n")
-            for uid in relevant:
-                hit = hits.get(uid)
-                proof = f"[run {hit['run_id']}](https://github.com/{repo}/actions/runs/{hit['run_id']})" if hit else notes.get(uid, "")
-                mode = ("signs (tests proven)" if hit else "runs") if uid in scheduled else "skips (proven)"
-                f.write(f"| {uid} | `{keys[uid][:12]}` | {proof} | {mode} |\n")
-        print(json.dumps(out, indent=1))
-        PY
+        python3 -I "$GITHUB_ACTION_PATH/plan.py" "$RUNNER_TEMP/ci-proof-units.json"

@@ -52,6 +52,17 @@ public sealed class PlatformFileSystemSpecTests : IDisposable
     }
 
     [Fact]
+    public void TryLockExclusive_WhenTheLockFileCannotBeOpened_ThrowsIOExceptionNamingIt()
+    {
+        // The lock file's directory does not exist, so the file can be neither created nor opened.
+        string lockPath = Path.Combine(root, "missing-directory", ".lock");
+
+        Action locking = () => fileSystem.TryLockExclusive(lockPath)?.Dispose();
+
+        locking.Should().Throw<IOException>().Which.Message.Should().Contain(lockPath);
+    }
+
+    [Fact]
     public void MakeLinkTarget_WhenLinkAbsent_CreatesTheLinkAtTheTarget()
     {
         MakeTargetDirectory("target-a");
