@@ -71,8 +71,14 @@ case "$RID" in
   *)     SETTINGS="$HOME/.config/denice" ;;
 esac
 mkdir -p "$SETTINGS" && printf 'updates.enabled: false\n' > "$SETTINGS/settings.yaml"
-# An internal build is offered only on the internal update channel.
-case "$TAG" in *-internal) printf 'updates.channel: internal\n' >> "$SETTINGS/settings.yaml" ;; esac
+# A published release is run on its own users' update channel (eng/install/release-channel.sh): internal for fast,
+# pre-release for dev, the default for main.
+if [ -n "$TAG" ]; then
+  # shellcheck source=eng/install/release-channel.sh
+  . "$REPO_ROOT/eng/install/release-channel.sh"
+  CHANNEL="$(update_channel_of "$TAG")" || fail "$TAG is on no release channel"
+  [ -z "$CHANNEL" ] || printf 'updates.channel: %s\n' "$CHANNEL" >> "$SETTINGS/settings.yaml"
+fi
 
 if [ -z "$TAG" ]; then
   case "$RID" in osx-*)
