@@ -27,6 +27,9 @@ $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 $pinned = [regex]::Matches((Get-Content -Raw (Join-Path $repoRoot 'src\Denice.Updates\DeniceSigningCertificates.cs')),
     '"((?:[0-9A-F]{2}:){31}[0-9A-F]{2})"') | ForEach-Object { $_.Groups[1].Value.Replace(':', '') }
 if ($pinned.Count -lt 1) { throw 'no pinned certificates read from DeniceSigningCertificates.cs' }
+. (Join-Path $PSScriptRoot 'release-channel.ps1')
+# The release is tested on its own users' update channel: internal for fast, pre-release for dev, the default for main.
+$channel = Get-DeniceUpdateChannel $Tag
 $app = Join-Path $env:LOCALAPPDATA 'Programs\Denice'
 $exe = Join-Path $app 'denice.exe'
 
@@ -47,8 +50,10 @@ function Install-Setup([string]$setup) {
     if ($p.ExitCode -ne 0) { throw "$setup exited with $($p.ExitCode)" }
     if (-not (Test-Path $exe)) { throw "$setup did not install $exe" }
     & $exe settings set updates.enabled false | Out-Null   # only `denice update` reaches the network
-    # An internal build (from fast) is offered only on the internal update channel.
-    if ($Tag -like '*-internal') { & $exe settings set updates.channel internal | Out-Null }
+    if ($channel) {
+        & $exe settings set updates.channel $channel | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw "denice settings set updates.channel $channel failed" }
+    }
 }
 
 function Uninstall-Denice {
@@ -119,8 +124,8 @@ $releases = gh api "repos/$repo/releases?per_page=100" | ConvertFrom-Json
 $index = [array]::FindIndex([object[]]$releases, [Predicate[object]] { param($r) $r.tag_name -eq $Tag })
 $a = $releases | Select-Object -Skip ($index + 1) | Where-Object {
     -not $_.draft -and ($_.assets.name -like 'denice-setup-v*-win-x64.exe') -and ($_.assets.name -like 'denice-v*-win-x64.zip.sha256') -and
-        # For an internal B, A is an earlier internal build: only a Denice that knows the internal channel is offered B.
-        ($Tag -notlike '*-internal' -or $_.tag_name -like '*-internal')
+        # A release B's own users can have installed before it (release-channel.ps1).
+        (Test-DeniceCanUpdateFrom $Tag $_.tag_name)
 } | Select-Object -First 1
 if (-not $a) {
     Write-Host "release-update: NOT PROVEN: no release before $Tag is in the install layout for win-x64; the next release proves this."

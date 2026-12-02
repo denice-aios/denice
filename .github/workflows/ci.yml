@@ -200,6 +200,7 @@ jobs:
             - {id: coverage/linux-x64, job: coverage, matrix: {target: linux-x64}, gate: true, upstream: [target-tests/linux-x64]}
             - {id: coverage/linux-arm64, job: coverage, matrix: {target: linux-arm64}, gate: true, upstream: [linux]}
             - {id: requirements, job: requirements, paths: [rust/REQUIREMENTS.md]}
+            - {id: release-checks, job: release-checks, gate: true}
             # The Rust gate is keyed on the rust/ subtree only (source: rust), the scripts and files it reads outside it
             # (eng/loader-protocol.json is read at run time by a test, which dep-info cannot see), and the inputs outside
             # rust/ that its last passing run's dep-info named (checked by the plan against that proof's manifest).
@@ -1733,7 +1734,7 @@ jobs:
   # The single check branch protection requires. It goes green only if every OS job, both target-test legs and every
   # per-target coverage leg succeeded — a skipped or failed job cannot green it.
   gate:
-    needs: [plan, macos, windows, linux, target-tests, rust-gate, coverage, gpu-linux, gpu-windows]
+    needs: [plan, macos, windows, linux, target-tests, rust-gate, coverage, gpu-linux, gpu-windows, release-checks]
     if: always() && github.event.action != 'labeled' && github.event_name != 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
@@ -1959,6 +1960,28 @@ jobs:
           unit: requirements
           keys: ${{ needs.plan.outputs.keys }}
 
+  # Tests, on every run and without the network, the two channel rules the release jobs below apply (Tim, 2026-12-02: "A
+  # user is on main (published) by default, can be invited into dev and fast. ... users do not get fast if they are only
+  # on dev, they only get dev or main"): the release job's check that `denice update` on the release's own channel picks
+  # it (eng/release-check, which calls the updater's own ReleaseCandidate.Highest), and the channel each published-release
+  # proof runs its release on (eng/install/release-channel.sh and its PowerShell twin, held to one table).
+  release-checks:
+    needs: plan
+    if: contains(needs.plan.outputs.run, '"release-checks"')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/install-pinned-dotnet
+      - name: The release check refuses a release its own channel's users would not get, naming both versions
+        run: eng/release-check/test-release-check.sh
+      - name: The release proofs run each release on its own users' channel (bash and PowerShell, one table)
+        run: eng/install/test-release-channel.sh
+      - name: Save this job's proof
+        uses: ./.github/actions/ci-proof-save
+        with:
+          unit: release-checks
+          keys: ${{ needs.plan.outputs.keys }}
+
   # Publishes ONE release from the six signed binaries — pre-release from dev, full release from main. Runs only
   # on a push (PRs publish nothing) and only after the gate is green (needs: gate). On macOS so it can re-verify
   # the mac codesign seals; cosign verify-blob covers all six. The assets are packaged as zips (release-zip-layout):
@@ -2091,6 +2114,19 @@ jobs:
             cp -R "$src/." "evidence-zip-root/$build/"
           done
           ( cd evidence-zip-root && zip -r "../dist/evidence.zip" . )
+      - name: Install the pinned .NET SDK (for the release check)
+        uses: ./.github/actions/install-pinned-dotnet
+      - name: Refuse to publish a release its own channel's users would not get from `denice update`, naming both versions
+        # Tim, 2026-12-02, on "before publishing, confirm that update would actually give the release to its own channel's
+        # users. If not, stop and name both versions": "Right." fast is checked on the internal channel (it must beat
+        # fast, dev and main), dev on pre-release (dev and main), main on stable and the default (main). The check asks
+        # the updater's own ReleaseCandidate.Highest (eng/release-check), against the releases published right now.
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          eng/list-releases.sh "${{ github.repository }}" > "$RUNNER_TEMP/published.json"
+          eng/release-check/check.sh "$RUNNER_TEMP/published.json" "$TAG" "$DENICE_ASSET_VERSION" dist
       - name: Create the GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -2156,8 +2192,8 @@ jobs:
       # requests per hour per internet address (pkg-05bdc04efda0 github-limit "c"). The list is GitHub's own answer
       # (published releases only, minus the holder release), signed by this workflow like every release file, on the
       # permanent pre-release "release-list".
-      #   - Every page is read, so frequent internal builds from fast never push the newest pre-release or release off
-      #     the list; each release keeps only the fields Denice and install.sh read, so the file stays small.
+      #   - eng/list-releases.sh reads every page, so frequent internal builds from fast never push the newest pre-release
+      #     or release off the list; each release keeps only the fields Denice and install.sh read, so the file stays small.
       #   - fast, dev and main release independently, so two runs can publish at the same time and the one that uploads
       #     last may hold an older list, or pair its list with the other run's signature. After uploading, the step reads
       #     back what is published: the pair must verify, and the list must hold every release GitHub lists now.
@@ -2171,11 +2207,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p release-list && cd release-list
-          releases() {
-            gh api --paginate --slurp "repos/$REPO/releases?per_page=100" \
-              | jq 'add | [.[] | select(.draft | not) | select(.tag_name != "release-list")
-                    | {tag_name, draft, prerelease, assets: [.assets[] | {name, size, browser_download_url}]}]'
-          }
+          releases() { "$GITHUB_WORKSPACE/eng/list-releases.sh" "$REPO"; }
           published() {  # downloads the published pair into published/, through the API (no CDN copy)
             rm -rf published && mkdir published
             gh api "repos/$REPO/releases/tags/release-list" --jq '.assets[] | select(.name == "releases.json" or .name == "releases.json.cosign.bundle") | "\(.id) \(.name)"' \
