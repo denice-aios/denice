@@ -68,7 +68,7 @@ out=$(run_denice version) || fail "B did not run"
 pass "2: B ($B) replaced the loader, the new loader took over at once, B ran, A was removed"
 
 # 3. Version C cannot start (its Denice Runtime is missing).
-C="${B%%-*}"; C="${C%.*}.$(( ${C##*.} + 1 ))-pre-release+0000000"
+C="${B%%+*}"; C="${C%%-*}"; C="${C%.*}.$(( ${C##*.} + 1 ))-pre-release+0000000"
 cp -R "$VROOT/versions/$B" "$VROOT/versions/$C"
 rm -f "$VROOT/versions/$C/.started" "$VROOT/versions/$C/Denice.Runtime.dll"
 mv "$VROOT/versions/$C/denice-v$B-$RID$EXE" "$VROOT/versions/$C/denice-v$C-$RID$EXE"
