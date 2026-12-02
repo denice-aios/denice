@@ -147,7 +147,7 @@ if (Test-Path "$exe.old") { throw 'denice.exe.old was not deleted' }
 Write-Host 'release-update: ok: 4: B runs again, A was removed, denice.exe.old is gone'
 # 5. A higher version C that cannot start (B's files without Denice Runtime): the real loader marks C bad, falls back
 # to B, and never chooses C again (L5).
-$core = ($versionB -split '-')[0]; $parts = $core.Split('.')
+$core = (($versionB -split '\+')[0] -split '-')[0]; $parts = $core.Split('.')   # strip +build, then -channel: a stable B has no channel
 $c = "$($parts[0]).$($parts[1]).$([int64]$parts[2] + 1)-pre-release+0000000"
 $dirB = Join-Path $app "versions\$versionB"; $dirC = Join-Path $app "versions\$c"
 Copy-Item -Recurse $dirB $dirC

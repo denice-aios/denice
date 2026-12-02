@@ -76,7 +76,7 @@ pass "4: B runs again, A was removed after B started, and the previous loader is
 
 # 5. A higher version C that cannot start (B's files without Denice Runtime): the real loader marks C bad, falls back to
 # B, and never chooses C again (L5).
-C="${B_VERSION%%-*}"; C="${C%.*}.$(( ${C##*.} + 1 ))-pre-release+0000000"
+C="${B_VERSION%%+*}"; C="${C%%-*}"; C="${C%.*}.$(( ${C##*.} + 1 ))-pre-release+0000000"   # strip +build, then -channel: a stable B has no channel
 cp -R "$VERSIONS/$B_VERSION" "$VERSIONS/$C"
 rm -f "$VERSIONS/$C/.started" "$VERSIONS/$C/Denice.Runtime.dll"
 mv "$VERSIONS/$C/denice-v$B_VERSION-$RID" "$VERSIONS/$C/denice-v$C-$RID"
