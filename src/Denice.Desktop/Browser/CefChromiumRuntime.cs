@@ -10,6 +10,13 @@ namespace Denice.Desktop.Browser;
 /// </summary>
 internal sealed class CefChromiumRuntime : IChromiumRuntime
 {
+    /// <summary>
+    /// The most message loop runs one pump makes while CEF keeps asking for immediate work, so a pump always returns to the
+    /// frame loop.
+    /// </summary>
+    private const int MaxImmediateRuns = 8;
+
+    private readonly WorkRequests _work = new();
     private readonly IChromiumHost _host;
     private readonly ICefRuntimeLoader _loader;
     private readonly Application _application;
@@ -19,7 +26,7 @@ internal sealed class CefChromiumRuntime : IChromiumRuntime
     {
         _host = host;
         _loader = loader;
-        _application = new Application(host, speech);
+        _application = new Application(host, speech, _work);
     }
 
     /// <inheritdoc />
@@ -88,7 +95,20 @@ internal sealed class CefChromiumRuntime : IChromiumRuntime
     }
 
     /// <inheritdoc />
-    public void DoMessageLoopWork() => CefRuntime.DoMessageLoopWork();
+    /// <remarks>
+    /// CEF asks for its work through OnScheduleMessagePumpWork (external message pump). A request for immediate work runs
+    /// again in this pump, so a frame's steps across Chromium's threads follow each other within one pump instead of one per
+    /// frame loop iteration; delayed work runs on the next pump.
+    /// </remarks>
+    public void DoMessageLoopWork()
+    {
+        _ = _work.TakeImmediate();
+        CefRuntime.DoMessageLoopWork();
+        for (int run = 1; run < MaxImmediateRuns && _work.TakeImmediate(); run++)
+        {
+            CefRuntime.DoMessageLoopWork();
+        }
+    }
 
     /// <inheritdoc />
     public void Shutdown()
@@ -133,8 +153,22 @@ internal sealed class CefChromiumRuntime : IChromiumRuntime
         public void Dispose() => browser.Dispose();
     }
 
-    private sealed class Application(IChromiumHost host, IPageSpeech speech) : CefApp
+    /// <summary>CEF's requests for immediate main-thread work, made from any thread and taken by the pump.</summary>
+    private sealed class WorkRequests
     {
+        private int _immediate;
+
+        internal void RequestImmediate() => Volatile.Write(ref _immediate, 1);
+
+        internal bool TakeImmediate() => Interlocked.Exchange(ref _immediate, 0) == 1;
+    }
+
+    private sealed class Application(IChromiumHost host, IPageSpeech speech, WorkRequests work) : CefApp
+    {
+        private readonly Pumping _pumping = new(work);
+
+        protected override CefBrowserProcessHandler GetBrowserProcessHandler() => _pumping;
+
         protected override void OnBeforeCommandLineProcessing(string processType, CefCommandLine commandLine)
         {
             commandLine.AppendSwitch("single-process");
@@ -149,6 +183,18 @@ internal sealed class CefChromiumRuntime : IChromiumRuntime
             }
 
             host.ConfigureCommandLine(commandLine);
+        }
+    }
+
+    /// <summary>Records CEF's requests for immediate main-thread work for the pump.</summary>
+    private sealed class Pumping(WorkRequests work) : CefBrowserProcessHandler
+    {
+        protected override void OnScheduleMessagePumpWork(long delayMs)
+        {
+            if (delayMs <= 0)
+            {
+                work.RequestImmediate();
+            }
         }
     }
 
