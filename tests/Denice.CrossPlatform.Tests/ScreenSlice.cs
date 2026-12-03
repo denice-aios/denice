@@ -63,8 +63,10 @@ internal static class ScreenSlice
     /// <param name="stage">Logs a fixture stage.</param>
     /// <param name="run">Runs the OS's desktop over the application for <see cref="RunSeconds"/> with the browser's
     /// debugging port at <see cref="DebugPort"/>, returning its exit code.</param>
-    internal static void Run(TimeProvider clock, Action<string> stage, Func<IApplicationSession, int> run)
+    /// <param name="statistics">Reads the run's frame statistics, logged before anything is checked.</param>
+    internal static void Run(TimeProvider clock, Action<string> stage, Func<IApplicationSession, int> run, Func<string> statistics)
     {
+        ArgumentNullException.ThrowIfNull(statistics);
         ArgumentNullException.ThrowIfNull(clock);
         ArgumentNullException.ThrowIfNull(stage);
         ArgumentNullException.ThrowIfNull(run);
@@ -74,6 +76,7 @@ internal static class ScreenSlice
         Task<List<JsonNode>> presses = Task.Run(() => PressDiagnosticsTwiceAsync(clock, stage, stop.Token));
         stage("screen run");
         int exit = run(application);
+        stage(statistics());
         stop.Cancel();
         List<JsonNode> states = presses.WaitAsync(TimeSpan.FromSeconds(30), clock).GetAwaiter().GetResult();
         Assert.Equal(0, exit);
@@ -187,6 +190,13 @@ internal static class ScreenSlice
         JsonNode none = await WaitForScreenAsync(session, clock, stop).ConfigureAwait(false);
         states.Add(none);
         stage("None: " + none.ToJsonString());
+        long waits = clock.GetTimestamp();
+        for (int wait = 0; wait < 20; wait++)
+        {
+            await Task.Delay(TimeSpan.FromMilliseconds(1), clock, stop).ConfigureAwait(false);
+        }
+
+        stage(string.Create(CultureInfo.InvariantCulture, $"timer: 20 waits of 1 ms took {clock.GetElapsedTime(waits).TotalMilliseconds:F1} ms"));
         if ((bool)none["reduce"]!)
         {
             // The OS asks for reduced motion, under which the design jumps (SPEC 6). The recording is the designed motion,
