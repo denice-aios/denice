@@ -296,6 +296,8 @@ public sealed class DesktopRunTests : IDisposable
         _host.Script.StartViewport.Should().Be(new SKSizeI(1280, 800));
         _host.Script.Viewports.Should().Equal([new SKSizeI(900, 700)], "the browser follows a resize once, and never to an empty window");
         _host.Window.Presented[^1].OrbSlot.Should().Be(slot);
+        _host.Script.BeginFrames.Should().BePositive("each rendered tick asks the browser for its next frame");
+        _host.Script.BeginFrames.Should().BeLessThan(_host.Window.Presented.Count, "the first frame is rendered before the browser starts, and no frame is asked for outside a tick");
     }
 
     [Fact]

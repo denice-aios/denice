@@ -32,6 +32,12 @@ internal interface IPlatformBrowser
     /// <summary>Runs pending browser work on the main thread.</summary>
     void Pump();
 
+    /// <summary>
+    /// Asks the browser for its next frame. The browser draws only the frames it is asked for: its owner's frame clock asks
+    /// once per tick, so the page's animations advance in step with what the window presents.
+    /// </summary>
+    void BeginFrame();
+
     /// <summary>Changes the document without replacing the browser; resets readiness and LastLoadError.</summary>
     /// <param name="url">The document URL.</param>
     void Navigate(Uri url);

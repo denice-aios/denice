@@ -124,6 +124,21 @@ public sealed class CefPlatformBrowserTests : IDisposable
     }
 
     [Fact]
+    public void BeginFrame_AsksTheLiveBrowserForAFrame_ButNotBeforeItExistsOrWhileItCloses()
+    {
+        IPlatformBrowser browser = CefPlatformBrowser.Create(_runtime, null);
+        browser.BeginFrame();
+        browser.Start(Page, 640, 360, _frames, Audio, "/cache", 9222);
+
+        browser.BeginFrame();
+        browser.RequestClose();
+        browser.BeginFrame();
+
+        Assert.Equal(1, _runtime.Events.Count(name => string.Equals(name, "begin frame", StringComparison.Ordinal)));
+        Assert.Equal("close", _runtime.Events[^1]);
+    }
+
+    [Fact]
     public void Pump_BeforeStart_DoesNothing()
     {
         IPlatformBrowser browser = CefPlatformBrowser.Create(_runtime, null);

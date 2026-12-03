@@ -32,4 +32,13 @@ internal interface IAppKitApplication
 
     /// <summary>Lets the application update its windows after a batch of events.</summary>
     void UpdateWindows();
+
+    /// <summary>
+    /// Tells macOS that the application's work is user-initiated and latency-critical (an <c>NSProcessInfo</c>
+    /// activity), so the system does not slow its timers (App Nap) while it runs, even when it is not in front. It does
+    /// not keep the Mac from idle sleep.
+    /// </summary>
+    /// <param name="reason">The reason macOS records for the activity.</param>
+    /// <returns>The activity; disposing it ends the activity.</returns>
+    IDisposable BeginTimelyActivity(string reason);
 }

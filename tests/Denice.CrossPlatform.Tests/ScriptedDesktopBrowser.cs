@@ -28,6 +28,8 @@ internal sealed class ScriptedDesktopBrowser : IPlatformBrowser
 
     public void Pump() => _script.Pump();
 
+    public void BeginFrame() => _script.BeginFrame();
+
     public void Navigate(Uri url)
     {
     }

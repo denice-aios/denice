@@ -51,6 +51,18 @@ public sealed class MacGpuWindowTests : IDisposable
     }
 
     [Fact]
+    public void MacOSKeepsTheTimersOnTimeWhileTheWindowIsOpen_AndStopsOnDispose()
+    {
+        using var gpu = new FakeMetalWindow();
+        MacGpuWindow window = MacGpuWindow.Create(gpu, _cocoa);
+
+        _cocoa.TimelyActivities.Should().Be(1, "the window holds one timely activity while it is open");
+        window.Dispose();
+        window.Dispose();
+        _cocoa.TimelyActivities.Should().Be(0, "disposing the window ends the activity once");
+    }
+
+    [Fact]
     public void PresentDrawsThePageOverTheSceneAtTheEncoderAlignedSize()
     {
         using var gpu = new FakeMetalWindow();

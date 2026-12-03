@@ -66,7 +66,7 @@ public sealed partial class DesktopGpuTests
         var log = new SinkLog { SpeechProgress = () => mixer.SpeechFramesMixed };
         IPlatformBrowser browser = WindowsChromiumHost.CreateBrowser(new SoftwareGraphicsChromiumHost(WindowsChromiumHost.CreateHost(), SoftwareGraphicsChromiumHost.D3D11Warp), audio);
         var frames = new FrameLog();
-        Action pump = browser.Pump;
+        Action pump = browser.PumpAndBeginFrame;
         Action<string> stage = text => FixtureChildProcess.Stage(services, text);
 
         // The redirection's trace (endpoint lookups, SAPI voice, streams) goes to the fixture log, so a missing tone or

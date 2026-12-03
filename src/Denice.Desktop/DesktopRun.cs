@@ -187,7 +187,12 @@ internal sealed class DesktopRun : IPlatformDesktop, IPlatformBrowserFrameSink, 
                     break;
                 }
 
-                frames.Render();
+                // One frame clock: each rendered tick asks the browser for its next frame. The pump of a later
+                // iteration delivers that frame and the orb slot its page reported in it, both shown on the next tick.
+                if (frames.Render())
+                {
+                    Browser.BeginFrame();
+                }
             }
 
             Task.Delay(PumpInterval, clock).GetAwaiter().GetResult();

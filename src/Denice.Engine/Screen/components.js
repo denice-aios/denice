@@ -533,8 +533,9 @@
     const shell = { el, props: p, parts: { orb, speech, diagnostics, display, rightBar }, geometry: null };
     const place = (node, r) => { node.style.left = r.x + 'px'; node.style.top = r.y + 'px'; node.style.width = r.width + 'px'; node.style.height = r.height + 'px'; };
     const label = (k, r, text) => { const n = labels[k]; n.hidden = !r; if (r) { n.style.left = (r.x + 4) + 'px'; n.style.top = (r.y + 4) + 'px'; n.textContent = text; } };
-    let first = true, lastDisplay = null;
+    let first = true, lastDisplay = null, warm = null;
     shell.set = (np) => {
+      if (warm) warm.stop();
       if (np.display) np = Object.assign({}, np, { display: Object.assign({}, p.display, np.display) });
       Object.assign(p, np);
       const g = layout.compute(p.mode, p.width, p.height, { speech: hasSpeech }); shell.geometry = g;
@@ -564,6 +565,46 @@
       label('leftBar', g.leftBar && p.mode !== 'none' ? { x: g.leftBar.x, y: g.leftBar.y + g.leftBar.height - 24 } : null,
         g.leftBar ? 'Left column ' + g.leftBar.width + ' wide' : '');
       first = false;
+      return shell;
+    };
+    /** warmDisplay(mode): runs the display's real open-and-close slide once, where it opens in `mode`, inside a region
+     *  at an opacity no pixel shows, so the browser prepares everything the slide draws before the first press and the
+     *  first press slides like every other. The orb does not move and the display stays hidden from reading and focus.
+     *  Under reduced motion nothing slides, so it waits until motion is allowed. Any set() ends it at once. Progress is
+     *  on the shell element as data-warm: waiting, running, done. */
+    shell.warmDisplay = (mode) => {
+      const g = layout.compute(mode, p.width, p.height, { speech: hasSpeech });
+      if (!g.display) return shell;
+      const region = regions.display, motion = matchMedia('(prefers-reduced-motion: reduce)');
+      const move = (away) => display.set(Object.assign({}, p.display, { away, awayDistance: p.width - g.display.x + 24 }));
+      // Each step waits for the display's own slide to finish (its transform transition ends). A slide cut short by a
+      // real set() ends the warm-up there, so a cancelled slide is never taken for a finished one.
+      const slid = (next) => {
+        const end = (e) => { if (e.target !== display.el || e.propertyName !== 'transform') return; display.el.removeEventListener('transitionend', end); next(); };
+        display.el.addEventListener('transitionend', end);
+      };
+      const finish = () => {
+        warm = null; motion.removeEventListener('change', start);
+        region.classList.remove('is-warming'); region.inert = false; region.removeAttribute('aria-hidden');
+        el.dataset.warm = 'done';
+      };
+      const start = () => {
+        if (!warm || motion.matches || reducedMotion(el)) return;
+        motion.removeEventListener('change', start);
+        el.dataset.warm = 'running';
+        // The region moves to where the display opens while the display stays away: placed, not slid, so the warm-up's
+        // first slide is the open.
+        lastDisplay = g.display; first = true; warm = null;
+        display.el.style.transition = 'none'; shell.set({}); void display.el.offsetWidth; display.el.style.transition = '';
+        warm = { stop: finish };
+        region.classList.add('is-warming'); region.inert = true; region.setAttribute('aria-hidden', 'true');
+        // One frame drawn away first, so the open is a slide and not a jump.
+        requestAnimationFrame(() => { if (!warm) return; move(false); slid(() => { if (!warm) return; move(true); slid(() => { if (warm) finish(); }); }); });
+      };
+      warm = { stop: finish };
+      el.dataset.warm = 'waiting';
+      motion.addEventListener('change', start);
+      start();
       return shell;
     };
     // Scene placeholder for the design pages: a dark field (the host draws the real GPU scene).

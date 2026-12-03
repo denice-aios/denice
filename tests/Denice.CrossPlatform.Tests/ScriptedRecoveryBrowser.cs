@@ -42,6 +42,11 @@ internal sealed class ScriptedRecoveryBrowser : IPlatformBrowser
         // Nothing to pump.
     }
 
+    public void BeginFrame()
+    {
+        // Not used by the follower.
+    }
+
     public void Resize(int width, int height)
     {
         // Not used by the follower.

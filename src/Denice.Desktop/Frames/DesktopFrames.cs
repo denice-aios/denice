@@ -161,13 +161,14 @@ internal sealed class DesktopFrames : IDisposable
     /// Renders the frame of the current 60 Hz slot, unless that slot was rendered or the window has no visible area, and
     /// submits it to the recording at its slot.
     /// </summary>
-    internal void Render()
+    /// <returns><see langword="true"/> when this call rendered the slot's frame: one tick of the run's frame clock.</returns>
+    internal bool Render()
     {
         FrameClock frames = _frames ?? throw new InvalidOperationException("The frame clock has not started.");
         SKSizeI size = _window.PixelSize;
         if (size.Width <= 0 || size.Height <= 0 || !frames.TryNextFrame(out long frameIndex, out double seconds))
         {
-            return;
+            return false;
         }
 
         lock (_layers)
@@ -178,6 +179,8 @@ internal sealed class DesktopFrames : IDisposable
             _recording.RecordFrame(frameIndex);
             _statistics.Frames++;
         }
+
+        return true;
     }
 
     /// <summary>Draws and presents the current layers at the window's current size, outside the frame clock.</summary>

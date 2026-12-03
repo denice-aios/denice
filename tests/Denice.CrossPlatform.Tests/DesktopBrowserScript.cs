@@ -42,6 +42,9 @@ public sealed class DesktopBrowserScript
     /// <summary>Gets each viewport, in points, the browser was resized to, in order.</summary>
     internal List<SKSizeI> Viewports { get; } = [];
 
+    /// <summary>Gets the frames the run asked the browser for.</summary>
+    internal int BeginFrames { get; private set; }
+
     /// <summary>Gets or sets the orb slot the page reports, if it has reported one.</summary>
     internal SKRect? OrbSlot { get; set; }
 
@@ -53,6 +56,9 @@ public sealed class DesktopBrowserScript
     internal IPlatformBrowser Browser() => ScriptedDesktopBrowser.Create(this);
 
     /// <summary>Records one pump; closes the browser once the scripted pumps after a close request have run.</summary>
+    /// <summary>Counts a frame the run asked for.</summary>
+    internal void BeginFrame() => BeginFrames++;
+
     internal void Pump()
     {
         Pumps++;

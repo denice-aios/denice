@@ -35,7 +35,7 @@ public sealed partial class DesktopGpuTests
         using var speakers = new FakeMixerOutput();
         using BrowserMixer mixer = BrowserMixer.Create((_, _) => speakers);
         IPlatformDesktop desktop = DesktopRun.Create(LinuxDesktopHost.Create(services.Environment.GetBaseDirectory(), mixer));
-        ScreenSlice.Run(services.Clock, text => FixtureChildProcess.Stage(services, text), application => desktop.Run(application, recording, ScreenSlice.RunSeconds, services.Clock, cache, ScreenSlice.DebugPort, TimeSpan.FromSeconds(10)));
+        ScreenSlice.Run(services.Clock, text => FixtureChildProcess.Stage(services, text), application => desktop.Run(application, recording, ScreenSlice.RunSeconds, services.Clock, cache, ScreenSlice.DebugPort, TimeSpan.FromSeconds(10)), () => desktop.LastFrameStatistics);
         ScreenSlice.AssertRecorded(services, recording, desktop.LastRecordingError, desktop.LastFrameStatistics);
     }
 }

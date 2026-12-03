@@ -30,6 +30,7 @@ internal sealed class MacGpuWindow : IDesktopWindow
     private readonly IMetalWindow _gpu;
     private readonly IAppKitApplication _cocoa;
     private readonly nint _lifetimePool;
+    private readonly IDisposable _timely;
     private readonly SKSurface _recording;
     private SKSurface? _page;
     private SKSizeI _pageSize;
@@ -48,6 +49,9 @@ internal sealed class MacGpuWindow : IDesktopWindow
         RecordingWidth = EncoderAlignedPixels(geometry.Width, geometry.BackingScale);
         RecordingHeight = EncoderAlignedPixels(geometry.Height, geometry.BackingScale);
         _recording = gpu.CreateSurface(RecordingWidth, RecordingHeight);
+
+        // Held while the window is open: macOS keeps the desktop's timers, and Chromium's, on time (no App Nap).
+        _timely = cocoa.BeginTimelyActivity("DENICE draws and animates its window in real time");
     }
 
     /// <inheritdoc />
@@ -100,6 +104,7 @@ internal sealed class MacGpuWindow : IDesktopWindow
         _page?.Dispose();
         _recording.Dispose();
         _gpu.Dispose();
+        _timely.Dispose();
         _cocoa.ReleasePool(_lifetimePool);
     }
 

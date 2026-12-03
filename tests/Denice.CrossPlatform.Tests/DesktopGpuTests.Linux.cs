@@ -346,7 +346,7 @@ public sealed partial class DesktopGpuTests
         var log = new MixerHarness.SinkLog();
         IPlatformBrowser browser = LinuxChromiumHost.CreateBrowser(new SoftwareGraphicsChromiumHost(LinuxChromiumHost.CreateHost(), SoftwareGraphicsChromiumHost.SwiftShader), mixer, NoPageSpeech.Instance);
         var frames = new FrameLog();
-        Action pump = browser.Pump;
+        Action pump = browser.PumpAndBeginFrame;
         try
         {
             browser.Start(new Uri("data:text/html," + Uri.EscapeDataString(TonePage)), 400, 200, RecordingFrameSink.Create(frames), MixerHarness.LoggingSink.Create(log), Path.Combine(output, "browser-audio-cache"), 0);
@@ -539,7 +539,7 @@ public sealed partial class DesktopGpuTests
             while (services.Clock.GetElapsedTime(start).TotalSeconds < 15)
             {
                 graphics.Window.Pump();
-                browser.Pump();
+                browser.PumpAndBeginFrame();
                 if (stats.Failure is { } failure)
                 {
                     throw new InvalidOperationException("Importing a CEF frame through LinuxSharedFrame failed.", failure);
