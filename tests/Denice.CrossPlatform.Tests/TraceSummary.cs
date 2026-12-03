@@ -7,15 +7,19 @@ namespace Denice.CrossPlatform.Tests;
 
 /// <summary>
 /// Summarizes a Chromium trace read through the debugging port (Tracing.dataCollected events): where the browser's
-/// threads spent their time, so a fixture log shows what held up the page's frames.
+/// threads spent their time, and how many of the frames the host asked for reached each step of Chromium's frame
+/// pipeline, so a fixture log shows what held up the page's frames and where frames were lost.
 /// </summary>
 internal static class TraceSummary
 {
     private const double Microseconds = 1000;
 
-    /// <summary>Gets the summary lines: the slices with the most total time, then the longest single slices.</summary>
+    private static readonly string[] FrameWords = ["frame", "commit", "activat", "draw", "submit", "swap", "present", "paint", "capture", "vsync", "deadline"];
+
+    /// <summary>Gets the summary lines: the slices with the most total time, the longest single slices, then the frame
+    /// pipeline (each frame step's count, typical gap and typical length, and the frame reporter's outcomes).</summary>
     /// <param name="events">The protocol events the session read.</param>
-    /// <param name="count">How many lines of each kind.</param>
+    /// <param name="count">How many lines of the time and longest kinds.</param>
     /// <returns>The lines.</returns>
     internal static IEnumerable<string> Lines(IEnumerable<JsonNode> events, int count)
     {
@@ -24,38 +28,134 @@ internal static class TraceSummary
             .SelectMany(message => message["params"]?["value"]?.AsArray() ?? [])
             .OfType<JsonNode>()];
         Dictionary<string, string> threads = [];
-        foreach (JsonNode slice in slices.Where(slice => string.Equals((string?)slice["ph"], "M", StringComparison.Ordinal) && string.Equals((string?)slice["name"], "thread_name", StringComparison.Ordinal)))
+        foreach (JsonNode slice in slices.Where(slice => string.Equals(Phase(slice), "M", StringComparison.Ordinal) && string.Equals((string?)slice["name"], "thread_name", StringComparison.Ordinal)))
         {
-            threads[Thread(slice)] = (string?)slice["args"]?["name"] ?? "?";
+            threads[ThreadId(slice)] = (string?)slice["args"]?["name"] ?? "?";
         }
 
-        var complete = slices
-            .Where(slice => string.Equals((string?)slice["ph"], "X", StringComparison.Ordinal) && slice["dur"] is not null)
-            .Select(slice => new
-            {
-                Thread = threads.GetValueOrDefault(Thread(slice), Thread(slice)),
-                Name = (string?)slice["name"] ?? "?",
-                Start = (double)slice["ts"]!,
-                Milliseconds = (double)slice["dur"]! / Microseconds,
-            })
-            .ToArray();
+        Span[] spans = [.. Spans(slices, slice => threads.GetValueOrDefault(ThreadId(slice), ThreadId(slice)))];
+        Span[] complete = [.. spans.Where(span => span.Milliseconds is not null)];
         if (complete.Length == 0)
         {
             yield return "trace: no complete slices (" + slices.Length.ToString(CultureInfo.InvariantCulture) + " events)";
             yield break;
         }
 
-        double origin = complete.Min(slice => slice.Start);
-        foreach (var group in complete.GroupBy(slice => (slice.Thread, slice.Name)).OrderByDescending(group => group.Sum(slice => slice.Milliseconds)).Take(count))
+        double origin = spans.Min(span => span.Start);
+        foreach (var group in complete.GroupBy(span => (span.Thread, span.Name)).OrderByDescending(group => group.Sum(span => span.Milliseconds!.Value)).Take(count))
         {
-            yield return string.Create(CultureInfo.InvariantCulture, $"trace total: {group.Key.Thread} {group.Key.Name}: {group.Count()} slices, {group.Sum(slice => slice.Milliseconds):F0} ms, longest {group.Max(slice => slice.Milliseconds):F0} ms");
+            yield return string.Create(CultureInfo.InvariantCulture, $"trace total: {group.Key.Thread} {group.Key.Name}: {group.Count()} slices, {group.Sum(span => span.Milliseconds!.Value):F0} ms, longest {group.Max(span => span.Milliseconds!.Value):F0} ms");
         }
 
-        foreach (var slice in complete.OrderByDescending(slice => slice.Milliseconds).Take(count))
+        foreach (Span span in complete.OrderByDescending(span => span.Milliseconds!.Value).Take(count))
         {
-            yield return string.Create(CultureInfo.InvariantCulture, $"trace longest: at {(slice.Start - origin) / Microseconds:F0} ms {slice.Thread} {slice.Name}: {slice.Milliseconds:F0} ms");
+            yield return string.Create(CultureInfo.InvariantCulture, $"trace longest: at {(span.Start - origin) / Microseconds:F0} ms {span.Thread} {span.Name}: {span.Milliseconds!.Value:F0} ms");
+        }
+
+        foreach (string line in FrameLines(spans, slices))
+        {
+            yield return line;
         }
     }
 
-    private static string Thread(JsonNode slice) => string.Create(CultureInfo.InvariantCulture, $"{(long?)slice["pid"]}:{(long?)slice["tid"]}");
+    /// <summary>Gets the frame pipeline lines: every frame step seen at least a few times, by thread, with how many
+    /// there were, the typical time between them and the typical length; then the frame reporter's outcomes.</summary>
+    private static IEnumerable<string> FrameLines(Span[] spans, JsonNode[] slices)
+    {
+        const int Few = 3;
+        foreach (var group in spans
+            .Where(span => FrameStep(span.Name))
+            .GroupBy(span => (span.Thread, span.Name))
+            .Where(group => group.Count() >= Few)
+            .OrderBy(group => group.Key.Thread, StringComparer.Ordinal)
+            .ThenByDescending(group => group.Count()))
+        {
+            double[] starts = [.. group.Select(span => span.Start).Order()];
+            double gap = Median([.. starts.Zip(starts.Skip(1), (before, after) => (after - before) / Microseconds)]);
+            double[] lengths = [.. group.Where(span => span.Milliseconds is not null).Select(span => span.Milliseconds!.Value)];
+            string length = lengths.Length == 0 ? "instant" : string.Create(CultureInfo.InvariantCulture, $"typical length {Median(lengths):F1} ms");
+            yield return string.Create(CultureInfo.InvariantCulture, $"trace frames: {group.Key.Thread} {group.Key.Name}: {group.Count()}, typical gap {gap:F1} ms, {length}");
+        }
+
+        foreach (var outcome in slices
+            .Select(slice => slice["args"]?["chrome_frame_reporter"])
+            .OfType<JsonNode>()
+            .GroupBy(reporter => ((string?)reporter["state"] ?? "?") + " " + ((string?)reporter["reason"] ?? string.Empty), StringComparer.Ordinal)
+            .OrderByDescending(group => group.Count()))
+        {
+            yield return string.Create(CultureInfo.InvariantCulture, $"trace frame outcome: {outcome.Key.Trim()}: {outcome.Count()}");
+        }
+    }
+
+    /// <summary>Gets every slice with a start: complete slices, begin and end pairs on a thread, and async pairs by id;
+    /// instant events have no length.</summary>
+    private static IEnumerable<Span> Spans(JsonNode[] slices, Func<JsonNode, string> thread)
+    {
+        Dictionary<string, Stack<JsonNode>> open = [];
+        foreach (JsonNode slice in slices.Where(slice => slice["ts"] is not null).OrderBy(slice => (double)slice["ts"]!))
+        {
+            string name = (string?)slice["name"] ?? "?";
+            double start = (double)slice["ts"]!;
+            switch (Phase(slice))
+            {
+                case "X":
+                    yield return new Span(thread(slice), name, start, slice["dur"] is null ? null : (double)slice["dur"]! / Microseconds);
+                    break;
+                case "i" or "I" or "n":
+                    yield return new Span(thread(slice), name, start, null);
+                    break;
+                case "B" or "b":
+                    Open(open, Key(slice)).Push(slice);
+                    break;
+                case "E" or "e":
+                    if (open.TryGetValue(Key(slice), out Stack<JsonNode>? begun) && begun.TryPop(out JsonNode? begin))
+                    {
+                        double from = (double)begin["ts"]!;
+                        yield return new Span(thread(begin), (string?)begin["name"] ?? name, from, (start - from) / Microseconds);
+                    }
+
+                    break;
+                default:
+                    break;
+            }
+        }
+    }
+
+    private static Stack<JsonNode> Open(Dictionary<string, Stack<JsonNode>> open, string key)
+    {
+        if (!open.TryGetValue(key, out Stack<JsonNode>? stack))
+        {
+            stack = new Stack<JsonNode>();
+            open[key] = stack;
+        }
+
+        return stack;
+    }
+
+    /// <summary>Gets the key that pairs a begin with its end: the thread for thread slices; the category, id and name for
+    /// async ones.</summary>
+    private static string Key(JsonNode slice) => Phase(slice) is "B" or "E"
+        ? "thread " + ThreadId(slice)
+        : string.Create(CultureInfo.InvariantCulture, $"async {(string?)slice["cat"]} {(slice["id"] ?? slice["id2"])?.ToJsonString()} {(string?)slice["name"]}");
+
+    private static double Median(double[] values)
+    {
+        if (values.Length == 0)
+        {
+            return 0;
+        }
+
+        double[] sorted = [.. values.Order()];
+        return sorted[sorted.Length / 2];
+    }
+
+    private static string Phase(JsonNode slice) => (string?)slice["ph"] ?? string.Empty;
+
+    private static string ThreadId(JsonNode slice) => string.Create(CultureInfo.InvariantCulture, $"{(long?)slice["pid"]}:{(long?)slice["tid"]}");
+
+    /// <summary>Gets whether a slice is a step of the frame pipeline: begin frames, main frames, commits, activations,
+    /// draws, submissions, swaps, presentations, paints and captures.</summary>
+    private static bool FrameStep(string name) => FrameWords.Any(word => name.Contains(word, StringComparison.OrdinalIgnoreCase));
+
+    private sealed record Span(string Thread, string Name, double Start, double? Milliseconds);
 }

@@ -208,8 +208,10 @@ internal static class ScreenSlice
 
         await Task.Delay(TimeSpan.FromSeconds(1.5), clock, stop).ConfigureAwait(false);
 
-        // Chromium's own trace of both moves, summarized into the log: where its threads spent the time between frames.
-        var categories = new JsonObject { ["categories"] = "toplevel,cc,gpu,viz,benchmark,blink,disabled-by-default-devtools.timeline", ["transferMode"] = "ReportEvents" };
+        // Chromium's own trace of both moves, summarized into the log: where its threads spent the time between frames, and
+        // how many of the frames the host asked for reached each step of Chromium's frame pipeline, up to the capture
+        // that hands a frame to the host.
+        var categories = new JsonObject { ["categories"] = "toplevel,cc,gpu,viz,benchmark,blink,graphics.pipeline,gpu.capture,cef,disabled-by-default-devtools.timeline,disabled-by-default-cc.debug.scheduler.frames", ["transferMode"] = "ReportEvents" };
         _ = await session.SendAsync("Tracing.start", categories, Step).ConfigureAwait(false);
         states.Add(await PressAndFollowAsync(session, none["button"]!, clock, stage, "Golden Right", stop).ConfigureAwait(false));
         states.Add(await PressAndFollowAsync(session, states[1]["button"]!, clock, stage, "None again", stop).ConfigureAwait(false));
