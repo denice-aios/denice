@@ -36,8 +36,15 @@ fn the_install_root_is_found_from_the_loader_program() {
     let home = Path::new("/home/user");
     let expected =
         if cfg!(target_os = "macos") { home.join("Library/Application Support/Denice") } else { root.to_path_buf() };
-    assert_eq!(data_root_for(&program, Some(home)), Some(expected));
+    assert_eq!(data_root_for(&program, Some(home), false), Some(expected));
     assert!(program.ends_with(loader_program_name()));
+}
+
+#[test]
+fn a_local_build_keeps_its_versions_beside_its_app() {
+    let root = Path::new("/home/user/code/denice/.private/local/build");
+    let program = loader_program_in(&root.join(loader_artifact_name()));
+    assert_eq!(data_root_for(&program, Some(Path::new("/home/user")), true), Some(root.to_path_buf()));
 }
 
 #[test]

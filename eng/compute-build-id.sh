@@ -6,6 +6,7 @@
 #
 # Usage: eng/compute-build-id.sh [channel] [version-file] [commit] [release-tag]
 #   channel       "dev" => -pre-release; "fast" => -internal; "working" => -working; "merge-queue" => -merge-queue;
+#                 "local" => -local (eng/devsetup.sh run: kept beside its app, never updated);
 #                 "pr-<number>" => -pr-<number> (pr-build-version-channel); else release.
 #   version-file  the commit's version file (Tim: "WE MAKE THE VErsion FILE ONCE!  ITS LIVES THE LIFE OF THE COMMIT"):
 #                 JSON {major_minor, day, time, combined, hash}, no channel.
@@ -96,6 +97,7 @@ case "$CHANNEL" in
   fast) PRE="-internal" ;;
   working) PRE="-working" ;;
   merge-queue) PRE="-merge-queue" ;;   # a merge-queue group build: never released
+  local) PRE="-local" ;;   # a local build (eng/devsetup.sh run): kept beside its own app and never updated
   pr-*) PRE="-$CHANNEL" ;;
   *)    PRE="" ;;
 esac

@@ -9,6 +9,11 @@ use std::str::FromStr;
 /// The version this binary was built with (from `DENICE_VERSION`, see build.rs).
 pub const BUILD_VERSION: &str = env!("DENICE_BUILD_VERSION");
 
+/// The channel of a local build (eng/devsetup.sh run; eng/compute-build-id.sh `local`, and build.rs's unstamped
+/// default): it keeps its versions beside its own app and never updates (Tim: "it should fix to it's version so it's
+/// not fighting the debuger"). Denice Runtime tells local builds apart the same way (`src/Denice.Updates/DeniceVersion.cs`).
+const LOCAL_CHANNEL: &str = "local";
+
 /// A Denice product version. Ordering is `SemVer` precedence; build metadata (`+hash`) breaks ties only so
 /// that the order is total and stable, never to prefer one build over another of the same version.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -21,6 +26,12 @@ impl Version {
     /// Returns an error if the stamped build version is not valid `SemVer` (a broken build).
     pub fn of_this_build() -> Result<Self, ParseVersionError> {
         BUILD_VERSION.parse()
+    }
+
+    /// Whether this is a local build (channel `local`).
+    #[must_use]
+    pub fn is_local(&self) -> bool {
+        self.0.pre.as_str() == LOCAL_CHANNEL
     }
 }
 

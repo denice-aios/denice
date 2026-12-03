@@ -122,6 +122,28 @@ public sealed class UpdateServiceTests : IDisposable
         github.Requests.Should().BeEmpty();
     }
 
+    // Tim: "it should fix to it's version so it's not fighting the debuger": a local build (eng/devsetup.sh run) never
+    // checks for updates, even when asked to now.
+    [Theory]
+    [InlineData(UpdateRequest.AtStart)]
+    [InlineData(UpdateRequest.WhileRunning)]
+    [InlineData(UpdateRequest.Manual)]
+    public async Task ALocalBuild_NeverChecksForUpdates(UpdateRequest request)
+    {
+        AddRelease("0.1.900-pre-release+ddddddd", prerelease: true);
+        ServeReleases();
+        var localBuild = new UpdateService(
+            Services(LoaderVariables(), entry: $"denice-v{Running}-{Rid}", running: "0.1.300-local+ccccccc"), github, AcceptingCosign);
+        using (localBuild)
+        {
+            UpdateOutcome outcome = await localBuild.CheckAndInstallAsync(request, null, CancellationToken.None);
+
+            outcome.Should().Be(UpdateOutcome.LocalBuild);
+        }
+
+        github.Requests.Should().BeEmpty();
+    }
+
     // Tim: "Check at every start" — the last check never holds a start check back, however recent (or even in the future).
     [Theory]
     [InlineData(UpdateRequest.AtStart, -1)]
@@ -1106,13 +1128,13 @@ public sealed class UpdateServiceTests : IDisposable
         return text.ToString();
     }
 
-    private ISystemServices Services(Dictionary<string, string> variables, string? entry)
+    private ISystemServices Services(Dictionary<string, string> variables, string? entry, string running = Running)
     {
         variables["LOCALAPPDATA"] = root;
         ISystemServices built = SystemServicesBuilder.Real()
             .SimulateFileSystem()
             .With(FakeEnvironment.Create(home: root, variables: variables))
-            .With(FixedBuildInfo.Create(Running))
+            .With(FixedBuildInfo.Create(running))
             .With(clock)
             .With(console.Console)
             .Build();

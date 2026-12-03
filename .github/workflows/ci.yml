@@ -34,8 +34,9 @@ name: CI
 # release job — on macOS — re-verifies the mac codesign seals plus every cosign signature (the one cross-platform
 # check). Nothing publishes if any of these fail (verify-sigs-before-publish).
 #
-# The .NET SDK version is read straight from global.json (dotnet-install --jsonfile) so the pin has ONE source (pin-sdk-10.0.100-ga, moved to the current patch after the macOS 26 upgrade); installed with Microsoft's official dotnet-install script,
-# the same script used locally. Every third-party action is pinned by immutable commit id (pin-actions-by-commit-id).
+# The .NET SDK version is read straight from global.json (dotnet-install --jsonfile) so the pin has ONE source (pin-sdk-10.0.100-ga, moved to the current patch after the macOS 26 upgrade); installed with Microsoft's official dotnet-install script
+# through eng/devsetup (.github/actions/install-pinned-dotnet), the same install a developer runs. The Rust toolchains,
+# cargo tools and Zig are installed the same way, from rust-toolchain.toml and eng/dev-tools.json. Every third-party action is pinned by immutable commit id (pin-actions-by-commit-id).
 #
 # Build proof reuse (Tim, 2026-11-30: "WE need to capture the passing build and have the build step CHECK and rerun if
 # needed"; "have that applied for EVERY stage/job"). Every job unit (a job, or one matrix leg) has a proof key: the source
@@ -202,6 +203,9 @@ jobs:
             - {id: requirements, job: requirements, paths: [rust/REQUIREMENTS.md]}
             - {id: release-checks, job: release-checks, gate: true}
             - {id: backmerge-checks, job: backmerge-checks, gate: true}
+            - {id: devsetup-checks/macOS, job: devsetup-checks, matrix: {os: macOS, runner: macos-latest}, gate: true}
+            - {id: devsetup-checks/Linux, job: devsetup-checks, matrix: {os: Linux, runner: ubuntu-latest}, gate: true}
+            - {id: devsetup-checks/Windows, job: devsetup-checks, matrix: {os: Windows, runner: windows-latest}, gate: true}
             # The Rust gate is keyed on the rust/ subtree only (source: rust), the scripts and files it reads outside it
             # (eng/loader-protocol.json is read at run time by a test, which dep-info cannot see), and the inputs outside
             # rust/ that its last passing run's dep-info named (checked by the plan against that proof's manifest).
@@ -210,7 +214,7 @@ jobs:
               matrix: {os: macOS, runner: macos-latest}
               gate: true
               source: rust
-              paths: [eng/rust-checks.sh, eng/loader-protocol.json]
+              paths: [eng/rust-checks.sh, eng/loader-protocol.json, eng/devsetup.sh, eng/devsetup.ps1, eng/dev-tools.json]
               artifacts:
                 - {name: evidence-rust-macOS, for: release}
             - id: rust-gate/Windows
@@ -218,7 +222,7 @@ jobs:
               matrix: {os: Windows, runner: windows-latest}
               gate: true
               source: rust
-              paths: [eng/rust-checks.sh, eng/loader-protocol.json]
+              paths: [eng/rust-checks.sh, eng/loader-protocol.json, eng/devsetup.sh, eng/devsetup.ps1, eng/dev-tools.json]
               artifacts:
                 - {name: evidence-rust-Windows, for: release}
             - id: rust-gate/Linux
@@ -226,7 +230,7 @@ jobs:
               matrix: {os: Linux, runner: ubuntu-24.04-arm}
               gate: true
               source: rust
-              paths: [eng/rust-checks.sh, eng/loader-protocol.json]
+              paths: [eng/rust-checks.sh, eng/loader-protocol.json, eng/devsetup.sh, eng/devsetup.ps1, eng/dev-tools.json]
               artifacts:
                 - {name: evidence-rust-Linux, for: release}
             # desktop-capability.yml requires its own run's version and linux-media (linux-x64) jobs, so they run with it.
@@ -365,14 +369,7 @@ jobs:
       DENICE_VERSION: ${{ needs.version.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Install pinned .NET SDK (official script, same as local)
-        run: |
-          curl -fsSL https://dot.net/v1/dotnet-install.sh -o "$RUNNER_TEMP/dotnet-install.sh"
-          bash "$RUNNER_TEMP/dotnet-install.sh" --jsonfile "$GITHUB_WORKSPACE/global.json" --install-dir "$RUNNER_TEMP/dotnet"
-          echo "$RUNNER_TEMP/dotnet" >> "$GITHUB_PATH"
-          # Explicit proof of the SDK this leg builds with — resolved through global.json (rollForward disable),
-          # so it prints the exact pinned version and hard-fails if that version is not the one installed.
-          "$RUNNER_TEMP/dotnet/dotnet" --version
+      - uses: ./.github/actions/install-pinned-dotnet
       - uses: ./.github/actions/build-patched-cefglue
       - name: Restore the strong-name keys (public key on every build; private key on push only)
         shell: bash
@@ -401,18 +398,14 @@ jobs:
             ~/.cargo/bin
             ~/.cargo/.crates.toml
             ~/.cargo/.crates2.json
-          key: rust-tools-${{ runner.os }}-${{ hashFiles('rust/rust-toolchain.toml', 'rust/lints/denice_rules/rust-toolchain*') }}-llvm-cov-0.9.1-dylint-6.4.0
-      - name: Install the pinned Rust toolchain (rust/rust-toolchain.toml) and the coverage tool
+          key: rust-tools-${{ runner.os }}-${{ hashFiles('rust/rust-toolchain.toml', 'rust/lints/denice_rules/rust-toolchain*', 'eng/dev-tools.json') }}
+      - name: Install the pinned Rust toolchains and cargo tools (eng/devsetup.sh)
         if: matrix.rid == 'osx-arm64'
-        # The toolchain pin has ONE source, rust/rust-toolchain.toml (as global.json pins the .NET SDK): rustup reads it
-        # and installs that exact version with its components and all six targets. cargo-llvm-cov is pinned here.
+        # The same install a developer runs (eng/devsetup.sh): both pinned toolchains (rust/rust-toolchain.toml with its
+        # components and all six targets; the custom rules' nightly) and the cargo tools at their eng/dev-tools.json pins.
+        # What the cache restored is found and skipped.
         shell: bash
-        run: |
-          cd rust && rustup toolchain install && rustc --version && cargo --version
-          cargo install cargo-llvm-cov --version 0.9.1 --locked
-          # The custom rules (dylint, pkg-697310396f74) build on their own pinned nightly with rustc-dev.
-          ( cd lints/denice_rules && rustup toolchain install )
-          cargo install cargo-dylint dylint-link --version 6.4.0 --locked
+        run: eng/devsetup.sh install rust
       - name: Build both mac install layouts (loader + versioned entry + Denice Runtime)
         run: |
           # The osx-arm64 leg builds both layouts (it signs, stages and ships both); the Intel leg builds the one its own
@@ -770,14 +763,7 @@ jobs:
       DENICE_VERSION: ${{ needs.version.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Install pinned .NET SDK (official script, same as local)
-        shell: pwsh
-        run: |
-          Invoke-WebRequest https://dot.net/v1/dotnet-install.ps1 -OutFile "$env:RUNNER_TEMP/dotnet-install.ps1"
-          & "$env:RUNNER_TEMP/dotnet-install.ps1" -JSonFile "$env:GITHUB_WORKSPACE/global.json" -InstallDir "$env:RUNNER_TEMP/dotnet"
-          "$env:RUNNER_TEMP/dotnet" | Out-File -FilePath $env:GITHUB_PATH -Append
-          # Explicit proof of the SDK this leg builds with — resolved through global.json (rollForward disable).
-          & "$env:RUNNER_TEMP/dotnet/dotnet" --version
+      - uses: ./.github/actions/install-pinned-dotnet
       - uses: ./.github/actions/build-patched-cefglue
       - name: Patched CefGlue restore prerequisite on Windows (clean built, stale and tampered rebuilt, valid kept)
         if: env.TESTS_PROVEN != 'true'
@@ -812,17 +798,15 @@ jobs:
             ~/.cargo/bin
             ~/.cargo/.crates.toml
             ~/.cargo/.crates2.json
-          key: rust-tools-${{ runner.os }}-${{ hashFiles('rust/rust-toolchain.toml', 'rust/lints/denice_rules/rust-toolchain*') }}-llvm-cov-0.9.1-dylint-6.4.0
-      - name: Install the pinned Rust toolchain (rust/rust-toolchain.toml) and the coverage tool
-        # The toolchain pin has ONE source, rust/rust-toolchain.toml (as global.json pins the .NET SDK): rustup reads it
-        # and installs that exact version with its components and all six targets. cargo-llvm-cov is pinned here.
-        shell: bash
+          key: rust-tools-${{ runner.os }}-${{ hashFiles('rust/rust-toolchain.toml', 'rust/lints/denice_rules/rust-toolchain*', 'eng/dev-tools.json') }}
+      - name: Install the pinned Rust toolchains and cargo tools (eng/devsetup.ps1)
+        # The same install a developer runs (eng/devsetup.ps1): both pinned toolchains (rust/rust-toolchain.toml with its
+        # components and all six targets; the custom rules' nightly) and the cargo tools at their eng/dev-tools.json pins.
+        # What the cache restored is found and skipped.
+        shell: pwsh
         run: |
-          cd rust && rustup toolchain install && rustc --version && cargo --version
-          cargo install cargo-llvm-cov --version 0.9.1 --locked
-          # The custom rules (dylint, pkg-697310396f74) build on their own pinned nightly with rustc-dev.
-          ( cd lints/denice_rules && rustup toolchain install )
-          cargo install cargo-dylint dylint-link --version 6.4.0 --locked
+          ./eng/devsetup.ps1 install rust
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Build both windows install layouts (loader + versioned entry + Denice Runtime)
         shell: bash
         run: |
@@ -1245,14 +1229,7 @@ jobs:
         with:
           name: linux-media-linux-arm64
           path: eng/obj/native-media/linux-arm64
-      - name: Install pinned .NET SDK (official script, same as local)
-        run: |
-          curl -fsSL https://dot.net/v1/dotnet-install.sh -o "$RUNNER_TEMP/dotnet-install.sh"
-          bash "$RUNNER_TEMP/dotnet-install.sh" --jsonfile "$GITHUB_WORKSPACE/global.json" --install-dir "$RUNNER_TEMP/dotnet"
-          echo "$RUNNER_TEMP/dotnet" >> "$GITHUB_PATH"
-          # Explicit proof of the SDK this leg builds with — resolved through global.json (rollForward disable),
-          # so it prints the exact pinned version and hard-fails if that version is not the one installed.
-          "$RUNNER_TEMP/dotnet/dotnet" --version
+      - uses: ./.github/actions/install-pinned-dotnet
       - uses: ./.github/actions/build-patched-cefglue
       - name: Restore the strong-name keys (public key on every build; private key on push only)
         shell: bash
@@ -1287,24 +1264,15 @@ jobs:
             ~/.cargo/bin
             ~/.cargo/.crates.toml
             ~/.cargo/.crates2.json
-          key: rust-tools-${{ runner.os }}-${{ hashFiles('rust/rust-toolchain.toml', 'rust/lints/denice_rules/rust-toolchain*') }}-llvm-cov-0.9.1-dylint-6.4.0
-      - name: Install the pinned Rust toolchain (rust/rust-toolchain.toml) and the coverage tool
-        # The toolchain pin has ONE source, rust/rust-toolchain.toml (as global.json pins the .NET SDK): rustup reads it
-        # and installs that exact version with its components and all six targets. cargo-llvm-cov is pinned here.
+          key: rust-tools-${{ runner.os }}-${{ hashFiles('rust/rust-toolchain.toml', 'rust/lints/denice_rules/rust-toolchain*', 'eng/dev-tools.json') }}
+      - name: Install the pinned Rust toolchains, cargo tools, Zig and cargo-zigbuild (eng/devsetup.sh)
+        # The same install a developer runs (eng/devsetup.sh): both pinned toolchains (rust/rust-toolchain.toml with its
+        # components and all six targets; the custom rules' nightly) and the cargo tools at their eng/dev-tools.json pins.
+        # What the cache restored is found and skipped.
+        # Linux Rust programs link against glibc 2.17 through Zig and cargo-zigbuild (pkg-2a7c75112d13); Zig is checked
+        # against its eng/dev-tools.json SHA-256 before it is unpacked.
         shell: bash
-        run: |
-          cd rust && rustup toolchain install && rustc --version && cargo --version
-          cargo install cargo-llvm-cov --version 0.9.1 --locked
-          # The custom rules (dylint, pkg-697310396f74) build on their own pinned nightly with rustc-dev.
-          ( cd lints/denice_rules && rustup toolchain install )
-          cargo install cargo-dylint dylint-link --version 6.4.0 --locked
-      - name: Install Zig 0.15.2 and cargo-zigbuild 0.24.1 (Linux Rust programs link against glibc 2.17; pkg-2a7c75112d13)
-        run: |
-          curl -fsSL -o "$RUNNER_TEMP/zig.tar.xz" https://ziglang.org/download/0.15.2/zig-aarch64-linux-0.15.2.tar.xz
-          echo "958ed7d1e00d0ea76590d27666efbf7a932281b3d7ba0c6b01b0ff26498f667f  $RUNNER_TEMP/zig.tar.xz" | sha256sum -c -
-          tar -xJf "$RUNNER_TEMP/zig.tar.xz" -C "$RUNNER_TEMP"
-          echo "$RUNNER_TEMP/zig-aarch64-linux-0.15.2" >> "$GITHUB_PATH"
-          cargo install cargo-zigbuild --version 0.24.1 --locked
+        run: eng/devsetup.sh install rust zig
       - name: Build both linux install layouts (loader + versioned entry + Denice Runtime)
         # cargo-zigbuild links both architectures from this arm64 runner, against glibc 2.17.
         run: |
@@ -1569,7 +1537,7 @@ jobs:
             ~/.cargo/bin
             ~/.cargo/.crates.toml
             ~/.cargo/.crates2.json
-          key: rust-tools-${{ runner.os }}-${{ hashFiles('rust/rust-toolchain.toml', 'rust/lints/denice_rules/rust-toolchain*') }}-llvm-cov-0.9.1-dylint-6.4.0
+          key: rust-tools-${{ runner.os }}-${{ hashFiles('rust/rust-toolchain.toml', 'rust/lints/denice_rules/rust-toolchain*', 'eng/dev-tools.json') }}
       - name: Cache the Rust build outputs (incremental compile on a miss; keyed on the lock files and toolchain pins)
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -1579,16 +1547,19 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
           key: rust-target-${{ runner.os }}-${{ hashFiles('rust/Cargo.lock', 'rust/lints/denice_rules/Cargo.lock', 'rust/rust-toolchain.toml', 'rust/lints/denice_rules/rust-toolchain*') }}
-      - name: Install the pinned Rust toolchain (rust/rust-toolchain.toml) and the coverage tool
-        # The toolchain pin has ONE source, rust/rust-toolchain.toml (as global.json pins the .NET SDK): rustup reads it
-        # and installs that exact version with its components and all six targets. cargo-llvm-cov is pinned here.
+      - name: Install the pinned Rust toolchains and cargo tools (eng/devsetup.sh)
+        if: runner.os != 'Windows'
+        # The same install a developer runs (eng/devsetup.sh; eng/devsetup.ps1 on Windows): both pinned toolchains
+        # (rust/rust-toolchain.toml with its components and all six targets; the custom rules' nightly) and the cargo tools
+        # at their eng/dev-tools.json pins. What the cache restored is found and skipped.
         shell: bash
+        run: eng/devsetup.sh install rust
+      - name: Install the pinned Rust toolchains and cargo tools (eng/devsetup.ps1)
+        if: runner.os == 'Windows'
+        shell: pwsh
         run: |
-          cd rust && rustup toolchain install && rustc --version && cargo --version
-          cargo install cargo-llvm-cov --version 0.9.1 --locked
-          # The custom rules (dylint, pkg-697310396f74) build on their own pinned nightly with rustc-dev.
-          ( cd lints/denice_rules && rustup toolchain install )
-          cargo install cargo-dylint dylint-link --version 6.4.0 --locked
+          ./eng/devsetup.ps1 install rust
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Rust gate — format, lint (warnings are errors), tests, coverage ≥ 75%, custom rules R1-R12 (rust/REQUIREMENTS.md F4 F5 F7 F8)
         shell: bash
         run: eng/rust-checks.sh evidence/rust-coverage-${{ runner.os }}.lcov
@@ -1744,7 +1715,7 @@ jobs:
   # The single check branch protection requires. It goes green only if every OS job, both target-test legs and every
   # per-target coverage leg succeeded — a skipped or failed job cannot green it.
   gate:
-    needs: [plan, macos, windows, linux, target-tests, rust-gate, coverage, gpu-linux, gpu-windows, release-checks, backmerge-checks]
+    needs: [plan, macos, windows, linux, target-tests, rust-gate, coverage, gpu-linux, gpu-windows, release-checks, backmerge-checks, devsetup-checks]
     if: always() && github.event.action != 'labeled' && github.event_name != 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
@@ -2009,6 +1980,38 @@ jobs:
         uses: ./.github/actions/ci-proof-save
         with:
           unit: backmerge-checks
+          keys: ${{ needs.plan.outputs.keys }}
+
+  # Tests the developer setup (eng/devsetup.sh on macOS and Linux, eng/devsetup.ps1 on Windows) without the network:
+  # each tool found in its installer's default place even off PATH, the pins read from the files CI reads, install adding
+  # only what is missing with no profile edits, administrator tools checked only, and run building the real app.
+  devsetup-checks:
+    needs: plan
+    if: contains(needs.plan.outputs.run, '"devsetup-checks"')
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.matrices)['devsetup-checks'] }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: devsetup finds, checks, installs and runs as designed (macOS and Linux)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: eng/test-devsetup.sh
+      - name: devsetup finds, checks, installs and runs as designed (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./eng/test-devsetup.ps1
+      - name: Save this job's proof
+        uses: ./.github/actions/ci-proof-save
+        with:
+          unit: devsetup-checks/${{ matrix.os }}
           keys: ${{ needs.plan.outputs.keys }}
 
   # Publishes ONE release from the six signed binaries — pre-release from dev, full release from main. Runs only
@@ -2289,12 +2292,7 @@ jobs:
         uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2 (installs cosign v3.1.3)
         with:
           cosign-release: 'v3.1.3'
-      - name: Install pinned .NET SDK (official script, same as local)
-        run: |
-          curl -fsSL https://dot.net/v1/dotnet-install.sh -o "$RUNNER_TEMP/dotnet-install.sh"
-          bash "$RUNNER_TEMP/dotnet-install.sh" --jsonfile "$GITHUB_WORKSPACE/global.json" --install-dir "$RUNNER_TEMP/dotnet"
-          echo "$RUNNER_TEMP/dotnet" >> "$GITHUB_PATH"
-          "$RUNNER_TEMP/dotnet/dotnet" --version
+      - uses: ./.github/actions/install-pinned-dotnet
       - name: The published release holds all six layouts, every checksum and cosign bundle verifies, every Denice executable is signed (rust/REQUIREMENTS.md F9 F10 F11 F14)
         run: eng/check-release.sh "$TAG" "$RUNNER_TEMP/release-check"
       - name: Denice Runtime from the release accepts the genuine osx-arm64 release and refuses altered copies (rust/REQUIREMENTS.md E3)
@@ -2333,12 +2331,7 @@ jobs:
       TAG: ${{ needs.version.outputs.tag }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Install pinned .NET SDK (official script, same as local)
-        run: |
-          curl -fsSL https://dot.net/v1/dotnet-install.sh -o "$RUNNER_TEMP/dotnet-install.sh"
-          bash "$RUNNER_TEMP/dotnet-install.sh" --jsonfile "$GITHUB_WORKSPACE/global.json" --install-dir "$RUNNER_TEMP/dotnet"
-          echo "$RUNNER_TEMP/dotnet" >> "$GITHUB_PATH"
-          "$RUNNER_TEMP/dotnet/dotnet" --version
+      - uses: ./.github/actions/install-pinned-dotnet
       - name: Download this platform's release file (and another platform's, for its genuine cosign bundle)
         run: gh release download "$TAG" --repo "${{ github.repository }}" --dir "$RUNNER_TEMP/assets" --pattern 'denice-v*-linux-*.zip' --pattern 'denice-v*-osx-x64.zip'
       - name: Denice Runtime from the release accepts the genuine ${{ matrix.rid }} release and refuses altered copies (rust/REQUIREMENTS.md E3)
@@ -2362,13 +2355,7 @@ jobs:
       TAG: ${{ needs.version.outputs.tag }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Install pinned .NET SDK (official script, same as local)
-        shell: pwsh
-        run: |
-          Invoke-WebRequest https://dot.net/v1/dotnet-install.ps1 -OutFile "$env:RUNNER_TEMP/dotnet-install.ps1"
-          & "$env:RUNNER_TEMP/dotnet-install.ps1" -JSonFile "$env:GITHUB_WORKSPACE/global.json" -InstallDir "$env:RUNNER_TEMP/dotnet"
-          "$env:RUNNER_TEMP/dotnet" | Out-File -FilePath $env:GITHUB_PATH -Append
-          & "$env:RUNNER_TEMP/dotnet/dotnet" --version
+      - uses: ./.github/actions/install-pinned-dotnet
       - name: Windows' own verifier on the setup programs and every signed Denice file; install from the release's setup, run, denice update, uninstall; update from the previous release (rust/REQUIREMENTS.md F9 F14 I5 I6 E1)
         shell: pwsh
         run: ./eng/windows/test-release-install.ps1 -Tag $env:TAG -Work (Join-Path $env:RUNNER_TEMP 'release-install')
