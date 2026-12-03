@@ -269,6 +269,7 @@ public sealed partial class DesktopGpuTests
             DesktopRecordingScenario => AssertDesktopRecording,
             SpeechRecoveryScenario => AssertSpeechRecovery,
             SoftwareBrowserAudioScenario => AssertSoftwareBrowserAudio,
+            ScreenSlice.Scenario => AssertScreen,
             _ => null,
         };
         if (scenario is null)
@@ -632,10 +633,7 @@ public sealed partial class DesktopGpuTests
         using SKSurface surface = graphics.CreateWindowTarget();
         SKSizeI size = graphics.Window.Size;
         surface.Canvas.Clear(SKColors.Black);
-        float scale = Math.Min(size.Width / (float)OrbScene.Width, size.Height / (float)OrbScene.Height);
-        surface.Canvas.Translate((size.Width - (OrbScene.Width * scale)) / 2, (size.Height - (OrbScene.Height * scale)) / 2);
-        surface.Canvas.Scale(scale);
-        scene.Draw(surface.Canvas, seconds);
+        scene.Draw(surface.Canvas, seconds, CenteredOrbSlot.In(size));
         surface.Flush();
         graphics.Egl.FlushSkiaAndWait();
         var bitmap = new SKBitmap(new SKImageInfo(size.Width, size.Height, SKColorType.Rgba8888, SKAlphaType.Premul));

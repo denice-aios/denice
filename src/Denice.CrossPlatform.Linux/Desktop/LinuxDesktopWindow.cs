@@ -39,6 +39,10 @@ internal sealed class LinuxDesktopWindow : IDesktopWindow
     public SKSizeI PixelSize => _graphics.Window.Size;
 
     /// <inheritdoc />
+    /// <remarks>X11 draws without a backing scale: a pixel is a point.</remarks>
+    public SKSizeI PointSize => _graphics.Window.Size;
+
+    /// <inheritdoc />
     public string Renderer => _graphics.Renderer;
 
     /// <inheritdoc />
@@ -159,17 +163,17 @@ internal sealed class LinuxDesktopWindow : IDesktopWindow
     internal LinuxOwnedTexture RecordedTexture() =>
         RecordingFrame(_presentation ?? throw new InvalidOperationException("No frame has been presented for recording."));
 
-    /// <summary>Draws the scene, the page and a shown popup, aspect-fitted into the canvas's pixel size.</summary>
+    /// <summary>Draws the orb in its slot, the page over the scene and a shown popup, mapped onto the canvas's pixel size.</summary>
     private void Compose(SKCanvas canvas, double seconds, in SceneLayout layout)
     {
         canvas.Clear(SKColors.Black);
         canvas.Save();
         layout.MapScene(canvas);
-        layout.Scene.Draw(canvas, seconds);
+        layout.DrawOrb(canvas, seconds);
         if (layout.PageSource is { } page)
         {
             using SKImage image = _page.Surface.Snapshot();
-            canvas.DrawImage(image, page, OrbScene.Bounds, new SKSamplingOptions(SKFilterMode.Linear));
+            canvas.DrawImage(image, page, layout.SceneBounds, new SKSamplingOptions(SKFilterMode.Linear));
         }
 
         if (layout.PopupSource is { } popup)

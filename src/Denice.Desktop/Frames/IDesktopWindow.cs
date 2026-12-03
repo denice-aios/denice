@@ -18,6 +18,12 @@ internal interface IDesktopWindow : IDisposable
     /// <summary>Gets the window's current drawable size in pixels; empty while it has no visible area.</summary>
     SKSizeI PixelSize { get; }
 
+    /// <summary>
+    /// Gets the window's current content size in points (device-independent): the page's viewport and the scene, one CSS
+    /// pixel to one point; empty while it has no visible area.
+    /// </summary>
+    SKSizeI PointSize { get; }
+
     /// <summary>Gets the GPU renderer the window composes with, for the run statistics.</summary>
     string Renderer { get; }
 
@@ -28,7 +34,7 @@ internal interface IDesktopWindow : IDisposable
     /// <returns>The scope, disposed when the iteration ends.</returns>
     IDisposable BeginIteration();
 
-    /// <summary>Dispatches the window's pending OS events, forwarding its mouse input to the browser in scene coordinates.</summary>
+    /// <summary>Dispatches the window's pending OS events, forwarding its mouse input to the browser in scene coordinates (points).</summary>
     /// <param name="browser">The browser receiving page input.</param>
     void PumpEvents(IPlatformBrowser browser);
 

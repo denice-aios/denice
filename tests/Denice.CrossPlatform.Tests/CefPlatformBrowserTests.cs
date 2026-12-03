@@ -56,6 +56,7 @@ public sealed class CefPlatformBrowserTests : IDisposable
         Assert.False(browser.IsClosed);
         Assert.False(browser.IsReady);
         Assert.Null(browser.LastLoadError);
+        Assert.Null(browser.OrbSlot);
         BrowserState state = _runtime.State!;
         Assert.Equal((640, 360), (state.Width, state.Height));
         Assert.True(state.Pending);

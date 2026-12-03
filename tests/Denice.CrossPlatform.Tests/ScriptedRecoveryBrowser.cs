@@ -1,6 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using Denice.Desktop.Browser;
+using SkiaSharp;
 
 namespace Denice.CrossPlatform.Tests;
 
@@ -19,6 +20,8 @@ internal sealed class ScriptedRecoveryBrowser : IPlatformBrowser
     public bool IsReady => script.Ready;
 
     public string? LastLoadError => script.LoadError;
+
+    public SKRect? OrbSlot => null;
 
     /// <summary>Creates the browser.</summary>
     /// <param name="script">The script its load results come from.</param>

@@ -2,6 +2,7 @@
 
 using Denice.Abstractions.Contracts;
 using Denice.Desktop.Browser;
+using SkiaSharp;
 
 namespace Denice.CrossPlatform.Tests;
 
@@ -35,6 +36,15 @@ public sealed class DesktopBrowserScript
     /// <summary>Gets the frame sink the browser was started with, which Chromium's paint callback would call.</summary>
     internal IPlatformBrowserFrameSink? Frames { get; private set; }
 
+    /// <summary>Gets the viewport, in points, the browser was started with.</summary>
+    internal SKSizeI StartViewport { get; private set; }
+
+    /// <summary>Gets each viewport, in points, the browser was resized to, in order.</summary>
+    internal List<SKSizeI> Viewports { get; } = [];
+
+    /// <summary>Gets or sets the orb slot the page reports, if it has reported one.</summary>
+    internal SKRect? OrbSlot { get; set; }
+
     /// <summary>Gets or sets the failure the browser's start throws, if any.</summary>
     internal Exception? StartFailure { get; set; }
 
@@ -54,10 +64,13 @@ public sealed class DesktopBrowserScript
 
     /// <summary>Records a start; the browser then stays open until a close is requested.</summary>
     /// <param name="url">The startup page.</param>
+    /// <param name="width">The viewport's width in points.</param>
+    /// <param name="height">The viewport's height in points.</param>
     /// <param name="frames">The frame sink.</param>
-    internal void Start(Uri url, IPlatformBrowserFrameSink frames)
+    internal void Start(Uri url, int width, int height, IPlatformBrowserFrameSink frames)
     {
         Events.Add("browser start " + url);
+        StartViewport = new SKSizeI(width, height);
         if (StartFailure is { } failure)
         {
             throw failure;

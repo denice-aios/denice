@@ -254,17 +254,48 @@ public sealed class DesktopRunTests : IDisposable
     }
 
     [Theory]
-    [InlineData(1920, 1080, 240, 0, 1440, 1080)]
-    [InlineData(1024, 1024, 0, 128, 1024, 768)]
-    [InlineData(2048, 1536, 0, 0, 2048, 1536)]
-    public void TheSceneIsAspectFittedIntoTheWindowsPixels(int width, int height, float x, float y, float fitWidth, float fitHeight)
+    [InlineData(1920, 1080, 1920, 1080)]
+    [InlineData(2048, 1536, 1024, 768)]
+    [InlineData(1200, 900, 800, 600)]
+    public void TheSceneIsTheWindowsPointsOverItsWholeDrawable(int pixelWidth, int pixelHeight, int pointWidth, int pointHeight)
     {
-        _host.Window.PixelSize = new SKSizeI(width, height);
+        _host.Window.PixelSize = new SKSizeI(pixelWidth, pixelHeight);
+        _host.Window.PointSize = new SKSizeI(pointWidth, pointHeight);
         using DesktopFrames frames = DesktopFrames.Create(_host.Window, RecordingPipeline.Create(), FrameStatistics.Create(), _clock);
 
         frames.Start(encoders: null);
 
-        _host.Window.Presented.Single().SceneDestination.Should().Be(SKRect.Create(x, y, fitWidth, fitHeight));
+        FakeDesktopWindow.Presentation presented = _host.Window.Presented.Single();
+        presented.SceneSize.Should().Be(new SKSizeI(pointWidth, pointHeight), "one CSS pixel of the page is one window point");
+        presented.SceneDestination.Should().Be(SKRect.Create(pixelWidth, pixelHeight), "nothing is letterboxed: the scene is the window");
+        presented.OrbSlot.Should().BeNull("no orb is drawn before the page reports its slot");
+    }
+
+    [Fact]
+    public void ThePageStartsAtTheWindowsPointsFollowsItsResizesAndPlacesTheOrb()
+    {
+        var slot = SKRect.Create(374, 246, 276, 276);
+        _host.Window.PointSize = new SKSizeI(1280, 800);
+        _host.Window.OnPump = _ =>
+        {
+            if (_host.Window.Pumps == 2)
+            {
+                _host.Window.PointSize = new SKSizeI(900, 700);
+                _host.Script.OrbSlot = slot;
+            }
+
+            if (_host.Window.Pumps == 3)
+            {
+                _host.Window.PointSize = SKSizeI.Empty;
+            }
+        };
+        CloseWindowAfter(TimeSpan.FromMilliseconds(100));
+
+        _ = Run(null);
+
+        _host.Script.StartViewport.Should().Be(new SKSizeI(1280, 800));
+        _host.Script.Viewports.Should().Equal([new SKSizeI(900, 700)], "the browser follows a resize once, and never to an empty window");
+        _host.Window.Presented[^1].OrbSlot.Should().Be(slot);
     }
 
     [Fact]
@@ -368,15 +399,17 @@ public sealed class DesktopRunTests : IDisposable
     }
 
     [Theory]
-    [InlineData(1024, 768, 100, 100, 100, 100)]
-    [InlineData(2048, 1536, 200, 200, 100, 100)]
-    [InlineData(2048, 768, 612, 100, 100, 100)]
-    public void WindowPointsMapToSceneCoordinatesWithoutTheLetterbox(double width, double height, double x, double y, int sceneX, int sceneY)
+    [InlineData(1024, 768, 1024, 768, 100, 100, 100, 100)]
+    [InlineData(2048, 1536, 1024, 768, 200, 200, 100, 100)]
+    [InlineData(1500, 900, 1000, 600, 612, 150, 408, 100)]
+    public void WindowInputMapsToTheScenesPoints(double width, double height, int sceneWidth, int sceneHeight, double x, double y, int sceneX, int sceneY)
     {
-        OrbScene.TryToScene(x, y, width, height, out SKPointI scene).Should().BeTrue();
-        scene.Should().Be(new SKPointI(sceneX, sceneY));
-        OrbScene.TryToScene(x, y, 0, height, out SKPointI none).Should().BeFalse("a window with no area maps nothing");
+        var scene = new SKSizeI(sceneWidth, sceneHeight);
+        OrbScene.TryToScene(x, y, width, height, scene, out SKPointI point).Should().BeTrue();
+        point.Should().Be(new SKPointI(sceneX, sceneY));
+        OrbScene.TryToScene(x, y, 0, height, scene, out SKPointI none).Should().BeFalse("a window with no area maps nothing");
         none.Should().Be(new SKPointI(-1, -1));
+        OrbScene.TryToScene(x, y, width, height, SKSizeI.Empty, out _).Should().BeFalse("an empty scene maps nothing");
     }
 
     [Theory]
@@ -393,10 +426,14 @@ public sealed class DesktopRunTests : IDisposable
         using (SKSurface target = SKSurface.Create(new SKImageInfo(OrbScene.Width, OrbScene.Height, SKColorType.Bgra8888, SKAlphaType.Premul)))
         {
             target.Canvas.Clear(SKColors.Black);
-            scene.Draw(target.Canvas, 1.5);
+            scene.Draw(target.Canvas, 1.5, SKRect.Create(100, 200, 276, 276));
+            scene.Draw(target.Canvas, 1.5, SKRect.Create(700, 100, 0, 0));
             using SKImage image = target.Snapshot();
             using SKBitmap pixels = SKBitmap.FromImage(image);
-            pixels.GetPixel(512, 384).Should().NotBe(SKColors.Black, "the orb's glow covers the scene's centre");
+            pixels.GetPixel(238, 338).Should().NotBe(SKColors.Black, "the orb is drawn at its slot's centre");
+            pixels.GetPixel(512, 384).Should().Be(SKColors.Black, "the orb and its glow stay inside the slot");
+            pixels.GetPixel(98, 338).Should().Be(SKColors.Black, "the orb and its glow stay inside the slot");
+            pixels.GetPixel(700, 100).Should().Be(SKColors.Black, "an empty slot draws nothing");
         }
 
         Action unavailable = () => OrbScene.Create((_, _) => null!);

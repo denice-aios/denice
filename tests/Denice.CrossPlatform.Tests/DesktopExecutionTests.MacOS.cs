@@ -77,6 +77,7 @@ public sealed class DesktopExecutionTests(ITestOutputHelper output)
     [InlineData("compositor")]
     [InlineData("desktop")]
     [InlineData("recovery")]
+    [InlineData(ScreenSlice.Scenario)]
     public async Task NativeDesktopCompletesWithRenderedContent(string scenario)
     {
         ISystemServices services = SystemServicesBuilder.Real().Build();
@@ -201,7 +202,7 @@ public sealed class DesktopExecutionTests(ITestOutputHelper output)
 
         bool software = args[0].StartsWith(SoftwareGraphicsPrefix, StringComparison.Ordinal);
         string scenario = software ? args[0][SoftwareGraphicsPrefix.Length..] : args[0];
-        if (scenario is not ("browser-audio" or "compositor" or "desktop" or "recovery" or "recovery-audio"))
+        if (scenario is not ("browser-audio" or "compositor" or "desktop" or "recovery" or "recovery-audio" or ScreenSlice.Scenario))
         {
             return 2;
         }
@@ -215,6 +216,11 @@ public sealed class DesktopExecutionTests(ITestOutputHelper output)
         else if (string.Equals(scenario, "compositor", StringComparison.Ordinal))
         {
             AssertCompositor(services, browser, args[1]);
+        }
+        else if (string.Equals(scenario, ScreenSlice.Scenario, StringComparison.Ordinal))
+        {
+            // The screen's first slice, recorded on the Mac GPU (TestArtifacts/desktop-screen/screen-macos-*.mp4).
+            AssertScreen(services, browser, args[1]);
         }
         else if (scenario is "recovery" or "recovery-audio")
         {
@@ -242,6 +248,20 @@ public sealed class DesktopExecutionTests(ITestOutputHelper output)
         Assert.True(services.FileSystem.GetFileReader().ReadAllBytes(recording).Length > 1024, "The finalized recording must contain encoded frame data.");
         services.Console.WriteLine(desktop.LastFrameStatistics);
         services.Console.WriteLine("Recording artifact: " + recording);
+    }
+
+    /// <summary>
+    /// The screen's first slice on the Mac GPU: None, Diagnostics pressed into Golden Right, pressed again back to None,
+    /// recorded to TestArtifacts/desktop-screen/screen-macos-*.mp4.
+    /// </summary>
+    private static void AssertScreen(ISystemServices services, FixtureBrowser browser, string directory)
+    {
+        string id = services.Random.NewGuid().ToString("N");
+        string recording = Path.Combine(directory, "screen-macos-" + id + ".mp4");
+        IPlatformDesktop desktop = DesktopRun.Create(browser.CreateDesktopHost(null));
+        string cache = Path.Combine(directory, "cache-" + id);
+        ScreenSlice.Run(services.Clock, text => FixtureChildProcess.Stage(services, text), application => desktop.Run(application, recording, ScreenSlice.RunSeconds, services.Clock, cache, ScreenSlice.DebugPort, TimeSpan.FromSeconds(10)));
+        ScreenSlice.AssertRecorded(services, recording, desktop.LastRecordingError, desktop.LastFrameStatistics);
     }
 
     /// <summary>
@@ -456,6 +476,8 @@ public sealed class DesktopExecutionTests(ITestOutputHelper output)
         FixtureChildProcess.Stage(services, "application and GPU window created");
         using (DesktopFrames frames = DesktopFrames.Create(window, RecordingPipeline.Create(), FrameStatistics.Create(), services.Clock))
         {
+            // No page reports a slot here: the orb is drawn in the centred slot the None layout gives it.
+            frames.OrbSlot = CenteredOrbSlot.In(window.PointSize);
             byte[] first = ReadRenderedFrame(window, frames, 0);
             byte[] second = ReadRenderedFrame(window, frames, 1);
             Assert.True(

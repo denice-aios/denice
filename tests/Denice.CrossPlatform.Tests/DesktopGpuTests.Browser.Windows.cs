@@ -39,13 +39,19 @@ public sealed partial class DesktopGpuTests
     {
         ISystemServices services = SystemServicesBuilder.Real().Build();
         FixtureChildProcess.Begin(services);
-        if (args.Length != 2 || !string.Equals(args[0], SoftwareBrowserScenario, StringComparison.Ordinal))
+        Action<ISystemServices, string>? scenario = args.Length != 2 ? null : args[0] switch
+        {
+            SoftwareBrowserScenario => AssertSoftwareBrowser,
+            ScreenSlice.Scenario => AssertScreen,
+            _ => null,
+        };
+        if (scenario is null)
         {
             return 2;
         }
 
         FixtureChildProcess.Stage(services, "start " + args[0]);
-        AssertSoftwareBrowser(services, args[1]);
+        scenario(services, args[1]);
         services.Console.WriteLine("Native fixture completed: " + args[0]);
         return 0;
     }

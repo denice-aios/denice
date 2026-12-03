@@ -1,0 +1,377 @@
+/* Denice control library: tokens + the one stylesheet for every component.
+   RULE: a view never styles a control. It creates components (components.js) and the LayoutShell places them.
+   Every number here is a token. Every class is prefixed dn-. Sizes are CSS px = window points (DIP): they never scale.
+   Sources: JARVIS prototype (frontend/src/theme.css, style.css: .control-button, #caption-box, .caption-scroll,
+   .spoken-word, #mic-meter, .health-dot, .control-button.small) and the approved display mock-up. */
+
+/* ───────────────────────── 1. Tokens: fixed sizes (never scale) ───────────────────────── */
+:root {
+  /* Spacing: a 4px grid. The 2px half-step (and 6px = 4+2) is used only inside dense chrome, where the approved
+     display mock-up uses it (toolbar padding 6, toolbar gap 4). */
+  --dn-space-half: 2px;
+  --dn-space-1: 4px;
+  --dn-space-1h: 6px;
+  --dn-space-2: 8px;
+  --dn-space-3: 12px;
+  --dn-space-4: 16px;
+  --dn-space-6: 24px;
+  --dn-space-8: 32px;
+
+  /* Radii */
+  --dn-radius-s: 6px;      /* small button, browser box (JARVIS .control-button.small, mock-up .browser) */
+  --dn-radius-m: 8px;      /* control button, panels (JARVIS .control-button, #caption-box) */
+  --dn-radius-pill: 999px; /* address field (mock-up .url) */
+
+  /* Control sizes: three, no others. All meet WCAG 2.5.8 (24 x 24 minimum). */
+  --dn-size-control: 36px; /* JARVIS .control-button: Diagnostics and other system controls */
+  --dn-size-toolbar: 30px; /* approved mock-up .ib: browser toolbar */
+  --dn-size-small: 24px;   /* JARVIS .control-button.small: voice controls */
+  --dn-icon-control: 18px;
+  --dn-icon-toolbar: 16px;
+  --dn-icon-small: 15px;
+  --dn-health-dot: 10px;   /* JARVIS .health-dot / #health-slot */
+
+  /* Type: the JARVIS system stack. Scale: 10 / 11 / 13 / 14 / 18. */
+  --dn-font: -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
+  --dn-text-xs: 10px;      /* uppercase micro labels (JARVIS #btn-listen) */
+  --dn-text-s: 11px;       /* meter stand-in words (JARVIS #mic-silenced) */
+  --dn-text-m: 13px;       /* address bar (mock-up .url) */
+  --dn-text-l: 14px;       /* transcript, standard field (JARVIS .caption-scroll) */
+  --dn-text-xl: 18px;      /* headings inside the display (mock-up .pg h3) */
+  --dn-line-transcript: 20px;  /* JARVIS --caption-line: whole pixels so 4 lines are exactly 80px */
+  --dn-transcript-lines: 4;
+
+  /* Motion */
+  --dn-motion-meter: 80ms;     /* JARVIS .mic-segment */
+  --dn-motion-control: 200ms;  /* JARVIS .control-button transition */
+  --dn-motion-word: 250ms;     /* JARVIS .spoken-word */
+  --dn-motion-region: 300ms;   /* region moves between modes */
+  --dn-motion-page: 350ms;     /* page slide inside the display (mock-up .pg) */
+  --dn-motion-orb: 400ms;      /* the orb moving between modes */
+  --dn-motion-display: 450ms;  /* the display leaving and entering from the right (mock-up .display) */
+  --dn-motion-progress: 500ms; /* progress line (mock-up .prog) */
+  --dn-ease-standard: cubic-bezier(.2, .8, .2, 1);  /* mock-up curve */
+  --dn-ease-region: cubic-bezier(.2, 0, 0, 1);
+
+  /* Layout (read by LayoutShell; the SPEC formulas use these names) */
+  --dn-layout-margin: 16px;      /* window edge (JARVIS #controls top/right 16) */
+  --dn-layout-gap: 12px;         /* between regions (JARVIS --caption-gap) */
+  --dn-layout-golden: 0.382;     /* golden-ratio minor share */
+  --dn-layout-compact-ratio: 0.2;
+  --dn-layout-compact-min: 160px;
+  --dn-layout-compact-max: 320px;
+  --dn-layout-rail: 96px;        /* Full mode orb rail */
+  --dn-layout-orb-height: 0.36;  /* the large orb is at most this share of the window height (JARVIS style.css #orb: 36vh) */
+  --dn-layout-display-min: 280px;
+  --dn-speech-min: 256px;        /* about 32 characters a line at 14px: the CEA-608 / DCMP caption line */
+  --dn-speech-max: 560px;        /* about 75 characters a line: the top of the 45-75 reading range */
+  --dn-speech-gap: 8px;          /* transcript to voice row */
+}
+
+/* ───────────────────────── 2. Tokens: colour (dark = JARVIS classic) ───────────────────────── */
+.dn-theme, .dn-theme[data-dn-theme="dark"] {
+  color-scheme: dark;
+  --dn-ground: #080d14;  --dn-ground-rgb: 8, 13, 20;
+  --dn-surface: #0e1622;
+  --dn-raised: #162234;
+  --dn-text: #e4edf7;
+  --dn-secondary: #a7b5c6;
+  --dn-muted: #8190a3;
+  --dn-accent: #73c8fa;  --dn-accent-rgb: 115, 200, 250;
+  --dn-edge: #607892;
+  --dn-divider: #34485f;
+  --dn-error: #f87171;
+  --dn-danger: #ef4444;  --dn-danger-rgb: 239, 68, 68;
+  --dn-warn-rgb: 245, 158, 11;
+  --dn-secure: #16a34a;
+  --dn-insecure: #dc2626;
+  --dn-progress: #2b8fd6;
+  --dn-meter-off: var(--dn-raised);
+  --dn-meter-faint: #c6f6d5; --dn-meter-low: #34d058; --dn-meter-mid: #f5c518; --dn-meter-high: #ff4d4f;
+  --dn-scrim: rgba(var(--dn-ground-rgb), .90);  /* worst case (white scene behind): muted text 4.72:1 */
+  --dn-glow-strength: .6;
+}
+/* Light: PROPOSED, not from JARVIS (JARVIS ships dark themes only). Accent darkened so text passes 4.5:1. */
+.dn-theme[data-dn-theme="light"] {
+  color-scheme: light;
+  --dn-ground: #f4f7fb;  --dn-ground-rgb: 244, 247, 251;
+  --dn-surface: #ffffff;
+  --dn-raised: #e3eaf2;
+  --dn-text: #0f1a26;
+  --dn-secondary: #3b4859;
+  --dn-muted: #566273;
+  --dn-accent: #095b8c;  --dn-accent-rgb: 9, 91, 140;
+  --dn-edge: #8a9bb0;
+  --dn-divider: #c8d3df;
+  --dn-error: #b91c1c;
+  --dn-meter-off: #d5dde7;
+  --dn-scrim: rgba(var(--dn-ground-rgb), .92);
+  --dn-glow-strength: .35;
+}
+/* 'Follow system' is resolved by DeniceUI.applyTheme, which sets data-dn-theme to light or dark: one light block. */
+.dn-theme { font-family: var(--dn-font); color: var(--dn-text); }
+.dn-theme *, .dn-theme *::before, .dn-theme *::after { box-sizing: border-box; }
+
+.dn-visually-hidden {
+  position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap;
+}
+
+/* One focus ring for every control (WCAG 2.4.7 / 2.4.11). dn-force-* classes exist only so the gallery can show a
+   state without a pointer; the app never sets them. */
+.dn-focusable:focus-visible, .dn-iconbutton:focus-visible, .dn-transcript-scroll:focus-visible, .dn-health-dot:focus-visible, .dn-iconbutton.dn-force-focus {
+  outline: 2px solid var(--dn-accent); outline-offset: 2px;
+}
+
+/* ───────────────────────── 3. IconButton ───────────────────────── */
+.dn-iconbutton {
+  flex: none; display: inline-flex; align-items: center; justify-content: center; padding: 0; margin: 0;
+  font: inherit; cursor: pointer;
+  transition: background-color var(--dn-motion-control), border-color var(--dn-motion-control),
+              color var(--dn-motion-control), box-shadow var(--dn-motion-control), opacity var(--dn-motion-control);
+}
+.dn-iconbutton svg { display: block; fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; }
+.dn-iconbutton[data-size="control"] { width: var(--dn-size-control); height: var(--dn-size-control); border-radius: var(--dn-radius-m); }
+.dn-iconbutton[data-size="control"] svg { width: var(--dn-icon-control); height: var(--dn-icon-control); stroke-width: 1.6; }
+.dn-iconbutton[data-size="toolbar"] { width: var(--dn-size-toolbar); height: var(--dn-size-toolbar); border-radius: var(--dn-radius-s); }
+.dn-iconbutton[data-size="toolbar"] svg { width: var(--dn-icon-toolbar); height: var(--dn-icon-toolbar); stroke-width: 1.8; }
+.dn-iconbutton[data-size="small"] { width: var(--dn-size-small); height: var(--dn-size-small); border-radius: var(--dn-radius-s); }
+.dn-iconbutton[data-size="small"] svg { width: var(--dn-icon-small); height: var(--dn-icon-small); stroke-width: 1.5; }
+
+/* tone=accent: the JARVIS control-button */
+.dn-iconbutton[data-tone="accent"] {
+  border: 1px solid rgba(var(--dn-accent-rgb), .15); background: rgba(var(--dn-accent-rgb), .05); color: var(--dn-accent);
+}
+.dn-iconbutton[data-tone="accent"]:hover:not(:disabled), .dn-iconbutton[data-tone="accent"].dn-force-hover { background: rgba(var(--dn-accent-rgb), .12); border-color: rgba(var(--dn-accent-rgb), .3); }
+.dn-iconbutton[data-tone="accent"]:active:not(:disabled), .dn-iconbutton[data-tone="accent"].dn-force-active { background: rgba(var(--dn-accent-rgb), .2); }
+.dn-iconbutton[data-tone="accent"][aria-pressed="true"] { background: rgba(var(--dn-accent-rgb), .15); border-color: rgba(var(--dn-accent-rgb), .45); }
+/* look=quiet: JARVIS grey idle voice button; look=active: JARVIS speaking blue; look=alert: JARVIS solid red muted */
+.dn-iconbutton[data-tone="accent"][data-look="quiet"] { color: var(--dn-muted); }
+.dn-iconbutton[data-tone="accent"][data-look="active"] { color: var(--dn-accent); background: rgba(var(--dn-accent-rgb), .14); border-color: rgba(var(--dn-accent-rgb), .35); }
+.dn-iconbutton[data-tone="accent"][data-look="alert"],
+.dn-iconbutton[data-tone="accent"][data-look="alert"]:hover {
+  color: #fff; background: var(--dn-danger); border-color: #ff6b6b; box-shadow: 0 0 8px rgba(var(--dn-danger-rgb), .7);
+}
+/* tone=plain: the mock-up's toolbar button; it lives on the page colours (Canvas) */
+.dn-iconbutton[data-tone="plain"] { border: 0; background: none; color: CanvasText; }
+.dn-iconbutton[data-tone="plain"]:hover:not(:disabled), .dn-iconbutton[data-tone="plain"].dn-force-hover { background: color-mix(in srgb, CanvasText 10%, transparent); }
+.dn-iconbutton[data-tone="plain"]:active:not(:disabled), .dn-iconbutton[data-tone="plain"].dn-force-active { background: color-mix(in srgb, CanvasText 16%, transparent); }
+.dn-iconbutton:disabled { opacity: .35; cursor: default; }
+
+/* ───────────────────────── 4. Panel ───────────────────────── */
+.dn-panel { position: relative; border-radius: var(--dn-radius-m); }
+/* strong: the JARVIS lit frame (the display) */
+.dn-panel[data-emphasis="strong"] {
+  border: 1px solid rgba(var(--dn-accent-rgb), var(--dn-glow-strength));
+  background: rgba(var(--dn-accent-rgb), .04);
+  box-shadow: 0 0 10px rgba(var(--dn-accent-rgb), var(--dn-glow-strength));
+}
+/* soft: the JARVIS caption-box frame, on a scrim so text over the GPU scene keeps its contrast */
+.dn-panel[data-emphasis="soft"] {
+  border: 1px solid rgba(var(--dn-accent-rgb), .15);
+  background: linear-gradient(rgba(var(--dn-accent-rgb), .04), rgba(var(--dn-accent-rgb), .04)), var(--dn-scrim);
+}
+/* none: a region with no visible box (JARVIS left column); the border is kept transparent so sizes are equal */
+.dn-panel[data-emphasis="none"] { border: 1px solid transparent; }
+
+/* ───────────────────────── 5. Orb slot ───────────────────────── */
+.dn-orb { position: relative; flex: none; }
+.dn-orb canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.dn-orb-tag {
+  position: absolute; left: 0; right: 0; bottom: var(--dn-space-1); text-align: center;
+  font-size: var(--dn-text-xs); line-height: 12px; letter-spacing: .06em; text-transform: uppercase; color: var(--dn-muted);
+  pointer-events: none; display: none;
+}
+.dn-show-labels .dn-orb-tag { display: block; }
+
+/* ───────────────────────── 6. Transcript ───────────────────────── */
+.dn-transcript { padding: 7px 14px; }   /* 1 + 7 + 80 + 7 + 1 = 96px tall */
+.dn-transcript-scroll {
+  height: calc(var(--dn-transcript-lines) * var(--dn-line-transcript));
+  position: relative; overflow-y: auto; scrollbar-width: none;
+  font-size: var(--dn-text-l); line-height: var(--dn-line-transcript); letter-spacing: .3px; text-align: left;
+}
+.dn-transcript-scroll::-webkit-scrollbar { display: none; }
+.dn-transcript[data-lines="2"] .dn-transcript-scroll { height: calc(2 * var(--dn-line-transcript)); }
+.dn-transcript[data-lines="1"] .dn-transcript-scroll { height: var(--dn-line-transcript); }
+.dn-transcript[data-align="center"] .dn-transcript-scroll { text-align: center; }
+.dn-turn { margin: 0; }
+.dn-turn[data-who="denice"] { color: var(--dn-accent); }
+.dn-turn[data-who="user"] { color: var(--dn-secondary); }
+/* The ONE interim look, shared with TextField: muted, dotted underline (the composing-text underline of
+   macOS dictation, Android SPAN_COMPOSING). Final = solid. */
+.dn-interim, .dn-turn[data-who="user"][data-final="false"] {
+  color: var(--dn-muted); text-decoration: underline dotted; text-decoration-color: var(--dn-muted);
+  text-underline-offset: 3px;
+}
+/* Echo: one greyed line naming where dictated words went (option D1-c) */
+.dn-turn[data-who="echo"] {
+  color: var(--dn-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.dn-turn[data-who="echo"] .dn-echo-mark { display: inline-block; vertical-align: -2px; margin-right: var(--dn-space-1); }
+.dn-turn[data-who="echo"] svg { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 1.8; }
+/* Spoken word: one look per highlight style. glow = JARVIS .spoken-word (default). */
+.dn-word { transition: color var(--dn-motion-word) ease, text-shadow var(--dn-motion-word) ease, background-color var(--dn-motion-word) ease; border-radius: 3px; }
+.dn-transcript[data-highlight="glow"] .dn-word.is-now {
+  color: var(--dn-text); text-shadow: 0 0 6px rgba(var(--dn-accent-rgb), .95), 0 0 14px rgba(var(--dn-accent-rgb), .7);
+}
+.dn-transcript[data-highlight="glow"] .dn-word.is-fading { color: var(--dn-accent); text-shadow: 0 0 4px rgba(var(--dn-accent-rgb), .4); }
+.dn-transcript[data-highlight="background"] .dn-word.is-now { color: var(--dn-ground); background: var(--dn-accent); box-shadow: 0 0 0 2px var(--dn-accent); }
+.dn-transcript[data-highlight="underline"] .dn-word.is-now { color: var(--dn-text); text-decoration: underline 2px; text-underline-offset: 4px; }
+.dn-transcript[data-highlight="underline"] .dn-word.is-fading { text-decoration: none; }
+.dn-transcript.is-faded { opacity: 0; }
+.dn-transcript { transition: opacity var(--dn-motion-region) ease; }
+
+/* ───────────────────────── 7. VoiceControls ───────────────────────── */
+.dn-voice { display: flex; align-items: center; justify-content: flex-end; gap: var(--dn-space-2); height: var(--dn-size-small); }
+.dn-health-slot { flex: none; width: var(--dn-health-dot); height: var(--dn-health-dot); display: flex; }
+.dn-health-dot {
+  width: var(--dn-health-dot); height: var(--dn-health-dot); padding: 0; border: none; border-radius: 50%; cursor: pointer;
+  background: rgba(var(--dn-warn-rgb), .9); box-shadow: 0 0 6px rgba(var(--dn-warn-rgb), .6);
+}
+.dn-health-dot[data-bad="true"] { background: rgba(var(--dn-danger-rgb), .95); box-shadow: 0 0 6px rgba(var(--dn-danger-rgb), .7); }
+.dn-meter { display: flex; gap: var(--dn-space-half); width: 94px; justify-content: center; }  /* 16 x 4 + 15 x 2 */
+.dn-meter-seg { width: 4px; height: 12px; border-radius: 1px; background: var(--dn-meter-off); transition: background-color var(--dn-motion-meter) linear; }
+.dn-meter-seg[data-zone="faint"].is-on { background: var(--dn-meter-faint); }
+.dn-meter-seg[data-zone="low"].is-on { background: var(--dn-meter-low); }
+.dn-meter-seg[data-zone="mid"].is-on { background: var(--dn-meter-mid); }
+.dn-meter-seg[data-zone="high"].is-on { background: var(--dn-meter-high); }
+.dn-meter-word {
+  width: 94px; text-align: center; font-size: var(--dn-text-s); font-weight: 600; letter-spacing: .08em;
+  text-transform: uppercase; color: var(--dn-danger);
+}
+/* Headset glyph parts (JARVIS AudioHeadset): still in every state */
+.dn-iconbutton .dn-hs-band { stroke: var(--dn-secondary); }
+.dn-iconbutton .dn-hs-boom.is-listening { stroke: var(--dn-accent); }
+.dn-iconbutton .dn-hs-boom.is-listening circle { fill: var(--dn-accent); }
+.dn-iconbutton .dn-hs-cups.is-lit { stroke: var(--dn-accent); fill: var(--dn-accent); fill-opacity: .85; }
+.dn-iconbutton[data-look="alert"] .dn-hs-band, .dn-iconbutton[data-look="alert"] .dn-hs-boom { stroke: currentColor; }
+.dn-iconbutton[data-look="alert"] .dn-hs-boom circle { fill: currentColor; }
+.dn-iconbutton .dn-sp-body.is-lit { fill: var(--dn-accent); fill-opacity: .3; }
+
+/* ───────────────────────── 8. SpeechRegion ───────────────────────── */
+.dn-speech { height: 100%; display: flex; flex-direction: column; gap: var(--dn-speech-gap); }   /* 96 + 8 + 24 = 128px */
+
+/* ───────────────────────── 9. TextField (the one text input) ───────────────────────── */
+.dn-field {
+  position: relative; display: flex; align-items: center; gap: var(--dn-space-1h); min-width: 0;
+  transition: box-shadow var(--dn-motion-control), border-color var(--dn-motion-control);
+}
+.dn-field-box { position: relative; flex: 1; min-width: 0; height: 100%; display: flex; align-items: center; }
+.dn-field input {
+  width: 100%; min-width: 0; height: 100%; border: 0; padding: 0; margin: 0; background: none; color: inherit;
+  font: inherit; outline: none; caret-color: currentColor;
+}
+.dn-field-mirror {
+  position: absolute; inset: 0; display: flex; align-items: center; white-space: pre; overflow: hidden;
+  pointer-events: none; visibility: hidden;
+}
+.dn-field.has-interim input { color: transparent; }
+.dn-field.has-interim .dn-field-mirror { visibility: visible; }
+/* standard: Denice chrome (JARVIS input: edge border) */
+.dn-field[data-variant="standard"] {
+  height: var(--dn-size-control); padding: 0 var(--dn-space-3); border: 1px solid var(--dn-edge); border-radius: var(--dn-radius-m);
+  background: var(--dn-surface); color: var(--dn-text); font-size: var(--dn-text-l);
+}
+.dn-field[data-variant="standard"] input::placeholder { color: var(--dn-muted); opacity: 1; }
+.dn-field[data-variant="standard"]:focus-within, .dn-field[data-variant="standard"].dn-force-focus { border-color: var(--dn-accent); box-shadow: 0 0 0 1px var(--dn-accent); }
+/* address: the mock-up's pill, on page colours */
+.dn-field[data-variant="address"] {
+  flex: 1; height: var(--dn-size-toolbar); padding: 0 10px; border-radius: var(--dn-radius-pill);
+  background: color-mix(in srgb, CanvasText 7%, transparent); color: CanvasText; font-size: var(--dn-text-m);
+}
+.dn-field[data-variant="address"]:focus-within, .dn-field[data-variant="address"].dn-force-focus { box-shadow: 0 0 0 2px var(--dn-progress); }
+/* the listening mark: a mic at the field's trailing end and an accent ring (macOS shows a mic at the insertion point) */
+.dn-field-listen { flex: none; display: none; width: 14px; height: 14px; color: var(--dn-accent); }
+.dn-field[data-variant="address"] .dn-field-listen { color: var(--dn-progress); }
+.dn-field-listen svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; display: block; }
+.dn-field.is-listening .dn-field-listen { display: block; animation: dn-listen 1.6s ease-in-out infinite; }
+.dn-field.is-listening[data-variant="standard"] { border-color: var(--dn-accent); box-shadow: 0 0 0 1px var(--dn-accent), 0 0 8px rgba(var(--dn-accent-rgb), .45); }
+.dn-field.is-listening[data-variant="address"] { box-shadow: 0 0 0 2px var(--dn-progress), 0 0 8px rgba(43, 143, 214, .45); }
+.dn-field.is-listening .dn-interim { color: color-mix(in srgb, currentColor 55%, transparent); text-decoration-color: currentColor; }
+@keyframes dn-listen { 0%, 100% { opacity: 1; } 50% { opacity: .45; } }
+
+/* SecurityIndicator */
+.dn-security { flex: none; display: flex; width: 13px; height: 13px; }
+.dn-security svg { width: 13px; height: 13px; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.dn-security[data-secure="true"] svg { stroke: var(--dn-secure); }
+.dn-security[data-secure="false"] svg { stroke: var(--dn-insecure); }
+
+/* ProgressLine */
+.dn-progress { position: absolute; left: 0; top: 0; height: 2px; width: 0; background: var(--dn-progress); transition: width var(--dn-motion-progress), opacity var(--dn-motion-control); z-index: 2; }
+
+/* ───────────────────────── 10. BrowserDisplay ───────────────────────── */
+.dn-display {
+  position: absolute; inset: 0; display: flex; flex-direction: column; padding: var(--dn-space-2);
+  transition: transform var(--dn-motion-display) var(--dn-ease-standard), opacity var(--dn-motion-display);
+}
+.dn-display.is-away { transform: translateX(var(--dn-away-x, 130%)); opacity: 0; pointer-events: none; }
+.dn-browser {
+  flex: 1; min-height: 0; display: flex; flex-direction: column; border: 1px solid var(--dn-edge); border-radius: var(--dn-radius-s);
+  overflow: hidden; color-scheme: light dark; color: CanvasText; background: color-mix(in srgb, Canvas 62%, transparent);
+  -webkit-backdrop-filter: blur(14px) saturate(1.2); backdrop-filter: blur(14px) saturate(1.2);
+  font-family: var(--dn-font);
+}
+.dn-browser[data-page-theme="light"] { color-scheme: light; }
+.dn-browser[data-page-theme="dark"] { color-scheme: dark; }
+.dn-toolbar {
+  flex: none; display: flex; align-items: center; gap: var(--dn-space-1); padding: var(--dn-space-1h);
+  border-bottom: 1px solid color-mix(in srgb, CanvasText 14%, transparent); background: color-mix(in srgb, Canvas 70%, transparent);
+}
+.dn-display-view { position: relative; flex: 1; min-height: 0; overflow: hidden; }
+.dn-display-empty { flex: 1; }
+/* Sample page drawn in the view slot by the design pages only. In the app the host draws the tab here. */
+.dn-sample-page { position: absolute; inset: 0; padding: var(--dn-space-4); overflow: hidden; color: CanvasText;
+  transition: transform var(--dn-motion-page) var(--dn-ease-standard), opacity var(--dn-motion-page); }
+.dn-sample-page h3 { margin: 0 0 var(--dn-space-1h); font-size: var(--dn-text-xl); line-height: 1.2; font-weight: 700; }
+.dn-sample-page p { margin: 0 0 10px; font-size: var(--dn-text-l); line-height: 1.5; color: color-mix(in srgb, CanvasText 70%, transparent); }
+.dn-sample-page a { color: var(--dn-progress); text-decoration: underline; cursor: pointer; }
+.dn-sample-line { height: 10px; border-radius: 5px; background: color-mix(in srgb, CanvasText 13%, transparent); margin: var(--dn-space-2) 0; }
+/* A text box that belongs to the sample web page (design pages only: the site draws it, not Denice) */
+.dn-sample-box { height: 36px; max-width: 320px; display: flex; align-items: center; padding: 0 var(--dn-space-3); margin: var(--dn-space-2) 0;
+  border: 1px solid color-mix(in srgb, CanvasText 30%, transparent); border-radius: var(--dn-radius-s); font-size: var(--dn-text-l); color: CanvasText; }
+.dn-sample-box span { color: color-mix(in srgb, CanvasText 50%, transparent); }
+.dn-sample-box[data-focus="true"] { border-color: var(--dn-progress); box-shadow: 0 0 0 2px var(--dn-progress); }
+.dn-sample-tag { position: absolute; right: var(--dn-space-2); bottom: var(--dn-space-2); font-size: var(--dn-text-xs); letter-spacing: .08em; text-transform: uppercase; color: color-mix(in srgb, CanvasText 55%, transparent); }
+.dn-sample-page.in-r { transform: translateX(40px); opacity: 0; }
+.dn-sample-page.in-l { transform: translateX(-40px); opacity: 0; }
+.dn-sample-page.in-f { opacity: 0; }
+
+/* ───────────────────────── 11. LayoutShell ───────────────────────── */
+.dn-shell { position: relative; overflow: hidden; background: var(--dn-ground); }
+/* The app: the host draws the scene and the orb under the page, so the shell shows them through. */
+.dn-shell.is-host-drawn { background: transparent; }
+.dn-shell-scene { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.dn-region { position: absolute; }
+.dn-region[data-region="rightBar"] > .dn-panel { position: absolute; inset: 0; }
+.dn-shell.is-animated .dn-region {
+  transition: left var(--dn-motion-region) var(--dn-ease-region), top var(--dn-motion-region) var(--dn-ease-region),
+              width var(--dn-motion-region) var(--dn-ease-region), height var(--dn-motion-region) var(--dn-ease-region),
+              opacity var(--dn-motion-region);
+}
+.dn-shell.is-animated .dn-region[data-region="orb"] {
+  transition: left var(--dn-motion-orb) var(--dn-ease-region), top var(--dn-motion-orb) var(--dn-ease-region),
+              width var(--dn-motion-orb) var(--dn-ease-region), height var(--dn-motion-orb) var(--dn-ease-region);
+}
+.dn-region.is-closed { opacity: 0; pointer-events: none; }
+.dn-controls { display: flex; flex-direction: row-reverse; gap: var(--dn-space-2); }
+.dn-region-label {
+  position: absolute; z-index: 50; display: none; padding: 1px var(--dn-space-1h); border-radius: 4px; pointer-events: none;
+  font: 600 var(--dn-text-s)/16px var(--dn-font); color: #e8f4fd; background: rgba(0, 0, 0, .72); white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.dn-show-labels .dn-region-label { display: block; }
+.dn-show-labels .dn-region { outline: 1px dashed rgba(255, 200, 80, .55); outline-offset: 0; }
+/* Only regions on screen are outlined: a closed right bar or a display that is away has no outline. */
+.dn-show-labels .dn-region.is-closed, .dn-show-labels .dn-region.is-away { outline: none; }
+.dn-rightbar-note { position: absolute; inset: 0; display: none; align-items: center; justify-content: center; padding: var(--dn-space-3);
+  text-align: center; font-size: var(--dn-text-s); color: var(--dn-muted); }
+.dn-show-labels .dn-rightbar-note { display: flex; }
+
+/* ───────────────────────── 12. Reduced motion: nothing moves; colour changes stay ───────────────────────── */
+@media (prefers-reduced-motion: reduce) {
+  .dn-display, .dn-sample-page, .dn-progress, .dn-shell.is-animated .dn-region, .dn-transcript { transition: none !important; }
+  .dn-field.is-listening .dn-field-listen { animation: none; }
+}
+.dn-reduce-motion .dn-display, .dn-reduce-motion .dn-sample-page, .dn-reduce-motion .dn-progress,
+.dn-reduce-motion.dn-shell.is-animated .dn-region, .dn-reduce-motion .dn-region, .dn-reduce-motion .dn-transcript { transition: none !important; }
+.dn-reduce-motion .dn-field.is-listening .dn-field-listen { animation: none; }

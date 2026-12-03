@@ -1,17 +1,19 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System.Globalization;
+using SkiaSharp;
 
 namespace Denice.Desktop.Browser;
 
 /// <summary>
 /// The browser's state and the rules CEF's callbacks apply to it, apart from the CEF handler shells that only translate
 /// each callback into one call here (<see cref="CefChromiumRuntime"/>): the live browser, the viewport, the current
-/// navigation's readiness and failure, the popup layer, and the first failure a native callback contained for the main
-/// thread.
+/// navigation's readiness and failure, the orb slot the page reports, the popup layer, and the first failure a native
+/// callback contained for the main thread.
 /// </summary>
 internal sealed class BrowserState
 {
+    private const string OrbReport = "denice:orb ";
     private int _popupX;
     private int _popupY;
     private int _popupWidth;
@@ -38,6 +40,9 @@ internal sealed class BrowserState
 
     /// <summary>Gets or sets the failure of the current main-document navigation.</summary>
     internal string? LoadError { get; set; }
+
+    /// <summary>Gets the orb's slot the main page last reported, in page points; null before its first report.</summary>
+    internal SKRect? OrbSlot { get; private set; }
 
     /// <summary>Gets or sets the main-document URL most recently requested through Navigate or Start.</summary>
     internal Uri? Requested { get; set; }
@@ -108,6 +113,33 @@ internal sealed class BrowserState
             Ready = false;
             LoadError = string.Create(CultureInfo.InvariantCulture, $"The application page could not load: {errorText} ({errorCode}).");
         }
+    }
+
+    /// <summary>
+    /// Reads one console message of the main page: the screen reports the orb's slot as "denice:orb x y size", in page
+    /// points. A report the host acts on is consumed; any other message is left to Chromium's log.
+    /// </summary>
+    /// <param name="message">The console message.</param>
+    /// <returns><see langword="true"/> when the message was a valid orb report.</returns>
+    internal bool OnConsoleMessage(string message)
+    {
+        if (message is null || !message.StartsWith(OrbReport, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        string[] parts = message[OrbReport.Length..].Split(' ');
+        if (parts.Length != 3
+            || !double.TryParse(parts[0], NumberStyles.Float, CultureInfo.InvariantCulture, out double x)
+            || !double.TryParse(parts[1], NumberStyles.Float, CultureInfo.InvariantCulture, out double y)
+            || !double.TryParse(parts[2], NumberStyles.Float, CultureInfo.InvariantCulture, out double size)
+            || !double.IsFinite(x) || !double.IsFinite(y) || !double.IsFinite(size) || size < 0)
+        {
+            return false;
+        }
+
+        OrbSlot = SKRect.Create((float)x, (float)y, (float)size, (float)size);
+        return true;
     }
 
     /// <summary>CEF created a browser: it is the live one.</summary>

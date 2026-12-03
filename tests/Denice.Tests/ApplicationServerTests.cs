@@ -49,4 +49,57 @@ public sealed class ApplicationServerTests
         html.Should().Be(StartupPage.Html);
         html.Should().Contain("hashchange").And.Contain("textContent").And.NotContain("innerHTML").And.NotContain("http");
     }
+
+    [Fact]
+    public void TheStartupPageCarriesTheScreensTokensAndLayoutInlineAndReportsTheNoneOrbSlot()
+    {
+        string html = StartupPage.Html;
+        html.Should().Contain(ScreenAssets.Text(ScreenAssets.ComponentsCss))
+            .And.Contain(ScreenAssets.Text(ScreenAssets.LayoutJs))
+            .And.Contain(ScreenAssets.Text(ScreenAssets.HostJs))
+            .And.Contain("DeniceHost.orb(DeniceLayout.compute('none', innerWidth, innerHeight, { speech: false }).orb)");
+        html.Should().NotContain("<script src", "the startup page loads without the server");
+    }
+
+    [Fact]
+    public async Task TheApplicationPageIsTheScreenAndEveryScreenFileIsServedWithItsType()
+    {
+        IRunningApplication server = await new ApplicationServer.Host(new FakeTimeProvider()).StartAsync(new ApplicationEndpoints(), CancellationToken.None);
+        try
+        {
+            using var client = new HttpClient { BaseAddress = server.Address };
+            string page = await client.GetStringAsync(new Uri("/", UriKind.Relative));
+            page.Should().Be(ApplicationPage.Html);
+            foreach (string name in new[] { ScreenAssets.ComponentsCss, ScreenAssets.LayoutJs, ScreenAssets.HostJs, ScreenAssets.ComponentsJs, ScreenAssets.ScreenJs })
+            {
+                page.Should().Contain("/screen/" + name);
+                using HttpResponseMessage response = await client.GetAsync(new Uri("/screen/" + name, UriKind.Relative));
+                response.IsSuccessStatusCode.Should().BeTrue(name);
+                response.Content.Headers.ContentType!.MediaType.Should().Be(name.EndsWith(".css", StringComparison.Ordinal) ? "text/css" : "text/javascript");
+                (await response.Content.ReadAsStringAsync()).Should().Be(ScreenAssets.Text(name));
+            }
+
+            using HttpResponseMessage missing = await client.GetAsync(new Uri("/screen/pages.js", UriKind.Relative));
+            missing.StatusCode.Should().Be(System.Net.HttpStatusCode.NotFound);
+        }
+        finally
+        {
+            await server.DisposeAsync();
+        }
+    }
+
+    [Fact]
+    public void TheScreenStartsInNoneWithoutSpeechAndOpensTheEmptyDiagnosticsDisplayInGoldenRight()
+    {
+        string screen = ScreenAssets.Text(ScreenAssets.ScreenJs);
+        screen.Should().Contain("mode: 'none'")
+            .And.Contain("speech: false")
+            .And.Contain("hostDrawn: true")
+            .And.Contain("display: { content: 'empty' }")
+            .And.Contain("onDiagnostics: (open) => shell.set({ mode: open ? 'goldenRight' : 'none' })")
+            .And.Contain("onRect: window.DeniceHost.orb");
+        ScreenAssets.TryFind("missing.js", out string text, out string type).Should().BeFalse();
+        text.Should().BeEmpty();
+        type.Should().BeEmpty();
+    }
 }

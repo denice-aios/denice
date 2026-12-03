@@ -152,6 +152,7 @@ internal sealed class CefChromiumRuntime : IChromiumRuntime
         private readonly Lifetime _lifetime;
         private readonly CefAudioHandler? _audio;
         private readonly Loading _loading;
+        private readonly Display _display;
 
         internal Client(IChromiumHost host, BrowserState state, IPlatformBrowserFrameSink frames, IPlatformBrowserAudioSink audio)
         {
@@ -159,6 +160,7 @@ internal sealed class CefChromiumRuntime : IChromiumRuntime
             _lifetime = new Lifetime(state);
             _audio = host.CreateAudioHandler(ContainedAudioSink.Create(state, audio));
             _loading = new Loading(state);
+            _display = new Display(state);
         }
 
         protected override CefRenderHandler GetRenderHandler() => _renderer;
@@ -168,6 +170,13 @@ internal sealed class CefChromiumRuntime : IChromiumRuntime
         protected override CefAudioHandler GetAudioHandler() => _audio!;
 
         protected override CefLoadHandler GetLoadHandler() => _loading;
+
+        protected override CefDisplayHandler GetDisplayHandler() => _display;
+    }
+
+    private sealed class Display(BrowserState state) : CefDisplayHandler
+    {
+        protected override bool OnConsoleMessage(CefBrowser browser, CefLogSeverity level, string message, string source, int line) => state.OnConsoleMessage(message);
     }
 
     private sealed class Lifetime(BrowserState state) : CefLifeSpanHandler

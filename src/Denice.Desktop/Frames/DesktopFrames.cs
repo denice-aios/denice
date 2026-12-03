@@ -7,8 +7,8 @@ using SkiaSharp;
 namespace Denice.Desktop.Frames;
 
 /// <summary>
-/// One run's frames on every OS: the orb scene on the window's GPU, the browser page and popup the window imported and
-/// where they are shown, at most one rendered frame per 60 Hz slot of the run's <see cref="FrameClock"/>, each submitted to
+/// One run's frames on every OS: the orb on the window's GPU in the slot the screen reported, the browser page and popup
+/// the window imported and where they are shown, at most one rendered frame per 60 Hz slot of the run's <see cref="FrameClock"/>, each submitted to
 /// the shared <see cref="RecordingPipeline"/>, and the frame statistics. The window only imports and draws; this decides
 /// what, where and when. Chromium's paint callback and the frame loop share the layers under one lock.
 /// </summary>
@@ -25,6 +25,7 @@ internal sealed class DesktopFrames : IDisposable
     private SKRect? _popupFrame;
     private SKRect _popupDestination;
     private bool _popupShown;
+    private SKRect? _orbSlot;
 
     private DesktopFrames(IDesktopWindow window, RecordingPipeline recording, FrameStatistics statistics, TimeProvider clock)
     {
@@ -43,6 +44,26 @@ internal sealed class DesktopFrames : IDisposable
             lock (_layers)
             {
                 return _pageSource.HasValue;
+            }
+        }
+    }
+
+    /// <summary>Gets or sets the orb's slot in the scene, as the screen last reported it; no orb is drawn before the first report.</summary>
+    internal SKRect? OrbSlot
+    {
+        get
+        {
+            lock (_layers)
+            {
+                return _orbSlot;
+            }
+        }
+
+        set
+        {
+            lock (_layers)
+            {
+                _orbSlot = value;
             }
         }
     }
@@ -121,7 +142,7 @@ internal sealed class DesktopFrames : IDisposable
         }
     }
 
-    /// <summary>Shows or hides the popup at its rectangle in scene coordinates.</summary>
+    /// <summary>Shows or hides the popup at its rectangle in scene coordinates (the page's points).</summary>
     /// <param name="visible">Whether the popup is shown.</param>
     /// <param name="x">The horizontal position.</param>
     /// <param name="y">The vertical position.</param>
@@ -171,9 +192,12 @@ internal sealed class DesktopFrames : IDisposable
 
     private void Present(double seconds, SKSizeI size)
     {
+        // The scene is the window's content in points, covering the whole drawable.
         var layout = new SceneLayout(
             _scene,
-            OrbScene.AspectFit(OrbScene.Width, OrbScene.Height, size.Width, size.Height),
+            _window.PointSize,
+            SKRect.Create(size.Width, size.Height),
+            _orbSlot,
             _pageSource,
             _popupShown ? _popupFrame : null,
             _popupDestination);
