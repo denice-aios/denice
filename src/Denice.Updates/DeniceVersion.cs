@@ -15,6 +15,9 @@ namespace Denice.Updates;
 /// </summary>
 internal sealed class DeniceVersion
 {
+    /// <summary>The channel of a local build, made by eng/devsetup.sh run.</summary>
+    private const string LocalChannel = "local";
+
     private DeniceVersion(string text, ulong major, ulong minor, ulong patch, string preRelease, string build)
     {
         Text = text;
@@ -36,6 +39,12 @@ internal sealed class DeniceVersion
     /// empty for a stable release.
     /// </summary>
     internal string Channel => PreRelease;
+
+    /// <summary>
+    /// Gets a value indicating whether this is a local build (channel <c>local</c>, eng/compute-build-id.sh; the loader
+    /// tells local builds apart the same way, rust/crates/denice-core/src/version.rs).
+    /// </summary>
+    internal bool IsLocalBuild => string.Equals(Channel, LocalChannel, StringComparison.Ordinal);
 
     private ulong Major { get; }
 

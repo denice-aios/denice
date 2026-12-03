@@ -42,6 +42,11 @@ hash="$(jq -r .hash "$file")"
 [ "$(value channel "$second")" = working ] || fail "second channel $(value channel "$second")"
 echo "test-compute-build-id.sh: ok  second run of the same commit: $(value version "$first") -> $(value version "$second")"
 
+# A local build (eng/devsetup.sh run) is marked -local: the loader keeps its versions beside its app and it never updates.
+local_build="$(GITHUB_OUTPUT='' "$here/compute-build-id.sh" local "$file")"
+[ "$(value version "$local_build")" = "$number-local+$hash" ] || fail "local version $(value version "$local_build")"
+echo "test-compute-build-id.sh: ok  a local build is $(value version "$local_build")"
+
 # The hash is the given commit's own short SHA (a pull request run's head, not GitHub's temporary merge commit).
 parent="$(git rev-parse HEAD~1)"
 own="$(GITHUB_OUTPUT='' "$here/compute-build-id.sh" pr-7 "$work/own.json" "$parent")"

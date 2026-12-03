@@ -47,3 +47,11 @@ fn rejects_non_versions() {
 fn this_build_has_a_valid_version() {
     assert!(Version::of_this_build().is_ok());
 }
+
+#[test]
+fn only_the_local_channel_is_a_local_build() {
+    assert!(v("0.1.7-local+aaaaaaa").is_local());
+    assert!(v("0.0.0-local+local").is_local());
+    assert!(!v("0.1.7-pre-release+aaaaaaa").is_local());
+    assert!(!v("0.1.7+aaaaaaa").is_local());
+}

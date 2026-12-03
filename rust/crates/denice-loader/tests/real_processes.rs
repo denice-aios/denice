@@ -13,6 +13,7 @@ use denice_core::protocol::{
     BAD_MARKER, ENV_INSTALL_ROOT, ENV_LOADER_PATH, ENV_LOADER_VERSION, ENV_VERSION_DIR, EXIT_LOADER_REPLACED,
     EXIT_RESTART_INTO_NEWER_VERSION, STARTED_MARKER, VERSIONS_DIR,
 };
+use denice_core::version::Version;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -128,7 +129,9 @@ fn fresh_install() -> Install {
     let program = InstallLayout::new(dir.path().join("apps")).loader_program_path();
     std::fs::create_dir_all(program.parent().unwrap()).unwrap();
     let _ = std::fs::copy(env!("CARGO_BIN_EXE_denice"), &program).unwrap();
-    let root = data_root_for(&program, Some(&home)).unwrap();
+    // The loader under test is built like this test, so it is a local build exactly when this test is.
+    let local_build = Version::of_this_build().unwrap().is_local();
+    let root = data_root_for(&program, Some(&home), local_build).unwrap();
     std::fs::create_dir_all(&root).unwrap();
     Install { _dir: dir, root, home, program }
 }

@@ -10,6 +10,11 @@ Alpha releases are signed with a self-signed certificate, so macOS Gatekeeper an
 first launch. See [Running the alpha (self-signed) builds](docs/running-alpha-builds.md) for the one-time steps
 to trust and run them on macOS, Windows, and Linux.
 
+## Building from source
+
+`eng/devsetup.sh run gui` (`eng\devsetup.ps1 run gui` on Windows) builds the real app from your checkout and starts it.
+See [Build and run Denice from source](docs/building-locally.md).
+
 ## Branches and what each one runs
 
 Work lands on `working`, the default branch, and is promoted upward. Each branch adds GPU validation for the platforms

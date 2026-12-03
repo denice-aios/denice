@@ -340,6 +340,9 @@ internal sealed class Program
             case UpdateResult.NotInstalledByLoader:
                 services.Console.ErrorWriteLine("This Denice was not started by its loader, so there is nothing to update.");
                 return 1;
+            case UpdateResult.LocalBuild:
+                services.Console.ErrorWriteLine($"Denice {services.BuildInfo.SemVer} is a local build; it stays on its own version.");
+                return 1;
             default:
                 services.Console.ErrorWriteLine($"The update failed: {outcome.Reason}");
                 return 1;

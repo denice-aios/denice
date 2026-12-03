@@ -105,6 +105,13 @@ public sealed class UpdateService : IDisposable
             return UpdateOutcome.NotInstalledByLoader;
         }
 
+        // A local build stays on its own version, whatever the request (Tim: "it should fix to it's version so it's not
+        // fighting the debuger").
+        if (DeniceVersion.Parse(_services.BuildInfo.SemVer)?.IsLocalBuild == true)
+        {
+            return UpdateOutcome.LocalBuild;
+        }
+
         bool manual = request == UpdateRequest.Manual;
         UpdateSettings settings = UpdateSettings.Read(_services);
         if (!manual && !settings.Enabled)
