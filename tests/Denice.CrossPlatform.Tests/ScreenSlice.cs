@@ -25,7 +25,7 @@ internal static class ScreenSlice
     internal const int DebugPort = 9227;
 
     /// <summary>The run's length from the first application page: None, Golden Right, then None again.</summary>
-    internal const double RunSeconds = 9;
+    internal const double RunSeconds = 12;
 
     private const string Diagnostics = "document.querySelector('button[aria-label=\"Diagnostics\"]')";
 
@@ -207,8 +207,26 @@ internal static class ScreenSlice
         }
 
         await Task.Delay(TimeSpan.FromSeconds(1.5), clock, stop).ConfigureAwait(false);
+
+        // Chromium's own trace of both moves, summarized into the log: where its threads spent the time between frames.
+        var categories = new JsonObject { ["categories"] = "toplevel,cc,gpu,viz,benchmark,blink,disabled-by-default-devtools.timeline", ["transferMode"] = "ReportEvents" };
+        _ = await session.SendAsync("Tracing.start", categories, Step).ConfigureAwait(false);
         states.Add(await PressAndFollowAsync(session, none["button"]!, clock, stage, "Golden Right", stop).ConfigureAwait(false));
         states.Add(await PressAndFollowAsync(session, states[1]["button"]!, clock, stage, "None again", stop).ConfigureAwait(false));
+        try
+        {
+            _ = await session.SendAsync("Tracing.end", [], Step).ConfigureAwait(false);
+            await session.WaitForEventAsync("Tracing.tracingComplete", Step).ConfigureAwait(false);
+            foreach (string line in TraceSummary.Lines(session.Events, 25))
+            {
+                stage(line);
+            }
+        }
+        catch (Exception error) when (error is WebSocketException or OperationCanceledException)
+        {
+            // The run ended before the trace arrived; the three states are already kept.
+            stage("trace not collected: " + error.Message);
+        }
     }
 
     /// <summary>Presses Diagnostics while sampling the move on every frame, waits for it to settle and reads the state.</summary>
