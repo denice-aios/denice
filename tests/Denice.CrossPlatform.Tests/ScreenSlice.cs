@@ -34,7 +34,22 @@ internal static class ScreenSlice
         + " if (!b || !d || !o) return null; const r = b.getBoundingClientRect(), dr = d.getBoundingClientRect(), orb = o.getBoundingClientRect();"
         + " return { pressed: b.getAttribute('aria-pressed'), away: d.classList.contains('is-away'), button: { x: r.left + r.width / 2, y: r.top + r.height / 2 },"
         + " display: { x: dr.left, width: dr.width }, orb: { x: orb.left, size: orb.width }, width: innerWidth,"
-        + " speech: document.querySelectorAll('[data-region=\"speech\"]').length }; })()";
+        + " speech: document.querySelectorAll('[data-region=\"speech\"]').length, reduce: matchMedia('(prefers-reduced-motion: reduce)').matches }; })()";
+
+    /// <summary>
+    /// Starts sampling the move on every animation frame: milliseconds since the start, the orb slot's left edge and the
+    /// display's left edge (its slide included), as the page lays them out.
+    /// </summary>
+    private const string MotionStartScript = "(() => { const o = document.querySelector('.dn-orb'), d = document.querySelector('.dn-display'), m = [], t0 = performance.now();"
+        + " window.__deniceMotion = m; (function f() { if (window.__deniceMotion !== m) return;"
+        + " m.push([Math.round(performance.now() - t0), Math.round(o.getBoundingClientRect().left * 10) / 10, Math.round(d.getBoundingClientRect().left * 10) / 10]);"
+        + " requestAnimationFrame(f); })(); return true; })()";
+
+    /// <summary>Stops sampling and returns the samples.</summary>
+    private const string MotionStopScript = "(() => { const m = window.__deniceMotion; window.__deniceMotion = null; return m; })()";
+
+    /// <summary>The fewest frames a move must show between its two ends to be a glide rather than a jump.</summary>
+    private const int GlideFrames = 4;
 
     private static readonly TimeSpan Step = TimeSpan.FromSeconds(10);
     private static readonly TimeSpan Settle = TimeSpan.FromSeconds(2.5);
@@ -99,6 +114,32 @@ internal static class ScreenSlice
         Assert.Equal("false", (string?)closed["pressed"]);
         Assert.True((bool)closed["away"]!, "Diagnostics again moves the display away, back to None.");
         Assert.Equal((double)none["orb"]!["x"]!, (double)closed["orb"]!["x"]!);
+        AssertGlideTogether(open, "Opening");
+        AssertGlideTogether(closed, "Closing");
+    }
+
+    /// <summary>
+    /// Checks a move glided: the orb and the display each pass through at least <see cref="GlideFrames"/> frames between
+    /// their two ends, and their glides overlap in time, so the orb and the display move together.
+    /// </summary>
+    private static void AssertGlideTogether(JsonNode state, string name)
+    {
+        double[][] samples = [.. state["motion"]!.AsArray().Select(sample => sample!.AsArray().Select(value => (double)value!).ToArray())];
+        string seen = name + " move: " + state["motion"]!.ToJsonString();
+        Assert.True(samples.Length > GlideFrames, seen);
+        double[] orb = Between(samples, 1);
+        double[] display = Between(samples, 2);
+        Assert.True(orb[0] <= display[^1] && display[0] <= orb[^1], "The orb and the display do not move together. " + seen);
+    }
+
+    /// <summary>The times of the frames in which a column is strictly between its first and last values.</summary>
+    private static double[] Between(double[][] samples, int column)
+    {
+        double start = samples[0][column];
+        double end = samples[^1][column];
+        double[] times = [.. samples.Where(sample => Math.Abs(sample[column] - start) > 1 && Math.Abs(sample[column] - end) > 1).Select(sample => sample[0])];
+        Assert.True(Math.Abs(end - start) > 1 && times.Length >= GlideFrames, string.Create(CultureInfo.InvariantCulture, $"Column {column} jumped from {start} to {end} in {times.Length} frames between."));
+        return times;
     }
 
     /// <summary>
@@ -146,17 +187,33 @@ internal static class ScreenSlice
         JsonNode none = await WaitForScreenAsync(session, clock, stop).ConfigureAwait(false);
         states.Add(none);
         stage("None: " + none.ToJsonString());
+        if ((bool)none["reduce"]!)
+        {
+            // The OS asks for reduced motion, under which the design jumps (SPEC 6). The recording is the designed motion,
+            // so the page is shown no motion preference.
+            stage("the OS asks for reduced motion; the page is shown no motion preference so the recording has the designed motion");
+            var feature = new JsonObject { ["name"] = "prefers-reduced-motion", ["value"] = "no-preference" };
+            _ = await session.SendAsync("Emulation.setEmulatedMedia", new JsonObject { ["features"] = new JsonArray(feature) }, Step).ConfigureAwait(false);
+        }
+
         await Task.Delay(TimeSpan.FromSeconds(1.5), clock, stop).ConfigureAwait(false);
-        await ClickAsync(session, none["button"]!, stage).ConfigureAwait(false);
+        states.Add(await PressAndFollowAsync(session, none["button"]!, clock, stage, "Golden Right", stop).ConfigureAwait(false));
+        states.Add(await PressAndFollowAsync(session, states[1]["button"]!, clock, stage, "None again", stop).ConfigureAwait(false));
+    }
+
+    /// <summary>Presses Diagnostics while sampling the move on every frame, waits for it to settle and reads the state.</summary>
+    /// <returns>The settled state, with the move's samples as its <c>motion</c>.</returns>
+    private static async Task<JsonNode> PressAndFollowAsync(DevToolsSession session, JsonNode button, TimeProvider clock, Action<string> stage, string name, CancellationToken stop)
+    {
+        _ = await session.EvaluateAsync(MotionStartScript, Step).ConfigureAwait(false);
+        await ClickAsync(session, button, stage).ConfigureAwait(false);
         await Task.Delay(Settle, clock, stop).ConfigureAwait(false);
-        JsonNode open = await ReadStateAsync(session).ConfigureAwait(false);
-        states.Add(open);
-        stage("Golden Right: " + open.ToJsonString());
-        await ClickAsync(session, open["button"]!, stage).ConfigureAwait(false);
-        await Task.Delay(Settle, clock, stop).ConfigureAwait(false);
-        JsonNode closed = await ReadStateAsync(session).ConfigureAwait(false);
-        states.Add(closed);
-        stage("None again: " + closed.ToJsonString());
+        JsonNode motion = JsonNode.Parse(await session.EvaluateAsync(MotionStopScript, Step).ConfigureAwait(false)) ?? new JsonArray();
+        JsonNode state = await ReadStateAsync(session).ConfigureAwait(false);
+        stage(name + ": " + state.ToJsonString());
+        stage(name + " move (ms, orb left, display left) on each frame: " + motion.ToJsonString());
+        state["motion"] = motion;
+        return state;
     }
 
     /// <summary>Waits until the screen's elements exist and the orb has a size.</summary>
