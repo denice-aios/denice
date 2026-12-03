@@ -201,6 +201,7 @@ jobs:
             - {id: coverage/linux-arm64, job: coverage, matrix: {target: linux-arm64}, gate: true, upstream: [linux]}
             - {id: requirements, job: requirements, paths: [rust/REQUIREMENTS.md]}
             - {id: release-checks, job: release-checks, gate: true}
+            - {id: backmerge-checks, job: backmerge-checks, gate: true}
             # The Rust gate is keyed on the rust/ subtree only (source: rust), the scripts and files it reads outside it
             # (eng/loader-protocol.json is read at run time by a test, which dep-info cannot see), and the inputs outside
             # rust/ that its last passing run's dep-info named (checked by the plan against that proof's manifest).
@@ -1743,7 +1744,7 @@ jobs:
   # The single check branch protection requires. It goes green only if every OS job, both target-test legs and every
   # per-target coverage leg succeeded — a skipped or failed job cannot green it.
   gate:
-    needs: [plan, macos, windows, linux, target-tests, rust-gate, coverage, gpu-linux, gpu-windows, release-checks]
+    needs: [plan, macos, windows, linux, target-tests, rust-gate, coverage, gpu-linux, gpu-windows, release-checks, backmerge-checks]
     if: always() && github.event.action != 'labeled' && github.event_name != 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
@@ -1989,6 +1990,25 @@ jobs:
         uses: ./.github/actions/ci-proof-save
         with:
           unit: release-checks
+          keys: ${{ needs.plan.outputs.keys }}
+
+  # Tests, without the network, the automatic back-merge's rules (.github/workflows/backmerge.yml, eng/backmerge.sh; Tim:
+  # "automatic merged is only to DOWN levels."): the chain goes one level down only, nothing missing stops it, a missing
+  # commit becomes a new merge commit and a conflict names its files.
+  backmerge-checks:
+    needs: plan
+    if: contains(needs.plan.outputs.run, '"backmerge-checks"')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The back-merge goes one level down, stops when nothing is missing, merges what is and names conflicts
+        run: eng/test-backmerge.sh
+      - name: Save this job's proof
+        uses: ./.github/actions/ci-proof-save
+        with:
+          unit: backmerge-checks
           keys: ${{ needs.plan.outputs.keys }}
 
   # Publishes ONE release from the six signed binaries — pre-release from dev, full release from main. Runs only
