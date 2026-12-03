@@ -33,8 +33,3 @@ A local build:
 - never checks for or installs updates, so it is never replaced while you debug it.
 
 Settings stay shared with your installed Denice: both read the same `settings.yaml`.
-
-## Known issue
-
-On an Intel Mac, `run gui` stops with exit code 133 inside CEF's startup until
-[#130](https://github.com/denice-aios/denice/pull/130) is merged.
