@@ -577,10 +577,11 @@
       if (!g.display) return shell;
       const region = regions.display, motion = matchMedia('(prefers-reduced-motion: reduce)');
       const move = (away) => display.set(Object.assign({}, p.display, { away, awayDistance: p.width - g.display.x + 24 }));
-      // Each step waits for the display's own slide to end (its transform transition), or for it to be cut short.
+      // Each step waits for the display's own slide to finish (its transform transition ends). A slide cut short by a
+      // real set() ends the warm-up there, so a cancelled slide is never taken for a finished one.
       const slid = (next) => {
-        const end = (e) => { if (e.target !== display.el || e.propertyName !== 'transform') return; display.el.removeEventListener('transitionend', end); display.el.removeEventListener('transitioncancel', end); next(); };
-        display.el.addEventListener('transitionend', end); display.el.addEventListener('transitioncancel', end);
+        const end = (e) => { if (e.target !== display.el || e.propertyName !== 'transform') return; display.el.removeEventListener('transitionend', end); next(); };
+        display.el.addEventListener('transitionend', end);
       };
       const finish = () => {
         warm = null; motion.removeEventListener('change', start);
@@ -591,7 +592,11 @@
         if (!warm || motion.matches || reducedMotion(el)) return;
         motion.removeEventListener('change', start);
         el.dataset.warm = 'running';
-        lastDisplay = g.display; first = true; warm = null; shell.set({}); warm = { stop: finish };
+        // The region moves to where the display opens while the display stays away: placed, not slid, so the warm-up's
+        // first slide is the open.
+        lastDisplay = g.display; first = true; warm = null;
+        display.el.style.transition = 'none'; shell.set({}); void display.el.offsetWidth; display.el.style.transition = '';
+        warm = { stop: finish };
         region.classList.add('is-warming'); region.inert = true; region.setAttribute('aria-hidden', 'true');
         // One frame drawn away first, so the open is a slide and not a jump.
         requestAnimationFrame(() => { if (!warm) return; move(false); slid(() => { if (!warm) return; move(true); slid(() => { if (warm) finish(); }); }); });
