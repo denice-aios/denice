@@ -6,6 +6,7 @@
 (function () {
   'use strict';
 
+  const opensIn = 'goldenRight';
   const shell = window.DeniceUI.LayoutShell.mount(document.body, {
     mode: 'none',
     width: innerWidth,
@@ -13,8 +14,10 @@
     speech: false,
     hostDrawn: true,
     display: { content: 'empty' },
-    onDiagnostics: (open) => shell.set({ mode: open ? 'goldenRight' : 'none' }),
+    onDiagnostics: (open) => shell.set({ mode: open ? opensIn : 'none' }),
   });
   shell.parts.orb.set({ onRect: window.DeniceHost.orb });
+  // The browser prepares the display's drawing now, unseen, so the first press slides.
+  shell.warmDisplay(opensIn);
   addEventListener('resize', () => shell.set({ width: innerWidth, height: innerHeight }));
 })();

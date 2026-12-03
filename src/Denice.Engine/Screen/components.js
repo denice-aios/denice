@@ -508,6 +508,9 @@
    *  hostDrawn true = the host draws the scene and the orb under the page (the app): no scene stand-in, the Orb draws
    *  nothing and the shell is transparent.
    *  Returns { el, set(props), geometry, parts: { orb, speech, diagnostics, display, rightBar } }. */
+  // warmDisplay: the synchronous start plus three animation frames, so the display is drawn in two frames and the
+  // first of them has finished drawing before the display leaves (the second cannot commit until the first is drawn).
+  const WARM_FRAMES = 4;
   function mountShell(host, props) {
     const p = Object.assign({ mode: 'none', width: 1280, height: 800, display: {}, speech: {}, labels: false, onDiagnostics: null, hostDrawn: false }, props);
     const hasSpeech = p.speech !== false;
@@ -564,6 +567,27 @@
       label('leftBar', g.leftBar && p.mode !== 'none' ? { x: g.leftBar.x, y: g.leftBar.y + g.leftBar.height - 24 } : null,
         g.leftBar ? 'Left column ' + g.leftBar.width + ' wide' : '');
       first = false;
+      return shell;
+    };
+    /** warmDisplay(mode): draws the display once, where it opens in `mode`, at an opacity no pixel shows, so the browser
+     *  prepares its drawing (shaders) before the first open and the first open slides like every other. It stays for
+     *  WARM_FRAMES. The display stays away, hidden from reading and focus, throughout. */
+    shell.warmDisplay = (mode) => {
+      const g = layout.compute(mode, p.width, p.height, { speech: hasSpeech });
+      if (!g.display) return shell;
+      lastDisplay = g.display;
+      first = true;
+      shell.set({});
+      display.el.classList.add('is-warming');
+      let left = WARM_FRAMES;
+      (function wait() {
+        if (--left > 0) { requestAnimationFrame(wait); return; }
+        // Back to away without the slide: no transition while the class goes, then the display's own transition again.
+        display.el.style.transition = 'none';
+        display.el.classList.remove('is-warming');
+        void display.el.offsetWidth;
+        display.el.style.transition = '';
+      })();
       return shell;
     };
     // Scene placeholder for the design pages: a dark field (the host draws the real GPU scene).
