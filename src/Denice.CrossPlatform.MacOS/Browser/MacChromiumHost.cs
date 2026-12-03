@@ -8,14 +8,19 @@ using Xilium.CefGlue;
 namespace Denice.CrossPlatform.MacOS.Browser;
 
 /// <summary>
-/// The macOS part of the one CEF browser: the Chromium Embedded Framework's location, the CEF application protocol on
-/// DENICE's NSApplication, the mock keychain, and IOSurface frames. Every Chromium output stream and page speech is
-/// redirected into the browser mixer (<see cref="MacAudioRedirection"/>); no speech extension is loaded.
+/// The macOS part of the one CEF browser: the Chromium Embedded Framework's location, the browser's own executable as
+/// CEF's subprocess path, the CEF application protocol on DENICE's NSApplication, the mock keychain, and IOSurface
+/// frames. Every Chromium output stream and page speech is redirected into the browser mixer
+/// (<see cref="MacAudioRedirection"/>); no speech extension is loaded.
 /// </summary>
 internal sealed class MacChromiumHost : IChromiumHost
 {
-    private MacChromiumHost()
+    private readonly string _processPath;
+
+    private MacChromiumHost(string? processPath)
     {
+        ArgumentException.ThrowIfNullOrEmpty(processPath);
+        _processPath = processPath;
     }
 
     /// <inheritdoc />
@@ -24,6 +29,13 @@ internal sealed class MacChromiumHost : IChromiumHost
         ArgumentNullException.ThrowIfNull(settings);
         AppKitApplication.AttachCefProtocol();
         settings.FrameworkDirPath = CefRuntimeLocator.GetFrameworkDirPath();
+
+        // Unset, CEF on macOS derives the subprocess path from the app bundle around the executable
+        // (<bundle>/Contents/Frameworks/<name> Helper.app) and CHECK-fails inside CefInitialize when there is none, even in
+        // single-process mode (libcef/common/util_mac.mm, OverrideChildProcessPath). Denice's versioned entry and a local
+        // build both run outside any bundle, so the browser names its own executable, as CEF does by default on Windows
+        // and Linux; single-process Chromium starts no subprocess from it.
+        settings.BrowserSubprocessPath = _processPath;
     }
 
     /// <inheritdoc />
@@ -45,7 +57,7 @@ internal sealed class MacChromiumHost : IChromiumHost
 
     /// <summary>Creates the macOS part of the browser, for a caller that decorates it (a test adds its own switches).</summary>
     /// <returns>The host.</returns>
-    internal static IChromiumHost CreateHost() => new MacChromiumHost();
+    internal static IChromiumHost CreateHost() => new MacChromiumHost(CrossPlatformAdapters.Create().Environment.GetProcessPath());
 
     /// <summary>Creates the macOS browser whose audio and page speech go through the given mixer.</summary>
     /// <param name="mixer">The browser mixer, created by <paramref name="redirection"/>; the desktop starts it before the browser starts and disposes it after CEF shutdown.</param>
