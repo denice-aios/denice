@@ -340,9 +340,6 @@
 .dn-shell { position: relative; overflow: hidden; background: var(--dn-ground); }
 /* The app: the host draws the scene and the orb under the page, so the shell shows them through. */
 .dn-shell.is-host-drawn { background: transparent; }
-/* The host draws the scene under the page, outside the browser, so the browser has nothing behind the display to blur:
-   its backdrop filter would only cost a GPU pass on every frame while the display is on screen. */
-.dn-shell.is-host-drawn .dn-browser { -webkit-backdrop-filter: none; backdrop-filter: none; }
 .dn-shell-scene { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
 .dn-region { position: absolute; }
 .dn-region[data-region="rightBar"] > .dn-panel { position: absolute; inset: 0; }
