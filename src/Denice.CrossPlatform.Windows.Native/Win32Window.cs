@@ -30,6 +30,14 @@ internal sealed partial class Win32Window : IWin32Window
     public int ReadProcessDpiAwareness() => GetProcessDpiAwarenessNative(0, out int awareness) == 0 ? awareness : -1;
 
     /// <inheritdoc />
+    public int WindowDpi(nint window)
+    {
+        // MONITOR_DEFAULTTONEAREST; MDT_EFFECTIVE_DPI. Windows 8.1+, as the process DPI awareness above.
+        nint monitor = MonitorFromWindowNative(window, 2);
+        return monitor != 0 && GetDpiForMonitorNative(monitor, 0, out uint x, out _) == 0 ? (int)x : 0;
+    }
+
+    /// <inheritdoc />
     public bool SetProcessDpiAwareness(int awareness)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(awareness);
@@ -190,6 +198,14 @@ internal sealed partial class Win32Window : IWin32Window
     [LibraryImport(Shcore, EntryPoint = "GetProcessDpiAwareness")]
     [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
     private static partial int GetProcessDpiAwarenessNative(nint process, out int awareness);
+
+    [LibraryImport(Shcore, EntryPoint = "GetDpiForMonitor")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    private static partial int GetDpiForMonitorNative(nint monitor, int type, out uint dpiX, out uint dpiY);
+
+    [LibraryImport(User32, EntryPoint = "MonitorFromWindow")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    private static partial nint MonitorFromWindowNative(nint window, uint flags);
 
     [LibraryImport(User32, EntryPoint = "RegisterClassExW")]
     [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]

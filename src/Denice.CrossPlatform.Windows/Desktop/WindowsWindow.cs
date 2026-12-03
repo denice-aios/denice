@@ -21,6 +21,7 @@ namespace Denice.CrossPlatform.Windows.Desktop;
 internal sealed class WindowsWindow : IDisposable
 {
     private const string ClassName = "DeniceGpuDesktop";
+    private const int StandardDpi = 96;
     private static readonly Dictionary<nint, WindowsWindow> Windows = [];
     private static readonly IWin32Window Win32 = Win32Window.Shared;
     private static bool _classRegistered;
@@ -97,6 +98,16 @@ internal sealed class WindowsWindow : IDisposable
         return window;
     }
 
+    /// <summary>Converts a physical size to points at a monitor's DPI; an unknown DPI (0) counts as 96.</summary>
+    /// <param name="pixels">The physical size.</param>
+    /// <param name="dpi">The monitor's DPI.</param>
+    /// <returns>The size in points.</returns>
+    internal static SKSizeI ToPoints(SKSizeI pixels, int dpi)
+    {
+        int scale = dpi > 0 ? dpi : StandardDpi;
+        return new SKSizeI((int)Math.Round(pixels.Width * (double)StandardDpi / scale), (int)Math.Round(pixels.Height * (double)StandardDpi / scale));
+    }
+
     /// <summary>Attaches the browser receiving native pointer messages.</summary>
     /// <param name="browser">The browser owned by the desktop lifetime.</param>
     internal void AttachBrowser(IPlatformBrowser browser) => _browser = browser;
@@ -112,6 +123,13 @@ internal sealed class WindowsWindow : IDisposable
 
         return new SKSizeI(rectangle.Right - rectangle.Left, rectangle.Bottom - rectangle.Top);
     }
+
+    /// <summary>
+    /// Gets the client area in points (device-independent, 96 per inch): the physical client size divided by the scale of
+    /// the monitor the window is on.
+    /// </summary>
+    /// <returns>The client size in points.</returns>
+    internal SKSizeI GetClientPoints() => ToPoints(GetClientSize(), Win32.WindowDpi(_handle));
 
     /// <summary>Shows a title, such as the recording's failure, in the window title bar.</summary>
     /// <param name="title">The title to display.</param>
@@ -239,7 +257,7 @@ internal sealed class WindowsWindow : IDisposable
     private SKPointI ToScene(WindowPoint point)
     {
         SKSizeI size = GetClientSize();
-        _ = OrbScene.TryToScene(point.X, point.Y, size.Width, size.Height, out SKPointI scene);
+        _ = OrbScene.TryToScene(point.X, point.Y, size.Width, size.Height, GetClientPoints(), out SKPointI scene);
         return scene;
     }
 

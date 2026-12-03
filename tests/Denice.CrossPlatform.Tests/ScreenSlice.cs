@@ -1,0 +1,214 @@
+// Copyright (c) Denice.ai. All rights reserved.
+
+using System.Globalization;
+using System.Net.WebSockets;
+using System.Text.Json.Nodes;
+using Denice.Abstractions.Contracts;
+using Denice.Engine;
+using Xunit;
+
+namespace Denice.CrossPlatform.Tests;
+
+/// <summary>
+/// The screen's first slice, recorded on an OS's GPU fixture: the real desktop run over the real application supervisor and
+/// server, showing the real screen page. It starts in None, the orb alone; the Diagnostics button is pressed, and the
+/// empty Diagnostics display enters from the right in Golden Right; it is pressed again, and the display leaves to the
+/// right, back to None. The presses are mouse events sent into Chromium through the browser's debugging port
+/// (Input.dispatchMouseEvent at the button's centre), not through the OS window. The recording is the run's own MP4.
+/// </summary>
+internal static class ScreenSlice
+{
+    /// <summary>The fixture scenario's name on every OS.</summary>
+    internal const string Scenario = "screen";
+
+    /// <summary>The local debugging port the fixture presses the button through.</summary>
+    internal const int DebugPort = 9227;
+
+    /// <summary>The run's length from the first application page: None, Golden Right, then None again.</summary>
+    internal const double RunSeconds = 9;
+
+    private const string Diagnostics = "document.querySelector('button[aria-label=\"Diagnostics\"]')";
+
+    /// <summary>What the screen shows, read from its own elements: the Diagnostics button, the display and the orb slot.</summary>
+    private const string StateScript = "(() => { const b = " + Diagnostics + ", d = document.querySelector('.dn-display'), o = document.querySelector('.dn-orb');"
+        + " if (!b || !d || !o) return null; const r = b.getBoundingClientRect(), dr = d.getBoundingClientRect(), orb = o.getBoundingClientRect();"
+        + " return { pressed: b.getAttribute('aria-pressed'), away: d.classList.contains('is-away'), button: { x: r.left + r.width / 2, y: r.top + r.height / 2 },"
+        + " display: { x: dr.left, width: dr.width }, orb: { x: orb.left, size: orb.width }, width: innerWidth,"
+        + " speech: document.querySelectorAll('[data-region=\"speech\"]').length }; })()";
+
+    private static readonly TimeSpan Step = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan Settle = TimeSpan.FromSeconds(2.5);
+
+    /// <summary>
+    /// Runs the slice: the real application supervisor serves the screen while the fixture's desktop run records it, and
+    /// the Diagnostics button is pressed twice through the debugging port. Checks the run ended cleanly and each state the
+    /// screen reached. The fixture, which owns its desktop and services, checks the recording and prints its statistics.
+    /// </summary>
+    /// <param name="clock">The fixture's real clock.</param>
+    /// <param name="stage">Logs a fixture stage.</param>
+    /// <param name="run">Runs the OS's desktop over the application for <see cref="RunSeconds"/> with the browser's
+    /// debugging port at <see cref="DebugPort"/>, returning its exit code.</param>
+    internal static void Run(TimeProvider clock, Action<string> stage, Func<IApplicationSession, int> run)
+    {
+        ArgumentNullException.ThrowIfNull(clock);
+        ArgumentNullException.ThrowIfNull(stage);
+        ArgumentNullException.ThrowIfNull(run);
+        IApplicationSession application = ApplicationSupervisor.Create(clock, address => stage("application page ready at " + address));
+        using var release = application as IDisposable;
+        using var stop = new CancellationTokenSource();
+        Task<List<JsonNode>> presses = Task.Run(() => PressDiagnosticsTwiceAsync(clock, stage, stop.Token));
+        stage("screen run");
+        int exit = run(application);
+        stop.Cancel();
+        List<JsonNode> states = presses.WaitAsync(TimeSpan.FromSeconds(30), clock).GetAwaiter().GetResult();
+        Assert.Equal(0, exit);
+        AssertSlice(states);
+    }
+
+    /// <summary>Checks the run's recording finalized with encoded frames, and prints its statistics and path.</summary>
+    /// <param name="services">The fixture's services.</param>
+    /// <param name="recording">The recorded MP4.</param>
+    /// <param name="recordingError">The desktop's last recording error.</param>
+    /// <param name="statistics">The desktop's last frame statistics.</param>
+    internal static void AssertRecorded(ISystemServices services, string recording, string? recordingError, string statistics)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        services.Console.WriteLine(statistics);
+        services.Console.WriteLine("Recording artifact: " + recording);
+        Assert.Null(recordingError);
+        Assert.True(services.FileSystem.GetFileReader().ReadAllBytes(recording).Length > 1024, "The finalized recording must contain encoded frame data.");
+    }
+
+    /// <summary>
+    /// Checks the three states: None with the display away and no speech region; Golden Right with the display in, on the
+    /// right, and the orb moved left; None again with the display away and the orb back.
+    /// </summary>
+    private static void AssertSlice(List<JsonNode> states)
+    {
+        Assert.True(states.Count == 3, "The screen was not seen in None, Golden Right and None again: " + string.Join(" | ", states.Select(state => state.ToJsonString())));
+        JsonNode none = states[0];
+        JsonNode open = states[1];
+        JsonNode closed = states[2];
+        Assert.Equal("false", (string?)none["pressed"]);
+        Assert.True((bool)none["away"]!, "At start the display is away: None, the orb alone.");
+        Assert.Equal(0, (int)none["speech"]!);
+        Assert.Equal("true", (string?)open["pressed"]);
+        Assert.False((bool)open["away"]!, "Diagnostics opens the empty display.");
+        Assert.True((double)open["display"]!["x"]! > (double)open["width"]! / 2, "The display is Golden Right's, on the right: " + open.ToJsonString());
+        Assert.True((double)open["orb"]!["x"]! < (double)none["orb"]!["x"]!, "The orb moves left in Golden Right.");
+        Assert.Equal("false", (string?)closed["pressed"]);
+        Assert.True((bool)closed["away"]!, "Diagnostics again moves the display away, back to None.");
+        Assert.Equal((double)none["orb"]!["x"]!, (double)closed["orb"]!["x"]!);
+    }
+
+    /// <summary>
+    /// Attaches to the application page, then records None, presses Diagnostics, records Golden Right, presses it again and
+    /// records None. A session the browser closes, as a navigation may, is attached again; the run's end stops it.
+    /// </summary>
+    /// <returns>The states read after each step, as far as the run got.</returns>
+    private static async Task<List<JsonNode>> PressDiagnosticsTwiceAsync(TimeProvider clock, Action<string> stage, CancellationToken stop)
+    {
+        List<JsonNode> states = [];
+        try
+        {
+            while (states.Count == 0 && !stop.IsCancellationRequested)
+            {
+                DevToolsSession? session = await TryAttachAsync(clock).ConfigureAwait(false);
+                if (session is null)
+                {
+                    continue;
+                }
+
+                using (session)
+                {
+                    try
+                    {
+                        await StepThroughAsync(session, clock, stage, states, stop).ConfigureAwait(false);
+                    }
+                    catch (WebSocketException)
+                    {
+                        // The page navigated or the browser closed the session; start again while the run lasts.
+                        states.Clear();
+                    }
+                }
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // The run ended first; the states seen so far are checked.
+        }
+
+        return states;
+    }
+
+    private static async Task StepThroughAsync(DevToolsSession session, TimeProvider clock, Action<string> stage, List<JsonNode> states, CancellationToken stop)
+    {
+        JsonNode none = await WaitForScreenAsync(session, clock, stop).ConfigureAwait(false);
+        states.Add(none);
+        stage("None: " + none.ToJsonString());
+        await Task.Delay(TimeSpan.FromSeconds(1.5), clock, stop).ConfigureAwait(false);
+        await ClickAsync(session, none["button"]!, stage).ConfigureAwait(false);
+        await Task.Delay(Settle, clock, stop).ConfigureAwait(false);
+        JsonNode open = await ReadStateAsync(session).ConfigureAwait(false);
+        states.Add(open);
+        stage("Golden Right: " + open.ToJsonString());
+        await ClickAsync(session, open["button"]!, stage).ConfigureAwait(false);
+        await Task.Delay(Settle, clock, stop).ConfigureAwait(false);
+        JsonNode closed = await ReadStateAsync(session).ConfigureAwait(false);
+        states.Add(closed);
+        stage("None again: " + closed.ToJsonString());
+    }
+
+    /// <summary>Waits until the screen's elements exist and the orb has a size.</summary>
+    private static async Task<JsonNode> WaitForScreenAsync(DevToolsSession session, TimeProvider clock, CancellationToken stop)
+    {
+        while (true)
+        {
+            string value = await session.EvaluateAsync(StateScript, Step).ConfigureAwait(false);
+            if (JsonNode.Parse(value) is JsonObject state && state["orb"]?["size"] is { } size && (double)size > 0)
+            {
+                return state;
+            }
+
+            await Task.Delay(TimeSpan.FromMilliseconds(100), clock, stop).ConfigureAwait(false);
+        }
+    }
+
+    private static async Task<JsonNode> ReadStateAsync(DevToolsSession session) =>
+        JsonNode.Parse(await session.EvaluateAsync(StateScript, Step).ConfigureAwait(false))
+            ?? throw new InvalidOperationException("The screen's elements are gone.");
+
+    /// <summary>Presses and releases the left button at a page point, as Chromium's input pipeline receives a mouse click.</summary>
+    private static async Task ClickAsync(DevToolsSession session, JsonNode point, Action<string> stage)
+    {
+        double x = (double)point["x"]!;
+        double y = (double)point["y"]!;
+        stage(string.Create(CultureInfo.InvariantCulture, $"press Diagnostics at {x:F0},{y:F0}"));
+        foreach (string type in new[] { "mouseMoved", "mousePressed", "mouseReleased" })
+        {
+            var parameters = new JsonObject { ["type"] = type, ["x"] = x, ["y"] = y, ["button"] = "left", ["clickCount"] = string.Equals(type, "mouseMoved", StringComparison.Ordinal) ? 0 : 1 };
+            _ = await session.SendAsync("Input.dispatchMouseEvent", parameters, Step).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>Attaches to the application page (served over loopback HTTP, not the startup page's data URL); null until it is listed.</summary>
+    private static async Task<DevToolsSession?> TryAttachAsync(TimeProvider clock)
+    {
+        try
+        {
+            return await DevToolsSession.AttachAsync(DebugPort, clock, IsApplicationPage, TimeSpan.FromSeconds(2)).ConfigureAwait(false);
+        }
+        catch (HttpRequestException)
+        {
+            return null;
+        }
+        catch (InvalidOperationException)
+        {
+            return null;
+        }
+    }
+
+    private static bool IsApplicationPage(JsonNode target) =>
+        string.Equals((string?)target["type"], "page", StringComparison.Ordinal)
+        && ((string?)target["url"] ?? string.Empty).StartsWith("http://127.0.0.1", StringComparison.Ordinal);
+}

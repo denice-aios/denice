@@ -12,7 +12,8 @@ namespace Denice.Desktop;
 /// <summary>
 /// The one desktop run loop on every OS, over the OS's <see cref="IDesktopHost"/>. It owns the run's order and its rules:
 /// refusing a run while a prior one's window is still retained; start order window, encoder, first frame, mixer, page
-/// speech, browser; the loop (iteration scope, OS events, browser pump, graphics failures rethrown, the page follower, the
+/// speech, browser (its viewport the window's content in points); the loop (iteration scope, OS events, browser pump,
+/// graphics failures rethrown, the page following the window's size and reporting the orb's slot, the page follower, the
 /// duration, the 60 Hz render through <see cref="DesktopFrames"/>, a 1 ms delay); stop order session stop, recording
 /// intake stop, browser close within ten seconds, CEF shutdown, recording finish, page speech stop, and the mixer and
 /// window released only once the browser has closed; and exit code 1 when the window's release failed. Chromium's paint
@@ -28,6 +29,7 @@ internal sealed class DesktopRun : IPlatformDesktop, IPlatformBrowserFrameSink, 
     private readonly ICallbackFailures _graphics = CallbackFailures.Create();
     private IDesktopWindow? _window;
     private DesktopFrames? _frames;
+    private SKSizeI _viewport;
 
     private DesktopRun(IDesktopHost host) => _host = host;
 
@@ -74,7 +76,8 @@ internal sealed class DesktopRun : IPlatformDesktop, IPlatformBrowserFrameSink, 
             // Page speech, when the OS serves it, is up before the browser starts.
             _host.Speech.Start(application, clock);
             browserStartAttempted = true;
-            Browser.Start(application.StartupPage, OrbScene.Width, OrbScene.Height, this, this, browserCachePath, browserDebugPort);
+            _viewport = window.PointSize;
+            Browser.Start(application.StartupPage, _viewport.Width, _viewport.Height, this, this, browserCachePath, browserDebugPort);
             RunFrames(window, _frames, new ApplicationPageFollower(application, Browser, clock), durationSeconds, clock);
 
             // Stop the session before the browser closes, so no retry navigates after close. The run's frames have ended:
@@ -177,6 +180,7 @@ internal sealed class DesktopRun : IPlatformDesktop, IPlatformBrowserFrameSink, 
                     break;
                 }
 
+                FollowWindow(window, frames);
                 follower.Tick(frames.HasPage);
                 if (follower.FirstApplicationReady is { } ready && durationSeconds.HasValue && clock.GetElapsedTime(ready).TotalSeconds >= durationSeconds.Value)
                 {
@@ -188,6 +192,22 @@ internal sealed class DesktopRun : IPlatformDesktop, IPlatformBrowserFrameSink, 
 
             Task.Delay(PumpInterval, clock).GetAwaiter().GetResult();
         }
+    }
+
+    /// <summary>
+    /// Keeps the page's viewport at the window's content size in points (one CSS pixel is one point), resizing the browser
+    /// when the window's size changes, and draws the orb where the page last reported its slot.
+    /// </summary>
+    private void FollowWindow(IDesktopWindow window, DesktopFrames frames)
+    {
+        SKSizeI points = window.PointSize;
+        if (points != _viewport && points.Width > 0 && points.Height > 0)
+        {
+            _viewport = points;
+            Browser.Resize(points.Width, points.Height);
+        }
+
+        frames.OrbSlot = Browser.OrbSlot;
     }
 
     /// <summary>

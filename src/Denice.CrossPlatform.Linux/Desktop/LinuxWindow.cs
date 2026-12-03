@@ -150,7 +150,7 @@ internal sealed class LinuxWindow : ILinuxWindow
             return;
         }
 
-        if (!OrbScene.TryToScene(value.X, value.Y, Size.Width, Size.Height, out SKPointI scene))
+        if (!OrbScene.TryToScene(value.X, value.Y, Size.Width, Size.Height, Size, out SKPointI scene))
         {
             return;
         }

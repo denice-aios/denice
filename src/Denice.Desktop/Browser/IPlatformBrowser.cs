@@ -1,5 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using SkiaSharp;
+
 namespace Denice.Desktop.Browser;
 
 /// <summary>Owns the embedded browser on the application main thread.</summary>
@@ -13,6 +15,9 @@ internal interface IPlatformBrowser
 
     /// <summary>Gets the failure of the current main-document navigation, or null; Navigate clears it.</summary>
     string? LastLoadError { get; }
+
+    /// <summary>Gets the orb's slot the main page last reported, in the page's points, or <see langword="null"/> before its first report.</summary>
+    SKRect? OrbSlot { get; }
 
     /// <summary>Starts transparent GPU rendering. The sink must finish reading each borrowed surface before returning.</summary>
     /// <param name="url">The document URL.</param>

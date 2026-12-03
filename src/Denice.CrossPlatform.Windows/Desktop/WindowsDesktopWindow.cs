@@ -37,6 +37,9 @@ internal sealed class WindowsDesktopWindow : IDesktopWindow
     public SKSizeI PixelSize => _window.GetClientSize();
 
     /// <inheritdoc />
+    public SKSizeI PointSize => _window.GetClientPoints();
+
+    /// <inheritdoc />
     public string Renderer => _context.DescribeAdapter();
 
     /// <inheritdoc />
@@ -97,10 +100,10 @@ internal sealed class WindowsDesktopWindow : IDesktopWindow
             SKCanvas canvas = target.Canvas;
             canvas.Clear(SKColors.Black);
             layout.MapScene(canvas);
-            layout.Scene.Draw(canvas, seconds);
+            layout.DrawOrb(canvas, seconds);
             if (layout.PageSource is { } page)
             {
-                _context.DrawTexture(_page.Texture, canvas, page, OrbScene.Bounds);
+                _context.DrawTexture(_page.Texture, canvas, page, layout.SceneBounds);
             }
 
             if (layout.PopupSource is { } popup)

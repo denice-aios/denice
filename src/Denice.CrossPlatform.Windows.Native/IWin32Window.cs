@@ -18,6 +18,14 @@ internal interface IWin32Window
     /// <returns>Whether the awareness was set.</returns>
     bool SetProcessDpiAwareness(int awareness);
 
+    /// <summary>
+    /// Reads the effective DPI of the monitor a window is on (<c>MonitorFromWindow</c>, <c>GetDpiForMonitor</c>), or 0
+    /// when it cannot be read.
+    /// </summary>
+    /// <param name="window">The window.</param>
+    /// <returns>The monitor's DPI; 96 is 100% scale.</returns>
+    int WindowDpi(nint window);
+
     /// <summary>Registers a window class (<c>RegisterClassExW</c>); Win32 copies the class name.</summary>
     /// <param name="className">The class name.</param>
     /// <param name="instance">The module instance.</param>

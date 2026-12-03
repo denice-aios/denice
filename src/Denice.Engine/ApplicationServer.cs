@@ -16,7 +16,8 @@ using Microsoft.Extensions.Primitives;
 namespace Denice.Engine;
 
 /// <summary>
-/// Serves DENICE's bundled interface from a loopback-only HTTP endpoint; one supervised attempt. Every attempt also serves
+/// Serves DENICE's bundled interface from a loopback-only HTTP endpoint, the screen's page at / and its bundled files at
+/// /screen/{name}; one supervised attempt. Every attempt also serves
 /// the session's attached WebSocket endpoints at /platform/{name}, looked up at request time, and each one's token at
 /// /platform/{name}/token for same-origin reads by the application page (no CORS headers, so no other origin can read it).
 /// </summary>
@@ -97,6 +98,7 @@ internal sealed class ApplicationServer : IRunningApplication
         builder.WebHost.ConfigureKestrel(options => options.Listen(IPAddress.Loopback, 0));
         WebApplication application = builder.Build();
         application.MapGet("/", () => Results.Content(ApplicationPage.Html, "text/html; charset=utf-8"));
+        application.MapGet(ApplicationPage.ScreenPath + "{name}", (string name) => ScreenAssets.TryFind(name, out string text, out string contentType) ? Results.Content(text, contentType) : Results.NotFound());
         application.MapGet("/health", () => Results.Text("ready"));
         application.UseWebSockets();
         CancellationToken stopping = application.Lifetime.ApplicationStopping;
