@@ -125,8 +125,11 @@ struct Install {
 
 fn fresh_install() -> Install {
     let dir = tempfile::tempdir().unwrap();
-    let home = dir.path().join("home");
-    let program = InstallLayout::new(dir.path().join("apps")).loader_program_path();
+    // The loader resolves its own path (macOS's temp folder is a link to /private/var), and a local build's versions are
+    // beside its app, so the install is made at the resolved path the loader will report.
+    let base = dir.path().canonicalize().unwrap();
+    let home = base.join("home");
+    let program = InstallLayout::new(base.join("apps")).loader_program_path();
     std::fs::create_dir_all(program.parent().unwrap()).unwrap();
     let _ = std::fs::copy(env!("CARGO_BIN_EXE_denice"), &program).unwrap();
     // The loader under test is built like this test, so it is a local build exactly when this test is.

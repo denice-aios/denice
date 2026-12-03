@@ -159,11 +159,14 @@ exit 0
     # 4. install: .NET through dotnet-install.ps1 into its default folder; the toolchains and cargo tools at their pins.
     Reset-Machine
     New-Rust
+    # The stand-in runs inside devsetup.ps1, whose own variables (e.g. its $work) hide this script's: it reads only
+    # this uniquely named one.
+    $dotnetTemplateForTest = Join-Path $work 'dotnet-template\dotnet.ps1'
     function Invoke-WebRequest([string]$Uri, [string]$OutFile) {
         if ($Uri -ne 'https://dot.net/v1/dotnet-install.ps1') { throw "unexpected download $Uri" }
         Set-Content -LiteralPath $OutFile @"
 Add-Content (Join-Path `$env:DEVSETUP_TEST_CALLS 'installers') "dotnet-install.ps1 `$(`$args -join ' ')"
-Copy-Item '$(Join-Path $work 'dotnet-template\dotnet.ps1')' (New-Item -ItemType Directory -Force (Join-Path `$env:LOCALAPPDATA 'Microsoft\dotnet'))
+Copy-Item '$dotnetTemplateForTest' (New-Item -ItemType Directory -Force (Join-Path `$env:LOCALAPPDATA 'Microsoft\dotnet'))
 New-Item -ItemType Directory -Force (Join-Path `$env:LOCALAPPDATA 'Microsoft\dotnet\sdk\$dotnetPin') | Out-Null
 "@
     }
