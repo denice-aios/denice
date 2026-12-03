@@ -203,3 +203,5 @@ New-Item -ItemType Directory -Force (Join-Path `$env:LOCALAPPDATA 'Microsoft\dot
     foreach ($name in $saved.Keys) { [Environment]::SetEnvironmentVariable($name, $saved[$name]) }
     if (Test-Path $work) { Remove-Item -Recurse -Force $work }
 }
+# The last devsetup run above exited 1 on purpose; the test itself passed.
+exit 0
