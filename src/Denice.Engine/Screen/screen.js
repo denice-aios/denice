@@ -17,7 +17,7 @@
     onDiagnostics: (open) => shell.set({ mode: open ? opensIn : 'none' }),
   });
   shell.parts.orb.set({ onRect: window.DeniceHost.orb });
-  // The browser prepares the display's drawing now, unseen, so the first press slides.
+  // The display's slide runs once now, unseen, so the browser has prepared it and the first press slides.
   shell.warmDisplay(opensIn);
   addEventListener('resize', () => shell.set({ width: innerWidth, height: innerHeight }));
 })();

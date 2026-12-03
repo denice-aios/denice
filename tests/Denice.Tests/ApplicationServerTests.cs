@@ -96,7 +96,9 @@ public sealed class ApplicationServerTests
             .And.Contain("speech: false")
             .And.Contain("hostDrawn: true")
             .And.Contain("display: { content: 'empty' }")
-            .And.Contain("onDiagnostics: (open) => shell.set({ mode: open ? 'goldenRight' : 'none' })")
+            .And.Contain("const opensIn = 'goldenRight'")
+            .And.Contain("onDiagnostics: (open) => shell.set({ mode: open ? opensIn : 'none' })")
+            .And.Contain("shell.warmDisplay(opensIn)")
             .And.Contain("onRect: window.DeniceHost.orb");
         ScreenAssets.TryFind("missing.js", out string text, out string type).Should().BeFalse();
         text.Should().BeEmpty();
