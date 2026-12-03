@@ -14,6 +14,21 @@ internal static class TraceSummary
 {
     private const double Microseconds = 1000;
 
+    private static readonly (string Thread, string Name, string Label)[] Milestones =
+    [
+        ("Compositor", "Scheduler::BeginFrame", "cc begin"),
+        ("Chrome_InProcRendererThread", "ProxyMain::BeginMainFrame", "main frame"),
+        ("Compositor", "LayerTreeHostImpl::ActivateSyncTree", "activate"),
+        ("Compositor", "ProxyImpl::ScheduledActionDraw", "cc draw"),
+        ("Compositor", "LayerTreeHostImpl::DidNotProduceFrame", "cc no frame"),
+        ("VizCompositorThread", "DisplayScheduler::OnBeginFrameDeadline", "display deadline"),
+        ("VizCompositorThread", "Display::DrawAndSwap", "display draw"),
+        ("VizCompositorThread", "Capture", "capture"),
+        ("CrBrowserMain", "CefRenderWidgetHostViewOSR::OnAcceleratedPaint", "paint to host"),
+        ("CrBrowserMain", "ThreadControllerImpl::RunTask", "browser task"),
+        ("ThreadPoolForegroundWorker", "DawnPlatformImpl::RunWorkerTask", "dawn worker"),
+    ];
+
     private static readonly string[] FrameWords = ["frame", "commit", "activat", "draw", "submit", "swap", "present", "paint", "capture", "vsync", "deadline"];
 
     /// <summary>Gets the summary lines: the slices with the most total time, the longest single slices, then the frame
@@ -52,9 +67,35 @@ internal static class TraceSummary
             yield return string.Create(CultureInfo.InvariantCulture, $"trace longest: at {(span.Start - origin) / Microseconds:F0} ms {span.Thread} {span.Name}: {span.Milliseconds!.Value:F0} ms");
         }
 
-        foreach (string line in FrameLines(spans, slices))
+        foreach (string line in FrameLines(spans, slices).Concat(TimelineLines(spans, origin)))
         {
             yield return line;
+        }
+    }
+
+    /// <summary>Gets one line per begin frame Chromium's display compositor received: when it came, and how long after
+    /// it each step of that frame happened (the compositor's begin frame, the page's main frame, activation, draw or
+    /// no frame, the display's deadline and draw, the capture, the paint handed to the host, and the browser's main
+    /// thread running tasks, which it does only inside the host's pump).</summary>
+    private static IEnumerable<string> TimelineLines(Span[] spans, double origin)
+    {
+        const int Frames = 60;
+        double[] begins = [.. spans
+            .Where(span => span.Thread.StartsWith("VizCompositor", StringComparison.Ordinal) && string.Equals(span.Name, "ExternalBeginFrameSource::OnBeginFrame", StringComparison.Ordinal))
+            .Select(span => span.Start)
+            .Order()];
+        Span[] steps = [.. spans.Where(span => Milestones.Any(step => span.Thread.StartsWith(step.Thread, StringComparison.Ordinal) && string.Equals(span.Name, step.Name, StringComparison.Ordinal))).OrderBy(span => span.Start)];
+        for (int frame = 0; frame < Math.Min(begins.Length, Frames); frame++)
+        {
+            double start = begins[frame];
+            bool last = frame + 1 == begins.Length;
+            double end = last ? double.MaxValue : begins[frame + 1];
+            IEnumerable<string> marks = steps
+                .Where(span => span.Start >= start && span.Start < end)
+                .GroupBy(span => Milestones.First(step => span.Thread.StartsWith(step.Thread, StringComparison.Ordinal) && string.Equals(span.Name, step.Name, StringComparison.Ordinal)).Label, StringComparer.Ordinal)
+                .Select(group => string.Create(CultureInfo.InvariantCulture, $"{group.Key} +{(group.Min(span => span.Start) - start) / Microseconds:F0}{(group.Count() > 1 ? "x" + group.Count().ToString(CultureInfo.InvariantCulture) : string.Empty)}"));
+            string next = last ? "last" : string.Create(CultureInfo.InvariantCulture, $"next +{(end - start) / Microseconds:F0}");
+            yield return string.Create(CultureInfo.InvariantCulture, $"trace frame at {(start - origin) / Microseconds:F0} ms: {string.Join(", ", marks)}; {next}");
         }
     }
 
