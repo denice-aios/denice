@@ -54,6 +54,10 @@ internal sealed class CefChromiumRuntime : IChromiumRuntime
         var window = CefWindowInfo.Create();
         window.SetAsWindowless(nint.Zero, true);
         window.SharedTextureEnabled = true;
+
+        // The desktop's frame clock asks for every frame (IBrowserView.BeginFrame), so the page's animations advance on
+        // the same ticks the window presents and the page reports its orb slot.
+        window.ExternalBeginFrameEnabled = true;
         window.RuntimeStyle = CefRuntimeStyle.Alloy;
         var settings = new CefBrowserSettings
         {
@@ -115,6 +119,8 @@ internal sealed class CefChromiumRuntime : IChromiumRuntime
         public void LoadUrl(string url) => browser.GetMainFrame().LoadUrl(url);
 
         public void WasResized() => browser.GetHost().WasResized();
+
+        public void BeginFrame() => browser.GetHost().SendExternalBeginFrame();
 
         public void Close() => browser.GetHost().CloseBrowser(true);
 

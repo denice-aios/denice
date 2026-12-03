@@ -88,6 +88,15 @@ internal sealed class CefPlatformBrowser : IPlatformBrowser
     }
 
     /// <inheritdoc />
+    public void BeginFrame()
+    {
+        if (!_state.Closing)
+        {
+            _state.Browser?.BeginFrame();
+        }
+    }
+
+    /// <inheritdoc />
     public void Navigate(Uri url)
     {
         ArgumentNullException.ThrowIfNull(url);

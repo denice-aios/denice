@@ -255,7 +255,7 @@ internal static class AudioProofDriver
             {
                 try
                 {
-                    _browser.Pump();
+                    _browser.PumpAndBeginFrame();
                 }
                 catch (InvalidOperationException error) when (error.Message.Contains("CPU pixels", StringComparison.Ordinal))
                 {

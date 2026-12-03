@@ -12,6 +12,12 @@ internal interface IBrowserView : IDisposable
     /// <summary>Tells CEF the viewport changed; CEF reads the new size back from the state.</summary>
     void WasResized();
 
+    /// <summary>
+    /// Asks Chromium for its next frame: the page's animations and requestAnimationFrame advance one step and a changed
+    /// picture is painted. Chromium draws no frame it was not asked for (external begin frames).
+    /// </summary>
+    void BeginFrame();
+
     /// <summary>Begins closing the browser, forcing it closed.</summary>
     void Close();
 

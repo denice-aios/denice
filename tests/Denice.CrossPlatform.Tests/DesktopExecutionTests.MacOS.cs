@@ -547,7 +547,7 @@ public sealed class DesktopExecutionTests(ITestOutputHelper output)
         bool sawReady = false;
         while (services.Clock.GetElapsedTime(start).TotalSeconds < 15)
         {
-            browser.Pump();
+            browser.PumpAndBeginFrame();
             if (!sawFrame && frameStats.Frames > 0)
             {
                 sawFrame = true;

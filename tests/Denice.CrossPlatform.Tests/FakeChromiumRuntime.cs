@@ -76,6 +76,8 @@ internal sealed class FakeChromiumRuntime : IChromiumRuntime
 
         public void WasResized() => events.Add("resized");
 
+        public void BeginFrame() => events.Add("begin frame");
+
         public void Close() => events.Add("close");
 
         public void MouseMove(int x, int y, bool leave) => events.Add($"move {x},{y} {leave}");
