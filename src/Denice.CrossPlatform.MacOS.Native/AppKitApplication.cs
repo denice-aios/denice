@@ -14,6 +14,10 @@ internal sealed unsafe class AppKitApplication : IAppKitApplication
 {
     private const string AppKit = "/System/Library/Frameworks/AppKit.framework/AppKit";
     private const string ClassName = "DeniceApplication";
+
+    // NSActivityOptions: NSActivityUserInitiatedAllowingIdleSystemSleep (0x00EFFFFF) | NSActivityLatencyCritical
+    // (0xFF00000000), from Foundation's NSProcessInfo.h.
+    private const long TimelyActivityOptions = 0x00EFFFFFL | 0xFF00000000L;
     private static readonly IObjectiveCRuntime Runtime = ObjectiveCRuntime.Shared;
     private static bool handlingEvent;
     private static bool quit;
@@ -46,6 +50,16 @@ internal sealed unsafe class AppKitApplication : IAppKitApplication
 
     /// <inheritdoc />
     public void UpdateWindows() => Runtime.Call(_application, "updateWindows");
+
+    /// <inheritdoc />
+    public IDisposable BeginTimelyActivity(string reason)
+    {
+        nint processInfo = Runtime.Call(Runtime.Class("NSProcessInfo"), "processInfo");
+        nint activity = Runtime.Send(processInfo, Runtime.Selector("beginActivityWithOptions:reason:"), unchecked((nint)TimelyActivityOptions), Runtime.NewString(reason));
+
+        // The returned activity is not owned by the caller; it is retained until it ends.
+        return new Activity(processInfo, Runtime.Call(activity, "retain"));
+    }
 
     /// <summary>Registers the Cocoa application subclass and starts the main application; once per process, on the main thread.</summary>
     /// <returns>The application, as its interface.</returns>
@@ -104,5 +118,21 @@ internal sealed unsafe class AppKitApplication : IAppKitApplication
         handlingEvent = true;
         Runtime.SendSuper(self, Runtime.Class("NSApplication"), command, evt);
         handlingEvent = previous;
+    }
+
+    /// <summary>One running <c>NSProcessInfo</c> activity, ended once on disposal.</summary>
+    private sealed class Activity(nint processInfo, nint activity) : IDisposable
+    {
+        private nint _activity = activity;
+
+        public void Dispose()
+        {
+            nint ending = Interlocked.Exchange(ref _activity, 0);
+            if (ending != 0)
+            {
+                _ = Runtime.Call(processInfo, "endActivity:", ending);
+                Runtime.Release(ending);
+            }
+        }
     }
 }
