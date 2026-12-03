@@ -508,9 +508,6 @@
    *  hostDrawn true = the host draws the scene and the orb under the page (the app): no scene stand-in, the Orb draws
    *  nothing and the shell is transparent.
    *  Returns { el, set(props), geometry, parts: { orb, speech, diagnostics, display, rightBar } }. */
-  // warmDisplay: the synchronous start plus three animation frames, so the display is drawn in two frames and the
-  // first of them has finished drawing before the display leaves (the second cannot commit until the first is drawn).
-  const WARM_FRAMES = 4;
   function mountShell(host, props) {
     const p = Object.assign({ mode: 'none', width: 1280, height: 800, display: {}, speech: {}, labels: false, onDiagnostics: null, hostDrawn: false }, props);
     const hasSpeech = p.speech !== false;
@@ -536,8 +533,9 @@
     const shell = { el, props: p, parts: { orb, speech, diagnostics, display, rightBar }, geometry: null };
     const place = (node, r) => { node.style.left = r.x + 'px'; node.style.top = r.y + 'px'; node.style.width = r.width + 'px'; node.style.height = r.height + 'px'; };
     const label = (k, r, text) => { const n = labels[k]; n.hidden = !r; if (r) { n.style.left = (r.x + 4) + 'px'; n.style.top = (r.y + 4) + 'px'; n.textContent = text; } };
-    let first = true, lastDisplay = null;
+    let first = true, lastDisplay = null, warm = null;
     shell.set = (np) => {
+      if (warm) warm.stop();
       if (np.display) np = Object.assign({}, np, { display: Object.assign({}, p.display, np.display) });
       Object.assign(p, np);
       const g = layout.compute(p.mode, p.width, p.height, { speech: hasSpeech }); shell.geometry = g;
@@ -569,25 +567,39 @@
       first = false;
       return shell;
     };
-    /** warmDisplay(mode): draws the display once, where it opens in `mode`, at an opacity no pixel shows, so the browser
-     *  prepares its drawing (shaders) before the first open and the first open slides like every other. It stays for
-     *  WARM_FRAMES. The display stays away, hidden from reading and focus, throughout. */
+    /** warmDisplay(mode): runs the display's real open-and-close slide once, where it opens in `mode`, inside a region
+     *  at an opacity no pixel shows, so the browser prepares everything the slide draws before the first press and the
+     *  first press slides like every other. The orb does not move and the display stays hidden from reading and focus.
+     *  Under reduced motion nothing slides, so it waits until motion is allowed. Any set() ends it at once. Progress is
+     *  on the shell element as data-warm: waiting, running, done. */
     shell.warmDisplay = (mode) => {
       const g = layout.compute(mode, p.width, p.height, { speech: hasSpeech });
       if (!g.display) return shell;
-      lastDisplay = g.display;
-      first = true;
-      shell.set({});
-      display.el.classList.add('is-warming');
-      let left = WARM_FRAMES;
-      (function wait() {
-        if (--left > 0) { requestAnimationFrame(wait); return; }
-        // Back to away without the slide: no transition while the class goes, then the display's own transition again.
-        display.el.style.transition = 'none';
-        display.el.classList.remove('is-warming');
-        void display.el.offsetWidth;
-        display.el.style.transition = '';
-      })();
+      const region = regions.display, motion = matchMedia('(prefers-reduced-motion: reduce)');
+      const move = (away) => display.set(Object.assign({}, p.display, { away, awayDistance: p.width - g.display.x + 24 }));
+      // Each step waits for the display's own slide to end (its transform transition), or for it to be cut short.
+      const slid = (next) => {
+        const end = (e) => { if (e.target !== display.el || e.propertyName !== 'transform') return; display.el.removeEventListener('transitionend', end); display.el.removeEventListener('transitioncancel', end); next(); };
+        display.el.addEventListener('transitionend', end); display.el.addEventListener('transitioncancel', end);
+      };
+      const finish = () => {
+        warm = null; motion.removeEventListener('change', start);
+        region.classList.remove('is-warming'); region.inert = false; region.removeAttribute('aria-hidden');
+        el.dataset.warm = 'done';
+      };
+      const start = () => {
+        if (!warm || motion.matches || reducedMotion(el)) return;
+        motion.removeEventListener('change', start);
+        el.dataset.warm = 'running';
+        lastDisplay = g.display; first = true; warm = null; shell.set({}); warm = { stop: finish };
+        region.classList.add('is-warming'); region.inert = true; region.setAttribute('aria-hidden', 'true');
+        // One frame drawn away first, so the open is a slide and not a jump.
+        requestAnimationFrame(() => { if (!warm) return; move(false); slid(() => { if (!warm) return; move(true); slid(() => { if (warm) finish(); }); }); });
+      };
+      warm = { stop: finish };
+      el.dataset.warm = 'waiting';
+      motion.addEventListener('change', start);
+      start();
       return shell;
     };
     // Scene placeholder for the design pages: a dark field (the host draws the real GPU scene).

@@ -305,10 +305,10 @@
   transition: transform var(--dn-motion-display) var(--dn-ease-standard), opacity var(--dn-motion-display);
 }
 .dn-display.is-away { transform: translateX(var(--dn-away-x, 130%)); opacity: 0; pointer-events: none; }
-/* Warming (LayoutShell.warmDisplay): the display drawn once where it opens, so the browser prepares its drawing before
-   the first open. 0.001 is above the opacity under which Blink skips painting (0.0004) and below one level in 255, so
-   every pixel it adds rounds to nothing. */
-.dn-display.is-warming { transform: none; opacity: 0.001; transition: none; }
+/* Warming (LayoutShell.warmDisplay): the display's real slide run once inside its region at startup, so the browser
+   prepares its drawing before the first press. 0.001 is above the opacity under which Blink skips painting (0.0004)
+   and below one level in 255, so every pixel it adds rounds to nothing. */
+.dn-region.is-warming { opacity: 0.001; }
 .dn-browser {
   flex: 1; min-height: 0; display: flex; flex-direction: column; border: 1px solid var(--dn-edge); border-radius: var(--dn-radius-s);
   overflow: hidden; color-scheme: light dark; color: CanvasText; background: color-mix(in srgb, Canvas 62%, transparent);

@@ -25,7 +25,7 @@ internal static class ScreenSlice
     internal const int DebugPort = 9227;
 
     /// <summary>The run's length from the first application page: None, Golden Right, then None again.</summary>
-    internal const double RunSeconds = 12;
+    internal const double RunSeconds = 14;
 
     private const string Diagnostics = "document.querySelector('button[aria-label=\"Diagnostics\"]')";
 
@@ -34,7 +34,8 @@ internal static class ScreenSlice
         + " if (!b || !d || !o) return null; const r = b.getBoundingClientRect(), dr = d.getBoundingClientRect(), orb = o.getBoundingClientRect();"
         + " return { pressed: b.getAttribute('aria-pressed'), away: d.classList.contains('is-away'), button: { x: r.left + r.width / 2, y: r.top + r.height / 2 },"
         + " display: { x: dr.left, width: dr.width }, orb: { x: orb.left, size: orb.width }, width: innerWidth,"
-        + " speech: document.querySelectorAll('[data-region=\"speech\"]').length, reduce: matchMedia('(prefers-reduced-motion: reduce)').matches }; })()";
+        + " speech: document.querySelectorAll('[data-region=\"speech\"]').length, reduce: matchMedia('(prefers-reduced-motion: reduce)').matches,"
+        + " warm: document.querySelector('.dn-shell').dataset.warm }; })()";
 
     /// <summary>
     /// Starts sampling the move on every animation frame: milliseconds since the start, the orb slot's left edge and the
@@ -206,7 +207,10 @@ internal static class ScreenSlice
             _ = await session.SendAsync("Emulation.setEmulatedMedia", new JsonObject { ["features"] = new JsonArray(feature) }, Step).ConfigureAwait(false);
         }
 
-        await Task.Delay(TimeSpan.FromSeconds(1.5), clock, stop).ConfigureAwait(false);
+        // The screen runs the display's slide once, hidden, as soon as motion is allowed; the presses come after it.
+        long warming = clock.GetTimestamp();
+        string warm = await WaitForWarmAsync(session, clock, stop).ConfigureAwait(false);
+        stage(string.Create(CultureInfo.InvariantCulture, $"warm-up {warm} after {clock.GetElapsedTime(warming).TotalMilliseconds:F0} ms"));
 
         // Chromium's own trace of both moves, summarized into the log: where its threads spent the time between frames, and
         // how many of the frames the host asked for reached each step of Chromium's frame pipeline, up to the capture
@@ -255,6 +259,23 @@ internal static class ScreenSlice
             if (JsonNode.Parse(value) is JsonObject state && state["orb"]?["size"] is { } size && (double)size > 0)
             {
                 return state;
+            }
+
+            await Task.Delay(TimeSpan.FromMilliseconds(100), clock, stop).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>Waits until the screen's hidden warm-up slide is done, or for <see cref="Step"/>.</summary>
+    /// <returns>The warm-up's last state.</returns>
+    private static async Task<string> WaitForWarmAsync(DevToolsSession session, TimeProvider clock, CancellationToken stop)
+    {
+        long start = clock.GetTimestamp();
+        while (true)
+        {
+            string warm = (string?)(await ReadStateAsync(session).ConfigureAwait(false))["warm"] ?? "missing";
+            if (string.Equals(warm, "done", StringComparison.Ordinal) || clock.GetElapsedTime(start) > Step)
+            {
+                return warm;
             }
 
             await Task.Delay(TimeSpan.FromMilliseconds(100), clock, stop).ConfigureAwait(false);
