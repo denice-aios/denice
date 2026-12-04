@@ -19,6 +19,7 @@ internal sealed class ApplicationPageFollower
     private static readonly TimeSpan LongestPageRetry = TimeSpan.FromSeconds(5);
     private readonly IApplicationSession _session;
     private readonly IPlatformBrowser _browser;
+    private readonly IStartupTimeline _startup;
     private readonly TimeProvider _clock;
     private readonly long _created;
     private long _lastPoll = long.MinValue;
@@ -34,11 +35,13 @@ internal sealed class ApplicationPageFollower
     /// <summary>Initializes a new instance of the <see cref="ApplicationPageFollower"/> class.</summary>
     /// <param name="session">The application session.</param>
     /// <param name="browser">The browser, started on <see cref="IApplicationSession.StartupPage"/>.</param>
+    /// <param name="startup">The start's timeline, which records ready and each fallback to the startup page.</param>
     /// <param name="clock">The host clock.</param>
-    internal ApplicationPageFollower(IApplicationSession session, IPlatformBrowser browser, TimeProvider clock)
+    internal ApplicationPageFollower(IApplicationSession session, IPlatformBrowser browser, IStartupTimeline startup, TimeProvider clock)
     {
         _session = session ?? throw new ArgumentNullException(nameof(session));
         _browser = browser ?? throw new ArgumentNullException(nameof(browser));
+        _startup = startup ?? throw new ArgumentNullException(nameof(startup));
         _clock = clock ?? throw new ArgumentNullException(nameof(clock));
         _created = clock.GetTimestamp();
         _navigated = _created;
@@ -82,6 +85,11 @@ internal sealed class ApplicationPageFollower
         ApplicationPageState state = _session.State;
         if (state.Address is null)
         {
+            if (state.Error is not null)
+            {
+                _startup.FellBack();
+            }
+
             ShowStartupPage(state.Error ?? StartingStatus, now);
         }
         else if (state.Revision != _applicationRevision || (!_onApplication && _retryAt >= 0 && now >= _retryAt))
@@ -138,6 +146,7 @@ internal sealed class ApplicationPageFollower
             _awaitingLoad = false;
             _pageRetry = FirstPageRetry;
             FirstApplicationReady ??= now;
+            _startup.Ready();
             return;
         }
 
@@ -151,6 +160,7 @@ internal sealed class ApplicationPageFollower
         if (failure is not null)
         {
             // Back to the startup page; the same ready revision is retried after the back-off.
+            _startup.FellBack();
             ShowStartupPage(failure, now);
             _retryAt = now + (long)(_pageRetry.TotalSeconds * _clock.TimestampFrequency);
             _pageRetry = TimeSpan.FromTicks(Math.Min(_pageRetry.Ticks * 2, LongestPageRetry.Ticks));

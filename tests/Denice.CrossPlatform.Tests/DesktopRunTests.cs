@@ -6,6 +6,7 @@ using Denice.Desktop;
 using Denice.Desktop.Browser;
 using Denice.Desktop.Frames;
 using Denice.Desktop.Recording;
+using Denice.Engine;
 using Denice.TestHelpers;
 using FluentAssertions;
 using SkiaSharp;
@@ -30,10 +31,13 @@ public sealed class DesktopRunTests : IDisposable
     private readonly FakeDesktopHost _host = new();
     private readonly IPlatformDesktop _desktop;
     private readonly IApplicationSession _session = FixedApplicationSession.Create(StartupPage);
+    private readonly List<string> _startupLines = [];
+    private readonly IStartupTimeline _startup;
 
     public DesktopRunTests()
     {
         _desktop = DesktopRun.Create(_host);
+        _startup = StartupTimeline.Create(_clock, _clock.GetTimestamp(), _startupLines.Add);
         _host.Script.ClosesAfterPumps = 1;
     }
 
@@ -68,13 +72,15 @@ public sealed class DesktopRunTests : IDisposable
         _session.Stopped.IsCompleted.Should().BeTrue("the session stops before the browser closes");
         _host.Encoder.Calls.Should().Contain("end video");
         _desktop.LastRecordingError.Should().BeNull();
+        _startupLines.Should().HaveCount(2, "the start writes main and the first presented frame once each, and is not ready");
+        _startupLines[1].Should().StartWith("startup event=first-frame ms=");
     }
 
     [Fact]
     public void AFrameIsRenderedOncePerSixtyHertzSlot()
     {
         FrameStatistics statistics = FrameStatistics.Create();
-        using DesktopFrames frames = DesktopFrames.Create(_host.Window, RecordingPipeline.Create(), statistics, _clock);
+        using DesktopFrames frames = DesktopFrames.Create(_host.Window, RecordingPipeline.Create(), statistics, _startup, _clock);
 
         frames.Start(encoders: null);
         _host.Window.Presented.Should().HaveCount(1, "starting renders the first frame");
@@ -151,6 +157,8 @@ public sealed class DesktopRunTests : IDisposable
         run.Should().Throw<InvalidOperationException>().WithMessage("no GPU");
         _host.Events.Should().Equal("window open 1024x768", "speech stop", "audio release");
         _desktop.LastFrameStatistics.Should().StartWith("Renderer: none. Rendered 0 frames;");
+        _startupLines.Should().HaveCount(2, "a run that cannot open its window fails before any frame");
+        _startupLines[1].Should().StartWith("startup event=failed ms=");
     }
 
     [Fact]
@@ -230,7 +238,7 @@ public sealed class DesktopRunTests : IDisposable
     [Fact]
     public void ImportedLayersAndAShownPopupReachTheLayout()
     {
-        using DesktopFrames frames = DesktopFrames.Create(_host.Window, RecordingPipeline.Create(), FrameStatistics.Create(), _clock);
+        using DesktopFrames frames = DesktopFrames.Create(_host.Window, RecordingPipeline.Create(), FrameStatistics.Create(), _startup, _clock);
         frames.Start(encoders: null);
         frames.HasPage.Should().BeFalse();
 
@@ -261,7 +269,7 @@ public sealed class DesktopRunTests : IDisposable
     {
         _host.Window.PixelSize = new SKSizeI(pixelWidth, pixelHeight);
         _host.Window.PointSize = new SKSizeI(pointWidth, pointHeight);
-        using DesktopFrames frames = DesktopFrames.Create(_host.Window, RecordingPipeline.Create(), FrameStatistics.Create(), _clock);
+        using DesktopFrames frames = DesktopFrames.Create(_host.Window, RecordingPipeline.Create(), FrameStatistics.Create(), _startup, _clock);
 
         frames.Start(encoders: null);
 
@@ -304,7 +312,7 @@ public sealed class DesktopRunTests : IDisposable
     public void AWindowWithNoVisibleAreaRendersNothingAndKeepsItsSlot()
     {
         _host.Window.PixelSize = SKSizeI.Empty;
-        using DesktopFrames frames = DesktopFrames.Create(_host.Window, RecordingPipeline.Create(), FrameStatistics.Create(), _clock);
+        using DesktopFrames frames = DesktopFrames.Create(_host.Window, RecordingPipeline.Create(), FrameStatistics.Create(), _startup, _clock);
         frames.Start(encoders: null);
         _host.Window.Presented.Should().BeEmpty();
 
@@ -317,7 +325,7 @@ public sealed class DesktopRunTests : IDisposable
     [Fact]
     public void TheOrbsParticleSpriteIsDrawnOnTheWindowsGpuAndReleasedWithTheFrames()
     {
-        DesktopFrames frames = DesktopFrames.Create(_host.Window, RecordingPipeline.Create(), FrameStatistics.Create(), _clock);
+        DesktopFrames frames = DesktopFrames.Create(_host.Window, RecordingPipeline.Create(), FrameStatistics.Create(), _startup, _clock);
 
         frames.Dispose();
 
@@ -449,5 +457,5 @@ public sealed class DesktopRunTests : IDisposable
     }
 
     private int Run(string? recordingPath) =>
-        _desktop.Run(_session, recordingPath, durationSeconds: null, _clock, "cache", 0, TimeSpan.FromSeconds(10));
+        _desktop.Run(_session, _startup, recordingPath, durationSeconds: null, _clock, "cache", 0, TimeSpan.FromSeconds(10));
 }

@@ -33,6 +33,12 @@ public sealed class FakeDesktop : IPlatformDesktop
     /// <returns>The fake desktop capability.</returns>
     public static IPlatformDesktop Create(int exit, string? recordingError, string? audioError = null) => new FakeDesktop(exit, recordingError, audioError);
 
+    /// <summary>Reports the screen ready on the start's timeline at once, then returns the selected outcome.</summary>
     /// <inheritdoc />
-    public int Run(IApplicationSession application, string? recordingPath, double? durationSeconds, TimeProvider clock, string browserCachePath, int browserDebugPort, TimeSpan browserGpuCopyTimeout) => exit;
+    public int Run(IApplicationSession application, IStartupTimeline startup, string? recordingPath, double? durationSeconds, TimeProvider clock, string browserCachePath, int browserDebugPort, TimeSpan browserGpuCopyTimeout)
+    {
+        ArgumentNullException.ThrowIfNull(startup);
+        startup.Ready();
+        return exit;
+    }
 }

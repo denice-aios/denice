@@ -45,9 +45,10 @@ internal sealed class DesktopRun : IPlatformDesktop, IPlatformBrowserFrameSink, 
     private IPlatformBrowser Browser => _host.Browser;
 
     /// <inheritdoc />
-    public int Run(IApplicationSession application, string? recordingPath, double? durationSeconds, TimeProvider clock, string browserCachePath, int browserDebugPort, TimeSpan browserGpuCopyTimeout)
+    public int Run(IApplicationSession application, IStartupTimeline startup, string? recordingPath, double? durationSeconds, TimeProvider clock, string browserCachePath, int browserDebugPort, TimeSpan browserGpuCopyTimeout)
     {
         ArgumentNullException.ThrowIfNull(application);
+        ArgumentNullException.ThrowIfNull(startup);
         ArgumentNullException.ThrowIfNull(clock);
         if (_window is not null)
         {
@@ -58,13 +59,14 @@ internal sealed class DesktopRun : IPlatformDesktop, IPlatformBrowserFrameSink, 
         _graphics.Reset();
         _statistics.Reset();
         bool browserStartAttempted = false;
+        bool completed = false;
         int exitCode;
         try
         {
             IDesktopWindow window = _host.OpenWindow(OrbScene.Width, OrbScene.Height, _graphics, browserGpuCopyTimeout, clock);
             _window = window;
             _statistics.Renderer = window.Renderer;
-            _frames = DesktopFrames.Create(window, _recording, _statistics, clock);
+            _frames = DesktopFrames.Create(window, _recording, _statistics, startup, clock);
             StartFrames(window, _frames, recordingPath, clock);
 
             // The browser's audio output plays before CEF loads, so Chromium's first stream is pulled from its first sample.
@@ -78,15 +80,22 @@ internal sealed class DesktopRun : IPlatformDesktop, IPlatformBrowserFrameSink, 
             browserStartAttempted = true;
             _viewport = window.PointSize;
             Browser.Start(application.StartupPage, _viewport.Width, _viewport.Height, this, this, browserCachePath, browserDebugPort);
-            RunFrames(window, _frames, new ApplicationPageFollower(application, Browser, clock), durationSeconds, clock);
+            RunFrames(window, _frames, new ApplicationPageFollower(application, Browser, startup, clock), durationSeconds, clock);
 
             // Stop the session before the browser closes, so no retry navigates after close. The run's frames have ended:
             // the recording takes no more audio, and one with no video frame failed to start.
             application.RequestStop();
             _recording.StopIntake();
+            completed = true;
         }
         finally
         {
+            // A run that threw failed; the start's timeline ignores it once the start is over.
+            if (!completed)
+            {
+                startup.Failed();
+            }
+
             application.RequestStop();
             CloseBrowserAndFinishRecording(browserStartAttempted, clock);
 

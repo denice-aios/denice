@@ -71,10 +71,13 @@ internal sealed class Program
     {
         ArgumentNullException.ThrowIfNull(services);
 
+        // The start's time zero: the desktop's startup timeline counts from here, where .NET's Main has handed over.
+        long started = services.Clock.GetTimestamp();
+
         // Started by the loader: record that this version started, so the loader keeps it and removes older ones.
         LoaderHandshake.Read(services)?.RecordStarted();
 
-        RootCommand root = BuildRootCommand(services);
+        RootCommand root = BuildRootCommand(services, started);
         foreach (LongRunningCommand longRunning in _longRunningCommands)
         {
             root.Subcommands.Add(longRunning.Command);
@@ -124,13 +127,13 @@ internal sealed class Program
         return new Program(args).Run(SystemServices.Create());
     }
 
-    private static RootCommand BuildRootCommand(ISystemServices services)
+    private static RootCommand BuildRootCommand(ISystemServices services, long started)
     {
         var root = new RootCommand("Denice.");
         root.Subcommands.Add(BuildVersionCommand(services));
         root.Subcommands.Add(BuildSettingsCommand(services));
         root.Subcommands.Add(BuildUpdateCommand(services));
-        root.Subcommands.Add(BuildDesktopCommand(services));
+        root.Subcommands.Add(BuildDesktopCommand(services, started));
         return root;
     }
 
@@ -138,12 +141,12 @@ internal sealed class Program
     /// Runs the desktop on the session, then stops the session on every path and waits up to ten seconds for its
     /// server to be released; a teardown failure or timeout is reported and makes the exit nonzero.
     /// </summary>
-    private static int RunDesktop(ISystemServices services, IApplicationSession application, SettingsFile settings, string? recordingPath, double? seconds)
+    private static int RunDesktop(ISystemServices services, IApplicationSession application, IStartupTimeline startup, SettingsFile settings, string? recordingPath, double? seconds)
     {
         int result = 1;
         try
         {
-            result = services.Platform.Desktop.Run(application, recordingPath, seconds, services.Clock, settings.ReadBrowserCachePath(), settings.ReadBrowserDebugPort(), settings.ReadBrowserGpuCopyTimeout());
+            result = services.Platform.Desktop.Run(application, startup, recordingPath, seconds, services.Clock, settings.ReadBrowserCachePath(), settings.ReadBrowserDebugPort(), settings.ReadBrowserGpuCopyTimeout());
         }
         finally
         {
@@ -164,7 +167,7 @@ internal sealed class Program
         return result;
     }
 
-    private static Command BuildDesktopCommand(ISystemServices services)
+    private static Command BuildDesktopCommand(ISystemServices services, long started)
     {
         var command = new Command("gui", "Open the DENICE desktop.");
         var record = new Option<string?>("--record") { Description = "Record the complete window to a new MP4 file." };
@@ -180,6 +183,8 @@ internal sealed class Program
                 return 1;
             }
 
+            // The start's timeline writes its lines to the run output, from main (zero) to the screen's ready.
+            IStartupTimeline startup = StartupTimeline.Create(services.Clock, started, services.Console.WriteLine);
             try
             {
                 var settings = new SettingsFile(services);
@@ -188,7 +193,7 @@ internal sealed class Program
                     address => services.Console.WriteLine($"DENICE interface: {address}"),
                     services.Console.ErrorWriteLine);
                 using var release = application as IDisposable;
-                int result = RunDesktop(services, application, settings, parse.GetValue(record), seconds);
+                int result = RunDesktop(services, application, startup, settings, parse.GetValue(record), seconds);
                 services.Console.WriteLine(services.Platform.Desktop.LastFrameStatistics);
                 if (services.Platform.Desktop.LastRecordingError is { } recordingError)
                 {
@@ -206,6 +211,7 @@ internal sealed class Program
             }
             catch (Exception exception) when (exception is not OutOfMemoryException)
             {
+                startup.Failed();
                 services.Console.ErrorWriteLine($"DENICE could not start: {exception.Message}");
                 return 1;
             }

@@ -19,6 +19,7 @@ public interface IPlatformDesktop
 
     /// <summary>Runs the desktop on the calling application main thread until its window closes.</summary>
     /// <param name="application">The supervised application server; the desktop shows its startup page, then follows its state.</param>
+    /// <param name="startup">The start's timeline: the run records its first frame, ready, a fallback and a failure.</param>
     /// <param name="recordingPath">The optional MP4 destination, which must not already exist.</param>
     /// <param name="durationSeconds">An optional duration, counted from the first application page, after which to close and finalize recording.</param>
     /// <param name="clock">The host clock used for frame scheduling and bounded waits.</param>
@@ -26,5 +27,5 @@ public interface IPlatformDesktop
     /// <param name="browserDebugPort">The optional localhost debugging port, or zero.</param>
     /// <param name="browserGpuCopyTimeout">How long a borrowed browser GPU copy may stay pending (setting browser.gpuCopyTimeoutSeconds).</param>
     /// <returns>Zero on normal exit; nonzero if startup fails.</returns>
-    int Run(IApplicationSession application, string? recordingPath, double? durationSeconds, TimeProvider clock, string browserCachePath, int browserDebugPort, TimeSpan browserGpuCopyTimeout);
+    int Run(IApplicationSession application, IStartupTimeline startup, string? recordingPath, double? durationSeconds, TimeProvider clock, string browserCachePath, int browserDebugPort, TimeSpan browserGpuCopyTimeout);
 }
