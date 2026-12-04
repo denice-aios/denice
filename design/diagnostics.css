@@ -12,13 +12,14 @@
 
 /* ── HeadCard: the OS card and the CPU card (one component) ──
    Compact (the OS card's D, decided by Tim 2026-12-03): JARVIS .compact-tile on the 8-point grid, 76 -> 80 tall,
-   radius 16, padding 8 12; logo 56, gap 8; line 1 24, line 2 20, centred beside the logo.
+   radius 16, padding 8; logo 40, gap 8; line 1 24, line 2 20, centred beside the logo. Logo 40 and padding 8 so every
+   line fits the right bar at 256 (1280 x 800) as well as 288 (style guide: "Content fits its space").
    Golden (the OS card's A, decided by Tim 2026-12-03): padding 16; logo 80, gap 16; line 1 32, lines 2 and 3 24; 112 tall. */
-.dn-dg-head { position: relative; flex: none; min-width: 0; display: grid; grid-template-columns: 56px minmax(0, 1fr); align-items: center;
-  column-gap: var(--dn-space-2); height: 80px; padding: var(--dn-space-2) var(--dn-space-3);
+.dn-dg-head { position: relative; flex: none; min-width: 0; display: grid; grid-template-columns: 40px minmax(0, 1fr); align-items: center;
+  column-gap: var(--dn-space-2); height: 80px; padding: var(--dn-space-2);
   border: 1px solid var(--dn-divider); border-radius: 16px; font-family: var(--dn-font); color: var(--dn-text); }
 .dn-dg-head-logo { display: flex; align-items: center; justify-content: center; color: var(--dn-accent); }
-.dn-dg-head-logo img, .dn-dg-head-logo svg { width: 56px; height: 56px; display: block; object-fit: contain; }
+.dn-dg-head-logo img, .dn-dg-head-logo svg { width: 40px; height: 40px; display: block; object-fit: contain; }
 .dn-dg-head-logo svg { fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
 .dn-dg-head-text { min-width: 0; display: flex; flex-direction: column; }
 .dn-dg-head-text > * { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

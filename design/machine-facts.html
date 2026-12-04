@@ -15,6 +15,7 @@
   <p class="pg-lede">What <code>IMachineFacts</code> knows on each system. Hover or click a chip for where it is read from.</p>
 
   <p class="pg-decided"><b>Decided by Tim, 2026-12-04:</b> the recommended first round (<span class="mf-first">1st</span>) is what <code>IMachineFacts</code> starts with. Tim: "Recommended first round: Yes, approve the first round" Comment: "Make sure a "formula" is applied to the ones in rad (liek Release name, or Windows Version Brand).  For ones we can't compute, unknown is okay but ones we can make sure we do what we can... IN a reusable and maintainable way."</p>
+  <p class="pg-decided"><b>Dropped by Tim, 2026-12-04: base speed.</b> It is out of the first round, off the CPU card in every view, and its formula is removed; the speed rows stay in the fact list below as what each system offers. Tim: "We don't need all of this and if speed is not consistent it has no value.  DROP it and supply only the one we can get reliably.  CAN WE get any reliably?"</p>
 
   <label class="pg-check mf-toggle"><input type="checkbox" id="firstOnly" checked> <b>Show recommended first round</b> <span class="pg-soft" id="firstCount"></span></label>
   <ul class="mf-legend" id="legend"></ul>
@@ -162,7 +163,7 @@
   const FIRST = {
     os: { 'Type': ['os', 'today'], 'Brand': ['os'], 'Release name': ['os'], 'Version number': ['os', 'proven'], 'Build': ['os'], 'Kernel': ['os', 'proven'] },
     cpu: { 'Machine architecture': ['cpu', 'proven'], 'Denice\'s architecture': ['cpu', 'today'], 'Manufacturer, raw': ['cpu'], 'Manufacturer, cleaned': ['cpu'],
-      'Chip': ['cpu', 'proven'], 'Base speed': ['cpu'], 'Physical cores': ['cpu'], 'Logical threads': ['cpu', 'proven'], 'Performance / efficiency cores': ['cpu'] },
+      'Chip': ['cpu', 'proven'], 'Physical cores': ['cpu'], 'Logical threads': ['cpu', 'proven'], 'Performance / efficiency cores': ['cpu'] },
     machine: { 'Model ID': ['today'] },
     vm: { 'Denice running emulated': ['cpu'] },
     storage: { 'Case sensitivity': ['today'] },
@@ -209,11 +210,6 @@
       src: [['Intel and AMD CPUID vendor strings, Arm MIDR_EL1 implementer codes, the Apple brand text rule', null]] },
     { id: 'chip', fact: 'Chip', os: [0, 1, 2], inputs: ['Chip (the brand string)'], rule: [['Rule'], ['the brand string without the maker and the words after the model']],
       res: [[M.chip, 'c'], [W.chip, 'c'], [L.chip, 'c']], src: [['The short name the cards show', null]] },
-    { id: 'speed', fact: 'Base speed', os: [0, 1, 2], inputs: ['hw.cpufrequency / ~MHz / base_frequency'],
-      rule: [['System', 'Reads', 'Result'], ['macOS, Intel', 'hw.cpufrequency (Hz)', '\u00f7 1,000,000,000 \u2192 GHz'], ['macOS, Apple chip', 'no call', 'unknown'], ['Windows', '~MHz', '\u00f7 1,000 \u2192 GHz'], ['Linux', 'base_frequency (kHz)', '\u00f7 1,000,000 \u2192 GHz']],
-      res: [[M.speed.v, 'c'], ['Unknown', 'n', '~MHz is ' + NO_RECORD], ['Unknown', 'n', 'lscpu gives no MHz line in this virtual machine']],
-      src: [['Linux intel_pstate: base_frequency', 'https://docs.kernel.org/admin-guide/pm/intel_pstate.html'], ['Linux CPU frequency scaling: frequencies in kHz', 'https://docs.kernel.org/admin-guide/pm/cpufreq.html'],
-        ['The units of hw.cpufrequency and ~MHz', null]] },
     { id: 'perf', fact: 'Performance / efficiency cores', os: [0, 1, 2], inputs: ['hw.perflevel0/1.physicalcpu / EfficiencyClass per core / cpu_core, cpu_atom, cpu_capacity'],
       rule: [['Rule'], ['count physical cores per class; the higher class is performance'], ['one class: doesn\u2019t apply, not shown']],
       res: [['One kind of core: not shown', 'x'], ['Unknown', 'n', 'EfficiencyClass is ' + NO_RECORD], ['Unknown', 'n', 'cpu_capacity is ' + NO_RECORD]],
@@ -313,17 +309,14 @@
   ])));
   document.getElementById('asis').innerHTML = 'Read as they are, no formula: Linux brand (os-release <code>NAME</code>), Linux release name (<code>VERSION_CODENAME</code>), Windows release name (<code>DisplayVersion</code>). <a href="https://www.freedesktop.org/software/systemd/man/latest/os-release.html">os-release</a>.';
 
-  // ── How a missing value shows: the decided CPU card (Golden) for the Linux GPU runner, its own content only.
-  //    The tooltip and the accessible name carry "Unknown" and the reason; a fact that doesn't apply isn't shown.
-  const REASON = { speed: 'lscpu gives no MHz line in this virtual machine', runs: NO_RECORD };
-  const LABEL = { speed: 'Speed', runs: 'How Denice runs' };
-  const head = D.cpuHead(L);
-  const unknowns = Object.keys(REASON).filter((k) => L[k] && L[k].missing).map((k) => LABEL[k] + ': Unknown, ' + REASON[k]);
-  const card = D.HeadCard({ density: 'golden', head: Object.assign({}, head, { line2Title: [L.raw].concat(unknowns).join('\n') }) });
+  // ── How a missing value shows: the decided CPU card (Golden) for the Windows GPU runner, whose physical cores aren't in
+  //    its record. The card component draws "Unknown" and puts the reason in the tooltip and the accessible name.
+  const card = D.HeadCard({ density: 'golden', head: D.cpuHead(W) });
+  const tips = [...card.el.querySelectorAll('[title]')].map((x) => x.title);
   document.getElementById('unknown').append(
-    h('div', { class: 'pg-demo dn-theme mf-card', 'data-dn-theme': 'dark' }, [card.el, h('div', { class: 'mf-tip', role: 'presentation' }, [L.raw].concat(unknowns).map((t) => h('div', { text: t })))]),
-    h('p', { class: 'pg-small' }, [h('b', { text: 'Accessible name: ' }), card.el.getAttribute('aria-label') + '. ' + unknowns.join('. ') + '.']),
-    h('p', { class: 'pg-small pg-soft', text: 'A fact that doesn\u2019t apply isn\u2019t shown: on Tim\u2019s Mac, performance and efficiency cores (one kind of core). The card component still uses the earlier missing words and leaves the reason out of its accessible name; it changes to this.' }));
+    h('div', { class: 'pg-demo dn-theme mf-card', 'data-dn-theme': 'dark' }, [card.el, h('div', { class: 'mf-tip', role: 'presentation' }, tips.map((t) => h('div', { text: t })))]),
+    h('p', { class: 'pg-small' }, [h('b', { text: 'Accessible name: ' }), card.el.getAttribute('aria-label') + '.']),
+    h('p', { class: 'pg-small pg-soft', text: 'A fact that doesn\u2019t apply isn\u2019t shown: on Tim\u2019s Mac, performance and efficiency cores (one kind of core).' }));
 })();
 </script>
 </body>

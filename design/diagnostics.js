@@ -62,17 +62,18 @@
   /** The logo for a brand, or null when the maker is on the opt-out list (optOut: brand keys). */
   const logoFor = (key, optOut) => (key && BRANDS[key] && !(optOut || []).includes(key)) ? { src: BRANDS[key].src, caption: BRANDS[key].caption } : null;
   /** The processors of the same three machines (machine-facts.html, "2. Processor"); v: the value, or unknown: the reason; a fact that doesn't apply is left out.
-   *  chip: the brand string with the maker and the words after the model taken off (raw: the whole string). */
+   *  chip: the brand string with the maker and the words after the model taken off (raw: the whole string). runs (how
+   *  Denice runs: native or emulated) is a machine fact (machine-facts.html, "Denice running emulated"), not on the card. */
   const CPU = {
     macos: { maker: 'Intel', chip: 'Core i9-9980HK', raw: 'Intel(R) Core(TM) i9-9980HK CPU @ 2.40GHz', arch: 'x64', runs: { v: 'native' },
-      cores: { v: '8' }, threads: { v: '16' }, speed: { v: '2.4 GHz' },
-      source: 'Tim\u2019s Mac, read Dec 3, 2026: machdep.cpu.brand_string, hw.physicalcpu 8, hw.logicalcpu 16, hw.cpufrequency 2400000000, uname -m x86_64' },
+      cores: { v: '8' }, threads: { v: '16' },
+      source: 'Tim\u2019s Mac, read Dec 3, 2026: machdep.cpu.brand_string, hw.physicalcpu 8, hw.logicalcpu 16, uname -m x86_64' },
     windows: { maker: 'AMD', chip: 'EPYC 7V12', raw: 'AMD EPYC 7V12 64-Core Processor', arch: 'x64', runs: { v: 'native' },
-      cores: { unknown: NO_RECORD + ' (dxdiag\u2019s "4 CPUs" counts threads)' }, threads: { v: '4' }, speed: { v: '2.4 GHz' },
-      source: 'Windows GPU runner, run 46794589260: windows-host.json (name, 64-bit), dxdiag.xml ("(4 CPUs), ~2.4GHz"), tests run as win-x64' },
+      cores: { unknown: NO_RECORD + ' (dxdiag\u2019s "4 CPUs" counts threads)' }, threads: { v: '4' },
+      source: 'Windows GPU runner, run 46794589260: windows-host.json (name, 64-bit), dxdiag.xml ("(4 CPUs)")' },
     linux: { maker: 'AMD', chip: 'EPYC 7V12', raw: 'AMD EPYC 7V12 64-Core Processor', arch: 'x64', runs: { unknown: NO_RECORD },
-      cores: { v: '4' }, threads: { v: '4' }, speed: { unknown: 'lscpu gives no MHz line in this virtual machine' },
-      source: 'Linux GPU runner, run 47249040254: linux-host.txt (lscpu: x86_64, 4 CPUs, 4 cores, 1 thread per core, no MHz line)' },
+      cores: { v: '4' }, threads: { v: '4' },
+      source: 'Linux GPU runner, run 47249040254: linux-host.txt (lscpu: x86_64, 4 CPUs, 4 cores, 1 thread per core)' },
   };
   // ─────────────────────────── HeadCard: the OS card and the CPU card ───────────────────────────
   /** HeadCard: one card that names one part of the machine: the maker's logo at the left, then line 1 (a name with a
@@ -85,7 +86,7 @@
    *  line2 and line3: lists of pieces, each a string or { text, reason } (a fact that is Unknown: the reason is the
    *  piece's tooltip and is read in the card's accessible name); drawn joined with " \u00b7 ".
    *  A logo must have its caption: it is the logo's accessible name and its hover text, and the card reads as the caption
-   *  then the lines ("Intel, Core i9-9980HK, 8 cores, 16 threads, 2.4 GHz"). No logo (the maker opted out): the plain
+   *  then the lines ("Intel, Core i9-9980HK, 8 cores, 16 threads"). No logo (the maker opted out): the plain
    *  display mark stands in and the name is on line 1 instead.
    *  A fact with no value reads "Unknown" in its place; a fact that doesn't apply is left out. */
   function HeadCard(props) {
@@ -118,12 +119,12 @@
     line2: [os.full].concat(os.ubr ? [{ text: 'UBR ' + UNKNOWN, reason: 'UBR: ' + os.ubr.unknown }] : []),
     line2Title: os.full + (os.kernel ? ' \u00b7 kernel ' + os.kernel : ''), line3: [os.kernelLine] });
   /** The CPU card's head: processor facts only (machine-facts.html, "2. Processor"). Line 1 the chip (the maker's name
-   *  as the subscript only when its logo isn't shown: the logo carries it); line 2 cores, threads, speed; Golden adds line 3: the architecture, how Denice runs, and performance and
-   *  efficiency cores where the chip has them. A fact with no value reads "Unknown" in its words ("Unknown cores"), its reason in the tooltip and
+   *  as the subscript only when its logo isn't shown: the logo carries it); line 2 cores and threads; Golden adds line 3: the architecture. Only facts read
+   *  reliably on all three systems (Tim: "if speed is not consistent it has no value.  DROP it and supply only the one we
+   *  can get reliably"). A fact with no value reads "Unknown" in its words ("Unknown cores"), its reason in the tooltip and
    *  the accessible name; a fact that doesn't apply (no value and no reason) is left out. */
   function cpuHead(cpu, optOut) {
-    const facts = [['cores', 'Cores', (v) => v + ' cores'], ['threads', 'Threads', (v) => v + ' threads'], ['speed', 'Speed', (v) => (v === UNKNOWN ? v + ' speed' : v)],
-      ['runs', 'How Denice runs', (v) => 'Denice runs ' + v], ['perf', 'Performance and efficiency cores', (v) => v]];
+    const facts = [['cores', 'Cores', (v) => v + ' cores'], ['threads', 'Threads', (v) => v + ' threads']];
     const say = {};
     for (const [k, label, fmt] of facts) {
       const x = cpu[k];
@@ -131,8 +132,8 @@
     }
     const line = (...xs) => xs.filter(Boolean);
     const logo = logoFor(MAKER_BRAND[cpu.maker], optOut);
-    return { logo, title: cpu.chip, sub: logo ? '' : cpu.maker, line2: line(say.cores, say.threads, say.speed),
-      line2Title: cpu.raw, line3: line(cpu.arch, say.runs, say.perf) };
+    return { logo, title: cpu.chip, sub: logo ? '' : cpu.maker, line2: line(say.cores, say.threads),
+      line2Title: cpu.raw, line3: line(cpu.arch) };
   }
 
   // ─────────────────────────── CardsView ───────────────────────────
