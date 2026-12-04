@@ -401,6 +401,9 @@ jobs:
           $passed = @($results | Where-Object { $_.outcome -eq 'Passed' }).Count
           "GpuHardware tests executed on win-x64: $passed of $($results.Count)" | Tee-Object -FilePath evidence/gpu-tests-executed-win-x64.txt
           "win_x64=$passed" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          # The start's timeline the screen fixture logged (main, first frame, ready), into the summary and the evidence.
+          bash eng/startup-times.sh win-x64 evidence/hardware.trx | Tee-Object -FilePath evidence/startup-times-win-x64.txt | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       # win-x64 hardware coverage, bound to the exact source tree, published only after every required fixture passed.
       - name: Bind win-x64 hardware coverage to the exact source tree
         id: bind
@@ -712,9 +715,12 @@ jobs:
       # Lists the failed fixtures in the step summary, each with its Stability=Unstable cause (for example cef#4384) only when
       # that test's own output carries the cause's signature, so a red run from a known cause is recognisable at a glance and
       # any other failure is read on its own. The flag changes no gate.
+      # It also reports the start's timeline the screen fixture logged (main, first frame, ready) in the summary and evidence.
       - name: Summarize failed Linux fixtures and their Unstable causes
         if: always() && inputs.linux_check == 'hardware-fixtures'
-        run: bash eng/run-linux-desktop-smoke.sh --fixture-unstable evidence | tee -a "$GITHUB_STEP_SUMMARY"
+        run: |
+          bash eng/run-linux-desktop-smoke.sh --fixture-unstable evidence | tee -a "$GITHUB_STEP_SUMMARY"
+          bash eng/startup-times.sh linux-x64 evidence/hardware.trx | tee evidence/startup-times-linux-x64.txt >> "$GITHUB_STEP_SUMMARY"
       - name: Require the NVIDIA hardware renderer in fixture evidence
         id: renderer
         if: inputs.linux_check == 'hardware-fixtures'

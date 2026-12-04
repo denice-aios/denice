@@ -236,7 +236,7 @@ public sealed partial class DesktopGpuTests
         using BrowserMixer refusedMixer = BrowserMixer.Create((_, _) => refusedOutput);
         IPlatformDesktop refused = DesktopRun.Create(LinuxDesktopHost.Create(services.Environment.GetBaseDirectory(), refusedMixer));
 
-        Assert.Throws<IOException>(() => refused.Run(FixedApplicationSession.Create(new Uri("http://127.0.0.1/")), existing, 1, services.Clock, Path.Combine(output, "desktop-recording-refused-cache"), 0, TimeSpan.FromSeconds(10)));
+        Assert.Throws<IOException>(() => refused.Run(FixedApplicationSession.Create(new Uri("http://127.0.0.1/")), QuietStartup.Create(services.Clock), existing, 1, services.Clock, Path.Combine(output, "desktop-recording-refused-cache"), 0, TimeSpan.FromSeconds(10)));
 
         Assert.Equal("existing recording", services.FileSystem.GetFileReader().ReadAllText(existing));
         Assert.Equal(0, refusedOutput.Cycles);
@@ -385,7 +385,7 @@ public sealed partial class DesktopGpuTests
         IPlatformDesktop desktop = DesktopRun.Create(LinuxDesktopHost.Create(services.Environment.GetBaseDirectory(), mixer));
         Task<string> ramps = Task.Run(() => StartRampsAsync(services.Clock));
         FixtureChildProcess.Stage(services, "recording run");
-        int exit = desktop.Run(FixedApplicationSession.Create(new Uri("data:text/html," + Uri.EscapeDataString(RampPage))), recording, RecordingSeconds, services.Clock, Path.Combine(output, "desktop-recording-cache"), RecordingDebugPort, TimeSpan.FromSeconds(10));
+        int exit = desktop.Run(FixedApplicationSession.Create(new Uri("data:text/html," + Uri.EscapeDataString(RampPage))), QuietStartup.Create(services.Clock), recording, RecordingSeconds, services.Clock, Path.Combine(output, "desktop-recording-cache"), RecordingDebugPort, TimeSpan.FromSeconds(10));
         services.Console.WriteLine(desktop.LastFrameStatistics);
         services.Console.WriteLine("Recording artifact: " + recording);
         Assert.Equal(0, exit);

@@ -1,5 +1,6 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using Denice.Abstractions.Contracts;
 using Denice.Desktop.Browser;
 using Denice.Desktop.Recording;
 using SkiaSharp;
@@ -18,6 +19,7 @@ internal sealed class DesktopFrames : IDisposable
     private readonly IDesktopWindow _window;
     private readonly RecordingPipeline _recording;
     private readonly FrameStatistics _statistics;
+    private readonly IStartupTimeline _startup;
     private readonly TimeProvider _clock;
     private readonly OrbScene _scene;
     private FrameClock? _frames;
@@ -27,11 +29,12 @@ internal sealed class DesktopFrames : IDisposable
     private bool _popupShown;
     private SKRect? _orbSlot;
 
-    private DesktopFrames(IDesktopWindow window, RecordingPipeline recording, FrameStatistics statistics, TimeProvider clock)
+    private DesktopFrames(IDesktopWindow window, RecordingPipeline recording, FrameStatistics statistics, IStartupTimeline startup, TimeProvider clock)
     {
         _window = window;
         _recording = recording;
         _statistics = statistics;
+        _startup = startup;
         _clock = clock;
         _scene = OrbScene.Create(window.CreateSurface);
     }
@@ -75,15 +78,17 @@ internal sealed class DesktopFrames : IDisposable
     /// <param name="window">The run's window, which outlives these frames.</param>
     /// <param name="recording">The run's recording pipeline.</param>
     /// <param name="statistics">The counters this run adds to.</param>
+    /// <param name="startup">The start's timeline, which records the first presented frame.</param>
     /// <param name="clock">The run's clock.</param>
     /// <returns>The frames.</returns>
-    internal static DesktopFrames Create(IDesktopWindow window, RecordingPipeline recording, FrameStatistics statistics, TimeProvider clock)
+    internal static DesktopFrames Create(IDesktopWindow window, RecordingPipeline recording, FrameStatistics statistics, IStartupTimeline startup, TimeProvider clock)
     {
         ArgumentNullException.ThrowIfNull(window);
         ArgumentNullException.ThrowIfNull(recording);
         ArgumentNullException.ThrowIfNull(statistics);
+        ArgumentNullException.ThrowIfNull(startup);
         ArgumentNullException.ThrowIfNull(clock);
-        return new DesktopFrames(window, recording, statistics, clock);
+        return new DesktopFrames(window, recording, statistics, startup, clock);
     }
 
     /// <summary>
@@ -205,5 +210,6 @@ internal sealed class DesktopFrames : IDisposable
             _popupShown ? _popupFrame : null,
             _popupDestination);
         _window.Present(seconds, in layout);
+        _startup.FirstFrame();
     }
 }

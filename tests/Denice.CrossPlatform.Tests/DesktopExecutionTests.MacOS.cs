@@ -242,7 +242,7 @@ public sealed class DesktopExecutionTests(ITestOutputHelper output)
         const string html = "<html><body style='margin:0;background:transparent'><button style='background:red;width:150px;height:80px'>Native fixture</button></body></html>";
         IPlatformDesktop desktop = DesktopRun.Create(browser.CreateDesktopHost(null));
         FixtureChildProcess.Stage(services, "desktop run");
-        int exit = desktop.Run(FixedApplicationSession.Create(new Uri("data:text/html," + Uri.EscapeDataString(html))), recording, 2, services.Clock, cache, 0, TimeSpan.FromSeconds(10));
+        int exit = desktop.Run(FixedApplicationSession.Create(new Uri("data:text/html," + Uri.EscapeDataString(html))), QuietStartup.Create(services.Clock), recording, 2, services.Clock, cache, 0, TimeSpan.FromSeconds(10));
         Assert.Equal(0, exit);
         Assert.Null(desktop.LastRecordingError);
         Assert.True(services.FileSystem.GetFileReader().ReadAllBytes(recording).Length > 1024, "The finalized recording must contain encoded frame data.");
@@ -260,7 +260,7 @@ public sealed class DesktopExecutionTests(ITestOutputHelper output)
         string recording = Path.Combine(directory, "screen-macos-" + id + ".mp4");
         IPlatformDesktop desktop = DesktopRun.Create(browser.CreateDesktopHost(null));
         string cache = Path.Combine(directory, "cache-" + id);
-        ScreenSlice.Run(services.Clock, text => FixtureChildProcess.Stage(services, text), application => desktop.Run(application, recording, ScreenSlice.RunSeconds, services.Clock, cache, ScreenSlice.DebugPort, TimeSpan.FromSeconds(10)), () => desktop.LastFrameStatistics);
+        ScreenSlice.Run(services.Clock, text => FixtureChildProcess.Stage(services, text), (application, startup) => desktop.Run(application, startup, recording, ScreenSlice.RunSeconds, services.Clock, cache, ScreenSlice.DebugPort, TimeSpan.FromSeconds(10)), () => desktop.LastFrameStatistics);
         ScreenSlice.AssertRecorded(services, recording, desktop.LastRecordingError, desktop.LastFrameStatistics);
     }
 
@@ -282,7 +282,7 @@ public sealed class DesktopExecutionTests(ITestOutputHelper output)
         Task<int> plays = tone ? Task.Run(() => PlayOnEachLoadAsync(services.Clock, stopPlaying.Token)) : Task.FromResult(0);
         FixtureChildProcess.Stage(services, "recovery run");
         long started = services.Clock.GetTimestamp();
-        int exit = desktop.Run(session, recording, 6, services.Clock, cache, tone ? RecoveryAudioDebugPort : 0, TimeSpan.FromSeconds(10));
+        int exit = desktop.Run(session, QuietStartup.Create(services.Clock), recording, 6, services.Clock, cache, tone ? RecoveryAudioDebugPort : 0, TimeSpan.FromSeconds(10));
         double seconds = services.Clock.GetElapsedTime(started).TotalSeconds;
         stopPlaying.Cancel();
         int played = plays.WaitAsync(TimeSpan.FromSeconds(30), services.Clock).GetAwaiter().GetResult();
@@ -474,7 +474,7 @@ public sealed class DesktopExecutionTests(ITestOutputHelper output)
     {
         using MacGpuWindow window = MacGpuWindow.Create(AppKitApplication.Create());
         FixtureChildProcess.Stage(services, "application and GPU window created");
-        using (DesktopFrames frames = DesktopFrames.Create(window, RecordingPipeline.Create(), FrameStatistics.Create(), services.Clock))
+        using (DesktopFrames frames = DesktopFrames.Create(window, RecordingPipeline.Create(), FrameStatistics.Create(), QuietStartup.Create(services.Clock), services.Clock))
         {
             // No page reports a slot here: the orb is drawn in the centred slot the None layout gives it.
             frames.OrbSlot = CenteredOrbSlot.In(window.PointSize);

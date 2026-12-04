@@ -504,6 +504,9 @@ jobs:
           )"
           echo "GpuHardware tests executed on ${{ matrix.rid }}: $count" | tee -a "$listing"
           echo "osx_arm64=$count" >> "$GITHUB_OUTPUT"
+          # The start's timeline the screen fixture logged (main, first frame, ready), into the summary and the evidence.
+          bash eng/startup-times.sh ${{ matrix.rid }} "TestResults/${{ matrix.rid }}/Denice.CrossPlatform.Tests/macos-${{ matrix.rid }}.trx" \
+            | tee "evidence/startup-times-${{ matrix.rid }}.txt" >> "$GITHUB_STEP_SUMMARY"
       - name: Retain ${{ matrix.rid }} coverage for the per-target gate
         if: env.TESTS_PROVEN != 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -556,6 +559,7 @@ jobs:
             evidence/*.lcov
             evidence/graphics-*.txt
             evidence/gpu-tests-discovered-*.txt
+            evidence/startup-times-*.txt
             **/TestResults/**/coverage.cobertura.xml
             **/TestResults/**/*.trx
             **/TestResults/**/diag/*

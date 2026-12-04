@@ -61,22 +61,23 @@ internal static class ScreenSlice
     /// screen reached. The fixture, which owns its desktop and services, checks the recording and prints its statistics.
     /// </summary>
     /// <param name="clock">The fixture's real clock.</param>
-    /// <param name="stage">Logs a fixture stage.</param>
-    /// <param name="run">Runs the OS's desktop over the application for <see cref="RunSeconds"/> with the browser's
+    /// <param name="stage">Logs a fixture stage; it also carries the start's timeline lines, counted from here as main.</param>
+    /// <param name="run">Runs the OS's desktop over the application, recording on the start's timeline, for <see cref="RunSeconds"/> with the browser's
     /// debugging port at <see cref="DebugPort"/>, returning its exit code.</param>
     /// <param name="statistics">Reads the run's frame statistics, logged before anything is checked.</param>
-    internal static void Run(TimeProvider clock, Action<string> stage, Func<IApplicationSession, int> run, Func<string> statistics)
+    internal static void Run(TimeProvider clock, Action<string> stage, Func<IApplicationSession, IStartupTimeline, int> run, Func<string> statistics)
     {
         ArgumentNullException.ThrowIfNull(statistics);
         ArgumentNullException.ThrowIfNull(clock);
         ArgumentNullException.ThrowIfNull(stage);
         ArgumentNullException.ThrowIfNull(run);
+        IStartupTimeline startup = StartupTimeline.Create(clock, clock.GetTimestamp(), stage);
         IApplicationSession application = ApplicationSupervisor.Create(clock, address => stage("application page ready at " + address));
         using var release = application as IDisposable;
         using var stop = new CancellationTokenSource();
         Task<List<JsonNode>> presses = Task.Run(() => PressDiagnosticsTwiceAsync(clock, stage, stop.Token));
         stage("screen run");
-        int exit = run(application);
+        int exit = run(application, startup);
         stage(statistics());
         stop.Cancel();
         List<JsonNode> states = presses.WaitAsync(TimeSpan.FromSeconds(30), clock).GetAwaiter().GetResult();

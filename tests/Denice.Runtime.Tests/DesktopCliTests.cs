@@ -39,6 +39,7 @@ public sealed class DesktopCliTests
 
         exit.Should().Be(expectedExit, console.Error);
         console.Output.Should().Contain(desktop.LastFrameStatistics);
+        console.Output.Should().Contain("startup event=main ms=0").And.Contain("startup event=ready ms=");
         if (recordingError is not null)
         {
             console.Error.Should().Contain($"DENICE recording failed: {recordingError}");
