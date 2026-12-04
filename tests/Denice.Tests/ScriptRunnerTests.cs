@@ -192,7 +192,15 @@ public sealed class ScriptRunnerTests
     {
         ScriptProgram program = Engine(TestDiagnosticsDisplay.Showing(_log)).Load(TestScripts.YourScript);
 
-        program.Compiled.Target!.GetType().FullName.Should().Be("System.Linq.Expressions.Interpreter.LightLambda");
+        // For a delegate type the interpreter has no run method of its own for, it makes a thunk over its object-array
+        // run method, so the interpreted lambda is the target at the end of the chain of delegates.
+        object? target = program.Compiled.Target;
+        while (target is Delegate inner)
+        {
+            target = inner.Target;
+        }
+
+        target!.GetType().FullName.Should().Be("System.Linq.Expressions.Interpreter.LightLambda");
     }
 
     [Theory]

@@ -69,9 +69,9 @@ public sealed partial class DiagnosticsScreenTests
         var facts = new DiagnosticsFacts(
             new OsFacts(CardFact.Known("Windows Server 2022"), CardFact.Known("10.0.20348"), CardFact.Known("NT 10.0.20348"), LogoBrand.Windows, UpdateRevision: CardFact.Missing("not in the runner's record")),
             new CpuFacts(CardFact.Known("AMD"), CardFact.Known("EPYC 7V12"), CardFact.Missing("not in the runner's record"), CardFact.Known("4"), CardFact.Known("x64"), LogoBrand.Amd, CardFact.Known("AMD EPYC 7V12 64-Core Processor")));
-        MessageJson.Write(facts, ScreenJson.Default.DiagnosticsFacts).ToJsonString().Should().Be(
+        MessageJson.Write(facts, ScreenJson.Default.DiagnosticsFacts).ToJsonString().Should().Be(AsWritten(
             """{"os":{"name":{"value":"Windows Server 2022"},"version":{"value":"10.0.20348"},"kernel":{"value":"NT 10.0.20348"},"brand":"windows","updateRevision":{"unknown":"not in the runner's record"}},"cpu":"""
-            + """{"maker":{"value":"AMD"},"chip":{"value":"EPYC 7V12"},"cores":{"unknown":"not in the runner's record"},"threads":{"value":"4"},"architecture":{"value":"x64"},"brand":"amd","model":{"value":"AMD EPYC 7V12 64-Core Processor"}}}""");
+            + """{"maker":{"value":"AMD"},"chip":{"value":"EPYC 7V12"},"cores":{"unknown":"not in the runner's record"},"threads":{"value":"4"},"architecture":{"value":"x64"},"brand":"amd","model":{"value":"AMD EPYC 7V12 64-Core Processor"}}}"""));
         MessageJson.Write(new DiagnosticsRun(new RunStatus(StepState.Running, "Showing the OS"), [new RunStep(3, "diagnostics.show: os", StepState.Failed, "Showing the OS", "the card did not finish showing")]), ScreenJson.Default.DiagnosticsRun)
             .ToJsonString().Should().Be("""{"run":{"state":"running","stage":"Showing the OS"},"steps":[{"line":3,"command":"diagnostics.show: os","state":"failed","stage":"Showing the OS","reason":"the card did not finish showing"}]}""");
     }
@@ -103,6 +103,10 @@ public sealed partial class DiagnosticsScreenTests
 
         brands.Keys.Should().HaveCount(Enum.GetValues<LogoBrand>().Length, "the screen draws no logo the core cannot name");
     }
+
+    // JSON as the core writes it: the writer escapes some characters (an apostrophe is '), which the screen's
+    // JSON.parse reads back as the same text, so the expected JSON goes through the same writer.
+    private static string AsWritten(string json) => JsonNode.Parse(json)!.ToJsonString();
 
     private static void Answer(MemoryConnection screen, JsonObject request) =>
         screen.Send(new JsonObject { ["v"] = 1, ["kind"] = "response", ["id"] = request["id"]!.DeepClone(), ["body"] = new JsonObject() });

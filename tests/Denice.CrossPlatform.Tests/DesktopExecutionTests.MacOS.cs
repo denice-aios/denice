@@ -428,8 +428,11 @@ public sealed class DesktopExecutionTests(ITestOutputHelper output)
         {
             // No page reports a slot here: the orb is drawn in the centred slot the None layout gives it.
             frames.OrbSlot = CenteredOrbSlot.In(window.PointSize);
-            byte[] first = ReadRenderedFrame(window, frames, 0);
-            byte[] second = ReadRenderedFrame(window, frames, 1);
+
+            // The boot show's tight orb fades in from the first frame, so both frames come after its fade: the tight orb at
+            // the mark beat's start, then the core becoming the mark.
+            byte[] first = ReadRenderedFrame(window, frames, BootShow.MarkFrom);
+            byte[] second = ReadRenderedFrame(window, frames, BootShow.MarkFrom + 0.4);
             Assert.True(
                 first.Where((value, index) => value != second[index]).Take(101).Count() > 100,
                 "The native orb must change rendered pixels as its animation advances.");

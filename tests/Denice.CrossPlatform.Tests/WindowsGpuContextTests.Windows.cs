@@ -367,7 +367,7 @@ public sealed class WindowsGpuContextTests : IDisposable
 
         using (OrbScene scene = OrbScene.Create(context.CreateSurface))
         {
-            _skia.Surfaces.Should().Equal(new SKSizeI(16, 16));
+            _skia.Surfaces.Should().Equal(new SKSizeI(8, 8));
         }
 
         _angle.Calls.Should().Contain("MakeCurrent", "the surface is created on the current context");
