@@ -105,6 +105,7 @@ internal static class FactFormulas
             ReleaseName(reading),
             Version(reading),
             reading.Build,
+            reading.UpdateRevision,
             reading.Kernel);
     }
 
@@ -183,7 +184,8 @@ internal static class FactFormulas
     }
 
     /// <summary>winver: the Windows version number, <c>10.0.&lt;build&gt;.&lt;UBR&gt;</c>; elsewhere the system's own
-    /// version number. With no UBR it is <c>10.0.&lt;build&gt;</c>.</summary>
+    /// version number. With no UBR it is <c>10.0.&lt;build&gt;</c>; the UBR's own fact
+    /// (<see cref="OperatingSystemFacts.UpdateRevision"/>) then carries the reason it could not be read.</summary>
     /// <param name="reading">The operating system readings.</param>
     /// <returns>The version number.</returns>
     internal static MachineFact<string> Version(OperatingSystemReading reading)

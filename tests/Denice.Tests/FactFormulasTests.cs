@@ -78,6 +78,29 @@ public sealed class FactFormulasTests
         Known(FactFormulas.Version(Windows("WinNT", "26100"))).Should().Be("10.0.26100");
 
     [Fact]
+    public void WindowsUpdateRevision_ThatCouldNotBeRead_KeepsItsReason_AndTheVersionIsTenZeroBuild()
+    {
+        const string Unread = @"The registry has no SOFTWARE\Microsoft\Windows NT\CurrentVersion\UBR value.";
+
+        OperatingSystemFacts facts = FactFormulas.OperatingSystem(Windows("WinNT", "26100") with { UpdateRevision = Unknown<int>(Unread) });
+
+        Reason(facts.UpdateRevision).Should().Be(Unread);
+        Known(facts.Version).Should().Be("10.0.26100");
+    }
+
+    [Fact]
+    public void WindowsUpdateRevision_ThatWasRead_IsPassedOn() =>
+        Known(FactFormulas.OperatingSystem(Windows("WinNT", "26100") with { UpdateRevision = new MachineFact<int>(4652) }).UpdateRevision)
+            .Should().Be(4652);
+
+    [Theory]
+    [InlineData(OperatingSystemType.MacOS)]
+    [InlineData(OperatingSystemType.Linux)]
+    public void UpdateRevision_OffWindows_DoesNotApply(OperatingSystemType type) =>
+        FactFormulas.OperatingSystem(Os(type) with { UpdateRevision = new MachineFact<int>(MachineFactState.NotApplicable, null) })
+            .UpdateRevision.State.Should().Be(MachineFactState.NotApplicable);
+
+    [Fact]
     public void WindowsVersion_WithNoBuild_IsUnknownWithTheBuildsReason() =>
         Reason(FactFormulas.Version(Windows("WinNT", null))).Should().Be(NoRecord);
 
@@ -219,6 +242,7 @@ public sealed class FactFormulasTests
 
         Known(osFacts.Brand).Should().Be("Windows Server 2022");
         Known(osFacts.Version).Should().Be("10.0.20348");
+        Reason(osFacts.UpdateRevision).Should().Be(NoRecord);
     }
 
     [Fact]

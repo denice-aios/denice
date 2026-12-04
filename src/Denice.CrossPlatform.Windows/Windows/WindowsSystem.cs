@@ -109,6 +109,20 @@ internal sealed partial class WindowsSystem : IPlatformSystem
             : MachineReads.Unknown<string>(RegistryFailed(key, name, status));
     }
 
+    /// <summary>Reads a number (<c>REG_DWORD</c>) value under <c>HKEY_LOCAL_MACHINE</c>.</summary>
+    /// <param name="key">The subkey's path.</param>
+    /// <param name="name">The value's name.</param>
+    /// <returns>The number, or Unknown with the reason there is none (an absent value names itself).</returns>
+    internal static MachineFact<int> RegistryNumber(string key, string name)
+    {
+        byte[] data = new byte[sizeof(uint)];
+        uint length = (uint)data.Length;
+        int status = RegGetValue(LocalMachine, key, name, RegistryDoubleWord, out _, data, ref length);
+        return status == 0
+            ? new MachineFact<int>(BitConverter.ToInt32(data))
+            : MachineReads.Unknown<int>(RegistryFailed(key, name, status));
+    }
+
     // The machine's own type (IMAGE_FILE_MACHINE_*), as hexadecimal: what the hardware is, whatever Denice runs as.
     private static MachineFact<string> ReadNativeMachine()
     {
@@ -138,17 +152,6 @@ internal sealed partial class WindowsSystem : IPlatformSystem
         return ProcessorCoreRecords.ReadCores(records.AsSpan(0, (int)length)) is { } cores
             ? CoreCounts.FromCores([.. cores])
             : CoreCounts.Unknown("GetLogicalProcessorInformationEx returned records Denice cannot read.");
-    }
-
-    // A REG_DWORD value under HKEY_LOCAL_MACHINE.
-    private static MachineFact<int> RegistryNumber(string key, string name)
-    {
-        byte[] data = new byte[sizeof(uint)];
-        uint length = (uint)data.Length;
-        int status = RegGetValue(LocalMachine, key, name, RegistryDoubleWord, out _, data, ref length);
-        return status == 0
-            ? new MachineFact<int>(BitConverter.ToInt32(data))
-            : MachineReads.Unknown<int>(RegistryFailed(key, name, status));
     }
 
     private static string RegistryFailed(string key, string name, int status) => status == ErrorFileNotFound

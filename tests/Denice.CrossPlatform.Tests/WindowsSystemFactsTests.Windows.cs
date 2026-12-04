@@ -4,6 +4,8 @@ using System.Buffers.Binary;
 using System.Runtime.InteropServices;
 using Denice.Abstractions.Contracts;
 using Denice.CrossPlatform.Windows;
+using Denice.Engine.Diagnostics;
+using Denice.Engine.Machine;
 using Denice.TestHelpers;
 using FluentAssertions;
 using Xunit;
@@ -55,6 +57,23 @@ public sealed class WindowsSystemFactsTests
 
         value.State.Should().Be(MachineFactState.Unknown);
         value.Reason.Should().Be($"The registry has no {Key}\\DeniceNoSuchValue value.");
+    }
+
+    [Fact]
+    public void AnUnreadableUpdateRevision_ReachesTheOsCardAsUnknownWithTheReason()
+    {
+        const string Key = @"SOFTWARE\Microsoft\Windows NT\CurrentVersion";
+        MachineFact<int> unread = WindowsSystem.RegistryNumber(Key, "DeniceNoSuchValue");
+        OperatingSystemReading reading = _services.Platform.System.ReadOperatingSystem() with { UpdateRevision = unread };
+
+        OperatingSystemFacts facts = FactFormulas.OperatingSystem(reading);
+        OsFacts card = MachineCardFacts.Read(facts, _services.MachineFacts.Processor).Os;
+
+        unread.State.Should().Be(MachineFactState.Unknown);
+        unread.Reason.Should().Be($"The registry has no {Key}\\DeniceNoSuchValue value.");
+        facts.UpdateRevision.Should().Be(unread);
+        facts.Version.Value.Should().Be($"10.0.{reading.Build.Value}");
+        card.UpdateRevision.Should().Be(CardFact.Missing(unread.Reason!));
     }
 
     [Fact]

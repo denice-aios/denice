@@ -55,7 +55,8 @@ public static class MachineCardFacts
                 Card(os.Version, version => version),
                 Card(os.Kernel, build => "NT 10.0." + build),
                 LogoBrand.Windows,
-                Optional(os.ReleaseName)),
+                Optional(os.ReleaseName),
+                Card(os.UpdateRevision, Count)),
             _ => new OsFacts(
                 Join(os.Brand, os.Version, (brand, version) => $"{brand} {version}"),
                 Card(os.Version, version => version),

@@ -48,7 +48,19 @@ internal static class DiagnosticsSlice
         + " b.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));"
         + " return { open, expanded, captions, closed: p.dataset.open, focused: document.activeElement === b }; })()";
 
+    /// <summary>The reason the Windows OS card's update revision could not be read, in <see cref="UnreadRevisionScript"/>.</summary>
+    private const string UnreadRevision = "The registry has no UBR value.";
+
     private static readonly TimeSpan Step = TimeSpan.FromSeconds(10);
+
+    /// <summary>
+    /// A Windows OS card whose update revision could not be read, from the machine facts through the wire to the page:
+    /// the Unknown piece's text, its tooltip and the card's accessible name.
+    /// </summary>
+    private static string UnreadRevisionScript => "(() => { const facts = " + UnreadRevisionFacts() + ";"
+        + " const card = window.DeniceUI.HeadCard({ density: 'golden', head: window.DeniceUI.osHead(facts.os) });"
+        + " const unknown = card.el.querySelector('.dn-dg-unknown');"
+        + " return { text: unknown ? unknown.textContent : null, tooltip: unknown ? unknown.title : null, name: card.el.getAttribute('aria-label') }; })()";
 
     /// <summary>Gets sample facts: an Apple OS and an Intel CPU, with one fact unknown to show its reason.</summary>
     private static DiagnosticsFacts SampleFacts { get; } = new(
@@ -93,10 +105,26 @@ internal static class DiagnosticsSlice
         return ScreenSlice.BootSeenIn(seen.Ready!, timeline, clock);
     }
 
+    /// <summary>The cards' facts, as the core sends them, for a Windows Server 2022 whose update revision could not be read.</summary>
+    private static string UnreadRevisionFacts()
+    {
+        var noRelease = new MachineFact<string>(MachineFactState.NotApplicable, null);
+        var os = new OperatingSystemFacts(
+            new MachineFact<OperatingSystemType>(OperatingSystemType.Windows),
+            new MachineFact<string>("Windows Server 2022"),
+            noRelease,
+            new MachineFact<string>("10.0.20348"),
+            new MachineFact<string>("20348"),
+            new MachineFact<int>(MachineFactState.Unknown, UnreadRevision),
+            new MachineFact<string>("20348"));
+        return MessageJson.Write(new DiagnosticsFacts(MachineCardFacts.Os(os), SampleFacts.Cpu), ScreenJson.Default.DiagnosticsFacts).ToJsonString();
+    }
+
     /// <summary>Checks what the page showed at each point the core reached.</summary>
     private static void AssertSeen(Seen seen)
     {
-        string all = string.Join(" | ", seen.States.Select(state => state.ToJsonString())) + " | credits " + seen.Credits?.ToJsonString() + " | uncaptioned " + seen.Uncaptioned;
+        string all = string.Join(" | ", seen.States.Select(state => state.ToJsonString())) + " | credits " + seen.Credits?.ToJsonString() + " | uncaptioned " + seen.Uncaptioned
+            + " | unread revision " + seen.Revision?.ToJsonString();
         Assert.True(seen.Ready is not null && seen.States.Count == 3 && seen.Credits is not null, "The core did not reach the open, both cards and Credits: " + all);
         JsonNode open = seen.States[0];
         JsonNode os = seen.States[1];
@@ -115,6 +143,10 @@ internal static class DiagnosticsSlice
         Assert.Equal(["passed", "passed", "running"], cpu["steps"]!.AsArray().Select(state => (string?)state));
         Assert.Equal(2, (int)cpu["current"]!);
         Assert.Equal("HeadCard: a logo needs its caption", seen.Uncaptioned);
+        JsonNode revision = seen.Revision ?? throw new InvalidOperationException("The unread update revision was not drawn: " + all);
+        Assert.Equal("UBR Unknown", (string?)revision["text"]);
+        Assert.Equal("UBR: " + UnreadRevision, (string?)revision["tooltip"]);
+        Assert.Contains("UBR Unknown (UBR: " + UnreadRevision + ")", (string?)revision["name"], StringComparison.Ordinal);
         JsonNode credits = seen.Credits!;
         Assert.Equal("true", (string?)credits["open"]);
         Assert.Equal("true", (string?)credits["expanded"]);
@@ -147,6 +179,7 @@ internal static class DiagnosticsSlice
             await diagnostics.ShowAsync(DiagnosticsCard.Cpu, stop).ConfigureAwait(false);
             seen.States.Add(await ReadAsync(session, stage, "CPU card").ConfigureAwait(false));
             seen.Uncaptioned = JsonNode.Parse(await session.EvaluateAsync(UncaptionedScript, Step).ConfigureAwait(false))?.GetValue<string>();
+            seen.Revision = JsonNode.Parse(await session.EvaluateAsync(UnreadRevisionScript, Step).ConfigureAwait(false));
             seen.Credits = JsonNode.Parse(await session.EvaluateAsync(CreditsScript, Step).ConfigureAwait(false));
             stage("credits: " + seen.Credits?.ToJsonString());
         }
@@ -210,5 +243,7 @@ internal static class DiagnosticsSlice
         internal JsonNode? Credits { get; set; }
 
         internal string? Uncaptioned { get; set; }
+
+        internal JsonNode? Revision { get; set; }
     }
 }

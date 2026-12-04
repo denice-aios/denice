@@ -31,10 +31,43 @@ public sealed class MachineCardFactsTests
     [Fact]
     public void TheWindowsCardNamesTheBrandTheVersionAndTheNtKernel()
     {
-        OsFacts os = MachineCardFacts.Read(Os(OperatingSystemType.Windows, "Windows Server 2022", null, "10.0.20348.5873", "20348", "20348"), Cpu()).Os;
+        OperatingSystemFacts facts = Os(OperatingSystemType.Windows, "Windows Server 2022", null, "10.0.20348.5873", "20348", "20348") with
+        {
+            UpdateRevision = new MachineFact<int>(5873),
+        };
 
-        os.Should().Be(new OsFacts(CardFact.Known("Windows Server 2022"), CardFact.Known("10.0.20348.5873"), CardFact.Known("NT 10.0.20348"), LogoBrand.Windows));
+        OsFacts os = MachineCardFacts.Read(facts, Cpu()).Os;
+
+        os.Should().Be(new OsFacts(
+            CardFact.Known("Windows Server 2022"),
+            CardFact.Known("10.0.20348.5873"),
+            CardFact.Known("NT 10.0.20348"),
+            LogoBrand.Windows,
+            UpdateRevision: CardFact.Known("5873")));
     }
+
+    [Fact]
+    public void AWindowsUpdateRevisionThatCouldNotBeReadIsUnknownWithItsReason()
+    {
+        const string Unread = @"The registry has no SOFTWARE\Microsoft\Windows NT\CurrentVersion\UBR value.";
+        OperatingSystemFacts facts = Os(OperatingSystemType.Windows, "Windows Server 2022", null, "10.0.20348", "20348", "20348") with
+        {
+            UpdateRevision = new MachineFact<int>(MachineFactState.Unknown, Unread),
+        };
+
+        OsFacts os = MachineCardFacts.Read(facts, Cpu()).Os;
+
+        os.UpdateRevision.Should().Be(CardFact.Missing(Unread));
+        os.Version.Should().Be(CardFact.Known("10.0.20348"));
+        MessageJson.Write(new DiagnosticsFacts(os, MachineCardFacts.Read(facts, Cpu()).Cpu), ScreenJson.Default.DiagnosticsFacts)["os"]!["updateRevision"]!
+            .ToJsonString().Should().Be(new JsonObject { ["unknown"] = Unread }.ToJsonString());
+    }
+
+    [Theory]
+    [InlineData(OperatingSystemType.MacOS)]
+    [InlineData(OperatingSystemType.Linux)]
+    public void OffWindowsTheCardSendsNoUpdateRevision(OperatingSystemType type) =>
+        MachineCardFacts.Read(Os(type, "Ubuntu", "noble", "24.04", "25G83", "6.17.0"), Cpu()).Os.UpdateRevision.Should().BeNull();
 
     [Theory]
     [InlineData("Ubuntu", LogoBrand.Ubuntu)]
@@ -104,6 +137,7 @@ public sealed class MachineCardFactsTests
         Fact(release),
         new MachineFact<string>(version),
         Fact(build),
+        new MachineFact<int>(MachineFactState.NotApplicable, null),
         new MachineFact<string>(kernel));
 
     private static ProcessorFacts Cpu() => new(
