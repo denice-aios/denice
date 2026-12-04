@@ -194,7 +194,17 @@
     const count = h('b', { class: 'pg-small' });
     const saved = h('span', { class: 'pg-small pg-soft', role: 'status', text: a.at ? 'Saved ' + savedWhen(a.at) : '' });
     const tally = () => { count.textContent = qs.filter((q) => (a.answers[q.id] || {}).choice).length + ' of ' + qs.length + ' answered'; };
-    const save = () => { a.at = new Date().toISOString(); localStorage.setItem(key, JSON.stringify(a)); saved.textContent = 'Saved ' + savedWhen(a.at); tally(); };
+    // Each save writes only its own question into what is stored now: a whole-record write from a tab opened earlier
+    // would otherwise drop answers given in another tab (the lost "overall" vote).
+    const save = (id) => {
+      let cur = {};
+      try { cur = JSON.parse(localStorage.getItem(key) || '{}'); } catch (e) { cur = {}; }
+      cur.answers = cur.answers || {};
+      cur.answers[id] = a.answers[id]; cur.at = new Date().toISOString();
+      localStorage.setItem(key, JSON.stringify(cur));
+      for (const k in cur.answers) if (k !== id) a.answers[k] = Object.assign(a.answers[k] || {}, cur.answers[k]);
+      a.at = cur.at; saved.textContent = 'Saved ' + savedWhen(a.at); tally();
+    };
     const text = () => [pageTitle].concat(qs.map((q) => {
       const r = a.answers[q.id] || {}, it = q.items.find(([v]) => v === r.choice);
       return '- ' + q.title + ': ' + (it ? it[1] : 'no answer yet') + (r.comment ? '\n  Comment: ' + r.comment : '');
@@ -207,10 +217,10 @@
       qs.push({ id, title, items });
       const r = (a.answers[id] = a.answers[id] || {});
       const row = h('div', { class: 'mf-vote' });
-      Picker(row, items.map(([v, t]) => [v, rec && rec.value === v ? t + ' (Recommended)' : t]), r.choice, (v) => { r.choice = v; save(); }, title);
+      Picker(row, items.map(([v, t]) => [v, rec && rec.value === v ? t + ' (Recommended)' : t]), r.choice, (v) => { r.choice = v; save(id); }, title);
       const comment = h('input', { type: 'text', class: 'mf-comment', 'aria-label': title + ': comment', placeholder: 'Comment (what to change, if anything)' });
       comment.value = r.comment || '';
-      comment.addEventListener('input', () => { r.comment = comment.value; save(); });
+      comment.addEventListener('input', () => { r.comment = comment.value; save(id); });
       row.append(comment);
       host.append(rec && rec.why ? h('p', { class: 'pg-small' }, [h('span', { class: 'mf-rec', text: 'Recommended' }), ' ' + rec.why]) : '', row);
       tally();
