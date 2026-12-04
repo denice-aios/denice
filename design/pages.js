@@ -231,16 +231,19 @@
   window.DesignPages = { sampleSpeechLevel, WindowFrame, Picker, samplePage, SampleBrowser, DictationSim, savedWhen, Ballot };
 })();
 
-/* Collapsible parts for any design page (page chrome; not part of Denice). Needs no Denice code.
- * Markup: <section class="pg-sec" id="name" data-summary="one line"><h2>Title</h2> ... </section>; parts nest (h3 inside h2).
- * DesignPages.Sections(root, { side, map, key }) turns each part's heading into a button that opens and closes it, and:
- * - remembers each part open or closed in localStorage (key; one per page by default);
- * - opens the target of any #link, typed address or Back, with every part around it;
- * - side: draws the filter, Expand all / Collapse all and the list of parts, marking the part being read; on a narrow
- *   window pages.css makes it a bar along the top and the list a drawer opened by its Contents button;
- * - map: draws one card per top-level part (number, title, summary) that opens it.
- * Every open or close fires 'pg-section' on the part, { detail: { id, open } }, and it bubbles, so a page can listen.
- * Returns { reveal(id), setAll(open), filter(text) }. */
+/* One view at a time, for any design page (page chrome; not part of Denice). Needs no Denice code.
+ * Markup: inside root, <section class="pg-sec" id="name" data-summary="one line"><h2>Title</h2> ... </section>; parts nest
+ * (h3 pieces inside an h2 part). Everything in root outside the parts is the home view.
+ * DesignPages.Views(root, { side, map, key }) shows the home view, one part's overview (its own content and a card per
+ * piece) or one piece, and nothing else.
+ * - Address: #part or #part/piece; #name of any element inside a view opens that view and scrolls to it. Back, Forward
+ *   and reload work, and the last view is remembered in localStorage (key); the address # alone is home.
+ * - Previous and Next at the bottom of each view, and the Left / Right arrow keys, go through the views in list order.
+ * - side: the filter (it narrows the list) and the list, marking the view shown and opening only its part's pieces
+ *   (all of them while filtering); on a narrow window pages.css makes it
+ *   a bar along the top and the list a drawer opened by its Contents button.
+ * - map: one card per part, for the home view.
+ * Every change fires 'pg-view' on root, { detail: { id } } ('' is home). Returns { go(id), filter(text) }. */
 (function () {
   'use strict';
   const el = (tag, attrs, kids) => {
@@ -249,139 +252,126 @@
     (kids || []).forEach((c) => c && e.append(c));
     return e;
   };
+  const TYPING = 'input, textarea, select, [contenteditable="true"]';
 
-  function Sections(root, opts) {
-    const o = Object.assign({ key: 'pg-sections:' + location.pathname }, opts);
-    let saved = {};
-    try { saved = JSON.parse(localStorage.getItem(o.key) || '{}'); } catch (e) { saved = {}; }
-    const store = () => { try { localStorage.setItem(o.key, JSON.stringify(saved)); } catch (e) { /* private mode: state lasts the visit */ } };
-    let query = '';
-
-    const parts = [...root.querySelectorAll('section.pg-sec')].map((sec, i) => {
-      const parent = sec.parentElement.closest('section.pg-sec');
+  function Views(root, opts) {
+    const o = Object.assign({ key: 'pg-view:' + location.pathname }, opts);
+    const homeParts = [...root.children].filter((c) => !c.matches('section.pg-sec'));
+    const views = [...root.querySelectorAll('section.pg-sec')].map((sec) => {
       const head = sec.querySelector(':scope > h2, :scope > h3, :scope > h4');
-      sec.id = sec.id || 'part-' + i;
-      const body = el('div', { class: 'pg-sec-body', id: sec.id + '-body' });
-      while (head.nextSibling) body.append(head.nextSibling);
-      sec.append(body);
-      const title = el('span', { class: 'pg-sec-title' }, [...head.childNodes]);
-      const btn = el('button', { type: 'button', class: 'pg-sec-toggle', 'aria-controls': body.id },
-        [title, sec.dataset.summary ? el('span', { class: 'pg-sec-sum', text: sec.dataset.summary }) : null]);
-      head.append(btn);
-      return { sec, body, btn, head, title: title.textContent, parent, depth: 0, link: null };
+      return { sec, id: sec.id, title: head ? head.textContent.trim() : sec.id, summary: sec.dataset.summary || '', parent: null, kids: [], own: [], link: null };
     });
-    const byId = new Map(parts.map((p) => [p.sec.id, p]));
-    parts.forEach((p) => { p.parent = p.parent && byId.get(p.parent.id); p.depth = p.parent ? p.parent.depth + 1 : 0; p.sec.dataset.depth = p.depth; });
-    const wanted = (p) => (p.sec.id in saved ? !!saved[p.sec.id] : false);   // first visit: every part closed to its one line
+    const byId = new Map(views.map((v) => [v.id, v]));
+    views.forEach((v) => { const p = v.sec.parentElement.closest('section.pg-sec'); v.parent = p ? byId.get(p.id) : null; if (v.parent) v.parent.kids.push(v); });
+    function route(v) { return v ? (v.parent ? route(v.parent) + '/' : '') + v.id : ''; }
+    const cards = (list) => el('ol', { class: 'pg-map' }, list.map((v) => el('li', {}, [
+      el('a', { href: '#' + route(v), class: 'pg-map-card' }, [el('b', { text: v.title }), el('span', { text: v.summary })])])));
+    views.forEach((v) => {
+      if (v.kids.length) v.sec.insertBefore(cards(v.kids), v.kids[0].sec);
+      v.own = [...v.sec.children].filter((c) => !c.matches('section.pg-sec'));
+    });
+    if (o.map) o.map.replaceChildren(...cards(views.filter((v) => !v.parent)).children);
+    const order = [null].concat(views);
+    const isIn = (w, v) => { for (let x = v; x; x = x.parent) if (x === w) return true; return false; };
 
-    function show(p, open) {
-      if (p.btn.getAttribute('aria-expanded') === String(open)) return;
-      p.btn.setAttribute('aria-expanded', String(open));
-      p.body.hidden = !open;
-      p.sec.dispatchEvent(new CustomEvent('pg-section', { bubbles: true, detail: { id: p.sec.id, open } }));
+    const crumb = el('p', { class: 'pg-crumb' });
+    const foot = el('nav', { class: 'pg-view-foot', 'aria-label': 'Previous and next' });
+    root.prepend(crumb); root.append(foot);
+    root.setAttribute('tabindex', '-1');
+    const baseTitle = document.title;
+    const name = (v) => (v ? v.title : 'Start here');
+    let shown, homeLink = null, first = true;
+
+    function render(v, target) {
+      shown = v;
+      homeParts.forEach((e) => { e.hidden = !!v; });
+      views.forEach((w) => { w.sec.hidden = !(v && isIn(w, v)); w.own.forEach((e) => { e.hidden = w !== v; }); });
+      crumb.replaceChildren(...(v && v.parent ? [el('a', { href: '#' + route(v.parent), text: v.parent.title })] : []));
+      crumb.hidden = !(v && v.parent);
+      const i = order.indexOf(v), prev = order[i - 1], next = order[i + 1];
+      foot.replaceChildren(
+        i > 0 ? el('a', { class: 'pg-btn', rel: 'prev', href: '#' + route(prev), text: '← ' + name(prev) }) : el('span'),
+        i < order.length - 1 ? el('a', { class: 'pg-btn', rel: 'next', href: '#' + route(next), text: name(next) + ' →' }) : el('span'));
+      views.concat([{ link: homeLink }]).forEach((w) => w.link && w.link.removeAttribute('aria-current'));
+      views.forEach((w) => w.link && !w.parent && w.link.parentElement.classList.toggle('pg-on', !!v && isIn(w, v)));
+      const cur = v ? v.link : homeLink;
+      if (cur) {
+        cur.setAttribute('aria-current', 'page');
+        const box = o.side.getBoundingClientRect(), r = cur.getBoundingClientRect();
+        if (r.top < box.top || r.bottom > box.bottom) o.side.scrollTop += r.top - box.top - box.height / 2;
+      }
+      document.title = (v ? v.title + ' · ' : '') + baseTitle;
+      try { localStorage.setItem(o.key, route(v)); } catch (e) { /* private mode: not remembered */ }
+      if (target) target.scrollIntoView(); else scrollTo(0, 0);
+      if (!first) root.focus({ preventScroll: true });
+      first = false;
+      root.dispatchEvent(new CustomEvent('pg-view', { detail: { id: v ? v.id : '' } }));
     }
-    function set(p, open) { saved[p.sec.id] = open; store(); show(p, open); }
-    function setAll(open) { if (query) filter(''); parts.forEach((p) => { saved[p.sec.id] = open; show(p, open); }); store(); }
-
-    /** Opens the part holding element `id` and every part around it; returns the element. */
-    function reveal(id) {
-      const t = id && document.getElementById(id);
-      if (!t || !root.contains(t)) return null;
-      if (query) filter('');
-      for (let s = t.closest('section.pg-sec'); s; s = s.parentElement.closest('section.pg-sec')) set(byId.get(s.id), true);
-      return t;
+    function resolve(hash) {
+      const last = decodeURIComponent(hash.replace(/^#/, '')).split('/').pop();
+      if (!last) return { v: null };
+      if (byId.has(last)) return { v: byId.get(last) };
+      const t = document.getElementById(last), s = t && root.contains(t) && t.closest('section.pg-sec');
+      return s ? { v: byId.get(s.id), target: t } : { v: null };
     }
-    parts.forEach((p) => {
-      show(p, wanted(p));
-      p.btn.addEventListener('click', () => set(p, p.btn.getAttribute('aria-expanded') !== 'true'));
+    const fromHash = () => { const r = resolve(location.hash); render(r.v, r.target); };
+    function go(id) { location.hash = route(byId.get(id) || null); }
+
+    addEventListener('hashchange', fromHash);
+    addEventListener('keydown', (e) => {
+      if ((e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+      if (e.target.closest && e.target.closest(TYPING)) return;
+      const to = order[order.indexOf(shown) + (e.key === 'ArrowRight' ? 1 : -1)];
+      if (to === undefined) return;
+      e.preventDefault(); location.hash = route(to);
     });
 
-    // In-page links open their target before the browser scrolls to it; typed addresses and Back do the same.
-    document.addEventListener('click', (e) => {
-      const a = e.target.closest && e.target.closest('a[href*="#"]');
-      if (!a || a.pathname !== location.pathname) return;
-      const t = reveal(decodeURIComponent(a.hash.slice(1)));
-      const p = t && byId.get(t.id);
-      if (p) requestAnimationFrame(() => p.btn.focus({ preventScroll: true }));
-    });
-    const toHash = () => { const t = reveal(decodeURIComponent(location.hash.slice(1))); if (t) requestAnimationFrame(() => t.scrollIntoView()); };
-    addEventListener('hashchange', toHash);
-    toHash();
-
-    /** Shows only the parts whose words contain `text` (opened while it applies); '' shows all as they were. */
+    // The side: the filter, and the list of views (a drawer on a narrow window).
     let status = null, search = null;
     function filter(text) {
-      query = text.trim().toLowerCase();
-      if (search && search.value.trim().toLowerCase() !== query) search.value = text;
+      const q = text.trim().toLowerCase();
+      if (search && search.value !== text) search.value = text;
+      const hit = (v) => !q || v.sec.textContent.toLowerCase().includes(q) || v.title.toLowerCase().includes(q);
       let n = 0;
-      parts.forEach((p) => {
-        const hit = !query || p.sec.textContent.toLowerCase().includes(query);
-        p.sec.hidden = !hit;
-        if (p.link) p.link.parentElement.hidden = !hit;
-        if (query && hit && !parts.some((c) => c.parent === p)) n++;
-        show(p, query ? hit : wanted(p));
-      });
-      if (status) status.textContent = query ? (n ? n + ' part' + (n === 1 ? '' : 's') + ' match' : 'Nothing matches') : '';
-      track();
+      views.forEach((v) => { const show = hit(v); if (v.link) v.link.parentElement.hidden = !show; if (q && show) n++; });
+      if (homeLink) homeLink.parentElement.hidden = !!q;
+      if (o.side) o.side.toggleAttribute('data-filtering', !!q);
+      if (status) status.textContent = q ? (n ? n + ' page' + (n === 1 ? '' : 's') + ' match' : 'Nothing matches') : '';
     }
-
-    // The side: filter, Expand all / Collapse all, and the list of parts.
     if (o.side) {
-      search = el('input', { type: 'search', class: 'pg-search', placeholder: 'Filter the parts', 'aria-label': 'Filter the parts of this page' });
+      search = el('input', { type: 'search', class: 'pg-search', placeholder: 'Filter the pages', 'aria-label': 'Filter the pages of this guide' });
       search.addEventListener('input', () => filter(search.value));
       search.addEventListener('keydown', (e) => { if (e.key === 'Escape') filter(''); });
       status = el('p', { class: 'pg-small pg-soft pg-side-status', role: 'status' });
       const list = (parent) => {
-        const kids = parts.filter((p) => (p.parent || null) === parent);
-        return kids.length ? el('ul', { class: 'pg-side-toc' }, kids.map((p) => {
-          p.link = el('a', { href: '#' + p.sec.id, text: p.title });
-          return el('li', { 'data-depth': p.depth }, [p.link, list(p)]);
+        const kids = views.filter((v) => v.parent === parent);
+        return kids.length ? el('ul', { class: 'pg-side-toc' }, kids.map((v) => {
+          v.link = el('a', { href: '#' + route(v), text: v.title });
+          return el('li', { 'data-depth': parent ? 1 : 0 }, [v.link, list(v)]);
         })) : null;
       };
-      const nav = el('nav', { class: 'pg-side-nav', id: (o.side.id || 'pg-side') + '-list', 'aria-label': 'Parts of this page' }, [list(null)]);
+      homeLink = el('a', { href: '#', text: 'Start here' });
+      const top = list(null);
+      top.prepend(el('li', { 'data-depth': 0 }, [homeLink]));
+      const nav = el('nav', { class: 'pg-side-nav', id: (o.side.id || 'pg-side') + '-list', 'aria-label': 'Pages of this guide' }, [top]);
       const contents = el('button', { type: 'button', class: 'pg-btn pg-side-drawer', 'aria-expanded': 'false', 'aria-controls': nav.id, text: 'Contents' });
       const drawer = (open) => { contents.setAttribute('aria-expanded', String(open)); o.side.dataset.drawer = open ? 'open' : 'closed'; };
       contents.addEventListener('click', () => drawer(contents.getAttribute('aria-expanded') !== 'true'));
       nav.addEventListener('click', (e) => { if (e.target.closest('a')) drawer(false); });
       o.side.addEventListener('keydown', (e) => { if (e.key === 'Escape' && contents.getAttribute('aria-expanded') === 'true') { drawer(false); contents.focus(); } });
       drawer(false);
-      const expand = el('button', { type: 'button', class: 'pg-btn', text: 'Expand all' });
-      const collapse = el('button', { type: 'button', class: 'pg-btn', text: 'Collapse all' });
-      expand.addEventListener('click', () => setAll(true));
-      collapse.addEventListener('click', () => setAll(false));
-      o.side.append(el('div', { class: 'pg-side-bar' }, [contents, search, expand, collapse]), status, nav);
+      o.side.append(el('div', { class: 'pg-side-bar' }, [contents, search]), status, nav);
     }
 
-    // The map: one card per top-level part.
-    if (o.map) parts.filter((p) => !p.parent).forEach((p) => o.map.append(el('li', {}, [
-      el('a', { href: '#' + p.sec.id, class: 'pg-map-card' }, [el('b', { text: p.title }), el('span', { text: p.sec.dataset.summary || '' })])])));
-
-    // The part being read: the last heading above the top quarter of the window.
-    let current = null, ticking = false;
-    function track() {
-      ticking = false;
-      if (!o.side) return;
-      const line = innerHeight / 4;
-      let now = null;
-      for (const p of parts) {
-        if (!p.head.offsetParent) continue;
-        if (p.head.getBoundingClientRect().top <= line) now = p; else break;
-      }
-      if (now === current) return;
-      if (current && current.link) current.link.removeAttribute('aria-current');
-      current = now;
-      if (current && current.link) {
-        current.link.setAttribute('aria-current', 'location');
-        const box = o.side.getBoundingClientRect(), r = current.link.getBoundingClientRect();
-        if (r.top < box.top || r.bottom > box.bottom) o.side.scrollTop += r.top - box.top - box.height / 2;
-      }
+    // First view: the address if it names one; otherwise the last one open.
+    if (!location.hash && !location.href.endsWith('#')) {
+      let last = '';
+      try { last = localStorage.getItem(o.key) || ''; } catch (e) { last = ''; }
+      if (last && resolve('#' + last).v) history.replaceState(null, '', '#' + last);
     }
-    addEventListener('scroll', () => { if (!ticking) { ticking = true; requestAnimationFrame(track); } }, { passive: true });
-    root.addEventListener('pg-section', () => requestAnimationFrame(track));
-    track();
-
-    return { reveal, setAll, filter };
+    fromHash();
+    return { go, filter };
   }
 
-  window.DesignPages = Object.assign(window.DesignPages || {}, { Sections });
+  window.DesignPages = Object.assign(window.DesignPages || {}, { Views });
 })();

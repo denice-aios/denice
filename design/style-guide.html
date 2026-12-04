@@ -13,21 +13,25 @@
 <div class="pg-band">
   <nav class="pg-nav" data-site-nav></nav>
   <div class="pg-doc">
-  <aside class="pg-doc-side" id="sg-side" aria-label="On this page"></aside>
+  <aside class="pg-doc-side" id="sg-side" aria-label="Pages of this guide"></aside>
   <main class="pg-doc-main">
   <h1>Denice style guide</h1>
 
   <!-- ═══════════════════════════ The opening: what this is, for someone new ═══════════════════════════ -->
+  <div class="pg-split">
+  <div>
   <div class="pg-intro">
     <div class="pg-intro-text">
       <p><b>Denice</b> is a desktop assistant you talk to. On screen she is an orb; what she says and what you say show as text beside it, and a display can open next to her for a web page, the full conversation, or Diagnostics.</p>
       <p><b>This guide</b> is the one visual system every Denice screen is drawn from, so the same thing always looks and behaves the same way. Tim decides from it, and the app is built to it.</p>
-      <p><b>How to read it.</b> Each part below is closed to a one-line summary: press its title to open it, or use the list on the left. Green boxes are Tim's decisions, in his words. <span class="pg-sample">Sample</span> marks invented words. What is still undecided is in <a href="#open">Open for Tim</a>.</p>
+      <p><b>How to read it.</b> Each part has its own page: pick one from the list on the left or from the part cards, and go through them in order with Previous and Next at the bottom (or the arrow keys). Green boxes are Tim's decisions, in his words. <span class="pg-sample">Sample</span> marks invented words. What is still undecided is in <a href="#open">Open for Tim</a>.</p>
     </div>
     <div class="pg-quote">Tim: "We need this design you are writing to be the begining of our style guide."</div>
   </div>
   <p class="pg-lede">Denice's visual system: the tokens, the rules, how the screen is built, the components, and Tim's rulings. Every value in the tables below is read live from the stylesheets Denice is drawn with (<code>components.css</code>, <code>conversation/conversation.css</code>, <code>diagnostics.css</code>), so this page and the code can't disagree. Where a page and anything else disagree, the page wins.</p>
+  </div>
   <ol class="pg-map" id="sg-map" aria-label="The parts of this guide"></ol>
+  </div>
 
   <!-- ═══════════════════════════ 1. Foundations ═══════════════════════════ -->
   <section class="pg-sec" id="foundations" data-summary="The building blocks every value comes from: colour, type, spacing, radii, borders, glow, control sizes and motion.">
@@ -149,6 +153,7 @@
   <section class="pg-sec" id="padding" data-summary="Padding and gaps measured live from the components, at each density.">
   <h3>Padding and spacing, as built</h3>
   <p class="pg-small">Measured live from the components' own styles, at each density. Every row meets G1 and G3.</p>
+  <div class="pg-split">
   <div class="pg-table-wrap"><table id="t-pad"><thead><tr><th>Where</th><th>What</th><th>Compact</th><th>Golden / open</th><th>Component</th></tr></thead><tbody></tbody></table></div>
   <ul>
     <li><b>Inside cards and tiles:</b> a card's padding at Compact is the half-step pair (8 top and bottom, 12 at the sides); at Golden it is 16 all round. Bubbles follow the same halving: compact is half of comfortable.</li>
@@ -158,6 +163,7 @@
     <li><b>Minimum hit target:</b> 24 × 24 (WCAG 2.5.8). The smallest control is 24 (voice row); toolbar 30; system controls 36.</li>
     <li><b>Text truncation:</b> a card line is one line; what doesn't fit ends in an ellipsis and the whole text is in its tooltip and its accessible name. Conversation text wraps and is never cut. (As built on the Diagnostics cards and in the speech control; the general rule is <a href="#open">Open for Tim</a>, item 4.)</li>
   </ul>
+  </div>
 
   </section>
 
@@ -200,7 +206,7 @@
 
   <section class="pg-sec" id="a11y" data-summary="Captions on logos, screen-reader names, one focus ring, keyboard, contrast and targets.">
   <h3>Accessibility</h3>
-  <ol>
+  <ol class="pg-cols">
     <li><b>Captions on logos.</b> Every logo has a caption: its accessible name and its hover text. A card can't draw a logo without one. Tim: "Also we need to be putting proper captions in the logos icons when we display it and the sysystem will need to be designed to account for that so accecability can work."</li>
     <li><b>Screen-reader names.</b> Every <code>IconButton</code> has a <code>label</code> (its accessible name and tooltip). The orb is not focusable (<code>role=img</code>, named "Denice"). The transcript is <code>role=log</code> with <code>aria-live=off</code>; one polite <code>role=status</code> announces each final user turn and each dictation record. Interim words are never announced. A display that is away is <code>inert</code>.</li>
     <li><b>Focus.</b> One focus ring for every control: 2pt in the accent colour, 2pt outside the control. Focus order = DOM order: Diagnostics → display toolbar (Back, Forward, Reload, Address, Move away) → the tab's page → transcript → Jump to latest (when shown) → message box (open only) → conversation button → Stop (when shown) → health dot (when shown) → Mute → All audio → Speaker.</li>
@@ -600,8 +606,8 @@
   const modes = document.getElementById('modes');
   UI.LayoutShell.MODES.forEach((m) => modes.append(h('figure', {}, [drawMode(m.id, .18, false), h('figcaption', { class: 'pg-small', text: m.name })])));
 
-  // ── The page's parts: collapsible, remembered, searchable, with the tracking list on the left and the map at the top ──
-  DesignPages.Sections(document.querySelector('.pg-doc-main'), { side: document.getElementById('sg-side'), map: document.getElementById('sg-map') });
+  // ── One view at a time: the list on the left, the map on the home view, Previous / Next and the arrow keys ──
+  DesignPages.Views(document.querySelector('.pg-doc-main'), { side: document.getElementById('sg-side'), map: document.getElementById('sg-map') });
 })();
 </script>
 </body>
