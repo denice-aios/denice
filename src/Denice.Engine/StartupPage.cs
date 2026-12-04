@@ -7,8 +7,9 @@ namespace Denice.Engine;
 /// <summary>
 /// The bundled startup and status page, served as a data URL so it loads without the local server. The status text
 /// arrives in the URL fragment and is read by the page itself; changing only the fragment updates it in place. It carries
-/// the screen's tokens and layout function inline (<see cref="ScreenAssets"/>) and reports the None layout's orb slot, so
-/// the host draws the orb where the screen will, while DENICE starts or its server is away.
+/// the screen's tokens, layout numbers and layout function inline (<see cref="ScreenAssets"/>) and reports the None layout's
+/// orb slot, so the host draws the orb where the screen will, and the reader's motion preference, which the boot show
+/// follows, while DENICE starts or its server is away.
 /// </summary>
 internal static class StartupPage
 {
@@ -33,6 +34,9 @@ internal static class StartupPage
         <body>
           <main><div class="brand">DENICE</div><div id="status">DENICE is starting.</div></main>
           <script>
+        {{ScreenAssets.Text(ScreenAssets.LayoutDataJs)}}
+          </script>
+          <script>
         {{ScreenAssets.Text(ScreenAssets.LayoutJs)}}
           </script>
           <script>
@@ -50,6 +54,7 @@ internal static class StartupPage
             window.addEventListener('resize', orb);
             show();
             orb();
+            DeniceHost.motion();
           </script>
         </body>
         </html>

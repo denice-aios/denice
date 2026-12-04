@@ -2,14 +2,25 @@
  *
  * DeniceLayout.compute(mode, W, H, options) -> every region's rect for a window of W x H points (one CSS pixel = one
  * window point). LayoutShell (components.js) places the components with it; the startup page uses it alone to report
- * where the host draws the orb. The numbers come from components.css, the one source of tokens.
+ * where the host draws the orb. The layout numbers come from layout-data.json, given to the page as
+ * window.DeniceLayoutData before this file runs: their one source, which the desktop also reads to draw the orb from the
+ * window's first frame. The control and speech sizes come from components.css, the one source of the other tokens.
  */
 (function () {
   'use strict';
 
-  /** A layout token from components.css, as a number (px or ratio). The CSS is the one source. */
+  /** A token from components.css, as a number (px or ratio). The CSS is the one source. */
   function token(name) {
     return parseFloat(getComputedStyle(document.documentElement).getPropertyValue(name));
+  }
+
+  /** The layout numbers (layout-data.json); a page without them cannot lay out. margin: the window edge (JARVIS #controls
+   *  top/right 16); gap: between regions (JARVIS --caption-gap); golden: the golden-ratio minor share; compactRatio,
+   *  compactMin, compactMax: the compacted bar; rail: Full mode's orb rail; orbHeight: the large orb's greatest share of the
+   *  window height (JARVIS style.css #orb: 36vh); displayMin: the narrowest readable display. */
+  const DATA = window.DeniceLayoutData;
+  if (!DATA) {
+    throw new Error('The layout numbers (layout-data.js) must load before layout.js.');
   }
 
   const MODES = [
@@ -19,16 +30,16 @@
   const floor4 = (v) => Math.floor(v / 4) * 4;
   const clamp = (lo, v, hi) => Math.max(lo, Math.min(hi, v));
 
-  /** The tokens compute reads (one source: components.css). */
+  /** The numbers compute reads: the layout numbers (layout-data.json) and the control and speech tokens (components.css). */
   function layoutTokens() {
-    const M = token('--dn-layout-margin'), G = token('--dn-layout-gap'), C = token('--dn-size-control');
-    return { M, G, C, TOP: M + C + G, GOLD: token('--dn-layout-golden'), CR: token('--dn-layout-compact-ratio'),
-      CMIN: token('--dn-layout-compact-min'), ORBH: token('--dn-layout-orb-height'), CMAX: token('--dn-layout-compact-max'), RAIL: token('--dn-layout-rail'),
-      DMIN: token('--dn-layout-display-min'), SMIN: token('--dn-speech-min'), SMAX: token('--dn-speech-max'),
+    const M = DATA.margin, G = DATA.gap, C = token('--dn-size-control');
+    return { M, G, C, TOP: M + C + G, GOLD: DATA.golden, CR: DATA.compactRatio,
+      CMIN: DATA.compactMin, ORBH: DATA.orbHeight, CMAX: DATA.compactMax, RAIL: DATA.rail,
+      DMIN: DATA.displayMin, SMIN: token('--dn-speech-min'), SMAX: token('--dn-speech-max'),
       SH: token('--dn-transcript-lines') * token('--dn-line-transcript') + 16 + token('--dn-speech-gap') + token('--dn-size-small') };
   }
 
-  /** The large orb in its area: as big as fits, but at most --dn-layout-orb-height of the window height (JARVIS sizes
+  /** The large orb in its area: as big as fits, but at most orbHeight of the window height (JARVIS sizes
    *  its orb at 36vh), centred in the area, on the 4 grid. The one rule for every under-orb layout. */
   function orbIn(area, H, t) {
     const s = floor4(Math.min(area.width, area.height, (t || layoutTokens()).ORBH * H));

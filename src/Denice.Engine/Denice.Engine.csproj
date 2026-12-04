@@ -33,7 +33,7 @@
 
   <!-- The screen's bundled files (ScreenAssets): served to the application page, and inlined into the startup page. -->
   <ItemGroup>
-    <EmbeddedResource Include="Screen/*.css;Screen/*.js" LogicalName="Denice.Engine.Screen.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="Screen/*.css;Screen/*.js;Screen/*.json" LogicalName="Denice.Engine.Screen.%(Filename)%(Extension)" />
   </ItemGroup>
 
   <!-- SystemServices.Create() reaches the OS-uniform adapters through the one CrossPlatformAdapters factory (DN0023)

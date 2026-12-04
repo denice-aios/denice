@@ -55,9 +55,12 @@ public sealed class ApplicationServerTests
     {
         string html = StartupPage.Html;
         html.Should().Contain(ScreenAssets.Text(ScreenAssets.ComponentsCss))
+            .And.Contain(ScreenAssets.Text(ScreenAssets.LayoutDataJs))
             .And.Contain(ScreenAssets.Text(ScreenAssets.LayoutJs))
             .And.Contain(ScreenAssets.Text(ScreenAssets.HostJs))
-            .And.Contain("DeniceHost.orb(DeniceLayout.compute('none', innerWidth, innerHeight, { speech: false }).orb)");
+            .And.Contain("DeniceHost.orb(DeniceLayout.compute('none', innerWidth, innerHeight, { speech: false }).orb)")
+            .And.Contain("DeniceHost.motion()");
+        html.IndexOf("window.DeniceLayoutData =", StringComparison.Ordinal).Should().BeLessThan(html.IndexOf("window.DeniceLayout =", StringComparison.Ordinal), "the layout numbers are set before layout.js runs");
         html.Should().NotContain("<script src", "the startup page loads without the server");
     }
 
@@ -70,7 +73,7 @@ public sealed class ApplicationServerTests
             using var client = new HttpClient { BaseAddress = server.Address };
             string page = await client.GetStringAsync(new Uri("/", UriKind.Relative));
             page.Should().Be(ApplicationPage.Html);
-            foreach (string name in new[] { ScreenAssets.ComponentsCss, ScreenAssets.LayoutJs, ScreenAssets.HostJs, ScreenAssets.ComponentsJs, ScreenAssets.ScreenJs })
+            foreach (string name in new[] { ScreenAssets.ComponentsCss, ScreenAssets.LayoutDataJs, ScreenAssets.LayoutJs, ScreenAssets.HostJs, ScreenAssets.ComponentsJs, ScreenAssets.ScreenJs })
             {
                 page.Should().Contain("/screen/" + name);
                 using HttpResponseMessage response = await client.GetAsync(new Uri("/screen/" + name, UriKind.Relative));
@@ -99,7 +102,10 @@ public sealed class ApplicationServerTests
             .And.Contain("const opensIn = 'goldenRight'")
             .And.Contain("onDiagnostics: (open) => shell.set({ mode: open ? opensIn : 'none' })")
             .And.Contain("shell.warmDisplay(opensIn)")
-            .And.Contain("onRect: window.DeniceHost.orb");
+            .And.Contain("onRect: window.DeniceHost.orb")
+            .And.Contain("window.DeniceHost.motion()");
+        ScreenAssets.Text(ScreenAssets.HostJs).Should().Contain("'denice:motion '").And.Contain("prefers-reduced-motion: reduce");
+        ScreenAssets.Text(ScreenAssets.LayoutDataJs).Should().StartWith("window.DeniceLayoutData = {").And.Contain("\"orbHeight\": 0.36");
         ScreenAssets.TryFind("missing.js", out string text, out string type).Should().BeFalse();
         text.Should().BeEmpty();
         type.Should().BeEmpty();

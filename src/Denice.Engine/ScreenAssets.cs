@@ -6,14 +6,18 @@ namespace Denice.Engine;
 
 /// <summary>
 /// The screen's bundled files (Screen/*, embedded in this assembly): the one control library built from the decided
-/// design (components.css, layout.js, components.js), what a page reports to the host (host.js) and the screen itself
-/// (screen.js). The application page loads them from the server at /screen/{name}; the startup page, which must load
-/// without the server, carries the ones it needs inline.
+/// design (components.css, layout.js, components.js), the layout numbers (layout-data.json, which the desktop also embeds
+/// to draw the orb before any page reports its slot) given to the page as layout-data.js, what a page reports to the host
+/// (host.js) and the screen itself (screen.js). The application page loads them from the server at /screen/{name}; the
+/// startup page, which must load without the server, carries the ones it needs inline.
 /// </summary>
 internal static class ScreenAssets
 {
     /// <summary>The tokens and the one stylesheet of every component.</summary>
     internal const string ComponentsCss = "components.css";
+
+    /// <summary>The layout numbers, given to the page as <c>window.DeniceLayoutData</c>; layout.js reads them.</summary>
+    internal const string LayoutDataJs = "layout-data.js";
 
     /// <summary>The one layout function and the tokens it reads.</summary>
     internal const string LayoutJs = "layout.js";
@@ -27,8 +31,10 @@ internal static class ScreenAssets
     /// <summary>The screen: None at start, Golden Right with the empty Diagnostics display while Diagnostics is on.</summary>
     internal const string ScreenJs = "screen.js";
 
-    private static readonly Dictionary<string, string> Files = new[] { ComponentsCss, LayoutJs, HostJs, ComponentsJs, ScreenJs }
-        .ToDictionary(name => name, Load, StringComparer.Ordinal);
+    /// <summary>The layout numbers' one file, embedded here and in the desktop.</summary>
+    private const string LayoutDataJson = "layout-data.json";
+
+    private static readonly Dictionary<string, string> Files = CreateFiles();
 
     /// <summary>Gets a bundled file's text.</summary>
     /// <param name="name">The file's name, one of this class's names.</param>
@@ -53,6 +59,14 @@ internal static class ScreenAssets
         text = found;
         contentType = name.EndsWith(".css", StringComparison.Ordinal) ? "text/css; charset=utf-8" : "text/javascript; charset=utf-8";
         return true;
+    }
+
+    private static Dictionary<string, string> CreateFiles()
+    {
+        Dictionary<string, string> files = new[] { ComponentsCss, LayoutJs, HostJs, ComponentsJs, ScreenJs }
+            .ToDictionary(name => name, Load, StringComparer.Ordinal);
+        files.Add(LayoutDataJs, "window.DeniceLayoutData = " + Load(LayoutDataJson).Trim() + ";\n");
+        return files;
     }
 
     private static string Load(string name)
