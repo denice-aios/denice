@@ -490,5 +490,5 @@ public sealed class DesktopRunTests : IDisposable
     private BootShow Show() => BootShow.Create(_host.PlaySound, _startup);
 
     private int Run(string? recordingPath) =>
-        _desktop.Run(_session, _startup, recordingPath, durationSeconds: null, _clock, "cache", 0, TimeSpan.FromSeconds(10));
+        _desktop.Run(_session, _startup, recordingPath, durationSeconds: null, RunControl.Create(), _clock, "cache", 0, TimeSpan.FromSeconds(10));
 }
