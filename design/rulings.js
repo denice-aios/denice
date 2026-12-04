@@ -1,19 +1,26 @@
-/* The "Needs your ruling" drawings (design pages only, NOT part of Denice). Each box with a difference on screen draws
-   both versions side by side from the site's own components: on the left, the written rule's numbers or behaviour; on
-   the right, what the page draws today. The measured value is printed under each drawing. */
+/* The rulings (design pages only, NOT part of Denice). On rulings.html each ruling draws both versions side by side from
+   the site's own components: "Written rule" (the written numbers or behaviour) and "Page today". The measured value is
+   printed under each drawing; clicking a drawing chooses it. On every page it keeps the nav's "Rulings (N open)" count. */
 (function () {
   'use strict';
   const UI = window.DeniceUI, P = window.DeniceProposed, DP = window.DesignPages;
-  const { h } = UI;
+  const { h } = UI || {};
   const dark = (kids, style) => h('div', { class: 'pg-demo dn-theme pg-draw-demo', 'data-dn-theme': 'dark', style: style || '' }, kids);
   const after = (fn, ms) => setTimeout(fn, ms || 700);
   const px = (v) => Math.round(parseFloat(v));
 
-  /** One ruling's drawing: a caption over two sides. Each side: its title, its drawing, the measured value under it. */
+  /** One ruling's drawing: a caption over two sides, "Written rule" and "Page today". Each side is the one control to
+   *  view and vote: clicking it chooses it (rulings.html). The recommended side carries a tag and its one-line reason. */
   function Pair(host, caption, stacked) {
-    const sides = ['What the written rule says', 'What the page draws today'].map((t) => {
+    const sec = host.closest('.pg-vote');
+    const sides = [['rule', 'Written rule'], ['today', 'Page today']].map(([id, t]) => {
       const stage = h('div', { class: 'pg-draw-stage' }), value = h('p', { class: 'pg-draw-value' });
-      return { stage, value, el: h('div', { class: 'pg-draw-side' }, [h('p', { class: 'pg-draw-title', text: t }), stage, value]) };
+      const rec = sec && sec.dataset.rec === id;
+      const title = h('p', { class: 'pg-draw-title' }, [h('span', { text: t })].concat(rec ? [h('span', { class: 'pg-draw-rec', text: 'Recommended' })] : []));
+      const kids = [h('span', { class: 'pg-draw-check', 'aria-hidden': 'true', text: '✓' }), title, stage, value];
+      if (rec) kids.push(h('p', { class: 'pg-draw-why', text: sec.dataset.why }));
+      const el = h('div', { class: 'pg-draw-side', 'data-side': id, role: 'button', tabindex: '0', 'aria-pressed': 'false' }, kids);
+      return { stage, value, el };
     });
     host.append(h('p', { class: 'pg-draw-caption', text: caption }), h('div', { class: 'pg-draw-pair' + (stacked ? ' is-stacked' : '') }, sides.map((s) => s.el)));
     return { rule: sides[0], today: sides[1] };
@@ -203,4 +210,64 @@
     const fn = DRAW[host.dataset.ruling];
     if (fn) fn(host);
   });
+
+  // ── Answers: kept in this browser; the nav shows how many are open on every page ──
+  const KEY = 'denice-rulings-v1';
+  const load = () => { try { return JSON.parse(localStorage.getItem(KEY)) || {}; } catch (e) { return {}; } };
+  const save = (a) => { try { localStorage.setItem(KEY, JSON.stringify(a)); } catch (e) { /* storage off: answers last this visit */ } };
+  let answers = load();
+  const answered = (total) => Object.keys(answers).filter((k) => +k <= total && answers[k] && answers[k].pick).length;
+  function navCount() {
+    document.querySelectorAll('.pg-nav-rulings').forEach((a) => { const t = +a.dataset.total; a.textContent = 'Rulings (' + (t - answered(t)) + ' open)'; });
+  }
+  navCount();
+  const sections = [...document.querySelectorAll('.pg-vote')];
+  if (!sections.length) return;
+  const total = sections.length;
+  const PICK = { rule: 'Written rule', today: 'Page today' };
+  function render() {
+    sections.forEach((sec) => {
+      const a = answers[sec.dataset.n] || {};
+      sec.querySelectorAll('.pg-draw-side').forEach((sd) => {
+        const me = sd.dataset.side === a.pick;
+        sd.classList.toggle('is-chosen', me); sd.classList.toggle('is-dimmed', !!a.pick && !me); sd.setAttribute('aria-pressed', String(me));
+      });
+      const ta = sec.querySelector('textarea');
+      if (ta && document.activeElement !== ta) ta.value = a.comment || '';
+    });
+    document.getElementById('vote-count').textContent = answered(total) + ' of ' + total + ' answered';
+    navCount();
+  }
+  const set = (n, patch) => { answers[n] = Object.assign({}, answers[n], patch); save(answers); render(); };
+  function choose(sd) {
+    const n = sd.closest('.pg-vote').dataset.n, cur = (answers[n] || {}).pick;
+    set(n, { pick: cur === sd.dataset.side ? null : sd.dataset.side });
+  }
+  document.addEventListener('click', (e) => { const sd = e.target.closest('.pg-vote .pg-draw-side'); if (sd) choose(sd); });
+  document.addEventListener('keydown', (e) => {
+    const sd = e.target.closest && e.target.closest('.pg-vote .pg-draw-side');
+    if (sd && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); choose(sd); }
+  });
+  document.addEventListener('input', (e) => { if (e.target.matches('.pg-vote textarea')) set(e.target.dataset.n, { comment: e.target.value }); });
+  const isOpen = (sec) => !(answers[sec.dataset.n] || {}).pick;
+  document.getElementById('vote-next').addEventListener('click', () => {
+    const y = 80, here = sections.findIndex((sec) => sec.getBoundingClientRect().top > y);
+    const order = here < 0 ? sections : sections.slice(here).concat(sections.slice(0, here));
+    const next = order.find(isOpen);
+    if (next) next.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  });
+  document.getElementById('vote-accept').addEventListener('click', () => {
+    sections.forEach((sec) => { if (isOpen(sec)) answers[sec.dataset.n] = Object.assign({}, answers[sec.dataset.n], { pick: sec.dataset.rec }); });
+    save(answers); render();
+  });
+  document.getElementById('vote-copy').addEventListener('click', () => {
+    const text = sections.map((sec) => {
+      const a = answers[sec.dataset.n] || {}, c = (a.comment || '').trim();
+      return sec.dataset.n + '. ' + sec.dataset.title + ': ' + (a.pick ? PICK[a.pick] : 'open') + (c ? ' — ' + c : '');
+    }).join('\n');
+    const done = () => { const m = document.getElementById('vote-copied'); m.hidden = false; clearTimeout(m.t); m.t = setTimeout(() => { m.hidden = true; }, 2000); };
+    const fallback = () => { const t = h('textarea', { style: 'position:fixed;opacity:0' }); t.value = text; document.body.append(t); t.select(); document.execCommand('copy'); t.remove(); done(); };
+    if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(text).then(done, fallback); else fallback();
+  });
+  render();
 })();
