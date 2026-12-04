@@ -74,9 +74,6 @@ public sealed partial class DesktopGpuTests
         + "return c.resume().then(()=>{const t=c.currentTime+0.1;for(const o of [0,2.4,3.1]){const s=c.createBufferSource();s.buffer=b;"
         + "s.connect(c.destination);s.start(t+o);}return c.state;});};</script></body></html>";
 
-    /// <summary>The decoder the recording check runs: ffmpeg, which the GPU fixture job's test-host step installs.</summary>
-    private const string Ffmpeg = "ffmpeg";
-
     private const string ProcessInformationRoot = "/proc";
 
     private readonly ITestOutputHelper _output;
@@ -412,7 +409,7 @@ public sealed partial class DesktopGpuTests
         Assert.True(Math.Abs(audio.DurationSeconds - video.DurationSeconds) <= 0.1, "The audio track does not cover the video: " + audio + " / " + video);
 
         // The recorded audio itself: decoded, the ramps must be complete, in place and separated by silence.
-        float[] left = AudioProofScore.Channel(DecodeAudio(recording, services.Clock), 0);
+        float[] left = new LinuxRecordingDecoder(services.FileSystem.GetFileReader(), services.Clock).DecodeLeftChannel(recording);
         foreach (LossyRampAnalysis.Segment segment in LossyRampAnalysis.Find(left))
         {
             services.Console.WriteLine("Recorded ramp: " + segment);
@@ -421,48 +418,6 @@ public sealed partial class DesktopGpuTests
         List<string> failures = LossyRampAnalysis.CheckLeadGapAfterTail(left, LeadToAfterSeconds, AfterToTailSeconds);
         Assert.True(failures.Count == 0, string.Join("\n", failures));
         services.Console.WriteLine(string.Create(CultureInfo.InvariantCulture, $"Speaker cycles with sound: {speakers.AudibleCycles} of {speakers.Cycles}. The decoded AAC track carries the lead, after-silence and tail ramps complete, within RMS {LossyRampAnalysis.RmsBound} and ±{LossyRampAnalysis.OnsetTolerance} samples of the page's spacing, with silence between."));
-    }
-
-    /// <summary>
-    /// Decodes the recording's audio track to interleaved 48 kHz stereo float32 with ffmpeg, as the macOS validation's
-    /// mp4-ramps.py does. A missing ffmpeg fails the check: the fixture job installs it, and the check is never skipped.
-    /// </summary>
-    private static byte[] DecodeAudio(string recording, TimeProvider clock)
-    {
-        string[] arguments = ["-v", "error", "-i", recording, "-map", "0:a", "-f", "f32le", "-ar", "48000", "-"];
-        ITestProcess process;
-        try
-        {
-            process = TestProcess.Start(new TestProcessStart(Ffmpeg, arguments, [], RedirectInput: false, RedirectOutput: true, RedirectError: true));
-        }
-        catch (System.ComponentModel.Win32Exception missing)
-        {
-            throw new InvalidOperationException("The recording's audio check requires ffmpeg on the test host (the GPU fixture job's test-host step installs it); it was not found: " + missing.Message, missing);
-        }
-
-        using (process)
-        using (var pcm = new MemoryStream())
-        {
-            Task<string> errors = FixtureChildProcess.ReadTextAsync(process.StandardError);
-            process.StandardOutput.CopyTo(pcm);
-            int exitCode;
-            try
-            {
-                exitCode = process.WaitForExitAsync(TimeSpan.FromSeconds(60), clock).GetAwaiter().GetResult();
-            }
-            catch (TimeoutException timeout)
-            {
-                process.Kill(entireTree: false);
-                throw new TimeoutException("ffmpeg did not decode the recording within 60 seconds.", timeout);
-            }
-
-            if (exitCode != 0)
-            {
-                throw new InvalidOperationException($"ffmpeg could not decode the recording's audio (exit {exitCode}): {errors.GetAwaiter().GetResult()}");
-            }
-
-            return pcm.ToArray();
-        }
     }
 
     /// <summary>Calls the page's play() with a user gesture through the debug port, retrying until the page has loaded.</summary>

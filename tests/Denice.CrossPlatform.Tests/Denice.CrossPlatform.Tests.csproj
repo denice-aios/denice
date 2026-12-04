@@ -96,6 +96,7 @@
     <Compile Remove="FakeMetalRendererProbe.MacOS.cs" />
     <Compile Remove="MetalRendererProbeTests.MacOS.cs" />
     <Compile Remove="MacNativeTests.MacOS.cs" />
+    <Compile Remove="MacRecordingDecoder.MacOS.cs" />
   </ItemGroup>
 
   <!-- Cocoa fixtures execute on a child process main thread within this existing test assembly. -->
@@ -152,6 +153,7 @@
     <Compile Remove="FakeAudioClient.Windows.cs" />
     <Compile Remove="TaskMemory.Windows.cs" />
     <Compile Remove="WindowsRecorderAudioTests.Windows.cs" />
+    <Compile Remove="WindowsRecordingDecoder.Windows.cs" />
     <Compile Remove="FakeGpuTexture.Windows.cs" />
     <Compile Remove="FakeGpuFence.Windows.cs" />
     <Compile Remove="FakeGpuDevice.Windows.cs" />
@@ -188,7 +190,7 @@
   <!-- The Linux CEF fixtures compile on every Linux leg: the GPU runner runs Category=GpuHardware, the hosted legs run
        Category=SoftwareGraphics (Chromium on SwiftShader) and leave GpuHardware out. -->
   <ItemGroup Condition="'$(_DeniceLinuxTestTarget)' != 'true'">
-    <Compile Remove="DesktopGpuTests.Linux.cs;DesktopGpuTests.SpeechRecovery.Linux.cs;DesktopGpuTests.Screen.Linux.cs" />
+    <Compile Remove="DesktopGpuTests.Linux.cs;DesktopGpuTests.SpeechRecovery.Linux.cs;DesktopGpuTests.Screen.Linux.cs;LinuxRecordingDecoder.Linux.cs" />
   </ItemGroup>
 
   <!-- Hardware fixtures collect coverage with the SAME .runsettings as every other run, sealed into the payload. -->
