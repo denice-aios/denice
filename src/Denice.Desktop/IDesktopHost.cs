@@ -1,6 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using Denice.CrossPlatform.Failures;
+using Denice.Desktop.Audio;
 using Denice.Desktop.Browser;
 using Denice.Desktop.Frames;
 using Denice.Desktop.Recording;
@@ -10,7 +11,7 @@ namespace Denice.Desktop;
 
 /// <summary>
 /// What one OS supplies to the shared <see cref="DesktopRun"/>: its window, its video encoder over that window, its browser
-/// with the browser audio mixer, and its page speech. One class per OS (MacDesktopHost, WindowsDesktopHost,
+/// with the browser audio mixer the host's own sounds play through, and its page speech. One class per OS (MacDesktopHost, WindowsDesktopHost,
 /// LinuxDesktopHost), built by that OS's PlatformServices, the one door into the desktop.
 /// </summary>
 internal interface IDesktopHost
@@ -44,4 +45,8 @@ internal interface IDesktopHost
 
     /// <summary>Stops and releases the mixer's output; called only after CEF shutdown, when no Chromium stream can reach it.</summary>
     void ReleaseAudio();
+
+    /// <summary>Plays one of the host's own sounds through the mixer, into the speakers and the recording.</summary>
+    /// <param name="sound">The sound.</param>
+    void PlaySound(HostSound sound);
 }
