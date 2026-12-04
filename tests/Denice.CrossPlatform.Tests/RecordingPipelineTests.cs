@@ -206,8 +206,8 @@ public sealed class RecordingPipelineTests : IDisposable
 
         string[] lines = _pipeline.LastDrainTrace!.Split('\n');
         _pipeline.RecordingError.Should().Contain(_pipeline.LastDrainTrace);
-        lines[0].Should().Be("S0 drain start at 0.0 ms: video submitted=3, accepted=2, encoded=2, last encoded frame=1 (ends 0.033 s), frames to drain=1, dropped=1, video ready=False; audio queued=1 packets/480 frames, accepted to 0 samples (0.000 s), silence target=2400 complete=False, ready=False, ended=False", "the silence reaches the end of the last frame before the held frames drain");
-        lines[^1].Should().Match("S1 drain timeout at 50??.? ms: video submitted=3, accepted=2, encoded=2, * frames to drain=1, * video ready=False; audio queued=1 packets/480 frames, * ready=False, ended=False");
+        lines[0].Should().Be("S0 drain start at 0.0 ms: video submitted=3, accepted=2, encoded=2, last encoded frame=1 (ends 0.033 s), frames to drain=1, dropped=1, video ready=False (busy); audio queued=1 packets/480 frames, accepted to 0 samples (0.000 s), silence target=2400 complete=False, ready=False, ended=False", "the silence reaches the end of the last frame before the held frames drain");
+        lines[^1].Should().Match("S1 drain timeout at 50??.? ms: video submitted=3, accepted=2, encoded=2, * frames to drain=1, * video ready=False (busy); audio queued=1 packets/480 frames, * ready=False, ended=False");
         string[] trace = lines[1..^1];
         trace.Should().HaveCount(20).And.OnlyContain(line => line.StartsWith("drain at ", StringComparison.Ordinal) && line.Contains("video ready=False", StringComparison.Ordinal) && line.Contains("audio queued=1 packets/480 frames", StringComparison.Ordinal));
         trace.Select(ElapsedMilliseconds).Should().Equal(Enumerable.Range(1, 20).Select(step => step * 250d));

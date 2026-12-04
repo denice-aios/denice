@@ -1,5 +1,6 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using System.Globalization;
 using Denice.CrossPlatform.Linux.Desktop;
 using Denice.CrossPlatform.Linux.Hardware.Recording;
 using Denice.CrossPlatform.Linux.Posix;
@@ -48,6 +49,9 @@ internal sealed class LinuxVideoEncoder : IVideoEncoder
 
     /// <inheritdoc />
     public bool IsReadyForVideo => Graph.QueuedFrames < GstRecordingGraph.MaximumQueuedFrames && Cuda.OutstandingFrames < MaximumOutstandingFrames;
+
+    /// <inheritdoc />
+    public string Readiness => string.Create(CultureInfo.InvariantCulture, $"source queue {Graph.QueuedFrames}/{GstRecordingGraph.MaximumQueuedFrames}, CUDA frames held {Cuda.OutstandingFrames}/{MaximumOutstandingFrames}");
 
     private GstRecordingGraph Graph => _graph!;
 

@@ -426,7 +426,7 @@ internal sealed partial class RecordingPipeline
 
     // One read-only snapshot of the drain: figures and readiness only, so it changes no submission or wait.
     private string DescribeDrain(string label, TimeSpan elapsed, IVideoEncoder encoder) =>
-        string.Create(CultureInfo.InvariantCulture, $"{Snapshot(label, elapsed)}: video submitted={_lastRequestedFrame + 1}, accepted={AcceptedFrames}, encoded={EncodedFrames}, last encoded frame={_lastFrame} (ends {(double)(_lastFrame + 1) / Fps:F3} s), frames to drain={_lastRequestedFrame - _lastFrame}, dropped={DroppedFrames}, video ready={encoder.IsReadyForVideo}; {_audio!.DescribeState()}");
+        string.Create(CultureInfo.InvariantCulture, $"{Snapshot(label, elapsed)}: video submitted={_lastRequestedFrame + 1}, accepted={AcceptedFrames}, encoded={EncodedFrames}, last encoded frame={_lastFrame} (ends {(double)(_lastFrame + 1) / Fps:F3} s), frames to drain={_lastRequestedFrame - _lastFrame}, dropped={DroppedFrames}, video ready={encoder.IsReadyForVideo} ({encoder.Readiness}); {_audio!.DescribeState()}");
 
     private string WithTimeline(string message) =>
         string.Create(CultureInfo.InvariantCulture, $"{message.TrimEnd('.')}. {_timeline!.Describe()}.");

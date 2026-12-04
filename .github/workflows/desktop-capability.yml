@@ -436,14 +436,9 @@ jobs:
           path: diagnostics-download
           run-id: ${{ inputs.build_run_id }}
           github-token: ${{ github.token }}
-      # The VM has no sound device, so Denice's audio output could not start and the video had no sound: a virtual sound
-      # card is added for the diagnostics run only and removed after it, leaving the VM as it was.
-      - name: Add a virtual sound card for the diagnostics run (eng/windows/virtual-audio.ps1)
-        id: virtualaudio
-        if: ${{ !cancelled() && steps.diagnosticslayout.outcome == 'success' }}
-        run: ./eng/windows/virtual-audio.ps1 -Action Install -WorkDirectory "$env:RUNNER_TEMP\virtual-audio"
+      # Its sound plays on the VM's virtual sound card, which windows-start set up (eng/windows/virtual-audio.ps1).
       - name: Diagnostics run through the real loader (this build's script, recorded)
-        if: ${{ !cancelled() && steps.virtualaudio.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.diagnosticslayout.outcome == 'success' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -458,9 +453,6 @@ jobs:
           path: diagnostics-out/
           if-no-files-found: warn
           retention-days: 90
-      - name: Remove the diagnostics run's virtual sound card
-        if: ${{ always() && steps.virtualaudio.outcome != 'skipped' }}
-        run: ./eng/windows/virtual-audio.ps1 -Action Remove -WorkDirectory "$env:RUNNER_TEMP\virtual-audio"
       - name: Execute application directly on hosted GPU runner
         if: inputs.build_run_id != '0' && inputs.windows_check == 'application' && inputs.target != 'windows-sandbox'
         run: ./eng/windows/run-desktop-smoke.ps1 -PayloadDirectory payload -OutputDirectory evidence

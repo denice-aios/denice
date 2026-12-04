@@ -32,6 +32,7 @@ jobs:
           sparse-checkout: |
             .github/actions/windows-gpu-vm
             eng/windows-gpu-vm.sh
+            eng/windows/virtual-audio.ps1
       - uses: ./.github/actions/windows-gpu-vm
         with:
           command: ${{ inputs.command }}
