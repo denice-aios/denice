@@ -194,7 +194,17 @@ th { font-weight: 600; }
 .mf-style { margin: 0; }
 .mf-style figcaption { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; }
 .mf-style p { margin: 8px 0 0; }
-.mf-hover { font-size: 13px; }
+.mf-toggle { margin: 16px 0 0; font-size: 14px; }
+.mf-first { flex: none; display: inline-block; padding: 0 4px; border-radius: 4px; background: var(--pg-pick); color: #fff; font-size: 11px; font-weight: 700; line-height: 16px; }
+.mf-chip .mf-flag + .mf-first { margin-left: 0; }
+.mf-chip .mf-first { margin-left: auto; }
+.mf-map[data-first-only="true"] [data-first="false"] { display: none; }
+.mf-rows { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 16px; margin: 12px 0 0; padding: 0 16px; font-size: 14px; line-height: 24px; }
+.mf-rows dt { color: var(--dn-secondary); }
+.mf-rows dd { margin: 0; color: var(--dn-text); }
+.mf-rows .mf-gone { color: var(--dn-muted); }
+.mf-rows .mf-gone[data-tone="bad"] { color: var(--dn-error); font-weight: 600; }
+.mf-miss { display: inline-block; margin-left: 8px; padding: 0 4px; border-radius: 4px; background: #b45309; color: #fff; font-size: 11px; font-weight: 700; line-height: 16px; vertical-align: 1px; }
 .mf-rec { font-size: 11px; font-weight: 700; line-height: 16px; padding: 0 4px; border: 1px solid #15803d; border-radius: 4px; color: #15803d; }
 /* An open question for Tim on a page (amber: page chrome, not Denice) */
 .pg-ruling { border: 2px solid #b45309; border-radius: 8px; padding: 8px 16px; margin: 16px 0; }

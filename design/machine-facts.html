@@ -15,9 +15,10 @@
   <p class="pg-lede">What <code>IMachineFacts</code> knows on each system. Hover or click a chip for where it is read from.</p>
 
   <div class="pg-ruling mf-vote" id="factVote">
-    <span><b>Needs your ruling:</b> approve this fact list as what <code>IMachineFacts</code> is built from.</span>
+    <span><b>Needs your ruling:</b> approve the recommended first round (<span class="mf-first">1st</span>) as what <code>IMachineFacts</code> starts with.</span>
   </div>
 
+  <label class="pg-check mf-toggle"><input type="checkbox" id="firstOnly"> <b>Show recommended first round</b> <span class="pg-soft" id="firstCount"></span></label>
   <ul class="mf-legend" id="legend"></ul>
   <p class="mf-gaps" id="gaps"><b>To check:</b></p>
   <div class="mf-map" id="map"></div>
@@ -25,7 +26,7 @@
 
   <h2 id="missing">How a missing value shows</h2>
   <div class="pg-ruling">
-    <p class="pg-small"><b>Not decided yet; needs Tim.</b> The real CPU card for the Linux GPU runner, where speed and how Denice runs weren't read. Pick one.</p>
+    <p class="pg-small"><b>Not decided yet; needs Tim.</b> Same card, same missing facts; only how they read differs. The Linux GPU runner's processor in Golden, one row per fact; <span class="mf-miss">missing</span> marks the rows to look at.</p>
     <div class="mf-styles" id="styles"></div>
     <div class="mf-vote" id="styleVote"></div>
   </div>
@@ -154,6 +155,22 @@
       ['Browser (CEF / Chromium) version', all(c('<code>cef_version_info()</code> while running, beside the version the build pinned'))],
     ]],
   ];
+  // ── Recommended first round: the facts the decided OS and CPU cards need (every view, Golden's extra rows too), plus
+  //    the facts Denice reads today on all three systems. Nothing to be confirmed, slow or not yet read is added for itself.
+  const WHY = { os: 'The OS card needs it.', cpu: 'The CPU card needs it.', today: 'Denice reads it today on all three systems.',
+    proven: 'Read on Tim\u2019s Mac and both runners, from a documented call.' };
+  const FIRST = {
+    os: { 'Type': ['os', 'today'], 'Brand': ['os'], 'Release name': ['os'], 'Version number': ['os', 'proven'], 'Build': ['os'], 'Kernel': ['os', 'proven'] },
+    cpu: { 'Machine architecture': ['cpu', 'proven'], 'Denice\'s architecture': ['cpu', 'today'], 'Manufacturer, raw': ['cpu'], 'Manufacturer, cleaned': ['cpu'],
+      'Chip': ['cpu', 'proven'], 'Base speed': ['cpu'], 'Physical cores': ['cpu'], 'Logical threads': ['cpu', 'proven'], 'Performance / efficiency cores': ['cpu'] },
+    machine: { 'Model ID': ['today'] },
+    vm: { 'Denice running emulated': ['cpu'] },
+    storage: { 'Case sensitivity': ['today'] },
+    denice: { 'Version, channel, runtime ID': ['today'], 'Started through the loader and host, loader version': ['today'], 'Data folder, install root': ['today'], 'Encoder name': ['today'] },
+  };
+  Object.keys(FIRST).forEach((g) => Object.keys(FIRST[g]).forEach((f) => {
+    if (!GROUPS.some(([id, , , facts]) => id === g && facts.some(([name]) => name === f))) throw new Error('FIRST: no fact ' + g + ' / ' + f);
+  }));
   const STATE = { y: 'Reads today', c: 'Can read', n: 'Not available', x: 'Doesn’t apply' };
   const STATE_SAYS = { y: 'Denice reads this today.', c: 'A supported call; Denice doesn’t make it yet.', n: 'No system call gives this.', x: 'Doesn’t apply on this system.' };
   const OSES = [['macOS', 'Tim’s Mac'], ['Windows', 'Windows GPU runner'], ['Linux', 'Linux GPU runner']];
@@ -163,12 +180,13 @@
   const pop = h('div', { class: 'mf-pop', role: 'tooltip', id: 'mf-pop', hidden: true });
   document.body.append(pop);
   let pinned = null;
-  function showPop(chip, p, fact, os) {
+  function showPop(chip, p, fact, os, first) {
     pop.innerHTML = '';
     pop.append(h('b', { text: fact + ' · ' + os[0] + (p.who ? ' · ' + p.who : '') }), h('p', { text: STATE_SAYS[p.s] }));
     if (p.src) pop.append(h('p', { html: 'From: ' + p.src }));
     if (p.v) pop.append(h('p', { text: 'Read on ' + os[1] + ': ' + p.v }));
     if (p.flag) pop.append(h('p', { class: 'mf-pop-flag', text: p.flag }));
+    if (first) pop.append(h('p', {}, [h('span', { class: 'mf-first', text: '1st' }), ' Recommended first round: ' + first.map((k) => WHY[k]).join(' ')]));
     pop.hidden = false;
     const r = chip.getBoundingClientRect(), w = pop.offsetWidth;
     pop.style.left = Math.max(8, Math.min(r.left + scrollX, scrollX + innerWidth - w - 8)) + 'px';
@@ -179,40 +197,47 @@
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape') hidePop(); });
   document.addEventListener('click', (e) => { if (!e.target.closest('.mf-chip, .mf-pop')) hidePop(); });
 
-  function chip(p, fact, os) {
+  function chip(p, fact, os, first) {
     const label = p.v || STATE[p.s];
     const b = h('button', { type: 'button', class: 'mf-chip', 'data-s': p.s, 'aria-label': fact + ', ' + os[0] + (p.who ? ', ' + p.who : '') + ': ' + (p.v ? p.v + ', ' : '') + STATE[p.s] },
-      [p.who ? h('span', { class: 'mf-who', text: p.who }) : '', h('span', { class: 'mf-label', text: label }), p.flag ? h('span', { class: 'mf-flag', text: '!' }) : '']);
-    b.addEventListener('mouseenter', () => { if (!pinned) showPop(b, p, fact, os); });
+      [p.who ? h('span', { class: 'mf-who', text: p.who }) : '', h('span', { class: 'mf-label', text: label }), p.flag ? h('span', { class: 'mf-flag', text: '!' }) : '', first ? h('span', { class: 'mf-first', text: '1st' }) : '']);
+    b.addEventListener('mouseenter', () => { if (!pinned) showPop(b, p, fact, os, first); });
     b.addEventListener('mouseleave', () => { if (!pinned) pop.hidden = true; });
-    b.addEventListener('focus', () => { if (!pinned) showPop(b, p, fact, os); });
+    b.addEventListener('focus', () => { if (!pinned) showPop(b, p, fact, os, first); });
     b.addEventListener('blur', () => { if (!pinned) pop.hidden = true; });
-    b.addEventListener('click', () => { if (pinned === b) { hidePop(); return; } pinned = b; showPop(b, p, fact, os); });
+    b.addEventListener('click', () => { if (pinned === b) { hidePop(); return; } pinned = b; showPop(b, p, fact, os, first); });
     return b;
   }
 
   // ── The legend, the gaps to check, and the map (counts per system come from the list itself) ──
   document.getElementById('legend').append(...Object.keys(STATE).map((s) =>
     h('li', {}, [h('span', { class: 'mf-chip', 'data-s': s, text: STATE[s] }), h('span', { text: STATE_SAYS[s] })])),
-    h('li', {}, [h('span', { class: 'mf-chip', 'data-s': 'c' }, [h('span', { class: 'mf-label', text: 'Can read' }), h('span', { class: 'mf-flag', text: '!' })]), h('span', { text: 'Still to check.' })]));
+    h('li', {}, [h('span', { class: 'mf-chip', 'data-s': 'c' }, [h('span', { class: 'mf-label', text: 'Can read' }), h('span', { class: 'mf-flag', text: '!' })]), h('span', { text: 'Still to check.' })]),
+    h('li', {}, [h('span', { class: 'mf-first', text: '1st' }), h('span', { text: 'Recommended first round.' })]));
   const gaps = document.getElementById('gaps');
   const count = [{}, {}, {}];
   const map = document.getElementById('map');
   map.append(h('div', { class: 'mf-head' }, [h('span', { text: 'Fact' }), ...OSES.map((os, i) => h('span', { 'data-os': i }, [h('b', { text: os[0] })]))]));
   GROUPS.forEach(([id, name, line, facts], gi) => {
-    map.append(h('h3', { id, class: 'mf-group', text: (gi + 1) + '. ' + name }), line ? h('p', { class: 'mf-line', text: line }) : '');
+    const firsts = FIRST[id] || {};
+    map.append(h('h3', { id, class: 'mf-group', 'data-first': String(Object.keys(firsts).length > 0), text: (gi + 1) + '. ' + name }),
+      line ? h('p', { class: 'mf-line', 'data-first': String(Object.keys(firsts).length > 0), text: line }) : '');
     facts.forEach(([fact, ...cells]) => {
-      const row = h('div', { class: 'mf-row' }, [h('span', { class: 'mf-fact', text: fact })]);
+      const first = firsts[fact];
+      const row = h('div', { class: 'mf-row', 'data-first': String(!!first) }, [h('span', { class: 'mf-fact', text: fact })]);
       const perOs = cells[0].all ? [cells[0].all, cells[0].all, cells[0].all] : cells;
       perOs.forEach((cell, i) => parts(cell).forEach((p) => {
         count[i][p.s] = (count[i][p.s] || 0) + 1;
         if (p.flag) gaps.append(h('a', { class: 'mf-chip', 'data-s': p.s, href: '#' + id }, [h('span', { class: 'mf-label', text: OSES[i][0] + ' · ' + fact + ': ' + p.flag }), h('span', { class: 'mf-flag', text: '!' })]));
       }));
-      if (cells[0].all) row.append(h('div', { class: 'mf-cell mf-all' }, [chip(cells[0].all, fact, ['All three', 'all three'])]));
-      else cells.forEach((cell, i) => row.append(h('div', { class: 'mf-cell' }, parts(cell).map((p) => chip(p, fact, OSES[i])))));
+      if (cells[0].all) row.append(h('div', { class: 'mf-cell mf-all' }, [chip(cells[0].all, fact, ['All three', 'all three'], first)]));
+      else cells.forEach((cell, i) => row.append(h('div', { class: 'mf-cell' }, parts(cell).map((p) => chip(p, fact, OSES[i], first)))));
       map.append(row);
     });
   });
+  const firstOnly = document.getElementById('firstOnly');
+  document.getElementById('firstCount').textContent = '(' + map.querySelectorAll('.mf-row[data-first="true"]').length + ' of ' + map.querySelectorAll('.mf-row').length + ' facts)';
+  firstOnly.addEventListener('change', () => { map.dataset.firstOnly = String(firstOnly.checked); hidePop(); });
   map.querySelectorAll('.mf-head [data-os]').forEach((el, i) => el.append(h('span', { class: 'mf-counts' },
     Object.keys(STATE).filter((s) => count[i][s]).map((s) => h('span', { class: 'mf-chip', 'data-s': s, title: STATE[s], text: String(count[i][s]) })))));
 
@@ -233,32 +258,38 @@
     host.append(comment, copy, saved);
     return { get: () => a.choice, pick: (v) => { a.choice = v; save(); } };
   }
-  const FACT_ANSWERS = [['yes', 'Yes, approve'], ['changes', 'Changes needed']];
+  const FACT_ANSWERS = [['yes', 'Yes, approve the first round'], ['changes', 'Changes needed']];
   const factHost = document.getElementById('factVote');
-  const factVote = Vote(factHost, 'denice-fact-list-v1', 'Fact list', FACT_ANSWERS);
+  const factVote = Vote(factHost, 'denice-fact-list-v2', 'Recommended first round', FACT_ANSWERS);
   const factRow = h('span', {});
   factHost.insertBefore(factRow, factHost.querySelector('.mf-comment'));
-  Picker(factRow, FACT_ANSWERS, factVote.get(), (v) => factVote.pick(v), 'Approve the fact list');
+  Picker(factRow, FACT_ANSWERS, factVote.get(), (v) => factVote.pick(v), 'Approve the recommended first round');
 
-  // ── How a missing value shows: the real CPU card, the same missing facts, in each style ──
+  // ── How a missing value shows: the Linux GPU runner's processor in Golden, one row per fact, drawn in each style.
+  //    Values and missing ids come from diagnostics.js; the reasons are the ones Diagnostics, 5 records for that run.
   const STYLES = [
-    ['full', 'Full', 'A value, or "Doesn’t apply on this system", "Not available on this machine" + reason, "Not known yet" + what it waits on, "Couldn’t read" + the error.',
-      'Recommended: "doesn’t apply" and "broken" look different, and "Couldn’t read" stands out as a bug.'],
-    ['simple', 'Simple', 'A value, or "Unknown" with the reason. Cheaper, but "doesn’t apply" and "broken" look the same.', ''],
+    ['full', 'Full', 'A value, or "Doesn\u2019t apply on this system", "Not available on this machine" + reason, "Not known yet" + what it waits on, "Couldn\u2019t read" + the error.',
+      'Recommended: "doesn\u2019t apply" and "broken" look different, and "Couldn\u2019t read" stands out as a bug.'],
+    ['simple', 'Simple', 'A value, or "Unknown" with the reason. Cheaper, but "doesn\u2019t apply" and "broken" look the same.', ''],
   ];
-  const full = D.cpuHead(D.CPU.linux);
-  const simpleTitle = Object.values(D.MISSING).reduce((t, m) => t.split(m.word).join('Unknown'), full.line2Title);
-  const styleVote = Vote(document.getElementById('styleVote'), 'denice-missing-style-v1', 'Missing-value style', STYLES.map(([v, name]) => [v, name]));
+  const cpu = D.CPU.linux;
+  const REASON = { speed: 'lscpu gives no MHz line in this virtual machine', runs: 'not in the runner\u2019s record' };
+  const ROWS = [['Cores', cpu.cores], ['Threads', cpu.threads], ['Clock speed', cpu.speed, 'speed'], ['Architecture', { v: cpu.arch }], ['How Denice runs', cpu.runs, 'runs']];
+  const styleVote = Vote(document.getElementById('styleVote'), 'denice-missing-style-v2', 'Missing-value style', STYLES.map(([v, name]) => [v, name]));
   const pickers = [];
   document.getElementById('styles').append(...STYLES.map(([v, name, says, why]) => {
-    const head = v === 'full' ? full : Object.assign({}, full, { line2Title: simpleTitle });
-    const card = D.HeadCard({ density: 'golden', head });
+    const card = D.HeadCard({ density: 'golden', head: D.cpuHead(cpu) });
+    const rows = h('dl', { class: 'mf-rows' }, ROWS.flatMap(([label, f, k]) => {
+      if (!f.missing) return [h('dt', { text: label }), h('dd', { text: f.v })];
+      const m = D.MISSING[f.missing], word = v === 'full' ? m.word : 'Unknown';
+      return [h('dt', { text: label }), h('dd', { class: 'mf-gone', 'data-tone': v === 'full' ? m.tone : 'quiet' },
+        [word + (REASON[k] ? ': ' + REASON[k] : ''), h('span', { class: 'mf-miss', text: 'missing' })])];
+    }));
     const pickHost = h('div', {});
     pickers.push(Picker(pickHost, [[v, 'Choose ' + name]], styleVote.get(), (val) => { styleVote.pick(val); pickers.forEach((p) => p.set(val)); }, 'Missing-value style'));
     return h('figure', { class: 'mf-style' }, [
       h('figcaption', {}, [h('b', { text: name }), why ? h('span', { class: 'mf-rec', text: 'Recommended' }) : '']),
-      h('div', { class: 'pg-demo dn-theme', 'data-dn-theme': 'dark' }, [card.el]),
-      h('p', { class: 'mf-hover' }, [h('span', { class: 'pg-soft', text: 'Hover text: ' }), head.line2Title.split('\n').slice(1).join(' · ')]),
+      h('div', { class: 'pg-demo dn-theme', 'data-dn-theme': 'dark' }, [card.el, rows]),
       h('p', { class: 'pg-small pg-soft', text: says }), why ? h('p', { class: 'pg-small', text: why }) : '', pickHost]);
   }));
 })();
