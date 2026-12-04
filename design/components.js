@@ -123,8 +123,8 @@
    *  draw false (the app): the page draws nothing in the slot; the host draws the GPU orb at the reported rect.
    *  state null (the default, every layout window): the plain shaded sphere. Tim: "JUST GIVE ME A FAKE BUT OBVIOUSE
    *  SPERE FOR THE ORB UNTIL I tell you I need more!"
-   *  state 'idle'|'listening'|'thinking'|'speaking'|'compacting': JARVIS's particle orb in that state (ORB_STATES; SPEC.md
-   *  section 4.1), drawn in 2D from JARVIS's own numbers (jarvis/frontend/src/orb.ts). level (0..1) stands for the
+   *  state 'idle'|'listening'|'thinking'|'speaking'|'compacting': JARVIS's particle orb in that state (ORB_STATES; components.html,
+   *  Orb states), drawn in 2D from JARVIS's own numbers (jarvis/frontend/src/orb.ts). level (0..1) stands for the
    *  audio JARVIS reads from its player while speaking (bass and mid bands). */
   const ORB_STATES = {   // orb.ts:483-499 targets; colours orb.ts:75-77 (listening keeps the idle colour, orb.ts:736)
     idle:       { radius: 28, speed: 0.05, bright: 0.5,  size: 0.35, lines: 0.15, electrons: 0,     colour: 0x4ca8e8 },
@@ -380,11 +380,7 @@
     // JARVIS CentreArea.tsx, the Conversation view's tab icon
     conversation: () => svg('<path d="M4 5h16v10H9l-5 4z"/><line x1="8" y1="9" x2="16" y2="9"/><line x1="8" y1="12" x2="13" y2="12"/>'),
     stop: () => svg('<rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor" stroke="none"/>'),
-    // Choices page: a window with a panel sliding in from the right (Show the display)
-    showDisplay: () => svg('<rect x="3" y="4" width="18" height="16" rx="2"/><line x1="14" y1="4" x2="14" y2="20"/><path d="M11 9l-3 3 3 3"/>'),
-    // Choices page: three columns (the six layouts)
-    layouts: () => svg('<rect x="3" y="4" width="18" height="16" rx="2"/><line x1="9" y1="4" x2="9" y2="20"/><line x1="15" y1="4" x2="15" y2="20"/>'),
-    // Choices page: the mirror of Move away (bring the display back in from the right)
+    // The edge tab: the mirror of Move away (bring the display back in from the right)
     bringBack: () => svg('<path d="M15 6l-6 6 6 6"/>'),
   };
 
@@ -400,7 +396,7 @@
     overlap: { light: 'overlap', text: () => 'Speaking · hearing you' },
     dictating: { light: 'dictating', text: (i) => 'Dictating into ' + i.field },
   };
-  /** The orb state each written state shows (SPEC.md section 4.1): every written state is a sub-state of one orb state.
+  /** The orb state each written state shows (components.html, Orb states): every written state is a sub-state of one orb state.
    *  Tim: "The orb on recognizes "listening" state ... regardless of the reason" (dictating is a sub-state of listening).
    *  Errors have no orb state yet (open): the orb stays the plain sphere. Mute and mic off change nothing (jarvis.ts:89-90).
    *  The user interrupting (overlap) is speaking until her audio stops, then listening (decided by Tim, 2026-12-03). */
@@ -460,11 +456,10 @@
   function applyLook(transcript, turns, o) {
     const panel = transcript.el, sc = panel.querySelector('.dn-transcript-scroll');
     panel.dataset.look = o.look; panel.dataset.density = o.density;
-    sc.querySelectorAll('.dn-p-meta, .dn-p-thinking').forEach((n) => n.remove());
+    sc.querySelectorAll('.dn-p-meta').forEach((n) => n.remove());
     const ps = [...sc.children].filter((n) => n.classList.contains('dn-turn'));
-    // Proposed groupGap (ms, 0 = by speaker only): a new run also starts when this long passed since the last turn.
-    const joins = (a, b) => a && b && sideOf(a) === sideOf(b) && sideOf(a) !== 'note' &&
-      !(o.groupGap && a.at && b.at && b.at - a.at >= o.groupGap);
+    // A run is consecutive turns of one speaker (Tim: "By speaker only").
+    const joins = (a, b) => a && b && sideOf(a) === sideOf(b) && sideOf(a) !== 'note';
     ps.forEach((p, i) => {
       const t = turns[i]; if (!t) return;
       const s = sideOf(t), prev = turns[i - 1], next = turns[i + 1];
@@ -478,10 +473,6 @@
       }
     });
     if (o.actions) recordActions(ps, turns, o);
-    // Proposed thinking prop: a three-dot bubble on Denice's side while she composes (not something said: aria-hidden).
-    if (o.thinking && o.look !== 'lines') {
-      sc.append(h('p', { class: 'dn-turn dn-p-thinking', 'data-who': 'denice', 'data-run': 'solo', 'aria-hidden': 'true', html: '<i></i><i></i><i></i>' }));
-    }
     follow(sc);
   }
   // ── Proposed: recorded actions (Choices 2). Everything Denice does is a turn in the one conversation (who 'action'),
@@ -543,7 +534,7 @@
     });
   }
 
-  /** The follow rule (CONVERSATION.md 2.5) as the storyboards need it: newest at the bottom; while Denice speaks the
+  /** The follow rule (Speech control, Scrolling) as the storyboards need it: newest at the bottom; while Denice speaks the
    *  lit word is kept in view, at least 8pt below the top (JARVIS MessageList READ_TOP = 8). */
   function follow(sc) {
     sc.scrollTop = sc.scrollHeight;
@@ -564,12 +555,12 @@
   /*  Choices-page props (proposed): messageInput false | true (open only) | 'always' (also closed: the region grows by
    *  the field and its gap, 36 + 8 = 44), names 'never' | 'open' | 'always' (the name and time line), box (closed
    *  transcript box height, px, the frame's outer height; default the 96 token), squeeze (the meter narrows so the row fits 256), loadEarlier
-   *  (a "Load earlier" pill at the top of the open log), thinking (three-dot bubble), groupGap (ms; 0 = by speaker),
+   *  (a "Load earlier" pill at the top of the open log),
    *  toggleDisabled (null, or the reason the conversation button is greyed: it becomes the button's label). */
   function SpeechRegion(props) {
     const p = Object.assign({ transcript: {}, view: speechView({ activity: 'idle', mic: 'listening', voiceOut: 'on' }), open: false,
       look: 'bubbles', messageInput: false, input: {}, following: true, onToggle: null, onStop: null, onJump: null,
-      names: 'open', box: 0, squeeze: false, loadEarlier: false, thinking: false, groupGap: 0, onEarlier: null, toggleDisabled: null,
+      names: 'open', box: 0, squeeze: false, loadEarlier: false, onEarlier: null, toggleDisabled: null,
       integrated: false, actions: null, expanded: false }, props);
     const transcript = Transcript(p.transcript);
     const chip = StatusChip({});
@@ -600,7 +591,7 @@
       if (!p.integrated && row.parentNode !== el) el.insertBefore(row, chip.status);
       transcript.set(Object.assign({}, p.transcript, { speakerMuted: p.view.voice.saying === 'muted' }));
       applyLook(transcript, transcript.props.turns, { look: p.look, density: p.open ? 'comfortable' : 'compact',
-        labels: p.names === 'always' || (p.names === 'open' && !!p.open), groupGap: p.groupGap, thinking: !!p.thinking,
+        labels: p.names === 'always' || (p.names === 'open' && !!p.open),
         integrated: !!p.integrated, actions: p.actions, expanded: !!p.expanded });
       chip.set({ chip: p.view.chip });
       voice.set(p.view.voice);
@@ -760,7 +751,7 @@
       onClick: () => { diagnostics.set({ pressed: !diagnostics.props.pressed }); if (shell.props.onDiagnostics) shell.props.onDiagnostics(diagnostics.props.pressed); } });
     const display = BrowserDisplay(p.display);
     const rightBar = Panel({ emphasis: 'soft', label: 'Right bar' });
-    rightBar.el.append(h('div', { class: 'dn-rightbar-note', text: 'Right bar. Empty in the app; what goes in each pane: SPEC.md section 10.' }));
+    rightBar.el.append(h('div', { class: 'dn-rightbar-note', text: 'Right bar. Empty in the app; what goes in each pane is not designed yet.' }));
     const wrap = (name, comp) => h('div', { class: 'dn-region', 'data-region': name }, [comp]);
     const regions = {
       orb: wrap('orb', orb), speech: speech ? wrap('speech', speech) : null, controls: h('div', { class: 'dn-region dn-controls', 'data-region': 'controls' }, [diagnostics]),
@@ -768,7 +759,7 @@
     };
     const labels = {};
     for (const k of ['orb', 'speech', 'controls', 'display', 'rightBar', 'leftBar']) labels[k] = h('span', { class: 'dn-region-label' });
-    // Reading and focus order = DOM order: controls, orb, display, right bar, speech (SPEC 8.1).
+    // Reading and focus order = DOM order: controls, orb, display, right bar, speech (style guide, Accessibility).
     el.append(...[scene, regions.controls, regions.orb, regions.display, regions.rightBar, regions.speech].filter(Boolean), ...Object.values(labels));
     host.append(el);
     const shell = { el, props: p, parts: { orb, speech, diagnostics, display, rightBar }, geometry: null };

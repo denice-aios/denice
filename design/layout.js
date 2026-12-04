@@ -1,4 +1,4 @@
-/* Denice screen layout: the one pure layout function (SPEC.md section 3) and the tokens it reads.
+/* Denice screen layout: the one pure layout function (the mode formulas on layouts.html) and the tokens it reads.
  *
  * DeniceLayout.compute(mode, W, H, options) -> every region's rect for a window of W x H points (one CSS pixel = one
  * window point). LayoutShell (components.js) places the components with it; the startup page uses it alone to report
@@ -35,7 +35,7 @@
     return { x: area.x + Math.floor((area.width - s) / 2), y: area.y + Math.floor((area.height - s) / 2), size: s };
   }
 
-  /** compute: pure. Window size (DIP) + mode -> every region's rect. Formulas are SPEC.md section 3.
+  /** compute: pure. Window size (DIP) + mode -> every region's rect. Formulas: layouts.html, Mode formulas.
    *  options.speech false: the window has no speech region (the app until speech is real); the columns then run to the
    *  bottom margin, and speech is null.
    *  Returns { mode, width, height, orb {x,y,size}, orbArea, speech {x,y,width,height}|null, speechPlacement 'under-orb'|'main-bottom',
