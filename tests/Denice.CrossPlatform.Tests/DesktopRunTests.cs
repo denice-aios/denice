@@ -317,7 +317,8 @@ public sealed class DesktopRunTests : IDisposable
         frames.Start(encoders: null);
         _host.Window.Presented.Should().BeEmpty();
 
-        _host.Window.PixelSize = new SKSizeI(800, 600);
+        // The window's size reaches the frames from the main thread (DesktopFrames.FollowWindow), never from the window.
+        frames.FollowWindow(new SKSizeI(800, 600), new SKSizeI(800, 600));
         frames.Render();
 
         _host.Window.Presented.Single().Seconds.Should().Be(0, "the slot was not taken while the window had no area");

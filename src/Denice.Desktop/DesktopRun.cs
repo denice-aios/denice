@@ -259,6 +259,7 @@ internal sealed class DesktopRun : IPlatformDesktop, IPlatformBrowserFrameSink, 
                 if (frameThread.TakeRendered())
                 {
                     Browser.BeginFrame();
+                    frames.BrowserFrameAsked();
                 }
             }
 
@@ -361,6 +362,7 @@ internal sealed class DesktopRun : IPlatformDesktop, IPlatformBrowserFrameSink, 
         _statistics.DroppedVideoFrames = _recording.DroppedFrames;
         _statistics.CaptureMilliseconds = _recording.CaptureMilliseconds;
         _statistics.HeldMilliseconds = _recording.HeldMilliseconds;
+        _statistics.DropTrace = [.. _recording.DropTrace];
     }
 
     /// <summary>

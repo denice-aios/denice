@@ -29,9 +29,10 @@ gh api "repos/$REPOSITORY/actions/artifacts?name=$name&per_page=100" > "$work/ar
 for run in $(jq -r --argjson rid "$repo_id" '.artifacts | map(select(.expired == false and .workflow_run.head_repository_id == $rid))
                | sort_by(.created_at) | reverse | .[].workflow_run.id' "$work/artifacts.json"); do
   gh api "repos/$REPOSITORY/actions/runs/$run" > "$work/run.json"
-  # Only the approved label path in ci.yml (gpu-proof) or a manual dispatch of desktop-capability.yml, from this repository.
+  # Only the approved label path (gpu-first-proof.yml, job gpu-proof) or a manual dispatch of desktop-capability.yml, from
+  # this repository.
   jq -e --arg r "$REPOSITORY" '.repository.full_name == $r and .head_repository.full_name == $r and
-        ((.path == ".github/workflows/ci.yml" and .event == "pull_request") or
+        ((.path == ".github/workflows/gpu-first-proof.yml" and .event == "pull_request") or
          (.path == ".github/workflows/desktop-capability.yml" and .event == "workflow_dispatch"))' "$work/run.json" >/dev/null || continue
   job_name=$job
   [[ $(jq -r .event "$work/run.json") == pull_request ]] && job_name="gpu-proof / $job"

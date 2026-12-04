@@ -25,6 +25,9 @@ internal sealed partial class RecordingPipeline
     /// <summary>The held frames submitted at most with one new frame.</summary>
     internal const int MaximumHeldFramesPerSubmission = 8;
 
+    /// <summary>The most drop streaks the drop trace keeps.</summary>
+    internal const int MaximumDropTraceLines = 20;
+
     /// <summary>The longest wait at finish for the encoder to take the remaining held frames.</summary>
     internal static readonly TimeSpan HeldFrameDrainTimeout = TimeSpan.FromSeconds(5);
 
@@ -35,6 +38,7 @@ internal sealed partial class RecordingPipeline
     internal static readonly TimeSpan FinalizationTimeout = TimeSpan.FromSeconds(30);
 
     private static readonly TimeSpan DrainPoll = TimeSpan.FromMilliseconds(1);
+    private readonly List<string> _dropTrace = [];
     private IVideoEncoder? _encoder;
     private FrameClock? _frames;
     private RecordingAudioTimeline? _timeline;
@@ -44,6 +48,7 @@ internal sealed partial class RecordingPipeline
     private long _lastFrame = -1;
     private long _lastRequestedFrame = -1;
     private bool _accepting;
+    private bool _dropping;
 
     private RecordingPipeline()
     {
@@ -80,6 +85,13 @@ internal sealed partial class RecordingPipeline
     /// </summary>
     internal string? LastDrainTrace { get; private set; }
 
+    /// <summary>
+    /// Gets the recording's drop trace: one read-only snapshot when each run of dropped frames starts (the encoder was busy),
+    /// at the dropped frame's time, showing how far the video and the audio track had got, so a frozen stretch of the video
+    /// can be traced to what held the encoder; at most <see cref="MaximumDropTraceLines"/> lines.
+    /// </summary>
+    internal IReadOnlyList<string> DropTrace => _dropTrace;
+
     private int Fps => _frames!.FramesPerSecond;
 
     private TimeProvider Clock => _frames!.Clock;
@@ -108,6 +120,8 @@ internal sealed partial class RecordingPipeline
         CaptureMilliseconds = 0;
         HeldMilliseconds = 0;
         LastDrainTrace = null;
+        _dropTrace.Clear();
+        _dropping = false;
     }
 
     /// <summary>
@@ -332,9 +346,17 @@ internal sealed partial class RecordingPipeline
         // Backpressure drops this frame and keeps its time gap; the held frame fills the gap later.
         if (!FillHeldFrames(encoder, frameIndex) || !IsReady(encoder))
         {
+            if (!_dropping && _dropTrace.Count < MaximumDropTraceLines)
+            {
+                _dropTrace.Add(DescribeDrain("drop", TimeSpan.FromSeconds((double)frameIndex / Fps), encoder));
+            }
+
+            _dropping = true;
             DroppedFrames++;
             return;
         }
+
+        _dropping = false;
 
         long started = Clock.GetTimestamp();
         encoder.CaptureAndSubmit(frameIndex, Fps);

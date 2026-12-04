@@ -53,7 +53,7 @@ on:
   # pre-releases, main releases; working pushes run CI but never release.
   pull_request:
     branches: [working, fast, dev, main]
-    types: [opened, synchronize, reopened, labeled]
+    types: [opened, synchronize, reopened]
   # working pushes build and upload the normal artifacts with releases suppressed (ship=false below);
   # dev publishes pre-releases and main public releases.
   push:
@@ -75,8 +75,8 @@ permissions:
 # One run at a time per branch for pushes, queued (never cancelled), so releases publish in order; a newer push to a
 # PR cancels that PR's older run.
 concurrency:
-  group: ci-${{ github.event.action == 'labeled' && 'gpu-proof-' || '' }}${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.action != 'labeled' }}
+  group: ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # Which keys sign each OS (docs/signing-switchover.md). Each is a repository variable (Settings > Secrets and variables >
 # Actions > Variables); unset means `test`, the self-signed CI certificates. Moving to the real keys is a change of
@@ -95,7 +95,7 @@ env:
 jobs:
   # The run plan (see "Build proof reuse" above): which units run here and which reuse a passing proof.
   plan:
-    if: github.event.action != 'labeled' && github.event_name != 'workflow_dispatch'
+    if: github.event_name != 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -282,7 +282,7 @@ jobs:
     needs: plan
     # Every run (not only one that builds), so each run's commit has its version file and a later run of the commit, or
     # the merge that carries it, finds it (.github/actions/ci-version-file).
-    if: github.event.action != 'labeled' && github.event_name != 'workflow_dispatch'
+    if: github.event_name != 'workflow_dispatch'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -1715,7 +1715,7 @@ jobs:
   coverage:
     needs: [plan, macos, windows, linux, target-tests, restore]
     # A reused test unit's reports come from the restore job.
-    if: always() && github.event.action != 'labeled' && contains(needs.plan.outputs.run, '"coverage"') && contains(fromJSON('["success","skipped"]'), needs.restore.result)
+    if: always() && contains(needs.plan.outputs.run, '"coverage"') && contains(fromJSON('["success","skipped"]'), needs.restore.result)
     strategy:
       fail-fast: false
       matrix:
@@ -1773,7 +1773,7 @@ jobs:
   # per-target coverage leg succeeded — a skipped or failed job cannot green it.
   gate:
     needs: [plan, macos, windows, linux, target-tests, rust-gate, coverage, gpu-linux, gpu-windows, release-checks, backmerge-checks, devsetup-checks]
-    if: always() && github.event.action != 'labeled' && github.event_name != 'workflow_dispatch'
+    if: always() && github.event_name != 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
       - name: Assert every OS job, target-test leg and per-target coverage leg succeeded (here or by a reused proof), and the stage's GPU checks
@@ -1857,7 +1857,7 @@ jobs:
     # linux (or restore, when linux is proven) provides the linux-x64 layout its diagnostics run launches.
     needs: [version, linux-media, plan, linux, restore]
     # The plan runs it on the fast and main stages unless a passing linux-x64 GPU proof of the same source exists.
-    if: ${{ !cancelled() && github.event.action != 'labeled' && contains(needs.plan.outputs.run, '"gpu-linux"') && needs.version.result == 'success' && contains(fromJSON('["success","skipped"]'), needs.linux-media.result) && contains(fromJSON('["success","skipped"]'), needs.linux.result) && contains(fromJSON('["success","skipped"]'), needs.restore.result) }}
+    if: ${{ !cancelled() && contains(needs.plan.outputs.run, '"gpu-linux"') && needs.version.result == 'success' && contains(fromJSON('["success","skipped"]'), needs.linux-media.result) && contains(fromJSON('["success","skipped"]'), needs.linux.result) && contains(fromJSON('["success","skipped"]'), needs.restore.result) }}
     uses: ./.github/workflows/desktop-capability.yml
     permissions:
       contents: read
@@ -1879,7 +1879,7 @@ jobs:
     # windows (or restore, when windows is proven) provides the win-x64 layout its diagnostics run launches; both skip on
     # a workflow_dispatch, whose proof run has no build run and so no diagnostics run.
     needs: [windows-start, windows, restore]
-    if: ${{ !cancelled() && github.event.action != 'labeled' && needs.windows-start.result == 'success' && contains(fromJSON('["success","skipped"]'), needs.windows.result) && contains(fromJSON('["success","skipped"]'), needs.restore.result) }}
+    if: ${{ !cancelled() && needs.windows-start.result == 'success' && contains(fromJSON('["success","skipped"]'), needs.windows.result) && contains(fromJSON('["success","skipped"]'), needs.restore.result) }}
     uses: ./.github/workflows/desktop-capability.yml
     permissions:
       contents: read
@@ -1917,70 +1917,37 @@ jobs:
           outputs: '{"gpu_tests_win_x64": "${{ needs.gpu-windows.outputs.gpu_tests_win_x64 }}"}'
 
   # The Windows GPU runner is one of several Azure T4 VMs, one per region, kept deallocated (eng/windows-gpu-vm.sh).
-  # windows-start starts the first one with Azure capacity before the Windows GPU call (gpu-windows, or gpu-proof for a
-  # hosted-windows/hosted-both target) and windows-stop deallocates every one after that call whatever happens, unless
-  # another run still needs them (a job of it queued or running on their runners' label, or between its own windows-start
-  # and windows-stop): then that run's stop, the reaper or the Azure backstop does. Both run here, in the windows-gpu environment, because only its jobs can read the AZURE_* secrets:
-  # desktop-capability.yml is called with no secrets and no id-token permission.
+  # windows-start starts the first one with Azure capacity before gpu-windows and windows-stop deallocates every one after
+  # it whatever happens, unless another run still needs them (a job of it queued or running on their runners' label, or
+  # between its own windows-start and windows-stop): then that run's stop, the reaper or the Azure backstop does. Both
+  # call windows-gpu-vm.yml, whose job runs in the windows-gpu environment, because only its jobs can read the AZURE_*
+  # secrets: desktop-capability.yml is called with no secrets and no id-token permission. The first GPU proof
+  # (gpu-first-proof.yml) starts and stops the VM the same way.
   windows-start:
     needs: [version, plan]
     # On the dev and main stages the plan runs gpu-windows (and so boots the VM) only without a passing win-x64 GPU proof
     # of the same source.
-    if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || (needs.version.result == 'success' && github.event.action != 'labeled' && contains(needs.plan.outputs.run, '"gpu-windows"')) || (github.event_name == 'pull_request' && github.event.action == 'labeled' && github.event.label.name == 'denice-first-gpu-proof' && github.event.pull_request.head.repo.full_name == github.repository && format('{0}', github.event.pull_request.number) == vars.DENICE_GPU_PROOF_PR && github.event.pull_request.head.sha == vars.DENICE_GPU_PROOF_HEAD && vars.DENICE_GPU_PROOF_BUILD_RUN != '')) }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    environment: windows-gpu
+    if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || (needs.version.result == 'success' && contains(needs.plan.outputs.run, '"gpu-windows"'))) }}
+    uses: ./.github/workflows/windows-gpu-vm.yml
     permissions:
       contents: read
       actions: read
       id-token: write
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          sparse-checkout: |
-            .github/actions/windows-gpu-vm
-            eng/windows-gpu-vm.sh
-      - uses: ./.github/actions/windows-gpu-vm
-        # The first-proof label path starts the VM only for a target with a Windows GPU leg.
-        if: github.event.action != 'labeled' || vars.DENICE_GPU_PROOF_TARGET == 'hosted-windows' || vars.DENICE_GPU_PROOF_TARGET == 'hosted-both'
-        with:
-          command: start
-          client-id: ${{ secrets.AZURE_CLIENT_ID }}
-          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
-          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
-          resource-group: ${{ vars.DENICE_WINDOWS_GPU_VM_RESOURCE_GROUP }}
-          vm-names: ${{ vars.DENICE_WINDOWS_GPU_VM_NAMES }}
-          github-token: ${{ github.token }}
-          runner-label: ${{ vars.DENICE_WINDOWS_GPU_RUNNER }}
+    secrets: inherit
+    with:
+      command: start
 
   windows-stop:
-    needs: [windows-start, gpu-windows, gpu-proof]
+    needs: [windows-start, gpu-windows]
     if: always() && needs.windows-start.result != 'skipped'
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    environment: windows-gpu
+    uses: ./.github/workflows/windows-gpu-vm.yml
     permissions:
       contents: read
       actions: read
       id-token: write
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          sparse-checkout: |
-            .github/actions/windows-gpu-vm
-            eng/windows-gpu-vm.sh
-      - uses: ./.github/actions/windows-gpu-vm
-        with:
-          command: deallocate
-          client-id: ${{ secrets.AZURE_CLIENT_ID }}
-          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
-          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
-          resource-group: ${{ vars.DENICE_WINDOWS_GPU_VM_RESOURCE_GROUP }}
-          vm-names: ${{ vars.DENICE_WINDOWS_GPU_VM_NAMES }}
-          github-token: ${{ github.token }}
-          runner-label: ${{ vars.DENICE_WINDOWS_GPU_RUNNER }}
+    secrets: inherit
+    with:
+      command: deallocate
 
   # The loader work's finish line (rust/REQUIREMENTS.md E2), as its own check (Tim, pkg-d4e90c3ce176 first-release:
   # "Publish pre-release"): it stays red, visible on every run, until every requirement row has proof; neither the
@@ -2456,18 +2423,3 @@ jobs:
         if: ${{ !cancelled() }}
         shell: bash
         run: eng/check-release-runtime.sh win-x64 "$RUNNER_TEMP/assets" "$RUNNER_TEMP/release-runtime"
-
-  # The approved first-proof label path: windows-start holds its run condition (and starts the VM only for a target with
-  # a Windows GPU leg); windows-stop deallocates the VM after it.
-  gpu-proof:
-    needs: windows-start
-    if: ${{ !cancelled() && github.event.action == 'labeled' && needs.windows-start.result == 'success' }}
-    uses: ./.github/workflows/desktop-capability.yml
-    permissions:
-      contents: read
-      actions: read
-    with:
-      target: ${{ vars.DENICE_GPU_PROOF_TARGET }}
-      windows_check: hardware-fixtures
-      linux_check: hardware-fixtures
-      build_run_id: ${{ vars.DENICE_GPU_PROOF_BUILD_RUN }}

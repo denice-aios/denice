@@ -11,7 +11,7 @@
 #                                 VM's guest agent is ready and report it (notice, step summary, outputs vm-name and
 #                                 runner-name)
 #   windows-gpu-vm.sh deallocate  deallocate every VM that is not deallocated, unless another CI run still needs them
-#                                 (ci.yml windows-stop)
+#                                 (windows-gpu-vm.yml, the windows-stop job)
 #   windows-gpu-vm.sh reap        the same, with a warning for each VM it deallocates (scheduled backstop)
 #
 # Needs an `az` session (azure/login, OIDC, environment windows-gpu) whose only rights are read, instanceView/read,

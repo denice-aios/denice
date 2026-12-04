@@ -1,0 +1,44 @@
+# The one job that starts, deallocates or reaps the Windows GPU CI VMs (eng/windows-gpu-vm.sh), called by CI, the first GPU
+# proof and the reaper. It runs in the windows-gpu environment, because only its jobs can read the AZURE_* secrets; the
+# caller grants id-token: write and actions: read. The job is named windows-start or windows-stop for start and deallocate,
+# the names eng/windows-gpu-vm.sh needed_by_other_run looks for in a run that still needs the VMs.
+name: Windows GPU VM
+
+on:
+  workflow_call:
+    inputs:
+      command:
+        description: start | deallocate | reap
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  vm:
+    name: ${{ inputs.command == 'start' && 'windows-start' || inputs.command == 'deallocate' && 'windows-stop' || 'windows-reap' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: windows-gpu
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .github/actions/windows-gpu-vm
+            eng/windows-gpu-vm.sh
+      - uses: ./.github/actions/windows-gpu-vm
+        with:
+          command: ${{ inputs.command }}
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+          resource-group: ${{ vars.DENICE_WINDOWS_GPU_VM_RESOURCE_GROUP }}
+          vm-names: ${{ vars.DENICE_WINDOWS_GPU_VM_NAMES }}
+          github-token: ${{ github.token }}
+          runner-label: ${{ vars.DENICE_WINDOWS_GPU_RUNNER }}

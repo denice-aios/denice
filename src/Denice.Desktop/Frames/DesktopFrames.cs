@@ -248,6 +248,19 @@ internal sealed class DesktopFrames : IDisposable
             }
 
             _statistics.Imports++;
+            if (_frames is { } frames)
+            {
+                _statistics.BrowserFrameImported(frames.Elapsed);
+            }
+        }
+    }
+
+    /// <summary>Counts a browser frame asked for (a begin-frame sent to Chromium) on the run's frame clock.</summary>
+    internal void BrowserFrameAsked()
+    {
+        if (_frames is { } frames)
+        {
+            _statistics.BrowserFrameAsked(frames.Elapsed);
         }
     }
 
@@ -282,6 +295,8 @@ internal sealed class DesktopFrames : IDisposable
                 return false;
             }
 
+            long accepted = _recording.AcceptedFrames;
+            long dropped = _recording.DroppedFrames;
             using (_window.UseGpu())
             {
                 long renderStart = _clock.GetTimestamp();
@@ -291,6 +306,7 @@ internal sealed class DesktopFrames : IDisposable
             }
 
             _statistics.Frames++;
+            _statistics.FrameRendered(TimeSpan.FromSeconds(seconds), _recording.AcceptedFrames - accepted, _recording.DroppedFrames - dropped);
         }
 
         return true;

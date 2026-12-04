@@ -5,9 +5,22 @@ using SkiaSharp;
 
 namespace Denice.Desktop.Frames;
 
-/// <summary>The desktop run's frame and recording counters, and the one sentence that reports them on every OS.</summary>
+/// <summary>
+/// The desktop run's frame and recording counters, and the one sentence that reports them on every OS. After a run with
+/// frames a second sentence gives each second of the run's frame clock (the browser frames asked for and imported, and the
+/// frames rendered, captured and dropped), and the recording's drop trace follows, one line per run of dropped frames, so a
+/// video that froze or a page that painted rarely shows when and where its frames stopped.
+/// </summary>
 internal sealed class FrameStatistics
 {
+    private const int Asked = 0;
+    private const int Imported = 1;
+    private const int Rendered = 2;
+    private const int Captured = 3;
+    private const int Dropped = 4;
+    private readonly Lock _seconds = new();
+    private readonly List<long[]> _perSecond = [];
+
     private FrameStatistics()
     {
     }
@@ -42,6 +55,9 @@ internal sealed class FrameStatistics
     /// <summary>Gets or sets the recording's pixel size, empty without a recording.</summary>
     internal SKSizeI RecordingSize { get; set; }
 
+    /// <summary>Gets or sets the recording's drop trace (the pipeline's DropTrace), empty without drops.</summary>
+    internal IReadOnlyList<string> DropTrace { get; set; } = [];
+
     /// <summary>Creates zeroed counters.</summary>
     /// <returns>The counters.</returns>
     internal static FrameStatistics Create() => new();
@@ -59,14 +75,68 @@ internal sealed class FrameStatistics
         EncodedVideoFrames = 0;
         DroppedVideoFrames = 0;
         RecordingSize = default;
+        DropTrace = [];
+        lock (_seconds)
+        {
+            _perSecond.Clear();
+        }
     }
 
-    /// <summary>Reports the counters and mean timings.</summary>
+    /// <summary>Counts one browser frame asked for (a begin-frame sent to Chromium) at that time of the run's frame clock.</summary>
+    /// <param name="at">The frame clock's elapsed time.</param>
+    internal void BrowserFrameAsked(TimeSpan at) => Count(at, Asked, 1);
+
+    /// <summary>Counts one browser frame imported at that time of the run's frame clock.</summary>
+    /// <param name="at">The frame clock's elapsed time.</param>
+    internal void BrowserFrameImported(TimeSpan at) => Count(at, Imported, 1);
+
+    /// <summary>Counts one rendered frame at that time of the run's frame clock, with what the recording did with it.</summary>
+    /// <param name="at">The frame clock's elapsed time.</param>
+    /// <param name="captured">The newly captured frames the recording accepted with it (0 or 1).</param>
+    /// <param name="dropped">The frames the recording dropped with it.</param>
+    internal void FrameRendered(TimeSpan at, long captured, long dropped)
+    {
+        Count(at, Rendered, 1);
+        Count(at, Captured, captured);
+        Count(at, Dropped, dropped);
+    }
+
+    /// <summary>Reports the counters and mean timings, then each second's counts and the drop trace when there are any.</summary>
     /// <param name="audioError">The browser audio failure, if any.</param>
     /// <returns>The report.</returns>
     internal string Describe(string? audioError)
     {
         int frames = Math.Max(1, Frames);
-        return string.Create(CultureInfo.InvariantCulture, $"Renderer: {(Renderer.Length == 0 ? "none" : Renderer)}. Rendered {Frames} frames; imported {Imports} browser frames. Recorder accepted {CapturedVideoFrames} newly captured frames and encoded {EncodedVideoFrames} frames including holds at {RecordingSize.Width}x{RecordingSize.Height}; dropped {DroppedVideoFrames} while the encoder was busy. Mean GPU render: {RenderMilliseconds / frames:F2} ms; recording capture: {CaptureMilliseconds / frames:F2} ms; held-frame submission: {HeldMilliseconds / frames:F2} ms. Browser audio: {(audioError is { } failure ? "FAILED: " + failure : "no failures.")}");
+        string totals = string.Create(CultureInfo.InvariantCulture, $"Renderer: {(Renderer.Length == 0 ? "none" : Renderer)}. Rendered {Frames} frames; imported {Imports} browser frames. Recorder accepted {CapturedVideoFrames} newly captured frames and encoded {EncodedVideoFrames} frames including holds at {RecordingSize.Width}x{RecordingSize.Height}; dropped {DroppedVideoFrames} while the encoder was busy. Mean GPU render: {RenderMilliseconds / frames:F2} ms; recording capture: {CaptureMilliseconds / frames:F2} ms; held-frame submission: {HeldMilliseconds / frames:F2} ms. Browser audio: {(audioError is { } failure ? "FAILED: " + failure : "no failures.")}");
+        string perSecond;
+        lock (_seconds)
+        {
+            perSecond = _perSecond.Count == 0
+                ? string.Empty
+                : " Each second (browser frames asked/imported; frames rendered/captured/dropped): "
+                    + string.Join("; ", _perSecond.Select((counts, second) => string.Create(CultureInfo.InvariantCulture, $"{second}s {counts[Asked]}/{counts[Imported]} {counts[Rendered]}/{counts[Captured]}/{counts[Dropped]}")))
+                    + ".";
+        }
+
+        return totals + perSecond + string.Concat(DropTrace.Select(line => "\nRecording " + line));
+    }
+
+    private void Count(TimeSpan at, int counter, long count)
+    {
+        if (count == 0)
+        {
+            return;
+        }
+
+        int second = (int)Math.Max(0, at.TotalSeconds);
+        lock (_seconds)
+        {
+            while (_perSecond.Count <= second)
+            {
+                _perSecond.Add(new long[Dropped + 1]);
+            }
+
+            _perSecond[second][counter] += count;
+        }
     }
 }

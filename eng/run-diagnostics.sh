@@ -134,6 +134,8 @@ failed_steps="$(awk '/^diagnostics step / && !/ state=Passed / { n++ } END { pri
   echo "recording: diagnostics-$OS.mp4, $size bytes"
   awk '/^(startup event=|diagnostics (run|step) )/' "$LOG"
   awk '/^DENICE (diagnostics|recording|audio|could)/' "$LOG"
+  # The run's frame statistics: totals, each second's browser and recorded frames, and the recording's drop trace.
+  awk '/^(Renderer: |Recording drop )/' "$LOG"
   if [ ${#problems[@]} -eq 0 ]; then
     echo "RESULT: PASS"
   else

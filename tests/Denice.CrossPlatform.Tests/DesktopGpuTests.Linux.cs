@@ -381,7 +381,8 @@ public sealed partial class DesktopGpuTests
         string recording = Path.Combine(output, "linux-desktop-recording.mp4");
         using var speakers = new FakeMixerOutput();
         using BrowserMixer mixer = BrowserMixer.Create((_, _) => speakers);
-        IPlatformDesktop desktop = DesktopRun.Create(LinuxDesktopHost.Create(services.Environment.GetBaseDirectory(), mixer));
+        var host = new WindowSizeHost(LinuxDesktopHost.Create(services.Environment.GetBaseDirectory(), mixer));
+        IPlatformDesktop desktop = DesktopRun.Create(host);
         Task<string> ramps = Task.Run(() => StartRampsAsync(services.Clock));
         FixtureChildProcess.Stage(services, "recording run");
         int exit = desktop.Run(FixedApplicationSession.Create(new Uri("data:text/html," + Uri.EscapeDataString(RampPage))), QuietStartup.Create(services.Clock), recording, RecordingSeconds, RunControl.Create(), services.Clock, Path.Combine(output, "desktop-recording-cache"), RecordingDebugPort, TimeSpan.FromSeconds(10));
@@ -406,8 +407,10 @@ public sealed partial class DesktopGpuTests
         Assert.False(video.StartsWithEmptyEdit, "The video track starts after the audio: " + video);
         Assert.True(video.DurationSeconds >= RecordingSeconds - 0.5, "The recording is shorter than its duration: " + video);
 
-        // The recording is the presented frame at the window's pixel size; the fixture's window opens at 1024x768.
-        Assert.True(video.Width == OrbScene.Width && video.Height == OrbScene.Height, "The recording is not at the window's pixel size: " + video);
+        // The recording is the presented frame at the window's real pixel size (the window opens maximized; the window
+        // manager decides that size), made even for the encoder.
+        SKSizeI window = EncoderSize.Even(host.RecordedWindowSize ?? throw new InvalidOperationException("The run created no recording encoder."));
+        Assert.True(video.Width == window.Width && video.Height == window.Height, "The recording is not at the window's pixel size " + window + ": " + video);
         Assert.True(Math.Abs(audio.DurationSeconds - video.DurationSeconds) <= 0.1, "The audio track does not cover the video: " + audio + " / " + video);
 
         // The recorded audio itself: decoded, the ramps must be complete, in place and separated by silence.

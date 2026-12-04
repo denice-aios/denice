@@ -192,7 +192,7 @@
   <!-- The Linux CEF fixtures compile on every Linux leg: the GPU runner runs Category=GpuHardware, the hosted legs run
        Category=SoftwareGraphics (Chromium on SwiftShader) and leave GpuHardware out. -->
   <ItemGroup Condition="'$(_DeniceLinuxTestTarget)' != 'true'">
-    <Compile Remove="DesktopGpuTests.Linux.cs;DesktopGpuTests.SpeechRecovery.Linux.cs;DesktopGpuTests.Screen.Linux.cs;LinuxRecordingDecoder.Linux.cs" />
+    <Compile Remove="DesktopGpuTests.Linux.cs;DesktopGpuTests.SpeechRecovery.Linux.cs;DesktopGpuTests.Screen.Linux.cs;LinuxRecordingDecoder.Linux.cs;WindowSizeHost.Linux.cs" />
   </ItemGroup>
 
   <!-- Hardware fixtures collect coverage with the SAME .runsettings as every other run, sealed into the payload. -->
