@@ -73,20 +73,25 @@ def unstable(directory):
         print('No hardware.trx: the Linux GPU fixtures did not produce results.')
         return
     require(listing.is_file(), 'Missing unstable-tests.txt beside hardware.trx.')
+    # Each line: name, cause, and the signature (the text the test's own output carries when that cause is what failed it).
     causes = {}
     for line in listing.read_text().splitlines():
-        name, separator, cause = line.partition('\t')
-        require(separator == '\t' and name in EXPECTED and cause and name not in causes, 'Invalid Unstable test listing line: ' + line)
-        causes[name] = cause
+        fields = line.split('\t')
+        require(len(fields) == 3 and fields[0] in EXPECTED and all(fields) and fields[0] not in causes, 'Invalid Unstable test listing line: ' + line)
+        causes[fields[0]] = (fields[1], fields[2])
     rows = ET.parse(report).getroot().findall('t:Results/t:UnitTestResult', NS)
-    failed = sorted(row.get('testName') for row in rows if row.get('outcome') != 'Passed')
+    failed = sorted((row for row in rows if row.get('outcome') != 'Passed'), key=lambda row: row.get('testName'))
     if not failed:
         print('Linux GPU fixtures: no failed tests.')
         return
     print('Linux GPU fixtures failed:')
     print()
-    for name in failed:
-        flag = ' - Unstable: ' + causes[name] if name in causes else ''
+    for row in failed:
+        name = row.get('testName')
+        # The cause is named only when the failed test's own output (its StdOut and error) carries the cause's signature;
+        # any other failure of a flagged test is read from its own evidence.
+        cause, signature = causes.get(name, (None, None))
+        flag = ' - Unstable: ' + cause if cause and signature in ''.join(row.itertext()) else ''
         print('- `' + name.rsplit('.', 1)[-1] + '`' + flag)
 
 def inventory(root):
@@ -201,10 +206,24 @@ def self_test():
             report.write_text(invalid)
             rejected(lambda: results(root))
         listing = root / 'unstable-tests.txt'
-        listing.write_text(sorted(EXPECTED)[0] + '\tcef#0 synthetic cause\n')
-        report.write_text(valid.replace('outcome="Passed"', 'outcome="Failed"', 1))
-        unstable(root)
-        listing.write_text('UnknownTest\tcause\n')
+        listing.write_text(sorted(EXPECTED)[0] + '\tcef#0 synthetic cause\tsynthetic abort\n')
+        def summary():
+            captured, stdout = io.StringIO(), sys.stdout
+            sys.stdout = captured
+            try:
+                unstable(root)
+            finally:
+                sys.stdout = stdout
+            return captured.getvalue()
+        first = '<UnitTestResult testName="' + sorted(EXPECTED)[0] + '" outcome="Passed" />'
+        # A flagged test that failed for another reason is listed without the cause; one whose output carries the signature names it.
+        report.write_text(valid.replace(first, first.replace('Passed', 'Failed').replace(' />', '><Output><StdOut>assertion failed</StdOut></Output></UnitTestResult>')))
+        require('cef#0' not in summary(), 'The Unstable cause was named for a failure whose output lacks its signature.')
+        report.write_text(valid.replace(first, first.replace('Passed', 'Failed').replace(' />', '><Output><StdOut>synthetic abort</StdOut></Output></UnitTestResult>')))
+        require('Unstable: cef#0 synthetic cause' in summary(), 'The Unstable cause was not named for a failure whose output carries its signature.')
+        listing.write_text('UnknownTest\tcause\tsignature\n')
+        rejected(lambda: unstable(root))
+        listing.write_text(sorted(EXPECTED)[0] + '\tcause\n')
         rejected(lambda: unstable(root))
         listing.write_text(sorted(EXPECTED)[0] + '\n')
         rejected(lambda: unstable(root))
