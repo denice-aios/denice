@@ -16,23 +16,12 @@ namespace Denice.Tests;
 /// </summary>
 public sealed class StrictYamlReaderTests
 {
-    private static readonly string YourScript = Lines(
-        "language: denice-script/1",
-        "run:",
-        "  - call:",
-        "      action: diagnostics.show",
-        "      with: { card: os }",
-        "  - call:",
-        "      action: diagnostics.show",
-        "      with: { card: cpu }",
-        "  - end:");
-
     [Fact]
     public void Read_YourScript_GivesTheTreeWithEveryLine()
     {
-        string tree = Describe(YamlReader.Read(YourScript));
+        string tree = Describe(YamlReader.Read(TestScripts.YourScript));
 
-        tree.Should().Be(Lines(
+        tree.Should().Be(TestScripts.Lines(
             "map@1",
             "  language@1: 'denice-script/1'@1",
             "  run@2: list@3",
@@ -53,8 +42,8 @@ public sealed class StrictYamlReaderTests
     [Fact]
     public void Read_TheSwitchAndLoopSample_GivesTheTreeWithEveryLine()
     {
-        string text = Lines(
-            "language: denice-script/1",
+        string text = TestScripts.Lines(
+            TestScripts.Language,
             "run:",
             "  - switch:",
             "      on: { fact: os.type }",
@@ -85,7 +74,7 @@ public sealed class StrictYamlReaderTests
         var then = (YamlSequence)ifStep.Find("then")!.Value;
 
         run.Items.Select(item => item.Line).Should().Equal(3, 15, 23);
-        Describe(ifStep.Find("test")!.Value).Should().Be(Lines(
+        Describe(ifStep.Find("test")!.Value).Should().Be(TestScripts.Lines(
             "map@20",
             "  equal@20: list@20",
             "    map@20",
@@ -99,7 +88,7 @@ public sealed class StrictYamlReaderTests
     [Fact]
     public void Read_KeepsQuotingCommentsAndTheEmptyFlowNodes()
     {
-        string text = Lines(
+        string text = TestScripts.Lines(
             "# a comment line",
             "a: 'it''s' # after a quote",
             "b: \"x\\\"y\"",
@@ -109,7 +98,7 @@ public sealed class StrictYamlReaderTests
             "f: [ 'q', \"r\", { g: h, }, ]",
             "'quoted key': 1");
 
-        Describe(YamlReader.Read(text)).Should().Be(Lines(
+        Describe(YamlReader.Read(text)).Should().Be(TestScripts.Lines(
             "map@2",
             "  a@2: \"it's\"@2",
             "  b@3: \"x\"y\"@3",
@@ -127,9 +116,9 @@ public sealed class StrictYamlReaderTests
     [Fact]
     public void Read_AListMaySitAtItsKeysIndentation()
     {
-        string text = Lines("run:", "- end:", "- end:", "after: 1");
+        string text = TestScripts.Lines("run:", "- end:", "- end:", "after: 1");
 
-        Describe(YamlReader.Read(text)).Should().Be(Lines(
+        Describe(YamlReader.Read(text)).Should().Be(TestScripts.Lines(
             "map@1",
             "  run@1: list@2",
             "    map@2",
@@ -142,9 +131,9 @@ public sealed class StrictYamlReaderTests
     [Fact]
     public void Read_ListsInsideListsAndItemsBelowTheirDash()
     {
-        string text = Lines("- - a", "  - b", "-", "  c: d", "- # nothing", "- e");
+        string text = TestScripts.Lines("- - a", "  - b", "-", "  c: d", "- # nothing", "- e");
 
-        Describe(YamlReader.Read(text)).Should().Be(Lines(
+        Describe(YamlReader.Read(text)).Should().Be(TestScripts.Lines(
             "list@1",
             "  list@1",
             "    'a'@1",
@@ -158,14 +147,12 @@ public sealed class StrictYamlReaderTests
     [Fact]
     public void Read_ADuplicateKey_NamesBothLines_AsThePageSays()
     {
-        string text = Lines(
-            "language: denice-script/1",
-            "run:",
-            "  - call:",
-            "      action: diagnostics.show",
-            "      with: { card: os }",
-            "      with: { card: cpu }",
-            "  - end:");
+        string text = TestScripts.Script(
+            "- call:",
+            "    action: diagnostics.show",
+            "    with: { card: os }",
+            "    with: { card: cpu }",
+            "- end:");
 
         Refusal(text).Should().Be("Line 6: \u201cwith\u201d is already on line 5. A key appears once.");
     }
@@ -235,8 +222,6 @@ public sealed class StrictYamlReaderTests
         new YamlException("plain").Message.Should().Be("plain");
         new YamlException("wrapped", inner).InnerException.Should().BeSameAs(inner);
     }
-
-    private static string Lines(params string[] lines) => string.Join("\n", lines);
 
     // The value of a one-key step mapping, such as the mapping under "- for-each:".
     private static YamlNode Step(YamlNode item, string key) => ((YamlMapping)item).Find(key)!.Value;
