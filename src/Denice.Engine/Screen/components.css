@@ -322,7 +322,7 @@
   border-bottom: 1px solid color-mix(in srgb, CanvasText 14%, transparent); background: color-mix(in srgb, Canvas 70%, transparent);
 }
 .dn-display-view { position: relative; flex: 1; min-height: 0; overflow: hidden; }
-.dn-display-empty { flex: 1; }
+.dn-display-empty { flex: 1; position: relative; min-height: 0; }   /* the slot the Diagnostics view fills */
 /* Sample page drawn in the view slot by the design pages only. In the app the host draws the tab here. */
 .dn-sample-page { position: absolute; inset: 0; padding: var(--dn-space-4); overflow: hidden; color: CanvasText;
   transition: transform var(--dn-motion-page) var(--dn-ease-standard), opacity var(--dn-motion-page); }
@@ -371,11 +371,88 @@
   text-align: center; font-size: var(--dn-text-s); color: var(--dn-muted); }
 .dn-show-labels .dn-rightbar-note { display: flex; }
 
-/* ───────────────────────── 12. Reduced motion: nothing moves; colour changes stay ───────────────────────── */
+/* ───────────────────────── 12. Diagnostics: the cards, the run, the credits ───────────────────────── */
+/* CardsView: in the display (Golden, Full) or the right bar (Compact); 8 around and between the cards, 16 in Golden and Full. */
+.dn-dg-view { position: absolute; inset: 0; overflow-y: auto; display: flex; flex-direction: column; gap: var(--dn-space-2);
+  padding: var(--dn-space-2); font-family: var(--dn-font); color: var(--dn-text); }
+.dn-dg-view[data-density="golden"] { gap: var(--dn-space-4); }
+/* Full: the Golden cards side by side, each at least 352 wide */
+.dn-dg-view[data-density="full"] { display: grid; grid-template-columns: repeat(auto-fit, minmax(352px, 1fr)); gap: var(--dn-space-4); align-content: start; }
+/* In the right bar the view takes the place of the bar's note */
+.dn-panel:has(> .dn-dg-view) > .dn-rightbar-note { display: none; }
+
+/* HeadCard. Compact: 80 tall, radius 16, padding 8; logo 40, gap 8; line 1 24, line 2 20. Golden: 112 tall, padding 16;
+   logo 80, gap 16; line 1 32, lines 2 and 3 24. A line too long for its space ends in an ellipsis. */
+.dn-dg-head { position: relative; flex: none; min-width: 0; box-sizing: border-box; display: grid; grid-template-columns: 40px minmax(0, 1fr);
+  align-items: center; column-gap: var(--dn-space-2); height: 80px; padding: var(--dn-space-2);
+  border: 1px solid var(--dn-divider); border-radius: 16px; font-family: var(--dn-font); color: var(--dn-text); }
+.dn-dg-head-logo { display: flex; align-items: center; justify-content: center; color: var(--dn-accent); }
+.dn-dg-head-logo img, .dn-dg-head-logo svg { width: 40px; height: 40px; display: block; object-fit: contain; }
+.dn-dg-head-logo svg { fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.dn-dg-head-text { min-width: 0; display: flex; flex-direction: column; }
+.dn-dg-head-text > * { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dn-dg-head-text > b { font-size: var(--dn-text-l); line-height: 24px; font-weight: 600; }
+.dn-dg-head-text > span { font-size: var(--dn-text-m); line-height: 20px; color: var(--dn-secondary); }
+.dn-dg-head-text sub { font-size: var(--dn-text-s); font-weight: 400; color: var(--dn-secondary); vertical-align: baseline; position: relative; top: 4px; }
+.dn-dg-unknown { color: var(--dn-muted); text-decoration: underline dotted; text-underline-offset: 3px; }
+.dn-dg-head[data-density="golden"] { height: 112px; padding: var(--dn-space-4); grid-template-columns: 80px minmax(0, 1fr); column-gap: var(--dn-space-4); }
+.dn-dg-head[data-density="golden"] .dn-dg-head-logo img, .dn-dg-head[data-density="golden"] .dn-dg-head-logo svg { width: 80px; height: 80px; }
+.dn-dg-head[data-density="golden"] .dn-dg-head-text > b { font-size: var(--dn-text-xl); line-height: 32px; }
+.dn-dg-head[data-density="golden"] .dn-dg-head-text > span { font-size: var(--dn-text-l); line-height: 24px; }
+/* A card comes in the way the display does: from the right, fading in; once shown it stays. Reduced motion: it only fades. */
+.dn-dg-head[data-enter="true"] { animation: dn-dg-enter var(--dn-motion-display) ease-out both; }
+@keyframes dn-dg-enter { from { opacity: 0; transform: translateX(var(--dn-space-6)); } to { opacity: 1; transform: none; } }
+@keyframes dn-dg-fade { from { opacity: 0; } to { opacity: 1; } }
+
+/* RunnerPanel: the bottom half of the display; the cards above it */
+.dn-dg-view:has(> .dn-dg-runner) { overflow: hidden; }
+.dn-dg-runner { flex: 0 0 50%; margin-top: auto; min-height: 0; box-sizing: border-box; display: flex; flex-direction: column; gap: var(--dn-space-4);
+  padding: var(--dn-space-4); border: 1px solid var(--dn-divider); border-radius: 16px; font-size: var(--dn-text-l); line-height: 24px; overflow-y: auto; }
+.dn-dg-runner-head { display: flex; align-items: baseline; gap: var(--dn-space-3); font-size: var(--dn-text-xl); line-height: 24px; }
+/* A state, in its colour, everywhere */
+.dn-dg-st { color: var(--dn-muted); font-weight: 600; }
+.dn-dg-st[data-state="running"] { color: var(--dn-accent); }
+.dn-dg-st[data-state="passed"] { color: var(--dn-secure); }
+.dn-dg-st[data-state="failed"] { color: var(--dn-error); }
+.dn-dg-runstage { margin: 0; color: var(--dn-secondary); }
+/* The listing: line, command, state; the running step lit (a 4 accent bar) with its stage under it */
+.dn-dg-list { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: var(--dn-space-2); }
+.dn-dg-list li { display: grid; grid-template-columns: 24px minmax(0, 1fr) auto; column-gap: var(--dn-space-3); align-items: center;
+  padding: var(--dn-space-2) var(--dn-space-3); border-radius: var(--dn-radius-m); border-left: 4px solid transparent; }
+.dn-dg-list li[aria-current="step"] { border-left-color: var(--dn-accent); background: rgba(var(--dn-accent-rgb), .08); }
+.dn-dg-list-n { color: var(--dn-muted); font-variant-numeric: tabular-nums; }
+.dn-dg-list-cmd { font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dn-dg-list li[data-state="waiting"] .dn-dg-list-cmd, .dn-dg-list li[data-state="skipped"] .dn-dg-list-cmd { color: var(--dn-secondary); font-weight: 400; }
+.dn-dg-list-stage { grid-column: 2 / -1; margin-top: var(--dn-space-1); font-size: var(--dn-text-xl); line-height: 24px; color: var(--dn-text); }
+.dn-dg-list li[data-state="failed"] .dn-dg-list-stage, .dn-dg-list li[data-state="stopped"] .dn-dg-list-stage { font-size: var(--dn-text-l); color: var(--dn-secondary); }
+
+/* Credits: the button at the window's bottom left, 8 from both edges; the panel slides up from the bottom edge, at most half
+   the window, on the ground colour so the scene does not show through its words */
+.dn-dg-credits-host { position: absolute; inset: 0; pointer-events: none; z-index: 60; font-family: var(--dn-font); color: var(--dn-text); }
+.dn-dg-credits-button { position: absolute; left: var(--dn-space-2); bottom: var(--dn-space-2); pointer-events: auto; }
+.dn-dg-credits { position: absolute; left: var(--dn-space-2); right: var(--dn-space-2); bottom: 0; max-height: 50%; overflow-y: auto; box-sizing: border-box;
+  padding: var(--dn-space-4) var(--dn-space-4) calc(var(--dn-size-small) + var(--dn-space-4)); border-radius: var(--dn-radius-m) var(--dn-radius-m) 0 0;
+  transform: translateY(100%); visibility: hidden; pointer-events: auto;
+  transition: transform var(--dn-motion-region), visibility 0s linear var(--dn-motion-region); }
+.dn-dg-credits.dn-panel[data-emphasis="soft"] { background: linear-gradient(rgba(var(--dn-accent-rgb), .04), rgba(var(--dn-accent-rgb), .04)), var(--dn-ground); }
+.dn-dg-credits[data-open="true"] { transform: none; visibility: visible; transition: transform var(--dn-motion-region); }
+.dn-dg-credits-title { margin: 0; font-size: var(--dn-text-l); line-height: 24px; font-weight: 600; }
+.dn-dg-credits-oss { margin: var(--dn-space-1) 0 var(--dn-space-2); font-size: var(--dn-text-m); line-height: 20px; color: var(--dn-secondary); }
+.dn-dg-credits-list { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: var(--dn-space-2); }
+.dn-dg-credits-list li { display: grid; grid-template-columns: 56px minmax(0, 1fr); column-gap: var(--dn-space-3); align-items: center; }
+.dn-dg-credits-list li > span:last-child { display: flex; flex-direction: column; font-size: var(--dn-text-m); line-height: 20px; }
+.dn-dg-credits-list li > span:last-child > span { color: var(--dn-secondary); }
+.dn-dg-credits-logo img { width: 56px; height: 32px; display: block; object-fit: contain; }
+
+/* ───────────────────────── 13. Reduced motion: nothing moves; colour changes stay ───────────────────────── */
 @media (prefers-reduced-motion: reduce) {
   .dn-display, .dn-sample-page, .dn-progress, .dn-shell.is-animated .dn-region, .dn-transcript { transition: none !important; }
   .dn-field.is-listening .dn-field-listen { animation: none; }
+  .dn-dg-credits { transition: none; }
+  .dn-dg-head[data-enter="true"] { animation-name: dn-dg-fade; }
 }
 .dn-reduce-motion .dn-display, .dn-reduce-motion .dn-sample-page, .dn-reduce-motion .dn-progress,
 .dn-reduce-motion.dn-shell.is-animated .dn-region, .dn-reduce-motion .dn-region, .dn-reduce-motion .dn-transcript { transition: none !important; }
 .dn-reduce-motion .dn-field.is-listening .dn-field-listen { animation: none; }
+.dn-reduce-motion .dn-dg-credits { transition: none; }
+.dn-reduce-motion .dn-dg-head[data-enter="true"] { animation-name: dn-dg-fade; }
