@@ -32,7 +32,7 @@ public sealed class LayerTests
     [Fact]
     public void AHigherLayer_AnswersFirst_AndFallsThroughForTheRest()
     {
-        var above = new Layer(production);
+        var above = new Layer(production, fallsThrough: true);
         above.Shared<IDep>(_ => new Dep("fake"));
 
         Assert.Equal("fake", Get<IDep>(above).Name);
@@ -43,7 +43,7 @@ public sealed class LayerTests
     [Fact]
     public void AFactoryRegisteredBelow_GetsTheHigherLayersService()
     {
-        var above = new Layer(production);
+        var above = new Layer(production, fallsThrough: true);
         above.Shared<IDep>(_ => new Dep("fake"));
 
         Assert.Equal("fake", Get<ITop>(above).Consumer.Dep.Name);
@@ -53,8 +53,8 @@ public sealed class LayerTests
     [Fact]
     public void ASharedServiceWithNothingOverridden_IsKeptInProduction_AndSharedByEveryLayer()
     {
-        var first = new Layer(production);
-        var second = new Layer(production);
+        var first = new Layer(production, fallsThrough: true);
+        var second = new Layer(production, fallsThrough: true);
 
         IConsumer fromFirst = Get<IConsumer>(first);
 
@@ -66,9 +66,9 @@ public sealed class LayerTests
     [Fact]
     public void ASharedServiceBuiltOnAnOverride_IsKeptInThatLayer_AndNeverLeaksBelow()
     {
-        var faked = new Layer(production);
+        var faked = new Layer(production, fallsThrough: true);
         faked.Shared<IDep>(_ => new Dep("fake"));
-        var sibling = new Layer(production);
+        var sibling = new Layer(production, fallsThrough: true);
 
         IConsumer withFake = Get<IConsumer>(faked);
 
@@ -82,7 +82,7 @@ public sealed class LayerTests
     public void AServiceKeptBelow_IsRebuiltForALayerThatOverridesOneOfItsNeeds_EvenTwoLevelsDown()
     {
         ITop real = Get<ITop>(production);
-        var faked = new Layer(production);
+        var faked = new Layer(production, fallsThrough: true);
         faked.Shared<IDep>(_ => new Dep("fake"));
 
         ITop rebuilt = Get<ITop>(faked);
@@ -95,9 +95,9 @@ public sealed class LayerTests
     [Fact]
     public void AServiceKeptInAMiddleLayer_IsSharedWithTheLayerAbove_WhenThatLayerOverridesNothingItNeeds()
     {
-        var middle = new Layer(production);
+        var middle = new Layer(production, fallsThrough: true);
         middle.Shared<IDep>(_ => new Dep("middle"));
-        var top = new Layer(middle);
+        var top = new Layer(middle, fallsThrough: true);
         top.Each<ITop>(l => new Top(l.Get<IConsumer>()));
 
         IConsumer fromMiddle = Get<IConsumer>(middle);
@@ -110,7 +110,7 @@ public sealed class LayerTests
     [Fact]
     public void TheSameTypeTwiceInOneLayer_IsAProblem_ButOverridingTheLayerBelowIsNot()
     {
-        var above = new Layer(production);
+        var above = new Layer(production, fallsThrough: true);
         above.Shared<IDep>(_ => new Dep("fake"));
         above.Each<IDep>(_ => new Dep("again"));
 

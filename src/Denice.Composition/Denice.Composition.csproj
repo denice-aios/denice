@@ -12,10 +12,13 @@
   </PropertyGroup>
 
   <!-- The layer, the resolution and the lookup instance behind ServiceLookup are internal. The unit tests drive them directly
-       (a fresh lookup per test, and child layers to prove the caching rule the test layers will rely on). Keyless in
-       source; the signing target injects the public key on a signed build. -->
+       (a fresh lookup per test, and child layers to prove the caching rule the test layers rely on). Denice.TestHelpers
+       holds the test calls (Testing.Begin, t.Shared, t.Wrap; Tim, part A: "Use TestHelpers"), which start production for
+       a test process and put a test layer on top of it through these internals; DN0018 keeps TestHelpers out of the app.
+       Keyless in source; the signing target injects the public key on a signed build. -->
   <ItemGroup>
     <InternalsVisibleTo Include="Denice.Tests" />
+    <InternalsVisibleTo Include="Denice.TestHelpers" />
   </ItemGroup>
 
 </Project>

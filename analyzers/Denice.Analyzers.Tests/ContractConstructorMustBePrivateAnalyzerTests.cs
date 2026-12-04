@@ -149,4 +149,50 @@ public class ContractConstructorMustBePrivateAnalyzerTests
 
         Assert.Empty(await AnalyzerRunner.RunAsync<ContractConstructorMustBePrivateAnalyzer>(source));
     }
+
+    // The loosening while the code moves to the lookup (Tim, "keep-old-loosened"): an internal constructor is allowed only
+    // if every construction of the class is inside its own assembly's Register method.
+    [Fact]
+    public async Task AnInternalConstructor_CalledOnlyInRegister_IsNotReported()
+    {
+        Assert.Empty(await AnalyzerRunner.RunAsync<ContractConstructorMustBePrivateAnalyzer>(LoosenedWidget(string.Empty)));
+    }
+
+    [Fact]
+    public async Task AnInternalConstructor_CalledAgainOutsideRegister_IsReported()
+    {
+        string source = LoosenedWidget("internal static Denice.Abstractions.Contracts.IWidget Second() => new Widget();");
+
+        Diagnostic diagnostic = Assert.Single(await AnalyzerRunner.RunAsync<ContractConstructorMustBePrivateAnalyzer>(source));
+
+        diagnostic.AssertReported(ContractConstructorMustBePrivateAnalyzer.DiagnosticId);
+        Assert.Contains("internal with every construction inside its assembly's Register method", diagnostic.Message(), System.StringComparison.Ordinal);
+    }
+
+    private static string LoosenedWidget(string elsewhere) => ServiceRuleSources.Lookup + $$"""
+        namespace Denice.Abstractions.Contracts
+        {
+            public interface IWidget
+            {
+            }
+        }
+
+        namespace Sample.Impl
+        {
+            internal sealed class Widget : Denice.Abstractions.Contracts.IWidget
+            {
+                internal Widget()
+                {
+                }
+
+                {{elsewhere}}
+            }
+
+            internal static class Registration
+            {
+                internal static void Register(Denice.Composition.Registrar r) =>
+                    r.Shared<Denice.Abstractions.Contracts.IWidget>(_ => new Widget());
+            }
+        }
+        """;
 }

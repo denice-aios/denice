@@ -23,6 +23,15 @@ internal static class Problem
         new(Text(type, "not registered", chain));
 
     /// <summary>
+    /// A service a test did not fake, asked for in a test that fails what it did not fake.
+    /// </summary>
+    /// <param name="type">The service asked for.</param>
+    /// <param name="chain">The services being built when it was asked for, outermost first.</param>
+    /// <returns>The exception naming it.</returns>
+    internal static ServiceRegistrationException NotFaked(Type type, IReadOnlyList<Type> chain) =>
+        new(Text(type, "not faked, and this test fails what it does not fake", chain));
+
+    /// <summary>
     /// A service that needs itself, directly or through others.
     /// </summary>
     /// <param name="type">The service asked for a second time.</param>

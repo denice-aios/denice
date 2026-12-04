@@ -8,16 +8,19 @@ namespace Denice.Composition;
 
 /// <summary>
 /// One layer of registrations and the <see cref="Registrar.Shared{T}"/> services kept in it. Production is the bottom
-/// layer; a layer above it answers first and falls through to the one below for anything it does not register. A lookup
-/// therefore starts at the top layer and walks down until a layer has a registration.
+/// layer; a test layer above it answers first and, when the test chose to, falls through to the one below for anything it
+/// does not register. A lookup therefore starts at the top layer and walks down until a layer has a registration.
 /// </summary>
 internal sealed class Layer : Registrar
 {
+    private static long changes;
     private readonly Dictionary<Type, Registration> registrations = [];
     private readonly List<Registration> inOrder = [];
     private readonly List<string> problems = [];
     private readonly Dictionary<Type, Built> kept = [];
+    private readonly List<IDisposable> owned = [];
     private bool locked;
+    private bool disposed;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="Layer"/> class: the bottom layer, production.
@@ -25,21 +28,32 @@ internal sealed class Layer : Registrar
     internal Layer()
     {
         Gate = new Lock();
+        FallsThrough = true;
     }
 
     /// <summary>
     /// Initializes a new instance of the <see cref="Layer"/> class on top of another.
     /// </summary>
-    /// <param name="below">The layer this one falls through to.</param>
-    internal Layer(Layer below)
+    /// <param name="below">The layer this one sits on.</param>
+    /// <param name="fallsThrough">
+    /// Whether a type this layer does not register is answered from <paramref name="below"/>; when false, it fails by name.
+    /// </param>
+    internal Layer(Layer below, bool fallsThrough)
     {
         Below = below;
         Depth = below.Depth + 1;
         Gate = below.Gate;
+        FallsThrough = fallsThrough;
     }
 
     /// <summary>
-    /// Gets the layer this one falls through to, or null for production.
+    /// Gets a number that changes whenever any layer's registrations change, so an answer remembered for a layer is
+    /// trusted only while it is the same.
+    /// </summary>
+    internal static long Changes => Volatile.Read(ref changes);
+
+    /// <summary>
+    /// Gets the layer this one sits on, or null for production.
     /// </summary>
     internal Layer? Below { get; }
 
@@ -47,6 +61,11 @@ internal sealed class Layer : Registrar
     /// Gets how many layers lie below this one (production is 0).
     /// </summary>
     internal int Depth { get; }
+
+    /// <summary>
+    /// Gets a value indicating whether a type this layer does not register is answered from the layer below.
+    /// </summary>
+    internal bool FallsThrough { get; }
 
     /// <summary>
     /// Gets the one lock every layer of a stack shares. It guards registering, finding, and building and keeping a
@@ -77,15 +96,43 @@ internal sealed class Layer : Registrar
     }
 
     /// <summary>
-    /// Finds the registration that answers a service type from this layer: this layer's own, or the nearest below.
+    /// Registers a service that is made once from the one the layer below answers: a test's fake on top of the real
+    /// service.
+    /// </summary>
+    /// <typeparam name="T">The service type.</typeparam>
+    /// <param name="wrap">Builds the wrapper around the service the layer below answers.</param>
+    internal void Wrap<T>(Func<T, T> wrap)
+        where T : class
+    {
+        ArgumentNullException.ThrowIfNull(wrap);
+        Layer below = Below ?? throw new InvalidOperationException(
+            Problem.About(typeof(T), "cannot be wrapped: there is no layer below this one to answer the real service"));
+        Add(typeof(T), _ => wrap((T)new Resolution(below).Answer(typeof(T))), isShared: true, isOwned: true);
+    }
+
+    /// <summary>
+    /// Registers a service the caller made and keeps owning: it is handed out as it is and never disposed by the layer.
+    /// </summary>
+    /// <typeparam name="T">The service type.</typeparam>
+    /// <param name="service">The service.</param>
+    internal void Use<T>(T service)
+        where T : class
+    {
+        ArgumentNullException.ThrowIfNull(service);
+        Add(typeof(T), _ => service, isShared: true, isOwned: false);
+    }
+
+    /// <summary>
+    /// Finds the registration that answers a service type from this layer: this layer's own, or the nearest below for as
+    /// long as each layer passed falls through.
     /// </summary>
     /// <param name="type">The service type.</param>
-    /// <returns>The registration, or null when no layer from here down registers the type.</returns>
+    /// <returns>The registration, or null when no layer reached from here registers the type.</returns>
     internal Registration? Find(Type type)
     {
         lock (Gate)
         {
-            for (Layer? layer = this; layer is not null; layer = layer.Below)
+            for (Layer? layer = this; layer is not null; layer = layer.FallsThrough ? layer.Below : null)
             {
                 if (layer.registrations.TryGetValue(type, out Registration? registration))
                 {
@@ -98,6 +145,24 @@ internal sealed class Layer : Registrar
     }
 
     /// <summary>
+    /// Gets a value indicating whether a request starting at this layer stops before production: a layer on the way
+    /// down fails what it does not register.
+    /// </summary>
+    /// <returns>True when some layer from here down does not fall through.</returns>
+    internal bool StopsBeforeProduction()
+    {
+        for (Layer layer = this; layer.Below is not null; layer = layer.Below)
+        {
+            if (!layer.FallsThrough)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
     /// Gets a <see cref="Registrar.Shared{T}"/> kept in this layer. Call it holding <see cref="Gate"/>.
     /// </summary>
     /// <param name="type">The service type.</param>
@@ -107,19 +172,59 @@ internal sealed class Layer : Registrar
     /// <summary>
     /// Keeps a <see cref="Registrar.Shared{T}"/> in this layer. Call it holding <see cref="Gate"/>.
     /// </summary>
-    /// <param name="type">The service type.</param>
+    /// <param name="registration">The registration it was built from.</param>
     /// <param name="built">The service and what it needed.</param>
-    internal void Keep(Type type, Built built) => kept.Add(type, built);
+    internal void Keep(Registration registration, Built built)
+    {
+        kept.Add(registration.Type, built);
+        if (registration.IsOwned && built.Instance is IDisposable disposable)
+        {
+            owned.Add(disposable);
+        }
+    }
+
+    /// <summary>
+    /// Ends the layer: it takes no more registrations, and every disposable service it built and kept is disposed, newest
+    /// first. Ending it twice does nothing.
+    /// </summary>
+    internal void End()
+    {
+        IDisposable[] toDispose;
+        lock (Gate)
+        {
+            if (disposed)
+            {
+                return;
+            }
+
+            disposed = true;
+            locked = true;
+            toDispose = [.. owned];
+            owned.Clear();
+            kept.Clear();
+            _ = Interlocked.Increment(ref changes);
+        }
+
+        for (int index = toDispose.Length - 1; index >= 0; index--)
+        {
+            toDispose[index].Dispose();
+        }
+    }
 
     /// <inheritdoc />
-    protected override void Add(Type type, Func<Resolver, object> make, bool isShared)
+    protected override void Add(Type type, Func<Resolver, object> make, bool isShared) =>
+        Add(type, make, isShared, isOwned: true);
+
+    private void Add(Type type, Func<Resolver, object> make, bool isShared, bool isOwned)
     {
         lock (Gate)
         {
             if (locked)
             {
-                throw new InvalidOperationException(
-                    Problem.About(type, "registered after ServiceLookup.Start returned; production is locked, so register it in a Register method"));
+                string why = disposed
+                    ? "registered in a test layer that has ended"
+                    : "registered after ServiceLookup.Start returned; production is locked, so register it in a Register method";
+                throw new InvalidOperationException(Problem.About(type, why));
             }
 
             if (type == typeof(Resolver) || type == typeof(Registrar))
@@ -128,7 +233,7 @@ internal sealed class Layer : Registrar
                 return;
             }
 
-            var registration = new Registration(type, make, isShared, this);
+            var registration = new Registration(type, make, isShared, isOwned, this);
             if (!registrations.TryAdd(type, registration))
             {
                 problems.Add(Problem.About(type, "registered twice in one layer"));
@@ -136,6 +241,7 @@ internal sealed class Layer : Registrar
             }
 
             inOrder.Add(registration);
+            _ = Interlocked.Increment(ref changes);
         }
     }
 }

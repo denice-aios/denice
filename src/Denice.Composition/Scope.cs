@@ -37,7 +37,7 @@ internal sealed class Scope : Resolver
         if (closed)
         {
             throw new InvalidOperationException(
-                Problem.About(type, "asked for through a resolver whose factory has returned; take services in the constructor instead"));
+                Problem.About(type, "asked for through a resolver whose factory has returned; call ServiceLookup.Get where the service is used instead"));
         }
 
         return resolution.Resolve(type, needs);

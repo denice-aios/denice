@@ -10,7 +10,11 @@ namespace Denice.Composition;
 /// </summary>
 public static class ServiceLookup
 {
-    private static readonly Lookup Process = new();
+    /// <summary>
+    /// Gets the process's one lookup. The test helpers reach it to start production for a test process and to put test
+    /// layers on top of it.
+    /// </summary>
+    internal static Lookup Process { get; } = new();
 
     /// <summary>
     /// Starts production. Called once, only by the composition point (<c>Program.Main</c>). Runs
@@ -26,7 +30,9 @@ public static class ServiceLookup
     public static Resolver Start(Action<Registrar> register) => Process.Start(register);
 
     /// <summary>
-    /// Gets a service from the current layer.
+    /// Gets a service from the current layer, at the point of use: hold it only in a local variable, never in a field or a
+    /// static, so a swapped registration reaches the code on its next call. A shared service already handed out is
+    /// handed back with no lock and nothing allocated.
     /// </summary>
     /// <typeparam name="T">The service type.</typeparam>
     /// <returns>The service.</returns>
@@ -35,5 +41,5 @@ public static class ServiceLookup
     /// The service, or something it needs, is not registered, needs itself, or failed to build.
     /// </exception>
     public static T Get<T>()
-        where T : class => Process.Get<T>();
+        where T : class => Process.Fast<T>();
 }

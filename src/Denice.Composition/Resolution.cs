@@ -13,6 +13,9 @@ namespace Denice.Composition;
 /// </summary>
 internal sealed class Resolution
 {
+    [ThreadStatic]
+    private static Scope? building;
+
     private readonly Layer start;
     private readonly List<Type> chain = [];
 
@@ -21,6 +24,12 @@ internal sealed class Resolution
     /// </summary>
     /// <param name="start">The layer the request starts at.</param>
     internal Resolution(Layer start) => this.start = start;
+
+    /// <summary>
+    /// Gets the resolver of the factory running on this thread, or null when none is: a constructor that calls
+    /// <see cref="ServiceLookup.Get{T}"/> while its factory runs asks through it, so what it needed is recorded.
+    /// </summary>
+    internal static Scope? Building => building;
 
     /// <summary>
     /// Answers the request.
@@ -42,11 +51,23 @@ internal sealed class Resolution
             throw Problem.Cycle(type, chain);
         }
 
-        Registration registration = start.Find(type) ?? throw Problem.NotRegistered(type, chain);
+        Registration registration = start.Find(type)
+            ?? throw (start.StopsBeforeProduction() ? Problem.NotFaked(type, chain) : Problem.NotRegistered(type, chain));
         Built built = registration.IsShared ? Shared(registration) : Build(registration);
         needs.Add(type);
         needs.UnionWith(built.Needs);
         return built.Instance;
+    }
+
+    /// <summary>
+    /// Makes <paramref name="scope"/> the resolver of the factory running on this thread.
+    /// </summary>
+    /// <returns>The one it replaces, to put back when the factory returns.</returns>
+    private static Scope? Enter(Scope? scope)
+    {
+        Scope? outer = building;
+        building = scope;
+        return outer;
     }
 
     private Built Shared(Registration registration)
@@ -63,7 +84,7 @@ internal sealed class Resolution
             }
 
             Built built = Build(registration);
-            Home(registration.Owner, built.Needs).Keep(registration.Type, built);
+            Home(registration.Owner, built.Needs).Keep(registration, built);
             return built;
         }
     }
@@ -108,6 +129,7 @@ internal sealed class Resolution
     {
         chain.Add(registration.Type);
         var scope = new Scope(this);
+        Scope? outer = Enter(scope);
         try
         {
             object? made = Make(registration, scope);
@@ -115,6 +137,7 @@ internal sealed class Resolution
         }
         finally
         {
+            Enter(outer);
             scope.Close();
             chain.RemoveAt(chain.Count - 1);
         }

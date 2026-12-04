@@ -58,6 +58,10 @@
     <AnalysisMode>All</AnalysisMode>
     <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
     <CodeAnalysisTreatWarningsAsErrors>true</CodeAnalysisTreatWarningsAsErrors>
+    <!-- Rules that report without failing the build until their count reaches zero (Tim: "(b) a list of rule ids
+         exempted from warnings-as-errors"): the widened static rule (DN0024), never store a service (DN0044) and made
+         only in Register (DN0045), while the code moves onto the service lookup. -->
+    <WarningsNotAsErrors>$(WarningsNotAsErrors);DN0024;DN0044;DN0045</WarningsNotAsErrors>
   </PropertyGroup>
 
   <PropertyGroup Label="Package metadata">
