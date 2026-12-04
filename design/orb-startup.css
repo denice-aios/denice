@@ -1,0 +1,29 @@
+/* Orb startup page (orb-startup.html). Page chrome only, except .os-startwords, which draws the start page's own words
+   exactly as src/Denice.Engine/StartupPage.cs:28-34 styles them. */
+.os-two { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(300px, 1fr); gap: 16px; align-items: start; }
+@media (max-width: 980px) { .os-two { grid-template-columns: 1fr; } }
+.os-fit .pg-viewport { height: min(66vh, 640px); }
+.os-now { font-size: 13px; margin: 6px 0 0; min-height: 20px; }
+.os-phases { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.os-phase { width: 100%; text-align: left; font: inherit; font-size: 13px; line-height: 1.4; color: CanvasText; background: Canvas;
+  border: 1px solid var(--pg-edge); border-radius: 8px; padding: 6px 10px; cursor: pointer; }
+.os-phase[aria-pressed="true"] { border-color: var(--pg-pick); box-shadow: inset 3px 0 0 var(--pg-pick); }
+.os-phase b { display: block; font-size: 13.5px; }
+.os-phase .os-look { color: var(--pg-pick); font-weight: 600; }
+.os-phase .os-src { display: block; color: var(--pg-soft); font-size: 11.5px; overflow-wrap: anywhere; }
+.os-q { border-top: 1px solid var(--pg-edge); padding: 12px 0 4px; }
+.os-q h3 { margin: 0 0 4px; }
+.os-q .pg-btn { font-weight: 500; }
+.os-q .pg-btn[aria-pressed="true"] { font-weight: 700; }
+.os-unanswered { color: #b45309; font-weight: 700; font-size: 12px; }
+.os-comment { width: 100%; max-width: 78ch; min-height: 48px; font: inherit; font-size: 13px; padding: 6px 8px; border-radius: 8px; border: 1px solid var(--pg-edge);
+  background: Canvas; color: CanvasText; }
+.os-fail td, .os-fail th { font-size: 12.5px; }
+.os-build li { margin: 4px 0; font-size: 14px; }
+
+/* The start page's words (StartupPage.cs:28-34), inside the window */
+.os-startwords { position: absolute; left: 40px; right: 40px; bottom: 40px; color: #e7edf8; z-index: 5;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+.os-startwords .os-brand { font-size: 18px; font-weight: 650; letter-spacing: .24em; margin-bottom: 12px; }
+.os-startwords .os-status { font-size: 13px; color: #9daec5; }
+.os-nowindow { visibility: hidden; }

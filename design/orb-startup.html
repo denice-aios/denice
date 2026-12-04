@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Denice Orb startup</title>
+<link rel="stylesheet" href="components.css">
+<link rel="stylesheet" href="pages.css">
+<link rel="stylesheet" href="orb-startup.css">
+</head>
+<body>
+<div class="pg-band">
+  <nav class="pg-nav"><b>Denice design</b><a href="style-guide.html">Style guide</a><a href="layouts.html">Layouts</a><a href="display.html">Display</a><a href="components.html">Components</a><a href="conversation/conversation.html">Speech control</a><a href="machine-facts.html">Machine facts</a><a href="diagnostics.html">Diagnostics</a></nav>
+  <h1>Orb startup</h1>
+  <p class="pg-lede">A proposal for what the orb does from the moment Denice launches until it is ready. Every phase below is one the app has today (<code>origin/working</code>, 34b2cbc), with its source. The only new thing proposed is the orb's look while it waits: one of the existing orb states, chosen below. Drawn with the one <code>Orb</code> and <code>LayoutShell</code> from <code>components.js</code>, in the None layout, at the window's real start size: 1024 × 768 (<code>OrbScene.cs:15-19</code>), so the orb is 276 × 276.</p>
+  <div class="pg-quote">Tim: "BUT we'll have it first only be in None (just orb) then ... Golden Right for an empty diagnostics display if the diagnostics button is presssed."</div>
+  <div class="pg-quote">Tim: "THE orb NEVER goes away."</div>
+  <div class="pg-quote">Tim: "AND the orb shows it.  NOTE: States as written may be a proper set or posibly a superset of the orb states (so the orb always has an expression for a writen state).  NOTE this also does not mean go out and force that to be the case this is a posiblity if needed bring them to me if they are needed."</div>
+
+  <h2 id="sequence">The startup sequence</h2>
+  <div class="os-two">
+    <div>
+      <div class="pg-tools" id="tools"></div>
+      <div class="os-fit" id="frame"></div>
+      <p class="os-now pg-soft" id="now" role="status"></p>
+    </div>
+    <div>
+      <p class="pg-small" style="margin-top:0">Press a phase to see it, or Play. <span class="pg-sample">Sample</span>timing: Denice does not record how long each phase takes, so Play uses sample lengths; the deadlines quoted are the app's own.</p>
+      <ol class="os-phases" id="phases"></ol>
+    </div>
+  </div>
+
+  <h2 id="open">Open for Tim</h2>
+  <p class="pg-small">Pressing an answer chooses it and shows it in the window above. Saved in this browser.</p>
+  <div id="questions"></div>
+  <div class="pg-tools"><button type="button" class="pg-btn" id="copy">Copy my answers</button><span class="pg-small pg-soft" id="saved" role="status"></span></div>
+
+  <h2 id="fail">If a phase fails or is slow</h2>
+  <p class="pg-small">Before the browser engine is up there is no orb to show anything: the orb's slot comes from the page (<code>DesktopFrames.cs:51</code>), and before that the GPU draws it. Press View to see a case in the window.</p>
+  <div class="pg-table-wrap os-fail"><table><thead><tr><th>What fails</th><th>Today</th><th>Proposed orb</th><th>Source</th><th></th></tr></thead><tbody id="failures"></tbody></table></div>
+
+  <h2 id="build">Would need building</h2>
+  <ol class="os-build" id="building"></ol>
+</div>
+<script src="layout.js"></script>
+<script src="components.js"></script>
+<script src="pages.js"></script>
+<script src="orb-startup.js"></script>
+</body>
+</html>
