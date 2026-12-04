@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Denice Screen Layouts</title>
+<link rel="stylesheet" href="components.css">
+<link rel="stylesheet" href="pages.css">
+<link rel="stylesheet" href="conversation/conversation.css">
+</head>
+<body>
+<div class="pg-band">
+  <nav class="pg-nav"><b>Denice design</b><a href="style-guide.html">Style guide</a><a href="layouts.html">Layouts</a><a href="display.html">Display</a><a href="components.html">Components</a><a href="conversation/conversation.html">Speech control</a><a href="SPEC.md">SPEC.md</a></nav>
+  <h1>Denice screen layouts</h1>
+  <p class="pg-lede">The window below is drawn 1:1: one CSS pixel is one window point, so a 36px button is 36px at every window size. It draws Tim's decided design (<a href="SPEC.md">SPEC.md</a>): Golden Left with the conversation as the main display, the voice controls integrated in the conversation's bottom border, and the edge tab that brings the display back. Every element is a component from <code>components.js</code> or <code>conversation/conversation.js</code>, made once and moved by <code>LayoutShell</code> between the six modes; no mode builds its own copy. Drag the corner, type a size, or pick a preset. Words in the window are <span class="pg-sample">Sample</span> text.</p>
+  <div class="pg-quote">Tim: "I want it Denice Orb placed in a Golden Left with the conversation as the main display on the right."</div>
+
+  <div class="pg-tools" id="tools"></div>
+  <div class="pg-tools" id="tools2"></div>
+  <div id="frame"></div>
+
+  <h2>Right now</h2>
+  <div class="pg-table-wrap"><table><thead><tr><th>Region</th><th>Component</th><th>Rect (x, y, width × height, points)</th><th>Check</th></tr></thead><tbody id="now"></tbody></table></div>
+
+  <h2>Where speech goes in each mode, and why</h2>
+  <p>One rule, fixed per mode so speech never jumps while the window is resized: <b>speech sits under the orb when the orb's column is always wide enough to read in; otherwise it sits at the bottom of the main column, centred, where JARVIS puts its caption box.</b> Speech is always bottom-anchored, 16pt above the window's bottom edge. Closed, it is the 112pt live window with the voice row on its bottom border; open, the conversation and its voice row are in the display.</p>
+  <p><b>Readable width.</b> At 14px the system font averages about 7px a character. Minimum <b>256pt</b> holds about 32 characters a line, the broadcast caption line (<a href="https://dcmp.org/learn/captioningkey">DCMP Captioning Key</a>: 32). Maximum <b>560pt</b> holds about 75 characters, the top of the 45 to 75 range for comfortable reading (Bringhurst, <i>The Elements of Typographic Style</i>; <a href="https://www.w3.org/WAI/WCAG22/Understanding/visual-presentation.html">WCAG 1.4.8</a> caps lines at 80). Wider windows centre the 560pt region instead of making the lines longer.</p>
+  <div class="pg-table-wrap"><table><thead><tr><th>Mode</th><th>Speech goes</th><th>Why</th><th>Speech width at 800 / 1280 / 1920 wide</th></tr></thead><tbody id="why"></tbody></table></div>
+
+  <h2>Sizes at three windows, conversation closed (computed by <code>LayoutShell.compute</code> through the decided geometry)</h2>
+  <div class="pg-table-wrap"><table><thead><tr><th>Mode</th><th>Window</th><th>Orb</th><th>Left column</th><th>Display</th><th>Right bar</th><th>Speech</th></tr></thead><tbody id="sizes"></tbody></table></div>
+
+  <h2>Tim's words this design follows</h2>
+  <div class="pg-quote">"Golden Ratio Right / Golden Ratio Left / Compacted Left (smaller left bar) / Compacted Both (both bars, left/right, smaller) / Full / None (we are showing the orb only)."</div>
+  <div class="pg-quote">"Sorry, the orb either is the main or it moves from center to left.  It never goes right."</div>
+  <div class="pg-quote">"I think we have orb in the center with a golden right also."</div>
+  <div class="pg-quote">"Jarvis reservers a small compact orb.  We may need that to be larger (I think it's too small now)."</div>
+  <div class="pg-quote">"we currently only use the center of the screen (like the videos we are making now).  BUT we must always addapt to the entire screen that is present when the screen resizes."</div>
+  <div class="pg-quote">Tim on the orb size: "I think it went a little crazy on the size of the orb did we not say it shoudl be as I woudl expect it to be.  I don't think anythign sould have it that large." The orb is at most 36% of the window height (JARVIS: 36vh).</div>
+  <div class="pg-quote">Tim on Full: "96 points in a thin strip". On bringing the display back: "A tab at the right edge". On the layout the display opens into from None: "Golden Left".</div>
+</div>
+
+<script src="layout.js"></script>
+<script src="components.js"></script>
+<script src="pages.js"></script>
+<script src="conversation/conversation.js"></script>
+<script>
+(function () {
+  'use strict';
+  const { LayoutShell, h } = DeniceUI, { WindowFrame, Picker } = DesignPages, P = DeniceProposed;
+  let mode = P.DECIDED.mode, open = false;
+  const frame = WindowFrame(document.getElementById('frame'), { width: 1280, height: 800, onResize: (w, hh) => { win.W = w; win.H = hh; draw(); } });
+  const win = P.ProposedWindow(frame.stage, mode, 1280, 800);
+  win.r.props.onToggle = () => { open = !open; openPick.set(open); draw(); };
+  win.s.parts.display.set({ onMoveAway: () => { mode = 'none'; modePick.set(mode); draw(); } });
+  function draw() {
+    win.showDecided({ mode, W: win.W, H: win.H, state: 'speaking', open, edgeTab: mode === 'none' && !open });
+    win.add.edge && win.add.edge.set({ onClick: () => { mode = 'goldenLeft'; modePick.set(mode); draw(); } });
+    table();
+  }
+
+  const t1 = document.getElementById('tools'), t2 = document.getElementById('tools2');
+  const modePick = Picker(t1, LayoutShell.MODES.map((m) => [m.id, m.name]), mode, (v) => { mode = v; draw(); }, 'Mode');
+  const openPick = Picker(t1, [[false, 'Conversation closed'], [true, 'Conversation open']], open, (v) => { open = v; draw(); }, 'Conversation');
+  t2.append(h('label', { class: 'pg-check' }, [h('input', { type: 'checkbox', onchange: (e) => win.s.set({ labels: e.target.checked }) }), h('span', { text: 'Region labels' })]));
+  Picker(t2, [['system', 'Page: system'], ['light', 'Page light'], ['dark', 'Page dark']], 'system', (v) => win.s.set({ display: { pageTheme: v } }), 'Page colours');
+  t2.append(h('label', { class: 'pg-check' }, [h('input', { type: 'checkbox', onchange: (e) => win.s.el.classList.toggle('dn-reduce-motion', e.target.checked) }), h('span', { text: 'Reduced motion' })]));
+
+  const R = (r) => r ? r.x + ', ' + r.y + ', ' + r.width + ' × ' + r.height : '—';
+  function table() {
+    const g = win.g;
+    const rows = [
+      ['Controls row', 'IconButton (Diagnostics, 36pt)', R(g.controls), 'fixed size'],
+      ['Orb', 'Orb', g.orb.x + ', ' + g.orb.y + ', ' + g.orb.size + ' × ' + g.orb.size, 'square, never hidden, at most 36% of the height'],
+      ['Left column', 'no element: the orb\u2019s column, no visible box', R(g.leftBar), g.leftBar && g.layoutMode !== 'none' ? '' : 'none in this mode'],
+      ['Display', 'BrowserDisplay', R(g.display), g.display ? (g.checks.displayWide ? '≥ 280 ok' : 'BELOW 280') + (open ? '; shows the conversation' : '') : 'moved away: the edge tab brings it back'],
+      ['Right bar', 'Panel (soft)', R(g.rightBar), g.rightBar ? 'its contents: SPEC.md 10' : 'none in this mode'],
+      ['Speech', 'ProposedSpeechRegion', R(g.speech), open ? 'empty: the conversation is in the display' : (g.speechPlacement === 'under-orb' ? 'under the orb' : 'bottom of main column') + (g.checks.speechReadable ? ', ≥ 256 ok' : ', BELOW 256')],
+    ];
+    document.getElementById('now').innerHTML = rows.map((r) => '<tr>' + r.map((c) => '<td>' + c + '</td>').join('') + '</tr>').join('');
+  }
+  draw();
+
+  const WHY = {
+    none: ['Under the orb, centred', 'The orb is all there is. Her words sit with her (nearness ties a caption to its speaker) and at the bottom, where captions are expected.'],
+    goldenRight: ['Under the orb, in the left 61.8% column', 'The orb stays central in the larger column ("orb in the center with a golden right"). That column is at least 468pt wide at the 800pt minimum, so speech always fits under her.'],
+    goldenLeft: ['Under the orb, in the left 38.2% column', 'The decided layout. The golden column is at least 288pt at the 800pt minimum, above the 256pt readable minimum, so speech fits under her at every size.'],
+    compactLeft: ['Bottom of the main column, centred under the display', 'The compact bar is 160pt at 800 wide: under 256pt, too narrow to read in. Fixing the place per mode means speech never jumps when the window is resized. JARVIS puts its captions here (centred above the footer, between the side panels).'],
+    compactBoth: ['Bottom of the main column, centred between the two bars', 'Same as Compacted Left; this is exactly JARVIS’s caption box position (#centre-bottom).'],
+    full: ['Bottom of the main column, centred under the display', 'The orb rail is 96pt, far below 256pt. The display keeps the full width above the speech.'],
+  };
+  const SIZES = [[800, 600], [1280, 800], [1920, 1080]];
+  document.getElementById('why').innerHTML = LayoutShell.MODES.map((m) => '<tr><td><b>' + m.name + '</b></td><td>' + WHY[m.id][0] + '</td><td>' + WHY[m.id][1] + '</td><td>' +
+    SIZES.map(([w, hh]) => LayoutShell.compute(m.id, w, hh).speech.width).join(' / ') + 'pt</td></tr>').join('');
+  document.getElementById('sizes').innerHTML = LayoutShell.MODES.map((m) => SIZES.map(([w, hh], i) => {
+    const g = P.conversationGeometry(m.id, w, hh, false, P.DECIDED);
+    return '<tr>' + (i === 0 ? '<td rowspan="3"><b>' + m.name + '</b></td>' : '') + '<td>' + w + ' × ' + hh + '</td><td>' + g.orb.size + '</td><td>' +
+      (g.leftBar && m.id !== 'none' ? g.leftBar.width : '—') + '</td><td>' + (g.display ? g.display.width + ' × ' + g.display.height : '—') + '</td><td>' +
+      (g.rightBar ? g.rightBar.width + ' × ' + g.rightBar.height : '—') + '</td><td>' + g.speech.width + ' × ' + g.speech.height + '</td></tr>';
+  }).join('')).join('');
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Denice Style Guide</title>
+<link rel="stylesheet" href="components.css">
+<link rel="stylesheet" href="pages.css">
+<style>
+  /* page-only */
+  .sg-scale { display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-end; }
+  .sg-step { display: flex; flex-direction: column; gap: 4px; align-items: flex-start; font-size: 12px; font-variant-numeric: tabular-nums; }
+  .sg-bar { background: #73c8fa; height: 16px; border-radius: 2px; }
+  .sg-step.optical .sg-bar { background: repeating-linear-gradient(45deg, #b45309 0 3px, transparent 3px 6px); }
+  .sg-ruled { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 16px; }
+  .sg-demo { display: flex; flex-direction: column; gap: 8px; }
+  .sg-row { display: flex; gap: var(--g); }
+  .sg-box { padding: var(--p); border: 1px solid #73c8fa; border-radius: 8px; display: flex; gap: 4px; }
+  .sg-box i { display: block; width: 24px; height: 24px; border-radius: 4px; background: #73c8fa; opacity: .6; }
+  .sg-verdict { font-size: 13px; }
+</style>
+</head>
+<body>
+<div class="pg-band">
+  <nav class="pg-nav"><b>Denice design</b><a href="style-guide.html">Style guide</a><a href="layouts.html">Layouts</a><a href="display.html">Display</a><a href="components.html">Components</a><a href="conversation/conversation.html">Speech control</a><a href="STYLE-GUIDE.md">STYLE-GUIDE.md</a></nav>
+  <h1>Denice style guide</h1>
+  <div class="pg-quote">Tim: "We need this design you are writing to be the begining of our style guide."</div>
+  <p class="pg-lede">The landing page. The rules are written once, in <a href="STYLE-GUIDE.md">STYLE-GUIDE.md</a>, which links each topic to its one source. Everything drawn on these pages is built from the one component library (<code>components.js</code>, <code>components.css</code>).</p>
+
+  <h2>The pages</h2>
+  <div class="pg-grid">
+    <div class="pg-card"><h3><a href="layouts.html">Layouts</a></h3><p class="pg-small pg-soft">The six modes at real size with the decided design (Golden Left, the edge tab), every rect printed live. Source: SPEC.md section 3.</p></div>
+    <div class="pg-card"><h3><a href="display.html">Display</a></h3><p class="pg-small pg-soft">The browser display, its toolbar, moving away and the edge tab that brings it back.</p></div>
+    <div class="pg-card"><h3><a href="components.html">Components</a></h3><p class="pg-small pg-soft">Every component and its states, including the decided speech control parts.</p></div>
+    <div class="pg-card"><h3></h3><p class="pg-small pg-soft">The dictation-target and spoken-word options Tim answered.</p></div>
+    <div class="pg-card"><h3><a href="conversation/conversation.html">Speech control</a></h3><p class="pg-small pg-soft">The decided speech control: bubbles, the integrated voice row and status label, every state in every mode, and opening the full conversation as the main display in Golden Left.</p></div>
+  </div>
+
+  <h2>Documents</h2>
+  <ul>
+    <li><a href="STYLE-GUIDE.md">STYLE-GUIDE.md</a>: principles, spacing rules, component do / don't, the main-screen rule, and the index of sources.</li>
+    <li><a href="SPEC.md">SPEC.md</a>: the implementation spec (construction rules, modes, APIs, tokens, motion, accessibility), and section 10: Direction, not yet designed, and Later.</li>
+    <li><a href="conversation/CONVERSATION.md">CONVERSATION.md</a>: the speech-control chapter, with Tim's decisions (section 7), the spacing audit and the bubble numbers.</li>
+  </ul>
+
+  <h2>Spacing scale, read live from components.css</h2>
+  <p class="pg-small pg-soft">G1: multiples of 8, with 4 as the half step. G2: the hatched steps (2, 6) only line icons up with the 4 grid. Rules and sources: STYLE-GUIDE.md section 2.</p>
+  <div class="sg-scale" id="scale"></div>
+
+  <h2>Internal ≤ external, shown</h2>
+  <p class="pg-small pg-soft">Two boxes of three items each. When the padding inside a box is larger than the gap between the boxes, the items look closer to the other box than to their own (Gestalt proximity). 1:1.</p>
+  <div class="sg-ruled" id="ruled"></div>
+</div>
+<script src="layout.js"></script>
+<script src="components.js"></script>
+<script>
+(function () {
+  'use strict';
+  const { h, token } = DeniceUI;
+  const steps = [['--dn-space-half', true], ['--dn-space-1'], ['--dn-space-1h', true], ['--dn-space-2'], ['--dn-space-3'], ['--dn-space-4'], ['--dn-space-6'], ['--dn-space-8']];
+  const scale = document.getElementById('scale');
+  for (const [name, optical] of steps) {
+    const v = token(name);
+    scale.append(h('div', { class: 'sg-step' + (optical ? ' optical' : '') }, [h('div', { class: 'sg-bar', style: 'width:' + v + 'px' }),
+      h('code', { text: name }), h('span', { text: v + 'pt' + (optical ? ' · icon alignment only' : v % 8 ? ' · half step' : '') })]));
+  }
+  const ruled = document.getElementById('ruled');
+  for (const [p, g, ok] of [[8, 16, true], [8, 8, true], [16, 8, false]]) {
+    const box = () => h('div', { class: 'sg-box' }, [h('i'), h('i'), h('i')]);
+    ruled.append(h('div', { class: 'sg-demo', style: '--p:' + p + 'px;--g:' + g + 'px' }, [
+      h('div', { class: 'sg-row' }, [box(), box()]),
+      h('p', { class: 'sg-verdict', html: (ok ? '<b style="color:#15803d">Holds</b>' : '<b style="color:#b91c1c">Breaks</b>') + ': padding ' + p + ', gap between boxes ' + g }),
+    ]));
+  }
+})();
+</script>
+</body>
+</html>

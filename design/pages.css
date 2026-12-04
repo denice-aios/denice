@@ -1,0 +1,80 @@
+/* The design pages' own chrome (headings, notes, demo controls, the window frame harness).
+   NOT part of Denice. Denice's controls are components.css / components.js only. */
+:root { color-scheme: light dark; --pg-soft: color-mix(in srgb, CanvasText 64%, transparent); --pg-edge: color-mix(in srgb, CanvasText 16%, transparent);
+  --pg-chip: color-mix(in srgb, CanvasText 6%, transparent); --pg-pick: #2b8fd6; }
+*, *::before, *::after { box-sizing: border-box; }
+html, body { margin: 0; background: Canvas; color: CanvasText; overflow-x: hidden; }
+body { font: 15px/1.55 -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif; }
+.pg-band { max-width: 1440px; margin: 0 auto; padding: 32px max(16px, 3vw) 64px; }
+.pg-band > * { max-width: 100%; }
+h1 { font-size: clamp(26px, 3.2vw, 36px); line-height: 1.1; letter-spacing: -.015em; margin: 0 0 8px; }
+h2 { font-size: 22px; line-height: 1.2; margin: 40px 0 8px; }
+h3 { font-size: 17px; line-height: 1.25; margin: 20px 0 6px; }
+p, li { max-width: 78ch; }
+.pg-lede { color: var(--pg-soft); margin: 0 0 16px; }
+.pg-soft { color: var(--pg-soft); }
+.pg-small { font-size: 13px; }
+code { font: 13px ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--pg-chip); padding: 1px 4px; border-radius: 4px; overflow-wrap: anywhere; }
+a { color: var(--pg-pick); }
+.pg-nav { display: flex; flex-wrap: wrap; gap: 8px 16px; margin: 0 0 20px; font-size: 14px; }
+.pg-card { border: 1px solid var(--pg-edge); border-radius: 12px; padding: 16px; min-width: 0; }
+.pg-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: 16px; align-items: start; }
+.pg-table-wrap { overflow-x: auto; max-width: 100%; }
+table { border-collapse: collapse; font-size: 13.5px; font-variant-numeric: tabular-nums; width: 100%; }
+th, td { text-align: left; vertical-align: top; padding: 6px 10px 6px 0; border-bottom: 1px solid var(--pg-edge); }
+th { font-weight: 600; }
+.pg-sample { display: inline-block; font-size: 11px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: #b45309;
+  border: 1px solid currentColor; border-radius: 4px; padding: 0 5px; margin-right: 6px; vertical-align: 1px; }
+.pg-rec { display: inline-block; font-size: 11px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: #fff; background: #15803d;
+  border-radius: 4px; padding: 1px 6px; margin-left: 8px; vertical-align: 2px; }
+.pg-quote { border-left: 3px solid var(--pg-edge); margin: 8px 0; padding: 2px 0 2px 12px; color: var(--pg-soft); }
+
+/* Demo controls (page chrome, not Denice controls) */
+.pg-tools { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; margin: 0 0 12px; }
+.pg-seg { display: inline-flex; flex-wrap: wrap; gap: 6px; }
+.pg-btn { font: 600 13px/1 inherit; font-family: inherit; min-height: 32px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--pg-edge);
+  background: Canvas; color: CanvasText; cursor: pointer; }
+.pg-btn[aria-pressed="true"] { background: var(--pg-pick); border-color: var(--pg-pick); color: #fff; }
+.pg-btn:focus-visible, .pg-num:focus-visible { outline: 2px solid var(--pg-pick); outline-offset: 2px; }
+.pg-num { width: 76px; min-height: 32px; padding: 0 8px; border: 1px solid var(--pg-edge); border-radius: 8px; background: Canvas; color: CanvasText;
+  font: inherit; font-variant-numeric: tabular-nums; }
+.pg-check { display: inline-flex; gap: 6px; align-items: center; font-size: 13px; }
+
+/* The window frame harness: 1:1 by default. The viewport scrolls inside itself when the window is larger than the
+   page; the page itself never scrolls sideways. Zoom to fit is view-only and says so. */
+.pg-viewport { position: relative; max-width: 100%; overflow: auto; border: 1px dashed var(--pg-edge); border-radius: 10px; padding: 12px;
+  max-height: calc(100vh - 80px); }
+.pg-sizer { position: relative; }
+.pg-window { position: absolute; left: 0; top: 0; transform-origin: 0 0; border-radius: 10px; overflow: hidden; border: 1px solid #2b3647;
+  box-shadow: 0 8px 30px rgba(0, 0, 0, .25); background: #000; }
+.pg-titlebar { height: 28px; display: flex; align-items: center; gap: 8px; padding: 0 12px; background: #1b2436; color: #cfd8e8; font-size: 13px; }
+.pg-dot { width: 11px; height: 11px; border-radius: 50%; background: #ff5f57; } .pg-dot:nth-child(2) { background: #febc2e; } .pg-dot:nth-child(3) { background: #28c840; }
+.pg-titlebar b { margin-left: 6px; font-weight: 600; }
+.pg-size { margin-left: auto; font-variant-numeric: tabular-nums; }
+.pg-zoomtag { margin-left: 8px; padding: 0 6px; border-radius: 4px; background: #b45309; color: #fff; font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; }
+.pg-grip { position: absolute; right: 0; bottom: 0; width: 18px; height: 18px; cursor: nwse-resize; z-index: 60;
+  background: linear-gradient(135deg, transparent 50%, rgba(255, 255, 255, .55) 50%, rgba(255, 255, 255, .55) 58%, transparent 58%, transparent 70%, rgba(255, 255, 255, .55) 70%, rgba(255, 255, 255, .55) 78%, transparent 78%); }
+.pg-stage { position: relative; }
+
+/* Option demos */
+.pg-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 600px), 1fr)); gap: 16px; }
+.pg-demo { position: relative; background: #050812; border-radius: 8px; overflow: hidden; padding: 16px; }
+.pg-demo.dn-theme[data-dn-theme="light"] { background: #dfe7f0; }
+.pg-tradeoffs { font-size: 13.5px; margin: 8px 0 0; padding-left: 18px; }
+.pg-tradeoffs li { margin: 2px 0; }
+
+/* Choices page: scaled windows, step controls and page notes (orange: page chrome, never part of Denice) */
+.pg-viewport-fit { max-height: none; }
+.pg-steps { margin: 8px 0; }
+.pg-steps .pg-btn { font-weight: 500; }
+.pg-marks { position: absolute; inset: 0; pointer-events: none; z-index: 100; }
+.pg-mark { position: absolute; border: 2px dashed #f59e0b; border-radius: 10px; }
+.pg-mark-note { position: absolute; left: -2px; bottom: 100%; margin-bottom: 8px; white-space: nowrap; background: #f59e0b; color: #111;
+  font-weight: 700; line-height: 1.3; padding: 2px 8px; border-radius: 6px; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif; }
+.pg-mark-below .pg-mark-note { bottom: auto; top: 100%; margin: 8px 0 0; }
+.pg-mark-inside .pg-mark-note { bottom: auto; top: 8px; left: 8px; margin: 0; }
+.pg-mark-right.pg-mark-inside .pg-mark-note { left: auto; right: 8px; }
+.pg-mark-right .pg-mark-note { left: auto; right: -2px; }
+.pg-mark-key { position: absolute; left: 24px; top: 24px; }
+.pg-mark-key .pg-mark-note { position: static; display: inline-block; margin: 0; }
+

@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Denice Components</title>
+<link rel="stylesheet" href="components.css">
+<link rel="stylesheet" href="pages.css">
+<link rel="stylesheet" href="conversation/conversation.css">
+<style>
+  /* page-only */
+  .g-themes { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 560px), 1fr)); gap: 16px; }
+  .g-row { display: flex; flex-wrap: wrap; gap: 16px 20px; align-items: flex-end; }
+  .g-cell { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
+  .g-cap { font-size: 11px; color: #8190a3; }
+  .pg-demo[data-dn-theme="light"] .g-cap { color: #566273; }
+  .g-page { padding: 8px; border-radius: 6px; background: Canvas; color: CanvasText; display: flex; gap: 4px; align-items: center; }
+  .g-w { width: 100%; max-width: 520px; }
+  .g-disp { position: relative; width: 100%; max-width: 520px; height: 120px; }
+</style>
+</head>
+<body>
+<div class="pg-band">
+  <nav class="pg-nav"><b>Denice design</b><a href="style-guide.html">Style guide</a><a href="layouts.html">Layouts</a><a href="display.html">Display</a><a href="components.html">Components</a><a href="conversation/conversation.html">Speech control</a><a href="SPEC.md">SPEC.md</a></nav>
+  <h1>Components and their states</h1>
+  <p class="pg-lede">Every control in Denice is one of these. Each section shows the states side by side in Denice dark (JARVIS classic) and Denice light (light mode is on the Later list: <a href="SPEC.md">SPEC.md</a> section 10). The last sections are the decided speech control parts from <code>conversation/conversation.js</code>. Hover, focus and pressed are shown frozen here; in the app they come from the pointer and keyboard. 1:1. Words are <span class="pg-sample">Sample</span>.</p>
+  <div class="pg-tools"><label class="pg-check"><input type="checkbox" id="rm"><span>Reduced motion (stops the listening pulse, region and display movement; colour changes stay)</span></label></div>
+  <div id="g"></div>
+</div>
+<script src="layout.js"></script>
+<script src="components.js"></script>
+<script src="pages.js"></script>
+<script src="conversation/conversation.js"></script>
+<script>
+(function () {
+  'use strict';
+  const U = DeniceUI, { h, Icons } = U;
+  const host = document.getElementById('g');
+  document.getElementById('rm').onchange = (e) => document.body.classList.toggle('dn-reduce-motion', e.target.checked);
+  const cell = (cap, node) => h('div', { class: 'g-cell' }, [node.el || node, h('span', { class: 'g-cap', text: cap })]);
+  const force = (c, cls) => { c.el.classList.add(cls); return c; };
+
+  function section(title, api, build) {
+    const themes = ['dark', 'light'].map((t) => h('div', { class: 'pg-demo dn-theme', 'data-dn-theme': t }, [h('div', { class: 'g-row' }, build(t))]));
+    host.append(h('h2', { text: title }), h('p', { class: 'pg-small', html: api }), h('div', { class: 'g-themes' }, themes));
+  }
+
+  section('IconButton', '<code>IconButton({ icon, label, size: control|toolbar|small, tone: accent|plain, look: normal|quiet|active|alert, pressed, disabled, onClick })</code>. Sizes 36 / 30 / 24. One focus ring for all.', () => {
+    const d = () => U.IconButton({ icon: Icons.diagnostics(), label: 'Diagnostics', pressed: false });
+    const tb = (lbl, ic) => U.IconButton({ size: 'toolbar', tone: 'plain', icon: ic, label: lbl });
+    const page = h('div', { class: 'g-page' }, [tb('Back', Icons.back()).el, force(tb('Forward', Icons.forward()), 'dn-force-hover').el,
+      U.IconButton({ size: 'toolbar', tone: 'plain', icon: Icons.reload(), label: 'Reload', disabled: true }).el, force(tb('Move the display away', Icons.moveAway()), 'dn-force-focus').el]);
+    return [cell('control', d()), cell('hover', force(d(), 'dn-force-hover')), cell('focus', force(d(), 'dn-force-focus')), cell('pressed', force(d(), 'dn-force-active')),
+      cell('on (aria-pressed)', U.IconButton({ icon: Icons.diagnostics(), label: 'Diagnostics', pressed: true })),
+      cell('disabled', U.IconButton({ icon: Icons.diagnostics(), label: 'Diagnostics', disabled: true })),
+      cell('small quiet', U.IconButton({ size: 'small', look: 'quiet', icon: Icons.speaker('silent'), label: 'Mute Denice’s voice' })),
+      cell('small active', U.IconButton({ size: 'small', look: 'active', icon: Icons.speaker('speaking'), label: 'Mute Denice’s voice' })),
+      cell('small alert', U.IconButton({ size: 'small', look: 'alert', icon: Icons.mic(true), label: 'Mute', pressed: true })),
+      cell('toolbar (page colours): normal, hover, disabled, focus', page)];
+  });
+
+  section('Panel', '<code>Panel({ emphasis: strong|soft|none, label })</code>. strong = the display frame; soft = transcript and right bar (on a scrim); none = a region with no visible box.', () =>
+    ['strong', 'soft', 'none'].map((e) => { const p = U.Panel({ emphasis: e }); p.el.style.width = '150px'; p.el.style.height = '72px'; return cell(e, p); }));
+
+  section('Orb', '<code>Orb({ size, onRect })</code>. <code>state</code> null: a square slot with the plain shaded sphere, the orb in every layout window. Size: at most 36% of the window height. The states are drawn in the Orb states section below.', () =>
+    [cell('96 (Full rail)', U.Orb({ size: 96 })), cell('160 (compact at 800 wide)', U.Orb({ size: 160 }))]);
+
+  // ── Orb states: JARVIS's orb in each of its states, from JARVIS's own numbers (SPEC.md section 4.1) ──
+  {
+    const ST = U.ORB_STATES;
+    const CARDS = [
+      ['listening', 'JARVIS: whenever the microphone is open and he is not thinking or speaking; the state the page starts in (jarvis.ts:552) and returns to when a reply ends (jarvis.ts:440, 525).', 'Listening; Hearing you; Dictating into a field (any reason the user is talking); Muted and All audio off (they do not change the orb, jarvis.ts:89-90)'],
+      ['thinking', 'JARVIS: while the brain\u2019s turn is open (jarvis.ts:82-84, 522).', 'Thinking'],
+      ['speaking', 'JARVIS: from the first audio of a reply until it ends, is stopped or is talked over (jarvis.ts:339, 458, 514-517).', 'Speaking; Speaking \u00b7 hearing you'],
+      ['idle', 'JARVIS: the voice state is idle or thinking but no brain is working (jarvis.ts:82-83).', 'No written state (open: SPEC.md 4.1)'],
+      ['compacting', 'JARVIS: the brain is being swapped for a fresh one; he answers nothing for a few seconds (orb.ts:29-33, jarvis.ts:524).', 'No written state (open: SPEC.md 4.1)'],
+    ];
+    const hex = (n) => '#' + n.toString(16).padStart(6, '0');
+    host.append(h('h2', { text: 'Orb states' }), h('p', { class: 'pg-small', html: '<code>Orb({ size, state, level })</code>. <code>state</code> null is the plain sphere (every layout window). A state draws JARVIS\u2019s particle orb in that state, from its own numbers (<code>jarvis/frontend/src/orb.ts</code>: 2000 particles, the same camera, easing, lines, electrons and core). The speaking orb moves with a sample voice level. Mapping and values: <a href="SPEC.md">SPEC.md</a> section 4.1.' }));
+    const grid = h('div', { class: 'g-row', style: 'align-items:flex-start' });
+    for (const [id, when, denice] of CARDS) {
+      const v = ST[id];
+      grid.append(h('div', { class: 'g-cell', style: 'width:220px' }, [
+        U.Orb({ size: 200, state: id, level: id === 'speaking' ? DesignPages.sampleSpeechLevel : 0 }).el,
+        h('b', { text: id, style: 'color:#e8f4ff' }),
+        h('span', { class: 'g-cap', text: when }),
+        h('span', { class: 'g-cap', html: 'Colour ' + hex(v.colour) + ' · radius ' + v.radius + ' · speed ' + v.speed + ' · brightness ' + v.bright + ' · dot ' + v.size + ' · lines ' + v.lines + (v.electrons ? ' · electrons' : '') }),
+        h('span', { class: 'g-cap', html: '<b>Denice:</b> ' + denice }),
+      ]));
+    }
+    host.append(h('div', { class: 'pg-demo dn-theme', 'data-dn-theme': 'dark' }, [grid]));
+  }
+
+  section('Transcript', '<code>Transcript({ turns, spoken, highlight: glow|background|underline, lines: 4|2|1, align, faded, speakerMuted })</code>. 4 lines of 20px at 14px; role=log plus a polite status announcer.', () => {
+    const t = U.Transcript({ turns: [
+      { id: 1, who: 'user', text: 'Sample final words from the user.', final: true },
+      { id: 2, who: 'denice', text: 'Sample words Denice is saying now.', final: true },
+      { id: 4, who: 'user', text: 'Sample interim words still being heard', final: false }], spoken: { turn: 2, word: 4 } });
+    t.el.classList.add('g-w');
+    return [cell('user final · Denice with the lit word (the glow, as JARVIS) · user interim (grey, dotted)', t)];
+  });
+
+  section('VoiceControls', '<code>VoiceControls({ level, hearing: listening|starting|not-listening|muted|off, saying: silent|speaking|stopped|muted, health, on* })</code>. JARVIS order and looks: health dot, meter, mute, all audio (headset), speaker.', () => [
+    cell('listening', U.VoiceControls({ level: .08, hearing: 'listening', saying: 'silent' })),
+    cell('Denice speaking', U.VoiceControls({ level: .004, hearing: 'listening', saying: 'speaking' })),
+    cell('muted', U.VoiceControls({ hearing: 'muted', saying: 'silent' })),
+    cell('all audio off', U.VoiceControls({ hearing: 'off', saying: 'muted' })),
+    cell('health: waiting (amber)', U.VoiceControls({ level: .02, hearing: 'starting', health: { text: 'Sample: loading the recogniser', bad: false } })),
+    cell('health: words lost (red)', U.VoiceControls({ level: 0, hearing: 'not-listening', health: { text: 'Sample: interrupted', bad: true } })),
+  ]);
+
+  section('TextField', '<code>TextField({ label, value, placeholder, variant: standard|address, leading, dictation: idle|listening, interim, onSubmit })</code>. The one text input. standard = Denice chrome (for future fields; none exists today); address = the display’s address bar.', () => {
+    const w = (c) => { c.el.style.width = '300px'; return c; };
+    const addr = (props) => { const s = U.SecurityIndicator({ secure: true }); const f = U.TextField(Object.assign({ variant: 'address', label: 'Address', leading: s }, props));
+      return h('div', { class: 'g-page', style: 'width:320px' }, [f.el]); };
+    return [
+      cell('standard, empty', w(U.TextField({ label: 'Sample field', placeholder: 'Sample placeholder' }))),
+      cell('standard, focus', w(force(U.TextField({ label: 'Sample field', value: 'Sample text' }), 'dn-force-focus'))),
+      cell('standard, dictating', w(U.TextField({ label: 'Sample field', value: 'Sample text', dictation: 'listening', interim: 'interim words' }))),
+      cell('address, idle', addr({ value: 'https://example.com/' })),
+      cell('address, dictating', addr({ value: '', dictation: 'listening', interim: 'example dot com' })),
+    ];
+  });
+
+  section('SecurityIndicator and ProgressLine', '<code>SecurityIndicator({ secure })</code>, <code>ProgressLine({ loading, progress })</code>.', () => {
+    const line = h('div', { style: 'position:relative;width:200px;height:6px;background:rgba(127,127,127,.2)' }, [U.ProgressLine({ loading: true, progress: .6 }).el]);
+    return [cell('secure', h('div', { class: 'g-page' }, [U.SecurityIndicator({ secure: true }).el])), cell('not secure', h('div', { class: 'g-page' }, [U.SecurityIndicator({ secure: false }).el])), cell('progress 60%', line)];
+  });
+
+  section('BrowserDisplay', '<code>BrowserDisplay({ content, url, draft, canGoBack, canGoForward, loading, progress, away, awayDistance, pageTheme, dictation, interim, on* })</code>. Every state: <a href="display.html">display.html</a>.', () => {
+    const box = h('div', { class: 'g-disp' }); const b = U.BrowserDisplay({ url: 'https://example.com/', canGoBack: true }); box.append(b.el);
+    DesignPages.samplePage(b.view, { title: 'Sample page', body: 'Sample text.' }, 'f');
+    return [box];
+  });
+
+  // ── Decided speech control parts (conversation/conversation.js), drawn with the decided props (DeniceProposed.DECIDED) ──
+  const P = DeniceProposed;
+  const CLOSED_H = P.conversationGeometry(P.DECIDED.mode, 1280, 800, false, P.DECIDED).speech.height;   // the decided closed height
+  const region = (stateId, w, extra) => {
+    const st = typeof stateId === 'string' ? P.STATES.find((x) => x.id === stateId) : stateId;
+    const r = P.ProposedSpeechRegion(Object.assign({ integrated: true }, P.DECIDED.region));
+    const box = h('div', { style: 'width:' + w + 'px;height:' + CLOSED_H + 'px' }, [r.el]);
+    requestAnimationFrame(() => { r.set(Object.assign(P.stateProps(st, { open: false }), extra || {})); P.settleScroll(r, st); });
+    return box;
+  };
+  section('Speech region (decided)', '<code>ProposedSpeechRegion({ integrated: true, box: 112, names: \'open\', actions: \'border\' })</code>. The closed live window: the 112pt log box (16 points taller than 96) with the voice row [conversation button, Stop, VoiceControls] integrated in its bottom border and the status label on its top border. ' + CLOSED_H + 'pt tall.', () => [
+    cell('Denice speaking: status label "Speaking", Stop shown', region('speaking', 472)),
+    cell('Error: red label with words, plus the dot', region('error', 472)),
+  ]);
+  section('Border-pill record', 'One part records what happened outside speech: <code>actions: \'border\'</code> on the region. Denice\u2019s actions sit as a pill in the bottom border of her reply; your dictation sits as a pill in the border of your next You bubble (until you speak again it waits in a slim You bubble). The pill opens inside the bubble (<code>Expander</code>).', () => [
+    cell('Actions on her reply, closed', region('acted', 472)),
+    cell('Actions on her reply, opened', region('acted', 472, { expanded: true })),
+    cell('Dictation waiting in a slim You bubble', region('dictating', 472)),
+    cell('Dictation on your next You bubble, after you spoke again', region(P.st('idle', P.STATES[0].turns.concat(
+      P.A(30, 'Dictated into Email body', '"meeting moved to Thursday"', 32, { attach: 31 }), P.U(31, 'and send it to the team.', 33))), 472, { expanded: true })),
+    cell('Actions with an error: the count says it in red', region(P.st('idle', P.STATES[0].turns.concat(P.U(40, 'fill in the contact form on example.com.', 30),
+      P.D(41, 'The page says the date is not valid.', 31), P.A(42, 'Typed your name into Name', 'Name: Sample name', 31),
+      P.A(43, 'Pressed Submit', 'Button: Submit', 31), P.A(44, 'The page said: Date is not valid', 'The Date field', 31, { error: true }))), 472)),
+  ]);
+  section('EdgeTab', '<code>EdgeTab({ shown, onClick })</code>. After the display moves away, a tab at the window\u2019s right edge brings it back. 24 × 96, named "Bring the display back".', () => {
+    const box = h('div', { style: 'position:relative;width:160px;height:120px' }); box.append(P.EdgeTab({ shown: true }).el);
+    return [cell('shown', box)];
+  });
+})();
+</script>
+</body>
+</html>

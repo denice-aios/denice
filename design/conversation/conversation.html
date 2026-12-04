@@ -1,0 +1,202 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Denice Speech Control</title>
+<link rel="stylesheet" href="../components.css">
+<link rel="stylesheet" href="../pages.css">
+<link rel="stylesheet" href="conversation.css">
+</head>
+<body>
+<div class="pg-band">
+  <nav class="pg-nav"><b>Denice design</b><a href="../style-guide.html">Style guide</a><a href="../layouts.html">Layouts</a><a href="../display.html">Display</a><a href="../components.html">Components</a><a href="conversation.html">Speech control</a><a href="CONVERSATION.md">CONVERSATION.md</a></nav>
+  <h1>The speech control: back-and-forth bubbles, every state, every mode</h1>
+  <div class="pg-quote">Tim: "THIS is much better.  BUT we need the `conversation` to be back and forth, bubles work for that and the proper spacing needs to be considered ... there is something about 8 and padding theory.  Find it."</div>
+  <div class="pg-quote">Tim: "ALSO the conversation can never croud the main screen that is a rule when we are in main.  We can consider spliting it or doing somethign with the left or allowing it to expand back.  BUT whatever it must be a consistent visual and physical (USE THE SAME CODE and DO NOT DUPLICATE) process."</div>
+  <div class="pg-quote">Tim: "NOTE it would be okay for the conversation to move to primary and the prior work to move into the "interest queue" (we'll cover this later)." / "THE point is we can say if you need to drill back on the covnersation we suspend the current view until that is done.  THIS IS NOT a new thing GIVE me ideas on how it works within the same design ... THIS IS not a lincense to say we have the views I defined and some new one you invet to make this happen.  NO that is work within my system or ask me for help."</div>
+  <p class="pg-lede">This page draws Tim's decided design (<a href="../SPEC.md">SPEC.md</a>, <a href="CONVERSATION.md">CONVERSATION.md</a>): Golden Left with the conversation as the main display; the voice controls integrated in the conversation's bottom border; names and times in the bubble tops; the status label on the border; the closed live window 16 points taller; the edge tab; the conversation button plus saying it; Stop; no thinking bubble. Every window comes from the one shared window (<code>DeniceProposed.ProposedWindow.showDecided</code>). Everything is drawn 1:1 (one CSS pixel = one window point). All words and times are <span class="pg-sample">Sample</span>.</p>
+
+  <h2>1. Try it</h2>
+  <p class="pg-small pg-soft">Closed, the live window shows compact bubbles: Denice on the left (the orb's side), you on the right. Opening the conversation (the button at the left of the voice row, or saying it) moves the screen to Golden Left with the full conversation as the main display: the page is suspended (its tab hidden) and the voice row goes with the conversation, on its bottom border. Closing it returns to the mode you were in, with the page where you left it. Move the display away (its arrow) and the edge tab brings it back.</p>
+  <div class="pg-tools" id="t1"></div>
+  <div class="pg-tools" id="t2"></div>
+  <div class="pg-tools" id="t3"></div>
+  <div id="frame"></div>
+  <div class="pg-table-wrap"><table><thead><tr><th>Region</th><th>Rect now (x, y, width × height)</th><th>Note</th></tr></thead><tbody id="now"></tbody></table></div>
+
+  <h2>2. Every closed state in every mode (speech region at real size)</h2>
+  <p class="pg-small pg-soft">Each cell is the speech region at the exact width and height the decided geometry gives that mode at the window size chosen here. Only the width changes between modes; the parts, their order and every look stay the same. Open states are in section 3.</p>
+  <div class="pg-tools" id="t4"></div>
+  <div id="matrix"></div>
+
+  <h2>3. Opening the full conversation: all six modes, closed and open (whole window, 1:1)</h2>
+  <p class="pg-small pg-soft">Same window size as section 2. One mechanism in every mode: opening moves the screen to Golden Left and the conversation becomes the main display; nothing is covered; the orb stays; closing returns to the mode it came from.</p>
+  <div class="pg-tools" id="t5"></div>
+  <div class="cv-windows" id="wins"></div>
+
+  <h2>4. Why the closed live window is 16 points taller (measured, 1:1)</h2>
+  <p class="pg-small pg-soft">Tim chose "Bubbles, 16 points taller". The same speaking state at every width a mode can give the speech region from 800 × 600 up (288 is the narrowest): compact bubbles in the old 96pt box and in the decided 112pt box, with sides and lines for comparison. The verdict is measured from the drawing: does the user's newest turn and Denice's whole reply fit?</p>
+  <div id="fit"></div>
+
+  <h2>5. The bubble numbers, read live from conversation.css</h2>
+  <div class="pg-table-wrap"><table><thead><tr><th>Token</th><th>Compact (closed)</th><th>Comfortable (open)</th><th>Rule it meets</th></tr></thead><tbody id="tok"></tbody></table></div>
+</div>
+
+<script src="../layout.js"></script>
+<script src="../components.js"></script>
+<script src="../pages.js"></script>
+<script src="conversation.js"></script>
+<script>
+(function () {
+  'use strict';
+  const { LayoutShell, h } = DeniceUI, { WindowFrame, Picker } = DesignPages;
+  const P = DeniceProposed;
+  const MODES = LayoutShell.MODES;
+  const byId = (id) => P.STATES.find((s) => s.id === id);
+  const R = (r) => r ? r.x + ', ' + r.y + ', ' + r.width + ' × ' + r.height : '—';
+
+  /** One window: the shared design-pages window (conversation.js ProposedWindow); its draw(state, open, look) runs the
+   *  one placement code (P.placeConversation) every section uses. */
+  const Win = P.ProposedWindow;
+
+  // ───── 1. Try it ─────
+  let mode = 'goldenLeft', stateId = 'speaking', open = false;
+  const frame = WindowFrame(document.getElementById('frame'), { width: 1280, height: 800, onResize: (w, hh) => { win.W = w; win.H = hh; refresh(); } });
+  const win = Win(frame.stage, mode, 1280, 800);
+  win.r.props.onToggle = () => { open = !open; openPick.set(open); refresh(); };
+  win.r.props.onStop = () => { stateId = 'idle'; statePick.set(stateId); refresh(); };
+  win.r.props.onJump = () => { stateId = 'open'; statePick.set(stateId); refresh(); };
+  win.s.parts.display.set({ onMoveAway: () => { mode = 'none'; modePick.set(mode); refresh(); } });
+  function refresh() {
+    const st = byId(stateId);
+    if (st.open) { open = true; openPick.set(true); }
+    win.mode = mode;
+    const g = win.showDecided({ mode, W: win.W, H: win.H, state: st, open, edgeTab: mode === 'none' && !open, orbState: true });
+    if (win.add.edge) win.add.edge.set({ onClick: () => { mode = 'goldenLeft'; modePick.set(mode); refresh(); } });
+    document.getElementById('now').innerHTML = [
+      ['Mode in force', g.layoutMode, open ? 'the conversation is open: Golden Left, the conversation as the main display' : 'the mode chosen'],
+      ['Orb', g.orb.x + ', ' + g.orb.y + ', ' + g.orb.size + ' × ' + g.orb.size, 'at most 36% of the window height; orb state: ' + (P.speechView(st.input).orb || 'none (the plain sphere; SPEC.md 4.1)')],
+      ['Display', R(g.display), g.display ? (open ? 'shows the conversation, with the voice row on its bottom border; the page is suspended' : 'shows the page') : 'moved away: the edge tab brings it back'],
+      ['Speech', R(g.speech), open ? 'empty: the conversation and its voice row are in the display' : 'closed: the live window, the voice row on its bottom border, ' + (g.speechPlacement === 'under-orb' ? 'under the orb' : 'bottom of main column')],
+    ].map((r) => '<tr>' + r.map((c) => '<td>' + c + '</td>').join('') + '</tr>').join('');
+  }
+  const modePick = Picker(document.getElementById('t1'), MODES.map((m) => [m.id, m.name]), mode, (v) => { mode = v; refresh(); }, 'Mode');
+  const statePick = Picker(document.getElementById('t2'), P.STATES.map((s) => [s.id, s.name]), stateId, (v) => { stateId = v; if (!byId(v).open) { open = false; openPick.set(false); } refresh(); }, 'State');
+  const t3 = document.getElementById('t3');
+  const openPick = Picker(t3, [[false, 'Conversation closed'], [true, 'Conversation open']], open, (v) => { open = v; if (!v && byId(stateId).open) { stateId = 'speaking'; statePick.set(stateId); } refresh(); }, 'Conversation');
+  t3.append(h('label', { class: 'pg-check' }, [h('input', { type: 'checkbox', onchange: (e) => win.s.el.classList.toggle('dn-reduce-motion', e.target.checked) }), h('span', { text: 'Reduced motion' })]));
+  refresh();
+
+  // ───── 2. Matrix (closed states) ─────
+  const SIZES = [[800, 600], [1280, 800], [1920, 1080]];
+  let size = [1280, 800];
+  const matrix = document.getElementById('matrix');
+  function drawMatrix() {
+    matrix.innerHTML = '';
+    const [W, H] = size;
+    for (const st of P.STATES.filter((s) => !s.open)) {
+      const sec = h('div', { class: 'cv-state' }, [h('h3', { text: st.name })]);
+      if (st.note) sec.append(h('p', { class: 'pg-small pg-soft', text: st.note }));
+      const cells = h('div', { class: 'cv-cells' });
+      for (const m of MODES) {
+        const g = P.conversationGeometry(m.id, W, H, false, P.DECIDED);
+        const r = P.ProposedSpeechRegion(Object.assign({ integrated: true }, P.DECIDED.region));
+        const box = h('div', { style: 'width:' + g.speech.width + 'px;height:' + g.speech.height + 'px' }, [r]);
+        cells.append(h('div', { class: 'cv-cell' }, [
+          h('p', { class: 'cv-cap', html: '<b>' + m.name + '</b> · ' + g.speech.width + ' × ' + g.speech.height + ' · ' + (g.speechPlacement === 'under-orb' ? 'under the orb' : 'bottom of main column') }),
+          h('div', { class: 'pg-demo dn-theme', 'data-dn-theme': 'dark' }, [box])]));
+        requestAnimationFrame(() => { r.set(P.stateProps(st, { open: false })); P.settleScroll(r, st); });
+      }
+      sec.append(cells);
+      matrix.append(sec);
+    }
+  }
+  Picker(document.getElementById('t4'), SIZES.map(([w, hh]) => [w + 'x' + hh, w + ' × ' + hh]), '1280x800', (v) => { size = v.split('x').map(Number); drawMatrix(); drawWindows(); }, 'Window size');
+  drawMatrix();
+
+  // ───── 3. All six modes, closed and open ─────
+  let openState = 'open';
+  Picker(document.getElementById('t5'), P.STATES.filter((s) => s.open).map((s) => [s.id, s.name]), openState, (v) => { openState = v; drawWindows(); }, 'Open state');
+  const wins = document.getElementById('wins');
+  const pairs = MODES.map((m) => {
+    const mk = () => { const host = h('div', { class: 'cv-win' }), cap = h('p', { class: 'cv-cap' }); return { host, cap, wrap: h('div', {}, [cap, h('div', { class: 'pg-viewport' }, [host])]) }; };
+    const c = mk(), o = mk();
+    wins.append(h('div', {}, [h('h3', { text: m.name }), c.wrap, o.wrap]));
+    return { m, c: Object.assign(c, { w: Win(c.host, m.id, size[0], size[1]) }), o: Object.assign(o, { w: Win(o.host, m.id, size[0], size[1]) }) };
+  });
+  function capOf(name, w, g, open) {
+    return '<b>' + name + (open ? ' · conversation open' : ' · closed') + '</b> · ' + w.W + ' × ' + w.H + ' · mode in force ' + g.layoutMode +
+      ' · speech ' + g.speech.width + ' × ' + g.speech.height + ' · orb ' + g.orb.size + (g.display ? ' · display ' + g.display.width + ' × ' + g.display.height : ' · no display');
+  }
+  function drawWindows() {
+    const [W, H] = size;
+    for (const p of pairs) {
+      for (const [x, op, st] of [[p.c, false, byId('speaking')], [p.o, true, byId(openState)]]) {
+        x.w.W = W; x.w.H = H;
+        x.host.style.width = W + 'px'; x.host.style.height = H + 'px';
+        const g = x.w.showDecided({ mode: p.m.id, W, H, state: st, open: op });
+        x.cap.innerHTML = capOf(p.m.name, x.w, g, op);
+      }
+    }
+  }
+  drawWindows();
+
+  // ───── 4. Closed window fit test ─────
+  const fit = document.getElementById('fit');
+  const WIDTHS = [288, 424, 468, 560];
+  // [look, name, transcript box height]: 96 is the old box (speech region 128); 112 is the decided box (region 144).
+  const LOOKS = [['bubbles', 'Compact bubbles in the old 96pt box (speech region 128)', 96], ['bubbles', 'Compact bubbles in the decided 112pt box (speech region 144)', 112],
+    ['sides', 'Sides: placement only, no fill, 96pt box', 96], ['lines', 'Lines (today), 96pt box', 96]];
+  const fitSt = byId('speaking');
+  for (const [lk, lname, boxH] of LOOKS) {
+    const sec = h('div', { class: 'cv-state' }, [h('h3', { text: lname })]);
+    const cells = h('div', { class: 'cv-cells' });
+    for (const w of WIDTHS) {
+      const r = P.ProposedSpeechRegion({});
+      const box = h('div', { style: 'width:' + w + 'px;height:' + (boxH + 32) + 'px;--dn-p-closed-box:' + boxH + 'px' }, [r]);
+      const cap = h('p', { class: 'cv-cap', html: '<b>' + w + ' × ' + (boxH + 32) + '</b>' });
+      const verdict = h('p', { class: 'cv-verdict' });
+      cells.append(h('div', { class: 'cv-cell', style: 'max-width:' + (w + 32) + 'px' }, [cap, h('div', { class: 'pg-demo dn-theme', 'data-dn-theme': 'dark' }, [box]), verdict]));
+      requestAnimationFrame(() => {
+        r.set(P.stateProps(fitSt, { open: false, look: lk }));
+        const sc = r.transcript.el.querySelector('.dn-transcript-scroll');
+        sc.scrollTop = sc.scrollHeight;   // measure at the bottom: the newest words
+        const box2 = sc.getBoundingClientRect();
+        const turns = [...sc.querySelectorAll('.dn-turn')];
+        const inView = (p) => { const b = p.getBoundingClientRect(); return b.top >= box2.top - .5 && b.bottom <= box2.bottom + .5; };
+        const reply = turns[turns.length - 1], ask = turns[turns.length - 2];
+        const lh = 20, pad = lk === 'bubbles' ? 8 : 0;
+        const replyLines = Math.round((reply.getBoundingClientRect().height - pad) / lh);
+        let whole = 0; for (let i = turns.length - 1; i >= 0 && inView(turns[i]); i--) whole++;
+        const ok = inView(reply) && inView(ask);
+        verdict.className = 'cv-verdict ' + (ok ? 'ok' : 'bad');
+        verdict.textContent = 'reply ' + replyLines + ' lines; whole turns in view ' + whole + '; ' +
+          (ok ? 'your question and her whole reply show.' : inView(reply) ? 'her whole reply shows; your question is cut off above.' : 'her reply is taller than the window: it follows the lit word.');
+        P.settleScroll(r, fitSt);
+      });
+    }
+    sec.append(cells); fit.append(sec);
+  }
+
+  // ───── 5. Tokens, read live ─────
+  const probe = (density) => { const t = DeniceUI.Transcript({}); t.el.dataset.look = 'bubbles'; t.el.dataset.density = density; t.el.style.position = 'absolute'; t.el.style.visibility = 'hidden'; document.body.append(t.el); return getComputedStyle(t.el); };
+  const pc = probe('compact'), pf = probe('comfortable');
+  const TOK = [
+    ['--dn-p-pad-y', 'bubble padding, top and bottom', 'internal: must be ≤ the run gap'],
+    ['--dn-p-pad-x', 'bubble padding, sides', 'internal: ≤ the log padding beside it'],
+    ['--dn-p-run-gap', 'between turns of one speaker', 'external of a bubble: ≥ pad-y'],
+    ['--dn-p-turn-gap', 'between speakers (and around echo lines)', '2 × run gap: groups read as groups'],
+    ['--dn-p-radius', 'bubble corner', 'on the 4 grid'],
+    ['--dn-p-bubble-join', 'joined corner inside a run', 'on the 4 grid'],
+    ['--dn-p-log-pad-y', 'log padding, top and bottom', '≤ the 8pt gap to the voice row'],
+    ['--dn-p-log-pad-x', 'log padding, sides', '≤ the 12pt region gap'],
+    ['--dn-p-meta-gap', 'label/time line to its bubble', 'internal ≤ turn gap above it'],
+    ['--dn-p-bubble-max', 'widest bubble', 'other side keeps ≥ 20% clear'],
+  ];
+  document.getElementById('tok').innerHTML = TOK.map(([k, what, rule]) => '<tr><td><code>' + k + '</code> ' + what + '</td><td>' + pc.getPropertyValue(k).trim() +
+    '</td><td>' + pf.getPropertyValue(k).trim() + '</td><td>' + rule + '</td></tr>').join('');
+})();
+</script>
+</body>
+</html>
