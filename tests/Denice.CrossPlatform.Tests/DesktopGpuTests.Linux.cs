@@ -32,6 +32,9 @@ public sealed partial class DesktopGpuTests
     /// </summary>
     private const string CefXFreeAllocatorMismatch = "cef#4384 XFree allocator mismatch https://github.com/chromiumembedded/cef/issues/4384";
 
+    /// <summary>glibc's abort message for <see cref="CefXFreeAllocatorMismatch"/>, as the fixture's own output carries it.</summary>
+    private const string CefXFreeAbort = "free(): invalid pointer";
+
     private const string CefImportScenario = "cef-import";
     private const string DesktopRecordingScenario = "desktop-recording";
 
@@ -208,6 +211,7 @@ public sealed partial class DesktopGpuTests
     [Trait("Category", "GpuHardware")]
     [Trait(TestStability.Trait, TestStability.Unstable)]
     [Trait(TestStability.CauseTrait, CefXFreeAllocatorMismatch)]
+    [Trait(TestStability.SignatureTrait, CefXFreeAbort)]
     public async Task CefDmaBufFramesImportThroughLinuxSharedFrameAndKeepTheirColors()
     {
         // CEF must run on the main application thread, so the scenario runs in a bounded child of this executable.
@@ -243,6 +247,7 @@ public sealed partial class DesktopGpuTests
     [Trait("Category", "GpuHardware")]
     [Trait(TestStability.Trait, TestStability.Unstable)]
     [Trait(TestStability.CauseTrait, CefXFreeAllocatorMismatch)]
+    [Trait(TestStability.SignatureTrait, CefXFreeAbort)]
     public async Task DesktopRecordingCarriesVideoAndBrowserAudioFromTheFirstSample()
     {
         // The desktop's CEF runs on the main application thread, so the scenario runs in a bounded child of this executable.
@@ -284,7 +289,7 @@ public sealed partial class DesktopGpuTests
         return 0;
     }
 
-    /// <summary>Writes each <see cref="TestStability.Unstable"/> test of this class with its cause, read from the tests' own traits.</summary>
+    /// <summary>Writes each <see cref="TestStability.Unstable"/> test of this class with its cause and signature, read from the tests' own traits.</summary>
     private static void WriteUnstableTests(ISystemServices services)
     {
         foreach (System.Reflection.MethodInfo method in typeof(DesktopGpuTests).GetMethods())
@@ -294,7 +299,7 @@ public sealed partial class DesktopGpuTests
                 .ToDictionary(attribute => (string)attribute.ConstructorArguments[0].Value!, attribute => (string)attribute.ConstructorArguments[1].Value!, StringComparer.Ordinal);
             if (traits.TryGetValue(TestStability.Trait, out string? stability) && string.Equals(stability, TestStability.Unstable, StringComparison.Ordinal))
             {
-                services.Console.WriteLine(method.DeclaringType!.FullName + "." + method.Name + "\t" + traits[TestStability.CauseTrait]);
+                services.Console.WriteLine(method.DeclaringType!.FullName + "." + method.Name + "\t" + traits[TestStability.CauseTrait] + "\t" + traits[TestStability.SignatureTrait]);
             }
         }
     }
