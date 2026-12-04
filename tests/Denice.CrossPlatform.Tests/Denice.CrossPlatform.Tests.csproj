@@ -96,6 +96,7 @@
     <Compile Remove="FakeMetalRendererProbe.MacOS.cs" />
     <Compile Remove="MetalRendererProbeTests.MacOS.cs" />
     <Compile Remove="MacNativeTests.MacOS.cs" />
+    <Compile Remove="MacSystemFactsTests.MacOS.cs" />
   </ItemGroup>
 
   <!-- Cocoa fixtures execute on a child process main thread within this existing test assembly. -->
@@ -168,6 +169,7 @@
     <Compile Remove="Win32WindowTests.Windows.cs" />
     <Compile Remove="WindowsNativeOwnersTests.Windows.cs" />
     <Compile Remove="SmbiosTableTests.Windows.cs" />
+    <Compile Remove="WindowsSystemFactsTests.Windows.cs" />
   </ItemGroup>
 
   <!-- The pure pieces of the Windows browser audio (production-audio-core) have no native call; where the referenced
@@ -207,6 +209,7 @@
   <ItemGroup Condition="!$(DenicePlatformRid.StartsWith('linux')) and !('$(DenicePlatformRid)' == '' and $([MSBuild]::IsOSPlatform('Linux')))">
     <Compile Remove="DmaBufAttributesTests.Linux.cs" />
     <Compile Remove="LinuxSystemTests.Linux.cs" />
+    <Compile Remove="LinuxSystemFactsTests.Linux.cs" />
     <Compile Remove="CudaAbiTests.Linux.cs" />
     <Compile Remove="DesktopBehaviorTests.Linux.cs" />
     <Compile Remove="GlesBindingTests.Linux.cs" />
