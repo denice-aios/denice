@@ -30,7 +30,7 @@
   <div class="pg-tools" id="t4"></div>
   <div id="matrix"></div>
 
-  <h2 id="open-all">Opening the full conversation: all six modes, closed and open (whole window, 1:1)</h2>
+  <h2 id="open-all">Opening the full conversation: all six modes, closed and open (whole window, zoomed to fit)</h2>
   <p class="pg-small pg-soft">Same window size as <a href="#states">every closed state</a>. One mechanism in every mode: opening moves the screen to Golden Left and the conversation becomes the main display; nothing is covered; the orb stays; closing returns to the mode it came from.</p>
   <div class="pg-tools" id="t5"></div>
   <div class="cv-windows" id="wins"></div>
@@ -92,7 +92,6 @@
   const statePick = Picker(document.getElementById('t2'), P.STATES.map((s) => [s.id, s.name]), stateId, (v) => { stateId = v; if (!byId(v).open) { open = false; openPick.set(false); } refresh(); }, 'State');
   const t3 = document.getElementById('t3');
   const openPick = Picker(t3, [[false, 'Conversation closed'], [true, 'Conversation open']], open, (v) => { open = v; if (!v && byId(stateId).open) { stateId = 'speaking'; statePick.set(stateId); } refresh(); }, 'Conversation');
-  t3.append(h('label', { class: 'pg-check' }, [h('input', { type: 'checkbox', onchange: (e) => win.s.el.classList.toggle('dn-reduce-motion', e.target.checked) }), h('span', { text: 'Reduced motion' })]));
   refresh();
 
   // ───── 2. Matrix (closed states) ─────
@@ -127,7 +126,7 @@
   Picker(document.getElementById('t5'), P.STATES.filter((s) => s.open).map((s) => [s.id, s.name]), openState, (v) => { openState = v; drawWindows(); }, 'Open state');
   const wins = document.getElementById('wins');
   const pairs = MODES.map((m) => {
-    const mk = () => { const host = h('div', { class: 'cv-win' }), cap = h('p', { class: 'cv-cap' }); return { host, cap, wrap: h('div', {}, [cap, h('div', { class: 'pg-viewport' }, [host])]) }; };
+    const mk = () => { const host = h('div', { class: 'cv-win' }), cap = h('p', { class: 'cv-cap' }), port = h('div', { class: 'pg-viewport' }, [host]); DesignPages.Fit(host); return { host, cap, wrap: h('div', {}, [cap, port]) }; };
     const c = mk(), o = mk();
     wins.append(h('div', {}, [h('h3', { text: m.name }), c.wrap, o.wrap]));
     return { m, c: Object.assign(c, { w: Win(c.host, m.id, size[0], size[1]) }), o: Object.assign(o, { w: Win(o.host, m.id, size[0], size[1]) }) };

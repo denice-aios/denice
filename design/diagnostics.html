@@ -115,13 +115,9 @@
   outBox.addEventListener('change', () => { optOut.length = 0; if (outBox.checked) optOut.push('intel', 'amd'); draw(); });
   const credBox = h('input', { type: 'checkbox' });
   credBox.addEventListener('change', () => credits.set({ open: credBox.checked }));
-  const real = h('input', { type: 'checkbox', checked: true });
   tools.append(h('label', { class: 'pg-check' }, [outBox, h('span', { text: 'Example: the chip makers opted out' })]),
-    h('label', { class: 'pg-check' }, [credBox, h('span', { text: 'Credits open' })]),
-    h('label', { class: 'pg-check' }, [real, h('span', { text: 'Real size (1:1)' })]));
+    h('label', { class: 'pg-check' }, [credBox, h('span', { text: 'Credits open' })]));
   const frame = WindowFrame(document.getElementById('frame'), { width: W, height: H, fit: true });
-  frame.setFit(false);
-  real.addEventListener('change', () => frame.setFit(!real.checked));
   const win = P.ProposedWindow(frame.stage, VIEWS[view].mode, W, H);
   const runner = D.RunnerPanel({});
   const cv = D.CardsView({});

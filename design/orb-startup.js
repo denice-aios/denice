@@ -154,9 +154,7 @@
     h('span', { class: 'pg-small pg-soft', text: 'Sound' }),
     (() => { const row = h('span'); DesignPages.Picker(row, [['previous', 'Previous sound'], ['inviting', 'Inviting']], voice, (v) => { voice = v; }, 'Sound'); return row; })(),
     check('Sound off', muted, (v) => { muted = v; if (master) master.gain.value = v ? 0 : 0.8; }),
-    check('Slow motion (0.25×)', false, (v) => { speed = v ? 0.25 : 1; }),
-    check('Reduced motion', reduced, (v) => { reduced = v; }),
-    check('Real size (1:1)', false, (v) => frame.setFit(!v)));
+    check('Slow motion (0.25×)', false, (v) => { speed = v ? 0.25 : 1; }));
   function start() {
     if (!audio) { audio = new AudioContext(); master = audio.createGain(); master.gain.value = muted ? 0 : 0.8; master.connect(audio.destination); }
     const go = () => {

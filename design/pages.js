@@ -28,57 +28,78 @@
   });
 })();
 
-/* The design pages' window frame harness. NOT part of Denice: it only hosts a 1:1 Denice window on a web page.
- * WindowFrame(host, { width, height, onResize(w, h) }) -> { stage, setSize(w, h), size() }
- * - The stage is exactly width x height CSS px (= window points). Nothing inside is scaled.
- * - Drag the corner grip or type a size. Minimum 800 x 600 (Tim's smallest supported window).
- * - "Zoom to fit" scales the PICTURE only, to see a big window on a small screen. It is labelled on the title bar.
- * - opts.fit: no size tools and no grip; the picture is scaled so the whole window fits the viewport's
- *   width and height (the viewport's height comes from the page), and the title bar says so. The window itself is still width x height points inside. */
+/* The design pages' window frame harness and the one zoom to fit. NOT part of Denice: they only show Denice's windows and
+ * parts on a web page. Every drawing is shown whole, scaled to the space it is given (Tim: "make all the displays auto
+ * zoom to fit"); the window inside is still its own width x height points, so nothing in the design changes.
+ *
+ * Fit(el, { maxHeight, max }) -> { box, refit(), scale() }
+ * - el is drawn at its own size (its CSS width and height); Fit wraps it in a box that takes the width the page gives it
+ *   and shows el scaled to that width, never cropped, keeping its shape, never above max (default 1) and never taller
+ *   than maxHeight (a number or a function; default 85% of the window). It re-fits whenever the box, el or the window
+ *   changes size.
+ *
+ * WindowFrame(host, { width, height, onResize(w, h), fit }) -> { stage, setSize(w, h), size(), scale, viewport }
+ * - The stage is exactly width x height CSS px (= window points), shown with Fit inside a title bar that says the size.
+ * - Type a size, pick a preset or drag the corner grip. Minimum 800 x 600 (Tim's smallest supported window).
+ * - opts.fit: no size tools and no grip, and the frame fits the viewport's height as the page sets it. */
 (function () {
   'use strict';
-  if (!window.DeniceUI) return;   // a page without Denice's components uses only the menu
+
+  function Fit(el, opts) {
+    const o = Object.assign({ max: 1, maxHeight: () => innerHeight * 0.85 }, opts);
+    const box = document.createElement('div');
+    box.className = 'pg-fit';
+    el.replaceWith(box); box.append(el);
+    el.classList.add('pg-fit-in');
+    let s = 1;
+    function refit() {
+      const w = el.offsetWidth, hh = el.offsetHeight;
+      if (!w || !hh) return;
+      const maxH = typeof o.maxHeight === 'function' ? o.maxHeight() : o.maxHeight;
+      s = Math.min(o.max, box.clientWidth / w, maxH > 0 ? maxH / hh : Infinity);
+      el.style.transform = s === 1 ? '' : 'scale(' + s + ')';
+      box.style.height = Math.ceil(hh * s) + 'px';
+      box.style.maxWidth = Math.ceil(w * s) + 'px';
+      box.dispatchEvent(new CustomEvent('pg-fit', { detail: { scale: s } }));
+    }
+    if (window.ResizeObserver) { const ro = new ResizeObserver(() => refit()); ro.observe(box); ro.observe(el); }
+    addEventListener('resize', refit);
+    requestAnimationFrame(refit);
+    refit();
+    return { box, refit, scale: () => s };
+  }
+  window.DesignPages = Object.assign(window.DesignPages || {}, { Fit });
+
+  if (!window.DeniceUI) return;   // a page without Denice's components uses only the menu and Fit
   const { h } = window.DeniceUI;
   const MIN_W = 800, MIN_H = 600, MAX_W = 3840, MAX_H = 2160, TITLE = 28;
   const PRESETS = [[800, 600], [1024, 768], [1280, 800], [1440, 900], [1920, 1080], [2560, 1440]];
 
   function WindowFrame(host, opts) {
-    let W = opts.width || 1280, H = opts.height || 800, zoom = false;
+    let W = opts.width || 1280, H = opts.height || 800;
     const wIn = h('input', { class: 'pg-num', type: 'number', min: MIN_W, max: MAX_W, step: 4, 'aria-label': 'Window width (points)' });
     const hIn = h('input', { class: 'pg-num', type: 'number', min: MIN_H, max: MAX_H, step: 4, 'aria-label': 'Window height (points)' });
     const presets = h('div', { class: 'pg-seg' }, PRESETS.map(([pw, ph]) =>
       h('button', { class: 'pg-btn', type: 'button', text: pw + ' × ' + ph, onclick: () => setSize(pw, ph) })));
-    const zoomBox = h('input', { type: 'checkbox' });
-    const tools = h('div', { class: 'pg-tools' }, [
-      h('span', { class: 'pg-small pg-soft', text: 'Window' }), wIn, h('span', { text: '×' }), hIn, presets,
-      h('label', { class: 'pg-check' }, [zoomBox, h('span', { text: 'Zoom to fit (view only: not the real size)' })]),
-    ]);
+    const tools = h('div', { class: 'pg-tools' }, [h('span', { class: 'pg-small pg-soft', text: 'Window' }), wIn, h('span', { text: '×' }), hIn, presets]);
     const size = h('span', { class: 'pg-size' });
-    const zoomTag = h('span', { class: 'pg-zoomtag', hidden: true });
     const titlebar = h('div', { class: 'pg-titlebar' }, [h('span', { class: 'pg-dot' }), h('span', { class: 'pg-dot' }), h('span', { class: 'pg-dot' }),
-      h('b', { text: 'Denice' }), size, zoomTag]);
+      h('b', { text: 'Denice' }), size]);
     const stage = h('div', { class: 'pg-stage' });
     const grip = h('div', { class: 'pg-grip', title: 'Drag to resize the window', 'aria-hidden': 'true' });
     const win = h('div', { class: 'pg-window' }, [titlebar, stage, grip]);
-    const sizer = h('div', { class: 'pg-sizer' }, [win]);
-    const viewport = h('div', { class: 'pg-viewport' }, [sizer]);
-    host.append(opts.fit ? viewport : tools, viewport);
-    if (opts.fit) { zoom = true; grip.hidden = true; viewport.classList.add('pg-viewport-fit'); }
+    const viewport = h('div', { class: 'pg-viewport' + (opts.fit ? ' pg-viewport-fit' : '') }, [win]);
+    if (!opts.fit) host.append(tools);
+    host.append(viewport);
+    if (opts.fit) grip.hidden = true;
+    const fit = Fit(win, { maxHeight: opts.fit ? () => viewport.clientHeight - 24 : () => innerHeight - 96 });
+    const label = () => { const s = fit.scale(); size.textContent = W + ' × ' + H + ' pt' + (s < 1 ? ' · shown at ' + Math.round(s * 100) + '%' : ' · 1:1'); };
+    fit.box.addEventListener('pg-fit', label);
 
-    function scale() {
-      if (!zoom) return 1;
-      const avail = viewport.clientWidth - 24, availH = Math.max(320, innerHeight - 140);
-      if (opts.fit) return Math.min(1, (avail - 4) / W, Math.max(40, viewport.clientHeight - 28) / (H + TITLE));   // whole window in view
-      return Math.min(1, avail / W, availH / (H + TITLE));
-    }
     function layout() {
-      const s = scale();
       win.style.width = W + 'px'; stage.style.width = W + 'px'; stage.style.height = H + 'px';
-      win.style.transform = s === 1 ? '' : 'scale(' + s + ')';
-      sizer.style.width = Math.ceil(W * s + 2) + 'px'; sizer.style.height = Math.ceil((H + TITLE) * s + 2) + 'px';
-      size.textContent = W + ' × ' + H + ' pt' + (s === 1 ? ' · 1:1' : '');
-      zoomTag.hidden = s === 1; zoomTag.textContent = 'Zoomed ' + Math.round(s * 100) + '% · view only';
       wIn.value = W; hIn.value = H;
+      fit.refit(); label();
     }
     function setSize(w, hh) {
       W = Math.max(MIN_W, Math.min(MAX_W, Math.round(w / 4) * 4)); H = Math.max(MIN_H, Math.min(MAX_H, Math.round(hh / 4) * 4));
@@ -86,20 +107,15 @@
     }
     wIn.addEventListener('change', () => setSize(+wIn.value, H));
     hIn.addEventListener('change', () => setSize(W, +hIn.value));
-    zoomBox.addEventListener('change', () => { zoom = zoomBox.checked; layout(); });
-    addEventListener('resize', layout);
-    if (opts.fit && window.ResizeObserver) new ResizeObserver(() => layout()).observe(viewport);
     grip.addEventListener('pointerdown', (e) => {
       e.preventDefault(); grip.setPointerCapture(e.pointerId);
-      const x0 = e.clientX, y0 = e.clientY, w0 = W, h0 = H, s = scale();
+      const x0 = e.clientX, y0 = e.clientY, w0 = W, h0 = H, s = fit.scale();
       const move = (ev) => setSize(w0 + (ev.clientX - x0) / s, h0 + (ev.clientY - y0) / s);
       const up = () => { grip.removeEventListener('pointermove', move); grip.removeEventListener('pointerup', up); };
       grip.addEventListener('pointermove', move); grip.addEventListener('pointerup', up);
     });
     layout();
-    /** setFit(false) shows the window 1:1 (the viewport scrolls inside itself); setFit(true) fits it again. */
-    function setFit(on) { zoom = !!on; layout(); }
-    return { stage, setSize, size: () => [W, H], scale, viewport, setFit };
+    return { stage, setSize, size: () => [W, H], scale: fit.scale, viewport };
   }
 
   /** A row of toggle buttons for the design pages. items [[value, text]], onPick(value). */
@@ -228,7 +244,7 @@
     return { question };
   }
 
-  window.DesignPages = { sampleSpeechLevel, WindowFrame, Picker, samplePage, SampleBrowser, DictationSim, savedWhen, Ballot };
+  window.DesignPages = Object.assign(window.DesignPages, { sampleSpeechLevel, WindowFrame, Picker, samplePage, SampleBrowser, DictationSim, savedWhen, Ballot });
 })();
 
 /* One view at a time, for any design page (page chrome; not part of Denice). Needs no Denice code.

@@ -12,7 +12,7 @@
 <div class="pg-band">
   <nav class="pg-nav" data-site-nav></nav>
   <h1>Denice screen layouts</h1>
-  <p class="pg-lede">The window below is drawn 1:1: one CSS pixel is one window point, so a 36px button is 36px at every window size. It draws Tim's decided design: Golden Left with the conversation as the main display, the voice controls integrated in the conversation's bottom border, and the edge tab that brings the display back. Every element is a component from <code>components.js</code> or <code>conversation/conversation.js</code>, made once and moved by <code>LayoutShell</code> between the six modes; no mode builds its own copy. Drag the corner, type a size, or pick a preset. Words in the window are <span class="pg-sample">Sample</span> text.</p>
+  <p class="pg-lede">The window below is drawn in window points (a 36px button is 36px at every window size) and shown whole, zoomed to fit the page; its title bar says the scale. It draws Tim's decided design: Golden Left with the conversation as the main display, the voice controls integrated in the conversation's bottom border, and the edge tab that brings the display back. Every element is a component from <code>components.js</code> or <code>conversation/conversation.js</code>, made once and moved by <code>LayoutShell</code> between the six modes; no mode builds its own copy. Drag the corner, type a size, or pick a preset. Words in the window are <span class="pg-sample">Sample</span> text.</p>
   <div class="pg-quote">Tim: "I want it Denice Orb placed in a Golden Left with the conversation as the main display on the right."</div>
 
   <div class="pg-tools" id="tools"></div>
@@ -76,7 +76,6 @@
   const openPick = Picker(t1, [[false, 'Conversation closed'], [true, 'Conversation open']], open, (v) => { open = v; draw(); }, 'Conversation');
   t2.append(h('label', { class: 'pg-check' }, [h('input', { type: 'checkbox', onchange: (e) => win.s.set({ labels: e.target.checked }) }), h('span', { text: 'Region labels' })]));
   Picker(t2, [['system', 'Page: system'], ['light', 'Page light'], ['dark', 'Page dark']], 'system', (v) => win.s.set({ display: { pageTheme: v } }), 'Page colours');
-  t2.append(h('label', { class: 'pg-check' }, [h('input', { type: 'checkbox', onchange: (e) => win.s.el.classList.toggle('dn-reduce-motion', e.target.checked) }), h('span', { text: 'Reduced motion' })]));
 
   const R = (r) => r ? r.x + ', ' + r.y + ', ' + r.width + ' × ' + r.height : '—';
   function table() {

@@ -12,7 +12,7 @@
 <div class="pg-band">
   <nav class="pg-nav" data-site-nav></nav>
   <h1>The browser display</h1>
-  <p class="pg-lede">The approved mock-up, rebuilt only from library components: <code>Panel</code> (strong) frame, three toolbar <code>IconButton</code>s, the address bar as the one <code>TextField</code> with a <code>SecurityIndicator</code>, a <code>ProgressLine</code>, the move-away <code>IconButton</code>, and the view slot the host draws the tab into. Drawn 1:1. Pages and addresses are <span class="pg-sample">Sample</span>.</p>
+  <p class="pg-lede">The approved mock-up, rebuilt only from library components: <code>Panel</code> (strong) frame, three toolbar <code>IconButton</code>s, the address bar as the one <code>TextField</code> with a <code>SecurityIndicator</code>, a <code>ProgressLine</code>, the move-away <code>IconButton</code>, and the view slot the host draws the tab into. Each drawing is shown whole, zoomed to fit the page. Pages and addresses are <span class="pg-sample">Sample</span>.</p>
   <div class="pg-quote">Tim: "Have the display enter and enter from the right of the screen and we are good." / "Okay that's good.  Give that to the agent."</div>
 
   <h2>Live</h2>
@@ -43,13 +43,14 @@
 <script>
 (function () {
   'use strict';
-  const { BrowserDisplay, h } = DeniceUI, { Picker, SampleBrowser, DictationSim, samplePage } = DesignPages;
+  const { BrowserDisplay, h } = DeniceUI, { Picker, SampleBrowser, DictationSim, samplePage, Fit } = DesignPages;
 
   // Live
   const live = document.getElementById('live');
   const edge = DeniceProposed.EdgeTab({ onClick: () => { d.set({ away: false }); edge.set({ shown: false }); } });
   const d = BrowserDisplay({ awayDistance: 0, onMoveAway: () => { d.set({ away: true }); edge.set({ shown: true }); } });
   live.append(d.el);
+  Fit(live);
   document.getElementById('liveport').append(edge.el);
   const sb = SampleBrowser(d);
   const tools = document.getElementById('tools');
@@ -59,7 +60,6 @@
       final: 'example.com/two', onDone: () => { d.set({ draft: null }); sb.go('https://example.com/two'); } });
   } }));
   Picker(tools, [['system', 'Page: system'], ['light', 'Page light'], ['dark', 'Page dark']], 'system', (v) => d.set({ pageTheme: v }));
-    tools.append(h('label', { class: 'pg-check' }, [h('input', { type: 'checkbox', onchange: (e) => live.classList.toggle('dn-reduce-motion', e.target.checked) }), h('span', { text: 'Reduced motion' })]));
 
   // States: each is one BrowserDisplay with fixed props
   const page = { title: 'Sample page', body: 'Sample text.', links: ['https://example.com/two'] };
@@ -82,6 +82,7 @@
     host.append(card);
     const b = BrowserDisplay(props);
     st.append(b.el);
+    Fit(st);
     if (props.content !== 'empty') samplePage(b.view, page, 'f');
   });
 
@@ -91,7 +92,7 @@
     h('p', { class: 'pg-small pg-soft', text: 'Out past the right edge, then back in from the right. With reduced motion it simply disappears and reappears.' }),
     h('div', { class: 'pg-demo' }, [st])]));
   const m = BrowserDisplay({ url: 'https://example.com/' });
-  st.append(m.el); samplePage(m.view, page, 'f');
+  st.append(m.el); Fit(st); samplePage(m.view, page, 'f');
   let away = false; setInterval(() => { away = !away; m.set({ away }); }, 1800);
 })();
 </script>
