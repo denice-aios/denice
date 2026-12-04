@@ -73,7 +73,9 @@
         (hearing === 'starting' ? ' stroke-dasharray="1.6 1.4"' : '') + '/></g>' +
         (hearing === 'muted' || hearing === 'off' ? '<line x1="9" y1="18.5" x2="15.5" y2="24" stroke-width="2.2"/>' : ''), '0 0 24 25');
     },
-    // ── Diagnostics (proposed: diagnostics.html). The plain display mark: stands in where a maker publishes no logo file. ──
+    // ── Diagnostics (proposed: diagnostics.html). The plain display mark: stands in for a logo whose maker opted out. ──
+    // The credits button: an "i" in a circle (information about the logos)
+    credits: () => svg('<circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/>'),
     display: () => svg('<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>'),
   };
 

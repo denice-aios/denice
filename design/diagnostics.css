@@ -29,3 +29,22 @@
 .dn-dg-head[data-density="golden"] .dn-dg-head-logo img, .dn-dg-head[data-density="golden"] .dn-dg-head-logo svg { width: 80px; height: 80px; }
 .dn-dg-head[data-density="golden"] .dn-dg-head-text b { font-size: var(--dn-text-xl); line-height: 32px; }
 .dn-dg-head[data-density="golden"] .dn-dg-head-text span { font-size: var(--dn-text-l); line-height: 24px; }
+
+/* ── Credits: the button at the window's bottom left, 8 from both edges; the panel slides up from the bottom edge ── */
+.dn-dg-credits-host { position: absolute; inset: 0; pointer-events: none; z-index: 60; font-family: var(--dn-font); color: var(--dn-text); }
+.dn-dg-credits-button { position: absolute; left: var(--dn-space-2); bottom: var(--dn-space-2); pointer-events: auto; }
+.dn-dg-credits { position: absolute; left: var(--dn-space-2); right: var(--dn-space-2); bottom: 0; max-height: 50%; overflow-y: auto;
+  padding: var(--dn-space-4) var(--dn-space-4) calc(var(--dn-size-small) + var(--dn-space-4));   /* clears the button (24 + 8 + 8) */ border-radius: var(--dn-radius-m) var(--dn-radius-m) 0 0;
+  transform: translateY(100%); visibility: hidden; pointer-events: auto;
+  transition: transform var(--dn-motion-region), visibility 0s linear var(--dn-motion-region); }
+/* Over the window: the scrim alone lets the orb and the speech show through, so the panel sits on the ground colour */
+.dn-dg-credits.dn-panel[data-emphasis="soft"] { background: linear-gradient(rgba(var(--dn-accent-rgb), .04), rgba(var(--dn-accent-rgb), .04)), var(--dn-ground); }
+.dn-dg-credits[data-open="true"] { transform: none; visibility: visible; transition: transform var(--dn-motion-region); }
+@media (prefers-reduced-motion: reduce) { .dn-dg-credits { transition: none; } }
+.dn-dg-credits-title { margin: 0; font-size: var(--dn-text-l); line-height: 24px; font-weight: 600; }
+.dn-dg-credits-oss { margin: var(--dn-space-1) 0 var(--dn-space-2); font-size: var(--dn-text-m); line-height: 20px; color: var(--dn-secondary); }
+.dn-dg-credits-list { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: var(--dn-space-2); }
+.dn-dg-credits-list li { display: grid; grid-template-columns: 56px minmax(0, 1fr); column-gap: var(--dn-space-3); align-items: center; }
+.dn-dg-credits-list li > span:last-child { display: flex; flex-direction: column; font-size: var(--dn-text-m); line-height: 20px; }
+.dn-dg-credits-list li > span:last-child > span { color: var(--dn-secondary); }
+.dn-dg-credits-logo img { width: 56px; height: 32px; display: block; object-fit: contain; }
