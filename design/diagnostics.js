@@ -16,22 +16,19 @@
   const UI = window.DeniceUI;
   const { h, Icons } = UI;
 
-  /** The words for a fact with no value (machine-facts.html, "How a missing value shows"). */
-  const MISSING = {
-    na: { word: 'Doesn’t apply on this system', tone: 'quiet' },
-    unavailable: { word: 'Not available on this machine', tone: 'quiet' },
-    wait: { word: 'Not known yet', tone: 'quiet' },
-    err: { word: 'Couldn’t read', tone: 'bad' },
-  };
+  /** A fact with no value shows as Unknown, with the reason in its tooltip and its accessible name; a fact that doesn't
+   *  apply isn't shown (machine-facts.html: "Decided by Tim, 2026-12-04: Unknown."). In the data: { unknown: reason }. */
+  const UNKNOWN = 'Unknown';
+  const NO_RECORD = 'not in the runner\u2019s record';
 
   /** Real readings from machines we have, so every value on a card agrees with the others. A fact the source didn't
-   *  record is written in the fact list's missing-value words, never made up. brand: the logo's key in BRANDS. */
+   *  record is Unknown with its reason, never made up. brand: the logo's key in BRANDS. */
   const OS = {
     macos: { brand: 'apple', name: 'macOS', major: 'macOS 26', release: 'Tahoe',
       full: '26.6.2 (25G83)', kernelLine: 'Darwin 25.6.0',
       source: 'Tim\u2019s Mac, read Dec 3, 2026 (sysctl, sw_vers, system_profiler)' },
     windows: { brand: 'windows', name: 'Windows', major: 'Windows Server',
-      release: '2022', full: '10.0.20348 \u00b7 UBR not read', kernelLine: 'NT 10.0.20348',
+      release: '2022', full: '10.0.20348', ubr: { unknown: NO_RECORD }, kernelLine: 'NT 10.0.20348',
       source: 'Windows GPU runner, run 46794589260, Dec 1, 2026, 8:35 PM (windows-host.json, dxdiag.xml)' },
     linux: { brand: 'ubuntu', name: 'Ubuntu', major: 'Ubuntu 24.04',
       release: 'Noble Numbat', full: '24.04.5 LTS', kernel: '6.17.0-1011-azure', kernelLine: 'Linux 6.17.0-1011-azure',
@@ -64,17 +61,17 @@
   const MAKER_BRAND = { Intel: 'intel', AMD: 'amd', Apple: 'apple', Qualcomm: 'qualcomm', Arm: 'arm' };
   /** The logo for a brand, or null when the maker is on the opt-out list (optOut: brand keys). */
   const logoFor = (key, optOut) => (key && BRANDS[key] && !(optOut || []).includes(key)) ? { src: BRANDS[key].src, caption: BRANDS[key].caption } : null;
-  /** The processors of the same three machines (machine-facts.html, "2. Processor"); v: the value, or missing: a MISSING id.
+  /** The processors of the same three machines (machine-facts.html, "2. Processor"); v: the value, or unknown: the reason; a fact that doesn't apply is left out.
    *  chip: the brand string with the maker and the words after the model taken off (raw: the whole string). */
   const CPU = {
     macos: { maker: 'Intel', chip: 'Core i9-9980HK', raw: 'Intel(R) Core(TM) i9-9980HK CPU @ 2.40GHz', arch: 'x64', runs: { v: 'native' },
       cores: { v: '8' }, threads: { v: '16' }, speed: { v: '2.4 GHz' },
       source: 'Tim\u2019s Mac, read Dec 3, 2026: machdep.cpu.brand_string, hw.physicalcpu 8, hw.logicalcpu 16, hw.cpufrequency 2400000000, uname -m x86_64' },
     windows: { maker: 'AMD', chip: 'EPYC 7V12', raw: 'AMD EPYC 7V12 64-Core Processor', arch: 'x64', runs: { v: 'native' },
-      cores: { missing: 'wait' }, threads: { v: '4' }, speed: { v: '2.4 GHz' },
+      cores: { unknown: NO_RECORD + ' (dxdiag\u2019s "4 CPUs" counts threads)' }, threads: { v: '4' }, speed: { v: '2.4 GHz' },
       source: 'Windows GPU runner, run 46794589260: windows-host.json (name, 64-bit), dxdiag.xml ("(4 CPUs), ~2.4GHz"), tests run as win-x64' },
-    linux: { maker: 'AMD', chip: 'EPYC 7V12', raw: 'AMD EPYC 7V12 64-Core Processor', arch: 'x64', runs: { missing: 'wait' },
-      cores: { v: '4' }, threads: { v: '4' }, speed: { missing: 'unavailable' },
+    linux: { maker: 'AMD', chip: 'EPYC 7V12', raw: 'AMD EPYC 7V12 64-Core Processor', arch: 'x64', runs: { unknown: NO_RECORD },
+      cores: { v: '4' }, threads: { v: '4' }, speed: { unknown: 'lscpu gives no MHz line in this virtual machine' },
       source: 'Linux GPU runner, run 47249040254: linux-host.txt (lscpu: x86_64, 4 CPUs, 4 cores, 1 thread per core, no MHz line)' },
   };
   // ─────────────────────────── HeadCard: the OS card and the CPU card ───────────────────────────
@@ -85,10 +82,12 @@
    *  golden (the OS card's A, decided by Tim 2026-12-03: "D, larger"): padding 16; logo 80, gap 16; line 1 32 at the
    *    larger size, then line 2 and line 3, 24 each (80 beside the logo, 112 tall).
    *  props: density 'compact' | 'golden', head { logo { src, caption } | null, title, sub, line2, line2Title, line3 (golden only) }.
+   *  line2 and line3: lists of pieces, each a string or { text, reason } (a fact that is Unknown: the reason is the
+   *  piece's tooltip and is read in the card's accessible name); drawn joined with " \u00b7 ".
    *  A logo must have its caption: it is the logo's accessible name and its hover text, and the card reads as the caption
    *  then the lines ("Intel, Core i9-9980HK, 8 cores, 16 threads, 2.4 GHz"). No logo (the maker opted out): the plain
    *  display mark stands in and the name is on line 1 instead.
-   *  A fact that wasn't read is left off the lines and named in the tooltip (line2Title) with its missing words. */
+   *  A fact with no value reads "Unknown" in its place; a fact that doesn't apply is left out. */
   function HeadCard(props) {
     const el = h('section', { class: 'dn-dg-head' });
     const c = { props: Object.assign({ density: 'compact', head: null }, props) };
@@ -98,11 +97,13 @@
       if (!d) return c;
       el.dataset.density = density;
       if (d.logo && !d.logo.caption) throw new Error('HeadCard: a logo needs its caption');
-      const words = (x) => (x || '').split(' \u00b7 ').filter(Boolean);
-      el.setAttribute('aria-label', [d.logo && d.logo.caption, [d.title, d.sub].filter(Boolean).join(' ')].concat(words(d.line2), density === 'golden' ? words(d.line3) : []).filter(Boolean).join(', '));
+      const said = (xs) => (xs || []).map((x) => (typeof x === 'string' ? x : x.text + ' (' + x.reason + ')'));
+      el.setAttribute('aria-label', [d.logo && d.logo.caption, [d.title, d.sub].filter(Boolean).join(' ')].concat(said(d.line2), density === 'golden' ? said(d.line3) : []).filter(Boolean).join(', '));
+      const drawn = (xs, title) => h('span', { title: title || null }, (xs || []).flatMap((x, i) => [i ? ' \u00b7 ' : '',
+        typeof x === 'string' ? x : h('span', { class: 'dn-dg-unknown', title: x.reason, text: x.text })]));
       const logo = d.logo ? h('img', { src: d.logo.src, alt: d.logo.caption, title: d.logo.caption }) : null;
-      const lines = [h('b', {}, [d.title, d.sub ? ' ' : '', d.sub ? h('sub', { text: d.sub }) : '']), h('span', { text: d.line2, title: d.line2Title || null })];
-      if (density === 'golden' && d.line3) lines.push(h('span', { text: d.line3 }));
+      const lines = [h('b', {}, [d.title, d.sub ? ' ' : '', d.sub ? h('sub', { text: d.sub }) : '']), drawn(d.line2, d.line2Title)];
+      if (density === 'golden' && d.line3 && d.line3.length) lines.push(drawn(d.line3));
       el.replaceChildren(
         h('span', { class: 'dn-dg-head-logo', 'aria-hidden': logo ? null : 'true', html: logo ? '' : Icons.display() }, [logo]),
         h('span', { class: 'dn-dg-head-text' }, lines));
@@ -113,25 +114,25 @@
   }
   /** The OS card's head: OS facts only (Tim: "that's the process data not the OS"). Line 1 is the OS and its version
    *  ("macOS 26"), so it stays with or without the logo. */
-  const osHead = (os, optOut) => ({ logo: logoFor(os.brand, optOut), title: os.major, sub: os.release, line2: os.full,
-    line2Title: os.full + (os.kernel ? ' \u00b7 kernel ' + os.kernel : ''), line3: os.kernelLine });
+  const osHead = (os, optOut) => ({ logo: logoFor(os.brand, optOut), title: os.major, sub: os.release,
+    line2: [os.full].concat(os.ubr ? [{ text: 'UBR ' + UNKNOWN, reason: 'UBR: ' + os.ubr.unknown }] : []),
+    line2Title: os.full + (os.kernel ? ' \u00b7 kernel ' + os.kernel : ''), line3: [os.kernelLine] });
   /** The CPU card's head: processor facts only (machine-facts.html, "2. Processor"). Line 1 the chip (the maker's name
    *  as the subscript only when its logo isn't shown: the logo carries it); line 2 cores, threads, speed; Golden adds line 3: the architecture, how Denice runs, and performance and
-   *  efficiency cores where the chip has them. A fact that wasn't read is left off the line and named in the tooltip with
-   *  its missing words (the lines have no room for the reason; the same as the OS card's kernel). */
+   *  efficiency cores where the chip has them. A fact with no value reads "Unknown" in its words ("Unknown cores"), its reason in the tooltip and
+   *  the accessible name; a fact that doesn't apply (no value and no reason) is left out. */
   function cpuHead(cpu, optOut) {
-    const facts = [['cores', 'Cores', (v) => v + ' cores'], ['threads', 'Threads', (v) => v + ' threads'], ['speed', 'Speed', (v) => v],
+    const facts = [['cores', 'Cores', (v) => v + ' cores'], ['threads', 'Threads', (v) => v + ' threads'], ['speed', 'Speed', (v) => (v === UNKNOWN ? v + ' speed' : v)],
       ['runs', 'How Denice runs', (v) => 'Denice runs ' + v], ['perf', 'Performance and efficiency cores', (v) => v]];
-    const say = {}, missing = [];
+    const say = {};
     for (const [k, label, fmt] of facts) {
       const x = cpu[k];
-      if (!x || (x.missing && x.missing === 'na')) say[k] = null;
-      else if (x.missing) { say[k] = null; missing.push(label + ': ' + MISSING[x.missing].word); } else say[k] = fmt(x.v);
+      say[k] = !x ? null : x.unknown ? { text: fmt(UNKNOWN), reason: label + ': ' + x.unknown } : fmt(x.v);
     }
-    const line = (...xs) => xs.filter(Boolean).join(' \u00b7 ');
+    const line = (...xs) => xs.filter(Boolean);
     const logo = logoFor(MAKER_BRAND[cpu.maker], optOut);
     return { logo, title: cpu.chip, sub: logo ? '' : cpu.maker, line2: line(say.cores, say.threads, say.speed),
-      line2Title: [cpu.raw].concat(missing).join('\n'), line3: line(cpu.arch, say.runs, say.perf) };
+      line2Title: cpu.raw, line3: line(cpu.arch, say.runs, say.perf) };
   }
 
   // ─────────────────────────── CardsView ───────────────────────────
@@ -269,5 +270,5 @@
     if (view.el.parentNode !== into) into.append(view.el);
   }
 
-  window.DeniceDiagnostics = { MISSING, OS, CPU, BRANDS, logoFor, HeadCard, osHead, cpuHead, CardsView, STEP_STATES, MOVES, COMMANDS, run, RunnerPanel, Credits, place };
+  window.DeniceDiagnostics = { UNKNOWN, OS, CPU, BRANDS, logoFor, HeadCard, osHead, cpuHead, CardsView, STEP_STATES, MOVES, COMMANDS, run, RunnerPanel, Credits, place };
 })();

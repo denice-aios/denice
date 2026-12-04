@@ -6,7 +6,7 @@
   padding: var(--dn-space-2); font-family: var(--dn-font); color: var(--dn-text); }
 .dn-dg-view[data-density="golden"] { gap: var(--dn-space-4); }
 /* Full: the Golden cards side by side, at least 352 wide each */
-.dn-dg-view[data-density="full"] { display: grid; grid-template-columns: repeat(auto-fill, minmax(352px, 1fr)); gap: var(--dn-space-4); align-content: start; }
+.dn-dg-view[data-density="full"] { display: grid; grid-template-columns: repeat(auto-fit, minmax(352px, 1fr)); gap: var(--dn-space-4); align-content: start; }
 /* In the right bar the view replaces the bar's design-pages note */
 .dn-panel:has(> .dn-dg-view) > .dn-rightbar-note { display: none; }
 
