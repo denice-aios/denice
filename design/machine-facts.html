@@ -1,0 +1,206 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Denice Machine facts</title>
+<link rel="stylesheet" href="components.css">
+<link rel="stylesheet" href="pages.css">
+<style>
+  /* page-only */
+  .mf-table { width: 100%; border-collapse: collapse; font-size: 13px; margin: 8px 0 24px; }
+  .mf-table th, .mf-table td { text-align: left; vertical-align: top; padding: 6px 8px; border-bottom: 1px solid rgba(115, 200, 250, .25); }
+  .mf-table th { font-weight: 600; }
+  .mf-table td:first-child { font-weight: 600; white-space: nowrap; }
+  .mf-have { color: #16a34a; font-weight: 700; }
+  .mf-gap { color: #b45309; font-weight: 700; }
+  .mf-na { opacity: .6; }
+  .mf-ruling { border: 2px solid #b45309; border-radius: 8px; padding: 8px 16px; margin: 16px 0; }
+  .mf-ruling h3 { margin-top: 4px; }
+</style>
+</head>
+<body>
+<div class="pg-band">
+  <nav class="pg-nav"><b>Denice design</b><a href="style-guide.html">Style guide</a><a href="layouts.html">Layouts</a><a href="display.html">Display</a><a href="components.html">Components</a><a href="conversation/conversation.html">Speech control</a><a href="machine-facts.html">Machine facts</a></nav>
+  <h1>Machine facts</h1>
+  <div class="pg-quote">Tim: "Give me the structure of what we can consestently get (and align to fit the same structure) across all OSs and chips and systems we currently know."</div>
+  <div class="pg-quote">Tim: "I WANT this to be factual not asperational.  Organize it how it can really be based on what we really have."</div>
+  <p class="pg-lede">The data behind the Diagnostics screen: one service, <code>IMachineFacts</code>, with the same answers on macOS, Windows and Linux. This page is the fact list only. How the Diagnostics screen looks is still to be designed.</p>
+
+  <div class="mf-ruling">
+    <h3>Needs your ruling</h3>
+    <p><b>1. This fact list.</b> Say yes to it as the contract the service is built from, or say what to change.</p>
+    <p><b>2. How a missing value shows.</b></p>
+    <ul>
+      <li><b>Full</b> (recommended): the value, or one of "Doesn't apply on this system", "Not available on this machine" (with the reason), "Not known yet" (with what it waits on), or "Couldn't read" (with the error; a bug signal that stands out and goes into crash reports).</li>
+      <li><b>Simple</b>: a value, or "unknown" with the reason. It's cheaper, but "doesn't apply" and "broken" look the same.</li>
+    </ul>
+  </div>
+
+  <h2>How it's built</h2>
+  <ul>
+    <li><b>Groups</b> follow the hardware standard (SMBIOS: machine, firmware, processor, memory, since 1995), the Linux version file (<code>/etc/os-release</code>), and the common naming most monitoring tools use (OpenTelemetry: <code>os.type</code>, <code>os.version</code>, <code>host.cpu.vendor.id</code>, <code>host.cpu.model.name</code>).</li>
+    <li><b>Every fact has three parts:</b> the raw text the system returned, the cleaned-up value, and where it came from.</li>
+    <li><b>When each fact is read:</b> fixed facts once at startup (OS, processor, machine); part facts when that part starts (graphics, displays, audio, encoder); moment values only when the screen asks (free memory, battery, current clock speed).</li>
+    <li><b>Things that come in more than one</b> (graphics cards, displays, audio devices, memory sticks) are lists.</li>
+    <li><b>Marks:</b> <span class="mf-have">have</span> means Denice reads it today; <span class="mf-gap">unavailable</span> means no supported call answers it; <span class="mf-na">—</span> means it doesn't apply on that system. Everything else is a supported call Denice doesn't make yet.</li>
+  </ul>
+
+  <h2>Always known on all three systems</h2>
+  <p>OS version, chip architecture, memory, processor name, Denice version, channel, whether Denice started through the loader and host, the .NET version, and the browser (CEF) version. "Started without the loader" is an answer, not an unknown.</p>
+
+  <h2>1. Operating system</h2>
+  <table class="mf-table">
+    <tr><th>Fact</th><th>macOS</th><th>Windows</th><th>Linux</th></tr>
+    <tr><td>Type</td><td><code>macos</code> <span class="mf-have">have</span></td><td><code>windows</code> <span class="mf-have">have</span></td><td><code>linux</code> <span class="mf-have">have</span></td></tr>
+    <tr><td>Brand</td><td>"macOS" (SystemVersion.plist)</td><td>"Windows 10" or "11", from the build number (11 = build 22000 and up). The registry's product name says "Windows 10" even on 11, so it can't be used.</td><td>os-release <code>NAME</code>: "Ubuntu", "Fedora Linux"</td></tr>
+    <tr><td>Distro ID and family</td><td class="mf-na">—</td><td class="mf-na">—</td><td>os-release <code>ID</code> + <code>ID_LIKE</code>: "ubuntu" / "debian"</td></tr>
+    <tr><td>Release name</td><td>"Tahoe": <span class="mf-gap">no system call gives it</span>; our own table by major version</td><td><code>DisplayVersion</code> "24H2" (registry)</td><td><code>VERSION_CODENAME</code> "noble". Optional: Fedora and Arch have none.</td></tr>
+    <tr><td>Version number</td><td><code>kern.osproductversion</code> "26.1"</td><td>10.0.26100 + <code>UBR</code> patch (registry) → "10.0.26100.4349"</td><td><code>VERSION_ID</code> "24.04". Arch (rolling) has none.</td></tr>
+    <tr><td>Build</td><td><code>kern.osversion</code> "25B78"</td><td><code>CurrentBuild</code> + <code>UBR</code></td><td><code>BUILD_ID</code> (rarely set)</td></tr>
+    <tr><td>Edition</td><td class="mf-na">—</td><td><code>EditionID</code> "Professional"</td><td><code>VARIANT_ID</code> (rarely set)</td></tr>
+    <tr><td>Kernel</td><td><code>kern.osrelease</code> "25.6.0" (Darwin)</td><td>same as the build (NT)</td><td><code>uname -r</code> "6.8.0-48-generic"</td></tr>
+    <tr><td>C library</td><td class="mf-na">—</td><td class="mf-na">—</td><td>glibc version call "2.39"; musl has no such call</td></tr>
+    <tr><td>Session</td><td class="mf-na">—</td><td>remote desktop yes/no</td><td><code>XDG_SESSION_TYPE</code> x11/wayland, <code>XDG_CURRENT_DESKTOP</code> "GNOME"</td></tr>
+  </table>
+
+  <h2>2. Processor</h2>
+  <table class="mf-table">
+    <tr><th>Fact</th><th>macOS</th><th>Windows</th><th>Linux</th></tr>
+    <tr><td>Machine architecture</td><td><code>hw.optional.arm64</code> → arm64, else x64</td><td><code>IsWow64Process2</code>, the machine's own type</td><td><code>uname -m</code></td></tr>
+    <tr><td>Denice's architecture</td><td><span class="mf-have">have</span> (runtime)</td><td><span class="mf-have">have</span></td><td><span class="mf-have">have</span></td></tr>
+    <tr><td>Manufacturer, raw</td><td>Intel Mac: "GenuineIntel". Apple chip: no vendor field; from the brand text.</td><td>Intel/AMD: CPUID. ARM: registry <code>VendorIdentifier</code> "Qualcomm Technologies Inc"</td><td>Intel/AMD: <code>/proc/cpuinfo</code> vendor_id. ARM: implementer code (0x41 Arm, 0x51 Qualcomm, 0x61 Apple, 0xC0 Ampere), named from our own table.</td></tr>
+    <tr><td>Manufacturer, cleaned</td><td colspan="3">Intel / AMD / Apple / Qualcomm / Arm / Ampere / Other (raw kept)</td></tr>
+    <tr><td>Chip</td><td><code>machdep.cpu.brand_string</code> "Apple M2 Pro"</td><td>registry <code>ProcessorNameString</code></td><td>Intel/AMD: cpuinfo "model name". ARM: <span class="mf-gap">often missing</span>; board model, else unavailable.</td></tr>
+    <tr><td>Family / model / stepping</td><td>Intel: CPUID. Apple chip: <code>hw.cpufamily</code></td><td>Intel/AMD: CPUID. ARM: registry <code>Identifier</code></td><td>Intel/AMD: CPUID. ARM: implementer / part / revision</td></tr>
+    <tr><td>Base speed</td><td>Intel Mac: <code>hw.cpufrequency</code>. Apple chip: <span class="mf-gap">unavailable</span>.</td><td>registry <code>~MHz</code></td><td><code>base_frequency</code>, only with the Intel or AMD frequency drivers. Often missing in virtual machines.</td></tr>
+    <tr><td>Top speed</td><td>Intel Mac: <code>hw.cpufrequency_max</code>. Apple chip: <span class="mf-gap">unavailable</span>.</td><td>SMBIOS processor "Max Speed" (Denice already reads this table)</td><td><code>cpuinfo_max_freq</code>. Often missing in virtual machines.</td></tr>
+    <tr><td>Current speed (moment)</td><td><span class="mf-gap">unavailable</span></td><td><code>CallNtPowerInformation</code> CurrentMhz (to be confirmed on a Windows machine)</td><td><code>scaling_cur_freq</code></td></tr>
+    <tr><td>Sockets</td><td><code>hw.packages</code></td><td>processor package count</td><td><code>physical_package_id</code></td></tr>
+    <tr><td>Physical cores</td><td><code>hw.physicalcpu</code></td><td>processor core count</td><td><code>core_id</code> count</td></tr>
+    <tr><td>Logical threads</td><td><code>hw.logicalcpu</code></td><td>same call</td><td><code>/sys/devices/system/cpu/online</code></td></tr>
+    <tr><td>Threads Denice may use</td><td colspan="3"><code>Environment.ProcessorCount</code>, which respects container limits (same on all three)</td></tr>
+    <tr><td>Performance / efficiency cores</td><td><code>hw.perflevel0/1.physicalcpu</code> (Apple chips)</td><td><code>EfficiencyClass</code> per core</td><td>Intel hybrid: <code>cpu_core</code> / <code>cpu_atom</code>. ARM: <code>cpu_capacity</code>. Else none.</td></tr>
+    <tr><td>Caches L1 / L2 / L3</td><td><code>hw.l1dcachesize</code>, <code>hw.l2cachesize</code> (Apple chips have no L3 key)</td><td>cache records per core</td><td><code>cpu0/cache/index*/size</code></td></tr>
+    <tr><td>Instruction sets</td><td colspan="3">.NET <code>IsSupported</code> checks (AVX2, AVX-512, NEON, SVE…), the same on all three</td></tr>
+  </table>
+
+  <h2>3. Memory</h2>
+  <table class="mf-table">
+    <tr><th>Fact</th><th>macOS</th><th>Windows</th><th>Linux</th></tr>
+    <tr><td>Installed</td><td><code>hw.memsize</code></td><td><code>GetPhysicallyInstalledSystemMemory</code></td><td><span class="mf-gap">unavailable</span>: the kernel reports only what it can use; the hardware table needs root</td></tr>
+    <tr><td>Usable by the system</td><td><code>hw.memsize</code></td><td><code>GlobalMemoryStatusEx</code> total</td><td><code>/proc/meminfo</code> MemTotal</td></tr>
+    <tr><td>Usable by Denice</td><td colspan="3">.NET GC memory info, which respects container limits (same on all three)</td></tr>
+    <tr><td>Free (moment)</td><td><code>host_statistics64</code></td><td><code>GlobalMemoryStatusEx</code> available</td><td>MemAvailable</td></tr>
+    <tr><td>Swap / page file</td><td><code>vm.swapusage</code></td><td>page-file total</td><td>SwapTotal</td></tr>
+    <tr><td>Shared with graphics</td><td>yes on Apple chips</td><td>no</td><td>no</td></tr>
+    <tr><td>Type (DDR5, LPDDR5)</td><td>only by running <code>system_profiler</code> (a separate program, about 1 second)</td><td>SMBIOS memory records</td><td><span class="mf-gap">unavailable</span> (needs root)</td></tr>
+    <tr><td>Speed</td><td>Apple chip: <span class="mf-gap">not reported</span></td><td>SMBIOS configured speed</td><td><span class="mf-gap">unavailable</span> (needs root)</td></tr>
+    <tr><td>Sticks / slots</td><td class="mf-na">— (soldered)</td><td>SMBIOS, per slot</td><td><span class="mf-gap">unavailable</span></td></tr>
+  </table>
+
+  <h2>4. Machine and firmware</h2>
+  <table class="mf-table">
+    <tr><th>Fact</th><th>macOS</th><th>Windows</th><th>Linux</th></tr>
+    <tr><td>Maker</td><td>"Apple" (IOKit platform device)</td><td>SMBIOS system "Manufacturer"</td><td><code>/sys/class/dmi/id/sys_vendor</code>. ARM boards: none.</td></tr>
+    <tr><td>Model ID</td><td><code>hw.model</code> "Mac14,10" <span class="mf-have">have</span></td><td>SMBIOS "Product Name" <span class="mf-have">have</span></td><td>DMI <code>product_name</code> <span class="mf-have">have</span>. ARM boards: <code>/proc/device-tree/model</code>.</td></tr>
+    <tr><td>Model name</td><td>"MacBook Pro" only from <code>system_profiler</code>; the full "(16-inch, 2023)" <span class="mf-gap">isn't stored on the Mac</span></td><td>the product name usually is the marketing name</td><td>same</td></tr>
+    <tr><td>Family</td><td class="mf-na">—</td><td>SMBIOS "Family"</td><td>DMI <code>product_family</code></td></tr>
+    <tr><td>Chassis (laptop, desktop)</td><td><span class="mf-gap">unavailable</span>; having a battery is the only sign</td><td>SMBIOS chassis record</td><td>DMI <code>chassis_type</code></td></tr>
+    <tr><td>Board</td><td class="mf-na">—</td><td>SMBIOS board record</td><td>DMI <code>board_vendor</code> / <code>board_name</code></td></tr>
+    <tr><td>Firmware version and date</td><td><code>system_profiler</code> only (to be confirmed on a Mac)</td><td>SMBIOS firmware record</td><td>DMI <code>bios_version</code> / <code>bios_date</code></td></tr>
+  </table>
+
+  <h2>5. Virtual machines and emulation</h2>
+  <table class="mf-table">
+    <tr><th>Fact</th><th>macOS</th><th>Windows</th><th>Linux</th></tr>
+    <tr><td>Running in a virtual machine</td><td><code>kern.hv_vmm_present</code></td><td>CPUID hypervisor bit plus SMBIOS maker. Caution: the bit is also set on real hardware when Windows security features turn Hyper-V on.</td><td>CPUID bit, <code>/sys/hypervisor</code>, DMI maker</td></tr>
+    <tr><td>Which hypervisor</td><td>model "VirtualMac2,1"</td><td>CPUID name: "Microsoft Hv", "VMwareVMware", "KVMKVMKVM"</td><td>same; ARM: DMI</td></tr>
+    <tr><td>Container</td><td class="mf-na">—</td><td class="mf-na">—</td><td><code>/.dockerenv</code>, <code>/run/.containerenv</code>, cgroups</td></tr>
+    <tr><td>Denice running emulated</td><td><code>sysctl.proc_translated</code> (Rosetta)</td><td>Denice's architecture ≠ the machine's (x64 on ARM)</td><td><span class="mf-gap">unavailable</span> (FEX and box64 have no standard sign)</td></tr>
+  </table>
+
+  <h2>6. Graphics cards (a list; one marked "in use by Denice")</h2>
+  <table class="mf-table">
+    <tr><th>Fact</th><th>macOS (Metal)</th><th>Windows (DXGI)</th><th>Linux (EGL / sysfs)</th></tr>
+    <tr><td>Name</td><td>Metal device name <span class="mf-have">have</span></td><td>adapter description <span class="mf-have">have</span></td><td><code>GL_RENDERER</code> (Denice already loads <code>glGetString</code>)</td></tr>
+    <tr><td>Vendor</td><td>Apple chip: Apple (no PCI ID). Intel Mac: IOKit vendor ID.</td><td>VendorId <span class="mf-have">have</span></td><td><code>/sys/class/drm/cardN/device/vendor</code>, <code>GL_VENDOR</code></td></tr>
+    <tr><td>Device ID</td><td>Apple chip: —</td><td>DeviceId <span class="mf-have">have</span></td><td>sysfs <code>device</code></td></tr>
+    <tr><td>Video memory</td><td>Apple chip: — (shared memory). Intel Mac: IOKit VRAM.</td><td><code>DedicatedVideoMemory</code> (in the record Denice already reads, not kept)</td><td>AMD: <code>mem_info_vram_total</code>. NVIDIA: CUDA/NVML. Intel: —</td></tr>
+    <tr><td>Graphics memory limit</td><td><code>recommendedMaxWorkingSetSize</code></td><td><code>SharedSystemMemory</code></td><td class="mf-na">—</td></tr>
+    <tr><td>Software drawing</td><td>Metal has no software device (in a VM: "Apple Paravirtual device")</td><td>Software flag <span class="mf-have">have</span></td><td><code>GL_RENDERER</code> "llvmpipe" / "softpipe"</td></tr>
+    <tr><td>Driver version</td><td class="mf-na">— (part of macOS)</td><td><code>CheckInterfaceSupport</code> driver version</td><td><code>GL_VERSION</code> "Mesa 24.0.5". NVIDIA: <code>/sys/module/nvidia/version</code></td></tr>
+    <tr><td>Graphics API level</td><td>Metal GPU family</td><td>Direct3D feature level</td><td>GL ES version</td></tr>
+  </table>
+
+  <h2>7. Displays (a list)</h2>
+  <table class="mf-table">
+    <tr><th>Fact</th><th>macOS</th><th>Windows</th><th>Linux (X11, the only display path Denice has)</th></tr>
+    <tr><td>Count, main display</td><td><code>NSScreen.screens</code></td><td><code>EnumDisplayMonitors</code></td><td>XRandR</td></tr>
+    <tr><td>Pixels</td><td>frame × scale</td><td>monitor rectangle</td><td>XRandR mode</td></tr>
+    <tr><td>Scale</td><td><code>backingScaleFactor</code> <span class="mf-have">have</span> (for our window)</td><td><code>GetDpiForMonitor</code> ÷ 96</td><td><span class="mf-gap">unavailable</span>: X11 has no standard; <code>Xft.dpi</code> and <code>GDK_SCALE</code> are app settings</td></tr>
+    <tr><td>Refresh rate</td><td><code>maximumFramesPerSecond</code></td><td><code>dmDisplayFrequency</code></td><td>XRandR mode rate</td></tr>
+    <tr><td>Name</td><td><code>localizedName</code></td><td>DisplayConfig friendly name</td><td>XRandR output + EDID name</td></tr>
+    <tr><td>HDR</td><td>extended-range value &gt; 1</td><td>DXGI output color space</td><td><span class="mf-gap">unavailable</span></td></tr>
+    <tr><td>Physical size</td><td><code>CGDisplayScreenSize</code></td><td>EDID</td><td>XRandR millimetres</td></tr>
+  </table>
+
+  <h2>8. Audio (default output and default input; input matters for dictation)</h2>
+  <table class="mf-table">
+    <tr><th>Fact</th><th>macOS</th><th>Windows</th><th>Linux</th></tr>
+    <tr><td>Device name</td><td>CoreAudio device name</td><td>device friendly name</td><td>Pulse default sink / source</td></tr>
+    <tr><td>Sample rate, channels</td><td>CoreAudio stream format</td><td><code>GetMixFormat</code> <span class="mf-have">have</span> (inside the audio redirect)</td><td>Pulse server info <span class="mf-have">have</span> (inside the audio redirect)</td></tr>
+    <tr><td>Sound server</td><td class="mf-na">— (CoreAudio)</td><td class="mf-na">— (WASAPI)</td><td>PulseAudio or PipeWire (server name)</td></tr>
+    <tr><td>No device</td><td>CI machines</td><td>CI machines</td><td>CI machines, or the server doesn't answer</td></tr>
+  </table>
+
+  <h2>9. Power</h2>
+  <table class="mf-table">
+    <tr><th>Fact</th><th>macOS</th><th>Windows</th><th>Linux</th></tr>
+    <tr><td>Battery present, on power cord, percent</td><td>IOPowerSources</td><td><code>GetSystemPowerStatus</code></td><td><code>/sys/class/power_supply</code></td></tr>
+    <tr><td>Low-power mode</td><td><code>lowPowerModeEnabled</code></td><td>battery saver flag</td><td><span class="mf-gap">unavailable</span> (no standard)</td></tr>
+    <tr><td>Heat state</td><td><code>thermalState</code></td><td><span class="mf-gap">unavailable</span></td><td><span class="mf-gap">unavailable</span></td></tr>
+  </table>
+
+  <h2>10. Storage (the volume that holds Denice's data folder)</h2>
+  <table class="mf-table">
+    <tr><th>Fact</th><th>macOS</th><th>Windows</th><th>Linux</th></tr>
+    <tr><td>File system, total and free space</td><td colspan="3">.NET <code>DriveInfo</code>, the same on all three ("apfs", "NTFS", "ext4")</td></tr>
+    <tr><td>Case sensitivity</td><td colspan="3"><span class="mf-have">have</span>, from <code>IPlatformFileSystem</code></td></tr>
+    <tr><td>SSD or spinning disk</td><td>IOKit "Medium Type"</td><td>storage query (seek penalty)</td><td><code>/sys/block/*/queue/rotational</code></td></tr>
+  </table>
+
+  <h2>11. Locale and rights</h2>
+  <table class="mf-table">
+    <tr><th>Fact</th><th>macOS</th><th>Windows</th><th>Linux</th></tr>
+    <tr><td>Language, region, 12- or 24-hour clock</td><td colspan="3">.NET culture, the same on all three</td></tr>
+    <tr><td>Time zone</td><td>IANA name</td><td>Windows name, converted to IANA by .NET</td><td>IANA name</td></tr>
+    <tr><td>Running as admin</td><td><code>geteuid</code></td><td>token elevation</td><td><code>geteuid</code></td></tr>
+  </table>
+
+  <h2>12. Denice itself</h2>
+  <table class="mf-table">
+    <tr><th>Fact</th><th colspan="3">Source (the same on all three)</th></tr>
+    <tr><td>Version, channel, runtime ID</td><td colspan="3"><span class="mf-have">have</span> (<code>IBuildInfo</code>)</td></tr>
+    <tr><td>Started through the loader and host, loader version</td><td colspan="3"><span class="mf-have">have</span> (the loader handshake)</td></tr>
+    <tr><td>Data folder, install root</td><td colspan="3"><span class="mf-have">have</span></td></tr>
+    <tr><td>Encoder name</td><td colspan="3"><span class="mf-have">have</span>, buried inside the recording pipeline today</td></tr>
+    <tr><td>.NET version</td><td colspan="3"><code>FrameworkDescription</code></td></tr>
+    <tr><td>Browser (CEF / Chromium) version</td><td colspan="3"><code>cef_version_info()</code> while running, beside the version the build pinned</td></tr>
+  </table>
+
+  <h2>Left out on purpose</h2>
+  <p>Serial numbers, hardware UUIDs, network MAC addresses, user name and machine name. They identify the person, and on Linux the serial and UUID need root anyway.</p>
+
+  <h2>The gaps</h2>
+  <ul>
+    <li><b>Clock speed on Apple chips:</b> no supported call reports base, top or current speed.</li>
+    <li><b>Memory type and speed:</b> unavailable on Linux without root. On Apple chips the type comes only from <code>system_profiler</code> and the speed isn't reported.</li>
+    <li><b>Linux on ARM:</b> often has no chip name; the manufacturer comes from a code we name ourselves.</li>
+    <li><b>macOS release name</b> ("Tahoe"): only from our own table.</li>
+    <li><b>Display scale and HDR on Linux X11:</b> no standard to read.</li>
+    <li><b>Not yet checked against real output:</b> the macOS firmware version source and the Windows current clock speed call.</li>
+  </ul>
+</div>
+</body>
+</html>
