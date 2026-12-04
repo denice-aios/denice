@@ -326,6 +326,9 @@
 
   // ─────────────────────────── VoiceControls ───────────────────────────
   /** VoiceControls: JARVIS MicControl. Order: health dot slot, level meter, mute, all audio (headset), speaker.
+   *  The health dot's slot is always reserved (10pt), shown or not, so nothing in the row shifts when the dot comes and
+   *  goes. Tim (2026-12-03): "BUT the space for the "error" must be reserved when not displayed.  WE do not want a jerky
+   *  screen from it coming on and off."
    *  props: level 0..1 (RMS), hearing 'listening'|'starting'|'not-listening'|'muted'|'off',
    *         saying 'silent'|'speaking'|'stopped'|'muted', health null | { text, bad },
    *         onMute, onAllAudio, onSpeaker, onHealth. */
@@ -383,7 +386,8 @@
 
   // ── Proposed: the ONE state table. Every mode passes the same input; no mode decides what a state shows. ──
   // input: { activity: 'idle'|'hearing'|'thinking'|'speaking'|'overlap'|'dictating', mic: 'listening'|'muted'|'off',
-  //          voiceOut: 'on'|'muted', field (dictation target name), error {text, bad}|null }
+  //          voiceOut: 'on'|'muted', field (dictation target name), error {text, bad}|null,
+  //          stopped (overlap only: her audio has stopped) }
   const CHIP = {
     idle: { light: 'rest', text: () => 'Listening' },
     hearing: { light: 'hearing', text: () => 'Hearing you' },
@@ -394,8 +398,10 @@
   };
   /** The orb state each written state shows (SPEC.md section 4.1): every written state is a sub-state of one orb state.
    *  Tim: "The orb on recognizes "listening" state ... regardless of the reason" (dictating is a sub-state of listening).
-   *  Errors have no orb state yet (open): the orb stays the plain sphere. Mute and mic off change nothing (jarvis.ts:89-90). */
+   *  Errors have no orb state yet (open): the orb stays the plain sphere. Mute and mic off change nothing (jarvis.ts:89-90).
+   *  The user interrupting (overlap) is speaking until her audio stops, then listening (decided by Tim, 2026-12-03). */
   const ORB = { idle: 'listening', hearing: 'listening', dictating: 'listening', thinking: 'thinking', speaking: 'speaking', overlap: 'speaking' };
+  const orbOf = (i) => i.activity === 'overlap' && i.stopped ? 'listening' : ORB[i.activity];
   function speechView(i) {
     const micOpen = i.mic === 'listening';
     let chip = null;
@@ -406,11 +412,11 @@
     const speaking = i.activity === 'speaking' || i.activity === 'overlap';
     return {
       chip,
-      orb: i.error ? null : ORB[i.activity],
+      orb: i.error ? null : orbOf(i),
       stop: speaking,   // Stop shows only while she is speaking (JARVIS StopControl: absent otherwise)
       voice: {
         hearing: i.mic === 'muted' ? 'muted' : i.mic === 'off' ? 'off' : 'listening',
-        saying: i.voiceOut === 'muted' ? 'muted' : i.activity === 'overlap' ? 'stopped' : speaking ? 'speaking' : 'silent',
+        saying: i.voiceOut === 'muted' ? 'muted' : i.activity === 'overlap' && i.stopped ? 'stopped' : speaking ? 'speaking' : 'silent',
         health: i.error ? { text: i.error.text, bad: !!i.error.bad } : null,
       },
     };
@@ -543,7 +549,7 @@
     if (top < sc.scrollTop + 8) sc.scrollTop = Math.max(0, top - 8);
   }
 
-  // ── The decided SpeechRegion (closed: the 112pt live window with the voice row on its bottom border, 136pt) ──
+  // ── The decided SpeechRegion (closed: the 124pt live window with the voice row on its bottom border, 136pt) ──
   /** SpeechRegion. props: transcript (Transcript props), view (speechView output), open bool (the full
    *  conversation is in the display), look 'bubbles'|'lines'|'sides', messageInput bool (decided: a box in the open conversation;
    *  shown only while open), input (TextField props), following bool (false = the user scrolled back: "Jump to
@@ -553,7 +559,7 @@
    *  into the display while open and back when closed (placeConversation). */
   /*  Choices-page props (proposed): messageInput false | true (open only) | 'always' (also closed: the region grows by
    *  the field and its gap, 36 + 8 = 44), names 'never' | 'open' | 'always' (the name and time line), box (closed
-   *  transcript box height, px; default the 96 token), squeeze (the meter narrows so the row fits 256), loadEarlier
+   *  transcript box height, px, the frame's outer height; default the 96 token), squeeze (the meter narrows so the row fits 256), loadEarlier
    *  (a "Load earlier" pill at the top of the open log), thinking (three-dot bubble), groupGap (ms; 0 = by speaker),
    *  toggleDisabled (null, or the reason the conversation button is greyed: it becomes the button's label). */
   function SpeechRegion(props) {

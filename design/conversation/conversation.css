@@ -225,6 +225,9 @@
 .dn-p-twrap[data-integrated="true"] > .dn-p-row > .dn-voice { margin-left: 0; }
 /* closed: the log keeps its full height above the upper half of the voice row (the box grows by that half) */
 .dn-p-twrap[data-integrated="true"] .dn-transcript { padding-bottom: calc(var(--dn-p-log-pad-y) + var(--dn-size-small) / 2); }
+/* the closed box (--dn-p-closed-box) is the frame's outer height: 124 = 4 + 104 (log) + 16 (4 + the row's upper half 12) */
+.dn-p-twrap[data-integrated="true"] .dn-transcript[data-look="bubbles"] .dn-transcript-scroll,
+.dn-p-twrap[data-integrated="true"] .dn-transcript[data-look="sides"] .dn-transcript-scroll { height: calc(var(--dn-p-closed-box) - 2 * var(--dn-p-log-pad-y) - var(--dn-size-small) / 2); }
 /* name and time in the bubble's top border */
 .dn-transcript[data-look="bubbles"] .dn-turn:has(> .dn-p-meta-in) { position: relative; margin-top: calc(var(--dn-p-turn-gap) + 8px); padding-top: calc(var(--dn-p-pad-y) + 4px); }
 .dn-p-meta-in { position: absolute; top: -8px; left: var(--dn-p-pad-x); height: 16px; margin: 0; padding: 0 var(--dn-space-2); align-items: center; font-size: 11px; line-height: 14px; }

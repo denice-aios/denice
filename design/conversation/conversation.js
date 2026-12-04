@@ -6,7 +6,7 @@
  *   PIcons.conversation, PIcons.stop        proposed icons (the first is JARVIS's Conversation tab icon)
  *   speechView(input)                       proposed ONE state table: state -> every part's props (JARVIS controlState.ts)
  *   StatusChip(props)                       proposed component: what Denice is doing, on the transcript's border
- *   SpeechRegion(props)                     the decided speech region (136pt closed: the 112pt live window, voice row on its border). Its
+ *   SpeechRegion(props)                     the decided speech region (136pt closed: the 124pt live window, voice row on its border). Its
  *                                           conversation part (chip, Transcript, Jump, message input) is ONE element,
  *                                           moved between the speech region and the display, never copied.
  *   conversationGeometry(mode, W, H, open)  proposed LayoutShell.compute input `conversation`: where things go when
@@ -37,22 +37,24 @@
   /** The mode opening the display uses from None. Decided (SPEC.md 3): Tim chose "Golden Left". One constant, one place. */
   const DISPLAY_MODE_FROM_NONE = 'goldenLeft';
   /** Tim's decided design (SPEC.md and CONVERSATION.md): Golden Left with the conversation as the main display; voice
-   *  controls, names and times, and the status label integrated into borders; closed live window 112pt (16 taller);
-   *  names and times when open; actions and dictation recorded as the border pill; no thinking bubble. Every page that
+   *  controls, names and times, and the status label integrated into borders; closed live window 124pt (the log 16 taller);
+   *  names and times when open; the message box in the open conversation; actions and dictation recorded as the border pill
+   *  (dictation after the final words); no thinking bubble; the orb keeps its place while open. Every page that
    *  draws the decided design gets it from here (ProposedWindow.showDecided). */
   const DECIDED = Object.freeze({ mode: 'goldenLeft', openMode: 'goldenLeft', integrated: true, extra: 16,
-    region: Object.freeze({ box: 112, names: 'open', actions: 'border', thinking: false, loadEarlier: true }) });
+    region: Object.freeze({ box: 124, names: 'open', actions: 'border', thinking: false, loadEarlier: true, messageInput: true }) });
   /** Same as LayoutShell.compute, plus `open`: the full conversation is the DISPLAY's content (the page is suspended).
    *  ONE rule for all six modes:
    *   1. a mode with no display (None) opens the display the normal way: the layout becomes `o.fromNone` (default
    *      DISPLAY_MODE_FROM_NONE) and the display enters from the right (LayoutShell's existing mode change);
-   *   2. the conversation part moves into the display; the speech region keeps only its voice row (24pt), so the 104pt
-   *      it gave up goes back to its neighbour through the same formulas: the orb's area (under-orb modes) or the
-   *      display (main-bottom modes). Nothing is covered and the display never gets smaller.
+   *   2. the conversation part moves into the display; the speech region keeps only its voice row (24pt; integrated:
+   *      nothing), and the height it gave up goes to its neighbour: the display (main-bottom modes). In under-orb modes
+   *      the orb keeps its closed place and size and the space under it stays empty (decided by Tim, 2026-12-03:
+   *      opening only changes what the display shows). Nothing is covered and the display never gets smaller.
    *  o.openMode (decided: 'goldenLeft'): the layout every mode moves to while the conversation is open; closing returns
    *  to `mode`. Tim: "I want it Denice Orb placed in a Golden Left with the conversation as the main display on the right."
    *  o (Choices page, proposed): extra = points the CLOSED speech region grows by (a message box always shown: 44; a
-   *  112pt live window: 16), taken from the same neighbour by the same rule; keepLive = the four lines stay under the
+   *  124pt live window: 16), taken from the same neighbour by the same rule; keepLive = the four lines stay under the
    *  orb while the conversation is open (the speech region keeps its closed height). */
   function conversationGeometry(mode, W, H, open, o) {
     o = o || {};
@@ -64,7 +66,12 @@
     // region keeps nothing (the row went with the conversation).
     const lift = o.integrated ? token('--dn-speech-gap') : 0;
     const closedH = g.speech.height + (o.extra || 0) - lift;
-    resizeSpeech(g, open && !o.keepLive ? (o.integrated ? 0 : token('--dn-size-small')) : closedH);
+    resizeSpeech(g, closedH);
+    if (open && !o.keepLive) {
+      const orb = g.orb, orbArea = g.orbArea;
+      resizeSpeech(g, o.integrated ? 0 : token('--dn-size-small'));
+      if (g.speechPlacement === 'under-orb') { g.orb = orb; g.orbArea = orbArea; }   // the orb keeps its place
+    }
     return g;
   }
   /** The one give-and-take rule: the speech region becomes `height` tall (still bottom-anchored); the difference goes
@@ -293,10 +300,17 @@
     { id: 'speaking', name: 'Denice speaking', input: { activity: 'speaking', mic: 'listening', voiceOut: 'on' }, turns: BASE.concat(ASK, REPLY),
       spoken: { turn: 4, word: 6 }, level: .005 },
     { id: 'bargein', name: 'User interrupts (barge-in)', input: { activity: 'overlap', mic: 'listening', voiceOut: 'on' },
-      turns: BASE.concat(ASK, REPLY, { id: 5, who: 'user', text: S('wait, one more thing'), final: false, at: at(22) }), spoken: { turn: 4, word: 9 }, level: .1 },
+      turns: BASE.concat(ASK, REPLY, { id: 5, who: 'user', text: S('wait, one more thing'), final: false, at: at(22) }), spoken: { turn: 4, word: 9 }, level: .1,
+      note: 'Until her audio stops: the orb stays speaking and the speaker shows her voice.' },
+    { id: 'bargeinStopped', name: 'User interrupts, after her audio stops', input: { activity: 'overlap', mic: 'listening', voiceOut: 'on', stopped: true },
+      turns: BASE.concat(ASK, REPLY, { id: 5, who: 'user', text: S('wait, one more thing'), final: false, at: at(22) }), spoken: { turn: 4, word: 9 }, level: .1,
+      note: 'Once her audio has stopped: the orb goes to listening and the speaker shows "stopped" (decided by Tim, 2026-12-03).' },
     { id: 'dictating', name: 'User dictating into a field', input: { activity: 'dictating', mic: 'listening', voiceOut: 'on', field: 'Address' },
-      turns: BASE.concat({ id: 6, who: 'user', text: '', final: true, at: at(22) }, A(7, 'Dictated into Address', '"example dot com"', 22, { attach: 6 })), level: .07,
-      note: 'The words go into the Address field (the field shows the listening mark and the interim words). The conversation records it as the border pill "Dictated into Address", waiting in a slim You bubble until you speak again; then it sits in the border of your next You bubble.' },
+      turns: BASE, level: .07,
+      note: 'The words go into the Address field (the field shows the listening mark and the interim words). The conversation is unchanged while you dictate; the status label says it (decided by Tim, 2026-12-03).' },
+    { id: 'dictated', name: 'After the dictation (final words)', input: { activity: 'idle', mic: 'listening', voiceOut: 'on' },
+      turns: BASE.concat({ id: 6, who: 'user', text: '', final: true, at: at(22) }, A(7, 'Dictated into Address', '"example dot com"', 22, { attach: 6 })), level: .01,
+      note: 'After the final words, the conversation records it as the border pill "Dictated into Address", waiting in a slim You bubble until you speak again; then it sits in the border of your next You bubble.' },
     { id: 'acted', name: 'Denice acted (actions recorded)', input: { activity: 'idle', mic: 'listening', voiceOut: 'on' },
       turns: BASE.concat(ASK, { id: 8, who: 'denice', text: S('Done. The four thirty is now tomorrow at the same time.'), final: true, at: at(21) },
         A(9, 'Opened your calendar', 'Calendar: today', 21), A(10, 'Moved the 4:30 meeting to tomorrow', 'Meeting: Sample meeting, 4:30', 21)), level: .01,
