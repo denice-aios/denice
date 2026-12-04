@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- The diagnostics script language (Tim, 2026-12-04: "Approve the language as proposed: Yes, approve"): a YAML
+       language whose every construct is a .NET expression-tree node. A script is read by Denice.Yaml (gate 1), checked
+       by gates 2-4 (Shape, Meaning, Rules), built into one expression tree and run interpreted on every system, on the
+       run's own thread. Every step moves through the six states of the one state model in Run/RunStates.cs. The
+       actions a script may call come from the one closed action list (Actions/ActionCatalogue.cs). It reaches the
+       screen and the recording only through the ports in Denice.Abstractions. -->
+  <PropertyGroup>
+    <RootNamespace>Denice.Scripting</RootNamespace>
+    <AssemblyName>Denice.Scripting</AssemblyName>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Denice.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../Denice.Abstractions/Denice.Abstractions.csproj" />
+    <ProjectReference Include="../Denice.Yaml/Denice.Yaml.csproj" />
+  </ItemGroup>
+
+</Project>
