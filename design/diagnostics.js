@@ -265,7 +265,7 @@
    *   border: the OS rides the border as the title; a bigger logo; the chip, then memory and the machine.
    *   disc:   no border title; the OS large on the left; the logo in an accent disc on the right.
    *   d:      (Tim: "like C but without the disks and on the left side") the maker's logo in colour, large, on the left;
-   *           line 1 C's first line with the OS's name as a subscript; line 2 the full version; line 3 chip and memory. */
+   *           line 1 C's first line with the OS's name as a subscript; line 2 the full version. OS only: chip and memory stay on the This machine card's rows. */
   function OsTile(props) {
     const el = h('section', { class: 'dn-dg-os' });
     const c = { props: Object.assign({ design: 'badge', os: OS.macos }, props) };
@@ -284,8 +284,7 @@
         lines[2] ? h('span', { class: 'dn-dg-os-title', 'aria-hidden': 'true', text: lines[2] }) : '',
         h('span', { class: 'dn-dg-os-logo', role: logo ? null : 'img', 'aria-label': logo ? null : os.name, 'data-held': String(D && !logo), html: logo ? '' : os.icon() }, [logo]),
         h('span', { class: 'dn-dg-os-text' }, D
-          ? [h('b', {}, [os.major + ' ', h('sub', { text: os.release })]), h('span', { text: lines[1], title: lines[1] + (os.kernel ? ' \u00b7 kernel ' + os.kernel : '') }),
-            h('span', { class: 'dn-dg-os-third', text: os.memory ? os.chip + d + os.memory : os.chip, title: os.memory ? null : 'Memory: Not known yet (not in the runner\u2019s record)' })]
+          ? [h('b', {}, [os.major + ' ', h('sub', { text: os.release })]), h('span', { text: lines[1], title: lines[1] + (os.kernel ? ' \u00b7 kernel ' + os.kernel : '') })]
           : [h('b', { text: lines[0] }), h('span', { text: lines[1] })]));
       return c;
     };

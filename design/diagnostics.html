@@ -267,8 +267,8 @@
     { id: 'badge', name: 'A. Badge, as JARVIS', what: '"THIS MACHINE" rides the border at the right; the logo sits in the 64 badge column; the OS and its release, then chip and memory.' },
     { id: 'border', name: 'B. OS on the border', what: 'The OS and its release ride the border as the title, at the left; a bigger logo (56); then chip, memory and the machine.' },
     { id: 'disc', name: 'C. Logo disc, no title', what: 'No border title; the OS large on the left, its release, chip and memory under it; the logo in an accent disc at the right.' },
-    { id: 'd', name: 'D. Colour logo left, full version', what: 'Like C with no disc: the maker\u2019s logo in colour, 56, on the left. Line 1 the OS and major version, its release name as a subscript; line 2 the full version (Mac: version and build; Windows: 10.0.build, and .UBR when read; Linux: VERSION, the kernel in the tooltip as it doesn\u2019t fit); line 3 chip and memory (chip only when memory wasn\u2019t read). Apple and Windows show the accent mark until their terms are settled (Open for Tim).',
-      rec: 'Why: it is the one you described, it is the only design whose lines all fit with the real values, it says the most in the same 80, and the colour logo and the full version answer "which OS, exactly" without opening the card.' },
+    { id: 'd', name: 'D. Colour logo left, full version', what: 'Like C with no disc: the maker\u2019s logo in colour, 56, on the left. Line 1 the OS and major version, its release name as a subscript; line 2 the full version (Mac: version and build; Windows: 10.0.build, and .UBR when read; Linux: VERSION, the kernel in the tooltip as it doesn\u2019t fit). OS only: chip and memory stay on the This machine card\u2019s rows. Same 80 tile as A to C, the two lines centred beside the 56 logo. Apple and Windows show the accent mark until their terms are settled (Open for Tim).',
+      rec: 'Why: it is the one you described, it shows the OS and nothing else, both lines fit with the real values, and the colour logo and the full version answer "which OS, exactly" without opening the card.' },
   ];
   let ans = {};
   try { ans = JSON.parse(localStorage.getItem(KEY) || '{}'); } catch (e) { ans = {}; }
@@ -278,7 +278,7 @@
   document.getElementById('osSources').innerHTML = [
     ['Mac', D.OS.macos.source, 'Its DisplayVersion-style release name is our own table (26 is Tahoe).'],
     ['Windows', D.OS.windows.source, 'The UBR (the fourth part of the version) and the display version (such as 21H2): not in the runner\u2019s record. Brand: the runner is Windows Server, which the fact list\u2019s "10 or 11 from the build" rule doesn\u2019t cover, so the OS\u2019s own caption is used (edition: Datacenter Azure Edition).'],
-    ['Linux', D.OS.linux.source, 'Memory: not in the runner\u2019s record, so line 3 shows the chip alone. The kernel is shown only in the tooltip: it doesn\u2019t fit on line 2.'],
+    ['Linux', D.OS.linux.source, 'Memory: not in the runner\u2019s record. The kernel is shown only in the tooltip: it doesn\u2019t fit on line 2.'],
     ['Linux, Tux fallback', 'The same Linux runner, drawn as if its distro had no logo of its own.', ''],
   ].map((r) => '<tr>' + r.map((x) => '<td>' + DeniceUI.esc(x) + '</td>').join('') + '</tr>').join('');
   const opts = DESIGNS.map((d) => {
