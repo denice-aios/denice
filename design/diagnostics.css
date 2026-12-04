@@ -100,3 +100,9 @@
   color: var(--dn-ground); --dn-logo-cut: var(--dn-accent); }
 .dn-dg-os[data-design="disc"] .dn-dg-os-logo svg { width: 32px; height: 32px; }
 .dn-dg-os[data-design="disc"] .dn-dg-os-text b { font-size: var(--dn-text-xl); line-height: 24px; }
+/* D: the maker's logo in colour, 56, on the left, no disc; three 20 lines (64 tall inside the 80 tile). */
+.dn-dg-os[data-design="d"] { grid-template-columns: 56px minmax(0, 1fr); }
+.dn-dg-os[data-design="d"] .dn-dg-os-logo img,
+.dn-dg-os[data-design="d"] .dn-dg-os-logo svg { width: 56px; height: 56px; display: block; object-fit: contain; }
+.dn-dg-os[data-design="d"] .dn-dg-os-text b { font-size: var(--dn-text-l); line-height: 24px; }
+.dn-dg-os[data-design="d"] .dn-dg-os-text sub { font-size: var(--dn-text-s); font-weight: 400; color: var(--dn-secondary); vertical-align: baseline; position: relative; top: 4px; }

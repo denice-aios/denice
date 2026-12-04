@@ -161,11 +161,23 @@
   }
 
   // ─────────────────────────── SAMPLE data (design pages only) ───────────────────────────
-  const OS = {   // the fact list's own examples (machine-facts.html, 1. Operating system)
-    macos: { icon: Icons.osMac, name: 'macOS', headline: 'macOS 26.1 Tahoe', version: 'macOS 26.1', release: 'Tahoe', chip: 'Apple M2 Pro', memory: '32 GB', machine: 'MacBook Pro' },
-    windows: { icon: Icons.osWindows, name: 'Windows', headline: 'Windows 11 24H2', version: 'Windows 11', release: '24H2', chip: 'Intel Core Ultra 7 155H', memory: '16 GB', machine: 'XPS 13 9340' },
-    linux: { icon: Icons.osLinux, name: 'Linux', headline: 'Ubuntu 24.04 noble', version: 'Ubuntu 24.04', release: 'noble', chip: 'AMD Ryzen 7 7840U', memory: '32 GB', machine: 'ThinkPad T14 Gen 4' },
+  /** Real readings from machines we have, so every value on a card agrees with the others. A fact the source didn't
+   *  record is written in the fact list's missing-value words, never made up. logo: the maker's own file in icons/os/
+   *  (null while the maker's terms are open: see diagnostics.html, "Logos"); icon: the icon-set mark used meanwhile. */
+  const OS = {
+    macos: { icon: Icons.osMac, logo: null, name: 'macOS', headline: 'macOS 26.6.2 Tahoe', version: 'macOS 26.6.2', major: 'macOS 26', release: 'Tahoe',
+      full: '26.6.2 (25G83)', chip: 'Intel Core i9-9980HK', memory: '64 GB', machine: 'MacBook Pro',
+      source: 'Tim\u2019s Mac, read Dec 3, 2026 (sysctl, sw_vers, system_profiler)' },
+    windows: { icon: Icons.osWindows, logo: null, name: 'Windows', headline: 'Windows Server 2022', version: 'Windows Server 2022', major: 'Windows Server',
+      release: '2022', full: '10.0.20348 \u00b7 UBR not read', chip: 'AMD EPYC 7V12', memory: '28 GB', machine: 'Virtual Machine',
+      source: 'Windows GPU runner, run 46794589260, Dec 1, 2026, 8:35 PM (windows-host.json, dxdiag.xml)' },
+    linux: { icon: Icons.osLinux, logo: 'icons/os/ubuntu-tag.svg', name: 'Ubuntu', headline: 'Ubuntu 24.04 Noble Numbat', version: 'Ubuntu 24.04', major: 'Ubuntu 24.04',
+      release: 'Noble Numbat', full: '24.04.5 LTS', kernel: '6.17.0-1011-azure', chip: 'AMD EPYC 7V12', memory: null, machine: 'Virtual Machine',
+      source: 'Linux GPU runner, run 47249040254, Dec 3, 2026, 8:06 PM (linux-host.txt, nvidia-smi.txt, Xorg99.log)' },
   };
+  /** The Tux fallback: a distro with no logo of its own. Drawn from the same Linux runner, as if its distro weren't on the list. */
+  const TUX = Object.assign({}, OS.linux, { logo: 'icons/os/tux.svg', name: 'Linux', major: 'Linux', release: 'distro not on the list',
+    full: 'kernel 6.17.0-1011-azure', source: 'the Linux runner\u2019s kernel, as if its distro had no logo' });
   const RUN = 'Sample run 1';
   const CAPABILITIES = [
     { id: 'graphics', name: 'Draws on the graphics card', step: 1 },
@@ -179,7 +191,7 @@
     { n: 4, kind: 'code', name: 'Record the window for 5 seconds', records: 'recording' },
   ];
   const WAIT = ['waiting', 'Waiting to start'];
-  const S1 = ['passed', 'Rendered 300 frames. Mean GPU render: 1.84 ms.'];
+  const S1 = ['passed', 'Drew frames on AMD Radeon Pro 5600M'];
   const SAYS = '“Sample: Record the window for five seconds.”';
   /** Each moment: every step's [state, stage], when it ended, and what is said to screen readers. */
   const MOMENTS = {
@@ -194,7 +206,7 @@
   const v = (label, value, golden) => ({ label, value, golden: !!golden });
   const miss = (label, state, reason, golden) => ({ label, missing: { state, reason }, golden: !!golden });
 
-  /** The six cards for one SAMPLE Mac (Apple M2 Pro, macOS 26.1) and one SAMPLE run, at a moment.
+  /** The six cards for Tim's Mac (OS.macos: real readings) and one SAMPLE run, at a moment.
    *  onStart / onStop: the run card's button. os: 'macos' | 'windows' | 'linux' (the This machine icon only). */
   function sample(momentId, o) {
     o = o || {};
@@ -222,26 +234,24 @@
         rows: steps.map((s) => ({ mark: s.state, name: s.n + '. ' + s.name, kind: s.kind, sub: s.stage, golden: true })) },
       { id: 'capabilities', title: 'Capabilities', icon: Icons.capabilities(), headline: capHead, layout: 'item', rows: caps },
       { id: 'machine', title: 'This machine', icon: os.icon(), headline: os.headline, rows: [
-        v('Chip', 'Apple M2 Pro', true), v('Memory', '32 GB', true), v('Machine', 'MacBook Pro (Mac14,10)', true),
-        v('Build', '25B78'), v('Kernel', 'Darwin 25.6.0'), v('Architecture', 'arm64'), v('Denice runs as', 'arm64'),
-        v('Cores', '12: 8 performance, 4 efficiency'), v('Threads for Denice', '12'),
-        miss('Clock speed', 'unavailable', 'no supported call reports it on Apple chips'),
-        v('Virtual machine', 'No'), v('Running emulated', 'No'),
+        v('Chip', 'Intel Core i9-9980HK', true), v('Memory', '64 GB', true), v('Machine', 'MacBook Pro (MacBookPro16,4)', true),
+        v('Build', '25G83'), v('Kernel', 'Darwin 25.6.0'), v('Architecture', 'x64'), v('Denice runs as', 'x64'),
+        v('Cores', '8'), v('Threads', '16'), miss('Performance cores', 'na', 'this chip has one kind of core'),
+        v('Clock speed', '2.4 GHz'), v('Virtual machine', 'No'), v('Running emulated', 'No'),
       ] },
-      { id: 'graphics', title: 'Graphics and display', icon: Icons.display(), headline: 'Apple M2 Pro · 2 displays', rows: [
-        v('Graphics card', 'Apple M2 Pro, in use by Denice', true), v('Main display', 'Built-in Liquid Retina XDR Display', true), v('Size', '3456 × 2234 at 2×', true),
-        v('Refresh rate', '120 Hz'), v('HDR', 'Yes'), v('Software drawing', 'No'), v('Graphics level', 'Metal 3'),
-        miss('Video memory', 'na', 'Apple chips share memory with graphics'),
-        v('Second display', 'LG HDR 4K · 3840 × 2160 at 1× · 60 Hz'),
+      { id: 'graphics', title: 'Graphics and display', icon: Icons.display(), headline: '2 graphics cards \u00b7 1 display', rows: [
+        v('Graphics cards', 'AMD Radeon Pro 5600M, Intel UHD Graphics 630', true), miss('In use by Denice', 'wait', 'waits on Denice opening its window', true),
+        v('Main display', 'Color LCD, built in, 3072 \u00d7 1920', true),
+        v('Video memory', 'AMD Radeon Pro 5600M: 8 GB'), v('Graphics level', 'Metal 3'),
+        miss('Refresh rate', 'wait', 'not read yet'), miss('Scale', 'wait', 'read for Denice\u2019s window when it opens'),
       ] },
-      { id: 'sound', title: 'Sound', icon: Icons.speaker('silent'), headline: 'MacBook Pro Speakers · MacBook Pro Microphone', rows: [
-        v('Speaker', 'MacBook Pro Speakers', true), v('Speaker format', '48 kHz · 2 channels', true), v('Microphone', 'MacBook Pro Microphone', true),
-        miss('Microphone format', 'wait', 'waits on the microphone starting'),
-        miss('Sound server', 'na', 'CoreAudio is part of macOS'),
+      { id: 'sound', title: 'Sound', icon: Icons.speaker('silent'), headline: 'MacBook Pro Speakers \u00b7 MacBook Pro Microphone', rows: [
+        v('Speaker', 'MacBook Pro Speakers', true), v('Speaker format', '48 kHz \u00b7 2 channels', true), v('Microphone', 'MacBook Pro Microphone', true),
+        v('Microphone format', '48 kHz \u00b7 1 channel'), miss('Sound server', 'na', 'CoreAudio is part of macOS'),
       ] },
-      { id: 'denice', title: 'Denice', icon: Icons.denice(), headline: '0.1.42 · internal', rows: [
-        v('Version', '0.1.42-internal+3f9c2a1', true), v('Channel', 'internal', true), v('Started through', 'The loader and host · loader 0.1.7', true),
-        v('.NET', '10.0.1'), v('Browser', 'CEF 156.0.15 · Chromium 156'), v('Runtime ID', 'osx-arm64'), v('Encoder', 'VideoToolbox H.264'),
+      { id: 'denice', title: 'Denice', icon: Icons.denice(), headline: '0.1.109256010 \u00b7 fast', rows: [
+        v('Version', '0.1.109256010-internal+b4f509b', true), v('Channel', 'fast', true), miss('Started through', 'wait', 'waits on the loader handshake', true),
+        miss('.NET', 'wait', 'read while running'), v('Browser', 'CEF 156.0.15 (pinned)'), v('Runtime ID', 'osx-x64'), miss('Encoder', 'wait', 'waits on the recorder starting'),
       ] },
     ];
   }
@@ -253,22 +263,30 @@
    *  props: design 'badge' | 'border' | 'disc', os (an OS entry: icon, version, release, chip, memory, machine).
    *   badge:  JARVIS's layout. "THIS MACHINE" on the border; the logo in the badge column; the OS, then chip and memory.
    *   border: the OS rides the border as the title; a bigger logo; the chip, then memory and the machine.
-   *   disc:   no border title; the OS large on the left; the logo in an accent disc on the right. */
+   *   disc:   no border title; the OS large on the left; the logo in an accent disc on the right.
+   *   d:      (Tim: "like C but without the disks and on the left side") the maker's logo in colour, large, on the left;
+   *           line 1 C's first line with the OS's name as a subscript; line 2 the full version; line 3 chip and memory. */
   function OsTile(props) {
     const el = h('section', { class: 'dn-dg-os' });
     const c = { props: Object.assign({ design: 'badge', os: OS.macos }, props) };
     c.set = (p) => {
       Object.assign(c.props, p);
       const { design, os } = c.props, d = ' \u00b7 ';
-      const lines = { badge: [os.version + d + os.release, os.chip + d + os.memory, 'This machine'],
-        border: [os.chip, os.memory + d + os.machine, os.version + ' ' + os.release],
-        disc: [os.version, os.release + d + os.chip + d + os.memory, ''] }[design];
+      const mem = os.memory || 'memory not known yet';
+      const lines = { badge: [os.version + d + os.release, os.chip + d + mem, 'This machine'],
+        border: [os.chip, mem + d + os.machine, os.version + ' ' + os.release],
+        disc: [os.version, os.release + d + os.chip + d + mem, ''], d: [os.major, os.full, ''] }[design];
       el.dataset.design = design;
-      el.setAttribute('aria-label', 'This machine: ' + os.version + ' ' + os.release + ', ' + os.chip + ', ' + os.memory);
+      el.setAttribute('aria-label', 'This machine: ' + os.version + ' ' + os.release + ', ' + os.chip + (os.memory ? ', ' + os.memory : ''));
+      const D = design === 'd';
+      const logo = D && os.logo ? h('img', { src: os.logo, alt: os.name }) : null;
       el.replaceChildren(
         lines[2] ? h('span', { class: 'dn-dg-os-title', 'aria-hidden': 'true', text: lines[2] }) : '',
-        h('span', { class: 'dn-dg-os-logo', role: 'img', 'aria-label': os.name, html: os.icon() }),
-        h('span', { class: 'dn-dg-os-text' }, [h('b', { text: lines[0] }), h('span', { text: lines[1] })]));
+        h('span', { class: 'dn-dg-os-logo', role: logo ? null : 'img', 'aria-label': logo ? null : os.name, 'data-held': String(D && !logo), html: logo ? '' : os.icon() }, [logo]),
+        h('span', { class: 'dn-dg-os-text' }, D
+          ? [h('b', {}, [os.major + ' ', h('sub', { text: os.release })]), h('span', { text: lines[1], title: lines[1] + (os.kernel ? ' \u00b7 kernel ' + os.kernel : '') }),
+            h('span', { class: 'dn-dg-os-third', text: os.memory ? os.chip + d + os.memory : os.chip, title: os.memory ? null : 'Memory: Not known yet (not in the runner\u2019s record)' })]
+          : [h('b', { text: lines[0] }), h('span', { text: lines[1] })]));
       return c;
     };
     c.el = el; c.set({});
@@ -282,5 +300,5 @@
     if (view.el.parentNode !== into) into.append(view.el);
   }
 
-  window.DeniceDiagnostics = { STEP_STATES, TRANSITIONS, KINDS, MISSING, MOMENTS, STEPS, CAPABILITIES, OS, RUN, runOf, stateOf, DiagnosticsCard, DiagnosticsView, OsTile, sample, place };
+  window.DeniceDiagnostics = { STEP_STATES, TRANSITIONS, KINDS, MISSING, MOMENTS, STEPS, CAPABILITIES, OS, RUN, runOf, stateOf, DiagnosticsCard, DiagnosticsView, OsTile, TUX, sample, place };
 })();
