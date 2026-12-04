@@ -28,7 +28,7 @@ public sealed class LinuxSystemTests
     [InlineData(false)]
     [InlineData(true)]
     public void AnUnreadableDmiProductNameIsNoModel(bool denied) =>
-        Model(builder => builder.OnFileSystem().Handle(DmiProductName.Path, (operation, passThrough) => operation switch
+        Model(builder => builder.OnFileSystem().Handle(LinuxSystem.ProductNamePath, (operation, passThrough) => operation switch
         {
             FileSystemOperation.Exists => true,
             FileSystemOperation.ReadAllText when denied => throw new UnauthorizedAccessException("Permission denied."),
@@ -38,7 +38,7 @@ public sealed class LinuxSystemTests
 
     // The DMI file exists with the given text.
     private static Action<SystemServicesBuilder> DmiFile(string text) =>
-        builder => builder.OnFileSystem().Handle(DmiProductName.Path, (operation, passThrough) => operation switch
+        builder => builder.OnFileSystem().Handle(LinuxSystem.ProductNamePath, (operation, passThrough) => operation switch
         {
             FileSystemOperation.Exists => true,
             FileSystemOperation.ReadAllText => text,
@@ -49,7 +49,7 @@ public sealed class LinuxSystemTests
     {
         SystemServicesBuilder builder = SystemServicesBuilder.Fake();
         arrange(builder);
-        IPlatformSystem system = LinuxSystem.Create(new DmiProductName(builder.Build().FileSystem.GetFileReader()));
+        IPlatformSystem system = LinuxSystem.Create(new SystemFiles(builder.Build().FileSystem.GetFileReader()));
         return system.GetMachineModel();
     }
 }
