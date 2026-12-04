@@ -188,9 +188,8 @@ internal static class ScreenSlice
 
     private static async Task StepThroughAsync(DevToolsSession session, TimeProvider clock, Action<string> stage, List<JsonNode> states, CancellationToken stop)
     {
-        JsonNode none = await WaitForScreenAsync(session, clock, stop).ConfigureAwait(false);
-        states.Add(none);
-        stage("None: " + none.ToJsonString());
+        JsonNode ready = await WaitForScreenAsync(session, clock, stop).ConfigureAwait(false);
+        stage("ready: " + ready.ToJsonString());
         long waits = clock.GetTimestamp();
         for (int wait = 0; wait < 20; wait++)
         {
@@ -198,7 +197,7 @@ internal static class ScreenSlice
         }
 
         stage(string.Create(CultureInfo.InvariantCulture, $"timer: 20 waits of 1 ms took {clock.GetElapsedTime(waits).TotalMilliseconds:F1} ms"));
-        if ((bool)none["reduce"]!)
+        if ((bool)ready["reduce"]!)
         {
             // The OS asks for reduced motion, under which the design jumps (SPEC 6). The recording is the designed motion,
             // so the page is shown no motion preference.
@@ -211,6 +210,12 @@ internal static class ScreenSlice
         long warming = clock.GetTimestamp();
         string warm = await WaitForWarmAsync(session, clock, stop).ConfigureAwait(false);
         stage(string.Create(CultureInfo.InvariantCulture, $"warm-up {warm} after {clock.GetElapsedTime(warming).TotalMilliseconds:F0} ms"));
+
+        // The start state is read once the hidden warm-up is over: while it runs, the display is mid-slide inside its
+        // hidden region, so reading earlier sees a display that is not away (run 47226329688 on Linux: "warm":"running").
+        JsonNode none = await ReadStateAsync(session).ConfigureAwait(false);
+        states.Add(none);
+        stage("None: " + none.ToJsonString());
 
         // Chromium's own trace of both moves, summarized into the log: where its threads spent the time between frames, and
         // how many of the frames the host asked for reached each step of Chromium's frame pipeline, up to the capture
