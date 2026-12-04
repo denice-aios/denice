@@ -1,6 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System.Text.Json.Serialization;
+using Denice.Abstractions.Contracts;
 using Denice.Engine.Diagnostics;
 
 namespace Denice.Engine.Messages;

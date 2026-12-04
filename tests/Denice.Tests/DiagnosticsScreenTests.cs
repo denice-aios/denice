@@ -3,6 +3,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
+using Denice.Abstractions.Contracts;
 using Denice.Engine;
 using Denice.Engine.Diagnostics;
 using Denice.Engine.Messages;

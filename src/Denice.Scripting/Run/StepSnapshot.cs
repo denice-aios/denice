@@ -1,5 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using Denice.Abstractions.Contracts;
+
 namespace Denice.Scripting.Run;
 
 /// <summary>

@@ -1,5 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using Denice.Abstractions.Contracts;
+
 namespace Denice.Engine.Diagnostics;
 
 /// <summary>What the Diagnostics display holds: whether it is open, and the cards shown so far, which stay.</summary>

@@ -1,5 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using Denice.Abstractions.Contracts;
+
 namespace Denice.Engine.Diagnostics;
 
 /// <summary>One step of a diagnostics run, as the runner panel lists it.</summary>

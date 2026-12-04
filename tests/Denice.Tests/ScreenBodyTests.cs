@@ -2,6 +2,7 @@
 
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
+using Denice.Abstractions.Contracts;
 using Denice.Engine.Diagnostics;
 using Denice.Engine.Messages;
 using FluentAssertions;

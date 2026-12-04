@@ -1,5 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using Denice.Abstractions.Contracts;
+
 namespace Denice.Scripting.Run;
 
 /// <summary>One step of one run on one turn: its state moves through the six-state model, never back.</summary>

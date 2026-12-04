@@ -8,7 +8,6 @@ using Denice.Engine;
 using Denice.Engine.Diagnostics;
 using Denice.Engine.Messages;
 using Xunit;
-using DiagnosticsCard = Denice.Engine.Diagnostics.DiagnosticsCard;
 
 namespace Denice.CrossPlatform.Tests;
 

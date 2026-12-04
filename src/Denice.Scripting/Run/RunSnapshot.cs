@@ -1,6 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System.Collections.Immutable;
+using Denice.Abstractions.Contracts;
 
 namespace Denice.Scripting.Run;
 

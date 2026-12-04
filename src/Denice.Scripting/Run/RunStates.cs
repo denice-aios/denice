@@ -3,6 +3,7 @@
 using System;
 using System.Collections.Frozen;
 using System.Collections.Generic;
+using Denice.Abstractions.Contracts;
 
 namespace Denice.Scripting.Run;
 

@@ -3,6 +3,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using Denice.Abstractions.Contracts;
 using Denice.Scripting.Run;
 using FluentAssertions;
 using Xunit;

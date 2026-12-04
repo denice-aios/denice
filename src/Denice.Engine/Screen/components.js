@@ -693,7 +693,7 @@
       line2: pieces(piece(cpu.cores, 'Cores', (v) => v + ' cores'), piece(cpu.threads, 'Threads', (v) => v + ' threads')),
       line2Title: typeof model === 'string' ? model : null, line3: pieces(piece(cpu.architecture, 'Architecture')) };
   }
-  /** Each card's head from the facts, by card (Diagnostics/DiagnosticsCard.cs gives the wire names). */
+  /** Each card's head from the facts, by card (Denice.Abstractions/Contracts/DiagnosticsCard.cs gives the wire names, in camelCase). */
   const HEADS = Object.freeze({ os: (facts) => osHead(facts.os), cpu: (facts) => cpuHead(facts.cpu) });
 
   /** A piece as it is read aloud: its text, and an unknown one's reason after it. */
@@ -767,7 +767,7 @@
   }
 
   // ─────────────────────────── RunnerPanel ───────────────────────────
-  /** The words each state is written in (Diagnostics/StepState.cs gives the wire names). */
+  /** The words each state is written in (Denice.Abstractions/Contracts/StepState.cs gives the wire names, in camelCase). */
   const STATE_WORDS = Object.freeze({ waiting: 'Waiting', running: 'Running', passed: 'Passed', failed: 'Failed', stopped: 'Stopped', skipped: 'Skipped' });
   /** A state, written in its colour: one look everywhere a state shows. */
   const stateWord = (state) => h('b', { class: 'dn-dg-st', 'data-state': state, text: STATE_WORDS[state] });
