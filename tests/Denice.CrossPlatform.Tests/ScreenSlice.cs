@@ -197,7 +197,7 @@ internal static class ScreenSlice
         ArgumentNullException.ThrowIfNull(seen);
         services.Console.WriteLine(statistics);
         services.Console.WriteLine("Recording artifact: " + recording);
-        Assert.Null(recordingError);
+        RecordingAssert.NoError(recordingError);
         Assert.True(services.FileSystem.GetFileReader().ReadAllBytes(recording).Length > 1024, "The finalized recording must contain encoded frame data.");
         BootRecording.AssertMarkShown(decoder, recording, seen.Window, services.Console.WriteLine);
         BootRecording.AssertSoundAtJitterAndOpen(decoder, recording, seen.JitterSeconds, services.Console.WriteLine);

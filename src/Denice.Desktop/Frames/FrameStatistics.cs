@@ -1,14 +1,15 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System.Globalization;
+using Denice.Desktop.Audio;
 using SkiaSharp;
 
 namespace Denice.Desktop.Frames;
 
 /// <summary>
 /// The desktop run's frame and recording counters, and the one sentence that reports them on every OS. After a run with
-/// frames a second sentence gives each second of the run's frame clock (the browser frames asked for and imported, and the
-/// frames rendered, captured and dropped), and the recording's drop trace follows, one line per run of dropped frames, so a
+/// frames a second sentence gives each second of the run's frame clock (the browser frames asked for and imported, the frames
+/// rendered, captured and dropped, and the milliseconds of browser audio that reached the recording), and the recording's drop trace follows, one line per run of dropped frames, so a
 /// video that froze or a page that painted rarely shows when and where its frames stopped.
 /// </summary>
 internal sealed class FrameStatistics
@@ -18,6 +19,7 @@ internal sealed class FrameStatistics
     private const int Rendered = 2;
     private const int Captured = 3;
     private const int Dropped = 4;
+    private const int AudioArrived = 5;
     private readonly Lock _seconds = new();
     private readonly List<long[]> _perSecond = [];
 
@@ -101,6 +103,14 @@ internal sealed class FrameStatistics
         Count(at, Dropped, dropped);
     }
 
+    /// <summary>
+    /// Counts the browser audio sample frames that reached the recording's thread at that time of the run's frame clock: the
+    /// recording's audio track can only advance as they arrive, and a muxer that interleaves holds video back until it does.
+    /// </summary>
+    /// <param name="at">The frame clock's elapsed time.</param>
+    /// <param name="sampleFrames">The sample frames that arrived.</param>
+    internal void AudioArrivedAt(TimeSpan at, int sampleFrames) => Count(at, AudioArrived, sampleFrames);
+
     /// <summary>Reports the counters and mean timings, then each second's counts and the drop trace when there are any.</summary>
     /// <param name="audioError">The browser audio failure, if any.</param>
     /// <returns>The report.</returns>
@@ -113,8 +123,8 @@ internal sealed class FrameStatistics
         {
             perSecond = _perSecond.Count == 0
                 ? string.Empty
-                : " Each second (browser frames asked/imported; frames rendered/captured/dropped): "
-                    + string.Join("; ", _perSecond.Select((counts, second) => string.Create(CultureInfo.InvariantCulture, $"{second}s {counts[Asked]}/{counts[Imported]} {counts[Rendered]}/{counts[Captured]}/{counts[Dropped]}")))
+                : " Each second (browser frames asked/imported; frames rendered/captured/dropped; audio arrived): "
+                    + string.Join("; ", _perSecond.Select((counts, second) => string.Create(CultureInfo.InvariantCulture, $"{second}s {counts[Asked]}/{counts[Imported]} {counts[Rendered]}/{counts[Captured]}/{counts[Dropped]} {counts[AudioArrived] * 1000 / MixerCore.SampleRate}ms")))
                     + ".";
         }
 
@@ -133,7 +143,7 @@ internal sealed class FrameStatistics
         {
             while (_perSecond.Count <= second)
             {
-                _perSecond.Add(new long[Dropped + 1]);
+                _perSecond.Add(new long[AudioArrived + 1]);
             }
 
             _perSecond[second][counter] += count;

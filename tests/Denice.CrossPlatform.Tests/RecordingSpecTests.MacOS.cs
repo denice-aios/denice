@@ -65,7 +65,7 @@ public sealed class RecordingSpecTests : IDisposable
             Assert.Equal(1, pipeline.AcceptedFrames);
             Assert.InRange(pipeline.EncodedFrames, 1, 9);
             FinishWithDrainTrace(pipeline);
-            Assert.Null(pipeline.RecordingError);
+            RecordingAssert.NoError(pipeline.RecordingError);
             Assert.Equal(601, pipeline.EncodedFrames);
             Assert.Equal(1, pipeline.AcceptedFrames);
         }
@@ -134,7 +134,7 @@ public sealed class RecordingSpecTests : IDisposable
             _output.WriteLine($"Submitted {totalFrames} frames; accepted {pipeline.AcceptedFrames}; encoded {pipeline.EncodedFrames}; dropped {pipeline.DroppedFrames}; elapsed {_services.Clock.GetElapsedTime(started).TotalMilliseconds:F2} ms at {width}x{height}.");
             pipeline.StopIntake();
             FinishWithDrainTrace(pipeline);
-            Assert.Null(pipeline.RecordingError);
+            RecordingAssert.NoError(pipeline.RecordingError);
         }
         finally
         {

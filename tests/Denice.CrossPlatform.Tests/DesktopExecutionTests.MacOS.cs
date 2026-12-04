@@ -251,7 +251,7 @@ public sealed class DesktopExecutionTests(ITestOutputHelper output)
         FixtureChildProcess.Stage(services, "desktop run");
         int exit = desktop.Run(FixedApplicationSession.Create(new Uri("data:text/html," + Uri.EscapeDataString(html))), QuietStartup.Create(services.Clock), recording, 2, RunControl.Create(), services.Clock, cache, 0, TimeSpan.FromSeconds(10));
         Assert.Equal(0, exit);
-        Assert.Null(desktop.LastRecordingError);
+        RecordingAssert.NoError(desktop.LastRecordingError);
         Assert.True(services.FileSystem.GetFileReader().ReadAllBytes(recording).Length > 1024, "The finalized recording must contain encoded frame data.");
         services.Console.WriteLine(desktop.LastFrameStatistics);
         services.Console.WriteLine("Recording artifact: " + recording);
@@ -301,7 +301,7 @@ public sealed class DesktopExecutionTests(ITestOutputHelper output)
         }
 
         Assert.Equal(0, exit);
-        Assert.Null(desktop.LastRecordingError);
+        RecordingAssert.NoError(desktop.LastRecordingError);
         Assert.Null(desktop.LastAudioError);
         Assert.True(session.Stopped.IsCompleted, "The desktop must stop the session before it closes.");
         Assert.True(services.FileSystem.GetFileReader().ReadAllBytes(recording).Length > 1024, "The finalized recording must contain encoded frame data.");

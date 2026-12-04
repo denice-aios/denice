@@ -179,7 +179,7 @@ public sealed partial class DesktopGpuTests
         pipeline.Finish();
         _output.WriteLine("Hardware H.264 encoder: " + pipeline.EncoderName);
         _output.WriteLine($"Captured {pipeline.AcceptedFrames} of 60 GPU frames and encoded {pipeline.EncodedFrames}, dropped {pipeline.DroppedFrames}: PTS 2.00 through 2.58 seconds, then 3.00 through 3.58 seconds, the gap between held copies of frame 29; duration 0.02 seconds each. Quadrants switch at frame 30. The AAC track is silence from 0 to 3.60 seconds. MP4 decode must verify the retained artifact separately.");
-        Assert.Null(pipeline.RecordingError);
+        RecordingAssert.NoError(pipeline.RecordingError);
         Assert.Equal(80, pipeline.EncodedFrames);
         Assert.InRange(pipeline.AcceptedFrames, 31, 60);
         Assert.False(string.IsNullOrEmpty(pipeline.EncoderName));
@@ -389,7 +389,7 @@ public sealed partial class DesktopGpuTests
         services.Console.WriteLine(desktop.LastFrameStatistics);
         services.Console.WriteLine("Recording artifact: " + recording);
         Assert.Equal(0, exit);
-        Assert.Null(desktop.LastRecordingError);
+        RecordingAssert.NoError(desktop.LastRecordingError);
         Assert.Null(desktop.LastAudioError);
         Assert.True(ramps.IsCompleted, "The page's ramps were not started during the recording.");
         Assert.Equal("\"running\"", ramps.GetAwaiter().GetResult());

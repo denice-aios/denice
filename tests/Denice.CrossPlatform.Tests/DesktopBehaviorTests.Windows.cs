@@ -107,7 +107,7 @@ public sealed class DesktopBehaviorTests
             Assert.NotNull(failure);
             Assert.Equal("existing recording", services.FileSystem.GetFileReader().ReadAllText(existing));
             Assert.Contains("Rendered 0 frames;", desktop.LastFrameStatistics, StringComparison.Ordinal);
-            Assert.Null(desktop.LastRecordingError);
+            RecordingAssert.NoError(desktop.LastRecordingError);
         }
         finally
         {

@@ -264,6 +264,16 @@ internal sealed class DesktopFrames : IDisposable
         }
     }
 
+    /// <summary>Counts browser audio that reached the recording's thread, on the run's frame clock.</summary>
+    /// <param name="sampleFrames">The sample frames that arrived.</param>
+    internal void AudioArrived(int sampleFrames)
+    {
+        if (_frames is { } frames)
+        {
+            _statistics.AudioArrivedAt(frames.Elapsed, sampleFrames);
+        }
+    }
+
     /// <summary>Shows or hides the popup at its rectangle in scene coordinates (the page's points).</summary>
     /// <param name="visible">Whether the popup is shown.</param>
     /// <param name="x">The horizontal position.</param>

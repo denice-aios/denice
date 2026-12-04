@@ -51,7 +51,7 @@ internal sealed class LinuxVideoEncoder : IVideoEncoder
     public bool IsReadyForVideo => Graph.QueuedFrames < GstRecordingGraph.MaximumQueuedFrames && Cuda.OutstandingFrames < MaximumOutstandingFrames;
 
     /// <inheritdoc />
-    public string Readiness => string.Create(CultureInfo.InvariantCulture, $"source queue {Graph.QueuedFrames}/{GstRecordingGraph.MaximumQueuedFrames}, CUDA frames held {Cuda.OutstandingFrames}/{MaximumOutstandingFrames}");
+    public string Readiness => string.Create(CultureInfo.InvariantCulture, $"source queue {Graph.QueuedFrames}/{GstRecordingGraph.MaximumQueuedFrames}, CUDA frames held {Cuda.OutstandingFrames}/{MaximumOutstandingFrames} (first-last slot x GStreamer references: {Cuda.HeldFrames})");
 
     private GstRecordingGraph Graph => _graph!;
 
@@ -82,6 +82,8 @@ internal sealed class LinuxVideoEncoder : IVideoEncoder
                 _graphics.Egl.ResetSkia();
             }
 
+            frame.FirstSlot = frameIndex;
+            frame.LastSlot = frameIndex;
             try
             {
                 Graph.Push(frame, FrameTime(frameIndex, fps), FrameDuration(frameIndex, fps));
@@ -102,6 +104,7 @@ internal sealed class LinuxVideoEncoder : IVideoEncoder
     public void SubmitHeld(long frameIndex, int fps)
     {
         LinuxCudaContext.DeviceFrame held = _held ?? throw new RecordingException("No captured frame is held.");
+        held.LastSlot = frameIndex;
         Guard(() => Graph.Push(held, FrameTime(frameIndex, fps), FrameDuration(frameIndex, fps)));
     }
 

@@ -104,7 +104,7 @@ public sealed partial class DesktopGpuTests
             pipeline.RecordFrame(59);
             pipeline.StopIntake();
             pipeline.Finish();
-            Assert.Null(pipeline.RecordingError);
+            RecordingAssert.NoError(pipeline.RecordingError);
             Assert.Equal(50, pipeline.AcceptedFrames);
             Assert.Equal(60, pipeline.EncodedFrames);
             Assert.False(string.IsNullOrEmpty(pipeline.EncoderName));

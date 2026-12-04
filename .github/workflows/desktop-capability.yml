@@ -436,6 +436,24 @@ jobs:
           path: diagnostics-download
           run-id: ${{ inputs.build_run_id }}
           github-token: ${{ github.token }}
+      # Chromium reports prefers-reduced-motion when Windows' client-area animation ("Animate controls and elements inside
+      # windows") is off, and Windows Server ships it off, so Denice played the reduced boot show: no jitter, no thump, no
+      # slides. The recording shows the full show, so it is turned on for the runner's user here, read back and required.
+      - name: Turn on Windows animation for the diagnostics run
+        if: ${{ !cancelled() && steps.diagnosticslayout.outcome == 'success' }}
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Add-Type -Namespace Denice -Name Spi -MemberDefinition '[DllImport("user32.dll", SetLastError = true)] public static extern bool SystemParametersInfo(uint action, uint param, ref bool value, uint flags); [DllImport("user32.dll", SetLastError = true)] public static extern bool SystemParametersInfo(uint action, uint param, System.IntPtr value, uint flags);'
+          $GetClientAreaAnimation = 0x1042; $SetClientAreaAnimation = 0x1043; $UpdateIniAndBroadcast = 0x3
+          $on = $false
+          if (-not [Denice.Spi]::SystemParametersInfo($GetClientAreaAnimation, 0, [ref]$on, 0)) { throw "Reading client-area animation failed ($([Runtime.InteropServices.Marshal]::GetLastWin32Error()))" }
+          "Client-area animation was $(if ($on) { 'on' } else { 'off' })."
+          if (-not [Denice.Spi]::SystemParametersInfo($SetClientAreaAnimation, 0, [IntPtr]1, $UpdateIniAndBroadcast)) { throw "Turning on client-area animation failed ($([Runtime.InteropServices.Marshal]::GetLastWin32Error()))" }
+          $on = $false
+          [void][Denice.Spi]::SystemParametersInfo($GetClientAreaAnimation, 0, [ref]$on, 0)
+          if (-not $on) { throw 'Client-area animation is still off.' }
+          'Client-area animation is on.'
       # Its sound plays on the VM's virtual sound card, which windows-start set up (eng/windows/virtual-audio.ps1).
       - name: Diagnostics run through the real loader (this build's script, recorded)
         if: ${{ !cancelled() && steps.diagnosticslayout.outcome == 'success' }}
@@ -788,11 +806,14 @@ jobs:
           path: diagnostics-download
           run-id: ${{ inputs.build_run_id }}
           github-token: ${{ github.token }}
+      # The video froze while GStreamer held every CUDA frame; its own trace of the encoder and the MP4 muxer, beside the
+      # recording, shows which of them holds the frames and what it waits for.
       - name: Diagnostics run through the real loader (this build's script, recorded)
         if: ${{ !cancelled() && steps.diagnosticslayout.outcome == 'success' }}
         run: |
           set -euo pipefail
-          mkdir -p diagnostics-layout
+          mkdir -p diagnostics-layout diagnostics-out
+          export GST_DEBUG='nvencoder:6,qtmux:6' GST_DEBUG_NO_COLOR=1 GST_DEBUG_FILE="$PWD/diagnostics-out/gstreamer-linux.log"
           tar -xf diagnostics-download/diagnostics-layout-linux-x64.tar -C diagnostics-layout
           bash eng/run-diagnostics.sh diagnostics-layout linux-x64 diagnostics-out
       - name: Upload the diagnostics recording and result

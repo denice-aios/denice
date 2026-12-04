@@ -153,7 +153,11 @@ internal sealed class DesktopRun : IPlatformDesktop, IPlatformBrowserFrameSink, 
     {
         // The packet is borrowed for this call: the recording's thread takes a copy.
         float[] samples = planarSamples.ToArray();
-        OnRecordingThread(() => _recording.AudioPacket(samples, frames, pts));
+        OnRecordingThread(() =>
+        {
+            _frames?.AudioArrived(frames);
+            _recording.AudioPacket(samples, frames, pts);
+        });
     }
 
     /// <inheritdoc />
