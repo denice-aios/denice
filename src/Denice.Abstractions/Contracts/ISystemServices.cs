@@ -42,6 +42,11 @@ public interface ISystemServices
     IBuildInfo BuildInfo { get; }
 
     /// <summary>
+    /// Gets the machine facts: the one place Denice answers questions about the machine it runs on.
+    /// </summary>
+    IMachineFacts MachineFacts { get; }
+
+    /// <summary>
     /// Gets the injected clock. <c>TimeProvider.System</c> is legal only at the composition point.
     /// </summary>
     TimeProvider Clock { get; }

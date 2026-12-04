@@ -4,6 +4,7 @@ using System;
 using Denice.Abstractions.Contracts;
 using Denice.Boundaries;
 using Denice.CrossPlatform;
+using Denice.Engine.Machine;
 
 namespace Denice.Engine;
 
@@ -49,6 +50,7 @@ internal sealed class SystemServices : ISystemServices
         IConsole console,
         IPlatformServices platform,
         IBuildInfo buildInfo,
+        IMachineFacts machineFacts,
         TimeProvider clock)
     {
         FileSystem = fileSystem;
@@ -57,6 +59,7 @@ internal sealed class SystemServices : ISystemServices
         Console = console;
         Platform = platform;
         BuildInfo = buildInfo;
+        MachineFacts = machineFacts;
         Clock = clock;
     }
 
@@ -79,6 +82,9 @@ internal sealed class SystemServices : ISystemServices
     public IBuildInfo BuildInfo { get; }
 
     /// <inheritdoc />
+    public IMachineFacts MachineFacts { get; }
+
+    /// <inheritdoc />
     public TimeProvider Clock { get; }
 
     /// <summary>
@@ -88,7 +94,8 @@ internal sealed class SystemServices : ISystemServices
     /// Engine → CrossPlatform reach, DN0023) and the OS-divergent platform from the one per-OS
     /// <c>PlatformServices.Create()</c> (the single allowed Engine → per-OS reach, DN0029), builds the
     /// Boundaries-owned environment, console, and build-info owners through the three permitted adapter
-    /// factories (the single allowed Engine → Boundaries call, DN0040), and assembles the single container by
+    /// factories (the single allowed Engine → Boundaries call, DN0040), builds the machine facts over the platform's
+    /// system reads and the environment's process architecture, and assembles the single container by
     /// constructor injection. Every one of those reaches is permitted from THIS method and nowhere else in Engine.
     /// </summary>
     /// <returns>The single, fully-assembled service container.</returns>
@@ -102,6 +109,9 @@ internal sealed class SystemServices : ISystemServices
         IEnvironment environment = adapters.Environment;
         IConsole console = ConsoleAdapter.Create();
         IBuildInfo buildInfo = BuildInfoReader.Create();
+        IPlatformSystem system = platform.System;
+        IMachineFacts machineFacts = Machine.MachineFacts.Create(
+            system.ReadOperatingSystem, system.ReadProcessor, system.GetMachineModel, environment.GetProcessArchitecture);
 
         return new SystemServices(
             adapters.FileSystem,
@@ -110,6 +120,7 @@ internal sealed class SystemServices : ISystemServices
             console,
             platform,
             buildInfo,
+            machineFacts,
             clock);
     }
 }
