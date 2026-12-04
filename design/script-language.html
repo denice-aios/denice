@@ -7,64 +7,6 @@
 <link rel="stylesheet" href="components.css">
 <link rel="stylesheet" href="pages.css">
 <link rel="stylesheet" href="diagnostics.css">
-<style>
-/* This page's own chrome (sl-), on the 4/8 grid, built from the shared page variables. */
-.sl-mono, .sl-code { font: 13px/20px ui-monospace, SFMono-Regular, Menlo, monospace; }
-.sl-code { margin: 0; padding: 8px 0; background: var(--pg-chip); border-radius: 8px; overflow-x: auto; white-space: pre; }
-.sl-line { display: block; padding: 0 12px; border-left: 4px solid transparent; cursor: default; }
-.sl-line[data-n]::before { content: attr(data-n); display: inline-block; width: 24px; color: var(--pg-soft); }
-.sl-lit { background: color-mix(in srgb, #73c8fa 22%, transparent); border-left-color: #73c8fa; }
-.sl-bad { background: color-mix(in srgb, #b91c1c 18%, transparent); border-left-color: #b91c1c; }
-.sl-pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); gap: 16px; align-items: start; }
-.sl-tree, .sl-tree ul { list-style: none; margin: 0; padding: 0; }
-.sl-tree ul { padding-left: 24px; margin-left: 12px; border-left: 1px solid var(--pg-edge); }
-.sl-tree li { position: relative; margin: 4px 0; }
-.sl-tree ul > li::before { content: ''; position: absolute; left: -24px; top: 12px; width: 20px; border-top: 1px solid var(--pg-edge); }
-.sl-node { display: inline-flex; align-items: baseline; gap: 8px; padding: 0 8px; min-height: 24px; line-height: 24px; border: 1px solid color-mix(in srgb, #73c8fa 50%, transparent);
-  border-radius: 8px; font: 13px ui-monospace, SFMono-Regular, Menlo, monospace; cursor: default; }
-.sl-node small { font: 12px -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif; color: var(--pg-soft); }
-.sl-node.sl-lit { border-color: #73c8fa; }
-.sl-tabs { margin-bottom: 8px; }
-/* the pipeline */
-.sl-flow { display: flex; flex-wrap: wrap; align-items: stretch; gap: 8px; margin: 8px 0; }
-.sl-box { flex: 1 1 120px; border: 1px solid var(--pg-edge); border-radius: 8px; padding: 8px 12px; min-width: 0; font-size: 13px; line-height: 20px; }
-.sl-box b { display: block; font-size: 14px; }
-.sl-box code { font-size: 12px; }
-.sl-arrow { align-self: center; color: var(--pg-soft); font-size: 20px; }
-.sl-gates { display: flex; gap: 4px; }
-.sl-gate { border: 2px solid var(--pg-edge); border-radius: 8px; padding: 4px 8px; font-size: 12px; line-height: 16px; text-align: center; min-width: 64px; }
-.sl-gate b { display: block; font-size: 16px; line-height: 20px; }
-.sl-gate.sl-on { border-color: #b91c1c; color: #b91c1c; background: color-mix(in srgb, #b91c1c 8%, Canvas); }
-/* the six states */
-.sl-states { display: flex; flex-direction: column; gap: 8px; margin: 8px 0; font-size: 13px; }
-.sl-row { display: flex; align-items: center; gap: 8px; }
-.sl-states p { margin: 0; }
-.sl-st { display: inline-block; padding: 0 8px; line-height: 24px; border-radius: 12px; border: 1px solid currentColor; font-weight: 600; }
-.sl-st-waiting, .sl-st-skipped, .sl-st-stopped { color: var(--pg-soft); } .sl-st-running { color: #2b8fd6; } .sl-st-passed { color: #15803d; } .sl-st-failed { color: #b91c1c; }
-.sl-to { color: var(--pg-soft); width: 24px; text-align: center; }
-.sl-why { font-size: 12px; color: var(--pg-soft); }
-/* cards */
-.sl-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 296px), 1fr)); gap: 16px; }
-.sl-card { border: 1px solid var(--pg-edge); border-radius: 8px; padding: 12px; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
-.sl-card h3 { margin: 0; display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; font-size: 16px; }
-.sl-card p { margin: 0; font-size: 13px; }
-.sl-tag { font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--pg-soft); }
-.sl-now { font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: #15803d; border: 1px solid currentColor; border-radius: 4px; padding: 0 4px; }
-.sl-opt { border-left: 4px solid var(--pg-edge); padding: 4px 8px; font-size: 13px; }
-.sl-opt.sl-pick { border-left-color: #2b8fd6; background: color-mix(in srgb, #2b8fd6 8%, Canvas); }
-.sl-opt b { display: block; }
-.sl-pickmark { font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: #2b8fd6; margin-left: 8px; }
-/* the trace */
-.sl-trace { display: grid; grid-template-columns: minmax(0, 1fr) 560px; gap: 16px; align-items: start; }
-@media (max-width: 1000px) { .sl-trace { grid-template-columns: minmax(0, 1fr); } }
-.sl-csharp { border: 2px solid var(--pg-edge); border-radius: 8px; padding: 8px 12px; min-height: 64px; transition: border-color .2s; }
-.sl-csharp.sl-on { border-color: #73c8fa; }
-.sl-csharp code { background: none; padding: 0; font-size: 14px; }
-.sl-stage { position: relative; height: 560px; }
-.sl-msg { font-size: 13px; color: #b91c1c; font-weight: 600; margin: 0; }
-.sl-chips { display: flex; flex-wrap: wrap; gap: 8px; }
-.sl-chips span { border: 1px solid var(--pg-edge); border-radius: 12px; padding: 0 8px; line-height: 24px; font-size: 13px; }
-</style>
 </head>
 <body>
 <div class="pg-band">
@@ -105,14 +47,14 @@
   <h2 id="constructs">3. The constructs</h2>
   <p class="pg-small">Your script needs two (marked now); the rest are there for switches and loops. Each is one YAML key and one expression-tree node.</p>
   <div class="sl-cards" id="cards"></div>
-  <p class="pg-small" style="margin-top:16px">Left out until needed (each already exists as a node):</p>
+  <p class="pg-small sl-gap-top">Left out until needed (each already exists as a node):</p>
   <div class="sl-chips" id="later"></div>
 
   <h2 id="cpu">4. The CPU card, end to end</h2>
   <p class="pg-small">The YAML line, the C# call it becomes, and the real runner and card from <a href="diagnostics.html">Diagnostics</a>. <span class="pg-sample">Sample</span>Tim's Mac's readings; the runner still shows its placeholder command names.</p>
   <div class="pg-tools"><button type="button" class="pg-btn" id="play">Play</button></div>
   <div class="sl-trace">
-    <div style="display:flex;flex-direction:column;gap:16px">
+    <div class="sl-trace-left">
       <pre class="sl-code" id="traceYaml"></pre>
       <div class="sl-csharp" id="traceCs"><span class="pg-small pg-soft">The call the running step became</span><br><code id="traceCall">—</code></div>
     </div>
@@ -129,7 +71,7 @@
   <h3>Open for Tim</h3>
   <div class="pg-ruling"><div class="sl-cards" id="open"></div></div>
 
-  <details class="pg-small" style="margin-top:40px"><summary>Sources</summary>
+  <details class="pg-small sl-sources"><summary>Sources</summary>
     <ul>
       <li><a href="https://learn.microsoft.com/en-us/dotnet/csharp/advanced-topics/expression-trees/">Expression Trees (C#)</a>: "Expression trees can't contain <code>await</code> expressions, or <code>async</code> lambda expressions."</li>
       <li><a href="https://learn.microsoft.com/en-us/dotnet/core/deploying/native-aot/">Native AOT</a>: "No runtime code generation"; "System.Linq.Expressions always use their interpreted form"; "Requires trimming"; iOS Arm64 supported (.NET 9+).</li>
@@ -221,7 +163,7 @@
   $('flowBoxes').append(
     box('script.yaml', 'one YAML document'), arrow(),
     box('Read', 'into our node classes; each keeps its line'), arrow(),
-    h('div', { class: 'sl-box', style: 'flex:0 0 auto' }, [h('b', { text: 'Check: 4 gates' }), gates(null)]), arrow(),
+    h('div', { class: 'sl-box sl-box-fixed' }, [h('b', { text: 'Check: 4 gates' }), gates(null)]), arrow(),
     box('Expression tree', 'each node → its <code>Expression</code>; each step wrapped to report'), arrow(),
     box('Interpreter', '<code>Compile(preferInterpretation: true)</code> on every system'), arrow(),
     box('Denice actions', 'on the run’s own thread; each call waits until done'));
@@ -262,7 +204,7 @@
     ['equal · less · greater', 'Equal · LessThan · GreaterThan', false, ['{ equal: [ a, b ] }'], ['equal', 'Equal', '', [['a', ''], ['b', '']]], '“Not equal” is not + equal.'],
     ['and · or · not', 'AndAlso · OrElse · Not', false, ['{ and: [ a, b ] }', '{ not: a }'], ['and', 'AndAlso', '', [['a', 'Boolean'], ['b', 'Boolean']]], 'Stops at the first answer that decides.'],
   ];
-  $('cards').append(...CONSTRUCTS.map(([name, x, now, yaml, t, line]) => h('article', { class: 'sl-card' }, [
+  $('cards').append(...CONSTRUCTS.map(([name, x, now, yaml, t, line]) => h('article', { class: 'pg-card sl-card' }, [
     h('h3', {}, [h('code', { text: name }), h('span', { class: 'sl-tag', text: x }), now ? h('span', { class: 'sl-now', text: 'now' }) : null]),
     code(yaml.map((l) => [l])), tree(t), h('p', { class: 'pg-soft', text: line })])));
   $('later').append(...[['Set a variable', 'Assign'], ['Arithmetic', 'Add …'], ['Break, continue', 'Break, Continue'], ['Catch a failure', 'TryCatch'],
@@ -313,10 +255,10 @@
     ['3', ['language: denice-script/1', 'run:', '  - call:', '      action: diagnostics.show', '      with: { card: gpu }', '  - end:'], 5, 'Line 5: card is os or cpu, not gpu.'],
     ['4', ['language: denice-script/1', 'run:', '  - call:', '      action: diagnostics.show', '      with: { card: cpu }'], 5, 'Line 5: run must end with end.'],
   ];
-  $('bad').append(...BAD.map(([g, lines, at, msg]) => h('article', { class: 'sl-card' }, [gates(g), code(lines.map((l) => [l]), { numbers: true, bad: at }), h('p', { class: 'sl-msg', text: msg })])));
+  $('bad').append(...BAD.map(([g, lines, at, msg]) => h('article', { class: 'pg-card sl-card' }, [gates(g), code(lines.map((l) => [l]), { numbers: true, bad: at }), h('p', { class: 'sl-msg', text: msg })])));
 
   // ── 6. Readings and open questions ──
-  const choice = (title, opts, foot) => h('article', { class: 'sl-card' }, [h('h3', { text: title }),
+  const choice = (title, opts, foot) => h('article', { class: 'pg-card sl-card' }, [h('h3', { text: title }),
     ...opts.map(([o, ev, pick]) => h('div', { class: 'sl-opt' + (pick ? ' sl-pick' : '') }, [h('b', {}, [o, pick ? h('span', { class: 'sl-pickmark', text: 'My pick' }) : null]), h('span', { class: 'pg-soft', text: ev })])),
     foot ? h('p', { class: 'pg-soft', text: foot }) : null]);
   $('readings').append(
