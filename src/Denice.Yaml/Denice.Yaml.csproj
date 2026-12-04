@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Denice's own strict YAML (Tim, 2026-12-04: "What reads the YAML?: Our own strict reader"). One copy of the
+       scalar rules, shared by settings.yaml (Denice.Updates) and the diagnostics script language (Denice.Scripting),
+       and the nested reader the script language needs: block mappings and lists, and one-line flow { } and [ ].
+       Anchors, aliases, tags, block scalars, complex keys, directives and second documents stay refused, and every
+       node keeps its line. No YAML package and no OS call: it reads text only. -->
+  <PropertyGroup>
+    <RootNamespace>Denice.Yaml</RootNamespace>
+    <AssemblyName>Denice.Yaml</AssemblyName>
+  </PropertyGroup>
+
+</Project>
