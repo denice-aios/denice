@@ -1,0 +1,332 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Style guide organization: a proposal</title>
+<link rel="stylesheet" href="components.css">
+<link rel="stylesheet" href="pages.css">
+<style>
+/* This proposal page only: the site-map diagram, the audience tags and the move table. */
+.so-who { display: inline-block; font-size: 12px; font-weight: 700; line-height: 20px; padding: 0 8px; border-radius: 999px; white-space: nowrap; color: #fff; }
+.so-all { background: #15803d; } .so-make { background: #2b8fd6; } .so-build { background: #57606a; } .so-tim { background: #b45309; }
+.so-map { list-style: none; margin: 0 0 16px; padding: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; counter-reset: sec; }
+.so-map > li { counter-increment: sec; border: 1px solid var(--pg-edge); border-top: 4px solid var(--c); border-radius: 8px; padding: 8px 12px 12px; max-width: none; min-width: 0; }
+.so-map > li > b { display: block; font-size: 17px; line-height: 24px; }
+.so-map > li > b::before { content: counter(sec) ". "; color: var(--pg-soft); }
+.so-map > li > p { margin: 4px 0 8px; font-size: 14px; line-height: 20px; color: var(--pg-soft); }
+.so-map ul { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--pg-edge); }
+.so-map ul li { font-size: 14px; line-height: 20px; padding: 4px 0; border-bottom: 1px dashed var(--pg-edge); max-width: none; }
+.so-map ul li:last-child { border-bottom: 0; }
+.so-map ul li span { color: var(--pg-soft); }
+.so-c1 { --c: #15803d; } .so-c2 { --c: #15803d; } .so-c3, .so-c4, .so-c5 { --c: #2b8fd6; } .so-c6 { --c: #15803d; } .so-c7 { --c: #57606a; } .so-c8 { --c: #b45309; }
+.so-strip { list-style: none; margin: 0 0 16px; padding: 0; display: flex; gap: 8px; flex-wrap: wrap; counter-reset: s; }
+.so-strip li { counter-increment: s; border: 1px solid var(--pg-edge); border-left: 4px solid var(--c); border-radius: 8px; padding: 4px 12px; font-weight: 600; max-width: none; }
+.so-strip li::before { content: counter(s) ". "; color: var(--pg-soft); font-weight: 400; }
+.so-legend { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; margin: 0 0 12px; font-size: 14px; }
+.so-princ { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; counter-reset: p; }
+.so-princ > li { counter-increment: p; border: 1px solid var(--pg-edge); border-radius: 8px; padding: 8px 12px; font-size: 15px; line-height: 22px; max-width: none; }
+.so-princ > li > b::before { content: counter(p) ". "; color: var(--pg-soft); }
+.so-princ .so-from { display: block; margin-top: 4px; font-size: 13px; line-height: 20px; color: var(--pg-soft); }
+.so-flow { display: flex; flex-wrap: wrap; align-items: stretch; gap: 8px; margin: 0 0 16px; }
+.so-step { flex: 1 1 150px; border: 1px solid var(--pg-edge); border-top: 4px solid var(--c); border-radius: 8px; padding: 8px 12px; font-size: 14px; line-height: 20px; }
+.so-step > b:first-child { display: block; font-size: 15px; margin-bottom: 4px; }
+.so-arrow { align-self: center; color: var(--pg-soft); font-size: 20px; }
+.so-path { display: grid; grid-template-columns: max-content 1fr; gap: 8px 16px; align-items: center; margin: 0 0 16px; }
+.so-path > .so-who { justify-self: start; }
+.so-path ol { list-style: none; display: flex; flex-wrap: wrap; gap: 4px; margin: 0; padding: 0; }
+.so-path ol li { border: 1px solid var(--pg-edge); border-left: 4px solid var(--c); border-radius: 6px; padding: 2px 8px; font-size: 14px; max-width: none; }
+.so-path ol li + li::before { content: "→ "; color: var(--pg-soft); }
+.so-move td:nth-child(2) { white-space: nowrap; font-weight: 600; }
+.so-rm { color: #b91c1c; font-weight: 700; }
+.so-q > li { font-size: 15px; }
+.so-q .so-rec { display: block; margin-top: 4px; padding-left: 8px; border-left: 3px solid #15803d; }
+@media (max-width: 1100px) { .so-map { grid-template-columns: repeat(2, minmax(0, 1fr)); } .so-princ { grid-template-columns: minmax(0, 1fr); } }
+</style>
+</head>
+<body>
+<div class="pg-band">
+  <nav class="pg-nav" data-site-nav></nav>
+  <div class="pg-doc">
+  <aside class="pg-doc-side" id="so-side" aria-label="Parts of this proposal"></aside>
+  <main class="pg-doc-main" id="so-main">
+  <h1>The style guide's organization: a proposal</h1>
+
+  <div class="pg-intro">
+    <p><b>The proposal in one line:</b> one guide in eight sections, read from the top down: first what Denice is and what you see, then what it is made of, then the builders' data, and last the record of Tim's decisions.</p>
+    <ol class="so-strip" aria-label="The eight sections">
+      <li class="so-c1">Start here</li><li class="so-c2">Screens</li><li class="so-c3">Foundations</li><li class="so-c4">Layout</li>
+      <li class="so-c5">Components</li><li class="so-c6">Content</li><li class="so-c7">Builder reference</li><li class="so-c8">Decisions</li>
+    </ol>
+    <p><b>Why it changes:</b> today the guide is built in the order the work was done: nine pages, one per piece of work, with rules, data, votes and history mixed together on each. The proposal sorts everything by what the reader needs, the way mature design systems do. Nothing is lost: every part of today's pages has a new home in <a href="#move">Where today's content goes</a>.</p>
+    <div class="pg-quote">Tim: "explain what we are doing and be somethign I could show Andrea and read and be easy to follow" · "WE need this to be a usable guilde" · show "enough to show we have it and not all"</div>
+    <p class="pg-small pg-soft">This is a proposal page. It changes nothing: the current <a href="style-guide.html">Style guide</a> and every page stay as they are until Tim says yes.</p>
+  </div>
+  <ol class="pg-map" id="so-map" aria-label="The parts of this proposal"></ol>
+
+  <!-- ═══════════════════════ 1. Site map ═══════════════════════ -->
+  <section class="pg-sec" id="sitemap" data-summary="Every section and page, what each is for and who it serves.">
+  <h2>1. The site map</h2>
+  <div class="so-legend"><span>Who it serves:</span><span class="so-who so-all">Everyone (Andrea too)</span><span class="so-who so-make">Designers and builders</span><span class="so-who so-build">Builders</span><span class="so-who so-tim">Tim and the team</span></div>
+  <ol class="so-map">
+    <li class="so-c1"><b>Start here</b><p><span class="so-who so-all">Everyone</span> What Denice is, and how to read the guide.</p><ul>
+      <li><b>What Denice is</b> <span>the orb, speech and displays, in one picture</span></li>
+      <li><b>Principles</b> <span>Tim's standing rules, in his words</span></li>
+      <li><b>How to read this guide</b> <span>the tags, the paths, which parts are for builders</span></li></ul></li>
+    <li class="so-c2"><b>Screens</b><p><span class="so-who so-all">Everyone</span> What a user sees, each screen put together and playing.</p><ul>
+      <li><b>Start-up</b> <span>the orb turning on</span></li>
+      <li><b>Orb only</b> <span>None: the resting screen</span></li>
+      <li><b>Talking with Denice</b> <span>the live window and the full conversation</span></li>
+      <li><b>Web pages</b> <span>the browser display</span></li>
+      <li><b>Diagnostics</b> <span>the cards and the run</span></li></ul></li>
+    <li class="so-c3"><b>Foundations</b><p><span class="so-who so-make">Designers and builders</span> The building blocks every value comes from.</p><ul>
+      <li><b>Colour</b> · <b>Type</b></li>
+      <li><b>Spacing and grid</b> <span>the 8-point grid, internal ≤ external</span></li>
+      <li><b>Shape</b> <span>radii and borders</span></li>
+      <li><b>Light</b> <span>glow instead of elevation</span></li>
+      <li><b>Sizes and targets</b> <span>the three control sizes</span></li>
+      <li><b>Motion</b> <span>and reduced motion</span></li>
+      <li><b>Accessibility</b> <span>names, focus, keyboard, contrast</span></li></ul></li>
+    <li class="so-c4"><b>Layout</b><p><span class="so-who so-make">Designers and builders</span> How every screen is put together.</p><ul>
+      <li><b>The six levels</b> <span>window down to content</span></li>
+      <li><b>The six layout modes</b> <span>drawn, and live to resize</span></li>
+      <li><b>Three densities</b> <span>Compact, Golden, Full</span></li>
+      <li><b>What lives where</b> <span>each element, its region, its modes</span></li>
+      <li><b>Opening and closing</b> <span>how displays come and go</span></li>
+      <li><b>Placement rules</b> <span>fit, alignment, nothing jumps, border labels</span></li></ul></li>
+    <li class="so-c5"><b>Components</b><p><span class="so-who so-make">Designers and builders</span> Each control: its look, its states, do and don't.</p><ul>
+      <li><b>All components</b> <span>the catalog, one card each</span></li>
+      <li><b>Orb</b> <span>the sphere, its states, its startup</span></li>
+      <li><b>Speech control parts</b> <span>transcript, voice row, status label</span></li>
+      <li><b>Border-pill record</b></li>
+      <li><b>Browser display</b> <span>with the edge tab</span></li>
+      <li><b>Buttons and fields</b> · <b>Panel</b></li>
+      <li><b>Diagnostics cards</b> · <b>Diagnostics run</b> · <b>Credits</b></li></ul></li>
+    <li class="so-c6"><b>Content</b><p><span class="so-who so-all">Everyone who decides what shows</span> The words, logos and data on screen.</p><ul>
+      <li><b>Words on screen</b> <span>status words, names and times, Sample</span></li>
+      <li><b>Missing values</b> <span>Unknown</span></li>
+      <li><b>Logos and credits</b> <span>captions, attribution, opt-out</span></li>
+      <li><b>What facts we show</b> <span>the first round only</span></li></ul></li>
+    <li class="so-c7"><b>Builder reference</b><p><span class="so-who so-build">Builders</span> The raw data behind the guide, all of it.</p><ul>
+      <li><b>Building to the guide</b> <span>the construction rules</span></li>
+      <li><b>All tokens</b> <span>live from the stylesheets</span></li>
+      <li><b>Layout formulas and sizes</b></li>
+      <li><b>Component APIs and every state</b></li>
+      <li><b>Measured values</b> <span>padding, contrast, bubbles</span></li>
+      <li><b>Machine facts, full list</b></li>
+      <li><b>Diagnostics script language</b></li>
+      <li><b>Sample data sources</b></li></ul></li>
+    <li class="so-c8"><b>Decisions</b><p><span class="so-who so-tim">Tim and the team</span> What is decided, what is open, what waits.</p><ul>
+      <li><b>Open for Tim</b> <span>each question, with a suggestion</span></li>
+      <li><b>Decision log</b> <span>every ruling by date, his words</span></li>
+      <li><b>Later</b> <span>moved off the pages, not designed</span></li>
+      <li><b>Direction</b> <span>where Denice goes next</span></li></ul></li>
+  </ol>
+  </section>
+
+  <!-- ═══════════════════════ 2. Principles ═══════════════════════ -->
+  <section class="pg-sec" id="principles" data-summary="Nine principles behind the structure, each with the design system it comes from.">
+  <h2>2. The principles behind it</h2>
+  <ol class="so-princ">
+    <li><b>One front door.</b> Start here says what Denice is before any rule. <span class="so-from">Apple HIG "Getting started"; GOV.UK "Get started"; Carbon "Getting started".</span></li>
+    <li><b>The product before its parts.</b> Screens come second, so a newcomer sees Denice working before tokens. <span class="so-from">Apple HIG opens on designing for each platform; Carbon "Building experiences".</span></li>
+    <li><b>Small parts to whole screens.</b> Foundations, then Layout, then Components: the order of Denice's own six levels, window to content. <span class="so-from">Carbon "Building blocks": Foundations, Components, Patterns; GOV.UK Styles, Components, Patterns.</span></li>
+    <li><b>Use first, data last.</b> Each page: the picture and the rule, then do and don't; the builders' numbers are folded at the bottom or in Builder reference. <span class="so-from">Carbon's page tabs: Guidelines, Specifications, Code, Accessibility. Material's: Overview, Specs, Guidelines, Accessibility.</span></li>
+    <li><b>Words are design.</b> What shows on screen (status words, Unknown, captions, credits) has its own section. <span class="so-from">Shopify Polaris "Content"; Atlassian Foundations › Content (voice and tone, language and grammar).</span></li>
+    <li><b>Accessibility everywhere.</b> One foundation page, and an accessibility line on every component. <span class="so-from">Apple HIG Foundations › Accessibility; Carbon's Accessibility tab; GOV.UK's top-level Accessibility.</span></li>
+    <li><b>Status is a visible tag.</b> Decided, Open, Later and Sample are tags at the spot, never prose. <span class="so-from">GOV.UK component statuses (Trial, Stable).</span></li>
+    <li><b>History beside the guidance, not in it.</b> The page says what is; the record of how it was decided is one press away. <span class="so-from">Apple HIG's "Change log" at the foot of each page, and its "What's new"; GOV.UK's Community: Roadmap, What's new.</span></li>
+    <li><b>Every thing has one place.</b> A rule or a number lives on one page; every other page links to it. <span class="so-from">Tim: "we need to make sure EVERY thign has a place".</span></li>
+  </ol>
+  </section>
+
+  <!-- ═══════════════════════ 3. Where today's content goes ═══════════════════════ -->
+  <section class="pg-sec" id="move" data-summary="Each of today's pages, part by part, and its new home; process noise marked remove.">
+  <h2>3. Where today's content goes</h2>
+  <p>Every part of the nine pages, and its new home. <span class="so-rm">Remove</span> marks process noise: it is about how the work was done, not about how Denice looks. Removed from the guide only: Tim's words stay in the Decision log and DECISIONS.md.</p>
+
+  <section class="pg-sec" id="move-sg" data-summary="The current style guide's six parts.">
+  <h3>Style guide</h3>
+  <div class="pg-table-wrap"><table class="so-move"><thead><tr><th>Today</th><th>New home</th><th>Note</th></tr></thead><tbody>
+    <tr><td>Opening: what Denice is, how to read it</td><td>Start here</td><td>Split into What Denice is and How to read this guide.</td></tr>
+    <tr><td>"Read live from the stylesheets … the page wins"</td><td>Builder reference</td><td>Building to the guide.</td></tr>
+    <tr><td>1. Foundations: colour, type, spacing, radii, borders, glow, sizes, motion</td><td>Foundations</td><td>Radii and borders become Shape. The visual stays; every "Show all" table moves to All tokens.</td></tr>
+    <tr><td>2. Rules › Construction</td><td>Builder reference</td><td>Building to the guide. Rule 7 (Settings) and "Sample text is labelled" also go to Principles and Words on screen.</td></tr>
+    <tr><td>2. Rules › Content fits its space; Alignment; Reserved space; Border labels</td><td>Layout</td><td>Placement rules, one page.</td></tr>
+    <tr><td>2. Rules › The 8-point grid (G1 to G4)</td><td>Foundations</td><td>Spacing and grid. "How to check a value" goes to Builder reference.</td></tr>
+    <tr><td>2. Rules › Padding and spacing, as built</td><td>Foundations / Builder reference</td><td>The bullets to Spacing and grid; the measured table to Measured values.</td></tr>
+    <tr><td>2. Rules › Accessibility</td><td>Foundations</td><td>Accessibility. The contrast measurements go to Measured values.</td></tr>
+    <tr><td>3. How the screen is built: levels, modes, densities, what lives where, opening and closing</td><td>Layout</td><td>One page each.</td></tr>
+    <tr><td>4. Components (the catalog)</td><td>Components</td><td>All components; each card's do and don't moves onto that component's page.</td></tr>
+    <tr><td>5. Tim's rulings, by day</td><td>Decisions</td><td>Decision log.</td></tr>
+    <tr><td>Ruling "Choosing an option is viewing it"; ruling "The pages are the guide; no .md files"</td><td>Start here</td><td>They are about how the design site works, not how Denice looks: How to read this guide (question 6).</td></tr>
+    <tr><td>6. Open for Tim; Later; Direction</td><td>Decisions</td><td>Same three pages.</td></tr>
+    <tr><td>References to STYLE-GUIDE.md G1 and G2, CONVERSATION.md 4.4, SPEC.md 8, "section 10.2"</td><td class="so-rm">Remove</td><td>They point to .md files Tim retired ("THE .mds must be in the .html that's guide."). Link the page instead.</td></tr>
+  </tbody></table></div>
+  </section>
+
+  <section class="pg-sec" id="move-layouts" data-summary="Screen layouts.">
+  <h3>Layouts</h3>
+  <div class="pg-table-wrap"><table class="so-move"><thead><tr><th>Today</th><th>New home</th><th>Note</th></tr></thead><tbody>
+    <tr><td>The live window (drag, type a size, presets)</td><td>Layout</td><td>The six layout modes.</td></tr>
+    <tr><td>Where speech goes in each mode, and why</td><td>Layout</td><td>What lives where.</td></tr>
+    <tr><td>Right now (rects with checks); Sizes at three windows; Mode formulas</td><td>Builder reference</td><td>Layout formulas and sizes.</td></tr>
+    <tr><td>Opening and closing</td><td>Layout</td><td>Opening and closing: merged with the style guide's, one place.</td></tr>
+    <tr><td>Tim's words this design follows</td><td>Decisions</td><td>Decision log; the page keeps the rule, linked to his words.</td></tr>
+  </tbody></table></div>
+  </section>
+
+  <section class="pg-sec" id="move-display" data-summary="The browser display.">
+  <h3>Display</h3>
+  <div class="pg-table-wrap"><table class="so-move"><thead><tr><th>Today</th><th>New home</th><th>Note</th></tr></thead><tbody>
+    <tr><td>Live</td><td>Screens</td><td>Web pages.</td></tr>
+    <tr><td>Every state</td><td>Components</td><td>Browser display.</td></tr>
+    <tr><td>Measurements</td><td>Components</td><td>Browser display, folded builder details.</td></tr>
+  </tbody></table></div>
+  </section>
+
+  <section class="pg-sec" id="move-components" data-summary="Components and their states.">
+  <h3>Components</h3>
+  <div class="pg-table-wrap"><table class="so-move"><thead><tr><th>Today</th><th>New home</th><th>Note</th></tr></thead><tbody>
+    <tr><td>Each component's states, dark</td><td>Components</td><td>On that component's own page.</td></tr>
+    <tr><td>Each component's states, light</td><td>Decisions</td><td>Later: light mode is on the Later list (question 4).</td></tr>
+    <tr><td>Components and APIs (props table)</td><td>Builder reference</td><td>Component APIs and every state.</td></tr>
+    <tr><td>Orb states</td><td>Components</td><td>Orb.</td></tr>
+  </tbody></table></div>
+  </section>
+
+  <section class="pg-sec" id="move-speech" data-summary="The speech control.">
+  <h3>Speech control</h3>
+  <div class="pg-table-wrap"><table class="so-move"><thead><tr><th>Today</th><th>New home</th><th>Note</th></tr></thead><tbody>
+    <tr><td>Try it; the written rules (opening, one thing, scrolling, how far back); Interaction; Speech and dictation behaviour</td><td>Screens</td><td>Talking with Denice.</td></tr>
+    <tr><td>Every closed state in every mode; Every view: state × mode</td><td>Components / Builder reference</td><td>A few states on Speech control parts; the full matrix in Builder reference.</td></tr>
+    <tr><td>Opening the full conversation in all six modes; Not crowding the main screen</td><td>Layout</td><td>Opening and closing.</td></tr>
+    <tr><td>The border-pill record</td><td>Components</td><td>Border-pill record.</td></tr>
+    <tr><td>Keyboard and screen reader; Reduced motion</td><td>Foundations</td><td>Accessibility and Motion; the screen page links there.</td></tr>
+    <tr><td>Bubble numbers; Who owns what</td><td>Builder reference</td><td>Measured values; Component APIs.</td></tr>
+    <tr><td>Spacing › Grid exceptions</td><td>Decisions</td><td>Later.</td></tr>
+    <tr><td>Tim's decisions on the speech control (Dec 2)</td><td>Decisions</td><td>Decision log.</td></tr>
+    <tr><td>Reference to CONVERSATION.md 4.4 and SPEC.md 8</td><td class="so-rm">Remove</td><td>Retired .md files.</td></tr>
+  </tbody></table></div>
+  </section>
+
+  <section class="pg-sec" id="move-diag" data-summary="Diagnostics.">
+  <h3>Diagnostics</h3>
+  <div class="pg-table-wrap"><table class="so-move"><thead><tr><th>Today</th><th>New home</th><th>Note</th></tr></thead><tbody>
+    <tr><td>Diagnostics in Denice's window; 1. The views</td><td>Screens</td><td>Diagnostics.</td></tr>
+    <tr><td>2. The cards</td><td>Components</td><td>Diagnostics cards. The long vote history goes to the Decision log.</td></tr>
+    <tr><td>3. The diagnostics run; the state model</td><td>Components</td><td>Diagnostics run.</td></tr>
+    <tr><td>The script (placeholder names)</td><td>Builder reference</td><td>Diagnostics script language, as its example.</td></tr>
+    <tr><td>4. Credits; 6. Logos</td><td>Content</td><td>Logos and credits.</td></tr>
+    <tr><td>5. Where the sample values come from</td><td>Builder reference</td><td>Sample data sources.</td></tr>
+    <tr><td>Tim's instructions to agents in the opening ("remove ALL THE oterh NOISE …")</td><td class="so-rm">Remove</td><td>Instructions for the work, not the design. They stay in the Decision log.</td></tr>
+    <tr><td>"The new parts are proposed in diagnostics.js and diagnostics.css"</td><td class="so-rm">Remove</td><td>File housekeeping, not guide content.</td></tr>
+  </tbody></table></div>
+  </section>
+
+  <section class="pg-sec" id="move-facts" data-summary="Machine facts.">
+  <h3>Machine facts</h3>
+  <div class="pg-table-wrap"><table class="so-move"><thead><tr><th>Today</th><th>New home</th><th>Note</th></tr></thead><tbody>
+    <tr><td>The recommended first round; speed dropped</td><td>Content</td><td>What facts we show: the first round only.</td></tr>
+    <tr><td>The full fact list per system; To check; Derived facts, by formula; where values were read</td><td>Builder reference</td><td>Machine facts, full list.</td></tr>
+    <tr><td>How a missing value shows</td><td>Content</td><td>Missing values. It must carry Tim's later ruling: "THE reason DOESN"T HELP EXCEPT IN A LOG THAT SOMETHIGN MAY PROCESS" (today the page still puts the reason in the tooltip), and his rename of facts to external variables: "THEY are only variables and they are only external content".</td></tr>
+  </tbody></table></div>
+  </section>
+
+  <section class="pg-sec" id="move-orb" data-summary="Orb startup.">
+  <h3>Orb startup</h3>
+  <div class="pg-table-wrap"><table class="so-move"><thead><tr><th>Today</th><th>New home</th><th>Note</th></tr></thead><tbody>
+    <tr><td>The startup (Play); where each beat sits in the real start</td><td>Screens</td><td>Start-up.</td></tr>
+    <tr><td>The orb: sphere, core, filaments</td><td>Components</td><td>Orb.</td></tr>
+    <tr><td>At idle: JARVIS and Denice side by side</td><td>Builder reference</td><td>Where the orb came from: a comparison for building, not for reading.</td></tr>
+  </tbody></table></div>
+  </section>
+
+  <section class="pg-sec" id="move-script" data-summary="Script language.">
+  <h3>Script language</h3>
+  <div class="pg-table-wrap"><table class="so-move"><thead><tr><th>Today</th><th>New home</th><th>Note</th></tr></thead><tbody>
+    <tr><td>The whole language: rules, the tree, how it runs, constructs, the CPU card end to end, caught before it runs, sources</td><td>Builder reference</td><td>Diagnostics script language (question 3). It must carry Tim's recorded follow-up fix: map the real .NET expression concepts, no "fact".</td></tr>
+    <tr><td>All of Tim's words this page answers; 6. Decided by Tim</td><td>Decisions</td><td>Decision log.</td></tr>
+  </tbody></table></div>
+  </section>
+
+  <section class="pg-sec" id="move-site" data-summary="The menu and the front page.">
+  <h3>The menu and the front page</h3>
+  <div class="pg-table-wrap"><table class="so-move"><thead><tr><th>Today</th><th>New home</th><th>Note</th></tr></thead><tbody>
+    <tr><td>The shared menu: nine page links</td><td>Eight section links</td><td>One guide; the pages live inside their section (question 2).</td></tr>
+    <tr><td>index.html opens the style guide</td><td>Start here</td><td>The front door.</td></tr>
+  </tbody></table></div>
+  </section>
+  </section>
+
+  <!-- ═══════════════════════ 4. Decisions, questions, history ═══════════════════════ -->
+  <section class="pg-sec" id="decisions" data-summary="How decisions, open questions and change history are kept, and why.">
+  <h2>4. Decisions, open questions and history</h2>
+  <p><b>The rule:</b> a page says what <i>is</i>. How it was decided lives in the Decisions section, one press away. Every question goes through the same four steps:</p>
+  <div class="so-flow">
+    <div class="so-step" style="--c:#b45309"><b>1. Open</b>The question is on <i>Decisions › Open for Tim</i>, with a suggestion. On the page it touches, an <b>Open</b> tag sits at the exact spot and links to it.</div>
+    <span class="so-arrow" aria-hidden="true">→</span>
+    <div class="so-step" style="--c:#15803d"><b>2. Tim decides</b>His answer goes into the <i>Decision log</i>: date, a one-line ruling, his words exactly, and a link to the page.</div>
+    <span class="so-arrow" aria-hidden="true">→</span>
+    <div class="so-step" style="--c:#2b8fd6"><b>3. The page changes</b>The rule is written into its page in plain words, with a green <b>Decided</b> note: the date and his words, folded under it.</div>
+    <span class="so-arrow" aria-hidden="true">→</span>
+    <div class="so-step" style="--c:#57606a"><b>4. It leaves Open</b>The question is gone from Open. The page's foot lists its own dated changes, taken from the log.</div>
+  </div>
+  <div class="pg-table-wrap"><table><thead><tr><th>Kind</th><th>Where it lives</th><th>Why there</th></tr></thead><tbody>
+    <tr><td><b>Decided rules</b></td><td>Inside the guide, on the page they rule</td><td>Builders see the authority where they work (Apple's per-page change log).</td></tr>
+    <tr><td><b>Open questions</b></td><td>Decisions › Open; an Open tag on the page</td><td>One list for Tim to answer; the reader still sees what isn't settled (GOV.UK's status tags).</td></tr>
+    <tr><td><b>History</b></td><td>Decisions › Decision log; each page's dated changes at its foot</td><td>Andrea reads the guide without the debate (GOV.UK keeps What's new and Roadmap apart from the guidance).</td></tr>
+    <tr><td><b>Later and Direction</b></td><td>Decisions › Later, Direction; a Later tag where it touches a page</td><td>Not designed yet, so not in the guide, but never lost.</td></tr>
+    <tr><td><b>Process</b> (votes, instructions to agents)</td><td>Not in the guide: DECISIONS.md and JARVIS</td><td>Tim: "get read of any crap you put in there that is not valuable for our purpose of the styel guide."</td></tr>
+  </tbody></table></div>
+  </section>
+
+  <!-- ═══════════════════════ 5. Navigation ═══════════════════════ -->
+  <section class="pg-sec" id="navigation" data-summary="The top level, within a section, inside a page, and the reader's path.">
+  <h2>5. How navigation works</h2>
+  <div class="pg-split">
+  <div>
+  <ul>
+    <li><b>Top level:</b> the one shared menu lists the eight sections. "Denice design" opens Start here.</li>
+    <li><b>Within a section:</b> the list on the left shows the section's pages; the section's front page shows a card for each; Previous and Next (and the arrow keys) go through them in order. This is today's style guide navigation, kept.</li>
+    <li><b>Inside a page:</b> always the same order: one line on what it is · the picture · the rules · do and don't · accessibility · builder details (folded) · Decided and changes.</li>
+    <li><b>Across sections:</b> a screen links to the components it uses; a component links to the screens it appears on.</li>
+  </ul>
+  </div>
+  <div>
+  <p><b>The reader's path</b>, newcomer to builder. Each reader stops where their need ends.</p>
+  <div class="so-path">
+    <span class="so-who so-all">Newcomer (Andrea)</span>
+    <ol><li class="so-c1">Start here</li><li class="so-c2">Screens</li></ol>
+    <span class="so-who so-make">Designer (Tim)</span>
+    <ol><li class="so-c1">Start here</li><li class="so-c2">Screens</li><li class="so-c3">Foundations</li><li class="so-c4">Layout</li><li class="so-c5">Components</li><li class="so-c6">Content</li><li class="so-c8">Open for Tim</li></ol>
+    <span class="so-who so-build">Builder</span>
+    <ol><li class="so-c4">Layout</li><li class="so-c5">Components</li><li class="so-c7">Builder reference</li><li class="so-c8">Decision log</li></ol>
+  </div>
+  <p class="pg-small pg-soft">The filter box stays: it narrows the list to the pages that mention a word.</p>
+  </div>
+  </div>
+  </section>
+
+  <!-- ═══════════════════════ 6. Questions for Tim ═══════════════════════ -->
+  <section class="pg-sec" id="questions" data-summary="Six questions only Tim can answer, each with a recommendation.">
+  <h2>6. Questions for Tim</h2>
+  <ol class="pg-cards so-q">
+    <li><b>The whole organization:</b> the eight sections as drawn in the site map?<span class="so-rec"><b>Recommended: yes.</b> It is the shape Apple, Carbon and GOV.UK share, fitted to what Denice's guide holds.</span></li>
+    <li><b>One guide:</b> the menu lists the eight sections instead of today's nine pages; each page moves inside its section.<span class="so-rec"><b>Recommended: yes.</b> One menu, one way through; nothing has two homes.</span></li>
+    <li><b>The script language and the full machine-facts list:</b> keep them in the guide (Builder reference), or move them out of the design site?<span class="so-rec"><b>Recommended: Builder reference.</b> In the site where builders look, out of Andrea's path.</span></li>
+    <li><b>Light-mode states:</b> Components shows every state in dark and light, but light mode is on the Later list. Show dark only?<span class="so-rec"><b>Recommended: dark only;</b> light states move to Later with light mode.</span></li>
+    <li><b>Screens second</b>, before Foundations, so a newcomer sees Denice before the building blocks?<span class="so-rec"><b>Recommended: yes.</b> Andrea's whole path is then the first two sections.</span></li>
+    <li><b>Two rulings about the design site itself</b> ("Choosing an option is viewing it"; "The pages are the guide; no .md files"): move them from Denice's rulings to How to read this guide?<span class="so-rec"><b>Recommended: yes.</b> They are rules for how the guide works, not for how Denice looks; both stay in the Decision log.</span></li>
+  </ol>
+  </section>
+  </main>
+  </div>
+</div>
+
+<script src="pages.js"></script>
+<script>
+DesignPages.Views(document.getElementById('so-main'), { side: document.getElementById('so-side'), map: document.getElementById('so-map'), key: 'pg-view:style-guide-organization' });
+</script>
+</body>
+</html>
