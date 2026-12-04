@@ -10,13 +10,14 @@
   // ── The beats (seconds at normal speed) ──
   const BEATS = [
     { id: 'tight', name: 'Start tight', from: 0, to: 0.6 },
-    { id: 'mark', name: 'Core becomes the mark', from: 0.6, to: 1.5 },
-    { id: 'jitter', name: 'Jitter: power on', from: 1.5, to: 1.85 },
-    { id: 'open', name: 'Into the Denice orb', from: 1.85, to: 3.4 },
-    { id: 'idle', name: 'Denice orb, idle', from: 3.4, to: 4.0 },
+    { id: 'mark', name: 'Core becomes the mark', from: 0.6, to: 2.0 },
+    { id: 'jitter', name: 'Jitter: power on', from: 2.0, to: 2.35 },
+    { id: 'open', name: 'Into the Denice orb', from: 2.35, to: 3.9 },
+    { id: 'idle', name: 'Denice orb, idle', from: 3.9, to: 4.5 },
   ];
-  const END = BEATS[BEATS.length - 1].to;
-  const TIGHT = { radius: 0.55, density: 1, core: 0.45, filaments: 0.5 }, IDLE = { radius: 1, density: 0.6, core: 0.28, filaments: 1 };
+  const END = BEATS[BEATS.length - 1].to, JIT = 2.0, OPEN = 2.35;
+  const TIGHT = { radius: 0.55, density: 1, core: 1, filaments: 0.5 }, IDLE = { radius: 1, density: 0.5, core: 0, filaments: 0.15 };   // IDLE = JARVIS's idle (orb.ts)
+  const MARK_R = 0.75;   // the sphere opens a little while the mark shows, so the mark is large enough to read
 
   /** What the orb looks like at time t of the startup. */
   function lookAt(t, reduced) {
@@ -24,25 +25,28 @@
       // Reduced motion: no jitter, no shaking, nothing moves; each change is a quick fade.
       const L = Object.assign({ still: true, mark: MARK }, TIGHT);
       if (t < 0.6) return Object.assign(L, { fade: sm(t / 0.2) });
-      if (t < 1.65) return Object.assign(L, { morph: 1, filaments: 0.25, fade: t < 0.7 ? 1 - sm((t - 0.6) / 0.1) : t < 1.5 ? sm((t - 0.7) / 0.1) : 1 - sm((t - 1.5) / 0.15) });
-      return Object.assign({ still: true, fade: sm((t - 1.65) / 0.2) }, IDLE);
+      if (t < JIT + 0.15) return Object.assign(L, { radius: MARK_R, morph: 1, filaments: 0.1, fade: t < 0.7 ? 1 - sm((t - 0.6) / 0.1) : t < JIT ? sm((t - 0.7) / 0.1) : 1 - sm((t - JIT) / 0.15) });
+      return Object.assign({ still: true, fade: sm((t - JIT - 0.15) / 0.2) }, IDLE);
     }
     const L = { mark: MARK, fade: 1, morph: 0, jitter: 0 };
     if (t < 0.6) return Object.assign(L, TIGHT, { fade: sm(t / 0.25) });
-    if (t < 1.5) return Object.assign(L, TIGHT, { morph: sm((t - 0.6) / 0.55), filaments: mix(0.5, 0.25, sm((t - 0.6) / 0.4)) });
-    if (t < 1.85) {
-      const k = (t - 1.5) / 0.35;
-      return Object.assign(L, TIGHT, { filaments: 0.25 + 0.5 * k, morph: t < 1.6 ? 1 : 1 - sm((t - 1.6) / 0.15), jitter: 1 - 0.4 * k });
+    if (t < JIT) {
+      const u = sm((t - 0.6) / 0.55);
+      return Object.assign(L, TIGHT, { radius: mix(TIGHT.radius, MARK_R, u), morph: u, filaments: mix(0.5, 0.1, u) });
     }
-    const u = sm((t - 1.85) / 1.55);
-    return Object.assign(L, { radius: mix(TIGHT.radius, IDLE.radius, u), density: mix(TIGHT.density, IDLE.density, u),
-      core: mix(TIGHT.core, IDLE.core, u), filaments: mix(0.75, IDLE.filaments, u) });
+    if (t < OPEN) {
+      const k = (t - JIT) / (OPEN - JIT);
+      return Object.assign(L, TIGHT, { radius: MARK_R, filaments: 0.25 + 0.75 * k, morph: t < JIT + 0.1 ? 1 : 1 - sm((t - JIT - 0.1) / 0.15), jitter: 1 - 0.4 * k });
+    }
+    const u = sm((t - OPEN) / 1.55);
+    return Object.assign(L, { radius: mix(MARK_R, IDLE.radius, u), density: mix(TIGHT.density, IDLE.density, u),
+      core: mix(TIGHT.core, IDLE.core, u), filaments: mix(1, IDLE.filaments, u) });
   }
 
   // ── The sound: a power-on surge, electrical crackle and a low thump on the jitter; a soft swell under the opening ──
   let audio = null, master = null;
   function sound(at, k, reduced) {   // at: the context time t = 0 plays at; k: stretch (4 in slow motion)
-    const ctx = audio, J = at + 1.5 * k, out = master;
+    const ctx = audio, J = at + JIT * k, out = master;
     const env = (g, t0, peak, attack, decay) => { g.gain.setValueAtTime(0.0001, t0); g.gain.exponentialRampToValueAtTime(peak, t0 + attack); g.gain.exponentialRampToValueAtTime(0.0001, t0 + attack + decay); };
     if (!reduced) {
       // Surge: a buzzing rise through a band-pass, sharp and short.
@@ -65,7 +69,7 @@
       thump.connect(tg).connect(out); thump.start(J); thump.stop(J + 0.4 * k);
     }
     // Swell: two soft tones under the opening, well below the jitter.
-    const S = at + (reduced ? 1.65 : 1.85) * k, Sl = (reduced ? 0.6 : 1.55) * k, lp = ctx.createBiquadFilter(), wg = ctx.createGain();
+    const S = at + (reduced ? JIT + 0.15 : OPEN) * k, Sl = (reduced ? 0.6 : 1.55) * k, lp = ctx.createBiquadFilter(), wg = ctx.createGain();
     lp.type = 'lowpass'; lp.frequency.value = 900;
     wg.gain.setValueAtTime(0.0001, S); wg.gain.linearRampToValueAtTime(0.05, S + Sl * 0.45); wg.gain.linearRampToValueAtTime(0.0001, S + Sl);
     lp.connect(wg).connect(out);
@@ -106,6 +110,12 @@
     if (audio.state !== 'running') audio.resume().then(go); else go();
   }
 
+  // ── At idle: JARVIS's real orb beside the Denice orb, the same size (the window's orb, 288) on JARVIS's background ──
+  JarvisOrb.createOrb(document.getElementById('jarvisOrb'), { core: true, ownRenderer: true }).setState('idle');
+  const side = document.getElementById('deniceOrb');
+  side.width = side.height = Math.round(288 * (devicePixelRatio || 1));
+  const sideOrb = DeniceOrb.create(side);
+
   // ── The timeline under the window ──
   const tl = document.getElementById('timeline'), head = h('div', { class: 'os-head' });
   tl.append(...BEATS.map((b) => h('button', { class: 'os-beat', type: 'button', 'data-id': b.id, style: 'flex:' + (b.to - b.from),
@@ -119,7 +129,10 @@
       if (t >= END) { playing = false; held = END; t = END; play.textContent = 'Play'; }
     }
     head.style.left = (t / END * 100) + '%';
-    orb.draw(lookAt(t, reduced), (now - clock0) / 1000 * speed);
+    // Each orb is drawn only while it is on screen.
+    const seen = (el) => { const r = el.getBoundingClientRect(); return r.bottom > 0 && r.top < innerHeight; };
+    if (seen(canvas)) orb.draw(lookAt(t, reduced), (now - clock0) / 1000 * speed);
+    if (seen(side)) sideOrb.draw(IDLE, (now - clock0) / 1000);
     requestAnimationFrame(tick);
   }
   requestAnimationFrame(tick);

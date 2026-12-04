@@ -14,6 +14,13 @@
   <h1>Orb startup</h1>
   <p class="pg-lede">The orb turning on: it starts tight, its core becomes the Adaptive AI Enterprise mark, an abrupt jitter switches it on with its sound, and it opens into the Denice orb at idle. Press Play (it also turns the sound on).</p>
 
+  <h2 id="match">At idle: JARVIS and Denice</h2>
+  <div class="os-match">
+    <figure><canvas id="jarvisOrb" class="os-ref"></canvas><figcaption>JARVIS: its real orb (<code>orb.ts</code>, WebGL), idle</figcaption></figure>
+    <figure><canvas id="deniceOrb" class="os-ref"></canvas><figcaption>Denice: <code>denice-orb.js</code>, idle</figcaption></figure>
+  </div>
+
+  <h2 id="startup">The startup</h2>
   <div class="pg-tools" id="tools"></div>
   <div class="os-fit" id="frame"></div>
   <div class="os-timeline" id="timeline" aria-label="Timeline"></div>
@@ -23,8 +30,9 @@
 
   <h2 id="model">The orb</h2>
   <div class="pg-quote">Tim: "THERE is always a spehre (always) and it may be ligher or heavior there may be activty going on inside of it (the core) and there is the core filiments reaching out going in direcitons powering it.  THE filments is the gass for the orb it's it's material."</div>
-  <p class="pg-small">One component, <code>denice-orb.js</code>: the <b>sphere</b> (a shell of particles and their links, drawn every frame; only its density changes), the <b>core</b> (the activity inside; its core mode is the nexus or a mark, and it morphs between them) and the <b>filaments</b> (from the core to the surface, light flowing out along them). Drawn as JARVIS's orb is: points and near-neighbour lines in additive light, its living core and core-to-surface branches (<code>brain-orb-review/source</code>). The mark is traced from <code>brand/aaie-logo-assembled-02.png</code> into 2,400 points (<code>brand/aaie-logo-02-points.js</code>); the logo's outer circle is left out, because the orb's own sphere stands for it.</p>
+  <p class="pg-small">One component, <code>denice-orb.js</code>, ported from JARVIS's orb with its numbers (<code>orb.ts</code>): the <b>sphere</b> is its 2,000 drifting particles, drawn every frame; only its density (their light and size) changes. The <b>filaments</b> are its connection lines, the sphere's material. The <b>core</b> is its lit centre; the core's activity is its mode: the living core (<code>brain-orb-review/source/living-core.ts</code>) while it starts, or the mark. The mark is traced from <code>brand/aaie-logo-assembled-02.png</code> into 2,400 points (<code>brand/aaie-logo-02-points.js</code>); the logo's outer circle is left out, because the orb's own sphere stands for it.</p>
 </div>
+<script src="reference/jarvis-orb.js"></script>
 <script src="layout.js"></script>
 <script src="components.js"></script>
 <script src="pages.js"></script>

@@ -16,3 +16,8 @@
 .os-strip b { display: block; font-size: 12.5px; }
 .os-strip .os-on { display: block; margin-top: 4px; color: var(--pg-pick); font-weight: 600; }
 .os-strip .os-src { display: block; margin-top: 4px; color: var(--pg-soft); font-size: 11px; overflow-wrap: anywhere; }
+.os-match { display: flex; flex-wrap: wrap; gap: 16px; }
+.os-match figure { margin: 0; background: #050508; border-radius: 8px; padding: 12px; }
+.os-match figcaption { color: #9daec5; font-size: 12px; margin-top: 6px; }
+.os-match code { background: transparent; color: inherit; }
+.os-ref { width: 288px; height: 288px; display: block; }
