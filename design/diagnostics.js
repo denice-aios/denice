@@ -7,7 +7,7 @@
  *   CardsView(props)            the cards, in the place the window gives Diagnostics: the right bar (Compact) or the display
  *   BRANDS, logoFor(key, out)   each logo, its caption and its maker's trademark line; a maker on the opt-out list shows no logo
  *   STEP_STATES, COMMANDS, run  the diagnostics run: one state model for every step and the run; the commands; the runner
- *   RunnerPanel(props)          the run, in the bottom half of the display: three looks under decision (script, flip, timeline)
+ *   RunnerPanel(props)          the run, in the bottom half of the display: the script with a live cursor
  *   Credits(props)              the credits panel: slides up from the window's bottom edge; its button sits at the bottom left
  *   OS, CPU                     SAMPLE data: real readings from three machines (sources: diagnostics.html)
  *   place(win, view, where)     DESIGN PAGES ONLY: puts the one view in the display's empty slot or in the right bar */
@@ -199,49 +199,26 @@
   const stateWord = (state) => h('b', { class: 'dn-dg-st', 'data-state': state.toLowerCase(), text: state });
 
   /** RunnerPanel: the run, in the bottom half of the Diagnostics display (Tim: "THIS woudl take up about 1/2 of the
-   *  bottom of the display and SHOW the execution"). It reads only the runner's snapshot. A heading line ("Diagnostics
-   *  run" and the run's state) over one of three looks, under decision on diagnostics.html:
-   *   'script'   the script listing, a live cursor: each command with its state; the running one carries its stage under it;
-   *   'flip'     two tabs, Now (the current step large: step n of N, the command, its state, its stage, one mark per step)
-   *              and Script (the listing); it turns to Now when a step starts and to Script when it ends; a tab click turns it too;
-   *   'timeline' one mark per step on a line, the running one lit; the current stage large under it.
-   *  When no step is running, the run's own stage stands where the step's would. A polite status says each new stage.
-   *  props: look, snap ({ run, steps }), tab 'now' | 'script' (flip only), onTab(tab). */
+   *  bottom of the display and SHOW the execution"). The script with a live cursor (A, decided by Tim 2026-12-04): a
+   *  heading line ("Diagnostics run" and the run's state), then each command with its state; the running one is lit
+   *  and carries its stage under it. When no step is running, the run's own stage line shows under the listing.
+   *  It reads only the runner's snapshot. A polite status says each new stage. props: snap ({ run, steps }). */
   function RunnerPanel(props) {
     const el = h('section', { class: 'dn-dg-runner', 'aria-label': 'Diagnostics run' });
     const say = h('span', { class: 'dn-visually-hidden', role: 'status' });
-    const c = { props: Object.assign({ look: 'script', snap: null, tab: 'now', onTab: null }, props) };
-    const listing = (steps, cur, expand) => h('ol', { class: 'dn-dg-list' }, steps.map((x, i) =>
-      h('li', { 'data-state': x.state.toLowerCase(), 'aria-current': x === cur ? 'step' : null }, [
-        h('span', { class: 'dn-dg-list-n', text: String(i + 1) }), h('span', { class: 'dn-dg-list-cmd', text: x.command }), stateWord(x.state)]
-        .concat(expand && x === cur ? [h('span', { class: 'dn-dg-list-stage', text: COMMANDS[x.command].stage })] : []))));
-    const marks = (steps) => h('span', { class: 'dn-dg-marks', 'aria-hidden': 'true' }, steps.map((x) => h('i', { 'data-state': x.state.toLowerCase() })));
+    const c = { props: Object.assign({ snap: null }, props) };
     c.set = (p) => {
       Object.assign(c.props, p);
-      const q = c.props, snap = q.snap;
-      el.dataset.look = q.look;
+      const snap = c.props.snap;
       if (!snap) return c;
       const cur = snap.steps.find((x) => x.state === 'Running') || null;
-      const n = cur ? snap.steps.indexOf(cur) : -1;
       const stage = cur ? COMMANDS[cur.command].stage : snap.run.stage;
-      const body = [];
-      if (q.look === 'script') {
-        body.push(listing(snap.steps, cur, true));
-        if (!cur) body.push(h('p', { class: 'dn-dg-runstage', text: snap.run.stage }));
-      } else if (q.look === 'flip') {
-        const tab = (id, words) => h('button', { type: 'button', role: 'tab', class: 'dn-dg-tab', 'aria-selected': String(q.tab === id), text: words,
-          onclick: () => { c.set({ tab: id }); if (c.props.onTab) c.props.onTab(id); } });
-        body.push(h('div', { class: 'dn-dg-tabs', role: 'tablist', 'aria-label': 'Show' }, [tab('now', 'Now'), tab('script', 'Script')]));
-        body.push(q.tab === 'script' ? listing(snap.steps, cur, false) : h('div', { class: 'dn-dg-now', role: 'tabpanel' }, [
-          h('span', { class: 'dn-dg-now-n', text: cur ? 'Step ' + (n + 1) + ' of ' + snap.steps.length : 'The run' }),
-          h('b', { class: 'dn-dg-now-cmd', text: cur ? cur.command : (snap.run.state === 'Waiting' ? 'Not started' : 'Ended') }),
-          stateWord(cur ? cur.state : snap.run.state), h('span', { class: 'dn-dg-now-stage', text: stage }), marks(snap.steps)]));
-      } else {
-        body.push(h('ol', { class: 'dn-dg-line' }, snap.steps.map((x, i) => h('li', { 'data-state': x.state.toLowerCase(), 'aria-current': x === cur ? 'step' : null }, [
-          h('i', { 'aria-hidden': 'true', text: String(i + 1) }), h('span', { class: 'dn-dg-list-cmd', text: x.command }), stateWord(x.state)]))));
-        body.push(h('p', { class: 'dn-dg-runstage dn-dg-runstage-big', text: stage }));
-      }
-      el.replaceChildren(h('header', { class: 'dn-dg-runner-head' }, [h('b', { text: 'Diagnostics run' }), stateWord(snap.run.state)]), ...body, say);
+      const list = h('ol', { class: 'dn-dg-list' }, snap.steps.map((x, i) =>
+        h('li', { 'data-state': x.state.toLowerCase(), 'aria-current': x === cur ? 'step' : null }, [
+          h('span', { class: 'dn-dg-list-n', text: String(i + 1) }), h('span', { class: 'dn-dg-list-cmd', text: x.command }), stateWord(x.state)]
+          .concat(x === cur ? [h('span', { class: 'dn-dg-list-stage', text: stage })] : []))));
+      el.replaceChildren(h('header', { class: 'dn-dg-runner-head' }, [h('b', { text: 'Diagnostics run' }), stateWord(snap.run.state)]),
+        list, ...(cur ? [] : [h('p', { class: 'dn-dg-runstage', text: snap.run.stage })]), say);
       if (say.textContent !== stage) say.textContent = stage;
       return c;
     };

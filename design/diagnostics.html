@@ -34,26 +34,17 @@
 <div class="pg-band">
   <nav class="pg-nav"><b>Denice design</b><a href="style-guide.html">Style guide</a><a href="layouts.html">Layouts</a><a href="display.html">Display</a><a href="components.html">Components</a><a href="conversation/conversation.html">Speech control</a><a href="machine-facts.html">Machine facts</a><a href="diagnostics.html">Diagnostics</a><a href="orb-startup.html">Orb startup</a></nav>
   <h1>Diagnostics</h1>
-  <p class="pg-lede">The OS card and the CPU card, in Diagnostics' three views (Compact, Golden, Full), drawn in Denice's real window (<code>LayoutShell</code>, through <code>ProposedWindow.showDecided</code>) from the one component library. The new parts are proposed in <code>diagnostics.js</code> and <code>diagnostics.css</code>.</p>
+  <p class="pg-lede">The OS card, the CPU card and the diagnostics run, in Diagnostics' three views (Compact, Golden, Full), drawn in Denice's real window (<code>LayoutShell</code>, through <code>ProposedWindow.showDecided</code>) from the one component library. The new parts are proposed in <code>diagnostics.js</code> and <code>diagnostics.css</code>.</p>
   <div class="pg-quote">"Okay we are doing 2 things setting the style and the first few displays.  The style is how we show in compacted view, how we show in Goldon an how we would show in full (diagnostics fully expanded)."</div>
   <div class="pg-quote">"I want to have clear crips design for that and how it may look.  DO NOT add A BUNCH of fake detail that will BITE me in the ass later.  GIVE ME ONLY WHAT we can do now and keep it simple.  LESS junk the better.  BUT you should have enough to recomend the "cards" for the OS/CHIP/Etc.   NOTE.  I think showing the an ICON in denice style for each OS would be a cool example of how to highlight it."</div>
   <div class="pg-quote">Tim: "Have this agent show give me options to swithc.  ALSO... please this time do what I have asked over and over again and remove ALL THE oterh NOISE you are shoiwing in tehre that I have not approved.  IF IT is not the CPU or OS in one of the 3 views ... I'll even let you keep those two panels in Full.  I want it removed as I have not approved it and this is how I get stale BULLSHIT specs from imagined stuff we have not agreed to."</div>
 
-  <h2 id="window">The two cards in Denice's window</h2>
+  <h2 id="window">Diagnostics in Denice's window</h2>
+  <div class="pg-quote">Tim: "Okay I voted on the card, and I like what I see now.  Let me see the entire thing together."</div>
   <div class="pg-tools" id="tools"></div>
-  <p class="pg-small"><span class="pg-sample">Sample</span>Real readings from three machines (where each came from is below). The OS card is decided; the CPU card is the decision under the window.</p>
+  <p class="pg-small"><span class="pg-sample">Sample</span>Real readings from three machines (where each came from is below). Golden plays the run: the display starts empty, the script shows the OS card, then the CPU card, then ends. The page waits 1 second between steps so the eye can follow; the stop of the recording is simulated (1 second). The run is in Golden only for now; Compact and Full show the two cards.</p>
   <div class="dg-fit" id="frame"></div>
   <p class="dg-where pg-soft" id="where"></p>
-
-  <h2 id="run">The diagnostics run, Golden Right</h2>
-  <div class="pg-quote">Tim: "Okay let me see that ... We'll put it at the bottom.  Let me see it in Goldan Right first then We'll figure out how to compress it.  IT only needs to show what's going on right now DO NOT over complicate it and make it an animation so we can see it running."</div>
-  <div class="pg-quote">Tim: "THE diagnostics run starts as a script in a language (we are working on the language).  THE first part of the langauge is to show somethign on the diagnostics display.  WE'll have 2 "actions" one to show the OS and one for the Chip.  THEN both will come in from being shown (we'll need an animation on that).  AS there is no remove once shown they STAY.  THEn at the end of the language will be an end comand that ends the execution and the recording will be instructed to stop."</div>
-  <div class="pg-quote">Tim: "NO THAT is NOT THE DESIGN.  THIS woudl take up about 1/2 of the bottom of the display and SHOW the execution you had better ites for that.  May it goes back and forth between what is happening now and what is the script.  I don't know.  Give me ideas but it is not supper small this is the "main" diagnostics display."</div>
-  <p class="pg-small">Three ideas for the run's half of the display. Picking one shows it and records it as your choice. Each plays the same script with the same card entrances.</p>
-  <div class="pg-tools" role="group" aria-label="Pick a design (it is also your vote)" id="runPick"></div>
-  <p class="pg-small" id="runAbout"></p>
-  <div class="pg-tools"><button type="button" class="pg-btn" id="play">Play</button><span class="pg-small pg-soft"><span class="pg-sample">Sample</span>Tim's Mac. The page waits 1 second between steps so the eye can follow; the stop of the recording is simulated (1 second).</span></div>
-  <div class="dg-fit" id="runFrame"></div>
   <div class="dg-run">
     <div>
       <h3>The script</h3>
@@ -61,15 +52,15 @@
       <div class="pg-table-wrap"><table><thead><tr><th>#</th><th>Command</th><th>What it does</th><th>Stage while Running</th><th>State</th></tr></thead><tbody id="runSteps"></tbody></table></div>
     </div>
     <div>
-      <h3>The state model the strip reads</h3>
+      <h3>The state model the run reads</h3>
       <p class="pg-small">Every step, and the run itself, is in one of six states, and each running step has a stage: what it is doing right now. The run's half of the display reads only these.</p>
       <p class="dg-states" id="runStates"></p>
       <p class="pg-small pg-soft">This script uses only Waiting → Running → Passed. Not used here: Running → Failed (it went wrong, with the reason), Running → Stopped (the run was stopped), Waiting → Skipped (never started). Passed, Failed, Stopped and Skipped are final.</p>
     </div>
   </div>
-
-  <p><label for="runComment" class="pg-small"><b>Comment</b></label><br><textarea id="runComment" class="dg-comment" placeholder="What to change, if anything"></textarea></p>
-  <div class="pg-tools"><button type="button" class="pg-btn" id="runCopy">Copy my answers</button><span class="pg-small pg-soft" id="runSaved" role="status"></span></div>
+  <div class="pg-quote">Tim: "Okay let me see that ... We'll put it at the bottom.  Let me see it in Goldan Right first then We'll figure out how to compress it.  IT only needs to show what's going on right now DO NOT over complicate it and make it an animation so we can see it running."</div>
+  <div class="pg-quote">Tim: "THE diagnostics run starts as a script in a language (we are working on the language).  THE first part of the langauge is to show somethign on the diagnostics display.  WE'll have 2 "actions" one to show the OS and one for the Chip.  THEN both will come in from being shown (we'll need an animation on that).  AS there is no remove once shown they STAY.  THEn at the end of the language will be an end comand that ends the execution and the recording will be instructed to stop."</div>
+  <div class="pg-quote">Tim: "NO THAT is NOT THE DESIGN.  THIS woudl take up about 1/2 of the bottom of the display and SHOW the execution you had better ites for that.  May it goes back and forth between what is happening now and what is the script.  I don't know.  Give me ideas but it is not supper small this is the "main" diagnostics display."</div>
 
   <h2 id="decide">Decide: the CPU card, Compact and Golden</h2>
   <div class="pg-quote">Tim: "I'm being asked thw rong quesiton.  WHICH one first is not it IF it's right design for compact and Golden for that panel is.  GIVE me that optoin.  ALSO LOGOS for the CHIP supplier."</div>
@@ -93,14 +84,20 @@
       <li><b>The CPU card.</b> Under decision (above): the same component, processor facts only.<span class="dg-cite">Tim: "IF it's right design for compact and Golden for that panel is.  GIVE me that optoin."</span></li>
       <li>A fact with no value uses the fact list's words: "Doesn't apply on this system", "Not available on this machine", "Not known yet", "Couldn't read". On these cards it is left off the line and named, with its reason, in the tooltip.<span class="dg-cite">machine-facts.html, "How a missing value shows", Full.</span></li>
     </ol>
-    <h3 id="credits">3. Credits</h3>
+    <h3 id="run">3. The diagnostics run</h3>
+    <ol>
+      <li><b>Decided by Tim, 2026-12-04: the script with a live cursor (A).</b> In Golden Right the run takes the bottom half of the Diagnostics display; the cards come in above it. A heading line, "Diagnostics run" and the run's state; then each command of the script with its state; the running one is lit (a 4 accent bar) and carries its stage under it. When no step runs, the run's stage line shows under the list ("The OS is shown"; at the end "Run ended; the recording stopped"). Compact comes later.<span class="dg-cite">Tim: "THIS woudl take up about 1/2 of the bottom of the display and SHOW the execution"; his vote for A, 2026-12-04.</span></li>
+      <li><b>The script.</b> show OS, show Chip, end (placeholder names; the language is being designed). show OS and show Chip each show their card, which comes in from the right (fades only with reduced motion) and stays; the step is Passed when its entrance ends. end tells the recording to stop ("Stopping the recording"); then the run is Passed.<span class="dg-cite">Tim: "WE'll have 2 "actions" one to show the OS and one for the Chip.  THEN both will come in from being shown (we'll need an animation on that).  AS there is no remove once shown they STAY."</span></li>
+      <li><b>The states.</b> Every step and the run: Waiting, Running, Passed, Failed, Stopped, Skipped. Waiting → Running or Skipped; Running → Passed, Failed or Stopped; the last four are final. Every running step has a stage.<span class="dg-cite">The six-state step model of the earlier draft (GitHub Actions status and conclusion, JUnit outcomes, statecharts' final states).</span></li>
+    </ol>
+    <h3 id="credits">4. Credits</h3>
     <ol>
       <li>A Credits button (IconButton, small, an "i" in a circle) sits at the bottom left of Denice's window, 8 from both edges, in every view. It opens a panel (Panel, soft) that slides up from the bottom edge over the window, at most half its height, scrolling past that; the button or Escape closes it. Reduced motion: it appears without sliding.<span class="dg-cite">Tim: "let's have the bottem of the screen provide a credits slide up".</span></li>
       <li>The panel says, plainly: "Denice is open source. These logos identify the systems and hardware Denice reads on this machine. No maker endorses or supports Denice, and none is implied." Then one line per logo Denice can show: the logo, the maker, and the maker's trademark line in the form it publishes, or the artist's attribution (Tux). A maker on the opt-out list is left out.<span class="dg-cite">Tim: "WE are OSS.  We'll start with Attribution". The forms: Apple's credit notice; Microsoft's "are trademarks of the Microsoft group of companies"; Intel's "are trademarks of Intel Corporation or its subsidiaries"; AMD's "(trademark) is a trademark (or registered trademark) of (company name)"; Arm's notice; Canonical's footer line; Qualcomm's site footer (it publishes no notice form); the kernel's COPYING-logo for Tux.</span></li>
     </ol>
-    <h3 id="data">4. Where the sample values come from</h3>
+    <h3 id="data">5. Where the sample values come from</h3>
     <div class="pg-table-wrap"><table><thead><tr><th>Machine</th><th>OS: read from</th><th>Processor: read from</th><th>Not in the reading</th></tr></thead><tbody id="sources"></tbody></table></div>
-    <h3 id="logos">5. Logos</h3>
+    <h3 id="logos">6. Logos</h3>
     <p class="pg-small"><b>Policy.</b> Each card shows the maker's real, current logo, taken only from the maker's own site, with the attribution and trademark line in the credits. A maker can ask not to be shown: it goes on the opt-out list (<code>optOut</code>), its card shows the plain display mark with the name instead, and its line leaves the credits.<span class="dg-cite">Tim: "Second let's have the bottem of the screen provide a credits slide up where we can give attribution and give the right rights statements for the logos.  WE are OSS.  We'll start with Attribution and let them chose to have their logo not indicated as being supported for our product."</span></p>
     <div class="pg-table-wrap"><table><thead><tr><th>Logo</th><th>Maker</th><th>Source</th><th>Version or date</th><th>Usage terms</th></tr></thead><tbody>
     <tr><td class="dg-logo-cell"><img src="icons/os/apple.svg" alt=""></td><td>Apple</td><td><a href="https://www.apple.com/legal/intellectual-property/guidelinesfor3rdparties.html">Apple's Guidelines for Using Apple Trademarks and Copyrights</a></td><td>apple.com, read Dec 3, 2026</td><td>"Only Apple and its authorized resellers and licensees may use the Apple Logo"; "You may not use the Apple Logo or any other Apple-owned graphic symbol, logo, or icon on or in connection with web sites"; "You may not use an image of a real apple or other variation of the Apple logo for any purpose." Third parties may use the word marks in phrases such as "runs on" or "for". The only published third-party art is the Apple Web Badges, for sites that use or were made with Apple products. The file here is the apple from apple.com’s own page header (its global navigation), its view cropped to the mark and filled #f5f5f7 as on Apple’s dark header; no drawing changed. Kept as <code>icons/os/apple.svg</code>; the Apple silicon CPU card uses the same file.</td></tr>
@@ -125,7 +122,7 @@
   const { h, LayoutShell } = DeniceUI, { WindowFrame, Picker } = DesignPages, P = DeniceProposed, D = DeniceDiagnostics;
 
   // ── The switch: the view and the machine, one control row ──
-  const W = 1440, H = 900;
+  const W = 1280, H = 800;
   const VIEWS = {
     compact: { name: 'Compact', mode: 'compactBoth', diagnostics: 'rightBar', where: 'rightBar' },
     golden: { name: 'Golden', mode: 'goldenRight', diagnostics: true, where: 'display' },
@@ -133,7 +130,11 @@
   };
   const MACHINES = [['macos', 'Tim\u2019s Mac'], ['windows', 'Windows GPU runner'], ['linux', 'Linux GPU runner']];
   let view = 'golden', who = 'macos';
+  const SCRIPT = ['show OS', 'show Chip', 'end'];
+  const shown = [];   // the cards the run has shown so far (Golden); they never leave
   const tools = document.getElementById('tools');
+  const playBtn = h('button', { type: 'button', class: 'pg-btn', text: 'Play' });
+  tools.append(playBtn);
   Picker(tools, Object.keys(VIEWS).map((k) => [k, VIEWS[k].name]), view, (v) => { view = v; draw(); }, 'View');
   Picker(tools, MACHINES, who, (v) => { who = v; draw(); }, 'Machine');
   // The policy, shown: one maker on the opt-out list (Tim: "let them chose to have their logo not indicated").
@@ -150,59 +151,27 @@
   frame.setFit(false);
   real.addEventListener('change', () => frame.setFit(!real.checked));
   const win = P.ProposedWindow(frame.stage, VIEWS[view].mode, W, H);
+  const runner = D.RunnerPanel({});
   const cv = D.CardsView({});
   const credits = D.Credits({ onToggle: (o) => { credBox.checked = o; } });
+  const HEADS = { os: () => D.osHead(D.OS[who], optOut), cpu: () => D.cpuHead(D.CPU[who], optOut) };
+  // Golden plays the run, so it holds only the cards the run has shown; Compact and Full show both (the run is in Golden only for now)
+  const heads = () => (view === 'golden' ? shown : ['os', 'cpu']).map((k) => HEADS[k]());
   const R = (r) => r.width + ' \u00d7 ' + r.height + ' at (' + r.x + ', ' + r.y + ')';
   function draw() {
     const V = VIEWS[view];
     const g = win.showDecided({ mode: V.mode, W, H, state: 'idle', diagnostics: V.diagnostics });
     D.place(win, cv, V.where);
-    cv.set({ density: view, heads: [D.osHead(D.OS[who], optOut), D.cpuHead(D.CPU[who], optOut)] });
+    cv.set({ density: view, heads: heads(), footer: view === 'golden' ? runner.el : null, enter: view === 'golden' });
     credits.set({ optOut });
     frame.stage.querySelector('.dn-shell').append(credits.el);   // inside Denice's window: its tokens and its edges
+    playBtn.disabled = playing || view !== 'golden';
     const mode = LayoutShell.MODES.find((m) => m.id === V.mode).name;
     document.getElementById('where').textContent = V.name + ': ' + mode + ' at ' + W + ' \u00d7 ' + H + '. The cards are in the ' +
-      (V.where === 'rightBar' ? 'right bar, ' + R(g.rightBar) + '.' : 'display, ' + R(g.display) + '.');
+      (V.where === 'rightBar' ? 'right bar, ' + R(g.rightBar) + '.' : 'display, ' + R(g.display) + (view === 'golden' ? ', the run in its bottom half.' : '.'));
   }
-  draw();
 
-  // ── THE DIAGNOSTICS RUN: Golden Right only (Tim: "Let me see it in Goldan Right first"). ──
-  const SCRIPT = ['show OS', 'show Chip', 'end'];
-  const runFrame = WindowFrame(document.getElementById('runFrame'), { width: W, height: H, fit: true });
-  const runWin = P.ProposedWindow(runFrame.stage, 'goldenRight', W, H);
-  runWin.showDecided({ mode: 'goldenRight', W, H, state: 'idle', diagnostics: true });
-  const LOOKS = [
-    ['script', 'A. The script, with a live cursor', 'Recommended: everything is in view at once (what runs now, and the whole script with each line\u2019s state), nothing switches, and a longer script scrolls with the cursor.'],
-    ['flip', 'B. Now and Script', 'Your idea: it turns to Now (the current step, large) when a step starts and back to Script when it ends; the tabs turn it by hand.'],
-    ['timeline', 'C. A timeline', 'Different: one mark per step on a line, the running one lit, with the current stage large under it. Where the run is and what it is doing, both at a glance; it gets tight past about eight steps.'],
-  ];
-  const RKEY = 'denice-runner-v1';
-  let rans = {};
-  try { rans = JSON.parse(localStorage.getItem(RKEY) || '{}'); } catch (e) { rans = {}; }
-  let look = rans.choice || 'script', lastSnap = null, tab = 'now';
-  const runner = D.RunnerPanel({ look, onTab: (t) => { tab = t; } });
-  const runView = D.CardsView({ density: 'golden', footer: runner.el, enter: true });
-  const rSaved = document.getElementById('runSaved'), rComment = document.getElementById('runComment');
-  const rSave = () => { rans.at = new Date().toISOString(); localStorage.setItem(RKEY, JSON.stringify(rans)); rSaved.textContent = 'Saved ' + DesignPages.savedWhen(rans.at); };
-  const lookBtns = LOOKS.map(([id, words]) => h('button', { type: 'button', class: 'pg-btn dg-decide', 'aria-pressed': 'false' },
-    [id === 'script' ? h('span', { class: 'pg-rec', text: 'Recommended' }) : '', words]));
-  lookBtns.forEach((b, i) => b.addEventListener('click', () => { look = rans.choice = LOOKS[i][0]; rSave(); markLook(); }));
-  document.getElementById('runPick').append(...lookBtns);
-  function markLook() {
-    lookBtns.forEach((b, i) => b.setAttribute('aria-pressed', String(LOOKS[i][0] === look)));
-    document.getElementById('runAbout').textContent = LOOKS.find((x) => x[0] === look)[2];
-    runner.set({ look, tab });
-  }
-  rComment.value = rans.comment || '';
-  rComment.addEventListener('input', () => { rans.comment = rComment.value; rSave(); });
-  if (rans.at) rSaved.textContent = 'Saved ' + DesignPages.savedWhen(rans.at);
-  document.getElementById('runCopy').addEventListener('click', async () => {
-    const a = LOOKS.find((x) => x[0] === rans.choice);
-    const text = 'Diagnostics run design: ' + (a ? a[1] : 'no choice yet') + (rans.comment ? '\nComment: ' + rans.comment : '');
-    try { await navigator.clipboard.writeText(text); rSaved.textContent = 'Copied'; } catch (e) { rSaved.textContent = text; }
-  });
-  D.place(runWin, runView, 'display');
-  const HEADS = { os: () => D.osHead(D.OS.macos, optOut), cpu: () => D.cpuHead(D.CPU.macos, optOut) };
+  // ── The diagnostics run (Golden): the script, the page's view of the state model, and Play ──
   const later = (ms) => new Promise((r) => setTimeout(r, ms));
   const stepRows = SCRIPT.map((cmd, i) => h('tr', {}, [h('td', { text: String(i + 1) }), h('td', {}, [h('code', { text: cmd })]),
     h('td', { text: D.COMMANDS[cmd].does }), h('td', { text: D.COMMANDS[cmd].stage }), h('td', { text: 'Waiting' })]));
@@ -212,30 +181,30 @@
   document.getElementById('runStates').append(...chips);
   function show(snap) {
     const cur = snap.steps.find((x) => x.state === 'Running');
-    // flip: Now when a step starts, Script when it ends (Tim: "goes back and forth between what is happening now and what is the script")
-    if (lastSnap) snap.steps.forEach((x, i) => { if (x.state !== lastSnap.steps[i].state) tab = x.state === 'Running' ? 'now' : 'script'; });
-    lastSnap = snap;
-    runner.set({ snap, tab });
+    runner.set({ snap });
     snap.steps.forEach((x, i) => { stepRows[i].dataset.live = x.state; stepRows[i].lastChild.textContent = x.state; });
     runRow.dataset.live = snap.run.state; runRow.lastChild.textContent = snap.run.state;
     chips.forEach((b) => (b.dataset.on = String(b.textContent === (cur ? cur.state : snap.run.state))));
   }
   let playing = false;
-  const playBtn = document.getElementById('play');
   async function play() {
-    if (playing) return; playing = true; playBtn.disabled = true;
-    const heads = [];
-    runView.set({ heads: [] });
+    if (playing) return;
+    playing = true; shown.length = 0; draw();
     await D.run(SCRIPT, {
-      show: (what) => new Promise((done) => { heads.push(HEADS[what]()); runView.set({ heads: heads.slice(), onShown: (i) => { if (i === heads.length - 1) done(); } }); }),
+      show: (what) => new Promise((done) => {
+        shown.push(what);
+        if (view !== 'golden') { done(); return; }
+        cv.set({ heads: heads(), onShown: (i) => { if (i === shown.length - 1) done(); } });
+      }),
       stopRecording: () => later(1000),
       pause: () => later(1000),
     }, show);
-    playing = false; playBtn.disabled = false; playBtn.textContent = 'Replay';
+    playing = false; playBtn.textContent = 'Replay'; draw();
   }
   playBtn.addEventListener('click', play);
   show({ run: { state: 'Waiting', stage: 'Not started' }, steps: SCRIPT.map((command) => ({ command, state: 'Waiting' })) });
-  markLook();
+  draw();
+  play();
 
   // ── DECISION: the CPU card, Compact and Golden. One answer, saved in localStorage ('denice-cpu-card-v2'). ──
   const KEY = 'denice-cpu-card-v2';
