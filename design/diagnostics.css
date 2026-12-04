@@ -44,6 +44,9 @@
 .dn-dg-headtext { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dn-dg-icon { flex: none; display: flex; width: 24px; height: 24px; color: var(--dn-accent); }
 .dn-dg-card[data-density="compact"] .dn-dg-icon { width: 16px; height: 16px; }
+/* A maker's logo file as a card icon or a toggle's icon (the This machine card): fitted, never stretched. */
+.dn-dg-icon img { width: 100%; height: 100%; display: block; object-fit: contain; }
+.dn-dg-toggles .dn-iconbutton img { width: 16px; height: 16px; display: block; object-fit: contain; }
 .dn-dg-icon svg, .dn-dg-mark svg, .dn-dg-kind-icon svg, .dn-dg-warn svg { width: 100%; height: 100%; display: block; fill: none; stroke: currentColor;
   stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
 

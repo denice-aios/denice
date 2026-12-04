@@ -7,7 +7,7 @@
  *   MISSING                    the words for a fact with no value (machine-facts.html, the Full states)
  *   DiagnosticsCard(props)     ONE card, drawn at three densities: compact | golden | full
  *   HeadCard(props)            ONE card naming one part of the machine (the OS card, the CPU card): logo, two lines
- *   osHead(os), cpuHead(cpu, d) the OS card's and the CPU card's data for HeadCard (the CPU's three designs: CHOICE)
+ *   osHead(os), cpuHead(cpu)    the OS card's and the CPU card's data for HeadCard
  *   DiagnosticsView(props)     the card toggles and the cards; the one element the window moves between places
  *   runOf(steps)               a run's state, worked out from its steps' states (the run uses the same machine)
  *   sample(moment, os)         SAMPLE data: one Mac, one 4-step run, drawn at a moment (design pages only)
@@ -165,21 +165,25 @@
   // ─────────────────────────── SAMPLE data (design pages only) ───────────────────────────
   /** Real readings from machines we have, so every value on a card agrees with the others. A fact the source didn't
    *  record is written in the fact list's missing-value words, never made up. logo: the maker's own file in icons/os/
-   *  (null while the maker's terms are open: see diagnostics.html, "Logos"); icon: the icon-set mark used meanwhile. */
+   *  (null where the maker publishes no file: Windows; see diagnostics.html, Open for Tim, "Logos"). */
   const OS = {
-    macos: { icon: Icons.osMac, logo: null, name: 'macOS', headline: 'macOS 26.6.2 Tahoe', major: 'macOS 26', release: 'Tahoe',
+    macos: { logo: 'icons/os/apple.svg', name: 'macOS', headline: 'macOS 26.6.2 Tahoe', major: 'macOS 26', release: 'Tahoe',
       full: '26.6.2 (25G83)', kernelLine: 'Darwin 25.6.0',
       source: 'Tim\u2019s Mac, read Dec 3, 2026 (sysctl, sw_vers, system_profiler)' },
-    windows: { icon: Icons.osWindows, logo: null, name: 'Windows', headline: 'Windows Server 2022', major: 'Windows Server',
+    windows: { logo: null, name: 'Windows', headline: 'Windows Server 2022', major: 'Windows Server',
       release: '2022', full: '10.0.20348 \u00b7 UBR not read', kernelLine: 'NT 10.0.20348',
       source: 'Windows GPU runner, run 46794589260, Dec 1, 2026, 8:35 PM (windows-host.json, dxdiag.xml)' },
-    linux: { icon: Icons.osLinux, logo: 'icons/os/ubuntu-tag.svg', name: 'Ubuntu', headline: 'Ubuntu 24.04 Noble Numbat', major: 'Ubuntu 24.04',
+    linux: { logo: 'icons/os/ubuntu-tag.svg', name: 'Ubuntu', headline: 'Ubuntu 24.04 Noble Numbat', major: 'Ubuntu 24.04',
       release: 'Noble Numbat', full: '24.04.5 LTS', kernel: '6.17.0-1011-azure', kernelLine: 'Linux 6.17.0-1011-azure',
       source: 'Linux GPU runner, run 47249040254, Dec 3, 2026, 8:06 PM (linux-host.txt, nvidia-smi.txt, Xorg99.log)' },
   };
   /** The Tux fallback: a distro with no logo of its own. Drawn from the same Linux runner, as if its distro weren't on the list. */
   const TUX = Object.assign({}, OS.linux, { logo: 'icons/os/tux.svg', name: 'Linux', major: 'Linux', release: 'distro not on the list',
     full: 'kernel 6.17.0-1011-azure', kernelLine: 'debian family', source: 'the Linux runner\u2019s kernel, as if its distro had no logo' });
+  /** The chip makers' own logo files (machine-facts.html, "2. Processor": Manufacturer, cleaned). */
+  const MAKER_LOGO = { Intel: 'icons/cpu/intel.svg', AMD: 'icons/cpu/amd.svg', Apple: 'icons/os/apple.svg', Qualcomm: 'icons/cpu/qualcomm.svg', Arm: 'icons/cpu/arm.svg' };
+  /** A logo as a card icon: the maker's file, or the plain display mark where the maker publishes none. */
+  const markHtml = (logo) => logo ? '<img src="' + logo + '" alt="">' : Icons.display();
   /** The processors of the same three machines (machine-facts.html, "2. Processor"); v: the value, or missing: a MISSING id.
    *  chip: the brand string with the maker and the words after the model taken off (raw: the whole string). */
   const CPU = {
@@ -248,7 +252,7 @@
         action: running ? { icon: PIcons.stop(), label: 'Stop the run', onClick: o.onStop } : { icon: Icons.start(), label: 'Start the run', onClick: o.onStart },
         rows: steps.map((s) => ({ mark: s.state, name: s.n + '. ' + s.name, kind: s.kind, sub: s.stage, golden: true })) },
       { id: 'capabilities', title: 'Capabilities', icon: Icons.capabilities(), headline: capHead, layout: 'item', rows: caps },
-      { id: 'machine', title: 'This machine', icon: os.icon(), headline: os.headline, rows: [
+      { id: 'machine', title: 'This machine', icon: markHtml(os.logo), headline: os.headline, rows: [
         v('Chip', 'Intel Core i9-9980HK', true), v('Memory', '64 GB', true), v('Machine', 'MacBook Pro (MacBookPro16,4)', true),
         v('Build', '25G83'), v('Kernel', 'Darwin 25.6.0'), v('Architecture', 'x64'), v('Denice runs as', 'x64'),
         v('Cores', '8'), v('Threads', '16'), miss('Performance cores', 'na', 'this chip has one kind of core'),
@@ -278,8 +282,9 @@
    *    padding 8 12; logo 56, gap 8; line 1 24, line 2 20, centred beside the logo.
    *  golden (the OS card's A, decided by Tim 2026-12-03: "D, larger"): padding 16; logo 80, gap 16; line 1 32 at the
    *    larger size, then line 2 and line 3, 24 each (80 beside the logo, 112 tall).
-   *  props: density 'compact' | 'golden', head { logo (file) | null, icon (icon-set mark while the logo's terms are open),
+   *  props: density 'compact' | 'golden', head { logo (the maker's file) | null,
    *    name (the logo's words), title, sub, line2, line2Title, line3 (golden only), label (what a screen reader hears) }.
+   *  No logo file (the maker publishes none): the plain display mark stands in.
    *  A fact that wasn't read is left off the lines and named in the tooltip (line2Title) with its missing words. */
   function HeadCard(props) {
     const el = h('section', { class: 'dn-dg-head' });
@@ -294,7 +299,7 @@
       const lines = [h('b', {}, [d.title + ' ', h('sub', { text: d.sub })]), h('span', { text: d.line2, title: d.line2Title || null })];
       if (density === 'golden' && d.line3) lines.push(h('span', { text: d.line3 }));
       el.replaceChildren(
-        h('span', { class: 'dn-dg-head-logo', role: logo ? null : 'img', 'aria-label': logo ? null : d.name, html: logo ? '' : d.icon() }, [logo]),
+        h('span', { class: 'dn-dg-head-logo', role: logo ? null : 'img', 'aria-label': logo ? null : d.name, html: logo ? '' : Icons.display() }, [logo]),
         h('span', { class: 'dn-dg-head-text' }, lines));
       return c;
     };
@@ -302,29 +307,26 @@
     return c;
   }
   /** The OS card's head: OS facts only (Tim: "that's the process data not the OS"). */
-  const osHead = (os) => ({ logo: os.logo, icon: os.icon, name: os.name, title: os.major, sub: os.release, line2: os.full,
+  const osHead = (os) => ({ logo: os.logo, name: os.name, title: os.major, sub: os.release, line2: os.full,
     line2Title: os.full + (os.kernel ? ' · kernel ' + os.kernel : ''), line3: os.kernelLine,
     label: 'Operating system: ' + os.major + ' ' + os.release + ', ' + os.full });
-  /** The CPU card's head: processor facts only (machine-facts.html, "2. Processor"). CHOICE (diagnostics.html, top):
-   *    chip:  line 1 the chip, the maker as the subscript; line 2 cores, threads, speed.
-   *    cores: line 1 the core count, threads and speed as the subscript; line 2 the maker and chip.
-   *    runs:  line 1 the chip, the architecture as the subscript; line 2 how Denice runs (native or emulated), cores, speed.
-   *  A fact that wasn't read is left off the line and named in the tooltip with its missing words (two lines have no room
-   *  for the reason; the same as the OS card's kernel). */
-  function cpuHead(cpu, design) {
-    const facts = [['cores', 'Cores', (v) => v + ' cores'], ['threads', 'Threads', (v) => v + ' threads'], ['speed', 'Speed', (v) => v], ['runs', 'How Denice runs', (v) => v]];
+  /** The CPU card's head: processor facts only (machine-facts.html, "2. Processor"). Line 1 the chip, the maker as the
+   *  subscript; line 2 cores, threads, speed; Golden adds line 3: the architecture, how Denice runs, and performance and
+   *  efficiency cores where the chip has them. A fact that wasn't read is left off the line and named in the tooltip with
+   *  its missing words (the lines have no room for the reason; the same as the OS card's kernel). */
+  function cpuHead(cpu) {
+    const facts = [['cores', 'Cores', (v) => v + ' cores'], ['threads', 'Threads', (v) => v + ' threads'], ['speed', 'Speed', (v) => v],
+      ['runs', 'How Denice runs', (v) => 'Denice runs ' + v], ['perf', 'Performance and efficiency cores', (v) => v]];
     const say = {}, missing = [];
     for (const [k, label, fmt] of facts) {
       const x = cpu[k];
-      if (x.missing) { say[k] = null; missing.push(label + ': ' + MISSING[x.missing].word); } else say[k] = fmt(x.v);
+      if (!x || (x.missing && x.missing === 'na')) say[k] = null;
+      else if (x.missing) { say[k] = null; missing.push(label + ': ' + MISSING[x.missing].word); } else say[k] = fmt(x.v);
     }
     const line = (...xs) => xs.filter(Boolean).join(' \u00b7 ');
-    const by = { chip: [cpu.chip, cpu.maker, line(say.cores, say.threads, say.speed)],
-      cores: [say.cores || say.threads, line(say.cores ? say.threads : null, say.speed), cpu.maker + ' ' + cpu.chip],
-      runs: [cpu.chip, cpu.arch, line(say.runs, say.cores, say.speed)] }[design];
-    return { logo: null, icon: Icons.chip, name: cpu.maker, title: by[0], sub: by[1], line2: by[2],
-      line2Title: [cpu.raw].concat(missing).join('\n'),
-      label: 'Processor: ' + cpu.maker + ' ' + cpu.chip + ', ' + line(say.cores, say.threads, say.speed) + (missing.length ? '. ' + missing.join('. ') : '') };
+    return { logo: MAKER_LOGO[cpu.maker] || null, name: cpu.maker, title: cpu.chip, sub: cpu.maker, line2: line(say.cores, say.threads, say.speed),
+      line2Title: [cpu.raw].concat(missing).join('\n'), line3: line(cpu.arch, say.runs, say.perf),
+      label: 'Processor: ' + cpu.maker + ' ' + cpu.chip + ', ' + line(say.cores, say.threads, say.speed, cpu.arch, say.runs) + (missing.length ? '. ' + missing.join('. ') : '') };
   }
 
   /** DESIGN PAGES ONLY: put the one view where the window shows Diagnostics: the display's empty slot (Golden, Full) or
@@ -334,5 +336,5 @@
     if (view.el.parentNode !== into) into.append(view.el);
   }
 
-  window.DeniceDiagnostics = { STEP_STATES, TRANSITIONS, KINDS, MISSING, MOMENTS, STEPS, CAPABILITIES, OS, RUN, runOf, stateOf, DiagnosticsCard, DiagnosticsView, HeadCard, osHead, cpuHead, CPU, TUX, sample, place };
+  window.DeniceDiagnostics = { STEP_STATES, TRANSITIONS, KINDS, MISSING, MOMENTS, STEPS, CAPABILITIES, OS, RUN, runOf, stateOf, DiagnosticsCard, DiagnosticsView, HeadCard, osHead, cpuHead, markHtml, CPU, TUX, sample, place };
 })();
