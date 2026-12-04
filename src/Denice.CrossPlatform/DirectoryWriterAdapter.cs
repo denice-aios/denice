@@ -3,6 +3,7 @@
 using System;
 using System.IO;
 using Denice.Abstractions.Contracts;
+using Denice.Composition;
 
 namespace Denice.CrossPlatform;
 
@@ -14,8 +15,11 @@ namespace Denice.CrossPlatform;
 /// </summary>
 internal sealed class DirectoryWriterAdapter : IDirectoryWriter
 {
-    // Private constructor (DN0003, Wall 1): only this class's own factory constructs it.
-    private DirectoryWriterAdapter()
+    /// <summary>
+    /// Initializes a new instance of the <see cref="DirectoryWriterAdapter"/> class. Made only in the assembly's Register
+    /// method.
+    /// </summary>
+    internal DirectoryWriterAdapter()
     {
     }
 
@@ -37,11 +41,5 @@ internal sealed class DirectoryWriterAdapter : IDirectoryWriter
     // a raw DirectoryInfo whose FullName is owned by IFileSystemInfo, so the path is read back through the owned
     // IFileSystemInfo view (AbstractedFileSystemInfo, the one owner of that read) rather than a raw *Info member access.
     public string CreateTempSubdirectory(string prefix) =>
-        AbstractedFileSystemInfo.Wrap(Directory.CreateTempSubdirectory(prefix)).FullName;
-
-    /// <summary>
-    /// Creates the directory writer.
-    /// </summary>
-    /// <returns>The directory writer, as its interface.</returns>
-    internal static IDirectoryWriter Create() => new DirectoryWriterAdapter();
+        ServiceLookup.Get<FileSystemInfoMaker>()(Directory.CreateTempSubdirectory(prefix)).FullName;
 }

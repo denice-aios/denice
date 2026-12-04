@@ -1,6 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using Denice.Abstractions.Contracts;
+using Denice.Composition;
 using Denice.Desktop;
 using Denice.Desktop.Audio;
 using Denice.Desktop.Browser;
@@ -18,8 +19,6 @@ internal sealed class PageSpeech : IPageSpeech
 {
     private readonly ISpeechEngine _engine;
     private readonly MixerCore _mixer;
-    private readonly IFileSystem _files;
-    private readonly IRandomGenerator _random;
     private readonly string _bundled;
     private readonly ISpeechBridgeObserver? _observer;
     private IDisposable? _attachment;
@@ -28,21 +27,15 @@ internal sealed class PageSpeech : IPageSpeech
     /// <summary>Initializes a new instance of the <see cref="PageSpeech"/> class.</summary>
     /// <param name="engine">The speech engine; page speech owns it from here.</param>
     /// <param name="mixer">The browser mixer whose speech queue plays the utterances.</param>
-    /// <param name="files">The file system holding the bundled extension.</param>
-    /// <param name="random">The randomness for the run's token.</param>
     /// <param name="baseDirectory">The application's base directory, which holds the bundled extension.</param>
     /// <param name="observer">Sees the bridge's traffic (tests), or null.</param>
-    internal PageSpeech(ISpeechEngine engine, MixerCore mixer, IFileSystem files, IRandomGenerator random, string baseDirectory, ISpeechBridgeObserver? observer = null)
+    internal PageSpeech(ISpeechEngine engine, MixerCore mixer, string baseDirectory, ISpeechBridgeObserver? observer = null)
     {
         ArgumentNullException.ThrowIfNull(engine);
         ArgumentNullException.ThrowIfNull(mixer);
-        ArgumentNullException.ThrowIfNull(files);
-        ArgumentNullException.ThrowIfNull(random);
         ArgumentException.ThrowIfNullOrEmpty(baseDirectory);
         _engine = engine;
         _mixer = mixer;
-        _files = files;
-        _random = random;
         _bundled = Path.Combine(baseDirectory, SpeechExtension.DirectoryName);
         _observer = observer;
     }
@@ -68,7 +61,7 @@ internal sealed class PageSpeech : IPageSpeech
             return;
         }
 
-        IFileReader reader = _files.GetFileReader();
+        IFileReader reader = ServiceLookup.Get<IFileReader>();
         string? missing = new[] { SpeechExtension.ManifestFile, SpeechExtension.WorkerFile, SpeechExtension.ContentScriptFile }
             .FirstOrDefault(file => !reader.Exists(Path.Combine(_bundled, file)));
         if (missing is not null)
@@ -80,7 +73,7 @@ internal sealed class PageSpeech : IPageSpeech
         var bridge = new SpeechBridge(_engine, _mixer, clock, _observer);
         try
         {
-            _attachment = application.Attach(bridge.Endpoint(_random.NewGuid().ToString("N")));
+            _attachment = application.Attach(bridge.Endpoint(ServiceLookup.Get<IRandomGenerator>().NewGuid().ToString("N")));
         }
         catch (InvalidOperationException error)
         {

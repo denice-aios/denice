@@ -23,12 +23,28 @@ internal sealed class BuildInfoReader : IBuildInfo
     private readonly string _assemblyVersion;
     private readonly string _fileVersion;
 
-    // Private constructor (DN0003, Wall 1): only this class's own factory constructs it, with the already-read values.
-    private BuildInfoReader(string semVer, string assemblyVersion, string fileVersion)
+    /// <summary>
+    /// Initializes a new instance of the <see cref="BuildInfoReader"/> class, reading the three stamped version
+    /// attributes from this owner's Denice assembly (never the ambient entry assembly). Made only in the assembly's
+    /// Register method.
+    /// </summary>
+    internal BuildInfoReader()
     {
-        _semVer = semVer;
-        _assemblyVersion = assemblyVersion;
-        _fileVersion = fileVersion;
+        // A specific Denice assembly, resolved off this owner's own type — never Assembly.GetEntryAssembly(), which
+        // under a test host resolves to dotnet rather than Denice.
+        Assembly assembly = typeof(BuildInfoReader).Assembly;
+
+        // Read only; the stamp scheme guarantees these are present, so a missing attribute is an impossible state
+        // that fails loudly rather than falling back to or recomputing a version.
+        _semVer = assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion
+            ?? throw new InvalidOperationException(
+                "The Denice assembly has no AssemblyInformationalVersionAttribute; the build did not stamp the version.");
+        _assemblyVersion = assembly.GetName().Version?.ToString()
+            ?? throw new InvalidOperationException(
+                "The Denice assembly has no assembly version; the build did not stamp the version.");
+        _fileVersion = assembly.GetCustomAttribute<AssemblyFileVersionAttribute>()?.Version
+            ?? throw new InvalidOperationException(
+                "The Denice assembly has no AssemblyFileVersionAttribute; the build did not stamp the version.");
     }
 
     /// <inheritdoc />
@@ -39,30 +55,4 @@ internal sealed class BuildInfoReader : IBuildInfo
 
     /// <inheritdoc />
     public string FileVersion => _fileVersion;
-
-    /// <summary>
-    /// Creates the build-info reader, reading the three stamped version attributes from this owner's Denice assembly
-    /// (never the ambient entry assembly).
-    /// </summary>
-    /// <returns>The build-info reader, as its interface.</returns>
-    internal static IBuildInfo Create()
-    {
-        // A specific Denice assembly, resolved off this owner's own type — never Assembly.GetEntryAssembly(), which
-        // under a test host resolves to dotnet rather than Denice.
-        Assembly assembly = typeof(BuildInfoReader).Assembly;
-
-        // Read only; the stamp scheme guarantees these are present, so a missing attribute is an impossible state
-        // that fails loudly rather than falling back to or recomputing a version.
-        string semVer = assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion
-            ?? throw new InvalidOperationException(
-                "The Denice assembly has no AssemblyInformationalVersionAttribute; the build did not stamp the version.");
-        string assemblyVersion = assembly.GetName().Version?.ToString()
-            ?? throw new InvalidOperationException(
-                "The Denice assembly has no assembly version; the build did not stamp the version.");
-        string fileVersion = assembly.GetCustomAttribute<AssemblyFileVersionAttribute>()?.Version
-            ?? throw new InvalidOperationException(
-                "The Denice assembly has no AssemblyFileVersionAttribute; the build did not stamp the version.");
-
-        return new BuildInfoReader(semVer, assemblyVersion, fileVersion);
-    }
 }

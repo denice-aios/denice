@@ -35,8 +35,11 @@ internal sealed partial class WindowsSystem : IPlatformSystem
     // The current process's pseudo handle, (HANDLE)-1, which GetCurrentProcess returns.
     private static readonly nint CurrentProcess = -1;
 
-    // Private constructor (Wall 1): only this class's own factory constructs it.
-    private WindowsSystem()
+    /// <summary>
+    /// Initializes a new instance of the <see cref="WindowsSystem"/> class. Made only in the assembly's Register
+    /// method.
+    /// </summary>
+    internal WindowsSystem()
     {
     }
 
@@ -81,10 +84,6 @@ internal sealed partial class WindowsSystem : IPlatformSystem
             counts.LogicalThreads,
             counts.CoresByClass);
     }
-
-    /// <summary>Creates the Windows system information.</summary>
-    /// <returns>The system information, as its interface.</returns>
-    internal static IPlatformSystem Create() => new WindowsSystem();
 
     /// <summary>
     /// Reads a text (<c>REG_SZ</c>) value under <c>HKEY_LOCAL_MACHINE</c>: the first call measures, the second reads; the

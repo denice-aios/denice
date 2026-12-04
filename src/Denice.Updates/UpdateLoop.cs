@@ -5,6 +5,7 @@ using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 using Denice.Abstractions.Contracts;
+using Denice.Composition;
 
 namespace Denice.Updates;
 
@@ -19,15 +20,13 @@ namespace Denice.Updates;
 /// </summary>
 public sealed class UpdateLoop
 {
-    private readonly ISystemServices _services;
     private readonly UpdateService _updates;
     private readonly Action<TimeSpan>? _waiting;
 
     /// <summary>Initializes a new instance of the <see cref="UpdateLoop"/> class.</summary>
-    /// <param name="services">The owned services the settings and the clock come from.</param>
     /// <param name="updates">The update service each check goes through; the caller owns and disposes it.</param>
-    public UpdateLoop(ISystemServices services, UpdateService updates)
-        : this(services, updates, null)
+    public UpdateLoop(UpdateService updates)
+        : this(updates, null)
     {
     }
 
@@ -35,14 +34,11 @@ public sealed class UpdateLoop
     /// Initializes a new instance of the <see cref="UpdateLoop"/> class that reports each wait as it starts (tests use
     /// it to know the wait is on the clock before they move the clock on).
     /// </summary>
-    /// <param name="services">The owned services.</param>
     /// <param name="updates">The update service each check goes through.</param>
     /// <param name="waiting">Called with the interval once each wait is on the clock; null for none.</param>
-    internal UpdateLoop(ISystemServices services, UpdateService updates, Action<TimeSpan>? waiting)
+    internal UpdateLoop(UpdateService updates, Action<TimeSpan>? waiting)
     {
-        ArgumentNullException.ThrowIfNull(services);
         ArgumentNullException.ThrowIfNull(updates);
-        _services = services;
         _updates = updates;
         _waiting = waiting;
     }
@@ -81,7 +77,7 @@ public sealed class UpdateLoop
             while (true)
             {
                 TimeSpan interval = Interval();
-                Task wait = Task.Delay(interval, _services.Clock, ct);
+                Task wait = Task.Delay(interval, ServiceLookup.Get<TimeProvider>(), ct);
                 _waiting?.Invoke(interval);
                 await wait.ConfigureAwait(false);
                 UpdateOutcome outcome = await _updates.CheckAndInstallAsync(UpdateRequest.WhileRunning, null, ct).ConfigureAwait(false);
@@ -113,7 +109,7 @@ public sealed class UpdateLoop
     }
 
     // The one place a check's outcome becomes "a newer version is ready" (or a reported failure).
-    private NewerVersionReady? Ready(UpdateOutcome outcome)
+    private static NewerVersionReady? Ready(UpdateOutcome outcome)
     {
         if (outcome is { Result: UpdateResult.Installed, Version: { } version })
         {
@@ -122,7 +118,7 @@ public sealed class UpdateLoop
 
         if (outcome.Result == UpdateResult.Failed)
         {
-            _services.Console.ErrorWriteLine($"The update check failed; Denice checks again at the next interval. {outcome.Reason}");
+            ServiceLookup.Get<IConsole>().ErrorWriteLine($"The update check failed; Denice checks again at the next interval. {outcome.Reason}");
         }
 
         return null;
@@ -131,11 +127,11 @@ public sealed class UpdateLoop
     // The interval as Settings now say (a broken settings file is restored to the last known good as it is read); a
     // settings folder that cannot be read means the default, and the check itself then fails with the reason and is
     // retried at the next interval.
-    private TimeSpan Interval()
+    private static TimeSpan Interval()
     {
         try
         {
-            return UpdateSettings.Read(_services).CheckInterval;
+            return UpdateSettings.Read().CheckInterval;
         }
         catch (Exception e) when (e is InvalidDataException or InvalidOperationException or IOException or UnauthorizedAccessException)
         {

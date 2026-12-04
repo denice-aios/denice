@@ -1,6 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using Denice.Abstractions.Contracts;
+using Denice.Composition;
 using Denice.CrossPlatform.Failures;
 using Denice.Desktop.Browser;
 
@@ -35,7 +36,7 @@ internal sealed class MixerCore : IMixerRender
     private long _droppedReported;
 
     /// <inheritdoc />
-    public ICallbackFailures Failures { get; } = CallbackFailures.Create();
+    public ICallbackFailures Failures { get; } = ServiceLookup.Get<ICallbackFailures>();
 
     /// <summary>Gets the number of completed render cycles.</summary>
     internal long Cycles => Interlocked.Read(ref _cycles);

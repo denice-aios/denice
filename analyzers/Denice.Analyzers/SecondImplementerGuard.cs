@@ -11,9 +11,7 @@ namespace Denice.Analyzers;
 /// <summary>
 /// The one shared "at most N implementers per candidate interface" accumulation, extracted so the single-owner and
 /// single-implementer rules do not each spell it out: the owned-leaf-service rule (DN0025,
-/// <see cref="OneOwnerPerInterfaceAnalyzer"/>), the container-interface rule (DN0022,
-/// <see cref="ContainerInterfaceSingleOwnerAnalyzer"/>), and the leaf/platform test-implementer rule (DN0030,
-/// <see cref="LeafPlatformSingleImplementerAnalyzer"/>). It accumulates, per candidate interface, every named type in
+/// <see cref="OneOwnerPerInterfaceAnalyzer"/>). It accumulates, per candidate interface, every named type in
 /// the compilation that implements it — routed through the same <see cref="OwnerClass.Implements"/>
 /// (<see cref="WellKnownType.IsAnyOf"/> over <see cref="ITypeSymbol.AllInterfaces"/>) every boundary rule uses, never a
 /// bespoke membership walk — then reports the implementers past the permitted count of each at compilation end, ordered

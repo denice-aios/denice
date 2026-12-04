@@ -9,11 +9,10 @@ internal sealed partial class LinuxHelperProcesses
 {
     /// <summary>Creates the helper starter for the installation at a base directory.</summary>
     /// <param name="baseDirectory">The application's base directory; helpers are started from its helper directory only.</param>
-    /// <param name="files">The file system the helper's presence is checked in.</param>
     /// <returns>The helper starter.</returns>
-    internal static IPlatformHelperProcesses Create(string baseDirectory, IFileSystem files)
+    internal static IPlatformHelperProcesses Create(string baseDirectory)
     {
         ArgumentException.ThrowIfNullOrEmpty(baseDirectory);
-        return Create(Path.Combine(baseDirectory, DirectoryName), files, LinuxHelperProcess.Start);
+        return Create(Path.Combine(baseDirectory, DirectoryName), LinuxHelperProcess.Start);
     }
 }

@@ -46,12 +46,12 @@ public sealed class EngineInternalsOneDoorAnalyzer : DiagnosticAnalyzer
 
     private static readonly DiagnosticDescriptor Rule = new(
         id: DiagnosticId,
-        title: "The CLI and TestHelpers may reach only SystemServices.Create() among Engine internals",
+        title: "The CLI and TestHelpers may reach only Registration.Register among Engine internals",
         messageFormat: MessageFormat,
         category: Category,
         defaultSeverity: DiagnosticSeverity.Warning,
         isEnabledByDefault: true,
-        description: "Denice.Engine grants internal access to the CLI (guard) and Denice.TestHelpers so they can call the one container factory. That grant reaches exactly one thing: the invocation of Denice.Engine.SystemServices.Create(). Every other internal Engine type and member is out of reach from those two assemblies, in every position the language allows — a declared type, typeof, nameof, a cast, a pattern, a generic argument, a base list, a using alias, and every type a declaration or an invocation carries. Every public Engine API stays reachable, and the Denice.Tests grant is unchanged.");
+        description: "Denice.Engine grants internal access to the CLI (guard) and Denice.TestHelpers so they can call the one registration method. That grant reaches exactly one thing: the invocation of Denice.Engine.Registration.Register. Every other internal Engine type and member is out of reach from those two assemblies, in every position the language allows — a declared type, typeof, nameof, a cast, a pattern, a generic argument, a base list, a using alias, and every type a declaration or an invocation carries. Every public Engine API stays reachable, and the Denice.Tests grant is unchanged.");
 
     private static readonly ImmutableArray<DiagnosticDescriptor> SupportedRules = ImmutableArray.Create(Rule);
 

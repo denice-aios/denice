@@ -3,6 +3,7 @@
 using System;
 using System.IO;
 using Denice.Abstractions.Contracts;
+using Denice.Composition;
 
 namespace Denice.Updates;
 
@@ -39,12 +40,10 @@ public sealed class LoaderHandshake
     /// Reads the handshake the loader passed, or returns <see langword="null"/> when this version was not started by
     /// a loader (any of the four values missing).
     /// </summary>
-    /// <param name="services">The owned services the environment and file writer come from.</param>
     /// <returns>The handshake, or <see langword="null"/>.</returns>
-    public static LoaderHandshake? Read(ISystemServices services)
+    public static LoaderHandshake? Read()
     {
-        ArgumentNullException.ThrowIfNull(services);
-        IEnvironment environment = services.Environment;
+        IEnvironment environment = ServiceLookup.Get<IEnvironment>();
         string? installRoot = environment.GetEnvironmentVariable(LoaderProtocol.EnvInstallRoot);
         string? loaderPath = environment.GetEnvironmentVariable(LoaderProtocol.EnvLoaderPath);
         string? loaderVersion = environment.GetEnvironmentVariable(LoaderProtocol.EnvLoaderVersion);
@@ -55,7 +54,7 @@ public sealed class LoaderHandshake
             return null;
         }
 
-        return new LoaderHandshake(services.FileSystem.GetFileWriter(), installRoot, loaderPath, loaderVersion, versionDirectory);
+        return new LoaderHandshake(ServiceLookup.Get<IFileWriter>(), installRoot, loaderPath, loaderVersion, versionDirectory);
     }
 
     /// <summary>

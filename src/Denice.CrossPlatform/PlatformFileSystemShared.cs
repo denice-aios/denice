@@ -4,6 +4,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using Denice.Abstractions.Contracts;
+using Denice.Composition;
 
 namespace Denice.CrossPlatform;
 
@@ -12,52 +13,17 @@ namespace Denice.CrossPlatform;
 /// (<c>PosixFileSystem</c>, <c>WindowsFileSystem</c>). It behaves identically on every OS, so it is authored ONCE here
 /// in the contract assembly and each per-OS implementation CALLS it (composition), never copying it and never
 /// inheriting it through a shared base class. It makes ZERO raw boundary calls: every filesystem operation goes through
-/// the owned adapters it receives by constructor injection (<see cref="IFileReader"/>, <see cref="IDirectoryEnumerator"/>,
-/// <see cref="IFileWriter"/>, <see cref="IDirectoryWriter"/>), and every GUID through the injected
-/// <see cref="IRandomGenerator"/>. The OS-DIVERGENT primitives (the symlink reads/writes, the executable bit, the atomic
+/// the owned adapters it gets from the lookup where it uses them (<see cref="IFileReader"/>, <see cref="IDirectoryEnumerator"/>,
+/// <see cref="IFileWriter"/>, <see cref="IDirectoryWriter"/>), and every GUID through <see cref="IRandomGenerator"/>. The OS-DIVERGENT primitives (the symlink reads/writes, the executable bit, the atomic
 /// re-point, and constructing a <c>FileInfo</c>/<c>DirectoryInfo</c>) do NOT live here — they live only in the one
 /// per-OS class (DN0101, ag0101-one-owner-per-os).
 /// </summary>
-internal sealed class PlatformFileSystemShared
+internal static class PlatformFileSystemShared
 {
-    private readonly IFileReader _fileReader;
-    private readonly IDirectoryEnumerator _directories;
-    private readonly IFileWriter _fileWriter;
-    private readonly IDirectoryWriter _directoryWriter;
-    private readonly IRandomGenerator _random;
-
-    /// <summary>
-    /// Initializes a new instance of the <see cref="PlatformFileSystemShared"/> class, wired to the owned adapters
-    /// every OS-uniform operation routes through so this helper makes no raw boundary call.
-    /// </summary>
-    /// <param name="fileReader">The owned read side of the filesystem primitive.</param>
-    /// <param name="directories">The owned read-only directory enumerator.</param>
-    /// <param name="fileWriter">The owned file-write side of the filesystem primitive.</param>
-    /// <param name="directoryWriter">The owned directory-write side of the filesystem primitive.</param>
-    /// <param name="random">The owned random generator.</param>
-    internal PlatformFileSystemShared(
-        IFileReader fileReader,
-        IDirectoryEnumerator directories,
-        IFileWriter fileWriter,
-        IDirectoryWriter directoryWriter,
-        IRandomGenerator random)
-    {
-        _fileReader = fileReader;
-        _directories = directories;
-        _fileWriter = fileWriter;
-        _directoryWriter = directoryWriter;
-        _random = random;
-    }
-
-    /// <summary>
-    /// Builds a unique temporary sibling path beside <paramref name="path"/> — a <c>.tmp-</c> name in the same
-    /// directory, so an atomic create-and-swap stays on one filesystem. Forwards to the one shared formula on the owned
-    /// <see cref="IRandomGenerator"/>, so the per-OS caller reaches it through this shared helper by design and the
-    /// formula is not spelled again here.
-    /// </summary>
-    /// <param name="path">The destination path.</param>
-    /// <returns>The temporary sibling path in the destination's directory.</returns>
-    internal string TemporarySiblingPath(string path) => _random.TemporarySiblingPath(path);
+    /// <summary>Gets a unique temporary path beside <paramref name="path"/>, in the same folder.</summary>
+    /// <param name="path">The path the temporary one sits beside.</param>
+    /// <returns>The temporary path.</returns>
+    internal static string TemporarySiblingPath(string path) => ServiceLookup.Get<IRandomGenerator>().TemporarySiblingPath(path);
 
     /// <summary>
     /// Throws when <paramref name="linkPath"/> holds a real file or directory rather than a symlink, so a re-point
@@ -67,9 +33,9 @@ internal sealed class PlatformFileSystemShared
     /// <param name="linkPath">The path to inspect.</param>
     /// <param name="verb">The attempted action, named in the message (for example <c>point</c> or <c>remove</c>).</param>
     /// <param name="isLink">Whether the per-OS owner has determined the path is a symlink.</param>
-    internal void RefuseIfRealEntry(string linkPath, string verb, bool isLink)
+    internal static void RefuseIfRealEntry(string linkPath, string verb, bool isLink)
     {
-        if (!isLink && (_fileReader.Exists(linkPath) || _directories.DirectoryExists(linkPath)))
+        if (!isLink && (ServiceLookup.Get<IFileReader>().Exists(linkPath) || ServiceLookup.Get<IDirectoryEnumerator>().DirectoryExists(linkPath)))
         {
             throw new IOException($"Refusing to {verb} '{linkPath}': it is a real file or directory, not a symlink.");
         }
@@ -80,25 +46,25 @@ internal sealed class PlatformFileSystemShared
     /// writer.
     /// </summary>
     /// <param name="path">The directory path to create.</param>
-    internal void CreateDirectory(string path) => _directoryWriter.CreateDirectory(path);
+    internal static void CreateDirectory(string path) => ServiceLookup.Get<IDirectoryWriter>().CreateDirectory(path);
 
     /// <summary>
     /// Creates an empty file at <paramref name="path"/> when none exists, through the owned reader and writer. Another
     /// process may create it at the same moment; that file is kept.
     /// </summary>
     /// <param name="path">The file path.</param>
-    internal void CreateFileIfMissing(string path)
+    internal static void CreateFileIfMissing(string path)
     {
-        if (_fileReader.Exists(path))
+        if (ServiceLookup.Get<IFileReader>().Exists(path))
         {
             return;
         }
 
         try
         {
-            _fileWriter.WriteAllText(path, string.Empty);
+            ServiceLookup.Get<IFileWriter>().WriteAllText(path, string.Empty);
         }
-        catch (IOException) when (_fileReader.Exists(path))
+        catch (IOException) when (ServiceLookup.Get<IFileReader>().Exists(path))
         {
             // Created by another process meanwhile.
         }
@@ -108,14 +74,14 @@ internal sealed class PlatformFileSystemShared
     /// Deletes the file at <paramref name="path"/> through the owned file writer.
     /// </summary>
     /// <param name="path">The file path to delete.</param>
-    internal void DeleteFile(string path) => _fileWriter.DeleteFile(path);
+    internal static void DeleteFile(string path) => ServiceLookup.Get<IFileWriter>().DeleteFile(path);
 
     /// <summary>
     /// Determines whether a directory exists at <paramref name="path"/> through the owned directory enumerator.
     /// </summary>
     /// <param name="path">The directory path to test.</param>
     /// <returns><see langword="true"/> when the directory exists.</returns>
-    internal bool DirectoryExists(string path) => _directories.DirectoryExists(path);
+    internal static bool DirectoryExists(string path) => ServiceLookup.Get<IDirectoryEnumerator>().DirectoryExists(path);
 
     /// <summary>
     /// Removes the symlink at <paramref name="linkPath"/> — the link only, never its target — choosing the
@@ -125,20 +91,20 @@ internal sealed class PlatformFileSystemShared
     /// </summary>
     /// <param name="linkPath">The symlink to remove.</param>
     /// <param name="isLink">Whether the per-OS owner has determined the path is a symlink.</param>
-    internal void DeleteLinkEntry(string linkPath, bool isLink)
+    internal static void DeleteLinkEntry(string linkPath, bool isLink)
     {
         if (!isLink)
         {
             return;
         }
 
-        if (_fileReader.GetAttributes(linkPath).HasFlag(FileAttributes.Directory))
+        if (ServiceLookup.Get<IFileReader>().GetAttributes(linkPath).HasFlag(FileAttributes.Directory))
         {
-            _directoryWriter.DeleteDirectory(linkPath, recursive: false);
+            ServiceLookup.Get<IDirectoryWriter>().DeleteDirectory(linkPath, recursive: false);
         }
         else
         {
-            _fileWriter.DeleteFile(linkPath);
+            ServiceLookup.Get<IFileWriter>().DeleteFile(linkPath);
         }
     }
 
@@ -154,9 +120,9 @@ internal sealed class PlatformFileSystemShared
     /// </summary>
     /// <param name="path">The directory path whose backing file system is probed.</param>
     /// <returns><see langword="true"/> when matching against <paramref name="path"/> is case-sensitive.</returns>
-    internal bool ProbeCaseSensitive(string path)
+    internal static bool ProbeCaseSensitive(string path)
     {
-        IReadOnlyList<DirectoryChild> children = _directories.EnumerateChildren(path);
+        IReadOnlyList<DirectoryChild> children = ServiceLookup.Get<IDirectoryEnumerator>().EnumerateChildren(path);
 
         var names = new HashSet<string>(StringComparer.Ordinal);
         foreach (DirectoryChild child in children)
@@ -178,8 +144,8 @@ internal sealed class PlatformFileSystemShared
 
             string flippedPath = Path.Combine(path, flipped);
             bool flippedExists = child.IsDirectory
-                ? _directories.DirectoryExists(flippedPath)
-                : _fileReader.Exists(flippedPath);
+                ? ServiceLookup.Get<IDirectoryEnumerator>().DirectoryExists(flippedPath)
+                : ServiceLookup.Get<IFileReader>().Exists(flippedPath);
 
             // The flipped-case name resolves to the same entry => case-insensitive; it does not resolve => the exact
             // case was required => case-sensitive.
@@ -188,6 +154,29 @@ internal sealed class PlatformFileSystemShared
 
         // Even the probe cannot tell (no probeable entry): documented case-sensitive default.
         return true;
+    }
+
+    /// <summary>
+    /// Reads a symlink's raw, unresolved target, the same on every OS: null for a non-link (a regular file, a directory,
+    /// or an absent path), and null when the entry cannot be read.
+    /// </summary>
+    /// <param name="linkPath">The link's path.</param>
+    /// <returns>The raw target, or null.</returns>
+    internal static string? ReadLinkTarget(string linkPath)
+    {
+        try
+        {
+            // The *Info views come from the makers in the lookup, so this class holds no raw *Info.
+            return ServiceLookup.Get<FileInfoMaker>()(linkPath).LinkTarget ?? ServiceLookup.Get<DirectoryInfoMaker>()(linkPath).LinkTarget;
+        }
+        catch (IOException)
+        {
+            return null;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return null;
+        }
     }
 
     // Toggles the case of every letter in the name. A name with no letters comes back unchanged, which the caller

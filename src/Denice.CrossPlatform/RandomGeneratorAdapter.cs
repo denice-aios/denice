@@ -16,8 +16,11 @@ namespace Denice.CrossPlatform;
 /// </summary>
 internal sealed class RandomGeneratorAdapter : IRandomGenerator
 {
-    // Private constructor (DN0003, Wall 1): only this class's own factory constructs it.
-    private RandomGeneratorAdapter()
+    /// <summary>
+    /// Initializes a new instance of the <see cref="RandomGeneratorAdapter"/> class. Made only in the assembly's Register
+    /// method.
+    /// </summary>
+    internal RandomGeneratorAdapter()
     {
     }
 
@@ -26,10 +29,4 @@ internal sealed class RandomGeneratorAdapter : IRandomGenerator
 
     /// <inheritdoc />
     public string GetRandomFileName() => Path.GetRandomFileName();
-
-    /// <summary>
-    /// Creates the random generator.
-    /// </summary>
-    /// <returns>The random generator, as its interface.</returns>
-    internal static IRandomGenerator Create() => new RandomGeneratorAdapter();
 }

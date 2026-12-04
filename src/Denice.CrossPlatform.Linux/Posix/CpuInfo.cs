@@ -22,12 +22,10 @@ internal static class CpuInfo
     internal const string Implementer = "CPU implementer";
 
     /// <summary>Reads the processor file's keys.</summary>
-    /// <param name="files">The system files.</param>
     /// <returns>The first processor's keys, each as a fact.</returns>
-    internal static KeyValueFacts Read(SystemFiles files)
+    internal static KeyValueFacts Read()
     {
-        ArgumentNullException.ThrowIfNull(files);
-        return KeyValueFacts.From(files.Read(Path), Path, Parse);
+        return KeyValueFacts.From(SystemFiles.Read(Path), Path, Parse);
     }
 
     /// <summary>Parses <c>/proc/cpuinfo</c> text into its keys and values.</summary>

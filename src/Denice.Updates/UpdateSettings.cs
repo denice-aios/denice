@@ -26,9 +26,8 @@ public sealed record UpdateSettings(bool Enabled, UpdateChannel Channel, TimeSpa
     /// Reads the update settings from the per-user <c>settings.yaml</c>; a missing file means every default, and a broken
     /// file is replaced by the last known good settings (<see cref="SettingsFile"/>).
     /// </summary>
-    /// <param name="services">The owned services the settings folder and file are reached through.</param>
     /// <returns>The update settings.</returns>
-    public static UpdateSettings Read(ISystemServices services) => new SettingsFile(services).ReadUpdateSettings();
+    public static UpdateSettings Read() => new SettingsFile().ReadUpdateSettings();
 
     /// <summary>Builds the typed settings from the values the settings file sets, each already validated.</summary>
     /// <param name="set">The value of every setting the file sets, by name; a setting it does not set has its default.</param>

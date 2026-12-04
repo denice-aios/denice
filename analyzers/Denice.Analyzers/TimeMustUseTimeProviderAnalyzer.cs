@@ -35,12 +35,12 @@ public sealed class TimeMustUseTimeProviderAnalyzer : DiagnosticAnalyzer
 
     private static readonly DiagnosticDescriptor Rule = new(
         id: DiagnosticId,
-        title: "Time must be read through the injected clock on ISystemServices",
-        messageFormat: "Clock access '{0}' bypasses the injected clock; read time off ISystemServices.Clock — a raw wall-clock read is banned everywhere and a direct TimeProvider acquisition only at the composition point",
+        title: "Time must be read through the clock from the service lookup",
+        messageFormat: "Clock access '{0}' bypasses the injected clock; read time off ServiceLookup.Get<TimeProvider>() — a raw wall-clock read is banned everywhere and a direct TimeProvider acquisition only in Engine's Register method",
         category: Category,
         defaultSeverity: DiagnosticSeverity.Warning,
         isEnabledByDefault: true,
-        description: "A raw wall-clock read (DateTime.Now/UtcNow/Today, DateTimeOffset.Now/UtcNow, Stopwatch, Environment.TickCount) is banned everywhere, and a direct TimeProvider acquisition (TimeProvider.System, or any static System.TimeProvider member returning a TimeProvider) is legal only at the one SystemServices.Create() composition point and the test SystemServicesBuilder. Everywhere else reads time through the injected clock off ISystemServices.Clock, so tests control the clock.");
+        description: "A raw wall-clock read (DateTime.Now/UtcNow/Today, DateTimeOffset.Now/UtcNow, Stopwatch, Environment.TickCount) is banned everywhere, and a direct TimeProvider acquisition (TimeProvider.System, or any static System.TimeProvider member returning a TimeProvider) is legal only in Denice.Engine's Registration.Register, where the clock is registered, and the test SystemServicesBuilder. Everywhere else reads time through the injected clock off ISystemServices.Clock, so tests control the clock.");
 
     private static readonly ImmutableArray<DiagnosticDescriptor> SupportedRules = ImmutableArray.Create(Rule);
 

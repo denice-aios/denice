@@ -11,15 +11,18 @@ namespace Denice.Boundaries;
 /// The owned <see cref="IConsole"/> adapter. It is the single class that implements the console seam, so it is the
 /// ONE place the raw <c>System.Console</c> members are allowed (DN0016 exempts exactly this owner class in
 /// <c>Denice.Boundaries</c>); every other type writes and reads the console through <see cref="IConsole"/>
-/// pulled off <see cref="ISystemServices"/>, so console output is captured in tests instead of hitting the real
+/// got from the lookup, so console output is captured in tests instead of hitting the real
 /// streams. It follows the shape of <c>System.Console</c> (iconsole-mirrors-console). Nothing below Boundaries
 /// consumes the console, so the owner stays here (owners-live-at-lowest-consumer). It is <c>internal</c> with a
 /// <c>private</c> constructor (Wall 1) and handed out only as its interface.
 /// </summary>
 internal sealed class ConsoleAdapter : IConsole
 {
-    // Private constructor (DN0003, Wall 1): only this class's own factory constructs it.
-    private ConsoleAdapter()
+    /// <summary>
+    /// Initializes a new instance of the <see cref="ConsoleAdapter"/> class. Made only in the assembly's Register
+    /// method.
+    /// </summary>
+    internal ConsoleAdapter()
     {
     }
 
@@ -37,10 +40,4 @@ internal sealed class ConsoleAdapter : IConsole
 
     /// <inheritdoc />
     public Task<string> ReadToEndAsync(CancellationToken ct) => Console.In.ReadToEndAsync(ct);
-
-    /// <summary>
-    /// Creates the console adapter.
-    /// </summary>
-    /// <returns>The console adapter, as its interface.</returns>
-    internal static IConsole Create() => new ConsoleAdapter();
 }

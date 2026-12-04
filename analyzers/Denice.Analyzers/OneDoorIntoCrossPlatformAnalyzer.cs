@@ -48,16 +48,16 @@ public sealed class OneDoorIntoCrossPlatformAnalyzer : DiagnosticAnalyzer
     // The one allowed door into the core Denice.CrossPlatform assembly: the adapter-factory type. Its name is
     // established by this rule (Rule-Driven Development — the rules are written first and the implementation conforms),
     // mirroring how SystemServices (Engine) and PlatformServices (per-OS) are named. Matched by full type identity.
-    private const string AdapterFactoryTypeName = "CrossPlatformAdapters";
+    private const string AdapterFactoryTypeName = "Registration";
 
     private static readonly DiagnosticDescriptor Rule = new(
         id: DiagnosticId,
-        title: "The core CrossPlatform assembly is reached only through the one adapter-factory, and from Engine only inside SystemServices.Create()",
-        messageFormat: "Reach from '{0}' into the core Denice.CrossPlatform assembly is permitted only through the one adapter-factory " + AdapterFactoryTypeName + ", and from Denice.Engine only inside " + CompositionPoint.ContainerFactoryDescription + ": {1}",
+        title: "The core CrossPlatform assembly is reached only through its registration method, and from Engine only inside Engine's Registration.Register",
+        messageFormat: "Reach from '{0}' into the core Denice.CrossPlatform assembly is permitted only through its registration method " + AdapterFactoryTypeName + ".Register, and from Denice.Engine only inside " + CompositionPoint.ContainerFactoryDescription + ": {1}",
         category: Category,
         defaultSeverity: DiagnosticSeverity.Warning,
         isEnabledByDefault: true,
-        description: "A reach into the core Denice.CrossPlatform assembly is legal only through the one adapter-factory (the CrossPlatformAdapters type), which produces the file-op adapters and GuidFactory that live in CrossPlatform. The adapters stay internal with private constructors. From Denice.Boundaries the door may be called from anywhere in that assembly. From Denice.Engine the door may be reached only inside Denice.Engine.SystemServices.Create(), and a written or carried TYPE reference to a CrossPlatform-core type counts as a reach just as a member access does.");
+        description: "A reach into the core Denice.CrossPlatform assembly is legal only through its registration method (Denice.CrossPlatform.Registration.Register), which registers the file-op adapters and the other services that live in CrossPlatform; code then gets them from the lookup. From Denice.Boundaries the door may be called from anywhere in that assembly. From Denice.Engine the door may be reached only inside Denice.Engine.Registration.Register, and a written or carried TYPE reference to a CrossPlatform-core type counts as a reach just as a member access does.");
 
     private static readonly ImmutableArray<DiagnosticDescriptor> SupportedRules = ImmutableArray.Create(Rule);
 

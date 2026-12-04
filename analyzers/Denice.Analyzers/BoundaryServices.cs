@@ -192,9 +192,7 @@ internal static class BoundaryServices
 
     /// <summary>
     /// The declared surface of an interface for the accessor walk: its own members plus those of every interface it
-    /// extends (so a member exposed through an inherited accessor is still seen). Internal so DN0034
-    /// (<see cref="SystemServicesMemberMustBeServiceAccessorAnalyzer"/>) guards the SAME surface the derivation walks —
-    /// the one definition of the container surface — instead of a diverging <c>GetMembers()</c> copy.
+    /// extends (so a member exposed through an inherited accessor is still seen).
     /// </summary>
     /// <param name="type">The interface whose declared surface is returned.</param>
     /// <returns>The type's own members concatenated with those of every interface it extends.</returns>

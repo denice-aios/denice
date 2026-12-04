@@ -5,6 +5,12 @@
 ; They count as used and are never reissued. They cannot be listed under '### Removed Rules' because
 ; that section requires a prior shipped release, and nothing has shipped yet (RS2007).
 ;   DN0012  DN0013  DN0014  DN0016  DN0021  DN0028
+; RETIRED with the move to the service lookup (the containers they guarded are gone; a service is a parameter only as a
+; stack local, which Tim allows: "temporary storage of a service (stack local variable)"):
+;   DN0010  DN0022  DN0031  DN0034
+; RETIRED because the container tree that defined its leaf set is gone, and tests now swap any service through the
+; lookup (Tim: "make them services so that we can MOCK change anythign at any time"):
+;   DN0030
 
 ### New Rules
 
@@ -19,25 +25,20 @@ DN0006  | Denice.Architecture | Warning | ContractConcreteTypeMustNotBeReference
 DN0007  | Denice.Architecture | Warning | ContractConcreteTypeMustNotBeCastToAnalyzer
 DN0008  | Denice.Architecture | Warning | InteropOnlyInCrossPlatformLibrariesAnalyzer
 DN0009  | Denice.Architecture | Warning | NoOsBranchingOutsideCrossPlatformAnalyzer
-DN0010  | Denice.Architecture | Warning | PlatformFactoryMustReturnContainerAnalyzer
 DN0011  | Denice.Architecture | Warning | RawPrimitiveOnlyInOwnerAnalyzer (folds the former DN0012/0013/0014/0016/0021/0028 and the *Info half of DN0101)
 DN0015  | Denice.Architecture | Warning | TimeMustUseTimeProviderAnalyzer
 DN0017  | Denice.Architecture | Warning | GuardedConstructionAnalyzer (container factory)
 DN0018  | Denice.Architecture | Warning | TestHelpersOnlyInTestsAnalyzer
 DN0019  | Denice.Architecture | Warning | BuilderCompletenessAnalyzer
 DN0020  | Denice.Architecture | Warning | PathPurityAnalyzer
-DN0022  | Denice.Architecture | Warning | ContainerInterfaceSingleOwnerAnalyzer
 DN0023  | Denice.Architecture | Warning | OneDoorIntoCrossPlatformAnalyzer
 DN0024  | Denice.Architecture | Warning | NoStaticServiceHolderAnalyzer
 DN0025  | Denice.Architecture | Warning | OneOwnerPerInterfaceAnalyzer
 DN0026  | Denice.Architecture | Warning | NoOsSkipInTestsAnalyzer
 DN0027  | Denice.Architecture | Warning | GuardedConstructionAnalyzer (InMemoryFileSystemStore single construction)
 DN0029  | Denice.Architecture | Warning | OneDoorIntoPerOsAnalyzer
-DN0030  | Denice.Architecture | Warning | LeafPlatformSingleImplementerAnalyzer
-DN0031  | Denice.Architecture | Warning | NoServiceAsParameterAnalyzer
 DN0032  | Denice.Architecture | Warning | NoCoverageOptOutAnalyzer
 DN0033  | Denice.Architecture | Warning | GuardedConstructionAnalyzer (*Info wrapper construction)
-DN0034  | Denice.Architecture | Warning | SystemServicesMemberMustBeServiceAccessorAnalyzer
 DN0035  | Denice.Architecture | Warning | NoLiteralFakeRootAnalyzer
 DN0036  | Denice.Architecture | Warning | NoLiteralCaseModeSeedAnalyzer
 DN0037  | Denice.Architecture | Warning | NoOsBranchingOutsideCrossPlatformAnalyzer (single-OS branch inside a per-OS implementation library)

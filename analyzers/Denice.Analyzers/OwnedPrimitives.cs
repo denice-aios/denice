@@ -42,10 +42,7 @@ internal static class OwnedPrimitives
     /// <summary>
     /// The two owned <c>*Info</c> wrapper interfaces (<c>IFileInfo</c> + <c>IDirectoryInfo</c>) as one combined set,
     /// composed once from <see cref="FileInfoOwner"/> and <see cref="DirectoryInfoOwner"/> so the
-    /// <c>FileInfoOwner.AddRange(DirectoryInfoOwner)</c> is spelled exactly once. Both DN0033's wrapper-construction pin
-    /// (<see cref="GuardedConstructionAnalyzer"/>) and DN0034's sub-container <c>*Info</c>-factory allowance
-    /// (<see cref="SystemServicesMemberMustBeServiceAccessorAnalyzer"/>) reference this instead of each recomputing the
-    /// same union.
+    /// <c>FileInfoOwner.AddRange(DirectoryInfoOwner)</c> is spelled exactly once.
     /// </summary>
     internal static readonly ImmutableArray<(string Namespace, string Name)> InfoWrapperInterfaces =
         FileInfoOwner.AddRange(DirectoryInfoOwner);
@@ -138,6 +135,15 @@ internal static class OwnedPrimitives
     private static readonly OwnedPrimitive ProcessOwners = OwnedPrimitive.OwnedByRows(ImmutableArray.Create(
         OwnerRow.Of(KnownNamespaces.DeniceAbstractionsContracts, "IHelperProcess", OwnerClass.InAssembly(CrossPlatformBoundary.LinuxName)),
         OwnerRow.Of(TestAssembly.TestHelpersName, "ITestProcess", OwnerClass.InAssembly(TestAssembly.TestHelpersName))));
+
+    /// <summary>
+    /// Gets every owned boundary service whose single implementing class owns raw primitives: the four filesystem owners,
+    /// the environment, randomness, console and build-info owners, and the platform file system and system. DN0025
+    /// reads it, so a second implementer cannot launder a raw call through the owner exemption.
+    /// </summary>
+    internal static ImmutableArray<(string Namespace, string Name)> OwnerInterfaces =>
+        FilesystemMembers.OwnerInterfaces.AddRange(EnvironmentOwner).AddRange(RandomGeneratorOwner).AddRange(ConsoleOwner)
+            .AddRange(BuildInfoOwner).AddRange(ContractInterfaces.PlatformFileSystem).AddRange(ContractInterfaces.PlatformSystem);
 
     /// <summary>
     /// Resolves the single owner of a raw OS/CLR primitive reference, or <see langword="null"/> when the reference is

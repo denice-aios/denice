@@ -7,7 +7,11 @@ internal sealed class CallbackFailures : ICallbackFailures
 {
     private CallbackFailure? _first;
 
-    private CallbackFailures()
+    /// <summary>
+    /// Initializes a new instance of the <see cref="CallbackFailures"/> class. Made only in the assembly's Register
+    /// method.
+    /// </summary>
+    internal CallbackFailures()
     {
     }
 
@@ -43,8 +47,4 @@ internal sealed class CallbackFailures : ICallbackFailures
 
     /// <inheritdoc />
     public void Reset() => Volatile.Write(ref _first, null);
-
-    /// <summary>Creates an empty recorder.</summary>
-    /// <returns>The recorder.</returns>
-    internal static ICallbackFailures Create() => new CallbackFailures();
 }

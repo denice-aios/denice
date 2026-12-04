@@ -16,8 +16,11 @@ namespace Denice.CrossPlatform;
 /// </summary>
 internal sealed class FileReaderAdapter : IFileReader
 {
-    // Private constructor (DN0003, Wall 1): only this class's own factory constructs it.
-    private FileReaderAdapter()
+    /// <summary>
+    /// Initializes a new instance of the <see cref="FileReaderAdapter"/> class. Made only in the assembly's Register
+    /// method.
+    /// </summary>
+    internal FileReaderAdapter()
     {
     }
 
@@ -41,10 +44,4 @@ internal sealed class FileReaderAdapter : IFileReader
 
     /// <inheritdoc />
     public DateTimeOffset GetLastWriteTimeUtc(string path) => new(File.GetLastWriteTimeUtc(path), TimeSpan.Zero);
-
-    /// <summary>
-    /// Creates the file reader.
-    /// </summary>
-    /// <returns>The file reader, as its interface.</returns>
-    internal static IFileReader Create() => new FileReaderAdapter();
 }

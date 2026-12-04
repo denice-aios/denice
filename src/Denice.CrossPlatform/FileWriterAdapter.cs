@@ -17,8 +17,11 @@ namespace Denice.CrossPlatform;
 /// </summary>
 internal sealed class FileWriterAdapter : IFileWriter
 {
-    // Private constructor (DN0003, Wall 1): only this class's own factory constructs it.
-    private FileWriterAdapter()
+    /// <summary>
+    /// Initializes a new instance of the <see cref="FileWriterAdapter"/> class. Made only in the assembly's Register
+    /// method.
+    /// </summary>
+    internal FileWriterAdapter()
     {
     }
 
@@ -39,10 +42,4 @@ internal sealed class FileWriterAdapter : IFileWriter
 
     /// <inheritdoc />
     public void DeleteFile(string path) => File.Delete(path);
-
-    /// <summary>
-    /// Creates the file writer.
-    /// </summary>
-    /// <returns>The file writer, as its interface.</returns>
-    internal static IFileWriter Create() => new FileWriterAdapter();
 }

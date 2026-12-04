@@ -36,11 +36,11 @@ internal static class CompositionPoint
     /// spelled once for DN0040, DN0023, DN0029, and DN0041.
     /// </summary>
     internal const string ContainerFactoryDescription =
-        EngineAssembly.Name + "." + ContainerFactoryTypeName + "." + ContainerFactoryMethodName + "()";
+        EngineAssembly.Name + "." + ContainerFactoryTypeName + "." + ContainerFactoryMethodName;
 
     private const string CompositionTypeName = "Program";
     private const string BuilderTypeName = "SystemServicesBuilder";
-    private const string ContainerFactoryTypeName = "SystemServices";
+    private const string ContainerFactoryTypeName = "Registration";
     private const string WrapperFactoryTypeName = "FileInfoFactory";
 
     // The name of the container's own build point. Each door-identity owner spells the factory method name it pins
@@ -48,7 +48,7 @@ internal static class CompositionPoint
     // factories): the mandated container-is-one-class-with-its-own-create shape happens to name them all Create, but
     // they are independent facts about independent types, and collapsing them would let a change to one silently
     // retarget the others.
-    private const string ContainerFactoryMethodName = "Create";
+    private const string ContainerFactoryMethodName = "Register";
 
     /// <summary>
     /// Gets a value indicating whether <paramref name="type"/> is one of the two composition callers — the
@@ -142,7 +142,7 @@ internal static class CompositionPoint
     /// <returns><see langword="true"/> when the type is the relocated container.</returns>
     internal static bool IsContainerFactoryType(INamedTypeSymbol? type)
     {
-        // SystemServices in Denice.Engine — the type whose Create() acquires the clock and wires the container.
+        // Registration in Denice.Engine — the type whose Register method registers the clock and the services under Engine.
         // Anchored on namespace + name AND the compiled assembly name (both are Denice.Engine) through the shared
         // WellKnownType.IsInAssembly conjunction.
         return WellKnownType.IsInAssembly(

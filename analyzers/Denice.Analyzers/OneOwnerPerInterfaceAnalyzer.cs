@@ -15,7 +15,7 @@ namespace Denice.Analyzers;
 /// exempted. Every named-type kind counts — class, struct, record, and record struct — because the exemption predicate
 /// DN0025 polices (<c>OwnerClass.Implements</c>) has no <see cref="TypeKind"/> gate, so a struct declaring
 /// <c>: IFileReader</c> would otherwise launder a raw call yet be invisible to this scan. The owner-interface set is
-/// the one derived from <c>ISystemServices</c> by <see cref="BoundaryServices.Resolve"/>, captured once per
+/// the owner interfaces DN0011 exempts (<see cref="OwnedPrimitives.OwnerInterfaces"/>), read once per
 /// compilation. Only source types in the compilation are considered — <see cref="SymbolKind.NamedType"/> visits every
 /// declared named type (nested included) and excludes referenced-assembly types, so a referenced assembly's own single
 /// implementer never counts against a second one here. The accumulate-and-report-second-implementer algorithm is the
@@ -38,7 +38,7 @@ public sealed class OneOwnerPerInterfaceAnalyzer : DiagnosticAnalyzer
         category: Category,
         defaultSeverity: DiagnosticSeverity.Warning,
         isEnabledByDefault: true,
-        description: "At most one type per compilation may implement a given owner interface (the owned boundary services derived from ISystemServices). A second implementer of any named-type kind — class, struct, record, or record struct — is a build error even if it structurally satisfies the single-owner exemption, closing the trick of adding ': IFileReader' with stub members to an inconvenient type to launder a raw call. There is exactly one owner; route through it.",
+        description: "At most one type per compilation may implement a given owner interface (each owner interface whose one implementing class DN0011 exempts for its raw primitive). A second implementer of any named-type kind — class, struct, record, or record struct — is a build error even if it structurally satisfies the single-owner exemption, closing the trick of adding ': IFileReader' with stub members to an inconvenient type to launder a raw call. There is exactly one owner; route through it.",
         customTags: WellKnownDiagnosticTags.CompilationEnd);
 
     private static readonly ImmutableArray<DiagnosticDescriptor> SupportedRules = ImmutableArray.Create(Rule);
@@ -74,7 +74,6 @@ public sealed class OneOwnerPerInterfaceAnalyzer : DiagnosticAnalyzer
 
         // Derive the owner-interface set from ISystemServices once per compilation, then delegate to the shared
         // second-implementer accumulation — no hand-maintained list (derive-service-set-from-isystemservices).
-        DerivedServices services = BoundaryServices.Resolve(context.Compilation);
-        SecondImplementerGuard.Register(context, services.ServiceInterfaces, Rule);
+        SecondImplementerGuard.Register(context, OwnedPrimitives.OwnerInterfaces, Rule);
     }
 }

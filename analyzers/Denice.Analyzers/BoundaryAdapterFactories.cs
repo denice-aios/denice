@@ -29,20 +29,18 @@ internal static class BoundaryAdapterFactories
     /// so the message and the test can never name different sets.
     /// </summary>
     internal const string Description =
-        "one of the two permitted Denice.Boundaries adapter factories (ConsoleAdapter.Create, BuildInfoReader.Create)";
+        "the Denice.Boundaries registration method (Registration.Register)";
 
     /// <summary>
     /// The name of the static factory method every permitted adapter exposes — <c>Create</c>.
     /// </summary>
-    private const string MethodName = "Create";
+    private const string MethodName = "Register";
 
     /// <summary>
     /// The simple names of the two permitted factory types, each declared in namespace and assembly
     /// <c>Denice.Boundaries</c>. Exactly these two; adding a third is a rule change.
     /// </summary>
-    private static readonly ImmutableArray<string> FactoryTypeNames = ImmutableArray.Create(
-        "ConsoleAdapter",
-        "BuildInfoReader");
+    private static readonly ImmutableArray<string> FactoryTypeNames = ImmutableArray.Create("Registration");
 
     /// <summary>
     /// Gets a value indicating whether <paramref name="member"/>, used on <paramref name="type"/>, is one of the two

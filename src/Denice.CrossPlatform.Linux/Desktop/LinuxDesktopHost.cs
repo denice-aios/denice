@@ -93,7 +93,6 @@ internal sealed class LinuxDesktopHost : IDesktopHost
             return null;
         }
 
-        CrossPlatformAdapters adapters = CrossPlatformAdapters.Create();
-        return new PageSpeech(engine, audio.Core, adapters.FileSystem, adapters.Random, baseDirectory);
+        return new PageSpeech(engine, audio.Core, baseDirectory);
     }
 }

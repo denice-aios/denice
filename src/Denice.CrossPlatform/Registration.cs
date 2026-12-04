@@ -1,0 +1,34 @@
+// Copyright (c) Denice.ai. All rights reserved.
+
+using System;
+using Denice.Abstractions.Contracts;
+using Denice.Composition;
+using Denice.CrossPlatform.Failures;
+
+namespace Denice.CrossPlatform;
+
+/// <summary>
+/// Registers the OS-uniform services this assembly owns: the file adapters, the entry views, the environment, the
+/// random source, and the callback-failure recorder.
+/// </summary>
+internal static class Registration
+{
+    /// <summary>
+    /// Registers this assembly's services.
+    /// </summary>
+    /// <param name="r">The registrar.</param>
+    internal static void Register(Registrar r)
+    {
+        ArgumentNullException.ThrowIfNull(r);
+        r.Shared<IFileReader>(_ => new FileReaderAdapter());
+        r.Shared<IDirectoryEnumerator>(_ => new DirectoryEnumeratorAdapter());
+        r.Shared<IFileWriter>(_ => new FileWriterAdapter());
+        r.Shared<IDirectoryWriter>(_ => new DirectoryWriterAdapter());
+        r.Shared<FileInfoMaker>(_ => path => new AbstractedFileInfo(path));
+        r.Shared<DirectoryInfoMaker>(_ => path => new AbstractedDirectoryInfo(path));
+        r.Shared<FileSystemInfoMaker>(_ => entry => new AbstractedFileSystemInfo(entry));
+        r.Shared<IEnvironment>(_ => new EnvironmentAdapter());
+        r.Shared<IRandomGenerator>(_ => new RandomGeneratorAdapter());
+        r.Each<ICallbackFailures>(_ => new CallbackFailures());
+    }
+}

@@ -1,6 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using Denice.Abstractions.Contracts;
+using Denice.Composition;
 using Denice.CrossPlatform.Failures;
 using Denice.Desktop.Browser;
 using Denice.Desktop.Frames;
@@ -31,7 +32,7 @@ internal sealed class DesktopRun : IPlatformDesktop, IPlatformBrowserFrameSink, 
     private readonly Func<DesktopFrames, TimeProvider, IFrameRunner> _frameRunners;
     private readonly RecordingPipeline _recording = RecordingPipeline.Create();
     private readonly FrameStatistics _statistics = FrameStatistics.Create();
-    private readonly ICallbackFailures _graphics = CallbackFailures.Create();
+    private readonly ICallbackFailures _graphics = ServiceLookup.Get<ICallbackFailures>();
     private IDesktopWindow? _window;
     private DesktopFrames? _frames;
     private IFrameRunner? _frameThread;

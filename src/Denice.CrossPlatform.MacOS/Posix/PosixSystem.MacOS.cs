@@ -29,8 +29,11 @@ internal sealed partial class PosixSystem : IPlatformSystem
     private const string PerformanceCoresName = "hw.perflevel0.physicalcpu";
     private const string EfficiencyCoresName = "hw.perflevel1.physicalcpu";
 
-    // Private constructor (Wall 1): only this class's own factory constructs it.
-    private PosixSystem()
+    /// <summary>
+    /// Initializes a new instance of the <see cref="PosixSystem"/> class. Made only in the assembly's Register
+    /// method.
+    /// </summary>
+    internal PosixSystem()
     {
     }
 
@@ -62,10 +65,6 @@ internal sealed partial class PosixSystem : IPlatformSystem
             NumberFact(LogicalCpuName),
             CoresByClass(physicalCores));
     }
-
-    /// <summary>Creates the macOS system information.</summary>
-    /// <returns>The system information, as its interface.</returns>
-    internal static IPlatformSystem Create() => new PosixSystem();
 
     // The kinds of core: an Apple chip counts its efficiency (perflevel1) and performance (perflevel0) cores; a Mac with
     // no second performance level has one kind, all its physical cores.

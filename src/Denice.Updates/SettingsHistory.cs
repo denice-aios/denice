@@ -6,6 +6,7 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using Denice.Abstractions.Contracts;
+using Denice.Composition;
 
 namespace Denice.Updates;
 
@@ -27,29 +28,31 @@ internal sealed class SettingsHistory
     internal const int Capacity = 20;
 
     private const string Extension = ".yaml";
+
     private const string SavedFormat = "yyyyMMdd'T'HHmmss'Z'";
+
     private const string SequenceFormat = "D6";
 
-    private readonly ISystemServices _services;
-
     /// <summary>Initializes a new instance of the <see cref="SettingsHistory"/> class.</summary>
-    /// <param name="services">The owned services the clock and every file operation come from.</param>
     /// <param name="settingsFolder">The per-user Denice data folder <c>settings.yaml</c> is in.</param>
-    internal SettingsHistory(ISystemServices services, string settingsFolder)
+    internal SettingsHistory(string settingsFolder)
     {
-        ArgumentNullException.ThrowIfNull(services);
-        _services = services;
         FolderPath = Path.Combine(settingsFolder, FolderName);
     }
 
     /// <summary>Gets the history folder's absolute path.</summary>
     internal string FolderPath { get; }
 
+    /// <summary>Reads one copy's exact text.</summary>
+    /// <param name="entry">The copy.</param>
+    /// <returns>The copy's text.</returns>
+    internal static string Read(SettingsHistoryEntry entry) => ServiceLookup.Get<IFileReader>().ReadAllText(entry.Path);
+
     /// <summary>Lists the copies, newest first. Files in the folder that are not named as copies are ignored.</summary>
     /// <returns>Every copy, newest first; empty when the folder does not exist.</returns>
     internal IReadOnlyList<SettingsHistoryEntry> Entries()
     {
-        IDirectoryEnumerator directories = _services.FileSystem.GetDirectoryReader();
+        IDirectoryEnumerator directories = ServiceLookup.Get<IDirectoryEnumerator>();
         if (!directories.DirectoryExists(FolderPath))
         {
             return [];
@@ -77,22 +80,17 @@ internal sealed class SettingsHistory
         }
 
         long sequence = (entries.Count > 0 ? entries[0].Sequence : 0) + 1;
-        DateTimeOffset saved = _services.Clock.GetUtcNow();
+        DateTimeOffset saved = ServiceLookup.Get<TimeProvider>().GetUtcNow();
         string name = sequence.ToString(SequenceFormat, CultureInfo.InvariantCulture) + "-"
             + saved.UtcDateTime.ToString(SavedFormat, CultureInfo.InvariantCulture) + Extension;
-        new AtomicTextFile(_services).Write(Path.Combine(FolderPath, name), text);
+        AtomicTextFile.Write(Path.Combine(FolderPath, name), text);
 
-        IFileWriter writer = _services.FileSystem.GetFileWriter();
+        IFileWriter writer = ServiceLookup.Get<IFileWriter>();
         foreach (SettingsHistoryEntry oldest in entries.Skip(Capacity - 1))
         {
             writer.DeleteFile(oldest.Path);
         }
     }
-
-    /// <summary>Reads one copy's exact text.</summary>
-    /// <param name="entry">The copy.</param>
-    /// <returns>The copy's text.</returns>
-    internal string Read(SettingsHistoryEntry entry) => _services.FileSystem.GetFileReader().ReadAllText(entry.Path);
 
     // A copy's sequence number and saved time from its name, or null when the file is not named as a copy.
     private static SettingsHistoryEntry? Parse(string path)

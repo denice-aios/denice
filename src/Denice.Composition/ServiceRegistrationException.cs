@@ -7,7 +7,7 @@ namespace Denice.Composition;
 
 /// <summary>
 /// Thrown when services cannot be built. It names every problem, each with the chain of services that needed it, for
-/// example <c>IWin32Window: not registered (needed by IWindowsWindowFactory &lt;- IPlatformDesktop &lt;- ISystemServices)</c>.
+/// example <c>IWin32Window: not registered (needed by IWindowsWindowFactory &lt;- IPlatformDesktop)</c>.
 /// </summary>
 public sealed class ServiceRegistrationException : Exception
 {

@@ -28,7 +28,7 @@ internal static class PlatformFactory
     /// <summary>
     /// The name of the static factory method — <c>Create</c>.
     /// </summary>
-    private const string MethodName = "Create";
+    private const string MethodName = "Register";
 
     /// <summary>
     /// Gets a value indicating whether <paramref name="method"/> is the platform factory itself — the static

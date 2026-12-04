@@ -43,12 +43,12 @@ public sealed class OneDoorIntoPerOsAnalyzer : DiagnosticAnalyzer
 
     private static readonly DiagnosticDescriptor Rule = new(
         id: DiagnosticId,
-        title: "A per-OS assembly is reached only through PlatformServices.Create(), and from Engine only inside SystemServices.Create()",
-        messageFormat: "Reach from '{0}' into a per-OS implementation assembly is permitted only through the one door PlatformServices.Create(), and from Denice.Engine only inside " + CompositionPoint.ContainerFactoryDescription + ": {1}",
+        title: "A per-OS assembly is reached only through PlatformServices.Register, and from Engine only inside Engine's Registration.Register",
+        messageFormat: "Reach from '{0}' into a per-OS implementation assembly is permitted only through the one door PlatformServices.Register, and from Denice.Engine only inside " + CompositionPoint.ContainerFactoryDescription + ": {1}",
         category: Category,
         defaultSeverity: DiagnosticSeverity.Warning,
         isEnabledByDefault: true,
-        description: "A reach into a per-OS implementation assembly (.MacOS/.Linux/.Windows) is legal only as PlatformServices.Create(), the static factory that hands back the OS-divergent platform container. The per-OS InternalsVisibleTo grants otherwise expose every internal member. From Denice.Boundaries the door may be called from anywhere in that assembly. From Denice.Engine the door may be reached only inside Denice.Engine.SystemServices.Create(), and a written or carried TYPE reference to a per-OS type counts as a reach just as a member access does.");
+        description: "A reach into a per-OS implementation assembly (.MacOS/.Linux/.Windows) is legal only as PlatformServices.Register, the static method that registers the OS-divergent platform services. The per-OS InternalsVisibleTo grants otherwise expose every internal member. From Denice.Boundaries the door may be called from anywhere in that assembly. From Denice.Engine the door may be reached only inside Denice.Engine.SystemServices.Create(), and a written or carried TYPE reference to a per-OS type counts as a reach just as a member access does.");
 
     private static readonly ImmutableArray<DiagnosticDescriptor> SupportedRules = ImmutableArray.Create(Rule);
 

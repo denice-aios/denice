@@ -1,5 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using Denice.Abstractions.Contracts;
+using Denice.Composition;
 using Denice.CrossPlatform.MacOS.Native;
 using Denice.Desktop.Audio;
 using Denice.Desktop.Browser;
@@ -57,7 +59,7 @@ internal sealed class MacChromiumHost : IChromiumHost
 
     /// <summary>Creates the macOS part of the browser, for a caller that decorates it (a test adds its own switches).</summary>
     /// <returns>The host.</returns>
-    internal static IChromiumHost CreateHost() => new MacChromiumHost(CrossPlatformAdapters.Create().Environment.GetProcessPath());
+    internal static IChromiumHost CreateHost() => new MacChromiumHost(ServiceLookup.Get<IEnvironment>().GetProcessPath());
 
     /// <summary>Creates the macOS browser whose audio and page speech go through the given mixer.</summary>
     /// <param name="mixer">The browser mixer, created by <paramref name="redirection"/>; the desktop starts it before the browser starts and disposes it after CEF shutdown.</param>
