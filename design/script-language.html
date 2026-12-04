@@ -24,6 +24,12 @@
     <div class="pg-quote">"NOTE also the septs will include some execution of code (we run code to do things... that's the easy one) or also some "user interaction" where an LLM provides a scripted interaction from the user (NOTE that it's an LLM is NOT noted AND NEVER will BE on the GUI), and other ones provide other activiets that could triger things (like a simulated incoming email, etc.)."</div>
   </details>
 
+  <div class="pg-ruling">
+    <div class="mf-vote" id="ballotHead"></div>
+    <h3>Approve the language as proposed?</h3>
+    <div id="overall"></div>
+  </div>
+
   <ol class="pg-toc">
     <li><a href="#tree">Script and tree</a></li>
     <li><a href="#flow">How it runs</a></li>
@@ -257,32 +263,47 @@
   ];
   $('bad').append(...BAD.map(([g, lines, at, msg]) => h('article', { class: 'pg-card sl-card' }, [gates(g), code(lines.map((l) => [l]), { numbers: true, bad: at }), h('p', { class: 'sl-msg', text: msg })])));
 
-  // ── 6. Readings and open questions ──
-  const choice = (title, opts, foot) => h('article', { class: 'pg-card sl-card' }, [h('h3', { text: title }),
-    ...opts.map(([o, ev, pick]) => h('div', { class: 'sl-opt' + (pick ? ' sl-pick' : '') }, [h('b', {}, [o, pick ? h('span', { class: 'sl-pickmark', text: 'My pick' }) : null]), h('span', { class: 'pg-soft', text: ev })])),
-    foot ? h('p', { class: 'pg-soft', text: foot }) : null]);
-  $('readings').append(
-    choice('“It must ride on top of expression.”', [
+  // ── 6. Readings and open questions: each card is its own vote (DesignPages.Ballot, one saved record) ──
+  const ballot = DesignPages.Ballot('denice-script-language-v1', 'Script language', $('ballotHead'));
+  ballot.question($('overall'), 'overall', 'Approve the language as proposed', [['yes', 'Yes, approve'], ['changes', 'Changes needed']]);
+  const AGREE = [['agree', 'Agree'], ['different', 'Different reading']];
+  const choice = (title, opts, mark) => h('article', { class: 'pg-card sl-card' }, [h('h3', { text: title }),
+    ...opts.map(([o, ev, pick]) => h('div', { class: 'sl-opt' + (pick ? ' sl-pick' : '') }, [h('b', {}, [o, pick && mark ? h('span', { class: 'sl-pickmark', text: mark }) : null]), h('span', { class: 'pg-soft', text: ev })]))]);
+  const READINGS = [
+    ['expression', '“It must ride on top of expression.”', [
       ['A. .NET expression trees', '“build the tree and execute it … iOS”; Expression.Switch and Loop exist; Denice is .NET 10.', true],
       ['B. Expression languages in general', '“a yaml langauge aroudn expressions”; the constructs hold under B too.'],
-      ['C. The orb’s “expression”', 'Used once, in your ruling on the orb.']]),
-    choice('“handle any construc of a language”', [
+      ['C. The orb’s “expression”', 'Used once, in your ruling on the orb.']]],
+    ['any-construct', '“handle any construc of a language”', [
       ['A. The format can carry any construct later', '“We only define what we need and enouigh to provide later scope.”', true],
-      ['B. Every construct now', 'The words alone.']]),
-    choice('“2 "actions" one to show the OS and one for the Chip”', [
+      ['B. Every construct now', 'The words alone.']]],
+    ['two-actions', '“2 "actions" one to show the OS and one for the Chip”', [
       ['A. One show action, called twice', 'Both cards are one component (HeadCard); DRY.', true],
-      ['B. show-os and show-chip', 'Your word “actions”, plural.']]),
-    choice('“a way to control parts of denice”', [
+      ['B. show-os and show-chip', 'Your word “actions”, plural.']]],
+    ['control', '“a way to control parts of denice”', [
       ['A. A closed action list, written in C#', 'Checkable before running; iOS needs trimming, which can drop calls found by name.', true],
-      ['B. Any service method, by name', 'Nothing found for it.']]));
-  $('open').append(
-    choice('A failed or stopped run: does the recording still stop?', [
-      ['Only end stops it', 'Your words cover end only.'], ['Always (a finally around the run)', 'Expression.TryFinally; end jumps to it.']], 'No pick: your call.'),
-    choice('What reads the YAML?', [
-      ['Our own strict reader', 'As SettingsYaml.cs does; no new package; keeps every line.', true],
-      ['A YAML library', 'A new dependency; not checked against iOS.']]),
-    choice('Fact names in scripts', [
-      ['Wait for the fact list', 'Machine facts still needs your ruling.', true]]));
+      ['B. Any service method, by name', 'Nothing found for it.']]],
+  ];
+  READINGS.forEach(([id, title, opts]) => {
+    const card = choice(title, opts, 'My pick');
+    ballot.question(card, 'reading-' + id, 'Reading: ' + title, AGREE);
+    $('readings').append(card);
+  });
+  const OPEN = [
+    ['recording', 'A failed or stopped run: does the recording still stop?', [
+      ['end-only', 'Only end stops it', 'Your words cover end only.'], ['always', 'Always (a finally around the run)', 'Expression.TryFinally; end jumps to it.']], null],
+    ['reader', 'What reads the YAML?', [
+      ['own', 'Our own strict reader', 'As SettingsYaml.cs does; no new package; keeps every line.'], ['library', 'A YAML library', 'A new dependency; not checked against iOS.']],
+      { value: 'own' }],
+    ['facts', 'Fact names in scripts', [
+      ['wait', 'Wait for the fact list', 'Machine facts still needs your ruling.'], ['now', 'Name them now', 'Before the fact list is approved.']],
+      { value: 'wait' }],
+  ];
+  OPEN.forEach(([id, title, opts, rec]) => {
+    const card = choice(title, opts.map(([v, o, ev]) => [o, ev, rec && rec.value === v]), 'Recommended');
+    ballot.question(card, 'open-' + id, title, opts.map(([v, o]) => [v, o]), rec);
+    $('open').append(card);
+  });
 })();
 </script>
 </body>

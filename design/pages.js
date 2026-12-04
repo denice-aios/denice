@@ -182,5 +182,41 @@
   /** SAMPLE: a speech-like level (0..1) for the speaking orb, standing for the audio JARVIS's orb reads from its player
    *  (syllables about 6 a second, phrases about every 2 seconds). */
   const sampleSpeechLevel = () => { const t = performance.now() / 1000; return Math.max(0, 0.35 * Math.abs(Math.sin(t * 6)) * (0.6 + 0.4 * Math.sin(t * 1.6))); };
-  window.DesignPages = { sampleSpeechLevel, WindowFrame, Picker, samplePage, SampleBrowser, DictationSim, savedWhen };
+  /** Ballot: Tim's answers to a page's questions, kept together in localStorage under one key
+   *  { answers: { id: { choice, comment } }, at }. head: where the answered count, "Copy my answers" and the saved line go.
+   *  ballot.question(host, id, title, items [[value, text]], rec { value, why } | null) draws one question with the
+   *  shared Picker and a comment box. The page's view is the vote: the buttons are the choice. */
+  function Ballot(key, pageTitle, head) {
+    let a = {};
+    try { a = JSON.parse(localStorage.getItem(key) || '{}'); } catch (e) { a = {}; }
+    a.answers = a.answers || {};
+    const qs = [];
+    const count = h('b', { class: 'pg-small' });
+    const saved = h('span', { class: 'pg-small pg-soft', role: 'status', text: a.at ? 'Saved ' + savedWhen(a.at) : '' });
+    const tally = () => { count.textContent = qs.filter((q) => (a.answers[q.id] || {}).choice).length + ' of ' + qs.length + ' answered'; };
+    const save = () => { a.at = new Date().toISOString(); localStorage.setItem(key, JSON.stringify(a)); saved.textContent = 'Saved ' + savedWhen(a.at); tally(); };
+    const text = () => [pageTitle].concat(qs.map((q) => {
+      const r = a.answers[q.id] || {}, it = q.items.find(([v]) => v === r.choice);
+      return '- ' + q.title + ': ' + (it ? it[1] : 'no answer yet') + (r.comment ? '\n  Comment: ' + r.comment : '');
+    })).join('\n');
+    const copy = h('button', { type: 'button', class: 'pg-btn', text: 'Copy my answers', onclick: async () => {
+      try { await navigator.clipboard.writeText(text()); saved.textContent = 'Copied'; } catch (e) { saved.textContent = 'Copy failed: ' + text(); }
+    } });
+    head.append(count, copy, saved);
+    function question(host, id, title, items, rec) {
+      qs.push({ id, title, items });
+      const r = (a.answers[id] = a.answers[id] || {});
+      const row = h('div', { class: 'mf-vote' });
+      Picker(row, items.map(([v, t]) => [v, rec && rec.value === v ? t + ' (Recommended)' : t]), r.choice, (v) => { r.choice = v; save(); }, title);
+      const comment = h('input', { type: 'text', class: 'mf-comment', 'aria-label': title + ': comment', placeholder: 'Comment (what to change, if anything)' });
+      comment.value = r.comment || '';
+      comment.addEventListener('input', () => { r.comment = comment.value; save(); });
+      row.append(comment);
+      host.append(rec && rec.why ? h('p', { class: 'pg-small' }, [h('span', { class: 'mf-rec', text: 'Recommended' }), ' ' + rec.why]) : '', row);
+      tally();
+    }
+    return { question };
+  }
+
+  window.DesignPages = { sampleSpeechLevel, WindowFrame, Picker, samplePage, SampleBrowser, DictationSim, savedWhen, Ballot };
 })();
