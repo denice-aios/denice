@@ -89,6 +89,9 @@ internal sealed class MacDesktopHost : IDesktopHost
     public void StartAudio(TimeProvider clock) => _audio.Start(clock);
 
     /// <inheritdoc />
+    public void PlaySound(HostSound sound) => _audio.Core.PlaySound(sound);
+
+    /// <inheritdoc />
     public void ReleaseAudio()
     {
         MacAudioDiagnostics.Probe?.Report(_audio.Core);

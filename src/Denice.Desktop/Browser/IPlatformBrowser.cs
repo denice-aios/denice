@@ -19,6 +19,9 @@ internal interface IPlatformBrowser
     /// <summary>Gets the orb's slot the main page last reported, in the page's points, or <see langword="null"/> before its first report.</summary>
     SKRect? OrbSlot { get; }
 
+    /// <summary>Gets whether the main page last reported that its reader prefers reduced motion, or <see langword="null"/> before its first report.</summary>
+    bool? ReducedMotion { get; }
+
     /// <summary>Starts transparent GPU rendering. The sink must finish reading each borrowed surface before returning.</summary>
     /// <param name="url">The document URL.</param>
     /// <param name="width">The width in pixels.</param>

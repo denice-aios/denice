@@ -35,7 +35,7 @@
        logos keep their folders in their names (icons/os/apple.svg); ScreenAssets turns a Windows build's backslashes into
        the page's forward slashes. -->
   <ItemGroup>
-    <EmbeddedResource Include="Screen/*.css;Screen/*.js" LogicalName="Denice.Engine.Screen.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="Screen/*.css;Screen/*.js;Screen/*.json" LogicalName="Denice.Engine.Screen.%(Filename)%(Extension)" />
     <EmbeddedResource Include="Screen/icons/**/*.svg" LogicalName="Denice.Engine.Screen.icons/%(RecursiveDir)%(Filename)%(Extension)" />
   </ItemGroup>
 

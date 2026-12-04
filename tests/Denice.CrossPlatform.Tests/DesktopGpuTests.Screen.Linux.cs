@@ -49,14 +49,14 @@ public sealed partial class DesktopGpuTests
     private static void AssertDiagnostics(ISystemServices services, string output) => RecordScreen(services, output, "diagnostics", DiagnosticsSlice.RunSeconds, (clock, stage, run, statistics) => DiagnosticsSlice.Run(clock, services.Random.NewGuid().ToString("N"), stage, run, statistics));
 
     /// <summary>Records a screen slice to hardware-fixture-output/{name}-linux.mp4.</summary>
-    private static void RecordScreen(ISystemServices services, string output, string name, double seconds, Action<TimeProvider, Action<string>, Func<IApplicationSession, IStartupTimeline, int>, Func<string>> slice)
+    private static void RecordScreen(ISystemServices services, string output, string name, double seconds, Func<TimeProvider, Action<string>, Func<IApplicationSession, IStartupTimeline, int>, Func<string>, BootSeen> slice)
     {
         string recording = Path.Combine(output, name + "-linux.mp4");
         string cache = Path.Combine(output, name + "-cache");
         using var speakers = new FakeMixerOutput();
         using BrowserMixer mixer = BrowserMixer.Create((_, _) => speakers);
         IPlatformDesktop desktop = DesktopRun.Create(LinuxDesktopHost.Create(services.Environment.GetBaseDirectory(), mixer));
-        slice(services.Clock, text => FixtureChildProcess.Stage(services, text), (application, startup) => desktop.Run(application, startup, recording, seconds, services.Clock, cache, ScreenSlice.DebugPort, TimeSpan.FromSeconds(10)), () => desktop.LastFrameStatistics);
-        ScreenSlice.AssertRecorded(services, recording, desktop.LastRecordingError, desktop.LastFrameStatistics);
+        BootSeen seen = slice(services.Clock, text => FixtureChildProcess.Stage(services, text), (application, startup) => desktop.Run(application, startup, recording, seconds, services.Clock, cache, ScreenSlice.DebugPort, TimeSpan.FromSeconds(10)), () => desktop.LastFrameStatistics);
+        ScreenSlice.AssertRecorded(services, recording, desktop.LastRecordingError, desktop.LastFrameStatistics, seen, new LinuxRecordingDecoder(services.FileSystem.GetFileReader(), services.Clock));
     }
 }

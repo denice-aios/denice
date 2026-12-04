@@ -260,14 +260,14 @@ public sealed class DesktopExecutionTests(ITestOutputHelper output)
     /// Records a screen slice on the Mac GPU (<see cref="ScreenSlice"/> or <see cref="DiagnosticsSlice"/>) to
     /// TestArtifacts/desktop-{name}/{name}-macos-*.mp4.
     /// </summary>
-    private static void RecordScreen(ISystemServices services, FixtureBrowser browser, string directory, string name, double seconds, Action<TimeProvider, Action<string>, Func<IApplicationSession, IStartupTimeline, int>, Func<string>> slice)
+    private static void RecordScreen(ISystemServices services, FixtureBrowser browser, string directory, string name, double seconds, Func<TimeProvider, Action<string>, Func<IApplicationSession, IStartupTimeline, int>, Func<string>, BootSeen> slice)
     {
         string id = services.Random.NewGuid().ToString("N");
         string recording = Path.Combine(directory, name + "-macos-" + id + ".mp4");
         IPlatformDesktop desktop = DesktopRun.Create(browser.CreateDesktopHost(null));
         string cache = Path.Combine(directory, "cache-" + id);
-        slice(services.Clock, text => FixtureChildProcess.Stage(services, text), (application, startup) => desktop.Run(application, startup, recording, seconds, services.Clock, cache, ScreenSlice.DebugPort, TimeSpan.FromSeconds(10)), () => desktop.LastFrameStatistics);
-        ScreenSlice.AssertRecorded(services, recording, desktop.LastRecordingError, desktop.LastFrameStatistics);
+        BootSeen seen = slice(services.Clock, text => FixtureChildProcess.Stage(services, text), (application, startup) => desktop.Run(application, startup, recording, seconds, services.Clock, cache, ScreenSlice.DebugPort, TimeSpan.FromSeconds(10)), () => desktop.LastFrameStatistics);
+        ScreenSlice.AssertRecorded(services, recording, desktop.LastRecordingError, desktop.LastFrameStatistics, seen, MacRecordingDecoder.Shared);
     }
 
     /// <summary>
@@ -334,7 +334,7 @@ public sealed class DesktopExecutionTests(ITestOutputHelper output)
         Assert.False(audio.StartsWithEmptyEdit, "The audio track starts after the video: " + audio);
         Assert.True(Math.Abs(audio.DurationSeconds - video.DurationSeconds) <= 0.1, "The audio track does not cover the video: " + audio + " / " + video);
 
-        float[] left = DecodeLeftChannel(recording, out int sampleRate);
+        float[] left = MacRecordingDecoder.DecodeLeftChannel(recording, out int sampleRate);
         IReadOnlyList<ToneSegment> tones = ToneSegment.Find(left, sampleRate);
         services.Console.WriteLine(string.Create(CultureInfo.InvariantCulture, $"Decoded {left.Length / (double)sampleRate:F2} s at {sampleRate} Hz; tones: {string.Join(", ", tones)}"));
         foreach (ToneSegment segment in tones)
@@ -353,63 +353,6 @@ public sealed class DesktopExecutionTests(ITestOutputHelper output)
 
         double silence = tones[1].StartSeconds - tones[0].EndSeconds;
         Assert.True(silence >= (RestartAt - OutageAt).TotalSeconds, string.Create(CultureInfo.InvariantCulture, $"The silence between the tones must span the outage ({(RestartAt - OutageAt).TotalSeconds:F1} s); it lasted {silence:F2} s."));
-    }
-
-    /// <summary>
-    /// Decodes the recording's audio with AVFoundation's AVAudioFile, which the recording run already loaded, into the
-    /// left channel's float samples at the track's rate. The Objective-C runtime and native memory owners make every native
-    /// call; the samples are copied into a pinned managed array.
-    /// </summary>
-    private static float[] DecodeLeftChannel(string recording, out int sampleRate)
-    {
-        IObjectiveCRuntime runtime = ObjectiveCRuntime.Shared;
-        nint fileClass = runtime.Class("AVAudioFile");
-        Assert.True(fileClass != 0, "AVFAudio is not loaded; the recording run loads it with AVFoundation.");
-        nint url = runtime.Call(runtime.Class("NSURL"), "fileURLWithPath:", runtime.NewString(recording));
-
-        // A null error pointer: a failure returns nil, checked below.
-        nint file = runtime.Send(runtime.Call(fileClass, "alloc"), runtime.Selector("initForReading:error:"), url, 0);
-        Assert.True(file != 0, "AVAudioFile could not open the recording's audio track.");
-        nint buffer = 0;
-        try
-        {
-            nint format = runtime.Call(file, "processingFormat");
-            long length = runtime.Call(file, "length");
-            using (RetainedObject retainedFormat = runtime.Own(runtime.Call(format, "retain")))
-            {
-                sampleRate = (int)Math.Round(runtime.SendDouble(retainedFormat, runtime.Selector("sampleRate")));
-            }
-
-            buffer = runtime.Send(runtime.Call(runtime.Class("AVAudioPCMBuffer"), "alloc"), runtime.Selector("initWithPCMFormat:frameCapacity:"), format, (nint)length);
-            Assert.True(buffer != 0, "AVAudioPCMBuffer could not hold the recording's audio.");
-            _ = runtime.Send(file, runtime.Selector("readIntoBuffer:error:"), buffer, 0);
-            int frames = (int)(runtime.Call(buffer, "frameLength") & 0xFFFFFFFF);
-            Assert.True(frames > 0, "AVAudioFile decoded no audio frames.");
-            nint[] channels = new nint[1];
-            float[] samples = new float[frames];
-            CopyFromNative(runtime.Call(buffer, "floatChannelData"), channels, IntPtr.Size);
-            CopyFromNative(channels[0], samples, frames * sizeof(float));
-            return samples;
-        }
-        finally
-        {
-            runtime.Release(buffer);
-            runtime.Release(file);
-        }
-    }
-
-    private static void CopyFromNative<T>(nint source, T[] destination, int bytes)
-        where T : unmanaged
-    {
-        GCHandle pinned = GCHandle.Alloc(destination, GCHandleType.Pinned);
-        try
-        {
-            NativeMemoryCopier.Shared.CopyRows(pinned.AddrOfPinnedObject(), bytes, source, bytes, bytes, 1);
-        }
-        finally
-        {
-            pinned.Free();
-        }
     }
 
     /// <summary>
@@ -480,7 +423,7 @@ public sealed class DesktopExecutionTests(ITestOutputHelper output)
     {
         using MacGpuWindow window = MacGpuWindow.Create(AppKitApplication.Create());
         FixtureChildProcess.Stage(services, "application and GPU window created");
-        using (DesktopFrames frames = DesktopFrames.Create(window, RecordingPipeline.Create(), FrameStatistics.Create(), QuietStartup.Create(services.Clock), services.Clock))
+        using (DesktopFrames frames = DesktopFrames.Create(window, RecordingPipeline.Create(), FrameStatistics.Create(), QuietStartup.Create(services.Clock), services.Clock, BootShow.Create(_ => { }, QuietStartup.Create(services.Clock))))
         {
             // No page reports a slot here: the orb is drawn in the centred slot the None layout gives it.
             frames.OrbSlot = CenteredOrbSlot.In(window.PointSize);

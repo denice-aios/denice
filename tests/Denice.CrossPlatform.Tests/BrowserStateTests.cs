@@ -48,6 +48,32 @@ public sealed class BrowserStateTests
     }
 
     [Fact]
+    public void TheMainPagesMotionReportSetsTheReducedMotionPreferenceAndIsConsumed()
+    {
+        Assert.Null(_state.ReducedMotion);
+
+        Assert.True(_state.OnConsoleMessage("denice:motion reduce"));
+        Assert.True(_state.ReducedMotion);
+
+        Assert.True(_state.OnConsoleMessage("denice:motion full"));
+        Assert.False(_state.ReducedMotion);
+    }
+
+    [Theory]
+    [InlineData("denice:motion")]
+    [InlineData("denice:motion ")]
+    [InlineData("denice:motion reduced")]
+    [InlineData("denice:motion full extra")]
+    public void AMalformedMotionReportIsLeftToChromiumsLogAndKeepsTheLastPreference(string message)
+    {
+        Assert.True(_state.OnConsoleMessage("denice:motion reduce"));
+
+        Assert.False(_state.OnConsoleMessage(message));
+
+        Assert.True(_state.ReducedMotion);
+    }
+
+    [Fact]
     public void AMainLoadThatStartsAndEndsWithSuccess_IsReady()
     {
         _state.Request(Page);

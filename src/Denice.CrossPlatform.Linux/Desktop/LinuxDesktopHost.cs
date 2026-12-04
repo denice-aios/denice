@@ -54,6 +54,9 @@ internal sealed class LinuxDesktopHost : IDesktopHost
     /// <inheritdoc />
     public void ReleaseAudio() => _audio.Dispose();
 
+    /// <inheritdoc />
+    public void PlaySound(HostSound sound) => _audio.Core.PlaySound(sound);
+
     /// <summary>Creates the Linux desktop host.</summary>
     /// <param name="baseDirectory">The application's base directory, which holds the packaged media runtime the recorder loads.</param>
     /// <returns>The host with its browser and audio mixer.</returns>

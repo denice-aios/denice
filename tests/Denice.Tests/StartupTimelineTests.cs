@@ -12,7 +12,7 @@ namespace Denice.Tests;
 
 /// <summary>
 /// The startup timeline: one plain run-output line per moment, <c>startup event=&lt;name&gt; ms=&lt;elapsed&gt;</c>, counted
-/// from main, each written once, and nothing after ready.
+/// from main, each written once, and nothing after ready but the boot show's end.
 /// </summary>
 public sealed class StartupTimelineTests
 {
@@ -78,6 +78,32 @@ public sealed class StartupTimelineTests
         startup.Ready();
 
         _lines.Should().Equal("startup event=main ms=0", "startup event=failed ms=15000");
+    }
+
+    [Fact]
+    public void TheBootShowsEndIsWrittenOnceAfterReady()
+    {
+        IStartupTimeline startup = Create();
+        _clock.Advance(TimeSpan.FromMilliseconds(1200));
+        startup.Ready();
+        _clock.Advance(TimeSpan.FromMilliseconds(3300));
+
+        startup.ShowFinished();
+        startup.ShowFinished();
+        startup.Failed();
+
+        _lines.Should().Equal("startup event=main ms=0", "startup event=ready ms=1200", "startup event=show-finished ms=4500");
+    }
+
+    [Fact]
+    public void AFailedStartHasNoShowEnd()
+    {
+        IStartupTimeline startup = Create();
+        startup.Failed();
+
+        startup.ShowFinished();
+
+        _lines.Should().Equal("startup event=main ms=0", "startup event=failed ms=0");
     }
 
     [Fact]

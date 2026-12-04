@@ -7,9 +7,9 @@ using Denice.Desktop.Browser;
 namespace Denice.Desktop.Audio;
 
 /// <summary>
-/// The OS-agnostic browser mixer. Each render cycle of the mixer's own output sums every registered redirected source
-/// and queued page speech at unity gain into 48 kHz stereo, and queues the same samples for the browser's audio sink,
-/// which receives them on the main thread, so playback and recording carry identical audio.
+/// The OS-agnostic browser mixer. Each render cycle of the mixer's own output sums every registered redirected source,
+/// queued page speech and the host's own queued sounds at unity gain into 48 kHz stereo, and queues the same samples for
+/// the browser's audio sink, which receives them on the main thread, so playback and recording carry identical audio.
 /// </summary>
 internal sealed class MixerCore : IMixerRender
 {
@@ -23,6 +23,7 @@ internal sealed class MixerCore : IMixerRender
     private readonly Lock _gate = new();
     private readonly MixedAudioQueue _mixed = new(SampleRate * 2, 1024);
     private readonly SpeechQueue _speech = new();
+    private readonly HostSoundQueue _sounds = new();
     private readonly float[] _drainLeft = new float[MaximumCycleFrames];
     private readonly float[] _drainRight = new float[MaximumCycleFrames];
     private readonly float[] _drainPlanar = new float[MaximumCycleFrames * OutputChannels];
@@ -47,6 +48,9 @@ internal sealed class MixerCore : IMixerRender
 
     /// <summary>Gets the speech frames mixed into the output so far.</summary>
     internal long SpeechFramesMixed => _speech.Mixed;
+
+    /// <summary>Gets the host sound frames mixed into the output so far.</summary>
+    internal long HostSoundFramesMixed => _sounds.Mixed;
 
     /// <summary>Gets or sets the work run on the main thread each time mixed audio is drained (speech events).</summary>
     internal Action? MainThreadTick { get; set; }
@@ -81,10 +85,11 @@ internal sealed class MixerCore : IMixerRender
             }
 
             int speech = _speech.MixInto(mixLeft, mixRight);
+            int sound = _sounds.MixInto(mixLeft, mixRight);
 
-            // A cycle with no source and no speech is silence; the sink records gaps as silence, so it is not queued. This
-            // keeps the queue empty while CEF starts up and the main thread cannot drain it.
-            if (claims.Length > 0 || speech > 0)
+            // A cycle with no source, no speech and no host sound is silence; the sink records gaps as silence, so it is
+            // not queued. This keeps the queue empty while CEF starts up and the main thread cannot drain it.
+            if (claims.Length > 0 || speech > 0 || sound > 0)
             {
                 _ = _mixed.TryWrite(mixLeft, mixRight, hostNanoseconds);
             }
@@ -155,6 +160,10 @@ internal sealed class MixerCore : IMixerRender
     /// <summary>Queues speech already converted to the mixer rate, as one mono block.</summary>
     /// <param name="samples">The 48 kHz mono samples.</param>
     internal void QueueSpeech(float[] samples) => _speech.Enqueue(samples);
+
+    /// <summary>Queues one of the host's own sounds, played after any queued before it.</summary>
+    /// <param name="sound">The sound, at the mixer rate.</param>
+    internal void PlaySound(HostSound sound) => _sounds.Enqueue(sound);
 
     /// <summary>Discards speech that has not been mixed yet, including the rest of the block being mixed.</summary>
     internal void ClearSpeech() => _speech.Clear();

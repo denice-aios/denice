@@ -53,17 +53,8 @@
   --dn-ease-standard: cubic-bezier(.2, .8, .2, 1);  /* mock-up curve */
   --dn-ease-region: cubic-bezier(.2, 0, 0, 1);
 
-  /* Layout (read by LayoutShell; the SPEC formulas use these names) */
-  --dn-layout-margin: 16px;      /* window edge (JARVIS #controls top/right 16) */
-  --dn-layout-gap: 12px;         /* between regions (JARVIS --caption-gap) */
-  --dn-layout-golden: 0.382;     /* golden-ratio minor share */
-  --dn-layout-compact-ratio: 0.2;
-  --dn-layout-compact-min: 160px;
-  --dn-layout-compact-max: 320px;
-  --dn-layout-rail: 96px;        /* Full mode orb rail */
-  --dn-layout-orb-height: 0.36;  /* the large orb is at most this share of the window height (JARVIS style.css #orb: 36vh) */
-  --dn-layout-display-min: 280px;
-  --dn-speech-min: 256px;        /* about 32 characters a line at 14px: the CEA-608 / DCMP caption line */
+  /* Layout: the region numbers live in layout-data.json (layout.js); the speech sizes it reads are here */
+  --dn-speech-min: 256px;       /* about 32 characters a line at 14px: the CEA-608 / DCMP caption line */
   --dn-speech-max: 560px;        /* about 75 characters a line: the top of the 45-75 reading range */
   --dn-speech-gap: 8px;          /* transcript to voice row */
 }

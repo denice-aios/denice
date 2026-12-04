@@ -1,5 +1,6 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using System.Collections.Concurrent;
 using System.Net.WebSockets;
 using System.Text.Json.Nodes;
 using Denice.Abstractions.Contracts;
@@ -7,6 +8,7 @@ using Denice.Engine;
 using Denice.Engine.Diagnostics;
 using Denice.Engine.Messages;
 using Xunit;
+using DiagnosticsCard = Denice.Engine.Diagnostics.DiagnosticsCard;
 
 namespace Denice.CrossPlatform.Tests;
 
@@ -57,7 +59,8 @@ internal static class DiagnosticsSlice
     /// <summary>
     /// Runs the slice: the real application supervisor serves the screen with the screen channel attached while the
     /// fixture's desktop run records it, and the core drives Diagnostics. Checks the run ended cleanly and what the page
-    /// showed. The fixture checks the recording through <see cref="ScreenSlice.AssertRecorded"/>.
+    /// showed, and that the boot show finished. The fixture checks the recording, boot show included, through
+    /// <see cref="ScreenSlice.AssertRecorded"/>.
     /// </summary>
     /// <param name="clock">The fixture's real clock.</param>
     /// <param name="token">The screen channel's secret.</param>
@@ -65,14 +68,16 @@ internal static class DiagnosticsSlice
     /// <param name="run">Runs the OS's desktop over the application, recording on the start's timeline, for <see cref="RunSeconds"/>
     /// with the browser's debugging port at <see cref="ScreenSlice.DebugPort"/>, returning its exit code.</param>
     /// <param name="statistics">Reads the run's frame statistics, logged before anything is checked.</param>
-    internal static void Run(TimeProvider clock, string token, Action<string> stage, Func<IApplicationSession, IStartupTimeline, int> run, Func<string> statistics)
+    /// <returns>What the run showed of its start, for the recording's boot-show checks.</returns>
+    internal static BootSeen Run(TimeProvider clock, string token, Action<string> stage, Func<IApplicationSession, IStartupTimeline, int> run, Func<string> statistics)
     {
         ArgumentNullException.ThrowIfNull(statistics);
         ArgumentNullException.ThrowIfNull(clock);
         ArgumentException.ThrowIfNullOrEmpty(token);
         ArgumentNullException.ThrowIfNull(stage);
         ArgumentNullException.ThrowIfNull(run);
-        IStartupTimeline startup = StartupTimeline.Create(clock, clock.GetTimestamp(), stage);
+        var timeline = new ConcurrentQueue<string>();
+        IStartupTimeline startup = ScreenSlice.WatchStartup(clock, stage, timeline);
         IApplicationSession application = ApplicationSupervisor.Create(clock, address => stage("application page ready at " + address));
         using var release = application as IDisposable;
         ScreenChannel channel = ScreenChannel.Create(clock, token, line => stage("screen channel: " + line));
@@ -86,13 +91,14 @@ internal static class DiagnosticsSlice
         Seen seen = driving.WaitAsync(TimeSpan.FromSeconds(30), clock).GetAwaiter().GetResult();
         Assert.Equal(0, exit);
         AssertSeen(seen);
+        return ScreenSlice.BootSeenIn(seen.Ready!, timeline, clock);
     }
 
     /// <summary>Checks what the page showed at each point the core reached.</summary>
     private static void AssertSeen(Seen seen)
     {
         string all = string.Join(" | ", seen.States.Select(state => state.ToJsonString())) + " | credits " + seen.Credits?.ToJsonString() + " | uncaptioned " + seen.Uncaptioned;
-        Assert.True(seen.States.Count == 3 && seen.Credits is not null, "The core did not reach the open, both cards and Credits: " + all);
+        Assert.True(seen.Ready is not null && seen.States.Count == 3 && seen.Credits is not null, "The core did not reach the open, both cards and Credits: " + all);
         JsonNode open = seen.States[0];
         JsonNode os = seen.States[1];
         JsonNode cpu = seen.States[2];
@@ -131,6 +137,7 @@ internal static class DiagnosticsSlice
             diagnostics.ShowRun(Snapshot(0));
             using DevToolsSession session = await AttachAsync(clock, stop).ConfigureAwait(false);
             JsonNode ready = await ScreenSlice.WaitForScreenAsync(session, clock, stop).ConfigureAwait(false);
+            seen.Ready = ready;
             await ScreenSlice.ShowDesignedMotionAsync(session, ready, stage).ConfigureAwait(false);
             await diagnostics.OpenAsync(stop).ConfigureAwait(false);
             seen.States.Add(await ReadAsync(session, stage, "open").ConfigureAwait(false));
@@ -196,6 +203,9 @@ internal static class DiagnosticsSlice
     /// <summary>What the page showed as the core went.</summary>
     private sealed class Seen
     {
+        /// <summary>Gets or sets the screen's first state, before Diagnostics opens.</summary>
+        internal JsonNode? Ready { get; set; }
+
         internal List<JsonNode> States { get; } = [];
 
         internal JsonNode? Credits { get; set; }

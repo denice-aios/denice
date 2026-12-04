@@ -23,6 +23,8 @@ internal sealed class ScriptedRecoveryBrowser : IPlatformBrowser
 
     public SKRect? OrbSlot => null;
 
+    public bool? ReducedMotion => null;
+
     /// <summary>Creates the browser.</summary>
     /// <param name="script">The script its load results come from.</param>
     /// <returns>The browser.</returns>

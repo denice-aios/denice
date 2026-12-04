@@ -344,6 +344,6 @@ public sealed class MacGpuWindowTests : IDisposable
     private SceneLayout Layout(MacGpuWindow window, SKRect? page = null, SKRect? popup = null, SKRect popupDestination = default)
     {
         SKSizeI size = window.PixelSize;
-        return new SceneLayout(_scene, window.PointSize, SKRect.Create(size.Width, size.Height), null, page, popup, popupDestination);
+        return new SceneLayout(_scene, window.PointSize, SKRect.Create(size.Width, size.Height), null, page, popup, popupDestination, OrbLook.Idle);
     }
 }

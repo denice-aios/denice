@@ -48,6 +48,9 @@ public sealed class DesktopBrowserScript
     /// <summary>Gets or sets the orb slot the page reports, if it has reported one.</summary>
     internal SKRect? OrbSlot { get; set; }
 
+    /// <summary>Gets or sets the motion preference the page reports, if it has reported one.</summary>
+    internal bool? ReducedMotion { get; set; }
+
     /// <summary>Gets or sets the failure the browser's start throws, if any.</summary>
     internal Exception? StartFailure { get; set; }
 

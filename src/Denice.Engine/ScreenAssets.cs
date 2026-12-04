@@ -6,15 +6,19 @@ namespace Denice.Engine;
 
 /// <summary>
 /// The screen's bundled files (Screen/**, embedded in this assembly): the one control library built from the decided
-/// design (components.css, layout.js, components.js), what a page reports to the host (host.js), the page's end of the
-/// typed message channel (channel.js), the screen itself (screen.js) and the logos the Diagnostics cards and the credits
-/// show (icons/os/*.svg, icons/cpu/*.svg). The application page loads them from the server at /screen/{name}; the startup
-/// page, which must load without the server, carries the ones it needs inline.
+/// design (components.css, layout.js, components.js), the layout numbers (layout-data.json, which the desktop also embeds
+/// to draw the orb before any page reports its slot) given to the page as layout-data.js, what a page reports to the host
+/// (host.js), the page's end of the typed message channel (channel.js), the screen itself (screen.js) and the logos the
+/// Diagnostics cards and the credits show (icons/os/*.svg, icons/cpu/*.svg). The application page loads them from the
+/// server at /screen/{name}; the startup page, which must load without the server, carries the ones it needs inline.
 /// </summary>
 internal static class ScreenAssets
 {
     /// <summary>The tokens and the one stylesheet of every component.</summary>
     internal const string ComponentsCss = "components.css";
+
+    /// <summary>The layout numbers, given to the page as <c>window.DeniceLayoutData</c>; layout.js reads them.</summary>
+    internal const string LayoutDataJs = "layout-data.js";
 
     /// <summary>The one layout function and the tokens it reads.</summary>
     internal const string LayoutJs = "layout.js";
@@ -33,6 +37,9 @@ internal static class ScreenAssets
 
     private const string ResourcePrefix = "Denice.Engine.Screen.";
 
+    /// <summary>The layout numbers' one file, embedded here and in the desktop; the page gets it as layout-data.js.</summary>
+    private const string LayoutDataJson = "layout-data.json";
+
     /// <summary>Each served file type: its extension and its content type.</summary>
     private static readonly Dictionary<string, string> ContentTypes = new(StringComparer.Ordinal)
     {
@@ -41,9 +48,7 @@ internal static class ScreenAssets
         [".svg"] = "image/svg+xml; charset=utf-8",
     };
 
-    private static readonly Dictionary<string, string> Files = typeof(ScreenAssets).Assembly.GetManifestResourceNames()
-        .Where(resource => resource.StartsWith(ResourcePrefix, StringComparison.Ordinal))
-        .ToDictionary(resource => resource[ResourcePrefix.Length..].Replace('\\', '/'), Load, StringComparer.Ordinal);
+    private static readonly Dictionary<string, string> Files = CreateFiles();
 
     /// <summary>Gets every bundled file's name, as the page requests it under /screen/.</summary>
     internal static IReadOnlyCollection<string> Names => Files.Keys;
@@ -81,6 +86,28 @@ internal static class ScreenAssets
         ContentTypes.TryGetValue(Path.GetExtension(name), out string? type)
             ? type
             : throw new InvalidOperationException($"Denice does not serve the screen file type of {name}.");
+
+    /// <summary>Loads every embedded screen file under the name the page requests it by; the layout numbers' JSON becomes layout-data.js.</summary>
+    private static Dictionary<string, string> CreateFiles()
+    {
+        Dictionary<string, string> files = new(StringComparer.Ordinal);
+        foreach (string resource in typeof(ScreenAssets).Assembly.GetManifestResourceNames()
+            .Where(resource => resource.StartsWith(ResourcePrefix, StringComparison.Ordinal)))
+        {
+            string name = resource[ResourcePrefix.Length..].Replace('\\', '/');
+            string text = Load(resource);
+            if (string.Equals(name, LayoutDataJson, StringComparison.Ordinal))
+            {
+                files.Add(LayoutDataJs, "window.DeniceLayoutData = " + text.Trim() + ";\n");
+            }
+            else
+            {
+                files.Add(name, text);
+            }
+        }
+
+        return files;
+    }
 
     private static string Load(string resource)
     {
