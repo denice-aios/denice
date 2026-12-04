@@ -24,7 +24,6 @@ internal static class FactFormulas
     private const string AppleMaker = "Apple";
     private const string WindowsWorkstation = "WinNT";
     private const int FirstWindows11Build = 22000;
-    private const string CoreCountSuffix = "-Core";
     private const string GenerationWord = "Gen";
 
     // release: the macOS major version to its release name (Apple: "Find out which macOS your Mac is using").
@@ -72,16 +71,27 @@ internal static class FactFormulas
         ["0xC0"] = "Ampere",
     }.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase);
 
-    // chip: the trademark marks taken out of the brand string, the maker words taken off, and the words that end the
-    // model (everything from the first of them on is taken off): "Intel(R) Core(TM) i9-9980HK CPU @ 2.40GHz" is
-    // "Core i9-9980HK", "AMD EPYC 7V12 64-Core Processor" is "EPYC 7V12".
+    // chip: the trademark marks taken out of the brand string, the maker words and a generation ("13th Gen") taken off,
+    // and the words that end the model (everything from the first of them on is taken off):
+    // "Intel(R) Core(TM) i9-9980HK CPU @ 2.40GHz" is "Core i9-9980HK", "AMD EPYC 7V12 64-Core Processor" is "EPYC 7V12".
+    // "CPU" and "Processor" end the model once a model number is taken; before one, a model number after them is still
+    // the model: "Intel(R) Xeon(R) CPU E5-2673 v4 @ 2.30GHz" is "Xeon E5-2673 v4".
     private static readonly ImmutableArray<string> TrademarkMarks = ["(R)", "(TM)", "®", "™"];
 
     private static readonly FrozenSet<string> MakerWords =
         new[] { "Intel", "AMD", "Apple", "Qualcomm", "Arm", "Ampere" }.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
 
     private static readonly FrozenSet<string> ModelEndWords =
-        new[] { "CPU", "Processor", "@", "w/", "with", "-" }.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
+        new[] { "@", "w/", "with", "-" }.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
+
+    private static readonly FrozenSet<string> ProcessorWords =
+        new[] { "CPU", "Processor" }.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
+
+    // The core count after the model: "64-Core", "64-Cores".
+    private static readonly ImmutableArray<string> CoreCountSuffixes = ["-Core", "-Cores"];
+
+    // The ordinal endings of a generation: "1st", "2nd", "3rd", "13th".
+    private static readonly ImmutableArray<string> OrdinalSuffixes = ["st", "nd", "rd", "th"];
 
     /// <summary>Derives the operating system facts from the operating system readings.</summary>
     /// <param name="reading">The operating system readings.</param>
@@ -242,10 +252,34 @@ internal static class FactFormulas
     internal static MachineFact<string> Chip(MachineFact<string> brand) => Derive(brand, text =>
     {
         string unmarked = TrademarkMarks.Aggregate(text, (current, mark) => current.Replace(mark, " ", StringComparison.OrdinalIgnoreCase));
-        IEnumerable<string> model = unmarked
-            .Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-            .TakeWhile(word => !IsModelEnd(word))
-            .Where(word => !MakerWords.Contains(word) && !IsGeneration(word));
+        string[] words = unmarked.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        List<string> model = [];
+        bool modelNumberTaken = false;
+        int index = 0;
+        while (index < words.Length)
+        {
+            string word = words[index];
+            string? next = index + 1 < words.Length ? words[index + 1] : null;
+            if (IsGeneration(word, next))
+            {
+                index += 2;
+                continue;
+            }
+
+            if (IsModelEnd(word, next, modelNumberTaken))
+            {
+                break;
+            }
+
+            if (!MakerWords.Contains(word) && !ProcessorWords.Contains(word))
+            {
+                model.Add(word);
+                modelNumberTaken |= IsModelNumber(word);
+            }
+
+            index++;
+        }
+
         string chip = string.Join(' ', model);
         return chip.Length == 0
             ? Unknown<string>($"The brand string \"{text}\" names no model.")
@@ -277,16 +311,26 @@ internal static class FactFormulas
             ? new MachineFact<int>(number)
             : Unknown<int>($"The Windows build {text} is not a number."));
 
-    private static bool IsModelEnd(string word) =>
+    // A word that ends the model: an end word, a core count, or "CPU"/"Processor" unless no model number is taken yet
+    // and a model number follows it.
+    private static bool IsModelEnd(string word, string? next, bool modelNumberTaken) =>
         ModelEndWords.Contains(word)
-        || (word.EndsWith(CoreCountSuffix, StringComparison.OrdinalIgnoreCase)
-            && word.Length > CoreCountSuffix.Length
-            && word[..^CoreCountSuffix.Length].All(char.IsAsciiDigit));
+        || IsCountWithSuffix(word, CoreCountSuffixes)
+        || (ProcessorWords.Contains(word) && (modelNumberTaken || next is null || !IsModelNumber(next)));
 
-    // "13th Gen" in "13th Gen Intel(R) Core(TM) i7-13700H": the generation, not the model.
-    private static bool IsGeneration(string word) =>
-        string.Equals(word, GenerationWord, StringComparison.OrdinalIgnoreCase)
-        || (word.Length > 2 && word[..^2].All(char.IsAsciiDigit) && char.IsAsciiLetter(word[^1]) && char.IsAsciiLetter(word[^2]));
+    // "13th Gen" in "13th Gen Intel(R) Core(TM) i7-13700H": an ordinal followed by "Gen" is the generation, not the
+    // model. A model such as "7945HX" or "3995WX" is not an ordinal.
+    private static bool IsGeneration(string word, string? next) =>
+        string.Equals(next, GenerationWord, StringComparison.OrdinalIgnoreCase) && IsCountWithSuffix(word, OrdinalSuffixes);
+
+    // A model number has both letters and digits: "i9-9980HK", "7V12", "E5-2673", "M2".
+    private static bool IsModelNumber(string word) => word.Any(char.IsAsciiDigit) && word.Any(char.IsAsciiLetter);
+
+    // Digits followed by one of the suffixes: "64-Core", "13th".
+    private static bool IsCountWithSuffix(string word, ImmutableArray<string> suffixes) =>
+        suffixes.Any(suffix => word.Length > suffix.Length
+            && word.EndsWith(suffix, StringComparison.OrdinalIgnoreCase)
+            && word[..^suffix.Length].All(char.IsAsciiDigit));
 
     // A formula over a known input; an Unknown or does-not-apply input passes on as it is.
     private static MachineFact<TResult> Derive<TInput, TResult>(MachineFact<TInput> input, Func<TInput, MachineFact<TResult>> formula)

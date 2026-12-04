@@ -138,6 +138,11 @@ public sealed class FactFormulasTests
     [InlineData("Intel(R) Core(TM) Ultra 7 155H", "Core Ultra 7 155H")]
     [InlineData("Apple M2 Pro", "M2 Pro")]
     [InlineData("Snapdragon(R) X Elite - X1E78100 - Qualcomm(R) Oryon(TM) CPU", "Snapdragon X Elite")]
+    [InlineData("AMD Ryzen 9 7945HX with Radeon Graphics", "Ryzen 9 7945HX")]
+    [InlineData("AMD Ryzen Threadripper PRO 3995WX 64-Cores", "Ryzen Threadripper PRO 3995WX")]
+    [InlineData("AMD Ryzen 7 5800XT 8-Core Processor", "Ryzen 7 5800XT")]
+    [InlineData("Intel(R) Xeon(R) CPU E5-2673 v4 @ 2.30GHz", "Xeon E5-2673 v4")]
+    [InlineData("12th Gen Intel(R) Core(TM) i7-1265U", "Core i7-1265U")]
     public void Chip_IsTheBrandStringWithoutTheMakerAndTheWordsAfterTheModel(string brand, string chip) =>
         Known(FactFormulas.Chip(Fact(brand))).Should().Be(chip);
 
