@@ -14,22 +14,22 @@
   <h1>Machine facts</h1>
   <p class="pg-lede">What <code>IMachineFacts</code> knows on each system. Hover or click a chip for where it is read from.</p>
 
-  <div class="pg-ruling mf-vote" id="factVote">
-    <span><b>Needs your ruling:</b> approve the recommended first round (<span class="mf-first">1st</span>) as what <code>IMachineFacts</code> starts with.</span>
-  </div>
+  <p class="pg-decided"><b>Decided by Tim, 2026-12-04:</b> the recommended first round (<span class="mf-first">1st</span>) is what <code>IMachineFacts</code> starts with. Tim: "Recommended first round: Yes, approve the first round" Comment: "Make sure a "formula" is applied to the ones in rad (liek Release name, or Windows Version Brand).  For ones we can't compute, unknown is okay but ones we can make sure we do what we can... IN a reusable and maintainable way."</p>
 
-  <label class="pg-check mf-toggle"><input type="checkbox" id="firstOnly"> <b>Show recommended first round</b> <span class="pg-soft" id="firstCount"></span></label>
+  <label class="pg-check mf-toggle"><input type="checkbox" id="firstOnly" checked> <b>Show recommended first round</b> <span class="pg-soft" id="firstCount"></span></label>
   <ul class="mf-legend" id="legend"></ul>
   <p class="mf-gaps" id="gaps"><b>To check:</b></p>
   <div class="mf-map" id="map"></div>
   <p class="pg-small pg-soft">Values in the chips are real readings: Tim's Mac (Dec 3, 2026), the Windows GPU runner (run 46794589260) and the Linux GPU runner (run 47249040254). Files: <a href="diagnostics.html#data">Diagnostics, 5</a>. Left out on purpose: serial numbers, hardware UUIDs, MAC addresses, user and machine name.</p>
 
+  <h2 id="formulas">Derived facts, by formula</h2>
+  <div class="mf-flow" id="flow"></div>
+  <div class="mf-fx" id="fx"></div>
+  <p class="pg-small pg-soft" id="asis"></p>
+
   <h2 id="missing">How a missing value shows</h2>
-  <div class="pg-ruling">
-    <p class="pg-small"><b>Not decided yet; needs Tim.</b> Same card, same missing facts; only how they read differs. The Linux GPU runner's processor in Golden, one row per fact; <span class="mf-miss">missing</span> marks the rows to look at.</p>
-    <div class="mf-styles" id="styles"></div>
-    <div class="mf-vote" id="styleVote"></div>
-  </div>
+  <p class="pg-decided"><b>Decided by Tim, 2026-12-04: Unknown.</b> A fact with no value shows as unknown, with the reason in the tooltip and the accessible name; a fact that doesn't apply isn't shown. Tim: "Unknown is probably corect.  HOW would you do it otherwise?" and "For ones we can't compute, unknown is okay but ones we can make sure we do what we can..."</p>
+  <div class="mf-unknown" id="unknown"></div>
 </div>
 <script src="layout.js"></script>
 <script src="components.js"></script>
@@ -38,7 +38,7 @@
 <script>
 (function () {
   'use strict';
-  const { h } = DeniceUI, { Picker, savedWhen } = DesignPages, D = DeniceDiagnostics;
+  const { h } = DeniceUI, D = DeniceDiagnostics;
 
   // ── The fact list. s: y reads today | c a supported call Denice doesn't make yet | n no system call gives it | x doesn't apply.
   //    v: a real reading; src: where it is read from; who: the kind of machine a part covers; flag: still to check.
@@ -48,7 +48,7 @@
   const GROUPS = [
     ['os', 'Operating system', '', [
       ['Type', y('', { v: 'macos' }), y('', { v: 'windows' }), y('', { v: 'linux' })],
-      ['Brand', c('"macOS" (SystemVersion.plist)'), c('"Windows 10" or "11", from the build number (11 = build 22000 and up). The registry\'s product name says "Windows 10" even on 11, so it can\'t be used.', { flag: 'Windows Server not covered' }), c('os-release <code>NAME</code>', { v: 'Ubuntu' })],
+      ['Brand', c('"macOS" (SystemVersion.plist)'), c('"Windows 10" or "11", from the build number (11 = build 22000 and up). The registry\'s product name says "Windows 10" even on 11, so it can\'t be used. Server: from the product type and the build.', { v: 'Windows Server 2022' }), c('os-release <code>NAME</code>', { v: 'Ubuntu' })],
       ['Distro ID and family', x(), x(), c('os-release <code>ID</code> + <code>ID_LIKE</code>', { v: 'ubuntu / debian' })],
       ['Release name', n('No system call gives it; our own table by major version.', { v: 'Tahoe' }), c('<code>DisplayVersion</code> (registry)'), c('<code>VERSION_CODENAME</code>. Optional: Fedora and Arch have none.', { v: 'noble' })],
       ['Version number', c('<code>kern.osproductversion</code>', { v: '26.6.2' }), c('version + <code>UBR</code> patch (registry). The UBR is not in the runner\'s record.', { v: '10.0.20348' }), c('<code>VERSION_ID</code>. Arch (rolling) has none.', { v: '24.04' })],
@@ -171,6 +171,56 @@
   Object.keys(FIRST).forEach((g) => Object.keys(FIRST[g]).forEach((f) => {
     if (!GROUPS.some(([id, , , facts]) => id === g && facts.some(([name]) => name === f))) throw new Error('FIRST: no fact ' + g + ' / ' + f);
   }));
+  // ── Derived facts: ONE table of formulas. Each entry: the fact and the systems it covers (os: indexes into OSES), its
+  //    inputs (other facts), its rule (mappings are rows of data: a new OS release is one new row), its result on each
+  //    machine (from the same readings as the cards), and its sources. src [label, url]; a rule part with no vendor page
+  //    found says so (url null). res [text, s, reason]: s c a result | n unknown (reason) | x doesn't apply (not shown).
+  const L = D.CPU.linux, W = D.CPU.windows, M = D.CPU.macos;
+  const NO_RECORD = 'not in the runner\u2019s record';
+  const MS = (path) => 'https://learn.microsoft.com/en-us/' + path;
+  const FX = [
+    { id: 'release', fact: 'Release name', os: [0], inputs: ['Version number (major)'],
+      rule: [['Major version', 'Release name'], ['27', 'Golden Gate'], ['26', 'Tahoe'], ['15', 'Sequoia'], ['14', 'Sonoma'], ['13', 'Ventura'], ['12', 'Monterey'], ['11', 'Big Sur']],
+      res: [[D.OS.macos.full.split(' ')[0] + ' \u2192 ' + D.OS.macos.release, 'c'], ['Reads DisplayVersion directly', 'x'], ['Reads VERSION_CODENAME directly', 'x']],
+      src: [['Apple: Find out which macOS your Mac is using', 'https://support.apple.com/en-us/109033']] },
+    { id: 'brand', fact: 'Brand', os: [1], inputs: ['Product type (read with the build)', 'Build'],
+      rule: [['Product type', 'Build', 'Brand'], ['workstation', '22000 and up', 'Windows 11'], ['workstation', 'below 22000', 'Windows 10'],
+        ['not workstation', '14393', 'Windows Server 2016'], ['not workstation', '17763', 'Windows Server 2019'], ['not workstation', '20348', 'Windows Server 2022'], ['not workstation', '26100', 'Windows Server 2025']],
+      res: [['Reads "macOS" directly', 'x'], ['server, 20348 \u2192 Windows Server 2022', 'c', 'Product type from the record\u2019s OS caption, "Microsoft Windows Server 2022 Datacenter Azure Edition"'], ['Reads os-release NAME directly', 'x']],
+      src: [['OSVERSIONINFOEXW: Windows 10 is wProductType == VER_NT_WORKSTATION; Server is != VER_NT_WORKSTATION', MS('windows/win32/api/winnt/ns-winnt-osversioninfoexw')],
+        ['Windows 11 release information: version 21H2, OS build 22000, the first', MS('windows/release-health/windows11-release-information')],
+        ['Windows Server release information: OS builds 26100, 20348, 17763, 14393', MS('windows/release-health/windows-server-release-info')]] },
+    { id: 'winver', fact: 'Version number', os: [1], inputs: ['Build', 'UBR'], rule: [['Formula'], ['10.0.<build>.<UBR>']],
+      res: [['Reads kern.osproductversion directly', 'x'], ['10.0.20348', 'c', 'UBR: unknown, ' + NO_RECORD], ['Reads VERSION_ID directly', 'x']],
+      src: [['Windows Server release information: builds written as build.UBR, such as 20348.5873', MS('windows/release-health/windows-server-release-info')]] },
+    { id: 'arch', fact: 'Machine architecture', os: [0, 1, 2], inputs: ['hw.optional.arm64 / IsWow64Process2 native machine / uname -m'],
+      rule: [['System', 'Reads', 'Result'], ['macOS', 'hw.optional.arm64 = 1', 'arm64'], ['macOS', 'otherwise', 'x64'], ['Windows', 'IMAGE_FILE_MACHINE_AMD64', 'x64'], ['Windows', 'IMAGE_FILE_MACHINE_ARM64', 'arm64'], ['Linux', 'x86_64', 'x64'], ['Linux', 'aarch64', 'arm64']],
+      res: [[M.arch, 'c'], [W.arch, 'c'], [L.arch, 'c']],
+      src: [['IsWow64Process2: pNativeMachine', MS('windows/win32/api/wow64apiset/nf-wow64apiset-iswow64process2')], ['Image file machine constants', MS('windows/win32/sysinfo/image-file-machine-constants')],
+        ['macOS hw.optional.arm64 and the Linux uname -m names', null]] },
+    { id: 'emu', fact: 'Denice running emulated', os: [0, 1, 2], inputs: ['sysctl.proc_translated', 'Denice\u2019s architecture', 'Machine architecture'],
+      rule: [['System', 'When', 'Result'], ['macOS', 'sysctl.proc_translated = 1', 'Rosetta'], ['macOS', '0, or no such key', 'native'], ['Windows', 'Denice\u2019s = the machine\u2019s', 'native'], ['Windows', 'they differ', 'emulated'], ['Linux', 'no standard sign', 'unknown']],
+      res: [[M.runs.v, 'c'], [W.runs.v, 'c'], ['Unknown', 'n', 'FEX and box64 have no standard sign']],
+      src: [['Apple: About the Rosetta translation environment (sysctl.proc_translated: 0 native, 1 translated)', 'https://developer.apple.com/documentation/apple-silicon/about-the-rosetta-translation-environment'],
+        ['RuntimeInformation.ProcessArchitecture', MS('dotnet/api/system.runtime.interopservices.runtimeinformation.processarchitecture')], ['IsWow64Process2: pNativeMachine', MS('windows/win32/api/wow64apiset/nf-wow64apiset-iswow64process2')]] },
+    { id: 'maker', fact: 'Manufacturer, cleaned', os: [0, 1, 2], inputs: ['Manufacturer, raw'],
+      rule: [['Raw', 'Cleaned'], ['GenuineIntel', 'Intel'], ['AuthenticAMD', 'AMD'], ['ARM implementer 0x41', 'Arm'], ['ARM implementer 0x51', 'Qualcomm'], ['ARM implementer 0x61', 'Apple'], ['ARM implementer 0xC0', 'Ampere'], ['Apple chip brand text "Apple \u2026"', 'Apple'], ['anything else', 'Other (raw kept)']],
+      res: [[M.maker, 'c'], [W.maker, 'c'], [L.maker, 'c']],
+      src: [['Intel and AMD CPUID vendor strings, Arm MIDR_EL1 implementer codes, the Apple brand text rule', null]] },
+    { id: 'chip', fact: 'Chip', os: [0, 1, 2], inputs: ['Chip (the brand string)'], rule: [['Rule'], ['the brand string without the maker and the words after the model']],
+      res: [[M.chip, 'c'], [W.chip, 'c'], [L.chip, 'c']], src: [['The short name the cards show', null]] },
+    { id: 'speed', fact: 'Base speed', os: [0, 1, 2], inputs: ['hw.cpufrequency / ~MHz / base_frequency'],
+      rule: [['System', 'Reads', 'Result'], ['macOS, Intel', 'hw.cpufrequency (Hz)', '\u00f7 1,000,000,000 \u2192 GHz'], ['macOS, Apple chip', 'no call', 'unknown'], ['Windows', '~MHz', '\u00f7 1,000 \u2192 GHz'], ['Linux', 'base_frequency (kHz)', '\u00f7 1,000,000 \u2192 GHz']],
+      res: [[M.speed.v, 'c'], ['Unknown', 'n', '~MHz is ' + NO_RECORD], ['Unknown', 'n', 'lscpu gives no MHz line in this virtual machine']],
+      src: [['Linux intel_pstate: base_frequency', 'https://docs.kernel.org/admin-guide/pm/intel_pstate.html'], ['Linux CPU frequency scaling: frequencies in kHz', 'https://docs.kernel.org/admin-guide/pm/cpufreq.html'],
+        ['The units of hw.cpufrequency and ~MHz', null]] },
+    { id: 'perf', fact: 'Performance / efficiency cores', os: [0, 1, 2], inputs: ['hw.perflevel0/1.physicalcpu / EfficiencyClass per core / cpu_core, cpu_atom, cpu_capacity'],
+      rule: [['Rule'], ['count physical cores per class; the higher class is performance'], ['one class: doesn\u2019t apply, not shown']],
+      res: [['One kind of core: not shown', 'x'], ['Unknown', 'n', 'EfficiencyClass is ' + NO_RECORD], ['Unknown', 'n', 'cpu_capacity is ' + NO_RECORD]],
+      src: [['PROCESSOR_RELATIONSHIP: "EfficiencyClass is only nonzero on systems with a heterogeneous set of cores"', MS('windows/win32/api/winnt/ns-winnt-processor_relationship')],
+        ['macOS hw.perflevel keys and the Linux hybrid and capacity files', null]] },
+  ];
+  const fxFor = (fact, i) => FX.find((f) => f.fact === fact && (i < 0 || f.os.includes(i)));
   const STATE = { y: 'Reads today', c: 'Can read', n: 'Not available', x: 'Doesn’t apply' };
   const STATE_SAYS = { y: 'Denice reads this today.', c: 'A supported call; Denice doesn’t make it yet.', n: 'No system call gives this.', x: 'Doesn’t apply on this system.' };
   const OSES = [['macOS', 'Tim’s Mac'], ['Windows', 'Windows GPU runner'], ['Linux', 'Linux GPU runner']];
@@ -186,6 +236,8 @@
     if (p.src) pop.append(h('p', { html: 'From: ' + p.src }));
     if (p.v) pop.append(h('p', { text: 'Read on ' + os[1] + ': ' + p.v }));
     if (p.flag) pop.append(h('p', { class: 'mf-pop-flag', text: p.flag }));
+    const f = fxFor(fact, OSES.indexOf(os));
+    if (f) pop.append(h('p', {}, [h('span', { class: 'mf-fxmark', text: '\u0192' }), ' By formula: ', h('a', { href: '#fx-' + f.id, text: f.fact })]));
     if (first) pop.append(h('p', {}, [h('span', { class: 'mf-first', text: '1st' }), ' Recommended first round: ' + first.map((k) => WHY[k]).join(' ')]));
     pop.hidden = false;
     const r = chip.getBoundingClientRect(), w = pop.offsetWidth;
@@ -200,7 +252,7 @@
   function chip(p, fact, os, first) {
     const label = p.v || STATE[p.s];
     const b = h('button', { type: 'button', class: 'mf-chip', 'data-s': p.s, 'aria-label': fact + ', ' + os[0] + (p.who ? ', ' + p.who : '') + ': ' + (p.v ? p.v + ', ' : '') + STATE[p.s] },
-      [p.who ? h('span', { class: 'mf-who', text: p.who }) : '', h('span', { class: 'mf-label', text: label }), p.flag ? h('span', { class: 'mf-flag', text: '!' }) : '', first ? h('span', { class: 'mf-first', text: '1st' }) : '']);
+      [p.who ? h('span', { class: 'mf-who', text: p.who }) : '', h('span', { class: 'mf-label', text: label }), p.flag ? h('span', { class: 'mf-flag', text: '!' }) : '', fxFor(fact, OSES.indexOf(os)) ? h('span', { class: 'mf-fxmark', text: '\u0192' }) : '', first ? h('span', { class: 'mf-first', text: '1st' }) : '']);
     b.addEventListener('mouseenter', () => { if (!pinned) showPop(b, p, fact, os, first); });
     b.addEventListener('mouseleave', () => { if (!pinned) pop.hidden = true; });
     b.addEventListener('focus', () => { if (!pinned) showPop(b, p, fact, os, first); });
@@ -213,7 +265,8 @@
   document.getElementById('legend').append(...Object.keys(STATE).map((s) =>
     h('li', {}, [h('span', { class: 'mf-chip', 'data-s': s, text: STATE[s] }), h('span', { text: STATE_SAYS[s] })])),
     h('li', {}, [h('span', { class: 'mf-chip', 'data-s': 'c' }, [h('span', { class: 'mf-label', text: 'Can read' }), h('span', { class: 'mf-flag', text: '!' })]), h('span', { text: 'Still to check.' })]),
-    h('li', {}, [h('span', { class: 'mf-first', text: '1st' }), h('span', { text: 'Recommended first round.' })]));
+    h('li', {}, [h('span', { class: 'mf-first', text: '1st' }), h('span', { text: 'Recommended first round.' })]),
+    h('li', {}, [h('span', { class: 'mf-fxmark', text: '\u0192' }), h('span', {}, ['By formula (', h('a', { href: '#formulas', text: 'below' }), ').'])]));
   const gaps = document.getElementById('gaps');
   const count = [{}, {}, {}];
   const map = document.getElementById('map');
@@ -237,61 +290,40 @@
   });
   const firstOnly = document.getElementById('firstOnly');
   document.getElementById('firstCount').textContent = '(' + map.querySelectorAll('.mf-row[data-first="true"]').length + ' of ' + map.querySelectorAll('.mf-row').length + ' facts)';
-  firstOnly.addEventListener('change', () => { map.dataset.firstOnly = String(firstOnly.checked); hidePop(); });
+  const filter = () => { map.dataset.firstOnly = String(firstOnly.checked); hidePop(); };
+  firstOnly.addEventListener('change', filter); filter();
   map.querySelectorAll('.mf-head [data-os]').forEach((el, i) => el.append(h('span', { class: 'mf-counts' },
     Object.keys(STATE).filter((s) => count[i][s]).map((s) => h('span', { class: 'mf-chip', 'data-s': s, title: STATE[s], text: String(count[i][s]) })))));
 
-  // ── Answers: one record per question in localStorage { choice, comment, at }, shown with a comment box and Copy ──
-  function Vote(host, key, title, items) {
-    let a = {};
-    try { a = JSON.parse(localStorage.getItem(key) || '{}'); } catch (e) { a = {}; }
-    const saved = h('span', { class: 'pg-small pg-soft', role: 'status', text: a.at ? 'Saved ' + savedWhen(a.at) : '' });
-    const save = () => { a.at = new Date().toISOString(); localStorage.setItem(key, JSON.stringify(a)); saved.textContent = 'Saved ' + savedWhen(a.at); };
-    const comment = h('input', { type: 'text', class: 'mf-comment', 'aria-label': title + ': comment', placeholder: 'Comment (what to change, if anything)' });
-    comment.value = a.comment || '';
-    comment.addEventListener('input', () => { a.comment = comment.value; save(); });
-    const copy = h('button', { type: 'button', class: 'pg-btn', text: 'Copy my answer', onclick: async () => {
-      const it = items.find(([v]) => v === a.choice);
-      const text = title + ': ' + (it ? it[1] : 'no answer yet') + (a.comment ? '\nComment: ' + a.comment : '');
-      try { await navigator.clipboard.writeText(text); saved.textContent = 'Copied'; } catch (e) { saved.textContent = 'Copy failed: ' + text; }
-    } });
-    host.append(comment, copy, saved);
-    return { get: () => a.choice, pick: (v) => { a.choice = v; save(); } };
-  }
-  const FACT_ANSWERS = [['yes', 'Yes, approve the first round'], ['changes', 'Changes needed']];
-  const factHost = document.getElementById('factVote');
-  const factVote = Vote(factHost, 'denice-fact-list-v2', 'Recommended first round', FACT_ANSWERS);
-  const factRow = h('span', {});
-  factHost.insertBefore(factRow, factHost.querySelector('.mf-comment'));
-  Picker(factRow, FACT_ANSWERS, factVote.get(), (v) => factVote.pick(v), 'Approve the recommended first round');
+  // ── Derived facts: the design in one picture, then one tile per formula, drawn from FX ──
+  const box = (t, sub) => h('div', { class: 'mf-box' }, [h('b', { text: t }), h('span', { text: sub })]);
+  document.getElementById('flow').append(box('Read directly', 'sysctl, registry, os-release, CPUID, DXGI\u2026'), h('span', { class: 'mf-arrow', text: '\u2192' }),
+    box('One table of formulas', 'one entry per derived fact: inputs \u2192 rule \u2192 result, with its source. Mappings are rows of data.'), h('span', { class: 'mf-arrow', text: '\u2192' }),
+    h('div', { class: 'mf-boxes' }, [box('IMachineFacts (.NET)', 'computes each fact from the table'), box('Diagnostics cards', 'show the same answers')]),
+    h('span', { class: 'mf-chip mf-note', 'data-s': 'y', text: 'A new OS release: add one row. No code change.' }));
+  const resChip = ([text, st, why]) => h('span', { class: 'mf-chip', 'data-s': st, title: why || null, 'aria-label': text + (why ? ', ' + why : '') },
+    [h('span', { class: 'mf-label', text: st === 'n' ? 'Unknown' : text })]);
+  document.getElementById('fx').append(...FX.map((f) => h('section', { class: 'pg-card mf-fx-card', id: 'fx-' + f.id }, [
+    h('h3', {}, [h('span', { class: 'mf-fxmark', text: '\u0192' }), ' ' + f.fact, h('span', { class: 'pg-soft', text: ' \u00b7 ' + f.os.map((i) => OSES[i][0]).join(', ') })]),
+    h('p', { class: 'mf-fx-in' }, [h('span', { class: 'pg-soft', text: 'Inputs ' }), ...f.inputs.map((t) => h('span', { class: 'mf-chip', 'data-s': 'c', text: t }))]),
+    h('div', { class: 'pg-table-wrap' }, [h('table', { class: 'mf-rule' }, [h('thead', {}, [h('tr', {}, f.rule[0].map((t) => h('th', { text: t })))]),
+      h('tbody', {}, f.rule.slice(1).map((r) => h('tr', {}, r.map((t) => h('td', { text: t })))))])]),
+    h('div', { class: 'mf-res' }, f.res.map((r, i) => h('div', {}, [h('span', { class: 'mf-who', text: OSES[i][1] }), resChip(r), r[1] === 'n' ? h('span', { class: 'mf-why', text: r[2] }) : '']))),
+    h('ul', { class: 'mf-src' }, f.src.map(([t, url]) => h('li', {}, url ? [h('a', { href: url, text: t })] : [h('span', { class: 'mf-flag', text: '!' }), ' No vendor page found: ' + t]))),
+  ])));
+  document.getElementById('asis').innerHTML = 'Read as they are, no formula: Linux brand (os-release <code>NAME</code>), Linux release name (<code>VERSION_CODENAME</code>), Windows release name (<code>DisplayVersion</code>). <a href="https://www.freedesktop.org/software/systemd/man/latest/os-release.html">os-release</a>.';
 
-  // ── How a missing value shows: the Linux GPU runner's processor in Golden, one row per fact, drawn in each style.
-  //    Values and missing ids come from diagnostics.js; the reasons are the ones Diagnostics, 5 records for that run.
-  const STYLES = [
-    ['full', 'Full', 'A value, or "Doesn\u2019t apply on this system", "Not available on this machine" + reason, "Not known yet" + what it waits on, "Couldn\u2019t read" + the error.',
-      'Recommended: "doesn\u2019t apply" and "broken" look different, and "Couldn\u2019t read" stands out as a bug.'],
-    ['simple', 'Simple', 'A value, or "Unknown" with the reason. Cheaper, but "doesn\u2019t apply" and "broken" look the same.', ''],
-  ];
-  const cpu = D.CPU.linux;
-  const REASON = { speed: 'lscpu gives no MHz line in this virtual machine', runs: 'not in the runner\u2019s record' };
-  const ROWS = [['Cores', cpu.cores], ['Threads', cpu.threads], ['Clock speed', cpu.speed, 'speed'], ['Architecture', { v: cpu.arch }], ['How Denice runs', cpu.runs, 'runs']];
-  const styleVote = Vote(document.getElementById('styleVote'), 'denice-missing-style-v2', 'Missing-value style', STYLES.map(([v, name]) => [v, name]));
-  const pickers = [];
-  document.getElementById('styles').append(...STYLES.map(([v, name, says, why]) => {
-    const card = D.HeadCard({ density: 'golden', head: D.cpuHead(cpu) });
-    const rows = h('dl', { class: 'mf-rows' }, ROWS.flatMap(([label, f, k]) => {
-      if (!f.missing) return [h('dt', { text: label }), h('dd', { text: f.v })];
-      const m = D.MISSING[f.missing], word = v === 'full' ? m.word : 'Unknown';
-      return [h('dt', { text: label }), h('dd', { class: 'mf-gone', 'data-tone': v === 'full' ? m.tone : 'quiet' },
-        [word + (REASON[k] ? ': ' + REASON[k] : ''), h('span', { class: 'mf-miss', text: 'missing' })])];
-    }));
-    const pickHost = h('div', {});
-    pickers.push(Picker(pickHost, [[v, 'Choose ' + name]], styleVote.get(), (val) => { styleVote.pick(val); pickers.forEach((p) => p.set(val)); }, 'Missing-value style'));
-    return h('figure', { class: 'mf-style' }, [
-      h('figcaption', {}, [h('b', { text: name }), why ? h('span', { class: 'mf-rec', text: 'Recommended' }) : '']),
-      h('div', { class: 'pg-demo dn-theme', 'data-dn-theme': 'dark' }, [card.el, rows]),
-      h('p', { class: 'pg-small pg-soft', text: says }), why ? h('p', { class: 'pg-small', text: why }) : '', pickHost]);
-  }));
+  // ── How a missing value shows: the decided CPU card (Golden) for the Linux GPU runner, its own content only.
+  //    The tooltip and the accessible name carry "Unknown" and the reason; a fact that doesn't apply isn't shown.
+  const REASON = { speed: 'lscpu gives no MHz line in this virtual machine', runs: NO_RECORD };
+  const LABEL = { speed: 'Speed', runs: 'How Denice runs' };
+  const head = D.cpuHead(L);
+  const unknowns = Object.keys(REASON).filter((k) => L[k] && L[k].missing).map((k) => LABEL[k] + ': Unknown, ' + REASON[k]);
+  const card = D.HeadCard({ density: 'golden', head: Object.assign({}, head, { line2Title: [L.raw].concat(unknowns).join('\n') }) });
+  document.getElementById('unknown').append(
+    h('div', { class: 'pg-demo dn-theme mf-card', 'data-dn-theme': 'dark' }, [card.el, h('div', { class: 'mf-tip', role: 'presentation' }, [L.raw].concat(unknowns).map((t) => h('div', { text: t })))]),
+    h('p', { class: 'pg-small' }, [h('b', { text: 'Accessible name: ' }), card.el.getAttribute('aria-label') + '. ' + unknowns.join('. ') + '.']),
+    h('p', { class: 'pg-small pg-soft', text: 'A fact that doesn\u2019t apply isn\u2019t shown: on Tim\u2019s Mac, performance and efficiency cores (one kind of core). The card component still uses the earlier missing words and leaves the reason out of its accessible name; it changes to this.' }));
 })();
 </script>
 </body>
