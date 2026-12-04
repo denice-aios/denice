@@ -93,3 +93,11 @@ th { font-weight: 600; }
 .pg-ruling-side { border-top: 1px solid color-mix(in srgb, #dc2626 30%, transparent); padding: 6px 0; }
 .pg-ruling-label { font-size: 12px; font-weight: 700; color: #b91c1c; margin: 0; }
 .pg-ruling-side p:last-child { margin: 2px 0 0; }
+.pg-ruling-pick { border-top: 2px solid color-mix(in srgb, #dc2626 45%, transparent); padding: 8px 0 0; margin-top: 4px; }
+.pg-ruling-pick p { margin: 0 0 4px; }
+.pg-ruling-chip { display: inline-block; font-size: 10.5px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: #fff; background: #dc2626; border-radius: 4px; padding: 0 6px; vertical-align: 1px; }
+.pg-ruling-yellow { border-color: #ca8a04; background: color-mix(in srgb, #facc15 14%, Canvas); }
+.pg-ruling-yellow .pg-ruling-tag, .pg-ruling-chip.pg-ruling-yellow { background: #a16207; }
+.pg-ruling-yellow .pg-ruling-side { border-top-color: color-mix(in srgb, #ca8a04 35%, transparent); }
+.pg-ruling-yellow .pg-ruling-label { color: #854d0e; }
+.pg-ruling-yellow .pg-ruling-pick { border-top-color: color-mix(in srgb, #ca8a04 55%, transparent); }
