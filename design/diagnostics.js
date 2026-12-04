@@ -6,6 +6,8 @@
  *   osHead(os), cpuHead(cpu)    the OS card's and the CPU card's data for HeadCard
  *   CardsView(props)            the cards, in the place the window gives Diagnostics: the right bar (Compact) or the display
  *   BRANDS, logoFor(key, out)   each logo, its caption and its maker's trademark line; a maker on the opt-out list shows no logo
+ *   STEP_STATES, COMMANDS, run  the diagnostics run: one state model for every step and the run; the commands; the runner
+ *   RunnerPanel(props)          the run, in the bottom half of the display: three looks under decision (script, flip, timeline)
  *   Credits(props)              the credits panel: slides up from the window's bottom edge; its button sits at the bottom left
  *   OS, CPU                     SAMPLE data: real readings from three machines (sources: diagnostics.html)
  *   place(win, view, where)     DESIGN PAGES ONLY: puts the one view in the display's empty slot or in the right bar */
@@ -134,17 +136,113 @@
 
   // ─────────────────────────── CardsView ───────────────────────────
   /** CardsView: the OS card, then the CPU card. Compact and Golden: one column; Full: side by side (the Golden cards).
-   *  props: density 'compact' | 'golden' | 'full', heads [HeadCard head data]. The view is one element, moved, never copied. */
+   *  props: density 'compact' | 'golden' | 'full', heads [HeadCard head data], footer (an element pinned to the bottom:
+   *  the RunnerPanel) | null, enter (a card added by this set comes in with the entrance), onShown(i) (its entrance ended).
+   *  A card once shown stays (Tim: "AS there is no remove once shown they STAY"). The view is one element, moved, never copied. */
   function CardsView(props) {
     const el = h('div', { class: 'dn-dg-view', role: 'region', 'aria-label': 'Diagnostics' });
     const cards = [];
-    const c = { props: Object.assign({ density: 'golden', heads: [] }, props) };
+    let shown = 0;
+    const c = { props: Object.assign({ density: 'golden', heads: [], footer: null, enter: false, onShown: null }, props) };
     c.set = (p) => {
       Object.assign(c.props, p);
       const q = c.props;
       el.dataset.density = q.density;
       q.heads.forEach((head, i) => (cards[i] = cards[i] || HeadCard({})).set({ density: q.density === 'compact' ? 'compact' : 'golden', head }));
-      el.replaceChildren(...cards.slice(0, q.heads.length).map((x) => x.el));
+      for (let i = shown; i < q.heads.length; i++) {
+        const card = cards[i].el;
+        if (!q.enter) { delete card.dataset.enter; continue; }
+        card.dataset.enter = 'true';
+        card.addEventListener('animationend', () => { delete card.dataset.enter; if (c.props.onShown) c.props.onShown(i); }, { once: true });
+      }
+      shown = q.heads.length;
+      el.replaceChildren(...cards.slice(0, q.heads.length).map((x) => x.el).concat(q.footer ? [q.footer] : []));
+      return c;
+    };
+    c.el = el; c.set({});
+    return c;
+  }
+
+  // ─────────────────────────── The diagnostics run ───────────────────────────
+  /** One state model for every step, and the run uses the same one (the earlier draft's six states). A step starts
+   *  Waiting; Waiting -> Running | Skipped; Running -> Passed | Failed | Stopped. Passed, Failed, Stopped and Skipped are
+   *  final: nothing leaves them. Every step always has a stage: a short line saying what it is doing right now. */
+  const STEP_STATES = ['Waiting', 'Running', 'Passed', 'Failed', 'Stopped', 'Skipped'];
+  const MOVES = { Waiting: ['Running', 'Skipped'], Running: ['Passed', 'Failed', 'Stopped'] };
+  /** The commands (names are placeholders: the language is being designed). Each has its Running stage, the line once it has Passed (done), and what it does:
+   *  do(ctx) resolves when it is done; the step is then Passed. ctx: show(what) (resolves when the card's entrance ends),
+   *  stopRecording() (resolves when the recording has stopped). */
+  const COMMANDS = {
+    'show OS': { stage: 'Showing the OS', done: 'The OS is shown', does: 'Shows the OS card; Passed when its entrance ends', do: (ctx) => ctx.show('os') },
+    'show Chip': { stage: 'Showing the chip', done: 'The chip is shown', does: 'Shows the CPU card below it; Passed when its entrance ends', do: (ctx) => ctx.show('cpu') },
+    'end': { stage: 'Stopping the recording', done: 'The recording stopped', does: 'Ends the run and tells the recording to stop; then the run is Passed', do: (ctx) => ctx.stopRecording() },
+  };
+  /** run(script, ctx, onChange): runs the commands in order. onChange({ run: {state, stage}, steps: [{command, state}] })
+   *  after every move; the strip and the page both read only this. ctx.pause(): page pacing between steps. */
+  async function run(script, ctx, onChange) {
+    const snap = { run: { state: 'Waiting', stage: 'Not started' }, steps: script.map((command) => ({ command, state: 'Waiting' })) };
+    const move = (x, to) => { if (!(MOVES[x.state] || []).includes(to)) throw new Error('No move ' + x.state + ' -> ' + to); x.state = to; };
+    const tell = () => onChange(JSON.parse(JSON.stringify(snap)));
+    tell();
+    move(snap.run, 'Running');
+    for (const step of snap.steps) {
+      const cmd = COMMANDS[step.command];
+      move(step, 'Running'); snap.run.stage = cmd.stage; tell();
+      await cmd.do(ctx);
+      move(step, 'Passed'); snap.run.stage = cmd.done; tell();
+      if (ctx.pause) await ctx.pause();
+    }
+    move(snap.run, 'Passed'); snap.run.stage = 'Run ended; the recording stopped'; tell();
+  }
+
+  /** stateWord: a state, written in its colour (one look everywhere a state shows). */
+  const stateWord = (state) => h('b', { class: 'dn-dg-st', 'data-state': state.toLowerCase(), text: state });
+
+  /** RunnerPanel: the run, in the bottom half of the Diagnostics display (Tim: "THIS woudl take up about 1/2 of the
+   *  bottom of the display and SHOW the execution"). It reads only the runner's snapshot. A heading line ("Diagnostics
+   *  run" and the run's state) over one of three looks, under decision on diagnostics.html:
+   *   'script'   the script listing, a live cursor: each command with its state; the running one carries its stage under it;
+   *   'flip'     two tabs, Now (the current step large: step n of N, the command, its state, its stage, one mark per step)
+   *              and Script (the listing); it turns to Now when a step starts and to Script when it ends; a tab click turns it too;
+   *   'timeline' one mark per step on a line, the running one lit; the current stage large under it.
+   *  When no step is running, the run's own stage stands where the step's would. A polite status says each new stage.
+   *  props: look, snap ({ run, steps }), tab 'now' | 'script' (flip only), onTab(tab). */
+  function RunnerPanel(props) {
+    const el = h('section', { class: 'dn-dg-runner', 'aria-label': 'Diagnostics run' });
+    const say = h('span', { class: 'dn-visually-hidden', role: 'status' });
+    const c = { props: Object.assign({ look: 'script', snap: null, tab: 'now', onTab: null }, props) };
+    const listing = (steps, cur, expand) => h('ol', { class: 'dn-dg-list' }, steps.map((x, i) =>
+      h('li', { 'data-state': x.state.toLowerCase(), 'aria-current': x === cur ? 'step' : null }, [
+        h('span', { class: 'dn-dg-list-n', text: String(i + 1) }), h('span', { class: 'dn-dg-list-cmd', text: x.command }), stateWord(x.state)]
+        .concat(expand && x === cur ? [h('span', { class: 'dn-dg-list-stage', text: COMMANDS[x.command].stage })] : []))));
+    const marks = (steps) => h('span', { class: 'dn-dg-marks', 'aria-hidden': 'true' }, steps.map((x) => h('i', { 'data-state': x.state.toLowerCase() })));
+    c.set = (p) => {
+      Object.assign(c.props, p);
+      const q = c.props, snap = q.snap;
+      el.dataset.look = q.look;
+      if (!snap) return c;
+      const cur = snap.steps.find((x) => x.state === 'Running') || null;
+      const n = cur ? snap.steps.indexOf(cur) : -1;
+      const stage = cur ? COMMANDS[cur.command].stage : snap.run.stage;
+      const body = [];
+      if (q.look === 'script') {
+        body.push(listing(snap.steps, cur, true));
+        if (!cur) body.push(h('p', { class: 'dn-dg-runstage', text: snap.run.stage }));
+      } else if (q.look === 'flip') {
+        const tab = (id, words) => h('button', { type: 'button', role: 'tab', class: 'dn-dg-tab', 'aria-selected': String(q.tab === id), text: words,
+          onclick: () => { c.set({ tab: id }); if (c.props.onTab) c.props.onTab(id); } });
+        body.push(h('div', { class: 'dn-dg-tabs', role: 'tablist', 'aria-label': 'Show' }, [tab('now', 'Now'), tab('script', 'Script')]));
+        body.push(q.tab === 'script' ? listing(snap.steps, cur, false) : h('div', { class: 'dn-dg-now', role: 'tabpanel' }, [
+          h('span', { class: 'dn-dg-now-n', text: cur ? 'Step ' + (n + 1) + ' of ' + snap.steps.length : 'The run' }),
+          h('b', { class: 'dn-dg-now-cmd', text: cur ? cur.command : (snap.run.state === 'Waiting' ? 'Not started' : 'Ended') }),
+          stateWord(cur ? cur.state : snap.run.state), h('span', { class: 'dn-dg-now-stage', text: stage }), marks(snap.steps)]));
+      } else {
+        body.push(h('ol', { class: 'dn-dg-line' }, snap.steps.map((x, i) => h('li', { 'data-state': x.state.toLowerCase(), 'aria-current': x === cur ? 'step' : null }, [
+          h('i', { 'aria-hidden': 'true', text: String(i + 1) }), h('span', { class: 'dn-dg-list-cmd', text: x.command }), stateWord(x.state)]))));
+        body.push(h('p', { class: 'dn-dg-runstage dn-dg-runstage-big', text: stage }));
+      }
+      el.replaceChildren(h('header', { class: 'dn-dg-runner-head' }, [h('b', { text: 'Diagnostics run' }), stateWord(snap.run.state)]), ...body, say);
+      if (say.textContent !== stage) say.textContent = stage;
       return c;
     };
     c.el = el; c.set({});
@@ -194,5 +292,5 @@
     if (view.el.parentNode !== into) into.append(view.el);
   }
 
-  window.DeniceDiagnostics = { MISSING, OS, CPU, BRANDS, logoFor, HeadCard, osHead, cpuHead, CardsView, Credits, place };
+  window.DeniceDiagnostics = { MISSING, OS, CPU, BRANDS, logoFor, HeadCard, osHead, cpuHead, CardsView, STEP_STATES, MOVES, COMMANDS, run, RunnerPanel, Credits, place };
 })();

@@ -19,6 +19,14 @@
   .dg-cite::before { content: "Source: "; font-weight: 700; }
   .dg-spec td, .dg-spec th { font-size: 13px; }
   .dg-logo-cell { width: 72px; background: #0b1220; text-align: center; }
+  .dg-run { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr)); gap: 8px 24px; margin-top: 12px; }
+  .dg-run h3 { margin: 0 0 4px; font-size: 15px; }
+  .dg-run ol { margin: 0; padding-left: 20px; }
+  .dg-run td, .dg-run th { font-size: 13px; }
+  .dg-run tr[data-live="Running"] td { background: color-mix(in srgb, var(--pg-pick) 18%, transparent); }
+  .dg-states { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-size: 13px; margin: 0; }
+  .dg-states b { padding: 2px 8px; border: 1px solid var(--pg-edge); border-radius: 999px; font-weight: 600; }
+  .dg-states b[data-on="true"] { outline: 3px solid var(--pg-pick); outline-offset: 1px; }
   .dg-logo-cell img { width: 56px; height: 32px; object-fit: contain; display: inline-block; }
 </style>
 </head>
@@ -37,9 +45,35 @@
   <div class="dg-fit" id="frame"></div>
   <p class="dg-where pg-soft" id="where"></p>
 
+  <h2 id="run">The diagnostics run, Golden Right</h2>
+  <div class="pg-quote">Tim: "Okay let me see that ... We'll put it at the bottom.  Let me see it in Goldan Right first then We'll figure out how to compress it.  IT only needs to show what's going on right now DO NOT over complicate it and make it an animation so we can see it running."</div>
+  <div class="pg-quote">Tim: "THE diagnostics run starts as a script in a language (we are working on the language).  THE first part of the langauge is to show somethign on the diagnostics display.  WE'll have 2 "actions" one to show the OS and one for the Chip.  THEN both will come in from being shown (we'll need an animation on that).  AS there is no remove once shown they STAY.  THEn at the end of the language will be an end comand that ends the execution and the recording will be instructed to stop."</div>
+  <div class="pg-quote">Tim: "NO THAT is NOT THE DESIGN.  THIS woudl take up about 1/2 of the bottom of the display and SHOW the execution you had better ites for that.  May it goes back and forth between what is happening now and what is the script.  I don't know.  Give me ideas but it is not supper small this is the "main" diagnostics display."</div>
+  <p class="pg-small">Three ideas for the run's half of the display. Picking one shows it and records it as your choice. Each plays the same script with the same card entrances.</p>
+  <div class="pg-tools" role="group" aria-label="Pick a design (it is also your vote)" id="runPick"></div>
+  <p class="pg-small" id="runAbout"></p>
+  <div class="pg-tools"><button type="button" class="pg-btn" id="play">Play</button><span class="pg-small pg-soft"><span class="pg-sample">Sample</span>Tim's Mac. The page waits 1 second between steps so the eye can follow; the stop of the recording is simulated (1 second).</span></div>
+  <div class="dg-fit" id="runFrame"></div>
+  <div class="dg-run">
+    <div>
+      <h3>The script</h3>
+      <p class="pg-small pg-soft">Command names are placeholders; the language is being designed.</p>
+      <div class="pg-table-wrap"><table><thead><tr><th>#</th><th>Command</th><th>What it does</th><th>Stage while Running</th><th>State</th></tr></thead><tbody id="runSteps"></tbody></table></div>
+    </div>
+    <div>
+      <h3>The state model the strip reads</h3>
+      <p class="pg-small">Every step, and the run itself, is in one of six states, and each running step has a stage: what it is doing right now. The run's half of the display reads only these.</p>
+      <p class="dg-states" id="runStates"></p>
+      <p class="pg-small pg-soft">This script uses only Waiting → Running → Passed. Not used here: Running → Failed (it went wrong, with the reason), Running → Stopped (the run was stopped), Waiting → Skipped (never started). Passed, Failed, Stopped and Skipped are final.</p>
+    </div>
+  </div>
+
+  <p><label for="runComment" class="pg-small"><b>Comment</b></label><br><textarea id="runComment" class="dg-comment" placeholder="What to change, if anything"></textarea></p>
+  <div class="pg-tools"><button type="button" class="pg-btn" id="runCopy">Copy my answers</button><span class="pg-small pg-soft" id="runSaved" role="status"></span></div>
+
   <h2 id="decide">Decide: the CPU card, Compact and Golden</h2>
   <div class="pg-quote">Tim: "I'm being asked thw rong quesiton.  WHICH one first is not it IF it's right design for compact and Golden for that panel is.  GIVE me that optoin.  ALSO LOGOS for the CHIP supplier."</div>
-  <p class="pg-small">One CPU card: the OS card's own component (spec 2) with processor facts only, from the fact list's "2. Processor". <b>Compact</b> (as the OS card's D): the chip maker's logo, line 1 the chip with the maker as the subscript, line 2 cores, threads and speed. <b>Golden</b> (as the OS card's A): the same, larger, and line 3 the architecture, how Denice runs, and performance and efficiency cores where the chip has them (none of these three do). A fact that wasn't read is left off the line and named in the tooltip with its missing words. Switch the view and the machine above to see it.</p>
+  <p class="pg-small">One CPU card: the OS card's own component (spec 2) with processor facts only, from the fact list's "2. Processor". <b>Compact</b> (as the OS card's D): the chip maker's logo, line 1 the chip (the logo carries the maker), line 2 cores, threads and speed. <b>Golden</b> (as the OS card's A): the same, larger, and line 3 the architecture, how Denice runs, and performance and efficiency cores where the chip has them (none of these three do). A fact that wasn't read is left off the line and named in the tooltip with its missing words. Switch the view and the machine above to see it.</p>
   <div class="pg-tools" role="group" aria-label="Your decision" id="cpuDecide"></div>
   <p><label for="cpuComment" class="pg-small"><b>Comment</b></label><br><textarea id="cpuComment" class="dg-comment" placeholder="What to change, if anything"></textarea></p>
   <div class="pg-tools"><button type="button" class="pg-btn" id="cpuCopy">Copy my answers</button><span class="pg-small pg-soft" id="cpuSaved" role="status"></span></div>
@@ -131,6 +165,77 @@
       (V.where === 'rightBar' ? 'right bar, ' + R(g.rightBar) + '.' : 'display, ' + R(g.display) + '.');
   }
   draw();
+
+  // ── THE DIAGNOSTICS RUN: Golden Right only (Tim: "Let me see it in Goldan Right first"). ──
+  const SCRIPT = ['show OS', 'show Chip', 'end'];
+  const runFrame = WindowFrame(document.getElementById('runFrame'), { width: W, height: H, fit: true });
+  const runWin = P.ProposedWindow(runFrame.stage, 'goldenRight', W, H);
+  runWin.showDecided({ mode: 'goldenRight', W, H, state: 'idle', diagnostics: true });
+  const LOOKS = [
+    ['script', 'A. The script, with a live cursor', 'Recommended: everything is in view at once (what runs now, and the whole script with each line\u2019s state), nothing switches, and a longer script scrolls with the cursor.'],
+    ['flip', 'B. Now and Script', 'Your idea: it turns to Now (the current step, large) when a step starts and back to Script when it ends; the tabs turn it by hand.'],
+    ['timeline', 'C. A timeline', 'Different: one mark per step on a line, the running one lit, with the current stage large under it. Where the run is and what it is doing, both at a glance; it gets tight past about eight steps.'],
+  ];
+  const RKEY = 'denice-runner-v1';
+  let rans = {};
+  try { rans = JSON.parse(localStorage.getItem(RKEY) || '{}'); } catch (e) { rans = {}; }
+  let look = rans.choice || 'script', lastSnap = null, tab = 'now';
+  const runner = D.RunnerPanel({ look, onTab: (t) => { tab = t; } });
+  const runView = D.CardsView({ density: 'golden', footer: runner.el, enter: true });
+  const rSaved = document.getElementById('runSaved'), rComment = document.getElementById('runComment');
+  const rSave = () => { rans.at = new Date().toISOString(); localStorage.setItem(RKEY, JSON.stringify(rans)); rSaved.textContent = 'Saved ' + DesignPages.savedWhen(rans.at); };
+  const lookBtns = LOOKS.map(([id, words]) => h('button', { type: 'button', class: 'pg-btn dg-decide', 'aria-pressed': 'false' },
+    [id === 'script' ? h('span', { class: 'pg-rec', text: 'Recommended' }) : '', words]));
+  lookBtns.forEach((b, i) => b.addEventListener('click', () => { look = rans.choice = LOOKS[i][0]; rSave(); markLook(); }));
+  document.getElementById('runPick').append(...lookBtns);
+  function markLook() {
+    lookBtns.forEach((b, i) => b.setAttribute('aria-pressed', String(LOOKS[i][0] === look)));
+    document.getElementById('runAbout').textContent = LOOKS.find((x) => x[0] === look)[2];
+    runner.set({ look, tab });
+  }
+  rComment.value = rans.comment || '';
+  rComment.addEventListener('input', () => { rans.comment = rComment.value; rSave(); });
+  if (rans.at) rSaved.textContent = 'Saved ' + DesignPages.savedWhen(rans.at);
+  document.getElementById('runCopy').addEventListener('click', async () => {
+    const a = LOOKS.find((x) => x[0] === rans.choice);
+    const text = 'Diagnostics run design: ' + (a ? a[1] : 'no choice yet') + (rans.comment ? '\nComment: ' + rans.comment : '');
+    try { await navigator.clipboard.writeText(text); rSaved.textContent = 'Copied'; } catch (e) { rSaved.textContent = text; }
+  });
+  D.place(runWin, runView, 'display');
+  const HEADS = { os: () => D.osHead(D.OS.macos, optOut), cpu: () => D.cpuHead(D.CPU.macos, optOut) };
+  const later = (ms) => new Promise((r) => setTimeout(r, ms));
+  const stepRows = SCRIPT.map((cmd, i) => h('tr', {}, [h('td', { text: String(i + 1) }), h('td', {}, [h('code', { text: cmd })]),
+    h('td', { text: D.COMMANDS[cmd].does }), h('td', { text: D.COMMANDS[cmd].stage }), h('td', { text: 'Waiting' })]));
+  const runRow = h('tr', {}, [h('td', { text: '' }), h('td', { text: 'The run' }), h('td', { text: 'Runs the commands in order' }), h('td', { text: '' }), h('td', { text: 'Waiting' })]);
+  document.getElementById('runSteps').append(...stepRows, runRow);
+  const chips = D.STEP_STATES.map((st) => h('b', { text: st }));
+  document.getElementById('runStates').append(...chips);
+  function show(snap) {
+    const cur = snap.steps.find((x) => x.state === 'Running');
+    // flip: Now when a step starts, Script when it ends (Tim: "goes back and forth between what is happening now and what is the script")
+    if (lastSnap) snap.steps.forEach((x, i) => { if (x.state !== lastSnap.steps[i].state) tab = x.state === 'Running' ? 'now' : 'script'; });
+    lastSnap = snap;
+    runner.set({ snap, tab });
+    snap.steps.forEach((x, i) => { stepRows[i].dataset.live = x.state; stepRows[i].lastChild.textContent = x.state; });
+    runRow.dataset.live = snap.run.state; runRow.lastChild.textContent = snap.run.state;
+    chips.forEach((b) => (b.dataset.on = String(b.textContent === (cur ? cur.state : snap.run.state))));
+  }
+  let playing = false;
+  const playBtn = document.getElementById('play');
+  async function play() {
+    if (playing) return; playing = true; playBtn.disabled = true;
+    const heads = [];
+    runView.set({ heads: [] });
+    await D.run(SCRIPT, {
+      show: (what) => new Promise((done) => { heads.push(HEADS[what]()); runView.set({ heads: heads.slice(), onShown: (i) => { if (i === heads.length - 1) done(); } }); }),
+      stopRecording: () => later(1000),
+      pause: () => later(1000),
+    }, show);
+    playing = false; playBtn.disabled = false; playBtn.textContent = 'Replay';
+  }
+  playBtn.addEventListener('click', play);
+  show({ run: { state: 'Waiting', stage: 'Not started' }, steps: SCRIPT.map((command) => ({ command, state: 'Waiting' })) });
+  markLook();
 
   // ── DECISION: the CPU card, Compact and Golden. One answer, saved in localStorage ('denice-cpu-card-v2'). ──
   const KEY = 'denice-cpu-card-v2';
