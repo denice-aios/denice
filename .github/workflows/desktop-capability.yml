@@ -522,6 +522,11 @@ jobs:
     if: always() && needs.prepare.result == 'success' && (needs.linux-fixtures.result == 'success' || needs.linux-fixtures.result == 'skipped') && (inputs.target == 'hosted-linux' || inputs.target == 'hosted-both')
     runs-on: ${{ vars.DENICE_LINUX_GPU_RUNNER }}
     timeout-minutes: 15
+    env:
+      # Test host only, installed with the CEF libraries: the PulseAudio null sink (eng/start-linux-pulse-null-sink.sh),
+      # gdb for native crash backtraces, and ffmpeg, which decodes the Linux --record GPU case's AAC to check its audio
+      # content (DENICE's bundled FFmpeg has no decoders). The product payload is unchanged.
+      LINUX_GPU_TOOL_PACKAGES: pulseaudio pulseaudio-utils gdb ffmpeg
     steps:
       # The job also runs when linux-fixtures was skipped, which is right only when fixtures were not requested.
       - name: Require the fixture build when hardware fixtures were requested
@@ -603,10 +608,30 @@ jobs:
           cp downloaded-fixtures/linux-hardware-fixtures.tar.gz.sha256 evidence/
           bash eng/run-linux-desktop-smoke.sh --fixture-extract downloaded-fixtures/linux-hardware-fixtures.tar.gz payload
           bash eng/run-linux-desktop-smoke.sh --fixture-verify payload "$EXPECTED_FIXTURE_COMMIT"
-      - name: Install the Ubuntu 24.04 system libraries CEF and the desktop need, then require every CEF dependency to resolve
+      # The job's packages come from the Actions cache (eng/install-linux-cef-libraries.sh, DENICE_APT_DEB_CACHE): Azure
+      # mirror stalls failed PR #139's GPU runs twice. The key is the Ubuntu release, the package list and the image's
+      # installed packages, so a list or image change downloads once more and saves a new entry.
+      - name: Key the cached .debs for this job's packages
+        id: debs-key
         run: |
           set -euo pipefail
-          bash eng/install-linux-cef-libraries.sh 2>&1 | tee evidence/apt-desktop-prerequisites.txt
+          . /etc/os-release
+          list=$(bash eng/install-linux-cef-libraries.sh --list | sha256sum | cut -c1-16)
+          tools=$(printf '%s' "$LINUX_GPU_TOOL_PACKAGES" | sha256sum | cut -c1-16)
+          image=$(dpkg-query -W -f='${Package}:${Architecture}=${Version}\n' | sort | sha256sum | cut -c1-16)
+          echo "key=linux-gpu-debs-ubuntu$VERSION_ID-$list-$tools-$image" | tee -a "$GITHUB_OUTPUT"
+          echo "DENICE_APT_DEB_CACHE=$RUNNER_TEMP/apt-debs" >> "$GITHUB_ENV"
+      - name: Restore the cached .debs
+        id: debs
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/apt-debs
+          key: ${{ steps.debs-key.outputs.key }}
+      - name: Install the Ubuntu 24.04 system libraries CEF and the desktop need and the job's tools, then require every CEF dependency to resolve
+        run: |
+          set -euo pipefail
+          read -r -a tools <<< "$LINUX_GPU_TOOL_PACKAGES"
+          bash eng/install-linux-cef-libraries.sh "${tools[@]}" 2>&1 | tee evidence/apt-desktop-prerequisites.txt
           shopt -s nullglob globstar
           : > evidence/cef-ldd.txt
           for elf in payload/**/CEF/libcef.so payload/**/CEF/chrome-sandbox payload/**/CEF/libvk_swiftshader.so payload/**/libSkiaSharp.so; do
@@ -620,6 +645,12 @@ jobs:
           done
           if grep -E 'not found|runtime-missing' evidence/cef-ldd.txt; then echo '::error::CEF system libraries still missing (above)'; exit 1; fi
           echo 'missing=none' >> evidence/cef-ldd.txt
+      - name: Save the downloaded .debs for the next run
+        if: steps.debs.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/apt-debs
+          key: ${{ steps.debs-key.outputs.key }}
       - name: Let the fixture user open the GPU's DRM nodes, and record the GBM prerequisites
         # Run 46183869689: CEF started and the page was ready, but Chromium logged "Can't create buffer -- gbm device is
         # missing" and imported 0 frames; /dev/dri/renderD128 is root:render 0660 and the job user could not open it.
@@ -670,10 +701,7 @@ jobs:
         # "not in executable format".
         if: inputs.linux_check == 'hardware-fixtures'
         run: |
-          sudo apt-get install -y --no-install-recommends gdb > evidence/gdb-install.txt 2>&1
-          # Test host only: the Linux --record GPU case decodes the recorded AAC with ffmpeg to check its audio content
-          # (DENICE's bundled FFmpeg has no decoders). The product payload is unchanged.
-          command -v ffmpeg > /dev/null || sudo apt-get install -y --no-install-recommends ffmpeg > evidence/ffmpeg-install.txt 2>&1
+          # gdb and ffmpeg are installed with the CEF libraries (LINUX_GPU_TOOL_PACKAGES).
           ffmpeg -hide_banner -version | head -1 | tee evidence/ffmpeg-version.txt
           mkdir -p "$RUNNER_TEMP/cores" && chmod 1777 "$RUNNER_TEMP/cores"
           sudo sysctl -w "kernel.core_pattern=$RUNNER_TEMP/cores/core.%p.%E" | tee evidence/core-pattern.txt
