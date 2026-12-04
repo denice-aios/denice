@@ -1,5 +1,6 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using System.Threading;
 using System.Threading.Tasks;
 using Denice.Abstractions.Contracts;
 
@@ -16,6 +17,7 @@ internal sealed class RunRecording : IRunRecorder
 {
     private readonly IRunControl? _control;
     private readonly Task _desktopEnded;
+    private int _stopped;
 
     private RunRecording(IRunControl? control, Task desktopEnded)
     {
@@ -30,6 +32,8 @@ internal sealed class RunRecording : IRunRecorder
     public static IRunRecorder Create(IRunControl? control, Task desktopEnded) => new RunRecording(control, desktopEnded);
 
     /// <inheritdoc />
+    /// <remarks>The first call asks the desktop run to end; a later one (the run's finally after the script's own
+    /// finish) only waits for the same end.</remarks>
     public Task StopAsync()
     {
         if (_control is null)
@@ -37,7 +41,11 @@ internal sealed class RunRecording : IRunRecorder
             return Task.CompletedTask;
         }
 
-        _control.RequestEnd();
+        if (Interlocked.Exchange(ref _stopped, 1) == 0)
+        {
+            _control.RequestEnd();
+        }
+
         return _desktopEnded;
     }
 }

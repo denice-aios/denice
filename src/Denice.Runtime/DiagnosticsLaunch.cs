@@ -132,10 +132,15 @@ internal sealed class DiagnosticsLaunch : IDisposable
             _services.Console.ErrorWriteLine($"DENICE diagnostics run did not end within {EndLimit.TotalSeconds:0} seconds of the desktop closing.");
             return Failed(desktopResult);
         }
-
-        if (outcome.NotOpened is { } reason)
+        catch (Exception error) when (error is not OutOfMemoryException)
         {
-            _services.Console.ErrorWriteLine($"DENICE diagnostics could not open: {reason}");
+            // The run's own thread turns what it throws into an outcome; this is what escaped even that (its finally).
+            outcome = RunOutcome.Faulted(error.Message);
+        }
+
+        if (outcome.Problem is { } problem)
+        {
+            _services.Console.ErrorWriteLine($"DENICE diagnostics {problem}");
             return Failed(desktopResult);
         }
 
@@ -160,26 +165,54 @@ internal sealed class DiagnosticsLaunch : IDisposable
         new RunStatus(snapshot.State, snapshot.Stage),
         [.. snapshot.Steps.Select(step => new RunStep(step.Line, step.Command, step.State, step.Stage, step.Reason))]);
 
-    // The run, on its own thread: the cards' facts, Diagnostics opened, then the script. A run that cannot open still stops
-    // its recording (Tim: "A failed or stopped run: does the recording still stop?: Always (a finally around the run)").
+    // The run, on its own thread: the cards' facts, Diagnostics opened, then the script. However the run ends (passed,
+    // failed, stopped, not opened, or something thrown) the recording stops, in the finally around the whole run (Tim: "A
+    // failed or stopped run: does the recording still stop?: Always (a finally around the run)"). The recording stops
+    // once: when the script's own finish has stopped it, the finally's stop does nothing.
     private RunOutcome Run(ScriptProgram program)
     {
         IRunRecorder recording = RunRecording.Create(_recorded, _desktopEnded.Task);
         try
         {
+            return Open() ?? RunOutcome.Ended(program.Run(recording, snapshot => _screen.ShowRun(Drawn(snapshot)), _stopping.Token));
+        }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        {
+            return RunOutcome.Faulted(error.Message);
+        }
+        finally
+        {
+            recording.StopAsync().GetAwaiter().GetResult();
+        }
+    }
+
+    // Sends the cards' facts and opens Diagnostics; returns why it did not open, or null once it is open.
+    private RunOutcome? Open()
+    {
+        try
+        {
             IMachineFacts machine = _services.MachineFacts;
             _screen.ShowFacts(MachineCardFacts.Read(machine.OperatingSystem, machine.Processor));
             _screen.OpenAsync(_stopping.Token).WaitAsync(OpenLimit, _services.Clock, _stopping.Token).GetAwaiter().GetResult();
+            return null;
         }
-        catch (Exception error) when (error is TimeoutException or OperationCanceledException or MessageException)
+        catch (TimeoutException)
         {
-            recording.StopAsync().GetAwaiter().GetResult();
-            return new RunOutcome(null, error is TimeoutException ? $"Diagnostics did not open within {OpenLimit.TotalSeconds:0} seconds." : error.Message);
+            return RunOutcome.NotOpened($"Diagnostics did not open within {OpenLimit.TotalSeconds:0} seconds.");
         }
-
-        return new RunOutcome(program.Run(recording, snapshot => _screen.ShowRun(Drawn(snapshot)), _stopping.Token), null);
+        catch (Exception error) when (error is OperationCanceledException or MessageException)
+        {
+            return RunOutcome.NotOpened(error.Message);
+        }
     }
 
-    /// <summary>How the run ended: its last snapshot, or why Diagnostics did not open.</summary>
-    private sealed record RunOutcome(RunSnapshot? Snapshot, string? NotOpened);
+    /// <summary>How the run ended: its last snapshot, or the problem that kept it from one, as the error line words it.</summary>
+    private sealed record RunOutcome(RunSnapshot? Snapshot, string? Problem)
+    {
+        internal static RunOutcome Ended(RunSnapshot snapshot) => new(snapshot, null);
+
+        internal static RunOutcome NotOpened(string reason) => new(null, "could not open: " + reason);
+
+        internal static RunOutcome Faulted(string reason) => new(null, "run failed: " + reason);
+    }
 }

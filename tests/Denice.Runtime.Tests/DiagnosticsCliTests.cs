@@ -3,6 +3,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Threading;
 using System.Threading.Tasks;
 using Denice.Abstractions.Contracts;
 using Denice.TestHelpers;
@@ -20,6 +21,8 @@ public sealed class DiagnosticsCliTests
 {
     private const string YourScript = "language: denice-script/1\nrun:\n  - call:\n      action: diagnostics.show\n      with: { card: os }\n"
         + "  - call:\n      action: diagnostics.show\n      with: { card: cpu }\n  - end:\n";
+
+    private const string UnreadableFacts = "the machine facts could not be read";
 
     [Fact]
     public async Task AScriptThatFailsAGate_NamesTheFileAndLine_AndNeverOpensTheDesktop()
@@ -77,6 +80,28 @@ public sealed class DiagnosticsCliTests
     }
 
     [Fact]
+    public async Task ARecordedRunWhoseFactsCannotBeRead_StopsTheRecording_AndReportsTheRunFailed()
+    {
+        bool endRequested = false;
+        Launch launch = Prepare(
+            (startup, control) =>
+            {
+                startup.ShowFinished();
+                endRequested = SpinWait.SpinUntil(() => control.EndRequested, TimeSpan.FromSeconds(10));
+            },
+            unreadableFacts: true);
+        string path = launch.Write("show.yaml", YourScript);
+
+        int exit = await launch.RunAsync("gui", "--record", "out.mp4", "--diagnostics-script", path);
+
+        exit.Should().Be(1, "the run failed");
+        endRequested.Should().BeTrue("a run that fails still stops its recording, which ends the recorded desktop run");
+        launch.Console.Error.Should().Contain($"DENICE diagnostics run failed: {UnreadableFacts}");
+        launch.Console.Error.Should().NotContain("DENICE could not start", "the desktop started; the diagnostics run failed");
+        launch.Console.Output.Should().NotContain("startup event=failed");
+    }
+
+    [Fact]
     public async Task WithoutAScript_TheDesktopRunsAsBefore()
     {
         Launch launch = Prepare((startup, _) => startup.ShowFinished());
@@ -87,7 +112,7 @@ public sealed class DiagnosticsCliTests
         launch.Console.Output.Should().NotContain("diagnostics run");
     }
 
-    private static Launch Prepare(Action<IStartupTimeline, IRunControl>? during)
+    private static Launch Prepare(Action<IStartupTimeline, IRunControl>? during, bool unreadableFacts = false)
     {
         var console = new RecordingConsole();
         SystemServicesBuilder builder = SystemServicesBuilder.Real().SimulateFileSystem();
@@ -98,6 +123,11 @@ public sealed class DiagnosticsCliTests
             variables: new Dictionary<string, string>(StringComparer.Ordinal) { ["LOCALAPPDATA"] = home }));
         builder.With(console.Console);
         builder.OnPlatform().With(FakeDesktop.Create(0, null, during: during));
+        if (unreadableFacts)
+        {
+            builder.With(UnreadableMachineFacts.Create(UnreadableFacts));
+        }
+
         return new Launch(builder.Build(), console, home);
     }
 
