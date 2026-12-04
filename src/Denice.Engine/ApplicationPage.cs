@@ -25,6 +25,7 @@ internal static class ApplicationPage
         <body>
           <script src="{{ScreenPath}}{{ScreenAssets.LayoutJs}}"></script>
           <script src="{{ScreenPath}}{{ScreenAssets.HostJs}}"></script>
+          <script src="{{ScreenPath}}{{ScreenAssets.ChannelJs}}"></script>
           <script src="{{ScreenPath}}{{ScreenAssets.ComponentsJs}}"></script>
           <script src="{{ScreenPath}}{{ScreenAssets.ScreenJs}}"></script>
         </body>
