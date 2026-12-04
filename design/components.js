@@ -84,6 +84,8 @@
     osLinux: () => svg('<g stroke="none"><path fill="currentColor" d="M12 2.2c-2.5 0-3.9 2.1-3.9 4.9 0 1.4-.6 2.4-1.5 3.8C5.4 12.6 4.6 14.6 4.6 16.6c0 2.6 3.1 4.2 7.4 4.2s7.4-1.6 7.4-4.2c0-2-.8-4-2-5.7-.9-1.4-1.5-2.4-1.5-3.8 0-2.8-1.4-4.9-3.9-4.9z"/>' +
       '<g style="fill:var(--dn-logo-cut, var(--dn-ground))"><ellipse cx="12" cy="15.4" rx="3.9" ry="4.3"/><circle cx="10.6" cy="6.4" r="1"/><circle cx="13.4" cy="6.4" r="1"/><path d="M10.6 8.4h2.8L12 10z"/></g>' +
       '<g fill="currentColor"><ellipse cx="8.6" cy="21.2" rx="2.4" ry="1"/><ellipse cx="15.4" cy="21.2" rx="2.4" ry="1"/></g></g>'),
+    // A processor, as a plain mark (no maker's logo): the stand-in while a maker's logo terms are open.
+    chip: () => svg('<rect x="6" y="6" width="12" height="12" rx="2"/><rect x="9.5" y="9.5" width="5" height="5" rx="1"/><path d="M9 2.5V6M15 2.5V6M9 18v3.5M15 18v3.5M2.5 9H6M2.5 15H6M18 9h3.5M18 15h3.5"/>'),
     display: () => svg('<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>'),
     denice: () => svg('<circle cx="12" cy="12" r="8"/><path d="M8.5 10.5a4 4 0 0 1 3.5-3.5"/>'),
     capabilities: () => svg('<path d="M4 7.5l2 2 3.5-3.5M4 15.5l2 2 3.5-3.5"/><path d="M13 8h7M13 16h7"/>'),

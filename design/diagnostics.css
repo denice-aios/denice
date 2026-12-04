@@ -76,32 +76,22 @@
 .dn-dg-card[data-density="golden"] .dn-dg-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .dn-dg-card[data-density="golden"] .dn-dg-value > span:last-child { min-width: 0; }
 
-/* ── OsCard: the OS card, OS facts only ──
-   Compact is D (decided by Tim, 2026-12-03): JARVIS .compact-tile on the 8-point grid, 76 -> 80 tall, radius 16,
-   padding 8 12; the maker's logo 56 at the left, gap 8; line 1 24, line 2 20, centred beside the logo.
-   Golden is D grown, at the display's width, its height from its content. */
-.dn-dg-os { position: relative; flex: none; min-width: 0; padding: var(--dn-space-2) var(--dn-space-3);
+/* ── HeadCard: the OS card and the CPU card (one component) ──
+   Compact (the OS card's D, decided by Tim 2026-12-03): JARVIS .compact-tile on the 8-point grid, 76 -> 80 tall,
+   radius 16, padding 8 12; logo 56, gap 8; line 1 24, line 2 20, centred beside the logo.
+   Golden (the OS card's A, decided by Tim 2026-12-03): padding 16; logo 80, gap 16; line 1 32, lines 2 and 3 24; 112 tall. */
+.dn-dg-head { position: relative; flex: none; min-width: 0; display: grid; grid-template-columns: 56px minmax(0, 1fr); align-items: center;
+  column-gap: var(--dn-space-2); height: 80px; padding: var(--dn-space-2) var(--dn-space-3);
   border: 1px solid var(--dn-divider); border-radius: 16px; font-family: var(--dn-font); color: var(--dn-text); }
-.dn-dg-os[data-density="compact"] { height: 80px; display: flex; align-items: center; }
-.dn-dg-os-head { display: grid; grid-template-columns: 56px minmax(0, 1fr); align-items: center; column-gap: var(--dn-space-2); min-width: 0; width: 100%; }
-.dn-dg-os-logo { display: flex; align-items: center; justify-content: center; color: var(--dn-accent); }
-.dn-dg-os-logo img, .dn-dg-os-logo svg { width: 56px; height: 56px; display: block; object-fit: contain; }
-.dn-dg-os-text { min-width: 0; display: flex; flex-direction: column; }
-.dn-dg-os-text > * { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.dn-dg-os-text b { font-size: var(--dn-text-l); line-height: 24px; font-weight: 600; }
-.dn-dg-os-text span { font-size: var(--dn-text-m); line-height: 20px; color: var(--dn-secondary); }
-.dn-dg-os-text sub { font-size: var(--dn-text-s); font-weight: 400; color: var(--dn-secondary); vertical-align: baseline; position: relative; top: 4px; }
-/* Golden: room for 16 padding; rows and strip sit 8 under the head */
-.dn-dg-os[data-density="golden"] { padding: var(--dn-space-4); }
-.dn-dg-os[data-density="golden"] .dn-dg-rows { margin-top: var(--dn-space-2); }
-/* large: logo 80, gap 16; line 1 32, lines 2 and 3 24 (80 beside the logo; 112 tall) */
-.dn-dg-os[data-version="large"] .dn-dg-os-head { grid-template-columns: 80px minmax(0, 1fr); column-gap: var(--dn-space-4); }
-.dn-dg-os[data-version="large"] .dn-dg-os-logo img, .dn-dg-os[data-version="large"] .dn-dg-os-logo svg { width: 80px; height: 80px; }
-.dn-dg-os[data-version="large"] .dn-dg-os-text b { font-size: var(--dn-text-xl); line-height: 32px; }
-.dn-dg-os[data-version="large"] .dn-dg-os-text span { font-size: var(--dn-text-l); line-height: 24px; }
-/* strip: three facts side by side, label 16 over value 20, 8 under the head */
-.dn-dg-os-strip { margin: var(--dn-space-2) 0 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); column-gap: var(--dn-space-4); }
-.dn-dg-os-strip > div { min-width: 0; }
-.dn-dg-os-strip dt { font-size: var(--dn-text-xs); line-height: 16px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--dn-secondary); }
-.dn-dg-os-strip dd { margin: 0; font-size: var(--dn-text-m); line-height: 20px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.dn-dg-os-strip [data-tone="quiet"] dd { color: var(--dn-muted); }
+.dn-dg-head-logo { display: flex; align-items: center; justify-content: center; color: var(--dn-accent); }
+.dn-dg-head-logo img, .dn-dg-head-logo svg { width: 56px; height: 56px; display: block; object-fit: contain; }
+.dn-dg-head-logo svg { fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.dn-dg-head-text { min-width: 0; display: flex; flex-direction: column; }
+.dn-dg-head-text > * { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dn-dg-head-text b { font-size: var(--dn-text-l); line-height: 24px; font-weight: 600; }
+.dn-dg-head-text span { font-size: var(--dn-text-m); line-height: 20px; color: var(--dn-secondary); }
+.dn-dg-head-text sub { font-size: var(--dn-text-s); font-weight: 400; color: var(--dn-secondary); vertical-align: baseline; position: relative; top: 4px; }
+.dn-dg-head[data-density="golden"] { height: 112px; padding: var(--dn-space-4); grid-template-columns: 80px minmax(0, 1fr); column-gap: var(--dn-space-4); }
+.dn-dg-head[data-density="golden"] .dn-dg-head-logo img, .dn-dg-head[data-density="golden"] .dn-dg-head-logo svg { width: 80px; height: 80px; }
+.dn-dg-head[data-density="golden"] .dn-dg-head-text b { font-size: var(--dn-text-xl); line-height: 32px; }
+.dn-dg-head[data-density="golden"] .dn-dg-head-text span { font-size: var(--dn-text-l); line-height: 24px; }

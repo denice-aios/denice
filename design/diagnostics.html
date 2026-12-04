@@ -23,6 +23,8 @@
   .dg-machine marker path { fill: var(--pg-soft); }
   .dg-demo { display: flex; flex-direction: column; gap: 16px; }
   .dg-col288 { width: 288px; max-width: 100%; }
+  .dg-col472 { width: 472px; max-width: 100%; }
+  .dg-stack { display: flex; flex-direction: column; gap: 16px; }
   .dg-cap { font-size: 12px; color: #a7b5c6; margin: 0 0 4px; }
   .dg-strip { display: flex; flex-wrap: wrap; gap: 16px; align-items: center; color: #73c8fa; }
   .dg-strip span { display: inline-flex; flex-direction: column; align-items: center; gap: 4px; font-size: 11px; color: #a7b5c6; }
@@ -32,13 +34,11 @@
   .dg-cite::before { content: "Source: "; font-weight: 700; }
   .dg-spec td, .dg-spec th { font-size: 13px; }
   .dg-open li { margin: 4px 0; }
-  .dg-gvote { display: flex; flex-direction: column; gap: 24px; }
-  .dg-opt { text-align: left; background: Canvas; cursor: pointer; display: flex; flex-direction: column; gap: 8px; }
-  .dg-opt[data-picked="true"] { outline: 3px solid var(--pg-pick); outline-offset: 2px; }
-  .dg-opt-body { display: grid; grid-template-columns: 504px minmax(0, 1fr); gap: 16px; align-items: start; }
-  .dg-opt-body .dg-fit .pg-viewport { height: 520px; }
-  .dg-col472 { width: 472px; max-width: 100%; padding: 16px; display: flex; flex-direction: column; gap: 16px; }
-  @media (max-width: 1100px) { .dg-opt-body { grid-template-columns: 1fr; } }
+  .dg-vote { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 336px), 1fr)); gap: 16px; align-items: stretch; }
+  .dg-opt { text-align: left; font: inherit; color: inherit; background: Canvas; cursor: pointer; display: flex; flex-direction: column; gap: 8px; }
+  .dg-opt[aria-pressed="true"] { outline: 3px solid var(--pg-pick); outline-offset: 2px; }
+  .dg-bar { width: 288px; max-width: 100%; padding: 0 8px 8px; display: flex; flex-direction: column; gap: 8px; }
+  .dg-bar .dg-cap { margin: 8px 0 0; }
   .dg-opt h3 { margin: 0; }
   .dg-opt p { margin: 0; font-size: 13.5px; }
   .dg-pick { font-size: 12px; font-weight: 700; color: var(--pg-pick); }
@@ -51,21 +51,22 @@
   <h1>Diagnostics</h1>
   <p class="pg-lede">What the Diagnostics display shows and how a diagnostics run is drawn: one card, drawn three ways (Compact, Golden, Full), a row of toggles that picks the cards, and one small state machine every step of a run uses. Drawn in Denice's real window (<code>LayoutShell</code>, through <code>ProposedWindow.showDecided</code>) from the one component library; the new parts are proposed in <code>diagnostics.js</code> and <code>diagnostics.css</code>. The spec is below the drawings, then what is open for Tim.</p>
 
-  <h2 id="choose">Choose: the OS card in Golden Right</h2>
-  <div class="pg-quote">Tim: "Now I want to see 3 versions of that in Golden Right (which is the next view for Diag)."</div>
-  <p class="pg-small">Three versions of the OS card at Golden density: the Compact card Tim chose (D, spec 2.7) grown, never a new card, and OS facts only (the fact list's "1. Operating system": brand, release name, version, build, edition, kernel, distro family). Each version shows the card for all four systems 1:1 at the Golden display's width (472 at 1280 × 800), then the card in the Golden Right Diagnostics display at 1280 × 800 with the other cards under it (the window is zoomed to fit; the System picker sets which system it shows). <span class="pg-sample">Sample</span>Real readings: where each came from is under the choice. Click a version to choose it; click again to undo. Your answer stays in this browser.</p>
-  <div class="pg-tools" id="goldTools"></div>
-  <div class="dg-gvote" id="goldVote"></div>
-  <p><label for="goldComment" class="pg-small"><b>Comment</b></label><br><textarea id="goldComment" class="dg-comment" placeholder="Anything to change in the one you chose"></textarea></p>
-  <div class="pg-tools"><button type="button" class="pg-btn" id="goldCopy">Copy my answers</button><span class="pg-small pg-soft" id="goldSaved" role="status"></span></div>
+  <h2 id="choose">Choose: the CPU card in Compact</h2>
+  <div class="pg-quote">Tim: "I chose A.  Now record that clean it up make sure the .html stays authoritive and let's move on to CPUs"</div>
+  <p class="pg-small">Three designs of the CPU card in Compact. It is the OS card's own component (HeadCard, spec 2.7) with processor facts only, from the fact list's "2. Processor": maker, chip, architecture, how Denice runs, cores, threads, speed. No memory, OS or graphics. Each design is drawn 1:1 in the 288 right bar under the decided OS card, for the three machines. The logo slot shows a plain processor mark: Intel and AMD license their logos (see "Logos"). A fact that wasn't read is left off the line and named in the tooltip with its missing words (hover line 2): two lines have no room for the reason. <span class="pg-sample">Sample</span>Real readings: where each came from is under the choice. Click a design to choose it; click again to undo. Your answer stays in this browser.</p>
+  <div class="dg-vote" id="cpuVote"></div>
+  <p><label for="cpuComment" class="pg-small"><b>Comment</b></label><br><textarea id="cpuComment" class="dg-comment" placeholder="Anything to change in the one you chose"></textarea></p>
+  <div class="pg-tools"><button type="button" class="pg-btn" id="cpuCopy">Copy my answers</button><span class="pg-small pg-soft" id="cpuSaved" role="status"></span></div>
   <h3 id="data">Where the values come from</h3>
-  <div class="pg-table-wrap"><table><thead><tr><th>Machine</th><th>Read from</th><th>Not in the reading (shown with the missing words)</th></tr></thead><tbody id="osSources"></tbody></table></div>
+  <div class="pg-table-wrap"><table><thead><tr><th>Machine</th><th>OS: read from</th><th>Processor: read from</th><th>Not in the reading (shown with the missing words)</th></tr></thead><tbody id="osSources"></tbody></table></div>
   <h3 id="logos">Logos</h3>
-  <div class="pg-table-wrap"><table><thead><tr><th>Logo</th><th>Source</th><th>Version or date</th><th>Usage terms</th><th>On the OS card</th></tr></thead><tbody>
+  <div class="pg-table-wrap"><table><thead><tr><th>Logo</th><th>Source</th><th>Version or date</th><th>Usage terms</th><th>On the card</th></tr></thead><tbody>
     <tr><td>Ubuntu (the 2022 tag: Circle of Friends on orange)</td><td><a href="https://assets.ubuntu.com/v1/ff6a9a38-ubuntu-logo-2022.svg">assets.ubuntu.com/v1/ff6a9a38-ubuntu-logo-2022.svg</a>, shown on <a href="https://design.ubuntu.com/brand/ubuntu-logo">design.ubuntu.com/brand/ubuntu-logo</a>. Kept as <code>icons/os/ubuntu.svg</code>; <code>ubuntu-tag.svg</code> is the same file with its view cropped to the tag (no drawing changed).</td><td>2022 (the file's name)</td><td>Canonical's Intellectual Property Policy (15 July 2015): "It is therefore preferable that the logos should only be used in their standard form"; use of the Trademarks otherwise "with Canonical's permission in writing"; you may "write articles, create websites, blogs or talk about Ubuntu". Canonical's brand files are in a Drive folder that "allows for public access and can be shared with clients, partners, and organizations" (design.ubuntu.com/resources).</td><td>Used</td></tr>
     <tr><td>Tux (Larry Ewing's penguin)</td><td>The Linux kernel's own copy: <a href="https://github.com/torvalds/linux/blob/master/Documentation/images/logo.svg">torvalds/linux Documentation/images/logo.svg</a> (commit 6199e13). Kept as <code>icons/os/tux.svg</code>, with a viewBox added so it scales (no drawing changed).</td><td>2022-05-28 (last change to the file)</td><td>Documentation/images/COPYING-logo: "It was created by Larry Ewing, and is freely usable as long as you acknowledge Larry as the original artist." The SVG "was re-illustrated in vector by Garrett LeSage and refined and cleaned up by IFo Hancroft. It is also freely usable as long as you acknowledge Larry, Garrett and IFo as above."</td><td>Used (the fallback)</td></tr>
     <tr><td>Apple</td><td><a href="https://www.apple.com/legal/intellectual-property/guidelinesfor3rdparties.html">Apple's Guidelines for Using Apple Trademarks and Copyrights</a></td><td>current page</td><td>"Only Apple and its authorized resellers and licensees may use the Apple Logo"; "You may not use the Apple Logo or any other Apple-owned graphic symbol, logo, or icon on or in connection with web sites"; "You may not use an image of a real apple or other variation of the Apple logo for any purpose." Third parties may use the word marks in phrases such as "runs on" or "for". The only published third-party art is the Apple Web Badges, for sites that use or were made with Apple products. No Apple logo file is published for this use.</td><td>Held for Tim: the accent mark is shown meanwhile</td></tr>
     <tr><td>Windows</td><td><a href="https://cdn-dynmedia-1.microsoft.com/is/content/microsoftcorp/microsoft/mscle/documents/presentations/Windows_Trademark_Guidelines_2026.pdf">Windows trademark guidelines</a>, linked from <a href="https://www.microsoft.com/en-us/legal/intellectualproperty/trademarks">microsoft.com/trademarks</a></td><td>February 2026</td><td>"A trademark use license is required to: Use any Windows logo, symbol or icon." The same document lets the symbol stand "in small-space executions, such as a list of tech specs ... provided the name "Windows" is in direct proximity to the symbol", but that is inside the licence. Microsoft's page: "Don't use Microsoft's logos, icons, or designs, in any manner" without "a written license or express permission". The logo files sit behind the guidelines' "Get the Windows logo" link, for licensees.</td><td>Held for Tim: the accent mark is shown meanwhile</td></tr>
+    <tr><td>Intel</td><td><a href="https://www.intel.com/content/www/us/en/trademarks/trademarks.html">Intel's Trademark Usage Guidelines for Customers, Licensees, and Others</a></td><td>current page (no date shown)</td><td>"Do not make unlicensed use of Intel's licensed logos, such as the Intel Inside® logo. Third-party use of Intel logos requires a license, or written permission from Intel." Without one: "You may refer to Intel products and services by their associated Intel trademarks and service marks, so long as such references (a) are truthful, fair, and not misleading". No logo file is offered.</td><td>Held for Tim: the plain processor mark is shown meanwhile</td></tr>
+    <tr><td>AMD</td><td><a href="https://www.amd.com/en/legal/trademarks.html">AMD Trademarks</a></td><td>© 2026 page</td><td>Lists "AMD Arrow logo" and "AMD EPYC™" among AMD's marks, with only the attribution format: "(trademark) is a trademark (or registered trademark) of (company name)." It grants no use of the logo and offers no logo file.</td><td>Held for Tim: the plain processor mark is shown meanwhile</td></tr>
   </tbody></table></div>
 
   <h2 id="window">The Diagnostics display</h2>
@@ -86,7 +87,7 @@
     </div>
   </div>
 
-  <h2 id="marks">Marks and value states</h2>
+  <h2 id="marks">The OS card, marks and value states</h2>
   <div class="dg-two">
     <div class="pg-demo dn-theme dg-demo" data-dn-theme="dark" id="osDemo"></div>
     <div class="pg-demo dn-theme dg-demo" data-dn-theme="dark" id="stateDemo"></div>
@@ -155,7 +156,7 @@
       <li>A fact with no value shows the Full states: "Doesn't apply on this system", "Not available on this machine" with the reason, "Not known yet" with what it waits on, quiet and gray; "Couldn't read" with the error, in red with the warning mark.<span class="dg-cite">machine-facts.html, "How a missing value shows", Full.</span></li>
       <li>The machine's serial number, hardware IDs, network addresses, user name and machine name never show.<span class="dg-cite">machine-facts.html, "Left out on purpose".</span></li>
       <li>This machine's icon is its system's logo, in colour, from the maker's own file (<code>icons/os/</code>): the distro's logo for a common distro, else Tux. Where the maker's terms are open (Apple, Windows) the icon set's accent mark (<code>Icons.osMac</code>, <code>osWindows</code>, <code>osLinux</code>) stands in. How the OS card shows it is 2.7.<span class="dg-cite">Tim: "I want to see the logo of the OS."; "I think showing the an ICON in denice style for each OS would be a cool example of how to highlight it."</span></li>
-      <li><b>The OS card.</b> Its own card, first in the list, above the others; OS facts only, from the fact list's "1. Operating system"; chip, memory and the machine stay on This machine's rows. <b>Compact is D:</b> the maker's logo in colour, 56, at the left; line 1 the OS and major version with the release name as a subscript (macOS 26 <sub>Tahoe</sub>); line 2 the full version (Mac: version and build; Windows: 10.0.build, with .UBR when read; Linux: VERSION; the kernel in the tooltip). 80 tall (JARVIS's <code>.compact-tile</code> 76, on the grid), radius 16, padding 8 12, the two lines (24 and 20) centred beside the logo. A common distro shows its own logo, else Tux. Apple and Windows show the accent mark while their logo terms are open (Open for Tim). Golden is the choice at the top of this page. <b>Decided by Tim, 2026-12-03.</b><span class="dg-cite">Tim: "Okay it's good have the agent give me 3 different designs for how we would show the OS pain in Compact view.  I want to see the logo of the OS.  It should probably be about the size of a Brain pain or agient pain." Tim: "I want as realistic and conssent as posible. I want larger icons, like C but without the disks and on the left side.  Make the Linux icons either the standar Linux pingquine or the one for the disto if it's one of the commen enough distros for us to have an ico for.  Make the icons in color and use the most recent icon from the manufacturor that has been published for such a purpose (there has to be one). First line like C.  but add in sub script the  OS name. Then give me the full version number of the OS on the next line.  Let me see that one.. Make that D." Tim: "why did it add a 3rd line and put back in stuff I've been trying to cut out because that's the process data not the OS?"</span></li>
+      <li><b>The OS card.</b> Its own card, first in the list, above the others; OS facts only, from the fact list's "1. Operating system"; chip, memory and the machine stay on This machine's rows. <b>Compact is D:</b> the maker's logo in colour, 56, at the left; line 1 the OS and major version with the release name as a subscript (macOS 26 <sub>Tahoe</sub>); line 2 the full version (Mac: version and build; Windows: 10.0.build, with .UBR when read; Linux: VERSION; the kernel in the tooltip). 80 tall (JARVIS's <code>.compact-tile</code> 76, on the grid), radius 16, padding 8 12, the two lines (24 and 20) centred beside the logo. A common distro shows its own logo, else Tux. Apple and Windows show the accent mark while their logo terms are open (Open for Tim). <b>Golden is A, "D, larger":</b> the same card grown; the logo 80, gap 16, padding 16; line 1 at the larger size (32), line 2 the full version (24), line 3 the kernel (24, Darwin / NT / Linux and its release); 112 tall; nothing below it. Both are one component (HeadCard) at two densities. <b>Decided by Tim, 2026-12-03.</b><span class="dg-cite">Tim: "Now I want to see 3 versions of that in Golden Right (which is the next view for Diag)." Tim: "I chose A." Tim: "Okay it's good have the agent give me 3 different designs for how we would show the OS pain in Compact view.  I want to see the logo of the OS.  It should probably be about the size of a Brain pain or agient pain." Tim: "I want as realistic and conssent as posible. I want larger icons, like C but without the disks and on the left side.  Make the Linux icons either the standar Linux pingquine or the one for the disto if it's one of the commen enough distros for us to have an ico for.  Make the icons in color and use the most recent icon from the manufacturor that has been published for such a purpose (there has to be one). First line like C.  but add in sub script the  OS name. Then give me the full version number of the OS on the next line.  Let me see that one.. Make that D." Tim: "why did it add a 3rd line and put back in stuff I've been trying to cut out because that's the process data not the OS?"</span></li>
     </ol>
     <div class="pg-table-wrap"><table><thead><tr><th>Card</th><th>Field</th><th>Shown in</th><th>Source</th><th>Known today</th></tr></thead><tbody id="fields"></tbody></table></div>
 
@@ -249,8 +250,9 @@
     <li>Recording a run in the one conversation. Suggest: one border-pill record ("4 steps · 1 failed"), as actions are.</li>
     <li>A scripted user interaction's words in the conversation. Suggest: shown as your turn, inside the run's record, so it is clear the run said them.</li>
     <li>machine-facts.html still lists "How a missing value shows" as needing your ruling; this page uses Full, as the brief says. Suggest: record Full there.</li>
-    <li>The Apple logo in D: Apple publishes no logo file for this use ("Only Apple and its authorized resellers and licensees may use the Apple Logo"). D shows the icon set's accent mark meanwhile. Suggest: keep the accent mark plus the word "macOS", which Apple's guidelines allow.</li>
-    <li>The Windows logo in D: Microsoft's 2026 guidelines require "A trademark use license" for any Windows logo, with a small-space tech-specs exception inside that licence. D shows the accent mark meanwhile. Suggest: ask Microsoft, or keep the accent mark plus the word "Windows".</li>
+    <li>The Apple logo on the OS card: Apple publishes no logo file for this use ("Only Apple and its authorized resellers and licensees may use the Apple Logo"). D shows the icon set's accent mark meanwhile. Suggest: keep the accent mark plus the word "macOS", which Apple's guidelines allow.</li>
+    <li>The Windows logo on the OS card: Microsoft's 2026 guidelines require "A trademark use license" for any Windows logo, with a small-space tech-specs exception inside that licence. D shows the accent mark meanwhile. Suggest: ask Microsoft, or keep the accent mark plus the word "Windows".</li>
+    <li>The Intel and AMD logos on the CPU card: Intel says "Third-party use of Intel logos requires a license, or written permission from Intel"; AMD's trademarks page grants no logo use. The card shows a plain processor mark meanwhile. Suggest: keep the plain mark; the maker's name is on the card in words, which both allow.</li>
     <li>The OS card's subscript: read as the release name (Tahoe, Noble Numbat, 2022 for Windows Server), since line 1 already names the OS. Suggest: confirm, or say if you meant the OS name small under the version.</li>
   </ol>
 </div>
@@ -265,61 +267,45 @@
   'use strict';
   const { h, Icons, LayoutShell } = DeniceUI, { WindowFrame, Picker } = DesignPages, P = DeniceProposed, D = DeniceDiagnostics;
 
-  // ── CHOICE: the OS card in Golden Right. Clicking a version chooses it; saved in localStorage ('denice-os-golden-v1'). ──
-  const KEY = 'denice-os-golden-v1';
-  const VERSIONS = [
-    { id: 'large', name: 'A. D, larger', what: 'D\u2019s two lines at a larger size beside an 80 logo, and a third line: the kernel. 112 tall. The fewest facts; the strongest picture.' },
-    { id: 'rows', name: 'B. D, then its facts', what: 'D\u2019s head exactly as in Compact, then the OS facts the head doesn\u2019t already say, as the same label and value rows the cards below use. A value the source didn\u2019t give shows its missing words, quiet and gray.',
-      rec: 'Why: the head is the Compact card unchanged, so it reads as the same card grown, and the rows are the cards\u2019 own rows, so it sits with the cards under it; each fact shows once.' },
-    { id: 'strip', name: 'C. D, then a fact strip', what: 'D\u2019s head exactly as in Compact, then the same facts as B side by side (up to three), a small label over each value.' },
+  // ── CHOICE: the CPU card in Compact. Clicking a design chooses it; saved in localStorage ('denice-cpu-card-v1'). ──
+  const KEY = 'denice-cpu-card-v1';
+  const DESIGNS = [
+    { id: 'chip', name: 'A. Chip first', what: 'Line 1 the chip, its maker as the subscript; line 2 cores, threads and speed. The OS card\u2019s rhythm: a name with its qualifier, then the numbers.',
+      rec: 'Why: it reads like the OS card above it (the name, then the detail), says the chip first, which is what people know, and every processor number fits on line 2.' },
+    { id: 'cores', name: 'B. Cores first', what: 'Line 1 the core count, threads and speed as the subscript; line 2 the maker and chip. For a quick "how much power" read.' },
+    { id: 'runs', name: 'C. How Denice runs', what: 'Line 1 the chip, its architecture as the subscript; line 2 how Denice runs on it (native or emulated), cores and speed.' },
   ];
-  const SYSTEMS = [['macos', 'macOS'], ['windows', 'Windows'], ['linux', 'Ubuntu'], ['tux', 'Linux, Tux']];
-  const osOf = (k) => k === 'tux' ? D.TUX : D.OS[k];
-  let ans = {}, sys = 'macos';
+  let ans = {};
   try { ans = JSON.parse(localStorage.getItem(KEY) || '{}'); } catch (e) { ans = {}; }
-  const vote = document.getElementById('goldVote'), comment = document.getElementById('goldComment'), savedEl = document.getElementById('goldSaved');
+  const vote = document.getElementById('cpuVote'), comment = document.getElementById('cpuComment'), savedEl = document.getElementById('cpuSaved');
   comment.value = ans.comment || '';
   const save = () => { ans.at = new Date().toISOString(); localStorage.setItem(KEY, JSON.stringify(ans)); savedEl.textContent = 'Saved ' + DesignPages.savedWhen(ans.at); };
   document.getElementById('osSources').innerHTML = [
-    ['Mac', D.OS.macos.source, 'Its DisplayVersion-style release name is our own table (26 is Tahoe).'],
-    ['Windows', D.OS.windows.source, 'The UBR (the fourth part of the version) and the display version (such as 21H2): not in the runner\u2019s record. Brand: the runner is Windows Server, which the fact list\u2019s "10 or 11 from the build" rule doesn\u2019t cover, so the OS\u2019s own caption is used (edition: Datacenter Azure Edition).'],
-    ['Linux', D.OS.linux.source, 'Memory: not in the runner\u2019s record. Build and edition: Ubuntu sets neither (BUILD_ID, VARIANT_ID), and the fact list has them as "rarely set", so the OS card leaves them off.'],
-    ['Linux, Tux fallback', 'The same Linux runner, drawn as if its distro had no logo of its own.', ''],
+    ['Mac', D.OS.macos.source, D.CPU.macos.source, 'Release name: our own table (26 is Tahoe). Performance and efficiency cores: doesn\u2019t apply (one kind of core).'],
+    ['Windows', D.OS.windows.source, D.CPU.windows.source, 'Physical cores: not in the runner\u2019s record (dxdiag\u2019s "4 CPUs" counts threads). The UBR (the fourth part of the version) and the display version (such as 21H2): not in the runner\u2019s record. Brand: the runner is Windows Server, which the fact list\u2019s "10 or 11 from the build" rule doesn\u2019t cover, so the OS\u2019s own caption is used (edition: Datacenter Azure Edition).'],
+    ['Linux', D.OS.linux.source, D.CPU.linux.source, 'Speed: lscpu gives no MHz line in this virtual machine (the fact list: "Often missing in virtual machines"). How Denice runs: not in the runner\u2019s record. Memory: not in the runner\u2019s record.'],
+    ['Linux, Tux fallback', 'The same Linux runner, drawn as if its distro had no logo of its own.', '', ''],
   ].map((r) => '<tr>' + r.map((x) => '<td>' + DeniceUI.esc(x) + '</td>').join('') + '</tr>').join('');
-  const GW = 1280, GH = 800, wins = [];
-  const opts = VERSIONS.map((d) => {
-    const col = h('div', { class: 'pg-demo dn-theme dg-col472', 'data-dn-theme': 'dark' }, SYSTEMS.map(([k]) => D.OsCard({ density: 'golden', version: d.id, os: osOf(k) }).el));
-    const host = h('div', { class: 'dg-fit' });
-    const pick = h('button', { type: 'button', class: 'pg-btn', 'aria-pressed': 'false', onclick: (e) => { e.stopPropagation(); choose(d.id); } });
-    const card = h('div', { class: 'pg-card dg-opt', onclick: () => choose(d.id) }, [
+  const MACHINES = [['macos', 'Tim\u2019s Mac'], ['windows', 'Windows GPU runner'], ['linux', 'Linux GPU runner']];
+  const opts = DESIGNS.map((d) => {
+    const bar = DeniceUI.Panel({ emphasis: 'soft', label: 'Right bar' });
+    bar.el.classList.add('dg-bar');
+    MACHINES.forEach(([k, who]) => bar.el.append(h('p', { class: 'dg-cap', text: who }), D.HeadCard({ head: D.osHead(D.OS[k]) }).el, D.HeadCard({ head: D.cpuHead(D.CPU[k], d.id) }).el));
+    const b = h('button', { type: 'button', class: 'pg-card dg-opt', 'aria-pressed': 'false', onclick: () => { ans.choice = ans.choice === d.id ? null : d.id; save(); mark(); } }, [
       h('h3', { html: DeniceUI.esc(d.name) + (d.rec ? '<span class="pg-rec">Recommended</span>' : '') }),
       d.rec ? h('p', { class: 'pg-soft', text: d.rec }) : null,
-      h('p', { text: d.what }),
-      h('div', { class: 'dg-opt-body' }, [col, host]),
-      h('div', { class: 'pg-tools' }, [pick, h('span', { class: 'dg-pick' })]),
+      h('div', { class: 'pg-demo dn-theme', 'data-dn-theme': 'dark' }, [bar]),
+      h('p', { text: d.what }), h('span', { class: 'dg-pick' }),
     ]);
-    vote.append(card);
-    const frame = WindowFrame(host, { width: GW, height: GH, fit: true });
-    const w = P.ProposedWindow(frame.stage, 'goldenRight', GW, GH);
-    w.showDecided({ mode: 'goldenRight', W: GW, H: GH, state: 'idle', diagnostics: true });
-    const os = D.OsCard({ density: 'golden', version: d.id });
-    const v = D.DiagnosticsView({});
-    D.place(w, v, 'display');
-    wins.push(() => v.set({ density: 'golden', lead: os.set({ os: osOf(sys) }).el, shown: ['run', 'capabilities', 'machine', 'graphics', 'sound', 'denice'], cards: D.sample('before', {}) }));
-    return [d, card, pick];
+    vote.append(b);
+    return [d, b];
   });
-  const drawWins = () => wins.forEach((f) => f());
-  Picker(document.getElementById('goldTools'), SYSTEMS, sys, (v) => { sys = v; drawWins(); }, 'System');
-  drawWins();
-  function choose(id) { ans.choice = ans.choice === id ? null : id; save(); mark(); }
-  function mark() { opts.forEach(([d, card, pick]) => { const on = ans.choice === d.id; card.dataset.picked = String(on); pick.setAttribute('aria-pressed', String(on));
-    pick.textContent = on ? 'Chosen: ' + d.name.slice(0, 1) : 'Choose ' + d.name.slice(0, 1); card.querySelector('.dg-pick').textContent = on ? 'Your choice' : ''; }); }
+  function mark() { opts.forEach(([d, b]) => { const on = ans.choice === d.id; b.setAttribute('aria-pressed', String(on)); b.querySelector('.dg-pick').textContent = on ? 'Your choice' : ''; }); }
   mark(); if (ans.at) savedEl.textContent = 'Saved ' + DesignPages.savedWhen(ans.at);
   comment.addEventListener('input', () => { ans.comment = comment.value; save(); });
-  comment.addEventListener('click', (e) => e.stopPropagation());
-  document.getElementById('goldCopy').addEventListener('click', async () => {
-    const d = VERSIONS.find((x) => x.id === ans.choice);
-    const text = 'OS card in Golden Right: ' + (d ? d.name : 'no choice yet') + (ans.comment ? '\nComment: ' + ans.comment : '');
+  document.getElementById('cpuCopy').addEventListener('click', async () => {
+    const d = DESIGNS.find((x) => x.id === ans.choice);
+    const text = 'CPU card in Compact: ' + (d ? d.name : 'no choice yet') + (ans.comment ? '\nComment: ' + ans.comment : '');
     try { await navigator.clipboard.writeText(text); savedEl.textContent = 'Copied'; } catch (e) { savedEl.textContent = 'Copy failed: ' + text; }
   });
 
@@ -340,15 +326,15 @@
   real.addEventListener('change', () => frame.setFit(!real.checked));
   const win = P.ProposedWindow(frame.stage, VIEWS[view].mode, W, H);
   const setMoment = (m) => { moment = m; momentPick.set(m); draw(); };
-  const osCard = D.OsCard({ os: D.OS.macos });
+  const osCard = D.HeadCard({ head: D.osHead(D.OS.macos) });
   const dv = D.DiagnosticsView({ onToggle: (id) => { shown = shown.includes(id) ? shown.filter((x) => x !== id) : shown.concat(id); draw(); } });
   const R = (r) => r.width + ' × ' + r.height + ' at (' + r.x + ', ' + r.y + ')';
   function draw() {
     const V = VIEWS[view];
     const g = win.showDecided({ mode: V.mode, W, H, state: 'idle', diagnostics: V.diagnostics });
     D.place(win, dv, V.where);
-    osCard.set({ density: view === 'compact' ? 'compact' : 'golden', version: 'rows' });
-    dv.set({ lead: osCard.el, density: view, shown, cards: D.sample(moment, { onStart: () => setMoment('mid'), onStop: () => setMoment('stopped') }), status: D.MOMENTS[moment].said });
+    osCard.set({ density: view === 'compact' ? 'compact' : 'golden' });
+    dv.set({ lead: [osCard.el], density: view, shown, cards: D.sample(moment, { onStart: () => setMoment('mid'), onStop: () => setMoment('stopped') }), status: D.MOMENTS[moment].said });
     const mode = LayoutShell.MODES.find((m) => m.id === V.mode).name;
     document.getElementById('where').textContent = V.name + ': ' + mode + ' at ' + W + ' × ' + H + '. Diagnostics is in the ' +
       (V.where === 'rightBar' ? 'right bar, ' + R(g.rightBar) + '; the page stays in the display.' : 'display, ' + R(g.display) + '.');
@@ -385,11 +371,12 @@
   // ── Marks and value states: the same DiagnosticsCard, drawn standalone ──
   const cap = (t) => h('p', { class: 'dg-cap', text: t });
   const osDemo = document.getElementById('osDemo');
-  osDemo.append(cap('The This machine card in Compact, on each system (real readings: see "Where the values come from"). Sample.'));
-  for (const id of Object.keys(D.OS)) {
-    const o = D.OS[id];
-    osDemo.append(h('div', { class: 'dg-col288' }, [D.DiagnosticsCard({ id: 'machine', title: 'This machine', icon: o.icon(), headline: o.headline, density: 'compact' })]));
-  }
+  // The decided OS card (spec 2.7), on each system and the Tux fallback: Compact (D) in 288, Golden (A) in 472.
+  const systems = Object.values(D.OS).concat(D.TUX);
+  osDemo.append(cap('The OS card in Compact (D), on each system and the Tux fallback. Real readings: see "Where the values come from".'),
+    h('div', { class: 'dg-col288 dg-stack' }, systems.map((o) => D.HeadCard({ head: D.osHead(o) }).el)),
+    cap('The OS card in Golden (A), at the Golden display\u2019s width (472 at 1280 \u00d7 800).'),
+    h('div', { class: 'dg-col472 dg-stack' }, systems.map((o) => D.HeadCard({ density: 'golden', head: D.osHead(o) }).el)));
   osDemo.append(cap('The logos at 16 and 24, accent.'), h('div', { class: 'dg-strip' }, [].concat(...Object.keys(D.OS).map((id) => [16, 24].map((s) =>
     h('span', { html: D.OS[id].icon().replace('<svg ', '<svg width="' + s + '" height="' + s + '" ') + D.OS[id].name + ' ' + s }))))));
   const stateDemo = document.getElementById('stateDemo');
