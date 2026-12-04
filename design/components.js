@@ -74,13 +74,16 @@
         (hearing === 'muted' || hearing === 'off' ? '<line x1="9" y1="18.5" x2="15.5" y2="24" stroke-width="2.2"/>' : ''), '0 0 24 25');
     },
     // ── Diagnostics (proposed: diagnostics.html). Same line weight and accent as the set above. ──
-    // The three systems: each one's own window, never its maker's logo. One frame (window + title bar line), one mark:
-    // macOS the three title-bar lights on the left; Windows the minimise and close marks on the right; Linux the shell prompt.
-    osMac: () => svg('<rect x="3" y="4" width="18" height="16" rx="2"/><line x1="3" y1="9" x2="21" y2="9"/>' +
-      '<g fill="currentColor" stroke="none"><circle cx="6.2" cy="6.5" r="1.1"/><circle cx="9.2" cy="6.5" r="1.1"/><circle cx="12.2" cy="6.5" r="1.1"/></g>'),
-    osWindows: () => svg('<rect x="3" y="4" width="18" height="16" rx="2"/><line x1="3" y1="9" x2="21" y2="9"/>' +
-      '<g stroke-width="1.3"><line x1="12.5" y1="6.5" x2="14.5" y2="6.5"/><path d="M16.6 5.4l2.2 2.2M18.8 5.4l-2.2 2.2"/></g>'),
-    osLinux: () => svg('<rect x="3" y="4" width="18" height="16" rx="2"/><line x1="3" y1="9" x2="21" y2="9"/><path d="M7 12l3 2.5L7 17"/><line x1="12" y1="17" x2="16" y2="17"/>'),
+    // The three systems' logos (Tim: "I want to see the logo of the OS."): Apple's apple, the Windows four panes, Linux's
+    // Tux. Drawn here as plain one-colour fills in the accent (currentColor); Tux's belly, eyes and beak are cut out in
+    // --dn-logo-cut (the ground behind the logo by default), so it reads in one colour.
+    osMac: () => svg('<g fill="currentColor" stroke="none"><path d="M15.9 12.7c0-1.6.8-2.8 2.1-3.6-.8-1.2-2-1.9-3.3-1.9-1.4 0-2.1.8-3.1.8-1 0-1.9-.8-3.2-.8C6.3 7.2 4.6 9 4.6 12c0 3.5 2.4 8.6 4.6 8.6 1 0 1.7-.7 2.9-.7 1.2 0 1.8.7 2.9.7 1.6 0 3-2.6 3.6-4.3-1.7-.7-2.7-2.1-2.7-3.6z"/>' +
+      '<path d="M12.3 6.5c-.1-1.9 1.4-3.6 3.2-3.9.2 1.9-1.4 3.7-3.2 3.9z"/></g>'),
+    osWindows: () => svg('<g fill="currentColor" stroke="none"><rect x="3" y="3" width="8.5" height="8.5" rx=".5"/><rect x="12.5" y="3" width="8.5" height="8.5" rx=".5"/>' +
+      '<rect x="3" y="12.5" width="8.5" height="8.5" rx=".5"/><rect x="12.5" y="12.5" width="8.5" height="8.5" rx=".5"/></g>'),
+    osLinux: () => svg('<g stroke="none"><path fill="currentColor" d="M12 2.2c-2.5 0-3.9 2.1-3.9 4.9 0 1.4-.6 2.4-1.5 3.8C5.4 12.6 4.6 14.6 4.6 16.6c0 2.6 3.1 4.2 7.4 4.2s7.4-1.6 7.4-4.2c0-2-.8-4-2-5.7-.9-1.4-1.5-2.4-1.5-3.8 0-2.8-1.4-4.9-3.9-4.9z"/>' +
+      '<g style="fill:var(--dn-logo-cut, var(--dn-ground))"><ellipse cx="12" cy="15.4" rx="3.9" ry="4.3"/><circle cx="10.6" cy="6.4" r="1"/><circle cx="13.4" cy="6.4" r="1"/><path d="M10.6 8.4h2.8L12 10z"/></g>' +
+      '<g fill="currentColor"><ellipse cx="8.6" cy="21.2" rx="2.4" ry="1"/><ellipse cx="15.4" cy="21.2" rx="2.4" ry="1"/></g></g>'),
     display: () => svg('<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>'),
     denice: () => svg('<circle cx="12" cy="12" r="8"/><path d="M8.5 10.5a4 4 0 0 1 3.5-3.5"/>'),
     capabilities: () => svg('<path d="M4 7.5l2 2 3.5-3.5M4 15.5l2 2 3.5-3.5"/><path d="M13 8h7M13 16h7"/>'),

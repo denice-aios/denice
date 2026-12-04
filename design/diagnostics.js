@@ -6,6 +6,7 @@
  *   KINDS                      the three step kinds; they share the one state machine and the one stage line
  *   MISSING                    the words for a fact with no value (machine-facts.html, the Full states)
  *   DiagnosticsCard(props)     ONE card, drawn at three densities: compact | golden | full
+ *   OsTile(props)              CHOICE: three designs of the This machine card in Compact (Tim chooses one)
  *   DiagnosticsView(props)     the card toggles and the cards; the one element the window moves between places
  *   runOf(steps)               a run's state, worked out from its steps' states (the run uses the same machine)
  *   sample(moment, os)         SAMPLE data: one Mac, one 4-step run, drawn at a moment (design pages only)
@@ -161,9 +162,9 @@
 
   // ─────────────────────────── SAMPLE data (design pages only) ───────────────────────────
   const OS = {   // the fact list's own examples (machine-facts.html, 1. Operating system)
-    macos: { icon: Icons.osMac, name: 'macOS', headline: 'macOS 26.1 Tahoe' },
-    windows: { icon: Icons.osWindows, name: 'Windows', headline: 'Windows 11 24H2' },
-    linux: { icon: Icons.osLinux, name: 'Linux', headline: 'Ubuntu 24.04 noble' },
+    macos: { icon: Icons.osMac, name: 'macOS', headline: 'macOS 26.1 Tahoe', version: 'macOS 26.1', release: 'Tahoe', chip: 'Apple M2 Pro', memory: '32 GB', machine: 'MacBook Pro' },
+    windows: { icon: Icons.osWindows, name: 'Windows', headline: 'Windows 11 24H2', version: 'Windows 11', release: '24H2', chip: 'Intel Core Ultra 7 155H', memory: '16 GB', machine: 'XPS 13 9340' },
+    linux: { icon: Icons.osLinux, name: 'Linux', headline: 'Ubuntu 24.04 noble', version: 'Ubuntu 24.04', release: 'noble', chip: 'AMD Ryzen 7 7840U', memory: '32 GB', machine: 'ThinkPad T14 Gen 4' },
   };
   const RUN = 'Sample run 1';
   const CAPABILITIES = [
@@ -245,6 +246,35 @@
     ];
   }
 
+  // ─────────────────────────── OsTile (CHOICE: three designs for Tim) ───────────────────────────
+  /** OsTile: the This machine card in Compact at JARVIS's compact-tile size (style.css .compact-tile: 76 tall, radius 16,
+   *  title on the top border at the right, a 60 badge column, gap 10, padding 8 12), on Denice's grid: 80 tall (76 rounded
+   *  up), radius 16, title 16 tall at 16 from the right (14 rounded up), badge column 64 (60), gap 8 (10), padding 8 12.
+   *  props: design 'badge' | 'border' | 'disc', os (an OS entry: icon, version, release, chip, memory, machine).
+   *   badge:  JARVIS's layout. "THIS MACHINE" on the border; the logo in the badge column; the OS, then chip and memory.
+   *   border: the OS rides the border as the title; a bigger logo; the chip, then memory and the machine.
+   *   disc:   no border title; the OS large on the left; the logo in an accent disc on the right. */
+  function OsTile(props) {
+    const el = h('section', { class: 'dn-dg-os' });
+    const c = { props: Object.assign({ design: 'badge', os: OS.macos }, props) };
+    c.set = (p) => {
+      Object.assign(c.props, p);
+      const { design, os } = c.props, d = ' \u00b7 ';
+      const lines = { badge: [os.version + d + os.release, os.chip + d + os.memory, 'This machine'],
+        border: [os.chip, os.memory + d + os.machine, os.version + ' ' + os.release],
+        disc: [os.version, os.release + d + os.chip + d + os.memory, ''] }[design];
+      el.dataset.design = design;
+      el.setAttribute('aria-label', 'This machine: ' + os.version + ' ' + os.release + ', ' + os.chip + ', ' + os.memory);
+      el.replaceChildren(
+        lines[2] ? h('span', { class: 'dn-dg-os-title', 'aria-hidden': 'true', text: lines[2] }) : '',
+        h('span', { class: 'dn-dg-os-logo', role: 'img', 'aria-label': os.name, html: os.icon() }),
+        h('span', { class: 'dn-dg-os-text' }, [h('b', { text: lines[0] }), h('span', { text: lines[1] })]));
+      return c;
+    };
+    c.el = el; c.set({});
+    return c;
+  }
+
   /** DESIGN PAGES ONLY: put the one view where the window shows Diagnostics: the display's empty slot (Golden, Full) or
    *  the right bar (Compact). The view element moves; it is never copied. */
   function place(win, view, where) {
@@ -252,5 +282,5 @@
     if (view.el.parentNode !== into) into.append(view.el);
   }
 
-  window.DeniceDiagnostics = { STEP_STATES, TRANSITIONS, KINDS, MISSING, MOMENTS, STEPS, CAPABILITIES, OS, RUN, runOf, stateOf, DiagnosticsCard, DiagnosticsView, sample, place };
+  window.DeniceDiagnostics = { STEP_STATES, TRANSITIONS, KINDS, MISSING, MOMENTS, STEPS, CAPABILITIES, OS, RUN, runOf, stateOf, DiagnosticsCard, DiagnosticsView, OsTile, sample, place };
 })();

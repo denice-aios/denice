@@ -75,3 +75,28 @@
 .dn-dg-card[data-density="golden"] .dn-dg-value > span:last-child, .dn-dg-card[data-density="golden"] .dn-dg-sub,
 .dn-dg-card[data-density="golden"] .dn-dg-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .dn-dg-card[data-density="golden"] .dn-dg-value > span:last-child { min-width: 0; }
+
+/* ── OsTile: CHOICE, three designs of the This machine card in Compact (diagnostics.html, top) ──
+   JARVIS .compact-tile on the 8-point grid: 76 -> 80 tall, title right 14 -> 16, badge 60 -> 64, gap 10 -> 8,
+   margin 14 -> 16; radius 16, padding 8 12 and the 10pt uppercase title kept. */
+.dn-dg-os { position: relative; height: 80px; margin: var(--dn-space-4) 0 0; padding: var(--dn-space-2) var(--dn-space-3);
+  display: grid; grid-template-columns: 64px minmax(0, 1fr); align-items: center; column-gap: var(--dn-space-2);
+  border: 1px solid var(--dn-divider); border-radius: 16px; font-family: var(--dn-font); color: var(--dn-text); }
+.dn-dg-os-title { position: absolute; top: -8px; right: var(--dn-space-4); max-width: calc(100% - 32px); height: 16px; padding: 0 var(--dn-space-2);
+  display: flex; align-items: center; background: var(--dn-ground); font-size: var(--dn-text-xs); line-height: 16px; font-weight: 600;
+  letter-spacing: .04em; text-transform: uppercase; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dn-dg-os-logo { display: flex; align-items: center; justify-content: center; color: var(--dn-accent); }
+.dn-dg-os-logo svg { width: 40px; height: 40px; display: block; }
+.dn-dg-os-text { min-width: 0; display: flex; flex-direction: column; }
+.dn-dg-os-text > * { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dn-dg-os-text b { font-size: var(--dn-text-l); line-height: 20px; font-weight: 600; }
+.dn-dg-os-text span { font-size: var(--dn-text-m); line-height: 20px; color: var(--dn-secondary); }
+/* border: the OS on the border, at the left; a bigger logo with no column */
+.dn-dg-os[data-design="border"] .dn-dg-os-title { right: auto; left: var(--dn-space-4); }
+.dn-dg-os[data-design="border"] .dn-dg-os-logo svg { width: 56px; height: 56px; }
+/* disc: no title; text first, the logo on an accent disc at the right */
+.dn-dg-os[data-design="disc"] { grid-template-columns: minmax(0, 1fr) 56px; }
+.dn-dg-os[data-design="disc"] .dn-dg-os-logo { order: 2; width: 56px; height: 56px; border-radius: 50%; background: var(--dn-accent);
+  color: var(--dn-ground); --dn-logo-cut: var(--dn-accent); }
+.dn-dg-os[data-design="disc"] .dn-dg-os-logo svg { width: 32px; height: 32px; }
+.dn-dg-os[data-design="disc"] .dn-dg-os-text b { font-size: var(--dn-text-xl); line-height: 24px; }
