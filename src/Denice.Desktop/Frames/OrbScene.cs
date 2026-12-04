@@ -8,7 +8,7 @@ namespace Denice.Desktop.Frames;
 /// The Denice orb on the window's GPU, drawn into the orb slot in the scene every desktop presents: the window's content in
 /// points, which the page covers one CSS pixel to one point. It is the approved orb (denice-orb.js), ported from JARVIS's
 /// orb with its numbers: the sphere (2,000 drifting particles), its filaments (the lines joining near particles, the
-/// sphere's material), its crust (2,600 points on a thin shell, joined to their nearest neighbours, brighter at the rim)
+/// sphere's material), its crust (2,600 points on a thin shell, every second one joined to each of its two nearest neighbours, brighter at the rim)
 /// and its core, whose activity is its mode: the living core, or the Adaptive AI Enterprise mark (<see cref="OrbMark"/>).
 /// Each frame shows an <see cref="OrbLook"/>. Its seeded start and jitter make every orb the same orb. It also holds the
 /// one mapping from a window's own input units to the scene. Its square sprite lives on the window's GPU context: the
@@ -86,6 +86,12 @@ internal sealed class OrbScene : IDisposable
         Seed(random);
         _crustLinks = LinkCrust();
     }
+
+    /// <summary>Gets the crust's points: x, y and z for each, in the orb's units.</summary>
+    internal ReadOnlySpan<double> CrustPoints => _crust;
+
+    /// <summary>Gets the crust's links: pairs of crust point indexes, each line drawn from the first to the second.</summary>
+    internal ReadOnlySpan<int> CrustLinks => _crustLinks;
 
     /// <inheritdoc />
     public void Dispose() => _sprite.Dispose();
@@ -253,7 +259,7 @@ internal sealed class OrbScene : IDisposable
         }
     }
 
-    /// <summary>Joins every second crust point to its two nearest neighbours, once.</summary>
+    /// <summary>Joins every second crust point to each of its two nearest neighbours, once: pairs of (point, neighbour).</summary>
     private int[] LinkCrust()
     {
         var links = new int[CrustCount * 2];
@@ -285,8 +291,12 @@ internal sealed class OrbScene : IDisposable
                 }
             }
 
-            links[index * 2] = nearest;
-            links[(index * 2) + 1] = second;
+            // denice-orb.js: links.push(i, a, i, b), two pairs that each start at this point; the index steps by two, so its
+            // four slots never meet the next point's.
+            links[index * 2] = index;
+            links[(index * 2) + 1] = nearest;
+            links[(index * 2) + 2] = index;
+            links[(index * 2) + 3] = second;
         }
 
         return links;

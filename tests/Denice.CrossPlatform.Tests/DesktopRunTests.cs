@@ -451,6 +451,36 @@ public sealed class DesktopRunTests : IDisposable
         unavailable.Should().Throw<InvalidOperationException>().WithMessage("Cannot allocate the orb's sprite on the GPU.");
     }
 
+    [Fact]
+    public void EveryCrustLinkJoinsAnEvenCrustPointToOneOfItsTwoNearestNeighbours()
+    {
+        using OrbScene scene = OrbScene.Create((width, height) => SKSurface.Create(new SKImageInfo(width, height, SKColorType.Bgra8888, SKAlphaType.Premul)));
+        double[] points = scene.CrustPoints.ToArray();
+        int[] links = scene.CrustLinks.ToArray();
+        int count = points.Length / 3;
+
+        links.Should().HaveCount(count * 2, "every second point has two links, each a pair of indexes");
+        for (int index = 0; index < count; index += 2)
+        {
+            int from = index;
+            int[] nearestTwo = Enumerable.Range(0, count)
+                .Where(other => other != from)
+                .OrderBy(other => DistanceSquared(points, from, other))
+                .Take(2)
+                .ToArray();
+            int[] expected = [from, nearestTwo[0], from, nearestTwo[1]];
+            links.AsSpan(index * 2, 4).ToArray().Should().Equal(expected, "crust point {0} is joined to each of its two nearest neighbours (denice-orb.js links.push(i, a, i, b))", from);
+        }
+    }
+
+    private static double DistanceSquared(double[] points, int first, int second)
+    {
+        double dx = points[first * 3] - points[second * 3];
+        double dy = points[(first * 3) + 1] - points[(second * 3) + 1];
+        double dz = points[(first * 3) + 2] - points[(second * 3) + 2];
+        return (dx * dx) + (dy * dy) + (dz * dz);
+    }
+
     private void CloseWindowAfter(TimeSpan open)
     {
         long started = _clock.GetTimestamp();
