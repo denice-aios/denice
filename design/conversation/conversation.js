@@ -5,7 +5,7 @@
  *   PIcons.conversation, PIcons.stop        proposed icons (the first is JARVIS's Conversation tab icon)
  *   speechView(input)                       proposed ONE state table: state -> every part's props (JARVIS controlState.ts)
  *   StatusChip(props)                       proposed component: what Denice is doing, on the transcript's border
- *   ProposedSpeechRegion(props)             the decided SpeechRegion (136pt closed: the 112pt live window, voice row on its border). Its
+ *   SpeechRegion(props)                     the decided speech region (136pt closed: the 112pt live window, voice row on its border). Its
  *                                           conversation part (chip, Transcript, Jump, message input) is ONE element,
  *                                           moved between the speech region and the display, never copied.
  *   conversationGeometry(mode, W, H, open)  proposed LayoutShell.compute input `conversation`: where things go when
@@ -18,9 +18,9 @@
  *   PIcons.showDisplay, PIcons.layouts, PIcons.bringBack   proposed icons for the controls row and the edge tab
  *   LayoutMenu(props)                       proposed component: the short list of the six layouts (layout button)
  *   EdgeTab(props)                          proposed component: the thin tab at the right edge while the display is away
- *   ProposedWindow(host, mode, W, H)        the one design-pages window: LayoutShell + ProposedSpeechRegion, drawn from
+ *   ProposedWindow(host, mode, W, H)        the one design-pages window: LayoutShell + SpeechRegion, drawn from
  *                                           one spec (moved here from conversation.html so every page uses one copy)
- *   Proposed SpeechRegion props: messageInput 'always', names 'never'|'open'|'always', box (closed box height),
+ *   SpeechRegion props: messageInput 'always', names 'never'|'open'|'always', box (closed box height),
  *     squeeze (narrow meter below 288), loadEarlier, thinking, groupGap; proposed LayoutShell inputs: extra controls in
  *     the controls row, the edge tab, a region under the orb, the orb over the display (all DESIGN PAGES ONLY placement).
  * Sample text is labelled "Sample". */
@@ -207,7 +207,7 @@
   }
 
   // ── The decided SpeechRegion (closed: the 112pt live window with the voice row on its bottom border, 136pt) ──
-  /** ProposedSpeechRegion. props: transcript (Transcript props), view (speechView output), open bool (the full
+  /** SpeechRegion. props: transcript (Transcript props), view (speechView output), open bool (the full
    *  conversation is in the display), look 'bubbles'|'lines'|'sides', messageInput bool (decided: a box in the open conversation;
    *  shown only while open), input (TextField props), following bool (false = the user scrolled back: "Jump to
    *  latest" shows), onToggle, onStop, onJump.
@@ -219,7 +219,7 @@
    *  transcript box height, px; default the 96 token), squeeze (the meter narrows so the row fits 256), loadEarlier
    *  (a "Load earlier" pill at the top of the open log), thinking (three-dot bubble), groupGap (ms; 0 = by speaker),
    *  toggleDisabled (null, or the reason the conversation button is greyed: it becomes the button's label). */
-  function ProposedSpeechRegion(props) {
+  function SpeechRegion(props) {
     const p = Object.assign({ transcript: {}, view: speechView({ activity: 'idle', mic: 'listening', voiceOut: 'on' }), open: false,
       look: 'bubbles', messageInput: false, input: {}, following: true, onToggle: null, onStop: null, onJump: null,
       names: 'open', box: 0, squeeze: false, loadEarlier: false, thinking: false, groupGap: 0, onEarlier: null, toggleDisabled: null,
@@ -393,7 +393,7 @@
    *  page draws through draw() (the conversation page's states) or show(spec) (the Choices page), so the placement
    *  code exists once. The add-ons (extra controls, layout menu, edge tab, a region under the orb, a second live
    *  region) are each made once per window and only shown or hidden.
-   *  spec: { mode, W, H, state (a STATES id or a state object), open, look, region (extra ProposedSpeechRegion props),
+   *  spec: { mode, W, H, state (a STATES id or a state object), open, look, region (extra SpeechRegion props),
    *          transcript (extra Transcript props), extra, keepLive, fromNone, diagnostics, showDisplayButton, layoutButton,
    *          menu (LayoutMenu props), edgeTab, underOrb ('subtitles' | null), orbOver, tokens, theme, pageTheme, page,
    *          dictation {dictation, interim, draft}, scrollTop, integrated } */
@@ -401,7 +401,7 @@
     const s = LayoutShell.mount(host, { mode, width: W, height: H, labels: false });
     s.el.dataset.dnTheme = 'dark';
     const browser = window.DesignPages ? window.DesignPages.SampleBrowser(s.parts.display) : null;
-    const r = ProposedSpeechRegion({});
+    const r = SpeechRegion({});
     const w = { s, r, mode, W, H, g: null, browser };
     const controls = s.el.querySelector('[data-region="controls"]');
     const add = {};
@@ -430,7 +430,7 @@
       if (sp.scrollTop) r.transcript.el.querySelector('.dn-transcript-scroll').scrollTop = 0;
       // Second live region: the full conversation in the display while the four lines also stay (option "It stays too").
       if (g.keepLive) {
-        if (!add.live) add.live = ProposedSpeechRegion({});
+        if (!add.live) add.live = SpeechRegion({});
         add.live.set(Object.assign(stateProps(st, { open: true, look: sp.look }), reg, { open: true }));
         moveConvo(s, add.live, true);
         settleScroll(add.live, st);
@@ -567,7 +567,7 @@
     else follow(sc);
   }
 
-  window.DeniceProposed = { PIcons, speechView, StatusChip, ProposedSpeechRegion, conversationGeometry, resizeSpeech, placeConversation,
+  window.DeniceProposed = { PIcons, speechView, StatusChip, SpeechRegion, conversationGeometry, resizeSpeech, placeConversation,
     moveConvo, applyLook, follow, DISPLAY_MODE_FROM_NONE, STATES, stateProps, settleScroll, S, at, U, D, A, st, LayoutMenu, EdgeTab, ProposedWindow,
     withTokens, Expander, DECIDED };
 })();

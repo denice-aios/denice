@@ -26,7 +26,7 @@
   --dn-p-log-pad-y: 8px; --dn-p-log-pad-x: 12px;
 }
 
-/* ── Proposed SpeechRegion layout (closed = 96 + 8 + 24 = 128, as today) ── */
+/* ── SpeechRegion layout (closed = 96 + 8 + 24 = 128, as today) ── */
 .dn-p-speech { height: 100%; display: flex; flex-direction: column; gap: var(--dn-speech-gap); }
 .dn-p-twrap { position: relative; flex: none; }
 .dn-p-row { flex: none; display: flex; align-items: center; gap: var(--dn-space-2); height: var(--dn-size-small); }
