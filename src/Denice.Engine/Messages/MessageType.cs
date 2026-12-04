@@ -17,7 +17,11 @@ namespace Denice.Engine.Messages;
 /// </summary>
 public abstract class MessageType
 {
-    private static readonly JsonSchemaExporterOptions SchemaOptions = new() { TreatNullObliviousAsNonNullable = true };
+    private static readonly JsonSchemaExporterOptions SchemaOptions = new()
+    {
+        TreatNullObliviousAsNonNullable = true,
+        TransformSchemaNode = StrictEnumSchema.ListNames,
+    };
 
     /// <summary>Initializes a new instance of the <see cref="MessageType"/> class.</summary>
     /// <param name="name">The name.</param>
