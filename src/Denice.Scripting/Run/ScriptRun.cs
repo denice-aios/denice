@@ -30,7 +30,6 @@ internal sealed class ScriptRun
     private StepState _state = StepState.Waiting;
     private string _stage = NotStarted;
     private string? _reason;
-    private int _lastStarted = -1;
     private bool _ending;
 
     /// <summary>Initializes a new instance of the <see cref="ScriptRun"/> class: every step Waiting.</summary>
@@ -59,7 +58,7 @@ internal sealed class ScriptRun
 
     /// <summary>
     /// Starts a step: it is Running with its stage. A step that already ran (a loop's next turn) starts as a new record,
-    /// listed after the step that started last.
+    /// listed after every record that has started or been skipped, so the list reads in the order things happened.
     /// </summary>
     /// <param name="plan">The step.</param>
     /// <exception cref="OperationCanceledException">The run was stopped; the step stays Waiting.</exception>
@@ -70,11 +69,10 @@ internal sealed class ScriptRun
         if (record.State != StepState.Waiting)
         {
             record = new StepRecord(plan, record.Turn + 1);
-            _records.Insert(_lastStarted + 1, record);
+            _records.Insert(_records.FindLastIndex(done => done.State != StepState.Waiting) + 1, record);
             _current[plan] = record;
         }
 
-        _lastStarted = _records.IndexOf(record);
         record.Move(StepState.Running, plan.Words.Stage, reason: null);
         _stage = plan.Words.Stage;
         Publish();
