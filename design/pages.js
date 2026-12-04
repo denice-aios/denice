@@ -11,6 +11,7 @@
     ['diagnostics.html', 'Diagnostics'],
     ['machine-facts.html', 'Machine facts'],
     ['orb-startup.html', 'Orb startup'],
+    ['script-language.html', 'Script language'],
   ];
   const root = new URL('.', document.currentScript.src);
   const here = location.href.split(/[?#]/)[0];
