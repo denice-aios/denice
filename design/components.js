@@ -475,15 +475,10 @@
     if (o.actions) recordActions(ps, turns, o);
     follow(sc);
   }
-  // ── Proposed: recorded actions (Choices 2). Everything Denice does is a turn in the one conversation (who 'action'),
-  //    so it is recorded even when it is shown small. `actions` picks how the record looks:
-  //    'each'   every action is its own light-grey line; it expands to its detail;
-  //    'task'   one grey summary line per task (the actions in a row with the same `task`); it expands to the steps;
-  //    'border' the actions fold into the bottom border of the bubble they belong to: the turn named by the first
-  //             action's `attach` (a turn id), else the Denice bubble before them; a host with no words of its own
-  //             (text '') is a slim record bubble that holds only the pill;
-  //    'gutter' only a thin grey mark at the log's left edge, one dot per action; it expands to the steps.
-  //    expanded: drawn open. A failed action (error) is red in every look. ──
+  // ── Recorded actions (decided: the border pill). Everything Denice does is a turn in the one conversation (who
+  //    'action'). actions 'border': the actions fold into the bottom border of the bubble they belong to: the turn named
+  //    by the first action's `attach` (a turn id), else the Denice bubble before them; a host with no words of its own
+  //    (text '') is a slim record bubble that holds only the pill. expanded: drawn open. A failed action is red. ──
   const CHEVRON = '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M9 6l6 6-6 6"/></svg>';
   /** Expander: a head that opens and closes a body (aria-expanded). One part for every expandable record. */
   function Expander(head, body, open, cls) {
@@ -504,16 +499,7 @@
       else groups.push({ start: i, end: i, ps: [p], turns: [t] });
     });
     groups.forEach((g) => {
-      const first = g.ps[0];
-      const clear = (keep) => g.ps.forEach((p) => { if (p !== keep) p.remove(); });
-      if (o.actions === 'each') {
-        g.ps.forEach((p, k) => { const t = g.turns[k]; p.dataset.rec = 'line'; p.classList.toggle('is-error', !!t.error);
-          p.replaceChildren(Expander([h('span', { text: t.text })], [h('span', { class: 'dn-p-step-detail', text: t.detail || '' })], o.expanded)); });
-      } else if (o.actions === 'task') {
-        first.dataset.rec = 'line'; first.classList.toggle('is-error', g.turns.some((t) => t.error));
-        first.replaceChildren(Expander([h('span', { text: g.turns[0].task || g.turns[0].text })].concat(countText(g.turns)), g.turns.map(stepLine), o.expanded));
-        clear(first);
-      } else if (o.actions === 'border') {
+      if (o.actions === 'border') {
         let k = g.turns[0].attach != null ? turns.findIndex((t) => t.id === g.turns[0].attach) : g.start - 1;
         if (g.turns[0].attach == null) {
           while (k >= 0 && turns[k].who !== 'denice') k--;
@@ -524,12 +510,7 @@
           const one = g.turns.length === 1 ? g.turns[0] : null;
           host.append(Expander(one ? [h('span', { class: one.error ? 'is-error' : '', text: one.text })] : countText(g.turns),
             one ? [h('span', { class: 'dn-p-step-detail', text: one.detail || '' })] : g.turns.map(stepLine), o.expanded, 'dn-p-x-border')); }
-        clear(null);
-      } else if (o.actions === 'gutter') {
-        first.dataset.rec = 'gutter';
-        const dots = h('span', { class: 'dn-p-dots' }, g.turns.map((t) => h('i', { class: t.error ? 'is-error' : '' })));
-        first.replaceChildren(Expander([dots], g.turns.map(stepLine), o.expanded, 'dn-p-x-gutter'));
-        clear(first);
+        g.ps.forEach((p) => p.remove());
       }
     });
   }

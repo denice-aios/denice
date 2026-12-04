@@ -170,21 +170,6 @@
 .dn-reduce-motion .dn-p-light i { animation: none !important; }
 .dn-reduce-motion .dn-p-convo { transition: none !important; }
 
-/* ── Storyboard page only (not Denice) ── */
-.cv-cells { display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-start; }
-.cv-cell { min-width: 0; max-width: 100%; }
-.cv-cell .pg-demo { padding: 24px 16px 16px; overflow: auto; max-width: 100%; }
-.cv-cap { font-size: 12.5px; margin: 0 0 6px; color: var(--pg-soft); font-variant-numeric: tabular-nums; }
-.cv-cap b { color: CanvasText; }
-.cv-fieldnote { font-size: 11px; color: #a7b5c6; margin: 6px 0 0; }
-.cv-proposed { display: inline-block; font-size: 11px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: #fff;
-  background: #7c3aed; border-radius: 4px; padding: 1px 6px; margin-left: 8px; vertical-align: 2px; }
-.cv-windows { display: flex; flex-direction: column; gap: 24px; }
-.cv-pair { display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-start; }
-.cv-win { position: relative; border-radius: 8px; overflow: hidden; border: 1px solid #2b3647; }
-.cv-state { border-top: 1px solid var(--pg-edge); padding-top: 8px; margin-top: 32px; }
-.cv-state h3 { margin-top: 8px; }
-
 /* ── Integrated parts and the border-pill record (decided: the style guide's border labels) ──
    "Integrated" (Tim): "we put it in the border area so that it takes up less space but visually is tied to what it is
    connected to." One pill look for everything that sits on a border: the status label (top of the conversation), the
@@ -205,7 +190,7 @@
 .dn-p-twrap[data-integrated="true"] .dn-transcript[data-look="sides"] .dn-transcript-scroll { height: calc(var(--dn-p-closed-box) - 2 * var(--dn-p-log-pad-y) - var(--dn-size-small) / 2); }
 /* name and time in the bubble's top border */
 .dn-transcript[data-look="bubbles"] .dn-turn:has(> .dn-p-meta-in) { position: relative; margin-top: calc(var(--dn-p-turn-gap) + 8px); padding-top: calc(var(--dn-p-pad-y) + 4px); }
-.dn-p-meta-in { position: absolute; top: -8px; left: var(--dn-p-pad-x); height: 16px; margin: 0; padding: 0 var(--dn-space-2); align-items: center; font-size: 11px; line-height: 14px; }
+.dn-p-meta-in { position: absolute; top: -8px; left: var(--dn-p-pad-x); height: 16px; margin: 0; padding: 0 var(--dn-space-2); align-items: center; font-size: var(--dn-text-s); line-height: 14px; }
 .dn-p-meta-in[data-who="user"] { left: auto; right: var(--dn-p-pad-x); }
 
 /* recorded actions: light grey, expandable; a failed one is red */
@@ -227,14 +212,6 @@
 .dn-transcript[data-look="bubbles"] .dn-turn.has-rec { position: relative; padding-bottom: calc(var(--dn-p-pad-y) + 8px); margin-bottom: 8px; }
 .dn-p-x-border > .dn-p-x-head { position: absolute; left: var(--dn-p-pad-x); bottom: -10px; width: auto; min-height: 0; height: 20px; padding: 0 var(--dn-space-2) 0 var(--dn-space-1); }
 .dn-p-x-border > .dn-p-x-body { padding: var(--dn-space-2) 0 var(--dn-space-1); margin-top: var(--dn-space-2); border-top: 1px solid rgba(var(--dn-accent-rgb), .18); }
-/* a thin mark in the log's left edge */
-.dn-turn[data-rec="gutter"] { margin-left: calc(-1 * var(--dn-p-log-pad-x) + 2px); }
-.dn-p-x-gutter > .dn-p-x-head { width: auto; background: none; padding: 0; min-height: 0; gap: var(--dn-space-1); border-left: 2px solid color-mix(in srgb, var(--dn-text) 22%, transparent); border-radius: 0; padding-left: var(--dn-space-1); }
-.dn-p-x-gutter > .dn-p-x-head svg { width: 10px; height: 10px; }
-.dn-p-dots { display: inline-flex; gap: 3px; align-items: center; }
-.dn-p-dots i { width: 6px; height: 6px; border-radius: 50%; background: color-mix(in srgb, var(--dn-text) 35%, transparent); }
-.dn-p-dots i.is-error { background: var(--dn-error); }
-.dn-p-x-gutter > .dn-p-x-body { border-left: 2px solid color-mix(in srgb, var(--dn-text) 22%, transparent); padding-left: var(--dn-space-3); }
 /* the newest turns stay at the bottom of the open log, also when the first bubble carries its name in its border */
 .dn-p-convo[data-open="true"] .dn-transcript-scroll > .dn-turn:first-child:has(> .dn-p-meta-in) { margin-top: auto; }
 /* the pill on a "You" bubble sits at its right (the speaker's side); a record bubble with no words is slim and holds only the pill */
