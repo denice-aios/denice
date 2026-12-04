@@ -14,7 +14,11 @@
 # get's a different istruciton."). Run as `denice gui --record <mp4> --diagnostics-script <script>`, so the script's end
 # stops the recording and closes Denice. Passes when Denice exits 0, the MP4 is over 1 KB, the start's timeline has
 # first-frame, ready and show-finished, the run Passed and every step Passed. The .txt is written whether it passes or not.
-# Environment: DENICE_DIAGNOSTICS_TIMEOUT (seconds, default 180).
+# A run that does not end in time is stopped with everything it started: the loader runs the version (the host and .NET)
+# as its child, so Denice gets its own process group (job control) and the whole group is stopped, TERM and then KILL
+# after DENICE_DIAGNOSTICS_GRACE seconds; on Windows taskkill ends the loader's process tree.
+# Environment: DENICE_DIAGNOSTICS_TIMEOUT (seconds, default 180), DENICE_DIAGNOSTICS_GRACE (seconds, default 10),
+# GITHUB_SHA (the commit the .txt names; otherwise git names HEAD, and the step fails when it cannot).
 set -euo pipefail
 
 [ $# -eq 3 ] || { echo "usage: $0 <install-layout> <rid> <out-dir>" >&2; exit 2; }
@@ -24,6 +28,9 @@ mkdir -p "$3"
 OUT="$(cd "$3" && pwd)"
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 TIMEOUT="${DENICE_DIAGNOSTICS_TIMEOUT:-180}"
+GRACE="${DENICE_DIAGNOSTICS_GRACE:-10}"
+COMMIT="${GITHUB_SHA:-}"
+[ -n "$COMMIT" ] || COMMIT="$(git -C "$REPO_ROOT" rev-parse HEAD)"
 
 case "$RID" in
   osx-*) OS=macos; LOADER="$LAYOUT/Denice.app/Contents/MacOS/denice" ;;
@@ -53,21 +60,58 @@ fi
 # Git Bash on Windows: the loader takes Windows paths.
 native() { if command -v cygpath > /dev/null; then cygpath -w "$1"; else printf '%s' "$1"; fi; }
 
+# Signals Denice's whole process group (its leader is the loader), noting a group that has already gone.
+signal_group() {
+  if kill -0 -- "-$pid" 2> /dev/null && kill "-$1" -- "-$pid" 2> /dev/null; then
+    echo "run-diagnostics: sent $1 to Denice's process group $pid" >> "$LOG"
+  else
+    echo "run-diagnostics: Denice's process group $pid had already ended before $1" >> "$LOG"
+  fi
+}
+
+# Stops Denice and every process it started: the loader, the host and .NET.
+stop_denice() {
+  if [ "$OS" = windows ]; then
+    # Git Bash: the loader's Windows process id; taskkill /T ends the tree under it.
+    if [ ! -r "/proc/$pid/winpid" ]; then
+      echo "run-diagnostics: the loader had already ended before taskkill" >> "$LOG"
+    elif ! taskkill //T //F //PID "$(cat "/proc/$pid/winpid")" >> "$LOG" 2>&1; then
+      echo "run-diagnostics: taskkill could not end the loader's process tree" >> "$LOG"
+    else
+      echo "run-diagnostics: taskkill ended the loader's process tree" >> "$LOG"
+    fi
+    return
+  fi
+  signal_group TERM
+  waited=0
+  while [ "$waited" -lt "$GRACE" ] && kill -0 -- "-$pid" 2> /dev/null; do
+    sleep 1
+    waited=$(( waited + 1 ))
+  done
+  signal_group KILL
+}
+
+# Job control: the background job below is its own process group, whose id is the loader's pid.
+set -m
 started="$(date +%s)"
+killed=""
 HOME="$HOME_DIR" LOCALAPPDATA="$(native "$HOME_DIR")" \
-  "$LOADER" gui --record "$(native "$VIDEO")" --diagnostics-script "$(native "$SCRIPT")" > "$LOG" 2>&1 &
+  "$LOADER" gui --record "$(native "$VIDEO")" --diagnostics-script "$(native "$SCRIPT")" < /dev/null > "$LOG" 2>&1 &
 pid=$!
 while kill -0 "$pid" 2> /dev/null; do
   if [ $(( $(date +%s) - started )) -ge "$TIMEOUT" ]; then
-    echo "run-diagnostics: Denice did not end within $TIMEOUT seconds; stopping it" >> "$LOG"
-    kill "$pid" 2> /dev/null || :
+    killed="Denice did not end within $TIMEOUT seconds; the run stopped Denice and every process it started"
+    echo "run-diagnostics: $killed" >> "$LOG"
+    stop_denice
     break
   fi
   sleep 1
 done
 if wait "$pid"; then exit_code=0; else exit_code=$?; fi
+set +m
 
 problems=()
+[ -z "$killed" ] || problems+=("$killed")
 [ "$exit_code" -eq 0 ] || problems+=("Denice exited $exit_code")
 size=0
 [ -f "$VIDEO" ] && size="$(wc -c < "$VIDEO" | tr -d ' ')"
@@ -76,18 +120,20 @@ for event in first-frame ready show-finished; do
   grep -q "^startup event=$event ms=" "$LOG" || problems+=("the start has no $event")
 done
 grep -q '^diagnostics run state=Passed ' "$LOG" || problems+=("the run did not pass")
-steps="$(grep -c '^diagnostics step ' "$LOG" || :)"
-[ "${steps:-0}" -gt 0 ] || problems+=("the run lists no steps")
-if grep '^diagnostics step ' "$LOG" | grep -qv ' state=Passed '; then problems+=("a step did not pass"); fi
+steps="$(awk '/^diagnostics step / { n++ } END { print n + 0 }' "$LOG")"
+[ "$steps" -gt 0 ] || problems+=("the run lists no steps")
+failed_steps="$(awk '/^diagnostics step / && !/ state=Passed / { n++ } END { print n + 0 }' "$LOG")"
+[ "$failed_steps" -eq 0 ] || problems+=("$failed_steps step(s) did not pass")
 
 {
   echo "Denice diagnostics on $OS ($RID)"
   echo "script: diagnostics/$NAME"
-  echo "commit: $(git -C "$REPO_ROOT" rev-parse HEAD 2> /dev/null || echo unknown)"
+  echo "commit: $COMMIT"
   echo "exit: $exit_code"
+  [ -z "$killed" ] || echo "killed: $killed"
   echo "recording: diagnostics-$OS.mp4, $size bytes"
-  grep -E '^(startup event=|diagnostics (run|step) )' "$LOG" || :
-  grep -E '^DENICE (diagnostics|recording|audio|could)' "$LOG" || :
+  awk '/^(startup event=|diagnostics (run|step) )/' "$LOG"
+  awk '/^DENICE (diagnostics|recording|audio|could)/' "$LOG"
   if [ ${#problems[@]} -eq 0 ]; then
     echo "RESULT: PASS"
   else
