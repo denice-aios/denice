@@ -318,7 +318,7 @@
   border-bottom: 1px solid color-mix(in srgb, CanvasText 14%, transparent); background: color-mix(in srgb, Canvas 70%, transparent);
 }
 .dn-display-view { position: relative; flex: 1; min-height: 0; overflow: hidden; }
-.dn-display-empty { flex: 1; }
+.dn-display-empty { flex: 1; position: relative; min-height: 0; }   /* the slot the Diagnostics view fills (diagnostics.html) */
 /* Sample page drawn in the view slot by the design pages only. In the app the host draws the tab here. */
 .dn-sample-page { position: absolute; inset: 0; padding: var(--dn-space-4); overflow: hidden; color: CanvasText;
   transition: transform var(--dn-motion-page) var(--dn-ease-standard), opacity var(--dn-motion-page); }
