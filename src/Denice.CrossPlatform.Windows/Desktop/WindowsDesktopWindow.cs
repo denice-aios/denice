@@ -70,6 +70,13 @@ internal sealed class WindowsDesktopWindow : IDesktopWindow
     public IDisposable BeginIteration() => NoIterationScope.Instance;
 
     /// <inheritdoc />
+    public IDisposable UseGpu()
+    {
+        _context.MakeCurrent();
+        return new GpuScope(_context.ReleaseCurrent);
+    }
+
+    /// <inheritdoc />
     public void PumpEvents(IPlatformBrowser browser)
     {
         _window.AttachBrowser(browser);
@@ -93,7 +100,7 @@ internal sealed class WindowsDesktopWindow : IDesktopWindow
     /// <inheritdoc />
     public void Present(double seconds, in SceneLayout layout)
     {
-        SKSizeI size = PixelSize;
+        SKSizeI size = layout.PixelSize;
         _context.MakeCurrent();
         using (SKSurface target = _context.CreatePresentationTarget(size.Width, size.Height))
         {

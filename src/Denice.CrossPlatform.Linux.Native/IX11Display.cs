@@ -9,8 +9,12 @@ namespace Denice.CrossPlatform.Linux.Native;
 /// </summary>
 internal interface IX11Display
 {
-    /// <summary>Opens the default display (<c>XOpenDisplay(NULL)</c>, the <c>DISPLAY</c> environment variable).</summary>
-    /// <returns>The display connection, or zero when no X server answers.</returns>
+    /// <summary>
+    /// Opens the default display (<c>XOpenDisplay(NULL)</c>, the <c>DISPLAY</c> environment variable) for use from more than
+    /// one thread: <c>XInitThreads</c> first, as Xlib requires before its first call, because the desktop reads the
+    /// window's events on its main thread while its frames thread presents through EGL on the same connection.
+    /// </summary>
+    /// <returns>The display connection, or zero when Xlib cannot lock for threads or no X server answers.</returns>
     nint OpenDefaultDisplay();
 
     /// <summary>Closes a display connection (<c>XCloseDisplay</c>).</summary>
@@ -79,6 +83,15 @@ internal interface IX11Display
     /// <param name="name">The atom name.</param>
     /// <returns>The atom.</returns>
     nuint InternAtom(nint display, string name);
+
+    /// <summary>
+    /// Asks the window manager to map a window maximized: its <c>_NET_WM_STATE</c> holds both maximized states
+    /// (<c>XChangeProperty</c>).
+    /// </summary>
+    /// <param name="display">The display connection.</param>
+    /// <param name="window">The window, not yet mapped.</param>
+    /// <returns>The Xlib result.</returns>
+    int SetMaximized(nint display, nuint window);
 
     /// <summary>Sets a window's one window-manager protocol (<c>XSetWMProtocols</c>).</summary>
     /// <param name="display">The display connection.</param>

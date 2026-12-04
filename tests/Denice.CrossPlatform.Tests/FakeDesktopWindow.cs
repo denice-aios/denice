@@ -14,6 +14,7 @@ namespace Denice.CrossPlatform.Tests;
 internal sealed class FakeDesktopWindow : IDesktopWindow
 {
     private readonly List<string> _events;
+    private int _gpuScopes;
 
     /// <summary>Initializes a new instance of the <see cref="FakeDesktopWindow"/> class.</summary>
     /// <param name="events">The run's shared event log.</param>
@@ -39,6 +40,9 @@ internal sealed class FakeDesktopWindow : IDesktopWindow
     internal Func<bool>? OpenWhen { get; set; }
 
     internal int OpenScopes { get; private set; }
+
+    /// <summary>Gets the GPU scopes open now: the frames bind the window's GPU only while they draw or import.</summary>
+    internal int OpenGpuScopes => Volatile.Read(ref _gpuScopes);
 
     internal int Iterations { get; private set; }
 
@@ -74,6 +78,13 @@ internal sealed class FakeDesktopWindow : IDesktopWindow
     }
 
     /// <inheritdoc />
+    public IDisposable UseGpu()
+    {
+        Interlocked.Increment(ref _gpuScopes);
+        return new GpuScope(() => Interlocked.Decrement(ref _gpuScopes));
+    }
+
+    /// <inheritdoc />
     public void PumpEvents(IPlatformBrowser browser)
     {
         Pumps++;
@@ -102,7 +113,7 @@ internal sealed class FakeDesktopWindow : IDesktopWindow
     public void Present(double seconds, in SceneLayout layout)
     {
         _events.Add("present");
-        Presented.Add(new Presentation(seconds, PixelSize, layout.SceneSize, layout.SceneDestination, layout.OrbSlot, layout.PageSource, layout.PopupSource, layout.PopupDestination, layout.Look));
+        Presented.Add(new Presentation(seconds, layout.PixelSize, layout.SceneSize, layout.SceneDestination, layout.OrbSlot, layout.PageSource, layout.PopupSource, layout.PopupDestination, layout.Look));
     }
 
     /// <inheritdoc />

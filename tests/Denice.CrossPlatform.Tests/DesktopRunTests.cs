@@ -36,7 +36,7 @@ public sealed class DesktopRunTests : IDisposable
 
     public DesktopRunTests()
     {
-        _desktop = DesktopRun.Create(_host);
+        _desktop = DesktopRun.Create(_host, InlineFrameRunner.Create);
         _startup = StartupTimeline.Create(_clock, _clock.GetTimestamp(), _startupLines.Add);
         _host.Script.ClosesAfterPumps = 1;
     }
@@ -437,8 +437,8 @@ public sealed class DesktopRunTests : IDisposable
         using (SKSurface target = SKSurface.Create(new SKImageInfo(OrbScene.Width, OrbScene.Height, SKColorType.Bgra8888, SKAlphaType.Premul)))
         {
             target.Canvas.Clear(SKColors.Black);
-            scene.Draw(target.Canvas, 1.5, SKRect.Create(100, 200, 276, 276), OrbLook.Idle);
-            scene.Draw(target.Canvas, 1.5, SKRect.Create(700, 100, 0, 0), OrbLook.Idle);
+            scene.Draw(target.Canvas, 1.5, SKRect.Create(100, 200, 276, 276), OrbPose.AtRest(OrbLook.Idle));
+            scene.Draw(target.Canvas, 1.5, SKRect.Create(700, 100, 0, 0), OrbPose.AtRest(OrbLook.Idle));
             using SKImage image = target.Snapshot();
             using SKBitmap pixels = SKBitmap.FromImage(image);
             pixels.GetPixel(238, 338).Should().NotBe(SKColors.Black, "the orb is drawn at its slot's centre");

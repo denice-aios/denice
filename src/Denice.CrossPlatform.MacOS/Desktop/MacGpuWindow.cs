@@ -15,7 +15,9 @@ namespace Denice.CrossPlatform.MacOS.Desktop;
 /// The macOS desktop window: the Cocoa event loop and autorelease pools, and the Metal compositor that draws the core's
 /// <see cref="SceneLayout"/> (the window's content in points, at its backing scale) into the encoder-aligned drawable and copies the presented frame into the encoder's buffers.
 /// Every GPU, Metal and window call goes through <see cref="IMetalWindow"/>, and every AppKit call through
-/// <see cref="IAppKitApplication"/>, so this logic runs against fakes on any machine.
+/// <see cref="IAppKitApplication"/>, so this logic runs against fakes on any machine. AppKit stays on the main thread:
+/// <see cref="Present"/> and the recording's copies run on the frames thread and touch only Metal, the layer's drawables and
+/// Skia, never the window's geometry or title.
 /// </summary>
 internal sealed class MacGpuWindow : IDesktopWindow
 {
@@ -112,6 +114,10 @@ internal sealed class MacGpuWindow : IDesktopWindow
     public IDisposable BeginIteration() => new Pool(_cocoa);
 
     /// <inheritdoc />
+    /// <remarks>Metal is not bound to a thread: the scope is the calling thread's autorelease pool, which the frames thread needs for each drawable.</remarks>
+    public IDisposable UseGpu() => new Pool(_cocoa);
+
+    /// <inheritdoc />
     public void PumpEvents(IPlatformBrowser browser)
     {
         ArgumentNullException.ThrowIfNull(browser);
@@ -156,7 +162,7 @@ internal sealed class MacGpuWindow : IDesktopWindow
     /// <inheritdoc />
     public void Present(double seconds, in SceneLayout layout)
     {
-        SKSizeI size = PixelSize;
+        SKSizeI size = layout.PixelSize;
         SceneLayout frame = layout;
         _ = _gpu.Present(size.Width, size.Height, destination =>
         {

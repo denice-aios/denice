@@ -253,7 +253,7 @@ public sealed partial class DesktopGpuTests
         using SKSurface target = context.CreateWindowTarget(size.Width, size.Height);
         SKCanvas canvas = target.Canvas;
         canvas.Clear(SKColors.Black);
-        scene.Draw(canvas, seconds, CenteredOrbSlot.In(size), OrbLook.Idle);
+        scene.Draw(canvas, seconds, CenteredOrbSlot.In(size), OrbPose.AtRest(OrbLook.Idle));
         target.Flush();
         context.FlushAndWait();
         var pixels = new SKBitmap(new SKImageInfo(size.Width, size.Height, SKColorType.Rgba8888, SKAlphaType.Premul));

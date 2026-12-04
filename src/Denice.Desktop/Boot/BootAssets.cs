@@ -7,7 +7,8 @@ namespace Denice.Desktop.Boot;
 /// <summary>
 /// The boot show's data files, embedded in this assembly, one file each: the AAIE mark's points (<see cref="Mark"/>), the
 /// Inviting sound and its reduced-motion form (<see cref="InvitingSound"/>, <see cref="InvitingReducedSound"/>), rendered
-/// from the approved design page by eng/boot-show/render-boot-data.mjs, and the screen's layout numbers
+/// from the approved design page by eng/boot-show/render-boot-data.mjs, the orb's stored motion (<see cref="OrbMotion"/>),
+/// baked from the approved orb's math by Frames.OrbMotionBake, and the screen's layout numbers
 /// (<see cref="LayoutNumbers"/>), whose one file is Denice.Engine/Screen/layout-data.json.
 /// </summary>
 internal static class BootAssets
@@ -20,6 +21,9 @@ internal static class BootAssets
 
     /// <summary>The Inviting sound's reduced-motion form: the opening's swell alone.</summary>
     internal const string InvitingReducedSound = "inviting-reduced.wav";
+
+    /// <summary>The orb's stored motion: its rig, motion graph and boot channels, baked by OrbMotionBake.</summary>
+    internal const string OrbMotion = "orb-motion.bin";
 
     /// <summary>The screen's layout numbers.</summary>
     internal const string LayoutNumbers = "layout-data.json";

@@ -8,12 +8,16 @@ using SkiaSharp;
 namespace Denice.Desktop.Frames;
 
 /// <summary>
-/// One run's frames on every OS: the orb on the window's GPU, from the first frame, in the boot show's look
-/// (<see cref="BootShow"/>) and in the slot the screen reported, or before any report in the None layout's slot from the
+/// One run's frames on every OS: the orb on the window's GPU, from the first frame, playing the boot show
+/// (<see cref="BootShow"/>) in the slot the screen reported, or before any report in the None layout's slot from the
 /// layout numbers, where the startup page will report it; the browser page and popup the window imported and where they
 /// are shown; at most one rendered frame per 60 Hz slot of the run's <see cref="FrameClock"/>, each submitted to the shared
 /// <see cref="RecordingPipeline"/>; and the frame statistics. The window only imports and draws; this decides what, where
-/// and when. Chromium's paint callback and the frame loop share the layers under one lock.
+/// and when. Frames are rendered on the frames thread (<see cref="FrameThread"/>) while the main thread imports Chromium's
+/// frames and follows the window: both share the layers, the show and the window's GPU under one lock, and each GPU step
+/// runs inside the window's GPU scope (<see cref="IDesktopWindow.UseGpu"/>). The window's size reaches the frames from the
+/// main thread (<see cref="FollowWindow"/>), and a status the recording shows is held for the main thread
+/// (<see cref="ShowPendingStatus"/>), so the frames thread never asks the window's OS objects anything.
 /// </summary>
 internal sealed class DesktopFrames : IDisposable
 {
@@ -32,6 +36,9 @@ internal sealed class DesktopFrames : IDisposable
     private SKRect _popupDestination;
     private bool _popupShown;
     private SKRect? _orbSlot;
+    private SKSizeI _pixels;
+    private SKSizeI _points;
+    private string? _pendingStatus;
 
     private DesktopFrames(IDesktopWindow window, RecordingPipeline recording, FrameStatistics statistics, IStartupTimeline startup, TimeProvider clock, BootShow show, LayoutNumbers layout)
     {
@@ -42,7 +49,12 @@ internal sealed class DesktopFrames : IDisposable
         _clock = clock;
         _show = show;
         _layout = layout;
-        _scene = OrbScene.Create(window.CreateSurface);
+        _pixels = window.PixelSize;
+        _points = window.PointSize;
+        using (window.UseGpu())
+        {
+            _scene = OrbScene.Create(window.CreateSurface);
+        }
     }
 
     /// <summary>Gets a value indicating whether a page frame has been imported.</summary>
@@ -58,7 +70,16 @@ internal sealed class DesktopFrames : IDisposable
     }
 
     /// <summary>Gets a value indicating whether the boot show has reached idle's end.</summary>
-    internal bool ShowFinished => _show.Finished;
+    internal bool ShowFinished
+    {
+        get
+        {
+            lock (_layers)
+            {
+                return _show.Finished;
+            }
+        }
+    }
 
     /// <summary>
     /// Gets or sets the orb's slot in the scene, as the screen last reported it; before the first report the orb is drawn in
@@ -126,12 +147,15 @@ internal sealed class DesktopFrames : IDisposable
             && (long)visibleX + cropWidth <= width && (long)visibleY + cropHeight <= height;
     }
 
-    /// <summary>Starts the run's frame clock, with the recording's encoder when one is given; the first frame is rendered.</summary>
+    /// <summary>
+    /// Starts the run's frame clock, with the recording's encoder when one is given; the first frame is rendered. The calling
+    /// thread becomes the recording's thread and renders every frame after.
+    /// </summary>
     /// <param name="encoders">Creates the recording's encoder, or <see langword="null"/> for no recording.</param>
     /// <exception cref="RecordingException">The encoder could not start or failed before its first frame.</exception>
     internal void Start(Func<IVideoEncoder>? encoders)
     {
-        _frames = _recording.Start(_clock, encoders, _window.ShowStatus);
+        WithGpu(() => _frames = _recording.Start(_clock, encoders, KeepStatus));
         Render();
     }
 
@@ -139,12 +163,63 @@ internal sealed class DesktopFrames : IDisposable
     internal void Ready()
     {
         FrameClock frames = _frames ?? throw new InvalidOperationException("The frame clock has not started.");
-        _show.Ready(frames.Elapsed.TotalSeconds);
+        lock (_layers)
+        {
+            _show.Ready(frames.Elapsed.TotalSeconds);
+        }
     }
 
     /// <summary>Follows the page's motion preference in the boot show; with no report yet, full motion.</summary>
     /// <param name="reduced">Whether the page's reader prefers reduced motion, or <see langword="null"/> before its first report.</param>
-    internal void FollowMotion(bool? reduced) => _show.FollowMotion(reduced ?? false);
+    internal void FollowMotion(bool? reduced)
+    {
+        lock (_layers)
+        {
+            _show.FollowMotion(reduced ?? false);
+        }
+    }
+
+    /// <summary>Takes the window's size, read on the main thread, for the frames that follow.</summary>
+    /// <param name="pixels">The window's drawable size in pixels.</param>
+    /// <param name="points">The window's content size in points.</param>
+    internal void FollowWindow(SKSizeI pixels, SKSizeI points)
+    {
+        lock (_layers)
+        {
+            _pixels = pixels;
+            _points = points;
+        }
+    }
+
+    /// <summary>Shows, on the main thread, the status the recording kept for the window's title since the last call.</summary>
+    internal void ShowPendingStatus()
+    {
+        string? status;
+        lock (_layers)
+        {
+            status = _pendingStatus;
+            _pendingStatus = null;
+        }
+
+        if (status is not null)
+        {
+            _window.ShowStatus(status);
+        }
+    }
+
+    /// <summary>Runs GPU work of the run, such as finishing the recording, under the frames' lock in the window's GPU scope.</summary>
+    /// <param name="work">The work.</param>
+    internal void WithGpu(Action work)
+    {
+        ArgumentNullException.ThrowIfNull(work);
+        lock (_layers)
+        {
+            using (_window.UseGpu())
+            {
+                work();
+            }
+        }
+    }
 
     /// <summary>Copies a borrowed browser frame into its layer through the window, and keeps its visible rectangle.</summary>
     /// <param name="layer">The frame's layer.</param>
@@ -158,7 +233,11 @@ internal sealed class DesktopFrames : IDisposable
     {
         lock (_layers)
         {
-            _window.ImportBrowserFrame(layer, in buffer, format, width, height);
+            using (_window.UseGpu())
+            {
+                _window.ImportBrowserFrame(layer, in buffer, format, width, height);
+            }
+
             if (layer == BrowserLayer.Popup)
             {
                 _popupFrame = visible;
@@ -189,44 +268,59 @@ internal sealed class DesktopFrames : IDisposable
 
     /// <summary>
     /// Renders the frame of the current 60 Hz slot, unless that slot was rendered or the window has no visible area, and
-    /// submits it to the recording at its slot.
+    /// submits it to the recording at its slot. Called on the thread that started the frames.
     /// </summary>
     /// <returns><see langword="true"/> when this call rendered the slot's frame: one tick of the run's frame clock.</returns>
     internal bool Render()
     {
         FrameClock frames = _frames ?? throw new InvalidOperationException("The frame clock has not started.");
-        SKSizeI size = _window.PixelSize;
-        if (size.Width <= 0 || size.Height <= 0 || !frames.TryNextFrame(out long frameIndex, out double seconds))
-        {
-            return false;
-        }
-
         lock (_layers)
         {
-            long renderStart = _clock.GetTimestamp();
-            Present(seconds, size);
-            _statistics.RenderMilliseconds += _clock.GetElapsedTime(renderStart).TotalMilliseconds;
-            _recording.RecordFrame(frameIndex);
+            SKSizeI size = _pixels;
+            if (size.Width <= 0 || size.Height <= 0 || !frames.TryNextFrame(out long frameIndex, out double seconds))
+            {
+                return false;
+            }
+
+            using (_window.UseGpu())
+            {
+                long renderStart = _clock.GetTimestamp();
+                Present(seconds, size);
+                _statistics.RenderMilliseconds += _clock.GetElapsedTime(renderStart).TotalMilliseconds;
+                _recording.RecordFrame(frameIndex);
+            }
+
             _statistics.Frames++;
         }
 
         return true;
     }
 
-    /// <summary>Draws and presents the current layers at the window's current size, outside the frame clock.</summary>
+    /// <summary>Draws and presents the current layers at the window's last followed size, outside the frame clock.</summary>
     /// <param name="seconds">The orb's animation time.</param>
     internal void Present(double seconds)
     {
         lock (_layers)
         {
-            Present(seconds, _window.PixelSize);
+            using (_window.UseGpu())
+            {
+                Present(seconds, _pixels);
+            }
+        }
+    }
+
+    private void KeepStatus(string status)
+    {
+        lock (_layers)
+        {
+            _pendingStatus = status;
         }
     }
 
     private void Present(double seconds, SKSizeI size)
     {
         // The scene is the window's content in points, covering the whole drawable.
-        SKSizeI scene = _window.PointSize;
+        SKSizeI scene = _points;
         var layout = new SceneLayout(
             _scene,
             scene,

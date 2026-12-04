@@ -13,12 +13,16 @@ using Xunit;
 namespace Denice.CrossPlatform.Tests;
 
 /// <summary>
-/// The boot show on every OS: the approved beats and their minimum holds, readiness driving the jitter and its sound, the
-/// show's end on the start's timeline, reduced motion, and the orb drawn in the show's look from the window's first frame.
+/// The boot show on every OS: the approved beats and their minimum holds, played as the stored clips (lead-in, mark loops of
+/// 10 to 30 frames, jitter to start), readiness driving the jitter and its sound at the next return to the mark, the show's
+/// end on the start's timeline, reduced motion, and the orb drawn in the show's look from the window's first frame.
 /// </summary>
 public sealed class BootShowTests : IDisposable
 {
     private const double Frame = 1.0 / 60;
+    private const double Lead = 0.08;
+    private const double LongestLoop = 30.0 / 60;
+    private const double Stored = 1e-6;
     private readonly FakeTimeProvider _clock = new();
     private readonly List<string> _lines = [];
     private readonly List<HostSound> _played = [];
@@ -38,9 +42,9 @@ public sealed class BootShowTests : IDisposable
         show.Ready(0.3);
         Play(show, 0.3, BootShow.JitterFrom - Frame);
 
-        show.JitterAt.Should().Be(BootShow.JitterFrom, "ready at 0.3 s still shows the mark until 2.0 s");
-        show.Advance(BootShow.JitterFrom - Frame).Should().Be(BootShow.LookAt(BootShow.JitterFrom - Frame, reduced: false));
-        show.Advance(BootShow.JitterFrom).Jitter.Should().Be(1, "the jitter starts at its beat");
+        show.JitterAt.Should().BeApproximately(BootShow.JitterFrom, 1e-9, "ready at 0.3 s still shows the mark until 2.0 s, the lead-in's end");
+        ShouldMatch(show.Advance(BootShow.JitterFrom - Frame).Look, BootShow.LookAt(BootShow.JitterFrom - Frame, reduced: false));
+        show.Advance(BootShow.JitterFrom).Look.Jitter.Should().Be(1, "the jitter starts at its beat");
         _played.Should().ContainSingle("the sound starts its 0.08 s lead before the jitter").Which.Should().BeSameAs(HostSound.Inviting);
         show.Advance(BootShow.End - Frame);
         show.Finished.Should().BeFalse();
@@ -53,19 +57,25 @@ public sealed class BootShowTests : IDisposable
     public void ASlowStartHoldsTheMarkAsALiveCoreModeUntilReady()
     {
         BootShow show = Show();
-        OrbLook held = show.Advance(7.9);
+        OrbPose pose = show.Advance(7.9);
+        OrbLook held = pose.Look;
 
         held.Morph.Should().Be(1, "the mark is formed");
         held.Jitter.Should().Be(0);
         held.Radius.Should().Be(0.75);
-        held.Still.Should().BeFalse("the held mark is a live core mode: the orb keeps drifting around it");
+        held.Still.Should().BeFalse("the held mark is a live core mode: the orb keeps moving around it");
+        pose.Edge.Should().BeGreaterThanOrEqualTo(0, "the hold plays a stored mark loop");
         _played.Should().BeEmpty();
 
         show.Ready(8);
-        show.JitterAt.Should().BeApproximately(8.08, 1e-9, "the jitter follows ready by the sound's lead, so the surge leads it as on the page");
-        show.Advance(8).Jitter.Should().Be(0, "the mark holds through the sound's lead");
+        show.JitterAt.Should().BeGreaterThanOrEqualTo(8 + Lead, "the sound's surge leads the jitter as on the page");
+        show.JitterAt.Should().BeLessThan(8 + Lead + (2 * LongestLoop), "the jitter starts at a return to the mark within a loop or two");
+        show.Advance(8).Look.Jitter.Should().Be(0, "the mark holds through the sound's lead");
+        show.Advance(show.JitterAt - Lead - Frame);
+        _played.Should().BeEmpty("the sound starts its lead before the jitter");
+        show.Advance(show.JitterAt - Lead);
         _played.Should().ContainSingle();
-        show.Advance(show.JitterAt).Jitter.Should().Be(1);
+        show.Advance(show.JitterAt).Look.Jitter.Should().Be(1);
         show.Advance(show.JitterAt + (BootShow.End - BootShow.JitterFrom) - Frame);
         show.Finished.Should().BeFalse("the show ends only after the jitter, the opening and idle have played");
         show.Advance(show.JitterAt + (BootShow.End - BootShow.JitterFrom));
@@ -79,7 +89,7 @@ public sealed class BootShowTests : IDisposable
 
         for (double seconds = 0; seconds < 30; seconds += 0.25)
         {
-            OrbLook look = show.Advance(seconds);
+            OrbLook look = show.Advance(seconds).Look;
             look.Jitter.Should().Be(0);
         }
 
@@ -94,7 +104,7 @@ public sealed class BootShowTests : IDisposable
         BootShow show = Show();
         show.Ready(3);
         show.Ready(5);
-        show.JitterAt.Should().BeApproximately(3.08, 1e-9);
+        show.JitterAt.Should().BeInRange(3 + Lead, 3 + Lead + (2 * LongestLoop));
 
         Play(show, 0, 10);
 
@@ -125,7 +135,7 @@ public sealed class BootShowTests : IDisposable
 
         for (double seconds = 0; seconds <= BootShow.End + 1; seconds += Frame)
         {
-            OrbLook look = show.Advance(seconds);
+            OrbLook look = show.Advance(seconds).Look;
             look.Jitter.Should().Be(0);
             look.Still.Should().BeTrue("the preference at ready stays for the rest of the show");
         }
@@ -143,9 +153,9 @@ public sealed class BootShowTests : IDisposable
         BootShow show = Show();
 
         show.FollowMotion(true);
-        show.Advance(1).Still.Should().BeTrue();
+        show.Advance(1).Look.Still.Should().BeTrue();
         show.FollowMotion(false);
-        show.Advance(1.1).Still.Should().BeFalse();
+        show.Advance(1.1).Look.Still.Should().BeFalse();
     }
 
     [Fact]
@@ -170,16 +180,20 @@ public sealed class BootShowTests : IDisposable
 
         FakeDesktopWindow.Presentation first = _host.Window.Presented.Single();
         first.OrbSlot.Should().Be(SKRect.Create(374, 246, 276, 276), "the orb is drawn from the first frame in the None slot");
-        first.Look.Should().Be(BootShow.LookAt(0, reduced: false), "the first frame is the show's first beat");
+        ShouldMatch(first.Look, BootShow.LookAt(0, reduced: false));
 
         _clock.Advance(TimeSpan.FromSeconds(3));
         frames.Render();
         _host.Window.Presented[^1].Look.Morph.Should().Be(1, "the mark holds until ready");
         frames.Ready();
         frames.ShowFinished.Should().BeFalse();
-        _clock.Advance(TimeSpan.FromSeconds(0.1));
-        frames.Render();
-        _host.Window.Presented[^1].Look.Jitter.Should().BePositive("the jitter follows ready");
+        for (int frame = 0; frame < 60 && !(_host.Window.Presented[^1].Look.Jitter > 0); frame++)
+        {
+            _clock.Advance(TimeSpan.FromSeconds(Frame));
+            frames.Render();
+        }
+
+        _host.Window.Presented[^1].Look.Jitter.Should().BePositive("the jitter follows ready at the next return to the mark");
         _host.Sounds.Should().ContainSingle().Which.Should().BeSameAs(HostSound.Inviting);
 
         _clock.Advance(TimeSpan.FromSeconds(2.5));
@@ -202,11 +216,13 @@ public sealed class BootShowTests : IDisposable
         using OrbScene scene = OrbScene.Create((width, height) => SKSurface.Create(new SKImageInfo(width, height, SKColorType.Bgra8888, SKAlphaType.Premul)));
         using SKSurface target = SKSurface.Create(new SKImageInfo(OrbScene.Width, OrbScene.Height, SKColorType.Bgra8888, SKAlphaType.Premul));
         target.Canvas.Clear(SKColors.Black);
-        OrbLook look = BootShow.LookAt(t, reduced);
+        BootShow show = Show();
+        show.FollowMotion(reduced);
+        show.Ready(0);
 
         for (int frame = 0; frame < 3; frame++)
         {
-            scene.Draw(target.Canvas, t + (frame * Frame), slot, look);
+            scene.Draw(target.Canvas, t + (frame * Frame), slot, show.Advance(t + (frame * Frame)));
         }
 
         using SKImage image = target.Snapshot();
@@ -223,7 +239,7 @@ public sealed class BootShowTests : IDisposable
         using SKSurface target = SKSurface.Create(new SKImageInfo(64, 64, SKColorType.Bgra8888, SKAlphaType.Premul));
         target.Canvas.Clear(SKColors.Black);
 
-        scene.Draw(target.Canvas, 0, SKRect.Create(64, 64), BootShow.LookAt(0, reduced: false));
+        scene.Draw(target.Canvas, 0, SKRect.Create(64, 64), Show().Advance(0));
 
         using SKImage image = target.Snapshot();
         using SKBitmap pixels = SKBitmap.FromImage(image);
@@ -239,6 +255,19 @@ public sealed class BootShowTests : IDisposable
         using DesktopFrames frames = DesktopFrames.Create(_host.Window, RecordingPipeline.Create(), FrameStatistics.Create(), _startup, _clock, Show());
         Action early = frames.Ready;
         early.Should().Throw<InvalidOperationException>();
+    }
+
+    /// <summary>A stored look is the approved look, each channel to the stored float's precision.</summary>
+    private static void ShouldMatch(OrbLook stored, OrbLook approved)
+    {
+        stored.Radius.Should().BeApproximately(approved.Radius, Stored);
+        stored.Density.Should().BeApproximately(approved.Density, Stored);
+        stored.Filaments.Should().BeApproximately(approved.Filaments, Stored);
+        stored.Core.Should().BeApproximately(approved.Core, Stored);
+        stored.Morph.Should().BeApproximately(approved.Morph, Stored);
+        stored.Jitter.Should().BeApproximately(approved.Jitter, Stored);
+        stored.Fade.Should().BeApproximately(approved.Fade, Stored);
+        stored.Still.Should().Be(approved.Still);
     }
 
     private static void Play(BootShow show, double from, double to)

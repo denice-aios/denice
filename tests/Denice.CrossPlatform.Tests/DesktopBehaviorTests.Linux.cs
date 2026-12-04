@@ -127,6 +127,6 @@ public sealed class DesktopBehaviorTests
     private static SceneLayout Layout(LinuxDesktopWindow window)
     {
         SKSizeI size = window.PixelSize;
-        return new SceneLayout(Scene, window.PointSize, SKRect.Create(size.Width, size.Height), CenteredOrbSlot.In(window.PointSize), null, null, default, OrbLook.Idle);
+        return new SceneLayout(Scene, window.PointSize, SKRect.Create(size.Width, size.Height), CenteredOrbSlot.In(window.PointSize), null, null, default, OrbPose.AtRest(OrbLook.Idle));
     }
 }

@@ -9,12 +9,17 @@ namespace Denice.Desktop.Frames;
 /// The boot show the host draws from the window's first frame (orb-startup.html): the orb starts tight, its core becomes
 /// the Adaptive AI Enterprise mark, an abrupt jitter switches it on with the Inviting sound, and it opens into the Denice orb
 /// at idle. Its beats are the approved animation's lengths, and each is its minimum hold: tight 0-0.6 s, the mark
-/// 0.6-2.0 s, the jitter 2.0-2.35 s, the opening 2.35-3.9 s and idle 3.9-4.5 s. Readiness drives it, as Tim agreed: the mark
-/// holds as a live core mode until Denice is ready, and the jitter with its sound fires at ready; a fast start plays
-/// straight through. Tim: "some parts of it (liek the Adaptive AI enterprise logo) should be held for min time." The show
-/// follows the page's motion preference until ready, and keeps the one it had at ready for the rest. When idle's beat ends
-/// the show has finished, which the start's timeline records once. Times are seconds on the run's frame clock. Called on
-/// the desktop's main thread only.
+/// 0.6-2.0 s, the jitter 2.0-2.35 s, the opening 2.35-3.9 s and idle 3.9-4.5 s. It plays stored clips of the orb's motion
+/// graph (<see cref="OrbMotion"/>), each one of its stored variations drawn at random, so nothing is calculated as it plays.
+/// Tim: "SO maybe the startup is 3 clips.  Leadin (with some variation).  Loop (with some variaiton)  Jitter to Start (with
+/// Some variation)." The lead-in plays the beats to the formed mark; the mark then holds as loops of 10 to 30 frames back to
+/// itself ("Make the loop only say 10 to 30 frames (so a fraction of a second) so we can exit out quicly"); and the
+/// jitter to start plays the jitter and the opening into the idle orb, which then walks its ring. Readiness drives it, as
+/// Tim agreed: the jitter starts at the first return to the mark, at or after the mark's minimum hold, that leaves the
+/// sound its lead before it once Denice is ready; a fast start plays straight through. Tim: "some parts of it (liek the
+/// Adaptive AI enterprise logo) should be held for min time." The show follows the page's motion preference until ready,
+/// and keeps the one it had at ready for the rest. When the jitter to start ends the show has finished, which the start's
+/// timeline records once. Times are seconds on the run's frame clock. Not thread-safe: its owner serializes its calls.
 /// </summary>
 internal sealed class BootShow
 {
@@ -34,6 +39,11 @@ internal sealed class BootShow
     internal const double End = 4.5;
 
     private const double MarkRadius = 0.75;
+    private const uint WalkSeed = 23;
+    private readonly OrbRig _rig;
+    private readonly OrbOpening _opening;
+    private readonly SeededRandom _walk = new(WalkSeed);
+    private readonly Queue<int> _plannedLoops = new();
     private readonly HostSound _sound;
     private readonly HostSound _reducedSound;
     private readonly Action<HostSound> _play;
@@ -43,13 +53,20 @@ internal sealed class BootShow
     private double _jitterAt = double.PositiveInfinity;
     private bool _reduced;
     private bool _soundPlayed;
+    private int _edge;
+    private int _route;
+    private double _clipStart;
 
-    private BootShow(HostSound sound, HostSound reducedSound, Action<HostSound> play, IStartupTimeline startup)
+    private BootShow(OrbMotion motion, HostSound sound, HostSound reducedSound, Action<HostSound> play, IStartupTimeline startup)
     {
+        _rig = motion.Rig;
+        _opening = motion.Opening;
         _sound = sound;
         _reducedSound = reducedSound;
         _play = play;
         _startup = startup;
+        _edge = _rig.FindEdge(OrbClip.LeadIn);
+        _route = Pick(_rig.Edges[_edge].Routes);
     }
 
     /// <summary>Gets a value indicating whether the show has reached idle's end.</summary>
@@ -68,24 +85,36 @@ internal sealed class BootShow
     internal static BootShow Create(Action<HostSound> play, IStartupTimeline startup) =>
         Create(HostSound.Inviting, HostSound.InvitingReduced, play, startup);
 
-    /// <summary>Creates the show with the given sounds.</summary>
+    /// <summary>Creates the show with the given sounds, playing the stored motion embedded in the app.</summary>
     /// <param name="sound">The sound played at the jitter, lined up on its cue.</param>
     /// <param name="reducedSound">The sound played instead with reduced motion.</param>
     /// <param name="play">Plays a sound into the speakers and the recording.</param>
     /// <param name="startup">The start's timeline, which records the show's end.</param>
     /// <returns>The show, before its first frame.</returns>
-    internal static BootShow Create(HostSound sound, HostSound reducedSound, Action<HostSound> play, IStartupTimeline startup)
+    internal static BootShow Create(HostSound sound, HostSound reducedSound, Action<HostSound> play, IStartupTimeline startup) =>
+        Create(OrbMotion.Stored, sound, reducedSound, play, startup);
+
+    /// <summary>Creates the show with the given sounds over the given stored motion.</summary>
+    /// <param name="motion">The orb's stored motion, whose boot clips the show plays.</param>
+    /// <param name="sound">The sound played at the jitter, lined up on its cue.</param>
+    /// <param name="reducedSound">The sound played instead with reduced motion.</param>
+    /// <param name="play">Plays a sound into the speakers and the recording.</param>
+    /// <param name="startup">The start's timeline, which records the show's end.</param>
+    /// <returns>The show, before its first frame.</returns>
+    internal static BootShow Create(OrbMotion motion, HostSound sound, HostSound reducedSound, Action<HostSound> play, IStartupTimeline startup)
     {
+        ArgumentNullException.ThrowIfNull(motion);
         ArgumentNullException.ThrowIfNull(sound);
         ArgumentNullException.ThrowIfNull(reducedSound);
         ArgumentNullException.ThrowIfNull(play);
         ArgumentNullException.ThrowIfNull(startup);
-        return new BootShow(sound, reducedSound, play, startup);
+        return new BootShow(motion, sound, reducedSound, play, startup);
     }
 
     /// <summary>
     /// Gets the orb's look at a time of the show on its own beats, with no hold: the approved animation's look (orb-startup.js
-    /// lookAt). Reduced motion has no jitter and nothing moves; each change is a quick fade.
+    /// lookAt), which the bake stores in the boot clips. Reduced motion has no jitter and nothing moves; each change is a
+    /// quick fade.
     /// </summary>
     /// <param name="t">The show's time in seconds.</param>
     /// <param name="reduced">Whether the reader prefers reduced motion.</param>
@@ -105,6 +134,11 @@ internal sealed class BootShow
         return t < OpenFrom ? JitterLook(t) : OpenLook(t);
     }
 
+    /// <summary>The mark's hold: the formed mark the loops play until the jitter.</summary>
+    /// <param name="reduced">Whether the reader prefers reduced motion.</param>
+    /// <returns>The look.</returns>
+    internal static OrbLook HoldLook(bool reduced) => MarkLook(JitterFrom, reduced);
+
     /// <summary>Follows the page's motion preference; once ready has reached the show, the preference it had then stays.</summary>
     /// <param name="reduced">Whether the reader prefers reduced motion.</param>
     internal void FollowMotion(bool reduced)
@@ -116,8 +150,8 @@ internal sealed class BootShow
     }
 
     /// <summary>
-    /// Denice is ready: the jitter starts once the mark has had its minimum hold, and its sound starts its lead before it.
-    /// Only the first call counts.
+    /// Denice is ready: the jitter starts at the first return to the mark that leaves the sound its lead before it, and the
+    /// mark loops until then are drawn now. Only the first call counts.
     /// </summary>
     /// <param name="seconds">The time ready reached the show.</param>
     internal void Ready(double seconds)
@@ -129,25 +163,26 @@ internal sealed class BootShow
 
         HostSound sound = _reduced ? _reducedSound : _sound;
         _readySound = sound;
-        if (seconds + sound.LeadSeconds <= JitterFrom)
+        int loop = _rig.FindEdge(OrbClip.Loop);
+        double jitterAt = _clipStart + _rig.Seconds(_edge, _route);
+        while (jitterAt - sound.LeadSeconds < seconds)
         {
-            _soundAt = JitterFrom - sound.LeadSeconds;
-            _jitterAt = JitterFrom;
+            int route = Pick(_rig.Edges[loop].Routes);
+            _plannedLoops.Enqueue(route);
+            jitterAt += _rig.Seconds(loop, route);
         }
-        else
-        {
-            _soundAt = seconds;
-            _jitterAt = seconds + sound.LeadSeconds;
-        }
+
+        _jitterAt = jitterAt;
+        _soundAt = jitterAt - sound.LeadSeconds;
     }
 
     /// <summary>
-    /// Gets the orb's look for a frame, playing the sound when its lead before the jitter is reached and recording the show's
-    /// end when idle's beat has run.
+    /// Gets what the orb plays in a frame, playing the sound when its lead before the jitter is reached and recording the
+    /// show's end when the jitter to start has played.
     /// </summary>
     /// <param name="seconds">The frame's time.</param>
-    /// <returns>The look.</returns>
-    internal OrbLook Advance(double seconds)
+    /// <returns>The pose: the stored clip, its route, the time into it and its look.</returns>
+    internal OrbPose Advance(double seconds)
     {
         if (_readySound is { } sound && !_soundPlayed && seconds >= _soundAt)
         {
@@ -155,20 +190,14 @@ internal sealed class BootShow
             _play(sound);
         }
 
-        if (seconds < _jitterAt)
+        while (seconds - _clipStart >= _rig.Seconds(_edge, _route))
         {
-            // Before the jitter: the beats play to the mark, which holds there as a live core mode until ready.
-            return seconds < JitterFrom ? LookAt(seconds, _reduced) : MarkLook(JitterFrom, _reduced);
+            _clipStart += _rig.Seconds(_edge, _route);
+            Arrive();
         }
 
-        double t = JitterFrom + (seconds - _jitterAt);
-        if (t >= End && !Finished)
-        {
-            Finished = true;
-            _startup.ShowFinished();
-        }
-
-        return LookAt(Math.Min(t, End), _reduced);
+        double into = seconds - _clipStart;
+        return new OrbPose(_opening.Look(_rig.Edges[_edge].Clip, _reduced, into), _edge, _route, into);
     }
 
     private static double Smooth(double x) => OrbLook.Smooth(x);
@@ -221,4 +250,28 @@ internal sealed class BootShow
             ? OrbLook.Tight with { Radius = MarkRadius, Morph = 1, Filaments = 0.1, Fade = 1 - Smooth((t - JitterFrom) / markOut), Still = true }
             : OrbLook.Idle with { Fade = Smooth((t - JitterFrom - markOut) / 0.2), Still = true };
     }
+
+    /// <summary>A clip has reached its keyframe: the next clip of the walk, and one of its routes.</summary>
+    private void Arrive()
+    {
+        OrbEdge played = _rig.Edges[_edge];
+        if (played.Clip is OrbClip.LeadIn or OrbClip.Loop)
+        {
+            bool jitter = _clipStart >= _jitterAt - 1e-9;
+            _edge = _rig.FindEdge(jitter ? OrbClip.JitterToStart : OrbClip.Loop, played.To);
+            _route = !jitter && _plannedLoops.Count > 0 ? _plannedLoops.Dequeue() : Pick(_rig.Edges[_edge].Routes);
+            return;
+        }
+
+        if (played.Clip == OrbClip.JitterToStart && !Finished)
+        {
+            Finished = true;
+            _startup.ShowFinished();
+        }
+
+        _edge = _rig.FindEdge(OrbClip.Idle, played.To);
+        _route = Pick(_rig.Edges[_edge].Routes);
+    }
+
+    private int Pick(int count) => Math.Min(count - 1, (int)(_walk.Next() * count));
 }

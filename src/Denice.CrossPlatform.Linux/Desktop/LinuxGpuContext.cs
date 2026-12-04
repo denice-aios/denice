@@ -144,11 +144,30 @@ internal sealed class LinuxGpuContext : IDisposable
     internal static bool HasExtension(string extensions, string name) =>
         extensions.Split(' ', StringSplitOptions.RemoveEmptyEntries).Contains(name, StringComparer.Ordinal);
 
-    /// <summary>Makes the owned context current before native or Skia work.</summary>
+    /// <summary>Makes the owned context current on the calling thread before native or Skia work.</summary>
     internal void MakeCurrent()
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         Require(_egl.MakeCurrent(), "make the GLES context current");
+    }
+
+    /// <summary>Releases the owned context from the calling thread, so the desktop's other thread can make it current next.</summary>
+    internal void ReleaseCurrent()
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        Require(_egl.ReleaseCurrent(), "release the GLES context");
+    }
+
+    /// <summary>
+    /// Makes the context current on the calling thread for the window's release: between the desktop's GPU scopes it is
+    /// current on no thread, and its textures and Skia are released with it current. A failure is a cleanup failure.
+    /// </summary>
+    internal void BindForRelease()
+    {
+        if (!_disposed && _egl.Display != 0 && _contextCreated && _surfaceCreated)
+        {
+            CleanupFailed |= !_egl.MakeCurrent();
+        }
     }
 
     /// <summary>Wraps the EGL window framebuffer.</summary>

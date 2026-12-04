@@ -62,6 +62,7 @@ internal sealed class LinuxDesktopWindow : IDesktopWindow
         }
 
         _disposed = true;
+        _graphics.BindForRelease();
         _resizedFrame?.Dispose();
         _presentation?.Dispose();
         _page.Dispose();
@@ -71,6 +72,13 @@ internal sealed class LinuxDesktopWindow : IDesktopWindow
 
     /// <inheritdoc />
     public IDisposable BeginIteration() => NoIterationScope.Instance;
+
+    /// <inheritdoc />
+    public IDisposable UseGpu()
+    {
+        _graphics.MakeCurrent();
+        return new GpuScope(_graphics.ReleaseCurrent);
+    }
 
     /// <inheritdoc />
     public void PumpEvents(IPlatformBrowser browser)
@@ -93,7 +101,7 @@ internal sealed class LinuxDesktopWindow : IDesktopWindow
     /// <inheritdoc />
     public void Present(double seconds, in SceneLayout layout)
     {
-        SKSizeI size = PixelSize;
+        SKSizeI size = layout.PixelSize;
         if (!IsOpen)
         {
             return;

@@ -27,11 +27,12 @@
   </ItemGroup>
 
   <!-- The boot show's data, one file each (BootAssets): the AAIE mark's points and the Inviting sound with its
-       reduced-motion form, rendered from the approved design page by eng/boot-show/render-boot-data.mjs, and the layout
+       reduced-motion form, rendered from the approved design page by eng/boot-show/render-boot-data.mjs, the orb's stored
+       motion (orb-motion.bin), baked from the approved orb's math by Frames/OrbMotionBake, and the layout
        numbers, whose one file is the screen's (Denice.Engine/Screen/layout-data.json), so the orb is drawn from the first
        frame where the page will report it. -->
   <ItemGroup>
-    <EmbeddedResource Include="Boot/*.json;Boot/*.wav" LogicalName="Denice.Desktop.Boot.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="Boot/*.json;Boot/*.wav;Boot/*.bin" LogicalName="Denice.Desktop.Boot.%(Filename)%(Extension)" />
     <EmbeddedResource Include="../Denice.Engine/Screen/layout-data.json" Link="Boot/layout-data.json" LogicalName="Denice.Desktop.Boot.layout-data.json" />
   </ItemGroup>
 

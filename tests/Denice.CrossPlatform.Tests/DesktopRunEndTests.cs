@@ -25,7 +25,7 @@ public sealed class DesktopRunEndTests : IDisposable
 
     public DesktopRunEndTests()
     {
-        _desktop = DesktopRun.Create(_host);
+        _desktop = DesktopRun.Create(_host, InlineFrameRunner.Create);
         _host.Script.ClosesAfterPumps = 1;
     }
 

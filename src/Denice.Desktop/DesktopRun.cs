@@ -12,27 +12,36 @@ namespace Denice.Desktop;
 /// <summary>
 /// The one desktop run loop on every OS, over the OS's <see cref="IDesktopHost"/>. It owns the run's order and its rules:
 /// refusing a run while a prior one's window is still retained; start order window, encoder, first frame, mixer, page
-/// speech, browser (its viewport the window's content in points); the loop (iteration scope, OS events, browser pump,
-/// graphics failures rethrown, the page following the window's size and reporting the orb's slot and motion preference, the
-/// page follower and the readiness it gives the boot show, the duration or an end asked from code, the 60 Hz render through
-/// <see cref="DesktopFrames"/>, a 1 ms delay); the boot show's sound played through the OS's mixer; stop order session stop, recording
-/// intake stop, browser close within ten seconds, CEF shutdown, recording finish, page speech stop, and the mixer and
-/// window released only once the browser has closed; and exit code 1 when the window's release failed. Chromium's paint
-/// and audio callbacks reach it as the browser's frame and audio sinks.
+/// speech, browser (its viewport the window's content in points); the frames rendered at 60 Hz through
+/// <see cref="DesktopFrames"/> on their own thread (<see cref="FrameThread"/>) from the first frame, so the orb plays while
+/// the browser starts; the loop (iteration scope, OS events, browser pump, graphics and frame failures rethrown, the page and
+/// the frames following the window's size, the orb's slot and the motion preference, the recording's status shown, the page
+/// follower and the readiness it gives the boot show, the duration or an end asked from code, the browser asked for its
+/// next frame after each rendered one, a 1 ms delay); the boot show's sound played through the OS's mixer; stop order
+/// rendering stop, session stop, recording intake stop, browser close within ten seconds, CEF shutdown, recording finish,
+/// page speech stop, and the frames thread, mixer and window released only once the browser has closed; and exit code 1
+/// when the window's release failed. Chromium's paint and audio callbacks reach it as the browser's frame and audio sinks;
+/// the recording's share of them runs on the frames thread, the recording's one thread.
 /// </summary>
 internal sealed class DesktopRun : IPlatformDesktop, IPlatformBrowserFrameSink, IPlatformBrowserAudioSink
 {
     private static readonly TimeSpan BrowserCloseTimeout = TimeSpan.FromSeconds(10);
     private static readonly TimeSpan PumpInterval = TimeSpan.FromMilliseconds(1);
     private readonly IDesktopHost _host;
+    private readonly Func<DesktopFrames, TimeProvider, IFrameRunner> _frameRunners;
     private readonly RecordingPipeline _recording = RecordingPipeline.Create();
     private readonly FrameStatistics _statistics = FrameStatistics.Create();
     private readonly ICallbackFailures _graphics = CallbackFailures.Create();
     private IDesktopWindow? _window;
     private DesktopFrames? _frames;
+    private IFrameRunner? _frameThread;
     private SKSizeI _viewport;
 
-    private DesktopRun(IDesktopHost host) => _host = host;
+    private DesktopRun(IDesktopHost host, Func<DesktopFrames, TimeProvider, IFrameRunner> frameRunners)
+    {
+        _host = host;
+        _frameRunners = frameRunners;
+    }
 
     /// <inheritdoc />
     public string? LastRecordingError => _recording.RecordingError;
@@ -68,26 +77,23 @@ internal sealed class DesktopRun : IPlatformDesktop, IPlatformBrowserFrameSink, 
             IDesktopWindow window = _host.OpenWindow(OrbScene.Width, OrbScene.Height, _graphics, browserGpuCopyTimeout, clock);
             _window = window;
             _statistics.Renderer = window.Renderer;
-            _frames = DesktopFrames.Create(window, _recording, _statistics, startup, clock, BootShow.Create(_host.PlaySound, startup));
-            StartFrames(window, _frames, recordingPath, clock);
+            DesktopFrames frames = DesktopFrames.Create(window, _recording, _statistics, startup, clock, BootShow.Create(_host.PlaySound, startup));
+            _frames = frames;
+            IFrameRunner frameThread = StartFrames(window, frames, recordingPath, clock);
 
             // The browser's audio output plays before CEF loads, so Chromium's first stream is pulled from its first sample.
             // An output that cannot start ends the run with its error. From the mixer's start its packets, placed where they
             // were produced, define the recording's audio (MixerStarted).
             _host.StartAudio(clock);
-            _recording.MixerStarted();
+            frameThread.Invoke(_recording.MixerStarted);
 
             // Page speech, when the OS serves it, is up before the browser starts.
             _host.Speech.Start(application, clock);
             browserStartAttempted = true;
             _viewport = window.PointSize;
             Browser.Start(application.StartupPage, _viewport.Width, _viewport.Height, this, this, browserCachePath, browserDebugPort);
-            RunFrames(window, _frames, new ApplicationPageFollower(application, Browser, startup, clock), durationSeconds, control, clock);
-
-            // Stop the session before the browser closes, so no retry navigates after close. The run's frames have ended:
-            // the recording takes no more audio, and one with no video frame failed to start.
-            application.RequestStop();
-            _recording.StopIntake();
+            RunFrames(window, frames, frameThread, new ApplicationPageFollower(application, Browser, startup, clock), durationSeconds, control, clock);
+            StopFrames(frameThread, application);
             completed = true;
         }
         finally
@@ -98,6 +104,7 @@ internal sealed class DesktopRun : IPlatformDesktop, IPlatformBrowserFrameSink, 
                 startup.Failed();
             }
 
+            _frameThread?.StopRendering();
             application.RequestStop();
             CloseBrowserAndFinishRecording(browserStartAttempted, clock);
 
@@ -139,45 +146,86 @@ internal sealed class DesktopRun : IPlatformDesktop, IPlatformBrowserFrameSink, 
     public void OnPopup(bool visible, int x, int y, int width, int height) => _frames?.Popup(visible, x, y, width, height);
 
     /// <inheritdoc />
-    public void OnAudioStarted(int channels, int sampleRate) => _recording.AudioStarted(channels, sampleRate);
+    public void OnAudioStarted(int channels, int sampleRate) => OnRecordingThread(() => _recording.AudioStarted(channels, sampleRate));
 
     /// <inheritdoc />
-    public void OnAudioPacket(ReadOnlySpan<float> planarSamples, int frames, long pts) => _recording.AudioPacket(planarSamples, frames, pts);
+    public void OnAudioPacket(ReadOnlySpan<float> planarSamples, int frames, long pts)
+    {
+        // The packet is borrowed for this call: the recording's thread takes a copy.
+        float[] samples = planarSamples.ToArray();
+        OnRecordingThread(() => _recording.AudioPacket(samples, frames, pts));
+    }
 
     /// <inheritdoc />
-    public void OnAudioStopped() => _recording.AudioStopped();
+    public void OnAudioStopped() => OnRecordingThread(_recording.AudioStopped);
 
     /// <inheritdoc />
-    public void OnAudioError(string message) => _recording.AudioFailed(message);
+    public void OnAudioError(string message) => OnRecordingThread(() => _recording.AudioFailed(message));
 
     /// <summary>Creates the desktop over an OS's host; called only by that OS's PlatformServices.</summary>
     /// <param name="host">The OS's window, encoder, browser, mixer and page speech.</param>
     /// <returns>The desktop capability.</returns>
-    internal static IPlatformDesktop Create(IDesktopHost host)
+    internal static IPlatformDesktop Create(IDesktopHost host) => Create(host, FrameThread.Create);
+
+    /// <summary>Creates the desktop over an OS's host with the frames rendered by the given runner.</summary>
+    /// <param name="host">The OS's window, encoder, browser, mixer and page speech.</param>
+    /// <param name="frameRunners">Creates the run's frame runner over its frames and clock.</param>
+    /// <returns>The desktop capability.</returns>
+    internal static IPlatformDesktop Create(IDesktopHost host, Func<DesktopFrames, TimeProvider, IFrameRunner> frameRunners)
     {
         ArgumentNullException.ThrowIfNull(host);
-        return new DesktopRun(host);
+        ArgumentNullException.ThrowIfNull(frameRunners);
+        return new DesktopRun(host, frameRunners);
     }
 
     /// <summary>
-    /// Starts the frame clock with the optional encoder at the window's even pixel size, created before the browser starts so
-    /// the run's frame timeline starts with it, and renders the first frame.
+    /// Starts the frame clock on the frames thread with the optional encoder at the window's even pixel size, created before
+    /// the browser starts so the run's frame timeline starts with it, and renders the first frame; the frames thread renders
+    /// every slot after.
     /// </summary>
     /// <remarks>An encoder that cannot start, its audio track included, ends the run with its error.</remarks>
-    private void StartFrames(IDesktopWindow window, DesktopFrames frames, string? recordingPath, TimeProvider clock)
+    /// <returns>The frames thread, rendering.</returns>
+    private IFrameRunner StartFrames(IDesktopWindow window, DesktopFrames frames, string? recordingPath, TimeProvider clock)
     {
+        IFrameRunner frameThread = _frameRunners(frames, clock);
+        _frameThread = frameThread;
         if (recordingPath is null)
         {
-            frames.Start(null);
-            return;
+            frameThread.StartFrames(null);
+            return frameThread;
         }
 
         SKSizeI size = EncoderSize.Even(window.PixelSize);
         _statistics.RecordingSize = size;
-        frames.Start(() => _host.CreateEncoder(window, recordingPath, size, clock));
+        frameThread.StartFrames(() => _host.CreateEncoder(window, recordingPath, size, clock));
+        return frameThread;
     }
 
-    private void RunFrames(IDesktopWindow window, DesktopFrames frames, ApplicationPageFollower follower, double? durationSeconds, IRunControl control, TimeProvider clock)
+    /// <summary>
+    /// Ends the run's frames: rendering stops, then the session stops before the browser closes, so no retry navigates after
+    /// close, and the recording takes no more audio; one with no video frame failed to start.
+    /// </summary>
+    private void StopFrames(IFrameRunner frameThread, IApplicationSession application)
+    {
+        frameThread.StopRendering();
+        application.RequestStop();
+        frameThread.Invoke(_recording.StopIntake);
+    }
+
+    /// <summary>Runs recording work on the recording's thread, the frames thread, without waiting; before it starts, here.</summary>
+    private void OnRecordingThread(Action work)
+    {
+        if (_frameThread is { } frames)
+        {
+            frames.Post(work);
+        }
+        else
+        {
+            work();
+        }
+    }
+
+    private void RunFrames(IDesktopWindow window, DesktopFrames frames, IFrameRunner frameThread, ApplicationPageFollower follower, double? durationSeconds, IRunControl control, TimeProvider clock)
     {
         while (window.IsOpen && !Browser.IsClosed)
         {
@@ -186,12 +234,14 @@ internal sealed class DesktopRun : IPlatformDesktop, IPlatformBrowserFrameSink, 
                 window.PumpEvents(Browser);
                 Browser.Pump();
                 _graphics.ThrowIfFailed();
+                frameThread.ThrowIfFailed();
                 if (!window.IsOpen)
                 {
                     break;
                 }
 
                 FollowWindow(window, frames);
+                frames.ShowPendingStatus();
                 follower.Tick(frames.HasPage);
                 if (follower.FirstApplicationReady.HasValue)
                 {
@@ -204,9 +254,9 @@ internal sealed class DesktopRun : IPlatformDesktop, IPlatformBrowserFrameSink, 
                     break;
                 }
 
-                // One frame clock: each rendered tick asks the browser for its next frame. The pump of a later
-                // iteration delivers that frame and the orb slot its page reported in it, both shown on the next tick.
-                if (frames.Render())
+                // One frame clock: each tick the frames thread rendered asks the browser for its next frame. The pump of a
+                // later iteration delivers that frame and the orb slot its page reported in it, both shown on a later tick.
+                if (frameThread.TakeRendered())
                 {
                     Browser.BeginFrame();
                 }
@@ -218,12 +268,13 @@ internal sealed class DesktopRun : IPlatformDesktop, IPlatformBrowserFrameSink, 
 
     /// <summary>
     /// Keeps the page's viewport at the window's content size in points (one CSS pixel is one point), resizing the browser
-    /// when the window's size changes, draws the orb where the page last reported its slot, and plays the boot show in the
-    /// motion the page reports.
+    /// when the window's size changes; gives the frames the window's size, read here on the main thread; draws the orb where
+    /// the page last reported its slot; and plays the boot show in the motion the page reports.
     /// </summary>
     private void FollowWindow(IDesktopWindow window, DesktopFrames frames)
     {
         SKSizeI points = window.PointSize;
+        frames.FollowWindow(window.PixelSize, points);
         if (points != _viewport && points.Width > 0 && points.Height > 0)
         {
             _viewport = points;
@@ -290,10 +341,21 @@ internal sealed class DesktopRun : IPlatformDesktop, IPlatformBrowserFrameSink, 
         }
     }
 
-    /// <summary>Finalizes the recording; its failure becomes the recording error. The statistics keep its counts.</summary>
+    /// <summary>
+    /// Finalizes the recording on its thread, the frames thread, with the window's GPU for the held frames; its failure
+    /// becomes the recording error. The statistics keep its counts.
+    /// </summary>
     private void FinishRecording()
     {
-        _recording.Finish();
+        if (_frameThread is { } frameThread && _frames is { } frames)
+        {
+            frameThread.Invoke(() => frames.WithGpu(_recording.Finish));
+        }
+        else
+        {
+            _recording.Finish();
+        }
+
         _statistics.CapturedVideoFrames = _recording.AcceptedFrames;
         _statistics.EncodedVideoFrames = _recording.EncodedFrames;
         _statistics.DroppedVideoFrames = _recording.DroppedFrames;
@@ -315,6 +377,8 @@ internal sealed class DesktopRun : IPlatformDesktop, IPlatformBrowserFrameSink, 
 
         // Only after CEF shutdown: no Chromium stream can still call into the mixer.
         _host.ReleaseAudio();
+        _frameThread?.Dispose();
+        _frameThread = null;
         _frames?.Dispose();
         _frames = null;
         bool releaseFailed = false;

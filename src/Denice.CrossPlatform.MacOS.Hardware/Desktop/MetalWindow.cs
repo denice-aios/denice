@@ -33,6 +33,7 @@ internal sealed partial class MetalWindow : IMetalWindow
     private readonly GRContext _context;
     private readonly RetainedObject _window;
     private readonly RetainedObject _layer;
+    private CocoaSize _drawableSize;
     private bool _disposed;
 
     // Private constructor (Wall 1): only this class's own factory constructs it.
@@ -63,6 +64,9 @@ internal sealed partial class MetalWindow : IMetalWindow
         Runtime.Call(view, "setLayer:", layer);
         Runtime.Call(_window, "setAcceptsMouseMovedEvents:", 1);
         Runtime.Call(_window, "center");
+
+        // Tim: start "max screen as much as the OS will easily allow": the standard zoom fills the screen's usable area.
+        Runtime.Call(_window, "zoom:", 0);
         Runtime.Call(_window, "makeKeyAndOrderFront:", 0);
     }
 
@@ -130,7 +134,15 @@ internal sealed partial class MetalWindow : IMetalWindow
     public bool Present(int width, int height, Action<SKCanvas> draw)
     {
         ArgumentNullException.ThrowIfNull(draw);
-        Runtime.Send(_layer, Runtime.Selector("setDrawableSize:"), new CocoaSize(width, height));
+
+        // Set only when it changes: the frames thread presents, and the layer keeps its drawable size between frames.
+        var size = new CocoaSize(width, height);
+        if (size != _drawableSize)
+        {
+            Runtime.Send(_layer, Runtime.Selector("setDrawableSize:"), size);
+            _drawableSize = size;
+        }
+
         nint drawable = Runtime.Call(_layer, "nextDrawable");
         if (drawable == 0)
         {
