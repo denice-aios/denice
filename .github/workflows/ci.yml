@@ -570,15 +570,17 @@ jobs:
             tests/Denice.CrossPlatform.Tests/bin/**/TestArtifacts/*/hang-sample.txt
             tests/Denice.CrossPlatform.Tests/bin/**/TestArtifacts/*/hang-sample-status.txt
             tests/Denice.CrossPlatform.Tests/bin/**/TestArtifacts/desktop-recovery-audio/*.mp4
-      - name: Upload the screen recording (None, Diagnostics into Golden Right and back)
-        # The screen fixture's MP4 on the Mac GPU leg, on its own so it can be watched without the evidence bundle.
+      - name: Upload the screen recordings (None, Diagnostics into Golden Right and back; Diagnostics driven by the core)
+        # The screen fixtures' MP4s on the Mac GPU leg, on their own so they can be watched without the evidence bundle.
         if: (always()) && env.TESTS_PROVEN != 'true' && matrix.rid == 'osx-arm64'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: screen-recording-macos-${{ matrix.rid }}
           if-no-files-found: warn
           retention-days: 90
-          path: tests/Denice.CrossPlatform.Tests/bin/**/TestArtifacts/desktop-screen/*.mp4
+          path: |
+            tests/Denice.CrossPlatform.Tests/bin/**/TestArtifacts/desktop-screen/*.mp4
+            tests/Denice.CrossPlatform.Tests/bin/**/TestArtifacts/desktop-diagnostics/*.mp4
       - name: Install cosign (keyless signing)
         if: matrix.rid == 'osx-arm64' && (github.event_name == 'push')
         uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2 (installs cosign v3.1.3)

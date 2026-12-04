@@ -216,6 +216,69 @@ public sealed partial class ScreenChannelTests
     }
 
     [Fact]
+    public async Task AScreenRequestsHandlerCanAskTheSameScreenWhileItsLaterEnvelopesAreHandled()
+    {
+        ScreenChannel channel = Channel();
+        List<DiagnosticsCard> heard = [];
+        DiagnosticsCard? echoed = null;
+        using IDisposable hearing = channel.On(Tell, body => heard.Add(body.Card));
+        using IDisposable answering = channel.Handle(Ask, async (body, cancellation) =>
+        {
+            echoed = (await channel.RequestAsync(Echo, body, cancellation).ConfigureAwait(false)).Card;
+            return Empty.Value;
+        });
+        var screen = new MemoryConnection();
+        Task run = channel.Endpoint.RunAsync(screen.Connection, CancellationToken.None);
+        _ = await screen.NextAsync();
+
+        screen.Send("""{"v":1,"kind":"request","id":1,"name":"test.ask","body":{"card":"os"}}""");
+        JsonObject echo = await screen.NextAsync();
+        ((string?)echo["name"]).Should().Be("test.echo");
+        ((string?)echo["body"]!["card"]).Should().Be("os");
+
+        // While the handler waits for the screen, the envelopes after its request are still read: the event is heard and
+        // the screen's answer reaches the handler, which then answers the screen's request.
+        screen.Send("""{"v":1,"kind":"event","name":"test.tell","body":{"card":"cpu"}}""");
+        screen.Send(new JsonObject { ["v"] = 1, ["kind"] = "response", ["id"] = echo["id"]!.DeepClone(), ["body"] = new JsonObject { ["card"] = "cpu" } });
+        (await screen.NextTextAsync()).Should().Be("""{"v":1,"kind":"response","id":1,"body":{}}""");
+        heard.Should().Equal(DiagnosticsCard.Cpu);
+        echoed.Should().Be(DiagnosticsCard.Cpu);
+        await EndAsync(screen, run);
+    }
+
+    [Fact]
+    public async Task AHandlerStillAnsweringWhenTheScreenDisconnectsIsCancelledAndAnswersNothing()
+    {
+        ScreenChannel channel = Channel();
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        bool cancelled = false;
+        using IDisposable answering = channel.Handle(Ask, async (_, cancellation) =>
+        {
+            started.SetResult();
+            try
+            {
+                await new TaskCompletionSource().Task.WaitAsync(Timeout.InfiniteTimeSpan, new FakeTimeProvider(), cancellation).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                cancelled = true;
+                throw;
+            }
+
+            return Empty.Value;
+        });
+        var screen = new MemoryConnection();
+        Task run = channel.Endpoint.RunAsync(screen.Connection, CancellationToken.None);
+        _ = await screen.NextAsync();
+
+        screen.Send("""{"v":1,"kind":"request","id":1,"name":"test.ask","body":{"card":"os"}}""");
+        await started.Task;
+        await EndAsync(screen, run);
+        cancelled.Should().BeTrue();
+        _notes.Should().BeEmpty();
+    }
+
+    [Fact]
     public async Task AScreenErrorWithNoWaitingRequestIsNoted()
     {
         ScreenChannel channel = Channel();
@@ -300,8 +363,8 @@ public sealed partial class ScreenChannelTests
     private static DiagnosticsRun Run(StepState state) => new(new RunStatus(state, "Showing the OS"), [new RunStep(3, "diagnostics.show: os", state, "Showing the OS")]);
 
     private static DiagnosticsFacts Facts() => new(
-        new OsFacts(LogoBrand.Apple, CardFact.Known("macOS 26"), CardFact.Known("Tahoe"), CardFact.Known("26.6.2 (25G83)"), CardFact.Known("Darwin 25.6.0")),
-        new CpuFacts(LogoBrand.Intel, CardFact.Known("Intel"), CardFact.Known("Core i9-9980HK"), null, CardFact.Known("8"), CardFact.Known("16"), CardFact.Known("x64")));
+        new OsFacts(CardFact.Known("macOS 26"), CardFact.Known("26.6.2 (25G83)"), CardFact.Known("Darwin 25.6.0"), LogoBrand.Apple, Release: CardFact.Known("Tahoe")),
+        new CpuFacts(CardFact.Known("Intel"), CardFact.Known("Core i9-9980HK"), CardFact.Known("8"), CardFact.Known("16"), CardFact.Known("x64"), LogoBrand.Intel));
 
     private static IEnumerable<string> Quoted(string list) => QuotedValue().Matches(list).Select(match => match.Groups["value"].Value);
 

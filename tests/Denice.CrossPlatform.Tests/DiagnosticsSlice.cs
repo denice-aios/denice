@@ -51,8 +51,8 @@ internal static class DiagnosticsSlice
 
     /// <summary>Gets sample facts: an Apple OS and an Intel CPU, with one fact unknown to show its reason.</summary>
     private static DiagnosticsFacts SampleFacts { get; } = new(
-        new OsFacts(LogoBrand.Apple, CardFact.Known("macOS 26"), CardFact.Known("Tahoe"), CardFact.Known("26.6.2 (25G83)"), CardFact.Known("Darwin 25.6.0")),
-        new CpuFacts(LogoBrand.Intel, CardFact.Known("Intel"), CardFact.Known("Core i9-9980HK"), null, CardFact.Known("8"), CardFact.Missing("the fixture leaves it unread"), CardFact.Known("x64")));
+        new OsFacts(CardFact.Known("macOS 26"), CardFact.Known("26.6.2 (25G83)"), CardFact.Known("Darwin 25.6.0"), LogoBrand.Apple, Release: CardFact.Known("Tahoe")),
+        new CpuFacts(CardFact.Known("Intel"), CardFact.Known("Core i9-9980HK"), CardFact.Known("8"), CardFact.Missing("the fixture leaves it unread"), CardFact.Known("x64"), LogoBrand.Intel));
 
     /// <summary>
     /// Runs the slice: the real application supervisor serves the screen with the screen channel attached while the

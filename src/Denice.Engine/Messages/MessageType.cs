@@ -123,5 +123,35 @@ public abstract class MessageType
         {
             throw new ArgumentException($"A message's body and reply are JSON objects; {name} declares {contract.Type.Name}.", nameof(contract));
         }
+
+        RequireNullableOptional(name, contract, []);
+    }
+
+    /// <summary>
+    /// Holds a contract, and every contract inside it, to the channel's rule that a field which can be null is optional:
+    /// <see cref="ScreenJson"/> leaves a null field out, so the schema must not require it and the reader must accept it
+    /// missing. A constructor parameter that can be null therefore needs a default of null.
+    /// </summary>
+    private static void RequireNullableOptional(string name, JsonTypeInfo contract, HashSet<Type> seen)
+    {
+        if (!seen.Add(contract.Type))
+        {
+            return;
+        }
+
+        if (contract.ElementType is { } element)
+        {
+            RequireNullableOptional(name, contract.Options.GetTypeInfo(element), seen);
+        }
+
+        foreach (JsonPropertyInfo property in contract.Properties)
+        {
+            if (property.IsRequired && property.IsGetNullable)
+            {
+                throw new ArgumentException($"{name}: {contract.Type.Name}.{property.Name} can be null, which leaves it out of the JSON, so it cannot be required; give it a default of null.", nameof(contract));
+            }
+
+            RequireNullableOptional(name, contract.Options.GetTypeInfo(property.PropertyType), seen);
+        }
     }
 }

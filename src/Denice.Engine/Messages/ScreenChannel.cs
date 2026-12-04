@@ -15,8 +15,9 @@ namespace Denice.Engine.Messages;
 /// last body, in the order they were first published. The core publishes events to every connected screen, asks the
 /// newest screen its requests (waiting for one to connect), and answers the screen's requests and hears its events
 /// through the handlers it registers. Every body is checked against its contract on the way in; an envelope that cannot
-/// be handled is refused with an error envelope and noted. A connection's envelopes are handled in order, one at a time;
-/// what it sends goes out in order from one queue.
+/// be handled is refused with an error envelope and noted. A connection's events, responses and errors are handled in
+/// order, one at a time; a request the screen asks is answered alongside them, so its handler may itself ask the same
+/// screen. What the connection sends goes out in order from one queue.
 /// </summary>
 public sealed class ScreenChannel
 {
@@ -138,7 +139,10 @@ public sealed class ScreenChannel
     /// <typeparam name="TBody">The body's type.</typeparam>
     /// <typeparam name="TReply">The reply's type.</typeparam>
     /// <param name="message">The request, which the screen asks.</param>
-    /// <param name="handler">Answers one body; throws <see cref="MessageException"/> to refuse it.</param>
+    /// <param name="handler">
+    /// Answers one body; throws <see cref="MessageException"/> to refuse it. It may ask the same screen; its token is
+    /// cancelled when the connection ends.
+    /// </param>
     /// <returns>A handle; disposing it stops answering.</returns>
     public IDisposable Handle<TBody, TReply>(RequestMessage<TBody, TReply> message, Func<TBody, CancellationToken, Task<TReply>> handler)
     {
@@ -184,12 +188,22 @@ public sealed class ScreenChannel
 
         using var ending = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
         Task sending = link.SendAllAsync(connection, ending.Token);
+        List<Task> answering = [];
         try
         {
-            while (await connection.ReceiveAsync(cancellation).ConfigureAwait(false) is { } text)
+            while (await connection.ReceiveAsync(ending.Token).ConfigureAwait(false) is { } text)
             {
-                await ReceiveAsync(link, text, cancellation).ConfigureAwait(false);
+                Task handled = Receive(link, text, ending.CancelAsync, ending.Token);
+                if (!handled.IsCompletedSuccessfully)
+                {
+                    _ = answering.RemoveAll(task => task.IsCompletedSuccessfully);
+                    answering.Add(handled);
+                }
             }
+        }
+        catch (OperationCanceledException) when (!cancellation.IsCancellationRequested)
+        {
+            // A handler failed unexpectedly and ended the connection; its exception is thrown below.
         }
         finally
         {
@@ -201,6 +215,7 @@ public sealed class ScreenChannel
             link.Close();
             await ending.CancelAsync().ConfigureAwait(false);
             await sending.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            await Task.WhenAll(answering).ConfigureAwait(false);
         }
     }
 
@@ -259,24 +274,30 @@ public sealed class ScreenChannel
         }
     }
 
-    private async Task ReceiveAsync(Link link, string text, CancellationToken cancellation)
+    /// <summary>
+    /// Handles one envelope from the screen. A response, an error and an event are handled here, in order; a request is
+    /// answered without holding up the envelopes after it, so its handler may itself ask the same screen and hear the
+    /// answer.
+    /// </summary>
+    /// <returns>The request's answering, which the connection waits for before it ends; a completed task for any other envelope.</returns>
+    private Task Receive(Link link, string text, Func<Task> end, CancellationToken ending)
     {
         if (Parse(text) is not { } envelope)
         {
             Refuse(link, null, MessageFaults.BadEnvelope, "The screen sent text that is not an envelope.");
-            return;
+            return Task.CompletedTask;
         }
 
         if (envelope.V != ScreenProtocol.Version)
         {
             Refuse(link, envelope.Id, MessageFaults.UnsupportedVersion, string.Create(CultureInfo.InvariantCulture, $"The screen speaks protocol {envelope.V}; this build speaks {ScreenProtocol.Version}."));
-            return;
+            return Task.CompletedTask;
         }
 
         if (!envelope.IsWellFormed || envelope.Kind == MessageKind.Welcome)
         {
             Refuse(link, envelope.Kind == MessageKind.Request ? envelope.Id : null, MessageFaults.BadEnvelope, $"The screen sent a {envelope.Kind} envelope without exactly the fields it needs.");
-            return;
+            return Task.CompletedTask;
         }
 
         switch (envelope.Kind)
@@ -300,9 +321,10 @@ public sealed class ScreenChannel
                 Hear(link, envelope);
                 break;
             default:
-                await AnswerAsync(link, envelope, cancellation).ConfigureAwait(false);
-                break;
+                return AnswerAsync(link, envelope, end, ending);
         }
+
+        return Task.CompletedTask;
     }
 
     private void Hear(Link link, Envelope envelope)
@@ -323,7 +345,11 @@ public sealed class ScreenChannel
         }
     }
 
-    private async Task AnswerAsync(Link link, Envelope envelope, CancellationToken cancellation)
+    /// <summary>
+    /// Answers one request the screen asked. A handler that refuses it is sent as an error; one stopped because the
+    /// connection ended answers nothing; any other failure ends the connection and is thrown from it.
+    /// </summary>
+    private async Task AnswerAsync(Link link, Envelope envelope, Func<Task> end, CancellationToken ending)
     {
         if (Find(_handlers, envelope.Name!, MessageKind.Request) is not { } handler)
         {
@@ -334,12 +360,22 @@ public sealed class ScreenChannel
         JsonObject reply;
         try
         {
-            reply = await handler(envelope.Body!, cancellation).ConfigureAwait(false);
+            reply = await handler(envelope.Body!, ending).ConfigureAwait(false);
         }
         catch (MessageException refused)
         {
             Refuse(link, envelope.Id, refused.Code, refused.Message);
             return;
+        }
+        catch (OperationCanceledException) when (ending.IsCancellationRequested)
+        {
+            // The connection ended first: there is no screen left to answer.
+            return;
+        }
+        catch
+        {
+            await end().ConfigureAwait(false);
+            throw;
         }
 
         _ = link.TrySend(Serialize(new Envelope(ScreenProtocol.Version, MessageKind.Response, envelope.Id, Body: reply)));

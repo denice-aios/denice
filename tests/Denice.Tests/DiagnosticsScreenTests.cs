@@ -66,11 +66,11 @@ public sealed partial class DiagnosticsScreenTests
     public void TheFactsAreSentAsTheScreenReadsThem()
     {
         var facts = new DiagnosticsFacts(
-            new OsFacts(LogoBrand.Windows, CardFact.Known("Windows Server 2022"), null, CardFact.Known("10.0.20348"), CardFact.Known("NT 10.0.20348"), CardFact.Missing("not in the runner's record")),
-            new CpuFacts(LogoBrand.Amd, CardFact.Known("AMD"), CardFact.Known("EPYC 7V12"), CardFact.Known("AMD EPYC 7V12 64-Core Processor"), CardFact.Missing("not in the runner's record"), CardFact.Known("4"), CardFact.Known("x64")));
+            new OsFacts(CardFact.Known("Windows Server 2022"), CardFact.Known("10.0.20348"), CardFact.Known("NT 10.0.20348"), LogoBrand.Windows, UpdateRevision: CardFact.Missing("not in the runner's record")),
+            new CpuFacts(CardFact.Known("AMD"), CardFact.Known("EPYC 7V12"), CardFact.Missing("not in the runner's record"), CardFact.Known("4"), CardFact.Known("x64"), LogoBrand.Amd, CardFact.Known("AMD EPYC 7V12 64-Core Processor")));
         MessageJson.Write(facts, ScreenJson.Default.DiagnosticsFacts).ToJsonString().Should().Be(
-            """{"os":{"brand":"windows","name":{"value":"Windows Server 2022"},"version":{"value":"10.0.20348"},"kernel":{"value":"NT 10.0.20348"},"updateRevision":{"unknown":"not in the runner's record"}},"cpu":"""
-            + """{"brand":"amd","maker":{"value":"AMD"},"chip":{"value":"EPYC 7V12"},"model":{"value":"AMD EPYC 7V12 64-Core Processor"},"cores":{"unknown":"not in the runner's record"},"threads":{"value":"4"},"architecture":{"value":"x64"}}}""");
+            """{"os":{"name":{"value":"Windows Server 2022"},"version":{"value":"10.0.20348"},"kernel":{"value":"NT 10.0.20348"},"brand":"windows","updateRevision":{"unknown":"not in the runner's record"}},"cpu":"""
+            + """{"maker":{"value":"AMD"},"chip":{"value":"EPYC 7V12"},"cores":{"unknown":"not in the runner's record"},"threads":{"value":"4"},"architecture":{"value":"x64"},"brand":"amd","model":{"value":"AMD EPYC 7V12 64-Core Processor"}}}""");
         MessageJson.Write(new DiagnosticsRun(new RunStatus(StepState.Running, "Showing the OS"), [new RunStep(3, "diagnostics.show: os", StepState.Failed, "Showing the OS", "the card did not finish showing")]), ScreenJson.Default.DiagnosticsRun)
             .ToJsonString().Should().Be("""{"run":{"state":"running","stage":"Showing the OS"},"steps":[{"line":3,"command":"diagnostics.show: os","state":"failed","stage":"Showing the OS","reason":"the card did not finish showing"}]}""");
     }
@@ -107,8 +107,8 @@ public sealed partial class DiagnosticsScreenTests
         screen.Send(new JsonObject { ["v"] = 1, ["kind"] = "response", ["id"] = request["id"]!.DeepClone(), ["body"] = new JsonObject() });
 
     private static DiagnosticsFacts Facts() => new(
-        new OsFacts(LogoBrand.Apple, CardFact.Known("macOS 26"), CardFact.Known("Tahoe"), CardFact.Known("26.6.2 (25G83)"), CardFact.Known("Darwin 25.6.0")),
-        new CpuFacts(LogoBrand.Intel, CardFact.Known("Intel"), CardFact.Known("Core i9-9980HK"), null, CardFact.Known("8"), CardFact.Known("16"), CardFact.Known("x64")));
+        new OsFacts(CardFact.Known("macOS 26"), CardFact.Known("26.6.2 (25G83)"), CardFact.Known("Darwin 25.6.0"), LogoBrand.Apple, Release: CardFact.Known("Tahoe")),
+        new CpuFacts(CardFact.Known("Intel"), CardFact.Known("Core i9-9980HK"), CardFact.Known("8"), CardFact.Known("16"), CardFact.Known("x64"), LogoBrand.Intel));
 
     [GeneratedRegex(@"^    (?<key>\w+): \{ src: ICON_PATH \+ '(?<src>[^']+)', caption: '(?<caption>[^']*)'", RegexOptions.Multiline | RegexOptions.ExplicitCapture, 1000)]
     private static partial Regex BrandLine();

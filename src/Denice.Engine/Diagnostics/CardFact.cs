@@ -12,7 +12,7 @@ public sealed record CardFact
     /// <param name="value">The value, or null when it is unknown.</param>
     /// <param name="unknown">The reason it is unknown, or null when it has a value.</param>
     /// <exception cref="ArgumentException">Both or neither are given, or the one given is blank.</exception>
-    public CardFact(string? value, string? unknown)
+    public CardFact(string? value = null, string? unknown = null)
     {
         if ((value is null) == (unknown is null) || string.IsNullOrWhiteSpace(value ?? unknown))
         {
