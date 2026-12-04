@@ -6,7 +6,7 @@
  *   KINDS                      the three step kinds; they share the one state machine and the one stage line
  *   MISSING                    the words for a fact with no value (machine-facts.html, the Full states)
  *   DiagnosticsCard(props)     ONE card, drawn at three densities: compact | golden | full
- *   OsTile(props)              CHOICE: three designs of the This machine card in Compact (Tim chooses one)
+ *   OsCard(props)              the OS card: D (decided by Tim, 2026-12-03) in Compact; CHOICE of three Golden versions
  *   DiagnosticsView(props)     the card toggles and the cards; the one element the window moves between places
  *   runOf(steps)               a run's state, worked out from its steps' states (the run uses the same machine)
  *   sample(moment, os)         SAMPLE data: one Mac, one 4-step run, drawn at a moment (design pages only)
@@ -130,7 +130,8 @@
   // ─────────────────────────── DiagnosticsView ───────────────────────────
   /** DiagnosticsView: one row of card toggles, then the cards that are on, in order. The one choice of cards holds in
    *  every density (the view is one element, moved, never copied).
-   *  props: density, cards [DiagnosticsCard props], shown [ids], onToggle(id), status (said once, politely). */
+   *  props: density, cards [DiagnosticsCard props], shown [ids], onToggle(id), status (said once, politely),
+   *  lead (an element shown first in the list, above the cards: the OS card). */
   function DiagnosticsView(props) {
     const toggles = h('div', { class: 'dn-dg-toggles', role: 'group', 'aria-label': 'Cards' });
     const list = h('div', { class: 'dn-dg-cards dn-focusable', tabindex: '0', role: 'region', 'aria-label': 'Diagnostics cards' });
@@ -138,7 +139,7 @@
     const status = h('span', { class: 'dn-visually-hidden', role: 'status' });
     const el = h('div', { class: 'dn-dg-view', role: 'region', 'aria-label': 'Diagnostics' }, [toggles, list, status]);
     const made = {};
-    const c = { props: Object.assign({ density: 'golden', cards: [], shown: [], onToggle: null, status: '' }, props) };
+    const c = { props: Object.assign({ density: 'golden', cards: [], shown: [], onToggle: null, status: '', lead: null }, props) };
     c.set = (p) => {
       Object.assign(c.props, p);
       const q = c.props;
@@ -152,7 +153,7 @@
         if (on) { m.card.set(Object.assign({}, cd, { density: q.density })); kids.push(m.card.el); }
       }
       toggles.replaceChildren(...tk);
-      list.replaceChildren(...(kids.length ? kids : [empty]));
+      list.replaceChildren(...(q.lead ? [q.lead] : []), ...(kids.length ? kids : [empty]));
       if (status.textContent !== q.status) status.textContent = q.status;
       return c;
     };
@@ -164,20 +165,28 @@
   /** Real readings from machines we have, so every value on a card agrees with the others. A fact the source didn't
    *  record is written in the fact list's missing-value words, never made up. logo: the maker's own file in icons/os/
    *  (null while the maker's terms are open: see diagnostics.html, "Logos"); icon: the icon-set mark used meanwhile. */
+  const f = (label, value) => ({ label, value, golden: true });
+  const fm = (label, state, reason) => ({ label, missing: { state, reason }, golden: true });
   const OS = {
     macos: { icon: Icons.osMac, logo: null, name: 'macOS', headline: 'macOS 26.6.2 Tahoe', version: 'macOS 26.6.2', major: 'macOS 26', release: 'Tahoe',
-      full: '26.6.2 (25G83)', chip: 'Intel Core i9-9980HK', memory: '64 GB', machine: 'MacBook Pro',
+      full: '26.6.2 (25G83)', kernelLine: 'Darwin 25.6.0',
+      facts: [f('Kernel', 'Darwin 25.6.0')],
+      chip: 'Intel Core i9-9980HK', memory: '64 GB', machine: 'MacBook Pro',
       source: 'Tim\u2019s Mac, read Dec 3, 2026 (sysctl, sw_vers, system_profiler)' },
     windows: { icon: Icons.osWindows, logo: null, name: 'Windows', headline: 'Windows Server 2022', version: 'Windows Server 2022', major: 'Windows Server',
-      release: '2022', full: '10.0.20348 \u00b7 UBR not read', chip: 'AMD EPYC 7V12', memory: '28 GB', machine: 'Virtual Machine',
+      release: '2022', full: '10.0.20348 \u00b7 UBR not read', kernelLine: 'NT 10.0.20348',
+      facts: [f('Edition', 'Datacenter Azure Edition'), fm('Release name', 'wait', 'not in the runner\u2019s record'), f('Kernel', 'NT 10.0.20348')],
+      chip: 'AMD EPYC 7V12', memory: '28 GB', machine: 'Virtual Machine',
       source: 'Windows GPU runner, run 46794589260, Dec 1, 2026, 8:35 PM (windows-host.json, dxdiag.xml)' },
     linux: { icon: Icons.osLinux, logo: 'icons/os/ubuntu-tag.svg', name: 'Ubuntu', headline: 'Ubuntu 24.04 Noble Numbat', version: 'Ubuntu 24.04', major: 'Ubuntu 24.04',
-      release: 'Noble Numbat', full: '24.04.5 LTS', kernel: '6.17.0-1011-azure', chip: 'AMD EPYC 7V12', memory: null, machine: 'Virtual Machine',
+      release: 'Noble Numbat', full: '24.04.5 LTS', kernel: '6.17.0-1011-azure', kernelLine: 'Linux 6.17.0-1011-azure',
+      facts: [f('Family', 'debian (ID ubuntu)'), f('Kernel', '6.17.0-1011-azure')],
+      chip: 'AMD EPYC 7V12', memory: null, machine: 'Virtual Machine',
       source: 'Linux GPU runner, run 47249040254, Dec 3, 2026, 8:06 PM (linux-host.txt, nvidia-smi.txt, Xorg99.log)' },
   };
   /** The Tux fallback: a distro with no logo of its own. Drawn from the same Linux runner, as if its distro weren't on the list. */
   const TUX = Object.assign({}, OS.linux, { logo: 'icons/os/tux.svg', name: 'Linux', major: 'Linux', release: 'distro not on the list',
-    full: 'kernel 6.17.0-1011-azure', source: 'the Linux runner\u2019s kernel, as if its distro had no logo' });
+    full: 'kernel 6.17.0-1011-azure', kernelLine: 'debian family', facts: [f('Family', 'debian'), f('Version', '24.04.5 LTS')], source: 'the Linux runner\u2019s kernel, as if its distro had no logo' });
   const RUN = 'Sample run 1';
   const CAPABILITIES = [
     { id: 'graphics', name: 'Draws on the graphics card', step: 1 },
@@ -256,36 +265,39 @@
     ];
   }
 
-  // ─────────────────────────── OsTile (CHOICE: three designs for Tim) ───────────────────────────
-  /** OsTile: the This machine card in Compact at JARVIS's compact-tile size (style.css .compact-tile: 76 tall, radius 16,
-   *  title on the top border at the right, a 60 badge column, gap 10, padding 8 12), on Denice's grid: 80 tall (76 rounded
-   *  up), radius 16, title 16 tall at 16 from the right (14 rounded up), badge column 64 (60), gap 8 (10), padding 8 12.
-   *  props: design 'badge' | 'border' | 'disc', os (an OS entry: icon, version, release, chip, memory, machine).
-   *   badge:  JARVIS's layout. "THIS MACHINE" on the border; the logo in the badge column; the OS, then chip and memory.
-   *   border: the OS rides the border as the title; a bigger logo; the chip, then memory and the machine.
-   *   disc:   no border title; the OS large on the left; the logo in an accent disc on the right.
-   *   d:      (Tim: "like C but without the disks and on the left side") the maker's logo in colour, large, on the left;
-   *           line 1 C's first line with the OS's name as a subscript; line 2 the full version. OS only: chip and memory stay on the This machine card's rows. */
-  function OsTile(props) {
+  // ─────────────────────────── OsCard ───────────────────────────
+  /** OsCard: the OS card, OS facts only (Tim: "that's the process data not the OS"). One component, two densities.
+   *  compact: D, decided by Tim 2026-12-03: the maker's logo in colour, 56, at the left; line 1 the OS and major version
+   *    with the release name as a subscript; line 2 the full version. 80 tall (JARVIS .compact-tile 76, on the grid).
+   *  golden: D grown. CHOICE of three versions (diagnostics.html, top):
+   *    large: the logo 80; line 1 larger, line 2 the full version, line 3 the kernel. 112 tall.
+   *    rows:  D's head unchanged, then the OS facts the head doesn't already say, as the cards' own fact rows (row()).
+   *    strip: D's head unchanged, then those same facts side by side (up to three), a small label over each value.
+   *  os.facts: the OS facts not in the head; a value the source didn't give is in the fact list's missing words.
+   *  props: density 'compact' | 'golden', version 'large' | 'rows' | 'strip', os (an OS entry). */
+  function OsCard(props) {
     const el = h('section', { class: 'dn-dg-os' });
-    const c = { props: Object.assign({ design: 'badge', os: OS.macos }, props) };
+    const c = { props: Object.assign({ density: 'compact', version: 'rows', os: OS.macos }, props) };
     c.set = (p) => {
       Object.assign(c.props, p);
-      const { design, os } = c.props, d = ' \u00b7 ';
-      const mem = os.memory || 'memory not known yet';
-      const lines = { badge: [os.version + d + os.release, os.chip + d + mem, 'This machine'],
-        border: [os.chip, mem + d + os.machine, os.version + ' ' + os.release],
-        disc: [os.version, os.release + d + os.chip + d + mem, ''], d: [os.major, os.full, ''] }[design];
-      el.dataset.design = design;
-      el.setAttribute('aria-label', 'This machine: ' + os.version + ' ' + os.release + ', ' + os.chip + (os.memory ? ', ' + os.memory : ''));
-      const D = design === 'd';
-      const logo = D && os.logo ? h('img', { src: os.logo, alt: os.name }) : null;
-      el.replaceChildren(
-        lines[2] ? h('span', { class: 'dn-dg-os-title', 'aria-hidden': 'true', text: lines[2] }) : '',
-        h('span', { class: 'dn-dg-os-logo', role: logo ? null : 'img', 'aria-label': logo ? null : os.name, 'data-held': String(D && !logo), html: logo ? '' : os.icon() }, [logo]),
-        h('span', { class: 'dn-dg-os-text' }, D
-          ? [h('b', {}, [os.major + ' ', h('sub', { text: os.release })]), h('span', { text: lines[1], title: lines[1] + (os.kernel ? ' \u00b7 kernel ' + os.kernel : '') })]
-          : [h('b', { text: lines[0] }), h('span', { text: lines[1] })]));
+      const { density, version, os } = c.props;
+      const v = density === 'golden' ? version : 'd';
+      el.dataset.density = density; el.dataset.version = v;
+      el.setAttribute('aria-label', 'Operating system: ' + os.major + ' ' + os.release + ', ' + os.full);
+      const logo = os.logo ? h('img', { src: os.logo, alt: os.name }) : null;
+      const lines = [h('b', {}, [os.major + ' ', h('sub', { text: os.release })]),
+        h('span', { text: os.full, title: os.full + (os.kernel ? ' · kernel ' + os.kernel : '') })];
+      if (v === 'large') lines.push(h('span', { text: os.kernelLine }));
+      const head = h('div', { class: 'dn-dg-os-head' }, [
+        h('span', { class: 'dn-dg-os-logo', role: logo ? null : 'img', 'aria-label': logo ? null : os.name, html: logo ? '' : os.icon() }, [logo]),
+        h('span', { class: 'dn-dg-os-text' }, lines)]);
+      const extra = v === 'rows' ? h('ul', { class: 'dn-dg-rows', 'data-layout': 'pair' }, os.facts.map((r) => row(r, { layout: 'pair', density: 'golden' })))
+        : v === 'strip' ? h('dl', { class: 'dn-dg-os-strip' }, os.facts.slice(0, 3).map((r) => {
+            const m = r.missing && MISSING[r.missing.state], t = m ? m.word : r.value;
+            return h('div', { 'data-tone': m ? m.tone : 'normal' }, [h('dt', { text: r.label }), h('dd', { text: t, title: m ? t + ': ' + r.missing.reason : t })]);
+          }))
+        : null;
+      el.replaceChildren(head, extra || '');
       return c;
     };
     c.el = el; c.set({});
@@ -299,5 +311,5 @@
     if (view.el.parentNode !== into) into.append(view.el);
   }
 
-  window.DeniceDiagnostics = { STEP_STATES, TRANSITIONS, KINDS, MISSING, MOMENTS, STEPS, CAPABILITIES, OS, RUN, runOf, stateOf, DiagnosticsCard, DiagnosticsView, OsTile, TUX, sample, place };
+  window.DeniceDiagnostics = { STEP_STATES, TRANSITIONS, KINDS, MISSING, MOMENTS, STEPS, CAPABILITIES, OS, RUN, runOf, stateOf, DiagnosticsCard, DiagnosticsView, OsCard, TUX, sample, place };
 })();
