@@ -8,10 +8,12 @@ using SkiaSharp;
 namespace Denice.Desktop.Frames;
 
 /// <summary>
-/// One run's frames on every OS: the orb on the window's GPU in the slot the screen reported, the browser page and popup
-/// the window imported and where they are shown, at most one rendered frame per 60 Hz slot of the run's <see cref="FrameClock"/>, each submitted to
-/// the shared <see cref="RecordingPipeline"/>, and the frame statistics. The window only imports and draws; this decides
-/// what, where and when. Chromium's paint callback and the frame loop share the layers under one lock.
+/// One run's frames on every OS: the orb on the window's GPU, from the first frame, in the boot show's look
+/// (<see cref="BootShow"/>) and in the slot the screen reported, or before any report in the None layout's slot from the
+/// layout numbers, where the startup page will report it; the browser page and popup the window imported and where they
+/// are shown; at most one rendered frame per 60 Hz slot of the run's <see cref="FrameClock"/>, each submitted to the shared
+/// <see cref="RecordingPipeline"/>; and the frame statistics. The window only imports and draws; this decides what, where
+/// and when. Chromium's paint callback and the frame loop share the layers under one lock.
 /// </summary>
 internal sealed class DesktopFrames : IDisposable
 {
@@ -22,6 +24,8 @@ internal sealed class DesktopFrames : IDisposable
     private readonly IStartupTimeline _startup;
     private readonly TimeProvider _clock;
     private readonly OrbScene _scene;
+    private readonly BootShow _show;
+    private readonly LayoutNumbers _layout;
     private FrameClock? _frames;
     private SKRect? _pageSource;
     private SKRect? _popupFrame;
@@ -29,13 +33,15 @@ internal sealed class DesktopFrames : IDisposable
     private bool _popupShown;
     private SKRect? _orbSlot;
 
-    private DesktopFrames(IDesktopWindow window, RecordingPipeline recording, FrameStatistics statistics, IStartupTimeline startup, TimeProvider clock)
+    private DesktopFrames(IDesktopWindow window, RecordingPipeline recording, FrameStatistics statistics, IStartupTimeline startup, TimeProvider clock, BootShow show, LayoutNumbers layout)
     {
         _window = window;
         _recording = recording;
         _statistics = statistics;
         _startup = startup;
         _clock = clock;
+        _show = show;
+        _layout = layout;
         _scene = OrbScene.Create(window.CreateSurface);
     }
 
@@ -51,7 +57,13 @@ internal sealed class DesktopFrames : IDisposable
         }
     }
 
-    /// <summary>Gets or sets the orb's slot in the scene, as the screen last reported it; no orb is drawn before the first report.</summary>
+    /// <summary>Gets a value indicating whether the boot show has reached idle's end.</summary>
+    internal bool ShowFinished => _show.Finished;
+
+    /// <summary>
+    /// Gets or sets the orb's slot in the scene, as the screen last reported it; before the first report the orb is drawn in
+    /// the None layout's slot.
+    /// </summary>
     internal SKRect? OrbSlot
     {
         get
@@ -74,21 +86,23 @@ internal sealed class DesktopFrames : IDisposable
     /// <inheritdoc />
     public void Dispose() => _scene.Dispose();
 
-    /// <summary>Creates the run's frames over its window, drawing the orb's particle sprite on the window's GPU.</summary>
+    /// <summary>Creates the run's frames over its window, drawing the orb's sprite on the window's GPU.</summary>
     /// <param name="window">The run's window, which outlives these frames.</param>
     /// <param name="recording">The run's recording pipeline.</param>
     /// <param name="statistics">The counters this run adds to.</param>
     /// <param name="startup">The start's timeline, which records the first presented frame.</param>
     /// <param name="clock">The run's clock.</param>
+    /// <param name="show">The boot show the orb plays from the first frame.</param>
     /// <returns>The frames.</returns>
-    internal static DesktopFrames Create(IDesktopWindow window, RecordingPipeline recording, FrameStatistics statistics, IStartupTimeline startup, TimeProvider clock)
+    internal static DesktopFrames Create(IDesktopWindow window, RecordingPipeline recording, FrameStatistics statistics, IStartupTimeline startup, TimeProvider clock, BootShow show)
     {
         ArgumentNullException.ThrowIfNull(window);
         ArgumentNullException.ThrowIfNull(recording);
         ArgumentNullException.ThrowIfNull(statistics);
         ArgumentNullException.ThrowIfNull(startup);
         ArgumentNullException.ThrowIfNull(clock);
-        return new DesktopFrames(window, recording, statistics, startup, clock);
+        ArgumentNullException.ThrowIfNull(show);
+        return new DesktopFrames(window, recording, statistics, startup, clock, show, LayoutNumbers.Screen);
     }
 
     /// <summary>
@@ -120,6 +134,17 @@ internal sealed class DesktopFrames : IDisposable
         _frames = _recording.Start(_clock, encoders, _window.ShowStatus);
         Render();
     }
+
+    /// <summary>Denice is ready: the boot show's jitter follows once the mark has had its minimum hold.</summary>
+    internal void Ready()
+    {
+        FrameClock frames = _frames ?? throw new InvalidOperationException("The frame clock has not started.");
+        _show.Ready(frames.Elapsed.TotalSeconds);
+    }
+
+    /// <summary>Follows the page's motion preference in the boot show; with no report yet, full motion.</summary>
+    /// <param name="reduced">Whether the page's reader prefers reduced motion, or <see langword="null"/> before its first report.</param>
+    internal void FollowMotion(bool? reduced) => _show.FollowMotion(reduced ?? false);
 
     /// <summary>Copies a borrowed browser frame into its layer through the window, and keeps its visible rectangle.</summary>
     /// <param name="layer">The frame's layer.</param>
@@ -201,14 +226,16 @@ internal sealed class DesktopFrames : IDisposable
     private void Present(double seconds, SKSizeI size)
     {
         // The scene is the window's content in points, covering the whole drawable.
+        SKSizeI scene = _window.PointSize;
         var layout = new SceneLayout(
             _scene,
-            _window.PointSize,
+            scene,
             SKRect.Create(size.Width, size.Height),
-            _orbSlot,
+            _orbSlot ?? _layout.NoneOrbSlot(scene),
             _pageSource,
             _popupShown ? _popupFrame : null,
-            _popupDestination);
+            _popupDestination,
+            _show.Advance(seconds));
         _window.Present(seconds, in layout);
         _startup.FirstFrame();
     }

@@ -102,7 +102,7 @@ internal sealed class FakeDesktopWindow : IDesktopWindow
     public void Present(double seconds, in SceneLayout layout)
     {
         _events.Add("present");
-        Presented.Add(new Presentation(seconds, PixelSize, layout.SceneSize, layout.SceneDestination, layout.OrbSlot, layout.PageSource, layout.PopupSource, layout.PopupDestination));
+        Presented.Add(new Presentation(seconds, PixelSize, layout.SceneSize, layout.SceneDestination, layout.OrbSlot, layout.PageSource, layout.PopupSource, layout.PopupDestination, layout.Look));
     }
 
     /// <inheritdoc />
@@ -122,12 +122,13 @@ internal sealed class FakeDesktopWindow : IDesktopWindow
     /// <param name="Size">The window's pixel size.</param>
     /// <param name="SceneSize">The scene's size in points.</param>
     /// <param name="SceneDestination">Where the scene landed.</param>
-    /// <param name="OrbSlot">Where the orb was drawn, if the page had reported its slot.</param>
+    /// <param name="OrbSlot">Where the orb was drawn, if it had a slot.</param>
     /// <param name="PageSource">The page's visible rectangle, if shown.</param>
     /// <param name="PopupSource">The popup's visible rectangle, if shown.</param>
     /// <param name="PopupDestination">The popup's rectangle in the scene.</param>
+    /// <param name="Look">How the orb looked.</param>
     [StructLayout(LayoutKind.Auto)]
-    internal readonly record struct Presentation(double Seconds, SKSizeI Size, SKSizeI SceneSize, SKRect SceneDestination, SKRect? OrbSlot, SKRect? PageSource, SKRect? PopupSource, SKRect PopupDestination);
+    internal readonly record struct Presentation(double Seconds, SKSizeI Size, SKSizeI SceneSize, SKRect SceneDestination, SKRect? OrbSlot, SKRect? PageSource, SKRect? PopupSource, SKRect PopupDestination, OrbLook Look);
 
     private sealed class Scope(FakeDesktopWindow window) : IDisposable
     {

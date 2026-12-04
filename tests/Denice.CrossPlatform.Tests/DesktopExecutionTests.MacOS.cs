@@ -474,7 +474,7 @@ public sealed class DesktopExecutionTests(ITestOutputHelper output)
     {
         using MacGpuWindow window = MacGpuWindow.Create(AppKitApplication.Create());
         FixtureChildProcess.Stage(services, "application and GPU window created");
-        using (DesktopFrames frames = DesktopFrames.Create(window, RecordingPipeline.Create(), FrameStatistics.Create(), QuietStartup.Create(services.Clock), services.Clock))
+        using (DesktopFrames frames = DesktopFrames.Create(window, RecordingPipeline.Create(), FrameStatistics.Create(), QuietStartup.Create(services.Clock), services.Clock, BootShow.Create(_ => { }, QuietStartup.Create(services.Clock))))
         {
             // No page reports a slot here: the orb is drawn in the centred slot the None layout gives it.
             frames.OrbSlot = CenteredOrbSlot.In(window.PointSize);

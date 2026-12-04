@@ -4,7 +4,9 @@ using System.Globalization;
 using System.Net.WebSockets;
 using System.Text.Json.Nodes;
 using Denice.Abstractions.Contracts;
+using Denice.Desktop.Frames;
 using Denice.Engine;
+using SkiaSharp;
 using Xunit;
 
 namespace Denice.CrossPlatform.Tests;
@@ -33,7 +35,7 @@ internal static class ScreenSlice
     private const string StateScript = "(() => { const b = " + Diagnostics + ", d = document.querySelector('.dn-display'), o = document.querySelector('.dn-orb');"
         + " if (!b || !d || !o) return null; const r = b.getBoundingClientRect(), dr = d.getBoundingClientRect(), orb = o.getBoundingClientRect();"
         + " return { pressed: b.getAttribute('aria-pressed'), away: d.classList.contains('is-away'), button: { x: r.left + r.width / 2, y: r.top + r.height / 2 },"
-        + " display: { x: dr.left, width: dr.width }, orb: { x: orb.left, size: orb.width }, width: innerWidth,"
+        + " display: { x: dr.left, width: dr.width }, orb: { x: orb.left, y: orb.top, size: orb.width }, width: innerWidth, height: innerHeight,"
         + " speech: document.querySelectorAll('[data-region=\"speech\"]').length, reduce: matchMedia('(prefers-reduced-motion: reduce)').matches,"
         + " warm: document.querySelector('.dn-shell').dataset.warm }; })()";
 
@@ -71,7 +73,12 @@ internal static class ScreenSlice
         ArgumentNullException.ThrowIfNull(clock);
         ArgumentNullException.ThrowIfNull(stage);
         ArgumentNullException.ThrowIfNull(run);
-        IStartupTimeline startup = StartupTimeline.Create(clock, clock.GetTimestamp(), stage);
+        var timeline = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        IStartupTimeline startup = StartupTimeline.Create(clock, clock.GetTimestamp(), line =>
+        {
+            timeline.Enqueue(line);
+            stage(line);
+        });
         IApplicationSession application = ApplicationSupervisor.Create(clock, address => stage("application page ready at " + address));
         using var release = application as IDisposable;
         using var stop = new CancellationTokenSource();
@@ -83,6 +90,7 @@ internal static class ScreenSlice
         List<JsonNode> states = presses.WaitAsync(TimeSpan.FromSeconds(30), clock).GetAwaiter().GetResult();
         Assert.Equal(0, exit);
         AssertSlice(states);
+        Assert.Contains(timeline, line => line.StartsWith("startup event=show-finished ms=", StringComparison.Ordinal));
     }
 
     /// <summary>Checks the run's recording finalized with encoded frames, and prints its statistics and path.</summary>
@@ -112,6 +120,11 @@ internal static class ScreenSlice
         Assert.Equal("false", (string?)none["pressed"]);
         Assert.True((bool)none["away"]!, "At start the display is away: None, the orb alone.");
         Assert.Equal(0, (int)none["speech"]!);
+        var window = new SKSizeI((int)(double)none["width"]!, (int)(double)none["height"]!);
+        SKRect hostSlot = LayoutNumbers.Screen.NoneOrbSlot(window) ?? SKRect.Empty;
+        Assert.True(
+            Math.Abs(hostSlot.Left - (double)none["orb"]!["x"]!) < 0.5 && Math.Abs(hostSlot.Top - (double)none["orb"]!["y"]!) < 0.5 && Math.Abs(hostSlot.Width - (double)none["orb"]!["size"]!) < 0.5,
+            "The host draws the orb from the first frame in the None slot it computes from the layout numbers, which must be the slot the screen lays out: host " + hostSlot + ", screen " + none.ToJsonString());
         Assert.Equal("true", (string?)open["pressed"]);
         Assert.False((bool)open["away"]!, "Diagnostics opens the empty display.");
         Assert.True((double)open["display"]!["x"]! > (double)open["width"]! / 2, "The display is Golden Right's, on the right: " + open.ToJsonString());

@@ -8,7 +8,8 @@ namespace Denice.Engine;
 /// <summary>
 /// The one startup timeline (<see cref="IStartupTimeline"/>): elapsed whole milliseconds from its zero on the injected
 /// clock, each moment written once through the given writer as <c>startup event=&lt;name&gt; ms=&lt;elapsed&gt;</c>.
-/// Creating it writes <c>main</c> at zero; <c>ready</c> ends the start, after which nothing more is written.
+/// Creating it writes <c>main</c> at zero; <c>ready</c> ends the start, after which only <c>show-finished</c> is written;
+/// <c>failed</c> ends it with nothing more written.
 /// </summary>
 public sealed class StartupTimeline : IStartupTimeline
 {
@@ -18,6 +19,7 @@ public sealed class StartupTimeline : IStartupTimeline
     private readonly long _zero;
     private readonly Action<string> _write;
     private volatile bool _over;
+    private bool _failed;
 
     private StartupTimeline(TimeProvider clock, long zero, Action<string> write)
     {
@@ -51,6 +53,20 @@ public sealed class StartupTimeline : IStartupTimeline
     /// <inheritdoc />
     public void Failed() => Record("failed", true);
 
+    /// <inheritdoc />
+    public void ShowFinished()
+    {
+        lock (_gate)
+        {
+            if (_failed || !_written.Add("show-finished"))
+            {
+                return;
+            }
+
+            Write("show-finished", (long)_clock.GetElapsedTime(_zero).TotalMilliseconds);
+        }
+    }
+
     private void Record(string name, bool ends)
     {
         // Checked before the lock: the frame loop records its first frame on every frame.
@@ -67,6 +83,7 @@ public sealed class StartupTimeline : IStartupTimeline
             }
 
             _over = ends;
+            _failed = string.Equals(name, "failed", StringComparison.Ordinal);
             Write(name, (long)_clock.GetElapsedTime(_zero).TotalMilliseconds);
         }
     }

@@ -13,8 +13,9 @@ namespace Denice.Desktop;
 /// The one desktop run loop on every OS, over the OS's <see cref="IDesktopHost"/>. It owns the run's order and its rules:
 /// refusing a run while a prior one's window is still retained; start order window, encoder, first frame, mixer, page
 /// speech, browser (its viewport the window's content in points); the loop (iteration scope, OS events, browser pump,
-/// graphics failures rethrown, the page following the window's size and reporting the orb's slot, the page follower, the
-/// duration, the 60 Hz render through <see cref="DesktopFrames"/>, a 1 ms delay); stop order session stop, recording
+/// graphics failures rethrown, the page following the window's size and reporting the orb's slot and motion preference, the
+/// page follower and the readiness it gives the boot show, the duration, the 60 Hz render through
+/// <see cref="DesktopFrames"/>, a 1 ms delay); the boot show's sound played through the OS's mixer; stop order session stop, recording
 /// intake stop, browser close within ten seconds, CEF shutdown, recording finish, page speech stop, and the mixer and
 /// window released only once the browser has closed; and exit code 1 when the window's release failed. Chromium's paint
 /// and audio callbacks reach it as the browser's frame and audio sinks.
@@ -66,7 +67,7 @@ internal sealed class DesktopRun : IPlatformDesktop, IPlatformBrowserFrameSink, 
             IDesktopWindow window = _host.OpenWindow(OrbScene.Width, OrbScene.Height, _graphics, browserGpuCopyTimeout, clock);
             _window = window;
             _statistics.Renderer = window.Renderer;
-            _frames = DesktopFrames.Create(window, _recording, _statistics, startup, clock);
+            _frames = DesktopFrames.Create(window, _recording, _statistics, startup, clock, BootShow.Create(_host.PlaySound, startup));
             StartFrames(window, _frames, recordingPath, clock);
 
             // The browser's audio output plays before CEF loads, so Chromium's first stream is pulled from its first sample.
@@ -191,6 +192,11 @@ internal sealed class DesktopRun : IPlatformDesktop, IPlatformBrowserFrameSink, 
 
                 FollowWindow(window, frames);
                 follower.Tick(frames.HasPage);
+                if (follower.FirstApplicationReady.HasValue)
+                {
+                    frames.Ready();
+                }
+
                 if (follower.FirstApplicationReady is { } ready && durationSeconds.HasValue && clock.GetElapsedTime(ready).TotalSeconds >= durationSeconds.Value)
                 {
                     break;
@@ -210,7 +216,8 @@ internal sealed class DesktopRun : IPlatformDesktop, IPlatformBrowserFrameSink, 
 
     /// <summary>
     /// Keeps the page's viewport at the window's content size in points (one CSS pixel is one point), resizing the browser
-    /// when the window's size changes, and draws the orb where the page last reported its slot.
+    /// when the window's size changes, draws the orb where the page last reported its slot, and plays the boot show in the
+    /// motion the page reports.
     /// </summary>
     private void FollowWindow(IDesktopWindow window, DesktopFrames frames)
     {
@@ -222,6 +229,7 @@ internal sealed class DesktopRun : IPlatformDesktop, IPlatformBrowserFrameSink, 
         }
 
         frames.OrbSlot = Browser.OrbSlot;
+        frames.FollowMotion(Browser.ReducedMotion);
     }
 
     /// <summary>
