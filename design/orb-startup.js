@@ -45,9 +45,19 @@
 
   // ── The sound: a power-on surge, electrical crackle and a low thump on the jitter; a soft swell under the opening ──
   let audio = null, master = null;
-  function sound(at, k, reduced) {   // at: the context time t = 0 plays at; k: stretch (4 in slow motion)
+  /** A gain envelope: silent at t0, up to peak over attack, back down over decay. */
+  const env = (g, t0, peak, attack, decay) => { g.gain.setValueAtTime(0.0001, t0); g.gain.exponentialRampToValueAtTime(peak, t0 + attack); g.gain.exponentialRampToValueAtTime(0.0001, t0 + attack + decay); };
+  /** Sparse sparks of noise, seconds long. */
+  function sparks(ctx, seconds, rate) {
+    const len = Math.ceil(ctx.sampleRate * seconds), buf = ctx.createBuffer(1, len, ctx.sampleRate), d = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) d[i] = Math.random() < rate ? (Math.random() * 2 - 1) : (Math.random() * 2 - 1) * 0.05 * (Math.random() < 0.3 ? 1 : 0);
+    return buf;
+  }
+
+  /** The previous sound (Tim: "THE soudn is VERY good but not perfect"). at: the context time t = 0 plays at; k: stretch
+   *  (4 in slow motion). */
+  function previousSound(at, k, reduced) {
     const ctx = audio, J = at + JIT * k, out = master;
-    const env = (g, t0, peak, attack, decay) => { g.gain.setValueAtTime(0.0001, t0); g.gain.exponentialRampToValueAtTime(peak, t0 + attack); g.gain.exponentialRampToValueAtTime(0.0001, t0 + attack + decay); };
     if (!reduced) {
       // Surge: a buzzing rise through a band-pass, sharp and short.
       const surge = ctx.createOscillator(), sf = ctx.createBiquadFilter(), sg = ctx.createGain();
@@ -56,8 +66,7 @@
       env(sg, J - 0.03 * k, 0.32, 0.03 * k, 0.2 * k);
       surge.connect(sf).connect(sg).connect(out); surge.start(J - 0.03 * k); surge.stop(J + 0.3 * k);
       // Crackle: sparse sparks of noise through a high-pass, for the length of the jitter.
-      const len = Math.ceil(ctx.sampleRate * 0.35 * k), buf = ctx.createBuffer(1, len, ctx.sampleRate), d = buf.getChannelData(0);
-      for (let i = 0; i < len; i++) d[i] = Math.random() < 0.012 ? (Math.random() * 2 - 1) : (Math.random() * 2 - 1) * 0.05 * (Math.random() < 0.3 ? 1 : 0);
+      const buf = sparks(ctx, 0.35 * k, 0.012);
       const crackle = ctx.createBufferSource(), cf = ctx.createBiquadFilter(), cg = ctx.createGain();
       crackle.buffer = buf; cf.type = 'highpass'; cf.frequency.value = 1800;
       cg.gain.setValueAtTime(0.5, J); cg.gain.linearRampToValueAtTime(0.0001, J + 0.35 * k);
@@ -76,6 +85,52 @@
     for (const f of [220, 329.6]) { const o = ctx.createOscillator(); o.type = 'sine'; o.frequency.value = f; o.connect(lp); o.start(S); o.stop(S + Sl + 0.05); }
   }
 
+  /** The same start-up sound, a touch more inviting (Tim: "make it a touch more "inviting""): a softer, rounder surge; a short,
+   *  warm sparkle in place of the harsh crackle; a round thump; and the swell rising to a major chord (A, C sharp, E, A) with a
+   *  light chorus and a short room tail, landing as a welcome. Same moments: the jitter and the opening. */
+  function invitingSound(at, k, reduced) {
+    const ctx = audio, J = at + JIT * k, out = master;
+    // A short room: a decaying noise impulse, mixed in lightly.
+    const room = ctx.createConvolver(), rl = Math.ceil(ctx.sampleRate * 1.1), ir = ctx.createBuffer(2, rl, ctx.sampleRate);
+    for (let c = 0; c < 2; c++) { const d = ir.getChannelData(c); for (let i = 0; i < rl; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / rl, 3); }
+    room.buffer = ir; const wet = ctx.createGain(); wet.gain.value = 0.28; room.connect(wet).connect(out);
+    const send = (node) => { node.connect(out); node.connect(room); };
+    if (!reduced) {
+      // Surge: a triangle rising through a low-pass, eased in rather than struck.
+      const surge = ctx.createOscillator(), sf = ctx.createBiquadFilter(), sg = ctx.createGain();
+      surge.type = 'triangle'; surge.frequency.setValueAtTime(90, J - 0.08 * k); surge.frequency.exponentialRampToValueAtTime(660, J + 0.12 * k);
+      sf.type = 'lowpass'; sf.frequency.value = 1400; sf.Q.value = 0.7;
+      env(sg, J - 0.08 * k, 0.24, 0.08 * k, 0.22 * k);
+      surge.connect(sf).connect(sg); send(sg); surge.start(J - 0.08 * k); surge.stop(J + 0.3 * k);
+      // Sparkle: the crackle, shorter and warmer (band-passed, its harsh top rolled off).
+      const sp = ctx.createBufferSource(), bp = ctx.createBiquadFilter(), lp2 = ctx.createBiquadFilter(), cg = ctx.createGain();
+      sp.buffer = sparks(ctx, 0.18 * k, 0.01); bp.type = 'bandpass'; bp.frequency.value = 2600; bp.Q.value = 0.8; lp2.type = 'lowpass'; lp2.frequency.value = 4500;
+      cg.gain.setValueAtTime(0.32, J); cg.gain.exponentialRampToValueAtTime(0.0001, J + 0.18 * k);
+      sp.connect(bp).connect(lp2).connect(cg); send(cg); sp.start(J);
+      // Thump: rounder and softer, a slower attack and a gentler drop.
+      const thump = ctx.createOscillator(), tl = ctx.createBiquadFilter(), tg = ctx.createGain();
+      thump.frequency.setValueAtTime(95, J); thump.frequency.exponentialRampToValueAtTime(52, J + 0.3 * k);
+      tl.type = 'lowpass'; tl.frequency.value = 400;
+      env(tg, J, 0.55, 0.02 * k, 0.34 * k);
+      thump.connect(tl).connect(tg).connect(out); thump.start(J); thump.stop(J + 0.45 * k);
+    }
+    // Swell: A major rising (A3, C#4, E4, A4), each note two voices a few cents apart (a light chorus), into the room.
+    const S = at + (reduced ? JIT + 0.15 : OPEN) * k, Sl = (reduced ? 0.6 : 1.55) * k, lp = ctx.createBiquadFilter(), wg = ctx.createGain();
+    lp.type = 'lowpass'; lp.frequency.value = 1800;
+    wg.gain.setValueAtTime(0.0001, S); wg.gain.linearRampToValueAtTime(0.045, S + Sl * 0.5); wg.gain.linearRampToValueAtTime(0.0001, S + Sl);
+    lp.connect(wg); send(wg);
+    [220, 277.18, 329.63, 440].forEach((f, n) => {
+      const on = S + n * 0.12 * k;
+      for (const cents of [-4, 4]) {
+        const o = ctx.createOscillator(), g = ctx.createGain();
+        o.type = 'sine'; o.frequency.value = f; o.detune.value = cents;
+        g.gain.setValueAtTime(0.0001, on); g.gain.linearRampToValueAtTime(0.5, on + 0.15 * k);
+        o.connect(g).connect(lp); o.start(on); o.stop(S + Sl + 0.05);
+      }
+    });
+  }
+  const SOUNDS = { previous: previousSound, inviting: invitingSound };
+
   // ── The window and the orb in its slot ──
   const tools = document.getElementById('tools');
   const frame = WindowFrame(document.getElementById('frame'), { width: W, height: H, fit: true });
@@ -89,13 +144,15 @@
   const orb = DeniceOrb.create(canvas);
 
   // ── Controls ──
-  let speed = 1, reduced = matchMedia('(prefers-reduced-motion: reduce)').matches, muted = false;
+  let voice = 'inviting', speed = 1, reduced = matchMedia('(prefers-reduced-motion: reduce)').matches, muted = false;
   let playing = false, t0 = 0, held = END, clock0 = performance.now();
   const btn = (text, onclick) => h('button', { class: 'pg-btn', type: 'button', text, onclick });
   const check = (text, on, onchange) => { const i = h('input', { type: 'checkbox' }); i.checked = on; i.addEventListener('change', () => onchange(i.checked)); return h('label', { class: 'pg-check' }, [i, h('span', { text })]); };
   const play = btn('Play', () => start());
   const replay = btn('Replay', () => start());
   tools.append(play, replay,
+    h('span', { class: 'pg-small pg-soft', text: 'Sound' }),
+    (() => { const row = h('span'); DesignPages.Picker(row, [['previous', 'Previous sound'], ['inviting', 'Inviting']], voice, (v) => { voice = v; }, 'Sound'); return row; })(),
     check('Sound off', muted, (v) => { muted = v; if (master) master.gain.value = v ? 0 : 0.8; }),
     check('Slow motion (0.25×)', false, (v) => { speed = v ? 0.25 : 1; }),
     check('Reduced motion', reduced, (v) => { reduced = v; }),
@@ -104,7 +161,7 @@
     if (!audio) { audio = new AudioContext(); master = audio.createGain(); master.gain.value = muted ? 0 : 0.8; master.connect(audio.destination); }
     const go = () => {
       document.body.dataset.audio = audio.state;
-      sound(audio.currentTime + 0.05, 1 / speed, reduced);
+      SOUNDS[voice](audio.currentTime + 0.05, 1 / speed, reduced);
       t0 = performance.now() + 50; playing = true; play.textContent = 'Playing';
     };
     if (audio.state !== 'running') audio.resume().then(go); else go();
