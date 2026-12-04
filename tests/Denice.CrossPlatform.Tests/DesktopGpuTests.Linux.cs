@@ -275,6 +275,7 @@ public sealed partial class DesktopGpuTests
             SpeechRecoveryScenario => AssertSpeechRecovery,
             SoftwareBrowserAudioScenario => AssertSoftwareBrowserAudio,
             ScreenSlice.Scenario => AssertScreen,
+            DiagnosticsSlice.Scenario => AssertDiagnostics,
             _ => null,
         };
         if (scenario is null)

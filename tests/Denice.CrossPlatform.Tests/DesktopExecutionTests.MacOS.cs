@@ -78,6 +78,7 @@ public sealed class DesktopExecutionTests(ITestOutputHelper output)
     [InlineData("desktop")]
     [InlineData("recovery")]
     [InlineData(ScreenSlice.Scenario)]
+    [InlineData(DiagnosticsSlice.Scenario)]
     public async Task NativeDesktopCompletesWithRenderedContent(string scenario)
     {
         ISystemServices services = SystemServicesBuilder.Real().Build();
@@ -202,7 +203,7 @@ public sealed class DesktopExecutionTests(ITestOutputHelper output)
 
         bool software = args[0].StartsWith(SoftwareGraphicsPrefix, StringComparison.Ordinal);
         string scenario = software ? args[0][SoftwareGraphicsPrefix.Length..] : args[0];
-        if (scenario is not ("browser-audio" or "compositor" or "desktop" or "recovery" or "recovery-audio" or ScreenSlice.Scenario))
+        if (scenario is not ("browser-audio" or "compositor" or "desktop" or "recovery" or "recovery-audio" or ScreenSlice.Scenario or DiagnosticsSlice.Scenario))
         {
             return 2;
         }
@@ -220,7 +221,12 @@ public sealed class DesktopExecutionTests(ITestOutputHelper output)
         else if (string.Equals(scenario, ScreenSlice.Scenario, StringComparison.Ordinal))
         {
             // The screen's first slice, recorded on the Mac GPU (TestArtifacts/desktop-screen/screen-macos-*.mp4).
-            AssertScreen(services, browser, args[1]);
+            RecordScreen(services, browser, args[1], "screen", ScreenSlice.RunSeconds, ScreenSlice.Run);
+        }
+        else if (string.Equals(scenario, DiagnosticsSlice.Scenario, StringComparison.Ordinal))
+        {
+            // The Diagnostics display driven by the core, recorded on the Mac GPU (TestArtifacts/desktop-diagnostics/diagnostics-macos-*.mp4).
+            RecordScreen(services, browser, args[1], "diagnostics", DiagnosticsSlice.RunSeconds, (clock, stage, run, statistics) => DiagnosticsSlice.Run(clock, services.Random.NewGuid().ToString("N"), stage, run, statistics));
         }
         else if (scenario is "recovery" or "recovery-audio")
         {
@@ -251,16 +257,16 @@ public sealed class DesktopExecutionTests(ITestOutputHelper output)
     }
 
     /// <summary>
-    /// The screen's first slice on the Mac GPU: None, Diagnostics pressed into Golden Right, pressed again back to None,
-    /// recorded to TestArtifacts/desktop-screen/screen-macos-*.mp4.
+    /// Records a screen slice on the Mac GPU (<see cref="ScreenSlice"/> or <see cref="DiagnosticsSlice"/>) to
+    /// TestArtifacts/desktop-{name}/{name}-macos-*.mp4.
     /// </summary>
-    private static void AssertScreen(ISystemServices services, FixtureBrowser browser, string directory)
+    private static void RecordScreen(ISystemServices services, FixtureBrowser browser, string directory, string name, double seconds, Action<TimeProvider, Action<string>, Func<IApplicationSession, IStartupTimeline, int>, Func<string>> slice)
     {
         string id = services.Random.NewGuid().ToString("N");
-        string recording = Path.Combine(directory, "screen-macos-" + id + ".mp4");
+        string recording = Path.Combine(directory, name + "-macos-" + id + ".mp4");
         IPlatformDesktop desktop = DesktopRun.Create(browser.CreateDesktopHost(null));
         string cache = Path.Combine(directory, "cache-" + id);
-        ScreenSlice.Run(services.Clock, text => FixtureChildProcess.Stage(services, text), (application, startup) => desktop.Run(application, startup, recording, ScreenSlice.RunSeconds, services.Clock, cache, ScreenSlice.DebugPort, TimeSpan.FromSeconds(10)), () => desktop.LastFrameStatistics);
+        slice(services.Clock, text => FixtureChildProcess.Stage(services, text), (application, startup) => desktop.Run(application, startup, recording, seconds, services.Clock, cache, ScreenSlice.DebugPort, TimeSpan.FromSeconds(10)), () => desktop.LastFrameStatistics);
         ScreenSlice.AssertRecorded(services, recording, desktop.LastRecordingError, desktop.LastFrameStatistics);
     }
 

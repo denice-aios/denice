@@ -43,6 +43,7 @@ public sealed partial class DesktopGpuTests
         {
             SoftwareBrowserScenario => AssertSoftwareBrowser,
             ScreenSlice.Scenario => AssertScreen,
+            DiagnosticsSlice.Scenario => AssertDiagnostics,
             _ => null,
         };
         if (scenario is null)
