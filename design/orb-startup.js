@@ -1,198 +1,141 @@
-/* Orb startup proposal (orb-startup.html). One window (LayoutShell, None, 1024 x 768: the app's start size), one Orb.
- * The phases are the app's real start order (origin/working 34b2cbc); the orb's look in each comes from Tim's answers.
- * Answers are saved in localStorage 'denice-orb-startup-v1'. */
+/* Orb startup (orb-startup.html): the startup animation and its sound, in Denice's window (LayoutShell, None, 1280 x 800).
+ * The orb is DeniceOrb (denice-orb.js), drawn in the shell's orb slot. The sound is made here with the Web Audio API. */
 (function () {
   'use strict';
-  const { h, esc, LayoutShell } = DeniceUI, { WindowFrame, Marks, savedWhen } = DesignPages;
-  const W = 1024, H = 768, KEY = 'denice-orb-startup-v1';
+  const { h, LayoutShell } = DeniceUI, { WindowFrame } = DesignPages;
+  const W = 1280, H = 800;
+  const sm = (x) => (x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x));
+  const mix = (a, b, u) => a + (b - a) * u;
 
-  // ── The questions. The first option of each is the recommendation. Pressing an option chooses it and shows it. ──
-  const QUESTIONS = [
-    { id: 'look', title: 'The orb’s look while Denice starts',
-      why: 'Today the app’s orb has one look (OrbScene.cs:105-160), so nothing on screen says "not ready yet" except the start page’s words. Two existing orb states fit; neither has a written state yet (components.html, Orb states: idle and compacting are open).',
-      options: [
-        ['compacting', 'Held breath, then idle', 'From the moment it appears until the screen is ready, the orb is in JARVIS’s compacting look (small, dim, slow, no lines); at ready it eases to idle.',
-          'JARVIS uses compacting for "answers nothing for a few seconds" (orb.ts:29-33), which is what starting is; the change at ready says "ready" with no words.'],
-        ['idle', 'Idle all through', 'The orb appears in the idle look and keeps it; only the start page’s words going away marks ready.', ''],
-      ] },
-    { id: 'words', title: 'The start page’s words',
-      why: 'Today the start page shows "DENICE" and "DENICE is starting." at the bottom left (StartupPage.cs:34) while the orb waits; a server problem replaces the second line with its reason (ApplicationPageFollower.cs:82-86).',
-      options: [
-        ['trouble', 'Orb alone; words only when something is wrong', 'A normal start shows the orb alone. The words appear only when the server or the screen is slow or failing, with the reason.',
-          'Your start is "None (just orb)"; the reasons still show when they matter.'],
-        ['keep', 'Keep the words as today', '"DENICE" and "DENICE is starting." show through every start.', ''],
-      ] },
-    { id: 'first', title: 'The orb before the browser engine is up',
-      why: 'Today the window opens dark and the orb appears only once the start page reports its slot (DesktopFrames.cs:51). How long that gap is has never been measured.',
-      options: [
-        ['today', 'As today: the orb arrives with the browser engine', 'The window is dark until the start page’s first frame; then the orb appears in place.',
-          'Measure the gap first: drawing earlier needs the host to know the None slot without the page, and that formula lives only in layout.js.'],
-        ['first', 'The orb from the window’s first frame', 'The host draws the orb at the None slot from the first frame, in the start look, so the window is never empty.', ''],
-      ] },
+  // ── The beats (seconds at normal speed) ──
+  const BEATS = [
+    { id: 'tight', name: 'Start tight', from: 0, to: 0.6 },
+    { id: 'mark', name: 'Core becomes the mark', from: 0.6, to: 1.5 },
+    { id: 'jitter', name: 'Jitter: power on', from: 1.5, to: 1.85 },
+    { id: 'open', name: 'Into the Denice orb', from: 1.85, to: 3.4 },
+    { id: 'idle', name: 'Denice orb, idle', from: 3.4, to: 4.0 },
   ];
-  let ans = {};
-  try { ans = JSON.parse(localStorage.getItem(KEY) || '{}'); } catch (e) { ans = {}; }
-  ans.comments = ans.comments || {};
-  const pick = (id) => ans[id] || QUESTIONS.find((q) => q.id === id).options[0][0];   // unanswered: the recommendation is shown
+  const END = BEATS[BEATS.length - 1].to;
+  const TIGHT = { radius: 0.55, density: 1, core: 0.45, filaments: 0.5 }, IDLE = { radius: 1, density: 0.6, core: 0.28, filaments: 1 };
 
-  // ── The phases: the app's real start order. look: what the orb shows; the answers decide 'start'. ──
-  const PHASES = [
-    { id: 'launch', name: 'Loader, host, .NET', ms: 600, window: false, orb: 'none',
-      what: 'The loader starts the versioned host; the host loads .NET in its own process and runs Denice’s gui command. No window yet.',
-      ends: 'The gui command opens the window.',
-      src: 'denice-loader/src/main.rs:3-4 · denice-entry/src/main.rs:3-5 · denice-entry/src/hosting.rs:3-5 · Program.cs:167-191' },
-    { id: 'window', name: 'Window and GPU', ms: 400, orb: 'early',
-      what: 'On the Mac, the graphics check runs first. The window opens at 1024 × 768 in the scene colour, the orb’s particle sprite is made on the GPU and the first frame is drawn. No orb: no page has reported its slot yet.',
-      ends: 'The first frame is drawn.',
-      src: 'MacDesktopHost.cs:75-78 · DesktopRun.cs:64-68 · OrbScene.cs:55-62 · DesktopFrames.cs:51, 113-117 · MacGpuWindow.cs:29, 287-290' },
-    { id: 'audio', name: 'Audio output', ms: 300, orb: 'early',
-      what: 'The browser’s audio output starts and returns after its first cycle; then page speech starts where the system serves it (the Mac has none: MacDesktopHost.cs:70).',
-      ends: 'The audio output’s first cycle.',
-      src: 'DesktopRun.cs:70-77 · IDesktopHost.cs:41-43' },
-    { id: 'engine', name: 'Browser engine', ms: 1200, orb: 'early',
-      what: 'The browser engine (CEF) loads, starts and opens the start page: a page bundled in Denice that needs no server.',
-      ends: 'The start page’s first frame arrives. Deadline 15 s, then the run ends.',
-      src: 'DesktopRun.cs:79-80 · CefPlatformBrowser.cs:48-57 · ApplicationPageFollower.cs:17, 93-106 · StartupPage.cs:7-12' },
-    { id: 'start', name: 'Start page: the orb appears', ms: 2600, orb: 'start', words: true,
-      what: 'The start page reports the None layout’s orb slot, so the orb appears centred where the screen will draw it. Denice’s server starts now.',
-      ends: 'The server answers its health check "ready"; the browser moves to the screen.',
-      src: 'StartupPage.cs:34, 46-52 · ApplicationPageFollower.cs:82-99 · ApplicationSupervisor.cs:9-12 · ApplicationServer.cs:102' },
-    { id: 'screen', name: 'Screen loading', ms: 800, orb: 'start', words: true,
-      what: 'The browser loads the screen; the start page’s last frame stays until the screen’s first. Both pages compute the orb slot with the same function and options, so the orb does not move.',
-      ends: 'The screen has loaded. Deadline 15 s, then back to the start page (see below).',
-      src: 'ApplicationPageFollower.cs:134-141, 160-171 · DesktopFrames.cs:127-143 · StartupPage.cs:47 · screen.js:10-19' },
-    { id: 'ready', name: 'Ready', ms: 0, orb: 'ready', controls: true,
-      what: 'The screen in None: the orb alone, centred, with the Diagnostics button. The display’s slide runs once, hidden (the warm-up); nothing moves on screen. When the Mac asks for reduced motion the warm-up waits until motion is allowed, and ready does not wait for it.',
-      ends: 'Nothing: this is the start state the screen test reads ("None").',
-      src: 'screen.js:17-21 · components.js:570-608 (warmDisplay) · ScreenSlice.cs:192, 209-219' },
-  ];
+  /** What the orb looks like at time t of the startup. */
+  function lookAt(t, reduced) {
+    if (reduced) {
+      // Reduced motion: no jitter, no shaking, nothing moves; each change is a quick fade.
+      const L = Object.assign({ still: true, mark: MARK }, TIGHT);
+      if (t < 0.6) return Object.assign(L, { fade: sm(t / 0.2) });
+      if (t < 1.65) return Object.assign(L, { morph: 1, filaments: 0.25, fade: t < 0.7 ? 1 - sm((t - 0.6) / 0.1) : t < 1.5 ? sm((t - 0.7) / 0.1) : 1 - sm((t - 1.5) / 0.15) });
+      return Object.assign({ still: true, fade: sm((t - 1.65) / 0.2) }, IDLE);
+    }
+    const L = { mark: MARK, fade: 1, morph: 0, jitter: 0 };
+    if (t < 0.6) return Object.assign(L, TIGHT, { fade: sm(t / 0.25) });
+    if (t < 1.5) return Object.assign(L, TIGHT, { morph: sm((t - 0.6) / 0.55), filaments: mix(0.5, 0.25, sm((t - 0.6) / 0.4)) });
+    if (t < 1.85) {
+      const k = (t - 1.5) / 0.35;
+      return Object.assign(L, TIGHT, { filaments: 0.25 + 0.5 * k, morph: t < 1.6 ? 1 : 1 - sm((t - 1.6) / 0.15), jitter: 1 - 0.4 * k });
+    }
+    const u = sm((t - 1.85) / 1.55);
+    return Object.assign(L, { radius: mix(TIGHT.radius, IDLE.radius, u), density: mix(TIGHT.density, IDLE.density, u),
+      core: mix(TIGHT.core, IDLE.core, u), filaments: mix(0.75, IDLE.filaments, u) });
+  }
 
-  // ── The window ──
+  // ── The sound: a power-on surge, electrical crackle and a low thump on the jitter; a soft swell under the opening ──
+  let audio = null, master = null;
+  function sound(at, k, reduced) {   // at: the context time t = 0 plays at; k: stretch (4 in slow motion)
+    const ctx = audio, J = at + 1.5 * k, out = master;
+    const env = (g, t0, peak, attack, decay) => { g.gain.setValueAtTime(0.0001, t0); g.gain.exponentialRampToValueAtTime(peak, t0 + attack); g.gain.exponentialRampToValueAtTime(0.0001, t0 + attack + decay); };
+    if (!reduced) {
+      // Surge: a buzzing rise through a band-pass, sharp and short.
+      const surge = ctx.createOscillator(), sf = ctx.createBiquadFilter(), sg = ctx.createGain();
+      surge.type = 'sawtooth'; surge.frequency.setValueAtTime(70, J - 0.03 * k); surge.frequency.exponentialRampToValueAtTime(1100, J + 0.12 * k);
+      sf.type = 'bandpass'; sf.frequency.setValueAtTime(600, J); sf.Q.value = 2;
+      env(sg, J - 0.03 * k, 0.32, 0.03 * k, 0.2 * k);
+      surge.connect(sf).connect(sg).connect(out); surge.start(J - 0.03 * k); surge.stop(J + 0.3 * k);
+      // Crackle: sparse sparks of noise through a high-pass, for the length of the jitter.
+      const len = Math.ceil(ctx.sampleRate * 0.35 * k), buf = ctx.createBuffer(1, len, ctx.sampleRate), d = buf.getChannelData(0);
+      for (let i = 0; i < len; i++) d[i] = Math.random() < 0.012 ? (Math.random() * 2 - 1) : (Math.random() * 2 - 1) * 0.05 * (Math.random() < 0.3 ? 1 : 0);
+      const crackle = ctx.createBufferSource(), cf = ctx.createBiquadFilter(), cg = ctx.createGain();
+      crackle.buffer = buf; cf.type = 'highpass'; cf.frequency.value = 1800;
+      cg.gain.setValueAtTime(0.5, J); cg.gain.linearRampToValueAtTime(0.0001, J + 0.35 * k);
+      crackle.connect(cf).connect(cg).connect(out); crackle.start(J);
+      // Thump: a low sine dropping in pitch, on the first jitter frame.
+      const thump = ctx.createOscillator(), tg = ctx.createGain();
+      thump.frequency.setValueAtTime(120, J); thump.frequency.exponentialRampToValueAtTime(38, J + 0.2 * k);
+      env(tg, J, 0.9, 0.006 * k, 0.28 * k);
+      thump.connect(tg).connect(out); thump.start(J); thump.stop(J + 0.4 * k);
+    }
+    // Swell: two soft tones under the opening, well below the jitter.
+    const S = at + (reduced ? 1.65 : 1.85) * k, Sl = (reduced ? 0.6 : 1.55) * k, lp = ctx.createBiquadFilter(), wg = ctx.createGain();
+    lp.type = 'lowpass'; lp.frequency.value = 900;
+    wg.gain.setValueAtTime(0.0001, S); wg.gain.linearRampToValueAtTime(0.05, S + Sl * 0.45); wg.gain.linearRampToValueAtTime(0.0001, S + Sl);
+    lp.connect(wg).connect(out);
+    for (const f of [220, 329.6]) { const o = ctx.createOscillator(); o.type = 'sine'; o.frequency.value = f; o.connect(lp); o.start(S); o.stop(S + Sl + 0.05); }
+  }
+
+  // ── The window and the orb in its slot ──
   const tools = document.getElementById('tools');
   const frame = WindowFrame(document.getElementById('frame'), { width: W, height: H, fit: true });
   const shell = LayoutShell.mount(frame.stage, { mode: 'none', width: W, height: H, speech: false, display: { content: 'empty' } });
-  const marks = Marks(frame);
-  const orbRegion = shell.el.querySelector('[data-region="orb"]'), controls = shell.el.querySelector('[data-region="controls"]');
-  const status = h('div', { class: 'os-status' });
-  const words = h('div', { class: 'os-startwords', 'aria-hidden': 'true' }, [h('div', { class: 'os-brand', text: 'DENICE' }), status]);
-  shell.el.append(words);
+  const slot = shell.parts.orb.el, size = shell.geometry.orb.size;
+  slot.querySelector('canvas').style.visibility = 'hidden';   // the design site's current stand-in; DeniceOrb draws here instead
+  const canvas = h('canvas', { class: 'os-orb', 'aria-hidden': 'true' });
+  slot.append(canvas);
+  canvas.width = canvas.height = Math.round(size * (devicePixelRatio || 1));
+  const MARK = DeniceOrb.readMark(window.AAIE_MARK_POINTS, { n: [96, 128, 255], t: [40, 224, 204], w: [236, 246, 255] });
+  const orb = DeniceOrb.create(canvas);
 
-  const startLook = () => pick('look');
-  function lookOf(phase) {
-    if (phase.orb === 'none') return null;
-    if (phase.orb === 'early') return pick('first') === 'first' ? startLook() : null;
-    if (phase.orb === 'start') return startLook();
-    return 'idle';
-  }
-  const LOOK_NAME = { compacting: 'compacting look', idle: 'idle look' };
-
-  let current = 0, failCase = null;
-  /** Shows a phase (index) or a failure case in the one window. */
-  function show(i, fail) {
-    current = i; failCase = fail || null;
-    const p = PHASES[i], look = fail ? startLook() : lookOf(p);
-    shell.el.classList.toggle('os-nowindow', p.window === false);
-    orbRegion.style.visibility = look ? '' : 'hidden';
-    if (look) shell.parts.orb.set({ state: look });
-    controls.style.visibility = p.controls && !fail ? '' : 'hidden';
-    const text = fail ? fail.words : 'DENICE is starting.';
-    words.hidden = !(fail || (p.words && pick('words') === 'keep'));
-    status.textContent = text;
-    marks.set(p.window === false ? [{ text: 'No window yet' }] : []);
-    document.getElementById('now').textContent = fail ? 'Showing: ' + fail.name + '. The orb: ' + LOOK_NAME[look] + ', in place.'
-      : 'Phase ' + (i + 1) + ' of ' + PHASES.length + ': ' + p.name + '. The orb: ' + (look ? LOOK_NAME[look] : 'not drawn') + '.';
-    renderPhases();
+  // ── Controls ──
+  let speed = 1, reduced = matchMedia('(prefers-reduced-motion: reduce)').matches, muted = false;
+  let playing = false, t0 = 0, held = END, clock0 = performance.now();
+  const btn = (text, onclick) => h('button', { class: 'pg-btn', type: 'button', text, onclick });
+  const check = (text, on, onchange) => { const i = h('input', { type: 'checkbox' }); i.checked = on; i.addEventListener('change', () => onchange(i.checked)); return h('label', { class: 'pg-check' }, [i, h('span', { text })]); };
+  const play = btn('Play', () => start());
+  const replay = btn('Replay', () => start());
+  tools.append(play, replay,
+    check('Sound off', muted, (v) => { muted = v; if (master) master.gain.value = v ? 0 : 0.8; }),
+    check('Slow motion (0.25×)', false, (v) => { speed = v ? 0.25 : 1; }),
+    check('Reduced motion', reduced, (v) => { reduced = v; }),
+    check('Real size (1:1)', false, (v) => frame.setFit(!v)));
+  function start() {
+    if (!audio) { audio = new AudioContext(); master = audio.createGain(); master.gain.value = muted ? 0 : 0.8; master.connect(audio.destination); }
+    const go = () => {
+      document.body.dataset.audio = audio.state;
+      sound(audio.currentTime + 0.05, 1 / speed, reduced);
+      t0 = performance.now() + 50; playing = true; play.textContent = 'Playing';
+    };
+    if (audio.state !== 'running') audio.resume().then(go); else go();
   }
 
-  // ── Play: runs the phases one after another, in real time, with the sample lengths ──
-  let timer = 0;
-  const play = h('button', { class: 'pg-btn', type: 'button', text: 'Play', onclick: () => (timer ? stop() : run()) });
-  const real = h('input', { type: 'checkbox' });
-  real.addEventListener('change', () => frame.setFit(!real.checked));
-  tools.append(play, h('label', { class: 'pg-check' }, [real, h('span', { text: 'Real size (1:1)' })]));
-  function stop() { clearTimeout(timer); timer = 0; play.textContent = 'Play'; }
-  function run() {
-    play.textContent = 'Stop';
-    const step = (i) => { show(i); if (i < PHASES.length - 1) timer = setTimeout(() => step(i + 1), PHASES[i].ms); else stop(); };
-    step(0);
-  }
+  // ── The timeline under the window ──
+  const tl = document.getElementById('timeline'), head = h('div', { class: 'os-head' });
+  tl.append(...BEATS.map((b) => h('button', { class: 'os-beat', type: 'button', 'data-id': b.id, style: 'flex:' + (b.to - b.from),
+    html: '<b>' + b.name + '</b><span>' + b.from.toFixed(2) + '–' + b.to.toFixed(2) + ' s</span>',
+    onclick: () => { playing = false; play.textContent = 'Play'; held = (b.from + b.to) / 2; } })), head);
 
-  // ── The phase list ──
-  const list = document.getElementById('phases');
-  function renderPhases() {
-    list.replaceChildren(...PHASES.map((p, i) => {
-      const look = lookOf(p);
-      return h('li', {}, [h('button', { class: 'os-phase', type: 'button', 'aria-pressed': String(!failCase && i === current), onclick: () => { stop(); show(i); },
-        html: '<b>' + (i + 1) + '. ' + esc(p.name) + '</b>' + esc(p.what) + ' <span class="os-look">Orb: ' + esc(look ? LOOK_NAME[look] : 'not drawn') + '.</span> '
-          + '<i>Ends:</i> ' + esc(p.ends) + '<span class="os-src">' + esc(p.src) + '</span>' })]);
-    }));
+  function tick(now) {
+    let t = held;
+    if (playing) {
+      t = Math.max(0, (now - t0) / 1000 * speed);
+      if (t >= END) { playing = false; held = END; t = END; play.textContent = 'Play'; }
+    }
+    head.style.left = (t / END * 100) + '%';
+    orb.draw(lookAt(t, reduced), (now - clock0) / 1000 * speed);
+    requestAnimationFrame(tick);
   }
+  requestAnimationFrame(tick);
 
-  // ── Open for Tim: view-and-vote ──
-  const qHost = document.getElementById('questions'), savedEl = document.getElementById('saved');
-  const save = () => { ans.at = new Date().toISOString(); localStorage.setItem(KEY, JSON.stringify(ans)); savedEl.textContent = 'Saved ' + savedWhen(ans.at); };
-  function renderQuestions() {
-    qHost.replaceChildren(...QUESTIONS.map((q, n) => {
-      const chosen = ans[q.id], rec = q.options[0];
-      const btns = q.options.map(([id, name, , ], k) => h('button', { class: 'pg-btn', type: 'button', 'aria-pressed': String(chosen === id),
-        html: esc(name) + (k === 0 ? '<span class="pg-rec">Recommended</span>' : ''),
-        onclick: () => { ans[q.id] = id; save(); renderQuestions(); stop(); show(q.id === 'first' ? 3 : 4); } }));
-      const shown = q.options.find(([id]) => id === pick(q.id));
-      const comment = h('textarea', { class: 'os-comment', 'aria-label': 'Comment on question ' + (n + 1), placeholder: 'Comment (optional)' });
-      comment.value = ans.comments[q.id] || '';
-      comment.addEventListener('input', () => { ans.comments[q.id] = comment.value; save(); });
-      return h('section', { class: 'os-q' }, [
-        h('h3', { html: (n + 1) + '. ' + esc(q.title) + (chosen ? '' : ' <span class="os-unanswered">Not answered: the window shows the recommendation</span>') }),
-        h('p', { class: 'pg-small', text: q.why }),
-        h('div', { class: 'pg-seg', role: 'group', 'aria-label': q.title }, btns),
-        h('p', { class: 'pg-small', html: '<b>' + esc(shown[1]) + ':</b> ' + esc(shown[2]) }),
-        h('p', { class: 'pg-small pg-soft', html: '<b>Why recommended:</b> ' + esc(rec[3]) }),
-        comment,
-      ]);
-    }));
-  }
-  document.getElementById('copy').addEventListener('click', async () => {
-    const text = 'Orb startup\n' + QUESTIONS.map((q, n) => {
-      const o = q.options.find(([id]) => id === ans[q.id]);
-      return (n + 1) + '. ' + q.title + ': ' + (o ? o[1] : 'no answer yet') + (ans.comments[q.id] ? '\n   Comment: ' + ans.comments[q.id] : '');
-    }).join('\n');
-    try { await navigator.clipboard.writeText(text); savedEl.textContent = 'Copied'; } catch (e) { savedEl.textContent = 'Copy failed: ' + text; }
-  });
-
-  // ── Failures: what the app does today, and the proposed orb ──
-  const NO_ORB = 'None possible: there is no window, so no orb. Needs a message the user can see (below).';
-  const FAILS = [
-    ['This Mac’s graphics are refused by the browser engine', 'No window. "DENICE could not start: This Mac’s graphics (…) cannot run Denice’s browser: …" on standard error only.', NO_ORB,
-      'MacDesktopHost.cs:75-77 · BrowserGraphicsCheck.cs:61 · Program.cs:207-210'],
-    ['No GPU', 'No window. "DENICE requires a Metal GPU." (Mac) or "No hardware D3D11 adapter with video support is available; …" (Windows), on standard error only.', NO_ORB,
-      'MetalWindow.cs:41-44 · WindowsGpuContext.cs:174 · Program.cs:207-210'],
-    ['Audio output cannot start', 'The dark window, no orb yet; then it closes. The reason on standard error only.', 'No orb yet (question 3 would show the start look until the window closes).',
-      'DesktopRun.cs:70-74 · Program.cs:207-210'],
-    ['Browser engine missing or fails', 'The dark window, no orb; then it closes. "The CEF native library was not deployed." or "CEF did not create the native application browser." on standard error only.', 'As above.',
-      'CefRuntimeLoader.cs:24 · CefChromiumRuntime.cs:79'],
-    ['Browser engine slow', 'The dark window with no orb for up to 15 s, then "The bundled startup page could not be shown within fifteen seconds: …" and it closes.', 'As above.',
-      'ApplicationPageFollower.cs:17, 102-106'],
-    ['Server slow or failing', 'The start page’s second line becomes the reason; the server is retried after 250 ms, 500 ms, 1 s, 2 s, then every 5 s.', 'Stays in the start look, in place.',
-      'ApplicationSupervisor.cs:9-12, 24-25, 190-201 · ApplicationPageFollower.cs:82-86', { name: 'Server slow', words: 'The DENICE server did not start within ten seconds.', at: 4 }],
-    ['Screen fails or is slow to load', 'Back to the start page with the reason; retried after 1 s, doubling to 5 s.', 'Stays in, or goes back to, the start look, in place.',
-      'ApplicationPageFollower.cs:144-157', { name: 'Screen did not load', words: 'The application page did not load within fifteen seconds.', at: 5 }],
+  // ── The real start phases (origin/working 34b2cbc) and the beat each would carry ──
+  const PHASES = [
+    ['Loader, host, .NET', 'No window yet.', '', 'denice-loader main.rs:3-4 · denice-entry main.rs:3-5 · Program.cs:167-191'],
+    ['Window and GPU', 'The window opens; first frame.', 'Start tight', 'DesktopRun.cs:64-68 · DesktopFrames.cs:113-117'],
+    ['Audio output', 'Denice can play sound from here.', 'Start tight (held)', 'DesktopRun.cs:70-74'],
+    ['Browser engine', 'CEF loads and opens the start page; up to 15 s.', 'Core becomes the mark; the jitter as the start page’s first frame arrives', 'DesktopRun.cs:79-80 · ApplicationPageFollower.cs:93-106'],
+    ['Start page', 'The server starts.', 'Into the Denice orb', 'StartupPage.cs:46-52 · ApplicationPageFollower.cs:95-99'],
+    ['Screen loading', 'Same orb slot; the orb does not move.', 'Into the Denice orb (ends)', 'ApplicationPageFollower.cs:134-171 · screen.js:10-19'],
+    ['Ready', 'None: the orb alone, the Diagnostics button.', 'Denice orb, idle', 'screen.js:17-21 · ScreenSlice.cs:209-219'],
   ];
-  document.getElementById('failures').replaceChildren(...FAILS.map(([what, today, orb, src, view]) => h('tr', {}, [
-    h('td', { text: what }), h('td', { text: today }), h('td', { text: orb }), h('td', { class: 'pg-soft', text: src }),
-    h('td', {}, view ? [h('button', { class: 'pg-btn', type: 'button', text: 'View', onclick: () => { stop(); show(view.at, view); frame.stage.scrollIntoView({ block: 'center', behavior: 'smooth' }); } })] : []),
-  ])));
-
-  // ── Would need building ──
-  document.getElementById('building').innerHTML = [
-    'Orb states in the app’s GPU orb. Today <code>OrbScene</code> draws one look (<code>OrbScene.cs:105-160</code>). The start look and the change at ready need the state targets (JARVIS’s numbers, already in <code>components.js</code> <code>ORB_STATES</code>) in the GPU orb, and the host telling it whether the screen is up (it already knows: <code>ApplicationPageFollower.cs:54</code>).',
-    'Reduced motion for the GPU orb: the change of look is one step, not an ease (style guide: "Reduced motion (OS setting): nothing slides or moves; regions, orb and display jump; the listening pulse stops."). The GPU orb has no reduced-motion handling today.',
-    'Phase times in the run log. No phase is timed today, so the lengths in Play are samples and question 3 has no numbers.',
-    'A message the user can see when start fails before there is an orb (graphics, GPU, audio, browser engine). Today the reason goes to standard error only (<code>Program.cs:209</code>), which nobody sees when Denice is opened from the Finder.',
-    'If question 2 is "Orb alone": the start page stops showing its words on a normal start (<code>StartupPage.cs:34, 43</code>) and shows them only with a reason.',
-    'If question 3 is "From the first frame": the host draws the orb at the None slot before any page reports one (<code>DesktopFrames.cs:51</code>), without a second copy of the layout formula.',
-  ].map((t) => '<li>' + t + '</li>').join('');
-
-  if (ans.at) savedEl.textContent = 'Saved ' + savedWhen(ans.at);
-  renderQuestions();
-  show(PHASES.length - 1);
+  const strip = document.getElementById('strip');
+  strip.append(...PHASES.map(([name, what, beat, src], i) => h('li', { html: '<b>' + (i + 1) + '. ' + name + '</b>' + what
+    + '<span class="os-on">' + (beat || 'No orb') + '</span><span class="os-src">' + src + '</span>' })));
+  strip.after(h('p', { class: 'pg-small', html: '<b>Would need building:</b> the app’s GPU orb draws one look today (<code>OrbScene.cs:105-160</code>) and nothing before the page reports its slot (<code>DesktopFrames.cs:51</code>), so the host would draw this orb, with its core modes, from the window’s first frame, and play the sound through its own audio output. No start phase is timed yet, so whether the beats fit the real phases is not known: if the browser engine is slow, the mark holds until it is up.' }));
 })();
