@@ -6,247 +6,342 @@
 <title>Denice Script language</title>
 <link rel="stylesheet" href="components.css">
 <link rel="stylesheet" href="pages.css">
+<link rel="stylesheet" href="diagnostics.css">
+<style>
+/* This page's own chrome (sl-), on the 4/8 grid, built from the shared page variables. */
+.sl-mono, .sl-code { font: 13px/20px ui-monospace, SFMono-Regular, Menlo, monospace; }
+.sl-code { margin: 0; padding: 8px 0; background: var(--pg-chip); border-radius: 8px; overflow-x: auto; white-space: pre; }
+.sl-line { display: block; padding: 0 12px; border-left: 4px solid transparent; cursor: default; }
+.sl-line[data-n]::before { content: attr(data-n); display: inline-block; width: 24px; color: var(--pg-soft); }
+.sl-lit { background: color-mix(in srgb, #73c8fa 22%, transparent); border-left-color: #73c8fa; }
+.sl-bad { background: color-mix(in srgb, #b91c1c 18%, transparent); border-left-color: #b91c1c; }
+.sl-pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); gap: 16px; align-items: start; }
+.sl-tree, .sl-tree ul { list-style: none; margin: 0; padding: 0; }
+.sl-tree ul { padding-left: 24px; margin-left: 12px; border-left: 1px solid var(--pg-edge); }
+.sl-tree li { position: relative; margin: 4px 0; }
+.sl-tree ul > li::before { content: ''; position: absolute; left: -24px; top: 12px; width: 20px; border-top: 1px solid var(--pg-edge); }
+.sl-node { display: inline-flex; align-items: baseline; gap: 8px; padding: 0 8px; min-height: 24px; line-height: 24px; border: 1px solid color-mix(in srgb, #73c8fa 50%, transparent);
+  border-radius: 8px; font: 13px ui-monospace, SFMono-Regular, Menlo, monospace; cursor: default; }
+.sl-node small { font: 12px -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif; color: var(--pg-soft); }
+.sl-node.sl-lit { border-color: #73c8fa; }
+.sl-tabs { margin-bottom: 8px; }
+/* the pipeline */
+.sl-flow { display: flex; flex-wrap: wrap; align-items: stretch; gap: 8px; margin: 8px 0; }
+.sl-box { flex: 1 1 120px; border: 1px solid var(--pg-edge); border-radius: 8px; padding: 8px 12px; min-width: 0; font-size: 13px; line-height: 20px; }
+.sl-box b { display: block; font-size: 14px; }
+.sl-box code { font-size: 12px; }
+.sl-arrow { align-self: center; color: var(--pg-soft); font-size: 20px; }
+.sl-gates { display: flex; gap: 4px; }
+.sl-gate { border: 2px solid var(--pg-edge); border-radius: 8px; padding: 4px 8px; font-size: 12px; line-height: 16px; text-align: center; min-width: 64px; }
+.sl-gate b { display: block; font-size: 16px; line-height: 20px; }
+.sl-gate.sl-on { border-color: #b91c1c; color: #b91c1c; background: color-mix(in srgb, #b91c1c 8%, Canvas); }
+/* the six states */
+.sl-states { display: flex; flex-direction: column; gap: 8px; margin: 8px 0; font-size: 13px; }
+.sl-row { display: flex; align-items: center; gap: 8px; }
+.sl-states p { margin: 0; }
+.sl-st { display: inline-block; padding: 0 8px; line-height: 24px; border-radius: 12px; border: 1px solid currentColor; font-weight: 600; }
+.sl-st-waiting, .sl-st-skipped, .sl-st-stopped { color: var(--pg-soft); } .sl-st-running { color: #2b8fd6; } .sl-st-passed { color: #15803d; } .sl-st-failed { color: #b91c1c; }
+.sl-to { color: var(--pg-soft); width: 24px; text-align: center; }
+.sl-why { font-size: 12px; color: var(--pg-soft); }
+/* cards */
+.sl-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 296px), 1fr)); gap: 16px; }
+.sl-card { border: 1px solid var(--pg-edge); border-radius: 8px; padding: 12px; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.sl-card h3 { margin: 0; display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; font-size: 16px; }
+.sl-card p { margin: 0; font-size: 13px; }
+.sl-tag { font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--pg-soft); }
+.sl-now { font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: #15803d; border: 1px solid currentColor; border-radius: 4px; padding: 0 4px; }
+.sl-opt { border-left: 4px solid var(--pg-edge); padding: 4px 8px; font-size: 13px; }
+.sl-opt.sl-pick { border-left-color: #2b8fd6; background: color-mix(in srgb, #2b8fd6 8%, Canvas); }
+.sl-opt b { display: block; }
+.sl-pickmark { font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: #2b8fd6; margin-left: 8px; }
+/* the trace */
+.sl-trace { display: grid; grid-template-columns: minmax(0, 1fr) 560px; gap: 16px; align-items: start; }
+@media (max-width: 1000px) { .sl-trace { grid-template-columns: minmax(0, 1fr); } }
+.sl-csharp { border: 2px solid var(--pg-edge); border-radius: 8px; padding: 8px 12px; min-height: 64px; transition: border-color .2s; }
+.sl-csharp.sl-on { border-color: #73c8fa; }
+.sl-csharp code { background: none; padding: 0; font-size: 14px; }
+.sl-stage { position: relative; height: 560px; }
+.sl-msg { font-size: 13px; color: #b91c1c; font-weight: 600; margin: 0; }
+.sl-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.sl-chips span { border: 1px solid var(--pg-edge); border-radius: 12px; padding: 0 8px; line-height: 24px; font-size: 13px; }
+</style>
 </head>
 <body>
 <div class="pg-band">
   <nav class="pg-nav" data-site-nav></nav>
   <h1>Script language</h1>
-  <p class="pg-lede">A suggestion for the language the diagnostics run is written in. It is a YAML language whose constructs are a small subset of .NET's expression trees (<code>System.Linq.Expressions</code>): each construct is one YAML node, the YAML <em>is</em> the tree, Denice checks the whole tree before step 1 runs, then builds an expression tree from it and runs that in its interpreted form, which is the form iOS runs. Every choice below names what it rests on: a source or the code. Nothing here is decided.</p>
-  <div class="pg-quote">Tim: "Okay now we need to settle on the `language` for the diagnostics script."</div>
-  <div class="pg-quote">Tim: "if we created a yaml langauge aroudn expressions would we be able to build the tree and execute it on all of our platforms even futre locked latform like iOS?"</div>
-  <div class="pg-quote">Tim: "WHY THE FUCK wuld I do this I used YAML so the AST can BE in the yaml?"</div>
-  <div class="pg-quote">Tim: "RIGHT point BUT I don't want something guessed and hacked for an exmape.  DRAW a langauge from ACTUAL expression capabliities and how it would need to work.<br><br>NOTE this is not a FULL DUPLCITE expression language yere yet.  GIVE me bare minimum to get a base langauge that would be capable of our purposes without every edge case that expression can handle.<br><br>FIND me a balance and give me a suggestion.<br><br>IT is a YAML language.<br>IT must be able to handle any construc of a language without breaking yaml rulles (like the same keey twice or something).<br>It must ride on top of expression.<br>We only define what we need and enouigh to provide later scope.<br>We need a way to control parts of denice.<br>It must be capable of being validated as legal.<br><br>I want to focus the suggestions on the mane alanguage constructions (switches, loops etc.) and how it will call out "how will it show the CPU card)."</div>
-  <div class="pg-quote">Tim: "THE diagnostics run starts as a script in a language (we are working on the language).  THE first part of the langauge is to show somethign on the diagnostics display.  WE'll have 2 "actions" one to show the OS and one for the Chip.  THEN both will come in from being shown (we'll need an animation on that).  AS there is no remove once shown they STAY.  THEn at the end of the language will be an end comand that ends the execution and the recording will be instructed to stop."</div>
-  <div class="pg-quote">Tim: "it must have a reportable stage and and be in one of n number of states in a state machine.  Give me something I can build an universal tool around."</div>
-  <div class="pg-quote">Tim: "NOTE also the septs will include some execution of code (we run code to do things... that's the easy one) or also some "user interaction" where an LLM provides a scripted interaction from the user (NOTE that it's an LLM is NOT noted AND NEVER will BE on the GUI), and other ones provide other activiets that could triger things (like a simulated incoming email, etc.)."</div>
-
-  <div class="pg-ruling">
-    <h3>Needs your ruling</h3>
-    <p>Approve this as the language to build, or say what to change. Five points can be read more than one way; each is in <a href="#readings">2. Readings</a>, and the questions left open are in <a href="#open">9. Open for Tim</a>.</p>
-  </div>
+  <p class="pg-lede">A suggestion: a YAML language whose every construct is a .NET expression-tree node. Nothing here is decided.</p>
+  <div class="pg-quote">Tim: "DRAW a langauge from ACTUAL expression capabliities and how it would need to work."</div>
+  <details class="pg-small"><summary>All of Tim's words this page answers</summary>
+    <div class="pg-quote">"Okay now we need to settle on the `language` for the diagnostics script."</div>
+    <div class="pg-quote">"if we created a yaml langauge aroudn expressions would we be able to build the tree and execute it on all of our platforms even futre locked latform like iOS?"</div>
+    <div class="pg-quote">"WHY THE FUCK wuld I do this I used YAML so the AST can BE in the yaml?"</div>
+    <div class="pg-quote">"RIGHT point BUT I don't want something guessed and hacked for an exmape.  DRAW a langauge from ACTUAL expression capabliities and how it would need to work.<br><br>NOTE this is not a FULL DUPLCITE expression language yere yet.  GIVE me bare minimum to get a base langauge that would be capable of our purposes without every edge case that expression can handle.<br><br>FIND me a balance and give me a suggestion.<br><br>IT is a YAML language.<br>IT must be able to handle any construc of a language without breaking yaml rulles (like the same keey twice or something).<br>It must ride on top of expression.<br>We only define what we need and enouigh to provide later scope.<br>We need a way to control parts of denice.<br>It must be capable of being validated as legal.<br><br>I want to focus the suggestions on the mane alanguage constructions (switches, loops etc.) and how it will call out "how will it show the CPU card)."</div>
+    <div class="pg-quote">"THE diagnostics run starts as a script in a language (we are working on the language).  THE first part of the langauge is to show somethign on the diagnostics display.  WE'll have 2 "actions" one to show the OS and one for the Chip.  THEN both will come in from being shown (we'll need an animation on that).  AS there is no remove once shown they STAY.  THEn at the end of the language will be an end comand that ends the execution and the recording will be instructed to stop."</div>
+    <div class="pg-quote">"it must have a reportable stage and and be in one of n number of states in a state machine.  Give me something I can build an universal tool around."</div>
+    <div class="pg-quote">"NOTE also the septs will include some execution of code (we run code to do things... that's the easy one) or also some "user interaction" where an LLM provides a scripted interaction from the user (NOTE that it's an LLM is NOT noted AND NEVER will BE on the GUI), and other ones provide other activiets that could triger things (like a simulated incoming email, etc.)."</div>
+  </details>
 
   <ol class="pg-toc">
-    <li><a href="#script">The script</a></li>
-    <li><a href="#readings">Readings</a></li>
-    <li><a href="#criteria">Your criteria</a></li>
-    <li><a href="#shape">How a node is written</a></li>
-    <li><a href="#constructs">The constructs</a></li>
-    <li><a href="#cpu">Calling Denice: the CPU card</a></li>
-    <li><a href="#run">How the tree runs</a></li>
-    <li><a href="#valid">How a script is checked as legal</a></li>
-    <li><a href="#open">Open for Tim</a></li>
-    <li><a href="#later">Left out on purpose</a></li>
-    <li><a href="#sources">Sources</a></li>
+    <li><a href="#tree">Script and tree</a></li>
+    <li><a href="#flow">How it runs</a></li>
+    <li><a href="#constructs">Constructs</a></li>
+    <li><a href="#cpu">The CPU card, end to end</a></li>
+    <li><a href="#valid">Caught before it runs</a></li>
+    <li><a href="#choices">Readings and open questions</a></li>
   </ol>
 
-  <!-- ═══════════════════════════ 1 ═══════════════════════════ -->
-  <h2 id="script">1. The script</h2>
-  <p>Your diagnostics run, written in the language. Two calls of Denice's one show action (the OS card, then the CPU card), then <code>end</code>:</p>
-<pre class="pg-guide-pre">language: denice-script/1
-run:
-  - call:
-      action: diagnostics.show
-      with: { card: os }
-  - call:
-      action: diagnostics.show
-      with: { card: cpu }
-  - end:</pre>
-  <p class="pg-small">The runner you chose (A, the script with a live cursor) lists these three steps; the cursor sits on the running step's line, with its stage under it: "Showing the OS", "Showing the chip", "Stopping the recording" (the stage words already on <a href="diagnostics.html#run">Diagnostics, 3</a>).</p>
-  <p>The same language with a switch and a loop, to show how they are written. <span class="pg-sample">Sample</span> The fact names and the actions other than <code>diagnostics.show</code> are invented to show the constructs; none is proposed:</p>
-<pre class="pg-guide-pre">language: denice-script/1
-run:
-  - switch:
-      on: { fact: os.type }
-      cases:
-        - match: [macos]
-          do:
-            - call: { action: diagnostics.show, with: { card: os } }
-        - match: [windows, linux]
-          do:
-            - call: { action: diagnostics.show, with: { card: os } }
-            - call: { action: diagnostics.show, with: { card: cpu } }
-      default:
-        - end:
-  - for-each:
-      in: { fact: gpus }
-      as: gpu
-      do:
-        - if:
-            test: { equal: [ { var: gpu.software }, true ] }
-            then:
-              - call: { action: sample.note, with: { text: "Software drawing" } }
-  - end:</pre>
-  <p class="pg-small pg-soft">Every key in every mapping is different; repeated work is repeated <em>items in a list</em>, never a repeated key (<a href="#shape">4</a>).</p>
+  <h2 id="tree">1. The script is the tree</h2>
+  <p class="pg-small">Point at a line or a node: its partner lights. Every key in a mapping is different; repeats are list items.</p>
+  <div class="pg-tools sl-tabs" id="treeTabs"></div>
+  <div class="sl-pair" id="treePair"></div>
 
-  <!-- ═══════════════════════════ 2 ═══════════════════════════ -->
-  <h2 id="readings">2. Readings: where your words can be read more than one way</h2>
-  <p class="pg-small">Each row lists every reading I found and the evidence for each. The page follows the reading marked "Followed here"; that is my choice, not yours, and it is listed in <a href="#open">9</a> for your ruling.</p>
-  <div class="pg-table-wrap"><table>
-    <thead><tr><th>Your words</th><th>Readings</th><th>Evidence</th><th>Followed here</th></tr></thead><tbody>
-    <tr><td>"It must ride on top of expression."</td>
-      <td><b>A.</b> .NET's expression trees (<code>System.Linq.Expressions</code>): the language's constructs are expression-tree node kinds, and running a script means building an expression tree and running it.<br><b>B.</b> Expression languages in general (JsonLogic, Google CEL and similar): the language borrows the constructs those languages share.<br><b>C.</b> The orb's "expression": your ruling on status says "so the orb always has an expression for a writen state".</td>
-      <td><b>A:</b> your words "build the tree and execute it on all of our platforms even futre locked latform like iOS" fit expression trees exactly: they are built, then compiled or interpreted, and iOS is where only the interpreted form exists (Native AOT: "System.Linq.Expressions always use their interpreted form"). "ACTUAL expression capabliities" and "every edge case that expression can handle" name one thing, singular. Denice is .NET 10 (<code>Directory.Build.props</code>: <code>net10.0</code>). Expression trees have the very constructs you named: <code>Expression.Switch</code> and <code>Expression.Loop</code>.<br><b>B:</b> "a yaml langauge aroudn expressions" (plural) can mean expressions in general; the reply you answered with "DRAW a langauge from ACTUAL expression capabliities" was built on this reading.<br><b>C:</b> only that one ruling uses the word this way; it is about the orb, not scripts.</td>
-      <td><b>A.</b> Every construct below is also a B-style construct (JsonLogic and CEL have literals, variables, compare, and/or/not, if), so the language holds under B too; only the way it runs (<a href="#run">7</a>) depends on A.</td></tr>
-    <tr><td>"IT must be able to handle any construc of a language without breaking yaml rulles"</td>
-      <td><b>A.</b> The way nodes are written must be able to carry <em>any</em> construct, so new ones can be added later without a new syntax.<br><b>B.</b> The language must include every construct now.</td>
-      <td><b>A:</b> the same message says "We only define what we need and enouigh to provide later scope" and "this is not a FULL DUPLCITE expression language".<br><b>B:</b> the words alone.</td>
-      <td><b>A.</b> One rule writes every node (<a href="#shape">4</a>); a later construct is a new key, never a new syntax.</td></tr>
-    <tr><td>"WE'll have 2 "actions" one to show the OS and one for the Chip."</td>
-      <td><b>A.</b> Two steps, each a call of one show action with the card named.<br><b>B.</b> Two different actions, <code>show-os</code> and <code>show-chip</code>.</td>
-      <td><b>A:</b> the OS card and the CPU card are one component with different data (<code>diagnostics.js</code>, HeadCard: "The OS card and the CPU card are this one component with different data"), and the DRY rule.<br><b>B:</b> your word "actions", plural.</td>
-      <td><b>A.</b> The script still has your two action steps.</td></tr>
-    <tr><td>"We need a way to control parts of denice."</td>
-      <td><b>A.</b> A closed list of actions, each written in C# by us and named in the list.<br><b>B.</b> A script can call any method of any Denice service by name.</td>
-      <td><b>A:</b> "It must be capable of being validated as legal": a closed list can be checked before running. Native AOT, which iOS uses, "Requires trimming", so a call found by name at run time can be trimmed away.<br><b>B:</b> nothing found for it.</td>
-      <td><b>A.</b></td></tr>
-    <tr><td>"an end comand that ends the execution and the recording will be instructed to stop"</td>
-      <td><b>A.</b> Only <code>end</code> stops the recording.<br><b>B.</b> The recording is told to stop however the run ends (also after a failure or your Stop).</td>
-      <td>Your words cover the run that reaches <code>end</code>; nothing you've said covers a run that fails before it.</td>
-      <td><b>Not chosen.</b> Asked in <a href="#open">9</a>. The page draws A and shows where B would go.</td></tr>
-  </tbody></table></div>
+  <h2 id="flow">2. How it runs</h2>
+  <p class="pg-small">Read, pass four gates, build the expression tree, run it interpreted on every system (the only form iOS has).</p>
+  <div class="sl-flow" id="flowBoxes"></div>
+  <h3>Every step, in the six states the runner reads</h3>
+  <div class="sl-states" id="states"></div>
 
-  <!-- ═══════════════════════════ 3 ═══════════════════════════ -->
-  <h2 id="criteria">3. Your criteria, and how each is met</h2>
-  <div class="pg-table-wrap"><table>
-    <thead><tr><th>Your words</th><th>How the language meets it</th><th>Rests on</th></tr></thead><tbody>
-    <tr><td>"IT is a YAML language."</td><td>A script is one YAML document. There is no second grammar: no expression is written as a string; a condition is a node like any other.</td><td>Your words: "I used YAML so the AST can BE in the yaml".</td></tr>
-    <tr><td>"without breaking yaml rulles (like the same keey twice or something)"</td><td>Every node is a mapping with exactly one key, the node's kind. Order is carried only by lists. So two steps of the same kind are two list items, never one key twice. A duplicate key is refused when the file is read.</td><td>YAML 1.2.2 §3.2.1.1: mapping content is "an unordered set of key/value node pairs, with the restriction that each of the keys is unique"; a sequence is "an ordered series of zero or more nodes". §3.2.2.1: key order "is a serialization detail and should not be used when composing the representation graph". JsonLogic: "There is only one key per JsonLogic rule."</td></tr>
-    <tr><td>"It must ride on top of expression."</td><td>Each construct is one expression-tree node kind (table in <a href="#constructs">5</a>). Running a script builds that expression tree and runs it.</td><td>Reading A in <a href="#readings">2</a>; the <code>Expression</code> factory methods cited in <a href="#constructs">5</a>.</td></tr>
-    <tr><td>"We only define what we need and enouigh to provide later scope."</td><td>Your script needs two constructs: <code>call</code> and <code>end</code>. Defined now for scope, because you asked for them by name: lists, <code>if</code>, <code>switch</code> and the loops, with the smallest set of conditions they need. Everything else is left out, and each left-out part is an existing expression-tree node, so adding it later adds a key and changes nothing already written (<a href="#later">10</a>).</td><td>Your words; "switches, loops etc."; the <code>language: denice-script/1</code> line lets a later version add keys and lets the checker know which set a script was written for.</td></tr>
-    <tr><td>"We need a way to control parts of denice."</td><td><code>call</code>: names one action from Denice's closed action list and gives its inputs. Each action is a C# method we write; the list says its inputs, their allowed values, and its stage words. The script can reach nothing else.</td><td>Reading A in <a href="#readings">2</a>; <code>Expression.Call</code>.</td></tr>
-    <tr><td>"It must be capable of being validated as legal."</td><td>Four checks run before step 1; a script that fails any of them never starts, and each error names the line and column (<a href="#valid">8</a>).</td><td><code>Expression.Condition</code> refuses a test that is not true/false (ArgumentException: "<code>test</code>.Type is not Boolean"); the checker makes the same checks first, against the YAML, so the error can name a line.</td></tr>
-    <tr><td>"how will it show the CPU card"</td><td><code>call</code> of <code>diagnostics.show</code> with <code>card: cpu</code>. Worked through in <a href="#cpu">6</a>.</td><td><code>diagnostics.js</code> (COMMANDS, CardsView).</td></tr>
-    <tr><td>"it must have a reportable stage and and be in one of n number of states in a state machine"</td><td>Every step is in one of the six states the runner already reads, and has a stage while it runs. The language doesn't add states; running a step moves it through them (<a href="#run">7</a>).</td><td><code>diagnostics.js</code>: <code>STEP_STATES = ['Waiting', 'Running', 'Passed', 'Failed', 'Stopped', 'Skipped']</code>, <code>MOVES = { Waiting: ['Running', 'Skipped'], Running: ['Passed', 'Failed', 'Stopped'] }</code>.</td></tr>
-    <tr><td>"execution of code", "user interaction", "other activiets that could triger things (like a simulated incoming email, etc.)"</td><td>Each is an action in the list, called with <code>call</code>. The language needs nothing new for them. None is defined here; each is added with its first real use. The list holds an action's on-screen words, so nothing in a script or on screen names an LLM.</td><td>Your words; "NOTE that it's an LLM is NOT noted AND NEVER will BE on the GUI".</td></tr>
-  </tbody></table></div>
+  <h2 id="constructs">3. The constructs</h2>
+  <p class="pg-small">Your script needs two (marked now); the rest are there for switches and loops. Each is one YAML key and one expression-tree node.</p>
+  <div class="sl-cards" id="cards"></div>
+  <p class="pg-small" style="margin-top:16px">Left out until needed (each already exists as a node):</p>
+  <div class="sl-chips" id="later"></div>
 
-  <!-- ═══════════════════════════ 4 ═══════════════════════════ -->
-  <h2 id="shape">4. How a node is written: one rule for every construct</h2>
-  <ol>
-    <li><b>A node is a mapping with exactly one key.</b> The key is the node's kind (<code>call</code>, <code>if</code>, <code>equal</code> …). Its value holds the node's parts.<span class="pg-small pg-soft"> Rests on: JsonLogic, "There is only one key per JsonLogic rule"; JSON Schema's <code>minProperties</code>/<code>maxProperties</code> can require exactly one key.</span></li>
-    <li><b>A node's parts are named</b> when it has more than one (<code>if</code> has <code>test</code>, <code>then</code>, <code>else</code>). Each kind has a fixed set of part names, so no name repeats.<span class="pg-small pg-soft"> Rests on: the parameter names of the matching <code>Expression</code> factory (<code>Condition(test, ifTrue, ifFalse)</code>).</span></li>
-    <li><b>Order lives only in lists.</b> A list of steps runs top to bottom; a list of operands is read in order.<span class="pg-small pg-soft"> Rests on: YAML 1.2.2 §3.2.1.1 and §3.2.2.1 (key order is not content).</span></li>
-    <li><b>A plain value is a literal:</b> text, a number, <code>true</code> or <code>false</code>. Its type is checked against what the part expects.</li>
-    <li><b>A node with no parts is written with an empty value:</b> <code>- end:</code> (the mapping <code>{end: null}</code>), so it obeys rule 1 like every other node.</li>
-    <li><b>Refused when read:</b> duplicate keys, anchors and aliases, tags, and more than one document in a file.<span class="pg-small pg-soft"> Rests on: Denice's own YAML reader for settings, <code>SettingsYaml.cs</code>, which already refuses "anchors, aliases and tags … document markers (so also multiple documents), duplicate names". The script is the tree as written: an alias would make one node appear in two places.</span></li>
-  </ol>
-
-  <!-- ═══════════════════════════ 5 ═══════════════════════════ -->
-  <h2 id="constructs">5. The constructs</h2>
-  <p>Two kinds of node. <b>Steps</b> do something and are what the runner shows. <b>Values</b> are what steps read. Each row names the expression-tree node it becomes.</p>
-  <h3>Steps</h3>
-  <div class="pg-table-wrap"><table>
-    <thead><tr><th>Construct</th><th>Written</th><th>Expression-tree node</th><th>Why it is in</th></tr></thead><tbody>
-    <tr><td>List of steps</td><td><code>run:</code>, <code>then:</code>, <code>do:</code> … hold a YAML list</td><td><code>Expression.Block</code></td><td>Every script needs order.</td></tr>
-    <tr><td><b>call</b></td><td><code>call: { action: &lt;name&gt;, with: { … } }</code></td><td><code>Expression.Call</code> of the action's C# method, with each input as a <code>Constant</code> or a value node</td><td><b>Needed now.</b> Your "actions"; "a way to control parts of denice".</td></tr>
-    <tr><td><b>end</b></td><td><code>end:</code></td><td><code>Expression.Return</code> to the run's exit label (<code>Expression.Label</code>); after the label, the call that tells the recording to stop</td><td><b>Needed now.</b> "an end comand that ends the execution and the recording will be instructed to stop". It must be the last step of <code>run</code>.</td></tr>
-    <tr><td><b>if</b></td><td><code>if: { test: &lt;value&gt;, then: [ … ], else: [ … ] }</code>; <code>else</code> optional</td><td><code>Expression.IfThen</code> / <code>Expression.IfThenElse</code></td><td>For scope. The branch not taken is Skipped.</td></tr>
-    <tr><td><b>switch</b></td><td><code>switch: { on: &lt;value&gt;, cases: [ { match: [ … ], do: [ … ] } ], default: [ … ] }</code>; <code>default</code> optional</td><td><code>Expression.Switch</code> with one <code>Expression.SwitchCase</code> per case (a case takes several match values)</td><td>For scope; you named switches. As in expression trees, no case falls through ("Each SwitchCase object has an implicit break statement"), and no match with no <code>default</code> runs nothing ("no exception is thrown").</td></tr>
-    <tr><td><b>for-each</b></td><td><code>for-each: { in: &lt;list value&gt;, as: &lt;name&gt;, do: [ … ] }</code></td><td><code>Expression.Loop</code> with a break label: each turn takes the next item or breaks (the pattern in the <code>Expression.Loop</code> docs' example)</td><td>For scope; you named loops. Machine facts has lists: "Things that come in more than one (graphics cards, displays, audio devices, memory sticks) are lists." It always ends: the list is finite.</td></tr>
-    <tr><td><b>while</b></td><td><code>while: { test: &lt;value&gt;, do: [ … ] }</code></td><td><code>Expression.Loop</code> + <code>Expression.IfThenElse</code> + <code>Expression.Break</code></td><td>For scope: the general loop, the one expression trees' <code>Loop</code> is. Unlike <code>for-each</code> it may not end by itself; your Stop ends it (Stopped).</td></tr>
-  </tbody></table></div>
-  <h3>Values</h3>
-  <div class="pg-table-wrap"><table>
-    <thead><tr><th>Construct</th><th>Written</th><th>Expression-tree node</th><th>Why it is in</th></tr></thead><tbody>
-    <tr><td>Literal</td><td><code>cpu</code>, <code>4</code>, <code>true</code>, <code>"Software drawing"</code></td><td><code>Expression.Constant</code></td><td>Inputs to actions; match values.</td></tr>
-    <tr><td><b>fact</b></td><td><code>fact: &lt;name&gt;</code></td><td><code>Expression.Call</code> of the machine-facts service's read</td><td>Conditions on this machine need its facts; the cards already read them (<a href="machine-facts.html">Machine facts</a>).</td></tr>
-    <tr><td><b>var</b></td><td><code>var: &lt;name&gt;</code>; a dot reads one of its facts (<code>var: gpu.software</code>)</td><td><code>Expression.Variable</code> (a <code>ParameterExpression</code>)</td><td>The item <code>for-each</code> is on. Only <code>for-each</code> makes one; nothing sets one (<a href="#later">10</a>).</td></tr>
-    <tr><td><b>equal</b>, <b>less</b>, <b>greater</b></td><td><code>equal: [ a, b ]</code></td><td><code>Expression.Equal</code>, <code>LessThan</code>, <code>GreaterThan</code></td><td>The least a test needs: "not equal" is <code>not</code> + <code>equal</code>; "at least" is <code>not</code> + <code>less</code>.</td></tr>
-    <tr><td><b>and</b>, <b>or</b>, <b>not</b></td><td><code>and: [ a, b ]</code>, <code>not: a</code></td><td><code>Expression.AndAlso</code>, <code>OrElse</code>, <code>Not</code></td><td>Combining tests. <code>AndAlso</code>/<code>OrElse</code> stop at the first answer that decides.</td></tr>
-  </tbody></table></div>
-  <p class="pg-small pg-soft">A fact that has no value (machine facts' "Not available on this machine", "Couldn't read" and the rest) can't be compared. A test that reads one fails its step, with the fact's own missing words as the reason. This is my choice; it rests on the six states (Failed carries the reason) and on the cards already showing those words.</p>
-
-  <!-- ═══════════════════════════ 6 ═══════════════════════════ -->
-  <h2 id="cpu">6. Calling Denice: how the script shows the CPU card</h2>
-  <ol>
-    <li><b>The script line.</b>
-<pre class="pg-guide-pre">- call:
-    action: diagnostics.show
-    with: { card: cpu }</pre></li>
-    <li><b>The action list's entry</b>, written once in C#. It says: the name <code>diagnostics.show</code>; one input, <code>card</code>, one of <code>os</code>, <code>cpu</code>; its stage words per card, taken from <code>diagnostics.js</code> COMMANDS: Running "Showing the chip", Passed "The chip is shown"; and the C# method it calls. The schema and the checker are both made from this list, so the list is the only place an action is described.</li>
-    <li><b>The tree node it becomes</b> (sketch):
-<pre class="pg-guide-pre">Expression.Call(
-    Expression.Constant(diagnosticsActions),   // the C# class that holds the Diagnostics actions
-    showMethod,                                // DiagnosticsActions.Show(Card card), taken from the list entry, not looked up by name
-    Expression.Constant(Card.Cpu))</pre></li>
-    <li><b>What <code>Show(Card.Cpu)</code> does in Denice:</b> gets the Diagnostics display from the service locator at that moment (your ruling: "Only ever call Get and then use it"); reads the processor facts; adds the CPU card, the one HeadCard component with processor data (<code>cpuHead</code>), below the OS card; the card comes in with its entrance animation; the call returns when the entrance ends. The step is then Passed. That is the rule the design site already draws: "Passed when its entrance ends".</li>
-    <li><b>It stays.</b> The list has no remove action, so no script can take a card away: "AS there is no remove once shown they STAY".</li>
-  </ol>
-
-  <!-- ═══════════════════════════ 7 ═══════════════════════════ -->
-  <h2 id="run">7. How the tree runs</h2>
-  <ol>
-    <li><b>Read.</b> The YAML is read into our own node classes, one per construct, each keeping its line and column. The line is what the runner's cursor points at.</li>
-    <li><b>Check.</b> The four checks in <a href="#valid">8</a>. A failure here means the run never starts.</li>
-    <li><b>Build.</b> Each node becomes its expression-tree node (<a href="#constructs">5</a>). Each step is wrapped so that it reports its own states:
-<pre class="pg-guide-pre">Block(
-  Call(run.Enter(step)),         // Waiting -> Running; the stage is the action's words; the cursor moves to the step's line
-  TryCatch(
-    Block(&lt;the step&gt;, Call(run.Pass(step))),          // Running -> Passed
-    Catch(OperationCanceledException, run.Stop(step)),  // Running -> Stopped (you pressed Stop)
-    Catch(Exception, run.Fail(step, reason))))          // Running -> Failed, with the reason</pre>
-      Steps the run never reaches, and steps in a branch not taken, end Skipped (Waiting → Skipped). The run itself goes through the same states, as <code>diagnostics.js</code> already has it.</li>
-    <li><b>Run, interpreted, on every system.</b> The tree is compiled with <code>Compile(preferInterpretation: true)</code> ("compiled to an interpreted form, if it's available") on macOS, Windows and Linux too, so the engine you test on the desktop is the one iOS runs. On iOS there is no other form: Native AOT has "No runtime code generation" and "System.Linq.Expressions always use their interpreted form"; Native AOT lists iOS (Arm64) as a supported target from .NET 9.</li>
-    <li><b>Waiting for Denice.</b> An expression tree can't wait the C# way: "Expression trees can't contain <code>await</code> expressions, or <code>async</code> lambda expressions." So the run has its own thread, never the screen's, and each action call holds that thread until Denice has done the thing (the card's entrance has ended, the recording has stopped). Your Stop cancels the run: the action in progress ends as Stopped.</li>
-    <li><b>A step inside a loop</b> runs once per turn. A finished state is final ("Passed, Failed, Stopped and Skipped are final"), so each turn is its own step in the runner (step 4, turn 2), each starting at Waiting.</li>
-    <li><b>end</b> jumps to the run's exit, where the recording is told to stop and the run is Passed. Where a failed run goes is open (<a href="#open">9</a>, item 1).</li>
-  </ol>
-
-  <!-- ═══════════════════════════ 8 ═══════════════════════════ -->
-  <h2 id="valid">8. How a script is checked as legal</h2>
-  <p>Four checks, in order, before anything runs. Each error names the file, line and column, and the run stays Waiting with the error as its stage.</p>
-  <div class="pg-table-wrap"><table>
-    <thead><tr><th>Check</th><th>Refuses</th><th>Rests on</th></tr></thead><tbody>
-    <tr><td><b>1. Reading</b></td><td>Not YAML; a key twice in one mapping; anchors, aliases, tags; more than one document.</td><td>YAML 1.2.2 §3.2.1.1 (unique keys); <code>SettingsYaml.cs</code> (Denice already refuses all of these in settings).</td></tr>
-    <tr><td><b>2. Shape</b></td><td>A node with zero keys or more than one; a kind not in the language; a part name the kind doesn't have; a missing part (<code>if</code> with no <code>test</code>); a list where one value is wanted. The same rules are written out as a JSON Schema, made from the language's node list and the action list, so an editor marks a mistake while the script is typed.</td><td>JSON Schema 2020-12 validation §6.5.1–6.5.2 (<code>maxProperties</code>, <code>minProperties</code>); yaml-language-server: "The language server uses JSON Schema to understand the shape of YAML files", picked up from a first line <code># yaml-language-server: $schema=&lt;schema-url-or-path&gt;</code>.</td></tr>
-    <tr><td><b>3. Meaning</b></td><td>An action not in the list; an input it doesn't take or a value it doesn't allow (<code>card: gpu</code>); a fact not in the fact list; a <code>var</code> outside the <code>for-each</code> that makes it; a <code>test</code> that isn't true/false; comparing a number with text; <code>switch</code> match values of a different type from <code>on</code>.</td><td>The action list (<a href="#cpu">6</a>); the fact list; the same type rules the <code>Expression</code> factories enforce: <code>Condition</code> throws when "<code>test</code>.Type is not Boolean"; "All SwitchCase objects in a SwitchExpression object must have the same type, unless the SwitchExpression has the type <code>void</code>."</td></tr>
-    <tr><td><b>4. The script's own rules</b></td><td><code>run</code> doesn't end with <code>end</code>; a <code>language:</code> line missing or naming a version Denice doesn't know.</td><td>"THEn at the end of the language will be an end comand".</td></tr>
-  </tbody></table></div>
-  <p class="pg-small">Building the expression tree (<a href="#run">7</a>, step 3) checks types a second time, inside .NET. A script that passed the four checks can't fail there; if it does, that is a bug in the checker, and the run stops before step 1 with it as the error.</p>
-
-  <!-- ═══════════════════════════ 9 ═══════════════════════════ -->
-  <h2 id="open">9. Open for Tim</h2>
-  <div class="pg-ruling">
-    <ol>
-      <li><b>When a step fails, or you press Stop, before <code>end</code>:</b> is the recording still told to stop? Your words cover only <code>end</code>. If yes, the stop moves into a <code>finally</code> around the whole run (<code>Expression.TryFinally</code>), and <code>end</code> just jumps to it.</li>
-      <li><b>What "ride on top of expression" means:</b> the page follows reading A, .NET's expression trees (<a href="#readings">2</a>).</li>
-      <li><b>One show action with a <code>card</code> input, or two actions:</b> the page follows one action, because the two cards are one component.</li>
-      <li><b>What reads the YAML:</b> our own reader for this strict subset, as <code>SettingsYaml.cs</code> does for settings (no new package, and it keeps the line of every node), or a YAML library, which is a new dependency and needs your yes. I suggest our own reader; I haven't checked any library against iOS.</li>
-      <li><b>Fact names</b> in scripts wait on the fact list itself, which still needs your ruling on <a href="machine-facts.html">Machine facts</a>.</li>
-    </ol>
+  <h2 id="cpu">4. The CPU card, end to end</h2>
+  <p class="pg-small">The YAML line, the C# call it becomes, and the real runner and card from <a href="diagnostics.html">Diagnostics</a>. <span class="pg-sample">Sample</span>Tim's Mac's readings; the runner still shows its placeholder command names.</p>
+  <div class="pg-tools"><button type="button" class="pg-btn" id="play">Play</button></div>
+  <div class="sl-trace">
+    <div style="display:flex;flex-direction:column;gap:16px">
+      <pre class="sl-code" id="traceYaml"></pre>
+      <div class="sl-csharp" id="traceCs"><span class="pg-small pg-soft">The call the running step became</span><br><code id="traceCall">—</code></div>
+    </div>
+    <div class="pg-demo dn-theme" data-dn-theme="dark"><div class="sl-stage" id="traceStage"></div></div>
   </div>
 
-  <!-- ═══════════════════════════ 10 ═══════════════════════════ -->
-  <h2 id="later">10. Left out on purpose</h2>
-  <p class="pg-small">Each is an expression-tree node that already exists, so adding it later is a new key and changes nothing already written.</p>
-  <div class="pg-table-wrap"><table>
-    <thead><tr><th>Left out</th><th>Expression-tree node, when needed</th></tr></thead><tbody>
-    <tr><td>Setting a variable</td><td><code>Expression.Assign</code></td></tr>
-    <tr><td>Arithmetic</td><td><code>Expression.Add</code>, <code>Subtract</code> …</td></tr>
-    <tr><td>Break and continue inside a loop</td><td><code>Expression.Break</code>, <code>Expression.Continue</code></td></tr>
-    <tr><td>Catching a failure inside a script</td><td><code>Expression.TryCatch</code></td></tr>
-    <tr><td>Steps that run side by side</td><td>none: a tree runs one step at a time; it would be an action, not a construct.</td></tr>
-    <tr><td>Defining your own actions in a script</td><td><code>Expression.Lambda</code> + <code>Expression.Invoke</code>; left out because the action list is what keeps a script checkable.</td></tr>
-  </tbody></table></div>
+  <h2 id="valid">5. Caught before it runs</h2>
+  <p class="pg-small">Four gates, in order. A script that fails one never starts; the error names the line.</p>
+  <div class="sl-cards" id="bad"></div>
 
-  <!-- ═══════════════════════════ 11 ═══════════════════════════ -->
-  <h2 id="sources">11. Sources</h2>
-  <ul class="pg-small">
-    <li><a href="https://learn.microsoft.com/en-us/dotnet/csharp/advanced-topics/expression-trees/">Expression Trees (C#)</a>, Limitations: "Expression trees can't contain <code>await</code> expressions, or <code>async</code> lambda expressions."</li>
-    <li><a href="https://learn.microsoft.com/en-us/dotnet/core/deploying/native-aot/">Native AOT deployment overview</a>: "No runtime code generation, for example, System.Reflection.Emit."; "System.Linq.Expressions always use their interpreted form, which is slower than runtime generated compiled code."; "Requires trimming"; the .NET 9+ table lists iOS, Arm64.</li>
-    <li><a href="https://learn.microsoft.com/en-us/dotnet/api/system.linq.expressions.lambdaexpression.compile">LambdaExpression.Compile(Boolean)</a>: "<code>true</code> to indicate that the expression should be compiled to an interpreted form, if it's available".</li>
-    <li><a href="https://learn.microsoft.com/en-us/dotnet/api/system.linq.expressions.expression.condition">Expression.Condition</a>: ArgumentException when "<code>test</code>.Type is not Boolean".</li>
-    <li><a href="https://learn.microsoft.com/en-us/dotnet/api/system.linq.expressions.expression.switch">Expression.Switch</a>: case types must match; "Each SwitchCase object has an implicit break statement"; with no default and no match, "no exception is thrown".</li>
-    <li><a href="https://learn.microsoft.com/en-us/dotnet/api/system.linq.expressions.expression.loop">Expression.Loop</a>: "Creates a LoopExpression with the given body and break target", and its example (a loop left by <code>Expression.Break</code>).</li>
-    <li><a href="https://yaml.org/spec/1.2.2/">YAML 1.2.2</a> §3.2.1.1 and §3.2.2.1, as quoted in <a href="#criteria">3</a>.</li>
-    <li><a href="https://jsonlogic.com/">JsonLogic</a>: "The operator is always in the "key" position. There is only one key per JsonLogic rule."</li>
-    <li><a href="https://json-schema.org/draft/2020-12/json-schema-validation">JSON Schema 2020-12 validation</a> §6.5.1 <code>maxProperties</code>, §6.5.2 <code>minProperties</code>.</li>
-    <li><a href="https://github.com/redhat-developer/yaml-language-server">yaml-language-server</a>: "The language server uses JSON Schema to understand the shape of YAML files."</li>
-    <li>Denice, <code>origin/working</code>: <code>Directory.Build.props</code> (<code>net10.0</code>); <code>src/Denice.Updates/SettingsYaml.cs</code> (the strict YAML subset and what it refuses). Denice uses no expression trees and no YAML library today.</li>
-    <li>This site: <a href="diagnostics.html">Diagnostics</a> (<code>diagnostics.js</code>: STEP_STATES, MOVES, COMMANDS, HeadCard, CardsView); <a href="machine-facts.html">Machine facts</a>.</li>
-    <li>Your rulings: the service locator ("Only ever call Get and then use it"); the runner, A; the orb's "expression" for a written state.</li>
-  </ul>
+  <h2 id="choices">6. Readings and open questions</h2>
+  <h3>Where your words read more than one way</h3>
+  <div class="sl-cards" id="readings"></div>
+  <h3>Open for Tim</h3>
+  <div class="pg-ruling"><div class="sl-cards" id="open"></div></div>
+
+  <details class="pg-small" style="margin-top:40px"><summary>Sources</summary>
+    <ul>
+      <li><a href="https://learn.microsoft.com/en-us/dotnet/csharp/advanced-topics/expression-trees/">Expression Trees (C#)</a>: "Expression trees can't contain <code>await</code> expressions, or <code>async</code> lambda expressions."</li>
+      <li><a href="https://learn.microsoft.com/en-us/dotnet/core/deploying/native-aot/">Native AOT</a>: "No runtime code generation"; "System.Linq.Expressions always use their interpreted form"; "Requires trimming"; iOS Arm64 supported (.NET 9+).</li>
+      <li><a href="https://learn.microsoft.com/en-us/dotnet/api/system.linq.expressions.lambdaexpression.compile">LambdaExpression.Compile(Boolean)</a>: "compiled to an interpreted form, if it's available".</li>
+      <li><a href="https://learn.microsoft.com/en-us/dotnet/api/system.linq.expressions.expression.condition">Expression.Condition</a>: ArgumentException when "<code>test</code>.Type is not Boolean".</li>
+      <li><a href="https://learn.microsoft.com/en-us/dotnet/api/system.linq.expressions.expression.switch">Expression.Switch</a>: case types must match; "implicit break"; no match and no default: "no exception is thrown".</li>
+      <li><a href="https://learn.microsoft.com/en-us/dotnet/api/system.linq.expressions.expression.loop">Expression.Loop</a>: body and break target; its example leaves the loop with <code>Expression.Break</code>.</li>
+      <li><a href="https://yaml.org/spec/1.2.2/">YAML 1.2.2</a> §3.2.1.1: mapping keys unique, sequences ordered; §3.2.2.1: key order "is a serialization detail".</li>
+      <li><a href="https://jsonlogic.com/">JsonLogic</a>: "There is only one key per JsonLogic rule."</li>
+      <li><a href="https://json-schema.org/draft/2020-12/json-schema-validation">JSON Schema 2020-12</a> §6.5.1–6.5.2 <code>maxProperties</code>, <code>minProperties</code>.</li>
+      <li><a href="https://github.com/redhat-developer/yaml-language-server">yaml-language-server</a>: "uses JSON Schema to understand the shape of YAML files".</li>
+      <li>Denice <code>origin/working</code>: <code>Directory.Build.props</code> (<code>net10.0</code>); <code>src/Denice.Updates/SettingsYaml.cs</code> (refuses duplicates, anchors, aliases, tags, multiple documents). No expression trees or YAML library today.</li>
+      <li>This site: <code>diagnostics.js</code> (STEP_STATES, MOVES, COMMANDS, HeadCard, CardsView, RunnerPanel); <a href="machine-facts.html">Machine facts</a> ("Things that come in more than one … are lists").</li>
+      <li>Tim's rulings: the service locator ("Only ever call Get and then use it"); runner A; the orb's "expression" for a written state.</li>
+    </ul>
+  </details>
 </div>
+<script src="layout.js"></script>
+<script src="components.js"></script>
 <script src="pages.js"></script>
+<script src="diagnostics.js"></script>
+<script>
+(function () {
+  'use strict';
+  const { h } = DeniceUI, D = DeniceDiagnostics;
+  const $ = (id) => document.getElementById(id);
+
+  // ── One way to draw code and trees, used by every section ──
+  // A line: [text, id]; an id links a line to a tree node. A node: [label, expression node, id, kids].
+  const code = (lines, opts) => h('pre', { class: 'sl-code' }, lines.map(([t, id], i) =>
+    h('span', { class: 'sl-line' + (opts && opts.bad === i + 1 ? ' sl-bad' : ''), 'data-id': id || null, 'data-n': opts && opts.numbers ? String(i + 1) : null, text: t || ' ' })));
+  const node = ([label, x, id, kids]) => h('li', {}, [h('span', { class: 'sl-node', 'data-id': id || null }, [h('span', { text: label }), x ? h('small', { text: x }) : null]),
+    kids && kids.length ? h('ul', {}, kids.map(node)) : null]);
+  const tree = (root) => h('ul', { class: 'sl-tree' }, [node(root)]);
+  function linkHover(scope) {
+    const light = (id, on) => scope.querySelectorAll('[data-id="' + id + '"]').forEach((e) => e.classList.toggle('sl-lit', on));
+    scope.addEventListener('mouseover', (e) => { const t = e.target.closest('[data-id]'); if (t) light(t.dataset.id, true); });
+    scope.addEventListener('mouseout', (e) => { const t = e.target.closest('[data-id]'); if (t) light(t.dataset.id, false); });
+  }
+
+  // ── 1. Script and tree ──
+  const SCRIPTS = {
+    yours: { name: 'Your script', lines: [
+      ['language: denice-script/1', 'root'], ['run:', 'run'],
+      ['  - call:', 'c1'], ['      action: diagnostics.show', 'c1a'], ['      with: { card: os }', 'c1w'],
+      ['  - call:', 'c2'], ['      action: diagnostics.show', 'c2a'], ['      with: { card: cpu }', 'c2w'],
+      ['  - end:', 'e']],
+      tree: ['script', 'Lambda', 'root', [['run', 'Block', 'run', [
+        ['call', 'Call', 'c1', [['diagnostics.show', 'MethodInfo', 'c1a'], ['card: os', 'Constant', 'c1w']]],
+        ['call', 'Call', 'c2', [['diagnostics.show', 'MethodInfo', 'c2a'], ['card: cpu', 'Constant', 'c2w']]],
+        ['end', 'Return → exit, then recording stop', 'e']]]]] },
+    sample: { name: 'Sample: switch and loop', sample: true, lines: [
+      ['language: denice-script/1', 'root'], ['run:', 'run'],
+      ['  - switch:', 'sw'], ['      on: { fact: os.type }', 'sw-on'], ['      cases:', 'sw'],
+      ['        - match: [macos]', 'k1'], ['          do:', 'k1'], ['            - call: { action: diagnostics.show, with: { card: os } }', 'k1c'],
+      ['        - match: [windows, linux]', 'k2'], ['          do:', 'k2'],
+      ['            - call: { action: diagnostics.show, with: { card: os } }', 'k2a'], ['            - call: { action: diagnostics.show, with: { card: cpu } }', 'k2b'],
+      ['      default:', 'def'], ['        - end:', 'def-e'],
+      ['  - for-each:', 'fe'], ['      in: { fact: gpus }', 'fe-in'], ['      as: gpu', 'fe-as'], ['      do:', 'fe'],
+      ['        - if:', 'if'], ['            test: { equal: [ { var: gpu.software }, true ] }', 'if-t'], ['            then:', 'if'],
+      ['              - call: { action: sample.note, with: { text: "Software drawing" } }', 'if-c'],
+      ['  - end:', 'e']],
+      tree: ['script', 'Lambda', 'root', [['run', 'Block', 'run', [
+        ['switch', 'Switch', 'sw', [['fact os.type', 'Call', 'sw-on'],
+          ['case macos', 'SwitchCase', 'k1', [['call diagnostics.show(os)', 'Call', 'k1c']]],
+          ['case windows, linux', 'SwitchCase', 'k2', [['call diagnostics.show(os)', 'Call', 'k2a'], ['call diagnostics.show(cpu)', 'Call', 'k2b']]],
+          ['default', 'Block', 'def', [['end', 'Return', 'def-e']]]]],
+        ['for-each', 'Loop + Break', 'fe', [['fact gpus', 'Call', 'fe-in'], ['gpu', 'Variable', 'fe-as'],
+          ['if', 'IfThen', 'if', [['equal', 'Equal', 'if-t', [['var gpu.software', 'Variable', 'if-t'], ['true', 'Constant', 'if-t']]], ['call sample.note', 'Call', 'if-c']]]]],
+        ['end', 'Return', 'e']]]]] },
+  };
+  const pair = $('treePair');
+  linkHover(pair);
+  function showScript(key) {
+    const s = SCRIPTS[key];
+    pair.replaceChildren(h('div', {}, [h('p', { class: 'pg-small pg-soft', text: s.sample ? 'Facts and sample.note are invented to show the shape.' : 'YAML' }), code(s.lines)]),
+      h('div', {}, [h('p', { class: 'pg-small pg-soft', text: 'The tree it becomes (expression-tree node in grey)' }), tree(s.tree)]));
+    tabs.forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.k === key)));
+  }
+  const tabs = Object.keys(SCRIPTS).map((k) => h('button', { type: 'button', class: 'pg-btn', 'data-k': k, text: SCRIPTS[k].name, onclick: () => showScript(k) }));
+  $('treeTabs').append(...tabs);
+  showScript('yours');
+
+  // ── 2. The pipeline and the six states ──
+  const GATES = [['1', 'Reading'], ['2', 'Shape'], ['3', 'Meaning'], ['4', 'Rules']];
+  const gates = (on) => h('div', { class: 'sl-gates' }, GATES.map(([n, w]) => h('div', { class: 'sl-gate' + (on === n ? ' sl-on' : '') }, [h('b', { text: n }), w])));
+  const box = (title, line, extra) => h('div', { class: 'sl-box' }, [h('b', { text: title }), line ? h('span', { html: line }) : null, extra || null]);
+  const arrow = () => h('span', { class: 'sl-arrow', 'aria-hidden': 'true', text: '→' });
+  $('flowBoxes').append(
+    box('script.yaml', 'one YAML document'), arrow(),
+    box('Read', 'into our node classes; each keeps its line'), arrow(),
+    h('div', { class: 'sl-box', style: 'flex:0 0 auto' }, [h('b', { text: 'Check: 4 gates' }), gates(null)]), arrow(),
+    box('Expression tree', 'each node → its <code>Expression</code>; each step wrapped to report'), arrow(),
+    box('Interpreter', '<code>Compile(preferInterpretation: true)</code> on every system'), arrow(),
+    box('Denice actions', 'on the run’s own thread; each call waits until done'));
+  const st = (s) => h('span', { class: 'sl-st sl-st-' + s.toLowerCase(), text: s });
+  const why = (t) => h('span', { class: 'sl-why', text: t });
+  const to = () => h('span', { class: 'sl-to', text: '\u2192' });
+  const row = (indent, kids) => h('div', { class: 'sl-row', style: 'padding-left:' + indent + 'px' }, kids);
+  $('states').append(
+    row(0, [st('Waiting'), to(), st('Running'), to(), st('Passed'), why('the step returned')]),
+    row(0, [to(), st('Failed'), why('it threw; with the reason')]),
+    row(0, [to(), st('Stopped'), why('you pressed Stop')]),
+    row(0, [st('Waiting'), to(), st('Skipped'), why('never reached, or its branch not taken')]),
+    h('p', { class: 'sl-why', text: 'While Running: the stage is the action\u2019s words, and the runner\u2019s cursor is on the step\u2019s line.' }));
+  { // the Failed and Stopped arrows start where Running ends
+    const box = $('states'), run = box.querySelector('.sl-st-running');
+    const at = run.getBoundingClientRect().right - box.getBoundingClientRect().left + 8;
+    [1, 2].forEach((i) => { box.children[i].style.paddingLeft = at + 'px'; });
+  }
+  $('states').after(h('p', { class: 'pg-small pg-soft', text: 'A step inside a loop is a new step each turn (step 4, turn 2): finished states are final.' }));
+
+  // ── 3. Construct cards ──
+  const CONSTRUCTS = [
+    ['call', 'Expression.Call', true, ['- call:', '    action: diagnostics.show', '    with: { card: cpu }'],
+      ['call', 'Call', '', [['diagnostics.show', 'MethodInfo'], ['card: cpu', 'Constant']]], 'Runs one action from Denice’s closed list.'],
+    ['end', 'Expression.Return', true, ['- end:'],
+      ['end', 'Return → exit label', '', [['recording stop', 'Call']]], 'Last step of run; the recording is told to stop.'],
+    ['if', 'Expression.IfThenElse', false, ['- if:', '    test: <value>', '    then: [ … ]', '    else: [ … ]'],
+      ['if', 'IfThenElse', '', [['test', 'Boolean'], ['then', 'Block'], ['else', 'Block']]], 'The branch not taken is Skipped.'],
+    ['switch', 'Expression.Switch', false, ['- switch:', '    on: <value>', '    cases:', '      - match: [ a, b ]', '        do: [ … ]', '    default: [ … ]'],
+      ['switch', 'Switch', '', [['on', 'value'], ['case a, b', 'SwitchCase', '', [['do', 'Block']]], ['default', 'Block']]], 'No fall-through; no match and no default runs nothing.'],
+    ['for-each', 'Expression.Loop + Break', false, ['- for-each:', '    in: <list>', '    as: item', '    do: [ … ]'],
+      ['for-each', 'Loop', '', [['in', 'list'], ['item', 'Variable'], ['do', 'Block'], ['Break', 'when the list is done']]], 'Once per item; always ends.'],
+    ['while', 'Expression.Loop + Break', false, ['- while:', '    test: <value>', '    do: [ … ]'],
+      ['while', 'Loop', '', [['IfThenElse', 'test', '', [['do', 'Block'], ['Break', 'when false']]]]], 'The general loop; your Stop ends it.'],
+    ['literal', 'Expression.Constant', false, ['cpu    4    true    "text"'], ['cpu', 'Constant'], 'Type checked against what the part expects.'],
+    ['fact', 'Expression.Call', false, ['{ fact: os.type }'], ['fact os.type', 'Call: machine facts'], 'A fact with no value fails its step, with its missing words.'],
+    ['var', 'Expression.Variable', false, ['{ var: gpu.software }'], ['var gpu', 'Variable', '', [['.software', 'its fact']]], 'Only for-each makes one.'],
+    ['equal · less · greater', 'Equal · LessThan · GreaterThan', false, ['{ equal: [ a, b ] }'], ['equal', 'Equal', '', [['a', ''], ['b', '']]], '“Not equal” is not + equal.'],
+    ['and · or · not', 'AndAlso · OrElse · Not', false, ['{ and: [ a, b ] }', '{ not: a }'], ['and', 'AndAlso', '', [['a', 'Boolean'], ['b', 'Boolean']]], 'Stops at the first answer that decides.'],
+  ];
+  $('cards').append(...CONSTRUCTS.map(([name, x, now, yaml, t, line]) => h('article', { class: 'sl-card' }, [
+    h('h3', {}, [h('code', { text: name }), h('span', { class: 'sl-tag', text: x }), now ? h('span', { class: 'sl-now', text: 'now' }) : null]),
+    code(yaml.map((l) => [l])), tree(t), h('p', { class: 'pg-soft', text: line })])));
+  $('later').append(...[['Set a variable', 'Assign'], ['Arithmetic', 'Add …'], ['Break, continue', 'Break, Continue'], ['Catch a failure', 'TryCatch'],
+    ['Own actions in a script', 'Lambda + Invoke'], ['Steps side by side', 'none: an action']].map(([w, x]) => h('span', {}, [w + ' ', h('span', { class: 'sl-tag', text: x })])));
+
+  // ── 4. The CPU card, end to end: the real runner and cards from diagnostics.js ──
+  const TRACE = [['language: denice-script/1'], ['run:'], ['  - call:', 's0'], ['      action: diagnostics.show', 's0'], ['      with: { card: os }', 's0'],
+    ['  - call:', 's1'], ['      action: diagnostics.show', 's1'], ['      with: { card: cpu }', 's1'], ['  - end:', 's2']];
+  const CALLS = ['DiagnosticsActions.Show(Card.Os)', 'DiagnosticsActions.Show(Card.Cpu)', 'end → exit label → the recording is told to stop'];
+  const yamlPane = code(TRACE, { numbers: true });
+  $('traceYaml').replaceWith(yamlPane);
+  const runner = D.RunnerPanel({});
+  const cv = D.CardsView({ density: 'golden', footer: runner.el, enter: true });
+  $('traceStage').append(cv.el);
+  const HEADS = { os: () => D.osHead(D.OS.macos, []), cpu: () => D.cpuHead(D.CPU.macos, []) };
+  const SCRIPT = ['show OS', 'show Chip', 'end'];
+  const shown = [];
+  const later = (ms) => new Promise((r) => setTimeout(r, ms));
+  function onChange(snap) {
+    runner.set({ snap });
+    const i = snap.steps.findIndex((x) => x.state === 'Running');
+    yamlPane.querySelectorAll('.sl-line').forEach((l) => l.classList.toggle('sl-lit', i >= 0 && l.dataset.id === 's' + i));
+    if (i >= 0) $('traceCall').textContent = CALLS[i];
+    else if (snap.run.state === 'Waiting') $('traceCall').textContent = '—';
+    $('traceCs').classList.toggle('sl-on', i >= 0);
+  }
+  let playing = false;
+  async function play() {
+    if (playing) return;
+    playing = true; $('play').disabled = true; shown.length = 0; cv.set({ heads: [] });
+    await D.run(SCRIPT, {
+      show: (what) => new Promise((done) => {
+        shown.push(what);
+        cv.set({ heads: shown.map((k) => HEADS[k]()), onShown: (i) => { if (i === shown.length - 1) done(); } });
+      }),
+      stopRecording: () => later(1000),
+      pause: () => later(1000),
+    }, onChange);
+    playing = false; $('play').disabled = false; $('play').textContent = 'Replay';
+  }
+  $('play').addEventListener('click', play);
+  onChange({ run: { state: 'Waiting', stage: 'Not started' }, steps: SCRIPT.map((command) => ({ command, state: 'Waiting' })) });
+
+  // ── 5. Caught before it runs: one broken script per gate ──
+  const BAD = [
+    ['1', ['language: denice-script/1', 'run:', '  - call:', '      action: diagnostics.show', '      with: { card: os }', '      with: { card: cpu }', '  - end:'], 6, 'Line 6: “with” is already on line 5. A key appears once.'],
+    ['2', ['language: denice-script/1', 'run:', '  - if:', '      then:', '        - end:', '  - end:'], 3, 'Line 3: if needs test.'],
+    ['3', ['language: denice-script/1', 'run:', '  - call:', '      action: diagnostics.show', '      with: { card: gpu }', '  - end:'], 5, 'Line 5: card is os or cpu, not gpu.'],
+    ['4', ['language: denice-script/1', 'run:', '  - call:', '      action: diagnostics.show', '      with: { card: cpu }'], 5, 'Line 5: run must end with end.'],
+  ];
+  $('bad').append(...BAD.map(([g, lines, at, msg]) => h('article', { class: 'sl-card' }, [gates(g), code(lines.map((l) => [l]), { numbers: true, bad: at }), h('p', { class: 'sl-msg', text: msg })])));
+
+  // ── 6. Readings and open questions ──
+  const choice = (title, opts, foot) => h('article', { class: 'sl-card' }, [h('h3', { text: title }),
+    ...opts.map(([o, ev, pick]) => h('div', { class: 'sl-opt' + (pick ? ' sl-pick' : '') }, [h('b', {}, [o, pick ? h('span', { class: 'sl-pickmark', text: 'My pick' }) : null]), h('span', { class: 'pg-soft', text: ev })])),
+    foot ? h('p', { class: 'pg-soft', text: foot }) : null]);
+  $('readings').append(
+    choice('“It must ride on top of expression.”', [
+      ['A. .NET expression trees', '“build the tree and execute it … iOS”; Expression.Switch and Loop exist; Denice is .NET 10.', true],
+      ['B. Expression languages in general', '“a yaml langauge aroudn expressions”; the constructs hold under B too.'],
+      ['C. The orb’s “expression”', 'Used once, in your ruling on the orb.']]),
+    choice('“handle any construc of a language”', [
+      ['A. The format can carry any construct later', '“We only define what we need and enouigh to provide later scope.”', true],
+      ['B. Every construct now', 'The words alone.']]),
+    choice('“2 "actions" one to show the OS and one for the Chip”', [
+      ['A. One show action, called twice', 'Both cards are one component (HeadCard); DRY.', true],
+      ['B. show-os and show-chip', 'Your word “actions”, plural.']]),
+    choice('“a way to control parts of denice”', [
+      ['A. A closed action list, written in C#', 'Checkable before running; iOS needs trimming, which can drop calls found by name.', true],
+      ['B. Any service method, by name', 'Nothing found for it.']]));
+  $('open').append(
+    choice('A failed or stopped run: does the recording still stop?', [
+      ['Only end stops it', 'Your words cover end only.'], ['Always (a finally around the run)', 'Expression.TryFinally; end jumps to it.']], 'No pick: your call.'),
+    choice('What reads the YAML?', [
+      ['Our own strict reader', 'As SettingsYaml.cs does; no new package; keeps every line.', true],
+      ['A YAML library', 'A new dependency; not checked against iOS.']]),
+    choice('Fact names in scripts', [
+      ['Wait for the fact list', 'Machine facts still needs your ruling.', true]]));
+})();
+</script>
 </body>
 </html>
