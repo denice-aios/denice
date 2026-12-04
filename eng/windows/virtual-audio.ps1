@@ -80,9 +80,22 @@ try {
         }
 
         $devcon = Join-Path $files 'Install\helpers\devcon-x64.exe'
+        # devcon reports on stderr too; under 'Stop' PowerShell would throw on its first stderr line and lose the rest,
+        # so its whole output is kept and its exit code decides.
+        $ErrorActionPreference = 'Continue'
         $output = & $devcon install (Join-Path $driver 'Scream.inf') $HardwareId 2>&1 | Out-String
+        $exit = $LASTEXITCODE
+        $ErrorActionPreference = 'Stop'
         Write-Log ("devcon: " + $output.Trim())
-        if ($LASTEXITCODE -ne 0) { throw "devcon could not install the Scream driver (exit $LASTEXITCODE)" }
+        if ($exit -ne 0) {
+            # Windows writes why a driver install failed to the setup log, not to devcon's output.
+            $setupLog = Join-Path $env:windir 'INF\setupapi.dev.log'
+            if (Test-Path $setupLog) {
+                Get-Content -Tail 60 $setupLog | ForEach-Object { Write-Log "setupapi: $_" }
+            }
+
+            throw "devcon could not install the Scream driver (exit $exit)"
+        }
         Write-Log 'installed the Scream sound card'
     }
 

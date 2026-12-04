@@ -344,7 +344,8 @@ public sealed class DesktopRunTests : IDisposable
         _host.EncoderSize.Should().Be(new SKSizeI(1024, 768));
         _host.Encoder.Captured.Should().Equal(0, 1, 2);
         _desktop.LastFrameStatistics.Should().Contain("Rendered 3 frames; imported 0 browser frames. Recorder accepted 3 newly captured frames and encoded 3 frames including holds at 1024x768; dropped 0 while the encoder was busy.")
-            .And.EndWith("Browser audio: no failures.");
+            .And.Contain("Browser audio: no failures. Each second (browser frames asked/imported; frames rendered/captured/dropped): 0s ")
+            .And.EndWith(" 3/3/0.", "the run's three frames all fall in its first second, each captured");
     }
 
     [Fact]

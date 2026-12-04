@@ -600,7 +600,12 @@ jobs:
       # after a failed test step too: the recording never depends on the tests, and the job still fails on them.
       - name: Diagnostics run through the real loader (this build's script, recorded)
         if: ${{ !cancelled() && matrix.rid == 'osx-arm64' && steps.layouts.outcome == 'success' }}
-        run: bash eng/run-diagnostics.sh layouts/osx-arm64 osx-arm64 diagnostics-out
+        # The runner image turns on Reduce Motion (actions/runner-images configure-system.sh), so Denice played the
+        # reduced boot show: no jitter, no thump, no slides. The recording shows the full show, so it is turned off here.
+        run: |
+          defaults write com.apple.universalaccess reduceMotion -bool false
+          [ "$(defaults read com.apple.universalaccess reduceMotion)" = 0 ]
+          bash eng/run-diagnostics.sh layouts/osx-arm64 osx-arm64 diagnostics-out
       - name: Upload the diagnostics recording and result
         if: always() && matrix.rid == 'osx-arm64'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
