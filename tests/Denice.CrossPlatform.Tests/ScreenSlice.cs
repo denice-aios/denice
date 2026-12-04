@@ -85,6 +85,66 @@ internal static class ScreenSlice
         AssertSlice(states);
     }
 
+    /// <summary>
+    /// Shows the page no motion preference when the OS asks for reduced motion, under which the design jumps (SPEC 6): the
+    /// recording is the designed motion.
+    /// </summary>
+    /// <param name="session">The page's debugging session.</param>
+    /// <param name="ready">The screen's first state, from <see cref="WaitForScreenAsync"/>.</param>
+    /// <param name="stage">Logs a fixture stage.</param>
+    /// <returns>A task that completes once the page is shown the preference.</returns>
+    internal static async Task ShowDesignedMotionAsync(DevToolsSession session, JsonNode ready, Action<string> stage)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        ArgumentNullException.ThrowIfNull(ready);
+        ArgumentNullException.ThrowIfNull(stage);
+        if ((bool)ready["reduce"]!)
+        {
+            stage("the OS asks for reduced motion; the page is shown no motion preference so the recording has the designed motion");
+            var feature = new JsonObject { ["name"] = "prefers-reduced-motion", ["value"] = "no-preference" };
+            _ = await session.SendAsync("Emulation.setEmulatedMedia", new JsonObject { ["features"] = new JsonArray(feature) }, Step).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>Waits until the screen's elements exist and the orb has a size.</summary>
+    /// <param name="session">The page's debugging session.</param>
+    /// <param name="clock">The fixture's real clock.</param>
+    /// <param name="stop">Stops the wait when the run ends.</param>
+    /// <returns>The screen's first state.</returns>
+    internal static async Task<JsonNode> WaitForScreenAsync(DevToolsSession session, TimeProvider clock, CancellationToken stop)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        while (true)
+        {
+            string value = await session.EvaluateAsync(StateScript, Step).ConfigureAwait(false);
+            if (JsonNode.Parse(value) is JsonObject state && state["orb"]?["size"] is { } size && (double)size > 0)
+            {
+                return state;
+            }
+
+            await Task.Delay(TimeSpan.FromMilliseconds(100), clock, stop).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>Attaches to the application page (served over loopback HTTP, not the startup page's data URL); null until it is listed.</summary>
+    /// <param name="clock">The fixture's real clock.</param>
+    /// <returns>The session, or null.</returns>
+    internal static async Task<DevToolsSession?> TryAttachAsync(TimeProvider clock)
+    {
+        try
+        {
+            return await DevToolsSession.AttachAsync(DebugPort, clock, IsApplicationPage, TimeSpan.FromSeconds(2)).ConfigureAwait(false);
+        }
+        catch (HttpRequestException)
+        {
+            return null;
+        }
+        catch (InvalidOperationException)
+        {
+            return null;
+        }
+    }
+
     /// <summary>Checks the run's recording finalized with encoded frames, and prints its statistics and path.</summary>
     /// <param name="services">The fixture's services.</param>
     /// <param name="recording">The recorded MP4.</param>
@@ -198,14 +258,7 @@ internal static class ScreenSlice
         }
 
         stage(string.Create(CultureInfo.InvariantCulture, $"timer: 20 waits of 1 ms took {clock.GetElapsedTime(waits).TotalMilliseconds:F1} ms"));
-        if ((bool)ready["reduce"]!)
-        {
-            // The OS asks for reduced motion, under which the design jumps (SPEC 6). The recording is the designed motion,
-            // so the page is shown no motion preference.
-            stage("the OS asks for reduced motion; the page is shown no motion preference so the recording has the designed motion");
-            var feature = new JsonObject { ["name"] = "prefers-reduced-motion", ["value"] = "no-preference" };
-            _ = await session.SendAsync("Emulation.setEmulatedMedia", new JsonObject { ["features"] = new JsonArray(feature) }, Step).ConfigureAwait(false);
-        }
+        await ShowDesignedMotionAsync(session, ready, stage).ConfigureAwait(false);
 
         // The screen runs the display's slide once, hidden, as soon as motion is allowed; the presses come after it.
         long warming = clock.GetTimestamp();
@@ -256,21 +309,6 @@ internal static class ScreenSlice
         return state;
     }
 
-    /// <summary>Waits until the screen's elements exist and the orb has a size.</summary>
-    private static async Task<JsonNode> WaitForScreenAsync(DevToolsSession session, TimeProvider clock, CancellationToken stop)
-    {
-        while (true)
-        {
-            string value = await session.EvaluateAsync(StateScript, Step).ConfigureAwait(false);
-            if (JsonNode.Parse(value) is JsonObject state && state["orb"]?["size"] is { } size && (double)size > 0)
-            {
-                return state;
-            }
-
-            await Task.Delay(TimeSpan.FromMilliseconds(100), clock, stop).ConfigureAwait(false);
-        }
-    }
-
     /// <summary>Waits until the screen's hidden warm-up slide is done, or for <see cref="Step"/>.</summary>
     /// <returns>The warm-up's last state.</returns>
     private static async Task<string> WaitForWarmAsync(DevToolsSession session, TimeProvider clock, CancellationToken stop)
@@ -302,23 +340,6 @@ internal static class ScreenSlice
         {
             var parameters = new JsonObject { ["type"] = type, ["x"] = x, ["y"] = y, ["button"] = "left", ["clickCount"] = string.Equals(type, "mouseMoved", StringComparison.Ordinal) ? 0 : 1 };
             _ = await session.SendAsync("Input.dispatchMouseEvent", parameters, Step).ConfigureAwait(false);
-        }
-    }
-
-    /// <summary>Attaches to the application page (served over loopback HTTP, not the startup page's data URL); null until it is listed.</summary>
-    private static async Task<DevToolsSession?> TryAttachAsync(TimeProvider clock)
-    {
-        try
-        {
-            return await DevToolsSession.AttachAsync(DebugPort, clock, IsApplicationPage, TimeSpan.FromSeconds(2)).ConfigureAwait(false);
-        }
-        catch (HttpRequestException)
-        {
-            return null;
-        }
-        catch (InvalidOperationException)
-        {
-            return null;
         }
     }
 
