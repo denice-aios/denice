@@ -6,198 +6,262 @@
 <title>Denice Machine facts</title>
 <link rel="stylesheet" href="components.css">
 <link rel="stylesheet" href="pages.css">
+<link rel="stylesheet" href="diagnostics.css">
 </head>
 <body>
 <div class="pg-band">
   <nav class="pg-nav" data-site-nav></nav>
   <h1>Machine facts</h1>
-  <p class="pg-lede">Every fact the <code>IMachineFacts</code> service gives, and how it is read on macOS, Windows and Linux. How the Diagnostics screen shows them is on <a href="diagnostics.html">Diagnostics</a>.</p>
-  <div class="pg-quote">Tim: "I WANT this to be factual not asperational.  Organize it how it can really be based on what we really have."</div>
+  <p class="pg-lede">What <code>IMachineFacts</code> knows on each system. Hover or click a chip for where it is read from.</p>
 
-  <div class="pg-ruling">
-    <h3>Needs your ruling</h3>
-    <p>Approve this fact list as what <code>IMachineFacts</code> is built from, or say what to change.</p>
+  <div class="pg-ruling mf-vote" id="factVote">
+    <span><b>Needs your ruling:</b> approve this fact list as what <code>IMachineFacts</code> is built from.</span>
   </div>
 
-  <ol class="pg-toc">
-    <li><a href="#os">Operating system</a></li>
-    <li><a href="#cpu">Processor</a></li>
-    <li><a href="#memory">Memory</a></li>
-    <li><a href="#machine">Machine and firmware</a></li>
-    <li><a href="#vm">Virtual machines and emulation</a></li>
-    <li><a href="#gpu">Graphics cards</a></li>
-    <li><a href="#displays">Displays</a></li>
-    <li><a href="#audio">Audio</a></li>
-    <li><a href="#power">Power</a></li>
-    <li><a href="#storage">Storage</a></li>
-    <li><a href="#locale">Locale and rights</a></li>
-    <li><a href="#denice">Denice itself</a></li>
-  </ol>
+  <ul class="mf-legend" id="legend"></ul>
+  <p class="mf-gaps" id="gaps"><b>To check:</b></p>
+  <div class="mf-map" id="map"></div>
+  <p class="pg-small pg-soft">Values in the chips are real readings: Tim's Mac (Dec 3, 2026), the Windows GPU runner (run 46794589260) and the Linux GPU runner (run 47249040254). Files: <a href="diagnostics.html#data">Diagnostics, 5</a>. Left out on purpose: serial numbers, hardware UUIDs, MAC addresses, user and machine name.</p>
 
-  <h2 id="read">How to read the tables</h2>
-  <ul class="mf-legend">
-    <li><span class="pg-yes">Reads today</span> Denice reads this today.</li>
-    <li><span class="pg-gap">Not available</span> No system call gives this.</li>
-    <li><span class="pg-na">—</span> Doesn't apply on this system.</li>
-    <li>No mark: a supported call Denice doesn't make yet.</li>
-    <li><span class="mf-read">a real reading</span></li>
-    <li><b>▸</b> Open a cell for the detail.</li>
-  </ul>
-  <p class="pg-small pg-soft">Readings are from the same three machines as the Diagnostics cards: Tim's Mac (read Dec 3, 2026), the Windows GPU runner (run 46794589260, Dec 1, 2026) and the Linux GPU runner (run 47249040254, Dec 3, 2026). Exact files: <a href="diagnostics.html#data">Diagnostics, 5</a>. A fact with no reading shows none.</p>
-  <p class="pg-small">Every fact has three parts: the raw text the system returned, the cleaned-up value, and where it came from. Fixed facts are read once at startup (OS, processor, machine); part facts when that part starts (graphics, displays, audio, encoder); moment values only when the screen asks (free memory, battery, current clock speed). Things that come in more than one (graphics cards, displays, audio devices, memory sticks) are lists. Groups follow SMBIOS, <code>/etc/os-release</code> and OpenTelemetry naming (<code>os.type</code>, <code>os.version</code>, <code>host.cpu.vendor.id</code>, <code>host.cpu.model.name</code>).</p>
-  <p class="pg-small"><b>Always known on all three systems:</b> OS version, chip architecture, memory, processor name, Denice version, channel, whether Denice started through the loader and host, the .NET version, and the browser (CEF) version. "Started without the loader" is an answer, not an unknown.</p>
-
-  <h3 id="missing">How a missing value shows</h3>
-  <p class="pg-ruling"><b>Not decided yet; needs Tim.</b> Full (suggested): a fact shows its value, or one of: "Doesn't apply on this system"; "Not available on this machine", with the reason; "Not known yet", with what it waits on; "Couldn't read", with the error (a bug signal that stands out and goes into crash reports). Simple: a value, or "Unknown" with the reason.</p>
-
-  <h2 id="os">1. Operating system</h2>
-  <div class="pg-table-wrap"><table class="pg-facts">
-    <thead><tr><th>Fact</th><th>macOS</th><th>Windows</th><th>Linux</th></tr></thead><tbody>
-    <tr><td>Type</td><td><code>macos</code> <span class="pg-yes">Reads today</span></td><td><code>windows</code> <span class="pg-yes">Reads today</span></td><td><code>linux</code> <span class="pg-yes">Reads today</span></td></tr>
-    <tr><td>Brand</td><td>"macOS" (SystemVersion.plist)</td><td><details><summary>"Windows 10" or "11", from the build number</summary><p>11 = build 22000 and up. The registry's product name says "Windows 10" even on 11, so it can't be used.</p></details></td><td>os-release <code>NAME</code><span class="mf-read">Ubuntu</span></td></tr>
-    <tr><td>Distro ID and family</td><td class="pg-na">—</td><td class="pg-na">—</td><td>os-release <code>ID</code> + <code>ID_LIKE</code><span class="mf-read">ubuntu / debian</span></td></tr>
-    <tr><td>Release name</td><td><details><summary><span class="pg-gap">Not available</span> our own table by major version</summary><p>No system call gives it.</p></details><span class="mf-read">Tahoe</span></td><td><code>DisplayVersion</code> (registry)</td><td><details><summary><code>VERSION_CODENAME</code></summary><p>Optional: Fedora and Arch have none.</p></details><span class="mf-read">noble</span></td></tr>
-    <tr><td>Version number</td><td><code>kern.osproductversion</code><span class="mf-read">26.6.2</span></td><td>version + <code>UBR</code> patch (registry)<span class="mf-read">10.0.20348 (UBR not in the record)</span></td><td><details><summary><code>VERSION_ID</code></summary><p>Arch (rolling) has none.</p></details><span class="mf-read">24.04</span></td></tr>
-    <tr><td>Build</td><td><code>kern.osversion</code><span class="mf-read">25G83</span></td><td><code>CurrentBuild</code> + <code>UBR</code><span class="mf-read">20348 (UBR not in the record)</span></td><td><code>BUILD_ID</code> (rarely set)</td></tr>
-    <tr><td>Edition</td><td class="pg-na">—</td><td><code>EditionID</code></td><td><code>VARIANT_ID</code> (rarely set)</td></tr>
-    <tr><td>Kernel</td><td><code>kern.osrelease</code> (Darwin)<span class="mf-read">25.6.0</span></td><td>same as the build (NT)</td><td><code>uname -r</code><span class="mf-read">6.17.0-1011-azure</span></td></tr>
-    <tr><td>C library</td><td class="pg-na">—</td><td class="pg-na">—</td><td><details><summary>glibc version call</summary><p>musl has no such call.</p></details></td></tr>
-    <tr><td>Session</td><td class="pg-na">—</td><td>remote desktop yes/no</td><td><details><summary><code>XDG_SESSION_TYPE</code>, <code>XDG_CURRENT_DESKTOP</code></summary><p>x11/wayland; the desktop, such as "GNOME".</p></details></td></tr>
-  </tbody></table></div>
-
-  <h2 id="cpu">2. Processor</h2>
-  <div class="pg-table-wrap"><table class="pg-facts">
-    <thead><tr><th>Fact</th><th>macOS</th><th>Windows</th><th>Linux</th></tr></thead><tbody>
-    <tr><td>Machine architecture</td><td><code>hw.optional.arm64</code> → arm64, else x64<span class="mf-read">x64</span></td><td><code>IsWow64Process2</code>, the machine's own type<span class="mf-read">x64</span></td><td><code>uname -m</code><span class="mf-read">x64</span></td></tr>
-    <tr><td>Denice's architecture</td><td><span class="pg-yes">Reads today</span> (runtime)</td><td><span class="pg-yes">Reads today</span></td><td><span class="pg-yes">Reads today</span></td></tr>
-    <tr><td>Manufacturer, raw</td><td><span class="mf-line">Intel Mac: "GenuineIntel"</span><span class="mf-line">Apple chip: no vendor field; from the brand text</span></td><td><span class="mf-line">Intel/AMD: CPUID</span><details><summary>ARM: registry <code>VendorIdentifier</code></summary><p>"Qualcomm Technologies Inc"</p></details></td><td><span class="mf-line">Intel/AMD: <code>/proc/cpuinfo</code> vendor_id</span><details><summary>ARM: implementer code, named from our own table</summary><p>0x41 Arm, 0x51 Qualcomm, 0x61 Apple, 0xC0 Ampere.</p></details><span class="mf-read">AuthenticAMD</span></td></tr>
-    <tr><td>Manufacturer, cleaned</td><td colspan="3">Intel / AMD / Apple / Qualcomm / Arm / Ampere / Other (raw kept)</td></tr>
-    <tr><td>Chip</td><td><code>machdep.cpu.brand_string</code><span class="mf-read">Intel(R) Core(TM) i9-9980HK CPU @ 2.40GHz</span></td><td>registry <code>ProcessorNameString</code><span class="mf-read">AMD EPYC 7V12 64-Core Processor</span></td><td><span class="mf-line">Intel/AMD: cpuinfo "model name"</span><details><summary>ARM: often <span class="pg-gap">Not available</span></summary><p>Often missing; board model, else unavailable.</p></details><span class="mf-read">AMD EPYC 7V12 64-Core Processor</span></td></tr>
-    <tr><td>Family / model / stepping</td><td><span class="mf-line">Intel: CPUID</span><span class="mf-line">Apple chip: <code>hw.cpufamily</code></span></td><td><span class="mf-line">Intel/AMD: CPUID</span><span class="mf-line">ARM: registry <code>Identifier</code></span></td><td><span class="mf-line">Intel/AMD: CPUID</span><span class="mf-line">ARM: implementer / part / revision</span></td></tr>
-    <tr><td>Base speed</td><td><span class="mf-line">Intel Mac: <code>hw.cpufrequency</code></span><span class="mf-line">Apple chip: <span class="pg-gap">Not available</span></span><span class="mf-read">2.4 GHz</span></td><td>registry <code>~MHz</code></td><td><details><summary><code>base_frequency</code></summary><p>Only with the Intel or AMD frequency drivers. Often missing in virtual machines.</p></details></td></tr>
-    <tr><td>Top speed</td><td><span class="mf-line">Intel Mac: <code>hw.cpufrequency_max</code></span><span class="mf-line">Apple chip: <span class="pg-gap">Not available</span></span></td><td><details><summary>SMBIOS processor "Max Speed"</summary><p>Denice already reads this table.</p></details></td><td><details><summary><code>cpuinfo_max_freq</code></summary><p>Often missing in virtual machines.</p></details></td></tr>
-    <tr><td>Current speed (moment)</td><td><span class="pg-gap">Not available</span></td><td><code>CallNtPowerInformation</code> CurrentMhz (to be confirmed on a Windows machine)</td><td><code>scaling_cur_freq</code></td></tr>
-    <tr><td>Sockets</td><td><code>hw.packages</code></td><td>processor package count</td><td><code>physical_package_id</code></td></tr>
-    <tr><td>Physical cores</td><td><code>hw.physicalcpu</code><span class="mf-read">8</span></td><td>processor core count</td><td><code>core_id</code> count<span class="mf-read">4</span></td></tr>
-    <tr><td>Logical threads</td><td><code>hw.logicalcpu</code><span class="mf-read">16</span></td><td>same call<span class="mf-read">4</span></td><td><code>/sys/devices/system/cpu/online</code><span class="mf-read">4</span></td></tr>
-    <tr><td>Threads Denice may use</td><td colspan="3"><code>Environment.ProcessorCount</code>, which respects container limits (same on all three)</td></tr>
-    <tr><td>Performance / efficiency cores</td><td><code>hw.perflevel0/1.physicalcpu</code> (Apple chips)</td><td><code>EfficiencyClass</code> per core</td><td><span class="mf-line">Intel hybrid: <code>cpu_core</code> / <code>cpu_atom</code></span><span class="mf-line">ARM: <code>cpu_capacity</code></span><span class="mf-line">Else none.</span></td></tr>
-    <tr><td>Caches L1 / L2 / L3</td><td><details><summary><code>hw.l1dcachesize</code>, <code>hw.l2cachesize</code></summary><p>Apple chips have no L3 key.</p></details></td><td>cache records per core</td><td><code>cpu0/cache/index*/size</code></td></tr>
-    <tr><td>Instruction sets</td><td colspan="3">.NET <code>IsSupported</code> checks (AVX2, AVX-512, NEON, SVE…), the same on all three</td></tr>
-  </tbody></table></div>
-
-  <h2 id="memory">3. Memory</h2>
-  <div class="pg-table-wrap"><table class="pg-facts">
-    <thead><tr><th>Fact</th><th>macOS</th><th>Windows</th><th>Linux</th></tr></thead><tbody>
-    <tr><td>Installed</td><td><code>hw.memsize</code></td><td><code>GetPhysicallyInstalledSystemMemory</code></td><td><details><summary><span class="pg-gap">Not available</span></summary><p>The kernel reports only what it can use; the hardware table needs root.</p></details></td></tr>
-    <tr><td>Usable by the system</td><td><code>hw.memsize</code></td><td><code>GlobalMemoryStatusEx</code> total</td><td><code>/proc/meminfo</code> MemTotal</td></tr>
-    <tr><td>Usable by Denice</td><td colspan="3">.NET GC memory info, which respects container limits (same on all three)</td></tr>
-    <tr><td>Free (moment)</td><td><code>host_statistics64</code></td><td><code>GlobalMemoryStatusEx</code> available</td><td>MemAvailable</td></tr>
-    <tr><td>Swap / page file</td><td><code>vm.swapusage</code></td><td>page-file total</td><td>SwapTotal</td></tr>
-    <tr><td>Shared with graphics</td><td>yes on Apple chips</td><td>no</td><td>no</td></tr>
-    <tr><td>Type (DDR5, LPDDR5)</td><td><details><summary><code>system_profiler</code> only</summary><p>Only by running <code>system_profiler</code> (a separate program, about 1 second).</p></details></td><td>SMBIOS memory records</td><td><span class="pg-gap">Not available</span> (needs root)</td></tr>
-    <tr><td>Speed</td><td>Apple chip: <span class="pg-gap">Not available</span> (not reported)</td><td>SMBIOS configured speed</td><td><span class="pg-gap">Not available</span> (needs root)</td></tr>
-    <tr><td>Sticks / slots</td><td class="pg-na">— (soldered)</td><td>SMBIOS, per slot</td><td><span class="pg-gap">Not available</span></td></tr>
-  </tbody></table></div>
-
-  <h2 id="machine">4. Machine and firmware</h2>
-  <div class="pg-table-wrap"><table class="pg-facts">
-    <thead><tr><th>Fact</th><th>macOS</th><th>Windows</th><th>Linux</th></tr></thead><tbody>
-    <tr><td>Maker</td><td>"Apple" (IOKit platform device)</td><td>SMBIOS system "Manufacturer"</td><td><details><summary><code>/sys/class/dmi/id/sys_vendor</code></summary><p>ARM boards: none.</p></details></td></tr>
-    <tr><td>Model ID</td><td><code>hw.model</code> <span class="pg-yes">Reads today</span></td><td>SMBIOS "Product Name" <span class="pg-yes">Reads today</span></td><td><details><summary>DMI <code>product_name</code> <span class="pg-yes">Reads today</span></summary><p>ARM boards: <code>/proc/device-tree/model</code>.</p></details></td></tr>
-    <tr><td>Model name</td><td><details><summary>"MacBook Pro" only from <code>system_profiler</code></summary><p>The full "(16-inch, 2023)" <span class="pg-gap">Not available</span>: it isn't stored on the Mac.</p></details></td><td>the product name usually is the marketing name</td><td>same</td></tr>
-    <tr><td>Family</td><td class="pg-na">—</td><td>SMBIOS "Family"</td><td>DMI <code>product_family</code></td></tr>
-    <tr><td>Chassis (laptop, desktop)</td><td><details><summary><span class="pg-gap">Not available</span></summary><p>Having a battery is the only sign.</p></details></td><td>SMBIOS chassis record</td><td>DMI <code>chassis_type</code></td></tr>
-    <tr><td>Board</td><td class="pg-na">—</td><td>SMBIOS board record</td><td>DMI <code>board_vendor</code> / <code>board_name</code></td></tr>
-    <tr><td>Firmware version and date</td><td><code>system_profiler</code> only (to be confirmed on a Mac)</td><td>SMBIOS firmware record</td><td>DMI <code>bios_version</code> / <code>bios_date</code></td></tr>
-  </tbody></table></div>
-
-  <h2 id="vm">5. Virtual machines and emulation</h2>
-  <div class="pg-table-wrap"><table class="pg-facts">
-    <thead><tr><th>Fact</th><th>macOS</th><th>Windows</th><th>Linux</th></tr></thead><tbody>
-    <tr><td>Running in a virtual machine</td><td><code>kern.hv_vmm_present</code></td><td><details><summary>CPUID hypervisor bit plus SMBIOS maker</summary><p>Caution: the bit is also set on real hardware when Windows security features turn Hyper-V on.</p></details></td><td>CPUID bit, <code>/sys/hypervisor</code>, DMI maker</td></tr>
-    <tr><td>Which hypervisor</td><td>model "VirtualMac2,1"</td><td><details><summary>CPUID name</summary><p>"Microsoft Hv", "VMwareVMware", "KVMKVMKVM"</p></details></td><td>same; ARM: DMI</td></tr>
-    <tr><td>Container</td><td class="pg-na">—</td><td class="pg-na">—</td><td><code>/.dockerenv</code>, <code>/run/.containerenv</code>, cgroups</td></tr>
-    <tr><td>Denice running emulated</td><td><code>sysctl.proc_translated</code> (Rosetta)</td><td>Denice's architecture ≠ the machine's (x64 on ARM)</td><td><details><summary><span class="pg-gap">Not available</span></summary><p>FEX and box64 have no standard sign.</p></details></td></tr>
-  </tbody></table></div>
-
-  <h2 id="gpu">6. Graphics cards</h2>
-  <p class="pg-small pg-soft">A list; one is marked "in use by Denice". Read through Metal on macOS, DXGI on Windows, EGL / sysfs on Linux.</p>
-  <div class="pg-table-wrap"><table class="pg-facts">
-    <thead><tr><th>Fact</th><th>macOS</th><th>Windows</th><th>Linux</th></tr></thead><tbody>
-    <tr><td>Name</td><td>Metal device name <span class="pg-yes">Reads today</span></td><td>adapter description <span class="pg-yes">Reads today</span></td><td><details><summary><code>GL_RENDERER</code></summary><p>Denice already loads <code>glGetString</code>.</p></details></td></tr>
-    <tr><td>Vendor</td><td><span class="mf-line">Apple chip: Apple (no PCI ID)</span><span class="mf-line">Intel Mac: IOKit vendor ID</span></td><td>VendorId <span class="pg-yes">Reads today</span></td><td><code>/sys/class/drm/cardN/device/vendor</code>, <code>GL_VENDOR</code></td></tr>
-    <tr><td>Device ID</td><td>Apple chip: <span class="pg-na">—</span></td><td>DeviceId <span class="pg-yes">Reads today</span></td><td>sysfs <code>device</code></td></tr>
-    <tr><td>Video memory</td><td><span class="mf-line">Apple chip: <span class="pg-na">—</span> (shared memory)</span><span class="mf-line">Intel Mac: IOKit VRAM</span></td><td><details><summary><code>DedicatedVideoMemory</code></summary><p>In the record Denice already reads, not kept.</p></details></td><td><span class="mf-line">AMD: <code>mem_info_vram_total</code></span><span class="mf-line">NVIDIA: CUDA/NVML</span><span class="mf-line">Intel: <span class="pg-na">—</span></span></td></tr>
-    <tr><td>Graphics memory limit</td><td><code>recommendedMaxWorkingSetSize</code></td><td><code>SharedSystemMemory</code></td><td class="pg-na">—</td></tr>
-    <tr><td>Software drawing</td><td><details><summary>Metal has no software device</summary><p>In a VM: "Apple Paravirtual device".</p></details></td><td>Software flag <span class="pg-yes">Reads today</span></td><td><code>GL_RENDERER</code> "llvmpipe" / "softpipe"</td></tr>
-    <tr><td>Driver version</td><td class="pg-na">— (part of macOS)</td><td><code>CheckInterfaceSupport</code> driver version</td><td><span class="mf-line"><code>GL_VERSION</code></span><span class="mf-line">NVIDIA: <code>/sys/module/nvidia/version</code></span></td></tr>
-    <tr><td>Graphics API level</td><td>Metal GPU family</td><td>Direct3D feature level</td><td>GL ES version</td></tr>
-  </tbody></table></div>
-
-  <h2 id="displays">7. Displays</h2>
-  <p class="pg-small pg-soft">A list. On Linux, X11 is the only display path Denice has.</p>
-  <div class="pg-table-wrap"><table class="pg-facts">
-    <thead><tr><th>Fact</th><th>macOS</th><th>Windows</th><th>Linux</th></tr></thead><tbody>
-    <tr><td>Count, main display</td><td><code>NSScreen.screens</code></td><td><code>EnumDisplayMonitors</code></td><td>XRandR</td></tr>
-    <tr><td>Pixels</td><td>frame × scale</td><td>monitor rectangle</td><td>XRandR mode</td></tr>
-    <tr><td>Scale</td><td><code>backingScaleFactor</code> <span class="pg-yes">Reads today</span> (for our window)</td><td><code>GetDpiForMonitor</code> ÷ 96</td><td><details><summary><span class="pg-gap">Not available</span></summary><p>X11 has no standard; <code>Xft.dpi</code> and <code>GDK_SCALE</code> are app settings.</p></details></td></tr>
-    <tr><td>Refresh rate</td><td><code>maximumFramesPerSecond</code></td><td><code>dmDisplayFrequency</code></td><td>XRandR mode rate</td></tr>
-    <tr><td>Name</td><td><code>localizedName</code></td><td>DisplayConfig friendly name</td><td>XRandR output + EDID name</td></tr>
-    <tr><td>HDR</td><td>extended-range value &gt; 1</td><td>DXGI output color space</td><td><span class="pg-gap">Not available</span></td></tr>
-    <tr><td>Physical size</td><td><code>CGDisplayScreenSize</code></td><td>EDID</td><td>XRandR millimetres</td></tr>
-  </tbody></table></div>
-
-  <h2 id="audio">8. Audio</h2>
-  <p class="pg-small pg-soft">Default output and default input; input matters for dictation.</p>
-  <div class="pg-table-wrap"><table class="pg-facts">
-    <thead><tr><th>Fact</th><th>macOS</th><th>Windows</th><th>Linux</th></tr></thead><tbody>
-    <tr><td>Device name</td><td>CoreAudio device name</td><td>device friendly name</td><td>Pulse default sink / source</td></tr>
-    <tr><td>Sample rate, channels</td><td>CoreAudio stream format</td><td><details><summary><code>GetMixFormat</code> <span class="pg-yes">Reads today</span></summary><p>Inside the audio redirect.</p></details></td><td><details><summary>Pulse server info <span class="pg-yes">Reads today</span></summary><p>Inside the audio redirect.</p></details></td></tr>
-    <tr><td>Sound server</td><td class="pg-na">— (CoreAudio)</td><td class="pg-na">— (WASAPI)</td><td>PulseAudio or PipeWire (server name)</td></tr>
-    <tr><td>No device</td><td>CI machines</td><td>CI machines</td><td>CI machines, or the server doesn't answer</td></tr>
-  </tbody></table></div>
-
-  <h2 id="power">9. Power</h2>
-  <div class="pg-table-wrap"><table class="pg-facts">
-    <thead><tr><th>Fact</th><th>macOS</th><th>Windows</th><th>Linux</th></tr></thead><tbody>
-    <tr><td>Battery present, on power cord, percent</td><td>IOPowerSources</td><td><code>GetSystemPowerStatus</code></td><td><code>/sys/class/power_supply</code></td></tr>
-    <tr><td>Low-power mode</td><td><code>lowPowerModeEnabled</code></td><td>battery saver flag</td><td><span class="pg-gap">Not available</span> (no standard)</td></tr>
-    <tr><td>Heat state</td><td><code>thermalState</code></td><td><span class="pg-gap">Not available</span></td><td><span class="pg-gap">Not available</span></td></tr>
-  </tbody></table></div>
-
-  <h2 id="storage">10. Storage</h2>
-  <p class="pg-small pg-soft">The volume that holds Denice's data folder.</p>
-  <div class="pg-table-wrap"><table class="pg-facts">
-    <thead><tr><th>Fact</th><th>macOS</th><th>Windows</th><th>Linux</th></tr></thead><tbody>
-    <tr><td>File system, total and free space</td><td colspan="3">.NET <code>DriveInfo</code>, the same on all three ("apfs", "NTFS", "ext4")</td></tr>
-    <tr><td>Case sensitivity</td><td colspan="3"><span class="pg-yes">Reads today</span>, from <code>IPlatformFileSystem</code></td></tr>
-    <tr><td>SSD or spinning disk</td><td>IOKit "Medium Type"</td><td>storage query (seek penalty)</td><td><code>/sys/block/*/queue/rotational</code></td></tr>
-  </tbody></table></div>
-
-  <h2 id="locale">11. Locale and rights</h2>
-  <div class="pg-table-wrap"><table class="pg-facts">
-    <thead><tr><th>Fact</th><th>macOS</th><th>Windows</th><th>Linux</th></tr></thead><tbody>
-    <tr><td>Language, region, 12- or 24-hour clock</td><td colspan="3">.NET culture, the same on all three</td></tr>
-    <tr><td>Time zone</td><td>IANA name</td><td>Windows name, converted to IANA by .NET</td><td>IANA name</td></tr>
-    <tr><td>Running as admin</td><td><code>geteuid</code></td><td>token elevation</td><td><code>geteuid</code></td></tr>
-  </tbody></table></div>
-
-  <h2 id="denice">12. Denice itself</h2>
-  <p class="pg-small pg-soft">The same on all three.</p>
-  <div class="pg-table-wrap"><table class="pg-facts">
-    <thead><tr><th>Fact</th><th>macOS</th><th>Windows</th><th>Linux</th></tr></thead><tbody>
-    <tr><td>Version, channel, runtime ID</td><td colspan="3"><span class="pg-yes">Reads today</span> (<code>IBuildInfo</code>)</td></tr>
-    <tr><td>Started through the loader and host, loader version</td><td colspan="3"><span class="pg-yes">Reads today</span> (the loader handshake)</td></tr>
-    <tr><td>Data folder, install root</td><td colspan="3"><span class="pg-yes">Reads today</span></td></tr>
-    <tr><td>Encoder name</td><td colspan="3"><span class="pg-yes">Reads today</span>, buried inside the recording pipeline today</td></tr>
-    <tr><td>.NET version</td><td colspan="3"><code>FrameworkDescription</code></td></tr>
-    <tr><td>Browser (CEF / Chromium) version</td><td colspan="3"><code>cef_version_info()</code> while running, beside the version the build pinned</td></tr>
-  </tbody></table></div>
-
-  <h2 id="left-out">Left out on purpose</h2>
-  <p>Serial numbers, hardware UUIDs, network MAC addresses, user name and machine name. They identify the person, and on Linux the serial and UUID need root anyway.</p>
+  <h2 id="missing">How a missing value shows</h2>
+  <div class="pg-ruling">
+    <p class="pg-small"><b>Not decided yet; needs Tim.</b> The real CPU card for the Linux GPU runner, where speed and how Denice runs weren't read. Pick one.</p>
+    <div class="mf-styles" id="styles"></div>
+    <div class="mf-vote" id="styleVote"></div>
+  </div>
 </div>
+<script src="layout.js"></script>
+<script src="components.js"></script>
 <script src="pages.js"></script>
+<script src="diagnostics.js"></script>
+<script>
+(function () {
+  'use strict';
+  const { h } = DeniceUI, { Picker, savedWhen } = DesignPages, D = DeniceDiagnostics;
+
+  // ── The fact list. s: y reads today | c a supported call Denice doesn't make yet | n no system call gives it | x doesn't apply.
+  //    v: a real reading; src: where it is read from; who: the kind of machine a part covers; flag: still to check.
+  const y = (src, o) => Object.assign({ s: 'y', src }, o), c = (src, o) => Object.assign({ s: 'c', src }, o);
+  const n = (src, o) => Object.assign({ s: 'n', src }, o), x = (src, o) => Object.assign({ s: 'x', src }, o);
+  const all = (p) => ({ all: p });
+  const GROUPS = [
+    ['os', 'Operating system', '', [
+      ['Type', y('', { v: 'macos' }), y('', { v: 'windows' }), y('', { v: 'linux' })],
+      ['Brand', c('"macOS" (SystemVersion.plist)'), c('"Windows 10" or "11", from the build number (11 = build 22000 and up). The registry\'s product name says "Windows 10" even on 11, so it can\'t be used.', { flag: 'Windows Server not covered' }), c('os-release <code>NAME</code>', { v: 'Ubuntu' })],
+      ['Distro ID and family', x(), x(), c('os-release <code>ID</code> + <code>ID_LIKE</code>', { v: 'ubuntu / debian' })],
+      ['Release name', n('No system call gives it; our own table by major version.', { v: 'Tahoe' }), c('<code>DisplayVersion</code> (registry)'), c('<code>VERSION_CODENAME</code>. Optional: Fedora and Arch have none.', { v: 'noble' })],
+      ['Version number', c('<code>kern.osproductversion</code>', { v: '26.6.2' }), c('version + <code>UBR</code> patch (registry). The UBR is not in the runner\'s record.', { v: '10.0.20348' }), c('<code>VERSION_ID</code>. Arch (rolling) has none.', { v: '24.04' })],
+      ['Build', c('<code>kern.osversion</code>', { v: '25G83' }), c('<code>CurrentBuild</code> + <code>UBR</code>. The UBR is not in the runner\'s record.', { v: '20348' }), c('<code>BUILD_ID</code> (rarely set)')],
+      ['Edition', x(), c('<code>EditionID</code>'), c('<code>VARIANT_ID</code> (rarely set)')],
+      ['Kernel', c('<code>kern.osrelease</code> (Darwin)', { v: '25.6.0' }), c('same as the build (NT)'), c('<code>uname -r</code>', { v: '6.17.0-1011-azure' })],
+      ['C library', x(), x(), c('glibc version call; musl has no such call')],
+      ['Session', x(), c('remote desktop yes/no'), c('<code>XDG_SESSION_TYPE</code> x11/wayland, <code>XDG_CURRENT_DESKTOP</code> "GNOME"')],
+    ]],
+    ['cpu', 'Processor', '', [
+      ['Machine architecture', c('<code>hw.optional.arm64</code> → arm64, else x64', { v: 'x64' }), c('<code>IsWow64Process2</code>, the machine\'s own type', { v: 'x64' }), c('<code>uname -m</code>', { v: 'x64' })],
+      ['Denice\'s architecture', y('runtime'), y(''), y('')],
+      ['Manufacturer, raw', [c('"GenuineIntel"', { who: 'Intel Mac' }), c('No vendor field; from the brand text.', { who: 'Apple chip' })],
+        [c('CPUID', { who: 'Intel/AMD' }), c('registry <code>VendorIdentifier</code> "Qualcomm Technologies Inc"', { who: 'ARM' })],
+        [c('<code>/proc/cpuinfo</code> vendor_id', { who: 'Intel/AMD', v: 'AuthenticAMD' }), c('implementer code (0x41 Arm, 0x51 Qualcomm, 0x61 Apple, 0xC0 Ampere), named from our own table', { who: 'ARM' })]],
+      ['Manufacturer, cleaned', all(c('Intel / AMD / Apple / Qualcomm / Arm / Ampere / Other (raw kept)'))],
+      ['Chip', c('<code>machdep.cpu.brand_string</code>', { v: 'Intel(R) Core(TM) i9-9980HK CPU @ 2.40GHz' }), c('registry <code>ProcessorNameString</code>', { v: 'AMD EPYC 7V12 64-Core Processor' }),
+        [c('cpuinfo "model name"', { who: 'Intel/AMD', v: 'AMD EPYC 7V12 64-Core Processor' }), n('Often missing; board model, else unavailable.', { who: 'ARM' })]],
+      ['Family / model / stepping', [c('CPUID', { who: 'Intel' }), c('<code>hw.cpufamily</code>', { who: 'Apple chip' })], [c('CPUID', { who: 'Intel/AMD' }), c('registry <code>Identifier</code>', { who: 'ARM' })], [c('CPUID', { who: 'Intel/AMD' }), c('implementer / part / revision', { who: 'ARM' })]],
+      ['Base speed', [c('<code>hw.cpufrequency</code>', { who: 'Intel Mac', v: '2.4 GHz' }), n('', { who: 'Apple chip' })], c('registry <code>~MHz</code>'), c('<code>base_frequency</code>, only with the Intel or AMD frequency drivers. Often missing in virtual machines.')],
+      ['Top speed', [c('<code>hw.cpufrequency_max</code>', { who: 'Intel Mac' }), n('', { who: 'Apple chip' })], c('SMBIOS processor "Max Speed" (Denice already reads this table)'), c('<code>cpuinfo_max_freq</code>. Often missing in virtual machines.')],
+      ['Current speed (moment)', n(''), c('<code>CallNtPowerInformation</code> CurrentMhz', { flag: 'To be confirmed on a Windows machine' }), c('<code>scaling_cur_freq</code>')],
+      ['Sockets', c('<code>hw.packages</code>'), c('processor package count'), c('<code>physical_package_id</code>')],
+      ['Physical cores', c('<code>hw.physicalcpu</code>', { v: '8' }), c('processor core count'), c('<code>core_id</code> count', { v: '4' })],
+      ['Logical threads', c('<code>hw.logicalcpu</code>', { v: '16' }), c('same call', { v: '4' }), c('<code>/sys/devices/system/cpu/online</code>', { v: '4' })],
+      ['Threads Denice may use', all(c('<code>Environment.ProcessorCount</code>, which respects container limits (same on all three)'))],
+      ['Performance / efficiency cores', c('<code>hw.perflevel0/1.physicalcpu</code> (Apple chips)'), c('<code>EfficiencyClass</code> per core'), c('Intel hybrid: <code>cpu_core</code> / <code>cpu_atom</code>. ARM: <code>cpu_capacity</code>. Else none.')],
+      ['Caches L1 / L2 / L3', c('<code>hw.l1dcachesize</code>, <code>hw.l2cachesize</code> (Apple chips have no L3 key)'), c('cache records per core'), c('<code>cpu0/cache/index*/size</code>')],
+      ['Instruction sets', all(c('.NET <code>IsSupported</code> checks (AVX2, AVX-512, NEON, SVE…), the same on all three'))],
+    ]],
+    ['memory', 'Memory', '', [
+      ['Installed', c('<code>hw.memsize</code>'), c('<code>GetPhysicallyInstalledSystemMemory</code>'), n('The kernel reports only what it can use; the hardware table needs root.')],
+      ['Usable by the system', c('<code>hw.memsize</code>'), c('<code>GlobalMemoryStatusEx</code> total'), c('<code>/proc/meminfo</code> MemTotal')],
+      ['Usable by Denice', all(c('.NET GC memory info, which respects container limits (same on all three)'))],
+      ['Free (moment)', c('<code>host_statistics64</code>'), c('<code>GlobalMemoryStatusEx</code> available'), c('MemAvailable')],
+      ['Swap / page file', c('<code>vm.swapusage</code>'), c('page-file total'), c('SwapTotal')],
+      ['Shared with graphics', c('yes on Apple chips'), c('no'), c('no')],
+      ['Type (DDR5, LPDDR5)', c('only by running <code>system_profiler</code> (a separate program, about 1 second)'), c('SMBIOS memory records'), n('Needs root.')],
+      ['Speed', [n('Not reported.', { who: 'Apple chip' })], c('SMBIOS configured speed'), n('Needs root.')],
+      ['Sticks / slots', x('Soldered.'), c('SMBIOS, per slot'), n('')],
+    ]],
+    ['machine', 'Machine and firmware', '', [
+      ['Maker', c('"Apple" (IOKit platform device)'), c('SMBIOS system "Manufacturer"'), c('<code>/sys/class/dmi/id/sys_vendor</code>. ARM boards: none.')],
+      ['Model ID', y('<code>hw.model</code>'), y('SMBIOS "Product Name"'), y('DMI <code>product_name</code>. ARM boards: <code>/proc/device-tree/model</code>.')],
+      ['Model name', [c('"MacBook Pro" only from <code>system_profiler</code>', { who: 'Short name' }), n('The full "(16-inch, 2023)" isn\'t stored on the Mac.', { who: 'Full name' })], c('the product name usually is the marketing name'), c('same')],
+      ['Family', x(), c('SMBIOS "Family"'), c('DMI <code>product_family</code>')],
+      ['Chassis (laptop, desktop)', n('Having a battery is the only sign.'), c('SMBIOS chassis record'), c('DMI <code>chassis_type</code>')],
+      ['Board', x(), c('SMBIOS board record'), c('DMI <code>board_vendor</code> / <code>board_name</code>')],
+      ['Firmware version and date', c('<code>system_profiler</code> only', { flag: 'To be confirmed on a Mac' }), c('SMBIOS firmware record'), c('DMI <code>bios_version</code> / <code>bios_date</code>')],
+    ]],
+    ['vm', 'Virtual machines and emulation', '', [
+      ['Running in a virtual machine', c('<code>kern.hv_vmm_present</code>'), c('CPUID hypervisor bit plus SMBIOS maker. Caution: the bit is also set on real hardware when Windows security features turn Hyper-V on.'), c('CPUID bit, <code>/sys/hypervisor</code>, DMI maker')],
+      ['Which hypervisor', c('model "VirtualMac2,1"'), c('CPUID name: "Microsoft Hv", "VMwareVMware", "KVMKVMKVM"'), c('same; ARM: DMI')],
+      ['Container', x(), x(), c('<code>/.dockerenv</code>, <code>/run/.containerenv</code>, cgroups')],
+      ['Denice running emulated', c('<code>sysctl.proc_translated</code> (Rosetta)'), c('Denice\'s architecture ≠ the machine\'s (x64 on ARM)'), n('FEX and box64 have no standard sign.')],
+    ]],
+    ['gpu', 'Graphics cards', 'A list; one is marked "in use by Denice". Metal on macOS, DXGI on Windows, EGL / sysfs on Linux.', [
+      ['Name', y('Metal device name'), y('adapter description'), c('<code>GL_RENDERER</code> (Denice already loads <code>glGetString</code>)')],
+      ['Vendor', [c('Apple (no PCI ID)', { who: 'Apple chip' }), c('IOKit vendor ID', { who: 'Intel Mac' })], y('VendorId'), c('<code>/sys/class/drm/cardN/device/vendor</code>, <code>GL_VENDOR</code>')],
+      ['Device ID', [x('', { who: 'Apple chip' })], y('DeviceId'), c('sysfs <code>device</code>')],
+      ['Video memory', [x('Shared memory.', { who: 'Apple chip' }), c('IOKit VRAM', { who: 'Intel Mac' })], c('<code>DedicatedVideoMemory</code> (in the record Denice already reads, not kept)'),
+        [c('<code>mem_info_vram_total</code>', { who: 'AMD' }), c('CUDA/NVML', { who: 'NVIDIA' }), x('', { who: 'Intel' })]],
+      ['Graphics memory limit', c('<code>recommendedMaxWorkingSetSize</code>'), c('<code>SharedSystemMemory</code>'), x()],
+      ['Software drawing', c('Metal has no software device (in a VM: "Apple Paravirtual device")'), y('Software flag'), c('<code>GL_RENDERER</code> "llvmpipe" / "softpipe"')],
+      ['Driver version', x('Part of macOS.'), c('<code>CheckInterfaceSupport</code> driver version'), c('<code>GL_VERSION</code>. NVIDIA: <code>/sys/module/nvidia/version</code>')],
+      ['Graphics API level', c('Metal GPU family'), c('Direct3D feature level'), c('GL ES version')],
+    ]],
+    ['displays', 'Displays', 'A list. On Linux, X11 is the only display path Denice has.', [
+      ['Count, main display', c('<code>NSScreen.screens</code>'), c('<code>EnumDisplayMonitors</code>'), c('XRandR')],
+      ['Pixels', c('frame × scale'), c('monitor rectangle'), c('XRandR mode')],
+      ['Scale', y('<code>backingScaleFactor</code> (for our window)'), c('<code>GetDpiForMonitor</code> ÷ 96'), n('X11 has no standard; <code>Xft.dpi</code> and <code>GDK_SCALE</code> are app settings.')],
+      ['Refresh rate', c('<code>maximumFramesPerSecond</code>'), c('<code>dmDisplayFrequency</code>'), c('XRandR mode rate')],
+      ['Name', c('<code>localizedName</code>'), c('DisplayConfig friendly name'), c('XRandR output + EDID name')],
+      ['HDR', c('extended-range value &gt; 1'), c('DXGI output color space'), n('')],
+      ['Physical size', c('<code>CGDisplayScreenSize</code>'), c('EDID'), c('XRandR millimetres')],
+    ]],
+    ['audio', 'Audio', 'Default output and default input; input matters for dictation.', [
+      ['Device name', c('CoreAudio device name'), c('device friendly name'), c('Pulse default sink / source')],
+      ['Sample rate, channels', c('CoreAudio stream format'), y('<code>GetMixFormat</code> (inside the audio redirect)'), y('Pulse server info (inside the audio redirect)')],
+      ['Sound server', x('CoreAudio'), x('WASAPI'), c('PulseAudio or PipeWire (server name)')],
+      ['No device', c('CI machines'), c('CI machines'), c('CI machines, or the server doesn\'t answer')],
+    ]],
+    ['power', 'Power', '', [
+      ['Battery present, on power cord, percent', c('IOPowerSources'), c('<code>GetSystemPowerStatus</code>'), c('<code>/sys/class/power_supply</code>')],
+      ['Low-power mode', c('<code>lowPowerModeEnabled</code>'), c('battery saver flag'), n('No standard.')],
+      ['Heat state', c('<code>thermalState</code>'), n(''), n('')],
+    ]],
+    ['storage', 'Storage', 'The volume that holds Denice\'s data folder.', [
+      ['File system, total and free space', all(c('.NET <code>DriveInfo</code>, the same on all three ("apfs", "NTFS", "ext4")'))],
+      ['Case sensitivity', all(y('from <code>IPlatformFileSystem</code>'))],
+      ['SSD or spinning disk', c('IOKit "Medium Type"'), c('storage query (seek penalty)'), c('<code>/sys/block/*/queue/rotational</code>')],
+    ]],
+    ['locale', 'Locale and rights', '', [
+      ['Language, region, 12- or 24-hour clock', all(c('.NET culture, the same on all three'))],
+      ['Time zone', c('IANA name'), c('Windows name, converted to IANA by .NET'), c('IANA name')],
+      ['Running as admin', c('<code>geteuid</code>'), c('token elevation'), c('<code>geteuid</code>')],
+    ]],
+    ['denice', 'Denice itself', 'The same on all three.', [
+      ['Version, channel, runtime ID', all(y('<code>IBuildInfo</code>'))],
+      ['Started through the loader and host, loader version', all(y('the loader handshake. "Started without the loader" is an answer, not an unknown.'))],
+      ['Data folder, install root', all(y(''))],
+      ['Encoder name', all(y('buried inside the recording pipeline today'))],
+      ['.NET version', all(c('<code>FrameworkDescription</code>'))],
+      ['Browser (CEF / Chromium) version', all(c('<code>cef_version_info()</code> while running, beside the version the build pinned'))],
+    ]],
+  ];
+  const STATE = { y: 'Reads today', c: 'Can read', n: 'Not available', x: 'Doesn’t apply' };
+  const STATE_SAYS = { y: 'Denice reads this today.', c: 'A supported call; Denice doesn’t make it yet.', n: 'No system call gives this.', x: 'Doesn’t apply on this system.' };
+  const OSES = [['macOS', 'Tim’s Mac'], ['Windows', 'Windows GPU runner'], ['Linux', 'Linux GPU runner']];
+  const parts = (cell) => (Array.isArray(cell) ? cell : [cell]);
+
+  // ── The popover: one for the page; hover or focus shows it, a click pins it, Escape or a click elsewhere closes it ──
+  const pop = h('div', { class: 'mf-pop', role: 'tooltip', id: 'mf-pop', hidden: true });
+  document.body.append(pop);
+  let pinned = null;
+  function showPop(chip, p, fact, os) {
+    pop.innerHTML = '';
+    pop.append(h('b', { text: fact + ' · ' + os[0] + (p.who ? ' · ' + p.who : '') }), h('p', { text: STATE_SAYS[p.s] }));
+    if (p.src) pop.append(h('p', { html: 'From: ' + p.src }));
+    if (p.v) pop.append(h('p', { text: 'Read on ' + os[1] + ': ' + p.v }));
+    if (p.flag) pop.append(h('p', { class: 'mf-pop-flag', text: p.flag }));
+    pop.hidden = false;
+    const r = chip.getBoundingClientRect(), w = pop.offsetWidth;
+    pop.style.left = Math.max(8, Math.min(r.left + scrollX, scrollX + innerWidth - w - 8)) + 'px';
+    pop.style.top = (r.bottom + scrollY + 4) + 'px';
+    chip.setAttribute('aria-describedby', 'mf-pop');
+  }
+  const hidePop = () => { pop.hidden = true; pinned = null; };
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') hidePop(); });
+  document.addEventListener('click', (e) => { if (!e.target.closest('.mf-chip, .mf-pop')) hidePop(); });
+
+  function chip(p, fact, os) {
+    const label = p.v || STATE[p.s];
+    const b = h('button', { type: 'button', class: 'mf-chip', 'data-s': p.s, 'aria-label': fact + ', ' + os[0] + (p.who ? ', ' + p.who : '') + ': ' + (p.v ? p.v + ', ' : '') + STATE[p.s] },
+      [p.who ? h('span', { class: 'mf-who', text: p.who }) : '', h('span', { class: 'mf-label', text: label }), p.flag ? h('span', { class: 'mf-flag', text: '!' }) : '']);
+    b.addEventListener('mouseenter', () => { if (!pinned) showPop(b, p, fact, os); });
+    b.addEventListener('mouseleave', () => { if (!pinned) pop.hidden = true; });
+    b.addEventListener('focus', () => { if (!pinned) showPop(b, p, fact, os); });
+    b.addEventListener('blur', () => { if (!pinned) pop.hidden = true; });
+    b.addEventListener('click', () => { if (pinned === b) { hidePop(); return; } pinned = b; showPop(b, p, fact, os); });
+    return b;
+  }
+
+  // ── The legend, the gaps to check, and the map (counts per system come from the list itself) ──
+  document.getElementById('legend').append(...Object.keys(STATE).map((s) =>
+    h('li', {}, [h('span', { class: 'mf-chip', 'data-s': s, text: STATE[s] }), h('span', { text: STATE_SAYS[s] })])),
+    h('li', {}, [h('span', { class: 'mf-chip', 'data-s': 'c' }, [h('span', { class: 'mf-label', text: 'Can read' }), h('span', { class: 'mf-flag', text: '!' })]), h('span', { text: 'Still to check.' })]));
+  const gaps = document.getElementById('gaps');
+  const count = [{}, {}, {}];
+  const map = document.getElementById('map');
+  map.append(h('div', { class: 'mf-head' }, [h('span', { text: 'Fact' }), ...OSES.map((os, i) => h('span', { 'data-os': i }, [h('b', { text: os[0] })]))]));
+  GROUPS.forEach(([id, name, line, facts], gi) => {
+    map.append(h('h3', { id, class: 'mf-group', text: (gi + 1) + '. ' + name }), line ? h('p', { class: 'mf-line', text: line }) : '');
+    facts.forEach(([fact, ...cells]) => {
+      const row = h('div', { class: 'mf-row' }, [h('span', { class: 'mf-fact', text: fact })]);
+      const perOs = cells[0].all ? [cells[0].all, cells[0].all, cells[0].all] : cells;
+      perOs.forEach((cell, i) => parts(cell).forEach((p) => {
+        count[i][p.s] = (count[i][p.s] || 0) + 1;
+        if (p.flag) gaps.append(h('a', { class: 'mf-chip', 'data-s': p.s, href: '#' + id }, [h('span', { class: 'mf-label', text: OSES[i][0] + ' · ' + fact + ': ' + p.flag }), h('span', { class: 'mf-flag', text: '!' })]));
+      }));
+      if (cells[0].all) row.append(h('div', { class: 'mf-cell mf-all' }, [chip(cells[0].all, fact, ['All three', 'all three'])]));
+      else cells.forEach((cell, i) => row.append(h('div', { class: 'mf-cell' }, parts(cell).map((p) => chip(p, fact, OSES[i])))));
+      map.append(row);
+    });
+  });
+  map.querySelectorAll('.mf-head [data-os]').forEach((el, i) => el.append(h('span', { class: 'mf-counts' },
+    Object.keys(STATE).filter((s) => count[i][s]).map((s) => h('span', { class: 'mf-chip', 'data-s': s, title: STATE[s], text: String(count[i][s]) })))));
+
+  // ── Answers: one record per question in localStorage { choice, comment, at }, shown with a comment box and Copy ──
+  function Vote(host, key, title, items) {
+    let a = {};
+    try { a = JSON.parse(localStorage.getItem(key) || '{}'); } catch (e) { a = {}; }
+    const saved = h('span', { class: 'pg-small pg-soft', role: 'status', text: a.at ? 'Saved ' + savedWhen(a.at) : '' });
+    const save = () => { a.at = new Date().toISOString(); localStorage.setItem(key, JSON.stringify(a)); saved.textContent = 'Saved ' + savedWhen(a.at); };
+    const comment = h('input', { type: 'text', class: 'mf-comment', 'aria-label': title + ': comment', placeholder: 'Comment (what to change, if anything)' });
+    comment.value = a.comment || '';
+    comment.addEventListener('input', () => { a.comment = comment.value; save(); });
+    const copy = h('button', { type: 'button', class: 'pg-btn', text: 'Copy my answer', onclick: async () => {
+      const it = items.find(([v]) => v === a.choice);
+      const text = title + ': ' + (it ? it[1] : 'no answer yet') + (a.comment ? '\nComment: ' + a.comment : '');
+      try { await navigator.clipboard.writeText(text); saved.textContent = 'Copied'; } catch (e) { saved.textContent = 'Copy failed: ' + text; }
+    } });
+    host.append(comment, copy, saved);
+    return { get: () => a.choice, pick: (v) => { a.choice = v; save(); } };
+  }
+  const FACT_ANSWERS = [['yes', 'Yes, approve'], ['changes', 'Changes needed']];
+  const factHost = document.getElementById('factVote');
+  const factVote = Vote(factHost, 'denice-fact-list-v1', 'Fact list', FACT_ANSWERS);
+  const factRow = h('span', {});
+  factHost.insertBefore(factRow, factHost.querySelector('.mf-comment'));
+  Picker(factRow, FACT_ANSWERS, factVote.get(), (v) => factVote.pick(v), 'Approve the fact list');
+
+  // ── How a missing value shows: the real CPU card, the same missing facts, in each style ──
+  const STYLES = [
+    ['full', 'Full', 'A value, or "Doesn’t apply on this system", "Not available on this machine" + reason, "Not known yet" + what it waits on, "Couldn’t read" + the error.',
+      'Recommended: "doesn’t apply" and "broken" look different, and "Couldn’t read" stands out as a bug.'],
+    ['simple', 'Simple', 'A value, or "Unknown" with the reason. Cheaper, but "doesn’t apply" and "broken" look the same.', ''],
+  ];
+  const full = D.cpuHead(D.CPU.linux);
+  const simpleTitle = Object.values(D.MISSING).reduce((t, m) => t.split(m.word).join('Unknown'), full.line2Title);
+  const styleVote = Vote(document.getElementById('styleVote'), 'denice-missing-style-v1', 'Missing-value style', STYLES.map(([v, name]) => [v, name]));
+  const pickers = [];
+  document.getElementById('styles').append(...STYLES.map(([v, name, says, why]) => {
+    const head = v === 'full' ? full : Object.assign({}, full, { line2Title: simpleTitle });
+    const card = D.HeadCard({ density: 'golden', head });
+    const pickHost = h('div', {});
+    pickers.push(Picker(pickHost, [[v, 'Choose ' + name]], styleVote.get(), (val) => { styleVote.pick(val); pickers.forEach((p) => p.set(val)); }, 'Missing-value style'));
+    return h('figure', { class: 'mf-style' }, [
+      h('figcaption', {}, [h('b', { text: name }), why ? h('span', { class: 'mf-rec', text: 'Recommended' }) : '']),
+      h('div', { class: 'pg-demo dn-theme', 'data-dn-theme': 'dark' }, [card.el]),
+      h('p', { class: 'mf-hover' }, [h('span', { class: 'pg-soft', text: 'Hover text: ' }), head.line2Title.split('\n').slice(1).join(' · ')]),
+      h('p', { class: 'pg-small pg-soft', text: says }), why ? h('p', { class: 'pg-small', text: why }) : '', pickHost]);
+  }));
+})();
+</script>
 </body>
 </html>
