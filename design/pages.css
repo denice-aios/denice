@@ -3,7 +3,7 @@
 :root { color-scheme: light dark; --pg-soft: color-mix(in srgb, CanvasText 64%, transparent); --pg-edge: color-mix(in srgb, CanvasText 16%, transparent);
   --pg-chip: color-mix(in srgb, CanvasText 6%, transparent); --pg-pick: #2b8fd6; }
 *, *::before, *::after { box-sizing: border-box; }
-html, body { margin: 0; background: Canvas; color: CanvasText; overflow-x: hidden; }
+html, body { margin: 0; background: Canvas; color: CanvasText; overflow-x: clip; }   /* clip, not hidden: hidden makes body a scroll box and breaks sticky */
 body { font: 15px/1.55 -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif; }
 .pg-band { max-width: 1440px; margin: 0 auto; padding: 32px max(16px, 3vw) 64px; }
 .pg-band > * { max-width: 100%; }
@@ -301,3 +301,83 @@ th { font-weight: 600; }
 .sl-msg { font-size: 13px; color: #b91c1c; font-weight: 600; margin: 0; }
 .sl-chips { display: flex; flex-wrap: wrap; gap: 8px; }
 .sl-chips span { border: 1px solid var(--pg-edge); border-radius: 12px; padding: 0 8px; line-height: 24px; font-size: 13px; }
+
+/* ── Collapsible parts, the side list and the page map (DesignPages.Sections in pages.js; any page can use them).
+   Every value is a --dn- token or on the 4/8 grid. Main case: Tim's zoomed window, about 800 × 460; wide from 1000. ── */
+.pg-doc { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--dn-space-4); align-items: start; font-size: 16px; line-height: 24px; }
+.pg-doc .pg-small, .pg-doc table { font-size: 15px; line-height: 24px; }
+.pg-doc-main { min-width: 0; }
+.pg-doc-main > h1 { margin-bottom: var(--dn-space-4); }
+/* Narrow (the main case): the side is a bar along the top; its list is a drawer under it. */
+.pg-doc-side { position: sticky; top: 0; z-index: 20; display: flex; flex-direction: column; gap: var(--dn-space-2);
+  margin: 0 calc(-1 * var(--dn-space-2)); padding: var(--dn-space-2); background: Canvas; border-bottom: 1px solid var(--pg-edge); }
+.pg-side-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--dn-space-2); }
+.pg-doc-side .pg-btn { min-height: 40px; font-size: 15px; padding: 0 var(--dn-space-4); }
+.pg-search { flex: 1 1 160px; min-width: 0; min-height: 40px; padding: 0 var(--dn-space-3); border: 1px solid var(--pg-edge); border-radius: var(--dn-radius-m);
+  background: Canvas; color: CanvasText; font: inherit; }
+.pg-search:focus-visible { outline: 2px solid var(--pg-pick); outline-offset: 2px; }
+.pg-side-status { margin: 0; }
+.pg-side-status:empty { display: none; }
+.pg-side-drawer::after { content: "▾"; margin-left: var(--dn-space-2); }
+.pg-side-drawer[aria-expanded="true"]::after { content: "▴"; }
+.pg-doc-side[data-drawer="closed"] .pg-side-nav { display: none; }
+.pg-side-nav { max-height: calc(100vh - 96px); overflow-y: auto; }
+.pg-side-toc { list-style: none; margin: 0; padding: 0; }
+.pg-side-toc .pg-side-toc { margin: 0 0 var(--dn-space-2) var(--dn-space-3); padding-left: var(--dn-space-2); border-left: 1px solid var(--pg-edge); }
+.pg-side-toc a { display: block; min-height: 32px; padding: var(--dn-space-1) var(--dn-space-2); border-radius: var(--dn-radius-m); text-decoration: none; line-height: 24px; }
+.pg-side-toc li[data-depth="0"] > a { font-weight: 600; color: CanvasText; }
+.pg-side-toc a:hover { background: var(--pg-chip); }
+.pg-side-toc a[aria-current] { background: color-mix(in srgb, var(--pg-pick) 16%, Canvas); color: CanvasText; font-weight: 700; }
+.pg-side-toc a:focus-visible { outline: 2px solid var(--pg-pick); outline-offset: -2px; }
+/* Wide: the list sits on the left and follows the reader. */
+@media (min-width: 1000px) {
+  .pg-doc { grid-template-columns: 256px minmax(0, 1fr); gap: var(--dn-space-8); }
+  .pg-doc-side { top: var(--dn-space-4); max-height: calc(100vh - 32px); margin: 0; padding: 0 0 var(--dn-space-4); border-bottom: 0; overflow-y: auto; }
+  .pg-side-drawer { display: none; }
+  .pg-doc-side[data-drawer] .pg-side-nav { display: block; max-height: none; overflow: visible; }
+}
+
+/* The opening and the map of the parts */
+.pg-intro { display: flex; flex-direction: column; gap: var(--dn-space-3); margin: 0 0 var(--dn-space-4); }
+.pg-intro p { margin: 0; }
+.pg-doc .pg-lede { font-size: 15px; }
+.pg-map { list-style: none; padding: 0; margin: 0 0 var(--dn-space-6); display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr));
+  gap: var(--dn-space-2); counter-reset: map; }
+.pg-map li { counter-increment: map; display: flex; }
+.pg-map-card { flex: 1; display: flex; flex-direction: column; gap: var(--dn-space-1); padding: var(--dn-space-2) var(--dn-space-3); border: 1px solid var(--pg-edge);
+  border-radius: var(--dn-radius-m); color: CanvasText; text-decoration: none; font-size: 15px; line-height: 20px; }
+.pg-map-card span { color: var(--pg-soft); }
+.pg-map-card:hover { border-color: var(--pg-pick); }
+.pg-map-card:focus-visible { outline: 2px solid var(--pg-pick); outline-offset: 2px; }
+
+/* A part: its heading is one button (title and one-line summary); its body opens under it. */
+.pg-sec { scroll-margin-top: 72px; border-top: 1px solid var(--pg-edge); }
+.pg-sec[data-depth="0"] { border-top-width: 2px; }
+.pg-sec > h2, .pg-sec > h3, .pg-sec > h4 { margin: 0; }
+.pg-sec-toggle { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--dn-space-3); width: 100%; min-height: 48px;
+  padding: var(--dn-space-3) 0 var(--dn-space-3) var(--dn-space-8); position: relative; border: 0; background: none; color: inherit;
+  font: inherit; text-align: left; cursor: pointer; }
+.pg-sec-toggle::before { content: "▸"; position: absolute; left: var(--dn-space-2); top: var(--dn-space-3); width: 16px; text-align: center;
+  color: var(--pg-soft); transition: transform var(--dn-motion-control) var(--dn-ease-standard); }
+.pg-sec-toggle[aria-expanded="true"]::before { transform: rotate(90deg); }
+.pg-sec-toggle:hover .pg-sec-title { color: var(--pg-pick); }
+.pg-sec-toggle:focus-visible { outline: 2px solid var(--pg-pick); outline-offset: -2px; border-radius: var(--dn-radius-m); }
+.pg-sec-sum { flex: 1 1 320px; font-size: 15px; font-weight: 400; line-height: 24px; color: var(--pg-soft); }
+.pg-sec-body { padding: 0 0 var(--dn-space-6) var(--dn-space-8); }
+.pg-sec-body .pg-sec-body { padding-left: 0; }
+.pg-sec .pg-sec[data-depth="1"] .pg-sec-toggle { min-height: 48px; }
+@media (max-width: 999px) { .pg-sec-body { padding-left: 0; } }
+@media (prefers-reduced-motion: reduce) { .pg-sec-toggle::before { transition: none; } }
+
+/* Text beside its live example on a wide window; one column on a narrow one. */
+.pg-split { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--dn-space-4); align-items: start; }
+.pg-split > * { min-width: 0; }
+@media (min-width: 1200px) { .pg-split { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--dn-space-6); } }
+.pg-split > p:first-child, .pg-split > div > :first-child { margin-top: 0; }
+
+/* A compact list of short cards (Open for Tim). */
+.pg-cards { list-style: none; padding: 0; margin: var(--dn-space-2) 0 var(--dn-space-4); display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr)); gap: var(--dn-space-2); counter-reset: card; }
+.pg-cards > li { counter-increment: card; margin: 0; padding: var(--dn-space-2) var(--dn-space-3); border: 1px solid var(--pg-edge); border-radius: var(--dn-radius-m);
+  font-size: 15px; line-height: 24px; max-width: none; }
+.pg-cards > li::before { content: counter(card) ". "; font-weight: 700; color: var(--pg-soft); }

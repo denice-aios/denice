@@ -230,3 +230,158 @@
 
   window.DesignPages = { sampleSpeechLevel, WindowFrame, Picker, samplePage, SampleBrowser, DictationSim, savedWhen, Ballot };
 })();
+
+/* Collapsible parts for any design page (page chrome; not part of Denice). Needs no Denice code.
+ * Markup: <section class="pg-sec" id="name" data-summary="one line"><h2>Title</h2> ... </section>; parts nest (h3 inside h2).
+ * DesignPages.Sections(root, { side, map, key }) turns each part's heading into a button that opens and closes it, and:
+ * - remembers each part open or closed in localStorage (key; one per page by default);
+ * - opens the target of any #link, typed address or Back, with every part around it;
+ * - side: draws the filter, Expand all / Collapse all and the list of parts, marking the part being read; on a narrow
+ *   window pages.css makes it a bar along the top and the list a drawer opened by its Contents button;
+ * - map: draws one card per top-level part (number, title, summary) that opens it.
+ * Every open or close fires 'pg-section' on the part, { detail: { id, open } }, and it bubbles, so a page can listen.
+ * Returns { reveal(id), setAll(open), filter(text) }. */
+(function () {
+  'use strict';
+  const el = (tag, attrs, kids) => {
+    const e = document.createElement(tag);
+    for (const k in attrs || {}) if (k === 'text') e.textContent = attrs[k]; else e.setAttribute(k, attrs[k]);
+    (kids || []).forEach((c) => c && e.append(c));
+    return e;
+  };
+
+  function Sections(root, opts) {
+    const o = Object.assign({ key: 'pg-sections:' + location.pathname }, opts);
+    let saved = {};
+    try { saved = JSON.parse(localStorage.getItem(o.key) || '{}'); } catch (e) { saved = {}; }
+    const store = () => { try { localStorage.setItem(o.key, JSON.stringify(saved)); } catch (e) { /* private mode: state lasts the visit */ } };
+    let query = '';
+
+    const parts = [...root.querySelectorAll('section.pg-sec')].map((sec, i) => {
+      const parent = sec.parentElement.closest('section.pg-sec');
+      const head = sec.querySelector(':scope > h2, :scope > h3, :scope > h4');
+      sec.id = sec.id || 'part-' + i;
+      const body = el('div', { class: 'pg-sec-body', id: sec.id + '-body' });
+      while (head.nextSibling) body.append(head.nextSibling);
+      sec.append(body);
+      const title = el('span', { class: 'pg-sec-title' }, [...head.childNodes]);
+      const btn = el('button', { type: 'button', class: 'pg-sec-toggle', 'aria-controls': body.id },
+        [title, sec.dataset.summary ? el('span', { class: 'pg-sec-sum', text: sec.dataset.summary }) : null]);
+      head.append(btn);
+      return { sec, body, btn, head, title: title.textContent, parent, depth: 0, link: null };
+    });
+    const byId = new Map(parts.map((p) => [p.sec.id, p]));
+    parts.forEach((p) => { p.parent = p.parent && byId.get(p.parent.id); p.depth = p.parent ? p.parent.depth + 1 : 0; p.sec.dataset.depth = p.depth; });
+    const wanted = (p) => (p.sec.id in saved ? !!saved[p.sec.id] : false);   // first visit: every part closed to its one line
+
+    function show(p, open) {
+      if (p.btn.getAttribute('aria-expanded') === String(open)) return;
+      p.btn.setAttribute('aria-expanded', String(open));
+      p.body.hidden = !open;
+      p.sec.dispatchEvent(new CustomEvent('pg-section', { bubbles: true, detail: { id: p.sec.id, open } }));
+    }
+    function set(p, open) { saved[p.sec.id] = open; store(); show(p, open); }
+    function setAll(open) { if (query) filter(''); parts.forEach((p) => { saved[p.sec.id] = open; show(p, open); }); store(); }
+
+    /** Opens the part holding element `id` and every part around it; returns the element. */
+    function reveal(id) {
+      const t = id && document.getElementById(id);
+      if (!t || !root.contains(t)) return null;
+      if (query) filter('');
+      for (let s = t.closest('section.pg-sec'); s; s = s.parentElement.closest('section.pg-sec')) set(byId.get(s.id), true);
+      return t;
+    }
+    parts.forEach((p) => {
+      show(p, wanted(p));
+      p.btn.addEventListener('click', () => set(p, p.btn.getAttribute('aria-expanded') !== 'true'));
+    });
+
+    // In-page links open their target before the browser scrolls to it; typed addresses and Back do the same.
+    document.addEventListener('click', (e) => {
+      const a = e.target.closest && e.target.closest('a[href*="#"]');
+      if (!a || a.pathname !== location.pathname) return;
+      const t = reveal(decodeURIComponent(a.hash.slice(1)));
+      const p = t && byId.get(t.id);
+      if (p) requestAnimationFrame(() => p.btn.focus({ preventScroll: true }));
+    });
+    const toHash = () => { const t = reveal(decodeURIComponent(location.hash.slice(1))); if (t) requestAnimationFrame(() => t.scrollIntoView()); };
+    addEventListener('hashchange', toHash);
+    toHash();
+
+    /** Shows only the parts whose words contain `text` (opened while it applies); '' shows all as they were. */
+    let status = null, search = null;
+    function filter(text) {
+      query = text.trim().toLowerCase();
+      if (search && search.value.trim().toLowerCase() !== query) search.value = text;
+      let n = 0;
+      parts.forEach((p) => {
+        const hit = !query || p.sec.textContent.toLowerCase().includes(query);
+        p.sec.hidden = !hit;
+        if (p.link) p.link.parentElement.hidden = !hit;
+        if (query && hit && !parts.some((c) => c.parent === p)) n++;
+        show(p, query ? hit : wanted(p));
+      });
+      if (status) status.textContent = query ? (n ? n + ' part' + (n === 1 ? '' : 's') + ' match' : 'Nothing matches') : '';
+      track();
+    }
+
+    // The side: filter, Expand all / Collapse all, and the list of parts.
+    if (o.side) {
+      search = el('input', { type: 'search', class: 'pg-search', placeholder: 'Filter the parts', 'aria-label': 'Filter the parts of this page' });
+      search.addEventListener('input', () => filter(search.value));
+      search.addEventListener('keydown', (e) => { if (e.key === 'Escape') filter(''); });
+      status = el('p', { class: 'pg-small pg-soft pg-side-status', role: 'status' });
+      const list = (parent) => {
+        const kids = parts.filter((p) => (p.parent || null) === parent);
+        return kids.length ? el('ul', { class: 'pg-side-toc' }, kids.map((p) => {
+          p.link = el('a', { href: '#' + p.sec.id, text: p.title });
+          return el('li', { 'data-depth': p.depth }, [p.link, list(p)]);
+        })) : null;
+      };
+      const nav = el('nav', { class: 'pg-side-nav', id: (o.side.id || 'pg-side') + '-list', 'aria-label': 'Parts of this page' }, [list(null)]);
+      const contents = el('button', { type: 'button', class: 'pg-btn pg-side-drawer', 'aria-expanded': 'false', 'aria-controls': nav.id, text: 'Contents' });
+      const drawer = (open) => { contents.setAttribute('aria-expanded', String(open)); o.side.dataset.drawer = open ? 'open' : 'closed'; };
+      contents.addEventListener('click', () => drawer(contents.getAttribute('aria-expanded') !== 'true'));
+      nav.addEventListener('click', (e) => { if (e.target.closest('a')) drawer(false); });
+      o.side.addEventListener('keydown', (e) => { if (e.key === 'Escape' && contents.getAttribute('aria-expanded') === 'true') { drawer(false); contents.focus(); } });
+      drawer(false);
+      const expand = el('button', { type: 'button', class: 'pg-btn', text: 'Expand all' });
+      const collapse = el('button', { type: 'button', class: 'pg-btn', text: 'Collapse all' });
+      expand.addEventListener('click', () => setAll(true));
+      collapse.addEventListener('click', () => setAll(false));
+      o.side.append(el('div', { class: 'pg-side-bar' }, [contents, search, expand, collapse]), status, nav);
+    }
+
+    // The map: one card per top-level part.
+    if (o.map) parts.filter((p) => !p.parent).forEach((p) => o.map.append(el('li', {}, [
+      el('a', { href: '#' + p.sec.id, class: 'pg-map-card' }, [el('b', { text: p.title }), el('span', { text: p.sec.dataset.summary || '' })])])));
+
+    // The part being read: the last heading above the top quarter of the window.
+    let current = null, ticking = false;
+    function track() {
+      ticking = false;
+      if (!o.side) return;
+      const line = innerHeight / 4;
+      let now = null;
+      for (const p of parts) {
+        if (!p.head.offsetParent) continue;
+        if (p.head.getBoundingClientRect().top <= line) now = p; else break;
+      }
+      if (now === current) return;
+      if (current && current.link) current.link.removeAttribute('aria-current');
+      current = now;
+      if (current && current.link) {
+        current.link.setAttribute('aria-current', 'location');
+        const box = o.side.getBoundingClientRect(), r = current.link.getBoundingClientRect();
+        if (r.top < box.top || r.bottom > box.bottom) o.side.scrollTop += r.top - box.top - box.height / 2;
+      }
+    }
+    addEventListener('scroll', () => { if (!ticking) { ticking = true; requestAnimationFrame(track); } }, { passive: true });
+    root.addEventListener('pg-section', () => requestAnimationFrame(track));
+    track();
+
+    return { reveal, setAll, filter };
+  }
+
+  window.DesignPages = Object.assign(window.DesignPages || {}, { Sections });
+})();
