@@ -46,6 +46,8 @@
          is gone with it: Engine owns the container, references Boundaries itself, and imports the per-OS selection, so
          threading the RID to Engine alone keeps that selection consistent across restore and build. -->
     <ProjectReference Include="../Denice.Updates/Denice.Updates.csproj" />
+    <!-- The gui command's diagnostics-script option loads and runs a diagnostics script (Denice.Scripting) on the Diagnostics screen. -->
+    <ProjectReference Include="../Denice.Scripting/Denice.Scripting.csproj" />
     <ProjectReference Include="../Denice.Engine/Denice.Engine.csproj">
       <AdditionalProperties Condition="'$(RuntimeIdentifier)' != ''">DenicePlatformRid=$(RuntimeIdentifier)</AdditionalProperties>
     </ProjectReference>

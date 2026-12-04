@@ -4,6 +4,7 @@ using Denice.Abstractions.Contracts;
 using Denice.CrossPlatform.Windows.Desktop;
 using Denice.Desktop;
 using Denice.Desktop.Audio;
+using Denice.Engine;
 using Denice.TestHelpers;
 using Xunit;
 
@@ -52,7 +53,7 @@ public sealed partial class DesktopGpuTests
         using var speakers = new FakeMixerOutput();
         using BrowserMixer mixer = BrowserMixer.Create((_, _) => speakers);
         IPlatformDesktop desktop = DesktopRun.Create(WindowsDesktopHost.Create(new BrowserGpuCopyTermination(services.Environment), mixer));
-        BootSeen seen = slice(services.Clock, text => FixtureChildProcess.Stage(services, text), (application, startup) => desktop.Run(application, startup, recording, seconds, services.Clock, cache, ScreenSlice.DebugPort, TimeSpan.FromSeconds(10)), () => desktop.LastFrameStatistics);
+        BootSeen seen = slice(services.Clock, text => FixtureChildProcess.Stage(services, text), (application, startup) => desktop.Run(application, startup, recording, seconds, RunControl.Create(), services.Clock, cache, ScreenSlice.DebugPort, TimeSpan.FromSeconds(10)), () => desktop.LastFrameStatistics);
         ScreenSlice.AssertRecorded(services, recording, desktop.LastRecordingError, desktop.LastFrameStatistics, seen, WindowsRecordingDecoder.Shared);
     }
 }

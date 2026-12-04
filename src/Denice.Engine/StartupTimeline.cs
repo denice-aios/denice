@@ -9,7 +9,8 @@ namespace Denice.Engine;
 /// The one startup timeline (<see cref="IStartupTimeline"/>): elapsed whole milliseconds from its zero on the injected
 /// clock, each moment written once through the given writer as <c>startup event=&lt;name&gt; ms=&lt;elapsed&gt;</c>.
 /// Creating it writes <c>main</c> at zero; <c>ready</c> ends the start, after which only <c>show-finished</c> is written;
-/// <c>failed</c> ends it with nothing more written.
+/// <c>failed</c> ends it with nothing more written. A listener may hear <c>show-finished</c>, once, after its line is
+/// written: what waits for the boot show (a diagnostics run) starts from it.
 /// </summary>
 public sealed class StartupTimeline : IStartupTimeline
 {
@@ -18,14 +19,16 @@ public sealed class StartupTimeline : IStartupTimeline
     private readonly TimeProvider _clock;
     private readonly long _zero;
     private readonly Action<string> _write;
+    private readonly Action _showFinished;
     private volatile bool _over;
     private bool _failed;
 
-    private StartupTimeline(TimeProvider clock, long zero, Action<string> write)
+    private StartupTimeline(TimeProvider clock, long zero, Action<string> write, Action showFinished)
     {
         _clock = clock;
         _zero = zero;
         _write = write;
+        _showFinished = showFinished;
         Write("main", 0);
     }
 
@@ -34,11 +37,20 @@ public sealed class StartupTimeline : IStartupTimeline
     /// <param name="zero">The clock timestamp the start counts from: when .NET's <c>Main</c> ran.</param>
     /// <param name="write">Writes one line of run output.</param>
     /// <returns>The timeline.</returns>
-    public static IStartupTimeline Create(TimeProvider clock, long zero, Action<string> write)
+    public static IStartupTimeline Create(TimeProvider clock, long zero, Action<string> write) => Create(clock, zero, write, static () => { });
+
+    /// <summary>Creates the timeline, writes its <c>main</c> line at zero, and tells a listener when the boot show finishes.</summary>
+    /// <param name="clock">The injected clock.</param>
+    /// <param name="zero">The clock timestamp the start counts from: when .NET's <c>Main</c> ran.</param>
+    /// <param name="write">Writes one line of run output.</param>
+    /// <param name="showFinished">Called once, on the thread that records it, after the <c>show-finished</c> line is written.</param>
+    /// <returns>The timeline.</returns>
+    public static IStartupTimeline Create(TimeProvider clock, long zero, Action<string> write, Action showFinished)
     {
         ArgumentNullException.ThrowIfNull(clock);
         ArgumentNullException.ThrowIfNull(write);
-        return new StartupTimeline(clock, zero, write);
+        ArgumentNullException.ThrowIfNull(showFinished);
+        return new StartupTimeline(clock, zero, write, showFinished);
     }
 
     /// <inheritdoc />
@@ -65,6 +77,8 @@ public sealed class StartupTimeline : IStartupTimeline
 
             Write("show-finished", (long)_clock.GetElapsedTime(_zero).TotalMilliseconds);
         }
+
+        _showFinished();
     }
 
     private void Record(string name, bool ends)

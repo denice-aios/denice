@@ -14,7 +14,7 @@ namespace Denice.Desktop;
 /// refusing a run while a prior one's window is still retained; start order window, encoder, first frame, mixer, page
 /// speech, browser (its viewport the window's content in points); the loop (iteration scope, OS events, browser pump,
 /// graphics failures rethrown, the page following the window's size and reporting the orb's slot and motion preference, the
-/// page follower and the readiness it gives the boot show, the duration, the 60 Hz render through
+/// page follower and the readiness it gives the boot show, the duration or an end asked from code, the 60 Hz render through
 /// <see cref="DesktopFrames"/>, a 1 ms delay); the boot show's sound played through the OS's mixer; stop order session stop, recording
 /// intake stop, browser close within ten seconds, CEF shutdown, recording finish, page speech stop, and the mixer and
 /// window released only once the browser has closed; and exit code 1 when the window's release failed. Chromium's paint
@@ -46,10 +46,11 @@ internal sealed class DesktopRun : IPlatformDesktop, IPlatformBrowserFrameSink, 
     private IPlatformBrowser Browser => _host.Browser;
 
     /// <inheritdoc />
-    public int Run(IApplicationSession application, IStartupTimeline startup, string? recordingPath, double? durationSeconds, TimeProvider clock, string browserCachePath, int browserDebugPort, TimeSpan browserGpuCopyTimeout)
+    public int Run(IApplicationSession application, IStartupTimeline startup, string? recordingPath, double? durationSeconds, IRunControl control, TimeProvider clock, string browserCachePath, int browserDebugPort, TimeSpan browserGpuCopyTimeout)
     {
         ArgumentNullException.ThrowIfNull(application);
         ArgumentNullException.ThrowIfNull(startup);
+        ArgumentNullException.ThrowIfNull(control);
         ArgumentNullException.ThrowIfNull(clock);
         if (_window is not null)
         {
@@ -81,7 +82,7 @@ internal sealed class DesktopRun : IPlatformDesktop, IPlatformBrowserFrameSink, 
             browserStartAttempted = true;
             _viewport = window.PointSize;
             Browser.Start(application.StartupPage, _viewport.Width, _viewport.Height, this, this, browserCachePath, browserDebugPort);
-            RunFrames(window, _frames, new ApplicationPageFollower(application, Browser, startup, clock), durationSeconds, clock);
+            RunFrames(window, _frames, new ApplicationPageFollower(application, Browser, startup, clock), durationSeconds, control, clock);
 
             // Stop the session before the browser closes, so no retry navigates after close. The run's frames have ended:
             // the recording takes no more audio, and one with no video frame failed to start.
@@ -176,7 +177,7 @@ internal sealed class DesktopRun : IPlatformDesktop, IPlatformBrowserFrameSink, 
         frames.Start(() => _host.CreateEncoder(window, recordingPath, size, clock));
     }
 
-    private void RunFrames(IDesktopWindow window, DesktopFrames frames, ApplicationPageFollower follower, double? durationSeconds, TimeProvider clock)
+    private void RunFrames(IDesktopWindow window, DesktopFrames frames, ApplicationPageFollower follower, double? durationSeconds, IRunControl control, TimeProvider clock)
     {
         while (window.IsOpen && !Browser.IsClosed)
         {
@@ -197,7 +198,8 @@ internal sealed class DesktopRun : IPlatformDesktop, IPlatformBrowserFrameSink, 
                     frames.Ready();
                 }
 
-                if (follower.FirstApplicationReady is { } ready && durationSeconds.HasValue && clock.GetElapsedTime(ready).TotalSeconds >= durationSeconds.Value)
+                // The run's normal break point: the duration has passed, or code asked the run to end.
+                if (control.EndRequested || (follower.FirstApplicationReady is { } ready && durationSeconds.HasValue && clock.GetElapsedTime(ready).TotalSeconds >= durationSeconds.Value))
                 {
                     break;
                 }
