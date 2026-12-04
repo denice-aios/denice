@@ -34,7 +34,7 @@
  *
  * Fit(el, { maxHeight, max }) -> { box, refit(), scale() }
  * - el is drawn at its own size (its CSS width and height); Fit wraps it in a box that takes the width the page gives it
- *   and shows el scaled to that width, never cropped, keeping its shape, never above max (default 1) and never taller
+ *   and shows el scaled to that width and centred in it, never cropped, keeping its shape, never above max (default 1) and never taller
  *   than maxHeight (a number or a function; default 85% of the window). It re-fits whenever the box, el or the window
  *   changes size.
  *
@@ -58,8 +58,10 @@
       const maxH = typeof o.maxHeight === 'function' ? o.maxHeight() : o.maxHeight;
       s = Math.min(o.max, box.clientWidth / w, maxH > 0 ? maxH / hh : Infinity);
       el.style.transform = s === 1 ? '' : 'scale(' + s + ')';
+      // The box always keeps the full width the page gives it; only its height follows the drawing. (Capping its width at
+      // the drawing's shown width made every later fit measure that cap, so a drawing measured small once stayed small.)
+      el.style.left = Math.max(0, Math.floor((box.clientWidth - w * s) / 2)) + 'px';
       box.style.height = Math.ceil(hh * s) + 'px';
-      box.style.maxWidth = Math.ceil(w * s) + 'px';
       box.dispatchEvent(new CustomEvent('pg-fit', { detail: { scale: s } }));
     }
     if (window.ResizeObserver) { const ro = new ResizeObserver(() => refit()); ro.observe(box); ro.observe(el); }
