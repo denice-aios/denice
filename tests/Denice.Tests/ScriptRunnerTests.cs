@@ -288,6 +288,29 @@ public sealed class ScriptRunnerTests
     }
 
     [Fact]
+    public void ForEach_ABranchTakenOnOneTurnAndNotTheNext_IsSkippedAsANewStepOnTheLaterTurn()
+    {
+        RunSnapshot end = Run(TestScripts.Script(
+            "- for-each:",
+            "    in: { fact: gpus }",
+            "    as: gpu",
+            "    do:",
+            "      - if:",
+            "          test: { not: { var: gpu.software } }",
+            $"          then: [ {ShowCpu} ]",
+            "- end:"));
+
+        Listing(end).Should().Equal(
+            "3 for-each gpu #1 Passed",
+            "7 if #1 Passed",
+            $"9 {Cpu} #1 Passed",
+            "7 if #2 Passed",
+            $"9 {Cpu} #2 Skipped",
+            "10 end #1 Passed");
+        _log.Shown.Should().Equal(DiagnosticsCard.Cpu);
+    }
+
+    [Fact]
     public void ForEach_InsideALoop_GoesThroughTheWholeListEveryTurn()
     {
         using var stop = new CancellationTokenSource();

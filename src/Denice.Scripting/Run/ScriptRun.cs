@@ -65,14 +65,7 @@ internal sealed class ScriptRun
     public void Begin(StepPlan plan)
     {
         Stopping.ThrowIfCancellationRequested();
-        StepRecord record = _current[plan];
-        if (record.State != StepState.Waiting)
-        {
-            record = new StepRecord(plan, record.Turn + 1);
-            _records.Insert(_records.FindLastIndex(done => done.State != StepState.Waiting) + 1, record);
-            _current[plan] = record;
-        }
-
+        StepRecord record = ThisTurn(plan);
         record.Move(StepState.Running, plan.Words.Stage, reason: null);
         _stage = plan.Words.Stage;
         Publish();
@@ -108,13 +101,16 @@ internal sealed class ScriptRun
         }
     }
 
-    /// <summary>Skips the steps of a branch not taken: each one still Waiting, and every step inside it.</summary>
+    /// <summary>
+    /// Skips the steps of a branch not taken, and every step inside it. A step that already ran or was skipped (a loop's
+    /// earlier turn) is skipped as a new record for this turn, the same way <see cref="Begin"/> starts one.
+    /// </summary>
     /// <param name="plans">The branch's steps.</param>
     public void Skip(StepPlan[] plans)
     {
-        foreach (StepRecord record in StepPlan.InScriptOrder(plans).Select(plan => _current[plan]).Where(IsWaiting))
+        foreach (StepPlan plan in StepPlan.InScriptOrder(plans))
         {
-            record.Move(StepState.Skipped, string.Empty, reason: null);
+            ThisTurn(plan).Move(StepState.Skipped, string.Empty, reason: null);
         }
 
         Publish();
@@ -178,6 +174,22 @@ internal sealed class ScriptRun
     internal RunSnapshot Snapshot() => new(_state, _stage, _reason, [.. _records.Select(record => record.Snapshot())]);
 
     private static bool IsWaiting(StepRecord record) => record.State == StepState.Waiting;
+
+    // The step's record for this turn: its current one while still Waiting; otherwise (a loop's next turn) a new record,
+    // listed after every record that has started or been skipped, so the list reads in the order things happened.
+    private StepRecord ThisTurn(StepPlan plan)
+    {
+        StepRecord record = _current[plan];
+        if (IsWaiting(record))
+        {
+            return record;
+        }
+
+        StepRecord next = new(plan, record.Turn + 1);
+        _records.Insert(_records.FindLastIndex(done => !IsWaiting(done)) + 1, next);
+        _current[plan] = next;
+        return next;
+    }
 
     private StepState EndedBy(Exception error) => IsStop(error) ? StepState.Stopped : StepState.Failed;
 
