@@ -512,6 +512,43 @@ public sealed class RecordingPipelineTests : IDisposable
     }
 
     [Fact]
+    public void TheMixersSilenceMovesTheTrackOnWhileItsStreamIsActive_AndTheNextSoundFollowsItUntrimmed()
+    {
+        FrameClock frames = _pipeline.Start(_clock, () => _encoder, _titles.Add);
+        _pipeline.MixerStarted();
+        _pipeline.AudioStarted(2, RecordingAudioTimeline.SampleRate);
+        _pipeline.AudioPacket([.. Enumerable.Repeat(0.25f, 480), .. Enumerable.Repeat(0.5f, 480)], 480, OriginMilliseconds(frames) + 100);
+
+        // The mixer was silent from the packet's end (110 ms) to 1 s: the track is silence to 48 000 samples.
+        _pipeline.AudioSilentThrough(OriginMilliseconds(frames) + 1000);
+
+        _encoder.AacInput.Writes.Sum(write => (long)write.Frames).Should().BeGreaterThan(5_280, "the track moves on past the packet's end with no further packet; an encoder that interleaves its tracks takes video only as far as the audio reaches");
+        _pipeline.AudioPacket([.. Enumerable.Repeat(0.25f, 480), .. Enumerable.Repeat(0.5f, 480)], 480, OriginMilliseconds(frames) + 1000);
+        _pipeline.Finish();
+
+        _pipeline.RecordingError.Should().BeNull();
+        _encoder.AacInput.Writes.Where(write => !write.Silent).Should().Equal(
+            [new FakeVideoEncoder.AudioBlock(4_800, 480, false), new FakeVideoEncoder.AudioBlock(48_000, 480, false)],
+            "each sound lands where it was produced, the one after the silence whole");
+    }
+
+    [Fact]
+    public void TheMixersSilenceNeverMovesTheTrackBack()
+    {
+        FrameClock frames = _pipeline.Start(_clock, () => _encoder, _titles.Add);
+        _pipeline.MixerStarted();
+        _pipeline.AudioStarted(2, RecordingAudioTimeline.SampleRate);
+        _pipeline.AudioPacket([.. Enumerable.Repeat(0.25f, 480), .. Enumerable.Repeat(0.5f, 480)], 480, OriginMilliseconds(frames) + 100);
+
+        _pipeline.AudioSilentThrough(OriginMilliseconds(frames) + 50);
+        _pipeline.AudioPacket([.. Enumerable.Repeat(0.25f, 480), .. Enumerable.Repeat(0.5f, 480)], 480, OriginMilliseconds(frames) + 110);
+
+        _encoder.AacInput.Writes.Where(write => !write.Silent).Should().Equal(
+            [new FakeVideoEncoder.AudioBlock(4_800, 480, false), new FakeVideoEncoder.AudioBlock(5_280, 480, false)],
+            "a silence that ended before the track's audio changes nothing");
+    }
+
+    [Fact]
     public void AudioProducedJustBeforeSilenceTheVideoAlreadyCommittedIsTrimmedThere_NotAFailure()
     {
         FrameClock frames = _pipeline.Start(_clock, () => _encoder, _titles.Add);

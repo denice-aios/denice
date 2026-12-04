@@ -16,6 +16,13 @@ internal interface IPlatformBrowserAudioSink
     /// <param name="pts">CEF presentation timestamp in milliseconds.</param>
     void OnAudioPacket(ReadOnlySpan<float> planarSamples, int frames, long pts);
 
+    /// <summary>
+    /// Receives the end of the mixer's silence: its cycles up to this timestamp mixed nothing and queued no packet, so the
+    /// recording's audio is silence to there. Every packet produced before it has already been delivered.
+    /// </summary>
+    /// <param name="pts">The end of the silence, in milliseconds on the packets' timestamp base.</param>
+    void OnAudioSilentThrough(long pts);
+
     /// <summary>Finishes the stream.</summary>
     void OnAudioStopped();
 
