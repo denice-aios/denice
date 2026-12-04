@@ -37,15 +37,17 @@ jobs:
     with:
       command: start
 
+  # The Linux leg runs whatever happens to the Windows VM: when windows-start fails, hosted-both runs as hosted-linux (the
+  # Windows leg would only wait on a runner that never comes), and hosted-windows has nothing left to run.
   gpu-proof:
     needs: [approved, windows-start]
-    if: ${{ !cancelled() && needs.approved.result == 'success' && contains(fromJSON('["success","skipped"]'), needs.windows-start.result) }}
+    if: ${{ !cancelled() && needs.approved.result == 'success' && (contains(fromJSON('["success","skipped"]'), needs.windows-start.result) || vars.DENICE_GPU_PROOF_TARGET == 'hosted-both') }}
     uses: ./.github/workflows/desktop-capability.yml
     permissions:
       contents: read
       actions: read
     with:
-      target: ${{ vars.DENICE_GPU_PROOF_TARGET }}
+      target: ${{ vars.DENICE_GPU_PROOF_TARGET == 'hosted-both' && needs.windows-start.result != 'success' && 'hosted-linux' || vars.DENICE_GPU_PROOF_TARGET }}
       windows_check: hardware-fixtures
       linux_check: hardware-fixtures
       build_run_id: ${{ vars.DENICE_GPU_PROOF_BUILD_RUN }}
