@@ -225,10 +225,13 @@ check_rustup() {
 
 # A pinned toolchain with every component and target its rust-toolchain.toml names.
 check_toolchain() {
-  local file="$1" channel missing="" item base installed
+  local file="$1" channel missing="" item base installed toolchains
   channel="$(toml_value "$file" channel)"
   find_rustup || { DETAIL="needs rustup"; return 1; }
-  if ! "$CARGO_BIN/rustup" toolchain list | grep -q "^$channel-"; then DETAIL="$channel not installed"; return 1; fi
+  # Read the whole list before matching: piped into grep -q, rustup can be cut off mid-write once grep has its match,
+  # and under pipefail that broken pipe reads as "not installed".
+  toolchains="$("$CARGO_BIN/rustup" toolchain list)"
+  if ! grep -q "^$channel-" <<< "$toolchains"; then DETAIL="$channel not installed"; return 1; fi
   installed="$("$CARGO_BIN/rustup" component list --installed --toolchain "$channel")"
   while IFS= read -r item; do
     base="${item%-preview}"   # rustup lists llvm-tools-preview under its current name, llvm-tools
