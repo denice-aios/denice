@@ -1,12 +1,42 @@
+/* The design site's one menu. Every page has <nav class="pg-nav" data-site-nav></nav> and loads this file; the list of
+ * pages is here and nowhere else. Links are resolved from this file's own address, so they are right from any folder. */
+(function () {
+  'use strict';
+  const PAGES = [
+    ['style-guide.html', 'Style guide'],
+    ['layouts.html', 'Layouts'],
+    ['display.html', 'Display'],
+    ['components.html', 'Components'],
+    ['conversation/conversation.html', 'Speech control'],
+    ['diagnostics.html', 'Diagnostics'],
+    ['machine-facts.html', 'Machine facts'],
+    ['orb-startup.html', 'Orb startup'],
+  ];
+  const root = new URL('.', document.currentScript.src);
+  const here = location.href.split(/[?#]/)[0];
+  document.querySelectorAll('nav[data-site-nav]').forEach((nav) => {
+    nav.setAttribute('aria-label', 'Design pages');
+    const brand = document.createElement('a');
+    brand.className = 'pg-brand'; brand.href = new URL(PAGES[0][0], root).href; brand.textContent = 'Denice design';
+    nav.replaceChildren(brand, ...PAGES.map(([file, name]) => {
+      const a = document.createElement('a');
+      a.href = new URL(file, root).href; a.textContent = name;
+      if (a.href === here) a.setAttribute('aria-current', 'page');
+      return a;
+    }));
+  });
+})();
+
 /* The design pages' window frame harness. NOT part of Denice: it only hosts a 1:1 Denice window on a web page.
  * WindowFrame(host, { width, height, onResize(w, h) }) -> { stage, setSize(w, h), size() }
  * - The stage is exactly width x height CSS px (= window points). Nothing inside is scaled.
  * - Drag the corner grip or type a size. Minimum 800 x 600 (Tim's smallest supported window).
  * - "Zoom to fit" scales the PICTURE only, to see a big window on a small screen. It is labelled on the title bar.
- * - opts.fit (Choices page): no size tools and no grip; the picture is scaled so the whole window fits the viewport's
+ * - opts.fit: no size tools and no grip; the picture is scaled so the whole window fits the viewport's
  *   width and height (the viewport's height comes from the page), and the title bar says so. The window itself is still width x height points inside. */
 (function () {
   'use strict';
+  if (!window.DeniceUI) return;   // a page without Denice's components uses only the menu
   const { h } = window.DeniceUI;
   const MIN_W = 800, MIN_H = 600, MAX_W = 3840, MAX_H = 2160, TITLE = 28;
   const PRESETS = [[800, 600], [1024, 768], [1280, 800], [1440, 900], [1920, 1080], [2560, 1440]];
@@ -71,54 +101,6 @@
     return { stage, setSize, size: () => [W, H], scale, viewport, setFit };
   }
 
-  /** Steps (Choices page): a row of step buttons that drive a behaviour shown in a window (open -> close, Move away ->
-   *  back). steps [caption]; onStep(index). Play runs through them every `ms`. Page chrome, not Denice. */
-  function Steps(host, steps, start, onStep, ms) {
-    let i = start || 0, timer = 0;
-    const row = h('div', { class: 'pg-seg', role: 'group', 'aria-label': 'Steps' });
-    const play = h('button', { class: 'pg-btn', type: 'button', text: 'Play', onclick: () => { if (timer) stop(); else { go(0); timer = setInterval(() => go((i + 1) % steps.length), ms || 2400); play.textContent = 'Stop'; } } });
-    function stop() { clearInterval(timer); timer = 0; play.textContent = 'Play'; }
-    function render() { row.replaceChildren(...steps.map((s, k) => h('button', { class: 'pg-btn', type: 'button', 'aria-pressed': String(k === i), text: 'Step ' + (k + 1) + ': ' + s, onclick: () => { stop(); go(k); } }))); }
-    function go(k) { i = k; render(); onStep(i); }
-    host.append(h('div', { class: 'pg-tools pg-steps' }, steps.length > 1 ? [row, play] : [row]));
-    render();
-    return { go, get: () => i, stop };
-  }
-
-  /** Marks (Choices page): page-chrome callouts over a window, NOT Denice: a dashed ring around a part with a short
-   *  note, or a note alone (a key press). The window stays exactly as Denice would draw it.
-   *  marks: [{ el (element inside the stage) | rect {x,y,width,height} (window points) | null, text }]. */
-  function Marks(frame) {
-    const layer = h('div', { class: 'pg-marks', 'aria-hidden': 'true' });
-    frame.stage.append(layer);
-    let list = [], timers = [];
-    function draw() {
-      layer.replaceChildren();
-      const s = frame.scale(), base = frame.stage.getBoundingClientRect();
-      list.forEach((m) => {
-        let r = m.rect;
-        if (m.el) {
-          if (!m.el.isConnected || m.el.closest('[hidden]')) return;
-          const b = m.el.getBoundingClientRect();
-          r = { x: (b.left - base.left) / s, y: (b.top - base.top) / s, width: b.width / s, height: b.height / s };
-        }
-        const note = h('span', { class: 'pg-mark-note', text: m.text, style: 'font-size:' + Math.round(13 / s) + 'px' });
-        if (r) {
-          const ring = h('div', { class: 'pg-mark', style: 'left:' + (r.x - 6) + 'px;top:' + (r.y - 6) + 'px;width:' + (r.width + 12) + 'px;height:' + (r.height + 12) + 'px;border-width:' + Math.max(2, Math.round(2 / s)) + 'px' }, [note]);
-          if (r.y < 80) ring.classList.add(r.height < 240 ? 'pg-mark-below' : 'pg-mark-inside');
-          if (r.x + r.width > frame.size()[0] - 240) ring.classList.add('pg-mark-right');
-          layer.append(ring);
-        } else layer.append(h('div', { class: 'pg-mark-key' }, [note]));
-      });
-    }
-    // Redraw once the window's own motion settles (regions move for 300 to 450 ms).
-    let pend = 0;
-    const redraw = () => { cancelAnimationFrame(pend); pend = requestAnimationFrame(draw); };
-    frame.stage.addEventListener('transitionend', redraw);
-    if (window.ResizeObserver) new ResizeObserver(redraw).observe(frame.viewport);
-    return { set(marks) { list = marks || []; timers.forEach(clearTimeout); timers = [0, 120, 520, 1000, 2000].map((t) => setTimeout(draw, t)); }, draw };
-  }
-
   /** A row of toggle buttons for the design pages. items [[value, text]], onPick(value). */
   function Picker(host, items, value, onPick, label) {
     const row = h('div', { class: 'pg-seg', role: 'group', 'aria-label': label || '' });
@@ -169,41 +151,6 @@
     return { go, show, tab };
   }
 
-  /** A looping SAMPLE exchange for the design pages: the user's words arrive interim (grey) then final, then Denice
-   *  speaks with the spoken word lit. emit({ turns, spoken, voice, phase }) on every step. */
-  const SAMPLE_USER = 'Sample words from the user, grey while still being heard and solid once final.';
-  const SAMPLE_DENICE = 'Sample words Denice says. The word she is saying right now is the one that is lit.';
-  function SampleConversation(emit, opts) {
-    const o = Object.assign({ wpm: 170, pause: 2200 }, opts);
-    let turns = [], id = 0, timers = [], clock = null, stopped = false;
-    const later = (fn, ms) => timers.push(setTimeout(fn, ms));
-    const level = () => 0.02 + Math.random() * 0.12;
-    function out(extra) { emit(Object.assign({ turns: turns.slice(-6) }, extra)); }
-    function run() {
-      if (stopped) return;
-      const uid = ++id, words = SAMPLE_USER.split(' ');
-      turns.push({ id: uid, who: 'user', text: '', final: false });
-      let n = 0;
-      (function hear() {
-        if (stopped) return;
-        n++;
-        turns[turns.length - 1] = { id: uid, who: 'user', text: words.slice(0, n).join(' '), final: n >= words.length };
-        out({ spoken: null, voice: { level: level(), saying: 'silent' }, phase: n >= words.length ? 'heard' : 'hearing' });
-        if (n < words.length) later(hear, 60000 / o.wpm); else later(speak, 600);
-      })();
-    }
-    function speak() {
-      if (stopped) return;
-      const did = ++id;
-      turns.push({ id: did, who: 'denice', text: SAMPLE_DENICE, final: true });
-      clock = window.DeniceUI.SpeakingClock(SAMPLE_DENICE, (w) => {
-        out({ spoken: w === null ? null : { turn: did, word: w }, voice: { level: 0.004, saying: w === null ? 'silent' : 'speaking' }, phase: w === null ? 'spoken' : 'speaking' });
-      }, () => later(run, o.pause), o.wpm);
-    }
-    run();
-    return { stop() { stopped = true; timers.forEach(clearTimeout); if (clock) clock.stop(); }, sampleUser: SAMPLE_USER, sampleDenice: SAMPLE_DENICE };
-  }
-
   /** Simulates dictation into a TextField-like setter: listening, interim words growing, then final.
    *  set({ dictation, interim, value }); onWord(interimText) and onFinal(text) let a page mirror it elsewhere. */
   function DictationSim(set, base, text, hooks) {
@@ -228,34 +175,11 @@
     return { stop() { clearTimeout(timer); } };
   }
 
-  /** AnswerStore (Choices pages): Tim's answers in the artifact's own data store, collection "feedback", one document per
-   *  question id. onChange(saved) runs on every delivery; onState('ready' | 'unavailable' | 'slow' | 'error', code).
-   *  save(id, body) writes the whole document and resolves when stored. */
-  function AnswerStore(onChange, onState) {
-    const saved = {};
-    let db = null;
-    (async () => {
-      const api = window.claude && window.claude.use ? await window.claude.use('db') : null;
-      if (!api) { onState('unavailable'); return; }
-      const timer = setTimeout(() => { if (!db) onState('slow'); }, 10000);
-      api.collection('feedback').onSnapshot((snap) => {
-        db = api; clearTimeout(timer);
-        snap.docs.forEach((d) => { if (d.exists) saved[d.id] = d.data(); });
-        snap.docChanges().forEach((c) => { if (c.type === 'removed') delete saved[c.doc.id]; });
-        onState('ready'); onChange(saved);
-      }, (e) => { clearTimeout(timer); onState('error', e.code); });
-    })();
-    return {
-      saved, ready: () => !!db,
-      async save(id, body) { if (!db) throw { code: 'not connected' }; await db.collection('feedback').doc(id).set(body); saved[id] = body; onChange(saved); },
-    };
-  }
   /** Local time for a saved answer: "Dec 2, 1:19 PM". */
   const savedWhen = (iso) => new Date(iso).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 
   /** SAMPLE: a speech-like level (0..1) for the speaking orb, standing for the audio JARVIS's orb reads from its player
    *  (syllables about 6 a second, phrases about every 2 seconds). */
   const sampleSpeechLevel = () => { const t = performance.now() / 1000; return Math.max(0, 0.35 * Math.abs(Math.sin(t * 6)) * (0.6 + 0.4 * Math.sin(t * 1.6))); };
-  window.DesignPages = { sampleSpeechLevel, WindowFrame, Picker, Steps, Marks, samplePage, SampleBrowser, SampleConversation, DictationSim, SAMPLE_USER, SAMPLE_DENICE,
-    AnswerStore, savedWhen };
+  window.DesignPages = { sampleSpeechLevel, WindowFrame, Picker, samplePage, SampleBrowser, DictationSim, savedWhen };
 })();

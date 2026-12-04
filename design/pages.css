@@ -16,7 +16,12 @@ p, li { max-width: 78ch; }
 .pg-small { font-size: 13px; }
 code { font: 13px ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--pg-chip); padding: 1px 4px; border-radius: 4px; overflow-wrap: anywhere; }
 a { color: var(--pg-pick); }
-.pg-nav { display: flex; flex-wrap: wrap; gap: 8px 16px; margin: 0 0 20px; font-size: 14px; }
+.pg-nav { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; min-height: 24px; margin: 0 0 24px; padding-bottom: 8px;
+  border-bottom: 1px solid var(--pg-edge); font-size: 14px; }
+.pg-nav a { text-decoration: none; }
+.pg-nav a:hover { text-decoration: underline; }
+.pg-nav .pg-brand { color: CanvasText; font-weight: 700; }
+.pg-nav a[aria-current="page"] { color: CanvasText; font-weight: 600; text-decoration: underline; text-underline-offset: 4px; text-decoration-thickness: 2px; }
 .pg-card { border: 1px solid var(--pg-edge); border-radius: 12px; padding: 16px; min-width: 0; }
 .pg-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: 16px; align-items: start; }
 .pg-table-wrap { overflow-x: auto; max-width: 100%; }
