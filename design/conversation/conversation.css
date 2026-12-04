@@ -213,9 +213,8 @@
 /* ── Integrated parts and the border-pill record (decided: STYLE-GUIDE.md 4.1) ──
    "Integrated" (Tim): "we put it in the border area so that it takes up less space but visually is tied to what it is
    connected to." One pill look for everything that sits on a border: the status label (top of the conversation), the
-   voice row (bottom of the conversation), the name and time (top of a bubble), the actions (bottom of a bubble), and a
-   Diagnostics card's title and its Start or Stop button (top of the card: ../diagnostics.html, proposed). */
-.dn-p-meta-in, .dn-p-twrap[data-integrated="true"] > .dn-p-row, .dn-p-x-border > .dn-p-x-head, .dn-dg-card:not([data-density="compact"]) > .dn-dg-pill {
+   voice row (bottom of the conversation), the name and time (top of a bubble), and the actions (bottom of a bubble). */
+.dn-p-meta-in, .dn-p-twrap[data-integrated="true"] > .dn-p-row, .dn-p-x-border > .dn-p-x-head {
   background: var(--dn-ground); border: 1px solid rgba(var(--dn-accent-rgb), .3); border-radius: var(--dn-radius-pill);
 }
 /* voice row in the conversation's bottom border (right), the status label stays on the top border (left) */

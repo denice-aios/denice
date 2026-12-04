@@ -12,235 +12,57 @@
   /* page-only */
   .dg-fit .pg-viewport { height: min(76vh, 820px); }
   .dg-where { font-size: 13px; margin: 8px 0 0; font-variant-numeric: tabular-nums; }
-  .dg-two { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 520px), 1fr)); gap: 24px; align-items: start; }
-  .dg-machine svg { display: block; width: 100%; height: auto; max-width: 640px; }
-  .dg-machine .n rect { fill: Canvas; stroke: CanvasText; stroke-width: 1.2; }
-  .dg-machine .n.final rect.in { fill: none; }
-  .dg-machine .n text { font: 600 13px -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif; fill: CanvasText; }
-  .dg-machine .n svg { fill: none; stroke: CanvasText; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
-  .dg-machine .e path { fill: none; stroke: var(--pg-soft); stroke-width: 1.2; }
-  .dg-machine .e text { font: 11px -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif; fill: var(--pg-soft); }
-  .dg-machine marker path { fill: var(--pg-soft); }
-  .dg-demo { display: flex; flex-direction: column; gap: 16px; }
-  .dg-col288 { width: 288px; max-width: 100%; }
-  .dg-col472 { width: 472px; max-width: 100%; }
-  .dg-stack { display: flex; flex-direction: column; gap: 16px; }
-  .dg-cap { font-size: 12px; color: #a7b5c6; margin: 0 0 4px; }
+  .dg-decide[aria-pressed="true"] { outline: 3px solid var(--pg-pick); outline-offset: 2px; }
+  .dg-comment { width: 100%; max-width: 78ch; min-height: 64px; font: inherit; padding: 8px; border-radius: 8px; border: 1px solid var(--pg-edge); background: Canvas; color: CanvasText; }
   .dg-spec ol > li { margin: 6px 0; }
   .dg-cite { display: block; font-size: 12px; color: var(--pg-soft); }
   .dg-cite::before { content: "Source: "; font-weight: 700; }
   .dg-spec td, .dg-spec th { font-size: 13px; }
-  .dg-open li { margin: 4px 0; }
-  .dg-pair { display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-start; }
-  .dg-pair > .pg-demo { display: flex; flex-direction: column; gap: 8px; padding: 8px; box-sizing: border-box; }   /* the bar and the view pad by 8 */
-  .dg-pair .dg-cap { margin: 8px 0 0; }
-  .dg-decide[aria-pressed="true"] { outline: 3px solid var(--pg-pick); outline-offset: 2px; }
   .dg-logo-cell { width: 72px; background: #0b1220; text-align: center; }
   .dg-logo-cell img { width: 56px; height: 32px; object-fit: contain; display: inline-block; }
-  .dg-comment { width: 100%; max-width: 78ch; min-height: 64px; font: inherit; padding: 8px; border-radius: 8px; border: 1px solid var(--pg-edge); background: Canvas; color: CanvasText; }
 </style>
 </head>
 <body>
 <div class="pg-band">
   <nav class="pg-nav"><b>Denice design</b><a href="style-guide.html">Style guide</a><a href="layouts.html">Layouts</a><a href="display.html">Display</a><a href="components.html">Components</a><a href="conversation/conversation.html">Speech control</a><a href="machine-facts.html">Machine facts</a><a href="diagnostics.html">Diagnostics</a></nav>
   <h1>Diagnostics</h1>
-  <p class="pg-lede">What the Diagnostics display shows and how a diagnostics run is drawn: one card, drawn three ways (Compact, Golden, Full), a row of toggles that picks the cards, and one small state machine every step of a run uses. Drawn in Denice's real window (<code>LayoutShell</code>, through <code>ProposedWindow.showDecided</code>) from the one component library; the new parts are proposed in <code>diagnostics.js</code> and <code>diagnostics.css</code>. The spec is below the drawings, then what is open for Tim.</p>
+  <p class="pg-lede">The OS card and the CPU card, in Diagnostics' three views (Compact, Golden, Full), drawn in Denice's real window (<code>LayoutShell</code>, through <code>ProposedWindow.showDecided</code>) from the one component library. The new parts are proposed in <code>diagnostics.js</code> and <code>diagnostics.css</code>.</p>
+  <div class="pg-quote">"Okay we are doing 2 things setting the style and the first few displays.  The style is how we show in compacted view, how we show in Goldon an how we would show in full (diagnostics fully expanded)."</div>
+  <div class="pg-quote">"I want to have clear crips design for that and how it may look.  DO NOT add A BUNCH of fake detail that will BITE me in the ass later.  GIVE ME ONLY WHAT we can do now and keep it simple.  LESS junk the better.  BUT you should have enough to recomend the "cards" for the OS/CHIP/Etc.   NOTE.  I think showing the an ICON in denice style for each OS would be a cool example of how to highlight it."</div>
+  <div class="pg-quote">Tim: "Have this agent show give me options to swithc.  ALSO... please this time do what I have asked over and over again and remove ALL THE oterh NOISE you are shoiwing in tehre that I have not approved.  IF IT is not the CPU or OS in one of the 3 views ... I'll even let you keep those two panels in Full.  I want it removed as I have not approved it and this is how I get stale BULLSHIT specs from imagined stuff we have not agreed to."</div>
 
-  <h2 id="choose">Decide: the CPU card, Compact and Golden</h2>
-  <div class="pg-quote">Tim: "I'm being asked thw rong quesiton.  WHICH one first is not it IF it's right design for compact and Golden for that panel is.  GIVE me that optoin.  ALSO LOGOS for the CHIP supplier."</div>
-  <p class="pg-small">One CPU card: the OS card's own component (spec 2.7) with processor facts only, from the fact list's "2. Processor". <b>Compact</b> (as the OS card's D): the chip maker's logo, line 1 the chip with the maker as the subscript, line 2 cores, threads and speed. <b>Golden</b> (as the OS card's A): the same, larger, and line 3 the rest: the architecture, how Denice runs, and performance and efficiency cores where the chip has them (none of these three do). A fact that wasn't read is left off the line and named in the tooltip with its missing words. Each machine is drawn twice, 1:1, directly under its OS card: Compact in the 288 right bar, Golden at the Golden Right display's width (472 at 1280 × 800); then both in the window. <span class="pg-sample">Sample</span>Real readings: where each came from is under the decision.</p>
-  <div class="dg-pair" id="cpuPair"></div>
-  <div class="pg-tools" id="cpuTools"></div>
-  <div class="dg-fit" id="cpuFrame"></div>
-  <div class="pg-tools" role="group" aria-label="Your decision" id="cpuDecide"></div>
-  <p><label for="cpuComment" class="pg-small"><b>Comment</b></label><br><textarea id="cpuComment" class="dg-comment" placeholder="What to change, if anything"></textarea></p>
-  <div class="pg-tools"><button type="button" class="pg-btn" id="cpuCopy">Copy my answers</button><span class="pg-small pg-soft" id="cpuSaved" role="status"></span></div>
-  <h3 id="data">Where the values come from</h3>
-  <div class="pg-table-wrap"><table><thead><tr><th>Machine</th><th>OS: read from</th><th>Processor: read from</th><th>Not in the reading (shown with the missing words)</th></tr></thead><tbody id="osSources"></tbody></table></div>
-
-  <h2 id="window">The Diagnostics display</h2>
+  <h2 id="window">The two cards in Denice's window</h2>
   <div class="pg-tools" id="tools"></div>
-  <p class="pg-small"><span class="pg-sample">Sample</span>The machine facts are real readings from Tim's Mac (Dec 3, 2026); Denice's version is the fast build of run 47249040254. The run, its steps, times and results are sample. Press a card toggle, or the run's Start and Stop: they work.</p>
+  <p class="pg-small"><span class="pg-sample">Sample</span>Real readings from three machines (where each came from is below). The OS card is decided; the CPU card is the decision under the window.</p>
   <div class="dg-fit" id="frame"></div>
   <p class="dg-where pg-soft" id="where"></p>
 
-  <h2 id="machine">One step, one state machine</h2>
-  <div class="dg-two">
-    <div class="dg-machine">
-      <div id="diagram"></div>
-      <p class="pg-small pg-soft">Six states. Waiting and Running are on the way; the four with a double border are final: nothing leaves them (statecharts' final state). A run uses the same six; its state comes from its steps (spec 4.5).</p>
-    </div>
-    <div>
-      <div class="pg-table-wrap"><table><thead><tr><th>Kind</th><th>What it does</th><th>Its stage reads</th><th>Passes when</th></tr></thead><tbody id="kinds"></tbody></table></div>
-      <p class="pg-small pg-soft">All three kinds use the same states and the same stage line. Only the work differs.</p>
-    </div>
-  </div>
-
-  <h2 id="marks">The OS card, marks and value states</h2>
-  <div class="dg-two">
-    <div class="pg-demo dn-theme dg-demo" data-dn-theme="dark" id="osDemo"></div>
-    <div class="pg-demo dn-theme dg-demo" data-dn-theme="dark" id="stateDemo"></div>
-  </div>
-
-  <h2 id="research">What the research gave</h2>
-  <p class="pg-small pg-soft">Each row names what a known system does, quoted from its own documentation, and what this design takes or leaves.</p>
-  <div class="pg-table-wrap"><table><thead><tr><th>Source</th><th>What it has</th><th>Taken</th><th>Left out</th></tr></thead><tbody>
-    <tr><td>GitHub Actions: <a href="https://docs.github.com/en/rest/checks/runs">check runs</a>, <a href="https://docs.github.com/en/actions/reference/workflows-and-actions/contexts">step context</a></td>
-      <td>A check run's <code>status</code> says how far it is ("queued, in_progress, completed, waiting, requested, pending"); its <code>conclusion</code> says how it ended ("action_required, cancelled, failure, neutral, success, skipped, stale, timed_out"). A step's outcome: "Possible values are success, failure, cancelled, or skipped."</td>
-      <td>How far and how it ended are separate (Waiting, Running, then one final state). The four step endings become Passed, Failed, Stopped, Skipped.</td>
-      <td>neutral, action_required, stale; the outcome-versus-conclusion split of <code>continue-on-error</code>.</td></tr>
-    <tr><td>Buildkite: <a href="https://buildkite.com/docs/pipelines/configure/defining-steps">job states</a>, <a href="https://buildkite.com/docs/pipelines/configure/step-types/block-step">block step</a></td>
-      <td>26 job states, including internal ones ("reserved, assigned, accepted"). "A block step is used to pause the execution of a build and wait on a team member to unblock it using the web or the API."</td>
-      <td>skipped and canceled as endings.</td>
-      <td>The long list, and blocked: a scripted user interaction is played by the run, not waited on from a person, so it stays Running with a stage.</td></tr>
-    <tr><td>JUnit 5: <a href="https://docs.junit.org/current/api/org.junit.platform.engine/org/junit/platform/engine/TestExecutionResult.Status.html">TestExecutionResult.Status</a></td>
-      <td>SUCCESSFUL, FAILED, and ABORTED: "Indicates that the execution of a test or container was aborted (started but not finished)." Skipped tests are reported apart: they never start.</td>
-      <td>Stopped means started but not finished; Skipped means never started.</td>
-      <td>JUnit XML's split of failure and error: both are Failed, with a reason.</td></tr>
-    <tr><td>TAP 14: <a href="https://testanything.org/tap-version-14-specification.html">specification</a></td>
-      <td>"ok" and "not ok"; SKIP with a reason; "Bail out!": "Any message after these words must be presented by the Harness as the reason why testing must be stopped."</td>
-      <td>Every ending that isn't Passed carries a reason, and the reason is shown.</td>
-      <td>TODO; Bail out (open for Tim: does a run go on after a failure).</td></tr>
-    <tr><td>AWS Step Functions: <a href="https://docs.aws.amazon.com/step-functions/latest/apireference/API_DescribeExecution.html">execution status</a>, <a href="https://docs.aws.amazon.com/step-functions/latest/dg/connect-to-resource.html">callback tasks</a></td>
-      <td>"RUNNING | SUCCEEDED | FAILED | TIMED_OUT | ABORTED | PENDING_REDRIVE". "A task might need to wait for a human approval, integrate with a third party, or call legacy systems." A waiting task that hears nothing in time "fails with a States.Timeout error name."</td>
-      <td>A step waiting on something outside (an email arriving) stays Running; its stage says what it waits on. Running out of time is Failed, with "timed out" as the reason.</td>
-      <td>TIMED_OUT as its own state; PENDING_REDRIVE (no re-running in this version).</td></tr>
-    <tr><td>Temporal: <a href="https://github.com/temporalio/api/blob/master/temporal/api/enums/v1/workflow.proto">PendingActivityState</a>, <a href="https://docs.temporal.io/encyclopedia/detecting-activity-failures">heartbeats</a></td>
-      <td>An activity is SCHEDULED, STARTED or CANCEL_REQUESTED while pending. "Custom progress information can be included in the Heartbeat." "Activity Cancellations are delivered to Activities from the Temporal Service when they Heartbeat."</td>
-      <td>The stage is the step's heartbeat: its latest progress line. Stop is a request the step receives when it next reports a stage; until it stops, it is Running with the stage "Stopping".</td>
-      <td>CANCEL_REQUESTED as its own state; paused states.</td></tr>
-    <tr><td>Statecharts: Harel, "Statecharts: a visual formalism for complex systems" (Science of Computer Programming 8, 1987); W3C <a href="https://www.w3.org/TR/scxml/">SCXML</a></td>
-      <td>"&lt;final&gt; represents a final state of an &lt;scxml&gt; or compound &lt;state&gt; element." Entering a final state raises "the event done.state.<i>id</i>".</td>
-      <td>Final states have no way out; the run is done when every step is in a final state. Final states are drawn with a double border.</td>
-      <td>Nested and parallel states: a step is one flat machine.</td></tr>
-  </tbody></table></div>
-
-  <h2 id="words">Tim's words this follows</h2>
-  <div class="pg-quote">"Okay we are doing 2 things setting the style and the first few displays.  The style is how we show in compacted view, how we show in Goldon an how we would show in full (diagnostics fully expanded)."</div>
-  <div class="pg-quote">"WE have some diagnostic details (I think they are in a couple of categories from a user perspective).  We would want to be able to show them in all 3 views and allow the user to select ones to see."</div>
-  <div class="pg-quote">"part of the diagnostic display needs to support a "dignostics run" which is something we need a visual deisgn for.  THIS will be the execution of a serires of setps.  This alloww a "script" we will need to define how but that's a different problem we are only working on the UI now to control denice for a diagnostics.  ALSO how we record capabilities."</div>
-  <div class="pg-quote">"I want to have clear crips design for that and how it may look.  DO NOT add A BUNCH of fake detail that will BITE me in the ass later.  GIVE ME ONLY WHAT we can do now and keep it simple.  LESS junk the better.  BUT you should have enough to recomend the "cards" for the OS/CHIP/Etc.   NOTE.  I think showing the an ICON in denice style for each OS would be a cool example of how to highlight it."</div>
-  <div class="pg-quote">"I would like to be more basic with the steps.  I want it to go figure out how we should design the system from best practrices and demonstrate it with the first few items."</div>
-  <div class="pg-quote">"THE steping through will be dificult because I don't know what that looks like but we can set some requirements like it must have a reportable stage and and be in one of n number of states in a state machine.  Give me something I can build an universal tool around."</div>
-  <div class="pg-quote">"NOTE also the septs will include some execution of code (we run code to do things... that's the easy one) or also some "user interaction" where an LLM provides a scripted interaction from the user (NOTE that it's an LLM is NOT noted AND NEVER will BE on the GUI), and other ones provide other activiets that could triger things (like a simulated incoming email, etc.)."</div>
+  <h2 id="decide">Decide: the CPU card, Compact and Golden</h2>
+  <div class="pg-quote">Tim: "I'm being asked thw rong quesiton.  WHICH one first is not it IF it's right design for compact and Golden for that panel is.  GIVE me that optoin.  ALSO LOGOS for the CHIP supplier."</div>
+  <p class="pg-small">One CPU card: the OS card's own component (spec 2) with processor facts only, from the fact list's "2. Processor". <b>Compact</b> (as the OS card's D): the chip maker's logo, line 1 the chip with the maker as the subscript, line 2 cores, threads and speed. <b>Golden</b> (as the OS card's A): the same, larger, and line 3 the architecture, how Denice runs, and performance and efficiency cores where the chip has them (none of these three do). A fact that wasn't read is left off the line and named in the tooltip with its missing words. Switch the view and the machine above to see it.</p>
+  <div class="pg-tools" role="group" aria-label="Your decision" id="cpuDecide"></div>
+  <p><label for="cpuComment" class="pg-small"><b>Comment</b></label><br><textarea id="cpuComment" class="dg-comment" placeholder="What to change, if anything"></textarea></p>
+  <div class="pg-tools"><button type="button" class="pg-btn" id="cpuCopy">Copy my answers</button><span class="pg-small pg-soft" id="cpuSaved" role="status"></span></div>
 
   <section class="dg-spec" id="spec">
     <h2>The spec</h2>
-    <p class="pg-small pg-soft">Proposed. Each rule names its source.</p>
-
-    <h3 id="s1">1. The views, and when each is used</h3>
+    <h3 id="s1">1. The views</h3>
     <ol>
-      <li><b>One card, three densities.</b> Compact is one line per card: the icon and the headline. Golden is the headline and the card's key facts. Full is every fact the card has.<span class="dg-cite">Tim: "The style is how we show in compacted view, how we show in Goldon an how we would show in full (diagnostics fully expanded)."</span></li>
-      <li><b>Golden</b> is where Diagnostics opens: the Diagnostics button (or the health dot in the voice row) moves the screen from None to Golden Right with the display entering from the right, showing Diagnostics; pressing the button again returns to None. One column of cards, the display's width (532 at 1440 × 900; 472 at 1280 × 800).<span class="dg-cite">SPEC.md 3.1, decided by Tim 2026-12-03: "Diagnostics opens into Golden Right."; CONVERSATION.md (the voice row): the health dot's "click opens Diagnostics".</span></li>
-      <li><b>Full</b> is Diagnostics expanded to the whole main display: Full mode, the orb in its 96pt rail, the cards in columns at least 352 wide (3 columns at 1440 × 900).<span class="dg-cite">Tim: "how we would show in full (diagnostics fully expanded)"; SPEC.md 3, Full: "96 points in a thin strip".</span></li>
-      <li><b>Compact</b> is a narrow column, drawn here in Compacted Both's right bar, which is 288 wide at a 1440 window (20% of the width, 160 to 320). The page stays in the display. It must read at any width from 160 to 320: the headline is cut with "…".<span class="dg-cite">SPEC.md 3, Compacted Both; JARVIS keeps its Diagnostics tab in its right panel (components.js Icons: "JARVIS RightPanel.tsx Diagnostics tab"). Which pane holds it: Open for Tim, 1.</span></li>
-      <li>The view is one element, moved between these places, never copied; the same cards and the same toggle choice show in all three.<span class="dg-cite">SPEC.md 1, rule 2: "Components are made once and moved, never copied."</span></li>
+      <li><b>Compact:</b> Compacted Both's right bar (288 wide at a 1440 window). The cards at Compact density, one column.<span class="dg-cite">Tim: "The style is how we show in compacted view, how we show in Goldon an how we would show in full (diagnostics fully expanded)."</span></li>
+      <li><b>Golden:</b> Golden Right, Diagnostics in the display. The cards at Golden density, one column.<span class="dg-cite">SPEC.md 3.1, decided by Tim 2026-12-03: Diagnostics opens into Golden Right.</span></li>
+      <li><b>Full:</b> Diagnostics expanded to the whole main display. The same Golden cards, side by side, at least 352 wide each.<span class="dg-cite">Tim: "I'll even let you keep those two panels in Full."</span></li>
     </ol>
-
-    <h3 id="s2">2. The cards and their fields</h3>
+    <h3 id="s2">2. The cards</h3>
     <ol>
-      <li>Six cards, in this order: <b>Diagnostics run</b>, <b>Capabilities</b>, <b>This machine</b>, <b>Graphics and display</b>, <b>Sound</b>, <b>Denice</b>. The two that change when a run happens come first; the four that hold still follow. The fact list's 12 groups are folded into four names a user knows: the machine (OS, chip, memory, the machine itself), what it shows (graphics card and displays), what it hears and plays (speaker and microphone), and Denice itself.<span class="dg-cite">Tim: "WE have some diagnostic details (I think they are in a couple of categories from a user perspective)."; machine-facts.html groups 1 to 8 and 12.</span></li>
-      <li>Left out of the cards in this version: power, storage, locale and rights (fact list groups 9 to 11), the virtual machine group except two yes/no facts, and every moment value (free memory, battery, current clock speed). Nobody asked for them on this screen.<span class="dg-cite">Tim: "GIVE ME ONLY WHAT we can do now and keep it simple.  LESS junk the better."</span></li>
-      <li>Every fact comes from <code>IMachineFacts</code> (or, for Capabilities and the run, from the run). The table below is every field. "Known today": <b>Always</b> = the fact list's "Always known on all three systems"; <b>Read</b> = marked "have" (Denice reads it today); <b>Not yet</b> = a supported call Denice doesn't make yet.<span class="dg-cite">machine-facts.html, "How it's built" (Marks) and "Always known on all three systems".</span></li>
-      <li>A fact with no value shows the Full states: "Doesn't apply on this system", "Not available on this machine" with the reason, "Not known yet" with what it waits on, quiet and gray; "Couldn't read" with the error, in red with the warning mark.<span class="dg-cite">machine-facts.html, "How a missing value shows", Full.</span></li>
-      <li>The machine's serial number, hardware IDs, network addresses, user name and machine name never show.<span class="dg-cite">machine-facts.html, "Left out on purpose".</span></li>
-      <li>This machine's icon is its system's logo, in colour, from the maker's own file (<code>icons/os/</code>): the distro's logo for a common distro, else Tux. Windows publishes no logo file, so the plain display mark stands in for it. Shipping any maker's logo is open (Open for Tim, Logos). How the OS card shows it is 2.7.<span class="dg-cite">Tim: "I want to see the logo of the OS."; "I think showing the an ICON in denice style for each OS would be a cool example of how to highlight it."</span></li>
-      <li><b>The OS card.</b> Its own card, first in the list, above the others; OS facts only, from the fact list's "1. Operating system"; chip, memory and the machine stay on This machine's rows. <b>Compact is D:</b> the maker's logo in colour, 56, at the left; line 1 the OS and major version with the release name as a subscript (macOS 26 <sub>Tahoe</sub>); line 2 the full version (Mac: version and build; Windows: 10.0.build, with .UBR when read; Linux: VERSION; the kernel in the tooltip). 80 tall (JARVIS's <code>.compact-tile</code> 76, on the grid), radius 16, padding 8 12, the two lines (24 and 20) centred beside the logo. A common distro shows its own logo, else Tux. Windows shows the plain display mark (no public logo file; Open for Tim, Logos). <b>Golden is A, "D, larger":</b> the same card grown; the logo 80, gap 16, padding 16; line 1 at the larger size (32), line 2 the full version (24), line 3 the kernel (24, Darwin / NT / Linux and its release); 112 tall; nothing below it. Both are one component (HeadCard) at two densities; the CPU card (decision at the top of this page) is the same component. <b>Decided by Tim, 2026-12-03.</b><span class="dg-cite">Tim: "Now I want to see 3 versions of that in Golden Right (which is the next view for Diag)." Tim: "I chose A." Tim: "Okay it's good have the agent give me 3 different designs for how we would show the OS pain in Compact view.  I want to see the logo of the OS.  It should probably be about the size of a Brain pain or agient pain." Tim: "I want as realistic and conssent as posible. I want larger icons, like C but without the disks and on the left side.  Make the Linux icons either the standar Linux pingquine or the one for the disto if it's one of the commen enough distros for us to have an ico for.  Make the icons in color and use the most recent icon from the manufacturor that has been published for such a purpose (there has to be one). First line like C.  but add in sub script the  OS name. Then give me the full version number of the OS on the next line.  Let me see that one.. Make that D." Tim: "why did it add a 3rd line and put back in stuff I've been trying to cut out because that's the process data not the OS?"</span></li>
+      <li><b>The OS card.</b> First, above the CPU card; OS facts only, from the fact list's "1. Operating system". <b>Compact is D:</b> the maker's logo in colour, 56, at the left; line 1 the OS and major version with the release name as a subscript (macOS 26 <sub>Tahoe</sub>); line 2 the full version (Mac: version and build; Windows: 10.0.build, with .UBR when read; Linux: VERSION; the kernel in the tooltip). 80 tall (JARVIS's <code>.compact-tile</code> 76, on the grid), radius 16, padding 8 12, the two lines (24 and 20) centred beside the logo. A common distro shows its own logo, else Tux. Windows shows the plain display mark (no public logo file; 4. Logos). <b>Golden is A, "D, larger":</b> the same card grown; the logo 80, gap 16, padding 16; line 1 at the larger size (32), line 2 the full version (24), line 3 the kernel (24, Darwin / NT / Linux and its release); 112 tall; nothing below it. Both are one component (HeadCard) at two densities; the CPU card (the decision at the top of this page) is the same component. <b>Decided by Tim, 2026-12-03.</b><span class="dg-cite">Tim: "Now I want to see 3 versions of that in Golden Right (which is the next view for Diag)." Tim: "I chose A." Tim: "Okay it's good have the agent give me 3 different designs for how we would show the OS pain in Compact view.  I want to see the logo of the OS.  It should probably be about the size of a Brain pain or agient pain." Tim: "I want as realistic and conssent as posible. I want larger icons, like C but without the disks and on the left side.  Make the Linux icons either the standar Linux pingquine or the one for the disto if it's one of the commen enough distros for us to have an ico for.  Make the icons in color and use the most recent icon from the manufacturor that has been published for such a purpose (there has to be one). First line like C.  but add in sub script the  OS name. Then give me the full version number of the OS on the next line.  Let me see that one.. Make that D." Tim: "why did it add a 3rd line and put back in stuff I've been trying to cut out because that's the process data not the OS?"</span></li>
+      <li><b>The CPU card.</b> Under decision (above): the same component, processor facts only.<span class="dg-cite">Tim: "IF it's right design for compact and Golden for that panel is.  GIVE me that optoin."</span></li>
+      <li>A fact with no value uses the fact list's words: "Doesn't apply on this system", "Not available on this machine", "Not known yet", "Couldn't read". On these cards it is left off the line and named, with its reason, in the tooltip.<span class="dg-cite">machine-facts.html, "How a missing value shows", Full.</span></li>
     </ol>
-    <div class="pg-table-wrap"><table><thead><tr><th>Card</th><th>Field</th><th>Shown in</th><th>Source</th><th>Known today</th></tr></thead><tbody id="fields"></tbody></table></div>
-
-    <h3 id="s3">3. The card toggles</h3>
-    <ol>
-      <li>One row of toggles at the top of the view, one per card, in card order: <code>IconButton</code> small (24), the card's icon, named by the card's title, pressed while its card shows.<span class="dg-cite">Tim: "We would want to be able to show them in all 3 views and allow the user to select ones to see."; STYLE-GUIDE.md 4: IconButton.</span></li>
-      <li>The choice holds in all three views: it belongs to the one view, not to a density. All six are on at first.<span class="dg-cite">Tim: "We would want to be able to show them in all 3 views"; SPEC.md 1, rule 2.</span></li>
-      <li>Turning a card off hides it; nothing else moves but the cards after it.<span class="dg-cite">VoiceControls' reserved slot rule, Tim: "WE do not want a jerky screen".</span></li>
-    </ol>
-
-    <h3 id="s4">4. The step state machine</h3>
-    <ol>
-      <li><b>States.</b> Waiting, Running, Passed, Failed, Stopped, Skipped. A step is in exactly one.<span class="dg-cite">GitHub Actions step outcome; JUnit 5 Status; Buildkite (skipped, canceled). Tim: "it must have a reportable stage and and be in one of n number of states in a state machine."</span></li>
-      <li><b>Moves.</b> Only these five:<span id="moves"></span><span class="dg-cite">This page's diagram; statecharts.</span></li>
-      <li><b>Final.</b> Passed, Failed, Stopped and Skipped are final: a step never leaves one. A run that starts again makes new steps; it does not move old ones.<span class="dg-cite">SCXML: "&lt;final&gt; represents a final state".</span></li>
-      <li><b>Reason.</b> Failed, Stopped and Skipped always carry a short reason, and it is shown: the error, "Stopped by you while …", "The run was stopped first", "Doesn't apply on this system", "Timed out after …".<span class="dg-cite">TAP 14: SKIP reason and "Bail out!" reason; Step Functions: error and cause.</span></li>
-      <li><b>The run</b> uses the same states, worked out from its steps: Waiting until a step starts; Running while any step runs; then Stopped if any step was stopped, Failed if any failed, otherwise Passed.<span class="dg-cite">GitHub Actions: a job's conclusion follows its steps.</span></li>
-      <li><b>Stage.</b> Every step always has a stage: one short line saying what it is doing now, written for a person ("Delivering a sample email to Denice"). Waiting: "Waiting to start". Running: the latest progress line the step reported. Final: the result or the reason. Only the latest stage is kept; it is not a log. In Compact and Golden a long stage is cut with "…"; Full shows it whole.<span class="dg-cite">Tim: "it must have a reportable stage"; Temporal: "Custom progress information can be included in the Heartbeat."</span></li>
-      <li><b>Kinds.</b> Run code; Scripted user interaction (the run plays the user: it says or types the user's words); Event (something from outside that triggers Denice, such as a simulated incoming email). Each kind uses the same states and the same stage. A step waiting on something outside (an email arriving, Denice taking in words) stays Running and says so in its stage. On screen a scripted user interaction is named only that: nothing says or suggests where its words come from.<span class="dg-cite">Tim: "the septs will include some execution of code ... or also some "user interaction" ... and other ones provide other activiets that could triger things (like a simulated incoming email, etc.)."; Step Functions callback tasks.</span></li>
-      <li><b>What every step reports</b>, so one tool can run any script: its number and name; its kind; its state; its stage; its reason (when Failed, Stopped or Skipped); when it started and ended (local time, 12-hour); the capability it records, if any. How a script is written is not part of this.<span class="dg-cite">Tim: "Give me something I can build an universal tool around."; "we will need to define how but that's a different problem".</span></li>
-    </ol>
-
-    <h3 id="s5">5. The run's controls: Start and Stop</h3>
-    <ol>
-      <li>One button, on the Diagnostics run card's top border (right), integrated like the voice row: <b>Start the run</b> while the run is not running; <b>Stop the run</b> while it runs. In Compact it sits at the end of the card's line. <code>IconButton</code> small; Stop uses the speech control's Stop icon.<span class="dg-cite">STYLE-GUIDE.md 4.1, Integrated; Tim: "we are only working on the UI now to control denice for a diagnostics."</span></li>
-      <li>Start begins the run from step 1. Every step starts Waiting; earlier results on this card are replaced. Steps run one at a time, in order.<span class="dg-cite">GitHub Actions: steps in a job run in order.</span></li>
-      <li><b>Stop</b> asks the running step to stop. Its stage becomes "Stopping" at once; it stays Running until it reaches a point where it can stop, then ends Stopped with its reason. Every Waiting step ends Skipped ("The run was stopped first"). The run ends Stopped. Steps already Passed or Failed keep their results, and their capability results are kept.<span class="dg-cite">Temporal: "Activity Cancellations are delivered to Activities from the Temporal Service when they Heartbeat."; JUnit 5 ABORTED: "started but not finished".</span></li>
-      <li>Every step has a time limit; running past it ends the step Failed with "Timed out after …". The script sets it (the value is open for Tim, 4).<span class="dg-cite">Step Functions: "the task fails with a States.Timeout error name."</span></li>
-    </ol>
-
-    <h3 id="s6">6. Recording capabilities</h3>
-    <ol>
-      <li>A capability is something Denice can do, checked by a step. In this version: Draws on the graphics card, Records the window, Plays a web page's sound: what Denice does today (its GPU window, its <code>--record</code> MP4 recording, its browser audio).<span class="dg-cite">Tim: "ALSO how we record capabilities."; Denice's <code>gui --record</code> command and its frame statistics (Denice.Runtime Program.cs, MacDesktop.cs).</span></li>
-      <li>Each shows one result: <b>Works</b>, <b>Doesn't work</b> with the reason, or <b>Not checked</b>; with when (local time) and which run and step set it.<span class="dg-cite">Tim: "ALSO how we record capabilities."</span></li>
-      <li>Only a step that ends Passed (Works) or Failed (Doesn't work, the step's reason) sets a result. Stopped and Skipped steps change nothing. Only the latest result is kept: no history, no trend.<span class="dg-cite">Tim: "DO NOT add A BUNCH of fake detail that will BITE me in the ass later."</span></li>
-      <li>The Capabilities card shows them in Compact as counts ("1 works · 1 doesn't work · 1 not checked"), in Golden and Full one row each.</li>
-    </ol>
-
-    <h3 id="s7">7. States and empty states</h3>
-    <ol>
-      <li><b>No cards chosen:</b> "No cards chosen. Turn one on above." under the toggles.</li>
-      <li><b>No run yet:</b> the run card shows every step Waiting and "Not started · 4 steps"; Capabilities shows each one Not checked and "Not checked · 3 capabilities".</li>
-      <li><b>A fact not read yet</b> (its part hasn't started): "Not known yet: waits on …", quiet. It fills in the next time the view is drawn.<span class="dg-cite">machine-facts.html: "part facts when that part starts".</span></li>
-      <li><b>A fact that can't be read:</b> "Couldn't read: &lt;the error&gt;", red, with the warning mark. It is the only red fact.<span class="dg-cite">machine-facts.html: "a bug signal that stands out".</span></li>
-      <li>Drawn: before start, mid-run, finished with one failure, and stopped (the picker above the window); every value state and mark under "Marks and value states".</li>
-    </ol>
-
-    <h3 id="s8">8. Sizes (8-point grid, 4 as the half step)</h3>
-    <div class="pg-table-wrap"><table><tbody>
-      <tr><th>View</th><td>padding 8 inside the display's 8 (16 from the frame); toggles to cards 16; cards scroll inside the view</td></tr>
-      <tr><th>Toggles</th><td>IconButton small 24 × 24, icon 15, gap 8</td></tr>
-      <tr><th>Card, Golden and Full</th><td>Panel soft, radius 8; padding 16 top, 12 sides, 12 bottom; 16 between cards (internal ≤ external on both axes)</td></tr>
-      <tr><th>Title pill</th><td>16 tall, centred on the top border, 12 from the left; 11pt text, 600; the integrated pill look</td></tr>
-      <tr><th>Start / Stop pill</th><td>IconButton small 24, centred on the top border, 12 from the right, 4 padding</td></tr>
-      <tr><th>Headline</th><td>24 tall: icon 24, gap 8, 14pt 600</td></tr>
-      <tr><th>Rows</th><td>13pt on a 20 line; 8 under the headline; 4 between facts, 8 between steps; fact label column 128, gap 8; mark and kind icons 16</td></tr>
-      <tr><th>Card, Compact</th><td>one line 32 tall, no box; padding 0 8; icon 16, gap 8; 13pt; 8 between lines</td></tr>
-      <tr><th>Full</th><td>columns at least 352, gap 16</td></tr>
-    </tbody></table></div>
-    <p class="dg-cite">STYLE-GUIDE.md 2 (G1 to G4); components.css tokens; diagnostics.css tokens <code>--dn-dg-*</code>.</p>
-
-    <h3 id="s9">9. Accessibility</h3>
-    <ol>
-      <li>The view is a region named "Diagnostics"; the toggles a group named "Cards"; each card a region named by its title, with the title as a heading (hidden visually in Compact). The list of cards scrolls and takes focus.<span class="dg-cite">SPEC.md 8.</span></li>
-      <li>Focus order is reading order: toggles, then each card in order, its Start or Stop button first. Enter or Space presses a toggle or button.<span class="dg-cite">SPEC.md 8: "Focus order = DOM order".</span></li>
-      <li>Colour is never alone: each state has its own mark shape (empty circle, dot, tick, cross, square, dash) and a name read by screen readers; a missing value says its state in words.<span class="dg-cite">WCAG 1.4.1; SPEC.md 8, Colour alone.</span></li>
-      <li>One polite status message says each step that ends and the run's end ("Run failed. 3 passed, 1 failed."). Stage changes are not announced, as interim words are not.<span class="dg-cite">WCAG 4.1.3; SPEC.md 8: "Interim words are never announced."</span></li>
-      <li>Text meets 4.5:1 on the ground and in the worst case (muted 5.98 and 4.72, error 7.04 and 5.57); the Passed mark meets 3:1 for graphics in both themes.<span class="dg-cite">SPEC.md 8, Contrast; WCAG 1.4.3, 1.4.11.</span></li>
-      <li>Targets are at least 24 × 24. Nothing in the view moves, so reduced motion changes only the display's own entry.<span class="dg-cite">WCAG 2.5.8; SPEC.md 6.</span></li>
-    </ol>
-
-    <h3 id="s10">10. Not in this version</h3>
-    <ol>
-      <li>Writing, choosing or editing scripts; more than one run to choose from.<span class="dg-cite">Tim: "we will need to define how but that's a different problem we are only working on the UI now".</span></li>
-      <li>Export, history, trends, charts, timings per step, step logs or output.<span class="dg-cite">Tim: "LESS junk the better."</span></li>
-      <li>Values that update while shown (free memory, battery, clock speed), and settings for this view.<span class="dg-cite">Tim: "GIVE ME ONLY WHAT we can do now".</span></li>
-      <li>Pausing, re-running one step, running steps side by side, and a run going on by itself.</li>
-      <li>A way to move between Golden, Full and Compact (open for Tim, 2).<span class="dg-cite">SPEC.md 10.1, context switching: "Both will be driven by the user. NOT automatically."</span></li>
-    </ol>
-  </section>
-
-  <h2 id="open">Open for Tim</h2>
-  <ol class="dg-open">
-    <li>Where Compact lives: drawn in Compacted Both's right bar (288 at 1440 wide), where JARVIS keeps Diagnostics. Suggest: yes, the right bar.</li>
-    <li>How the user moves between Golden, Full and Compact is context switching (SPEC.md 10.1). Suggest: one "Expand" IconButton on the Diagnostics run card's border, plus saying it.</li>
-    <li>After a step fails, does the run go on? Suggest: yes (as TAP does), so every capability gets checked; a step that needs an earlier one is Skipped with that reason.</li>
-    <li>The default time limit per step. Suggest: 30 seconds, set per step in the script.</li>
-    <li>A step that doesn't stop after Stop. Suggest: after 10 seconds of "Stopping" it ends Stopped with "Didn't stop in 10 seconds".</li>
-    <li>Do capability results survive a restart? Suggest: yes, the latest result only.</li>
-    <li>Does the card choice survive a restart? Suggest: yes, kept in Settings.</li>
-    <li>Recording a run in the one conversation. Suggest: one border-pill record ("4 steps · 1 failed"), as actions are.</li>
-    <li>A scripted user interaction's words in the conversation. Suggest: shown as your turn, inside the run's record, so it is clear the run said them.</li>
-    <li>machine-facts.html still lists "How a missing value shows" as needing your ruling; this page uses Full, as the brief says. Suggest: record Full there.</li>
-    <li id="logos"><b>Logos.</b> This design page shows each maker's real, current logo, taken only from the maker's own site. Shipping them in Denice needs the maker's permission or licence (Apple, Microsoft, Intel, AMD, Arm, and Qualcomm, whose terms page is gone); Canonical prefers the standard form and Tux needs only the credit. Windows has no public logo file, so the plain display mark stands in for it. Suggest: ask each maker before shipping; until then the shipped card shows the maker's name in words, which every one of them allows.
-<div class="pg-table-wrap"><table><thead><tr><th>Logo</th><th>Maker</th><th>Source</th><th>Version or date</th><th>Usage terms</th></tr></thead><tbody>
+    <h3 id="data">3. Where the sample values come from</h3>
+    <div class="pg-table-wrap"><table><thead><tr><th>Machine</th><th>OS: read from</th><th>Processor: read from</th><th>Not in the reading</th></tr></thead><tbody id="sources"></tbody></table></div>
+    <h3 id="logos">4. Logos</h3>
+    <p class="pg-small">This design page shows each maker's real, current logo, taken only from the maker's own site. Shipping them in Denice needs the maker's permission or licence (Apple, Microsoft, Intel, AMD, Arm, and Qualcomm, whose terms page is gone); Canonical prefers the standard form and Tux needs only the credit. Windows has no public logo file, so the plain display mark stands in for it. Suggest: ask each maker before shipping; until then the shipped card shows the maker's name in words, which every one of them allows.</p>
+    <div class="pg-table-wrap"><table><thead><tr><th>Logo</th><th>Maker</th><th>Source</th><th>Version or date</th><th>Usage terms</th></tr></thead><tbody>
     <tr><td class="dg-logo-cell"><img src="icons/os/apple.svg" alt=""></td><td>Apple</td><td><a href="https://www.apple.com/legal/intellectual-property/guidelinesfor3rdparties.html">Apple's Guidelines for Using Apple Trademarks and Copyrights</a></td><td>apple.com, read Dec 3, 2026</td><td>"Only Apple and its authorized resellers and licensees may use the Apple Logo"; "You may not use the Apple Logo or any other Apple-owned graphic symbol, logo, or icon on or in connection with web sites"; "You may not use an image of a real apple or other variation of the Apple logo for any purpose." Third parties may use the word marks in phrases such as "runs on" or "for". The only published third-party art is the Apple Web Badges, for sites that use or were made with Apple products. The file here is the apple from apple.com’s own page header (its global navigation), its view cropped to the mark and filled #f5f5f7 as on Apple’s dark header; no drawing changed. Kept as <code>icons/os/apple.svg</code>; the Apple silicon CPU card uses the same file.</td></tr>
     <tr><td class="dg-logo-cell pg-soft">none</td><td>Windows</td><td><a href="https://cdn-dynmedia-1.microsoft.com/is/content/microsoftcorp/microsoft/mscle/documents/presentations/Windows_Trademark_Guidelines_2026.pdf">Windows trademark guidelines</a>, linked from <a href="https://www.microsoft.com/en-us/legal/intellectualproperty/trademarks">microsoft.com/trademarks</a></td><td>February 2026</td><td>"A trademark use license is required to: Use any Windows logo, symbol or icon." The same document lets the symbol stand "in small-space executions, such as a list of tech specs ... provided the name "Windows" is in direct proximity to the symbol", but that is inside the licence. Microsoft's page: "Don't use Microsoft's logos, icons, or designs, in any manner" without "a written license or express permission". The guidelines’ "Get the Windows logo" link goes to Microsoft’s internal brand site; microsoft.com, its Windows pages and its press resources offer no Windows logo file. <b>So no Windows logo is shown</b>: the plain display mark stands in.</td></tr>
     <tr><td class="dg-logo-cell"><img src="icons/os/ubuntu-tag.svg" alt=""></td><td>Ubuntu (the 2022 tag: Circle of Friends on orange)</td><td><a href="https://assets.ubuntu.com/v1/ff6a9a38-ubuntu-logo-2022.svg">assets.ubuntu.com/v1/ff6a9a38-ubuntu-logo-2022.svg</a>, shown on <a href="https://design.ubuntu.com/brand/ubuntu-logo">design.ubuntu.com/brand/ubuntu-logo</a>. Kept as <code>icons/os/ubuntu.svg</code>; <code>ubuntu-tag.svg</code> is the same file with its view cropped to the tag (no drawing changed).</td><td>2022 (the file's name)</td><td>Canonical's Intellectual Property Policy (15 July 2015): "It is therefore preferable that the logos should only be used in their standard form"; use of the Trademarks otherwise "with Canonical's permission in writing"; you may "write articles, create websites, blogs or talk about Ubuntu". Canonical's brand files are in a Drive folder that "allows for public access and can be shared with clients, partners, and organizations" (design.ubuntu.com/resources).</td></tr>
@@ -249,11 +71,9 @@
     <tr><td class="dg-logo-cell"><img src="icons/cpu/amd.svg" alt=""></td><td>AMD</td><td><a href="https://www.amd.com/en/legal/trademarks.html">AMD Trademarks</a></td><td>© 2026 page</td><td>Lists "AMD Arrow logo" and "AMD EPYC™" among AMD's marks, with only the attribution format: "(trademark) is a trademark (or registered trademark) of (company name)." It grants no use of the logo. The file here is amd.com’s own header logo, <a href="https://www.amd.com/content/dam/code/images/header/amd-header-logo.svg">amd-header-logo.svg</a> (white). Kept as <code>icons/cpu/amd.svg</code>.</td></tr>
     <tr><td class="dg-logo-cell"><img src="icons/cpu/qualcomm.svg" alt=""></td><td>Qualcomm</td><td><a href="https://www.qualcomm.com/">qualcomm.com</a>, the logo in its own page header (fill as the page draws it, rgb(42, 42, 234)). Kept as <code>icons/cpu/qualcomm.svg</code>. Snapdragon chips show the Qualcomm logo; no Snapdragon file is on qualcomm.com’s pages.</td><td>qualcomm.com, read Dec 3, 2026</td><td>No logo-use policy page found (qualcomm.com/company/legal/trademarks is gone). Its <a href="https://www.qualcomm.com/site/terms-of-use">Terms of Use</a>: downloaded content is "for personal and not commercial use" and may not be used "in such a manner as to suggest any association with Qualcomm products, services, or trademarks".</td></tr>
     <tr><td class="dg-logo-cell"><img src="icons/cpu/arm.svg" alt=""></td><td>Arm</td><td><a href="https://www.arm.com/-/media/global/logos/arm-logo-blue-rgb.svg">arm.com/-/media/global/logos/arm-logo-blue-rgb.svg</a> (the blue version of the logo in arm.com’s own header). Kept as <code>icons/cpu/arm.svg</code>.</td><td>arm.com, read Dec 3, 2026</td><td><a href="https://www.arm.com/company/policies/trademarks/guidelines-trademarks">Arm’s trademark use guidelines</a>: "You may not use any Arm logo or copyright material without written authorization from Arm." "Please contact our trademarks team if you want permission to use the Arm corporate logo or any Arm copyright material."</td></tr>
-  </tbody></table></div></li>
-    <li>The OS card's subscript: read as the release name (Tahoe, Noble Numbat, 2022 for Windows Server), since line 1 already names the OS. Suggest: confirm, or say if you meant the OS name small under the version.</li>
-  </ol>
+  </tbody></table></div>
+  </section>
 </div>
-
 <script src="layout.js"></script>
 <script src="components.js"></script>
 <script src="pages.js"></script>
@@ -262,7 +82,38 @@
 <script>
 (function () {
   'use strict';
-  const { h, Icons, LayoutShell } = DeniceUI, { WindowFrame, Picker } = DesignPages, P = DeniceProposed, D = DeniceDiagnostics;
+  const { h, LayoutShell } = DeniceUI, { WindowFrame, Picker } = DesignPages, P = DeniceProposed, D = DeniceDiagnostics;
+
+  // ── The switch: the view and the machine, one control row ──
+  const W = 1440, H = 900;
+  const VIEWS = {
+    compact: { name: 'Compact', mode: 'compactBoth', diagnostics: 'rightBar', where: 'rightBar' },
+    golden: { name: 'Golden', mode: 'goldenRight', diagnostics: true, where: 'display' },
+    full: { name: 'Full', mode: 'full', diagnostics: true, where: 'display' },
+  };
+  const MACHINES = [['macos', 'Tim\u2019s Mac'], ['windows', 'Windows GPU runner'], ['linux', 'Linux GPU runner']];
+  let view = 'golden', who = 'macos';
+  const tools = document.getElementById('tools');
+  Picker(tools, Object.keys(VIEWS).map((k) => [k, VIEWS[k].name]), view, (v) => { view = v; draw(); }, 'View');
+  Picker(tools, MACHINES, who, (v) => { who = v; draw(); }, 'Machine');
+  const real = h('input', { type: 'checkbox', checked: true });
+  tools.append(h('label', { class: 'pg-check' }, [real, h('span', { text: 'Real size (1:1)' })]));
+  const frame = WindowFrame(document.getElementById('frame'), { width: W, height: H, fit: true });
+  frame.setFit(false);
+  real.addEventListener('change', () => frame.setFit(!real.checked));
+  const win = P.ProposedWindow(frame.stage, VIEWS[view].mode, W, H);
+  const cv = D.CardsView({});
+  const R = (r) => r.width + ' \u00d7 ' + r.height + ' at (' + r.x + ', ' + r.y + ')';
+  function draw() {
+    const V = VIEWS[view];
+    const g = win.showDecided({ mode: V.mode, W, H, state: 'idle', diagnostics: V.diagnostics });
+    D.place(win, cv, V.where);
+    cv.set({ density: view, heads: [D.osHead(D.OS[who]), D.cpuHead(D.CPU[who])] });
+    const mode = LayoutShell.MODES.find((m) => m.id === V.mode).name;
+    document.getElementById('where').textContent = V.name + ': ' + mode + ' at ' + W + ' \u00d7 ' + H + '. The cards are in the ' +
+      (V.where === 'rightBar' ? 'right bar, ' + R(g.rightBar) + '.' : 'display, ' + R(g.display) + '.');
+  }
+  draw();
 
   // ── DECISION: the CPU card, Compact and Golden. One answer, saved in localStorage ('denice-cpu-card-v2'). ──
   const KEY = 'denice-cpu-card-v2';
@@ -272,34 +123,9 @@
   const comment = document.getElementById('cpuComment'), savedEl = document.getElementById('cpuSaved');
   comment.value = ans.comment || '';
   const save = () => { ans.at = new Date().toISOString(); localStorage.setItem(KEY, JSON.stringify(ans)); savedEl.textContent = 'Saved ' + DesignPages.savedWhen(ans.at); };
-  document.getElementById('osSources').innerHTML = [
-    ['Mac', D.OS.macos.source, D.CPU.macos.source, 'Release name: our own table (26 is Tahoe). Performance and efficiency cores: doesn\u2019t apply (one kind of core).'],
-    ['Windows', D.OS.windows.source, D.CPU.windows.source, 'Physical cores: not in the runner\u2019s record (dxdiag\u2019s "4 CPUs" counts threads). The UBR (the fourth part of the version) and the display version (such as 21H2): not in the runner\u2019s record. Brand: the runner is Windows Server, which the fact list\u2019s "10 or 11 from the build" rule doesn\u2019t cover, so the OS\u2019s own caption is used (edition: Datacenter Azure Edition).'],
-    ['Linux', D.OS.linux.source, D.CPU.linux.source, 'Speed: lscpu gives no MHz line in this virtual machine (the fact list: "Often missing in virtual machines"). How Denice runs: not in the runner\u2019s record. Memory: not in the runner\u2019s record.'],
-    ['Linux, Tux fallback', 'The same Linux runner, drawn as if its distro had no logo of its own.', '', ''],
-  ].map((r) => '<tr>' + r.map((x) => '<td>' + DeniceUI.esc(x) + '</td>').join('') + '</tr>').join('');
-  const MACHINES = [['macos', 'Tim\u2019s Mac'], ['windows', 'Windows GPU runner'], ['linux', 'Linux GPU runner']];
-  const stack = (density, cls) => h('div', { class: 'pg-demo dn-theme ' + cls, 'data-dn-theme': 'dark' }, [].concat(...MACHINES.map(([k, who]) => [
-    h('p', { class: 'dg-cap', text: who }), D.HeadCard({ density, head: D.osHead(D.OS[k]) }).el, D.HeadCard({ density, head: D.cpuHead(D.CPU[k]) }).el])));
-  document.getElementById('cpuPair').append(stack('compact', 'dg-col288'), stack('golden', 'dg-col472'));
-  // Both cards in the Golden Right display, at 1280 × 800, with the other cards under them.
-  let cpuWho = 'macos';
-  const cpuReal = h('input', { type: 'checkbox' });
-  const cpuWin = WindowFrame(document.getElementById('cpuFrame'), { width: 1280, height: 800, fit: true });
-  cpuReal.addEventListener('change', () => cpuWin.setFit(!cpuReal.checked));
-  const cw = P.ProposedWindow(cpuWin.stage, 'goldenRight', 1280, 800);
-  cw.showDecided({ mode: 'goldenRight', W: 1280, H: 800, state: 'idle', diagnostics: true });
-  const cOs = D.HeadCard({ density: 'golden' }), cCpu = D.HeadCard({ density: 'golden' }), cView = D.DiagnosticsView({});
-  D.place(cw, cView, 'display');
-  const drawCpu = () => cView.set({ density: 'golden', lead: [cOs.set({ head: D.osHead(D.OS[cpuWho]) }).el, cCpu.set({ head: D.cpuHead(D.CPU[cpuWho]) }).el],
-    shown: ['run', 'capabilities', 'machine', 'graphics', 'sound', 'denice'], cards: D.sample('before', {}) });
-  Picker(document.getElementById('cpuTools'), MACHINES, cpuWho, (v) => { cpuWho = v; drawCpu(); }, 'Machine');
-  document.getElementById('cpuTools').append(h('label', { class: 'pg-check' }, [cpuReal, h('span', { text: 'Real size (1:1)' })]));
-  drawCpu();
-  const decide = document.getElementById('cpuDecide');
   const btns = ANSWERS.map(([id, words]) => h('button', { type: 'button', class: 'pg-btn dg-decide', 'aria-pressed': 'false', text: words,
     onclick: () => { ans.choice = ans.choice === id ? null : id; save(); mark(); } }));
-  decide.append(...btns);
+  document.getElementById('cpuDecide').append(...btns);
   function mark() { btns.forEach((b, i) => b.setAttribute('aria-pressed', String(ans.choice === ANSWERS[i][0]))); }
   mark(); if (ans.at) savedEl.textContent = 'Saved ' + DesignPages.savedWhen(ans.at);
   comment.addEventListener('input', () => { ans.comment = comment.value; save(); });
@@ -309,119 +135,12 @@
     try { await navigator.clipboard.writeText(text); savedEl.textContent = 'Copied'; } catch (e) { savedEl.textContent = 'Copy failed: ' + text; }
   });
 
-  // ── The window: one view, moved between the display (Golden, Full) and the right bar (Compact) ──
-  const W = 1440, H = 900;
-  const VIEWS = {
-    compact: { name: 'Compact', mode: 'compactBoth', diagnostics: 'rightBar', where: 'rightBar' },
-    golden: { name: 'Golden', mode: 'goldenRight', diagnostics: true, where: 'display' },
-    full: { name: 'Full', mode: 'full', diagnostics: true, where: 'display' },
-  };
-  let view = 'golden', moment = 'before', shown = ['run', 'capabilities', 'machine', 'graphics', 'sound', 'denice'];
-  const tools = document.getElementById('tools');
-  const viewPick = Picker(tools, Object.keys(VIEWS).map((k) => [k, VIEWS[k].name]), view, (v) => { view = v; draw(); }, 'View');
-  const momentPick = Picker(tools, Object.keys(D.MOMENTS).map((k) => [k, D.MOMENTS[k].name]), moment, (v) => { moment = v; draw(); }, 'Run');
-  const real = h('input', { type: 'checkbox' });
-  tools.append(h('label', { class: 'pg-check' }, [real, h('span', { text: 'Real size (1:1)' })]));
-  const frame = WindowFrame(document.getElementById('frame'), { width: W, height: H, fit: true });
-  real.addEventListener('change', () => frame.setFit(!real.checked));
-  const win = P.ProposedWindow(frame.stage, VIEWS[view].mode, W, H);
-  const setMoment = (m) => { moment = m; momentPick.set(m); draw(); };
-  const osCard = D.HeadCard({ head: D.osHead(D.OS.macos) }), cpuCard = D.HeadCard({ head: D.cpuHead(D.CPU.macos) });
-  const dv = D.DiagnosticsView({ onToggle: (id) => { shown = shown.includes(id) ? shown.filter((x) => x !== id) : shown.concat(id); draw(); } });
-  const R = (r) => r.width + ' × ' + r.height + ' at (' + r.x + ', ' + r.y + ')';
-  function draw() {
-    const V = VIEWS[view];
-    const g = win.showDecided({ mode: V.mode, W, H, state: 'idle', diagnostics: V.diagnostics });
-    D.place(win, dv, V.where);
-    const hd = view === 'compact' ? 'compact' : 'golden';
-    osCard.set({ density: hd }); cpuCard.set({ density: hd });
-    dv.set({ lead: [osCard.el, cpuCard.el], density: view, shown, cards: D.sample(moment, { onStart: () => setMoment('mid'), onStop: () => setMoment('stopped') }), status: D.MOMENTS[moment].said });
-    const mode = LayoutShell.MODES.find((m) => m.id === V.mode).name;
-    document.getElementById('where').textContent = V.name + ': ' + mode + ' at ' + W + ' × ' + H + '. Diagnostics is in the ' +
-      (V.where === 'rightBar' ? 'right bar, ' + R(g.rightBar) + '; the page stays in the display.' : 'display, ' + R(g.display) + '.');
-  }
-  draw();
-
-  // ── The state machine, drawn from D.STEP_STATES and D.TRANSITIONS (the one table) ──
-  const POS = { waiting: [16, 120], running: [248, 120], passed: [528, 24], failed: [528, 120], stopped: [528, 216], skipped: [336, 264] };
-  const NW = 136, NH = 40;
-  const node = (s) => {
-    const [x, y] = POS[s.id];
-    const icon = Icons.stepState(s.id).replace('<svg ', '<svg x="' + (x + 12) + '" y="' + (y + 12) + '" width="16" height="16" ');
-    return '<g class="n' + (s.final ? ' final' : '') + '"><rect x="' + x + '" y="' + y + '" width="' + NW + '" height="' + NH + '" rx="8"/>' +
-      (s.final ? '<rect class="in" x="' + (x + 3) + '" y="' + (y + 3) + '" width="' + (NW - 6) + '" height="' + (NH - 6) + '" rx="6"/>' : '') + icon +
-      '<text x="' + (x + 36) + '" y="' + (y + 25) + '">' + s.word + '</text></g>';
-  };
-  const edge = ([a, b, when]) => {
-    const [ax, ay] = POS[a], [bx, by] = POS[b];
-    let x1, y1, x2, y2;
-    if (by > ay + NH) { x1 = ax + NW / 2; y1 = ay + NH; x2 = bx; y2 = by + NH / 2; }      // down to Skipped
-    else { x1 = ax + NW; y1 = ay + NH / 2; x2 = bx - 2; y2 = by + NH / 2; }
-    const d = by > ay + NH ? 'M' + x1 + ' ' + y1 + ' V' + y2 + ' H' + x2 : 'M' + x1 + ' ' + y1 + ' C' + (x1 + 40) + ' ' + y1 + ' ' + (x2 - 40) + ' ' + y2 + ' ' + x2 + ' ' + y2;
-    const short = { 'waiting-running': 'reaches it', 'waiting-skipped': 'stopped first, or doesn’t apply', 'running-passed': 'check holds',
-      'running-failed': 'fails, or times out', 'running-stopped': 'Stop pressed' }[a + '-' + b];
-    const down = by > ay + NH, lx = down ? x1 + 8 : x2 - 8, ly = y2 - 8;
-    return '<g class="e"><title>' + when + '</title><path d="' + d + '" marker-end="url(#dg-arrow)"/><text x="' + lx + '" y="' + ly + '"' + (down ? '' : ' text-anchor="end"') + '>' + short + '</text></g>';
-  };
-  document.getElementById('diagram').innerHTML = '<svg viewBox="0 0 680 320" role="img" aria-label="Step states: Waiting goes to Running or Skipped; Running goes to Passed, Failed or Stopped. Passed, Failed, Stopped and Skipped are final.">' +
-    '<defs><marker id="dg-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" orient="auto"><path d="M0 0L8 4L0 8z"/></marker></defs>' +
-    D.TRANSITIONS.map(edge).join('') + D.STEP_STATES.map(node).join('') + '</svg>';
-  document.getElementById('moves').innerHTML = '<ul>' + D.TRANSITIONS.map(([a, b, w]) => '<li>' + D.stateOf(a).word + ' → ' + D.stateOf(b).word + ': ' + w + '.</li>').join('') + '</ul>';
-  document.getElementById('kinds').innerHTML = Object.values(D.KINDS).map((k) => '<tr><td><b>' + k.word + '</b></td><td>' + k.does + '</td><td>' + k.stage + '</td><td>' + k.passes + '</td></tr>').join('');
-
-  // ── Marks and value states: the same DiagnosticsCard, drawn standalone ──
-  const cap = (t) => h('p', { class: 'dg-cap', text: t });
-  const osDemo = document.getElementById('osDemo');
-  // The decided OS card (spec 2.7), on each system and the Tux fallback: Compact (D) in 288, Golden (A) in 472.
-  const systems = Object.values(D.OS).concat(D.TUX);
-  osDemo.append(cap('The OS card in Compact (D), on each system and the Tux fallback. Real readings: see "Where the values come from".'),
-    h('div', { class: 'dg-col288 dg-stack' }, systems.map((o) => D.HeadCard({ head: D.osHead(o) }).el)),
-    cap('The OS card in Golden (A), at the Golden display\u2019s width (472 at 1280 \u00d7 800).'),
-    h('div', { class: 'dg-col472 dg-stack' }, systems.map((o) => D.HeadCard({ density: 'golden', head: D.osHead(o) }).el)));
-  const stateDemo = document.getElementById('stateDemo');
-  stateDemo.append(cap('A fact’s value states (Full). Sample.'), D.DiagnosticsCard({ title: 'Value states', icon: Icons.display(), headline: 'One fact, each state', density: 'full', rows: [
-    { label: 'Value', value: 'Intel Core i9-9980HK' },
-    { label: 'Doesn’t apply', missing: { state: 'na', reason: 'CoreAudio is part of macOS' } },
-    { label: 'Not available', missing: { state: 'unavailable', reason: 'Linux reports only the memory it can use; the hardware table needs root' } },
-    { label: 'Not known yet', missing: { state: 'wait', reason: 'waits on Denice opening its window' } },
-    { label: 'Couldn’t read', missing: { state: 'err', reason: 'kern.osversion returned no value' } },
-  ] }).el);
-  stateDemo.append(cap('Every step state, and the three kinds (Full). Sample.'), D.DiagnosticsCard({ title: 'Step states', icon: Icons.run(), headline: 'Six states, three kinds', layout: 'item', density: 'full',
-    rows: D.STEP_STATES.map((s, i) => ({ mark: s.id, name: s.word, kind: ['code', 'user', 'event'][i % 3], sub: s.means })) }).el);
-
-  // ── The fields table, from the same sample cards (one source) ──
-  const SRC = {   // card field -> [IMachineFacts group: fact, known today]
-    'This machine|Headline': ['1. Operating system: Brand, Version number, Release name', 'Always (version); Not yet (release name, our own table)'],
-    'This machine|Chip': ['2. Processor: Chip', 'Always'], 'This machine|Memory': ['3. Memory: Installed', 'Always'],
-    'This machine|Machine': ['4. Machine and firmware: the machine’s name and its ID', 'Read (ID); Not yet (name)'],
-    'This machine|Build': ['1: Build', 'Not yet'], 'This machine|Kernel': ['1: Kernel', 'Not yet'], 'This machine|Architecture': ['2: Machine architecture', 'Always'],
-    'This machine|Denice runs as': ['2: Denice’s architecture', 'Read'], 'This machine|Cores': ['2: Physical cores', 'Not yet'],
-    'This machine|Threads': ['2: Logical threads', 'Not yet'], 'This machine|Performance cores': ['2: Performance / efficiency cores', 'Not yet'], 'This machine|Clock speed': ['2: Base speed (Intel Mac: hw.cpufrequency)', 'Not yet'],
-    'This machine|Virtual machine': ['5: Running in a virtual machine', 'Not yet'], 'This machine|Running emulated': ['5: Denice running emulated', 'Not yet'],
-    'Graphics and display|Headline': ['6: the cards list; 7: Count', 'Not yet'], 'Graphics and display|Graphics cards': ['6. Graphics cards: Name', 'Read'], 'Graphics and display|In use by Denice': ['6: the one marked "in use by Denice"', 'Read'],
-    'Graphics and display|Main display': ['7. Displays: Name, main display, Pixels', 'Not yet'], 'Graphics and display|Scale': ['7: Scale', 'Read (macOS, for Denice\u2019s window)'],
-    'Graphics and display|Refresh rate': ['7: Refresh rate', 'Not yet'], 'Graphics and display|HDR': ['7: HDR', 'Not yet'],
-    'Graphics and display|Graphics level': ['6: Graphics API level', 'Not yet'],
-    'Graphics and display|Video memory': ['6: Video memory', 'Not yet'],
-    'Sound|Headline': ['8. Audio: Device name (default output, default input)', 'Not yet'], 'Sound|Speaker': ['8: Device name, default output', 'Not yet'],
-    'Sound|Speaker format': ['8: Sample rate, channels', 'Read (Windows, Linux); Not yet (macOS)'], 'Sound|Microphone': ['8: Device name, default input', 'Not yet'],
-    'Sound|Microphone format': ['8: Sample rate, channels', 'Not yet'], 'Sound|Sound server': ['8: Sound server', 'Not yet'],
-    'Denice|Headline': ['12. Denice itself: Version, channel', 'Always'], 'Denice|Version': ['12: Version', 'Always'], 'Denice|Channel': ['12: Channel', 'Always'],
-    'Denice|Started through': ['12: Started through the loader and host, loader version', 'Always'], 'Denice|.NET': ['12: .NET version', 'Always'],
-    'Denice|Browser': ['12: Browser (CEF / Chromium) version', 'Always'], 'Denice|Runtime ID': ['12: Runtime ID', 'Read'], 'Denice|Encoder': ['12: Encoder name', 'Read'],
-  };
-  const rows = [];
-  for (const c of D.sample('failed')) {
-    if (c.layout === 'item') {
-      rows.push([c.title, c.id === 'run' ? 'One row per step: state mark, number and name, kind, stage' : 'One row per capability: result mark, name, result with reason, when, run and step',
-        'Compact (headline only), Golden, Full', 'the run (spec 4 and 6)', 'Today: none (no runs yet)']);
-      continue;
-    }
-    const s = (k) => SRC[c.title + '|' + k] || ['', ''];
-    rows.push([c.title, 'Headline (' + c.headline + ')', 'Compact, Golden, Full'].concat(s('Headline')));
-    for (const r of c.rows) rows.push([c.title, r.label, r.golden ? 'Golden, Full' : 'Full'].concat(s(r.label)));
-  }
-  document.getElementById('fields').innerHTML = rows.map((r) => '<tr>' + r.map((x) => '<td>' + x + '</td>').join('') + '</tr>').join('');
+  // ── Where the sample values come from ──
+  document.getElementById('sources').innerHTML = [
+    ['Mac', D.OS.macos.source, D.CPU.macos.source, 'Release name: our own table (26 is Tahoe). Performance and efficiency cores: doesn\u2019t apply (one kind of core).'],
+    ['Windows', D.OS.windows.source, D.CPU.windows.source, 'Physical cores: not in the runner\u2019s record (dxdiag\u2019s "4 CPUs" counts threads). The UBR (the fourth part of the version) and the display version (such as 21H2): not in the runner\u2019s record. Brand: the runner is Windows Server, which the fact list\u2019s "10 or 11 from the build" rule doesn\u2019t cover, so the OS\u2019s own caption is used (edition: Datacenter Azure Edition).'],
+    ['Linux', D.OS.linux.source, D.CPU.linux.source, 'Speed: lscpu gives no MHz line in this virtual machine (the fact list: "Often missing in virtual machines"). How Denice runs: not in the runner\u2019s record.'],
+  ].map((r) => '<tr>' + r.map((x) => '<td>' + DeniceUI.esc(x) + '</td>').join('') + '</tr>').join('');
 })();
 </script>
 </body>

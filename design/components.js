@@ -73,25 +73,8 @@
         (hearing === 'starting' ? ' stroke-dasharray="1.6 1.4"' : '') + '/></g>' +
         (hearing === 'muted' || hearing === 'off' ? '<line x1="9" y1="18.5" x2="15.5" y2="24" stroke-width="2.2"/>' : ''), '0 0 24 25');
     },
-    // ── Diagnostics (proposed: diagnostics.html). Same line weight and accent as the set above. ──
+    // ── Diagnostics (proposed: diagnostics.html). The plain display mark: stands in where a maker publishes no logo file. ──
     display: () => svg('<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>'),
-    denice: () => svg('<circle cx="12" cy="12" r="8"/><path d="M8.5 10.5a4 4 0 0 1 3.5-3.5"/>'),
-    capabilities: () => svg('<path d="M4 7.5l2 2 3.5-3.5M4 15.5l2 2 3.5-3.5"/><path d="M13 8h7M13 16h7"/>'),
-    run: () => svg('<g fill="currentColor" stroke="none"><circle cx="5" cy="6" r="1.5"/><circle cx="5" cy="12" r="1.5"/><circle cx="5" cy="18" r="1.5"/></g><path d="M9 6h11M9 12h11M9 18h11"/>'),
-    start: () => svg('<path d="M8 5.5v13l10.5-6.5z" fill="currentColor" stroke="none"/>'),
-    // Step kinds: run code, a scripted user interaction, an event from outside
-    stepCode: () => svg('<path d="M9 7l-5 5 5 5M15 7l5 5-5 5"/>'),
-    stepUser: () => svg('<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>'),
-    stepEvent: () => svg('<path d="M13 3L5 13.5h6L10 21l8-10.5h-6z"/>'),
-    // A step's state (and a capability's result): one circle, one inner mark per state, so colour is never the only sign
-    stepState: (state) => svg('<circle cx="12" cy="12" r="8"/>' + ({
-      waiting: '',
-      running: '<circle cx="12" cy="12" r="3.5" fill="currentColor" stroke="none"/>',
-      passed: '<path d="M8 12.5l2.7 2.7L16 9.5"/>',
-      failed: '<path d="M9 9l6 6M15 9l-6 6"/>',
-      stopped: '<rect x="9.5" y="9.5" width="5" height="5" rx=".5" fill="currentColor" stroke="none"/>',
-      skipped: '<path d="M8.5 12h7"/>',
-    }[state] || '')),
   };
 
   // ─────────────────────────── IconButton ───────────────────────────

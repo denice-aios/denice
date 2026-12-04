@@ -1,83 +1,14 @@
-/* PROPOSED: the Diagnostics view's stylesheet (diagnostics.js). Moves into components.css when Tim says yes, as the
-   speech control's did. Every number is a token or on the 8-point grid (4 as the half step; STYLE-GUIDE.md 2). The
-   card's title and Start/Stop button use the one integrated pill look (conversation/conversation.css, STYLE-GUIDE.md 4.1). */
+/* PROPOSED: the Diagnostics cards' stylesheet (diagnostics.js): the OS card and the CPU card. Moves into components.css
+   when Tim says yes, as the speech control's did. Every number is a token or on the 8-point grid (4 as the half step). */
 
-/* ── Tokens ── */
-:root {
-  --dn-dg-line: 32px;       /* a compact card: one line */
-  --dn-dg-label: 128px;     /* the label column of a fact */
-  --dn-dg-col: 352px;       /* the narrowest card column in Full */
-  --dn-dg-pill: 16px;       /* the title pill on the card's top border */
-}
-.dn-theme, .dn-theme[data-dn-theme="dark"] { --dn-dg-ok: #4ade80; }   /* the Passed / Works mark only: 11.18:1 on the ground, 8.83:1 worst case */
-.dn-theme[data-dn-theme="light"] { --dn-dg-ok: #15803d; }              /* 4.67:1 on the ground, 3.9:1 worst case: a mark (WCAG 1.4.11 asks 3:1) */
-
-/* ── DiagnosticsView ── */
-.dn-dg-view { position: absolute; inset: 0; display: flex; flex-direction: column; gap: var(--dn-space-4); padding: var(--dn-space-2);
-  font-family: var(--dn-font); color: var(--dn-text); }
-.dn-dg-toggles { flex: none; display: flex; flex-wrap: wrap; gap: var(--dn-space-2); }
-.dn-dg-cards { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: var(--dn-space-4);
-  padding-top: var(--dn-space-2); border-radius: var(--dn-radius-m); }
-.dn-dg-view[data-density="compact"] .dn-dg-cards { gap: var(--dn-space-2); padding-top: 0; }
-.dn-dg-view[data-density="full"] .dn-dg-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(var(--dn-dg-col), 1fr));
-  align-content: start; align-items: start; }
-.dn-dg-empty { margin: 0; font-size: var(--dn-text-m); line-height: 20px; color: var(--dn-muted); }
+/* ── CardsView: the cards in the place the window gives Diagnostics; 8 around and between (16 in the display) ── */
+.dn-dg-view { position: absolute; inset: 0; overflow-y: auto; display: flex; flex-direction: column; gap: var(--dn-space-2);
+  padding: var(--dn-space-2); font-family: var(--dn-font); color: var(--dn-text); }
+.dn-dg-view[data-density="golden"] { gap: var(--dn-space-4); }
+/* Full: the Golden cards side by side, at least 352 wide each */
+.dn-dg-view[data-density="full"] { display: grid; grid-template-columns: repeat(auto-fill, minmax(352px, 1fr)); gap: var(--dn-space-4); align-content: start; }
 /* In the right bar the view replaces the bar's design-pages note */
 .dn-panel:has(> .dn-dg-view) > .dn-rightbar-note { display: none; }
-
-/* ── DiagnosticsCard ── */
-.dn-dg-card { position: relative; flex: none; min-width: 0; border-radius: var(--dn-radius-m);
-  padding: var(--dn-space-4) var(--dn-space-3) var(--dn-space-3); }
-.dn-dg-card[data-density="compact"] { height: var(--dn-dg-line); padding: 0 var(--dn-space-2); display: flex; align-items: center; gap: var(--dn-space-2); }
-/* Title: on the top border, left (integrated) */
-.dn-dg-title { position: absolute; top: calc(var(--dn-dg-pill) / -2); left: var(--dn-space-3); height: var(--dn-dg-pill); margin: 0;
-  padding: 0 var(--dn-space-2); display: inline-flex; align-items: center; white-space: nowrap;
-  font-size: var(--dn-text-s); line-height: 12px; font-weight: 600; color: var(--dn-secondary); }
-/* Start / Stop: on the top border, right (integrated); in Compact, at the end of the line */
-.dn-dg-action { position: absolute; top: calc(var(--dn-size-small) / -2); right: var(--dn-space-3); padding: 0 var(--dn-space-1); display: flex; }
-.dn-dg-card[data-density="compact"] .dn-dg-action { position: static; padding: 0; flex: none; }
-.dn-dg-action[hidden] { display: none; }
-/* Headline: the icon and one line. Compact is exactly this line. */
-.dn-dg-headline { display: flex; align-items: center; gap: var(--dn-space-2); min-width: 0; margin: 0;
-  font-size: var(--dn-text-l); line-height: 24px; font-weight: 600; }
-.dn-dg-card[data-density="compact"] .dn-dg-headline { flex: 1; font-size: var(--dn-text-m); line-height: 16px; font-weight: 500; }
-.dn-dg-headtext { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.dn-dg-icon { flex: none; display: flex; width: 24px; height: 24px; color: var(--dn-accent); }
-.dn-dg-card[data-density="compact"] .dn-dg-icon { width: 16px; height: 16px; }
-/* A maker's logo file as a card icon or a toggle's icon (the This machine card): fitted, never stretched. */
-.dn-dg-icon img { width: 100%; height: 100%; display: block; object-fit: contain; }
-.dn-dg-toggles .dn-iconbutton img { width: 16px; height: 16px; display: block; object-fit: contain; }
-.dn-dg-icon svg, .dn-dg-mark svg, .dn-dg-kind-icon svg, .dn-dg-warn svg { width: 100%; height: 100%; display: block; fill: none; stroke: currentColor;
-  stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
-
-/* ── Rows ── */
-.dn-dg-rows { margin: var(--dn-space-2) 0 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: var(--dn-space-1);
-  font-size: var(--dn-text-m); line-height: 20px; }
-.dn-dg-rows[data-layout="item"] { gap: var(--dn-space-2); }
-.dn-dg-rows[hidden] { display: none; }
-/* pair: a fact's label and value */
-.dn-dg-row[data-layout="pair"] { display: grid; grid-template-columns: var(--dn-dg-label) minmax(0, 1fr); column-gap: var(--dn-space-2); }
-.dn-dg-label { color: var(--dn-secondary); }
-.dn-dg-value { min-width: 0; display: flex; gap: var(--dn-space-1); overflow-wrap: anywhere; }
-.dn-dg-row[data-tone="quiet"] .dn-dg-value { color: var(--dn-muted); }
-.dn-dg-row[data-tone="bad"] .dn-dg-value { color: var(--dn-error); font-weight: 600; }
-.dn-dg-warn { flex: none; width: 16px; height: 16px; margin-top: 2px; }
-/* item: a step or a capability: mark, name, kind; the stage or result on the line under */
-.dn-dg-row[data-layout="item"] { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; column-gap: var(--dn-space-2); }
-.dn-dg-mark { width: 16px; height: 16px; margin-top: 2px; color: var(--dn-muted); }
-.dn-dg-row[data-mark="running"] .dn-dg-mark { color: var(--dn-accent); }
-.dn-dg-row[data-mark="passed"] .dn-dg-mark { color: var(--dn-dg-ok); }
-.dn-dg-row[data-mark="failed"] .dn-dg-mark, .dn-dg-row[data-mark="failed"] .dn-dg-sub { color: var(--dn-error); }
-.dn-dg-row[data-mark="running"] .dn-dg-name { font-weight: 600; }
-.dn-dg-name { min-width: 0; }
-.dn-dg-kind { display: inline-flex; align-items: center; gap: var(--dn-space-1); color: var(--dn-muted); font-size: var(--dn-text-s); line-height: 20px; }
-.dn-dg-kind-icon { width: 16px; height: 16px; display: flex; }
-.dn-dg-sub { grid-column: 2 / -1; min-width: 0; color: var(--dn-secondary); overflow-wrap: anywhere; }
-.dn-dg-row[data-mark="waiting"] .dn-dg-sub, .dn-dg-row[data-mark="skipped"] .dn-dg-sub { color: var(--dn-muted); }
-/* Golden: one line per value; the whole text is in Full (and in the tooltip) */
-.dn-dg-card[data-density="golden"] .dn-dg-value > span:last-child, .dn-dg-card[data-density="golden"] .dn-dg-sub,
-.dn-dg-card[data-density="golden"] .dn-dg-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.dn-dg-card[data-density="golden"] .dn-dg-value > span:last-child { min-width: 0; }
 
 /* ── HeadCard: the OS card and the CPU card (one component) ──
    Compact (the OS card's D, decided by Tim 2026-12-03): JARVIS .compact-tile on the 8-point grid, 76 -> 80 tall,
