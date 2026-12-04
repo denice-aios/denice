@@ -336,7 +336,8 @@ html:has(.pg-doc), html:has(.pg-doc) body { overflow-x: clip; }   /* clip, not h
 .pg-side-toc a { display: block; min-height: 32px; padding: var(--dn-space-1) var(--dn-space-2); border-radius: var(--dn-radius-m); text-decoration: none; line-height: 24px; }
 .pg-side-toc li[data-depth="0"] > a { font-weight: 600; color: CanvasText; }
 .pg-doc-side:not([data-filtering]) li[data-depth="0"]:not(.pg-on) > .pg-side-toc { display: none; }   /* only the shown part's pieces */
-.pg-band:has(.pg-doc) { padding-bottom: var(--dn-space-4); }
+.pg-band:has(.pg-doc) { padding-top: var(--dn-space-4); padding-bottom: var(--dn-space-4); }
+.pg-band:has(.pg-doc) > .pg-nav { margin-bottom: var(--dn-space-4); }
 .pg-side-toc a:hover { background: var(--pg-chip); }
 .pg-side-toc a[aria-current] { background: color-mix(in srgb, var(--pg-pick) 16%, Canvas); color: CanvasText; font-weight: 700; }
 .pg-side-toc a:focus-visible { outline: 2px solid var(--pg-pick); outline-offset: -2px; }
@@ -375,3 +376,34 @@ html:has(.pg-doc), html:has(.pg-doc) body { overflow-x: clip; }   /* clip, not h
 .pg-cards > li { counter-increment: card; margin: 0; padding: var(--dn-space-2) var(--dn-space-3); border: 1px solid var(--pg-edge); border-radius: var(--dn-radius-m);
   font-size: 15px; line-height: 24px; max-width: none; }
 .pg-cards > li::before { content: counter(card) ". "; font-weight: 700; color: var(--pg-soft); }
+
+/* Data behind a disclosure: the view shows the visual; the full list is one press away (any page). */
+.pg-data { margin: var(--dn-space-2) 0; }
+.pg-data > summary { display: inline-flex; align-items: center; min-height: 32px; cursor: pointer; color: var(--pg-pick); font-weight: 600; font-size: 15px; }
+.pg-data > summary:focus-visible { outline: 2px solid var(--pg-pick); outline-offset: 2px; border-radius: 4px; }
+.pg-data[open] > summary { margin-bottom: var(--dn-space-2); }
+.pg-data > p { margin: 0 0 var(--dn-space-2); }
+
+/* ── The style guide's own visuals ── */
+.sg-swatches { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 200px), 1fr)); gap: var(--dn-space-2) var(--dn-space-4); margin: var(--dn-space-2) 0; }
+.sg-sw { display: grid; grid-template-columns: 48px minmax(0, 1fr); grid-template-rows: auto auto; column-gap: var(--dn-space-2); align-items: center;
+  font-size: 14px; line-height: 20px; }
+.sg-sw > :first-child { grid-row: 1 / 3; }
+.sg-sw .pg-soft { font-size: 13px; line-height: 16px; }
+.sg-sw-chip { display: block; width: 48px; height: 40px; border-radius: var(--dn-radius-m); border: 1px solid var(--pg-edge); }
+.sg-type-samples { display: flex; flex-direction: column; gap: var(--dn-space-2); margin: var(--dn-space-2) 0; }
+.sg-type-row { display: grid; grid-template-columns: 176px 240px minmax(0, 1fr); gap: var(--dn-space-4); align-items: baseline; }
+.sg-comps { list-style: none; padding: 0; margin: var(--dn-space-2) 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 232px), 1fr)); gap: var(--dn-space-2); }
+.sg-comp { padding: var(--dn-space-2) var(--dn-space-3); border: 1px solid var(--pg-edge); border-radius: var(--dn-radius-m); font-size: 14px; line-height: 20px; max-width: none; }
+.sg-comp h4 { margin: 0; font-size: 15px; }
+.sg-comp p { margin: 0; }
+.sg-comp .pg-data { margin: var(--dn-space-1) 0 0; }
+.sg-comp .pg-data > summary { min-height: 24px; font-size: 14px; }
+.sg-rulings-list { list-style: none; padding: 0; margin: var(--dn-space-2) 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 400px), 1fr)); gap: 0 var(--dn-space-6); }
+.sg-rulings-list li { border-bottom: 1px solid var(--pg-edge); max-width: none; }
+.sg-rulings-list .pg-data { margin: 0; }
+.sg-rulings-list .pg-data > summary { display: list-item; min-height: 40px; padding: var(--dn-space-2) 0; color: CanvasText; font-weight: 600; line-height: 24px; }
+.sg-open .pg-data { margin: 0; }
+.sg-open > li::before { content: none; }
+.sg-open .pg-data > summary { display: list-item; color: CanvasText; }
+.sg-open .pg-data > summary b::before { content: counter(card) ". "; color: var(--pg-soft); }
