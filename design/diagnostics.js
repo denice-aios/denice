@@ -16,7 +16,7 @@
   const UI = window.DeniceUI;
   const { h, Icons } = UI;
 
-  /** The words for a fact with no value (machine-facts.html, "How a missing value shows", Full). */
+  /** The words for a fact with no value (machine-facts.html, "How a missing value shows"). */
   const MISSING = {
     na: { word: 'Doesn’t apply on this system', tone: 'quiet' },
     unavailable: { word: 'Not available on this machine', tone: 'quiet' },

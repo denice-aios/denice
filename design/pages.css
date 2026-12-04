@@ -153,11 +153,22 @@ th { font-weight: 600; }
 .dg-states { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-size: 13px; margin: 0; }
 .dg-states b { padding: 0 8px; line-height: 24px; border: 1px solid var(--pg-edge); border-radius: 999px; font-weight: 600; }
 .dg-states b[data-on="true"] { outline: 2px solid var(--pg-pick); outline-offset: 2px; }
-/* Machine facts */
-.pg-facts td:first-child { font-weight: 600; white-space: nowrap; }
-.pg-yes { color: #15803d; font-weight: 700; }
-.pg-gap { color: #b45309; font-weight: 700; }
-.pg-na { opacity: .6; }
+/* Machine facts: one table per group, the same four columns (Fact, macOS, Windows, Linux); detail opens in a <details> */
+.pg-facts { table-layout: fixed; }
+.pg-facts th:first-child { width: 20%; }
+.pg-facts td:first-child { font-weight: 600; }
+.pg-facts details > summary { cursor: pointer; }
+.pg-facts details > p { margin: 4px 0 0; font-size: 13px; color: var(--pg-soft); }
+.pg-yes, .pg-gap { display: inline-block; font-size: 11px; font-weight: 700; line-height: 16px; padding: 0 4px; border: 1px solid currentColor;
+  border-radius: 4px; white-space: nowrap; vertical-align: 1px; }
+.pg-yes { color: #15803d; }
+.pg-gap { color: #b45309; }
+.pg-na { color: var(--pg-soft); }
+.mf-line { display: block; }
+.mf-read { display: block; margin-top: 4px; font-size: 13px; color: var(--pg-soft); overflow-wrap: anywhere; }
+.mf-read::before { content: "→ "; }
+.mf-legend { list-style: none; padding: 0; margin: 8px 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 24px; font-size: 13px; }
+.mf-legend .mf-read { display: inline; margin: 0; }
 /* An open question for Tim on a page (amber: page chrome, not Denice) */
 .pg-ruling { border: 2px solid #b45309; border-radius: 8px; padding: 8px 16px; margin: 16px 0; }
 .pg-ruling h3 { margin-top: 8px; }
