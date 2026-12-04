@@ -107,7 +107,7 @@ Length: 84 seconds, 12 scenes. Picture: 1920 × 1080, 16:9, 60 fps.
 - **Transition out:** A crossfade.
 
 ### Scene 10: Command line only (1:11–1:16, 5 s)
-- **On screen:** Slide 10: the terminal with its blinking cursor, the lock, and "Runs". `‹diagnostics script›` is a placeholder. The exact parameter isn't decided, so don't write a real flag.
+- **On screen:** Slide 10: the terminal with its blinking cursor, showing `denice gui --diagnostics-script <script.yaml> --record <file.mp4>` (the options the build is implementing now; CI adds `--record`), then the lock and "Runs".
 - **Narration:** "For now, scripts start only from the command line."
 - **On-screen text:** "Command line only." / Tim's words: "Diagnostic scripts must be cli launched for now." — Tim
 - **Sound:** A soft lock click when the lock comes into view.

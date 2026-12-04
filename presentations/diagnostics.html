@@ -113,10 +113,10 @@
 
   /* 10. Command line only */
   .dk-cli { display: grid; grid-template-columns: auto 120px auto 120px auto; align-items: center; }
-  .dk-term { width: 760px; border: 1px solid var(--dn-divider); border-radius: 16px; background: #04070b; overflow: hidden; }
+  .dk-term { width: 900px; border: 1px solid var(--dn-divider); border-radius: 16px; background: #04070b; overflow: hidden; }
   .dk-term header { height: 40px; display: flex; gap: 8px; align-items: center; padding: 0 16px; background: var(--dn-raised); }
   .dk-term header i { width: 12px; height: 12px; border-radius: 50%; background: var(--dn-edge); }
-  .dk-term pre { margin: 0; padding: 32px; font: 30px/48px ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--dn-text); white-space: pre-wrap; }
+  .dk-term pre { margin: 0; padding: 32px; font: 28px/44px ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--dn-text); white-space: pre; }
   .dk-term pre em { font-style: normal; color: var(--dn-accent); }
   .dk-caret { display: inline-block; width: 16px; height: 34px; vertical-align: -6px; background: var(--dn-accent); animation: dk-blink 1s steps(1) infinite; }
   .dk-lock { width: 200px; height: 200px; display: grid; place-items: center; border-radius: 50%; border: 2px solid var(--dn-accent);
@@ -240,7 +240,8 @@
   <section class="dk-slide" data-anim="cli">
     <div class="dk-head"><h1>Command line only.</h1><p class="dk-tim">&ldquo;Diagnostic scripts must be cli launched for now.&rdquo; &mdash; Tim</p></div>
     <div class="dk-visual"><div class="dk-cli">
-      <div class="dk-term"><header><i></i><i></i><i></i></header><pre>$ denice-loader <em>&lsaquo;diagnostics script&rsaquo;</em> <span class="dk-caret"></span></pre></div>
+      <div class="dk-term"><header><i></i><i></i><i></i></header><pre>$ denice gui <em>--diagnostics-script</em> &lt;script.yaml&gt;
+  <em>--record</em> &lt;file.mp4&gt; <span class="dk-caret"></span></pre></div>
       <div class="dk-arrow"></div>
       <div class="dk-lock" aria-label="Locked"><svg viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg></div>
       <div class="dk-arrow"></div>
