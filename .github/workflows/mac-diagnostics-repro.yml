@@ -3,7 +3,9 @@
 # evidence, instead of waiting for it in CI. It signs, stages, uploads to a release and deploys nothing: it builds the
 # osx-arm64 install layout as CI does (eng/build-install-layout.sh, unsigned), runs it, and uploads the evidence.
 #
-# Each runner builds the layout once and runs the diagnostics `runs` times in a row. Every run keeps what
+# Each runner builds the layout once and runs the diagnostics `runs` times in a row. CI runs the diagnostics once, on a
+# runner whose disk cache has never held Denice, and a warm start is two to three times faster; so with `cold` (the
+# default) the disk cache is emptied (sudo purge) before each run, and every run starts cold. Every run keeps what
 # eng/run-diagnostics.sh keeps (its result, Denice's full output, the recording, and on a failure the home files and
 # macOS crash reports). A run whose Denice has printed no "DENICE interface:" line by each of the `stall_samples`
 # seconds after its launch also gets a /usr/bin/sample of the versioned entry (the process .NET and CEF run in), so a
@@ -28,6 +30,10 @@ on:
         description: Diagnostics runs on each runner
         type: number
         default: 15
+      cold:
+        description: Empty the disk cache (sudo purge) before each run, so every run starts cold as CI's one run does
+        type: boolean
+        default: true
   pull_request:
     types: [labeled]
 
@@ -41,6 +47,7 @@ concurrency:
 env:
   RUNNERS: ${{ inputs.runners || 6 }}
   RUNS: ${{ inputs.runs || 15 }}
+  COLD: ${{ inputs.cold != false }}
   # Seconds after a run's launch at which a run with no "DENICE interface:" line yet is sampled. A passing run prints it
   # about 8 s after launch.
   STALL_SAMPLES: "12 18"
@@ -107,7 +114,7 @@ jobs:
           }
           failed=0
           {
-            echo "### Runner ${{ matrix.shard }}: $RUNS diagnostics runs of ${GITHUB_SHA::7}"
+            echo "### Runner ${{ matrix.shard }}: $RUNS diagnostics runs of ${GITHUB_SHA::7} (cold: $COLD)"
             echo
             echo "| run | exit | result | problems |"
             echo "|---|---|---|---|"
@@ -115,6 +122,7 @@ jobs:
           for run in $(seq 1 "$RUNS"); do
             out="$PWD/repro/run-$run"
             mkdir -p "$out"
+            [ "$COLD" = true ] && sudo purge
             sample_stalls "$out" & sampler=$!
             bash eng/run-diagnostics.sh layouts/osx-arm64 osx-arm64 "$out" > "$out/step.txt" 2>&1
             touch "$out/.done"
