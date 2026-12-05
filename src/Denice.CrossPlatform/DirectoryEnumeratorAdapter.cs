@@ -13,13 +13,13 @@ namespace Denice.CrossPlatform;
 /// The owned <see cref="IDirectoryEnumerator"/> adapter. It is the single class that implements read-only directory
 /// access, so it is the ONE place the raw <c>Directory</c> enumeration members are allowed (DN0011 exempts exactly this
 /// owner class in this assembly). Its <see cref="EnumerateChildren"/> is the SINGLE directory walk: one pass over the
-/// registered <see cref="DirectoryInfoMaker"/>'s view's <see cref="IDirectoryInfo.EnumerateFileSystemInfos"/>, reading each
-/// child's kind and reparse flag from the entry that one pass already materialized — never a second walk and never a
-/// per-child re-stat. It owns the fail-closed guarantee — the parameterless
-/// <see cref="DirectoryInfo.EnumerateFileSystemInfos()"/> throws on an inaccessible directory rather than skipping it,
-/// and this enumerator materializes the sequence to a list so that failure lands at the call. No enumerating member
-/// guarantees any ordering (enumeration-no-order-guarantee). It is <c>internal</c> with a <c>private</c> constructor
-/// (Wall 1) and handed out only as its interface.
+/// registered <see cref="DirectoryInfoMaker"/>'s view's <see cref="IDirectoryInfo.EnumerateFileSystemInfos"/>, reading
+/// each child's kind and reparse flag from the entry that one pass already materialized — never a second walk and never
+/// a per-child re-stat. It owns the fail-closed guarantee — the parameterless <see
+/// cref="DirectoryInfo.EnumerateFileSystemInfos()"/> throws on an inaccessible directory rather than skipping it, and
+/// this enumerator materializes the sequence to a list so that failure lands at the call. No enumerating member
+/// guarantees any ordering (enumeration-no-order-guarantee). It is <c>internal</c>, made only in its assembly's
+/// Register method, and handed out only as its interface.
 /// </summary>
 internal sealed class DirectoryEnumeratorAdapter : IDirectoryEnumerator
 {

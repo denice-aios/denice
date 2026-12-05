@@ -14,7 +14,7 @@ namespace Denice.Updates;
 /// start) and every 6 hours while running, with the interval and an off switch also in Settings (rule 7). A ready newer
 /// version triggers the decided restart." The start check is <see cref="UpdateRequest.AtStart"/>, run at every launch;
 /// this loop does the checks while running: it waits <c>updates.checkIntervalHours</c> (read again before every wait,
-/// so a change in Settings takes effect at the next wait) on the injected clock, checks once
+/// so a change in Settings takes effect at the next wait) on the lookup's clock, checks once
 /// (<see cref="UpdateRequest.WhileRunning"/>, which honours the off switch), and repeats until a newer version is
 /// installed. A one-shot command never runs it: it finishes once, and a newer version is used from the next launch.
 /// </summary>

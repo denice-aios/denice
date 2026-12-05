@@ -33,15 +33,13 @@ public sealed class ScriptProgram
     /// Runs the script on the calling thread, which is the run's own thread: each action call waits until it is done.
     /// However it ends (passed, failed or stopped) the recording is told to stop, in the run's finally.
     /// </summary>
-    /// <param name="recorder">The run's recording.</param>
     /// <param name="changed">Receives a new snapshot after every change, on the run's thread.</param>
     /// <param name="stopping">Stops the run: the running step is Stopped and the steps after it are Skipped.</param>
     /// <returns>The run as it ended.</returns>
-    public RunSnapshot Run(IRunRecorder recorder, Action<RunSnapshot> changed, CancellationToken stopping)
+    public RunSnapshot Run(Action<RunSnapshot> changed, CancellationToken stopping)
     {
-        ArgumentNullException.ThrowIfNull(recorder);
         ArgumentNullException.ThrowIfNull(changed);
-        var run = new ScriptRun(_plans, recorder, changed, stopping);
+        var run = new ScriptRun(_plans, changed, stopping);
         run.Start();
         _body(run);
         return run.Snapshot();

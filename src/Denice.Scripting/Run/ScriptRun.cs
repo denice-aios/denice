@@ -5,6 +5,8 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using Denice.Abstractions.Contracts;
+using Denice.Composition;
+using Denice.Scripting.Values;
 
 namespace Denice.Scripting.Run;
 
@@ -25,7 +27,6 @@ internal sealed class ScriptRun
 
     private readonly List<StepRecord> _records;
     private readonly Dictionary<StepPlan, StepRecord> _current;
-    private readonly IRunRecorder _recorder;
     private readonly Action<RunSnapshot> _changed;
     private StepState _state = StepState.Waiting;
     private string _stage = NotStarted;
@@ -34,20 +35,26 @@ internal sealed class ScriptRun
 
     /// <summary>Initializes a new instance of the <see cref="ScriptRun"/> class: every step Waiting.</summary>
     /// <param name="plans">The script's steps.</param>
-    /// <param name="recorder">The recording the run stops when it ends.</param>
     /// <param name="changed">Receives a snapshot after every change, on the run's thread.</param>
     /// <param name="stopping">Stops the run.</param>
-    internal ScriptRun(IReadOnlyList<StepPlan> plans, IRunRecorder recorder, Action<RunSnapshot> changed, CancellationToken stopping)
+    internal ScriptRun(IReadOnlyList<StepPlan> plans, Action<RunSnapshot> changed, CancellationToken stopping)
     {
         _records = [.. StepPlan.InScriptOrder(plans).Select(plan => new StepRecord(plan, 1))];
         _current = _records.ToDictionary(record => record.Plan);
-        _recorder = recorder;
         _changed = changed;
         Stopping = stopping;
     }
 
     /// <summary>Gets the token that stops the run; an action's wait ends when it is cancelled.</summary>
     public CancellationToken Stopping { get; }
+
+    /// <summary>
+    /// Reads a fact the script names from the facts the lookup gives at the moment of the read, as its value.
+    /// </summary>
+    /// <param name="name">The fact's name, known to the facts at gate 3.</param>
+    /// <returns>The fact's value.</returns>
+    /// <exception cref="ScriptStepException">The fact is Unknown; the message gives its reason.</exception>
+    public static ScriptValue Fact(string name) => FactReading.ValueOf(ServiceLookup.Get<IScriptFacts>().Read(name), name);
 
     /// <summary>Starts the run: reports every step Waiting, then the run is Running.</summary>
     public void Start()
@@ -175,6 +182,20 @@ internal sealed class ScriptRun
 
     private static bool IsWaiting(StepRecord record) => record.State == StepState.Waiting;
 
+    // Stops the recording; returns why it did not stop, or null. A failure here must not hide the run's own outcome.
+    private static string? StopRecording()
+    {
+        try
+        {
+            ServiceLookup.Get<IRunRecorder>().StopAsync().GetAwaiter().GetResult();
+            return null;
+        }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        {
+            return $"The recording did not stop: {error.Message}";
+        }
+    }
+
     // The step's record for this turn: its current one while still Waiting; otherwise (a loop's next turn) a new record,
     // listed after every record that has started or been skipped, so the list reads in the order things happened.
     private StepRecord ThisTurn(StepPlan plan)
@@ -196,20 +217,6 @@ internal sealed class ScriptRun
     private string ReasonFor(Exception error) => IsStop(error) ? "The run was stopped." : error.Message;
 
     private bool IsStop(Exception error) => error is OperationCanceledException && Stopping.IsCancellationRequested;
-
-    // Stops the recording; returns why it did not stop, or null. A failure here must not hide the run's own outcome.
-    private string? StopRecording()
-    {
-        try
-        {
-            _recorder.StopAsync().GetAwaiter().GetResult();
-            return null;
-        }
-        catch (Exception error) when (error is not OutOfMemoryException)
-        {
-            return $"The recording did not stop: {error.Message}";
-        }
-    }
 
     private void Publish() => _changed(Snapshot());
 }

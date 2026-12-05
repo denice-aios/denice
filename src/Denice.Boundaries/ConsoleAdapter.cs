@@ -8,13 +8,13 @@ using Denice.Abstractions.Contracts;
 namespace Denice.Boundaries;
 
 /// <summary>
-/// The owned <see cref="IConsole"/> adapter. It is the single class that implements the console seam, so it is the
-/// ONE place the raw <c>System.Console</c> members are allowed (DN0016 exempts exactly this owner class in
-/// <c>Denice.Boundaries</c>); every other type writes and reads the console through <see cref="IConsole"/>
-/// got from the lookup, so console output is captured in tests instead of hitting the real
-/// streams. It follows the shape of <c>System.Console</c> (iconsole-mirrors-console). Nothing below Boundaries
-/// consumes the console, so the owner stays here (owners-live-at-lowest-consumer). It is <c>internal</c> with a
-/// <c>private</c> constructor (Wall 1) and handed out only as its interface.
+/// The owned <see cref="IConsole"/> adapter. It is the single class that implements the console seam, so it is the ONE
+/// place the raw <c>System.Console</c> members are allowed (DN0016 exempts exactly this owner class in
+/// <c>Denice.Boundaries</c>); every other type writes and reads the console through <see cref="IConsole"/> got from the
+/// lookup, so console output is captured in tests instead of hitting the real streams. It follows the shape of
+/// <c>System.Console</c> (iconsole-mirrors-console). Nothing below Boundaries consumes the console, so the owner stays
+/// here (owners-live-at-lowest-consumer). It is <c>internal</c>, made only in its assembly's Register method, and
+/// handed out only as its interface.
 /// </summary>
 internal sealed class ConsoleAdapter : IConsole
 {

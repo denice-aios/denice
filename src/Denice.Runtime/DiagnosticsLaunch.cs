@@ -12,7 +12,6 @@ using Denice.Engine.Diagnostics;
 using Denice.Engine.Messages;
 using Denice.Scripting;
 using Denice.Scripting.Run;
-using Denice.Scripting.Values;
 
 namespace Denice.Runtime;
 
@@ -29,17 +28,17 @@ namespace Denice.Runtime;
 internal sealed class DiagnosticsLaunch : IDisposable
 {
     /// <summary>
-    /// The longest Diagnostics may take to open once the run starts, on the injected clock. The screen is ready before the
+    /// The longest Diagnostics may take to open once the run starts, on the lookup's clock. The screen is ready before the
     /// boot show finishes, and opening is its warm-up and slide, about a second; ten covers a slow machine.
     /// </summary>
     internal static readonly TimeSpan OpenLimit = TimeSpan.FromSeconds(10);
 
-    /// <summary>The longest the run may take to end once the desktop has returned, on the injected clock.</summary>
+    /// <summary>The longest the run may take to end once the desktop has returned, on the lookup's clock.</summary>
     internal static readonly TimeSpan EndLimit = TimeSpan.FromSeconds(10);
 
     private readonly string _path;
     private readonly DiagnosticsScreen _screen;
-    private readonly IRunControl? _recorded;
+    private readonly bool _recorded;
     private readonly CancellationTokenSource _stopping = new();
     private readonly TaskCompletionSource _desktopEnded = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly Lock _gate = new();
@@ -50,8 +49,8 @@ internal sealed class DiagnosticsLaunch : IDisposable
     /// <summary>Initializes a new instance of the <see cref="DiagnosticsLaunch"/> class.</summary>
     /// <param name="path">The script's path, as given on the command line.</param>
     /// <param name="screen">The core's side of the Diagnostics display.</param>
-    /// <param name="recorded">Ends the desktop run when the script ends it; null when the run is not recorded.</param>
-    internal DiagnosticsLaunch(string path, DiagnosticsScreen screen, IRunControl? recorded)
+    /// <param name="recorded">Whether the run is recorded, so the script's end ends the desktop run.</param>
+    internal DiagnosticsLaunch(string path, DiagnosticsScreen screen, bool recorded)
     {
         _path = path;
         _screen = screen;
@@ -72,7 +71,8 @@ internal sealed class DiagnosticsLaunch : IDisposable
         try
         {
             string text = ServiceLookup.Get<IFileReader>().ReadAllText(full);
-            _program = ScriptEngine.Create(DiagnosticsDisplay.Create(_screen), ServiceLookup.Get<IScriptFacts>(), ServiceLookup.Get<TimeProvider>()).Load(text);
+            _screen.AttachDisplay();
+            _program = ScriptEngine.Create().Load(text);
             return true;
         }
         catch (Exception error) when (error is ScriptException or IOException or UnauthorizedAccessException)
@@ -170,10 +170,10 @@ internal sealed class DiagnosticsLaunch : IDisposable
     // once: when the script's own finish has stopped it, the finally's stop does nothing.
     private RunOutcome Run(ScriptProgram program)
     {
-        IRunRecorder recording = RunRecording.Create(_recorded, _desktopEnded.Task);
+        ServiceLookup.Get<RunRecording>().Open(_recorded, _desktopEnded.Task);
         try
         {
-            return Open() ?? RunOutcome.Ended(program.Run(recording, snapshot => _screen.ShowRun(Drawn(snapshot)), _stopping.Token));
+            return Open() ?? RunOutcome.Ended(program.Run(snapshot => _screen.ShowRun(Drawn(snapshot)), _stopping.Token));
         }
         catch (Exception error) when (error is not OutOfMemoryException)
         {
@@ -181,7 +181,7 @@ internal sealed class DiagnosticsLaunch : IDisposable
         }
         finally
         {
-            recording.StopAsync().GetAwaiter().GetResult();
+            ServiceLookup.Get<IRunRecorder>().StopAsync().GetAwaiter().GetResult();
         }
     }
 

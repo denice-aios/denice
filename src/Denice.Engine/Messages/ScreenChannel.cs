@@ -5,6 +5,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Threading.Channels;
 using Denice.Abstractions.Contracts;
+using Denice.Composition;
 
 namespace Denice.Engine.Messages;
 
@@ -25,7 +26,7 @@ public sealed class ScreenChannel
     public const string EndpointName = "screen";
 
     private readonly MessageCatalogue _catalogue;
-    private readonly TimeProvider _clock;
+    private readonly string _token;
     private readonly Action<string>? _note;
     private readonly string _welcome;
     private readonly Lock _gate = new();
@@ -37,24 +38,26 @@ public sealed class ScreenChannel
     private TaskCompletionSource<Link> _nextLink = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private long _requests;
 
-    private ScreenChannel(MessageCatalogue catalogue, TimeProvider clock, string token, Action<string>? note)
+    private ScreenChannel(MessageCatalogue catalogue, string token, Action<string>? note)
     {
         _catalogue = catalogue;
-        _clock = clock;
+        _token = token;
         _note = note;
         _welcome = Serialize(new Envelope(ScreenProtocol.Version, MessageKind.Welcome, Body: catalogue.Describe()));
-        Endpoint = ScreenEndpoint.Create(this, token);
     }
 
-    /// <summary>Gets the channel as the application server's WebSocket endpoint "screen", which only the application page may reach.</summary>
-    public IApplicationEndpoint Endpoint { get; }
-
-    /// <summary>Creates the channel over <see cref="ScreenProtocol.Catalogue"/>.</summary>
-    /// <param name="clock">The injected clock, which a request's wait for a screen runs on.</param>
+    /// <summary>Creates the channel over <see cref="ScreenProtocol.Catalogue"/>. A request's wait for a screen runs on the lookup's clock.</summary>
     /// <param name="token">The run's secret, which the page reads from the server's token route.</param>
     /// <param name="note">Hears each envelope the channel refused, and each error the screen reported; null for none.</param>
     /// <returns>The channel; attach its <see cref="Endpoint"/> to the application session.</returns>
-    public static ScreenChannel Create(TimeProvider clock, string token, Action<string>? note) => Create(ScreenProtocol.Catalogue, clock, token, note);
+    public static ScreenChannel Create(string token, Action<string>? note) => Create(ScreenProtocol.Catalogue, token, note);
+
+    /// <summary>
+    /// Makes the channel's application server WebSocket endpoint "screen", which only the application page may reach with
+    /// the run's token, through the registered <see cref="ScreenEndpointMaker"/>.
+    /// </summary>
+    /// <returns>The endpoint; attach it to the application session.</returns>
+    public IApplicationEndpoint Endpoint() => ServiceLookup.Get<ScreenEndpointMaker>()(this, _token);
 
     /// <summary>
     /// Sends an event to every connected screen. A retained event's body is also kept, replacing the last one, and sent to
@@ -153,16 +156,14 @@ public sealed class ScreenChannel
 
     /// <summary>Creates the channel over a catalogue.</summary>
     /// <param name="catalogue">Every message the channel carries.</param>
-    /// <param name="clock">The injected clock, which a request's wait for a screen runs on.</param>
     /// <param name="token">The run's secret.</param>
     /// <param name="note">Hears each refused envelope and each reported error; null for none.</param>
     /// <returns>The channel.</returns>
-    internal static ScreenChannel Create(MessageCatalogue catalogue, TimeProvider clock, string token, Action<string>? note)
+    internal static ScreenChannel Create(MessageCatalogue catalogue, string token, Action<string>? note)
     {
         ArgumentNullException.ThrowIfNull(catalogue);
-        ArgumentNullException.ThrowIfNull(clock);
         ArgumentException.ThrowIfNullOrEmpty(token);
-        return new ScreenChannel(catalogue, clock, token, note);
+        return new ScreenChannel(catalogue, token, note);
     }
 
     /// <summary>Runs one accepted connection: the welcome and the retained events, then every envelope in order.</summary>
@@ -270,7 +271,7 @@ public sealed class ScreenChannel
     {
         lock (_gate)
         {
-            return _links.Count > 0 ? Task.FromResult(_links[^1]) : _nextLink.Task.WaitAsync(Timeout.InfiniteTimeSpan, _clock, cancellation);
+            return _links.Count > 0 ? Task.FromResult(_links[^1]) : _nextLink.Task.WaitAsync(Timeout.InfiniteTimeSpan, ServiceLookup.Get<TimeProvider>(), cancellation);
         }
     }
 

@@ -5,6 +5,7 @@ using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 using Denice.Abstractions.Contracts;
+using Denice.Composition;
 using Denice.Scripting.Run;
 using Denice.Scripting.Values;
 
@@ -15,10 +16,10 @@ namespace Denice.Scripting.Actions;
 /// display.  WE'll have 2 "actions" one to show the OS and one for the Chip." Decided: one show action, called twice,
 /// because both cards are one component: <c>diagnostics.show</c> with <c>card: os</c> or <c>card: cpu</c>.
 /// </summary>
-internal sealed class DiagnosticsActions
+internal static class DiagnosticsActions
 {
     /// <summary>
-    /// The longest a card's entrance may take before its step fails, measured on the injected clock. The entrance is
+    /// The longest a card's entrance may take before its step fails, measured on the lookup's clock. The entrance is
     /// an animation of about a second; ten covers a slow machine without leaving a stuck run waiting for long.
     /// </summary>
     internal static readonly TimeSpan ShownLimit = TimeSpan.FromSeconds(10);
@@ -26,21 +27,9 @@ internal sealed class DiagnosticsActions
     private static readonly ActionParameter Card =
         ActionParameter.Choice("card", ("os", DiagnosticsCard.Os), ("cpu", DiagnosticsCard.Cpu));
 
-    private readonly IDiagnosticsDisplay _display;
-    private readonly TimeProvider _clock;
-
-    /// <summary>Initializes a new instance of the <see cref="DiagnosticsActions"/> class.</summary>
-    /// <param name="display">The Diagnostics screen.</param>
-    /// <param name="clock">The clock the entrance's limit is measured on.</param>
-    internal DiagnosticsActions(IDiagnosticsDisplay display, TimeProvider clock)
-    {
-        _display = display;
-        _clock = clock;
-    }
-
     /// <summary>Lists the actions.</summary>
     /// <returns>The actions.</returns>
-    internal IEnumerable<ScriptAction> Actions() =>
+    internal static IEnumerable<ScriptAction> Actions() =>
         [ScriptAction.Of<DiagnosticsCard>("diagnostics.show", Card, Show, WordsFor)];
 
     // The stage lines the Diagnostics runner shows (diagnostics.js COMMANDS).
@@ -49,12 +38,12 @@ internal sealed class DiagnosticsActions
         : new StepWords("Showing the chip", "The chip is shown");
 
     // Shows a card and returns once its entrance has ended: Passed when it is shown.
-    private void Show(DiagnosticsCard card, CancellationToken stopping)
+    private static void Show(DiagnosticsCard card, CancellationToken stopping)
     {
-        Task shown = _display.ShowAsync(card, stopping);
+        Task shown = ServiceLookup.Get<IDiagnosticsDisplay>().ShowAsync(card, stopping);
         try
         {
-            shown.WaitAsync(ShownLimit, _clock, stopping).GetAwaiter().GetResult();
+            shown.WaitAsync(ShownLimit, ServiceLookup.Get<TimeProvider>(), stopping).GetAwaiter().GetResult();
         }
         catch (TimeoutException timeout)
         {

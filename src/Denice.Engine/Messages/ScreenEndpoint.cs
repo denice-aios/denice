@@ -6,14 +6,23 @@ namespace Denice.Engine.Messages;
 
 /// <summary>
 /// The screen channel as the application server's WebSocket endpoint "screen" for one run: only the application page may
-/// connect (the server attempt's own origin), with the run's token, and each accepted connection goes to the channel.
+/// connect (the server attempt's own origin), with the run's token, and each accepted connection goes to the channel. It
+/// is made by the registered <see cref="ScreenEndpointMaker"/>.
 /// </summary>
 internal sealed class ScreenEndpoint : IApplicationEndpoint
 {
     private readonly ScreenChannel _channel;
 
-    private ScreenEndpoint(ScreenChannel channel, string token)
+    /// <summary>
+    /// Initializes a new instance of the <see cref="ScreenEndpoint"/> class. Made only in the assembly's Register method,
+    /// by the <see cref="ScreenEndpointMaker"/> it registers.
+    /// </summary>
+    /// <param name="channel">The screen channel.</param>
+    /// <param name="token">The run's secret.</param>
+    internal ScreenEndpoint(ScreenChannel channel, string token)
     {
+        ArgumentNullException.ThrowIfNull(channel);
+        ArgumentException.ThrowIfNullOrEmpty(token);
         _channel = channel;
         Token = token;
     }
@@ -32,15 +41,4 @@ internal sealed class ScreenEndpoint : IApplicationEndpoint
 
     /// <inheritdoc />
     public Task RunAsync(IApplicationConnection connection, CancellationToken cancellation) => _channel.RunAsync(connection, cancellation);
-
-    /// <summary>Creates the endpoint.</summary>
-    /// <param name="channel">The screen channel.</param>
-    /// <param name="token">The run's secret.</param>
-    /// <returns>The endpoint.</returns>
-    internal static IApplicationEndpoint Create(ScreenChannel channel, string token)
-    {
-        ArgumentNullException.ThrowIfNull(channel);
-        ArgumentException.ThrowIfNullOrEmpty(token);
-        return new ScreenEndpoint(channel, token);
-    }
 }

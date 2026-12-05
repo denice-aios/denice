@@ -62,9 +62,9 @@ internal sealed class Program
     }
 
     /// <summary>
-    /// Parses the arguments and invokes the matched command, threading the given container into every handler. This is
-    /// the seam that owns the real work: production passes the real container from <see cref="Main"/>, and a test passes
-    /// a container built by the test <c>SystemServicesBuilder</c> whose fake environment points at a test directory.
+    /// Parses the arguments and invokes the matched command; every handler gets its services from the lookup where it uses
+    /// them. This is the seam that owns the real work: production runs it in the lookup <see cref="Main"/> started, and a
+    /// test runs it inside its own test layer, whose fake environment points at a test directory.
     /// </summary>
     /// <returns>The process exit code.</returns>
     internal async Task<int> Run()
@@ -139,12 +139,12 @@ internal sealed class Program
     /// Runs the desktop on the session, then stops the session on every path and waits up to ten seconds for its
     /// server to be released; a teardown failure or timeout is reported and makes the exit nonzero.
     /// </summary>
-    private static int RunDesktop(IApplicationSession application, IStartupTimeline startup, SettingsFile settings, string? recordingPath, double? seconds, IRunControl control)
+    private static int RunDesktop(IApplicationSession application, IStartupTimeline startup, SettingsFile settings, string? recordingPath, double? seconds)
     {
         int result = 1;
         try
         {
-            result = ServiceLookup.Get<IPlatformDesktop>().Run(application, startup, recordingPath, seconds, control, ServiceLookup.Get<TimeProvider>(), settings.ReadBrowserCachePath(), settings.ReadBrowserDebugPort(), settings.ReadBrowserGpuCopyTimeout());
+            result = ServiceLookup.Get<IPlatformDesktop>().Run(application, startup, recordingPath, seconds, ServiceLookup.Get<IRunControl>(), ServiceLookup.Get<TimeProvider>(), settings.ReadBrowserCachePath(), settings.ReadBrowserDebugPort(), settings.ReadBrowserGpuCopyTimeout());
         }
         finally
         {
@@ -194,10 +194,8 @@ internal sealed class Program
             return 1;
         }
 
-        IRunControl control = RunControl.Create();
-        ScreenChannel channel = ScreenChannel.Create(ServiceLookup.Get<TimeProvider>(), ServiceLookup.Get<IRandomGenerator>().NewGuid().ToString("N"), ServiceLookup.Get<IConsole>().ErrorWriteLine);
-        IRunControl? endsRecording = recordingPath is null ? null : control;
-        using DiagnosticsLaunch? diagnostics = scriptPath is null ? null : new DiagnosticsLaunch(scriptPath, DiagnosticsScreen.Create(channel), endsRecording);
+        ScreenChannel channel = ScreenChannel.Create(ServiceLookup.Get<IRandomGenerator>().NewGuid().ToString("N"), ServiceLookup.Get<IConsole>().ErrorWriteLine);
+        using DiagnosticsLaunch? diagnostics = scriptPath is null ? null : new DiagnosticsLaunch(scriptPath, DiagnosticsScreen.Create(channel), recordingPath is not null);
         if (diagnostics?.Load() == false)
         {
             return 1;
@@ -205,17 +203,16 @@ internal sealed class Program
 
         // The start's timeline writes its lines to the run output, from main (zero) to the screen's ready; the boot show's
         // end starts the diagnostics run.
-        IStartupTimeline startup = StartupTimeline.Create(ServiceLookup.Get<TimeProvider>(), started, ServiceLookup.Get<IConsole>().WriteLine, () => diagnostics?.Start());
+        IStartupTimeline startup = ServiceLookup.Get<StartupTimelineMaker>()(started, ServiceLookup.Get<IConsole>().WriteLine, () => diagnostics?.Start());
         try
         {
             var settings = new SettingsFile();
-            IApplicationSession application = ApplicationSupervisor.Create(
-                ServiceLookup.Get<TimeProvider>(),
+            IApplicationSession application = ServiceLookup.Get<ApplicationSessionMaker>()(
                 address => ServiceLookup.Get<IConsole>().WriteLine($"DENICE interface: {address}"),
                 ServiceLookup.Get<IConsole>().ErrorWriteLine);
             using var release = application as IDisposable;
-            using IDisposable attached = application.Attach(channel.Endpoint);
-            int result = RunDesktop(application, startup, settings, recordingPath, seconds, control);
+            using IDisposable attached = application.Attach(channel.Endpoint());
+            int result = RunDesktop(application, startup, settings, recordingPath, seconds);
             if (diagnostics is not null)
             {
                 result = diagnostics.Finish(result);
@@ -361,7 +358,7 @@ internal sealed class Program
     private static async Task<int> UpdateNowAsync(CancellationToken ct)
     {
         using var updates = new UpdateService();
-        var progress = new ConsoleDownloadProgress(ServiceLookup.Get<IConsole>());
+        var progress = new ConsoleDownloadProgress();
         UpdateOutcome outcome = await updates.CheckAndInstallAsync(UpdateRequest.Manual, progress, ct).ConfigureAwait(false);
         switch (outcome.Result)
         {

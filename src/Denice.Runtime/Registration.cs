@@ -1,6 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System;
+using Denice.Abstractions.Contracts;
 using Denice.Composition;
 using Denice.Scripting.Values;
 
@@ -22,5 +23,7 @@ internal static class Registration
         ArgumentNullException.ThrowIfNull(r);
         Engine.Registration.Register(r);
         r.Shared<IScriptFacts>(_ => new NoScriptFacts());
+        r.Shared<RunRecording>(_ => new RunRecording());
+        r.Shared<IRunRecorder>(l => l.Get<RunRecording>());
     }
 }

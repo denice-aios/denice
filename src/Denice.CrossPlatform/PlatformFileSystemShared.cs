@@ -28,7 +28,7 @@ internal static class PlatformFileSystemShared
     /// <summary>
     /// Throws when <paramref name="linkPath"/> holds a real file or directory rather than a symlink, so a re-point
     /// never replaces, and a remove never deletes, a real file or directory. The link/non-link decision is the
-    /// caller's, since it is OS-divergent; the existence checks go through the injected owned adapters.
+    /// caller's, since it is OS-divergent; the existence checks go through the owned adapters got from the lookup.
     /// </summary>
     /// <param name="linkPath">The path to inspect.</param>
     /// <param name="verb">The attempted action, named in the message (for example <c>point</c> or <c>remove</c>).</param>
@@ -109,8 +109,8 @@ internal static class PlatformFileSystemShared
     }
 
     /// <summary>
-    /// Detects whether name matching against <paramref name="path"/> is case-sensitive, using only the injected owned
-    /// adapters. This is the shared read-only fallback probe every per-OS implementation reuses when its native query
+    /// Detects whether name matching against <paramref name="path"/> is case-sensitive, using only the owned adapters got
+    /// from the lookup. This is the shared read-only fallback probe every per-OS implementation reuses when its native query
     /// is unavailable or unclear (case-sensitivity-detected-per-filesystem). It picks an existing entry in the
     /// directory whose case-flipped name is NOT itself another entry (no case-variant sibling, so no collision), then
     /// tests whether that flipped-case name resolves to an existing entry: because the flipped name is not a distinct
