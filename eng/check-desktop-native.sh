@@ -17,7 +17,8 @@ case "$RID" in
   *) echo "desktop-native: unsupported RID $RID" >&2; exit 2 ;;
 esac
 # The browser library's path is the loader protocol's (the entry preloads it from there): the payload must put it there.
-CEF="$(jq -er --arg os "${RID%%-*}" '.browser.library[$os]' "$(dirname "${BASH_SOURCE[0]}")/loader-protocol.json")"
+PROTOCOL="$(dirname "${BASH_SOURCE[0]}")/loader-protocol.json"
+CEF="$(jq -er --arg os "${RID%%-*}" '.browser.library[$os]' "$PROTOCOL")"
 require_file() {
   [ -s "$ROOT/$1" ] || { echo "desktop-native: missing or empty $1 for $RID" >&2; exit 1; }
 }
@@ -32,6 +33,10 @@ check_binary() {
   echo "desktop-native: $RID $1: $description"
 }
 check_binary "$CEF"
+# The libraries the entry loads before the browser library are the loader protocol's too: the payload must put each there.
+while IFS= read -r shared; do
+  check_binary "$shared"
+done < <(jq -r --arg os "${RID%%-*}" '.sharedLibraries[$os][]' "$PROTOCOL")
 check_binary "$SKIA"
 while IFS= read -r -d '' binary; do
   [ "$binary" = "$ROOT/$CEF" ] || check_binary "${binary#"$ROOT/"}"
