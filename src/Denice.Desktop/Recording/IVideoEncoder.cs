@@ -61,6 +61,10 @@ internal interface IVideoEncoder : IDisposable
     /// <param name="fps">The frame's timestamp denominator.</param>
     void SubmitHeld(long frameIndex, int fps);
 
+    /// <summary>Takes the timing of the encoder's steps since the last call, for the stall trace (diagnostic).</summary>
+    /// <returns>The timing, or null where not timed.</returns>
+    string? TakeTiming() => null;
+
     /// <summary>Ends the video stream after its last frame.</summary>
     void EndVideo();
 

@@ -19,6 +19,9 @@ namespace Denice.Desktop.Frames;
 /// </summary>
 internal interface IDesktopWindow : IDisposable
 {
+    /// <summary>Gets the timing of the latest GPU copy's steps, for the stall trace (diagnostic); null where not timed.</summary>
+    string? LastCopyTiming => null;
+
     /// <summary>Gets a value indicating whether the window is still open: not closed and no close or quit requested.</summary>
     bool IsOpen { get; }
 

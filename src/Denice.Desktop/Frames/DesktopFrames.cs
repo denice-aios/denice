@@ -257,7 +257,7 @@ internal sealed class DesktopFrames : IDisposable
                 ServiceLookup.Get<IDesktopWindow>().ImportBrowserFrame(layer, in buffer, format, width, height);
             }
 
-            _ = Step("main thread: importing a browser frame, holding the layers", acquired);
+            _ = Step("main thread: importing a browser frame, holding the layers [" + ServiceLookup.Get<IDesktopWindow>().LastCopyTiming + "]", acquired);
 
             if (layer == BrowserLayer.Popup)
             {
@@ -352,8 +352,10 @@ internal sealed class DesktopFrames : IDisposable
                 long recordStart = Step("frames thread: drawing and presenting", renderStart);
                 double capture = _recording.CaptureMilliseconds;
                 double held = _recording.HeldMilliseconds;
+                double audio = _recording.AudioMilliseconds;
                 _recording.RecordFrame(frameIndex);
-                _ = Step(string.Create(CultureInfo.InvariantCulture, $"frames thread: recording the frame (capture and submit {_recording.CaptureMilliseconds - capture:F0} ms, held frames {_recording.HeldMilliseconds - held:F0} ms; the rest is the audio and the encoder's readiness)"), recordStart);
+                string? encoder = _recording.IsRecording ? ServiceLookup.Get<IVideoEncoder>().TakeTiming() : null;
+                _ = Step(string.Create(CultureInfo.InvariantCulture, $"frames thread: recording the frame (capture and submit {_recording.CaptureMilliseconds - capture:F0} ms, held frames {_recording.HeldMilliseconds - held:F0} ms, audio {_recording.AudioMilliseconds - audio:F0} ms; encoder: {encoder})"), recordStart);
             }
 
             _statistics.Frames++;

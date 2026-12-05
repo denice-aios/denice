@@ -13,6 +13,9 @@ namespace Denice.CrossPlatform.MacOS.Hardware.Desktop;
 /// </summary>
 internal interface IMetalWindow
 {
+    /// <summary>Gets the timing of the latest shared-surface copy's steps, for the stall trace (diagnostic).</summary>
+    string? LastCopyTiming => null;
+
     /// <summary>Opens a window on screen with its Metal device, layer and Skia context.</summary>
     /// <param name="title">The window title.</param>
     /// <param name="width">The initial content width in points.</param>
