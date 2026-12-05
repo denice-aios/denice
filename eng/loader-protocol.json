@@ -30,5 +30,11 @@
       "win": "CEF/libcef.dll",
       "linux": "CEF/libcef.so"
     }
+  },
+  "sharedLibraries": {
+    "comment": "The libraries the entry loads first, in this order, for every command, before the browser library and before .NET starts, by their path in a version folder per OS. The rule is the same on every OS; only the list differs. On Linux the list is Denice's own GLib, built with the media stack (eng/build-linux-media.sh): loaded first, it is the one GLib the whole process shares, so the browser library cannot bind an older system GLib that the packaged GStreamer then has to use. macOS and Windows ship no GLib or GStreamer, so their lists are empty.",
+    "osx": [],
+    "win": [],
+    "linux": ["media/lib/libglib-2.0.so.0", "media/lib/libgobject-2.0.so.0", "media/lib/libgmodule-2.0.so.0", "media/lib/libgio-2.0.so.0"]
   }
 }

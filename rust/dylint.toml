@@ -3,7 +3,7 @@
 [denice_rules]
 # R1 (C# DN0008): native calls.
 unsafe_allowed = [
-  "crates/denice-entry/src/hosting.rs",      # .NET hostfxr
+  "crates/denice-entry/src/hosting.rs",      # .NET hostfxr and the libraries loaded before it
   "crates/denice-loader/src/launcher.rs",    # Ctrl+C handling while the version runs
   "crates/denice-core/src/platform.rs",      # exit through the C runtime on Windows
 ]

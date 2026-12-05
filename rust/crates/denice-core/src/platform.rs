@@ -63,6 +63,20 @@ const BROWSER_LIBRARY: &str = crate::protocol::BROWSER_LIBRARY_OSX;
 #[cfg(target_os = "linux")]
 const BROWSER_LIBRARY: &str = crate::protocol::BROWSER_LIBRARY_LINUX;
 
+/// The libraries the entry loads first, in order, by their path in a version folder on this platform
+/// (eng/loader-protocol.json, `sharedLibraries`).
+#[must_use]
+pub const fn shared_libraries() -> &'static [&'static str] {
+    SHARED_LIBRARIES
+}
+
+#[cfg(windows)]
+const SHARED_LIBRARIES: &[&str] = &crate::protocol::SHARED_LIBRARIES_WIN;
+#[cfg(target_os = "macos")]
+const SHARED_LIBRARIES: &[&str] = &crate::protocol::SHARED_LIBRARIES_OSX;
+#[cfg(target_os = "linux")]
+const SHARED_LIBRARIES: &[&str] = &crate::protocol::SHARED_LIBRARIES_LINUX;
+
 /// The loader program's file name: `denice`, or `denice.exe` on Windows (Tim, 16 November 2026).
 #[must_use]
 pub fn loader_program_name() -> String {
