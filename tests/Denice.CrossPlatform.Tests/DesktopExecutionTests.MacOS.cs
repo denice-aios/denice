@@ -272,7 +272,7 @@ public sealed class DesktopExecutionTests(ITestOutputHelper output)
         const string html = "<html><body style='margin:0;background:transparent'><button style='background:red;width:150px;height:80px'>Native fixture</button></body></html>";
         IPlatformDesktop desktop = ServiceLookup.Get<IPlatformDesktop>();
         FixtureChildProcess.Stage("desktop run");
-        int exit = desktop.Run(FixedApplicationSession.Create(new Uri("data:text/html," + Uri.EscapeDataString(html))), QuietStartup.Create(clock), recording, 2, new RunControl(), clock, cache, 0, TimeSpan.FromSeconds(10));
+        int exit = desktop.RunAndShutDown(run => run.Run(FixedApplicationSession.Create(new Uri("data:text/html," + Uri.EscapeDataString(html))), QuietStartup.Create(clock), recording, 2, new RunControl(), clock, cache, 0, TimeSpan.FromSeconds(10)));
         Assert.Equal(0, exit);
         RecordingAssert.NoError(desktop.LastRecordingError);
         Assert.True(ServiceLookup.Get<IFileReader>().ReadAllBytes(recording).Length > 1024, "The finalized recording must contain encoded frame data.");
@@ -291,7 +291,7 @@ public sealed class DesktopExecutionTests(ITestOutputHelper output)
         string recording = Path.Combine(directory, name + "-macos-" + id + ".mp4");
         IPlatformDesktop desktop = ServiceLookup.Get<IPlatformDesktop>();
         string cache = Path.Combine(directory, "cache-" + id);
-        BootSeen seen = slice(clock, FixtureChildProcess.Stage, (application, startup) => desktop.Run(application, startup, recording, seconds, new RunControl(), clock, cache, ScreenSlice.DebugPort, TimeSpan.FromSeconds(10)), () => desktop.LastFrameStatistics);
+        BootSeen seen = slice(clock, FixtureChildProcess.Stage, (application, startup) => desktop.RunAndShutDown(run => run.Run(application, startup, recording, seconds, new RunControl(), clock, cache, ScreenSlice.DebugPort, TimeSpan.FromSeconds(10))), () => desktop.LastFrameStatistics);
         ScreenSlice.AssertRecorded(recording, desktop.LastRecordingError, desktop.LastFrameStatistics, seen, new MacRecordingDecoder());
     }
 
@@ -320,7 +320,7 @@ public sealed class DesktopExecutionTests(ITestOutputHelper output)
         Task<int> plays = tone ? Task.Run(() => PlayOnEachLoadAsync(clock, stopPlaying.Token)) : Task.FromResult(0);
         FixtureChildProcess.Stage("recovery run");
         long started = clock.GetTimestamp();
-        int exit = desktop.Run(session, QuietStartup.Create(clock), recording, 6, new RunControl(), clock, cache, tone ? RecoveryAudioDebugPort : 0, TimeSpan.FromSeconds(10));
+        int exit = desktop.RunAndShutDown(run => run.Run(session, QuietStartup.Create(clock), recording, 6, new RunControl(), clock, cache, tone ? RecoveryAudioDebugPort : 0, TimeSpan.FromSeconds(10)));
         double seconds = clock.GetElapsedTime(started).TotalSeconds;
         stopPlaying.Cancel();
         int played = plays.WaitAsync(TimeSpan.FromSeconds(30), clock).GetAwaiter().GetResult();

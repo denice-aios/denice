@@ -22,10 +22,11 @@ namespace Denice.Desktop;
 /// the frames following the window's size, the orb's slot and the motion preference, the recording's status shown, the page
 /// follower and the readiness it gives the boot show, the duration or an end asked from code, the browser asked for its
 /// next frame after each rendered one, a 1 ms delay); the boot show's sound played through the browser mixer; stop order
-/// rendering stop, session stop, recording intake stop, browser close within ten seconds, CEF shutdown, recording finish,
-/// page speech stop, and the frames thread, mixer and window released only once the browser has closed; and exit code 1
-/// when the window's release failed. Chromium's paint and audio callbacks reach it as the browser's frame and audio sinks;
-/// the recording's share of them runs on the frames thread, the recording's one thread.
+/// rendering stop, session stop, recording intake stop, browser close within ten seconds, recording finish, then, once the
+/// caller has written the run's results (<see cref="Shutdown"/>), CEF shutdown, page speech stop, and the frames thread,
+/// mixer and window released only once the browser has closed; and exit code 1 when the window's release failed. Chromium's
+/// paint and audio callbacks reach it as the browser's frame and audio sinks; the recording's share of them runs on the
+/// frames thread, the recording's one thread.
 /// </summary>
 internal sealed class DesktopRun : IPlatformDesktop, IPlatformBrowserFrameSink, IPlatformBrowserAudioSink
 {
@@ -35,6 +36,8 @@ internal sealed class DesktopRun : IPlatformDesktop, IPlatformBrowserFrameSink, 
     private readonly FrameStatistics _statistics = FrameStatistics.Create();
     private readonly CallbackFailures _graphics = new();
     private bool _windowRetained;
+    private bool _shutdownPending;
+    private bool _browserStarted;
     private DesktopFrames? _frames;
     private SKSizeI _viewport;
 
@@ -62,17 +65,17 @@ internal sealed class DesktopRun : IPlatformDesktop, IPlatformBrowserFrameSink, 
         ArgumentNullException.ThrowIfNull(startup);
         ArgumentNullException.ThrowIfNull(control);
         ArgumentNullException.ThrowIfNull(clock);
-        if (_windowRetained)
+        if (_windowRetained || _shutdownPending)
         {
-            throw new InvalidOperationException("A prior desktop run has not finished shutdown: its browser did not close.");
+            throw new InvalidOperationException("A prior desktop run has not finished shutdown: its browser did not close, or it was not shut down.");
         }
 
+        _shutdownPending = true;
         _recording.Reset();
         _graphics.Reset();
         _statistics.Reset();
         bool browserStartAttempted = false;
         bool completed = false;
-        int exitCode;
         try
         {
             IDesktopWindow window = OpenWindow(browserGpuCopyTimeout);
@@ -90,6 +93,7 @@ internal sealed class DesktopRun : IPlatformDesktop, IPlatformBrowserFrameSink, 
             // Page speech, when the OS serves it, is up before the browser starts.
             ServiceLookup.Get<IPageSpeech>().Start(application, clock);
             browserStartAttempted = true;
+            _browserStarted = true;
             _viewport = window.PointSize;
             ServiceLookup.Get<IPlatformBrowser>().Start(application.StartupPage, _viewport.Width, _viewport.Height, browserCachePath, browserDebugPort);
             RunFrames(window, frames, frameThread, application, startup, durationSeconds, control, clock);
@@ -108,13 +112,29 @@ internal sealed class DesktopRun : IPlatformDesktop, IPlatformBrowserFrameSink, 
 
             application.RequestStop();
             CloseBrowserAndFinishRecording(browserStartAttempted, clock);
-
-            // After CEF shutdown: page speech is detached, closing its connections, before the mixer it plays through.
-            ServiceLookup.Get<IPageSpeech>().Stop();
-            exitCode = Release();
         }
 
-        return exitCode;
+        return 0;
+    }
+
+    /// <inheritdoc />
+    public int Shutdown()
+    {
+        if (!_shutdownPending || !ServiceLookup.Get<IPlatformBrowser>().IsClosed)
+        {
+            return 0;
+        }
+
+        _shutdownPending = false;
+        if (_browserStarted)
+        {
+            _browserStarted = false;
+            ServiceLookup.Get<IPlatformBrowser>().Shutdown();
+        }
+
+        // After CEF shutdown: page speech is detached, closing its connections, before the mixer it plays through.
+        ServiceLookup.Get<IPageSpeech>().Stop();
+        return Release();
     }
 
     /// <inheritdoc />
@@ -329,9 +349,12 @@ internal sealed class DesktopRun : IPlatformDesktop, IPlatformBrowserFrameSink, 
     }
 
     /// <summary>
-    /// Closes and shuts down a browser whose start was attempted, then finalizes the recording. After CEF shutdown no browser
-    /// audio packet can arrive; Chromium's audio reaches the recording only through this thread's browser pump, so a browser
-    /// that did not close cannot deliver one either, and the recording is still finalized.
+    /// Closes a browser whose start was attempted and waits until it has closed, then finalizes the recording, all before CEF
+    /// shuts down (<see cref="Shutdown"/>): the finished MP4 and the run's results must not depend on CEF surviving its own
+    /// shutdown, whose ten-second teardown watchdog ends the process (exit 2) when a busy Mac slows its profile writes. Closing
+    /// the page stops its audio: Chromium's audio reaches the recording only through this thread's browser pump, which does
+    /// not run between the close and the finish, and the finished recording takes no packet the pump or CEF's shutdown hands
+    /// over after it. A browser that did not close cannot deliver one either, and the recording is still finalized.
     /// </summary>
     private void CloseBrowserAndFinishRecording(bool browserStartAttempted, TimeProvider clock)
     {
@@ -340,7 +363,6 @@ internal sealed class DesktopRun : IPlatformDesktop, IPlatformBrowserFrameSink, 
             if (browserStartAttempted)
             {
                 CloseBrowser(clock);
-                ServiceLookup.Get<IPlatformBrowser>().Shutdown();
             }
         }
         finally

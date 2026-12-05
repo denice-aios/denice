@@ -108,6 +108,19 @@ public sealed class DiagnosticsCliTests
     }
 
     [Fact]
+    public async Task TheRunsResult_IsWrittenBeforeTheDesktopShutsDown()
+    {
+        string? errorAtShutdown = null;
+        using Launch launch = Prepare(null, atShutdown: console => errorAtShutdown = console.Error);
+        string path = launch.Write("show.yaml", YourScript);
+
+        int exit = await Launch.RunAsync("gui", "--record", "out.mp4", "--diagnostics-script", path);
+
+        exit.Should().Be(1, "the boot show never finished, so the run never started");
+        errorAtShutdown.Should().Contain("DENICE diagnostics run did not start: the boot show did not finish.", "the browser engine's shutdown can end the process, so the run's result is out before it");
+    }
+
+    [Fact]
     public async Task WithoutAScript_TheDesktopRunsAsBefore()
     {
         using Launch launch = Prepare((startup, _) => startup.ShowFinished());
@@ -118,7 +131,7 @@ public sealed class DiagnosticsCliTests
         launch.Console.Output.Should().NotContain("diagnostics run");
     }
 
-    private static Launch Prepare(Action<IStartupTimeline, IRunControl>? during, bool unreadableFacts = false)
+    private static Launch Prepare(Action<IStartupTimeline, IRunControl>? during, bool unreadableFacts = false, Action<RecordingConsole>? atShutdown = null)
     {
         var console = new RecordingConsole();
         TestLayer t = TestLookup.Begin(Unfaked.Production);
@@ -129,7 +142,7 @@ public sealed class DiagnosticsCliTests
             currentDirectory: home,
             variables: new Dictionary<string, string>(StringComparer.Ordinal) { ["LOCALAPPDATA"] = home }));
         t.Use(console.Console);
-        t.Use(FakeDesktop.Create(0, null, during: during));
+        t.Use(FakeDesktop.Create(0, null, during: during, atShutdown: () => atShutdown?.Invoke(console)));
         if (unreadableFacts)
         {
             t.Use(UnreadableMachineFacts.Create(UnreadableFacts));
