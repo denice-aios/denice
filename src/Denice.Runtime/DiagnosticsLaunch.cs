@@ -100,7 +100,7 @@ internal sealed class DiagnosticsLaunch : IDisposable
 
     /// <summary>
     /// Ends the launch once the desktop has returned: the recording is finished, so a recorded run's stop completes; a run
-    /// still going is stopped. Waits for the run to end, writes its result, and gives the exit code.
+    /// still going is stopped. Waits for the run to end (its result is written as it ends) and gives the exit code.
     /// </summary>
     /// <param name="desktopResult">The desktop's exit code.</param>
     /// <returns>The desktop's exit code, made nonzero when the run did not pass.</returns>
@@ -133,14 +133,22 @@ internal sealed class DiagnosticsLaunch : IDisposable
         }
         catch (Exception error) when (error is not OutOfMemoryException)
         {
-            // The run's own thread turns what it throws into an outcome; this is what escaped even that (its finally).
+            // The run's own thread turns what it throws into an outcome and writes it; this is what escaped even that (its
+            // finally), written here.
             outcome = RunOutcome.Faulted(error.Message);
+            Write(outcome);
         }
 
+        return outcome.Problem is null && outcome.Snapshot!.State == StepState.Passed ? desktopResult : Failed(desktopResult);
+    }
+
+    // Writes how the run ended: the problem that kept it from a snapshot, or one line per step and one for the run.
+    private static void Write(RunOutcome outcome)
+    {
         if (outcome.Problem is { } problem)
         {
             ServiceLookup.Get<IConsole>().ErrorWriteLine($"DENICE diagnostics {problem}");
-            return Failed(desktopResult);
+            return;
         }
 
         RunSnapshot snapshot = outcome.Snapshot!;
@@ -150,7 +158,6 @@ internal sealed class DiagnosticsLaunch : IDisposable
         }
 
         ServiceLookup.Get<IConsole>().WriteLine($"diagnostics run state={snapshot.State} stage={Quoted(snapshot.Stage)}{ReasonText(snapshot.Reason)}");
-        return snapshot.State == StepState.Passed ? desktopResult : Failed(desktopResult);
     }
 
     private static int Failed(int desktopResult) => desktopResult == 0 ? 1 : desktopResult;
@@ -173,11 +180,20 @@ internal sealed class DiagnosticsLaunch : IDisposable
         ServiceLookup.Get<RunRecording>().Open(_recorded, _desktopEnded.Task);
         try
         {
-            return Open() ?? RunOutcome.Ended(program.Run(snapshot => _screen.ShowRun(Drawn(snapshot)), _stopping.Token));
-        }
-        catch (Exception error) when (error is not OutOfMemoryException)
-        {
-            return RunOutcome.Faulted(error.Message);
+            RunOutcome outcome;
+            try
+            {
+                outcome = Open() ?? RunOutcome.Ended(program.Run(snapshot => _screen.ShowRun(Drawn(snapshot)), _stopping.Token));
+            }
+            catch (Exception error) when (error is not OutOfMemoryException)
+            {
+                outcome = RunOutcome.Faulted(error.Message);
+            }
+
+            // Written as soon as the run has ended, before its stop closes a recorded run's desktop: should the browser's
+            // shutdown end the process, why the run ended is already in the run output.
+            Write(outcome);
+            return outcome;
         }
         finally
         {
