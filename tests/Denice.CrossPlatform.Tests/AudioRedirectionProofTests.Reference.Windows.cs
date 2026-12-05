@@ -2,11 +2,11 @@
 
 using System.Text.Json.Nodes;
 using Denice.Abstractions.Contracts;
-using Denice.CrossPlatform.Windows.Browser;
-using Denice.CrossPlatform.Windows.Proof;
+using Denice.Composition;
 using Denice.Desktop.Audio;
 using Denice.Desktop.Browser;
 using Denice.TestHelpers;
+using Xilium.CefGlue;
 using Xunit;
 
 namespace Denice.CrossPlatform.Tests;
@@ -19,7 +19,8 @@ namespace Denice.CrossPlatform.Tests;
 /// timer). CEF starts that capture only once the page is audible, so the case plays its background tone and a WebAudio
 /// ramp for over a second before the element. CEF mutes what it captures and initializes once per process, so this pass
 /// has its own category and runs in its own test process (eng/audio-proof/windows/run-proof.ps1), before the redirected
-/// pass; its capture goes to DENICE_AUDIO_PROOF_OUT/reference/media-reference.f32.
+/// pass; its capture goes to DENICE_AUDIO_PROOF_OUT/reference/media-reference.f32. The capture is a decorator of the
+/// registered Windows Chromium host (<see cref="ReferenceCaptureHost"/>) that adds CEF's own audio handler.
 /// </summary>
 public sealed partial class AudioRedirectionProofTests
 {
@@ -29,19 +30,24 @@ public sealed partial class AudioRedirectionProofTests
     [Trait("Category", "AudioRedirectionReference")]
     public void CefCaptureHoldsTheMediaElementFromItsFirstSample()
     {
-        ISystemServices services = SystemServicesBuilder.Real().Build();
-        string root = services.Environment.GetEnvironmentVariable("DENICE_AUDIO_PROOF_OUT") ?? Path.Combine(services.Environment.GetBaseDirectory(), "audio-proof");
+        // The browser's own audio handler captures what Chromium plays; the redirection is not installed.
+        using TestLayer t = TestLookup.Begin(Unfaked.Production)
+            .Use<IRedirectionProbe>(AudioProofLog.Shared)
+            .Use<IBrowserAudioRedirection>(new NoRedirection())
+            .Wrap<IChromiumHost>(host => new ReferenceCaptureHost(host));
+        IEnvironment environment = ServiceLookup.Get<IEnvironment>();
+        string root = environment.GetEnvironmentVariable("DENICE_AUDIO_PROOF_OUT") ?? Path.Combine(environment.GetBaseDirectory(), "audio-proof");
         string directory = Path.Combine(root, "reference");
-        services.FileSystem.GetDirectoryWriter().CreateDirectory(directory);
+        ServiceLookup.Get<IDirectoryWriter>().CreateDirectory(directory);
 
         // No source registers with this mixer: the reference pass redirects nothing; the driver reads only its speech count.
         var core = new MixerCore();
-        IPlatformBrowser browser = ReferenceCaptureHost.CreateBrowser();
-        AudioProofDriver.Evidence evidence = AudioProofDriver.Run(services, browser, core, Path.Combine(directory, "cache"), string.Empty, text => Stage(services, directory, text), only: ReferenceCases);
+        IPlatformBrowser browser = ServiceLookup.Get<IPlatformBrowser>();
+        AudioProofDriver.Evidence evidence = AudioProofDriver.Run(browser, core, Path.Combine(directory, "cache"), string.Empty, text => Stage(directory, text), only: ReferenceCases);
 
         string errors = AudioProofScore.ClassifyCaptureErrors(evidence.Log.ErrorAfterCloseRequest, evidence.Log.PacketsAtError, evidence.Log.PacketsAtCloseRequest, evidence.Log.PacketTimes, [.. evidence.Log.Packets.Select(packet => packet.Length)], evidence.Log.Format.Rate);
         var facts = new JsonObject { ["capture"] = "CefAudioHandler", ["redirection"] = "not installed", ["captureErrors"] = errors };
-        JsonObject report = AudioProofReport.WriteReference(services, directory, evidence, facts);
+        JsonObject report = AudioProofReport.WriteReference(directory, evidence, facts);
         _output.WriteLine(report.ToJsonString());
         Assert.True(evidence.Results.ContainsKey("concurrent"), "The media-element case must run.");
         Assert.Equal(0, AudioProofLog.Shared.Counter("DENICE IAudioClient activations"));
@@ -51,5 +57,66 @@ public sealed partial class AudioRedirectionProofTests
         // Completeness is recorded as evidence: CEF's loopback resamples every source (snooper_node.cc), so its capture is
         // not bit-exact; the media row is judged against Chromium's fade model in the redirected pass.
         _output.WriteLine("reference complete: " + report["reference"]!.ToJsonString());
+    }
+
+    /// <summary>The reference pass installs no redirection: Chromium plays to CEF's own audio capture.</summary>
+    private sealed class NoRedirection : IBrowserAudioRedirection
+    {
+        public int OpenStreams => 0;
+
+        public void Install(MixerCore core, TimeProvider clock)
+        {
+            // The reference capture redirects nothing.
+        }
+    }
+
+    /// <summary>
+    /// The reference capture: a decorator of the Windows CEF host that adds CEF's own audio handler, so the browser's audio
+    /// reaches the sink unredirected (the reference the redirected path is compared with). Everything else is the Windows
+    /// host's.
+    /// </summary>
+    /// <param name="inner">The Windows host.</param>
+    private sealed class ReferenceCaptureHost(IChromiumHost inner) : IChromiumHost
+    {
+        public void ConfigureSettings(CefSettings settings) => inner.ConfigureSettings(settings);
+
+        public void ConfigureCommandLine(CefCommandLine commandLine) => inner.ConfigureCommandLine(commandLine);
+
+        public void ForwardFrame(IPlatformBrowserFrameSink sink, CefPaintElementType type, CefAcceleratedPaintInfo info) => inner.ForwardFrame(sink, type, info);
+
+        public CefAudioHandler? CreateAudioHandler(IPlatformBrowserAudioSink sink) => new ReferenceAudio(sink);
+    }
+
+    /// <summary>CEF's audio handler, copying each borrowed packet planar into the browser's audio sink.</summary>
+    /// <param name="sink">The browser's audio sink.</param>
+    private sealed class ReferenceAudio(IPlatformBrowserAudioSink sink) : CefAudioHandler
+    {
+        private int _channels;
+
+        protected override bool GetAudioParameters(CefBrowser browser, CefAudioParameters parameters)
+        {
+            // CEF's default is 44.1 kHz; the mixer and the proof's ramps are 48 kHz.
+            parameters.ChannelLayout = CefChannelLayout.Stereo;
+            parameters.SampleRate = MixerCore.SampleRate;
+            return true;
+        }
+
+        protected override void OnAudioStreamStarted(CefBrowser browser, in CefAudioParameters parameters, int channels)
+        {
+            _channels = channels;
+            sink.OnAudioStarted(channels, parameters.SampleRate);
+        }
+
+        protected override void OnAudioStreamPacket(CefBrowser browser, nint data, int frames, long pts)
+        {
+            // CEF's data is one borrowed float pointer per channel, valid only during this call: copy it planar here.
+            float[] planar = new float[_channels * frames];
+            ServiceLookup.Get<ICefRuntimeLoader>().CopyAudioPlanes(data, _channels, frames, planar);
+            sink.OnAudioPacket(planar, frames, pts);
+        }
+
+        protected override void OnAudioStreamStopped(CefBrowser browser) => sink.OnAudioStopped();
+
+        protected override void OnAudioStreamError(CefBrowser browser, string message) => sink.OnAudioError(message);
     }
 }
