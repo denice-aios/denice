@@ -5,7 +5,8 @@ using SkiaSharp;
 namespace Denice.CrossPlatform.Linux.Hardware.Desktop;
 
 /// <summary>
-/// The Linux GPU: one EGL display, configuration, GLES3 context and window surface on an X11 connection, the GLES
+/// The Linux GPU: one EGL display, configuration, GLES3 context and window surface on an X11 connection, a second GLES3
+/// context sharing the window context's objects (current on another thread, with no surface or on a 1x1 pbuffer), the GLES
 /// functions resolved through EGL, the EGL DMA-BUF image import, and the Skia GL context on that
 /// context. It is the only way the desktop reaches EGL, GLES or the Skia GPU context. Each member is one native step that
 /// reports its native outcome; the desktop that holds the interface owns every decision (what to require, the renderer
@@ -23,6 +24,12 @@ internal interface IEglGraphics
 
     /// <summary>Gets the EGL context, or zero before <see cref="CreateContext"/> succeeds.</summary>
     nint NativeContext { get; }
+
+    /// <summary>
+    /// Gets the second EGL context, in the window context's share group, or zero before <see cref="CreateSharedContext"/>
+    /// succeeds and after <see cref="DestroySharedContext"/>.
+    /// </summary>
+    nint SharedContext { get; }
 
     /// <summary>Gets the most recent EGL error code (eglGetError).</summary>
     int LastError { get; }
@@ -70,20 +77,54 @@ internal interface IEglGraphics
     /// <returns>Whether the call succeeded.</returns>
     bool ReadVisual(out int visual);
 
+    /// <summary>Reads the chosen configuration's surface types (EGL_SURFACE_TYPE: window 0x4, pbuffer 0x1).</summary>
+    /// <param name="surfaceTypes">The surface type bits.</param>
+    /// <returns>Whether the call succeeded.</returns>
+    bool ReadSurfaceTypes(out int surfaceTypes);
+
     /// <summary>Creates the GLES3 context on the chosen configuration.</summary>
     /// <returns>Whether EGL returned a context.</returns>
     bool CreateContext();
+
+    /// <summary>
+    /// Creates a second GLES3 context on the chosen configuration in the window context's share group (share_context is
+    /// the window context), so textures and sync objects are visible to both.
+    /// </summary>
+    /// <returns>Whether EGL returned a context.</returns>
+    bool CreateSharedContext();
+
+    /// <summary>
+    /// Creates a 1x1 pbuffer surface on the chosen configuration for the shared context, for a display without
+    /// EGL_KHR_surfaceless_context.
+    /// </summary>
+    /// <returns>Whether EGL returned a surface.</returns>
+    bool CreateSharedPbuffer();
+
+    /// <summary>
+    /// Makes the shared context current on this thread: on its pbuffer when <see cref="CreateSharedPbuffer"/> made one,
+    /// otherwise with no surface (EGL_NO_SURFACE, which needs EGL_KHR_surfaceless_context on the display).
+    /// </summary>
+    /// <returns>Whether the call succeeded.</returns>
+    bool MakeSharedCurrent();
+
+    /// <summary>Destroys the shared context's pbuffer; <see cref="MakeSharedCurrent"/> is surfaceless afterwards.</summary>
+    /// <returns>Whether the call succeeded.</returns>
+    bool DestroySharedPbuffer();
+
+    /// <summary>Destroys the shared context; <see cref="SharedContext"/> is zero afterwards.</summary>
+    /// <returns>Whether the call succeeded.</returns>
+    bool DestroySharedContext();
 
     /// <summary>Creates the presentation surface on an X11 window.</summary>
     /// <param name="window">The X11 window created with the chosen visual.</param>
     /// <returns>Whether EGL returned a surface.</returns>
     bool CreateWindowSurface(nuint window);
 
-    /// <summary>Makes the context and surface current on this thread.</summary>
+    /// <summary>Makes the window context and surface current on this thread.</summary>
     /// <returns>Whether the call succeeded.</returns>
     bool MakeCurrent();
 
-    /// <summary>Releases the current context from this thread.</summary>
+    /// <summary>Releases this thread's current context, the window's or the shared one.</summary>
     /// <returns>Whether the call succeeded.</returns>
     bool ReleaseCurrent();
 
@@ -107,6 +148,10 @@ internal interface IEglGraphics
     /// <returns>The renderer, or empty.</returns>
     string ReadRenderer();
 
+    /// <summary>Reads the GL version string (GL_VERSION), which names the driver version.</summary>
+    /// <returns>The version, or empty.</returns>
+    string ReadVersion();
+
     /// <summary>Reads the number of GLES extensions (GL_NUM_EXTENSIONS).</summary>
     /// <returns>The count.</returns>
     int GlExtensionCount();
@@ -122,6 +167,45 @@ internal interface IEglGraphics
 
     /// <summary>Waits for submitted GLES work (glFinish).</summary>
     void Finish();
+
+    /// <summary>Submits the current context's GLES work without waiting (glFlush).</summary>
+    void Flush();
+
+    /// <summary>Inserts a fence after the current context's submitted work (glFenceSync, GL_SYNC_GPU_COMMANDS_COMPLETE).</summary>
+    /// <returns>The sync object, visible to every context in the share group, or zero when GLES made none.</returns>
+    nint FenceSync();
+
+    /// <summary>Waits on the CPU for a fence (glClientWaitSync); a zero timeout only polls it.</summary>
+    /// <param name="sync">The sync object.</param>
+    /// <param name="flushFirst">Whether to flush the current context first (GL_SYNC_FLUSH_COMMANDS_BIT).</param>
+    /// <param name="timeoutNanoseconds">The longest wait in nanoseconds; zero polls.</param>
+    /// <returns>What the wait reported.</returns>
+    GlSyncWait ClientWaitSync(nint sync, bool flushFirst, ulong timeoutNanoseconds);
+
+    /// <summary>Deletes a fence (glDeleteSync).</summary>
+    /// <param name="sync">The sync object.</param>
+    void DeleteSync(nint sync);
+
+    /// <summary>
+    /// Generates a framebuffer on the current context, binds it and attaches a texture's level zero as its colour
+    /// attachment (glGenFramebuffers, glBindFramebuffer, glFramebufferTexture2D). Framebuffers are not shared between
+    /// contexts.
+    /// </summary>
+    /// <param name="texture">The GL_TEXTURE_2D texture name.</param>
+    /// <returns>The framebuffer name, zero when GLES generated none. Read <see cref="GlError"/> for the attachment.</returns>
+    uint CreateFramebuffer(uint texture);
+
+    /// <summary>Reads the bound framebuffer's completeness (glCheckFramebufferStatus; GL_FRAMEBUFFER_COMPLETE is 0x8CD5).</summary>
+    /// <returns>The status.</returns>
+    uint FramebufferStatus();
+
+    /// <summary>Clears the bound framebuffer's colour to one colour (glClearColor, glClear).</summary>
+    /// <param name="color">The colour.</param>
+    void Clear(SKColor color);
+
+    /// <summary>Binds the default framebuffer and deletes a framebuffer (glBindFramebuffer, glDeleteFramebuffers).</summary>
+    /// <param name="framebuffer">The framebuffer name.</param>
+    void DeleteFramebuffer(uint framebuffer);
 
     /// <summary>Creates the Skia GL interface and context on the current context.</summary>
     /// <returns>What Skia could create.</returns>

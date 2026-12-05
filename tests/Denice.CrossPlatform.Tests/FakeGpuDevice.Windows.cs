@@ -35,7 +35,7 @@ internal sealed class FakeGpuDevice
     internal bool IsMultithreadProtected { get; private set; }
 
     /// <summary>Gets or sets the adapter the device reports.</summary>
-    internal DisplayAdapter Adapter { get; set; } = new("Fake GPU", 0x10DE, 0x2204, false);
+    internal DisplayAdapter Adapter { get; set; } = new("Fake GPU", 0x10DE, 0x2204, false, 0x1_0000_A001);
 
     /// <summary>Gets or sets the removed reason the device reports.</summary>
     internal int RemovedReason { get; set; }
@@ -63,6 +63,12 @@ internal sealed class FakeGpuDevice
 
     /// <summary>Gets the fences created.</summary>
     internal List<FakeGpuFence> CreatedFences { get; } = [];
+
+    /// <summary>Gets the shared fences created, in order.</summary>
+    internal List<FakeGpuSharedFence> CreatedSharedFences { get; } = [];
+
+    /// <summary>Gets the shared fences opened, in order.</summary>
+    internal List<FakeGpuSharedFence> OpenedSharedFences { get; } = [];
 
     /// <summary>Gets the video processor this device hands out.</summary>
     internal FakeVideoProcessor Processor { get; }
@@ -109,6 +115,25 @@ internal sealed class FakeGpuDevice
     {
         FakeGpuFence fence = _gpu.Track(Fences());
         CreatedFences.Add(fence);
+        return fence;
+    }
+
+    /// <summary>Creates a shared fence at zero.</summary>
+    /// <returns>The fence.</returns>
+    internal FakeGpuSharedFence CreateSharedFence()
+    {
+        FakeGpuSharedFence fence = _gpu.Track(new FakeGpuSharedFence());
+        CreatedSharedFences.Add(fence);
+        return fence;
+    }
+
+    /// <summary>Opens a reference to a shared fence another device created.</summary>
+    /// <param name="created">The fence the handle was made from.</param>
+    /// <returns>The reference.</returns>
+    internal FakeGpuSharedFence OpenSharedFence(FakeGpuSharedFence created)
+    {
+        FakeGpuSharedFence fence = _gpu.Track(new FakeGpuSharedFence(created));
+        OpenedSharedFences.Add(fence);
         return fence;
     }
 

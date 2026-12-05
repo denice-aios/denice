@@ -36,6 +36,7 @@ public class WindowsNativeOwnerRowsTests
             public interface IGpuDevice { }
             public interface IGpuTexture { }
             public interface IGpuFence { }
+            public interface IGpuSharedFence { }
         }
 
         namespace Denice.CrossPlatform.Windows.Hardware.Recording
@@ -55,6 +56,7 @@ public class WindowsNativeOwnerRowsTests
     [InlineData(NativeOwners.D3D11, "ID3D11Device", Desktop, "IGpuDevice")]
     [InlineData(NativeOwners.D3D11, "ID3D11Texture2D", Desktop, "IGpuTexture")]
     [InlineData(NativeOwners.D3D11, "ID3D11Query", Desktop, "IGpuFence")]
+    [InlineData(NativeOwners.D3D11, "ID3D11Fence", Desktop, "IGpuSharedFence")]
     [InlineData(NativeOwners.D3D11, "ID3D11VideoProcessor", Recording, "IVideoProcessor")]
     [InlineData(NativeOwners.MediaFoundationPlatform, "MFStartup", Recording, "ISinkWriter")]
     [InlineData(NativeOwners.MediaFoundationPlatform, "MFCreateMediaType", Recording, "ISinkWriter")]

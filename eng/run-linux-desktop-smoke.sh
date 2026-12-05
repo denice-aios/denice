@@ -23,7 +23,9 @@ import xml.etree.ElementTree as ET
 
 EXPECTED = {
     'Denice.CrossPlatform.Tests.DesktopGpuTests.ADesktopRecordingThatCannotStart_EndsBeforeTheBrowserStarts_AndKeepsTheExistingFile',
+    'Denice.CrossPlatform.Tests.DesktopGpuTests.ASharedContextOnItsOwnThreadWritesPicturesTheWindowContextReadsAndFencesPassBothWays',
     'Denice.CrossPlatform.Tests.DesktopGpuTests.CefDmaBufFramesImportThroughLinuxSharedFrameAndKeepTheirColors',
+    'Denice.CrossPlatform.Tests.DesktopGpuTests.CudaMapOnAStreamOrdersEachRecordingCopyAfterTheWindowsGlWorkWithoutAGlFinish',
     'Denice.CrossPlatform.Tests.DesktopGpuTests.DesktopRecordingCarriesVideoAndBrowserAudioFromTheFirstSample',
     'Denice.CrossPlatform.Tests.DesktopGpuTests.HardwareEncoderFinalizesGpuFramesWithOriginalTimestamps',
     'Denice.CrossPlatform.Tests.DesktopGpuTests.HardwareWindowRendersDistinctFramebuffersAndPresents',
@@ -39,7 +41,7 @@ def require(ok, message):
         raise ValueError(message)
 
 def names(actual):
-    require(collections.Counter(actual) == collections.Counter(EXPECTED), 'Expected exactly the Linux renderer, recording-destination, hardware encoder, CEF DMA-BUF import, desktop recording start-failure, desktop recording, page speech recovery, screen and Diagnostics cases.')
+    require(collections.Counter(actual) == collections.Counter(EXPECTED), 'Expected exactly the Linux renderer, recording-destination, hardware encoder, CEF DMA-BUF import, desktop recording start-failure, desktop recording, page speech recovery, screen and Diagnostics cases, and the frame-ownership probes (shared import context, CUDA stream ordering).')
 
 def discovery(path):
     text = Path(path).read_text()

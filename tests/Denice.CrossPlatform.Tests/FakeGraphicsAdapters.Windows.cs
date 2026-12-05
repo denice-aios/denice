@@ -10,13 +10,15 @@ namespace Denice.CrossPlatform.Tests;
 /// A scripted Windows GPU with no hardware: a list of DXGI adapters, where device creation succeeds with a fake device
 /// unless an index has a failure HRESULT, and the behaviour of everything those devices make. The hardware assembly hands
 /// its callers plain state objects (<see cref="GpuDeviceState"/>, <see cref="GpuTextureState"/>, ...) and takes them back
-/// on every call; this fake keeps the fake each state stands for, so a test reads the fake device, texture, fence or video
-/// processor, and <see cref="Use"/> puts it on the test's layer as every one of those services.
+/// on every call; this fake keeps the fake each state stands for, and the fake each shared handle it made stands for, so a
+/// test reads the fake device, texture, fence, shared fence or video processor, and <see cref="Use"/> puts it on the test's
+/// layer as every one of those services.
 /// </summary>
-internal sealed class FakeGraphicsAdapters : IGraphicsAdapters, IGpuDevice, IGpuTexture, IGpuFence, IVideoProcessor
+internal sealed class FakeGraphicsAdapters : IGraphicsAdapters, IGpuDevice, IGpuTexture, IGpuFence, IGpuSharedFence, IVideoProcessor
 {
     private readonly DisplayAdapter[] _adapters;
     private readonly Dictionary<object, object> _fakes = new(ReferenceEqualityComparer.Instance);
+    private readonly Dictionary<nint, object> _shared = [];
     private long _nextPointer = 0x10_0000;
 
     /// <summary>Initializes a new instance of the <see cref="FakeGraphicsAdapters"/> class.</summary>
@@ -34,6 +36,9 @@ internal sealed class FakeGraphicsAdapters : IGraphicsAdapters, IGpuDevice, IGpu
 
     /// <summary>Gets the devices created.</summary>
     internal List<FakeGpuDevice> Created { get; } = [];
+
+    /// <summary>Gets the shared handles closed, in order.</summary>
+    internal List<nint> ClosedHandles { get; } = [];
 
     /// <summary>Gets a value indicating whether the adapters were released.</summary>
     internal bool IsDisposed { get; private set; }
@@ -63,6 +68,20 @@ internal sealed class FakeGraphicsAdapters : IGraphicsAdapters, IGpuDevice, IGpu
         Created.Add(created);
         device = created.State;
         return 0;
+    }
+
+    /// <inheritdoc />
+    public int CreateDeviceByLuid(GraphicsAdaptersState adapters, long luid, out GpuDeviceState? device)
+    {
+        int index = Array.FindIndex(_adapters, adapter => adapter.Luid == luid);
+        if (index < 0)
+        {
+            // DXGI_ERROR_NOT_FOUND.
+            device = null;
+            return unchecked((int)0x887A0002);
+        }
+
+        return CreateDevice(adapters, (uint)index, out device);
     }
 
     /// <inheritdoc />
@@ -102,6 +121,13 @@ internal sealed class FakeGraphicsAdapters : IGraphicsAdapters, IGpuDevice, IGpu
     public GpuFenceState CreateFence(GpuDeviceState device) => Of<FakeGpuDevice>(device).CreateFence().State;
 
     /// <inheritdoc />
+    public GpuSharedFenceState CreateSharedFence(GpuDeviceState device) => Of<FakeGpuDevice>(device).CreateSharedFence().State;
+
+    /// <inheritdoc />
+    public GpuSharedFenceState OpenSharedFence(GpuDeviceState device, nint handle) =>
+        Of<FakeGpuDevice>(device).OpenSharedFence((FakeGpuSharedFence)_shared[handle]).State;
+
+    /// <inheritdoc />
     public VideoProcessorState CreateVideoProcessor(GpuDeviceState device) => Of<FakeGpuDevice>(device).Processor.State;
 
     /// <inheritdoc />
@@ -114,6 +140,16 @@ internal sealed class FakeGraphicsAdapters : IGraphicsAdapters, IGpuDevice, IGpu
     public nint NativePointer(GpuTextureState texture) => Of<FakeGpuTexture>(texture).NativePointer;
 
     /// <inheritdoc />
+    public nint CreateSharedHandle(GpuTextureState texture) => Share(Of<FakeGpuTexture>(texture));
+
+    /// <inheritdoc />
+    public void CloseSharedHandle(nint handle)
+    {
+        ClosedHandles.Add(handle);
+        _ = _shared.Remove(handle);
+    }
+
+    /// <inheritdoc />
     public void Release(GpuTextureState texture) => Of<FakeGpuTexture>(texture).Release();
 
     /// <inheritdoc />
@@ -124,6 +160,18 @@ internal sealed class FakeGraphicsAdapters : IGraphicsAdapters, IGpuDevice, IGpu
 
     /// <inheritdoc />
     public void Release(GpuFenceState fence) => Of<FakeGpuFence>(fence).Release();
+
+    /// <inheritdoc />
+    public nint CreateSharedHandle(GpuSharedFenceState fence) => Share(Of<FakeGpuSharedFence>(fence));
+
+    /// <inheritdoc />
+    public void Signal(GpuSharedFenceState fence, ulong value) => Of<FakeGpuSharedFence>(fence).Signal(value);
+
+    /// <inheritdoc />
+    public ulong CompletedValue(GpuSharedFenceState fence) => Of<FakeGpuSharedFence>(fence).CompletedValue;
+
+    /// <inheritdoc />
+    public void Release(GpuSharedFenceState fence) => Of<FakeGpuSharedFence>(fence).Release();
 
     /// <inheritdoc />
     public void Describe(VideoProcessorState processor, uint inputWidth, uint inputHeight, uint outputWidth, uint outputHeight) =>
@@ -146,11 +194,11 @@ internal sealed class FakeGraphicsAdapters : IGraphicsAdapters, IGpuDevice, IGpu
     /// <inheritdoc />
     public void Release(VideoProcessorState processor) => Of<FakeVideoProcessor>(processor).Release();
 
-    /// <summary>Puts this GPU on a test's layer as the adapters, devices, textures, fences and video processors.</summary>
+    /// <summary>Puts this GPU on a test's layer as the adapters, devices, textures, fences, shared fences and video processors.</summary>
     /// <param name="layer">The test's layer.</param>
     /// <returns>The layer, to fake the next service.</returns>
     internal TestLayer Use(TestLayer layer) =>
-        layer.Use<IGraphicsAdapters>(this).Use<IGpuDevice>(this).Use<IGpuTexture>(this).Use<IGpuFence>(this).Use<IVideoProcessor>(this);
+        layer.Use<IGraphicsAdapters>(this).Use<IGpuDevice>(this).Use<IGpuTexture>(this).Use<IGpuFence>(this).Use<IGpuSharedFence>(this).Use<IVideoProcessor>(this);
 
     /// <summary>Makes a device on this GPU without an adapter enumeration, as a test that starts from a device does.</summary>
     /// <returns>The device.</returns>
@@ -188,11 +236,27 @@ internal sealed class FakeGraphicsAdapters : IGraphicsAdapters, IGpuDevice, IGpu
         return fence;
     }
 
+    /// <summary>Keeps a shared fence reference a device hands out, so its state finds it.</summary>
+    /// <param name="fence">The fence.</param>
+    /// <returns>The same fence.</returns>
+    internal FakeGpuSharedFence Track(FakeGpuSharedFence fence)
+    {
+        _fakes.Add(fence.State, fence);
+        return fence;
+    }
+
     /// <summary>Gets the fake a state stands for.</summary>
     /// <typeparam name="T">The fake's type.</typeparam>
     /// <param name="state">The state the hardware assembly handed out.</param>
     /// <returns>The fake.</returns>
     internal T Of<T>(object state) => (T)_fakes[state];
+
+    private nint Share(object shared)
+    {
+        _nextPointer += 0x100;
+        _shared.Add((nint)_nextPointer, shared);
+        return (nint)_nextPointer;
+    }
 
     private FakeVideoProcessor Track(FakeVideoProcessor processor)
     {

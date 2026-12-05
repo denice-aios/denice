@@ -30,7 +30,7 @@ public sealed class WindowsVideoEncoderTests : IDisposable
 {
     private const string Destination = @"C:\recordings\out.mp4";
     private readonly PacingClock _clock = new();
-    private readonly FakeGraphicsAdapters _gpu = new(new DisplayAdapter("Fake GPU", 0x10DE, 0x2204, false));
+    private readonly FakeGraphicsAdapters _gpu = new(new DisplayAdapter("Fake GPU", 0x10DE, 0x2204, false, 0x1_0000_A001));
     private readonly FakeAngle _angle = new();
     private readonly FakeSkiaGpu _skia = new();
     private readonly FakeMediaSession _session = new();
@@ -382,6 +382,10 @@ public sealed class WindowsVideoEncoderTests : IDisposable
         public void Copy(GpuDeviceState device, GpuTextureState destination, GpuTextureState source) => real.Copy(device, destination, source);
 
         public GpuFenceState CreateFence(GpuDeviceState device) => real.CreateFence(device);
+
+        public GpuSharedFenceState CreateSharedFence(GpuDeviceState device) => real.CreateSharedFence(device);
+
+        public GpuSharedFenceState OpenSharedFence(GpuDeviceState device, nint handle) => real.OpenSharedFence(device, handle);
 
         public VideoProcessorState CreateVideoProcessor(GpuDeviceState device) => real.CreateVideoProcessor(device);
 

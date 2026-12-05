@@ -67,10 +67,14 @@ internal interface ICudaDriver
     /// <returns>The CUDA status.</returns>
     int RegisterImage(out nint resource, uint texture);
 
-    /// <summary>Maps a graphics resource.</summary>
+    /// <summary>
+    /// Maps a graphics resource on a stream (cuGraphicsMapResources). GL work issued before the call completes before any
+    /// CUDA work issued on the stream after it begins.
+    /// </summary>
     /// <param name="resource">The resource.</param>
+    /// <param name="stream">The stream, zero for the default stream.</param>
     /// <returns>The CUDA status.</returns>
-    int Map(nint resource);
+    int Map(nint resource, nint stream);
 
     /// <summary>Reads a mapped resource's array (level and index zero).</summary>
     /// <param name="array">The array.</param>
@@ -92,10 +96,60 @@ internal interface ICudaDriver
     /// <returns>The CUDA status.</returns>
     int CopyArrayToDevice(nint array, ulong device, nuint pitch, nuint height);
 
-    /// <summary>Unmaps a graphics resource.</summary>
+    /// <summary>
+    /// Unmaps a graphics resource on a stream (cuGraphicsUnmapResources). CUDA work issued on the stream before the call
+    /// completes before any GL work issued after it begins.
+    /// </summary>
     /// <param name="resource">The resource.</param>
+    /// <param name="stream">The stream, zero for the default stream.</param>
     /// <returns>The CUDA status.</returns>
-    int Unmap(nint resource);
+    int Unmap(nint resource, nint stream);
+
+    /// <summary>Queues a copy of a mapped array into tightly pitched device memory on a stream (cuMemcpy2DAsync_v2).</summary>
+    /// <param name="array">The source array.</param>
+    /// <param name="device">The destination device pointer.</param>
+    /// <param name="pitch">The row pitch and copied row width in bytes.</param>
+    /// <param name="height">The row count.</param>
+    /// <param name="stream">The stream.</param>
+    /// <returns>The CUDA status.</returns>
+    int CopyArrayToDeviceAsync(nint array, ulong device, nuint pitch, nuint height, nint stream);
+
+    /// <summary>Copies device memory into a host buffer, waiting for the copy (cuMemcpyDtoH_v2, the buffer's length).</summary>
+    /// <param name="host">The destination buffer.</param>
+    /// <param name="device">The source device pointer.</param>
+    /// <returns>The CUDA status.</returns>
+    int CopyDeviceToHost(byte[] host, ulong device);
+
+    /// <summary>Creates a stream that does not synchronize with the default stream (cuStreamCreate, CU_STREAM_NON_BLOCKING).</summary>
+    /// <param name="stream">The stream.</param>
+    /// <returns>The CUDA status.</returns>
+    int CreateStream(out nint stream);
+
+    /// <summary>Destroys a stream (cuStreamDestroy_v2).</summary>
+    /// <param name="stream">The stream.</param>
+    /// <returns>The CUDA status.</returns>
+    int DestroyStream(nint stream);
+
+    /// <summary>Creates an event without timing (cuEventCreate, CU_EVENT_DISABLE_TIMING).</summary>
+    /// <param name="cudaEvent">The event.</param>
+    /// <returns>The CUDA status.</returns>
+    int CreateEvent(out nint cudaEvent);
+
+    /// <summary>Records an event after the work queued on a stream so far (cuEventRecord).</summary>
+    /// <param name="cudaEvent">The event.</param>
+    /// <param name="stream">The stream.</param>
+    /// <returns>The CUDA status.</returns>
+    int RecordEvent(nint cudaEvent, nint stream);
+
+    /// <summary>Asks, without waiting, whether an event's work is done (cuEventQuery).</summary>
+    /// <param name="cudaEvent">The event.</param>
+    /// <returns>Zero when done, CUDA_ERROR_NOT_READY (600) while pending, or another CUDA status.</returns>
+    int QueryEvent(nint cudaEvent);
+
+    /// <summary>Destroys an event (cuEventDestroy_v2).</summary>
+    /// <param name="cudaEvent">The event.</param>
+    /// <returns>The CUDA status.</returns>
+    int DestroyEvent(nint cudaEvent);
 
     /// <summary>Unregisters a graphics resource.</summary>
     /// <param name="resource">The resource.</param>
