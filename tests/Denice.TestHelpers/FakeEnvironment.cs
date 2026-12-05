@@ -54,6 +54,19 @@ public sealed class FakeEnvironment : IEnvironment
     }
 
     /// <summary>
+    /// Creates the environment fake a test gets by default: the real host's home, temp root and architectures, which are
+    /// safe to pass through because the file system fakes never write to the real disk; its current directory and
+    /// variables stay controlled.
+    /// </summary>
+    /// <returns>The environment fake, as its interface.</returns>
+    public static IEnvironment ForHost() =>
+        Create(
+            RealHost.Values.Home,
+            tempDirectory: RealHost.Values.Temp,
+            processArchitecture: RealHost.Values.Process,
+            osArchitecture: RealHost.Values.Os);
+
+    /// <summary>
     /// Creates the fake environment. The current and temp directories default to <paramref name="home"/> when not given,
     /// which is what a setup command run inside an isolated home wants.
     /// </summary>
@@ -67,16 +80,10 @@ public sealed class FakeEnvironment : IEnvironment
     /// need not carry a trailing separator and is never doubled when it does.</param>
     /// <param name="processPath">The process executable path the fake reports, or <see langword="null"/>.</param>
     /// <param name="variables">The environment variables the fake reports, or <see langword="null"/> for none.</param>
-    /// <param name="processArchitecture">The process CPU architecture the fake reports. The parameter default is
-    /// <see cref="Architecture.X64"/>, but the <see cref="SystemServicesBuilder.Fake"/> default environment no longer
-    /// relies on that hardcoded value: the builder reads the REAL host process architecture once through the real adapter
-    /// under <see cref="SystemServicesBuilder.Real"/> (an in-memory fake in Denice.TestHelpers cannot read
-    /// <c>RuntimeInformation</c>, which DN0011 owns to the real <c>EnvironmentAdapter</c>) and passes it here, so a
-    /// <c>Fake()</c> run reports the true host architecture. A unit test simulating another architecture still injects it
-    /// here (through the builder's <c>With(IEnvironment)</c>), which wins over the default.</param>
-    /// <param name="osArchitecture">The operating-system CPU architecture the fake reports. The parameter default is
-    /// <see cref="Architecture.X64"/>; like <paramref name="processArchitecture"/>, the <see cref="SystemServicesBuilder.Fake"/>
-    /// default sources the real host value from the builder, and it is injectable for the same reasons.</param>
+    /// <param name="processArchitecture">The process CPU architecture the fake reports. A test that wants the real host's
+    /// uses <see cref="ForHost"/>; a test simulating another architecture passes it here.</param>
+    /// <param name="osArchitecture">The operating-system CPU architecture the fake reports, like
+    /// <paramref name="processArchitecture"/>.</param>
     /// <param name="processId">The process id the fake reports; a fake run is not the test host, so it is a value the test
     /// chooses.</param>
     /// <returns>The environment fake, as its interface.</returns>
@@ -95,7 +102,7 @@ public sealed class FakeEnvironment : IEnvironment
             currentDirectory ?? home,
             tempDirectory ?? home,
             baseDirectory ?? home,
-            SystemServicesBuilder.HostDirectorySeparator,
+            RealHost.Values.Separator,
             processPath,
             variables ?? new Dictionary<string, string>(System.StringComparer.Ordinal),
             processArchitecture,
@@ -126,7 +133,7 @@ public sealed class FakeEnvironment : IEnvironment
     // and that primitive always ends in one. The fake therefore reproduces the guarantee for EVERY seed, the seedless
     // home fallback included: it tests the stored value for a trailing separator and appends exactly one when absent,
     // and returns an already-terminated value unchanged so it is never doubled to "//". The separator is the owned
-    // IPlatformFileSystem.DirectorySeparator, read once off the real platform service by SystemServicesBuilder — never a
+    // IPlatformFileSystem.DirectorySeparator, read once off the real platform service by RealHost — never a
     // raw Path.DirectorySeparatorChar (DN0020) and never a hardcoded '/', so the fake is correct on Windows too.
     public string GetBaseDirectory() =>
         _baseDirectory.EndsWith(_directorySeparator) ? _baseDirectory : _baseDirectory + _directorySeparator;

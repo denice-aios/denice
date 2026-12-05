@@ -1,14 +1,12 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
-  <!-- The one test-only helpers assembly: SystemServicesBuilder (the single approved way a test builds the
-       ISystemServices container), the shared copy-on-write overlay, and the fakes. It references
-       Denice.Engine so SystemServicesBuilder.Real() can call the internal SystemServices.Create() through
-       the InternalsVisibleTo grant Engine declares; the container moved there, and DN0041 pins this grant to that one
-       invocation, so no other Engine internal is reachable from here. Denice.Abstractions comes transitively. A
-       reference to this assembly from any shipping assembly is a build error (DN0018). It is classified a test
-       project so it inherits the shared test relaxations — EXCEPT the documentation rules, re-enabled for this
-       one project (GenerateDocumentationFile + the local .editorconfig) so its public builder and fake API carry
-       XML docs. -->
+  <!-- The one test-only helpers assembly: the test layer API (Testing.Begin, TestLayer: Use, Shared, Each, Wrap, the
+       file system overlay; Tim, decide-test-api-home "in-testhelpers"), the shared copy-on-write overlay, and the fakes.
+       It references Denice.Runtime so Testing starts production for a test process with the app's own top registration
+       method, Denice.Runtime.Registration.Register, through the InternalsVisibleTo grant Runtime declares. A reference
+       to this assembly from any shipping assembly is a build error (DN0018). It is classified a test project so it
+       inherits the shared test relaxations, EXCEPT the documentation rules, re-enabled for this one project
+       (GenerateDocumentationFile + the local .editorconfig) so its public API carries XML docs. -->
   <PropertyGroup>
     <DeniceIsTestProject>true</DeniceIsTestProject>
     <RootNamespace>Denice.TestHelpers</RootNamespace>
@@ -24,7 +22,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <ProjectReference Include="../../src/Denice.Engine/Denice.Engine.csproj" />
+    <ProjectReference Include="../../src/Denice.Runtime/Denice.Runtime.csproj" />
   </ItemGroup>
 
 </Project>

@@ -111,6 +111,16 @@ internal sealed class Layer : Registrar
     }
 
     /// <summary>
+    /// Gets the service the layer below answers: the real one a test's fake sits on.
+    /// </summary>
+    /// <typeparam name="T">The service type.</typeparam>
+    /// <returns>The service the layer below answers.</returns>
+    internal T FromBelow<T>()
+        where T : class =>
+        (T)new Resolution(Below ?? throw new InvalidOperationException(
+            Problem.About(typeof(T), "cannot be read from below: there is no layer below this one"))).Answer(typeof(T));
+
+    /// <summary>
     /// Registers a service the caller made and keeps owning: it is handed out as it is and never disposed by the layer.
     /// </summary>
     /// <typeparam name="T">The service type.</typeparam>

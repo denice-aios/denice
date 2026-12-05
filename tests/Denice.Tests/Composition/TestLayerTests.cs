@@ -111,6 +111,20 @@ public sealed class TestLayerTests
         test.Wrap<IDep>(real => new Dep("wrapped " + real.Name));
 
         Assert.Equal("wrapped real", lookup.Fast<IDep>().Name);
+        Assert.Equal("real", test.FromBelow<IDep>().Name);
+        lookup.End(test);
+    }
+
+    [Fact]
+    public void Production_AnswersTheRealService_WhateverTestLayerIsCurrent()
+    {
+        Assert.Throws<InvalidOperationException>(() => lookup.Production<IDep>());
+        StartProduction();
+        Layer test = lookup.Begin(fallsThrough: false);
+        test.Use<IDep>(new Dep("fake"));
+
+        Assert.Equal("fake", lookup.Fast<IDep>().Name);
+        Assert.Equal("real", lookup.Production<IDep>().Name);
         lookup.End(test);
     }
 
@@ -124,6 +138,8 @@ public sealed class TestLayerTests
         Assert.StartsWith("IDep: cannot be wrapped", failure.Message, StringComparison.Ordinal);
         Assert.Throws<ArgumentNullException>(() => bottom.Wrap<IDep>(null!));
         Assert.Throws<ArgumentNullException>(() => bottom.Use<IDep>(null!));
+        InvalidOperationException fromBelow = Assert.Throws<InvalidOperationException>(() => bottom.FromBelow<IDep>());
+        Assert.StartsWith("IDep: cannot be read from below", fromBelow.Message, StringComparison.Ordinal);
     }
 
     [Fact]

@@ -31,6 +31,7 @@
        transform (eng/signing.props) adds the public key on a signed build. -->
   <ItemGroup>
     <InternalsVisibleTo Include="Denice.Runtime.Tests" />
+    <InternalsVisibleTo Include="Denice.TestHelpers" />
   </ItemGroup>
 
   <!-- Thread the target RID to the engine as DenicePlatformRid so the per-OS implementation selection in

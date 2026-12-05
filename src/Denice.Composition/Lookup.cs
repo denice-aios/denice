@@ -83,6 +83,18 @@ internal sealed class Lookup : Resolver
     }
 
     /// <summary>
+    /// Gets a service as production answers it, whatever test layer is current: what the real host is, read by test
+    /// helpers that seed their fakes from it.
+    /// </summary>
+    /// <typeparam name="T">The service type.</typeparam>
+    /// <returns>The production service.</returns>
+    /// <exception cref="InvalidOperationException">Production has not started.</exception>
+    internal T Production<T>()
+        where T : class =>
+        (T)new Resolution(Volatile.Read(ref production) ?? throw new InvalidOperationException(
+            "Production has not started, so there is no real service to read.")).Answer(typeof(T));
+
+    /// <summary>
     /// Begins one test's layer on top of production, current for this flow of work until <see cref="End"/>.
     /// </summary>
     /// <param name="fallsThrough">
