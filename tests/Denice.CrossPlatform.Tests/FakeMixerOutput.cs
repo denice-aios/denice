@@ -64,6 +64,9 @@ internal sealed class FakeMixerOutput : IMixerOutput
     /// <summary>Gets the time one cycle covers, one buffer at 48 kHz: the loop renders a cycle each period on the injected clock.</summary>
     internal TimeSpan Period => Slot(1);
 
+    /// <summary>Gets a value indicating whether the output is started and not yet stopped.</summary>
+    internal bool IsStarted => _loop is not null;
+
     /// <summary>Gets the cycles rendered so far.</summary>
     internal long Cycles => Interlocked.Read(ref _cycles);
 

@@ -5,6 +5,7 @@ using Denice.Abstractions.Contracts;
 using Denice.Composition;
 using Denice.CrossPlatform.MacOS.Desktop;
 using Denice.CrossPlatform.MacOS.Hardware.Desktop;
+using Denice.CrossPlatform.MacOS.Hardware.Recording;
 using Denice.CrossPlatform.MacOS.Recording;
 using Denice.Desktop.Frames;
 using Denice.Desktop.Recording;
@@ -71,6 +72,7 @@ public sealed class RecordingSpecTests : IDisposable
     {
         using TestLayer layer = Begin(_clock);
         using MacGpuWindow window = Window(layer);
+        using CapturedPixels video = CapturedPixels.Fill(layer, 64, 64);
         RecordingPipeline pipeline = RecordingPipeline.Create();
         using var encoder = new MacVideoEncoder();
         _ = pipeline.Start(Encoder(layer, encoder, Path.Combine(_directory, "held-gap.mp4")), _ => { });
@@ -100,6 +102,7 @@ public sealed class RecordingSpecTests : IDisposable
         var left = new float[800];
         var right = new float[800];
         using MacGpuWindow window = Window(layer, new WindowGeometry(width, height, 1));
+        using CapturedPixels video = CapturedPixels.Fill(layer, width, height);
 
         // The whole recording runs on this test's thread, the recording's thread.
         RecordingPipeline pipeline = RecordingPipeline.Create();
@@ -111,6 +114,7 @@ public sealed class RecordingSpecTests : IDisposable
         long originMilliseconds = frames.OriginTimestamp / (clock.TimestampFrequency / 1000);
         for (int frame = 0; frame < totalFrames; frame++)
         {
+            Array.Fill(video.Pixels, (byte)((frame % 64) * 4));
             if (frame >= audioStartFrame)
             {
                 FillTone(left, right, frame);
@@ -247,5 +251,54 @@ public sealed class RecordingSpecTests : IDisposable
         SKSizeI size = window.PixelSize;
         window.Present(0, new SceneLayout(scene, window.PointSize, SKRect.Create(size.Width, size.Height), null, null, null, default, OrbPose.AtRest(OrbLook.Idle)));
         return window;
+    }
+
+    /// <summary>
+    /// The BGRA frame every recording buffer is filled from, pinned for the test: each buffer the window captures into is
+    /// first given these pixels, the content the recording encodes, as the encoder's own CPU copy gave them before.
+    /// </summary>
+    private sealed class CapturedPixels : IDisposable
+    {
+        private readonly GCHandle _pin;
+
+        private CapturedPixels(int width, int height)
+        {
+            Pixels = new byte[width * height * 4];
+            Stride = width * 4;
+            _pin = GCHandle.Alloc(Pixels, GCHandleType.Pinned);
+        }
+
+        /// <summary>Gets the pixels, which the test changes between frames.</summary>
+        internal byte[] Pixels { get; }
+
+        private int Stride { get; }
+
+        public void Dispose() => _pin.Free();
+
+        /// <summary>Pins a frame of the size and has the layer's pixel buffers filled from it at every capture.</summary>
+        /// <param name="layer">The test's layer.</param>
+        /// <param name="width">The frame width.</param>
+        /// <param name="height">The frame height.</param>
+        /// <returns>The pinned frame, released when disposed.</returns>
+        internal static CapturedPixels Fill(TestLayer layer, int width, int height)
+        {
+            var pixels = new CapturedPixels(width, height);
+            _ = layer.Wrap<IPixelBuffer>(real => new FilledPixelBuffer(real, pixels));
+            return pixels;
+        }
+
+        /// <summary>The real pixel buffers, each filled from the pinned frame when the window asks for its surface to capture into.</summary>
+        private sealed class FilledPixelBuffer(IPixelBuffer real, CapturedPixels pixels) : IPixelBuffer
+        {
+            public nint Surface(PixelBufferState buffer)
+            {
+                real.CopyFrom(buffer, pixels._pin.AddrOfPinnedObject(), pixels.Stride);
+                return real.Surface(buffer);
+            }
+
+            public void CopyFrom(PixelBufferState buffer, nint bgra, int stride) => real.CopyFrom(buffer, bgra, stride);
+
+            public PixelBufferState Retain(PixelBufferState buffer) => real.Retain(buffer);
+        }
     }
 }

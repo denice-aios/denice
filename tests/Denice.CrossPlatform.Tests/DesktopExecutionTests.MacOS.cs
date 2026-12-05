@@ -517,6 +517,10 @@ public sealed class DesktopExecutionTests(ITestOutputHelper output)
             Assert.True(browser.IsClosed, "CEF must complete browser closure before shutdown.");
             browser.Shutdown();
         }
+
+        Assert.True(silent.Cycles > 0, "the started mixer pulled its output while the browser ran");
+        mixer.Stop();
+        Assert.False(silent.IsStarted, "stopping the mixer releases its output");
     }
 
     private static void WaitForColor(IPlatformBrowser browser, MacGpuWindow window, DesktopFrames frames, FrameLog frameStats, bool red)

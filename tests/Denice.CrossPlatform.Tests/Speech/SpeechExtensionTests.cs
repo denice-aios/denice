@@ -65,35 +65,41 @@ public sealed class SpeechExtensionTests
     [Fact]
     public async Task PageSpeech_Start_AttachesTheBridgeToTheApplicationServerAndStopDetachesIt()
     {
-        using TestLayer layer = TestLookup.Begin(Unfaked.Production);
-        var core = new MixerCore();
-        using var engine = new StubSpeechEngine();
-        layer.Use(core).Use<ISpeechEngine>(engine);
-        TimeProvider clock = ServiceLookup.Get<TimeProvider>();
-        string baseDirectory = ServiceLookup.Get<IEnvironment>().GetBaseDirectory();
-        var speech = new PageSpeech();
-        IApplicationSession session = ServiceLookup.Get<ApplicationSessionMaker>()(null, null);
-        try
+        StubSpeechEngine engine;
+        using (TestLayer layer = TestLookup.Begin(Unfaked.Production))
         {
-            session.Start();
-            Uri page = await RestartingApplicationTests.ReadyAsync(session, clock, null);
-            speech.Start(session, clock);
-            Assert.Equal(Path.Combine(baseDirectory, SpeechExtension.DirectoryName), speech.ExtensionDirectory);
-            using var http = new HttpClient();
-            Assert.Matches("^[0-9a-f]{32}$", await http.GetStringAsync(new Uri(page, "/platform/speech/token")));
-            _ = Assert.Throws<InvalidOperationException>(() => speech.Start(session, clock));
-            Assert.Null(core.Failure);
+            var core = new MixerCore();
+            _ = layer.Use(core).Shared<ISpeechEngine>(_ => new StubSpeechEngine());
+            engine = (StubSpeechEngine)ServiceLookup.Get<ISpeechEngine>();
+            TimeProvider clock = ServiceLookup.Get<TimeProvider>();
+            string baseDirectory = ServiceLookup.Get<IEnvironment>().GetBaseDirectory();
+            var speech = new PageSpeech();
+            IApplicationSession session = ServiceLookup.Get<ApplicationSessionMaker>()(null, null);
+            try
+            {
+                session.Start();
+                Uri page = await RestartingApplicationTests.ReadyAsync(session, clock, null);
+                speech.Start(session, clock);
+                Assert.Equal(Path.Combine(baseDirectory, SpeechExtension.DirectoryName), speech.ExtensionDirectory);
+                using var http = new HttpClient();
+                Assert.Matches("^[0-9a-f]{32}$", await http.GetStringAsync(new Uri(page, "/platform/speech/token")));
+                _ = Assert.Throws<InvalidOperationException>(() => speech.Start(session, clock));
+                Assert.Null(core.Failure);
 
-            speech.Stop();
-            Assert.Null(speech.ExtensionDirectory);
-            using HttpResponseMessage detached = await http.GetAsync(new Uri(page, "/platform/speech/token"));
-            Assert.Equal(System.Net.HttpStatusCode.NotFound, detached.StatusCode);
+                speech.Stop();
+                Assert.Null(speech.ExtensionDirectory);
+                Assert.False(engine.Disposed, "page speech stops the engine's speech; the lookup that registered the engine owns it");
+                using HttpResponseMessage detached = await http.GetAsync(new Uri(page, "/platform/speech/token"));
+                Assert.Equal(System.Net.HttpStatusCode.NotFound, detached.StatusCode);
+            }
+            finally
+            {
+                session.RequestStop();
+                await session.Stopped;
+            }
         }
-        finally
-        {
-            session.RequestStop();
-            await session.Stopped;
-        }
+
+        Assert.True(engine.Disposed, "the engine is disposed when the lookup that registered it ends");
     }
 
     [Fact]
