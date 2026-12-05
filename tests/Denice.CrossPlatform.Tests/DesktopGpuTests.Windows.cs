@@ -84,10 +84,7 @@ public sealed partial class DesktopGpuTests
         using TestLayer t = TestLookup.Begin(Unfaked.Production);
         t.Register(PlatformServices.Register);
         TimeProvider clock = ServiceLookup.Get<TimeProvider>();
-        string directory = Path.Combine(ServiceLookup.Get<IEnvironment>().GetBaseDirectory(), "hardware-fixture-output");
-        ServiceLookup.Get<IDirectoryWriter>().CreateDirectory(directory);
-        string path = Path.Combine(directory, "hardware.mp4");
-        _output.WriteLine($"Retained hardware encoder artifact: {path}");
+        string path = HardwareArtifact(_output, "hardware.mp4");
         using (IDesktopWindow window = ServiceLookup.Get<IDesktopWindow>())
         {
             window.Open(256, 256, new CallbackFailures(), TimeSpan.FromSeconds(10));
@@ -127,6 +124,28 @@ public sealed partial class DesktopGpuTests
         }
 
         AssertDecodedRecording(path);
+    }
+
+    [Fact]
+    [Trait("Category", "GpuHardware")]
+    public void HardwareEncoderKeepsUnevenFrameTimes()
+    {
+        // Media Foundation's hardware H.264 encoder and MP4 sink writer, fed only captured frames at uneven slots
+        // (UnevenFrameTimesProof).
+        using TestLayer t = TestLookup.Begin(Unfaked.Production);
+        t.Register(PlatformServices.Register);
+        string path = HardwareArtifact(_output, "windows-uneven-frame-times.mp4");
+        using (IDesktopWindow window = ServiceLookup.Get<IDesktopWindow>())
+        {
+            window.Open(256, 256, new CallbackFailures(), TimeSpan.FromSeconds(10));
+            WindowsGpuContext context = ((WindowsDesktopWindow)window).Gpu;
+            IVideoEncoder encoder = ServiceLookup.Get<IVideoEncoder>();
+            encoder.Start(path, new SKSizeI(256, 256));
+
+            UnevenFrameTimesProof.Record(encoder, frame => DrawRecordingPattern(context, bottomRight: frame % 2 == 1), window.PumpEvents, ServiceLookup.Get<TimeProvider>());
+        }
+
+        UnevenFrameTimesProof.AssertTimes(path, _output);
     }
 
     // GpuFormat is internal, so this public theory takes the member's name: each case shows as textureFormat: "Rgba8"
@@ -212,6 +231,16 @@ public sealed partial class DesktopGpuTests
         _ = callback.AddRef();
         reference = new WeakReference<SampleRelease>(callback);
         return callback.DisposeWhenReleasedAsync();
+    }
+
+    /// <summary>The path a hardware fixture's recording is kept at, in hardware-fixture-output, written to the test output.</summary>
+    private static string HardwareArtifact(ITestOutputHelper output, string name)
+    {
+        string directory = Path.Combine(ServiceLookup.Get<IEnvironment>().GetBaseDirectory(), "hardware-fixture-output");
+        ServiceLookup.Get<IDirectoryWriter>().CreateDirectory(directory);
+        string path = Path.Combine(directory, name);
+        output.WriteLine($"Retained hardware encoder artifact: {path}");
+        return path;
     }
 
     private static void WaitUntilReady(IVideoEncoder encoder, TimeProvider clock)

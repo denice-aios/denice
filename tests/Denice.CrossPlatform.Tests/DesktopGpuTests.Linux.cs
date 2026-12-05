@@ -203,6 +203,28 @@ public sealed partial class DesktopGpuTests
         Assert.NotEmpty(ServiceLookup.Get<IFileReader>().ReadAllBytes(path));
     }
 
+    [Fact]
+    [Trait("Category", "GpuHardware")]
+    public void HardwareEncoderKeepsUnevenFrameTimes()
+    {
+        // GStreamer's NVENC encoder and mp4mux, fed only captured frames at uneven slots (UnevenFrameTimesProof).
+        using TestLayer t = TestLookup.Begin(Unfaked.Production);
+        t.Register(PlatformServices.Register);
+        string directory = Path.Combine(ServiceLookup.Get<IEnvironment>().GetBaseDirectory(), "hardware-fixture-output");
+        ServiceLookup.Get<IDirectoryWriter>().CreateDirectory(directory);
+        string path = Path.Combine(directory, "linux-uneven-frame-times.mp4");
+        _output.WriteLine("Retained hardware encoder artifact: " + path);
+        using var window = (LinuxDesktopWindow)ServiceLookup.Get<IDesktopWindow>();
+        window.Open(256, 256, new CallbackFailures(), TimeSpan.FromSeconds(10));
+        FakeEglGraphics.Present(window, 0, new SKSizeI(256, 256));
+        LinuxOwnedTexture texture = window.RecordedTexture();
+        IVideoEncoder encoder = StartedAt256(ServiceLookup.Get<IVideoEncoder>(), path);
+
+        UnevenFrameTimesProof.Record(encoder, frame => DrawRecordingPattern(texture.Surface.Canvas, frame % 2 == 1), window.PumpEvents, ServiceLookup.Get<TimeProvider>());
+
+        UnevenFrameTimesProof.AssertTimes(path, _output);
+    }
+
     /// <summary>
     /// The browser-audio fixture with Chromium rendering through SwiftShader (<see cref="SoftwareGraphicsChromiumHost"/>), for
     /// the hosted Linux legs, which have no GPU. The CEF frame import and the desktop runs stay GpuHardware: on these legs

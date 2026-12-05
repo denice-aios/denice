@@ -152,6 +152,26 @@ public sealed class RecordingSpecTests : IDisposable
         InspectFixture(path);
     }
 
+    // GPU: VideoToolbox's hardware H.264 encoder through AVAssetWriter, fed only captured frames at uneven slots
+    // (UnevenFrameTimesProof).
+    [Fact]
+    [Trait("Category", "GpuHardware")]
+    public void NativeEncoderKeepsUnevenFrameTimes()
+    {
+        TimeProvider clock = ServiceLookup.Get<TimeProvider>();
+        using TestLayer layer = Begin(clock);
+        string path = Path.Combine(_directory, "uneven-frame-times.mp4");
+        using MacGpuWindow window = Window(layer, new WindowGeometry(256, 256, 1));
+        using CapturedPixels video = CapturedPixels.Fill(layer, 256, 256);
+        using var encoder = new MacVideoEncoder();
+        IVideoEncoder started = Encoder(layer, encoder, path)();
+
+        UnevenFrameTimesProof.Record(started, frame => Array.Fill(video.Pixels, (byte)(frame * 16)), () => { }, clock);
+
+        UnevenFrameTimesProof.AssertTimes(path, _output);
+        InspectFixture(path);
+    }
+
     [Fact]
     public void AudioBackpressureRetainsPcmAndOverflowPreservesEarlierPackets()
     {
