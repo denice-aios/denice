@@ -1,7 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System.Globalization;
-using Denice.Abstractions.Contracts;
+using Denice.Composition;
 using Denice.CrossPlatform.Windows.Hardware.Desktop;
 using Denice.Desktop.Browser;
 
@@ -10,31 +10,26 @@ namespace Denice.CrossPlatform.Windows.Desktop;
 /// <summary>
 /// Copies each borrowed CEF NT handle into GPU storage owned by DENICE. It decides whether the browser's texture layout is
 /// usable, when the owned copy is reallocated, and how long a pending copy may keep CEF's texture; every Direct3D call goes
-/// through <see cref="IGpuDevice"/> and <see cref="IGpuFence"/>, so this logic runs against fakes on any machine.
+/// through <see cref="IGpuDevice"/>, <see cref="IGpuTexture"/> and <see cref="IGpuFence"/>, fetched from the lookup where it
+/// is used, so this logic runs against fakes on any machine. The deadline is measured on the lookup's clock.
 /// </summary>
 internal sealed class WindowsSharedFrame : IDisposable
 {
-    private readonly IGpuDevice _device;
-    private readonly IGpuFence _completion;
+    private readonly GpuDeviceState _device;
+    private readonly GpuFenceState _completion;
     private readonly TimeSpan _copyTimeout;
-    private readonly BrowserGpuCopyTermination _termination;
-    private readonly TimeProvider _clock;
-    private IGpuTexture? _texture;
+    private GpuTextureState? _texture;
 
     /// <summary>Initializes a new instance of the <see cref="WindowsSharedFrame"/> class on the compositor's D3D11 device.</summary>
     /// <param name="device">The compositor device, borrowed; it outlives this frame.</param>
     /// <param name="copyTimeout">How long one copy may stay pending (browser.gpuCopyTimeoutSeconds).</param>
-    /// <param name="termination">Ends the process when a copy cannot be completed safely.</param>
-    /// <param name="clock">The clock the deadline is measured on.</param>
-    internal WindowsSharedFrame(IGpuDevice device, TimeSpan copyTimeout, BrowserGpuCopyTermination termination, TimeProvider clock)
+    internal WindowsSharedFrame(GpuDeviceState device, TimeSpan copyTimeout)
     {
         ArgumentNullException.ThrowIfNull(device);
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(copyTimeout, TimeSpan.Zero);
-        _termination = termination ?? throw new ArgumentNullException(nameof(termination));
-        _clock = clock ?? throw new ArgumentNullException(nameof(clock));
         _copyTimeout = copyTimeout;
         _device = device;
-        _completion = device.CreateFence();
+        _completion = ServiceLookup.Get<IGpuDevice>().CreateFence(device);
     }
 
     /// <summary>What one completion query result means for the borrowed source texture (approved GPU completion policy).</summary>
@@ -57,14 +52,18 @@ internal sealed class WindowsSharedFrame : IDisposable
     }
 
     /// <summary>Gets the most recently copied owned texture.</summary>
-    internal IGpuTexture Texture => _texture ?? throw new InvalidOperationException("No browser GPU frame has arrived.");
+    internal GpuTextureState Texture => _texture ?? throw new InvalidOperationException("No browser GPU frame has arrived.");
 
     /// <inheritdoc />
     public void Dispose()
     {
-        _texture?.Dispose();
-        _texture = null;
-        _completion.Dispose();
+        if (_texture is not null)
+        {
+            ServiceLookup.Get<IGpuTexture>().Release(_texture);
+            _texture = null;
+        }
+
+        ServiceLookup.Get<IGpuFence>().Release(_completion);
     }
 
     /// <summary>Classifies one completion query result (approved GPU completion policy).</summary>
@@ -109,25 +108,41 @@ internal sealed class WindowsSharedFrame : IDisposable
         }
 
         // The opened reference is ours; the original HANDLE remains CEF-owned and is not closed.
-        using IGpuTexture source = _device.OpenSharedTexture(buffer.SharedTexture);
-        GpuTextureLayout layout = source.Layout;
-        if (layout.Width != (uint)width || layout.Height != (uint)height
-            || layout.ArraySize != 1 || layout.MipLevels != 1 || layout.SampleCount != 1
-            || layout.Format is not (GpuFormat.Bgra8 or GpuFormat.Rgba8))
+        IGpuDevice device = ServiceLookup.Get<IGpuDevice>();
+        IGpuTexture textures = ServiceLookup.Get<IGpuTexture>();
+        GpuTextureState source = device.OpenSharedTexture(_device, buffer.SharedTexture);
+        try
         {
-            throw new BrowserFrameException("CEF supplied an unsupported D3D11 browser texture layout.");
-        }
+            GpuTextureLayout layout = textures.Layout(source);
+            if (layout.Width != (uint)width || layout.Height != (uint)height
+                || layout.ArraySize != 1 || layout.MipLevels != 1 || layout.SampleCount != 1
+                || layout.Format is not (GpuFormat.Bgra8 or GpuFormat.Rgba8))
+            {
+                throw new BrowserFrameException("CEF supplied an unsupported D3D11 browser texture layout.");
+            }
 
-        EnsureTexture(layout);
-        _device.Copy(Texture, source);
-        _completion.Signal();
-        long submitted = _clock.GetTimestamp();
+            EnsureTexture(layout);
+            device.Copy(_device, Texture, source);
+            WaitForCopy(device);
+        }
+        finally
+        {
+            textures.Release(source);
+        }
+    }
+
+    private void WaitForCopy(IGpuDevice device)
+    {
+        IGpuFence fence = ServiceLookup.Get<IGpuFence>();
+        TimeProvider clock = ServiceLookup.Get<TimeProvider>();
+        fence.Signal(_completion);
+        long submitted = clock.GetTimestamp();
         SpinWait spin = default;
         while (true)
         {
-            int status = _completion.Poll();
-            int removed = status == 0 ? 0 : _device.RemovedReason;
-            switch (Classify(status, removed, _clock.GetElapsedTime(submitted), _copyTimeout))
+            int status = fence.Poll(_completion);
+            int removed = status == 0 ? 0 : device.RemovedReason(_device);
+            switch (Classify(status, removed, clock.GetElapsedTime(submitted), _copyTimeout))
             {
                 case CompletionStep.Done:
                     return;
@@ -136,10 +151,10 @@ internal sealed class WindowsSharedFrame : IDisposable
                 case CompletionStep.DeadlinePassed:
                     // A live device still owns a read of CEF's texture: returning it, or unwinding, could let CEF reuse
                     // memory the GPU is reading. The process ends instead.
-                    _termination.Terminate(string.Create(CultureInfo.InvariantCulture, $"The browser GPU frame copy was still pending after {_copyTimeout.TotalSeconds:0.###} s (browser.gpuCopyTimeoutSeconds) on a live D3D11 device."));
+                    BrowserGpuCopyTermination.Terminate(string.Create(CultureInfo.InvariantCulture, $"The browser GPU frame copy was still pending after {_copyTimeout.TotalSeconds:0.###} s (browser.gpuCopyTimeoutSeconds) on a live D3D11 device."));
                     break;
                 case CompletionStep.QueryFailed:
-                    _termination.Terminate(string.Create(CultureInfo.InvariantCulture, $"The browser GPU frame copy's completion query failed with 0x{status:X8} on a live D3D11 device."));
+                    BrowserGpuCopyTermination.Terminate(string.Create(CultureInfo.InvariantCulture, $"The browser GPU frame copy's completion query failed with 0x{status:X8} on a live D3D11 device."));
                     break;
                 default:
                     spin.SpinOnce();
@@ -150,17 +165,22 @@ internal sealed class WindowsSharedFrame : IDisposable
 
     private void EnsureTexture(GpuTextureLayout source)
     {
+        IGpuTexture textures = ServiceLookup.Get<IGpuTexture>();
         if (_texture is not null)
         {
-            GpuTextureLayout current = _texture.Layout;
+            GpuTextureLayout current = textures.Layout(_texture);
             if (current.Width == source.Width && current.Height == source.Height && current.Format == source.Format)
             {
                 return;
             }
         }
 
-        IGpuTexture replacement = _device.CreateTexture(source.Width, source.Height, source.Format, GpuTextureUse.ShaderResource | GpuTextureUse.RenderTarget);
-        _texture?.Dispose();
+        GpuTextureState replacement = ServiceLookup.Get<IGpuDevice>().CreateTexture(_device, source.Width, source.Height, source.Format, GpuTextureUse.ShaderResource | GpuTextureUse.RenderTarget);
+        if (_texture is not null)
+        {
+            textures.Release(_texture);
+        }
+
         _texture = replacement;
     }
 }

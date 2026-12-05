@@ -16,60 +16,44 @@ namespace Denice.CrossPlatform.Windows.Desktop;
 /// <summary>
 /// What Windows supplies to the shared desktop run: the Win32 window with its D3D11 and ANGLE compositor
 /// (<see cref="WindowsDesktopWindow"/>), the Media Foundation encoder on the compositor's device
-/// (<see cref="WindowsVideoEncoder"/>), and the CEF browser over its <see cref="WindowsChromiumHost"/> with its browser mixer. Page speech travels with the
-/// redirected audio, so there is no speech service.
+/// (<see cref="WindowsVideoEncoder"/>), and the CEF browser over its <see cref="WindowsChromiumHost"/> with its browser
+/// mixer. Page speech travels with the redirected audio, so there is no speech service. It holds nothing: the browser, the
+/// browser mixer and the makers of the window and the encoder are registered in Windows's <c>PlatformServices.Register</c>,
+/// and each is fetched from the lookup where it is used.
 /// </summary>
 internal sealed class WindowsDesktopHost : IDesktopHost
 {
-    private readonly BrowserMixer _audio;
-    private readonly BrowserGpuCopyTermination _termination;
-
-    private WindowsDesktopHost(BrowserMixer audio, BrowserGpuCopyTermination termination)
+    /// <summary>Initializes a new instance of the <see cref="WindowsDesktopHost"/> class.</summary>
+    internal WindowsDesktopHost()
     {
-        _audio = audio;
-        _termination = termination;
-        Browser = WindowsChromiumHost.CreateBrowser(audio);
     }
 
     /// <inheritdoc />
-    public IPlatformBrowser Browser { get; }
+    public IPlatformBrowser Browser => ServiceLookup.Get<IPlatformBrowser>();
 
     /// <inheritdoc />
-    public IPageSpeech Speech => ServiceLookup.Get<NoPageSpeech>();
+    public IPageSpeech Speech => NoPageSpeech.Instance;
 
     /// <inheritdoc />
-    public IDesktopWindow OpenWindow(int width, int height, CallbackFailures graphics, TimeSpan browserGpuCopyTimeout, TimeProvider clock) =>
-        WindowsDesktopWindow.Create(width, height, graphics, browserGpuCopyTimeout, _termination, clock);
+    /// <remarks>The window measures its deadlines on the lookup's clock, so <paramref name="clock"/> is not used.</remarks>
+    public IDesktopWindow OpenWindow(int width, int height, ICallbackFailures graphics, TimeSpan browserGpuCopyTimeout, TimeProvider clock) =>
+        ServiceLookup.Get<DesktopWindowMaker>()(width, height, graphics, browserGpuCopyTimeout);
 
     /// <inheritdoc />
+    /// <remarks>The encoder schedules on the lookup's clock, so <paramref name="clock"/> is not used.</remarks>
     public IVideoEncoder CreateEncoder(IDesktopWindow window, string path, SKSizeI size, TimeProvider clock)
     {
         WindowsDesktopWindow opened = window as WindowsDesktopWindow ?? throw new ArgumentException("The encoder records the window this host opened.", nameof(window));
-        return WindowsVideoEncoder.Create(path, opened.Device, (uint)size.Width, (uint)size.Height, clock, () => opened.Presentation);
+        WindowsGpuContext gpu = opened.Gpu;
+        return ServiceLookup.Get<VideoEncoderMaker>()(path, gpu.Device, (uint)size.Width, (uint)size.Height, () => gpu.Presentation);
     }
 
     /// <inheritdoc />
-    public void StartAudio(TimeProvider clock) => _audio.Start(clock);
+    public void StartAudio(TimeProvider clock) => ServiceLookup.Get<BrowserMixer>().Start(clock);
 
     /// <inheritdoc />
-    public void ReleaseAudio() => _audio.Dispose();
+    public void ReleaseAudio() => ServiceLookup.Get<BrowserMixer>().Dispose();
 
     /// <inheritdoc />
-    public void PlaySound(HostSound sound) => ServiceLookup.Get<MixerCore>().PlaySound(sound);
-
-    /// <summary>Creates the host whose browser audio plays on the system's default render endpoint.</summary>
-    /// <param name="termination">Ends the process when a borrowed browser GPU frame cannot be completed safely.</param>
-    /// <returns>The host.</returns>
-    internal static IDesktopHost Create(BrowserGpuCopyTermination termination) => Create(termination, WindowsBrowserAudio.Create());
-
-    /// <summary>Creates the host on a given browser mixer, whose output the run starts.</summary>
-    /// <param name="termination">Ends the process when a borrowed browser GPU frame cannot be completed safely.</param>
-    /// <param name="audio">The stopped browser mixer.</param>
-    /// <returns>The host.</returns>
-    internal static IDesktopHost Create(BrowserGpuCopyTermination termination, BrowserMixer audio)
-    {
-        ArgumentNullException.ThrowIfNull(termination);
-        ArgumentNullException.ThrowIfNull(audio);
-        return new WindowsDesktopHost(audio, termination);
-    }
+    public void PlaySound(HostSound sound) => ServiceLookup.Get<BrowserMixer>().Core.PlaySound(sound);
 }

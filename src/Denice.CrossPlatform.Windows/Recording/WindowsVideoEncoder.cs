@@ -1,6 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System.Globalization;
+using Denice.Composition;
 using Denice.CrossPlatform.Windows.Hardware.Desktop;
 using Denice.CrossPlatform.Windows.Hardware.Recording;
 using Denice.Desktop.Recording;
@@ -14,7 +15,9 @@ namespace Denice.CrossPlatform.Windows.Recording;
 /// what differs on Windows: a frame is captured by converting the presented D3D11 composition to a new NV12 texture;
 /// readiness is a free slot of the eight GPU samples the encoder may hold; frame and sample times are 100 ns units; the AAC
 /// input takes 16-bit PCM; and Media Foundation must select a hardware encoder. Media Foundation failures become
-/// <see cref="RecordingException"/>.
+/// <see cref="RecordingException"/>. It is made by the registered <see cref="VideoEncoderMaker"/>, and reaches the sink
+/// writer, the GPU textures, the Media Foundation session and its audio input through the lookup; it holds only their plain
+/// state.
 /// </summary>
 internal sealed class WindowsVideoEncoder : IVideoEncoder
 {
@@ -22,32 +25,34 @@ internal sealed class WindowsVideoEncoder : IVideoEncoder
     internal const int Capacity = 8;
 
     private const long TicksPerSecond = 10_000_000;
-    private readonly Func<IGpuTexture> _presentation;
+    private readonly Func<GpuTextureState> _presentation;
     private readonly uint _width;
     private readonly uint _height;
-    private readonly TimeProvider _clock;
-    private WindowsAudioInput? _audio;
     private WindowsVideoConverter? _converter;
-    private ISinkWriter? _writer;
-    private IGpuTexture? _held;
+    private SinkWriterState? _writer;
+    private GpuTextureState? _held;
     private IDisposable? _session;
     private int _videoStream;
     private int _audioStream;
     private bool _disposed;
 
-    private WindowsVideoEncoder(Func<IGpuTexture> presentation, uint width, uint height, TimeProvider clock)
+    /// <summary>Initializes a new instance of the <see cref="WindowsVideoEncoder"/> class; <see cref="Start"/> opens it.</summary>
+    /// <param name="presentation">Returns the presented composition texture a frame captures.</param>
+    /// <param name="width">The even encoded width.</param>
+    /// <param name="height">The even encoded height.</param>
+    internal WindowsVideoEncoder(Func<GpuTextureState> presentation, uint width, uint height)
     {
-        _presentation = presentation;
+        _presentation = presentation ?? throw new ArgumentNullException(nameof(presentation));
         _width = width;
         _height = height;
-        _clock = clock;
     }
 
     /// <summary>Gets the hardware encoder's device link from its MFT attributes.</summary>
     public string Name { get; private set; } = string.Empty;
 
     /// <inheritdoc />
-    public IAudioTrackInput Audio => _audio!;
+    /// <remarks>Each read makes a new input over this encoder's audio stream; the recording reads it once, at its start.</remarks>
+    public IAudioTrackInput Audio => ServiceLookup.Get<AudioInputMaker>()(WriteAudio, EndAudio);
 
     /// <inheritdoc />
     public bool IsReadyForVideo => Slots.CurrentCount > 0;
@@ -56,7 +61,7 @@ internal sealed class WindowsVideoEncoder : IVideoEncoder
     public string Readiness => string.Create(CultureInfo.InvariantCulture, $"video samples held by Media Foundation {Capacity - Slots.CurrentCount}/{Capacity}");
 
     /// <summary>Gets the writer's video sample capacity, which the writer owns.</summary>
-    private SemaphoreSlim Slots => _writer!.SampleSlots;
+    private SemaphoreSlim Slots => ServiceLookup.Get<ISinkWriter>().SampleSlots(_writer!);
 
     /// <summary>Does nothing: every Media Foundation failure surfaces from the call that met it.</summary>
     public void ThrowIfFailed()
@@ -70,7 +75,7 @@ internal sealed class WindowsVideoEncoder : IVideoEncoder
         // Capacity is reserved before a GPU texture is allocated, so delayed native consumers cannot collect an unbounded
         // number of conversion surfaces.
         ReserveSlot();
-        IGpuTexture converted;
+        GpuTextureState converted;
         try
         {
             converted = _converter!.Convert(_presentation());
@@ -86,7 +91,11 @@ internal sealed class WindowsVideoEncoder : IVideoEncoder
             throw;
         }
 
-        _held?.Dispose();
+        if (_held is not null)
+        {
+            ServiceLookup.Get<IGpuTexture>().Release(_held);
+        }
+
         _held = converted;
         Write(converted, frameIndex, fps);
     }
@@ -94,18 +103,18 @@ internal sealed class WindowsVideoEncoder : IVideoEncoder
     /// <inheritdoc />
     public void SubmitHeld(long frameIndex, int fps)
     {
-        IGpuTexture held = _held ?? throw new RecordingException("No captured frame is held.");
+        GpuTextureState held = _held ?? throw new RecordingException("No captured frame is held.");
         ReserveSlot();
         Write(held, frameIndex, fps);
     }
 
     /// <inheritdoc />
-    public void EndVideo() => Native(() => _writer!.EndSegment(_videoStream), "Media Foundation could not end the video stream");
+    public void EndVideo() => Native(() => ServiceLookup.Get<ISinkWriter>().EndSegment(_writer!, _videoStream), "Media Foundation could not end the video stream");
 
     /// <inheritdoc />
     public bool FinishWriting()
     {
-        Native(_writer!.FinalizeFile, "Media Foundation could not finalize the recording");
+        Native(() => ServiceLookup.Get<ISinkWriter>().FinalizeFile(_writer!), "Media Foundation could not finalize the recording");
         return true;
     }
 
@@ -124,46 +133,38 @@ internal sealed class WindowsVideoEncoder : IVideoEncoder
         }
 
         _disposed = true;
-        _writer?.Dispose();
-        _held?.Dispose();
+        if (_writer is not null)
+        {
+            ServiceLookup.Get<ISinkWriter>().Release(_writer);
+        }
+
+        if (_held is not null)
+        {
+            ServiceLookup.Get<IGpuTexture>().Release(_held);
+        }
+
         _converter?.Dispose();
 
         // The session closes only on the thread that opened it; it throws on any other thread.
         _session?.Dispose();
     }
 
-    /// <summary>Creates a hardware encoder for an unused output path without a software fallback.</summary>
+    /// <summary>
+    /// Opens a new encoder for an unused output path without a software fallback: the calling thread's Media Foundation
+    /// session (the registered <see cref="MediaSessionMaker"/>), the converter and the sink writer on the compositor's
+    /// device. A failure releases what was opened.
+    /// </summary>
+    /// <param name="encoder">The encoder, as made.</param>
     /// <param name="path">The new MP4 destination.</param>
     /// <param name="device">The compositor's multithread-protected hardware device, borrowed; it outlives the encoder.</param>
-    /// <param name="width">The even encoded width.</param>
-    /// <param name="height">The even encoded height.</param>
-    /// <param name="clock">The injected scheduling clock.</param>
-    /// <param name="presentation">Returns the presented composition texture a frame captures.</param>
     /// <returns>The started encoder.</returns>
-    internal static WindowsVideoEncoder Create(string path, IGpuDevice device, uint width, uint height, TimeProvider clock, Func<IGpuTexture> presentation) =>
-        Create(path, device, width, height, clock, presentation, MfNative.OpenSession, (destination, gpu, capacity) => SinkWriter.Create(destination, gpu, capacity, clock));
-
-    /// <summary>Creates a hardware encoder over the given Media Foundation session and sink writer factories.</summary>
-    /// <param name="path">The new MP4 destination.</param>
-    /// <param name="device">The compositor's hardware device, borrowed; it outlives the encoder.</param>
-    /// <param name="width">The even encoded width.</param>
-    /// <param name="height">The even encoded height.</param>
-    /// <param name="clock">The injected scheduling clock.</param>
-    /// <param name="presentation">Returns the presented composition texture a frame captures.</param>
-    /// <param name="sessions">Opens the calling thread's Media Foundation session.</param>
-    /// <param name="writers">Creates the sink writer for the destination on the device with the given sample capacity.</param>
-    /// <returns>The started encoder.</returns>
-    internal static WindowsVideoEncoder Create(string path, IGpuDevice device, uint width, uint height, TimeProvider clock, Func<IGpuTexture> presentation, Func<IDisposable> sessions, Func<string, IGpuDevice, int, ISinkWriter> writers)
+    internal static WindowsVideoEncoder Start(WindowsVideoEncoder encoder, string path, GpuDeviceState device)
     {
+        ArgumentNullException.ThrowIfNull(encoder);
         ArgumentNullException.ThrowIfNull(device);
-        ArgumentNullException.ThrowIfNull(clock);
-        ArgumentNullException.ThrowIfNull(presentation);
-        ArgumentNullException.ThrowIfNull(sessions);
-        ArgumentNullException.ThrowIfNull(writers);
-        var encoder = new WindowsVideoEncoder(presentation, width, height, clock);
         try
         {
-            encoder.Initialize(path, device, sessions, writers);
+            encoder.Initialize(path, device);
             return encoder;
         }
         catch
@@ -181,12 +182,12 @@ internal sealed class WindowsVideoEncoder : IVideoEncoder
     /// <param name="writer">The sink writer.</param>
     /// <returns>The audio stream index.</returns>
     /// <exception cref="RecordingException">Media Foundation cannot create the AAC track.</exception>
-    internal static int AddAudioStream(ISinkWriter writer)
+    internal static int AddAudioStream(SinkWriterState writer)
     {
         ArgumentNullException.ThrowIfNull(writer);
         try
         {
-            return writer.AddAudioStream(RecordingAudioTimeline.SampleRate, AudioTrack.Channels);
+            return ServiceLookup.Get<ISinkWriter>().AddAudioStream(writer, RecordingAudioTimeline.SampleRate, AudioTrack.Channels);
         }
         catch (SharpGenException exception)
         {
@@ -201,7 +202,7 @@ internal sealed class WindowsVideoEncoder : IVideoEncoder
     /// <param name="frames">The sample frames.</param>
     /// <param name="position">The first sample position on the recording's 48 kHz timeline.</param>
     /// <exception cref="RecordingException">Media Foundation rejected the samples.</exception>
-    internal static void WriteAudioSamples(ISinkWriter writer, int stream, short[] samples, int frames, long position)
+    internal static void WriteAudioSamples(SinkWriterState writer, int stream, short[] samples, int frames, long position)
     {
         ArgumentNullException.ThrowIfNull(writer);
         ArgumentNullException.ThrowIfNull(samples);
@@ -210,7 +211,7 @@ internal sealed class WindowsVideoEncoder : IVideoEncoder
         long duration = SampleTime(position + frames, RecordingAudioTimeline.SampleRate) - time;
         try
         {
-            writer.WriteAudio(stream, samples, count, time, duration);
+            ServiceLookup.Get<ISinkWriter>().WriteAudio(writer, stream, samples, count, time, duration);
         }
         catch (SharpGenException exception)
         {
@@ -236,30 +237,30 @@ internal sealed class WindowsVideoEncoder : IVideoEncoder
         }
     }
 
-    private void Initialize(string path, IGpuDevice device, Func<IDisposable> sessions, Func<string, IGpuDevice, int, ISinkWriter> writers)
+    private void Initialize(string path, GpuDeviceState device)
     {
-        _session = sessions();
-        if (!device.IsMultithreadProtected)
+        _session = ServiceLookup.Get<MediaSessionMaker>()();
+        if (!ServiceLookup.Get<IGpuDevice>().IsMultithreadProtected(device))
         {
             throw new InvalidOperationException("Media Foundation requires the shared D3D11 device to be multithread protected.");
         }
 
-        _converter = WindowsVideoConverter.Create(device, _width, _height, _clock);
-        _writer = writers(path, device, Capacity);
-        _videoStream = _writer.AddVideoStream(_width, _height, FrameClock.DefaultFramesPerSecond);
+        _converter = WindowsVideoConverter.Create(device, _width, _height);
+        ISinkWriter writers = ServiceLookup.Get<ISinkWriter>();
+        _writer = writers.Create(path, device, Capacity);
+        _videoStream = writers.AddVideoStream(_writer, _width, _height, FrameClock.DefaultFramesPerSecond);
         _audioStream = AddAudioStream(_writer);
-        _audio = WindowsAudioInput.Create(WriteAudio, EndAudio);
-        _writer.BeginWriting();
+        writers.BeginWriting(_writer);
         RequireHardwareEncoder();
     }
 
     private void WriteAudio(short[] samples, int frames, long position) => WriteAudioSamples(_writer!, _audioStream, samples, frames, position);
 
-    private void EndAudio() => Native(() => _writer!.EndSegment(_audioStream), "Media Foundation could not end the audio stream");
+    private void EndAudio() => Native(() => ServiceLookup.Get<ISinkWriter>().EndSegment(_writer!, _audioStream), "Media Foundation could not end the audio stream");
 
     private void RequireHardwareEncoder()
     {
-        EncoderSelection selection = _writer!.DescribeEncoder(_videoStream);
+        EncoderSelection selection = ServiceLookup.Get<ISinkWriter>().DescribeEncoder(_writer!, _videoStream);
         if (!selection.IsVideoEncoder)
         {
             throw new PlatformNotSupportedException("Media Foundation did not select the requested video encoder.");
@@ -280,13 +281,13 @@ internal sealed class WindowsVideoEncoder : IVideoEncoder
         }
     }
 
-    private void Write(IGpuTexture texture, long frameIndex, int fps)
+    private void Write(GpuTextureState texture, long frameIndex, int fps)
     {
         long time = SampleTime(frameIndex, fps);
         long duration = SampleTime(frameIndex + 1, fps) - time;
 
         // The writer returns the reserved slot exactly once: when the encoder releases the sample, or at once if it was not
         // tracked.
-        Native(() => _writer!.WriteVideo(_videoStream, texture, time, duration), "Media Foundation rejected a video sample");
+        Native(() => ServiceLookup.Get<ISinkWriter>().WriteVideo(_writer!, _videoStream, texture, time, duration), "Media Foundation rejected a video sample");
     }
 }

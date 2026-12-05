@@ -12,8 +12,8 @@ namespace Denice.CrossPlatform.Windows;
 /// the SMBIOS system product name from the raw SMBIOS firmware table (<c>GetSystemFirmwareTable('RSMB')</c>); the OS
 /// build, update revision, release and product type, and the processor's name and vendor, from the registry
 /// (<c>RegGetValueW</c>); the machine's own architecture from <c>IsWow64Process2</c>; and the cores, threads and kinds
-/// of core from <c>GetLogicalProcessorInformationEx</c>. It is <c>internal</c> with a <c>private</c> constructor and
-/// handed out only as its interface.
+/// of core from <c>GetLogicalProcessorInformationEx</c>. It is made only in the assembly's Register method and handed out
+/// only as its interface.
 /// </summary>
 internal sealed partial class WindowsSystem : IPlatformSystem
 {

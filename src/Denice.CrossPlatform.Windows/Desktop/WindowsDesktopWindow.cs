@@ -12,7 +12,8 @@ namespace Denice.CrossPlatform.Windows.Desktop;
 /// <summary>
 /// The Windows desktop window: the Win32 window, the hardware D3D11 and ANGLE compositor, and the two owned copies of
 /// Chromium's shared textures (page and popup). It draws the core's <see cref="SceneLayout"/> into the owned presentation
-/// texture, which the encoder reads, and copies that to the window surface.
+/// texture, which the encoder reads, and copies that to the window surface. It is made by the registered
+/// <see cref="DesktopWindowMaker"/>.
 /// </summary>
 internal sealed class WindowsDesktopWindow : IDesktopWindow
 {
@@ -22,12 +23,36 @@ internal sealed class WindowsDesktopWindow : IDesktopWindow
     private readonly WindowsSharedFrame _popup;
     private bool _disposed;
 
-    private WindowsDesktopWindow(WindowsWindow window, WindowsGpuContext context, WindowsSharedFrame page, WindowsSharedFrame popup)
+    /// <summary>
+    /// Initializes a new instance of the <see cref="WindowsDesktopWindow"/> class: opens the Win32 window on a hardware
+    /// D3D11 device shared with ANGLE, with the browser frames' copies on it. What was opened is released if a later step
+    /// fails.
+    /// </summary>
+    /// <param name="width">The initial client width.</param>
+    /// <param name="height">The initial client height.</param>
+    /// <param name="graphics">Records the window procedure's failures for the run loop.</param>
+    /// <param name="copyTimeout">How long a borrowed browser GPU copy may stay pending.</param>
+    internal WindowsDesktopWindow(int width, int height, ICallbackFailures graphics, TimeSpan copyTimeout)
     {
-        _window = window;
-        _context = context;
-        _page = page;
-        _popup = popup;
+        _window = WindowsWindow.Create(width, height, graphics);
+        WindowsGpuContext? context = null;
+        WindowsSharedFrame? page = null;
+        try
+        {
+            context = WindowsGpuContext.Create();
+            context.AttachWindow(_window.Handle);
+            page = new WindowsSharedFrame(context.Device, copyTimeout);
+            _popup = new WindowsSharedFrame(context.Device, copyTimeout);
+            _page = page;
+            _context = context;
+        }
+        catch
+        {
+            page?.Dispose();
+            context?.Dispose();
+            _window.Dispose();
+            throw;
+        }
     }
 
     /// <inheritdoc />
@@ -45,11 +70,8 @@ internal sealed class WindowsDesktopWindow : IDesktopWindow
     /// <inheritdoc />
     public bool ReleaseFailed => _context.CleanupFailed || _window.CleanupFailed;
 
-    /// <summary>Gets the hardware device the encoder shares.</summary>
-    internal IGpuDevice Device => _context.Device;
-
-    /// <summary>Gets the composed presentation texture the encoder records.</summary>
-    internal IGpuTexture Presentation => _context.Presentation;
+    /// <summary>Gets the compositor: its hardware device the encoder shares, and its presentation texture the encoder records.</summary>
+    internal WindowsGpuContext Gpu => _context;
 
     /// <inheritdoc />
     public void Dispose()
@@ -77,9 +99,11 @@ internal sealed class WindowsDesktopWindow : IDesktopWindow
     }
 
     /// <inheritdoc />
+    /// <remarks>The window sends pointer messages to the registered browser, the one the desktop host hands out.</remarks>
     public void PumpEvents(IPlatformBrowser browser)
     {
-        _window.AttachBrowser(browser);
+        ArgumentNullException.ThrowIfNull(browser);
+        _window.AttachBrowser();
         _window.Pump();
     }
 
@@ -132,34 +156,4 @@ internal sealed class WindowsDesktopWindow : IDesktopWindow
 
     /// <inheritdoc />
     public void ShowStatus(string message) => _window.ShowTitle(message);
-
-    /// <summary>Opens the Win32 window on a hardware D3D11 device shared with ANGLE, with the browser frames' copies on it.</summary>
-    /// <param name="width">The initial client width.</param>
-    /// <param name="height">The initial client height.</param>
-    /// <param name="graphics">Records the window procedure's failures for the run loop.</param>
-    /// <param name="copyTimeout">How long a borrowed browser GPU copy may stay pending.</param>
-    /// <param name="termination">Ends the process when a borrowed browser GPU copy cannot be completed safely.</param>
-    /// <param name="clock">The run's clock.</param>
-    /// <returns>The window.</returns>
-    internal static WindowsDesktopWindow Create(int width, int height, CallbackFailures graphics, TimeSpan copyTimeout, BrowserGpuCopyTermination termination, TimeProvider clock)
-    {
-        WindowsWindow window = WindowsWindow.Create(width, height, graphics);
-        WindowsGpuContext? context = null;
-        WindowsSharedFrame? page = null;
-        try
-        {
-            context = WindowsGpuContext.Create();
-            context.AttachWindow(window.Handle);
-            page = new WindowsSharedFrame(context.Device, copyTimeout, termination, clock);
-            var popup = new WindowsSharedFrame(context.Device, copyTimeout, termination, clock);
-            return new WindowsDesktopWindow(window, context, page, popup);
-        }
-        catch
-        {
-            page?.Dispose();
-            context?.Dispose();
-            window.Dispose();
-            throw;
-        }
-    }
 }

@@ -3,6 +3,7 @@
 using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.Marshalling;
+using Denice.Composition;
 using Denice.CrossPlatform.Windows.Native;
 using Denice.Desktop;
 using Denice.Desktop.Audio;
@@ -15,7 +16,9 @@ namespace Denice.CrossPlatform.Windows.Browser;
 /// The fixed 48 kHz float stereo format is converted by the audio engine (AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM with
 /// SRC_DEFAULT_QUALITY). One high-priority thread opens the stream, renders every cycle and closes it; when the default
 /// render endpoint changes or the stream's device is invalidated, it reopens the stream on the new default. A failure
-/// after the first cycle is reported through the mixer and the output keeps trying the default endpoint.
+/// after the first cycle is reported through the mixer and the output keeps trying the default endpoint. The render it
+/// pulls is handed to its thread at start and lives only on that thread's stack; the device enumerator, the COM runtime
+/// and the clock come from the lookup.
 /// </summary>
 [System.Diagnostics.CodeAnalysis.SuppressMessage("Reliability", "S3869", Justification = "IAudioClient::SetEventHandle takes the raw event handle; this output owns the event and disposes it only after its thread has stopped and released every stream.")]
 internal sealed partial class WasapiMixerOutput : IMixerOutput
@@ -29,26 +32,21 @@ internal sealed partial class WasapiMixerOutput : IMixerOutput
     private const uint SilentBuffer = 0x2;
     private const long BufferDuration = 200_000;
     private const int RetryMilliseconds = 200;
-    private static readonly IComRuntime Com = ComNative.Com;
-    private readonly Func<IMMDeviceEnumerator> _createEnumerator;
-    private readonly EventWaitHandle _wake = new(false, EventResetMode.AutoReset);
+    private readonly Signals _signals = new();
     private readonly float[] _left = new float[MixerCore.MaximumCycleFrames];
     private readonly float[] _right = new float[MixerCore.MaximumCycleFrames];
     private Thread? _thread;
-    private IMixerRender? _render;
-    private TimeProvider? _clock;
     private Exception? _startFailure;
     private volatile bool _stopping;
-    private volatile bool _defaultChanged;
     private long _cycles;
     private long _reopened;
     private bool _endpointFailureReported;
 
     /// <summary>Initializes a new instance of the <see cref="WasapiMixerOutput"/> class.</summary>
-    /// <param name="createEnumerator">Creates the device enumerator on the output's thread.</param>
     /// <remarks>A failure after the first cycle is recorded in the render's audio recorder (the run's first audio failure).</remarks>
-    internal WasapiMixerOutput(Func<IMMDeviceEnumerator> createEnumerator) =>
-        _createEnumerator = createEnumerator ?? throw new ArgumentNullException(nameof(createEnumerator));
+    internal WasapiMixerOutput()
+    {
+    }
 
     /// <summary>Gets the cycles rendered so far.</summary>
     internal long Cycles => Interlocked.Read(ref _cycles);
@@ -57,6 +55,7 @@ internal sealed partial class WasapiMixerOutput : IMixerOutput
     internal long Reopened => Interlocked.Read(ref _reopened);
 
     /// <inheritdoc />
+    /// <remarks>The output paces itself on the lookup's clock, so <paramref name="clock"/> is only checked.</remarks>
     public void Start(IMixerRender render, TimeProvider clock)
     {
         ArgumentNullException.ThrowIfNull(render);
@@ -66,14 +65,12 @@ internal sealed partial class WasapiMixerOutput : IMixerOutput
             throw new InvalidOperationException("The browser audio output has already started.");
         }
 
-        _render = render;
-        _clock = clock;
         _stopping = false;
         _thread = new Thread(Run) { IsBackground = true, Name = "DENICE browser audio output", Priority = ThreadPriority.Highest };
-        _thread.Start();
+        _thread.Start(render);
         try
         {
-            MixerOutputStart.WaitForFirstCycle(StartedCycles, clock);
+            MixerOutputStart.WaitForFirstCycle(StartedCycles, ServiceLookup.Get<TimeProvider>());
         }
         catch
         {
@@ -91,7 +88,7 @@ internal sealed partial class WasapiMixerOutput : IMixerOutput
         }
 
         _stopping = true;
-        _ = _wake.Set();
+        _ = _signals.Wake.Set();
         _thread.Join();
         _thread = null;
     }
@@ -100,12 +97,25 @@ internal sealed partial class WasapiMixerOutput : IMixerOutput
     public void Dispose()
     {
         Stop();
-        _wake.Dispose();
+        _signals.Wake.Dispose();
     }
 
-    /// <summary>Creates the output on the system's default render endpoint.</summary>
-    /// <returns>The stopped output.</returns>
-    internal static WasapiMixerOutput Create() => new(CreateSystemEnumerator);
+    /// <summary>Creates DENICE's own enumerator of the system's audio endpoints, through ole32's CoCreateInstance.</summary>
+    /// <returns>The enumerator, released by its wrapper.</returns>
+    /// <exception cref="AudioDeviceException">CoCreateInstance failed.</exception>
+    internal static IMMDeviceEnumerator CreateSystemEnumerator()
+    {
+        Guid clsid = WindowsAudioRedirection.DeviceEnumerator;
+        Guid iid = typeof(IMMDeviceEnumerator).GUID;
+        int status = ServiceLookup.Get<IComRuntime>().CreateInstance(in clsid, 0, ComNative.AllContexts, in iid, out nint enumerator);
+        if (status != ComNative.Ok)
+        {
+            throw new AudioDeviceException(string.Create(CultureInfo.InvariantCulture, $"CoCreateInstance(MMDeviceEnumerator) failed with 0x{status:x8}."));
+        }
+
+        IMMDeviceEnumerator wrapped = ComNative.Take<IMMDeviceEnumerator>(enumerator);
+        return wrapped;
+    }
 
     /// <summary>Gets the frames a cycle writes: the stream buffer's free part.</summary>
     /// <param name="bufferFrames">The stream buffer's size.</param>
@@ -135,20 +145,6 @@ internal sealed partial class WasapiMixerOutput : IMixerOutput
     internal static long OutputNanoseconds(long timestamp, long frequency, uint queuedFrames) =>
         (long)(timestamp * (1_000_000_000.0 / frequency)) + (queuedFrames * 1_000_000_000L / MixerCore.SampleRate);
 
-    private static IMMDeviceEnumerator CreateSystemEnumerator()
-    {
-        Guid clsid = WindowsAudioRedirection.DeviceEnumerator;
-        Guid iid = typeof(IMMDeviceEnumerator).GUID;
-        int status = Com.CreateInstance(in clsid, 0, ComNative.AllContexts, in iid, out nint enumerator);
-        if (status != ComNative.Ok)
-        {
-            throw new AudioDeviceException(string.Create(CultureInfo.InvariantCulture, $"CoCreateInstance(MMDeviceEnumerator) failed with 0x{status:x8}."));
-        }
-
-        IMMDeviceEnumerator wrapped = ComNative.Take<IMMDeviceEnumerator>(enumerator);
-        return wrapped;
-    }
-
     private static void ReleaseWrapper(object? wrapper)
     {
         if (wrapper is ComObject com)
@@ -167,12 +163,15 @@ internal sealed partial class WasapiMixerOutput : IMixerOutput
         return Cycles;
     }
 
-    private void Run()
+    // The thread's start argument is the render: it is held only on this thread's stack, for as long as the thread runs.
+    private void Run(object? start)
     {
+        var render = (IMixerRender)start!;
+        IComRuntime com = ServiceLookup.Get<IComRuntime>();
         IMMDeviceEnumerator? enumerator = null;
         nint notifications = 0;
         Stream? stream = null;
-        int apartment = Com.InitializeMultithreaded();
+        int apartment = com.InitializeMultithreaded();
         try
         {
             if (apartment < 0)
@@ -180,13 +179,13 @@ internal sealed partial class WasapiMixerOutput : IMixerOutput
                 throw new AudioDeviceException(string.Create(CultureInfo.InvariantCulture, $"CoInitializeEx failed with 0x{apartment:x8}."));
             }
 
-            enumerator = _createEnumerator();
-            notifications = Com.Expose(new DefaultDeviceNotifications(this), typeof(IMMNotificationClient).GUID);
+            enumerator = ServiceLookup.Get<DeviceEnumeratorMaker>()();
+            notifications = com.Expose(new DefaultDeviceNotifications(_signals), typeof(IMMNotificationClient).GUID);
             _ = enumerator.RegisterEndpointNotificationCallback(notifications);
-            stream = Stream.Open(enumerator, _wake.SafeWaitHandle.DangerousGetHandle());
-            RenderUntilStopped(enumerator, ref stream);
+            stream = Stream.Open(enumerator, _signals.Wake.SafeWaitHandle.DangerousGetHandle());
+            RenderUntilStopped(render, enumerator, ref stream);
         }
-        catch (Exception error) when (_render!.Failures.Record(CallbackSites.MixerRender, error))
+        catch (Exception error) when (render.Failures.Record(CallbackSites.MixerRender, error))
         {
             // Recorded for the main thread; before the first cycle the failure also ends Start with its cause.
             if (Cycles == 0)
@@ -202,11 +201,11 @@ internal sealed partial class WasapiMixerOutput : IMixerOutput
                 _ = enumerator.UnregisterEndpointNotificationCallback(notifications);
             }
 
-            _ = Com.Release(notifications);
+            _ = com.Release(notifications);
             ReleaseWrapper(enumerator);
             if (apartment >= 0)
             {
-                Com.Uninitialize();
+                com.Uninitialize();
             }
         }
     }
@@ -214,60 +213,60 @@ internal sealed partial class WasapiMixerOutput : IMixerOutput
     // Stop is seen in one place only, right after the wait it wakes: Stop sets the stopping flag and then the event, so a
     // Stop that lands while a cycle is being filled or a stream reopened is seen on the very next wait, which returns at
     // once. A second check at the top of the loop would only split the same exit between two places by thread timing.
-    private void RenderUntilStopped(IMMDeviceEnumerator enumerator, ref Stream? stream)
+    private void RenderUntilStopped(IMixerRender render, IMMDeviceEnumerator enumerator, ref Stream? stream)
     {
         while (true)
         {
-            bool signalled = _wake.WaitOne(RetryMilliseconds);
+            bool signalled = _signals.Wake.WaitOne(RetryMilliseconds);
             if (_stopping)
             {
                 return;
             }
 
-            if (_defaultChanged || stream is null)
+            if (_signals.DefaultChanged || stream is null)
             {
-                _defaultChanged = false;
+                _signals.DefaultChanged = false;
                 stream?.Dispose();
-                stream = Reopen(enumerator);
+                stream = Reopen(render, enumerator);
                 continue;
             }
 
-            int status = signalled ? FillCycle(stream) : ComNative.Ok;
+            int status = signalled ? FillCycle(render, stream) : ComNative.Ok;
             if (status != ComNative.Ok)
             {
                 // AUDCLNT_E_DEVICE_INVALIDATED and every other stream failure: reopen on the current default endpoint.
-                ReportEndpointFailure(string.Create(CultureInfo.InvariantCulture, $"the stream failed with 0x{status:x8}"));
+                ReportEndpointFailure(render, string.Create(CultureInfo.InvariantCulture, $"the stream failed with 0x{status:x8}"));
                 stream.Dispose();
-                stream = Reopen(enumerator);
+                stream = Reopen(render, enumerator);
             }
         }
     }
 
-    private Stream? Reopen(IMMDeviceEnumerator enumerator)
+    private Stream? Reopen(IMixerRender render, IMMDeviceEnumerator enumerator)
     {
         try
         {
-            Stream reopened = Stream.Open(enumerator, _wake.SafeWaitHandle.DangerousGetHandle());
+            Stream reopened = Stream.Open(enumerator, _signals.Wake.SafeWaitHandle.DangerousGetHandle());
             Interlocked.Increment(ref _reopened);
             return reopened;
         }
         catch (InvalidOperationException error)
         {
-            ReportEndpointFailure(error.Message);
+            ReportEndpointFailure(render, error.Message);
             return null;
         }
     }
 
-    private void ReportEndpointFailure(string reason)
+    private void ReportEndpointFailure(IMixerRender render, string reason)
     {
         if (!_endpointFailureReported)
         {
             _endpointFailureReported = true;
-            _ = _render!.Failures.Record(CallbackSites.MixerRender, new AudioDeviceException("The Windows audio output lost its render endpoint (" + reason + "); it keeps reopening the default endpoint."));
+            _ = render.Failures.Record(CallbackSites.MixerRender, new AudioDeviceException("The Windows audio output lost its render endpoint (" + reason + "); it keeps reopening the default endpoint."));
         }
     }
 
-    private int FillCycle(Stream stream)
+    private int FillCycle(IMixerRender render, Stream stream)
     {
         int status = stream.Client.GetCurrentPadding(out uint padding);
         if (status != ComNative.Ok)
@@ -287,14 +286,15 @@ internal sealed partial class WasapiMixerOutput : IMixerOutput
             return status;
         }
 
-        Span<float> stereo = Com.Borrow<float>(data, frames * 2);
+        Span<float> stereo = ServiceLookup.Get<IComRuntime>().Borrow<float>(data, frames * 2);
+        TimeProvider clock = ServiceLookup.Get<TimeProvider>();
         uint queued = padding;
         for (int offset = 0; offset < frames; offset += MixerCore.MaximumCycleFrames)
         {
             int count = Math.Min(MixerCore.MaximumCycleFrames, frames - offset);
             Span<float> left = _left.AsSpan(0, count);
             Span<float> right = _right.AsSpan(0, count);
-            _render!.RenderCycle(left, right, OutputNanoseconds(_clock!.GetTimestamp(), _clock.TimestampFrequency, queued));
+            render.RenderCycle(left, right, OutputNanoseconds(clock.GetTimestamp(), clock.TimestampFrequency, queued));
             Interleave(left, right, stereo.Slice(offset * 2, count * 2));
             queued += (uint)count;
             Interlocked.Increment(ref _cycles);
@@ -375,7 +375,7 @@ internal sealed partial class WasapiMixerOutput : IMixerOutput
             }
             finally
             {
-                Com.FreeTaskMemory(format);
+                ServiceLookup.Get<IComRuntime>().FreeTaskMemory(format);
             }
         }
 
@@ -388,10 +388,26 @@ internal sealed partial class WasapiMixerOutput : IMixerOutput
         }
     }
 
+    /// <summary>What the output's thread waits on: its wake event, and whether the default render endpoint changed.</summary>
+    private sealed class Signals
+    {
+        private volatile bool _defaultChanged;
+
+        /// <summary>Gets the event the stream signals every period, and Stop and an endpoint change signal.</summary>
+        internal EventWaitHandle Wake { get; } = new(false, EventResetMode.AutoReset);
+
+        /// <summary>Gets or sets a value indicating whether the default render endpoint changed since the stream opened.</summary>
+        internal bool DefaultChanged
+        {
+            get => _defaultChanged;
+            set => _defaultChanged = value;
+        }
+    }
+
     /// <summary>Wakes the output's thread to reopen its stream when the default render endpoint changes.</summary>
-    /// <param name="owner">The output.</param>
+    /// <param name="signals">The output thread's signals.</param>
     [GeneratedComClass]
-    private sealed partial class DefaultDeviceNotifications(WasapiMixerOutput owner) : IMMNotificationClient
+    private sealed partial class DefaultDeviceNotifications(Signals signals) : IMMNotificationClient
     {
         public int OnDeviceStateChanged(nint deviceId, uint state) => ComNative.Ok;
 
@@ -403,8 +419,8 @@ internal sealed partial class WasapiMixerOutput : IMixerOutput
         {
             if (flow == Render && role == Console)
             {
-                owner._defaultChanged = true;
-                _ = owner._wake.Set();
+                signals.DefaultChanged = true;
+                _ = signals.Wake.Set();
             }
 
             return ComNative.Ok;

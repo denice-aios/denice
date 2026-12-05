@@ -1,6 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System.Runtime.InteropServices.Marshalling;
+using Denice.Composition;
 using Denice.CrossPlatform.Windows.Native;
 using Denice.Desktop.Audio;
 
@@ -15,17 +16,13 @@ namespace Denice.CrossPlatform.Windows.Browser;
 internal sealed partial class RedirectingEnumerator : IMMDeviceEnumerator
 {
     private const int Render = 0;
-    private static readonly IComRuntime Com = ComNative.Com;
     private readonly IMMDeviceEnumerator _real;
-    private readonly TimeProvider _clock;
 
     /// <summary>Initializes a new instance of the <see cref="RedirectingEnumerator"/> class.</summary>
     /// <param name="real">The endpoint source's enumerator.</param>
-    /// <param name="clock">The injected clock.</param>
-    internal RedirectingEnumerator(IMMDeviceEnumerator real, TimeProvider clock)
+    internal RedirectingEnumerator(IMMDeviceEnumerator real)
     {
         _real = real;
-        _clock = clock;
     }
 
     /// <inheritdoc />
@@ -42,7 +39,8 @@ internal sealed partial class RedirectingEnumerator : IMMDeviceEnumerator
     /// <inheritdoc />
     public int GetDevice(nint id, out nint device)
     {
-        AudioTrace.Note($"IMMDeviceEnumerator.GetDevice {Com.ReadString(id)}");
+        IComRuntime com = ServiceLookup.Get<IComRuntime>();
+        AudioTrace.Note($"IMMDeviceEnumerator.GetDevice {com.ReadString(id)}");
         int status = _real.GetDevice(id, out device);
         if (status != ComNative.Ok)
         {
@@ -50,11 +48,11 @@ internal sealed partial class RedirectingEnumerator : IMMDeviceEnumerator
         }
 
         int flow = -1;
-        nint endpoint = Com.QueryInterface(device, typeof(IMMEndpoint).GUID);
+        nint endpoint = com.QueryInterface(device, typeof(IMMEndpoint).GUID);
         if (endpoint != 0)
         {
-            _ = Com.Wrap<IMMEndpoint>(endpoint).GetDataFlow(out flow);
-            _ = Com.Release(endpoint);
+            _ = com.Wrap<IMMEndpoint>(endpoint).GetDataFlow(out flow);
+            _ = com.Release(endpoint);
         }
 
         return flow == Render ? WrapInPlace(ref device) : status;
@@ -66,13 +64,14 @@ internal sealed partial class RedirectingEnumerator : IMMDeviceEnumerator
     /// <inheritdoc />
     public int UnregisterEndpointNotificationCallback(nint client) => _real.UnregisterEndpointNotificationCallback(client);
 
-    private int WrapInPlace(ref nint device)
+    private static int WrapInPlace(ref nint device)
     {
+        IComRuntime com = ServiceLookup.Get<IComRuntime>();
         IMMDevice wrapped = ComNative.Take<IMMDevice>(device);
         _ = wrapped.GetId(out nint id);
-        string name = Com.ReadString(id);
-        Com.FreeTaskMemory(id);
-        device = Com.Expose(new RedirectingDevice(wrapped, name, _clock), typeof(IMMDevice).GUID);
+        string name = com.ReadString(id);
+        com.FreeTaskMemory(id);
+        device = com.Expose(new RedirectingDevice(wrapped, name), typeof(IMMDevice).GUID);
         AudioTrace.Count("render endpoints wrapped");
         return ComNative.Ok;
     }
