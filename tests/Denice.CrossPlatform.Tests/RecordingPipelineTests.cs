@@ -516,6 +516,7 @@ public sealed class RecordingPipelineTests : IDisposable
     {
         FrameClock frames = _pipeline.Start(_clock, () => _encoder, _titles.Add);
         _pipeline.MixerStarted();
+        _pipeline.RecordFrame(0);
         _pipeline.AudioStarted(2, RecordingAudioTimeline.SampleRate);
         _pipeline.AudioPacket([.. Enumerable.Repeat(0.25f, 480), .. Enumerable.Repeat(0.5f, 480)], 480, OriginMilliseconds(frames) + 100);
 
