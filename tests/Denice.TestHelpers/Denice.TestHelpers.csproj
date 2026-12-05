@@ -21,8 +21,15 @@
     <PackageReference Include="Microsoft.Extensions.TimeProvider.Testing" />
   </ItemGroup>
 
+  <!-- Private="false": this library compiles against Denice.Runtime but does not carry Runtime's files into its own
+       output. Runtime is an app (apphost + runtimeconfig.json), and this library is RID-agnostic, so through this
+       reference Runtime builds WITHOUT the RuntimeIdentifier; the test project that references this library gets
+       Runtime again as a transitive reference, built WITH its RuntimeIdentifier (an app is never RID-agnostic). Were
+       both builds copied, a self-contained per-RID publish of a test project would get two apphosts and two
+       runtimeconfig.json files for the same paths (NETSDK1152). The consuming test project's own transitive
+       reference copies the one Runtime that matches its build. -->
   <ItemGroup>
-    <ProjectReference Include="../../src/Denice.Runtime/Denice.Runtime.csproj" />
+    <ProjectReference Include="../../src/Denice.Runtime/Denice.Runtime.csproj" Private="false" />
   </ItemGroup>
 
 </Project>
