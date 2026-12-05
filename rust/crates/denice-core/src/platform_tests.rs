@@ -60,3 +60,40 @@ fn a_path_that_is_not_a_loader_program_has_no_loader_artifact() {
     assert!(is_loader_artifact(&root.join(loader_artifact_name())));
     assert!(!is_loader_artifact(Path::new("/var/folders/T")));
 }
+
+#[test]
+fn the_browser_helper_finds_its_versions_library() {
+    let version_dir = Path::new("/home/user/Denice/versions/0.1.5");
+    let helper = version_dir.join(browser_helper());
+    assert_eq!(browser_library_beside_helper(&helper), Some(version_dir.join(browser_library())));
+}
+
+#[test]
+fn a_macos_helper_variant_finds_the_same_library() {
+    // Chromium starts a variant app beside the base one, at the same depth (only macOS has variants; the rule is the
+    // same everywhere).
+    let version_dir = Path::new("/home/user/Denice/versions/0.1.5");
+    let depth = Path::new(browser_helper()).components().count();
+    let mut variant = version_dir.join("CEF");
+    for _ in 1..depth - 1 {
+        variant.push("variant");
+    }
+    variant.push("Denice Helper (Renderer)");
+    assert_eq!(browser_library_beside_helper(&variant), Some(version_dir.join(browser_library())));
+}
+
+#[test]
+fn a_program_outside_the_helpers_place_has_no_browser_library() {
+    let depth = Path::new(browser_helper()).components().count();
+    let mut elsewhere = std::path::PathBuf::from("/home/user/Denice/versions/0.1.5/other");
+    for _ in 1..depth {
+        elsewhere.push("x");
+    }
+    assert_eq!(browser_library_beside_helper(&elsewhere), None);
+    assert_eq!(browser_library_beside_helper(Path::new("x")), None);
+}
+
+#[test]
+fn a_missing_browser_library_does_not_load() {
+    assert!(load_browser_library(Path::new("/nonexistent/CEF/libcef")).is_err());
+}

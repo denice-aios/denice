@@ -52,6 +52,12 @@ pub const BROWSER_LIBRARY_OSX: &str = "CEF/Chromium Embedded Framework.framework
 pub const BROWSER_LIBRARY_WIN: &str = "CEF/libcef.dll";
 /// The browser library's path in a Linux version folder.
 pub const BROWSER_LIBRARY_LINUX: &str = "CEF/libcef.so";
+/// The browser helper's path in a macOS version folder: the base app of the standard helper set.
+pub const BROWSER_HELPER_OSX: &str = "CEF/Denice Helper.app/Contents/MacOS/Denice Helper";
+/// The browser helper's path in a Windows version folder.
+pub const BROWSER_HELPER_WIN: &str = "CEF/denice-browser-helper.exe";
+/// The browser helper's path in a Linux version folder.
+pub const BROWSER_HELPER_LINUX: &str = "CEF/denice-browser-helper";
 
 #[cfg(test)]
 #[path = "protocol_tests.rs"]

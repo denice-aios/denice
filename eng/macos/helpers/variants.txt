@@ -1,0 +1,11 @@
+# The standard macOS helper set (Tim, 2026-12-05: "Okay we can do the standard set"), one definition read by
+# eng/build-browser-helper.sh (which makes the apps) and CI's mac signing step (which signs each with its entitlements).
+# Every app runs the same program, the browser helper (rust/crates/denice-browser-helper). Their presence authorizes no
+# use: only the page (renderer) process is approved to run out of Denice ("THEIR presence is not an authorization of
+# their use"). Entitlements are Chromium's own for each variant (chrome/app/helper-*-entitlements.plist).
+# variant|bundle id suffix|entitlements file in eng/macos/helpers (- for none)
+|helper|-
+Renderer|helper.renderer|jit.entitlements
+GPU|helper.gpu|jit.entitlements
+Plugin|helper.plugin|plugin.entitlements
+Alerts|helper.alerts|-

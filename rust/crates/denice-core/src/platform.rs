@@ -63,6 +63,56 @@ const BROWSER_LIBRARY: &str = crate::protocol::BROWSER_LIBRARY_OSX;
 #[cfg(target_os = "linux")]
 const BROWSER_LIBRARY: &str = crate::protocol::BROWSER_LIBRARY_LINUX;
 
+/// The browser helper's path in a version folder on this platform (eng/loader-protocol.json, `browser.helper`).
+#[must_use]
+pub const fn browser_helper() -> &'static str {
+    BROWSER_HELPER
+}
+
+#[cfg(windows)]
+const BROWSER_HELPER: &str = crate::protocol::BROWSER_HELPER_WIN;
+#[cfg(target_os = "macos")]
+const BROWSER_HELPER: &str = crate::protocol::BROWSER_HELPER_OSX;
+#[cfg(target_os = "linux")]
+const BROWSER_HELPER: &str = crate::protocol::BROWSER_HELPER_LINUX;
+
+/// The browser library of the version folder a browser helper program belongs to. The helper sits at
+/// [`browser_helper`] in its version folder; on macOS Chromium also starts the same program as a variant app beside it
+/// (`Denice Helper (Renderer).app/Contents/MacOS/Denice Helper (Renderer)`), at the same depth in the same folder. `None`
+/// when the program is not at that depth under the helper's folder.
+#[must_use]
+pub fn browser_library_beside_helper(helper_program: &Path) -> Option<PathBuf> {
+    let helper = Path::new(browser_helper());
+    let version_dir = helper_program.ancestors().nth(helper.components().count())?;
+    let place = helper.components().next()?;
+    let in_place = helper_program.strip_prefix(version_dir).ok()?.components().next()? == place;
+    in_place.then(|| version_dir.join(browser_library()))
+}
+
+/// Loads the browser library (CEF) at `path`: on Windows the library's own folder is searched for its dependencies
+/// (`chrome_elf.dll` and the rest of `CEF/`). Its static initializers run on the calling thread.
+///
+/// # Errors
+/// Returns why the library could not be loaded.
+pub fn load_browser_library(path: &Path) -> Result<libloading::Library, libloading::Error> {
+    load_library_with_its_folder(path)
+}
+
+#[cfg(windows)]
+#[allow(unsafe_code)]
+fn load_library_with_its_folder(path: &Path) -> Result<libloading::Library, libloading::Error> {
+    use libloading::os::windows::{LOAD_WITH_ALTERED_SEARCH_PATH, Library};
+    // SAFETY: the library is CEF from the version folder; loading runs its initializers on the calling thread.
+    unsafe { Library::load_with_flags(path, LOAD_WITH_ALTERED_SEARCH_PATH) }.map(Into::into)
+}
+
+#[cfg(not(windows))]
+#[allow(unsafe_code)]
+fn load_library_with_its_folder(path: &Path) -> Result<libloading::Library, libloading::Error> {
+    // SAFETY: the library is CEF from the version folder; loading runs its initializers on the calling thread.
+    unsafe { libloading::Library::new(path) }
+}
+
 /// The loader program's file name: `denice`, or `denice.exe` on Windows (Tim, 16 November 2026).
 #[must_use]
 pub fn loader_program_name() -> String {

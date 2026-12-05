@@ -123,23 +123,9 @@ pub fn run(request: &HostRequest<'_>) -> Result<i32, HostError> {
 /// with its own error, as before.
 fn preload_browser(request: &HostRequest<'_>) -> Option<libloading::Library> {
     let path = request.browser_library_path()?;
-    load_browser_library(&path)
+    platform::load_browser_library(&path)
         .inspect_err(|e| eprintln!("denice: cannot preload the browser library {}: {e}", path.display()))
         .ok()
-}
-
-// Windows: the library's own folder is searched for its dependencies (chrome_elf.dll and the rest of CEF/).
-#[cfg(windows)]
-fn load_browser_library(path: &Path) -> Result<libloading::Library, libloading::Error> {
-    use libloading::os::windows::{LOAD_WITH_ALTERED_SEARCH_PATH, Library};
-    // SAFETY: the library is CEF from the version folder; loading runs its initializers on this, the only, thread.
-    unsafe { Library::load_with_flags(path, LOAD_WITH_ALTERED_SEARCH_PATH) }.map(Into::into)
-}
-
-#[cfg(not(windows))]
-fn load_browser_library(path: &Path) -> Result<libloading::Library, libloading::Error> {
-    // SAFETY: the library is CEF from the version folder; loading runs its initializers on this, the only, thread.
-    unsafe { libloading::Library::new(path) }
 }
 
 #[cfg(windows)]
