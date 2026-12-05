@@ -18,10 +18,10 @@ namespace Denice.CrossPlatform.Tests;
 /// </summary>
 public sealed class WindowsGpuContextTests
 {
-    private static readonly DisplayAdapter Warp = new("Microsoft Basic Render Driver (WARP)", 0x1414, 0x0001, true);
-    private static readonly DisplayAdapter BasicRender = new("Microsoft Basic Render Driver", WindowsGpuContext.MicrosoftVendor, WindowsGpuContext.BasicRenderDevice, false);
-    private static readonly DisplayAdapter Broken = new("Broken GPU", 0x8086, 0x1234, false);
-    private static readonly DisplayAdapter Hardware = new("Fake GPU", 0x10DE, 0x2204, false);
+    private static readonly DisplayAdapter Warp = new("Microsoft Basic Render Driver (WARP)", 0x1414, 0x0001, true, 0x1_0000_0001);
+    private static readonly DisplayAdapter BasicRender = new("Microsoft Basic Render Driver", WindowsGpuContext.MicrosoftVendor, WindowsGpuContext.BasicRenderDevice, false, 0x1_0000_0002);
+    private static readonly DisplayAdapter Broken = new("Broken GPU", 0x8086, 0x1234, false, 0x1_0000_0003);
+    private static readonly DisplayAdapter Hardware = new("Fake GPU", 0x10DE, 0x2204, false, 0x1_0000_A001);
     private readonly FakeGraphicsAdapters _adapters = new(Hardware);
     private readonly FakeAngle _angle = new();
     private readonly FakeSkiaGpu _skia = new();
@@ -76,7 +76,7 @@ public sealed class WindowsGpuContextTests
     [InlineData(0x1414u, 0x0001u, false, false)]
     [InlineData(0x10DEu, 0x008Cu, false, false)]
     public void ASoftwareAdapterIsFlaggedByDxgiOrIsTheBasicRenderDriver(uint vendor, uint device, bool flagged, bool expected) =>
-        WindowsGpuContext.IsSoftwareAdapter(new DisplayAdapter("adapter", vendor, device, flagged)).Should().Be(expected);
+        WindowsGpuContext.IsSoftwareAdapter(new DisplayAdapter("adapter", vendor, device, flagged, 0x1_0000_0004)).Should().Be(expected);
 
     [Fact]
     public void CreateBindsAngleToTheDeviceInOrderAndReleasesTheAdapters()

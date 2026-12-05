@@ -73,6 +73,20 @@ internal interface IGpuDevice
     /// <returns>The fence, owned by the caller.</returns>
     GpuFenceState CreateFence(GpuDeviceState device);
 
+    /// <summary>
+    /// Creates a shared fence (<c>ID3D11Device5::CreateFence</c> with <c>D3D11_FENCE_FLAG_SHARED</c>) whose completed value
+    /// starts at zero; <see cref="IGpuSharedFence.Signal"/> on this device's immediate context raises it.
+    /// </summary>
+    /// <param name="device">The device.</param>
+    /// <returns>The fence, owned by the caller.</returns>
+    GpuSharedFenceState CreateSharedFence(GpuDeviceState device);
+
+    /// <summary>Opens a borrowed NT shared fence handle (<c>ID3D11Device5::OpenSharedFence</c>); the handle itself stays its owner's.</summary>
+    /// <param name="device">The device.</param>
+    /// <param name="handle">The NT handle <see cref="IGpuSharedFence.CreateSharedHandle"/> made.</param>
+    /// <returns>A reference to the shared fence on this device, owned by the caller.</returns>
+    GpuSharedFenceState OpenSharedFence(GpuDeviceState device, nint handle);
+
     /// <summary>Opens the device's hardware video processing (the RGB to NV12 converter).</summary>
     /// <param name="device">The device.</param>
     /// <returns>The video processor, owned by the caller.</returns>
