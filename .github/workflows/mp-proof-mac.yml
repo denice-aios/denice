@@ -1,0 +1,71 @@
+# THROWAWAY (branch mp-proof, no pull request, never merged): one Mac run of the multi-process proof on the CI Mac
+# (macos-latest, arm64), where the single-process shutdown crash (exit 139) happens. Pushing the branch runs it.
+#   - N alternating start-to-quit diagnostics runs, multi-process (this branch) and single-process (frame-ownership
+#     16b135f6, the multi-process branch's base): exit codes (139 with its crash report), recording result, startup
+#     (ready ms), peak memory of every Denice process, and which processes ran;
+#   - K multi-process runs in which a page (renderer) process is killed: Denice must end the run normally;
+#   - the macOS GPU fixtures (DesktopExecutionTests, GpuHardware): browser audio (page tone and speech) and the second
+#     browser instance in its own request context.
+name: mp-proof-mac (throwaway)
+on:
+  push:
+    branches: [mp-proof]
+permissions:
+  contents: read
+jobs:
+  mac:
+    runs-on: macos-latest
+    timeout-minutes: 300
+    env:
+      RUNS: 25
+      KILLS: 3
+      SINGLE_PROCESS_BASE: 16b135f6045192469b0e0ca209e130e3ad946831
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Turn off Reduce Motion
+        run: |
+          defaults write com.apple.universalaccess reduceMotion -bool false
+          [ "$(defaults read com.apple.universalaccess reduceMotion)" = 0 ]
+      - uses: ./.github/actions/install-pinned-dotnet
+      - uses: ./.github/actions/build-patched-cefglue
+      - uses: ./.github/actions/install-pinned-rust
+      - name: Restore the strong-name public key
+        env:
+          DENICE_STRONGNAME_PUBLICKEY: ${{ secrets.DENICE_STRONGNAME_PUBLICKEY }}
+        run: eng/ci-restore-signing-key.sh public
+      - name: Build the multi-process layout (this branch)
+        run: eng/build-install-layout.sh osx-arm64 layouts/mp
+      - name: Build the single-process layout (the base)
+        run: |
+          set -euo pipefail
+          git worktree add ../sp "$SINGLE_PROCESS_BASE"
+          mkdir -p ../sp/eng/obj ../sp/eng/signing/local
+          cp -R eng/obj/cefglue ../sp/eng/obj/
+          cp -R eng/signing/local/. ../sp/eng/signing/local/
+          (cd ../sp && eng/build-install-layout.sh osx-arm64 "$GITHUB_WORKSPACE/layouts/sp")
+      - name: Start-to-quit runs, both modes, and the killed renderer
+        run: bash eng/mp-proof/mac-proof.sh "$RUNS" "$KILLS" proof-out
+      - name: macOS GPU fixtures (browser audio, second browser instance)
+        if: always()
+        run: |
+          dotnet test tests/Denice.CrossPlatform.Tests/Denice.CrossPlatform.Tests.csproj -c Release \
+            --filter "FullyQualifiedName~DesktopExecutionTests&Category=GpuHardware" \
+            -l "console;verbosity=detailed" --logger "trx;LogFileName=mp-proof-mac.trx" 2>&1 | tee proof-out/gpu-fixtures.txt
+          exit "${PIPESTATUS[0]}"
+      - name: Summary
+        if: always()
+        run: |
+          [ ! -f proof-out/summary.md ] || cat proof-out/summary.md >> "$GITHUB_STEP_SUMMARY"
+          grep -E '^\s+(Passed|Failed) ' proof-out/gpu-fixtures.txt >> "$GITHUB_STEP_SUMMARY" || echo "no fixture results" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: mp-proof-mac
+          retention-days: 30
+          path: |
+            proof-out/
+            TestResults/
+            tests/Denice.CrossPlatform.Tests/bin/Release/net10.0/TestArtifacts/
