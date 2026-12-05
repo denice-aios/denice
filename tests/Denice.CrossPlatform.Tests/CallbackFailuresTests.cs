@@ -132,22 +132,25 @@ public sealed class CallbackFailuresTests
     }
 
     [Fact]
-    public void ConcurrentCallbacksRecordExactlyOneOfTheirFailures()
+    public async Task ConcurrentCallbacksRecordExactlyOneOfTheirFailures()
     {
         using TestLayer layer = Begin();
         var failures = new CallbackFailures();
         Exception[] thrown = [.. Enumerable.Range(0, 256).Select(index => new TimeoutException(index.ToString(System.Globalization.CultureInfo.InvariantCulture)))];
         bool[] recorded = new bool[thrown.Length];
-        using var start = new Barrier(8);
+        const int Workers = 8;
+        using var start = new Barrier(Workers);
 
-        Parallel.For(0, 8, new ParallelOptions { MaxDegreeOfParallelism = 8 }, worker =>
+        // Each worker waits at the barrier for all eight, so each has its own thread: on pool threads the waiting workers
+        // would hold the pool until it grew to eight, starving every other test's timers and servers meanwhile.
+        await Task.WhenAll(Enumerable.Range(0, Workers).Select(worker => DedicatedThread.Run(() =>
         {
             start.SignalAndWait();
-            for (int index = worker; index < thrown.Length; index += 8)
+            for (int index = worker; index < thrown.Length; index += Workers)
             {
                 recorded[index] = failures.Record(Render, thrown[index]);
             }
-        });
+        })));
 
         Assert.All(recorded, Assert.True);
         CallbackFailure first = Assert.IsType<CallbackFailure>(failures.First);

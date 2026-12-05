@@ -97,7 +97,7 @@ internal sealed class FakeMixerOutput : IMixerOutput
 
         _stop = new CancellationTokenSource();
         CancellationToken token = _stop.Token;
-        _loop = Task.Run(() => Run(render, clock, token), token);
+        _loop = DedicatedThread.Run(() => Run(render, clock, token));
         MixerOutputStart.WaitForFirstCycle(() => Cycles, clock);
     }
 
