@@ -1,5 +1,6 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using System.Collections.Concurrent;
 using System.Globalization;
 using System.Text;
 using Denice.Abstractions.Contracts;
@@ -387,12 +388,25 @@ public sealed partial class DesktopGpuTests
         var host = new WindowSizeHost(LinuxDesktopHost.Create(services.Environment.GetBaseDirectory(), mixer));
         IPlatformDesktop desktop = DesktopRun.Create(host);
 
-        // The ramps start once the boot show has finished and its sound has played out, so the show's sound is not in the
-        // track the ramps are measured in.
+        // The ramps start once the boot show has finished and its sound has played out, and the track is measured from
+        // there: the show's sound plays before it, and the ramps after it.
+        TimeProvider clock = services.Clock;
+        long zero = clock.GetTimestamp();
+        var startupLines = new ConcurrentQueue<string>();
         var showFinished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        Task<string> ramps = Task.Run(() => StartRampsAsync(services.Clock, () => BootShowOver(showFinished.Task, mixer.Core)));
+        IStartupTimeline startup = StartupTimeline.Create(clock, zero, startupLines.Enqueue, () => showFinished.TrySetResult());
+        Task<double> bootShowOver = Task.Run(async () =>
+        {
+            await WaitForBootShowAsync(clock, () => BootShowOver(showFinished.Task, mixer.Core)).ConfigureAwait(false);
+            return clock.GetElapsedTime(zero).TotalMilliseconds;
+        });
+        Task<string> ramps = Task.Run(async () =>
+        {
+            _ = await bootShowOver.ConfigureAwait(false);
+            return await StartRampsAsync(clock).ConfigureAwait(false);
+        });
         FixtureChildProcess.Stage(services, "recording run");
-        int exit = desktop.Run(FixedApplicationSession.Create(new Uri("data:text/html," + Uri.EscapeDataString(RampPage))), QuietStartup.Create(services.Clock, showFinished), recording, RecordingSeconds, RunControl.Create(), services.Clock, Path.Combine(output, "desktop-recording-cache"), RecordingDebugPort, TimeSpan.FromSeconds(10));
+        int exit = desktop.Run(FixedApplicationSession.Create(new Uri("data:text/html," + Uri.EscapeDataString(RampPage))), startup, recording, RecordingSeconds, RunControl.Create(), services.Clock, Path.Combine(output, "desktop-recording-cache"), RecordingDebugPort, TimeSpan.FromSeconds(10));
         services.Console.WriteLine(desktop.LastFrameStatistics);
         services.Console.WriteLine("Recording artifact: " + recording);
         Assert.Equal(0, exit);
@@ -420,25 +434,33 @@ public sealed partial class DesktopGpuTests
         Assert.True(video.Width == window.Width && video.Height == window.Height, "The recording is not at the window's pixel size " + window + ": " + video);
         Assert.True(Math.Abs(audio.DurationSeconds - video.DurationSeconds) <= 0.1, "The audio track does not cover the video: " + audio + " / " + video);
 
-        // The recorded audio itself: decoded, the ramps must be complete, in place and separated by silence.
+        AssertRampsAfterTheBootShow(services, recording, StartupEventMilliseconds(startupLines, "first-frame"), bootShowOver.GetAwaiter().GetResult());
+        services.Console.WriteLine(string.Create(CultureInfo.InvariantCulture, $"Speaker cycles with sound: {speakers.AudibleCycles} of {speakers.Cycles}. The decoded AAC track carries the lead, after-silence and tail ramps complete, within RMS {LossyRampAnalysis.RmsBound} and ±{LossyRampAnalysis.OnsetTolerance} samples of the page's spacing, with silence between."));
+    }
+
+    /// <summary>
+    /// The recorded audio itself, decoded: after the boot show and its sound, the ramps must be complete, in place and
+    /// separated by silence. The recording starts at the first frame; the track is measured from the boot show's end there,
+    /// two AAC frames later so the encoder's priming cannot carry the show's last samples past the cut.
+    /// </summary>
+    private static void AssertRampsAfterTheBootShow(ISystemServices services, string recording, double firstFrameMs, double bootShowOverMs)
+    {
         float[] left = new LinuxRecordingDecoder(services.FileSystem.GetFileReader(), services.Clock).DecodeLeftChannel(recording);
         foreach (LossyRampAnalysis.Segment segment in LossyRampAnalysis.Find(left))
         {
             services.Console.WriteLine("Recorded ramp: " + segment);
         }
 
-        List<string> failures = LossyRampAnalysis.CheckLeadGapAfterTail(left, LeadToAfterSeconds, AfterToTailSeconds);
+        int from = (int)Math.Round((bootShowOverMs - firstFrameMs) * 48) + (2 * LossyRampAnalysis.AacFrame);
+        services.Console.WriteLine(string.Create(CultureInfo.InvariantCulture, $"The ramps are measured from {from / 48000.0:F3} s, after the boot show and its sound."));
+        Assert.InRange(from, 0, left.Length);
+        List<string> failures = LossyRampAnalysis.CheckLeadGapAfterTail(left[from..], LeadToAfterSeconds, AfterToTailSeconds);
         Assert.True(failures.Count == 0, string.Join("\n", failures));
-        services.Console.WriteLine(string.Create(CultureInfo.InvariantCulture, $"Speaker cycles with sound: {speakers.AudibleCycles} of {speakers.Cycles}. The decoded AAC track carries the lead, after-silence and tail ramps complete, within RMS {LossyRampAnalysis.RmsBound} and ±{LossyRampAnalysis.OnsetTolerance} samples of the page's spacing, with silence between."));
     }
 
-    /// <summary>
-    /// Once the boot show is over, calls the page's play() with a user gesture through the debug port, retrying until the
-    /// page has loaded.
-    /// </summary>
-    private static async Task<string> StartRampsAsync(TimeProvider clock, Func<bool> bootShowOver)
+    /// <summary>Calls the page's play() with a user gesture through the debug port, retrying until the page has loaded.</summary>
+    private static async Task<string> StartRampsAsync(TimeProvider clock)
     {
-        await WaitForBootShowAsync(clock, bootShowOver).ConfigureAwait(false);
         using DevToolsSession session = await DevToolsSession.AttachAsync(RecordingDebugPort, clock).ConfigureAwait(false);
         long started = clock.GetTimestamp();
         while (true)
@@ -457,6 +479,13 @@ public sealed partial class DesktopGpuTests
     /// Whether the boot show is over for a fixture that measures the mix: the show has finished (the start timeline's
     /// show-finished) and the mixer has played every frame of the show's sound, which can outlast the show by a few frames.
     /// </summary>
+    private static double StartupEventMilliseconds(IEnumerable<string> lines, string name)
+    {
+        string prefix = "startup event=" + name + " ms=";
+        string line = lines.FirstOrDefault(item => item.StartsWith(prefix, StringComparison.Ordinal)) ?? throw new InvalidOperationException("The start timeline has no " + name + " event.");
+        return double.Parse(line[prefix.Length..], CultureInfo.InvariantCulture);
+    }
+
     private static bool BootShowOver(Task showFinished, MixerCore mixer) => showFinished.IsCompletedSuccessfully && mixer.HostSoundsPlayed;
 
     /// <summary>Waits until the boot show is over (<see cref="BootShowOver"/>), checking every 10 ms for at most 30 s.</summary>

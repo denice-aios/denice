@@ -245,6 +245,7 @@ public sealed partial class DesktopGpuTests
     {
         // The speech starts once the boot show is over, so the show's sound is not in the mix the speech is measured in.
         await WaitForBootShowAsync(clock, recovery.IsBootShowOver).ConfigureAwait(false);
+        recovery.Observed.BootShowOverMs = HostMilliseconds(clock);
         recovery.Observed.Stage("boot show over");
         await DefineOnAttemptPageAsync(clock, recovery, page, first, "the first attempt").ConfigureAwait(false);
         string speaking = await recovery.Observed.EvaluateAsync(page, Speak(SpeechRecoveryVerdicts.Interrupted, InterruptedText, wait: false), RecoveryStepLimit).ConfigureAwait(false);
@@ -508,6 +509,7 @@ public sealed partial class DesktopGpuTests
                 FirstAddress = Observed.FirstAddress,
                 SecondAddress = Observed.SecondAddress,
                 FinalPageUrl = Observed.FinalPageUrl,
+                BootShowOverMs = Observed.BootShowOverMs,
                 InducedMs = Observed.InducedMs,
                 StoppedMs = Observed.StoppedMs,
                 SecondReadyMs = Observed.SecondReadyMs,
@@ -550,6 +552,8 @@ public sealed partial class DesktopGpuTests
         internal Uri? FirstAddress { get; set; }
 
         internal Uri? SecondAddress { get; set; }
+
+        internal double? BootShowOverMs { get; set; }
 
         internal double? InducedMs { get; set; }
 
