@@ -2,6 +2,7 @@
 
 using System.Globalization;
 using System.Runtime.InteropServices;
+using Denice.Composition;
 using Denice.CrossPlatform.Windows.Hardware.Recording;
 using Denice.CrossPlatform.Windows.Recording;
 using Denice.Desktop.Recording;
@@ -11,7 +12,8 @@ namespace Denice.CrossPlatform.Tests;
 
 /// <summary>
 /// The Windows fixtures' recording decoder: Media Foundation's source reader (the hardware assembly's
-/// <see cref="MediaReader"/>), audio as interleaved 16-bit PCM and video as NV12, whose first plane is the brightness.
+/// <see cref="IMediaReader"/>, from the lookup), audio as interleaved 16-bit PCM and video as NV12, whose first plane is
+/// the brightness. The caller's test layer answers the reader and the COM runtime.
 /// </summary>
 internal sealed class WindowsRecordingDecoder : IRecordingDecoder
 {
@@ -20,12 +22,10 @@ internal sealed class WindowsRecordingDecoder : IRecordingDecoder
 
     private const int Rate = RecordingAudioTimeline.SampleRate;
 
-    private WindowsRecordingDecoder()
+    /// <summary>Initializes a new instance of the <see cref="WindowsRecordingDecoder"/> class.</summary>
+    internal WindowsRecordingDecoder()
     {
     }
-
-    /// <summary>Gets the decoder.</summary>
-    internal static WindowsRecordingDecoder Shared { get; } = new();
 
     /// <inheritdoc />
     public float[] DecodeLeftChannel(string recording)
@@ -64,21 +64,29 @@ internal sealed class WindowsRecordingDecoder : IRecordingDecoder
     internal static short[] DecodePcm16Stereo(string recording)
     {
         using MfNative.Session session = MfNative.OpenSession();
-        using IMediaReader reader = MediaReader.Open(recording);
-        Assert.Equal(new DecodedAudioFormat(Rate, 2), reader.DecodeAudioAsPcm16());
-        var decoded = new List<short>();
-        for (int reads = 0; reads < MaxReads; reads++)
+        IMediaReader readers = ServiceLookup.Get<IMediaReader>();
+        MediaReaderState reader = readers.Open(recording);
+        try
         {
-            DecodedSample sample = reader.ReadAudio();
-            if (sample.Data is { } bytes)
+            Assert.Equal(new DecodedAudioFormat(Rate, 2), readers.DecodeAudioAsPcm16(reader));
+            var decoded = new List<short>();
+            for (int reads = 0; reads < MaxReads; reads++)
             {
-                decoded.AddRange(MemoryMarshal.Cast<byte, short>(bytes).ToArray());
-            }
+                DecodedSample sample = readers.ReadAudio(reader);
+                if (sample.Data is { } bytes)
+                {
+                    decoded.AddRange(MemoryMarshal.Cast<byte, short>(bytes).ToArray());
+                }
 
-            if (sample.EndOfStream)
-            {
-                return [.. decoded];
+                if (sample.EndOfStream)
+                {
+                    return [.. decoded];
+                }
             }
+        }
+        finally
+        {
+            readers.Release(reader);
         }
 
         throw new InvalidOperationException("The decoder did not reach the end of the audio track.");
@@ -95,20 +103,28 @@ internal sealed class WindowsRecordingDecoder : IRecordingDecoder
     {
         ArgumentNullException.ThrowIfNull(frame);
         using MfNative.Session session = MfNative.OpenSession();
-        using IMediaReader reader = MediaReader.Open(recording);
-        DecodedVideoFormat format = reader.DecodeVideoAsNv12();
-        for (int reads = 0; reads < MaxReads; reads++)
+        IMediaReader readers = ServiceLookup.Get<IMediaReader>();
+        MediaReaderState reader = readers.Open(recording);
+        try
         {
-            DecodedSample sample = reader.ReadVideo();
-            if (sample.Data is not null && !frame(format, sample))
+            DecodedVideoFormat format = readers.DecodeVideoAsNv12(reader);
+            for (int reads = 0; reads < MaxReads; reads++)
             {
-                return false;
-            }
+                DecodedSample sample = readers.ReadVideo(reader);
+                if (sample.Data is not null && !frame(format, sample))
+                {
+                    return false;
+                }
 
-            if (sample.EndOfStream)
-            {
-                return true;
+                if (sample.EndOfStream)
+                {
+                    return true;
+                }
             }
+        }
+        finally
+        {
+            readers.Release(reader);
         }
 
         throw new InvalidOperationException("The decoder did not reach the end of the video track.");
