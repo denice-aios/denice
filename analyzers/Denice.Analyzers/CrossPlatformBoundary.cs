@@ -136,7 +136,7 @@ internal static class CrossPlatformBoundary
     /// <c>.Windows</c>, each with its <c>.Hardware</c> and created <c>.Native</c> assembly, and the shared <c>.Posix</c>
     /// implementation macOS and Linux reference — WITHOUT the core <c>Denice.CrossPlatform</c> contract assembly. A hardware
     /// or native-owner assembly has no <c>PlatformServices</c>, so DN0029 bans every reach into it. DN0029 uses this to gate
-    /// a call from <c>Denice.Boundaries</c> into a per-OS assembly (allowed only as <c>PlatformServices.Create()</c>),
+    /// a call from <c>Denice.Boundaries</c> into a per-OS assembly (allowed only as <c>PlatformServices.Register</c>),
     /// which is a different door from DN0023's call into the core assembly; DN0101 and DN0020 use it as the
     /// <c>IPlatformFileSystem</c> owner's assembly gate, which is where the shared <c>PosixFileSystem</c> lives. Derived from
     /// <see cref="PlatformAssemblyNames"/> by removing the core assembly, so the per-OS suffixes are spelled once.
@@ -220,9 +220,9 @@ internal static class CrossPlatformBoundary
     /// </para>
     /// <para>
     /// The exclusions are what keep each rule off the other's real territory. Excluding the per-OS assemblies keeps
-    /// DN0023 silent about the legitimate <c>PlatformServices.Create()</c> call, and excluding the core assembly
-    /// keeps DN0029 silent about the legitimate <c>CrossPlatformAdapters.Create()</c> call, both of which
-    /// <c>SystemServices.Create()</c> makes.
+    /// DN0023 silent about the legitimate <c>PlatformServices.Register</c> call, and excluding the core assembly
+    /// keeps DN0029 silent about the legitimate CrossPlatform <c>Registration.Register</c> call, both of which
+    /// Engine's <c>Registration.Register</c> makes.
     /// </para>
     /// </summary>
     /// <param name="type">The type to test.</param>

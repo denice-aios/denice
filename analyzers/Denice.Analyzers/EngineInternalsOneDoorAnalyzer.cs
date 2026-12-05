@@ -10,14 +10,14 @@ namespace Denice.Analyzers;
 /// <summary>
 /// Reports the CLI (compiled as <c>denice</c>) or <c>Denice.TestHelpers</c> reaching any internal type or internal
 /// member declared in <c>Denice.Engine</c>, in every position the language allows, with one exception: the
-/// <c>SystemServices</c> type named as the receiver of an invocation of its static <c>Create</c> method, and that
-/// <c>Create</c> member itself in that same invocation. Relocating the container into Engine requires Engine to grant
-/// those two assemblies internal access; this rule keeps that grant as narrow as the one factory call it exists for,
+/// <c>Registration</c> type named as the receiver of an invocation of its static <c>Register</c> method, and that
+/// <c>Register</c> member itself in that same invocation. Calling Engine's registration method requires Engine to grant
+/// those two assemblies internal access; this rule keeps that grant as narrow as the one method call it exists for,
 /// rather than letting it become a blanket door into every Engine internal.
 /// <para>
-/// The exception is no wider than the approved call. <c>SystemServices</c> written in any other position — as a
+/// The exception is no wider than the approved call. <c>Registration</c> written in any other position — as a
 /// declared type, in <c>typeof</c> or <c>nameof</c>, in a cast or a pattern, as a generic argument, in a base list, or
-/// through a using alias — is reported, and so is any member of it other than that invoked <c>Create</c>. Every PUBLIC
+/// through a using alias — is reported, and so is any member of it other than that invoked <c>Register</c>. Every PUBLIC
 /// Engine API stays reachable and is never reported, and the <c>Denice.Tests</c> compilation is deliberately NOT
 /// gated, so its existing grant is untouched.
 /// </para>
@@ -129,8 +129,9 @@ public sealed class EngineInternalsOneDoorAnalyzer : DiagnosticAnalyzer
             Rule, context.Node.GetLocation(), context.Compilation.AssemblyName, reached.ToDisplayString()));
     }
 
-    // The container type is permitted in exactly one written position: the receiver of an invocation of its own static
-    // Create method, however the source spells the path to it (SystemServices.Create() or the fully qualified form).
+    // The registration type is permitted in exactly one written position: the receiver of an invocation of its own
+    // static Register method, however the source spells the path to it (Registration.Register(r) or the fully
+    // qualified form).
     private static bool IsApprovedContainerReceiver(SyntaxNodeAnalysisContext context, ITypeSymbol referenced)
     {
         if (!CompositionPoint.IsContainerFactoryType(referenced as INamedTypeSymbol))

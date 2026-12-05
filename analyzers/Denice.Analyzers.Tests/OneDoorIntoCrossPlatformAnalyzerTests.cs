@@ -13,14 +13,16 @@ public class OneDoorIntoCrossPlatformAnalyzerTests
 {
     private const string RuleId = OneDoorIntoCrossPlatformAnalyzer.DiagnosticId;
 
-    // The core Denice.CrossPlatform assembly, exposing the one allowed adapter-factory (CrossPlatformAdapters), a
-    // type that must NOT be reached directly, and a same-named decoy in another namespace of the same assembly.
+    // The core Denice.CrossPlatform assembly, exposing the one allowed door (Registration.Register), a type that must
+    // NOT be reached directly, and a same-named decoy in another namespace of the same assembly. The real Register
+    // takes the lookup's Registrar, which lives in a third assembly; this one-reference fixture cannot share that type
+    // with the Engine compilation, and the door identity does not key on the parameter, so the fake door takes object.
     private const string CrossPlatformSource = """
         namespace Denice.CrossPlatform
         {
-            public class CrossPlatformAdapters
+            public static class Registration
             {
-                public static CrossPlatformAdapters Create() => null!;
+                public static void Register(object registrar) { }
             }
 
             public class FileReader
@@ -31,9 +33,9 @@ public class OneDoorIntoCrossPlatformAnalyzerTests
 
         namespace DecoyNamespace
         {
-            public static class CrossPlatformAdapters
+            public static class Registration
             {
-                public static object Create() => null!;
+                public static void Register(object registrar) { }
             }
         }
         """;
@@ -43,9 +45,9 @@ public class OneDoorIntoCrossPlatformAnalyzerTests
     private const string DecoyAssemblySource = """
         namespace Denice.CrossPlatform
         {
-            public static class CrossPlatformAdapters
+            public static class Registration
             {
-                public static object Create() => null!;
+                public static void Register(object registrar) { }
             }
         }
         """;
@@ -58,7 +60,7 @@ public class OneDoorIntoCrossPlatformAnalyzerTests
         {
             public static class PlatformServices
             {
-                public static object Create() => null!;
+                public static void Register(object registrar) { }
             }
         }
         """;
@@ -68,7 +70,7 @@ public class OneDoorIntoCrossPlatformAnalyzerTests
 
         public class Composition
         {
-            public object Build() => CrossPlatformAdapters.Create();
+            public void Build(object r) => {{DoorCall}};
         }
         """;
 
@@ -81,13 +83,18 @@ public class OneDoorIntoCrossPlatformAnalyzerTests
         }
         """;
 
-    // The door TYPE and the permitted CALL on it. One owner, so the name is not re-spelled at each fixture and
-    // assertion.
-    private const string DoorType = "CrossPlatformAdapters";
+    // The door TYPE, the permitted CALL on it, and a reference that NAMES it without calling it. One owner, so the
+    // name is not re-spelled at each fixture and assertion. The call is namespace-qualified because, written inside
+    // Denice.Engine, a bare Registration names Engine's own registration type.
+    private const string DoorType = "Registration";
 
-    private const string DoorMember = DoorType + ".Create";
+    private const string DoorTypeQualified = SharedAnalyzerSources.CrossPlatformNamespace + "." + DoorType;
 
-    private const string DoorCall = DoorMember + "()";
+    private const string DoorMember = DoorType + ".Register";
+
+    private const string DoorCall = SharedAnalyzerSources.CrossPlatformNamespace + "." + DoorMember + "(r)";
+
+    private const string DoorTypeReference = "_ = typeof(" + DoorTypeQualified + ")";
 
     // The guarded CrossPlatform-core type that is NOT the door, named once for the shared reference-position table,
     // and the member on it a fixture calls.
@@ -166,11 +173,12 @@ public class OneDoorIntoCrossPlatformAnalyzerTests
     }
 
     [Fact]
-    public async Task DoorLocalDeclaration_InsideContainerFactory_IsNotReported()
+    public async Task DoorTypeReference_InsideContainerFactory_IsNotReported()
     {
-        // The exact form Create() uses today: the door type as the declared type of a local inside Create().
-        string statements = "            " + DoorType + " adapters = " + DoorCall + ";\n"
-            + "            return adapters;";
+        // The door type NAMED rather than called, inside Register beside the door call: a reference to the door from the
+        // permitted site is the door, whichever lens sees it.
+        string statements = "            " + DoorCall + ";\n"
+            + "            " + DoorTypeReference + ";";
         string source = SharedAnalyzerSources.InsideContainerFactoryWithBody(
             SharedAnalyzerSources.CrossPlatformUsing, statements);
 
@@ -178,10 +186,9 @@ public class OneDoorIntoCrossPlatformAnalyzerTests
     }
 
     [Fact]
-    public async Task DoorLocalDeclaration_InAnotherEngineMethod_IsReported()
+    public async Task DoorTypeReference_InAnotherEngineMethod_IsReported()
     {
-        string statements = "            " + DoorType + " adapters = null!;\n"
-            + "            return adapters;";
+        string statements = "            " + DoorTypeReference + ";";
         string source = SharedAnalyzerSources.InsideOtherContainerMethodWithBody(
             SharedAnalyzerSources.CrossPlatformUsing, statements);
 
@@ -263,7 +270,7 @@ public class OneDoorIntoCrossPlatformAnalyzerTests
     public async Task DoorCall_FromSameNamedContainerInAnotherNamespace_IsReported()
     {
         // The privileged CALLER's namespace — the leg of its identity that neither the assembly name nor the type
-        // name covers. The class is named SystemServices, its Create() is static, it is compiled into the real
+        // name covers. The class is named Registration, its Register is static, it is compiled into the real
         // Denice.Engine assembly, and the call it makes is the genuine door; only the namespace is wrong. The
         // caller identity is the conjunction, so the reach is reported, and because it IS the door every message
         // names the site alone.
@@ -272,10 +279,11 @@ public class OneDoorIntoCrossPlatformAnalyzerTests
 
         ImmutableArray<Diagnostic> diagnostics = await RunFromEngineAsync(source);
 
-        // All three of this rule's Engine-facing lenses see the one reach, so three diagnostics are required, not
-        // one: the call lens and the carried-type lens both report at the call, and the written-name lens reports at
-        // the door type's own name node. The expected spans are spelled from the fixture's own constants.
-        diagnostics.AssertSpans(source, DoorCall, DoorCall, DoorType);
+        // Two of this rule's three Engine-facing lenses see the one reach: the call lens reports at the call, and the
+        // written-name lens at the door type's own name node. The carried-type lens does not, because the door's
+        // Register returns nothing and takes no guarded type. The expected spans are spelled from the fixture's own
+        // constants.
+        diagnostics.AssertSpans(source, DoorCall, DoorType);
         diagnostics.AssertNamesExactly(
             RuleId,
             failedDoorAccusation: null,
@@ -288,7 +296,7 @@ public class OneDoorIntoCrossPlatformAnalyzerTests
         // Right assembly, wrong namespace: the door identity is the namespace-plus-assembly conjunction. The site is
         // the container factory, so the imitation is the only condition that failed.
         ImmutableArray<Diagnostic> diagnostics = await RunFromEngineAsync(
-            SharedAnalyzerSources.InsideContainerFactory("using DecoyNamespace;", DoorCall));
+            SharedAnalyzerSources.InsideContainerFactory(string.Empty, "DecoyNamespace." + DoorMember + "(r)"));
 
         diagnostics.AssertNamesExactly(
             RuleId,
@@ -321,11 +329,11 @@ public class OneDoorIntoCrossPlatformAnalyzerTests
     {
         // The other side of the widened Engine-facing filter, and the one that keeps the production call legal. The
         // Denice.CrossPlatform namespace is shared with the three genuine per-OS implementations, so the filter
-        // admits it only from an assembly that is NOT one of them. PlatformServices.Create() reached from
-        // SystemServices.Create() is DN0029's permitted door, and this rule stays silent about it.
+        // admits it only from an assembly that is NOT one of them. PlatformServices.Register reached from Engine's
+        // Registration.Register is DN0029's permitted door, and this rule stays silent about it.
         Assert.Empty(await AnalyzerRunner.RunWithReferenceAsync<OneDoorIntoCrossPlatformAnalyzer>(
             SharedAnalyzerSources.InsideContainerFactory(
-                SharedAnalyzerSources.CrossPlatformUsing, "PlatformServices.Create()"),
+                SharedAnalyzerSources.CrossPlatformUsing, "PlatformServices.Register(r)"),
             SharedAnalyzerSources.EngineAssemblyName,
             PerOsAssemblySource,
             "Denice.CrossPlatform.MacOS"));
@@ -368,7 +376,7 @@ public class OneDoorIntoCrossPlatformAnalyzerTests
     [Fact]
     public async Task AbstractionsTypeReference_FromEngine_IsNotReported()
     {
-        // A type outside the guarded assembly is in neither rule's set, whatever its namespace: IPlatformServices lives
+        // A type outside the guarded assembly is in neither rule's set, whatever its namespace: IPlatformFileSystem lives
         // in Denice.Abstractions, so no reference to it is ever reported here.
         Assert.Empty(await RunFromEngineAsync(
             SharedAnalyzerSources.EngineAbstractionsTypeReference(SharedAnalyzerSources.CrossPlatformUsing)));
