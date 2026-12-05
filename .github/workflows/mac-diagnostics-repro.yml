@@ -53,7 +53,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  RUNNERS: ${{ inputs.runners || 20 }}
+  RUNNERS: ${{ inputs.runners || 6 }}
   RUNS: ${{ inputs.runs || 3 }}
   STRESS: ${{ inputs.stress || (github.event.label.name == 'denice-mac-diagnostics-repro-stress' && 3) || 0 }}
 
@@ -128,7 +128,14 @@ jobs:
             mkdir -p "$out"
             hogs=()
             for _ in $(seq 1 "$STRESS"); do yes > /dev/null & hogs+=($!); done
+            (
+              log="$out/diagnostics-macos.log"
+              for _ in $(seq 1 600); do grep -qs '^startup event=show-finished' "$log" && break; sleep 0.1; done
+              entry="$(pgrep -f -- 'denice-v[^ ]*-osx-arm64 gui' | head -1)"
+              [ -n "$entry" ] && /usr/bin/sample "$entry" 16 1 -mayDie -file "$out/stall-shutdown-sample.txt" > /dev/null 2>&1
+            ) & shutdown_sampler=$!
             bash eng/run-diagnostics.sh layouts/osx-arm64 osx-arm64 "$out" > "$out/step.txt" 2>&1
+            kill "$shutdown_sampler" 2> /dev/null; wait "$shutdown_sampler" 2> /dev/null
             [ ${#hogs[@]} -eq 0 ] || kill "${hogs[@]}" 2> /dev/null
             result="$out/diagnostics-macos.txt"
             exit_code=$(sed -n 's/^exit: //p' "$result" 2> /dev/null)
