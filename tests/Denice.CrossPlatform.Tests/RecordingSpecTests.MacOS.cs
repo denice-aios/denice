@@ -220,7 +220,9 @@ public sealed class RecordingSpecTests : IDisposable
     [InlineData(300, 15, false, 0)]
     public async Task FragmentProbe(int pause, int copyEvery, bool fresh, int fragmentSeconds)
     {
-        // Real time: AVAssetWriter is paced and measured on the real clock.
+        // Real time: AVAssetWriter is paced and measured on the real clock. Run alone (the probe's filter), nothing has
+        // started the service lookup yet, so a production layer comes first.
+        using TestLayer production = TestLookup.Begin(Unfaked.Production);
         TimeProvider clock = ServiceLookup.Get<TimeProvider>();
         using TestLayer layer = Begin(clock);
         string arm = string.Create(CultureInfo.InvariantCulture, $"pause={pause} copyEvery={copyEvery} copy={(fresh ? "fresh-capture" : "re-append")} fragments={fragmentSeconds}");
