@@ -12,7 +12,8 @@
 # Every run keeps what eng/run-diagnostics.sh keeps (its result, Denice's full output, the recording, and on a failure
 # the home files and macOS crash reports). A run whose Denice has printed no "DENICE interface:" line by each of the
 # STALL_SAMPLES seconds after its launch also gets a /usr/bin/sample of the versioned entry (the process .NET and CEF run
-# in), so a start that hangs shows every thread's stack while it hangs. A passing run keeps only its result. A runner's
+# in) and a dotnet-stack report of its managed threads, so a start that hangs shows every thread's stack while it hangs.
+# A passing run keeps only its result and those stall stacks. A runner's
 # job fails when any of its runs failed; the step summary lists each run's exit and problems, and the summary job adds
 # them up.
 #
@@ -102,6 +103,11 @@ jobs:
           name: mac-diagnostics-repro-layout
       - name: Unpack the layout
         run: mkdir -p layouts && tar -xzf layout-osx-arm64.tar.gz -C layouts
+      # dotnet-stack prints every managed thread's stack over the runtime's diagnostics port; /usr/bin/sample cannot name
+      # managed frames.
+      - uses: ./.github/actions/install-pinned-dotnet
+      - name: Install dotnet-stack
+        run: dotnet tool install --global dotnet-stack && echo "$HOME/.dotnet/tools" >> "$GITHUB_PATH"
       - name: Run the diagnostics ${{ env.RUNS }} times
         # Every run is attempted; a failed run must not end the loop.
         shell: bash --noprofile --norc {0}
@@ -118,7 +124,9 @@ jobs:
                 if ! grep -q '^DENICE interface:' "$out/diagnostics-macos.log" 2> /dev/null; then
                   local entry; entry=$(pgrep -f -- 'denice-v[^ ]*-osx-arm64 gui' | head -1)
                   if [ -n "$entry" ]; then
+                    dotnet-stack report -p "$entry" > "$out/stall-managed-${marks[next]}s.txt" 2>&1 &
                     /usr/bin/sample "$entry" 2 -mayDie -file "$out/stall-sample-${marks[next]}s.txt" > /dev/null 2>&1
+                    wait
                   fi
                 fi
                 next=$(( next + 1 ))
@@ -148,8 +156,8 @@ jobs:
             [ "$verdict" = PASS ] || failed=$(( failed + 1 ))
             echo "run $run: exit ${exit_code:-?} ${verdict:-NO RESULT} ${problems}"
             echo "| $run | ${exit_code:-?} | ${verdict:-no result} | ${problems} |" >> "$GITHUB_STEP_SUMMARY"
-            # A passing run keeps only its result, so the upload stays small.
-            [ "$verdict" = PASS ] && find "$out" -type f ! -name diagnostics-macos.txt -delete
+            # A passing run keeps only its result and its stall stacks, so the upload stays small.
+            [ "$verdict" = PASS ] && find "$out" -type f ! -name diagnostics-macos.txt ! -name 'stall-*' -delete
           done
           echo >> "$GITHUB_STEP_SUMMARY"
           echo "**$(( RUNS - failed )) of $RUNS passed.**" >> "$GITHUB_STEP_SUMMARY"
