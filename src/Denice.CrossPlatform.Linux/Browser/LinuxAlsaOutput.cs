@@ -3,6 +3,7 @@
 using Denice.Composition;
 using Denice.CrossPlatform.Linux.Native;
 using Denice.Desktop.Audio;
+using Denice.Desktop.Recording;
 
 namespace Denice.CrossPlatform.Linux.Browser;
 
@@ -88,7 +89,7 @@ internal sealed class LinuxAlsaOutput
         while (!_stopping)
         {
             PaceAgainstClock(clock, started);
-            long host = (long)(clock.GetTimestamp() * (1_000_000_000.0 / clock.TimestampFrequency));
+            long host = FrameClock.Nanoseconds(clock.GetTimestamp(), clock.TimestampFrequency);
             render.RenderCycle(_left, _right, host);
             for (int frame = 0; frame < Frames; frame++)
             {

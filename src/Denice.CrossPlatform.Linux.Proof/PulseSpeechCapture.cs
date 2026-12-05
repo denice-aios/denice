@@ -8,6 +8,7 @@ using Denice.CrossPlatform.Linux.Browser;
 using Denice.CrossPlatform.Linux.Native;
 using Denice.Desktop;
 using Denice.Desktop.Audio;
+using Denice.Desktop.Recording;
 
 namespace Denice.CrossPlatform.Linux.Proof;
 
@@ -245,7 +246,7 @@ internal sealed class PulseSpeechCapture : RedirectedStream, IPulseStreamReader,
             long pending = _ring.Pending;
             _ = _ring.Write(samples, samples);
             TimeProvider clock = ServiceLookup.Get<TimeProvider>();
-            long host = (long)(clock.GetTimestamp() * (1_000_000_000.0 / clock.TimestampFrequency));
+            long host = FrameClock.Nanoseconds(clock.GetTimestamp(), clock.TimestampFrequency);
             ServiceLookup.Get<ISpeechCaptureObserver>().OnCaptured(samples, queuedFrom, pending, _ring.Overflows, host);
         }
 

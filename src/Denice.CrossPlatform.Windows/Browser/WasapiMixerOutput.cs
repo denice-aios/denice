@@ -7,6 +7,7 @@ using Denice.Composition;
 using Denice.CrossPlatform.Windows.Native;
 using Denice.Desktop;
 using Denice.Desktop.Audio;
+using Denice.Desktop.Recording;
 
 namespace Denice.CrossPlatform.Windows.Browser;
 
@@ -150,7 +151,7 @@ internal sealed partial class WasapiMixerOutput : IMixerOutput
     /// <param name="queuedFrames">The frames the device will play before this cycle.</param>
     /// <returns>The output time in host nanoseconds.</returns>
     internal static long OutputNanoseconds(long timestamp, long frequency, uint queuedFrames) =>
-        (long)(timestamp * (1_000_000_000.0 / frequency)) + (queuedFrames * 1_000_000_000L / MixerCore.SampleRate);
+        FrameClock.Nanoseconds(timestamp, frequency) + (queuedFrames * 1_000_000_000L / MixerCore.SampleRate);
 
     private static void ReleaseWrapper(object? wrapper)
     {
