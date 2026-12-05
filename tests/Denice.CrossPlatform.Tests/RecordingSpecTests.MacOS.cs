@@ -190,47 +190,41 @@ public sealed class RecordingSpecTests : IDisposable
         InspectFixture(path);
     }
 
-    // PROBE ONLY (branch repro/mac-fragment-probe, no PR): which pause, copy and fragment settings AVAssetWriter accepts. Frame 0,
-    // then a pause of `pause` slots with no new frame, then a frame every slot; silent audio is written in real time, as the
-    // mixer's silence is, but never past the next copy's slot while copies are on (`copyEvery` > 0). A copy re-appends the
-    // last pixel buffer or captures a fresh one. `fragmentSeconds` 0 leaves movie fragments off.
+    // PROBE ONLY (branch repro/mac-fragment-probe, no PR): which pause, copy and fragment settings AVAssetWriter accepts at
+    // the recording's real sizes. Frame 0, then a pause of `pause` slots with no new frame, then a frame every slot; silent
+    // audio is written in real time, as the mixer's silence is, but never past the next copy's slot while copies are on
+    // (`copyEvery` > 0, re-appending the last pixel buffer). `fragmentSeconds` 0 leaves movie fragments off.
     [Theory]
     [Trait("Category", "GpuHardware")]
-    [InlineData(0, 0, false, 1)]
-    [InlineData(61, 0, false, 1)]
-    [InlineData(61, 59, false, 1)]
-    [InlineData(61, 59, true, 1)]
-    [InlineData(61, 30, false, 1)]
-    [InlineData(61, 15, false, 1)]
-    [InlineData(300, 0, false, 1)]
-    [InlineData(300, 59, false, 1)]
-    [InlineData(300, 59, true, 1)]
-    [InlineData(300, 30, false, 1)]
-    [InlineData(300, 15, false, 1)]
-    [InlineData(0, 0, false, 0)]
-    [InlineData(61, 0, false, 0)]
-    [InlineData(61, 59, false, 0)]
-    [InlineData(61, 59, true, 0)]
-    [InlineData(61, 30, false, 0)]
-    [InlineData(61, 15, false, 0)]
-    [InlineData(300, 0, false, 0)]
-    [InlineData(300, 59, false, 0)]
-    [InlineData(300, 59, true, 0)]
-    [InlineData(300, 30, false, 0)]
-    [InlineData(300, 15, false, 0)]
-    public async Task FragmentProbe(int pause, int copyEvery, bool fresh, int fragmentSeconds)
+    [InlineData(1920, 1080, 0, 0, 0)]
+    [InlineData(1920, 1080, 61, 0, 0)]
+    [InlineData(1920, 1080, 300, 0, 0)]
+    [InlineData(1920, 1080, 600, 0, 0)]
+    [InlineData(1920, 1080, 0, 15, 1)]
+    [InlineData(1920, 1080, 61, 15, 1)]
+    [InlineData(1920, 1080, 300, 15, 1)]
+    [InlineData(1920, 1080, 600, 15, 1)]
+    [InlineData(2048, 1450, 0, 0, 0)]
+    [InlineData(2048, 1450, 61, 0, 0)]
+    [InlineData(2048, 1450, 300, 0, 0)]
+    [InlineData(2048, 1450, 600, 0, 0)]
+    [InlineData(2048, 1450, 0, 15, 1)]
+    [InlineData(2048, 1450, 61, 15, 1)]
+    [InlineData(2048, 1450, 300, 15, 1)]
+    [InlineData(2048, 1450, 600, 15, 1)]
+    public async Task FragmentProbe(int width, int height, int pause, int copyEvery, int fragmentSeconds)
     {
         // Real time: AVAssetWriter is paced and measured on the real clock. Run alone (the probe's filter), nothing has
         // started the service lookup yet, so a production layer comes first.
         using TestLayer production = TestLookup.Begin(Unfaked.Production);
         TimeProvider clock = ServiceLookup.Get<TimeProvider>();
         using TestLayer layer = Begin(clock);
-        string arm = string.Create(CultureInfo.InvariantCulture, $"pause={pause} copyEvery={copyEvery} copy={(fresh ? "fresh-capture" : "re-append")} fragments={fragmentSeconds}");
-        string path = Path.Combine(_directory, $"probe-{pause}-{copyEvery}-{fresh}-{fragmentSeconds}.mp4");
-        using MacGpuWindow window = Window(layer, new WindowGeometry(1024, 768, 1));
-        using CapturedPixels video = CapturedPixels.Fill(layer, 1024, 768);
+        string arm = string.Create(CultureInfo.InvariantCulture, $"{width}x{height} pause={pause} copyEvery={copyEvery} fragments={fragmentSeconds}");
+        string path = Path.Combine(_directory, $"probe-{width}-{pause}-{copyEvery}-{fragmentSeconds}.mp4");
+        using MacGpuWindow window = Window(layer, new WindowGeometry(width, height, 1));
+        using CapturedPixels video = CapturedPixels.Fill(layer, width, height);
         using var encoder = new MacVideoEncoder { ProbeFragmentSeconds = fragmentSeconds };
-        var run = new ProbeRun(encoder, clock, copyEvery, fresh, video.Pixels);
+        var run = new ProbeRun(encoder, clock, copyEvery, video.Pixels);
         string outcome;
         try
         {
@@ -250,8 +244,9 @@ public sealed class RecordingSpecTests : IDisposable
 
         if (string.Equals(outcome, "finalized", StringComparison.Ordinal))
         {
-            Mp4VideoTiming timing = Mp4VideoTiming.Read(ServiceLookup.Get<IFileReader>().ReadAllBytes(path));
-            outcome += string.Create(CultureInfo.InvariantCulture, $" with {timing.DurationSeconds.Count} video samples, longest {timing.DurationSeconds.Max():F3} s");
+            byte[] file = ServiceLookup.Get<IFileReader>().ReadAllBytes(path);
+            Mp4VideoTiming timing = Mp4VideoTiming.Read(file);
+            outcome += string.Create(CultureInfo.InvariantCulture, $" | {file.Length} bytes | {timing.DurationSeconds.Count} video samples | longest {timing.DurationSeconds.Max():F3} s");
         }
 
         _output.WriteLine($"PROBE RESULT {arm}: {outcome}");
@@ -259,6 +254,29 @@ public sealed class RecordingSpecTests : IDisposable
         {
             _output.WriteLine($"PROBE {arm}: {line}");
         }
+    }
+
+    // PROBE ONLY: records 30 s at 1920x1080 to DENICE_PROBE_KILL_PATH with the process's fragment setting
+    // (DENICE_PROBE_FRAGMENT_SECONDS), writing <path>.started after the encoder starts, so the workflow can SIGKILL the
+    // process mid-recording. Without the variable it records nothing.
+    [Fact]
+    [Trait("Category", "GpuHardware")]
+    public void KillProbeRecords()
+    {
+        using TestLayer production = TestLookup.Begin(Unfaked.Production);
+        if (ServiceLookup.Get<IEnvironment>().GetEnvironmentVariable("DENICE_PROBE_KILL_PATH") is not { Length: > 0 } path)
+        {
+            return;
+        }
+
+        TimeProvider clock = ServiceLookup.Get<TimeProvider>();
+        using TestLayer layer = Begin(clock);
+        using MacGpuWindow window = Window(layer, new WindowGeometry(1920, 1080, 1));
+        using CapturedPixels video = CapturedPixels.Fill(layer, 1920, 1080);
+        using var encoder = new MacVideoEncoder();
+        _ = Encoder(layer, encoder, path)();
+        ServiceLookup.Get<IFileWriter>().WriteAllText(path + ".started", "started");
+        new ProbeRun(encoder, clock, 0, video.Pixels).Record(0, 1800);
     }
 
     [Fact]
@@ -334,7 +352,12 @@ public sealed class RecordingSpecTests : IDisposable
         double longest = timing.DurationSeconds.SkipLast(1).DefaultIfEmpty(0).Max();
         double limit = (double)RecordingPipeline.LongestFrameSlots(FrameClock.DefaultFramesPerSecond) / FrameClock.DefaultFramesPerSecond;
         _output.WriteLine(string.Create(CultureInfo.InvariantCulture, $"Longest video sample {longest:F3} s; limit {limit:F3} s."));
-        Assert.True(longest <= limit + 0.001, string.Create(CultureInfo.InvariantCulture, $"A video sample lasts {longest:F3} s, longer than {limit:F3} s."));
+
+        // PROBE ONLY: with no copies (option A), the cap is not a rule; the longest sample is only reported.
+        if (!string.Equals(ServiceLookup.Get<IEnvironment>().GetEnvironmentVariable("DENICE_PROBE_NO_COPIES"), "1", StringComparison.Ordinal))
+        {
+            Assert.True(longest <= limit + 0.001, string.Create(CultureInfo.InvariantCulture, $"A video sample lasts {longest:F3} s, longer than {limit:F3} s."));
+        }
     }
 
     // Writes whether the recording finalized or failed to the test output.
@@ -371,7 +394,7 @@ public sealed class RecordingSpecTests : IDisposable
     }
 
     /// <summary>PROBE ONLY: one probe arm's recording, frame by frame in real time, with a line per append.</summary>
-    private sealed class ProbeRun(MacVideoEncoder encoder, TimeProvider clock, int copyEvery, bool fresh, byte[] pixels)
+    private sealed class ProbeRun(MacVideoEncoder encoder, TimeProvider clock, int copyEvery, byte[] pixels)
     {
         private const int Fps = 60;
         private readonly AudioTrack _audio = AudioTrack.Create();
@@ -419,7 +442,7 @@ public sealed class RecordingSpecTests : IDisposable
                 long copy = _lastVideo + copyEvery;
                 if (now >= RecordingAudioTimeline.FrameSamplePosition(copy, Fps) && copy < slot && encoder.IsReadyForVideo)
                 {
-                    Append(copy, fresh ? "fresh copy" : "re-appended copy", () => Copy(copy));
+                    Append(copy, "re-appended copy", () => encoder.SubmitHeld(copy, Fps));
                     return true;
                 }
 
@@ -428,18 +451,6 @@ public sealed class RecordingSpecTests : IDisposable
 
             _audio.AdvanceSilenceTo(now);
             return false;
-        }
-
-        private void Copy(long slot)
-        {
-            if (fresh)
-            {
-                encoder.CaptureAndSubmit(slot, Fps);
-            }
-            else
-            {
-                encoder.SubmitHeld(slot, Fps);
-            }
         }
 
         private void Append(long slot, string kind, Action submit)

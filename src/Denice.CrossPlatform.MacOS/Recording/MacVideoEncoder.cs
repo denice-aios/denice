@@ -57,7 +57,7 @@ internal sealed class MacVideoEncoder : IVideoEncoder
     }
 
     /// <summary>Gets or sets the movie fragment interval the next start uses (PROBE ONLY; 0 for none).</summary>
-    internal int ProbeFragmentSeconds { get; set; } = RecordingPipeline.MovieFragmentSeconds;
+    internal int? ProbeFragmentSeconds { get; set; }
 
     /// <summary>Gets the writer's status and error (PROBE ONLY).</summary>
     internal string ProbeWriterState => _writer is null ? "no writer" : string.Create(System.Globalization.CultureInfo.InvariantCulture, $"writing={ServiceLookup.Get<IVideoWriter>().IsWriting(_writer)} ready={ServiceLookup.Get<IVideoWriter>().IsReadyForVideo(_writer)} error={ServiceLookup.Get<IVideoWriter>().ErrorDescription(_writer)}");
@@ -89,7 +89,7 @@ internal sealed class MacVideoEncoder : IVideoEncoder
         try
         {
             _audio = RecordedAudio.Open(_writer);
-            if (!writer.Start(_writer, FrameClock.DefaultFramesPerSecond, ProbeFragmentSeconds))
+            if (!writer.Start(_writer, FrameClock.DefaultFramesPerSecond, ProbeFragmentSeconds ?? ProbeProcessFragmentSeconds()))
             {
                 throw WriterError("Cannot start MP4 recording");
             }
@@ -177,6 +177,12 @@ internal sealed class MacVideoEncoder : IVideoEncoder
 
     /// <inheritdoc />
     public void Cancel() => ServiceLookup.Get<IVideoWriter>().CancelWriting(Writer);
+
+    // PROBE ONLY: DENICE_PROBE_FRAGMENT_SECONDS sets the process's fragment interval (fixture children inherit it).
+    private static int ProbeProcessFragmentSeconds() =>
+        ServiceLookup.Get<Denice.Abstractions.Contracts.IEnvironment>().GetEnvironmentVariable("DENICE_PROBE_FRAGMENT_SECONDS") is { Length: > 0 } value
+            ? int.Parse(value, System.Globalization.CultureInfo.InvariantCulture)
+            : RecordingPipeline.MovieFragmentSeconds;
 
     private bool Reserve()
     {

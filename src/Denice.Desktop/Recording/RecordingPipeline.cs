@@ -97,7 +97,10 @@ internal sealed partial class RecordingPipeline
     /// </summary>
     /// <param name="fps">The frame rate.</param>
     /// <returns>The slots.</returns>
-    internal static long LongestFrameSlots(int fps) => ((long)MovieFragmentSeconds * fps) - 1;
+    internal static long LongestFrameSlots(int fps) =>
+        string.Equals(ServiceLookup.Get<Denice.Abstractions.Contracts.IEnvironment>().GetEnvironmentVariable("DENICE_PROBE_NO_COPIES"), "1", StringComparison.Ordinal)
+            ? int.MaxValue
+            : ((long)MovieFragmentSeconds * fps) - 1;
 
     /// <summary>Creates the desktop's pipeline, with no recording attached.</summary>
     /// <returns>The pipeline.</returns>

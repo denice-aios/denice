@@ -1,6 +1,9 @@
-# PROBE ONLY (branch repro/mac-fragment-probe, no PR): runs RecordingSpecTests.FragmentProbe natively on Apple Silicon
-# and Intel, once each, to find which pause, copy and movie-fragment settings AVAssetWriter accepts. Each arm logs the
-# audio lead, the last video time and the writer's status and error at every append.
+# PROBE ONLY (branch repro/mac-fragment-probe, no PR), on GitHub's Mac runners only, Apple Silicon and Intel in one run:
+#   1. FragmentProbe at 1920x1080 and 2048x1450: fragments off with no copies, and 1 s fragments with a copy every 15 slots,
+#      for pauses of 1.033 s, 5 s and 10 s and a no-gap control.
+#   2. With fragments off and no copies (DENICE_PROBE_FRAGMENT_SECONDS=0, DENICE_PROBE_NO_COPIES=1), the tests that failed:
+#      NativeEncoderFinalizesVideoAndCapturedPcm and the desktop fixture children.
+#   3. A 1920x1080 recording SIGKILLed 5 s in, with fragments on and off; ffprobe/ffmpeg read what is left.
 name: macOS fragment probe
 
 on:
@@ -21,14 +24,20 @@ jobs:
         include:
           - runner: macos-latest
             rid: osx-arm64
+            desktop: NativeDesktopCompletesWithRenderedContent
           - runner: macos-15-intel
             rid: osx-x64
+            desktop: NativeDesktopCompletesWithSoftwareGraphics
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Turn off Reduce Motion
+        run: |
+          defaults write com.apple.universalaccess reduceMotion -bool false
+          [ "$(defaults read com.apple.universalaccess reduceMotion)" = 0 ]
       - uses: ./.github/actions/install-pinned-dotnet
       - uses: ./.github/actions/build-patched-cefglue
       - name: Restore the public strong-name key
@@ -36,16 +45,61 @@ jobs:
         env:
           DENICE_STRONGNAME_PUBLICKEY: ${{ secrets.DENICE_STRONGNAME_PUBLICKEY }}
         run: eng/ci-restore-signing-key.sh public
-      - name: Probe on ${{ matrix.rid }}
-        run: |
-          dotnet test tests/Denice.CrossPlatform.Tests/Denice.CrossPlatform.Tests.csproj -c Release \
-            --filter "FullyQualifiedName~RecordingSpecTests.FragmentProbe" -l "console;verbosity=detailed" 2>&1 | tee probe-${{ matrix.rid }}.txt
-      - name: Results
+      - name: Install ffmpeg (ffprobe)
+        run: command -v ffprobe || brew install ffmpeg
+      - name: Build the tests
+        run: dotnet build tests/Denice.CrossPlatform.Tests/Denice.CrossPlatform.Tests.csproj -c Release
+      - name: 1. Fragment probe at the real sizes
         if: always()
-        run: grep "PROBE RESULT" probe-${{ matrix.rid }}.txt | sort -u | tee -a "$GITHUB_STEP_SUMMARY"
+        run: |
+          dotnet test tests/Denice.CrossPlatform.Tests/Denice.CrossPlatform.Tests.csproj -c Release --no-build \
+            --filter "FullyQualifiedName~RecordingSpecTests.FragmentProbe" -l "console;verbosity=detailed" 2>&1 | tee probe1-${{ matrix.rid }}.txt
+          echo "### ${{ matrix.rid }} item 1" >> "$GITHUB_STEP_SUMMARY"
+          grep -o "PROBE RESULT.*" probe1-${{ matrix.rid }}.txt | sort -u | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: 2. The failing tests with fragments off and no copies
+        if: always()
+        env:
+          DENICE_PROBE_FRAGMENT_SECONDS: "0"
+          DENICE_PROBE_NO_COPIES: "1"
+        run: |
+          set +e
+          dotnet test tests/Denice.CrossPlatform.Tests/Denice.CrossPlatform.Tests.csproj -c Release --no-build \
+            --filter "FullyQualifiedName~RecordingSpecTests.NativeEncoderFinalizesVideoAndCapturedPcm|FullyQualifiedName~DesktopExecutionTests.${{ matrix.desktop }}" \
+            -l "console;verbosity=detailed" 2>&1 | tee probe2-${{ matrix.rid }}.txt
+          echo "### ${{ matrix.rid }} item 2" >> "$GITHUB_STEP_SUMMARY"
+          grep -E "^  (Passed|Failed|Skipped) " probe2-${{ matrix.rid }}.txt | sort -u | tee -a "$GITHUB_STEP_SUMMARY"
+          exit 0
+      - name: 3. SIGKILL 5 s into a recording, fragments on and off
+        if: always()
+        run: |
+          set +e
+          echo "### ${{ matrix.rid }} item 3" >> "$GITHUB_STEP_SUMMARY"
+          for fragments in 1 0; do
+            out="$RUNNER_TEMP/kill-fragments-$fragments.mp4"
+            rm -f "$out" "$out.started"
+            DENICE_PROBE_KILL_PATH="$out" DENICE_PROBE_FRAGMENT_SECONDS="$fragments" \
+              dotnet test tests/Denice.CrossPlatform.Tests/Denice.CrossPlatform.Tests.csproj -c Release --no-build \
+              --filter "FullyQualifiedName~RecordingSpecTests.KillProbeRecords" > "kill-$fragments-${{ matrix.rid }}.txt" 2>&1 &
+            for i in $(seq 1 240); do [ -f "$out.started" ] && break; sleep 0.5; done
+            [ -f "$out.started" ] || { echo "fragments=$fragments: recording never started" | tee -a "$GITHUB_STEP_SUMMARY"; continue; }
+            sleep 5
+            pids=$(pgrep -f "testhost" | tr '\n' ' ')
+            echo "fragments=$fragments: SIGKILL testhost pids $pids" | tee -a "$GITHUB_STEP_SUMMARY"
+            kill -9 $pids
+            wait
+            size=$(stat -f %z "$out" 2>/dev/null || echo missing)
+            probe=$(ffprobe -v error -show_entries format=duration:stream=codec_type,duration -of compact "$out" 2>&1 | tr '\n' ' ')
+            decoded=$(ffmpeg -v error -stats -i "$out" -f null - 2>&1 | tr '\r' '\n' | grep -o "time=[0-9:.]*" | tail -1)
+            errors=$(ffmpeg -v error -i "$out" -f null - 2>&1 | head -3 | tr '\n' ' ')
+            echo "fragments=$fragments: file $size bytes | ffprobe: $probe | decoded to $decoded | decode errors: $errors" | tee -a "$GITHUB_STEP_SUMMARY"
+            cp "$out" "kill-fragments-$fragments-${{ matrix.rid }}.mp4" 2>/dev/null
+          done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: fragment-probe-${{ matrix.rid }}
-          path: probe-${{ matrix.rid }}.txt
+          path: |
+            probe*-${{ matrix.rid }}.txt
+            kill-*-${{ matrix.rid }}.txt
+            kill-fragments-*-${{ matrix.rid }}.mp4
           retention-days: 7
