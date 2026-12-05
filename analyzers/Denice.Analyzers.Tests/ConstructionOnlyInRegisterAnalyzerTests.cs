@@ -42,7 +42,7 @@ public class ConstructionOnlyInRegisterAnalyzerTests
         string source = Registration("r.Shared<IFoo>(_ => new Foo());") + $$"""
             namespace App
             {
-                internal static class Elsewhere
+                internal sealed class Elsewhere
                 {
                     {{member}}
                 }

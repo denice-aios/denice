@@ -24,9 +24,11 @@ internal sealed class CallbackSlot
 
     private readonly ConcurrentDictionary<IFieldSymbol, bool> readOutsideCallback = new(SymbolEqualityComparer.Default);
 
+    private readonly ConcurrentDictionary<IFieldSymbol, bool> readInCallback = new(SymbolEqualityComparer.Default);
+
     /// <summary>
-    /// Records one field reference: a read outside an <c>[UnmanagedCallersOnly]</c> method of the field's own type
-    /// disqualifies the field as a slot.
+    /// Records one field reference: a read inside an <c>[UnmanagedCallersOnly]</c> method of the field's own type is what
+    /// makes the field a slot, and a read anywhere else disqualifies it.
     /// </summary>
     /// <param name="context">The field reference's operation context.</param>
     internal void Observe(OperationAnalysisContext context)
@@ -38,21 +40,27 @@ internal sealed class CallbackSlot
             return;
         }
 
-        if (!InCallbackOf(context.ContainingSymbol, field.ContainingType))
+        if (InCallbackOf(context.ContainingSymbol, field.ContainingType))
+        {
+            readInCallback[field] = true;
+        }
+        else
         {
             readOutsideCallback[field] = true;
         }
     }
 
     /// <summary>
-    /// Gets a value indicating whether <paramref name="field"/> is a callback slot: private, static, and read only inside
-    /// an <c>[UnmanagedCallersOnly]</c> method of its own type. Ask once every reference has been observed.
+    /// Gets a value indicating whether <paramref name="field"/> is a callback slot: private, static, read inside an
+    /// <c>[UnmanagedCallersOnly]</c> method of its own type, and read nowhere else. A field that is never read is not a
+    /// slot. Ask once every reference has been observed.
     /// </summary>
     /// <param name="field">The static field.</param>
     /// <returns><see langword="true"/> when the field is a strict callback slot.</returns>
     internal bool IsSlot(IFieldSymbol field)
     {
         return field is { IsStatic: true, DeclaredAccessibility: Accessibility.Private }
+            && readInCallback.ContainsKey(field.OriginalDefinition)
             && !readOutsideCallback.ContainsKey(field.OriginalDefinition);
     }
 
