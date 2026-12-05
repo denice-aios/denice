@@ -96,9 +96,13 @@ public sealed class LinuxVideoEncoderTests
 
         CaptureAndSubmit(encoder, 123);
         _driver.Live.Should().HaveCount(2, "GStreamer still holds the replaced frame");
+        encoder.Readiness.Should().Contain("CUDA frames held 2/6");
         _media.ReleaseFrames();
 
-        _driver.Live.Should().ContainSingle("the replaced frame is freed by its last native reference; the new one is held");
+        encoder.Readiness.Should().Contain("CUDA frames held 1/6", "the replaced frame is released by its last native reference; the new one is held");
+        CaptureAndSubmit(encoder, 124);
+        _driver.Calls.Count(call => string.Equals(call, "Allocate", StringComparison.Ordinal)).Should().Be(2, "the released frame's storage is reused");
+        _driver.Calls.Should().NotContain("Free", "no storage is freed while recording at one size");
     }
 
     [Fact]
@@ -212,6 +216,8 @@ public sealed class LinuxVideoEncoderTests
         Action capture = () => CaptureAndSubmit(encoder, 0);
 
         capture.Should().Throw<RecordingException>().WithMessage("GStreamer could not allocate a recording buffer.");
+        encoder.Readiness.Should().Contain("CUDA frames held 0/6");
+        encoder.Close();
         _driver.Live.Should().BeEmpty();
     }
 
@@ -293,7 +299,7 @@ public sealed class LinuxVideoEncoderTests
         GstRecordingGraph.Unbounded.Should().Be(ulong.MaxValue, "the recording pipeline's thirty-second timeout bounds the wait");
         _media.Released.Should().Contain(["bus", "pipeline:denice-video-recording", "hardware-video-encoder"]);
         layer.File!.IsClosed.Should().BeTrue();
-        _driver.Live.Should().BeEmpty();
+        _driver.Live.Should().ContainSingle("the released frame's storage stays pooled until the encoder closes");
         Action capture = () => CaptureAndSubmit(encoder, 1);
         capture.Should().Throw<RecordingException>().WithMessage("The Linux recording stream has ended.");
     }

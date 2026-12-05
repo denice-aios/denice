@@ -25,7 +25,7 @@ namespace Denice.CrossPlatform.Linux.Recording;
 internal sealed class LinuxVideoEncoder : IVideoEncoder
 {
     /// <summary>The retained device-frame count at which a frame is refused (backpressure).</summary>
-    internal const int MaximumOutstandingFrames = 6;
+    internal const int MaximumOutstandingFrames = LinuxCudaContext.FrameCapacity;
 
     private const ulong NanosecondsPerSecond = 1_000_000_000;
     private readonly Queue<CapturedFrame> _captures = new();

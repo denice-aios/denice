@@ -12,8 +12,11 @@ namespace Denice.CrossPlatform.Linux.Recording;
 /// Copies compositor textures into device-only CUDA storage on the matching GPU, without waiting: each copy maps the
 /// registered texture, copies it asynchronously and unmaps it on the context's own CUDA stream, which orders it after the
 /// GL work issued before it and the GL work issued after it behind it, and records a CUDA event that says when it is done
-/// (frame-ownership design, approved by Tim on 2026-12-05). It keeps the decisions — device matching, the CUDA context
-/// stack, the texture registration, the event pool, device-frame ownership and the teardown guards — and reaches CUDA only
+/// (frame-ownership design, approved by Tim on 2026-12-05). The device storage is a pool of at most
+/// <see cref="FrameCapacity"/> allocations at the recording size, each made on first use and reused once its frame is
+/// released, with no CUDA wait; they are freed only at teardown or when the recording size changes. It keeps the
+/// decisions — device matching, the CUDA context stack, the texture registration, the event and storage pools,
+/// device-frame ownership and the teardown guards — and reaches CUDA only
 /// through <see cref="ICudaDriver"/>, so that logic runs against a fake on any machine.
 /// </summary>
 [SuppressMessage("Design", "CA2216", Justification = "The recorder drains frames and disposes the context explicitly before graphics shutdown.")]
@@ -22,10 +25,16 @@ internal sealed class LinuxCudaContext : IDisposable
     /// <summary>CUDA_ERROR_NOT_READY: an event's work is still running.</summary>
     internal const int NotReady = 600;
 
+    /// <summary>The most device frames a recording keeps in flight, and so the size of the storage pool.</summary>
+    internal const int FrameCapacity = 6;
+
     private readonly System.Threading.Lock _gate = new();
     private readonly HashSet<DeviceFrame> _frames = [];
     private readonly List<nint> _events = [];
     private readonly Stack<nint> _freeEvents = new();
+    private readonly List<ulong> _storage = [];
+    private readonly Stack<ulong> _freeStorage = new();
+    private nuint _storageBytes;
     private nint _context;
     private nint _stream;
     private uint _registeredTexture;
@@ -113,6 +122,7 @@ internal sealed class LinuxCudaContext : IDisposable
                     _registeredTexture = 0;
                 }
 
+                FreeStorage(driver);
                 foreach (nint copied in _events)
                 {
                     Require(driver.DestroyEvent(copied), "destroy a copy event");
@@ -282,7 +292,7 @@ internal sealed class LinuxCudaContext : IDisposable
         try
         {
             Require(driver.MappedArray(out nint array, _resource), "get the mapped texture array");
-            Require(driver.Allocate(out device, bytes), "allocate device-only recording storage");
+            device = TakeStorage(driver, bytes);
             Require(driver.CopyArrayToDeviceAsync(array, device, pitch, (nuint)height, _stream), "queue the texture copy into CUDA storage");
         }
         catch
@@ -350,14 +360,61 @@ internal sealed class LinuxCudaContext : IDisposable
     }
 
     /// <summary>
-    /// Frees a failed copy's allocation after waiting for the stream, which may still write it. A step that fails here
-    /// blocks further copies; the copy's own failure is the one reported.
+    /// Returns a failed copy's storage to the pool after waiting for the stream, which may still write it. A wait that
+    /// fails here blocks further copies; the copy's own failure is the one reported.
     /// </summary>
     private void ReleaseFailedCopy(ICudaDriver driver, ulong device)
     {
         if (device != 0)
         {
-            _copyFailed |= driver.Synchronize() != 0 || driver.Free(device) != 0;
+            _copyFailed |= driver.Synchronize() != 0;
+            _freeStorage.Push(device);
+        }
+    }
+
+    /// <summary>
+    /// Takes free storage of the recording size, allocating it on first use up to <see cref="FrameCapacity"/>. Storage of
+    /// another size, left from before the recording size changed, is freed first.
+    /// </summary>
+    private ulong TakeStorage(ICudaDriver driver, nuint bytes)
+    {
+        if (bytes != _storageBytes)
+        {
+            FreeStorage(driver);
+            _storageBytes = bytes;
+        }
+
+        if (_freeStorage.TryPop(out ulong reused))
+        {
+            return reused;
+        }
+
+        if (_storage.Count >= FrameCapacity)
+        {
+            throw new InvalidOperationException(string.Create(CultureInfo.InvariantCulture, $"All {FrameCapacity} recording device frames are in use."));
+        }
+
+        Require(driver.Allocate(out ulong device, bytes), "allocate device-only recording storage");
+        _storage.Add(device);
+        return device;
+    }
+
+    /// <summary>
+    /// Frees the pooled storage no frame holds, once the GPU is idle: at teardown, or when the recording size changed.
+    /// Storage a frame still holds is freed when that frame is released.
+    /// </summary>
+    private void FreeStorage(ICudaDriver driver)
+    {
+        if (_freeStorage.Count == 0)
+        {
+            return;
+        }
+
+        Require(driver.Synchronize(), "complete device-frame consumers");
+        while (_freeStorage.TryPop(out ulong device))
+        {
+            Require(driver.Free(device), "release device recording storage");
+            _ = _storage.Remove(device);
         }
     }
 
@@ -410,14 +467,25 @@ internal sealed class LinuxCudaContext : IDisposable
             Push();
             try
             {
-                Require(ServiceLookup.Get<ICudaDriver>().Synchronize(), "complete device-frame consumers");
+                ICudaDriver driver = ServiceLookup.Get<ICudaDriver>();
                 if (frame.CopyEvent != 0)
                 {
-                    // The synchronization completed the frame's copy too.
+                    // Only a frame released before it was captured (a closing or failed recording) can still be written.
+                    Require(driver.Synchronize(), "complete the released frame's copy");
                     ReturnEvent(frame);
                 }
 
-                Require(ServiceLookup.Get<ICudaDriver>().Free(frame.Pointer), "release device recording storage");
+                if (frame.Bytes == _storageBytes)
+                {
+                    // GStreamer released it and its copy is done: the storage is reused with no CUDA wait.
+                    _freeStorage.Push(frame.Pointer);
+                }
+                else
+                {
+                    Require(driver.Free(frame.Pointer), "release device recording storage");
+                    _ = _storage.Remove(frame.Pointer);
+                }
+
                 frame.Pointer = 0;
                 _ = _frames.Remove(frame);
             }
@@ -454,6 +522,9 @@ internal sealed class LinuxCudaContext : IDisposable
 
         /// <inheritdoc />
         internal override nint Context => _owner.Context;
+
+        /// <summary>Gets the size of the frame's tightly packed RGBA storage.</summary>
+        internal nuint Bytes => checked((nuint)Width * 4 * (nuint)Height);
 
         /// <summary>Gets or sets the CUDA event recorded after the frame's copy, zero once the copy is known done.</summary>
         internal nint CopyEvent { get; set; }

@@ -100,15 +100,82 @@ public sealed class LinuxCudaContextTests
         cuda.IsCopied(frame).Should().BeTrue();
         _driver.Calls.Should().Equal("Push", "QueryEvent", "Pop");
         frame.CopyEvent.Should().Be(0, "a finished copy's event returns to the pool");
+        ulong storage = frame.Pointer;
+        _driver.Calls.Clear();
 
         frame.Dispose();
+
         cuda.OutstandingFrames.Should().Be(0);
-        _driver.Live.Should().BeEmpty();
         frame.Pointer.Should().Be(0);
+        _driver.Calls.Should().Equal(["Push", "Pop"], "a released frame's storage goes back to the pool with no CUDA wait");
+        _driver.Live.Should().Equal(storage);
+        using LinuxCudaContext.DeviceFrame next = cuda.CopyTexture(texture);
+        next.Pointer.Should().Be(storage, "the pooled storage is reused");
+        _driver.Calls.Should().NotContain("Allocate");
     }
 
     [Fact]
-    public void AFailedCopyUnmapsWaitsForTheStreamFreesItsAllocationAndTheNextFrameCopies()
+    public void TheStoragePoolHoldsAtMostTheFrameCapacity()
+    {
+        using TestLayer t = _egl.Begin();
+        using LinuxGpuContext graphics = FakeEglGraphics.Open();
+        t.Use<ICudaDriver>(_driver);
+        using var texture = LinuxOwnedTexture.Create(graphics, 16, 8);
+        using LinuxCudaContext cuda = LinuxCudaContext.Create(graphics);
+        var frames = Enumerable.Range(0, LinuxCudaContext.FrameCapacity).Select(_ => cuda.CopyTexture(texture)).ToList();
+
+        Action another = () => cuda.CopyTexture(texture);
+
+        another.Should().Throw<InvalidOperationException>().WithMessage("All 6 recording device frames are in use.");
+        LinuxCudaContext.FrameCapacity.Should().Be(6);
+        _driver.Live.Should().HaveCount(6);
+        frames.ForEach(frame => frame.Dispose());
+    }
+
+    [Fact]
+    public void ANewRecordingSizeFreesThePooledStorageAndAFrameOfTheOldSizeIsFreedOnRelease()
+    {
+        using TestLayer t = _egl.Begin();
+        using LinuxGpuContext graphics = FakeEglGraphics.Open();
+        t.Use<ICudaDriver>(_driver);
+        using var small = LinuxOwnedTexture.Create(graphics, 16, 8);
+        using var large = LinuxOwnedTexture.Create(graphics, 32, 16);
+        using LinuxCudaContext cuda = LinuxCudaContext.Create(graphics);
+        LinuxCudaContext.DeviceFrame pooled = cuda.CopyTexture(small);
+        LinuxCudaContext.DeviceFrame held = cuda.CopyTexture(small);
+        _ = cuda.IsCopied(pooled);
+        _ = cuda.IsCopied(held);
+        pooled.Dispose();
+        ulong old = held.Pointer;
+        _driver.Calls.Clear();
+
+        using LinuxCudaContext.DeviceFrame resized = cuda.CopyTexture(large);
+
+        _driver.Calls.Should().ContainInOrder("Synchronize", "Free", "Allocate");
+        _driver.Live.Should().BeEquivalentTo([old, resized.Pointer]);
+        held.Dispose();
+        _driver.Live.Should().Equal(resized.Pointer);
+    }
+
+    [Fact]
+    public void AFrameReleasedBeforeItsCopyIsKnownDoneWaitsForThatCopy()
+    {
+        using TestLayer t = _egl.Begin();
+        using LinuxGpuContext graphics = FakeEglGraphics.Open();
+        t.Use<ICudaDriver>(_driver);
+        using var texture = LinuxOwnedTexture.Create(graphics, 16, 8);
+        using LinuxCudaContext cuda = LinuxCudaContext.Create(graphics);
+        LinuxCudaContext.DeviceFrame frame = cuda.CopyTexture(texture);
+        _driver.Calls.Clear();
+
+        frame.Dispose();
+
+        _driver.Calls.Should().Equal("Push", "Synchronize", "Pop");
+        _driver.Live.Should().ContainSingle("the storage is pooled, not freed");
+    }
+
+    [Fact]
+    public void AFailedCopyUnmapsWaitsForTheStreamPoolsItsStorageAndTheNextFrameReusesIt()
     {
         using TestLayer t = _egl.Begin();
         using LinuxGpuContext graphics = FakeEglGraphics.Open();
@@ -121,12 +188,14 @@ public sealed class LinuxCudaContextTests
         Action copy = () => cuda.CopyTexture(texture);
 
         copy.Should().Throw<InvalidOperationException>().WithMessage("CUDA could not queue the texture copy into CUDA storage; driver status 1.");
-        _driver.Live.Should().BeEmpty("the incomplete allocation is freed");
-        _driver.Calls.Should().ContainInOrder("Unmap", "Synchronize", "Free");
+        _driver.Calls.Should().ContainInOrder("Unmap", "Synchronize");
+        _driver.Calls.Should().NotContain("Free", "the storage goes back to the pool");
         cuda.OutstandingFrames.Should().Be(0);
         _driver.Statuses.Clear();
+        _driver.Calls.Clear();
         using LinuxCudaContext.DeviceFrame next = cuda.CopyTexture(texture);
         cuda.OutstandingFrames.Should().Be(1);
+        _driver.Calls.Should().NotContain("Allocate");
     }
 
     [Fact]
@@ -172,7 +241,7 @@ public sealed class LinuxCudaContextTests
     }
 
     [Fact]
-    public void TeardownUnregistersTheTextureAndDestroysTheEventsAndTheStream()
+    public void TeardownUnregistersTheTextureFreesThePoolAndDestroysTheEventsAndTheStream()
     {
         using TestLayer t = _egl.Begin();
         using LinuxGpuContext graphics = FakeEglGraphics.Open();
@@ -185,11 +254,12 @@ public sealed class LinuxCudaContextTests
 
         cuda.Dispose();
 
-        _driver.Calls.Should().Equal("Push", "Unregister", "DestroyEvent", "DestroyStream", "Pop", "Release");
+        _driver.Calls.Should().Equal("Push", "Unregister", "Synchronize", "Free", "DestroyEvent", "DestroyStream", "Pop", "Release");
+        _driver.Live.Should().BeEmpty("teardown frees the pooled storage");
     }
 
     [Fact]
-    public void ADeviceFrameIsFreedOnlyOnceItsOwnerAndEveryNativeReferenceHaveReleasedIt()
+    public void ADeviceFrameReturnsToThePoolOnlyOnceItsOwnerAndEveryNativeReferenceHaveReleasedIt()
     {
         using TestLayer t = _egl.Begin();
         using LinuxGpuContext graphics = FakeEglGraphics.Open();
@@ -212,7 +282,7 @@ public sealed class LinuxCudaContextTests
 
         frame.IsNativeOwned.Should().BeFalse();
         cuda.OutstandingFrames.Should().Be(0);
-        _driver.Live.Should().BeEmpty();
+        frame.Pointer.Should().Be(0);
         frame.Dispose();
         Action released = frame.BeginNativeOwnership;
         released.Should().Throw<ObjectDisposedException>();
@@ -234,7 +304,7 @@ public sealed class LinuxCudaContextTests
         cuda.OutstandingFrames.Should().Be(1, "the owner still holds the frame");
         frame.Dispose();
         cuda.OutstandingFrames.Should().Be(0);
-        _driver.Live.Should().BeEmpty();
+        frame.Pointer.Should().Be(0);
     }
 
     [Fact]
