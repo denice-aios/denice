@@ -2,7 +2,7 @@
 
   <!-- Linux per-OS impl assembly. The shared POSIX file system lives in Denice.CrossPlatform.Posix (referenced, not
        link-shared); this assembly supplies its Linux half, LinuxPosixVariant under Posix/ (the user data folder, the
-       open/errno constants, the recording-file creation), and the self-building PlatformServices.Create factory. The
+       open/errno constants, the recording-file creation), and PlatformServices.Register, which registers Linux's platform services. The
        [LibraryImport] source generator requires unsafe blocks. One of the Denice.CrossPlatform.* platform libraries the
        interop/OS-branching analyzers (DN0008/DN0009) exempt. -->
   <PropertyGroup>

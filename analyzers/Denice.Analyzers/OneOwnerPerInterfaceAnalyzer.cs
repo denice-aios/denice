@@ -18,8 +18,8 @@ namespace Denice.Analyzers;
 /// the owner interfaces DN0011 exempts (<see cref="OwnedPrimitives.OwnerInterfaces"/>), read once per
 /// compilation. Only source types in the compilation are considered — <see cref="SymbolKind.NamedType"/> visits every
 /// declared named type (nested included) and excludes referenced-assembly types, so a referenced assembly's own single
-/// implementer never counts against a second one here. The accumulate-and-report-second-implementer algorithm is the
-/// one shared with the container rule (DN0022) through <see cref="SecondImplementerGuard"/>.
+/// implementer never counts against a second one here. The accumulate-and-report-second-implementer algorithm lives in
+/// <see cref="SecondImplementerGuard"/>.
 /// </summary>
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class OneOwnerPerInterfaceAnalyzer : DiagnosticAnalyzer
@@ -66,7 +66,6 @@ public sealed class OneOwnerPerInterfaceAnalyzer : DiagnosticAnalyzer
         // IFileReader) per service in Denice.TestHelpers — two legitimate implementers of the same owner interface
         // in one compilation — and the test projects reference them, so the test/TestHelpers assemblies are not gated.
         // The "TestHelpers OR .Tests" predicate is the one owned by TestAssembly, shared with NoCoverageOptOutAnalyzer.
-        // The container rule (DN0022) shares the SAME accumulation but deliberately does NOT take this early-return.
         if (TestAssembly.IsTestSystemAssembly(context.Compilation))
         {
             return;

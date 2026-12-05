@@ -9,11 +9,10 @@ using Xunit;
 namespace Denice.Tests;
 
 /// <summary>
-/// Exercises the real <c>EnvironmentAdapter</c>, owned in <c>Denice.CrossPlatform</c> and handed out by
-/// <c>CrossPlatformAdapters</c> —
-/// through the owned <see cref="IEnvironment"/> production registers, got from the lookup on a test layer that falls
-/// through to production (<see cref="Unfaked.Production"/>) — the only sanctioned
-/// door to the internal adapter — asserting each owned environment read returns the real host value.
+/// Exercises the real <c>EnvironmentAdapter</c>, owned in <c>Denice.CrossPlatform</c> and registered by its
+/// <c>Registration.Register</c>, through the owned <see cref="IEnvironment"/> got from the lookup on a test layer that
+/// falls through to production (<see cref="Unfaked.Production"/>) — the only sanctioned door to the internal adapter —
+/// asserting each owned environment read returns the real host value.
 /// </summary>
 public sealed class EnvironmentAdapterTests
 {

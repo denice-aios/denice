@@ -18,10 +18,10 @@
     <InternalsVisibleTo Include="Denice.CrossPlatform.Tests" />
   </ItemGroup>
 
-  <!-- Every engine type other than the container consumes OS/CLR capability through the interfaces it owns in
-       Denice.Abstractions, received by constructor injection off ISystemServices at the one composition point.
-       The Boundaries reference exists for SystemServices.Create() alone: DN0040 permits an Engine call into
-       Denice.Boundaries only as one of the three adapter factories and only from that method. -->
+  <!-- Every engine type consumes OS/CLR capability through the interfaces it owns in Denice.Abstractions, got from
+       ServiceLookup.Get at the point of use. The Boundaries reference exists for Registration.Register alone: DN0040
+       permits an Engine call into Denice.Boundaries only as Denice.Boundaries.Registration.Register, and only from
+       Denice.Engine.Registration.Register. -->
   <ItemGroup>
     <ProjectReference Include="../Denice.Abstractions/Denice.Abstractions.csproj" />
     <ProjectReference Include="../Denice.Boundaries/Denice.Boundaries.csproj" />
@@ -36,10 +36,10 @@
     <EmbeddedResource Include="Screen/icons/**/*.svg" LogicalName="Denice.Engine.Screen.icons/%(RecursiveDir)%(Filename)%(Extension)" />
   </ItemGroup>
 
-  <!-- SystemServices.Create() reaches the OS-uniform adapters through the one CrossPlatformAdapters factory (DN0023)
-       and the OS-divergent platform through exactly one per-OS PlatformServices.Create() (DN0029). This shared targets
-       file references the Denice.CrossPlatform contract and exactly one per-OS implementation, selected by
-       RuntimeIdentifier (falling back to the build-host OS), so SystemServices.Create() stays OS-agnostic. -->
+  <!-- Registration.Register registers the OS-uniform adapters through Denice.CrossPlatform's one Registration.Register
+       (DN0023) and the OS-divergent platform through exactly one per-OS PlatformServices.Register (DN0029). This shared
+       targets file references the Denice.CrossPlatform contract and exactly one per-OS implementation, selected by
+       RuntimeIdentifier (falling back to the build-host OS), so Registration.Register stays OS-agnostic. -->
   <Import Project="../Denice.CrossPlatform/PlatformImplementation.targets" />
 
 </Project>

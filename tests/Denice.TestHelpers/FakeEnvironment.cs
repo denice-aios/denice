@@ -14,7 +14,7 @@ namespace Denice.TestHelpers;
 /// reads a test-controlled environment instead of the real process environment. A CLI test points the home directory at a
 /// test directory so the setup commands operate inside the simulator with no real-process mutation. It reaches for no
 /// <c>System.Environment</c> member and no <c>Path.GetTempPath()</c>; every value is held in memory. Its constructor is
-/// private (DN0003) and it is handed out only as its interface.
+/// private and it is handed out only as its interface.
 /// </summary>
 public sealed class FakeEnvironment : IEnvironment
 {

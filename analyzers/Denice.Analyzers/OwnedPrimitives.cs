@@ -56,8 +56,8 @@ internal static class OwnedPrimitives
 
     // The FileSystemInfo base owner (fileinfo-abstraction-stays-in-ag0011): the FileSystemInfo base is owned wholesale by
     // the class implementing IFileSystemInfo — the *Info wrappers in Denice.CrossPlatform, where raw *Info
-    // construction and every *Info member is legal, fully. IFileSystemInfo is the base, not an DN0033 wrapper, so it is
-    // not part of WrapperInterfaces. Held as a one-element set so the resolver hands it straight to OwnerClass.IsOwner
+    // construction and every *Info member is legal, fully. IFileSystemInfo is the base the *Info wrappers share. Held as
+    // a one-element set so the resolver hands it straight to OwnerClass.IsOwner
     // without allocating per operation.
     private static readonly ImmutableArray<(string Namespace, string Name)> FileSystemInfoOwner =
         ImmutableArray.Create((KnownNamespaces.DeniceAbstractionsContracts, "IFileSystemInfo"));
