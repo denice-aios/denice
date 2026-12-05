@@ -190,6 +190,35 @@ public class NoRealClockInTestsAnalyzerTests
     }
 
     [Fact]
+    public async Task ProductSourceLinkedIntoATestAssembly_IsNotAffected_ButTestCodeBesideItIs()
+    {
+        const string source = """
+            using System;
+            using System.Threading;
+            using Denice.Composition;
+            namespace Denice.CrossPlatform.Linux.Browser
+            {
+                public sealed class SpeechBridge
+                {
+                    public TimeProvider Clock() => ServiceLookup.Get<TimeProvider>();
+
+                    public bool Waits(ManualResetEventSlim done) => done.Wait(TimeSpan.FromSeconds(30));
+                }
+            }
+            namespace Denice.CrossPlatform.Tests.Speech
+            {
+                public sealed class SpeechBridgeTests
+                {
+                    public TimeProvider Clock() => ServiceLookup.Get<TimeProvider>();
+                }
+            }
+            """;
+
+        Diagnostic reported = Assert.Single(await RunAsync(source));
+        Assert.Equal(16, reported.Location.GetLineSpan().StartLinePosition.Line);
+    }
+
+    [Fact]
     public async Task AProductAssembly_IsNotAffected()
     {
         const string source = """
