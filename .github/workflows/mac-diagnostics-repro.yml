@@ -132,7 +132,12 @@ jobs:
               log="$out/diagnostics-macos.log"
               for _ in $(seq 1 600); do grep -qs '^startup event=show-finished' "$log" && break; sleep 0.1; done
               entry="$(pgrep -f -- 'denice-v[^ ]*-osx-arm64 gui' | head -1)"
-              [ -n "$entry" ] && /usr/bin/sample "$entry" 16 1 -mayDie -file "$out/stall-shutdown-sample.txt" > /dev/null 2>&1
+              # sample writes no call graph when the process ends inside its window, so take back-to-back 1 s windows.
+              i=0
+              while [ -n "$entry" ] && kill -0 "$entry" 2> /dev/null && [ "$i" -lt 40 ]; do
+                i=$(( i + 1 ))
+                /usr/bin/sample "$entry" 1 1 -mayDie -file "$out/stall-shutdown-$(printf %02d $i).txt" > /dev/null 2>&1
+              done
             ) & shutdown_sampler=$!
             bash eng/run-diagnostics.sh layouts/osx-arm64 osx-arm64 "$out" > "$out/step.txt" 2>&1
             kill "$shutdown_sampler" 2> /dev/null; wait "$shutdown_sampler" 2> /dev/null
