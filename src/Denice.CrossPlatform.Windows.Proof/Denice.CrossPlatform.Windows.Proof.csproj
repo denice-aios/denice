@@ -2,9 +2,9 @@
 
   <!-- The Windows browser-audio redirection proof (windows-linux-audio-proof.md; core-layering design §7, Tim: proof code in
        its own assembly): the WinRT and MMDevAPI activation diagnostics, the virtual render endpoint for hosts with none, each
-       redirected client's position history, and the CEF reference capture. It is test code, not part of the application:
-       only the test project references it, in the proof build (DeniceAudioRedirectionProof), and a proof test installs it
-       (WindowsRedirectionProof.Install) as the shipped redirection's probe. It has no native code and no unsafe code of its
+       redirected client's position history. It is test code, not part of the application: only the test project
+       references it, in the proof build (DeniceAudioRedirectionProof), and a proof test registers it (Registration.Register,
+       on its test layer) as the shipped redirection's probe. It has no native code and no unsafe code of its
        own: every native call and pointer is an owner's in Denice.CrossPlatform.Windows.Native (or the CEF owner in
        Denice.Desktop). The generated COM classes (the virtual endpoint) need unsafe blocks for their generated code. -->
   <PropertyGroup>
