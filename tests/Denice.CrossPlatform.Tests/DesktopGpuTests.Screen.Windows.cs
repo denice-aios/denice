@@ -57,6 +57,6 @@ public sealed partial class DesktopGpuTests
         using TestLayer t = TestLookup.Begin(Unfaked.Production).Use<IMixerOutput>(speakers);
         IPlatformDesktop desktop = ServiceLookup.Get<IPlatformDesktop>();
         BootSeen seen = slice(clock, FixtureChildProcess.Stage, (application, startup) => desktop.Run(application, startup, recording, seconds, new RunControl(), clock, cache, ScreenSlice.DebugPort, TimeSpan.FromSeconds(10)), () => desktop.LastFrameStatistics);
-        ScreenSlice.AssertRecorded(recording, desktop.LastRecordingError, desktop.LastFrameStatistics, seen, WindowsRecordingDecoder.Shared);
+        ScreenSlice.AssertRecorded(recording, desktop.LastRecordingError, desktop.LastFrameStatistics, seen, new WindowsRecordingDecoder());
     }
 }
