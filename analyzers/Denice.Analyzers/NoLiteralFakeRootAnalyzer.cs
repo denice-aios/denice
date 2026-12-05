@@ -11,7 +11,7 @@ namespace Denice.Analyzers;
 /// Reports a compile-time literal passed at a fake-filesystem-root seed site — the <c>home</c>,
 /// <c>currentDirectory</c>, <c>tempDirectory</c>, or <c>baseDirectory</c> argument of
 /// <c>Denice.TestHelpers.FakeEnvironment.Create</c>, or the <c>tempRoot</c> argument of the single overlay factory
-/// <c>Denice.TestHelpers.SystemServicesBuilder.NewOverlay</c>.
+/// <c>Denice.TestHelpers.FileSystemOverlay.NewOverlay</c>.
 /// The check targets the <c>NewOverlay</c> call, NOT the <c>InMemoryFileSystemStore</c> constructor: the constructor is
 /// only ever reached through <c>NewOverlay</c>, which forwards its own parameter, so the constructor call never carries
 /// a literal and a check there could never fire; a re-hardcode would be a literal at the <c>NewOverlay</c> call, which
@@ -56,7 +56,7 @@ public sealed class NoLiteralFakeRootAnalyzer : DiagnosticAnalyzer
         category: Category,
         defaultSeverity: DiagnosticSeverity.Warning,
         isEnabledByDefault: true,
-        description: "A fake filesystem root is seeded only at FakeEnvironment.Create (home/currentDirectory/tempDirectory/baseDirectory) and at the overlay factory SystemServicesBuilder.NewOverlay (tempRoot) — the one place a caller's tempRoot is visible, because NewOverlay forwards its own parameter to the InMemoryFileSystemStore constructor. The check targets the NewOverlay call, NOT the InMemoryFileSystemStore constructor: the constructor is only ever reached through NewOverlay, which forwards its own parameter, so a re-hardcode would be a literal at the NewOverlay call. Each must take a real-host or abstraction-derived value through IEnvironment so the copy-on-write simulator is fully-qualified on every OS; a compile-time literal (a string literal or a const reference) is a build error there. The rule matches only those named arguments of those members, so a data string elsewhere is never inspected, and only a value the caller explicitly wrote is checked.");
+        description: "A fake filesystem root is seeded only at FakeEnvironment.Create (home/currentDirectory/tempDirectory/baseDirectory) and at the overlay factory FileSystemOverlay.NewOverlay (tempRoot) — the one place a caller's tempRoot is visible, because NewOverlay forwards its own parameter to the InMemoryFileSystemStore constructor. The check targets the NewOverlay call, NOT the InMemoryFileSystemStore constructor: the constructor is only ever reached through NewOverlay, which forwards its own parameter, so a re-hardcode would be a literal at the NewOverlay call. Each must take a real-host or abstraction-derived value through IEnvironment so the copy-on-write simulator is fully-qualified on every OS; a compile-time literal (a string literal or a const reference) is a build error there. The rule matches only those named arguments of those members, so a data string elsewhere is never inspected, and only a value the caller explicitly wrote is checked.");
 
     private static readonly ImmutableArray<DiagnosticDescriptor> SupportedRules = ImmutableArray.Create(Rule);
 
@@ -88,9 +88,9 @@ public sealed class NoLiteralFakeRootAnalyzer : DiagnosticAnalyzer
             return;
         }
 
-        // The tempRoot seed reaches the overlay through SystemServicesBuilder.NewOverlay, which forwards its own
+        // The tempRoot seed reaches the overlay through FileSystemOverlay.NewOverlay, which forwards its own
         // tempRoot parameter to the store constructor — so a caller's re-hardcoded value is visible only at the
-        // NewOverlay CALL (in Fake()/SimulateFileSystem), never at the constructor. The check targets the NewOverlay
+        // NewOverlay CALL (in FileSystemOverlay.Over/Empty), never at the constructor. The check targets the NewOverlay
         // call, NOT the InMemoryFileSystemStore constructor: the constructor is only ever reached through NewOverlay,
         // which forwards its own parameter, so the constructor call never carries a literal and a check there could
         // never fire. Inspect that call's tempRoot argument here.
@@ -108,6 +108,5 @@ public sealed class NoLiteralFakeRootAnalyzer : DiagnosticAnalyzer
         => operation is IInvocationOperation
             && member is IMethodSymbol { IsStatic: true }
             && string.Equals(member.Name, FakeEnvironmentFactoryName, StringComparison.Ordinal)
-            && WellKnownType.IsInAssembly(
-                type, TestAssembly.TestHelpersName, TestHelperTypes.FakeEnvironmentTypeName, TestAssembly.TestHelpersName);
+            && TestHelperTypes.Is(type, TestHelperTypes.FakeEnvironmentTypeName);
 }

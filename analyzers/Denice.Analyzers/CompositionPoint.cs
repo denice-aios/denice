@@ -5,26 +5,24 @@ using Microsoft.CodeAnalysis;
 namespace Denice.Analyzers;
 
 /// <summary>
-/// The designated construction sites the rules carve out, held here once so a "is this the right site" test is not
-/// re-spelled per rule. Four distinct concepts live here, each anchored on full type identity (namespace + name via
-/// <see cref="WellKnownType"/>) AND the assembly — a conjunction, so a type merely NAMED the same in another namespace
-/// or assembly cannot self-grant the exemption:
+/// The designated sites the rules carve out, held here once so a "is this the right site" test is not re-spelled per
+/// rule. Each is anchored on full type identity (namespace + name via <see cref="WellKnownType"/>) AND the assembly — a
+/// conjunction, so a type merely NAMED the same in another namespace or assembly cannot self-grant the exemption:
 /// <list type="bullet">
-/// <item>the <b>callers</b> — the single <c>Program</c> composition method in <c>Denice.Runtime</c> and the test
-/// <c>SystemServicesBuilder</c> in <c>Denice.TestHelpers</c>: the only places <c>SystemServices.Create()</c> may be
-/// <em>called</em> (DN0017), a service type may be held (DN0024), or a service may be a parameter (DN0031);</item>
-/// <item>the <b>construction site</b> — <c>Registration</c> in <c>Denice.Engine</c> (whose <c>Register</c>
-/// registers the clock with the lookup) and the test <c>SystemServicesBuilder</c>: the only places a direct
-/// <c>TimeProvider.System</c> acquisition is legal (DN0015). This is a TYPE-level test: anywhere inside the
-/// <c>Registration</c> class qualifies;</item>
+/// <item>the <b>composition point</b> — <c>Program</c> in <c>Denice.Runtime</c>: the only place
+/// <c>ServiceLookup.Start</c> may be called (DN0017);</item>
+/// <item>the <b>clock construction site</b> — <c>Registration</c> in <c>Denice.Engine</c> (whose <c>Register</c>
+/// registers the clock with the lookup): the only place a direct <c>TimeProvider.System</c> acquisition is legal
+/// (DN0015). This is a TYPE-level test: anywhere inside the <c>Registration</c> class qualifies;</item>
 /// <item>the <b>container factory method</b> — the static <c>Register</c> on <c>Registration</c> in
 /// <c>Denice.Engine</c> and nothing else: the one method from which Engine may reach into
 /// <c>Denice.Boundaries</c> (DN0040), the core <c>Denice.CrossPlatform</c> assembly (DN0023), or a per-OS
 /// implementation assembly (DN0029), and the one Engine internal the CLI and the test helpers may reach (DN0041).
 /// This is a METHOD-level test and is deliberately narrower than the type-level construction site above: another
 /// method on the same class does NOT qualify;</item>
-/// <item>the <b>wrapper factory</b> — <c>FileInfoFactory</c> in <c>Denice.CrossPlatform</c>: the only place an
-/// <c>AbstractedFileInfo</c>/<c>AbstractedDirectoryInfo</c> wrapper may be constructed (DN0033).</item>
+/// <item>the two <b>test-helper owners</b> in <c>Denice.TestHelpers</c> — <c>FileSystemOverlay</c>, the only place
+/// the shared <c>InMemoryFileSystemStore</c> may be constructed (DN0027), and <c>RealHost</c>, the only place the real
+/// temp root may be read through <c>IEnvironment.GetTempDirectory()</c> (AGS5443).</item>
 /// </list>
 /// </summary>
 internal static class CompositionPoint
@@ -38,10 +36,14 @@ internal static class CompositionPoint
     internal const string ContainerFactoryDescription =
         EngineAssembly.Name + "." + ContainerFactoryTypeName + "." + ContainerFactoryMethodName;
 
+    /// <summary>
+    /// The human-readable name of the composition point — <c>Denice.Runtime.Program</c> — as it is spelled in a
+    /// diagnostic message, held next to <see cref="EnclosesProgram"/>, the predicate that decides it.
+    /// </summary>
+    internal const string ProgramDescription = RuntimeAssembly.RootNamespace + "." + CompositionTypeName;
+
     private const string CompositionTypeName = "Program";
-    private const string BuilderTypeName = "SystemServicesBuilder";
     private const string ContainerFactoryTypeName = "Registration";
-    private const string WrapperFactoryTypeName = "FileInfoFactory";
 
     // The name of Engine's registration method. Each door-identity owner spells the method name it pins
     // (PlatformFactory spells it for PlatformServices.Register, BoundaryAdapterFactories for Boundaries'
@@ -50,68 +52,60 @@ internal static class CompositionPoint
     // retarget the others.
     private const string ContainerFactoryMethodName = "Register";
 
-    /// <summary>
-    /// Gets a value indicating whether <paramref name="type"/> is one of the two composition callers — the
-    /// <c>Program</c> type in <c>Denice.Runtime</c> or the <c>SystemServicesBuilder</c> type in
-    /// <c>Denice.TestHelpers</c>.
-    /// </summary>
-    /// <param name="type">The type to test.</param>
-    /// <returns><see langword="true"/> when the type is a composition caller.</returns>
-    internal static bool IsCompositionType(INamedTypeSymbol? type)
-    {
-        return IsProgramInCli(type) || IsBuilderInTestHelpers(type);
-    }
+    // Cached so no delegate is allocated per analyzed operation.
+    private static readonly Func<INamedTypeSymbol?, bool> IsOverlayType =
+        type => TestHelperTypes.Is(type, TestHelperTypes.OverlayTypeName);
+
+    private static readonly Func<INamedTypeSymbol?, bool> IsRealHostType =
+        type => TestHelperTypes.Is(type, TestHelperTypes.RealHostTypeName);
 
     /// <summary>
-    /// Gets a value indicating whether a composition caller (<c>Program</c> in the CLI or the test
-    /// <c>SystemServicesBuilder</c>) encloses <paramref name="containingSymbol"/>.
+    /// Gets a value indicating whether the composition point — <c>Program</c> in <c>Denice.Runtime</c>, and it alone —
+    /// encloses <paramref name="containingSymbol"/>. This is the one place production starts the lookup (DN0017).
     /// </summary>
     /// <param name="containingSymbol">The symbol whose enclosing types are walked.</param>
-    /// <returns><see langword="true"/> when a composition caller encloses the symbol.</returns>
-    internal static bool Encloses(ISymbol containingSymbol)
+    /// <returns><see langword="true"/> when <c>Program</c> encloses the symbol.</returns>
+    internal static bool EnclosesProgram(ISymbol containingSymbol)
     {
-        return EnclosedBy(containingSymbol, IsCompositionType);
+        return EnclosedBy(containingSymbol, IsProgramInCli);
     }
 
     /// <summary>
-    /// Gets a value indicating whether the test <c>SystemServicesBuilder</c> in <c>Denice.TestHelpers</c> — and it
-    /// alone, NOT the <c>Program</c> composition caller — encloses <paramref name="containingSymbol"/>. This is the one
-    /// owner licensed to read the shared OS temp root through <c>IEnvironment.GetTempDirectory()</c> to seed the
-    /// copy-on-write fake (temp-root-owner-exemption, AGS5443): the builder is copy-on-write over the real host, so it
-    /// passes the real temp root through once here and the AGS5443 ban stands everywhere else.
+    /// Gets a value indicating whether <c>FileSystemOverlay</c> in <c>Denice.TestHelpers</c> encloses
+    /// <paramref name="containingSymbol"/>. This is the one place the shared <c>InMemoryFileSystemStore</c> is
+    /// constructed (DN0027), so every file service a test layer fakes shares the one store.
     /// </summary>
     /// <param name="containingSymbol">The symbol whose enclosing types are walked.</param>
-    /// <returns><see langword="true"/> when the test <c>SystemServicesBuilder</c> encloses the symbol.</returns>
-    internal static bool EnclosesTestBuilder(ISymbol containingSymbol)
+    /// <returns><see langword="true"/> when <c>FileSystemOverlay</c> encloses the symbol.</returns>
+    internal static bool EnclosesOverlay(ISymbol containingSymbol)
     {
-        return EnclosedBy(containingSymbol, IsBuilderInTestHelpers);
+        return EnclosedBy(containingSymbol, IsOverlayType);
     }
 
     /// <summary>
-    /// Gets a value indicating whether the clock construction site — <c>Registration</c> in
-    /// <c>Denice.Engine</c> (whose <c>Register</c> registers the clock) or the test
-    /// <c>SystemServicesBuilder</c> — encloses <paramref name="containingSymbol"/>. This is where a direct
-    /// <c>TimeProvider.System</c> acquisition is legal (DN0015): the clock is registered with the lookup there, and
-    /// everything else gets it from the lookup.
+    /// Gets a value indicating whether <c>RealHost</c> in <c>Denice.TestHelpers</c> encloses
+    /// <paramref name="containingSymbol"/>. This is the one owner licensed to read the shared OS temp root through
+    /// <c>IEnvironment.GetTempDirectory()</c> (temp-root-owner-exemption, AGS5443): it reads the real host's values once,
+    /// as plain values the overlay seeds itself from, and the AGS5443 ban stands everywhere else.
+    /// </summary>
+    /// <param name="containingSymbol">The symbol whose enclosing types are walked.</param>
+    /// <returns><see langword="true"/> when <c>RealHost</c> encloses the symbol.</returns>
+    internal static bool EnclosesRealHost(ISymbol containingSymbol)
+    {
+        return EnclosedBy(containingSymbol, IsRealHostType);
+    }
+
+    /// <summary>
+    /// Gets a value indicating whether the clock construction site — <c>Registration</c> in <c>Denice.Engine</c>, whose
+    /// <c>Register</c> registers the clock — encloses <paramref name="containingSymbol"/>. This is the only place a
+    /// direct <c>TimeProvider.System</c> acquisition is legal (DN0015): the clock is registered with the lookup there,
+    /// and everything else, test code included, gets it from the lookup.
     /// </summary>
     /// <param name="containingSymbol">The symbol whose enclosing types are walked.</param>
     /// <returns><see langword="true"/> when the construction site encloses the symbol.</returns>
     internal static bool EnclosesConstructionSite(ISymbol containingSymbol)
     {
-        return EnclosedBy(containingSymbol, IsConstructionSiteType);
-    }
-
-    /// <summary>
-    /// Gets a value indicating whether the wrapper factory — <c>FileInfoFactory</c> in
-    /// <c>Denice.CrossPlatform</c> — encloses <paramref name="containingSymbol"/>. This is the only place an
-    /// <c>AbstractedFileInfo</c>/<c>AbstractedDirectoryInfo</c> wrapper may be constructed (DN0033), so every caller
-    /// stays on the mockable factory seam.
-    /// </summary>
-    /// <param name="containingSymbol">The symbol whose enclosing types are walked.</param>
-    /// <returns><see langword="true"/> when the wrapper factory encloses the symbol.</returns>
-    internal static bool EnclosesWrapperFactory(ISymbol containingSymbol)
-    {
-        return EnclosedBy(containingSymbol, IsWrapperFactoryType);
+        return EnclosedBy(containingSymbol, IsContainerFactoryType);
     }
 
     /// <summary>
@@ -149,19 +143,6 @@ internal static class CompositionPoint
             type, EngineAssembly.Name, ContainerFactoryTypeName, EngineAssembly.Name);
     }
 
-    /// <summary>
-    /// Gets a value indicating whether <paramref name="enclosing"/> is the test <c>SystemServicesBuilder</c> in
-    /// <c>Denice.TestHelpers</c>, matched on namespace, name, and compiled assembly together. Exposed so DN0042 can
-    /// trace a container back to the builder chain that made it against the same identity the exemptions use.
-    /// </summary>
-    /// <param name="enclosing">The type to test.</param>
-    /// <returns><see langword="true"/> when the type is the test <c>SystemServicesBuilder</c>.</returns>
-    internal static bool IsBuilderInTestHelpers(INamedTypeSymbol? enclosing)
-    {
-        return WellKnownType.IsInAssembly(
-            enclosing, TestAssembly.TestHelpersName, BuilderTypeName, TestAssembly.TestHelpersName);
-    }
-
     private static bool EnclosedBy(ISymbol containingSymbol, Func<INamedTypeSymbol?, bool> isSite)
     {
         for (INamedTypeSymbol? enclosing = OwnerClass.EnclosingType(containingSymbol);
@@ -175,20 +156,6 @@ internal static class CompositionPoint
         }
 
         return false;
-    }
-
-    private static bool IsConstructionSiteType(INamedTypeSymbol? type)
-    {
-        return IsContainerFactoryType(type) || IsBuilderInTestHelpers(type);
-    }
-
-    private static bool IsWrapperFactoryType(INamedTypeSymbol? type)
-    {
-        // FileInfoFactory in Denice.CrossPlatform, matched by type identity AND its compiled assembly through the
-        // shared WellKnownType.IsInAssembly conjunction, so a merely same-named type elsewhere cannot self-grant the
-        // wrapper-construction exemption.
-        return WellKnownType.IsInAssembly(
-            type, CrossPlatformBoundary.RootName, WrapperFactoryTypeName, CrossPlatformBoundary.RootName);
     }
 
     private static bool IsProgramInCli(INamedTypeSymbol? enclosing)

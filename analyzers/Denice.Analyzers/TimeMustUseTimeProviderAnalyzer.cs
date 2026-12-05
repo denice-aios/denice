@@ -11,9 +11,10 @@ namespace Denice.Analyzers;
 /// <c>DateTimeOffset.Now</c>/<c>UtcNow</c>, a <c>Stopwatch</c>, or <c>Environment.TickCount</c> — and a direct
 /// <c>TimeProvider</c> acquisition (<c>TimeProvider.System</c>, or any static member of <c>System.TimeProvider</c>
 /// that hands back a <c>TimeProvider</c>). The raw wall-clock reads are banned everywhere; the direct acquisition is
-/// legal only inside <c>Denice.Engine</c>'s <c>Registration</c> and the test <c>SystemServicesBuilder</c>, because
-/// that is where the clock is registered with the lookup. Everywhere else gets the clock from the lookup with
-/// <c>ServiceLookup.Get&lt;TimeProvider&gt;()</c>, so tests control it. An instance call on a clock already in hand
+/// legal only inside <c>Denice.Engine</c>'s <c>Registration</c>, because that is where the clock is registered with the
+/// lookup. Everywhere else, test code included, gets the clock from the lookup with
+/// <c>ServiceLookup.Get&lt;TimeProvider&gt;()</c>, so tests control it: a test puts a <c>FakeTimeProvider</c> on its
+/// layer, and one that falls through gets production's. An instance call on a clock already in hand
 /// (<c>clock.GetUtcNow()</c>) is not an acquisition and is never caught; constructing or
 /// comparing <c>DateTime</c>/<c>DateTimeOffset</c> values remains legal.
 /// </summary>
@@ -40,7 +41,7 @@ public sealed class TimeMustUseTimeProviderAnalyzer : DiagnosticAnalyzer
         category: Category,
         defaultSeverity: DiagnosticSeverity.Warning,
         isEnabledByDefault: true,
-        description: "A raw wall-clock read (DateTime.Now/UtcNow/Today, DateTimeOffset.Now/UtcNow, Stopwatch, Environment.TickCount) is banned everywhere, and a direct TimeProvider acquisition (TimeProvider.System, or any static System.TimeProvider member returning a TimeProvider) is legal only in Denice.Engine's Registration.Register, where the clock is registered, and the test SystemServicesBuilder. Everywhere else gets the clock from the lookup with ServiceLookup.Get<TimeProvider>(), so tests control the clock.");
+        description: "A raw wall-clock read (DateTime.Now/UtcNow/Today, DateTimeOffset.Now/UtcNow, Stopwatch, Environment.TickCount) is banned everywhere, and a direct TimeProvider acquisition (TimeProvider.System, or any static System.TimeProvider member returning a TimeProvider) is legal only in Denice.Engine's Registration, where the clock is registered. Everywhere else, test code included, gets the clock from the lookup with ServiceLookup.Get<TimeProvider>(), so tests control the clock: a test puts a FakeTimeProvider on its layer.");
 
     private static readonly ImmutableArray<DiagnosticDescriptor> SupportedRules = ImmutableArray.Create(Rule);
 
@@ -63,9 +64,8 @@ public sealed class TimeMustUseTimeProviderAnalyzer : DiagnosticAnalyzer
     private static void Inspect(OperationAnalysisContext context, ISymbol member, INamedTypeSymbol type)
     {
         // A direct TimeProvider acquisition (TimeProvider.System) is legal only at the clock construction site —
-        // Engine's Registration (whose Register registers the clock with the lookup) and the test
-        // SystemServicesBuilder — and is a build error everywhere else. Not the composition CALLERS (Program +
-        // builder): Program only starts the lookup, it does not acquire the clock.
+        // Engine's Registration, whose Register registers the clock with the lookup — and is a build error everywhere
+        // else, the test helpers included. Not Program: it only starts the lookup, it does not acquire the clock.
         if (IsClockAcquisition(member, type))
         {
             if (!CompositionPoint.EnclosesConstructionSite(context.ContainingSymbol))
@@ -92,9 +92,8 @@ public sealed class TimeMustUseTimeProviderAnalyzer : DiagnosticAnalyzer
         // clock already in hand (clock.GetUtcNow()) is not static, so it is never caught here; and getting the clock with
         // ServiceLookup.Get<TimeProvider>() is a member on the lookup, not on TimeProvider, so it is not caught either.
         return member.IsStatic
-            && WellKnownType.Is(type, KnownNamespaces.System, BoundaryServices.TimeProviderName)
-            && WellKnownType.Is(
-                MemberValueType(member) as INamedTypeSymbol, KnownNamespaces.System, BoundaryServices.TimeProviderName);
+            && TimeMembers.IsTimeProvider(type)
+            && TimeMembers.IsTimeProvider(MemberValueType(member));
     }
 
     private static ITypeSymbol? MemberValueType(ISymbol member)

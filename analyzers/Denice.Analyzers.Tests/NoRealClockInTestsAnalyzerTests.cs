@@ -12,38 +12,19 @@ using Xunit;
 namespace Denice.Analyzers.Tests;
 
 /// <summary>
-/// DN0042: in test code, getting the real clock is a build error. A read of <c>ISystemServices.Clock</c> in a test
-/// assembly is reported unless the container provably carries a fake clock (a <c>SystemServicesBuilder</c> chain with
-/// <c>With(TimeProvider)</c> or from <c>Fake()</c>, traced through locals); an untraceable origin is reported too. The
-/// real clock is allowed only in the named real-time fixtures: GpuHardware-tagged tests and the listed classes. Product
-/// assemblies are not affected. A timed wait — a wait or block with a time limit — is the real clock too and is reported
-/// on the same terms, unless its limit is infinite or zero. The container, the test builder and xUnit's trait live in a referenced assembly named
-/// <c>Denice.TestHelpers</c>, as the builder does in reality, so the builder identity check (namespace AND assembly) holds.
+/// DN0042: in test code, getting the real clock is a build error. Getting the clock from the service lookup in a test
+/// assembly — <c>ServiceLookup.Get&lt;TimeProvider&gt;()</c> or <c>Resolver.Get&lt;TimeProvider&gt;()</c>, with
+/// <c>TimeProvider</c> or any type derived from it — is reported: a test reads time from the <c>FakeTimeProvider</c> it
+/// put on its layer, so it can never read the real clock by falling through to production. The real clock is allowed
+/// only in the named real-time fixtures: GpuHardware-tagged tests and the listed classes. Product assemblies are not
+/// affected. A timed wait — a wait or block with a time limit — is the real clock too and is reported on the same
+/// terms, unless its limit is infinite or zero. The lookup and xUnit's trait live in a referenced assembly named
+/// <c>Denice.Composition</c>, as the lookup does in reality, so the lookup identity check (namespace, name AND
+/// assembly) holds.
 /// </summary>
 public class NoRealClockInTestsAnalyzerTests
 {
-    private const string Helpers = """
-        namespace Denice.Abstractions.Contracts
-        {
-            public interface ISystemServices
-            {
-                System.TimeProvider Clock { get; }
-            }
-        }
-
-        namespace Denice.TestHelpers
-        {
-            public sealed class SystemServicesBuilder
-            {
-                public static SystemServicesBuilder Real() => new SystemServicesBuilder();
-                public static SystemServicesBuilder Fake() => new SystemServicesBuilder();
-                public SystemServicesBuilder With(System.TimeProvider clock) => this;
-                public SystemServicesBuilder With(string environment) => this;
-                public SystemServicesBuilder SimulateFileSystem() => this;
-                public Denice.Abstractions.Contracts.ISystemServices Build() => null!;
-            }
-        }
-
+    private const string Helpers = ServiceRuleSources.Lookup + """
         namespace Xunit
         {
             [System.AttributeUsage(System.AttributeTargets.All, AllowMultiple = true)]
@@ -57,100 +38,84 @@ public class NoRealClockInTestsAnalyzerTests
     private const string UnitTests = "Denice.CrossPlatform.Tests";
 
     [Fact]
-    public async Task TheRealBuildersClock_InAUnitTest_IsReported()
+    public async Task TheLookupsClock_InAUnitTest_IsReported()
     {
         const string source = """
-            using Denice.TestHelpers;
+            using Denice.Composition;
             namespace Denice.CrossPlatform.Tests
             {
                 public sealed class MixerTests
                 {
-                    public void Waits() { System.TimeProvider clock = SystemServicesBuilder.Real().Build().Clock; }
+                    public void Waits() { System.TimeProvider clock = ServiceLookup.Get<System.TimeProvider>(); }
                 }
             }
             """;
 
         Diagnostic diagnostic = Assert.Single(await RunAsync(source));
-        Assert.Equal("DN0042", diagnostic.Id);
-        Assert.Equal(DiagnosticSeverity.Warning, diagnostic.Severity);
-        Assert.Equal("SystemServicesBuilder.Real().Build().Clock", AnalyzerRunner.SpanText(source, diagnostic));
+        diagnostic.AssertReported(NoRealClockInTestsAnalyzer.DiagnosticId);
+        Assert.Equal("ServiceLookup.Get<System.TimeProvider>()", AnalyzerRunner.SpanText(source, diagnostic));
         Assert.Contains("FakeTimeProvider", diagnostic.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
     }
 
     [Fact]
-    public async Task ARealBuiltLocal_IsReported_ThroughOtherBuilderCalls()
+    public async Task AClockTypeDerivedFromTimeProvider_FromTheLookup_IsReported()
     {
+        // Asking the lookup for a type derived from TimeProvider is getting the clock from the lookup just the same.
         const string source = """
-            using Denice.TestHelpers;
+            using Denice.Composition;
             namespace Denice.CrossPlatform.Tests
             {
-                public sealed class InstallerTests
+                public sealed class StandingClock : System.TimeProvider { }
+
+                public sealed class DerivedTests
                 {
-                    public void Waits()
-                    {
-                        var services = SystemServicesBuilder.Real().SimulateFileSystem().With("home").Build();
-                        System.TimeProvider clock = services.Clock;
-                    }
+                    public StandingClock Waits() => ServiceLookup.Get<StandingClock>();
                 }
             }
             """;
 
         Diagnostic diagnostic = Assert.Single(await RunAsync(source));
-        Assert.Equal("services.Clock", AnalyzerRunner.SpanText(source, diagnostic));
+        diagnostic.AssertReported(NoRealClockInTestsAnalyzer.DiagnosticId);
+        Assert.Equal("ServiceLookup.Get<StandingClock>()", AnalyzerRunner.SpanText(source, diagnostic));
     }
 
     [Fact]
-    public async Task AnUntraceableOrigin_IsReported_SoTheRealClockCannotBePassedOn()
+    public async Task TheClockFromAResolver_OrAMethodGroup_IsReported()
     {
-        // A parameter and a field: the container could be the real one, so the read is reported.
+        // A factory's resolver is the lookup too, and capturing Get as a method group reaches the clock just the same.
         const string source = """
-            using Denice.Abstractions.Contracts;
-            using Denice.TestHelpers;
+            using Denice.Composition;
             namespace Denice.CrossPlatform.Tests
             {
-                public sealed class HelperTests
+                public sealed class ResolverTests
                 {
-                    private readonly ISystemServices _services = SystemServicesBuilder.Fake().Build();
+                    public System.TimeProvider FromResolver(Resolver resolver) => resolver.Get<System.TimeProvider>();
 
-                    public static System.TimeProvider Of(ISystemServices services) => services.Clock;
-
-                    public System.TimeProvider Field() => _services.Clock;
+                    public System.Func<System.TimeProvider> Captured() => ServiceLookup.Get<System.TimeProvider>;
                 }
             }
             """;
 
         ImmutableArray<Diagnostic> diagnostics = await RunAsync(source);
-        Assert.Equal(2, diagnostics.Length);
-        Assert.All(diagnostics, diagnostic => Assert.Equal("DN0042", diagnostic.Id));
+        diagnostics.AssertAllReported(NoRealClockInTestsAnalyzer.DiagnosticId);
+        diagnostics.AssertSpans(source, "resolver.Get<System.TimeProvider>()", "ServiceLookup.Get<System.TimeProvider>");
     }
 
     [Fact]
-    public async Task ALocalWrittenWithTheRealContainerAfterAFakeOne_IsReported()
+    public async Task AnotherService_AFakeClockInHand_AndADecoyLookup_AreFine()
     {
+        // Getting any other service is not the clock; a clock the test made and holds is its own fake; and a type
+        // merely named ServiceLookup outside the lookup's namespace and assembly is not the lookup.
         const string source = """
-            using Denice.TestHelpers;
-            namespace Denice.CrossPlatform.Tests
+            using Denice.Composition;
+            namespace Decoy
             {
-                public sealed class SwapTests
+                public static class ServiceLookup
                 {
-                    public void Waits()
-                    {
-                        var services = SystemServicesBuilder.Fake().Build();
-                        services = SystemServicesBuilder.Real().Build();
-                        System.TimeProvider clock = services.Clock;
-                    }
+                    public static T Get<T>() where T : class => null!;
                 }
             }
-            """;
 
-        _ = Assert.Single(await RunAsync(source));
-    }
-
-    [Fact]
-    public async Task AFakeClock_IsFine_SubstitutedOrFromFake()
-    {
-        const string source = """
-            using Denice.TestHelpers;
             namespace Denice.CrossPlatform.Tests
             {
                 public sealed class StandingClock : System.TimeProvider { }
@@ -159,14 +124,10 @@ public class NoRealClockInTestsAnalyzerTests
                 {
                     public void Waits()
                     {
+                        Resolver other = ServiceLookup.Get<Resolver>();
                         var fake = new StandingClock();
-                        System.TimeProvider substituted = SystemServicesBuilder.Real().With(fake).SimulateFileSystem().Build().Clock;
-                        System.TimeProvider fromFake = SystemServicesBuilder.Fake().Build().Clock;
-                        var services = SystemServicesBuilder.Real().With(fake).Build();
-                        System.TimeProvider throughLocal = services.Clock;
-                        var builder = SystemServicesBuilder.Real();
-                        builder.With(fake);
-                        System.TimeProvider throughBuilder = builder.Build().Clock;
+                        System.DateTimeOffset now = fake.GetUtcNow();
+                        System.TimeProvider decoy = Decoy.ServiceLookup.Get<System.TimeProvider>();
                     }
                 }
             }
@@ -179,7 +140,7 @@ public class NoRealClockInTestsAnalyzerTests
     public async Task AGpuHardwareTest_MayReadTheRealClock_ButNoOtherCategory()
     {
         const string source = """
-            using Denice.TestHelpers;
+            using Denice.Composition;
             namespace Denice.CrossPlatform.Tests
             {
                 public sealed class EncoderTests
@@ -187,12 +148,12 @@ public class NoRealClockInTestsAnalyzerTests
                     [Xunit.Trait("Category", "GpuHardware")]
                     public void MeasuresTheEncoder()
                     {
-                        System.TimeProvider clock = SystemServicesBuilder.Real().Build().Clock;
-                        System.Func<System.TimeProvider> later = () => SystemServicesBuilder.Real().Build().Clock;
+                        System.TimeProvider clock = ServiceLookup.Get<System.TimeProvider>();
+                        System.Func<System.TimeProvider> later = () => ServiceLookup.Get<System.TimeProvider>();
                     }
 
                     [Xunit.Trait("Category", "SomethingElse")]
-                    public void IsNotNamed() { System.TimeProvider clock = SystemServicesBuilder.Real().Build().Clock; }
+                    public void IsNotNamed() { System.TimeProvider clock = ServiceLookup.Get<System.TimeProvider>(); }
                 }
             }
             """;
@@ -205,16 +166,16 @@ public class NoRealClockInTestsAnalyzerTests
     public async Task TheFixtureChildProcess_MayReadTheRealClock_OnlyInItsOwnAssembly()
     {
         const string source = """
-            using Denice.Abstractions.Contracts;
+            using Denice.Composition;
             namespace Denice.CrossPlatform.Tests
             {
                 internal static class FixtureChildProcess
                 {
-                    internal static long Begin(ISystemServices services) => services.Clock.GetTimestamp();
+                    internal static long Begin() => ServiceLookup.Get<System.TimeProvider>().GetTimestamp();
 
                     internal static class Nested
                     {
-                        internal static long Stage(ISystemServices services) => services.Clock.GetTimestamp();
+                        internal static long Stage() => ServiceLookup.Get<System.TimeProvider>().GetTimestamp();
                     }
                 }
             }
@@ -232,12 +193,12 @@ public class NoRealClockInTestsAnalyzerTests
     public async Task AProductAssembly_IsNotAffected()
     {
         const string source = """
-            using Denice.TestHelpers;
+            using Denice.Composition;
             namespace Denice.Engine
             {
                 public sealed class Updater
                 {
-                    public System.TimeProvider Clock() => SystemServicesBuilder.Real().Build().Clock;
+                    public System.TimeProvider Clock() => ServiceLookup.Get<System.TimeProvider>();
                 }
             }
             """;
@@ -406,5 +367,6 @@ public class NoRealClockInTestsAnalyzerTests
     }
 
     private static Task<ImmutableArray<Diagnostic>> RunAsync(string source, string assemblyName = UnitTests) =>
-        AnalyzerRunner.RunWithReferenceAsync<NoRealClockInTestsAnalyzer>(source, assemblyName, Helpers, "Denice.TestHelpers");
+        AnalyzerRunner.RunWithReferenceAsync<NoRealClockInTestsAnalyzer>(
+            source, assemblyName, Helpers, ServiceRuleSources.LookupAssembly);
 }

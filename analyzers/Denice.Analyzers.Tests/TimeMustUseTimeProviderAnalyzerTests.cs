@@ -165,30 +165,33 @@ public class TimeMustUseTimeProviderAnalyzerTests
     }
 
     [Fact]
-    public async Task TimeProviderSystem_InSystemServicesBuilder_IsNotReported()
+    public async Task TimeProviderSystem_InTestHelpers_IsReported()
     {
-        // The other construction site: the test SystemServicesBuilder in Denice.TestHelpers.
+        // Engine's Registration is the ONLY construction site: the test helpers have none. A test that wants a clock
+        // puts a FakeTimeProvider on its layer, and one that falls through gets production's, registered in Engine.
         const string source = """
             using System;
 
             namespace Denice.TestHelpers
             {
-                public sealed class SystemServicesBuilder
+                public static class TestLookup
                 {
-                    private TimeProvider Compose() => TimeProvider.System;
+                    private static TimeProvider Compose() => TimeProvider.System;
                 }
             }
             """;
 
-        Assert.Empty(await AnalyzerRunner.RunAsync<TimeMustUseTimeProviderAnalyzer>(source, "Denice.TestHelpers"));
+        Diagnostic diagnostic = Assert.Single(
+            await AnalyzerRunner.RunAsync<TimeMustUseTimeProviderAnalyzer>(source, "Denice.TestHelpers"));
+        Assert.Equal("DN0015", diagnostic.Id);
     }
 
     [Fact]
     public async Task TimeProviderSystem_InProgramCaller_IsReported()
     {
         // The composition CALLER (Program in Denice.Runtime, compiled into the real assembly name "Denice.Runtime") is NOT the
-        // clock construction site: Program calls the already-built factory, it does not acquire the clock. So a direct
-        // TimeProvider.System there is RED (clock-legal-in-create-and-builder — the "painted into a corner" fix).
+        // clock construction site: Program only starts the lookup, it does not acquire the clock. So a direct
+        // TimeProvider.System there is RED.
         const string source = """
             using System;
 

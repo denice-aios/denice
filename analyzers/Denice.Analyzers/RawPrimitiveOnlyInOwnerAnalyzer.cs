@@ -35,7 +35,7 @@ public sealed class RawPrimitiveOnlyInOwnerAnalyzer : DiagnosticAnalyzer
     private static readonly DiagnosticDescriptor Rule = new(
         id: DiagnosticId,
         title: "A raw OS/CLR primitive must live only in its single owner class",
-        messageFormat: "Raw primitive '{0}' is outside its single owner ({1}); reach it through the owned interface pulled off ISystemServices",
+        messageFormat: "Raw primitive '{0}' is outside its single owner ({1}); reach it through the owned interface from ServiceLookup.Get",
         category: Category,
         defaultSeverity: DiagnosticSeverity.Warning,
         isEnabledByDefault: true,

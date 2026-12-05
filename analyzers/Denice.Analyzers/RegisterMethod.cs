@@ -19,9 +19,6 @@ internal static class RegisterMethod
     /// <summary>The lookup's registrar type, the registration method's one parameter.</summary>
     internal const string RegistrarTypeName = "Registrar";
 
-    /// <summary>The lookup's process-wide entry type.</summary>
-    internal const string ServiceLookupTypeName = "ServiceLookup";
-
     /// <summary>
     /// Gets a value indicating whether <paramref name="method"/> is a registration method: static, named
     /// <c>Register</c>, taking exactly one <c>Denice.Composition.Registrar</c>.

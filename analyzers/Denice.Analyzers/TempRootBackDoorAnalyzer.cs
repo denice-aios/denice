@@ -20,18 +20,18 @@ namespace Denice.Analyzers;
 /// through the shared <see cref="ContractInterfaces.Environment"/> identity) AND the method name, and every USE is
 /// flagged — a direct call OR a method-group/delegate capture (<c>Func&lt;string&gt; g = env.GetTempDirectory;</c>),
 /// matched by member identity regardless of operation kind, the same way the sibling DN0017 matches a captured
-/// container factory, so the capture-then-invoke shape cannot reopen the back door. It does NOT touch the raw
+/// <c>ServiceLookup.Start</c>, so the capture-then-invoke shape cannot reopen the back door. It does NOT touch the raw
 /// <c>Path.GetTempPath()</c> — owned and pinned by <see cref="PathPurityAnalyzer"/> (DN0020) to
 /// <c>EnvironmentAdapter</c> — nor <c>IDirectoryWriter.CreateTempSubdirectory</c>, which creates a uniquely-named atomic
 /// subdirectory the caller owns rather than the shared root (which is why Sonar has no rule against it).
 /// </para>
 /// <para>
-/// One owner is exempt (temp-root-owner-exemption): the test <c>SystemServicesBuilder</c> in
-/// <c>Denice.TestHelpers</c> is copy-on-write over the real host, so it reads the real temp root through
-/// <c>GetTempDirectory()</c> once to seed the in-memory fake — the same single-owner shape the temp and random
-/// primitives already use. Inside <c>SystemServicesBuilder</c> the call is allowed; everywhere else it stays a build
-/// error. There is otherwise no caller in <c>src</c> or <c>tests</c>, so the rule remains preventive: silent as shipped
-/// except for the one owner, and firing the moment any other caller reaches for the raw temp root.
+/// One owner is exempt (temp-root-owner-exemption): <c>RealHost</c> in <c>Denice.TestHelpers</c> reads the real
+/// host's values once, as plain values, and the temp root is one of them: the test file system overlay is copy-on-write
+/// over the real host and seeds itself from it — the same single-owner shape the temp and random primitives already use.
+/// Inside <c>RealHost</c> the call is allowed; everywhere else it stays a build error. There is otherwise no caller in
+/// <c>src</c> or <c>tests</c>, so the rule remains preventive: silent as shipped except for the one owner, and firing
+/// the moment any other caller reaches for the raw temp root.
 /// </para>
 /// </summary>
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
@@ -77,7 +77,7 @@ public sealed class TempRootBackDoorAnalyzer : DiagnosticAnalyzer
     {
         // Every USE of the abstraction is the back door — a direct call OR a method-group/delegate capture
         // (Func<string> g = env.GetTempDirectory;) — matched by member identity regardless of operation kind, the same
-        // way the sibling DN0017 matches a captured container factory, so the capture-then-invoke shape cannot reopen
+        // way the sibling DN0017 matches a captured ServiceLookup.Start, so the capture-then-invoke shape cannot reopen
         // the back door. The target is IEnvironment.GetTempDirectory, matched by the containing interface's full
         // identity (namespace + name via the shared ContractInterfaces.Environment) AND the method name, so a
         // same-named method on another type is never flagged and the raw Path.GetTempPath (owned by DN0020) is out of
@@ -86,10 +86,10 @@ public sealed class TempRootBackDoorAnalyzer : DiagnosticAnalyzer
             && string.Equals(member.Name, GetTempDirectoryMethodName, StringComparison.Ordinal)
             && WellKnownType.IsAnyOf(type, ContractInterfaces.Environment))
         {
-            // temp-root-owner-exemption (AGS5443): the test SystemServicesBuilder is the ONE owner licensed to read
-            // the real host temp root through the abstraction to seed the copy-on-write fake; the back-door ban stands
-            // everywhere else, including the Program composition caller.
-            if (CompositionPoint.EnclosesTestBuilder(context.ContainingSymbol))
+            // temp-root-owner-exemption (AGS5443): RealHost in the test helpers is the ONE owner licensed to read the
+            // real host temp root through the abstraction, once, for the copy-on-write overlay to seed itself from; the
+            // back-door ban stands everywhere else, including Program.
+            if (CompositionPoint.EnclosesRealHost(context.ContainingSymbol))
             {
                 return;
             }

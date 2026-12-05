@@ -184,16 +184,17 @@ internal static class SharedAnalyzerSources
 
     /// <summary>
     /// The <c>Denice.TestHelpers</c> overlay stand-in — the copy-on-write store <c>InMemoryFileSystemStore</c> and
-    /// the overlay factory <c>SystemServicesBuilder.NewOverlay</c> — shared byte-identical by the two seed-site rule
+    /// the overlay factory <c>FileSystemOverlay.NewOverlay</c> — shared byte-identical by the two seed-site rule
     /// test classes (<c>NoLiteralFakeRootAnalyzerTests</c> for DN0035 and <c>NoLiteralCaseModeSeedAnalyzerTests</c> for
     /// DN0036), so this fixture is spelled exactly once instead of hand-copied into each preamble. <c>NewOverlay</c>
     /// forwards its own <c>tempRoot</c>/<c>caseSensitive</c> parameters to the store constructor, exactly as the real
-    /// builder does, so the fixture's own construction seeds from parameters (never a literal) and adds no diagnostic;
+    /// overlay does, so the fixture's own construction seeds from parameters (never a literal) and adds no diagnostic;
     /// the store carries the identity the analyzers pin on when the consuming compilation is named
     /// <c>Denice.TestHelpers</c> (<c>WellKnownType.IsInAssembly</c>). The deliberate post-construction switches
-    /// <c>SetCaseSensitive</c> (on the store) and <c>SimulateCaseSensitivity</c> (on the builder) are the entry points
+    /// <c>SetCaseSensitive</c> (on the store) and <c>SimulateCaseSensitivity</c> (on the overlay) are the entry points
     /// DN0036 must leave alone; the DN0035 preamble prepends this fixture with its own <c>FakeEnvironment</c> stand-in,
-    /// the extra seed site only DN0035 reads.
+    /// the extra seed site only DN0035 reads. The real <c>NewOverlay</c> is private; the stand-in's is public only so a
+    /// consumer body can write the call the rules read, which they match by identity, not by accessibility.
     /// </summary>
     internal const string OverlaySeedHelpers = """
         namespace Denice.TestHelpers
@@ -204,7 +205,7 @@ internal static class SharedAnalyzerSources
                 public void SetCaseSensitive(bool caseSensitive) { }
             }
 
-            public sealed class SystemServicesBuilder
+            public sealed class FileSystemOverlay
             {
                 public static InMemoryFileSystemStore NewOverlay(string tempRoot, bool caseSensitive) =>
                     new InMemoryFileSystemStore(tempRoot, caseSensitive);

@@ -38,7 +38,7 @@ internal static class ServiceType
     /// <returns><see langword="true"/> when the type is a service type.</returns>
     internal static bool Is(INamedTypeSymbol type)
     {
-        return IsServiceInterface(type) || IsServiceClass(type) || IsClock(type);
+        return IsServiceInterface(type) || IsServiceClass(type) || TimeMembers.IsClock(type);
     }
 
     /// <summary>
@@ -152,19 +152,6 @@ internal static class ServiceType
         return type.TypeKind == TypeKind.Interface
             && IsDenice(type.ContainingAssembly)
             && !IsComInterface(type);
-    }
-
-    private static bool IsClock(INamedTypeSymbol type)
-    {
-        for (INamedTypeSymbol? current = type; current is not null; current = current.BaseType)
-        {
-            if (WellKnownType.Is(current, KnownNamespaces.System, "TimeProvider"))
-            {
-                return true;
-            }
-        }
-
-        return false;
     }
 
     private static bool IsComInterface(INamedTypeSymbol type)
