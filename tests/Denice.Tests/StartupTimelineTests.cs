@@ -3,7 +3,9 @@
 using System;
 using System.Collections.Generic;
 using Denice.Abstractions.Contracts;
+using Denice.Composition;
 using Denice.Engine;
+using Denice.TestHelpers;
 using FluentAssertions;
 using Microsoft.Extensions.Time.Testing;
 using Xunit;
@@ -25,6 +27,7 @@ public sealed class StartupTimelineTests
     [Fact]
     public void CreatingItWritesMainAtZero()
     {
+        using TestLayer t = TestLookup.Begin(Unfaked.Production).Use<TimeProvider>(_clock);
         _clock.Advance(TimeSpan.FromMilliseconds(30));
 
         _ = Create();
@@ -35,6 +38,7 @@ public sealed class StartupTimelineTests
     [Fact]
     public void EachMomentIsWrittenOnceWithTheWholeMillisecondsSinceMain()
     {
+        using TestLayer t = TestLookup.Begin(Unfaked.Production).Use<TimeProvider>(_clock);
         IStartupTimeline startup = Create();
 
         _clock.Advance(TimeSpan.FromMilliseconds(412.7));
@@ -57,6 +61,7 @@ public sealed class StartupTimelineTests
     [Fact]
     public void NothingIsWrittenAfterReady()
     {
+        using TestLayer t = TestLookup.Begin(Unfaked.Production).Use<TimeProvider>(_clock);
         IStartupTimeline startup = Create();
         startup.Ready();
 
@@ -71,6 +76,7 @@ public sealed class StartupTimelineTests
     [Fact]
     public void AFailureEndsTheStart()
     {
+        using TestLayer t = TestLookup.Begin(Unfaked.Production).Use<TimeProvider>(_clock);
         IStartupTimeline startup = Create();
         _clock.Advance(TimeSpan.FromSeconds(15));
         startup.Failed();
@@ -83,6 +89,7 @@ public sealed class StartupTimelineTests
     [Fact]
     public void TheBootShowsEndIsWrittenOnceAfterReady()
     {
+        using TestLayer t = TestLookup.Begin(Unfaked.Production).Use<TimeProvider>(_clock);
         IStartupTimeline startup = Create();
         _clock.Advance(TimeSpan.FromMilliseconds(1200));
         startup.Ready();
@@ -98,6 +105,7 @@ public sealed class StartupTimelineTests
     [Fact]
     public void AFailedStartHasNoShowEnd()
     {
+        using TestLayer t = TestLookup.Begin(Unfaked.Production).Use<TimeProvider>(_clock);
         IStartupTimeline startup = Create();
         startup.Failed();
 
@@ -107,14 +115,13 @@ public sealed class StartupTimelineTests
     }
 
     [Fact]
-    public void ItNeedsAClockAndAWriter()
+    public void ItNeedsAWriter()
     {
-        Action noClock = () => StartupTimeline.Create(null!, _zero, _lines.Add);
-        Action noWriter = () => StartupTimeline.Create(_clock, _zero, null!);
+        using TestLayer t = TestLookup.Begin(Unfaked.Production).Use<TimeProvider>(_clock);
+        Action noWriter = () => ServiceLookup.Get<StartupTimelineMaker>()(_zero, null!, static () => { });
 
-        noClock.Should().Throw<ArgumentNullException>().WithParameterName("clock");
         noWriter.Should().Throw<ArgumentNullException>().WithParameterName("write");
     }
 
-    private IStartupTimeline Create() => StartupTimeline.Create(_clock, _zero, _lines.Add);
+    private IStartupTimeline Create() => ServiceLookup.Get<StartupTimelineMaker>()(_zero, _lines.Add, static () => { });
 }

@@ -24,7 +24,7 @@ public sealed class SpeechBridgeTests
     [Fact]
     public async Task Speak_SendsStartAtTheFirstMixedSampleEachWordAtItsOffsetAndEndAfterTheLast()
     {
-        var rig = new Rig();
+        using var rig = new Rig();
         Assert.Null(rig.Speak(1, "alpha bravo"));
         Assert.Equal(24000, rig.Core.SpeechFramesQueued);
         Assert.Empty(rig.Link.TakeDue());
@@ -57,7 +57,7 @@ public sealed class SpeechBridgeTests
     [Fact]
     public async Task Pause_HoldsTheSpeechAndIsSentOnceTheMixIsSilentWithNoWordWhileHeld()
     {
-        var rig = new Rig();
+        using var rig = new Rig();
         _ = rig.Speak(1, "alpha bravo");
         rig.Render(5);
         Assert.Equal(["start", "word"], await rig.Drain(1));
@@ -91,7 +91,7 @@ public sealed class SpeechBridgeTests
     [Fact]
     public async Task Resume_BeforeThePauseWasSent_SendsTheDueWordsThenPauseThenResume()
     {
-        var rig = new Rig();
+        using var rig = new Rig();
         _ = rig.Speak(1, "alpha bravo");
         rig.Render(1);
         rig.Send("pause");
@@ -104,7 +104,7 @@ public sealed class SpeechBridgeTests
     [Fact]
     public async Task Stop_DiscardsTheQueuedSpeechCancelsTheEngineAndFinishesWithNoFurtherEvent()
     {
-        var rig = new Rig();
+        using var rig = new Rig();
         _ = rig.Speak(1, "alpha bravo");
         rig.Render(3);
         _ = await rig.Drain(1);
@@ -127,7 +127,7 @@ public sealed class SpeechBridgeTests
     public async Task Sink_AfterTheUtteranceStopped_QueuesNothing()
     {
         var engine = new ScriptedEngine();
-        var rig = new Rig(engine);
+        using var rig = new Rig(engine);
         _ = rig.Speak(1, "alpha");
         engine.Sink!.OnSamples(new short[1000], MixerCore.SampleRate);
         rig.Send("stop");
@@ -142,7 +142,7 @@ public sealed class SpeechBridgeTests
     public async Task Speak_ConvertsTheEngineRateToTheMixerRateAndScalesWordOffsets()
     {
         var engine = new ScriptedEngine();
-        var rig = new Rig(engine);
+        using var rig = new Rig(engine);
         _ = rig.Speak(1, "one two");
         engine.Sink!.OnWord(0, 0, 3);
         engine.Sink.OnWord(1200, 4, 3);
@@ -164,7 +164,7 @@ public sealed class SpeechBridgeTests
     public async Task Speak_WithNoSamples_SendsStartWordsAndEndAtOnce()
     {
         var engine = new ScriptedEngine();
-        var rig = new Rig(engine);
+        using var rig = new Rig(engine);
         _ = rig.Speak(1, "quiet");
         engine.Sink!.OnWord(9600, 0, 5);
         engine.Sink.OnEnd();
@@ -175,7 +175,7 @@ public sealed class SpeechBridgeTests
     public async Task EngineError_IsSentAsAnErrorEventAndReportedAsAnAudioFailure()
     {
         var engine = new ScriptedEngine();
-        var rig = new Rig(engine);
+        using var rig = new Rig(engine);
         _ = rig.Speak(1, "alpha");
         engine.Sink!.OnSamples(new short[960], MixerCore.SampleRate);
         engine.Sink.OnError("the helper exited");
@@ -191,13 +191,13 @@ public sealed class SpeechBridgeTests
     public async Task EngineError_ThrownBySpeakOrARateChange_FailsTheUtterance()
     {
         var engine = new ScriptedEngine { Throw = new InvalidOperationException("no helper") };
-        var rig = new Rig(engine);
+        using var rig = new Rig(engine);
         _ = rig.Speak(1, "alpha");
         Assert.Equal(["error"], await rig.Drain(1));
         Assert.Equal("Linux page speech failed: no helper", rig.Core.Failure);
 
         var changing = new ScriptedEngine();
-        var second = new Rig(changing);
+        using var second = new Rig(changing);
         _ = second.Speak(1, "alpha");
         changing.Sink!.OnSamples(new short[10], 22050);
         changing.Sink.OnSamples(new short[10], 16000);
@@ -209,10 +209,10 @@ public sealed class SpeechBridgeTests
     public async Task Speak_WhileAnotherUtteranceSounds_StopsIt()
     {
         var engine = new ScriptedEngine();
-        var rig = new Rig(engine);
+        using var rig = new Rig(engine);
         _ = rig.Speak(1, "first");
         engine.Sink!.OnSamples(new short[4800], MixerCore.SampleRate);
-        ISpeechEngineSink first = engine.Sink;
+        SpeechUtterance first = engine.Sink;
         _ = rig.Speak(2, "second");
         Assert.Equal(1, engine.Cancels);
         Assert.Empty(await rig.Drain(1));
@@ -224,7 +224,7 @@ public sealed class SpeechBridgeTests
     [Fact]
     public void Messages_UnknownOperationsAndBadJsonAreRejectedWithoutEffectAndKeepaliveIsIgnored()
     {
-        var rig = new Rig();
+        using var rig = new Rig();
         Assert.Equal("unknown operation dance", (string)JsonNode.Parse(rig.Link.Handle("""{"op":"dance","id":4}""")!)!["error"]!);
         Assert.Equal(4, (int)JsonNode.Parse(rig.Link.Handle("""{"op":"dance","id":4}""")!)!["id"]!);
         Assert.Contains("not JSON", (string)JsonNode.Parse(rig.Link.Handle("{")!)!["error"]!, StringComparison.Ordinal);
@@ -242,7 +242,7 @@ public sealed class SpeechBridgeTests
     [Fact]
     public void Log_WhenTheExtensionCouldNotDeclareItsVoices_ReportsPageSpeechUnavailable()
     {
-        var rig = new Rig();
+        using var rig = new Rig();
         Assert.Null(rig.Link.Handle("""{"op":"log","kind":"declared","details":{"ok":true}}"""));
         Assert.Null(rig.Core.Failure);
         Assert.Null(rig.Link.Handle("""{"op":"log","kind":"declared","details":{"ok":false,"error":"updateVoices is not a function"}}"""));
@@ -252,7 +252,7 @@ public sealed class SpeechBridgeTests
     [Fact]
     public async Task Stop_WhenTheBrowserCloses_EndsTheUtteranceAndRejectsNewSpeech()
     {
-        var rig = new Rig();
+        using var rig = new Rig();
         _ = rig.Speak(1, "alpha bravo");
         rig.Bridge.Stop();
         Assert.Equal(1, rig.Engine.Cancels);
@@ -265,7 +265,7 @@ public sealed class SpeechBridgeTests
     [Fact]
     public void Close_StopsTheUtteranceItsConnectionStartedAndCancelsTheEngine()
     {
-        var rig = new Rig();
+        using var rig = new Rig();
         _ = rig.Speak(1, "alpha bravo");
         rig.Render(3);
         Assert.True(rig.Link.Busy);
@@ -284,12 +284,12 @@ public sealed class SpeechBridgeTests
     [Fact]
     public void Endpoint_IsSpeechWithTheRunsTokenAndOnlyThePinnedExtensionOrigin()
     {
-        var rig = new Rig();
-        IApplicationEndpoint endpoint = rig.Bridge.Endpoint(Rig.Token);
+        using var rig = new Rig();
+        ApplicationEndpoint endpoint = rig.Bridge.Endpoint(Rig.Token);
         Assert.Equal("speech", endpoint.Name);
         Assert.Equal(Rig.Token, endpoint.Token);
         Assert.Equal(["chrome-extension://makgjfheponbbjgfklalblldnihdfoco"], endpoint.AllowedOrigins);
-        JsonNode voices = JsonNode.Parse(rig.Link.Voices())!;
+        JsonNode voices = JsonNode.Parse(SpeechBridge.Link.Voices())!;
         Assert.Equal("voices", (string)voices["type"]!);
         Assert.Equal([(StubSpeechEngine.VoiceName, StubSpeechEngine.VoiceLanguage)], voices["voices"]!.AsArray().Select(voice => ((string)voice!["name"]!, (string)voice["lang"]!)));
     }
@@ -302,7 +302,8 @@ public sealed class SpeechBridgeTests
         var core = new MixerCore();
         using var engine = new StubSpeechEngine();
         var observer = new RecordingSpeechObserver();
-        var bridge = new SpeechBridge(engine, core, clock, observer);
+        using TestLayer layer = TestLookup.Begin(Unfaked.Fail).Use<TimeProvider>(clock).Use(core).Use<ISpeechEngine>(engine).Use<ISpeechBridgeObserver>(observer);
+        var bridge = new SpeechBridge();
         var connection = MemoryConnection.Create(clock);
         Task running = bridge.RunAsync(connection.Connection, CancellationToken.None);
         Assert.Equal("voices", (string)JsonNode.Parse((await connection.NextAsync())!)!["type"]!);
@@ -338,9 +339,9 @@ public sealed class SpeechBridgeTests
     {
         // The bridge's pump steps and the test's polls end at once on a clock that stands still, so no deadline passes on a slow host.
         InstantWaitClock clock = InstantWaitClock.Create();
-        var core = new MixerCore();
         using var engine = new StubSpeechEngine();
-        var bridge = new SpeechBridge(engine, core, clock, null);
+        using TestLayer layer = TestLookup.Begin(Unfaked.Fail).Use<TimeProvider>(clock).Use(new MixerCore()).Use<ISpeechEngine>(engine).Use<ISpeechBridgeObserver>(new NoSpeechBridgeObserver());
+        var bridge = new SpeechBridge();
         var connection = MemoryConnection.Create(clock);
         using var detach = new CancellationTokenSource();
         Task running = bridge.RunAsync(connection.Connection, detach.Token);
@@ -365,20 +366,20 @@ public sealed class SpeechBridgeTests
     /// <summary>A finished message: the utterance and why it is over.</summary>
     private sealed record Finished(int Utterance, string Reason);
 
-    /// <summary>A scripted engine: it keeps the sink so the test delivers the output itself, or throws from Speak.</summary>
+    /// <summary>A scripted engine: it keeps the utterance so the test delivers the output itself, or throws from Speak.</summary>
     private sealed class ScriptedEngine : ISpeechEngine
     {
         public IReadOnlyList<SpeechVoice> Voices { get; } = [new SpeechVoice("Scripted", "en-GB")];
 
-        internal ISpeechEngineSink? Sink { get; private set; }
+        internal SpeechUtterance? Sink { get; private set; }
 
         internal Exception? Throw { get; init; }
 
         internal int Cancels { get; private set; }
 
-        public void Speak(SpeechRequest request, ISpeechEngineSink sink)
+        public void Speak(SpeechRequest request, SpeechUtterance utterance)
         {
-            Sink = sink;
+            Sink = utterance;
             if (Throw is not null)
             {
                 throw Throw;
@@ -392,17 +393,21 @@ public sealed class SpeechBridgeTests
         }
     }
 
-    /// <summary>The mixer core, its fake output and clock, the engine, the bridge, one connection's link and the observer.</summary>
-    private sealed class Rig
+    /// <summary>
+    /// The mixer core, its fake output and clock, the engine, the bridge, one connection's link and the observer. It begins
+    /// the test's layer, which gives the bridge its mixer, clock, engine and observer, and ends it when disposed.
+    /// </summary>
+    private sealed class Rig : IDisposable
     {
         internal const string Token = "0123456789abcdef0123456789abcdef";
 
         private readonly float[] _right = new float[CycleFrames];
+        private readonly TestLayer _layer;
 
         internal Rig(ISpeechEngine? engine = null)
         {
             EngineUnderTest = engine ?? Engine;
-            Bridge = new SpeechBridge(EngineUnderTest, Core, Clock, Observer);
+            _layer = TestLookup.Begin(Unfaked.Fail).Use<TimeProvider>(Clock).Use(Core).Use(EngineUnderTest).Use<ISpeechBridgeObserver>(Observer);
             Link = Bridge.Open();
         }
 
@@ -416,7 +421,7 @@ public sealed class SpeechBridgeTests
 
         internal RecordingSpeechObserver Observer { get; } = new();
 
-        internal SpeechBridge Bridge { get; }
+        internal SpeechBridge Bridge { get; } = new();
 
         internal SpeechBridge.Link Link { get; }
 
@@ -425,6 +430,12 @@ public sealed class SpeechBridgeTests
         internal double Now => Clock.GetTimestamp() * (1000.0 / Clock.TimestampFrequency);
 
         internal Finished? LastFinished { get; private set; }
+
+        public void Dispose()
+        {
+            _layer.Dispose();
+            Engine.Dispose();
+        }
 
         internal string? Speak(int id, string text) =>
             Link.Handle(new JsonObject { ["op"] = "speak", ["id"] = id, ["utterance"] = text, ["options"] = new JsonObject { ["voiceName"] = "DENICE Stub", ["lang"] = "en-US", ["rate"] = 1.5, ["pitch"] = 0.5, ["volume"] = 0.25 } }.ToJsonString());

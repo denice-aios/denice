@@ -35,7 +35,7 @@ public sealed class BrowserGraphicsCheckTests
         _model = model;
         _probe.Facts = new MetalRendererFacts(gpu, true, true);
 
-        Action check = Check().EnsureSupported;
+        Action check = Check;
 
         check.Should().NotThrow();
         _probe.Reads.Should().Be(1);
@@ -54,7 +54,7 @@ public sealed class BrowserGraphicsCheckTests
         _model = model;
         _probe.Facts = new MetalRendererFacts("Apple Paravirtualized Graphics Device", true, true);
 
-        Action check = Check().EnsureSupported;
+        Action check = Check;
 
         check.Should().Throw<PlatformNotSupportedException>().WithMessage(
             $"This Mac's graphics ({model}, Apple Paravirtualized Graphics Device) cannot run Denice's browser: Chromium's Metal renderer does not run on {family} models older than {minimum}.");
@@ -66,7 +66,7 @@ public sealed class BrowserGraphicsCheckTests
         _model = "Macmini6,2";
         _probe.Facts = new MetalRendererFacts(null, false, false);
 
-        Action check = Check().EnsureSupported;
+        Action check = Check;
 
         check.Should().Throw<PlatformNotSupportedException>().WithMessage("This Mac's graphics (Macmini6,2, no Metal GPU) cannot run Denice's browser: Chromium's Metal renderer does not run on Macmini models older than Macmini8,1.");
     }
@@ -77,7 +77,7 @@ public sealed class BrowserGraphicsCheckTests
         _model = "Macmini8,1";
         _probe.Facts = new MetalRendererFacts(null, false, false);
 
-        Action check = Check().EnsureSupported;
+        Action check = Check;
 
         check.Should().Throw<PlatformNotSupportedException>().WithMessage("This Mac's graphics (Macmini8,1, no Metal GPU) cannot run Denice's browser: Chromium requires Metal on a Mac2-family GPU, and this Mac has no Metal GPU.");
     }
@@ -88,7 +88,7 @@ public sealed class BrowserGraphicsCheckTests
         _model = "MacPro6,1";
         _probe.Facts = new MetalRendererFacts("AMD FirePro D300", true, false);
 
-        Action check = Check().EnsureSupported;
+        Action check = Check;
 
         check.Should().Throw<PlatformNotSupportedException>().WithMessage("This Mac's graphics (MacPro6,1, AMD FirePro D300) cannot run Denice's browser: Chromium requires Metal on a Mac2-family GPU, and this GPU is not in the Mac2 family.");
     }
@@ -99,16 +99,16 @@ public sealed class BrowserGraphicsCheckTests
         _model = null;
         _probe.Facts = new MetalRendererFacts("Unknown GPU", true, false);
 
-        Action check = Check().EnsureSupported;
+        Action check = Check;
 
         check.Should().Throw<PlatformNotSupportedException>().WithMessage("This Mac's graphics (unknown model, Unknown GPU) cannot run Denice's browser: Chromium requires Metal on a Mac2-family GPU*");
     }
 
-    // The machine model arrives through the platform's system information, built over the fake by SystemServicesBuilder.
-    private BrowserGraphicsCheck Check()
+    // The machine model arrives through the platform's system information and the GPU through the Metal probe, both
+    // registered on the check's own layer.
+    private void Check()
     {
-        SystemServicesBuilder builder = SystemServicesBuilder.Fake();
-        builder.OnPlatform().With(FakePlatformSystem.Create(_model));
-        return new BrowserGraphicsCheck(builder.Build().Platform.System, _probe);
+        using TestLayer layer = TestLookup.Begin(Unfaked.Fail).Use(FakePlatformSystem.Create(_model)).Use<IMetalRendererProbe>(_probe);
+        BrowserGraphicsCheck.EnsureSupported();
     }
 }

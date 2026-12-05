@@ -1,6 +1,8 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using Denice.Scripting;
+using Denice.Scripting.Values;
+using Denice.TestHelpers;
 using Denice.Yaml;
 using FluentAssertions;
 using Microsoft.Extensions.Time.Testing;
@@ -15,10 +17,7 @@ namespace Denice.Tests;
 /// </summary>
 public sealed class ScriptValidatorTests
 {
-    private readonly ScriptEngine _engine = ScriptEngine.Create(
-        TestDiagnosticsDisplay.Showing(new ScriptRunLog()),
-        new TestScriptFacts(),
-        new FakeTimeProvider());
+    private readonly ScriptEngine _engine = ScriptEngine.Create();
 
     public static TheoryData<string, ScriptGate, string> ThePagesBrokenScripts() => new()
     {
@@ -126,6 +125,7 @@ public sealed class ScriptValidatorTests
     [MemberData(nameof(ThePagesBrokenScripts))]
     public void Load_ThePagesBrokenScripts_FailTheirGate_WithThePagesMessage(string script, ScriptGate gate, string message)
     {
+        using TestLayer t = Layer();
         ScriptException error = Refusal(script);
 
         error.Gate.Should().Be(gate);
@@ -135,12 +135,14 @@ public sealed class ScriptValidatorTests
     [Fact]
     public void Load_YourScript_PassesAllFourGates()
     {
+        using TestLayer t = Layer();
         _engine.Load(TestScripts.YourScript).Should().NotBeNull();
     }
 
     [Fact]
     public void Load_TheSwitchAndLoopShapes_PassAllFourGates()
     {
+        using TestLayer t = Layer();
         string script = TestScripts.Script(
             "- switch:",
             "    on: { fact: os.type }",
@@ -166,6 +168,7 @@ public sealed class ScriptValidatorTests
     [MemberData(nameof(ShapeRefusals))]
     public void Load_RefusesAtShape_NamingTheLine(string script, string message)
     {
+        using TestLayer t = Layer();
         ScriptException error = Refusal(script);
 
         error.Gate.Should().Be(ScriptGate.Shape);
@@ -176,6 +179,7 @@ public sealed class ScriptValidatorTests
     [MemberData(nameof(MeaningRefusals))]
     public void Load_RefusesAtMeaning_NamingTheLine(string script, string message)
     {
+        using TestLayer t = Layer();
         ScriptException error = Refusal(script);
 
         error.Gate.Should().Be(ScriptGate.Meaning);
@@ -185,6 +189,7 @@ public sealed class ScriptValidatorTests
     [Fact]
     public void Load_AQuotedWord_IsTheParametersWordJustTheSame()
     {
+        using TestLayer t = Layer();
         _engine.Load(TestScripts.Script("- call: { action: diagnostics.show, with: { card: 'os' } }", "- end:")).Should().NotBeNull();
     }
 
@@ -192,6 +197,7 @@ public sealed class ScriptValidatorTests
     [MemberData(nameof(RulesRefusals))]
     public void Load_RefusesAtRules_NamingTheLine(string script, string message)
     {
+        using TestLayer t = Layer();
         ScriptException error = Refusal(script);
 
         error.Gate.Should().Be(ScriptGate.Rules);
@@ -201,6 +207,7 @@ public sealed class ScriptValidatorTests
     [Fact]
     public void Load_TextThatIsNotStrictYaml_FailsAtReading_WithTheReadersErrorInside()
     {
+        using TestLayer t = Layer();
         ScriptException error = Refusal(TestScripts.Script("- end: &anchor"));
 
         error.Gate.Should().Be(ScriptGate.Reading);
@@ -211,6 +218,7 @@ public sealed class ScriptValidatorTests
     [Fact]
     public void ScriptException_KeepsTheLine_AndHasTheStandardConstructors()
     {
+        using TestLayer t = Layer();
         var inner = new InvalidOperationException("inner");
 
         Refusal(TestScripts.Script("- jump:")).Line.Should().Be(3);
@@ -218,6 +226,13 @@ public sealed class ScriptValidatorTests
         new ScriptException("plain").Message.Should().Be("plain");
         new ScriptException("wrapped", inner).InnerException.Should().BeSameAs(inner);
     }
+
+    // The layer a load's services come from: the display, the test's facts and the clock; nothing else.
+    private static TestLayer Layer() =>
+        TestLookup.Begin(Unfaked.Fail)
+            .Use(TestDiagnosticsDisplay.Showing(new ScriptRunLog()))
+            .Use<IScriptFacts>(new TestScriptFacts())
+            .Use<TimeProvider>(new FakeTimeProvider());
 
     private ScriptException Refusal(string script)
     {

@@ -6,6 +6,7 @@ using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 using Denice.Abstractions.Contracts;
+using Denice.Composition;
 using Denice.TestHelpers;
 using FluentAssertions;
 using Xunit;
@@ -28,10 +29,10 @@ public sealed class DiagnosticsCliTests
     public async Task AScriptThatFailsAGate_NamesTheFileAndLine_AndNeverOpensTheDesktop()
     {
         bool opened = false;
-        Launch launch = Prepare((_, _) => opened = true);
+        using Launch launch = Prepare((_, _) => opened = true);
         string path = launch.Write("broken.yaml", "language: denice-script/1\nrun:\n  - call:\n      action: diagnostics.show\n      with: { card: os }\n");
 
-        int exit = await launch.RunAsync("gui", "--record", "out.mp4", "--diagnostics-script", path);
+        int exit = await Launch.RunAsync("gui", "--record", "out.mp4", "--diagnostics-script", path);
 
         exit.Should().Be(1);
         launch.Console.Error.Should().Contain($"DENICE diagnostics script {path}: Line ");
@@ -43,10 +44,10 @@ public sealed class DiagnosticsCliTests
     public async Task AMissingScript_IsNamedOnStandardError_AndNeverOpensTheDesktop()
     {
         bool opened = false;
-        Launch launch = Prepare((_, _) => opened = true);
+        using Launch launch = Prepare((_, _) => opened = true);
         string path = Path.Combine(launch.Home, "missing.yaml");
 
-        int exit = await launch.RunAsync("gui", "--diagnostics-script", path);
+        int exit = await Launch.RunAsync("gui", "--diagnostics-script", path);
 
         exit.Should().Be(1);
         launch.Console.Error.Should().Contain($"DENICE diagnostics script {path}: ");
@@ -56,10 +57,10 @@ public sealed class DiagnosticsCliTests
     [Fact]
     public async Task ARelativePath_IsReadFromTheCurrentDirectory_AndTheRunWaitsForTheBootShow()
     {
-        Launch launch = Prepare(null);
+        using Launch launch = Prepare(null);
         _ = launch.Write("show.yaml", YourScript);
 
-        int exit = await launch.RunAsync("gui", "--record", "out.mp4", "--diagnostics-script", "show.yaml");
+        int exit = await Launch.RunAsync("gui", "--record", "out.mp4", "--diagnostics-script", "show.yaml");
 
         exit.Should().Be(1, "the boot show never finished, so the run never started");
         launch.Console.Error.Should().NotContain("DENICE diagnostics script", "the relative path was read and loaded");
@@ -69,10 +70,10 @@ public sealed class DiagnosticsCliTests
     [Fact]
     public async Task ARunStartedByTheBootShow_IsStoppedWhenTheDesktopCloses_AndTheExitIsNonzero()
     {
-        Launch launch = Prepare((startup, _) => startup.ShowFinished());
+        using Launch launch = Prepare((startup, _) => startup.ShowFinished());
         string path = launch.Write("show.yaml", YourScript);
 
-        int exit = await launch.RunAsync("gui", "--diagnostics-script", path);
+        int exit = await Launch.RunAsync("gui", "--diagnostics-script", path);
 
         exit.Should().Be(1, "no screen opened Diagnostics before the desktop closed");
         launch.Console.Output.Should().Contain("startup event=show-finished ms=");
@@ -83,7 +84,7 @@ public sealed class DiagnosticsCliTests
     public async Task ARecordedRunWhoseFactsCannotBeRead_StopsTheRecording_AndReportsTheRunFailed()
     {
         bool endRequested = false;
-        Launch launch = Prepare(
+        using Launch launch = Prepare(
             (startup, control) =>
             {
                 startup.ShowFinished();
@@ -92,7 +93,7 @@ public sealed class DiagnosticsCliTests
             unreadableFacts: true);
         string path = launch.Write("show.yaml", YourScript);
 
-        int exit = await launch.RunAsync("gui", "--record", "out.mp4", "--diagnostics-script", path);
+        int exit = await Launch.RunAsync("gui", "--record", "out.mp4", "--diagnostics-script", path);
 
         exit.Should().Be(1, "the run failed");
         endRequested.Should().BeTrue("a run that fails still stops its recording, which ends the recorded desktop run");
@@ -104,9 +105,9 @@ public sealed class DiagnosticsCliTests
     [Fact]
     public async Task WithoutAScript_TheDesktopRunsAsBefore()
     {
-        Launch launch = Prepare((startup, _) => startup.ShowFinished());
+        using Launch launch = Prepare((startup, _) => startup.ShowFinished());
 
-        int exit = await launch.RunAsync("gui", "--duration", "1");
+        int exit = await Launch.RunAsync("gui", "--duration", "1");
 
         exit.Should().Be(0, launch.Console.Error);
         launch.Console.Output.Should().NotContain("diagnostics run");
@@ -115,32 +116,35 @@ public sealed class DiagnosticsCliTests
     private static Launch Prepare(Action<IStartupTimeline, IRunControl>? during, bool unreadableFacts = false)
     {
         var console = new RecordingConsole();
-        SystemServicesBuilder builder = SystemServicesBuilder.Real().SimulateFileSystem();
-        string home = builder.Build().FileSystem.GetDirectoryWriter().CreateTempSubdirectory("denice-diagnostics-cli-");
-        builder.With(FakeEnvironment.Create(
+        TestLayer t = TestLookup.Begin(Unfaked.Production);
+        t.SimulateFileSystem();
+        string home = ServiceLookup.Get<IDirectoryWriter>().CreateTempSubdirectory("denice-diagnostics-cli-");
+        t.Use(FakeEnvironment.Create(
             home: home,
             currentDirectory: home,
             variables: new Dictionary<string, string>(StringComparer.Ordinal) { ["LOCALAPPDATA"] = home }));
-        builder.With(console.Console);
-        builder.OnPlatform().With(FakeDesktop.Create(0, null, during: during));
+        t.Use(console.Console);
+        t.Use(FakeDesktop.Create(0, null, during: during));
         if (unreadableFacts)
         {
-            builder.With(UnreadableMachineFacts.Create(UnreadableFacts));
+            t.Use(UnreadableMachineFacts.Create(UnreadableFacts));
         }
 
-        return new Launch(builder.Build(), console, home);
+        return new Launch(t, console, home);
     }
 
-    /// <summary>One launch's services, console and home folder (also its current directory).</summary>
-    private sealed record Launch(ISystemServices Services, RecordingConsole Console, string Home)
+    /// <summary>One launch's test layer, console and home folder (also its current directory); disposing it ends the layer.</summary>
+    private sealed record Launch(TestLayer Layer, RecordingConsole Console, string Home) : IDisposable
     {
+        public void Dispose() => Layer.Dispose();
+
         internal string Write(string name, string text)
         {
             string path = Path.Combine(Home, name);
-            Services.FileSystem.GetFileWriter().WriteAllText(path, text);
+            ServiceLookup.Get<IFileWriter>().WriteAllText(path, text);
             return path;
         }
 
-        internal Task<int> RunAsync(params string[] arguments) => new Program(arguments).Run(Services);
+        internal static Task<int> RunAsync(params string[] arguments) => new Program(arguments).Run();
     }
 }

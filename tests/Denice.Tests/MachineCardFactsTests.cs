@@ -3,8 +3,10 @@
 using System.Runtime.InteropServices;
 using System.Text.Json.Nodes;
 using Denice.Abstractions.Contracts;
+using Denice.Composition;
 using Denice.Engine.Diagnostics;
 using Denice.Engine.Messages;
+using Denice.TestHelpers;
 using FluentAssertions;
 using Microsoft.Extensions.Time.Testing;
 using Xunit;
@@ -111,11 +113,17 @@ public sealed class MachineCardFactsTests
     [Fact]
     public async Task TheDisplayPortShowsTheCardOnTheDiagnosticsScreen()
     {
-        ScreenChannel channel = ScreenChannel.Create(new FakeTimeProvider(), Token, null);
+        // The display port is shared in production, so the test opens a fresh one of its own on its layer.
+        using TestLayer t = TestLookup.Begin(Unfaked.Production)
+            .Use<TimeProvider>(new FakeTimeProvider())
+            .Shared(_ => new DiagnosticsDisplay())
+            .Shared<IDiagnosticsDisplay>(l => l.Get<DiagnosticsDisplay>());
+        ScreenChannel channel = ScreenChannel.Create(Token, null);
         var screen = DiagnosticsScreen.Create(channel);
-        IDiagnosticsDisplay display = DiagnosticsDisplay.Create(screen);
+        screen.AttachDisplay();
+        IDiagnosticsDisplay display = ServiceLookup.Get<IDiagnosticsDisplay>();
         var page = new MemoryConnection();
-        Task run = channel.Endpoint.RunAsync(page.Connection, CancellationToken.None);
+        Task run = channel.Endpoint().Run(page.Connection, CancellationToken.None);
         _ = await page.NextAsync();
         screen.ShowFacts(MachineCardFacts.Read(Os(OperatingSystemType.MacOS, "macOS", "Tahoe", "26.6.2", "25G83", "25.6.0"), Cpu()));
         _ = await page.NextAsync();

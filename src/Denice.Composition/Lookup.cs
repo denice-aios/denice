@@ -20,20 +20,28 @@ internal sealed class Lookup : Resolver
     private readonly AsyncLocal<Layer?> test = new();
     private int started;
     private Layer? production;
+    private Layer? wholeProcess;
     private bool testing;
 
     /// <summary>
-    /// Gets the layer a request starts at: the test layer this flow of work is in, or production.
+    /// Gets the layer a request starts at: the test layer this flow of work is in, else the test layer for the whole
+    /// process (which threads the operating system starts see), else production.
     /// </summary>
     private Layer Current
     {
         get
         {
-            Layer? layer = Volatile.Read(ref testing) ? test.Value ?? Volatile.Read(ref production) : Volatile.Read(ref production);
+            Layer? layer = Volatile.Read(ref testing) ? TestOrProduction : Volatile.Read(ref production);
             return layer ?? throw new InvalidOperationException(
                 "ServiceLookup.Start has not completed: call it once at the composition point before getting a service.");
         }
     }
+
+    /// <summary>
+    /// Gets the test layer this flow of work is in, else the one for the whole process, else production; null before
+    /// production starts.
+    /// </summary>
+    private Layer? TestOrProduction => test.Value ?? Volatile.Read(ref wholeProcess) ?? Volatile.Read(ref production);
 
     /// <summary>
     /// Starts production: runs <paramref name="register"/>, locks production, and builds every registration once.
@@ -106,18 +114,30 @@ internal sealed class Lookup : Resolver
     /// </exception>
     internal Layer Begin(bool fallsThrough)
     {
-        if (Volatile.Read(ref started) == StartedByTheApp)
-        {
-            throw new InvalidOperationException("A test layer cannot begin in a process the app started.");
-        }
-
-        Layer below = test.Value ?? Volatile.Read(ref production) ?? (fallsThrough
-            ? throw new InvalidOperationException("Production has not started for tests, so there is nothing to fall through to.")
-            : new Layer());
-        var layer = new Layer(below, fallsThrough);
-        Volatile.Write(ref testing, true);
+        Layer layer = NewTestLayer(TestOrProduction, fallsThrough);
         test.Value = layer;
         return layer;
+    }
+
+    /// <summary>
+    /// Begins a test layer for the whole process: current for every flow of work that is in no test layer of its own,
+    /// threads the operating system starts included (a native audio or render thread carries no flow of work). One at a
+    /// time; for a test process that runs one scenario, such as a fixture child process.
+    /// </summary>
+    /// <param name="fallsThrough">
+    /// Whether a service the test does not register is answered by production; when false, asking for one fails by name.
+    /// </param>
+    /// <returns>The test layer.</returns>
+    /// <exception cref="InvalidOperationException">
+    /// The app's own <see cref="Start"/> ran in this process, a test layer for the whole process is already current, or
+    /// a test that falls through began before production started.
+    /// </exception>
+    internal Layer BeginForProcess(bool fallsThrough)
+    {
+        Layer layer = NewTestLayer(Volatile.Read(ref production), fallsThrough);
+        return Interlocked.CompareExchange(ref wholeProcess, layer, null) is null
+            ? layer
+            : throw new InvalidOperationException("A test layer for the whole process is already current; end it first.");
     }
 
     /// <summary>
@@ -135,6 +155,7 @@ internal sealed class Lookup : Resolver
             test.Value = layer.Below is { Depth: > 0 } below ? below : null;
         }
 
+        _ = Interlocked.CompareExchange(ref wholeProcess, null, layer);
         layer.End();
     }
 
@@ -218,5 +239,26 @@ internal sealed class Lookup : Resolver
         {
             throw new ServiceRegistrationException(problems, causes.Count == 0 ? null : new AggregateException(causes));
         }
+    }
+
+    /// <summary>
+    /// Makes a test layer on top of <paramref name="below"/>, after checking a test layer may begin here.
+    /// </summary>
+    /// <param name="below">The layer below, or null when production has not started.</param>
+    /// <param name="fallsThrough">Whether a type the layer does not register is answered from below.</param>
+    /// <returns>The test layer.</returns>
+    private Layer NewTestLayer(Layer? below, bool fallsThrough)
+    {
+        if (Volatile.Read(ref started) == StartedByTheApp)
+        {
+            throw new InvalidOperationException("A test layer cannot begin in a process the app started.");
+        }
+
+        Layer under = below ?? (fallsThrough
+            ? throw new InvalidOperationException("Production has not started for tests, so there is nothing to fall through to.")
+            : new Layer());
+        var layer = new Layer(under, fallsThrough);
+        Volatile.Write(ref testing, true);
+        return layer;
     }
 }

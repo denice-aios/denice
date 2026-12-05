@@ -4,6 +4,7 @@ using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Text;
 using Denice.Abstractions.Contracts;
+using Denice.Composition;
 using Denice.Desktop.Audio;
 using Denice.Desktop.Browser;
 using Xunit;
@@ -118,12 +119,10 @@ internal static class BrowserAudioScenario
     /// <c>audio-packets.csv</c> (each packet's index, presentation time, frames, left-channel peak and the mixer's speech
     /// position when it arrived) and <c>audio-left.f32</c> (the left channel, 48 kHz mono 32-bit float, little-endian).
     /// </summary>
-    /// <param name="services">The real system services, which write the evidence files.</param>
     /// <param name="log">What the browser's audio sink received.</param>
     /// <param name="directory">The fixture's artifact directory.</param>
-    internal static void WriteEvidence(ISystemServices services, SinkLog log, string directory)
+    internal static void WriteEvidence(SinkLog log, string directory)
     {
-        ArgumentNullException.ThrowIfNull(services);
         ArgumentNullException.ThrowIfNull(log);
         var csv = new StringBuilder("packet,pts_ms,frames,peak,speech_frames\n");
         using var samples = new MemoryStream();
@@ -135,7 +134,7 @@ internal static class BrowserAudioScenario
             samples.Write(MemoryMarshal.AsBytes(packet.AsSpan()));
         }
 
-        IFileWriter files = services.FileSystem.GetFileWriter();
+        IFileWriter files = ServiceLookup.Get<IFileWriter>();
         files.WriteAllBytesAsync(Path.Combine(directory, "audio-packets.csv"), Encoding.UTF8.GetBytes(csv.ToString()), CancellationToken.None).GetAwaiter().GetResult();
         files.WriteAllBytesAsync(Path.Combine(directory, "audio-left.f32"), samples.ToArray(), CancellationToken.None).GetAwaiter().GetResult();
     }

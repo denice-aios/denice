@@ -2,6 +2,7 @@
 
 using System.Runtime.InteropServices;
 using Denice.Abstractions.Contracts;
+using Denice.Composition;
 using Denice.TestHelpers;
 using FluentAssertions;
 using Xunit;
@@ -12,19 +13,18 @@ namespace Denice.CrossPlatform.Tests;
 /// The macOS card-fact reads on the real Mac of each macOS leg (osx-arm64 and osx-x64): every sysctl read gives a value
 /// or a named Unknown and never throws; the machine's own architecture is arm64 or x64; an Arm Mac counts its performance
 /// and efficiency cores (they add up to its physical cores); an Intel Mac, which has no <c>hw.optional.arm64</c>, takes the formula's
-/// "otherwise" row (x64) and has one kind of core.
+/// "otherwise" row (x64) and has one kind of core. Each test reads them on its own layer over production.
 /// </summary>
 public sealed class MacSystemFactsTests
 {
-    private readonly ISystemServices _services = SystemServicesBuilder.Real().Build();
+    private static IPlatformSystem System => ServiceLookup.Get<IPlatformSystem>();
 
-    private IPlatformSystem System => _services.Platform.System;
-
-    private IMachineFacts Facts => _services.MachineFacts;
+    private static IMachineFacts Facts => ServiceLookup.Get<IMachineFacts>();
 
     [Fact]
     public void TheOperatingSystemReads_AreTheMacs()
     {
+        using TestLayer layer = TestLookup.Begin(Unfaked.Production);
         OperatingSystemReading reading = System.ReadOperatingSystem();
 
         reading.Type.Should().Be(OperatingSystemType.MacOS);
@@ -37,12 +37,16 @@ public sealed class MacSystemFactsTests
     }
 
     [Fact]
-    public void TheMacsRelease_IsInTheReleaseNameTable() =>
+    public void TheMacsRelease_IsInTheReleaseNameTable()
+    {
+        using TestLayer layer = TestLookup.Begin(Unfaked.Production);
         Facts.OperatingSystem.ReleaseName.State.Should().Be(MachineFactState.Known, Facts.OperatingSystem.ReleaseName.Reason);
+    }
 
     [Fact]
     public void TheProcessorReads_GiveAValueOrANamedUnknown()
     {
+        using TestLayer layer = TestLookup.Begin(Unfaked.Production);
         ProcessorReading reading = System.ReadProcessor();
 
         reading.Brand.State.Should().Be(MachineFactState.Known, reading.Brand.Reason);
@@ -58,6 +62,7 @@ public sealed class MacSystemFactsTests
     [Fact]
     public void TheMachineArchitecture_IsArm64OrX64_AndAnArm64ProcessRunsOnArm64()
     {
+        using TestLayer layer = TestLookup.Begin(Unfaked.Production);
         Architecture machine = Facts.Processor.MachineArchitecture.Value;
 
         machine.Should().BeOneOf(Architecture.Arm64, Architecture.X64);
@@ -70,6 +75,7 @@ public sealed class MacSystemFactsTests
     [Fact]
     public void AnArmMac_CountsItsKindsOfCore_AndAnIntelMac_HasOneKind()
     {
+        using TestLayer layer = TestLookup.Begin(Unfaked.Production);
         ProcessorFacts processor = Facts.Processor;
 
         if (processor.MachineArchitecture.Value == Architecture.Arm64)

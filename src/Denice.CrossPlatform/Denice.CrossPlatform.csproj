@@ -15,7 +15,7 @@
     <ProjectReference Include="../Denice.Abstractions/Denice.Abstractions.csproj" />
   </ItemGroup>
 
-  <!-- The owned adapters and the one CrossPlatformAdapters factory stay internal with private constructors (Wall 1).
+  <!-- The owned adapters and the one CrossPlatformAdapters factory stay internal (Wall 1), each made only in a Register method (DN0045).
        Denice.Engine reaches the one factory through this grant, and only from SystemServices.Create() (DN0023);
        the grant moved here from Denice.Boundaries with the container itself. The three per-OS implementation
        assemblies reach it too, so each PlatformServices.Create() wires the same owned adapters

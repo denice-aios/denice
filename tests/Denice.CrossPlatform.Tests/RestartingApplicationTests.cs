@@ -2,6 +2,7 @@
 
 using System.Net;
 using Denice.Abstractions.Contracts;
+using Denice.Composition;
 using Denice.CrossPlatform.Linux.Browser;
 using Denice.Desktop.Audio;
 using Denice.TestHelpers;
@@ -15,22 +16,24 @@ public sealed class RestartingApplicationTests
     [Fact]
     public async Task Restart_ServesTheAttachedEndpointAgainOnANewPortAtALaterRevision()
     {
-        ISystemServices services = SystemServicesBuilder.Real().Build();
-        var application = RestartingApplication.Create(services.Clock);
-        IApplicationSession session = application.Session;
+        using TestLayer layer = TestLookup.Begin(Unfaked.Production);
         using var engine = new StubSpeechEngine();
-        var bridge = new SpeechBridge(engine, new MixerCore(), services.Clock, null);
+        layer.Use(new MixerCore()).Use<ISpeechEngine>(engine);
+        TimeProvider clock = ServiceLookup.Get<TimeProvider>();
+        var application = RestartingApplication.Create();
+        IApplicationSession session = application.Session;
+        var bridge = new SpeechBridge();
         using var http = new HttpClient();
         try
         {
             session.Start();
             using IDisposable attached = session.Attach(bridge.Endpoint("0123456789abcdef0123456789abcdef"));
-            Uri first = await ReadyAsync(session, services.Clock, null);
+            Uri first = await ReadyAsync(session, clock, null);
             long revision = session.State.Revision;
             Assert.Equal("0123456789abcdef0123456789abcdef", await http.GetStringAsync(new Uri(first, "/platform/speech/token")));
 
-            await application.Restart().WaitAsync(TimeSpan.FromSeconds(15), services.Clock);
-            Uri second = await ReadyAsync(session, services.Clock, first);
+            await application.Restart().WaitAsync(TimeSpan.FromSeconds(15), clock);
+            Uri second = await ReadyAsync(session, clock, first);
             Assert.NotEqual(first.Port, second.Port);
             Assert.True(session.State.Revision > revision);
             Assert.Equal("0123456789abcdef0123456789abcdef", await http.GetStringAsync(new Uri(second, "/platform/speech/token")));

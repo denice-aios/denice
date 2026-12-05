@@ -2,6 +2,7 @@
 
 using System.Text.RegularExpressions;
 using Denice.Abstractions.Contracts;
+using Denice.Composition;
 using Denice.TestHelpers;
 using Denice.Updates;
 using FluentAssertions;
@@ -26,18 +27,18 @@ public sealed partial class DeniceSigningCertificatesTests
     [Fact]
     public void Sha256Fingerprints_AreAcceptedByTheRealCodeSignatureCheck()
     {
-        ISystemServices services = SystemServicesBuilder.Real().Build();
-        string directory = services.FileSystem.GetDirectoryWriter().CreateTempSubdirectory("denice-pins-");
+        using TestLayer t = TestLookup.Begin(Unfaked.Production);
+        string directory = ServiceLookup.Get<IDirectoryWriter>().CreateTempSubdirectory("denice-pins-");
         try
         {
-            CodeSignatureCheck check = services.Platform.FileSystem.CheckCodeSignature(
+            CodeSignatureCheck check = ServiceLookup.Get<IPlatformFileSystem>().CheckCodeSignature(
                 Path.Combine(directory, "missing"), DeniceSigningCertificates.Sha256Fingerprints);
 
             check.Status.Should().NotBe(CodeSignatureStatus.Valid, "a missing file is never signed by Denice");
         }
         finally
         {
-            services.FileSystem.GetDirectoryWriter().DeleteDirectory(directory, recursive: true);
+            ServiceLookup.Get<IDirectoryWriter>().DeleteDirectory(directory, recursive: true);
         }
     }
 

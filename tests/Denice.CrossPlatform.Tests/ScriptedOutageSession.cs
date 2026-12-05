@@ -71,5 +71,5 @@ public sealed class ScriptedOutageSession : IApplicationSession
     public void RequestStop() => stopped.TrySetResult();
 
     /// <inheritdoc />
-    public IDisposable Attach(IApplicationEndpoint endpoint) => Denice.TestHelpers.FixedApplicationSession.Unserved(endpoint);
+    public IDisposable Attach(ApplicationEndpoint endpoint) => Denice.TestHelpers.FixedApplicationSession.Unserved(endpoint);
 }
