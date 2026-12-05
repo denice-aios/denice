@@ -63,7 +63,7 @@ internal sealed class FakeVideoEncoder : IVideoEncoder
     /// <summary>Gets an event set once the encoder is closed.</summary>
     internal ManualResetEventSlim Closed { get; } = new();
 
-    /// <summary>Gets or sets the log the encoder's start is written to, in order with the run's other events.</summary>
+    /// <summary>Gets or sets the log the encoder's start and finalization are written to, in order with the run's other events.</summary>
     internal List<string> Events { get; set; } = [];
 
     /// <summary>Gets the size the encoder was last started at.</summary>
@@ -144,6 +144,7 @@ internal sealed class FakeVideoEncoder : IVideoEncoder
     /// <inheritdoc />
     public bool FinishWriting()
     {
+        Events.Add("encoder finish");
         FinishThread = Thread.CurrentThread;
         FinishedOnThePool = Thread.CurrentThread.IsThreadPoolThread;
         FinishEntered.Set();

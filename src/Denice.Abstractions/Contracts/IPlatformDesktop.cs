@@ -17,7 +17,11 @@ public interface IPlatformDesktop
     /// <summary>Gets the measured rendering and recording timings for the latest run.</summary>
     string LastFrameStatistics { get; }
 
-    /// <summary>Runs the desktop on the calling application main thread until its window closes or code ends it.</summary>
+    /// <summary>
+    /// Runs the desktop on the calling application main thread until its window closes or code ends it, then closes the
+    /// browser and finishes the recording. The browser engine is still up: call <see cref="Shutdown"/> once the run's results
+    /// are written, also when this throws.
+    /// </summary>
     /// <param name="application">The supervised application server; the desktop shows its startup page, then follows its state.</param>
     /// <param name="startup">The start's timeline: the run records its first frame, ready, a fallback and a failure.</param>
     /// <param name="recordingPath">The optional MP4 destination, which must not already exist.</param>
@@ -27,6 +31,14 @@ public interface IPlatformDesktop
     /// <param name="browserCachePath">The selected browser profile directory.</param>
     /// <param name="browserDebugPort">The optional localhost debugging port, or zero.</param>
     /// <param name="browserGpuCopyTimeout">How long a borrowed browser GPU copy may stay pending (setting browser.gpuCopyTimeoutSeconds).</param>
-    /// <returns>Zero on normal exit; nonzero if startup fails.</returns>
+    /// <returns>Zero once the run has ended; a failure throws.</returns>
     int Run(IApplicationSession application, IStartupTimeline startup, string? recordingPath, double? durationSeconds, IRunControl control, TimeProvider clock, string browserCachePath, int browserDebugPort, TimeSpan browserGpuCopyTimeout);
+
+    /// <summary>
+    /// Ends the latest run after its results are written: shuts the browser engine down, whose own shutdown can end the
+    /// process, then stops page speech and releases the mixer, the frames and the window. A browser that did not close keeps
+    /// them retained and is not shut down, and the next run is refused. Without a run to end it does nothing.
+    /// </summary>
+    /// <returns>1 when the window's native release reported an error, otherwise 0.</returns>
+    int Shutdown();
 }
