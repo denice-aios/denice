@@ -58,6 +58,12 @@ public static class LoaderProtocol
     /// <summary>The start of the versioned entry's file name; <see cref="EntryFileName"/> builds the whole name.</summary>
     public const string EntryPrefix = "denice-v";
 
+    /// <summary>
+    /// The command that starts the browser: for it the entry loads the browser library before .NET starts (the protocol's
+    /// <c>browser.commands</c>).
+    /// </summary>
+    public const string BrowserCommand = "gui";
+
     private const string WindowsRidPrefix = "win-";
     private const string WindowsExecutableSuffix = ".exe";
 

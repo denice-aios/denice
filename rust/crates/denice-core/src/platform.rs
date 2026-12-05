@@ -50,6 +50,19 @@ const HOSTFXR: &str = "libhostfxr.dylib";
 #[cfg(target_os = "linux")]
 const HOSTFXR: &str = "libhostfxr.so";
 
+/// The browser library's path in a version folder on this platform (eng/loader-protocol.json, `browser.library`).
+#[must_use]
+pub const fn browser_library() -> &'static str {
+    BROWSER_LIBRARY
+}
+
+#[cfg(windows)]
+const BROWSER_LIBRARY: &str = crate::protocol::BROWSER_LIBRARY_WIN;
+#[cfg(target_os = "macos")]
+const BROWSER_LIBRARY: &str = crate::protocol::BROWSER_LIBRARY_OSX;
+#[cfg(target_os = "linux")]
+const BROWSER_LIBRARY: &str = crate::protocol::BROWSER_LIBRARY_LINUX;
+
 /// The loader program's file name: `denice`, or `denice.exe` on Windows (Tim, 16 November 2026).
 #[must_use]
 pub fn loader_program_name() -> String {

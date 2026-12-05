@@ -1,6 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System.IO;
+using System.Linq;
 using System.Text.Json;
 using Denice.Abstractions.Contracts;
 using Denice.Composition;
@@ -42,6 +43,7 @@ public sealed class LoaderProtocolTests
         files.GetProperty("loaderBackupSuffix").GetString().Should().Be(LoaderProtocol.LoaderBackupSuffix);
         files.GetProperty("runtimeAssembly").GetString().Should().Be(LoaderProtocol.RuntimeAssembly);
         files.GetProperty("entryPrefix").GetString().Should().Be(LoaderProtocol.EntryPrefix);
+        spec.GetProperty("browser").GetProperty("commands").EnumerateArray().Select(command => command.GetString()).Should().Equal(LoaderProtocol.BrowserCommand);
     }
 
     [Theory]
