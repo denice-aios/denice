@@ -7,7 +7,7 @@ using Denice.CrossPlatform.Windows.Hardware.Recording;
 namespace Denice.CrossPlatform.Windows.Recording;
 
 /// <summary>
-/// Converts owned composition textures to encoder-owned NV12 storage on the same hardware device, submitted on its immediate
+/// Converts owned composition textures into the encoder's pooled NV12 textures on the same hardware device, submitted on its immediate
 /// context without waiting: the window's frame signal, signalled after the conversion on the same context, says when it
 /// has finished (frame-ownership design §5). It decides when the processor is described again (a new input size), whether
 /// the formats are usable, and where the picture goes (centred and aspect-fitted); every Direct3D call goes through
@@ -16,7 +16,6 @@ namespace Denice.CrossPlatform.Windows.Recording;
 /// </summary>
 internal sealed class WindowsVideoConverter : IDisposable
 {
-    private readonly GpuDeviceState _device;
     private readonly VideoProcessorState _processor;
     private readonly uint _width;
     private readonly uint _height;
@@ -24,9 +23,8 @@ internal sealed class WindowsVideoConverter : IDisposable
     private uint _inputWidth;
     private uint _inputHeight;
 
-    private WindowsVideoConverter(GpuDeviceState device, VideoProcessorState processor, uint width, uint height)
+    private WindowsVideoConverter(VideoProcessorState processor, uint width, uint height)
     {
-        _device = device;
         _processor = processor;
         _width = width;
         _height = height;
@@ -48,7 +46,7 @@ internal sealed class WindowsVideoConverter : IDisposable
             throw new ArgumentException("NV12 encoding requires positive even dimensions.", nameof(width));
         }
 
-        return new WindowsVideoConverter(device, ServiceLookup.Get<IGpuDevice>().CreateVideoProcessor(device), width, height);
+        return new WindowsVideoConverter(ServiceLookup.Get<IGpuDevice>().CreateVideoProcessor(device), width, height);
     }
 
     /// <summary>Gets the centred rectangle that fits an input into the output without changing its aspect ratio.</summary>
@@ -68,27 +66,17 @@ internal sealed class WindowsVideoConverter : IDisposable
     }
 
     /// <summary>
-    /// Submits a fit of the complete source into a new NV12 texture that is never overwritten after submission, and does not
-    /// wait for it.
+    /// Submits a fit of the complete source into an NV12 texture of the output size that nothing else reads until the
+    /// conversion has finished, and does not wait for it.
     /// </summary>
     /// <param name="source">The composition texture, drawn earlier on the same device context.</param>
-    /// <returns>The caller-owned GPU conversion result, finished once the window's frame signal passes its frame.</returns>
-    internal GpuTextureState Convert(GpuTextureState source)
+    /// <param name="target">The encoder's free NV12 texture, finished once the window's frame signal passes its frame.</param>
+    internal void Convert(GpuTextureState source, GpuTextureState target)
     {
         ArgumentNullException.ThrowIfNull(source);
-        IGpuTexture textures = ServiceLookup.Get<IGpuTexture>();
-        EnsureProcessor(textures.Layout(source));
-        GpuTextureState texture = ServiceLookup.Get<IGpuDevice>().CreateTexture(_device, _width, _height, GpuFormat.Nv12, GpuTextureUse.RenderTarget);
-        try
-        {
-            ServiceLookup.Get<IVideoProcessor>().Convert(_processor, source, texture);
-            return texture;
-        }
-        catch
-        {
-            textures.Release(texture);
-            throw;
-        }
+        ArgumentNullException.ThrowIfNull(target);
+        EnsureProcessor(ServiceLookup.Get<IGpuTexture>().Layout(source));
+        ServiceLookup.Get<IVideoProcessor>().Convert(_processor, source, target);
     }
 
     private void EnsureProcessor(GpuTextureLayout input)

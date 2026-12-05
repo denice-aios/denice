@@ -11,7 +11,8 @@ namespace Denice.CrossPlatform.Tests;
 
 /// <summary>
 /// The NV12 converter's own logic against a device and video processor with no GPU: the letterbox rectangle, reusing the
-/// processor until the input size changes, refusing unusable formats, and submitting the conversion without waiting for it
+/// processor until the input size changes, refusing unusable formats, and submitting the conversion into the encoder's
+/// pooled texture without making one or waiting for it
 /// (the window's frame signal says when it has finished). Not hardware tests: they run on every Windows leg. Each test
 /// fakes the GPU on its own layer (<see cref="Fake"/>).
 /// </summary>
@@ -51,18 +52,18 @@ public sealed class WindowsVideoConverterTests
     }
 
     [Fact]
-    public void AConversionDescribesConfiguresAndReturnsANewNv12Texture()
+    public void AConversionDescribesConfiguresAndConvertsIntoTheGivenTexture()
     {
         using TestLayer t = Fake();
         using WindowsVideoConverter converter = WindowsVideoConverter.Create(_device.State, 1280, 720);
         FakeGpuTexture source = _gpu.NewTexture(1000, 1000, GpuFormat.Rgba8);
+        FakeGpuTexture converted = _gpu.NewTexture(1280, 720, GpuFormat.Nv12);
 
-        FakeGpuTexture converted = _gpu.Of<FakeGpuTexture>(converter.Convert(source.State));
+        converter.Convert(source.State, converted.State);
 
         Processor.Described.Should().Equal(new FakeVideoProcessor.Description(1000, 1000, 1280, 720));
         Processor.Configured.Should().Equal(new FakeVideoProcessor.Configuration(new VideoRect(0, 0, 1000, 1000), new VideoRect(280, 0, 1000, 720), new VideoRect(0, 0, 1280, 720)));
-        converted.Layout.Should().Be(new GpuTextureLayout(1280, 720, GpuFormat.Nv12, 1, 1, 1));
-        _device.CreatedUses.Single().Should().Be(GpuTextureUse.RenderTarget);
+        _device.Created.Should().BeEmpty("the encoder's pool owns the NV12 textures");
         Processor.Conversions.Should().Equal(new FakeVideoProcessor.Conversion(source, converted));
         _device.CreatedFences.Should().BeEmpty("the conversion is submitted, not waited for");
         converted.IsDisposed.Should().BeFalse();
@@ -76,14 +77,15 @@ public sealed class WindowsVideoConverterTests
 
         FakeGpuTexture wide = _gpu.NewTexture(1920, 1080, GpuFormat.Rgba8);
         FakeGpuTexture narrow = _gpu.NewTexture(800, 600, GpuFormat.Rgba8);
+        FakeGpuTexture target = _gpu.NewTexture(1280, 720, GpuFormat.Nv12);
 
-        _ = converter.Convert(wide.State);
-        _ = converter.Convert(wide.State);
-        _ = converter.Convert(narrow.State);
+        converter.Convert(wide.State, target.State);
+        converter.Convert(wide.State, target.State);
+        converter.Convert(narrow.State, target.State);
 
         Processor.Described.Should().Equal(new FakeVideoProcessor.Description(1920, 1080, 1280, 720), new FakeVideoProcessor.Description(800, 600, 1280, 720));
         Processor.Configured.Should().HaveCount(2);
-        _device.Created.Should().HaveCount(3, "each frame gets its own NV12 texture, never overwritten after submission");
+        Processor.Conversions.Should().HaveCount(3);
     }
 
     [Theory]
@@ -97,30 +99,32 @@ public sealed class WindowsVideoConverterTests
         Processor.Nv12Supported = output;
 
         FakeGpuTexture frame = _gpu.NewTexture(1280, 720, GpuFormat.Rgba8);
-        Action convert = () => converter.Convert(frame.State);
+        FakeGpuTexture target = _gpu.NewTexture(1280, 720, GpuFormat.Nv12);
+        Action convert = () => converter.Convert(frame.State, target.State);
 
         convert.Should().Throw<PlatformNotSupportedException>().WithMessage("The hardware video processor cannot convert the composition format to NV12.");
         Processor.Configured.Should().BeEmpty();
-        _device.Created.Should().BeEmpty();
+        Processor.Conversions.Should().BeEmpty();
 
         Processor.InputSupported = true;
         Processor.Nv12Supported = true;
-        _ = converter.Convert(frame.State);
+        converter.Convert(frame.State, target.State);
         Processor.Described.Should().HaveCount(2);
     }
 
     [Fact]
-    public void AProcessorFailureReleasesTheTexture()
+    public void AProcessorFailureLeavesTheTargetToItsOwner()
     {
         using TestLayer t = Fake();
         using WindowsVideoConverter converter = WindowsVideoConverter.Create(_device.State, 1280, 720);
         Processor.ConvertFailure = new InvalidOperationException("blt failed");
 
         FakeGpuTexture frame = _gpu.NewTexture(1280, 720, GpuFormat.Rgba8);
-        Action convert = () => converter.Convert(frame.State);
+        FakeGpuTexture target = _gpu.NewTexture(1280, 720, GpuFormat.Nv12);
+        Action convert = () => converter.Convert(frame.State, target.State);
 
         convert.Should().Throw<InvalidOperationException>().WithMessage("blt failed");
-        _device.Created.Single().IsDisposed.Should().BeTrue();
+        target.IsDisposed.Should().BeFalse();
     }
 
     [Fact]

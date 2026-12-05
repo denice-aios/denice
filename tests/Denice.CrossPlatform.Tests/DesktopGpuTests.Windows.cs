@@ -39,40 +39,40 @@ public sealed partial class DesktopGpuTests
         // The cleanup's release polls end at once on a clock that stands still; the native reference count alone decides.
         InstantWaitClock clock = InstantWaitClock.Create();
         using TestLayer t = TestLookup.Begin(Unfaked.Fail).Use<TimeProvider>(clock);
-        using var slots = new SemaphoreSlim(0, 1);
-        using var callback = new SampleRelease(slots);
+        var slots = new VideoSampleSlots(1);
+        slots.Written(0);
+        using var callback = new SampleRelease(slots, 0);
         Assert.Equal(2u, callback.AddRef());
         Task cleanup = callback.DisposeWhenReleasedAsync();
         Assert.False(cleanup.IsCompleted);
         Assert.True(callback.Invoke(null!).Success);
-        Assert.Equal(1, slots.CurrentCount);
+        Assert.Equal(0, slots.Held(0));
         Assert.False(cleanup.IsCompleted);
         Assert.Equal(1u, callback.Release());
         await cleanup.WaitAsync(TimeSpan.FromSeconds(5), clock);
         await cleanup;
-        Assert.Throws<ObjectDisposedException>(() => slots.Wait(0));
+        Assert.False(callback.Invoke(null!).Success);
     }
 
     [Fact]
     [Trait(TestStability.Trait, TestStability.Unstable)]
     [Trait(TestStability.CauseTrait, AllocatorCleanupRandomRefCount)]
     [SuppressMessage("CodeQuality", "S1215", Justification = "This regression must force collection to detect a native callback retained only by a weak GCHandle.")]
-    [SuppressMessage("Reliability", "CA2000", Justification = "Semaphore ownership transfers to the callback cleanup task, which this test awaits.")]
     public async Task AllocatorCleanupRootsCallbackUntilNativeOwnershipEnds()
     {
         // The cleanup's release polls end at once on a clock that stands still; the native reference count alone decides.
         InstantWaitClock clock = InstantWaitClock.Create();
         using TestLayer t = TestLookup.Begin(Unfaked.Fail).Use<TimeProvider>(clock);
-        Task cleanup = BeginDetachedCleanup(out SemaphoreSlim slots, out WeakReference<SampleRelease> reference);
+        Task cleanup = BeginDetachedCleanup(out VideoSampleSlots slots, out WeakReference<SampleRelease> reference);
         GC.Collect();
         GC.WaitForPendingFinalizers();
         GC.Collect();
         Assert.True(reference.TryGetTarget(out SampleRelease? callback));
         Assert.True(callback.Invoke(null!).Success);
+        Assert.Equal(0, slots.Held(0));
         Assert.Equal(1u, callback.Release());
         await cleanup.WaitAsync(TimeSpan.FromSeconds(5), clock);
         await cleanup;
-        Assert.Throws<ObjectDisposedException>(() => slots.Wait(0));
     }
 
     [Fact]
@@ -201,10 +201,11 @@ public sealed partial class DesktopGpuTests
     }
 
     [SuppressMessage("Reliability", "CA2000", Justification = "The cleanup task owns and disposes the callback after the simulated native reference is released.")]
-    private static Task BeginDetachedCleanup(out SemaphoreSlim slots, out WeakReference<SampleRelease> reference)
+    private static Task BeginDetachedCleanup(out VideoSampleSlots slots, out WeakReference<SampleRelease> reference)
     {
-        slots = new SemaphoreSlim(0, 1);
-        var callback = new SampleRelease(slots);
+        slots = new VideoSampleSlots(1);
+        slots.Written(0);
+        var callback = new SampleRelease(slots, 0);
         _ = callback.AddRef();
         reference = new WeakReference<SampleRelease>(callback);
         return callback.DisposeWhenReleasedAsync();
