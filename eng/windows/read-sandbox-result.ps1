@@ -40,7 +40,7 @@ function Read-DeniceHardwareFixtureResult {
     $results = @($report.TestRun.Results.UnitTestResult)
     $counters = $report.TestRun.ResultSummary.Counters
     if ($report.TestRun.ResultSummary.outcome -ne 'Completed' -or
-        $results.Count -lt 6 -or [int]$counters.total -ne $results.Count -or
+        $results.Count -lt 7 -or [int]$counters.total -ne $results.Count -or
         [int]$counters.executed -ne $results.Count -or [int]$counters.passed -ne $results.Count -or
         @($results | Where-Object { $_.outcome -ne 'Passed' }).Count -ne 0) {
         throw 'Hardware fixture report is incomplete, skipped, or failed.'
