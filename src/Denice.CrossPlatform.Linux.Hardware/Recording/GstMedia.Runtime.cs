@@ -15,6 +15,11 @@ internal sealed partial class GstMedia
     private string _baseDirectory = string.Empty;
     private bool _initialized;
 
+    /// <summary><c>gboolean gst_is_initialized(void)</c>.</summary>
+    /// <returns>Nonzero when GStreamer is initialized.</returns>
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    private delegate int IsInitializedFunction();
+
     /// <inheritdoc />
     public void Initialize(string baseDirectory)
     {
@@ -31,9 +36,17 @@ internal sealed partial class GstMedia
                 return;
             }
 
-            // The import resolver is process-wide and set once: the one runtime owner installs it on its first
-            // initialization, and it serves that owner's packaged prefix.
+            // This assembly's import resolver and GStreamer are process-wide; this owner's state is not. An owner that
+            // finds the packaged GStreamer already initialized in the process (an earlier owner's work, such as
+            // production's before a test layer's freshly registered platform) adopts the prefix and initializes nothing:
+            // the resolver is already installed, and setting it again would throw.
             _baseDirectory = baseDirectory;
+            if (PackagedRuntimeInitialized(baseDirectory))
+            {
+                _initialized = true;
+                return;
+            }
+
             NativeLibrary.SetDllImportResolver(typeof(GstMedia).Assembly, ResolveLibrary);
 
             // The media prefix carries no subprocess scanner. Scan its plugins
@@ -44,7 +57,7 @@ internal sealed partial class GstMedia
                 throw ReadError(error, "GStreamer initialization failed.");
             }
 
-            string plugins = Path.Combine(_baseDirectory, "media", "lib", "gstreamer-1.0");
+            string plugins = MediaLibrary(_baseDirectory, "gstreamer-1.0");
 
             // False means unchanged, including an already-current registry.
             _ = GstScanRegistry(GstGetRegistry(), plugins);
@@ -52,6 +65,31 @@ internal sealed partial class GstMedia
             _initialized = true;
         }
     }
+
+    /// <summary>
+    /// Asks the packaged GStreamer library itself (<c>gst_is_initialized</c>, loaded by its path so no import resolver is
+    /// involved) whether the process already initialized it.
+    /// </summary>
+    /// <param name="baseDirectory">The absolute published application directory holding <c>media/</c>.</param>
+    /// <returns>Whether GStreamer is initialized in this process.</returns>
+    private static bool PackagedRuntimeInitialized(string baseDirectory)
+    {
+        nint library = NativeLibrary.Load(MediaLibrary(baseDirectory, "libgstreamer-1.0.so.0"));
+        try
+        {
+            return Marshal.GetDelegateForFunctionPointer<IsInitializedFunction>(NativeLibrary.GetExport(library, "gst_is_initialized"))() != 0;
+        }
+        finally
+        {
+            NativeLibrary.Free(library);
+        }
+    }
+
+    /// <summary>A path under the packaged media prefix's <c>lib</c> folder.</summary>
+    /// <param name="baseDirectory">The absolute published application directory holding <c>media/</c>.</param>
+    /// <param name="name">The library, or folder, under <c>media/lib</c>.</param>
+    /// <returns>Its absolute path.</returns>
+    private static string MediaLibrary(string baseDirectory, string name) => Path.Combine(baseDirectory, "media", "lib", name);
 
     /// <summary>Reads and frees a GLib error returned by a native operation.</summary>
     /// <param name="error">The owned GError pointer, or zero.</param>
@@ -179,7 +217,7 @@ internal sealed partial class GstMedia
         try
         {
             string? actual = Marshal.PtrToStringUTF8(GstGetPluginFilename(plugin));
-            string expected = Path.Combine(_baseDirectory, "media", "lib", "gstreamer-1.0", pluginFilename);
+            string expected = Path.Combine(MediaLibrary(_baseDirectory, "gstreamer-1.0"), pluginFilename);
             if (!string.Equals(actual, expected, StringComparison.Ordinal))
             {
                 throw new NotSupportedException("GStreamer selected " + factoryName + " outside its expected packaged plugin: " + actual);
@@ -196,7 +234,7 @@ internal sealed partial class GstMedia
         if (name is "libgstreamer-1.0.so.0" or "libgstapp-1.0.so.0" or "libgstvideo-1.0.so.0"
             or "libgstgl-1.0.so.0" or "libgstcuda-1.0.so.0" or "libglib-2.0.so.0" or "libgobject-2.0.so.0")
         {
-            return NativeLibrary.Load(Path.Combine(_baseDirectory, "media", "lib", name), assembly, searchPath);
+            return NativeLibrary.Load(MediaLibrary(_baseDirectory, name), assembly, searchPath);
         }
 
         return 0;

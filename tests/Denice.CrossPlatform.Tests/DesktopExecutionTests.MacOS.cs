@@ -29,7 +29,7 @@ namespace Denice.CrossPlatform.Tests;
 
 /// <summary>Exercises Cocoa on the process main thread using the instrumented product assemblies.</summary>
 [Collection(CefFixtures.Name)]
-public sealed class DesktopExecutionTests(ITestOutputHelper output)
+public sealed partial class DesktopExecutionTests(ITestOutputHelper output)
 {
     private const string SamplerPath = "/usr/bin/sample";
     private const int SampleSeconds = 5;
@@ -209,7 +209,7 @@ public sealed class DesktopExecutionTests(ITestOutputHelper output)
 
         bool software = args[0].StartsWith(SoftwareGraphicsPrefix, StringComparison.Ordinal);
         string scenario = software ? args[0][SoftwareGraphicsPrefix.Length..] : args[0];
-        if (scenario is not ("browser-audio" or "compositor" or "desktop" or "recovery" or "recovery-audio" or ScreenSlice.Scenario or DiagnosticsSlice.Scenario))
+        if (scenario is not ("browser-audio" or "compositor" or "desktop" or "recovery" or "recovery-audio" or ScreenSlice.Scenario or DiagnosticsSlice.Scenario or FrameSignalScenario))
         {
             return 2;
         }
@@ -220,35 +220,45 @@ public sealed class DesktopExecutionTests(ITestOutputHelper output)
         }
 
         FixtureChildProcess.Stage($"start {args[0]}, process architecture {ServiceLookup.Get<IEnvironment>().GetProcessArchitecture()}");
+        RunScenario(layer, scenario, args[1]);
+        ServiceLookup.Get<IConsole>().WriteLine("Native fixture completed: " + args[0]);
+        return 0;
+    }
+
+    /// <summary>Runs one validated fixture scenario on the fixture child's main thread.</summary>
+    private static void RunScenario(TestLayer layer, string scenario, string directory)
+    {
         if (string.Equals(scenario, "browser-audio", StringComparison.Ordinal))
         {
-            BrowserAudioFixture.Run(layer, args[1], FixtureChildProcess.Stage);
+            BrowserAudioFixture.Run(layer, directory, FixtureChildProcess.Stage);
         }
         else if (string.Equals(scenario, "compositor", StringComparison.Ordinal))
         {
-            AssertCompositor(layer, args[1]);
+            AssertCompositor(layer, directory);
         }
         else if (string.Equals(scenario, ScreenSlice.Scenario, StringComparison.Ordinal))
         {
             // The screen's first slice, recorded on the Mac GPU (TestArtifacts/desktop-screen/screen-macos-*.mp4).
-            RecordScreen(args[1], "screen", ScreenSlice.RunSeconds, ScreenSlice.Run);
+            RecordScreen(directory, "screen", ScreenSlice.RunSeconds, ScreenSlice.Run);
         }
         else if (string.Equals(scenario, DiagnosticsSlice.Scenario, StringComparison.Ordinal))
         {
             // The Diagnostics display driven by the core, recorded on the Mac GPU (TestArtifacts/desktop-diagnostics/diagnostics-macos-*.mp4).
-            RecordScreen(args[1], "diagnostics", DiagnosticsSlice.RunSeconds, (clock, stage, run, statistics) => DiagnosticsSlice.Run(clock, NewId(), stage, run, statistics));
+            RecordScreen(directory, "diagnostics", DiagnosticsSlice.RunSeconds, (clock, stage, run, statistics) => DiagnosticsSlice.Run(clock, NewId(), stage, run, statistics));
         }
         else if (scenario is "recovery" or "recovery-audio")
         {
-            AssertRecoveryContinuity(layer, args[1], tone: string.Equals(scenario, "recovery-audio", StringComparison.Ordinal));
+            AssertRecoveryContinuity(layer, directory, tone: string.Equals(scenario, "recovery-audio", StringComparison.Ordinal));
+        }
+        else if (string.Equals(scenario, FrameSignalScenario, StringComparison.Ordinal))
+        {
+            // The two-thread GPU ownership probe: a second Metal queue and a shared event on this Mac's GPU.
+            RunFrameSignalProbe(FixtureChildProcess.Stage);
         }
         else
         {
-            AssertDesktop(args[1]);
+            AssertDesktop(directory);
         }
-
-        ServiceLookup.Get<IConsole>().WriteLine("Native fixture completed: " + args[0]);
-        return 0;
     }
 
     private static void AssertDesktop(string directory)

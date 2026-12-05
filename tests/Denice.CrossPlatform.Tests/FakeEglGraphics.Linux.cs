@@ -28,6 +28,9 @@ internal sealed class FakeEglGraphics : IEglGraphics
     public nint NativeContext { get; private set; }
 
     /// <inheritdoc />
+    public nint SharedContext { get; private set; }
+
+    /// <inheritdoc />
     public int LastError => Error;
 
     /// <inheritdoc />
@@ -129,6 +132,37 @@ internal sealed class FakeEglGraphics : IEglGraphics
     }
 
     /// <inheritdoc />
+    public bool ReadSurfaceTypes(out int surfaceTypes)
+    {
+        surfaceTypes = 0x5;
+        return Step(nameof(ReadSurfaceTypes));
+    }
+
+    /// <inheritdoc />
+    public bool CreateSharedContext()
+    {
+        bool success = Step(nameof(CreateSharedContext));
+        SharedContext = success ? 0x700 : 0;
+        return success;
+    }
+
+    /// <inheritdoc />
+    public bool CreateSharedPbuffer() => Step(nameof(CreateSharedPbuffer));
+
+    /// <inheritdoc />
+    public bool MakeSharedCurrent() => Step(nameof(MakeSharedCurrent));
+
+    /// <inheritdoc />
+    public bool DestroySharedPbuffer() => Step(nameof(DestroySharedPbuffer));
+
+    /// <inheritdoc />
+    public bool DestroySharedContext()
+    {
+        SharedContext = 0;
+        return Step(nameof(DestroySharedContext));
+    }
+
+    /// <inheritdoc />
     public bool CreateContext()
     {
         bool success = Step(nameof(CreateContext));
@@ -165,6 +199,13 @@ internal sealed class FakeEglGraphics : IEglGraphics
     }
 
     /// <inheritdoc />
+    public string ReadVersion()
+    {
+        Calls.Add(nameof(ReadVersion));
+        return "OpenGL ES 3.2 fake";
+    }
+
+    /// <inheritdoc />
     public int GlExtensionCount() => GlExtensions.Count;
 
     /// <inheritdoc />
@@ -179,6 +220,42 @@ internal sealed class FakeEglGraphics : IEglGraphics
 
     /// <inheritdoc />
     public void Finish() => Calls.Add(nameof(Finish));
+
+    /// <inheritdoc />
+    public void Flush() => Calls.Add(nameof(Flush));
+
+    /// <inheritdoc />
+    public nint FenceSync()
+    {
+        Calls.Add(nameof(FenceSync));
+        return 0x900;
+    }
+
+    /// <inheritdoc />
+    public GlSyncWait ClientWaitSync(nint sync, bool flushFirst, ulong timeoutNanoseconds)
+    {
+        Calls.Add(nameof(ClientWaitSync));
+        return GlSyncWait.AlreadySignaled;
+    }
+
+    /// <inheritdoc />
+    public void DeleteSync(nint sync) => Calls.Add(nameof(DeleteSync));
+
+    /// <inheritdoc />
+    public uint CreateFramebuffer(uint texture)
+    {
+        Calls.Add(nameof(CreateFramebuffer));
+        return 0x11;
+    }
+
+    /// <inheritdoc />
+    public uint FramebufferStatus() => 0x8CD5;
+
+    /// <inheritdoc />
+    public void Clear(SKColor color) => Calls.Add(nameof(Clear));
+
+    /// <inheritdoc />
+    public void DeleteFramebuffer(uint framebuffer) => Calls.Add(nameof(DeleteFramebuffer));
 
     /// <inheritdoc />
     public SkiaCreation CreateSkia()

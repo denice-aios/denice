@@ -17,6 +17,9 @@ namespace Denice.CrossPlatform.Linux.Recording;
 [SuppressMessage("Usage", "CA2213", Justification = "The recorder borrows the desktop graphics owner, which outlives the recording context.")]
 internal sealed class LinuxCudaContext : IDisposable
 {
+    /// <summary>The default CUDA stream, on which today's transfer maps, copies and unmaps synchronously.</summary>
+    private const nint DefaultStream = 0;
+
     private readonly LinuxGpuContext _graphics;
     private readonly System.Threading.Lock _gate = new();
     private readonly List<Transfer> _pending = [];
@@ -164,7 +167,7 @@ internal sealed class LinuxCudaContext : IDisposable
                 {
                     Require(ServiceLookup.Get<ICudaDriver>().RegisterImage(out nint resource, texture.Texture), "register the composition texture");
                     transfer.Resource = resource;
-                    Require(ServiceLookup.Get<ICudaDriver>().Map(resource), "map the composition texture");
+                    Require(ServiceLookup.Get<ICudaDriver>().Map(resource, DefaultStream), "map the composition texture");
                     transfer.Mapped = true;
                     Require(ServiceLookup.Get<ICudaDriver>().MappedArray(out nint array, transfer.Resource), "get the mapped texture array");
                     Require(ServiceLookup.Get<ICudaDriver>().Allocate(out ulong device, bytes), "allocate device-only recording storage");
@@ -381,7 +384,7 @@ internal sealed class LinuxCudaContext : IDisposable
                 Require(driver.Synchronize(), "complete texture transfer");
                 if (Mapped)
                 {
-                    Require(driver.Unmap(Resource), "unmap the composition texture");
+                    Require(driver.Unmap(Resource, DefaultStream), "unmap the composition texture");
                     Mapped = false;
                 }
 

@@ -76,6 +76,7 @@
   <ItemGroup Condition="!$(DenicePlatformRid.StartsWith('osx')) and !('$(DenicePlatformRid)' == '' and $([MSBuild]::IsOSPlatform('OSX')))">
     <Compile Remove="RecordingSpecTests.MacOS.cs" />
     <Compile Remove="DesktopExecutionTests.MacOS.cs" />
+    <Compile Remove="DesktopExecutionTests.FrameSignal.MacOS.cs" />
     <Compile Remove="BrowserAudioTests.MacOS.cs" />
     <Compile Remove="BrowserAudioMixerTests.MacOS.cs" />
     <Compile Remove="MixerHarness.MacOS.cs" />
@@ -157,6 +158,7 @@
     <Compile Remove="WindowsRecordingDecoder.Windows.cs" />
     <Compile Remove="FakeGpuTexture.Windows.cs" />
     <Compile Remove="FakeGpuFence.Windows.cs" />
+    <Compile Remove="FakeGpuSharedFence.Windows.cs" />
     <Compile Remove="FakeGpuDevice.Windows.cs" />
     <Compile Remove="FakeGraphicsAdapters.Windows.cs" />
     <Compile Remove="FakeAngle.Windows.cs" />
@@ -186,13 +188,13 @@
   <!-- The Windows desktop fixtures compile on every Windows leg: the GPU runner runs Category=GpuHardware, the hosted legs
        run Category=SoftwareGraphics (Chromium on Direct3D 11 with WARP) and leave GpuHardware out. -->
   <ItemGroup Condition="'$(_DeniceWindowsTestTarget)' != 'true'">
-    <Compile Remove="DesktopGpuTests.Windows.cs;DesktopGpuTests.Browser.Windows.cs;DesktopGpuTests.Screen.Windows.cs" />
+    <Compile Remove="DesktopGpuTests.Windows.cs;DesktopGpuTests.Browser.Windows.cs;DesktopGpuTests.Screen.Windows.cs;DesktopGpuTests.FrameSignal.Windows.cs" />
   </ItemGroup>
 
   <!-- The Linux CEF fixtures compile on every Linux leg: the GPU runner runs Category=GpuHardware, the hosted legs run
        Category=SoftwareGraphics (Chromium on SwiftShader) and leave GpuHardware out. -->
   <ItemGroup Condition="'$(_DeniceLinuxTestTarget)' != 'true'">
-    <Compile Remove="DesktopGpuTests.Linux.cs;DesktopGpuTests.SpeechRecovery.Linux.cs;DesktopGpuTests.Screen.Linux.cs;LinuxRecordingDecoder.Linux.cs;WindowSizeHost.Linux.cs" />
+    <Compile Remove="DesktopGpuTests.Linux.cs;DesktopGpuTests.SpeechRecovery.Linux.cs;DesktopGpuTests.Screen.Linux.cs;DesktopGpuTests.FrameSignals.Linux.cs;LinuxRecordingDecoder.Linux.cs;WindowSizeHost.Linux.cs" />
   </ItemGroup>
 
   <!-- Hardware fixtures collect coverage with the SAME .runsettings as every other run, sealed into the payload. -->

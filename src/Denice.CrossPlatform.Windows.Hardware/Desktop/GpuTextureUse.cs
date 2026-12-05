@@ -2,7 +2,7 @@
 
 namespace Denice.CrossPlatform.Windows.Hardware.Desktop;
 
-/// <summary>How a created texture is bound on the GPU.</summary>
+/// <summary>How a created texture is bound on the GPU, and whether another device may open it.</summary>
 [Flags]
 internal enum GpuTextureUse
 {
@@ -14,4 +14,10 @@ internal enum GpuTextureUse
 
     /// <summary>Sampled (<c>D3D11_BIND_SHADER_RESOURCE</c>).</summary>
     ShaderResource = 2,
+
+    /// <summary>
+    /// Opened by another device on the same adapter through an NT handle (<c>D3D11_RESOURCE_MISC_SHARED_NTHANDLE</c> with
+    /// <c>D3D11_RESOURCE_MISC_SHARED</c>); <see cref="IGpuTexture.CreateSharedHandle"/> makes the handle.
+    /// </summary>
+    Shared = 4,
 }

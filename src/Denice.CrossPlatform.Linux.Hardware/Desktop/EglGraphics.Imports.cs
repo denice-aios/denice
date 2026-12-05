@@ -79,6 +79,14 @@ internal sealed partial class EglGraphics
     [LibraryImport("libEGL.so.1", EntryPoint = "eglCreateWindowSurface")]
     private static partial nint EglCreateWindowSurface(nint display, nint config, nuint window, [In] int[] attributes);
 
+    /// <summary>Invokes eglCreatePbufferSurface.</summary>
+    /// <param name="display">The native display argument.</param>
+    /// <param name="config">The native config argument.</param>
+    /// <param name="attributes">The native attributes argument.</param>
+    /// <returns>The native result.</returns>
+    [LibraryImport("libEGL.so.1", EntryPoint = "eglCreatePbufferSurface")]
+    private static partial nint EglCreatePbufferSurface(nint display, nint config, [In] int[] attributes);
+
     /// <summary>Invokes eglDestroySurface.</summary>
     /// <param name="display">The native display argument.</param>
     /// <param name="surface">The native surface argument.</param>
