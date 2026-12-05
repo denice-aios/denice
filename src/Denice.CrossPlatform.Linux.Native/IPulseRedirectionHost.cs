@@ -17,7 +17,9 @@ internal interface IPulseRedirectionHost
 
     /// <summary>Clears the real stream's state and write callbacks, so they never fire.</summary>
     /// <param name="stream">The stream.</param>
-    void ClearRealCallbacks(nint stream);
+    /// <param name="setStateCallback">The real <c>pa_stream_set_state_callback</c>.</param>
+    /// <param name="setWriteCallback">The real <c>pa_stream_set_write_callback</c>.</param>
+    void ClearRealCallbacks(nint stream, nint setStateCallback, nint setWriteCallback);
 
     /// <summary>Calls an engine's stream notification callback (state).</summary>
     /// <param name="callback">The callback.</param>

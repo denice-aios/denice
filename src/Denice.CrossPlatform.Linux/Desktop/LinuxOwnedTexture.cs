@@ -9,13 +9,13 @@ namespace Denice.CrossPlatform.Linux.Desktop;
 /// <summary>
 /// Owns a compositor texture whose lifetime can cover asynchronous recording. It keeps the consumer reference count and
 /// its guards (a retained texture is neither rendered again nor deleted) and reaches GLES and Skia only through
-/// <see cref="IEglGraphics"/> and <see cref="IGpuTexture"/>.
+/// <see cref="IEglGraphics"/> and <see cref="GpuTexture"/>.
 /// </summary>
 [SuppressMessage("Design", "CA2216", Justification = "The compositor releases GL resources on the creating context thread after consumers complete.")]
 internal sealed class LinuxOwnedTexture : IDisposable
 {
     private readonly LinuxGpuContext _graphics;
-    private IGpuTexture? _texture;
+    private GpuTexture? _texture;
     private int _consumers;
 
     private LinuxOwnedTexture(LinuxGpuContext graphics)

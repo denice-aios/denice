@@ -10,8 +10,8 @@ namespace Denice.CrossPlatform.Linux.Hardware.Recording;
 /// The owned <see cref="IGstMedia"/> adapter and the native owner of libgstreamer, libgstapp, libgstvideo, libgstgl,
 /// libgobject and libglib: the packaged GStreamer runtime (GstMedia.Runtime.cs), its pipeline, appsrc and video calls, and
 /// GObject properties (GstMedia.Properties.cs). The CUDA steps a call needs (libgstcuda) go through the CUDA owner it is
-/// given. Each member is one native step. It is <c>internal</c> with a <c>private</c> constructor and handed out only as
-/// its interface.
+/// given. Each member is one native step. It is made only in this assembly's <see cref="Registration.Register"/> and
+/// handed out by the lookup as its interface; <see cref="Initialize"/> loads the packaged runtime before any other call.
 /// </summary>
 internal sealed partial class GstMedia : IGstMedia
 {
@@ -29,8 +29,8 @@ internal sealed partial class GstMedia : IGstMedia
 
     private const string CudaContextType = "gst.cuda.context";
 
-    // Private constructor (Wall 1): only this class's own factory constructs it.
-    private GstMedia()
+    /// <summary>Initializes a new instance of the <see cref="GstMedia"/> class; made only in <see cref="Registration.Register"/>.</summary>
+    internal GstMedia()
     {
     }
 
@@ -107,7 +107,7 @@ internal sealed partial class GstMedia : IGstMedia
     public ulong QueuedBuffers(nint source) => GstQueuedBuffers(Required(source));
 
     /// <inheritdoc />
-    public int PushCudaFrame(nint source, ICudaFrame frame, ICudaDriver cuda, ulong timestamp, ulong duration)
+    public int PushCudaFrame(nint source, CudaFrame frame, ICudaDriver cuda, ulong timestamp, ulong duration)
     {
         ArgumentNullException.ThrowIfNull(frame);
         ArgumentNullException.ThrowIfNull(cuda);
@@ -305,15 +305,6 @@ internal sealed partial class GstMedia : IGstMedia
         }
     }
 
-    /// <summary>Initializes the packaged media runtime under a published directory and creates the adapter on it.</summary>
-    /// <param name="baseDirectory">The absolute published application directory holding <c>media/</c>.</param>
-    /// <returns>The adapter, as its interface.</returns>
-    internal static IGstMedia Create(string baseDirectory)
-    {
-        InitializeRuntime(baseDirectory);
-        return new GstMedia();
-    }
-
     // Every native handle a wrapper passes on must be a real one: a zero handle is a programming error caught here, not a
     // crash inside the driver.
     private static nint Required(nint handle, [CallerArgumentExpression(nameof(handle))] string? name = null) =>
@@ -328,7 +319,7 @@ internal sealed partial class GstMedia : IGstMedia
     }
 
     // Describes the RGBA device frame (libgstvideo, owned here) and has the CUDA owner wrap it (libgstcuda).
-    private static nint WrapRgbaFrame(ICudaFrame frame, ICudaDriver cuda)
+    private static nint WrapRgbaFrame(CudaFrame frame, ICudaDriver cuda)
     {
         nint info = GstNewVideoInfo();
         if (info == 0)

@@ -9,7 +9,7 @@ namespace Denice.CrossPlatform.Linux.Browser;
 /// </summary>
 internal static class LinuxSpeechEngines
 {
-    /// <summary>Creates the installation's speech engine.</summary>
-    /// <returns>Null: no speech engine is shipped.</returns>
-    internal static ISpeechEngine? Create() => null;
+    /// <summary>Gets a value indicating whether the installation has a speech engine: false, as none is shipped. A test
+    /// that supplies an engine registers it (<see cref="ISpeechEngine"/>) with its page speech.</summary>
+    internal static bool Installed => false;
 }

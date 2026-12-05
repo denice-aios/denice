@@ -1,11 +1,15 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System.Globalization;
+using Denice.Abstractions.Contracts;
+using Denice.Composition;
 using Denice.CrossPlatform.Linux.Desktop;
+using Denice.CrossPlatform.Linux.Hardware.Desktop;
 using Denice.CrossPlatform.Linux.Hardware.Recording;
 using Denice.CrossPlatform.Linux.Posix;
+using Denice.Desktop.Frames;
 using Denice.Desktop.Recording;
-using Microsoft.Win32.SafeHandles;
+using SkiaSharp;
 
 namespace Denice.CrossPlatform.Linux.Recording;
 
@@ -24,28 +28,22 @@ internal sealed class LinuxVideoEncoder : IVideoEncoder
     internal const int MaximumOutstandingFrames = 6;
 
     private const ulong NanosecondsPerSecond = 1_000_000_000;
-    private readonly LinuxGpuContext _graphics;
-    private readonly Func<LinuxOwnedTexture> _capture;
-    private readonly int _width;
-    private readonly int _height;
+    private SKSizeI _size;
     private LinuxCudaContext? _cuda;
     private GstRecordingGraph? _graph;
     private LinuxCudaContext.DeviceFrame? _held;
-    private bool _disposed;
 
-    private LinuxVideoEncoder(LinuxGpuContext graphics, Func<LinuxOwnedTexture> capture, int width, int height)
+    /// <summary>Initializes a new instance of the <see cref="LinuxVideoEncoder"/> class, with nothing native yet; made only
+    /// in <see cref="Registration.Register"/>. <see cref="Start"/> opens it for one recording.</summary>
+    internal LinuxVideoEncoder()
     {
-        _graphics = graphics;
-        _capture = capture;
-        _width = width;
-        _height = height;
     }
 
     /// <summary>Gets the actual selected hardware factory.</summary>
     public string Name => Graph.HardwareEncoder;
 
     /// <inheritdoc />
-    public IAudioTrackInput Audio => Graph.Audio!;
+    public IAudioTrackInput Audio => ServiceLookup.Get<AudioInputMaker>()(Graph.AudioSource);
 
     /// <inheritdoc />
     public bool IsReadyForVideo => Graph.QueuedFrames < GstRecordingGraph.MaximumQueuedFrames && Cuda.OutstandingFrames < MaximumOutstandingFrames;
@@ -63,8 +61,8 @@ internal sealed class LinuxVideoEncoder : IVideoEncoder
     /// <inheritdoc />
     public void CaptureAndSubmit(long frameIndex, int fps)
     {
-        LinuxOwnedTexture texture = _capture();
-        if (texture.Width != _width || texture.Height != _height)
+        LinuxOwnedTexture texture = ((LinuxDesktopWindow)ServiceLookup.Get<IDesktopWindow>()).RecordedTexture();
+        if (texture.Width != _size.Width || texture.Height != _size.Height)
         {
             throw new RecordingException("The recording frame must match the encoder's dimensions.");
         }
@@ -79,7 +77,7 @@ internal sealed class LinuxVideoEncoder : IVideoEncoder
             finally
             {
                 // The CUDA interop works on the GLES texture outside Skia, so Skia must not trust its cached GL state.
-                _graphics.Egl.ResetSkia();
+                ServiceLookup.Get<IEglGraphics>().ResetSkia();
             }
 
             frame.FirstSlot = frameIndex;
@@ -129,71 +127,45 @@ internal sealed class LinuxVideoEncoder : IVideoEncoder
     /// <summary>Stops native processing of a recording that has no video, without its end of stream.</summary>
     public void Cancel() => Guard(Graph.StopPipeline);
 
-    /// <summary>Stops and releases the graph, then the held frame and the CUDA context; a failure leaves them retained.</summary>
-    public void Dispose()
+    /// <inheritdoc />
+    public void Dispose() => Close();
+
+    /// <summary>
+    /// Records the desktop window's frames at a size: loads the packaged media runtime, then builds the recording's CUDA
+    /// context on the window's GPU context and its graph, which creates the destination and plays. A failed start releases
+    /// what it built.
+    /// </summary>
+    /// <param name="path">The new destination path.</param>
+    /// <param name="size">The fixed recording size.</param>
+    /// <exception cref="AggregateException">The start failed and so did its native cleanup; resources remain retained.</exception>
+    public void Start(string path, SKSizeI size)
     {
-        if (_disposed)
+        ArgumentException.ThrowIfNullOrEmpty(path);
+        if (size.Width <= 0 || size.Height <= 0)
         {
-            return;
+            throw new ArgumentOutOfRangeException(nameof(size), size, "The recording size must be positive.");
         }
 
-        _graph?.Dispose();
-        ReleaseHeld();
-        _cuda?.Dispose();
-        _cuda = null;
-        _disposed = true;
-    }
+        if (_graph is not null || _cuda is not null)
+        {
+            throw new InvalidOperationException("The Linux encoder is already recording.");
+        }
 
-    /// <summary>Creates a capability-selected hardware encoder with its audio track and an exclusive MP4 destination.</summary>
-    /// <param name="graphics">The compositor owner, which outlives this encoder.</param>
-    /// <param name="baseDirectory">The packaged application directory.</param>
-    /// <param name="path">The new destination path.</param>
-    /// <param name="width">The fixed recording width.</param>
-    /// <param name="height">The fixed recording height.</param>
-    /// <param name="capture">Returns the presented texture, at the recording size, that a frame captures.</param>
-    /// <returns>The started encoder.</returns>
-    /// <exception cref="InvalidOperationException">An element of the audio track is unavailable; the message names it.</exception>
-    internal static LinuxVideoEncoder Create(LinuxGpuContext graphics, string baseDirectory, string path, int width, int height, Func<LinuxOwnedTexture> capture)
-    {
-        ArgumentNullException.ThrowIfNull(graphics);
-        IGstMedia media = GstMedia.Create(baseDirectory);
-        return Create(graphics, path, width, height, capture, media, CudaDriver.Create(media), LinuxPosixVariant.CreateRecordingFile);
-    }
-
-    /// <summary>Creates the encoder on given media and CUDA adapters and a given exclusive destination creator.</summary>
-    /// <param name="graphics">The compositor owner, which outlives this encoder.</param>
-    /// <param name="path">The new destination path.</param>
-    /// <param name="width">The fixed recording width.</param>
-    /// <param name="height">The fixed recording height.</param>
-    /// <param name="capture">Returns the presented texture, at the recording size, that a frame captures.</param>
-    /// <param name="media">The initialized packaged media runtime.</param>
-    /// <param name="cuda">The CUDA driver.</param>
-    /// <param name="createFile">Creates the destination exclusively and returns its descriptor.</param>
-    /// <returns>The started encoder.</returns>
-    /// <exception cref="InvalidOperationException">An element of the audio track is unavailable; the message names it.</exception>
-    internal static LinuxVideoEncoder Create(LinuxGpuContext graphics, string path, int width, int height, Func<LinuxOwnedTexture> capture, IGstMedia media, ICudaDriver cuda, Func<string, SafeFileHandle> createFile)
-    {
-        ArgumentNullException.ThrowIfNull(graphics);
-        ArgumentException.ThrowIfNullOrEmpty(path);
-        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(width);
-        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(height);
-        ArgumentNullException.ThrowIfNull(capture);
-        ArgumentNullException.ThrowIfNull(media);
-        ArgumentNullException.ThrowIfNull(cuda);
-        ArgumentNullException.ThrowIfNull(createFile);
-        var encoder = new LinuxVideoEncoder(graphics, capture, width, height);
+        LinuxDesktopWindow window = (LinuxDesktopWindow)ServiceLookup.Get<IDesktopWindow>();
+        window.StartRecording(size);
+        _size = size;
+        ServiceLookup.Get<IGstMedia>().Initialize(ServiceLookup.Get<IEnvironment>().GetBaseDirectory());
         try
         {
-            encoder._cuda = LinuxCudaContext.Create(graphics, cuda);
-            encoder._graph = GstRecordingGraph.Create(media, encoder._cuda, path, width, height, createFile);
-            return encoder;
+            _cuda = LinuxCudaContext.Create(window.Graphics);
+            _graph = GstRecordingGraph.Create(_cuda, path, size.Width, size.Height, LinuxPosixVariant.CreateRecordingFile);
         }
         catch (Exception startup) when (startup is not AggregateException)
         {
             // A graph whose own cleanup failed reports both and keeps the CUDA context it may still use.
             try
             {
-                encoder.Dispose();
+                Close();
             }
             catch (Exception cleanup)
             {
@@ -202,6 +174,19 @@ internal sealed class LinuxVideoEncoder : IVideoEncoder
 
             throw;
         }
+    }
+
+    /// <summary>
+    /// Stops and releases the graph, then the held frame and the CUDA context; a failure leaves them retained. The next
+    /// <see cref="Start"/> opens the encoder again.
+    /// </summary>
+    public void Close()
+    {
+        _graph?.Dispose();
+        _graph = null;
+        ReleaseHeld();
+        _cuda?.Dispose();
+        _cuda = null;
     }
 
     /// <summary>Gets a frame's presentation time in nanoseconds.</summary>

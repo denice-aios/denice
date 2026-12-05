@@ -8,10 +8,14 @@ internal interface ISpeechEngine : IDisposable
     /// <summary>Gets the voices the engine offers (declared to Chromium through the extension).</summary>
     IReadOnlyList<SpeechVoice> Voices { get; }
 
-    /// <summary>Synthesizes one utterance; output arrives on the sink until End or Error.</summary>
+    /// <summary>
+    /// Synthesizes one utterance; its output arrives in order on the utterance (<see cref="SpeechUtterance.OnSamples"/>,
+    /// <see cref="SpeechUtterance.OnWord"/>), until <see cref="SpeechUtterance.OnEnd"/> or <see cref="SpeechUtterance.OnError"/>,
+    /// from any thread.
+    /// </summary>
     /// <param name="request">The utterance.</param>
-    /// <param name="sink">Receives its output in order.</param>
-    void Speak(SpeechRequest request, ISpeechEngineSink sink);
+    /// <param name="utterance">Receives its output in order.</param>
+    void Speak(SpeechRequest request, SpeechUtterance utterance);
 
     /// <summary>Stops the current utterance; no further output arrives for it.</summary>
     void Cancel();

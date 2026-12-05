@@ -15,7 +15,7 @@ namespace Denice.CrossPlatform.Linux.Browser;
 /// requests are delivered on Chromium's own PulseAudio mainloop thread by a time event on that mainloop's API, so
 /// Chromium's write callback runs under its mainloop lock, as with the real library.
 /// </summary>
-internal sealed class PulsePlaybackStream : IRedirectedSource, IDisposable
+internal sealed class PulsePlaybackStream : RedirectedStream, IDisposable
 {
     /// <summary>PA_SAMPLE_FLOAT32LE.</summary>
     internal const int Float32 = 5;
@@ -116,20 +116,20 @@ internal sealed class PulsePlaybackStream : IRedirectedSource, IDisposable
     internal ulong LatencyMicroseconds => (ulong)((_ring.Pending + 240) * 1_000_000 / MixerCore.SampleRate);
 
     /// <inheritdoc />
-    public void MixInto(Span<float> left, Span<float> right, long hostNanoseconds, long cycle)
-    {
-        if (!_corked)
-        {
-            _ = _ring.MixInto(left, right);
-        }
-    }
-
-    /// <inheritdoc />
     public void Dispose()
     {
         if (_self.IsAllocated)
         {
             _self.Free();
+        }
+    }
+
+    /// <inheritdoc />
+    internal override void MixInto(Span<float> left, Span<float> right, long hostNanoseconds, long cycle)
+    {
+        if (!_corked)
+        {
+            _ = _ring.MixInto(left, right);
         }
     }
 

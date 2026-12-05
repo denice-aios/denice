@@ -17,7 +17,7 @@ internal sealed partial class CudaDriver
     private delegate void DestroyNotify(nint userData);
 
     /// <inheritdoc />
-    public nint WrapFrame(ICudaFrame frame, nint videoInfo)
+    public nint WrapFrame(CudaFrame frame, nint videoInfo)
     {
         ArgumentNullException.ThrowIfNull(frame);
         frame.BeginNativeOwnership();
@@ -42,7 +42,7 @@ internal sealed partial class CudaDriver
     private static void ReleaseFrame(nint userData)
     {
         GCHandle handle = GCHandle.FromIntPtr(userData);
-        var frame = (ICudaFrame)handle.Target!;
+        var frame = (CudaFrame)handle.Target!;
         try
         {
             frame.ReleaseNativeOwnership();
