@@ -184,7 +184,8 @@ internal sealed class Program
     /// <summary>
     /// Opens the desktop. The core-screen channel is attached to the application server with this run's token, and a
     /// diagnostics script, when one is given, is read, checked and built before any window: one that fails a gate ends
-    /// the launch. The desktop's statistics, and its recording and audio failures, are reported once it closes.
+    /// the launch. The desktop's statistics, and its recording and audio failures, are reported once it closes, and the
+    /// desktop shuts down only after that, its browser engine last.
     /// </summary>
     private static int RunGui(long started, string? recordingPath, double? seconds, string? scriptPath)
     {
@@ -212,13 +213,23 @@ internal sealed class Program
                 ServiceLookup.Get<IConsole>().ErrorWriteLine);
             using var release = application as IDisposable;
             using IDisposable attached = application.Attach(channel.Endpoint());
-            int result = RunDesktop(application, startup, settings, recordingPath, seconds);
-            if (diagnostics is not null)
+            int result = 1;
+            try
             {
-                result = diagnostics.Finish(result);
+                result = RunDesktop(application, startup, settings, recordingPath, seconds);
+                if (diagnostics is not null)
+                {
+                    result = diagnostics.Finish(result);
+                }
+
+                result = ReportDesktop(result);
+            }
+            finally
+            {
+                result = ShutDownDesktop(result);
             }
 
-            return ReportDesktop(result);
+            return result;
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
@@ -238,6 +249,29 @@ internal sealed class Program
             result = result == 0 ? 1 : result;
         }
 
+        return ReportAudioError(result);
+    }
+
+    /// <summary>
+    /// Shuts the desktop down once the run's results are written, the recording finished and reported: the browser engine's
+    /// own shutdown can end the process (Chromium's ten-second teardown watchdog, exit 2, when a busy Mac slows its profile
+    /// writes). A browser audio failure the shutdown finds, such as a redirected stream still open, is reported when the run
+    /// had none before; it and a window whose release failed make the exit nonzero.
+    /// </summary>
+    private static int ShutDownDesktop(int result)
+    {
+        bool audioFailed = ServiceLookup.Get<IPlatformDesktop>().LastAudioError is not null;
+        if (ServiceLookup.Get<IPlatformDesktop>().Shutdown() != 0)
+        {
+            result = result == 0 ? 1 : result;
+        }
+
+        return audioFailed ? result : ReportAudioError(result);
+    }
+
+    /// <summary>Writes the run's browser audio failure, if any, which makes the exit nonzero.</summary>
+    private static int ReportAudioError(int result)
+    {
         if (ServiceLookup.Get<IPlatformDesktop>().LastAudioError is { } audioError)
         {
             ServiceLookup.Get<IConsole>().ErrorWriteLine($"DENICE audio failed: {audioError}");
