@@ -104,6 +104,60 @@ internal sealed partial class CudaDriver
     [LibraryImport("libcuda.so.1", EntryPoint = "cuMemcpy2DUnaligned_v2")]
     private static partial int CudaCopy(in CudaCopy2D copy);
 
+    /// <summary>Invokes cuMemcpy2DAsync_v2.</summary>
+    /// <param name="copy">The native copy argument.</param>
+    /// <param name="stream">The native stream argument.</param>
+    /// <returns>The CUDA status code.</returns>
+    [LibraryImport("libcuda.so.1", EntryPoint = "cuMemcpy2DAsync_v2")]
+    private static partial int CudaCopyAsync(in CudaCopy2D copy, nint stream);
+
+    /// <summary>Invokes cuMemcpyDtoH_v2.</summary>
+    /// <param name="host">The native destination argument.</param>
+    /// <param name="device">The native source argument.</param>
+    /// <param name="bytes">The native byte count argument.</param>
+    /// <returns>The CUDA status code.</returns>
+    [LibraryImport("libcuda.so.1", EntryPoint = "cuMemcpyDtoH_v2")]
+    private static partial int CudaCopyDeviceToHost([Out] byte[] host, ulong device, nuint bytes);
+
+    /// <summary>Invokes cuStreamCreate.</summary>
+    /// <param name="stream">The native stream argument.</param>
+    /// <param name="flags">The native flags argument.</param>
+    /// <returns>The CUDA status code.</returns>
+    [LibraryImport("libcuda.so.1", EntryPoint = "cuStreamCreate")]
+    private static partial int CudaCreateStream(out nint stream, uint flags);
+
+    /// <summary>Invokes cuStreamDestroy_v2.</summary>
+    /// <param name="stream">The native stream argument.</param>
+    /// <returns>The CUDA status code.</returns>
+    [LibraryImport("libcuda.so.1", EntryPoint = "cuStreamDestroy_v2")]
+    private static partial int CudaDestroyStream(nint stream);
+
+    /// <summary>Invokes cuEventCreate.</summary>
+    /// <param name="cudaEvent">The native event argument.</param>
+    /// <param name="flags">The native flags argument.</param>
+    /// <returns>The CUDA status code.</returns>
+    [LibraryImport("libcuda.so.1", EntryPoint = "cuEventCreate")]
+    private static partial int CudaCreateEvent(out nint cudaEvent, uint flags);
+
+    /// <summary>Invokes cuEventRecord.</summary>
+    /// <param name="cudaEvent">The native event argument.</param>
+    /// <param name="stream">The native stream argument.</param>
+    /// <returns>The CUDA status code.</returns>
+    [LibraryImport("libcuda.so.1", EntryPoint = "cuEventRecord")]
+    private static partial int CudaRecordEvent(nint cudaEvent, nint stream);
+
+    /// <summary>Invokes cuEventQuery.</summary>
+    /// <param name="cudaEvent">The native event argument.</param>
+    /// <returns>The CUDA status code.</returns>
+    [LibraryImport("libcuda.so.1", EntryPoint = "cuEventQuery")]
+    private static partial int CudaQueryEvent(nint cudaEvent);
+
+    /// <summary>Invokes cuEventDestroy_v2.</summary>
+    /// <param name="cudaEvent">The native event argument.</param>
+    /// <returns>The CUDA status code.</returns>
+    [LibraryImport("libcuda.so.1", EntryPoint = "cuEventDestroy_v2")]
+    private static partial int CudaDestroyEvent(nint cudaEvent);
+
     /// <summary>Invokes cuGraphicsUnmapResources.</summary>
     /// <param name="count">The native count argument.</param>
     /// <param name="resource">The native resource argument.</param>

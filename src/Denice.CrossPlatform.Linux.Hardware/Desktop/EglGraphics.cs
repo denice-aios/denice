@@ -21,11 +21,14 @@ internal sealed partial class EglGraphics : IEglGraphics
     private const int EglNone = 0x3038;
     private const string DisplayExtension = "EGL_KHR_get_all_proc_addresses";
     private const string ClientExtension = "EGL_KHR_client_get_all_proc_addresses";
+    private const uint Framebuffer = 0x8D40;
     private static readonly int[] ConfigAttributes = [0x3024, 8, 0x3023, 8, 0x3022, 8, 0x3021, 8, 0x3033, 4, 0x3040, 0x40, EglNone];
     private static readonly int[] ContextAttributes = [0x3098, 3, EglNone];
     private static readonly int[] SurfaceAttributes = [EglNone];
+    private static readonly int[] PbufferAttributes = [0x3057, 1, 0x3056, 1, EglNone];
     private nint _config;
     private nint _surface;
+    private nint _sharedSurface;
     private GlesFunctions? _gles;
     private GRGlInterface? _gl;
     private GRContext? _skia;
@@ -53,6 +56,9 @@ internal sealed partial class EglGraphics : IEglGraphics
 
     /// <inheritdoc />
     public nint NativeContext { get; private set; }
+
+    /// <inheritdoc />
+    public nint SharedContext { get; private set; }
 
     /// <inheritdoc />
     public int LastError => EglGetError();
@@ -107,7 +113,18 @@ internal sealed partial class EglGraphics : IEglGraphics
             Resolve<GlesFunctions.FinishFunction>("glFinish"),
             Resolve<GlesFunctions.GetIntegerFunction>("glGetIntegerv"),
             Resolve<GlesFunctions.GetStringAtFunction>("glGetStringi"),
-            Resolve<GlesFunctions.TextureStorageFunction>("glTexStorage2D"));
+            Resolve<GlesFunctions.TextureStorageFunction>("glTexStorage2D"),
+            Resolve<GlesFunctions.FlushFunction>("glFlush"),
+            Resolve<GlesFunctions.FenceSyncFunction>("glFenceSync"),
+            Resolve<GlesFunctions.ClientWaitSyncFunction>("glClientWaitSync"),
+            Resolve<GlesFunctions.DeleteSyncFunction>("glDeleteSync"),
+            Resolve<GlesFunctions.GenFramebuffersFunction>("glGenFramebuffers"),
+            Resolve<GlesFunctions.BindFramebufferFunction>("glBindFramebuffer"),
+            Resolve<GlesFunctions.FramebufferTextureFunction>("glFramebufferTexture2D"),
+            Resolve<GlesFunctions.CheckFramebufferStatusFunction>("glCheckFramebufferStatus"),
+            Resolve<GlesFunctions.DeleteFramebuffersFunction>("glDeleteFramebuffers"),
+            Resolve<GlesFunctions.ClearColorFunction>("glClearColor"),
+            Resolve<GlesFunctions.ClearFunction>("glClear"));
     }
 
     /// <inheritdoc />
@@ -120,10 +137,46 @@ internal sealed partial class EglGraphics : IEglGraphics
     public bool ReadVisual(out int visual) => EglGetConfigAttribute(Display, _config, 0x302E, out visual) != 0;
 
     /// <inheritdoc />
+    public bool ReadSurfaceTypes(out int surfaceTypes) => EglGetConfigAttribute(Display, _config, 0x3033, out surfaceTypes) != 0;
+
+    /// <inheritdoc />
     public bool CreateContext()
     {
         NativeContext = EglCreateContext(Display, _config, 0, ContextAttributes);
         return NativeContext != 0;
+    }
+
+    /// <inheritdoc />
+    public bool CreateSharedContext()
+    {
+        SharedContext = EglCreateContext(Display, _config, NativeContext, ContextAttributes);
+        return SharedContext != 0;
+    }
+
+    /// <inheritdoc />
+    public bool CreateSharedPbuffer()
+    {
+        _sharedSurface = EglCreatePbufferSurface(Display, _config, PbufferAttributes);
+        return _sharedSurface != 0;
+    }
+
+    /// <inheritdoc />
+    public bool MakeSharedCurrent() => EglMakeCurrent(Display, _sharedSurface, _sharedSurface, SharedContext) != 0;
+
+    /// <inheritdoc />
+    public bool DestroySharedPbuffer()
+    {
+        bool destroyed = EglDestroySurface(Display, _sharedSurface) != 0;
+        _sharedSurface = 0;
+        return destroyed;
+    }
+
+    /// <inheritdoc />
+    public bool DestroySharedContext()
+    {
+        bool destroyed = EglDestroyContext(Display, SharedContext) != 0;
+        SharedContext = 0;
+        return destroyed;
     }
 
     /// <inheritdoc />
@@ -152,7 +205,10 @@ internal sealed partial class EglGraphics : IEglGraphics
     public bool Terminate() => EglTerminate(Display) != 0;
 
     /// <inheritdoc />
-    public string ReadRenderer() => Marshal.PtrToStringUTF8(Gles.GetString(0x1F01)) ?? string.Empty;
+    public string ReadRenderer() => ReadGlString(0x1F01);
+
+    /// <inheritdoc />
+    public string ReadVersion() => ReadGlString(0x1F02);
 
     /// <inheritdoc />
     public int GlExtensionCount()
@@ -169,6 +225,45 @@ internal sealed partial class EglGraphics : IEglGraphics
 
     /// <inheritdoc />
     public void Finish() => Gles.Finish();
+
+    /// <inheritdoc />
+    public void Flush() => Gles.Flush();
+
+    /// <inheritdoc />
+    public nint FenceSync() => Gles.FenceSync(0x9117, 0);
+
+    /// <inheritdoc />
+    public GlSyncWait ClientWaitSync(nint sync, bool flushFirst, ulong timeoutNanoseconds) =>
+        (GlSyncWait)Gles.ClientWaitSync(sync != 0 ? sync : throw new ArgumentException("A GL sync object is required.", nameof(sync)), flushFirst ? 1u : 0u, timeoutNanoseconds);
+
+    /// <inheritdoc />
+    public void DeleteSync(nint sync) => Gles.DeleteSync(sync);
+
+    /// <inheritdoc />
+    public uint CreateFramebuffer(uint texture)
+    {
+        Gles.GenFramebuffers(1, out uint framebuffer);
+        Gles.BindFramebuffer(Framebuffer, framebuffer);
+        Gles.FramebufferTexture(Framebuffer, 0x8CE0, Texture2D, texture, 0);
+        return framebuffer;
+    }
+
+    /// <inheritdoc />
+    public uint FramebufferStatus() => Gles.CheckFramebufferStatus(Framebuffer);
+
+    /// <inheritdoc />
+    public void Clear(SKColor color)
+    {
+        Gles.ClearColor(color.Red / 255f, color.Green / 255f, color.Blue / 255f, color.Alpha / 255f);
+        Gles.Clear(0x4000);
+    }
+
+    /// <inheritdoc />
+    public void DeleteFramebuffer(uint framebuffer)
+    {
+        Gles.BindFramebuffer(Framebuffer, 0);
+        Gles.DeleteFramebuffers(1, in framebuffer);
+    }
 
     /// <inheritdoc />
     public SkiaCreation CreateSkia()
@@ -359,4 +454,6 @@ internal sealed partial class EglGraphics : IEglGraphics
         Gles.TexParameter(Texture2D, 0x2803, 0x812F);
         return texture;
     }
+
+    private string ReadGlString(uint name) => Marshal.PtrToStringUTF8(Gles.GetString(name)) ?? string.Empty;
 }
