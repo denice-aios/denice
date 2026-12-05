@@ -102,7 +102,7 @@ internal static class DiagnosticsSlice
         Seen seen = driving.WaitAsync(TimeSpan.FromSeconds(30), clock).GetAwaiter().GetResult();
         Assert.Equal(0, exit);
         AssertSeen(seen);
-        return ScreenSlice.BootSeenIn(seen.Ready!, timeline, clock);
+        return ScreenSlice.BootSeenIn(seen.Ready!, timeline);
     }
 
     /// <summary>The cards' facts, as the core sends them, for a Windows Server 2022 whose update revision could not be read.</summary>

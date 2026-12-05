@@ -7,7 +7,8 @@ using SkiaSharp;
 namespace Denice.Desktop.Frames;
 
 /// <summary>
-/// The desktop run's frame and recording counters, and the one sentence that reports them on every OS. After a run with
+/// The desktop run's frame and recording counters, and the one sentence that reports them on every OS; once ready has
+/// reached the boot show, a sentence gives when, and when its jitter starts, on the frame clock. After a run with
 /// frames a second sentence gives each second of the run's frame clock (the browser frames asked for and imported, the frames
 /// rendered, captured and dropped, and the milliseconds of browser audio that reached the recording), and the recording's drop trace follows, one line per run of dropped frames, so a
 /// video that froze or a page that painted rarely shows when and where its frames stopped.
@@ -61,6 +62,15 @@ internal sealed class FrameStatistics
     /// <summary>Gets or sets the recording's drop trace (the pipeline's DropTrace), empty without drops.</summary>
     internal IReadOnlyList<string> DropTrace { get; set; } = [];
 
+    /// <summary>
+    /// Gets when ready reached the boot show, in seconds of the run's frame clock, which is the recording's timeline; null
+    /// before ready.
+    /// </summary>
+    internal double? ShowReadySeconds { get; private set; }
+
+    /// <summary>Gets when the boot show's jitter starts, in seconds of the run's frame clock; null before ready.</summary>
+    internal double? ShowJitterSeconds { get; private set; }
+
     /// <summary>Creates zeroed counters.</summary>
     /// <returns>The counters.</returns>
     internal static FrameStatistics Create() => new();
@@ -79,6 +89,8 @@ internal sealed class FrameStatistics
         DroppedVideoFrames = 0;
         RecordingSize = default;
         DropTrace = [];
+        ShowReadySeconds = null;
+        ShowJitterSeconds = null;
         lock (_seconds)
         {
             _perSecond.Clear();
@@ -120,13 +132,28 @@ internal sealed class FrameStatistics
     /// <param name="milliseconds">How far the end of the silence moved.</param>
     internal void SilenceMarkedAt(TimeSpan at, long milliseconds) => Count(at, SilenceMarked, milliseconds);
 
-    /// <summary>Reports the counters and mean timings, then each second's counts and the drop trace when there are any.</summary>
+    /// <summary>Keeps when ready reached the boot show and when its jitter starts, on the run's frame clock.</summary>
+    /// <param name="ready">The frame clock's seconds when ready reached the show.</param>
+    /// <param name="jitter">The frame clock's seconds the jitter starts at.</param>
+    internal void ShowReady(double ready, double jitter)
+    {
+        ShowReadySeconds = ready;
+        ShowJitterSeconds = jitter;
+    }
+
+    /// <summary>
+    /// Reports the counters and mean timings, the boot show's ready and jitter once ready has reached it, then each second's
+    /// counts and the drop trace when there are any.
+    /// </summary>
     /// <param name="audioError">The browser audio failure, if any.</param>
     /// <returns>The report.</returns>
     internal string Describe(string? audioError)
     {
         int frames = Math.Max(1, Frames);
         string totals = string.Create(CultureInfo.InvariantCulture, $"Renderer: {(Renderer.Length == 0 ? "none" : Renderer)}. Rendered {Frames} frames; imported {Imports} browser frames. Recorder accepted {CapturedVideoFrames} newly captured frames and encoded {EncodedVideoFrames} frames including holds at {RecordingSize.Width}x{RecordingSize.Height}; dropped {DroppedVideoFrames} while the encoder was busy. Mean GPU render: {RenderMilliseconds / frames:F2} ms; recording capture: {CaptureMilliseconds / frames:F2} ms; held-frame submission: {HeldMilliseconds / frames:F2} ms. Browser audio: {(audioError is { } failure ? "FAILED: " + failure : "no failures.")}");
+        string show = ShowReadySeconds is { } ready && ShowJitterSeconds is { } jitter
+            ? string.Create(CultureInfo.InvariantCulture, $" Boot show: ready at {ready:F3} s, jitter at {jitter:F3} s of the frame clock.")
+            : string.Empty;
         string perSecond;
         lock (_seconds)
         {
@@ -137,7 +164,7 @@ internal sealed class FrameStatistics
                     + ".";
         }
 
-        return totals + perSecond + string.Concat(DropTrace.Select(line => "\nRecording " + line));
+        return totals + show + perSecond + string.Concat(DropTrace.Select(line => "\nRecording " + line));
     }
 
     private void Count(TimeSpan at, int counter, long count)
