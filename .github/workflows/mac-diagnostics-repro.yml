@@ -1,20 +1,24 @@
 # The macOS diagnostics reproduction loop: runs this commit's macOS diagnostics run (eng/run-diagnostics.sh, the same
 # step CI's macos job runs) many times on fresh runners, to make an occasional failure happen on purpose and keep its
-# evidence, instead of waiting for it in CI. It signs, stages, uploads to a release and deploys nothing: it builds the
-# osx-arm64 install layout as CI does (eng/build-install-layout.sh, unsigned), runs it, and uploads the evidence.
+# evidence, instead of waiting for it in CI. It signs, stages, uploads to a release and deploys nothing: one job builds
+# the osx-arm64 install layout as CI does (eng/build-install-layout.sh, unsigned) and hands it to the runs as a workflow
+# artifact; the evidence is uploaded as workflow artifacts.
 #
-# Each runner builds the layout once and runs the diagnostics `runs` times in a row. CI runs the diagnostics once, on a
-# runner whose disk cache has never held Denice, and a warm start is two to three times faster; so with `cold` (the
-# default) the disk cache is emptied (sudo purge) before each run, and every run starts cold. Every run keeps what
-# eng/run-diagnostics.sh keeps (its result, Denice's full output, the recording, and on a failure the home files and
-# macOS crash reports). A run whose Denice has printed no "DENICE interface:" line by each of the `stall_samples`
-# seconds after its launch also gets a /usr/bin/sample of the versioned entry (the process .NET and CEF run in), so a
-# start that hangs shows every thread's stack while it hangs. The job fails when any run failed; the step summary lists
-# each run's exit and problems.
+# CI runs the diagnostics once, on a runner that has never started Denice, and that first start is two to four times
+# slower than the next one on the same runner (first frame about 3.5 s against about 1 s). A failure that needs the
+# slow first start only shows on fresh runners, so the runs are spread over `runners` fresh runners, each running the
+# diagnostics `runs` times in a row: its first run starts as CI's does, the rest start warm.
+#
+# Every run keeps what eng/run-diagnostics.sh keeps (its result, Denice's full output, the recording, and on a failure
+# the home files and macOS crash reports). A run whose Denice has printed no "DENICE interface:" line by each of the
+# STALL_SAMPLES seconds after its launch also gets a /usr/bin/sample of the versioned entry (the process .NET and CEF run
+# in), so a start that hangs shows every thread's stack while it hangs. A passing run keeps only its result. A runner's
+# job fails when any of its runs failed; the step summary lists each run's exit and problems, and the summary job adds
+# them up.
 #
 # Starting it:
-#   - Manually (Actions > macOS diagnostics repro > Run workflow), choosing the runners, the runs on each and the ref. GitHub
-#     offers workflow_dispatch only for workflows on the default branch, so this works once the file is on main.
+#   - Manually (Actions > macOS diagnostics repro > Run workflow), choosing the ref, the runners and the runs on each.
+#     GitHub offers workflow_dispatch only for workflows on the default branch, so this works once the file is on main.
 #   - On a pull request into any branch, by adding the label denice-mac-diagnostics-repro: it runs the pull request's
 #     code with the default counts below. Remove and add the label again for another round.
 name: macOS diagnostics repro
@@ -23,17 +27,13 @@ on:
   workflow_dispatch:
     inputs:
       runners:
-        description: Fresh macOS runners, each building once
+        description: Fresh macOS runners (each one's first run starts cold, as CI's does)
         type: number
-        default: 6
+        default: 20
       runs:
         description: Diagnostics runs on each runner
         type: number
-        default: 15
-      cold:
-        description: Empty the disk cache (sudo purge) before each run, so every run starts cold as CI's one run does
-        type: boolean
-        default: true
+        default: 3
   pull_request:
     types: [labeled]
 
@@ -45,32 +45,49 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  RUNNERS: ${{ inputs.runners || 6 }}
-  RUNS: ${{ inputs.runs || 15 }}
-  COLD: ${{ inputs.cold != false }}
+  RUNNERS: ${{ inputs.runners || 20 }}
+  RUNS: ${{ inputs.runs || 3 }}
   # Seconds after a run's launch at which a run with no "DENICE interface:" line yet is sampled. A passing run prints it
-  # about 8 s after launch.
+  # about 4 to 8 s after launch.
   STALL_SAMPLES: "12 18"
 
 jobs:
-  plan:
+  build:
     if: github.event_name == 'workflow_dispatch' || (github.event.label.name == 'denice-mac-diagnostics-repro' && github.event.pull_request.head.repo.full_name == github.repository)
-    runs-on: ubuntu-latest
-    timeout-minutes: 2
+    runs-on: macos-latest
+    timeout-minutes: 60
     outputs:
       shards: ${{ steps.shards.outputs.shards }}
     steps:
       - id: shards
         run: echo "shards=$(seq 1 "$RUNNERS" | jq -sc .)" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/install-pinned-dotnet
+      - uses: ./.github/actions/build-patched-cefglue
+      - name: Install the pinned Rust toolchain (rust/rust-toolchain.toml)
+        run: cd rust && rustup toolchain install && rustc --version
+      - name: Build the osx-arm64 install layout (loader + versioned entry + Denice Runtime), unsigned
+        run: eng/build-install-layout.sh osx-arm64 layouts/osx-arm64 dev
+      # A tar keeps the framework's symbolic links and the programs' modes, which the artifact's zip would lose.
+      - name: Pack the layout
+        run: tar -czf layout-osx-arm64.tar.gz -C layouts osx-arm64
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mac-diagnostics-repro-layout
+          path: layout-osx-arm64.tar.gz
+          if-no-files-found: error
+          retention-days: 3
 
   repro:
-    needs: plan
+    needs: build
     strategy:
       fail-fast: false
       matrix:
-        shard: ${{ fromJSON(needs.plan.outputs.shards) }}
+        shard: ${{ fromJSON(needs.build.outputs.shards) }}
     runs-on: macos-latest
-    timeout-minutes: 120
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -80,19 +97,18 @@ jobs:
         run: |
           defaults write com.apple.universalaccess reduceMotion -bool false
           [ "$(defaults read com.apple.universalaccess reduceMotion)" = 0 ]
-      - uses: ./.github/actions/install-pinned-dotnet
-      - uses: ./.github/actions/build-patched-cefglue
-      - name: Install the pinned Rust toolchain (rust/rust-toolchain.toml)
-        run: cd rust && rustup toolchain install && rustc --version
-      - name: Build the osx-arm64 install layout (loader + versioned entry + Denice Runtime), unsigned
-        run: eng/build-install-layout.sh osx-arm64 layouts/osx-arm64 dev
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: mac-diagnostics-repro-layout
+      - name: Unpack the layout
+        run: mkdir -p layouts && tar -xzf layout-osx-arm64.tar.gz -C layouts
       - name: Run the diagnostics ${{ env.RUNS }} times
         # Every run is attempted; a failed run must not end the loop.
         shell: bash --noprofile --norc {0}
         run: |
           set -u +e
           mkdir -p repro
-          # sample_stalls <out-dir>: while the run's .done mark is absent, samples the versioned entry at each of
+          # sample_stalls <out-dir>: until the run's .done mark appears, samples the versioned entry at each of
           # STALL_SAMPLES seconds after launch when Denice has not printed its interface line yet.
           sample_stalls() {
             local out=$1 started; started=$(date +%s)
@@ -103,8 +119,6 @@ jobs:
                   local entry; entry=$(pgrep -f -- 'denice-v[^ ]*-osx-arm64 gui' | head -1)
                   if [ -n "$entry" ]; then
                     /usr/bin/sample "$entry" 2 -mayDie -file "$out/stall-sample-${marks[next]}s.txt" > /dev/null 2>&1
-                  else
-                    echo "no running entry at ${marks[next]} s" > "$out/stall-sample-${marks[next]}s.txt"
                   fi
                 fi
                 next=$(( next + 1 ))
@@ -114,19 +128,19 @@ jobs:
           }
           failed=0
           {
-            echo "### Runner ${{ matrix.shard }}: $RUNS diagnostics runs of ${GITHUB_SHA::7} (cold: $COLD)"
+            echo "### Runner ${{ matrix.shard }}: $RUNS diagnostics runs of ${GITHUB_SHA::7}"
             echo
             echo "| run | exit | result | problems |"
             echo "|---|---|---|---|"
           } >> "$GITHUB_STEP_SUMMARY"
           for run in $(seq 1 "$RUNS"); do
-            out="$PWD/repro/run-$run"
+            out="$PWD/repro/runner-${{ matrix.shard }}-run-$run"
             mkdir -p "$out"
-            [ "$COLD" = true ] && sudo purge
             sample_stalls "$out" & sampler=$!
             bash eng/run-diagnostics.sh layouts/osx-arm64 osx-arm64 "$out" > "$out/step.txt" 2>&1
             touch "$out/.done"
             wait "$sampler"
+            rm -f "$out/.done"
             result="$out/diagnostics-macos.txt"
             exit_code=$(sed -n 's/^exit: //p' "$result" 2> /dev/null)
             verdict=$(sed -n 's/^RESULT: //p' "$result" 2> /dev/null)
@@ -145,7 +159,34 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: mac-diagnostics-repro-${{ matrix.shard }}
+          name: mac-diagnostics-repro-runner-${{ matrix.shard }}
           path: repro/
           if-no-files-found: warn
           retention-days: 14
+
+  summary:
+    needs: repro
+    if: always() && needs.repro.result != 'skipped'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: mac-diagnostics-repro-runner-*
+          merge-multiple: true
+          path: repro
+      - name: Add up every run
+        run: |
+          total=0; passed=0
+          declare -A by_exit
+          for result in repro/*/diagnostics-macos.txt; do
+            [ -f "$result" ] || continue
+            total=$(( total + 1 ))
+            if grep -q '^RESULT: PASS' "$result"; then passed=$(( passed + 1 )); continue; fi
+            code=$(sed -n 's/^exit: //p' "$result")
+            by_exit[$code]=$(( ${by_exit[$code]:-0} + 1 ))
+          done
+          {
+            echo "### $passed of $total runs passed"
+            for code in "${!by_exit[@]}"; do echo "- failed with exit $code: ${by_exit[$code]}"; done
+          } | tee -a "$GITHUB_STEP_SUMMARY"
