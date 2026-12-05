@@ -37,29 +37,22 @@ internal sealed class ScriptCompiler
     private static readonly MethodInfo TruthMethod = Method(typeof(ScriptValue), nameof(ScriptValue.Truth));
     private static readonly MethodInfo ItemsOfMethod = Method(typeof(ScriptValue), nameof(ScriptValue.ItemsOf));
     private static readonly MethodInfo MemberOfMethod = Method(typeof(ScriptValue), nameof(ScriptValue.MemberOf));
-    private static readonly MethodInfo ReadFactMethod = Method(typeof(IScriptFacts), nameof(IScriptFacts.Read));
-    private static readonly MethodInfo FactValueMethod = Method(typeof(FactReading), nameof(FactReading.ValueOf));
+    private static readonly MethodInfo FactMethod = Method(typeof(ScriptRun), nameof(ScriptRun.Fact));
 
     private readonly ParameterExpression _run = Expression.Parameter(typeof(ScriptRun), "run");
     private readonly LabelTarget _exit = Expression.Label("exit");
     private readonly Dictionary<string, ParameterExpression> _variables = new(StringComparer.Ordinal);
     private readonly IReadOnlyDictionary<CallStep, BoundCall> _calls;
-    private readonly IScriptFacts _facts;
 
-    private ScriptCompiler(IReadOnlyDictionary<CallStep, BoundCall> calls, IScriptFacts facts)
-    {
-        _calls = calls;
-        _facts = facts;
-    }
+    private ScriptCompiler(IReadOnlyDictionary<CallStep, BoundCall> calls) => _calls = calls;
 
     /// <summary>Builds a script that passed the four gates.</summary>
     /// <param name="script">The script.</param>
     /// <param name="calls">Each call, bound to its action and values at gate 3.</param>
-    /// <param name="facts">The facts the script reads.</param>
     /// <returns>The built script, compiled to its interpreted form.</returns>
-    internal static ScriptProgram Compile(ScriptDocument script, IReadOnlyDictionary<CallStep, BoundCall> calls, IScriptFacts facts)
+    internal static ScriptProgram Compile(ScriptDocument script, IReadOnlyDictionary<CallStep, BoundCall> calls)
     {
-        var compiler = new ScriptCompiler(calls, facts);
+        var compiler = new ScriptCompiler(calls);
         CompiledSteps run = compiler.Steps(script.Run);
         return new ScriptProgram(compiler.Lambda(run.Body).Compile(preferInterpretation: true), run.Plans);
     }
@@ -236,10 +229,7 @@ internal sealed class ScriptCompiler
     private Expression Value(ScriptExpression value) => value switch
     {
         LiteralExpression literal => Expression.Constant(literal.Value, typeof(ScriptValue)),
-        FactExpression fact => Expression.Call(
-            FactValueMethod,
-            Expression.Call(Expression.Constant(_facts, typeof(IScriptFacts)), ReadFactMethod, Expression.Constant(fact.Name)),
-            Expression.Constant(fact.Name)),
+        FactExpression fact => Expression.Call(FactMethod, Expression.Constant(fact.Name)),
         VarExpression variable => Member(variable),
         _ => Expression.Call(TruthMethod, Truth(value, "value")),
     };

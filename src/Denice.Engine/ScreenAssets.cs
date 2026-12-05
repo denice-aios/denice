@@ -1,5 +1,6 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using System.Collections.Frozen;
 using System.Text;
 
 namespace Denice.Engine;
@@ -41,14 +42,14 @@ internal static class ScreenAssets
     private const string LayoutDataJson = "layout-data.json";
 
     /// <summary>Each served file type: its extension and its content type.</summary>
-    private static readonly Dictionary<string, string> ContentTypes = new(StringComparer.Ordinal)
+    private static readonly FrozenDictionary<string, string> ContentTypes = new Dictionary<string, string>(StringComparer.Ordinal)
     {
         [".css"] = "text/css; charset=utf-8",
         [".js"] = "text/javascript; charset=utf-8",
         [".svg"] = "image/svg+xml; charset=utf-8",
-    };
+    }.ToFrozenDictionary(StringComparer.Ordinal);
 
-    private static readonly Dictionary<string, string> Files = CreateFiles();
+    private static readonly FrozenDictionary<string, string> Files = CreateFiles();
 
     /// <summary>Gets every bundled file's name, as the page requests it under /screen/.</summary>
     internal static IReadOnlyCollection<string> Names => Files.Keys;
@@ -88,7 +89,7 @@ internal static class ScreenAssets
             : throw new InvalidOperationException($"Denice does not serve the screen file type of {name}.");
 
     /// <summary>Loads every embedded screen file under the name the page requests it by; the layout numbers' JSON becomes layout-data.js.</summary>
-    private static Dictionary<string, string> CreateFiles()
+    private static FrozenDictionary<string, string> CreateFiles()
     {
         Dictionary<string, string> files = new(StringComparer.Ordinal);
         foreach (string resource in typeof(ScreenAssets).Assembly.GetManifestResourceNames()
@@ -106,7 +107,7 @@ internal static class ScreenAssets
             }
         }
 
-        return files;
+        return files.ToFrozenDictionary(StringComparer.Ordinal);
     }
 
     private static string Load(string resource)
