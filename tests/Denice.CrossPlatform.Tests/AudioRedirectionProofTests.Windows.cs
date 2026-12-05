@@ -40,7 +40,7 @@ public sealed partial class AudioRedirectionProofTests
         // The proof runs alone in its test process: its layer is the whole process's, so Chromium's WASAPI and COM calls on
         // native threads see the proof's probe and the fake output.
         using TestLayer t = TestLookup.BeginForProcess(Unfaked.Production);
-        var output = new FakeMixerOutput();
+        using var output = new FakeMixerOutput();
         t.Register(Denice.CrossPlatform.Windows.Proof.Registration.Register).Use<IRedirectionProbe>(AudioProofLog.Shared).Use<IMixerOutput>(output);
         TimeProvider clock = ServiceLookup.Get<TimeProvider>();
         IEnvironment environment = ServiceLookup.Get<IEnvironment>();
