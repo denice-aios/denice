@@ -284,8 +284,10 @@ internal sealed partial class RecordingPipeline
             encoder.EndVideo();
             _audio.Finish();
 
-            // The synchronous native finalization runs off the recording's thread, bounded by one timeout.
-            worker = Task.Run(encoder.FinishWriting);
+            // The synchronous native finalization runs off the recording's thread, bounded by one timeout, on a thread of its
+            // own: it can block for up to the timeout and beyond, and a blocked pool thread would starve the process's timers
+            // and its application server meanwhile.
+            worker = Task.Factory.StartNew(encoder.FinishWriting, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
             AwaitFinalization(encoder, worker);
         }
         catch (IOException exception)
