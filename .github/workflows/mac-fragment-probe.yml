@@ -1,0 +1,51 @@
+# PROBE ONLY (branch repro/mac-fragment-probe, no PR): runs RecordingSpecTests.FragmentProbe natively on Apple Silicon
+# and Intel, once each, to find which pause, copy and movie-fragment settings AVAssetWriter accepts. Each arm logs the
+# audio lead, the last video time and the writer's status and error at every append.
+name: macOS fragment probe
+
+on:
+  push:
+    branches: [repro/mac-fragment-probe]
+
+permissions:
+  contents: read
+
+env:
+  DENICE_MACOS_SIGNING: test
+
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-latest
+            rid: osx-arm64
+          - runner: macos-15-intel
+            rid: osx-x64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/install-pinned-dotnet
+      - uses: ./.github/actions/build-patched-cefglue
+      - name: Restore the public strong-name key
+        shell: bash
+        env:
+          DENICE_STRONGNAME_PUBLICKEY: ${{ secrets.DENICE_STRONGNAME_PUBLICKEY }}
+        run: eng/ci-restore-signing-key.sh public
+      - name: Probe on ${{ matrix.rid }}
+        run: |
+          dotnet test tests/Denice.CrossPlatform.Tests/Denice.CrossPlatform.Tests.csproj -c Release \
+            --filter "FullyQualifiedName~RecordingSpecTests.FragmentProbe" -l "console;verbosity=detailed" 2>&1 | tee probe-${{ matrix.rid }}.txt
+      - name: Results
+        if: always()
+        run: grep "PROBE RESULT" probe-${{ matrix.rid }}.txt | sort -u | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: fragment-probe-${{ matrix.rid }}
+          path: probe-${{ matrix.rid }}.txt
+          retention-days: 7

@@ -190,6 +190,75 @@ public sealed class RecordingSpecTests : IDisposable
         InspectFixture(path);
     }
 
+    // PROBE ONLY (branch repro/mac-fragment-probe, no PR): which pause, copy and fragment settings AVAssetWriter accepts. Frame 0,
+    // then a pause of `pause` slots with no new frame, then a frame every slot; silent audio is written in real time, as the
+    // mixer's silence is, but never past the next copy's slot while copies are on (`copyEvery` > 0). A copy re-appends the
+    // last pixel buffer or captures a fresh one. `fragmentSeconds` 0 leaves movie fragments off.
+    [Theory]
+    [Trait("Category", "GpuHardware")]
+    [InlineData(0, 0, false, 1)]
+    [InlineData(61, 0, false, 1)]
+    [InlineData(61, 59, false, 1)]
+    [InlineData(61, 59, true, 1)]
+    [InlineData(61, 30, false, 1)]
+    [InlineData(61, 15, false, 1)]
+    [InlineData(300, 0, false, 1)]
+    [InlineData(300, 59, false, 1)]
+    [InlineData(300, 59, true, 1)]
+    [InlineData(300, 30, false, 1)]
+    [InlineData(300, 15, false, 1)]
+    [InlineData(0, 0, false, 0)]
+    [InlineData(61, 0, false, 0)]
+    [InlineData(61, 59, false, 0)]
+    [InlineData(61, 59, true, 0)]
+    [InlineData(61, 30, false, 0)]
+    [InlineData(61, 15, false, 0)]
+    [InlineData(300, 0, false, 0)]
+    [InlineData(300, 59, false, 0)]
+    [InlineData(300, 59, true, 0)]
+    [InlineData(300, 30, false, 0)]
+    [InlineData(300, 15, false, 0)]
+    public async Task FragmentProbe(int pause, int copyEvery, bool fresh, int fragmentSeconds)
+    {
+        // Real time: AVAssetWriter is paced and measured on the real clock.
+        TimeProvider clock = ServiceLookup.Get<TimeProvider>();
+        using TestLayer layer = Begin(clock);
+        string arm = string.Create(CultureInfo.InvariantCulture, $"pause={pause} copyEvery={copyEvery} copy={(fresh ? "fresh-capture" : "re-append")} fragments={fragmentSeconds}");
+        string path = Path.Combine(_directory, $"probe-{pause}-{copyEvery}-{fresh}-{fragmentSeconds}.mp4");
+        using MacGpuWindow window = Window(layer, new WindowGeometry(1024, 768, 1));
+        using CapturedPixels video = CapturedPixels.Fill(layer, 1024, 768);
+        using var encoder = new MacVideoEncoder { ProbeFragmentSeconds = fragmentSeconds };
+        var run = new ProbeRun(encoder, clock, copyEvery, fresh, video.Pixels);
+        string outcome;
+        try
+        {
+            _ = Encoder(layer, encoder, path)();
+            run.Record(pause, pause + 120);
+            Task<bool> finishing = Task.Factory.StartNew(encoder.FinishWriting, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+            outcome = await finishing.WaitAsync(TimeSpan.FromSeconds(30), clock) ? "finalized" : "FINALIZE FAILED";
+        }
+        catch (Exception exception) when (exception is IOException or InvalidOperationException)
+        {
+            outcome = "FAILED: " + exception.Message.ReplaceLineEndings(" ") + "; " + encoder.ProbeWriterState.ReplaceLineEndings(" ");
+        }
+        finally
+        {
+            encoder.Close();
+        }
+
+        if (string.Equals(outcome, "finalized", StringComparison.Ordinal))
+        {
+            Mp4VideoTiming timing = Mp4VideoTiming.Read(ServiceLookup.Get<IFileReader>().ReadAllBytes(path));
+            outcome += string.Create(CultureInfo.InvariantCulture, $" with {timing.DurationSeconds.Count} video samples, longest {timing.DurationSeconds.Max():F3} s");
+        }
+
+        _output.WriteLine($"PROBE RESULT {arm}: {outcome}");
+        foreach (string line in run.Lines)
+        {
+            _output.WriteLine($"PROBE {arm}: {line}");
+        }
+    }
+
     [Fact]
     public void AudioBackpressureRetainsPcmAndOverflowPreservesEarlierPackets()
     {
@@ -297,6 +366,97 @@ public sealed class RecordingSpecTests : IDisposable
         SKSizeI size = window.PixelSize;
         window.Present(0, new SceneLayout(scene, window.PointSize, SKRect.Create(size.Width, size.Height), size, null, null, null, default, OrbPose.AtRest(OrbLook.Idle)));
         return window;
+    }
+
+    /// <summary>PROBE ONLY: one probe arm's recording, frame by frame in real time, with a line per append.</summary>
+    private sealed class ProbeRun(MacVideoEncoder encoder, TimeProvider clock, int copyEvery, bool fresh, byte[] pixels)
+    {
+        private const int Fps = 60;
+        private readonly AudioTrack _audio = AudioTrack.Create();
+        private readonly long _started = clock.GetTimestamp();
+        private long _lastVideo = -1;
+
+        internal List<string> Lines { get; } = [];
+
+        private TimeSpan Elapsed => clock.GetElapsedTime(_started);
+
+        internal void Record(int pause, int total)
+        {
+            for (long slot = 0; slot < total; slot++)
+            {
+                bool frame = slot == 0 || slot > pause;
+                while (Elapsed < TimeSpan.FromSeconds((double)slot / Fps) || (frame && !encoder.IsReadyForVideo))
+                {
+                    encoder.ThrowIfFailed();
+                    Assert.True(Elapsed < TimeSpan.FromSeconds(((double)slot / Fps) + 30), "No progress within thirty seconds.");
+                    if (!TryCopy(slot))
+                    {
+                        Thread.Yield();
+                    }
+                }
+
+                if (frame)
+                {
+                    Array.Fill(pixels, (byte)((slot % 64) * 4));
+                    Append(slot, "frame", () => encoder.CaptureAndSubmit(slot, Fps));
+                }
+            }
+
+            _audio.AdvanceSilenceTo(RecordingAudioTimeline.FrameSamplePosition(total, Fps));
+            encoder.EndVideo();
+            _audio.Finish();
+        }
+
+        // Writes the silence up to now, but not past the next copy's slot while copies are on; makes the copy once its time
+        // has come and the encoder is ready.
+        private bool TryCopy(long slot)
+        {
+            long now = (long)(Elapsed.TotalSeconds * RecordingAudioTimeline.SampleRate);
+            if (copyEvery > 0 && _lastVideo >= 0)
+            {
+                long copy = _lastVideo + copyEvery;
+                if (now >= RecordingAudioTimeline.FrameSamplePosition(copy, Fps) && copy < slot && encoder.IsReadyForVideo)
+                {
+                    Append(copy, fresh ? "fresh copy" : "re-appended copy", () => Copy(copy));
+                    return true;
+                }
+
+                now = Math.Min(now, RecordingAudioTimeline.FrameSamplePosition(copy, Fps));
+            }
+
+            _audio.AdvanceSilenceTo(now);
+            return false;
+        }
+
+        private void Copy(long slot)
+        {
+            if (fresh)
+            {
+                encoder.CaptureAndSubmit(slot, Fps);
+            }
+            else
+            {
+                encoder.SubmitHeld(slot, Fps);
+            }
+        }
+
+        private void Append(long slot, string kind, Action submit)
+        {
+            double audioSeconds = (double)_audio.WrittenPosition / RecordingAudioTimeline.SampleRate;
+            double lastSeconds = (double)_lastVideo / Fps;
+            string line = string.Create(CultureInfo.InvariantCulture, $"{Elapsed.TotalSeconds:F3}s {kind} at slot {slot} ({(double)slot / Fps:F3} s): audio written {audioSeconds:F3} s, last video {lastSeconds:F3} s, audio lead {audioSeconds - lastSeconds:F3} s");
+            try
+            {
+                submit();
+                _lastVideo = slot;
+                Lines.Add(line + "; " + encoder.ProbeWriterState);
+            }
+            catch (RecordingException)
+            {
+                Lines.Add(line + "; APPEND FAILED; " + encoder.ProbeWriterState);
+                throw;
+            }
+        }
     }
 
     /// <summary>

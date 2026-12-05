@@ -56,6 +56,12 @@ internal sealed class MacVideoEncoder : IVideoEncoder
         }
     }
 
+    /// <summary>Gets or sets the movie fragment interval the next start uses (PROBE ONLY; 0 for none).</summary>
+    internal int ProbeFragmentSeconds { get; set; } = RecordingPipeline.MovieFragmentSeconds;
+
+    /// <summary>Gets the writer's status and error (PROBE ONLY).</summary>
+    internal string ProbeWriterState => _writer is null ? "no writer" : string.Create(System.Globalization.CultureInfo.InvariantCulture, $"writing={ServiceLookup.Get<IVideoWriter>().IsWriting(_writer)} ready={ServiceLookup.Get<IVideoWriter>().IsReadyForVideo(_writer)} error={ServiceLookup.Get<IVideoWriter>().ErrorDescription(_writer)}");
+
     private VideoWriterState Writer => _writer ?? throw new InvalidOperationException("The video encoder has not started.");
 
     /// <inheritdoc />
@@ -83,7 +89,7 @@ internal sealed class MacVideoEncoder : IVideoEncoder
         try
         {
             _audio = RecordedAudio.Open(_writer);
-            if (!writer.Start(_writer, FrameClock.DefaultFramesPerSecond, RecordingPipeline.MovieFragmentSeconds))
+            if (!writer.Start(_writer, FrameClock.DefaultFramesPerSecond, ProbeFragmentSeconds))
             {
                 throw WriterError("Cannot start MP4 recording");
             }
