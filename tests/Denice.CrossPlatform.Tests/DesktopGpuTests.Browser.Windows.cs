@@ -39,13 +39,20 @@ public sealed partial class DesktopGpuTests
     {
         ISystemServices services = SystemServicesBuilder.Real().Build();
         FixtureChildProcess.Begin(services);
-        if (args.Length != 2 || !string.Equals(args[0], SoftwareBrowserScenario, StringComparison.Ordinal))
+        Action<ISystemServices, string>? scenario = args.Length != 2 ? null : args[0] switch
+        {
+            SoftwareBrowserScenario => AssertSoftwareBrowser,
+            ScreenSlice.Scenario => AssertScreen,
+            DiagnosticsSlice.Scenario => AssertDiagnostics,
+            _ => null,
+        };
+        if (scenario is null)
         {
             return 2;
         }
 
         FixtureChildProcess.Stage(services, "start " + args[0]);
-        AssertSoftwareBrowser(services, args[1]);
+        scenario(services, args[1]);
         services.Console.WriteLine("Native fixture completed: " + args[0]);
         return 0;
     }
@@ -60,7 +67,7 @@ public sealed partial class DesktopGpuTests
         var log = new SinkLog { SpeechProgress = () => mixer.SpeechFramesMixed };
         IPlatformBrowser browser = WindowsChromiumHost.CreateBrowser(new SoftwareGraphicsChromiumHost(WindowsChromiumHost.CreateHost(), SoftwareGraphicsChromiumHost.D3D11Warp), audio);
         var frames = new FrameLog();
-        Action pump = browser.Pump;
+        Action pump = browser.PumpAndBeginFrame;
         Action<string> stage = text => FixtureChildProcess.Stage(services, text);
 
         // The redirection's trace (endpoint lookups, SAPI voice, streams) goes to the fixture log, so a missing tone or

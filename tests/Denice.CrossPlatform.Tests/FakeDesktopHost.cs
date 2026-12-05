@@ -3,6 +3,7 @@
 using Denice.Abstractions.Contracts;
 using Denice.CrossPlatform.Failures;
 using Denice.Desktop;
+using Denice.Desktop.Audio;
 using Denice.Desktop.Browser;
 using Denice.Desktop.Frames;
 using Denice.Desktop.Recording;
@@ -49,6 +50,9 @@ internal sealed class FakeDesktopHost : IDesktopHost
 
     internal SKSizeI EncoderSize { get; private set; }
 
+    /// <summary>Gets the host sounds the run played, in order.</summary>
+    internal List<HostSound> Sounds { get; } = [];
+
     /// <inheritdoc />
     public IDesktopWindow OpenWindow(int width, int height, ICallbackFailures graphics, TimeSpan browserGpuCopyTimeout, TimeProvider clock)
     {
@@ -82,6 +86,13 @@ internal sealed class FakeDesktopHost : IDesktopHost
 
     /// <inheritdoc />
     public void ReleaseAudio() => Events.Add("audio release");
+
+    /// <inheritdoc />
+    public void PlaySound(HostSound sound)
+    {
+        Sounds.Add(sound);
+        Events.Add("sound " + sound.Frames);
+    }
 
     /// <summary>Records the page speech's start and stop in the event log.</summary>
     private sealed class LoggedSpeech(List<string> events) : IPageSpeech

@@ -28,6 +28,9 @@ public sealed class Win32WindowTests
             SKSizeI size = window.GetClientSize();
 
             Assert.True(size.Width > 0 && size.Height > 0, $"The client area is {size.Width}x{size.Height}.");
+            int dpi = Win32.WindowDpi(window.Handle);
+            Assert.True(dpi >= 96, $"The window's monitor reports {dpi} DPI.");
+            Assert.Equal(WindowsWindow.ToPoints(size, dpi), window.GetClientPoints());
             Assert.True(window.IsOpen);
             Assert.Equal(2, Win32.ReadProcessDpiAwareness());
         }
@@ -39,6 +42,14 @@ public sealed class Win32WindowTests
         Assert.False(window.CleanupFailed);
         Assert.False(window.IsOpen);
     }
+
+    [Theory]
+    [InlineData(1024, 768, 96, 1024, 768)]
+    [InlineData(1536, 1152, 144, 1024, 768)]
+    [InlineData(2048, 1536, 192, 1024, 768)]
+    [InlineData(1000, 700, 0, 1000, 700)]
+    public void ThePhysicalClientSizeIsInPointsAtTheMonitorsDpi(int width, int height, int dpi, int pointWidth, int pointHeight) =>
+        Assert.Equal(new SKSizeI(pointWidth, pointHeight), WindowsWindow.ToPoints(new SKSizeI(width, height), dpi));
 
     [Fact]
     public void TheOwnersWindowStepsActOnARealWindow()

@@ -134,11 +134,20 @@ internal sealed class DevToolsSession : IDisposable
     {
         _ = await SendAsync("Page.enable", [], timeout).ConfigureAwait(false);
         _ = await SendAsync("Page.navigate", new JsonObject { ["url"] = url.AbsoluteUri }, timeout).ConfigureAwait(false);
+        await WaitForEventAsync("Page.loadEventFired", timeout).ConfigureAwait(false);
+    }
+
+    /// <summary>Reads messages until an event of the given method arrives; every event read is kept.</summary>
+    /// <param name="method">The event's method, such as Tracing.tracingComplete.</param>
+    /// <param name="timeout">The bound.</param>
+    /// <returns>A task that completes when the event has arrived.</returns>
+    internal async Task WaitForEventAsync(string method, TimeSpan timeout)
+    {
         using var limit = new CancellationTokenSource(timeout, _clock);
         while (true)
         {
             JsonNode message = await ReceiveAsync(limit.Token).ConfigureAwait(false);
-            if (string.Equals((string?)message["method"], "Page.loadEventFired", StringComparison.Ordinal))
+            if (string.Equals((string?)message["method"], method, StringComparison.Ordinal))
             {
                 return;
             }

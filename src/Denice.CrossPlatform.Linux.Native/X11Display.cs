@@ -14,6 +14,8 @@ internal sealed unsafe partial class X11Display : IX11Display
     private const string Library = "libX11.so.6";
     private const nint VisualIdMask = 1;
     private const uint InputOutput = 1;
+    private const nuint AtomType = 4;
+    private const int ReplaceProperty = 0;
 
     private static IX11ErrorTarget? errorTarget;
     private static nint earlierErrorHandler;
@@ -27,7 +29,7 @@ internal sealed unsafe partial class X11Display : IX11Display
     internal static IX11Display Shared { get; } = new X11Display();
 
     /// <inheritdoc />
-    public nint OpenDefaultDisplay() => XOpenDisplay(0);
+    public nint OpenDefaultDisplay() => XInitThreads() != 0 ? XOpenDisplay(0) : 0;
 
     /// <inheritdoc />
     public int CloseDisplay(nint display)
@@ -119,6 +121,14 @@ internal sealed unsafe partial class X11Display : IX11Display
     }
 
     /// <inheritdoc />
+    public int SetMaximized(nint display, nuint window)
+    {
+        ArgumentOutOfRangeException.ThrowIfZero(display);
+        ReadOnlySpan<nuint> states = [XInternAtom(display, "_NET_WM_STATE_MAXIMIZED_VERT", 0), XInternAtom(display, "_NET_WM_STATE_MAXIMIZED_HORZ", 0)];
+        return XChangeProperty(display, window, XInternAtom(display, "_NET_WM_STATE", 0), AtomType, 32, ReplaceProperty, in states[0], states.Length);
+    }
+
+    /// <inheritdoc />
     public int SetProtocol(nint display, nuint window, nuint protocol)
     {
         ArgumentOutOfRangeException.ThrowIfZero(display);
@@ -162,6 +172,10 @@ internal sealed unsafe partial class X11Display : IX11Display
         ArgumentOutOfRangeException.ThrowIfZero(display);
         return XSync(display, 0);
     }
+
+    [LibraryImport(Library, EntryPoint = "XInitThreads")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    private static partial int XInitThreads();
 
     [LibraryImport(Library, EntryPoint = "XOpenDisplay")]
     [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
@@ -210,6 +224,10 @@ internal sealed unsafe partial class X11Display : IX11Display
     [LibraryImport(Library, EntryPoint = "XInternAtom", StringMarshalling = StringMarshalling.Utf8)]
     [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
     private static partial nuint XInternAtom(nint display, string name, int onlyIfExists);
+
+    [LibraryImport(Library, EntryPoint = "XChangeProperty")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    private static partial int XChangeProperty(nint display, nuint window, nuint property, nuint type, int format, int mode, in nuint data, int count);
 
     [LibraryImport(Library, EntryPoint = "XSetWMProtocols")]
     [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]

@@ -206,8 +206,8 @@ public sealed class RecordingPipelineTests : IDisposable
 
         string[] lines = _pipeline.LastDrainTrace!.Split('\n');
         _pipeline.RecordingError.Should().Contain(_pipeline.LastDrainTrace);
-        lines[0].Should().Be("S0 drain start at 0.0 ms: video submitted=3, accepted=2, encoded=2, last encoded frame=1 (ends 0.033 s), frames to drain=1, dropped=1, video ready=False; audio queued=1 packets/480 frames, accepted to 0 samples (0.000 s), silence target=2400 complete=False, ready=False, ended=False", "the silence reaches the end of the last frame before the held frames drain");
-        lines[^1].Should().Match("S1 drain timeout at 50??.? ms: video submitted=3, accepted=2, encoded=2, * frames to drain=1, * video ready=False; audio queued=1 packets/480 frames, * ready=False, ended=False");
+        lines[0].Should().Be("S0 drain start at 0.0 ms: video submitted=3, accepted=2, encoded=2, last encoded frame=1 (ends 0.033 s), frames to drain=1, dropped=1, video ready=False (busy); audio queued=1 packets/480 frames, accepted to 0 samples (0.000 s), silence target=2400 complete=False, ready=False, ended=False", "the silence reaches the end of the last frame before the held frames drain");
+        lines[^1].Should().Match("S1 drain timeout at 50??.? ms: video submitted=3, accepted=2, encoded=2, * frames to drain=1, * video ready=False (busy); audio queued=1 packets/480 frames, * ready=False, ended=False");
         string[] trace = lines[1..^1];
         trace.Should().HaveCount(20).And.OnlyContain(line => line.StartsWith("drain at ", StringComparison.Ordinal) && line.Contains("video ready=False", StringComparison.Ordinal) && line.Contains("audio queued=1 packets/480 frames", StringComparison.Ordinal));
         trace.Select(ElapsedMilliseconds).Should().Equal(Enumerable.Range(1, 20).Select(step => step * 250d));
@@ -509,6 +509,44 @@ public sealed class RecordingPipelineTests : IDisposable
 
         _encoder.AacInput.Writes.Should().ContainSingle(write => !write.Silent).Which.Should().Be(new FakeVideoEncoder.AudioBlock(24_000, 480, false), "the packet was produced 0.5 s after the origin");
         _encoder.AacInput.Writes.Where(write => write.Silent && write.Position < 24_000).Sum(write => (long)write.Frames).Should().Be(24_000);
+    }
+
+    [Fact]
+    public void TheMixersSilenceMovesTheTrackOnWhileItsStreamIsActive_AndTheNextSoundFollowsItUntrimmed()
+    {
+        FrameClock frames = _pipeline.Start(_clock, () => _encoder, _titles.Add);
+        _pipeline.MixerStarted();
+        _pipeline.RecordFrame(0);
+        _pipeline.AudioStarted(2, RecordingAudioTimeline.SampleRate);
+        _pipeline.AudioPacket([.. Enumerable.Repeat(0.25f, 480), .. Enumerable.Repeat(0.5f, 480)], 480, OriginMilliseconds(frames) + 100);
+
+        // The mixer was silent from the packet's end (110 ms) to 1 s: the track is silence to 48 000 samples.
+        _pipeline.AudioSilentThrough(OriginMilliseconds(frames) + 1000);
+
+        _encoder.AacInput.Writes.Sum(write => (long)write.Frames).Should().BeGreaterThan(5_280, "the track moves on past the packet's end with no further packet; an encoder that interleaves its tracks takes video only as far as the audio reaches");
+        _pipeline.AudioPacket([.. Enumerable.Repeat(0.25f, 480), .. Enumerable.Repeat(0.5f, 480)], 480, OriginMilliseconds(frames) + 1000);
+        _pipeline.Finish();
+
+        _pipeline.RecordingError.Should().BeNull();
+        _encoder.AacInput.Writes.Where(write => !write.Silent).Should().Equal(
+            [new FakeVideoEncoder.AudioBlock(4_800, 480, false), new FakeVideoEncoder.AudioBlock(48_000, 480, false)],
+            "each sound lands where it was produced, the one after the silence whole");
+    }
+
+    [Fact]
+    public void TheMixersSilenceNeverMovesTheTrackBack()
+    {
+        FrameClock frames = _pipeline.Start(_clock, () => _encoder, _titles.Add);
+        _pipeline.MixerStarted();
+        _pipeline.AudioStarted(2, RecordingAudioTimeline.SampleRate);
+        _pipeline.AudioPacket([.. Enumerable.Repeat(0.25f, 480), .. Enumerable.Repeat(0.5f, 480)], 480, OriginMilliseconds(frames) + 100);
+
+        _pipeline.AudioSilentThrough(OriginMilliseconds(frames) + 50);
+        _pipeline.AudioPacket([.. Enumerable.Repeat(0.25f, 480), .. Enumerable.Repeat(0.5f, 480)], 480, OriginMilliseconds(frames) + 110);
+
+        _encoder.AacInput.Writes.Where(write => !write.Silent).Should().Equal(
+            [new FakeVideoEncoder.AudioBlock(4_800, 480, false), new FakeVideoEncoder.AudioBlock(5_280, 480, false)],
+            "a silence that ended before the track's audio changes nothing");
     }
 
     [Fact]

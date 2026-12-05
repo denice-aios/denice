@@ -4,21 +4,21 @@ The macOS prototype renders the native Metal orb beneath transparent Chromium HT
 
 ## Run it
 
-Work is isolated on branch `prototype-mvp` in `../denice-prototype-mvp`. The original checkout remains unchanged. The packaged development application is `.private/prototype-mvp/Denice.app`.
+Start Denice the way every user starts it: the loader `denice` starts the versioned Rust entry (the host), and the host loads .NET into its own process with the loader handshake. Never start the Rust entry or Denice Runtime directly, and never with `dotnet`.
 
 ```sh
-env -u DYLD_LIBRARY_PATH .private/prototype-mvp/Denice.app/Contents/MacOS/denice-entry gui --record /tmp/denice-new.mp4
+eng/devsetup.sh run gui
 ```
 
-The output path must not exist. Close the native window to finalize the recording. Omit `--record` for normal interactive rendering. Add `--duration 2.5` for an automatic demonstration; this timer starts after the page is ready, while recording retains startup too.
+`gui --record <path>` records an MP4; the output path must not exist. Close the native window to finalize the recording. Omit `--record` for normal interactive rendering. Add `--duration 2.5` for an automatic demonstration; this timer starts after the page is ready, while recording retains startup too.
 
-Direct developer execution removes an inherited library override from this child invocation only. The existing Rust version launcher applies that cleanup to its macOS child. No shell environment or system security setting is changed.
+History (superseded; do not use): the prototype was first run from branch `prototype-mvp` in `../denice-prototype-mvp` as a hand-made development bundle, `.private/prototype-mvp/Denice.app`, by starting its Rust entry directly with `env -u DYLD_LIBRARY_PATH .private/prototype-mvp/Denice.app/Contents/MacOS/denice-entry gui --record /tmp/denice-new.mp4`. That skipped the loader and its handshake.
 
 ## Implementation
 
 The existing Rust entry hosts the existing .NET runtime. C# owns the Cocoa window, SkiaSharp Metal scene, CEF browser callbacks, and AVFoundation recorder. No new first-party compilation project, language, custom Chromium build, or manual C++ virtual dispatch table was added. Dependencies supply their existing managed and native binaries.
 
-The GPU orb sits behind a transparent Chromium page. Chromium supplies borrowed IOSurfaces through accelerated offscreen rendering; the renderer copies each into owned GPU storage and completes its GPU read before returning from the callback. The native scene and browser image are composed into one presentation surface shared by the window and recorder. The orb uses 2,000 GPU-batched particle sprites and retains a spherical breathing shape. It does not use WebGL. The literal `<denice mode="background">` remains in the page; it is not registered through `customElements.define`, which requires a hyphenated name.
+The GPU orb sits behind a transparent Chromium page. Chromium supplies borrowed IOSurfaces through accelerated offscreen rendering; the renderer copies each into owned GPU storage and completes its GPU read before returning from the callback. The native scene and browser image are composed into one presentation surface shared by the window and recorder. The orb uses 2,000 GPU-batched particle sprites and retains a spherical breathing shape. It does not use WebGL. The page is the screen (`src/Denice.Engine/Screen/`): its layout places the orb's slot, which the page reports to the host, and the native orb is drawn in that slot. The screen starts in None, the orb alone; its Diagnostics button opens the empty Diagnostics display in Golden Right and closes it again. The page is sized to the window's content in points on every OS, so the scene covers the whole window with no bars.
 
 One CEF output stream supplies playback and the recorder's 48 kHz stereo PCM tap. The recorder encodes H.264 and AAC in MP4. It starts with the first native frame before browser startup and retains one timeline through startup and page readiness. It records initial physical client-area pixel dimensions, proportionally fitting the complete visible presentation when the window resizes. Native titlebar chrome is outside this client capture.
 
@@ -43,11 +43,9 @@ The native NuGet build targets assume an obsolete flat framework path. Their bui
 
 `browser.profile` selects the browser cache directory beneath DENICE's user directory. `browser.debugPort` controls the localhost diagnostic endpoint and defaults to zero, disabled. No `.env` edits are required. Diagnostic port 9223 was used during validation and has been reset through Settings to the default zero.
 
-```sh
-dotnet publish src/Denice.Runtime/Denice.Runtime.csproj -c Debug -r osx-x64 --self-contained --no-restore -m:1 -o .private/prototype-mvp/Denice.app/Contents/MacOS -v:q
-```
+Build and start Denice with `eng/devsetup.sh run gui` (see Run it), which starts it through the loader.
 
-The existing bundle contains the Rust executable and Info.plist. Rust rebuilds use `cargo build -p denice-entry --locked` from `rust`; its executable is copied into `Contents/MacOS`. This ignored development bundle is not a notarized distribution.
+History (superseded; do not use): the prototype bundle was built by hand with `dotnet publish src/Denice.Runtime/Denice.Runtime.csproj -c Debug -r osx-x64 --self-contained --no-restore -m:1 -o .private/prototype-mvp/Denice.app/Contents/MacOS -v:q`, with the Rust executable from `cargo build -p denice-entry --locked` copied into `Contents/MacOS` beside an Info.plist. That bundle had no loader.
 
 ## Runtime evidence
 

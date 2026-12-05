@@ -14,6 +14,7 @@ namespace Denice.CrossPlatform.Tests;
 internal sealed class FakeDesktopWindow : IDesktopWindow
 {
     private readonly List<string> _events;
+    private int _gpuScopes;
 
     /// <summary>Initializes a new instance of the <see cref="FakeDesktopWindow"/> class.</summary>
     /// <param name="events">The run's shared event log.</param>
@@ -26,6 +27,9 @@ internal sealed class FakeDesktopWindow : IDesktopWindow
     public SKSizeI PixelSize { get; set; } = new(OrbScene.Width, OrbScene.Height);
 
     /// <inheritdoc />
+    public SKSizeI PointSize { get; set; } = new(OrbScene.Width, OrbScene.Height);
+
+    /// <inheritdoc />
     public string Renderer => "fake renderer";
 
     /// <inheritdoc />
@@ -36,6 +40,9 @@ internal sealed class FakeDesktopWindow : IDesktopWindow
     internal Func<bool>? OpenWhen { get; set; }
 
     internal int OpenScopes { get; private set; }
+
+    /// <summary>Gets the GPU scopes open now: the frames bind the window's GPU only while they draw or import.</summary>
+    internal int OpenGpuScopes => Volatile.Read(ref _gpuScopes);
 
     internal int Iterations { get; private set; }
 
@@ -71,6 +78,13 @@ internal sealed class FakeDesktopWindow : IDesktopWindow
     }
 
     /// <inheritdoc />
+    public IDisposable UseGpu()
+    {
+        Interlocked.Increment(ref _gpuScopes);
+        return new GpuScope(() => Interlocked.Decrement(ref _gpuScopes));
+    }
+
+    /// <inheritdoc />
     public void PumpEvents(IPlatformBrowser browser)
     {
         Pumps++;
@@ -99,7 +113,7 @@ internal sealed class FakeDesktopWindow : IDesktopWindow
     public void Present(double seconds, in SceneLayout layout)
     {
         _events.Add("present");
-        Presented.Add(new Presentation(seconds, PixelSize, layout.SceneDestination, layout.PageSource, layout.PopupSource, layout.PopupDestination));
+        Presented.Add(new Presentation(seconds, layout.PixelSize, layout.SceneSize, layout.SceneDestination, layout.OrbSlot, layout.PageSource, layout.PopupSource, layout.PopupDestination, layout.Look));
     }
 
     /// <inheritdoc />
@@ -117,12 +131,15 @@ internal sealed class FakeDesktopWindow : IDesktopWindow
     /// <summary>One presented frame and the layout it was drawn from.</summary>
     /// <param name="Seconds">The frame's time.</param>
     /// <param name="Size">The window's pixel size.</param>
+    /// <param name="SceneSize">The scene's size in points.</param>
     /// <param name="SceneDestination">Where the scene landed.</param>
+    /// <param name="OrbSlot">Where the orb was drawn, if it had a slot.</param>
     /// <param name="PageSource">The page's visible rectangle, if shown.</param>
     /// <param name="PopupSource">The popup's visible rectangle, if shown.</param>
     /// <param name="PopupDestination">The popup's rectangle in the scene.</param>
+    /// <param name="Look">How the orb looked.</param>
     [StructLayout(LayoutKind.Auto)]
-    internal readonly record struct Presentation(double Seconds, SKSizeI Size, SKRect SceneDestination, SKRect? PageSource, SKRect? PopupSource, SKRect PopupDestination);
+    internal readonly record struct Presentation(double Seconds, SKSizeI Size, SKSizeI SceneSize, SKRect SceneDestination, SKRect? OrbSlot, SKRect? PageSource, SKRect? PopupSource, SKRect PopupDestination, OrbLook Look);
 
     private sealed class Scope(FakeDesktopWindow window) : IDisposable
     {

@@ -49,4 +49,95 @@ public sealed class ApplicationServerTests
         html.Should().Be(StartupPage.Html);
         html.Should().Contain("hashchange").And.Contain("textContent").And.NotContain("innerHTML").And.NotContain("http");
     }
+
+    [Fact]
+    public void TheStartupPageCarriesTheScreensTokensAndLayoutInlineAndReportsTheNoneOrbSlot()
+    {
+        string html = StartupPage.Html;
+        html.Should().Contain(ScreenAssets.Text(ScreenAssets.ComponentsCss))
+            .And.Contain(ScreenAssets.Text(ScreenAssets.LayoutDataJs))
+            .And.Contain(ScreenAssets.Text(ScreenAssets.LayoutJs))
+            .And.Contain(ScreenAssets.Text(ScreenAssets.HostJs))
+            .And.Contain("DeniceHost.orb(DeniceLayout.compute('none', innerWidth, innerHeight, { speech: false }).orb)")
+            .And.Contain("DeniceHost.motion()");
+        html.IndexOf("window.DeniceLayoutData =", StringComparison.Ordinal).Should().BeLessThan(html.IndexOf("window.DeniceLayout =", StringComparison.Ordinal), "the layout numbers are set before layout.js runs");
+        html.Should().NotContain("<script src", "the startup page loads without the server");
+    }
+
+    [Fact]
+    public async Task TheApplicationPageIsTheScreenAndEveryScreenFileIsServedWithItsType()
+    {
+        IRunningApplication server = await new ApplicationServer.Host(new FakeTimeProvider()).StartAsync(new ApplicationEndpoints(), CancellationToken.None);
+        try
+        {
+            using var client = new HttpClient { BaseAddress = server.Address };
+            string page = await client.GetStringAsync(new Uri("/", UriKind.Relative));
+            page.Should().Be(ApplicationPage.Html);
+            foreach (string name in new[] { ScreenAssets.ComponentsCss, ScreenAssets.LayoutDataJs, ScreenAssets.LayoutJs, ScreenAssets.HostJs, ScreenAssets.ChannelJs, ScreenAssets.ComponentsJs, ScreenAssets.ScreenJs })
+            {
+                page.Should().Contain("/screen/" + name);
+            }
+
+            ScreenAssets.Names.Should().Contain(["icons/os/apple.svg", "icons/os/windows.svg", "icons/os/ubuntu.svg", "icons/os/ubuntu-tag.svg", "icons/os/tux.svg",
+                "icons/cpu/intel.svg", "icons/cpu/amd.svg", "icons/cpu/qualcomm.svg", "icons/cpu/arm.svg"]);
+            foreach (string name in ScreenAssets.Names)
+            {
+                using HttpResponseMessage response = await client.GetAsync(new Uri("/screen/" + name, UriKind.Relative));
+                response.IsSuccessStatusCode.Should().BeTrue(name);
+                response.Content.Headers.ContentType!.MediaType.Should().Be(MediaType(name), name);
+                response.Content.Headers.ContentType.CharSet.Should().Be("utf-8", name);
+                (await response.Content.ReadAsStringAsync()).Should().Be(ScreenAssets.Text(name));
+            }
+
+            foreach (string missing in new[] { "pages.js", "icons/os/missing.svg", "icons/apple.svg", "icons/os" })
+            {
+                using HttpResponseMessage response = await client.GetAsync(new Uri("/screen/" + missing, UriKind.Relative));
+                response.StatusCode.Should().Be(System.Net.HttpStatusCode.NotFound, missing);
+            }
+        }
+        finally
+        {
+            await server.DisposeAsync();
+        }
+    }
+
+    [Fact]
+    public void EveryScreenFileTypeHasItsContentTypeAndNoOtherTypeIsServed()
+    {
+        ScreenAssets.ContentType("a.css").Should().Be("text/css; charset=utf-8");
+        ScreenAssets.ContentType("a.js").Should().Be("text/javascript; charset=utf-8");
+        ScreenAssets.ContentType("icons/os/a.svg").Should().Be("image/svg+xml; charset=utf-8");
+        new Action(() => ScreenAssets.ContentType("a.html")).Should().Throw<InvalidOperationException>();
+    }
+
+    [Fact]
+    public void TheScreenStartsInNoneWithoutSpeechAndOpensTheEmptyDiagnosticsDisplayInGoldenRight()
+    {
+        string screen = ScreenAssets.Text(ScreenAssets.ScreenJs);
+        screen.Should().Contain("mode: 'none'")
+            .And.Contain("speech: false")
+            .And.Contain("hostDrawn: true")
+            .And.Contain("display: { content: 'empty' }")
+            .And.Contain("const opensIn = 'goldenRight'")
+            .And.Contain("onDiagnostics: (open) => shell.set({ mode: open ? opensIn : 'none' })")
+            .And.Contain("shell.warmDisplay(opensIn)")
+            .And.Contain("onRect: window.DeniceHost.orb")
+            .And.Contain("window.DeniceHost.motion()");
+        screen.Should().Contain("window.DeniceChannel.connect({ endpoint: 'screen'")
+            .And.Contain("channel.handle('diagnostics.open'")
+            .And.Contain("channel.handle('diagnostics.show'")
+            .And.Contain("shell.el.append(credits.el)");
+        ScreenAssets.Text(ScreenAssets.HostJs).Should().Contain("'denice:motion '").And.Contain("prefers-reduced-motion: reduce");
+        ScreenAssets.Text(ScreenAssets.LayoutDataJs).Should().StartWith("window.DeniceLayoutData = {").And.Contain("\"orbHeight\": 0.36");
+        ScreenAssets.TryFind("missing.js", out string text, out string type).Should().BeFalse();
+        text.Should().BeEmpty();
+        type.Should().BeEmpty();
+    }
+
+    private static string MediaType(string name) => System.IO.Path.GetExtension(name) switch
+    {
+        ".css" => "text/css",
+        ".js" => "text/javascript",
+        _ => "image/svg+xml",
+    };
 }

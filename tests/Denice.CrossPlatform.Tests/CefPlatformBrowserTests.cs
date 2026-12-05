@@ -56,6 +56,7 @@ public sealed class CefPlatformBrowserTests : IDisposable
         Assert.False(browser.IsClosed);
         Assert.False(browser.IsReady);
         Assert.Null(browser.LastLoadError);
+        Assert.Null(browser.OrbSlot);
         BrowserState state = _runtime.State!;
         Assert.Equal((640, 360), (state.Width, state.Height));
         Assert.True(state.Pending);
@@ -120,6 +121,21 @@ public sealed class CefPlatformBrowserTests : IDisposable
 
         Assert.Equal("shutdown", _runtime.Events[^1]);
         Assert.True(browser.IsClosed);
+    }
+
+    [Fact]
+    public void BeginFrame_AsksTheLiveBrowserForAFrame_ButNotBeforeItExistsOrWhileItCloses()
+    {
+        IPlatformBrowser browser = CefPlatformBrowser.Create(_runtime, null);
+        browser.BeginFrame();
+        browser.Start(Page, 640, 360, _frames, Audio, "/cache", 9222);
+
+        browser.BeginFrame();
+        browser.RequestClose();
+        browser.BeginFrame();
+
+        Assert.Equal(1, _runtime.Events.Count(name => string.Equals(name, "begin frame", StringComparison.Ordinal)));
+        Assert.Equal("close", _runtime.Events[^1]);
     }
 
     [Fact]

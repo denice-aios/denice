@@ -1,0 +1,35 @@
+// Copyright (c) Denice.ai. All rights reserved.
+
+using Denice.Desktop.Recording;
+
+namespace Denice.Desktop.Frames;
+
+/// <summary>
+/// Where the run's frames render after the first, and where the recording's work runs: in the app, the frames thread
+/// (<see cref="FrameThread"/>), so the orb plays while the main thread is busy starting the browser.
+/// </summary>
+internal interface IFrameRunner : IDisposable
+{
+    /// <summary>Starts the frame clock and the recording and renders the first frame; returns once it is presented.</summary>
+    /// <param name="encoders">Creates the recording's encoder, or <see langword="null"/> for no recording.</param>
+    /// <exception cref="RecordingException">The encoder could not start or failed before its first frame.</exception>
+    void StartFrames(Func<IVideoEncoder>? encoders);
+
+    /// <summary>Stops rendering; the recording's work still runs. Returns once no frame is being rendered.</summary>
+    void StopRendering();
+
+    /// <summary>Runs work where the recording runs and waits for it, rethrowing its failure.</summary>
+    /// <param name="work">The work.</param>
+    void Invoke(Action work);
+
+    /// <summary>Hands work to where the recording runs without waiting; its failure ends the run through <see cref="ThrowIfFailed"/>.</summary>
+    /// <param name="work">The work.</param>
+    void Post(Action work);
+
+    /// <summary>Gets whether a frame was rendered since the last call, called on each tick of the main thread.</summary>
+    /// <returns><see langword="true"/> when at least one frame was rendered.</returns>
+    bool TakeRendered();
+
+    /// <summary>Rethrows, on the calling thread, the first failure of rendering or posted work.</summary>
+    void ThrowIfFailed();
+}

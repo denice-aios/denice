@@ -1,5 +1,7 @@
 # Copyright (c) Denice.ai. All rights reserved.
-# Executes the real packaged Rust entry. Success here is application execution, not GPU certification.
+# Starts Denice the way a user starts it: the loader denice.exe at the root of the install layout starts the versioned Rust
+# entry (the host), which loads Denice Runtime into its own process with the loader handshake. Success here is
+# application execution, not GPU certification.
 [CmdletBinding()]
 param(
     [Parameter(Mandatory = $true)][string]$PayloadDirectory,
@@ -54,17 +56,38 @@ if ($HardwareFixtures) {
 }
 $video = Join-Path $output 'denice-orb.mp4'
 if (Test-Path $video) { throw 'The recording destination already exists.' }
-$entries = @(Get-ChildItem -LiteralPath (Join-Path $PayloadDirectory 'versions') -Directory | ForEach-Object {
+$payload = (Resolve-Path -LiteralPath $PayloadDirectory).Path
+$loader = Join-Path $payload 'denice.exe'
+if (-not (Test-Path -LiteralPath $loader -PathType Leaf)) { throw 'Expected the loader denice.exe at the root of the win-x64 install layout.' }
+$entries = @(Get-ChildItem -LiteralPath (Join-Path $payload 'versions') -Directory | ForEach-Object {
     Get-ChildItem -LiteralPath $_.FullName -Filter 'denice-v*-win-x64.exe' -File
 })
 if ($entries.Count -ne 1) { throw 'Expected exactly one win-x64 versioned entry in the install layout.' }
 $entry = $entries[0]
 if (-not (Test-Path (Join-Path $entry.DirectoryName 'Denice.Runtime.dll'))) { throw 'The packaged Runtime is missing beside the Rust entry.' }
+$started = Join-Path $entry.DirectoryName '.started'
+if (Test-Path -LiteralPath $started) { throw 'The install layout must be fresh: its version already records a start.' }
+# Denice runs with temporary per-user data folders, with its background update check switched off through its own
+# Settings, so the run never reaches the network or the runner's own settings (as eng/loader-e2e-test.sh does).
+$userData = Join-Path ([IO.Path]::GetTempPath()) ('denice-smoke-' + [Guid]::NewGuid().ToString('N'))
+$localAppData = Join-Path $userData 'LocalAppData'
+$appData = Join-Path $userData 'AppData'
+New-Item -ItemType Directory -Force -Path (Join-Path $localAppData 'Denice'), $appData | Out-Null
+[IO.File]::WriteAllText((Join-Path $localAppData 'Denice\settings.yaml'), "updates.enabled: false`n")
 $duration = $DurationSeconds.ToString([Globalization.CultureInfo]::InvariantCulture)
-$process = Start-Process -FilePath $entry.FullName -WorkingDirectory $entry.DirectoryName `
-    -ArgumentList @('gui', '--duration', $duration, '--record', ('"' + $video + '"')) `
-    -RedirectStandardOutput (Join-Path $output 'application.stdout.txt') `
-    -RedirectStandardError (Join-Path $output 'application.stderr.txt') -PassThru
+# Windows PowerShell 5.1's Start-Process has no -Environment: the child inherits this process's values, restored after.
+$previous = @{ LOCALAPPDATA = $env:LOCALAPPDATA; APPDATA = $env:APPDATA }
+$env:LOCALAPPDATA = $localAppData
+$env:APPDATA = $appData
+try {
+    $process = Start-Process -FilePath $loader -WorkingDirectory $payload `
+        -ArgumentList @('gui', '--duration', $duration, '--record', ('"' + $video + '"')) `
+        -RedirectStandardOutput (Join-Path $output 'application.stdout.txt') `
+        -RedirectStandardError (Join-Path $output 'application.stderr.txt') -PassThru
+} finally {
+    $env:LOCALAPPDATA = $previous.LOCALAPPDATA
+    $env:APPDATA = $previous.APPDATA
+}
 $null = $process.Handle
 try {
     if (-not $process.WaitForExit($TimeoutSeconds * 1000)) {
@@ -72,8 +95,13 @@ try {
     }
     if ($process.ExitCode -ne 0) { throw "DENICE exited $($process.ExitCode)." }
     if (-not (Test-Path $video) -or (Get-Item $video).Length -eq 0) { throw 'DENICE did not produce a nonempty MP4.' }
+    # Denice Runtime writes .started only when the loader handshake reached it, so its presence proves the loader path.
+    if (-not (Test-Path -LiteralPath $started -PathType Leaf)) { throw 'Denice Runtime did not record a start through the loader (no .started marker).' }
+    "The loader $loader started $($entry.Name), and Denice Runtime recorded the loader handshake in $(Split-Path -Leaf $entry.DirectoryName)\.started." |
+        Tee-Object -FilePath (Join-Path $output 'loader-launch.txt')
     Write-Host 'DENICE exited zero and produced an MP4. Playback, GPU use, texture import, frame rate, and audio synchronization still require validation.'
 } finally {
     if (-not $process.HasExited) { & taskkill.exe /PID $process.Id /T /F | Out-Null }
     $process.Dispose()
 }
+Remove-Item -LiteralPath $userData -Recurse -Force

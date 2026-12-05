@@ -1,5 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using SkiaSharp;
+
 namespace Denice.Desktop.Browser;
 
 /// <summary>Owns the embedded browser on the application main thread.</summary>
@@ -14,6 +16,12 @@ internal interface IPlatformBrowser
     /// <summary>Gets the failure of the current main-document navigation, or null; Navigate clears it.</summary>
     string? LastLoadError { get; }
 
+    /// <summary>Gets the orb's slot the main page last reported, in the page's points, or <see langword="null"/> before its first report.</summary>
+    SKRect? OrbSlot { get; }
+
+    /// <summary>Gets whether the main page last reported that its reader prefers reduced motion, or <see langword="null"/> before its first report.</summary>
+    bool? ReducedMotion { get; }
+
     /// <summary>Starts transparent GPU rendering. The sink must finish reading each borrowed surface before returning.</summary>
     /// <param name="url">The document URL.</param>
     /// <param name="width">The width in pixels.</param>
@@ -26,6 +34,12 @@ internal interface IPlatformBrowser
 
     /// <summary>Runs pending browser work on the main thread.</summary>
     void Pump();
+
+    /// <summary>
+    /// Asks the browser for its next frame. The browser draws only the frames it is asked for: its owner's frame clock asks
+    /// once per tick, so the page's animations advance in step with what the window presents.
+    /// </summary>
+    void BeginFrame();
 
     /// <summary>Changes the document without replacing the browser; resets readiness and LastLoadError.</summary>
     /// <param name="url">The document URL.</param>

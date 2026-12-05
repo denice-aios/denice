@@ -75,7 +75,7 @@ internal static class BrowserAudioFixture
                 app.SendEvent(evt);
             }
 
-            browser.Pump();
+            browser.PumpAndBeginFrame();
         }
         finally
         {

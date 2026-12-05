@@ -63,7 +63,8 @@ internal sealed class WindowsGpuContext : IDisposable
             return;
         }
 
-        bool released = true;
+        // The context is current on no thread between the desktop's GPU scopes; Skia's release needs it current here.
+        bool released = _display == 0 || _context == 0 || _angle.MakeCurrent(_display, _surface, _context);
         _skia?.Dispose();
         _skia = null;
         if (_display != 0)
@@ -174,11 +175,18 @@ internal sealed class WindowsGpuContext : IDisposable
         throw new InvalidOperationException("No hardware D3D11 adapter with video support is available; software rendering is not substituted. Adapters: " + (rejected.Count == 0 ? "none" : string.Join("; ", rejected)) + ".");
     }
 
-    /// <summary>Makes this context current on its owning graphics thread.</summary>
+    /// <summary>Makes this context current on the calling thread, which the desktop's GPU scope gives it.</summary>
     internal void MakeCurrent()
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         Require(_angle.MakeCurrent(_display, _surface, _context), "make the graphics context current");
+    }
+
+    /// <summary>Releases this context from the calling thread, so the desktop's other thread can make it current next.</summary>
+    internal void ReleaseCurrent()
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        Require(_angle.MakeCurrent(_display, 0, 0), "release the graphics context");
     }
 
     /// <summary>Replaces the bootstrap pbuffer with the native window's presentation surface.</summary>

@@ -7,8 +7,11 @@ namespace Denice.Desktop.Frames;
 
 /// <summary>
 /// One OS's desktop window and its GPU compositor (Cocoa and Metal, Win32 and ANGLE, X11 and EGL): what remains of a desktop
-/// once the run loop, frame timing, layout and recording rules are in the core. Every call is made on the desktop's main
-/// thread; <see cref="ImportBrowserFrame"/> is called from Chromium's paint callback on that thread.
+/// once the run loop, frame timing, layout and recording rules are in the core. The window, its events, its size and its
+/// title belong to the desktop's main thread; <see cref="ImportBrowserFrame"/> is called from Chromium's paint callback on
+/// that thread. Its GPU work is drawn from two threads, one at a time and each inside <see cref="UseGpu"/>: imports on the
+/// main thread, and <see cref="Present"/> with the recording's capture on the frames thread (<see cref="FrameThread"/>), so
+/// the window keeps drawing while the main thread is busy, such as while the browser starts.
 /// </summary>
 internal interface IDesktopWindow : IDisposable
 {
@@ -17,6 +20,12 @@ internal interface IDesktopWindow : IDisposable
 
     /// <summary>Gets the window's current drawable size in pixels; empty while it has no visible area.</summary>
     SKSizeI PixelSize { get; }
+
+    /// <summary>
+    /// Gets the window's current content size in points (device-independent): the page's viewport and the scene, one CSS
+    /// pixel to one point; empty while it has no visible area.
+    /// </summary>
+    SKSizeI PointSize { get; }
 
     /// <summary>Gets the GPU renderer the window composes with, for the run statistics.</summary>
     string Renderer { get; }
@@ -28,7 +37,15 @@ internal interface IDesktopWindow : IDisposable
     /// <returns>The scope, disposed when the iteration ends.</returns>
     IDisposable BeginIteration();
 
-    /// <summary>Dispatches the window's pending OS events, forwarding its mouse input to the browser in scene coordinates.</summary>
+    /// <summary>
+    /// Binds the window's GPU to the calling thread until the scope is disposed, which releases it so another thread can
+    /// take it next: the GL context made current and released again (Windows and Linux), or the scope's autorelease pool
+    /// (macOS, whose Metal context is not bound to a thread). The caller serializes the scopes.
+    /// </summary>
+    /// <returns>The scope.</returns>
+    IDisposable UseGpu();
+
+    /// <summary>Dispatches the window's pending OS events, forwarding its mouse input to the browser in scene coordinates (points).</summary>
     /// <param name="browser">The browser receiving page input.</param>
     void PumpEvents(IPlatformBrowser browser);
 
@@ -47,7 +64,10 @@ internal interface IDesktopWindow : IDisposable
     /// <exception cref="BrowserFrameException">The frame cannot be imported.</exception>
     void ImportBrowserFrame(BrowserLayer layer, scoped in BrowserGpuBuffer buffer, int format, int width, int height);
 
-    /// <summary>Draws the layout at the window's current pixel size and presents it; the frame is then the one a recording captures.</summary>
+    /// <summary>
+    /// Draws the layout at the drawable size it carries and presents it, on the frames thread inside <see cref="UseGpu"/>;
+    /// the frame is then the one a recording captures. It asks nothing of the window's OS objects but its GPU.
+    /// </summary>
     /// <param name="seconds">The frame's time on the run's frame clock, which animates the orb.</param>
     /// <param name="layout">What the frame shows and where.</param>
     void Present(double seconds, in SceneLayout layout);

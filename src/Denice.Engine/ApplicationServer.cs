@@ -16,9 +16,11 @@ using Microsoft.Extensions.Primitives;
 namespace Denice.Engine;
 
 /// <summary>
-/// Serves DENICE's bundled interface from a loopback-only HTTP endpoint; one supervised attempt. Every attempt also serves
+/// Serves DENICE's bundled interface from a loopback-only HTTP endpoint, the screen's page at / and its bundled files at
+/// /screen/{name}; one supervised attempt. Every attempt also serves
 /// the session's attached WebSocket endpoints at /platform/{name}, looked up at request time, and each one's token at
 /// /platform/{name}/token for same-origin reads by the application page (no CORS headers, so no other origin can read it).
+/// An endpoint that allows the application page accepts the attempt's own origin, the page it serves, beside its listed ones.
 /// </summary>
 internal sealed class ApplicationServer : IRunningApplication
 {
@@ -97,12 +99,13 @@ internal sealed class ApplicationServer : IRunningApplication
         builder.WebHost.ConfigureKestrel(options => options.Listen(IPAddress.Loopback, 0));
         WebApplication application = builder.Build();
         application.MapGet("/", () => Results.Content(ApplicationPage.Html, "text/html; charset=utf-8"));
+        application.MapGet(ApplicationPage.ScreenPath + "{**name}", (string name) => ScreenAssets.TryFind(name, out string text, out string contentType) ? Results.Content(text, contentType) : Results.NotFound());
         application.MapGet("/health", () => Results.Text("ready"));
         application.UseWebSockets();
         CancellationToken stopping = application.Lifetime.ApplicationStopping;
 
         // Map, not MapGet: an HTTP/2 WebSocket request uses CONNECT.
-        application.Map("/platform/{name}", context => ServeEndpointAsync(context, endpoints, clock, stopping));
+        application.Map("/platform/{name}", context => ServeEndpointAsync(context, endpoints, OwnOrigin(application), clock, stopping));
         application.MapGet("/platform/{name}/token", (string name) => endpoints.TryFind(name, out IApplicationEndpoint? endpoint, out _) ? Results.Text(endpoint.Token) : Results.NotFound());
         try
         {
@@ -122,7 +125,7 @@ internal sealed class ApplicationServer : IRunningApplication
     /// accepted connection runs until the endpoint finishes with it, the endpoint is detached, the request is aborted or
     /// the attempt stops; the last three abort it at once.
     /// </summary>
-    private static async Task ServeEndpointAsync(HttpContext context, ApplicationEndpoints endpoints, TimeProvider clock, CancellationToken stopping)
+    private static async Task ServeEndpointAsync(HttpContext context, ApplicationEndpoints endpoints, string ownOrigin, TimeProvider clock, CancellationToken stopping)
     {
         string name = context.Request.RouteValues["name"] as string ?? string.Empty;
         if (!endpoints.TryFind(name, out IApplicationEndpoint? endpoint, out CancellationToken detached))
@@ -137,7 +140,7 @@ internal sealed class ApplicationServer : IRunningApplication
             return;
         }
 
-        if (!Allowed(context.Request.Headers.Origin, endpoint.AllowedOrigins) || !TokenMatches(context.Request.Query["token"], endpoint.Token))
+        if (!Allowed(context.Request.Headers.Origin, endpoint, ownOrigin) || !TokenMatches(context.Request.Query["token"], endpoint.Token))
         {
             context.Response.StatusCode = StatusCodes.Status403Forbidden;
             return;
@@ -148,8 +151,12 @@ internal sealed class ApplicationServer : IRunningApplication
         await WebSocketApplicationConnection.RunAsync(socket, endpoint, clock, linked.Token).ConfigureAwait(false);
     }
 
-    private static bool Allowed(StringValues origin, IReadOnlyCollection<string> allowed) =>
-        origin.Count == 1 && origin[0] is { } value && allowed.Contains(value, StringComparer.Ordinal);
+    private static bool Allowed(StringValues origin, IApplicationEndpoint endpoint, string ownOrigin) =>
+        origin.Count == 1 && origin[0] is { } value
+        && (endpoint.AllowedOrigins.Contains(value, StringComparer.Ordinal) || (endpoint.AllowsApplicationPage && string.Equals(value, ownOrigin, StringComparison.Ordinal)));
+
+    /// <summary>The origin of the page this attempt serves, as a browser sends it: scheme, host and port, no path.</summary>
+    private static string OwnOrigin(WebApplication application) => new Uri(application.Urls.Single(), UriKind.Absolute).GetLeftPart(UriPartial.Authority);
 
     private static bool TokenMatches(StringValues presented, string token) =>
         presented.Count == 1 && presented[0] is { } value

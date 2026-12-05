@@ -59,6 +59,22 @@ public sealed class ApplicationEndpointTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task AnEndpointThatAllowsTheApplicationPageAcceptsTheAttemptsOwnOriginOnly()
+    {
+        using IDisposable attached = _endpoints.Attach(RecordingEndpoint.ForApplicationPage(Name, Token, _log));
+        string own = _server!.Address.GetLeftPart(UriPartial.Authority);
+        foreach (string other in new[] { Origin, "http://127.0.0.1", own + "/", "http://localhost:" + _server.Address.Port, "https://127.0.0.1:" + _server.Address.Port })
+        {
+            (await RefusalAsync(_server.Address, Name, Token, other)).Should().Be(HttpStatusCode.Forbidden, other);
+        }
+
+        (await RefusalAsync(_server.Address, Name, "0123456789abcdef0123456789abcdee", own)).Should().Be(HttpStatusCode.Forbidden);
+        using ClientWebSocket client = await ConnectAsync(_server.Address, Name, Token, own);
+        (await ExchangeAsync(client, "page")).Should().Be("echo:page");
+        _log.Connections.Should().Be(1);
+    }
+
+    [Fact]
     public async Task AnUnattachedNameIsNotFoundAndAPlainRequestIsABadRequest()
     {
         (await RefusalAsync(_server!.Address, Name, Token, Origin)).Should().Be(HttpStatusCode.NotFound);

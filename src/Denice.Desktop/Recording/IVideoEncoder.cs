@@ -22,6 +22,12 @@ internal interface IVideoEncoder : IDisposable
     /// </summary>
     bool IsReadyForVideo { get; }
 
+    /// <summary>
+    /// Gets what the encoder's readiness depends on, for the recording's drop and drain traces: an encoder with more than
+    /// one reason to be busy names each one's figures.
+    /// </summary>
+    string Readiness => IsReadyForVideo ? "ready" : "busy";
+
     /// <summary>Throws the encoder's failure, if it has one.</summary>
     /// <exception cref="RecordingException">The encoder failed.</exception>
     void ThrowIfFailed();

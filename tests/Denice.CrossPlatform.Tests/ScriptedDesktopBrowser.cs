@@ -2,6 +2,7 @@
 
 using Denice.Abstractions.Contracts;
 using Denice.Desktop.Browser;
+using SkiaSharp;
 
 namespace Denice.CrossPlatform.Tests;
 
@@ -21,17 +22,21 @@ internal sealed class ScriptedDesktopBrowser : IPlatformBrowser
 
     public string? LastLoadError => null;
 
-    public void Start(Uri url, int width, int height, IPlatformBrowserFrameSink frames, IPlatformBrowserAudioSink audio, string cachePath, int debugPort) => _script.Start(url, frames);
+    public SKRect? OrbSlot => _script.OrbSlot;
+
+    public bool? ReducedMotion => _script.ReducedMotion;
+
+    public void Start(Uri url, int width, int height, IPlatformBrowserFrameSink frames, IPlatformBrowserAudioSink audio, string cachePath, int debugPort) => _script.Start(url, width, height, frames);
 
     public void Pump() => _script.Pump();
+
+    public void BeginFrame() => _script.BeginFrame();
 
     public void Navigate(Uri url)
     {
     }
 
-    public void Resize(int width, int height)
-    {
-    }
+    public void Resize(int width, int height) => _script.Viewports.Add(new SKSizeI(width, height));
 
     public void RequestClose() => _script.RequestClose();
 

@@ -13,24 +13,25 @@ namespace Denice.CrossPlatform.MacOS.Desktop;
 
 /// <summary>
 /// The macOS desktop window: the Cocoa event loop and autorelease pools, and the Metal compositor that draws the core's
-/// <see cref="SceneLayout"/> into the encoder-aligned drawable and copies the presented frame into the encoder's buffers.
+/// <see cref="SceneLayout"/> (the window's content in points, at its backing scale) into the encoder-aligned drawable and copies the presented frame into the encoder's buffers.
 /// Every GPU, Metal and window call goes through <see cref="IMetalWindow"/>, and every AppKit call through
-/// <see cref="IAppKitApplication"/>, so this logic runs against fakes on any machine.
+/// <see cref="IAppKitApplication"/>, so this logic runs against fakes on any machine. AppKit stays on the main thread:
+/// <see cref="Present"/> and the recording's copies run on the frames thread and touch only Metal, the layer's drawables and
+/// Skia, never the window's geometry or title.
 /// </summary>
 internal sealed class MacGpuWindow : IDesktopWindow
 {
-    /// <summary>The initial scene width in pixels.</summary>
+    /// <summary>The window's initial content width in points.</summary>
     internal const int Width = OrbScene.Width;
 
-    /// <summary>The initial scene height in pixels.</summary>
+    /// <summary>The window's initial content height in points.</summary>
     internal const int Height = OrbScene.Height;
 
     private const string Title = "DENICE — Native GPU Prototype";
-    private static readonly SKColor SceneBackground = new(5, 8, 18);
     private readonly IMetalWindow _gpu;
     private readonly IAppKitApplication _cocoa;
     private readonly nint _lifetimePool;
-    private readonly SKSurface _scene;
+    private readonly IDisposable _timely;
     private readonly SKSurface _recording;
     private SKSurface? _page;
     private SKSizeI _pageSize;
@@ -45,11 +46,13 @@ internal sealed class MacGpuWindow : IDesktopWindow
         _gpu = gpu;
         _cocoa = cocoa;
         _lifetimePool = lifetimePool;
-        _scene = gpu.CreateSurface(Width, Height);
         WindowGeometry geometry = gpu.Geometry;
         RecordingWidth = EncoderAlignedPixels(geometry.Width, geometry.BackingScale);
         RecordingHeight = EncoderAlignedPixels(geometry.Height, geometry.BackingScale);
         _recording = gpu.CreateSurface(RecordingWidth, RecordingHeight);
+
+        // Held while the window is open: macOS keeps the desktop's timers, and Chromium's, on time (no App Nap).
+        _timely = cocoa.BeginTimelyActivity("DENICE draws and animates its window in real time");
     }
 
     /// <inheritdoc />
@@ -62,6 +65,16 @@ internal sealed class MacGpuWindow : IDesktopWindow
         {
             WindowGeometry geometry = _gpu.Geometry;
             return new SKSizeI(EncoderAlignedPixels(geometry.Width, geometry.BackingScale), EncoderAlignedPixels(geometry.Height, geometry.BackingScale));
+        }
+    }
+
+    /// <inheritdoc />
+    public SKSizeI PointSize
+    {
+        get
+        {
+            WindowGeometry geometry = _gpu.Geometry;
+            return new SKSizeI((int)Math.Round(geometry.Width), (int)Math.Round(geometry.Height));
         }
     }
 
@@ -91,13 +104,17 @@ internal sealed class MacGpuWindow : IDesktopWindow
         _popup?.Dispose();
         _page?.Dispose();
         _recording.Dispose();
-        _scene.Dispose();
         _gpu.Dispose();
+        _timely.Dispose();
         _cocoa.ReleasePool(_lifetimePool);
     }
 
     /// <inheritdoc />
     public IDisposable BeginIteration() => new Pool(_cocoa);
+
+    /// <inheritdoc />
+    /// <remarks>Metal is not bound to a thread: the scope is the calling thread's autorelease pool, which the frames thread needs for each drawable.</remarks>
+    public IDisposable UseGpu() => new Pool(_cocoa);
 
     /// <inheritdoc />
     public void PumpEvents(IPlatformBrowser browser)
@@ -144,33 +161,13 @@ internal sealed class MacGpuWindow : IDesktopWindow
     /// <inheritdoc />
     public void Present(double seconds, in SceneLayout layout)
     {
-        SKCanvas canvas = _scene.Canvas;
-        canvas.Clear(SceneBackground);
-        layout.Scene.Draw(canvas, seconds);
-        if (layout.PageSource is { } pageSource && _page is not null)
-        {
-            using SKImage page = _page.Snapshot();
-            canvas.DrawImage(page, pageSource, OrbScene.Bounds, SKSamplingOptions.Default);
-        }
-
-        if (layout.PopupSource is { } popupSource && _popup is not null)
-        {
-            using SKImage popup = _popup.Snapshot();
-            canvas.DrawImage(popup, popupSource, layout.PopupDestination, SKSamplingOptions.Default);
-        }
-
-        _scene.Flush();
-        SKSizeI size = PixelSize;
-        SKRect sceneDestination = layout.SceneDestination;
+        SKSizeI size = layout.PixelSize;
+        SceneLayout frame = layout;
         _ = _gpu.Present(size.Width, size.Height, destination =>
         {
             SKSurface presentation = PresentationSurface(size);
-            presentation.Canvas.Clear(SKColors.Black);
-            using (SKImage scene = _scene.Snapshot())
-            {
-                presentation.Canvas.DrawImage(scene, sceneDestination, SKSamplingOptions.Default);
-            }
-
+            Compose(presentation.Canvas, seconds, frame);
+            presentation.Flush();
             using SKImage presented = presentation.Snapshot();
             destination.DrawImage(presented, 0, 0, SKSamplingOptions.Default);
         });
@@ -277,16 +274,38 @@ internal sealed class MacGpuWindow : IDesktopWindow
 
     private static void DrawAspectFit(SKCanvas canvas, SKImage image, int width, int height)
     {
-        canvas.Clear(SKColors.Black);
+        canvas.Clear(OrbScene.Ground);
         canvas.DrawImage(image, OrbScene.AspectFit(image.Width, image.Height, width, height), SKSamplingOptions.Default);
     }
 
     private bool TryPageLocation(nint evt, out SKPointI location)
     {
-        // Cocoa's origin is the bottom left.
+        // Cocoa's origin is the bottom left; its event locations are in points.
         WindowPoint point = _gpu.EventLocation(evt);
         WindowGeometry bounds = _gpu.Geometry;
-        return OrbScene.TryToScene(point.X, bounds.Height - point.Y, bounds.Width, bounds.Height, out location);
+        return OrbScene.TryToScene(point.X, bounds.Height - point.Y, bounds.Width, bounds.Height, PointSize, out location);
+    }
+
+    /// <summary>Draws the orb in its slot, the page over the scene and a shown popup, mapped onto the canvas's pixel size.</summary>
+    private void Compose(SKCanvas canvas, double seconds, in SceneLayout layout)
+    {
+        canvas.Clear(OrbScene.Ground);
+        canvas.Save();
+        layout.MapScene(canvas);
+        layout.DrawOrb(canvas, seconds);
+        if (layout.PageSource is { } pageSource && _page is not null)
+        {
+            using SKImage page = _page.Snapshot();
+            canvas.DrawImage(page, pageSource, layout.SceneBounds, SKSamplingOptions.Default);
+        }
+
+        if (layout.PopupSource is { } popupSource && _popup is not null)
+        {
+            using SKImage popup = _popup.Snapshot();
+            canvas.DrawImage(popup, popupSource, layout.PopupDestination, SKSamplingOptions.Default);
+        }
+
+        canvas.Restore();
     }
 
     private SKImage SnapshotPresentation() =>

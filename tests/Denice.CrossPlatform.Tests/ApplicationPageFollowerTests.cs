@@ -2,6 +2,7 @@
 
 using Denice.Abstractions.Contracts;
 using Denice.Desktop.Browser;
+using Denice.Engine;
 using FluentAssertions;
 using Microsoft.Extensions.Time.Testing;
 using Xunit;
@@ -14,11 +15,15 @@ public sealed class ApplicationPageFollowerTests
     private static readonly Uri Application = new("http://127.0.0.1:5000/");
     private readonly FakeTimeProvider clock = new();
     private readonly RecoveryScript script = new();
+    private readonly List<string> startupLines = [];
+    private readonly long zero;
     private readonly ApplicationPageFollower follower;
 
     public ApplicationPageFollowerTests()
     {
-        follower = new ApplicationPageFollower(script.Session(), script.Browser(), clock);
+        zero = clock.GetTimestamp();
+        IStartupTimeline startup = StartupTimeline.Create(clock, zero, startupLines.Add);
+        follower = new ApplicationPageFollower(script.Session(), script.Browser(), startup, clock);
     }
 
     [Fact]
@@ -72,6 +77,7 @@ public sealed class ApplicationPageFollowerTests
         follower.Tick(hasFrame: true);
         follower.FirstApplicationReady.Should().Be(readyAt);
         follower.ShowingApplication.Should().BeTrue();
+        startupLines.Should().Equal("startup event=main ms=0", "startup event=ready ms=" + (long)clock.GetElapsedTime(zero, readyAt).TotalMilliseconds);
     }
 
     [Fact]
@@ -85,6 +91,18 @@ public sealed class ApplicationPageFollowerTests
         int navigations = script.Navigations.Count;
         Poll();
         script.Navigations.Should().HaveCount(navigations, "the same status is not reloaded");
+        startupLines.Should().NotContain(line => line.StartsWith("startup event=fallback", StringComparison.Ordinal), "the start ended at ready");
+    }
+
+    [Fact]
+    public void AServerThatFailsBeforeReadyIsAStartupFallback()
+    {
+        StartSession();
+        script.State = new ApplicationPageState(1, null, "The DENICE server could not start.");
+        Poll();
+        script.State = new ApplicationPageState(2, null, "The DENICE server could not start.");
+        Poll();
+        startupLines.Should().ContainSingle(line => line.StartsWith("startup event=fallback ms=", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -120,6 +138,7 @@ public sealed class ApplicationPageFollowerTests
         clock.Advance(TimeSpan.FromSeconds(15));
         follower.Tick(hasFrame: true);
         script.Last.Fragment.Should().Contain("fifteen");
+        startupLines.Should().Contain("startup event=fallback ms=" + (long)clock.GetElapsedTime(zero).TotalMilliseconds);
     }
 
     [Fact]

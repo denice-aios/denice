@@ -1,5 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using SkiaSharp;
+
 namespace Denice.Desktop.Browser;
 
 /// <summary>
@@ -28,6 +30,12 @@ internal sealed class CefPlatformBrowser : IPlatformBrowser
 
     /// <inheritdoc />
     public string? LastLoadError => _state.LoadError;
+
+    /// <inheritdoc />
+    public SKRect? OrbSlot => _state.OrbSlot;
+
+    /// <inheritdoc />
+    public bool? ReducedMotion => _state.ReducedMotion;
 
     /// <inheritdoc />
     public void Start(Uri url, int width, int height, IPlatformBrowserFrameSink frames, IPlatformBrowserAudioSink audio, string cachePath, int debugPort)
@@ -79,6 +87,15 @@ internal sealed class CefPlatformBrowser : IPlatformBrowser
         if (_state.TakeFailure() is { } message)
         {
             throw new InvalidOperationException(message);
+        }
+    }
+
+    /// <inheritdoc />
+    public void BeginFrame()
+    {
+        if (!_state.Closing)
+        {
+            _state.Browser?.BeginFrame();
         }
     }
 

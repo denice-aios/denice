@@ -39,6 +39,7 @@ public sealed class SystemServicesBuilder
     private readonly Slot<IRandomGenerator> _random = new();
     private readonly Slot<IConsole> _console = new();
     private readonly Slot<IBuildInfo> _buildInfo = new();
+    private readonly Slot<IMachineFacts> _machineFacts = new();
     private readonly Slot<TimeProvider> _clock = new();
     private readonly Slot<IFileReader> _fileReader = new();
     private readonly Slot<IDirectoryEnumerator> _directoryReader = new();
@@ -130,6 +131,15 @@ public sealed class SystemServicesBuilder
         return this;
     }
 
+    /// <summary>Substitutes the machine facts.</summary>
+    /// <param name="machineFacts">The machine facts to install.</param>
+    /// <returns>This builder, for chaining.</returns>
+    public SystemServicesBuilder With(IMachineFacts machineFacts)
+    {
+        _machineFacts.Override(machineFacts);
+        return this;
+    }
+
     /// <summary>Substitutes the clock.</summary>
     /// <param name="clock">The clock to install.</param>
     /// <returns>This builder, for chaining.</returns>
@@ -172,6 +182,15 @@ public sealed class SystemServicesBuilder
     public SystemServicesBuilder Wrap(Func<IBuildInfo, IBuildInfo> proxy)
     {
         _buildInfo.AddWrap(proxy);
+        return this;
+    }
+
+    /// <summary>Wraps the machine facts.</summary>
+    /// <param name="proxy">The wrap that maps the current machine facts to a proxy.</param>
+    /// <returns>This builder, for chaining.</returns>
+    public SystemServicesBuilder Wrap(Func<IMachineFacts, IMachineFacts> proxy)
+    {
+        _machineFacts.AddWrap(proxy);
         return this;
     }
 
@@ -256,6 +275,7 @@ public sealed class SystemServicesBuilder
         IPlatformFileSystem platform = _platform.Resolve(BasePlatform);
 
         IBuildInfo? buildInfo = ResolveOptional(_buildInfo, () => _real!.BuildInfo);
+        IMachineFacts? machineFacts = ResolveOptional(_machineFacts, () => _real!.MachineFacts);
 
         IFileSystem fileSystem = FakeFileSystem.Create(
             fileReader, directoryReader, fileWriter, directoryWriter, _real?.FileSystem);
@@ -263,7 +283,7 @@ public sealed class SystemServicesBuilder
         IPlatformSystem? system = ResolveOptional(_system, () => _real!.Platform.System);
         IPlatformServices platformServices = FakePlatformServices.Create(platform, system, desktop);
         return FakeSystemServices.Create(
-            fileSystem, environment, random, console, platformServices, buildInfo, clock);
+            fileSystem, environment, random, console, platformServices, buildInfo, machineFacts, clock);
     }
 
     // The SINGLE construction site of the shared overlay (DN0027 pins new InMemoryFileSystemStore to this class). Fake()
@@ -544,7 +564,7 @@ public sealed class SystemServicesBuilder
 
     /// <summary>
     /// The one <see cref="ISystemServices"/> implementer in this compilation (DN0022): it holds each resolved service and
-    /// throws a helpful message when a service with no built-in fake (build-info) is accessed without being
+    /// throws a helpful message when a service with no built-in fake (build-info, machine facts) is accessed without being
     /// supplied. It is <c>internal</c> so <see cref="Build"/> can reach its factory; the containing builder cannot call a
     /// nested private constructor, and a private factory returning an interface trips CA1859, so <c>internal</c> is the
     /// tightest accessibility the analyzer rules permit for a nested contract fake.
@@ -552,6 +572,7 @@ public sealed class SystemServicesBuilder
     internal sealed class FakeSystemServices : ISystemServices
     {
         private readonly IBuildInfo? _buildInfo;
+        private readonly IMachineFacts? _machineFacts;
 
         private FakeSystemServices(
             IFileSystem fileSystem,
@@ -560,6 +581,7 @@ public sealed class SystemServicesBuilder
             IConsole console,
             IPlatformServices platform,
             IBuildInfo? buildInfo,
+            IMachineFacts? machineFacts,
             TimeProvider clock)
         {
             FileSystem = fileSystem;
@@ -568,6 +590,7 @@ public sealed class SystemServicesBuilder
             Console = console;
             Platform = platform;
             _buildInfo = buildInfo;
+            _machineFacts = machineFacts;
             Clock = clock;
         }
 
@@ -592,6 +615,11 @@ public sealed class SystemServicesBuilder
                 "Fake() has no built-in build-info reader; supply one with SystemServicesBuilder.With(IBuildInfo).");
 
         /// <inheritdoc />
+        public IMachineFacts MachineFacts => _machineFacts
+            ?? throw new InvalidOperationException(
+                "Fake() has no built-in machine facts; supply them with SystemServicesBuilder.With(IMachineFacts), such as FakeMachineFacts.Create(...).");
+
+        /// <inheritdoc />
         public TimeProvider Clock { get; }
 
         /// <summary>Creates the container fake over the already-resolved services.</summary>
@@ -601,6 +629,7 @@ public sealed class SystemServicesBuilder
         /// <param name="console">The resolved console.</param>
         /// <param name="platform">The resolved platform services.</param>
         /// <param name="buildInfo">The resolved build-info reader, or <see langword="null"/> when none was supplied.</param>
+        /// <param name="machineFacts">The resolved machine facts, or <see langword="null"/> when none were supplied.</param>
         /// <param name="clock">The resolved clock.</param>
         /// <returns>The container, as its interface.</returns>
         internal static ISystemServices Create(
@@ -610,8 +639,9 @@ public sealed class SystemServicesBuilder
             IConsole console,
             IPlatformServices platform,
             IBuildInfo? buildInfo,
+            IMachineFacts? machineFacts,
             TimeProvider clock) =>
-            new FakeSystemServices(fileSystem, environment, random, console, platform, buildInfo, clock);
+            new FakeSystemServices(fileSystem, environment, random, console, platform, buildInfo, machineFacts, clock);
     }
 
     /// <summary>

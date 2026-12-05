@@ -14,13 +14,12 @@ namespace Denice.CrossPlatform.Tests;
 
 /// <summary>
 /// The macOS desktop window's own part, against a GPU window and a Cocoa event loop with no GPU and no application:
-/// encoder-aligned sizing, importing IOSurface frames into the page and popup layers, drawing the core's layout, mouse
-/// mapping, Cocoa event dispatch and autorelease pools, and recreating the presentation surface when the window resizes.
+/// encoder-aligned sizing, the content size in points, importing IOSurface frames into the page and popup layers, drawing
+/// the core's layout (the orb in its slot), mouse mapping, Cocoa event dispatch and autorelease pools, and recreating the presentation surface when the window resizes.
 /// Not hardware tests: they run on every Mac leg.
 /// </summary>
 public sealed class MacGpuWindowTests : IDisposable
 {
-    private static readonly SKColor SceneBackground = new(5, 8, 18);
     private readonly FakeCocoaEventLoop _cocoa = new();
     private readonly OrbScene _scene = OrbScene.Create((width, height) => SKSurface.Create(new SKImageInfo(width, height, SKColorType.Bgra8888, SKAlphaType.Premul)));
 
@@ -45,8 +44,21 @@ public sealed class MacGpuWindowTests : IDisposable
         window.RecordingWidth.Should().Be(1602);
         window.RecordingHeight.Should().Be(1200);
         window.PixelSize.Should().Be(new SKSizeI(1602, 1200));
+        window.PointSize.Should().Be(new SKSizeI(800, 600), "the page's viewport is the window's content in points");
         window.Renderer.Should().Be("Metal");
-        gpu.CreatedSurfaces.Should().Equal(Size(1024, 768), Size(1602, 1200));
+        gpu.CreatedSurfaces.Should().Equal(Size(1602, 1200));
+    }
+
+    [Fact]
+    public void MacOSKeepsTheTimersOnTimeWhileTheWindowIsOpen_AndStopsOnDispose()
+    {
+        using var gpu = new FakeMetalWindow();
+        MacGpuWindow window = MacGpuWindow.Create(gpu, _cocoa);
+
+        _cocoa.TimelyActivities.Should().Be(1, "the window holds one timely activity while it is open");
+        window.Dispose();
+        window.Dispose();
+        _cocoa.TimelyActivities.Should().Be(0, "disposing the window ends the activity once");
     }
 
     [Fact]
@@ -119,7 +131,7 @@ public sealed class MacGpuWindowTests : IDisposable
         window.ImportBrowserFrame(BrowserLayer.Page, new BrowserGpuBuffer(FakeSurfaces.Page), (int)CefColorType.Bgra8888, 1024, 768);
         window.ImportBrowserFrame(BrowserLayer.Page, new BrowserGpuBuffer(FakeSurfaces.Page), (int)CefColorType.Bgra8888, 2048, 1536);
 
-        gpu.CreatedSurfaces.Skip(2).Should().Equal([Size(1024, 768), Size(2048, 1536)], "one page surface per frame size");
+        gpu.CreatedSurfaces.Skip(1).Should().Equal([Size(1024, 768), Size(2048, 1536)], "one page surface per frame size");
     }
 
     [Fact]
@@ -135,19 +147,31 @@ public sealed class MacGpuWindowTests : IDisposable
         window.Present(0.3, Layout(window));
 
         gpu.PresentedSizes.Should().Equal(Size(1024, 768), Size(1024, 768), Size(1600, 602), Size(1600, 602));
-        gpu.CreatedSurfaces.Skip(2).Should().Equal([Size(1024, 768), Size(1600, 602)], "one presentation surface per drawable size");
+        gpu.CreatedSurfaces.Skip(1).Should().Equal([Size(1024, 768), Size(1600, 602)], "one presentation surface per drawable size");
     }
 
     [Fact]
-    public void TheSceneIsDrawnAtItsLayoutDestinationWithBlackBars()
+    public void TheSceneCoversTheWholeWindowWithNoBars()
     {
         using var gpu = new FakeMetalWindow { CurrentGeometry = new WindowGeometry(2048, 768, 1) };
         using MacGpuWindow window = MacGpuWindow.Create(gpu, _cocoa);
 
         window.Present(0, Layout(window));
 
-        gpu.LastPresented!.GetPixel(100, 384).Should().Be(SKColors.Black, "the bars beside the scene are black");
-        gpu.LastPresented.GetPixel(522, 10).Should().Be(SceneBackground, "the scene starts after the 512-pixel bar");
+        gpu.LastPresented!.GetPixel(100, 384).Should().Be(OrbScene.Ground, "the scene is the window's whole content");
+        gpu.LastPresented.GetPixel(2040, 10).Should().Be(OrbScene.Ground);
+    }
+
+    [Fact]
+    public void TheOrbIsDrawnInTheSlotThePageReportedAtTheBackingScale()
+    {
+        using var gpu = new FakeMetalWindow { CurrentGeometry = new WindowGeometry(1024, 768, 2) };
+        using MacGpuWindow window = MacGpuWindow.Create(gpu, _cocoa);
+
+        window.Present(1.5, Layout(window) with { OrbSlot = SKRect.Create(100, 100, 276, 276) });
+
+        gpu.LastPresented!.GetPixel(476, 476).Should().NotBe(OrbScene.Ground, "the slot's centre, 238 points in, is 476 pixels at scale 2");
+        gpu.LastPresented.GetPixel(1024, 1024).Should().Be(OrbScene.Ground, "the orb stays inside its slot");
     }
 
     [Fact]
@@ -159,7 +183,7 @@ public sealed class MacGpuWindowTests : IDisposable
         window.Present(0, Layout(window));
 
         gpu.PresentedSizes.Should().BeEmpty();
-        gpu.CreatedSurfaces.Should().HaveCount(2, "the presentation surface is created only for a drawable");
+        gpu.CreatedSurfaces.Should().HaveCount(1, "the presentation surface is created only for a drawable");
         Action read = () => window.ReadFrame(0, 0);
         read.Should().Throw<IOException>().WithMessage("No completed window frame*");
         using var reference = FakePixelBuffer.Create(1).Reference();
@@ -186,7 +210,7 @@ public sealed class MacGpuWindowTests : IDisposable
         }
 
         int corner = ((10 * window.RecordingWidth) + 10) * 4;
-        pixels.AsSpan(corner, 4).ToArray().Should().Equal(SceneBackground.Blue, SceneBackground.Green, SceneBackground.Red, (byte)255);
+        pixels.AsSpan(corner, 4).ToArray().Should().Equal(OrbScene.Ground.Blue, OrbScene.Ground.Green, OrbScene.Ground.Red, (byte)255);
     }
 
     [Fact]
@@ -206,19 +230,19 @@ public sealed class MacGpuWindowTests : IDisposable
     }
 
     [Theory]
-    [InlineData(1, "click 100,100 button 0 down x2")]
-    [InlineData(2, "click 100,100 button 0 up x2")]
-    [InlineData(3, "click 100,100 button 2 down x2")]
-    [InlineData(4, "click 100,100 button 2 up x2")]
-    [InlineData(25, "click 100,100 button 1 down x2")]
-    [InlineData(26, "click 100,100 button 1 up x2")]
-    [InlineData(5, "move 100,100")]
-    [InlineData(6, "move 100,100")]
-    [InlineData(7, "move 100,100")]
-    [InlineData(27, "move 100,100")]
+    [InlineData(1, "click 200,200 button 0 down x2")]
+    [InlineData(2, "click 200,200 button 0 up x2")]
+    [InlineData(3, "click 200,200 button 2 down x2")]
+    [InlineData(4, "click 200,200 button 2 up x2")]
+    [InlineData(25, "click 200,200 button 1 down x2")]
+    [InlineData(26, "click 200,200 button 1 up x2")]
+    [InlineData(5, "move 200,200")]
+    [InlineData(6, "move 200,200")]
+    [InlineData(7, "move 200,200")]
+    [InlineData(27, "move 200,200")]
     public void MouseEventsAreMappedFromWindowPointsToPageCoordinates(int type, string expected)
     {
-        // A 2048x1536-point window shows the 1024x768 page at scale 2 with no bars; Cocoa's origin is the bottom left.
+        // The page's viewport is the 2048x1536-point window: a point is a page pixel; Cocoa's origin is the bottom left.
         using var gpu = new FakeMetalWindow { CurrentGeometry = new WindowGeometry(2048, 1536, 1) };
         gpu.AddEvent(1, new FakeCocoaEvent(type, 200, 1336, Clicks: 2));
         var browser = new DesktopBrowserScript();
@@ -230,17 +254,17 @@ public sealed class MacGpuWindowTests : IDisposable
     }
 
     [Fact]
-    public void MouseMappingRemovesTheLetterboxOffset()
+    public void MouseMappingKeepsTheWindowsPointsAtAnyBackingScale()
     {
-        // 2048x768 points: scale 1, the page is centred with 512-point bars on both sides.
-        using var gpu = new FakeMetalWindow { CurrentGeometry = new WindowGeometry(2048, 768, 1) };
+        // 2048x768 points at scale 2: the page covers the whole window, one CSS pixel to one point, with no bars.
+        using var gpu = new FakeMetalWindow { CurrentGeometry = new WindowGeometry(2048, 768, 2) };
         gpu.AddEvent(1, new FakeCocoaEvent(5, 612, 668));
         var browser = new DesktopBrowserScript();
         using MacGpuWindow window = MacGpuWindow.Create(gpu, _cocoa);
 
         window.HandleEvent(1, browser.Browser());
 
-        browser.Input.Should().Equal("move 100,100");
+        browser.Input.Should().Equal("move 612,100");
     }
 
     [Fact]
@@ -319,6 +343,6 @@ public sealed class MacGpuWindowTests : IDisposable
     private SceneLayout Layout(MacGpuWindow window, SKRect? page = null, SKRect? popup = null, SKRect popupDestination = default)
     {
         SKSizeI size = window.PixelSize;
-        return new SceneLayout(_scene, OrbScene.AspectFit(OrbScene.Width, OrbScene.Height, size.Width, size.Height), page, popup, popupDestination);
+        return new SceneLayout(_scene, window.PointSize, SKRect.Create(size.Width, size.Height), null, page, popup, popupDestination, OrbPose.AtRest(OrbLook.Idle));
     }
 }

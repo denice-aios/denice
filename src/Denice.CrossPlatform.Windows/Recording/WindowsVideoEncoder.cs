@@ -1,5 +1,6 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using System.Globalization;
 using Denice.CrossPlatform.Windows.Hardware.Desktop;
 using Denice.CrossPlatform.Windows.Hardware.Recording;
 using Denice.Desktop.Recording;
@@ -50,6 +51,9 @@ internal sealed class WindowsVideoEncoder : IVideoEncoder
 
     /// <inheritdoc />
     public bool IsReadyForVideo => Slots.CurrentCount > 0;
+
+    /// <inheritdoc />
+    public string Readiness => string.Create(CultureInfo.InvariantCulture, $"video samples held by Media Foundation {Capacity - Slots.CurrentCount}/{Capacity}");
 
     /// <summary>Gets the writer's video sample capacity, which the writer owns.</summary>
     private SemaphoreSlim Slots => _writer!.SampleSlots;

@@ -50,6 +50,22 @@ internal sealed class LinuxCudaContext : IDisposable
         }
     }
 
+    /// <summary>
+    /// Gets the retained device frames, oldest first: each frame's first and last recording slot and how many GStreamer
+    /// memory references still hold it. A frame whose slots are long past but which GStreamer still holds shows that
+    /// GStreamer, not the recorder, keeps the frames that stop the recording taking new ones.
+    /// </summary>
+    internal string HeldFrames
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return string.Join(' ', _frames.OrderBy(frame => frame.FirstSlot).Select(frame => string.Create(CultureInfo.InvariantCulture, $"{frame.FirstSlot}-{frame.LastSlot}x{frame.NativeReferences}")));
+            }
+        }
+    }
+
     /// <summary>Gets a native-release failure that must fail recording finalization.</summary>
     internal Exception? ReleaseFailure
     {
@@ -270,6 +286,15 @@ internal sealed class LinuxCudaContext : IDisposable
 
         /// <inheritdoc />
         public int Height { get; }
+
+        /// <summary>Gets or sets the first recording slot the frame was pushed for, or -1 before it is pushed.</summary>
+        internal long FirstSlot { get; set; } = -1;
+
+        /// <summary>Gets or sets the last recording slot the frame was pushed for (later slots are held copies).</summary>
+        internal long LastSlot { get; set; } = -1;
+
+        /// <summary>Gets the GStreamer memory references that hold the allocation; read under the owner's lock.</summary>
+        internal int NativeReferences => _nativeReferences;
 
         /// <summary>Gets a value indicating whether GStreamer currently holds a memory reference to the allocation.</summary>
         internal bool IsNativeOwned
