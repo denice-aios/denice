@@ -25,12 +25,16 @@ internal static class FixtureChildProcess
     /// <param name="directory">The artifact directory, created here and passed to the child.</param>
     /// <param name="removedEnvironment">The inherited environment variables the child must not see.</param>
     /// <param name="captureHang">Records a timed-out child's state from its process id and the artifact directory; best effort, it must not throw.</param>
+    /// <param name="addedEnvironment">The environment variables the child is given; none when null.</param>
     /// <returns>The child's exit code.</returns>
-    internal static async Task<int> RunAsync(ITestOutputHelper output, string scenario, string directory, IReadOnlyList<string> removedEnvironment, Func<int, string, Task> captureHang)
+    internal static async Task<int> RunAsync(ITestOutputHelper output, string scenario, string directory, IReadOnlyList<string> removedEnvironment, Func<int, string, Task> captureHang, IReadOnlyDictionary<string, string>? addedEnvironment = null)
     {
         string executable = Path.Combine(ServiceLookup.Get<IEnvironment>().GetBaseDirectory(), "Denice.CrossPlatform.Tests");
         ServiceLookup.Get<IDirectoryWriter>().CreateDirectory(directory);
-        using ITestProcess process = TestProcess.Start(new TestProcessStart(executable, [scenario, directory], removedEnvironment, RedirectInput: false, RedirectOutput: true, RedirectError: true));
+        using ITestProcess process = TestProcess.Start(new TestProcessStart(executable, [scenario, directory], removedEnvironment, RedirectInput: false, RedirectOutput: true, RedirectError: true)
+        {
+            AddedEnvironment = addedEnvironment ?? new Dictionary<string, string>(StringComparer.Ordinal),
+        });
         Task<string> stdout = ReadTextAsync(process.StandardOutput);
         Task<string> stderr = ReadTextAsync(process.StandardError);
         int exitCode;
