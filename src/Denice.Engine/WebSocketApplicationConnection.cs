@@ -101,7 +101,7 @@ internal sealed class WebSocketApplicationConnection : IApplicationConnection, I
     /// <param name="endpoint">The endpoint.</param>
     /// <param name="cancellation">Cancelled on detach, when the request is aborted or when the attempt stops.</param>
     /// <returns>A task that completes once the endpoint has finished and the socket is closed or aborted.</returns>
-    internal static Task RunAsync(WebSocket socket, IApplicationEndpoint endpoint, CancellationToken cancellation) =>
+    internal static Task RunAsync(WebSocket socket, ApplicationEndpoint endpoint, CancellationToken cancellation) =>
         ServiceLookup.Get<ApplicationConnectionMaker>()(socket).ServeAsync(endpoint, cancellation);
 
     /// <summary>Runs an endpoint on this connection until it finishes, then closes the socket and disposes the connection.</summary>
@@ -109,7 +109,7 @@ internal sealed class WebSocketApplicationConnection : IApplicationConnection, I
     /// <param name="cancellation">Aborts the socket at once when cancelled.</param>
     /// <returns>A task that completes once the endpoint has finished and the socket is closed or aborted.</returns>
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1031", Justification = "An endpoint's failure ends only its own connection; the attempt keeps serving.")]
-    internal async Task ServeAsync(IApplicationEndpoint endpoint, CancellationToken cancellation)
+    internal async Task ServeAsync(ApplicationEndpoint endpoint, CancellationToken cancellation)
     {
         using (this)
         {
@@ -117,7 +117,7 @@ internal sealed class WebSocketApplicationConnection : IApplicationConnection, I
             {
                 try
                 {
-                    await endpoint.RunAsync(this, cancellation).ConfigureAwait(false);
+                    await endpoint.Run(this, cancellation).ConfigureAwait(false);
                 }
                 catch (Exception error) when (error is not OutOfMemoryException)
                 {

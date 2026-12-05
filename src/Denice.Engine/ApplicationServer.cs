@@ -110,7 +110,7 @@ internal sealed class ApplicationServer : IRunningApplication
 
         // Map, not MapGet: an HTTP/2 WebSocket request uses CONNECT.
         application.Map("/platform/{name}", context => ServeEndpointAsync(context, endpoints, OwnOrigin(application), stopping));
-        application.MapGet("/platform/{name}/token", (string name) => endpoints.TryFind(name, out IApplicationEndpoint? endpoint, out _) ? Results.Text(endpoint.Token) : Results.NotFound());
+        application.MapGet("/platform/{name}/token", (string name) => endpoints.TryFind(name, out ApplicationEndpoint? endpoint, out _) ? Results.Text(endpoint.Token) : Results.NotFound());
         try
         {
             await application.StartAsync(cancellation).ConfigureAwait(false);
@@ -132,7 +132,7 @@ internal sealed class ApplicationServer : IRunningApplication
     private static async Task ServeEndpointAsync(HttpContext context, ApplicationEndpoints endpoints, string ownOrigin, CancellationToken stopping)
     {
         string name = context.Request.RouteValues["name"] as string ?? string.Empty;
-        if (!endpoints.TryFind(name, out IApplicationEndpoint? endpoint, out CancellationToken detached))
+        if (!endpoints.TryFind(name, out ApplicationEndpoint? endpoint, out CancellationToken detached))
         {
             context.Response.StatusCode = StatusCodes.Status404NotFound;
             return;
@@ -155,7 +155,7 @@ internal sealed class ApplicationServer : IRunningApplication
         await WebSocketApplicationConnection.RunAsync(socket, endpoint, linked.Token).ConfigureAwait(false);
     }
 
-    private static bool Allowed(StringValues origin, IApplicationEndpoint endpoint, string ownOrigin) =>
+    private static bool Allowed(StringValues origin, ApplicationEndpoint endpoint, string ownOrigin) =>
         origin.Count == 1 && origin[0] is { } value
         && (endpoint.AllowedOrigins.Contains(value, StringComparer.Ordinal) || (endpoint.AllowsApplicationPage && string.Equals(value, ownOrigin, StringComparison.Ordinal)));
 

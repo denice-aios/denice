@@ -104,7 +104,7 @@ public sealed class ApplicationSupervisor : IApplicationSession, IDisposable
     }
 
     /// <inheritdoc />
-    public IDisposable Attach(IApplicationEndpoint endpoint) => _endpoints.Attach(endpoint);
+    public IDisposable Attach(ApplicationEndpoint endpoint) => _endpoints.Attach(endpoint);
 
     /// <summary>Stops the session if needed, and releases the stop signal once the supervisor has finished.</summary>
     public void Dispose()

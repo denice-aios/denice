@@ -36,7 +36,8 @@ internal sealed class SpeechBridge
     /// <summary>Gets the bridge as the application server's WebSocket endpoint "speech" for one run.</summary>
     /// <param name="token">The run's secret, which the extension reads from the application page.</param>
     /// <returns>The endpoint, which allows only the pinned extension's origin.</returns>
-    internal IApplicationEndpoint Endpoint(string token) => ServiceLookup.Get<SpeechEndpointMaker>()(this, token);
+    internal ApplicationEndpoint Endpoint(string token) =>
+        new(EndpointName, token, AllowedOrigins: [SpeechExtension.Origin], AllowsApplicationPage: false, RunAsync);
 
     /// <summary>Runs one accepted connection: the voices first, then each message handled and each due event pushed.</summary>
     /// <param name="connection">The connection.</param>

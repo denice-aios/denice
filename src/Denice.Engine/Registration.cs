@@ -37,7 +37,6 @@ internal static class Registration
         r.Shared<IApplicationHost>(_ => new ApplicationServer.Host());
         r.Shared<RunningApplicationMaker>(_ => application => new ApplicationServer(application));
         r.Shared<ApplicationConnectionMaker>(_ => socket => new WebSocketApplicationConnection(socket));
-        r.Shared<ScreenEndpointMaker>(_ => (channel, token) => new ScreenEndpoint(channel, token));
         r.Shared<DiagnosticsDisplay>(_ => new DiagnosticsDisplay());
         r.Shared<IDiagnosticsDisplay>(l => l.Get<DiagnosticsDisplay>());
     }

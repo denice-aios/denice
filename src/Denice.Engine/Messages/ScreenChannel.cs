@@ -54,10 +54,10 @@ public sealed class ScreenChannel
 
     /// <summary>
     /// Makes the channel's application server WebSocket endpoint "screen", which only the application page may reach with
-    /// the run's token, through the registered <see cref="ScreenEndpointMaker"/>.
+    /// the run's token.
     /// </summary>
     /// <returns>The endpoint; attach it to the application session.</returns>
-    public IApplicationEndpoint Endpoint() => ServiceLookup.Get<ScreenEndpointMaker>()(this, _token);
+    public ApplicationEndpoint Endpoint() => new(EndpointName, _token, AllowedOrigins: [], AllowsApplicationPage: true, RunAsync);
 
     /// <summary>
     /// Sends an event to every connected screen. A retained event's body is also kept, replacing the last one, and sent to

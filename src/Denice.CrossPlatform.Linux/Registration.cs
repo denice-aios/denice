@@ -39,7 +39,6 @@ internal static class Registration
         r.Shared<IAlsaRedirection>(_ => new AlsaRedirection());
         r.Shared<IPageSpeech>(l => LinuxSpeechEngines.Installed ? new PageSpeech() : l.Get<NoPageSpeech>());
         r.Shared<ISpeechBridgeObserver>(_ => new NoSpeechBridgeObserver());
-        r.Shared<SpeechEndpointMaker>(_ => (bridge, token) => new SpeechEndpoint(bridge, token));
         r.Shared<IPlatformHelperProcesses>(_ => new LinuxHelperProcesses());
         r.Shared<HelperProcessMaker>(_ => (path, arguments) => new LinuxHelperProcess(LinuxHelperProcess.Launch(path, arguments)));
     }

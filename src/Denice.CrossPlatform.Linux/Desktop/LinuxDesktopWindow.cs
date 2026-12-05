@@ -1,5 +1,6 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using Denice.Composition;
 using Denice.CrossPlatform.Failures;
 using Denice.CrossPlatform.Linux.Browser;
 using Denice.Desktop.Browser;
@@ -127,9 +128,9 @@ internal sealed class LinuxDesktopWindow : IDesktopWindow
     }
 
     /// <inheritdoc />
-    public void PumpEvents(IPlatformBrowser browser)
+    public void PumpEvents()
     {
-        Graphics.Window.Pump(browser);
+        Graphics.Window.Pump(ServiceLookup.Get<IPlatformBrowser>());
     }
 
     /// <inheritdoc />

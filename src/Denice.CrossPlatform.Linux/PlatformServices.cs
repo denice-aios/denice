@@ -26,7 +26,7 @@ internal static class PlatformServices
     {
         ArgumentNullException.ThrowIfNull(r);
         r.Shared<IPosixVariant>(_ => new LinuxPosixVariant());
-        r.Shared<IPlatformFileSystem>(_ => new PosixFileSystem());
+        Posix.Registration.Register(r);
         r.Shared<IPlatformSystem>(_ => new LinuxSystem());
         global::Denice.Desktop.Registration.Register(r);
         Linux.Native.Registration.Register(r);
