@@ -263,7 +263,7 @@ public sealed class MixerCoreTests
         var pauses = Channel.CreateUnbounded<TimeSpan>();
         TimeProvider clock = ObservedClock.Create(time, pauses.Writer);
         long before = clock.GetTimestamp();
-        Task wait = Task.Run(() => MixerOutputStart.WaitForFirstCycle(() => 0, clock));
+        Task wait = DedicatedThread.Run(() => MixerOutputStart.WaitForFirstCycle(() => 0, clock));
         while (await ObservedClock.NextTimerAsync(pauses.Reader, wait).ConfigureAwait(true) is { } pause)
         {
             time.Advance(pause);
