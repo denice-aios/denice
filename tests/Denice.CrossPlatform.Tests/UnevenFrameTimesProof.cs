@@ -10,7 +10,7 @@ using Xunit.Abstractions;
 namespace Denice.CrossPlatform.Tests;
 
 /// <summary>
-/// The proof each OS's hardware encoder must pass before the recording drops held-frame copies (decision 3, option B): fed
+/// The proof each OS's hardware encoder passes so the recording needs no held-frame copies (decision 3, option B): fed
 /// only newly captured frames, each at its own slot on a 60 Hz frame clock with uneven gaps between them and no copy in the
 /// gaps, the MP4 it finalizes gives each frame exactly its submitted presentation time, one sample per frame. The video
 /// track's times are read from the container (<see cref="Mp4VideoTiming"/>), so no decoder re-times them. Each frame is

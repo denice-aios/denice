@@ -5,7 +5,7 @@ namespace Denice.CrossPlatform.MacOS.Hardware.Recording;
 /// <summary>
 /// The macOS hardware H.264 encoder: AVFoundation MP4 writers (<see cref="VideoWriterState"/>), each with its real-time
 /// video input, the pixel-buffer adaptor and its pool, and the AAC input the recording's audio track feeds. Each member is
-/// one native step; the recorder that keeps the writer owns every decision (frame order, backpressure, held frames,
+/// one native step; the recorder that keeps the writer owns every decision (frame order, backpressure,
 /// timeouts, error wording), so that logic runs against a fake on any machine.
 /// </summary>
 internal interface IVideoWriter

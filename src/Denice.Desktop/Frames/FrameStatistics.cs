@@ -44,14 +44,8 @@ internal sealed class FrameStatistics
     /// <summary>Gets or sets the total time capturing and submitting new recording frames, in milliseconds.</summary>
     internal double CaptureMilliseconds { get; set; }
 
-    /// <summary>Gets or sets the total time submitting held recording frames, in milliseconds.</summary>
-    internal double HeldMilliseconds { get; set; }
-
-    /// <summary>Gets or sets the newly captured frames the recorder accepted.</summary>
+    /// <summary>Gets or sets the captured frames the recorder accepted: the frames that reached the video.</summary>
     internal long CapturedVideoFrames { get; set; }
-
-    /// <summary>Gets or sets the frames the recorder encoded, including held copies.</summary>
-    internal long EncodedVideoFrames { get; set; }
 
     /// <summary>Gets or sets the frames dropped while the encoder was busy.</summary>
     internal long DroppedVideoFrames { get; set; }
@@ -83,9 +77,7 @@ internal sealed class FrameStatistics
         Imports = 0;
         RenderMilliseconds = 0;
         CaptureMilliseconds = 0;
-        HeldMilliseconds = 0;
         CapturedVideoFrames = 0;
-        EncodedVideoFrames = 0;
         DroppedVideoFrames = 0;
         RecordingSize = default;
         DropTrace = [];
@@ -107,7 +99,7 @@ internal sealed class FrameStatistics
 
     /// <summary>Counts one rendered frame at that time of the run's frame clock, with what the recording did with it.</summary>
     /// <param name="at">The frame clock's elapsed time.</param>
-    /// <param name="captured">The newly captured frames the recording accepted with it (0 or 1).</param>
+    /// <param name="captured">The captured frames the recording accepted with it (0 or 1).</param>
     /// <param name="dropped">The frames the recording dropped with it.</param>
     internal void FrameRendered(TimeSpan at, long captured, long dropped)
     {
@@ -150,7 +142,7 @@ internal sealed class FrameStatistics
     internal string Describe(string? audioError)
     {
         int frames = Math.Max(1, Frames);
-        string totals = string.Create(CultureInfo.InvariantCulture, $"Renderer: {(Renderer.Length == 0 ? "none" : Renderer)}. Rendered {Frames} frames; imported {Imports} browser frames. Recorder accepted {CapturedVideoFrames} newly captured frames and encoded {EncodedVideoFrames} frames including holds at {RecordingSize.Width}x{RecordingSize.Height}; dropped {DroppedVideoFrames} while the encoder was busy. Mean GPU render: {RenderMilliseconds / frames:F2} ms; recording capture: {CaptureMilliseconds / frames:F2} ms; held-frame submission: {HeldMilliseconds / frames:F2} ms. Browser audio: {(audioError is { } failure ? "FAILED: " + failure : "no failures.")}");
+        string totals = string.Create(CultureInfo.InvariantCulture, $"Renderer: {(Renderer.Length == 0 ? "none" : Renderer)}. Rendered {Frames} frames; imported {Imports} browser frames. Recorder accepted {CapturedVideoFrames} captured frames into the video at {RecordingSize.Width}x{RecordingSize.Height}; dropped {DroppedVideoFrames} while the encoder was busy. Mean GPU render: {RenderMilliseconds / frames:F2} ms; recording capture: {CaptureMilliseconds / frames:F2} ms. Browser audio: {(audioError is { } failure ? "FAILED: " + failure : "no failures.")}");
         string show = ShowReadySeconds is { } ready && ShowJitterSeconds is { } jitter
             ? string.Create(CultureInfo.InvariantCulture, $" Boot show: ready at {ready:F3} s, jitter at {jitter:F3} s of the frame clock.")
             : string.Empty;

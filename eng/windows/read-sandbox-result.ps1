@@ -116,7 +116,7 @@ function Assert-DeniceHardwareFixtureNames {
     [CmdletBinding()]
     param([Parameter(Mandatory = $true)][AllowEmptyCollection()][string[]]$Names)
     if ($Names.Count -ne 7) { throw 'Expected exactly the seven Windows GPU cases.' }
-    foreach ($name in @('HardwareWindowSubmitsDistinctGpuFramesAndCloses', 'HardwareEncoderDecodesHeldFramesWithCorrectOrientationAndTimes', 'HardwareEncoderKeepsUnevenFrameTimes', 'TheScreenStartsInNoneAndDiagnosticsOpensAndClosesTheEmptyDisplayInGoldenRight', 'TheCoreOpensDiagnosticsAndShowsTheOsAndCpuCardsWithTheRunner')) {
+    foreach ($name in @('HardwareWindowSubmitsDistinctGpuFramesAndCloses', 'HardwareEncoderDecodesFramesWithCorrectOrientationAndTimes', 'HardwareEncoderKeepsUnevenFrameTimes', 'TheScreenStartsInNoneAndDiagnosticsOpensAndClosesTheEmptyDisplayInGoldenRight', 'TheCoreOpensDiagnosticsAndShowsTheOsAndCpuCardsWithTheRunner')) {
         if (@($Names | Where-Object { $_ -match ('(^|\.)' + $name + '$') }).Count -ne 1) {
             throw "Required hardware fixture is absent or duplicated: $name"
         }

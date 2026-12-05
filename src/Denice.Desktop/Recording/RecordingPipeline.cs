@@ -7,10 +7,10 @@ namespace Denice.Desktop.Recording;
 
 /// <summary>
 /// The one recording pipeline every desktop drives, over its OS's <see cref="IVideoEncoder"/>. It holds every recording
-/// rule once: increasing frame times on the run's <see cref="FrameClock"/>; a frame the busy encoder cannot take is
-/// dropped and counted, and its time gap kept; the held frame fills missed slots, at most eight per submission while the
-/// encoder is ready, and the rest by a drain at finish that waits while the encoder keeps taking them and fails once it
-/// has taken none for five seconds (traced); the audio track's silence, drain and end;
+/// rule once: increasing frame times on the run's <see cref="FrameClock"/>; each new frame goes to the encoder at its own
+/// slot's time, and a missed slot or a frame the busy encoder cannot take (dropped and counted) adds no copy: the previous
+/// frame stays on screen longer (variable frame timing, Tim's decision 3B: "I aggree with all the recomendations");
+/// the audio track's silence, drain and end;
 /// finalization on a worker under one thirty-second timeout, with the encoder released only after the worker returns; an
 /// empty recording is cancelled with one <see cref="NoVideoFrames"/> failure; a failure before the first accepted frame is
 /// a recording-start failure and after it the run's recording error, shown in the window title; and every call stays on
@@ -24,26 +24,12 @@ internal sealed partial class RecordingPipeline
     /// <summary>The window title that shows the recording error, which follows it.</summary>
     internal const string FailedTitle = "DENICE — Recording failed: ";
 
-    /// <summary>The held frames submitted at most with one new frame.</summary>
-    internal const int MaximumHeldFramesPerSubmission = 8;
-
     /// <summary>The most drop streaks the drop trace keeps.</summary>
     internal const int MaximumDropTraceLines = 20;
-
-    /// <summary>
-    /// The longest the drain at finish waits while the encoder takes no held frame. An encoder slower than the frame rate
-    /// (software H.264 on the Intel runners) ends a run with a backlog that grows with the run's length, so the drain is
-    /// bounded by the encoder stopping, not by the backlog's size.
-    /// </summary>
-    internal static readonly TimeSpan HeldFrameStallTimeout = TimeSpan.FromSeconds(5);
-
-    /// <summary>The interval of the held-frame drain's trace while it waits.</summary>
-    internal static readonly TimeSpan DrainTraceInterval = TimeSpan.FromMilliseconds(250);
 
     /// <summary>The longest wait for the encoder's worker to finalize the MP4.</summary>
     internal static readonly TimeSpan FinalizationTimeout = TimeSpan.FromSeconds(30);
 
-    private static readonly TimeSpan DrainPoll = TimeSpan.FromMilliseconds(1);
     private readonly List<string> _dropTrace = [];
     private bool _attached;
     private FrameClock? _frames;
@@ -69,28 +55,14 @@ internal sealed partial class RecordingPipeline
     /// <summary>Gets the encoder the run's recording used, or <see langword="null"/> without a recording.</summary>
     internal string? EncoderName { get; private set; }
 
-    /// <summary>Gets the newly captured frames the encoder accepted.</summary>
+    /// <summary>Gets the frames the encoder accepted: every frame that reached the video.</summary>
     internal long AcceptedFrames { get; private set; }
-
-    /// <summary>Gets the frames the encoder accepted including held copies.</summary>
-    internal long EncodedFrames { get; private set; }
 
     /// <summary>Gets the frames dropped because the encoder was busy (backpressure).</summary>
     internal long DroppedFrames { get; private set; }
 
     /// <summary>Gets the total time spent capturing and submitting new frames, in milliseconds.</summary>
     internal double CaptureMilliseconds { get; private set; }
-
-    /// <summary>Gets the total time spent submitting held frames, in milliseconds.</summary>
-    internal double HeldMilliseconds { get; private set; }
-
-    /// <summary>
-    /// Gets the latest held-frame drain's trace, one line per reading: the state at drain start (S0), every 250 ms while the
-    /// drain waits on the encoder, and when it drained or when the encoder had taken no held frame for five seconds (S1).
-    /// Each line is a read-only snapshot;
-    /// <see langword="null"/> until a finish drains.
-    /// </summary>
-    internal string? LastDrainTrace { get; private set; }
 
     /// <summary>
     /// Gets the recording's drop trace: one read-only snapshot when each run of dropped frames starts (the encoder was busy),
@@ -120,11 +92,8 @@ internal sealed partial class RecordingPipeline
         Volatile.Write(ref _audioError, null);
         EncoderName = null;
         AcceptedFrames = 0;
-        EncodedFrames = 0;
         DroppedFrames = 0;
         CaptureMilliseconds = 0;
-        HeldMilliseconds = 0;
-        LastDrainTrace = null;
         _dropTrace.Clear();
         _dropping = false;
     }
@@ -167,8 +136,8 @@ internal sealed partial class RecordingPipeline
     }
 
     /// <summary>
-    /// Submits the presented frame at its slot while the recording takes frames and has no failure. Missed slots are
-    /// filled with the held frame first; a frame the busy encoder cannot take is dropped. A failure after the first accepted
+    /// Submits the presented frame at its slot while the recording takes frames and has no failure; the slots since the last
+    /// accepted frame are that frame's time on screen. A frame the busy encoder cannot take is dropped. A failure after the first accepted
     /// frame becomes the recording error and the run continues without recording; before it, it is a start failure.
     /// </summary>
     /// <param name="frameIndex">The frame's slot on the run's <see cref="FrameClock"/>.</param>
@@ -253,8 +222,8 @@ internal sealed partial class RecordingPipeline
     }
 
     /// <summary>
-    /// Finalizes the attached recording and releases it: the held frames drain, the video ends, the audio track is
-    /// extended with silence to the end of the last frame and ends, and the encoder finalizes on a worker. A failure
+    /// Finalizes the attached recording and releases it: the audio track is extended with silence to the end of the last
+    /// frame slot, the video ends after its last accepted frame, the audio track ends, and the encoder finalizes on a worker. A failure
     /// becomes the recording error unless one was already kept; the run's result is then a nonzero exit, not an exception.
     /// </summary>
     internal void Finish()
@@ -277,10 +246,7 @@ internal sealed partial class RecordingPipeline
                 return;
             }
 
-            // The audio track is extended to the end of the last frame before the held frames drain, and keeps draining
-            // while they wait: a muxer that interleaves the tracks (Linux mp4mux) takes video only as far as audio reaches.
             _audio!.AdvanceSilenceTo(RecordingAudioTimeline.FrameSamplePosition(_lastRequestedFrame + 1, Fps));
-            DrainHeldFrames(encoder);
             encoder.EndVideo();
             _audio.Finish();
 
@@ -350,12 +316,12 @@ internal sealed partial class RecordingPipeline
 
         _audio!.Drain();
 
-        // Backpressure drops this frame and keeps its time gap; the held frame fills the gap later.
-        if (!FillHeldFrames(encoder, frameIndex) || !IsReady(encoder))
+        // Backpressure drops this frame and keeps its time gap: the last accepted frame stays on screen through it.
+        if (!IsReady(encoder))
         {
             if (!_dropping && _dropTrace.Count < MaximumDropTraceLines)
             {
-                _dropTrace.Add(DescribeDrain("drop", TimeSpan.FromSeconds((double)frameIndex / Fps), encoder));
+                _dropTrace.Add(DescribeState("drop", TimeSpan.FromSeconds((double)frameIndex / Fps), encoder));
             }
 
             _dropping = true;
@@ -370,77 +336,11 @@ internal sealed partial class RecordingPipeline
         CaptureMilliseconds += ServiceLookup.Get<TimeProvider>().GetElapsedTime(started).TotalMilliseconds;
         _lastFrame = frameIndex;
         AcceptedFrames++;
-        EncodedFrames++;
     }
 
-    private bool FillHeldFrames(IVideoEncoder encoder, long nextFrame)
-    {
-        int submitted = 0;
-        while (AcceptedFrames > 0 && _lastFrame + 1 < nextFrame)
-        {
-            if (submitted == MaximumHeldFramesPerSubmission || !IsReady(encoder))
-            {
-                return false;
-            }
-
-            long started = ServiceLookup.Get<TimeProvider>().GetTimestamp();
-            encoder.SubmitHeld(_lastFrame + 1, Fps);
-            HeldMilliseconds += ServiceLookup.Get<TimeProvider>().GetElapsedTime(started).TotalMilliseconds;
-            _lastFrame++;
-            EncodedFrames++;
-            submitted++;
-        }
-
-        return true;
-    }
-
-    private void DrainHeldFrames(IVideoEncoder encoder)
-    {
-        long started = ServiceLookup.Get<TimeProvider>().GetTimestamp();
-        List<string> trace = [DescribeDrain("S0 drain start", TimeSpan.Zero, encoder)];
-        TimeSpan nextTrace = DrainTraceInterval;
-        long encoded = EncodedFrames;
-        TimeSpan progressed = TimeSpan.Zero;
-        try
-        {
-            while (!FillHeldFrames(encoder, _lastRequestedFrame + 1))
-            {
-                _audio!.Drain();
-                TimeSpan elapsed = ServiceLookup.Get<TimeProvider>().GetElapsedTime(started);
-                if (EncodedFrames != encoded)
-                {
-                    encoded = EncodedFrames;
-                    progressed = elapsed;
-                }
-                else if (elapsed - progressed > HeldFrameStallTimeout)
-                {
-                    trace.Add(DescribeDrain("S1 drain stalled", elapsed, encoder));
-                    throw new RecordingException("The video encoder took no held frame for five seconds while the held frames drained. Drain trace:\n" + string.Join('\n', trace));
-                }
-
-                if (elapsed >= nextTrace)
-                {
-                    trace.Add(DescribeDrain("drain", elapsed, encoder));
-                    while (nextTrace <= elapsed)
-                    {
-                        nextTrace += DrainTraceInterval;
-                    }
-                }
-
-                Task.Delay(DrainPoll, ServiceLookup.Get<TimeProvider>()).GetAwaiter().GetResult();
-            }
-
-            trace.Add(DescribeDrain("drained", ServiceLookup.Get<TimeProvider>().GetElapsedTime(started), encoder));
-        }
-        finally
-        {
-            LastDrainTrace = string.Join('\n', trace);
-        }
-    }
-
-    // One read-only snapshot of the drain: figures and readiness only, so it changes no submission or wait.
-    private string DescribeDrain(string label, TimeSpan elapsed, IVideoEncoder encoder) =>
-        string.Create(CultureInfo.InvariantCulture, $"{Snapshot(label, elapsed)}: video submitted={_lastRequestedFrame + 1}, accepted={AcceptedFrames}, encoded={EncodedFrames}, last encoded frame={_lastFrame} (ends {(double)(_lastFrame + 1) / Fps:F3} s), frames to drain={_lastRequestedFrame - _lastFrame}, dropped={DroppedFrames}, video ready={encoder.IsReadyForVideo} ({encoder.Readiness}); {_audio!.DescribeState()}");
+    // One read-only snapshot of the recording: figures and readiness only, so it changes no submission or wait.
+    private string DescribeState(string label, TimeSpan elapsed, IVideoEncoder encoder) =>
+        string.Create(CultureInfo.InvariantCulture, $"{Snapshot(label, elapsed)}: video submitted={_lastRequestedFrame + 1}, accepted={AcceptedFrames}, last accepted frame={_lastFrame} at {(double)_lastFrame / Fps:F3} s, dropped={DroppedFrames}, video ready={encoder.IsReadyForVideo} ({encoder.Readiness}); {_audio!.DescribeState()}");
 
     private string WithTimeline(string message) =>
         string.Create(CultureInfo.InvariantCulture, $"{message.TrimEnd('.')}. {_timeline!.Describe()}.");

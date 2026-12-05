@@ -68,10 +68,7 @@ internal sealed class FakeVideoEncoder : IVideoEncoder
     /// <summary>Gets the steps, in order.</summary>
     internal List<string> Calls { get; } = [];
 
-    /// <summary>Gets every frame submitted, captured or held, in order.</summary>
-    internal List<long> Submitted { get; } = [];
-
-    /// <summary>Gets the newly captured frames, in order.</summary>
+    /// <summary>Gets the captured frames, in order.</summary>
     internal List<long> Captured { get; } = [];
 
     /// <summary>Gets the timestamp rate of the last submission.</summary>
@@ -115,15 +112,6 @@ internal sealed class FakeVideoEncoder : IVideoEncoder
 
         Calls.Add("capture " + frameIndex);
         Captured.Add(frameIndex);
-        Submitted.Add(frameIndex);
-        LastFps = fps;
-    }
-
-    /// <inheritdoc />
-    public void SubmitHeld(long frameIndex, int fps)
-    {
-        Calls.Add("held " + frameIndex);
-        Submitted.Add(frameIndex);
         LastFps = fps;
     }
 
