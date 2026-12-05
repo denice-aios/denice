@@ -291,6 +291,10 @@ public sealed class TestLayerTests
         // Core Audio's real-time thread first asks for what the starting thread already answered: it must not take the
         // full path (and the lookup's lock) for it. A type no other test asks for, so nothing in parallel replaces it.
         lookup.StartForTests(r => r.Shared<IAnsweredElsewhere>(_ => new AnsweredElsewhere()));
+
+        // This thread has no answer of its own. Reading its slot also sets up the runtime's per-thread storage for it, a
+        // one-time cost of the thread, not of the Get measured below.
+        Assert.Null(Answered<IAnsweredElsewhere>.Mine);
         IAnsweredElsewhere? answered = null;
         var starter = new Thread(() => answered = lookup.Fast<IAnsweredElsewhere>());
         starter.Start();
