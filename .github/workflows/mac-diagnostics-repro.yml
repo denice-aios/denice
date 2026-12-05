@@ -7,7 +7,9 @@
 # CI runs the diagnostics once, on a runner that has never started Denice, and that first start is two to four times
 # slower than the next one on the same runner (first frame about 3.5 s against about 1 s). A failure that needs the
 # slow first start only shows on fresh runners, so the runs are spread over `runners` fresh runners, each running the
-# diagnostics `runs` times in a row: its first run starts as CI's does, the rest start warm.
+# diagnostics `runs` times in a row. With `cold` (the default) every run starts as a first start does: the user's GPU
+# shader caches (com.apple.metal, com.apple.metalfe and com.apple.gpuarchiver under the user cache folder), which hold
+# what the first start compiled, are emptied before it.
 #
 # Every run keeps what eng/run-diagnostics.sh keeps (its result, Denice's full output, the recording, and on a failure
 # the home files and macOS crash reports). A run whose Denice has printed no "DENICE interface:" line by each of the
@@ -39,6 +41,10 @@ on:
         description: Diagnostics runs on each runner
         type: number
         default: 3
+      cold:
+        description: Empty the GPU shader caches before each run, so every run compiles its shaders as a first start does
+        type: boolean
+        default: true
       stress:
         description: Busy processes kept running beside each run (0 for none), to make a start as slow as a loaded runner's
         type: number
@@ -56,6 +62,7 @@ concurrency:
 env:
   RUNNERS: ${{ inputs.runners || 20 }}
   RUNS: ${{ inputs.runs || 3 }}
+  COLD: ${{ inputs.cold != false }}
   STRESS: ${{ inputs.stress || (github.event.label.name == 'denice-mac-diagnostics-repro-stress' && 3) || 0 }}
   # Seconds after a run's launch at which a run with no "DENICE interface:" line yet is sampled. A passing run prints it
   # about 4 to 8 s after launch.
@@ -116,7 +123,11 @@ jobs:
       # managed frames.
       - uses: ./.github/actions/install-pinned-dotnet
       - name: Install dotnet-stack
-        run: dotnet tool install --global dotnet-stack && echo "$HOME/.dotnet/tools" >> "$GITHUB_PATH"
+        # The tool finds .NET through DOTNET_ROOT, which only its own command gets, so Denice's runs keep the runner's
+        # environment.
+        run: |
+          dotnet tool install --global dotnet-stack
+          echo "STACK_DOTNET_ROOT=$(dirname "$(readlink -f "$(command -v dotnet)")")" >> "$GITHUB_ENV"
       - name: Run the diagnostics ${{ env.RUNS }} times
         # Every run is attempted; a failed run must not end the loop.
         shell: bash --noprofile --norc {0}
@@ -133,7 +144,7 @@ jobs:
                 if ! grep -q '^DENICE interface:' "$out/diagnostics-macos.log" 2> /dev/null; then
                   local entry; entry=$(pgrep -f -- 'denice-v[^ ]*-osx-arm64 gui' | head -1)
                   if [ -n "$entry" ]; then
-                    dotnet-stack report -p "$entry" > "$out/stall-managed-${marks[next]}s.txt" 2>&1 &
+                    DOTNET_ROOT="$STACK_DOTNET_ROOT" "$HOME/.dotnet/tools/dotnet-stack" report -p "$entry" > "$out/stall-managed-${marks[next]}s.txt" 2>&1 &
                     /usr/bin/sample "$entry" 2 -mayDie -file "$out/stall-sample-${marks[next]}s.txt" > /dev/null 2>&1
                     wait
                   fi
@@ -145,7 +156,7 @@ jobs:
           }
           failed=0
           {
-            echo "### Runner ${{ matrix.shard }}: $RUNS diagnostics runs of ${GITHUB_SHA::7}, $STRESS busy processes beside each"
+            echo "### Runner ${{ matrix.shard }}: $RUNS diagnostics runs of ${GITHUB_SHA::7}, cold: $COLD, $STRESS busy processes beside each"
             echo
             echo "| run | exit | result | problems |"
             echo "|---|---|---|---|"
@@ -153,6 +164,10 @@ jobs:
           for run in $(seq 1 "$RUNS"); do
             out="$PWD/repro/runner-${{ matrix.shard }}-run-$run"
             mkdir -p "$out"
+            if [ "$COLD" = true ]; then
+              cache="$(getconf DARWIN_USER_CACHE_DIR)"
+              find "$cache" -maxdepth 2 -type d \( -name com.apple.metal -o -name com.apple.metalfe -o -name com.apple.gpuarchiver \) -prune -print -exec rm -rf {} + > "$out/cold-emptied.txt" 2>&1
+            fi
             sample_stalls "$out" & sampler=$!
             hogs=()
             for _ in $(seq 1 "$STRESS"); do yes > /dev/null & hogs+=($!); done
@@ -169,7 +184,7 @@ jobs:
             echo "run $run: exit ${exit_code:-?} ${verdict:-NO RESULT} ${problems}"
             echo "| $run | ${exit_code:-?} | ${verdict:-no result} | ${problems} |" >> "$GITHUB_STEP_SUMMARY"
             # A passing run keeps only its result and its stall stacks, so the upload stays small.
-            [ "$verdict" = PASS ] && find "$out" -type f ! -name diagnostics-macos.txt ! -name 'stall-*' -delete
+            [ "$verdict" = PASS ] && find "$out" -type f ! -name diagnostics-macos.txt ! -name 'stall-*' ! -name cold-emptied.txt -delete
           done
           echo >> "$GITHUB_STEP_SUMMARY"
           echo "**$(( RUNS - failed )) of $RUNS passed.**" >> "$GITHUB_STEP_SUMMARY"
