@@ -7,10 +7,11 @@ using System.Text;
 namespace Denice.CrossPlatform.Tests;
 
 /// <summary>
-/// The presentation times an MP4's video track gives its samples, read from the container itself, the same way on every
-/// OS: what the encoder and its muxer wrote, before any player or decoder re-times it. It reads a plain movie (the sample
-/// table's stts and ctts) and a fragmented one (each fragment's tfdt and trun, with tfhd and trex defaults), and applies the
-/// track's edit list: empty edits delay the track, and the first media edit's start is the track's zero.
+/// The presentation times an MP4's video track gives its samples, read from the container itself with
+/// <see cref="Mp4Track"/>'s box reader, the same way on every OS: what the encoder and its muxer wrote, before any player or
+/// decoder re-times it. It reads a plain movie (the sample table's stts and ctts) and a fragmented one (each fragment's tfdt
+/// and trun, with tfhd and trex defaults), and applies the track's edit list: empty edits delay the track, and the first
+/// media edit's start is the track's zero.
 /// </summary>
 internal sealed class Mp4VideoTiming
 {
@@ -18,7 +19,6 @@ internal sealed class Mp4VideoTiming
     private readonly List<long> _offsets = [];
     private readonly List<long> _decodeStarts = [];
     private uint _trackId;
-    private long _timescale;
     private long _movieTimescale;
     private long _emptyEdit;
     private long _mediaStart;
@@ -30,7 +30,7 @@ internal sealed class Mp4VideoTiming
     }
 
     /// <summary>Gets the video track's timescale, in ticks per second.</summary>
-    internal long Timescale => _timescale;
+    internal long Timescale { get; private set; }
 
     /// <summary>Gets each video sample's presentation time in seconds, in decode order.</summary>
     internal IReadOnlyList<double> PresentationSeconds { get; private set; } = [];
@@ -44,11 +44,10 @@ internal sealed class Mp4VideoTiming
     internal static Mp4VideoTiming Read(byte[] mp4)
     {
         var timing = new Mp4VideoTiming();
-        ReadOnlySpan<byte> file = mp4;
-        timing.ReadMovie(Child(file, "moov"));
-        foreach (Range fragment in Children(file, "moof"))
+        timing.ReadMovie(Required(mp4, "moov"));
+        foreach (ReadOnlyMemory<byte> moof in All(mp4, "moof"))
         {
-            timing.ReadFragment(file[fragment]);
+            timing.ReadFragment(moof);
         }
 
         if (timing._durations.Count == 0)
@@ -57,8 +56,8 @@ internal sealed class Mp4VideoTiming
         }
 
         double emptySeconds = timing._movieTimescale == 0 ? 0 : (double)timing._emptyEdit / timing._movieTimescale;
-        timing.PresentationSeconds = [.. timing._decodeStarts.Select((decode, i) => emptySeconds + ((double)(decode + timing._offsets[i] - timing._mediaStart) / timing._timescale))];
-        timing.DurationSeconds = [.. timing._durations.Select(duration => (double)duration / timing._timescale)];
+        timing.PresentationSeconds = [.. timing._decodeStarts.Select((decode, i) => emptySeconds + ((double)(decode + timing._offsets[i] - timing._mediaStart) / timing.Timescale))];
+        timing.DurationSeconds = [.. timing._durations.Select(duration => (double)duration / timing.Timescale)];
         return timing;
     }
 
@@ -68,49 +67,11 @@ internal sealed class Mp4VideoTiming
         '\n',
         PresentationSeconds.Select((pts, i) => string.Create(CultureInfo.InvariantCulture, $"sample {i}: pts {pts:F6} s, duration {DurationSeconds[i]:F6} s")));
 
-    private static ReadOnlySpan<byte> Body(ReadOnlySpan<byte> box) => box[(BinaryPrimitives.ReadUInt32BigEndian(box) == 1 ? 16 : 8)..];
+    private static ReadOnlyMemory<byte> Required(ReadOnlyMemory<byte> parent, string type) =>
+        Mp4Track.Child(parent, type) ?? throw new InvalidDataException($"The MP4 has no {type} box where one is required.");
 
-    private static Range[] Children(ReadOnlySpan<byte> container, string type)
-    {
-        var found = new List<Range>();
-        int at = 0;
-        while (at + 8 <= container.Length)
-        {
-            long size = BinaryPrimitives.ReadUInt32BigEndian(container[at..]);
-            if (size == 1)
-            {
-                size = (long)BinaryPrimitives.ReadUInt64BigEndian(container[(at + 8)..]);
-            }
-            else if (size == 0)
-            {
-                size = container.Length - at;
-            }
-
-            if (size < 8 || at + size > container.Length)
-            {
-                throw new InvalidDataException(string.Create(CultureInfo.InvariantCulture, $"An MP4 box at {at} has size {size}."));
-            }
-
-            if (string.Equals(Encoding.ASCII.GetString(container.Slice(at + 4, 4)), type, StringComparison.Ordinal))
-            {
-                found.Add(new Range(at, (int)(at + size)));
-            }
-
-            at += (int)size;
-        }
-
-        return [.. found];
-    }
-
-    private static ReadOnlySpan<byte> Child(ReadOnlySpan<byte> container, string type) =>
-        TryChild(container, type, out ReadOnlySpan<byte> body) ? body : throw new InvalidDataException($"The MP4 has no {type} box where one is required.");
-
-    private static bool TryChild(ReadOnlySpan<byte> container, string type, out ReadOnlySpan<byte> body)
-    {
-        Range[] found = Children(container, type);
-        body = found.Length == 0 ? default : Body(container[found[0]]);
-        return found.Length != 0;
-    }
+    private static IEnumerable<ReadOnlyMemory<byte>> All(ReadOnlyMemory<byte> parent, string type) =>
+        Mp4Track.Boxes(parent).Where(box => string.Equals(box.Type, type, StringComparison.Ordinal)).Select(box => box.Body);
 
     private static uint U32(ReadOnlySpan<byte> data, ref int at)
     {
@@ -126,38 +87,36 @@ internal sealed class Mp4VideoTiming
         return value;
     }
 
-    private void ReadMovie(ReadOnlySpan<byte> moov)
+    // The 32-bit field after a full box's version, flags and its creation and modification times (64-bit in version 1):
+    // the timescale of mvhd and mdhd, the track id of tkhd.
+    private static uint AfterTimes(ReadOnlySpan<byte> header) => BinaryPrimitives.ReadUInt32BigEndian(header[(header[0] == 1 ? 20 : 12)..]);
+
+    private void ReadMovie(ReadOnlyMemory<byte> moov)
     {
-        ReadOnlySpan<byte> mvhd = Child(moov, "mvhd");
-        _movieTimescale = BinaryPrimitives.ReadUInt32BigEndian(mvhd[(mvhd[0] == 1 ? 20 : 12)..]);
-        foreach (Range track in Children(moov, "trak"))
+        _movieTimescale = AfterTimes(Required(moov, "mvhd").Span);
+        foreach (ReadOnlyMemory<byte> trak in All(moov, "trak"))
         {
-            ReadOnlySpan<byte> trak = Body(moov[track]);
-            ReadOnlySpan<byte> mdia = Child(trak, "mdia");
-            ReadOnlySpan<byte> hdlr = Child(mdia, "hdlr");
-            if (!string.Equals(Encoding.ASCII.GetString(hdlr.Slice(8, 4)), "vide", StringComparison.Ordinal))
+            ReadOnlyMemory<byte> mdia = Required(trak, "mdia");
+            if (!string.Equals(Encoding.ASCII.GetString(Required(mdia, "hdlr").Span.Slice(8, 4)), "vide", StringComparison.Ordinal))
             {
                 continue;
             }
 
-            ReadOnlySpan<byte> tkhd = Child(trak, "tkhd");
-            _trackId = BinaryPrimitives.ReadUInt32BigEndian(tkhd[(tkhd[0] == 1 ? 20 : 12)..]);
-            ReadOnlySpan<byte> mdhd = Child(mdia, "mdhd");
-            _timescale = BinaryPrimitives.ReadUInt32BigEndian(mdhd[(mdhd[0] == 1 ? 20 : 12)..]);
-            if (TryChild(trak, "edts", out ReadOnlySpan<byte> edts) && TryChild(edts, "elst", out ReadOnlySpan<byte> elst))
+            _trackId = AfterTimes(Required(trak, "tkhd").Span);
+            Timescale = AfterTimes(Required(mdia, "mdhd").Span);
+            if (Mp4Track.Child(trak, "edts") is { } edts && Mp4Track.Child(edts, "elst") is { } elst)
             {
-                ReadEdits(elst);
+                ReadEdits(elst.Span);
             }
 
-            ReadSampleTable(Child(Child(mdia, "minf"), "stbl"));
-            if (TryChild(moov, "mvex", out ReadOnlySpan<byte> mvex))
+            ReadSampleTable(Required(Required(mdia, "minf"), "stbl"));
+            if (Mp4Track.Child(moov, "mvex") is { } mvex)
             {
-                foreach (Range trex in Children(mvex, "trex"))
+                foreach (ReadOnlyMemory<byte> trex in All(mvex, "trex"))
                 {
-                    ReadOnlySpan<byte> defaults = Body(mvex[trex]);
-                    if (BinaryPrimitives.ReadUInt32BigEndian(defaults[4..]) == _trackId)
+                    if (BinaryPrimitives.ReadUInt32BigEndian(trex.Span[4..]) == _trackId)
                     {
-                        _defaultDuration = BinaryPrimitives.ReadUInt32BigEndian(defaults[12..]);
+                        _defaultDuration = BinaryPrimitives.ReadUInt32BigEndian(trex.Span[12..]);
                     }
                 }
             }
@@ -189,9 +148,9 @@ internal sealed class Mp4VideoTiming
         }
     }
 
-    private void ReadSampleTable(ReadOnlySpan<byte> stbl)
+    private void ReadSampleTable(ReadOnlyMemory<byte> stbl)
     {
-        ReadOnlySpan<byte> stts = Child(stbl, "stts");
+        ReadOnlySpan<byte> stts = Required(stbl, "stts").Span;
         int at = 4;
         uint entries = U32(stts, ref at);
         for (uint entry = 0; entry < entries; entry++)
@@ -204,30 +163,32 @@ internal sealed class Mp4VideoTiming
             }
         }
 
-        if (TryChild(stbl, "ctts", out ReadOnlySpan<byte> ctts))
+        if (Mp4Track.Child(stbl, "ctts") is not { } cttsBox)
         {
-            at = 4;
-            entries = U32(ctts, ref at);
-            int index = 0;
-            for (uint entry = 0; entry < entries; entry++)
+            return;
+        }
+
+        ReadOnlySpan<byte> ctts = cttsBox.Span;
+        at = 4;
+        entries = U32(ctts, ref at);
+        int index = 0;
+        for (uint entry = 0; entry < entries; entry++)
+        {
+            uint count = U32(ctts, ref at);
+            uint stored = U32(ctts, ref at);
+            long offset = ctts[0] == 1 ? (int)stored : stored;
+            for (uint sample = 0; sample < count; sample++)
             {
-                uint count = U32(ctts, ref at);
-                long offset = ctts[0] == 1 ? (int)U32(ctts, ref at) : U32(ctts, ref at);
-                for (uint sample = 0; sample < count; sample++)
-                {
-                    _offsets[index++] = offset;
-                }
+                _offsets[index++] = offset;
             }
         }
     }
 
-    private void ReadFragment(ReadOnlySpan<byte> moof)
+    private void ReadFragment(ReadOnlyMemory<byte> moof)
     {
-        ReadOnlySpan<byte> fragment = Body(moof);
-        foreach (Range part in Children(fragment, "traf"))
+        foreach (ReadOnlyMemory<byte> traf in All(moof, "traf"))
         {
-            ReadOnlySpan<byte> traf = Body(fragment[part]);
-            ReadOnlySpan<byte> tfhd = Child(traf, "tfhd");
+            ReadOnlySpan<byte> tfhd = Required(traf, "tfhd").Span;
             uint flags = BinaryPrimitives.ReadUInt32BigEndian(tfhd) & 0xFFFFFF;
             int at = 4;
             if (U32(tfhd, ref at) != _trackId)
@@ -238,15 +199,16 @@ internal sealed class Mp4VideoTiming
             at += (flags & 0x1) != 0 ? 8 : 0;
             at += (flags & 0x2) != 0 ? 4 : 0;
             long duration = (flags & 0x8) != 0 ? U32(tfhd, ref at) : _defaultDuration;
-            if (TryChild(traf, "tfdt", out ReadOnlySpan<byte> tfdt))
+            if (Mp4Track.Child(traf, "tfdt") is { } tfdtBox)
             {
+                ReadOnlySpan<byte> tfdt = tfdtBox.Span;
                 int position = 4;
                 _nextDecode = tfdt[0] == 1 ? U64(tfdt, ref position) : U32(tfdt, ref position);
             }
 
-            foreach (Range run in Children(traf, "trun"))
+            foreach (ReadOnlyMemory<byte> trun in All(traf, "trun"))
             {
-                ReadRun(Body(traf[run]), duration);
+                ReadRun(trun.Span, duration);
             }
         }
     }
