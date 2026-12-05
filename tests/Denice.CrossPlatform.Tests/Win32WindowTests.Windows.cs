@@ -113,6 +113,25 @@ public sealed class Win32WindowTests
         Assert.Throws<ArgumentNullException>(() => ServiceLookup.Get<IWin32Window>().SetWindowText(1, null!));
     }
 
+    [Fact]
+    public void EachFreshlyRegisteredPlatformsWindowGetsItsOwnMessages()
+    {
+        // The desktop window class is the process's: a platform registered fresh on a test layer finds it registered by an
+        // earlier platform, and its own window must still get its messages. SC_CLOSE through DefWindowProcW sends WM_CLOSE
+        // through the class's procedure, which only the window's own procedure routes to the window.
+        for (int platform = 1; platform <= 2; platform++)
+        {
+            using TestLayer t = TestLookup.Begin(Unfaked.Production);
+            t.Register(PlatformServices.Register);
+            using var window = WindowsWindow.Create(320, 240, new CallbackFailures());
+            Assert.True(window.IsOpen);
+
+            _ = ServiceLookup.Get<IWin32Window>().DefaultProcedure(window.Handle, 0x0112, 0xF060, 0);
+
+            Assert.False(window.IsOpen, $"Platform {platform}'s window did not get its WM_CLOSE.");
+        }
+    }
+
     /// <summary>A window procedure target that handles nothing.</summary>
     private sealed class IgnoringProcedure : IWindowProcedureTarget
     {

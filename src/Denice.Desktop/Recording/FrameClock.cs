@@ -38,7 +38,18 @@ internal sealed class FrameClock
     /// <returns>The same moment in nanoseconds.</returns>
     /// <exception cref="OverflowException">The timestamp lies past what nanoseconds can hold.</exception>
     internal static long Nanoseconds(long timestamp) =>
-        checked((long)((Int128)timestamp * 1_000_000_000 / ServiceLookup.Get<TimeProvider>().TimestampFrequency));
+        Nanoseconds(timestamp, ServiceLookup.Get<TimeProvider>().TimestampFrequency);
+
+    /// <summary>
+    /// Gets a timestamp of a clock in host nanoseconds, for the mixer outputs and speech captures that stamp audio with the
+    /// clock they were given: exact, with no rounding through floating point.
+    /// </summary>
+    /// <param name="timestamp">The timestamp.</param>
+    /// <param name="frequency">The clock's timestamps per second.</param>
+    /// <returns>The same moment in nanoseconds.</returns>
+    /// <exception cref="OverflowException">The timestamp lies past what nanoseconds can hold.</exception>
+    internal static long Nanoseconds(long timestamp, long frequency) =>
+        checked((long)((Int128)timestamp * 1_000_000_000 / frequency));
 
     /// <summary>Starts a timeline at the run's clock's current time.</summary>
     /// <param name="framesPerSecond">The frame slots per second.</param>
@@ -50,7 +61,7 @@ internal sealed class FrameClock
     }
 
     /// <summary>
-    /// Gets a time on this timeline in host nanoseconds (<see cref="Nanoseconds"/>), so the mixer can play a sound at it
+    /// Gets a time on this timeline in host nanoseconds (<see cref="Nanoseconds(long)"/>), so the mixer can play a sound at it
     /// whether or not a frame is drawn then.
     /// </summary>
     /// <param name="seconds">The time since the origin.</param>

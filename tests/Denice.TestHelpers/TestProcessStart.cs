@@ -1,5 +1,6 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using System;
 using System.Collections.Generic;
 
 namespace Denice.TestHelpers;
@@ -17,4 +18,8 @@ public sealed record TestProcessStart(
     IReadOnlyCollection<string> RemovedEnvironment,
     bool RedirectInput,
     bool RedirectOutput,
-    bool RedirectError);
+    bool RedirectError)
+{
+    /// <summary>Gets the environment variables the process sees in addition to, or in place of, the inherited ones.</summary>
+    public IReadOnlyDictionary<string, string> AddedEnvironment { get; init; } = new Dictionary<string, string>(StringComparer.Ordinal);
+}

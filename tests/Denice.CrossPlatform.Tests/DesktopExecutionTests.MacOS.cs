@@ -22,6 +22,7 @@ using Denice.Desktop.Frames;
 using Denice.Desktop.Recording;
 using Denice.Engine;
 using Denice.TestHelpers;
+using Denice.Updates;
 using Xunit;
 using Xunit.Abstractions;
 
@@ -65,6 +66,16 @@ public sealed class DesktopExecutionTests(ITestOutputHelper output)
     /// <summary>Selects the software-graphics browser host (<see cref="SoftwareGraphicsChromiumHost"/>) for the scenario it prefixes.</summary>
     private const string SoftwareGraphicsPrefix = "software-";
 
+    /// <summary>
+    /// STOPGAP, deleted by #179 (the fixtures run inside the Rust entry): dyld loads the browser library into the fixture
+    /// child before main, as the entry loads it before .NET starts (#161). Loaded later by .NET, after Metal and the frame
+    /// threads run, CEF's allocator shim trapped a free from those threads in
+    /// allocator_shim::TryFreeDefaultFallbackToFindZoneAndFree (exit 133): 6 of 60 children on macos-15-intel, 0 of 60 with
+    /// this insert (run 47564971043). The child's bundle keeps CEF at the version folder's path (the protocol's
+    /// browser.library).
+    /// </summary>
+    private const string InsertLibrariesVariable = "DYLD_INSERT_LIBRARIES";
+
     /// <summary>When, after the session starts, the scripted outage begins and the restarted server is ready again.</summary>
     private static readonly TimeSpan OutageAt = TimeSpan.FromSeconds(2.5);
 
@@ -87,7 +98,9 @@ public sealed class DesktopExecutionTests(ITestOutputHelper output)
     {
         using TestLayer layer = TestLookup.Begin(Unfaked.Production);
         string directory = Path.Combine(ServiceLookup.Get<IEnvironment>().GetBaseDirectory(), "TestArtifacts", "desktop-" + scenario);
-        int exitCode = await FixtureChildProcess.RunAsync(output, scenario, directory, RemovedEnvironment, CaptureHangSampleAsync);
+        string browserLibrary = Path.Combine(ServiceLookup.Get<IEnvironment>().GetBaseDirectory(), LoaderProtocol.BrowserLibraryMacOS);
+        Dictionary<string, string> addedEnvironment = new(StringComparer.Ordinal) { [InsertLibrariesVariable] = browserLibrary };
+        int exitCode = await FixtureChildProcess.RunAsync(output, scenario, directory, RemovedEnvironment, CaptureHangSampleAsync, addedEnvironment);
         Assert.Equal(0, exitCode);
     }
 

@@ -59,7 +59,14 @@ internal sealed partial class Win32Window : IWin32Window
                 ClassName = name,
                 Procedure = (nint)(delegate* unmanaged[Stdcall]<nint, uint, nuint, nint, nint>)&WindowProcedure,
             };
-            return RegisterClassNative(in definition);
+
+            // A registered class is the process's, not its registering owner's: a later owner in the same process (a
+            // test layer's freshly registered platform) finds it registered and gets its atom, since a second
+            // RegisterClassExW of the name fails. The class's procedure is this type's one procedure, which now hands
+            // messages to that later owner's target (written above).
+            var existing = new WindowClass { Size = (uint)Marshal.SizeOf<WindowClass>() };
+            ushort registered = ClassInfoNative(instance, name, ref existing);
+            return registered != 0 ? registered : RegisterClassNative(in definition);
         }
         finally
         {
@@ -211,6 +218,11 @@ internal sealed partial class Win32Window : IWin32Window
     [LibraryImport(User32, EntryPoint = "RegisterClassExW")]
     [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
     private static partial ushort RegisterClassNative(in WindowClass value);
+
+    // GetClassInfoExW returns the class's atom when the class is registered (and zero when it is not).
+    [LibraryImport(User32, EntryPoint = "GetClassInfoExW")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    private static partial ushort ClassInfoNative(nint instance, nint className, ref WindowClass value);
 
     [LibraryImport(User32, EntryPoint = "CreateWindowExW", StringMarshalling = StringMarshalling.Utf16)]
     [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
