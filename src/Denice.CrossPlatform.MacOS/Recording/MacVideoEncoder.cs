@@ -1,5 +1,6 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using Denice.Composition;
 using Denice.CrossPlatform.MacOS.Hardware.Recording;
 using Denice.Desktop.Recording;
 
@@ -10,7 +11,8 @@ namespace Denice.CrossPlatform.MacOS.Recording;
 /// (<see cref="IVideoWriter"/>) with its AAC input. Its own parts are only what differs on macOS: a frame is captured by
 /// copying the presented GPU frame into a pixel buffer from the writer's pool; readiness is the video input's readiness
 /// and a pool buffer below the pool's allocation threshold (-6689 is backpressure, reserved for the next frame); frame
-/// times are <c>CMTime</c> fractions; and an empty recording is cancelled, which removes its output.
+/// times are <c>CMTime</c> fractions; and an empty recording is cancelled, which removes its output. The writer, its
+/// pixel buffers and its AAC input are plain state; every call on them goes through the registered hardware services.
 /// </summary>
 internal sealed class MacVideoEncoder : IVideoEncoder
 {
@@ -18,30 +20,65 @@ internal sealed class MacVideoEncoder : IVideoEncoder
     internal const int AllocationThresholdExceeded = -6689;
 
     private readonly string _destination;
-    private readonly Action<IPixelBuffer> _capture;
-    private IVideoWriter? _writer;
-    private IEncodedAudioInput? _audio;
-    private IPixelBuffer? _reserved;
-    private IPixelBuffer? _held;
+    private readonly Action<PixelBufferState> _capture;
+    private readonly VideoWriterState _writer;
+    private readonly RecordedAudioState _audio;
+    private PixelBufferState? _reserved;
+    private PixelBufferState? _held;
     private int _poolFailure;
     private bool _disposed;
 
-    private MacVideoEncoder(string destination, Action<IPixelBuffer> capture)
+    /// <summary>
+    /// Initializes a new instance of the <see cref="MacVideoEncoder"/> class: creates and starts an H.264/AAC MP4 writer on
+    /// the hardware encoder; an existing output causes an error. Made only in the assembly's Register method.
+    /// </summary>
+    /// <param name="path">The destination file.</param>
+    /// <param name="width">The fixed recording width.</param>
+    /// <param name="height">The fixed recording height.</param>
+    /// <param name="capture">Copies the presented frame into an encoder pixel buffer.</param>
+    internal MacVideoEncoder(string path, int width, int height, Action<PixelBufferState> capture)
     {
-        _destination = destination;
+        ArgumentException.ThrowIfNullOrEmpty(path);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(width);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(height);
+        ArgumentNullException.ThrowIfNull(capture);
+        _destination = path;
         _capture = capture;
+        IVideoWriter writer = ServiceLookup.Get<IVideoWriter>();
+        _writer = writer.Open(path, width, height);
+        try
+        {
+            _audio = RecordedAudio.Open(_writer);
+        }
+        catch
+        {
+            _writer.Dispose();
+            throw;
+        }
+
+        if (!writer.Start(_writer, FrameClock.DefaultFramesPerSecond))
+        {
+            RecordingException error = WriterError("Cannot start MP4 recording");
+            Dispose();
+            throw error;
+        }
     }
 
     /// <inheritdoc />
     public string Name => "AVFoundation H.264";
 
     /// <inheritdoc />
-    public IAudioTrackInput Audio => _audio!;
+    public IAudioTrackInput Audio => ServiceLookup.Get<RecordedAudioMaker>()(_audio);
 
     /// <inheritdoc />
-    public bool IsReadyForVideo => Writer.IsWriting && Writer.IsReadyForVideo && Reserve();
-
-    private IVideoWriter Writer => _writer!;
+    public bool IsReadyForVideo
+    {
+        get
+        {
+            IVideoWriter writer = ServiceLookup.Get<IVideoWriter>();
+            return writer.IsWriting(_writer) && writer.IsReadyForVideo(_writer) && Reserve();
+        }
+    }
 
     /// <inheritdoc />
     public void ThrowIfFailed()
@@ -51,7 +88,7 @@ internal sealed class MacVideoEncoder : IVideoEncoder
             throw new RecordingException($"Cannot allocate recording pixel buffer: {_poolFailure}.");
         }
 
-        if (!Writer.IsWriting)
+        if (!ServiceLookup.Get<IVideoWriter>().IsWriting(_writer))
         {
             throw WriterError("Recording encoder stopped");
         }
@@ -66,7 +103,7 @@ internal sealed class MacVideoEncoder : IVideoEncoder
             throw new RecordingException("The video encoder's pixel buffer pool had no buffer for the frame.");
         }
 
-        IPixelBuffer buffer = _reserved!;
+        PixelBufferState buffer = _reserved!;
         _reserved = null;
         try
         {
@@ -94,14 +131,14 @@ internal sealed class MacVideoEncoder : IVideoEncoder
         Append(_held ?? throw new RecordingException("No captured frame is held."), frameIndex, fps);
 
     /// <inheritdoc />
-    public void EndVideo() => Writer.FinishVideo();
+    public void EndVideo() => ServiceLookup.Get<IVideoWriter>().FinishVideo(_writer);
 
     /// <inheritdoc />
     public bool FinishWriting() =>
-        Writer.FinishWriting() ? true : throw WriterError("Cannot finalize recording; recoverable fragments remain at " + _destination);
+        ServiceLookup.Get<IVideoWriter>().FinishWriting(_writer) ? true : throw WriterError("Cannot finalize recording; recoverable fragments remain at " + _destination);
 
     /// <inheritdoc />
-    public void Cancel() => Writer.CancelWriting();
+    public void Cancel() => ServiceLookup.Get<IVideoWriter>().CancelWriting(_writer);
 
     /// <summary>Releases the held and reserved buffers, the AAC input and the writer.</summary>
     public void Dispose()
@@ -114,52 +151,8 @@ internal sealed class MacVideoEncoder : IVideoEncoder
         _disposed = true;
         _reserved?.Dispose();
         _held?.Dispose();
-        _audio?.Dispose();
-        _writer?.Dispose();
-    }
-
-    /// <summary>Creates and starts an H.264/AAC MP4 writer on the hardware encoder; an existing output causes an error.</summary>
-    /// <param name="path">The destination file.</param>
-    /// <param name="width">The fixed recording width.</param>
-    /// <param name="height">The fixed recording height.</param>
-    /// <param name="capture">Copies the presented frame into an encoder pixel buffer.</param>
-    /// <returns>The started encoder.</returns>
-    internal static MacVideoEncoder Create(string path, int width, int height, Action<IPixelBuffer> capture) =>
-        Create(path, width, height, capture, VideoWriter.Create, RecordedAudio.Create);
-
-    /// <summary>Creates and starts the encoder over the given writer parts.</summary>
-    /// <param name="path">The destination file.</param>
-    /// <param name="width">The fixed recording width.</param>
-    /// <param name="height">The fixed recording height.</param>
-    /// <param name="capture">Copies the presented frame into an encoder pixel buffer.</param>
-    /// <param name="writers">Creates the video writer for the destination and size.</param>
-    /// <param name="audioInputs">Creates the AAC input on the writer before writing starts.</param>
-    /// <returns>The started encoder.</returns>
-    internal static MacVideoEncoder Create(string path, int width, int height, Action<IPixelBuffer> capture, Func<string, int, int, IVideoWriter> writers, Func<IVideoWriter, IEncodedAudioInput> audioInputs)
-    {
-        ArgumentException.ThrowIfNullOrEmpty(path);
-        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(width);
-        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(height);
-        ArgumentNullException.ThrowIfNull(capture);
-        ArgumentNullException.ThrowIfNull(writers);
-        ArgumentNullException.ThrowIfNull(audioInputs);
-        var encoder = new MacVideoEncoder(path, capture);
-        try
-        {
-            encoder._writer = writers(path, width, height);
-            encoder._audio = audioInputs(encoder._writer);
-            if (!encoder._writer.Start(FrameClock.DefaultFramesPerSecond))
-            {
-                throw encoder.WriterError("Cannot start MP4 recording");
-            }
-
-            return encoder;
-        }
-        catch
-        {
-            encoder.Dispose();
-            throw;
-        }
+        _audio.Dispose();
+        _writer.Dispose();
     }
 
     private bool Reserve()
@@ -169,7 +162,7 @@ internal sealed class MacVideoEncoder : IVideoEncoder
             return true;
         }
 
-        int status = Writer.TryCreatePixelBuffer(out IPixelBuffer? buffer);
+        int status = ServiceLookup.Get<IVideoWriter>().TryCreatePixelBuffer(_writer, out PixelBufferState? buffer);
         if (status == 0 && buffer is not null)
         {
             _reserved = buffer;
@@ -186,13 +179,13 @@ internal sealed class MacVideoEncoder : IVideoEncoder
         return false;
     }
 
-    private void Append(IPixelBuffer buffer, long frameIndex, int fps)
+    private void Append(PixelBufferState buffer, long frameIndex, int fps)
     {
-        if (!Writer.Append(buffer, frameIndex, fps))
+        if (!ServiceLookup.Get<IVideoWriter>().Append(_writer, buffer, frameIndex, fps))
         {
             throw WriterError("Cannot append recording frame");
         }
     }
 
-    private RecordingException WriterError(string message) => new($"{message}: {Writer.ErrorDescription}");
+    private RecordingException WriterError(string message) => new($"{message}: {ServiceLookup.Get<IVideoWriter>().ErrorDescription(_writer)}");
 }

@@ -1,16 +1,18 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System.Runtime.InteropServices;
+using Denice.Composition;
 using Denice.CrossPlatform.MacOS.Native;
 
 namespace Denice.CrossPlatform.MacOS.Hardware.Recording;
 
 /// <summary>
 /// The owned <see cref="IVideoWriter"/> adapter: the single owner of the AVFoundation MP4 writer, its H.264 real-time
-/// input, the pixel-buffer adaptor and the pool's allocation threshold. It is <c>internal</c> with a <c>private</c>
-/// constructor and handed out only as its interface. It is the native owner of the AVFoundation <c>AVAsset*</c> family and
-/// of the Core Video pixel-buffer pool family (its <c>LibraryImport</c> declarations are its own private members) and
-/// reaches every Objective-C object through <see cref="IObjectiveCRuntime"/>.
+/// input, the pixel-buffer adaptor and the pool's allocation threshold, each writer's objects kept in its
+/// <see cref="VideoWriterState"/>. It is <c>internal</c>, made only in its assembly's <c>Registration.Register</c> and
+/// handed out only as its interface. It is the native owner of the AVFoundation <c>AVAsset*</c> family and of the Core
+/// Video pixel-buffer pool family (its <c>LibraryImport</c> declarations are its own private members) and reaches every
+/// Objective-C object through <see cref="IObjectiveCRuntime"/>.
 /// </summary>
 internal sealed partial class VideoWriter : IVideoWriter
 {
@@ -23,65 +25,65 @@ internal sealed partial class VideoWriter : IVideoWriter
     private const string DictionarySelector = "dictionary";
     private const string MutableDictionary = "NSMutableDictionary";
 
-    private static readonly IObjectiveCRuntime Runtime = ObjectiveCRuntime.Shared;
     private static readonly nint Framework = NativeLibrary.Load(AvFoundation);
-    private readonly int _width;
-    private readonly int _height;
-    private RetainedObject? _writer;
-    private RetainedObject? _video;
-    private RetainedObject? _adaptor;
-    private RetainedObject? _allocationSettings;
 
-    // Private constructor (Wall 1): only this class's own factory constructs it.
-    private VideoWriter(string destination, int width, int height)
+    /// <summary>
+    /// Initializes a new instance of the <see cref="VideoWriter"/> class. Made only in the assembly's Register
+    /// method.
+    /// </summary>
+    internal VideoWriter()
     {
-        _width = width;
-        _height = height;
+    }
+
+    /// <inheritdoc />
+    public VideoWriterState Open(string destination, int width, int height)
+    {
+        var writer = new VideoWriterState(width, height);
         try
         {
-            Initialize(destination);
+            Initialize(writer, destination);
+            return writer;
         }
         catch
         {
-            Dispose();
+            writer.Dispose();
             throw;
         }
     }
 
     /// <inheritdoc />
-    public bool IsWriting => Runtime.Call(Writer, "status") == WritingStatus;
+    public bool IsWriting(VideoWriterState writer) => ServiceLookup.Get<IObjectiveCRuntime>().Call(Writer(writer), "status") == WritingStatus;
 
     /// <inheritdoc />
-    public bool IsReadyForVideo => Runtime.SendBool(Video, Runtime.Selector("isReadyForMoreMediaData"));
-
-    /// <inheritdoc />
-    public string ErrorDescription => Describe(Runtime.Call(Writer, "error"));
-
-    private RetainedObject Writer => _writer!;
-
-    private RetainedObject Video => _video!;
-
-    private RetainedObject Adaptor => _adaptor!;
-
-    /// <inheritdoc />
-    public IAudioInput AddAudioInput(int sampleRate, int channels, int bitRate)
+    public bool IsReadyForVideo(VideoWriterState writer)
     {
+        IObjectiveCRuntime runtime = ServiceLookup.Get<IObjectiveCRuntime>();
+        return runtime.SendBool(Video(writer), runtime.Selector("isReadyForMoreMediaData"));
+    }
+
+    /// <inheritdoc />
+    public string ErrorDescription(VideoWriterState writer) => Describe(ServiceLookup.Get<IObjectiveCRuntime>().Call(Writer(writer), "error"));
+
+    /// <inheritdoc />
+    public AudioInputState AddAudioInput(VideoWriterState writer, int sampleRate, int channels, int bitRate)
+    {
+        IObjectiveCRuntime runtime = ServiceLookup.Get<IObjectiveCRuntime>();
         nint pool = CreatePool();
         try
         {
-            nint settings = Runtime.Call(Runtime.Class(MutableDictionary), DictionarySelector);
-            Put(settings, Constant("AVFormatIDKey"), Runtime.NewNumber(AacFormat));
-            Put(settings, Constant("AVSampleRateKey"), Runtime.NewNumber(sampleRate));
-            Put(settings, Constant("AVNumberOfChannelsKey"), Runtime.NewNumber(channels));
-            Put(settings, Constant("AVEncoderBitRateKey"), Runtime.NewNumber(bitRate));
+            nint settings = runtime.Call(runtime.Class(MutableDictionary), DictionarySelector);
+            Put(settings, Constant("AVFormatIDKey"), runtime.NewNumber(AacFormat));
+            Put(settings, Constant("AVSampleRateKey"), runtime.NewNumber(sampleRate));
+            Put(settings, Constant("AVNumberOfChannelsKey"), runtime.NewNumber(channels));
+            Put(settings, Constant("AVEncoderBitRateKey"), runtime.NewNumber(bitRate));
             RetainedObject input = CreateRealTimeInput("AVMediaTypeAudio", settings);
-            if (!AddInput(input))
+            if (!AddInput(writer, input))
             {
                 input.Dispose();
                 throw new IOException("The MP4 writer cannot accept AAC audio.");
             }
 
-            return AudioInput.Own(input);
+            return new AudioInputState(input);
         }
         finally
         {
@@ -90,18 +92,19 @@ internal sealed partial class VideoWriter : IVideoWriter
     }
 
     /// <inheritdoc />
-    public bool Start(int fps)
+    public bool Start(VideoWriterState writer, int fps)
     {
+        IObjectiveCRuntime runtime = ServiceLookup.Get<IObjectiveCRuntime>();
         nint pool = CreatePool();
         try
         {
-            Runtime.Send(Writer, Runtime.Selector("setMovieFragmentInterval:"), new PresentationTime(1, 1));
-            if (!Runtime.SendBool(Writer, Runtime.Selector("startWriting")))
+            runtime.Send(Writer(writer), runtime.Selector("setMovieFragmentInterval:"), new PresentationTime(1, 1));
+            if (!runtime.SendBool(Writer(writer), runtime.Selector("startWriting")))
             {
                 return false;
             }
 
-            Runtime.Send(Writer, Runtime.Selector("startSessionAtSourceTime:"), new PresentationTime(0, fps));
+            runtime.Send(Writer(writer), runtime.Selector("startSessionAtSourceTime:"), new PresentationTime(0, fps));
             return true;
         }
         finally
@@ -111,35 +114,34 @@ internal sealed partial class VideoWriter : IVideoWriter
     }
 
     /// <inheritdoc />
-    public int TryCreatePixelBuffer(out IPixelBuffer? buffer)
+    public int TryCreatePixelBuffer(VideoWriterState writer, out PixelBufferState? buffer)
     {
-        nint pool = Runtime.Call(Adaptor, "pixelBufferPool");
-        int result = CVPixelBufferPoolCreatePixelBufferWithAuxAttributes(0, pool, _allocationSettings!, out nint pixelBuffer);
-        buffer = result == 0 ? PixelBuffer.Own(pixelBuffer, _width, _height) : null;
+        ArgumentNullException.ThrowIfNull(writer);
+        nint pool = ServiceLookup.Get<IObjectiveCRuntime>().Call(Adaptor(writer), "pixelBufferPool");
+        int result = CVPixelBufferPoolCreatePixelBufferWithAuxAttributes(0, pool, writer.AllocationSettings!, out nint pixelBuffer);
+        buffer = result == 0 ? new PixelBufferState(ServiceLookup.Get<ICoreFoundation>().Own(pixelBuffer), writer.Width, writer.Height) : null;
         return result;
     }
 
     /// <inheritdoc />
-    public bool Append(IPixelBuffer buffer, long frameIndex, int fps)
+    public bool Append(VideoWriterState writer, PixelBufferState buffer, long frameIndex, int fps)
     {
-        if (buffer is not PixelBuffer owned)
-        {
-            throw new ArgumentException("Only a buffer from this writer's pool can be appended.", nameof(buffer));
-        }
-
-        return Runtime.SendBool(Adaptor, Runtime.Selector("appendPixelBuffer:withPresentationTime:"), owned.Handle, new PresentationTime(frameIndex, fps));
+        ArgumentNullException.ThrowIfNull(buffer);
+        IObjectiveCRuntime runtime = ServiceLookup.Get<IObjectiveCRuntime>();
+        return runtime.SendBool(Adaptor(writer), runtime.Selector("appendPixelBuffer:withPresentationTime:"), buffer.Handle, new PresentationTime(frameIndex, fps));
     }
 
     /// <inheritdoc />
-    public void FinishVideo() => _ = Runtime.Call(Video, "markAsFinished");
+    public void FinishVideo(VideoWriterState writer) => _ = ServiceLookup.Get<IObjectiveCRuntime>().Call(Video(writer), "markAsFinished");
 
     /// <inheritdoc />
-    public bool FinishWriting()
+    public bool FinishWriting(VideoWriterState writer)
     {
+        IObjectiveCRuntime runtime = ServiceLookup.Get<IObjectiveCRuntime>();
         nint pool = CreatePool();
         try
         {
-            return Runtime.SendBool(Writer, Runtime.Selector("finishWriting"));
+            return runtime.SendBool(Writer(writer), runtime.Selector("finishWriting"));
         }
         finally
         {
@@ -148,98 +150,102 @@ internal sealed partial class VideoWriter : IVideoWriter
     }
 
     /// <inheritdoc />
-    public void CancelWriting() => _ = Runtime.Call(Writer, "cancelWriting");
+    public void CancelWriting(VideoWriterState writer) => _ = ServiceLookup.Get<IObjectiveCRuntime>().Call(Writer(writer), "cancelWriting");
 
-    /// <inheritdoc />
-    public void Dispose()
+    private static RetainedObject Writer(VideoWriterState writer)
     {
-        _allocationSettings?.Dispose();
-        _adaptor?.Dispose();
-        _video?.Dispose();
-        _writer?.Dispose();
-        _allocationSettings = null;
-        _adaptor = null;
-        _video = null;
-        _writer = null;
+        ArgumentNullException.ThrowIfNull(writer);
+        return writer.Writer!;
     }
 
-    /// <summary>Creates an H.264 MP4 writer for a destination that must not exist yet.</summary>
-    /// <param name="destination">The destination file.</param>
-    /// <param name="width">The fixed video width.</param>
-    /// <param name="height">The fixed video height.</param>
-    /// <returns>The writer, not yet started, as its interface.</returns>
-    /// <exception cref="IOException">The writer cannot be created or cannot accept H.264 video.</exception>
-    internal static IVideoWriter Create(string destination, int width, int height) => new VideoWriter(destination, width, height);
+    private static RetainedObject Video(VideoWriterState writer)
+    {
+        ArgumentNullException.ThrowIfNull(writer);
+        return writer.Video!;
+    }
+
+    private static RetainedObject Adaptor(VideoWriterState writer)
+    {
+        ArgumentNullException.ThrowIfNull(writer);
+        return writer.Adaptor!;
+    }
 
     private static nint Constant(string symbol) => Constant(Framework, symbol);
 
     // Reads an exported framework constant (an object pointer) from a loaded framework this class owns.
     private static nint Constant(nint library, string symbol) => Marshal.ReadIntPtr(NativeLibrary.GetExport(library, symbol));
 
-    private static nint CreatePool() => Runtime.Call(Runtime.Call(Runtime.Class("NSAutoreleasePool"), "alloc"), "init");
+    private static nint CreatePool()
+    {
+        IObjectiveCRuntime runtime = ServiceLookup.Get<IObjectiveCRuntime>();
+        return runtime.Call(runtime.Call(runtime.Class("NSAutoreleasePool"), "alloc"), "init");
+    }
 
-    private static void DrainPool(nint pool) => _ = Runtime.Call(pool, "drain");
+    private static void DrainPool(nint pool) => _ = ServiceLookup.Get<IObjectiveCRuntime>().Call(pool, "drain");
 
-    private static void Put(nint dictionary, nint key, nint value) =>
-        _ = Runtime.Send(dictionary, Runtime.Selector("setObject:forKey:"), value, key);
+    private static void Put(nint dictionary, nint key, nint value)
+    {
+        IObjectiveCRuntime runtime = ServiceLookup.Get<IObjectiveCRuntime>();
+        _ = runtime.Send(dictionary, runtime.Selector("setObject:forKey:"), value, key);
+    }
 
     private static string Describe(nint error)
     {
-        string detail = Runtime.ReadString(Runtime.Call(error, "localizedDescription")) ?? "Unknown native encoder error";
-        string? domain = Runtime.ReadString(Runtime.Call(error, "domain"));
-        string? metadata = Runtime.ReadString(Runtime.Call(Runtime.Call(error, "userInfo"), "description"));
-        return $"{detail} ({domain} {Runtime.Call(error, "code")}). {metadata}";
+        IObjectiveCRuntime runtime = ServiceLookup.Get<IObjectiveCRuntime>();
+        string detail = runtime.ReadString(runtime.Call(error, "localizedDescription")) ?? "Unknown native encoder error";
+        string? domain = runtime.ReadString(runtime.Call(error, "domain"));
+        string? metadata = runtime.ReadString(runtime.Call(runtime.Call(error, "userInfo"), "description"));
+        return $"{detail} ({domain} {runtime.Call(error, "code")}). {metadata}";
     }
 
     private static RetainedObject CreateRealTimeInput(string mediaType, nint settings)
     {
-        nint input = Runtime.Send(Runtime.Class("AVAssetWriterInput"), Runtime.Selector("assetWriterInputWithMediaType:outputSettings:"), Constant(mediaType), settings);
-        RetainedObject owned = Runtime.Own(Runtime.Call(input, "retain"));
-        _ = Runtime.Call(owned, "setExpectsMediaDataInRealTime:", 1);
+        IObjectiveCRuntime runtime = ServiceLookup.Get<IObjectiveCRuntime>();
+        nint input = runtime.Send(runtime.Class("AVAssetWriterInput"), runtime.Selector("assetWriterInputWithMediaType:outputSettings:"), Constant(mediaType), settings);
+        RetainedObject owned = runtime.Own(runtime.Call(input, "retain"));
+        _ = runtime.Call(owned, "setExpectsMediaDataInRealTime:", 1);
         return owned;
     }
 
-    [LibraryImport(CoreVideo)]
-    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
-    private static partial int CVPixelBufferPoolCreatePixelBufferWithAuxAttributes(nint allocator, nint pool, RetainedObject attributes, out nint buffer);
-
-    private bool AddInput(RetainedObject input)
+    private static bool AddInput(VideoWriterState writer, RetainedObject input)
     {
-        if (!Runtime.SendBool(Writer, Runtime.Selector("canAddInput:"), input))
+        IObjectiveCRuntime runtime = ServiceLookup.Get<IObjectiveCRuntime>();
+        if (!runtime.SendBool(Writer(writer), runtime.Selector("canAddInput:"), input))
         {
             return false;
         }
 
-        _ = Runtime.Send(Writer, Runtime.Selector("addInput:"), input);
+        _ = runtime.Send(Writer(writer), runtime.Selector("addInput:"), input);
         return true;
     }
 
-    private void Initialize(string destination)
+    private static void Initialize(VideoWriterState writer, string destination)
     {
+        IObjectiveCRuntime runtime = ServiceLookup.Get<IObjectiveCRuntime>();
         nint fileType = Constant("AVFileTypeMPEG4");
         nint pool = CreatePool();
         try
         {
-            nint url = Runtime.Call(Runtime.Class("NSURL"), "fileURLWithPath:", Runtime.NewString(destination));
-            nint writer = Runtime.Send(Runtime.Call(Runtime.Class("AVAssetWriter"), "alloc"), Runtime.Selector("initWithURL:fileType:error:"), url, fileType, out nint error);
-            _writer = Runtime.Own(writer);
-            if (Writer.IsInvalid)
+            nint url = runtime.Call(runtime.Class("NSURL"), "fileURLWithPath:", runtime.NewString(destination));
+            nint created = runtime.Send(runtime.Call(runtime.Class("AVAssetWriter"), "alloc"), runtime.Selector("initWithURL:fileType:error:"), url, fileType, out nint error);
+            writer.Writer = runtime.Own(created);
+            if (writer.Writer.IsInvalid)
             {
                 throw new IOException("Cannot create MP4 recording: " + Describe(error));
             }
 
-            nint settings = Runtime.Call(Runtime.Class(MutableDictionary), DictionarySelector);
+            nint settings = runtime.Call(runtime.Class(MutableDictionary), DictionarySelector);
             Put(settings, Constant("AVVideoCodecKey"), Constant("AVVideoCodecTypeH264"));
-            Put(settings, Constant("AVVideoWidthKey"), Runtime.NewNumber(_width));
-            Put(settings, Constant("AVVideoHeightKey"), Runtime.NewNumber(_height));
-            _video = CreateRealTimeInput("AVMediaTypeVideo", settings);
-            if (!AddInput(Video))
+            Put(settings, Constant("AVVideoWidthKey"), runtime.NewNumber(writer.Width));
+            Put(settings, Constant("AVVideoHeightKey"), runtime.NewNumber(writer.Height));
+            writer.Video = CreateRealTimeInput("AVMediaTypeVideo", settings);
+            if (!AddInput(writer, writer.Video))
             {
                 throw new IOException("The MP4 writer cannot accept H.264 video.");
             }
 
-            nint adaptor = Runtime.Send(Runtime.Class("AVAssetWriterInputPixelBufferAdaptor"), Runtime.Selector("assetWriterInputPixelBufferAdaptorWithAssetWriterInput:sourcePixelBufferAttributes:"), Video, PixelBufferAttributes());
-            _adaptor = Runtime.Own(Runtime.Call(adaptor, "retain"));
+            nint adaptor = runtime.Send(runtime.Class("AVAssetWriterInputPixelBufferAdaptor"), runtime.Selector("assetWriterInputPixelBufferAdaptorWithAssetWriterInput:sourcePixelBufferAttributes:"), writer.Video, PixelBufferAttributes(writer));
+            writer.Adaptor = runtime.Own(runtime.Call(adaptor, "retain"));
         }
         finally
         {
@@ -247,20 +253,21 @@ internal sealed partial class VideoWriter : IVideoWriter
         }
     }
 
-    private nint PixelBufferAttributes()
+    private static nint PixelBufferAttributes(VideoWriterState writer)
     {
+        IObjectiveCRuntime runtime = ServiceLookup.Get<IObjectiveCRuntime>();
         nint framework = NativeLibrary.Load(CoreVideo);
         try
         {
-            nint attributes = Runtime.Call(Runtime.Class(MutableDictionary), DictionarySelector);
-            Put(attributes, Constant(framework, "kCVPixelBufferPixelFormatTypeKey"), Runtime.NewNumber(BgraPixelFormat));
-            Put(attributes, Constant(framework, "kCVPixelBufferWidthKey"), Runtime.NewNumber(_width));
-            Put(attributes, Constant(framework, "kCVPixelBufferHeightKey"), Runtime.NewNumber(_height));
-            Put(attributes, Constant(framework, "kCVPixelBufferMetalCompatibilityKey"), Runtime.NewNumber(1));
-            Put(attributes, Constant(framework, "kCVPixelBufferIOSurfacePropertiesKey"), Runtime.Call(Runtime.Class("NSDictionary"), DictionarySelector));
-            nint allocation = Runtime.Call(Runtime.Class(MutableDictionary), DictionarySelector);
-            Put(allocation, Constant(framework, "kCVPixelBufferPoolAllocationThresholdKey"), Runtime.NewNumber(PixelBufferAllocationLimit));
-            _allocationSettings = Runtime.Own(Runtime.Call(allocation, "retain"));
+            nint attributes = runtime.Call(runtime.Class(MutableDictionary), DictionarySelector);
+            Put(attributes, Constant(framework, "kCVPixelBufferPixelFormatTypeKey"), runtime.NewNumber(BgraPixelFormat));
+            Put(attributes, Constant(framework, "kCVPixelBufferWidthKey"), runtime.NewNumber(writer.Width));
+            Put(attributes, Constant(framework, "kCVPixelBufferHeightKey"), runtime.NewNumber(writer.Height));
+            Put(attributes, Constant(framework, "kCVPixelBufferMetalCompatibilityKey"), runtime.NewNumber(1));
+            Put(attributes, Constant(framework, "kCVPixelBufferIOSurfacePropertiesKey"), runtime.Call(runtime.Class("NSDictionary"), DictionarySelector));
+            nint allocation = runtime.Call(runtime.Class(MutableDictionary), DictionarySelector);
+            Put(allocation, Constant(framework, "kCVPixelBufferPoolAllocationThresholdKey"), runtime.NewNumber(PixelBufferAllocationLimit));
+            writer.AllocationSettings = runtime.Own(runtime.Call(allocation, "retain"));
             return attributes;
         }
         finally
@@ -268,4 +275,8 @@ internal sealed partial class VideoWriter : IVideoWriter
             NativeLibrary.Free(framework);
         }
     }
+
+    [LibraryImport(CoreVideo)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    private static partial int CVPixelBufferPoolCreatePixelBufferWithAuxAttributes(nint allocator, nint pool, RetainedObject attributes, out nint buffer);
 }

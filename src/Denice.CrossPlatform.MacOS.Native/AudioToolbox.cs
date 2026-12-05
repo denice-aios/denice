@@ -9,8 +9,7 @@ namespace Denice.CrossPlatform.MacOS.Native;
 /// table. Its <c>LibraryImport</c> declarations are its own private members, and DENICE's own imports are not another
 /// image's replaced entries, so they reach the real functions. Its <c>[UnmanagedCallersOnly]</c> trampolines (the output
 /// unit's render callback, the converter's input procedure and the hook replacements) only translate their native
-/// arguments and call a target interface. It is <c>internal</c> with a <c>private</c> constructor and handed out only as
-/// its interface.
+/// arguments and call a target interface. It is <c>internal</c>, made only in its assembly's <c>Registration.Register</c> and handed out only as its interface.
 /// </summary>
 internal sealed unsafe partial class AudioToolbox : IAudioToolbox
 {
@@ -40,13 +39,13 @@ internal sealed unsafe partial class AudioToolbox : IAudioToolbox
     private const int ParameterError = -50;
     private static IAudioUnitHookTarget? hooks;
 
-    // Private constructor (Wall 1): only this class constructs it.
-    private AudioToolbox()
+    /// <summary>
+    /// Initializes a new instance of the <see cref="AudioToolbox"/> class. Made only in the assembly's Register
+    /// method.
+    /// </summary>
+    internal AudioToolbox()
     {
     }
-
-    /// <summary>Gets the AudioToolbox owner, as its interface.</summary>
-    internal static IAudioToolbox Shared { get; } = new AudioToolbox();
 
     /// <inheritdoc />
     public AudioOutputUnit StartOutputUnit(IAudioRenderTarget target, double sampleRate)
@@ -82,14 +81,14 @@ internal sealed unsafe partial class AudioToolbox : IAudioToolbox
     }
 
     /// <inheritdoc />
-    public IAudioRenderSource Source(AudioRenderCallback callback)
+    public int Render(AudioRenderCallback callback, AudioRenderTime time, RenderBufferList buffers, int channels, int frames)
     {
         if (callback.Procedure == 0)
         {
             throw new ArgumentException("The render callback has no procedure.", nameof(callback));
         }
 
-        return new CallbackSource(callback);
+        return Pull(callback, time, buffers, channels, frames);
     }
 
     /// <inheritdoc />
@@ -413,15 +412,4 @@ internal sealed unsafe partial class AudioToolbox : IAudioToolbox
     /// <param name="FlagsMask">The flags mask.</param>
     [StructLayout(LayoutKind.Sequential)]
     private readonly record struct ComponentDescription(uint Type, uint SubType, uint Manufacturer, uint Flags, uint FlagsMask);
-
-    /// <summary>A render callback another client registered, pulled as a source.</summary>
-    private sealed class CallbackSource : IAudioRenderSource
-    {
-        private readonly AudioRenderCallback _callback;
-
-        internal CallbackSource(AudioRenderCallback callback) => _callback = callback;
-
-        /// <inheritdoc />
-        public int Render(AudioRenderTime time, RenderBufferList buffers, int channels, int frames) => Pull(_callback, time, buffers, channels, frames);
-    }
 }

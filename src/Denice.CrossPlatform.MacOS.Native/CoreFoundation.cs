@@ -6,20 +6,19 @@ namespace Denice.CrossPlatform.MacOS.Native;
 
 /// <summary>
 /// The owned <see cref="ICoreFoundation"/> adapter: the single owner of the <c>CoreFoundation</c> framework in the native
-/// owner table. Its <c>LibraryImport</c> declarations are its own private members. It is <c>internal</c> with a
-/// <c>private</c> constructor and handed out only as its interface.
+/// owner table. Its <c>LibraryImport</c> declarations are its own private members. It is <c>internal</c>, made only in its assembly's <c>Registration.Register</c> and handed out only as its interface.
 /// </summary>
 internal sealed unsafe partial class CoreFoundation : ICoreFoundation
 {
     private const string Library = "/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation";
 
-    // Private constructor (Wall 1): only this class constructs it.
-    private CoreFoundation()
+    /// <summary>
+    /// Initializes a new instance of the <see cref="CoreFoundation"/> class. Made only in the assembly's Register
+    /// method.
+    /// </summary>
+    internal CoreFoundation()
     {
     }
-
-    /// <summary>Gets the Core Foundation owner, as its interface.</summary>
-    internal static ICoreFoundation Shared { get; } = new CoreFoundation();
 
     /// <inheritdoc />
     public RetainedObject Own(nint value) => RetainedObject.Own(value, RetainedObject.Release.CoreFoundation);

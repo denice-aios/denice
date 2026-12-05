@@ -14,6 +14,15 @@ internal interface IAppKitApplication
     /// <summary>Gets a value indicating whether Cocoa requested application termination.</summary>
     bool QuitRequested { get; }
 
+    /// <summary>
+    /// Registers the Cocoa application subclass and starts the main application; once per process, on the main thread,
+    /// before any other member reaches the application.
+    /// </summary>
+    void Start();
+
+    /// <summary>Attaches the CEF application protocol to the subclass, after CEF's framework registers the protocol object.</summary>
+    void AttachCefProtocol();
+
     /// <summary>Pushes a new autorelease pool.</summary>
     /// <returns>The pool.</returns>
     nint CreatePool();

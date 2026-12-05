@@ -2,6 +2,7 @@
 
 using System.Globalization;
 using System.Text;
+using Denice.Composition;
 using Denice.CrossPlatform.MacOS.Browser;
 using Denice.CrossPlatform.MacOS.Native;
 using Denice.Desktop.Audio;
@@ -12,7 +13,8 @@ namespace Denice.CrossPlatform.MacOS.Diagnostics;
 /// The macOS browser-audio diagnostics probe: the browser-audio event log, a ring of the latest render cycles, each stream's
 /// first and latest pulled and sounding cycles, and the timed control-thread events, written to the system log (Foundation
 /// NSLog, through <see cref="IObjectiveCRuntime"/>) after CEF shutdown. The render-thread members make plain stores only.
-/// A run that wants it calls <see cref="Install"/> before it creates the desktop host.
+/// A run that wants it registers it in place of the normal run's probe (<see cref="Registration.Register"/>) before the
+/// desktop host is created.
 /// </summary>
 internal sealed class CoreAudioDiagnostics : ICoreAudioProbe
 {
@@ -30,7 +32,10 @@ internal sealed class CoreAudioDiagnostics : ICoreAudioProbe
     private long _cycleStarted = -1;
     private long _cycles;
 
-    /// <summary>Initializes a new instance of the <see cref="CoreAudioDiagnostics"/> class.</summary>
+    /// <summary>
+    /// Initializes a new instance of the <see cref="CoreAudioDiagnostics"/> class. Made only in the assembly's Register
+    /// method.
+    /// </summary>
     internal CoreAudioDiagnostics()
     {
     }
@@ -61,7 +66,7 @@ internal sealed class CoreAudioDiagnostics : ICoreAudioProbe
     {
         long cycle = Interlocked.Increment(ref _cycles) - 1;
         int slot = (int)(cycle % CycleRingSize);
-        _cycleCallback[slot] = CoreMedia.Shared.HostNanoseconds();
+        _cycleCallback[slot] = ServiceLookup.Get<ICoreMedia>().HostNanoseconds();
         Interlocked.Exchange(ref _cycleStarted, cycle);
         _cycleHost[slot] = hostNanoseconds;
         _cycleFrames[slot] = frames;
@@ -122,14 +127,14 @@ internal sealed class CoreAudioDiagnostics : ICoreAudioProbe
             pulls = string.Create(CultureInfo.InvariantCulture, $" firstPull={value.FirstPullCycle} lastPull={value.LastPullCycle} firstSound={value.FirstSoundCycle}@{value.FirstSoundFrame} lastSound={value.LastSoundCycle}@{value.LastSoundFrameEnd}");
         }
 
-        Note(string.Create(CultureInfo.InvariantCulture, $"DENICE-ICPT-EVENT {what} unit=0x{unit:x} device={stream?.Device ?? 0} host={CoreMedia.Shared.HostNanoseconds()} completedCycles={completed} cycleInProgress={(started >= completed ? started : -1)}{pulls}"));
+        Note(string.Create(CultureInfo.InvariantCulture, $"DENICE-ICPT-EVENT {what} unit=0x{unit:x} device={stream?.Device ?? 0} host={ServiceLookup.Get<ICoreMedia>().HostNanoseconds()} completedCycles={completed} cycleInProgress={(started >= completed ? started : -1)}{pulls}"));
     }
 
     /// <inheritdoc />
     public void Report(MixerCore core)
     {
         ArgumentNullException.ThrowIfNull(core);
-        IObjectiveCRuntime runtime = ObjectiveCRuntime.Shared;
+        IObjectiveCRuntime runtime = ServiceLookup.Get<IObjectiveCRuntime>();
         string mixer = string.Create(CultureInfo.InvariantCulture, $"cycles={core.Cycles}, last cycle frames={core.LastCycleFrames}, registered={core.RegisteredSources}, speech queued/mixed={core.SpeechFramesQueued}/{core.SpeechFramesMixed}, failure={core.Failure ?? "none"}");
         string events;
         lock (_gate)
@@ -137,22 +142,13 @@ internal sealed class CoreAudioDiagnostics : ICoreAudioProbe
             events = _log.ToString();
         }
 
-        runtime.Log($"DENICE audio diagnostics after CefRuntime.Shutdown: {AudioOutputRedirection.Report}; speech: {SpeechRedirection.Report}; mixer: {mixer}; events: {events}");
+        runtime.Log($"DENICE audio diagnostics after CefRuntime.Shutdown: {ServiceLookup.Get<AudioOutputRedirection>().Report}; speech: {ServiceLookup.Get<SpeechRedirection>().Report}; mixer: {mixer}; events: {events}");
         long completed = Interlocked.Read(ref _cycles);
         for (long cycle = Math.Max(0, completed - CycleRingSize); cycle < completed; cycle++)
         {
             int slot = (int)(cycle % CycleRingSize);
             runtime.Log(string.Create(CultureInfo.InvariantCulture, $"DENICE-ICPT-CYCLE {cycle} host={_cycleHost[slot]} callback={_cycleCallback[slot]} frames={_cycleFrames[slot]} streams={_cycleStreams[slot]}"));
         }
-    }
-
-    /// <summary>Installs a new probe as the browser audio's diagnostics and trace probe, for the rest of the process.</summary>
-    /// <returns>The installed probe.</returns>
-    internal static CoreAudioDiagnostics Install()
-    {
-        var probe = new CoreAudioDiagnostics();
-        MacAudioDiagnostics.Use(probe);
-        return probe;
     }
 
     // The stream's slot, found by reference without locks; with claim, a stream seen for the first time takes a free slot.

@@ -1,6 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System.Runtime.InteropServices;
+using Denice.Composition;
 using Denice.CrossPlatform.MacOS.Native;
 using Denice.Desktop;
 using Denice.Desktop.Audio;
@@ -21,15 +22,11 @@ internal sealed class SpeechRedirection : ISpeechSynthesizerTarget
     private const nint WordMark = 1;
     private const string ReleaseSelector = "release";
     private const string WillSpeak = "speechSynthesizer:willSpeakRangeOfSpeechString:utterance:";
-    private static readonly IObjectiveCRuntime Runtime = ObjectiveCRuntime.Shared;
-    private static readonly ISpeechSynthesizerHook Hook = SpeechSynthesizerHook.Shared;
-    private static readonly ICoreMedia Media = CoreMedia.Shared;
-    private static readonly SpeechRedirection Instance = new();
     private readonly Lock _gate = new();
     private readonly List<WordMarker> _markers = [];
     private readonly Queue<(nint Synthesizer, nint Utterance)> _pending = new();
     private readonly HashSet<nuint> _wordLocations = [];
-    private MixerCore? _mixer;
+    private bool _installed;
     private nint _synthesizer;
     private nint _utterance;
     private bool _rendering;
@@ -46,7 +43,11 @@ internal sealed class SpeechRedirection : ISpeechSynthesizerTarget
     private int _words;
     private nint _listener;
 
-    private SpeechRedirection()
+    /// <summary>
+    /// Initializes a new instance of the <see cref="SpeechRedirection"/> class. Made only in the assembly's Register
+    /// method.
+    /// </summary>
+    internal SpeechRedirection()
     {
     }
 
@@ -63,15 +64,19 @@ internal sealed class SpeechRedirection : ISpeechSynthesizerTarget
     }
 
     /// <summary>Gets the speech counters as text.</summary>
-    internal static string Report => Instance.Describe();
+    internal string Report => Describe();
+
+    // The registered browser mixer's core once the hook is installed, got from the lookup at each use.
+    private MixerCore? Mixer => _installed ? ServiceLookup.Get<BrowserMixer>().Core : null;
 
     /// <inheritdoc />
     public void Speak(nint synthesizer, nint utterance)
     {
         try
         {
+            IObjectiveCRuntime runtime = ServiceLookup.Get<IObjectiveCRuntime>();
             Mark("speak-request");
-            _ = Runtime.Call(utterance, "retain");
+            _ = runtime.Call(utterance, "retain");
             lock (_gate)
             {
                 if (_rendering || _finishTarget >= 0)
@@ -94,6 +99,7 @@ internal sealed class SpeechRedirection : ISpeechSynthesizerTarget
     {
         try
         {
+            IObjectiveCRuntime runtime = ServiceLookup.Get<IObjectiveCRuntime>();
             nint cancelled;
             lock (_gate)
             {
@@ -104,11 +110,11 @@ internal sealed class SpeechRedirection : ISpeechSynthesizerTarget
                 _markers.Clear();
                 while (_pending.TryDequeue(out var queued))
                 {
-                    _ = Runtime.Call(queued.Utterance, ReleaseSelector);
+                    _ = runtime.Call(queued.Utterance, ReleaseSelector);
                 }
 
-                _mixer?.ClearSpeech();
-                _mixer?.HoldSpeech(false);
+                Mixer?.ClearSpeech();
+                Mixer?.HoldSpeech(false);
             }
 
             RestoreDelegate(synthesizer);
@@ -119,7 +125,7 @@ internal sealed class SpeechRedirection : ISpeechSynthesizerTarget
                     Notify("speechSynthesizer:didCancelSpeechUtterance:", synthesizer, cancelled);
                 }
 
-                _ = Runtime.Call(cancelled, ReleaseSelector);
+                _ = runtime.Call(cancelled, ReleaseSelector);
                 AudioTrace.Note("speech stopped");
             }
 
@@ -135,7 +141,7 @@ internal sealed class SpeechRedirection : ISpeechSynthesizerTarget
     /// <inheritdoc />
     public bool Pause()
     {
-        _mixer?.HoldSpeech(true);
+        Mixer?.HoldSpeech(true);
         Mark("paused");
         return true;
     }
@@ -143,7 +149,7 @@ internal sealed class SpeechRedirection : ISpeechSynthesizerTarget
     /// <inheritdoc />
     public bool Continue()
     {
-        _mixer?.HoldSpeech(false);
+        Mixer?.HoldSpeech(false);
         Mark("continued");
         return true;
     }
@@ -153,7 +159,8 @@ internal sealed class SpeechRedirection : ISpeechSynthesizerTarget
     {
         try
         {
-            uint frames = unchecked((uint)Runtime.Call(buffer, "frameLength"));
+            IObjectiveCRuntime runtime = ServiceLookup.Get<IObjectiveCRuntime>();
+            uint frames = unchecked((uint)runtime.Call(buffer, "frameLength"));
             lock (_gate)
             {
                 if (frames == 0)
@@ -169,7 +176,7 @@ internal sealed class SpeechRedirection : ISpeechSynthesizerTarget
 
                 float[] converted = Resample(source);
                 _utteranceFrames += converted.Length;
-                _mixer!.QueueSpeech(converted);
+                Mixer!.QueueSpeech(converted);
             }
         }
         catch (Exception error) when (Record(error))
@@ -183,19 +190,20 @@ internal sealed class SpeechRedirection : ISpeechSynthesizerTarget
     {
         try
         {
-            nint count = Runtime.Call(markers, "count");
+            IObjectiveCRuntime runtime = ServiceLookup.Get<IObjectiveCRuntime>();
+            nint count = runtime.Call(markers, "count");
             lock (_gate)
             {
                 for (nint index = 0; index < count; index++)
                 {
-                    nint marker = Runtime.Call(markers, "objectAtIndex:", index);
-                    if (Runtime.Call(marker, "mark") != WordMark || _dropRender)
+                    nint marker = runtime.Call(markers, "objectAtIndex:", index);
+                    if (runtime.Call(marker, "mark") != WordMark || _dropRender)
                     {
                         continue;
                     }
 
-                    CocoaRange range = Runtime.SendRange(marker, Runtime.Selector("textRange"));
-                    nint offset = Runtime.Call(marker, "byteSampleOffset");
+                    CocoaRange range = runtime.SendRange(marker, runtime.Selector("textRange"));
+                    nint offset = runtime.Call(marker, "byteSampleOffset");
                     double rate = _sourceRate > 0 ? _sourceRate : 22050;
                     int bytes = _sourceBytesPerFrame > 0 ? _sourceBytesPerFrame : 4;
                     AddWord(_utteranceBase + (long)(offset / bytes * MixerCore.SampleRate / rate), range);
@@ -220,35 +228,55 @@ internal sealed class SpeechRedirection : ISpeechSynthesizerTarget
         }
     }
 
-    /// <summary>Replaces AVSpeechSynthesizer's speaking methods, once per process, before CefRuntime.Initialize.</summary>
-    /// <param name="target">The started mixer that plays the speech.</param>
-    internal static void Install(MixerCore target) => Instance.InstallHook(target);
-
-    private static bool Responds(nint receiver, string selector) =>
-        receiver != 0 && Runtime.SendBool(receiver, Runtime.Selector("respondsToSelector:"), Runtime.Selector(selector));
-
-    private static void Mark(string point) => AudioTrace.Note($"timing {point} host={Media.HostNanoseconds()}");
-
-    private void InstallHook(MixerCore target)
+    /// <summary>
+    /// Replaces AVSpeechSynthesizer's speaking methods, once per process, before CefRuntime.Initialize. The speech plays
+    /// through the registered browser mixer, whose main-thread tick delivers Chromium's delegate events.
+    /// </summary>
+    /// <param name="target">The started mixer core, the registered browser mixer's.</param>
+    internal void Install(MixerCore target)
     {
         ArgumentNullException.ThrowIfNull(target);
-        if (_mixer is not null)
+        if (_installed)
         {
             throw new InvalidOperationException("Browser speech redirection is already installed in this process.");
         }
 
-        _mixer = target;
-        _mixer.MainThreadTick = Tick;
-        int replaced = Hook.Install(this);
+        _installed = true;
+        target.MainThreadTick = Tick;
+        int replaced = ServiceLookup.Get<ISpeechSynthesizerHook>().Install(this);
         AudioTrace.Note($"replaced {replaced} AVSpeechSynthesizer method entries");
     }
 
+    private static bool Responds(nint receiver, string selector)
+    {
+        IObjectiveCRuntime runtime = ServiceLookup.Get<IObjectiveCRuntime>();
+        return receiver != 0 && runtime.SendBool(receiver, runtime.Selector("respondsToSelector:"), runtime.Selector(selector));
+    }
+
+    private static void Mark(string point) => AudioTrace.Note($"timing {point} host={ServiceLookup.Get<ICoreMedia>().HostNanoseconds()}");
+
     private string Describe()
     {
+        ISpeechSynthesizerHook hook = ServiceLookup.Get<ISpeechSynthesizerHook>();
         lock (_gate)
         {
-            return $"utterances={_utterances}, word events={_words}, dispatch reaches replacements={Hook.DispatchReachesReplacements}";
+            return $"utterances={_utterances}, word events={_words}, dispatch reaches replacements={hook.DispatchReachesReplacements}";
         }
+    }
+
+    private void RestoreDelegate(nint speaker)
+    {
+        IObjectiveCRuntime runtime = ServiceLookup.Get<IObjectiveCRuntime>();
+        if (speaker != 0 && _listener != 0)
+        {
+            _ = runtime.Call(speaker, "setDelegate:", _listener);
+        }
+    }
+
+    private void Notify(string selector, nint speaker, nint spoken)
+    {
+        IObjectiveCRuntime runtime = ServiceLookup.Get<IObjectiveCRuntime>();
+        _ = runtime.Send(_listener, runtime.Selector(selector), speaker, spoken);
     }
 
     private void AddWord(long target, CocoaRange range)
@@ -260,27 +288,18 @@ internal sealed class SpeechRedirection : ISpeechSynthesizerTarget
         }
     }
 
-    private void RestoreDelegate(nint speaker)
-    {
-        if (speaker != 0 && _listener != 0)
-        {
-            _ = Runtime.Call(speaker, "setDelegate:", _listener);
-        }
-    }
-
-    private void Notify(string selector, nint speaker, nint spoken) =>
-        _ = Runtime.Send(_listener, Runtime.Selector(selector), speaker, spoken);
-
-    private bool Record(Exception error) => _mixer is { } owner && owner.Failures.Record(CallbackSites.SpeechHook, error);
+    private bool Record(Exception error) => Mixer is { } owner && owner.Failures.Record(CallbackSites.SpeechHook, error);
 
     private void Begin(nint speaker, nint spoken)
     {
         // Called with the gate held.
+        ISpeechSynthesizerHook hook = ServiceLookup.Get<ISpeechSynthesizerHook>();
+        IObjectiveCRuntime runtime = ServiceLookup.Get<IObjectiveCRuntime>();
         _synthesizer = speaker;
         _utterance = spoken;
         _rendering = true;
         _startSent = false;
-        _utteranceBase = _mixer!.SpeechFramesQueued;
+        _utteranceBase = Mixer!.SpeechFramesQueued;
         _utteranceFrames = 0;
         _finishTarget = -1;
         _sourceRate = 0;
@@ -289,14 +308,14 @@ internal sealed class SpeechRedirection : ISpeechSynthesizerTarget
         _resampler = null;
         _utterances++;
         _wordLocations.Clear();
-        nint current = Runtime.Call(speaker, "delegate");
-        if (current != Hook.ProxyDelegate)
+        nint current = runtime.Call(speaker, "delegate");
+        if (current != hook.ProxyDelegate)
         {
             _listener = current;
         }
 
-        _ = Runtime.Call(speaker, "setDelegate:", Hook.ProxyDelegate);
-        Hook.WriteUtterance(speaker, spoken);
+        _ = runtime.Call(speaker, "setDelegate:", hook.ProxyDelegate);
+        hook.WriteUtterance(speaker, spoken);
         Mark("write-returned");
     }
 
@@ -327,7 +346,8 @@ internal sealed class SpeechRedirection : ISpeechSynthesizerTarget
 
     private float[]? ReadChannel(nint buffer, uint frames)
     {
-        SpeechBufferFormat format = Hook.ReadFormat(buffer);
+        ISpeechSynthesizerHook hook = ServiceLookup.Get<ISpeechSynthesizerHook>();
+        SpeechBufferFormat format = hook.ReadFormat(buffer);
         bool first = _sourceRate == 0;
         if (first)
         {
@@ -337,10 +357,10 @@ internal sealed class SpeechRedirection : ISpeechSynthesizerTarget
 
         _sourceFrames += frames;
         var samples = new float[frames];
-        if (!Hook.CopyFirstChannel(buffer, format.CommonFormat, samples))
+        if (!hook.CopyFirstChannel(buffer, format.CommonFormat, samples))
         {
             // A format AVFoundation does not document for speech buffers: recorded, and the buffer is not mixed.
-            _ = _mixer?.Failures.Record(CallbackSites.SpeechHook, new RedirectionException($"Speech buffer common format {format.CommonFormat} is not supported."));
+            _ = Mixer?.Failures.Record(CallbackSites.SpeechHook, new RedirectionException($"Speech buffer common format {format.CommonFormat} is not supported."));
             return null;
         }
 
@@ -361,7 +381,7 @@ internal sealed class SpeechRedirection : ISpeechSynthesizerTarget
     private void Tick()
     {
         // Main thread: a category attached after Install would hide the replacement again; re-apply and record it.
-        int late = Hook.ReapplyReplacements();
+        int late = ServiceLookup.Get<ISpeechSynthesizerHook>().ReapplyReplacements();
         if (late > 0)
         {
             AudioTrace.Note($"re-applied {late} AVSpeechSynthesizer entries after a late category");
@@ -375,14 +395,14 @@ internal sealed class SpeechRedirection : ISpeechSynthesizerTarget
         var reached = new List<CocoaRange>();
         lock (_gate)
         {
-            if (_utterance == 0 || _mixer is null)
+            if (_utterance == 0 || Mixer is not { } mixer)
             {
                 return;
             }
 
             speaker = _synthesizer;
             spoken = _utterance;
-            long mixed = _mixer.SpeechFramesDone;
+            long mixed = mixer.SpeechFramesDone;
             if (!_startSent && mixed > _utteranceBase)
             {
                 _startSent = true;
@@ -409,6 +429,7 @@ internal sealed class SpeechRedirection : ISpeechSynthesizerTarget
 
     private void Deliver(nint speaker, nint spoken, bool start, List<CocoaRange> reached, bool finish)
     {
+        IObjectiveCRuntime runtime = ServiceLookup.Get<IObjectiveCRuntime>();
         if (reached.Count > 0 && !Responds(_listener, WillSpeak))
         {
             reached.Clear();
@@ -422,7 +443,7 @@ internal sealed class SpeechRedirection : ISpeechSynthesizerTarget
 
         foreach (CocoaRange range in reached)
         {
-            Runtime.Send(_listener, Runtime.Selector(WillSpeak), speaker, range, spoken);
+            runtime.Send(_listener, runtime.Selector(WillSpeak), speaker, range, spoken);
             lock (_gate)
             {
                 _words++;
@@ -438,7 +459,7 @@ internal sealed class SpeechRedirection : ISpeechSynthesizerTarget
 
             Mark("finish-delivered");
             RestoreDelegate(speaker);
-            _ = Runtime.Call(spoken, ReleaseSelector);
+            _ = runtime.Call(spoken, ReleaseSelector);
             lock (_gate)
             {
                 if (!_rendering && _pending.TryDequeue(out var next))

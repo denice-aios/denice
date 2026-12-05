@@ -1,5 +1,6 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using Denice.Composition;
 using Denice.CrossPlatform.MacOS.Native;
 using Denice.Desktop;
 using Denice.Desktop.Audio;
@@ -8,18 +9,21 @@ namespace Denice.CrossPlatform.MacOS.Browser;
 
 /// <summary>
 /// The macOS mixer output: a default-output HAL unit opened through DENICE's own AudioToolbox imports
-/// (<see cref="IAudioToolbox"/>), which do not go through the CEF framework's redirected entries.
+/// (<see cref="IAudioToolbox"/>), which do not go through the CEF framework's redirected entries. Each render cycle
+/// renders the registered browser mixer's core on the registered <see cref="CoreAudioCycle"/>.
 /// </summary>
 internal sealed class MacMixerOutput : IMixerOutput, IAudioRenderTarget
 {
-    private readonly CoreAudioCycle _cycle;
-    private IMixerRender? _render;
     private AudioOutputUnit? _unit;
     private long _cycles;
 
-    /// <summary>Initializes a new instance of the <see cref="MacMixerOutput"/> class.</summary>
-    /// <param name="cycle">Receives each cycle's AudioTimeStamp for the redirected streams.</param>
-    internal MacMixerOutput(CoreAudioCycle cycle) => _cycle = cycle;
+    /// <summary>
+    /// Initializes a new instance of the <see cref="MacMixerOutput"/> class. Made only in the assembly's Register
+    /// method.
+    /// </summary>
+    internal MacMixerOutput()
+    {
+    }
 
     /// <inheritdoc />
     public void Start(IMixerRender render, TimeProvider clock)
@@ -31,8 +35,12 @@ internal sealed class MacMixerOutput : IMixerOutput, IAudioRenderTarget
             throw new InvalidOperationException("The browser audio output has already started.");
         }
 
-        _render = render;
-        _unit = AudioToolbox.Shared.StartOutputUnit(this, MixerCore.SampleRate);
+        // Built here, on the starting thread, so Core Audio's real-time thread finds every service its cycles get already
+        // answered and takes the lookup's lock-free path from the first cycle on.
+        _ = ServiceLookup.Get<CoreAudioCycle>();
+        _ = ServiceLookup.Get<ICoreMedia>();
+        _ = ServiceLookup.Get<ICoreAudioProbe>();
+        _unit = ServiceLookup.Get<IAudioToolbox>().StartOutputUnit(this, MixerCore.SampleRate);
         MixerOutputStart.WaitForFirstCycle(() => Interlocked.Read(ref _cycles), clock);
     }
 
@@ -49,14 +57,11 @@ internal sealed class MacMixerOutput : IMixerOutput, IAudioRenderTarget
     /// <inheritdoc />
     void IAudioRenderTarget.Render(AudioRenderTime time, Span<float> left, Span<float> right)
     {
-        if (_render is not { } render)
-        {
-            return;
-        }
-
+        // Core Audio's real-time thread: the render is the registered browser mixer's core, the one that started this output.
+        MixerCore render = ServiceLookup.Get<BrowserMixer>().Core;
         try
         {
-            _cycle.Render(render, time, left, right);
+            ServiceLookup.Get<CoreAudioCycle>().Render(render, time, left, right);
         }
         catch (Exception error) when (render.Failures.Record(CallbackSites.MixerRender, error))
         {
