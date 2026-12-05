@@ -47,8 +47,8 @@ internal sealed class AudioOutputRedirection : IAudioUnitHookTarget
     /// <summary>Gets the redirection counters as text.</summary>
     internal string Report => Describe();
 
-    // The registered browser mixer's core once the hooks are installed, got from the lookup at each use.
-    private MixerCore? Mixer => _installed ? ServiceLookup.Get<BrowserMixer>().Core : null;
+    // The registered mixer core once the hooks are installed, got from the lookup at each use.
+    private MixerCore? Mixer => _installed ? ServiceLookup.Get<MixerCore>() : null;
 
     /// <inheritdoc />
     public bool Tracks(nint unit) => Tracked(unit) is not null;

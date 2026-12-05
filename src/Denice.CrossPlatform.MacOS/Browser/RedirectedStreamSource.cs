@@ -5,20 +5,20 @@ using Denice.Desktop.Audio;
 namespace Denice.CrossPlatform.MacOS.Browser;
 
 /// <summary>
-/// One redirected stream as the mixer pulls it: the <see cref="IRedirectedSource"/> the mixer registers, over the
-/// stream's plain state. Made by the registered <see cref="RedirectedSourceMaker"/> when the stream first joins the mixer.
+/// How the mixer pulls a macOS redirected stream: the registered <see cref="IRedirectedSource"/>, stateless, which mixes
+/// the <see cref="RedirectedStream"/> the mixer holds.
 /// </summary>
 internal sealed class RedirectedStreamSource : IRedirectedSource
 {
-    private readonly RedirectedStream _stream;
-
     /// <summary>
     /// Initializes a new instance of the <see cref="RedirectedStreamSource"/> class. Made only in the assembly's Register
     /// method.
     /// </summary>
-    /// <param name="stream">The stream's state.</param>
-    internal RedirectedStreamSource(RedirectedStream stream) => _stream = stream;
+    internal RedirectedStreamSource()
+    {
+    }
 
     /// <inheritdoc />
-    public void MixInto(Span<float> left, Span<float> right, long hostNanoseconds, long cycle) => _stream.MixInto(left, right, cycle);
+    public void MixInto(MixerSource source, Span<float> left, Span<float> right, long hostNanoseconds, long cycle) =>
+        ((RedirectedStream)source).MixInto(left, right, cycle);
 }

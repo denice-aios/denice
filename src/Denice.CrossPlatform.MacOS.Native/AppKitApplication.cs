@@ -40,6 +40,11 @@ internal sealed unsafe class AppKitApplication : IAppKitApplication
     /// <inheritdoc />
     public void Start()
     {
+        if (_application != 0)
+        {
+            return;
+        }
+
         IObjectiveCRuntime runtime = ServiceLookup.Get<IObjectiveCRuntime>();
         _ = NativeLibrary.Load(AppKit);
         nint cls = runtime.AllocateClass(runtime.Class("NSApplication"), ClassName);

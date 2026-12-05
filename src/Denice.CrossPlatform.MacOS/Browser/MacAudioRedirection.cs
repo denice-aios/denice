@@ -8,7 +8,7 @@ namespace Denice.CrossPlatform.MacOS.Browser;
 
 /// <summary>
 /// The macOS browser-audio redirection: every Chromium HAL output unit (<see cref="AudioOutputRedirection"/>) and page
-/// speech (<see cref="SpeechRedirection"/>) go into the registered <see cref="BrowserMixer"/>, played by a
+/// speech (<see cref="SpeechRedirection"/>) go into the registered <see cref="MixerCore"/>, played by the registered
 /// <see cref="MacMixerOutput"/>, the default-output unit DENICE opens through its own AudioToolbox imports. The output and
 /// the redirected streams share the registered <see cref="CoreAudioCycle"/>, whose AudioTimeStamp each stream's callback
 /// receives, so playback and recording carry identical audio.

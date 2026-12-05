@@ -13,9 +13,9 @@ namespace Denice.CrossPlatform.MacOS.Browser;
 /// One Chromium output stream the redirection has taken over, with what the mixer needs to pull its samples, as plain
 /// state. Chromium's render callback is kept as its <see cref="AudioRenderCallback"/> and pulled through
 /// <see cref="IAudioToolbox.Render"/> into the stream's pinned channel buffers, so the stream holds no pointers. The mixer
-/// pulls it through a <see cref="RedirectedSourceMaker"/> source made when it first joins.
+/// holds it as its <see cref="MixerSource"/> and pulls it through the registered <see cref="RedirectedStreamSource"/>.
 /// </summary>
-internal sealed class RedirectedStream : IDisposable
+internal sealed class RedirectedStream : MixerSource, IDisposable
 {
     private const int MaximumFrames = 4096;
     private const int MaximumChannels = 8;
@@ -121,8 +121,7 @@ internal sealed class RedirectedStream : IDisposable
     {
         ArgumentNullException.ThrowIfNull(core);
 
-        // The stream keeps one source for its lifetime, made when it first joins, so the mixer finds it again by reference.
-        Claim = core.Register(Claim?.Source ?? ServiceLookup.Get<RedirectedSourceMaker>()(this));
+        Claim = core.Register(this);
         State = StreamState.Registered;
     }
 
@@ -135,11 +134,7 @@ internal sealed class RedirectedStream : IDisposable
     internal void Leave(MixerCore core)
     {
         ArgumentNullException.ThrowIfNull(core);
-        if (Claim is { } claim)
-        {
-            core.Unregister(claim.Source);
-        }
-
+        core.Unregister(this);
         State = StreamState.Unregistered;
     }
 

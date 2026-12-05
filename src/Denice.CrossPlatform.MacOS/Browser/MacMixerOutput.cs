@@ -10,7 +10,8 @@ namespace Denice.CrossPlatform.MacOS.Browser;
 /// <summary>
 /// The macOS mixer output: a default-output HAL unit opened through DENICE's own AudioToolbox imports
 /// (<see cref="IAudioToolbox"/>), which do not go through the CEF framework's redirected entries. Each render cycle
-/// renders the registered browser mixer's core on the registered <see cref="CoreAudioCycle"/>.
+/// renders the registered mixer core on the registered <see cref="CoreAudioCycle"/>. It may start again after it stops;
+/// stopping a started output writes the audio diagnostics report (a normal run's probe writes nothing).
 /// </summary>
 internal sealed class MacMixerOutput : IMixerOutput, IAudioRenderTarget
 {
@@ -40,6 +41,8 @@ internal sealed class MacMixerOutput : IMixerOutput, IAudioRenderTarget
         _ = ServiceLookup.Get<CoreAudioCycle>();
         _ = ServiceLookup.Get<ICoreMedia>();
         _ = ServiceLookup.Get<ICoreAudioProbe>();
+        _ = ServiceLookup.Get<MixerCore>();
+        _ = Interlocked.Exchange(ref _cycles, 0);
         _unit = ServiceLookup.Get<IAudioToolbox>().StartOutputUnit(this, MixerCore.SampleRate);
         MixerOutputStart.WaitForFirstCycle(() => Interlocked.Read(ref _cycles), clock);
     }
@@ -47,8 +50,16 @@ internal sealed class MacMixerOutput : IMixerOutput, IAudioRenderTarget
     /// <inheritdoc />
     public void Stop()
     {
-        _unit?.Dispose();
+        if (_unit is null)
+        {
+            return;
+        }
+
+        _unit.Dispose();
         _unit = null;
+
+        // After CEF shutdown and the unit's last cycle: the diagnostics report covers the whole run.
+        ServiceLookup.Get<ICoreAudioProbe>().Report(ServiceLookup.Get<MixerCore>());
     }
 
     /// <inheritdoc />
@@ -57,8 +68,8 @@ internal sealed class MacMixerOutput : IMixerOutput, IAudioRenderTarget
     /// <inheritdoc />
     void IAudioRenderTarget.Render(AudioRenderTime time, Span<float> left, Span<float> right)
     {
-        // Core Audio's real-time thread: the render is the registered browser mixer's core, the one that started this output.
-        MixerCore render = ServiceLookup.Get<BrowserMixer>().Core;
+        // Core Audio's real-time thread: the render is the registered mixer core, the one that started this output.
+        MixerCore render = ServiceLookup.Get<MixerCore>();
         try
         {
             ServiceLookup.Get<CoreAudioCycle>().Render(render, time, left, right);

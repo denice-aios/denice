@@ -15,8 +15,8 @@ internal interface IAppKitApplication
     bool QuitRequested { get; }
 
     /// <summary>
-    /// Registers the Cocoa application subclass and starts the main application; once per process, on the main thread,
-    /// before any other member reaches the application.
+    /// Registers the Cocoa application subclass and starts the main application, on the main thread, before any other
+    /// member reaches the application. Only the first call does anything: a window that opens again finds it started.
     /// </summary>
     void Start();
 

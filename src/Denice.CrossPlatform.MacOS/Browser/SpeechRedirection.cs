@@ -66,8 +66,8 @@ internal sealed class SpeechRedirection : ISpeechSynthesizerTarget
     /// <summary>Gets the speech counters as text.</summary>
     internal string Report => Describe();
 
-    // The registered browser mixer's core once the hook is installed, got from the lookup at each use.
-    private MixerCore? Mixer => _installed ? ServiceLookup.Get<BrowserMixer>().Core : null;
+    // The registered mixer core once the hook is installed, got from the lookup at each use.
+    private MixerCore? Mixer => _installed ? ServiceLookup.Get<MixerCore>() : null;
 
     /// <inheritdoc />
     public void Speak(nint synthesizer, nint utterance)
@@ -232,7 +232,7 @@ internal sealed class SpeechRedirection : ISpeechSynthesizerTarget
     /// Replaces AVSpeechSynthesizer's speaking methods, once per process, before CefRuntime.Initialize. The speech plays
     /// through the registered browser mixer, whose main-thread tick delivers Chromium's delegate events.
     /// </summary>
-    /// <param name="target">The started mixer core, the registered browser mixer's.</param>
+    /// <param name="target">The started mixer core, the registered one.</param>
     internal void Install(MixerCore target)
     {
         ArgumentNullException.ThrowIfNull(target);
