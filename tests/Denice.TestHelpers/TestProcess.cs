@@ -48,7 +48,7 @@ public sealed class TestProcess : ITestProcess
     public Stream StandardError => _error ?? throw NotRedirected(nameof(TestProcessStart.RedirectError));
 
     /// <summary>Starts a process for a test fixture.</summary>
-    /// <param name="start">The executable, its arguments, the environment it must not see, and which streams are redirected.</param>
+    /// <param name="start">The executable, its arguments, the environment it must not see and the environment it is given, and which streams are redirected.</param>
     /// <returns>The running process.</returns>
     /// <exception cref="System.ComponentModel.Win32Exception">The executable could not be started, for example because it is not installed.</exception>
     public static ITestProcess Start(TestProcessStart start)
@@ -74,6 +74,11 @@ public sealed class TestProcess : ITestProcess
         foreach (string name in start.RemovedEnvironment)
         {
             _ = info.Environment.Remove(name);
+        }
+
+        foreach ((string name, string value) in start.AddedEnvironment)
+        {
+            info.Environment[name] = value;
         }
 
         Process process = Process.Start(info) ?? throw new InvalidOperationException($"{start.Executable} did not start.");
