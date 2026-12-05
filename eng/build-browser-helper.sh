@@ -29,17 +29,14 @@ STAGE="$OUT.tmp.$$"
 rm -rf "$STAGE"; mkdir -p "$STAGE"
 case "$RID" in
   osx-*)
-    HELPERS="$REPO_ROOT/eng/macos/helpers"
-    # The base app's program name, from its place in the protocol (Denice Helper); each variant adds " (<variant>)".
-    BASE="$(basename "$(jq -er '.browser.helper.osx' "$REPO_ROOT/eng/loader-protocol.json")")"
-    while IFS='|' read -r variant id _entitlements; do
-      case "$variant" in '#'*) continue ;; esac
-      name="$BASE${variant:+ ($variant)}"
+    # shellcheck source=eng/macos/helpers/helper-apps.sh
+    source "$REPO_ROOT/eng/macos/helpers/helper-apps.sh"
+    while IFS='|' read -r name id _entitlements; do
       app="$STAGE/$name.app"
       mkdir -p "$app/Contents/MacOS"
       cp "$PROGRAM" "$app/Contents/MacOS/$name"
-      sed -e "s/@NAME@/$name/g" -e "s/@ID@/$id/" "$HELPERS/Info.plist.in" > "$app/Contents/Info.plist"
-    done < "$HELPERS/variants.txt"
+      sed -e "s/@NAME@/$name/g" -e "s/@ID@/$id/" "$REPO_ROOT/eng/macos/helpers/Info.plist.in" > "$app/Contents/Info.plist"
+    done < <(helper_apps)
     ;;
   *) cp "$PROGRAM" "$STAGE/denice-browser-helper$EXE" ;;
 esac

@@ -212,6 +212,7 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/install-pinned-dotnet
       - uses: ./.github/actions/build-patched-cefglue
+      - uses: ./.github/actions/install-pinned-rust
       - name: Build offline win-x64 fixture payload on ordinary runner
         run: |
           New-Item -ItemType Directory -Force fixture-payload, evidence | Out-Null
@@ -521,6 +522,7 @@ jobs:
           github-token: ${{ github.token }}
       - uses: ./.github/actions/install-pinned-dotnet
       - uses: ./.github/actions/build-patched-cefglue
+      - uses: ./.github/actions/install-pinned-rust
       - name: Build offline linux-x64 fixtures with the ordinary CI media closure
         env:
           EXPECTED_FIXTURE_COMMIT: ${{ needs.prepare.outputs.build_sha }}

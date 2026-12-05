@@ -34,16 +34,15 @@ check_binary() {
 check_binary "$CEF"
 check_binary "$SKIA"
 # The browser helper, at the protocol's place (eng/build-browser-helper.sh); on macOS the whole standard helper set.
-HELPER="$(jq -er --arg os "${RID%%-*}" '.browser.helper[$os]' "$(dirname "${BASH_SOURCE[0]}")/loader-protocol.json")"
-check_binary "$HELPER"
 case "$RID" in
   osx-*)
-    while IFS='|' read -r variant _id _entitlements; do
-      case "$variant" in '#'*|'') continue ;; esac
-      name="$(basename "$HELPER") ($variant)"
+    # shellcheck source=eng/macos/helpers/helper-apps.sh
+    source "$(dirname "${BASH_SOURCE[0]}")/macos/helpers/helper-apps.sh"
+    while IFS='|' read -r name _id _entitlements; do
       check_binary "CEF/$name.app/Contents/MacOS/$name"
-    done < "$(dirname "${BASH_SOURCE[0]}")/macos/helpers/variants.txt"
+    done < <(helper_apps)
     ;;
+  *) check_binary "$(jq -er --arg os "${RID%%-*}" '.browser.helper[$os]' "$(dirname "${BASH_SOURCE[0]}")/loader-protocol.json")" ;;
 esac
 while IFS= read -r -d '' binary; do
   [ "$binary" = "$ROOT/$CEF" ] || check_binary "${binary#"$ROOT/"}"
