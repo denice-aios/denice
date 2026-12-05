@@ -489,7 +489,14 @@ jobs:
           DENICE_EXPECT_ARCH: ${{ matrix.arch }}
           TEST_FILTER: ${{ matrix.filter }}
           SOLUTION: ${{ steps.tests.outputs.solution }}
-        run: dotnet test "$SOLUTION" -c Release $AG ${TEST_FILTER:+--filter "$TEST_FILTER"} -l "console;verbosity=detailed" --logger "trx;LogFileName=macos-${{ matrix.rid }}.trx"
+        run: |
+          python3 eng/gpu-sampler.py > gpu-samples.txt &
+          sampler=$!
+          status=0
+          dotnet test "$SOLUTION" -c Release $AG ${TEST_FILTER:+--filter "$TEST_FILTER"} -l "console;verbosity=detailed" --logger "trx;LogFileName=macos-${{ matrix.rid }}.trx" || status=$?
+          kill $sampler
+          cat gpu-samples.txt
+          exit $status
       - name: Save a proof for each test project that ran here
         if: env.TESTS_PROVEN != 'true' && steps.tests.outputs.run == 'true'
         uses: ./.github/actions/ci-test-reuse/save

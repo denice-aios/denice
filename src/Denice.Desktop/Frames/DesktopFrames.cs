@@ -412,6 +412,11 @@ internal sealed class DesktopFrames : IDisposable
     private void KeepGap(TimeSpan at)
     {
         TimeSpan paused = GC.GetTotalPauseDuration();
+        if (_lastRendered is null)
+        {
+            _statistics.Event(at, string.Create(CultureInfo.InvariantCulture, $"first frame at wall clock {ServiceLookup.Get<TimeProvider>().GetUtcNow().ToUnixTimeMilliseconds()} ms"));
+        }
+
         if (_lastRendered is { } last)
         {
             _statistics.Stall(last, at - last, string.Create(CultureInfo.InvariantCulture, $"frames thread: no frame rendered (GC paused {(paused - _pausedAtLastRender).TotalMilliseconds:F0} ms meanwhile)"));
