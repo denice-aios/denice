@@ -42,11 +42,12 @@ internal interface IVideoWriter
     /// <exception cref="IOException">The writer cannot accept the input.</exception>
     AudioInputState AddAudioInput(VideoWriterState writer, int sampleRate, int channels, int bitRate);
 
-    /// <summary>Starts writing with one-second movie fragments and opens the session at time zero.</summary>
+    /// <summary>Starts writing with movie fragments of the given length and opens the session at time zero.</summary>
     /// <param name="writer">The writer.</param>
     /// <param name="fps">The video timescale.</param>
+    /// <param name="fragmentSeconds">The movie fragment interval, in seconds.</param>
     /// <returns>Whether writing started.</returns>
-    bool Start(VideoWriterState writer, int fps);
+    bool Start(VideoWriterState writer, int fps, int fragmentSeconds);
 
     /// <summary>Takes a buffer from the pool, which applies a fixed allocation threshold.</summary>
     /// <param name="writer">The writer.</param>

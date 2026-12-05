@@ -209,6 +209,8 @@ public sealed class AudioTrackTests : IDisposable
 
         public void CaptureAndSubmit(long frameIndex, int fps) => throw new NotSupportedException("The audio track does not write video.");
 
+        public void SubmitHeld(long frameIndex, int fps) => throw new NotSupportedException("The audio track does not write video.");
+
         public void EndVideo() => throw new NotSupportedException("The audio track does not write video.");
 
         public bool FinishWriting() => throw new NotSupportedException("The audio track does not finish the encoder.");

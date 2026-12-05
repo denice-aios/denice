@@ -1,5 +1,6 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using System.Globalization;
 using System.Runtime.InteropServices;
 using Denice.Abstractions.Contracts;
 using Denice.Composition;
@@ -68,20 +69,23 @@ public sealed class RecordingSpecTests : IDisposable
     }
 
     [Fact]
-    public void ALongGapFinalizesWithEachFrameAtItsOwnSlot()
+    public void ALongGapFinalizesWithACopyJustUnderEachFragment()
     {
         using TestLayer layer = Begin(_clock);
         using MacGpuWindow window = Window(layer);
         using CapturedPixels video = CapturedPixels.Fill(layer, 64, 64);
         RecordingPipeline pipeline = RecordingPipeline.Create();
         using var encoder = new MacVideoEncoder();
-        _ = pipeline.Start(Encoder(layer, encoder, Path.Combine(_directory, "long-gap.mp4")), _ => { });
+        string path = Path.Combine(_directory, "long-gap.mp4");
+        _ = pipeline.Start(Encoder(layer, encoder, path), _ => { });
         pipeline.RecordFrame(0);
         pipeline.RecordFrame(600);
         Assert.Equal(2, pipeline.AcceptedFrames);
+        Assert.Equal(10, pipeline.HeldCopies);
         FinishAndReport(pipeline);
         RecordingAssert.NoError(pipeline.RecordingError);
         Assert.Equal(2, pipeline.AcceptedFrames);
+        AssertNoFrameOutlastsAFragment(path);
     }
 
     // GPU: the hardware video encoder (VideoToolbox). Only the osx-arm64 leg runs it until Intel Mac GPU hardware exists.
@@ -91,6 +95,11 @@ public sealed class RecordingSpecTests : IDisposable
     [InlineData(1024, 768, 60, 60, false, 0, 0)]
     [InlineData(1024, 768, 240, 162, true, 0, 0)]
     [InlineData(2048, 1450, 240, 230, false, 72, 65)]
+
+    // A pause just over a second (frame 0 on screen for 62 slots, 1.033 s) and one of five seconds, each followed by frames:
+    // CI run 47570994146 failed AVAssetWriter's append after a 1.1 s frame. Each is now copied before a fragment ends.
+    [InlineData(1024, 768, 180, 180, false, 0, 61)]
+    [InlineData(1024, 768, 420, 420, false, 0, 300)]
     public void NativeEncoderFinalizesVideoAndCapturedPcm(int width, int height, int totalFrames, int audioFrameLimit, bool audioBeforeVideo, int audioStartFrame, int startupSkipFrames)
     {
         // Real time: the hardware encoder is paced and measured on the real clock.
@@ -142,12 +151,13 @@ public sealed class RecordingSpecTests : IDisposable
             Pace(TimeSpan.FromSeconds((frame + 1d) / 60) - clock.GetElapsedTime(started), clock);
         }
 
-        _output.WriteLine($"Submitted {totalFrames} frames; accepted {pipeline.AcceptedFrames}; dropped {pipeline.DroppedFrames}; elapsed {clock.GetElapsedTime(started).TotalMilliseconds:F2} ms at {width}x{height}.");
+        _output.WriteLine($"Submitted {totalFrames} frames; accepted {pipeline.AcceptedFrames}; held copies {pipeline.HeldCopies}; dropped {pipeline.DroppedFrames}; elapsed {clock.GetElapsedTime(started).TotalMilliseconds:F2} ms at {width}x{height}.");
         pipeline.StopIntake();
         FinishAndReport(pipeline);
         RecordingAssert.NoError(pipeline.RecordingError);
 
         InspectFixture(path);
+        AssertNoFrameOutlastsAFragment(path);
     }
 
     // GPU: VideoToolbox's hardware H.264 encoder through AVAssetWriter, fed only captured frames at uneven slots
@@ -234,6 +244,16 @@ public sealed class RecordingSpecTests : IDisposable
         string artifacts = Path.Combine(ServiceLookup.Get<IEnvironment>().GetBaseDirectory(), "TestArtifacts");
         ServiceLookup.Get<IDirectoryWriter>().CreateDirectory(artifacts);
         ServiceLookup.Get<IFileWriter>().Copy(path, Path.Combine(artifacts, Path.GetFileName(path)), overwrite: true);
+    }
+
+    // Every sample but the last lasts at most RecordingPipeline.LongestFrameSlots, one slot under a movie fragment.
+    private void AssertNoFrameOutlastsAFragment(string path)
+    {
+        Mp4VideoTiming timing = Mp4VideoTiming.Read(ServiceLookup.Get<IFileReader>().ReadAllBytes(path));
+        double longest = timing.DurationSeconds.SkipLast(1).DefaultIfEmpty(0).Max();
+        double limit = (double)RecordingPipeline.LongestFrameSlots(FrameClock.DefaultFramesPerSecond) / FrameClock.DefaultFramesPerSecond;
+        _output.WriteLine(string.Create(CultureInfo.InvariantCulture, $"Longest video sample {longest:F3} s; limit {limit:F3} s."));
+        Assert.True(longest <= limit + 0.001, string.Create(CultureInfo.InvariantCulture, $"A video sample lasts {longest:F3} s, longer than {limit:F3} s."));
     }
 
     // Writes whether the recording finalized or failed to the test output.

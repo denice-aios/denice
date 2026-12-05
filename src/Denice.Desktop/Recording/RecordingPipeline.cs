@@ -9,7 +9,9 @@ namespace Denice.Desktop.Recording;
 /// The one recording pipeline every desktop drives, over its OS's <see cref="IVideoEncoder"/>. It holds every recording
 /// rule once: increasing frame times on the run's <see cref="FrameClock"/>; each new frame goes to the encoder at its own
 /// slot's time, and a missed slot or a frame the busy encoder cannot take (dropped and counted) adds no copy: the previous
-/// frame stays on screen longer (variable frame timing, Tim's decision 3B: "I aggree with all the recomendations");
+/// frame stays on screen longer (variable frame timing, Tim's decision 3B: "I aggree with all the recomendations"), but
+/// never longer than one slot under a movie fragment (<see cref="LongestFrameSlots"/>): a frame shown that long is submitted
+/// once more (Tim: "I would argue even before a second (like .9xx or something)");
 /// the audio track's silence, drain and end;
 /// finalization on a worker under one thirty-second timeout, with the encoder released only after the worker returns; an
 /// empty recording is cancelled with one <see cref="NoVideoFrames"/> failure; a failure before the first accepted frame is
@@ -27,6 +29,13 @@ internal sealed partial class RecordingPipeline
     /// <summary>The most drop streaks the drop trace keeps.</summary>
     internal const int MaximumDropTraceLines = 20;
 
+    /// <summary>
+    /// The MP4 movie fragment interval, in seconds: the macOS writer closes a fragment this often (MacVideoEncoder passes it
+    /// to the writer), and one video sample must not outlast it. A frame shown 1.1 s failed AVAssetWriter's append with
+    /// AVFoundationErrorDomain -11800 / OSStatus -16341 (CI run 47570994146).
+    /// </summary>
+    internal const int MovieFragmentSeconds = 1;
+
     /// <summary>The longest wait for the encoder's worker to finalize the MP4.</summary>
     internal static readonly TimeSpan FinalizationTimeout = TimeSpan.FromSeconds(30);
 
@@ -38,6 +47,7 @@ internal sealed partial class RecordingPipeline
     private Action<string>? _showTitle;
     private Thread? _thread;
     private long _lastFrame = -1;
+    private long _lastSlot = -1;
     private long _lastRequestedFrame = -1;
     private bool _accepting;
     private bool _dropping;
@@ -58,6 +68,9 @@ internal sealed partial class RecordingPipeline
     /// <summary>Gets the frames the encoder accepted: every frame that reached the video.</summary>
     internal long AcceptedFrames { get; private set; }
 
+    /// <summary>Gets the copies of a frame shown as long as <see cref="LongestFrameSlots"/>, submitted to keep it within a movie fragment.</summary>
+    internal long HeldCopies { get; private set; }
+
     /// <summary>Gets the frames dropped because the encoder was busy (backpressure).</summary>
     internal long DroppedFrames { get; private set; }
 
@@ -74,6 +87,14 @@ internal sealed partial class RecordingPipeline
     private int Fps => _frames!.FramesPerSecond;
 
     private bool CanRecord => _attached && _accepting && RecordingError is null;
+
+    /// <summary>
+    /// Gets the most slots one video sample may last at a frame rate: one slot under <see cref="MovieFragmentSeconds"/> (59
+    /// at 60 fps, 0.983 s), so no sample spans a whole movie fragment.
+    /// </summary>
+    /// <param name="fps">The frame rate.</param>
+    /// <returns>The slots.</returns>
+    internal static long LongestFrameSlots(int fps) => ((long)MovieFragmentSeconds * fps) - 1;
 
     /// <summary>Creates the desktop's pipeline, with no recording attached.</summary>
     /// <returns>The pipeline.</returns>
@@ -92,6 +113,7 @@ internal sealed partial class RecordingPipeline
         Volatile.Write(ref _audioError, null);
         EncoderName = null;
         AcceptedFrames = 0;
+        HeldCopies = 0;
         DroppedFrames = 0;
         CaptureMilliseconds = 0;
         _dropTrace.Clear();
@@ -128,6 +150,7 @@ internal sealed partial class RecordingPipeline
         _audio = AudioTrack.Create();
         _showTitle = showTitle;
         _lastFrame = -1;
+        _lastSlot = -1;
         _lastRequestedFrame = -1;
         EncoderName = encoder.Name;
         _attached = true;
@@ -316,8 +339,17 @@ internal sealed partial class RecordingPipeline
 
         _audio!.Drain();
 
+        // A frame on screen for LongestFrameSlots is submitted once more at that slot, as often as the gap needs.
+        long longest = LongestFrameSlots(Fps);
+        while (_lastSlot >= 0 && frameIndex - _lastSlot > longest && IsReady(encoder))
+        {
+            _lastSlot += longest;
+            encoder.SubmitHeld(_lastSlot, Fps);
+            HeldCopies++;
+        }
+
         // Backpressure drops this frame and keeps its time gap: the last accepted frame stays on screen through it.
-        if (!IsReady(encoder))
+        if (!IsReady(encoder) || (_lastSlot >= 0 && frameIndex - _lastSlot > longest))
         {
             if (!_dropping && _dropTrace.Count < MaximumDropTraceLines)
             {
@@ -335,12 +367,13 @@ internal sealed partial class RecordingPipeline
         encoder.CaptureAndSubmit(frameIndex, Fps);
         CaptureMilliseconds += ServiceLookup.Get<TimeProvider>().GetElapsedTime(started).TotalMilliseconds;
         _lastFrame = frameIndex;
+        _lastSlot = frameIndex;
         AcceptedFrames++;
     }
 
     // One read-only snapshot of the recording: figures and readiness only, so it changes no submission or wait.
     private string DescribeState(string label, TimeSpan elapsed, IVideoEncoder encoder) =>
-        string.Create(CultureInfo.InvariantCulture, $"{Snapshot(label, elapsed)}: video submitted={_lastRequestedFrame + 1}, accepted={AcceptedFrames}, last accepted frame={_lastFrame} at {(double)_lastFrame / Fps:F3} s, dropped={DroppedFrames}, video ready={encoder.IsReadyForVideo} ({encoder.Readiness}); {_audio!.DescribeState()}");
+        string.Create(CultureInfo.InvariantCulture, $"{Snapshot(label, elapsed)}: video submitted={_lastRequestedFrame + 1}, accepted={AcceptedFrames}, last accepted frame={_lastFrame} at {(double)_lastFrame / Fps:F3} s, held copies={HeldCopies}, dropped={DroppedFrames}, video ready={encoder.IsReadyForVideo} ({encoder.Readiness}); {_audio!.DescribeState()}");
 
     private string WithTimeline(string message) =>
         string.Create(CultureInfo.InvariantCulture, $"{message.TrimEnd('.')}. {_timeline!.Describe()}.");
