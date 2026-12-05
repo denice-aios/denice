@@ -6,6 +6,7 @@ using Denice.Desktop.Audio;
 using Denice.Desktop.Browser;
 using Denice.TestHelpers;
 using Xunit;
+using Xunit.Abstractions;
 using static Denice.CrossPlatform.Tests.MixerHarness;
 
 namespace Denice.CrossPlatform.Tests;
@@ -22,6 +23,7 @@ namespace Denice.CrossPlatform.Tests;
 public sealed partial class DesktopGpuTests
 {
     private const string SoftwareBrowserScenario = "software-browser";
+    private const string SoftwareSecondBrowserScenario = "software-" + SecondBrowserScenario.Name;
 
     /// <summary>Runs the browser scenario in a bounded child of this executable, whose main thread CEF runs on.</summary>
     /// <returns>The fixture run.</returns>
@@ -35,6 +37,29 @@ public sealed partial class DesktopGpuTests
         Assert.Equal(0, exitCode);
     }
 
+    /// <summary>
+    /// A second browser instance with its own request context beside DENICE's own (<see cref="SecondBrowserScenario"/>),
+    /// on the Windows GPU.
+    /// </summary>
+    /// <returns>The fixture run.</returns>
+    [Fact]
+    [Trait("Category", "GpuHardware")]
+    public Task SecondBrowserInstanceRunsInItsOwnRequestContext() => RunBrowserScenarioAsync(_output, SecondBrowserScenario.Name);
+
+    /// <summary>The same with software graphics, for the Windows legs, which have no GPU.</summary>
+    /// <returns>The fixture run.</returns>
+    [Fact]
+    [Trait("Category", "SoftwareGraphics")]
+    public Task SecondBrowserInstanceRunsInItsOwnRequestContextWithSoftwareGraphics() => RunBrowserScenarioAsync(_output, SoftwareSecondBrowserScenario);
+
+    private static async Task RunBrowserScenarioAsync(ITestOutputHelper output, string scenario)
+    {
+        using TestLayer t = TestLookup.Begin(Unfaked.Production);
+        string directory = Path.Combine(ServiceLookup.Get<IEnvironment>().GetBaseDirectory(), "fixture-output", scenario);
+        int exitCode = await FixtureChildProcess.RunAsync(output, scenario, directory, [], static (_, _) => Task.CompletedTask).ConfigureAwait(false);
+        Assert.Equal(0, exitCode);
+    }
+
     /// <summary>Runs only the selected browser fixture, on the OS main thread.</summary>
     private static int Main(string[] args)
     {
@@ -45,6 +70,8 @@ public sealed partial class DesktopGpuTests
         Action<TestLayer, string>? scenario = args.Length != 2 ? null : args[0] switch
         {
             SoftwareBrowserScenario => AssertSoftwareBrowser,
+            SecondBrowserScenario.Name => (layer, output) => AssertSecondBrowser(layer, output, software: false),
+            SoftwareSecondBrowserScenario => (layer, output) => AssertSecondBrowser(layer, output, software: true),
             ScreenSlice.Scenario => AssertScreen,
             DiagnosticsSlice.Scenario => AssertDiagnostics,
             _ => null,
@@ -95,6 +122,17 @@ public sealed partial class DesktopGpuTests
         stage($"accelerated frames {frames.Frames}; tones heard by the mixer {log.Tones().Count}; speech mixed {mixer.SpeechFramesMixed} frames; mixer output cycles {speakers.Cycles}");
         Assert.True(frames.Frames > 0, "CEF on Direct3D 11 with WARP must hand over accelerated frames.");
         BrowserAudioScenario.AssertEndedCleanly(log, mixer);
+    }
+
+    private static void AssertSecondBrowser(TestLayer t, string output, bool software)
+    {
+        if (software)
+        {
+            t.Wrap<IChromiumHost>(host => new SoftwareGraphicsChromiumHost(host, SoftwareGraphicsChromiumHost.D3D11Warp));
+        }
+
+        using var speakers = new FakeMixerOutput();
+        SecondBrowserScenario.RunOnSilentMixer(t, speakers, browser => browser.PumpAndBeginFrame, ServiceLookup.Get<TimeProvider>(), output, FixtureChildProcess.Stage);
     }
 
     /// <summary>Writes the redirection's trace events to the fixture log.</summary>
