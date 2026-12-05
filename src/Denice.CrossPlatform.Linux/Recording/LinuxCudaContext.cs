@@ -2,6 +2,7 @@
 
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
+using Denice.Composition;
 using Denice.CrossPlatform.Linux.Desktop;
 using Denice.CrossPlatform.Linux.Hardware.Recording;
 
@@ -17,7 +18,6 @@ namespace Denice.CrossPlatform.Linux.Recording;
 internal sealed class LinuxCudaContext : IDisposable
 {
     private readonly LinuxGpuContext _graphics;
-    private readonly ICudaDriver _driver;
     private readonly System.Threading.Lock _gate = new();
     private readonly List<Transfer> _pending = [];
     private readonly HashSet<DeviceFrame> _frames = [];
@@ -25,18 +25,14 @@ internal sealed class LinuxCudaContext : IDisposable
     private bool _contextStackFailed;
     private Exception? _releaseFailure;
 
-    private LinuxCudaContext(LinuxGpuContext graphics, ICudaDriver driver, nint context)
+    private LinuxCudaContext(LinuxGpuContext graphics, nint context)
     {
         _graphics = graphics;
-        _driver = driver;
         _context = context;
     }
 
-    /// <summary>Gets the borrowed GstCudaContext supplied to the encoder.</summary>
+    /// <summary>Gets the CUDA context handle, while the context is open.</summary>
     internal nint Context => _context != 0 ? _context : throw new ObjectDisposedException(nameof(LinuxCudaContext));
-
-    /// <summary>Gets the CUDA owner, which also wraps this context's frames for GStreamer and creates its shared context.</summary>
-    internal ICudaDriver Driver => _driver;
 
     /// <summary>Gets the number of retained device allocations.</summary>
     internal int OutstandingFrames
@@ -110,19 +106,18 @@ internal sealed class LinuxCudaContext : IDisposable
                 Pop();
             }
 
-            _driver.Release(_context);
+            ServiceLookup.Get<ICudaDriver>().Release(_context);
             _context = 0;
         }
     }
 
     /// <summary>Selects the CUDA device associated with the current compositor GL context.</summary>
     /// <param name="graphics">The current graphics owner.</param>
-    /// <param name="driver">The CUDA driver.</param>
     /// <returns>The device-matched CUDA context.</returns>
-    internal static LinuxCudaContext Create(LinuxGpuContext graphics, ICudaDriver driver)
+    internal static LinuxCudaContext Create(LinuxGpuContext graphics)
     {
         ArgumentNullException.ThrowIfNull(graphics);
-        ArgumentNullException.ThrowIfNull(driver);
+        ICudaDriver driver = ServiceLookup.Get<ICudaDriver>();
         graphics.MakeCurrent();
         Require(driver.Initialize(), "initialize the CUDA driver");
         (int status, uint count, int device) = driver.GetGlDevices();
@@ -138,7 +133,7 @@ internal sealed class LinuxCudaContext : IDisposable
         }
 
         nint context = driver.NewContext((uint)device);
-        return context != 0 ? new LinuxCudaContext(graphics, driver, context)
+        return context != 0 ? new LinuxCudaContext(graphics, context)
             : throw new NotSupportedException("GStreamer could not create the compositor's CUDA context.");
     }
 
@@ -163,18 +158,18 @@ internal sealed class LinuxCudaContext : IDisposable
             Push();
             try
             {
-                var transfer = new Transfer(_driver, texture);
+                var transfer = new Transfer(texture);
                 _pending.Add(transfer);
                 try
                 {
-                    Require(_driver.RegisterImage(out nint resource, texture.Texture), "register the composition texture");
+                    Require(ServiceLookup.Get<ICudaDriver>().RegisterImage(out nint resource, texture.Texture), "register the composition texture");
                     transfer.Resource = resource;
-                    Require(_driver.Map(resource), "map the composition texture");
+                    Require(ServiceLookup.Get<ICudaDriver>().Map(resource), "map the composition texture");
                     transfer.Mapped = true;
-                    Require(_driver.MappedArray(out nint array, transfer.Resource), "get the mapped texture array");
-                    Require(_driver.Allocate(out ulong device, bytes), "allocate device-only recording storage");
+                    Require(ServiceLookup.Get<ICudaDriver>().MappedArray(out nint array, transfer.Resource), "get the mapped texture array");
+                    Require(ServiceLookup.Get<ICudaDriver>().Allocate(out ulong device, bytes), "allocate device-only recording storage");
                     transfer.Device = device;
-                    Require(_driver.CopyArrayToDevice(array, transfer.Device, pitch, (nuint)height), "copy the texture into CUDA storage");
+                    Require(ServiceLookup.Get<ICudaDriver>().CopyArrayToDevice(array, transfer.Device, pitch, (nuint)height), "copy the texture into CUDA storage");
                     transfer.ReleaseSource();
                     var frame = new DeviceFrame(this, transfer.Device, width, height);
                     transfer.Device = 0;
@@ -213,7 +208,7 @@ internal sealed class LinuxCudaContext : IDisposable
             throw new InvalidOperationException("CUDA context-stack failure retains native resources until process teardown.");
         }
 
-        if (!_driver.Push(Context))
+        if (!ServiceLookup.Get<ICudaDriver>().Push(Context))
         {
             throw new InvalidOperationException("GStreamer could not activate the recording CUDA context.");
         }
@@ -221,8 +216,8 @@ internal sealed class LinuxCudaContext : IDisposable
 
     private void Pop()
     {
-        nint expected = _driver.Handle(Context);
-        nint popped = _driver.Pop();
+        nint expected = ServiceLookup.Get<ICudaDriver>().Handle(Context);
+        nint popped = ServiceLookup.Get<ICudaDriver>().Pop();
         if (popped == 0 || popped != expected)
         {
             _contextStackFailed = true;
@@ -237,8 +232,8 @@ internal sealed class LinuxCudaContext : IDisposable
             Push();
             try
             {
-                Require(_driver.Synchronize(), "complete device-frame consumers");
-                Require(_driver.Free(frame.Pointer), "release device recording storage");
+                Require(ServiceLookup.Get<ICudaDriver>().Synchronize(), "complete device-frame consumers");
+                Require(ServiceLookup.Get<ICudaDriver>().Free(frame.Pointer), "release device recording storage");
                 frame.Pointer = 0;
                 _ = _frames.Remove(frame);
             }
@@ -256,7 +251,7 @@ internal sealed class LinuxCudaContext : IDisposable
     /// </summary>
     [SuppressMessage("Design", "CA2216", Justification = "The recording owner releases device frames after native consumers complete.")]
     [SuppressMessage("Usage", "CA2213", Justification = "The frame borrows its owning context, which tracks the outstanding frame count.")]
-    internal sealed class DeviceFrame : ICudaFrame, IDisposable
+    internal sealed class DeviceFrame : CudaFrame, IDisposable
     {
         private readonly LinuxCudaContext _owner;
         private int _nativeReferences;
@@ -268,24 +263,13 @@ internal sealed class LinuxCudaContext : IDisposable
         /// <param name="width">The pixel width.</param>
         /// <param name="height">The pixel height.</param>
         internal DeviceFrame(LinuxCudaContext owner, ulong pointer, int width, int height)
+            : base(pointer, width, height)
         {
             _owner = owner;
-            Pointer = pointer;
-            Width = width;
-            Height = height;
         }
 
         /// <inheritdoc />
-        public nint Context => _owner.Context;
-
-        /// <inheritdoc />
-        public ulong Pointer { get; internal set; }
-
-        /// <inheritdoc />
-        public int Width { get; }
-
-        /// <inheritdoc />
-        public int Height { get; }
+        internal override nint Context => _owner.Context;
 
         /// <summary>Gets or sets the first recording slot the frame was pushed for, or -1 before it is pushed.</summary>
         internal long FirstSlot { get; set; } = -1;
@@ -327,7 +311,7 @@ internal sealed class LinuxCudaContext : IDisposable
         }
 
         /// <inheritdoc />
-        public void BeginNativeOwnership()
+        internal override void BeginNativeOwnership()
         {
             lock (_owner._gate)
             {
@@ -337,7 +321,7 @@ internal sealed class LinuxCudaContext : IDisposable
         }
 
         /// <inheritdoc />
-        public void CancelNativeOwnership()
+        internal override void CancelNativeOwnership()
         {
             lock (_owner._gate)
             {
@@ -346,7 +330,7 @@ internal sealed class LinuxCudaContext : IDisposable
         }
 
         /// <inheritdoc />
-        public void ReleaseNativeOwnership()
+        internal override void ReleaseNativeOwnership()
         {
             lock (_owner._gate)
             {
@@ -359,7 +343,7 @@ internal sealed class LinuxCudaContext : IDisposable
         }
 
         /// <inheritdoc />
-        public void RecordReleaseFailure(Exception error)
+        internal override void RecordReleaseFailure(Exception error)
         {
             lock (_owner._gate)
             {
@@ -369,7 +353,7 @@ internal sealed class LinuxCudaContext : IDisposable
     }
 
     [SuppressMessage("Design", "CA2216", Justification = "The context retains failed transactions and explicitly drains them before teardown.")]
-    private sealed class Transfer(ICudaDriver driver, LinuxOwnedTexture texture) : IDisposable
+    private sealed class Transfer(LinuxOwnedTexture texture) : IDisposable
     {
         private readonly IDisposable _lease = texture.Retain();
 
@@ -384,7 +368,7 @@ internal sealed class LinuxCudaContext : IDisposable
             ReleaseSource();
             if (Device != 0)
             {
-                Require(driver.Free(Device), "release incomplete device recording storage");
+                Require(ServiceLookup.Get<ICudaDriver>().Free(Device), "release incomplete device recording storage");
                 Device = 0;
             }
         }
@@ -393,6 +377,7 @@ internal sealed class LinuxCudaContext : IDisposable
         {
             if (Resource != 0)
             {
+                ICudaDriver driver = ServiceLookup.Get<ICudaDriver>();
                 Require(driver.Synchronize(), "complete texture transfer");
                 if (Mapped)
                 {

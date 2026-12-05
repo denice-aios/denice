@@ -1,6 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System.Runtime.InteropServices;
+using Denice.Composition;
 using Denice.CrossPlatform.Linux.Native;
 using Denice.Desktop.Audio;
 
@@ -11,7 +12,7 @@ namespace Denice.CrossPlatform.Linux.Browser;
 /// never reaches libasound; Chromium's interleaved writes are converted to 48 kHz stereo float and queued for the mixer,
 /// and the handle reports free space and delay from that queue, as a device of the requested buffer size would.
 /// </summary>
-internal sealed class AlsaPlaybackStream : IRedirectedSource, IDisposable
+internal sealed class AlsaPlaybackStream : RedirectedStream, IDisposable
 {
     /// <summary>SND_PCM_STATE_SETUP.</summary>
     internal const int Setup = 1;
@@ -32,19 +33,16 @@ internal sealed class AlsaPlaybackStream : IRedirectedSource, IDisposable
     internal const int PeriodFrames = 240;
 
     private readonly RedirectedRing _ring = new(MixerCore.SampleRate * 2);
-    private readonly IAlsaRedirectionHost _host;
     private LinearResampler? _leftResampler;
     private LinearResampler? _rightResampler;
     private volatile int _state = Setup;
 
     /// <summary>Initializes a new instance of the <see cref="AlsaPlaybackStream"/> class.</summary>
-    /// <param name="host">The ALSA owner, which allocates the handle.</param>
     /// <param name="device">The device name Chromium opened.</param>
-    internal AlsaPlaybackStream(IAlsaRedirectionHost host, string device)
+    internal AlsaPlaybackStream(string device)
     {
-        _host = host ?? throw new ArgumentNullException(nameof(host));
         Device = device;
-        Handle = host.NewHandle();
+        Handle = ServiceLookup.Get<IAlsaRedirectionHost>().NewHandle();
     }
 
     /// <summary>Gets the token Chromium holds as its snd_pcm_t*.</summary>
@@ -88,16 +86,16 @@ internal sealed class AlsaPlaybackStream : IRedirectedSource, IDisposable
     internal long Delay => PcmMath.Delay(_ring.Pending, PeriodFrames);
 
     /// <inheritdoc />
-    public void MixInto(Span<float> left, Span<float> right, long hostNanoseconds, long cycle)
+    public void Dispose() => ServiceLookup.Get<IAlsaRedirectionHost>().FreeHandle(Handle);
+
+    /// <inheritdoc />
+    internal override void MixInto(Span<float> left, Span<float> right, long hostNanoseconds, long cycle)
     {
         if (_state == Running)
         {
             _ = _ring.MixInto(left, right);
         }
     }
-
-    /// <inheritdoc />
-    public void Dispose() => _host.FreeHandle(Handle);
 
     /// <summary>Applies snd_pcm_set_params; only interleaved 16-bit or float is accepted.</summary>
     /// <param name="format">The SND_PCM_FORMAT_*.</param>

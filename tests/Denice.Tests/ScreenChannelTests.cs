@@ -6,6 +6,7 @@ using Denice.Abstractions.Contracts;
 using Denice.Engine;
 using Denice.Engine.Diagnostics;
 using Denice.Engine.Messages;
+using Denice.TestHelpers;
 using FluentAssertions;
 using Microsoft.Extensions.Time.Testing;
 using Xunit;
@@ -40,9 +41,10 @@ public sealed partial class ScreenChannelTests
     [Fact]
     public async Task TheWelcomeComesFirstWithTheProtocolAndEverySchema()
     {
+        using TestLayer t = TestLookup.Begin(Unfaked.Production).Use<TimeProvider>(new FakeTimeProvider());
         ScreenChannel channel = Channel();
         var screen = new MemoryConnection();
-        Task run = channel.Endpoint.RunAsync(screen.Connection, CancellationToken.None);
+        Task run = channel.Endpoint().Run(screen.Connection, CancellationToken.None);
 
         JsonObject welcome = await screen.NextAsync();
         ((int)welcome["v"]!).Should().Be(ScreenProtocol.Version);
@@ -67,6 +69,7 @@ public sealed partial class ScreenChannelTests
     [Fact]
     public async Task RetainedEventsReachALaterScreenInFirstPublishedOrderWithTheirLastBody()
     {
+        using TestLayer t = TestLookup.Begin(Unfaked.Production).Use<TimeProvider>(new FakeTimeProvider());
         ScreenChannel channel = Channel();
         channel.Publish(DiagnosticsMessages.Run, Run(StepState.Waiting));
         channel.Publish(Ping, Empty.Value);
@@ -74,7 +77,7 @@ public sealed partial class ScreenChannelTests
         channel.Publish(DiagnosticsMessages.Run, Run(StepState.Running));
 
         var screen = new MemoryConnection();
-        Task run = channel.Endpoint.RunAsync(screen.Connection, CancellationToken.None);
+        Task run = channel.Endpoint().Run(screen.Connection, CancellationToken.None);
         ((string?)(await screen.NextAsync())["kind"]).Should().Be("welcome");
         JsonObject first = await screen.NextAsync();
         ((string?)first["name"]).Should().Be("diagnostics.run");
@@ -91,12 +94,13 @@ public sealed partial class ScreenChannelTests
     [Fact]
     public async Task ARequestWaitsForAScreenAndCompletesWithItsReply()
     {
+        using TestLayer t = TestLookup.Begin(Unfaked.Production).Use<TimeProvider>(new FakeTimeProvider());
         ScreenChannel channel = Channel();
         Task<ShowCard> asking = channel.RequestAsync(Echo, new ShowCard(DiagnosticsCard.Cpu), CancellationToken.None);
         asking.IsCompleted.Should().BeFalse();
 
         var screen = new MemoryConnection();
-        Task run = channel.Endpoint.RunAsync(screen.Connection, CancellationToken.None);
+        Task run = channel.Endpoint().Run(screen.Connection, CancellationToken.None);
         _ = await screen.NextAsync();
         JsonObject request = await screen.NextAsync();
         ((string?)request["kind"]).Should().Be("request");
@@ -111,9 +115,10 @@ public sealed partial class ScreenChannelTests
     [Fact]
     public async Task AnErrorAnswerFailsTheRequestWithItsCodeAndABadReplyFailsItAsABadBody()
     {
+        using TestLayer t = TestLookup.Begin(Unfaked.Production).Use<TimeProvider>(new FakeTimeProvider());
         ScreenChannel channel = Channel();
         var screen = new MemoryConnection();
-        Task run = channel.Endpoint.RunAsync(screen.Connection, CancellationToken.None);
+        Task run = channel.Endpoint().Run(screen.Connection, CancellationToken.None);
         _ = await screen.NextAsync();
 
         Task<Empty> refused = channel.RequestAsync(DiagnosticsMessages.Open, Empty.Value, CancellationToken.None);
@@ -131,9 +136,10 @@ public sealed partial class ScreenChannelTests
     [Fact]
     public async Task ADisconnectFailsAWaitingRequestAndACancelledOneStopsWaiting()
     {
+        using TestLayer t = TestLookup.Begin(Unfaked.Production).Use<TimeProvider>(new FakeTimeProvider());
         ScreenChannel channel = Channel();
         var screen = new MemoryConnection();
-        Task run = channel.Endpoint.RunAsync(screen.Connection, CancellationToken.None);
+        Task run = channel.Endpoint().Run(screen.Connection, CancellationToken.None);
         _ = await screen.NextAsync();
 
         using var cancel = new CancellationTokenSource();
@@ -172,11 +178,12 @@ public sealed partial class ScreenChannelTests
     [InlineData("""{"v":1,"kind":"response","id":11,"body":{}}""", MessageFaults.UnknownRequest, null)]
     public async Task AnEnvelopeThatCannotBeHandledIsRefusedWithItsCodeAndNoted(string text, string code, long? id)
     {
+        using TestLayer t = TestLookup.Begin(Unfaked.Production).Use<TimeProvider>(new FakeTimeProvider());
         ScreenChannel channel = Channel();
         using IDisposable answering = channel.Handle(Ask, (_, _) => Task.FromResult(Empty.Value));
         using IDisposable hearing = channel.On(Tell, _ => { });
         var screen = new MemoryConnection();
-        Task run = channel.Endpoint.RunAsync(screen.Connection, CancellationToken.None);
+        Task run = channel.Endpoint().Run(screen.Connection, CancellationToken.None);
         _ = await screen.NextAsync();
 
         screen.Send(text);
@@ -195,12 +202,13 @@ public sealed partial class ScreenChannelTests
     [Fact]
     public async Task TheScreensRequestsAreAnsweredOrRefusedByTheirHandlerAndItsEventsReachTheirListener()
     {
+        using TestLayer t = TestLookup.Begin(Unfaked.Production).Use<TimeProvider>(new FakeTimeProvider());
         ScreenChannel channel = Channel();
         List<DiagnosticsCard> heard = [];
         using IDisposable hearing = channel.On(Tell, body => heard.Add(body.Card));
         using IDisposable answering = channel.Handle(Ask, (body, _) => body.Card == DiagnosticsCard.Os ? Task.FromResult(Empty.Value) : throw new MessageException("only the OS card"));
         var screen = new MemoryConnection();
-        Task run = channel.Endpoint.RunAsync(screen.Connection, CancellationToken.None);
+        Task run = channel.Endpoint().Run(screen.Connection, CancellationToken.None);
         _ = await screen.NextAsync();
 
         screen.Send("""{"v":1,"kind":"event","name":"test.tell","body":{"card":"cpu"}}""");
@@ -219,6 +227,7 @@ public sealed partial class ScreenChannelTests
     [Fact]
     public async Task AScreenRequestsHandlerCanAskTheSameScreenWhileItsLaterEnvelopesAreHandled()
     {
+        using TestLayer t = TestLookup.Begin(Unfaked.Production).Use<TimeProvider>(new FakeTimeProvider());
         ScreenChannel channel = Channel();
         List<DiagnosticsCard> heard = [];
         DiagnosticsCard? echoed = null;
@@ -229,7 +238,7 @@ public sealed partial class ScreenChannelTests
             return Empty.Value;
         });
         var screen = new MemoryConnection();
-        Task run = channel.Endpoint.RunAsync(screen.Connection, CancellationToken.None);
+        Task run = channel.Endpoint().Run(screen.Connection, CancellationToken.None);
         _ = await screen.NextAsync();
 
         screen.Send("""{"v":1,"kind":"request","id":1,"name":"test.ask","body":{"card":"os"}}""");
@@ -250,6 +259,7 @@ public sealed partial class ScreenChannelTests
     [Fact]
     public async Task AHandlerStillAnsweringWhenTheScreenDisconnectsIsCancelledAndAnswersNothing()
     {
+        using TestLayer t = TestLookup.Begin(Unfaked.Production).Use<TimeProvider>(new FakeTimeProvider());
         ScreenChannel channel = Channel();
         var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         bool cancelled = false;
@@ -269,7 +279,7 @@ public sealed partial class ScreenChannelTests
             return Empty.Value;
         });
         var screen = new MemoryConnection();
-        Task run = channel.Endpoint.RunAsync(screen.Connection, CancellationToken.None);
+        Task run = channel.Endpoint().Run(screen.Connection, CancellationToken.None);
         _ = await screen.NextAsync();
 
         screen.Send("""{"v":1,"kind":"request","id":1,"name":"test.ask","body":{"card":"os"}}""");
@@ -282,9 +292,10 @@ public sealed partial class ScreenChannelTests
     [Fact]
     public async Task AScreenErrorWithNoWaitingRequestIsNoted()
     {
+        using TestLayer t = TestLookup.Begin(Unfaked.Production).Use<TimeProvider>(new FakeTimeProvider());
         ScreenChannel channel = Channel();
         var screen = new MemoryConnection();
-        Task run = channel.Endpoint.RunAsync(screen.Connection, CancellationToken.None);
+        Task run = channel.Endpoint().Run(screen.Connection, CancellationToken.None);
         _ = await screen.NextAsync();
         screen.Send("""{"v":1,"kind":"error","error":{"code":"bad-body","message":"diagnostics.run.steps is missing"}}""");
         screen.Close();
@@ -295,6 +306,7 @@ public sealed partial class ScreenChannelTests
     [Fact]
     public async Task TheApiRefusesMessagesFromTheOtherSideOrOutsideTheCatalogueAndASecondHandler()
     {
+        using TestLayer t = TestLookup.Begin(Unfaked.Production).Use<TimeProvider>(new FakeTimeProvider());
         ScreenChannel channel = Channel();
         channel.Invoking(c => c.Publish(Tell, new ShowCard(DiagnosticsCard.Os))).Should().Throw<ArgumentException>();
         channel.Invoking(c => c.On(Ping, _ => { })).Should().Throw<ArgumentException>();
@@ -308,12 +320,13 @@ public sealed partial class ScreenChannelTests
     [Fact]
     public void TheEndpointIsTheScreensOnlyForTheApplicationPageWithTheToken()
     {
-        ScreenChannel channel = ScreenChannel.Create(new FakeTimeProvider(), Token, null);
-        channel.Endpoint.Name.Should().Be("screen");
-        channel.Endpoint.Token.Should().Be(Token);
-        channel.Endpoint.AllowedOrigins.Should().BeEmpty();
-        channel.Endpoint.AllowsApplicationPage.Should().BeTrue();
-        new Action(() => ScreenChannel.Create(new FakeTimeProvider(), string.Empty, null)).Should().Throw<ArgumentException>();
+        using TestLayer t = TestLookup.Begin(Unfaked.Production).Use<TimeProvider>(new FakeTimeProvider());
+        ScreenChannel channel = ScreenChannel.Create(Token, null);
+        channel.Endpoint().Name.Should().Be("screen");
+        channel.Endpoint().Token.Should().Be(Token);
+        channel.Endpoint().AllowedOrigins.Should().BeEmpty();
+        channel.Endpoint().AllowsApplicationPage.Should().BeTrue();
+        new Action(() => ScreenChannel.Create(string.Empty, null)).Should().Throw<ArgumentException>();
     }
 
     [Fact]
@@ -425,5 +438,5 @@ public sealed partial class ScreenChannelTests
         await run.ConfigureAwait(false);
     }
 
-    private ScreenChannel Channel() => ScreenChannel.Create(Catalogue, new FakeTimeProvider(), Token, _notes.Add);
+    private ScreenChannel Channel() => ScreenChannel.Create(Catalogue, Token, _notes.Add);
 }

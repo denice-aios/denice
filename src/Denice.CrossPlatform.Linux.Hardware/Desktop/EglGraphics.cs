@@ -9,8 +9,8 @@ namespace Denice.CrossPlatform.Linux.Hardware.Desktop;
 /// <summary>
 /// The owned <see cref="IEglGraphics"/> adapter and the native owner of libEGL and libGLESv2: the single owner of the EGL
 /// display, configuration, context and window surface, the GLES functions (resolved through eglGetProcAddress and called
-/// as managed delegates, so no unsafe code), the EGL DMA-BUF image import entry points, and the Skia GL context. Each member is one thin native step; the decisions belong to the desktop that holds the interface. It is
-/// <c>internal</c> with a <c>private</c> constructor and handed out only as its interface.
+/// as managed delegates, so no unsafe code), the EGL DMA-BUF image import entry points, and the Skia GL context. Each member is one thin native step; the decisions belong to the desktop that gets the interface. It is
+/// made only in this assembly's <see cref="Registration.Register"/> and handed out by the lookup as its interface.
 /// </summary>
 internal sealed partial class EglGraphics : IEglGraphics
 {
@@ -33,8 +33,9 @@ internal sealed partial class EglGraphics : IEglGraphics
     private DestroyImageFunction? _destroyImage;
     private ImageTargetFunction? _imageTarget;
 
-    // Private constructor (Wall 1): only this class's own factory constructs it.
-    private EglGraphics()
+    /// <summary>Initializes a new instance of the <see cref="EglGraphics"/> class with no native resources yet; the desktop
+    /// drives each native step. Made only in <see cref="Registration.Register"/>.</summary>
+    internal EglGraphics()
     {
     }
 
@@ -211,7 +212,44 @@ internal sealed partial class EglGraphics : IEglGraphics
         Checked(SKSurface.Create(Skia, false, new SKImageInfo(width, height, SKColorType.Rgba8888, SKAlphaType.Premul)));
 
     /// <inheritdoc />
-    public IGpuTexture CreateTexture(int width, int height) => GpuTexture.Allocate(Gles, Skia, width, height);
+    public GpuTexture CreateTexture(int width, int height)
+    {
+        uint name = Generate();
+        Gles.TextureStorage(Texture2D, 1, Rgba8, width, height);
+        return new GpuTexture(name, width, height);
+    }
+
+    /// <inheritdoc />
+    public bool WrapOwnedTexture(GpuTexture texture)
+    {
+        ArgumentNullException.ThrowIfNull(texture);
+        texture.Backend = new GRBackendTexture(texture.Width, texture.Height, false, new GRGlTextureInfo(Texture2D, texture.Name, Rgba8));
+        SKSurface surface = SKSurface.Create(Skia, texture.Backend, GRSurfaceOrigin.TopLeft, SKColorType.Rgba8888);
+        if (surface.Handle == 0)
+        {
+            surface.Dispose();
+            return false;
+        }
+
+        texture.Surface = surface;
+        return true;
+    }
+
+    /// <inheritdoc />
+    public void DeleteOwnedTexture(GpuTexture texture)
+    {
+        ArgumentNullException.ThrowIfNull(texture);
+        texture.Surface?.Dispose();
+        texture.Backend?.Dispose();
+        texture.Surface = null;
+        texture.Backend = null;
+        if (texture.Name != 0)
+        {
+            uint name = texture.Name;
+            Gles.DeleteTextures(1, in name);
+            texture.Name = 0;
+        }
+    }
 
     /// <inheritdoc />
     public void BindImageImport()
@@ -240,7 +278,7 @@ internal sealed partial class EglGraphics : IEglGraphics
     public uint TextureFromImage(nint image)
     {
         ImageTargetFunction imageTarget = _imageTarget ?? throw ImageImportUnbound();
-        uint texture = GpuTexture.Generate(Gles);
+        uint texture = Generate();
         imageTarget(Texture2D, image);
         return texture;
     }
@@ -257,7 +295,7 @@ internal sealed partial class EglGraphics : IEglGraphics
     }
 
     /// <inheritdoc />
-    public void Dispose()
+    public void ReleaseSkia()
     {
         _skia?.Dispose();
         _gl?.Dispose();
@@ -272,10 +310,6 @@ internal sealed partial class EglGraphics : IEglGraphics
     /// <returns>Whether EGL 1.5 or either get-all-proc-addresses extension holds.</returns>
     internal static bool GuaranteesAllProcAddresses(string clientVersion, string clientExtensions, string displayExtensions) =>
         AtLeast15(clientVersion) || HasExtension(clientExtensions, ClientExtension) || HasExtension(displayExtensions, DisplayExtension);
-
-    /// <summary>Creates the adapter with no native resources yet; the owner drives each native step.</summary>
-    /// <returns>The adapter, as its interface.</returns>
-    internal static IEglGraphics Create() => new EglGraphics();
 
     private static bool AtLeast15(string version)
     {
@@ -313,4 +347,16 @@ internal sealed partial class EglGraphics : IEglGraphics
 
     private static InvalidOperationException ImageImportUnbound() =>
         new("The EGL DMA-BUF image import was used before its entry points were bound.");
+
+    // Generates one texture with linear filtering and edge clamping, bound to GL_TEXTURE_2D; zero when GLES generated none.
+    private uint Generate()
+    {
+        Gles.GenTextures(1, out uint texture);
+        Gles.BindTexture(Texture2D, texture);
+        Gles.TexParameter(Texture2D, 0x2801, 0x2601);
+        Gles.TexParameter(Texture2D, 0x2800, 0x2601);
+        Gles.TexParameter(Texture2D, 0x2802, 0x812F);
+        Gles.TexParameter(Texture2D, 0x2803, 0x812F);
+        return texture;
+    }
 }

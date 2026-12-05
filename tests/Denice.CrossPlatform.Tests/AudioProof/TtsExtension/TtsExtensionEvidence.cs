@@ -3,6 +3,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Denice.Abstractions.Contracts;
+using Denice.Composition;
 
 namespace Denice.CrossPlatform.Tests;
 
@@ -22,25 +23,23 @@ internal static class TtsExtensionEvidence
     private static readonly JsonSerializerOptions Indented = new() { WriteIndented = true };
 
     /// <summary>Evaluates the run and writes both files.</summary>
-    /// <param name="services">The system services whose filesystem receives the files.</param>
     /// <param name="directory">The evidence directory; created if missing.</param>
     /// <param name="run">What the run recorded.</param>
     /// <param name="facts">The run's own facts, kept under "run".</param>
     /// <returns>The verdict report that was written.</returns>
-    internal static JsonObject Write(ISystemServices services, string directory, TtsExtensionVerdicts.Run run, JsonObject facts)
+    internal static JsonObject Write(string directory, TtsExtensionVerdicts.Run run, JsonObject facts)
     {
-        ArgumentNullException.ThrowIfNull(services);
         ArgumentNullException.ThrowIfNull(run);
-        services.FileSystem.GetDirectoryWriter().CreateDirectory(directory);
+        ServiceLookup.Get<IDirectoryWriter>().CreateDirectory(directory);
         var relayed = new JsonObject
         {
             ["journal"] = run.Journal.DeepClone(),
             ["dispatches"] = new JsonArray([.. run.Dispatches.Select(dispatch => Describe(dispatch))]),
         };
-        services.FileSystem.GetFileWriter().WriteAllText(Path.Combine(directory, RelayFile), relayed.ToJsonString(Indented));
+        ServiceLookup.Get<IFileWriter>().WriteAllText(Path.Combine(directory, RelayFile), relayed.ToJsonString(Indented));
         JsonObject report = TtsExtensionVerdicts.Evaluate(run);
         report["run"] = facts;
-        services.FileSystem.GetFileWriter().WriteAllText(Path.Combine(directory, VerdictFile), report.ToJsonString(Indented));
+        ServiceLookup.Get<IFileWriter>().WriteAllText(Path.Combine(directory, VerdictFile), report.ToJsonString(Indented));
         return report;
     }
 

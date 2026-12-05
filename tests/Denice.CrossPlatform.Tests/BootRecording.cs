@@ -5,7 +5,6 @@ using System.Text.RegularExpressions;
 using Denice.Desktop.Audio;
 using Denice.Desktop.Frames;
 using Denice.Desktop.Recording;
-using Microsoft.Extensions.Time.Testing;
 using SkiaSharp;
 using Xunit;
 
@@ -74,9 +73,8 @@ internal static class BootRecording
         log(string.Create(CultureInfo.InvariantCulture, $"Boot show ready at {ready:F3} s of the frame clock (the start's timeline allows {earliestReady:F3} s at the earliest); jitter at {jitter:F3} s."));
         Assert.True(ready >= earliestReady - TimelineSlack, string.Create(CultureInfo.InvariantCulture, $"Ready reached the boot show at {ready:F3} s of the frame clock, before the start's timeline wrote it ({earliestReady:F3} s after its first frame)."));
 
-        // The statistics round to the millisecond: the show's rule from the latest ready they allow is the latest jitter. The
-        // planned show is never advanced, so its sound and timeline are never used.
-        BootShow planned = BootShow.Create(static _ => { }, QuietStartup.Create(new FakeTimeProvider()));
+        // The statistics round to the millisecond: the show's rule from the latest ready they allow is the latest jitter.
+        BootShow planned = BootShow.Create();
         planned.Ready(ready + RoundedSlack);
         Assert.True(jitter >= ready + HostSound.Inviting.LeadSeconds - TimelineSlack && jitter <= planned.JitterAt + RoundedSlack, string.Create(CultureInfo.InvariantCulture, $"The jitter at {jitter:F3} s is not the first return to the mark that leaves the sound its lead after ready at {ready:F3} s (the show's rule: {planned.JitterAt:F3} s)."));
         return jitter;

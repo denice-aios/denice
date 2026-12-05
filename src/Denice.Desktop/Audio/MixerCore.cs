@@ -1,6 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using Denice.Abstractions.Contracts;
+using Denice.Composition;
 using Denice.CrossPlatform.Failures;
 using Denice.Desktop.Browser;
 
@@ -27,7 +28,6 @@ internal sealed class MixerCore : IMixerRender
     private readonly float[] _drainLeft = new float[MaximumCycleFrames];
     private readonly float[] _drainRight = new float[MaximumCycleFrames];
     private readonly float[] _drainPlanar = new float[MaximumCycleFrames * OutputChannels];
-    private TimeProvider? _clock;
     private MixerClaim[] _claims = [];
     private long _cycles;
     private bool _sinkStarted;
@@ -36,8 +36,16 @@ internal sealed class MixerCore : IMixerRender
     private long _silentThrough;
     private long _silenceReported;
 
+    /// <summary>
+    /// Initializes a new instance of the <see cref="MixerCore"/> class: the process's one mixer, made only in the assembly's
+    /// Register method.
+    /// </summary>
+    internal MixerCore()
+    {
+    }
+
     /// <inheritdoc />
-    public ICallbackFailures Failures { get; } = CallbackFailures.Create();
+    public CallbackFailures Failures { get; } = new();
 
     /// <summary>Gets the number of completed render cycles.</summary>
     internal long Cycles => Interlocked.Read(ref _cycles);
@@ -84,9 +92,13 @@ internal sealed class MixerCore : IMixerRender
             Span<float> mixLeft = left[..count];
             Span<float> mixRight = right[..count];
             MixerClaim[] claims = Volatile.Read(ref _claims);
-            foreach (MixerClaim claim in claims)
+            if (claims.Length > 0)
             {
-                MixSource(claim, mixLeft, mixRight, hostNanoseconds, cycle);
+                IRedirectedSource mixing = ServiceLookup.Get<IRedirectedSource>();
+                foreach (MixerClaim claim in claims)
+                {
+                    MixSource(mixing, claim, mixLeft, mixRight, hostNanoseconds, cycle);
+                }
             }
 
             int speech = _speech.MixInto(mixLeft, mixRight);
@@ -116,14 +128,10 @@ internal sealed class MixerCore : IMixerRender
         }
     }
 
-    /// <summary>Sets the injected clock that bounds the mixer's waits.</summary>
-    /// <param name="clock">The clock.</param>
-    internal void UseClock(TimeProvider clock) => _clock = clock;
-
     /// <summary>Adds a source to the snapshot the render thread reads; registering a registered source changes nothing.</summary>
     /// <param name="source">The source.</param>
     /// <returns>The source's registration.</returns>
-    internal MixerClaim Register(IRedirectedSource source)
+    internal MixerClaim Register(MixerSource source)
     {
         ArgumentNullException.ThrowIfNull(source);
         lock (_gate)
@@ -147,7 +155,7 @@ internal sealed class MixerCore : IMixerRender
     /// continues.
     /// </summary>
     /// <param name="source">The source.</param>
-    internal void Unregister(IRedirectedSource source)
+    internal void Unregister(MixerSource source)
     {
         ArgumentNullException.ThrowIfNull(source);
         MixerClaim? removed;
@@ -229,7 +237,7 @@ internal sealed class MixerCore : IMixerRender
         MainThreadTick?.Invoke();
     }
 
-    private static void MixSource(MixerClaim claim, Span<float> left, Span<float> right, long hostNanoseconds, long cycle)
+    private static void MixSource(IRedirectedSource mixing, MixerClaim claim, Span<float> left, Span<float> right, long hostNanoseconds, long cycle)
     {
         if (!claim.TryEnter())
         {
@@ -239,7 +247,7 @@ internal sealed class MixerCore : IMixerRender
 
         try
         {
-            claim.Source.MixInto(left, right, hostNanoseconds, cycle);
+            mixing.MixInto(claim.Source, left, right, hostNanoseconds, cycle);
         }
         finally
         {
@@ -249,17 +257,11 @@ internal sealed class MixerCore : IMixerRender
 
     private void WaitWhileInCallback(MixerClaim claim)
     {
-        long started = _clock?.GetTimestamp() ?? 0;
+        TimeProvider clock = ServiceLookup.Get<TimeProvider>();
+        long started = clock.GetTimestamp();
         bool reported = false;
-        var spin = default(SpinWait);
         while (claim.InCallback)
         {
-            if (_clock is not { } clock)
-            {
-                spin.SpinOnce();
-                continue;
-            }
-
             if (!reported && clock.GetElapsedTime(started) > TimeSpan.FromSeconds(2))
             {
                 reported = true;

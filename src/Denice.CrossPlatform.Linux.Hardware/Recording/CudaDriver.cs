@@ -1,25 +1,24 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System.Runtime.CompilerServices;
+using Denice.Composition;
 
 namespace Denice.CrossPlatform.Linux.Hardware.Recording;
 
 /// <summary>
 /// The owned <see cref="ICudaDriver"/> adapter and the native owner of libcuda (graphics interop) and libgstcuda (the
 /// GStreamer CUDA context and memory wrapper). Each member is one native call. A GstCudaContext is a GStreamer object, so
-/// its reference is released through the GStreamer owner. It is <c>internal</c> with a <c>private</c> constructor and
-/// handed out only as its interface.
+/// its reference is released through the GStreamer owner. It is made only in this assembly's
+/// <see cref="Registration.Register"/> and handed out by the lookup as its interface.
 /// </summary>
 internal sealed partial class CudaDriver : ICudaDriver
 {
     private const uint Texture2D = 0x0DE1;
     private const uint ReadOnlyRegistration = 1;
-    private readonly IGstMedia _media;
 
-    // Private constructor (Wall 1): only this class's own factory constructs it.
-    private CudaDriver(IGstMedia media)
+    /// <summary>Initializes a new instance of the <see cref="CudaDriver"/> class; made only in <see cref="Registration.Register"/>.</summary>
+    internal CudaDriver()
     {
-        _media = media;
     }
 
     /// <inheritdoc />
@@ -44,7 +43,7 @@ internal sealed partial class CudaDriver : ICudaDriver
     public nint Handle(nint context) => GstGetCudaContextHandle(Required(context));
 
     /// <inheritdoc />
-    public void Release(nint context) => _media.Release(context);
+    public void Release(nint context) => ServiceLookup.Get<IGstMedia>().Release(context);
 
     /// <inheritdoc />
     public nint NewContextMessage(nint context) => GstNewCudaContextMessage(Required(context));
@@ -88,15 +87,6 @@ internal sealed partial class CudaDriver : ICudaDriver
 
     /// <inheritdoc />
     public int Synchronize() => CudaSynchronize();
-
-    /// <summary>Creates the driver adapter.</summary>
-    /// <param name="media">The initialized GStreamer runtime, which releases GstCudaContext references.</param>
-    /// <returns>The adapter, as its interface.</returns>
-    internal static ICudaDriver Create(IGstMedia media)
-    {
-        ArgumentNullException.ThrowIfNull(media);
-        return new CudaDriver(media);
-    }
 
     // Every native handle a wrapper passes on must be a real one: a zero handle is a programming error caught here, not a
     // crash inside the driver.

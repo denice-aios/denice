@@ -4,6 +4,7 @@ using Denice.CrossPlatform.Failures;
 using Denice.Desktop;
 using Denice.Desktop.Audio;
 using Denice.Desktop.Browser;
+using Denice.TestHelpers;
 using Xunit;
 
 namespace Denice.CrossPlatform.Tests;
@@ -25,7 +26,8 @@ public sealed class CallbackFailuresTests
     [Fact]
     public void ANewRecorderHasNoFailureAndDoesNotThrow()
     {
-        ICallbackFailures failures = CallbackFailures.Create();
+        using TestLayer layer = Begin();
+        var failures = new CallbackFailures();
 
         Assert.Null(failures.First);
         failures.ThrowIfFailed();
@@ -34,7 +36,8 @@ public sealed class CallbackFailuresTests
     [Fact]
     public void TheFirstFailureWinsAndLaterOnesAreIgnored()
     {
-        ICallbackFailures failures = CallbackFailures.Create();
+        using TestLayer layer = Begin();
+        var failures = new CallbackFailures();
         var first = new TimeoutException("first");
 
         Assert.True(failures.Record(Render, first));
@@ -49,7 +52,8 @@ public sealed class CallbackFailuresTests
     [Fact]
     public void ATypeTheSiteDocumentsIsExpectedAndKeepsItsOwnMessage()
     {
-        ICallbackFailures failures = CallbackFailures.Create();
+        using TestLayer layer = Begin();
+        var failures = new CallbackFailures();
 
         Assert.True(failures.Record(Render, new ObjectDisposedException("stream", "The stream was disposed.")));
 
@@ -61,7 +65,8 @@ public sealed class CallbackFailuresTests
     [Fact]
     public void ATypeTheSiteDoesNotDocumentIsRecordedAsUnexpectedWithItsSiteAndType()
     {
-        ICallbackFailures failures = CallbackFailures.Create();
+        using TestLayer layer = Begin();
+        var failures = new CallbackFailures();
 
         Assert.True(failures.Record(DataOnly, new FormatException("bad data")));
 
@@ -74,7 +79,8 @@ public sealed class CallbackFailuresTests
     [MemberData(nameof(FatalFailures))]
     public void AFatalFailureIsRefusedSoItStillFailsFast(Exception fatal)
     {
-        ICallbackFailures failures = CallbackFailures.Create();
+        using TestLayer layer = Begin();
+        var failures = new CallbackFailures();
 
         Assert.False(failures.Record(Render, fatal));
 
@@ -84,7 +90,8 @@ public sealed class CallbackFailuresTests
     [Fact]
     public void AMissingSiteOrFailureIsRefusedWithoutThrowing()
     {
-        ICallbackFailures failures = CallbackFailures.Create();
+        using TestLayer layer = Begin();
+        var failures = new CallbackFailures();
 
         Assert.False(failures.Record(null!, new TimeoutException()));
         Assert.False(failures.Record(Render, null!));
@@ -95,7 +102,8 @@ public sealed class CallbackFailuresTests
     [Fact]
     public void ThrowIfFailedRethrowsTheFirstFailureWithItsSiteAndCause()
     {
-        ICallbackFailures failures = CallbackFailures.Create();
+        using TestLayer layer = Begin();
+        var failures = new CallbackFailures();
         var cause = new TimeoutException("the device stalled");
         _ = failures.Record(Render, cause);
 
@@ -110,7 +118,8 @@ public sealed class CallbackFailuresTests
     [Fact]
     public void ResetForgetsTheFailureForTheNextRun()
     {
-        ICallbackFailures failures = CallbackFailures.Create();
+        using TestLayer layer = Begin();
+        var failures = new CallbackFailures();
         _ = failures.Record(Render, new TimeoutException("old run"));
 
         failures.Reset();
@@ -125,7 +134,8 @@ public sealed class CallbackFailuresTests
     [Fact]
     public void ConcurrentCallbacksRecordExactlyOneOfTheirFailures()
     {
-        ICallbackFailures failures = CallbackFailures.Create();
+        using TestLayer layer = Begin();
+        var failures = new CallbackFailures();
         Exception[] thrown = [.. Enumerable.Range(0, 256).Select(index => new TimeoutException(index.ToString(System.Globalization.CultureInfo.InvariantCulture)))];
         bool[] recorded = new bool[thrown.Length];
         using var start = new Barrier(8);
@@ -148,7 +158,8 @@ public sealed class CallbackFailuresTests
     [Fact]
     public void AFilteredCatchRecordsTheFailureAndLetsAFatalOneThrough()
     {
-        ICallbackFailures failures = CallbackFailures.Create();
+        using TestLayer layer = Begin();
+        var failures = new CallbackFailures();
 
         Assert.Equal(-1, Callback(failures, () => throw new ObjectDisposedException("unit")));
         Assert.True(failures.First?.Expected);
@@ -194,8 +205,11 @@ public sealed class CallbackFailuresTests
         Assert.True(CallbackSites.WindowProcedure.Expects(new ObjectDisposedException("window")));
     }
 
+    // The test's layer: the product's recorder, which each owner's failures record through.
+    private static TestLayer Begin() => TestLookup.Begin(Unfaked.Fail).RecordsCallbackFailures();
+
     // A native callback's shape: the failure is recorded and a native failure value returned, never unwound.
-    private static int Callback(ICallbackFailures failures, Action body)
+    private static int Callback(CallbackFailures failures, Action body)
     {
         try
         {

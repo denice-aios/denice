@@ -2,6 +2,7 @@
 
 using System.Collections.Concurrent;
 using System.Runtime.ExceptionServices;
+using Denice.Composition;
 using Denice.Desktop.Recording;
 
 namespace Denice.Desktop.Frames;
@@ -18,36 +19,71 @@ internal sealed class FrameThread : IFrameRunner
 {
     private static readonly TimeSpan PumpInterval = TimeSpan.FromMilliseconds(1);
     private readonly ConcurrentQueue<Action> _work = new();
-    private readonly DesktopFrames _frames;
-    private readonly TimeProvider _clock;
-    private readonly Thread _thread;
+    private DesktopFrames? _frames;
+    private Thread? _thread;
     private volatile bool _rendering;
     private volatile bool _stopping;
     private volatile ExceptionDispatchInfo? _failure;
     private long _rendered;
     private long _taken;
 
-    private FrameThread(DesktopFrames frames, TimeProvider clock)
+    /// <summary>
+    /// Initializes a new instance of the <see cref="FrameThread"/> class: closed, with no thread. Made only in the
+    /// assembly's Register method.
+    /// </summary>
+    internal FrameThread()
     {
-        _frames = frames;
-        _clock = clock;
-        _thread = new Thread(Run) { IsBackground = true, Name = "Denice frames" };
     }
 
     /// <inheritdoc />
-    public void Dispose()
+    public bool IsOpen => _thread is not null;
+
+    private DesktopFrames Frames => _frames ?? throw new InvalidOperationException("The frames thread is not open.");
+
+    /// <inheritdoc />
+    public void Open(DesktopFrames frames)
     {
-        _stopping = true;
-        if (Thread.CurrentThread != _thread)
+        ArgumentNullException.ThrowIfNull(frames);
+        if (_thread is not null)
         {
-            _thread.Join();
+            throw new InvalidOperationException("The frames thread is already open.");
         }
+
+        _frames = frames;
+        _rendering = false;
+        _stopping = false;
+        _failure = null;
+        _rendered = 0;
+        _taken = 0;
+        _thread = new Thread(Run) { IsBackground = true, Name = "Denice frames" };
+        _thread.Start();
     }
+
+    /// <inheritdoc />
+    public void Close()
+    {
+        if (_thread is not { } thread)
+        {
+            return;
+        }
+
+        _stopping = true;
+        if (Thread.CurrentThread != thread)
+        {
+            thread.Join();
+        }
+
+        _thread = null;
+        _frames = null;
+    }
+
+    /// <inheritdoc />
+    public void Dispose() => Close();
 
     /// <inheritdoc />
     public void StartFrames(Func<IVideoEncoder>? encoders) => Invoke(() =>
     {
-        _frames.Start(encoders);
+        Frames.Start(encoders);
         _ = Interlocked.Increment(ref _rendered);
         _rendering = true;
     });
@@ -59,7 +95,7 @@ internal sealed class FrameThread : IFrameRunner
     public void Invoke(Action work)
     {
         ArgumentNullException.ThrowIfNull(work);
-        ObjectDisposedException.ThrowIf(_stopping, this);
+        ObjectDisposedException.ThrowIf(_stopping || _thread is null, this);
         if (Thread.CurrentThread == _thread)
         {
             work();
@@ -111,19 +147,6 @@ internal sealed class FrameThread : IFrameRunner
     /// <inheritdoc />
     public void ThrowIfFailed() => _failure?.Throw();
 
-    /// <summary>Starts the frames thread over the run's frames, rendering nothing until <see cref="StartFrames"/>.</summary>
-    /// <param name="frames">The run's frames, disposed after this thread.</param>
-    /// <param name="clock">The run's clock, which paces the thread.</param>
-    /// <returns>The running thread.</returns>
-    internal static IFrameRunner Create(DesktopFrames frames, TimeProvider clock)
-    {
-        ArgumentNullException.ThrowIfNull(frames);
-        ArgumentNullException.ThrowIfNull(clock);
-        var thread = new FrameThread(frames, clock);
-        thread._thread.Start();
-        return thread;
-    }
-
     private bool Fail(Exception error)
     {
         _ = Interlocked.CompareExchange(ref _failure, ExceptionDispatchInfo.Capture(error), null);
@@ -139,7 +162,7 @@ internal sealed class FrameThread : IFrameRunner
             {
                 try
                 {
-                    if (_frames.Render())
+                    if (Frames.Render())
                     {
                         _ = Interlocked.Increment(ref _rendered);
                     }
@@ -150,7 +173,7 @@ internal sealed class FrameThread : IFrameRunner
                 }
             }
 
-            Task.Delay(PumpInterval, _clock).GetAwaiter().GetResult();
+            Task.Delay(PumpInterval, ServiceLookup.Get<TimeProvider>()).GetAwaiter().GetResult();
         }
 
         RunWork();

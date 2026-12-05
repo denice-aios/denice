@@ -11,7 +11,7 @@ namespace Denice.Analyzers.Tests;
 /// <summary>
 /// DN0035 (no-literal-fake-root): a compile-time literal passed at a fake-root seed site — the
 /// <c>home</c>/<c>currentDirectory</c>/<c>tempDirectory</c>/<c>baseDirectory</c> argument of <c>Denice.TestHelpers.FakeEnvironment.Create</c>,
-/// or the <c>tempRoot</c> argument of the overlay factory <c>SystemServicesBuilder.NewOverlay</c> — is a build error, so
+/// or the <c>tempRoot</c> argument of the overlay factory <c>FileSystemOverlay.NewOverlay</c> — is a build error, so
 /// the copy-on-write simulator takes a real-host value on every OS. The check targets the <c>NewOverlay</c> call, NOT
 /// the <c>InMemoryFileSystemStore</c> constructor: the constructor is only ever reached through <c>NewOverlay</c>, which
 /// forwards its own parameter, so a re-hardcode would be a literal at the <c>NewOverlay</c> call. Only those named
@@ -24,7 +24,7 @@ public class NoLiteralFakeRootAnalyzerTests
     // consumed by both seed-site rule test classes); this preamble prepends it with the FakeEnvironment stand-in — the
     // extra seed site only DN0035 reads — matched by namespace + name AND the declaring assembly, plus a consumer whose
     // body each test replaces. NewOverlay forwards its own tempRoot/caseSensitive parameters to the store constructor,
-    // exactly as the real builder does, so the preamble's own construction seeds from parameters (never a literal) and
+    // exactly as the real overlay does, so the preamble's own construction seeds from parameters (never a literal) and
     // adds no diagnostic. RunAsync compiles this preamble into an assembly named Denice.TestHelpers so the seed
     // types carry the identity the analyzer pins on (WellKnownType.IsInAssembly); a foreign-assembly stand-in is left
     // alone, proven separately below.
@@ -115,7 +115,7 @@ public class NoLiteralFakeRootAnalyzerTests
     {
         // The tempRoot seed is visible only at the NewOverlay CALL — NewOverlay forwards its own parameter to the store
         // constructor, so a re-hardcoded literal here is exactly the surface the constructor-site check cannot see.
-        const string body = """InMemoryFileSystemStore Make(bool cs) => SystemServicesBuilder.NewOverlay(tempRoot: "/literal-fake-temp", caseSensitive: cs);""";
+        const string body = """InMemoryFileSystemStore Make(bool cs) => FileSystemOverlay.NewOverlay(tempRoot: "/literal-fake-temp", caseSensitive: cs);""";
 
         Diagnostic diagnostic = Assert.Single(await RunAsync(body));
 
@@ -125,10 +125,32 @@ public class NoLiteralFakeRootAnalyzerTests
     [Fact]
     public async Task RuntimeTempRootAtNewOverlayCall_IsNotReported()
     {
-        // A real-host-valued tempRoot at the NewOverlay call — what Fake()/SimulateFileSystem actually pass — is left alone.
-        const string body = "InMemoryFileSystemStore Make(string root, bool cs) => SystemServicesBuilder.NewOverlay(root, cs);";
+        // A real-host-valued tempRoot at the NewOverlay call — what FileSystemOverlay.Over/Empty actually pass — is left alone.
+        const string body = "InMemoryFileSystemStore Make(string root, bool cs) => FileSystemOverlay.NewOverlay(root, cs);";
 
         Assert.Empty(await RunAsync(body));
+    }
+
+    [Fact]
+    public async Task LiteralTempRootAtNewOverlayOnAnotherTestHelpersType_IsNotReported()
+    {
+        // The overlay factory is FileSystemOverlay.NewOverlay and nothing else: a same-named static NewOverlay on
+        // another Denice.TestHelpers type is not the seed site, so a literal there is not this rule's to judge.
+        const string source = Preamble + """
+
+            namespace Denice.TestHelpers
+            {
+                public static class OtherHelper
+                {
+                    public static InMemoryFileSystemStore NewOverlay(string tempRoot, bool caseSensitive) =>
+                        new InMemoryFileSystemStore(tempRoot, caseSensitive);
+
+                    public static InMemoryFileSystemStore Make(bool cs) => NewOverlay(tempRoot: "/literal-fake-temp", caseSensitive: cs);
+                }
+            }
+            """;
+
+        Assert.Empty(await AnalyzerRunner.RunAsync<NoLiteralFakeRootAnalyzer>(source, "Denice.TestHelpers"));
     }
 
     [Fact]

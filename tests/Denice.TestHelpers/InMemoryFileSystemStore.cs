@@ -15,11 +15,11 @@ namespace Denice.TestHelpers;
 /// normalized-absolute-path node map (file / directory / symlink / tombstone, plus a per-node inaccessible flag) layered
 /// over an optional real read-only base. Every write and every created symlink lands in the overlay, so the real base is
 /// never mutated. Per filesystem call the resolution chain is three layers, in order: a per-path <see cref="PathHandler"/>
-/// the test installed through <c>OnFileSystem().Handle(path, ...)</c>, then this in-memory overlay, then the real base.
+/// the test installed through <c>FileSystemOverlay.Handle(path, ...)</c>, then this in-memory overlay, then the real base.
 /// It owns the ONE segment-by-segment multi-hop symlink resolver both fakes call, the owned path comparer (default
 /// <see cref="StringComparer.Ordinal"/>, injectable), and the <c>CreateTempSubdirectory</c> uniqueness counter. It is
 /// <c>internal</c> to <c>Denice.TestHelpers</c> with no <c>InternalsVisibleTo</c> to the <c>.Tests</c> projects, and
-/// is constructed only inside <see cref="SystemServicesBuilder"/> (DN0027), so both fakes are guaranteed the SAME overlay
+/// is constructed only inside <see cref="FileSystemOverlay"/> (DN0027), so both fakes are guaranteed the SAME overlay
 /// instance by construction — a symlink created via the platform fake resolves for the filesystem fake.
 /// </summary>
 internal sealed class InMemoryFileSystemStore
@@ -99,8 +99,8 @@ internal sealed class InMemoryFileSystemStore
     /// </summary>
     internal UserDataFolder UserDataFolder =>
         _userDataFolderOverride ?? _basePlatform?.UserDataFolder ?? throw new InvalidOperationException(
-            "The fake platform has no per-user data folder; call OnPlatform().SimulateUserDataFolder(...) or start from "
-            + "SystemServicesBuilder.Real().SimulateFileSystem().");
+            "The fake platform has no per-user data folder; call SimulateUserDataFolder(...) on the test's FileSystemOverlay "
+            + "or start from TestLayer.SimulateFileSystem().");
 
     /// <summary>Installs a per-path handler — the first link in the resolution chain for that path.</summary>
     /// <param name="path">The path the handler takes control of.</param>

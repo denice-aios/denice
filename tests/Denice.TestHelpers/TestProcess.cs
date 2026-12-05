@@ -11,7 +11,7 @@ namespace Denice.TestHelpers;
 /// The test-only process owner: the one class outside the product's Linux helper owner that may use
 /// <c>System.Diagnostics.Process</c> (DN0011 allows it only in the class implementing <see cref="ITestProcess"/>, compiled
 /// into Denice.TestHelpers, and DN0018 keeps every shipping assembly from referencing this assembly). Test fixtures start
-/// their own processes through <see cref="Start"/>. Its constructor is private (DN0003) and it is handed out only as its
+/// their own processes through <see cref="Start"/>. Its constructor is private and it is handed out only as its
 /// interface.
 /// </summary>
 public sealed class TestProcess : ITestProcess

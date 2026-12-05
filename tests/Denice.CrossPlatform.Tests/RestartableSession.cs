@@ -32,5 +32,5 @@ public sealed class RestartableSession : IApplicationSession
     public void RequestStop() => _owner.Current().RequestStop();
 
     /// <inheritdoc />
-    public IDisposable Attach(IApplicationEndpoint endpoint) => _owner.Attach(endpoint);
+    public IDisposable Attach(ApplicationEndpoint endpoint) => _owner.Attach(endpoint);
 }

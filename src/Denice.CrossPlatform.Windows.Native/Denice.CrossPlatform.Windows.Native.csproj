@@ -3,8 +3,9 @@
   <!-- The Windows native-owner assembly (core-layering design §2/§3, the owner table: "user32, shcore → IWin32Window →
        Windows.Native"). It holds ONLY the non-GPU native owners the per-OS Windows assembly reaches the operating system
        through: the Win32 window and message loop with the process DPI awareness (IWin32Window). Each owner is internal
-       sealed with a private constructor and is handed out only as its interface; its LibraryImport declarations are its
-       own private members. The native owner table (DN0101) and DN0105 are enforced here (as in every assembly), so
+       sealed, made only in this assembly's Registration.Register and handed out only as its interface; its LibraryImport
+       declarations are its own private members. A native callback's target is a private static slot read only inside
+       the [UnmanagedCallersOnly] callback. The native owner table (DN0101) and DN0105 are enforced here (as in every assembly), so
        a native use or unsafe code outside an owner class fails the build. It is not GPU code, so it is counted like any
        product assembly on the Windows targets. It references nothing of the per-OS or hardware assemblies (the per-OS
        assembly references this one). The [LibraryImport] source generator requires unsafe blocks. -->
@@ -21,6 +22,11 @@
        DN0105 confines unsafe code to the native owner classes here; CODEOWNERS makes their review mandatory. -->
   <ItemGroup>
     <GlobalAnalyzerConfigFiles Include="$(MSBuildThisFileDirectory)../../eng/native-owner.globalconfig" />
+  </ItemGroup>
+
+  <!-- The service lookup: this assembly registers its owners in its own Registration.Register. -->
+  <ItemGroup>
+    <ProjectReference Include="../Denice.Composition/Denice.Composition.csproj" />
   </ItemGroup>
 
   <ItemGroup>

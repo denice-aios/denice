@@ -33,8 +33,8 @@ internal static class WrittenNameScanner
 {
     /// <summary>
     /// The two simple-name kinds every written type or member name ends in. A qualified name
-    /// (<c>Denice.Engine.SystemServices</c>), an alias-qualified name (<c>global::…</c>), and a member access
-    /// (<c>SystemServices.Create</c>) each terminate in one of these, so visiting them visits every name.
+    /// (<c>Denice.Engine.Registration</c>), an alias-qualified name (<c>global::…</c>), and a member access
+    /// (<c>Registration.Register</c>) each terminate in one of these, so visiting them visits every name.
     /// </summary>
     private static readonly ImmutableArray<SyntaxKind> NameKinds = ImmutableArray.Create(
         SyntaxKind.IdentifierName,

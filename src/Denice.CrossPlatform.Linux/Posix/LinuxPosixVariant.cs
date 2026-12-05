@@ -26,8 +26,11 @@ internal sealed partial class LinuxPosixVariant : IPosixVariant
     // openat(2) AT_FDCWD on Linux (fcntl.h: -100): a relative path is resolved against the working directory.
     private const int WorkingDirectory = -100;
 
-    // Private constructor: the Linux PlatformServices.Create() builds the one variant through Create().
-    private LinuxPosixVariant()
+    /// <summary>
+    /// Initializes a new instance of the <see cref="LinuxPosixVariant"/> class. Made only in the assembly's Register
+    /// method.
+    /// </summary>
+    internal LinuxPosixVariant()
     {
     }
 
@@ -62,10 +65,6 @@ internal sealed partial class LinuxPosixVariant : IPosixVariant
             CodeSignatureStatus.NotApplicable,
             null,
             $"Linux has no operating-system code signature; '{path}' was not checked.");
-
-    /// <summary>Creates the Linux variant of the POSIX file system.</summary>
-    /// <returns>The variant.</returns>
-    internal static IPosixVariant Create() => new LinuxPosixVariant();
 
     /// <summary>Exclusively creates a seekable regular recording file without replacing an existing entry.</summary>
     /// <param name="path">The new output path.</param>

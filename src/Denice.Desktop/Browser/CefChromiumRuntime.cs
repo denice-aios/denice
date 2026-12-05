@@ -1,12 +1,14 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using Denice.Composition;
 using Xilium.CefGlue;
 
 namespace Denice.Desktop.Browser;
 
 /// <summary>
-/// The CEF runtime over CefGlue, with the OS's part from its <see cref="IChromiumHost"/>. Its handlers are shells: each CEF
-/// callback becomes one call on the <see cref="BrowserState"/>, where the browser's rules live and are tested.
+/// The CEF runtime over CefGlue, with the OS's part from its registered <see cref="IChromiumHost"/>. Its handlers are
+/// shells: each CEF callback becomes one call on the <see cref="BrowserState"/>, where the browser's rules live and are
+/// tested; the services a callback needs (the OS's host, the page speech, the desktop's frame sink) are got when it runs.
 /// </summary>
 internal sealed class CefChromiumRuntime : IChromiumRuntime
 {
@@ -17,20 +19,17 @@ internal sealed class CefChromiumRuntime : IChromiumRuntime
     private const int MaxImmediateRuns = 8;
 
     private readonly WorkRequests _work = new();
-    private readonly IChromiumHost _host;
-    private readonly ICefRuntimeLoader _loader;
     private readonly Application _application;
     private Client? _client;
 
-    private CefChromiumRuntime(IChromiumHost host, IPageSpeech speech, ICefRuntimeLoader loader)
-    {
-        _host = host;
-        _loader = loader;
-        _application = new Application(host, speech, _work);
-    }
+    /// <summary>
+    /// Initializes a new instance of the <see cref="CefChromiumRuntime"/> class: the process's one, made only in the
+    /// assembly's Register method.
+    /// </summary>
+    internal CefChromiumRuntime() => _application = new Application(_work);
 
     /// <inheritdoc />
-    public void Load() => _loader.Load();
+    public void Load() => ServiceLookup.Get<ICefRuntimeLoader>().Load();
 
     /// <inheritdoc />
     public void Initialize(string cachePath, int debugPort)
@@ -48,16 +47,16 @@ internal sealed class CefChromiumRuntime : IChromiumRuntime
             BackgroundColor = new CefColor(0, 0, 0, 0),
             ResourcesDirPath = CefRuntimeLocator.GetResourceDirPath(),
         };
-        _host.ConfigureSettings(settings);
+        ServiceLookup.Get<IChromiumHost>().ConfigureSettings(settings);
         CefRuntime.Initialize(new CefMainArgs(["denice"]), settings, _application, nint.Zero);
     }
 
     /// <inheritdoc />
-    public void CreateBrowser(Uri url, BrowserState state, IPlatformBrowserFrameSink frames, IPlatformBrowserAudioSink audio)
+    public void CreateBrowser(Uri url, BrowserState state)
     {
         ArgumentNullException.ThrowIfNull(url);
         ArgumentNullException.ThrowIfNull(state);
-        _client = new Client(_host, state, frames, audio);
+        _client = new Client(state);
         var window = CefWindowInfo.Create();
         window.SetAsWindowless(nint.Zero, true);
         window.SharedTextureEnabled = true;
@@ -79,17 +78,17 @@ internal sealed class CefChromiumRuntime : IChromiumRuntime
                 ?? throw new InvalidOperationException("CEF did not create the native application browser.");
             if (state.Browser is null)
             {
-                state.OnAfterCreated(new View(created));
+                state.OnAfterCreated(new BrowserHandle(created));
                 created = null;
             }
-            else if (state.Browser is View { Browser: var live } && ReferenceEquals(created, live))
+            else if (ReferenceEquals(created, state.Browser.Browser))
             {
                 created = null;
             }
         }
         finally
         {
-            // OnAfterCreated retains its wrapper; release any independent synchronous result.
+            // OnAfterCreated retains its handle; release any independent synchronous result.
             created?.Dispose();
         }
     }
@@ -119,40 +118,6 @@ internal sealed class CefChromiumRuntime : IChromiumRuntime
         _client = null;
     }
 
-    /// <summary>Creates the runtime over the OS's CEF host.</summary>
-    /// <param name="host">The OS's CEF runtime, settings, switches and frame transport.</param>
-    /// <param name="speech">The run's page speech, whose extension CEF loads while it is started.</param>
-    /// <returns>The runtime.</returns>
-    internal static IChromiumRuntime Create(IChromiumHost host, IPageSpeech speech)
-    {
-        ArgumentNullException.ThrowIfNull(host);
-        ArgumentNullException.ThrowIfNull(speech);
-        return new CefChromiumRuntime(host, speech, CefRuntimeLoader.Instance);
-    }
-
-    /// <summary>The live CEF browser.</summary>
-    /// <param name="browser">The CEF browser wrapper CEF handed over.</param>
-    private sealed class View(CefBrowser browser) : IBrowserView
-    {
-        internal CefBrowser Browser => browser;
-
-        public void LoadUrl(string url) => browser.GetMainFrame().LoadUrl(url);
-
-        public void WasResized() => browser.GetHost().WasResized();
-
-        public void BeginFrame() => browser.GetHost().SendExternalBeginFrame();
-
-        public void Close() => browser.GetHost().CloseBrowser(true);
-
-        public void MouseMove(int x, int y, bool leave) => browser.GetHost().SendMouseMoveEvent(new CefMouseEvent(x, y, CefEventFlags.None), leave);
-
-        public void MouseClick(int x, int y, int button, bool mouseUp, int clickCount) => browser.GetHost().SendMouseClickEvent(new CefMouseEvent(x, y, CefEventFlags.None), (CefMouseButtonType)button, mouseUp, clickCount);
-
-        public void MouseWheel(int x, int y, int deltaX, int deltaY) => browser.GetHost().SendMouseWheelEvent(new CefMouseEvent(x, y, CefEventFlags.None), deltaX, deltaY);
-
-        public void Dispose() => browser.Dispose();
-    }
-
     /// <summary>CEF's requests for immediate main-thread work, made from any thread and taken by the pump.</summary>
     private sealed class WorkRequests
     {
@@ -163,7 +128,7 @@ internal sealed class CefChromiumRuntime : IChromiumRuntime
         internal bool TakeImmediate() => Interlocked.Exchange(ref _immediate, 0) == 1;
     }
 
-    private sealed class Application(IChromiumHost host, IPageSpeech speech, WorkRequests work) : CefApp
+    private sealed class Application(WorkRequests work) : CefApp
     {
         private readonly Pumping _pumping = new(work);
 
@@ -174,7 +139,7 @@ internal sealed class CefChromiumRuntime : IChromiumRuntime
             commandLine.AppendSwitch("single-process");
             commandLine.AppendSwitch("in-process-gpu");
             commandLine.AppendSwitch("disable-gpu-sandbox");
-            if (speech.ExtensionDirectory is { } extension)
+            if (ServiceLookup.Get<IPageSpeech>().ExtensionDirectory is { } extension)
             {
                 // Page speech: the bundled speech extension is the only speech engine. The disabled feature keeps
                 // --load-extension honoured should this build gate it.
@@ -182,7 +147,7 @@ internal sealed class CefChromiumRuntime : IChromiumRuntime
                 commandLine.AppendSwitch("disable-features", "DisableLoadExtensionCommandLineSwitch");
             }
 
-            host.ConfigureCommandLine(commandLine);
+            ServiceLookup.Get<IChromiumHost>().ConfigureCommandLine(commandLine);
         }
     }
 
@@ -206,11 +171,11 @@ internal sealed class CefChromiumRuntime : IChromiumRuntime
         private readonly Loading _loading;
         private readonly Display _display;
 
-        internal Client(IChromiumHost host, BrowserState state, IPlatformBrowserFrameSink frames, IPlatformBrowserAudioSink audio)
+        internal Client(BrowserState state)
         {
-            _renderer = new Renderer(host, state, frames);
+            _renderer = new Renderer(state);
             _lifetime = new Lifetime(state);
-            _audio = host.CreateAudioHandler(ContainedAudioSink.Create(state, audio));
+            _audio = ServiceLookup.Get<IChromiumHost>().CreateAudioHandler(ServiceLookup.Get<ContainedAudioSinkMaker>()(state));
             _loading = new Loading(state);
             _display = new Display(state);
         }
@@ -233,7 +198,7 @@ internal sealed class CefChromiumRuntime : IChromiumRuntime
 
     private sealed class Lifetime(BrowserState state) : CefLifeSpanHandler
     {
-        protected override void OnAfterCreated(CefBrowser browser) => state.OnAfterCreated(new View(browser));
+        protected override void OnAfterCreated(CefBrowser browser) => state.OnAfterCreated(new BrowserHandle(browser));
 
         protected override void OnBeforeClose(CefBrowser browser) => state.OnBeforeClose();
     }
@@ -254,7 +219,7 @@ internal sealed class CefChromiumRuntime : IChromiumRuntime
             state.OnLoadError(frame.IsMain, errorCode == CefErrorCode.Aborted, errorText, (int)errorCode, failedUrl);
     }
 
-    private sealed class Renderer(IChromiumHost host, BrowserState state, IPlatformBrowserFrameSink sink) : CefRenderHandler
+    private sealed class Renderer(BrowserState state) : CefRenderHandler
     {
         protected override CefAccessibilityHandler GetAccessibilityHandler() => null!;
 
@@ -262,9 +227,9 @@ internal sealed class CefChromiumRuntime : IChromiumRuntime
 
         protected override bool GetScreenInfo(CefBrowser browser, CefScreenInfo screenInfo) => false;
 
-        protected override void OnPopupShow(CefBrowser browser, bool show) => state.OnPopupShow(sink, show);
+        protected override void OnPopupShow(CefBrowser browser, bool show) => state.OnPopupShow(ServiceLookup.Get<IPlatformBrowserFrameSink>(), show);
 
-        protected override void OnPopupSize(CefBrowser browser, CefRectangle rect) => state.OnPopupSize(sink, rect.X, rect.Y, rect.Width, rect.Height);
+        protected override void OnPopupSize(CefBrowser browser, CefRectangle rect) => state.OnPopupSize(ServiceLookup.Get<IPlatformBrowserFrameSink>(), rect.X, rect.Y, rect.Width, rect.Height);
 
         protected override void OnPaint(CefBrowser browser, CefPaintElementType type, CefRectangle[] dirtyRects, nint buffer, int width, int height) => state.OnCpuPaint();
 
@@ -272,7 +237,7 @@ internal sealed class CefChromiumRuntime : IChromiumRuntime
         {
             if (!state.Closing)
             {
-                state.Contain(static frame => frame.Host.ForwardFrame(frame.Sink, frame.Type, frame.Info), (Host: host, Sink: sink, Type: type, Info: info));
+                state.Contain(static frame => ServiceLookup.Get<IChromiumHost>().ForwardFrame(ServiceLookup.Get<IPlatformBrowserFrameSink>(), frame.Type, frame.Info), (Type: type, Info: info));
             }
         }
 

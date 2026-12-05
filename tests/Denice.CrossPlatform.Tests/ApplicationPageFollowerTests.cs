@@ -3,6 +3,7 @@
 using Denice.Abstractions.Contracts;
 using Denice.Desktop.Browser;
 using Denice.Engine;
+using Denice.TestHelpers;
 using FluentAssertions;
 using Microsoft.Extensions.Time.Testing;
 using Xunit;
@@ -17,24 +18,26 @@ public sealed class ApplicationPageFollowerTests
     private readonly RecoveryScript script = new();
     private readonly List<string> startupLines = [];
     private readonly long zero;
-    private readonly ApplicationPageFollower follower;
+    private readonly IApplicationSession session;
+    private ApplicationPageFollower follower = null!;
+    private IStartupTimeline startup = null!;
 
     public ApplicationPageFollowerTests()
     {
         zero = clock.GetTimestamp();
-        IStartupTimeline startup = StartupTimeline.Create(clock, zero, startupLines.Add);
-        follower = new ApplicationPageFollower(script.Session(), script.Browser(), startup, clock);
+        session = script.Session();
     }
 
     [Fact]
     public void TheSessionStartsOnlyAfterTheStartupPageHasLoadedAFrame()
     {
-        follower.Tick(hasFrame: false);
+        using TestLayer layer = Begin();
+        follower.Tick(hasFrame: false, session, startup);
         script.Ready = true;
-        follower.Tick(hasFrame: false);
+        follower.Tick(hasFrame: false, session, startup);
         script.Starts.Should().Be(0);
-        follower.Tick(hasFrame: true);
-        follower.Tick(hasFrame: true);
+        follower.Tick(hasFrame: true, session, startup);
+        follower.Tick(hasFrame: true, session, startup);
         script.Starts.Should().Be(1);
         follower.SessionStarted.Should().BeTrue();
     }
@@ -42,31 +45,34 @@ public sealed class ApplicationPageFollowerTests
     [Fact]
     public void AStartupPageThatNeverLoadsStopsStartupAfterFifteenSeconds()
     {
-        follower.Tick(hasFrame: false);
+        using TestLayer layer = Begin();
+        follower.Tick(hasFrame: false, session, startup);
         clock.Advance(TimeSpan.FromSeconds(15));
-        Action tick = () => follower.Tick(hasFrame: false);
+        Action tick = () => follower.Tick(hasFrame: false, session, startup);
         tick.Should().Throw<IOException>().WithMessage("*startup page*fifteen seconds*");
     }
 
     [Fact]
     public void AFailingStartupPageIsRetriedEverySecondThenGivenUp()
     {
+        using TestLayer layer = Begin();
         StartSession();
         script.LoadError = "boom";
-        follower.Tick(hasFrame: true);
+        follower.Tick(hasFrame: true, session, startup);
         script.Navigations.Should().BeEmpty();
         clock.Advance(TimeSpan.FromSeconds(1));
-        follower.Tick(hasFrame: true);
+        follower.Tick(hasFrame: true, session, startup);
         script.Navigations.Should().ContainSingle().Which.AbsoluteUri.Should().StartWith(RecoveryScript.StartupAddress.AbsoluteUri);
         script.LoadError = "boom";
         clock.Advance(TimeSpan.FromSeconds(15));
-        Action tick = () => follower.Tick(hasFrame: true);
+        Action tick = () => follower.Tick(hasFrame: true, session, startup);
         tick.Should().Throw<IOException>().WithMessage("*bundled startup page could not load*boom*");
     }
 
     [Fact]
     public void AReadyRevisionOpensTheApplicationPageAndStartsTheDuration()
     {
+        using TestLayer layer = Begin();
         StartSession();
         script.State = new ApplicationPageState(2, Application, null);
         Poll();
@@ -74,7 +80,7 @@ public sealed class ApplicationPageFollowerTests
         follower.FirstApplicationReady.Should().BeNull();
         script.Ready = true;
         long readyAt = clock.GetTimestamp();
-        follower.Tick(hasFrame: true);
+        follower.Tick(hasFrame: true, session, startup);
         follower.FirstApplicationReady.Should().Be(readyAt);
         follower.ShowingApplication.Should().BeTrue();
         startupLines.Should().Equal("startup event=main ms=0", "startup event=ready ms=" + (long)clock.GetElapsedTime(zero, readyAt).TotalMilliseconds);
@@ -83,6 +89,7 @@ public sealed class ApplicationPageFollowerTests
     [Fact]
     public void AnUnavailableServerShowsTheStartupPageWithItsReasonAsText()
     {
+        using TestLayer layer = Begin();
         OpenApplication();
         script.State = new ApplicationPageState(3, null, "The DENICE server stopped. Restarting it.");
         Poll();
@@ -97,6 +104,7 @@ public sealed class ApplicationPageFollowerTests
     [Fact]
     public void AServerThatFailsBeforeReadyIsAStartupFallback()
     {
+        using TestLayer layer = Begin();
         StartSession();
         script.State = new ApplicationPageState(1, null, "The DENICE server could not start.");
         Poll();
@@ -108,19 +116,20 @@ public sealed class ApplicationPageFollowerTests
     [Fact]
     public void AFailedApplicationLoadReturnsToTheStartupPageAndRetriesWithBackOff()
     {
+        using TestLayer layer = Begin();
         OpenApplication();
         var retries = new List<double>();
         for (int failure = 0; failure < 5; failure++)
         {
             script.Ready = false;
             script.LoadError = "The application page returned HTTP 404.";
-            follower.Tick(hasFrame: true);
+            follower.Tick(hasFrame: true, session, startup);
             script.Last.Fragment.Should().Contain("404");
             long failedAt = clock.GetTimestamp();
             while (script.Last != Application)
             {
                 clock.Advance(TimeSpan.FromMilliseconds(100));
-                follower.Tick(hasFrame: true);
+                follower.Tick(hasFrame: true, session, startup);
             }
 
             retries.Add(clock.GetElapsedTime(failedAt).TotalSeconds);
@@ -132,11 +141,12 @@ public sealed class ApplicationPageFollowerTests
     [Fact]
     public void AnApplicationPageThatDoesNotLoadInFifteenSecondsIsTreatedAsFailed()
     {
+        using TestLayer layer = Begin();
         StartSession();
         script.State = new ApplicationPageState(2, Application, null);
         Poll();
         clock.Advance(TimeSpan.FromSeconds(15));
-        follower.Tick(hasFrame: true);
+        follower.Tick(hasFrame: true, session, startup);
         script.Last.Fragment.Should().Contain("fifteen");
         startupLines.Should().Contain("startup event=fallback ms=" + (long)clock.GetElapsedTime(zero).TotalMilliseconds);
     }
@@ -144,20 +154,22 @@ public sealed class ApplicationPageFollowerTests
     [Fact]
     public void ANavigationThePageStartsItselfHasNoLoadDeadline()
     {
+        using TestLayer layer = Begin();
         OpenApplication();
         int navigations = script.Navigations.Count;
         script.Ready = false;
         clock.Advance(TimeSpan.FromSeconds(20));
-        follower.Tick(hasFrame: true);
+        follower.Tick(hasFrame: true, session, startup);
         script.Navigations.Should().HaveCount(navigations);
         script.LoadError = "The application page returned HTTP 404.";
-        follower.Tick(hasFrame: true);
+        follower.Tick(hasFrame: true, session, startup);
         script.Last.Fragment.Should().Contain("404");
     }
 
     [Fact]
     public void ARestartAtTheSameAddressReloadsTheApplicationPage()
     {
+        using TestLayer layer = Begin();
         OpenApplication();
         int navigations = script.Navigations.Count;
         script.State = new ApplicationPageState(9, Application, null);
@@ -169,21 +181,34 @@ public sealed class ApplicationPageFollowerTests
     [Fact]
     public void TheSessionIsReadAtMostEveryHundredMilliseconds()
     {
+        using TestLayer layer = Begin();
         OpenApplication();
         int navigations = script.Navigations.Count;
         script.State = new ApplicationPageState(10, null, "down");
         clock.Advance(TimeSpan.FromMilliseconds(50));
-        follower.Tick(hasFrame: true);
+        follower.Tick(hasFrame: true, session, startup);
         script.Navigations.Should().HaveCount(navigations);
         clock.Advance(TimeSpan.FromMilliseconds(50));
-        follower.Tick(hasFrame: true);
+        follower.Tick(hasFrame: true, session, startup);
         script.Navigations.Should().HaveCount(navigations + 1);
+    }
+
+    /// <summary>
+    /// Begins the test's layer, with the test's clock and the scripted browser, and creates the follower and the startup
+    /// timeline on it.
+    /// </summary>
+    private TestLayer Begin()
+    {
+        TestLayer layer = TestLookup.Begin(Unfaked.Fail).Use<TimeProvider>(clock).Use(script.Browser());
+        startup = new StartupTimeline(zero, startupLines.Add, () => { });
+        follower = new ApplicationPageFollower();
+        return layer;
     }
 
     private void StartSession()
     {
         script.Ready = true;
-        follower.Tick(hasFrame: true);
+        follower.Tick(hasFrame: true, session, startup);
         script.Ready = false;
     }
 
@@ -193,12 +218,12 @@ public sealed class ApplicationPageFollowerTests
         script.State = new ApplicationPageState(2, Application, null);
         Poll();
         script.Ready = true;
-        follower.Tick(hasFrame: true);
+        follower.Tick(hasFrame: true, session, startup);
     }
 
     private void Poll()
     {
         clock.Advance(TimeSpan.FromMilliseconds(100));
-        follower.Tick(hasFrame: true);
+        follower.Tick(hasFrame: true, session, startup);
     }
 }

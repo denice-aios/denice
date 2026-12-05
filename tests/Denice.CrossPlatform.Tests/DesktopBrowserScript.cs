@@ -1,6 +1,5 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
-using Denice.Abstractions.Contracts;
 using Denice.Desktop.Browser;
 using SkiaSharp;
 
@@ -33,9 +32,6 @@ public sealed class DesktopBrowserScript
     /// <summary>Gets or sets the log the browser's start, close request and shutdown are written to, in order.</summary>
     internal List<string> Events { get; set; } = [];
 
-    /// <summary>Gets the frame sink the browser was started with, which Chromium's paint callback would call.</summary>
-    internal IPlatformBrowserFrameSink? Frames { get; private set; }
-
     /// <summary>Gets the viewport, in points, the browser was started with.</summary>
     internal SKSizeI StartViewport { get; private set; }
 
@@ -50,6 +46,9 @@ public sealed class DesktopBrowserScript
 
     /// <summary>Gets or sets the motion preference the page reports, if it has reported one.</summary>
     internal bool? ReducedMotion { get; set; }
+
+    /// <summary>Gets or sets a value indicating whether the page the browser shows has loaded.</summary>
+    internal bool Ready { get; set; }
 
     /// <summary>Gets or sets the failure the browser's start throws, if any.</summary>
     internal Exception? StartFailure { get; set; }
@@ -75,8 +74,7 @@ public sealed class DesktopBrowserScript
     /// <param name="url">The startup page.</param>
     /// <param name="width">The viewport's width in points.</param>
     /// <param name="height">The viewport's height in points.</param>
-    /// <param name="frames">The frame sink.</param>
-    internal void Start(Uri url, int width, int height, IPlatformBrowserFrameSink frames)
+    internal void Start(Uri url, int width, int height)
     {
         Events.Add("browser start " + url);
         StartViewport = new SKSizeI(width, height);
@@ -85,7 +83,6 @@ public sealed class DesktopBrowserScript
             throw failure;
         }
 
-        Frames = frames;
         IsClosed = false;
     }
 

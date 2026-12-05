@@ -2,6 +2,7 @@
 
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
+using Denice.Composition;
 using Denice.CrossPlatform.Linux.Hardware.Recording;
 
 namespace Denice.CrossPlatform.Linux.Recording;
@@ -16,12 +17,10 @@ namespace Denice.CrossPlatform.Linux.Recording;
 internal sealed class GstHardwareEncoder : IDisposable
 {
     private const string DeviceProperty = "cuda-device-id";
-    private readonly IGstMedia _media;
     private nint _element;
 
-    private GstHardwareEncoder(IGstMedia media, nint element, string factoryName)
+    private GstHardwareEncoder(nint element, string factoryName)
     {
-        _media = media;
         _element = element;
         FactoryName = factoryName;
     }
@@ -37,21 +36,20 @@ internal sealed class GstHardwareEncoder : IDisposable
     {
         if (_element != 0)
         {
-            _media.Release(_element);
+            ServiceLookup.Get<IGstMedia>().Release(_element);
             _element = 0;
         }
     }
 
     /// <summary>Discovers a packaged device-specific encoder compatible with the requested CUDA frame layout.</summary>
-    /// <param name="media">The packaged media runtime.</param>
     /// <param name="cuda">The exact context that owns every input frame.</param>
     /// <param name="width">The recording width.</param>
     /// <param name="height">The recording height.</param>
     /// <returns>The retained encoder, with its shared CUDA context supplied.</returns>
-    internal static GstHardwareEncoder Create(IGstMedia media, LinuxCudaContext cuda, int width, int height)
+    internal static GstHardwareEncoder Create(LinuxCudaContext cuda, int width, int height)
     {
-        ArgumentNullException.ThrowIfNull(media);
         ArgumentNullException.ThrowIfNull(cuda);
+        IGstMedia media = ServiceLookup.Get<IGstMedia>();
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(width);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(height);
         IReadOnlyList<string> factories = media.H264Factories(InputCaps(width, height));
@@ -70,10 +68,10 @@ internal sealed class GstHardwareEncoder : IDisposable
                     continue;
                 }
 
-                media.ShareCudaContext(element, cuda.Context, cuda.Driver);
+                media.ShareCudaContext(element, cuda.Context, ServiceLookup.Get<ICudaDriver>());
                 media.RefSink(element);
                 retained = true;
-                return new GstHardwareEncoder(media, element, name);
+                return new GstHardwareEncoder(element, name);
             }
             finally
             {
@@ -101,7 +99,7 @@ internal sealed class GstHardwareEncoder : IDisposable
     internal void RequireContext(LinuxCudaContext cuda)
     {
         ArgumentNullException.ThrowIfNull(cuda);
-        if (!_media.QueryCudaContext(Element, out nint context))
+        if (!ServiceLookup.Get<IGstMedia>().QueryCudaContext(Element, out nint context))
         {
             throw new NotSupportedException("The selected encoder did not report its active CUDA context.");
         }

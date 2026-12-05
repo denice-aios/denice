@@ -4,6 +4,7 @@ using System.Threading.Channels;
 using Denice.Abstractions.Contracts;
 using Denice.Scripting;
 using Denice.Scripting.Run;
+using Denice.Scripting.Values;
 using Denice.TestHelpers;
 using FluentAssertions;
 using Microsoft.Extensions.Time.Testing;
@@ -122,9 +123,10 @@ public sealed class ScriptRunnerTests
         var timers = Channel.CreateUnbounded<TimeSpan>();
         var never = new TaskCompletionSource();
         IDiagnosticsDisplay display = TestDiagnosticsDisplay.Create(_log, (card, _) => card == DiagnosticsCard.Os ? Task.CompletedTask : never.Task);
-        ScriptProgram program = ScriptEngine.Create(display, new TestScriptFacts(), ObservedClock.Create(_time, timers.Writer)).Load(TestScripts.YourScript);
+        using TestLayer t = Layer(display, ObservedClock.Create(_time, timers.Writer), TestRunRecorder.Create(_log));
+        ScriptProgram program = ScriptEngine.Create().Load(TestScripts.YourScript);
 
-        Task<RunSnapshot> work = Task.Run(() => program.Run(TestRunRecorder.Create(_log), _log.Changed, CancellationToken.None));
+        Task<RunSnapshot> work = Task.Run(() => program.Run(_log.Changed, CancellationToken.None));
         TimeSpan? limit = await ObservedClock.NextTimerAsync(timers.Reader, work).ConfigureAwait(true);
         limit.Should().Be(TimeSpan.FromSeconds(10));
         _time.Advance(limit!.Value);
@@ -190,7 +192,8 @@ public sealed class ScriptRunnerTests
     [Fact]
     public void EveryScript_IsCompiledToItsInterpretedForm()
     {
-        ScriptProgram program = Engine(TestDiagnosticsDisplay.Showing(_log)).Load(TestScripts.YourScript);
+        using TestLayer t = Layer(TestDiagnosticsDisplay.Showing(_log), _time, TestRunRecorder.Create(_log));
+        ScriptProgram program = ScriptEngine.Create().Load(TestScripts.YourScript);
 
         // For a delegate type the interpreter has no run method of its own for, it makes a thunk over its object-array
         // run method, so the interpreted lambda is the target at the end of the chain of delegates.
@@ -395,10 +398,15 @@ public sealed class ScriptRunnerTests
     private static string[] Listing(RunSnapshot run) =>
         [.. run.Steps.Select(step => $"{step.Line} {step.Command} #{step.Turn} {step.State}")];
 
-    private ScriptEngine Engine(IDiagnosticsDisplay display) => ScriptEngine.Create(display, new TestScriptFacts(), _time);
+    // The layer a run's services come from: the display, the test's facts, the clock and the recording; nothing else.
+    private static TestLayer Layer(IDiagnosticsDisplay display, TimeProvider clock, IRunRecorder recorder) =>
+        TestLookup.Begin(Unfaked.Fail).Use(display).Use<IScriptFacts>(new TestScriptFacts()).Use(clock).Use(recorder);
 
-    private RunSnapshot Run(string script, IDiagnosticsDisplay? display = null, Exception? recordingFailure = null, CancellationToken stopping = default) =>
-        Engine(display ?? TestDiagnosticsDisplay.Showing(_log)).Load(script).Run(TestRunRecorder.Create(_log, recordingFailure), _log.Changed, stopping);
+    private RunSnapshot Run(string script, IDiagnosticsDisplay? display = null, Exception? recordingFailure = null, CancellationToken stopping = default)
+    {
+        using TestLayer t = Layer(display ?? TestDiagnosticsDisplay.Showing(_log), _time, TestRunRecorder.Create(_log, recordingFailure));
+        return ScriptEngine.Create().Load(script).Run(_log.Changed, stopping);
+    }
 
     // The first snapshot in which a step is in a state.
     private int FirstWith(int step, StepState state) => _log.Snapshots.FindIndex(snapshot => snapshot.Steps[step].State == state);

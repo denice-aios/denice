@@ -10,7 +10,7 @@ namespace Denice.Abstractions.Contracts;
 /// never frozen). <see cref="FileInfo"/> and <see cref="DirectoryInfo"/> are stateful objects with behavior, not
 /// data, so they are treated as services behind this owned interface: the raw <c>FileSystemInfo</c> lives only
 /// inside the wrapper class that implements this interface in <c>Denice.CrossPlatform</c>, and every other site
-/// reaches an entry through <see cref="IFileInfo"/>/<see cref="IDirectoryInfo"/> obtained from <see cref="IFileSystem"/>.
+/// reaches an entry through <see cref="IFileInfo"/>/<see cref="IDirectoryInfo"/> made by <see cref="FileInfoMaker"/>/<see cref="DirectoryInfoMaker"/>.
 /// </summary>
 public interface IFileSystemInfo
 {

@@ -2,16 +2,18 @@
 
 using System.Globalization;
 using System.Text;
+using Denice.Composition;
 using Denice.Desktop.Audio;
+using Denice.TestHelpers;
 
 namespace Denice.CrossPlatform.Tests;
 
 /// <summary>
 /// The call log of the browser-audio redirection proofs (DeniceAudioRedirectionProof): ordered events,
 /// named counters, and every call made on each native stream handle (libcef.so's redirected snd_pcm_* calls on Linux),
-/// run-length encoded with DENICE's own handles marked. <see cref="Shared"/> is the one log of the process, which the proof
-/// installs as the redirection's trace probe (<see cref="Install"/>). It is never written from the mixer's real-time
-/// thread. It is test code: the proof tests install it, and nothing in the product refers to it.
+/// run-length encoded with DENICE's own handles marked. The proof registers one log as the redirection's trace probe on its
+/// process-wide test layer (<see cref="Install"/>), which the native audio threads also see; <see cref="Installed"/> returns the
+/// registered one. It is never written from the mixer's real-time thread. It is test code: the proof tests install it, and nothing in the product refers to it.
 /// </summary>
 internal sealed class AudioProofLog : IRedirectionProbe
 {
@@ -28,9 +30,6 @@ internal sealed class AudioProofLog : IRedirectionProbe
     private AudioProofLog()
     {
     }
-
-    /// <summary>Gets the proof's one call log.</summary>
-    internal static AudioProofLog Shared { get; } = new();
 
     /// <summary>Gets the events in order, one per line.</summary>
     internal string Events
@@ -142,8 +141,21 @@ internal sealed class AudioProofLog : IRedirectionProbe
         }
     }
 
-    /// <summary>Installs the log as the redirection's trace probe, before the proof creates its browser.</summary>
-    internal static void Install() => AudioTrace.Use(Shared);
+    /// <summary>
+    /// Installs a new log as the redirection's trace probe on the proof's layer, before the proof creates its browser. The
+    /// layer is the process-wide one (<c>TestLookup.BeginForProcess</c>), so the native audio threads trace into it too.
+    /// </summary>
+    /// <param name="layer">The proof's layer.</param>
+    internal static void Install(TestLayer layer)
+    {
+        ArgumentNullException.ThrowIfNull(layer);
+        _ = layer.Use<IRedirectionProbe>(new AudioProofLog());
+    }
+
+    /// <summary>Gets the proof's call log: the trace probe registered on the proof's layer by <see cref="Install"/>.</summary>
+    /// <returns>The installed log.</returns>
+    internal static AudioProofLog Installed() =>
+        ServiceLookup.Get<IRedirectionProbe>() as AudioProofLog ?? throw new InvalidOperationException("The proof's call log is not installed.");
 
     /// <summary>Reads a named counter.</summary>
     /// <param name="name">The counter.</param>

@@ -1,5 +1,6 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using Denice.Composition;
 using Denice.CrossPlatform.Failures;
 using Denice.CrossPlatform.Linux.Browser;
 using Denice.Desktop.Browser;
@@ -17,58 +18,104 @@ namespace Denice.CrossPlatform.Linux.Desktop;
 /// </summary>
 internal sealed class LinuxDesktopWindow : IDesktopWindow
 {
-    private readonly LinuxGpuContext _graphics;
-    private readonly LinuxSharedFrame _page;
-    private readonly LinuxSharedFrame _popup;
+    private LinuxGpuContext? _graphics;
+    private LinuxSharedFrame? _page;
+    private LinuxSharedFrame? _popup;
     private LinuxOwnedTexture? _presentation;
     private LinuxOwnedTexture? _resizedFrame;
     private SKSizeI _recordingSize;
-    private bool _disposed;
 
-    private LinuxDesktopWindow(LinuxGpuContext graphics, LinuxSharedFrame page, LinuxSharedFrame popup)
+    /// <summary>Initializes a new instance of the <see cref="LinuxDesktopWindow"/> class, with nothing native yet; made
+    /// only in <see cref="Registration.Register"/>. <see cref="Open"/> opens the window.</summary>
+    internal LinuxDesktopWindow()
     {
-        _graphics = graphics;
-        _page = page;
-        _popup = popup;
     }
 
     /// <inheritdoc />
-    public bool IsOpen => !_graphics.Window.CloseRequested;
+    public bool IsOpen => _graphics is { } graphics && !graphics.Window.CloseRequested;
 
     /// <inheritdoc />
-    public SKSizeI PixelSize => _graphics.Window.Size;
+    public SKSizeI PixelSize => Graphics.Window.Size;
 
     /// <inheritdoc />
     /// <remarks>X11 draws without a backing scale: a pixel is a point.</remarks>
-    public SKSizeI PointSize => _graphics.Window.Size;
+    public SKSizeI PointSize => Graphics.Window.Size;
 
     /// <inheritdoc />
-    public string Renderer => _graphics.Renderer;
+    public string Renderer => Graphics.Renderer;
 
     /// <inheritdoc />
-    public bool ReleaseFailed => _graphics.CleanupFailed;
+    public bool ReleaseFailed { get; private set; }
 
     /// <summary>Gets the compositor the encoder's CUDA context shares.</summary>
-    internal LinuxGpuContext Graphics => _graphics;
+    internal LinuxGpuContext Graphics => _graphics ?? throw new InvalidOperationException("The Linux desktop window is not open.");
 
     private bool IsRecording => !_recordingSize.IsEmpty;
+
+    private LinuxSharedFrame Page => _page ?? throw new InvalidOperationException("The Linux desktop window is not open.");
+
+    private LinuxSharedFrame Popup => _popup ?? throw new InvalidOperationException("The Linux desktop window is not open.");
 
     /// <inheritdoc />
     public void Dispose()
     {
-        if (_disposed)
+        if (_graphics is null)
         {
             return;
         }
 
-        _disposed = true;
-        _graphics.BindForRelease();
-        _resizedFrame?.Dispose();
-        _presentation?.Dispose();
-        _page.Dispose();
-        _popup.Dispose();
-        _graphics.Dispose();
+        try
+        {
+            _graphics.BindForRelease();
+            _resizedFrame?.Dispose();
+            _resizedFrame = null;
+            _presentation?.Dispose();
+            _presentation = null;
+            _page?.Dispose();
+            _page = null;
+            _popup?.Dispose();
+            _popup = null;
+            _recordingSize = SKSizeI.Empty;
+            _graphics.Dispose();
+            ReleaseFailed = _graphics.CleanupFailed;
+        }
+        finally
+        {
+            _graphics = null;
+        }
     }
+
+    /// <inheritdoc />
+    public void Open(int width, int height, CallbackFailures graphics, TimeSpan browserGpuCopyTimeout)
+    {
+        ArgumentNullException.ThrowIfNull(graphics);
+        if (_graphics is not null)
+        {
+            throw new InvalidOperationException("The Linux desktop window is already open.");
+        }
+
+        // X11 startup trapping is finished and restored before CefInitialize.
+        LinuxGpuContext context = LinuxGpuContext.Create(width, height, graphics);
+        LinuxSharedFrame? page = null;
+        try
+        {
+            page = LinuxSharedFrame.Create(context);
+            _popup = LinuxSharedFrame.Create(context);
+        }
+        catch
+        {
+            page?.Dispose();
+            context.Dispose();
+            throw;
+        }
+
+        _page = page;
+        _graphics = context;
+        ReleaseFailed = false;
+    }
+
+    /// <inheritdoc />
+    public void Close() => Dispose();
 
     /// <inheritdoc />
     public IDisposable BeginIteration() => NoIterationScope.Instance;
@@ -76,27 +123,26 @@ internal sealed class LinuxDesktopWindow : IDesktopWindow
     /// <inheritdoc />
     public IDisposable UseGpu()
     {
-        _graphics.MakeCurrent();
-        return new GpuScope(_graphics.ReleaseCurrent);
+        Graphics.MakeCurrent();
+        return new GpuScope(Graphics.ReleaseCurrent);
     }
 
     /// <inheritdoc />
-    public void PumpEvents(IPlatformBrowser browser)
+    public void PumpEvents()
     {
-        _graphics.Window.AttachBrowser(browser);
-        _graphics.Window.Pump();
+        Graphics.Window.Pump(ServiceLookup.Get<IPlatformBrowser>());
     }
 
     /// <inheritdoc />
     public SKSurface CreateSurface(int width, int height)
     {
-        _graphics.MakeCurrent();
-        return _graphics.Egl.CreateSurface(width, height) ?? throw new InvalidOperationException("Skia could not allocate an offscreen GPU surface.");
+        Graphics.MakeCurrent();
+        return Graphics.Egl.CreateSurface(width, height) ?? throw new InvalidOperationException("Skia could not allocate an offscreen GPU surface.");
     }
 
     /// <inheritdoc />
     public void ImportBrowserFrame(BrowserLayer layer, scoped in BrowserGpuBuffer buffer, int format, int width, int height) =>
-        (layer == BrowserLayer.Popup ? _popup : _page).Copy(in buffer, format, width, height);
+        (layer == BrowserLayer.Popup ? Popup : Page).Copy(in buffer, format, width, height);
 
     /// <inheritdoc />
     public void Present(double seconds, in SceneLayout layout)
@@ -107,7 +153,7 @@ internal sealed class LinuxDesktopWindow : IDesktopWindow
             return;
         }
 
-        using SKSurface target = _graphics.CreateWindowTarget();
+        using SKSurface target = Graphics.CreateWindowTarget();
         if (!IsRecording)
         {
             Compose(target.Canvas, seconds, layout);
@@ -127,40 +173,11 @@ internal sealed class LinuxDesktopWindow : IDesktopWindow
             target.Flush();
         }
 
-        _graphics.Present();
+        Graphics.Present();
     }
 
     /// <inheritdoc />
-    public void ShowStatus(string message) => _graphics.Window.ShowTitle(message);
-
-    /// <summary>Opens the X11 window with its EGL context, renderer checks and DMA-BUF import; X11 startup errors are trapped.</summary>
-    /// <param name="width">The initial window width.</param>
-    /// <param name="height">The initial window height.</param>
-    /// <param name="graphics">Records the X error handler's failures for the run loop.</param>
-    /// <returns>The window.</returns>
-    /// <remarks>X11 startup trapping is finished and restored before CefInitialize.</remarks>
-    internal static LinuxDesktopWindow Create(int width, int height, ICallbackFailures graphics) =>
-        Create(LinuxGpuContext.Create(width, height, graphics));
-
-    /// <summary>Composes over the given GPU context, which the window then owns, with the DMA-BUF import on it.</summary>
-    /// <param name="context">The window's EGL context.</param>
-    /// <returns>The window.</returns>
-    internal static LinuxDesktopWindow Create(LinuxGpuContext context)
-    {
-        ArgumentNullException.ThrowIfNull(context);
-        LinuxSharedFrame? page = null;
-        try
-        {
-            page = LinuxSharedFrame.Create(context);
-            return new LinuxDesktopWindow(context, page, LinuxSharedFrame.Create(context));
-        }
-        catch
-        {
-            page?.Dispose();
-            context.Dispose();
-            throw;
-        }
-    }
+    public void ShowStatus(string message) => Graphics.Window.ShowTitle(message);
 
     /// <summary>Starts drawing through the recorded texture, at the encoder's size; called when the encoder is created.</summary>
     /// <param name="size">The encoder's even pixel size.</param>
@@ -180,13 +197,13 @@ internal sealed class LinuxDesktopWindow : IDesktopWindow
         layout.DrawOrb(canvas, seconds);
         if (layout.PageSource is { } page)
         {
-            using SKImage image = _page.Surface.Snapshot();
+            using SKImage image = Page.Surface.Snapshot();
             canvas.DrawImage(image, page, layout.SceneBounds, new SKSamplingOptions(SKFilterMode.Linear));
         }
 
         if (layout.PopupSource is { } popup)
         {
-            using SKImage image = _popup.Surface.Snapshot();
+            using SKImage image = Popup.Surface.Snapshot();
             canvas.DrawImage(image, popup, layout.PopupDestination, new SKSamplingOptions(SKFilterMode.Linear));
         }
 
@@ -204,7 +221,7 @@ internal sealed class LinuxDesktopWindow : IDesktopWindow
         // The recorder copies each frame synchronously, so no consumer still retains the previous texture.
         _presentation?.Dispose();
         _presentation = null;
-        _presentation = LinuxOwnedTexture.Create(_graphics, size.Width, size.Height);
+        _presentation = LinuxOwnedTexture.Create(Graphics, size.Width, size.Height);
         return _presentation;
     }
 
@@ -219,7 +236,7 @@ internal sealed class LinuxDesktopWindow : IDesktopWindow
             return presentation;
         }
 
-        _resizedFrame ??= LinuxOwnedTexture.Create(_graphics, _recordingSize.Width, _recordingSize.Height);
+        _resizedFrame ??= LinuxOwnedTexture.Create(Graphics, _recordingSize.Width, _recordingSize.Height);
         SKCanvas canvas = _resizedFrame.Surface.Canvas;
         canvas.Clear(OrbScene.Ground);
         using (SKImage image = presentation.Surface.Snapshot())

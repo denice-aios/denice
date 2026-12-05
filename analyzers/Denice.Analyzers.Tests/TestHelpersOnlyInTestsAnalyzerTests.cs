@@ -13,19 +13,23 @@ public class TestHelpersOnlyInTestsAnalyzerTests
     private const string TestHelpersSource = """
         namespace Denice.TestHelpers
         {
-            public sealed class SystemServicesBuilder
+            public sealed class TestLayer
             {
-                public static SystemServicesBuilder Fake() => new();
+            }
+
+            public static class TestLookup
+            {
+                public static TestLayer Begin() => new();
             }
         }
         """;
 
-    private const string UseBuilderSource = """
+    private const string UseTestLookupSource = """
         using Denice.TestHelpers;
 
         public class Sample
         {
-            public object Build() => SystemServicesBuilder.Fake();
+            public object Build() => TestLookup.Begin();
         }
         """;
 
@@ -34,7 +38,7 @@ public class TestHelpersOnlyInTestsAnalyzerTests
     {
         ImmutableArray<Diagnostic> diagnostics =
             await AnalyzerRunner.RunWithReferenceAsync<TestHelpersOnlyInTestsAnalyzer>(
-                UseBuilderSource, "Denice.Engine", TestHelpersSource, "Denice.TestHelpers");
+                UseTestLookupSource, "Denice.Engine", TestHelpersSource, "Denice.TestHelpers");
 
         Diagnostic diagnostic = Assert.Single(diagnostics);
         Assert.Equal("DN0018", diagnostic.Id);
@@ -78,7 +82,7 @@ public class TestHelpersOnlyInTestsAnalyzerTests
     public async Task TestHelpersType_UsedFromTestAssembly_IsNotReported()
     {
         Assert.Empty(await AnalyzerRunner.RunWithReferenceAsync<TestHelpersOnlyInTestsAnalyzer>(
-            UseBuilderSource, "Denice.Tests", TestHelpersSource, "Denice.TestHelpers"));
+            UseTestLookupSource, "Denice.Tests", TestHelpersSource, "Denice.TestHelpers"));
     }
 
     [Fact]
@@ -86,6 +90,6 @@ public class TestHelpersOnlyInTestsAnalyzerTests
     {
         // The helpers assembly references its own types freely; the rule only stops shipping code reaching them.
         Assert.Empty(await AnalyzerRunner.RunWithReferenceAsync<TestHelpersOnlyInTestsAnalyzer>(
-            UseBuilderSource, "Denice.TestHelpers", TestHelpersSource, "Denice.TestHelpers"));
+            UseTestLookupSource, "Denice.TestHelpers", TestHelpersSource, "Denice.TestHelpers"));
     }
 }

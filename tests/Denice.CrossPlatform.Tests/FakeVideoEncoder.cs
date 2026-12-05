@@ -2,13 +2,14 @@
 
 using System.Runtime.InteropServices;
 using Denice.Desktop.Recording;
+using SkiaSharp;
 
 namespace Denice.CrossPlatform.Tests;
 
 /// <summary>
-/// A video encoder with no encoder, for the shared recording pipeline on every OS: it records each step the pipeline asks
-/// for, scripts readiness, failures and a slow finalization, and its AAC input records every block. The test that creates
-/// it disposes its events with <see cref="Release"/>; the pipeline's <see cref="Dispose"/> only counts.
+/// A video encoder with no encoder, for the shared recording pipeline on every OS: it records its start and each step the
+/// pipeline asks for, scripts readiness, failures and a slow finalization, and its AAC input records every block. The test
+/// that creates it disposes its events with <see cref="Release"/>; the pipeline's <see cref="Close"/> only counts.
 /// </summary>
 internal sealed class FakeVideoEncoder : IVideoEncoder
 {
@@ -55,8 +56,14 @@ internal sealed class FakeVideoEncoder : IVideoEncoder
     /// <summary>Gets an event set once finalization has started.</summary>
     internal ManualResetEventSlim FinishEntered { get; } = new();
 
-    /// <summary>Gets an event set once the encoder is released.</summary>
-    internal ManualResetEventSlim Disposed { get; } = new();
+    /// <summary>Gets an event set once the encoder is closed.</summary>
+    internal ManualResetEventSlim Closed { get; } = new();
+
+    /// <summary>Gets or sets the log the encoder's start is written to, in order with the run's other events.</summary>
+    internal List<string> Events { get; set; } = [];
+
+    /// <summary>Gets the size the encoder was last started at.</summary>
+    internal SKSizeI StartedSize { get; private set; }
 
     /// <summary>Gets the steps, in order.</summary>
     internal List<string> Calls { get; } = [];
@@ -76,8 +83,15 @@ internal sealed class FakeVideoEncoder : IVideoEncoder
     /// <summary>Gets the thread that finalized the recording.</summary>
     internal Thread? FinishThread { get; private set; }
 
-    /// <summary>Gets the number of times the encoder was released.</summary>
-    internal int Disposals { get; private set; }
+    /// <summary>Gets the number of times the encoder was closed.</summary>
+    internal int Closes { get; private set; }
+
+    /// <inheritdoc />
+    public void Start(string path, SKSizeI size)
+    {
+        Events.Add("encoder " + path);
+        StartedSize = size;
+    }
 
     /// <inheritdoc />
     public void ThrowIfFailed()
@@ -139,17 +153,23 @@ internal sealed class FakeVideoEncoder : IVideoEncoder
     public void Cancel() => Calls.Add("cancel");
 
     /// <inheritdoc />
+    public void Close()
+    {
+        Closes++;
+        Closed.Set();
+    }
+
+    /// <inheritdoc />
     public void Dispose()
     {
-        Disposals++;
-        Disposed.Set();
+        // The test owns the fake and releases its events with Release.
     }
 
     /// <summary>Disposes the encoder's events at the end of the test.</summary>
     internal void Release()
     {
         FinishEntered.Dispose();
-        Disposed.Dispose();
+        Closed.Dispose();
     }
 
     /// <summary>One block written to the track.</summary>

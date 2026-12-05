@@ -1,6 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System;
+using System.Collections.Immutable;
 using System.Threading.Tasks;
 using Denice.Analyzers;
 using Microsoft.CodeAnalysis;
@@ -8,128 +9,181 @@ using Xunit;
 
 namespace Denice.Analyzers.Tests;
 
+/// <summary>
+/// DN0024: a static never holds a service, directly, in its type's tree, or inside the fields of what it holds ("close");
+/// never is mutable state; and the one exemption is a native callback slot read only inside an [UnmanagedCallersOnly]
+/// method of its own type ("strict").
+/// </summary>
 public class NoStaticServiceHolderAnalyzerTests
 {
-    // DN0024's service-type set is now DERIVED from ISystemServices (derive-service-set-from-isystemservices), so the
-    // fixture's container must actually expose the service through an accessor — an empty ISystemServices would derive
-    // an empty set. The container fixture is SharedAnalyzerSources.AbstractionsPrefix. The assertions below are
-    // unchanged from the hand-list era.
-    [Fact]
-    public async Task StaticFieldTypedAsService_IsReported()
+    [Theory]
+    [InlineData("private static readonly IFoo Field = new Foo();")]
+    [InlineData("internal static IFoo Shared { get; } = new Foo();")]
+    [InlineData("private static readonly Foo Concrete = new Foo();")]
+    [InlineData("private static readonly System.Func<IFoo> Maker = () => null!;")]
+    [InlineData("private static readonly System.TimeProvider Clock = System.TimeProvider.System;")]
+    [InlineData("internal static IFoo Computed => null!;")]
+    public async Task AStaticHoldingAService_IsReported(string member)
     {
-        string source = SharedAnalyzerSources.AbstractionsPrefix + """
+        Diagnostic diagnostic = Assert.Single(await RunAsync(Holder(member)));
 
-            namespace App
-            {
-                public class Holder
-                {
-                    private static Denice.Abstractions.Contracts.IFileReader Field = null!;
-                }
-            }
-            """;
-
-        Diagnostic diagnostic = Assert.Single(
-            await AnalyzerRunner.RunAsync<NoStaticServiceHolderAnalyzer>(source, "Denice.Engine"));
-        Assert.Equal("DN0024", diagnostic.Id);
-        Assert.Equal(DiagnosticSeverity.Warning, diagnostic.Severity);
-        Assert.Contains("Field", diagnostic.GetMessage(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        diagnostic.AssertReported(NoStaticServiceHolderAnalyzer.DiagnosticId);
+        Assert.Contains("holds a service;", diagnostic.Message(), StringComparison.Ordinal);
     }
 
     [Fact]
-    public async Task StaticPropertyTypedAsContainer_IsReported()
+    public async Task AStaticHoldingAServiceInsideAFieldOfWhatItHolds_IsReported_AllTheWayDown()
     {
-        string source = SharedAnalyzerSources.AbstractionsPrefix + """
+        string source = Holder("""
+            private static readonly Outer Kept = new Outer();
 
-            namespace App
+            private sealed class Outer
             {
-                public class Holder
-                {
-                    public static Denice.Abstractions.Contracts.ISystemServices Services { get; } = null!;
-                }
+                internal Inner Middle = new Inner();
             }
-            """;
 
-        Diagnostic diagnostic = Assert.Single(
-            await AnalyzerRunner.RunAsync<NoStaticServiceHolderAnalyzer>(source, "Denice.Engine"));
-        Assert.Equal("DN0024", diagnostic.Id);
-        Assert.Contains("Services", diagnostic.GetMessage(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal);
+            private sealed class Inner
+            {
+                internal IFoo? Service;
+            }
+            """);
+
+        Diagnostic diagnostic = Assert.Single(await RunAsync(source));
+
+        Assert.Contains("'Kept' holds a service inside a field of what it holds", diagnostic.Message(), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("private static int count;", "is mutable state")]
+    [InlineData("internal static string Name { get; set; } = string.Empty;", "is mutable state")]
+    [InlineData("private static readonly System.Collections.Generic.Dictionary<string, int> Table = new();", "is a mutable collection")]
+    [InlineData("private static readonly System.Collections.Concurrent.ConcurrentQueue<int> Queue = new();", "is a mutable collection")]
+    [InlineData("private static Plain? last;", "is mutable state")]
+    public async Task MutableStaticState_IsReported(string member, string why)
+    {
+        Diagnostic diagnostic = Assert.Single(await RunAsync(Holder(member)));
+
+        Assert.Contains(why, diagnostic.Message(), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("private const int Limit = 3;")]
+    [InlineData("private static readonly string Name = \"fixed\";")]
+    [InlineData("private static readonly int[] Sizes = [1, 2];")]
+    [InlineData("private static readonly System.Collections.Generic.IReadOnlyDictionary<string, int> Table = new System.Collections.Generic.Dictionary<string, int>();")]
+    [InlineData("private static readonly Plain Data = new Plain();")]
+    [InlineData("private static readonly IComThing? Com = null;")]
+    [InlineData("internal static int Computed => 3;")]
+    public async Task AStaticThatHoldsNoServiceAndCannotChange_IsNotReported(string member)
+    {
+        Assert.Empty(await RunAsync(Holder(member)));
     }
 
     [Fact]
-    public async Task StaticServiceField_AtCompositionPoint_IsNotReported()
+    public async Task ACallbackSlot_ReadOnlyInsideTheCallbackOfItsOwnType_IsNotReported()
     {
-        // The composition point (the Program type in namespace Denice.Runtime) is the one place a service type may sit
-        // in a static. It is compiled into the CLI's REAL assembly name "Denice.Runtime" (<AssemblyName>Denice.Runtime</AssemblyName>),
-        // the name the composition-point exemption matches on — not the root namespace.
-        string source = SharedAnalyzerSources.AbstractionsPrefix + """
+        string source = Holder("""
+            private static IFoo? target;
 
-            namespace Denice.Runtime
+            internal static void Install(IFoo value)
             {
-                internal static class Program
-                {
-                    private static Denice.Abstractions.Contracts.IFileReader Field = null!;
-                }
+                target = value;
+                System.Threading.Volatile.Write(ref target, value);
+                _ = System.Threading.Interlocked.Exchange(ref target, value);
             }
-            """;
 
-        Assert.Empty(await AnalyzerRunner.RunAsync<NoStaticServiceHolderAnalyzer>(source, "Denice.Runtime"));
+            [System.Runtime.InteropServices.UnmanagedCallersOnly]
+            private static void Callback()
+            {
+                System.Threading.Volatile.Read(ref target)?.Run();
+            }
+            """);
+
+        Assert.Empty(await RunAsync(source));
+    }
+
+    [Theory]
+    [InlineData("internal static bool Occupied => target is not null;")]
+    [InlineData("internal static IFoo? Target() => System.Threading.Volatile.Read(ref target);")]
+    public async Task ACallbackSlot_ReadAnywhereElse_IsReported(string reader)
+    {
+        string source = Holder($$"""
+            private static IFoo? target;
+
+            {{reader}}
+
+            [System.Runtime.InteropServices.UnmanagedCallersOnly]
+            private static void Callback()
+            {
+                target?.Run();
+            }
+            """);
+
+        Diagnostic diagnostic = Assert.Single(await RunAsync(source));
+
+        Assert.Contains("'target' holds a service", diagnostic.Message(), StringComparison.Ordinal);
     }
 
     [Fact]
-    public async Task StaticServiceField_NestedOneLevelInsideCompositionPoint_IsNotReported()
+    public async Task ACallbackSlot_ReadInsideAnotherTypesCallback_IsReported()
     {
-        // A static service field one level nested inside the Program composition point is still at the composition
-        // point. The walking Encloses form recognises the enclosing Program (Denice.Runtime, assembly "Denice.Runtime"), exactly
-        // as the three sibling composition-point rules do; the single-level containing-type check it replaced would
-        // have wrongly flagged the field because its immediate containing type is the nested Holder, not Program.
-        string source = SharedAnalyzerSources.AbstractionsPrefix + """
+        string source = Holder("""
+            internal static IFoo? target;
 
-            namespace Denice.Runtime
+            private static class Other
             {
-                internal static class Program
+                [System.Runtime.InteropServices.UnmanagedCallersOnly]
+                private static void Callback()
                 {
-                    private static class Holder
-                    {
-                        private static Denice.Abstractions.Contracts.IFileReader Field = null!;
-                    }
+                    target?.Run();
                 }
             }
-            """;
+            """);
 
-        Assert.Empty(await AnalyzerRunner.RunAsync<NoStaticServiceHolderAnalyzer>(source, "Denice.Runtime"));
+        Assert.Single(await RunAsync(source));
     }
 
     [Fact]
-    public async Task InstanceServiceField_IsNotReported()
+    public async Task AnInterfaceOutsideADeniceAssembly_IsNotAService_ButMutableStateStillIs()
     {
-        // Only a static holder is the service-locator smell; an instance field arrives by construction and is fine.
-        string source = SharedAnalyzerSources.AbstractionsPrefix + """
+        string source = Holder("""
+            private static readonly IFoo Service = new Foo();
+            private static int count;
+            """);
 
-            namespace App
-            {
-                public class Holder
-                {
-                    private Denice.Abstractions.Contracts.IFileReader Field = null!;
-                }
-            }
-            """;
+        Diagnostic diagnostic = Assert.Single(await RunAsync(source, "Other.Library"));
 
-        Assert.Empty(await AnalyzerRunner.RunAsync<NoStaticServiceHolderAnalyzer>(source, "Denice.Engine"));
+        Assert.Contains("'count' is mutable state", diagnostic.Message(), StringComparison.Ordinal);
     }
 
     [Fact]
-    public async Task StaticFieldOfNonServiceType_IsNotReported()
+    public async Task TheLookupsOwnAssembly_IsNotAnalysed()
     {
-        const string source = """
-            namespace App
-            {
-                public class Holder
-                {
-                    private static string Value = "";
-                }
-            }
-            """;
-
-        Assert.Empty(await AnalyzerRunner.RunAsync<NoStaticServiceHolderAnalyzer>(source, "Denice.Engine"));
+        Assert.Empty(await RunAsync(Holder("private static IFoo? kept;"), "Denice.Composition"));
     }
+
+    [Fact]
+    public async Task ATestAssemblysStatic_IsReported()
+    {
+        Assert.Single(await RunAsync(Holder("private static readonly IFoo Shared = new Foo();"), "Denice.CrossPlatform.Tests"));
+    }
+
+    [Fact]
+    public async Task AnInstanceField_IsNotThisRulesConcern()
+    {
+        Assert.Empty(await RunAsync(Holder("private readonly IFoo service = new Foo();")));
+    }
+
+    private static string Holder(string members) => ServiceRuleSources.Types + $$"""
+        namespace App
+        {
+            internal sealed class Holder
+            {
+                {{members}}
+            }
+        }
+        """;
+
+    private static Task<ImmutableArray<Diagnostic>> RunAsync(string source, string assembly = ServiceRuleSources.DeniceAssembly) =>
+        AnalyzerRunner.RunAsync<NoStaticServiceHolderAnalyzer>(source, assembly);
 }

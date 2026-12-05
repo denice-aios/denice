@@ -1,6 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using Denice.Desktop.Recording;
+using Denice.TestHelpers;
 using FluentAssertions;
 using Xunit;
 
@@ -16,7 +17,8 @@ public sealed class FrameClockTests : IDisposable
     [Fact]
     public void EachSlotIsTakenOnceAndMissedSlotsAreSkipped()
     {
-        FrameClock frames = FrameClock.Start(_clock);
+        using TestLayer layer = TestLookup.Begin(Unfaked.Fail).Use<TimeProvider>(_clock);
+        FrameClock frames = FrameClock.Start();
         var taken = new List<(long Frame, double Seconds)>();
 
         Take(frames, taken);
@@ -31,15 +33,15 @@ public sealed class FrameClockTests : IDisposable
         taken.Should().Equal((0L, 0d), (1L, 0.017), (7L, 0.117));
         frames.Elapsed.Should().Be(TimeSpan.FromMilliseconds(117));
         frames.FramesPerSecond.Should().Be(FrameClock.DefaultFramesPerSecond);
-        frames.Clock.Should().BeSameAs(_clock);
     }
 
     [Fact]
     public void TheTimelineKeepsItsOriginAndRate()
     {
+        using TestLayer layer = TestLookup.Begin(Unfaked.Fail).Use<TimeProvider>(_clock);
         long origin = _clock.GetTimestamp();
 
-        FrameClock frames = FrameClock.Start(_clock, framesPerSecond: 50);
+        FrameClock frames = FrameClock.Start(framesPerSecond: 50);
         _clock.Advance(TimeSpan.FromMilliseconds(50));
 
         frames.OriginTimestamp.Should().Be(origin);
@@ -50,8 +52,8 @@ public sealed class FrameClockTests : IDisposable
     [Fact]
     public void ArgumentsAreChecked()
     {
-        ((Action)(() => FrameClock.Start(null!))).Should().Throw<ArgumentNullException>();
-        ((Action)(() => FrameClock.Start(_clock, 0))).Should().Throw<ArgumentOutOfRangeException>();
+        using TestLayer layer = TestLookup.Begin(Unfaked.Fail).Use<TimeProvider>(_clock);
+        ((Action)(() => FrameClock.Start(0))).Should().Throw<ArgumentOutOfRangeException>();
     }
 
     private static void Take(FrameClock frames, List<(long Frame, double Seconds)> taken)

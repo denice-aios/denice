@@ -1,19 +1,19 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
-  <!-- The OS-uniform boundary layer: the ConsoleAdapter owner and the IBuildInfo owner (boundaries-assembly). It references Denice.Abstractions and nothing else. The concrete
-       ISystemServices container and the one SystemServices.Create() composition factory now live in
-       Denice.Engine, which is why this project no longer selects a per-OS implementation: the three adapters here
-       reach neither Denice.CrossPlatform nor any per-OS assembly. The file-op adapters and GuidFactory live in
-       Denice.CrossPlatform (owners-live-at-lowest-consumer). -->
+  <!-- The OS-uniform boundary layer: the ConsoleAdapter owner and the IBuildInfo owner (boundaries-assembly). It
+       references Denice.Abstractions and nothing else. The one
+       composition point, Denice.Engine's Registration.Register, lives in Denice.Engine, which is why this project
+       selects no per-OS implementation: the adapters here reach neither Denice.CrossPlatform nor any per-OS assembly.
+       The file-op adapters and the random source live in Denice.CrossPlatform (owners-live-at-lowest-consumer). -->
   <PropertyGroup>
     <RootNamespace>Denice.Boundaries</RootNamespace>
     <AssemblyName>Denice.Boundaries</AssemblyName>
   </PropertyGroup>
 
-  <!-- The three adapters and their factories are internal (Wall 1). Denice.Engine reaches them through this one
-       grant, and only from SystemServices.Create() and only as one of the three permitted factory identities (DN0040).
-       This replaces the earlier grants to the CLI ("Denice.Runtime") and the test SystemServicesBuilder: both now reach the
-       container through Denice.Engine's own grants instead, so nothing but Engine sees a Boundaries internal.
+  <!-- The adapters and this assembly's Registration are internal, each adapter made only in Registration.Register
+       (DN0045). Denice.Engine reaches Registration.Register through this one grant, and only from
+       Denice.Engine.Registration.Register (DN0040). The CLI ("Denice.Runtime") and the tests get these services from
+       the lookup instead, so nothing but Engine sees a Boundaries internal.
        Keyless in source; the signing target injects the public key on a signed build. -->
   <ItemGroup>
     <InternalsVisibleTo Include="Denice.Engine" />

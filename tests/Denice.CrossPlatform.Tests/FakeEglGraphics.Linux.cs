@@ -1,7 +1,11 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using Denice.CrossPlatform.Failures;
 using Denice.CrossPlatform.Linux.Desktop;
 using Denice.CrossPlatform.Linux.Hardware.Desktop;
+using Denice.CrossPlatform.Linux.Native;
+using Denice.Desktop.Frames;
+using Denice.TestHelpers;
 using SkiaSharp;
 
 namespace Denice.CrossPlatform.Tests;
@@ -9,7 +13,9 @@ namespace Denice.CrossPlatform.Tests;
 /// <summary>
 /// A Linux GPU with no GPU: every native step is recorded by name and succeeds unless the test makes it fail, CPU raster
 /// Skia surfaces and images stand in for the GL ones, and GL errors are scripted, so the GPU context, owned-texture and
-/// DMA-BUF import logic runs on any machine.
+/// DMA-BUF import logic runs on any machine. <see cref="Begin"/> puts it, its X11 display (<see cref="Window"/>) and the
+/// real X11 startup error scope on a test layer; <see cref="Open"/> starts a GPU context on them, and
+/// <see cref="OpenWindow"/> the desktop window.
 /// </summary>
 internal sealed class FakeEglGraphics : IEglGraphics
 {
@@ -69,17 +75,20 @@ internal sealed class FakeEglGraphics : IEglGraphics
     /// <summary>Gets or sets a failure thrown from the next FlushSkiaAndWait calls once this many have succeeded.</summary>
     internal int? FlushAndWaitFailsAfter { get; set; }
 
-    /// <summary>Gets the textures created.</summary>
-    internal List<FakeGpuTexture> Textures { get; } = [];
+    /// <summary>Gets the textures created; a deleted texture's name is zero.</summary>
+    internal List<GpuTexture> Textures { get; } = [];
+
+    /// <summary>Gets the texture of each <see cref="DeleteOwnedTexture"/> call, in call order.</summary>
+    internal List<GpuTexture> Deleted { get; } = [];
 
     /// <summary>Gets the attributes of the last DMA-BUF image request.</summary>
     internal int[]? LastAttributes { get; private set; }
 
     /// <summary>Gets a value indicating whether the Skia objects were released.</summary>
-    internal bool Disposed { get; private set; }
+    internal bool SkiaReleased { get; private set; }
 
-    /// <summary>Gets the window the last <see cref="Open"/> created, if it got that far.</summary>
-    internal FakeLinuxWindow? Window { get; private set; }
+    /// <summary>Gets the X11 display the window is created on; <see cref="FakeLinuxWindow.Visual"/> is null until it is.</summary>
+    internal FakeLinuxWindow Window { get; } = new();
 
     /// <inheritdoc />
     public bool OpenDisplay(nint x11Display)
@@ -215,12 +224,36 @@ internal sealed class FakeEglGraphics : IEglGraphics
         Step(nameof(CreateSurface)) ? Raster(width, height) : null;
 
     /// <inheritdoc />
-    public IGpuTexture CreateTexture(int width, int height)
+    public GpuTexture CreateTexture(int width, int height)
     {
         Calls.Add(nameof(CreateTexture));
-        var texture = new FakeGpuTexture(this, NextTexture, width, height);
+        var texture = new GpuTexture(NextTexture, width, height);
         Textures.Add(texture);
         return texture;
+    }
+
+    /// <inheritdoc />
+    public bool WrapOwnedTexture(GpuTexture texture)
+    {
+        ArgumentNullException.ThrowIfNull(texture);
+        if (!Step(nameof(WrapOwnedTexture)))
+        {
+            return false;
+        }
+
+        texture.Surface = Raster(texture.Width, texture.Height);
+        return true;
+    }
+
+    /// <inheritdoc />
+    public void DeleteOwnedTexture(GpuTexture texture)
+    {
+        ArgumentNullException.ThrowIfNull(texture);
+        Calls.Add(nameof(DeleteOwnedTexture));
+        Deleted.Add(texture);
+        texture.Surface?.Dispose();
+        texture.Surface = null;
+        texture.Name = 0;
     }
 
     /// <inheritdoc />
@@ -261,15 +294,61 @@ internal sealed class FakeEglGraphics : IEglGraphics
     }
 
     /// <inheritdoc />
-    public void Dispose()
+    public void ReleaseSkia()
     {
-        Calls.Add(nameof(Dispose));
-        Disposed = true;
+        Calls.Add(nameof(ReleaseSkia));
+        SkiaReleased = true;
     }
 
-    /// <summary>Starts a GPU context on this fake and a fake window.</summary>
+    /// <summary>Starts a GPU context, 64 by 48 pixels, on this fake and its window, on the layer <see cref="Begin"/> began.</summary>
     /// <returns>The started context.</returns>
-    internal LinuxGpuContext Open() => LinuxGpuContext.Create(this, visual => Window = new FakeLinuxWindow(visual));
+    internal static LinuxGpuContext Open() => LinuxGpuContext.Create(64, 48, new CallbackFailures());
+
+    /// <summary>Opens the real Linux desktop window (64 x 48) on this GPU and puts it on the layer as the desktop window.</summary>
+    /// <param name="t">The layer <see cref="Begin"/> started.</param>
+    /// <returns>The open window.</returns>
+    internal static LinuxDesktopWindow OpenWindow(TestLayer t)
+    {
+        var window = new LinuxDesktopWindow();
+        window.Open(64, 48, new CallbackFailures(), TimeSpan.FromSeconds(1));
+        t.Use<IDesktopWindow>(window);
+        return window;
+    }
+
+    /// <summary>Presents the orb at rest, filling the window, as the desktop presents a frame.</summary>
+    /// <param name="window">The window.</param>
+    /// <param name="seconds">The animation time.</param>
+    internal static void Present(LinuxDesktopWindow window, double seconds) => Present(window, seconds, window.PixelSize);
+
+    /// <summary>
+    /// Presents the orb at rest in a frame of the given pixel size, as the desktop presents a frame. Each call draws with
+    /// its own scene: a scene keeps its drawing buffers between draws, so one shared by tests running side by side is
+    /// overrun.
+    /// </summary>
+    /// <param name="window">The window.</param>
+    /// <param name="seconds">The animation time.</param>
+    /// <param name="size">The presented frame's pixel size.</param>
+    internal static void Present(LinuxDesktopWindow window, double seconds, SKSizeI size)
+    {
+        ArgumentNullException.ThrowIfNull(window);
+        using OrbScene scene = OrbScene.Create((width, height) => SKSurface.Create(new SKImageInfo(width, height)));
+        window.Present(seconds, new SceneLayout(scene, size, SKRect.Create(size.Width, size.Height), CenteredOrbSlot.In(size), null, null, default, OrbPose.AtRest(OrbLook.Idle)));
+    }
+
+    /// <summary>
+    /// Begins a test layer on which this fake is the GPU, <see cref="Window"/> the X11 display, and the real X11 startup
+    /// error scope runs over it; anything else the code asks for fails by name, or is production's.
+    /// </summary>
+    /// <param name="unfaked">What a service the test does not fake is.</param>
+    /// <returns>The layer; dispose it when the test ends.</returns>
+    internal TestLayer Begin(Unfaked unfaked = Unfaked.Fail)
+    {
+        TestLayer t = TestLookup.Begin(unfaked);
+        t.Use<IEglGraphics>(this);
+        t.Use<IX11Display>(Window);
+        t.Shared<IX11StartupErrors>(_ => new X11StartupErrors());
+        return t;
+    }
 
     /// <summary>Queues the GL errors the next <see cref="GlError"/> calls return (zero afterwards).</summary>
     /// <param name="errors">The errors.</param>

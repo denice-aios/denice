@@ -21,8 +21,11 @@ internal sealed partial class MacPosixVariant : IPosixVariant
     // It is a macOS-specific constant; Linux has no such query, which is why this const and its P/Invoke live here.
     private const int PosixCaseSensitiveName = 11;
 
-    // Private constructor: the macOS PlatformServices.Create() builds the one variant through Create().
-    private MacPosixVariant()
+    /// <summary>
+    /// Initializes a new instance of the <see cref="MacPosixVariant"/> class. Made only in the assembly's Register
+    /// method.
+    /// </summary>
+    internal MacPosixVariant()
     {
     }
 
@@ -55,10 +58,6 @@ internal sealed partial class MacPosixVariant : IPosixVariant
         caseSensitive = false;
         return false;
     }
-
-    /// <summary>Creates the macOS variant of the POSIX file system.</summary>
-    /// <returns>The variant.</returns>
-    internal static IPosixVariant Create() => new MacPosixVariant();
 
     // pathconf(2): with name _PC_CASE_SENSITIVE (11 on macOS) it answers whether the file system backing the path is
     // case-sensitive. The libc signature is long pathconf(const char *path, int name); long is 64-bit on the LP64 macOS

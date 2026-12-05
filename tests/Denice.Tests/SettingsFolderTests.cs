@@ -1,9 +1,11 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System;
+using System.Collections.Frozen;
 using System.Collections.Generic;
 using System.IO;
 using Denice.Abstractions.Contracts;
+using Denice.Composition;
 using Denice.TestHelpers;
 using Denice.Updates;
 using FluentAssertions;
@@ -22,32 +24,21 @@ public sealed class SettingsFolderTests : IDisposable
 {
     private const string LocalAppData = "LOCALAPPDATA";
 
-    private static readonly Dictionary<CodeSignatureFormat, UserDataFolder> FolderByOs = new()
+    private static readonly FrozenDictionary<CodeSignatureFormat, UserDataFolder> FolderByOs = new Dictionary<CodeSignatureFormat, UserDataFolder>
     {
         [CodeSignatureFormat.Authenticode] = new UserDataFolder(LocalAppData, "Denice"),
         [CodeSignatureFormat.AppleCodeSignature] = new UserDataFolder(null, Path.Combine("Library", "Application Support", "Denice")),
         [CodeSignatureFormat.None] = new UserDataFolder(null, Path.Combine(".config", "denice")),
-    };
+    }.ToFrozenDictionary();
 
-    private readonly ISystemServices real;
-    private readonly string home;
-    private readonly string localAppData;
-
-    /// <summary>
-    /// Initializes a new instance of the <see cref="SettingsFolderTests"/> class over a temporary home and a separate
-    /// temporary <c>LOCALAPPDATA</c> folder.
-    /// </summary>
-    public SettingsFolderTests()
-    {
-        real = SystemServicesBuilder.Real().Build();
-        home = real.FileSystem.GetDirectoryWriter().CreateTempSubdirectory("denice-settings-home-");
-        localAppData = real.FileSystem.GetDirectoryWriter().CreateTempSubdirectory("denice-settings-appdata-");
-    }
+    private string? home;
+    private string? localAppData;
 
     [Fact]
     public void TheRealPlatform_ReportsItsOwnOperatingSystemsFolder()
     {
-        IPlatformFileSystem platform = real.Platform.FileSystem;
+        using TestLayer t = TestLookup.Begin(Unfaked.Production);
+        IPlatformFileSystem platform = ServiceLookup.Get<IPlatformFileSystem>();
 
         platform.UserDataFolder.Should().Be(FolderByOs[platform.CodeSignatureFormat]);
     }
@@ -58,10 +49,12 @@ public sealed class SettingsFolderTests : IDisposable
     [InlineData(CodeSignatureFormat.None)]
     public void EveryOperatingSystemsFolder_ResolvesFromItsBase(CodeSignatureFormat os)
     {
+        using TestLayer t = Begin();
         UserDataFolder folder = FolderByOs[os];
-        string expectedBase = folder.EnvironmentVariable is null ? home : localAppData;
+        string expectedBase = folder.EnvironmentVariable is null ? home! : localAppData!;
+        Simulate(t, folder, localAppData);
 
-        var settings = new SettingsFile(Simulated(folder, localAppData));
+        var settings = new SettingsFile();
 
         settings.FilePath.Should().Be(Path.Combine(expectedBase, folder.RelativePath, SettingsFile.FileName));
     }
@@ -72,7 +65,10 @@ public sealed class SettingsFolderTests : IDisposable
     [InlineData("relative")]
     public void AVariableBase_ThatIsNotAnAbsolutePath_IsRefused(string? value)
     {
-        Action act = () => _ = new SettingsFile(Simulated(FolderByOs[CodeSignatureFormat.Authenticode], value));
+        using TestLayer t = Begin();
+        Simulate(t, FolderByOs[CodeSignatureFormat.Authenticode], value);
+
+        Action act = () => _ = new SettingsFile();
 
         act.Should().Throw<InvalidOperationException>().WithMessage("*LOCALAPPDATA*not set to an absolute path*");
     }
@@ -80,20 +76,37 @@ public sealed class SettingsFolderTests : IDisposable
     [Fact]
     public void AFakePlatform_WithNoFolderSimulated_SaysHowToSimulateOne()
     {
-        ISystemServices fake = SystemServicesBuilder.Fake().Build();
+        using TestLayer t = TestLookup.Begin(Unfaked.Fail);
+        t.FakeFileSystem();
 
-        Func<UserDataFolder> act = () => fake.Platform.FileSystem.UserDataFolder;
+        Func<UserDataFolder> act = () => ServiceLookup.Get<IPlatformFileSystem>().UserDataFolder;
 
         act.Should().Throw<InvalidOperationException>().WithMessage("*SimulateUserDataFolder*");
     }
 
     public void Dispose()
     {
-        real.FileSystem.GetDirectoryWriter().DeleteDirectory(home, recursive: true);
-        real.FileSystem.GetDirectoryWriter().DeleteDirectory(localAppData, recursive: true);
+        IDirectoryWriter writer = ServiceLookup.Process.Production<IDirectoryWriter>();
+        foreach (string? folder in new[] { home, localAppData })
+        {
+            if (folder is not null)
+            {
+                writer.DeleteDirectory(folder, recursive: true);
+            }
+        }
     }
 
-    private ISystemServices Simulated(UserDataFolder folder, string? localAppDataValue)
+    // The test's layer over the real services, with a temporary home and a separate temporary LOCALAPPDATA folder.
+    private TestLayer Begin()
+    {
+        TestLayer t = TestLookup.Begin(Unfaked.Production);
+        home = ServiceLookup.Get<IDirectoryWriter>().CreateTempSubdirectory("denice-settings-home-");
+        localAppData = ServiceLookup.Get<IDirectoryWriter>().CreateTempSubdirectory("denice-settings-appdata-");
+        return t;
+    }
+
+    // Simulates the given OS's folder over the real file system, with the temporary home and the given LOCALAPPDATA value.
+    private void Simulate(TestLayer t, UserDataFolder folder, string? localAppDataValue)
     {
         var variables = new Dictionary<string, string>(StringComparer.Ordinal);
         if (localAppDataValue is not null)
@@ -101,10 +114,7 @@ public sealed class SettingsFolderTests : IDisposable
             variables[LocalAppData] = localAppDataValue;
         }
 
-        SystemServicesBuilder builder = SystemServicesBuilder.Real()
-            .SimulateFileSystem()
-            .With(FakeEnvironment.Create(home: home, variables: variables));
-        builder.OnPlatform().SimulateUserDataFolder(folder);
-        return builder.Build();
+        t.Use(FakeEnvironment.Create(home: home!, variables: variables));
+        t.SimulateFileSystem().SimulateUserDataFolder(folder);
     }
 }

@@ -2,11 +2,9 @@
 
 using System;
 using System.Collections.Generic;
-using Denice.Abstractions.Contracts;
 using Denice.Scripting.Actions;
 using Denice.Scripting.Run;
 using Denice.Scripting.Script;
-using Denice.Scripting.Values;
 using Denice.Yaml;
 
 namespace Denice.Scripting;
@@ -19,26 +17,15 @@ namespace Denice.Scripting;
 public sealed class ScriptEngine
 {
     private readonly ActionCatalogue _actions;
-    private readonly IScriptFacts _facts;
 
-    private ScriptEngine(ActionCatalogue actions, IScriptFacts facts)
-    {
-        _actions = actions;
-        _facts = facts;
-    }
+    private ScriptEngine(ActionCatalogue actions) => _actions = actions;
 
-    /// <summary>Makes the engine over the closed action list.</summary>
-    /// <param name="display">The Diagnostics screen the actions drive.</param>
-    /// <param name="facts">The machine facts a script may read.</param>
-    /// <param name="clock">The clock every action's wait is measured on.</param>
+    /// <summary>
+    /// Makes the engine over the closed action list. The actions, the facts a script reads and the clock their waits are
+    /// measured on come from the service lookup where they are used.
+    /// </summary>
     /// <returns>The engine.</returns>
-    public static ScriptEngine Create(IDiagnosticsDisplay display, IScriptFacts facts, TimeProvider clock)
-    {
-        ArgumentNullException.ThrowIfNull(display);
-        ArgumentNullException.ThrowIfNull(facts);
-        ArgumentNullException.ThrowIfNull(clock);
-        return new ScriptEngine(ActionCatalogue.Create(display, clock), facts);
-    }
+    public static ScriptEngine Create() => new(ActionCatalogue.Create());
 
     /// <summary>Loads a script: all four gates, then the build.</summary>
     /// <param name="text">The script's text.</param>
@@ -59,8 +46,8 @@ public sealed class ScriptEngine
         }
 
         ScriptDocument script = ScriptShape.Read(root);
-        IReadOnlyDictionary<CallStep, BoundCall> calls = ScriptMeaning.Check(script, _actions, _facts);
+        IReadOnlyDictionary<CallStep, BoundCall> calls = ScriptMeaning.Check(script, _actions);
         ScriptRules.Check(script);
-        return ScriptCompiler.Compile(script, calls, _facts);
+        return ScriptCompiler.Compile(script, calls);
     }
 }

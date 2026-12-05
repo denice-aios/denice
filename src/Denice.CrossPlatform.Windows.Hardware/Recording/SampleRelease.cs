@@ -1,5 +1,6 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using Denice.Composition;
 using SharpGen.Runtime;
 using Vortice.MediaFoundation;
 
@@ -7,8 +8,7 @@ namespace Denice.CrossPlatform.Windows.Hardware.Recording;
 
 /// <summary>Owns the allocator callback and releases capacity after each native sample lifetime.</summary>
 /// <param name="slots">The capacity semaphore transferred to this callback for disposal.</param>
-/// <param name="clock">The injected cleanup scheduling clock.</param>
-internal sealed class SampleRelease(SemaphoreSlim slots, TimeProvider clock) : CallbackBase, IMFAsyncCallback
+internal sealed class SampleRelease(SemaphoreSlim slots) : CallbackBase, IMFAsyncCallback
 {
     /// <inheritdoc />
     public Result GetParameters(out AsyncCallbackFlags pdwFlags, out int pdwQueue)
@@ -47,7 +47,7 @@ internal sealed class SampleRelease(SemaphoreSlim slots, TimeProvider clock) : C
         // AddRef/Release uses SharpGen's interlocked native reference count.
         // The owner's initial reference prevents a zero-count race while probing.
         // An outstanding Invoke still has the native caller's reference even
-        // after it has returned the sample's semaphore slot.
+        // after it has returned the sample's semaphore slot. The cleanup is scheduled on the lookup's clock.
         while (true)
         {
             _ = AddRef();
@@ -58,7 +58,7 @@ internal sealed class SampleRelease(SemaphoreSlim slots, TimeProvider clock) : C
                 return;
             }
 
-            await Task.Delay(TimeSpan.FromMilliseconds(100), clock).ConfigureAwait(false);
+            await Task.Delay(TimeSpan.FromMilliseconds(100), ServiceLookup.Get<TimeProvider>()).ConfigureAwait(false);
         }
     }
 }

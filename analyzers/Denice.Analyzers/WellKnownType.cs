@@ -1,7 +1,6 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System.Collections.Immutable;
-using System.Linq;
 using Microsoft.CodeAnalysis;
 
 namespace Denice.Analyzers;
@@ -95,56 +94,5 @@ internal static class WellKnownType
     {
         return type is not null
             && string.Equals(type.ContainingNamespace?.ToDisplayString(), containingNamespace, StringComparison.Ordinal);
-    }
-
-    /// <summary>
-    /// Resolves the type named <paramref name="typeName"/> in namespace <paramref name="containingNamespace"/> from
-    /// <paramref name="compilation"/> — whether that type is declared in the compilation under analysis OR referenced
-    /// from another assembly — by navigating the merged namespace tree, or <see langword="null"/> when no such type
-    /// is in scope. This is the "find the anchor type" companion to the <see cref="Is"/> predicate: it is used to
-    /// resolve the <c>ISystemServices</c> container the boundary service set is derived from, matched by the same
-    /// (namespace + name) identity, never a bare name and never
-    /// <see cref="Compilation.GetTypeByMetadataName(string)"/> (which returns <see langword="null"/> for a name
-    /// defined or forwarded across more than one assembly).
-    /// </summary>
-    /// <param name="compilation">The compilation whose merged namespace tree is searched.</param>
-    /// <param name="containingNamespace">The fully qualified namespace the type must be declared in.</param>
-    /// <param name="typeName">The simple name the type must have.</param>
-    /// <returns>The resolved type, or <see langword="null"/> when it is not in scope.</returns>
-    internal static INamedTypeSymbol? Resolve(
-        Compilation compilation, string containingNamespace, string typeName)
-    {
-        if (compilation is null)
-        {
-            return null;
-        }
-
-        INamespaceSymbol? namespaceSymbol = ResolveNamespace(compilation.GlobalNamespace, containingNamespace);
-        if (namespaceSymbol is null)
-        {
-            return null;
-        }
-
-        return namespaceSymbol.GetTypeMembers(typeName)
-            .FirstOrDefault(candidate => Is(candidate, containingNamespace, typeName));
-    }
-
-    // Walks the dotted namespace from the merged global namespace one segment at a time. GetNamespaceMembers on the
-    // compilation's global namespace spans the compilation AND its references, so a referenced type resolves the same
-    // as a source one.
-    private static INamespaceSymbol? ResolveNamespace(INamespaceSymbol root, string containingNamespace)
-    {
-        INamespaceSymbol? current = root;
-        foreach (string segment in containingNamespace.Split('.'))
-        {
-            current = current.GetNamespaceMembers()
-                .FirstOrDefault(child => string.Equals(child.Name, segment, StringComparison.Ordinal));
-            if (current is null)
-            {
-                return null;
-            }
-        }
-
-        return current;
     }
 }

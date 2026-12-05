@@ -1,6 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using Denice.Abstractions.Contracts;
+using Denice.Composition;
 using Denice.Engine;
 
 namespace Denice.CrossPlatform.Tests;
@@ -15,26 +16,26 @@ namespace Denice.CrossPlatform.Tests;
 /// </summary>
 public sealed class RestartingApplication
 {
-    private readonly TimeProvider _clock;
     private readonly Lock _gate = new();
     private readonly List<Attachment> _attached = [];
     private IApplicationSession _current;
     private long _revisions;
 
-    private RestartingApplication(TimeProvider clock)
+    private RestartingApplication()
     {
-        _clock = clock;
-        _current = ApplicationSupervisor.Create(clock, null);
+        _current = NewSupervisor();
         Session = RestartableSession.Create(this);
     }
 
     /// <summary>Gets the session the desktop run is given.</summary>
     internal IApplicationSession Session { get; }
 
-    /// <summary>Creates the application; its session starts with <see cref="IApplicationSession.Start"/>.</summary>
-    /// <param name="clock">The real clock.</param>
+    /// <summary>
+    /// Creates the application over the registered application server; its session starts with
+    /// <see cref="IApplicationSession.Start"/>.
+    /// </summary>
     /// <returns>The application.</returns>
-    internal static RestartingApplication Create(TimeProvider clock) => new(clock);
+    internal static RestartingApplication Create() => new();
 
     /// <summary>
     /// Stops the running server and starts its replacement: the old supervisor's stop closes the endpoints' connections,
@@ -44,7 +45,7 @@ public sealed class RestartingApplication
     internal Task Restart()
     {
         IApplicationSession previous;
-        IApplicationSession next = ApplicationSupervisor.Create(_clock, null);
+        IApplicationSession next = NewSupervisor();
         lock (_gate)
         {
             previous = _current;
@@ -89,7 +90,7 @@ public sealed class RestartingApplication
     /// <summary>Attaches an endpoint to the current supervisor and to each one that replaces it, until it is disposed.</summary>
     /// <param name="endpoint">The endpoint.</param>
     /// <returns>The attachment.</returns>
-    internal IDisposable Attach(IApplicationEndpoint endpoint)
+    internal IDisposable Attach(ApplicationEndpoint endpoint)
     {
         lock (_gate)
         {
@@ -99,8 +100,11 @@ public sealed class RestartingApplication
         }
     }
 
+    /// <summary>Makes a new real supervisor with the registered session maker, as the app does.</summary>
+    private static IApplicationSession NewSupervisor() => ServiceLookup.Get<ApplicationSessionMaker>()(null, null);
+
     /// <summary>One attached endpoint, re-attached to each new supervisor until it is disposed.</summary>
-    private sealed class Attachment(RestartingApplication owner, IApplicationEndpoint endpoint, IDisposable handle) : IDisposable
+    private sealed class Attachment(RestartingApplication owner, ApplicationEndpoint endpoint, IDisposable handle) : IDisposable
     {
         private IDisposable? _handle = handle;
 

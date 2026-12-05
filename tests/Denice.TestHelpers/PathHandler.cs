@@ -5,7 +5,7 @@ using System;
 namespace Denice.TestHelpers;
 
 /// <summary>
-/// A per-path interceptor a test installs through <c>OnFileSystem().Handle(path, ...)</c> — the first link in the
+/// A per-path interceptor a test installs through <c>FileSystemOverlay.Handle(path, ...)</c> — the first link in the
 /// resolution chain (before the overlay and the real base). For a matched path the handler runs first and either
 /// throws (an injected failure), returns an override value for the operation, or delegates to
 /// <paramref name="passThrough"/> to let the normal overlay-then-base chain answer.

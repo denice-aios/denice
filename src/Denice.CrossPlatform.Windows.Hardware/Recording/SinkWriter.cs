@@ -10,64 +10,101 @@ namespace Denice.CrossPlatform.Windows.Hardware.Recording;
 /// <summary>
 /// The owned <see cref="ISinkWriter"/> adapter: the owner of the Media Foundation platform exports in the native owner table
 /// (the runtime reference, media types, buffers, samples, the byte stream and the DXGI device manager) and of the sink
-/// writer itself, with the tracked-sample allocator callback. It is <c>internal</c> with a <c>private</c> constructor and
-/// handed out only as its interface.
+/// writer itself, with the tracked-sample allocator callback. It holds no state; each writer is the caller's
+/// <see cref="SinkWriterState"/>. It is made only in this assembly's <see cref="Registration.Register"/> and handed out only
+/// as its interface.
 /// </summary>
 internal sealed class SinkWriter : ISinkWriter
 {
     private const uint VideoBitsPerSecond = 12_000_000;
     private const uint AacBytesPerSecond = 16_000;
-    private readonly IMFSinkWriter _writer;
-    private readonly IMFByteStream? _stream;
-    private readonly IMFDXGIDeviceManager? _manager;
-    private readonly SemaphoreSlim? _slots;
-    private readonly SampleRelease? _release;
 
-    // Private constructor (Wall 1): only this class's own factories construct it.
-    private SinkWriter(IMFSinkWriter writer, IMFByteStream? stream, IMFDXGIDeviceManager? manager, SemaphoreSlim? slots, SampleRelease? release)
+    /// <summary>Initializes a new instance of the <see cref="SinkWriter"/> class.</summary>
+    internal SinkWriter()
     {
-        _writer = writer;
-        _stream = stream;
-        _manager = manager;
-        _slots = slots;
-        _release = release;
     }
 
     /// <inheritdoc />
-    public SemaphoreSlim SampleSlots => _slots ?? throw new InvalidOperationException("This MP4 writer has no GPU video input.");
+    public SinkWriterState Create(string path, GpuDeviceState device, int capacity)
+    {
+        ArgumentNullException.ThrowIfNull(device);
+        var slots = new SemaphoreSlim(capacity, capacity);
+        IMFDXGIDeviceManager manager = MediaFactory.MFCreateDXGIDeviceManager();
+        IMFByteStream? stream = null;
+        try
+        {
+            manager.ResetDevice(device.Device).CheckError();
+            stream = MediaFactory.MFCreateFile(FileAccessMode.MfAccessModeWrite, FileOpenMode.MfOpenModeFailIfExist, FileFlags.FlagsNone, path);
+
+            // MF_READWRITE_DISABLE_CONVERTERS is not set: with the D3D manager and hardware transforms it makes
+            // MFCreateSinkWriterFromURL fail with E_INVALIDARG (T4 run 46386779021). The GPU converter already supplies NV12,
+            // and RequireHardwareEncoder rejects any transform the sink writer inserts ahead of the encoder.
+            using IMFAttributes attributes = MediaFactory.MFCreateAttributes(3);
+            attributes.Set(SinkWriterAttributeKeys.D3DManager, manager).CheckError();
+            attributes.Set(SinkWriterAttributeKeys.ReadwriteEnableHardwareTransforms, true).CheckError();
+            attributes.Set(TranscodeAttributeKeys.TranscodeContainertype, TranscodeContainerTypeGuids.Mpeg4).CheckError();
+            IMFSinkWriter writer = MediaFactory.MFCreateSinkWriterFromURL(null!, stream, attributes);
+            return new SinkWriterState(writer, stream, manager, slots, new SampleRelease(slots));
+        }
+        catch
+        {
+            stream?.Dispose();
+            manager.Dispose();
+            slots.Dispose();
+            throw;
+        }
+    }
 
     /// <inheritdoc />
-    public int AddVideoStream(uint width, uint height, int framesPerSecond)
+    public SinkWriterState CreateForAudio(string path) =>
+        new(MediaFactory.MFCreateSinkWriterFromURL(path, null!, null!), null, null, null, null);
+
+    /// <inheritdoc />
+    public SemaphoreSlim SampleSlots(SinkWriterState writer)
     {
+        ArgumentNullException.ThrowIfNull(writer);
+        return writer.Slots ?? throw new InvalidOperationException("This MP4 writer has no GPU video input.");
+    }
+
+    /// <inheritdoc />
+    public int AddVideoStream(SinkWriterState writer, uint width, uint height, int framesPerSecond)
+    {
+        ArgumentNullException.ThrowIfNull(writer);
         using IMFMediaType output = CreateVideoType(VideoFormatGuids.H264, width, height, framesPerSecond);
         output.Set(MediaTypeAttributeKeys.AvgBitrate, VideoBitsPerSecond).CheckError();
-        int stream = _writer.AddStream(output);
+        int stream = writer.Writer.AddStream(output);
         using IMFMediaType input = CreateVideoType(VideoFormatGuids.NV12, width, height, framesPerSecond);
-        _writer.SetInputMediaType(stream, input, null!);
+        writer.Writer.SetInputMediaType(stream, input, null!);
         return stream;
     }
 
     /// <inheritdoc />
-    public int AddAudioStream(int sampleRate, int channels)
+    public int AddAudioStream(SinkWriterState writer, int sampleRate, int channels)
     {
+        ArgumentNullException.ThrowIfNull(writer);
         using IMFMediaType output = CreateAudioType(AudioFormatGuids.Aac, sampleRate, channels);
         output.Set(MediaTypeAttributeKeys.AudioAvgBytesPerSecond, AacBytesPerSecond).CheckError();
-        int stream = _writer.AddStream(output);
+        int stream = writer.Writer.AddStream(output);
         using IMFMediaType input = CreateAudioType(AudioFormatGuids.Pcm, sampleRate, channels);
         input.Set(MediaTypeAttributeKeys.AudioBlockAlignment, (uint)(channels * sizeof(short))).CheckError();
         input.Set(MediaTypeAttributeKeys.AudioAvgBytesPerSecond, (uint)(sampleRate * channels * sizeof(short))).CheckError();
-        _writer.SetInputMediaType(stream, input, null!);
+        writer.Writer.SetInputMediaType(stream, input, null!);
         return stream;
     }
 
     /// <inheritdoc />
-    public void BeginWriting() => _writer.BeginWriting();
+    public void BeginWriting(SinkWriterState writer)
+    {
+        ArgumentNullException.ThrowIfNull(writer);
+        writer.Writer.BeginWriting();
+    }
 
     /// <inheritdoc />
-    public EncoderSelection DescribeEncoder(int stream)
+    public EncoderSelection DescribeEncoder(SinkWriterState writer, int stream)
     {
-        using var writer = _writer.QueryInterface<IMFSinkWriterEx>();
-        writer.GetTransformForStream(stream, 0, out Guid category, out IMFTransform transform);
+        ArgumentNullException.ThrowIfNull(writer);
+        using var extended = writer.Writer.QueryInterface<IMFSinkWriterEx>();
+        extended.GetTransformForStream(stream, 0, out Guid category, out IMFTransform transform);
         using (transform)
         using (IMFAttributes attributes = transform.Attributes)
         {
@@ -78,16 +115,18 @@ internal sealed class SinkWriter : ISinkWriter
     }
 
     /// <inheritdoc />
-    public void WriteVideo(int stream, IGpuTexture texture, long time, long duration)
+    public void WriteVideo(SinkWriterState writer, int stream, GpuTextureState texture, long time, long duration)
     {
-        SampleRelease release = _release ?? throw new InvalidOperationException("This MP4 writer has no GPU video input.");
+        ArgumentNullException.ThrowIfNull(writer);
+        ArgumentNullException.ThrowIfNull(texture);
+        SampleRelease release = writer.Release ?? throw new InvalidOperationException("This MP4 writer has no GPU video input.");
         bool tracked = false;
         try
         {
             MediaFactory.MFCreateTrackedSample(out IMFTrackedSample allocation).CheckError();
             using (allocation)
             using (IMFSample sample = allocation.QueryInterface<IMFSample>())
-            using (IMFMediaBuffer buffer = MediaFactory.MFCreateDXGISurfaceBuffer(typeof(ID3D11Texture2D).GUID, GpuTexture.Native(texture), 0, false))
+            using (IMFMediaBuffer buffer = MediaFactory.MFCreateDXGISurfaceBuffer(typeof(ID3D11Texture2D).GUID, texture.Texture, 0, false))
             using (var layout = buffer.QueryInterface<IMF2DBuffer>())
             {
                 buffer.CurrentLength = layout.ContiguousLength;
@@ -96,21 +135,22 @@ internal sealed class SinkWriter : ISinkWriter
                 sample.SampleDuration = duration;
                 allocation.SetAllocator(release, null!);
                 tracked = true;
-                _writer.WriteSample(stream, sample);
+                writer.Writer.WriteSample(stream, sample);
             }
         }
         finally
         {
             if (!tracked)
             {
-                _slots!.Release();
+                writer.Slots!.Release();
             }
         }
     }
 
     /// <inheritdoc />
-    public void WriteAudio(int stream, short[] samples, int count, long time, long duration)
+    public void WriteAudio(SinkWriterState writer, int stream, short[] samples, int count, long time, long duration)
     {
+        ArgumentNullException.ThrowIfNull(writer);
         ArgumentNullException.ThrowIfNull(samples);
         ArgumentOutOfRangeException.ThrowIfGreaterThan(count, samples.Length);
         int bytes = count * sizeof(short);
@@ -130,63 +170,34 @@ internal sealed class SinkWriter : ISinkWriter
         sample.AddBuffer(buffer);
         sample.SampleTime = time;
         sample.SampleDuration = duration;
-        _writer.WriteSample(stream, sample);
+        writer.Writer.WriteSample(stream, sample);
     }
 
     /// <inheritdoc />
-    public void EndSegment(int stream) => _writer.NotifyEndOfSegment(stream);
-
-    /// <inheritdoc />
-    public void FinalizeFile() => _writer.Finalize();
-
-    /// <inheritdoc />
-    public void Dispose()
+    public void EndSegment(SinkWriterState writer, int stream)
     {
-        _writer.Dispose();
-        _stream?.Dispose();
-        _manager?.Dispose();
+        ArgumentNullException.ThrowIfNull(writer);
+        writer.Writer.NotifyEndOfSegment(stream);
+    }
+
+    /// <inheritdoc />
+    public void FinalizeFile(SinkWriterState writer)
+    {
+        ArgumentNullException.ThrowIfNull(writer);
+        writer.Writer.Finalize();
+    }
+
+    /// <inheritdoc />
+    public void Release(SinkWriterState writer)
+    {
+        ArgumentNullException.ThrowIfNull(writer);
+        writer.Writer.Dispose();
+        writer.Stream?.Dispose();
+        writer.Manager?.Dispose();
 
         // SharpGen's native wrapper holds only a weak managed reference. The task roots the callback until native COM
         // ownership has actually ended, then disposes this writer's capacity semaphore.
-        _ = _release?.DisposeWhenReleasedAsync();
-    }
-
-    /// <summary>
-    /// Creates a hardware-transform MP4 writer for a new file on the compositor's device, with a capacity of
-    /// <paramref name="capacity"/> GPU video samples held by the encoder at once.
-    /// </summary>
-    /// <param name="path">The new MP4 destination; an existing file fails the call.</param>
-    /// <param name="device">The compositor's multithread-protected hardware device.</param>
-    /// <param name="capacity">The video samples the encoder may hold at once.</param>
-    /// <param name="clock">The cleanup scheduling clock.</param>
-    /// <returns>The writer, as its interface.</returns>
-    internal static ISinkWriter Create(string path, IGpuDevice device, int capacity, TimeProvider clock)
-    {
-        var slots = new SemaphoreSlim(capacity, capacity);
-        IMFDXGIDeviceManager manager = MediaFactory.MFCreateDXGIDeviceManager();
-        IMFByteStream? stream = null;
-        try
-        {
-            manager.ResetDevice(GpuDevice.Native(device)).CheckError();
-            stream = MediaFactory.MFCreateFile(FileAccessMode.MfAccessModeWrite, FileOpenMode.MfOpenModeFailIfExist, FileFlags.FlagsNone, path);
-
-            // MF_READWRITE_DISABLE_CONVERTERS is not set: with the D3D manager and hardware transforms it makes
-            // MFCreateSinkWriterFromURL fail with E_INVALIDARG (T4 run 46386779021). The GPU converter already supplies NV12,
-            // and RequireHardwareEncoder rejects any transform the sink writer inserts ahead of the encoder.
-            using IMFAttributes attributes = MediaFactory.MFCreateAttributes(3);
-            attributes.Set(SinkWriterAttributeKeys.D3DManager, manager).CheckError();
-            attributes.Set(SinkWriterAttributeKeys.ReadwriteEnableHardwareTransforms, true).CheckError();
-            attributes.Set(TranscodeAttributeKeys.TranscodeContainertype, TranscodeContainerTypeGuids.Mpeg4).CheckError();
-            IMFSinkWriter writer = MediaFactory.MFCreateSinkWriterFromURL(null!, stream, attributes);
-            return new SinkWriter(writer, stream, manager, slots, new SampleRelease(slots, clock));
-        }
-        catch
-        {
-            stream?.Dispose();
-            manager.Dispose();
-            slots.Dispose();
-            throw;
-        }
+        _ = writer.Release?.DisposeWhenReleasedAsync();
     }
 
     /// <summary>
@@ -217,15 +228,6 @@ internal sealed class SinkWriter : ISinkWriter
             throw;
         }
     }
-
-    /// <summary>
-    /// Creates an MP4 writer with no GPU video input, for a recording's audio alone: the AAC track creation and sample
-    /// writes are the ones the recorder uses, on machines without a graphics adapter.
-    /// </summary>
-    /// <param name="path">The MP4 destination.</param>
-    /// <returns>The writer, as its interface.</returns>
-    internal static ISinkWriter CreateForAudio(string path) =>
-        new SinkWriter(MediaFactory.MFCreateSinkWriterFromURL(path, null!, null!), null, null, null, null);
 
     private static IMFMediaType CreateVideoType(Guid subtype, uint width, uint height, int framesPerSecond)
     {

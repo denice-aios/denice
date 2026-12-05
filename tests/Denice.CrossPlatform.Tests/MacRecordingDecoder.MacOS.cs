@@ -2,6 +2,7 @@
 
 using System.Globalization;
 using System.Runtime.InteropServices;
+using Denice.Composition;
 using Denice.CrossPlatform.MacOS.Native;
 using Denice.Desktop.Recording;
 using Xunit;
@@ -21,12 +22,9 @@ internal sealed class MacRecordingDecoder : IRecordingDecoder
     /// <summary><c>NSBitmapFormatAlphaFirst</c>: the alpha byte leads each pixel.</summary>
     private const long AlphaFirst = 1;
 
-    private MacRecordingDecoder()
+    internal MacRecordingDecoder()
     {
     }
-
-    /// <summary>Gets the decoder.</summary>
-    internal static MacRecordingDecoder Shared { get; } = new();
 
     /// <inheritdoc />
     public float[] DecodeLeftChannel(string recording)
@@ -48,7 +46,7 @@ internal sealed class MacRecordingDecoder : IRecordingDecoder
     /// <returns>The frame.</returns>
     public LumaFrame DecodeFrame(string recording, double seconds)
     {
-        IObjectiveCRuntime runtime = ObjectiveCRuntime.Shared;
+        IObjectiveCRuntime runtime = ServiceLookup.Get<IObjectiveCRuntime>();
         nint generatorClass = runtime.Class("AVAssetImageGenerator");
         Assert.True(generatorClass != 0, "AVFoundation is not loaded; the recording run loads it.");
         nint url = runtime.Call(runtime.Class("NSURL"), "fileURLWithPath:", runtime.NewString(recording));
@@ -90,7 +88,7 @@ internal sealed class MacRecordingDecoder : IRecordingDecoder
     /// <returns>The left channel's samples.</returns>
     internal static float[] DecodeLeftChannel(string recording, out int sampleRate)
     {
-        IObjectiveCRuntime runtime = ObjectiveCRuntime.Shared;
+        IObjectiveCRuntime runtime = ServiceLookup.Get<IObjectiveCRuntime>();
         nint fileClass = runtime.Class("AVAudioFile");
         Assert.True(fileClass != 0, "AVFAudio is not loaded; the recording run loads it with AVFoundation.");
         nint url = runtime.Call(runtime.Class("NSURL"), "fileURLWithPath:", runtime.NewString(recording));
@@ -191,7 +189,7 @@ internal sealed class MacRecordingDecoder : IRecordingDecoder
         GCHandle pinned = GCHandle.Alloc(destination, GCHandleType.Pinned);
         try
         {
-            NativeMemoryCopier.Shared.CopyRows(pinned.AddrOfPinnedObject(), bytes, source, bytes, bytes, 1);
+            ServiceLookup.Get<INativeMemory>().CopyRows(pinned.AddrOfPinnedObject(), bytes, source, bytes, bytes, 1);
         }
         finally
         {

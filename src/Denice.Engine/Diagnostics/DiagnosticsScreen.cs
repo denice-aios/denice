@@ -1,6 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using Denice.Abstractions.Contracts;
+using Denice.Composition;
 using Denice.Engine.Messages;
 
 namespace Denice.Engine.Diagnostics;
@@ -28,6 +29,12 @@ public sealed class DiagnosticsScreen
         ArgumentNullException.ThrowIfNull(channel);
         return new DiagnosticsScreen(channel);
     }
+
+    /// <summary>
+    /// Makes this screen the one the diagnostics script's display port (<see cref="IDiagnosticsDisplay"/>, from the lookup)
+    /// shows its cards on; call before the script is loaded.
+    /// </summary>
+    public void AttachDisplay() => ServiceLookup.Get<DiagnosticsDisplay>().Open(this);
 
     /// <summary>Sends the facts the cards draw; call before a card is shown.</summary>
     /// <param name="facts">The facts.</param>

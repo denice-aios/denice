@@ -34,12 +34,10 @@ internal static class CpuTopology
         string.Create(CultureInfo.InvariantCulture, $"/sys/devices/system/cpu/cpu{cpu}/{file}");
 
     /// <summary>Reads the processor's cores.</summary>
-    /// <param name="files">The system files.</param>
     /// <returns>The core counts, or Unknown with the reason when the topology cannot be read.</returns>
-    internal static CoreCounts Read(SystemFiles files)
+    internal static CoreCounts Read()
     {
-        ArgumentNullException.ThrowIfNull(files);
-        MachineFact<string> onlineFile = files.Read(OnlinePath);
+        MachineFact<string> onlineFile = SystemFiles.Read(OnlinePath);
         if (onlineFile.State != MachineFactState.Known)
         {
             return CoreCounts.Unknown(onlineFile.Reason!);
@@ -50,12 +48,12 @@ internal static class CpuTopology
             return CoreCounts.Unknown($"{OnlinePath} is not a CPU list: {onlineFile.Value}");
         }
 
-        Func<int, int>? kindOf = HybridKinds(files) ?? CapacityKinds(files, online);
+        Func<int, int>? kindOf = HybridKinds() ?? CapacityKinds(online);
         Dictionary<string, ProcessorCore> cores = new(StringComparer.Ordinal);
         foreach (int cpu in online)
         {
-            MachineFact<string> package = files.Read(CpuPath(cpu, "topology/physical_package_id"));
-            MachineFact<string> coreId = files.Read(CpuPath(cpu, "topology/core_id"));
+            MachineFact<string> package = SystemFiles.Read(CpuPath(cpu, "topology/physical_package_id"));
+            MachineFact<string> coreId = SystemFiles.Read(CpuPath(cpu, "topology/core_id"));
             if (package.State != MachineFactState.Known || coreId.State != MachineFactState.Known)
             {
                 return CoreCounts.Unknown((package.Reason ?? coreId.Reason)!);
@@ -100,10 +98,10 @@ internal static class CpuTopology
     }
 
     // An Intel hybrid processor lists its efficiency and performance logical processors; any other has no such lists.
-    private static Func<int, int>? HybridKinds(SystemFiles files)
+    private static Func<int, int>? HybridKinds()
     {
-        MachineFact<string> atom = files.Read(AtomCpusPath);
-        MachineFact<string> core = files.Read(CoreCpusPath);
+        MachineFact<string> atom = SystemFiles.Read(AtomCpusPath);
+        MachineFact<string> core = SystemFiles.Read(CoreCpusPath);
         if (atom.State != MachineFactState.Known || core.State != MachineFactState.Known
             || ParseCpuList(atom.Value!) is not { } atomCpus || ParseCpuList(core.Value!) is null)
         {
@@ -115,12 +113,12 @@ internal static class CpuTopology
 
     // An ARM processor with more than one kind of core gives each logical processor its capacity; a processor where
     // any capacity is missing is taken as one kind.
-    private static Func<int, int>? CapacityKinds(SystemFiles files, SortedSet<int> online)
+    private static Func<int, int>? CapacityKinds(SortedSet<int> online)
     {
         Dictionary<int, int> capacities = [];
         foreach (int cpu in online)
         {
-            MachineFact<string> capacity = files.Read(CpuPath(cpu, "cpu_capacity"));
+            MachineFact<string> capacity = SystemFiles.Read(CpuPath(cpu, "cpu_capacity"));
             if (capacity.State != MachineFactState.Known
                 || !int.TryParse(capacity.Value, NumberStyles.None, CultureInfo.InvariantCulture, out int value))
             {

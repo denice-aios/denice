@@ -1,6 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System.Runtime.InteropServices;
+using Denice.Composition;
 
 namespace Denice.CrossPlatform.MacOS.Native;
 
@@ -9,8 +10,8 @@ namespace Denice.CrossPlatform.MacOS.Native;
 /// <c>[UnmanagedCallersOnly]</c> replacements, block invokes and proxy-delegate method only translate their native
 /// arguments and call the <see cref="ISpeechSynthesizerTarget"/>; the one exception is the <c>speakUtterance:</c> its own
 /// render makes, which goes to the original implementation. Objective-C messages go through
-/// <see cref="IObjectiveCRuntime"/>. It is <c>internal</c> with a <c>private</c> constructor and handed out only as its
-/// interface.
+/// <see cref="IObjectiveCRuntime"/>. It is <c>internal</c>, made only in its assembly's <c>Registration.Register</c> and
+/// handed out only as its interface.
 /// </summary>
 internal sealed unsafe class SpeechSynthesizerHook : ISpeechSynthesizerHook
 {
@@ -21,47 +22,95 @@ internal sealed unsafe class SpeechSynthesizerHook : ISpeechSynthesizerHook
     private const long FloatCommonFormat = 1;
     private const long Int16CommonFormat = 3;
     private const int BytesPerFrameOffset = 24;
-    private static readonly IObjectiveCRuntime Runtime = ObjectiveCRuntime.Shared;
+
+    // Native callback slots, read only inside the replacements and blocks below: the target the replaced methods report
+    // to, the original speakUtterance: implementation, and whether this thread is inside the hook's own render.
     private static ISpeechSynthesizerTarget? speechTarget;
-    private static MethodReplacement[] replacements = [];
-    private static nint speechClass;
     private static nint originalSpeak;
-    private static nint bufferBlock;
-    private static nint markerBlock;
-    private static nint proxy;
     [ThreadStatic]
     private static bool writing;
+    private MethodReplacement[] _replacements = [];
+    private nint _speechClass;
+    private nint _bufferBlock;
+    private nint _markerBlock;
+    private nint _proxy;
 
-    // Private constructor (Wall 1): only this class constructs it.
-    private SpeechSynthesizerHook()
+    /// <summary>
+    /// Initializes a new instance of the <see cref="SpeechSynthesizerHook"/> class. Made only in the assembly's Register
+    /// method.
+    /// </summary>
+    internal SpeechSynthesizerHook()
     {
     }
 
     /// <inheritdoc />
-    public nint ProxyDelegate => proxy;
+    public nint ProxyDelegate => _proxy;
 
     /// <inheritdoc />
-    public bool DispatchReachesReplacements => DispatchReaches();
-
-    /// <summary>Gets the speech synthesizer hook, as its interface.</summary>
-    internal static ISpeechSynthesizerHook Shared { get; } = new SpeechSynthesizerHook();
+    public bool DispatchReachesReplacements => DispatchReaches(ServiceLookup.Get<IObjectiveCRuntime>());
 
     /// <inheritdoc />
-    public int Install(ISpeechSynthesizerTarget target) => InstallOnce(target);
+    public int Install(ISpeechSynthesizerTarget target)
+    {
+        ArgumentNullException.ThrowIfNull(target);
+        if (Interlocked.CompareExchange(ref speechTarget, target, null) is not null)
+        {
+            throw new InvalidOperationException("The AVSpeechSynthesizer hook is already installed in this process.");
+        }
+
+        IObjectiveCRuntime runtime = ServiceLookup.Get<IObjectiveCRuntime>();
+        _ = NativeLibrary.Load(AVFAudio);
+        nint cls = runtime.Class("AVSpeechSynthesizer");
+        if (cls == 0)
+        {
+            throw new InvalidOperationException("AVSpeechSynthesizer is not available.");
+        }
+
+        _speechClass = cls;
+        nint speak = runtime.Selector("speakUtterance:");
+        if (runtime.InstanceMethod(cls, speak) == 0)
+        {
+            throw new InvalidOperationException("AVSpeechSynthesizer has no speakUtterance: method.");
+        }
+
+        // The private TextToSpeech framework adds a category with its own implementations, which dispatch reaches, and it
+        // attaches lazily; creating one synthesizer loads it before every listed entry is replaced.
+        runtime.Release(runtime.Call(runtime.Call(cls, "alloc"), "init"));
+        Volatile.Write(ref originalSpeak, runtime.MethodImplementation(cls, speak));
+        _replacements =
+        [
+            new(speak, (nint)(delegate* unmanaged<nint, nint, nint, void>)&SpeakUtterance),
+            new(runtime.Selector("stopSpeakingAtBoundary:"), (nint)(delegate* unmanaged<nint, nint, nint, byte>)&StopSpeaking),
+            new(runtime.Selector("pauseSpeakingAtBoundary:"), (nint)(delegate* unmanaged<nint, nint, nint, byte>)&PauseSpeaking),
+            new(runtime.Selector("continueSpeaking"), (nint)(delegate* unmanaged<nint, nint, byte>)&ContinueSpeaking),
+            new(runtime.Selector("isSpeaking"), (nint)(delegate* unmanaged<nint, nint, byte>)&Speaking),
+        ];
+        int replaced = runtime.ReplaceMethods(cls, _replacements);
+        if (!DispatchReaches(runtime))
+        {
+            throw new InvalidOperationException("AVSpeechSynthesizer dispatch does not reach the speech replacement.");
+        }
+
+        _proxy = CreateProxyDelegate(runtime);
+        _bufferBlock = runtime.GlobalBlock((nint)(delegate* unmanaged<nint, nint, void>)&OnBuffer, BlockSignature);
+        _markerBlock = runtime.GlobalBlock((nint)(delegate* unmanaged<nint, nint, void>)&OnMarkers, BlockSignature);
+        return replaced;
+    }
 
     /// <inheritdoc />
-    public int ReapplyReplacements() => speechClass == 0 ? 0 : Runtime.ReplaceMethods(speechClass, replacements);
+    public int ReapplyReplacements() => _speechClass == 0 ? 0 : ServiceLookup.Get<IObjectiveCRuntime>().ReplaceMethods(_speechClass, _replacements);
 
     /// <inheritdoc />
-    public void WriteUtterance(nint synthesizer, nint utterance) => Write(synthesizer, utterance);
+    public void WriteUtterance(nint synthesizer, nint utterance) => Write(synthesizer, utterance, _bufferBlock, _markerBlock);
 
     /// <inheritdoc />
     public SpeechBufferFormat ReadFormat(nint buffer)
     {
-        nint format = Runtime.Call(buffer, "format");
-        double rate = Runtime.SendDouble(format, Runtime.Selector("sampleRate"));
-        long common = Runtime.Call(format, "commonFormat");
-        nint description = Runtime.Call(format, "streamDescription");
+        IObjectiveCRuntime runtime = ServiceLookup.Get<IObjectiveCRuntime>();
+        nint format = runtime.Call(buffer, "format");
+        double rate = runtime.SendDouble(format, runtime.Selector("sampleRate"));
+        long common = runtime.Call(format, "commonFormat");
+        nint description = runtime.Call(format, "streamDescription");
         return new SpeechBufferFormat(rate, common, description == 0 ? 0 : *(int*)(description + BytesPerFrameOffset));
     }
 
@@ -70,14 +119,14 @@ internal sealed unsafe class SpeechSynthesizerHook : ISpeechSynthesizerHook
     {
         if (commonFormat == FloatCommonFormat)
         {
-            float* channel = *(float**)Runtime.Call(buffer, "floatChannelData");
+            float* channel = *(float**)ServiceLookup.Get<IObjectiveCRuntime>().Call(buffer, "floatChannelData");
             new ReadOnlySpan<float>(channel, samples.Length).CopyTo(samples);
             return true;
         }
 
         if (commonFormat == Int16CommonFormat)
         {
-            short* channel = *(short**)Runtime.Call(buffer, "int16ChannelData");
+            short* channel = *(short**)ServiceLookup.Get<IObjectiveCRuntime>().Call(buffer, "int16ChannelData");
             for (int index = 0; index < samples.Length; index++)
             {
                 samples[index] = channel[index] / 32768f;
@@ -89,62 +138,14 @@ internal sealed unsafe class SpeechSynthesizerHook : ISpeechSynthesizerHook
         return false;
     }
 
-    private static bool DispatchReaches() =>
-        replacements.Length > 0 && replacements.All(entry => Runtime.MethodImplementation(speechClass, entry.Selector) == entry.Implementation);
-
-    private static int InstallOnce(ISpeechSynthesizerTarget target)
-    {
-        ArgumentNullException.ThrowIfNull(target);
-        if (Interlocked.CompareExchange(ref speechTarget, target, null) is not null)
-        {
-            throw new InvalidOperationException("The AVSpeechSynthesizer hook is already installed in this process.");
-        }
-
-        _ = NativeLibrary.Load(AVFAudio);
-        nint cls = Runtime.Class("AVSpeechSynthesizer");
-        if (cls == 0)
-        {
-            throw new InvalidOperationException("AVSpeechSynthesizer is not available.");
-        }
-
-        speechClass = cls;
-        nint speak = Runtime.Selector("speakUtterance:");
-        if (Runtime.InstanceMethod(cls, speak) == 0)
-        {
-            throw new InvalidOperationException("AVSpeechSynthesizer has no speakUtterance: method.");
-        }
-
-        // The private TextToSpeech framework adds a category with its own implementations, which dispatch reaches, and it
-        // attaches lazily; creating one synthesizer loads it before every listed entry is replaced.
-        Runtime.Release(Runtime.Call(Runtime.Call(cls, "alloc"), "init"));
-        originalSpeak = Runtime.MethodImplementation(cls, speak);
-        replacements =
-        [
-            new(speak, (nint)(delegate* unmanaged<nint, nint, nint, void>)&SpeakUtterance),
-            new(Runtime.Selector("stopSpeakingAtBoundary:"), (nint)(delegate* unmanaged<nint, nint, nint, byte>)&StopSpeaking),
-            new(Runtime.Selector("pauseSpeakingAtBoundary:"), (nint)(delegate* unmanaged<nint, nint, nint, byte>)&PauseSpeaking),
-            new(Runtime.Selector("continueSpeaking"), (nint)(delegate* unmanaged<nint, nint, byte>)&ContinueSpeaking),
-            new(Runtime.Selector("isSpeaking"), (nint)(delegate* unmanaged<nint, nint, byte>)&Speaking),
-        ];
-        int replaced = Runtime.ReplaceMethods(cls, replacements);
-        if (!DispatchReaches())
-        {
-            throw new InvalidOperationException("AVSpeechSynthesizer dispatch does not reach the speech replacement.");
-        }
-
-        proxy = CreateProxyDelegate();
-        bufferBlock = Runtime.GlobalBlock((nint)(delegate* unmanaged<nint, nint, void>)&OnBuffer, BlockSignature);
-        markerBlock = Runtime.GlobalBlock((nint)(delegate* unmanaged<nint, nint, void>)&OnMarkers, BlockSignature);
-        return replaced;
-    }
-
-    private static void Write(nint synthesizer, nint utterance)
+    private static void Write(nint synthesizer, nint utterance, nint bufferBlock, nint markerBlock)
     {
         // writeUtterance calls speakUtterance: on the same thread to start rendering; that call goes to the original.
+        IObjectiveCRuntime runtime = ServiceLookup.Get<IObjectiveCRuntime>();
         writing = true;
         try
         {
-            _ = Runtime.Send(synthesizer, Runtime.Selector("writeUtterance:toBufferCallback:toMarkerCallback:"), utterance, bufferBlock, markerBlock);
+            _ = runtime.Send(synthesizer, runtime.Selector("writeUtterance:toBufferCallback:toMarkerCallback:"), utterance, bufferBlock, markerBlock);
         }
         finally
         {
@@ -152,22 +153,22 @@ internal sealed unsafe class SpeechSynthesizerHook : ISpeechSynthesizerHook
         }
     }
 
-    private static nint CreateProxyDelegate()
+    private static nint CreateProxyDelegate(IObjectiveCRuntime runtime)
     {
         // While the system renders an utterance, this object is the synthesizer's delegate, so the renderer's own start,
         // word and finish calls do not reach the client early.
-        nint cls = Runtime.AllocateClass(Runtime.Class("NSObject"), "DeniceSpeechRenderDelegate");
-        if (!Runtime.AddMethod(
+        nint cls = runtime.AllocateClass(runtime.Class("NSObject"), "DeniceSpeechRenderDelegate");
+        if (!runtime.AddMethod(
             cls,
-            Runtime.Selector("speechSynthesizer:willSpeakRangeOfSpeechString:utterance:"),
+            runtime.Selector("speechSynthesizer:willSpeakRangeOfSpeechString:utterance:"),
             (nint)(delegate* unmanaged<nint, nint, nint, nuint, nuint, nint, void>)&OnWillSpeak,
             "v@:@{_NSRange=QQ}@"))
         {
             throw new InvalidOperationException("Cannot register the speech render delegate's word-range method.");
         }
 
-        Runtime.RegisterClass(cls);
-        return Runtime.Call(Runtime.Call(cls, "alloc"), "init");
+        runtime.RegisterClass(cls);
+        return runtime.Call(runtime.Call(cls, "alloc"), "init");
     }
 
     [UnmanagedCallersOnly]
@@ -205,4 +206,7 @@ internal sealed unsafe class SpeechSynthesizerHook : ISpeechSynthesizerHook
         speechTarget?.OnWillSpeak(new CocoaRange(location, length));
 
     private static byte Bool(bool? value) => value == true ? (byte)1 : (byte)0;
+
+    private bool DispatchReaches(IObjectiveCRuntime runtime) =>
+        _replacements.Length > 0 && _replacements.All(entry => runtime.MethodImplementation(_speechClass, entry.Selector) == entry.Implementation);
 }

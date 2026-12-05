@@ -12,12 +12,13 @@ namespace Denice.Runtime;
 /// </summary>
 internal sealed class NoScriptFacts : IScriptFacts
 {
-    private NoScriptFacts()
+    /// <summary>
+    /// Initializes a new instance of the <see cref="NoScriptFacts"/> class. Made only in the assembly's Register
+    /// method.
+    /// </summary>
+    internal NoScriptFacts()
     {
     }
-
-    /// <summary>Gets the one instance.</summary>
-    internal static IScriptFacts Instance { get; } = new NoScriptFacts();
 
     /// <inheritdoc />
     public bool Knows(string name) => false;

@@ -2,7 +2,8 @@
 
   <!-- macOS per-OS impl assembly. The shared POSIX file system lives in Denice.CrossPlatform.Posix (referenced, not
        link-shared); this assembly supplies its macOS half, MacPosixVariant under Posix/ (the user data folder, the
-       pathconf case query, the Apple code-signature check), and the self-building PlatformServices.Create factory.
+       pathconf case query, the Apple code-signature check), and PlatformServices.Register, which registers every macOS
+       service with the native, hardware and POSIX assemblies' own Registration.Register.
        The [LibraryImport] source generator requires unsafe blocks. One of the Denice.CrossPlatform.* platform libraries
        the interop/OS-branching analyzers (DN0008/DN0009) exempt. -->
   <PropertyGroup>
@@ -24,14 +25,13 @@
   </ItemGroup>
 
 
-  <!-- PlatformServices.Create() is internal (platform-create-internal); Denice.Engine reaches this one door
-       through the grant, and only from SystemServices.Create() (DN0029); the grant moved here from
-       Denice.Boundaries with the container itself. Keyless in source; the signing target injects the public key
-       on a signed build. -->
+  <!-- PlatformServices.Register is internal; Denice.Engine reaches this one door through the grant, and only from
+       its own Register method (DN0029). Keyless in source; the signing target injects the public key on a signed
+       build. -->
   <ItemGroup>
     <InternalsVisibleTo Include="Denice.Engine" />
     <InternalsVisibleTo Include="Denice.CrossPlatform.Tests" />
-    <!-- The browser-audio diagnostics probe (ICoreAudioProbe), installed by a run that wants it. -->
+    <!-- The browser-audio diagnostics probe (ICoreAudioProbe), registered by a run that wants it. -->
     <InternalsVisibleTo Include="Denice.CrossPlatform.MacOS.Diagnostics" />
   </ItemGroup>
 

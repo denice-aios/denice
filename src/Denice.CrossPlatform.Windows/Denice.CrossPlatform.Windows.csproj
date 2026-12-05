@@ -2,7 +2,7 @@
 
   <!-- Windows per-OS impl assembly. Authors its own source under Windows/ (the CreateFileW +
        DeviceIoControl(FSCTL_SET_REPARSE_POINT) bindings for the in-place atomic re-point, the IPlatformFileSystem
-       implementation, and the self-building PlatformServices.Create factory); it does NOT link the POSIX source
+       implementation, and PlatformServices.Register, which registers them); it does NOT link the POSIX source
        because a version pointer is a directory symlink that cannot be re-pointed by a rename, so it rewrites the
        existing link's reparse data in place instead. The [LibraryImport] source generator for these P/Invokes
        requires unsafe blocks. One of the four Denice.CrossPlatform.* libraries the interop/OS-branching analyzers
@@ -31,9 +31,8 @@
        test-only Denice.CrossPlatform.Windows.Proof and reaches the shipped redirection through its probe
        (IWindowsRedirectionProbe, none in production) and the CEF host decorator seam (IChromiumHost). -->
 
-  <!-- PlatformServices.Create() is internal (platform-create-internal); Denice.Engine reaches this one door
-       through the grant, and only from SystemServices.Create() (DN0029); the grant moved here from
-       Denice.Boundaries with the container itself. Keyless in source; the signing target injects the public key
+  <!-- PlatformServices.Register is internal (platform-create-internal); Denice.Engine reaches this one door
+       through the grant, and only from its own Registration.Register (DN0029). Keyless in source; the signing target injects the public key
        on a signed build. -->
   <ItemGroup>
     <InternalsVisibleTo Include="Denice.Engine" />

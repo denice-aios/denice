@@ -8,4 +8,10 @@
     <AssemblyName>Denice.Abstractions</AssemblyName>
   </PropertyGroup>
 
+  <!-- The central service lookup: every assembly registers its services in its Register method and gets them with
+       ServiceLookup.Get where it uses them, so the lookup comes with the contracts every assembly references. -->
+  <ItemGroup>
+    <ProjectReference Include="../Denice.Composition/Denice.Composition.csproj" />
+  </ItemGroup>
+
 </Project>

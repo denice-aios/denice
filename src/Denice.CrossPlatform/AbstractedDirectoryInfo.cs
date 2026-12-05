@@ -3,46 +3,38 @@
 using System.Collections.Generic;
 using System.IO;
 using Denice.Abstractions.Contracts;
+using Denice.Composition;
 
 namespace Denice.CrossPlatform;
 
 /// <summary>
-/// The owned <see cref="IDirectoryInfo"/> wrapper. It is the single class that implements <see cref="IDirectoryInfo"/>,
-/// so it is the ONE place a raw <see cref="DirectoryInfo"/> may be constructed and enumerated (DN0011 exempts exactly
-/// this owner class in this assembly). Every other site reaches a directory entry through
-/// <see cref="IFileSystem.GetDirectoryInfo(string)"/>. Its <see cref="IFileSystemInfo"/> surface
-/// (<c>FullName</c>/<c>Attributes</c>/<c>LinkTarget</c>) is inherited from the shared
-/// <see cref="AbstractedFileSystemInfoForwarder"/>, which forwards to the one abstracted core built here, so the
-/// forwarding block is not copied. It is <c>internal sealed</c> with a <c>private</c> constructor (Wall 1); the only
-/// thing that constructs it is <see cref="FileInfoFactory"/>, through <see cref="Create"/> (DN0033).
+/// The owned <see cref="IDirectoryInfo"/> view of one path: the ONE place a raw <see cref="DirectoryInfo"/> is
+/// constructed (DN0011 exempts this owner). It is made only through the registered <see cref="DirectoryInfoMaker"/>.
 /// </summary>
-internal sealed class AbstractedDirectoryInfo : AbstractedFileSystemInfoForwarder, IDirectoryInfo
+internal sealed class AbstractedDirectoryInfo : AbstractedFileSystemInfo, IDirectoryInfo
 {
     private readonly DirectoryInfo _directory;
 
-    // Private constructor (DN0003, Wall 1). The raw DirectoryInfo is constructed for this wrapper (legal only inside
-    // this owner class); it is held for the one directory walk and wrapped once as the abstracted core the shared
-    // forwarder exposes the FullName/Attributes/LinkTarget surface through.
+    /// <summary>
+    /// Initializes a new instance of the <see cref="AbstractedDirectoryInfo"/> class for one path.
+    /// </summary>
+    /// <param name="path">The directory's path.</param>
+    internal AbstractedDirectoryInfo(string path)
+        : this(new DirectoryInfo(path))
+    {
+    }
+
     private AbstractedDirectoryInfo(DirectoryInfo directory)
-        : base(AbstractedFileSystemInfo.Wrap(directory)) => _directory = directory;
+        : base(directory) => _directory = directory;
 
     /// <inheritdoc />
     public IEnumerable<IFileSystemInfo> EnumerateFileSystemInfos()
     {
-        // One pass over the real DirectoryInfo's children (a raw DirectoryInfo member, legal only in this owner
-        // class), yielded lazily one at a time as owned IFileSystemInfo views over the already-materialized entries —
-        // no re-stat and no second walk. The consumer materializes for fail-closed behavior.
+        // One pass over the real DirectoryInfo's children, yielded lazily as owned views over the entries that pass
+        // already read: no re-stat and no second walk. The consumer materializes for fail-closed behavior.
         foreach (FileSystemInfo entry in _directory.EnumerateFileSystemInfos())
         {
-            yield return AbstractedFileSystemInfo.Wrap(entry);
+            yield return ServiceLookup.Get<FileSystemInfoMaker>()(entry);
         }
     }
-
-    /// <summary>
-    /// Builds a fresh <see cref="IDirectoryInfo"/> for <paramref name="path"/>. Called only by
-    /// <see cref="FileInfoFactory"/> (DN0033), so every caller stays on the mockable factory seam.
-    /// </summary>
-    /// <param name="path">The directory path.</param>
-    /// <returns>A fresh <see cref="IDirectoryInfo"/> for the path, as its interface.</returns>
-    internal static IDirectoryInfo Create(string path) => new AbstractedDirectoryInfo(new DirectoryInfo(path));
 }
