@@ -11,7 +11,7 @@ using Xunit;
 namespace Denice.CrossPlatform.Tests;
 
 /// <summary>
-/// The Linux card-fact reads over a fake file system built by SystemServicesBuilder, from fixtures in the form of the
+/// The Linux card-fact reads over a fake file system on the test layer, from fixtures in the form of the
 /// Linux GPU runner's files: os-release, the kernel's release and arch, <c>/proc/cpuinfo</c> and the sysfs topology. The
 /// runner's files give Ubuntu / 24.04 / noble / AMD EPYC 7V12 / 4 cores / 4 threads; each ARM implementer code names its
 /// maker; an Intel hybrid or an ARM big.LITTLE processor counts its kinds of core; a missing file is Unknown with its
@@ -60,7 +60,7 @@ public sealed class LinuxSystemFactsTests
     [Fact]
     public void TheRunnersFiles_GiveUbuntuNobleAndTheEpycWithFourCoresAndFourThreads()
     {
-        IPlatformSystem system = Linux(Runner());
+        using TestLayer t = Linux(Runner(), out IPlatformSystem system);
 
         OperatingSystemFacts os = FactFormulas.OperatingSystem(system.ReadOperatingSystem());
         ProcessorFacts cpu = FactFormulas.Processor(OperatingSystemType.Linux, system.ReadProcessor(), Architecture.X64);
@@ -92,7 +92,8 @@ public sealed class LinuxSystemFactsTests
         files[CpuInfo.Path] = $"processor\t: 0\nBogoMIPS\t: 50.00\nCPU implementer\t: {implementer}\nCPU architecture: 8\nCPU part\t: 0xd0c\n";
         files[LinuxSystem.KernelArchPath] = "aarch64\n";
 
-        ProcessorReading reading = Linux(files).ReadProcessor();
+        using TestLayer t = Linux(files, out IPlatformSystem system);
+        ProcessorReading reading = system.ReadProcessor();
 
         reading.Vendor.Value.Should().Be(implementer);
         FactFormulas.Manufacturer(reading.Vendor).Value.Should().Be(maker);
@@ -109,7 +110,8 @@ public sealed class LinuxSystemFactsTests
         files[CpuTopology.AtomCpusPath] = "4-5";
         AddTopology(files, (0, 0), (1, 0), (2, 1), (3, 1), (4, 8), (5, 9));
 
-        ProcessorReading reading = Linux(files).ReadProcessor();
+        using TestLayer t = Linux(files, out IPlatformSystem system);
+        ProcessorReading reading = system.ReadProcessor();
 
         reading.PhysicalCores.Value.Should().Be(4);
         reading.LogicalThreads.Value.Should().Be(6);
@@ -127,7 +129,8 @@ public sealed class LinuxSystemFactsTests
             files[CpuTopology.CpuPath(cpu, "cpu_capacity")] = cpu < 6 ? "446" : "1024";
         }
 
-        ProcessorReading reading = Linux(files).ReadProcessor();
+        using TestLayer t = Linux(files, out IPlatformSystem system);
+        ProcessorReading reading = system.ReadProcessor();
 
         reading.CoresByClass.Value.Should().Equal(6, 2);
         FactFormulas.PerformanceCores(reading.CoresByClass).Value.Should().Be(2);
@@ -140,7 +143,8 @@ public sealed class LinuxSystemFactsTests
         Dictionary<string, string> files = Runner();
         files.Remove(OsRelease.EtcPath);
 
-        OperatingSystemReading reading = Linux(files).ReadOperatingSystem();
+        using TestLayer t = Linux(files, out IPlatformSystem system);
+        OperatingSystemReading reading = system.ReadOperatingSystem();
 
         reading.Name.Reason.Should().Be("/etc/os-release is missing. /usr/lib/os-release is missing.");
         reading.Version.Reason.Should().Be(reading.Name.Reason);
@@ -153,7 +157,8 @@ public sealed class LinuxSystemFactsTests
         files.Remove(OsRelease.EtcPath);
         files[OsRelease.UsrLibPath] = "NAME='Arch Linux'\nBUILD_ID=rolling\n";
 
-        OperatingSystemReading reading = Linux(files).ReadOperatingSystem();
+        using TestLayer t = Linux(files, out IPlatformSystem system);
+        OperatingSystemReading reading = system.ReadOperatingSystem();
 
         reading.Name.Value.Should().Be("Arch Linux");
         reading.Build.Value.Should().Be("rolling");
@@ -168,7 +173,7 @@ public sealed class LinuxSystemFactsTests
         files.Remove(LinuxSystem.KernelArchPath);
         files.Remove(CpuTopology.CpuPath(2, "topology/core_id"));
 
-        IPlatformSystem system = Linux(files);
+        using TestLayer t = Linux(files, out IPlatformSystem system);
         ProcessorReading processor = system.ReadProcessor();
 
         system.ReadOperatingSystem().Kernel.Reason.Should().Be("/proc/sys/kernel/osrelease is missing.");
@@ -183,7 +188,8 @@ public sealed class LinuxSystemFactsTests
         Dictionary<string, string> files = Runner();
         files.Remove(CpuInfo.Path);
 
-        ProcessorReading reading = Linux(files).ReadProcessor();
+        using TestLayer t = Linux(files, out IPlatformSystem system);
+        ProcessorReading reading = system.ReadProcessor();
 
         reading.Vendor.Reason.Should().Be("/proc/cpuinfo is missing.");
         reading.Brand.Reason.Should().Be("/proc/cpuinfo is missing.");
@@ -234,12 +240,14 @@ public sealed class LinuxSystemFactsTests
         }
     }
 
-    private static IPlatformSystem Linux(Dictionary<string, string> files)
+    // A layer whose file system is empty but for the given files, and the Linux system reading it; dispose the layer.
+    private static TestLayer Linux(Dictionary<string, string> files, out IPlatformSystem system)
     {
-        SystemServicesBuilder builder = SystemServicesBuilder.Fake();
+        TestLayer t = TestLookup.Begin(Unfaked.Fail);
+        FileSystemOverlay fs = t.FakeFileSystem();
         foreach ((string path, string text) in files)
         {
-            builder.OnFileSystem().Handle(path, (operation, passThrough) => operation switch
+            fs.Handle(path, (operation, passThrough) => operation switch
             {
                 FileSystemOperation.Exists => true,
                 FileSystemOperation.ReadAllText => text,
@@ -247,6 +255,7 @@ public sealed class LinuxSystemFactsTests
             });
         }
 
-        return LinuxSystem.Create(new SystemFiles(builder.Build().FileSystem.GetFileReader()));
+        system = new LinuxSystem();
+        return t;
     }
 }

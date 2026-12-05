@@ -7,17 +7,24 @@
        the ALSA playback PCM (IAlsaPcm), and libc's image family (IImagePatcher: the loaded-image walk, the import-slot
        rewrite and the redirected dlsym). The browser audio redirection's replacements for Chromium's libpulse and snd_pcm_*
        calls live in IPulseAudio's and IAlsaPcm's classes and only translate arguments for a pointer-free target in the per-OS
-       assembly (IPulseRedirectionTarget, IAlsaRedirectionTarget). Each owner is internal sealed with a private constructor and is handed out only as its interface; its
-       LibraryImport declarations are its own private members. The native owner table (DN0101) and DN0105 are enforced here
+       assembly (IPulseRedirectionTarget, IAlsaRedirectionTarget). Each owner is internal sealed, made only in this assembly's
+       Registration.Register and handed out by the service lookup only as its interface; its LibraryImport declarations
+       are its own private members. The native owner table (DN0101) and DN0105 are enforced here
        (as in every assembly), so a native use or unsafe code outside an owner class fails the build. Its calls need a
        display and an audio server, so it is gated like the Linux hardware assembly: counted only on a run with the GPU
        stage's device-backed coverage. It references nothing of the per-OS or hardware assemblies (the per-OS assembly
-       references this one). The [LibraryImport] source generator requires unsafe blocks. -->
+       references this one), only the service lookup (Denice.Composition). The [LibraryImport] source generator requires unsafe blocks. -->
   <PropertyGroup>
     <RootNamespace>Denice.CrossPlatform.Linux.Native</RootNamespace>
     <AssemblyName>Denice.CrossPlatform.Linux.Native</AssemblyName>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
+
+  <!-- The service lookup: this assembly's Registration.Register registers its owners, which the Linux platform services
+       call. -->
+  <ItemGroup>
+    <ProjectReference Include="../Denice.Composition/Denice.Composition.csproj" />
+  </ItemGroup>
 
   <!-- S6640 (core-layering design §3, option (a); Tim, 2026-11-30: "Yes, bottle them up using best practices"): this
        *.Native owner assembly, and only the *.Native ones, configures the hotspot through the one shared file.

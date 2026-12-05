@@ -1,5 +1,6 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using Denice.CrossPlatform.Failures;
 using Denice.Desktop.Browser;
 using SkiaSharp;
 
@@ -11,7 +12,10 @@ namespace Denice.Desktop.Frames;
 /// title belong to the desktop's main thread; <see cref="ImportBrowserFrame"/> is called from Chromium's paint callback on
 /// that thread. Its GPU work is drawn from two threads, one at a time and each inside <see cref="UseGpu"/>: imports on the
 /// main thread, and <see cref="Present"/> with the recording's capture on the frames thread (<see cref="FrameThread"/>), so
-/// the window keeps drawing while the main thread is busy, such as while the browser starts.
+/// the window keeps drawing while the main thread is busy, such as while the browser starts. Each OS registers its one
+/// window as a shared service in its PlatformServices.Register; the run opens it (<see cref="Open"/>), gets it at each
+/// point of use, and closes it (<see cref="Close"/>) once the browser has closed, after which it may open it again.
+/// Disposing it (the lookup does at shutdown) closes it if it is open.
 /// </summary>
 internal interface IDesktopWindow : IDisposable
 {
@@ -30,8 +34,24 @@ internal interface IDesktopWindow : IDisposable
     /// <summary>Gets the GPU renderer the window composes with, for the run statistics.</summary>
     string Renderer { get; }
 
-    /// <summary>Gets a value indicating whether releasing the window's native resources reported an error, after <see cref="IDisposable.Dispose"/>.</summary>
+    /// <summary>Gets a value indicating whether releasing the window's native resources reported an error, after <see cref="Close"/>.</summary>
     bool ReleaseFailed { get; }
+
+    /// <summary>
+    /// Opens the run's window and its GPU compositor; on an OS whose graphics cannot run the browser's renderer it throws
+    /// with the reason, before any window or CEF exists.
+    /// </summary>
+    /// <param name="width">The scene's logical width, the window's initial size.</param>
+    /// <param name="height">The scene's logical height, the window's initial size.</param>
+    /// <param name="graphics">The run's graphics failures, which the window's own native callbacks record into.</param>
+    /// <param name="browserGpuCopyTimeout">How long a borrowed browser GPU copy may stay pending (setting browser.gpuCopyTimeoutSeconds).</param>
+    void Open(int width, int height, CallbackFailures graphics, TimeSpan browserGpuCopyTimeout);
+
+    /// <summary>
+    /// Releases the window's native resources; <see cref="ReleaseFailed"/> then tells whether that reported an error.
+    /// Called once the browser has closed. Closing a closed window does nothing.
+    /// </summary>
+    void Close();
 
     /// <summary>Opens the scope of one loop iteration: the macOS autorelease pool; on the other systems no scope.</summary>
     /// <returns>The scope, disposed when the iteration ends.</returns>
@@ -45,9 +65,11 @@ internal interface IDesktopWindow : IDisposable
     /// <returns>The scope.</returns>
     IDisposable UseGpu();
 
-    /// <summary>Dispatches the window's pending OS events, forwarding its mouse input to the browser in scene coordinates (points).</summary>
-    /// <param name="browser">The browser receiving page input.</param>
-    void PumpEvents(IPlatformBrowser browser);
+    /// <summary>
+    /// Dispatches the window's pending OS events, forwarding its mouse input to the registered browser
+    /// (<see cref="IPlatformBrowser"/>) in scene coordinates (points).
+    /// </summary>
+    void PumpEvents();
 
     /// <summary>Creates an offscreen premultiplied surface on the window's GPU context, such as the orb's particle sprite.</summary>
     /// <param name="width">The pixel width.</param>

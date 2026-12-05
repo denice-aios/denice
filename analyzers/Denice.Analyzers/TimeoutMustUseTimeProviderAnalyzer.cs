@@ -12,7 +12,8 @@ namespace Denice.Analyzers;
 /// A blocking sleep (<c>Thread.Sleep</c>) is banned everywhere — it has no <c>TimeProvider</c> form and cannot be
 /// virtualized. A <c>Task.Delay</c>, <c>Task.WaitAsync</c>, or <c>CancellationTokenSource</c> that carries a timeout
 /// must take the overload with a <c>System.TimeProvider</c> parameter (for example
-/// <c>Task.Delay(delay, services.Clock, ct)</c> and <c>new CancellationTokenSource(delay, services.Clock)</c>); the
+/// <c>Task.Delay(delay, ServiceLookup.Get&lt;TimeProvider&gt;(), ct)</c> and
+/// <c>new CancellationTokenSource(delay, ServiceLookup.Get&lt;TimeProvider&gt;())</c>); the
 /// no-<c>TimeProvider</c> overloads bind the real system clock and make the wait un-fakeable. This complements DN0015,
 /// which bans raw wall-clock READS; this rule governs bounded WAITS. Reading a delay off an already-injected clock is
 /// never caught. This rule is preventive; the codebase has no bounded wait today.
@@ -30,11 +31,11 @@ public sealed class TimeoutMustUseTimeProviderAnalyzer : DiagnosticAnalyzer
     private static readonly DiagnosticDescriptor Rule = new(
         id: DiagnosticId,
         title: "A bounded wait or timeout must flow through the injected TimeProvider",
-        messageFormat: "Bounded wait '{0}' does not flow through the injected clock; use the TimeProvider overload (pass ISystemServices.Clock) so the timeout is testable — Thread.Sleep is banned outright",
+        messageFormat: "Bounded wait '{0}' does not flow through the injected clock; use the TimeProvider overload (pass ServiceLookup.Get<TimeProvider>()) so the timeout is testable — Thread.Sleep is banned outright",
         category: Category,
         defaultSeverity: DiagnosticSeverity.Warning,
         isEnabledByDefault: true,
-        description: "A bounded wait or timeout must be virtualizable through the injected clock so a timeout is proven by advancing a fake TimeProvider with no real wait. Thread.Sleep is banned everywhere (it has no TimeProvider form); Task.Delay, Task.WaitAsync, and a CancellationTokenSource carrying a timeout must take the overload with a System.TimeProvider parameter and be passed ISystemServices.Clock. This complements DN0015, which bans raw wall-clock reads; this rule governs bounded waits.");
+        description: "A bounded wait or timeout must be virtualizable through the injected clock so a timeout is proven by advancing a fake TimeProvider with no real wait. Thread.Sleep is banned everywhere (it has no TimeProvider form); Task.Delay, Task.WaitAsync, and a CancellationTokenSource carrying a timeout must take the overload with a System.TimeProvider parameter and be passed the clock from ServiceLookup.Get<TimeProvider>(). This complements DN0015, which bans raw wall-clock reads; this rule governs bounded waits.");
 
     private static readonly ImmutableArray<DiagnosticDescriptor> SupportedRules = ImmutableArray.Create(Rule);
 

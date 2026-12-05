@@ -6,8 +6,9 @@ namespace Denice.CrossPlatform.Windows.Native;
 
 /// <summary>
 /// The owned <see cref="IWin32Window"/> adapter: the single owner of <c>user32</c> and <c>shcore</c> in the native owner
-/// table. Its <c>LibraryImport</c> declarations are its own private members. It is <c>internal</c> with a <c>private</c>
-/// constructor and handed out only as its interface.
+/// table. Its <c>LibraryImport</c> declarations are its own private members. It is made only in this assembly's
+/// <see cref="Registration.Register"/> and handed out only as its interface. The window procedure's target is a native
+/// callback slot, read only inside the registered procedure.
 /// </summary>
 internal sealed partial class Win32Window : IWin32Window
 {
@@ -18,13 +19,10 @@ internal sealed partial class Win32Window : IWin32Window
     // The one window procedure's target: the process registers one desktop window class.
     private static IWindowProcedureTarget? target;
 
-    // Private constructor (Wall 1): only this class constructs it.
-    private Win32Window()
+    /// <summary>Initializes a new instance of the <see cref="Win32Window"/> class.</summary>
+    internal Win32Window()
     {
     }
-
-    /// <summary>Gets the Win32 window owner, as its interface.</summary>
-    internal static IWin32Window Shared { get; } = new Win32Window();
 
     /// <inheritdoc />
     public int ReadProcessDpiAwareness() => GetProcessDpiAwarenessNative(0, out int awareness) == 0 ? awareness : -1;
@@ -78,11 +76,7 @@ internal sealed partial class Win32Window : IWin32Window
     }
 
     /// <inheritdoc />
-    public nint DefaultProcedure(nint window, uint message, nuint wParam, nint lParam)
-    {
-        ArgumentOutOfRangeException.ThrowIfZero(window);
-        return DefaultProcedureNative(window, message, wParam, lParam);
-    }
+    public nint DefaultProcedure(nint window, uint message, nuint wParam, nint lParam) => Default(window, message, wParam, lParam);
 
     /// <inheritdoc />
     public bool DestroyWindow(nint window)
@@ -177,19 +171,26 @@ internal sealed partial class Win32Window : IWin32Window
     /// One window-procedure call, translated: the target sees the message first, and every message it does not handle goes
     /// to <c>DefWindowProcW</c>. The registered procedure only forwards here, so the tests drive the same path.
     /// </summary>
+    /// <param name="procedure">The registered target, from the procedure's slot; none before a class is registered.</param>
     /// <param name="window">The window.</param>
     /// <param name="message">The message.</param>
     /// <param name="wParam">The message's first parameter.</param>
     /// <param name="lParam">The message's second parameter.</param>
     /// <returns>Zero for a handled message, otherwise <c>DefWindowProcW</c>'s result.</returns>
-    internal nint Dispatch(nint window, uint message, nuint wParam, nint lParam) =>
-        Volatile.Read(ref target) is { } procedure && procedure.Handle(window, message, wParam, lParam)
+    internal static nint Dispatch(IWindowProcedureTarget? procedure, nint window, uint message, nuint wParam, nint lParam) =>
+        procedure is not null && procedure.Handle(window, message, wParam, lParam)
             ? 0
-            : DefaultProcedure(window, message, wParam, lParam);
+            : Default(window, message, wParam, lParam);
+
+    private static nint Default(nint window, uint message, nuint wParam, nint lParam)
+    {
+        ArgumentOutOfRangeException.ThrowIfZero(window);
+        return DefaultProcedureNative(window, message, wParam, lParam);
+    }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(System.Runtime.CompilerServices.CallConvStdcall)])]
     private static nint WindowProcedure(nint window, uint message, nuint wParam, nint lParam) =>
-        ((Win32Window)Shared).Dispatch(window, message, wParam, lParam);
+        Dispatch(Volatile.Read(ref target), window, message, wParam, lParam);
 
     [LibraryImport(Shcore, EntryPoint = "SetProcessDpiAwareness")]
     [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]

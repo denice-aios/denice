@@ -5,6 +5,7 @@ using System.Globalization;
 using System.Net.WebSockets;
 using System.Text.Json.Nodes;
 using Denice.Abstractions.Contracts;
+using Denice.Composition;
 using Denice.Desktop.Frames;
 using Denice.Engine;
 using SkiaSharp;
@@ -77,7 +78,7 @@ internal static class ScreenSlice
         ArgumentNullException.ThrowIfNull(run);
         var timeline = new ConcurrentQueue<string>();
         IStartupTimeline startup = WatchStartup(clock, stage, timeline);
-        IApplicationSession application = ApplicationSupervisor.Create(clock, address => stage("application page ready at " + address));
+        IApplicationSession application = ServiceLookup.Get<ApplicationSessionMaker>()(address => stage("application page ready at " + address), null);
         using var release = application as IDisposable;
         using var stop = new CancellationTokenSource();
         Task<List<JsonNode>> presses = Task.Run(() => PressDiagnosticsTwiceAsync(clock, stage, stop.Token));
@@ -100,11 +101,14 @@ internal static class ScreenSlice
     {
         ArgumentNullException.ThrowIfNull(stage);
         ArgumentNullException.ThrowIfNull(timeline);
-        return StartupTimeline.Create(clock, clock.GetTimestamp(), line =>
-        {
-            timeline.Enqueue(line);
-            stage(line);
-        });
+        return new StartupTimeline(
+            clock.GetTimestamp(),
+            line =>
+            {
+                timeline.Enqueue(line);
+                stage(line);
+            },
+            () => { });
     }
 
     /// <summary>Checks the boot show finished, and reads what the run showed of its start for the recording's checks.</summary>
@@ -184,22 +188,21 @@ internal static class ScreenSlice
     /// the orb shown during the mark beat and the Inviting sound around the jitter and through the opening
     /// (<see cref="BootRecording"/>). Prints its statistics, path and evidence.
     /// </summary>
-    /// <param name="services">The fixture's services.</param>
     /// <param name="recording">The recorded MP4.</param>
     /// <param name="recordingError">The desktop's last recording error.</param>
     /// <param name="statistics">The desktop's last frame statistics.</param>
     /// <param name="seen">What the run showed of its start (<see cref="Run"/>).</param>
     /// <param name="decoder">The OS's recording decoder.</param>
-    internal static void AssertRecorded(ISystemServices services, string recording, string? recordingError, string statistics, BootSeen seen, IRecordingDecoder decoder)
+    internal static void AssertRecorded(string recording, string? recordingError, string statistics, BootSeen seen, IRecordingDecoder decoder)
     {
-        ArgumentNullException.ThrowIfNull(services);
         ArgumentNullException.ThrowIfNull(seen);
-        services.Console.WriteLine(statistics);
-        services.Console.WriteLine("Recording artifact: " + recording);
+        IConsole console = ServiceLookup.Get<IConsole>();
+        console.WriteLine(statistics);
+        console.WriteLine("Recording artifact: " + recording);
         RecordingAssert.NoError(recordingError);
-        Assert.True(services.FileSystem.GetFileReader().ReadAllBytes(recording).Length > 1024, "The finalized recording must contain encoded frame data.");
-        BootRecording.AssertMarkShown(decoder, recording, seen.Window, services.Console.WriteLine);
-        BootRecording.AssertSoundAtJitterAndOpen(decoder, recording, BootRecording.JitterSeconds(statistics, seen.EarliestReadySeconds, services.Console.WriteLine), services.Console.WriteLine);
+        Assert.True(ServiceLookup.Get<IFileReader>().ReadAllBytes(recording).Length > 1024, "The finalized recording must contain encoded frame data.");
+        BootRecording.AssertMarkShown(decoder, recording, seen.Window, console.WriteLine);
+        BootRecording.AssertSoundAtJitterAndOpen(decoder, recording, BootRecording.JitterSeconds(statistics, seen.EarliestReadySeconds, console.WriteLine), console.WriteLine);
     }
 
     /// <summary>

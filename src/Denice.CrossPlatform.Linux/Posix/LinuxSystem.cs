@@ -22,22 +22,25 @@ internal sealed class LinuxSystem : IPlatformSystem
     /// <summary>The kernel's architecture file (the <c>uname -m</c> machine).</summary>
     internal const string KernelArchPath = "/proc/sys/kernel/arch";
 
-    private readonly SystemFiles _files;
-
-    // Private constructor (Wall 1): only this class's own factories construct it.
-    private LinuxSystem(SystemFiles files) => _files = files;
+    /// <summary>
+    /// Initializes a new instance of the <see cref="LinuxSystem"/> class. Made only in the assembly's Register
+    /// method.
+    /// </summary>
+    internal LinuxSystem()
+    {
+    }
 
     /// <inheritdoc />
     public string? GetMachineModel()
     {
-        MachineFact<string> model = _files.Read(ProductNamePath);
+        MachineFact<string> model = SystemFiles.Read(ProductNamePath);
         return model.State == MachineFactState.Known ? model.Value : null;
     }
 
     /// <inheritdoc />
     public OperatingSystemReading ReadOperatingSystem()
     {
-        KeyValueFacts release = OsRelease.Read(_files);
+        KeyValueFacts release = OsRelease.Read();
         return new OperatingSystemReading(
             OperatingSystemType.Linux,
             release.Get(OsRelease.Name),
@@ -46,34 +49,21 @@ internal sealed class LinuxSystem : IPlatformSystem
             release.Get(OsRelease.VersionId),
             release.Get(OsRelease.BuildId),
             MachineReads.NotApplicable<int>(),
-            _files.Read(KernelReleasePath));
+            SystemFiles.Read(KernelReleasePath));
     }
 
     /// <inheritdoc />
     public ProcessorReading ReadProcessor()
     {
-        KeyValueFacts cpu = CpuInfo.Read(_files);
+        KeyValueFacts cpu = CpuInfo.Read();
         MachineFact<string> vendor = cpu.Get(CpuInfo.VendorId);
-        CoreCounts counts = CpuTopology.Read(_files);
+        CoreCounts counts = CpuTopology.Read();
         return new ProcessorReading(
-            _files.Read(KernelArchPath),
+            SystemFiles.Read(KernelArchPath),
             vendor.State == MachineFactState.Known ? vendor : cpu.Get(CpuInfo.Implementer),
             cpu.Get(CpuInfo.ModelName),
             counts.PhysicalCores,
             counts.LogicalThreads,
             counts.CoresByClass);
-    }
-
-    /// <summary>Creates the Linux system information over the owned file reader.</summary>
-    /// <returns>The system information, as its interface.</returns>
-    internal static IPlatformSystem Create() => Create(new SystemFiles(CrossPlatformAdapters.Create().FileReader));
-
-    /// <summary>Creates the Linux system information over the system files.</summary>
-    /// <param name="files">Reads the kernel's and the distribution's files.</param>
-    /// <returns>The system information, as its interface.</returns>
-    internal static IPlatformSystem Create(SystemFiles files)
-    {
-        ArgumentNullException.ThrowIfNull(files);
-        return new LinuxSystem(files);
     }
 }

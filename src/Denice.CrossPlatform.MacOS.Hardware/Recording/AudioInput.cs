@@ -1,35 +1,45 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using Denice.Composition;
 using Denice.CrossPlatform.MacOS.Native;
 
 namespace Denice.CrossPlatform.MacOS.Hardware.Recording;
 
 /// <summary>
-/// The owned <see cref="IAudioInput"/> adapter: one retained AAC <c>AVAssetWriterInput</c>. It is <c>internal</c> with a
-/// <c>private</c> constructor and handed out only as its interface, by the video writer it was added to.
+/// The owned <see cref="IAudioInput"/> adapter: the messages to a retained AAC <c>AVAssetWriterInput</c>
+/// (<see cref="AudioInputState"/>). It is <c>internal</c>, made only in its assembly's <c>Registration.Register</c> and
+/// handed out only as its interface.
 /// </summary>
 internal sealed class AudioInput : IAudioInput
 {
-    private static readonly IObjectiveCRuntime Runtime = ObjectiveCRuntime.Shared;
-    private readonly RetainedObject _input;
-
-    // Private constructor (Wall 1): only the writer that adds the input constructs it.
-    private AudioInput(RetainedObject input) => _input = input;
-
-    /// <inheritdoc />
-    public bool IsReady => Runtime.SendBool(_input, Runtime.Selector("isReadyForMoreMediaData"));
-
-    /// <inheritdoc />
-    public bool Append(RetainedObject sampleBuffer) => Runtime.SendBool(_input, Runtime.Selector("appendSampleBuffer:"), sampleBuffer);
+    /// <summary>
+    /// Initializes a new instance of the <see cref="AudioInput"/> class. Made only in the assembly's Register
+    /// method.
+    /// </summary>
+    internal AudioInput()
+    {
+    }
 
     /// <inheritdoc />
-    public void Finish() => _ = Runtime.Call(_input, "markAsFinished");
+    public bool IsReady(AudioInputState input)
+    {
+        ArgumentNullException.ThrowIfNull(input);
+        IObjectiveCRuntime runtime = ServiceLookup.Get<IObjectiveCRuntime>();
+        return runtime.SendBool(input.Input, runtime.Selector("isReadyForMoreMediaData"));
+    }
 
     /// <inheritdoc />
-    public void Dispose() => _input.Dispose();
+    public bool Append(AudioInputState input, RetainedObject sampleBuffer)
+    {
+        ArgumentNullException.ThrowIfNull(input);
+        IObjectiveCRuntime runtime = ServiceLookup.Get<IObjectiveCRuntime>();
+        return runtime.SendBool(input.Input, runtime.Selector("appendSampleBuffer:"), sampleBuffer);
+    }
 
-    /// <summary>Takes ownership of an input the writer accepted.</summary>
-    /// <param name="input">The retained input.</param>
-    /// <returns>The input, as its interface.</returns>
-    internal static IAudioInput Own(RetainedObject input) => new AudioInput(input);
+    /// <inheritdoc />
+    public void Finish(AudioInputState input)
+    {
+        ArgumentNullException.ThrowIfNull(input);
+        _ = ServiceLookup.Get<IObjectiveCRuntime>().Call(input.Input, "markAsFinished");
+    }
 }

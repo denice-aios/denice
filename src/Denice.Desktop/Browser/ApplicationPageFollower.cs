@@ -1,6 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using Denice.Abstractions.Contracts;
+using Denice.Composition;
 
 namespace Denice.Desktop.Browser;
 
@@ -17,10 +18,6 @@ internal sealed class ApplicationPageFollower
     private static readonly TimeSpan LoadDeadline = TimeSpan.FromSeconds(15);
     private static readonly TimeSpan FirstPageRetry = TimeSpan.FromSeconds(1);
     private static readonly TimeSpan LongestPageRetry = TimeSpan.FromSeconds(5);
-    private readonly IApplicationSession _session;
-    private readonly IPlatformBrowser _browser;
-    private readonly IStartupTimeline _startup;
-    private readonly TimeProvider _clock;
     private readonly long _created;
     private long _lastPoll = long.MinValue;
     private long _navigated;
@@ -32,18 +29,13 @@ internal sealed class ApplicationPageFollower
     private bool _awaitingLoad = true;
     private string _status = StartingStatus;
 
-    /// <summary>Initializes a new instance of the <see cref="ApplicationPageFollower"/> class.</summary>
-    /// <param name="session">The application session.</param>
-    /// <param name="browser">The browser, started on <see cref="IApplicationSession.StartupPage"/>.</param>
-    /// <param name="startup">The start's timeline, which records ready and each fallback to the startup page.</param>
-    /// <param name="clock">The host clock.</param>
-    internal ApplicationPageFollower(IApplicationSession session, IPlatformBrowser browser, IStartupTimeline startup, TimeProvider clock)
+    /// <summary>
+    /// Initializes a new instance of the <see cref="ApplicationPageFollower"/> class over the desktop's browser, started on
+    /// the session's <see cref="IApplicationSession.StartupPage"/>.
+    /// </summary>
+    internal ApplicationPageFollower()
     {
-        _session = session ?? throw new ArgumentNullException(nameof(session));
-        _browser = browser ?? throw new ArgumentNullException(nameof(browser));
-        _startup = startup ?? throw new ArgumentNullException(nameof(startup));
-        _clock = clock ?? throw new ArgumentNullException(nameof(clock));
-        _created = clock.GetTimestamp();
+        _created = ServiceLookup.Get<TimeProvider>().GetTimestamp();
         _navigated = _created;
     }
 
@@ -54,43 +46,47 @@ internal sealed class ApplicationPageFollower
     internal long? FirstApplicationReady { get; private set; }
 
     /// <summary>Gets a value indicating whether the browser currently shows a loaded application page.</summary>
-    internal bool ShowingApplication => _onApplication && _browser.IsReady;
+    internal bool ShowingApplication => _onApplication && ServiceLookup.Get<IPlatformBrowser>().IsReady;
 
     /// <summary>Follows the session once; throws when the bundled startup page cannot be shown.</summary>
     /// <param name="hasFrame">Whether the desktop has presented a browser frame.</param>
-    internal void Tick(bool hasFrame)
+    /// <param name="session">The run's application session.</param>
+    /// <param name="startup">The start's timeline, which records ready and each fallback to the startup page.</param>
+    internal void Tick(bool hasFrame, IApplicationSession session, IStartupTimeline startup)
     {
-        long now = _clock.GetTimestamp();
+        ArgumentNullException.ThrowIfNull(session);
+        ArgumentNullException.ThrowIfNull(startup);
+        long now = ServiceLookup.Get<TimeProvider>().GetTimestamp();
         if (!SessionStarted)
         {
-            WaitForStartupPage(hasFrame, now);
+            WaitForStartupPage(hasFrame, now, session);
             return;
         }
 
         if (_onApplication)
         {
-            FollowApplicationPage(now);
+            FollowApplicationPage(now, session, startup);
         }
         else
         {
-            RetryStartupPage(now);
+            RetryStartupPage(now, session);
         }
 
-        if (_lastPoll != long.MinValue && _clock.GetElapsedTime(_lastPoll, now) < Poll)
+        if (_lastPoll != long.MinValue && ServiceLookup.Get<TimeProvider>().GetElapsedTime(_lastPoll, now) < Poll)
         {
             return;
         }
 
         _lastPoll = now;
-        ApplicationPageState state = _session.State;
+        ApplicationPageState state = session.State;
         if (state.Address is null)
         {
             if (state.Error is not null)
             {
-                _startup.FellBack();
+                startup.FellBack();
             }
 
-            ShowStartupPage(state.Error ?? StartingStatus, now);
+            ShowStartupPage(state.Error ?? StartingStatus, now, session);
         }
         else if (state.Revision != _applicationRevision || (!_onApplication && _retryAt >= 0 && now >= _retryAt))
         {
@@ -98,27 +94,29 @@ internal sealed class ApplicationPageFollower
         }
     }
 
-    private void WaitForStartupPage(bool hasFrame, long now)
+    private static Uri StatusPage(string status, IApplicationSession session) => new(session.StartupPage.AbsoluteUri + "#" + Uri.EscapeDataString(status));
+
+    private void WaitForStartupPage(bool hasFrame, long now, IApplicationSession session)
     {
-        if (_browser.IsReady && hasFrame)
+        if (ServiceLookup.Get<IPlatformBrowser>().IsReady && hasFrame)
         {
             SessionStarted = true;
-            _session.Start();
+            session.Start();
             return;
         }
 
-        if (_clock.GetElapsedTime(_created, now) >= LoadDeadline)
+        if (ServiceLookup.Get<TimeProvider>().GetElapsedTime(_created, now) >= LoadDeadline)
         {
-            string reason = _browser.LastLoadError ?? "no loaded frame arrived";
+            string reason = ServiceLookup.Get<IPlatformBrowser>().LastLoadError ?? "no loaded frame arrived";
             throw new IOException("The bundled startup page could not be shown within fifteen seconds: " + reason);
         }
 
-        RetryStartupPage(now);
+        RetryStartupPage(now, session);
     }
 
-    private void RetryStartupPage(long now)
+    private void RetryStartupPage(long now, IApplicationSession session)
     {
-        if (_browser.LastLoadError is null)
+        if (ServiceLookup.Get<IPlatformBrowser>().LastLoadError is null)
         {
             _startupFailing = -1;
             return;
@@ -128,31 +126,31 @@ internal sealed class ApplicationPageFollower
         {
             _startupFailing = now;
         }
-        else if (_clock.GetElapsedTime(_startupFailing, now) >= LoadDeadline)
+        else if (ServiceLookup.Get<TimeProvider>().GetElapsedTime(_startupFailing, now) >= LoadDeadline)
         {
-            throw new IOException("The bundled startup page could not load: " + _browser.LastLoadError);
+            throw new IOException("The bundled startup page could not load: " + ServiceLookup.Get<IPlatformBrowser>().LastLoadError);
         }
 
-        if (_clock.GetElapsedTime(_navigated, now) >= FirstPageRetry)
+        if (ServiceLookup.Get<TimeProvider>().GetElapsedTime(_navigated, now) >= FirstPageRetry)
         {
-            Navigate(StatusPage(_status), now);
+            Navigate(StatusPage(_status, session), now);
         }
     }
 
-    private void FollowApplicationPage(long now)
+    private void FollowApplicationPage(long now, IApplicationSession session, IStartupTimeline startup)
     {
-        if (_browser.IsReady)
+        if (ServiceLookup.Get<IPlatformBrowser>().IsReady)
         {
             _awaitingLoad = false;
             _pageRetry = FirstPageRetry;
             FirstApplicationReady ??= now;
-            _startup.Ready();
+            startup.Ready();
             return;
         }
 
         // The load deadline applies to DENICE's own navigation; a later navigation the page starts itself has none.
-        string? failure = _browser.LastLoadError;
-        if (failure is null && _awaitingLoad && _clock.GetElapsedTime(_navigated, now) >= LoadDeadline)
+        string? failure = ServiceLookup.Get<IPlatformBrowser>().LastLoadError;
+        if (failure is null && _awaitingLoad && ServiceLookup.Get<TimeProvider>().GetElapsedTime(_navigated, now) >= LoadDeadline)
         {
             failure = "The application page did not load within fifteen seconds.";
         }
@@ -160,9 +158,9 @@ internal sealed class ApplicationPageFollower
         if (failure is not null)
         {
             // Back to the startup page; the same ready revision is retried after the back-off.
-            _startup.FellBack();
-            ShowStartupPage(failure, now);
-            _retryAt = now + (long)(_pageRetry.TotalSeconds * _clock.TimestampFrequency);
+            startup.FellBack();
+            ShowStartupPage(failure, now, session);
+            _retryAt = now + (long)(_pageRetry.TotalSeconds * ServiceLookup.Get<TimeProvider>().TimestampFrequency);
             _pageRetry = TimeSpan.FromTicks(Math.Min(_pageRetry.Ticks * 2, LongestPageRetry.Ticks));
         }
     }
@@ -180,7 +178,7 @@ internal sealed class ApplicationPageFollower
         Navigate(state.Address!, now);
     }
 
-    private void ShowStartupPage(string status, long now)
+    private void ShowStartupPage(string status, long now, IApplicationSession session)
     {
         if (!_onApplication && string.Equals(status, _status, StringComparison.Ordinal))
         {
@@ -189,15 +187,13 @@ internal sealed class ApplicationPageFollower
 
         _onApplication = false;
         _status = status;
-        Navigate(StatusPage(status), now);
+        Navigate(StatusPage(status, session), now);
     }
-
-    private Uri StatusPage(string status) => new(_session.StartupPage.AbsoluteUri + "#" + Uri.EscapeDataString(status));
 
     private void Navigate(Uri url, long now)
     {
         _navigated = now;
         _awaitingLoad = true;
-        _browser.Navigate(url);
+        ServiceLookup.Get<IPlatformBrowser>().Navigate(url);
     }
 }

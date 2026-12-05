@@ -12,8 +12,8 @@ namespace Denice.CrossPlatform.Windows;
 /// the SMBIOS system product name from the raw SMBIOS firmware table (<c>GetSystemFirmwareTable('RSMB')</c>); the OS
 /// build, update revision, release and product type, and the processor's name and vendor, from the registry
 /// (<c>RegGetValueW</c>); the machine's own architecture from <c>IsWow64Process2</c>; and the cores, threads and kinds
-/// of core from <c>GetLogicalProcessorInformationEx</c>. It is <c>internal</c> with a <c>private</c> constructor and
-/// handed out only as its interface.
+/// of core from <c>GetLogicalProcessorInformationEx</c>. It is made only in the assembly's Register method and handed out
+/// only as its interface.
 /// </summary>
 internal sealed partial class WindowsSystem : IPlatformSystem
 {
@@ -35,8 +35,11 @@ internal sealed partial class WindowsSystem : IPlatformSystem
     // The current process's pseudo handle, (HANDLE)-1, which GetCurrentProcess returns.
     private static readonly nint CurrentProcess = -1;
 
-    // Private constructor (Wall 1): only this class's own factory constructs it.
-    private WindowsSystem()
+    /// <summary>
+    /// Initializes a new instance of the <see cref="WindowsSystem"/> class. Made only in the assembly's Register
+    /// method.
+    /// </summary>
+    internal WindowsSystem()
     {
     }
 
@@ -81,10 +84,6 @@ internal sealed partial class WindowsSystem : IPlatformSystem
             counts.LogicalThreads,
             counts.CoresByClass);
     }
-
-    /// <summary>Creates the Windows system information.</summary>
-    /// <returns>The system information, as its interface.</returns>
-    internal static IPlatformSystem Create() => new WindowsSystem();
 
     /// <summary>
     /// Reads a text (<c>REG_SZ</c>) value under <c>HKEY_LOCAL_MACHINE</c>: the first call measures, the second reads; the

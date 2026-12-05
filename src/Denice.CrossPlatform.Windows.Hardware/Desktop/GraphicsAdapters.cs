@@ -9,25 +9,27 @@ namespace Denice.CrossPlatform.Windows.Hardware.Desktop;
 
 /// <summary>
 /// The owned <see cref="IGraphicsAdapters"/> adapter: the single owner of the DXGI factory and of
-/// <c>D3D11CreateDevice</c>. It is <c>internal</c> with a <c>private</c> constructor and handed out only as its interface.
+/// <c>D3D11CreateDevice</c>. It holds no state; each enumeration's factory is the caller's <see cref="GraphicsAdaptersState"/>.
+/// It is made only in this assembly's <see cref="Registration.Register"/> and handed out only as its interface.
 /// </summary>
 internal sealed class GraphicsAdapters : IGraphicsAdapters
 {
-    private readonly IDXGIFactory1 _factory;
-
-    // Private constructor (Wall 1): only this class's own factory constructs it.
-    private GraphicsAdapters()
+    /// <summary>Initializes a new instance of the <see cref="GraphicsAdapters"/> class.</summary>
+    internal GraphicsAdapters()
     {
-        _factory = DXGI.CreateDXGIFactory1<IDXGIFactory1>();
     }
 
     /// <inheritdoc />
-    public bool TryDescribe(uint index, out DisplayAdapter adapter)
+    public GraphicsAdaptersState Open() => new(DXGI.CreateDXGIFactory1<IDXGIFactory1>());
+
+    /// <inheritdoc />
+    public bool TryDescribe(GraphicsAdaptersState adapters, uint index, out DisplayAdapter adapter)
     {
+        ArgumentNullException.ThrowIfNull(adapters);
         IDXGIAdapter1? found = null;
         try
         {
-            if (!_factory.EnumAdapters1(index, out found).Success || found is null)
+            if (!adapters.Factory.EnumAdapters1(index, out found).Success || found is null)
             {
                 adapter = default;
                 return false;
@@ -44,13 +46,14 @@ internal sealed class GraphicsAdapters : IGraphicsAdapters
     }
 
     /// <inheritdoc />
-    public int CreateDevice(uint index, out IGpuDevice? device)
+    public int CreateDevice(GraphicsAdaptersState adapters, uint index, out GpuDeviceState? device)
     {
+        ArgumentNullException.ThrowIfNull(adapters);
         device = null;
         IDXGIAdapter1? adapter = null;
         try
         {
-            Result enumerated = _factory.EnumAdapters1(index, out adapter);
+            Result enumerated = adapters.Factory.EnumAdapters1(index, out adapter);
             if (!enumerated.Success || adapter is null)
             {
                 return enumerated.Code;
@@ -59,7 +62,8 @@ internal sealed class GraphicsAdapters : IGraphicsAdapters
             Result created = D3D11.D3D11CreateDevice(adapter, DriverType.Unknown, DeviceCreationFlags.BgraSupport | DeviceCreationFlags.VideoSupport, [FeatureLevel.Level_11_1, FeatureLevel.Level_11_0], out ID3D11Device? native);
             if (created.Success && native is not null)
             {
-                device = GpuDevice.Own(native);
+                // Vortice caches the immediate context wrapper on the device; the device's release disposes it once.
+                device = new GpuDeviceState(native, native.ImmediateContext);
             }
             else
             {
@@ -75,9 +79,9 @@ internal sealed class GraphicsAdapters : IGraphicsAdapters
     }
 
     /// <inheritdoc />
-    public void Dispose() => _factory.Dispose();
-
-    /// <summary>Opens the system's DXGI factory.</summary>
-    /// <returns>The adapters, as their interface.</returns>
-    internal static IGraphicsAdapters Create() => new GraphicsAdapters();
+    public void Close(GraphicsAdaptersState adapters)
+    {
+        ArgumentNullException.ThrowIfNull(adapters);
+        adapters.Factory.Dispose();
+    }
 }

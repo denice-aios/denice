@@ -14,10 +14,10 @@ internal sealed class MixerClaim
 
     /// <summary>Initializes a new instance of the <see cref="MixerClaim"/> class.</summary>
     /// <param name="source">The registered source.</param>
-    internal MixerClaim(IRedirectedSource source) => Source = source;
+    internal MixerClaim(MixerSource source) => Source = source;
 
     /// <summary>Gets the registered source.</summary>
-    internal IRedirectedSource Source { get; }
+    internal MixerSource Source { get; }
 
     /// <summary>Gets a value indicating whether the render thread is inside the source's mix call.</summary>
     internal bool InCallback => Interlocked.CompareExchange(ref _inCallback, 0, 0) == 1;

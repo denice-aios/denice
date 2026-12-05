@@ -2,43 +2,57 @@
 
 namespace Denice.Desktop.Browser;
 
-/// <summary>The live CEF browser, as the browser's state machine drives it; released when CEF closes it.</summary>
-internal interface IBrowserView : IDisposable
+/// <summary>
+/// What the browser's state machine does to the live CEF browser it holds (<see cref="BrowserHandle"/>); the browser is
+/// released when CEF closes it.
+/// </summary>
+internal interface IBrowserView
 {
     /// <summary>Loads a document in the main frame.</summary>
+    /// <param name="browser">The live browser.</param>
     /// <param name="url">The absolute document URL.</param>
-    void LoadUrl(string url);
+    void LoadUrl(BrowserHandle browser, string url);
 
     /// <summary>Tells CEF the viewport changed; CEF reads the new size back from the state.</summary>
-    void WasResized();
+    /// <param name="browser">The live browser.</param>
+    void WasResized(BrowserHandle browser);
 
     /// <summary>
     /// Asks Chromium for its next frame: the page's animations and requestAnimationFrame advance one step and a changed
     /// picture is painted. Chromium draws no frame it was not asked for (external begin frames).
     /// </summary>
-    void BeginFrame();
+    /// <param name="browser">The live browser.</param>
+    void BeginFrame(BrowserHandle browser);
 
     /// <summary>Begins closing the browser, forcing it closed.</summary>
-    void Close();
+    /// <param name="browser">The live browser.</param>
+    void Close(BrowserHandle browser);
 
     /// <summary>Delivers a pointer movement.</summary>
+    /// <param name="browser">The live browser.</param>
     /// <param name="x">The horizontal coordinate.</param>
     /// <param name="y">The vertical coordinate.</param>
     /// <param name="leave">Whether the pointer left the viewport.</param>
-    void MouseMove(int x, int y, bool leave);
+    void MouseMove(BrowserHandle browser, int x, int y, bool leave);
 
     /// <summary>Delivers a mouse button. Buttons are left=0, middle=1, right=2.</summary>
+    /// <param name="browser">The live browser.</param>
     /// <param name="x">The horizontal coordinate.</param>
     /// <param name="y">The vertical coordinate.</param>
     /// <param name="button">The mouse button number.</param>
     /// <param name="mouseUp">Whether this releases the button.</param>
     /// <param name="clickCount">The number of clicks.</param>
-    void MouseClick(int x, int y, int button, bool mouseUp, int clickCount);
+    void MouseClick(BrowserHandle browser, int x, int y, int button, bool mouseUp, int clickCount);
 
     /// <summary>Delivers wheel deltas.</summary>
+    /// <param name="browser">The live browser.</param>
     /// <param name="x">The horizontal coordinate.</param>
     /// <param name="y">The vertical coordinate.</param>
     /// <param name="deltaX">The horizontal wheel delta.</param>
     /// <param name="deltaY">The vertical wheel delta.</param>
-    void MouseWheel(int x, int y, int deltaX, int deltaY);
+    void MouseWheel(BrowserHandle browser, int x, int y, int deltaX, int deltaY);
+
+    /// <summary>Releases the browser wrapper once CEF has closed the browser.</summary>
+    /// <param name="browser">The closed browser.</param>
+    void Release(BrowserHandle browser);
 }

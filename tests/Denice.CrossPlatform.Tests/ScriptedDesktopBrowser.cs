@@ -18,7 +18,7 @@ internal sealed class ScriptedDesktopBrowser : IPlatformBrowser
 
     public bool IsClosed => _script.IsClosed;
 
-    public bool IsReady => false;
+    public bool IsReady => _script.Ready;
 
     public string? LastLoadError => null;
 
@@ -26,7 +26,7 @@ internal sealed class ScriptedDesktopBrowser : IPlatformBrowser
 
     public bool? ReducedMotion => _script.ReducedMotion;
 
-    public void Start(Uri url, int width, int height, IPlatformBrowserFrameSink frames, IPlatformBrowserAudioSink audio, string cachePath, int debugPort) => _script.Start(url, width, height, frames);
+    public void Start(Uri url, int width, int height, string cachePath, int debugPort) => _script.Start(url, width, height);
 
     public void Pump() => _script.Pump();
 

@@ -7,6 +7,7 @@ using Denice.Abstractions.Contracts;
 using Denice.Engine;
 using Denice.Engine.Diagnostics;
 using Denice.Engine.Messages;
+using Denice.TestHelpers;
 using FluentAssertions;
 using Microsoft.Extensions.Time.Testing;
 using Xunit;
@@ -24,10 +25,11 @@ public sealed partial class DiagnosticsScreenTests
     [Fact]
     public async Task OpenAndShowAreAnsweredByTheScreenAndEachChangeIsSentAsTheView()
     {
-        ScreenChannel channel = ScreenChannel.Create(new FakeTimeProvider(), Token, null);
+        using TestLayer t = TestLookup.Begin(Unfaked.Production).Use<TimeProvider>(new FakeTimeProvider());
+        ScreenChannel channel = ScreenChannel.Create(Token, null);
         var diagnostics = DiagnosticsScreen.Create(channel);
         var screen = new MemoryConnection();
-        Task run = channel.Endpoint.RunAsync(screen.Connection, CancellationToken.None);
+        Task run = channel.Endpoint().Run(screen.Connection, CancellationToken.None);
         _ = await screen.NextAsync();
 
         Task opening = diagnostics.OpenAsync(CancellationToken.None);
@@ -59,7 +61,8 @@ public sealed partial class DiagnosticsScreenTests
     [Fact]
     public async Task ACardIsShownOnlyAfterItsFacts()
     {
-        var diagnostics = DiagnosticsScreen.Create(ScreenChannel.Create(new FakeTimeProvider(), Token, null));
+        using TestLayer t = TestLookup.Begin(Unfaked.Production).Use<TimeProvider>(new FakeTimeProvider());
+        var diagnostics = DiagnosticsScreen.Create(ScreenChannel.Create(Token, null));
         await diagnostics.Awaiting(d => d.ShowAsync(DiagnosticsCard.Cpu, CancellationToken.None)).Should().ThrowAsync<InvalidOperationException>();
     }
 

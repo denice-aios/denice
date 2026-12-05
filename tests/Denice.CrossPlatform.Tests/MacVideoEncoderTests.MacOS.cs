@@ -1,33 +1,40 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using Denice.CrossPlatform.MacOS.Desktop;
 using Denice.CrossPlatform.MacOS.Hardware.Recording;
+using Denice.CrossPlatform.MacOS.Native;
 using Denice.CrossPlatform.MacOS.Recording;
+using Denice.Desktop.Frames;
 using Denice.Desktop.Recording;
+using Denice.TestHelpers;
 using FluentAssertions;
+using SkiaSharp;
 using Xunit;
 
 namespace Denice.CrossPlatform.Tests;
 
 /// <summary>
-/// The macOS encoder's own parts against a writer with no encoder: the writer and AAC input it starts, the frame capture
-/// into a pool buffer kept as the held frame, the pool's backpressure and failures as readiness, the writer's errors as
-/// <see cref="RecordingException"/>, finalization and cancel, and one recording through the shared pipeline. The
-/// recording rules themselves are the pipeline's (<see cref="RecordingPipelineTests"/>). Not hardware tests: they run on
-/// every Mac leg.
+/// The macOS encoder's own parts against a writer with no encoder, capturing from the desktop window over a GPU window
+/// with no GPU: the writer and AAC input it starts, the frame capture into a pool buffer kept as the held frame, the
+/// pool's backpressure and failures as readiness, the writer's errors as <see cref="RecordingException"/>, finalization
+/// and cancel, and one recording through the shared pipeline. The recording rules themselves are the pipeline's
+/// (<see cref="RecordingPipelineTests"/>). Not hardware tests: they run on every Mac leg.
 /// </summary>
 public sealed class MacVideoEncoderTests : IDisposable
 {
     private const string Destination = "/recordings/out.mp4";
     private const string WriterError = "fake encoder error (FakeDomain 7). details";
+    private static readonly SKSizeI Size = new(64, 64);
     private readonly PacingClock _clock = new();
     private readonly FakeVideoWriter _writer = new();
     private readonly FakeAudioInput _audio = new();
-    private readonly List<IPixelBuffer> _captures = [];
+    private readonly FakeMetalWindow _gpu = new();
+    private readonly FakeCocoaEventLoop _cocoa = new();
+    private readonly List<RecordedAudioState> _audioMadeFrom = [];
 
     public void Dispose()
     {
-        _audio.Dispose();
-        _writer.Dispose();
+        _gpu.Dispose();
         _writer.Release();
         _clock.Dispose();
     }
@@ -35,55 +42,49 @@ public sealed class MacVideoEncoderTests : IDisposable
     [Fact]
     public void TheWriterIsCreatedForTheDestinationAndStartedAtSixtyFramesWithTheAudioInput()
     {
-        (string Path, int Width, int Height)? created = null;
+        using TestLayer layer = Begin();
+        using MacGpuWindow window = Window(layer);
 
-        using MacVideoEncoder encoder = MacVideoEncoder.Create(
-            Destination,
-            64,
-            48,
-            Capture,
-            (path, width, height) =>
-            {
-                created = (path, width, height);
-                return _writer;
-            },
-            writer =>
-            {
-                writer.Should().BeSameAs(_writer);
-                return _audio;
-            });
+        using MacVideoEncoder encoder = Start();
 
-        created.Should().Be((Destination, 64, 48));
+        _writer.Opened.Should().Be(new FakeVideoWriter.OpenedWriter(Destination, 64, 64));
         _writer.StartedFps.Should().Be(FrameClock.DefaultFramesPerSecond);
         encoder.Name.Should().Be("AVFoundation H.264");
         encoder.Audio.Should().BeSameAs(_audio);
+        _audioMadeFrom.Should().ContainSingle().Which.Input.Should().BeSameAs(_writer.AudioInput, "the audio is the writer's own AAC input");
     }
 
     [Fact]
     public void AWriterThatCannotStartFailsWithItsErrorAndReleasesEverything()
     {
+        using TestLayer layer = Begin();
         _writer.StartResult = false;
 
-        Action create = () => Create().Dispose();
+        Action start = () => Start().Dispose();
 
-        create.Should().Throw<RecordingException>().WithMessage("Cannot start MP4 recording: " + WriterError);
-        _writer.Disposed.IsSet.Should().BeTrue();
-        _audio.IsDisposed.Should().BeTrue();
+        start.Should().Throw<RecordingException>().WithMessage("Cannot start MP4 recording: " + WriterError);
+        _writer.WriterReleased.Should().BeTrue();
+        _writer.AudioReleased.Should().BeTrue();
     }
 
     [Fact]
     public void AnAudioInputTheWriterRejectsFailsCreation()
     {
-        Action create = () => MacVideoEncoder.Create(Destination, 64, 64, Capture, (_, _, _) => _writer, _ => throw new IOException("The MP4 writer cannot accept AAC audio.")).Dispose();
+        using TestLayer layer = Begin();
+        _writer.AcceptsInput = false;
 
-        create.Should().Throw<IOException>().WithMessage("*cannot accept AAC audio*");
-        _writer.Disposed.IsSet.Should().BeTrue();
+        Action start = () => Start().Dispose();
+
+        start.Should().Throw<IOException>().WithMessage("*cannot accept AAC audio*");
+        _writer.WriterReleased.Should().BeTrue();
     }
 
     [Fact]
     public void ACaptureCopiesThePresentedFrameIntoAPoolBufferThatStaysTheHeldFrame()
     {
-        MacVideoEncoder encoder = Create();
+        using TestLayer layer = Begin();
+        using MacGpuWindow window = Window(layer);
+        MacVideoEncoder encoder = Start();
         encoder.IsReadyForVideo.Should().BeTrue();
 
         encoder.CaptureAndSubmit(0, 60);
@@ -91,8 +92,7 @@ public sealed class MacVideoEncoderTests : IDisposable
         encoder.SubmitHeld(2, 60);
 
         _writer.Appended.Should().Equal(0, 1, 2);
-        _captures.Should().ContainSingle().Which.Surface.Should().Be(_writer.Buffers[0].Surface);
-        _writer.Buffers.Should().ContainSingle().Which.Copies.Should().Be(1);
+        _gpu.SharedWrites.Should().ContainSingle("the frame is copied once").Which.Surface.Should().Be(_writer.Buffers.Single().Surface);
         _writer.LiveReferences.Should().Be(1, "the encoder keeps the held frame");
 
         encoder.CaptureAndSubmit(3, 60);
@@ -107,7 +107,9 @@ public sealed class MacVideoEncoderTests : IDisposable
     [Fact]
     public void APoolAtItsAllocationThresholdIsBackpressureAndTheNextReadyBufferIsReservedForTheFrame()
     {
-        using MacVideoEncoder encoder = Create();
+        using TestLayer layer = Begin();
+        using MacGpuWindow window = Window(layer);
+        using MacVideoEncoder encoder = Start();
         _writer.QueuePoolStatuses(MacVideoEncoder.AllocationThresholdExceeded);
 
         encoder.IsReadyForVideo.Should().BeFalse();
@@ -124,7 +126,8 @@ public sealed class MacVideoEncoderTests : IDisposable
     [Fact]
     public void AnyOtherPoolStatusIsAFailure()
     {
-        using MacVideoEncoder encoder = Create();
+        using TestLayer layer = Begin();
+        using MacVideoEncoder encoder = Start();
         _writer.QueuePoolStatuses(-6660);
 
         encoder.IsReadyForVideo.Should().BeFalse();
@@ -136,7 +139,8 @@ public sealed class MacVideoEncoderTests : IDisposable
     [Fact]
     public void ReadinessFollowsTheVideoInputAndAStoppedWriterIsAFailure()
     {
-        using MacVideoEncoder encoder = Create();
+        using TestLayer layer = Begin();
+        using MacVideoEncoder encoder = Start();
         _writer.ReadyForVideo = () => false;
 
         encoder.IsReadyForVideo.Should().BeFalse();
@@ -152,7 +156,9 @@ public sealed class MacVideoEncoderTests : IDisposable
     [Fact]
     public void AnAppendTheWriterRefusesFailsWithItsErrorAndReleasesTheBuffer()
     {
-        using MacVideoEncoder encoder = Create();
+        using TestLayer layer = Begin();
+        using MacGpuWindow window = Window(layer);
+        using MacVideoEncoder encoder = Start();
         _writer.AppendResult = false;
 
         Action capture = () => encoder.CaptureAndSubmit(0, 60);
@@ -164,11 +170,15 @@ public sealed class MacVideoEncoderTests : IDisposable
     [Fact]
     public void ACopyFailureIsARecordingFailureAndReleasesTheBuffer()
     {
-        using MacVideoEncoder encoder = MacVideoEncoder.Create(Destination, 64, 64, _ => throw new IOException("Cannot read the composed GPU frame for recording."), (_, _, _) => _writer, _ => _audio);
+        using TestLayer layer = Begin();
+
+        // The window has presented no frame yet, so it cannot copy one into the buffer.
+        using MacGpuWindow window = Window(layer, present: false);
+        using MacVideoEncoder encoder = Start();
 
         Action capture = () => encoder.CaptureAndSubmit(0, 60);
 
-        capture.Should().Throw<RecordingException>().WithMessage("Cannot read the composed GPU frame for recording.").WithInnerException<IOException>();
+        capture.Should().Throw<RecordingException>().WithMessage("No completed window frame is available for recording.").WithInnerException<IOException>();
         _writer.LiveReferences.Should().Be(0);
         _writer.Appended.Should().BeEmpty();
     }
@@ -176,7 +186,8 @@ public sealed class MacVideoEncoderTests : IDisposable
     [Fact]
     public void AHeldFrameNeedsACapturedFrame()
     {
-        using MacVideoEncoder encoder = Create();
+        using TestLayer layer = Begin();
+        using MacVideoEncoder encoder = Start();
 
         Action held = () => encoder.SubmitHeld(0, 60);
 
@@ -186,7 +197,8 @@ public sealed class MacVideoEncoderTests : IDisposable
     [Fact]
     public void FinishingEndsTheVideoAndFinalizesAndARefusedFinalizationNamesTheFragments()
     {
-        using MacVideoEncoder encoder = Create();
+        using TestLayer layer = Begin();
+        using MacVideoEncoder encoder = Start();
 
         encoder.EndVideo();
         encoder.FinishWriting().Should().BeTrue();
@@ -198,25 +210,36 @@ public sealed class MacVideoEncoderTests : IDisposable
     }
 
     [Fact]
-    public void CancellingCancelsWritingAndDisposingReleasesEverythingOnce()
+    public void CancellingCancelsWritingAndClosingReleasesEverythingOnce()
     {
-        MacVideoEncoder encoder = Create();
+        using TestLayer layer = Begin();
+        MacVideoEncoder encoder = Start();
 
         encoder.Cancel();
-        encoder.Dispose();
-        encoder.Dispose();
+        encoder.Close();
+        encoder.Close();
 
         _writer.Cancelled.Should().BeTrue();
         _writer.VideoFinished.Should().BeFalse();
-        _writer.Disposed.IsSet.Should().BeTrue();
-        _audio.IsDisposed.Should().BeTrue();
+        _writer.WriterReleased.Should().BeTrue();
+        _writer.AudioReleased.Should().BeTrue();
     }
 
     [Fact]
     public void OneRecordingThroughThePipelineCapturesHoldsFinalizesAndReleasesEveryBuffer()
     {
+        using TestLayer layer = Begin();
+        using MacGpuWindow window = Window(layer);
+        using var encoder = new MacVideoEncoder();
+        _ = layer.Use<IVideoEncoder>(encoder);
         RecordingPipeline pipeline = RecordingPipeline.Create();
-        _ = pipeline.Start(_clock, () => Create(), _ => { });
+        _ = pipeline.Start(
+            () =>
+            {
+                encoder.Start(Destination, Size);
+                return encoder;
+            },
+            _ => { });
 
         pipeline.RecordFrame(0);
         pipeline.RecordFrame(3);
@@ -224,21 +247,68 @@ public sealed class MacVideoEncoderTests : IDisposable
         pipeline.Finish();
 
         _writer.Appended.Should().Equal(0, 1, 2, 3);
-        _writer.Buffers.Sum(buffer => buffer.Copies).Should().Be(2, "each captured frame is copied once; held frames reuse the previous copy");
+        _gpu.SharedWrites.Should().HaveCount(2, "each captured frame is copied once; held frames reuse the previous copy");
         _writer.VideoFinished.Should().BeTrue();
-        _writer.Disposed.IsSet.Should().BeTrue();
-        _writer.LiveReferences.Should().Be(0, "finishing releases the encoder and its held frame");
+        _writer.WriterReleased.Should().BeTrue();
+        _writer.LiveReferences.Should().Be(0, "finishing closes the encoder and releases its held frame");
         _audio.Ended.Should().BeTrue();
         _audio.Writes.Should().OnlyContain(write => write.Silent);
         pipeline.RecordingError.Should().BeNull();
         pipeline.EncodedFrames.Should().Be(4);
     }
 
-    private void Capture(IPixelBuffer buffer)
+    /// <summary>Starts an encoder for the destination at the test's size.</summary>
+    private static MacVideoEncoder Start()
     {
-        _captures.Add(buffer);
-        buffer.CopyFrom(1, 64 * 4);
+        var encoder = new MacVideoEncoder();
+        encoder.Start(Destination, Size);
+        return encoder;
     }
 
-    private MacVideoEncoder Create() => MacVideoEncoder.Create(Destination, 64, 64, Capture, (_, _, _) => _writer, _ => _audio);
+    /// <summary>
+    /// Begins the test's layer: the encoder gets this test's clock, writer, pool buffers, Core Media and audio input, and
+    /// any other service fails.
+    /// </summary>
+    private TestLayer Begin() => TestLookup.Begin(Unfaked.Fail)
+        .Use<TimeProvider>(_clock)
+        .Use<IVideoWriter>(_writer)
+        .Use(FakePixelBuffer.NewService())
+        .Use<ICoreMedia>(new NoCoreMedia())
+        .Use<RecordedAudioMaker>(state =>
+        {
+            _audioMadeFrom.Add(state);
+            return _audio;
+        });
+
+    /// <summary>Opens the desktop window the encoder captures, registered on the layer, with one presented frame unless told not to.</summary>
+    private MacGpuWindow Window(TestLayer layer, bool present = true)
+    {
+        MacGpuWindow window = _gpu.OpenWindow(layer, _cocoa);
+        _ = layer.Use<IDesktopWindow>(window);
+        if (present)
+        {
+            using OrbScene scene = OrbScene.Create((width, height) => SKSurface.Create(new SKImageInfo(width, height, SKColorType.Bgra8888, SKAlphaType.Premul)));
+            SKSizeI size = window.PixelSize;
+            window.Present(0, new SceneLayout(scene, window.PointSize, SKRect.Create(size.Width, size.Height), null, null, null, default, OrbPose.AtRest(OrbLook.Idle)));
+        }
+
+        return window;
+    }
+
+    /// <summary>Core Media with no audio encoder: the PCM format the AAC input is made with is an empty handle.</summary>
+    private sealed class NoCoreMedia : ICoreMedia
+    {
+        public long HostNanoseconds() => throw new NotSupportedException();
+
+        public long HostTimeToNanoseconds(ulong hostTime) => throw new NotSupportedException();
+
+        public int CreatePcmFormat(int sampleRate, int channels, out RetainedObject format)
+        {
+            format = RetainedObject.Own(0, RetainedObject.Release.CoreFoundation);
+            return 0;
+        }
+
+        public int CreatePcmSampleBuffer(RetainedObject format, ReadOnlySpan<float> interleaved, int channels, long samplePosition, int sampleRate, out RetainedObject sampleBuffer) =>
+            throw new NotSupportedException();
+    }
 }

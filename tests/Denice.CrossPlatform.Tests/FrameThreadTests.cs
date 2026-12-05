@@ -16,78 +16,80 @@ namespace Denice.CrossPlatform.Tests;
 public sealed class FrameThreadTests : IDisposable
 {
     private static readonly TimeSpan Patience = TimeSpan.FromSeconds(10);
+
+    // The frames thread paces itself with 1 ms delays: on the pacing clock each passes at once, so its slots fly by.
     private readonly PacingClock _clock = new();
-    private readonly FakeDesktopHost _host = new();
-    private readonly DesktopFrames _frames;
-    private readonly IFrameRunner _thread;
 
-    public FrameThreadTests()
-    {
-        // The frames thread paces itself with 1 ms delays: on the pacing clock each passes at once, so its slots fly by.
-        var startup = StartupTimeline.Create(_clock, _clock.GetTimestamp(), _ => { });
-        _frames = DesktopFrames.Create(_host.Window, RecordingPipeline.Create(), FrameStatistics.Create(), startup, _clock, BootShow.Create(_host.PlaySound, startup));
-        _thread = FrameThread.Create(_frames, _clock);
-    }
-
-    public void Dispose()
-    {
-        _thread.Dispose();
-        _frames.Dispose();
-        _clock.Dispose();
-    }
+    public void Dispose() => _clock.Dispose();
 
     [Fact]
     public void FramesKeepRenderingWhileTheMainThreadIsBusy()
     {
-        _thread.StartFrames(encoders: null);
-        _thread.TakeRendered().Should().BeTrue("the first frame is rendered before the start returns");
-        _host.Window.Presented.Should().NotBeEmpty();
+        using var host = FakeDesktopHost.Begin(_clock);
+        using DesktopFrames frames = DesktopFrames.Create(host.Window, RecordingPipeline.Create(), FrameStatistics.Create(), BootShow.Create());
+        using var thread = new FrameThread();
+        thread.Open(frames);
+        thread.StartFrames(encoders: null);
+        thread.TakeRendered().Should().BeTrue("the first frame is rendered before the start returns");
+        host.Window.Presented.Should().NotBeEmpty();
 
         // The main thread is busy and does not tick, as while the browser starts.
-        SpinWait.SpinUntil(_thread.TakeRendered, Patience).Should().BeTrue("the frames thread renders on its own");
+        SpinWait.SpinUntil(thread.TakeRendered, Patience).Should().BeTrue("the frames thread renders on its own");
 
-        _thread.StopRendering();
-        int presented = _host.Window.Presented.Count;
+        thread.StopRendering();
+        int presented = host.Window.Presented.Count;
         presented.Should().BeGreaterThan(1);
-        _host.Window.OpenGpuScopes.Should().Be(0, "every frame's GPU work closes its scope");
-        _thread.Invoke(() => { });
-        _host.Window.Presented.Should().HaveCount(presented, "no frame is rendered after rendering stops");
-        _thread.TakeRendered();
-        _thread.TakeRendered().Should().BeFalse();
+        host.Window.OpenGpuScopes.Should().Be(0, "every frame's GPU work closes its scope");
+        thread.Invoke(() => { });
+        host.Window.Presented.Should().HaveCount(presented, "no frame is rendered after rendering stops");
+        thread.TakeRendered();
+        thread.TakeRendered().Should().BeFalse();
     }
 
     [Fact]
     public void WorkRunsOnTheFramesThreadAndItsFailureReachesTheMainThread()
     {
+        using var host = FakeDesktopHost.Begin(_clock);
+        using DesktopFrames frames = DesktopFrames.Create(host.Window, RecordingPipeline.Create(), FrameStatistics.Create(), BootShow.Create());
+        using var thread = new FrameThread();
+        thread.Open(frames);
         Thread? framesThread = null;
-        _thread.Invoke(() => framesThread = Thread.CurrentThread);
+        thread.Invoke(() => framesThread = Thread.CurrentThread);
         framesThread.Should().NotBeNull().And.NotBeSameAs(Thread.CurrentThread, "invoked work runs on the frames thread");
 
-        FluentActions.Invoking(() => _thread.Invoke(() => throw new InvalidOperationException("invoked")))
+        FluentActions.Invoking(() => thread.Invoke(() => throw new InvalidOperationException("invoked")))
             .Should().Throw<InvalidOperationException>().WithMessage("invoked", "a waited call rethrows its failure to its caller");
-        _thread.ThrowIfFailed();
+        thread.ThrowIfFailed();
 
         Thread? posted = null;
-        _thread.Post(() => posted = Thread.CurrentThread);
-        _thread.Post(() => throw new InvalidOperationException("posted"));
-        _thread.Invoke(() => { });
+        thread.Post(() => posted = Thread.CurrentThread);
+        thread.Post(() => throw new InvalidOperationException("posted"));
+        thread.Invoke(() => { });
         posted.Should().BeSameAs(framesThread, "posted work runs in order on the frames thread");
-        FluentActions.Invoking(_thread.ThrowIfFailed).Should().Throw<InvalidOperationException>().WithMessage("posted");
+        FluentActions.Invoking(thread.ThrowIfFailed).Should().Throw<InvalidOperationException>().WithMessage("posted");
     }
 
     [Fact]
     public void ARecordingThatCannotStartFailsTheStartOnTheMainThread()
     {
-        FluentActions.Invoking(() => _thread.StartFrames(() => throw new RecordingException("refused")))
+        using var host = FakeDesktopHost.Begin(_clock);
+        using DesktopFrames frames = DesktopFrames.Create(host.Window, RecordingPipeline.Create(), FrameStatistics.Create(), BootShow.Create());
+        using var thread = new FrameThread();
+        thread.Open(frames);
+        FluentActions.Invoking(() => thread.StartFrames(() => throw new RecordingException("refused")))
             .Should().Throw<RecordingException>().WithMessage("refused");
-        _thread.TakeRendered().Should().BeFalse("nothing is rendered after a failed start");
+        thread.TakeRendered().Should().BeFalse("nothing is rendered after a failed start");
     }
 
     [Fact]
     public void ADisposedThreadTakesNoMoreWork()
     {
-        _thread.Dispose();
+        using var host = FakeDesktopHost.Begin(_clock);
+        using DesktopFrames frames = DesktopFrames.Create(host.Window, RecordingPipeline.Create(), FrameStatistics.Create(), BootShow.Create());
+        using var thread = new FrameThread();
+        thread.Open(frames);
+        thread.Dispose();
 
-        FluentActions.Invoking(() => _thread.Invoke(() => { })).Should().Throw<ObjectDisposedException>();
+        FluentActions.Invoking(() => thread.Invoke(() => { })).Should().Throw<ObjectDisposedException>();
     }
 }

@@ -4,7 +4,6 @@ using System;
 using System.Collections.Frozen;
 using System.Collections.Generic;
 using System.Linq;
-using Denice.Abstractions.Contracts;
 
 namespace Denice.Scripting.Actions;
 
@@ -22,11 +21,8 @@ internal sealed class ActionCatalogue
         _actions = actions.ToFrozenDictionary(action => action.Name, StringComparer.Ordinal);
 
     /// <summary>Makes the list: every action Denice offers a script.</summary>
-    /// <param name="display">The Diagnostics screen.</param>
-    /// <param name="clock">The clock every action's wait is measured on.</param>
     /// <returns>The list.</returns>
-    internal static ActionCatalogue Create(IDiagnosticsDisplay display, TimeProvider clock) =>
-        new(new DiagnosticsActions(display, clock).Actions());
+    internal static ActionCatalogue Create() => new(DiagnosticsActions.Actions());
 
     /// <summary>Finds an action by name.</summary>
     /// <param name="name">The name, such as <c>diagnostics.show</c>.</param>

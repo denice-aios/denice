@@ -11,14 +11,12 @@ namespace Denice.CrossPlatform.Linux.Hardware.Recording;
 /// </summary>
 internal sealed partial class GstMedia
 {
-    private static readonly System.Threading.Lock Gate = new();
-    private static string _baseDirectory = string.Empty;
-    private static bool _initialized;
-    private static bool _resolverInstalled;
+    private readonly System.Threading.Lock _gate = new();
+    private string _baseDirectory = string.Empty;
+    private bool _initialized;
 
-    /// <summary>Loads the packaged media libraries and discovers their plugins.</summary>
-    /// <param name="baseDirectory">The published directory supplied by the environment owner.</param>
-    private static void InitializeRuntime(string baseDirectory)
+    /// <inheritdoc />
+    public void Initialize(string baseDirectory)
     {
         ArgumentException.ThrowIfNullOrEmpty(baseDirectory);
         if (!baseDirectory.StartsWith('/'))
@@ -26,19 +24,17 @@ internal sealed partial class GstMedia
             throw new ArgumentException("The published Linux directory must be absolute.", nameof(baseDirectory));
         }
 
-        lock (Gate)
+        lock (_gate)
         {
             if (_initialized)
             {
                 return;
             }
 
+            // The import resolver is process-wide and set once: the one runtime owner installs it on its first
+            // initialization, and it serves that owner's packaged prefix.
             _baseDirectory = baseDirectory;
-            if (!_resolverInstalled)
-            {
-                NativeLibrary.SetDllImportResolver(typeof(GstMedia).Assembly, ResolveLibrary);
-                _resolverInstalled = true;
-            }
+            NativeLibrary.SetDllImportResolver(typeof(GstMedia).Assembly, ResolveLibrary);
 
             // The media prefix carries no subprocess scanner. Scan its plugins
             // inside this process, with the same relocated library closure.
@@ -84,12 +80,46 @@ internal sealed partial class GstMedia
         }
     }
 
+    // gst_init_check(int* argc, char*** argv, GError**): the three arguments and the argv cell live in unmanaged memory
+    // written with Marshal, so no unsafe code is needed; GStreamer copies what it keeps before returning.
+    private static int InitializeNative(out nint error)
+    {
+        string[] arguments = ["denice", "--gst-disable-registry-update", "--gst-disable-registry-fork"];
+        nint[] strings = new nint[arguments.Length];
+        nint argv = Marshal.AllocHGlobal(nint.Size * (arguments.Length + 1));
+        nint argvCell = Marshal.AllocHGlobal(nint.Size);
+        nint argc = Marshal.AllocHGlobal(sizeof(int));
+        try
+        {
+            for (int index = 0; index < arguments.Length; index++)
+            {
+                strings[index] = Marshal.StringToCoTaskMemUTF8(arguments[index]);
+                Marshal.WriteIntPtr(argv, index * nint.Size, strings[index]);
+            }
+
+            Marshal.WriteIntPtr(argv, arguments.Length * nint.Size, 0);
+            Marshal.WriteIntPtr(argvCell, argv);
+            Marshal.WriteInt32(argc, arguments.Length);
+            return GstInitialize(argc, argvCell, out error);
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(argc);
+            Marshal.FreeHGlobal(argvCell);
+            Marshal.FreeHGlobal(argv);
+            foreach (nint value in strings)
+            {
+                Marshal.FreeCoTaskMem(value);
+            }
+        }
+    }
+
     /// <summary>Creates an element only from its expected packaged plugin.</summary>
     /// <param name="factoryName">The exact selected element factory.</param>
     /// <param name="pluginFilename">The expected plugin basename in the packaged prefix.</param>
     /// <param name="instanceName">The pipeline instance name.</param>
     /// <returns>The owned floating element reference.</returns>
-    private static nint CreatePackagedElement(string factoryName, string pluginFilename, string instanceName)
+    private nint CreatePackagedElement(string factoryName, string pluginFilename, string instanceName)
     {
         ArgumentException.ThrowIfNullOrEmpty(factoryName);
         ArgumentException.ThrowIfNullOrEmpty(pluginFilename);
@@ -99,7 +129,7 @@ internal sealed partial class GstMedia
             throw new ArgumentException("The expected plugin must be a basename.", nameof(pluginFilename));
         }
 
-        lock (Gate)
+        lock (_gate)
         {
             if (!_initialized)
             {
@@ -138,7 +168,7 @@ internal sealed partial class GstMedia
         }
     }
 
-    private static void RequirePackagedPlugin(nint factory, string factoryName, string pluginFilename)
+    private void RequirePackagedPlugin(nint factory, string factoryName, string pluginFilename)
     {
         nint plugin = GstGetFeaturePlugin(factory);
         if (plugin == 0)
@@ -161,41 +191,7 @@ internal sealed partial class GstMedia
         }
     }
 
-    // gst_init_check(int* argc, char*** argv, GError**): the three arguments and the argv cell live in unmanaged memory
-    // written with Marshal, so no unsafe code is needed; GStreamer copies what it keeps before returning.
-    private static int InitializeNative(out nint error)
-    {
-        string[] arguments = ["denice", "--gst-disable-registry-update", "--gst-disable-registry-fork"];
-        nint[] strings = new nint[arguments.Length];
-        nint argv = Marshal.AllocHGlobal(nint.Size * (arguments.Length + 1));
-        nint argvCell = Marshal.AllocHGlobal(nint.Size);
-        nint argc = Marshal.AllocHGlobal(sizeof(int));
-        try
-        {
-            for (int index = 0; index < arguments.Length; index++)
-            {
-                strings[index] = Marshal.StringToCoTaskMemUTF8(arguments[index]);
-                Marshal.WriteIntPtr(argv, index * nint.Size, strings[index]);
-            }
-
-            Marshal.WriteIntPtr(argv, arguments.Length * nint.Size, 0);
-            Marshal.WriteIntPtr(argvCell, argv);
-            Marshal.WriteInt32(argc, arguments.Length);
-            return GstInitialize(argc, argvCell, out error);
-        }
-        finally
-        {
-            Marshal.FreeHGlobal(argc);
-            Marshal.FreeHGlobal(argvCell);
-            Marshal.FreeHGlobal(argv);
-            foreach (nint value in strings)
-            {
-                Marshal.FreeCoTaskMem(value);
-            }
-        }
-    }
-
-    private static nint ResolveLibrary(string name, Assembly assembly, DllImportSearchPath? searchPath)
+    private nint ResolveLibrary(string name, Assembly assembly, DllImportSearchPath? searchPath)
     {
         if (name is "libgstreamer-1.0.so.0" or "libgstapp-1.0.so.0" or "libgstvideo-1.0.so.0"
             or "libgstgl-1.0.so.0" or "libgstcuda-1.0.so.0" or "libglib-2.0.so.0" or "libgobject-2.0.so.0")

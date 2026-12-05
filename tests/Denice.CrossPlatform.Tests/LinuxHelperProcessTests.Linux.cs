@@ -2,6 +2,7 @@
 
 using System.Text;
 using Denice.Abstractions.Contracts;
+using Denice.Composition;
 using Denice.CrossPlatform.Linux.Helpers;
 using Denice.TestHelpers;
 using Xunit;
@@ -14,8 +15,9 @@ public sealed class LinuxHelperProcessTests
     [Fact]
     public async Task Start_PipesStandardInputToStandardOutputAndReportsTheExitCode()
     {
-        TimeProvider clock = SystemServicesBuilder.Real().Build().Clock;
-        using IHelperProcess cat = LinuxHelperProcess.Start("/bin/cat", []);
+        using TestLayer t = TestLookup.Begin(Unfaked.Production);
+        TimeProvider clock = ServiceLookup.Get<TimeProvider>();
+        using IHelperProcess cat = ServiceLookup.Get<HelperProcessMaker>()("/bin/cat", []);
         Assert.Null(cat.ExitCode);
         await cat.Input.WriteAsync(Encoding.ASCII.GetBytes("pcm and words\n"));
         await cat.Input.FlushAsync();
@@ -29,8 +31,9 @@ public sealed class LinuxHelperProcessTests
     [Fact]
     public async Task Kill_EndsTheHelperAndDisposeIsSafeAfterwards()
     {
-        TimeProvider clock = SystemServicesBuilder.Real().Build().Clock;
-        IHelperProcess cat = LinuxHelperProcess.Start("/bin/cat", []);
+        using TestLayer t = TestLookup.Begin(Unfaked.Production);
+        TimeProvider clock = ServiceLookup.Get<TimeProvider>();
+        IHelperProcess cat = ServiceLookup.Get<HelperProcessMaker>()("/bin/cat", []);
         cat.Kill();
         Assert.NotNull(await ExitAsync(cat, clock));
         cat.Kill();
@@ -38,11 +41,13 @@ public sealed class LinuxHelperProcessTests
     }
 
     [Fact]
-    public void Create_ForAnInstallation_RefusesEveryHelperThatIsNotInstalled()
+    public void Start_ForAnInstallation_RefusesEveryHelperThatIsNotInstalled()
     {
-        ISystemServices services = SystemServicesBuilder.Real().Build();
-        string installation = services.FileSystem.GetDirectoryWriter().CreateTempSubdirectory("installation-");
-        IPlatformHelperProcesses helpers = LinuxHelperProcesses.Create(installation, services.FileSystem);
+        using TestLayer t = TestLookup.Begin(Unfaked.Production);
+        string installation = ServiceLookup.Get<IDirectoryWriter>().CreateTempSubdirectory("installation-");
+        IEnvironment real = ServiceLookup.Get<IEnvironment>();
+        t.Use(FakeEnvironment.Create(real.GetHomeDirectory(), baseDirectory: installation));
+        IPlatformHelperProcesses helpers = ServiceLookup.Get<IPlatformHelperProcesses>();
         FileNotFoundException missing = Assert.Throws<FileNotFoundException>(() => helpers.Start("denice-speech", []));
         Assert.Equal(Path.Combine(installation, LinuxHelperProcesses.DirectoryName, "denice-speech"), missing.FileName);
         _ = Assert.Throws<ArgumentException>(() => helpers.Start("cat", []));

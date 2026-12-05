@@ -1,6 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System.Globalization;
+using Denice.Composition;
 using SkiaSharp;
 
 namespace Denice.Desktop.Browser;
@@ -22,7 +23,7 @@ internal sealed class BrowserState
     private bool _popupVisible;
 
     /// <summary>Gets or sets the live browser, or null before CEF created it and after it closed.</summary>
-    internal IBrowserView? Browser { get; set; }
+    internal BrowserHandle? Browser { get; set; }
 
     /// <summary>Gets or sets a value indicating whether close was requested; frames are no longer forwarded after it.</summary>
     internal bool Closing { get; set; }
@@ -159,12 +160,16 @@ internal sealed class BrowserState
 
     /// <summary>CEF created a browser: it is the live one.</summary>
     /// <param name="browser">The created browser.</param>
-    internal void OnAfterCreated(IBrowserView browser) => Browser = browser;
+    internal void OnAfterCreated(BrowserHandle browser) => Browser = browser;
 
     /// <summary>CEF is about to close the browser: it is released and the browser is closed.</summary>
     internal void OnBeforeClose()
     {
-        Browser?.Dispose();
+        if (Browser is { } closed)
+        {
+            ServiceLookup.Get<IBrowserView>().Release(closed);
+        }
+
         Browser = null;
     }
 

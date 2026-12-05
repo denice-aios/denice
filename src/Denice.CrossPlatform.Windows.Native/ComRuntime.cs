@@ -8,8 +8,9 @@ namespace Denice.CrossPlatform.Windows.Native;
 /// <summary>
 /// The owned <see cref="IComRuntime"/> adapter: the single owner of <c>ole32</c> and <c>combase</c> in the native owner
 /// table. Its <c>LibraryImport</c> declarations are its own private members, and its unsafe code (vtable calls, borrowed
-/// memory, the addresses of its activation replacements) stays inside it. It is <c>internal</c> with a <c>private</c>
-/// constructor and handed out only as its interface.
+/// memory, the addresses of its activation replacements) stays inside it. It is made only in this assembly's
+/// <see cref="Registration.Register"/> and handed out only as its interface. Its activation targets are native callback
+/// slots: each is read only inside the <c>[UnmanagedCallersOnly]</c> replacement that libcef.dll calls.
 /// </summary>
 internal sealed unsafe partial class ComRuntime : IComRuntime
 {
@@ -27,13 +28,10 @@ internal sealed unsafe partial class ComRuntime : IComRuntime
     private static IComActivationProbe? activationProbe;
     private static nint realActivateAudioInterface;
 
-    // Private constructor (Wall 1): only this class constructs it.
-    private ComRuntime()
+    /// <summary>Initializes a new instance of the <see cref="ComRuntime"/> class.</summary>
+    internal ComRuntime()
     {
     }
-
-    /// <summary>Gets the COM runtime owner, as its interface.</summary>
-    internal static IComRuntime Shared { get; } = new ComRuntime();
 
     /// <inheritdoc />
     public int InitializeMultithreaded() => CoInitializeEx(0, Multithreaded);
@@ -172,27 +170,29 @@ internal sealed unsafe partial class ComRuntime : IComRuntime
     /// libcef.dll's <c>CoCreateInstance</c>, translated for the activation target: the target creates the object, and the
     /// replacement writes it through the caller's out pointer.
     /// </summary>
+    /// <param name="target">The activation target, from the replacement's slot.</param>
     /// <param name="clsid">The class.</param>
     /// <param name="outer">The aggregating object.</param>
     /// <param name="context">The CLSCTX.</param>
     /// <param name="iid">The interface.</param>
     /// <param name="instance">The caller's out pointer.</param>
     /// <returns>The HRESULT.</returns>
-    internal static int CreateInstanceCall(nint clsid, nint outer, uint context, nint iid, nint instance)
+    internal static int CreateInstanceCall(IComActivationTarget target, nint clsid, nint outer, uint context, nint iid, nint instance)
     {
+        ArgumentNullException.ThrowIfNull(target);
         if (clsid == 0 || iid == 0 || instance == 0)
         {
             return InvalidPointer;
         }
 
-        int status = Volatile.Read(ref activation)!.CreateInstance(*(Guid*)clsid, outer, context, *(Guid*)iid, out nint created);
+        int status = target.CreateInstance(*(Guid*)clsid, outer, context, *(Guid*)iid, out nint created);
         *(nint*)instance = created;
         return status;
     }
 
     [UnmanagedCallersOnly]
     private static int CreateInstanceReplacement(nint clsid, nint outer, uint context, nint iid, nint instance) =>
-        CreateInstanceCall(clsid, outer, context, iid, instance);
+        CreateInstanceCall(Volatile.Read(ref activation)!, clsid, outer, context, iid, instance);
 
     [UnmanagedCallersOnly]
     private static int GetClassObjectReplacement(nint clsid, uint context, nint server, nint iid, nint instance)

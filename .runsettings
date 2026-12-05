@@ -4,7 +4,8 @@
   `dotnet test` at this file through RunSettingsFilePath, so coverage is collected on every run with no extra
   flags. coverlet.collector writes one cobertura report per test project; CI merges them and gates the aggregate
   and each per-OS implementation at 75% (decisions threshold-75-hard-gate, covered-assemblies). The shared POSIX
-  implementation (Denice.CrossPlatform.Posix) is gated at 75% on the four macOS and Linux targets.
+  implementation (Denice.CrossPlatform.Posix) is gated at 75% on the four macOS and Linux targets. The central service
+  lookup (Denice.Composition) is gated at 75% on its own on every target.
 
   The counted set is exactly the product assemblies (Include). Denice Runtime builds as `Denice.Runtime.dll`, so its
   assembly name is `Denice.Runtime`. Denice.Analyzers and every *.Tests assembly are excluded, so they are absent from
@@ -22,7 +23,7 @@
       <DataCollector friendlyName="XPlat Code Coverage">
         <Configuration>
           <Format>cobertura</Format>
-          <Include>[Denice.Engine]*,[Denice.Runtime]*,[Denice.Updates]*,[Denice.CrossPlatform]*,[Denice.Boundaries]*,[Denice.Desktop]*,[Denice.CrossPlatform.MacOS]*,[Denice.CrossPlatform.MacOS.Hardware]*,[Denice.CrossPlatform.MacOS.Native]*,[Denice.CrossPlatform.Linux]*,[Denice.CrossPlatform.Linux.Hardware]*,[Denice.CrossPlatform.Windows]*,[Denice.CrossPlatform.Windows.Hardware]*,[Denice.CrossPlatform.Windows.Native]*,[Denice.CrossPlatform.Linux.Native]*,[Denice.CrossPlatform.Posix]*,[Denice.Yaml]*,[Denice.Scripting]*</Include>
+          <Include>[Denice.Engine]*,[Denice.Runtime]*,[Denice.Updates]*,[Denice.CrossPlatform]*,[Denice.Boundaries]*,[Denice.Desktop]*,[Denice.CrossPlatform.MacOS]*,[Denice.CrossPlatform.MacOS.Hardware]*,[Denice.CrossPlatform.MacOS.Native]*,[Denice.CrossPlatform.Linux]*,[Denice.CrossPlatform.Linux.Hardware]*,[Denice.CrossPlatform.Windows]*,[Denice.CrossPlatform.Windows.Hardware]*,[Denice.CrossPlatform.Windows.Native]*,[Denice.CrossPlatform.Linux.Native]*,[Denice.CrossPlatform.Posix]*,[Denice.Yaml]*,[Denice.Scripting]*,[Denice.Composition]*</Include>
           <Exclude>[Denice.Analyzers]*,[*.Tests]*</Exclude>
           <SkipAutoProps>true</SkipAutoProps>
           <UseSourceLink>false</UseSourceLink>

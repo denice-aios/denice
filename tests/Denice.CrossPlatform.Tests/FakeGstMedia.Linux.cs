@@ -71,6 +71,9 @@ internal sealed class FakeGstMedia : IGstMedia
     internal bool MessagesOnlyWhenWaiting { get; set; }
 
     /// <inheritdoc />
+    public void Initialize(string baseDirectory) => Calls.Add(nameof(Initialize));
+
+    /// <inheritdoc />
     public nint NewPipeline(string name) => Element("pipeline:" + name);
 
     /// <inheritdoc />
@@ -151,7 +154,7 @@ internal sealed class FakeGstMedia : IGstMedia
     public ulong QueuedBuffers(nint source) => string.Equals(Name(source), "compositor-input", StringComparison.Ordinal) ? QueuedVideoBuffers : 0;
 
     /// <inheritdoc />
-    public int PushCudaFrame(nint source, ICudaFrame frame, ICudaDriver cuda, ulong timestamp, ulong duration)
+    public int PushCudaFrame(nint source, CudaFrame frame, ICudaDriver cuda, ulong timestamp, ulong duration)
     {
         if (FrameBufferFails)
         {
@@ -250,5 +253,5 @@ internal sealed class FakeGstMedia : IGstMedia
     /// <param name="Frame">The device frame.</param>
     /// <param name="Timestamp">The presentation time in nanoseconds.</param>
     /// <param name="Duration">The duration in nanoseconds.</param>
-    internal sealed record PushedFrame(ICudaFrame Frame, ulong Timestamp, ulong Duration);
+    internal sealed record PushedFrame(CudaFrame Frame, ulong Timestamp, ulong Duration);
 }

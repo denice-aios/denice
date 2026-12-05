@@ -2,6 +2,7 @@
 
 using System.Collections.Generic;
 using System.Linq;
+using Denice.Composition;
 using Denice.Scripting.Actions;
 using Denice.Scripting.Values;
 
@@ -15,25 +16,19 @@ namespace Denice.Scripting.Script;
 internal sealed class ScriptMeaning
 {
     private readonly ActionCatalogue _actions;
-    private readonly IScriptFacts _facts;
     private readonly Dictionary<CallStep, BoundCall> _calls = new(ReferenceEqualityComparer.Instance);
     private readonly HashSet<string> _variables = new(System.StringComparer.Ordinal);
 
-    private ScriptMeaning(ActionCatalogue actions, IScriptFacts facts)
-    {
-        _actions = actions;
-        _facts = facts;
-    }
+    private ScriptMeaning(ActionCatalogue actions) => _actions = actions;
 
     /// <summary>Checks a script's meaning.</summary>
     /// <param name="script">The script, past gate 2.</param>
     /// <param name="actions">The closed action list.</param>
-    /// <param name="facts">The facts a script may read.</param>
     /// <returns>Each call, bound to its action and values.</returns>
     /// <exception cref="ScriptException">Something in the script means nothing here; the message names the line.</exception>
-    internal static IReadOnlyDictionary<CallStep, BoundCall> Check(ScriptDocument script, ActionCatalogue actions, IScriptFacts facts)
+    internal static IReadOnlyDictionary<CallStep, BoundCall> Check(ScriptDocument script, ActionCatalogue actions)
     {
-        var meaning = new ScriptMeaning(actions, facts);
+        var meaning = new ScriptMeaning(actions);
         meaning.Steps(script.Run);
         return meaning._calls;
     }
@@ -100,7 +95,7 @@ internal sealed class ScriptMeaning
     {
         switch (value)
         {
-            case FactExpression fact when !_facts.Knows(fact.Name):
+            case FactExpression fact when !ServiceLookup.Get<IScriptFacts>().Knows(fact.Name):
                 throw Meaning(fact.Line, $"{fact.Name} is not a fact.");
             case VarExpression variable when !_variables.Contains(variable.Name):
                 throw Meaning(variable.Line, $"{variable.Name} is not a variable here; only for-each makes one.");

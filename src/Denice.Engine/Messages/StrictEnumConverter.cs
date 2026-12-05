@@ -26,6 +26,14 @@ public sealed class StrictEnumConverter<TEnum> : JsonConverter<TEnum>, IStrictEn
 
     private static readonly FrozenDictionary<string, TEnum> MemberOf = WireNames.Zip(Members).ToFrozenDictionary(pair => pair.First, pair => pair.Second, StringComparer.Ordinal);
 
+    /// <summary>
+    /// Initializes a new instance of the <see cref="StrictEnumConverter{TEnum}"/> class. Only the channel's JSON context
+    /// makes it, from its converter list.
+    /// </summary>
+    internal StrictEnumConverter()
+    {
+    }
+
     /// <inheritdoc/>
     public IReadOnlyList<string> Names => WireNames;
 

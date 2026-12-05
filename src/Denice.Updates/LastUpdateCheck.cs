@@ -4,6 +4,7 @@ using System;
 using System.Globalization;
 using System.IO;
 using Denice.Abstractions.Contracts;
+using Denice.Composition;
 
 namespace Denice.Updates;
 
@@ -18,16 +19,11 @@ internal sealed class LastUpdateCheck
     /// <summary>The file's name inside the per-user Denice data folder.</summary>
     internal const string FileName = "last-update-check.txt";
 
-    private readonly ISystemServices _services;
-
     /// <summary>Initializes a new instance of the <see cref="LastUpdateCheck"/> class for this user on this OS.</summary>
-    /// <param name="services">The owned services the folder and every file operation come from.</param>
     /// <exception cref="InvalidOperationException">The per-user Denice data folder cannot be resolved.</exception>
-    internal LastUpdateCheck(ISystemServices services)
+    internal LastUpdateCheck()
     {
-        ArgumentNullException.ThrowIfNull(services);
-        _services = services;
-        FilePath = Path.Combine(SettingsFile.ResolveFolder(services), FileName);
+        FilePath = Path.Combine(SettingsFile.ResolveFolder(), FileName);
     }
 
     /// <summary>Gets the file's absolute path.</summary>
@@ -37,7 +33,7 @@ internal sealed class LastUpdateCheck
     /// <returns>The time, or <see langword="null"/> when no check has completed or the file cannot be read as one.</returns>
     internal DateTimeOffset? Read()
     {
-        IFileReader reader = _services.FileSystem.GetFileReader();
+        IFileReader reader = ServiceLookup.Get<IFileReader>();
         return reader.Exists(FilePath)
             && DateTimeOffset.TryParseExact(
                 reader.ReadAllText(FilePath).Trim(), "O", CultureInfo.InvariantCulture, DateTimeStyles.None, out DateTimeOffset when)
@@ -46,7 +42,7 @@ internal sealed class LastUpdateCheck
     }
 
     /// <summary>Records that a check completed at <paramref name="when"/>.</summary>
-    /// <param name="when">The time the check completed, from the injected clock.</param>
+    /// <param name="when">The time the check completed, from the lookup's clock.</param>
     internal void Record(DateTimeOffset when) =>
-        new AtomicTextFile(_services).Write(FilePath, when.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture) + "\n");
+        AtomicTextFile.Write(FilePath, when.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture) + "\n");
 }

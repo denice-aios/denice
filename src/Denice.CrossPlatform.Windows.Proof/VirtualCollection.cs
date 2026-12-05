@@ -6,9 +6,8 @@ using Denice.CrossPlatform.Windows.Browser;
 namespace Denice.CrossPlatform.Windows.Proof;
 
 /// <summary>The render enumeration on a host with no render endpoint: the one virtual endpoint.</summary>
-/// <param name="owner">The enumerator that creates the virtual endpoint.</param>
 [GeneratedComClass]
-internal sealed partial class VirtualCollection(VirtualEndpointEnumerator owner) : IMMDeviceCollection
+internal sealed partial class VirtualCollection : IMMDeviceCollection
 {
     // E_INVALIDARG.
     private const int InvalidArgument = unchecked((int)0x80070057);
@@ -23,7 +22,7 @@ internal sealed partial class VirtualCollection(VirtualEndpointEnumerator owner)
     /// <inheritdoc />
     public int Item(uint index, out nint device)
     {
-        device = index == 0 ? owner.Virtual() : 0;
+        device = index == 0 ? VirtualEndpointEnumerator.Virtual() : 0;
         return index == 0 ? ComNative.Ok : InvalidArgument;
     }
 }

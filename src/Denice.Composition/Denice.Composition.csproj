@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- The one central service lookup (DI design A.1): ServiceLookup, Registrar, Resolver, the layer the registrations live
+       in and the startup check. It uses the BCL only and references no Denice assembly, so every Denice assembly that
+       registers something, including each *.Native, can reference it. Every object is built by a factory the compiler
+       can see: no reflection, no Activator, no assembly scanning. IsAotCompatible turns on the trim and native-AOT
+       analyzers for this assembly, and warnings-as-errors makes any reflection creeping in fail the build (A.7). -->
+  <PropertyGroup>
+    <RootNamespace>Denice.Composition</RootNamespace>
+    <AssemblyName>Denice.Composition</AssemblyName>
+    <IsAotCompatible>true</IsAotCompatible>
+  </PropertyGroup>
+
+  <!-- The layer, the resolution and the lookup instance behind ServiceLookup are internal. The unit tests drive them directly
+       (a fresh lookup per test, and child layers to prove the caching rule the test layers rely on). Denice.TestHelpers
+       holds the test calls (Testing.Begin, t.Shared, t.Wrap; Tim, part A: "Use TestHelpers"), which start production for
+       a test process and put a test layer on top of it through these internals; DN0018 keeps TestHelpers out of the app.
+       Keyless in source; the signing target injects the public key on a signed build. -->
+  <ItemGroup>
+    <InternalsVisibleTo Include="Denice.Tests" />
+    <InternalsVisibleTo Include="Denice.TestHelpers" />
+  </ItemGroup>
+
+</Project>

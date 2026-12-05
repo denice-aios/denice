@@ -1,7 +1,9 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System.Text;
+using Denice.Composition;
 using Denice.Engine;
+using Denice.TestHelpers;
 using FluentAssertions;
 using Microsoft.Extensions.Time.Testing;
 using Xunit;
@@ -14,7 +16,8 @@ public sealed class ApplicationServerTests
     [Fact]
     public async Task AStartedServerAnswersItsHealthCheckUntilDisposed()
     {
-        IRunningApplication server = await new ApplicationServer.Host(new FakeTimeProvider()).StartAsync(new ApplicationEndpoints(), CancellationToken.None);
+        using TestLayer t = TestLookup.Begin(Unfaked.Production).Use<TimeProvider>(new FakeTimeProvider());
+        IRunningApplication server = await ServiceLookup.Get<IApplicationHost>().StartAsync(new ApplicationEndpoints(), CancellationToken.None);
         Uri address = server.Address;
         try
         {
@@ -33,9 +36,10 @@ public sealed class ApplicationServerTests
     [Fact]
     public async Task AStartCancelledBeforeItBeginsThrows()
     {
+        using TestLayer t = TestLookup.Begin(Unfaked.Production).Use<TimeProvider>(new FakeTimeProvider());
         using var cancelled = new CancellationTokenSource();
         await cancelled.CancelAsync();
-        Func<Task> start = () => new ApplicationServer.Host(new FakeTimeProvider()).StartAsync(new ApplicationEndpoints(), cancelled.Token);
+        Func<Task> start = () => ServiceLookup.Get<IApplicationHost>().StartAsync(new ApplicationEndpoints(), cancelled.Token);
         await start.Should().ThrowAsync<OperationCanceledException>();
     }
 
@@ -67,7 +71,8 @@ public sealed class ApplicationServerTests
     [Fact]
     public async Task TheApplicationPageIsTheScreenAndEveryScreenFileIsServedWithItsType()
     {
-        IRunningApplication server = await new ApplicationServer.Host(new FakeTimeProvider()).StartAsync(new ApplicationEndpoints(), CancellationToken.None);
+        using TestLayer t = TestLookup.Begin(Unfaked.Production).Use<TimeProvider>(new FakeTimeProvider());
+        IRunningApplication server = await ServiceLookup.Get<IApplicationHost>().StartAsync(new ApplicationEndpoints(), CancellationToken.None);
         try
         {
             using var client = new HttpClient { BaseAddress = server.Address };

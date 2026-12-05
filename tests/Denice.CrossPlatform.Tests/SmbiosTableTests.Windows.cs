@@ -1,6 +1,8 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System.Text;
+using Denice.Abstractions.Contracts;
+using Denice.Composition;
 using Denice.CrossPlatform.Windows;
 using Denice.TestHelpers;
 using FluentAssertions;
@@ -16,8 +18,11 @@ public sealed class SmbiosTableTests
 {
     // Not hardware: every Windows machine, a hosted runner's virtual machine included, publishes its SMBIOS table.
     [Fact]
-    public void ThePlatformReportsTheMachineModelFromTheFirmwareTable() =>
-        SystemServicesBuilder.Real().Build().Platform.System.GetMachineModel().Should().NotBeNullOrWhiteSpace();
+    public void ThePlatformReportsTheMachineModelFromTheFirmwareTable()
+    {
+        using TestLayer t = TestLookup.Begin(Unfaked.Production);
+        ServiceLookup.Get<IPlatformSystem>().GetMachineModel().Should().NotBeNullOrWhiteSpace();
+    }
 
     [Fact]
     public void TheProductNameIsTheSystemInformationStringItNames()

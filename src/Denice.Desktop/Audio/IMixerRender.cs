@@ -8,7 +8,7 @@ namespace Denice.Desktop.Audio;
 internal interface IMixerRender
 {
     /// <summary>Gets the run's audio recorder, which the output's own native callback reports its failures through.</summary>
-    ICallbackFailures Failures { get; }
+    CallbackFailures Failures { get; }
 
     /// <summary>Fills one cycle.</summary>
     /// <param name="left">The left channel to fill.</param>

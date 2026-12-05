@@ -10,15 +10,15 @@ namespace Denice.Desktop.Browser;
 /// </summary>
 internal sealed class NoPageSpeech : IPageSpeech
 {
-    private NoPageSpeech()
+    /// <summary>
+    /// Initializes a new instance of the <see cref="NoPageSpeech"/> class. Made only in the assembly's Register method.
+    /// </summary>
+    internal NoPageSpeech()
     {
     }
 
     /// <inheritdoc />
     public string? ExtensionDirectory => null;
-
-    /// <summary>Gets the shared instance.</summary>
-    internal static IPageSpeech Instance { get; } = new NoPageSpeech();
 
     /// <inheritdoc />
     public void Start(IApplicationSession application, TimeProvider clock)

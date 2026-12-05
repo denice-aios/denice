@@ -13,10 +13,7 @@ namespace Denice.Analyzers.Tests;
 
 /// <summary>
 /// C# source snippets held in one place so a byte-identical fixture is not spelled twice: most are shared verbatim by
-/// more than one analyzer test class, and the three container-implementer member blocks
-/// (<see cref="SystemServicesContainerMembers"/>, <see cref="FileSystemContainerMembers"/>,
-/// <see cref="PlatformServicesContainerMembers"/>) hold the accessors an DN0022 container implementer must supply,
-/// so each set is spelled once rather than once per implementer. <see cref="LinkTargetSource"/> is read by both the DN0011 owner
+/// more than one analyzer test class. <see cref="LinkTargetSource"/> is read by both the DN0011 owner
 /// test (which proves the rule DOES claim the <c>*Info</c> member read now that the wrappers own <c>*Info</c>
 /// wholesale) and the DN0101 OS-divergent test (which proves it does NOT — that member moved to DN0011) — the same
 /// source, exercised by the two rules on the two sides of the partition it moved across.
@@ -43,27 +40,26 @@ internal static class SharedAnalyzerSources
 {
     /// <summary>
     /// The fake <c>Denice.Engine</c> assembly the access rules are exercised against, spelled once and referenced
-    /// by every test class that needs the relocated container to come from a REAL second assembly: DN0041
-    /// (<c>EngineInternalsOneDoorAnalyzerTests</c>), which reaches it from the <c>denice</c> and
-    /// <c>Denice.TestHelpers</c> compilations, and DN0017's post-relocation regression
-    /// (<c>GuardedConstructionAnalyzerTests</c>), which reaches it from an <c>Denice.Tests</c> compilation.
+    /// by every test class that needs Engine's registration type to come from a REAL second assembly: DN0041
+    /// (<c>EngineInternalsOneDoorAnalyzerTests</c>), which reaches it from the <c>Denice.Runtime</c> and
+    /// <c>Denice.TestHelpers</c> compilations.
     /// <para>
-    /// Every type and member the rules govern is <c>internal</c>, and the three <c>InternalsVisibleTo</c> grants
-    /// mirror the ones the relocation gives Engine, so a fixture that reaches one of them COMPILES: the assertion then
-    /// turns on the analyzer rather than on a CS0122 inaccessibility error that would read exactly like a clean accept.
-    /// <c>Create()</c> hands back the PUBLIC <c>ISystemServices</c> contract, as the real factory does, so accepting the
-    /// approved call does not drag an internal Engine type into the caller through the return value. A same-named
-    /// decoy container sits in the wrong namespace so a test can prove the privileged caller identity is the
+    /// Every type and member the rule governs is <c>internal</c>, and the three <c>InternalsVisibleTo</c> grants
+    /// mirror the ones Engine gives, so a fixture that reaches one of them COMPILES: the assertion then turns on the
+    /// analyzer rather than on a CS0122 inaccessibility error that would read exactly like a clean accept.
+    /// <c>Register</c> takes the PUBLIC lookup <c>Registrar</c>, as the real method does, so calling the approved
+    /// method does not drag an internal Engine type into the caller through its parameter. A same-named decoy
+    /// <c>Registration</c> sits in the wrong namespace so a test can prove the privileged identity is the
     /// namespace-plus-assembly-plus-name conjunction, not the bare name.
     /// </para>
     /// <para>
-    /// The container here is UNSEALED with a <c>protected</c> constructor, which is the fake's one deliberate
-    /// divergence from the production container (<c>internal sealed</c>, private constructor — and it stays that way).
-    /// The rule has to be proved against the container named in a BASE LIST, and a fixture that cannot compile proves
-    /// nothing: every fixture in this file compiles under the runner's default empty compiler-error expectation, so a
-    /// reported diagnostic is the analyzer's judgement and not a by-product of broken code. Nothing else moves — the
-    /// namespace, assembly, name, <c>internal</c> visibility and <c>ISystemServices</c> base list are the governed
-    /// identity, and each is preserved exactly.
+    /// The <c>Registration</c> here is an UNSEALED, non-static class with a <c>protected</c> constructor, which is the
+    /// fake's one deliberate divergence from the production type (<c>internal static</c> — and it stays that way).
+    /// The rule has to be proved against the type named in a BASE LIST and as a field, parameter or local type, and a
+    /// fixture that cannot compile proves nothing: every fixture in this file compiles under the runner's default empty
+    /// compiler-error expectation, so a reported diagnostic is the analyzer's judgement and not a by-product of broken
+    /// code. Nothing else moves — the namespace, assembly, name, <c>internal</c> visibility and the static
+    /// <c>Register</c> method are the governed identity, and each is preserved exactly.
     /// </para>
     /// </summary>
     internal const string EngineAssemblySource = $$"""
@@ -73,20 +69,14 @@ internal static class SharedAnalyzerSources
         [assembly: InternalsVisibleTo("Denice.TestHelpers")]
         [assembly: InternalsVisibleTo("Denice.Tests")]
 
-        namespace Denice.Abstractions.Contracts
-        {
-            public interface ISystemServices { }
-        }
-
+        {{ServiceRuleSources.Lookup}}
         namespace Denice.Engine
         {
-            using Denice.Abstractions.Contracts;
-
-            internal class SystemServices : ISystemServices
+            internal class Registration
             {
-                protected SystemServices() { }
+                protected Registration() { }
 
-                internal static ISystemServices Create() => new SystemServices();
+                internal static void Register{{RegisterParameters}} { }
 
                 internal static object Other() => null!;
 
@@ -114,12 +104,19 @@ internal static class SharedAnalyzerSources
 
         namespace {{WrongContainerNamespace}}
         {
-            internal static class SystemServices
+            internal static class Registration
             {
-                internal static object Create() => null!;
+                internal static void Register{{RegisterParameters}} { }
             }
         }
         """;
+
+    /// <summary>
+    /// The parameter list of every registration method a fixture declares — the lookup's <c>Registrar</c>, named
+    /// <c>r</c> as the real methods name it, so a door call written as <c>Register(r)</c> compiles at each site. Spelled
+    /// once here for the fake Engine assembly and every Engine shell below.
+    /// </summary>
+    internal const string RegisterParameters = "(Denice.Composition.Registrar r)";
 
     /// <summary>
     /// The assembly name <see cref="EngineAssemblySource"/> is compiled into — the real
@@ -136,11 +133,11 @@ internal static class SharedAnalyzerSources
     internal const string EngineUsing = "using " + EngineAssemblyName + ";";
 
     /// <summary>
-    /// The namespace a <c>SystemServices</c> container is declared in when a fixture needs the privileged CALLER's
+    /// The namespace a <c>Registration</c> type is declared in when a fixture needs the privileged CALLER's
     /// namespace to be the wrong one. It is a child of the real namespace, the nearest miss there is, so a caller test
     /// that matched on a prefix rather than on the whole name would wrongly accept it. <see cref="EngineAssemblySource"/>
-    /// interpolates this same constant into its decoy container's <c>namespace</c> declaration, so the wrong-namespace
-    /// container reads the same wherever a test declares one and changing it here moves every declaration and every
+    /// interpolates this same constant into its decoy's <c>namespace</c> declaration, so the wrong-namespace
+    /// registration type reads the same wherever a test declares one and changing it here moves every declaration and every
     /// expected message together.
     /// </summary>
     internal const string WrongContainerNamespace = EngineAssemblyName + ".Decoy";
@@ -174,90 +171,30 @@ internal static class SharedAnalyzerSources
         """;
 
     /// <summary>
-    /// The one <c>ISystemServices</c> container fixture the derived owner set
-    /// (derive-service-set-from-isystemservices) walks: <c>IFileReader</c> is the leaf service accessor and
-    /// <c>ISystemServices</c> is the container that exposes it. Prepended to the per-test sources in the DN0024, DN0025,
-    /// and DN0031 test classes so the derivation walk sees a non-empty service set — an empty container would derive an
-    /// empty set — held here so this byte-identical fixture is not spelled once per class.
+    /// The owned boundary interface the DN0025 tests implement: <c>IFileReader</c>, one of the owner interfaces the
+    /// rule guards (<c>OwnedPrimitives.OwnerInterfaces</c>), in its real namespace. Prepended to the per-test sources in
+    /// the DN0025 test class so this byte-identical fixture is not spelled once per test.
     /// </summary>
     internal const string AbstractionsPrefix = """
         namespace Denice.Abstractions.Contracts
         {
             public interface IFileReader { }
-            public interface ISystemServices { IFileReader FileReader { get; } }
-        }
-        """;
-
-    /// <summary>
-    /// A synthetic <c>ISystemServices</c> mirroring the REAL shipped container, shared byte-identical by the derivation
-    /// tests (<c>DerivedBoundaryServicesTests</c>, which drives the internal walk) and the DN0034 whole-tree preventive
-    /// test (<c>SystemServicesMemberMustBeServiceAccessorAnalyzerTests.WellFormedRealShape_IsNotReported</c>), so this
-    /// ~36-line fixture is spelled exactly once. The <c>IFileSystem</c> sub-container's no-arg accessors expose the four
-    /// filesystem services and its parameterized factories return <c>IFileInfo</c>/<c>IDirectoryInfo</c>; the
-    /// <c>IPlatformServices</c> sub-container nests <c>IPlatformFileSystem</c>; the root adds environment, guids,
-    /// console, signatures, build-info, the platform sub-container, and the <c>TimeProvider</c> clock. The four
-    /// filesystem services are reached THROUGH <c>IFileSystem</c>'s accessors, not as direct container properties;
-    /// <c>IFileInfo</c>/<c>IDirectoryInfo</c> exist only as the parameterized-factory returns, so they are reachable but
-    /// NOT accessors. <c>IPlatformFileSystem</c> is a leaf whose non-service members (<c>char DirectorySeparator</c>, the
-    /// separator pass-through, and <c>NeedsExecutableFlag()</c>) are not guarded, so folding the separator member in
-    /// changes neither the derived leaf set nor the container set: it is still the ten leaves and the three containers.
-    /// </summary>
-    internal const string RealShapeContainer = """
-        namespace Denice.Abstractions.Contracts
-        {
-            public interface IFileReader { }
-            public interface IDirectoryEnumerator { }
-            public interface IFileWriter { }
-            public interface IDirectoryWriter { }
-            public interface IEnvironment { }
-            public interface IGuidFactory { }
-            public interface IConsole { }
-            public interface IBuildInfo { }
-            public interface IFileInfo { }
-            public interface IDirectoryInfo { }
-            public interface IFileSystem
-            {
-                IFileInfo GetFileInfo(string path);
-                IDirectoryInfo GetDirectoryInfo(string path);
-                IFileReader GetFileReader();
-                IDirectoryEnumerator GetDirectoryReader();
-                IFileWriter GetFileWriter();
-                IDirectoryWriter GetDirectoryWriter();
-            }
-            public interface IPlatformFileSystem
-            {
-                char DirectorySeparator { get; }
-                bool NeedsExecutableFlag();
-            }
-            public interface IPlatformServices
-            {
-                IPlatformFileSystem FileSystem { get; }
-            }
-            public interface ISystemServices
-            {
-                IFileSystem FileSystem { get; }
-                IEnvironment Environment { get; }
-                IGuidFactory Guids { get; }
-                IConsole Console { get; }
-                IPlatformServices Platform { get; }
-                IBuildInfo BuildInfo { get; }
-                System.TimeProvider Clock { get; }
-            }
         }
         """;
 
     /// <summary>
     /// The <c>Denice.TestHelpers</c> overlay stand-in — the copy-on-write store <c>InMemoryFileSystemStore</c> and
-    /// the overlay factory <c>SystemServicesBuilder.NewOverlay</c> — shared byte-identical by the two seed-site rule
+    /// the overlay factory <c>FileSystemOverlay.NewOverlay</c> — shared byte-identical by the two seed-site rule
     /// test classes (<c>NoLiteralFakeRootAnalyzerTests</c> for DN0035 and <c>NoLiteralCaseModeSeedAnalyzerTests</c> for
     /// DN0036), so this fixture is spelled exactly once instead of hand-copied into each preamble. <c>NewOverlay</c>
     /// forwards its own <c>tempRoot</c>/<c>caseSensitive</c> parameters to the store constructor, exactly as the real
-    /// builder does, so the fixture's own construction seeds from parameters (never a literal) and adds no diagnostic;
+    /// overlay does, so the fixture's own construction seeds from parameters (never a literal) and adds no diagnostic;
     /// the store carries the identity the analyzers pin on when the consuming compilation is named
     /// <c>Denice.TestHelpers</c> (<c>WellKnownType.IsInAssembly</c>). The deliberate post-construction switches
-    /// <c>SetCaseSensitive</c> (on the store) and <c>SimulateCaseSensitivity</c> (on the builder) are the entry points
+    /// <c>SetCaseSensitive</c> (on the store) and <c>SimulateCaseSensitivity</c> (on the overlay) are the entry points
     /// DN0036 must leave alone; the DN0035 preamble prepends this fixture with its own <c>FakeEnvironment</c> stand-in,
-    /// the extra seed site only DN0035 reads.
+    /// the extra seed site only DN0035 reads. The real <c>NewOverlay</c> is private; the stand-in's is public only so a
+    /// consumer body can write the call the rules read, which they match by identity, not by accessibility.
     /// </summary>
     internal const string OverlaySeedHelpers = """
         namespace Denice.TestHelpers
@@ -268,7 +205,7 @@ internal static class SharedAnalyzerSources
                 public void SetCaseSensitive(bool caseSensitive) { }
             }
 
-            public sealed class SystemServicesBuilder
+            public sealed class FileSystemOverlay
             {
                 public static InMemoryFileSystemStore NewOverlay(string tempRoot, bool caseSensitive) =>
                     new InMemoryFileSystemStore(tempRoot, caseSensitive);
@@ -278,45 +215,12 @@ internal static class SharedAnalyzerSources
         """;
 
     /// <summary>
-    /// The service accessors an <c>ISystemServices</c> implementer supplies for the DN0022 container tree declared by
-    /// <c>ContainerInterfaceSingleOwnerAnalyzerTests.ContainersSource</c>, whose root container exposes the
-    /// <c>IFileSystem</c> and <c>IPlatformServices</c> sub-containers. An DN0022 fixture that declares an
-    /// <c>ISystemServices</c> implementer interpolates this block into the class body, so the pair is spelled exactly
-    /// once instead of once per implementer (LESSON 1, DRY).
-    /// </summary>
-    internal const string SystemServicesContainerMembers = """
-                public Denice.Abstractions.Contracts.IFileSystem FileSystem => throw new System.NotImplementedException();
-
-                public Denice.Abstractions.Contracts.IPlatformServices Platform => throw new System.NotImplementedException();
-        """;
-
-    /// <summary>
-    /// The service accessor an <c>IFileSystem</c> implementer supplies for the same DN0022 container tree, whose
-    /// <c>IFileSystem</c> sub-container exposes the single <c>IFileReader</c> accessor. Interpolated into the class
-    /// body of an DN0022 fixture that declares an <c>IFileSystem</c> implementer, so the accessor is spelled exactly
-    /// once however many implementers a fixture declares (LESSON 1, DRY).
-    /// </summary>
-    internal const string FileSystemContainerMembers = """
-                public Denice.Abstractions.Contracts.IFileReader GetFileReader() => throw new System.NotImplementedException();
-        """;
-
-    /// <summary>
-    /// The service accessor an <c>IPlatformServices</c> implementer supplies for the same DN0022 container tree, whose
-    /// <c>IPlatformServices</c> sub-container exposes the single <c>IPlatformFileSystem</c> accessor. Interpolated
-    /// into the class body of an DN0022 fixture that declares an <c>IPlatformServices</c> implementer, so the
-    /// accessor is spelled exactly once however many implementers a fixture declares (LESSON 1, DRY).
-    /// </summary>
-    internal const string PlatformServicesContainerMembers = """
-                public Denice.Abstractions.Contracts.IPlatformFileSystem FileSystem => throw new System.NotImplementedException();
-        """;
-
-    /// <summary>
-    /// The container factory that reaches NOTHING — the inert <c>Create()</c> a fixture supplies when the reach under
+    /// The registration method that reaches NOTHING — the inert <c>Register</c> a fixture supplies when the reach under
     /// test is written somewhere else and the one permitted site must stay empty. Spelled once here and used by every
     /// fixture that needs it: the "another method on the container" and "another Engine class" shells below, the
     /// <see cref="EngineHolder"/> shell, and each test class's own one-off Engine sources.
     /// </summary>
-    internal const string InertContainerFactory = "        internal static object Create() => null!;";
+    internal const string InertContainerFactory = "        internal static void Register" + RegisterParameters + " { }";
 
     /// <summary>
     /// The identifier every aliased-reach fixture binds its using alias to. A using alias is one of the positions a
@@ -335,7 +239,7 @@ internal static class SharedAnalyzerSources
 
     /// <summary>
     /// The fragment a one-door rule's message carries when the reach is the door but the CALL site is not
-    /// <c>Denice.Engine.SystemServices.Create()</c>. The three one-door rules produce one message contract between
+    /// <c>Denice.Engine.Registration.Register</c>. The three one-door rules produce one message contract between
     /// them, and DN0040, DN0023 and DN0029 each asserted on this same text, so the expected fragments are spelled here
     /// once — in the test layer, never read back off the analyzer, so an assertion still proves more than that the
     /// rule equals itself.
@@ -407,14 +311,15 @@ internal static class SharedAnalyzerSources
     }
 
     /// <summary>
-    /// Builds a source compiled as the <c>Denice.Engine</c> assembly: the <c>Denice.Engine</c> namespace, the
-    /// <c>SystemServices</c> container whose body is <paramref name="containerBody"/>, and any further Engine types in
-    /// <paramref name="otherEngineTypes"/>. Every Engine-gated rule needs exactly this shell — DN0040, DN0023 and
-    /// DN0029 all have to place the same reach inside <c>Create()</c>, inside another method on the container, and
-    /// inside another Engine class — so the shell is spelled once here instead of once per test class.
+    /// Builds a source compiled as the <c>Denice.Engine</c> assembly: the <c>Denice.Engine</c> namespace, the static
+    /// <c>Registration</c> class whose body is <paramref name="containerBody"/>, any further Engine types in
+    /// <paramref name="otherEngineTypes"/>, and the lookup's <c>Registrar</c> its <c>Register</c> method takes. Every
+    /// Engine-gated rule needs exactly this shell — DN0040, DN0023 and DN0029 all have to place the same reach inside
+    /// <c>Register</c>, inside another method on <c>Registration</c>, and inside another Engine class — so the shell is
+    /// spelled once here instead of once per test class.
     /// </summary>
     /// <param name="usings">The using directives the fixture needs, or an empty string.</param>
-    /// <param name="containerBody">The members of <c>Denice.Engine.SystemServices</c>.</param>
+    /// <param name="containerBody">The members of <c>Denice.Engine.Registration</c>.</param>
     /// <param name="otherEngineTypes">Further type declarations inside the <c>Denice.Engine</c> namespace.</param>
     /// <returns>The complete fixture source.</returns>
     internal static string EngineCompilation(string usings, string containerBody, string otherEngineTypes)
@@ -429,9 +334,9 @@ internal static class SharedAnalyzerSources
     /// flow through this one template, so the correct-namespace and wrong-namespace fixtures differ in the namespace
     /// and in nothing else.
     /// </summary>
-    /// <param name="containerNamespace">The namespace the <c>SystemServices</c> container is declared in.</param>
+    /// <param name="containerNamespace">The namespace the <c>Registration</c> class is declared in.</param>
     /// <param name="usings">The using directives the fixture needs, or an empty string.</param>
-    /// <param name="containerBody">The members of the <c>SystemServices</c> container.</param>
+    /// <param name="containerBody">The members of the <c>Registration</c> class.</param>
     /// <param name="otherEngineTypes">Further type declarations inside that namespace.</param>
     /// <returns>The complete fixture source.</returns>
     internal static string EngineCompilation(
@@ -442,23 +347,32 @@ internal static class SharedAnalyzerSources
 
             namespace {1}
             {{
-                internal sealed class SystemServices
+                internal static class Registration
                 {{
             {2}
                 }}
 
             {3}
             }}
+
+            {4}
             """;
 
         return string.Format(
-            CultureInfo.InvariantCulture, template, usings, containerNamespace, containerBody, otherEngineTypes);
+            CultureInfo.InvariantCulture,
+            template,
+            usings,
+            containerNamespace,
+            containerBody,
+            otherEngineTypes,
+            ServiceRuleSources.Lookup);
     }
 
     /// <summary>
     /// The fixture for a reach written at the ONE permitted site: directly inside
-    /// <c>Denice.Engine.SystemServices.Create()</c>. Every Engine-gated one-door rule needs this exact site, so it
-    /// is built here once.
+    /// <c>Denice.Engine.Registration.Register</c>. Every Engine-gated one-door rule needs this exact site, so it
+    /// is built here once. The expression is the body of a <c>void</c> method, so it is a statement expression — a
+    /// call, or a discard assignment such as <c>_ = typeof(T)</c>.
     /// </summary>
     /// <param name="usings">The using directives the fixture needs, or an empty string.</param>
     /// <param name="expression">The expression whose reach is under test.</param>
@@ -470,7 +384,7 @@ internal static class SharedAnalyzerSources
 
     /// <summary>
     /// The same fixture with the container declared in <see cref="WrongContainerNamespace"/> instead: a class still
-    /// named <c>SystemServices</c>, whose <c>Create()</c> is still static, still compiled into the real
+    /// named <c>Registration</c>, whose <c>Register</c> is still static, still compiled into the real
     /// <c>Denice.Engine</c> assembly, reaching the SAME genuine door — with the namespace, and only the namespace,
     /// wrong. It is the caller-side counterpart of the wrong-namespace decoy each rule already tests on the callee
     /// side, and all three Engine-gated rules drive it, so it is built here once.
@@ -485,16 +399,16 @@ internal static class SharedAnalyzerSources
 
     /// <summary>
     /// The fixture for a reach written at that same permitted site when the site needs STATEMENTS rather than a single
-    /// expression: <paramref name="statements"/> become the body of <c>Denice.Engine.SystemServices.Create()</c>.
+    /// expression: <paramref name="statements"/> become the body of <c>Denice.Engine.Registration.Register</c>.
     /// The lambda and local-function shells below are built on it, and so is each one-door rule's own
     /// local-declaration fixture, so the block-bodied factory is spelled once.
     /// </summary>
     /// <param name="usings">The using directives the fixture needs, or an empty string.</param>
-    /// <param name="statements">The statements of <c>Create()</c>, indented as source.</param>
+    /// <param name="statements">The statements of <c>Register</c>, indented as source.</param>
     /// <returns>The complete fixture source.</returns>
     internal static string InsideContainerFactoryWithBody(string usings, string statements)
     {
-        return EngineCompilation(usings, BlockBodiedMember("Create", statements), string.Empty);
+        return EngineCompilation(usings, BlockBodiedMember("Register", statements), string.Empty);
     }
 
     /// <summary>
@@ -540,7 +454,7 @@ internal static class SharedAnalyzerSources
     }
 
     /// <summary>
-    /// The Engine fixture that reaches <c>IPlatformServices</c> — a type declared in <c>Denice.Abstractions</c>,
+    /// The Engine fixture that reaches <c>IPlatformFileSystem</c> — a type declared in <c>Denice.Abstractions</c>,
     /// named in a <c>typeof</c> and held as a property — beside an inert container factory. That type is in NEITHER
     /// one-door rule's set however its namespace reads, so DN0023 and DN0029 each prove it is never reported, from a
     /// fixture that was byte-identical for the two of them; it is built here once.
@@ -550,10 +464,10 @@ internal static class SharedAnalyzerSources
     internal static string EngineAbstractionsTypeReference(string usings)
     {
         const string abstractions = "}\n\nnamespace Denice.Abstractions.Contracts\n{\n"
-            + "    public interface IPlatformServices { }\n\n"
+            + "    public interface IPlatformFileSystem { }\n\n"
             + "    public static class Holder\n    {\n"
-            + "        public static object Typed() => typeof(IPlatformServices);\n\n"
-            + "        public static IPlatformServices Held => null!;\n    }";
+            + "        public static object Typed() => typeof(IPlatformFileSystem);\n\n"
+            + "        public static IPlatformFileSystem Held => null!;\n    }";
 
         return EngineCompilation(usings, InertContainerFactory, abstractions);
     }
@@ -606,7 +520,7 @@ internal static class SharedAnalyzerSources
 
     /// <summary>
     /// The fixture for a reach written in ANOTHER method on the container class. The permitted site is the
-    /// <c>Create()</c> method itself, not the type, so this site is reported.
+    /// <c>Register</c> method itself, not the type, so this site is reported.
     /// </summary>
     /// <param name="usings">The using directives the fixture needs, or an empty string.</param>
     /// <param name="expression">The expression whose reach is under test.</param>
@@ -614,7 +528,7 @@ internal static class SharedAnalyzerSources
     internal static string InsideOtherContainerMethod(string usings, string expression)
     {
         string body = InertContainerFactory + "\n\n"
-            + "        internal static object Other() => " + expression + ";";
+            + "        internal static void Other" + RegisterParameters + " => " + expression + ";";
         return EngineCompilation(usings, body, string.Empty);
     }
 
@@ -643,14 +557,14 @@ internal static class SharedAnalyzerSources
     {
         string otherType = "    internal sealed class OtherEngineType\n"
             + "    {\n"
-            + "        internal static object Build() => " + expression + ";\n"
+            + "        internal static void Build" + RegisterParameters + " => " + expression + ";\n"
             + "    }";
         return EngineCompilation(usings, InertContainerFactory, otherType);
     }
 
     /// <summary>
-    /// The fixture for a reach written inside a LAMBDA nested in <c>Create()</c>'s body. The caller test takes the
-    /// narrowest reading — the call site's own containing method must BE <c>Create()</c> — and a lambda is a distinct
+    /// The fixture for a reach written inside a LAMBDA nested in <c>Register</c>'s body. The caller test takes the
+    /// narrowest reading — the call site's own containing method must BE <c>Register</c> — and a lambda is a distinct
     /// method symbol, so this site is reported.
     /// </summary>
     /// <param name="usings">The using directives the fixture needs, or an empty string.</param>
@@ -658,13 +572,13 @@ internal static class SharedAnalyzerSources
     /// <returns>The complete fixture source.</returns>
     internal static string InsideLambdaInContainerFactory(string usings, string expression)
     {
-        string statements = "            System.Func<object> build = () => " + expression + ";\n"
-            + "            return build();";
+        string statements = "            System.Action build = () => " + expression + ";\n"
+            + "            build();";
         return InsideContainerFactoryWithBody(usings, statements);
     }
 
     /// <summary>
-    /// The fixture for a reach written inside a LOCAL FUNCTION nested in <c>Create()</c>'s body. Like the lambda, a
+    /// The fixture for a reach written inside a LOCAL FUNCTION nested in <c>Register</c>'s body. Like the lambda, a
     /// local function is a distinct method symbol, so this site is reported.
     /// </summary>
     /// <param name="usings">The using directives the fixture needs, or an empty string.</param>
@@ -672,8 +586,8 @@ internal static class SharedAnalyzerSources
     /// <returns>The complete fixture source.</returns>
     internal static string InsideLocalFunctionInContainerFactory(string usings, string expression)
     {
-        string statements = "            static object Build() => " + expression + ";\n"
-            + "            return Build();";
+        string statements = "            void Build() => " + expression + ";\n"
+            + "            Build();";
         return InsideContainerFactoryWithBody(usings, statements);
     }
 
@@ -760,9 +674,8 @@ internal static class SharedAnalyzerSources
     /// <summary>
     /// Runs <typeparamref name="TAnalyzer"/> over <paramref name="source"/> compiled as
     /// <paramref name="assemblyName"/>, against <see cref="EngineAssemblySource"/> compiled as a real second assembly
-    /// named <see cref="EngineAssemblyName"/>. Three test classes need exactly this pairing — DN0041's gate, DN0017's
-    /// post-relocation regression from <c>Denice.Tests</c>, and the shared carried-type lens — so the reference
-    /// wiring is spelled once instead of once per class.
+    /// named <see cref="EngineAssemblyName"/>. Two test classes need exactly this pairing — DN0041's gate and the
+    /// shared carried-type lens — so the reference wiring is spelled once instead of once per class.
     /// </summary>
     /// <typeparam name="TAnalyzer">The analyzer to run.</typeparam>
     /// <param name="source">The consumer source to analyze.</param>
@@ -969,7 +882,7 @@ internal static class SharedAnalyzerSources
     // but the namespace.
     private static string ContainerFactoryIn(string containerNamespace, string usings, string expression)
     {
-        string body = "        internal static object Create() => " + expression + ";";
+        string body = "        internal static void Register" + RegisterParameters + " => " + expression + ";";
         return EngineCompilation(containerNamespace, usings, body, string.Empty);
     }
 
@@ -978,7 +891,7 @@ internal static class SharedAnalyzerSources
     // on the factory do not each carry a copy of it.
     private static string BlockBodiedMember(string methodName, string statements)
     {
-        return "        internal static object " + methodName + "()\n"
+        return "        internal static void " + methodName + RegisterParameters + "\n"
             + "        {\n"
             + statements + "\n"
             + "        }";

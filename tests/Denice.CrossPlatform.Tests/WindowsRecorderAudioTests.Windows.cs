@@ -1,11 +1,13 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using Denice.Abstractions.Contracts;
+using Denice.Composition;
 using Denice.CrossPlatform.Windows.Hardware.Recording;
 using Denice.CrossPlatform.Windows.Recording;
 using Denice.Desktop.Recording;
 using Denice.TestHelpers;
 using Microsoft.Extensions.Time.Testing;
+using SkiaSharp;
 using Xunit;
 
 namespace Denice.CrossPlatform.Tests;
@@ -14,7 +16,9 @@ namespace Denice.CrossPlatform.Tests;
 /// The Windows recorder's AAC track (production-audio-core) through Media Foundation's own encoder, on every Windows test
 /// leg with no graphics adapter: an audio-only MP4 is written through the same track creation and sample writes the
 /// recorder uses (the hardware assembly's sink writer, without a GPU video input), with the shared audio track over the
-/// Windows track input, and decoded again.
+/// encoder's audio input, and decoded again. The encoder's audio input needs a started encoder, which needs a GPU, so the
+/// track writes through <see cref="AudioOnlyEncoder"/>: the same PCM conversion (<see cref="Pcm16"/>) and sample writes
+/// (<see cref="WindowsVideoEncoder.WriteAudioSamples"/>) the encoder's input makes, on an audio-only writer.
 /// </summary>
 public sealed class WindowsRecorderAudioTests
 {
@@ -23,29 +27,27 @@ public sealed class WindowsRecorderAudioTests
     [Fact]
     public void TheAacTrackHoldsSilenceThenTheBrowsersPacketsAtTheirTimes()
     {
-        ISystemServices services = SystemServicesBuilder.Real().Build();
-        string directory = Path.Combine(services.Environment.GetBaseDirectory(), "recorder-audio-fixture");
-        services.FileSystem.GetDirectoryWriter().CreateDirectory(directory);
-        string path = Path.Combine(directory, services.Random.NewGuid().ToString("N") + ".mp4");
+        using TestLayer t = TestLookup.Begin(Unfaked.Production);
+        string path = NewRecordingPath();
 
         using (MfNative.Session session = MfNative.OpenSession())
         {
-            using ISinkWriter writer = SinkWriter.CreateForAudio(path);
-            int stream = WindowsVideoEncoder.AddAudioStream(writer);
-            writer.BeginWriting();
-            var input = WindowsAudioInput.Create((samples, frames, position) => WindowsVideoEncoder.WriteAudioSamples(writer, stream, samples, frames, position), () => writer.EndSegment(stream));
-            var track = AudioTrack.Create(input, new FakeTimeProvider());
-
-            // Half a second of known silence, then half a second of a 0.5 full-scale 1 kHz tone in 10 ms packets.
-            track.AdvanceSilenceTo(Rate / 2);
-            for (int packet = 0; packet < 50; packet++)
+            ISinkWriter writers = ServiceLookup.Get<ISinkWriter>();
+            SinkWriterState writer = writers.CreateForAudio(path);
+            try
             {
-                AppendTone(track, Rate / 100, (Rate / 2) + (packet * (Rate / 100)));
+                int stream = WindowsVideoEncoder.AddAudioStream(writer);
+                writers.BeginWriting(writer);
+                using var encoder = new AudioOnlyEncoder(writer, stream);
+                using TestLayer track = TestLookup.Begin(Unfaked.Production)
+                    .Use<IVideoEncoder>(encoder)
+                    .Use<TimeProvider>(new FakeTimeProvider());
+                WriteSilenceThenTone(writer);
             }
-
-            track.Finish();
-            Assert.Equal(Rate, track.WrittenPosition);
-            writer.FinalizeFile();
+            finally
+            {
+                writers.Release(writer);
+            }
         }
 
         short[] decoded = WindowsRecordingDecoder.DecodePcm16Stereo(path);
@@ -59,37 +61,75 @@ public sealed class WindowsRecorderAudioTests
     [Fact]
     public void AnAacTrackThatCannotBeCreatedFailsTheRecordingStartWithItsName()
     {
-        ISystemServices services = SystemServicesBuilder.Real().Build();
-        string directory = Path.Combine(services.Environment.GetBaseDirectory(), "recorder-audio-fixture");
-        services.FileSystem.GetDirectoryWriter().CreateDirectory(directory);
-        string path = Path.Combine(directory, services.Random.NewGuid().ToString("N") + ".mp4");
+        using TestLayer t = TestLookup.Begin(Unfaked.Production);
+        string path = NewRecordingPath();
 
         using MfNative.Session session = MfNative.OpenSession();
-        using ISinkWriter writer = SinkWriter.CreateForAudio(path);
-        _ = WindowsVideoEncoder.AddAudioStream(writer);
-        writer.BeginWriting();
+        ISinkWriter writers = ServiceLookup.Get<ISinkWriter>();
+        SinkWriterState writer = writers.CreateForAudio(path);
+        try
+        {
+            _ = WindowsVideoEncoder.AddAudioStream(writer);
+            writers.BeginWriting(writer);
 
-        // A sink writer that is already writing takes no new stream (MF_E_INVALIDREQUEST).
-        RecordingException failure = Assert.Throws<RecordingException>(() => WindowsVideoEncoder.AddAudioStream(writer));
-        Assert.StartsWith("Recording could not start: Media Foundation could not create the AAC audio track (48 kHz stereo): ", failure.Message, StringComparison.Ordinal);
-        Assert.Throws<ArgumentNullException>(() => WindowsVideoEncoder.AddAudioStream(null!));
+            // A sink writer that is already writing takes no new stream (MF_E_INVALIDREQUEST).
+            RecordingException failure = Assert.Throws<RecordingException>(() => WindowsVideoEncoder.AddAudioStream(writer));
+            Assert.StartsWith("Recording could not start: Media Foundation could not create the AAC audio track (48 kHz stereo): ", failure.Message, StringComparison.Ordinal);
+            Assert.Throws<ArgumentNullException>(() => WindowsVideoEncoder.AddAudioStream(null!));
+        }
+        finally
+        {
+            writers.Release(writer);
+        }
     }
 
     [Fact]
     public void AudioTheEncoderRejectsIsARecordingException()
     {
-        ISystemServices services = SystemServicesBuilder.Real().Build();
-        string directory = Path.Combine(services.Environment.GetBaseDirectory(), "recorder-audio-fixture");
-        services.FileSystem.GetDirectoryWriter().CreateDirectory(directory);
-        string path = Path.Combine(directory, services.Random.NewGuid().ToString("N") + ".mp4");
+        using TestLayer t = TestLookup.Begin(Unfaked.Production);
+        string path = NewRecordingPath();
 
         using MfNative.Session session = MfNative.OpenSession();
-        using ISinkWriter writer = SinkWriter.CreateForAudio(path);
-        int stream = WindowsVideoEncoder.AddAudioStream(writer);
+        ISinkWriter writers = ServiceLookup.Get<ISinkWriter>();
+        SinkWriterState writer = writers.CreateForAudio(path);
+        try
+        {
+            int stream = WindowsVideoEncoder.AddAudioStream(writer);
 
-        // Samples before BeginWriting are refused by the sink writer.
-        RecordingException failure = Assert.Throws<RecordingException>(() => WindowsVideoEncoder.WriteAudioSamples(writer, stream, new short[960], 480, 0));
-        Assert.StartsWith("Media Foundation rejected recorded audio: ", failure.Message, StringComparison.Ordinal);
+            // Samples before BeginWriting are refused by the sink writer.
+            RecordingException failure = Assert.Throws<RecordingException>(() => WindowsVideoEncoder.WriteAudioSamples(writer, stream, new short[960], 480, 0));
+            Assert.StartsWith("Media Foundation rejected recorded audio: ", failure.Message, StringComparison.Ordinal);
+        }
+        finally
+        {
+            writers.Release(writer);
+        }
+    }
+
+    /// <summary>A new MP4 path in the fixture output folder.</summary>
+    private static string NewRecordingPath()
+    {
+        string directory = Path.Combine(ServiceLookup.Get<IEnvironment>().GetBaseDirectory(), "recorder-audio-fixture");
+        ServiceLookup.Get<IDirectoryWriter>().CreateDirectory(directory);
+        return Path.Combine(directory, ServiceLookup.Get<IRandomGenerator>().NewGuid().ToString("N") + ".mp4");
+    }
+
+    /// <summary>
+    /// Through the shared audio track: half a second of known silence, then half a second of a 0.5 full-scale 1 kHz tone in
+    /// 10 ms packets; then the file is finalized.
+    /// </summary>
+    private static void WriteSilenceThenTone(SinkWriterState writer)
+    {
+        AudioTrack track = AudioTrack.Create();
+        track.AdvanceSilenceTo(Rate / 2);
+        for (int packet = 0; packet < 50; packet++)
+        {
+            AppendTone(track, Rate / 100, (Rate / 2) + (packet * (Rate / 100)));
+        }
+
+        track.Finish();
+        Assert.Equal(Rate, track.WrittenPosition);
+        ServiceLookup.Get<ISinkWriter>().FinalizeFile(writer);
     }
 
     private static void AppendTone(AudioTrack track, int frames, long position)
@@ -115,5 +155,60 @@ public sealed class WindowsRecorderAudioTests
         }
 
         return Math.Sqrt(sum / Math.Max(1, last - first));
+    }
+
+    /// <summary>
+    /// The recorder's audio input on an audio-only writer: the encoder's own input converts to PCM 16 and writes at the
+    /// timeline position exactly so (<see cref="Pcm16.Convert"/>, <see cref="WindowsVideoEncoder.WriteAudioSamples"/>), and
+    /// ends the audio segment; there is no video.
+    /// </summary>
+    /// <param name="writer">The audio-only writer.</param>
+    /// <param name="stream">Its AAC stream.</param>
+    private sealed class AudioOnlyEncoder(SinkWriterState writer, int stream) : IVideoEncoder, IAudioTrackInput
+    {
+        private short[] _pcm = [];
+
+        public string Name => "audio-only";
+
+        public IAudioTrackInput Audio => this;
+
+        public bool IsReadyForVideo => false;
+
+        public bool IsReady => true;
+
+        public void Write(float[] interleaved, int frames, long samplePosition)
+        {
+            int count = Pcm16.Convert(interleaved, frames, ref _pcm);
+            WindowsVideoEncoder.WriteAudioSamples(writer, stream, _pcm, count / AudioTrack.Channels, samplePosition);
+        }
+
+        public void End() => ServiceLookup.Get<ISinkWriter>().EndSegment(writer, stream);
+
+        public void Start(string path, SKSizeI size) => throw new NotSupportedException("The audio-only encoder has no video.");
+
+        public void Close()
+        {
+            // The test releases the writer.
+        }
+
+        public void ThrowIfFailed()
+        {
+            // Every failure is thrown by the call that met it.
+        }
+
+        public void CaptureAndSubmit(long frameIndex, int fps) => throw new NotSupportedException("The audio-only encoder has no video.");
+
+        public void SubmitHeld(long frameIndex, int fps) => throw new NotSupportedException("The audio-only encoder has no video.");
+
+        public void EndVideo() => throw new NotSupportedException("The audio-only encoder has no video.");
+
+        public bool FinishWriting() => throw new NotSupportedException("The audio-only encoder has no video.");
+
+        public void Cancel() => throw new NotSupportedException("The audio-only encoder has no video.");
+
+        public void Dispose()
+        {
+            // The test releases the writer.
+        }
     }
 }

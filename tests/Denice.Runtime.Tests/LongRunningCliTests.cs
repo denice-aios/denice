@@ -7,6 +7,7 @@ using System.Threading;
 using System.Threading.Channels;
 using System.Threading.Tasks;
 using Denice.Abstractions.Contracts;
+using Denice.Composition;
 using Denice.TestHelpers;
 using Denice.Tests.Shared;
 using Denice.Updates;
@@ -34,27 +35,11 @@ public sealed class LongRunningCliTests
     private readonly Channel<TimeSpan> timers = Channel.CreateUnbounded<TimeSpan>();
     private readonly RecordingConsole console = new();
     private readonly LongRunningTestCommand command = new();
-    private readonly ISystemServices services;
-
-    /// <summary>Initializes a new instance of the <see cref="LongRunningCliTests"/> class.</summary>
-    public LongRunningCliTests()
-    {
-        ISystemServices disk = SystemServicesBuilder.Real().SimulateFileSystem().Build();
-        string home = disk.FileSystem.GetDirectoryWriter().CreateTempSubdirectory("denice-long-running-");
-        services = SystemServicesBuilder.Real()
-            .SimulateFileSystem()
-            .With(FakeEnvironment.Create(
-                home: home,
-                variables: new Dictionary<string, string>(StringComparer.Ordinal) { ["LOCALAPPDATA"] = home }))
-            .With(ObservedClock.Create(clock, timers.Writer))
-            .With(console.Console)
-            .Build();
-        services.FileSystem.GetDirectoryWriter().CreateDirectory(home);
-    }
 
     [Fact]
     public async Task ALongRunningCommand_RunsOnThroughTheIntervalChecks()
     {
+        using TestLayer t = Begin();
         Task<int> run = Run(host: null);
         await command.Started;
 
@@ -73,6 +58,7 @@ public sealed class LongRunningCliTests
     [Fact]
     public async Task ALongRunningCommand_EndingOnItsOwn_ExitsWithItsCode_AndTheChecksStop()
     {
+        using TestLayer t = Begin();
         Task<int> run = Run(host: null);
         (await ObservedClock.NextTimerAsync(timers.Reader, run)).Should().Be(SixHours);
 
@@ -87,7 +73,8 @@ public sealed class LongRunningCliTests
     [Fact]
     public async Task ALongRunningCommand_IsStoppedWhenANewerVersionIsReady_AndTheSessionExitsWithTheRestartCode()
     {
-        Task<int> run = Run(_ => new LongRunningHost(async ct =>
+        using TestLayer t = Begin();
+        Task<int> run = Run(() => new LongRunningHost(async ct =>
         {
             await command.Started.ConfigureAwait(false);
             ct.ThrowIfCancellationRequested();
@@ -101,14 +88,15 @@ public sealed class LongRunningCliTests
     [Fact]
     public async Task AOneShotCommand_IsUnchanged_AndNeverRunsTheHost()
     {
+        using TestLayer t = Begin();
         bool hosted = false;
-        var program = new Program(["version"], [TestCommand()], _ =>
+        var program = new Program(["version"], [TestCommand()], () =>
         {
             hosted = true;
             return new LongRunningHost(_ => Task.FromResult<NewerVersionReady?>(new NewerVersionReady("0.1.300-pre-release+ccccccc")));
         });
 
-        int exitCode = await program.Run(services);
+        int exitCode = await program.Run();
 
         exitCode.Should().Be(0);
         console.Output.Should().Contain("SemVer:");
@@ -116,8 +104,24 @@ public sealed class LongRunningCliTests
         command.Started.IsCompleted.Should().BeFalse();
     }
 
-    private Task<int> Run(Func<ISystemServices, LongRunningHost>? host) =>
-        new Program([CommandName], [TestCommand()], host).Run(services);
+    private Task<int> Run(Func<LongRunningHost>? host) =>
+        new Program([CommandName], [TestCommand()], host).Run();
+
+    // The test's layer: the real services over a simulated disk, with a temporary home (never the user's), the observed
+    // fake clock and the recorded console.
+    private TestLayer Begin()
+    {
+        TestLayer t = TestLookup.Begin(Unfaked.Production);
+        t.SimulateFileSystem();
+        string home = ServiceLookup.Get<IDirectoryWriter>().CreateTempSubdirectory("denice-long-running-");
+        t.Use(FakeEnvironment.Create(
+                home: home,
+                variables: new Dictionary<string, string>(StringComparer.Ordinal) { ["LOCALAPPDATA"] = home }))
+            .Use<TimeProvider>(ObservedClock.Create(clock, timers.Writer))
+            .Use(console.Console);
+        ServiceLookup.Get<IDirectoryWriter>().CreateDirectory(home);
+        return t;
+    }
 
     private LongRunningCommand TestCommand() =>
         new(new Command(CommandName, "Test only: runs until the test ends it."), (_, ct) => command.RunAsync(ct));

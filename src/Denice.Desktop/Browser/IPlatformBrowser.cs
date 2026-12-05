@@ -22,15 +22,17 @@ internal interface IPlatformBrowser
     /// <summary>Gets whether the main page last reported that its reader prefers reduced motion, or <see langword="null"/> before its first report.</summary>
     bool? ReducedMotion { get; }
 
-    /// <summary>Starts transparent GPU rendering. The sink must finish reading each borrowed surface before returning.</summary>
+    /// <summary>
+    /// Starts transparent GPU rendering into the registered <see cref="IPlatformBrowserFrameSink"/>, which must finish
+    /// reading each borrowed surface before returning, with the mixed audio handed to the registered
+    /// <see cref="IPlatformBrowserAudioSink"/>.
+    /// </summary>
     /// <param name="url">The document URL.</param>
     /// <param name="width">The width in pixels.</param>
     /// <param name="height">The height in pixels.</param>
-    /// <param name="frames">The frame consumer or sample count.</param>
-    /// <param name="audio">The audio capture consumer.</param>
     /// <param name="cachePath">The selected browser profile directory.</param>
     /// <param name="debugPort">The optional localhost debugging port, or zero.</param>
-    void Start(Uri url, int width, int height, IPlatformBrowserFrameSink frames, IPlatformBrowserAudioSink audio, string cachePath, int debugPort);
+    void Start(Uri url, int width, int height, string cachePath, int debugPort);
 
     /// <summary>Runs pending browser work on the main thread.</summary>
     void Pump();

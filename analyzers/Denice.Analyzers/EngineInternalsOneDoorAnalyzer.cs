@@ -8,16 +8,19 @@ using Microsoft.CodeAnalysis.Diagnostics;
 namespace Denice.Analyzers;
 
 /// <summary>
-/// Reports the CLI (compiled as <c>denice</c>) or <c>Denice.TestHelpers</c> reaching any internal type or internal
+/// Reports the CLI (compiled as <c>Denice.Runtime</c>) or <c>Denice.TestHelpers</c> reaching any internal type or internal
 /// member declared in <c>Denice.Engine</c>, in every position the language allows, with one exception: the
-/// <c>SystemServices</c> type named as the receiver of an invocation of its static <c>Create</c> method, and that
-/// <c>Create</c> member itself in that same invocation. Relocating the container into Engine requires Engine to grant
-/// those two assemblies internal access; this rule keeps that grant as narrow as the one factory call it exists for,
-/// rather than letting it become a blanket door into every Engine internal.
+/// <c>Registration</c> type named as the receiver of an invocation of its static <c>Register</c> method, and that
+/// <c>Register</c> member itself in that same invocation. Engine grants both assemblies internal access; the CLI uses it
+/// for that one call (<c>Denice.Runtime.Registration.Register</c> registers Engine through it). The test helpers no
+/// longer call into Engine at all — they start production through <c>Denice.Runtime.Registration.Register</c> — but
+/// Engine still grants them access and they still see Engine through their Runtime reference, so they stay gated: this
+/// rule keeps the grant as narrow as the one method call, rather than letting it become a blanket door into every
+/// Engine internal.
 /// <para>
-/// The exception is no wider than the approved call. <c>SystemServices</c> written in any other position — as a
+/// The exception is no wider than the approved call. <c>Registration</c> written in any other position — as a
 /// declared type, in <c>typeof</c> or <c>nameof</c>, in a cast or a pattern, as a generic argument, in a base list, or
-/// through a using alias — is reported, and so is any member of it other than that invoked <c>Create</c>. Every PUBLIC
+/// through a using alias — is reported, and so is any member of it other than that invoked <c>Register</c>. Every PUBLIC
 /// Engine API stays reachable and is never reported, and the <c>Denice.Tests</c> compilation is deliberately NOT
 /// gated, so its existing grant is untouched.
 /// </para>
@@ -46,12 +49,12 @@ public sealed class EngineInternalsOneDoorAnalyzer : DiagnosticAnalyzer
 
     private static readonly DiagnosticDescriptor Rule = new(
         id: DiagnosticId,
-        title: "The CLI and TestHelpers may reach only SystemServices.Create() among Engine internals",
+        title: "The CLI and TestHelpers may reach only Registration.Register among Engine internals",
         messageFormat: MessageFormat,
         category: Category,
         defaultSeverity: DiagnosticSeverity.Warning,
         isEnabledByDefault: true,
-        description: "Denice.Engine grants internal access to the CLI (guard) and Denice.TestHelpers so they can call the one container factory. That grant reaches exactly one thing: the invocation of Denice.Engine.SystemServices.Create(). Every other internal Engine type and member is out of reach from those two assemblies, in every position the language allows — a declared type, typeof, nameof, a cast, a pattern, a generic argument, a base list, a using alias, and every type a declaration or an invocation carries. Every public Engine API stays reachable, and the Denice.Tests grant is unchanged.");
+        description: "Denice.Engine grants internal access to the CLI (Denice.Runtime) and Denice.TestHelpers. That grant reaches exactly one thing: the invocation of Denice.Engine.Registration.Register. Every other internal Engine type and member is out of reach from those two assemblies, in every position the language allows — a declared type, typeof, nameof, a cast, a pattern, a generic argument, a base list, a using alias, and every type a declaration or an invocation carries. Every public Engine API stays reachable, and the Denice.Tests grant is unchanged.");
 
     private static readonly ImmutableArray<DiagnosticDescriptor> SupportedRules = ImmutableArray.Create(Rule);
 
@@ -116,7 +119,7 @@ public sealed class EngineInternalsOneDoorAnalyzer : DiagnosticAnalyzer
     private static Diagnostic? CarriedType(Location location, string? callingAssembly, ITypeSymbol? declaredType)
     {
         // The carried-type lens has no exception: the approved reach is an INVOCATION, and a type a declaration
-        // carries is never that. SystemServices declared as a field, property, parameter, return, or local type is
+        // carries is never that. Registration declared as a field, property, parameter, return, or local type is
         // therefore reported here exactly like any other Engine internal.
         return TypeTree.Any(declaredType, IsEngineInternalType)
             ? Diagnostic.Create(Rule, location, callingAssembly, TypeTree.Describe(declaredType))
@@ -129,8 +132,9 @@ public sealed class EngineInternalsOneDoorAnalyzer : DiagnosticAnalyzer
             Rule, context.Node.GetLocation(), context.Compilation.AssemblyName, reached.ToDisplayString()));
     }
 
-    // The container type is permitted in exactly one written position: the receiver of an invocation of its own static
-    // Create method, however the source spells the path to it (SystemServices.Create() or the fully qualified form).
+    // The registration type is permitted in exactly one written position: the receiver of an invocation of its own
+    // static Register method, however the source spells the path to it (Registration.Register(r) or the fully
+    // qualified form).
     private static bool IsApprovedContainerReceiver(SyntaxNodeAnalysisContext context, ITypeSymbol referenced)
     {
         if (!CompositionPoint.IsContainerFactoryType(referenced as INamedTypeSymbol))
@@ -146,7 +150,7 @@ public sealed class EngineInternalsOneDoorAnalyzer : DiagnosticAnalyzer
             && IsApprovedCreateCall(context, invocation);
     }
 
-    // The Create member itself is permitted only as the invoked member of that same approved call: a method-group
+    // The Register member itself is permitted only as the invoked member of that same approved call: a method-group
     // reference or a nameof of it is a reach the grant does not cover.
     private static bool IsApprovedCreateMember(SyntaxNodeAnalysisContext context, ISymbol symbol)
     {
@@ -168,8 +172,8 @@ public sealed class EngineInternalsOneDoorAnalyzer : DiagnosticAnalyzer
     }
 
     // Climbs from a written name to the outermost expression that still denotes the SAME symbol: the name is the
-    // right-hand side of each member access it climbs through, so `Denice.Engine.SystemServices` is reached from
-    // the `SystemServices` node and the fully qualified call is recognised exactly like the short one.
+    // right-hand side of each member access it climbs through, so `Denice.Engine.Registration` is reached from
+    // the `Registration` node and the fully qualified call is recognised exactly like the short one.
     private static ExpressionSyntax OutermostReference(SyntaxNode node)
     {
         SyntaxNode current = node;

@@ -2,30 +2,43 @@
 
 using System.Runtime.InteropServices;
 using Denice.CrossPlatform.Windows.Hardware.Desktop;
-using Denice.CrossPlatform.Windows.Hardware.Recording;
 
 namespace Denice.CrossPlatform.Tests;
 
 /// <summary>
 /// A Direct3D 11 device with no GPU: it hands out fake textures, fences and one video processor, and records what it was
 /// asked to create, open and copy. A test scripts the browser's shared texture layout, the removed reason and each fence.
+/// Its GPU (<see cref="FakeGraphicsAdapters"/>) makes it and answers the device service for its <see cref="State"/>.
 /// </summary>
-internal sealed class FakeGpuDevice : IGpuDevice
+internal sealed class FakeGpuDevice
 {
     /// <summary>The fake native device pointer.</summary>
     internal const nint Pointer = 0xD3D0;
 
-    /// <inheritdoc />
-    public nint NativePointer => Pointer;
+    private readonly FakeGraphicsAdapters _gpu;
 
-    /// <inheritdoc />
-    public bool IsMultithreadProtected { get; private set; }
+    /// <summary>Initializes a new instance of the <see cref="FakeGpuDevice"/> class.</summary>
+    /// <param name="gpu">The GPU that made it, which makes its textures.</param>
+    /// <param name="state">The state the device service hands out for it.</param>
+    /// <param name="processor">The video processor it hands out.</param>
+    internal FakeGpuDevice(FakeGraphicsAdapters gpu, GpuDeviceState state, FakeVideoProcessor processor)
+    {
+        _gpu = gpu;
+        State = state;
+        Processor = processor;
+    }
 
-    /// <inheritdoc />
-    public DisplayAdapter Adapter { get; set; } = new("Fake GPU", 0x10DE, 0x2204, false);
+    /// <summary>Gets the state the device service hands out for this device.</summary>
+    internal GpuDeviceState State { get; }
 
-    /// <inheritdoc />
-    public int RemovedReason { get; set; }
+    /// <summary>Gets a value indicating whether the immediate context was made multithread protected.</summary>
+    internal bool IsMultithreadProtected { get; private set; }
+
+    /// <summary>Gets or sets the adapter the device reports.</summary>
+    internal DisplayAdapter Adapter { get; set; } = new("Fake GPU", 0x10DE, 0x2204, false);
+
+    /// <summary>Gets or sets the removed reason the device reports.</summary>
+    internal int RemovedReason { get; set; }
 
     /// <summary>Gets or sets the layout of each shared texture opened.</summary>
     internal GpuTextureLayout SharedLayout { get; set; } = new(64, 48, GpuFormat.Bgra8, 1, 1, 1);
@@ -52,56 +65,59 @@ internal sealed class FakeGpuDevice : IGpuDevice
     internal List<FakeGpuFence> CreatedFences { get; } = [];
 
     /// <summary>Gets the video processor this device hands out.</summary>
-    internal FakeVideoProcessor Processor { get; } = new();
+    internal FakeVideoProcessor Processor { get; }
 
     /// <summary>Gets a value indicating whether the device was released.</summary>
     internal bool IsDisposed { get; private set; }
 
-    /// <inheritdoc />
-    public void ProtectMultithreaded() => IsMultithreadProtected = true;
+    /// <summary>Makes the immediate context multithread protected.</summary>
+    internal void ProtectMultithreaded() => IsMultithreadProtected = true;
 
-    /// <inheritdoc />
-    public IGpuTexture CreateTexture(uint width, uint height, GpuFormat format, GpuTextureUse use)
+    /// <summary>Creates a single-level, single-sample texture.</summary>
+    /// <param name="width">The pixel width.</param>
+    /// <param name="height">The pixel height.</param>
+    /// <param name="format">The pixel format.</param>
+    /// <param name="use">How it is bound.</param>
+    /// <returns>The texture.</returns>
+    internal FakeGpuTexture CreateTexture(uint width, uint height, GpuFormat format, GpuTextureUse use)
     {
-        var texture = FakeGpuTexture.Create(width, height, format);
+        FakeGpuTexture texture = _gpu.NewTexture(width, height, format);
         Created.Add(texture);
         CreatedUses.Add(use);
         return texture;
     }
 
-    /// <inheritdoc />
-    public IGpuTexture CreateTexture(uint width, uint height, GpuFormat format, GpuTextureUse use, nint pixels, uint rowPitch) =>
-        CreateTexture(width, height, format, use);
-
-    /// <inheritdoc />
-    public IGpuTexture OpenSharedTexture(nint handle)
+    /// <summary>Opens a shared texture, with the scripted <see cref="SharedLayout"/>.</summary>
+    /// <param name="handle">The NT handle.</param>
+    /// <returns>The texture.</returns>
+    internal FakeGpuTexture OpenSharedTexture(nint handle)
     {
-        var texture = new FakeGpuTexture(SharedLayout);
+        FakeGpuTexture texture = _gpu.NewTexture(SharedLayout);
         OpenedHandles.Add(handle);
         Opened.Add(texture);
         return texture;
     }
 
-    /// <inheritdoc />
-    public void Copy(IGpuTexture destination, IGpuTexture source) => Copies.Add(new TextureCopy(destination, source));
+    /// <summary>Records a copy.</summary>
+    /// <param name="destination">The texture written.</param>
+    /// <param name="source">The texture read.</param>
+    internal void Copy(FakeGpuTexture destination, FakeGpuTexture source) => Copies.Add(new TextureCopy(destination, source));
 
-    /// <inheritdoc />
-    public IGpuFence CreateFence()
+    /// <summary>Creates the next scripted fence.</summary>
+    /// <returns>The fence.</returns>
+    internal FakeGpuFence CreateFence()
     {
-        FakeGpuFence fence = Fences();
+        FakeGpuFence fence = _gpu.Track(Fences());
         CreatedFences.Add(fence);
         return fence;
     }
 
-    /// <inheritdoc />
-    public IVideoProcessor CreateVideoProcessor() => Processor;
-
-    /// <inheritdoc />
-    public void Dispose() => IsDisposed = true;
+    /// <summary>Releases the device.</summary>
+    internal void Release() => IsDisposed = true;
 
     /// <summary>One submitted copy.</summary>
     /// <param name="Destination">The texture written.</param>
     /// <param name="Source">The texture read.</param>
     [StructLayout(LayoutKind.Auto)]
-    internal readonly record struct TextureCopy(IGpuTexture Destination, IGpuTexture Source);
+    internal readonly record struct TextureCopy(FakeGpuTexture Destination, FakeGpuTexture Source);
 }

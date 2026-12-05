@@ -31,6 +31,7 @@
        transform (eng/signing.props) adds the public key on a signed build. -->
   <ItemGroup>
     <InternalsVisibleTo Include="Denice.Runtime.Tests" />
+    <InternalsVisibleTo Include="Denice.TestHelpers" />
   </ItemGroup>
 
   <!-- Thread the target RID to the engine as DenicePlatformRid so the per-OS implementation selection in
@@ -40,11 +41,11 @@
        fallback) pick DIFFERENT per-OS libraries and bundle both. DenicePlatformRid is not on the SDK's strip
        list, so it survives; when no RID is set it is empty and the engine falls back to the build-host OS. -->
   <ItemGroup>
-    <!-- The composition root builds the one ISystemServices via SystemServices.Create() (DN0017-pinned to Program),
-         which now lives in Denice.Engine and is reached through Engine's InternalsVisibleTo grant to "Denice.Runtime"
-         (DN0041 permits that one invocation and nothing else among Engine internals). The direct Boundaries reference
-         is gone with it: Engine owns the container, references Boundaries itself, and imports the per-OS selection, so
-         threading the RID to Engine alone keeps that selection consistent across restore and build. -->
+    <!-- Program.Main starts the service lookup with Runtime's Registration.Register (DN0017 pins ServiceLookup.Start to
+         Program), which calls Denice.Engine's Registration.Register through Engine's InternalsVisibleTo grant to
+         "Denice.Runtime" (DN0041 permits that one invocation and nothing else among Engine internals). Engine registers
+         Boundaries itself and imports the per-OS selection, so threading the RID to Engine alone keeps that selection
+         consistent across restore and build. -->
     <ProjectReference Include="../Denice.Updates/Denice.Updates.csproj" />
     <!-- The gui command's diagnostics-script option loads and runs a diagnostics script (Denice.Scripting) on the Diagnostics screen. -->
     <ProjectReference Include="../Denice.Scripting/Denice.Scripting.csproj" />

@@ -2,6 +2,7 @@
 
 using System.Globalization;
 using Denice.Desktop.Recording;
+using Denice.TestHelpers;
 using FluentAssertions;
 using Xunit;
 
@@ -34,8 +35,8 @@ public sealed class RecordingPipelineTests : IDisposable
     [Fact]
     public void TheTimelineStartsOnceTheEncoderHasStartedAndTheRecordingIsAttached()
     {
+        using TestLayer layer = Begin();
         FrameClock frames = _pipeline.Start(
-            _clock,
             () =>
             {
                 _clock.Advance(TimeSpan.FromSeconds(2));
@@ -52,7 +53,8 @@ public sealed class RecordingPipelineTests : IDisposable
     [Fact]
     public void WithoutARecordingTheTimelineStartsAndNothingIsRecorded()
     {
-        FrameClock frames = _pipeline.Start(_clock, encoders: null, _titles.Add);
+        using TestLayer layer = Begin();
+        FrameClock frames = _pipeline.Start(encoders: null, _titles.Add);
 
         _pipeline.RecordFrame(0);
         _pipeline.StopIntake();
@@ -67,15 +69,15 @@ public sealed class RecordingPipelineTests : IDisposable
     [Fact]
     public void ASecondRecordingCannotStartWhileOneIsAttachedAndArgumentsAreRequired()
     {
+        using TestLayer layer = Begin();
         Start();
 
-        Action again = () => _pipeline.Start(_clock, () => _encoder, _titles.Add);
+        Action again = () => _pipeline.Start(() => _encoder, _titles.Add);
         Action reset = _pipeline.Reset;
 
         again.Should().Throw<InvalidOperationException>().WithMessage("A recording is already attached.");
         reset.Should().Throw<InvalidOperationException>().WithMessage("A prior recording has not finished.");
-        ((Action)(() => _pipeline.Start(null!, null, _titles.Add))).Should().Throw<ArgumentNullException>();
-        ((Action)(() => _pipeline.Start(_clock, null, null!))).Should().Throw<ArgumentNullException>();
+        ((Action)(() => _pipeline.Start(null, null!))).Should().Throw<ArgumentNullException>();
     }
 
     [Theory]
@@ -83,6 +85,7 @@ public sealed class RecordingPipelineTests : IDisposable
     [InlineData(4)]
     public void FrameTimestampsMustIncrease(long next)
     {
+        using TestLayer layer = Begin();
         Start();
         _pipeline.RecordFrame(5);
 
@@ -94,6 +97,7 @@ public sealed class RecordingPipelineTests : IDisposable
     [Fact]
     public void AFrameTheBusyEncoderCannotTakeIsDroppedAndItsGapIsFilledWithTheHeldFrame()
     {
+        using TestLayer layer = Begin();
         Start();
         _pipeline.RecordFrame(0);
         bool ready = false;
@@ -114,6 +118,7 @@ public sealed class RecordingPipelineTests : IDisposable
     [Fact]
     public void AnEncoderThatBecomesBusyDuringTheHeldFillDropsTheFrameAndTheFillContinuesLater()
     {
+        using TestLayer layer = Begin();
         Start();
         _pipeline.RecordFrame(0);
         _encoder.Ready = () => _encoder.Submitted.Count < 3;
@@ -130,6 +135,7 @@ public sealed class RecordingPipelineTests : IDisposable
     [Fact]
     public void AGapIsFilledAtMostEightHeldFramesPerSubmissionAndCompletedOnFinish()
     {
+        using TestLayer layer = Begin();
         Start();
         _pipeline.RecordFrame(0);
         _pipeline.RecordFrame(600);
@@ -144,7 +150,7 @@ public sealed class RecordingPipelineTests : IDisposable
         _pipeline.EncodedFrames.Should().Be(601);
         _pipeline.AcceptedFrames.Should().Be(1);
         _encoder.Calls[^1].Should().Be("end video");
-        _encoder.Disposals.Should().Be(1, "finishing releases the encoder");
+        _encoder.Closes.Should().Be(1, "finishing closes the encoder");
         _pipeline.RecordingError.Should().BeNull();
         _pipeline.IsRecording.Should().BeFalse();
     }
@@ -152,6 +158,7 @@ public sealed class RecordingPipelineTests : IDisposable
     [Fact]
     public void FinishingEndsTheVideoExtendsTheSilenceToTheEndOfTheLastFrameAndFinalizesOnAWorker()
     {
+        using TestLayer layer = Begin();
         Start();
         _pipeline.RecordFrame(0);
         _pipeline.RecordFrame(60);
@@ -166,12 +173,13 @@ public sealed class RecordingPipelineTests : IDisposable
         _encoder.AacInput.Writes[0].Position.Should().Be(0);
         _encoder.AacInput.Ended.Should().BeTrue();
         _encoder.FinishThread.Should().NotBeNull().And.NotBeSameAs(Thread.CurrentThread, "the native finalization runs off the recording's thread");
-        _encoder.Disposals.Should().Be(1);
+        _encoder.Closes.Should().Be(1);
     }
 
     [Fact]
     public void AnEncoderThatCannotDrainHeldFramesWithinFiveSecondsFailsWithTheDrainTraceAndIsReleased()
     {
+        using TestLayer layer = Begin();
         Start();
         _pipeline.RecordFrame(0);
         _pipeline.RecordFrame(1);
@@ -186,13 +194,14 @@ public sealed class RecordingPipelineTests : IDisposable
         _clock.GetElapsedTime(started).Should().BeGreaterThan(TimeSpan.FromSeconds(5)).And.BeLessThan(TimeSpan.FromSeconds(5.01));
         _encoder.Calls.Should().NotContain("end video");
         _encoder.FinishEntered.IsSet.Should().BeFalse();
-        _encoder.Disposals.Should().Be(1);
+        _encoder.Closes.Should().Be(1);
         _titles.Should().Equal(RecordingPipeline.FailedTitle + _pipeline.RecordingError);
     }
 
     [Fact]
     public void ADrainStalledWhileAudioIsWithheldShowsBothInputsAtTheStartEveryQuarterSecondAndAtTheTimeout()
     {
+        using TestLayer layer = Begin();
         Start();
         _pipeline.RecordFrame(0);
         _pipeline.AudioStarted(2, RecordingAudioTimeline.SampleRate);
@@ -216,6 +225,7 @@ public sealed class RecordingPipelineTests : IDisposable
     [Fact]
     public void ADrainThatIsSlowThroughoutShowsTheEncodedCountRisingUntilTheTimeout()
     {
+        using TestLayer layer = Begin();
         Start();
         _pipeline.RecordFrame(0);
         _pipeline.RecordFrame(600);
@@ -234,6 +244,7 @@ public sealed class RecordingPipelineTests : IDisposable
     [Fact]
     public void ADrainThatCompletesKeepsItsStartAndEndSnapshots()
     {
+        using TestLayer layer = Begin();
         Start();
         _pipeline.RecordFrame(0);
         _pipeline.RecordFrame(600);
@@ -248,6 +259,8 @@ public sealed class RecordingPipelineTests : IDisposable
     [Fact]
     public void HeldFramesThatWaitOnTheAudioDrainBecauseTheAudioKeepsMovingWhileTheyWait()
     {
+        using TestLayer layer = Begin();
+
         // Like Linux mp4mux, the encoder takes a frame only once the audio reaches its start: T4 runs 46624563544 and
         // 46624620769 timed out here when the audio advanced only after the held frames drained.
         Start();
@@ -266,6 +279,7 @@ public sealed class RecordingPipelineTests : IDisposable
     [Fact]
     public void ACallerWaitingForTheEncoderKeepsTheAudioMovingTowardTheLastFrame()
     {
+        using TestLayer layer = Begin();
         Start();
         _pipeline.RecordFrame(0);
         _pipeline.RecordFrame(600);
@@ -287,6 +301,7 @@ public sealed class RecordingPipelineTests : IDisposable
     [Fact]
     public void WithoutARecordingThePipelineIsNotReadyForAFrame()
     {
+        using TestLayer layer = Begin();
         _pipeline.IsReadyForFrame().Should().BeFalse();
         Start();
         _pipeline.RecordFrame(0);
@@ -299,6 +314,7 @@ public sealed class RecordingPipelineTests : IDisposable
     [Fact]
     public async Task AFinalizationThatExceedsThirtySecondsFailsAndTheEncoderIsReleasedOnlyAfterTheWorkerReturns()
     {
+        using TestLayer layer = Begin();
         using var hold = new ManualResetEventSlim();
         _encoder.HoldFinish = hold;
 
@@ -317,7 +333,7 @@ public sealed class RecordingPipelineTests : IDisposable
             await finishing;
 
             _pipeline.RecordingError.Should().StartWith("The video encoder (fake-encoder) did not finalize the recording within thirty seconds.");
-            _encoder.Disposals.Should().Be(0, "the worker still owns the encoder");
+            _encoder.Closes.Should().Be(0, "the worker still owns the encoder");
         }
         finally
         {
@@ -326,12 +342,13 @@ public sealed class RecordingPipelineTests : IDisposable
         }
 
         // The encoder is released once its finalization returns; a pipeline that never releases it hangs here.
-        _encoder.Disposed.Wait();
+        _encoder.Closed.Wait();
     }
 
     [Fact]
     public void AFinalizationTheEncoderRefusesBecomesTheRecordingError()
     {
+        using TestLayer layer = Begin();
         Start();
         _pipeline.RecordFrame(0);
         _encoder.FinishResult = false;
@@ -339,12 +356,13 @@ public sealed class RecordingPipelineTests : IDisposable
         _pipeline.Finish();
 
         _pipeline.RecordingError.Should().StartWith("The video encoder (fake-encoder) could not finalize the recording. Audio samples=");
-        _encoder.Disposals.Should().Be(1);
+        _encoder.Closes.Should().Be(1);
     }
 
     [Fact]
     public void AFinalizationFailureKeepsTheEncodersErrorUnlessOneWasAlreadyKept()
     {
+        using TestLayer layer = Begin();
         Start();
         _pipeline.RecordFrame(0);
         _encoder.FinishFailure = new RecordingException("Cannot finalize recording: fake error.");
@@ -358,6 +376,7 @@ public sealed class RecordingPipelineTests : IDisposable
     [Fact]
     public void AFailureAfterTheFirstFrameBecomesTheRecordingErrorShownOnceAndTheRunContinuesWithoutRecording()
     {
+        using TestLayer layer = Begin();
         Start();
         _pipeline.RecordFrame(0);
         _encoder.CaptureFailure = new RecordingException("Cannot append recording frame: fake error.");
@@ -375,6 +394,7 @@ public sealed class RecordingPipelineTests : IDisposable
     [Fact]
     public void AFailureBeforeTheFirstFrameIsARecordingStartFailure()
     {
+        using TestLayer layer = Begin();
         Start();
         _encoder.CaptureFailure = new RecordingException("The encoder refused its first frame.");
 
@@ -388,6 +408,7 @@ public sealed class RecordingPipelineTests : IDisposable
     [Fact]
     public void AnEncoderFailureFailsTheNextFrame()
     {
+        using TestLayer layer = Begin();
         Start();
         _pipeline.RecordFrame(0);
         _encoder.Failure = new RecordingException("Recording encoder stopped: fake error.");
@@ -401,6 +422,7 @@ public sealed class RecordingPipelineTests : IDisposable
     [Fact]
     public void AnEncoderThatIsNotReadyBecauseItFailedReportsTheFailureInsteadOfDropping()
     {
+        using TestLayer layer = Begin();
         Start();
         _pipeline.RecordFrame(0);
         int checks = 0;
@@ -424,6 +446,7 @@ public sealed class RecordingPipelineTests : IDisposable
     [Fact]
     public void StoppingARecordingThatAcceptedNoFrameCancelsAndReleasesItWithOneStartFailure()
     {
+        using TestLayer layer = Begin();
         Start();
         _encoder.Ready = () => false;
         _pipeline.RecordFrame(0);
@@ -433,16 +456,17 @@ public sealed class RecordingPipelineTests : IDisposable
         stop.Should().Throw<RecordingException>().WithMessage(RecordingPipeline.NoVideoFrames);
         RecordingPipeline.NoVideoFrames.Should().Be("Recording could not start: the encoder accepted no video frames.");
         _encoder.Calls.Should().Equal("cancel");
-        _encoder.Disposals.Should().Be(1);
+        _encoder.Closes.Should().Be(1);
         _pipeline.IsRecording.Should().BeFalse();
         _pipeline.Finish();
         _pipeline.RecordingError.Should().BeNull("the start failure is reported once, by the exception");
-        _encoder.Disposals.Should().Be(1);
+        _encoder.Closes.Should().Be(1);
     }
 
     [Fact]
     public void FinishingARecordingThatAcceptedNoFrameCancelsItAndKeepsTheStartFailureAsTheRecordingError()
     {
+        using TestLayer layer = Begin();
         Start();
 
         _pipeline.Finish();
@@ -451,12 +475,13 @@ public sealed class RecordingPipelineTests : IDisposable
         _encoder.FinishEntered.IsSet.Should().BeFalse();
         _pipeline.RecordingError.Should().Be(RecordingPipeline.NoVideoFrames);
         _titles.Should().Equal(RecordingPipeline.FailedTitle + RecordingPipeline.NoVideoFrames);
-        _encoder.Disposals.Should().Be(1);
+        _encoder.Closes.Should().Be(1);
     }
 
     [Fact]
     public void AStoppedRecordingTakesNoMoreFramesOrAudio()
     {
+        using TestLayer layer = Begin();
         Start();
         _pipeline.RecordFrame(0);
 
@@ -469,12 +494,13 @@ public sealed class RecordingPipelineTests : IDisposable
         _encoder.Captured.Should().Equal(0);
         _encoder.AacInput.Writes.Should().NotContain(write => !write.Silent, "no browser audio is written after the intake stopped");
         _pipeline.Finish();
-        _encoder.Disposals.Should().Be(1);
+        _encoder.Closes.Should().Be(1);
     }
 
     [Fact]
     public void BrowserAudioIsPlacedOnTheRecordingTimelineAndSilenceStopsWhileTheStreamIsActive()
     {
+        using TestLayer layer = Begin();
         Start();
         _pipeline.RecordFrame(0);
         _pipeline.AudioStarted(2, RecordingAudioTimeline.SampleRate);
@@ -493,7 +519,8 @@ public sealed class RecordingPipelineTests : IDisposable
     [Fact]
     public void AudioTheMixerQueuedWhileVideoRanLandsWhereItWasProduced_WithNoSilencePrefilledByTheVideo()
     {
-        FrameClock frames = _pipeline.Start(_clock, () => _encoder, _titles.Add);
+        using TestLayer layer = Begin();
+        FrameClock frames = _pipeline.Start(() => _encoder, _titles.Add);
 
         // The mixer starts with the recording; the main thread drains its first packet only after a second of video.
         _pipeline.MixerStarted();
@@ -514,7 +541,8 @@ public sealed class RecordingPipelineTests : IDisposable
     [Fact]
     public void TheMixersSilenceMovesTheTrackOnWhileItsStreamIsActive_AndTheNextSoundFollowsItUntrimmed()
     {
-        FrameClock frames = _pipeline.Start(_clock, () => _encoder, _titles.Add);
+        using TestLayer layer = Begin();
+        FrameClock frames = _pipeline.Start(() => _encoder, _titles.Add);
         _pipeline.MixerStarted();
         _pipeline.RecordFrame(0);
         _pipeline.AudioStarted(2, RecordingAudioTimeline.SampleRate);
@@ -536,7 +564,8 @@ public sealed class RecordingPipelineTests : IDisposable
     [Fact]
     public void TheMixersSilenceNeverMovesTheTrackBack()
     {
-        FrameClock frames = _pipeline.Start(_clock, () => _encoder, _titles.Add);
+        using TestLayer layer = Begin();
+        FrameClock frames = _pipeline.Start(() => _encoder, _titles.Add);
         _pipeline.MixerStarted();
         _pipeline.AudioStarted(2, RecordingAudioTimeline.SampleRate);
         _pipeline.AudioPacket([.. Enumerable.Repeat(0.25f, 480), .. Enumerable.Repeat(0.5f, 480)], 480, OriginMilliseconds(frames) + 100);
@@ -552,7 +581,8 @@ public sealed class RecordingPipelineTests : IDisposable
     [Fact]
     public void AudioProducedJustBeforeSilenceTheVideoAlreadyCommittedIsTrimmedThere_NotAFailure()
     {
-        FrameClock frames = _pipeline.Start(_clock, () => _encoder, _titles.Add);
+        using TestLayer layer = Begin();
+        FrameClock frames = _pipeline.Start(() => _encoder, _titles.Add);
 
         // No audio stream yet: frame 72 commits silence up to 1.2 s (57 600 samples).
         for (long frame = 0; frame <= 72; frame++)
@@ -571,6 +601,7 @@ public sealed class RecordingPipelineTests : IDisposable
     [Fact]
     public void MixerStarted_WithoutARecording_DoesNothing()
     {
+        using TestLayer layer = Begin();
         _pipeline.MixerStarted();
         _pipeline.RecordingError.Should().BeNull();
     }
@@ -578,6 +609,7 @@ public sealed class RecordingPipelineTests : IDisposable
     [Fact]
     public void APacketTheTrackRefusesBecomesTheRecordingErrorWithItsFiguresAndLaterPacketsAreSkipped()
     {
+        using TestLayer layer = Begin();
         Start();
         _pipeline.RecordFrame(0);
         _pipeline.AudioStarted(1, RecordingAudioTimeline.SampleRate);
@@ -594,6 +626,7 @@ public sealed class RecordingPipelineTests : IDisposable
     [Fact]
     public void WithoutARecordingBrowserAudioIsNotRecordedAndAFailureIsKeptOnlyAsTheAudioError()
     {
+        using TestLayer layer = Begin();
         _pipeline.AudioStarted(2, RecordingAudioTimeline.SampleRate);
         _pipeline.AudioPacket(Packet480, 480, 7_000);
         _pipeline.AudioStopped();
@@ -606,6 +639,7 @@ public sealed class RecordingPipelineTests : IDisposable
     [Fact]
     public void AudioErrorsKeepTheFirstFailureAndBecomeTheRecordingErrorWhileARecordingIsAttached()
     {
+        using TestLayer layer = Begin();
         Start();
 
         _pipeline.AudioFailed("The first stream failed.");
@@ -619,6 +653,7 @@ public sealed class RecordingPipelineTests : IDisposable
     [Fact]
     public void ResetClearsTheFailuresAndCountersOfTheLastRun()
     {
+        using TestLayer layer = Begin();
         Start();
         _pipeline.RecordFrame(0);
         _pipeline.AudioFailed("The output failed.");
@@ -638,6 +673,7 @@ public sealed class RecordingPipelineTests : IDisposable
     [Fact]
     public void TheRecordingRefusesEveryCallFromAnotherThread()
     {
+        using TestLayer layer = Begin();
         Start();
         _pipeline.RecordFrame(0);
         Exception?[] failures = [];
@@ -657,13 +693,14 @@ public sealed class RecordingPipelineTests : IDisposable
         other.Join();
         failures.Should().HaveCount(7).And.OnlyContain(failure => failure is InvalidOperationException && failure.Message == "The recording must stay on the thread that started it.");
         _pipeline.IsRecording.Should().BeTrue();
-        _encoder.Disposals.Should().Be(0);
+        _encoder.Closes.Should().Be(0);
     }
 
     [Fact]
     public void FramesAreSubmittedAtTheTimelinesRate()
     {
-        _pipeline.Start(_clock, () => _encoder, _titles.Add, framesPerSecond: 50);
+        using TestLayer layer = Begin();
+        _pipeline.Start(() => _encoder, _titles.Add, framesPerSecond: 50);
 
         _pipeline.RecordFrame(100);
 
@@ -682,7 +719,10 @@ public sealed class RecordingPipelineTests : IDisposable
         return text[start..text.IndexOf(after, start, StringComparison.Ordinal)];
     }
 
-    private void Start() => _pipeline.Start(_clock, () => _encoder, _titles.Add);
+    private void Start() => _pipeline.Start(() => _encoder, _titles.Add);
+
+    /// <summary>Begins the test's layer: the pipeline gets this test's clock and encoder, and any other service fails.</summary>
+    private TestLayer Begin() => TestLookup.Begin(Unfaked.Fail).Use<TimeProvider>(_clock).Use<IVideoEncoder>(_encoder);
 
     private long OriginMilliseconds(FrameClock frames) => frames.OriginTimestamp / (_clock.TimestampFrequency / 1000);
 }

@@ -10,7 +10,7 @@ namespace Denice.Analyzers.Tests;
 
 /// <summary>
 /// DN0036 (no-literal-case-mode-seed): a <c>true</c>/<c>false</c> literal passed as the <c>caseSensitive</c> argument
-/// of the overlay factory <c>SystemServicesBuilder.NewOverlay</c> is a build error, so the simulator's case mode is
+/// of the overlay factory <c>FileSystemOverlay.NewOverlay</c> is a build error, so the simulator's case mode is
 /// seeded from the real host. The check targets the <c>NewOverlay</c> call, NOT the <c>InMemoryFileSystemStore</c>
 /// constructor: the constructor is only ever reached through <c>NewOverlay</c>, which forwards its own parameter, so a
 /// re-hardcode would be a literal at the <c>NewOverlay</c> call. Only the <c>caseSensitive</c> argument at that site is
@@ -19,13 +19,13 @@ namespace Denice.Analyzers.Tests;
 /// </summary>
 public class NoLiteralCaseModeSeedAnalyzerTests
 {
-    // Stand-ins for the overlay, the overlay factory NewOverlay, and the builder entry points come from the shared owner
+    // Stand-ins for the store, the overlay factory NewOverlay, and the overlay entry points come from the shared owner
     // SharedAnalyzerSources.OverlaySeedHelpers (spelled once, consumed by both seed-site rule test classes), matched by
     // namespace + name AND the declaring assembly. NewOverlay forwards its own tempRoot/caseSensitive parameters to the
-    // store constructor, exactly as the real builder does, so the preamble's own construction seeds from parameters
+    // store constructor, exactly as the real overlay does, so the preamble's own construction seeds from parameters
     // (never a literal) and adds no diagnostic. RunAsync compiles this preamble into an assembly named
     // Denice.TestHelpers so the overlay carries the identity the analyzer pins on (WellKnownType.IsInAssembly).
-    // SetCaseSensitive (on the store) and SimulateCaseSensitivity (on the builder) are the deliberate post-construction
+    // SetCaseSensitive (on the store) and SimulateCaseSensitivity (on the overlay) are the deliberate post-construction
     // switches the rule must leave alone.
     private const string Preamble = SharedAnalyzerSources.OverlaySeedHelpers;
 
@@ -34,7 +34,7 @@ public class NoLiteralCaseModeSeedAnalyzerTests
     {
         // The case mode seed is visible only at the NewOverlay CALL — NewOverlay forwards its own parameter to the store
         // constructor, so a re-hardcoded literal here is exactly the surface the constructor-site check cannot see.
-        const string body = "InMemoryFileSystemStore Make(string root) => SystemServicesBuilder.NewOverlay(root, caseSensitive: true);";
+        const string body = "InMemoryFileSystemStore Make(string root) => FileSystemOverlay.NewOverlay(root, caseSensitive: true);";
 
         Diagnostic diagnostic = Assert.Single(await RunAsync(body));
 
@@ -44,8 +44,8 @@ public class NoLiteralCaseModeSeedAnalyzerTests
     [Fact]
     public async Task RuntimeCaseSensitiveAtNewOverlayCall_IsNotReported()
     {
-        // A real-host-valued caseSensitive at the NewOverlay call — what Fake()/SimulateFileSystem actually pass — is left alone.
-        const string body = "InMemoryFileSystemStore Make(string root, bool cs) => SystemServicesBuilder.NewOverlay(root, cs);";
+        // A real-host-valued caseSensitive at the NewOverlay call — what FileSystemOverlay.Over/Empty actually pass — is left alone.
+        const string body = "InMemoryFileSystemStore Make(string root, bool cs) => FileSystemOverlay.NewOverlay(root, cs);";
 
         Assert.Empty(await RunAsync(body));
     }
@@ -63,9 +63,31 @@ public class NoLiteralCaseModeSeedAnalyzerTests
     [Fact]
     public async Task SimulateCaseSensitivityMethodWithLiteral_IsNotReported()
     {
-        const string body = "void Flip(SystemServicesBuilder builder) => builder.SimulateCaseSensitivity(false);";
+        const string body = "void Flip(FileSystemOverlay overlay) => overlay.SimulateCaseSensitivity(false);";
 
         Assert.Empty(await RunAsync(body));
+    }
+
+    [Fact]
+    public async Task LiteralAtNewOverlayOnAnotherTestHelpersType_IsNotReported()
+    {
+        // The overlay factory is FileSystemOverlay.NewOverlay and nothing else: a same-named static NewOverlay on
+        // another Denice.TestHelpers type is not the seed site, so a literal there is not this rule's to judge.
+        const string source = Preamble + """
+
+            namespace Denice.TestHelpers
+            {
+                public static class OtherHelper
+                {
+                    public static InMemoryFileSystemStore NewOverlay(string tempRoot, bool caseSensitive) =>
+                        new InMemoryFileSystemStore(tempRoot, caseSensitive);
+
+                    public static InMemoryFileSystemStore Make(string root) => NewOverlay(root, caseSensitive: true);
+                }
+            }
+            """;
+
+        Assert.Empty(await AnalyzerRunner.RunAsync<NoLiteralCaseModeSeedAnalyzer>(source, "Denice.TestHelpers"));
     }
 
     // Binds this rule's preamble and analyzer type to the shared seed-site wrapper (SeedSiteAnalyzerRunner), which owns

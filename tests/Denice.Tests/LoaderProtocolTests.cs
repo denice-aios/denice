@@ -3,6 +3,7 @@
 using System.IO;
 using System.Text.Json;
 using Denice.Abstractions.Contracts;
+using Denice.Composition;
 using Denice.TestHelpers;
 using Denice.Updates;
 using FluentAssertions;
@@ -17,8 +18,6 @@ namespace Denice.Tests;
 public sealed class LoaderProtocolTests
 {
     private const string Version = "0.1.5-pre-release+abcdef0";
-
-    private readonly ISystemServices services = SystemServicesBuilder.Real().Build();
 
     [Fact]
     public void Constants_EqualTheSharedProtocolFile()
@@ -68,10 +67,11 @@ public sealed class LoaderProtocolTests
     public void EntryRid_OfAFileThatIsNotExactlyTheVersionsEntry_IsNull(string fileName) =>
         LoaderProtocol.EntryRid(fileName, Version).Should().BeNull();
 
-    private JsonElement Spec()
+    private static JsonElement Spec()
     {
-        IFileReader reader = services.FileSystem.GetFileReader();
-        string? directory = services.Environment.GetBaseDirectory();
+        using TestLayer t = TestLookup.Begin(Unfaked.Production);
+        IFileReader reader = ServiceLookup.Get<IFileReader>();
+        string? directory = ServiceLookup.Get<IEnvironment>().GetBaseDirectory();
         while (directory is not null && !reader.Exists(Path.Combine(directory, "eng", "loader-protocol.json")))
         {
             directory = Path.GetDirectoryName(directory.TrimEnd('/', '\\'));

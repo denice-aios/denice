@@ -15,6 +15,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <ProjectReference Include="../../src/Denice.Composition/Denice.Composition.csproj" />
     <ProjectReference Include="../../src/Denice.Engine/Denice.Engine.csproj" />
     <ProjectReference Include="../../src/Denice.Updates/Denice.Updates.csproj" />
     <ProjectReference Include="../../src/Denice.Scripting/Denice.Scripting.csproj" />

@@ -1,11 +1,17 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using Denice.Composition;
+using Denice.CrossPlatform.Failures;
+using Denice.CrossPlatform.Windows.Desktop;
 using Denice.CrossPlatform.Windows.Hardware.Desktop;
 using Denice.CrossPlatform.Windows.Hardware.Recording;
 using Denice.CrossPlatform.Windows.Recording;
+using Denice.Desktop.Frames;
 using Denice.Desktop.Recording;
+using Denice.TestHelpers;
 using FluentAssertions;
 using SharpGen.Runtime;
+using SkiaSharp;
 using Xunit;
 
 namespace Denice.CrossPlatform.Tests;
@@ -15,37 +21,51 @@ namespace Denice.CrossPlatform.Tests;
 /// hardware-encoder requirement, the capture as a new NV12 conversion kept as the held frame, sample times in 100 ns units,
 /// the eight-sample capacity as readiness, Media Foundation failures as <see cref="RecordingException"/>, finalization,
 /// and one recording through the shared pipeline. The recording rules themselves are the pipeline's
-/// (<see cref="RecordingPipelineTests"/>). Not hardware tests: they run on every Windows leg.
+/// (<see cref="RecordingPipelineTests"/>). Not hardware tests: they run on every Windows leg. The encoder records the
+/// registered desktop window's composition: each test opens a real Win32 window (no graphics adapter is needed) whose GPU,
+/// ANGLE and Skia are fakes, composes one 64x48 presentation texture, and registers the encoder, sink writer, session and
+/// clock on its own layer (<see cref="Begin"/>).
 /// </summary>
 public sealed class WindowsVideoEncoderTests : IDisposable
 {
     private const string Destination = @"C:\recordings\out.mp4";
     private readonly PacingClock _clock = new();
-    private readonly FakeGpuDevice _device = new();
+    private readonly FakeGraphicsAdapters _gpu = new(new DisplayAdapter("Fake GPU", 0x10DE, 0x2204, false));
+    private readonly FakeAngle _angle = new();
+    private readonly FakeSkiaGpu _skia = new();
     private readonly FakeMediaSession _session = new();
-    private readonly FakeSinkWriter _writer = new();
-    private readonly FakeGpuTexture _presentation = FakeGpuTexture.Create(64, 48, GpuFormat.Rgba8);
+    private readonly FakeSinkWriter _writer;
+    private readonly WindowsDesktopWindow _window = new();
+    private readonly WindowsVideoEncoder _encoder = new();
 
     public WindowsVideoEncoderTests()
     {
-        _device.ProtectMultithreaded();
+        _writer = new FakeSinkWriter(_gpu);
     }
 
-    private FakeVideoProcessor Processor => _device.Processor;
+    /// <summary>Gets the compositor's device, which the encoder borrows.</summary>
+    private FakeGpuDevice Device => _gpu.Created[0];
+
+    /// <summary>Gets the composed presentation texture the encoder captures.</summary>
+    private FakeGpuTexture Presentation => Device.Created[0];
+
+    private FakeVideoProcessor Processor => Device.Processor;
 
     public void Dispose()
     {
-        _presentation.Dispose();
+        // Each test's run has closed the encoder and the window already; closing again does nothing.
+        _encoder.Dispose();
+        _window.Dispose();
         _writer.Dispose();
         _session.Dispose();
-        _device.Dispose();
         _clock.Dispose();
     }
 
     [Fact]
     public void StartingAddsVideoThenAudioBeginsWritingAndRequiresTheHardwareEncoder()
     {
-        using WindowsVideoEncoder encoder = Create();
+        using Run run = Begin();
+        IVideoEncoder encoder = Create();
 
         _writer.Path.Should().Be(Destination);
         _writer.Calls.Should().Equal("AddVideoStream", "AddAudioStream", "BeginWriting", "DescribeEncoder");
@@ -54,12 +74,13 @@ public sealed class WindowsVideoEncoderTests : IDisposable
         _writer.DescribedStream.Should().Be(FakeSinkWriter.VideoStream);
         encoder.Name.Should().Be("fake-hardware-encoder");
         encoder.IsReadyForVideo.Should().BeTrue();
-        _writer.SampleSlots.CurrentCount.Should().Be(WindowsVideoEncoder.Capacity);
+        _writer.Slots.CurrentCount.Should().Be(WindowsVideoEncoder.Capacity);
     }
 
     [Fact]
     public void ASoftwareEncoderFailsTheStartAndReleasesEverything()
     {
+        using Run run = Begin();
         _writer.Selection = new EncoderSelection(true, string.Empty);
 
         Action create = () => Create().Dispose();
@@ -73,6 +94,7 @@ public sealed class WindowsVideoEncoderTests : IDisposable
     [Fact]
     public void ATransformThatIsNoVideoEncoderFailsTheStart()
     {
+        using Run run = Begin();
         _writer.Selection = new EncoderSelection(false, string.Empty);
 
         Action create = () => Create().Dispose();
@@ -83,23 +105,20 @@ public sealed class WindowsVideoEncoderTests : IDisposable
     [Fact]
     public void ADeviceWithoutMultithreadProtectionIsRefusedBeforeAnyWriterExists()
     {
-        bool writerCreated = false;
-        using var unprotected = new FakeGpuDevice();
+        using Run run = Begin();
+        using TestLayer unprotected = TestLookup.Begin(Unfaked.Production).Wrap<IGpuDevice>(device => new UnprotectedDevice(device));
 
-        Action create = () => WindowsVideoEncoder.Create(Destination, unprotected, 64, 48, _clock, () => _presentation, () => _session, (_, _, _) =>
-        {
-            writerCreated = true;
-            return _writer;
-        }).Dispose();
+        Action create = () => Create().Dispose();
 
         create.Should().Throw<InvalidOperationException>().WithMessage("Media Foundation requires the shared D3D11 device to be multithread protected.");
-        writerCreated.Should().BeFalse();
+        _writer.Path.Should().BeNull("no writer is created");
         _session.IsDisposed.Should().BeTrue();
     }
 
     [Fact]
     public void AnAacTrackThatCannotBeCreatedFailsTheStartWithItsName()
     {
+        using Run run = Begin();
         _writer.AudioStreamFailure = new SharpGenException(Result.Fail);
 
         Action create = () => Create().Dispose();
@@ -112,29 +131,31 @@ public sealed class WindowsVideoEncoderTests : IDisposable
     [Fact]
     public void ACaptureConvertsThePresentationToANewTextureThatStaysTheHeldFrameAtItsOwnTimes()
     {
-        using WindowsVideoEncoder encoder = Create();
+        using Run run = Begin();
+        IVideoEncoder encoder = Create();
 
         encoder.CaptureAndSubmit(0, 60);
         encoder.SubmitHeld(1, 60);
         encoder.SubmitHeld(2, 60);
         encoder.CaptureAndSubmit(3, 60);
 
-        IGpuTexture first = Processor.Conversions[0].Destination;
-        IGpuTexture second = Processor.Conversions[1].Destination;
+        FakeGpuTexture first = Processor.Conversions[0].Destination;
+        FakeGpuTexture second = Processor.Conversions[1].Destination;
         _writer.Video.Select(sample => sample.Texture).Should().Equal(first, first, first, second);
         _writer.Video.Select(sample => sample.Time).Should().Equal(0L, 166_666L, 333_333L, 500_000L);
         _writer.Video.Select(sample => sample.Duration).Should().Equal(166_666L, 166_667L, 166_667L, 166_666L);
         _writer.Video.Should().OnlyContain(sample => sample.Stream == FakeSinkWriter.VideoStream);
-        first.Should().BeOfType<FakeGpuTexture>().Which.IsDisposed.Should().BeTrue("the held image is released once a newer one replaces it");
-        second.Should().BeOfType<FakeGpuTexture>().Which.IsDisposed.Should().BeFalse();
-        Processor.Conversions.Should().OnlyContain(conversion => ReferenceEquals(conversion.Source, _presentation));
+        first.IsDisposed.Should().BeTrue("the held image is released once a newer one replaces it");
+        second.IsDisposed.Should().BeFalse();
+        Processor.Conversions.Should().OnlyContain(conversion => ReferenceEquals(conversion.Source, Presentation));
     }
 
     [Fact]
     public void ReadinessIsAFreeSampleSlotAndAFullEncoderTakesNoFrameAndAllocatesNoTexture()
     {
         _writer.RetainsSamples = true;
-        using WindowsVideoEncoder encoder = Create();
+        using Run run = Begin();
+        IVideoEncoder encoder = Create();
         encoder.CaptureAndSubmit(0, 60);
         for (int frame = 1; frame < WindowsVideoEncoder.Capacity; frame++)
         {
@@ -155,20 +176,22 @@ public sealed class WindowsVideoEncoderTests : IDisposable
     [Fact]
     public void AFailedConversionIsARecordingFailureAndReturnsItsReservedSlot()
     {
-        using WindowsVideoEncoder encoder = Create();
+        using Run run = Begin();
+        IVideoEncoder encoder = Create();
         Processor.ConvertFailure = new IOException("blt failed");
 
         Action capture = () => encoder.CaptureAndSubmit(0, 60);
 
         capture.Should().Throw<RecordingException>().WithMessage("blt failed").WithInnerException<IOException>();
-        _writer.SampleSlots.CurrentCount.Should().Be(WindowsVideoEncoder.Capacity);
+        _writer.Slots.CurrentCount.Should().Be(WindowsVideoEncoder.Capacity);
         _writer.Video.Should().BeEmpty();
     }
 
     [Fact]
     public void AudioTheSinkWriterRejectsIsARecordingFailureNamingMediaFoundation()
     {
-        using WindowsVideoEncoder encoder = Create();
+        using Run run = Begin();
+        IVideoEncoder encoder = Create();
         _writer.AudioFailure = new SharpGenException(Result.Fail);
 
         Action write = () => encoder.Audio.Write(new float[960], 480, 0);
@@ -179,18 +202,20 @@ public sealed class WindowsVideoEncoderTests : IDisposable
     [Fact]
     public void AHeldFrameNeedsACapturedFrame()
     {
-        using WindowsVideoEncoder encoder = Create();
+        using Run run = Begin();
+        IVideoEncoder encoder = Create();
 
         Action held = () => encoder.SubmitHeld(0, 60);
 
         held.Should().Throw<RecordingException>().WithMessage("No captured frame is held.");
-        _writer.SampleSlots.CurrentCount.Should().Be(WindowsVideoEncoder.Capacity);
+        _writer.Slots.CurrentCount.Should().Be(WindowsVideoEncoder.Capacity);
     }
 
     [Fact]
     public void FinishingEndsBothSegmentsAndFinalizesAndDisposingReleasesEverythingButTheBorrowedDevice()
     {
-        WindowsVideoEncoder encoder = Create();
+        using Run run = Begin();
+        IVideoEncoder encoder = Create();
         encoder.CaptureAndSubmit(0, 60);
 
         encoder.EndVideo();
@@ -205,13 +230,14 @@ public sealed class WindowsVideoEncoderTests : IDisposable
         _writer.IsDisposed.Should().BeTrue();
         Processor.IsDisposed.Should().BeTrue();
         _session.IsDisposed.Should().BeTrue();
-        _device.IsDisposed.Should().BeFalse("the compositor's device is borrowed");
+        Device.IsDisposed.Should().BeFalse("the compositor's device is borrowed");
     }
 
     [Fact]
     public void ACancelledRecordingIsNotFinalized()
     {
-        WindowsVideoEncoder encoder = Create();
+        using Run run = Begin();
+        IVideoEncoder encoder = Create();
 
         encoder.Cancel();
         encoder.Dispose();
@@ -223,8 +249,9 @@ public sealed class WindowsVideoEncoderTests : IDisposable
     [Fact]
     public void OneRecordingThroughThePipelineHoldsTheImageThroughMissedSlotsAndFinalizes()
     {
+        using Run run = Begin();
         RecordingPipeline pipeline = RecordingPipeline.Create();
-        _ = pipeline.Start(_clock, () => Create(), _ => { });
+        _ = pipeline.Start(Create, _ => { });
 
         pipeline.RecordFrame(0);
         pipeline.RecordFrame(3);
@@ -245,13 +272,15 @@ public sealed class WindowsVideoEncoderTests : IDisposable
     [Fact]
     public void AudioIsWrittenAtItsTimelinePositionAndARejectionNamesMediaFoundation()
     {
+        using TestLayer t = TestLookup.Begin(Unfaked.Fail).Use<ISinkWriter>(_writer);
+        SinkWriterState writer = _writer.CreateForAudio(Destination);
         short[] samples = new short[1024];
 
-        WindowsVideoEncoder.WriteAudioSamples(_writer, FakeSinkWriter.AudioStream, samples, 480, 48_000);
+        WindowsVideoEncoder.WriteAudioSamples(writer, FakeSinkWriter.AudioStream, samples, 480, 48_000);
 
         _writer.Audio.Should().Equal(new FakeSinkWriter.AudioSample(FakeSinkWriter.AudioStream, 960, 10_000_000, 100_000));
         _writer.AudioFailure = new SharpGenException(Result.Fail);
-        Action rejected = () => WindowsVideoEncoder.WriteAudioSamples(_writer, FakeSinkWriter.AudioStream, samples, 480, 0);
+        Action rejected = () => WindowsVideoEncoder.WriteAudioSamples(writer, FakeSinkWriter.AudioStream, samples, 480, 0);
         rejected.Should().Throw<RecordingException>().WithMessage("Media Foundation rejected recorded audio: *");
     }
 
@@ -265,10 +294,97 @@ public sealed class WindowsVideoEncoderTests : IDisposable
     public void ATimelinePositionIsItsMediaTimeInWhole100NanosecondUnits(long position, int rate, long expected) =>
         WindowsVideoEncoder.SampleTime(position, rate).Should().Be(expected);
 
-    private WindowsVideoEncoder Create() =>
-        WindowsVideoEncoder.Create(Destination, _device, 64, 48, _clock, () => _presentation, () => _session, (path, device, capacity) =>
+    /// <summary>Starts the registered encoder on the compositor's 64x48 composition, as the desktop does.</summary>
+    /// <returns>The started encoder.</returns>
+    private IVideoEncoder Create()
+    {
+        IVideoEncoder encoder = ServiceLookup.Get<IVideoEncoder>();
+        try
         {
-            device.Should().BeSameAs(_device);
-            return _writer.Open(path, capacity);
-        });
+            encoder.Start(Destination, new SKSizeI(64, 48));
+        }
+        finally
+        {
+            if (_writer.Device is not null)
+            {
+                _writer.Device.Should().BeSameAs(Device.State, "the writer encodes on the compositor's device");
+            }
+        }
+
+        return encoder;
+    }
+
+    /// <summary>
+    /// Begins the test's layer: the fake GPU, ANGLE and Skia under a real Win32 window, the encoder, sink writer, session and
+    /// clock; then opens the window and composes the presentation texture the encoder captures.
+    /// </summary>
+    /// <returns>The run, which closes the encoder and the window before it ends the layer.</returns>
+    private Run Begin()
+    {
+        TestLayer layer = _gpu.Use(TestLookup.Begin(Unfaked.Production))
+            .Use<IAngle>(_angle)
+            .Use<ISkiaGpu>(_skia)
+            .Use<TimeProvider>(_clock)
+            .Use<MediaSessionMaker>(() => _session)
+            .Use<ISinkWriter>(_writer)
+            .Use<IDesktopWindow>(_window)
+            .Use<IVideoEncoder>(_encoder);
+        var run = new Run(layer, _window, _encoder);
+        try
+        {
+            _window.Open(64, 48, new CallbackFailures(), TimeSpan.FromSeconds(10));
+            _window.Gpu.CreatePresentationTarget(64, 48).Dispose();
+            return run;
+        }
+        catch
+        {
+            run.Dispose();
+            throw;
+        }
+    }
+
+    /// <summary>One test's layer with its window and encoder, closed while the layer still answers their services.</summary>
+    /// <param name="layer">The test's layer.</param>
+    /// <param name="window">The desktop window.</param>
+    /// <param name="encoder">The encoder.</param>
+    private sealed class Run(TestLayer layer, WindowsDesktopWindow window, WindowsVideoEncoder encoder) : IDisposable
+    {
+        public void Dispose()
+        {
+            encoder.Close();
+            window.Close();
+            layer.Dispose();
+        }
+    }
+
+    /// <summary>The compositor's device, reporting that its immediate context is not multithread protected.</summary>
+    /// <param name="real">The fake GPU's device service.</param>
+    private sealed class UnprotectedDevice(IGpuDevice real) : IGpuDevice
+    {
+        public nint NativePointer(GpuDeviceState device) => real.NativePointer(device);
+
+        public bool IsMultithreadProtected(GpuDeviceState device) => false;
+
+        public DisplayAdapter Adapter(GpuDeviceState device) => real.Adapter(device);
+
+        public int RemovedReason(GpuDeviceState device) => real.RemovedReason(device);
+
+        public void ProtectMultithreaded(GpuDeviceState device) => real.ProtectMultithreaded(device);
+
+        public GpuTextureState CreateTexture(GpuDeviceState device, uint width, uint height, GpuFormat format, GpuTextureUse use) =>
+            real.CreateTexture(device, width, height, format, use);
+
+        public GpuTextureState CreateTexture(GpuDeviceState device, uint width, uint height, GpuFormat format, GpuTextureUse use, nint pixels, uint rowPitch) =>
+            real.CreateTexture(device, width, height, format, use, pixels, rowPitch);
+
+        public GpuTextureState OpenSharedTexture(GpuDeviceState device, nint handle) => real.OpenSharedTexture(device, handle);
+
+        public void Copy(GpuDeviceState device, GpuTextureState destination, GpuTextureState source) => real.Copy(device, destination, source);
+
+        public GpuFenceState CreateFence(GpuDeviceState device) => real.CreateFence(device);
+
+        public VideoProcessorState CreateVideoProcessor(GpuDeviceState device) => real.CreateVideoProcessor(device);
+
+        public void Release(GpuDeviceState device) => real.Release(device);
+    }
 }

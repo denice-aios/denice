@@ -32,12 +32,10 @@ internal static class OsRelease
     private const string FileName = "os-release";
 
     /// <summary>Reads the os-release file's keys.</summary>
-    /// <param name="files">The system files.</param>
     /// <returns>The os-release keys, each as a fact.</returns>
-    internal static KeyValueFacts Read(SystemFiles files)
+    internal static KeyValueFacts Read()
     {
-        ArgumentNullException.ThrowIfNull(files);
-        return KeyValueFacts.From(files.ReadFirst(EtcPath, UsrLibPath), FileName, Parse);
+        return KeyValueFacts.From(SystemFiles.ReadFirst(EtcPath, UsrLibPath), FileName, Parse);
     }
 
     /// <summary>Parses os-release text into its keys and values.</summary>

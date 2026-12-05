@@ -9,8 +9,8 @@ namespace Denice.CrossPlatform.Windows.Hardware.Desktop;
 /// <summary>
 /// The owned <see cref="IAngle"/> adapter: the owner of <c>av_libglesv2</c> in the native owner table (the stock combined
 /// ANGLE library shipped for Windows x64 and ARM64). Its imports are its own private members, and it is the single owner of
-/// the EGL and GLES constants and attribute lists the compositor passes to ANGLE. It holds no state. It is
-/// <c>internal</c> with a <c>private</c> constructor and handed out only as its interface. A step that acts on a display,
+/// the EGL and GLES constants and attribute lists the compositor passes to ANGLE. It holds no state. It is made only in
+/// this assembly's <see cref="Registration.Register"/> and handed out only as its interface. A step that acts on a display,
 /// device, context, surface or image refuses a zero handle before the native call: the compositor never passes one.
 /// </summary>
 internal sealed partial class Angle : IAngle
@@ -36,8 +36,8 @@ internal sealed partial class Angle : IAngle
     private static readonly int[] PbufferAttributes = [0x3057, 1, 0x3056, 1, EglNone];
     private static readonly int[] NoAttributes = [EglNone];
 
-    // Private constructor (Wall 1): only this class's own factory constructs it.
-    private Angle()
+    /// <summary>Initializes a new instance of the <see cref="Angle"/> class.</summary>
+    internal Angle()
     {
     }
 
@@ -158,10 +158,6 @@ internal sealed partial class Angle : IAngle
         ArgumentOutOfRangeException.ThrowIfZero(texture);
         GlDeleteTextures(1, in texture);
     }
-
-    /// <summary>Gets ANGLE's entry points.</summary>
-    /// <returns>The entry points, as their interface.</returns>
-    internal static IAngle Create() => new Angle();
 
     [LibraryImport(Library, EntryPoint = "EGL_CreateDeviceANGLE")]
     private static partial nint EglCreateDevice(int type, nint device, nint attributes);

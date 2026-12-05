@@ -11,10 +11,11 @@ namespace Denice.Analyzers;
 /// <c>DateTimeOffset.Now</c>/<c>UtcNow</c>, a <c>Stopwatch</c>, or <c>Environment.TickCount</c> — and a direct
 /// <c>TimeProvider</c> acquisition (<c>TimeProvider.System</c>, or any static member of <c>System.TimeProvider</c>
 /// that hands back a <c>TimeProvider</c>). The raw wall-clock reads are banned everywhere; the direct acquisition is
-/// legal only at the one <c>SystemServices.Create()</c> composition point and the test <c>SystemServicesBuilder</c>,
-/// because that is where the clock is wired into <c>ISystemServices</c> (timeprovider-on-the-container). Everywhere
-/// else reads time off the injected clock <c>ISystemServices.Clock</c>, so tests control it. An instance call on an
-/// already-injected clock (<c>clock.GetUtcNow()</c>) is not an acquisition and is never caught; constructing or
+/// legal only inside <c>Denice.Engine</c>'s <c>Registration</c>, because that is where the clock is registered with the
+/// lookup. Everywhere else, test code included, gets the clock from the lookup with
+/// <c>ServiceLookup.Get&lt;TimeProvider&gt;()</c>, so tests control it: a test puts a <c>FakeTimeProvider</c> on its
+/// layer, and one that falls through gets production's. An instance call on a clock already in hand
+/// (<c>clock.GetUtcNow()</c>) is not an acquisition and is never caught; constructing or
 /// comparing <c>DateTime</c>/<c>DateTimeOffset</c> values remains legal.
 /// </summary>
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
@@ -35,12 +36,12 @@ public sealed class TimeMustUseTimeProviderAnalyzer : DiagnosticAnalyzer
 
     private static readonly DiagnosticDescriptor Rule = new(
         id: DiagnosticId,
-        title: "Time must be read through the injected clock on ISystemServices",
-        messageFormat: "Clock access '{0}' bypasses the injected clock; read time off ISystemServices.Clock — a raw wall-clock read is banned everywhere and a direct TimeProvider acquisition only at the composition point",
+        title: "Time must be read through the clock from the service lookup",
+        messageFormat: "Clock access '{0}' bypasses the injected clock; read time off ServiceLookup.Get<TimeProvider>() — a raw wall-clock read is banned everywhere and a direct TimeProvider acquisition only in Engine's Register method",
         category: Category,
         defaultSeverity: DiagnosticSeverity.Warning,
         isEnabledByDefault: true,
-        description: "A raw wall-clock read (DateTime.Now/UtcNow/Today, DateTimeOffset.Now/UtcNow, Stopwatch, Environment.TickCount) is banned everywhere, and a direct TimeProvider acquisition (TimeProvider.System, or any static System.TimeProvider member returning a TimeProvider) is legal only at the one SystemServices.Create() composition point and the test SystemServicesBuilder. Everywhere else reads time through the injected clock off ISystemServices.Clock, so tests control the clock.");
+        description: "A raw wall-clock read (DateTime.Now/UtcNow/Today, DateTimeOffset.Now/UtcNow, Stopwatch, Environment.TickCount) is banned everywhere, and a direct TimeProvider acquisition (TimeProvider.System, or any static System.TimeProvider member returning a TimeProvider) is legal only in Denice.Engine's Registration, where the clock is registered. Everywhere else, test code included, gets the clock from the lookup with ServiceLookup.Get<TimeProvider>(), so tests control the clock: a test puts a FakeTimeProvider on its layer.");
 
     private static readonly ImmutableArray<DiagnosticDescriptor> SupportedRules = ImmutableArray.Create(Rule);
 
@@ -63,9 +64,8 @@ public sealed class TimeMustUseTimeProviderAnalyzer : DiagnosticAnalyzer
     private static void Inspect(OperationAnalysisContext context, ISymbol member, INamedTypeSymbol type)
     {
         // A direct TimeProvider acquisition (TimeProvider.System) is legal only at the clock construction site —
-        // SystemServices.Create() (where the clock is wired into the container) and the test SystemServicesBuilder —
-        // and is a build error everywhere else (clock-legal-in-create-and-builder). Not the composition CALLERS
-        // (Program + builder): Program only calls the already-built factory, it does not acquire the clock.
+        // Engine's Registration, whose Register registers the clock with the lookup — and is a build error everywhere
+        // else, the test helpers included. Not Program: it only starts the lookup, it does not acquire the clock.
         if (IsClockAcquisition(member, type))
         {
             if (!CompositionPoint.EnclosesConstructionSite(context.ContainingSymbol))
@@ -89,12 +89,11 @@ public sealed class TimeMustUseTimeProviderAnalyzer : DiagnosticAnalyzer
     {
         // A static acquisition of a TimeProvider from System.TimeProvider — TimeProvider.System, and any future static
         // member on that type that hands back a TimeProvider — is a direct acquisition. An instance call on an
-        // already-injected clock (clock.GetUtcNow()) is not static, so it is never caught here; and reading
-        // ISystemServices.Clock is a member on the container, not on TimeProvider, so it is not caught either.
+        // clock already in hand (clock.GetUtcNow()) is not static, so it is never caught here; and getting the clock with
+        // ServiceLookup.Get<TimeProvider>() is a member on the lookup, not on TimeProvider, so it is not caught either.
         return member.IsStatic
-            && WellKnownType.Is(type, KnownNamespaces.System, BoundaryServices.TimeProviderName)
-            && WellKnownType.Is(
-                MemberValueType(member) as INamedTypeSymbol, KnownNamespaces.System, BoundaryServices.TimeProviderName);
+            && TimeMembers.IsTimeProvider(type)
+            && TimeMembers.IsTimeProvider(MemberValueType(member));
     }
 
     private static ITypeSymbol? MemberValueType(ISymbol member)

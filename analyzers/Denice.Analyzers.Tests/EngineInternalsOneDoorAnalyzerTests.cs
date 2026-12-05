@@ -29,21 +29,30 @@ public class EngineInternalsOneDoorAnalyzerTests
     private const string ListOfEngineInternalArray =
         "System.Collections.Generic.List<Denice.Engine.EngineInternal[]>";
 
-    private const string ContainerType = "Denice.Engine.SystemServices";
+    private const string ContainerType = "Denice.Engine.Registration";
 
-    // The container factory in its two roles: the one reach the grant covers, named in every message's tail, and the
-    // subject a message names when the source reaches it as anything other than that call. One identity, spelled once.
-    private const string ContainerCreate = "Denice.Engine.SystemServices.Create()";
+    // The registration method in its two roles: the one reach the grant covers, named in every message's tail, and the
+    // subject a message names when the source reaches it as anything other than that call — the method symbol, so its
+    // parameter list is spelled. One identity, spelled once.
+    private const string ContainerRegister = ContainerType + ".Register";
 
-    private const string ContainerOther = "Denice.Engine.SystemServices.Other()";
+    private const string RegisterSignature = "(Denice.Composition.Registrar)";
 
-    private const string ListOfContainer = "System.Collections.Generic.List<Denice.Engine.SystemServices>";
+    private const string ContainerOther = ContainerType + ".Other()";
 
-    // The decoy container in its two roles, both built off the one owner of the wrong namespace so a change there
-    // moves the fixture declaration and these expected subjects together.
-    private const string DecoyContainerType = SharedAnalyzerSources.WrongContainerNamespace + ".SystemServices";
+    private const string ListOfContainer = "System.Collections.Generic.List<Denice.Engine.Registration>";
 
-    private const string DecoyContainerCreate = DecoyContainerType + ".Create()";
+    // The decoy registration type in its two roles, both built off the one owner of the wrong namespace so a change
+    // there moves the fixture declaration and these expected subjects together.
+    private const string DecoyContainerType = SharedAnalyzerSources.WrongContainerNamespace + ".Registration";
+
+    private const string DecoyContainerRegister = DecoyContainerType + ".Register";
+
+    // The approved call as a consumer writes it, handing over the lookup's registrar it was given.
+    private const string RegisterCall = "Registration.Register(r)";
+
+    // A consumer method that takes the registrar and calls through to a registration method.
+    private const string BuildPrefix = "        internal static void Build" + SharedAnalyzerSources.RegisterParameters + " => ";
 
     // A var local whose inferred type is an Engine internal — the carried-type lens with nothing written out.
     private const string InferredLocalDeclaration =
@@ -113,30 +122,30 @@ public class EngineInternalsOneDoorAnalyzerTests
             SharedAnalyzerSources.EngineInternalTypeName,
             ListOfEngineInternalArray));
 
-    // The container type is permitted in exactly ONE position — the receiver of an invocation of its static Create.
-    // Every other position, and every other member of it, is reported.
+    // The registration type is permitted in exactly ONE position — the receiver of an invocation of its static
+    // Register. Every other position, and every other member of it, is reported.
     public static TheoryData<string, string, string[]> ProhibitedContainerReaches => Cross(
-        Reach("        internal static object Typed() => typeof(SystemServices);", ContainerType),
-        Reach("        internal static string Named() => nameof(SystemServices);", ContainerType),
-        Reach("        internal static object Cast(object value) => (SystemServices)value;", ContainerType),
-        Reach("        internal static bool Pattern(object value) => value is SystemServices;", ContainerType),
+        Reach("        internal static object Typed() => typeof(Registration);", ContainerType),
+        Reach("        internal static string Named() => nameof(Registration);", ContainerType),
+        Reach("        internal static object Cast(object value) => (Registration)value;", ContainerType),
+        Reach("        internal static bool Pattern(object value) => value is Registration;", ContainerType),
         Reach(
-            "        internal static object Argument() => new System.Collections.Generic.List<SystemServices>();",
+            "        internal static object Argument() => new System.Collections.Generic.List<Registration>();",
             ListOfContainer,
             ContainerType),
-        Reach("        private static readonly SystemServices Field = null!;", ContainerType, ContainerType),
-        Reach("        internal static SystemServices Property => null!;", ContainerType, ContainerType),
-        Reach("        internal static SystemServices Returned() => null!;", ContainerType, ContainerType),
-        Reach("        internal static object Parameter(SystemServices value) => value;", ContainerType, ContainerType),
+        Reach("        private static readonly Registration Field = null!;", ContainerType, ContainerType),
+        Reach("        internal static Registration Property => null!;", ContainerType, ContainerType),
+        Reach("        internal static Registration Returned() => null!;", ContainerType, ContainerType),
+        Reach("        internal static object Parameter(Registration value) => value;", ContainerType, ContainerType),
         Reach(
-            "        internal static object Local() { SystemServices value = null!; return value; }",
+            "        internal static object Local() { Registration value = null!; return value; }",
             ContainerType,
             ContainerType),
-        Reach("        internal static object OtherMember() => SystemServices.Other();", ContainerType, ContainerOther),
+        Reach("        internal static object OtherMember() => Registration.Other();", ContainerType, ContainerOther),
         Reach(
-            "        internal static System.Func<object> MethodGroup() => SystemServices.Create;",
+            "        internal static System.Action<Denice.Composition.Registrar> MethodGroup() => Registration.Register;",
             ContainerType,
-            ContainerCreate));
+            ContainerRegister + RegisterSignature));
 
     [Theory]
     [MemberData(nameof(GatedAssemblies))]
@@ -144,7 +153,7 @@ public class EngineInternalsOneDoorAnalyzerTests
     {
         // The compliant fixture: the one approved reach, from each gated consumer. The fake Engine grants both
         // assemblies internal access, so this genuinely compiles and the assertion turns on the analyzer.
-        const string body = "        internal static object Build() => SystemServices.Create();";
+        const string body = BuildPrefix + RegisterCall + ";";
 
         Assert.Empty(await RunAsync(Consumer(SharedAnalyzerSources.EngineUsing, body), assemblyName));
     }
@@ -154,8 +163,7 @@ public class EngineInternalsOneDoorAnalyzerTests
     public async Task FullyQualifiedApprovedContainerFactoryCall_IsNotReported(string assemblyName)
     {
         // However the source spells the path to it, the approved call is the same reach.
-        const string body =
-            "        internal static object Build() => Denice.Engine.SystemServices.Create();";
+        const string body = BuildPrefix + "Denice.Engine." + RegisterCall + ";";
 
         Assert.Empty(await RunAsync(Consumer(string.Empty, body), assemblyName));
     }
@@ -164,7 +172,7 @@ public class EngineInternalsOneDoorAnalyzerTests
     // twelve permitted public reaches, every reach into an Engine internal, and the container reached anywhere other
     // than the approved call. The tables stay separate because they prove separate things — that the public surface is
     // never reported, that the gate covers every Engine internal, and that the one exception is no wider than
-    // SystemServices.Create() — but a row's assertion is the same for all three, so it is written once: a permitted
+    // Registration.Register — but a row's assertion is the same for all three, so it is written once: a permitted
     // row expects nothing and a prohibited row expects its own messages.
     [Theory]
     [MemberData(nameof(PermittedPublicReaches))]
@@ -194,13 +202,13 @@ public class EngineInternalsOneDoorAnalyzerTests
     [MemberData(nameof(GatedAssemblies))]
     public async Task ContainerInBaseList_FromGatedConsumer_IsReported(string assemblyName)
     {
-        // The fake container is unsealed with a protected constructor precisely so this fixture COMPILES — its
-        // namespace, assembly, name, internal visibility and base list are the governed identity and are untouched,
-        // and production SystemServices stays sealed. What the fixture proves is that the exception covers the
-        // invocation receiver and nothing else: the same type named in a base list is reported.
+        // The fake Registration is unsealed with a protected constructor precisely so this fixture COMPILES — its
+        // namespace, assembly, name and internal visibility are the governed identity and are untouched, and
+        // production Registration stays static. What the fixture proves is that the exception covers the invocation
+        // receiver and nothing else: the same type named in a base list is reported.
         await AssertReportsAsync(
             SharedAnalyzerSources.GatedConsumer(
-                SharedAnalyzerSources.EngineUsing, string.Empty, SharedAnalyzerSources.DerivedFrom("SystemServices")),
+                SharedAnalyzerSources.EngineUsing, string.Empty, SharedAnalyzerSources.DerivedFrom("Registration")),
             assemblyName,
             ContainerType);
     }
@@ -228,7 +236,7 @@ public class EngineInternalsOneDoorAnalyzerTests
         // The aliased CALL is the approved reach and is accepted; the alias DECLARATION names the container outside
         // that call, which the exception does not cover, so exactly one diagnostic stands.
         string aliasUsing = SharedAnalyzerSources.AliasUsing(SharedAnalyzerSources.EngineUsing, ContainerType);
-        string body = "        internal static object Build() => " + SharedAnalyzerSources.AliasName + ".Create();";
+        string body = BuildPrefix + SharedAnalyzerSources.AliasName + ".Register(r);";
 
         await AssertReportsAsync(Consumer(aliasUsing, body), assemblyName, ContainerType);
     }
@@ -237,7 +245,7 @@ public class EngineInternalsOneDoorAnalyzerTests
     [MemberData(nameof(GatedAssemblies))]
     public async Task DocumentationReferenceToEngineInternal_IsNotReported(string assemblyName)
     {
-        string documented = SharedAnalyzerSources.DocumentedMember("EngineInternal", "SystemServices.Other");
+        string documented = SharedAnalyzerSources.DocumentedMember("EngineInternal", "Registration.Other");
         string source = Consumer(SharedAnalyzerSources.EngineUsing, documented);
 
         SharedAnalyzerSources.AssertHasDocumentationReference(source);
@@ -249,12 +257,12 @@ public class EngineInternalsOneDoorAnalyzerTests
     public async Task SameNamedContainerInTheWrongNamespace_FromGatedConsumer_IsReported(string assemblyName)
     {
         // The privileged identity is the namespace-plus-assembly-plus-name conjunction: a class merely NAMED
-        // SystemServices, with a static Create, declared in SharedAnalyzerSources.WrongContainerNamespace, is just
-        // another Engine internal — so both the decoy type and its Create are reported.
-        const string body = "        internal static object Build() => " + DecoyContainerCreate + ";";
+        // Registration, with a static Register, declared in SharedAnalyzerSources.WrongContainerNamespace, is just
+        // another Engine internal — so both the decoy type and its Register are reported.
+        const string body = BuildPrefix + DecoyContainerRegister + "(r);";
 
         await AssertReportsAsync(
-            Consumer(string.Empty, body), assemblyName, DecoyContainerType, DecoyContainerCreate);
+            Consumer(string.Empty, body), assemblyName, DecoyContainerType, DecoyContainerRegister + RegisterSignature);
     }
 
     [Fact]
@@ -265,8 +273,8 @@ public class EngineInternalsOneDoorAnalyzerTests
         // analyzer's gate rather than an inaccessibility error.
         const string body = "        internal static object Typed() => typeof(EngineInternal);\n\n"
             + "        internal static object Member() => EngineInternal.Read();\n\n"
-            + "        private static readonly SystemServices Field = null!;\n\n"
-            + "        internal static object OtherMember() => SystemServices.Other();";
+            + "        private static readonly Registration Field = null!;\n\n"
+            + "        internal static object OtherMember() => Registration.Other();";
 
         Assert.Empty(await RunAsync(Consumer(SharedAnalyzerSources.EngineUsing, body), TestsAssembly));
     }
@@ -314,7 +322,7 @@ public class EngineInternalsOneDoorAnalyzerTests
     private static string ExpectedMessage(string assemblyName, string subject)
     {
         return "'" + assemblyName + "' reaches the Denice.Engine internal '" + subject
-            + "'; the only Engine internal it may reach is " + ContainerCreate;
+            + "'; the only Engine internal it may reach is " + ContainerRegister;
     }
 
     // The consumer shell with no extra type declarations beside it — the shape all but two fixtures here need.

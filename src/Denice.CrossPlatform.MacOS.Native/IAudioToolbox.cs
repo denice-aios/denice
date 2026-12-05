@@ -5,8 +5,8 @@ namespace Denice.CrossPlatform.MacOS.Native;
 /// <summary>
 /// The AudioToolbox framework: the one owner of <c>AudioToolbox</c> in the native owner table (core-layering design §2:
 /// mixer output, AUHAL hooks, converter). It hands out safe surfaces only: an output unit whose render callback reaches an
-/// <see cref="IAudioRenderTarget"/> with span views of the device's buffers, a Chromium render callback as an
-/// <see cref="IAudioRenderSource"/> that fills pinned managed buffers, an AudioConverter fed by an
+/// <see cref="IAudioRenderTarget"/> with span views of the device's buffers, a Chromium render callback pulled into
+/// pinned managed buffers, an AudioConverter fed by an
 /// <see cref="IAudioConverterSource"/>, and the replacements of another image's AudioToolbox entries that report to an
 /// <see cref="IAudioUnitHookTarget"/>. Every pointer, function-pointer call and callback address stays inside the owner.
 /// </summary>
@@ -21,10 +21,18 @@ internal interface IAudioToolbox
     /// <returns>The started unit; disposing it stops and disposes the unit.</returns>
     AudioOutputUnit StartOutputUnit(IAudioRenderTarget target, double sampleRate);
 
-    /// <summary>Wraps a render callback another client registered as a source the mixer can pull.</summary>
+    /// <summary>
+    /// Pulls a render callback another client registered (in production a Chromium stream's): calls it with the buffers'
+    /// first <paramref name="channels"/> channels pointed at, so its caller holds no pointers and runs against a fake
+    /// toolbox.
+    /// </summary>
     /// <param name="callback">The render callback, with a non-zero procedure.</param>
-    /// <returns>The source; each pull calls the callback with the buffers pointed at the given channels.</returns>
-    IAudioRenderSource Source(AudioRenderCallback callback);
+    /// <param name="time">The time the callback is given; a time with no AudioTimeStamp gets one of its own.</param>
+    /// <param name="buffers">The channel buffers to fill.</param>
+    /// <param name="channels">The channels to fill.</param>
+    /// <param name="frames">The frames to fill, at most the buffers' capacity.</param>
+    /// <returns>The callback's OSStatus; anything but zero means the buffers hold no usable samples.</returns>
+    int Render(AudioRenderCallback callback, AudioRenderTime time, RenderBufferList buffers, int channels, int frames);
 
     /// <summary>Creates a high-quality AudioConverter between two non-interleaved float stereo rates.</summary>
     /// <param name="sourceRate">The input rate.</param>
