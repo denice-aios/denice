@@ -1,6 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using Denice.Composition;
+using Denice.Desktop.Audio;
 using Denice.Desktop.Browser;
 using Denice.Desktop.Recording;
 using SkiaSharp;
@@ -164,8 +165,10 @@ internal sealed class DesktopFrames : IDisposable
     }
 
     /// <summary>
-    /// Denice is ready: the boot show's jitter follows once the mark has had its minimum hold. The first call counts; the
-    /// statistics keep when it reached the show and when the jitter starts, on the frame clock the recording follows.
+    /// Denice is ready: the boot show's jitter follows once the mark has had its minimum hold, and its sound is handed to the
+    /// mixer now, to start at its planned moment on the frame clock whether or not a frame is drawn then. The first call
+    /// counts; the statistics keep when it reached the show and when the jitter starts, on the frame clock the recording
+    /// follows.
     /// </summary>
     internal void Ready()
     {
@@ -179,6 +182,7 @@ internal sealed class DesktopFrames : IDisposable
 
             double seconds = frames.Elapsed.TotalSeconds;
             _show.Ready(seconds);
+            ServiceLookup.Get<MixerCore>().PlaySound(_show.Sound!, frames.HostNanoseconds(_show.SoundAt));
             _statistics.ShowReady(seconds, _show.JitterAt);
         }
     }
