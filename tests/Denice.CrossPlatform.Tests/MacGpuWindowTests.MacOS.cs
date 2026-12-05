@@ -20,7 +20,6 @@ namespace Denice.CrossPlatform.Tests;
 /// </summary>
 public sealed class MacGpuWindowTests : IDisposable
 {
-    private static readonly SKColor SceneBackground = new(5, 8, 18);
     private readonly FakeCocoaEventLoop _cocoa = new();
     private readonly OrbScene _scene = OrbScene.Create((width, height) => SKSurface.Create(new SKImageInfo(width, height, SKColorType.Bgra8888, SKAlphaType.Premul)));
 
@@ -159,8 +158,8 @@ public sealed class MacGpuWindowTests : IDisposable
 
         window.Present(0, Layout(window));
 
-        gpu.LastPresented!.GetPixel(100, 384).Should().Be(SceneBackground, "the scene is the window's whole content");
-        gpu.LastPresented.GetPixel(2040, 10).Should().Be(SceneBackground);
+        gpu.LastPresented!.GetPixel(100, 384).Should().Be(OrbScene.Ground, "the scene is the window's whole content");
+        gpu.LastPresented.GetPixel(2040, 10).Should().Be(OrbScene.Ground);
     }
 
     [Fact]
@@ -171,8 +170,8 @@ public sealed class MacGpuWindowTests : IDisposable
 
         window.Present(1.5, Layout(window) with { OrbSlot = SKRect.Create(100, 100, 276, 276) });
 
-        gpu.LastPresented!.GetPixel(476, 476).Should().NotBe(SceneBackground, "the slot's centre, 238 points in, is 476 pixels at scale 2");
-        gpu.LastPresented.GetPixel(1024, 1024).Should().Be(SceneBackground, "the orb stays inside its slot");
+        gpu.LastPresented!.GetPixel(476, 476).Should().NotBe(OrbScene.Ground, "the slot's centre, 238 points in, is 476 pixels at scale 2");
+        gpu.LastPresented.GetPixel(1024, 1024).Should().Be(OrbScene.Ground, "the orb stays inside its slot");
     }
 
     [Fact]
@@ -211,7 +210,7 @@ public sealed class MacGpuWindowTests : IDisposable
         }
 
         int corner = ((10 * window.RecordingWidth) + 10) * 4;
-        pixels.AsSpan(corner, 4).ToArray().Should().Equal(SceneBackground.Blue, SceneBackground.Green, SceneBackground.Red, (byte)255);
+        pixels.AsSpan(corner, 4).ToArray().Should().Equal(OrbScene.Ground.Blue, OrbScene.Ground.Green, OrbScene.Ground.Red, (byte)255);
     }
 
     [Fact]
