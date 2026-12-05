@@ -57,7 +57,7 @@ public sealed partial class DesktopGpuTests
         using var speakers = new FakeMixerOutput();
         t.Use<IMixerOutput>(speakers);
         IPlatformDesktop desktop = ServiceLookup.Get<IPlatformDesktop>();
-        BootSeen seen = slice(ServiceLookup.Get<TimeProvider>(), text => FixtureChildProcess.Stage(text), (application, startup) => desktop.Run(application, startup, recording, seconds, new RunControl(), ServiceLookup.Get<TimeProvider>(), cache, ScreenSlice.DebugPort, TimeSpan.FromSeconds(10), recordingSize: null), () => desktop.LastFrameStatistics);
+        BootSeen seen = slice(ServiceLookup.Get<TimeProvider>(), text => FixtureChildProcess.Stage(text), (application, startup) => desktop.Run(application, startup, recording, seconds, new RunControl(), ServiceLookup.Get<TimeProvider>(), cache, ScreenSlice.DebugPort, TimeSpan.FromSeconds(10), ScreenSlice.RecordingSize), () => desktop.LastFrameStatistics);
         ScreenSlice.AssertRecorded(recording, desktop.LastRecordingError, desktop.LastFrameStatistics, seen, new LinuxRecordingDecoder(ServiceLookup.Get<IFileReader>(), ServiceLookup.Get<TimeProvider>()));
     }
 }

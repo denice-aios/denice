@@ -1,6 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System.Collections.Concurrent;
+using System.Drawing;
 using System.Globalization;
 using System.Net.WebSockets;
 using System.Text.Json.Nodes;
@@ -18,7 +19,8 @@ namespace Denice.CrossPlatform.Tests;
 /// server, showing the real screen page. It starts in None, the orb alone; the Diagnostics button is pressed, and the
 /// empty Diagnostics display enters from the right in Golden Right; it is pressed again, and the display leaves to the
 /// right, back to None. The presses are mouse events sent into Chromium through the browser's debugging port
-/// (Input.dispatchMouseEvent at the button's centre), not through the OS window. The recording is the run's own MP4.
+/// (Input.dispatchMouseEvent at the button's centre), not through the OS window. The recording is the run's own MP4, drawn
+/// and recorded at <see cref="RecordingSize"/> off-screen whatever the OS's window, so every OS's video is the same size.
 /// </summary>
 internal static class ScreenSlice
 {
@@ -30,6 +32,13 @@ internal static class ScreenSlice
 
     /// <summary>The run's length from the first application page: None, Golden Right, then None again.</summary>
     internal const double RunSeconds = 14;
+
+    /// <summary>
+    /// The one size every OS's screen fixtures record at (setting recording.size), as the diagnostics run does. Tim, #149:
+    /// "Once they are the same size (and from now on they should stay so) we can then merge the together and make a composit
+    /// showing denice on every OS."
+    /// </summary>
+    internal static readonly Size RecordingSize = new(1920, 1080);
 
     private const string Diagnostics = "document.querySelector('button[aria-label=\"Diagnostics\"]')";
 
@@ -200,7 +209,11 @@ internal static class ScreenSlice
         console.WriteLine(statistics);
         console.WriteLine("Recording artifact: " + recording);
         RecordingAssert.NoError(recordingError);
-        Assert.True(ServiceLookup.Get<IFileReader>().ReadAllBytes(recording).Length > 1024, "The finalized recording must contain encoded frame data.");
+        byte[] bytes = ServiceLookup.Get<IFileReader>().ReadAllBytes(recording);
+        Assert.True(bytes.Length > 1024, "The finalized recording must contain encoded frame data.");
+        Mp4Track video = Assert.Single(Mp4Track.Read(bytes), track => string.Equals(track.Handler, "vide", StringComparison.Ordinal));
+        Assert.True(video.Width == RecordingSize.Width && video.Height == RecordingSize.Height, "The recording is not at the one size every OS records at, " + RecordingSize + ": " + video);
+        Assert.True(seen.Window.Width == RecordingSize.Width && seen.Window.Height == RecordingSize.Height, "The page was not laid out at the recording's size, one CSS pixel to one pixel: " + seen.Window);
         BootRecording.AssertMarkShown(decoder, recording, seen.Window, console.WriteLine);
         BootRecording.AssertSoundAtJitterAndOpen(decoder, recording, BootRecording.JitterSeconds(statistics, seen.EarliestReadySeconds, console.WriteLine), console.WriteLine);
     }

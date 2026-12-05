@@ -122,11 +122,11 @@ internal sealed class WindowsDesktopWindow : IDesktopWindow
 
     /// <inheritdoc />
     /// <remarks>The window sends pointer messages to the registered browser.</remarks>
-    public void PumpEvents()
+    public void PumpEvents(SceneFit fit)
     {
         WindowsWindow window = Window;
         window.AttachBrowser();
-        window.Pump();
+        window.Pump(fit);
     }
 
     /// <inheritdoc />

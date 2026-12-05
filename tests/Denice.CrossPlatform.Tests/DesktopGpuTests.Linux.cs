@@ -97,7 +97,7 @@ public sealed partial class DesktopGpuTests
     {
         using TestLayer t = TestLookup.Begin(Unfaked.Production);
         using var graphics = LinuxGpuContext.Create(OrbScene.Width, OrbScene.Height, new CallbackFailures());
-        graphics.Window.Pump(ServiceLookup.Get<IPlatformBrowser>());
+        graphics.Window.Pump(ServiceLookup.Get<IPlatformBrowser>(), SceneFit.FollowsWindow);
         using (OrbScene scene = OrbScene.Create((width, height) => graphics.Egl.CreateSurface(width, height) ?? throw new InvalidOperationException("Skia could not allocate the orb's particle sprite.")))
         using (SKBitmap first = DrawFrame(graphics, scene, 0))
         using (SKBitmap second = DrawFrame(graphics, scene, 5))
@@ -184,7 +184,7 @@ public sealed partial class DesktopGpuTests
             while (!pipeline.IsReadyForFrame() || clock.GetElapsedTime(started) < slot)
             {
                 Assert.True(clock.GetElapsedTime(started) < TimeSpan.FromSeconds(30), "GPU encoder did not become ready within 30 seconds.");
-                window.PumpEvents();
+                window.PumpEvents(SceneFit.FollowsWindow);
                 Thread.Yield();
             }
 
@@ -604,7 +604,7 @@ public sealed partial class DesktopGpuTests
         long closing = ServiceLookup.Get<TimeProvider>().GetTimestamp();
         while (!browser.IsClosed && ServiceLookup.Get<TimeProvider>().GetElapsedTime(closing).TotalSeconds < 10)
         {
-            graphics.Window.Pump(browser);
+            graphics.Window.Pump(browser, SceneFit.FollowsWindow);
             browser.Pump();
             Task.Delay(TimeSpan.FromMilliseconds(5), ServiceLookup.Get<TimeProvider>()).GetAwaiter().GetResult();
         }
@@ -622,7 +622,7 @@ public sealed partial class DesktopGpuTests
         {
             while (ServiceLookup.Get<TimeProvider>().GetElapsedTime(start).TotalSeconds < 15)
             {
-                graphics.Window.Pump(browser);
+                graphics.Window.Pump(browser, SceneFit.FollowsWindow);
                 browser.PumpAndBeginFrame();
                 if (stats.Failure is { } failure)
                 {

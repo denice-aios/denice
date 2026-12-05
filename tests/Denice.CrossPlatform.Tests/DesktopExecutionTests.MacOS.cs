@@ -292,7 +292,7 @@ public sealed class DesktopExecutionTests(ITestOutputHelper output)
         string recording = Path.Combine(directory, name + "-macos-" + id + ".mp4");
         IPlatformDesktop desktop = ServiceLookup.Get<IPlatformDesktop>();
         string cache = Path.Combine(directory, "cache-" + id);
-        BootSeen seen = slice(clock, FixtureChildProcess.Stage, (application, startup) => desktop.Run(application, startup, recording, seconds, new RunControl(), clock, cache, ScreenSlice.DebugPort, TimeSpan.FromSeconds(10), recordingSize: null), () => desktop.LastFrameStatistics);
+        BootSeen seen = slice(clock, FixtureChildProcess.Stage, (application, startup) => desktop.Run(application, startup, recording, seconds, new RunControl(), clock, cache, ScreenSlice.DebugPort, TimeSpan.FromSeconds(10), ScreenSlice.RecordingSize), () => desktop.LastFrameStatistics);
         ScreenSlice.AssertRecorded(recording, desktop.LastRecordingError, desktop.LastFrameStatistics, seen, new MacRecordingDecoder());
     }
 

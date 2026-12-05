@@ -2,6 +2,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Drawing;
 using System.IO;
 using System.Linq;
 using Denice.Abstractions.Contracts;
@@ -44,6 +45,7 @@ public sealed class SettingsFileTests : IDisposable
             new SettingState("browser.debugPort", "0", "0"),
             new SettingState("browser.gpuCopyTimeoutSeconds", "10", "10"),
             new SettingState("browser.profile", "default", "default"),
+            new SettingState("recording.size", "window", "window"),
             new SettingState("updates.enabled", "true", "true"),
             new SettingState("updates.channel", ChannelDefault, ChannelDefault),
             new SettingState("updates.checkIntervalHours", "6", "6"));
@@ -102,6 +104,53 @@ public sealed class SettingsFileTests : IDisposable
     }
 
     [Fact]
+    public void RecordingSize_FollowsTheWindowByDefaultAndIsFixedThroughSettings()
+    {
+        using TestLayer t = Begin();
+        settings.ReadRecordingSize().Should().BeNull("window, the default, follows the window");
+        settings.Set("recording.size", "1920x1080");
+        settings.ReadRecordingSize().Should().Be(new Size(1920, 1080));
+        settings.Set("recording.size", "320x240");
+        settings.ReadRecordingSize().Should().Be(new Size(320, 240));
+        settings.Set("recording.size", "3840x2160");
+        settings.ReadRecordingSize().Should().Be(new Size(3840, 2160));
+        settings.Set("recording.size", "window");
+        settings.ReadRecordingSize().Should().BeNull();
+        settings.Set("recording.size", "1280x720");
+        settings.Reset("recording.size");
+        settings.ReadRecordingSize().Should().BeNull();
+    }
+
+    [Theory]
+    [InlineData("1921x1080")]
+    [InlineData("1920x1081")]
+    [InlineData("318x240")]
+    [InlineData("320x238")]
+    [InlineData("3842x2160")]
+    [InlineData("3840x2162")]
+    [InlineData("01920x1080")]
+    [InlineData("1920x01080")]
+    [InlineData("1920X1080")]
+    [InlineData("1920x")]
+    [InlineData("x1080")]
+    [InlineData("1920")]
+    [InlineData("-1920x1080")]
+    [InlineData("+1920x1080")]
+    [InlineData("1920x1080x2")]
+    [InlineData("1920 x 1080")]
+    [InlineData("Window")]
+    [InlineData("")]
+    public void RecordingSize_RejectsOddUnboundedOrMalformedSizes(string size)
+    {
+        using TestLayer t = Begin();
+        Action change = () => settings.Set("recording.size", size);
+
+        change.Should().Throw<InvalidSettingException>()
+            .WithMessage($"'{size}' is not a valid value for recording.size; use window, or <width>x<height> in even pixels from 320x240 to 3840x2160.");
+        Exists(settings.FilePath).Should().BeFalse();
+    }
+
+    [Fact]
     public void BrowserProfile_SelectsDirectoryInsideTheSettingsFolder()
     {
         using TestLayer t = Begin();
@@ -131,6 +180,8 @@ public sealed class SettingsFileTests : IDisposable
     [InlineData("updates.channel", "pre-release")]
     [InlineData("updates.checkIntervalHours", "1")]
     [InlineData("updates.checkIntervalHours", "720")]
+    [InlineData("recording.size", "1920x1080")]
+    [InlineData("recording.size", "window")]
     public void Set_OfAValidValue_IsListedAndWritten(string name, string value)
     {
         using TestLayer t = Begin();

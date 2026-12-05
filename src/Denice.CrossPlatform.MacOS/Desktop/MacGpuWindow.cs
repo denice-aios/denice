@@ -163,12 +163,12 @@ internal sealed class MacGpuWindow : IDesktopWindow
     public IDisposable UseGpu() => new Pool();
 
     /// <inheritdoc />
-    public void PumpEvents()
+    public void PumpEvents(SceneFit fit)
     {
         IAppKitApplication cocoa = ServiceLookup.Get<IAppKitApplication>();
         while (cocoa.NextEvent() is var evt && evt != 0)
         {
-            HandleEvent(evt, ServiceLookup.Get<IPlatformBrowser>());
+            HandleEvent(evt, ServiceLookup.Get<IPlatformBrowser>(), fit);
             cocoa.SendEvent(evt);
         }
 
@@ -238,10 +238,11 @@ internal sealed class MacGpuWindow : IDesktopWindow
     /// <param name="size">The recording's pixel size.</param>
     internal void ReadFrame(nint destination, int stride, SKSizeI size)
     {
-        SKSurface recording = Layer(ref _recording, ref _recordingSize, size);
         SKImage presentation = SnapshotPresentation();
+        SKSurface recording;
         using (presentation)
         {
+            recording = Layer(ref _recording, ref _recordingSize, size);
             OrbScene.DrawFitted(recording.Canvas, presentation, size.Width, size.Height, SKSamplingOptions.Default);
         }
 
@@ -264,12 +265,13 @@ internal sealed class MacGpuWindow : IDesktopWindow
     /// <summary>Maps a Cocoa mouse event in this window to the page's logical coordinates and forwards it to the browser.</summary>
     /// <param name="evt">The Cocoa input event.</param>
     /// <param name="browser">The browser receiving page input.</param>
-    internal void HandleEvent(nint evt, IPlatformBrowser browser)
+    /// <param name="fit">How the scene sits in the window.</param>
+    internal void HandleEvent(nint evt, IPlatformBrowser browser, SceneFit fit)
     {
         ArgumentNullException.ThrowIfNull(browser);
         IMetalWindow gpu = ServiceLookup.Get<IMetalWindow>();
         int type = gpu.EventType(evt);
-        if (!gpu.OwnsEvent(Gpu, evt) || !TryPageLocation(evt, out SKPointI location))
+        if (!gpu.OwnsEvent(Gpu, evt) || !TryPageLocation(evt, fit, out SKPointI location))
         {
             return;
         }
@@ -293,13 +295,13 @@ internal sealed class MacGpuWindow : IDesktopWindow
         }
     }
 
-    private bool TryPageLocation(nint evt, out SKPointI location)
+    private bool TryPageLocation(nint evt, SceneFit fit, out SKPointI location)
     {
         // Cocoa's origin is the bottom left; its event locations are in points.
         IMetalWindow gpu = ServiceLookup.Get<IMetalWindow>();
         WindowPoint point = gpu.EventLocation(evt);
         WindowGeometry bounds = gpu.Geometry(Gpu);
-        return OrbScene.TryToScene(point.X, bounds.Height - point.Y, bounds.Width, bounds.Height, PointSize, out location);
+        return fit.TryToScene(point.X, bounds.Height - point.Y, bounds.Width, bounds.Height, PointSize, out location);
     }
 
     /// <summary>Draws the orb in its slot, the page over the scene and a shown popup, mapped onto the canvas's pixel size.</summary>

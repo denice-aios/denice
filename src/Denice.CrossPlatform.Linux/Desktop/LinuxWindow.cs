@@ -118,7 +118,8 @@ internal sealed class LinuxWindow : IDisposable
 
     /// <summary>Drains the pending X11 events: resizes, the close request and pointer input for the browser.</summary>
     /// <param name="browser">The browser that receives the pointer input.</param>
-    internal void Pump(IPlatformBrowser browser)
+    /// <param name="fit">How the scene sits in the window.</param>
+    internal void Pump(IPlatformBrowser browser, SceneFit fit)
     {
         ArgumentNullException.ThrowIfNull(browser);
         ObjectDisposedException.ThrowIf(_disposed, this);
@@ -140,14 +141,14 @@ internal sealed class LinuxWindow : IDisposable
             }
             else if (value.Window == Handle)
             {
-                SendPointer(browser, value);
+                SendPointer(browser, value, fit);
             }
         }
     }
 
-    private void SendPointer(IPlatformBrowser browser, X11Event value)
+    private void SendPointer(IPlatformBrowser browser, X11Event value, SceneFit fit)
     {
-        if (!OrbScene.TryToScene(value.X, value.Y, Size.Width, Size.Height, Size, out SKPointI scene))
+        if (!fit.TryToScene(value.X, value.Y, Size.Width, Size.Height, Size, out SKPointI scene))
         {
             return;
         }

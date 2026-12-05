@@ -205,7 +205,7 @@ public sealed class BootShowTests
     public void TheSoundStartsAtItsPlannedSampleThoughNoFrameIsDrawnAcrossIt()
     {
         using var host = FakeDesktopHost.Begin(_clock);
-        using DesktopFrames frames = DesktopFrames.Create(host.Window, RecordingPipeline.Create(), FrameStatistics.Create(), BootShow.Create());
+        using DesktopFrames frames = DesktopFrames.Create(host.Window, RecordingPipeline.Create(), FrameStatistics.Create(), BootShow.Create(), composition: null);
         long origin = FrameClock.Nanoseconds(_clock.GetTimestamp());
         frames.Start(encoders: null);
         _clock.Advance(TimeSpan.FromSeconds(3));

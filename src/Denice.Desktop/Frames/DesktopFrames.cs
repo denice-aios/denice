@@ -120,6 +120,9 @@ internal sealed class DesktopFrames : IDisposable
         }
     }
 
+    /// <summary>Gets how the scene sits in the window, for the window's pointer input.</summary>
+    internal SceneFit Fit => new(_fixed ?? SKSizeI.Empty);
+
     /// <summary>
     /// Gets or sets the orb's slot in the scene, as the screen last reported it; before the first report the orb is drawn in
     /// the None layout's slot.

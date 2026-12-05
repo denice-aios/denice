@@ -129,9 +129,9 @@ internal sealed class LinuxDesktopWindow : IDesktopWindow
     }
 
     /// <inheritdoc />
-    public void PumpEvents()
+    public void PumpEvents(SceneFit fit)
     {
-        Graphics.Window.Pump(ServiceLookup.Get<IPlatformBrowser>());
+        Graphics.Window.Pump(ServiceLookup.Get<IPlatformBrowser>(), fit);
     }
 
     /// <inheritdoc />

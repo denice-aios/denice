@@ -223,6 +223,37 @@ internal sealed class OrbScene : IDisposable
     }
 
     /// <summary>
+    /// Maps a point in a window's own input units, origin at the top left, to a scene the window shows fitted
+    /// (<see cref="AspectFit"/>) with bars: a point inside the window but in a bar maps to nothing; any other point maps
+    /// through the fitted rectangle as <see cref="TryToScene"/> maps through the whole window.
+    /// </summary>
+    /// <param name="x">The horizontal position in the window.</param>
+    /// <param name="y">The vertical position from the window's top.</param>
+    /// <param name="width">The window width, in the point's units.</param>
+    /// <param name="height">The window height, in the point's units.</param>
+    /// <param name="scene">The scene's size in points.</param>
+    /// <param name="point">The scene coordinates, or (-1, -1) when the point maps to nothing.</param>
+    /// <returns><see langword="false"/> when there is no area to map between or the point lies in a bar.</returns>
+    internal static bool TryToFittedScene(double x, double y, double width, double height, SKSizeI scene, out SKPointI point)
+    {
+        if (!(width > 0 && height > 0) || scene.Width <= 0 || scene.Height <= 0)
+        {
+            point = new SKPointI(-1, -1);
+            return false;
+        }
+
+        SKRect fitted = AspectFit(scene.Width, scene.Height, (float)width, (float)height);
+        bool inWindow = x >= 0 && y >= 0 && x < width && y < height;
+        if (inWindow && !(x >= fitted.Left && y >= fitted.Top && x < fitted.Right && y < fitted.Bottom))
+        {
+            point = new SKPointI(-1, -1);
+            return false;
+        }
+
+        return TryToScene(x - fitted.Left, y - fitted.Top, fitted.Width, fitted.Height, scene, out point);
+    }
+
+    /// <summary>
     /// Draws the orb as the pose says inside its square slot. Unless the look is still, the orb's motion moves on by the
     /// frame's time since the last frame.
     /// </summary>

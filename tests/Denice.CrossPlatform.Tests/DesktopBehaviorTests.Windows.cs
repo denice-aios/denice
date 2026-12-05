@@ -6,6 +6,7 @@ using Denice.CrossPlatform.Failures;
 using Denice.CrossPlatform.Windows.Desktop;
 using Denice.CrossPlatform.Windows.Recording;
 using Denice.Desktop;
+using Denice.Desktop.Frames;
 using Denice.Engine;
 using Denice.TestHelpers;
 using SkiaSharp;
@@ -32,7 +33,7 @@ public sealed class DesktopBehaviorTests
             Assert.NotEqual(0, window.Handle);
             SKSizeI client = window.GetClientSize();
             Assert.True(client.Width > 0 && client.Height > 0);
-            window.Pump();
+            window.Pump(SceneFit.FollowsWindow);
             Assert.True(window.IsOpen);
         }
         finally
