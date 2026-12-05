@@ -54,6 +54,7 @@ public sealed class DesktopRunTests : IDisposable
             "speech start",
             "browser start " + _session.StartupPage,
             "browser close",
+            "encoder finish",
             "browser shutdown",
             "speech stop",
             "audio release",
@@ -64,6 +65,52 @@ public sealed class DesktopRunTests : IDisposable
         host.Desktop.LastRecordingError.Should().BeNull();
         _startupLines.Should().HaveCount(2, "the start writes main and the first presented frame once each, and is not ready");
         _startupLines[1].Should().StartWith("startup event=first-frame ms=");
+    }
+
+    [Fact]
+    public void TheRunFinishesTheRecordingAndLeavesTheBrowserEngineUpUntilItsShutdown()
+    {
+        using var host = FakeDesktopHost.Begin(_clock);
+        CloseWindowAfter(host, TimeSpan.FromMilliseconds(50));
+
+        int exit = host.Desktop.Run(_session, _startup, Recording, durationSeconds: null, new RunControl(), _clock, "cache", 0, TimeSpan.FromSeconds(10), recordingSize: null);
+
+        exit.Should().Be(0);
+        host.Events.Should().ContainInOrder("browser close", "encoder finish");
+        host.Events.Should().NotContain(["browser shutdown", "speech stop", "audio release", "window close"], "CEF shuts down, and the desktop is released, only once the run's results are written");
+        host.Encoder.Closes.Should().Be(1, "the recording is finished and released before CEF shuts down");
+        Action again = () => host.Desktop.Run(_session, _startup, Recording, durationSeconds: null, new RunControl(), _clock, "cache", 0, TimeSpan.FromSeconds(10), recordingSize: null);
+        again.Should().Throw<InvalidOperationException>().WithMessage("A prior desktop run has not finished shutdown*", "a run that was not shut down keeps its window");
+
+        host.Desktop.Shutdown().Should().Be(0);
+
+        host.Events.Should().EndWith(["browser shutdown", "speech stop", "audio release", "window close"]);
+        host.Desktop.Shutdown().Should().Be(0, "a second shutdown has no run to end");
+        host.Events.Count(entry => string.Equals(entry, "browser shutdown", StringComparison.Ordinal)).Should().Be(1);
+    }
+
+    [Fact]
+    public void BrowserAudioHandedOverAfterThePageClosedDoesNotReachTheFinishedRecording()
+    {
+        using var host = FakeDesktopHost.Begin(_clock);
+        CloseWindowAfter(host, TimeSpan.FromMilliseconds(50));
+        int exit = host.Desktop.Run(_session, _startup, Recording, durationSeconds: null, new RunControl(), _clock, "cache", 0, TimeSpan.FromSeconds(10), recordingSize: null);
+        exit.Should().Be(0);
+        int written = host.Encoder.AacInput.Writes.Count;
+        host.Encoder.AacInput.Ended.Should().BeTrue("the recording finished once the page had closed");
+
+        // What CEF's shutdown hands over: the mixer's last audio, the stream's end and a failure it found.
+        IPlatformBrowserAudioSink sink = host.AudioSink;
+        sink.OnAudioStarted(2, 48_000);
+        sink.OnAudioPacket(Enumerable.Repeat(0.5f, 480 * 2).ToArray(), 480, 10_000);
+        sink.OnAudioSilentThrough(10_100);
+        sink.OnAudioStopped();
+        sink.OnAudioError("1 redirected browser audio streams were still open after CEF shutdown.");
+        host.Desktop.Shutdown().Should().Be(0);
+
+        host.Encoder.AacInput.Writes.Should().HaveCount(written, "the finished recording takes no audio");
+        host.Desktop.LastRecordingError.Should().BeNull("audio after the recording finished is not a recording failure");
+        host.Desktop.LastAudioError.Should().Be("1 redirected browser audio streams were still open after CEF shutdown.", "a failure CEF's shutdown finds is still the run's audio failure");
     }
 
     [Fact]
@@ -703,5 +750,5 @@ public sealed class DesktopRunTests : IDisposable
     }
 
     private int Run(FakeDesktopHost host, string? recordingPath, Size? recordingSize = null) =>
-        host.Desktop.Run(_session, _startup, recordingPath, durationSeconds: null, new RunControl(), _clock, "cache", 0, TimeSpan.FromSeconds(10), recordingSize);
+        host.Desktop.RunAndShutDown(desktop => desktop.Run(_session, _startup, recordingPath, durationSeconds: null, new RunControl(), _clock, "cache", 0, TimeSpan.FromSeconds(10), recordingSize));
 }

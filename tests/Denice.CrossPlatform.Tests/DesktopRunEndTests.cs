@@ -41,7 +41,7 @@ public sealed class DesktopRunEndTests : IDisposable
         exit.Should().Be(0);
         host.Window.Pumps.Should().Be(21, "the loop ends on the tick that saw the request, and pumps once more while the browser closes");
         host.Window.IsOpen.Should().BeTrue("the run ended from code, not because its window closed");
-        host.Events.Should().ContainInOrder("browser close", "browser shutdown", "window close");
+        host.Events.Should().ContainInOrder("browser close", "encoder finish", "browser shutdown", "window close");
         host.Encoder.Calls.Should().Contain("end video");
         host.Desktop.LastRecordingError.Should().BeNull();
     }
@@ -72,5 +72,5 @@ public sealed class DesktopRunEndTests : IDisposable
     }
 
     private int Run(FakeDesktopHost host, string? recordingPath) =>
-        host.Desktop.Run(_session, QuietStartup.Create(_clock), recordingPath, durationSeconds: null, ServiceLookup.Get<IRunControl>(), _clock, "cache", 0, TimeSpan.FromSeconds(10), recordingSize: null);
+        host.Desktop.RunAndShutDown(desktop => desktop.Run(_session, QuietStartup.Create(_clock), recordingPath, durationSeconds: null, ServiceLookup.Get<IRunControl>(), _clock, "cache", 0, TimeSpan.FromSeconds(10), recordingSize: null));
 }
