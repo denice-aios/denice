@@ -159,8 +159,10 @@ public sealed partial class DesktopExecutionTests
     }
 
     /// <summary>
-    /// Queues a long job on the draw context without waiting, then times an import on the import thread while it runs:
-    /// the import must not wait for the draw job's CPU-side completion.
+    /// Queues a long job on the draw context without waiting, then times an import on the import thread while it runs, and
+    /// logs whether the import waited for it. It is measured, not asserted: CI's paravirtual Metal GPU runs the two queues
+    /// one after the other (run 47563989507), and the design promises no overlap for the main thread's copy, only that the
+    /// frames thread and the recording never wait for it (coordinator's ruling on option A, 2026-12-05).
     /// </summary>
     private static void ProbeIndependentWait(MetalWindowState window, MetalImportState import, MetalPicture picture, Action<string> stage)
     {
@@ -183,9 +185,7 @@ public sealed partial class DesktopExecutionTests
         FrameSignalLog($"Draw job ({FrameSignalHeavyDraws} turbulence fills of {FrameSignalHeavySize}x{FrameSignalHeavySize}) finished {FrameSignalMilliseconds(drained)} after it was queued; the import started {FrameSignalMilliseconds(timing.Start)} and finished {FrameSignalMilliseconds(timing.End)} after it, taking {FrameSignalMilliseconds(timing.End - timing.Start)}.");
         if (drained >= FrameSignalJudgedJob)
         {
-            bool independent = timing.End < drained;
-            FrameSignalLog($"Import waited for the draw job: {(independent ? "no" : "yes")}.");
-            Assert.True(independent, "The import side's wait must not wait for the draw context's work.");
+            FrameSignalLog($"Import waited for the draw job: {(timing.End < drained ? "no" : "yes")}.");
         }
         else
         {
