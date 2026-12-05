@@ -139,6 +139,7 @@ internal sealed class CefChromiumRuntime : IChromiumRuntime
             commandLine.AppendSwitch("single-process");
             commandLine.AppendSwitch("in-process-gpu");
             commandLine.AppendSwitch("disable-gpu-sandbox");
+            commandLine.AppendSwitch("disable-gpu-rasterization"); // Stall-trace experiment: Chromium rasters on the CPU.
             if (ServiceLookup.Get<IPageSpeech>().ExtensionDirectory is { } extension)
             {
                 // Page speech: the bundled speech extension is the only speech engine. The disabled feature keeps
