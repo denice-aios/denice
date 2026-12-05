@@ -2,6 +2,7 @@
 
 using Denice.CrossPlatform.Linux.Desktop;
 using Denice.CrossPlatform.Linux.Hardware.Desktop;
+using Denice.Desktop.Frames;
 using Denice.TestHelpers;
 using FluentAssertions;
 using SkiaSharp;
@@ -231,7 +232,7 @@ public sealed class LinuxGpuContextTests
         unwrappable.Should().Throw<InvalidOperationException>().WithMessage("Skia could not wrap the EGL window framebuffer.");
 
         _egl.Window.Resize(0, 48);
-        graphics.Window.Pump(ScriptedDesktopBrowser.Create(new DesktopBrowserScript()));
+        graphics.Window.Pump(ScriptedDesktopBrowser.Create(new DesktopBrowserScript()), SceneFit.FollowsWindow);
         Action hidden = () => graphics.CreateWindowTarget();
         hidden.Should().Throw<InvalidOperationException>().WithMessage("The X11 drawable has no visible area.");
     }

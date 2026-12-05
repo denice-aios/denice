@@ -60,6 +60,24 @@ internal sealed class SettingDefinition
     /// <summary>The default local browser profile.</summary>
     internal const string BrowserProfileDefault = "default";
 
+    /// <summary>The size a recorded run draws and records at, whatever the window's size.</summary>
+    internal const string RecordingSizeName = "recording.size";
+
+    /// <summary>The <c>recording.size</c> value that records at the window's own size.</summary>
+    internal const string RecordingSizeWindow = "window";
+
+    /// <summary>The smallest fixed recording width.</summary>
+    internal const int MinRecordingWidth = 320;
+
+    /// <summary>The smallest fixed recording height.</summary>
+    internal const int MinRecordingHeight = 240;
+
+    /// <summary>The largest fixed recording width, inside the NVENC, Media Foundation and AVFoundation limits.</summary>
+    internal const int MaxRecordingWidth = 3840;
+
+    /// <summary>The largest fixed recording height, inside the NVENC, Media Foundation and AVFoundation limits.</summary>
+    internal const int MaxRecordingHeight = 2160;
+
     private const string False = "false";
     private const string PreRelease = "pre-release";
 
@@ -83,6 +101,11 @@ internal sealed class SettingDefinition
             $"a whole number of seconds from 1 to {MaxBrowserGpuCopyTimeoutSeconds.ToString(CultureInfo.InvariantCulture)}",
             value => int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out int seconds) && seconds is >= 1 and <= MaxBrowserGpuCopyTimeoutSeconds),
         new(BrowserProfileName, BrowserProfileDefault, "1 to 64 letters, digits, underscores, or hyphens", value => value.Length is > 0 and <= 64 && value.All(character => char.IsAsciiLetterOrDigit(character) || character is '_' or '-')),
+        new(
+            RecordingSizeName,
+            RecordingSizeWindow,
+            string.Create(CultureInfo.InvariantCulture, $"{RecordingSizeWindow}, or <width>x<height> in even pixels from {MinRecordingWidth}x{MinRecordingHeight} to {MaxRecordingWidth}x{MaxRecordingHeight}"),
+            value => value is RecordingSizeWindow || TryParseRecordingSize(value, out _, out _)),
         new(EnabledName, True, $"{True} or {False}", value => value is True or False),
         new(ChannelName, ChannelDefault, $"{PreRelease}, {Internal} or {Stable}", value => value is PreRelease or Internal or Stable),
         new(
@@ -113,6 +136,31 @@ internal sealed class SettingDefinition
     internal static string UnknownNameProblem(string name) =>
         $"'{name}' is not a setting; the settings are {string.Join(", ", All.Select(setting => setting.Name))}";
 
+    /// <summary>
+    /// Reads a fixed <c>recording.size</c> value, <c>&lt;width&gt;x&lt;height&gt;</c>: both plain whole numbers with no
+    /// leading zero, even (H.264 needs even sizes), and inside the bounds.
+    /// </summary>
+    /// <param name="value">The value as written.</param>
+    /// <param name="width">The width in pixels, or zero when the value is not a fixed size.</param>
+    /// <param name="height">The height in pixels, or zero when the value is not a fixed size.</param>
+    /// <returns><see langword="true"/> when the value is a valid fixed size.</returns>
+    internal static bool TryParseRecordingSize(string value, out int width, out int height)
+    {
+        width = 0;
+        height = 0;
+        int separator = value.IndexOf('x', StringComparison.Ordinal);
+        if (separator < 0
+            || !TryParseEven(value[..separator], MinRecordingWidth, MaxRecordingWidth, out int parsedWidth)
+            || !TryParseEven(value[(separator + 1)..], MinRecordingHeight, MaxRecordingHeight, out int parsedHeight))
+        {
+            return false;
+        }
+
+        width = parsedWidth;
+        height = parsedHeight;
+        return true;
+    }
+
     /// <summary>Gets a value indicating whether the setting accepts <paramref name="value"/> exactly as written.</summary>
     /// <param name="value">The value to check.</param>
     /// <returns><see langword="true"/> when the value is valid for this setting.</returns>
@@ -122,6 +170,19 @@ internal sealed class SettingDefinition
     /// <param name="value">The refused value.</param>
     /// <returns>The problem, for a message.</returns>
     internal string InvalidValueProblem(string value) => $"'{value}' is not a valid value for {Name}; use {Allowed}";
+
+    // An even whole number in plain decimal digits with no sign and no leading zero, inside the bounds.
+    private static bool TryParseEven(string value, int min, int max, out int number)
+    {
+        number = 0;
+        if (value.Length is 0 or > 4 || value[0] == '0' || !value.All(char.IsAsciiDigit))
+        {
+            return false;
+        }
+
+        number = int.Parse(value, NumberStyles.None, CultureInfo.InvariantCulture);
+        return number >= min && number <= max && number % 2 == 0;
+    }
 
     // A whole number written in plain decimal digits with no sign and no leading zero (so every YAML reader reads the
     // same integer: YAML 1.1 reads a leading-zero number as octal), from 1 to the bound.

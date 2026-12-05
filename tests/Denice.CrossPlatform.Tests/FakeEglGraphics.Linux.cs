@@ -21,6 +21,7 @@ internal sealed class FakeEglGraphics : IEglGraphics
 {
     private readonly Queue<uint> _glErrors = new();
     private int _fencesMade;
+    private SKSurface? _windowTarget;
 
     /// <inheritdoc />
     public nint Display { get; private set; }
@@ -90,6 +91,9 @@ internal sealed class FakeEglGraphics : IEglGraphics
 
     /// <summary>Gets the textures created; a deleted texture's name is zero.</summary>
     internal List<GpuTexture> Textures { get; } = [];
+
+    /// <summary>Gets what the window showed at its last swap, or <see langword="null"/> before one.</summary>
+    internal SKBitmap? ShownFrame { get; private set; }
 
     /// <summary>Gets the texture of each <see cref="DeleteOwnedTexture"/> call, in call order.</summary>
     internal List<GpuTexture> Deleted { get; } = [];
@@ -214,7 +218,17 @@ internal sealed class FakeEglGraphics : IEglGraphics
     public bool ReleaseCurrent() => Step(nameof(ReleaseCurrent));
 
     /// <inheritdoc />
-    public bool SwapBuffers() => Step(nameof(SwapBuffers));
+    public bool SwapBuffers()
+    {
+        // What the window shows: its target, read as it is swapped, before the window releases it.
+        if (_windowTarget is { } target)
+        {
+            using SKImage shown = target.Snapshot();
+            ShownFrame = SKBitmap.FromImage(shown);
+        }
+
+        return Step(nameof(SwapBuffers));
+    }
 
     /// <inheritdoc />
     public bool DestroySurface() => Step(nameof(DestroySurface));
@@ -333,8 +347,11 @@ internal sealed class FakeEglGraphics : IEglGraphics
     }
 
     /// <inheritdoc />
-    public SKSurface? CreateWindowTarget(int width, int height) =>
-        Step(nameof(CreateWindowTarget)) ? Raster(width, height) : null;
+    public SKSurface? CreateWindowTarget(int width, int height)
+    {
+        _windowTarget = Step(nameof(CreateWindowTarget)) ? Raster(width, height) : null;
+        return _windowTarget;
+    }
 
     /// <inheritdoc />
     public SKSurface? CreateSurface(int width, int height) =>
@@ -461,18 +478,18 @@ internal sealed class FakeEglGraphics : IEglGraphics
     internal static void Present(LinuxDesktopWindow window, double seconds) => Present(window, seconds, window.PixelSize);
 
     /// <summary>
-    /// Presents the orb at rest in a frame of the given pixel size, as the desktop presents a frame. Each call draws with
-    /// its own scene: a scene keeps its drawing buffers between draws, so one shared by tests running side by side is
-    /// overrun.
+    /// Presents the orb at rest in a composition of the given pixel size, shown in the window's drawable, as the desktop
+    /// presents a frame. Each call draws with its own scene: a scene keeps its drawing buffers between draws, so one shared
+    /// by tests running side by side is overrun.
     /// </summary>
     /// <param name="window">The window.</param>
     /// <param name="seconds">The animation time.</param>
-    /// <param name="size">The presented frame's pixel size.</param>
+    /// <param name="size">The composition's pixel size.</param>
     internal static void Present(LinuxDesktopWindow window, double seconds, SKSizeI size)
     {
         ArgumentNullException.ThrowIfNull(window);
         using OrbScene scene = OrbScene.Create((width, height) => SKSurface.Create(new SKImageInfo(width, height)));
-        window.Present(seconds, new SceneLayout(scene, size, SKRect.Create(size.Width, size.Height), CenteredOrbSlot.In(size), null, null, default, OrbPose.AtRest(OrbLook.Idle)), toScreen: true);
+        window.Present(seconds, new SceneLayout(scene, size, SKRect.Create(size.Width, size.Height), window.PixelSize, CenteredOrbSlot.In(size), null, null, default, OrbPose.AtRest(OrbLook.Idle)), toScreen: true);
     }
 
     /// <summary>

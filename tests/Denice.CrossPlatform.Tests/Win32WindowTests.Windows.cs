@@ -5,6 +5,7 @@ using Denice.Composition;
 using Denice.CrossPlatform.Failures;
 using Denice.CrossPlatform.Windows.Desktop;
 using Denice.CrossPlatform.Windows.Native;
+using Denice.Desktop.Frames;
 using Denice.TestHelpers;
 using SkiaSharp;
 using Xunit;
@@ -25,7 +26,7 @@ public sealed class Win32WindowTests
         try
         {
             window.ShowTitle("DENICE — Recording failed: disk full");
-            window.Pump();
+            window.Pump(SceneFit.FollowsWindow);
             SKSizeI size = window.GetClientSize();
 
             Assert.True(size.Width > 0 && size.Height > 0, $"The client area is {size.Width}x{size.Height}.");
@@ -66,7 +67,7 @@ public sealed class Win32WindowTests
         _ = ServiceLookup.Get<IWin32Window>().TrackMouseLeave(handle);
         Assert.True(ServiceLookup.Get<IWin32Window>().SetWindowPosition(handle, new WindowRectangle { Left = 0x100, Top = 0x100, Right = 0x100 + 400, Bottom = 0x100 + 300 }));
         Assert.True(ServiceLookup.Get<IWin32Window>().SetWindowText(handle, "DENICE — Win32 owner test"));
-        window.Pump();
+        window.Pump(SceneFit.FollowsWindow);
         Assert.True(ServiceLookup.Get<IWin32Window>().GetClientRect(handle, out WindowRectangle client));
         Assert.True(client.Right > client.Left && client.Bottom > client.Top);
     }

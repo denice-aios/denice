@@ -10,6 +10,7 @@ using Denice.Desktop.Frames;
 using Denice.Desktop.Recording;
 using Denice.Engine;
 using Denice.TestHelpers;
+using SkiaSharp;
 
 namespace Denice.CrossPlatform.Tests;
 
@@ -134,10 +135,11 @@ internal sealed class FakeDesktopHost : IDisposable
     /// <param name="recording">The recording pipeline.</param>
     /// <param name="statistics">The counters.</param>
     /// <param name="show">The boot show.</param>
+    /// <param name="composition">The fixed composition size, or <see langword="null"/> to follow the window.</param>
     /// <returns>The frames.</returns>
-    internal DesktopFrames CreateFrames(RecordingPipeline recording, FrameStatistics statistics, BootShow show)
+    internal DesktopFrames CreateFrames(RecordingPipeline recording, FrameStatistics statistics, BootShow show, SKSizeI? composition = null)
     {
-        DesktopFrames frames = DesktopFrames.Create(Window, recording, statistics, show, PictureTimeout);
+        DesktopFrames frames = DesktopFrames.Create(Window, recording, statistics, show, composition, PictureTimeout);
         Window.Frames = frames;
         return frames;
     }

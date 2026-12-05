@@ -104,6 +104,9 @@ internal sealed class FakeDesktopWindow : IDesktopWindow
 
     internal int Pumps { get; private set; }
 
+    /// <summary>Gets how the scene sat in the window at each pump, as the core gave it.</summary>
+    internal List<SceneFit> Fits { get; } = [];
+
     internal Action<IPlatformBrowser>? OnPump { get; set; }
 
     internal Exception? ImportFailure { get; set; }
@@ -174,9 +177,10 @@ internal sealed class FakeDesktopWindow : IDesktopWindow
     }
 
     /// <inheritdoc />
-    public void PumpEvents()
+    public void PumpEvents(SceneFit fit)
     {
         Pumps++;
+        Fits.Add(fit);
         OnPump?.Invoke(ServiceLookup.Get<IPlatformBrowser>());
     }
 
@@ -212,7 +216,7 @@ internal sealed class FakeDesktopWindow : IDesktopWindow
         _events.Add(toScreen ? "present" : "draw off screen");
         lock (Presented)
         {
-            Presented.Add(new Presentation(seconds, layout.PixelSize, layout.SceneSize, layout.SceneDestination, layout.OrbSlot, layout.PageSource, layout.PopupSource, layout.PopupDestination, layout.Look, toScreen));
+            Presented.Add(new Presentation(seconds, layout.PixelSize, layout.SceneSize, layout.SceneDestination, layout.WindowSize, layout.WindowDestination, layout.OrbSlot, layout.PageSource, layout.PopupSource, layout.PopupDestination, layout.Look, toScreen));
         }
     }
 
@@ -277,9 +281,11 @@ internal sealed class FakeDesktopWindow : IDesktopWindow
 
     /// <summary>One presented frame and the layout it was drawn from.</summary>
     /// <param name="Seconds">The frame's time.</param>
-    /// <param name="Size">The window's pixel size.</param>
+    /// <param name="Size">The composition's pixel size.</param>
     /// <param name="SceneSize">The scene's size in points.</param>
     /// <param name="SceneDestination">Where the scene landed.</param>
+    /// <param name="WindowSize">The window's drawable size in pixels.</param>
+    /// <param name="WindowDestination">Where the composition landed in the window.</param>
     /// <param name="OrbSlot">Where the orb was drawn, if it had a slot.</param>
     /// <param name="PageSource">The page's picture and visible rectangle, if shown.</param>
     /// <param name="PopupSource">The popup's picture and visible rectangle, if shown.</param>
@@ -287,7 +293,7 @@ internal sealed class FakeDesktopWindow : IDesktopWindow
     /// <param name="Look">How the orb looked.</param>
     /// <param name="ToScreen">Whether it reached the screen.</param>
     [StructLayout(LayoutKind.Auto)]
-    internal readonly record struct Presentation(double Seconds, SKSizeI Size, SKSizeI SceneSize, SKRect SceneDestination, SKRect? OrbSlot, PictureSource? PageSource, PictureSource? PopupSource, SKRect PopupDestination, OrbLook Look, bool ToScreen);
+    internal readonly record struct Presentation(double Seconds, SKSizeI Size, SKSizeI SceneSize, SKRect SceneDestination, SKSizeI WindowSize, SKRect WindowDestination, SKRect? OrbSlot, PictureSource? PageSource, PictureSource? PopupSource, SKRect PopupDestination, OrbLook Look, bool ToScreen);
 
     private sealed class Scope(FakeDesktopWindow window) : IDisposable
     {

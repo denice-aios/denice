@@ -269,7 +269,7 @@ public sealed class BootShowTests
     public void TheFramesNeedAShowAndReadyNeedsTheFrameClock()
     {
         using var host = FakeDesktopHost.Begin(_clock);
-        Action noShow = () => DesktopFrames.Create(host.Window, RecordingPipeline.Create(), FrameStatistics.Create(), null!, FakeDesktopHost.PictureTimeout);
+        Action noShow = () => DesktopFrames.Create(host.Window, RecordingPipeline.Create(), FrameStatistics.Create(), null!, composition: null, FakeDesktopHost.PictureTimeout);
         noShow.Should().Throw<ArgumentNullException>().WithParameterName("show");
 
         DesktopFrames frames = host.CreateFrames(RecordingPipeline.Create(), FrameStatistics.Create(), Show());

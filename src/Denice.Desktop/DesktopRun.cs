@@ -1,5 +1,6 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using System.Drawing;
 using Denice.Abstractions.Contracts;
 using Denice.Composition;
 using Denice.CrossPlatform.Failures;
@@ -16,7 +17,8 @@ namespace Denice.Desktop;
 /// (<see cref="IVideoEncoder"/>), mixer output and browser parts, each got from the lookup where it is used. It owns the
 /// run's order and its rules:
 /// refusing a run while a prior one's window is still retained; start order window, encoder, first frame, mixer, page
-/// speech, browser (its viewport the window's content in points); the frames rendered at 60 Hz through
+/// speech, browser (its viewport the scene: the window's content in points, or for a run recorded at a fixed size that
+/// size, which the window then shows fitted and which never follows the window); the frames rendered at 60 Hz through
 /// <see cref="DesktopFrames"/> on their own thread (<see cref="FrameThread"/>) from the first frame, so the orb plays while
 /// the browser starts; the loop (iteration scope, OS events, browser pump, graphics and frame failures rethrown, the page and
 /// the frames following the window's size, the orb's slot and the motion preference, the recording's status shown, the page
@@ -59,7 +61,7 @@ internal sealed class DesktopRun : IPlatformDesktop, IPlatformBrowserFrameSink, 
     public string LastFrameStatistics => _statistics.Describe(LastAudioError);
 
     /// <inheritdoc />
-    public int Run(IApplicationSession application, IStartupTimeline startup, string? recordingPath, double? durationSeconds, IRunControl control, TimeProvider clock, string browserCachePath, int browserDebugPort, TimeSpan browserGpuCopyTimeout)
+    public int Run(IApplicationSession application, IStartupTimeline startup, string? recordingPath, double? durationSeconds, IRunControl control, TimeProvider clock, string browserCachePath, int browserDebugPort, TimeSpan browserGpuCopyTimeout, Size? recordingSize)
     {
         ArgumentNullException.ThrowIfNull(application);
         ArgumentNullException.ThrowIfNull(startup);
@@ -79,9 +81,9 @@ internal sealed class DesktopRun : IPlatformDesktop, IPlatformBrowserFrameSink, 
         try
         {
             IDesktopWindow window = OpenWindow(browserGpuCopyTimeout);
-            DesktopFrames frames = DesktopFrames.Create(window, _recording, _statistics, BootShow.Create(), browserGpuCopyTimeout);
+            DesktopFrames frames = DesktopFrames.Create(window, _recording, _statistics, BootShow.Create(), Composition(recordingPath, recordingSize), browserGpuCopyTimeout);
             _frames = frames;
-            IFrameRunner frameThread = StartFrames(window, frames, recordingPath);
+            IFrameRunner frameThread = StartFrames(frames, recordingPath);
             ReportFirstFrame(frames, startup);
 
             // The browser's audio output plays before CEF loads, so Chromium's first stream is pulled from its first sample.
@@ -94,7 +96,7 @@ internal sealed class DesktopRun : IPlatformDesktop, IPlatformBrowserFrameSink, 
             ServiceLookup.Get<IPageSpeech>().Start(application, clock);
             browserStartAttempted = true;
             _browserStarted = true;
-            _viewport = window.PointSize;
+            _viewport = frames.Scene;
             ServiceLookup.Get<IPlatformBrowser>().Start(application.StartupPage, _viewport.Width, _viewport.Height, browserCachePath, browserDebugPort);
             RunFrames(window, frames, frameThread, application, startup, durationSeconds, control, clock);
             StopFrames(frameThread, application);
@@ -206,6 +208,10 @@ internal sealed class DesktopRun : IPlatformDesktop, IPlatformBrowserFrameSink, 
         return true;
     }
 
+    /// <summary>The fixed composition of a run recorded at a fixed size; any other run follows the window.</summary>
+    private static SKSizeI? Composition(string? recordingPath, Size? recordingSize) =>
+        recordingPath is not null && recordingSize is { } size ? new SKSizeI(size.Width, size.Height) : null;
+
     /// <summary>Stops the frames thread's rendering, when it was opened.</summary>
     private static void StopRendering()
     {
@@ -239,13 +245,13 @@ internal sealed class DesktopRun : IPlatformDesktop, IPlatformBrowserFrameSink, 
     }
 
     /// <summary>
-    /// Starts the frame clock on the frames thread with the optional encoder at the window's even pixel size, created before
+    /// Starts the frame clock on the frames thread with the optional encoder at the composition's even pixel size, created before
     /// the browser starts so the run's frame timeline starts with it, and renders the first frame; the frames thread renders
     /// every slot after.
     /// </summary>
     /// <remarks>An encoder that cannot start, its audio track included, ends the run with its error.</remarks>
     /// <returns>The frames thread, rendering.</returns>
-    private IFrameRunner StartFrames(IDesktopWindow window, DesktopFrames frames, string? recordingPath)
+    private IFrameRunner StartFrames(DesktopFrames frames, string? recordingPath)
     {
         IFrameRunner frameThread = ServiceLookup.Get<IFrameRunner>();
         frameThread.Open(frames);
@@ -255,7 +261,7 @@ internal sealed class DesktopRun : IPlatformDesktop, IPlatformBrowserFrameSink, 
             return frameThread;
         }
 
-        SKSizeI size = EncoderSize.Even(window.PixelSize);
+        SKSizeI size = EncoderSize.Even(frames.Composition);
         _statistics.RecordingSize = size;
         frameThread.StartFrames(() =>
         {
@@ -286,7 +292,7 @@ internal sealed class DesktopRun : IPlatformDesktop, IPlatformBrowserFrameSink, 
         {
             using (window.BeginIteration())
             {
-                window.PumpEvents();
+                window.PumpEvents(frames.Fit);
                 ServiceLookup.Get<IPlatformBrowser>().Pump();
                 _graphics.ThrowIfFailed();
                 frameThread.ThrowIfFailed();
@@ -330,18 +336,18 @@ internal sealed class DesktopRun : IPlatformDesktop, IPlatformBrowserFrameSink, 
     }
 
     /// <summary>
-    /// Keeps the page's viewport at the window's content size in points (one CSS pixel is one point), resizing the browser
-    /// when the window's size changes; gives the frames the window's size, read here on the main thread; draws the orb where
+    /// Gives the frames the window's size, read here on the main thread; keeps the page's viewport at the frames' scene (one
+    /// CSS pixel is one point), resizing the browser when the scene follows a change of the window's size; draws the orb where
     /// the page last reported its slot; and plays the boot show in the motion the page reports.
     /// </summary>
     private void FollowWindow(IDesktopWindow window, DesktopFrames frames)
     {
-        SKSizeI points = window.PointSize;
-        frames.FollowWindow(window.PixelSize, points);
-        if (points != _viewport && points.Width > 0 && points.Height > 0)
+        frames.FollowWindow(window.PixelSize, window.PointSize);
+        SKSizeI scene = frames.Scene;
+        if (scene != _viewport && scene.Width > 0 && scene.Height > 0)
         {
-            _viewport = points;
-            ServiceLookup.Get<IPlatformBrowser>().Resize(points.Width, points.Height);
+            _viewport = scene;
+            ServiceLookup.Get<IPlatformBrowser>().Resize(scene.Width, scene.Height);
         }
 
         frames.OrbSlot = ServiceLookup.Get<IPlatformBrowser>().OrbSlot;
@@ -389,7 +395,7 @@ internal sealed class DesktopRun : IPlatformDesktop, IPlatformBrowserFrameSink, 
                 IDesktopWindow window = ServiceLookup.Get<IDesktopWindow>();
                 using (window.BeginIteration())
                 {
-                    window.PumpEvents();
+                    window.PumpEvents(_frames?.Fit ?? SceneFit.FollowsWindow);
                     ServiceLookup.Get<IPlatformBrowser>().Pump();
                 }
             }

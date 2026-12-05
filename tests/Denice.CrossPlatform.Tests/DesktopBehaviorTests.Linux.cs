@@ -79,7 +79,7 @@ public sealed class DesktopBehaviorTests
         egl.Calls.Clear();
         using OrbScene scene = OrbScene.Create((width, height) => SKSurface.Create(new SKImageInfo(width, height)));
         SKSizeI size = window.PixelSize;
-        window.Present(0.2, new SceneLayout(scene, size, SKRect.Create(size.Width, size.Height), CenteredOrbSlot.In(size), null, null, default, OrbPose.AtRest(OrbLook.Idle)), toScreen: false);
+        window.Present(0.2, new SceneLayout(scene, size, SKRect.Create(size.Width, size.Height), size, CenteredOrbSlot.In(size), null, null, default, OrbPose.AtRest(OrbLook.Idle)), toScreen: false);
         egl.Calls.Should().NotContain("SwapBuffers", "a frame only recorded is not shown");
     }
 
@@ -94,6 +94,30 @@ public sealed class DesktopBehaviorTests
         Action recorded = () => window.RecordedTexture();
 
         recorded.Should().Throw<InvalidOperationException>().WithMessage("No frame has been presented.");
+    }
+
+    [Fact]
+    public void AFixedCompositionIsRecordedOneToOneAndShownFittedInTheWindow()
+    {
+        var egl = new FakeEglGraphics();
+        using TestLayer t = egl.Begin();
+        using LinuxDesktopWindow window = FakeEglGraphics.OpenWindow(t);
+        var composition = new SKSizeI(128, 72);
+        window.StartRecording(composition);
+
+        FakeEglGraphics.Present(window, 1.5, composition);
+
+        LinuxOwnedTexture recorded = window.RecordedTexture();
+        recorded.Width.Should().Be(128, "the composition is recorded at its own size");
+        recorded.Height.Should().Be(72);
+        window.Presented.Width.Should().Be(128, "the frame is drawn at the composition's size, not the window's");
+        window.Presented.Height.Should().Be(72);
+        SKBitmap shown = egl.ShownFrame!;
+        shown.Width.Should().Be(64, "the window's drawable keeps the window's size");
+        shown.Height.Should().Be(48);
+        shown.GetPixel(32, 2).Should().Be(OrbScene.Ground, "128x72 fits 64x48 as 64x36 from 6 pixels down, with bars of the ground");
+        shown.GetPixel(32, 45).Should().Be(OrbScene.Ground);
+        shown.GetPixel(32, 24).Should().NotBe(OrbScene.Ground, "the composition's centre, its orb, is the window's centre");
     }
 
     [Fact]

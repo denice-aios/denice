@@ -72,9 +72,10 @@ internal interface IDesktopWindow : IDisposable
 
     /// <summary>
     /// Dispatches the window's pending OS events, forwarding its mouse input to the registered browser
-    /// (<see cref="IPlatformBrowser"/>) in scene coordinates (points).
+    /// (<see cref="IPlatformBrowser"/>) in scene coordinates (points), mapped as the fit says.
     /// </summary>
-    void PumpEvents();
+    /// <param name="fit">How the scene sits in the window: its own content, or a fixed scene shown fitted.</param>
+    void PumpEvents(SceneFit fit);
 
     /// <summary>
     /// Binds the draw context to the calling thread, the frames thread, until <see cref="EndDrawing"/>; every draw, present,

@@ -15,13 +15,14 @@ internal sealed class StubMix
 {
     private readonly long[][] _toneTimes;
 
-    private StubMix(IReadOnlyList<StubSpeechPlan> plans, long[][] toneTimes, int matched, int inMix, bool identical)
+    private StubMix(IReadOnlyList<StubSpeechPlan> plans, long[][] toneTimes, int matched, int inMix, bool identical, StubMismatch? firstMismatch)
     {
         Plans = plans;
         _toneTimes = toneTimes;
         Matched = matched;
         InMix = inMix;
         Identical = identical;
+        FirstMismatch = firstMismatch;
     }
 
     /// <summary>Gets the plans in speak order.</summary>
@@ -35,6 +36,9 @@ internal sealed class StubMix
 
     /// <summary>Gets a value indicating whether the mix's non-zero samples are exactly the plans' tone, prefix by prefix.</summary>
     internal bool Identical { get; }
+
+    /// <summary>Gets the first mixed sample that is not its plan's tone sample, or null when every matched sample is.</summary>
+    internal StubMismatch? FirstMismatch { get; }
 
     /// <summary>Matches the mix against the plans.</summary>
     /// <param name="plans">The plans in speak order.</param>
@@ -60,6 +64,7 @@ internal sealed class StubMix
         }
 
         bool identical = true;
+        StubMismatch? first = null;
         int next = 0;
         long[][] times = new long[plans.Count][];
         for (int index = 0; index < plans.Count; index++)
@@ -73,14 +78,19 @@ internal sealed class StubMix
                     continue;
                 }
 
-                identical &= mixed[next].Sample.Equals(plan[frame]);
+                if (!mixed[next].Sample.Equals(plan[frame]))
+                {
+                    identical = false;
+                    first ??= new StubMismatch(index, frame, next, plan[frame], mixed[next].Sample, mixed[next].Nanoseconds / 1e6);
+                }
+
                 times[index][frame] = mixed[next].Nanoseconds;
                 next++;
             }
         }
 
         identical &= next == mixed.Count;
-        return new StubMix(plans, times, next, mixed.Count, identical);
+        return new StubMix(plans, times, next, mixed.Count, identical, first);
     }
 
     /// <summary>Gets the plan frames of an utterance that reached the mix: up to and including its last mixed tone frame.</summary>

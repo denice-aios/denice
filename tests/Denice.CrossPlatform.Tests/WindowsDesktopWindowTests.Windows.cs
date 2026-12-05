@@ -188,7 +188,7 @@ public sealed class WindowsDesktopWindowTests : IDisposable
     private void Present(bool toScreen)
     {
         SKSizeI size = _window.PixelSize;
-        var layout = new SceneLayout(_scene, _window.PointSize, SKRect.Create(size.Width, size.Height), null, new PictureSource(0, SKRect.Create(64, 48)), null, default, OrbPose.AtRest(OrbLook.Idle));
+        var layout = new SceneLayout(_scene, _window.PointSize, SKRect.Create(size.Width, size.Height), size, null, new PictureSource(0, SKRect.Create(64, 48)), null, default, OrbPose.AtRest(OrbLook.Idle));
         _window.Present(0, in layout, toScreen);
     }
 }
