@@ -6,7 +6,6 @@ using Denice.Composition;
 using Denice.CrossPlatform.Linux.Desktop;
 using Denice.CrossPlatform.Linux.Hardware.Desktop;
 using Denice.CrossPlatform.Linux.Hardware.Recording;
-using Denice.CrossPlatform.Linux.Posix;
 using Denice.Desktop.Frames;
 using Denice.Desktop.Recording;
 using SkiaSharp;
@@ -158,7 +157,8 @@ internal sealed class LinuxVideoEncoder : IVideoEncoder
         try
         {
             _cuda = LinuxCudaContext.Create(window.Graphics);
-            _graph = GstRecordingGraph.Create(_cuda, path, size.Width, size.Height, LinuxPosixVariant.CreateRecordingFile);
+            RecordingFileMaker createFile = ServiceLookup.Get<RecordingFileMaker>();
+            _graph = GstRecordingGraph.Create(_cuda, path, size.Width, size.Height, file => createFile(file));
         }
         catch (Exception startup) when (startup is not AggregateException)
         {

@@ -1,6 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System.Diagnostics.CodeAnalysis;
+using Denice.Composition;
 using Denice.CrossPlatform.Linux.Hardware.Desktop;
 using SkiaSharp;
 
@@ -47,7 +48,11 @@ internal sealed class LinuxOwnedTexture : IDisposable
         if (_texture is not { Name: not 0 } texture)
         {
             // Nothing was generated: there is no GL work to complete.
-            _texture?.Dispose();
+            if (_texture is not null)
+            {
+                ServiceLookup.Get<IEglGraphics>().DeleteOwnedTexture(_texture);
+            }
+
             _texture = null;
             return;
         }
@@ -60,7 +65,7 @@ internal sealed class LinuxOwnedTexture : IDisposable
         IEglGraphics egl = _graphics.Egl;
         egl.FlushSkiaAndWait();
         egl.Finish();
-        texture.Dispose();
+        egl.DeleteOwnedTexture(texture);
         _texture = null;
         egl.ResetSkia();
     }
@@ -120,7 +125,7 @@ internal sealed class LinuxOwnedTexture : IDisposable
         }
 
         egl.ResetSkia();
-        if (!_texture.Wrap())
+        if (!egl.WrapOwnedTexture(_texture))
         {
             throw new InvalidOperationException("Skia could not wrap the owned composition texture.");
         }

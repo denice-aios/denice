@@ -1,9 +1,11 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System.Runtime.InteropServices;
+using Denice.Composition;
 using Denice.CrossPlatform.Linux.Browser;
 using Denice.CrossPlatform.Linux.Native;
 using Denice.Desktop.Audio;
+using Denice.TestHelpers;
 using Xunit;
 
 namespace Denice.CrossPlatform.Tests;
@@ -12,7 +14,8 @@ namespace Denice.CrossPlatform.Tests;
 /// The redirected PulseAudio playback stream state machine, driven through what answers the replacement functions
 /// libcef.so's redirected dlsym hands out, in the order Chromium calls them. The PulseAudio owner's replacements only
 /// translate arguments; here a fake owner side records every call through Chromium's callbacks and its mainloop's time
-/// events, so no PulseAudio library or server is involved.
+/// events, so no PulseAudio library or server is involved. Each test installs the redirection on its own test layer, over a
+/// real loaded image whose slots are never written (<see cref="ImagePatcherProbe"/>).
 /// </summary>
 public sealed class PulseRedirectionTests
 {
@@ -24,26 +27,19 @@ public sealed class PulseRedirectionTests
     private static readonly PulseCallback WriteCallback = new(0x52, 0);
     private readonly MixerCore _core = new();
     private readonly FakePulseHost _host = new();
-    private readonly PulseRedirection _redirection;
+    private readonly PulseRedirection _redirection = new();
+    private ImagePatcherProbe? _patcher;
     private nint _nextStream = 0x1000;
     private int _rampIndex;
 
     /// <summary>Initializes a new instance of the <see cref="PulseRedirectionTests"/> class with fresh fakes.</summary>
-    public PulseRedirectionTests()
-    {
-        _redirection = new PulseRedirection(_host, _core);
+    public PulseRedirectionTests() =>
         _host.Requested = (stream, bytes) => Assert.Equal(0, _redirection.Write(stream, Ramp(bytes / 8), 0, 0));
-        foreach (string name in FakePulseHost.Names)
-        {
-            Assert.Equal(_host.Replacements[name], _redirection.Resolve(name, 0x9000));
-        }
-
-        _redirection.ContextCreated(Context, Api, "c");
-    }
 
     [Fact]
     public void Resolve_HandsOutReplacementsOnlyForRedirectedNamesTheRealLibraryProvides()
     {
+        using TestLayer t = Install();
         Assert.Equal(0x1234, _redirection.Resolve("pa_context_connect", 0x1234));
         Assert.Equal(0x1234, _redirection.Resolve(null, 0x1234));
         Assert.Equal(0, _redirection.Resolve("pa_stream_new", 0));
@@ -51,11 +47,13 @@ public sealed class PulseRedirectionTests
         Assert.Equal(0x4321, _redirection.Real("pa_stream_write"));
         Assert.Throws<InvalidOperationException>(() => _redirection.Real("pa_never_looked_up"));
         Assert.Same(_redirection, _host.Installed);
+        Assert.Same(_redirection, _patcher!.LookupTarget);
     }
 
     [Fact]
     public void PlaybackStream_IsTakenOverAtConnect_FedByWriteRequestsOnChromiumsMainloop_AndReachesTheMixFromItsFirstSample()
     {
+        using TestLayer t = Install();
         nint stream = NewStream(Context, PulsePlaybackStream.Float32, MixerCore.SampleRate, 2);
         Assert.False(_redirection.TakeCallback(stream, StateCallback, write: false));
         Assert.False(_redirection.TakeCallback(stream, WriteCallback, write: true));
@@ -109,6 +107,7 @@ public sealed class PulseRedirectionTests
     [Fact]
     public void PlaybackStream_At44100HzSigned16Mono_IsConvertedToTheMixerRateAndBothChannels()
     {
+        using TestLayer t = Install();
         nint stream = NewStream(Context, PulsePlaybackStream.Signed16, 44_100, 1);
         var attributes = new PulseBufferAttributes { MaximumLength = uint.MaxValue, TargetLength = 8820, Prebuffer = uint.MaxValue, MinimumRequest = 1764, FragmentSize = uint.MaxValue };
         Assert.Equal(0, _redirection.ConnectPlayback(stream, null, attributes, 0));
@@ -139,6 +138,7 @@ public sealed class PulseRedirectionTests
     [Fact]
     public void PlaybackStream_WithAFormatDeniceDoesNotConvert_IsReportedAsAMixerFailure()
     {
+        using TestLayer t = Install();
         nint stream = NewStream(Context, 7, MixerCore.SampleRate, 2);
 
         Assert.Equal(0, _redirection.ConnectPlayback(stream, null, null, 0));
@@ -150,6 +150,7 @@ public sealed class PulseRedirectionTests
     [Fact]
     public void PlaybackStream_WithAnUnknownMainloop_CannotRequestDataAndIsReported()
     {
+        using TestLayer t = Install();
         nint stream = NewStream(0x7777, PulsePlaybackStream.Float32, MixerCore.SampleRate, 2);
 
         Assert.Equal(0, _redirection.ConnectPlayback(stream, null, null, 0));
@@ -164,6 +165,7 @@ public sealed class PulseRedirectionTests
     [Fact]
     public void RecordStreamsAndUnknownStreams_StayWithTheRealLibrary()
     {
+        using TestLayer t = Install();
         nint record = NewStream(Context, PulsePlaybackStream.Float32, MixerCore.SampleRate, 1);
         _redirection.RecordConnecting(record, null);
         Assert.False(_redirection.Holds(record));
@@ -182,6 +184,7 @@ public sealed class PulseRedirectionTests
     [Fact]
     public void ServerInfo_ReportsTheMixerRateToChromium()
     {
+        using TestLayer t = Install();
         _redirection.ServerInfoRequested();
 
         Assert.Equal((uint)MixerCore.SampleRate, _redirection.ServerInfoArrived(44_100, 2, "sink"));
@@ -190,25 +193,46 @@ public sealed class PulseRedirectionTests
     [Fact]
     public void PulseTimeValue_AddsMicrosecondsAcrossTheSecondBoundary()
     {
+        using TestLayer t = Install();
         var time = new PulseTimeValue { Seconds = 10, Microseconds = 999_000 };
 
         PulseTimeValue later = time.Add(2500);
 
         Assert.Equal(11, later.Seconds);
         Assert.Equal(1500, later.Microseconds);
-        Assert.InRange(PulseAudio.Shared.Now(0).Seconds, 1_700_000_000, long.MaxValue);
+        Assert.InRange(ServiceLookup.Get<IPulseAudio>().Now(0).Seconds, 1_700_000_000, long.MaxValue);
     }
 
     [Fact]
     public void TheNativeEnvironmentTakesAVariableAndRefusesAnInvalidName()
     {
-        PulseAudio.Shared.SetEnvironment("DENICE_NATIVE_ENVIRONMENT_TEST", "set");
+        using TestLayer t = Install();
+        ServiceLookup.Get<IPulseAudio>().SetEnvironment("DENICE_NATIVE_ENVIRONMENT_TEST", "set");
 
-        Assert.Throws<InvalidOperationException>(() => PulseAudio.Shared.SetEnvironment("DENICE=INVALID", "set"));
-        Assert.Throws<ArgumentException>(() => PulseAudio.Shared.SetEnvironment(string.Empty, "set"));
+        Assert.Throws<InvalidOperationException>(() => ServiceLookup.Get<IPulseAudio>().SetEnvironment("DENICE=INVALID", "set"));
+        Assert.Throws<ArgumentException>(() => ServiceLookup.Get<IPulseAudio>().SetEnvironment(string.Empty, "set"));
     }
 
     private static float RampSample(int index) => index * 1e-4f;
+
+    // The test's layer: the fake owner side and mixer core, and the real image patcher wrapped so nothing is patched; then
+    // the redirection is installed over this process's libSystem.Native.so, libcef.so's lookups are resolved for every
+    // redirected name, and Chromium's context is created.
+    private TestLayer Install()
+    {
+        TestLayer t = TestLookup.Begin(Unfaked.Production);
+        t.Use<IPulseRedirectionHost>(_host);
+        t.Use(_core);
+        t.Wrap<IImagePatcher>(real => _patcher = new ImagePatcherProbe(real));
+        _redirection.Install(ElfJumpSlots.Find("/libSystem.Native.so"));
+        foreach (string name in FakePulseHost.Names)
+        {
+            Assert.Equal(_host.Replacements[name], _redirection.Resolve(name, 0x9000));
+        }
+
+        _redirection.ContextCreated(Context, Api, "c");
+        return t;
+    }
 
     private nint NewStream(nint context, int format, int rate, byte channels)
     {
@@ -272,7 +296,12 @@ public sealed class PulseRedirectionTests
             return Replacements;
         }
 
-        public void ClearRealCallbacks(nint stream) => Cleared.Add(stream);
+        public void ClearRealCallbacks(nint stream, nint setStateCallback, nint setWriteCallback)
+        {
+            Assert.Equal(0x9000, setStateCallback);
+            Assert.Equal(0x9000, setWriteCallback);
+            Cleared.Add(stream);
+        }
 
         public void Notify(PulseCallback callback, nint stream) => Notified.Add(callback);
 

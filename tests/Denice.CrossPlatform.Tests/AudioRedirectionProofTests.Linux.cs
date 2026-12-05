@@ -2,6 +2,7 @@
 
 using System.Text.Json.Nodes;
 using Denice.Abstractions.Contracts;
+using Denice.Composition;
 using Denice.CrossPlatform.Linux.Browser;
 using Denice.CrossPlatform.Linux.Proof;
 using Denice.Desktop.Audio;
@@ -21,34 +22,34 @@ namespace Denice.CrossPlatform.Tests;
 /// </summary>
 public sealed class AudioRedirectionProofTests
 {
-    private readonly IBrowserAudioRedirection _redirection = LinuxBrowserAudioRedirection.Create();
     private readonly SpeechBurstTracker _bursts = new(256);
     private readonly ITestOutputHelper _output;
     private readonly List<string> _progress = [];
 
     /// <summary>Initializes a new instance of the <see cref="AudioRedirectionProofTests"/> class.</summary>
     /// <param name="output">The evidence log.</param>
-    public AudioRedirectionProofTests(ITestOutputHelper output)
-    {
-        _output = output;
-
-        // The redirection reports its calls to the proof log from the browser's creation on.
-        AudioProofLog.Install();
-    }
+    public AudioRedirectionProofTests(ITestOutputHelper output) => _output = output;
 
     [Fact]
     [Trait("Category", "AudioRedirectionProof")]
     public void ChromiumAudioReachesOnlyTheMixer()
     {
-        ISystemServices services = SystemServicesBuilder.Real().Build();
-        TimeProvider clock = services.Clock;
-        string directory = services.Environment.GetEnvironmentVariable("DENICE_AUDIO_PROOF_OUT") ?? Path.Combine(services.Environment.GetBaseDirectory(), "audio-proof");
-        bool server = !string.Equals(services.Environment.GetEnvironmentVariable("DENICE_AUDIO_SERVER"), "none", StringComparison.Ordinal);
-        int processId = services.Environment.GetProcessId();
+        // The whole process's layer: PulseAudio and ALSA callbacks and Chromium's audio threads see what the run puts on it.
+        using TestLayer t = TestLookup.BeginForProcess(Unfaked.Production);
+
+        // DENICE_AUDIO_PROOF_BASELINE=1 runs the same cases with the normal, unredirected browser (null sinks only), to
+        // separate CEF's own behaviour in the container from the redirection's.
+        bool baseline = string.Equals(ServiceLookup.Get<IEnvironment>().GetEnvironmentVariable("DENICE_AUDIO_PROOF_BASELINE"), "1", StringComparison.Ordinal);
+
+        UseProofServices(t, baseline);
+        TimeProvider clock = ServiceLookup.Get<TimeProvider>();
+        string directory = ServiceLookup.Get<IEnvironment>().GetEnvironmentVariable("DENICE_AUDIO_PROOF_OUT") ?? Path.Combine(ServiceLookup.Get<IEnvironment>().GetBaseDirectory(), "audio-proof");
+        bool server = !string.Equals(ServiceLookup.Get<IEnvironment>().GetEnvironmentVariable("DENICE_AUDIO_SERVER"), "none", StringComparison.Ordinal);
+        int processId = ServiceLookup.Get<IEnvironment>().GetProcessId();
 
         // The socket lives in a private temporary directory: the evidence directory may be a bind mount that cannot hold unix
         // sockets (measured in the Docker-on-macOS container).
-        string socket = Path.Combine(services.FileSystem.GetDirectoryWriter().CreateTempSubdirectory("denice-speechd-"), "speechd.sock");
+        string socket = Path.Combine(ServiceLookup.Get<IDirectoryWriter>().CreateTempSubdirectory("denice-speechd-"), "speechd.sock");
 
         // libc setenv first, before any audio library thread exists that could read the environment concurrently.
         if (server)
@@ -58,36 +59,66 @@ public sealed class AudioRedirectionProofTests
 
         // The product's output selection: DENICE's libpulse stream when a PulseAudio-compatible server answers, and with no
         // server an ALSA PCM on the default device (the plan's ALSA stage).
-        using BrowserMixer audio = LinuxBrowserAudioMixer.Create();
+        BrowserMixer audio = ServiceLookup.Get<BrowserMixer>();
         audio.Start(clock);
-        MixerCore core = audio.Core;
-        PulseSpeechCapture? speech = server ? PulseSpeechCapture.Start(processId, clock, audio.Core.Failures, new BurstObserver(_bursts)) : null;
+        MixerCore core = ServiceLookup.Get<MixerCore>();
+        PulseSpeechCapture? speech = server ? ServiceLookup.Get<PulseSpeechCapture>() : null;
+        speech?.Start(processId);
         ITestProcess? daemon = null;
-        var facts = new JsonObject { ["server"] = services.Environment.GetEnvironmentVariable("DENICE_AUDIO_SERVER"), ["output"] = audio.OutputName };
+        string output = MixerOutputNote();
+        var facts = new JsonObject { ["server"] = ServiceLookup.Get<IEnvironment>().GetEnvironmentVariable("DENICE_AUDIO_SERVER"), ["output"] = output, ["baseline"] = baseline };
         AudioProofDriver.Evidence evidence;
         try
         {
-            services.FileSystem.GetDirectoryWriter().CreateDirectory(directory);
-            Stage(services, directory, "mixer output started: " + audio.OutputName);
+            ServiceLookup.Get<IDirectoryWriter>().CreateDirectory(directory);
+            Stage(directory, "mixer output started: " + output);
             if (speech is not null)
             {
-                daemon = StartSpeechDaemon(services, socket, speech.Sink, facts);
+                daemon = StartSpeechDaemon(socket, speech.Sink, facts);
             }
 
-            evidence = RunCases(services, directory, audio, speech, facts);
+            evidence = RunCases(directory, speech, facts);
         }
         finally
         {
             audio.Dispose();
             speech?.Dispose();
             StopSpeechDaemon(daemon, facts);
-            CopySpeechLogs(services, socket, directory);
+            CopySpeechLogs(socket, directory);
         }
 
-        facts["redirectedStreamsOpenAfterShutdown"] = _redirection.OpenStreams;
+        facts["redirectedStreamsOpenAfterShutdown"] = ServiceLookup.Get<IBrowserAudioRedirection>().OpenStreams;
         facts["alsaSequences"] = AudioProofLog.Shared.HandleReport;
-        Verify(services, directory, evidence, core, facts, server);
+        Verify(directory, evidence, core, facts, server);
     }
+
+    /// <summary>
+    /// Fakes, on a Linux proof's layer, the redirected browser the proof runs: the proof log as the redirection's trace
+    /// probe, and a fresh mixer core, mixer, mixer output, PulseAudio and ALSA redirections and browser for this run, on the
+    /// product's Linux host with the proof's CEF switches (<see cref="ProofChromiumHost"/>). A baseline run installs no
+    /// redirection.
+    /// </summary>
+    /// <param name="t">The proof's layer.</param>
+    /// <param name="redirected">Whether Chromium's audio is redirected into the mixer.</param>
+    internal static void UseRedirectedBrowser(TestLayer t, bool redirected)
+    {
+        AudioProofLog.Install(t);
+        t.Shared(_ => new MixerCore());
+        t.Shared(_ => new BrowserMixer());
+        t.Shared<IMixerOutput>(_ => new LinuxMixerOutput());
+        t.Shared<IPulseRedirection>(_ => new PulseRedirection());
+        t.Shared<IAlsaRedirection>(_ => new AlsaRedirection());
+
+        // The baseline installs no redirection, so Chromium's audio stays with the real libraries.
+        t.Shared<IBrowserAudioRedirection>(_ => redirected ? new LinuxBrowserAudioRedirection() : new FakeAudioRedirection([]));
+        t.Wrap<IChromiumHost>(real => new ProofChromiumHost(real));
+        t.Shared<IPlatformBrowser>(_ => new CefPlatformBrowser());
+    }
+
+    /// <summary>Gets the mixer output DENICE started, as it notes it in the proof log: libpulse on the server, or ALSA.</summary>
+    /// <returns>The note, or empty when none was made.</returns>
+    internal static string MixerOutputNote() =>
+        AudioProofLog.Shared.Events.Split('\n').LastOrDefault(line => line.Contains("DENICE mixer output: ", StringComparison.Ordinal))?.Trim() ?? string.Empty;
 
     private static JsonArray SpeechBursts(SpeechBurstTracker tracker, double hostMinusPageMs)
     {
@@ -122,14 +153,14 @@ public sealed class AudioRedirectionProofTests
         }
     }
 
-    private static ITestProcess StartSpeechDaemon(ISystemServices services, string socket, string sink, JsonObject facts)
+    private static ITestProcess StartSpeechDaemon(string socket, string sink, JsonObject facts)
     {
         // Everything the daemon writes stays on the container's own filesystem: its line-by-line logging to the evidence
         // bind mount delayed its socket by about 50 seconds (measured). Its logs are copied to the evidence afterwards.
         string root = Path.GetDirectoryName(socket)!;
         string config = Path.Combine(root, "config");
-        services.FileSystem.GetDirectoryWriter().CreateDirectory(Path.Combine(config, "modules"));
-        services.FileSystem.GetDirectoryWriter().CreateDirectory(Path.Combine(root, "logs"));
+        ServiceLookup.Get<IDirectoryWriter>().CreateDirectory(Path.Combine(config, "modules"));
+        ServiceLookup.Get<IDirectoryWriter>().CreateDirectory(Path.Combine(root, "logs"));
         string settings = $"""
             AudioOutputMethod "pulse"
             AudioPulseDevice "{sink}"
@@ -137,11 +168,11 @@ public sealed class AudioRedirectionProofTests
             DefaultModule espeak-ng
             LogLevel 3
             """;
-        services.FileSystem.GetFileWriter().WriteAllText(Path.Combine(config, "speechd.conf"), settings);
+        ServiceLookup.Get<IFileWriter>().WriteAllText(Path.Combine(config, "speechd.conf"), settings);
         const string module = "/etc/speech-dispatcher/modules/espeak-ng.conf";
-        if (services.FileSystem.GetFileReader().Exists(module))
+        if (ServiceLookup.Get<IFileReader>().Exists(module))
         {
-            services.FileSystem.GetFileWriter().WriteAllText(Path.Combine(config, "modules", "espeak-ng.conf"), services.FileSystem.GetFileReader().ReadAllText(module));
+            ServiceLookup.Get<IFileWriter>().WriteAllText(Path.Combine(config, "modules", "espeak-ng.conf"), ServiceLookup.Get<IFileReader>().ReadAllText(module));
         }
 
         string pidFile = Path.Combine(root, "speechd.pid");
@@ -163,33 +194,33 @@ public sealed class AudioRedirectionProofTests
 
         // The daemon creates its socket only after its module has listed every voice; libspeechd connects once, when
         // Chromium's speech starts up, so the browser starts only after the socket exists.
-        long started = services.Clock.GetTimestamp();
+        long started = ServiceLookup.Get<TimeProvider>().GetTimestamp();
         bool present = false;
-        while (!present && services.Clock.GetElapsedTime(started) < TimeSpan.FromSeconds(60))
+        while (!present && ServiceLookup.Get<TimeProvider>().GetElapsedTime(started) < TimeSpan.FromSeconds(60))
         {
             present = Accepts(socket);
-            Task.Delay(TimeSpan.FromMilliseconds(100), services.Clock).GetAwaiter().GetResult();
+            Task.Delay(TimeSpan.FromMilliseconds(100), ServiceLookup.Get<TimeProvider>()).GetAwaiter().GetResult();
         }
 
         facts["speechSocketPresent"] = present;
-        facts["speechSocketAfterMs"] = services.Clock.GetElapsedTime(started).TotalMilliseconds;
-        facts["speechDaemonPid"] = services.FileSystem.GetFileReader().Exists(pidFile) ? services.FileSystem.GetFileReader().ReadAllText(pidFile).Trim() : string.Empty;
+        facts["speechSocketAfterMs"] = ServiceLookup.Get<TimeProvider>().GetElapsedTime(started).TotalMilliseconds;
+        facts["speechDaemonPid"] = ServiceLookup.Get<IFileReader>().Exists(pidFile) ? ServiceLookup.Get<IFileReader>().ReadAllText(pidFile).Trim() : string.Empty;
         return daemon;
     }
 
-    private static void CopySpeechLogs(ISystemServices services, string socket, string directory)
+    private static void CopySpeechLogs(string socket, string directory)
     {
         string logs = Path.Combine(Path.GetDirectoryName(socket)!, "logs");
-        if (!services.FileSystem.GetDirectoryReader().DirectoryExists(logs))
+        if (!ServiceLookup.Get<IDirectoryEnumerator>().DirectoryExists(logs))
         {
             return;
         }
 
         string target = Path.Combine(directory, "speechd-logs");
-        services.FileSystem.GetDirectoryWriter().CreateDirectory(target);
-        foreach (string log in services.FileSystem.GetDirectoryReader().EnumerateFiles(logs, "*.log", new EnumerationOptions()))
+        ServiceLookup.Get<IDirectoryWriter>().CreateDirectory(target);
+        foreach (string log in ServiceLookup.Get<IDirectoryEnumerator>().EnumerateFiles(logs, "*.log", new EnumerationOptions()))
         {
-            services.FileSystem.GetFileWriter().WriteAllText(Path.Combine(target, Path.GetFileName(log)), services.FileSystem.GetFileReader().ReadAllText(log));
+            ServiceLookup.Get<IFileWriter>().WriteAllText(Path.Combine(target, Path.GetFileName(log)), ServiceLookup.Get<IFileReader>().ReadAllText(log));
         }
     }
 
@@ -224,17 +255,11 @@ public sealed class AudioRedirectionProofTests
         }
     }
 
-    private AudioProofDriver.Evidence RunCases(ISystemServices services, string directory, BrowserMixer audio, PulseSpeechCapture? speech, JsonObject facts)
+    private AudioProofDriver.Evidence RunCases(string directory, PulseSpeechCapture? speech, JsonObject facts)
     {
-        MixerCore core = audio.Core;
-
-        // DENICE_AUDIO_PROOF_BASELINE=1 runs the same cases with the normal, unredirected browser (null sinks only), to
-        // separate CEF's own behaviour in the container from the redirection's.
-        bool baseline = string.Equals(services.Environment.GetEnvironmentVariable("DENICE_AUDIO_PROOF_BASELINE"), "1", StringComparison.Ordinal);
-        facts["baseline"] = baseline;
-        var host = new ProofChromiumHost(LinuxChromiumHost.CreateHost(), NoPageSpeech.Instance);
-        IPlatformBrowser browser = baseline ? LinuxChromiumHost.CreateBrowser(host) : LinuxChromiumHost.CreateBrowser(host, audio, NoPageSpeech.Instance, _redirection);
-        AudioProofDriver.Evidence evidence = AudioProofDriver.Run(services, browser, core, Path.Combine(directory, "cache"), "denice_explicit", text => Stage(services, directory, text), () => Register(core, speech));
+        MixerCore core = ServiceLookup.Get<MixerCore>();
+        IPlatformBrowser browser = ServiceLookup.Get<IPlatformBrowser>();
+        AudioProofDriver.Evidence evidence = AudioProofDriver.Run(browser, core, Path.Combine(directory, "cache"), "denice_explicit", text => Stage(directory, text), () => Register(core, speech));
         if (speech is not null)
         {
             facts["speechCapturedFrames"] = speech.FramesCaptured;
@@ -249,11 +274,11 @@ public sealed class AudioRedirectionProofTests
         return evidence;
     }
 
-    private void Verify(ISystemServices services, string directory, AudioProofDriver.Evidence evidence, MixerCore core, JsonObject facts, bool server)
+    private void Verify(string directory, AudioProofDriver.Evidence evidence, MixerCore core, JsonObject facts, bool server)
     {
         // Chromium writes 16-bit samples on its ALSA path (measured), so the no-server pass checks the exactly quantized ramp.
         RampAnalysis.Precision precision = server ? RampAnalysis.Precision.Float : RampAnalysis.Precision.Signed16;
-        JsonObject report = AudioProofReport.Write(services, directory, evidence, core, facts, AudioProofReport.MediaReference(services, false), precision);
+        JsonObject report = AudioProofReport.Write(directory, evidence, core, facts, AudioProofReport.MediaReference(false), precision);
         _output.WriteLine(report.ToJsonString());
         Assert.True(evidence.Results.ContainsKey("final"), "The case table must run to its final ramp.");
         Assert.All(report["cases"]!.AsArray(), item => Assert.True((bool)item!["accept"]!, item.ToJsonString()));
@@ -269,12 +294,24 @@ public sealed class AudioRedirectionProofTests
         }
     }
 
-    private void Stage(ISystemServices services, string directory, string text)
+    /// <summary>
+    /// Puts the Linux proof's own registrations (its page speech capture) beside the Linux platform services, the capture's
+    /// burst observer, the redirected (or, for the baseline, unredirected) browser, and no page speech on the run's layer.
+    /// </summary>
+    private void UseProofServices(TestLayer t, bool baseline)
+    {
+        t.Register(Denice.CrossPlatform.Linux.Proof.Registration.Register);
+        t.Use<ISpeechCaptureObserver>(new BurstObserver(_bursts));
+        UseRedirectedBrowser(t, redirected: !baseline);
+        t.Shared<IPageSpeech>(l => l.Get<NoPageSpeech>());
+    }
+
+    private void Stage(string directory, string text)
     {
         // Kept on disk at every stage, so a run that ends the test host still shows how far it got.
         _output.WriteLine(text);
         _progress.Add(text);
-        services.FileSystem.GetFileWriter().WriteAllText(Path.Combine(directory, "progress.log"), string.Join('\n', _progress) + "\n\n" + AudioProofLog.Shared.Events);
+        ServiceLookup.Get<IFileWriter>().WriteAllText(Path.Combine(directory, "progress.log"), string.Join('\n', _progress) + "\n\n" + AudioProofLog.Shared.Events);
     }
 
     /// <summary>The speech capture's burst timing, kept by the proof's tracker.</summary>

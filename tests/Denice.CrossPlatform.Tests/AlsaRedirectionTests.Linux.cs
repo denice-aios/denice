@@ -4,6 +4,7 @@ using System.Runtime.InteropServices;
 using Denice.CrossPlatform.Linux.Browser;
 using Denice.CrossPlatform.Linux.Native;
 using Denice.Desktop.Audio;
+using Denice.TestHelpers;
 using Xunit;
 
 namespace Denice.CrossPlatform.Tests;
@@ -11,7 +12,9 @@ namespace Denice.CrossPlatform.Tests;
 /// <summary>
 /// The redirected ALSA playback handle, driven through what answers the snd_pcm_* replacements, in Chromium's measured order
 /// (AlsaPcmOutputStream: open, set_params, prepare, avail_update, writei, delay, drop, close). The ALSA owner's replacements
-/// only translate arguments; here a fake owner side hands out the handles, so libasound is never reached.
+/// only translate arguments; here a fake owner side hands out the handles, so libasound is never reached. Each test installs
+/// the redirection on its own test layer, over a real loaded image whose slots are never written
+/// (<see cref="ImagePatcherProbe"/>).
 /// </summary>
 public sealed class AlsaRedirectionTests
 {
@@ -22,14 +25,13 @@ public sealed class AlsaRedirectionTests
     private const int Again = -11;
     private readonly MixerCore _core = new();
     private readonly FakeAlsaHost _host = new();
-    private readonly AlsaRedirection _redirection;
-
-    /// <summary>Initializes a new instance of the <see cref="AlsaRedirectionTests"/> class.</summary>
-    public AlsaRedirectionTests() => _redirection = new AlsaRedirection(_host, _core);
+    private readonly AlsaRedirection _redirection = new();
+    private ImagePatcherProbe? _patcher;
 
     [Fact]
     public void PlaybackHandle_FollowsChromiumsSequence_AndItsSamplesReachTheMix()
     {
+        using TestLayer t = Install();
         nint pcm = _redirection.OpenPlayback("default", 1);
         Assert.Equal(1, _redirection.OpenStreams);
         Assert.True(_redirection.Holds(pcm));
@@ -55,6 +57,7 @@ public sealed class AlsaRedirectionTests
     [Fact]
     public void PlaybackHandle_At44100HzSigned16Mono_IsConvertedToTheMixerRateOnBothChannels()
     {
+        using TestLayer t = Install();
         nint pcm = _redirection.OpenPlayback("default", 1);
         Assert.Equal(0, SetParams(pcm, Signed16, 1, 44_100, 100_000));
         short[] frames = new short[4410];
@@ -74,6 +77,7 @@ public sealed class AlsaRedirectionTests
     [Fact]
     public void UnsupportedParametersAndTheUnmeasuredHwSwPath_AreRefusedOnADeniceHandle()
     {
+        using TestLayer t = Install();
         nint pcm = _redirection.OpenPlayback("default", 1);
 
         Assert.Equal(Invalid, SetParams(pcm, 10, 2, MixerCore.SampleRate, 20_000));
@@ -86,6 +90,7 @@ public sealed class AlsaRedirectionTests
     [Fact]
     public void AHandleDeniceDidNotOpen_IsLeftToTheOriginalLibrary()
     {
+        using TestLayer t = Install();
         const nint Capture = 0x4444;
         _redirection.CaptureOpened("hw:0", 0, 0, Capture);
 
@@ -104,8 +109,9 @@ public sealed class AlsaRedirectionTests
     [Fact]
     public void Replacements_AreTheOwnersAndOnlyThePatchedOriginalsAreRemembered()
     {
+        using TestLayer t = Install();
         Assert.Same(_host.Installed, _redirection);
-        Assert.Same(_host.Replacements, _redirection.Replacements);
+        Assert.Empty(_patcher!.ReplacedSlots);
         Assert.Throws<KeyNotFoundException>(() => _redirection.Original("snd_pcm_open"));
     }
 
@@ -117,13 +123,26 @@ public sealed class AlsaRedirectionTests
     [InlineData(14, 3, 8, 96_000, 5_000)]
     public void PlaybackStream_AcceptsOnlyInterleaved16BitOrFloatWithOneToEightChannels(int format, int access, uint channels, uint rate, uint latency)
     {
-        using var stream = new AlsaPlaybackStream(_host, "default");
+        using TestLayer t = Install();
+        using var stream = new AlsaPlaybackStream("default");
 
         bool accepted = stream.Configure(format, access, channels, rate, latency);
 
         Assert.Equal(format == Float32 && channels == 8, accepted);
         Assert.Equal(accepted ? 2 * AlsaPlaybackStream.PeriodFrames : 0, stream.BufferFrames);
         Assert.Equal(0, stream.Write(ReadOnlySpan<byte>.Empty, 0));
+    }
+
+    // The test's layer: the fake owner side and mixer core, and the real image patcher wrapped so nothing is patched; then
+    // the redirection is installed over this process's libSystem.Native.so, which imports no snd_pcm_* function.
+    private TestLayer Install()
+    {
+        TestLayer t = TestLookup.Begin(Unfaked.Production);
+        t.Use<IAlsaRedirectionHost>(_host);
+        t.Use(_core);
+        t.Wrap<IImagePatcher>(real => _patcher = new ImagePatcherProbe(real));
+        _redirection.Install(ElfJumpSlots.Find("/libSystem.Native.so"));
+        return t;
     }
 
     private int? SetParams(nint pcm, int format, uint channels, uint rate, uint latency) =>

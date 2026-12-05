@@ -212,7 +212,44 @@ internal sealed partial class EglGraphics : IEglGraphics
         Checked(SKSurface.Create(Skia, false, new SKImageInfo(width, height, SKColorType.Rgba8888, SKAlphaType.Premul)));
 
     /// <inheritdoc />
-    public GpuTexture CreateTexture(int width, int height) => GpuTexture.Allocate(Gles, Skia, width, height);
+    public GpuTexture CreateTexture(int width, int height)
+    {
+        uint name = Generate();
+        Gles.TextureStorage(Texture2D, 1, Rgba8, width, height);
+        return new GpuTexture(name, width, height);
+    }
+
+    /// <inheritdoc />
+    public bool WrapOwnedTexture(GpuTexture texture)
+    {
+        ArgumentNullException.ThrowIfNull(texture);
+        texture.Backend = new GRBackendTexture(texture.Width, texture.Height, false, new GRGlTextureInfo(Texture2D, texture.Name, Rgba8));
+        SKSurface surface = SKSurface.Create(Skia, texture.Backend, GRSurfaceOrigin.TopLeft, SKColorType.Rgba8888);
+        if (surface.Handle == 0)
+        {
+            surface.Dispose();
+            return false;
+        }
+
+        texture.Surface = surface;
+        return true;
+    }
+
+    /// <inheritdoc />
+    public void DeleteOwnedTexture(GpuTexture texture)
+    {
+        ArgumentNullException.ThrowIfNull(texture);
+        texture.Surface?.Dispose();
+        texture.Backend?.Dispose();
+        texture.Surface = null;
+        texture.Backend = null;
+        if (texture.Name != 0)
+        {
+            uint name = texture.Name;
+            Gles.DeleteTextures(1, in name);
+            texture.Name = 0;
+        }
+    }
 
     /// <inheritdoc />
     public void BindImageImport()
@@ -241,7 +278,7 @@ internal sealed partial class EglGraphics : IEglGraphics
     public uint TextureFromImage(nint image)
     {
         ImageTargetFunction imageTarget = _imageTarget ?? throw ImageImportUnbound();
-        uint texture = GpuTexture.Generate(Gles);
+        uint texture = Generate();
         imageTarget(Texture2D, image);
         return texture;
     }
@@ -310,4 +347,16 @@ internal sealed partial class EglGraphics : IEglGraphics
 
     private static InvalidOperationException ImageImportUnbound() =>
         new("The EGL DMA-BUF image import was used before its entry points were bound.");
+
+    // Generates one texture with linear filtering and edge clamping, bound to GL_TEXTURE_2D; zero when GLES generated none.
+    private uint Generate()
+    {
+        Gles.GenTextures(1, out uint texture);
+        Gles.BindTexture(Texture2D, texture);
+        Gles.TexParameter(Texture2D, 0x2801, 0x2601);
+        Gles.TexParameter(Texture2D, 0x2800, 0x2601);
+        Gles.TexParameter(Texture2D, 0x2802, 0x812F);
+        Gles.TexParameter(Texture2D, 0x2803, 0x812F);
+        return texture;
+    }
 }
