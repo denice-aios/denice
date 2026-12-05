@@ -1,6 +1,9 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using System.Globalization;
 using System.Runtime.InteropServices;
+using Denice.Abstractions.Contracts;
+using Denice.Composition;
 using Xilium.CefGlue;
 
 namespace Denice.Desktop.Browser;
@@ -19,12 +22,20 @@ internal sealed class CefRuntimeLoader : ICefRuntimeLoader
     }
 
     /// <inheritdoc />
+    /// <remarks>
+    /// Writes how long the load took to the run output as <c>browser load ms=&lt;elapsed&gt;</c>: the native library's load,
+    /// with its static initializers, and the binding's. It measures what moving the load ahead of the first frame would
+    /// cost; it is not an event of the start's timeline.
+    /// </remarks>
     public void Load()
     {
+        TimeProvider clock = ServiceLookup.Get<TimeProvider>();
+        long started = clock.GetTimestamp();
         string nativeLibrary = CefRuntimeLocator.FindLibrary() ?? throw new InvalidOperationException("The CEF native library was not deployed.");
         nint nativeHandle = NativeLibrary.Load(nativeLibrary);
         NativeLibrary.SetDllImportResolver(typeof(CefRuntime).Assembly, (name, assembly, path) => string.Equals(name, "libcef", StringComparison.Ordinal) ? nativeHandle : nint.Zero);
         CefRuntime.Load();
+        ServiceLookup.Get<IConsole>().WriteLine(string.Create(CultureInfo.InvariantCulture, $"browser load ms={clock.GetElapsedTime(started).TotalMilliseconds:F0}"));
     }
 
     /// <inheritdoc />
