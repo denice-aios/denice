@@ -154,10 +154,7 @@ public sealed partial class DesktopGpuTests
         using TestLayer t = TestLookup.Begin(Unfaked.Production);
         t.Register(PlatformServices.Register);
         TimeProvider clock = ServiceLookup.Get<TimeProvider>();
-        string directory = Path.Combine(ServiceLookup.Get<IEnvironment>().GetBaseDirectory(), "hardware-fixture-output");
-        ServiceLookup.Get<IDirectoryWriter>().CreateDirectory(directory);
-        string path = Path.Combine(directory, "linux-hardware.mp4");
-        _output.WriteLine("Retained hardware encoder artifact: " + path);
+        string path = HardwareArtifact(_output, "linux-hardware.mp4");
         using var window = (LinuxDesktopWindow)ServiceLookup.Get<IDesktopWindow>();
         window.Open(256, 256, new CallbackFailures(), TimeSpan.FromSeconds(10));
         IVideoEncoder encoder = ServiceLookup.Get<IVideoEncoder>();
@@ -211,10 +208,7 @@ public sealed partial class DesktopGpuTests
         // GStreamer's NVENC encoder and mp4mux, fed only captured frames at uneven slots (UnevenFrameTimesProof).
         using TestLayer t = TestLookup.Begin(Unfaked.Production);
         t.Register(PlatformServices.Register);
-        string directory = Path.Combine(ServiceLookup.Get<IEnvironment>().GetBaseDirectory(), "hardware-fixture-output");
-        ServiceLookup.Get<IDirectoryWriter>().CreateDirectory(directory);
-        string path = Path.Combine(directory, "linux-uneven-frame-times.mp4");
-        _output.WriteLine("Retained hardware encoder artifact: " + path);
+        string path = HardwareArtifact(_output, "linux-uneven-frame-times.mp4");
         using var window = (LinuxDesktopWindow)ServiceLookup.Get<IDesktopWindow>();
         window.Open(256, 256, new CallbackFailures(), TimeSpan.FromSeconds(10));
 
@@ -607,6 +601,16 @@ public sealed partial class DesktopGpuTests
     }
 
     /// <summary>Starts the registered encoder recording 256 x 256 to the path.</summary>
+    /// <summary>The path a hardware fixture's recording is kept at, in hardware-fixture-output, written to the test output.</summary>
+    private static string HardwareArtifact(ITestOutputHelper output, string name)
+    {
+        string directory = Path.Combine(ServiceLookup.Get<IEnvironment>().GetBaseDirectory(), "hardware-fixture-output");
+        ServiceLookup.Get<IDirectoryWriter>().CreateDirectory(directory);
+        string path = Path.Combine(directory, name);
+        output.WriteLine("Retained hardware encoder artifact: " + path);
+        return path;
+    }
+
     private static IVideoEncoder StartedAt256(IVideoEncoder encoder, string path)
     {
         encoder.Start(path, new SKSizeI(256, 256));
