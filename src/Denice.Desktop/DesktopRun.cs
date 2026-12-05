@@ -266,8 +266,12 @@ internal sealed class DesktopRun : IPlatformDesktop, IPlatformBrowserFrameSink, 
         {
             using (window.BeginIteration())
             {
+                // Each step that takes long goes in the stall trace, so a frozen stretch shows what the main thread was doing.
+                long step = ServiceLookup.Get<TimeProvider>().GetTimestamp();
                 window.PumpEvents();
+                step = frames.Step("main thread: window events", step);
                 ServiceLookup.Get<IPlatformBrowser>().Pump();
+                step = frames.Step("main thread: browser message loop work and its audio", step);
                 _graphics.ThrowIfFailed();
                 frameThread.ThrowIfFailed();
                 if (!window.IsOpen)
@@ -284,11 +288,14 @@ internal sealed class DesktopRun : IPlatformDesktop, IPlatformBrowserFrameSink, 
                     startup.ShowFinished();
                 }
 
+                step = frames.Step("main thread: following the window and the show", step);
                 follower.Tick(frames.HasPage, application, startup);
                 if (follower.FirstApplicationReady.HasValue)
                 {
                     frames.Ready();
                 }
+
+                _ = frames.Step("main thread: following the application page", step);
 
                 // The run's normal break point: the duration has passed, or code asked the run to end.
                 if (control.EndRequested || (follower.FirstApplicationReady is { } ready && durationSeconds.HasValue && clock.GetElapsedTime(ready).TotalSeconds >= durationSeconds.Value))

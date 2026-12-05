@@ -1,5 +1,6 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using System.Globalization;
 using Denice.Composition;
 using Denice.Desktop.Browser;
 using Denice.Desktop.Recording;
@@ -38,6 +39,8 @@ internal sealed class DesktopFrames : IDisposable
     private long? _silenceMark;
     private string? _pendingStatus;
     private bool _presented;
+    private TimeSpan? _lastRendered;
+    private TimeSpan _pausedAtLastRender;
 
     private DesktopFrames(IDesktopWindow window, RecordingPipeline recording, FrameStatistics statistics, BootShow show, LayoutNumbers layout)
     {
@@ -245,12 +248,16 @@ internal sealed class DesktopFrames : IDisposable
     /// <exception cref="BrowserFrameException">The window cannot import the frame.</exception>
     internal void Import(BrowserLayer layer, scoped in BrowserGpuBuffer buffer, int format, int width, int height, SKRect visible)
     {
+        long entered = ServiceLookup.Get<TimeProvider>().GetTimestamp();
         lock (_layers)
         {
+            long acquired = Step("main thread: waiting for the layers to import a browser frame", entered);
             using (ServiceLookup.Get<IDesktopWindow>().UseGpu())
             {
                 ServiceLookup.Get<IDesktopWindow>().ImportBrowserFrame(layer, in buffer, format, width, height);
             }
+
+            _ = Step("main thread: importing a browser frame, holding the layers", acquired);
 
             if (layer == BrowserLayer.Popup)
             {
@@ -323,14 +330,17 @@ internal sealed class DesktopFrames : IDisposable
     internal bool Render()
     {
         FrameClock frames = _frames ?? throw new InvalidOperationException("The frame clock has not started.");
+        long entered = ServiceLookup.Get<TimeProvider>().GetTimestamp();
         lock (_layers)
         {
+            _ = Step("frames thread: waiting for the layers", entered);
             SKSizeI size = _pixels;
             if (size.Width <= 0 || size.Height <= 0 || !frames.TryNextFrame(out long frameIndex, out double seconds))
             {
                 return false;
             }
 
+            KeepGap(TimeSpan.FromSeconds(seconds));
             long accepted = _recording.AcceptedFrames;
             long dropped = _recording.DroppedFrames;
             using (ServiceLookup.Get<IDesktopWindow>().UseGpu())
@@ -339,7 +349,9 @@ internal sealed class DesktopFrames : IDisposable
                 long renderStart = clock.GetTimestamp();
                 Present(seconds, size);
                 _statistics.RenderMilliseconds += clock.GetElapsedTime(renderStart).TotalMilliseconds;
+                long recordStart = Step("frames thread: drawing and presenting", renderStart);
                 _recording.RecordFrame(frameIndex);
+                _ = Step("frames thread: recording the frame", recordStart);
             }
 
             _statistics.Frames++;
@@ -360,6 +372,39 @@ internal sealed class DesktopFrames : IDisposable
                 Present(seconds, _pixels);
             }
         }
+    }
+
+    /// <summary>
+    /// Keeps a step of the frames or main thread that started at a timestamp of the run's clock in the stall trace, when it
+    /// took long (<see cref="FrameStatistics.Stall"/>), on the frame clock once it has started.
+    /// </summary>
+    /// <param name="step">What the step was, and on which thread.</param>
+    /// <param name="started">The step's start, a timestamp of the run's clock.</param>
+    /// <returns>The step's end, a timestamp of the run's clock.</returns>
+    internal long Step(string step, long started)
+    {
+        TimeProvider clock = ServiceLookup.Get<TimeProvider>();
+        long ended = clock.GetTimestamp();
+        if (_frames is { } frames)
+        {
+            TimeSpan took = clock.GetElapsedTime(started, ended);
+            _statistics.Stall(clock.GetElapsedTime(frames.OriginTimestamp, started), took, step);
+        }
+
+        return ended;
+    }
+
+    /// <summary>Keeps the gap since the previous rendered frame in the stall trace when it was long, with the GC's pauses in it.</summary>
+    private void KeepGap(TimeSpan at)
+    {
+        TimeSpan paused = GC.GetTotalPauseDuration();
+        if (_lastRendered is { } last)
+        {
+            _statistics.Stall(last, at - last, string.Create(CultureInfo.InvariantCulture, $"frames thread: no frame rendered (GC paused {(paused - _pausedAtLastRender).TotalMilliseconds:F0} ms meanwhile)"));
+        }
+
+        _lastRendered = at;
+        _pausedAtLastRender = paused;
     }
 
     private void KeepStatus(string status)

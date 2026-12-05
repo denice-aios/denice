@@ -11,7 +11,8 @@ namespace Denice.Desktop.Frames;
 /// reached the boot show, a sentence gives when, and when its jitter starts, on the frame clock. After a run with
 /// frames a second sentence gives each second of the run's frame clock (the browser frames asked for and imported, the frames
 /// rendered, captured and dropped, and the milliseconds of browser audio that reached the recording), and the recording's drop trace follows, one line per run of dropped frames, so a
-/// video that froze or a page that painted rarely shows when and where its frames stopped.
+/// video that froze or a page that painted rarely shows when and where its frames stopped. The stall trace then gives the
+/// longest waits of the frames and main threads (<see cref="Stall"/>), so a frozen stretch shows which step held it.
 /// </summary>
 internal sealed class FrameStatistics
 {
@@ -24,10 +25,17 @@ internal sealed class FrameStatistics
     private const int SilenceMarked = 6;
     private readonly Lock _seconds = new();
     private readonly List<long[]> _perSecond = [];
+    private readonly List<(double Milliseconds, double At, string Line)> _stalls = [];
 
     private FrameStatistics()
     {
     }
+
+    /// <summary>Gets the most stalls the stall trace keeps: the longest ones.</summary>
+    internal static int MaximumStalls => 20;
+
+    /// <summary>Gets the shortest step the stall trace keeps: longer than eight frame slots.</summary>
+    internal static TimeSpan StallThreshold => TimeSpan.FromMilliseconds(150);
 
     /// <summary>Gets or sets the GPU renderer the run's window composed with.</summary>
     internal string Renderer { get; set; } = string.Empty;
@@ -94,6 +102,32 @@ internal sealed class FrameStatistics
         lock (_seconds)
         {
             _perSecond.Clear();
+            _stalls.Clear();
+        }
+    }
+
+    /// <summary>
+    /// Keeps a step of the frames or main thread that took at least <see cref="StallThreshold"/>, at the time it started on
+    /// the run's frame clock; only the <see cref="MaximumStalls"/> longest are kept. Thread-safe.
+    /// </summary>
+    /// <param name="at">The frame clock's elapsed time when the step started.</param>
+    /// <param name="took">How long the step took.</param>
+    /// <param name="step">What the step was, and on which thread.</param>
+    internal void Stall(TimeSpan at, TimeSpan took, string step)
+    {
+        if (took < StallThreshold)
+        {
+            return;
+        }
+
+        string line = string.Create(CultureInfo.InvariantCulture, $"stall at {at.TotalSeconds:F3} s: {step} took {took.TotalMilliseconds:F0} ms");
+        lock (_seconds)
+        {
+            _stalls.Add((took.TotalMilliseconds, at.TotalSeconds, line));
+            if (_stalls.Count > MaximumStalls)
+            {
+                _stalls.Remove(_stalls.MinBy(stall => stall.Milliseconds));
+            }
         }
     }
 
@@ -143,7 +177,7 @@ internal sealed class FrameStatistics
 
     /// <summary>
     /// Reports the counters and mean timings, the boot show's ready and jitter once ready has reached it, then each second's
-    /// counts and the drop trace when there are any.
+    /// counts, the drop trace and the stall trace when there are any.
     /// </summary>
     /// <param name="audioError">The browser audio failure, if any.</param>
     /// <returns>The report.</returns>
@@ -155,8 +189,10 @@ internal sealed class FrameStatistics
             ? string.Create(CultureInfo.InvariantCulture, $" Boot show: ready at {ready:F3} s, jitter at {jitter:F3} s of the frame clock.")
             : string.Empty;
         string perSecond;
+        string stalls;
         lock (_seconds)
         {
+            stalls = string.Concat(_stalls.OrderBy(stall => stall.At).Select(stall => "\nFrame " + stall.Line));
             perSecond = _perSecond.Count == 0
                 ? string.Empty
                 : " Each second (browser frames asked/imported; frames rendered/captured/dropped; audio arrived/silence marked): "
@@ -164,7 +200,7 @@ internal sealed class FrameStatistics
                     + ".";
         }
 
-        return totals + show + perSecond + string.Concat(DropTrace.Select(line => "\nRecording " + line));
+        return totals + show + perSecond + string.Concat(DropTrace.Select(line => "\nRecording " + line)) + stalls;
     }
 
     private void Count(TimeSpan at, int counter, long count)
