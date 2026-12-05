@@ -17,6 +17,10 @@
 ; RETIRED because the test builder and the container it mirrored are gone: a test layer fakes any type, so there is no
 ; builder surface to keep complete:
 ;   DN0019
+; RETIRED because DN0045 (a service is made only in its assembly's Register method) fails the build at zero violations,
+; and the private-constructor rule it loosened retires with it (Tim, 2026-12-02, "keep-old-loosened": "the new 'made
+; only in Register' rule reports until zero violations, then fails the build and the old rule retires"):
+;   DN0003
 
 ### New Rules
 
@@ -24,7 +28,6 @@ Rule ID | Category | Severity | Notes
 --------|----------|----------|-------
 DN0001  | Denice.Architecture | Warning | NoClassInAbstractionsAnalyzer
 DN0002  | Denice.Design | Warning | ReturnTypesMustNotBeTuplesAnalyzer
-DN0003  | Denice.Architecture | Warning | ContractConstructorMustBePrivateAnalyzer
 DN0004  | Denice.Architecture | Warning | ContractMustNotExposeConcreteTypeAnalyzer
 DN0005  | Denice.Architecture | Warning | ContractPublicSurfaceMustMatchInterfaceAnalyzer
 DN0006  | Denice.Architecture | Warning | ContractConcreteTypeMustNotBeReferencedAnalyzer

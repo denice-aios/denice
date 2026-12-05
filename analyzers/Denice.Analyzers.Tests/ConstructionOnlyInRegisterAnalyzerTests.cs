@@ -55,6 +55,33 @@ public class ConstructionOnlyInRegisterAnalyzerTests
         Assert.StartsWith("'Foo' is a service, made only in its assembly's Register method", diagnostic.Message(), StringComparison.Ordinal);
     }
 
+    // Moved from the retired DN0003 (its loosening, Tim "keep-old-loosened"): a service with an internal constructor that
+    // its Register method makes is still reported when the class makes itself again outside Register.
+    [Fact]
+    public async Task AnInternalConstructor_CalledAgainOutsideRegister_IsReported()
+    {
+        string source = Registration("r.Shared<IFoo>(_ => new Widget());") + """
+            namespace App
+            {
+                internal sealed class Widget : IFoo
+                {
+                    internal Widget()
+                    {
+                    }
+
+                    public void Run() { }
+
+                    internal static IFoo Second() => new Widget();
+                }
+            }
+            """;
+
+        Diagnostic diagnostic = Assert.Single(await RunAsync(source));
+
+        diagnostic.AssertReported(ConstructionOnlyInRegisterAnalyzer.DiagnosticId);
+        Assert.StartsWith("'Widget' is a service, made only in its assembly's Register method", diagnostic.Message(), StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task AClassWithNoServiceInterface_IsMadeAnywhere()
     {

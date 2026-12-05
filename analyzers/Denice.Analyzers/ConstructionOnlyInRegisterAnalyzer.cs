@@ -54,7 +54,7 @@ public sealed class ConstructionOnlyInRegisterAnalyzer : DiagnosticAnalyzer
 
     /// <summary>
     /// Gets a value indicating whether a construction in <paramref name="containingSymbol"/> of <paramref name="made"/> is
-    /// outside the made type's own assembly's <c>Register</c> method. Shared with DN0003's loosening, which asks the same.
+    /// outside the made type's own assembly's <c>Register</c> method.
     /// </summary>
     /// <param name="made">The type being constructed.</param>
     /// <param name="containingSymbol">The symbol the construction is written in.</param>
