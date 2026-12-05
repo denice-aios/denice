@@ -17,8 +17,8 @@ namespace Denice.CrossPlatform.Windows.Recording;
 /// writer (<see cref="ISinkWriter"/>) with GPU video and 16-bit PCM audio (production-audio-core). Its own parts are only
 /// what differs on Windows: a frame is captured by submitting a conversion of the presented D3D11 composition into a free
 /// slot's NV12 texture of a pool of eight (<see cref="Nv12Pool"/>) on the window's draw device, without waiting, and the
-/// capture has finished once the window's frame signal has passed its frame. A slot is free while no pending capture and
-/// no sample Media Foundation still holds uses its texture; each slot's tracked-sample allocator callback
+/// capture has finished once the window's frame signal has passed its frame. A slot is free while no pending capture, no
+/// held frame and no sample Media Foundation still holds uses its texture; each slot's tracked-sample allocator callback
 /// tells the encoder when Media Foundation releases a sample of it. Readiness is a free slot, with at most eight GPU
 /// samples held by Media Foundation or pending at once; frame and sample times are 100 ns units; the AAC
 /// input takes 16-bit PCM; and Media Foundation must select a hardware encoder. Media Foundation failures become
@@ -43,6 +43,7 @@ internal sealed class WindowsVideoEncoder : IVideoEncoder, IAudioTrackInput
     private uint _height;
     private WindowsVideoConverter? _converter;
     private SinkWriterState? _writer;
+    private int _held = NoSlot;
     private IDisposable? _session;
     private int _videoStream;
     private int _audioStream;
@@ -116,7 +117,7 @@ internal sealed class WindowsVideoEncoder : IVideoEncoder, IAudioTrackInput
     public bool IsCaptured(long frameIndex) => ServiceLookup.Get<IDesktopWindow>().CompletedFrames > frameIndex;
 
     /// <inheritdoc />
-    /// <remarks>The capture's slot is free again once Media Foundation releases its sample.</remarks>
+    /// <remarks>The capture's slot becomes the held frame's; the previous held frame's slot is free once Media Foundation releases its samples.</remarks>
     public void Submit(long frameIndex, int fps)
     {
         if (!_captures.TryPeek(out (long Frame, int Slot) capture) || capture.Frame != frameIndex)
@@ -125,7 +126,21 @@ internal sealed class WindowsVideoEncoder : IVideoEncoder, IAudioTrackInput
         }
 
         _ = _captures.Dequeue();
+        _held = capture.Slot;
         Write(capture.Slot, frameIndex, fps);
+    }
+
+    /// <inheritdoc />
+    /// <remarks>The held frame's texture is written again on its own slot; no texture is converted.</remarks>
+    public void SubmitHeld(long frameIndex, int fps)
+    {
+        if (_held == NoSlot)
+        {
+            throw new RecordingException("No captured frame is held.");
+        }
+
+        RequireCapacity();
+        Write(_held, frameIndex, fps);
     }
 
     /// <inheritdoc />
@@ -171,7 +186,7 @@ internal sealed class WindowsVideoEncoder : IVideoEncoder, IAudioTrackInput
     }
 
     /// <summary>
-    /// Releases the writer, forgets the pending captures, and releases the converter and the Media
+    /// Releases the writer, forgets the pending captures and the held frame, and releases the converter and the Media
     /// Foundation session; the next <see cref="Start"/> opens them again. The NV12 pool stays for the next recording of
     /// the same size on the same device.
     /// </summary>
@@ -184,6 +199,7 @@ internal sealed class WindowsVideoEncoder : IVideoEncoder, IAudioTrackInput
         }
 
         _captures.Clear();
+        _held = NoSlot;
         _converter?.Dispose();
         _converter = null;
 
@@ -317,13 +333,13 @@ internal sealed class WindowsVideoEncoder : IVideoEncoder, IAudioTrackInput
         }
     }
 
-    /// <summary>Gets the lowest slot no pending capture or Media Foundation sample uses, or <see cref="NoSlot"/>.</summary>
+    /// <summary>Gets the lowest slot no pending capture, held frame or Media Foundation sample uses, or <see cref="NoSlot"/>.</summary>
     private int FreeSlot()
     {
         VideoSampleSlots slots = Slots;
         for (int slot = 0; slot < Capacity; slot++)
         {
-            if (slots.Held(slot) == 0 && !_captures.Any(capture => capture.Slot == slot))
+            if (slot != _held && slots.Held(slot) == 0 && !_captures.Any(capture => capture.Slot == slot))
             {
                 return slot;
             }

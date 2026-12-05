@@ -202,6 +202,8 @@ public sealed class WindowsRecorderAudioTests
 
         public void Submit(long frameIndex, int fps) => throw new NotSupportedException("The audio-only encoder has no video.");
 
+        public void SubmitHeld(long frameIndex, int fps) => throw new NotSupportedException("The audio-only encoder has no video.");
+
         public void EndVideo() => throw new NotSupportedException("The audio-only encoder has no video.");
 
         public bool FinishWriting() => throw new NotSupportedException("The audio-only encoder has no video.");
