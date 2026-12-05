@@ -47,4 +47,28 @@ internal sealed class MetalWindowState
 
     /// <summary>Gets or sets a value indicating whether the window has been closed.</summary>
     internal bool IsClosed { get; set; }
+
+    /// <summary>Gets or sets the latest present's command buffer, retained, for the stall trace (diagnostic).</summary>
+    internal nint LastPresent { get; set; }
+
+    /// <summary>Gets or sets when the latest present's command buffer was committed, in media time (diagnostic).</summary>
+    internal double LastPresentCommitted { get; set; }
+
+    /// <summary>Gets or sets an empty command buffer committed just before the latest frame's drawing, retained (diagnostic).</summary>
+    internal nint LastBeforeDraw { get; set; }
+
+    /// <summary>Gets or sets an empty command buffer committed just after the latest frame's drawing was flushed, retained (diagnostic).</summary>
+    internal nint LastAfterDraw { get; set; }
+
+    /// <summary>Gets or sets the GPU probe's own command queue, created on the first probe (diagnostic).</summary>
+    internal nint ProbeQueue { get; set; }
+
+    /// <summary>Gets or sets the GPU probe's 4 KB buffer (diagnostic).</summary>
+    internal nint ProbeBuffer { get; set; }
+
+    /// <summary>Gets or sets the GPU probe in flight, retained; zero when none (diagnostic).</summary>
+    internal nint Probe { get; set; }
+
+    /// <summary>Gets or sets when the GPU probe in flight was committed, in media time (diagnostic).</summary>
+    internal double ProbeCommitted { get; set; }
 }

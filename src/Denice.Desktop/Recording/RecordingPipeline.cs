@@ -81,6 +81,9 @@ internal sealed partial class RecordingPipeline
     /// <summary>Gets the total time spent capturing and submitting new frames, in milliseconds.</summary>
     internal double CaptureMilliseconds { get; private set; }
 
+    /// <summary>Gets the total time spent on the audio track while submitting frames, in milliseconds (diagnostic).</summary>
+    internal double AudioMilliseconds { get; private set; }
+
     /// <summary>Gets the total time spent submitting held frames, in milliseconds.</summary>
     internal double HeldMilliseconds { get; private set; }
 
@@ -341,12 +344,14 @@ internal sealed partial class RecordingPipeline
         encoder.ThrowIfFailed();
 
         // While no browser stream is active the video's time is known silence; the track keeps pace with the video.
+        long audioStarted = ServiceLookup.Get<TimeProvider>().GetTimestamp();
         if (!_timeline!.IsStreamActive)
         {
             _audio!.AdvanceSilenceTo(RecordingAudioTimeline.FrameSamplePosition(frameIndex, Fps));
         }
 
         _audio!.Drain();
+        AudioMilliseconds += ServiceLookup.Get<TimeProvider>().GetElapsedTime(audioStarted).TotalMilliseconds;
 
         // Backpressure drops this frame and keeps its time gap; the held frame fills the gap later.
         if (!FillHeldFrames(encoder, frameIndex) || !IsReady(encoder))

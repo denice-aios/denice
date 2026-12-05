@@ -1,5 +1,6 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using System.Globalization;
 using System.Runtime.InteropServices;
 using Denice.Composition;
 using Denice.CrossPlatform.MacOS.Native;
@@ -27,6 +28,10 @@ internal sealed partial class MetalWindow : IMetalWindow
 
     // MTLGPUFamilyMac2 in Metal's MTLGPUFamily enumeration.
     private const nint GpuFamilyMac2 = 2002;
+    private const string CommandBuffer = "commandBuffer";
+    private const string Commit = "commit";
+    private const string GpuStartTime = "GPUStartTime";
+    private const string GpuEndTime = "GPUEndTime";
     private const string QuartzCore = "/System/Library/Frameworks/QuartzCore.framework/QuartzCore";
 
     /// <summary>
@@ -36,6 +41,9 @@ internal sealed partial class MetalWindow : IMetalWindow
     internal MetalWindow()
     {
     }
+
+    /// <inheritdoc />
+    public string? LastCopyTiming { get; private set; }
 
     /// <inheritdoc />
     public MetalWindowState Open(string title, int width, int height)
@@ -128,13 +136,14 @@ internal sealed partial class MetalWindow : IMetalWindow
             _ => throw new ArgumentOutOfRangeException(nameof(colorType), colorType, "Shared surfaces are BGRA or RGBA."),
         };
         IObjectiveCRuntime runtime = ServiceLookup.Get<IObjectiveCRuntime>();
+        long started = ServiceLookup.Get<TimeProvider>().GetTimestamp();
         nint texture = ImportSurface(runtime, window, surface, format, width, height, ShaderReadUsage);
         try
         {
             using var backend = new GRBackendTexture(width, height, false, new GRMtlTextureInfo(texture));
             using SKImage image = SKImage.FromTexture(window.Context, backend, GRSurfaceOrigin.TopLeft, colorType, SKAlphaType.Premul);
             draw(image);
-            window.Context.Flush(true, true);
+            SubmitAndWait(runtime, window, started);
         }
         finally
         {
@@ -148,6 +157,7 @@ internal sealed partial class MetalWindow : IMetalWindow
         ArgumentNullException.ThrowIfNull(window);
         ArgumentNullException.ThrowIfNull(draw);
         IObjectiveCRuntime runtime = ServiceLookup.Get<IObjectiveCRuntime>();
+        long started = ServiceLookup.Get<TimeProvider>().GetTimestamp();
         nint texture = ImportSurface(runtime, window, surface, BgraMetalFormat, width, height, ShaderReadRenderTargetUsage);
         try
         {
@@ -155,7 +165,7 @@ internal sealed partial class MetalWindow : IMetalWindow
             using SKSurface target = Wrap(window, backend);
             draw(target.Canvas);
             target.Flush();
-            window.Context.Flush(true, true);
+            SubmitAndWait(runtime, window, started);
         }
         finally
         {
@@ -187,12 +197,42 @@ internal sealed partial class MetalWindow : IMetalWindow
         nint texture = runtime.Call(drawable, "texture");
         using var backend = new GRBackendTexture(width, height, false, new GRMtlTextureInfo(texture));
         using SKSurface destination = Wrap(window, backend);
+        window.LastBeforeDraw = Mark(runtime, window, window.LastBeforeDraw);
+        StartGpuProbe(runtime, window);
         draw(destination.Canvas);
         destination.Flush();
         window.Context.Flush();
-        nint command = runtime.Call(window.Queue, "commandBuffer");
+        window.LastAfterDraw = Mark(runtime, window, window.LastAfterDraw);
+        nint command = runtime.Call(window.Queue, CommandBuffer);
         runtime.Call(command, "presentDrawable:", drawable);
-        runtime.Call(command, "commit");
+        runtime.Call(command, Commit);
+        if (window.LastPresent != 0)
+        {
+            runtime.Release(window.LastPresent);
+        }
+
+        window.LastPresent = runtime.Call(command, "retain");
+        window.LastPresentCommitted = CACurrentMediaTime();
+        return true;
+    }
+
+    /// <inheritdoc />
+    public bool TryTakeGpuProbe(MetalWindowState window, out TimeSpan ago, out TimeSpan took)
+    {
+        ArgumentNullException.ThrowIfNull(window);
+        IObjectiveCRuntime runtime = ServiceLookup.Get<IObjectiveCRuntime>();
+        ago = took = TimeSpan.Zero;
+        if (window.Probe == 0 || runtime.Call(window.Probe, "status") < 4)
+        {
+            return false;
+        }
+
+        double ended = runtime.SendDouble(window.Probe, runtime.Selector(GpuEndTime));
+        double now = CACurrentMediaTime();
+        runtime.Release(window.Probe);
+        window.Probe = 0;
+        ago = TimeSpan.FromSeconds(now - window.ProbeCommitted);
+        took = TimeSpan.FromSeconds(ended - window.ProbeCommitted);
         return true;
     }
 
@@ -260,6 +300,10 @@ internal sealed partial class MetalWindow : IMetalWindow
     private static SKSurface Wrap(MetalWindowState window, GRBackendTexture texture) =>
         SKSurface.Create(window.Context, texture, GRSurfaceOrigin.TopLeft, SKColorType.Bgra8888);
 
+    [LibraryImport("/System/Library/Frameworks/QuartzCore.framework/QuartzCore")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    private static partial double CACurrentMediaTime();
+
     private static nint ImportSurface(IObjectiveCRuntime runtime, MetalWindowState window, nint surface, nuint format, int width, int height, nint usage)
     {
         nint descriptor = runtime.Send(runtime.Class("MTLTextureDescriptor"), runtime.Selector("texture2DDescriptorWithPixelFormat:width:height:mipmapped:"), format, (nuint)width, (nuint)height, 0);
@@ -267,5 +311,88 @@ internal sealed partial class MetalWindow : IMetalWindow
         runtime.Call(descriptor, "setStorageMode:", 0);
         nint texture = runtime.Send(window.Device, runtime.Selector("newTextureWithDescriptor:iosurface:plane:"), descriptor, surface, 0);
         return texture != 0 ? texture : throw new IOException("Cannot import the shared IOSurface as a Metal texture.");
+    }
+
+    // Diagnostic: commits a 4 KB blit on the probe's own queue, unless the previous one is still in flight or untaken.
+    private static void StartGpuProbe(IObjectiveCRuntime runtime, MetalWindowState window)
+    {
+        if (window.Probe != 0)
+        {
+            return;
+        }
+
+        if (window.ProbeQueue == 0)
+        {
+            window.ProbeQueue = runtime.Call(window.Device, "newCommandQueue");
+            window.ProbeBuffer = runtime.Send(runtime.Call(window.ProbeQueue, "device"), runtime.Selector("newBufferWithLength:options:"), 4096, 0);
+        }
+
+        nint probe = runtime.Call(window.ProbeQueue, CommandBuffer);
+        nint blit = runtime.Call(probe, "blitCommandEncoder");
+        runtime.Send(blit, runtime.Selector("fillBuffer:range:value:"), window.ProbeBuffer, new CocoaRange(0, 4096), 1);
+        runtime.Call(blit, "endEncoding");
+        window.ProbeCommitted = CACurrentMediaTime();
+        runtime.Call(probe, Commit);
+        window.Probe = runtime.Call(probe, "retain");
+    }
+
+    // Diagnostic: commits an empty command buffer on the window's queue and keeps it, releasing the one it replaces.
+    private static nint Mark(IObjectiveCRuntime runtime, MetalWindowState window, nint previous)
+    {
+        if (previous != 0)
+        {
+            runtime.Release(previous);
+        }
+
+        nint mark = runtime.Call(window.Queue, CommandBuffer);
+        runtime.Call(mark, Commit);
+        return runtime.Call(mark, "retain");
+    }
+
+    /// <summary>
+    /// Diagnostic: submits the copy and waits for it in timed steps. Before the copy is submitted, an empty command buffer
+    /// on the window's queue is committed and waited for: its wait is the GPU work already queued ahead (this window's own
+    /// presents, or the GPU busy with other work), and its GPU start and end show when the GPU reached it.
+    /// </summary>
+    private void SubmitAndWait(IObjectiveCRuntime runtime, MetalWindowState window, long started)
+    {
+        TimeProvider clock = ServiceLookup.Get<TimeProvider>();
+        long drawn = clock.GetTimestamp();
+        long freshStart = drawn;
+
+        // A second empty command buffer on a fresh queue of the same device: nothing of this window's is ahead of it, so
+        // its wait is the GPU busy with work from other queues (Chromium's GPU thread, other processes).
+        nint fresh = runtime.Call(window.Device, "newCommandQueue");
+        nint other = runtime.Call(fresh, CommandBuffer);
+
+        // Real GPU work, not an empty buffer the driver may complete without the GPU: fill a small buffer with a blit.
+        nint buffer = runtime.Send(runtime.Call(fresh, "device"), runtime.Selector("newBufferWithLength:options:"), 4096, 0);
+        nint blit = runtime.Call(other, "blitCommandEncoder");
+        runtime.Send(blit, runtime.Selector("fillBuffer:range:value:"), buffer, new CocoaRange(0, 4096), 1);
+        runtime.Call(blit, "endEncoding");
+        double freshCommitted = CACurrentMediaTime();
+        runtime.Call(other, Commit);
+        runtime.Call(other, "waitUntilCompleted");
+        string freshGpu = string.Create(CultureInfo.InvariantCulture, $"GPU start +{(runtime.SendDouble(other, runtime.Selector(GpuStartTime)) - freshCommitted) * 1000:F0}, GPU end +{(runtime.SendDouble(other, runtime.Selector(GpuEndTime)) - freshCommitted) * 1000:F0} ms");
+        runtime.Release(buffer);
+        runtime.Release(fresh);
+        long freshProbed = clock.GetTimestamp();
+        drawn = freshProbed;
+        nint probe = runtime.Call(window.Queue, CommandBuffer);
+        double committed = CACurrentMediaTime();
+        runtime.Call(probe, Commit);
+        runtime.Call(probe, "waitUntilCompleted");
+        long probed = clock.GetTimestamp();
+        double gpuStart = runtime.SendDouble(probe, runtime.Selector(GpuStartTime));
+        double gpuEnd = runtime.SendDouble(probe, runtime.Selector(GpuEndTime));
+        double kernelStart = runtime.SendDouble(probe, runtime.Selector("kernelStartTime"));
+        string present = window.LastPresent == 0
+            ? "no present yet"
+            : string.Create(CultureInfo.InvariantCulture, $"latest frame: before-draw mark GPU end +{(runtime.SendDouble(window.LastBeforeDraw, runtime.Selector(GpuEndTime)) - window.LastPresentCommitted) * 1000:F0}, after-draw mark GPU start +{(runtime.SendDouble(window.LastAfterDraw, runtime.Selector(GpuStartTime)) - window.LastPresentCommitted) * 1000:F0} ms after the present's commit; latest present committed {(committed - window.LastPresentCommitted) * 1000:F0} ms before the probe, status {runtime.Call(window.LastPresent, "status")}, GPU start +{(runtime.SendDouble(window.LastPresent, runtime.Selector(GpuStartTime)) - window.LastPresentCommitted) * 1000:F0}, GPU end +{(runtime.SendDouble(window.LastPresent, runtime.Selector(GpuEndTime)) - window.LastPresentCommitted) * 1000:F0} ms after its commit");
+        window.Context.Flush(true, false);
+        long submitted = clock.GetTimestamp();
+        window.Context.Submit(true);
+        long waited = clock.GetTimestamp();
+        LastCopyTiming = string.Create(CultureInfo.InvariantCulture, $"texture and draw {clock.GetElapsedTime(started, freshStart).TotalMilliseconds:F0} ms, fresh-queue blit probe {clock.GetElapsedTime(freshStart, freshProbed).TotalMilliseconds:F0} ms ({freshGpu}), own-queue empty probe {clock.GetElapsedTime(drawn, probed).TotalMilliseconds:F0} ms (kernel +{(kernelStart - committed) * 1000:F0}, GPU start +{(gpuStart - committed) * 1000:F0}, GPU end +{(gpuEnd - committed) * 1000:F0} ms), submit {clock.GetElapsedTime(probed, submitted).TotalMilliseconds:F0} ms, GPU wait {clock.GetElapsedTime(submitted, waited).TotalMilliseconds:F0} ms; {present}");
     }
 }

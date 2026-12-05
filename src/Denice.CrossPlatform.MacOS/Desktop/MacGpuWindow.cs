@@ -78,6 +78,9 @@ internal sealed class MacGpuWindow : IDesktopWindow
     public string Renderer => "Metal";
 
     /// <inheritdoc />
+    public string? LastCopyTiming => ServiceLookup.Get<IMetalWindow>().LastCopyTiming;
+
+    /// <inheritdoc />
     public bool ReleaseFailed => false;
 
     /// <summary>Gets the drawable pixel width the window opened with, aligned to an even codec dimension.</summary>
@@ -136,6 +139,13 @@ internal sealed class MacGpuWindow : IDesktopWindow
 
         _gpu = opened;
         _lifetimePool = pool;
+    }
+
+    /// <inheritdoc />
+    public bool TryTakeGpuProbe(out TimeSpan ago, out TimeSpan took)
+    {
+        ago = took = TimeSpan.Zero;
+        return _gpu is { } gpu && ServiceLookup.Get<IMetalWindow>().TryTakeGpuProbe(gpu, out ago, out took);
     }
 
     /// <inheritdoc />

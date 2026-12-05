@@ -1,5 +1,6 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using System.Globalization;
 using Denice.Composition;
 using Denice.CrossPlatform.MacOS.Desktop;
 using Denice.CrossPlatform.MacOS.Hardware.Recording;
@@ -30,6 +31,11 @@ internal sealed class MacVideoEncoder : IVideoEncoder
     private PixelBufferState? _reserved;
     private PixelBufferState? _held;
     private int _poolFailure;
+    private double _readyMilliseconds;
+    private double _poolMilliseconds;
+    private double _copyMilliseconds;
+    private double _appendMilliseconds;
+    private string? _copyTiming;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="MacVideoEncoder"/> class, not yet started; nothing native exists until
@@ -51,7 +57,10 @@ internal sealed class MacVideoEncoder : IVideoEncoder
         get
         {
             IVideoWriter writer = ServiceLookup.Get<IVideoWriter>();
-            return writer.IsWriting(Writer) && writer.IsReadyForVideo(Writer) && Reserve();
+            long started = ServiceLookup.Get<TimeProvider>().GetTimestamp();
+            bool ready = writer.IsWriting(Writer) && writer.IsReadyForVideo(Writer);
+            _readyMilliseconds += ServiceLookup.Get<TimeProvider>().GetElapsedTime(started).TotalMilliseconds;
+            return ready && Reserve();
         }
     }
 
@@ -137,7 +146,10 @@ internal sealed class MacVideoEncoder : IVideoEncoder
         try
         {
             MacGpuWindow window = ServiceLookup.Get<IDesktopWindow>() as MacGpuWindow ?? throw new RecordingException("The encoder captures the macOS window.");
+            long started = ServiceLookup.Get<TimeProvider>().GetTimestamp();
             window.CopyRecordingFrame(buffer);
+            _copyMilliseconds += ServiceLookup.Get<TimeProvider>().GetElapsedTime(started).TotalMilliseconds;
+            _copyTiming = window.LastCopyTiming;
             Append(buffer, frameIndex, fps);
         }
         catch (IOException exception)
@@ -170,6 +182,18 @@ internal sealed class MacVideoEncoder : IVideoEncoder
     /// <inheritdoc />
     public void Cancel() => ServiceLookup.Get<IVideoWriter>().CancelWriting(Writer);
 
+    /// <inheritdoc />
+    public string? TakeTiming()
+    {
+        string timing = string.Create(CultureInfo.InvariantCulture, $"writer ready {_readyMilliseconds:F0} ms, pool {_poolMilliseconds:F0} ms, copy {_copyMilliseconds:F0} ms [{_copyTiming}], append {_appendMilliseconds:F0} ms");
+        _readyMilliseconds = 0;
+        _poolMilliseconds = 0;
+        _copyMilliseconds = 0;
+        _appendMilliseconds = 0;
+        _copyTiming = null;
+        return timing;
+    }
+
     private bool Reserve()
     {
         if (_reserved is not null)
@@ -177,7 +201,9 @@ internal sealed class MacVideoEncoder : IVideoEncoder
             return true;
         }
 
+        long started = ServiceLookup.Get<TimeProvider>().GetTimestamp();
         int status = ServiceLookup.Get<IVideoWriter>().TryCreatePixelBuffer(Writer, out PixelBufferState? buffer);
+        _poolMilliseconds += ServiceLookup.Get<TimeProvider>().GetElapsedTime(started).TotalMilliseconds;
         if (status == 0 && buffer is not null)
         {
             _reserved = buffer;
@@ -196,7 +222,10 @@ internal sealed class MacVideoEncoder : IVideoEncoder
 
     private void Append(PixelBufferState buffer, long frameIndex, int fps)
     {
-        if (!ServiceLookup.Get<IVideoWriter>().Append(Writer, buffer, frameIndex, fps))
+        long started = ServiceLookup.Get<TimeProvider>().GetTimestamp();
+        bool appended = ServiceLookup.Get<IVideoWriter>().Append(Writer, buffer, frameIndex, fps);
+        _appendMilliseconds += ServiceLookup.Get<TimeProvider>().GetElapsedTime(started).TotalMilliseconds;
+        if (!appended)
         {
             throw WriterError("Cannot append recording frame");
         }

@@ -13,6 +13,24 @@ namespace Denice.CrossPlatform.MacOS.Hardware.Desktop;
 /// </summary>
 internal interface IMetalWindow
 {
+    /// <summary>Gets the timing of the latest shared-surface copy's steps, for the stall trace (diagnostic).</summary>
+    string? LastCopyTiming => null;
+
+    /// <summary>
+    /// Takes the latest completed GPU probe (a 4 KB blit on its own queue, committed with each present, never waited for):
+    /// how long ago it was committed and how long the GPU took to finish it, in milliseconds; null if none completed since
+    /// the last take (diagnostic).
+    /// </summary>
+    /// <param name="window">The window.</param>
+    /// <param name="ago">How long ago the probe was committed.</param>
+    /// <param name="took">How long the GPU took to finish it.</param>
+    /// <returns>Whether a probe completed since the last take.</returns>
+    bool TryTakeGpuProbe(MetalWindowState window, out TimeSpan ago, out TimeSpan took)
+    {
+        ago = took = TimeSpan.Zero;
+        return false;
+    }
+
     /// <summary>Opens a window on screen with its Metal device, layer and Skia context.</summary>
     /// <param name="title">The window title.</param>
     /// <param name="width">The initial content width in points.</param>
