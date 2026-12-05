@@ -142,7 +142,7 @@ public sealed partial class DesktopGpuTests
             IVideoEncoder encoder = ServiceLookup.Get<IVideoEncoder>();
             encoder.Start(path, new SKSizeI(256, 256));
 
-            UnevenFrameTimesProof.Record(encoder, frame => DrawRecordingPattern(context, bottomRight: frame % 2 == 1), window.PumpEvents, ServiceLookup.Get<TimeProvider>());
+            UnevenFrameTimesProof.Record(encoder, frame => DrawRecordingPattern(context, bottomRight: frame % 2 == 1), () => window.PumpEvents(SceneFit.FollowsWindow), ServiceLookup.Get<TimeProvider>());
         }
 
         UnevenFrameTimesProof.AssertTimes(path, _output);

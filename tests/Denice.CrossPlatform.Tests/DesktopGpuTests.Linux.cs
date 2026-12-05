@@ -216,7 +216,7 @@ public sealed partial class DesktopGpuTests
         FakeEglGraphics.Present(window, 0, new SKSizeI(256, 256));
         LinuxOwnedTexture texture = window.RecordedTexture();
 
-        UnevenFrameTimesProof.Record(encoder, frame => DrawRecordingPattern(texture.Surface.Canvas, frame % 2 == 1), window.PumpEvents, ServiceLookup.Get<TimeProvider>());
+        UnevenFrameTimesProof.Record(encoder, frame => DrawRecordingPattern(texture.Surface.Canvas, frame % 2 == 1), () => window.PumpEvents(SceneFit.FollowsWindow), ServiceLookup.Get<TimeProvider>());
 
         UnevenFrameTimesProof.AssertTimes(path, _output);
     }

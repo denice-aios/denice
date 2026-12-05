@@ -15,7 +15,7 @@ namespace Denice.CrossPlatform.Tests;
 
 /// <summary>
 /// The macOS encoder's own parts against a writer with no encoder, capturing from the desktop window over a GPU window
-/// with no GPU: the writer and AAC input it starts, the frame capture into a pool buffer kept as the held frame, the
+/// with no GPU: the writer and AAC input it starts, the frame capture into a pool buffer kept until the next capture, the
 /// pool's backpressure and failures as readiness, the writer's errors as <see cref="RecordingException"/>, finalization
 /// and cancel, and one recording through the shared pipeline. The recording rules themselves are the pipeline's
 /// (<see cref="RecordingPipelineTests"/>). Not hardware tests: they run on every Mac leg.
@@ -80,7 +80,7 @@ public sealed class MacVideoEncoderTests : IDisposable
     }
 
     [Fact]
-    public void ACaptureCopiesThePresentedFrameIntoAPoolBufferThatStaysTheHeldFrame()
+    public void ACaptureCopiesThePresentedFrameIntoAPoolBufferAppendedAtItsOwnSlot()
     {
         using TestLayer layer = Begin();
         using MacGpuWindow window = Window(layer);
@@ -88,19 +88,18 @@ public sealed class MacVideoEncoderTests : IDisposable
         encoder.IsReadyForVideo.Should().BeTrue();
 
         encoder.CaptureAndSubmit(0, 60);
-        encoder.SubmitHeld(1, 60);
-        encoder.SubmitHeld(2, 60);
 
-        _writer.Appended.Should().Equal(0, 1, 2);
+        _writer.Appended.Should().Equal(0);
         _gpu.SharedWrites.Should().ContainSingle("the frame is copied once").Which.Should().Be(
             new FakeMetalWindow.SharedWrite(_writer.Buffers.Single().Surface, Size.Width, Size.Height),
             "the frame is copied at the size the encoder started with, not the window's");
-        _writer.LiveReferences.Should().Be(1, "the encoder keeps the held frame");
+        _writer.LiveReferences.Should().Be(1, "the encoder keeps the last captured frame until the next capture");
 
         encoder.CaptureAndSubmit(3, 60);
 
+        _writer.Appended.Should().Equal([0L, 3L], "slots 1 and 2 get no copy: frame 0 stays on screen until frame 3");
         _writer.Buffers.Should().HaveCount(2);
-        _writer.Buffers[0].References.Should().Be(0, "a newer capture replaces the held frame");
+        _writer.Buffers[0].References.Should().Be(0, "a newer capture replaces the last one");
         _writer.LiveReferences.Should().Be(1);
         encoder.Dispose();
         _writer.LiveReferences.Should().Be(0);
@@ -186,17 +185,6 @@ public sealed class MacVideoEncoderTests : IDisposable
     }
 
     [Fact]
-    public void AHeldFrameNeedsACapturedFrame()
-    {
-        using TestLayer layer = Begin();
-        using MacVideoEncoder encoder = Start();
-
-        Action held = () => encoder.SubmitHeld(0, 60);
-
-        held.Should().Throw<RecordingException>().WithMessage("No captured frame is held.");
-    }
-
-    [Fact]
     public void FinishingEndsTheVideoAndFinalizesAndARefusedFinalizationNamesTheFragments()
     {
         using TestLayer layer = Begin();
@@ -228,7 +216,18 @@ public sealed class MacVideoEncoderTests : IDisposable
     }
 
     [Fact]
-    public void OneRecordingThroughThePipelineCapturesHoldsFinalizesAndReleasesEveryBuffer()
+    public void AHeldFrameNeedsACapturedFrame()
+    {
+        using TestLayer layer = Begin();
+        using MacVideoEncoder encoder = Start();
+
+        Action held = () => encoder.SubmitHeld(0, 60);
+
+        held.Should().Throw<RecordingException>().WithMessage("No captured frame is held.");
+    }
+
+    [Fact]
+    public void OneRecordingThroughThePipelineCapturesFinalizesAndReleasesEveryBuffer()
     {
         using TestLayer layer = Begin();
         using MacGpuWindow window = Window(layer);
@@ -248,15 +247,15 @@ public sealed class MacVideoEncoderTests : IDisposable
         pipeline.StopIntake();
         pipeline.Finish();
 
-        _writer.Appended.Should().Equal(0, 1, 2, 3);
-        _gpu.SharedWrites.Should().HaveCount(2, "each captured frame is copied once; held frames reuse the previous copy");
+        _writer.Appended.Should().Equal([0L, 3L], "each frame at its own slot, no copy between them");
+        _gpu.SharedWrites.Should().HaveCount(2, "each captured frame is copied once");
         _writer.VideoFinished.Should().BeTrue();
         _writer.WriterReleased.Should().BeTrue();
-        _writer.LiveReferences.Should().Be(0, "finishing closes the encoder and releases its held frame");
+        _writer.LiveReferences.Should().Be(0, "finishing closes the encoder and releases its last captured frame");
         _audio.Ended.Should().BeTrue();
         _audio.Writes.Should().OnlyContain(write => write.Silent);
         pipeline.RecordingError.Should().BeNull();
-        pipeline.EncodedFrames.Should().Be(4);
+        pipeline.AcceptedFrames.Should().Be(2);
     }
 
     /// <summary>Starts an encoder for the destination at the test's size.</summary>

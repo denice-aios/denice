@@ -187,6 +187,33 @@ public sealed class RecordingPipelineTests : IDisposable
     }
 
     [Fact]
+    public void AudioGoesNoFurtherThan59SlotsPastTheLastVideoSampleUntilTheFrameOnScreenIsCopied()
+    {
+        using TestLayer layer = Begin();
+        FrameClock frames = _pipeline.Start(() => _encoder, _titles.Add);
+        _pipeline.MixerStarted();
+        _pipeline.RecordFrame(0);
+        bool ready = false;
+        _encoder.Ready = () => ready;
+
+        // Two silent seconds while no new frame comes: the busy encoder takes no copy, so the track stops at slot 59.
+        _pipeline.AudioSilentThrough(OriginMilliseconds(frames) + 2000);
+        Poll();
+        AudioWritten().Should().BeInRange(RecordingAudioTimeline.FrameSamplePosition(59, 60) - AudioWritePlanner.SilenceBlockFrames, RecordingAudioTimeline.FrameSamplePosition(59, 60), "audio waits for the copy at slot 59");
+        _encoder.Submitted.Should().Equal([0L], "the busy encoder takes no copy");
+
+        ready = true;
+        Poll();
+        AudioWritten().Should().Be(96_000, "with the copies in, the two silent seconds are written");
+
+        _encoder.Calls.Should().Equal(["capture 0", "held 59", "held 118"], "each copy goes in before the audio passes its slot");
+        _pipeline.RecordFrame(119);
+        _pipeline.RecordFrame(120);
+        _encoder.Captured.Should().Equal([0L, 120L], "frame 119 is past: the copy at 118 shows it");
+        _pipeline.DroppedFrames.Should().Be(1);
+    }
+
+    [Fact]
     public void FinishingEndsTheVideoExtendsTheSilenceToTheEndOfTheLastFrameAndFinalizesOnAWorker()
     {
         using TestLayer layer = Begin();
@@ -214,10 +241,10 @@ public sealed class RecordingPipelineTests : IDisposable
         using TestLayer layer = Begin();
         Start();
         _pipeline.RecordFrame(0);
-        _encoder.Ready = () => _encoder.AacInput.Writes.Sum(write => (long)write.Frames) >= 600 * 800L;
-        _pipeline.RecordFrame(600);
+        _encoder.Ready = () => _encoder.AacInput.Writes.Sum(write => (long)write.Frames) >= 50 * 800L;
+        _pipeline.RecordFrame(50);
         long written = _encoder.AacInput.Writes.Sum(write => (long)write.Frames);
-        written.Should().BeLessThan(600 * 800, "one submission writes at most eight silence blocks");
+        written.Should().BeLessThan(50 * 800, "one submission writes at most eight silence blocks");
 
         int polls = 0;
         while (!_pipeline.IsReadyForFrame())
@@ -226,7 +253,7 @@ public sealed class RecordingPipelineTests : IDisposable
             polls.Should().BeLessThan(100, "every poll writes more silence");
         }
 
-        _encoder.AacInput.Writes.Sum(write => (long)write.Frames).Should().Be(600 * 800, "the silence reaches frame 600's start");
+        _encoder.AacInput.Writes.Sum(write => (long)write.Frames).Should().Be(50 * 800, "the silence reaches frame 50's start");
         _encoder.Captured.Should().Equal([0L], "polling submits no frame");
     }
 
@@ -642,6 +669,17 @@ public sealed class RecordingPipelineTests : IDisposable
 
     /// <summary>Begins the test's layer: the pipeline gets this test's clock and encoder, and any other service fails.</summary>
     private TestLayer Begin() => TestLookup.Begin(Unfaked.Fail).Use<TimeProvider>(_clock).Use<IVideoEncoder>(_encoder);
+
+    // Polls as the run's frame loop does between frames: each poll writes at most eight silence blocks.
+    private void Poll()
+    {
+        for (int poll = 0; poll < 100; poll++)
+        {
+            _ = _pipeline.IsReadyForFrame();
+        }
+    }
+
+    private long AudioWritten() => _encoder.AacInput.Writes.Sum(write => (long)write.Frames);
 
     private long OriginMilliseconds(FrameClock frames) => frames.OriginTimestamp / (_clock.TimestampFrequency / 1000);
 }
