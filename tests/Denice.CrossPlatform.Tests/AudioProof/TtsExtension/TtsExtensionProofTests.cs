@@ -6,6 +6,7 @@ using Denice.Composition;
 using Denice.CrossPlatform.Linux.Browser;
 using Denice.Desktop.Audio;
 using Denice.Desktop.Browser;
+using Denice.Desktop.Recording;
 using Denice.TestHelpers;
 using Microsoft.Extensions.Time.Testing;
 using Xunit;
@@ -319,7 +320,7 @@ public sealed class TtsExtensionProofTests
         /// <summary>Renders one cycle at the clock's time, then advances the clock by the cycle and drains the mix.</summary>
         internal void Render()
         {
-            long host = (long)(Clock.GetTimestamp() * (1_000_000_000.0 / Clock.TimestampFrequency));
+            long host = FrameClock.Nanoseconds(Clock.GetTimestamp(), Clock.TimestampFrequency);
             Core.RenderCycle(_left, _right, host);
             Clock.Advance(Cycle);
             Core.DrainTo(Sink);

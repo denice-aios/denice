@@ -4,6 +4,7 @@ using System.Text.Json.Nodes;
 using Denice.Abstractions.Contracts;
 using Denice.CrossPlatform.Linux.Browser;
 using Denice.Desktop.Audio;
+using Denice.Desktop.Recording;
 using Denice.TestHelpers;
 using Microsoft.Extensions.Time.Testing;
 using Xunit;
@@ -468,7 +469,7 @@ public sealed class SpeechBridgeTests
         {
             for (int index = 0; index < cycles; index++)
             {
-                long host = (long)(Clock.GetTimestamp() * (1_000_000_000.0 / Clock.TimestampFrequency));
+                long host = FrameClock.Nanoseconds(Clock.GetTimestamp(), Clock.TimestampFrequency);
                 Core.RenderCycle(Left, _right, host);
                 Clock.Advance(Cycle);
             }

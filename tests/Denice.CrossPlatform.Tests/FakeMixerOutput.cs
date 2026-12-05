@@ -1,6 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using Denice.Desktop.Audio;
+using Denice.Desktop.Recording;
 
 namespace Denice.CrossPlatform.Tests;
 
@@ -145,7 +146,7 @@ internal sealed class FakeMixerOutput : IMixerOutput
     private void Run(IMixerRender render, TimeProvider clock, CancellationToken stop)
     {
         long origin = clock.GetTimestamp();
-        long originNanoseconds = (long)(origin * (1_000_000_000.0 / clock.TimestampFrequency));
+        long originNanoseconds = FrameClock.Nanoseconds(origin, clock.TimestampFrequency);
         long cycle = 0;
         while (!stop.IsCancellationRequested)
         {
