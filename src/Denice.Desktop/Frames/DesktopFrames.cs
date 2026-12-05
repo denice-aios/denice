@@ -22,7 +22,6 @@ namespace Denice.Desktop.Frames;
 internal sealed class DesktopFrames : IDisposable
 {
     private readonly Lock _layers = new();
-    private readonly IDesktopWindow _window;
     private readonly RecordingPipeline _recording;
     private readonly FrameStatistics _statistics;
     private readonly OrbScene _scene;
@@ -41,7 +40,6 @@ internal sealed class DesktopFrames : IDisposable
 
     private DesktopFrames(IDesktopWindow window, RecordingPipeline recording, FrameStatistics statistics, BootShow show, LayoutNumbers layout)
     {
-        _window = window;
         _recording = recording;
         _statistics = statistics;
         _show = show;
@@ -117,7 +115,7 @@ internal sealed class DesktopFrames : IDisposable
     public void Dispose() => _scene.Dispose();
 
     /// <summary>Creates the run's frames over its window, drawing the orb's sprite on the window's GPU.</summary>
-    /// <param name="window">The run's window, which outlives these frames.</param>
+    /// <param name="window">The run's opened window, which outlives these frames; got from the lookup at each use.</param>
     /// <param name="recording">The run's recording pipeline.</param>
     /// <param name="statistics">The counters this run adds to.</param>
     /// <param name="show">The boot show the orb plays from the first frame.</param>
@@ -208,7 +206,7 @@ internal sealed class DesktopFrames : IDisposable
 
         if (status is not null)
         {
-            _window.ShowStatus(status);
+            ServiceLookup.Get<IDesktopWindow>().ShowStatus(status);
         }
     }
 
@@ -219,7 +217,7 @@ internal sealed class DesktopFrames : IDisposable
         ArgumentNullException.ThrowIfNull(work);
         lock (_layers)
         {
-            using (_window.UseGpu())
+            using (ServiceLookup.Get<IDesktopWindow>().UseGpu())
             {
                 work();
             }
@@ -238,9 +236,9 @@ internal sealed class DesktopFrames : IDisposable
     {
         lock (_layers)
         {
-            using (_window.UseGpu())
+            using (ServiceLookup.Get<IDesktopWindow>().UseGpu())
             {
-                _window.ImportBrowserFrame(layer, in buffer, format, width, height);
+                ServiceLookup.Get<IDesktopWindow>().ImportBrowserFrame(layer, in buffer, format, width, height);
             }
 
             if (layer == BrowserLayer.Popup)
@@ -312,7 +310,7 @@ internal sealed class DesktopFrames : IDisposable
 
             long accepted = _recording.AcceptedFrames;
             long dropped = _recording.DroppedFrames;
-            using (_window.UseGpu())
+            using (ServiceLookup.Get<IDesktopWindow>().UseGpu())
             {
                 TimeProvider clock = ServiceLookup.Get<TimeProvider>();
                 long renderStart = clock.GetTimestamp();
@@ -334,7 +332,7 @@ internal sealed class DesktopFrames : IDisposable
     {
         lock (_layers)
         {
-            using (_window.UseGpu())
+            using (ServiceLookup.Get<IDesktopWindow>().UseGpu())
             {
                 Present(seconds, _pixels);
             }
@@ -362,7 +360,7 @@ internal sealed class DesktopFrames : IDisposable
             _popupShown ? _popupFrame : null,
             _popupDestination,
             _show.Advance(seconds));
-        _window.Present(seconds, in layout);
+        ServiceLookup.Get<IDesktopWindow>().Present(seconds, in layout);
         _presented = true;
     }
 }

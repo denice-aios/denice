@@ -16,12 +16,13 @@ internal interface IChromiumRuntime
     /// <param name="debugPort">The optional localhost debugging port, or zero.</param>
     void Initialize(string cachePath, int debugPort);
 
-    /// <summary>Creates the windowless browser, whose callbacks report into <paramref name="state"/>; it becomes <see cref="BrowserState.Browser"/>.</summary>
+    /// <summary>
+    /// Creates the windowless browser, whose callbacks report into <paramref name="state"/> and hand frames and audio to the
+    /// registered sinks; it becomes <see cref="BrowserState.Browser"/>.
+    /// </summary>
     /// <param name="url">The document URL.</param>
     /// <param name="state">The browser's state.</param>
-    /// <param name="frames">The synchronous GPU consumer.</param>
-    /// <param name="audio">The audio capture consumer.</param>
-    void CreateBrowser(Uri url, BrowserState state, IPlatformBrowserFrameSink frames, IPlatformBrowserAudioSink audio);
+    void CreateBrowser(Uri url, BrowserState state);
 
     /// <summary>Runs pending CEF work on the main thread.</summary>
     void DoMessageLoopWork();

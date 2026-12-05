@@ -1,19 +1,24 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using SkiaSharp;
+
 namespace Denice.Desktop.Recording;
 
 /// <summary>
 /// One OS's hardware H.264/AAC MP4 encoder as the shared <see cref="RecordingPipeline"/> drives it (AVFoundation, Media
 /// Foundation, NVENC through GStreamer). Each member is one encoder step; the pipeline owns every recording decision:
-/// frame order, backpressure drops, held frames, the drains, the finalization timeout and the thread. Once created, every
-/// member throws only <see cref="RecordingException"/>.
+/// frame order, backpressure drops, held frames, the drains, the finalization timeout and the thread. Each OS registers its
+/// one encoder as a shared service in its PlatformServices.Register; the run starts it (<see cref="Start"/>) for a
+/// recording and the pipeline closes it (<see cref="Close"/>) when the recording is released, after which it may start
+/// again. Once started, every member throws only <see cref="RecordingException"/>. Disposing it (the lookup does at
+/// shutdown) closes it if it is started.
 /// </summary>
 internal interface IVideoEncoder : IDisposable
 {
     /// <summary>Gets the encoder the OS selected, for the run's report.</summary>
     string Name { get; }
 
-    /// <summary>Gets the AAC track's input, which the encoder owns and releases with itself.</summary>
+    /// <summary>Gets the AAC track's input, which the encoder owns and releases when it closes.</summary>
     IAudioTrackInput Audio { get; }
 
     /// <summary>
@@ -27,6 +32,20 @@ internal interface IVideoEncoder : IDisposable
     /// one reason to be busy names each one's figures.
     /// </summary>
     string Readiness => IsReadyForVideo ? "ready" : "busy";
+
+    /// <summary>
+    /// Starts a recording of the frames the registered <see cref="Frames.IDesktopWindow"/> presents, on its GPU device.
+    /// </summary>
+    /// <param name="path">The MP4 destination, which must not already exist.</param>
+    /// <param name="size">The encoder's even pixel size.</param>
+    /// <exception cref="RecordingException">The encoder could not start.</exception>
+    void Start(string path, SKSizeI size);
+
+    /// <summary>
+    /// Releases the recording's native encoder, finalized, cancelled or failed; the next recording starts it again. Closing
+    /// a closed encoder does nothing.
+    /// </summary>
+    void Close();
 
     /// <summary>Throws the encoder's failure, if it has one.</summary>
     /// <exception cref="RecordingException">The encoder failed.</exception>

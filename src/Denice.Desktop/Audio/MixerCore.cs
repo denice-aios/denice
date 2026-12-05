@@ -87,9 +87,13 @@ internal sealed class MixerCore : IMixerRender
             Span<float> mixLeft = left[..count];
             Span<float> mixRight = right[..count];
             MixerClaim[] claims = Volatile.Read(ref _claims);
-            foreach (MixerClaim claim in claims)
+            if (claims.Length > 0)
             {
-                MixSource(claim, mixLeft, mixRight, hostNanoseconds, cycle);
+                IRedirectedSource mixing = ServiceLookup.Get<IRedirectedSource>();
+                foreach (MixerClaim claim in claims)
+                {
+                    MixSource(mixing, claim, mixLeft, mixRight, hostNanoseconds, cycle);
+                }
             }
 
             int speech = _speech.MixInto(mixLeft, mixRight);
@@ -115,7 +119,7 @@ internal sealed class MixerCore : IMixerRender
     /// <summary>Adds a source to the snapshot the render thread reads; registering a registered source changes nothing.</summary>
     /// <param name="source">The source.</param>
     /// <returns>The source's registration.</returns>
-    internal MixerClaim Register(IRedirectedSource source)
+    internal MixerClaim Register(MixerSource source)
     {
         ArgumentNullException.ThrowIfNull(source);
         lock (_gate)
@@ -139,7 +143,7 @@ internal sealed class MixerCore : IMixerRender
     /// continues.
     /// </summary>
     /// <param name="source">The source.</param>
-    internal void Unregister(IRedirectedSource source)
+    internal void Unregister(MixerSource source)
     {
         ArgumentNullException.ThrowIfNull(source);
         MixerClaim? removed;
@@ -211,7 +215,7 @@ internal sealed class MixerCore : IMixerRender
         MainThreadTick?.Invoke();
     }
 
-    private static void MixSource(MixerClaim claim, Span<float> left, Span<float> right, long hostNanoseconds, long cycle)
+    private static void MixSource(IRedirectedSource mixing, MixerClaim claim, Span<float> left, Span<float> right, long hostNanoseconds, long cycle)
     {
         if (!claim.TryEnter())
         {
@@ -221,7 +225,7 @@ internal sealed class MixerCore : IMixerRender
 
         try
         {
-            claim.Source.MixInto(left, right, hostNanoseconds, cycle);
+            mixing.MixInto(claim.Source, left, right, hostNanoseconds, cycle);
         }
         finally
         {

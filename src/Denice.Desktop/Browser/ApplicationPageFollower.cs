@@ -46,7 +46,7 @@ internal sealed class ApplicationPageFollower
     internal long? FirstApplicationReady { get; private set; }
 
     /// <summary>Gets a value indicating whether the browser currently shows a loaded application page.</summary>
-    internal bool ShowingApplication => _onApplication && ServiceLookup.Get<IDesktopHost>().Browser.IsReady;
+    internal bool ShowingApplication => _onApplication && ServiceLookup.Get<IPlatformBrowser>().IsReady;
 
     /// <summary>Follows the session once; throws when the bundled startup page cannot be shown.</summary>
     /// <param name="hasFrame">Whether the desktop has presented a browser frame.</param>
@@ -98,7 +98,7 @@ internal sealed class ApplicationPageFollower
 
     private void WaitForStartupPage(bool hasFrame, long now, IApplicationSession session)
     {
-        if (ServiceLookup.Get<IDesktopHost>().Browser.IsReady && hasFrame)
+        if (ServiceLookup.Get<IPlatformBrowser>().IsReady && hasFrame)
         {
             SessionStarted = true;
             session.Start();
@@ -107,7 +107,7 @@ internal sealed class ApplicationPageFollower
 
         if (ServiceLookup.Get<TimeProvider>().GetElapsedTime(_created, now) >= LoadDeadline)
         {
-            string reason = ServiceLookup.Get<IDesktopHost>().Browser.LastLoadError ?? "no loaded frame arrived";
+            string reason = ServiceLookup.Get<IPlatformBrowser>().LastLoadError ?? "no loaded frame arrived";
             throw new IOException("The bundled startup page could not be shown within fifteen seconds: " + reason);
         }
 
@@ -116,7 +116,7 @@ internal sealed class ApplicationPageFollower
 
     private void RetryStartupPage(long now, IApplicationSession session)
     {
-        if (ServiceLookup.Get<IDesktopHost>().Browser.LastLoadError is null)
+        if (ServiceLookup.Get<IPlatformBrowser>().LastLoadError is null)
         {
             _startupFailing = -1;
             return;
@@ -128,7 +128,7 @@ internal sealed class ApplicationPageFollower
         }
         else if (ServiceLookup.Get<TimeProvider>().GetElapsedTime(_startupFailing, now) >= LoadDeadline)
         {
-            throw new IOException("The bundled startup page could not load: " + ServiceLookup.Get<IDesktopHost>().Browser.LastLoadError);
+            throw new IOException("The bundled startup page could not load: " + ServiceLookup.Get<IPlatformBrowser>().LastLoadError);
         }
 
         if (ServiceLookup.Get<TimeProvider>().GetElapsedTime(_navigated, now) >= FirstPageRetry)
@@ -139,7 +139,7 @@ internal sealed class ApplicationPageFollower
 
     private void FollowApplicationPage(long now, IApplicationSession session, IStartupTimeline startup)
     {
-        if (ServiceLookup.Get<IDesktopHost>().Browser.IsReady)
+        if (ServiceLookup.Get<IPlatformBrowser>().IsReady)
         {
             _awaitingLoad = false;
             _pageRetry = FirstPageRetry;
@@ -149,7 +149,7 @@ internal sealed class ApplicationPageFollower
         }
 
         // The load deadline applies to DENICE's own navigation; a later navigation the page starts itself has none.
-        string? failure = ServiceLookup.Get<IDesktopHost>().Browser.LastLoadError;
+        string? failure = ServiceLookup.Get<IPlatformBrowser>().LastLoadError;
         if (failure is null && _awaitingLoad && ServiceLookup.Get<TimeProvider>().GetElapsedTime(_navigated, now) >= LoadDeadline)
         {
             failure = "The application page did not load within fifteen seconds.";
@@ -194,6 +194,6 @@ internal sealed class ApplicationPageFollower
     {
         _navigated = now;
         _awaitingLoad = true;
-        ServiceLookup.Get<IDesktopHost>().Browser.Navigate(url);
+        ServiceLookup.Get<IPlatformBrowser>().Navigate(url);
     }
 }

@@ -19,7 +19,7 @@ namespace Denice.Desktop.Frames;
 /// sound its lead before it once Denice is ready; a fast start plays straight through. Tim: "some parts of it (liek the
 /// Adaptive AI enterprise logo) should be held for min time." The show follows the page's motion preference until ready,
 /// and keeps the one it had at ready for the rest. When the jitter to start ends the show has finished (<see cref="Finished"/>),
-/// which the run reports to the start's timeline once. Its sound plays through the desktop host's mixer. Times are seconds on the run's frame clock. Not thread-safe: its owner serializes its calls.
+/// which the run reports to the start's timeline once. Its sound plays through the browser mixer. Times are seconds on the run's frame clock. Not thread-safe: its owner serializes its calls.
 /// </summary>
 internal sealed class BootShow
 {
@@ -175,7 +175,7 @@ internal sealed class BootShow
         if (_readySound is { } sound && !_soundPlayed && seconds >= _soundAt)
         {
             _soundPlayed = true;
-            ServiceLookup.Get<IDesktopHost>().PlaySound(sound);
+            ServiceLookup.Get<MixerCore>().PlaySound(sound);
         }
 
         while (seconds - _clipStart >= _rig.Seconds(_edge, _route))

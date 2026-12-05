@@ -40,7 +40,7 @@ internal sealed partial class RecordingPipeline
 
     private static readonly TimeSpan DrainPoll = TimeSpan.FromMilliseconds(1);
     private readonly List<string> _dropTrace = [];
-    private IVideoEncoder? _encoder;
+    private bool _attached;
     private FrameClock? _frames;
     private RecordingAudioTimeline? _timeline;
     private AudioTrack? _audio;
@@ -59,7 +59,7 @@ internal sealed partial class RecordingPipeline
     internal string? RecordingError { get; private set; }
 
     /// <summary>Gets a value indicating whether a recording is attached and still takes frames and audio.</summary>
-    internal bool IsRecording => _encoder is not null && _accepting;
+    internal bool IsRecording => _attached && _accepting;
 
     /// <summary>Gets the encoder the run's recording used, or <see langword="null"/> without a recording.</summary>
     internal string? EncoderName { get; private set; }
@@ -95,7 +95,7 @@ internal sealed partial class RecordingPipeline
 
     private int Fps => _frames!.FramesPerSecond;
 
-    private bool CanRecord => _encoder is not null && _accepting && RecordingError is null;
+    private bool CanRecord => _attached && _accepting && RecordingError is null;
 
     /// <summary>Creates the desktop's pipeline, with no recording attached.</summary>
     /// <returns>The pipeline.</returns>
@@ -105,7 +105,7 @@ internal sealed partial class RecordingPipeline
     /// <exception cref="InvalidOperationException">A prior recording is still attached.</exception>
     internal void Reset()
     {
-        if (_encoder is not null)
+        if (_attached)
         {
             throw new InvalidOperationException("A prior recording has not finished.");
         }
@@ -128,14 +128,14 @@ internal sealed partial class RecordingPipeline
     /// starts. The timeline's origin follows the encoder's start, so frame 0 is the recording's first video frame and audio
     /// sample. The calling thread becomes the recording's thread.
     /// </summary>
-    /// <param name="encoders">Creates and starts the encoder, or <see langword="null"/> for a run without a recording.</param>
+    /// <param name="encoders">Starts the registered encoder and returns it, or <see langword="null"/> for a run without a recording.</param>
     /// <param name="showTitle">Shows a window title: <see cref="FailedTitle"/> and the recording error, once, when it is first kept.</param>
     /// <param name="framesPerSecond">The frame slots per second.</param>
     /// <returns>The run's frame timeline.</returns>
     internal FrameClock Start(Func<IVideoEncoder>? encoders, Action<string> showTitle, int framesPerSecond = FrameClock.DefaultFramesPerSecond)
     {
         ArgumentNullException.ThrowIfNull(showTitle);
-        if (_encoder is not null)
+        if (_attached)
         {
             throw new InvalidOperationException("A recording is already attached.");
         }
@@ -150,12 +150,12 @@ internal sealed partial class RecordingPipeline
         _thread = Thread.CurrentThread;
         _frames = frames;
         _timeline = RecordingAudioTimeline.Create(() => frames.OriginTimestamp);
-        _audio = AudioTrack.Create(encoder.Audio);
+        _audio = AudioTrack.Create();
         _showTitle = showTitle;
         _lastFrame = -1;
         _lastRequestedFrame = -1;
         EncoderName = encoder.Name;
-        _encoder = encoder;
+        _attached = true;
         _accepting = true;
         return frames;
     }
@@ -177,7 +177,7 @@ internal sealed partial class RecordingPipeline
         RequireThread();
         try
         {
-            SubmitFrame(_encoder!, frameIndex);
+            SubmitFrame(ServiceLookup.Get<IVideoEncoder>(), frameIndex);
         }
         catch (IOException exception)
         {
@@ -207,7 +207,7 @@ internal sealed partial class RecordingPipeline
 
         RequireThread();
         _audio!.Drain();
-        return IsReady(_encoder!);
+        return IsReady(ServiceLookup.Get<IVideoEncoder>());
     }
 
     /// <summary>
@@ -217,11 +217,12 @@ internal sealed partial class RecordingPipeline
     /// <exception cref="RecordingException">The encoder accepted no video frame (<see cref="NoVideoFrames"/>).</exception>
     internal void StopIntake()
     {
-        if (_encoder is not { } encoder)
+        if (!_attached)
         {
             return;
         }
 
+        IVideoEncoder encoder = ServiceLookup.Get<IVideoEncoder>();
         RequireThread();
         _accepting = false;
         if (AcceptedFrames > 0)
@@ -252,11 +253,12 @@ internal sealed partial class RecordingPipeline
     /// </summary>
     internal void Finish()
     {
-        if (_encoder is not { } encoder)
+        if (!_attached)
         {
             return;
         }
 
+        IVideoEncoder encoder = ServiceLookup.Get<IVideoEncoder>();
         RequireThread();
         _accepting = false;
         Task<bool>? worker = null;
@@ -441,7 +443,7 @@ internal sealed partial class RecordingPipeline
 
     private void Release(IVideoEncoder encoder, Task<bool>? worker)
     {
-        _encoder = null;
+        _attached = false;
         _accepting = false;
         _audio?.Clear();
         _audio = null;
@@ -454,7 +456,7 @@ internal sealed partial class RecordingPipeline
                 completed =>
                 {
                     _ = completed.Exception;
-                    encoder.Dispose();
+                    encoder.Close();
                 },
                 CancellationToken.None,
                 TaskContinuationOptions.ExecuteSynchronously,
@@ -462,7 +464,7 @@ internal sealed partial class RecordingPipeline
             return;
         }
 
-        encoder.Dispose();
+        encoder.Close();
     }
 
     private void RequireThread()

@@ -5,62 +5,63 @@ using Denice.Composition;
 namespace Denice.Desktop.Audio;
 
 /// <summary>
-/// The browser mixer on every OS (production-audio-core): the OS-agnostic <see cref="MixerCore"/> played by the output its
-/// platform creates when the mixer starts (MacMixerOutput, WasapiMixerOutput, LinuxPulseOutput or LinuxAlsaOutput). The desktop starts it before the browser, so the redirection is
-/// installed on a running mixer and Chromium's first stream is pulled from its first sample, and disposes it only after
-/// CEF shutdown, when no Chromium stream can call the mixer.
+/// The browser mixer on every OS (production-audio-core): the OS-agnostic <see cref="MixerCore"/> played by the OS's
+/// registered <see cref="IMixerOutput"/> (MacMixerOutput, WasapiMixerOutput, or Linux's PulseAudio or ALSA output). The
+/// desktop starts it before the browser, so the redirection is installed on a running mixer and Chromium's first stream is
+/// pulled from its first sample, and stops it only after CEF shutdown, when no Chromium stream can call the mixer. A stopped
+/// mixer may start again for the next run.
 /// </summary>
 internal sealed class BrowserMixer : IDisposable
 {
-    private readonly Func<MixerCore, TimeProvider, IMixerOutput> _createOutput;
-    private IMixerOutput? _output;
+    private bool _started;
 
-    private BrowserMixer(Func<MixerCore, TimeProvider, IMixerOutput> createOutput) => _createOutput = createOutput;
+    /// <summary>
+    /// Initializes a new instance of the <see cref="BrowserMixer"/> class, stopped: the process's one, made in the
+    /// assembly's Register method.
+    /// </summary>
+    internal BrowserMixer()
+    {
+    }
 
     /// <summary>Gets a value indicating whether the mixer's output is playing.</summary>
-    internal bool IsStarted => _output is not null;
+    internal bool IsStarted => _started;
 
-    /// <summary>Gets the started output's type name, or null before <see cref="Start"/>.</summary>
-    internal string? OutputName => _output?.GetType().Name;
-
-    /// <summary>Stops and releases the mixer's output; call only after CEF shutdown.</summary>
-    public void Dispose()
-    {
-        _output?.Dispose();
-        _output = null;
-    }
-
-    /// <summary>Creates the stopped mixer.</summary>
-    /// <param name="createOutput">Creates the mixer's output for its core and the start clock when the mixer starts.</param>
-    /// <returns>The mixer.</returns>
-    internal static BrowserMixer Create(Func<MixerCore, TimeProvider, IMixerOutput> createOutput)
-    {
-        ArgumentNullException.ThrowIfNull(createOutput);
-        return new(createOutput);
-    }
+    /// <summary>Stops the mixer's output, when it is playing; call only after CEF shutdown.</summary>
+    public void Dispose() => Stop();
 
     /// <summary>Starts the mixer's output and returns only after its first render cycle; an output that cannot start throws.</summary>
     /// <param name="clock">The injected clock for bounded waits and the redirected streams' timing.</param>
     internal void Start(TimeProvider clock)
     {
         ArgumentNullException.ThrowIfNull(clock);
-        if (_output is not null)
+        if (_started)
         {
             throw new InvalidOperationException("The browser audio output has already started.");
         }
 
-        MixerCore core = ServiceLookup.Get<MixerCore>();
-        IMixerOutput output = _createOutput(core, clock);
+        IMixerOutput output = ServiceLookup.Get<IMixerOutput>();
         try
         {
-            output.Start(core, clock);
+            output.Start(ServiceLookup.Get<MixerCore>(), clock);
         }
         catch
         {
-            output.Dispose();
+            output.Stop();
             throw;
         }
 
-        _output = output;
+        _started = true;
+    }
+
+    /// <summary>Stops the mixer's output; call only after CEF shutdown, when no Chromium stream can reach it.</summary>
+    internal void Stop()
+    {
+        if (!_started)
+        {
+            return;
+        }
+
+        _started = false;
+        ServiceLookup.Get<IMixerOutput>().Stop();
     }
 }
