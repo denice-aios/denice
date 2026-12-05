@@ -120,7 +120,7 @@ internal static class ScreenSlice
         ArgumentNullException.ThrowIfNull(screen);
         ArgumentNullException.ThrowIfNull(timeline);
         Assert.Contains(timeline, line => line.StartsWith("startup event=show-finished ms=", StringComparison.Ordinal));
-        return new BootSeen(new SKSizeI((int)(double)screen["width"]!, (int)(double)screen["height"]!), BootRecording.JitterSeconds([.. timeline]));
+        return new BootSeen(new SKSizeI((int)(double)screen["width"]!, (int)(double)screen["height"]!), BootRecording.EarliestReadySeconds([.. timeline]));
     }
 
     /// <summary>
@@ -202,7 +202,7 @@ internal static class ScreenSlice
         RecordingAssert.NoError(recordingError);
         Assert.True(ServiceLookup.Get<IFileReader>().ReadAllBytes(recording).Length > 1024, "The finalized recording must contain encoded frame data.");
         BootRecording.AssertMarkShown(decoder, recording, seen.Window, console.WriteLine);
-        BootRecording.AssertSoundAtJitterAndOpen(decoder, recording, seen.JitterSeconds, console.WriteLine);
+        BootRecording.AssertSoundAtJitterAndOpen(decoder, recording, BootRecording.JitterSeconds(statistics, seen.EarliestReadySeconds, console.WriteLine), console.WriteLine);
     }
 
     /// <summary>

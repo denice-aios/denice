@@ -163,13 +163,23 @@ internal sealed class DesktopFrames : IDisposable
         Render();
     }
 
-    /// <summary>Denice is ready: the boot show's jitter follows once the mark has had its minimum hold.</summary>
+    /// <summary>
+    /// Denice is ready: the boot show's jitter follows once the mark has had its minimum hold. The first call counts; the
+    /// statistics keep when it reached the show and when the jitter starts, on the frame clock the recording follows.
+    /// </summary>
     internal void Ready()
     {
         FrameClock frames = _frames ?? throw new InvalidOperationException("The frame clock has not started.");
         lock (_layers)
         {
-            _show.Ready(frames.Elapsed.TotalSeconds);
+            if (_show.IsReady)
+            {
+                return;
+            }
+
+            double seconds = frames.Elapsed.TotalSeconds;
+            _show.Ready(seconds);
+            _statistics.ShowReady(seconds, _show.JitterAt);
         }
     }
 
