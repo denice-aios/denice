@@ -1,6 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System.Globalization;
+using Denice.Composition;
 
 namespace Denice.Desktop.Recording;
 
@@ -16,16 +17,12 @@ internal sealed class AudioTrack
 
     private const int MaximumSilenceBlocksPerDrain = 8;
     private static readonly float[] SilentSamples = new float[AudioWritePlanner.SilenceBlockFrames * Channels];
-    private readonly IAudioTrackInput _input;
-    private readonly TimeProvider _clock;
     private readonly AudioPacketQueue _pending = AudioPacketQueue.Create(96000);
     private readonly AudioWritePlanner _plan = AudioWritePlanner.Create(MaximumSilenceBlocksPerDrain);
     private bool _ended;
 
-    private AudioTrack(IAudioTrackInput input, TimeProvider clock)
+    private AudioTrack()
     {
-        _input = input;
-        _clock = clock;
     }
 
     /// <summary>Gets the sample position after everything submitted so far.</summary>
@@ -37,16 +34,9 @@ internal sealed class AudioTrack
     /// <summary>Gets the packets waiting for the encoder input.</summary>
     internal int PendingPackets => _pending.Count;
 
-    /// <summary>Creates the track over its encoder input.</summary>
-    /// <param name="input">The encoder input.</param>
-    /// <param name="clock">The shared recording clock that bounds <see cref="Finish"/>.</param>
+    /// <summary>Creates the track over the registered encoder's audio input.</summary>
     /// <returns>The empty track.</returns>
-    internal static AudioTrack Create(IAudioTrackInput input, TimeProvider clock)
-    {
-        ArgumentNullException.ThrowIfNull(input);
-        ArgumentNullException.ThrowIfNull(clock);
-        return new(input, clock);
-    }
+    internal static AudioTrack Create() => new();
 
     /// <summary>
     /// Describes the track for the recording's drain trace without changing it: the queued packets and frames, the sample
@@ -55,7 +45,7 @@ internal sealed class AudioTrack
     /// </summary>
     /// <returns>One line of figures.</returns>
     internal string DescribeState() =>
-        string.Create(CultureInfo.InvariantCulture, $"audio queued={_pending.Count} packets/{_pending.Frames} frames, accepted to {_plan.WrittenPosition} samples ({(double)_plan.WrittenPosition / RecordingAudioTimeline.SampleRate:F3} s), silence target={_plan.SilenceTarget} complete={_plan.IsSilenceComplete}, ready={_input.IsReady}, ended={_ended}");
+        string.Create(CultureInfo.InvariantCulture, $"audio queued={_pending.Count} packets/{_pending.Frames} frames, accepted to {_plan.WrittenPosition} samples ({(double)_plan.WrittenPosition / RecordingAudioTimeline.SampleRate:F3} s), silence target={_plan.SilenceTarget} complete={_plan.IsSilenceComplete}, ready={ServiceLookup.Get<IVideoEncoder>().Audio.IsReady}, ended={_ended}");
 
     /// <summary>
     /// Copies and queues one packet of the mixer's planar audio without its trimmed leading frames, then submits what the
@@ -117,22 +107,23 @@ internal sealed class AudioTrack
             return;
         }
 
-        long started = _clock.GetTimestamp();
+        TimeProvider clock = ServiceLookup.Get<TimeProvider>();
+        long started = clock.GetTimestamp();
         while (_pending.Count > 0 || !_plan.IsSilenceComplete)
         {
             Drain();
             if (_pending.Count > 0 || !_plan.IsSilenceComplete)
             {
-                if (_clock.GetElapsedTime(started) > TimeSpan.FromSeconds(5))
+                if (clock.GetElapsedTime(started) > TimeSpan.FromSeconds(5))
                 {
                     throw new IOException("The audio encoder did not drain within five seconds.");
                 }
 
-                Task.Delay(TimeSpan.FromMilliseconds(1), _clock).GetAwaiter().GetResult();
+                Task.Delay(TimeSpan.FromMilliseconds(1), clock).GetAwaiter().GetResult();
             }
         }
 
-        _input.End();
+        ServiceLookup.Get<IVideoEncoder>().Audio.End();
         _ended = true;
     }
 
@@ -164,12 +155,13 @@ internal sealed class AudioTrack
 
     private bool TryWrite(AudioWrite next, AudioPacket? packet)
     {
-        if (next.Kind == AudioWriteKind.None || !_input.IsReady)
+        IAudioTrackInput input = ServiceLookup.Get<IVideoEncoder>().Audio;
+        if (next.Kind == AudioWriteKind.None || !input.IsReady)
         {
             return false;
         }
 
-        _input.Write(next.Kind == AudioWriteKind.Packet ? packet!.Samples : SilentSamples, next.Frames, next.Position);
+        input.Write(next.Kind == AudioWriteKind.Packet ? packet!.Samples : SilentSamples, next.Frames, next.Position);
         _plan.Written(next);
         return true;
     }

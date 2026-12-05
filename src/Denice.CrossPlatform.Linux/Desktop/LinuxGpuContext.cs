@@ -99,7 +99,7 @@ internal sealed class LinuxGpuContext : IDisposable
     /// <param name="height">The initial client height.</param>
     /// <param name="failures">The run's graphics recorder, which the startup X error handler reports its failures through.</param>
     /// <returns>The graphics owner.</returns>
-    internal static LinuxGpuContext Create(int width, int height, ICallbackFailures failures)
+    internal static LinuxGpuContext Create(int width, int height, CallbackFailures failures)
     {
         ArgumentNullException.ThrowIfNull(failures);
         nint connection = X11.OpenDefaultDisplay();

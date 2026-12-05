@@ -1,6 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using Denice.Abstractions.Contracts;
+using Denice.Composition;
 using Denice.CrossPlatform.Failures;
 using Denice.CrossPlatform.MacOS.Browser;
 using Denice.CrossPlatform.MacOS.Native;
@@ -67,10 +68,10 @@ internal sealed class MacDesktopHost : IDesktopHost
     public IPlatformBrowser Browser { get; }
 
     /// <inheritdoc />
-    public IPageSpeech Speech => NoPageSpeech.Instance;
+    public IPageSpeech Speech => ServiceLookup.Get<NoPageSpeech>();
 
     /// <inheritdoc />
-    public IDesktopWindow OpenWindow(int width, int height, ICallbackFailures graphics, TimeSpan browserGpuCopyTimeout, TimeProvider clock)
+    public IDesktopWindow OpenWindow(int width, int height, CallbackFailures graphics, TimeSpan browserGpuCopyTimeout, TimeProvider clock)
     {
         // Before any window or CEF: on a Mac whose graphics Chromium's Metal renderer refuses, CEF would end the process
         // with SIGTRAP, so the run ends here with the reason instead.
@@ -89,12 +90,12 @@ internal sealed class MacDesktopHost : IDesktopHost
     public void StartAudio(TimeProvider clock) => _audio.Start(clock);
 
     /// <inheritdoc />
-    public void PlaySound(HostSound sound) => _audio.Core.PlaySound(sound);
+    public void PlaySound(HostSound sound) => ServiceLookup.Get<MixerCore>().PlaySound(sound);
 
     /// <inheritdoc />
     public void ReleaseAudio()
     {
-        MacAudioDiagnostics.Probe?.Report(_audio.Core);
+        MacAudioDiagnostics.Probe?.Report(ServiceLookup.Get<MixerCore>());
         _audio.Dispose();
     }
 }

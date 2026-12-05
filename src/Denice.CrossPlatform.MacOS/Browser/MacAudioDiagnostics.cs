@@ -15,11 +15,10 @@ internal static class MacAudioDiagnostics
     /// <summary>Gets the installed diagnostics probe, or null.</summary>
     internal static ICoreAudioProbe? Probe => Volatile.Read(ref probe);
 
-    /// <summary>Installs the diagnostics probe, which also receives the redirection's trace (<see cref="AudioTrace"/>).</summary>
-    /// <param name="installed">The probe, or null to stop the diagnostics and the trace.</param>
+    /// <summary>Installs the diagnostics probe; the redirection's trace (<see cref="AudioTrace"/>) reaches the registered <see cref="IRedirectionProbe"/>.</summary>
+    /// <param name="installed">The probe, or null to stop the diagnostics.</param>
     internal static void Use(ICoreAudioProbe? installed)
     {
         Volatile.Write(ref probe, installed);
-        AudioTrace.Use(installed);
     }
 }

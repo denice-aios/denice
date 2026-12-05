@@ -26,14 +26,14 @@ internal sealed class WindowsWindow : IDisposable
     private static readonly IWin32Window Win32 = Win32Window.Shared;
     private static bool _classRegistered;
     private readonly nint _handle;
-    private readonly ICallbackFailures _failures;
+    private readonly CallbackFailures _failures;
     private IPlatformBrowser? _browser;
     private bool _closed;
     private bool _closeRequested;
     private bool _disposed;
     private bool _trackingLeave;
 
-    private WindowsWindow(nint handle, ICallbackFailures failures)
+    private WindowsWindow(nint handle, CallbackFailures failures)
     {
         _handle = handle;
         _failures = failures;
@@ -70,7 +70,7 @@ internal sealed class WindowsWindow : IDisposable
     /// <param name="height">Initial window height.</param>
     /// <param name="failures">The run's graphics recorder, which the window procedure reports its failures through.</param>
     /// <returns>The owner of the created window.</returns>
-    internal static WindowsWindow Create(int width, int height, ICallbackFailures failures)
+    internal static WindowsWindow Create(int width, int height, CallbackFailures failures)
     {
         ArgumentNullException.ThrowIfNull(failures);
         EnsurePhysicalCoordinates();

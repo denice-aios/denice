@@ -10,7 +10,8 @@ using Denice.Desktop;
 namespace Denice.CrossPlatform;
 
 /// <summary>
-/// Registers Linux's platform services: its file system, system information and desktop (Tim's "keep-platformservices":
+/// Registers Linux's platform services: its file system, system information, desktop host and the shared desktop core's
+/// services (Tim's "keep-platformservices":
 /// PlatformServices.Register replaces PlatformServices.Create()). <c>Denice.Engine</c>'s Register method is the one
 /// caller (DN0029), so the type is <c>internal</c> with an <c>InternalsVisibleTo</c> grant.
 /// </summary>
@@ -26,6 +27,7 @@ internal static class PlatformServices
         r.Shared<IPosixVariant>(_ => new LinuxPosixVariant());
         r.Shared<IPlatformFileSystem>(_ => new PosixFileSystem());
         r.Shared<IPlatformSystem>(_ => new LinuxSystem());
-        r.Shared<IPlatformDesktop>(l => DesktopRun.Create(Linux.Desktop.LinuxDesktopHost.Create(l.Get<IEnvironment>().GetBaseDirectory())));
+        global::Denice.Desktop.Registration.Register(r);
+        r.Shared<IDesktopHost>(l => Linux.Desktop.LinuxDesktopHost.Create(l.Get<IEnvironment>().GetBaseDirectory()));
     }
 }

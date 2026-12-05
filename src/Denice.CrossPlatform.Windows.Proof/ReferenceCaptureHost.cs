@@ -1,5 +1,6 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using Denice.Composition;
 using Denice.CrossPlatform.Windows.Browser;
 using Denice.Desktop.Audio;
 using Denice.Desktop.Browser;
@@ -30,7 +31,7 @@ internal sealed class ReferenceCaptureHost(IChromiumHost inner) : IChromiumHost
     /// <summary>Creates the Windows browser with CEF's audio handler capturing its audio and no redirection.</summary>
     /// <returns>The browser capability.</returns>
     internal static IPlatformBrowser CreateBrowser() =>
-        CefPlatformBrowser.Create(new ReferenceCaptureHost(WindowsChromiumHost.CreateHost()), NoPageSpeech.Instance, null);
+        CefPlatformBrowser.Create(new ReferenceCaptureHost(WindowsChromiumHost.CreateHost()), ServiceLookup.Get<NoPageSpeech>(), null);
 
     private sealed class ReferenceAudio(IPlatformBrowserAudioSink sink) : CefAudioHandler
     {
@@ -54,7 +55,7 @@ internal sealed class ReferenceCaptureHost(IChromiumHost inner) : IChromiumHost
         {
             // CEF's data is one borrowed float pointer per channel, valid only during this call: copy it planar here.
             float[] planar = new float[_channels * frames];
-            CefRuntimeLoader.Instance.CopyAudioPlanes(data, _channels, frames, planar);
+            ServiceLookup.Get<ICefRuntimeLoader>().CopyAudioPlanes(data, _channels, frames, planar);
             sink.OnAudioPacket(planar, frames, pts);
         }
 

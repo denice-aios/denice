@@ -16,11 +16,11 @@ internal sealed class X11StartupErrors : IDisposable, IX11ErrorTarget
     private static readonly object Gate = new();
     private static X11StartupErrors? _active;
     private readonly nint _display;
-    private readonly ICallbackFailures _failures;
+    private readonly CallbackFailures _failures;
     private int _error;
     private bool _disposed;
 
-    private X11StartupErrors(nint display, ICallbackFailures failures)
+    private X11StartupErrors(nint display, CallbackFailures failures)
     {
         _display = display;
         _failures = failures;
@@ -61,7 +61,7 @@ internal sealed class X11StartupErrors : IDisposable, IX11ErrorTarget
     /// <param name="display">The startup connection.</param>
     /// <param name="failures">The run's graphics recorder, which the error handler reports its own failures through.</param>
     /// <returns>The scope restoring the prior handler.</returns>
-    internal static X11StartupErrors Begin(nint display, ICallbackFailures failures)
+    internal static X11StartupErrors Begin(nint display, CallbackFailures failures)
     {
         ArgumentNullException.ThrowIfNull(failures);
         Monitor.Enter(Gate);

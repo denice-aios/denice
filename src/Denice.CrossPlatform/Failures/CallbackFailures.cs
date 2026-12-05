@@ -1,50 +1,38 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using Denice.Composition;
+
 namespace Denice.CrossPlatform.Failures;
 
-/// <summary>The owner of <see cref="ICallbackFailures"/>: one first-wins slot, written with a single compare-exchange.</summary>
-internal sealed class CallbackFailures : ICallbackFailures
+/// <summary>
+/// One owner's recorded callback failures: a first-wins slot, plain state that each owner (a run's graphics, the mixer's
+/// audio) keeps for itself. What a failure means, and when it is recorded or thrown, is the registered
+/// <see cref="ICallbackFailures"/>'s, which every member here asks at the point of use.
+/// </summary>
+internal sealed class CallbackFailures
 {
     private CallbackFailure? _first;
 
-    /// <summary>
-    /// Initializes a new instance of the <see cref="CallbackFailures"/> class. Made only in the assembly's Register
-    /// method.
-    /// </summary>
-    internal CallbackFailures()
-    {
-    }
+    /// <summary>Gets the first failure recorded since the last <see cref="Reset"/>, or <see langword="null"/>.</summary>
+    internal CallbackFailure? First => Volatile.Read(ref _first);
 
-    /// <inheritdoc />
-    public CallbackFailure? First => Volatile.Read(ref _first);
+    /// <summary>Records a failure at a native callback site through the registered recorder.</summary>
+    /// <param name="site">The callback site.</param>
+    /// <param name="failure">The failure.</param>
+    /// <returns><see langword="false"/> for a fatal runtime failure, which is not recorded; otherwise <see langword="true"/>.</returns>
+    internal bool Record(CallbackSite site, Exception failure) => ServiceLookup.Get<ICallbackFailures>().Record(this, site, failure);
 
-    /// <inheritdoc />
-    public bool Record(CallbackSite site, Exception failure)
-    {
-        if (failure is null or OutOfMemoryException or AccessViolationException or InvalidProgramException or InsufficientExecutionStackException
-            || site is null)
-        {
-            return false;
-        }
+    /// <summary>On the main thread, throws the first recorded failure through the registered recorder.</summary>
+    /// <exception cref="CallbackFailedException">A failure has been recorded.</exception>
+    internal void ThrowIfFailed() => ServiceLookup.Get<ICallbackFailures>().ThrowIfFailed(this);
 
-        // Only the first failure allocates its record; later ones on the real-time thread cost one volatile read.
-        if (Volatile.Read(ref _first) is null)
-        {
-            _ = Interlocked.CompareExchange(ref _first, new CallbackFailure(site, failure, site.Expects(failure)), null);
-        }
+    /// <summary>Forgets the recorded failure through the registered recorder, for a new run.</summary>
+    internal void Reset() => ServiceLookup.Get<ICallbackFailures>().Reset(this);
 
-        return true;
-    }
+    /// <summary>Keeps <paramref name="failure"/> as the first failure unless one is already kept; one compare-exchange.</summary>
+    /// <param name="failure">The failure.</param>
+    internal void KeepFirst(CallbackFailure failure) => _ = Interlocked.CompareExchange(ref _first, failure, null);
 
-    /// <inheritdoc />
-    public void ThrowIfFailed()
-    {
-        if (First is { } failure)
-        {
-            throw new CallbackFailedException(failure);
-        }
-    }
-
-    /// <inheritdoc />
-    public void Reset() => Volatile.Write(ref _first, null);
+    /// <summary>Forgets the kept failure.</summary>
+    internal void Clear() => Volatile.Write(ref _first, null);
 }

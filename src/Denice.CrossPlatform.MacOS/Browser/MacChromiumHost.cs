@@ -73,7 +73,7 @@ internal sealed class MacChromiumHost : IChromiumHost
     /// <param name="redirection">The redirection whose Core Audio cycle the mixer's output renders.</param>
     /// <returns>The browser capability.</returns>
     internal static IPlatformBrowser CreateBrowser(IChromiumHost host, BrowserMixer mixer, MacAudioRedirection redirection) =>
-        CefPlatformBrowser.Create(host, NoPageSpeech.Instance, RedirectedBrowserAudio.Create(mixer, redirection));
+        CefPlatformBrowser.Create(host, ServiceLookup.Get<NoPageSpeech>(), RedirectedBrowserAudio.Create(mixer, redirection));
 
     /// <summary>Creates the macOS browser with Chromium's own audio output, for fixtures that measure no audio.</summary>
     /// <returns>The browser capability.</returns>
@@ -82,5 +82,5 @@ internal sealed class MacChromiumHost : IChromiumHost
     /// <summary>Creates the macOS browser over a host from <see cref="CreateHost"/> with Chromium's own audio output.</summary>
     /// <param name="host">The host, as created or decorated.</param>
     /// <returns>The browser capability.</returns>
-    internal static IPlatformBrowser CreateBrowser(IChromiumHost host) => CefPlatformBrowser.Create(host, NoPageSpeech.Instance, null);
+    internal static IPlatformBrowser CreateBrowser(IChromiumHost host) => CefPlatformBrowser.Create(host, ServiceLookup.Get<NoPageSpeech>(), null);
 }

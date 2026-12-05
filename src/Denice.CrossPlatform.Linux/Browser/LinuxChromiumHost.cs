@@ -1,5 +1,6 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using Denice.Composition;
 using Denice.Desktop.Audio;
 using Denice.Desktop.Browser;
 using Xilium.CefGlue;
@@ -94,5 +95,5 @@ internal sealed class LinuxChromiumHost : IChromiumHost
     /// <summary>Creates the Linux browser over a host from <see cref="CreateHost"/> with Chromium's own audio output and no page speech.</summary>
     /// <param name="host">The host, as created or decorated.</param>
     /// <returns>The browser capability.</returns>
-    internal static IPlatformBrowser CreateBrowser(IChromiumHost host) => CefPlatformBrowser.Create(host, NoPageSpeech.Instance, null);
+    internal static IPlatformBrowser CreateBrowser(IChromiumHost host) => CefPlatformBrowser.Create(host, ServiceLookup.Get<NoPageSpeech>(), null);
 }

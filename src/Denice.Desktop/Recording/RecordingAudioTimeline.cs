@@ -2,6 +2,7 @@
 
 using System.Globalization;
 using System.Runtime.InteropServices;
+using Denice.Composition;
 
 namespace Denice.Desktop.Recording;
 
@@ -22,16 +23,14 @@ internal sealed class RecordingAudioTimeline
     /// <summary>The recording's audio sample rate.</summary>
     internal const int SampleRate = 48000;
 
-    private readonly TimeProvider _clock;
     private readonly Func<long> _recordingOrigin;
     private long? _origin;
     private long _startSample;
     private long _nextSample;
     private long _lastPts;
 
-    private RecordingAudioTimeline(TimeProvider clock, Func<long> recordingOrigin)
+    private RecordingAudioTimeline(Func<long> recordingOrigin)
     {
-        _clock = clock;
         _recordingOrigin = recordingOrigin;
     }
 
@@ -51,14 +50,12 @@ internal sealed class RecordingAudioTimeline
     internal long Packets { get; private set; }
 
     /// <summary>Creates the timeline of a recording.</summary>
-    /// <param name="clock">The shared recording clock, whose timestamp base the packet timestamps share.</param>
-    /// <param name="recordingOrigin">Reads the recording's origin timestamp on that clock; read only when a stream epoch anchors.</param>
+    /// <param name="recordingOrigin">Reads the recording's origin timestamp on the run's clock, whose timestamp base the packet timestamps share; read only when a stream epoch anchors.</param>
     /// <returns>The empty timeline.</returns>
-    internal static RecordingAudioTimeline Create(TimeProvider clock, Func<long> recordingOrigin)
+    internal static RecordingAudioTimeline Create(Func<long> recordingOrigin)
     {
-        ArgumentNullException.ThrowIfNull(clock);
         ArgumentNullException.ThrowIfNull(recordingOrigin);
-        return new(clock, recordingOrigin);
+        return new(recordingOrigin);
     }
 
     /// <summary>Gets the audio sample position of a video frame timestamp.</summary>
@@ -138,6 +135,9 @@ internal sealed class RecordingAudioTimeline
     internal string Describe() =>
         string.Create(CultureInfo.InvariantCulture, $"Audio samples={Samples}, gaps={GapSamples}, trimmed={TrimmedSamples}, packets={Packets}, source duration={_lastPts - _origin}ms");
 
+    private static TimeSpan OnClockBase(long timestamp) =>
+        new(checked((long)((Int128)timestamp * TimeSpan.TicksPerSecond / ServiceLookup.Get<TimeProvider>().TimestampFrequency)));
+
     private void Anchor(long ptsMilliseconds, int sampleRate)
     {
         // The packet was produced at its timestamp, which may be well before this delivery (the mixer queues audio until the
@@ -148,9 +148,6 @@ internal sealed class RecordingAudioTimeline
         _origin = ptsMilliseconds;
         _startSample = Math.Max(_nextSample, atPacket.Ticks * sampleRate / TimeSpan.TicksPerSecond);
     }
-
-    private TimeSpan OnClockBase(long timestamp) =>
-        new(checked((long)((Int128)timestamp * TimeSpan.TicksPerSecond / _clock.TimestampFrequency)));
 
     /// <summary>Where a packet goes on the timeline.</summary>
     /// <param name="Position">The packet's first sample position before trimming; <see cref="Advance"/> takes it.</param>

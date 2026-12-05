@@ -141,7 +141,7 @@ internal sealed class WindowsDesktopWindow : IDesktopWindow
     /// <param name="termination">Ends the process when a borrowed browser GPU copy cannot be completed safely.</param>
     /// <param name="clock">The run's clock.</param>
     /// <returns>The window.</returns>
-    internal static WindowsDesktopWindow Create(int width, int height, ICallbackFailures graphics, TimeSpan copyTimeout, BrowserGpuCopyTermination termination, TimeProvider clock)
+    internal static WindowsDesktopWindow Create(int width, int height, CallbackFailures graphics, TimeSpan copyTimeout, BrowserGpuCopyTermination termination, TimeProvider clock)
     {
         WindowsWindow window = WindowsWindow.Create(width, height, graphics);
         WindowsGpuContext? context = null;
