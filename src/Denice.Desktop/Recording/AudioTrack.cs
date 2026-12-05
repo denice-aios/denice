@@ -19,10 +19,12 @@ internal sealed class AudioTrack
     private static readonly float[] SilentSamples = new float[AudioWritePlanner.SilenceBlockFrames * Channels];
     private readonly AudioPacketQueue _pending = AudioPacketQueue.Create(96000);
     private readonly AudioWritePlanner _plan = AudioWritePlanner.Create(MaximumSilenceBlocksPerDrain);
+    private readonly Func<long, bool> _videoReaches;
     private bool _ended;
 
-    private AudioTrack()
+    private AudioTrack(Func<long, bool> videoReaches)
     {
+        _videoReaches = videoReaches;
     }
 
     /// <summary>Gets the sample position after everything submitted so far.</summary>
@@ -34,9 +36,17 @@ internal sealed class AudioTrack
     /// <summary>Gets the packets waiting for the encoder input.</summary>
     internal int PendingPackets => _pending.Count;
 
-    /// <summary>Creates the track over the registered encoder's audio input.</summary>
+    /// <summary>Creates the track over the registered encoder's audio input, with no video to keep up.</summary>
     /// <returns>The empty track.</returns>
-    internal static AudioTrack Create() => new();
+    internal static AudioTrack Create() => new(_ => true);
+
+    /// <summary>
+    /// Creates the track over the registered encoder's audio input; before each write the video is brought up to the write's
+    /// end (<paramref name="videoReaches"/>), and a write the video cannot reach yet waits, as for a busy input.
+    /// </summary>
+    /// <param name="videoReaches">Brings the video up to a sample position; false while it cannot.</param>
+    /// <returns>The empty track.</returns>
+    internal static AudioTrack Create(Func<long, bool> videoReaches) => new(videoReaches);
 
     /// <summary>
     /// Describes the track for the recording's drain trace without changing it: the queued packets and frames, the sample
@@ -156,7 +166,7 @@ internal sealed class AudioTrack
     private bool TryWrite(AudioWrite next, AudioPacket? packet)
     {
         IAudioTrackInput input = ServiceLookup.Get<IVideoEncoder>().Audio;
-        if (next.Kind == AudioWriteKind.None || !input.IsReady)
+        if (next.Kind == AudioWriteKind.None || !input.IsReady || !_videoReaches(next.Position + next.Frames))
         {
             return false;
         }

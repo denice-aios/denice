@@ -77,11 +77,21 @@ public sealed class RecordingSpecTests : IDisposable
         RecordingPipeline pipeline = RecordingPipeline.Create();
         using var encoder = new MacVideoEncoder();
         string path = Path.Combine(_directory, "long-gap.mp4");
-        _ = pipeline.Start(Encoder(layer, encoder, path), _ => { });
+        FrameClock frames = pipeline.Start(Encoder(layer, encoder, path), _ => { });
+        pipeline.MixerStarted();
 
         // The frames thread signals each frame after its recording copy, as the core does.
         pipeline.RecordFrame(0);
         window.SignalFrame(0);
+
+        // The mixer reports ten silent seconds; the track takes them only as the frame on screen is copied ahead of them.
+        pipeline.AudioSilentThrough((frames.OriginTimestamp / (_clock.TimestampFrequency / 1000)) + 10000);
+        long started = _clock.GetTimestamp();
+        while (!pipeline.IsReadyForFrame() | pipeline.HeldCopies < 10)
+        {
+            Assert.True(_clock.GetElapsedTime(started) < TimeSpan.FromSeconds(10), $"The silence reached {pipeline.HeldCopies} copies within ten seconds.");
+        }
+
         pipeline.RecordFrame(600);
         window.SignalFrame(600);
         Assert.Equal(2, pipeline.AcceptedFrames);

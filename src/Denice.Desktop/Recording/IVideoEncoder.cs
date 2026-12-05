@@ -75,9 +75,9 @@ internal interface IVideoEncoder : IDisposable
     void Submit(long frameIndex, int fps);
 
     /// <summary>
-    /// Submits the last handed-over frame again at a later slot. The recording does this only when a frame has stayed on
-    /// screen as long as one MP4 movie fragment may hold it (<see cref="RecordingPipeline.LongestFrameSlots"/>), and only
-    /// once no capture is pending, so the copy follows every frame before it.
+    /// Submits the last handed-over frame again at a later slot. The recording does this only when audio or a new frame
+    /// would lead the last video sample by more than <see cref="RecordingPipeline.LongestFrameSlots"/>, and only once no
+    /// capture is pending, so the copy follows every frame before it.
     /// </summary>
     /// <param name="frameIndex">The copy's slot on the run's frame clock.</param>
     /// <param name="fps">The frame's timestamp denominator.</param>
