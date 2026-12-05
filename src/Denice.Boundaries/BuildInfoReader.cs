@@ -7,14 +7,14 @@ using Denice.Abstractions.Contracts;
 namespace Denice.Boundaries;
 
 /// <summary>
-/// The owned <see cref="IBuildInfo"/> — the single class that reads the running build's version, so it is the ONE
-/// place the version-reflection reads are allowed (DN0028 exempts exactly this owner). It reads the three
-/// already-stamped version attributes from a specific Denice assembly (this owner's own assembly), NEVER the ambient
+/// The owned <see cref="IBuildInfo"/> — the single class that reads the running build's version, so it is the ONE place
+/// the version-reflection reads are allowed (DN0028 exempts exactly this owner). It reads the three already-stamped
+/// version attributes from a specific Denice assembly (this owner's own assembly), NEVER the ambient
 /// <c>Assembly.GetEntryAssembly()</c> — under <c>dotnet test</c> the entry assembly is the test host, which reports
-/// <c>dotnet</c> rather than Denice (build-version-behind-ibuildinfo). The values are computed and stamped one way
-/// by the build's compute-version-once/stamp-every-build scheme, so this owner neither falls back nor recomputes: it
-/// only reads, and fails loudly if an attribute is somehow absent rather than fabricating a placeholder
-/// (implement-scan-decisions). It is <c>internal</c> with a <c>private</c> constructor (Wall 1) and handed out only
+/// <c>dotnet</c> rather than Denice (build-version-behind-ibuildinfo). The values are computed and stamped one way by
+/// the build's compute-version-once/stamp-every-build scheme, so this owner neither falls back nor recomputes: it only
+/// reads, and fails loudly if an attribute is somehow absent rather than fabricating a placeholder
+/// (implement-scan-decisions). It is <c>internal</c>, made only in its assembly's Register method, and handed out only
 /// as its interface.
 /// </summary>
 internal sealed class BuildInfoReader : IBuildInfo

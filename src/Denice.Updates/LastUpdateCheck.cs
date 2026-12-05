@@ -42,7 +42,7 @@ internal sealed class LastUpdateCheck
     }
 
     /// <summary>Records that a check completed at <paramref name="when"/>.</summary>
-    /// <param name="when">The time the check completed, from the injected clock.</param>
+    /// <param name="when">The time the check completed, from the lookup's clock.</param>
     internal void Record(DateTimeOffset when) =>
         AtomicTextFile.Write(FilePath, when.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture) + "\n");
 }
