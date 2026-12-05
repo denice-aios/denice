@@ -92,6 +92,7 @@ internal sealed class DesktopRun : IPlatformDesktop, IPlatformBrowserFrameSink, 
             browserStartAttempted = true;
             _viewport = window.PointSize;
             ServiceLookup.Get<IPlatformBrowser>().Start(application.StartupPage, _viewport.Width, _viewport.Height, browserCachePath, browserDebugPort);
+            Experiment(frameThread, frames);
             RunFrames(window, frames, frameThread, application, startup, durationSeconds, control, clock);
             StopFrames(frameThread, application);
             completed = true;
@@ -173,6 +174,13 @@ internal sealed class DesktopRun : IPlatformDesktop, IPlatformBrowserFrameSink, 
 
     /// <inheritdoc />
     public void OnAudioError(string message) => OnRecordingThread(() => _recording.AudioFailed(message));
+
+    /// <summary>EXPERIMENT (never merged): the frames thread takes the frames' lock and never gives it back.</summary>
+    private static void Experiment(IFrameRunner frameThread, DesktopFrames frames)
+    {
+        ServiceLookup.Get<IConsole>().WriteLine("EXPERIMENT: frames thread holds the frames lock from now on");
+        frameThread.Post(() => frames.WithGpu(() => Task.Delay(Timeout.InfiniteTimeSpan, ServiceLookup.Get<TimeProvider>()).GetAwaiter().GetResult()));
+    }
 
     /// <summary>Reports the first presented frame to the start's timeline, once one has been presented.</summary>
     private static bool ReportFirstFrame(DesktopFrames frames, IStartupTimeline startup)

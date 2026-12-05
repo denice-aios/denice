@@ -60,8 +60,8 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  RUNNERS: ${{ inputs.runners || 20 }}
-  RUNS: ${{ inputs.runs || 3 }}
+  RUNNERS: ${{ inputs.runners || 1 }}
+  RUNS: ${{ inputs.runs || 2 }}
   COLD: ${{ inputs.cold != false }}
   STRESS: ${{ inputs.stress || (github.event.label.name == 'denice-mac-diagnostics-repro-stress' && 3) || 0 }}
   # Seconds after a run's launch at which a run with no "DENICE interface:" line yet is sampled. A passing run prints it
