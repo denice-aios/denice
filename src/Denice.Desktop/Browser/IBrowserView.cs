@@ -24,7 +24,7 @@ internal interface IBrowserView
     /// <param name="browser">The live browser.</param>
     void BeginFrame(BrowserHandle browser);
 
-    /// <summary>Begins closing the browser, forcing it closed.</summary>
+    /// <summary>Hides the browser, so its frames stop being captured, and begins closing it, forcing it closed.</summary>
     /// <param name="browser">The live browser.</param>
     void Close(BrowserHandle browser);
 
