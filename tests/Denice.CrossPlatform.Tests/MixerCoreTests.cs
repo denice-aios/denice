@@ -138,14 +138,33 @@ public sealed class MixerCoreTests
         IPlatformBrowserAudioSink sink = DelegatingAudioSink.Create((_, _) => { }, (_, frames, pts) => calls.Add($"packet {pts} ms"), () => { }, _ => { }, pts => calls.Add($"silent through {pts} ms"));
         core.QueueSpeech(Enumerable.Repeat(0.5f, Frames).ToArray());
 
-        // 256 frames at 48 kHz last 5.333 ms: the sound cycle at 10 ms, then two silent cycles ending at 15.333 and 20.666 ms.
-        core.RenderCycle(new float[Frames], new float[Frames], 10_000_000);
+        // 256 frames at 48 kHz last 5.333 ms: the sound cycle at 10 ms, then silent cycles at 15.333 and 20.666 ms; the
+        // silence is known to the start of the last one.
         core.RenderCycle(new float[Frames], new float[Frames], 10_000_000);
         core.RenderCycle(new float[Frames], new float[Frames], 15_333_333);
+        core.RenderCycle(new float[Frames], new float[Frames], 20_666_666);
         core.DrainTo(sink);
         core.DrainTo(sink);
 
         Assert.Equal(["packet 10 ms", "silent through 20 ms"], calls);
+    }
+
+    [Fact]
+    public void DrainTo_NeverReportsSilencePastTheSoundAfterIt_WhenTheOutputRendersCyclesBackToBack()
+    {
+        var core = new MixerCore();
+        var calls = new List<string>();
+        IPlatformBrowserAudioSink sink = DelegatingAudioSink.Create((_, _) => { }, (_, frames, pts) => calls.Add($"packet {pts} ms"), () => { }, _ => { }, pts => calls.Add($"silent through {pts} ms"));
+
+        // libpulse asks for several cycles at once and each is stamped when it is rendered: the silent cycle at 10 ms is
+        // followed by sound stamped at 12 ms, before the silent cycle's 5.333 ms would have ended.
+        core.RenderCycle(new float[Frames], new float[Frames], 10_000_000);
+        core.DrainTo(sink);
+        core.QueueSpeech(Enumerable.Repeat(0.5f, Frames).ToArray());
+        core.RenderCycle(new float[Frames], new float[Frames], 12_000_000);
+        core.DrainTo(sink);
+
+        Assert.Equal(["silent through 10 ms", "packet 12 ms"], calls);
     }
 
     [Fact]

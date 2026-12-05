@@ -20,6 +20,7 @@ internal sealed class FrameStatistics
     private const int Captured = 3;
     private const int Dropped = 4;
     private const int AudioArrived = 5;
+    private const int SilenceMarked = 6;
     private readonly Lock _seconds = new();
     private readonly List<long[]> _perSecond = [];
 
@@ -111,6 +112,14 @@ internal sealed class FrameStatistics
     /// <param name="sampleFrames">The sample frames that arrived.</param>
     internal void AudioArrivedAt(TimeSpan at, int sampleFrames) => Count(at, AudioArrived, sampleFrames);
 
+    /// <summary>
+    /// Counts how far the mixer's silence marks moved the end of its silence, as they reached the recording's thread at that
+    /// time of the run's frame clock. With no audio arriving either, a second with none is a second the mixer did not run.
+    /// </summary>
+    /// <param name="at">The frame clock's elapsed time.</param>
+    /// <param name="milliseconds">How far the end of the silence moved.</param>
+    internal void SilenceMarkedAt(TimeSpan at, long milliseconds) => Count(at, SilenceMarked, milliseconds);
+
     /// <summary>Reports the counters and mean timings, then each second's counts and the drop trace when there are any.</summary>
     /// <param name="audioError">The browser audio failure, if any.</param>
     /// <returns>The report.</returns>
@@ -123,8 +132,8 @@ internal sealed class FrameStatistics
         {
             perSecond = _perSecond.Count == 0
                 ? string.Empty
-                : " Each second (browser frames asked/imported; frames rendered/captured/dropped; audio arrived): "
-                    + string.Join("; ", _perSecond.Select((counts, second) => string.Create(CultureInfo.InvariantCulture, $"{second}s {counts[Asked]}/{counts[Imported]} {counts[Rendered]}/{counts[Captured]}/{counts[Dropped]} {counts[AudioArrived] * 1000 / MixerCore.SampleRate}ms")))
+                : " Each second (browser frames asked/imported; frames rendered/captured/dropped; audio arrived/silence marked): "
+                    + string.Join("; ", _perSecond.Select((counts, second) => string.Create(CultureInfo.InvariantCulture, $"{second}s {counts[Asked]}/{counts[Imported]} {counts[Rendered]}/{counts[Captured]}/{counts[Dropped]} {counts[AudioArrived] * 1000 / MixerCore.SampleRate}ms/{counts[SilenceMarked]}ms")))
                     + ".";
         }
 
@@ -143,7 +152,7 @@ internal sealed class FrameStatistics
         {
             while (_perSecond.Count <= second)
             {
-                _perSecond.Add(new long[AudioArrived + 1]);
+                _perSecond.Add(new long[SilenceMarked + 1]);
             }
 
             _perSecond[second][counter] += count;

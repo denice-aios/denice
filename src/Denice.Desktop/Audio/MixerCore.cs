@@ -20,7 +20,6 @@ internal sealed class MixerCore : IMixerRender
     internal const int MaximumCycleFrames = 4096;
 
     private const int OutputChannels = 2;
-    private const long NanosecondsPerSecond = 1_000_000_000;
     private readonly Lock _gate = new();
     private readonly MixedAudioQueue _mixed = new(SampleRate * 2, 1024);
     private readonly SpeechQueue _speech = new();
@@ -91,15 +90,17 @@ internal sealed class MixerCore : IMixerRender
             int sound = _sounds.MixInto(mixLeft, mixRight);
 
             // A cycle with no source, no speech and no host sound is silence: it is not queued, which keeps the queue empty
-            // while CEF starts up and the main thread cannot drain it. Only its end is kept, so the recording's audio can be
-            // silence to there (DrainTo); an encoder that interleaves its tracks holds the video back while audio stops.
+            // while CEF starts up and the main thread cannot drain it. Only its start is kept, so the recording's audio can be
+            // silence to there (DrainTo); an encoder that interleaves its tracks holds the video back while audio stops. Not
+            // its end: an output that renders cycles back to back (libpulse's write requests) stamps the next cycle before
+            // this one's end, and silence past that would cut the start of the sound that follows.
             if (claims.Length > 0 || speech > 0 || sound > 0)
             {
                 _ = _mixed.TryWrite(mixLeft, mixRight, hostNanoseconds);
             }
             else
             {
-                Volatile.Write(ref _silentThrough, hostNanoseconds + (frames * NanosecondsPerSecond / SampleRate));
+                Volatile.Write(ref _silentThrough, hostNanoseconds);
             }
         }
         catch (Exception error) when (Failures.Record(CallbackSites.MixerRender, error))

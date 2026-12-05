@@ -344,8 +344,8 @@ public sealed class DesktopRunTests : IDisposable
         _host.EncoderSize.Should().Be(new SKSizeI(1024, 768));
         _host.Encoder.Captured.Should().Equal(0, 1, 2);
         _desktop.LastFrameStatistics.Should().Contain("Rendered 3 frames; imported 0 browser frames. Recorder accepted 3 newly captured frames and encoded 3 frames including holds at 1024x768; dropped 0 while the encoder was busy.")
-            .And.Contain("Browser audio: no failures. Each second (browser frames asked/imported; frames rendered/captured/dropped; audio arrived): 0s ")
-            .And.EndWith(" 3/3/0 0ms.", "the run's three frames all fall in its first second, each captured, and no browser audio arrives");
+            .And.Contain("Browser audio: no failures. Each second (browser frames asked/imported; frames rendered/captured/dropped; audio arrived/silence marked): 0s ")
+            .And.EndWith(" 3/3/0 0ms/0ms.", "the run's three frames all fall in its first second, each captured, and no browser audio or silence mark arrives");
     }
 
     [Fact]
@@ -409,6 +409,17 @@ public sealed class DesktopRunTests : IDisposable
         statistics.Describe(null).Should().Contain("Mean GPU render: 2.50 ms; recording capture: 0.50 ms; held-frame submission: 0.25 ms.");
         statistics.Reset();
         statistics.Describe(null).Should().StartWith("Renderer: none. Rendered 0 frames;");
+    }
+
+    [Fact]
+    public void StatisticsReportEachSecondsAudioAndSilenceMarks()
+    {
+        FrameStatistics statistics = FrameStatistics.Create();
+        statistics.AudioArrivedAt(TimeSpan.FromSeconds(0.5), 4800);
+        statistics.SilenceMarkedAt(TimeSpan.FromSeconds(1.2), 300);
+        statistics.SilenceMarkedAt(TimeSpan.FromSeconds(1.7), 400);
+
+        statistics.Describe(null).Should().EndWith("audio arrived/silence marked): 0s 0/0 0/0/0 100ms/0ms; 1s 0/0 0/0/0 0ms/700ms.");
     }
 
     [Theory]

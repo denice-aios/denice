@@ -38,6 +38,7 @@ internal sealed class DesktopFrames : IDisposable
     private SKRect? _orbSlot;
     private SKSizeI _pixels;
     private SKSizeI _points;
+    private long? _silenceMark;
     private string? _pendingStatus;
 
     private DesktopFrames(IDesktopWindow window, RecordingPipeline recording, FrameStatistics statistics, IStartupTimeline startup, TimeProvider clock, BootShow show, LayoutNumbers layout)
@@ -271,6 +272,18 @@ internal sealed class DesktopFrames : IDisposable
         if (_frames is { } frames)
         {
             _statistics.AudioArrivedAt(frames.Elapsed, sampleFrames);
+        }
+    }
+
+    /// <summary>Counts how far a mixer silence mark that reached the recording's thread moved the silence, on the run's frame clock.</summary>
+    /// <param name="pts">The end of the silence, in milliseconds on the packets' timestamp base.</param>
+    internal void SilenceMarked(long pts)
+    {
+        long moved = _silenceMark is { } previous ? pts - previous : 0;
+        _silenceMark = pts;
+        if (_frames is { } frames)
+        {
+            _statistics.SilenceMarkedAt(frames.Elapsed, moved);
         }
     }
 

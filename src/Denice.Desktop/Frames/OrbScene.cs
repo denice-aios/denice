@@ -36,6 +36,12 @@ internal sealed class OrbScene : IDisposable
     /// <summary>The margin kept between the sphere and the view's edge.</summary>
     internal const double Margin = 0.5;
 
+    /// <summary>
+    /// The window behind everything, on every OS and in every recording: the design's ground, <c>--dn-ground</c> (#080d14)
+    /// in components.css, which the page's own shell also draws.
+    /// </summary>
+    internal static readonly SKColor Ground = new(0x08, 0x0d, 0x14);
+
     private const int SpriteSize = 8;
     private const int NexusCount = 2400;
     private const int MaxFilaments = 8000;
