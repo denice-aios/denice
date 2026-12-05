@@ -4,6 +4,7 @@ using Denice.Abstractions.Contracts;
 using Denice.CrossPlatform.Linux.Browser;
 using Denice.CrossPlatform.Linux.Desktop;
 using Denice.Desktop.Browser;
+using Denice.TestHelpers;
 using FluentAssertions;
 using SkiaSharp;
 using Xilium.CefGlue;
@@ -16,23 +17,11 @@ namespace Denice.CrossPlatform.Tests;
 /// that completes the borrowed read on every path (drain, abandon on a failed flush, then release the texture and image).
 /// Not hardware tests.
 /// </summary>
-public sealed class LinuxSharedFrameTests : IDisposable
+public sealed class LinuxSharedFrameTests
 {
     private const int Width = 64;
     private const int Height = 32;
     private readonly FakeEglGraphics _egl = new();
-    private readonly LinuxGpuContext _graphics;
-
-    public LinuxSharedFrameTests()
-    {
-        _graphics = _egl.Open();
-    }
-
-    public void Dispose()
-    {
-        _graphics.Dispose();
-        _egl.Dispose();
-    }
 
     [Theory]
     [InlineData("EGL_KHR_image_base")]
@@ -40,7 +29,8 @@ public sealed class LinuxSharedFrameTests : IDisposable
     [InlineData("EGL_EXT_image_dma_buf_import_modifiers")]
     public void EachRequiredEglExtensionMustBePresent(string missing)
     {
-        _egl.Extensions = string.Join(' ', _graphics.Extensions.Split(' ').Where(name => !string.Equals(name, missing, StringComparison.Ordinal)));
+        using TestLayer t = _egl.Begin();
+        _egl.Extensions = string.Join(' ', _egl.Extensions.Split(' ').Where(name => !string.Equals(name, missing, StringComparison.Ordinal)));
         using LinuxGpuContext graphics = _egl.Open();
 
         Action create = () => LinuxSharedFrame.Create(graphics);
@@ -52,9 +42,11 @@ public sealed class LinuxSharedFrameTests : IDisposable
     [Fact]
     public void TheGlesImageExtensionMustBePresent()
     {
+        using TestLayer t = _egl.Begin();
+        using LinuxGpuContext graphics = _egl.Open();
         _egl.GlExtensions.Remove("GL_OES_EGL_image");
 
-        Action create = () => LinuxSharedFrame.Create(_graphics);
+        Action create = () => LinuxSharedFrame.Create(graphics);
 
         create.Should().Throw<NotSupportedException>().WithMessage("*GL_OES_EGL_image*");
     }
@@ -62,7 +54,9 @@ public sealed class LinuxSharedFrameTests : IDisposable
     [Fact]
     public void ACopyDrawsTheImportedImageAndCompletesTheBorrowedReadBeforeReleasingIt()
     {
-        using LinuxSharedFrame frame = LinuxSharedFrame.Create(_graphics);
+        using TestLayer t = _egl.Begin();
+        using LinuxGpuContext graphics = _egl.Open();
+        using LinuxSharedFrame frame = LinuxSharedFrame.Create(graphics);
         _egl.Calls.Clear();
 
         Copy(frame);
@@ -91,7 +85,9 @@ public sealed class LinuxSharedFrameTests : IDisposable
     [Fact]
     public void TheOwnedSurfaceIsReusedAtTheSameSize()
     {
-        using LinuxSharedFrame frame = LinuxSharedFrame.Create(_graphics);
+        using TestLayer t = _egl.Begin();
+        using LinuxGpuContext graphics = _egl.Open();
+        using LinuxSharedFrame frame = LinuxSharedFrame.Create(graphics);
         Copy(frame);
         _egl.Calls.Clear();
 
@@ -103,7 +99,9 @@ public sealed class LinuxSharedFrameTests : IDisposable
     [Fact]
     public void AnImageEglRejectsFailsBeforeAnyTexture()
     {
-        using LinuxSharedFrame frame = LinuxSharedFrame.Create(_graphics);
+        using TestLayer t = _egl.Begin();
+        using LinuxGpuContext graphics = _egl.Open();
+        using LinuxSharedFrame frame = LinuxSharedFrame.Create(graphics);
         _egl.Image = 0;
         _egl.Calls.Clear();
 
@@ -117,7 +115,9 @@ public sealed class LinuxSharedFrameTests : IDisposable
     [Fact]
     public void ATextureGlesCannotSampleIsDeletedWithItsImageAndNothingIsDrained()
     {
-        using LinuxSharedFrame frame = LinuxSharedFrame.Create(_graphics);
+        using TestLayer t = _egl.Begin();
+        using LinuxGpuContext graphics = _egl.Open();
+        using LinuxSharedFrame frame = LinuxSharedFrame.Create(graphics);
         _egl.Calls.Clear();
         _egl.QueueGlErrors(0x0500);
 
@@ -132,7 +132,9 @@ public sealed class LinuxSharedFrameTests : IDisposable
     [Fact]
     public void AnImageSkiaCannotWrapIsReleasedWithoutDraining()
     {
-        using LinuxSharedFrame frame = LinuxSharedFrame.Create(_graphics);
+        using TestLayer t = _egl.Begin();
+        using LinuxGpuContext graphics = _egl.Open();
+        using LinuxSharedFrame frame = LinuxSharedFrame.Create(graphics);
         _egl.Failing.Add("WrapTexture");
         _egl.Calls.Clear();
 
@@ -146,7 +148,9 @@ public sealed class LinuxSharedFrameTests : IDisposable
     [Fact]
     public void AFailedDrainAbandonsSkiaThenFinishesAndReleasesWithoutResettingTheAbandonedContext()
     {
-        using LinuxSharedFrame frame = LinuxSharedFrame.Create(_graphics);
+        using TestLayer t = _egl.Begin();
+        using LinuxGpuContext graphics = _egl.Open();
+        using LinuxSharedFrame frame = LinuxSharedFrame.Create(graphics);
         _egl.Calls.Clear();
 
         // The copy's own flush fails; the drain's flush fails again and abandons the context.
@@ -162,7 +166,9 @@ public sealed class LinuxSharedFrameTests : IDisposable
     [Fact]
     public void AFailedDrainAfterASuccessfulCopyAlsoAbandonsAndReleases()
     {
-        using LinuxSharedFrame frame = LinuxSharedFrame.Create(_graphics);
+        using TestLayer t = _egl.Begin();
+        using LinuxGpuContext graphics = _egl.Open();
+        using LinuxSharedFrame frame = LinuxSharedFrame.Create(graphics);
         _egl.Calls.Clear();
         _egl.FlushAndWaitFailsAfter = 1;
 

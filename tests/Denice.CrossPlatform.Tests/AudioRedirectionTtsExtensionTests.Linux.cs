@@ -2,6 +2,7 @@
 
 using System.Text.Json.Nodes;
 using Denice.Abstractions.Contracts;
+using Denice.Composition;
 using Denice.CrossPlatform.Linux.Browser;
 using Denice.Desktop.Audio;
 using Denice.Desktop.Browser;
@@ -40,7 +41,6 @@ public sealed class AudioRedirectionTtsExtensionTests
     private static readonly TimeSpan ConnectLimit = TimeSpan.FromSeconds(20);
     private static readonly TimeSpan StepLimit = TimeSpan.FromSeconds(15);
 
-    private readonly IBrowserAudioRedirection _redirection = LinuxBrowserAudioRedirection.Create();
     private readonly ITestOutputHelper _output;
     private readonly List<string> _progress = [];
     private readonly Observed _observed = new();
@@ -48,43 +48,43 @@ public sealed class AudioRedirectionTtsExtensionTests
 
     /// <summary>Initializes a new instance of the <see cref="AudioRedirectionTtsExtensionTests"/> class.</summary>
     /// <param name="output">The evidence log.</param>
-    public AudioRedirectionTtsExtensionTests(ITestOutputHelper output)
-    {
-        _output = output;
-
-        // The redirection reports its calls to the proof log from the browser's creation on.
-        AudioProofLog.Install();
-    }
+    public AudioRedirectionTtsExtensionTests(ITestOutputHelper output) => _output = output;
 
     [Fact]
     [Trait("Category", "AudioRedirectionTtsExtension")]
     public void ExtensionTtsEngineSpeaksThroughTheMixerOverTheApplicationServerAndReconnectsAfterARestart()
     {
-        ISystemServices services = SystemServicesBuilder.Real().Build();
-        TimeProvider clock = services.Clock;
-        string directory = services.Environment.GetEnvironmentVariable("DENICE_AUDIO_PROOF_OUT") ?? Path.Combine(services.Environment.GetBaseDirectory(), "audio-proof");
-        bool server = !string.Equals(services.Environment.GetEnvironmentVariable("DENICE_AUDIO_SERVER"), "none", StringComparison.Ordinal);
-        services.FileSystem.GetDirectoryWriter().CreateDirectory(directory);
+        using TestLayer t = TestLookup.Begin(Unfaked.Production);
+        TimeProvider clock = ServiceLookup.Get<TimeProvider>();
+        string directory = ServiceLookup.Get<IEnvironment>().GetEnvironmentVariable("DENICE_AUDIO_PROOF_OUT") ?? Path.Combine(ServiceLookup.Get<IEnvironment>().GetBaseDirectory(), "audio-proof");
+        bool server = !string.Equals(ServiceLookup.Get<IEnvironment>().GetEnvironmentVariable("DENICE_AUDIO_SERVER"), "none", StringComparison.Ordinal);
+        ServiceLookup.Get<IDirectoryWriter>().CreateDirectory(directory);
         using var engine = new StubSpeechEngine();
         var observer = new RecordingSpeechObserver();
-        using ITimer watchdog = clock.CreateTimer(_ => Abandon(services, directory, observer, engine, server), null, Watchdog, Timeout.InfiniteTimeSpan);
+        using ITimer watchdog = clock.CreateTimer(_ => Abandon(directory, observer, engine, server), null, Watchdog, Timeout.InfiniteTimeSpan);
 
         // The product's output selection: DENICE's libpulse stream when a PulseAudio-compatible server answers, else ALSA.
-        using BrowserMixer audio = LinuxBrowserAudioMixer.Create();
+        // The run's layer: the redirected browser, and the production page speech over the test-only stub engine with the
+        // recording observer.
+        AudioRedirectionProofTests.UseRedirectedBrowser(t, redirected: true);
+        t.Use<ISpeechEngine>(engine);
+        t.Use<ISpeechBridgeObserver>(observer);
+        t.Shared<IPageSpeech>(_ => new PageSpeech());
+        BrowserMixer audio = ServiceLookup.Get<BrowserMixer>();
         var application = RestartingApplication.Create(clock);
-        var speech = new PageSpeech(engine, audio.Core, services.FileSystem, services.Random, services.Environment.GetBaseDirectory(), observer);
+        IPageSpeech speech = ServiceLookup.Get<IPageSpeech>();
         AudioProofDriver.Evidence? evidence = null;
         string? failure = null;
         JsonObject? report;
         try
         {
-            evidence = Execute(services, directory, audio, speech, application, observer);
+            evidence = Execute(directory, audio, speech, application, observer);
         }
         catch (Exception error)
         {
             // Recorded for the verdict file, then the test fails with the run's own exception.
             failure = error.ToString();
-            Stage(services, directory, "run failed: " + error.Message);
+            Stage(directory, "run failed: " + error.Message);
             throw;
         }
         finally
@@ -94,7 +94,7 @@ public sealed class AudioRedirectionTtsExtensionTests
             application.Session.RequestStop();
             audio.Dispose();
             _ = watchdog.Change(Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
-            report = WriteVerdicts(services, directory, observer, engine, server, audio, evidence, failure);
+            report = WriteVerdicts(directory, observer, engine, server, evidence, failure);
         }
 
         if (report is null)
@@ -102,7 +102,7 @@ public sealed class AudioRedirectionTtsExtensionTests
             return;
         }
 
-        Assert.Null(audio.Core.Failure);
+        Assert.Null(ServiceLookup.Get<MixerCore>().Failure);
         Assert.True((bool)report["accept"]!, report["verdicts"]!.ToJsonString() + " " + report["reasons"]!.ToJsonString());
     }
 
@@ -133,14 +133,14 @@ public sealed class AudioRedirectionTtsExtensionTests
     private static bool ConnectedTo(RecordingSpeechObserver observer, string? origin) =>
         observer.Journal().Any(entry => string.Equals(entry?["body"]?["kind"]?.ToString(), "connected", StringComparison.Ordinal) && string.Equals(entry?["body"]?["details"]?["origin"]?.ToString(), origin, StringComparison.Ordinal));
 
-    private JsonObject Facts(ISystemServices services, string? output, AudioProofDriver.Evidence? evidence, MixerCore core, StubSpeechEngine engine) => new()
+    private JsonObject Facts(string? output, AudioProofDriver.Evidence? evidence, MixerCore core, StubSpeechEngine engine) => new()
     {
-        ["server"] = services.Environment.GetEnvironmentVariable("DENICE_AUDIO_SERVER"),
+        ["server"] = ServiceLookup.Get<IEnvironment>().GetEnvironmentVariable("DENICE_AUDIO_SERVER"),
         ["output"] = output,
         ["bridge"] = "production PageSpeech/SpeechBridge attached to the real application server, with the test-only stub engine",
-        ["extensionDirectory"] = Path.Combine(services.Environment.GetBaseDirectory(), SpeechExtension.DirectoryName),
+        ["extensionDirectory"] = Path.Combine(ServiceLookup.Get<IEnvironment>().GetBaseDirectory(), SpeechExtension.DirectoryName),
         ["extensionId"] = SpeechExtension.Id,
-        ["switches"] = new JsonArray($"--load-extension={Path.Combine(services.Environment.GetBaseDirectory(), SpeechExtension.DirectoryName)}", "--disable-features=DisableLoadExtensionCommandLineSwitch", "(no --enable-speech-dispatcher)"),
+        ["switches"] = new JsonArray($"--load-extension={Path.Combine(ServiceLookup.Get<IEnvironment>().GetBaseDirectory(), SpeechExtension.DirectoryName)}", "--disable-features=DisableLoadExtensionCommandLineSwitch", "(no --enable-speech-dispatcher)"),
         ["engineDisposed"] = engine.Disposed,
         ["ready"] = evidence?.Results.GetValueOrDefault("ready"),
         ["closed"] = evidence?.Results.GetValueOrDefault("closed"),
@@ -150,12 +150,12 @@ public sealed class AudioRedirectionTtsExtensionTests
         ["speechFramesMixed"] = core.SpeechFramesMixed,
         ["sinkErrors"] = evidence is null ? null : new JsonArray([.. evidence.Log.Errors.Select(error => JsonValue.Create(error))]),
         ["redirectedPlaybackConnects"] = AudioProofLog.Shared.Counter("redirected playback connects"),
-        ["redirectedStreamsOpenAfterShutdown"] = _redirection.OpenStreams,
+        ["redirectedStreamsOpenAfterShutdown"] = ServiceLookup.Get<IBrowserAudioRedirection>().OpenStreams,
         ["counters"] = AudioProofLog.Shared.CounterReport,
         ["pageResult"] = Page(evidence),
     };
 
-    private JsonObject? WriteVerdicts(ISystemServices services, string directory, RecordingSpeechObserver observer, StubSpeechEngine engine, bool server, BrowserMixer audio, AudioProofDriver.Evidence? evidence, string? failure)
+    private JsonObject? WriteVerdicts(string directory, RecordingSpeechObserver observer, StubSpeechEngine engine, bool server, AudioProofDriver.Evidence? evidence, string? failure)
     {
         // Written once, on every path: the watchdog may have written it already.
         if (Interlocked.Exchange(ref _written, 1) != 0)
@@ -165,8 +165,8 @@ public sealed class AudioRedirectionTtsExtensionTests
 
         TtsConnectionVerdicts.Connection connection = Connection(observer);
         TtsExtensionVerdicts.Run run = evidence is null ? TtsExtensionEvidence.Incomplete(observer, engine, failure ?? "the run ended without evidence", PlaybackConnects(server), Texts, connection) : Complete(evidence, observer, engine, server, connection);
-        JsonObject report = TtsExtensionEvidence.Write(services, directory, run, Facts(services, audio.OutputName, evidence, audio.Core, engine));
-        Stage(services, directory, "verdicts: " + report["verdicts"]!.ToJsonString());
+        JsonObject report = TtsExtensionEvidence.Write(directory, run, Facts(AudioRedirectionProofTests.MixerOutputNote(), evidence, ServiceLookup.Get<MixerCore>(), engine));
+        Stage(directory, "verdicts: " + report["verdicts"]!.ToJsonString());
         return report;
     }
 
@@ -182,25 +182,25 @@ public sealed class AudioRedirectionTtsExtensionTests
         Storage = _observed.Storage,
     };
 
-    private AudioProofDriver.Evidence Execute(ISystemServices services, string directory, BrowserMixer audio, PageSpeech speech, RestartingApplication application, RecordingSpeechObserver observer)
+    private AudioProofDriver.Evidence Execute(string directory, BrowserMixer audio, IPageSpeech speech, RestartingApplication application, RecordingSpeechObserver observer)
     {
-        TimeProvider clock = services.Clock;
+        TimeProvider clock = ServiceLookup.Get<TimeProvider>();
         audio.Start(clock);
-        Stage(services, directory, "mixer output started: " + audio.OutputName);
+        Stage(directory, "mixer output started: " + AudioRedirectionProofTests.MixerOutputNote());
         application.Session.Start();
         Uri first = RestartingApplicationTests.ReadyAsync(application.Session, clock, null).GetAwaiter().GetResult();
         _observed.FirstOrigin = Origin(first);
-        Stage(services, directory, "application server ready at " + first);
+        Stage(directory, "application server ready at " + first);
 
         // As the Linux desktop does: page speech is attached after the mixer starts and before the browser starts.
         speech.Start(application.Session, clock);
         if (speech.ExtensionDirectory is null)
         {
-            throw new InvalidOperationException("page speech did not attach: " + audio.Core.Failure);
+            throw new InvalidOperationException("page speech did not attach: " + ServiceLookup.Get<MixerCore>().Failure);
         }
 
-        IPlatformBrowser browser = LinuxChromiumHost.CreateBrowser(new ProofChromiumHost(LinuxChromiumHost.CreateHost(), speech), audio, speech, _redirection);
-        return AudioProofDriver.Drive(services, browser, audio.Core, Path.Combine(directory, "cache"), first, text => Stage(services, directory, text), null, driving => Steps(driving, application, observer));
+        IPlatformBrowser browser = ServiceLookup.Get<IPlatformBrowser>();
+        return AudioProofDriver.Drive(browser, ServiceLookup.Get<MixerCore>(), Path.Combine(directory, "cache"), first, text => Stage(directory, text), null, driving => Steps(driving, application, observer));
     }
 
     private void Steps(AudioProofDriver.Driving driving, RestartingApplication application, RecordingSpeechObserver observer)
@@ -269,7 +269,7 @@ public sealed class AudioRedirectionTtsExtensionTests
         }
     }
 
-    private void Abandon(ISystemServices services, string directory, RecordingSpeechObserver observer, StubSpeechEngine engine, bool server)
+    private void Abandon(string directory, RecordingSpeechObserver observer, StubSpeechEngine engine, bool server)
     {
         // Watchdog thread: the run is stuck (CEF or a step did not return). Write what the bridge saw, then end the host.
         if (Interlocked.Exchange(ref _written, 1) != 0)
@@ -284,12 +284,12 @@ public sealed class AudioRedirectionTtsExtensionTests
         }
 
         string failure = $"watchdog: the run did not finish within {Watchdog.TotalSeconds:F0} s; last stage: {last}";
-        var facts = new JsonObject { ["server"] = services.Environment.GetEnvironmentVariable("DENICE_AUDIO_SERVER"), ["extensionId"] = SpeechExtension.Id, ["counters"] = AudioProofLog.Shared.CounterReport };
-        _ = TtsExtensionEvidence.Write(services, directory, TtsExtensionEvidence.Incomplete(observer, engine, failure, PlaybackConnects(server), Texts, Connection(observer)), facts);
-        services.Environment.FailFast(failure);
+        var facts = new JsonObject { ["server"] = ServiceLookup.Get<IEnvironment>().GetEnvironmentVariable("DENICE_AUDIO_SERVER"), ["extensionId"] = SpeechExtension.Id, ["counters"] = AudioProofLog.Shared.CounterReport };
+        _ = TtsExtensionEvidence.Write(directory, TtsExtensionEvidence.Incomplete(observer, engine, failure, PlaybackConnects(server), Texts, Connection(observer)), facts);
+        ServiceLookup.Get<IEnvironment>().FailFast(failure);
     }
 
-    private void Stage(ISystemServices services, string directory, string text)
+    private void Stage(string directory, string text)
     {
         // Kept on disk at every stage, so a run that ends the test host still shows how far it got.
         _output.WriteLine(text);
@@ -300,7 +300,7 @@ public sealed class AudioRedirectionTtsExtensionTests
             log = string.Join('\n', _progress);
         }
 
-        services.FileSystem.GetFileWriter().WriteAllText(Path.Combine(directory, "tts-progress.log"), log + "\n\n" + AudioProofLog.Shared.Events);
+        ServiceLookup.Get<IFileWriter>().WriteAllText(Path.Combine(directory, "tts-progress.log"), log + "\n\n" + AudioProofLog.Shared.Events);
     }
 
     /// <summary>What the run observed about the extension's connection, filled in as the steps go.</summary>

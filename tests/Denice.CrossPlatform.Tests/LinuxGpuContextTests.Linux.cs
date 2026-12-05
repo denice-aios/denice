@@ -2,6 +2,7 @@
 
 using Denice.CrossPlatform.Linux.Desktop;
 using Denice.CrossPlatform.Linux.Hardware.Desktop;
+using Denice.TestHelpers;
 using FluentAssertions;
 using SkiaSharp;
 using Xunit;
@@ -11,17 +12,16 @@ namespace Denice.CrossPlatform.Tests;
 /// <summary>
 /// The Linux GPU context's own logic against a GPU with no hardware: the start-up order, the software-renderer refusal,
 /// extension parsing, EGL error reporting, Skia creation failures and the teardown order. Not hardware tests: they run on
-/// every Linux leg.
+/// every Linux leg. Each test runs on its own layer (<see cref="FakeEglGraphics.Begin"/>).
 /// </summary>
-public sealed class LinuxGpuContextTests : IDisposable
+public sealed class LinuxGpuContextTests
 {
     private readonly FakeEglGraphics _egl = new();
-
-    public void Dispose() => _egl.Dispose();
 
     [Fact]
     public void StartUpBindsGlesAfterInitializingAndCreatesTheWindowWithTheConfigurationsVisual()
     {
+        using TestLayer t = _egl.Begin();
         using LinuxGpuContext graphics = _egl.Open();
 
         _egl.Calls.Should().Equal(
@@ -33,14 +33,14 @@ public sealed class LinuxGpuContextTests : IDisposable
             "ChooseConfig",
             "ReadVisual",
             "CreateContext",
-            "CreateWindowSurface:66",
+            "CreateWindowSurface:" + FakeLinuxWindow.Drawable,
             "MakeCurrent",
             "ReadRenderer",
             "CreateSkia");
-        _egl.Window!.Visual.Should().Be(0x21);
+        _egl.Window.Visual.Should().Be(0x21);
         graphics.Renderer.Should().Be("Tesla T4/PCIe/SSE2");
         graphics.Extensions.Should().Be(_egl.Extensions);
-        graphics.EglClientVersion.Should().Be("1.5 fake");
+        LinuxGpuContext.EglClientVersion.Should().Be("1.5 fake");
     }
 
     [Theory]
@@ -52,14 +52,16 @@ public sealed class LinuxGpuContextTests : IDisposable
     [InlineData("   ")]
     public void ASoftwareOrUnidentifiedRendererIsRefusedAndEverythingIsReleased(string renderer)
     {
+        using TestLayer t = _egl.Begin();
         _egl.Renderer = renderer;
 
         Action open = () => _egl.Open();
 
         open.Should().Throw<NotSupportedException>().WithMessage("The EGL display supplied no identifiable hardware renderer: " + renderer);
         _egl.Calls.Should().NotContain("CreateSkia");
-        _egl.Calls.Should().ContainInOrder("Dispose", "ReleaseCurrent", "DestroySurface", "DestroyContext", "Terminate");
-        _egl.Window!.Disposed.Should().BeTrue();
+        _egl.Calls.Should().ContainInOrder("ReleaseSkia", "ReleaseCurrent", "DestroySurface", "DestroyContext", "Terminate");
+        _egl.Window.Disposed.Should().BeTrue();
+        _egl.Window.Closed.Should().BeTrue();
     }
 
     [Fact]
@@ -77,6 +79,7 @@ public sealed class LinuxGpuContextTests : IDisposable
     [InlineData("MakeCurrent", "make the GLES context current")]
     public void AFailedEglStepNamesTheOperationAndTheEglError(string step, string operation)
     {
+        using TestLayer t = _egl.Begin();
         _egl.Failing.Add(step);
         _egl.Error = 0x3003;
 
@@ -88,12 +91,13 @@ public sealed class LinuxGpuContextTests : IDisposable
     [Fact]
     public void NoMatchingConfigurationIsItsOwnFailure()
     {
+        using TestLayer t = _egl.Begin();
         _egl.ConfigCount = 0;
 
         Action open = () => _egl.Open();
 
         open.Should().Throw<InvalidOperationException>().WithMessage("EGL could not find an RGBA8 GLES3 configuration; error 0x3009.");
-        _egl.Window.Should().BeNull();
+        _egl.Window.Visual.Should().BeNull("no window is created without a configuration");
     }
 
     [Theory]
@@ -101,6 +105,7 @@ public sealed class LinuxGpuContextTests : IDisposable
     [InlineData((int)SkiaCreation.NoContext, "Skia could not create the Linux GPU context.")]
     public void ASkiaThatCannotBeCreatedFailsWithItsReason(int creation, string message)
     {
+        using TestLayer t = _egl.Begin();
         _egl.Skia = (SkiaCreation)creation;
 
         Action open = () => _egl.Open();
@@ -111,6 +116,7 @@ public sealed class LinuxGpuContextTests : IDisposable
     [Fact]
     public void ADisplayThatNeverOpenedIsNotTornDown()
     {
+        using TestLayer t = _egl.Begin();
         _egl.Failing.Add("OpenDisplay");
 
         Action open = () => _egl.Open();
@@ -123,6 +129,7 @@ public sealed class LinuxGpuContextTests : IDisposable
     [Fact]
     public void TeardownDestroysOnlyWhatWasCreated()
     {
+        using TestLayer t = _egl.Begin();
         _egl.Failing.Add("CreateWindowSurface");
 
         Action open = () => _egl.Open();
@@ -135,6 +142,7 @@ public sealed class LinuxGpuContextTests : IDisposable
     [Fact]
     public void AFailedTeardownStepIsReportedAsCleanupFailure()
     {
+        using TestLayer t = _egl.Begin();
         LinuxGpuContext graphics = _egl.Open();
         _egl.Failing.Add("DestroyContext");
 
@@ -143,12 +151,13 @@ public sealed class LinuxGpuContextTests : IDisposable
 
         graphics.CleanupFailed.Should().BeTrue();
         _egl.Calls.Count(call => string.Equals(call, "Terminate", StringComparison.Ordinal)).Should().Be(1);
-        _egl.Disposed.Should().BeTrue();
+        _egl.SkiaReleased.Should().BeTrue();
     }
 
     [Fact]
     public void ACleanTeardownReportsNoFailure()
     {
+        using TestLayer t = _egl.Begin();
         LinuxGpuContext graphics = _egl.Open();
 
         graphics.Dispose();
@@ -171,6 +180,7 @@ public sealed class LinuxGpuContextTests : IDisposable
     [Fact]
     public void AMissingEglExtensionIsNotSupported()
     {
+        using TestLayer t = _egl.Begin();
         using LinuxGpuContext graphics = _egl.Open();
 
         Action require = () => graphics.RequireExtension("EGL_KHR_gl_texture_2D_image");
@@ -182,6 +192,7 @@ public sealed class LinuxGpuContextTests : IDisposable
     [Fact]
     public void GlExtensionsAreReadFromTheContextAndMatchedExactly()
     {
+        using TestLayer t = _egl.Begin();
         using LinuxGpuContext graphics = _egl.Open();
 
         graphics.RequireGlExtension("GL_OES_EGL_image");
@@ -193,6 +204,7 @@ public sealed class LinuxGpuContextTests : IDisposable
     [Fact]
     public void PresentingSubmitsSkiaWorkThenSwapsAndReportsAFailedSwap()
     {
+        using TestLayer t = _egl.Begin();
         using LinuxGpuContext graphics = _egl.Open();
         _egl.Calls.Clear();
 
@@ -207,6 +219,7 @@ public sealed class LinuxGpuContextTests : IDisposable
     [Fact]
     public void TheWindowTargetNeedsAVisibleAreaAndAWrappableFramebuffer()
     {
+        using TestLayer t = _egl.Begin();
         using LinuxGpuContext graphics = _egl.Open();
         using (SKSurface target = graphics.CreateWindowTarget())
         {
@@ -217,7 +230,8 @@ public sealed class LinuxGpuContextTests : IDisposable
         Action unwrappable = () => graphics.CreateWindowTarget();
         unwrappable.Should().Throw<InvalidOperationException>().WithMessage("Skia could not wrap the EGL window framebuffer.");
 
-        _egl.Window!.Size = new SKSizeI(0, 48);
+        _egl.Window.Resize(0, 48);
+        graphics.Window.Pump(ScriptedDesktopBrowser.Create(new DesktopBrowserScript()));
         Action hidden = () => graphics.CreateWindowTarget();
         hidden.Should().Throw<InvalidOperationException>().WithMessage("The X11 drawable has no visible area.");
     }

@@ -100,7 +100,7 @@ internal sealed class FakeCudaDriver : ICudaDriver
     }
 
     /// <inheritdoc />
-    public nint WrapFrame(ICudaFrame frame, nint videoInfo)
+    public nint WrapFrame(CudaFrame frame, nint videoInfo)
     {
         Calls.Add(nameof(WrapFrame));
         frame.BeginNativeOwnership();

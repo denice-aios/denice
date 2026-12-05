@@ -2,6 +2,7 @@
 
 using Denice.CrossPlatform.Linux.Desktop;
 using Denice.CrossPlatform.Linux.Recording;
+using Denice.TestHelpers;
 using FluentAssertions;
 using Xunit;
 
@@ -11,30 +12,19 @@ namespace Denice.CrossPlatform.Tests;
 /// The recorder's CUDA context logic against a driver with no GPU: device matching, the context stack, transfer cleanup,
 /// device-frame ownership states, the outstanding-frame count and the teardown guards. Not hardware tests.
 /// </summary>
-public sealed class LinuxCudaContextTests : IDisposable
+public sealed class LinuxCudaContextTests
 {
     private readonly FakeEglGraphics _egl = new();
     private readonly FakeCudaDriver _driver = new();
-    private readonly LinuxGpuContext _graphics;
-    private readonly LinuxOwnedTexture _texture;
-
-    public LinuxCudaContextTests()
-    {
-        _graphics = _egl.Open();
-        _texture = LinuxOwnedTexture.Create(_graphics, 16, 8);
-    }
-
-    public void Dispose()
-    {
-        _texture.Dispose();
-        _graphics.Dispose();
-        _egl.Dispose();
-    }
 
     [Fact]
     public void TheContextIsCreatedOnTheDeviceOfTheCurrentGlContext()
     {
-        using LinuxCudaContext cuda = LinuxCudaContext.Create(_graphics, _driver);
+        using TestLayer t = _egl.Begin();
+        using LinuxGpuContext graphics = _egl.Open();
+        t.Use<ICudaDriver>(_driver);
+        using var texture = LinuxOwnedTexture.Create(graphics, 16, 8);
+        using LinuxCudaContext cuda = LinuxCudaContext.Create(graphics);
 
         cuda.Context.Should().Be(FakeCudaDriver.ContextObject);
         _driver.Calls.Should().Equal("Initialize", "GetGlDevices", "LoadGstCuda", "NewContext");
@@ -44,9 +34,13 @@ public sealed class LinuxCudaContextTests : IDisposable
     [Fact]
     public void ADriverFailureNamesTheOperationAndItsStatus()
     {
+        using TestLayer t = _egl.Begin();
+        using LinuxGpuContext graphics = _egl.Open();
+        t.Use<ICudaDriver>(_driver);
+        using var texture = LinuxOwnedTexture.Create(graphics, 16, 8);
         _driver.Statuses["Initialize"] = 100;
 
-        Action create = () => LinuxCudaContext.Create(_graphics, _driver);
+        Action create = () => LinuxCudaContext.Create(graphics);
 
         create.Should().Throw<InvalidOperationException>().WithMessage("CUDA could not initialize the CUDA driver; driver status 100.");
     }
@@ -56,9 +50,13 @@ public sealed class LinuxCudaContextTests : IDisposable
     [InlineData(2u)]
     public void RecordingNeedsExactlyOneDeviceMatchingTheCompositor(uint devices)
     {
+        using TestLayer t = _egl.Begin();
+        using LinuxGpuContext graphics = _egl.Open();
+        t.Use<ICudaDriver>(_driver);
+        using var texture = LinuxOwnedTexture.Create(graphics, 16, 8);
         _driver.DeviceCount = devices;
 
-        Action create = () => LinuxCudaContext.Create(_graphics, _driver);
+        Action create = () => LinuxCudaContext.Create(graphics);
 
         create.Should().Throw<NotSupportedException>().WithMessage("CUDA recording requires one device matching the compositor GL context.");
     }
@@ -66,29 +64,37 @@ public sealed class LinuxCudaContextTests : IDisposable
     [Fact]
     public void ADriverWithoutGstreamersApiOrAContextIsNotSupported()
     {
+        using TestLayer t = _egl.Begin();
+        using LinuxGpuContext graphics = _egl.Open();
+        t.Use<ICudaDriver>(_driver);
+        using var texture = LinuxOwnedTexture.Create(graphics, 16, 8);
         _driver.GstCudaLoads = false;
-        Action noBinding = () => LinuxCudaContext.Create(_graphics, _driver);
+        Action noBinding = () => LinuxCudaContext.Create(graphics);
         noBinding.Should().Throw<NotSupportedException>().WithMessage("The host CUDA driver does not provide GStreamer's required API.");
 
         _driver.GstCudaLoads = true;
         _driver.NewContextResult = 0;
-        Action noContext = () => LinuxCudaContext.Create(_graphics, _driver);
+        Action noContext = () => LinuxCudaContext.Create(graphics);
         noContext.Should().Throw<NotSupportedException>().WithMessage("GStreamer could not create the compositor's CUDA context.");
     }
 
     [Fact]
     public void ACopyOwnsOneDeviceFrameAndReleasesTheTextureAndTheContextStack()
     {
-        using LinuxCudaContext cuda = LinuxCudaContext.Create(_graphics, _driver);
+        using TestLayer t = _egl.Begin();
+        using LinuxGpuContext graphics = _egl.Open();
+        t.Use<ICudaDriver>(_driver);
+        using var texture = LinuxOwnedTexture.Create(graphics, 16, 8);
+        using LinuxCudaContext cuda = LinuxCudaContext.Create(graphics);
         _driver.Calls.Clear();
 
-        LinuxCudaContext.DeviceFrame frame = cuda.CopyTexture(_texture);
+        LinuxCudaContext.DeviceFrame frame = cuda.CopyTexture(texture);
 
         _driver.Calls.Should().Equal("Push", "RegisterImage", "Map", "MappedArray", "Allocate", "CopyArrayToDevice", "Synchronize", "Unmap", "Unregister", "Pop");
         cuda.OutstandingFrames.Should().Be(1);
         (frame.Width, frame.Height, frame.Context).Should().Be((16, 8, FakeCudaDriver.ContextObject));
         _driver.Live.Should().Equal(frame.Pointer);
-        _texture.IsRetained.Should().BeFalse("the texture lease ends once the copy completed");
+        texture.IsRetained.Should().BeFalse("the texture lease ends once the copy completed");
         _driver.StackDepth.Should().Be(0);
 
         frame.Dispose();
@@ -100,45 +106,57 @@ public sealed class LinuxCudaContextTests : IDisposable
     [Fact]
     public void AFailedCopyCleansUpItsTransferAndTheNextFrameCopies()
     {
-        using LinuxCudaContext cuda = LinuxCudaContext.Create(_graphics, _driver);
+        using TestLayer t = _egl.Begin();
+        using LinuxGpuContext graphics = _egl.Open();
+        t.Use<ICudaDriver>(_driver);
+        using var texture = LinuxOwnedTexture.Create(graphics, 16, 8);
+        using LinuxCudaContext cuda = LinuxCudaContext.Create(graphics);
         _driver.Statuses["CopyArrayToDevice"] = 1;
 
-        Action copy = () => cuda.CopyTexture(_texture);
+        Action copy = () => cuda.CopyTexture(texture);
 
         copy.Should().Throw<InvalidOperationException>().WithMessage("CUDA could not copy the texture into CUDA storage; driver status 1.");
         _driver.Live.Should().BeEmpty("the incomplete allocation is freed");
-        _texture.IsRetained.Should().BeFalse();
+        texture.IsRetained.Should().BeFalse();
         cuda.OutstandingFrames.Should().Be(0);
         _driver.Statuses.Clear();
-        using LinuxCudaContext.DeviceFrame next = cuda.CopyTexture(_texture);
+        using LinuxCudaContext.DeviceFrame next = cuda.CopyTexture(texture);
         cuda.OutstandingFrames.Should().Be(1);
     }
 
     [Fact]
     public void ATransferWhoseCleanupFailsStaysPendingAndBlocksFurtherFrames()
     {
-        LinuxCudaContext cuda = LinuxCudaContext.Create(_graphics, _driver);
+        using TestLayer t = _egl.Begin();
+        using LinuxGpuContext graphics = _egl.Open();
+        t.Use<ICudaDriver>(_driver);
+        using var texture = LinuxOwnedTexture.Create(graphics, 16, 8);
+        LinuxCudaContext cuda = LinuxCudaContext.Create(graphics);
         _driver.Statuses["Allocate"] = 2;
         _driver.Statuses["Unmap"] = 3;
 
-        Action copy = () => cuda.CopyTexture(_texture);
+        Action copy = () => cuda.CopyTexture(texture);
 
         copy.Should().Throw<InvalidOperationException>().WithMessage("CUDA could not unmap the composition texture; driver status 3.");
-        _texture.IsRetained.Should().BeTrue("a transfer that could not unmap keeps its texture");
+        texture.IsRetained.Should().BeTrue("a transfer that could not unmap keeps its texture");
         _driver.Statuses.Clear();
-        Action next = () => cuda.CopyTexture(_texture);
+        Action next = () => cuda.CopyTexture(texture);
         next.Should().Throw<InvalidOperationException>().WithMessage("A prior CUDA transfer requires cleanup before another frame.");
 
         cuda.Dispose();
-        _texture.IsRetained.Should().BeFalse("teardown drains the pending transfer");
+        texture.IsRetained.Should().BeFalse("teardown drains the pending transfer");
         _driver.ContextsReleased.Should().Be(1);
     }
 
     [Fact]
     public void ADeviceFrameIsFreedOnlyOnceItsOwnerAndEveryNativeReferenceHaveReleasedIt()
     {
-        using LinuxCudaContext cuda = LinuxCudaContext.Create(_graphics, _driver);
-        LinuxCudaContext.DeviceFrame frame = cuda.CopyTexture(_texture);
+        using TestLayer t = _egl.Begin();
+        using LinuxGpuContext graphics = _egl.Open();
+        t.Use<ICudaDriver>(_driver);
+        using var texture = LinuxOwnedTexture.Create(graphics, 16, 8);
+        using LinuxCudaContext cuda = LinuxCudaContext.Create(graphics);
+        LinuxCudaContext.DeviceFrame frame = cuda.CopyTexture(texture);
 
         // A held frame is wrapped again for each held slot while its owner keeps it.
         frame.BeginNativeOwnership();
@@ -163,8 +181,12 @@ public sealed class LinuxCudaContextTests : IDisposable
     [Fact]
     public void AFrameGstreamerReleasedStaysAllocatedWhileItsOwnerHoldsIt()
     {
-        using LinuxCudaContext cuda = LinuxCudaContext.Create(_graphics, _driver);
-        LinuxCudaContext.DeviceFrame frame = cuda.CopyTexture(_texture);
+        using TestLayer t = _egl.Begin();
+        using LinuxGpuContext graphics = _egl.Open();
+        t.Use<ICudaDriver>(_driver);
+        using var texture = LinuxOwnedTexture.Create(graphics, 16, 8);
+        using LinuxCudaContext cuda = LinuxCudaContext.Create(graphics);
+        LinuxCudaContext.DeviceFrame frame = cuda.CopyTexture(texture);
         frame.BeginNativeOwnership();
 
         frame.ReleaseNativeOwnership();
@@ -178,8 +200,12 @@ public sealed class LinuxCudaContextTests : IDisposable
     [Fact]
     public void ACancelledHandOverReturnsTheFrameToItsOwner()
     {
-        using LinuxCudaContext cuda = LinuxCudaContext.Create(_graphics, _driver);
-        LinuxCudaContext.DeviceFrame frame = cuda.CopyTexture(_texture);
+        using TestLayer t = _egl.Begin();
+        using LinuxGpuContext graphics = _egl.Open();
+        t.Use<ICudaDriver>(_driver);
+        using var texture = LinuxOwnedTexture.Create(graphics, 16, 8);
+        using LinuxCudaContext cuda = LinuxCudaContext.Create(graphics);
+        LinuxCudaContext.DeviceFrame frame = cuda.CopyTexture(texture);
         frame.BeginNativeOwnership();
 
         frame.CancelNativeOwnership();
@@ -191,23 +217,31 @@ public sealed class LinuxCudaContextTests : IDisposable
     [Fact]
     public void TheFirstNativeReleaseFailureIsKeptForFinalization()
     {
-        using LinuxCudaContext cuda = LinuxCudaContext.Create(_graphics, _driver);
-        using LinuxCudaContext.DeviceFrame frame = cuda.CopyTexture(_texture);
+        using TestLayer t = _egl.Begin();
+        using LinuxGpuContext graphics = _egl.Open();
+        t.Use<ICudaDriver>(_driver);
+        using var texture = LinuxOwnedTexture.Create(graphics, 16, 8);
+        using LinuxCudaContext cuda = LinuxCudaContext.Create(graphics);
+        using LinuxCudaContext.DeviceFrame frame = cuda.CopyTexture(texture);
         var first = new InvalidOperationException("first");
 
         frame.RecordReleaseFailure(first);
         frame.RecordReleaseFailure(new InvalidOperationException("second"));
 
         cuda.ReleaseFailure.Should().BeSameAs(first);
-        Action copy = () => cuda.CopyTexture(_texture);
+        Action copy = () => cuda.CopyTexture(texture);
         copy.Should().Throw<InvalidOperationException>().WithMessage("A prior CUDA transfer requires cleanup before another frame.");
     }
 
     [Fact]
     public void TeardownWithAnOutstandingFrameIsRefused()
     {
-        LinuxCudaContext cuda = LinuxCudaContext.Create(_graphics, _driver);
-        LinuxCudaContext.DeviceFrame frame = cuda.CopyTexture(_texture);
+        using TestLayer t = _egl.Begin();
+        using LinuxGpuContext graphics = _egl.Open();
+        t.Use<ICudaDriver>(_driver);
+        using var texture = LinuxOwnedTexture.Create(graphics, 16, 8);
+        LinuxCudaContext cuda = LinuxCudaContext.Create(graphics);
+        LinuxCudaContext.DeviceFrame frame = cuda.CopyTexture(texture);
 
         Action dispose = cuda.Dispose;
 
@@ -224,6 +258,10 @@ public sealed class LinuxCudaContextTests : IDisposable
     [Fact]
     public void ACorruptedContextStackRetainsEverythingUntilProcessTeardown()
     {
+        using TestLayer t = _egl.Begin();
+        using LinuxGpuContext graphics = _egl.Open();
+        t.Use<ICudaDriver>(_driver);
+        using var texture = LinuxOwnedTexture.Create(graphics, 16, 8);
         Exception? copyFailure = null;
         Exception? nextFailure = null;
 
@@ -231,10 +269,10 @@ public sealed class LinuxCudaContextTests : IDisposable
         // failure the outer assertion expects. Inner failures are recorded, never thrown, so the refusal cannot mask them.
         InvalidOperationException teardownFailure = Assert.Throws<InvalidOperationException>(() =>
         {
-            using LinuxCudaContext cuda = LinuxCudaContext.Create(_graphics, _driver);
+            using LinuxCudaContext cuda = LinuxCudaContext.Create(graphics);
             _driver.PopReturnsAnotherContext = true;
-            copyFailure = Record.Exception(() => cuda.CopyTexture(_texture));
-            nextFailure = Record.Exception(() => cuda.CopyTexture(_texture));
+            copyFailure = Record.Exception(() => cuda.CopyTexture(texture));
+            nextFailure = Record.Exception(() => cuda.CopyTexture(texture));
         });
 
         copyFailure!.Message.Should().Be("GStreamer could not restore the preceding CUDA context.");
