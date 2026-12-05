@@ -1,8 +1,8 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using Denice.Abstractions.Contracts;
+using Denice.Composition;
 using Denice.CrossPlatform.MacOS.Browser;
-using Denice.CrossPlatform.MacOS.Desktop;
 using Denice.CrossPlatform.MacOS.Native;
 using Denice.Desktop.Audio;
 using Denice.Desktop.Browser;
@@ -20,43 +20,46 @@ namespace Denice.CrossPlatform.Tests;
 /// </summary>
 internal static class BrowserAudioFixture
 {
-    /// <summary>Runs the scenario; throws on any failed expectation.</summary>
-    /// <param name="services">The real system services.</param>
-    /// <param name="chromium">The browser host, as created or decorated.</param>
+    /// <summary>Runs the scenario on the fixture child's process-wide layer; throws on any failed expectation.</summary>
+    /// <param name="layer">The fixture child's layer, over production with the browser host the scenario selected.</param>
     /// <param name="directory">The fixture's working directory.</param>
     /// <param name="stage">Writes a progress marker.</param>
-    internal static void Run(ISystemServices services, IChromiumHost chromium, string directory, Action<string> stage)
+    internal static void Run(TestLayer layer, string directory, Action<string> stage)
     {
-        TimeProvider clock = services.Clock;
-        IAppKitApplication app = AppKitApplication.Create();
-        MacAudioRedirection redirection = MacAudioRedirection.Create();
+        TimeProvider clock = ServiceLookup.Get<TimeProvider>();
+        IAppKitApplication app = ServiceLookup.Get<IAppKitApplication>();
+        app.Start();
 
         // The mixer's output pulls it like a device, through the Core Audio cycle the redirected streams read, without reaching one.
-        using BrowserMixer audio = redirection.CreateMixer(SilentCoreAudioOutput);
-        audio.Start(clock);
-        MixerCore mixer = audio.Core;
-        var log = new SinkLog { SpeechProgress = () => mixer.SpeechFramesMixed };
-        IPlatformBrowserAudioSink sink = LoggingSink.Create(log);
-        IPlatformBrowser browser = MacChromiumHost.CreateBrowser(chromium, audio, redirection);
+        var log = new SinkLog();
         var frames = new FrameLog();
-        string cache = Path.Combine(directory, "browser-" + services.Random.NewGuid().ToString("N"));
+        _ = layer.Use<IMixerOutput>(SilentCoreAudioOutput())
+            .Use(RecordingFrameSink.Create(frames))
+            .Use(LoggingSink.Create(log));
+        using BrowserMixer audio = ServiceLookup.Get<BrowserMixer>();
+        audio.Start(clock);
+        MixerCore mixer = ServiceLookup.Get<MixerCore>();
+        log.SpeechProgress = () => mixer.SpeechFramesMixed;
+        IPlatformBrowser browser = ServiceLookup.Get<IPlatformBrowser>();
+        string cache = Path.Combine(directory, "browser-" + ServiceLookup.Get<IRandomGenerator>().NewGuid().ToString("N"));
         Action pump = Pump(app, browser);
         try
         {
-            browser.Start(new Uri("data:text/html," + Uri.EscapeDataString(BrowserAudioScenario.ToneSpeechTonePage)), 400, 200, RecordingFrameSink.Create(frames), sink, cache, 0);
+            browser.Start(new Uri("data:text/html," + Uri.EscapeDataString(BrowserAudioScenario.ToneSpeechTonePage)), 400, 200, cache, 0);
             stage("browser started with the audio redirection installed");
             BrowserAudioScenario.PlayToneSpeechTone(browser, pump, clock, () => browser.IsReady && frames.Frames >= 1, log, mixer, stage);
         }
         finally
         {
             BrowserAudioScenario.Close(browser, pump, clock);
-            BrowserAudioScenario.WriteEvidence(services, log, directory);
+            BrowserAudioScenario.WriteEvidence(log, directory);
         }
 
+        AudioOutputRedirection units = ServiceLookup.Get<AudioOutputRedirection>();
         BrowserAudioScenario.AssertToneSpeechTone(log, mixer);
-        Assert.Equal(0, AudioOutputRedirection.TrackedUnits);
-        Assert.Contains("real starts of CEF units=0", AudioOutputRedirection.Report, StringComparison.Ordinal);
-        stage("browser audio verified: " + AudioOutputRedirection.Report + "; " + SpeechRedirection.Report);
+        Assert.Equal(0, units.TrackedUnits);
+        Assert.Contains("real starts of CEF units=0", units.Report, StringComparison.Ordinal);
+        stage("browser audio verified: " + units.Report + "; " + ServiceLookup.Get<SpeechRedirection>().Report);
     }
 
     /// <summary>One pump of the browser and of the AppKit main thread.</summary>

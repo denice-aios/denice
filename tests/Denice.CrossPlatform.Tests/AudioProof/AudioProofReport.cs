@@ -48,11 +48,11 @@ internal static class AudioProofReport
             ["cpuPaints"] = evidence.CpuPaints,
             ["pageClock"] = new JsonObject { ["hostMinusPageMs"] = evidence.PageOffsetMilliseconds, ["uncertaintyMs"] = evidence.PageOffsetUncertaintyMilliseconds },
             ["speechInMix"] = SpeechSegments(evidence),
-            ["counters"] = AudioProofLog.Shared.CounterReport,
+            ["counters"] = AudioProofLog.Installed().CounterReport,
             ["facts"] = facts,
         };
         ServiceLookup.Get<IFileWriter>().WriteAllText(Path.Combine(directory, "report.json"), report.ToJsonString(Indented));
-        ServiceLookup.Get<IFileWriter>().WriteAllText(Path.Combine(directory, "calls.log"), AudioProofLog.Shared.Events + "\n");
+        ServiceLookup.Get<IFileWriter>().WriteAllText(Path.Combine(directory, "calls.log"), AudioProofLog.Installed().Events + "\n");
         WriteInterleaved(Path.Combine(directory, "mix.f32"), evidence);
         return report;
     }
@@ -88,7 +88,7 @@ internal static class AudioProofReport
             },
             ["pageResults"] = Results(evidence),
             ["pageClock"] = new JsonObject { ["hostMinusPageMs"] = evidence.PageOffsetMilliseconds, ["uncertaintyMs"] = evidence.PageOffsetUncertaintyMilliseconds },
-            ["counters"] = AudioProofLog.Shared.CounterReport,
+            ["counters"] = AudioProofLog.Installed().CounterReport,
             ["facts"] = facts,
         };
         ServiceLookup.Get<IFileWriter>().WriteAllText(Path.Combine(directory, "reference.json"), report.ToJsonString(Indented));

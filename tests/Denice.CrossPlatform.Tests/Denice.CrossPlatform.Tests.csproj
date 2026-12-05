@@ -249,6 +249,7 @@
   <ItemGroup Condition="'$(_DeniceLinuxTestTarget)' != 'true'">
     <Compile Include="../../src/Denice.CrossPlatform.Linux/Browser/Speech/*.cs" LinkBase="LinuxPure/Speech" />
     <Compile Include="../../src/Denice.CrossPlatform.Linux/Helpers/LinuxHelperProcesses.cs" Link="LinuxPure/Helpers/LinuxHelperProcesses.cs" />
+    <Compile Include="../../src/Denice.CrossPlatform.Linux/Helpers/HelperProcessMaker.cs" Link="LinuxPure/Helpers/HelperProcessMaker.cs" />
     <None Include="../../src/Denice.CrossPlatform.Linux/Browser/Speech/Extension/*" Link="speech-extension/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
