@@ -332,7 +332,7 @@ internal sealed class FakeEglGraphics : IEglGraphics
     {
         ArgumentNullException.ThrowIfNull(window);
         using OrbScene scene = OrbScene.Create((width, height) => SKSurface.Create(new SKImageInfo(width, height)));
-        window.Present(seconds, new SceneLayout(scene, size, SKRect.Create(size.Width, size.Height), CenteredOrbSlot.In(size), null, null, default, OrbPose.AtRest(OrbLook.Idle)));
+        window.Present(seconds, new SceneLayout(scene, size, SKRect.Create(size.Width, size.Height), size, CenteredOrbSlot.In(size), null, null, default, OrbPose.AtRest(OrbLook.Idle)));
     }
 
     /// <summary>

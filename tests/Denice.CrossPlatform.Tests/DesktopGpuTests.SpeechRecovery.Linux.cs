@@ -94,7 +94,7 @@ public sealed partial class DesktopGpuTests
             RecoverySteps steps = recovery.Steps;
             drive = Task.Run(() => DriveSpeechRecoveryAsync(steps));
             recovery.Observed.Stage("speech recovery run");
-            int exit = desktop.Run(recovery.Session, QuietStartup.Create(ServiceLookup.Get<TimeProvider>(), recovery.ShowFinished), null, SpeechRecoverySeconds, new RunControl(), ServiceLookup.Get<TimeProvider>(), Path.Combine(output, "speech-recovery-cache"), SpeechRecoveryDebugPort, TimeSpan.FromSeconds(10));
+            int exit = desktop.Run(recovery.Session, QuietStartup.Create(ServiceLookup.Get<TimeProvider>(), recovery.ShowFinished), null, SpeechRecoverySeconds, new RunControl(), ServiceLookup.Get<TimeProvider>(), Path.Combine(output, "speech-recovery-cache"), SpeechRecoveryDebugPort, TimeSpan.FromSeconds(10), recordingSize: null);
             recovery.DesktopStatistics = desktop.LastFrameStatistics;
             ServiceLookup.Get<IConsole>().WriteLine(recovery.DesktopStatistics);
             failure = exit == 0 ? desktop.LastAudioError : "the desktop run exited " + exit.ToString(CultureInfo.InvariantCulture);

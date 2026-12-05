@@ -74,7 +74,9 @@ internal sealed class MacVideoEncoder : IVideoEncoder
         }
 
         // An existing output causes an error.
+        MacGpuWindow window = ServiceLookup.Get<IDesktopWindow>() as MacGpuWindow ?? throw new RecordingException("The encoder records the macOS window.");
         IVideoWriter writer = ServiceLookup.Get<IVideoWriter>();
+        window.StartRecording(size);
         _destination = path;
         _poolFailure = 0;
         _writer = writer.Open(path, width, height);

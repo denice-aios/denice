@@ -15,7 +15,9 @@ namespace Denice.CrossPlatform.MacOS.Desktop;
 
 /// <summary>
 /// The macOS desktop window: the Cocoa event loop and autorelease pools, and the Metal compositor that draws the core's
-/// <see cref="SceneLayout"/> (the window's content in points, at its backing scale) into the encoder-aligned drawable and copies the presented frame into the encoder's buffers.
+/// <see cref="SceneLayout"/> into an off-screen composition at the layout's pixel size, shows it fitted into the
+/// encoder-aligned drawable (1:1 when the scene follows the window), and copies the composition into the encoder's buffers
+/// at the size the encoder started with.
 /// Every GPU, Metal and window call goes through <see cref="IMetalWindow"/> on this window's
 /// <see cref="MetalWindowState"/>, and every AppKit call through <see cref="IAppKitApplication"/>, each got from the lookup
 /// where it is used, so this logic runs against fakes on any machine. AppKit stays on the main thread:
@@ -36,6 +38,7 @@ internal sealed class MacGpuWindow : IDesktopWindow
     private nint _lifetimePool;
     private IDisposable? _timely;
     private SKSurface? _recording;
+    private SKSizeI _recordingSize;
     private SKSurface? _page;
     private SKSizeI _pageSize;
     private SKSurface? _popup;
@@ -80,15 +83,13 @@ internal sealed class MacGpuWindow : IDesktopWindow
     /// <inheritdoc />
     public bool ReleaseFailed => false;
 
-    /// <summary>Gets the drawable pixel width the window opened with, aligned to an even codec dimension.</summary>
+    /// <summary>Gets the pixel width the encoder records at, from <see cref="StartRecording"/>.</summary>
     internal int RecordingWidth { get; private set; }
 
-    /// <summary>Gets the drawable pixel height the window opened with, aligned to an even codec dimension.</summary>
+    /// <summary>Gets the pixel height the encoder records at, from <see cref="StartRecording"/>.</summary>
     internal int RecordingHeight { get; private set; }
 
     private MetalWindowState Gpu => _gpu ?? throw new InvalidOperationException("The macOS window is not open.");
-
-    private SKSurface Recording => _recording ?? throw new InvalidOperationException("The macOS window is not open.");
 
     /// <inheritdoc />
     public void Open(int width, int height, CallbackFailures graphics, TimeSpan browserGpuCopyTimeout)
@@ -111,20 +112,12 @@ internal sealed class MacGpuWindow : IDesktopWindow
         try
         {
             opened = gpu.Open(Title, width, height);
-            WindowGeometry geometry = gpu.Geometry(opened);
-            int recordingWidth = EncoderAlignedPixels(geometry.Width, geometry.BackingScale);
-            int recordingHeight = EncoderAlignedPixels(geometry.Height, geometry.BackingScale);
-            _recording = gpu.CreateSurface(opened, recordingWidth, recordingHeight);
-            RecordingWidth = recordingWidth;
-            RecordingHeight = recordingHeight;
 
             // Held while the window is open: macOS keeps the desktop's timers, and Chromium's, on time (no App Nap).
             _timely = cocoa.BeginTimelyActivity("DENICE draws and animates its window in real time");
         }
         catch
         {
-            _recording?.Dispose();
-            _recording = null;
             if (opened is not null)
             {
                 gpu.Close(opened);
@@ -156,6 +149,9 @@ internal sealed class MacGpuWindow : IDesktopWindow
         _page = null;
         _recording?.Dispose();
         _recording = null;
+        _recordingSize = SKSizeI.Empty;
+        RecordingWidth = 0;
+        RecordingHeight = 0;
         gpu.Close(opened);
         _gpu = null;
         _timely?.Dispose();
@@ -219,15 +215,15 @@ internal sealed class MacGpuWindow : IDesktopWindow
     /// <inheritdoc />
     public void Present(double seconds, in SceneLayout layout)
     {
-        SKSizeI size = layout.PixelSize;
+        SKSizeI window = layout.WindowSize;
         SceneLayout frame = layout;
-        _ = ServiceLookup.Get<IMetalWindow>().Present(Gpu, size.Width, size.Height, destination =>
+        _ = ServiceLookup.Get<IMetalWindow>().Present(Gpu, window.Width, window.Height, destination =>
         {
-            SKSurface presentation = PresentationSurface(size);
+            SKSurface presentation = PresentationSurface(frame.PixelSize);
             Compose(presentation.Canvas, seconds, frame);
             presentation.Flush();
             using SKImage presented = presentation.Snapshot();
-            destination.DrawImage(presented, 0, 0, SKSamplingOptions.Default);
+            OrbScene.DrawFitted(destination, presented, window.Width, window.Height, new SKSamplingOptions(SKFilterMode.Linear));
         });
     }
 
@@ -244,18 +240,27 @@ internal sealed class MacGpuWindow : IDesktopWindow
         return EncoderSize.Even(checked((int)Math.Ceiling(points * backingScale)));
     }
 
+    /// <summary>Records at the encoder's size from now on; called when the encoder starts.</summary>
+    /// <param name="size">The encoder's even pixel size.</param>
+    internal void StartRecording(SKSizeI size)
+    {
+        RecordingWidth = size.Width;
+        RecordingHeight = size.Height;
+    }
+
     /// <summary>Reads the last presented frame, aspect-fit to the recording size, as BGRA pixels.</summary>
     /// <param name="destination">The BGRA pixel destination.</param>
     /// <param name="stride">The destination bytes per row.</param>
     internal void ReadFrame(nint destination, int stride)
     {
+        SKSurface recording = Layer(ref _recording, ref _recordingSize, new SKSizeI(RecordingWidth, RecordingHeight));
         SKImage presentation = SnapshotPresentation();
         using (presentation)
         {
-            DrawAspectFit(Recording.Canvas, presentation, RecordingWidth, RecordingHeight);
+            OrbScene.DrawFitted(recording.Canvas, presentation, RecordingWidth, RecordingHeight, SKSamplingOptions.Default);
         }
 
-        if (!Recording.ReadPixels(new SKImageInfo(RecordingWidth, RecordingHeight, SKColorType.Bgra8888, SKAlphaType.Premul), destination, stride, 0, 0))
+        if (!recording.ReadPixels(new SKImageInfo(RecordingWidth, RecordingHeight, SKColorType.Bgra8888, SKAlphaType.Premul), destination, stride, 0, 0))
         {
             throw new IOException("Cannot read the composed GPU frame for recording.");
         }
@@ -267,7 +272,7 @@ internal sealed class MacGpuWindow : IDesktopWindow
     {
         ArgumentNullException.ThrowIfNull(pixelBuffer);
         using SKImage presentation = SnapshotPresentation();
-        ServiceLookup.Get<IMetalWindow>().DrawToSharedSurface(Gpu, ServiceLookup.Get<IPixelBuffer>().Surface(pixelBuffer), RecordingWidth, RecordingHeight, target => DrawAspectFit(target, presentation, RecordingWidth, RecordingHeight));
+        ServiceLookup.Get<IMetalWindow>().DrawToSharedSurface(Gpu, ServiceLookup.Get<IPixelBuffer>().Surface(pixelBuffer), RecordingWidth, RecordingHeight, target => OrbScene.DrawFitted(target, presentation, RecordingWidth, RecordingHeight, SKSamplingOptions.Default));
     }
 
     /// <summary>Maps a Cocoa mouse event in this window to the page's logical coordinates and forwards it to the browser.</summary>
@@ -300,12 +305,6 @@ internal sealed class MacGpuWindow : IDesktopWindow
                 browser.MouseMove(location.X, location.Y, false);
                 break;
         }
-    }
-
-    private static void DrawAspectFit(SKCanvas canvas, SKImage image, int width, int height)
-    {
-        canvas.Clear(OrbScene.Ground);
-        canvas.DrawImage(image, OrbScene.AspectFit(image.Width, image.Height, width, height), SKSamplingOptions.Default);
     }
 
     private bool TryPageLocation(nint evt, out SKPointI location)

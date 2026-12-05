@@ -26,7 +26,7 @@ public sealed class FrameThreadTests : IDisposable
     public void FramesKeepRenderingWhileTheMainThreadIsBusy()
     {
         using var host = FakeDesktopHost.Begin(_clock);
-        using DesktopFrames frames = DesktopFrames.Create(host.Window, RecordingPipeline.Create(), FrameStatistics.Create(), BootShow.Create());
+        using DesktopFrames frames = DesktopFrames.Create(host.Window, RecordingPipeline.Create(), FrameStatistics.Create(), BootShow.Create(), composition: null);
         using var thread = new FrameThread();
         thread.Open(frames);
         thread.StartFrames(encoders: null);
@@ -50,7 +50,7 @@ public sealed class FrameThreadTests : IDisposable
     public void WorkRunsOnTheFramesThreadAndItsFailureReachesTheMainThread()
     {
         using var host = FakeDesktopHost.Begin(_clock);
-        using DesktopFrames frames = DesktopFrames.Create(host.Window, RecordingPipeline.Create(), FrameStatistics.Create(), BootShow.Create());
+        using DesktopFrames frames = DesktopFrames.Create(host.Window, RecordingPipeline.Create(), FrameStatistics.Create(), BootShow.Create(), composition: null);
         using var thread = new FrameThread();
         thread.Open(frames);
         Thread? framesThread = null;
@@ -73,7 +73,7 @@ public sealed class FrameThreadTests : IDisposable
     public void ARecordingThatCannotStartFailsTheStartOnTheMainThread()
     {
         using var host = FakeDesktopHost.Begin(_clock);
-        using DesktopFrames frames = DesktopFrames.Create(host.Window, RecordingPipeline.Create(), FrameStatistics.Create(), BootShow.Create());
+        using DesktopFrames frames = DesktopFrames.Create(host.Window, RecordingPipeline.Create(), FrameStatistics.Create(), BootShow.Create(), composition: null);
         using var thread = new FrameThread();
         thread.Open(frames);
         FluentActions.Invoking(() => thread.StartFrames(() => throw new RecordingException("refused")))
@@ -85,7 +85,7 @@ public sealed class FrameThreadTests : IDisposable
     public void ADisposedThreadTakesNoMoreWork()
     {
         using var host = FakeDesktopHost.Begin(_clock);
-        using DesktopFrames frames = DesktopFrames.Create(host.Window, RecordingPipeline.Create(), FrameStatistics.Create(), BootShow.Create());
+        using DesktopFrames frames = DesktopFrames.Create(host.Window, RecordingPipeline.Create(), FrameStatistics.Create(), BootShow.Create(), composition: null);
         using var thread = new FrameThread();
         thread.Open(frames);
         thread.Dispose();

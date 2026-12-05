@@ -1,5 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using System.Drawing;
+
 namespace Denice.Abstractions.Contracts;
 
 /// <summary>Owns the native desktop window, graphics composition, and recording lifetime.</summary>
@@ -27,6 +29,10 @@ public interface IPlatformDesktop
     /// <param name="browserCachePath">The selected browser profile directory.</param>
     /// <param name="browserDebugPort">The optional localhost debugging port, or zero.</param>
     /// <param name="browserGpuCopyTimeout">How long a borrowed browser GPU copy may stay pending (setting browser.gpuCopyTimeoutSeconds).</param>
+    /// <param name="recordingSize">
+    /// The fixed size a recorded run draws and records at off-screen, the window showing it fitted (setting recording.size),
+    /// or <see langword="null"/> to follow the window; a run that is not recorded always follows the window.
+    /// </param>
     /// <returns>Zero on normal exit; nonzero if startup fails.</returns>
-    int Run(IApplicationSession application, IStartupTimeline startup, string? recordingPath, double? durationSeconds, IRunControl control, TimeProvider clock, string browserCachePath, int browserDebugPort, TimeSpan browserGpuCopyTimeout);
+    int Run(IApplicationSession application, IStartupTimeline startup, string? recordingPath, double? durationSeconds, IRunControl control, TimeProvider clock, string browserCachePath, int browserDebugPort, TimeSpan browserGpuCopyTimeout, Size? recordingSize);
 }

@@ -12,7 +12,8 @@ namespace Denice.CrossPlatform.Windows.Desktop;
 /// <summary>
 /// The Windows desktop window: the Win32 window, the hardware D3D11 and ANGLE compositor, and the two owned copies of
 /// Chromium's shared textures (page and popup). It draws the core's <see cref="SceneLayout"/> into the owned presentation
-/// texture, which the encoder reads, and copies that to the window surface. It is registered once per process; the run
+/// texture at the composition's size, which the encoder reads, and copies that fitted into the window surface (1:1 when the
+/// scene follows the window). It is registered once per process; the run
 /// opens it (<see cref="Open"/>) and closes it (<see cref="Close"/>), after which it may open again. All of it runs on the
 /// desktop's main thread, except <see cref="Present"/> on the frames thread inside <see cref="UseGpu"/>.
 /// </summary>
@@ -171,8 +172,10 @@ internal sealed class WindowsDesktopWindow : IDesktopWindow
         context.FlushAndWait();
         context.MakeCurrent();
         context.ResetSkia();
-        using SKSurface screen = context.CreateWindowTarget(size.Width, size.Height);
-        context.DrawTexture(context.Presentation, screen.Canvas, SKRect.Create(size.Width, size.Height), SKRect.Create(size.Width, size.Height));
+        SKSizeI window = layout.WindowSize;
+        using SKSurface screen = context.CreateWindowTarget(window.Width, window.Height);
+        screen.Canvas.Clear(OrbScene.Ground);
+        context.DrawTexture(context.Presentation, screen.Canvas, SKRect.Create(size.Width, size.Height), layout.WindowDestination);
         screen.Flush();
         context.Present();
     }

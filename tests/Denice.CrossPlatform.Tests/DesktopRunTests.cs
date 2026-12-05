@@ -70,7 +70,7 @@ public sealed class DesktopRunTests : IDisposable
     {
         using var host = FakeDesktopHost.Begin(_clock);
         FrameStatistics statistics = FrameStatistics.Create();
-        using DesktopFrames frames = DesktopFrames.Create(host.Window, RecordingPipeline.Create(), statistics, BootShow.Create());
+        using DesktopFrames frames = DesktopFrames.Create(host.Window, RecordingPipeline.Create(), statistics, BootShow.Create(), composition: null);
 
         frames.Start(encoders: null);
         host.Window.Presented.Should().HaveCount(1, "starting renders the first frame");
@@ -238,7 +238,7 @@ public sealed class DesktopRunTests : IDisposable
     public void ImportedLayersAndAShownPopupReachTheLayout()
     {
         using var host = FakeDesktopHost.Begin(_clock);
-        using DesktopFrames frames = DesktopFrames.Create(host.Window, RecordingPipeline.Create(), FrameStatistics.Create(), BootShow.Create());
+        using DesktopFrames frames = DesktopFrames.Create(host.Window, RecordingPipeline.Create(), FrameStatistics.Create(), BootShow.Create(), composition: null);
         frames.Start(encoders: null);
         frames.HasPage.Should().BeFalse();
 
@@ -270,7 +270,7 @@ public sealed class DesktopRunTests : IDisposable
         using var host = FakeDesktopHost.Begin(_clock);
         host.Window.PixelSize = new SKSizeI(pixelWidth, pixelHeight);
         host.Window.PointSize = new SKSizeI(pointWidth, pointHeight);
-        using DesktopFrames frames = DesktopFrames.Create(host.Window, RecordingPipeline.Create(), FrameStatistics.Create(), BootShow.Create());
+        using DesktopFrames frames = DesktopFrames.Create(host.Window, RecordingPipeline.Create(), FrameStatistics.Create(), BootShow.Create(), composition: null);
 
         frames.Start(encoders: null);
 
@@ -332,7 +332,7 @@ public sealed class DesktopRunTests : IDisposable
     {
         using var host = FakeDesktopHost.Begin(_clock);
         host.Window.PixelSize = SKSizeI.Empty;
-        using DesktopFrames frames = DesktopFrames.Create(host.Window, RecordingPipeline.Create(), FrameStatistics.Create(), BootShow.Create());
+        using DesktopFrames frames = DesktopFrames.Create(host.Window, RecordingPipeline.Create(), FrameStatistics.Create(), BootShow.Create(), composition: null);
         frames.Start(encoders: null);
         host.Window.Presented.Should().BeEmpty();
 
@@ -347,7 +347,7 @@ public sealed class DesktopRunTests : IDisposable
     public void TheOrbsSpriteIsDrawnOnTheWindowsGpuAndReleasedWithTheFrames()
     {
         using var host = FakeDesktopHost.Begin(_clock);
-        DesktopFrames frames = DesktopFrames.Create(host.Window, RecordingPipeline.Create(), FrameStatistics.Create(), BootShow.Create());
+        DesktopFrames frames = DesktopFrames.Create(host.Window, RecordingPipeline.Create(), FrameStatistics.Create(), BootShow.Create(), composition: null);
 
         frames.Dispose();
 
@@ -543,5 +543,5 @@ public sealed class DesktopRunTests : IDisposable
     }
 
     private int Run(FakeDesktopHost host, string? recordingPath) =>
-        host.Desktop.Run(_session, _startup, recordingPath, durationSeconds: null, new RunControl(), _clock, "cache", 0, TimeSpan.FromSeconds(10));
+        host.Desktop.Run(_session, _startup, recordingPath, durationSeconds: null, new RunControl(), _clock, "cache", 0, TimeSpan.FromSeconds(10), recordingSize: null);
 }

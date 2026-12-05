@@ -183,6 +183,23 @@ internal sealed class OrbScene : IDisposable
     }
 
     /// <summary>
+    /// Clears a target to the scene's ground and draws an image fitted into it (<see cref="AspectFit"/>): 1:1 when the
+    /// sizes match, otherwise scaled with bars of the ground.
+    /// </summary>
+    /// <param name="canvas">The target's canvas.</param>
+    /// <param name="image">The image, such as the composed frame.</param>
+    /// <param name="width">The target's pixel width.</param>
+    /// <param name="height">The target's pixel height.</param>
+    /// <param name="sampling">How the image is sampled when it is scaled.</param>
+    internal static void DrawFitted(SKCanvas canvas, SKImage image, int width, int height, SKSamplingOptions sampling)
+    {
+        ArgumentNullException.ThrowIfNull(canvas);
+        ArgumentNullException.ThrowIfNull(image);
+        canvas.Clear(Ground);
+        canvas.DrawImage(image, AspectFit(image.Width, image.Height, width, height), sampling);
+    }
+
+    /// <summary>
     /// Maps a point in a window's own input units, origin at the top left, to the scene: the window's content in points,
     /// which is the page's viewport.
     /// </summary>

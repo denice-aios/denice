@@ -166,7 +166,7 @@ public sealed class BootShowTests
     {
         using var host = FakeDesktopHost.Begin(_clock);
         FrameStatistics statistics = FrameStatistics.Create();
-        using DesktopFrames frames = DesktopFrames.Create(host.Window, RecordingPipeline.Create(), statistics, BootShow.Create());
+        using DesktopFrames frames = DesktopFrames.Create(host.Window, RecordingPipeline.Create(), statistics, BootShow.Create(), composition: null);
         frames.Start(encoders: null);
 
         FakeDesktopWindow.Presentation first = host.Window.Presented.Single();
@@ -269,10 +269,10 @@ public sealed class BootShowTests
     public void TheFramesNeedAShowAndReadyNeedsTheFrameClock()
     {
         using var host = FakeDesktopHost.Begin(_clock);
-        Action noShow = () => DesktopFrames.Create(host.Window, RecordingPipeline.Create(), FrameStatistics.Create(), null!);
+        Action noShow = () => DesktopFrames.Create(host.Window, RecordingPipeline.Create(), FrameStatistics.Create(), null!, composition: null);
         noShow.Should().Throw<ArgumentNullException>().WithParameterName("show");
 
-        using DesktopFrames frames = DesktopFrames.Create(host.Window, RecordingPipeline.Create(), FrameStatistics.Create(), Show());
+        using DesktopFrames frames = DesktopFrames.Create(host.Window, RecordingPipeline.Create(), FrameStatistics.Create(), Show(), composition: null);
         Action early = frames.Ready;
         early.Should().Throw<InvalidOperationException>();
     }

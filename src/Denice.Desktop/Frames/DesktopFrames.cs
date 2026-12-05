@@ -18,7 +18,9 @@ namespace Denice.Desktop.Frames;
 /// frames and follows the window: both share the layers, the show and the window's GPU under one lock, and each GPU step
 /// runs inside the window's GPU scope (<see cref="IDesktopWindow.UseGpu"/>). The window's size reaches the frames from the
 /// main thread (<see cref="FollowWindow"/>), and a status the recording shows is held for the main thread
-/// (<see cref="ShowPendingStatus"/>), so the frames thread never asks the window's OS objects anything.
+/// (<see cref="ShowPendingStatus"/>), so the frames thread never asks the window's OS objects anything. The scene and the
+/// composition it is drawn into follow the window, or, for a recording at a fixed size, stay that size at one pixel per
+/// point while the window shows the composition fitted.
 /// </summary>
 internal sealed class DesktopFrames : IDisposable
 {
@@ -28,6 +30,7 @@ internal sealed class DesktopFrames : IDisposable
     private readonly OrbScene _scene;
     private readonly BootShow _show;
     private readonly LayoutNumbers _layout;
+    private readonly SKSizeI? _fixed;
     private FrameClock? _frames;
     private SKRect? _pageSource;
     private SKRect? _popupFrame;
@@ -36,18 +39,21 @@ internal sealed class DesktopFrames : IDisposable
     private SKRect? _orbSlot;
     private SKSizeI _pixels;
     private SKSizeI _points;
+    private SKSizeI _window;
     private long? _silenceMark;
     private string? _pendingStatus;
     private bool _presented;
 
-    private DesktopFrames(IDesktopWindow window, RecordingPipeline recording, FrameStatistics statistics, BootShow show, LayoutNumbers layout)
+    private DesktopFrames(IDesktopWindow window, RecordingPipeline recording, FrameStatistics statistics, BootShow show, LayoutNumbers layout, SKSizeI? composition)
     {
         _recording = recording;
         _statistics = statistics;
         _show = show;
         _layout = layout;
-        _pixels = window.PixelSize;
-        _points = window.PointSize;
+        _fixed = composition;
+        _window = window.PixelSize;
+        _pixels = composition ?? _window;
+        _points = composition ?? window.PointSize;
         using (window.UseGpu())
         {
             _scene = OrbScene.Create(window.CreateSurface);
@@ -90,6 +96,30 @@ internal sealed class DesktopFrames : IDisposable
         }
     }
 
+    /// <summary>Gets the scene's size in points, the page's viewport: the window's content, or the fixed composition.</summary>
+    internal SKSizeI Scene
+    {
+        get
+        {
+            lock (_layers)
+            {
+                return _points;
+            }
+        }
+    }
+
+    /// <summary>Gets the composition's size in pixels, which a recording records: the window's drawable, or the fixed size.</summary>
+    internal SKSizeI Composition
+    {
+        get
+        {
+            lock (_layers)
+            {
+                return _pixels;
+            }
+        }
+    }
+
     /// <summary>
     /// Gets or sets the orb's slot in the scene, as the screen last reported it; before the first report the orb is drawn in
     /// the None layout's slot.
@@ -121,14 +151,17 @@ internal sealed class DesktopFrames : IDisposable
     /// <param name="recording">The run's recording pipeline.</param>
     /// <param name="statistics">The counters this run adds to.</param>
     /// <param name="show">The boot show the orb plays from the first frame.</param>
+    /// <param name="composition">
+    /// The fixed size the scene is drawn and recorded at, one pixel per point, or <see langword="null"/> to follow the window.
+    /// </param>
     /// <returns>The frames.</returns>
-    internal static DesktopFrames Create(IDesktopWindow window, RecordingPipeline recording, FrameStatistics statistics, BootShow show)
+    internal static DesktopFrames Create(IDesktopWindow window, RecordingPipeline recording, FrameStatistics statistics, BootShow show, SKSizeI? composition)
     {
         ArgumentNullException.ThrowIfNull(window);
         ArgumentNullException.ThrowIfNull(recording);
         ArgumentNullException.ThrowIfNull(statistics);
         ArgumentNullException.ThrowIfNull(show);
-        return new DesktopFrames(window, recording, statistics, show, LayoutNumbers.Screen);
+        return new DesktopFrames(window, recording, statistics, show, LayoutNumbers.Screen, composition);
     }
 
     /// <summary>
@@ -197,15 +230,19 @@ internal sealed class DesktopFrames : IDisposable
         }
     }
 
-    /// <summary>Takes the window's size, read on the main thread, for the frames that follow.</summary>
+    /// <summary>
+    /// Takes the window's size, read on the main thread, for the frames that follow: the drawable the composition is shown
+    /// in, and, unless the composition is fixed, the scene and the composition too.
+    /// </summary>
     /// <param name="pixels">The window's drawable size in pixels.</param>
     /// <param name="points">The window's content size in points.</param>
     internal void FollowWindow(SKSizeI pixels, SKSizeI points)
     {
         lock (_layers)
         {
-            _pixels = pixels;
-            _points = points;
+            _window = pixels;
+            _pixels = _fixed ?? pixels;
+            _points = _fixed ?? points;
         }
     }
 
@@ -329,8 +366,7 @@ internal sealed class DesktopFrames : IDisposable
         FrameClock frames = _frames ?? throw new InvalidOperationException("The frame clock has not started.");
         lock (_layers)
         {
-            SKSizeI size = _pixels;
-            if (size.Width <= 0 || size.Height <= 0 || !frames.TryNextFrame(out long frameIndex, out double seconds))
+            if (_window.Width <= 0 || _window.Height <= 0 || !frames.TryNextFrame(out long frameIndex, out double seconds))
             {
                 return false;
             }
@@ -341,7 +377,7 @@ internal sealed class DesktopFrames : IDisposable
             {
                 TimeProvider clock = ServiceLookup.Get<TimeProvider>();
                 long renderStart = clock.GetTimestamp();
-                Present(seconds, size);
+                PresentLayers(seconds);
                 _statistics.RenderMilliseconds += clock.GetElapsedTime(renderStart).TotalMilliseconds;
                 _recording.RecordFrame(frameIndex);
             }
@@ -353,7 +389,7 @@ internal sealed class DesktopFrames : IDisposable
         return true;
     }
 
-    /// <summary>Draws and presents the current layers at the window's last followed size, outside the frame clock.</summary>
+    /// <summary>Draws and presents the current layers at the last followed sizes, outside the frame clock.</summary>
     /// <param name="seconds">The orb's animation time.</param>
     internal void Present(double seconds)
     {
@@ -361,7 +397,7 @@ internal sealed class DesktopFrames : IDisposable
         {
             using (ServiceLookup.Get<IDesktopWindow>().UseGpu())
             {
-                Present(seconds, _pixels);
+                PresentLayers(seconds);
             }
         }
     }
@@ -374,14 +410,15 @@ internal sealed class DesktopFrames : IDisposable
         }
     }
 
-    private void Present(double seconds, SKSizeI size)
+    private void PresentLayers(double seconds)
     {
-        // The scene is the window's content in points, covering the whole drawable.
+        // The scene covers the whole composition, which the window shows fitted into its drawable.
         SKSizeI scene = _points;
         var layout = new SceneLayout(
             _scene,
             scene,
-            SKRect.Create(size.Width, size.Height),
+            SKRect.Create(_pixels.Width, _pixels.Height),
+            _window,
             _orbSlot ?? _layout.NoneOrbSlot(scene),
             _pageSource,
             _popupShown ? _popupFrame : null,
