@@ -288,6 +288,17 @@ internal sealed partial class MetalWindow : IMetalWindow
     {
         TimeProvider clock = ServiceLookup.Get<TimeProvider>();
         long drawn = clock.GetTimestamp();
+        long freshStart = drawn;
+
+        // A second empty command buffer on a fresh queue of the same device: nothing of this window's is ahead of it, so
+        // its wait is the GPU busy with work from other queues (Chromium's GPU thread, other processes).
+        nint fresh = runtime.Call(window.Device, "newCommandQueue");
+        nint other = runtime.Call(fresh, "commandBuffer");
+        runtime.Call(other, "commit");
+        runtime.Call(other, "waitUntilCompleted");
+        runtime.Release(fresh);
+        long freshProbed = clock.GetTimestamp();
+        drawn = freshProbed;
         nint probe = runtime.Call(window.Queue, "commandBuffer");
         double committed = CACurrentMediaTime();
         runtime.Call(probe, "commit");
@@ -300,6 +311,6 @@ internal sealed partial class MetalWindow : IMetalWindow
         long submitted = clock.GetTimestamp();
         window.Context.Submit(true);
         long waited = clock.GetTimestamp();
-        LastCopyTiming = string.Create(CultureInfo.InvariantCulture, $"texture and draw {clock.GetElapsedTime(started, drawn).TotalMilliseconds:F0} ms, empty probe {clock.GetElapsedTime(drawn, probed).TotalMilliseconds:F0} ms (kernel +{(kernelStart - committed) * 1000:F0}, GPU start +{(gpuStart - committed) * 1000:F0}, GPU end +{(gpuEnd - committed) * 1000:F0} ms), submit {clock.GetElapsedTime(probed, submitted).TotalMilliseconds:F0} ms, GPU wait {clock.GetElapsedTime(submitted, waited).TotalMilliseconds:F0} ms");
+        LastCopyTiming = string.Create(CultureInfo.InvariantCulture, $"texture and draw {clock.GetElapsedTime(started, freshStart).TotalMilliseconds:F0} ms, fresh-queue empty probe {clock.GetElapsedTime(freshStart, freshProbed).TotalMilliseconds:F0} ms, own-queue empty probe {clock.GetElapsedTime(drawn, probed).TotalMilliseconds:F0} ms (kernel +{(kernelStart - committed) * 1000:F0}, GPU start +{(gpuStart - committed) * 1000:F0}, GPU end +{(gpuEnd - committed) * 1000:F0} ms), submit {clock.GetElapsedTime(probed, submitted).TotalMilliseconds:F0} ms, GPU wait {clock.GetElapsedTime(submitted, waited).TotalMilliseconds:F0} ms");
     }
 }
