@@ -198,6 +198,7 @@ internal sealed partial class MetalWindow : IMetalWindow
         using var backend = new GRBackendTexture(width, height, false, new GRMtlTextureInfo(texture));
         using SKSurface destination = Wrap(window, backend);
         window.LastBeforeDraw = Mark(runtime, window, window.LastBeforeDraw);
+        StartGpuProbe(runtime, window);
         draw(destination.Canvas);
         destination.Flush();
         window.Context.Flush();
@@ -212,6 +213,26 @@ internal sealed partial class MetalWindow : IMetalWindow
 
         window.LastPresent = runtime.Call(command, "retain");
         window.LastPresentCommitted = CACurrentMediaTime();
+        return true;
+    }
+
+    /// <inheritdoc />
+    public bool TryTakeGpuProbe(MetalWindowState window, out TimeSpan ago, out TimeSpan took)
+    {
+        ArgumentNullException.ThrowIfNull(window);
+        IObjectiveCRuntime runtime = ServiceLookup.Get<IObjectiveCRuntime>();
+        ago = took = TimeSpan.Zero;
+        if (window.Probe == 0 || runtime.Call(window.Probe, "status") < 4)
+        {
+            return false;
+        }
+
+        double ended = runtime.SendDouble(window.Probe, runtime.Selector(GpuEndTime));
+        double now = CACurrentMediaTime();
+        runtime.Release(window.Probe);
+        window.Probe = 0;
+        ago = TimeSpan.FromSeconds(now - window.ProbeCommitted);
+        took = TimeSpan.FromSeconds(ended - window.ProbeCommitted);
         return true;
     }
 
@@ -290,6 +311,29 @@ internal sealed partial class MetalWindow : IMetalWindow
         runtime.Call(descriptor, "setStorageMode:", 0);
         nint texture = runtime.Send(window.Device, runtime.Selector("newTextureWithDescriptor:iosurface:plane:"), descriptor, surface, 0);
         return texture != 0 ? texture : throw new IOException("Cannot import the shared IOSurface as a Metal texture.");
+    }
+
+    // Diagnostic: commits a 4 KB blit on the probe's own queue, unless the previous one is still in flight or untaken.
+    private static void StartGpuProbe(IObjectiveCRuntime runtime, MetalWindowState window)
+    {
+        if (window.Probe != 0)
+        {
+            return;
+        }
+
+        if (window.ProbeQueue == 0)
+        {
+            window.ProbeQueue = runtime.Call(window.Device, "newCommandQueue");
+            window.ProbeBuffer = runtime.Send(runtime.Call(window.ProbeQueue, "device"), runtime.Selector("newBufferWithLength:options:"), 4096, 0);
+        }
+
+        nint probe = runtime.Call(window.ProbeQueue, CommandBuffer);
+        nint blit = runtime.Call(probe, "blitCommandEncoder");
+        runtime.Send(blit, runtime.Selector("fillBuffer:range:value:"), window.ProbeBuffer, new CocoaRange(0, 4096), 1);
+        runtime.Call(blit, "endEncoding");
+        window.ProbeCommitted = CACurrentMediaTime();
+        runtime.Call(probe, Commit);
+        window.Probe = runtime.Call(probe, "retain");
     }
 
     // Diagnostic: commits an empty command buffer on the window's queue and keeps it, releasing the one it replaces.

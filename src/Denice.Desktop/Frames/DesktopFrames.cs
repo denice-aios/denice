@@ -257,7 +257,12 @@ internal sealed class DesktopFrames : IDisposable
                 ServiceLookup.Get<IDesktopWindow>().ImportBrowserFrame(layer, in buffer, format, width, height);
             }
 
-            _ = Step("main thread: importing a browser frame, holding the layers [" + ServiceLookup.Get<IDesktopWindow>().LastCopyTiming + "]", acquired);
+            long imported = Step("main thread: importing a browser frame, holding the layers [" + ServiceLookup.Get<IDesktopWindow>().LastCopyTiming + "]", acquired);
+            if (_frames is { } clockOrigin)
+            {
+                TimeProvider time = ServiceLookup.Get<TimeProvider>();
+                _statistics.Event(time.GetElapsedTime(clockOrigin.OriginTimestamp, entered), string.Create(CultureInfo.InvariantCulture, $"browser {layer} frame {width}x{height} arrived; imported after {time.GetElapsedTime(entered, imported).TotalMilliseconds:F0} ms"));
+            }
 
             if (layer == BrowserLayer.Popup)
             {
@@ -350,6 +355,11 @@ internal sealed class DesktopFrames : IDisposable
                 Present(seconds, size);
                 _statistics.RenderMilliseconds += clock.GetElapsedTime(renderStart).TotalMilliseconds;
                 long recordStart = Step("frames thread: drawing and presenting", renderStart);
+                if (ServiceLookup.Get<IDesktopWindow>().TryTakeGpuProbe(out TimeSpan ago, out TimeSpan took) && took.TotalMilliseconds >= 20)
+                {
+                    _statistics.Event(TimeSpan.FromSeconds(seconds) - ago, string.Create(CultureInfo.InvariantCulture, $"GPU busy: a 4 KB blit on its own queue took {took.TotalMilliseconds:F0} ms"));
+                }
+
                 double capture = _recording.CaptureMilliseconds;
                 double held = _recording.HeldMilliseconds;
                 double audio = _recording.AudioMilliseconds;

@@ -142,6 +142,13 @@ internal sealed class MacGpuWindow : IDesktopWindow
     }
 
     /// <inheritdoc />
+    public bool TryTakeGpuProbe(out TimeSpan ago, out TimeSpan took)
+    {
+        ago = took = TimeSpan.Zero;
+        return _gpu is { } gpu && ServiceLookup.Get<IMetalWindow>().TryTakeGpuProbe(gpu, out ago, out took);
+    }
+
+    /// <inheritdoc />
     public void Close()
     {
         if (_gpu is not { } opened)

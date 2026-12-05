@@ -26,6 +26,7 @@ internal sealed class FrameStatistics
     private readonly Lock _seconds = new();
     private readonly List<long[]> _perSecond = [];
     private readonly List<(double Milliseconds, double At, string Line)> _stalls = [];
+    private readonly List<(double At, string Line)> _events = [];
 
     private FrameStatistics()
     {
@@ -103,6 +104,24 @@ internal sealed class FrameStatistics
         {
             _perSecond.Clear();
             _stalls.Clear();
+            _events.Clear();
+        }
+    }
+
+    /// <summary>
+    /// Keeps an event of the GPU timeline (a browser frame imported, the GPU busy with a trivial probe), at its time on the
+    /// run's frame clock; the first 400 are kept. Thread-safe (diagnostic).
+    /// </summary>
+    /// <param name="at">The frame clock's elapsed time of the event.</param>
+    /// <param name="line">What happened.</param>
+    internal void Event(TimeSpan at, string line)
+    {
+        lock (_seconds)
+        {
+            if (_events.Count < 400)
+            {
+                _events.Add((at.TotalSeconds, line));
+            }
         }
     }
 
@@ -192,7 +211,8 @@ internal sealed class FrameStatistics
         string stalls;
         lock (_seconds)
         {
-            stalls = string.Concat(_stalls.OrderBy(stall => stall.At).Select(stall => "\nFrame " + stall.Line));
+            stalls = string.Concat(_stalls.OrderBy(stall => stall.At).Select(stall => "\nFrame " + stall.Line))
+                + string.Concat(_events.OrderBy(item => item.At).Select(item => string.Create(CultureInfo.InvariantCulture, $"\nGPU timeline at {item.At:F3} s: {item.Line}")));
             perSecond = _perSecond.Count == 0
                 ? string.Empty
                 : " Each second (browser frames asked/imported; frames rendered/captured/dropped; audio arrived/silence marked): "

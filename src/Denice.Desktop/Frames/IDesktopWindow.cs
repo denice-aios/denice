@@ -41,6 +41,19 @@ internal interface IDesktopWindow : IDisposable
     bool ReleaseFailed { get; }
 
     /// <summary>
+    /// Takes the latest completed GPU probe: how long ago it was committed and how long the GPU took to finish a trivial
+    /// blit, in milliseconds; null where not probed or none completed since the last take (diagnostic).
+    /// </summary>
+    /// <param name="ago">How long ago the probe was committed.</param>
+    /// <param name="took">How long the GPU took to finish it.</param>
+    /// <returns>Whether a probe completed since the last take.</returns>
+    bool TryTakeGpuProbe(out TimeSpan ago, out TimeSpan took)
+    {
+        ago = took = TimeSpan.Zero;
+        return false;
+    }
+
+    /// <summary>
     /// Opens the run's window and its GPU compositor; on an OS whose graphics cannot run the browser's renderer it throws
     /// with the reason, before any window or CEF exists.
     /// </summary>
