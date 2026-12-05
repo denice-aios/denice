@@ -21,7 +21,7 @@ public sealed class LinuxCudaContextTests
     public void TheContextIsCreatedOnTheDeviceOfTheCurrentGlContext()
     {
         using TestLayer t = _egl.Begin();
-        using LinuxGpuContext graphics = _egl.Open();
+        using LinuxGpuContext graphics = FakeEglGraphics.Open();
         t.Use<ICudaDriver>(_driver);
         using var texture = LinuxOwnedTexture.Create(graphics, 16, 8);
         using LinuxCudaContext cuda = LinuxCudaContext.Create(graphics);
@@ -35,7 +35,7 @@ public sealed class LinuxCudaContextTests
     public void ADriverFailureNamesTheOperationAndItsStatus()
     {
         using TestLayer t = _egl.Begin();
-        using LinuxGpuContext graphics = _egl.Open();
+        using LinuxGpuContext graphics = FakeEglGraphics.Open();
         t.Use<ICudaDriver>(_driver);
         using var texture = LinuxOwnedTexture.Create(graphics, 16, 8);
         _driver.Statuses["Initialize"] = 100;
@@ -51,7 +51,7 @@ public sealed class LinuxCudaContextTests
     public void RecordingNeedsExactlyOneDeviceMatchingTheCompositor(uint devices)
     {
         using TestLayer t = _egl.Begin();
-        using LinuxGpuContext graphics = _egl.Open();
+        using LinuxGpuContext graphics = FakeEglGraphics.Open();
         t.Use<ICudaDriver>(_driver);
         using var texture = LinuxOwnedTexture.Create(graphics, 16, 8);
         _driver.DeviceCount = devices;
@@ -65,7 +65,7 @@ public sealed class LinuxCudaContextTests
     public void ADriverWithoutGstreamersApiOrAContextIsNotSupported()
     {
         using TestLayer t = _egl.Begin();
-        using LinuxGpuContext graphics = _egl.Open();
+        using LinuxGpuContext graphics = FakeEglGraphics.Open();
         t.Use<ICudaDriver>(_driver);
         using var texture = LinuxOwnedTexture.Create(graphics, 16, 8);
         _driver.GstCudaLoads = false;
@@ -82,7 +82,7 @@ public sealed class LinuxCudaContextTests
     public void ACopyOwnsOneDeviceFrameAndReleasesTheTextureAndTheContextStack()
     {
         using TestLayer t = _egl.Begin();
-        using LinuxGpuContext graphics = _egl.Open();
+        using LinuxGpuContext graphics = FakeEglGraphics.Open();
         t.Use<ICudaDriver>(_driver);
         using var texture = LinuxOwnedTexture.Create(graphics, 16, 8);
         using LinuxCudaContext cuda = LinuxCudaContext.Create(graphics);
@@ -107,7 +107,7 @@ public sealed class LinuxCudaContextTests
     public void AFailedCopyCleansUpItsTransferAndTheNextFrameCopies()
     {
         using TestLayer t = _egl.Begin();
-        using LinuxGpuContext graphics = _egl.Open();
+        using LinuxGpuContext graphics = FakeEglGraphics.Open();
         t.Use<ICudaDriver>(_driver);
         using var texture = LinuxOwnedTexture.Create(graphics, 16, 8);
         using LinuxCudaContext cuda = LinuxCudaContext.Create(graphics);
@@ -128,7 +128,7 @@ public sealed class LinuxCudaContextTests
     public void ATransferWhoseCleanupFailsStaysPendingAndBlocksFurtherFrames()
     {
         using TestLayer t = _egl.Begin();
-        using LinuxGpuContext graphics = _egl.Open();
+        using LinuxGpuContext graphics = FakeEglGraphics.Open();
         t.Use<ICudaDriver>(_driver);
         using var texture = LinuxOwnedTexture.Create(graphics, 16, 8);
         LinuxCudaContext cuda = LinuxCudaContext.Create(graphics);
@@ -152,7 +152,7 @@ public sealed class LinuxCudaContextTests
     public void ADeviceFrameIsFreedOnlyOnceItsOwnerAndEveryNativeReferenceHaveReleasedIt()
     {
         using TestLayer t = _egl.Begin();
-        using LinuxGpuContext graphics = _egl.Open();
+        using LinuxGpuContext graphics = FakeEglGraphics.Open();
         t.Use<ICudaDriver>(_driver);
         using var texture = LinuxOwnedTexture.Create(graphics, 16, 8);
         using LinuxCudaContext cuda = LinuxCudaContext.Create(graphics);
@@ -182,7 +182,7 @@ public sealed class LinuxCudaContextTests
     public void AFrameGstreamerReleasedStaysAllocatedWhileItsOwnerHoldsIt()
     {
         using TestLayer t = _egl.Begin();
-        using LinuxGpuContext graphics = _egl.Open();
+        using LinuxGpuContext graphics = FakeEglGraphics.Open();
         t.Use<ICudaDriver>(_driver);
         using var texture = LinuxOwnedTexture.Create(graphics, 16, 8);
         using LinuxCudaContext cuda = LinuxCudaContext.Create(graphics);
@@ -201,7 +201,7 @@ public sealed class LinuxCudaContextTests
     public void ACancelledHandOverReturnsTheFrameToItsOwner()
     {
         using TestLayer t = _egl.Begin();
-        using LinuxGpuContext graphics = _egl.Open();
+        using LinuxGpuContext graphics = FakeEglGraphics.Open();
         t.Use<ICudaDriver>(_driver);
         using var texture = LinuxOwnedTexture.Create(graphics, 16, 8);
         using LinuxCudaContext cuda = LinuxCudaContext.Create(graphics);
@@ -218,7 +218,7 @@ public sealed class LinuxCudaContextTests
     public void TheFirstNativeReleaseFailureIsKeptForFinalization()
     {
         using TestLayer t = _egl.Begin();
-        using LinuxGpuContext graphics = _egl.Open();
+        using LinuxGpuContext graphics = FakeEglGraphics.Open();
         t.Use<ICudaDriver>(_driver);
         using var texture = LinuxOwnedTexture.Create(graphics, 16, 8);
         using LinuxCudaContext cuda = LinuxCudaContext.Create(graphics);
@@ -237,7 +237,7 @@ public sealed class LinuxCudaContextTests
     public void TeardownWithAnOutstandingFrameIsRefused()
     {
         using TestLayer t = _egl.Begin();
-        using LinuxGpuContext graphics = _egl.Open();
+        using LinuxGpuContext graphics = FakeEglGraphics.Open();
         t.Use<ICudaDriver>(_driver);
         using var texture = LinuxOwnedTexture.Create(graphics, 16, 8);
         LinuxCudaContext cuda = LinuxCudaContext.Create(graphics);
@@ -259,7 +259,7 @@ public sealed class LinuxCudaContextTests
     public void ACorruptedContextStackRetainsEverythingUntilProcessTeardown()
     {
         using TestLayer t = _egl.Begin();
-        using LinuxGpuContext graphics = _egl.Open();
+        using LinuxGpuContext graphics = FakeEglGraphics.Open();
         t.Use<ICudaDriver>(_driver);
         using var texture = LinuxOwnedTexture.Create(graphics, 16, 8);
         Exception? copyFailure = null;

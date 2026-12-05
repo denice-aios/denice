@@ -21,7 +21,7 @@ public sealed class LinuxOwnedTextureTests
     public void ATextureIsAllocatedCheckedAndWrappedAtItsSize()
     {
         using TestLayer t = _egl.Begin();
-        using LinuxGpuContext graphics = _egl.Open();
+        using LinuxGpuContext graphics = FakeEglGraphics.Open();
         _egl.Calls.Clear();
         using var texture = LinuxOwnedTexture.Create(graphics, 32, 16);
 
@@ -36,7 +36,7 @@ public sealed class LinuxOwnedTextureTests
     public void AGlesAllocationErrorFailsAndDeletesTheTextureAfterCompletingGpuWork()
     {
         using TestLayer t = _egl.Begin();
-        using LinuxGpuContext graphics = _egl.Open();
+        using LinuxGpuContext graphics = FakeEglGraphics.Open();
         _egl.Calls.Clear();
         _egl.QueueGlErrors(0x0505);
 
@@ -51,7 +51,7 @@ public sealed class LinuxOwnedTextureTests
     public void ATextureGlesNeverGeneratedFailsWithoutGpuWork()
     {
         using TestLayer t = _egl.Begin();
-        using LinuxGpuContext graphics = _egl.Open();
+        using LinuxGpuContext graphics = FakeEglGraphics.Open();
         _egl.Calls.Clear();
         _egl.NextTexture = 0;
 
@@ -65,7 +65,7 @@ public sealed class LinuxOwnedTextureTests
     public void ATextureSkiaCannotWrapFails()
     {
         using TestLayer t = _egl.Begin();
-        using LinuxGpuContext graphics = _egl.Open();
+        using LinuxGpuContext graphics = FakeEglGraphics.Open();
         _egl.Calls.Clear();
         _egl.Failing.Add("WrapOwnedTexture");
 
@@ -81,7 +81,7 @@ public sealed class LinuxOwnedTextureTests
     public void ATextureNeedsAPositiveSize(int width, int height)
     {
         using TestLayer t = _egl.Begin();
-        using LinuxGpuContext graphics = _egl.Open();
+        using LinuxGpuContext graphics = FakeEglGraphics.Open();
         _egl.Calls.Clear();
         Action create = () => LinuxOwnedTexture.Create(graphics, width, height);
 
@@ -93,7 +93,7 @@ public sealed class LinuxOwnedTextureTests
     public void RetainingCompletesProducerWorkAndARetainedTextureIsNeitherRenderedNorDeleted()
     {
         using TestLayer t = _egl.Begin();
-        using LinuxGpuContext graphics = _egl.Open();
+        using LinuxGpuContext graphics = FakeEglGraphics.Open();
         _egl.Calls.Clear();
         var texture = LinuxOwnedTexture.Create(graphics, 32, 16);
         _egl.Calls.Clear();
@@ -120,7 +120,7 @@ public sealed class LinuxOwnedTextureTests
     public void EachLeaseCountsOnceHoweverOftenItIsReleased()
     {
         using TestLayer t = _egl.Begin();
-        using LinuxGpuContext graphics = _egl.Open();
+        using LinuxGpuContext graphics = FakeEglGraphics.Open();
         _egl.Calls.Clear();
         using var texture = LinuxOwnedTexture.Create(graphics, 32, 16);
         IDisposable first = texture.Retain();
@@ -138,7 +138,7 @@ public sealed class LinuxOwnedTextureTests
     public void AGlesErrorBeforeRetainingFailsWithoutALease()
     {
         using TestLayer t = _egl.Begin();
-        using LinuxGpuContext graphics = _egl.Open();
+        using LinuxGpuContext graphics = FakeEglGraphics.Open();
         _egl.Calls.Clear();
         using var texture = LinuxOwnedTexture.Create(graphics, 32, 16);
         _egl.QueueGlErrors(0x0502);
@@ -153,7 +153,7 @@ public sealed class LinuxOwnedTextureTests
     public void ADisposedTextureCannotBeRetainedOrRendered()
     {
         using TestLayer t = _egl.Begin();
-        using LinuxGpuContext graphics = _egl.Open();
+        using LinuxGpuContext graphics = FakeEglGraphics.Open();
         _egl.Calls.Clear();
         var texture = LinuxOwnedTexture.Create(graphics, 32, 16);
         texture.Dispose();

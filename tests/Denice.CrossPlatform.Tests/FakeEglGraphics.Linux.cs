@@ -297,23 +297,9 @@ internal sealed class FakeEglGraphics : IEglGraphics
         SkiaReleased = true;
     }
 
-    /// <summary>
-    /// Begins a test layer on which this fake is the GPU, <see cref="Window"/> the X11 display, and the real X11 startup
-    /// error scope runs over it; anything else the code asks for fails by name.
-    /// </summary>
-    /// <returns>The layer; dispose it when the test ends.</returns>
-    internal TestLayer Begin()
-    {
-        TestLayer t = TestLookup.Begin(Unfaked.Fail);
-        t.Use<IEglGraphics>(this);
-        t.Use<IX11Display>(Window);
-        t.Shared<IX11StartupErrors>(_ => new X11StartupErrors());
-        return t;
-    }
-
     /// <summary>Starts a GPU context, 64 by 48 pixels, on this fake and its window, on the layer <see cref="Begin"/> began.</summary>
     /// <returns>The started context.</returns>
-    internal LinuxGpuContext Open() => LinuxGpuContext.Create(64, 48, new CallbackFailures());
+    internal static LinuxGpuContext Open() => LinuxGpuContext.Create(64, 48, new CallbackFailures());
 
     /// <summary>Opens the real Linux desktop window (64 x 48) on this GPU and puts it on the layer as the desktop window.</summary>
     /// <param name="t">The layer <see cref="Begin"/> started.</param>
@@ -337,6 +323,21 @@ internal sealed class FakeEglGraphics : IEglGraphics
     /// <param name="size">The presented frame's pixel size.</param>
     internal static void Present(LinuxDesktopWindow window, double seconds, SKSizeI size) =>
         window.Present(seconds, new SceneLayout(Scene, size, SKRect.Create(size.Width, size.Height), CenteredOrbSlot.In(size), null, null, default, OrbPose.AtRest(OrbLook.Idle)));
+
+    /// <summary>
+    /// Begins a test layer on which this fake is the GPU, <see cref="Window"/> the X11 display, and the real X11 startup
+    /// error scope runs over it; anything else the code asks for fails by name, or is production's.
+    /// </summary>
+    /// <param name="unfaked">What a service the test does not fake is.</param>
+    /// <returns>The layer; dispose it when the test ends.</returns>
+    internal TestLayer Begin(Unfaked unfaked = Unfaked.Fail)
+    {
+        TestLayer t = TestLookup.Begin(unfaked);
+        t.Use<IEglGraphics>(this);
+        t.Use<IX11Display>(Window);
+        t.Shared<IX11StartupErrors>(_ => new X11StartupErrors());
+        return t;
+    }
 
     /// <summary>Queues the GL errors the next <see cref="GlError"/> calls return (zero afterwards).</summary>
     /// <param name="errors">The errors.</param>

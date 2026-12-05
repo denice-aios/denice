@@ -22,7 +22,7 @@ public sealed class GstHardwareEncoderTests
     public void TheFirstFactoryFixedToTheInputDeviceIsSelectedAndGivenTheSharedContext()
     {
         using TestLayer t = _egl.Begin();
-        using LinuxGpuContext graphics = _egl.Open();
+        using LinuxGpuContext graphics = FakeEglGraphics.Open();
         t.Use<ICudaDriver>(new FakeCudaDriver()).Use<IGstMedia>(_media);
         using LinuxCudaContext cuda = LinuxCudaContext.Create(graphics);
         using GstHardwareEncoder encoder = GstHardwareEncoder.Create(cuda, 64, 48);
@@ -41,7 +41,7 @@ public sealed class GstHardwareEncoderTests
     public void AFactoryFixedToAnotherDeviceIsSkipped()
     {
         using TestLayer t = _egl.Begin();
-        using LinuxGpuContext graphics = _egl.Open();
+        using LinuxGpuContext graphics = FakeEglGraphics.Open();
         t.Use<ICudaDriver>(new FakeCudaDriver()).Use<IGstMedia>(_media);
         using LinuxCudaContext cuda = LinuxCudaContext.Create(graphics);
         _media.FixedDevices["nvh264enc"] = 1;
@@ -55,7 +55,7 @@ public sealed class GstHardwareEncoderTests
     public void NoFactoryOnTheInputDeviceIsNotSupported()
     {
         using TestLayer t = _egl.Begin();
-        using LinuxGpuContext graphics = _egl.Open();
+        using LinuxGpuContext graphics = FakeEglGraphics.Open();
         t.Use<ICudaDriver>(new FakeCudaDriver()).Use<IGstMedia>(_media);
         using LinuxCudaContext cuda = LinuxCudaContext.Create(graphics);
         _media.FixedDevices.Clear();
@@ -71,7 +71,7 @@ public sealed class GstHardwareEncoderTests
     public void AnInputContextWithoutADeviceIsNotSupported()
     {
         using TestLayer t = _egl.Begin();
-        using LinuxGpuContext graphics = _egl.Open();
+        using LinuxGpuContext graphics = FakeEglGraphics.Open();
         t.Use<ICudaDriver>(new FakeCudaDriver()).Use<IGstMedia>(_media);
         using LinuxCudaContext cuda = LinuxCudaContext.Create(graphics);
         _media.ContextDevice = null;
@@ -86,7 +86,7 @@ public sealed class GstHardwareEncoderTests
     public void TheEncoderMustAnswerWithTheInputContext()
     {
         using TestLayer t = _egl.Begin();
-        using LinuxGpuContext graphics = _egl.Open();
+        using LinuxGpuContext graphics = FakeEglGraphics.Open();
         t.Use<ICudaDriver>(new FakeCudaDriver()).Use<IGstMedia>(_media);
         using LinuxCudaContext cuda = LinuxCudaContext.Create(graphics);
         using GstHardwareEncoder encoder = GstHardwareEncoder.Create(cuda, 64, 48);
@@ -102,7 +102,7 @@ public sealed class GstHardwareEncoderTests
     public void AnEncoderOnAnotherContextIsACpuFallbackAndIsRejected(long context)
     {
         using TestLayer t = _egl.Begin();
-        using LinuxGpuContext graphics = _egl.Open();
+        using LinuxGpuContext graphics = FakeEglGraphics.Open();
         t.Use<ICudaDriver>(new FakeCudaDriver()).Use<IGstMedia>(_media);
         using LinuxCudaContext cuda = LinuxCudaContext.Create(graphics);
         using GstHardwareEncoder encoder = GstHardwareEncoder.Create(cuda, 64, 48);
@@ -117,7 +117,7 @@ public sealed class GstHardwareEncoderTests
     public void AnEncoderThatDoesNotAnswerItsContextQueryIsRejected()
     {
         using TestLayer t = _egl.Begin();
-        using LinuxGpuContext graphics = _egl.Open();
+        using LinuxGpuContext graphics = FakeEglGraphics.Open();
         t.Use<ICudaDriver>(new FakeCudaDriver()).Use<IGstMedia>(_media);
         using LinuxCudaContext cuda = LinuxCudaContext.Create(graphics);
         using GstHardwareEncoder encoder = GstHardwareEncoder.Create(cuda, 64, 48);
@@ -136,7 +136,7 @@ public sealed class GstHardwareEncoderTests
     public void DisposingReleasesTheElementOnce()
     {
         using TestLayer t = _egl.Begin();
-        using LinuxGpuContext graphics = _egl.Open();
+        using LinuxGpuContext graphics = FakeEglGraphics.Open();
         t.Use<ICudaDriver>(new FakeCudaDriver()).Use<IGstMedia>(_media);
         using LinuxCudaContext cuda = LinuxCudaContext.Create(graphics);
         GstHardwareEncoder encoder = GstHardwareEncoder.Create(cuda, 64, 48);

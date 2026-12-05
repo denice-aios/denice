@@ -22,7 +22,7 @@ public sealed class LinuxGpuContextTests
     public void StartUpBindsGlesAfterInitializingAndCreatesTheWindowWithTheConfigurationsVisual()
     {
         using TestLayer t = _egl.Begin();
-        using LinuxGpuContext graphics = _egl.Open();
+        using LinuxGpuContext graphics = FakeEglGraphics.Open();
 
         _egl.Calls.Should().Equal(
             "OpenDisplay",
@@ -55,7 +55,7 @@ public sealed class LinuxGpuContextTests
         using TestLayer t = _egl.Begin();
         _egl.Renderer = renderer;
 
-        Action open = () => _egl.Open();
+        Action open = () => FakeEglGraphics.Open();
 
         open.Should().Throw<NotSupportedException>().WithMessage("The EGL display supplied no identifiable hardware renderer: " + renderer);
         _egl.Calls.Should().NotContain("CreateSkia");
@@ -83,7 +83,7 @@ public sealed class LinuxGpuContextTests
         _egl.Failing.Add(step);
         _egl.Error = 0x3003;
 
-        Action open = () => _egl.Open();
+        Action open = () => FakeEglGraphics.Open();
 
         open.Should().Throw<InvalidOperationException>().WithMessage($"EGL could not {operation}; error 0x3003.");
     }
@@ -94,7 +94,7 @@ public sealed class LinuxGpuContextTests
         using TestLayer t = _egl.Begin();
         _egl.ConfigCount = 0;
 
-        Action open = () => _egl.Open();
+        Action open = () => FakeEglGraphics.Open();
 
         open.Should().Throw<InvalidOperationException>().WithMessage("EGL could not find an RGBA8 GLES3 configuration; error 0x3009.");
         _egl.Window.Visual.Should().BeNull("no window is created without a configuration");
@@ -108,7 +108,7 @@ public sealed class LinuxGpuContextTests
         using TestLayer t = _egl.Begin();
         _egl.Skia = (SkiaCreation)creation;
 
-        Action open = () => _egl.Open();
+        Action open = () => FakeEglGraphics.Open();
 
         open.Should().Throw<InvalidOperationException>().WithMessage(message);
     }
@@ -119,7 +119,7 @@ public sealed class LinuxGpuContextTests
         using TestLayer t = _egl.Begin();
         _egl.Failing.Add("OpenDisplay");
 
-        Action open = () => _egl.Open();
+        Action open = () => FakeEglGraphics.Open();
 
         open.Should().Throw<InvalidOperationException>();
         _egl.Calls.Should().NotContain("ReleaseCurrent");
@@ -132,7 +132,7 @@ public sealed class LinuxGpuContextTests
         using TestLayer t = _egl.Begin();
         _egl.Failing.Add("CreateWindowSurface");
 
-        Action open = () => _egl.Open();
+        Action open = () => FakeEglGraphics.Open();
 
         open.Should().Throw<InvalidOperationException>();
         _egl.Calls.Should().NotContain("DestroySurface");
@@ -143,7 +143,7 @@ public sealed class LinuxGpuContextTests
     public void AFailedTeardownStepIsReportedAsCleanupFailure()
     {
         using TestLayer t = _egl.Begin();
-        LinuxGpuContext graphics = _egl.Open();
+        LinuxGpuContext graphics = FakeEglGraphics.Open();
         _egl.Failing.Add("DestroyContext");
 
         graphics.Dispose();
@@ -158,7 +158,7 @@ public sealed class LinuxGpuContextTests
     public void ACleanTeardownReportsNoFailure()
     {
         using TestLayer t = _egl.Begin();
-        LinuxGpuContext graphics = _egl.Open();
+        LinuxGpuContext graphics = FakeEglGraphics.Open();
 
         graphics.Dispose();
 
@@ -181,7 +181,7 @@ public sealed class LinuxGpuContextTests
     public void AMissingEglExtensionIsNotSupported()
     {
         using TestLayer t = _egl.Begin();
-        using LinuxGpuContext graphics = _egl.Open();
+        using LinuxGpuContext graphics = FakeEglGraphics.Open();
 
         Action require = () => graphics.RequireExtension("EGL_KHR_gl_texture_2D_image");
 
@@ -193,7 +193,7 @@ public sealed class LinuxGpuContextTests
     public void GlExtensionsAreReadFromTheContextAndMatchedExactly()
     {
         using TestLayer t = _egl.Begin();
-        using LinuxGpuContext graphics = _egl.Open();
+        using LinuxGpuContext graphics = FakeEglGraphics.Open();
 
         graphics.RequireGlExtension("GL_OES_EGL_image");
         Action require = () => graphics.RequireGlExtension("GL_OES_EGL_image_external");
@@ -205,7 +205,7 @@ public sealed class LinuxGpuContextTests
     public void PresentingSubmitsSkiaWorkThenSwapsAndReportsAFailedSwap()
     {
         using TestLayer t = _egl.Begin();
-        using LinuxGpuContext graphics = _egl.Open();
+        using LinuxGpuContext graphics = FakeEglGraphics.Open();
         _egl.Calls.Clear();
 
         graphics.Present();
@@ -220,7 +220,7 @@ public sealed class LinuxGpuContextTests
     public void TheWindowTargetNeedsAVisibleAreaAndAWrappableFramebuffer()
     {
         using TestLayer t = _egl.Begin();
-        using LinuxGpuContext graphics = _egl.Open();
+        using LinuxGpuContext graphics = FakeEglGraphics.Open();
         using (SKSurface target = graphics.CreateWindowTarget())
         {
             target.Canvas.DeviceClipBounds.Size.Should().Be(new SKSizeI(64, 48));

@@ -31,7 +31,7 @@ public sealed class LinuxSharedFrameTests
     {
         using TestLayer t = _egl.Begin();
         _egl.Extensions = string.Join(' ', _egl.Extensions.Split(' ').Where(name => !string.Equals(name, missing, StringComparison.Ordinal)));
-        using LinuxGpuContext graphics = _egl.Open();
+        using LinuxGpuContext graphics = FakeEglGraphics.Open();
 
         Action create = () => LinuxSharedFrame.Create(graphics);
 
@@ -43,7 +43,7 @@ public sealed class LinuxSharedFrameTests
     public void TheGlesImageExtensionMustBePresent()
     {
         using TestLayer t = _egl.Begin();
-        using LinuxGpuContext graphics = _egl.Open();
+        using LinuxGpuContext graphics = FakeEglGraphics.Open();
         _egl.GlExtensions.Remove("GL_OES_EGL_image");
 
         Action create = () => LinuxSharedFrame.Create(graphics);
@@ -55,7 +55,7 @@ public sealed class LinuxSharedFrameTests
     public void ACopyDrawsTheImportedImageAndCompletesTheBorrowedReadBeforeReleasingIt()
     {
         using TestLayer t = _egl.Begin();
-        using LinuxGpuContext graphics = _egl.Open();
+        using LinuxGpuContext graphics = FakeEglGraphics.Open();
         using LinuxSharedFrame frame = LinuxSharedFrame.Create(graphics);
         _egl.Calls.Clear();
 
@@ -86,7 +86,7 @@ public sealed class LinuxSharedFrameTests
     public void TheOwnedSurfaceIsReusedAtTheSameSize()
     {
         using TestLayer t = _egl.Begin();
-        using LinuxGpuContext graphics = _egl.Open();
+        using LinuxGpuContext graphics = FakeEglGraphics.Open();
         using LinuxSharedFrame frame = LinuxSharedFrame.Create(graphics);
         Copy(frame);
         _egl.Calls.Clear();
@@ -100,7 +100,7 @@ public sealed class LinuxSharedFrameTests
     public void AnImageEglRejectsFailsBeforeAnyTexture()
     {
         using TestLayer t = _egl.Begin();
-        using LinuxGpuContext graphics = _egl.Open();
+        using LinuxGpuContext graphics = FakeEglGraphics.Open();
         using LinuxSharedFrame frame = LinuxSharedFrame.Create(graphics);
         _egl.Image = 0;
         _egl.Calls.Clear();
@@ -116,7 +116,7 @@ public sealed class LinuxSharedFrameTests
     public void ATextureGlesCannotSampleIsDeletedWithItsImageAndNothingIsDrained()
     {
         using TestLayer t = _egl.Begin();
-        using LinuxGpuContext graphics = _egl.Open();
+        using LinuxGpuContext graphics = FakeEglGraphics.Open();
         using LinuxSharedFrame frame = LinuxSharedFrame.Create(graphics);
         _egl.Calls.Clear();
         _egl.QueueGlErrors(0x0500);
@@ -133,7 +133,7 @@ public sealed class LinuxSharedFrameTests
     public void AnImageSkiaCannotWrapIsReleasedWithoutDraining()
     {
         using TestLayer t = _egl.Begin();
-        using LinuxGpuContext graphics = _egl.Open();
+        using LinuxGpuContext graphics = FakeEglGraphics.Open();
         using LinuxSharedFrame frame = LinuxSharedFrame.Create(graphics);
         _egl.Failing.Add("WrapTexture");
         _egl.Calls.Clear();
@@ -149,7 +149,7 @@ public sealed class LinuxSharedFrameTests
     public void AFailedDrainAbandonsSkiaThenFinishesAndReleasesWithoutResettingTheAbandonedContext()
     {
         using TestLayer t = _egl.Begin();
-        using LinuxGpuContext graphics = _egl.Open();
+        using LinuxGpuContext graphics = FakeEglGraphics.Open();
         using LinuxSharedFrame frame = LinuxSharedFrame.Create(graphics);
         _egl.Calls.Clear();
 
@@ -167,7 +167,7 @@ public sealed class LinuxSharedFrameTests
     public void AFailedDrainAfterASuccessfulCopyAlsoAbandonsAndReleases()
     {
         using TestLayer t = _egl.Begin();
-        using LinuxGpuContext graphics = _egl.Open();
+        using LinuxGpuContext graphics = FakeEglGraphics.Open();
         using LinuxSharedFrame frame = LinuxSharedFrame.Create(graphics);
         _egl.Calls.Clear();
         _egl.FlushAndWaitFailsAfter = 1;
