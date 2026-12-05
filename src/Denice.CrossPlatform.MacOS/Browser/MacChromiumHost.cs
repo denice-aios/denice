@@ -29,6 +29,26 @@ internal sealed class MacChromiumHost : IChromiumHost
     }
 
     /// <inheritdoc />
+    /// <remarks>
+    /// <para>
+    /// <c>AudioServiceOutOfProcess</c>: single-process runs Chromium's audio service in process, but MediaDevicesManager
+    /// binds the service's DeviceNotifier whenever this feature is enabled; that notifier's destructor runs after the
+    /// browser SystemMonitor is gone and crashes CEF shutdown once a page has selected an output device. Disabling the
+    /// feature keeps device monitoring on the browser SystemMonitor (approved for macOS: document-2053ad5f…, revision
+    /// 9248c6e9…).
+    /// </para>
+    /// <para>
+    /// <c>SkiaGraphite</c> (on by default only on Apple, gpu/config/gpu_finch_features.cc): with Graphite, closing the
+    /// browser destroys its GPU output surface without waiting for the frame copies still on the GPU
+    /// (~SkiaOutputSurfaceImplOnGpu waits only with Ganesh, <c>submit(GrSyncCpu::kYes)</c>). Those copies then finish
+    /// during CefShutdown's in-process GPU thread teardown, after the GPU scheduler is freed, and crash (exit 139,
+    /// FrameSinkVideoCapturerImpl → ~GmbVideoFramePoolContext → gpu::Scheduler). Ganesh, as on Windows and Linux, finishes
+    /// them while the browser closes (Tim: "Okay fix it.").
+    /// </para>
+    /// </remarks>
+    public IReadOnlyList<string> DisabledFeatures { get; } = ["AudioServiceOutOfProcess", "SkiaGraphite"];
+
+    /// <inheritdoc />
     public void ConfigureSettings(CefSettings settings)
     {
         ArgumentNullException.ThrowIfNull(settings);
@@ -48,12 +68,6 @@ internal sealed class MacChromiumHost : IChromiumHost
     {
         ArgumentNullException.ThrowIfNull(commandLine);
         commandLine.AppendSwitch("use-mock-keychain");
-
-        // Single-process runs Chromium's audio service in process, but MediaDevicesManager binds the service's DeviceNotifier
-        // whenever this feature is enabled; that notifier's destructor runs after the browser SystemMonitor is gone and
-        // crashes CEF shutdown once a page has selected an output device. Disabling the feature keeps device monitoring
-        // on the browser SystemMonitor (approved for macOS: document-2053ad5f…, revision 9248c6e9…).
-        commandLine.AppendSwitch("disable-features", "AudioServiceOutOfProcess");
     }
 
     /// <inheritdoc />

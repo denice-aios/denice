@@ -79,6 +79,8 @@ public sealed partial class AudioRedirectionProofTests
     /// <param name="inner">The Windows host.</param>
     private sealed class ReferenceCaptureHost(IChromiumHost inner) : IChromiumHost
     {
+        public IReadOnlyList<string> DisabledFeatures => inner.DisabledFeatures;
+
         public void ConfigureSettings(CefSettings settings) => inner.ConfigureSettings(settings);
 
         public void ConfigureCommandLine(CefCommandLine commandLine) => inner.ConfigureCommandLine(commandLine);

@@ -20,6 +20,9 @@ internal sealed class WindowsChromiumHost : IChromiumHost
     }
 
     /// <inheritdoc />
+    public IReadOnlyList<string> DisabledFeatures { get; } = [];
+
+    /// <inheritdoc />
     public void ConfigureSettings(CefSettings settings)
     {
         // The shared CEF settings apply unchanged on this platform.

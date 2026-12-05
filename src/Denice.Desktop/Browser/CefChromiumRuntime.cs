@@ -118,6 +118,22 @@ internal sealed class CefChromiumRuntime : IChromiumRuntime
         _client = null;
     }
 
+    /// <summary>
+    /// The value of the browser's one <c>--disable-features</c> switch, or null for none: Chromium keeps only the last
+    /// switch of a name, so the shared feature and the OS's go in one comma-separated list.
+    /// </summary>
+    /// <param name="loadsExtension">Whether the page speech extension is loaded: then
+    /// <c>DisableLoadExtensionCommandLineSwitch</c> keeps <c>--load-extension</c> honoured should this build gate it.</param>
+    /// <param name="hostFeatures">The OS's disabled features (<see cref="IChromiumHost.DisabledFeatures"/>).</param>
+    /// <returns>The switch value, or null.</returns>
+    internal static string? DisabledFeatures(bool loadsExtension, IReadOnlyList<string> hostFeatures)
+    {
+        ArgumentNullException.ThrowIfNull(hostFeatures);
+        IEnumerable<string> features = loadsExtension ? hostFeatures.Prepend("DisableLoadExtensionCommandLineSwitch") : hostFeatures;
+        string value = string.Join(',', features);
+        return value.Length == 0 ? null : value;
+    }
+
     /// <summary>CEF's requests for immediate main-thread work, made from any thread and taken by the pump.</summary>
     private sealed class WorkRequests
     {
@@ -139,15 +155,20 @@ internal sealed class CefChromiumRuntime : IChromiumRuntime
             commandLine.AppendSwitch("single-process");
             commandLine.AppendSwitch("in-process-gpu");
             commandLine.AppendSwitch("disable-gpu-sandbox");
-            if (ServiceLookup.Get<IPageSpeech>().ExtensionDirectory is { } extension)
+            string? extension = ServiceLookup.Get<IPageSpeech>().ExtensionDirectory;
+            if (extension is not null)
             {
-                // Page speech: the bundled speech extension is the only speech engine. The disabled feature keeps
-                // --load-extension honoured should this build gate it.
+                // Page speech: the bundled speech extension is the only speech engine.
                 commandLine.AppendSwitch("load-extension", extension);
-                commandLine.AppendSwitch("disable-features", "DisableLoadExtensionCommandLineSwitch");
             }
 
-            ServiceLookup.Get<IChromiumHost>().ConfigureCommandLine(commandLine);
+            IChromiumHost host = ServiceLookup.Get<IChromiumHost>();
+            if (DisabledFeatures(extension is not null, host.DisabledFeatures) is { } disabled)
+            {
+                commandLine.AppendSwitch("disable-features", disabled);
+            }
+
+            host.ConfigureCommandLine(commandLine);
         }
     }
 

@@ -13,11 +13,20 @@ namespace Denice.Desktop.Browser;
 /// </summary>
 internal interface IChromiumHost
 {
+    /// <summary>
+    /// Gets the Chromium features the OS turns off. The browser joins them with its own into its one
+    /// <c>--disable-features</c> switch, since a second switch of that name would replace the first.
+    /// </summary>
+    IReadOnlyList<string> DisabledFeatures { get; }
+
     /// <summary>Adds the OS's CEF settings to the shared ones, just before CefRuntime.Initialize.</summary>
     /// <param name="settings">The shared settings.</param>
     void ConfigureSettings(CefSettings settings);
 
-    /// <summary>Adds the OS's Chromium switches after the shared ones, while CEF reads its command line during initialization.</summary>
+    /// <summary>
+    /// Adds the OS's Chromium switches after the shared ones, while CEF reads its command line during initialization;
+    /// disabled features go in <see cref="DisabledFeatures"/>, not here.
+    /// </summary>
     /// <param name="commandLine">The browser process command line.</param>
     void ConfigureCommandLine(CefCommandLine commandLine);
 

@@ -24,19 +24,7 @@ internal sealed class CefBrowserView : IBrowserView
     public void BeginFrame(BrowserHandle browser) => Cef(browser).GetHost().SendExternalBeginFrame();
 
     /// <inheritdoc />
-    /// <remarks>
-    /// The browser is hidden first, which stops Chromium capturing its frames, so the close and CEF's shutdown after it do
-    /// not start while new frames are being copied back from the GPU. In single-process mode CEF's shutdown can free the GPU
-    /// thread's scheduler while such a copy is still finishing, and the copy's cleanup then reads freed memory (exit 139,
-    /// run 47495301543: viz::GmbVideoFramePoolContext's destructor in gpu::Scheduler::ScheduleTaskHelper during
-    /// CefShutdown). Hiding narrows that race; a copy already in flight can still lose it.
-    /// </remarks>
-    public void Close(BrowserHandle browser)
-    {
-        CefBrowserHost host = Cef(browser).GetHost();
-        host.WasHidden(true);
-        host.CloseBrowser(true);
-    }
+    public void Close(BrowserHandle browser) => Cef(browser).GetHost().CloseBrowser(true);
 
     /// <inheritdoc />
     public void MouseMove(BrowserHandle browser, int x, int y, bool leave) =>

@@ -30,6 +30,9 @@ internal sealed class SoftwareGraphicsChromiumHost(IChromiumHost inner, string b
     internal const string D3D11Warp = "d3d11-warp";
 
     /// <inheritdoc />
+    public IReadOnlyList<string> DisabledFeatures => inner.DisabledFeatures;
+
+    /// <inheritdoc />
     public void ConfigureSettings(CefSettings settings) => inner.ConfigureSettings(settings);
 
     /// <inheritdoc />
