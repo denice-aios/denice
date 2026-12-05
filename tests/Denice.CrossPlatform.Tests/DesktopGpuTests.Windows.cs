@@ -149,7 +149,7 @@ public sealed partial class DesktopGpuTests
             IVideoEncoder encoder = ServiceLookup.Get<IVideoEncoder>();
             encoder.Start(path, new SKSizeI(256, 256));
 
-            UnevenFrameTimesProof.Record(encoder, frame => DrawRecordingPattern(context, bottomRight: frame % 2 == 1), window.PumpEvents, ServiceLookup.Get<TimeProvider>());
+            UnevenFrameTimesProof.Record(encoder, frame => DrawRecordingPattern(context, bottomRight: frame % 2 == 1), () => window.PumpEvents(SceneFit.FollowsWindow), ServiceLookup.Get<TimeProvider>());
             window.EndDrawing();
         }
 
@@ -204,7 +204,7 @@ public sealed partial class DesktopGpuTests
         {
             context.AttachWindow(window.Handle);
             using var scene = OrbScene.Create(context.CreateSurface);
-            window.Pump();
+            window.Pump(SceneFit.FollowsWindow);
             SKSizeI size = window.GetClientSize();
             Assert.True(size.Width > 0 && size.Height > 0);
             using SKBitmap first = DrawFrame(context, scene, size, 0);

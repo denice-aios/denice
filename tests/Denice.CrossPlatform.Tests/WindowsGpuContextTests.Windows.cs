@@ -374,14 +374,14 @@ public sealed class WindowsGpuContextTests
         using var screen = SKSurface.Create(new SKImageInfo(80, 60));
         context.CreatePresentationTarget(64, 48).Dispose();
 
-        context.DrawPresentation(screen.Canvas);
-        context.DrawPresentation(screen.Canvas);
+        context.DrawPresentation(screen.Canvas, screen.Canvas.LocalClipBounds);
+        context.DrawPresentation(screen.Canvas, screen.Canvas.LocalClipBounds);
 
         _angle.ImportedTextures.Should().Equal(Device.Created[0].NativePointer);
         _angle.DestroyedImages.Should().BeEmpty();
         context.CreatePresentationTarget(80, 60).Dispose();
         _angle.DestroyedImages.Should().Equal(_angle.Images[0]);
-        context.DrawPresentation(screen.Canvas);
+        context.DrawPresentation(screen.Canvas, screen.Canvas.LocalClipBounds);
         _angle.ImportedTextures.Should().Equal(Device.Created[0].NativePointer, Device.Created[1].NativePointer);
         _skia.Textures.Should().Equal(new FakeSkiaGpu.DrawnTexture(7, 64, 48), new FakeSkiaGpu.DrawnTexture(7, 64, 48), new FakeSkiaGpu.DrawnTexture(7, 80, 60));
         _skia.FlushesAndWaits.Should().Be(0);
@@ -395,7 +395,7 @@ public sealed class WindowsGpuContextTests
         WindowsGpuContext context = Open();
         using var screen = SKSurface.Create(new SKImageInfo(64, 48));
         context.CreatePresentationTarget(64, 48).Dispose();
-        context.DrawPresentation(screen.Canvas);
+        context.DrawPresentation(screen.Canvas, screen.Canvas.LocalClipBounds);
 
         context.Dispose();
 

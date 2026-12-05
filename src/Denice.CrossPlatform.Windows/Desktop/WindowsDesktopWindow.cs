@@ -17,7 +17,8 @@ namespace Denice.CrossPlatform.Windows.Desktop;
 /// (<see cref="WindowsSharedFrame"/>). The frames thread draws on the compositor's device with ANGLE and Skia
 /// (<see cref="WindowsGpuContext"/>), bound to it from <see cref="BeginDrawing"/> to <see cref="EndDrawing"/>: it binds each
 /// picture's draw-device texture once (<see cref="DrawnPictures"/>), composes the core's <see cref="SceneLayout"/> into the
-/// owned presentation texture the encoder reads, copies that to the window surface, and signals a shared fence with each
+/// owned presentation texture at the composition's size, which the encoder reads, copies that fitted into the window
+/// surface (1:1 when the scene follows the window), and signals a shared fence with each
 /// frame's number after the frame's work, which <see cref="CompletedFrames"/> reads on the import device without waiting.
 /// Nothing on the frames thread waits for the GPU per frame. It is registered once per process; the run opens it
 /// (<see cref="Open"/>) and closes it (<see cref="Close"/>), after which it may open again.
@@ -143,11 +144,11 @@ internal sealed class WindowsDesktopWindow : IDesktopWindow
 
     /// <inheritdoc />
     /// <remarks>The window sends pointer messages to the registered browser.</remarks>
-    public void PumpEvents()
+    public void PumpEvents(SceneFit fit)
     {
         WindowsWindow window = Window;
         window.AttachBrowser();
-        window.Pump();
+        window.Pump(fit);
     }
 
     /// <inheritdoc />
@@ -190,8 +191,10 @@ internal sealed class WindowsDesktopWindow : IDesktopWindow
 
         context.MakeCurrent();
         context.ResetSkia();
-        using SKSurface screen = context.CreateWindowTarget(size.Width, size.Height);
-        context.DrawPresentation(screen.Canvas);
+        SKSizeI window = layout.WindowSize;
+        using SKSurface screen = context.CreateWindowTarget(window.Width, window.Height);
+        screen.Canvas.Clear(OrbScene.Ground);
+        context.DrawPresentation(screen.Canvas, layout.WindowDestination);
         screen.Flush();
         context.Present();
     }

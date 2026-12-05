@@ -50,7 +50,7 @@ internal sealed class LinuxVideoEncoder : IVideoEncoder
     public bool IsReadyForVideo => Graph.QueuedFrames < GstRecordingGraph.MaximumQueuedFrames && Cuda.OutstandingFrames < MaximumOutstandingFrames;
 
     /// <inheritdoc />
-    public string Readiness => string.Create(CultureInfo.InvariantCulture, $"source queue {Graph.QueuedFrames}/{GstRecordingGraph.MaximumQueuedFrames}, CUDA frames held {Cuda.OutstandingFrames}/{MaximumOutstandingFrames} (slot x GStreamer references: {Cuda.HeldFrames})");
+    public string Readiness => string.Create(CultureInfo.InvariantCulture, $"source queue {Graph.QueuedFrames}/{GstRecordingGraph.MaximumQueuedFrames}, CUDA frames held {Cuda.OutstandingFrames}/{MaximumOutstandingFrames} (first-last slot x GStreamer references: {Cuda.HeldFrames})");
 
     private GstRecordingGraph Graph => _graph!;
 
@@ -81,7 +81,8 @@ internal sealed class LinuxVideoEncoder : IVideoEncoder
                 ServiceLookup.Get<IEglGraphics>().ResetSkia();
             }
 
-            frame.Slot = frameIndex;
+            frame.FirstSlot = frameIndex;
+            frame.LastSlot = frameIndex;
             _captures.Enqueue(new CapturedFrame(frameIndex, frame));
         });
     }
@@ -115,6 +116,14 @@ internal sealed class LinuxVideoEncoder : IVideoEncoder
             _held?.Dispose();
             _held = frame;
         });
+    }
+
+    /// <inheritdoc />
+    public void SubmitHeld(long frameIndex, int fps)
+    {
+        LinuxCudaContext.DeviceFrame held = _held ?? throw new RecordingException("No captured frame is held.");
+        held.LastSlot = frameIndex;
+        Guard(() => Graph.Push(held, FrameTime(frameIndex, fps), FrameDuration(frameIndex, fps)));
     }
 
     /// <inheritdoc />
@@ -189,7 +198,7 @@ internal sealed class LinuxVideoEncoder : IVideoEncoder
     }
 
     /// <summary>
-    /// Stops and releases the graph, then the last captured frame and the CUDA context; a failure leaves them retained. The next
+    /// Stops and releases the graph, then the held frame and the CUDA context; a failure leaves them retained. The next
     /// <see cref="Start"/> opens the encoder again.
     /// </summary>
     public void Close()

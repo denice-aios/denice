@@ -395,15 +395,15 @@ internal sealed class WindowsGpuContext : IDisposable
     }
 
     /// <summary>
-    /// Draws the composed presentation texture onto a canvas at its full size, through its picture bound once per
+    /// Draws the whole composed presentation texture onto a canvas at a destination, through its picture bound once per
     /// presentation texture, without waiting.
     /// </summary>
     /// <param name="canvas">The destination GPU canvas, such as the window framebuffer.</param>
-    internal void DrawPresentation(SKCanvas canvas)
+    /// <param name="destination">Where the composition lands on the canvas, fitted into the window.</param>
+    internal void DrawPresentation(SKCanvas canvas, SKRect destination)
     {
         GlPicture picture = _presentationPicture ??= BindTexture(Presentation);
-        SKRect whole = SKRect.Create(picture.Width, picture.Height);
-        DrawPicture(picture, canvas, whole, whole);
+        DrawPicture(picture, canvas, SKRect.Create(picture.Width, picture.Height), destination);
     }
 
     private static bool HasSize(GpuTextureState texture, int width, int height)

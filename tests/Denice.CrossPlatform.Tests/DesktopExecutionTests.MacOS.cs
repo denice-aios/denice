@@ -23,6 +23,7 @@ using Denice.Desktop.Recording;
 using Denice.Engine;
 using Denice.TestHelpers;
 using Denice.Updates;
+using SkiaSharp;
 using Xunit;
 using Xunit.Abstractions;
 
@@ -288,7 +289,7 @@ public sealed partial class DesktopExecutionTests(ITestOutputHelper output)
         const string html = "<html><body style='margin:0;background:transparent'><button style='background:red;width:150px;height:80px'>Native fixture</button></body></html>";
         IPlatformDesktop desktop = ServiceLookup.Get<IPlatformDesktop>();
         FixtureChildProcess.Stage("desktop run");
-        int exit = desktop.RunAndShutDown(run => run.Run(FixedApplicationSession.Create(new Uri("data:text/html," + Uri.EscapeDataString(html))), QuietStartup.Create(clock), recording, 2, new RunControl(), clock, cache, 0, TimeSpan.FromSeconds(10)));
+        int exit = desktop.RunAndShutDown(run => run.Run(FixedApplicationSession.Create(new Uri("data:text/html," + Uri.EscapeDataString(html))), QuietStartup.Create(clock), recording, 2, new RunControl(), clock, cache, 0, TimeSpan.FromSeconds(10), recordingSize: null));
         Assert.Equal(0, exit);
         RecordingAssert.NoError(desktop.LastRecordingError);
         Assert.True(ServiceLookup.Get<IFileReader>().ReadAllBytes(recording).Length > 1024, "The finalized recording must contain encoded frame data.");
@@ -307,7 +308,7 @@ public sealed partial class DesktopExecutionTests(ITestOutputHelper output)
         string recording = Path.Combine(directory, name + "-macos-" + id + ".mp4");
         IPlatformDesktop desktop = ServiceLookup.Get<IPlatformDesktop>();
         string cache = Path.Combine(directory, "cache-" + id);
-        BootSeen seen = slice(clock, FixtureChildProcess.Stage, (application, startup) => desktop.RunAndShutDown(run => run.Run(application, startup, recording, seconds, new RunControl(), clock, cache, ScreenSlice.DebugPort, TimeSpan.FromSeconds(10))), () => desktop.LastFrameStatistics);
+        BootSeen seen = slice(clock, FixtureChildProcess.Stage, (application, startup) => desktop.RunAndShutDown(run => run.Run(application, startup, recording, seconds, new RunControl(), clock, cache, ScreenSlice.DebugPort, TimeSpan.FromSeconds(10), ScreenSlice.RecordingSize)), () => desktop.LastFrameStatistics);
         ScreenSlice.AssertRecorded(recording, desktop.LastRecordingError, desktop.LastFrameStatistics, seen, new MacRecordingDecoder());
     }
 
@@ -336,7 +337,7 @@ public sealed partial class DesktopExecutionTests(ITestOutputHelper output)
         Task<int> plays = tone ? Task.Run(() => PlayOnEachLoadAsync(clock, stopPlaying.Token)) : Task.FromResult(0);
         FixtureChildProcess.Stage("recovery run");
         long started = clock.GetTimestamp();
-        int exit = desktop.RunAndShutDown(run => run.Run(session, QuietStartup.Create(clock), recording, 6, new RunControl(), clock, cache, tone ? RecoveryAudioDebugPort : 0, TimeSpan.FromSeconds(10)));
+        int exit = desktop.RunAndShutDown(run => run.Run(session, QuietStartup.Create(clock), recording, 6, new RunControl(), clock, cache, tone ? RecoveryAudioDebugPort : 0, TimeSpan.FromSeconds(10), recordingSize: null));
         double seconds = clock.GetElapsedTime(started).TotalSeconds;
         stopPlaying.Cancel();
         int played = plays.WaitAsync(TimeSpan.FromSeconds(30), clock).GetAwaiter().GetResult();
@@ -472,7 +473,7 @@ public sealed partial class DesktopExecutionTests(ITestOutputHelper output)
         using var window = (MacGpuWindow)ServiceLookup.Get<IDesktopWindow>();
         window.Open(MacGpuWindow.Width, MacGpuWindow.Height, new CallbackFailures(), TimeSpan.FromSeconds(10));
         FixtureChildProcess.Stage("application and GPU window created");
-        DesktopFrames frames = DesktopFrames.Create(window, RecordingPipeline.Create(), FrameStatistics.Create(), BootShow.Create(), TimeSpan.FromSeconds(10));
+        DesktopFrames frames = DesktopFrames.Create(window, RecordingPipeline.Create(), FrameStatistics.Create(), BootShow.Create(), composition: null, TimeSpan.FromSeconds(10));
 
         // This thread is both the main thread, which imports, and the frames thread, which draws.
         frames.BeginDrawing();
@@ -488,13 +489,14 @@ public sealed partial class DesktopExecutionTests(ITestOutputHelper output)
             Assert.True(
                 first.Where((value, index) => value != second[index]).Take(101).Count() > 100,
                 "The native orb must change rendered pixels as its animation advances.");
-            int center = ((window.RecordingHeight / 2 * window.RecordingWidth) + (window.RecordingWidth / 2)) * 4;
+            SKSizeI recorded = frames.Composition;
+            int center = ((recorded.Height / 2 * recorded.Width) + (recorded.Width / 2)) * 4;
             Assert.False(
                 first.AsSpan(center, 3).SequenceEqual(first.AsSpan(0, 3)),
                 "The center of the rendered orb must differ from the background.");
             FixtureChildProcess.Stage("native frames rendered");
             AssertBrowserContent(layer, window, frames, directory);
-            ServiceLookup.Get<IConsole>().WriteLine($"Native rendered content: {window.RecordingWidth}x{window.RecordingHeight}.");
+            ServiceLookup.Get<IConsole>().WriteLine($"Native rendered content: {recorded.Width}x{recorded.Height}.");
         }
         finally
         {
@@ -605,15 +607,16 @@ public sealed partial class DesktopExecutionTests(ITestOutputHelper output)
 
     private static byte[] ReadRenderedFrame(MacGpuWindow window, DesktopFrames frames, double seconds)
     {
-        int stride = checked(window.RecordingWidth * 4);
-        byte[] pixels = new byte[checked(stride * window.RecordingHeight)];
+        SKSizeI size = frames.Composition;
+        int stride = checked(size.Width * 4);
+        byte[] pixels = new byte[checked(stride * size.Height)];
         GCHandle storage = GCHandle.Alloc(pixels, GCHandleType.Pinned);
         try
         {
             using (window.BeginIteration())
             {
                 frames.Present(seconds);
-                window.ReadFrame(storage.AddrOfPinnedObject(), stride);
+                window.ReadFrame(storage.AddrOfPinnedObject(), stride, size);
             }
 
             return pixels;

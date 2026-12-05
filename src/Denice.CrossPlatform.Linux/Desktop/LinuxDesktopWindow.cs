@@ -16,8 +16,8 @@ namespace Denice.CrossPlatform.Linux.Desktop;
 /// (frame-ownership design, approved by Tim on 2026-12-05): the main thread imports Chromium's DMA-BUF frames into the
 /// layers' pictures on the import context (<see cref="LinuxSharedFrame"/>) and waits for that copy only; the frames thread
 /// keeps the window's context current from <see cref="BeginDrawing"/> to <see cref="EndDrawing"/>, draws the core's
-/// <see cref="SceneLayout"/> with the pictures it names into a presentation texture, presents it 1:1 when the frame goes to
-/// the screen, and inserts a GL fence after each frame's work (<see cref="SignalFrame"/>). The frames thread polls those
+/// <see cref="SceneLayout"/> with the pictures it names into a presentation texture at the layout's composition size, shows
+/// it fitted into the window (1:1 when the scene follows the window) when the frame goes to the screen, and inserts a GL fence after each frame's work (<see cref="SignalFrame"/>). The frames thread polls those
 /// fences in order without waiting and publishes the frames they finished, which <see cref="CompletedFrames"/> reads on any
 /// thread. While recording, the presented frame is drawn (aspect-fitted when its size differs) into one recording texture
 /// at the encoder's size, which CUDA copies on its stream.
@@ -143,7 +143,7 @@ internal sealed class LinuxDesktopWindow : IDesktopWindow
     public IDisposable BeginIteration() => NoIterationScope.Instance;
 
     /// <inheritdoc />
-    public void PumpEvents() => Graphics.Window.Pump(ServiceLookup.Get<IPlatformBrowser>());
+    public void PumpEvents(SceneFit fit) => Graphics.Window.Pump(ServiceLookup.Get<IPlatformBrowser>(), fit);
 
     /// <inheritdoc />
     public void BeginDrawing()
@@ -193,7 +193,7 @@ internal sealed class LinuxDesktopWindow : IDesktopWindow
         using (SKSurface target = Graphics.CreateWindowTarget())
         using (SKImage image = presentation.Surface.Snapshot())
         {
-            target.Canvas.DrawImage(image, 0, 0, SKSamplingOptions.Default);
+            OrbScene.DrawFitted(target.Canvas, image, layout.WindowSize.Width, layout.WindowSize.Height, new SKSamplingOptions(SKFilterMode.Linear));
             target.Flush();
         }
 
@@ -232,11 +232,9 @@ internal sealed class LinuxDesktopWindow : IDesktopWindow
     {
         LinuxOwnedTexture presentation = Presented;
         LinuxOwnedTexture recording = RecordingTexture();
-        SKCanvas canvas = recording.Surface.Canvas;
-        canvas.Clear(OrbScene.Ground);
         using (SKImage image = presentation.Surface.Snapshot())
         {
-            canvas.DrawImage(image, OrbScene.AspectFit(presentation.Width, presentation.Height, recording.Width, recording.Height), new SKSamplingOptions(SKFilterMode.Linear));
+            OrbScene.DrawFitted(recording.Surface.Canvas, image, recording.Width, recording.Height, new SKSamplingOptions(SKFilterMode.Linear));
         }
 
         recording.Surface.Flush();
@@ -307,7 +305,7 @@ internal sealed class LinuxDesktopWindow : IDesktopWindow
         canvas.Restore();
     }
 
-    /// <summary>Returns the presentation texture at the frame's pixel size, replacing it after a resize.</summary>
+    /// <summary>Returns the presentation texture at the composition's pixel size, replacing it when that size changes.</summary>
     private LinuxOwnedTexture PresentationTexture(SKSizeI size)
     {
         if (!IsSized(_presentation, size))

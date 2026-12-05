@@ -1,5 +1,6 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using System.Drawing;
 using Denice.Abstractions.Contracts;
 using Denice.CrossPlatform.Failures;
 using Denice.Desktop.Audio;
@@ -74,13 +75,13 @@ public sealed class DesktopRunTests : IDisposable
         using var host = FakeDesktopHost.Begin(_clock);
         CloseWindowAfter(host, TimeSpan.FromMilliseconds(50));
 
-        int exit = host.Desktop.Run(_session, _startup, Recording, durationSeconds: null, new RunControl(), _clock, "cache", 0, TimeSpan.FromSeconds(10));
+        int exit = host.Desktop.Run(_session, _startup, Recording, durationSeconds: null, new RunControl(), _clock, "cache", 0, TimeSpan.FromSeconds(10), recordingSize: null);
 
         exit.Should().Be(0);
         host.Events.Should().ContainInOrder("browser close", "encoder finish");
         host.Events.Should().NotContain(["browser shutdown", "speech stop", "audio release", "window close"], "CEF shuts down, and the desktop is released, only once the run's results are written");
         host.Encoder.Closes.Should().Be(1, "the recording is finished and released before CEF shuts down");
-        Action again = () => host.Desktop.Run(_session, _startup, Recording, durationSeconds: null, new RunControl(), _clock, "cache", 0, TimeSpan.FromSeconds(10));
+        Action again = () => host.Desktop.Run(_session, _startup, Recording, durationSeconds: null, new RunControl(), _clock, "cache", 0, TimeSpan.FromSeconds(10), recordingSize: null);
         again.Should().Throw<InvalidOperationException>().WithMessage("A prior desktop run has not finished shutdown*", "a run that was not shut down keeps its window");
 
         host.Desktop.Shutdown().Should().Be(0);
@@ -95,7 +96,7 @@ public sealed class DesktopRunTests : IDisposable
     {
         using var host = FakeDesktopHost.Begin(_clock);
         CloseWindowAfter(host, TimeSpan.FromMilliseconds(50));
-        int exit = host.Desktop.Run(_session, _startup, Recording, durationSeconds: null, new RunControl(), _clock, "cache", 0, TimeSpan.FromSeconds(10));
+        int exit = host.Desktop.Run(_session, _startup, Recording, durationSeconds: null, new RunControl(), _clock, "cache", 0, TimeSpan.FromSeconds(10), recordingSize: null);
         exit.Should().Be(0);
         int written = host.Encoder.AacInput.Writes.Count;
         host.Encoder.AacInput.Ended.Should().BeTrue("the recording finished once the page had closed");
@@ -329,8 +330,109 @@ public sealed class DesktopRunTests : IDisposable
         FakeDesktopWindow.Presentation presented = host.Window.Presented.Single();
         presented.SceneSize.Should().Be(new SKSizeI(pointWidth, pointHeight), "one CSS pixel of the page is one window point");
         presented.SceneDestination.Should().Be(SKRect.Create(pixelWidth, pixelHeight), "nothing is letterboxed: the scene is the window");
+        presented.WindowSize.Should().Be(new SKSizeI(pixelWidth, pixelHeight));
+        presented.WindowDestination.Should().Be(SKRect.Create(pixelWidth, pixelHeight), "the composition is the drawable, copied 1:1");
         presented.OrbSlot.Should().Be(LayoutNumbers.Screen.NoneOrbSlot(new SKSizeI(pointWidth, pointHeight)), "before the page reports its slot, the orb is drawn from the first frame where the startup page will report it");
         presented.OrbSlot.Should().NotBeNull();
+    }
+
+    [Theory]
+    [InlineData(1024, 768, 1024, 768, 0, 96, 1024, 576)]
+    [InlineData(2048, 1536, 1024, 768, 0, 192, 2048, 1152)]
+    [InlineData(1280, 738, 1280, 738, 0, 9, 1280, 720)]
+    [InlineData(3000, 1080, 3000, 1080, 540, 0, 1920, 1080)]
+    public void AFixedCompositionIsTheSceneAtOnePixelPerPointFittedIntoTheDrawable(int pixelWidth, int pixelHeight, int pointWidth, int pointHeight, int left, int top, int width, int height)
+    {
+        using var host = FakeDesktopHost.Begin(_clock);
+        host.Window.PixelSize = new SKSizeI(pixelWidth, pixelHeight);
+        host.Window.PointSize = new SKSizeI(pointWidth, pointHeight);
+        var fixedSize = new SKSizeI(1920, 1080);
+        DesktopFrames frames = host.CreateFrames(RecordingPipeline.Create(), FrameStatistics.Create(), BootShow.Create(), fixedSize);
+
+        frames.Start(encoders: null);
+
+        FakeDesktopWindow.Presentation presented = host.Window.Presented.Single();
+        presented.SceneSize.Should().Be(fixedSize, "the page's viewport is the fixed size, one CSS pixel to one pixel");
+        presented.SceneDestination.Should().Be(SKRect.Create(1920, 1080), "the composition is the fixed size, whatever the window");
+        presented.Size.Should().Be(fixedSize);
+        presented.WindowSize.Should().Be(new SKSizeI(pixelWidth, pixelHeight), "the window shows the composition in its own drawable");
+        SKRectI.Round(presented.WindowDestination).Should().Be(SKRectI.Create(left, top, width, height), "the composition keeps its shape, centred with bars");
+        presented.OrbSlot.Should().Be(LayoutNumbers.Screen.NoneOrbSlot(fixedSize), "the orb's first slot is laid out in the fixed scene");
+        frames.Scene.Should().Be(fixedSize);
+        frames.Composition.Should().Be(fixedSize);
+        frames.Fit.Should().Be(new SceneFit(fixedSize));
+    }
+
+    [Fact]
+    public void AFixedCompositionDoesNotFollowTheWindowWhoseDrawableStillDoes()
+    {
+        using var host = FakeDesktopHost.Begin(_clock);
+        var fixedSize = new SKSizeI(1920, 1080);
+        DesktopFrames frames = host.CreateFrames(RecordingPipeline.Create(), FrameStatistics.Create(), BootShow.Create(), fixedSize);
+        frames.Start(encoders: null);
+
+        frames.FollowWindow(new SKSizeI(800, 600), new SKSizeI(400, 300));
+        _clock.Advance(TimeSpan.FromMilliseconds(17));
+        frames.Render();
+
+        FakeDesktopWindow.Presentation presented = host.Window.Presented[^1];
+        presented.SceneSize.Should().Be(fixedSize);
+        presented.SceneDestination.Should().Be(SKRect.Create(1920, 1080));
+        presented.WindowSize.Should().Be(new SKSizeI(800, 600));
+        SKRectI.Round(presented.WindowDestination).Should().Be(SKRectI.Create(0, 75, 800, 450));
+        frames.Scene.Should().Be(fixedSize);
+        frames.Composition.Should().Be(fixedSize);
+    }
+
+    [Fact]
+    public void ThePageFollowsTheWindowAndInputMapsOverIt_WhenTheSceneFollowsTheWindow()
+    {
+        using var host = FakeDesktopHost.Begin(_clock);
+        CloseWindowAfter(host, TimeSpan.FromMilliseconds(5));
+
+        _ = Run(host, Recording);
+
+        host.Window.Fits.Should().NotBeEmpty().And.OnlyContain(fit => fit == SceneFit.FollowsWindow);
+    }
+
+    [Fact]
+    public void ARunRecordedAtAFixedSizeStartsThePageAndTheEncoderAtItNeverFollowsTheWindowAndMapsInputThroughTheFit()
+    {
+        using var host = FakeDesktopHost.Begin(_clock);
+        host.Window.PixelSize = new SKSizeI(2048, 1284);
+        host.Window.PointSize = new SKSizeI(1024, 642);
+        host.Window.OnPump = _ =>
+        {
+            if (host.Window.Pumps == 2)
+            {
+                host.Window.PixelSize = new SKSizeI(1800, 1400);
+                host.Window.PointSize = new SKSizeI(900, 700);
+            }
+        };
+        CloseWindowAfter(host, TimeSpan.FromMilliseconds(100));
+
+        _ = Run(host, Recording, new Size(1920, 1080));
+
+        host.Script.StartViewport.Should().Be(new SKSizeI(1920, 1080), "the page is laid out at the fixed size on every OS");
+        host.Script.Viewports.Should().BeEmpty("the fixed scene never follows the window");
+        host.Encoder.StartedSize.Should().Be(new SKSizeI(1920, 1080), "the recording is the fixed size, whatever the window");
+        host.Window.Fits.Should().NotBeEmpty().And.OnlyContain(fit => fit == new SceneFit(new SKSizeI(1920, 1080)));
+        host.Window.Presented[^1].SceneSize.Should().Be(new SKSizeI(1920, 1080));
+        host.Window.Presented[^1].WindowSize.Should().Be(new SKSizeI(1800, 1400), "the window's drawable still follows the window");
+        host.Desktop.LastFrameStatistics.Should().Contain(" frames including holds at 1920x1080;");
+    }
+
+    [Fact]
+    public void ARunThatIsNotRecordedFollowsTheWindowWhateverTheRecordingSize()
+    {
+        using var host = FakeDesktopHost.Begin(_clock);
+        host.Window.PointSize = new SKSizeI(1280, 800);
+        CloseWindowAfter(host, TimeSpan.FromMilliseconds(5));
+
+        _ = Run(host, null, new Size(1920, 1080));
+
+        host.Script.StartViewport.Should().Be(new SKSizeI(1280, 800), "only a recorded run is drawn at the fixed size");
+        host.Window.Fits.Should().OnlyContain(fit => fit == SceneFit.FollowsWindow);
     }
 
     [Fact]
@@ -538,6 +640,65 @@ public sealed class DesktopRunTests : IDisposable
     public void AspectFitCentresTheImageWithoutChangingItsShape(int imageWidth, int imageHeight, int width, int height, float x, float y, float fitWidth, float fitHeight) =>
         OrbScene.AspectFit(imageWidth, imageHeight, width, height).Should().Be(SKRect.Create(x, y, fitWidth, fitHeight));
 
+    [Theory]
+    [InlineData(1024, 768, 1024, 768, 100, 100, 100, 100)]
+    [InlineData(2048, 1536, 1024, 768, 200, 200, 100, 100)]
+    [InlineData(1500, 900, 1000, 600, 612, 150, 408, 100)]
+    [InlineData(1023.2, 640.5, 1023, 641, 1000.4, 640.4, 1000, 640)]
+    public void InputOverAWindowThatIsTheSceneMapsExactlyAsBefore(double width, double height, int sceneWidth, int sceneHeight, double x, double y, int sceneX, int sceneY)
+    {
+        var scene = new SKSizeI(sceneWidth, sceneHeight);
+        SceneFit.FollowsWindow.TryToScene(x, y, width, height, scene, out SKPointI point).Should().BeTrue();
+        OrbScene.TryToScene(x, y, width, height, scene, out SKPointI before).Should().BeTrue();
+        point.Should().Be(before, "a scene that follows the window maps through the whole window, as before");
+        point.Should().Be(new SKPointI(sceneX, sceneY));
+        SceneFit.FollowsWindow.TryToScene(-10, -10, width, height, scene, out SKPointI outside).Should().BeTrue("a captured point outside the window still maps");
+        outside.Should().Be(new SKPointI((int)(-10 * sceneWidth / width), (int)(-10 * sceneHeight / height)));
+    }
+
+    [Theory]
+    [InlineData(1024, 768, 512, 384, 960, 540)]
+    [InlineData(1024, 768, 0, 96, 0, 0)]
+    [InlineData(1024, 768, 1023, 671, 1918, 1078)]
+    [InlineData(3000, 1080, 540, 0, 0, 0)]
+    [InlineData(3000, 1080, 1500, 540, 960, 540)]
+    [InlineData(2048, 1152, 1024, 576, 960, 540)]
+    public void InputOverAFixedSceneMapsThroughTheFittedRectangle(double width, double height, double x, double y, int sceneX, int sceneY)
+    {
+        var fit = new SceneFit(new SKSizeI(1920, 1080));
+
+        fit.TryToScene(x, y, width, height, new SKSizeI(1, 1), out SKPointI point).Should().BeTrue();
+
+        point.Should().Be(new SKPointI(sceneX, sceneY), "the window's own content size plays no part in a fixed scene");
+    }
+
+    [Theory]
+    [InlineData(1024, 768, 512, 50)]
+    [InlineData(1024, 768, 512, 700)]
+    [InlineData(1024, 768, 0, 0)]
+    [InlineData(3000, 1080, 100, 540)]
+    [InlineData(3000, 1080, 2900, 540)]
+    public void InputInABarBesideAFixedSceneMapsToNothing(double width, double height, double x, double y)
+    {
+        var fit = new SceneFit(new SKSizeI(1920, 1080));
+
+        fit.TryToScene(x, y, width, height, SKSizeI.Empty, out SKPointI point).Should().BeFalse();
+
+        point.Should().Be(new SKPointI(-1, -1));
+    }
+
+    [Fact]
+    public void InputOutsideTheWindowMapsThroughTheFitAndAWindowOrSceneWithNoAreaMapsNothing()
+    {
+        var fit = new SceneFit(new SKSizeI(1920, 1080));
+
+        fit.TryToScene(-1024, 384, 1024, 768, SKSizeI.Empty, out SKPointI captured).Should().BeTrue("a captured drag beyond the window keeps mapping");
+        captured.Should().Be(new SKPointI(-1920, 540));
+        fit.TryToScene(10, 10, 0, 768, SKSizeI.Empty, out SKPointI none).Should().BeFalse("a window with no area maps nothing");
+        none.Should().Be(new SKPointI(-1, -1));
+        OrbScene.TryToFittedScene(10, 10, 1024, 768, SKSizeI.Empty, out _).Should().BeFalse("an empty scene maps nothing");
+    }
+
     [Fact]
     public void TheOrbDrawsOnAnyCanvasAndASpriteSurfaceThatCannotBeAllocatedFails()
     {
@@ -597,6 +758,6 @@ public sealed class DesktopRunTests : IDisposable
         host.Window.OpenWhen = () => _clock.GetElapsedTime(started) < open;
     }
 
-    private int Run(FakeDesktopHost host, string? recordingPath) =>
-        host.Desktop.RunAndShutDown(desktop => desktop.Run(_session, _startup, recordingPath, durationSeconds: null, new RunControl(), _clock, "cache", 0, TimeSpan.FromSeconds(10)));
+    private int Run(FakeDesktopHost host, string? recordingPath, Size? recordingSize = null) =>
+        host.Desktop.RunAndShutDown(desktop => desktop.Run(_session, _startup, recordingPath, durationSeconds: null, new RunControl(), _clock, "cache", 0, TimeSpan.FromSeconds(10), recordingSize));
 }

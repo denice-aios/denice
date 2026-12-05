@@ -30,6 +30,7 @@ public sealed class SettingsCliTests : IDisposable
         result.ExitCode.Should().Be(0, result.StandardError);
         result.StandardOutput.Should().Contain($"Settings file: {home}")
             .And.Contain("settings.yaml")
+            .And.Contain("recording.size: window (default: window)")
             .And.Contain("updates.enabled: true (default: true)")
             .And.Contain("updates.channel: pre-release while no stable release exists, then stable (default: pre-release while no stable release exists, then stable)")
             .And.Contain("updates.checkIntervalHours: 6 (default: 6)");
@@ -45,6 +46,21 @@ public sealed class SettingsCliTests : IDisposable
         set.ExitCode.Should().Be(0, set.StandardError);
         set.StandardOutput.Should().Contain("updates.channel: stable (saved to ");
         list.StandardOutput.Should().Contain("updates.channel: stable (default: pre-release while no stable release exists, then stable)");
+    }
+
+    [Fact]
+    public void SettingsSet_FixesTheRecordingSize_AndRefusesAnOddOne()
+    {
+        using TestLayer t = Begin();
+        CliResult set = CliRunner.RunInHome(home!, "settings", "set", "recording.size", "1920x1080");
+        CliResult odd = CliRunner.RunInHome(home!, "settings", "set", "recording.size", "1921x1080");
+        CliResult list = CliRunner.RunInHome(home!, "settings");
+
+        set.ExitCode.Should().Be(0, set.StandardError);
+        set.StandardOutput.Should().Contain("recording.size: 1920x1080 (saved to ");
+        odd.ExitCode.Should().Be(1);
+        odd.StandardError.Should().Contain("'1921x1080' is not a valid value for recording.size; use window, or <width>x<height> in even pixels from 320x240 to 3840x2160.");
+        list.StandardOutput.Should().Contain("recording.size: 1920x1080 (default: window)");
     }
 
     [Fact]
@@ -78,7 +94,7 @@ public sealed class SettingsCliTests : IDisposable
         CliResult result = CliRunner.RunInHome(home!, "settings", "reset", "updates.colour");
 
         result.ExitCode.Should().Be(1);
-        result.StandardError.Should().Contain("'updates.colour' is not a setting; the settings are browser.debugPort, browser.gpuCopyTimeoutSeconds, browser.profile, updates.enabled");
+        result.StandardError.Should().Contain("'updates.colour' is not a setting; the settings are browser.debugPort, browser.gpuCopyTimeoutSeconds, browser.profile, recording.size, updates.enabled");
     }
 
     [Fact]
