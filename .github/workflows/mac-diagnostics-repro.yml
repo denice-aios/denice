@@ -10,11 +10,9 @@
 # diagnostics `runs` times in a row: its first run starts as CI's does, the rest start warm. (Emptying the disk cache
 # with purge, or the user's Metal shader caches, did not make a later run start like a first one.)
 #
-# Every run keeps what eng/run-diagnostics.sh keeps (its result, Denice's full output, the recording, and on a failure
-# the home files and macOS crash reports). A run whose Denice has printed no "DENICE interface:" line by each of the
-# STALL_SAMPLES seconds after its launch also gets a /usr/bin/sample of the versioned entry (the process .NET and CEF run
-# in) and a dotnet-stack report of its managed threads, so a start that hangs shows every thread's stack while it hangs.
-# A passing run keeps only its result and those stall stacks. A runner's
+# Every run keeps what eng/run-diagnostics.sh keeps: its result, Denice's full output, the recording, a hung start's
+# native and managed stacks, and on a failure the home files and macOS crash reports. A passing run keeps only its
+# result and any stall stacks. A runner's
 # job fails when any of its runs failed; the step summary lists each run's exit and problems, and the summary job adds
 # them up.
 #
@@ -58,9 +56,6 @@ env:
   RUNNERS: ${{ inputs.runners || 20 }}
   RUNS: ${{ inputs.runs || 3 }}
   STRESS: ${{ inputs.stress || (github.event.label.name == 'denice-mac-diagnostics-repro-stress' && 3) || 0 }}
-  # Seconds after a run's launch at which a run with no "DENICE interface:" line yet is sampled. A passing run prints it
-  # about 4 to 8 s after launch.
-  STALL_SAMPLES: "12 18"
 
 jobs:
   build:
@@ -113,44 +108,14 @@ jobs:
           name: mac-diagnostics-repro-layout
       - name: Unpack the layout
         run: mkdir -p layouts && tar -xzf layout-osx-arm64.tar.gz -C layouts
-      # dotnet-stack prints every managed thread's stack over the runtime's diagnostics port; /usr/bin/sample cannot name
-      # managed frames.
+      # eng/run-diagnostics.sh restores dotnet-stack (.config/dotnet-tools.json) for its stall stacks.
       - uses: ./.github/actions/install-pinned-dotnet
-      - name: Install dotnet-stack
-        # The tool finds .NET through DOTNET_ROOT, which only its own command gets, so Denice's runs keep the runner's
-        # environment.
-        run: |
-          dotnet tool install --global dotnet-stack
-          echo "STACK_DOTNET_ROOT=$(dirname "$(readlink -f "$(command -v dotnet)")")" >> "$GITHUB_ENV"
       - name: Run the diagnostics ${{ env.RUNS }} times
         # Every run is attempted; a failed run must not end the loop.
         shell: bash --noprofile --norc {0}
         run: |
           set -u +e
           mkdir -p repro
-          # sample_stalls <out-dir>: until the run's .done mark appears, samples the versioned entry at each of
-          # STALL_SAMPLES seconds after launch when Denice has not printed its interface line yet.
-          sample_stalls() {
-            local out=$1 started; started=$(date +%s)
-            local marks=($STALL_SAMPLES) next=0
-            while [ ! -f "$out/.done" ] && [ "$next" -lt "${#marks[@]}" ]; do
-              if [ $(( $(date +%s) - started )) -ge "${marks[next]}" ]; then
-                if ! grep -q '^DENICE interface:' "$out/diagnostics-macos.log" 2> /dev/null; then
-                  local entry; entry=$(pgrep -f -- 'denice-v[^ ]*-osx-arm64 gui' | head -1)
-                  if [ -n "$entry" ]; then
-                    DOTNET_ROOT="$STACK_DOTNET_ROOT" "$HOME/.dotnet/tools/dotnet-stack" report -p "$entry" > "$out/stall-managed-${marks[next]}s.txt" 2>&1 &
-                    local stack=$!
-                    /usr/bin/sample "$entry" 2 -mayDie -file "$out/stall-sample-${marks[next]}s.txt" > /dev/null 2>&1
-                    # dotnet-stack waits on a process that has ended; it gets 10 s.
-                    for _ in $(seq 1 10); do kill -0 "$stack" 2> /dev/null || break; sleep 1; done
-                    kill "$stack" 2> /dev/null
-                  fi
-                fi
-                next=$(( next + 1 ))
-              fi
-              sleep 0.5
-            done
-          }
           failed=0
           {
             echo "### Runner ${{ matrix.shard }}: $RUNS diagnostics runs of ${GITHUB_SHA::7}, $STRESS busy processes beside each"
@@ -161,14 +126,10 @@ jobs:
           for run in $(seq 1 "$RUNS"); do
             out="$PWD/repro/runner-${{ matrix.shard }}-run-$run"
             mkdir -p "$out"
-            sample_stalls "$out" & sampler=$!
             hogs=()
             for _ in $(seq 1 "$STRESS"); do yes > /dev/null & hogs+=($!); done
             bash eng/run-diagnostics.sh layouts/osx-arm64 osx-arm64 "$out" > "$out/step.txt" 2>&1
-            touch "$out/.done"
             [ ${#hogs[@]} -eq 0 ] || kill "${hogs[@]}" 2> /dev/null
-            wait "$sampler"
-            rm -f "$out/.done"
             result="$out/diagnostics-macos.txt"
             exit_code=$(sed -n 's/^exit: //p' "$result" 2> /dev/null)
             verdict=$(sed -n 's/^RESULT: //p' "$result" 2> /dev/null)
