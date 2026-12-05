@@ -11,13 +11,13 @@ namespace Denice.Analyzers;
 /// <summary>
 /// In test code, getting the real clock is a build error (DN0042). A unit test uses a <c>FakeTimeProvider</c> and
 /// moves time forward itself, so its timing assertions are exact on any host instead of depending on machine load. In
-/// a test assembly (name ending in <c>.Tests</c>) every read of <c>ISystemServices.Clock</c> is reported unless the
-/// container is PROVABLY fake-clocked (<see cref="FakeClockOrigin"/>): traced through locals to a
-/// <c>SystemServicesBuilder</c> chain that substitutes the clock with <c>With(TimeProvider)</c> or starts from
-/// <c>Fake()</c>. A <c>Real()</c> chain without <c>With(TimeProvider)</c> is the real clock, and an origin that cannot be
-/// traced (a parameter, a field, another method's result) is reported too, so the real clock cannot be passed on
-/// through a helper. Reading the clock is the only way test code gets the real one: a direct
-/// <c>TimeProvider.System</c> and every raw wall-clock read are already banned by DN0015. The real clock is allowed only
+/// a test assembly (name ending in <c>.Tests</c>) getting the clock from the service lookup is reported:
+/// <c>ServiceLookup.Get&lt;T&gt;()</c> or a factory's <c>Resolver.Get&lt;T&gt;()</c> (<see cref="LookupMembers"/>), called
+/// or captured, where <c>T</c> is <c>TimeProvider</c> or any type derived from it (<see cref="TimeMembers.IsClock"/>). A
+/// test puts its <c>FakeTimeProvider</c> on its test layer and reads time from the instance it holds, never from the
+/// lookup, so it can never read the real clock by falling through to production. Getting it from the lookup is the only
+/// way test code gets the real one: a direct <c>TimeProvider.System</c> and every raw wall-clock read are already banned
+/// by DN0015. The real clock is allowed only
 /// in the NAMED hardware and integration fixtures that genuinely measure real time (<see cref="RealTimeFixtures"/>):
 /// GpuHardware-tagged tests, the code that runs inside the fixture child process, and the listed integration fixtures.
 /// A TIMED WAIT is the real clock too: a wait or block with a time limit (<see cref="TimeoutMembers.IsWallTimeWait"/> —
@@ -38,7 +38,7 @@ public sealed class NoRealClockInTestsAnalyzer : DiagnosticAnalyzer
 
     private const string Category = "Denice.Architecture";
 
-    private const string ClockReason = "is not provably a fake clock; build the container with SystemServicesBuilder...With(new FakeTimeProvider()), hold the FakeTimeProvider and advance it";
+    private const string ClockReason = "gets the clock from the service lookup, which falls through to the real clock; put a FakeTimeProvider on the test layer with Use<TimeProvider>, hold it and advance it";
 
     private const string TimedWaitReason = "is a timed wait, which runs out in wall time so a slow host fails the test falsely; wait without a limit and release the waiter in a finally, or drive the wait with the fake clock";
 
@@ -51,7 +51,7 @@ public sealed class NoRealClockInTestsAnalyzer : DiagnosticAnalyzer
         category: Category,
         defaultSeverity: DiagnosticSeverity.Warning,
         isEnabledByDefault: true,
-        description: "In a test assembly, reading ISystemServices.Clock is a build error unless the container provably carries a fake clock: traced through locals to a SystemServicesBuilder chain that calls With(TimeProvider) or starts from Fake(). A Real() chain without With(TimeProvider) carries the real clock, and an untraceable origin (parameter, field, other call) is reported, so the real clock cannot be passed on through a helper. Unit tests use FakeTimeProvider and move time forward themselves. A timed wait is the real clock too: a wait or block with a time limit (ManualResetEventSlim.Wait, SemaphoreSlim.Wait/WaitAsync, WaitHandle.WaitOne/WaitAll/WaitAny, Task.Wait/WaitAll/WaitAny, Monitor.Wait, Thread.Join, Barrier.SignalAndWait, CountdownEvent.Wait, BlockingCollection.TryTake/TryAdd, a CancellationTokenSource constructor without a TimeProvider, CancellationTokenSource.CancelAfter) is reported unless the limit is Timeout.Infinite, Timeout.InfiniteTimeSpan, 0 or TimeSpan.Zero; wait without a limit and release the waiter in a finally, or drive the wait with the fake clock. The real clock is allowed only in the named fixtures that genuinely measure real time: tests tagged [Trait(\"Category\", \"GpuHardware\")] and the classes listed in RealTimeFixtures (the fixture child process code and the audio, server, process and wiring integration fixtures).");
+        description: "In a test assembly, getting the clock from the service lookup — ServiceLookup.Get<T>() or Resolver.Get<T>(), called or captured, where T is TimeProvider or a type derived from it — is a build error. A test puts a FakeTimeProvider on its test layer (Use<TimeProvider>), holds it and moves time forward itself, so it can never read the real clock by falling through to production. A timed wait is the real clock too: a wait or block with a time limit (ManualResetEventSlim.Wait, SemaphoreSlim.Wait/WaitAsync, WaitHandle.WaitOne/WaitAll/WaitAny, Task.Wait/WaitAll/WaitAny, Monitor.Wait, Thread.Join, Barrier.SignalAndWait, CountdownEvent.Wait, BlockingCollection.TryTake/TryAdd, a CancellationTokenSource constructor without a TimeProvider, CancellationTokenSource.CancelAfter) is reported unless the limit is Timeout.Infinite, Timeout.InfiniteTimeSpan, 0 or TimeSpan.Zero; wait without a limit and release the waiter in a finally, or drive the wait with the fake clock. The real clock is allowed only in the named fixtures that genuinely measure real time: tests tagged [Trait(\"Category\", \"GpuHardware\")] and the classes listed in RealTimeFixtures (the fixture child process code and the audio, server, process and wiring integration fixtures).");
 
     private static readonly ImmutableArray<DiagnosticDescriptor> SupportedRules = ImmutableArray.Create(Rule);
 
@@ -79,23 +79,21 @@ public sealed class NoRealClockInTestsAnalyzer : DiagnosticAnalyzer
             return;
         }
 
-        context.RegisterOperationAction(Inspect, OperationKind.PropertyReference);
+        MemberUseScanner.Register(context, InspectClockGet);
         context.RegisterOperationAction(InspectInvocation, OperationKind.Invocation);
         context.RegisterOperationAction(InspectCreation, OperationKind.ObjectCreation);
     }
 
-    private static void Inspect(OperationAnalysisContext context)
+    private static void InspectClockGet(OperationAnalysisContext context, ISymbol member, INamedTypeSymbol type)
     {
-        var reference = (IPropertyReferenceOperation)context.Operation;
-        if (!IsContainerClock(reference.Property)
-            || FakeClockOrigin.IsProvablyFake(reference.Instance)
+        if (!TimeMembers.IsClock(LookupMembers.RequestedType(member))
             || RealTimeFixtures.Allows(context.ContainingSymbol))
         {
             return;
         }
 
         context.ReportDiagnostic(Diagnostic.Create(
-            Rule, reference.Syntax.GetLocation(), reference.Syntax.ToString(), ClockReason));
+            Rule, context.Operation.Syntax.GetLocation(), context.Operation.Syntax.ToString(), ClockReason));
     }
 
     private static void InspectInvocation(OperationAnalysisContext context)
@@ -140,11 +138,5 @@ public sealed class NoRealClockInTestsAnalyzer : DiagnosticAnalyzer
         return limit is IFieldReferenceOperation { Field: var field }
             && ((WellKnownType.Is(field.ContainingType, KnownNamespaces.SystemThreading, "Timeout") && string.Equals(field.Name, "InfiniteTimeSpan", StringComparison.Ordinal))
                 || (WellKnownType.Is(field.ContainingType, KnownNamespaces.System, "TimeSpan") && string.Equals(field.Name, "Zero", StringComparison.Ordinal)));
-    }
-
-    private static bool IsContainerClock(IPropertySymbol property)
-    {
-        return BoundaryServices.IsClockAccessor(property)
-            && WellKnownType.Is(property.ContainingType, KnownNamespaces.DeniceAbstractionsContracts, BoundaryServices.ContainerName);
     }
 }

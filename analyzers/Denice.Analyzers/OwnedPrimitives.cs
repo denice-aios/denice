@@ -24,8 +24,7 @@ internal static class OwnedPrimitives
     /// The single authoritative (namespace, name) identity of the owned <c>IFileInfo</c> wrapper — the owner of the raw
     /// <c>System.IO.FileInfo</c> primitive (the AbstractedFileInfo wrapper in Denice.CrossPlatform, where raw
     /// <c>FileInfo</c> construction and every <c>FileInfo</c> member is legal). Held as a one-element set so the resolver
-    /// hands it straight to <see cref="OwnerClass"/> without allocating per operation. DN0033's WrapperInterfaces is
-    /// built from this owner (and <see cref="DirectoryInfoOwner"/>), so the <c>IFileInfo</c> literal is spelled once.
+    /// hands it straight to <see cref="OwnerClass"/> without allocating per operation.
     /// </summary>
     internal static readonly ImmutableArray<(string Namespace, string Name)> FileInfoOwner =
         ImmutableArray.Create((KnownNamespaces.DeniceAbstractionsContracts, "IFileInfo"));
@@ -33,19 +32,9 @@ internal static class OwnedPrimitives
     /// <summary>
     /// The single authoritative (namespace, name) identity of the owned <c>IDirectoryInfo</c> wrapper — the owner of the
     /// raw <c>System.IO.DirectoryInfo</c> primitive (the AbstractedDirectoryInfo wrapper in Denice.CrossPlatform).
-    /// DN0033's WrapperInterfaces is built from this owner (and <see cref="FileInfoOwner"/>), so the
-    /// <c>IDirectoryInfo</c> literal is spelled once.
     /// </summary>
     internal static readonly ImmutableArray<(string Namespace, string Name)> DirectoryInfoOwner =
         ImmutableArray.Create((KnownNamespaces.DeniceAbstractionsContracts, "IDirectoryInfo"));
-
-    /// <summary>
-    /// The two owned <c>*Info</c> wrapper interfaces (<c>IFileInfo</c> + <c>IDirectoryInfo</c>) as one combined set,
-    /// composed once from <see cref="FileInfoOwner"/> and <see cref="DirectoryInfoOwner"/> so the
-    /// <c>FileInfoOwner.AddRange(DirectoryInfoOwner)</c> is spelled exactly once.
-    /// </summary>
-    internal static readonly ImmutableArray<(string Namespace, string Name)> InfoWrapperInterfaces =
-        FileInfoOwner.AddRange(DirectoryInfoOwner);
 
     /// <summary>
     /// The assembly gate for the owners that live in Denice.CrossPlatform (owners-live-at-lowest-consumer): the

@@ -7,11 +7,11 @@ using Microsoft.CodeAnalysis.Diagnostics;
 namespace Denice.Analyzers;
 
 /// <summary>
-/// Reports a reference to a type from the <c>Denice.TestHelpers</c> assembly — <c>SystemServicesBuilder</c>,
-/// the in-memory fakes, the proxies — made from an assembly that is not a test assembly. The test helpers build the
-/// container without calling <c>SystemServices.Create()</c>, so neither construction wall covers them; this rule is
-/// the wall. It keeps the shipped executable from ever being built against fake state: only a test project (an assembly
-/// whose name ends in <c>.Tests</c>) may reach the test helpers. Built on the same assembly-name gate as DN0008 and
+/// Reports a reference to a type from the <c>Denice.TestHelpers</c> assembly — <c>TestLookup</c> and its test layer,
+/// the in-memory fakes, the proxies — made from an assembly that is not a test assembly. The test helpers put fakes on
+/// the service lookup without calling <c>ServiceLookup.Start</c>, so DN0017 does not cover them; this rule is the wall.
+/// It keeps the shipped executable from ever being built against fake state: only a test project (an assembly whose
+/// name ends in <c>.Tests</c>) may reach the test helpers. Built on the same assembly-name gate as DN0008 and
 /// DN0011.
 /// </summary>
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
@@ -31,7 +31,7 @@ public sealed class TestHelpersOnlyInTestsAnalyzer : DiagnosticAnalyzer
         category: Category,
         defaultSeverity: DiagnosticSeverity.Warning,
         isEnabledByDefault: true,
-        description: "A type from the Denice.TestHelpers assembly (SystemServicesBuilder, the fakes, the proxies) may be referenced only from a test assembly whose name ends in .Tests. Shipping code never references TestHelpers, so the shipped executable cannot be run against the fake container the helpers build.");
+        description: "A type from the Denice.TestHelpers assembly (TestLookup and its test layer, the fakes, the proxies) may be referenced only from a test assembly whose name ends in .Tests. Shipping code never references TestHelpers, so the shipped executable cannot be run against the fakes the helpers put on the service lookup.");
 
     private static readonly ImmutableArray<DiagnosticDescriptor> SupportedRules = ImmutableArray.Create(Rule);
 

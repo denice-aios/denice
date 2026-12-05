@@ -8,8 +8,8 @@ namespace Denice.Analyzers;
 /// </summary>
 internal static class KnownNamespaces
 {
-    /// <summary>The <c>Denice.Abstractions.Contracts</c> sub-namespace, where the owned boundary interfaces and
-    /// the <c>ISystemServices</c> container are defined.</summary>
+    /// <summary>The <c>Denice.Abstractions.Contracts</c> sub-namespace, where the owned boundary interfaces are
+    /// defined.</summary>
     internal const string DeniceAbstractionsContracts = "Denice.Abstractions.Contracts";
 
     /// <summary>The <c>System</c> namespace.</summary>

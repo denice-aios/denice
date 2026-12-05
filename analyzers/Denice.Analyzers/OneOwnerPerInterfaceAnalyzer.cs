@@ -72,8 +72,7 @@ public sealed class OneOwnerPerInterfaceAnalyzer : DiagnosticAnalyzer
             return;
         }
 
-        // Derive the owner-interface set from ISystemServices once per compilation, then delegate to the shared
-        // second-implementer accumulation — no hand-maintained list (derive-service-set-from-isystemservices).
+        // Delegate to the shared second-implementer accumulation over the owner-interface set.
         SecondImplementerGuard.Register(context, OwnedPrimitives.OwnerInterfaces, Rule);
     }
 }

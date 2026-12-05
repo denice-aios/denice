@@ -3,14 +3,16 @@
 namespace Denice.Analyzers.Tests;
 
 /// <summary>
-/// The fixture text the service rules (DN0024, DN0044, DN0045, and DN0003's loosening) share, spelled once: the lookup's
-/// two types as the rules recognise them, a service interface with its class, a Denice class with no interface, and a COM
-/// interface. A fixture compiled into an assembly whose name starts with <c>Denice</c> makes these Denice types.
+/// The fixture text the service rules (DN0024, DN0044, DN0045, and DN0003's loosening) and the lookup rules (DN0017,
+/// DN0042) share, spelled once: the lookup's types as the rules recognise them, a service interface with its class, a
+/// Denice class with no interface, and a COM interface. A fixture compiled into an assembly whose name starts with
+/// <c>Denice</c> makes these Denice types; one compiled into <see cref="LookupAssembly"/> is the real lookup.
 /// </summary>
 internal static class ServiceRuleSources
 {
     /// <summary>
-    /// The lookup's registrar and resolver, by namespace and name, as the registration method's shape is recognised.
+    /// The lookup's registrar, resolver and process-wide entry, by namespace and name, as the registration method's shape
+    /// and the lookup's <c>Start</c> and <c>Get</c> are recognised.
     /// </summary>
     internal const string Lookup = """
         namespace Denice.Composition
@@ -27,6 +29,8 @@ internal static class ServiceRuleSources
 
             public static class ServiceLookup
             {
+                public static Resolver Start(System.Action<Registrar> register) => null!;
+
                 public static T Get<T>() where T : class => null!;
             }
         }
@@ -71,4 +75,8 @@ internal static class ServiceRuleSources
 
     /// <summary>The assembly name every fixture is compiled into unless it tests another kind of assembly.</summary>
     internal const string DeniceAssembly = "Denice.Engine";
+
+    /// <summary>The lookup's own assembly name: <see cref="Lookup"/> compiled into it is the real lookup, by namespace, name
+    /// and assembly.</summary>
+    internal const string LookupAssembly = "Denice.Composition";
 }
