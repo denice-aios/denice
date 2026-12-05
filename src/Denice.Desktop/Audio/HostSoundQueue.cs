@@ -15,15 +15,20 @@ internal sealed class HostSoundQueue
     private HostSound? _current;
     private int _offset;
     private long _mixed;
+    private long _queued;
 
     /// <summary>Gets every host sound frame mixed into the output.</summary>
     internal long Mixed => Interlocked.Read(ref _mixed);
+
+    /// <summary>Gets every host sound frame queued so far.</summary>
+    internal long Queued => Interlocked.Read(ref _queued);
 
     /// <summary>Queues a sound to play after any queued before it; main thread.</summary>
     /// <param name="sound">The sound.</param>
     internal void Enqueue(HostSound sound)
     {
         ArgumentNullException.ThrowIfNull(sound);
+        Interlocked.Add(ref _queued, sound.Frames);
         _sounds.Enqueue(sound);
     }
 

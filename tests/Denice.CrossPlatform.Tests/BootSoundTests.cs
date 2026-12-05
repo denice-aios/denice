@@ -92,6 +92,21 @@ public sealed class BootSoundTests
         none.Should().Throw<ArgumentNullException>();
     }
 
+    [Fact]
+    public void HostSoundsArePlayedOnlyOnceEveryQueuedFrameIsMixed()
+    {
+        var core = new MixerCore();
+        core.HostSoundsPlayed.Should().BeTrue("nothing is queued");
+        core.PlaySound(HostSound.Read(Wav([8192, 8192, 16384, 16384], cue: null)));
+        core.HostSoundsPlayed.Should().BeFalse("its two frames are queued and none is mixed");
+
+        core.RenderCycle(new float[1], new float[1], 0);
+        core.HostSoundsPlayed.Should().BeFalse("one of its two frames is mixed");
+
+        core.RenderCycle(new float[1], new float[1], 0);
+        core.HostSoundsPlayed.Should().BeTrue("both frames are mixed");
+    }
+
     /// <summary>A 16-bit stereo WAV at the mixer's rate: samples interleaved left, right; an optional cue point.</summary>
     private static byte[] Wav(short[] samples, int? cue)
     {

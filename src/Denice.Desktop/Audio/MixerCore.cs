@@ -54,6 +54,9 @@ internal sealed class MixerCore : IMixerRender
     /// <summary>Gets the host sound frames mixed into the output so far.</summary>
     internal long HostSoundFramesMixed => _sounds.Mixed;
 
+    /// <summary>Gets a value indicating whether every host sound queued so far has been mixed to its end.</summary>
+    internal bool HostSoundsPlayed => _sounds.Mixed >= _sounds.Queued;
+
     /// <summary>Gets or sets the work run on the main thread each time mixed audio is drained (speech events).</summary>
     internal Action? MainThreadTick { get; set; }
 
