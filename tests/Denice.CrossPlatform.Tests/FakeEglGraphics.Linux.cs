@@ -19,7 +19,6 @@ namespace Denice.CrossPlatform.Tests;
 /// </summary>
 internal sealed class FakeEglGraphics : IEglGraphics
 {
-    private static readonly OrbScene Scene = OrbScene.Create((width, height) => SKSurface.Create(new SKImageInfo(width, height)));
     private readonly Queue<uint> _glErrors = new();
 
     /// <inheritdoc />
@@ -321,12 +320,20 @@ internal sealed class FakeEglGraphics : IEglGraphics
     /// <param name="seconds">The animation time.</param>
     internal static void Present(LinuxDesktopWindow window, double seconds) => Present(window, seconds, window.PixelSize);
 
-    /// <summary>Presents the orb at rest in a frame of the given pixel size, as the desktop presents a frame.</summary>
+    /// <summary>
+    /// Presents the orb at rest in a frame of the given pixel size, as the desktop presents a frame. Each call draws with
+    /// its own scene: a scene keeps its drawing buffers between draws, so one shared by tests running side by side is
+    /// overrun.
+    /// </summary>
     /// <param name="window">The window.</param>
     /// <param name="seconds">The animation time.</param>
     /// <param name="size">The presented frame's pixel size.</param>
-    internal static void Present(LinuxDesktopWindow window, double seconds, SKSizeI size) =>
-        window.Present(seconds, new SceneLayout(Scene, size, SKRect.Create(size.Width, size.Height), CenteredOrbSlot.In(size), null, null, default, OrbPose.AtRest(OrbLook.Idle)));
+    internal static void Present(LinuxDesktopWindow window, double seconds, SKSizeI size)
+    {
+        ArgumentNullException.ThrowIfNull(window);
+        using OrbScene scene = OrbScene.Create((width, height) => SKSurface.Create(new SKImageInfo(width, height)));
+        window.Present(seconds, new SceneLayout(scene, size, SKRect.Create(size.Width, size.Height), CenteredOrbSlot.In(size), null, null, default, OrbPose.AtRest(OrbLook.Idle)));
+    }
 
     /// <summary>
     /// Begins a test layer on which this fake is the GPU, <see cref="Window"/> the X11 display, and the real X11 startup
