@@ -15,6 +15,18 @@ internal sealed class PacingClock : FakeTimeProvider, IDisposable
     /// <summary>The longest delay treated as pacing.</summary>
     internal static readonly TimeSpan PacingLimit = TimeSpan.FromSeconds(1);
 
+    /// <summary>
+    /// The time a run's fake clock starts at: a day after its timestamps' zero, like the uptime clock a run reads, so its
+    /// timestamps fit the host nanoseconds the mixer stamps its cycles with (a fake clock's default, the year 2000, does not).
+    /// </summary>
+    internal static readonly DateTimeOffset RunStart = DateTimeOffset.MinValue.AddDays(1);
+
+    /// <summary>Initializes a new instance of the <see cref="PacingClock"/> class, at <see cref="RunStart"/>.</summary>
+    internal PacingClock()
+        : base(RunStart)
+    {
+    }
+
     /// <summary>Gets an event set once a timer longer than <see cref="PacingLimit"/> has been created.</summary>
     internal ManualResetEventSlim TimeoutArmed { get; } = new();
 
