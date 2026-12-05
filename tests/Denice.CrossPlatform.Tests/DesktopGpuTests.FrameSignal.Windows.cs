@@ -37,7 +37,7 @@ public sealed partial class DesktopGpuTests
             GpuDeviceState draw = context.Device;
             DisplayAdapter adapter = devices.Adapter(draw);
             _output.WriteLine(DescribeAdapter("Draw device (the compositor's, ANGLE's)", adapter));
-            GpuDeviceState import = CreateDeviceOn(adapter.Luid);
+            GpuDeviceState import = WindowsGpuContext.CreateDeviceOnAdapterOf(draw);
             try
             {
                 DisplayAdapter importAdapter = devices.Adapter(import);
@@ -59,22 +59,6 @@ public sealed partial class DesktopGpuTests
 
     private static string DescribeAdapter(string role, DisplayAdapter adapter) =>
         string.Create(CultureInfo.InvariantCulture, $"{role}: {adapter.Description}; vendor=0x{adapter.VendorId:X4}; device=0x{adapter.DeviceId:X4}; luid=0x{adapter.Luid:X16}; software={adapter.IsSoftware}.");
-
-    private static GpuDeviceState CreateDeviceOn(long luid)
-    {
-        IGraphicsAdapters adapters = ServiceLookup.Get<IGraphicsAdapters>();
-        GraphicsAdaptersState enumeration = adapters.Open();
-        try
-        {
-            int created = adapters.CreateDeviceByLuid(enumeration, luid, out GpuDeviceState? device);
-            Assert.True(device is not null, string.Create(CultureInfo.InvariantCulture, $"No second device on adapter luid=0x{luid:X16}: HRESULT 0x{created:X8}."));
-            return device;
-        }
-        finally
-        {
-            adapters.Close(enumeration);
-        }
-    }
 
     private void ProveSharedPictureAndFence(WindowsGpuContext context, GpuDeviceState import)
     {

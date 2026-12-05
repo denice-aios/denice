@@ -15,8 +15,10 @@ namespace Denice.CrossPlatform.Windows.Recording;
 /// <summary>
 /// The Windows hardware H.264/AAC MP4 encoder for the shared <see cref="RecordingPipeline"/>: one Media Foundation sink
 /// writer (<see cref="ISinkWriter"/>) with GPU video and 16-bit PCM audio (production-audio-core). Its own parts are only
-/// what differs on Windows: a frame is captured by converting the presented D3D11 composition to a new NV12 texture;
-/// readiness is a free slot of the eight GPU samples the encoder may hold; frame and sample times are 100 ns units; the AAC
+/// what differs on Windows: a frame is captured by submitting a conversion of the presented D3D11 composition to a new NV12
+/// texture on the window's draw device, without waiting, and the capture has finished once the window's frame signal has
+/// passed its frame; readiness is a free slot of the eight GPU samples the encoder may hold, counting the captures still
+/// pending; frame and sample times are 100 ns units; the AAC
 /// input takes 16-bit PCM; and Media Foundation must select a hardware encoder. Media Foundation failures become
 /// <see cref="RecordingException"/>. It is registered once per process; the run starts it (<see cref="Start"/>) on the
 /// registered window's compositor device, and the recording pipeline closes it (<see cref="Close"/>), after which it may
@@ -32,6 +34,7 @@ internal sealed class WindowsVideoEncoder : IVideoEncoder, IAudioTrackInput
     internal const int Capacity = 8;
 
     private const long TicksPerSecond = 10_000_000;
+    private readonly Queue<(long Frame, GpuTextureState Texture)> _captures = new();
     private uint _width;
     private uint _height;
     private WindowsVideoConverter? _converter;
@@ -77,10 +80,12 @@ internal sealed class WindowsVideoEncoder : IVideoEncoder, IAudioTrackInput
     }
 
     /// <inheritdoc />
-    public void CaptureAndSubmit(long frameIndex, int fps)
+    /// <remarks>
+    /// The capture's slot is reserved before its GPU texture is allocated, so delayed native consumers cannot collect an
+    /// unbounded number of conversion surfaces; it stays reserved until the encoder releases the sample.
+    /// </remarks>
+    public void Capture(long frameIndex)
     {
-        // Capacity is reserved before a GPU texture is allocated, so delayed native consumers cannot collect an unbounded
-        // number of conversion surfaces.
         ReserveSlot();
         GpuTextureState converted;
         try
@@ -98,13 +103,29 @@ internal sealed class WindowsVideoEncoder : IVideoEncoder, IAudioTrackInput
             throw;
         }
 
+        _captures.Enqueue((frameIndex, converted));
+    }
+
+    /// <inheritdoc />
+    public bool IsCaptured(long frameIndex) => ServiceLookup.Get<IDesktopWindow>().CompletedFrames > frameIndex;
+
+    /// <inheritdoc />
+    /// <remarks>The capture's reserved slot goes with its sample; the texture stays the held frame.</remarks>
+    public void Submit(long frameIndex, int fps)
+    {
+        if (!_captures.TryPeek(out (long Frame, GpuTextureState Texture) capture) || capture.Frame != frameIndex)
+        {
+            throw new RecordingException("The frame handed to the encoder is not its oldest capture.");
+        }
+
+        _ = _captures.Dequeue();
         if (_held is not null)
         {
             ServiceLookup.Get<IGpuTexture>().Release(_held);
         }
 
-        _held = converted;
-        Write(converted, frameIndex, fps);
+        _held = capture.Texture;
+        Write(capture.Texture, frameIndex, fps);
     }
 
     /// <inheritdoc />
@@ -157,13 +178,21 @@ internal sealed class WindowsVideoEncoder : IVideoEncoder, IAudioTrackInput
         }
     }
 
-    /// <summary>Releases the writer, the held frame, the converter and the Media Foundation session; the next <see cref="Start"/> opens them again.</summary>
+    /// <summary>
+    /// Releases the writer, the pending captures, the held frame, the converter and the Media Foundation session; the next
+    /// <see cref="Start"/> opens them again.
+    /// </summary>
     public void Close()
     {
         if (_writer is not null)
         {
             ServiceLookup.Get<ISinkWriter>().Release(_writer);
             _writer = null;
+        }
+
+        while (_captures.TryDequeue(out (long Frame, GpuTextureState Texture) capture))
+        {
+            ServiceLookup.Get<IGpuTexture>().Release(capture.Texture);
         }
 
         if (_held is not null)

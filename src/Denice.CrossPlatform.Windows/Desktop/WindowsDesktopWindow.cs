@@ -1,5 +1,6 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using Denice.Composition;
 using Denice.CrossPlatform.Failures;
 using Denice.CrossPlatform.Windows.Hardware.Desktop;
 using Denice.Desktop.Browser;
@@ -10,18 +11,29 @@ using Xilium.CefGlue;
 namespace Denice.CrossPlatform.Windows.Desktop;
 
 /// <summary>
-/// The Windows desktop window: the Win32 window, the hardware D3D11 and ANGLE compositor, and the two owned copies of
-/// Chromium's shared textures (page and popup). It draws the core's <see cref="SceneLayout"/> into the owned presentation
-/// texture, which the encoder reads, and copies that to the window surface. It is registered once per process; the run
-/// opens it (<see cref="Open"/>) and closes it (<see cref="Close"/>), after which it may open again. All of it runs on the
-/// desktop's main thread, except <see cref="Present"/> on the frames thread inside <see cref="UseGpu"/>.
+/// The Windows desktop window: the Win32 window, and a Direct3D 11 device per thread on the same adapter (frame-ownership
+/// design, approved by Tim on 2026-12-05, Decision 2B). The main thread imports on its own device: it opens Chromium's
+/// shared texture there, copies it into one of the layer's shareable pictures and waits for that copy only
+/// (<see cref="WindowsSharedFrame"/>). The frames thread draws on the compositor's device with ANGLE and Skia
+/// (<see cref="WindowsGpuContext"/>), bound to it from <see cref="BeginDrawing"/> to <see cref="EndDrawing"/>: it binds each
+/// picture's draw-device texture once (<see cref="DrawnPictures"/>), composes the core's <see cref="SceneLayout"/> into the
+/// owned presentation texture the encoder reads, copies that to the window surface, and signals a shared fence with each
+/// frame's number after the frame's work, which <see cref="CompletedFrames"/> reads on the import device without waiting.
+/// Nothing on the frames thread waits for the GPU per frame. It is registered once per process; the run opens it
+/// (<see cref="Open"/>) and closes it (<see cref="Close"/>), after which it may open again.
 /// </summary>
 internal sealed class WindowsDesktopWindow : IDesktopWindow
 {
     private WindowsWindow? _window;
     private WindowsGpuContext? _context;
+    private GpuDeviceState? _import;
     private WindowsSharedFrame? _page;
     private WindowsSharedFrame? _popup;
+    private DrawnPictures _pageDrawn = new();
+    private DrawnPictures _popupDrawn = new();
+    private GpuSharedFenceState? _signalled;
+    private GpuSharedFenceState? _observed;
+    private bool _drawing;
     private bool _releaseFailed;
 
     /// <summary>Initializes a new instance of the <see cref="WindowsDesktopWindow"/> class, closed; it opens nothing native.</summary>
@@ -44,15 +56,20 @@ internal sealed class WindowsDesktopWindow : IDesktopWindow
     /// <inheritdoc />
     public bool ReleaseFailed => _releaseFailed;
 
-    /// <summary>Gets the open compositor: its hardware device the encoder shares, and its presentation texture the encoder records.</summary>
-    internal WindowsGpuContext Gpu => _context ?? throw new InvalidOperationException("The desktop window is not open.");
+    /// <inheritdoc />
+    /// <remarks>Read from the import device's reference to the shared fence the draw device signals.</remarks>
+    public long CompletedFrames => _observed is { } observed ? (long)ServiceLookup.Get<IGpuSharedFence>().CompletedValue(observed) : 0;
 
-    private WindowsWindow Window => _window ?? throw new InvalidOperationException("The desktop window is not open.");
+    /// <summary>Gets the open compositor: its draw device the encoder shares, and its presentation texture the encoder records.</summary>
+    internal WindowsGpuContext Gpu => _context ?? throw NotOpen();
+
+    private WindowsWindow Window => _window ?? throw NotOpen();
 
     /// <inheritdoc />
     /// <remarks>
-    /// Opens the Win32 window on a hardware D3D11 device shared with ANGLE, with the browser frames' copies on it. What was
-    /// opened is released if a later step fails.
+    /// Opens the Win32 window on a hardware D3D11 device shared with ANGLE (the draw device), the import device on the same
+    /// adapter, both layers' pictures and the shared fence. The draw context is released from the calling thread at the
+    /// end, for the frames thread to bind. What was opened is released if a later step fails.
     /// </remarks>
     public void Open(int width, int height, CallbackFailures graphics, TimeSpan browserGpuCopyTimeout)
     {
@@ -63,27 +80,25 @@ internal sealed class WindowsDesktopWindow : IDesktopWindow
         }
 
         _releaseFailed = false;
-        WindowsWindow window = WindowsWindow.Create(width, height, graphics);
-        WindowsGpuContext? context = null;
-        WindowsSharedFrame? page = null;
+        _pageDrawn = new DrawnPictures();
+        _popupDrawn = new DrawnPictures();
+        _window = WindowsWindow.Create(width, height, graphics);
         try
         {
-            context = WindowsGpuContext.Create();
-            context.AttachWindow(window.Handle);
-            page = new WindowsSharedFrame(context.Device, browserGpuCopyTimeout);
-            _popup = new WindowsSharedFrame(context.Device, browserGpuCopyTimeout);
+            _context = WindowsGpuContext.Create();
+            _context.AttachWindow(_window.Handle);
+            GpuDeviceState draw = _context.Device;
+            _import = WindowsGpuContext.CreateDeviceOnAdapterOf(draw);
+            _page = new WindowsSharedFrame(_import, draw, browserGpuCopyTimeout);
+            _popup = new WindowsSharedFrame(_import, draw, browserGpuCopyTimeout);
+            OpenSignal(draw, _import);
+            _context.ReleaseCurrent();
         }
         catch
         {
-            page?.Dispose();
-            context?.Dispose();
-            window.Dispose();
+            _ = ReleaseAll();
             throw;
         }
-
-        _page = page;
-        _context = context;
-        _window = window;
     }
 
     /// <inheritdoc />
@@ -94,15 +109,7 @@ internal sealed class WindowsDesktopWindow : IDesktopWindow
             return;
         }
 
-        _page?.Dispose();
-        _popup?.Dispose();
-        _context?.Dispose();
-        _window.Dispose();
-        _releaseFailed = (_context?.CleanupFailed ?? false) || _window.CleanupFailed;
-        _page = null;
-        _popup = null;
-        _context = null;
-        _window = null;
+        _releaseFailed = ReleaseAll();
     }
 
     /// <inheritdoc />
@@ -112,11 +119,26 @@ internal sealed class WindowsDesktopWindow : IDesktopWindow
     public IDisposable BeginIteration() => NoIterationScope.Instance;
 
     /// <inheritdoc />
-    public IDisposable UseGpu()
+    public void BeginDrawing()
     {
-        WindowsGpuContext context = Gpu;
-        context.MakeCurrent();
-        return new GpuScope(context.ReleaseCurrent);
+        Gpu.MakeCurrent();
+        _drawing = true;
+    }
+
+    /// <inheritdoc />
+    /// <remarks>The pictures' bindings are released and the draw context's work waited for before it leaves the thread.</remarks>
+    public void EndDrawing()
+    {
+        if (!_drawing || _context is not { } context)
+        {
+            return;
+        }
+
+        _pageDrawn.Release(context);
+        _popupDrawn.Release(context);
+        context.FlushAndWait();
+        context.ReleaseCurrent();
+        _drawing = false;
     }
 
     /// <inheritdoc />
@@ -132,7 +154,7 @@ internal sealed class WindowsDesktopWindow : IDesktopWindow
     public SKSurface CreateSurface(int width, int height) => Gpu.CreateSurface(width, height);
 
     /// <inheritdoc />
-    public void ImportBrowserFrame(BrowserLayer layer, scoped in BrowserGpuBuffer buffer, int format, int width, int height)
+    public void ImportBrowserFrame(BrowserLayer layer, int picture, scoped in BrowserGpuBuffer buffer, int format, int width, int height)
     {
         if ((CefColorType)format is not (CefColorType.Bgra8888 or CefColorType.Rgba8888))
         {
@@ -140,43 +162,123 @@ internal sealed class WindowsDesktopWindow : IDesktopWindow
         }
 
         WindowsSharedFrame? frame = layer == BrowserLayer.Popup ? _popup : _page;
-        (frame ?? throw new InvalidOperationException("The desktop window is not open.")).Copy(in buffer, width, height);
+        (frame ?? throw NotOpen()).Copy(picture, in buffer, width, height);
     }
 
     /// <inheritdoc />
-    public void Present(double seconds, in SceneLayout layout)
+    public void Present(double seconds, in SceneLayout layout, bool toScreen)
     {
         SKSizeI size = layout.PixelSize;
         WindowsGpuContext context = Gpu;
-        context.MakeCurrent();
         using (SKSurface target = context.CreatePresentationTarget(size.Width, size.Height))
         {
             SKCanvas canvas = target.Canvas;
             canvas.Clear(OrbScene.Ground);
             layout.MapScene(canvas);
             layout.DrawOrb(canvas, seconds);
-            if (layout.PageSource is { } page && _page is { } pageFrame)
-            {
-                context.DrawTexture(pageFrame.Texture, canvas, page, layout.SceneBounds);
-            }
-
-            if (layout.PopupSource is { } popup && _popup is { } popupFrame)
-            {
-                context.DrawTexture(popupFrame.Texture, canvas, popup, layout.PopupDestination);
-            }
-
+            DrawLayer(canvas, _page, _pageDrawn, layout.PageSource, layout.SceneBounds);
+            DrawLayer(canvas, _popup, _popupDrawn, layout.PopupSource, layout.PopupDestination);
             target.Flush();
         }
 
-        context.FlushAndWait();
+        // Submitted, not waited for: the recording's conversion and the frame's signal follow on the same device context.
+        context.Flush();
+        if (!toScreen)
+        {
+            return;
+        }
+
         context.MakeCurrent();
         context.ResetSkia();
         using SKSurface screen = context.CreateWindowTarget(size.Width, size.Height);
-        context.DrawTexture(context.Presentation, screen.Canvas, SKRect.Create(size.Width, size.Height), SKRect.Create(size.Width, size.Height));
+        context.DrawPresentation(screen.Canvas);
         screen.Flush();
         context.Present();
     }
 
     /// <inheritdoc />
+    public void SignalFrame(long frame) =>
+        ServiceLookup.Get<IGpuSharedFence>().Signal(_signalled ?? throw NotOpen(), checked((ulong)(frame + 1)));
+
+    /// <inheritdoc />
     public void ShowStatus(string message) => Window.ShowTitle(message);
+
+    private static InvalidOperationException NotOpen() => new("The desktop window is not open.");
+
+    /// <summary>Creates the shared fence on the draw device and opens the import device's reference to it through its NT handle.</summary>
+    private void OpenSignal(GpuDeviceState draw, GpuDeviceState import)
+    {
+        IGpuSharedFence fences = ServiceLookup.Get<IGpuSharedFence>();
+        _signalled = ServiceLookup.Get<IGpuDevice>().CreateSharedFence(draw);
+        nint handle = fences.CreateSharedHandle(_signalled);
+        try
+        {
+            _observed = ServiceLookup.Get<IGpuDevice>().OpenSharedFence(import, handle);
+        }
+        finally
+        {
+            fences.CloseSharedHandle(handle);
+        }
+    }
+
+    /// <summary>Draws a layer's picture through its binding on the draw context, when the layout shows one.</summary>
+    private void DrawLayer(SKCanvas canvas, WindowsSharedFrame? frame, DrawnPictures drawn, PictureSource? source, SKRect destination)
+    {
+        if (source is not { } shown || frame?.Picture(shown.Picture) is not { } picture)
+        {
+            return;
+        }
+
+        WindowsGpuContext context = Gpu;
+        context.DrawPicture(drawn.Bind(context, shown.Picture, picture), canvas, shown.Visible, destination);
+    }
+
+    /// <summary>
+    /// Releases whatever is open, in reverse order of opening: the fence's references, the pictures, the import device, the
+    /// draw context and the window.
+    /// </summary>
+    /// <returns>Whether releasing the context or the window reported an error.</returns>
+    private bool ReleaseAll()
+    {
+        IGpuSharedFence fences = ServiceLookup.Get<IGpuSharedFence>();
+        if (_observed is not null)
+        {
+            fences.Release(_observed);
+            _observed = null;
+        }
+
+        if (_signalled is not null)
+        {
+            fences.Release(_signalled);
+            _signalled = null;
+        }
+
+        _page?.Dispose();
+        _page = null;
+        _popup?.Dispose();
+        _popup = null;
+        if (_import is not null)
+        {
+            ServiceLookup.Get<IGpuDevice>().Release(_import);
+            _import = null;
+        }
+
+        bool failed = false;
+        if (_context is not null)
+        {
+            _context.Dispose();
+            failed = _context.CleanupFailed;
+            _context = null;
+        }
+
+        if (_window is not null)
+        {
+            _window.Dispose();
+            failed |= _window.CleanupFailed;
+            _window = null;
+        }
+
+        _drawing = false;
+        return failed;
+    }
 }

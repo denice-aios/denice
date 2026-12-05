@@ -167,6 +167,7 @@
     <Compile Remove="FakeSinkWriter.Windows.cs" />
     <Compile Remove="FakeMediaSession.Windows.cs" />
     <Compile Remove="WindowsGpuContextTests.Windows.cs" />
+    <Compile Remove="WindowsDesktopWindowTests.Windows.cs" />
     <Compile Remove="WindowsSharedFrameTests.Windows.cs" />
     <Compile Remove="WindowsVideoConverterTests.Windows.cs" />
     <Compile Remove="WindowsVideoEncoderTests.Windows.cs" />

@@ -1,6 +1,5 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
-using System.Globalization;
 using Denice.Composition;
 using Denice.CrossPlatform.Windows.Hardware.Desktop;
 using Denice.CrossPlatform.Windows.Hardware.Recording;
@@ -8,15 +7,15 @@ using Denice.CrossPlatform.Windows.Hardware.Recording;
 namespace Denice.CrossPlatform.Windows.Recording;
 
 /// <summary>
-/// Converts owned composition textures to encoder-owned NV12 storage on the same hardware device. It decides when the
-/// processor is described again (a new input size), whether the formats are usable, where the picture goes (centred and
-/// aspect-fitted), and how long a conversion may take; every Direct3D call goes through <see cref="IGpuDevice"/>,
-/// <see cref="IGpuTexture"/>, <see cref="IGpuFence"/> and <see cref="IVideoProcessor"/>, fetched from the lookup where it
-/// is used, so this logic runs against fakes on any machine. The conversion deadline is measured on the lookup's clock.
+/// Converts owned composition textures to encoder-owned NV12 storage on the same hardware device, submitted on its immediate
+/// context without waiting: the window's frame signal, signalled after the conversion on the same context, says when it
+/// has finished (frame-ownership design §5). It decides when the processor is described again (a new input size), whether
+/// the formats are usable, and where the picture goes (centred and aspect-fitted); every Direct3D call goes through
+/// <see cref="IGpuDevice"/>, <see cref="IGpuTexture"/> and <see cref="IVideoProcessor"/>, fetched from the lookup where it
+/// is used, so this logic runs against fakes on any machine.
 /// </summary>
 internal sealed class WindowsVideoConverter : IDisposable
 {
-    private static readonly TimeSpan CompletionTimeout = TimeSpan.FromSeconds(10);
     private readonly GpuDeviceState _device;
     private readonly VideoProcessorState _processor;
     private readonly uint _width;
@@ -68,9 +67,12 @@ internal sealed class WindowsVideoConverter : IDisposable
         return new VideoRect(left, top, left + fittedWidth, top + fittedHeight);
     }
 
-    /// <summary>Fits the complete source into a new NV12 texture that is never overwritten after submission.</summary>
-    /// <param name="source">The completed composition texture.</param>
-    /// <returns>The caller-owned GPU conversion result.</returns>
+    /// <summary>
+    /// Submits a fit of the complete source into a new NV12 texture that is never overwritten after submission, and does not
+    /// wait for it.
+    /// </summary>
+    /// <param name="source">The composition texture, drawn earlier on the same device context.</param>
+    /// <returns>The caller-owned GPU conversion result, finished once the window's frame signal passes its frame.</returns>
     internal GpuTextureState Convert(GpuTextureState source)
     {
         ArgumentNullException.ThrowIfNull(source);
@@ -80,49 +82,12 @@ internal sealed class WindowsVideoConverter : IDisposable
         try
         {
             ServiceLookup.Get<IVideoProcessor>().Convert(_processor, source, texture);
-            CompleteConversion();
             return texture;
         }
         catch
         {
             textures.Release(texture);
             throw;
-        }
-    }
-
-    private void CompleteConversion()
-    {
-        IGpuFence fences = ServiceLookup.Get<IGpuFence>();
-        TimeProvider clock = ServiceLookup.Get<TimeProvider>();
-        GpuFenceState completion = ServiceLookup.Get<IGpuDevice>().CreateFence(_device);
-        try
-        {
-            fences.Signal(completion);
-            long started = clock.GetTimestamp();
-            while (true)
-            {
-                int status = fences.Poll(completion);
-                if (status < 0)
-                {
-                    throw new IOException(string.Create(CultureInfo.InvariantCulture, $"GPU video conversion failed: its completion query returned 0x{status:X8}."));
-                }
-
-                if (status == 0)
-                {
-                    return;
-                }
-
-                if (clock.GetElapsedTime(started) >= CompletionTimeout)
-                {
-                    throw new IOException("GPU video conversion did not complete within ten seconds.");
-                }
-
-                Thread.Yield();
-            }
-        }
-        finally
-        {
-            fences.Release(completion);
         }
     }
 
