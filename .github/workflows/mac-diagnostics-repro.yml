@@ -136,7 +136,8 @@ jobs:
               i=0
               while [ -n "$entry" ] && kill -0 "$entry" 2> /dev/null && [ "$i" -lt 40 ]; do
                 i=$(( i + 1 ))
-                /usr/bin/sample "$entry" 1 1 -mayDie -file "$out/stall-shutdown-$(printf %02d $i).txt" > /dev/null 2>&1
+                # spindump gives each thread's state (running, runnable, blocked) and QoS, which sample does not.
+                sudo spindump "$entry" 2 10 -o "$out/stall-shutdown-$(printf %02d $i).spindump.txt" > /dev/null 2>&1
               done
             ) & shutdown_sampler=$!
             bash eng/run-diagnostics.sh layouts/osx-arm64 osx-arm64 "$out" > "$out/step.txt" 2>&1
