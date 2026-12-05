@@ -8,6 +8,7 @@ using Denice.Composition;
 using Denice.CrossPlatform.Failures;
 using Denice.CrossPlatform.Linux.Browser;
 using Denice.CrossPlatform.Linux.Desktop;
+using Denice.CrossPlatform.Linux.Hardware.Recording;
 using Denice.CrossPlatform.Linux.Recording;
 using Denice.Desktop;
 using Denice.Desktop.Audio;
@@ -254,6 +255,26 @@ public sealed partial class DesktopGpuTests
         string directory = Path.Combine(ServiceLookup.Get<IEnvironment>().GetBaseDirectory(), "hardware-fixture-output");
         int exitCode = await FixtureChildProcess.RunAsync(_output, CefImportScenario, directory, [], (processId, artifacts) => CaptureThreadStatesAsync(processId, artifacts));
         Assert.Equal(0, exitCode);
+    }
+
+    [Fact]
+    [Trait("Category", "GpuHardware")]
+    public void APlatformRegisteredFreshAfterGStreamerStartedInTheProcessCreatesPackagedElements()
+    {
+        // GStreamer and the media import resolver are the process's: production's media owner initializes them, and the
+        // media owner of a platform registered fresh on a test layer finds them initialized and adopts the packaged prefix.
+        using TestLayer production = TestLookup.Begin(Unfaked.Production);
+        string directory = ServiceLookup.Get<IEnvironment>().GetBaseDirectory();
+        ServiceLookup.Get<IGstMedia>().Initialize(directory);
+        using TestLayer t = TestLookup.Begin(Unfaked.Production);
+        t.Register(PlatformServices.Register);
+        IGstMedia fresh = ServiceLookup.Get<IGstMedia>();
+
+        fresh.Initialize(directory);
+        nint element = fresh.CreateElement("appsrc", "libgstapp.so", "fresh-platform-source");
+
+        Assert.NotEqual(0, element);
+        fresh.Release(element);
     }
 
     [Fact]
