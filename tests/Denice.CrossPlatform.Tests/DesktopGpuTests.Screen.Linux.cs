@@ -2,7 +2,6 @@
 
 using Denice.Abstractions.Contracts;
 using Denice.Composition;
-using Denice.CrossPlatform.Linux.Desktop;
 using Denice.Desktop;
 using Denice.Desktop.Audio;
 using Denice.Engine;
@@ -55,9 +54,10 @@ public sealed partial class DesktopGpuTests
     {
         string recording = Path.Combine(output, name + "-linux.mp4");
         string cache = Path.Combine(output, name + "-cache");
+        using TestLayer t = TestLookup.Begin(Unfaked.Production);
         using var speakers = new FakeMixerOutput();
-        using BrowserMixer mixer = BrowserMixer.Create((_, _) => speakers);
-        IPlatformDesktop desktop = DesktopRun.Create(LinuxDesktopHost.Create(ServiceLookup.Get<IEnvironment>().GetBaseDirectory(), mixer));
+        t.Use<IMixerOutput>(speakers);
+        IPlatformDesktop desktop = ServiceLookup.Get<IPlatformDesktop>();
         BootSeen seen = slice(ServiceLookup.Get<TimeProvider>(), text => FixtureChildProcess.Stage(text), (application, startup) => desktop.Run(application, startup, recording, seconds, RunControl.Create(), ServiceLookup.Get<TimeProvider>(), cache, ScreenSlice.DebugPort, TimeSpan.FromSeconds(10)), () => desktop.LastFrameStatistics);
         ScreenSlice.AssertRecorded(recording, desktop.LastRecordingError, desktop.LastFrameStatistics, seen, new LinuxRecordingDecoder(ServiceLookup.Get<IFileReader>(), ServiceLookup.Get<TimeProvider>()));
     }

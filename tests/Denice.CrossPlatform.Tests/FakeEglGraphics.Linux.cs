@@ -4,6 +4,7 @@ using Denice.CrossPlatform.Failures;
 using Denice.CrossPlatform.Linux.Desktop;
 using Denice.CrossPlatform.Linux.Hardware.Desktop;
 using Denice.CrossPlatform.Linux.Native;
+using Denice.Desktop.Frames;
 using Denice.TestHelpers;
 using SkiaSharp;
 
@@ -13,10 +14,12 @@ namespace Denice.CrossPlatform.Tests;
 /// A Linux GPU with no GPU: every native step is recorded by name and succeeds unless the test makes it fail, CPU raster
 /// Skia surfaces and images stand in for the GL ones, and GL errors are scripted, so the GPU context, owned-texture and
 /// DMA-BUF import logic runs on any machine. <see cref="Begin"/> puts it, its X11 display (<see cref="Window"/>) and the
-/// real X11 startup error scope on a test layer; <see cref="Open"/> starts a GPU context on them.
+/// real X11 startup error scope on a test layer; <see cref="Open"/> starts a GPU context on them, and
+/// <see cref="OpenWindow"/> the desktop window.
 /// </summary>
 internal sealed class FakeEglGraphics : IEglGraphics
 {
+    private static readonly OrbScene Scene = OrbScene.Create((width, height) => SKSurface.Create(new SKImageInfo(width, height)));
     private readonly Queue<uint> _glErrors = new();
 
     /// <inheritdoc />
@@ -73,7 +76,7 @@ internal sealed class FakeEglGraphics : IEglGraphics
     /// <summary>Gets or sets a failure thrown from the next FlushSkiaAndWait calls once this many have succeeded.</summary>
     internal int? FlushAndWaitFailsAfter { get; set; }
 
-    /// <summary>Gets the textures created; a texture whose name went back to zero was deleted.</summary>
+    /// <summary>Gets the textures created; a deleted texture's name is zero.</summary>
     internal List<GpuTexture> Textures { get; } = [];
 
     /// <summary>Gets the attributes of the last DMA-BUF image request.</summary>
@@ -222,12 +225,32 @@ internal sealed class FakeEglGraphics : IEglGraphics
     public GpuTexture CreateTexture(int width, int height)
     {
         Calls.Add(nameof(CreateTexture));
-
-        // The real texture over GLES functions that record their steps. Skia's GPU context needs a GPU, so there is none
-        // here: wrapping the texture for drawing is not reachable on a machine without one.
-        GpuTexture texture = GpuTexture.Allocate(Gles(), null!, width, height);
+        var texture = new GpuTexture(NextTexture, width, height);
         Textures.Add(texture);
         return texture;
+    }
+
+    /// <inheritdoc />
+    public bool WrapOwnedTexture(GpuTexture texture)
+    {
+        ArgumentNullException.ThrowIfNull(texture);
+        if (!Step(nameof(WrapOwnedTexture)))
+        {
+            return false;
+        }
+
+        texture.Surface = Raster(texture.Width, texture.Height);
+        return true;
+    }
+
+    /// <inheritdoc />
+    public void DeleteOwnedTexture(GpuTexture texture)
+    {
+        ArgumentNullException.ThrowIfNull(texture);
+        Calls.Add(nameof(DeleteOwnedTexture));
+        texture.Surface?.Dispose();
+        texture.Surface = null;
+        texture.Name = 0;
     }
 
     /// <inheritdoc />
@@ -292,6 +315,29 @@ internal sealed class FakeEglGraphics : IEglGraphics
     /// <returns>The started context.</returns>
     internal LinuxGpuContext Open() => LinuxGpuContext.Create(64, 48, new CallbackFailures());
 
+    /// <summary>Opens the real Linux desktop window (64 x 48) on this GPU and puts it on the layer as the desktop window.</summary>
+    /// <param name="t">The layer <see cref="Begin"/> started.</param>
+    /// <returns>The open window.</returns>
+    internal static LinuxDesktopWindow OpenWindow(TestLayer t)
+    {
+        var window = new LinuxDesktopWindow();
+        window.Open(64, 48, new CallbackFailures(), TimeSpan.FromSeconds(1));
+        t.Use<IDesktopWindow>(window);
+        return window;
+    }
+
+    /// <summary>Presents the orb at rest, filling the window, as the desktop presents a frame.</summary>
+    /// <param name="window">The window.</param>
+    /// <param name="seconds">The animation time.</param>
+    internal static void Present(LinuxDesktopWindow window, double seconds) => Present(window, seconds, window.PixelSize);
+
+    /// <summary>Presents the orb at rest in a frame of the given pixel size, as the desktop presents a frame.</summary>
+    /// <param name="window">The window.</param>
+    /// <param name="seconds">The animation time.</param>
+    /// <param name="size">The presented frame's pixel size.</param>
+    internal static void Present(LinuxDesktopWindow window, double seconds, SKSizeI size) =>
+        window.Present(seconds, new SceneLayout(Scene, size, SKRect.Create(size.Width, size.Height), CenteredOrbSlot.In(size), null, null, default, OrbPose.AtRest(OrbLook.Idle)));
+
     /// <summary>Queues the GL errors the next <see cref="GlError"/> calls return (zero afterwards).</summary>
     /// <param name="errors">The errors.</param>
     internal void QueueGlErrors(params uint[] errors)
@@ -311,19 +357,6 @@ internal sealed class FakeEglGraphics : IEglGraphics
         string plain = name.Split(':')[0];
         return !Failing.Contains(plain);
     }
-
-    // GLES functions that hand out NextTexture and record the texture's deletion.
-    private GlesFunctions Gles() => new(
-        _ => 0,
-        () => 0,
-        (int _, out uint texture) => texture = NextTexture,
-        (int _, in uint _) => Calls.Add("DeleteOwnedTexture"),
-        (_, _) => { },
-        (_, _, _) => { },
-        () => { },
-        (uint _, out int value) => value = 0,
-        (_, _) => 0,
-        (_, _, _, _, _) => { });
 
     private static SKSurface Raster(int width, int height) =>
         SKSurface.Create(new SKImageInfo(width, height, SKColorType.Rgba8888, SKAlphaType.Premul));

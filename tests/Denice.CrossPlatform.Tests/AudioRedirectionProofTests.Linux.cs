@@ -112,7 +112,9 @@ public sealed class AudioRedirectionProofTests
         t.Shared<IMixerOutput>(_ => new LinuxMixerOutput());
         t.Shared<IPulseRedirection>(_ => new PulseRedirection());
         t.Shared<IAlsaRedirection>(_ => new AlsaRedirection());
-        t.Shared<IBrowserAudioRedirection>(_ => redirected ? new LinuxBrowserAudioRedirection() : new NoAudioRedirection());
+
+        // The baseline installs no redirection, so Chromium's audio stays with the real libraries.
+        t.Shared<IBrowserAudioRedirection>(_ => redirected ? new LinuxBrowserAudioRedirection() : new FakeAudioRedirection([]));
         t.Wrap<IChromiumHost>(real => new ProofChromiumHost(real));
         t.Shared<IPlatformBrowser>(_ => new CefPlatformBrowser());
     }
@@ -302,19 +304,6 @@ public sealed class AudioRedirectionProofTests
         _output.WriteLine(text);
         _progress.Add(text);
         ServiceLookup.Get<IFileWriter>().WriteAllText(Path.Combine(directory, "progress.log"), string.Join('\n', _progress) + "\n\n" + AudioProofLog.Shared.Events);
-    }
-
-    /// <summary>The baseline run's redirection: none is installed, so Chromium's audio stays with the real libraries.</summary>
-    private sealed class NoAudioRedirection : IBrowserAudioRedirection
-    {
-        /// <inheritdoc />
-        public int OpenStreams => 0;
-
-        /// <inheritdoc />
-        public void Install(MixerCore core, TimeProvider clock)
-        {
-            // The baseline leaves libcef.so's audio imports unpatched.
-        }
     }
 
     /// <summary>The speech capture's burst timing, kept by the proof's tracker.</summary>

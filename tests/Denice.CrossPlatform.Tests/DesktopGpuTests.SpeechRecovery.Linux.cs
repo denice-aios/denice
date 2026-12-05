@@ -20,8 +20,8 @@ using Xunit;
 namespace Denice.CrossPlatform.Tests;
 
 /// <summary>
-/// The Linux page speech recovery fixture: the real Linux desktop run (<see cref="DesktopRun"/>.Run over the <see cref="LinuxDesktopHost"/>, with its real page
-/// follower) over the real <see cref="ApplicationSupervisor"/>, whose attempts are real application servers
+/// The Linux page speech recovery fixture: the real Linux desktop run (<see cref="DesktopRun"/>.Run on the registered Linux
+/// platform, with its real page follower) over the real <see cref="ApplicationSupervisor"/>, whose attempts are real application servers
 /// (<see cref="RealApplicationHost"/>), with the production page speech and the test-only stub engine attached through
 /// IApplicationSession.Attach as the desktop attaches it. While an utterance is sounding, the supervisor's current attempt is
 /// stopped underneath it (<see cref="RealApplicationHost.Attempt.StopUnderneathAsync"/>, as ApplicationRecoveryIntegrationTests
@@ -77,7 +77,9 @@ public sealed partial class DesktopGpuTests
 
     private static void AssertSpeechRecovery(string output)
     {
+        using TestLayer t = TestLookup.Begin(Unfaked.Production);
         using var recovery = new SpeechRecoveryRun(output);
+        recovery.Use(t);
         if (PulseServerMissing() is { } missing)
         {
             _ = recovery.Write("precondition: " + missing);
@@ -90,8 +92,7 @@ public sealed partial class DesktopGpuTests
         JsonObject? report;
         try
         {
-            var speech = new PageSpeech(recovery.Engine, recovery.Mixer.Core, services.FileSystem, services.Random, recovery.BaseDirectory, recovery.Observer);
-            IPlatformDesktop desktop = DesktopRun.Create(LinuxDesktopHost.Create(recovery.BaseDirectory, recovery.Mixer, speech));
+            IPlatformDesktop desktop = ServiceLookup.Get<IPlatformDesktop>();
             RecoverySteps steps = recovery.Steps;
             drive = Task.Run(() => DriveSpeechRecoveryAsync(steps));
             recovery.Observed.Stage("speech recovery run");
@@ -386,8 +387,9 @@ public sealed partial class DesktopGpuTests
     private sealed record RecoverySteps(SpeechRecoveryObservation Observed, Channel<ReadyAddress> Ready, RecordingSpeechObserver Observer, RealApplicationHost Host, TaskCompletionSource ObserversAttached);
 
     /// <summary>
-    /// One recovery run's parts: the recorded mixer output and mixer, the stub engine and the bridge's observer, the real
-    /// supervisor over real server attempts, and what the steps observed; it writes the evidence file exactly once.
+    /// One recovery run's parts: the recorded mixer output, the stub engine and the bridge's observer, which it puts on the
+    /// run's layer with the production page speech, the real supervisor over real server attempts, and what the steps
+    /// observed; it writes the evidence file exactly once.
     /// </summary>
     private sealed class SpeechRecoveryRun : IDisposable
     {
@@ -399,7 +401,6 @@ public sealed partial class DesktopGpuTests
         {
             _output = output;
             BaseDirectory = ServiceLookup.Get<IEnvironment>().GetBaseDirectory();
-            Mixer = BrowserMixer.Create((_, _) => _speakers);
             Observed = new SpeechRecoveryObservation();
             Host = RealApplicationHost.Create(ServiceLookup.Get<TimeProvider>(), ObserversAttached.Task);
             Session = ApplicationSupervisor.Create(Host, ServiceLookup.Get<TimeProvider>(), address => Ready.Writer.TryWrite(new ReadyAddress(address, HostMilliseconds(ServiceLookup.Get<TimeProvider>()))));
@@ -409,8 +410,6 @@ public sealed partial class DesktopGpuTests
 
         /// <summary>Gets the gate the host's attempts wait on: completed once the page's DevTools session observes navigations.</summary>
         internal TaskCompletionSource ObserversAttached { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
-
-        internal BrowserMixer Mixer { get; }
 
         internal StubSpeechEngine Engine { get; } = new();
 
@@ -432,9 +431,16 @@ public sealed partial class DesktopGpuTests
         public void Dispose()
         {
             Engine.Dispose();
-            Mixer.Dispose();
             _speakers.Dispose();
         }
+
+        /// <summary>Puts the recorded mixer output, the stub engine, the bridge's observer and the production page speech on the run's layer.</summary>
+        /// <param name="t">The run's layer.</param>
+        internal void Use(TestLayer t) =>
+            t.Use<IMixerOutput>(_speakers)
+                .Use<ISpeechEngine>(Engine)
+                .Use<ISpeechBridgeObserver>(Observer)
+                .Shared<IPageSpeech>(_ => new PageSpeech());
 
         /// <summary>Stops the supervisor and releases every server attempt, each within its bound.</summary>
         /// <returns>Why the release failed, or null.</returns>
@@ -456,7 +462,7 @@ public sealed partial class DesktopGpuTests
             string failure = $"watchdog: the run did not finish within {SpeechRecoveryWatchdog.TotalSeconds:F0} s; last stage: {Observed.LastStage}";
             if (Write(failure) is not null)
             {
-                _ServiceLookup.Get<IEnvironment>().FailFast(failure);
+                ServiceLookup.Get<IEnvironment>().FailFast(failure);
             }
         }
 
@@ -508,7 +514,7 @@ public sealed partial class DesktopGpuTests
                 ExpectedOrigin = SpeechExtension.Origin,
                 InterruptedText = InterruptedText,
                 SubsequentText = SubsequentText,
-                MixerFailure = Mixer.Core.Failure,
+                MixerFailure = ServiceLookup.Get<MixerCore>().Failure,
                 Failure = failure,
             };
         }
@@ -524,8 +530,8 @@ public sealed partial class DesktopGpuTests
             ["desktopStatistics"] = DesktopStatistics,
             ["engineCancels"] = Engine.Cancels,
             ["engineDisposed"] = Engine.Disposed,
-            ["speechFramesQueued"] = Mixer.Core.SpeechFramesQueued,
-            ["speechFramesMixed"] = Mixer.Core.SpeechFramesMixed,
+            ["speechFramesQueued"] = ServiceLookup.Get<MixerCore>().SpeechFramesQueued,
+            ["speechFramesMixed"] = ServiceLookup.Get<MixerCore>().SpeechFramesMixed,
             ["speakerCycles"] = _speakers.Cycles,
             ["stages"] = new JsonArray([.. Observed.Stages.Select(stage => JsonValue.Create(stage))]),
         };
