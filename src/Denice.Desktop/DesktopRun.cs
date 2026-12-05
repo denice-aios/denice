@@ -401,10 +401,8 @@ internal sealed class DesktopRun : IPlatformDesktop, IPlatformBrowserFrameSink, 
         }
 
         _statistics.CapturedVideoFrames = _recording.AcceptedFrames;
-        _statistics.EncodedVideoFrames = _recording.EncodedFrames;
         _statistics.DroppedVideoFrames = _recording.DroppedFrames;
         _statistics.CaptureMilliseconds = _recording.CaptureMilliseconds;
-        _statistics.HeldMilliseconds = _recording.HeldMilliseconds;
         _statistics.DropTrace = [.. _recording.DropTrace];
     }
 

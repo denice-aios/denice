@@ -268,7 +268,7 @@ public sealed class LinuxCudaContextTests
         using LinuxCudaContext cuda = LinuxCudaContext.Create(graphics);
         LinuxCudaContext.DeviceFrame frame = cuda.CopyTexture(texture);
 
-        // A held frame is wrapped again for each held slot while its owner keeps it.
+        // GStreamer may wrap one frame more than once while its owner keeps it.
         frame.BeginNativeOwnership();
         frame.BeginNativeOwnership();
         frame.Dispose();

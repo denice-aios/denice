@@ -19,10 +19,11 @@ namespace Denice.CrossPlatform.Tests;
 /// <summary>
 /// The Windows encoder's own parts against a sink writer, device and session with no encoder: the stream order and the
 /// hardware-encoder requirement, the capture as an NV12 conversion into a free slot of a pool of eight textures, submitted
-/// without waiting, finished once the window's frame signal passes it, and kept as the held frame once submitted, a slot
-/// freed when Media Foundation releases its samples, the pool kept across recordings of one size, sample times in 100 ns
-/// units, a free slot and the eight-sample capacity (pending captures included) as readiness, Media Foundation failures as
-/// <see cref="RecordingException"/>, finalization,
+/// without waiting and finished once the window's frame signal passes it, each frame written once at its own slot's time
+/// with no copy for the slots it skips, a slot freed when Media Foundation releases its sample (no frame is kept after it
+/// is written), the pool kept across recordings of one size, sample times in 100 ns units, a free slot and the eight-sample
+/// capacity (pending captures included) as readiness, Media Foundation failures as <see cref="RecordingException"/>,
+/// finalization,
 /// and one recording through the shared pipeline. The recording rules themselves are the pipeline's
 /// (<see cref="RecordingPipelineTests"/>). Not hardware tests: they run on every Windows leg. The encoder records the
 /// registered desktop window's composition: each test opens a real Win32 window (no graphics adapter is needed) whose GPU,
@@ -140,24 +141,19 @@ public sealed class WindowsVideoEncoderTests : IDisposable
     }
 
     [Fact]
-    public void ACaptureConvertsThePresentationIntoAPooledTextureThatStaysTheHeldFrameAtItsOwnTimes()
+    public void ACaptureConvertsThePresentationIntoAPooledTextureWrittenOnceAtItsOwnSlot()
     {
         using Run run = Begin();
         IVideoEncoder encoder = Create();
 
         CaptureAndSubmit(encoder, 0);
-        encoder.SubmitHeld(1, 60);
-        encoder.SubmitHeld(2, 60);
         CaptureAndSubmit(encoder, 3);
 
-        FakeGpuTexture first = Processor.Conversions[0].Destination;
-        FakeGpuTexture second = Processor.Conversions[1].Destination;
-        _writer.Video.Select(sample => sample.Texture).Should().Equal(first, first, first, second);
-        WrittenSlots.Should().Equal(0, 0, 0, 1);
-        first.Should().BeSameAs(Nv12Textures[0]);
-        second.Should().BeSameAs(Nv12Textures[1]);
-        _writer.Video.Select(sample => sample.Time).Should().Equal(0L, 166_666L, 333_333L, 500_000L);
-        _writer.Video.Select(sample => sample.Duration).Should().Equal(166_666L, 166_667L, 166_667L, 166_666L);
+        Processor.Conversions.Should().HaveCount(2, "skipped slots are not copied");
+        _writer.Video.Select(sample => sample.Texture).Should().Equal(Nv12Textures[0], Nv12Textures[0]);
+        WrittenSlots.Should().Equal([0, 0], "frame 0's slot is free once Media Foundation releases it; nothing keeps it");
+        _writer.Video.Select(sample => sample.Time).Should().Equal([0L, 500_000L], "slots 1 and 2 get no copy: frame 0 stays on screen until frame 3");
+        _writer.Video.Select(sample => sample.Duration).Should().Equal(166_666L, 166_666L);
         _writer.Video.Should().OnlyContain(sample => sample.Stream == FakeSinkWriter.VideoStream);
         Nv12Textures.Should().HaveCount(WindowsVideoEncoder.Capacity, "no capture makes a texture");
         Nv12Textures.Should().OnlyContain(texture => !texture.IsDisposed);
@@ -165,7 +161,7 @@ public sealed class WindowsVideoEncoderTests : IDisposable
     }
 
     [Fact]
-    public void AFreeSlotsTextureIsReusedOnceItIsNeitherHeldNorHeldByMediaFoundation()
+    public void ASlotsTextureIsReusedOnceMediaFoundationReleasesItsSample()
     {
         using Run run = Begin();
         IVideoEncoder encoder = Create();
@@ -174,8 +170,8 @@ public sealed class WindowsVideoEncoderTests : IDisposable
         CaptureAndSubmit(encoder, 1);
         CaptureAndSubmit(encoder, 2);
 
-        WrittenSlots.Should().Equal(0, 1, 0);
-        Processor.Conversions.Select(conversion => conversion.Destination).Should().Equal(Nv12Textures[0], Nv12Textures[1], Nv12Textures[0]);
+        WrittenSlots.Should().Equal(0, 0, 0);
+        Processor.Conversions.Select(conversion => conversion.Destination).Should().Equal(Nv12Textures[0], Nv12Textures[0], Nv12Textures[0]);
         Nv12Textures.Should().HaveCount(WindowsVideoEncoder.Capacity);
     }
 
@@ -198,23 +194,23 @@ public sealed class WindowsVideoEncoderTests : IDisposable
     }
 
     [Fact]
-    public void WithEverySlotTakenNoFrameIsCapturedButTheHeldFrameIsStillWritten()
+    public void AWrittenFrameKeepsNoSlotSoEightCapturesCanFollowIt()
     {
         using Run run = Begin();
         IVideoEncoder encoder = Create();
         CaptureAndSubmit(encoder, 0);
-        for (int frame = 1; frame < WindowsVideoEncoder.Capacity; frame++)
+        for (int frame = 1; frame <= WindowsVideoEncoder.Capacity; frame++)
         {
             encoder.Capture(frame);
         }
 
-        encoder.IsReadyForVideo.Should().BeFalse("the held frame and seven pending captures take every slot");
-        Action capture = () => encoder.Capture(WindowsVideoEncoder.Capacity);
+        Processor.Conversions.Select(conversion => conversion.Destination).Skip(1).Should().Equal(Nv12Textures, "frame 0's slot is not kept once it is written");
+        encoder.IsReadyForVideo.Should().BeFalse("eight captures are pending");
+        Action capture = () => encoder.Capture(WindowsVideoEncoder.Capacity + 1);
 
-        capture.Should().Throw<RecordingException>().WithMessage("The hardware encoder has no free NV12 slot of eight.");
-        Processor.Conversions.Should().HaveCount(WindowsVideoEncoder.Capacity);
-        encoder.SubmitHeld(WindowsVideoEncoder.Capacity, 60);
-        WrittenSlots.Should().Equal(0, 0);
+        capture.Should().Throw<RecordingException>().WithMessage("The hardware encoder retains all eight GPU video samples.");
+        Processor.Conversions.Should().HaveCount(WindowsVideoEncoder.Capacity + 1);
+        WrittenSlots.Should().Equal(0);
     }
 
     [Fact]
@@ -223,21 +219,22 @@ public sealed class WindowsVideoEncoderTests : IDisposable
         _writer.RetainsSamples = true;
         using Run run = Begin();
         IVideoEncoder encoder = Create();
-        CaptureAndSubmit(encoder, 0);
-        for (int frame = 1; frame < WindowsVideoEncoder.Capacity; frame++)
+        for (int frame = 0; frame < WindowsVideoEncoder.Capacity; frame++)
         {
-            encoder.SubmitHeld(frame, 60);
+            CaptureAndSubmit(encoder, frame);
         }
 
         encoder.IsReadyForVideo.Should().BeFalse();
         Action capture = () => encoder.Capture(WindowsVideoEncoder.Capacity);
 
         capture.Should().Throw<RecordingException>().WithMessage("The hardware encoder retains all eight GPU video samples.");
-        Processor.Conversions.Should().ContainSingle("capacity is checked before a conversion");
+        Processor.Conversions.Should().HaveCount(WindowsVideoEncoder.Capacity, "capacity is checked before a conversion");
+        WrittenSlots.Should().Equal(Enumerable.Range(0, WindowsVideoEncoder.Capacity));
         _writer.ReleaseRetained(1);
         encoder.IsReadyForVideo.Should().BeTrue();
-        encoder.SubmitHeld(WindowsVideoEncoder.Capacity, 60);
+        CaptureAndSubmit(encoder, WindowsVideoEncoder.Capacity);
         _writer.Video.Should().HaveCount(WindowsVideoEncoder.Capacity + 1);
+        _writer.Video[^1].Slot.Should().Be(0, "slot 0's sample was the one Media Foundation released");
     }
 
     [Fact]
@@ -354,18 +351,6 @@ public sealed class WindowsVideoEncoderTests : IDisposable
     }
 
     [Fact]
-    public void AHeldFrameNeedsACapturedFrame()
-    {
-        using Run run = Begin();
-        IVideoEncoder encoder = Create();
-
-        Action held = () => encoder.SubmitHeld(0, 60);
-
-        held.Should().Throw<RecordingException>().WithMessage("No captured frame is held.");
-        _writer.Video.Should().BeEmpty();
-    }
-
-    [Fact]
     public void FinishingEndsBothSegmentsAndFinalizesAndDisposingReleasesEverythingButTheBorrowedDevice()
     {
         using Run run = Begin();
@@ -402,7 +387,7 @@ public sealed class WindowsVideoEncoderTests : IDisposable
     }
 
     [Fact]
-    public void OneRecordingThroughThePipelineHoldsTheImageThroughMissedSlotsAndFinalizes()
+    public void OneRecordingThroughThePipelineWritesEachFrameAtItsSlotAndFinalizes()
     {
         using Run run = Begin();
         RecordingPipeline pipeline = RecordingPipeline.Create();
@@ -416,7 +401,7 @@ public sealed class WindowsVideoEncoderTests : IDisposable
         pipeline.StopIntake();
         pipeline.Finish();
 
-        _writer.Video.Select(sample => sample.Time).Should().Equal(0L, 166_666L, 333_333L, 500_000L);
+        _writer.Video.Select(sample => sample.Time).Should().Equal([0L, 500_000L], "frame 0 stays on screen until frame 3");
         Processor.Conversions.Should().HaveCount(2);
         _writer.EndedSegments.Should().BeEquivalentTo(new[] { FakeSinkWriter.AudioStream, FakeSinkWriter.VideoStream });
         _writer.Finalized.Should().BeTrue();

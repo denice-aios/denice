@@ -334,14 +334,12 @@ public sealed partial class DesktopExecutionTests(ITestOutputHelper output)
         Assert.True(session.Stopped.IsCompleted, "The desktop must stop the session before it closes.");
         Assert.True(ServiceLookup.Get<IFileReader>().ReadAllBytes(recording).Length > 1024, "The finalized recording must contain encoded frame data.");
 
-        // The duration counts from the first application page, so the recording runs past the 2.5–4 s outage. The
-        // encoder holds the last image through every missed slot, so one continuous timeline has 60 encoded frames per
-        // second for at least those six seconds; window setup and browser shutdown lie outside the recording.
+        // The duration counts from the first application page, so the recording runs past the 2.5–4 s outage. Each frame
+        // stays on screen until the next one through every missed slot, so the video is one continuous timeline of at least
+        // those six seconds; window setup and browser shutdown lie outside the recording.
         Assert.True(seconds >= 6, "The duration must count from the first application page, through the outage.");
-        Match encoded = Regex.Match(desktop.LastFrameStatistics, "encoded (?<frames>\\d+) frames including holds", RegexOptions.ExplicitCapture, TimeSpan.FromSeconds(1));
-        Assert.True(encoded.Success, desktop.LastFrameStatistics);
-        long frames = long.Parse(encoded.Groups["frames"].Value, CultureInfo.InvariantCulture);
-        Assert.True(frames >= 6 * 60, string.Create(CultureInfo.InvariantCulture, $"Expected one continuous timeline of at least 360 frames through the outage; encoded {frames}."));
+        double timeline = Mp4VideoTiming.Read(ServiceLookup.Get<IFileReader>().ReadAllBytes(recording)).DurationSeconds.Sum();
+        Assert.True(timeline >= 6, string.Create(CultureInfo.InvariantCulture, $"Expected one continuous video timeline of at least six seconds through the outage; it is {timeline:F3} s."));
         if (tone)
         {
             Assert.True(played >= 2, string.Create(CultureInfo.InvariantCulture, $"The page's play() must start the tone on its first load and again after the restart; it started {played} times."));

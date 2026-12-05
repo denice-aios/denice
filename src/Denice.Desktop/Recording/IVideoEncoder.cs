@@ -7,7 +7,7 @@ namespace Denice.Desktop.Recording;
 /// <summary>
 /// One OS's hardware H.264/AAC MP4 encoder as the shared <see cref="RecordingPipeline"/> drives it (AVFoundation, Media
 /// Foundation, NVENC through GStreamer). Each member is one encoder step; the pipeline owns every recording decision:
-/// frame order, the pending captures, backpressure drops, held frames, the drains, the finalization timeout and the thread. Each OS registers its
+/// frame order, the pending captures, backpressure drops, the finalization timeout and the thread. Each OS registers its
 /// one encoder as a shared service in its PlatformServices.Register; the run starts it (<see cref="Start"/>) for a
 /// recording and the pipeline closes it (<see cref="Close"/>) when the recording is released, after which it may start
 /// again. Once started, every member throws only <see cref="RecordingException"/>. Disposing it (the lookup does at
@@ -64,15 +64,14 @@ internal interface IVideoEncoder : IDisposable
     /// <returns><see langword="true"/> once the copy has finished.</returns>
     bool IsCaptured(long frameIndex);
 
-    /// <summary>Hands a finished capture to the encoder at its time, and keeps it as the held frame.</summary>
-    /// <param name="frameIndex">The frame's timestamp numerator, the slot it was captured at.</param>
+    /// <summary>
+    /// Hands a finished capture to the encoder at its presentation time. Times only increase and may skip slots: the
+    /// previous frame stays on screen until this one (variable frame timing), which every OS's encoder keeps as given
+    /// (UnevenFrameTimesProof).
+    /// </summary>
+    /// <param name="frameIndex">The frame's timestamp numerator: the slot it was captured at.</param>
     /// <param name="fps">The frame's timestamp denominator.</param>
     void Submit(long frameIndex, int fps);
-
-    /// <summary>Submits the held frame again at a later time.</summary>
-    /// <param name="frameIndex">The frame's timestamp numerator.</param>
-    /// <param name="fps">The frame's timestamp denominator.</param>
-    void SubmitHeld(long frameIndex, int fps);
 
     /// <summary>Ends the video stream after its last frame.</summary>
     void EndVideo();

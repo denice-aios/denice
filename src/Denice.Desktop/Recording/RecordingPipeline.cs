@@ -7,11 +7,13 @@ namespace Denice.Desktop.Recording;
 
 /// <summary>
 /// The one recording pipeline every desktop drives, over its OS's <see cref="IVideoEncoder"/>. It holds every recording
-/// rule once: increasing frame times on the run's <see cref="FrameClock"/>; each captured frame's GPU copy is submitted
-/// without waiting and the frame waits in an ordered pending list, handed to the encoder once the copy has finished; a
-/// frame the busy encoder cannot take is dropped and counted, and its time gap kept; the held frame fills missed slots, at most eight per submission while the
-/// encoder is ready, and the rest by a drain at finish that waits while the encoder keeps taking them and fails once it
-/// has taken none for five seconds (traced); the audio track's silence, drain and end;
+/// rule once: increasing frame times on the run's <see cref="FrameClock"/>; each new frame goes to the encoder at its own
+/// slot's time, and a missed slot or a frame the busy encoder cannot take (dropped and counted) adds no copy: the previous
+/// frame stays on screen longer (variable frame timing, Tim's decision 3B: "I aggree with all the recomendations"); each
+/// captured frame's GPU copy is submitted without waiting and the frame waits in an ordered pending list, handed to the
+/// encoder once its copy has finished, and at finish the list drains, waiting with no lock held, failing when a copy has
+/// not finished in five seconds (frame-ownership design, approved by Tim on 2026-12-05); the audio track's silence, drain
+/// and end;
 /// finalization on a worker under one thirty-second timeout, with the encoder released only after the worker returns; an
 /// empty recording is cancelled with one <see cref="NoVideoFrames"/> failure; a failure before the first accepted frame is
 /// a recording-start failure and after it the run's recording error, shown in the window title; and every call stays on
@@ -25,28 +27,19 @@ internal sealed partial class RecordingPipeline
     /// <summary>The window title that shows the recording error, which follows it.</summary>
     internal const string FailedTitle = "DENICE — Recording failed: ";
 
-    /// <summary>The held frames submitted at most with one new frame.</summary>
-    internal const int MaximumHeldFramesPerSubmission = 8;
-
     /// <summary>The most drop streaks the drop trace keeps.</summary>
     internal const int MaximumDropTraceLines = 20;
-
-    /// <summary>
-    /// The longest the drain at finish waits while the encoder takes no held frame. An encoder slower than the frame rate
-    /// (software H.264 on the Intel runners) ends a run with a backlog that grows with the run's length, so the drain is
-    /// bounded by the encoder stopping, not by the backlog's size.
-    /// </summary>
-    internal static readonly TimeSpan HeldFrameStallTimeout = TimeSpan.FromSeconds(5);
-
-    /// <summary>The interval of the held-frame drain's trace while it waits.</summary>
-    internal static readonly TimeSpan DrainTraceInterval = TimeSpan.FromMilliseconds(250);
 
     /// <summary>The longest wait for the encoder's worker to finalize the MP4.</summary>
     internal static readonly TimeSpan FinalizationTimeout = TimeSpan.FromSeconds(30);
 
-    private static readonly TimeSpan DrainPoll = TimeSpan.FromMilliseconds(1);
+    /// <summary>The longest wait at finish for a pending capture's GPU copy.</summary>
+    internal static readonly TimeSpan PendingCopyTimeout = TimeSpan.FromSeconds(5);
+
+    private static readonly TimeSpan PendingPoll = TimeSpan.FromMilliseconds(1);
+
     private readonly List<string> _dropTrace = [];
-    private readonly Queue<PendingFrame> _pending = new();
+    private readonly Queue<long> _pending = new();
     private bool _attached;
     private FrameClock? _frames;
     private RecordingAudioTimeline? _timeline;
@@ -71,28 +64,14 @@ internal sealed partial class RecordingPipeline
     /// <summary>Gets the encoder the run's recording used, or <see langword="null"/> without a recording.</summary>
     internal string? EncoderName { get; private set; }
 
-    /// <summary>Gets the newly captured frames the encoder accepted.</summary>
+    /// <summary>Gets the frames the encoder accepted: every frame that reached the video.</summary>
     internal long AcceptedFrames { get; private set; }
-
-    /// <summary>Gets the frames the encoder accepted including held copies.</summary>
-    internal long EncodedFrames { get; private set; }
 
     /// <summary>Gets the frames dropped because the encoder was busy (backpressure).</summary>
     internal long DroppedFrames { get; private set; }
 
     /// <summary>Gets the total time spent capturing and submitting new frames, in milliseconds.</summary>
     internal double CaptureMilliseconds { get; private set; }
-
-    /// <summary>Gets the total time spent submitting held frames, in milliseconds.</summary>
-    internal double HeldMilliseconds { get; private set; }
-
-    /// <summary>
-    /// Gets the latest held-frame drain's trace, one line per reading: the state at drain start (S0), every 250 ms while the
-    /// drain waits on the encoder, and when it drained or when the encoder had taken no held frame for five seconds (S1).
-    /// Each line is a read-only snapshot;
-    /// <see langword="null"/> until a finish drains.
-    /// </summary>
-    internal string? LastDrainTrace { get; private set; }
 
     /// <summary>
     /// Gets the recording's drop trace: one read-only snapshot when each run of dropped frames starts (the encoder was busy),
@@ -122,11 +101,8 @@ internal sealed partial class RecordingPipeline
         Volatile.Write(ref _audioError, null);
         EncoderName = null;
         AcceptedFrames = 0;
-        EncodedFrames = 0;
         DroppedFrames = 0;
         CaptureMilliseconds = 0;
-        HeldMilliseconds = 0;
-        LastDrainTrace = null;
         _dropTrace.Clear();
         _pending.Clear();
         _dropping = false;
@@ -170,8 +146,8 @@ internal sealed partial class RecordingPipeline
     }
 
     /// <summary>
-    /// Submits the presented frame at its slot while the recording takes frames and has no failure. Missed slots are
-    /// filled with the held frame first; a frame the busy encoder cannot take is dropped. A failure after the first accepted
+    /// Submits the presented frame at its slot while the recording takes frames and has no failure; the slots since the last
+    /// accepted frame are that frame's time on screen. A frame the busy encoder cannot take is dropped. A failure after the first accepted
     /// frame becomes the recording error and the run continues without recording; before it, it is a start failure.
     /// </summary>
     /// <param name="frameIndex">The frame's slot on the run's <see cref="FrameClock"/>.</param>
@@ -258,8 +234,8 @@ internal sealed partial class RecordingPipeline
     }
 
     /// <summary>
-    /// Finalizes the attached recording and releases it: the held frames drain, the video ends, the audio track is
-    /// extended with silence to the end of the last frame and ends, and the encoder finalizes on a worker. A failure
+    /// Finalizes the attached recording and releases it: the audio track is extended with silence to the end of the last
+    /// frame slot, the video ends after its last accepted frame, the audio track ends, and the encoder finalizes on a worker. A failure
     /// becomes the recording error unless one was already kept; the run's result is then a nonzero exit, not an exception.
     /// </summary>
     internal void Finish()
@@ -282,10 +258,8 @@ internal sealed partial class RecordingPipeline
                 return;
             }
 
-            // The audio track is extended to the end of the last frame before the held frames drain, and keeps draining
-            // while they wait: a muxer that interleaves the tracks (Linux mp4mux) takes video only as far as audio reaches.
+            DrainPending(encoder);
             _audio!.AdvanceSilenceTo(RecordingAudioTimeline.FrameSamplePosition(_lastRequestedFrame + 1, Fps));
-            DrainHeldFrames(encoder);
             encoder.EndVideo();
             _audio.Finish();
 
@@ -355,12 +329,12 @@ internal sealed partial class RecordingPipeline
 
         _audio!.Drain();
 
-        // Backpressure drops this frame and keeps its time gap; the held frame fills the gap later.
-        if (!FillHeldFrames(encoder, frameIndex) || !IsReady(encoder))
+        // Backpressure drops this frame and keeps its time gap: the last accepted frame stays on screen through it.
+        if (!IsReady(encoder))
         {
             if (!_dropping && _dropTrace.Count < MaximumDropTraceLines)
             {
-                _dropTrace.Add(DescribeDrain("drop", TimeSpan.FromSeconds((double)frameIndex / Fps), encoder));
+                _dropTrace.Add(DescribeState("drop", TimeSpan.FromSeconds((double)frameIndex / Fps), encoder));
             }
 
             _dropping = true;
@@ -374,118 +348,57 @@ internal sealed partial class RecordingPipeline
         long started = ServiceLookup.Get<TimeProvider>().GetTimestamp();
         encoder.Capture(frameIndex);
         CaptureMilliseconds += ServiceLookup.Get<TimeProvider>().GetElapsedTime(started).TotalMilliseconds;
-        _pending.Enqueue(new PendingFrame(frameIndex, Held: false));
+        _pending.Enqueue(frameIndex);
         _lastFrame = frameIndex;
         AcceptedFrames++;
     }
 
-    /// <summary>One step of the drain at finish: the held frames still owed are queued, then the pending frames handed over.</summary>
-    /// <returns><see langword="true"/> once every frame is queued and handed over.</returns>
-    private bool DrainStep(IVideoEncoder encoder)
-    {
-        bool queued = FillHeldFrames(encoder, _lastRequestedFrame + 1);
-        return HandOver(encoder) && queued;
-    }
-
     /// <summary>
-    /// Hands the encoder every pending frame whose GPU copy has finished, oldest first: a held frame waits behind the capture
-    /// it repeats, and for the encoder to be ready, so the order is kept.
+    /// Hands the encoder every pending capture whose GPU copy has finished, oldest first, so the order is kept; checks
+    /// without waiting.
     /// </summary>
-    /// <returns><see langword="true"/> when no frame is pending.</returns>
+    /// <returns><see langword="true"/> when no capture is pending.</returns>
     private bool HandOver(IVideoEncoder encoder)
     {
-        while (_pending.TryPeek(out PendingFrame next))
+        while (_pending.TryPeek(out long frameIndex))
         {
-            if (next.Held ? !IsReady(encoder) : !encoder.IsCaptured(next.FrameIndex))
+            if (!encoder.IsCaptured(frameIndex))
             {
                 return false;
             }
 
             long started = ServiceLookup.Get<TimeProvider>().GetTimestamp();
-            if (next.Held)
-            {
-                encoder.SubmitHeld(next.FrameIndex, Fps);
-                HeldMilliseconds += ServiceLookup.Get<TimeProvider>().GetElapsedTime(started).TotalMilliseconds;
-            }
-            else
-            {
-                encoder.Submit(next.FrameIndex, Fps);
-                CaptureMilliseconds += ServiceLookup.Get<TimeProvider>().GetElapsedTime(started).TotalMilliseconds;
-            }
-
+            encoder.Submit(frameIndex, Fps);
+            CaptureMilliseconds += ServiceLookup.Get<TimeProvider>().GetElapsedTime(started).TotalMilliseconds;
             _ = _pending.Dequeue();
-            EncodedFrames++;
         }
 
         return true;
     }
 
-    private bool FillHeldFrames(IVideoEncoder encoder, long nextFrame)
+    /// <summary>
+    /// Hands over the captures still pending at finish, polling their copies with no lock held while the audio track keeps
+    /// draining; a copy the GPU has not finished within <see cref="PendingCopyTimeout"/> fails the recording.
+    /// </summary>
+    private void DrainPending(IVideoEncoder encoder)
     {
-        int submitted = 0;
-        while (AcceptedFrames > 0 && _lastFrame + 1 < nextFrame)
+        TimeProvider clock = ServiceLookup.Get<TimeProvider>();
+        long started = clock.GetTimestamp();
+        while (!HandOver(encoder))
         {
-            if (submitted == MaximumHeldFramesPerSubmission || !IsReady(encoder))
+            if (clock.GetElapsedTime(started) > PendingCopyTimeout)
             {
-                return false;
+                throw new RecordingException(string.Create(CultureInfo.InvariantCulture, $"The GPU did not finish the recording's copy of frame {_pending.Peek()} within {PendingCopyTimeout.TotalSeconds:0} s. {DescribeState("pending copies", clock.GetElapsedTime(started), encoder)}"));
             }
 
-            _pending.Enqueue(new PendingFrame(_lastFrame + 1, Held: true));
-            _lastFrame++;
-            submitted++;
-        }
-
-        return true;
-    }
-
-    private void DrainHeldFrames(IVideoEncoder encoder)
-    {
-        long started = ServiceLookup.Get<TimeProvider>().GetTimestamp();
-        List<string> trace = [DescribeDrain("S0 drain start", TimeSpan.Zero, encoder)];
-        TimeSpan nextTrace = DrainTraceInterval;
-        long encoded = EncodedFrames;
-        TimeSpan progressed = TimeSpan.Zero;
-        try
-        {
-            // The pending captures are handed over, waiting for the GPU with no lock held, and the held frames after them.
-            while (!DrainStep(encoder))
-            {
-                _audio!.Drain();
-                TimeSpan elapsed = ServiceLookup.Get<TimeProvider>().GetElapsedTime(started);
-                if (EncodedFrames != encoded)
-                {
-                    encoded = EncodedFrames;
-                    progressed = elapsed;
-                }
-                else if (elapsed - progressed > HeldFrameStallTimeout)
-                {
-                    trace.Add(DescribeDrain("S1 drain stalled", elapsed, encoder));
-                    throw new RecordingException("The video encoder took no held frame for five seconds while the held frames drained. Drain trace:\n" + string.Join('\n', trace));
-                }
-
-                if (elapsed >= nextTrace)
-                {
-                    trace.Add(DescribeDrain("drain", elapsed, encoder));
-                    while (nextTrace <= elapsed)
-                    {
-                        nextTrace += DrainTraceInterval;
-                    }
-                }
-
-                Task.Delay(DrainPoll, ServiceLookup.Get<TimeProvider>()).GetAwaiter().GetResult();
-            }
-
-            trace.Add(DescribeDrain("drained", ServiceLookup.Get<TimeProvider>().GetElapsedTime(started), encoder));
-        }
-        finally
-        {
-            LastDrainTrace = string.Join('\n', trace);
+            _audio!.Drain();
+            Task.Delay(PendingPoll, clock).GetAwaiter().GetResult();
         }
     }
 
-    // One read-only snapshot of the drain: figures and readiness only, so it changes no submission or wait.
-    private string DescribeDrain(string label, TimeSpan elapsed, IVideoEncoder encoder) =>
-        string.Create(CultureInfo.InvariantCulture, $"{Snapshot(label, elapsed)}: video submitted={_lastRequestedFrame + 1}, accepted={AcceptedFrames}, encoded={EncodedFrames}, last encoded frame={_lastFrame} (ends {(double)(_lastFrame + 1) / Fps:F3} s), frames to drain={_lastRequestedFrame - _lastFrame}, pending={_pending.Count}, dropped={DroppedFrames}, video ready={encoder.IsReadyForVideo} ({encoder.Readiness}); {_audio!.DescribeState()}");
+    // One read-only snapshot of the recording: figures and readiness only, so it changes no submission or wait.
+    private string DescribeState(string label, TimeSpan elapsed, IVideoEncoder encoder) =>
+        string.Create(CultureInfo.InvariantCulture, $"{Snapshot(label, elapsed)}: video submitted={_lastRequestedFrame + 1}, accepted={AcceptedFrames}, last accepted frame={_lastFrame} at {(double)_lastFrame / Fps:F3} s, pending copies={_pending.Count}, dropped={DroppedFrames}, video ready={encoder.IsReadyForVideo} ({encoder.Readiness}); {_audio!.DescribeState()}");
 
     private string WithTimeline(string message) =>
         string.Create(CultureInfo.InvariantCulture, $"{message.TrimEnd('.')}. {_timeline!.Describe()}.");
@@ -535,10 +448,4 @@ internal sealed partial class RecordingPipeline
             throw new InvalidOperationException("The recording must stay on the thread that started it.");
         }
     }
-
-    /// <summary>A frame waiting to be handed to the encoder: a capture whose GPU copy may still run, or a held repeat.</summary>
-    /// <param name="FrameIndex">The frame's slot.</param>
-    /// <param name="Held">Whether it repeats the last capture rather than being one.</param>
-    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Auto)]
-    private readonly record struct PendingFrame(long FrameIndex, bool Held);
 }

@@ -77,17 +77,14 @@ public sealed partial class DesktopGpuTests
 
     [Fact]
     [Trait("Category", "GpuHardware")]
-    public void HardwareEncoderDecodesHeldFramesWithCorrectOrientationAndTimes()
+    public void HardwareEncoderDecodesFramesWithCorrectOrientationAndTimes()
     {
         // The encoder records the registered window's compositor: the platform is registered fresh on this test's layer,
         // so the window and encoder it opens are this test's. A hardware fixture measures real time on the real clock.
         using TestLayer t = TestLookup.Begin(Unfaked.Production);
         t.Register(PlatformServices.Register);
         TimeProvider clock = ServiceLookup.Get<TimeProvider>();
-        string directory = Path.Combine(ServiceLookup.Get<IEnvironment>().GetBaseDirectory(), "hardware-fixture-output");
-        ServiceLookup.Get<IDirectoryWriter>().CreateDirectory(directory);
-        string path = Path.Combine(directory, "hardware.mp4");
-        _output.WriteLine($"Retained hardware encoder artifact: {path}");
+        string path = HardwareArtifact(_output, "hardware.mp4");
         using (IDesktopWindow window = ServiceLookup.Get<IDesktopWindow>())
         {
             window.Open(256, 256, new CallbackFailures(), TimeSpan.FromSeconds(10));
@@ -96,8 +93,8 @@ public sealed partial class DesktopGpuTests
 
             // The recording runs through the shared pipeline on this test's thread, the frames thread: each capture is
             // submitted without waiting and signalled on the window after it, as the core does, and handed to the encoder
-            // once the signal passes it. Each captured frame waits for a free encoder sample; the last slots are held
-            // copies, filled at most eight per submission and the rest at finish.
+            // once the signal passes it. Each captured frame waits for a free encoder sample; slots 50 to 58 are missed, so
+            // frame 49 stays on screen until frame 59, with no copy.
             RecordingPipeline pipeline = RecordingPipeline.Create();
             IVideoEncoder encoder = ServiceLookup.Get<IVideoEncoder>();
             _ = pipeline.Start(
@@ -120,19 +117,43 @@ public sealed partial class DesktopGpuTests
                 window.SignalFrame(frame);
             }
 
+            WaitUntilReady(encoder, clock);
             pipeline.RecordFrame(59);
             window.SignalFrame(59);
             pipeline.StopIntake();
             pipeline.Finish();
             window.EndDrawing();
             RecordingAssert.NoError(pipeline.RecordingError);
-            Assert.Equal(50, pipeline.AcceptedFrames);
-            Assert.Equal(60, pipeline.EncodedFrames);
+            Assert.Equal(51, pipeline.AcceptedFrames);
             Assert.False(string.IsNullOrEmpty(pipeline.EncoderName));
-            _output.WriteLine($"Hardware H.264 encoder: {pipeline.EncoderName}. Encoded 60 samples from two distinct patterns, including {pipeline.EncodedFrames - pipeline.AcceptedFrames} held frames.");
+            _output.WriteLine($"Hardware H.264 encoder: {pipeline.EncoderName}. Encoded {pipeline.AcceptedFrames} samples from two distinct patterns, the last after nine missed slots.");
         }
 
         AssertDecodedRecording(path);
+    }
+
+    [Fact]
+    [Trait("Category", "GpuHardware")]
+    public void HardwareEncoderKeepsUnevenFrameTimes()
+    {
+        // Media Foundation's hardware H.264 encoder and MP4 sink writer, fed only captured frames at uneven slots
+        // (UnevenFrameTimesProof).
+        using TestLayer t = TestLookup.Begin(Unfaked.Production);
+        t.Register(PlatformServices.Register);
+        string path = HardwareArtifact(_output, "windows-uneven-frame-times.mp4");
+        using (IDesktopWindow window = ServiceLookup.Get<IDesktopWindow>())
+        {
+            window.Open(256, 256, new CallbackFailures(), TimeSpan.FromSeconds(10));
+            window.BeginDrawing();
+            WindowsGpuContext context = ((WindowsDesktopWindow)window).Gpu;
+            IVideoEncoder encoder = ServiceLookup.Get<IVideoEncoder>();
+            encoder.Start(path, new SKSizeI(256, 256));
+
+            UnevenFrameTimesProof.Record(encoder, frame => DrawRecordingPattern(context, bottomRight: frame % 2 == 1), window.PumpEvents, ServiceLookup.Get<TimeProvider>());
+            window.EndDrawing();
+        }
+
+        UnevenFrameTimesProof.AssertTimes(path, _output);
     }
 
     // GpuFormat is internal, so this public theory takes the member's name: each case shows as textureFormat: "Rgba8"
@@ -211,6 +232,16 @@ public sealed partial class DesktopGpuTests
         return callback.DisposeWhenReleasedAsync();
     }
 
+    /// <summary>The path a hardware fixture's recording is kept at, in hardware-fixture-output, written to the test output.</summary>
+    private static string HardwareArtifact(ITestOutputHelper output, string name)
+    {
+        string directory = Path.Combine(ServiceLookup.Get<IEnvironment>().GetBaseDirectory(), "hardware-fixture-output");
+        ServiceLookup.Get<IDirectoryWriter>().CreateDirectory(directory);
+        string path = Path.Combine(directory, name);
+        output.WriteLine($"Retained hardware encoder artifact: {path}");
+        return path;
+    }
+
     private static void WaitUntilReady(IVideoEncoder encoder, TimeProvider clock) =>
         PollUntil(() => encoder.IsReadyForVideo, clock, TimeSpan.FromSeconds(30), () => "The hardware encoder did not release a GPU sample within 30 seconds.");
 
@@ -265,20 +296,22 @@ public sealed partial class DesktopGpuTests
 
     private static void AssertDecodedRecording(string path)
     {
+        // Slots 0 to 49, then 59: each sample at its own slot's time.
+        long[] slots = [.. Enumerable.Range(0, 50).Select(slot => (long)slot), 59];
         int samples = 0;
         bool ended = WindowsRecordingDecoder.ReadVideo(path, (format, sample) =>
         {
             Assert.Equal(new DecodedVideoFormat(256, 256), format);
-            Assert.True(samples < 60, "Decoder returned more than the scheduled sixty samples.");
-            long expected = samples * 10_000_000L / 60;
+            Assert.True(samples < slots.Length, "Decoder returned more samples than frames were captured.");
+            long expected = slots[samples] * 10_000_000L / 60;
             Assert.InRange(sample.Time, expected - 1, expected + 1);
-            AssertDecodedPattern(sample.Data!, samples >= 30);
+            AssertDecodedPattern(sample.Data!, slots[samples] >= 30);
             samples++;
             return true;
         });
 
         Assert.True(ended, "Decoder did not reach end of stream.");
-        Assert.Equal(60, samples);
+        Assert.Equal(slots.Length, samples);
     }
 
     private static void AssertDecodedPattern(byte[] pixels, bool bottomRight)

@@ -7,7 +7,7 @@ namespace Denice.CrossPlatform.Windows.Hardware.Recording;
 /// <summary>
 /// The Windows hardware H.264/AAC encoder: one Media Foundation MP4 sink writer, with GPU video samples (DXGI surface
 /// buffers on tracked samples) and PCM audio samples. Each member is one native step; Media Foundation failures surface as
-/// its exceptions. The recorder that holds the writer owns every decision (stream order, frame timing, held frames,
+/// its exceptions. The recorder that holds the writer owns every decision (stream order, frame timing,
 /// sample capacity and its timeout, error wording), so that logic runs against a fake on any machine. It is the behaviour
 /// half of a writer: the writer is a <see cref="SinkWriterState"/> its owner holds.
 /// </summary>

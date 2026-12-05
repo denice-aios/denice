@@ -373,7 +373,7 @@ public sealed class DesktopRunTests : IDisposable
 
         host.Encoder.StartedSize.Should().Be(new SKSizeI(1024, 768));
         host.Encoder.Captured.Should().Equal(0, 1, 2);
-        host.Desktop.LastFrameStatistics.Should().Contain("Rendered 3 frames; imported 0 browser frames. Recorder accepted 3 newly captured frames and encoded 3 frames including holds at 1024x768; dropped 0 while the encoder was busy.")
+        host.Desktop.LastFrameStatistics.Should().Contain("Rendered 3 frames; imported 0 browser frames. Recorder accepted 3 captured frames into the video at 1024x768; dropped 0 while the encoder was busy.")
             .And.Contain("Browser audio: no failures. Each second (browser frames asked/imported; frames rendered/captured/dropped; audio arrived/silence marked): 0s ")
             .And.EndWith(" 3/3/0 0ms/0ms.", "the run's three frames all fall in its first second, each captured, and no browser audio or silence mark arrives");
     }
@@ -433,13 +433,12 @@ public sealed class DesktopRunTests : IDisposable
     public void StatisticsReportMeansPerFrameAndTheAudioFailure()
     {
         FrameStatistics statistics = FrameStatistics.Create();
-        statistics.Describe("boom").Should().Be("Renderer: none. Rendered 0 frames; imported 0 browser frames. Recorder accepted 0 newly captured frames and encoded 0 frames including holds at 0x0; dropped 0 while the encoder was busy. Mean GPU render: 0.00 ms; recording capture: 0.00 ms; held-frame submission: 0.00 ms. Browser audio: FAILED: boom");
+        statistics.Describe("boom").Should().Be("Renderer: none. Rendered 0 frames; imported 0 browser frames. Recorder accepted 0 captured frames into the video at 0x0; dropped 0 while the encoder was busy. Mean GPU render: 0.00 ms; recording capture: 0.00 ms. Browser audio: FAILED: boom");
 
         statistics.Frames = 4;
         statistics.RenderMilliseconds = 10;
         statistics.CaptureMilliseconds = 2;
-        statistics.HeldMilliseconds = 1;
-        statistics.Describe(null).Should().Contain("Mean GPU render: 2.50 ms; recording capture: 0.50 ms; held-frame submission: 0.25 ms.");
+        statistics.Describe(null).Should().Contain("Mean GPU render: 2.50 ms; recording capture: 0.50 ms.");
         statistics.Reset();
         statistics.Describe(null).Should().StartWith("Renderer: none. Rendered 0 frames;");
     }

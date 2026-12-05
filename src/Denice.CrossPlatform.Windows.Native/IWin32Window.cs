@@ -26,7 +26,11 @@ internal interface IWin32Window
     /// <returns>The monitor's DPI; 96 is 100% scale.</returns>
     int WindowDpi(nint window);
 
-    /// <summary>Registers a window class (<c>RegisterClassExW</c>); Win32 copies the class name.</summary>
+    /// <summary>
+    /// Registers a window class (<c>RegisterClassExW</c>); Win32 copies the class name. A class is the process's: when the
+    /// process already registered it, it stays registered, its atom is returned, and its messages now reach
+    /// <paramref name="procedure"/>.
+    /// </summary>
     /// <param name="className">The class name.</param>
     /// <param name="instance">The module instance.</param>
     /// <param name="procedure">What the class's window procedure hands each message to. The owner's procedure translates
