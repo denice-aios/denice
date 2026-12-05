@@ -9,7 +9,7 @@ namespace Denice.CrossPlatform.Tests;
 /// <summary>
 /// One pool buffer with no Core Video behind it: a fake IOSurface address, the references taken to it and the copies
 /// made into it. Each reference is a <see cref="PixelBufferState"/> over an empty handle, released when disposed; the
-/// registered pixel buffer service (<see cref="Service"/>) finds the buffer behind any reference.
+/// registered pixel buffer service (<see cref="NewService"/>) finds the buffer behind any reference.
 /// </summary>
 internal sealed class FakePixelBuffer
 {
@@ -17,9 +17,6 @@ internal sealed class FakePixelBuffer
     private readonly List<PixelBufferState> _references = [];
 
     private FakePixelBuffer(int id) => Surface = id * 0x100;
-
-    /// <summary>Gets the pixel buffer service over every fake buffer, registered by the tests that use the buffers.</summary>
-    internal static IPixelBuffer Service { get; } = new Buffers();
 
     /// <summary>Gets the buffer's fake IOSurface.</summary>
     internal nint Surface { get; }
@@ -35,6 +32,10 @@ internal sealed class FakePixelBuffer
     /// <returns>The buffer.</returns>
     internal static FakePixelBuffer Create(int id) => new(id);
 
+    /// <summary>Creates the pixel buffer service over every fake buffer, which the tests that use the buffers register.</summary>
+    /// <returns>The service.</returns>
+    internal static IPixelBuffer NewService() => new Buffers();
+
     /// <summary>Takes a reference to the buffer, as the pool's buffer or a retain gives one.</summary>
     /// <returns>The reference, released when disposed.</returns>
     internal PixelBufferState Reference()
@@ -45,9 +46,6 @@ internal sealed class FakePixelBuffer
         return reference;
     }
 
-    private static FakePixelBuffer Of(PixelBufferState reference) =>
-        Owners.TryGetValue(reference, out FakePixelBuffer? buffer) ? buffer : throw new InvalidOperationException("The pixel buffer is not a fake one.");
-
     /// <summary>The pixel buffer service over the fake buffers.</summary>
     private sealed class Buffers : IPixelBuffer
     {
@@ -56,5 +54,8 @@ internal sealed class FakePixelBuffer
         public void CopyFrom(PixelBufferState buffer, nint bgra, int stride) => Of(buffer).Copies++;
 
         public PixelBufferState Retain(PixelBufferState buffer) => Of(buffer).Reference();
+
+        private static FakePixelBuffer Of(PixelBufferState reference) =>
+            Owners.TryGetValue(reference, out FakePixelBuffer? buffer) ? buffer : throw new InvalidOperationException("The pixel buffer is not a fake one.");
     }
 }

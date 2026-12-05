@@ -1,5 +1,6 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using Denice.Composition;
 using Denice.Desktop;
 using Denice.Desktop.Audio;
 using Denice.Desktop.Browser;
@@ -21,48 +22,42 @@ public sealed class RedirectedBrowserAudioTests : IDisposable
     private readonly List<string> _events = [];
     private readonly SinkLog _log = new();
     private readonly FakeMixerOutput _output = new();
-    private readonly BrowserMixer _mixer;
+    private readonly MixerCore _core = new();
     private readonly FakeAudioRedirection _redirection;
 
-    public RedirectedBrowserAudioTests()
-    {
-        _mixer = BrowserMixer.Create((_, _) => _output);
-        _redirection = new FakeAudioRedirection(_events);
-    }
+    public RedirectedBrowserAudioTests() => _redirection = new FakeAudioRedirection(_events);
 
-    public void Dispose()
-    {
-        _mixer.Dispose();
-        _output.Dispose();
-    }
+    public void Dispose() => _output.Dispose();
 
     [Fact]
     public void Install_IntoAStartedMixer_RedirectsIntoItsCoreOnItsClock()
     {
-        _mixer.Start(_clock);
-        RedirectedBrowserAudio audio = RedirectedBrowserAudio.Create(_mixer, _redirection);
+        using TestLayer layer = Begin();
+        using BrowserMixer mixer = StartMixer();
+        var audio = new RedirectedBrowserAudio();
 
-        audio.Install(LoggingSink.Create(_log));
+        audio.Install();
 
         Assert.Equal(["redirect audio"], _events);
-        Assert.Same(_mixer.Core, _redirection.Core);
+        Assert.Same(_core, _redirection.Core);
         Assert.Same(_clock, _redirection.Clock);
     }
 
     [Fact]
     public void Install_BeforeTheMixerStarted_Throws()
     {
-        RedirectedBrowserAudio audio = RedirectedBrowserAudio.Create(_mixer, _redirection);
+        using TestLayer layer = Begin();
+        var audio = new RedirectedBrowserAudio();
 
-        Assert.Throws<InvalidOperationException>(() => audio.Install(LoggingSink.Create(_log)));
+        Assert.Throws<InvalidOperationException>(audio.Install);
         Assert.Empty(_events);
-        Assert.Throws<ArgumentNullException>(() => audio.Install(null!));
     }
 
     [Fact]
     public void PumpAndFinish_BeforeInstall_HandNothingOver()
     {
-        RedirectedBrowserAudio audio = RedirectedBrowserAudio.Create(_mixer, _redirection);
+        using TestLayer layer = Begin();
+        var audio = new RedirectedBrowserAudio();
 
         audio.Pump();
         audio.Finish();
@@ -74,11 +69,12 @@ public sealed class RedirectedBrowserAudioTests : IDisposable
     [Fact]
     public async Task Pump_HandsTheMixedSpeechAndTheFirstFailureToTheSink()
     {
-        _mixer.Start(_clock);
-        RedirectedBrowserAudio audio = RedirectedBrowserAudio.Create(_mixer, _redirection);
-        audio.Install(LoggingSink.Create(_log));
-        _mixer.Core.QueueSpeech([.. Enumerable.Repeat(0.5f, 480)]);
-        _ = _mixer.Core.Failures.Record(CallbackSites.MixerRender, new AudioDeviceException("device lost"));
+        using TestLayer layer = Begin();
+        using BrowserMixer mixer = StartMixer();
+        var audio = new RedirectedBrowserAudio();
+        audio.Install();
+        _core.QueueSpeech([.. Enumerable.Repeat(0.5f, 480)]);
+        _ = _core.Failures.Record(CallbackSites.MixerRender, new AudioDeviceException("device lost"));
 
         // The fake output paces its cycles on the clock, so on a clock that stands still it renders only one second
         // (InstantLimit) ahead and then waits on the fake clock for ever; on a busy host it can get there before the speech
@@ -86,7 +82,7 @@ public sealed class RedirectedBrowserAudioTests : IDisposable
         // and is bounded by the output's rendered cycles, not by elapsed real time or a count of pauses: 480 speech frames
         // fit in the first cycles, so 100 cycles without them is a failure.
         long started = _output.Cycles;
-        while (_mixer.Core.SpeechFramesDone < 480 && _output.Cycles - started < 100)
+        while (_core.SpeechFramesDone < 480 && _output.Cycles - started < 100)
         {
             _clock.Time.Advance(_output.Period);
             await Task.Delay(_output.Period, _clock);
@@ -102,9 +98,10 @@ public sealed class RedirectedBrowserAudioTests : IDisposable
     [Fact]
     public void Finish_ReportsStreamsThatOutlivedCef_ThenEndsTheStream()
     {
-        _mixer.Start(_clock);
-        RedirectedBrowserAudio audio = RedirectedBrowserAudio.Create(_mixer, _redirection);
-        audio.Install(LoggingSink.Create(_log));
+        using TestLayer layer = Begin();
+        using BrowserMixer mixer = StartMixer();
+        var audio = new RedirectedBrowserAudio();
+        audio.Install();
         _redirection.OpenStreams = 2;
 
         audio.Finish();
@@ -114,10 +111,24 @@ public sealed class RedirectedBrowserAudioTests : IDisposable
         Assert.True(_log.Stopped);
     }
 
-    [Fact]
-    public void Create_RejectsAMissingMixerOrRedirection()
+    /// <summary>
+    /// Begins the test's layer: the test's clock, mixer core, output, redirection and sink, and a browser mixer of its own
+    /// over them.
+    /// </summary>
+    private TestLayer Begin() => TestLookup.Begin(Unfaked.Production)
+        .Use<TimeProvider>(_clock)
+        .Use(_core)
+        .Use<IMixerOutput>(_output)
+        .Shared(_ => new BrowserMixer())
+        .Use<IBrowserAudioRedirection>(_redirection)
+        .Use(LoggingSink.Create(_log));
+
+    /// <summary>Starts the layer's browser mixer; the test stops it on its layer.</summary>
+    /// <returns>The started mixer.</returns>
+    private BrowserMixer StartMixer()
     {
-        Assert.Throws<ArgumentNullException>(() => RedirectedBrowserAudio.Create(null!, _redirection));
-        Assert.Throws<ArgumentNullException>(() => RedirectedBrowserAudio.Create(_mixer, null!));
+        BrowserMixer mixer = ServiceLookup.Get<BrowserMixer>();
+        mixer.Start(_clock);
+        return mixer;
     }
 }

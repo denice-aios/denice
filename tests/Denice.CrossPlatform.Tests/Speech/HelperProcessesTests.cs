@@ -51,8 +51,7 @@ public sealed class HelperProcessesTests
             launches++;
             return ExitedHelperProcess.Create();
         });
-        var helpers = new LinuxHelperProcesses();
-        _ = Assert.Throws<FileNotFoundException>(() => helpers.Start("denice-speech", []));
+        _ = Assert.Throws<FileNotFoundException>(() => new LinuxHelperProcesses().Start("denice-speech", []));
         Assert.Equal(0, launches);
     }
 

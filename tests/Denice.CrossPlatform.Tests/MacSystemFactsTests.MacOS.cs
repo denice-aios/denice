@@ -17,15 +17,11 @@ namespace Denice.CrossPlatform.Tests;
 /// </summary>
 public sealed class MacSystemFactsTests
 {
-    private static IPlatformSystem System => ServiceLookup.Get<IPlatformSystem>();
-
-    private static IMachineFacts Facts => ServiceLookup.Get<IMachineFacts>();
-
     [Fact]
     public void TheOperatingSystemReads_AreTheMacs()
     {
         using TestLayer layer = TestLookup.Begin(Unfaked.Production);
-        OperatingSystemReading reading = System.ReadOperatingSystem();
+        OperatingSystemReading reading = ServiceLookup.Get<IPlatformSystem>().ReadOperatingSystem();
 
         reading.Type.Should().Be(OperatingSystemType.MacOS);
         reading.Name.Value.Should().Be("macOS");
@@ -40,14 +36,14 @@ public sealed class MacSystemFactsTests
     public void TheMacsRelease_IsInTheReleaseNameTable()
     {
         using TestLayer layer = TestLookup.Begin(Unfaked.Production);
-        Facts.OperatingSystem.ReleaseName.State.Should().Be(MachineFactState.Known, Facts.OperatingSystem.ReleaseName.Reason);
+        ServiceLookup.Get<IMachineFacts>().OperatingSystem.ReleaseName.State.Should().Be(MachineFactState.Known, ServiceLookup.Get<IMachineFacts>().OperatingSystem.ReleaseName.Reason);
     }
 
     [Fact]
     public void TheProcessorReads_GiveAValueOrANamedUnknown()
     {
         using TestLayer layer = TestLookup.Begin(Unfaked.Production);
-        ProcessorReading reading = System.ReadProcessor();
+        ProcessorReading reading = ServiceLookup.Get<IPlatformSystem>().ReadProcessor();
 
         reading.Brand.State.Should().Be(MachineFactState.Known, reading.Brand.Reason);
         reading.PhysicalCores.Value.Should().BePositive();
@@ -63,10 +59,10 @@ public sealed class MacSystemFactsTests
     public void TheMachineArchitecture_IsArm64OrX64_AndAnArm64ProcessRunsOnArm64()
     {
         using TestLayer layer = TestLookup.Begin(Unfaked.Production);
-        Architecture machine = Facts.Processor.MachineArchitecture.Value;
+        Architecture machine = ServiceLookup.Get<IMachineFacts>().Processor.MachineArchitecture.Value;
 
         machine.Should().BeOneOf(Architecture.Arm64, Architecture.X64);
-        if (Facts.Processor.DeniceArchitecture.Value == Architecture.Arm64)
+        if (ServiceLookup.Get<IMachineFacts>().Processor.DeniceArchitecture.Value == Architecture.Arm64)
         {
             machine.Should().Be(Architecture.Arm64);
         }
@@ -76,7 +72,7 @@ public sealed class MacSystemFactsTests
     public void AnArmMac_CountsItsKindsOfCore_AndAnIntelMac_HasOneKind()
     {
         using TestLayer layer = TestLookup.Begin(Unfaked.Production);
-        ProcessorFacts processor = Facts.Processor;
+        ProcessorFacts processor = ServiceLookup.Get<IMachineFacts>().Processor;
 
         if (processor.MachineArchitecture.Value == Architecture.Arm64)
         {

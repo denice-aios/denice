@@ -235,7 +235,7 @@ internal static class RampAnalysis
         return new ReferenceCheck(true, start, $"{start} captured samples precede the element's first sample, then its {leadFrames}-sample lead-in and the exact ramp to index {AudioProofPage.RampSamples}");
     }
 
-    private static Run Longest(float[] samples, int position, float[] ramp, Dictionary<float, int[]> index)
+    private static Run Longest(float[] samples, int position, float[] ramp, FrozenDictionary<float, int[]> index)
     {
         var best = new Run(position, 0, 0);
         if (BitConverter.SingleToInt32Bits(samples[position]) == 0 || !index.TryGetValue(samples[position], out int[]? candidates))

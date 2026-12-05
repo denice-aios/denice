@@ -1,8 +1,8 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System.Runtime.InteropServices;
-using Denice.CrossPlatform.MacOS.Desktop;
 using Denice.CrossPlatform.Failures;
+using Denice.CrossPlatform.MacOS.Desktop;
 using Denice.CrossPlatform.MacOS.Hardware.Desktop;
 using Denice.CrossPlatform.MacOS.Native;
 using Denice.TestHelpers;
@@ -47,25 +47,6 @@ internal sealed class FakeMetalWindow : IMetalWindow, IDisposable
     internal int GpuWaits { get; private set; }
 
     internal int Closes { get; private set; }
-
-    /// <summary>
-    /// Opens a desktop window over this GPU window, after registering it, the given Cocoa loop and a Mac whose graphics
-    /// pass the browser check on the test's layer.
-    /// </summary>
-    /// <param name="layer">The test's layer.</param>
-    /// <param name="cocoa">The Cocoa loop.</param>
-    /// <returns>The open window, closed when disposed.</returns>
-    internal MacGpuWindow OpenWindow(TestLayer layer, FakeCocoaEventLoop cocoa)
-    {
-        _ = layer
-            .Use<IMetalWindow>(this)
-            .Use<IAppKitApplication>(cocoa)
-            .Use(FakePlatformSystem.Create("Macmini9,1"))
-            .Use<IMetalRendererProbe>(new FakeMetalRendererProbe());
-        var window = new MacGpuWindow();
-        window.Open(MacGpuWindow.Width, MacGpuWindow.Height, CallbackFailures.Create(), TimeSpan.FromSeconds(1));
-        return window;
-    }
 
     public MetalWindowState Open(string title, int width, int height) =>
 
@@ -150,6 +131,25 @@ internal sealed class FakeMetalWindow : IMetalWindow, IDisposable
     {
         LastPresented?.Dispose();
         LastSharedWrite?.Dispose();
+    }
+
+    /// <summary>
+    /// Opens a desktop window over this GPU window, after registering it, the given Cocoa loop and a Mac whose graphics
+    /// pass the browser check on the test's layer.
+    /// </summary>
+    /// <param name="layer">The test's layer.</param>
+    /// <param name="cocoa">The Cocoa loop.</param>
+    /// <returns>The open window, closed when disposed.</returns>
+    internal MacGpuWindow OpenWindow(TestLayer layer, FakeCocoaEventLoop cocoa)
+    {
+        _ = layer
+            .Use<IMetalWindow>(this)
+            .Use<IAppKitApplication>(cocoa)
+            .Use(FakePlatformSystem.Create("Macmini9,1"))
+            .Use<IMetalRendererProbe>(new FakeMetalRendererProbe());
+        var window = new MacGpuWindow();
+        window.Open(MacGpuWindow.Width, MacGpuWindow.Height, new CallbackFailures(), TimeSpan.FromSeconds(1));
+        return window;
     }
 
     /// <summary>Registers a fake Cocoa event.</summary>

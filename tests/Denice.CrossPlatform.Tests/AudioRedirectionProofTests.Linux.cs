@@ -88,7 +88,7 @@ public sealed class AudioRedirectionProofTests
         }
 
         facts["redirectedStreamsOpenAfterShutdown"] = ServiceLookup.Get<IBrowserAudioRedirection>().OpenStreams;
-        facts["alsaSequences"] = AudioProofLog.Shared.HandleReport;
+        facts["alsaSequences"] = AudioProofLog.Installed().HandleReport;
         Verify(directory, evidence, core, facts, server);
     }
 
@@ -118,7 +118,7 @@ public sealed class AudioRedirectionProofTests
     /// <summary>Gets the mixer output DENICE started, as it notes it in the proof log: libpulse on the server, or ALSA.</summary>
     /// <returns>The note, or empty when none was made.</returns>
     internal static string MixerOutputNote() =>
-        AudioProofLog.Shared.Events.Split('\n').LastOrDefault(line => line.Contains("DENICE mixer output: ", StringComparison.Ordinal))?.Trim() ?? string.Empty;
+        AudioProofLog.Installed().Events.Split('\n').LastOrDefault(line => line.Contains("DENICE mixer output: ", StringComparison.Ordinal))?.Trim() ?? string.Empty;
 
     private static JsonArray SpeechBursts(SpeechBurstTracker tracker, double hostMinusPageMs)
     {
@@ -285,12 +285,12 @@ public sealed class AudioRedirectionProofTests
         Assert.Null(core.Failure);
         if (server)
         {
-            Assert.Equal(0, AudioProofLog.Shared.Counter("real playback connects"));
-            Assert.True(AudioProofLog.Shared.Counter("redirected playback connects") > 0, "Chromium's playback streams must be redirected.");
+            Assert.Equal(0, AudioProofLog.Installed().Counter("real playback connects"));
+            Assert.True(AudioProofLog.Installed().Counter("redirected playback connects") > 0, "Chromium's playback streams must be redirected.");
         }
         else
         {
-            Assert.True(AudioProofLog.Shared.Counter("redirected ALSA playback opens") > 0, "Chromium's ALSA playback must be redirected.");
+            Assert.True(AudioProofLog.Installed().Counter("redirected ALSA playback opens") > 0, "Chromium's ALSA playback must be redirected.");
         }
     }
 
@@ -311,7 +311,7 @@ public sealed class AudioRedirectionProofTests
         // Kept on disk at every stage, so a run that ends the test host still shows how far it got.
         _output.WriteLine(text);
         _progress.Add(text);
-        ServiceLookup.Get<IFileWriter>().WriteAllText(Path.Combine(directory, "progress.log"), string.Join('\n', _progress) + "\n\n" + AudioProofLog.Shared.Events);
+        ServiceLookup.Get<IFileWriter>().WriteAllText(Path.Combine(directory, "progress.log"), string.Join('\n', _progress) + "\n\n" + AudioProofLog.Installed().Events);
     }
 
     /// <summary>The speech capture's burst timing, kept by the proof's tracker.</summary>

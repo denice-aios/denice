@@ -1,6 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using Denice.Abstractions.Contracts;
+using Denice.Composition;
 using Denice.Engine;
 using Denice.TestHelpers;
 using FluentAssertions;
@@ -18,7 +19,6 @@ public sealed class DesktopRunEndTests : IDisposable
     private static readonly Uri StartupPage = new("data:text/html,startup");
     private readonly PacingClock _clock = new();
     private readonly IApplicationSession _session = FixedApplicationSession.Create(StartupPage);
-    private readonly IRunControl _control = new RunControl();
 
     public void Dispose() => _clock.Dispose();
 
@@ -26,12 +26,13 @@ public sealed class DesktopRunEndTests : IDisposable
     public void AnEndRequestEndsTheRunOnItsNextTickAndFinishesTheRecording()
     {
         using var host = FakeDesktopHost.Begin(_clock);
+        IRunControl control = ServiceLookup.Get<IRunControl>();
         int pumps = 0;
         host.Window.OnPump = _ =>
         {
             if (++pumps == 20)
             {
-                _control.RequestEnd();
+                control.RequestEnd();
             }
         };
 
@@ -55,19 +56,21 @@ public sealed class DesktopRunEndTests : IDisposable
         int exit = Run(host, recordingPath: null);
 
         exit.Should().Be(0);
-        _control.EndRequested.Should().BeFalse();
+        ServiceLookup.Get<IRunControl>().EndRequested.Should().BeFalse();
         host.Window.Pumps.Should().BeGreaterThan(1);
     }
 
     [Fact]
     public void AnEndRequestIsIdempotent()
     {
-        _control.RequestEnd();
-        _control.RequestEnd();
+        using TestLayer layer = TestLookup.Begin(Unfaked.Fail).Shared<IRunControl>(_ => new RunControl());
+        IRunControl control = ServiceLookup.Get<IRunControl>();
+        control.RequestEnd();
+        control.RequestEnd();
 
-        _control.EndRequested.Should().BeTrue();
+        control.EndRequested.Should().BeTrue();
     }
 
     private int Run(FakeDesktopHost host, string? recordingPath) =>
-        host.Desktop.Run(_session, QuietStartup.Create(_clock), recordingPath, durationSeconds: null, _control, _clock, "cache", 0, TimeSpan.FromSeconds(10));
+        host.Desktop.Run(_session, QuietStartup.Create(_clock), recordingPath, durationSeconds: null, ServiceLookup.Get<IRunControl>(), _clock, "cache", 0, TimeSpan.FromSeconds(10));
 }

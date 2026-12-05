@@ -107,7 +107,7 @@ public sealed class AudioRedirectionTtsExtensionTests
         Assert.True((bool)report["accept"]!, report["verdicts"]!.ToJsonString() + " " + report["reasons"]!.ToJsonString());
     }
 
-    private static long? PlaybackConnects(bool server) => server ? AudioProofLog.Shared.Counter("real playback connects") : null;
+    private static long? PlaybackConnects(bool server) => server ? AudioProofLog.Installed().Counter("real playback connects") : null;
 
     private static string Origin(Uri address) => address.GetLeftPart(UriPartial.Authority);
 
@@ -150,9 +150,9 @@ public sealed class AudioRedirectionTtsExtensionTests
         ["speechFramesQueued"] = core.SpeechFramesQueued,
         ["speechFramesMixed"] = core.SpeechFramesMixed,
         ["sinkErrors"] = evidence is null ? null : new JsonArray([.. evidence.Log.Errors.Select(error => JsonValue.Create(error))]),
-        ["redirectedPlaybackConnects"] = AudioProofLog.Shared.Counter("redirected playback connects"),
+        ["redirectedPlaybackConnects"] = AudioProofLog.Installed().Counter("redirected playback connects"),
         ["redirectedStreamsOpenAfterShutdown"] = ServiceLookup.Get<IBrowserAudioRedirection>().OpenStreams,
-        ["counters"] = AudioProofLog.Shared.CounterReport,
+        ["counters"] = AudioProofLog.Installed().CounterReport,
         ["pageResult"] = Page(evidence),
     };
 
@@ -285,7 +285,7 @@ public sealed class AudioRedirectionTtsExtensionTests
         }
 
         string failure = $"watchdog: the run did not finish within {Watchdog.TotalSeconds:F0} s; last stage: {last}";
-        var facts = new JsonObject { ["server"] = ServiceLookup.Get<IEnvironment>().GetEnvironmentVariable("DENICE_AUDIO_SERVER"), ["extensionId"] = SpeechExtension.Id, ["counters"] = AudioProofLog.Shared.CounterReport };
+        var facts = new JsonObject { ["server"] = ServiceLookup.Get<IEnvironment>().GetEnvironmentVariable("DENICE_AUDIO_SERVER"), ["extensionId"] = SpeechExtension.Id, ["counters"] = AudioProofLog.Installed().CounterReport };
         _ = TtsExtensionEvidence.Write(directory, TtsExtensionEvidence.Incomplete(observer, engine, failure, PlaybackConnects(server), Texts, Connection(observer)), facts);
         ServiceLookup.Get<IEnvironment>().FailFast(failure);
     }
@@ -301,7 +301,7 @@ public sealed class AudioRedirectionTtsExtensionTests
             log = string.Join('\n', _progress);
         }
 
-        ServiceLookup.Get<IFileWriter>().WriteAllText(Path.Combine(directory, "tts-progress.log"), log + "\n\n" + AudioProofLog.Shared.Events);
+        ServiceLookup.Get<IFileWriter>().WriteAllText(Path.Combine(directory, "tts-progress.log"), log + "\n\n" + AudioProofLog.Installed().Events);
     }
 
     /// <summary>What the run observed about the extension's connection, filled in as the steps go.</summary>

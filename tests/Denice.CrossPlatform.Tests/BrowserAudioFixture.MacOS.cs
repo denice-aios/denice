@@ -33,7 +33,8 @@ internal static class BrowserAudioFixture
         // The mixer's output pulls it like a device, through the Core Audio cycle the redirected streams read, without reaching one.
         var log = new SinkLog();
         var frames = new FrameLog();
-        _ = layer.Use<IMixerOutput>(SilentCoreAudioOutput())
+        using FakeMixerOutput output = SilentCoreAudioOutput();
+        _ = layer.Use<IMixerOutput>(output)
             .Use(RecordingFrameSink.Create(frames))
             .Use(LoggingSink.Create(log));
         using BrowserMixer audio = ServiceLookup.Get<BrowserMixer>();

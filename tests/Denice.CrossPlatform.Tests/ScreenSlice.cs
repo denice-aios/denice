@@ -78,7 +78,7 @@ internal static class ScreenSlice
         ArgumentNullException.ThrowIfNull(run);
         var timeline = new ConcurrentQueue<string>();
         IStartupTimeline startup = WatchStartup(clock, stage, timeline);
-        IApplicationSession application = ApplicationSupervisor.Create(clock, address => stage("application page ready at " + address));
+        IApplicationSession application = ServiceLookup.Get<ApplicationSessionMaker>()(address => stage("application page ready at " + address), null);
         using var release = application as IDisposable;
         using var stop = new CancellationTokenSource();
         Task<List<JsonNode>> presses = Task.Run(() => PressDiagnosticsTwiceAsync(clock, stage, stop.Token));
@@ -89,7 +89,7 @@ internal static class ScreenSlice
         List<JsonNode> states = presses.WaitAsync(TimeSpan.FromSeconds(30), clock).GetAwaiter().GetResult();
         Assert.Equal(0, exit);
         AssertSlice(states);
-        return BootSeenIn(states[0], timeline, clock);
+        return BootSeenIn(states[0], timeline);
     }
 
     /// <summary>Starts the run's timeline, keeping each of its lines for the boot-show checks as it logs them.</summary>
@@ -101,24 +101,26 @@ internal static class ScreenSlice
     {
         ArgumentNullException.ThrowIfNull(stage);
         ArgumentNullException.ThrowIfNull(timeline);
-        return StartupTimeline.Create(clock, clock.GetTimestamp(), line =>
-        {
-            timeline.Enqueue(line);
-            stage(line);
-        });
+        return new StartupTimeline(
+            clock.GetTimestamp(),
+            line =>
+            {
+                timeline.Enqueue(line);
+                stage(line);
+            },
+            () => { });
     }
 
     /// <summary>Checks the boot show finished, and reads what the run showed of its start for the recording's checks.</summary>
     /// <param name="screen">A screen state read through <see cref="StateScript"/>: its window size is the content size.</param>
     /// <param name="timeline">The run's timeline lines, from <see cref="WatchStartup"/>.</param>
-    /// <param name="clock">The fixture's real clock.</param>
     /// <returns>What the run showed of its start.</returns>
-    internal static BootSeen BootSeenIn(JsonNode screen, ConcurrentQueue<string> timeline, TimeProvider clock)
+    internal static BootSeen BootSeenIn(JsonNode screen, ConcurrentQueue<string> timeline)
     {
         ArgumentNullException.ThrowIfNull(screen);
         ArgumentNullException.ThrowIfNull(timeline);
         Assert.Contains(timeline, line => line.StartsWith("startup event=show-finished ms=", StringComparison.Ordinal));
-        return new BootSeen(new SKSizeI((int)(double)screen["width"]!, (int)(double)screen["height"]!), BootRecording.JitterSeconds([.. timeline], clock));
+        return new BootSeen(new SKSizeI((int)(double)screen["width"]!, (int)(double)screen["height"]!), BootRecording.JitterSeconds([.. timeline]));
     }
 
     /// <summary>

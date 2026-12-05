@@ -4,6 +4,7 @@ using System.Collections.Concurrent;
 using System.Net.WebSockets;
 using System.Text.Json.Nodes;
 using Denice.Abstractions.Contracts;
+using Denice.Composition;
 using Denice.Engine;
 using Denice.Engine.Diagnostics;
 using Denice.Engine.Messages;
@@ -89,10 +90,10 @@ internal static class DiagnosticsSlice
         ArgumentNullException.ThrowIfNull(run);
         var timeline = new ConcurrentQueue<string>();
         IStartupTimeline startup = ScreenSlice.WatchStartup(clock, stage, timeline);
-        IApplicationSession application = ApplicationSupervisor.Create(clock, address => stage("application page ready at " + address));
+        IApplicationSession application = ServiceLookup.Get<ApplicationSessionMaker>()(address => stage("application page ready at " + address), null);
         using var release = application as IDisposable;
-        ScreenChannel channel = ScreenChannel.Create(clock, token, line => stage("screen channel: " + line));
-        using IDisposable attached = application.Attach(channel.Endpoint);
+        ScreenChannel channel = ScreenChannel.Create(token, line => stage("screen channel: " + line));
+        using IDisposable attached = application.Attach(channel.Endpoint());
         using var stop = new CancellationTokenSource();
         Task<Seen> driving = Task.Run(() => DriveAsync(DiagnosticsScreen.Create(channel), clock, stage, stop.Token));
         stage("diagnostics run");
@@ -102,7 +103,7 @@ internal static class DiagnosticsSlice
         Seen seen = driving.WaitAsync(TimeSpan.FromSeconds(30), clock).GetAwaiter().GetResult();
         Assert.Equal(0, exit);
         AssertSeen(seen);
-        return ScreenSlice.BootSeenIn(seen.Ready!, timeline, clock);
+        return ScreenSlice.BootSeenIn(seen.Ready!, timeline);
     }
 
     /// <summary>The cards' facts, as the core sends them, for a Windows Server 2022 whose update revision could not be read.</summary>

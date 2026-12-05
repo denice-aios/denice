@@ -62,6 +62,7 @@ public sealed class BaseDirectorySeparatorTests
         using TestLayer layer = TestLookup.Begin(Unfaked.Production);
         char separator = Separator;
         string seed = Seed;
+
         // The SECOND half of Decision 5: when the seed ALREADY ends in the owned separator, the fake returns it
         // unchanged — exactly one separator, never doubled ("//"). An unconditional-append implementation fails this.
         // This fact is GREEN before implementation and is a regression guard, not a RED forcing function: the fake

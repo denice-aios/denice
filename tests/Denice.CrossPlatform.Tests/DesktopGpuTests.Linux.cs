@@ -280,7 +280,7 @@ public sealed partial class DesktopGpuTests
             return 0;
         }
 
-        FixtureChildProcess.Begin();
+        FixtureChildProcess.Begin(t);
         Action<TestLayer, string>? scenario = args.Length != 2 ? null : args[0] switch
         {
             CefImportScenario => AssertCefImport,

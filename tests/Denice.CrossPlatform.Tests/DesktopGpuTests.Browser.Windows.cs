@@ -41,7 +41,7 @@ public sealed partial class DesktopGpuTests
         // The child runs one scenario: its layer is the whole process's, so threads the OS starts (Chromium's audio
         // and COM calls, the mixer's render) see the scenario's fakes.
         using TestLayer t = TestLookup.BeginForProcess(Unfaked.Production);
-        FixtureChildProcess.Begin();
+        FixtureChildProcess.Begin(t);
         Action<TestLayer, string>? scenario = args.Length != 2 ? null : args[0] switch
         {
             SoftwareBrowserScenario => AssertSoftwareBrowser,

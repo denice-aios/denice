@@ -27,6 +27,7 @@ public sealed class RecordingPipelineTests : IDisposable
 
     public void Dispose()
     {
+        _encoder.Dispose();
         _encoder.Release();
         _clock.Dispose();
     }
@@ -259,6 +260,7 @@ public sealed class RecordingPipelineTests : IDisposable
     public void HeldFramesThatWaitOnTheAudioDrainBecauseTheAudioKeepsMovingWhileTheyWait()
     {
         using TestLayer layer = Begin();
+
         // Like Linux mp4mux, the encoder takes a frame only once the audio reaches its start: T4 runs 46624563544 and
         // 46624620769 timed out here when the audio advanced only after the held frames drained.
         Start();

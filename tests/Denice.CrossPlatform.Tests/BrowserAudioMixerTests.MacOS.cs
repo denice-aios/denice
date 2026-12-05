@@ -3,8 +3,8 @@
 using System.Runtime.InteropServices;
 using System.Threading.Channels;
 using Denice.Abstractions.Contracts;
-using Denice.CrossPlatform.Browser;
 using Denice.Composition;
+using Denice.CrossPlatform.Browser;
 using Denice.CrossPlatform.MacOS.Browser;
 using Denice.Desktop;
 using Denice.Desktop.Audio;

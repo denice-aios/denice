@@ -7,14 +7,15 @@ using Denice.Desktop.Audio;
 using Denice.Desktop.Browser;
 using Denice.Desktop.Frames;
 using Denice.Desktop.Recording;
+using Denice.Engine;
 using Denice.TestHelpers;
 
 namespace Denice.CrossPlatform.Tests;
 
 /// <summary>
 /// An OS with no OS for the one desktop run: a test layer, begun by the test that makes it, holding a scripted browser, a
-/// fake window, a fake encoder, an inline frame runner, a logged mixer output and page speech, its own mixer, and a fresh
-/// desktop run, so the run under test gets every OS part from the lookup as it does in production. Every call the run makes
+/// fake window, a fake encoder, an inline frame runner, a logged mixer output and page speech, its own mixer, a run control and a
+/// fresh desktop run, so the run under test gets every OS part from the lookup as it does in production. Every call the run makes
 /// on them is written to one ordered event log, so the run's start and stop order is asserted on every OS. Any other
 /// service the run asks for fails by name. Disposing it ends the layer.
 /// </summary>
@@ -22,30 +23,45 @@ internal sealed class FakeDesktopHost : IDisposable
 {
     private readonly TestLayer _layer;
     private readonly List<HostSound> _heard = [];
+    private readonly InlineFrameRunner _frames = new();
+    private readonly LoggedOutput _output;
 
     private FakeDesktopHost(TimeProvider clock)
     {
         Script.Events = Events;
         Encoder.Events = Events;
         Window = new FakeDesktopWindow(Events);
+        _output = new LoggedOutput(this);
+
+        // The desktop run under test, fresh for this test, is the run, the frame sink and the audio sink the lookup gives.
+        IPlatformDesktop desktop = new DesktopRun();
+        Desktop = desktop;
+        FrameSink = (IPlatformBrowserFrameSink)desktop;
+        AudioSink = (IPlatformBrowserAudioSink)desktop;
         _layer = TestLookup.Begin(Unfaked.Fail)
             .Use(clock)
             .Use<IDesktopWindow>(Window)
             .Use<IVideoEncoder>(Encoder)
-            .Use<IFrameRunner>(new InlineFrameRunner())
+            .Use<IFrameRunner>(_frames)
             .Use(Script.Browser())
             .Use<IPageSpeech>(new LoggedSpeech(Events))
-            .Use<IMixerOutput>(new LoggedOutput(this))
+            .Use<IMixerOutput>(_output)
             .Shared(_ => new MixerCore())
             .Shared(_ => new BrowserMixer())
+            .Shared<IRunControl>(_ => new RunControl())
             .Use(Desktop)
-            .Use<IPlatformDesktop>(Desktop)
-            .Use<IPlatformBrowserFrameSink>(Desktop)
-            .Use<IPlatformBrowserAudioSink>(Desktop);
+            .Use(FrameSink)
+            .Use(AudioSink);
     }
 
     /// <summary>Gets the desktop run under test, fresh for this test.</summary>
-    internal DesktopRun Desktop { get; } = new();
+    internal IPlatformDesktop Desktop { get; }
+
+    /// <summary>Gets the desktop run under test as the browser's frame sink.</summary>
+    internal IPlatformBrowserFrameSink FrameSink { get; }
+
+    /// <summary>Gets the desktop run under test as the browser's audio sink.</summary>
+    internal IPlatformBrowserAudioSink AudioSink { get; }
 
     internal List<string> Events { get; } = [];
 
@@ -70,6 +86,15 @@ internal sealed class FakeDesktopHost : IDisposable
         }
     }
 
+    /// <inheritdoc />
+    public void Dispose()
+    {
+        _layer.Dispose();
+        Encoder.Release();
+        _frames.Dispose();
+        _output.Dispose();
+    }
+
     /// <summary>
     /// Begins a test's fake host: its layer is current for the rest of the test's flow, which disposes it. Its browser
     /// closes one pump after a close is requested.
@@ -81,13 +106,6 @@ internal sealed class FakeDesktopHost : IDisposable
         var host = new FakeDesktopHost(clock);
         host.Script.ClosesAfterPumps = 1;
         return host;
-    }
-
-    /// <inheritdoc />
-    public void Dispose()
-    {
-        _layer.Dispose();
-        Encoder.Release();
     }
 
     /// <summary>

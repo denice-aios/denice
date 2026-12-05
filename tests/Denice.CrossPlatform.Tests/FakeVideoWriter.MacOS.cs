@@ -38,7 +38,7 @@ internal sealed class FakeVideoWriter : IVideoWriter
     internal List<FakePixelBuffer> Buffers { get; } = [];
 
     /// <summary>Gets the destination and size the writer was opened with, null before it was.</summary>
-    internal (string Path, int Width, int Height)? Opened { get; private set; }
+    internal OpenedWriter? Opened { get; private set; }
 
     /// <summary>Gets the AAC input the writer added, null before it added one.</summary>
     internal AudioInputState? AudioInput { get; private set; }
@@ -62,7 +62,7 @@ internal sealed class FakeVideoWriter : IVideoWriter
 
     public VideoWriterState Open(string destination, int width, int height)
     {
-        Opened = (destination, width, height);
+        Opened = new OpenedWriter(destination, width, height);
         _writer = Empty();
         return new VideoWriterState(width, height) { Writer = _writer };
     }
@@ -138,4 +138,10 @@ internal sealed class FakeVideoWriter : IVideoWriter
     internal void Release() => FinishEntered.Dispose();
 
     private static RetainedObject Empty() => RetainedObject.Own(0, RetainedObject.Release.ObjectiveC);
+
+    /// <summary>The destination and size a writer was opened with.</summary>
+    /// <param name="Path">The destination.</param>
+    /// <param name="Width">The video width.</param>
+    /// <param name="Height">The video height.</param>
+    internal sealed record OpenedWriter(string Path, int Width, int Height);
 }

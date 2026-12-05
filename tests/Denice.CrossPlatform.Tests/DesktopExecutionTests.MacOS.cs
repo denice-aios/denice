@@ -10,6 +10,7 @@ using System.Text.RegularExpressions;
 using Denice.Abstractions.Contracts;
 using Denice.Composition;
 using Denice.CrossPlatform.Browser;
+using Denice.CrossPlatform.Failures;
 using Denice.CrossPlatform.MacOS.Browser;
 using Denice.CrossPlatform.MacOS.Desktop;
 using Denice.CrossPlatform.MacOS.Hardware.Desktop;
@@ -193,7 +194,7 @@ public sealed class DesktopExecutionTests(ITestOutputHelper output)
     {
         // The fixture child's one scenario runs on a process-wide layer, which the threads CEF, AppKit and Core Audio start see.
         using TestLayer layer = TestLookup.BeginForProcess(Unfaked.Production);
-        FixtureChildProcess.Begin();
+        FixtureChildProcess.Begin(layer);
         if (args.Length == 2 && string.Equals(args[0], "audio-verdict", StringComparison.Ordinal))
         {
             // Offline: re-scores recorded Windows/Linux proof evidence; no browser or device runs.
@@ -278,7 +279,7 @@ public sealed class DesktopExecutionTests(ITestOutputHelper output)
         IPlatformDesktop desktop = ServiceLookup.Get<IPlatformDesktop>();
         string cache = Path.Combine(directory, "cache-" + id);
         BootSeen seen = slice(clock, FixtureChildProcess.Stage, (application, startup) => desktop.Run(application, startup, recording, seconds, new RunControl(), clock, cache, ScreenSlice.DebugPort, TimeSpan.FromSeconds(10)), () => desktop.LastFrameStatistics);
-        ScreenSlice.AssertRecorded(recording, desktop.LastRecordingError, desktop.LastFrameStatistics, seen, MacRecordingDecoder.Shared);
+        ScreenSlice.AssertRecorded(recording, desktop.LastRecordingError, desktop.LastFrameStatistics, seen, new MacRecordingDecoder());
     }
 
     /// <summary>
@@ -295,10 +296,9 @@ public sealed class DesktopExecutionTests(ITestOutputHelper output)
         IApplicationSession session = ScriptedOutageSession.Create(new Uri("data:text/html," + Uri.EscapeDataString(html)), clock, OutageAt, RestartAt);
 
         // The tone run plays its page audio through an output that pulls the mixer like a device and reaches none.
-        FakeMixerOutput? silent = null;
-        if (tone)
+        using FakeMixerOutput? silent = tone ? MixerHarness.SilentCoreAudioOutput() : null;
+        if (silent is not null)
         {
-            silent = MixerHarness.SilentCoreAudioOutput();
             _ = layer.Use<IMixerOutput>(silent);
         }
 
@@ -443,7 +443,7 @@ public sealed class DesktopExecutionTests(ITestOutputHelper output)
     {
         // The registered window, which the frames present to.
         using var window = (MacGpuWindow)ServiceLookup.Get<IDesktopWindow>();
-        window.Open(MacGpuWindow.Width, MacGpuWindow.Height, CallbackFailures.Create(), TimeSpan.FromSeconds(10));
+        window.Open(MacGpuWindow.Width, MacGpuWindow.Height, new CallbackFailures(), TimeSpan.FromSeconds(10));
         FixtureChildProcess.Stage("application and GPU window created");
         using (DesktopFrames frames = DesktopFrames.Create(window, RecordingPipeline.Create(), FrameStatistics.Create(), BootShow.Create()))
         {
@@ -486,7 +486,8 @@ public sealed class DesktopExecutionTests(ITestOutputHelper output)
 
         // The browser always redirects its audio into the mixer, which starts first. The page plays nothing; the mixer's
         // output pulls it like a device and reaches none.
-        _ = layer.Use(sink).Use<IMixerOutput>(MixerHarness.SilentCoreAudioOutput());
+        using FakeMixerOutput silent = MixerHarness.SilentCoreAudioOutput();
+        _ = layer.Use(sink).Use<IMixerOutput>(silent);
         using BrowserMixer mixer = ServiceLookup.Get<BrowserMixer>();
         mixer.Start(clock);
         IPlatformBrowser browser = ServiceLookup.Get<IPlatformBrowser>();
@@ -606,4 +607,5 @@ public sealed class DesktopExecutionTests(ITestOutputHelper output)
         public OperatingSystemReading ReadOperatingSystem() => real.ReadOperatingSystem();
 
         public ProcessorReading ReadProcessor() => real.ReadProcessor();
-    }}
+    }
+}

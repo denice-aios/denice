@@ -47,7 +47,7 @@ public sealed class MacVideoEncoderTests : IDisposable
 
         using MacVideoEncoder encoder = Start();
 
-        _writer.Opened.Should().Be((Destination, 64, 64));
+        _writer.Opened.Should().Be(new FakeVideoWriter.OpenedWriter(Destination, 64, 64));
         _writer.StartedFps.Should().Be(FrameClock.DefaultFramesPerSecond);
         encoder.Name.Should().Be("AVFoundation H.264");
         encoder.Audio.Should().BeSameAs(_audio);
@@ -230,8 +230,8 @@ public sealed class MacVideoEncoderTests : IDisposable
     {
         using TestLayer layer = Begin();
         using MacGpuWindow window = Window(layer);
-        var encoder = new MacVideoEncoder();
-        layer.Use<IVideoEncoder>(encoder);
+        using var encoder = new MacVideoEncoder();
+        _ = layer.Use<IVideoEncoder>(encoder);
         RecordingPipeline pipeline = RecordingPipeline.Create();
         _ = pipeline.Start(
             () =>
@@ -257,21 +257,6 @@ public sealed class MacVideoEncoderTests : IDisposable
         pipeline.EncodedFrames.Should().Be(4);
     }
 
-    /// <summary>
-    /// Begins the test's layer: the encoder gets this test's clock, writer, pool buffers, Core Media and audio input, and
-    /// any other service fails.
-    /// </summary>
-    private TestLayer Begin() => TestLookup.Begin(Unfaked.Fail)
-        .Use<TimeProvider>(_clock)
-        .Use<IVideoWriter>(_writer)
-        .Use(FakePixelBuffer.Service)
-        .Use<ICoreMedia>(new NoCoreMedia())
-        .Use<RecordedAudioMaker>(state =>
-        {
-            _audioMadeFrom.Add(state);
-            return _audio;
-        });
-
     /// <summary>Starts an encoder for the destination at the test's size.</summary>
     private static MacVideoEncoder Start()
     {
@@ -279,6 +264,21 @@ public sealed class MacVideoEncoderTests : IDisposable
         encoder.Start(Destination, Size);
         return encoder;
     }
+
+    /// <summary>
+    /// Begins the test's layer: the encoder gets this test's clock, writer, pool buffers, Core Media and audio input, and
+    /// any other service fails.
+    /// </summary>
+    private TestLayer Begin() => TestLookup.Begin(Unfaked.Fail)
+        .Use<TimeProvider>(_clock)
+        .Use<IVideoWriter>(_writer)
+        .Use(FakePixelBuffer.NewService())
+        .Use<ICoreMedia>(new NoCoreMedia())
+        .Use<RecordedAudioMaker>(state =>
+        {
+            _audioMadeFrom.Add(state);
+            return _audio;
+        });
 
     /// <summary>Opens the desktop window the encoder captures, registered on the layer, with one presented frame unless told not to.</summary>
     private MacGpuWindow Window(TestLayer layer, bool present = true)

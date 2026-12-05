@@ -194,7 +194,8 @@ public sealed class TtsExtensionProofTests
         // The whole proof without a browser: the production bridge and the stub engine on the mixer core, a fake clock that
         // advances one 10 ms cycle at a time, and a page that receives each dispatched event 12 ms after the bridge saw the
         // mix reach it (page clock = host - 1000 ms).
-        var rig = new Rig();
+        using TestLayer layer = TestLookup.Begin(Unfaked.Production);
+        var rig = new Rig(layer);
         _ = rig.Link.Handle("""{"op":"log","kind":"loaded","details":{"ttsEngine":true,"onSpeak":true}}""");
         _ = rig.Link.Handle("""{"op":"log","kind":"declared","details":{"ok":true,"reportedEventTypes":["start","word","end","error","pause","resume"]}}""");
         for (int id = 1; id <= 3; id++)
@@ -287,9 +288,12 @@ public sealed class TtsExtensionProofTests
         private readonly float[] _left = new float[CycleFrames];
         private readonly float[] _right = new float[CycleFrames];
 
-        internal Rig()
+        /// <summary>Puts the rig's clock, mixer core, stub engine and observer on the run's layer, where the bridge gets them.</summary>
+        /// <param name="layer">The simulated run's layer.</param>
+        internal Rig(TestLayer layer)
         {
-            Bridge = new SpeechBridge(Engine, Core, Clock, Observer);
+            _ = layer.Use<TimeProvider>(Clock).Use(Core).Use<ISpeechEngine>(Engine).Use<ISpeechBridgeObserver>(Observer);
+            Bridge = new SpeechBridge();
             Link = Bridge.Open();
             Sink = LoggingSink.Create(Log);
         }

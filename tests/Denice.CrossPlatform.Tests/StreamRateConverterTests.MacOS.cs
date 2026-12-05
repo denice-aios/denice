@@ -21,6 +21,7 @@ public sealed class StreamRateConverterTests(ITestOutputHelper output)
     {
         var source = new FakeSource();
         using TestLayer layer = source.Begin();
+
         // Case 1: a 1 kHz sine at amplitude 0.5.
         float[] converted = Convert(source, source.Sine, 2, [], 512, 96000);
         float[] settled = converted[4800..];
@@ -37,6 +38,7 @@ public sealed class StreamRateConverterTests(ITestOutputHelper output)
     {
         var source = new FakeSource();
         using TestLayer layer = source.Begin();
+
         // Case 2: phase stays continuous across pulls of any size.
         float[] reference = Convert(source, source.Sine, 2, [], 4096, 48000);
         foreach (int cycle in new[] { 256, 512, 1024, 937 })
@@ -53,6 +55,7 @@ public sealed class StreamRateConverterTests(ITestOutputHelper output)
     {
         var source = new FakeSource();
         using TestLayer layer = source.Begin();
+
         // Case 3: a ramp 0.5 * (n + 1) / 44100; the output ramp's line, fitted after the filter settles, must pass through
         // input index 0 at output index 0 (zero latency), and the first output samples are reported as measured.
         float[] converted = Convert(source, source.Ramp, 2, [], 512, 9600, out Priming measured);
@@ -69,6 +72,7 @@ public sealed class StreamRateConverterTests(ITestOutputHelper output)
     {
         var source = new FakeSource();
         using TestLayer layer = source.Begin();
+
         // Case 4: Chromium's glitch accounting needs mSampleTime to advance by the frames it last delivered.
         _ = Convert(source, source.Ramp, 2, [], 937, 48000);
         Assert.True(source.Requests.Count > 10);
@@ -89,6 +93,7 @@ public sealed class StreamRateConverterTests(ITestOutputHelper output)
     {
         var source = new FakeSource();
         using TestLayer layer = source.Begin();
+
         // Case 5: each channel carries 0.1 * (channel + 1); 48 kHz, so only the fold applies.
         float[] left = Convert(source, source.PerChannelConstant, channels, labels, 256, 256, out _, 48000, right: true, out float[] right);
         float expectedLeft = leftGains.Select((gain, channel) => gain * 0.1f * (channel + 1)).Sum();
@@ -115,6 +120,7 @@ public sealed class StreamRateConverterTests(ITestOutputHelper output)
     {
         var source = new FakeSource();
         using TestLayer layer = source.Begin();
+
         // A mono 48 kHz stream is only folded; when Chromium's callback fails, whatever it left in the buffers is not used.
         using RedirectedStream stream = source.Stream(48000, 1, []);
         using StreamRateConverter converter = StreamRateConverter.Create(stream);
@@ -149,6 +155,7 @@ public sealed class StreamRateConverterTests(ITestOutputHelper output)
     {
         var source = new FakeSource();
         using TestLayer layer = source.Begin();
+
         // Case 6: loud sine, reset, then silence: nothing from before the reset may come out.
         using RedirectedStream stream = source.Stream(SourceRate, 2, []);
         using StreamRateConverter converter = StreamRateConverter.Create(stream);
@@ -171,6 +178,7 @@ public sealed class StreamRateConverterTests(ITestOutputHelper output)
     {
         var source = new FakeSource();
         using TestLayer layer = source.Begin();
+
         // Case 7 (managed half): the render-thread path must not allocate. Native allocation is measured separately.
         using RedirectedStream stream = source.Stream(SourceRate, 2, []);
         using StreamRateConverter converter = StreamRateConverter.Create(stream);

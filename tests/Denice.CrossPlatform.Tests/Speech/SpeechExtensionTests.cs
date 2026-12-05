@@ -3,9 +3,9 @@
 using System.Security.Cryptography;
 using System.Text.Json.Nodes;
 using Denice.Abstractions.Contracts;
+using Denice.Composition;
 using Denice.CrossPlatform.Linux.Browser;
 using Denice.Desktop.Audio;
-using Denice.Composition;
 using Denice.Engine;
 using Denice.TestHelpers;
 using Microsoft.Extensions.Time.Testing;

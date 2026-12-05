@@ -58,7 +58,8 @@ public sealed class RecordingSpecTests : IDisposable
         using TestLayer layer = Begin(_clock);
         using MacGpuWindow window = Window(layer);
         RecordingPipeline pipeline = RecordingPipeline.Create();
-        _ = pipeline.Start(Encoder(layer, Path.Combine(_directory, "empty.mp4")), _ => { });
+        using var encoder = new MacVideoEncoder();
+        _ = pipeline.Start(Encoder(layer, encoder, Path.Combine(_directory, "empty.mp4")), _ => { });
 
         pipeline.Finish();
 
@@ -71,7 +72,8 @@ public sealed class RecordingSpecTests : IDisposable
         using TestLayer layer = Begin(_clock);
         using MacGpuWindow window = Window(layer);
         RecordingPipeline pipeline = RecordingPipeline.Create();
-        _ = pipeline.Start(Encoder(layer, Path.Combine(_directory, "held-gap.mp4")), _ => { });
+        using var encoder = new MacVideoEncoder();
+        _ = pipeline.Start(Encoder(layer, encoder, Path.Combine(_directory, "held-gap.mp4")), _ => { });
         pipeline.RecordFrame(0);
         pipeline.RecordFrame(600);
         Assert.Equal(1, pipeline.AcceptedFrames);
@@ -98,50 +100,50 @@ public sealed class RecordingSpecTests : IDisposable
         var left = new float[800];
         var right = new float[800];
         using MacGpuWindow window = Window(layer, new WindowGeometry(width, height, 1));
+
+        // The whole recording runs on this test's thread, the recording's thread.
+        RecordingPipeline pipeline = RecordingPipeline.Create();
+        using var encoder = new MacVideoEncoder();
+        FrameClock frames = pipeline.Start(Encoder(layer, encoder, path), _ => { });
+        long started = clock.GetTimestamp();
+
+        // Packet timestamps are milliseconds on the recording clock's base: each packet is produced at its frame's time.
+        long originMilliseconds = frames.OriginTimestamp / (clock.TimestampFrequency / 1000);
+        for (int frame = 0; frame < totalFrames; frame++)
         {
-            // The whole recording runs on this test's thread, the recording's thread.
-            RecordingPipeline pipeline = RecordingPipeline.Create();
-            FrameClock frames = pipeline.Start(Encoder(layer, path), _ => { });
-            long started = clock.GetTimestamp();
-
-            // Packet timestamps are milliseconds on the recording clock's base: each packet is produced at its frame's time.
-            long originMilliseconds = frames.OriginTimestamp / (clock.TimestampFrequency / 1000);
-            for (int frame = 0; frame < totalFrames; frame++)
+            if (frame >= audioStartFrame)
             {
-                if (frame >= audioStartFrame)
-                {
-                    FillTone(left, right, frame);
-                }
-
-                // The browser's stream starts with its first packet, as the mixer reports it.
-                if (frame == audioStartFrame)
-                {
-                    pipeline.AudioStarted(2, 48000);
-                }
-
-                if (audioBeforeVideo && frame >= audioStartFrame && frame < audioFrameLimit)
-                {
-                    pipeline.AudioPacket([.. left, .. right], 800, originMilliseconds + (frame * 1000 / 60));
-                }
-
-                if (frame == 0 || frame > startupSkipFrames)
-                {
-                    pipeline.RecordFrame(frame);
-                }
-
-                if (!audioBeforeVideo && frame >= audioStartFrame && frame < audioFrameLimit)
-                {
-                    pipeline.AudioPacket([.. left, .. right], 800, originMilliseconds + (frame * 1000 / 60));
-                }
-
-                Pace(TimeSpan.FromSeconds((frame + 1d) / 60) - clock.GetElapsedTime(started), clock);
+                FillTone(left, right, frame);
             }
 
-            _output.WriteLine($"Submitted {totalFrames} frames; accepted {pipeline.AcceptedFrames}; encoded {pipeline.EncodedFrames}; dropped {pipeline.DroppedFrames}; elapsed {clock.GetElapsedTime(started).TotalMilliseconds:F2} ms at {width}x{height}.");
-            pipeline.StopIntake();
-            FinishWithDrainTrace(pipeline);
-            RecordingAssert.NoError(pipeline.RecordingError);
+            // The browser's stream starts with its first packet, as the mixer reports it.
+            if (frame == audioStartFrame)
+            {
+                pipeline.AudioStarted(2, 48000);
+            }
+
+            if (audioBeforeVideo && frame >= audioStartFrame && frame < audioFrameLimit)
+            {
+                pipeline.AudioPacket([.. left, .. right], 800, originMilliseconds + (frame * 1000 / 60));
+            }
+
+            if (frame == 0 || frame > startupSkipFrames)
+            {
+                pipeline.RecordFrame(frame);
+            }
+
+            if (!audioBeforeVideo && frame >= audioStartFrame && frame < audioFrameLimit)
+            {
+                pipeline.AudioPacket([.. left, .. right], 800, originMilliseconds + (frame * 1000 / 60));
+            }
+
+            Pace(TimeSpan.FromSeconds((frame + 1d) / 60) - clock.GetElapsedTime(started), clock);
         }
+
+        _output.WriteLine($"Submitted {totalFrames} frames; accepted {pipeline.AcceptedFrames}; encoded {pipeline.EncodedFrames}; dropped {pipeline.DroppedFrames}; elapsed {clock.GetElapsedTime(started).TotalMilliseconds:F2} ms at {width}x{height}.");
+        pipeline.StopIntake();
+        FinishWithDrainTrace(pipeline);
+        RecordingAssert.NoError(pipeline.RecordingError);
 
         InspectFixture(path);
     }
@@ -188,6 +190,30 @@ public sealed class RecordingSpecTests : IDisposable
         }
     }
 
+    /// <summary>Registers the real encoder on the layer and returns the start the pipeline calls, which records to the path at the window's size.</summary>
+    private static Func<IVideoEncoder> Encoder(TestLayer layer, MacVideoEncoder encoder, string path)
+    {
+        _ = layer.Use<IVideoEncoder>(encoder);
+        return () =>
+        {
+            encoder.Start(path, ServiceLookup.Get<IDesktopWindow>().PixelSize);
+            return encoder;
+        };
+    }
+
+    private static void InspectFixture(string path)
+    {
+        byte[] encoded = ServiceLookup.Get<IFileReader>().ReadAllBytes(path);
+        Assert.True(encoded.Length > 1000);
+        Assert.Equal("ftyp", System.Text.Encoding.ASCII.GetString(encoded, 4, 4));
+        Assert.Contains("avc1", System.Text.Encoding.Latin1.GetString(encoded), StringComparison.Ordinal);
+        Assert.Contains("mp4a", System.Text.Encoding.Latin1.GetString(encoded), StringComparison.Ordinal);
+
+        string artifacts = Path.Combine(ServiceLookup.Get<IEnvironment>().GetBaseDirectory(), "TestArtifacts");
+        ServiceLookup.Get<IDirectoryWriter>().CreateDirectory(artifacts);
+        ServiceLookup.Get<IFileWriter>().Copy(path, Path.Combine(artifacts, Path.GetFileName(path)), overwrite: true);
+    }
+
     // Writes the held-frame drain's snapshots (S0, every 250 ms, then drained or S1 at the timeout) to the test output,
     // whether the recording finalized or failed.
     private void FinishWithDrainTrace(RecordingPipeline pipeline)
@@ -221,30 +247,5 @@ public sealed class RecordingSpecTests : IDisposable
         SKSizeI size = window.PixelSize;
         window.Present(0, new SceneLayout(scene, window.PointSize, SKRect.Create(size.Width, size.Height), null, null, null, default, OrbPose.AtRest(OrbLook.Idle)));
         return window;
-    }
-
-    /// <summary>Registers the real encoder on the layer and returns the start the pipeline calls, which records to the path at the window's size.</summary>
-    private static Func<IVideoEncoder> Encoder(TestLayer layer, string path)
-    {
-        var encoder = new MacVideoEncoder();
-        _ = layer.Use<IVideoEncoder>(encoder);
-        return () =>
-        {
-            encoder.Start(path, ServiceLookup.Get<IDesktopWindow>().PixelSize);
-            return encoder;
-        };
-    }
-
-    private void InspectFixture(string path)
-    {
-        byte[] encoded = ServiceLookup.Get<IFileReader>().ReadAllBytes(path);
-        Assert.True(encoded.Length > 1000);
-        Assert.Equal("ftyp", System.Text.Encoding.ASCII.GetString(encoded, 4, 4));
-        Assert.Contains("avc1", System.Text.Encoding.Latin1.GetString(encoded), StringComparison.Ordinal);
-        Assert.Contains("mp4a", System.Text.Encoding.Latin1.GetString(encoded), StringComparison.Ordinal);
-
-        string artifacts = Path.Combine(ServiceLookup.Get<IEnvironment>().GetBaseDirectory(), "TestArtifacts");
-        ServiceLookup.Get<IDirectoryWriter>().CreateDirectory(artifacts);
-        ServiceLookup.Get<IFileWriter>().Copy(path, Path.Combine(artifacts, Path.GetFileName(path)), overwrite: true);
     }
 }

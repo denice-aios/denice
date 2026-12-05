@@ -191,7 +191,7 @@ public sealed class MacGpuWindowTests : IDisposable
     {
         using var gpu = new FakeMetalWindow { HasDrawable = false };
         using TestLayer layer = TestLookup.Begin(Unfaked.Fail);
-        _ = layer.Use(FakePixelBuffer.Service);
+        _ = layer.Use(FakePixelBuffer.NewService());
         using MacGpuWindow window = gpu.OpenWindow(layer, _cocoa);
 
         window.Present(0, Layout(window));
@@ -233,7 +233,7 @@ public sealed class MacGpuWindowTests : IDisposable
     {
         using var gpu = new FakeMetalWindow { CurrentGeometry = new WindowGeometry(1024, 768, 2) };
         using TestLayer layer = TestLookup.Begin(Unfaked.Fail);
-        _ = layer.Use(FakePixelBuffer.Service);
+        _ = layer.Use(FakePixelBuffer.NewService());
         using MacGpuWindow window = gpu.OpenWindow(layer, _cocoa);
         window.ImportBrowserFrame(BrowserLayer.Page, new BrowserGpuBuffer(FakeSurfaces.Page), (int)CefColorType.Bgra8888, 1024, 768);
         window.Present(0, Layout(window, page: SKRect.Create(1024, 768)));

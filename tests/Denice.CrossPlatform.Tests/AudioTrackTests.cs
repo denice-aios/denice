@@ -1,6 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using Denice.Desktop.Recording;
+using Denice.TestHelpers;
 using Microsoft.Extensions.Time.Testing;
 using Xunit;
 
@@ -11,7 +12,7 @@ namespace Denice.CrossPlatform.Tests;
 /// a test encoder input that accepts or refuses on demand: packets in order, silence for every gap in blocks, backpressure
 /// held without loss, and the track ended once.
 /// </summary>
-public sealed class AudioTrackTests
+public sealed class AudioTrackTests : IDisposable
 {
     private const int Block = AudioWritePlanner.SilenceBlockFrames;
     private static readonly (bool Silent, long Position, int Frames)[] GapWrites = [(false, 0L, 480), (true, 480L, Block), (true, 480L + Block, 100), (false, 480L + Block + 100, 480)];
@@ -20,14 +21,17 @@ public sealed class AudioTrackTests
     private static readonly float[] FirstChannel = [1f, 2f];
     private static readonly float[] FirstPacket = [0.25f, -0.25f, 0.5f, -0.5f, 0.75f, -0.75f];
     private readonly TestInput _input = new();
-    private readonly AudioTrack _track;
+    private readonly TestEncoder _encoder;
+    private AudioTrack _track = null!;
 
-    /// <summary>Initializes a new instance of the <see cref="AudioTrackTests"/> class.</summary>
-    public AudioTrackTests() => _track = AudioTrack.Create(_input, new FakeTimeProvider());
+    public AudioTrackTests() => _encoder = new TestEncoder(_input);
+
+    public void Dispose() => _encoder.Dispose();
 
     [Fact]
     public void Append_InterleavesThePlanarChannelsAndWritesThePacketAtItsPosition()
     {
+        using TestLayer layer = Begin();
         Append(0, 3, 0.25f);
 
         TestInput.Block written = Assert.Single(_input.Blocks);
@@ -38,6 +42,7 @@ public sealed class AudioTrackTests
     [Fact]
     public void ATrimmedPacket_WritesOnlyItsFramesAfterTheTrim_AtTheirOwnPosition()
     {
+        using TestLayer layer = Begin();
         Append(0, 2, 0.1f);
 
         // Placed at 1, one frame before the end of the audio already written.
@@ -52,6 +57,7 @@ public sealed class AudioTrackTests
     [Fact]
     public void APacketTrimmedEntirely_QueuesAndWritesNothing()
     {
+        using TestLayer layer = Begin();
         Append(0, 3, 0.25f, trimmed: 3);
 
         Assert.Empty(_input.Blocks);
@@ -61,6 +67,7 @@ public sealed class AudioTrackTests
     [Fact]
     public void CommittedPosition_CoversWrittenAudioAndCommittedSilence()
     {
+        using TestLayer layer = Begin();
         Append(0, 480, 0.1f);
         Assert.Equal(480, _track.CommittedPosition);
 
@@ -73,6 +80,7 @@ public sealed class AudioTrackTests
     [Fact]
     public void AGapBeforeAPacket_IsFilledWithSilenceInBlocks()
     {
+        using TestLayer layer = Begin();
         Append(0, 480, 0.1f);
         Append(480 + Block + 100, 480, 0.1f);
 
@@ -85,6 +93,7 @@ public sealed class AudioTrackTests
     [Fact]
     public void Backpressure_KeepsPacketsQueuedInOrderUntilTheInputAcceptsThem()
     {
+        using TestLayer layer = Begin();
         _input.Ready = false;
         Append(0, 240, 0.1f);
         Append(240, 240, 0.2f);
@@ -101,6 +110,7 @@ public sealed class AudioTrackTests
     [Fact]
     public void AdvanceSilenceTo_WritesAtMostTheDrainBudgetAndTheRestOnTheNextDrain()
     {
+        using TestLayer layer = Begin();
         _track.AdvanceSilenceTo(10 * Block);
         Assert.Equal(8, _input.Blocks.Count);
 
@@ -110,8 +120,31 @@ public sealed class AudioTrackTests
     }
 
     [Fact]
+    public void APacketAfterALongGap_LandsAfterAllTheSilenceBeforeIt()
+    {
+        using TestLayer layer = Begin();
+
+        // Beyond one drain's eight blocks: the track keeps the packet until a later drain reaches its position.
+        Append(10_000, 480, 0.5f);
+        Assert.Equal(8, _input.Blocks.Count);
+        _track.Drain();
+
+        // 10,000 frames of silence: nine full 1024-frame blocks and one of 784, then the packet.
+        Assert.Equal(11, _input.Blocks.Count);
+        Assert.All(_input.Blocks.Take(10), block => Assert.True(block.Silent));
+        Assert.Equal(Enumerable.Range(0, 10).Select(block => (long)block * Block), _input.Blocks.Take(10).Select(block => block.Position));
+        Assert.Equal(10_000 - (9 * Block), _input.Blocks[9].Frames);
+        Assert.Equal((false, 10_000L, 480), (_input.Blocks[10].Silent, _input.Blocks[10].Position, _input.Blocks[10].Frames));
+        Assert.Equal(10_480, _track.WrittenPosition);
+
+        _track.Finish();
+        Assert.Equal(1, _input.Ends);
+    }
+
+    [Fact]
     public void Finish_WritesEverythingThenEndsTheTrackOnce()
     {
+        using TestLayer layer = Begin();
         Append(0, 240, 0.1f);
         _track.AdvanceSilenceTo(240 + (3 * Block));
 
@@ -125,6 +158,7 @@ public sealed class AudioTrackTests
     [Fact]
     public void Append_RejectsAnythingButTheMixers48KilohertzStereo_AndAnOverlappingPacket()
     {
+        using TestLayer layer = Begin();
         float[] samples = new float[8];
         Assert.Throws<IOException>(() => _track.Append(samples, 1, 4, RecordingAudioTimeline.SampleRate, default));
         Assert.Throws<IOException>(() => _track.Append(samples, 2, 4, 44_100, default));
@@ -144,11 +178,52 @@ public sealed class AudioTrackTests
         Assert.Throws<ArgumentException>(() => PlanarAudio.Interleave(planar.AsSpan(0, 5), 2, 3));
     }
 
+    /// <summary>
+    /// Begins the test's layer: the registered encoder's audio input is the test input, the clock a fake one. The track is
+    /// created on it.
+    /// </summary>
+    private TestLayer Begin()
+    {
+        TestLayer layer = TestLookup.Begin(Unfaked.Fail).Use<TimeProvider>(new FakeTimeProvider()).Use<IVideoEncoder>(_encoder);
+        _track = AudioTrack.Create();
+        return layer;
+    }
+
     private void Append(long position, int frames, float scale, int trimmed = 0)
     {
         float[] left = Enumerable.Range(1, frames).Select(frame => frame * scale).ToArray();
         float[] planar = [.. left, .. left.Select(sample => -sample)];
         _track.Append(planar, 2, frames, RecordingAudioTimeline.SampleRate, new RecordingAudioTimeline.Placement(position, trimmed));
+    }
+
+    /// <summary>The registered encoder, as far as the audio track uses it: its audio input.</summary>
+    private sealed class TestEncoder(TestInput input) : IVideoEncoder
+    {
+        public string Name => "test-encoder";
+
+        public IAudioTrackInput Audio => input;
+
+        public bool IsReadyForVideo => throw new NotSupportedException("The audio track does not write video.");
+
+        public void Start(string path, SkiaSharp.SKSizeI size) => throw new NotSupportedException("The audio track does not start the encoder.");
+
+        public void CaptureAndSubmit(long frameIndex, int fps) => throw new NotSupportedException("The audio track does not write video.");
+
+        public void SubmitHeld(long frameIndex, int fps) => throw new NotSupportedException("The audio track does not write video.");
+
+        public void EndVideo() => throw new NotSupportedException("The audio track does not write video.");
+
+        public bool FinishWriting() => throw new NotSupportedException("The audio track does not finish the encoder.");
+
+        public void Cancel() => throw new NotSupportedException("The audio track does not cancel the encoder.");
+
+        public void Close() => throw new NotSupportedException("The audio track does not close the encoder.");
+
+        public void ThrowIfFailed() => throw new NotSupportedException("The audio track does not check the encoder.");
+
+        public void Dispose()
+        {
+        }
     }
 
     /// <summary>An encoder input that records each block and accepts while <see cref="Ready"/>.</summary>

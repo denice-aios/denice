@@ -256,7 +256,7 @@ public sealed class BrowserStateTests
     {
         var log = new SinkLog();
         using TestLayer layer = TestLookup.Begin(Unfaked.Fail).Use(LoggingSink.Create(log));
-        IPlatformBrowserAudioSink sink = new ContainedAudioSink(_state);
+        var sink = new ContainedAudioSink(_state);
 
         sink.OnAudioStarted(2, 48000);
         sink.OnAudioPacket([0.5f, 0.25f], 1, 10);

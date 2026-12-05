@@ -406,7 +406,7 @@ public sealed class DesktopRunTests : IDisposable
     public void TheFirstBrowserAudioFailureIsKeptWithoutARecordingAndReportedInTheStatistics()
     {
         using var host = FakeDesktopHost.Begin(_clock);
-        IPlatformBrowserAudioSink sink = host.Desktop;
+        IPlatformBrowserAudioSink sink = host.AudioSink;
         host.Desktop.LastFrameStatistics.Should().EndWith("Browser audio: no failures.");
 
         sink.OnAudioStarted(2, 48_000);
@@ -507,7 +507,7 @@ public sealed class DesktopRunTests : IDisposable
         return (dx * dx) + (dy * dy) + (dz * dz);
     }
 
-    private static IPlatformBrowserFrameSink Frames(FakeDesktopHost host) => host.Desktop;
+    private static IPlatformBrowserFrameSink Frames(FakeDesktopHost host) => host.FrameSink;
 
     private void CloseWindowAfter(FakeDesktopHost host, TimeSpan open)
     {

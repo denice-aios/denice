@@ -1,5 +1,6 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using Denice.Composition;
 using Denice.Desktop;
 using Denice.Desktop.Audio;
 using Denice.Desktop.Browser;
@@ -25,7 +26,6 @@ public sealed class CefPlatformBrowserTests : IDisposable
     private readonly PopupLog _frames = new();
     private readonly FakeMixerOutput _output = new();
     private readonly MixerCore _core = new();
-    private readonly BrowserMixer _mixer = new();
     private readonly FakeAudioRedirection _redirection;
 
     public CefPlatformBrowserTests() => _redirection = new FakeAudioRedirection(_runtime.Events);
@@ -36,8 +36,8 @@ public sealed class CefPlatformBrowserTests : IDisposable
     public void Start_LoadsCefThenRedirectsAudioThenInitializesThenCreatesTheBrowser()
     {
         using TestLayer layer = Begin();
-        _mixer.Start(_clock);
-        IPlatformBrowser browser = new CefPlatformBrowser();
+        using BrowserMixer mixer = StartMixer();
+        var browser = new CefPlatformBrowser();
 
         browser.Start(Page, 640, 360, "/cache", 9222);
 
@@ -58,7 +58,7 @@ public sealed class CefPlatformBrowserTests : IDisposable
     public void Start_BeforeTheMixerStarted_ThrowsBeforeCefInitializes()
     {
         using TestLayer layer = Begin();
-        IPlatformBrowser browser = new CefPlatformBrowser();
+        var browser = new CefPlatformBrowser();
 
         InvalidOperationException error = Assert.Throws<InvalidOperationException>(() => browser.Start(Page, 10, 10, "/cache", 0));
 
@@ -73,8 +73,8 @@ public sealed class CefPlatformBrowserTests : IDisposable
     public void Start_Twice_Throws()
     {
         using TestLayer layer = Begin();
-        _mixer.Start(_clock);
-        IPlatformBrowser browser = new CefPlatformBrowser();
+        using BrowserMixer mixer = StartMixer();
+        var browser = new CefPlatformBrowser();
         browser.Start(Page, 10, 10, "/cache", 0);
 
         Assert.Throws<InvalidOperationException>(() => browser.Start(Page, 10, 10, "/cache", 0));
@@ -84,10 +84,10 @@ public sealed class CefPlatformBrowserTests : IDisposable
     public void Start_WhenCreationFailsAfterTheBrowserExists_RequestsCloseAndRethrows()
     {
         using TestLayer layer = Begin();
-        _mixer.Start(_clock);
+        using BrowserMixer mixer = StartMixer();
         var failure = new InvalidOperationException("created then failed");
         _runtime.CreateFailure = failure;
-        IPlatformBrowser browser = new CefPlatformBrowser();
+        var browser = new CefPlatformBrowser();
 
         Assert.Same(failure, Assert.Throws<InvalidOperationException>(() => browser.Start(Page, 10, 10, "/cache", 0)));
 
@@ -100,10 +100,10 @@ public sealed class CefPlatformBrowserTests : IDisposable
     public void Start_WhenNoBrowserWasCreated_ShutsCefDownAndRethrows()
     {
         using TestLayer layer = Begin();
-        _mixer.Start(_clock);
+        using BrowserMixer mixer = StartMixer();
         _runtime.CreateFailure = new InvalidOperationException("CEF did not create the native application browser.");
         _runtime.CreatesBeforeFailing = false;
-        IPlatformBrowser browser = new CefPlatformBrowser();
+        var browser = new CefPlatformBrowser();
 
         Assert.Throws<InvalidOperationException>(() => browser.Start(Page, 10, 10, "/cache", 0));
 
@@ -115,8 +115,8 @@ public sealed class CefPlatformBrowserTests : IDisposable
     public void BeginFrame_AsksTheLiveBrowserForAFrame_ButNotBeforeItExistsOrWhileItCloses()
     {
         using TestLayer layer = Begin();
-        _mixer.Start(_clock);
-        IPlatformBrowser browser = new CefPlatformBrowser();
+        using BrowserMixer mixer = StartMixer();
+        var browser = new CefPlatformBrowser();
         browser.BeginFrame();
         browser.Start(Page, 640, 360, "/cache", 9222);
 
@@ -132,7 +132,7 @@ public sealed class CefPlatformBrowserTests : IDisposable
     public void Pump_BeforeStart_DoesNothing()
     {
         using TestLayer layer = Begin();
-        IPlatformBrowser browser = new CefPlatformBrowser();
+        var browser = new CefPlatformBrowser();
 
         browser.Pump();
         browser.Shutdown();
@@ -144,8 +144,8 @@ public sealed class CefPlatformBrowserTests : IDisposable
     public void Pump_RunsCefThenDrainsTheMixedAudio_AndRethrowsACallbackFailureOnce()
     {
         using TestLayer layer = Begin();
-        _mixer.Start(_clock);
-        IPlatformBrowser browser = new CefPlatformBrowser();
+        using BrowserMixer mixer = StartMixer();
+        var browser = new CefPlatformBrowser();
         browser.Start(Page, 10, 10, "/cache", 0);
         _ = _core.Failures.Record(CallbackSites.MixerRender, new AudioDeviceException("device lost"));
         _runtime.OnMessageLoop = () => _runtime.State!.OnCpuPaint();
@@ -163,8 +163,8 @@ public sealed class CefPlatformBrowserTests : IDisposable
     public void Navigate_RequestsTheNewDocumentAndResetsReadiness()
     {
         using TestLayer layer = Begin();
-        _mixer.Start(_clock);
-        IPlatformBrowser browser = new CefPlatformBrowser();
+        using BrowserMixer mixer = StartMixer();
+        var browser = new CefPlatformBrowser();
         browser.Start(Page, 10, 10, "/cache", 0);
         BrowserState state = _runtime.State!;
         state.OnLoadStart(true);
@@ -186,8 +186,8 @@ public sealed class CefPlatformBrowserTests : IDisposable
     public void Resize_SetsTheViewportBeforeCefReadsItBack()
     {
         using TestLayer layer = Begin();
-        _mixer.Start(_clock);
-        IPlatformBrowser browser = new CefPlatformBrowser();
+        using BrowserMixer mixer = StartMixer();
+        var browser = new CefPlatformBrowser();
         browser.Start(Page, 10, 10, "/cache", 0);
 
         browser.Resize(1280, 720);
@@ -200,8 +200,8 @@ public sealed class CefPlatformBrowserTests : IDisposable
     public void Input_ReachesTheLiveBrowser_AndNothingAfterItClosed()
     {
         using TestLayer layer = Begin();
-        _mixer.Start(_clock);
-        IPlatformBrowser browser = new CefPlatformBrowser();
+        using BrowserMixer mixer = StartMixer();
+        var browser = new CefPlatformBrowser();
         browser.MouseMove(1, 2, false);
         browser.Start(Page, 10, 10, "/cache", 0);
 
@@ -219,8 +219,8 @@ public sealed class CefPlatformBrowserTests : IDisposable
     public void Shutdown_BeforeTheBrowserClosed_Throws_ThenShutsCefDownAndFinishesTheAudio()
     {
         using TestLayer layer = Begin();
-        _mixer.Start(_clock);
-        IPlatformBrowser browser = new CefPlatformBrowser();
+        using BrowserMixer mixer = StartMixer();
+        var browser = new CefPlatformBrowser();
         browser.Start(Page, 10, 10, "/cache", 0);
 
         Assert.Throws<InvalidOperationException>(browser.Shutdown);
@@ -241,13 +241,22 @@ public sealed class CefPlatformBrowserTests : IDisposable
     /// Begins the test's layer: the browser gets this test's runtime, view, mixer, output, redirection, audio sink and
     /// clock, and any other service fails.
     /// </summary>
+    /// <summary>Starts the layer's browser mixer, which the browser needs before it starts; the test stops it on its layer.</summary>
+    /// <returns>The started mixer.</returns>
+    private BrowserMixer StartMixer()
+    {
+        BrowserMixer mixer = ServiceLookup.Get<BrowserMixer>();
+        mixer.Start(_clock);
+        return mixer;
+    }
+
     private TestLayer Begin() => TestLookup.Begin(Unfaked.Fail)
         .Use<TimeProvider>(_clock)
         .Use<IChromiumRuntime>(_runtime)
         .Use<IBrowserView>(_runtime.View)
         .Use(_core)
         .Use<IMixerOutput>(_output)
-        .Use(_mixer)
+        .Shared(_ => new BrowserMixer())
         .Use<IBrowserAudioRedirection>(_redirection)
         .Use(LoggingSink.Create(_audioLog))
         .Use<IPlatformBrowserFrameSink>(_frames);

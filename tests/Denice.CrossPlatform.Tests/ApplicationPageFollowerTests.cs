@@ -3,8 +3,8 @@
 using Denice.Abstractions.Contracts;
 using Denice.Desktop.Browser;
 using Denice.Engine;
-using FluentAssertions;
 using Denice.TestHelpers;
+using FluentAssertions;
 using Microsoft.Extensions.Time.Testing;
 using Xunit;
 

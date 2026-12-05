@@ -40,12 +40,11 @@ internal static class BootRecording
     /// rule places the jitter from there (<see cref="BootShow.Ready"/>).
     /// </summary>
     /// <param name="timeline">The start's timeline lines, <c>startup event=&lt;name&gt; ms=&lt;elapsed&gt;</c>.</param>
-    /// <param name="clock">The fixture's clock.</param>
     /// <returns>The jitter's start, in seconds of the recording.</returns>
-    internal static double JitterSeconds(IReadOnlyCollection<string> timeline, TimeProvider clock)
+    internal static double JitterSeconds(IReadOnlyCollection<string> timeline)
     {
         double ready = (Moment(timeline, "ready") - Moment(timeline, "first-frame")) / 1000;
-        BootShow show = BootShow.Create(static _ => { }, QuietStartup.Create(clock));
+        BootShow show = BootShow.Create();
         show.Ready(ready);
         return show.JitterAt;
     }

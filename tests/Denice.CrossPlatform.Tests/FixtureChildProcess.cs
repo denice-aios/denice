@@ -19,9 +19,6 @@ internal static class FixtureChildProcess
 
     private static readonly TimeSpan FixtureTimeout = TimeSpan.FromSeconds(90);
 
-    // Set once at the start of the fixture child's Main, so its stage markers carry elapsed time.
-    private static long fixtureStart;
-
     /// <summary>Starts the scenario in a child of this assembly's executable and waits for it within the fixture bound.</summary>
     /// <param name="output">The test log that also receives the child's output.</param>
     /// <param name="scenario">The scenario name the child's Main dispatches.</param>
@@ -81,13 +78,21 @@ internal static class FixtureChildProcess
         return Encoding.UTF8.GetString(text.GetBuffer(), 0, (int)text.Length);
     }
 
-    /// <summary>Marks the start of the fixture child, the origin of its stage markers' elapsed time.</summary>
-    internal static void Begin() => fixtureStart = ServiceLookup.Get<TimeProvider>().GetTimestamp();
+    /// <summary>
+    /// Marks the start of the fixture child on its layer, the origin of its stage markers' elapsed time, at the start of
+    /// the child's Main.
+    /// </summary>
+    /// <param name="layer">The fixture child's process-wide layer.</param>
+    internal static void Begin(TestLayer layer)
+    {
+        ArgumentNullException.ThrowIfNull(layer);
+        _ = layer.Use(new FixtureStart(ServiceLookup.Get<TimeProvider>().GetTimestamp()));
+    }
 
     /// <summary>Writes a fixture progress marker so a timed-out child shows the last stage it reached.</summary>
     /// <param name="stage">The stage reached.</param>
     internal static void Stage(string stage) =>
-        ServiceLookup.Get<IConsole>().WriteLine(string.Create(System.Globalization.CultureInfo.InvariantCulture, $"Fixture stage at {ServiceLookup.Get<TimeProvider>().GetElapsedTime(fixtureStart).TotalSeconds:F2} s: {stage}"));
+        ServiceLookup.Get<IConsole>().WriteLine(string.Create(System.Globalization.CultureInfo.InvariantCulture, $"Fixture stage at {ServiceLookup.Get<TimeProvider>().GetElapsedTime(ServiceLookup.Get<FixtureStart>().Timestamp).TotalSeconds:F2} s: {stage}"));
 
     /// <summary>Captures a timed-out fixture's state, then always stops it, whatever happened to the best-effort capture.</summary>
     /// <returns>The failure to stop the fixture, or null when it exited.</returns>
@@ -113,4 +118,8 @@ internal static class FixtureChildProcess
 
         return stopFailure;
     }
+
+    /// <summary>When the fixture child started, on the clock's timestamp base.</summary>
+    /// <param name="Timestamp">The timestamp.</param>
+    internal sealed record FixtureStart(long Timestamp);
 }

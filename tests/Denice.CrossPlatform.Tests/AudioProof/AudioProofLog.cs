@@ -31,11 +31,6 @@ internal sealed class AudioProofLog : IRedirectionProbe
     {
     }
 
-    /// <summary>Gets the proof's call log: the trace probe registered on the proof's layer by <see cref="Install"/>.</summary>
-    /// <returns>The installed log.</returns>
-    internal static AudioProofLog Installed() =>
-        ServiceLookup.Get<IRedirectionProbe>() as AudioProofLog ?? throw new InvalidOperationException("The proof's call log is not installed.");
-
     /// <summary>Gets the events in order, one per line.</summary>
     internal string Events
     {
@@ -156,6 +151,11 @@ internal sealed class AudioProofLog : IRedirectionProbe
         ArgumentNullException.ThrowIfNull(layer);
         _ = layer.Use<IRedirectionProbe>(new AudioProofLog());
     }
+
+    /// <summary>Gets the proof's call log: the trace probe registered on the proof's layer by <see cref="Install"/>.</summary>
+    /// <returns>The installed log.</returns>
+    internal static AudioProofLog Installed() =>
+        ServiceLookup.Get<IRedirectionProbe>() as AudioProofLog ?? throw new InvalidOperationException("The proof's call log is not installed.");
 
     /// <summary>Reads a named counter.</summary>
     /// <param name="name">The counter.</param>

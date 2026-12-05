@@ -41,7 +41,8 @@ public sealed partial class AudioRedirectionProofTests
         // native threads see the proof's probe and the fake output.
         using TestLayer t = TestLookup.BeginForProcess(Unfaked.Production);
         using var output = new FakeMixerOutput();
-        t.Register(Denice.CrossPlatform.Windows.Proof.Registration.Register).Use<IRedirectionProbe>(AudioProofLog.Shared).Use<IMixerOutput>(output);
+        t.Register(Denice.CrossPlatform.Windows.Proof.Registration.Register).Use<IMixerOutput>(output);
+        AudioProofLog.Install(t);
         TimeProvider clock = ServiceLookup.Get<TimeProvider>();
         IEnvironment environment = ServiceLookup.Get<IEnvironment>();
         string directory = environment.GetEnvironmentVariable("DENICE_AUDIO_PROOF_OUT") ?? Path.Combine(environment.GetBaseDirectory(), "audio-proof");
@@ -64,8 +65,8 @@ public sealed partial class AudioRedirectionProofTests
         JsonObject report = AudioProofReport.Write(directory, evidence, core, facts, AudioProofReport.MediaReference(true), RampAnalysis.Precision.Float);
         _output.WriteLine(report.ToJsonString());
         Assert.True(evidence.Results.ContainsKey("final"), "The case table must run to its final ramp.");
-        Assert.True(AudioProofLog.Shared.Counter("DENICE IAudioClient activations") > 0, "Chromium's WASAPI streams must be redirected.");
-        Assert.Equal(0, AudioProofLog.Shared.Counter("waveOutOpen (redirected)"));
+        Assert.True(AudioProofLog.Installed().Counter("DENICE IAudioClient activations") > 0, "Chromium's WASAPI streams must be redirected.");
+        Assert.Equal(0, AudioProofLog.Installed().Counter("waveOutOpen (redirected)"));
         Assert.All(report["cases"]!.AsArray(), item => Assert.True((bool)item!["accept"]!, item.ToJsonString()));
         Assert.Null(core.Failure);
     }
@@ -75,6 +76,6 @@ public sealed partial class AudioRedirectionProofTests
         // Kept on disk at every stage, so a run that ends the test host still shows how far it got.
         _output.WriteLine(text);
         _progress.Add(text);
-        ServiceLookup.Get<IFileWriter>().WriteAllText(Path.Combine(directory, "progress.log"), string.Join('\n', _progress) + "\n\n" + AudioProofLog.Shared.Events);
+        ServiceLookup.Get<IFileWriter>().WriteAllText(Path.Combine(directory, "progress.log"), string.Join('\n', _progress) + "\n\n" + AudioProofLog.Installed().Events);
     }
 }
