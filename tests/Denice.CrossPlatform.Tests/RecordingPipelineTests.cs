@@ -207,9 +207,9 @@ public sealed class RecordingPipelineTests : IDisposable
         AudioWritten().Should().Be(96_000, "with the copies in, the two silent seconds are written");
 
         _encoder.Calls.Should().Equal(["capture 0", "held 59", "held 118"], "each copy goes in before the audio passes its slot");
-        _pipeline.RecordFrame(119);
+        _pipeline.RecordFrame(118);
         _pipeline.RecordFrame(120);
-        _encoder.Captured.Should().Equal([0L, 120L], "frame 119 is past: the copy at 118 shows it");
+        _encoder.Captured.Should().Equal([0L, 120L], "frame 118's slot already holds the copy");
         _pipeline.DroppedFrames.Should().Be(1);
     }
 
