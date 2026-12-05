@@ -24,9 +24,9 @@ internal sealed class CefRuntimeLoader : ICefRuntimeLoader
     /// <inheritdoc />
     /// <remarks>
     /// Writes how long the load took to the run output as <c>browser load ms=&lt;elapsed&gt;</c>: the native library's load
-    /// and the binding's. Started by the entry for the <c>gui</c> command, the library is already loaded (the entry's
-    /// <c>browser preload ms=</c>, with its static initializers), so this finds that image and takes about a millisecond;
-    /// without the preload it includes the initializers. It is not an event of the start's timeline.
+    /// and the binding's. Started by the entry for the <c>gui</c> command, the library is already loaded (the entry
+    /// preloads it, running its static initializers), so this finds that image; without the preload it includes the
+    /// initializers. It is not an event of the start's timeline.
     /// </remarks>
     public void Load()
     {

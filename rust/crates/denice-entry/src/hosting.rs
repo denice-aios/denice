@@ -12,7 +12,6 @@ use denice_core::protocol::{BROWSER_COMMANDS, RUNTIME_ASSEMBLY};
 use std::ffi::OsString;
 use std::fmt;
 use std::path::{Path, PathBuf};
-use std::time::Instant;
 
 /// Why Denice Runtime could not be started.
 #[derive(Debug)]
@@ -119,22 +118,14 @@ pub fn run(request: &HostRequest<'_>) -> Result<i32, HostError> {
     Ok(code)
 }
 
-/// Loads the browser library for a command that starts the browser, and writes how long it took as
-/// `browser preload ms=<elapsed>`; .NET's own load later finds this image already loaded. A library that cannot be
-/// loaded is reported on standard error and the start goes on: .NET's load then fails with its own error, as before.
+/// Loads the browser library for a command that starts the browser; .NET's own load later finds this image already
+/// loaded. A library that cannot be loaded is reported on standard error and the start goes on: .NET's load then fails
+/// with its own error, as before.
 fn preload_browser(request: &HostRequest<'_>) -> Option<libloading::Library> {
     let path = request.browser_library_path()?;
-    let started = Instant::now();
-    match load_browser_library(&path) {
-        Ok(library) => {
-            eprintln!("browser preload ms={}", started.elapsed().as_millis());
-            Some(library)
-        }
-        Err(e) => {
-            eprintln!("denice: cannot preload the browser library {}: {e}", path.display());
-            None
-        }
-    }
+    load_browser_library(&path)
+        .inspect_err(|e| eprintln!("denice: cannot preload the browser library {}: {e}", path.display()))
+        .ok()
 }
 
 // Windows: the library's own folder is searched for its dependencies (chrome_elf.dll and the rest of CEF/).
