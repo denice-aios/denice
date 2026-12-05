@@ -133,7 +133,7 @@ internal sealed partial class FakeAudioClient(TimeProvider clock) : IAudioClient
         var ticks = new CancellationTokenSource();
         _ticks = ticks;
         CancellationToken token = ticks.Token;
-        _ = Task.Run(() => Tick(token), token);
+        _ = DedicatedThread.Run(() => Tick(token));
         return ComNative.Ok;
     }
 

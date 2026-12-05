@@ -174,6 +174,7 @@ public sealed class RecordingPipelineTests : IDisposable
         _encoder.AacInput.Writes[0].Position.Should().Be(0);
         _encoder.AacInput.Ended.Should().BeTrue();
         _encoder.FinishThread.Should().NotBeNull().And.NotBeSameAs(Thread.CurrentThread, "the native finalization runs off the recording's thread");
+        _encoder.FinishedOnThePool.Should().BeFalse("the blocking finalization must not take a thread-pool thread");
         _encoder.Closes.Should().Be(1);
     }
 

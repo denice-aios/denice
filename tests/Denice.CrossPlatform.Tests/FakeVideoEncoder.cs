@@ -83,6 +83,9 @@ internal sealed class FakeVideoEncoder : IVideoEncoder
     /// <summary>Gets the thread that finalized the recording.</summary>
     internal Thread? FinishThread { get; private set; }
 
+    /// <summary>Gets a value indicating whether the finalization ran on a thread-pool thread, read on that thread.</summary>
+    internal bool FinishedOnThePool { get; private set; }
+
     /// <summary>Gets the number of times the encoder was closed.</summary>
     internal int Closes { get; private set; }
 
@@ -139,6 +142,7 @@ internal sealed class FakeVideoEncoder : IVideoEncoder
     public bool FinishWriting()
     {
         FinishThread = Thread.CurrentThread;
+        FinishedOnThePool = Thread.CurrentThread.IsThreadPoolThread;
         FinishEntered.Set();
         HoldFinish?.Wait();
         if (FinishFailure is { } failure)
