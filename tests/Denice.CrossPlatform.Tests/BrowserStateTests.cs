@@ -1,6 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using Denice.Desktop.Browser;
+using Denice.TestHelpers;
 using SkiaSharp;
 using Xunit;
 using static Denice.CrossPlatform.Tests.MixerHarness;
@@ -237,23 +238,25 @@ public sealed class BrowserStateTests
     [Fact]
     public void CloseReleasesTheLiveBrowser()
     {
-        var events = new List<string>();
-        using var view = new FakeChromiumRuntime.FakeBrowserView(events);
-        _state.OnAfterCreated(view);
-        Assert.Same(view, _state.Browser);
+        var view = new FakeChromiumRuntime.FakeBrowserView([]);
+        using TestLayer layer = TestLookup.Begin(Unfaked.Fail).Use<IBrowserView>(view);
+        var browser = new BrowserHandle(null);
+        _state.OnAfterCreated(browser);
+        Assert.Same(browser, _state.Browser);
 
         _state.OnBeforeClose();
         _state.OnBeforeClose();
 
         Assert.Null(_state.Browser);
-        Assert.True(view.Disposed);
+        Assert.Same(browser, Assert.Single(view.Released));
     }
 
     [Fact]
     public void TheContainedAudioSinkKeepsTheSinksFailureForTheMainLoop()
     {
         var log = new SinkLog();
-        IPlatformBrowserAudioSink sink = ContainedAudioSink.Create(_state, LoggingSink.Create(log));
+        using TestLayer layer = TestLookup.Begin(Unfaked.Fail).Use(LoggingSink.Create(log));
+        IPlatformBrowserAudioSink sink = new ContainedAudioSink(_state);
 
         sink.OnAudioStarted(2, 48000);
         sink.OnAudioPacket([0.5f, 0.25f], 1, 10);
@@ -267,6 +270,6 @@ public sealed class BrowserStateTests
         Assert.Null(_state.Failure);
         sink.OnAudioPacket([1f], 2, 20);
         Assert.Contains(nameof(ArgumentOutOfRangeException), _state.TakeFailure(), StringComparison.Ordinal);
-        Assert.Throws<ArgumentNullException>(() => ContainedAudioSink.Create(_state, null!));
+        Assert.Throws<ArgumentNullException>(() => new ContainedAudioSink(null!));
     }
 }

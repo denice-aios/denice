@@ -1,53 +1,60 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using System.Runtime.CompilerServices;
 using Denice.CrossPlatform.MacOS.Hardware.Recording;
+using Denice.CrossPlatform.MacOS.Native;
 
 namespace Denice.CrossPlatform.Tests;
 
-/// <summary>One fake Core Video buffer with a reference count; each reference is its own <see cref="IPixelBuffer"/>.</summary>
+/// <summary>
+/// One pool buffer with no Core Video behind it: a fake IOSurface address, the references taken to it and the copies
+/// made into it. Each reference is a <see cref="PixelBufferState"/> over an empty handle, released when disposed; the
+/// registered pixel buffer service (<see cref="Service"/>) finds the buffer behind any reference.
+/// </summary>
 internal sealed class FakePixelBuffer
 {
+    private static readonly ConditionalWeakTable<PixelBufferState, FakePixelBuffer> Owners = new();
+    private readonly List<PixelBufferState> _references = [];
+
     private FakePixelBuffer(int id) => Surface = id * 0x100;
+
+    /// <summary>Gets the pixel buffer service over every fake buffer, registered by the tests that use the buffers.</summary>
+    internal static IPixelBuffer Service { get; } = new Buffers();
 
     /// <summary>Gets the buffer's fake IOSurface.</summary>
     internal nint Surface { get; }
 
-    /// <summary>Gets the references still held.</summary>
-    internal int References { get; private set; }
+    /// <summary>Gets the references taken to the buffer and not yet released.</summary>
+    internal int References => _references.Count(reference => !reference.Handle.IsClosed);
 
     /// <summary>Gets the CPU copies made into the buffer.</summary>
     internal int Copies { get; private set; }
 
-    /// <summary>Creates a buffer with no references yet.</summary>
-    /// <param name="id">The buffer's identity.</param>
+    /// <summary>Creates a buffer.</summary>
+    /// <param name="id">Its number, which gives its surface.</param>
     /// <returns>The buffer.</returns>
     internal static FakePixelBuffer Create(int id) => new(id);
 
-    /// <summary>Takes a reference.</summary>
-    /// <returns>The reference.</returns>
-    internal IPixelBuffer Reference()
+    /// <summary>Takes a reference to the buffer, as the pool's buffer or a retain gives one.</summary>
+    /// <returns>The reference, released when disposed.</returns>
+    internal PixelBufferState Reference()
     {
-        References++;
-        return new Handle(this);
+        var reference = new PixelBufferState(RetainedObject.Own(0, RetainedObject.Release.CoreFoundation), 0, 0);
+        Owners.Add(reference, this);
+        _references.Add(reference);
+        return reference;
     }
 
-    private sealed class Handle(FakePixelBuffer buffer) : IPixelBuffer
+    private static FakePixelBuffer Of(PixelBufferState reference) =>
+        Owners.TryGetValue(reference, out FakePixelBuffer? buffer) ? buffer : throw new InvalidOperationException("The pixel buffer is not a fake one.");
+
+    /// <summary>The pixel buffer service over the fake buffers.</summary>
+    private sealed class Buffers : IPixelBuffer
     {
-        private bool _released;
+        public nint Surface(PixelBufferState buffer) => Of(buffer).Surface;
 
-        public nint Surface => buffer.Surface;
+        public void CopyFrom(PixelBufferState buffer, nint bgra, int stride) => Of(buffer).Copies++;
 
-        public void CopyFrom(nint bgra, int stride) => buffer.Copies++;
-
-        public IPixelBuffer Retain() => buffer.Reference();
-
-        public void Dispose()
-        {
-            if (!_released)
-            {
-                _released = true;
-                buffer.References--;
-            }
-        }
+        public PixelBufferState Retain(PixelBufferState buffer) => Of(buffer).Reference();
     }
 }

@@ -4,6 +4,7 @@ using System.Diagnostics.CodeAnalysis;
 using System.Linq;
 using System.Runtime.Versioning;
 using Denice.Abstractions.Contracts;
+using Denice.Composition;
 using Denice.TestHelpers;
 using FluentAssertions;
 using Xunit;
@@ -12,52 +13,42 @@ namespace Denice.CrossPlatform.Tests;
 
 /// <summary>
 /// Spec for <see cref="IPlatformFileSystem"/>. Every test asserts the spec through the interface and never branches
-/// on OS; scaffolding (temp dirs, target dirs, marker files) is routed through the owned filesystem interfaces off a
-/// real container (<c>SystemServicesBuilder.Real().Build()</c>), never a raw <c>System.IO</c> call, and the impl
-/// under test is the real per-OS platform on that container (<c>Real().Build().Platform.FileSystem</c>) — the per-OS
-/// assembly selected by the csproj. The same tests therefore prove identical behavior on macOS, Linux, and Windows,
+/// on OS; scaffolding (temp dirs, target dirs, marker files) is routed through the owned filesystem interfaces the
+/// lookup gives a layer over production (<c>TestLookup.Begin(Unfaked.Production)</c>, begun by each test), never a raw
+/// <c>System.IO</c> call, and the impl under test is the real per-OS platform it gives
+/// (<c>ServiceLookup.Get&lt;IPlatformFileSystem&gt;()</c>) — the per-OS assembly selected by the csproj. The same tests therefore prove identical behavior on macOS, Linux, and Windows,
 /// each in its own CI leg.
 /// </summary>
 public sealed class PlatformFileSystemSpecTests : IDisposable
 {
-    private readonly ISystemServices services;
-    private readonly string root;
-    private readonly IPlatformFileSystem fileSystem;
-
-    /// <summary>
-    /// Initializes a new instance of the <see cref="PlatformFileSystemSpecTests"/> class.
-    /// </summary>
-    public PlatformFileSystemSpecTests()
-    {
-        services = SystemServicesBuilder.Real().Build();
-        root = services.FileSystem.GetDirectoryWriter().CreateTempSubdirectory("denice-platform-spec-");
-        fileSystem = services.Platform.FileSystem;
-    }
+    private string root = string.Empty;
 
     [Fact]
     public void TryLockExclusive_IsHeldByOneHolderAtATime_AndFreedWhenDisposed()
     {
+        using TestLayer layer = Begin();
         string lockPath = Path.Combine(root, ".lock");
 
-        using (IDisposable? first = fileSystem.TryLockExclusive(lockPath))
+        using (IDisposable? first = FileSystem.TryLockExclusive(lockPath))
         {
             first.Should().NotBeNull();
-            services.FileSystem.GetFileReader().Exists(lockPath).Should().BeTrue();
-            using IDisposable? second = fileSystem.TryLockExclusive(lockPath);
+            ServiceLookup.Get<IFileReader>().Exists(lockPath).Should().BeTrue();
+            using IDisposable? second = FileSystem.TryLockExclusive(lockPath);
             second.Should().BeNull();
         }
 
-        using IDisposable? again = fileSystem.TryLockExclusive(lockPath);
+        using IDisposable? again = FileSystem.TryLockExclusive(lockPath);
         again.Should().NotBeNull();
     }
 
     [Fact]
     public void TryLockExclusive_WhenTheLockFileCannotBeOpened_ThrowsIOExceptionNamingIt()
     {
+        using TestLayer layer = Begin();
         // The lock file's directory does not exist, so the file can be neither created nor opened.
         string lockPath = Path.Combine(root, "missing-directory", ".lock");
 
-        Action locking = () => fileSystem.TryLockExclusive(lockPath)?.Dispose();
+        Action locking = () => FileSystem.TryLockExclusive(lockPath)?.Dispose();
 
         locking.Should().Throw<IOException>().Which.Message.Should().Contain(lockPath);
     }
@@ -65,24 +56,26 @@ public sealed class PlatformFileSystemSpecTests : IDisposable
     [Fact]
     public void MakeLinkTarget_WhenLinkAbsent_CreatesTheLinkAtTheTarget()
     {
+        using TestLayer layer = Begin();
         MakeTargetDirectory("target-a");
         string link = Path.Combine(root, "current");
 
-        fileSystem.MakeLinkTarget(link, "target-a");
+        FileSystem.MakeLinkTarget(link, "target-a");
 
-        fileSystem.ReadLinkTarget(link).Should().Be("target-a");
+        FileSystem.ReadLinkTarget(link).Should().Be("target-a");
     }
 
     [Fact]
     public void MakeLinkTarget_CalledTwiceWithSameTarget_LeavesTheDirectoryWithExactlyTheLinkAndTarget()
     {
+        using TestLayer layer = Begin();
         MakeTargetDirectory("target-a");
         string link = Path.Combine(root, "current");
 
-        fileSystem.MakeLinkTarget(link, "target-a");
-        fileSystem.MakeLinkTarget(link, "target-a");
+        FileSystem.MakeLinkTarget(link, "target-a");
+        FileSystem.MakeLinkTarget(link, "target-a");
 
-        fileSystem.ReadLinkTarget(link).Should().Be("target-a");
+        FileSystem.ReadLinkTarget(link).Should().Be("target-a");
 
         // Tightened no-stray-temp assertion: the directory holds exactly the target and the link, nothing else — a
         // leftover temporary sibling would show up here.
@@ -92,45 +85,49 @@ public sealed class PlatformFileSystemSpecTests : IDisposable
     [Fact]
     public void MakeLinkTarget_OverAnExistingLink_AtomicallyPointsAtTheNewTarget()
     {
+        using TestLayer layer = Begin();
         MakeTargetDirectory("target-a");
         MakeTargetDirectory("target-b");
         string link = Path.Combine(root, "current");
 
-        fileSystem.MakeLinkTarget(link, "target-a");
-        fileSystem.MakeLinkTarget(link, "target-b");
+        FileSystem.MakeLinkTarget(link, "target-a");
+        FileSystem.MakeLinkTarget(link, "target-b");
 
-        fileSystem.ReadLinkTarget(link).Should().Be("target-b");
+        FileSystem.ReadLinkTarget(link).Should().Be("target-b");
         Entries().Should().BeEquivalentTo("target-a", "target-b", "current");
     }
 
     [Fact]
     public void MakeLinkTarget_MultiSegmentTarget_RoundTripsByteIdenticalWithForwardSlashes()
     {
+        using TestLayer layer = Begin();
         string link = Path.Combine(root, "current");
 
         // scan-resolutions #3: the raw target reads back byte-identical on all three OS, forward slashes preserved,
         // even for a multi-segment relative target whose destination does not yet exist.
-        fileSystem.MakeLinkTarget(link, "../versions/1.2.3");
+        FileSystem.MakeLinkTarget(link, "../versions/1.2.3");
 
-        fileSystem.ReadLinkTarget(link).Should().Be("../versions/1.2.3");
+        FileSystem.ReadLinkTarget(link).Should().Be("../versions/1.2.3");
     }
 
     [Fact]
     public void MakeLinkTarget_WhenParentDirectoryMissing_CreatesTheParentDirectory()
     {
+        using TestLayer layer = Begin();
         string link = Path.Combine(root, "nested", "deep", "current");
 
         // behavioral-uniformity-proven-by-spec: MakeLinkTarget creates any missing parent directory, identically on
         // all three OS (a managed Directory.CreateDirectory).
-        fileSystem.MakeLinkTarget(link, "target");
+        FileSystem.MakeLinkTarget(link, "target");
 
         DirectoryExists(Path.Combine(root, "nested", "deep")).Should().BeTrue();
-        fileSystem.ReadLinkTarget(link).Should().Be("target");
+        FileSystem.ReadLinkTarget(link).Should().Be("target");
     }
 
     [Fact]
     public void MakeLinkTarget_ToADirectoryTarget_ResolvesAndTraversesAsADirectory()
     {
+        using TestLayer layer = Begin();
         // refute-round2 option B: a link to a directory target resolves and traverses as a directory, identically on
         // all three OS (Windows infers the kind from the target inside its own impl; POSIX has no kind distinction).
         // Precondition: the target exists when the link is created — it does here.
@@ -139,7 +136,7 @@ public sealed class PlatformFileSystemSpecTests : IDisposable
         WriteText(marker, "reachable through the link");
         string link = Path.Combine(root, "current");
 
-        fileSystem.MakeLinkTarget(link, "target-a");
+        FileSystem.MakeLinkTarget(link, "target-a");
 
         DirectoryExists(link).Should().BeTrue();
         string throughLink = Path.Combine(link, "inside.txt");
@@ -150,39 +147,42 @@ public sealed class PlatformFileSystemSpecTests : IDisposable
     [Fact]
     public void ReadLinkTarget_OnANonLink_ReturnsNull()
     {
+        using TestLayer layer = Begin();
         string regularFile = Path.Combine(root, "not-a-link.txt");
         WriteText(regularFile, "plain file");
 
-        fileSystem.ReadLinkTarget(regularFile).Should().BeNull();
+        FileSystem.ReadLinkTarget(regularFile).Should().BeNull();
     }
 
     [Fact]
     public void IsLinkTarget_IsTrueForALinkAndFalseForANonLinkOrAbsentPath()
     {
+        using TestLayer layer = Begin();
         MakeTargetDirectory("target-a");
         string link = Path.Combine(root, "current");
-        fileSystem.MakeLinkTarget(link, "target-a");
+        FileSystem.MakeLinkTarget(link, "target-a");
         string regularFile = Path.Combine(root, "plain.txt");
         WriteText(regularFile, "plain file");
 
-        fileSystem.IsLinkTarget(link).Should().BeTrue();
-        fileSystem.IsLinkTarget(regularFile).Should().BeFalse();
-        fileSystem.IsLinkTarget(Path.Combine(root, "absent")).Should().BeFalse();
+        FileSystem.IsLinkTarget(link).Should().BeTrue();
+        FileSystem.IsLinkTarget(regularFile).Should().BeFalse();
+        FileSystem.IsLinkTarget(Path.Combine(root, "absent")).Should().BeFalse();
     }
 
     [Fact]
     public void RemoveLinkTarget_RemovesTheLinkButLeavesTheTargetAndItsContents()
     {
+        using TestLayer layer = Begin();
         string targetDirectory = MakeTargetDirectory("target-a");
         string marker = Path.Combine(targetDirectory, "keep.txt");
         WriteText(marker, "must survive");
         string link = Path.Combine(root, "current");
-        fileSystem.MakeLinkTarget(link, "target-a");
+        FileSystem.MakeLinkTarget(link, "target-a");
 
-        fileSystem.RemoveLinkTarget(link);
+        FileSystem.RemoveLinkTarget(link);
 
-        fileSystem.ReadLinkTarget(link).Should().BeNull();
-        fileSystem.IsLinkTarget(link).Should().BeFalse();
+        FileSystem.ReadLinkTarget(link).Should().BeNull();
+        FileSystem.IsLinkTarget(link).Should().BeFalse();
         DirectoryExists(targetDirectory).Should().BeTrue();
         FileExists(marker).Should().BeTrue();
     }
@@ -190,10 +190,11 @@ public sealed class PlatformFileSystemSpecTests : IDisposable
     [Fact]
     public void MakeLinkTarget_LeavesTheDirectoryWithExactlyTheExpectedEntries()
     {
+        using TestLayer layer = Begin();
         MakeTargetDirectory("target-a");
         string link = Path.Combine(root, "current");
 
-        fileSystem.MakeLinkTarget(link, "target-a");
+        FileSystem.MakeLinkTarget(link, "target-a");
 
         Entries().Should().BeEquivalentTo("target-a", "current");
     }
@@ -201,6 +202,7 @@ public sealed class PlatformFileSystemSpecTests : IDisposable
     [Fact]
     public void MakeLinkTarget_OnARealFileOrDirectory_RefusesAndLeavesItUntouched()
     {
+        using TestLayer layer = Begin();
         // scan-resolutions #4: MakeLinkTarget refuses a path that holds a real entry — proven for BOTH a real file
         // and a real directory — so a real file or directory is never replaced by a link.
         MakeTargetDirectory("target-a");
@@ -208,34 +210,35 @@ public sealed class PlatformFileSystemSpecTests : IDisposable
         string realFile = Path.Combine(root, "real.txt");
         WriteText(realFile, "keep me");
 
-        Action pointOntoFile = () => fileSystem.MakeLinkTarget(realFile, "target-a");
+        Action pointOntoFile = () => FileSystem.MakeLinkTarget(realFile, "target-a");
 
         pointOntoFile.Should().Throw<IOException>();
         ReadText(realFile).Should().Be("keep me");
-        fileSystem.IsLinkTarget(realFile).Should().BeFalse();
+        FileSystem.IsLinkTarget(realFile).Should().BeFalse();
 
         string realDirectory = Path.Combine(root, "realdir");
         MakeDirectory(realDirectory);
         string directoryMarker = Path.Combine(realDirectory, "keep.txt");
         WriteText(directoryMarker, "must survive");
 
-        Action pointOntoDirectory = () => fileSystem.MakeLinkTarget(realDirectory, "target-a");
+        Action pointOntoDirectory = () => FileSystem.MakeLinkTarget(realDirectory, "target-a");
 
         pointOntoDirectory.Should().Throw<IOException>();
         DirectoryExists(realDirectory).Should().BeTrue();
         FileExists(directoryMarker).Should().BeTrue();
-        fileSystem.IsLinkTarget(realDirectory).Should().BeFalse();
+        FileSystem.IsLinkTarget(realDirectory).Should().BeFalse();
     }
 
     [Fact]
     public void RemoveLinkTarget_OnARealFileOrDirectory_RefusesAndLeavesItUntouched()
     {
+        using TestLayer layer = Begin();
         // scan-resolutions #4: RemoveLinkTarget refuses a path that holds a real entry — proven for BOTH a real file
         // and a real directory — so a real file or directory is never deleted.
         string realFile = Path.Combine(root, "real.txt");
         WriteText(realFile, "keep me");
 
-        Action removeFile = () => fileSystem.RemoveLinkTarget(realFile);
+        Action removeFile = () => FileSystem.RemoveLinkTarget(realFile);
 
         removeFile.Should().Throw<IOException>();
         FileExists(realFile).Should().BeTrue();
@@ -246,7 +249,7 @@ public sealed class PlatformFileSystemSpecTests : IDisposable
         string directoryMarker = Path.Combine(realDirectory, "keep.txt");
         WriteText(directoryMarker, "must survive");
 
-        Action removeDirectory = () => fileSystem.RemoveLinkTarget(realDirectory);
+        Action removeDirectory = () => FileSystem.RemoveLinkTarget(realDirectory);
 
         removeDirectory.Should().Throw<IOException>();
         DirectoryExists(realDirectory).Should().BeTrue();
@@ -256,6 +259,7 @@ public sealed class PlatformFileSystemSpecTests : IDisposable
     [Fact]
     public void IsCaseSensitive_MatchesTheFixtureFilesystemsObservedCaseFolding()
     {
+        using TestLayer layer = Begin();
         // Independently observe the fixture filesystem's real case behavior through the owned reader: create a
         // lowercase-named file, then ask whether its case-flipped spelling resolves to an entry. A hit means the
         // filesystem folded the case (case-insensitive); a miss means the exact case was required (case-sensitive).
@@ -270,7 +274,7 @@ public sealed class PlatformFileSystemSpecTests : IDisposable
         // probe on Linux). Either way its verdict for the fixture directory must equal the case folding the filesystem
         // was just observed to perform in that same directory — a wrong native answer or an inverted return would fail
         // here. Exercises the real IsCaseSensitive and, on macOS, the MacPosixVariant pathconf P/Invoke.
-        fileSystem.IsCaseSensitive(root).Should().Be(observedCaseSensitive);
+        FileSystem.IsCaseSensitive(root).Should().Be(observedCaseSensitive);
     }
 
     [Fact]
@@ -300,32 +304,38 @@ public sealed class PlatformFileSystemSpecTests : IDisposable
             // an interim ordinary suppression, monitored manually until the signed-exception system lands.
             File.SetUnixFileMode(file, initialMode);
 
-            fileSystem.MakeExecutable(file);
+            FileSystem.MakeExecutable(file);
 
-            fileSystem.IsExecutable(file).Should().BeTrue();
+            FileSystem.IsExecutable(file).Should().BeTrue();
             File.GetUnixFileMode(file).Should().Be(initialMode | executeBits);
             ReadText(file).Should().Be("binary");
 
-            fileSystem.MakeNonExecutable(file);
+            FileSystem.MakeNonExecutable(file);
 
-            fileSystem.IsExecutable(file).Should().BeFalse();
+            FileSystem.IsExecutable(file).Should().BeFalse();
             File.GetUnixFileMode(file).Should().Be(initialMode);
         }
         else
         {
             // Windows: there is no executable bit, so the other three throw where NeedsExecutableFlag() is false.
-            FluentActions.Invoking(() => fileSystem.IsExecutable(file)).Should().Throw<PlatformNotSupportedException>();
-            FluentActions.Invoking(() => fileSystem.MakeExecutable(file)).Should().Throw<PlatformNotSupportedException>();
-            FluentActions.Invoking(() => fileSystem.MakeNonExecutable(file)).Should().Throw<PlatformNotSupportedException>();
+            FluentActions.Invoking(() => FileSystem.IsExecutable(file)).Should().Throw<PlatformNotSupportedException>();
+            FluentActions.Invoking(() => FileSystem.MakeExecutable(file)).Should().Throw<PlatformNotSupportedException>();
+            FluentActions.Invoking(() => FileSystem.MakeNonExecutable(file)).Should().Throw<PlatformNotSupportedException>();
         }
     }
 
     /// <inheritdoc/>
     public void Dispose()
     {
+        if (root.Length == 0)
+        {
+            return;
+        }
+
+        using TestLayer cleanup = TestLookup.Begin(Unfaked.Production);
         try
         {
-            services.FileSystem.GetDirectoryWriter().DeleteDirectory(root, recursive: true);
+            ServiceLookup.Get<IDirectoryWriter>().DeleteDirectory(root, recursive: true);
         }
         catch (DirectoryNotFoundException)
         {
@@ -339,7 +349,15 @@ public sealed class PlatformFileSystemSpecTests : IDisposable
     // states that true invariant (NeedsExecutableFlag() is hard-false on Windows), so File.Get/SetUnixFileMode are
     // proven safe here without an OS branch (DN0009) and without suppressing CA1416.
     [UnsupportedOSPlatformGuard("windows")]
-    private bool ExecutableBitsSupported() => fileSystem.NeedsExecutableFlag();
+    private static bool ExecutableBitsSupported() => FileSystem.NeedsExecutableFlag();
+
+    /// <summary>Begins the test's layer over production and makes the test's fresh temporary directory.</summary>
+    private TestLayer Begin()
+    {
+        TestLayer layer = TestLookup.Begin(Unfaked.Production);
+        root = ServiceLookup.Get<IDirectoryWriter>().CreateTempSubdirectory("denice-platform-spec-");
+        return layer;
+    }
 
     private string MakeTargetDirectory(string name)
     {
@@ -348,18 +366,21 @@ public sealed class PlatformFileSystemSpecTests : IDisposable
         return path;
     }
 
-    private void MakeDirectory(string path) => services.FileSystem.GetDirectoryWriter().CreateDirectory(path);
+    private static void MakeDirectory(string path) => ServiceLookup.Get<IDirectoryWriter>().CreateDirectory(path);
 
-    private void WriteText(string path, string contents) =>
-        services.FileSystem.GetFileWriter().WriteAllText(path, contents);
+    private static void WriteText(string path, string contents) =>
+        ServiceLookup.Get<IFileWriter>().WriteAllText(path, contents);
 
-    private string ReadText(string path) => services.FileSystem.GetFileReader().ReadAllText(path);
+    private static string ReadText(string path) => ServiceLookup.Get<IFileReader>().ReadAllText(path);
 
-    private bool FileExists(string path) => services.FileSystem.GetFileReader().Exists(path);
+    private static bool FileExists(string path) => ServiceLookup.Get<IFileReader>().Exists(path);
 
-    private bool DirectoryExists(string path) => services.FileSystem.GetDirectoryReader().DirectoryExists(path);
+    private static bool DirectoryExists(string path) => ServiceLookup.Get<IDirectoryEnumerator>().DirectoryExists(path);
 
     private string[] Entries() =>
-        services.FileSystem.GetDirectoryReader().EnumerateChildren(root)
+        ServiceLookup.Get<IDirectoryEnumerator>().EnumerateChildren(root)
             .Select(child => Path.GetFileName(child.FullPath)).OfType<string>().ToArray();
+
+    /// <summary>Gets the platform file system under test, the real per-OS one the layer falls through to.</summary>
+    private static IPlatformFileSystem FileSystem => ServiceLookup.Get<IPlatformFileSystem>();
 }

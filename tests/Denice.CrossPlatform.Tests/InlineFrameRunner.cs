@@ -8,18 +8,42 @@ namespace Denice.CrossPlatform.Tests;
 /// <summary>
 /// Renders the run's frames on the main thread's own ticks, one 60 Hz slot check per tick, so a run's tests over a
 /// <see cref="PacingClock"/> keep exact frame counts; the frames thread itself is tested in <see cref="FrameThreadTests"/>.
+/// A test fakes the registered <see cref="IFrameRunner"/> with it.
 /// </summary>
 internal sealed class InlineFrameRunner : IFrameRunner
 {
-    private readonly DesktopFrames _frames;
+    private DesktopFrames? _frames;
     private bool _rendering;
 
-    private InlineFrameRunner(DesktopFrames frames) => _frames = frames;
+    /// <inheritdoc />
+    public bool IsOpen => _frames is not null;
+
+    private DesktopFrames Frames => _frames ?? throw new InvalidOperationException("The inline frame runner is not open.");
+
+    /// <inheritdoc />
+    public void Open(DesktopFrames frames)
+    {
+        ArgumentNullException.ThrowIfNull(frames);
+        if (_frames is not null)
+        {
+            throw new InvalidOperationException("The inline frame runner is already open.");
+        }
+
+        _frames = frames;
+        _rendering = false;
+    }
+
+    /// <inheritdoc />
+    public void Close()
+    {
+        _rendering = false;
+        _frames = null;
+    }
 
     /// <inheritdoc />
     public void StartFrames(Func<IVideoEncoder>? encoders)
     {
-        _frames.Start(encoders);
+        Frames.Start(encoders);
         _rendering = true;
     }
 
@@ -33,7 +57,7 @@ internal sealed class InlineFrameRunner : IFrameRunner
     public void Post(Action work) => work();
 
     /// <inheritdoc />
-    public bool TakeRendered() => _rendering && _frames.Render();
+    public bool TakeRendered() => _rendering && Frames.Render();
 
     /// <inheritdoc />
     public void ThrowIfFailed()
@@ -42,11 +66,5 @@ internal sealed class InlineFrameRunner : IFrameRunner
     }
 
     /// <inheritdoc />
-    public void Dispose() => _rendering = false;
-
-    /// <summary>Creates the runner over a run's frames.</summary>
-    /// <param name="frames">The run's frames.</param>
-    /// <param name="clock">The run's clock, unused: the main thread paces the frames.</param>
-    /// <returns>The runner.</returns>
-    internal static IFrameRunner Create(DesktopFrames frames, TimeProvider clock) => new InlineFrameRunner(frames);
+    public void Dispose() => Close();
 }

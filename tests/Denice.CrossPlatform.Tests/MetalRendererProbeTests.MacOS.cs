@@ -1,6 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using Denice.Abstractions.Contracts;
+using Denice.Composition;
 using Denice.CrossPlatform.MacOS.Desktop;
 using Denice.CrossPlatform.MacOS.Hardware.Desktop;
 using Denice.TestHelpers;
@@ -21,8 +22,9 @@ public sealed class MetalRendererProbeTests(ITestOutputHelper output)
     [Trait("Category", "GpuHardware")]
     public void TheModelAndAMac2FamilyMetalDeviceAreReadAndTheCheckPasses()
     {
-        IPlatformSystem system = SystemServicesBuilder.Real().Build().Platform.System;
-        IMetalRendererProbe probe = MetalRendererProbe.Create();
+        using TestLayer layer = TestLookup.Begin(Unfaked.Production);
+        IPlatformSystem system = ServiceLookup.Get<IPlatformSystem>();
+        IMetalRendererProbe probe = ServiceLookup.Get<IMetalRendererProbe>();
 
         string? model = system.GetMachineModel();
         MetalRendererFacts facts = probe.Read();
@@ -32,12 +34,15 @@ public sealed class MetalRendererProbeTests(ITestOutputHelper output)
         facts.HasMetalDevice.Should().BeTrue();
         facts.GpuName.Should().NotBeNullOrWhiteSpace();
         facts.SupportsMac2Family.Should().BeTrue();
-        Action check = new BrowserGraphicsCheck(system, probe).EnsureSupported;
+        Action check = BrowserGraphicsCheck.EnsureSupported;
         check.Should().NotThrow();
     }
 
     // Not hardware: the machine model is a system call every Mac leg answers.
     [Fact]
-    public void ThePlatformReportsTheMachineModel() =>
-        SystemServicesBuilder.Real().Build().Platform.System.GetMachineModel().Should().NotBeNullOrWhiteSpace().And.MatchRegex(@"^[A-Za-z]+\d+,\d+$");
+    public void ThePlatformReportsTheMachineModel()
+    {
+        using TestLayer layer = TestLookup.Begin(Unfaked.Production);
+        ServiceLookup.Get<IPlatformSystem>().GetMachineModel().Should().NotBeNullOrWhiteSpace().And.MatchRegex(@"^[A-Za-z]+\d+,\d+$");
+    }
 }

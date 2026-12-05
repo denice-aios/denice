@@ -13,7 +13,10 @@ using static Denice.CrossPlatform.Tests.MixerHarness;
 
 namespace Denice.CrossPlatform.Tests;
 
-/// <summary>The OS-agnostic mixer core, driven through fake sources and the fake output on every OS.</summary>
+/// <summary>
+/// The OS-agnostic mixer core, driven through fake sources and the fake output on every OS; each test begins a layer
+/// whose registered source mixing is the fake sources' own.
+/// </summary>
 public sealed class MixerCoreTests
 {
     private const int Frames = 256;
@@ -21,6 +24,7 @@ public sealed class MixerCoreTests
     [Fact]
     public void RenderCycle_SumsSourcesAndSpeechAtUnityAndQueuesTheSameBlockForTheSink()
     {
+        using TestLayer layer = Begin(new FakeTimeProvider());
         var core = new MixerCore();
         _ = core.Register(new ConstantSource(0.25f, 0.5f));
         _ = core.Register(new ConstantSource(0.125f, -0.25f));
@@ -43,6 +47,7 @@ public sealed class MixerCoreTests
     [Fact]
     public void RenderCycle_ClearsTheWholeCycleAndMixesAtMostTheCycleLimit()
     {
+        using TestLayer layer = Begin(new FakeTimeProvider());
         var core = new MixerCore();
         _ = core.Register(new ConstantSource(1f, 1f));
         int frames = MixerCore.MaximumCycleFrames + 16;
@@ -57,6 +62,7 @@ public sealed class MixerCoreTests
     [Fact]
     public void RenderCycle_WithNoSourceOrSpeech_QueuesNothing()
     {
+        using TestLayer layer = Begin(new FakeTimeProvider());
         var core = new MixerCore();
         float[] left = new float[Frames];
         float[] right = new float[Frames];
@@ -74,6 +80,7 @@ public sealed class MixerCoreTests
     [Fact]
     public void RenderCycle_RecordsASourceFailureAndKeepsCounting()
     {
+        using TestLayer layer = Begin(new FakeTimeProvider());
         var core = new MixerCore();
         _ = core.Register(new ThrowingSource());
         core.RenderCycle(new float[Frames], new float[Frames], 0);
@@ -89,6 +96,7 @@ public sealed class MixerCoreTests
     [Fact]
     public void RenderCycle_RecordsADocumentedDeviceFailureAsExpectedAtTheRenderSite()
     {
+        using TestLayer layer = Begin(new FakeTimeProvider());
         var core = new MixerCore();
         var device = new AudioDeviceException("the device stopped");
         _ = core.Register(new FailingSource(device));
@@ -105,6 +113,7 @@ public sealed class MixerCoreTests
     [Fact]
     public void RenderCycle_DoesNotSwallowAFatalFailure()
     {
+        using TestLayer layer = Begin(new FakeTimeProvider());
         var core = new MixerCore();
         _ = core.Register(new FailingSource(new InsufficientExecutionStackException()));
 
@@ -117,6 +126,7 @@ public sealed class MixerCoreTests
     [Fact]
     public void Register_TwiceKeepsOneRegistrationAndUnregisterOfAnUnknownSourceReturns()
     {
+        using TestLayer layer = Begin(new FakeTimeProvider());
         var core = new MixerCore();
         var source = new ConstantSource(0.25f, 0.25f);
         MixerClaim first = core.Register(source);
@@ -133,6 +143,7 @@ public sealed class MixerCoreTests
     [Fact]
     public void DrainTo_ReportsTheFirstFailureOnceAndRunsTheMainThreadTick()
     {
+        using TestLayer layer = Begin(new FakeTimeProvider());
         var core = new MixerCore();
         int ticks = 0;
         core.MainThreadTick = () => ticks++;
@@ -151,8 +162,8 @@ public sealed class MixerCoreTests
     {
         // Its pauses end at once on a clock that stands still, so the removal waits exactly as long as the mix call runs.
         InstantWaitClock clock = InstantWaitClock.Create();
+        using TestLayer layer = Begin(clock);
         var core = new MixerCore();
-        core.UseClock(clock);
         using var blocking = new BlockingSource();
         var counted = new CountingSource();
         _ = core.Register(blocking);
@@ -183,6 +194,7 @@ public sealed class MixerCoreTests
     public void FakeOutput_StartsAfterItsFirstCycleAndStops()
     {
         InstantWaitClock clock = InstantWaitClock.Create();
+        using TestLayer layer = Begin(clock);
         var core = new MixerCore();
         _ = core.Register(new ConstantSource(0.5f, 0.5f));
         using var output = new FakeMixerOutput();
@@ -214,9 +226,29 @@ public sealed class MixerCoreTests
         Assert.True(clock.GetElapsedTime(before) >= TimeSpan.FromSeconds(3));
     }
 
-    private sealed class ConstantSource(float leftValue, float rightValue) : IRedirectedSource
+    /// <summary>
+    /// Begins the test's layer: the registered mixing of a redirected source is the test sources' own, and the mixer waits
+    /// on the given clock.
+    /// </summary>
+    private static TestLayer Begin(TimeProvider clock) =>
+        TestLookup.Begin(Unfaked.Fail).Use<IRedirectedSource>(new TestSourceMixing()).Use(clock);
+
+    /// <summary>A redirected stream's state for these tests: it mixes itself, through <see cref="TestSourceMixing"/>.</summary>
+    private abstract class TestSource : MixerSource
     {
-        public void MixInto(Span<float> left, Span<float> right, long hostNanoseconds, long cycle)
+        internal abstract void Mix(Span<float> left, Span<float> right);
+    }
+
+    /// <summary>The registered mixing of a redirected source, for the test sources: each mixes itself.</summary>
+    private sealed class TestSourceMixing : IRedirectedSource
+    {
+        public void MixInto(MixerSource source, Span<float> left, Span<float> right, long hostNanoseconds, long cycle) =>
+            ((TestSource)source).Mix(left, right);
+    }
+
+    private sealed class ConstantSource(float leftValue, float rightValue) : TestSource
+    {
+        internal override void Mix(Span<float> left, Span<float> right)
         {
             for (int frame = 0; frame < left.Length; frame++)
             {
@@ -226,39 +258,39 @@ public sealed class MixerCoreTests
         }
     }
 
-    private sealed class ThrowingSource : IRedirectedSource
+    private sealed class ThrowingSource : TestSource
     {
-        public void MixInto(Span<float> left, Span<float> right, long hostNanoseconds, long cycle) => throw new InvalidOperationException("source failed");
+        internal override void Mix(Span<float> left, Span<float> right) => throw new InvalidOperationException("source failed");
     }
 
-    private sealed class FailingSource(Exception failure) : IRedirectedSource
+    private sealed class FailingSource(Exception failure) : TestSource
     {
-        public void MixInto(Span<float> left, Span<float> right, long hostNanoseconds, long cycle) => throw failure;
+        internal override void Mix(Span<float> left, Span<float> right) => throw failure;
     }
 
-    private sealed class CountingSource : IRedirectedSource
+    private sealed class CountingSource : TestSource
     {
         internal int Calls { get; private set; }
 
-        public void MixInto(Span<float> left, Span<float> right, long hostNanoseconds, long cycle) => Calls++;
+        internal override void Mix(Span<float> left, Span<float> right) => Calls++;
     }
 
-    private sealed class BlockingSource : IRedirectedSource, IDisposable
+    private sealed class BlockingSource : TestSource, IDisposable
     {
         internal ManualResetEventSlim Entered { get; } = new(false);
 
         internal ManualResetEventSlim Release { get; } = new(false);
 
-        public void MixInto(Span<float> left, Span<float> right, long hostNanoseconds, long cycle)
-        {
-            Entered.Set();
-            Release.Wait();
-        }
-
         public void Dispose()
         {
             Entered.Dispose();
             Release.Dispose();
+        }
+
+        internal override void Mix(Span<float> left, Span<float> right)
+        {
+            Entered.Set();
+            Release.Wait();
         }
     }
 }
