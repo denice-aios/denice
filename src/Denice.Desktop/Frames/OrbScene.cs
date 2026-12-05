@@ -37,10 +37,10 @@ internal sealed class OrbScene : IDisposable
     internal const double Margin = 0.5;
 
     /// <summary>
-    /// The window behind everything, on every OS and in every recording: the design's ground, <c>--dn-ground</c> (#080d14)
+    /// The window behind everything, on every OS and in every recording: the design's ground, <c>--dn-ground</c> (#050812)
     /// in components.css, which the page's own shell also draws.
     /// </summary>
-    internal static readonly SKColor Ground = new(0x08, 0x0d, 0x14);
+    internal static readonly SKColor Ground = new(0x05, 0x08, 0x12);
 
     private const int SpriteSize = 8;
     private const int NexusCount = 2400;

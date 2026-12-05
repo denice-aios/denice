@@ -62,7 +62,7 @@
 /* ───────────────────────── 2. Tokens: colour (dark = JARVIS classic) ───────────────────────── */
 .dn-theme, .dn-theme[data-dn-theme="dark"] {
   color-scheme: dark;
-  --dn-ground: #080d14;  --dn-ground-rgb: 8, 13, 20;
+  --dn-ground: #050812;  --dn-ground-rgb: 5, 8, 18;
   --dn-surface: #0e1622;
   --dn-raised: #162234;
   --dn-text: #e4edf7;
