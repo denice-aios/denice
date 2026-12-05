@@ -25,8 +25,15 @@
 # runner user's ~/Library/Logs/DiagnosticReports after the start is copied into <out-dir> as crash-<name>, and the .txt
 # names each one. Denice ended by a signal (exit over 128, such as 133 for SIGTRAP) waits up to
 # DENICE_DIAGNOSTICS_CRASH_WAIT seconds for the report, since ReportCrash writes it after the process has gone.
+# On macOS a start that hangs keeps its stacks while it hangs: at each of DENICE_DIAGNOSTICS_STALL_SAMPLES seconds after the
+# launch at which Denice has printed no "DENICE interface:" line yet, the versioned entry (the loader's child, where .NET
+# and CEF run) is sampled with /usr/bin/sample for 2 s (every thread's native stack) into stall-sample-<s>s.txt, and its
+# managed threads are listed with dotnet-stack (pinned in .config/dotnet-tools.json, restored before the launch; given
+# 10 s) into stall-managed-<s>s.txt. A passing start prints that line about 4 to 8 s after the launch. The files are kept
+# whether the run passes or not, and the .txt names each one.
 # Environment: DENICE_DIAGNOSTICS_TIMEOUT (seconds, default 180), DENICE_DIAGNOSTICS_GRACE (seconds, default 10),
-# DENICE_DIAGNOSTICS_CRASH_WAIT (seconds, default 30), GITHUB_SHA (the commit the .txt names; otherwise git names HEAD,
+# DENICE_DIAGNOSTICS_CRASH_WAIT (seconds, default 30), DENICE_DIAGNOSTICS_STALL_SAMPLES (seconds after the launch, default
+# "12 18"; empty for none), GITHUB_SHA (the commit the .txt names; otherwise git names HEAD,
 # and the step fails when it cannot).
 set -euo pipefail
 
@@ -39,6 +46,7 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 TIMEOUT="${DENICE_DIAGNOSTICS_TIMEOUT:-180}"
 GRACE="${DENICE_DIAGNOSTICS_GRACE:-10}"
 CRASH_WAIT="${DENICE_DIAGNOSTICS_CRASH_WAIT:-30}"
+STALL_SAMPLES="${DENICE_DIAGNOSTICS_STALL_SAMPLES-12 18}"
 COMMIT="${GITHUB_SHA:-}"
 [ -n "$COMMIT" ] || COMMIT="$(git -C "$REPO_ROOT" rev-parse HEAD)"
 
@@ -56,7 +64,7 @@ SCRIPT="$REPO_ROOT/diagnostics/$NAME"
 VIDEO="$OUT/diagnostics-$OS.mp4"
 RESULT="$OUT/diagnostics-$OS.txt"
 LOG="$OUT/diagnostics-$OS.log"
-rm -f "$VIDEO" "$RESULT" "$LOG"
+rm -f "$VIDEO" "$RESULT" "$LOG" "$OUT"/stall-sample-*s.txt "$OUT"/stall-managed-*s.txt
 
 # A throwaway user: Denice's settings and versions never touch the runner's own. On macOS the loader finds versions in
 # ~/Library/Application Support/Denice/versions (pkg-494745156d56 macos-versions); elsewhere beside itself.
@@ -105,6 +113,45 @@ stop_denice() {
   signal_group KILL
 }
 
+# The stall stacks (macOS). dotnet-stack is restored before the launch, so the restore never runs beside Denice; when it
+# cannot be restored, the native stacks are still taken and the reason is written to the run output.
+stall_marks=()
+stall_note=""
+if [ "$OS" = macos ] && [ -n "$STALL_SAMPLES" ]; then
+  read -r -a stall_marks <<< "$STALL_SAMPLES"
+  restore_output="$(cd "$REPO_ROOT" && dotnet tool restore --tool-manifest .config/dotnet-tools.json 2>&1)" \
+    || stall_note="run-diagnostics: dotnet-stack could not be restored, so a stall keeps only native stacks: $restore_output"
+fi
+
+# Samples the versioned entry when the start has no interface line by the next stall mark (see the header).
+next_stall=0
+sample_stall() {
+  [ "$next_stall" -lt "${#stall_marks[@]}" ] || return 0
+  local mark="${stall_marks[$next_stall]}"
+  [ $(( $(date +%s) - started )) -ge "$mark" ] || return 0
+  next_stall=$(( next_stall + 1 ))
+  ! grep -q '^DENICE interface:' "$LOG" || return 0
+  local entry
+  entry="$(pgrep -P "$pid" | head -1 || true)"
+  [ -n "$entry" ] || return 0
+  local stack=""
+  if [ -z "$stall_note" ]; then
+    (cd "$REPO_ROOT" && dotnet tool run dotnet-stack report -p "$entry") > "$OUT/stall-managed-${mark}s.txt" 2>&1 &
+    stack=$!
+  fi
+  /usr/bin/sample "$entry" 2 -mayDie -file "$OUT/stall-sample-${mark}s.txt" > /dev/null 2>&1 \
+    || echo "run-diagnostics: /usr/bin/sample could not sample the entry ($entry) at ${mark} s" >> "$LOG"
+  if [ -n "$stack" ]; then
+    # dotnet-stack keeps waiting on a process that has ended.
+    local waited=0
+    while [ "$waited" -lt 10 ] && kill -0 "$stack" 2> /dev/null; do
+      sleep 1
+      waited=$(( waited + 1 ))
+    done
+    kill "$stack" 2> /dev/null || true
+  fi
+}
+
 # Job control: the background job below is its own process group, whose id is the loader's pid.
 set -m
 started="$(date +%s)"
@@ -112,7 +159,9 @@ killed=""
 HOME="$HOME_DIR" LOCALAPPDATA="$(native "$HOME_DIR")" \
   "$LOADER" gui --record "$(native "$VIDEO")" --diagnostics-script "$(native "$SCRIPT")" < /dev/null > "$LOG" 2>&1 &
 pid=$!
+[ -z "$stall_note" ] || echo "$stall_note" >> "$LOG"
 while kill -0 "$pid" 2> /dev/null; do
+  sample_stall
   if [ $(( $(date +%s) - started )) -ge "$TIMEOUT" ]; then
     killed="Denice did not end within $TIMEOUT seconds; the run stopped Denice and every process it started"
     echo "run-diagnostics: $killed" >> "$LOG"
@@ -184,6 +233,9 @@ fi
   awk '/^(Renderer: |Recording drop )/' "$LOG"
   [ ${#home_files[@]} -eq 0 ] || printf 'home file: %s\n' "${home_files[@]}"
   [ ${#crash_reports[@]} -eq 0 ] || printf 'crash report: %s\n' "${crash_reports[@]}"
+  for stall in "$OUT"/stall-sample-*s.txt "$OUT"/stall-managed-*s.txt; do
+    [ ! -f "$stall" ] || echo "stall stacks: $(basename "$stall")"
+  done
   if [ ${#problems[@]} -eq 0 ]; then
     echo "RESULT: PASS"
   else
