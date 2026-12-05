@@ -1,41 +1,80 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
-using Denice.Abstractions.Contracts;
+using System.Globalization;
+using Denice.Composition;
 using Denice.CrossPlatform.Linux.Desktop;
 using Denice.CrossPlatform.Linux.Hardware.Desktop;
 using Denice.Desktop.Browser;
-using SkiaSharp;
 
 namespace Denice.CrossPlatform.Linux.Browser;
 
 /// <summary>
-/// Copies callback-borrowed DMA-BUF images into an owned Skia GPU surface. It keeps the required extensions, the copy and
-/// the order that completes the borrowed read on every path (drain, abandon on a failed flush, then release the texture
-/// and image) and reaches EGL, GLES and Skia's GPU context only through <see cref="IEglGraphics"/>.
+/// The Linux desktop's import side (frame-ownership design, approved by Tim on 2026-12-05): a second EGL context in the
+/// window context's share group, current on the desktop's main thread for as long as the window is open (with no surface
+/// where the display has EGL_KHR_surfaceless_context, otherwise on a 1x1 pbuffer), with a Skia context of its own. It makes
+/// and frees the layers' pictures, and copies each callback-borrowed DMA-BUF image into one with a Skia draw, then waits
+/// for that copy's GL fence only: the window's context, current on the frames thread, is never touched. It keeps the
+/// required extensions, the surface choice, the copy's completion on every path and the teardown order, and reaches EGL,
+/// GLES and Skia only through <see cref="IEglGraphics"/>.
 /// </summary>
 internal sealed class LinuxSharedFrame : IDisposable
 {
-    private readonly LinuxGpuContext _graphics;
-    private SKSurface? _surface;
+    /// <summary>The EGL extension that lets the import context be current with no surface.</summary>
+    internal const string SurfacelessExtension = "EGL_KHR_surfaceless_context";
 
-    private LinuxSharedFrame(LinuxGpuContext graphics)
+    private EglImportState? _import;
+
+    private LinuxSharedFrame(bool surfaceless)
     {
-        _graphics = graphics;
+        IsSurfaceless = surfaceless;
     }
 
-    /// <summary>Gets the owned image from the most recent successful copy.</summary>
-    internal SKSurface Surface => _surface ?? throw new InvalidOperationException("No Linux browser frame has arrived.");
+    /// <summary>Gets a value indicating whether the import context is current with no surface, rather than on a 1x1 pbuffer.</summary>
+    internal bool IsSurfaceless { get; }
 
-    /// <inheritdoc />
+    /// <summary>Gets a value indicating whether releasing the import context reported an error.</summary>
+    internal bool CleanupFailed { get; private set; }
+
+    private EglImportState Import => _import ?? throw new ObjectDisposedException(nameof(LinuxSharedFrame));
+
+    /// <summary>
+    /// Releases the import side on the main thread, after its pictures were deleted: its Skia context, the context from
+    /// this thread, its pbuffer and the context. A failed step is a cleanup failure; disposing again does nothing.
+    /// </summary>
     public void Dispose()
     {
-        _surface?.Dispose();
-        _surface = null;
+        if (_import is not { } import)
+        {
+            return;
+        }
+
+        IEglGraphics egl = ServiceLookup.Get<IEglGraphics>();
+        egl.ReleaseImportSkia(import);
+        if (import.Context != 0)
+        {
+            CleanupFailed |= !egl.ReleaseCurrent();
+        }
+
+        if (import.Surface != 0)
+        {
+            CleanupFailed |= !egl.DestroyImportPbuffer(import);
+        }
+
+        if (import.Context != 0)
+        {
+            CleanupFailed |= !egl.DestroyImportContext(import);
+        }
+
+        _import = null;
     }
 
-    /// <summary>Creates the importer after requiring the EGL and GLES image extensions it uses.</summary>
-    /// <param name="graphics">The borrowed graphics owner, which must outlive this importer.</param>
-    /// <returns>The importer.</returns>
+    /// <summary>
+    /// Opens the import side on the calling thread, the main thread, after requiring the EGL and GLES image extensions it
+    /// uses: the window context, current here since the window opened, is released for the frames thread, and the import
+    /// context is made current here in its place.
+    /// </summary>
+    /// <param name="graphics">The window's GPU context, current on the calling thread.</param>
+    /// <returns>The import side.</returns>
     internal static LinuxSharedFrame Create(LinuxGpuContext graphics)
     {
         ArgumentNullException.ThrowIfNull(graphics);
@@ -44,19 +83,58 @@ internal sealed class LinuxSharedFrame : IDisposable
         graphics.RequireExtension("EGL_EXT_image_dma_buf_import");
         graphics.RequireExtension("EGL_EXT_image_dma_buf_import_modifiers");
         graphics.Egl.BindImageImport();
-        return new LinuxSharedFrame(graphics);
+        graphics.ReleaseCurrent();
+        var importer = new LinuxSharedFrame(LinuxGpuContext.HasExtension(graphics.Extensions, SurfacelessExtension));
+        try
+        {
+            importer.Open();
+        }
+        catch
+        {
+            importer.Dispose();
+            throw;
+        }
+
+        return importer;
     }
 
-    /// <summary>Copies every plane and finishes the GPU source read before returning.</summary>
+    /// <summary>Deletes a picture <see cref="CreatePicture"/> made, on the import context.</summary>
+    /// <param name="picture">The picture.</param>
+    internal static void DeletePicture(GpuTexture picture) => ServiceLookup.Get<IEglGraphics>().DeleteOwnedTexture(picture);
+
+    /// <summary>Makes a picture on the import context: an RGBA8 texture in the share group, wrapped for the import side's Skia.</summary>
+    /// <param name="width">The pixel width.</param>
+    /// <param name="height">The pixel height.</param>
+    /// <returns>The picture, deleted with <see cref="DeletePicture"/> on this thread.</returns>
+    internal GpuTexture CreatePicture(int width, int height)
+    {
+        IEglGraphics egl = ServiceLookup.Get<IEglGraphics>();
+        GpuTexture picture = egl.CreateTexture(width, height);
+        uint error = egl.GlError();
+        if (picture.Name == 0 || error != 0 || !egl.WrapImportTexture(Import, picture))
+        {
+            egl.DeleteOwnedTexture(picture);
+            throw new BrowserFrameException(string.Create(CultureInfo.InvariantCulture, $"The import context could not make a {width}x{height} picture; GL error 0x{error:X4}."));
+        }
+
+        return picture;
+    }
+
+    /// <summary>
+    /// Copies a borrowed DMA-BUF image into a picture and waits for that copy's fence only, at most the browser's GPU copy
+    /// timeout; when the fence did not pass, the import context's work is finished before the failure is reported, so the
+    /// borrowed buffer is never read after the callback returns.
+    /// </summary>
     /// <param name="buffer">The borrowed native pixmap.</param>
     /// <param name="format">The CEF color format.</param>
-    /// <param name="width">The coded width.</param>
-    /// <param name="height">The coded height.</param>
-    internal void Copy(scoped in BrowserGpuBuffer buffer, int format, int width, int height)
+    /// <param name="picture">The picture, at the frame's size.</param>
+    /// <param name="timeout">How long the copy may stay pending (setting browser.gpuCopyTimeoutSeconds).</param>
+    /// <exception cref="BrowserFrameException">EGL rejected the image, GLES could not sample it, or the copy did not complete.</exception>
+    internal void Copy(scoped in BrowserGpuBuffer buffer, int format, GpuTexture picture, TimeSpan timeout)
     {
-        int[] attributes = LinuxDmaBufAttributes.Create(in buffer, format, width, height);
-        _graphics.MakeCurrent();
-        IEglGraphics egl = _graphics.Egl;
+        ArgumentNullException.ThrowIfNull(picture);
+        int[] attributes = LinuxDmaBufAttributes.Create(in buffer, format, picture.Width, picture.Height);
+        IEglGraphics egl = ServiceLookup.Get<IEglGraphics>();
         nint image = egl.CreateDmaBufImage(attributes);
         if (image == 0)
         {
@@ -64,7 +142,6 @@ internal sealed class LinuxSharedFrame : IDisposable
         }
 
         uint texture = 0;
-        bool submitted = false;
         try
         {
             texture = egl.TextureFromImage(image);
@@ -73,74 +150,52 @@ internal sealed class LinuxSharedFrame : IDisposable
                 throw new BrowserFrameException("GLES cannot sample this DMA-BUF as a two-dimensional texture.");
             }
 
-            egl.ResetSkia();
-            using SKImage source = egl.WrapTexture(texture, width, height)
-                ?? throw new BrowserFrameException("Skia could not wrap the imported DMA-BUF texture.");
-            EnsureSurface(egl, width, height);
-            Surface.Canvas.Clear(SKColors.Transparent);
-            submitted = true;
-            Surface.Canvas.DrawImage(source, 0, 0, new SKSamplingOptions(SKFilterMode.Nearest));
-            Surface.Flush();
-            egl.FlushSkiaAndWait();
+            GlSyncWait copied = egl.CopyToTexture(Import, texture, picture, checked((ulong)timeout.Ticks * 100));
+            if (copied is not (GlSyncWait.AlreadySignaled or GlSyncWait.ConditionSatisfied))
+            {
+                // The borrowed buffer may be reused once the callback returns: the copy's read completes first.
+                egl.Finish();
+                throw new BrowserFrameException(string.Create(CultureInfo.InvariantCulture, $"The DMA-BUF copy into the picture did not complete within {timeout.TotalSeconds:0.###} s (browser.gpuCopyTimeoutSeconds): {copied}."));
+            }
         }
         finally
         {
-            // Even an exception after draw must complete the borrowed source read.
-            // Finish is a synchronization boundary, not a CPU pixel readback.
-            try
+            if (texture != 0)
             {
-                if (submitted)
-                {
-                    DrainBorrowedRead(egl);
-                }
+                egl.DeleteTexture(texture);
             }
-            finally
-            {
-                if (texture != 0)
-                {
-                    egl.DeleteTexture(texture);
-                }
 
-                _ = egl.DestroyImage(image);
-                if (!egl.IsSkiaAbandoned)
-                {
-                    egl.ResetSkia();
-                }
-            }
+            _ = egl.DestroyImage(image);
         }
     }
 
-    private static void DrainBorrowedRead(IEglGraphics egl)
+    private static void Require(bool success, string operation)
     {
-        try
+        if (!success)
         {
-            // Skia can retain DrawImage until flush. glFinish alone does not
-            // submit that deferred work, including on the exceptional path.
-            egl.FlushSkiaAndWait();
-        }
-        catch
-        {
-            // Discard any remaining deferred references after a failed flush.
-            // This context is no longer usable by the desktop after this error.
-            egl.AbandonSkia();
-            throw;
-        }
-        finally
-        {
-            egl.Finish();
+            throw new InvalidOperationException(string.Create(CultureInfo.InvariantCulture, $"EGL could not {operation}; error 0x{ServiceLookup.Get<IEglGraphics>().LastError:X4}."));
         }
     }
 
-    private void EnsureSurface(IEglGraphics egl, int width, int height)
+    private void Open()
     {
-        if (_surface is not null && _surface.Canvas.DeviceClipBounds.Width == width && _surface.Canvas.DeviceClipBounds.Height == height)
+        IEglGraphics egl = ServiceLookup.Get<IEglGraphics>();
+        _import = egl.CreateImportContext();
+        Require(_import.Context != 0, "create the import context in the window context's share group");
+        if (!IsSurfaceless)
         {
-            return;
+            Require(egl.CreateImportPbuffer(_import), "create the import context's 1x1 pbuffer");
         }
 
-        SKSurface replacement = egl.CreateSurface(width, height)
-            ?? throw new InvalidOperationException("Skia could not allocate the owned Linux browser frame.");
-        _surface?.Dispose();
-        _surface = replacement;
+        Require(egl.MakeImportCurrent(_import), "make the import context current on the main thread");
+        switch (egl.CreateImportSkia(_import))
+        {
+            case SkiaCreation.IncompleteInterface:
+                throw new InvalidOperationException("The GLES interface is incomplete for the import side's Skia.");
+            case SkiaCreation.NoContext:
+                throw new InvalidOperationException("Skia could not create the import side's GPU context.");
+            default:
+                break;
+        }
     }
 }

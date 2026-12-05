@@ -8,6 +8,7 @@ using Denice.Composition;
 using Denice.CrossPlatform.Failures;
 using Denice.CrossPlatform.Linux.Browser;
 using Denice.CrossPlatform.Linux.Desktop;
+using Denice.CrossPlatform.Linux.Hardware.Desktop;
 using Denice.CrossPlatform.Linux.Recording;
 using Denice.Desktop;
 using Denice.Desktop.Audio;
@@ -170,10 +171,12 @@ public sealed partial class DesktopGpuTests
         RecordingPipeline pipeline = RecordingPipeline.Create();
         _ = pipeline.Start(() => StartedAt256(encoder, path), _ => { }, framesPerSecond: 50);
 
-        // One presented frame at the recording size makes the window's presentation texture, the recorded frame, and the
-        // pattern is drawn straight into it
+        // This thread is the frames thread: the window's context is current on it from here. One presented frame at the
+        // recording size makes the window's presentation texture, and the pattern is drawn straight into it; each capture
+        // draws it into the recording texture, which CUDA copies on its stream without a GL finish.
+        window.BeginDrawing();
         FakeEglGraphics.Present(window, 0, new SKSizeI(256, 256));
-        LinuxOwnedTexture texture = window.RecordedTexture();
+        LinuxOwnedTexture texture = window.Presented;
         long started = clock.GetTimestamp();
         for (int frame = 0; frame < 60; frame++)
         {
@@ -192,14 +195,13 @@ public sealed partial class DesktopGpuTests
 
         pipeline.StopIntake();
         pipeline.Finish();
+        window.EndDrawing();
         _output.WriteLine("Hardware H.264 encoder: " + pipeline.EncoderName);
         _output.WriteLine($"Captured {pipeline.AcceptedFrames} of 60 GPU frames and encoded {pipeline.EncodedFrames}, dropped {pipeline.DroppedFrames}: PTS 2.00 through 2.58 seconds, then 3.00 through 3.58 seconds, the gap between held copies of frame 29; duration 0.02 seconds each. Quadrants switch at frame 30. The AAC track is silence from 0 to 3.60 seconds. MP4 decode must verify the retained artifact separately.");
         RecordingAssert.NoError(pipeline.RecordingError);
         Assert.Equal(80, pipeline.EncodedFrames);
         Assert.InRange(pipeline.AcceptedFrames, 31, 60);
         Assert.False(string.IsNullOrEmpty(pipeline.EncoderName));
-
-        Assert.False(texture.IsRetained);
         Assert.NotEmpty(ServiceLookup.Get<IFileReader>().ReadAllBytes(path));
     }
 
@@ -325,12 +327,14 @@ public sealed partial class DesktopGpuTests
     private static void AssertCefImport(TestLayer t, string output)
     {
         // Real CEF offscreen with shared textures: every accelerated frame goes through the published LinuxSharedFrame
-        // import (DMA-BUF to EGLImage to an owned GLES texture), and the imported pixels are read back and checked.
+        // import (DMA-BUF to EGLImage, copied into a picture on the import context, which waits for that copy's fence only),
+        // and the picture's pixels are read back on the import context and checked.
         const string html = "<html><body style='margin:0;background:#000'><button onclick=\"this.style.background='lime'\" style='border:0;background:red;width:150px;height:80px'>Click</button></body></html>";
 
         // No page audio is involved: the browser mixer plays a device-free output and no redirection is installed.
         using var graphics = LinuxGpuContext.Create(OrbScene.Width, OrbScene.Height, new CallbackFailures());
-        using var importer = LinuxSharedFrame.Create(graphics);
+        var importer = LinuxSharedFrame.Create(graphics);
+        ServiceLookup.Get<IConsole>().WriteLine(importer.IsSurfaceless ? "Import context: surfaceless." : "Import context: on a 1x1 pbuffer.");
         var stats = new ImportStats();
         using var speakers = new FakeMixerOutput();
         t.Use<IBrowserAudioRedirection>(new FakeAudioRedirection([]));
@@ -341,21 +345,29 @@ public sealed partial class DesktopGpuTests
         {
             browser.Start(new Uri("data:text/html," + Uri.EscapeDataString(html)), OrbScene.Width, OrbScene.Height, Path.Combine(output, "cef-import-cache"), 0);
             FixtureChildProcess.Stage("browser started");
-            WaitForImportedColor(graphics, browser, importer, stats, red: true, Path.Combine(output, "cef-import-red.png"));
+            WaitForImportedColor(graphics, browser, stats, red: true, Path.Combine(output, "cef-import-red.png"));
             FixtureChildProcess.Stage("red button imported");
             Assert.True(browser.IsReady);
             browser.MouseMove(40, 40, false);
             browser.MouseClick(40, 40, 0, false, 1);
             browser.MouseClick(40, 40, 0, true, 1);
-            WaitForImportedColor(graphics, browser, importer, stats, red: false, Path.Combine(output, "cef-import-green.png"));
+            WaitForImportedColor(graphics, browser, stats, red: false, Path.Combine(output, "cef-import-green.png"));
             ServiceLookup.Get<IConsole>().WriteLine($"CEF DMA-BUF frames imported through LinuxSharedFrame: {stats.Imports}; last coded size {stats.LastWidth}x{stats.LastHeight}, CEF format {stats.LastFormat}, planes {stats.LastPlanes}, modifier 0x{stats.LastModifier:x}.");
             ServiceLookup.Get<IConsole>().WriteLine("Imported pixels read back: the page's red button, then green after a click. Displayed scanout, audio and encoding of browser frames were not tested.");
         }
         finally
         {
             CloseBrowser(graphics, browser);
+            if (stats.Picture is { } picture)
+            {
+                LinuxSharedFrame.DeletePicture(picture);
+            }
+
+            importer.Dispose();
+            graphics.BindForRelease();
         }
 
+        Assert.False(importer.CleanupFailed);
         Assert.Null(stats.Failure);
     }
 
@@ -592,7 +604,7 @@ public sealed partial class DesktopGpuTests
         browser.Shutdown();
     }
 
-    private static void WaitForImportedColor(LinuxGpuContext graphics, IPlatformBrowser browser, LinuxSharedFrame importer, ImportStats stats, bool red, string evidence)
+    private static void WaitForImportedColor(LinuxGpuContext graphics, IPlatformBrowser browser, ImportStats stats, bool red, string evidence)
     {
         long start = ServiceLookup.Get<TimeProvider>().GetTimestamp();
         int bestMatches = 0;
@@ -611,7 +623,7 @@ public sealed partial class DesktopGpuTests
                 if (stats.Imports > 0)
                 {
                     last?.Dispose();
-                    last = ReadImported(graphics, importer);
+                    last = ReadImported(stats.Picture!);
                     int matches = CountColor(last, red);
                     bestMatches = Math.Max(bestMatches, matches);
                     if (matches > 500)
@@ -638,11 +650,11 @@ public sealed partial class DesktopGpuTests
         }
     }
 
-    private static SKBitmap ReadImported(LinuxGpuContext graphics, LinuxSharedFrame importer)
+    // On the import context, current on this thread: the copy's fence passed before the import returned.
+    private static SKBitmap ReadImported(GpuTexture picture)
     {
-        SKSurface surface = importer.Surface;
+        SKSurface surface = picture.Surface!;
         SKRectI bounds = surface.Canvas.DeviceClipBounds;
-        graphics.Egl.FlushSkiaAndWait();
         var bitmap = new SKBitmap(new SKImageInfo(bounds.Width, bounds.Height, SKColorType.Rgba8888, SKAlphaType.Premul));
         if (!surface.ReadPixels(bitmap.Info, bitmap.GetPixels(), bitmap.RowBytes, 0, 0))
         {
@@ -725,6 +737,8 @@ public sealed partial class DesktopGpuTests
 
         internal ulong LastModifier { get; set; }
 
+        internal GpuTexture? Picture { get; set; }
+
         internal Exception? Failure { get; set; }
     }
 
@@ -763,7 +777,18 @@ public sealed partial class DesktopGpuTests
 
             try
             {
-                _importer.Copy(in buffer, format, width, height);
+                if (_stats.Picture is not { } picture || picture.Width != width || picture.Height != height)
+                {
+                    GpuTexture made = _importer.CreatePicture(width, height);
+                    if (_stats.Picture is { } replaced)
+                    {
+                        LinuxSharedFrame.DeletePicture(replaced);
+                    }
+
+                    _stats.Picture = picture = made;
+                }
+
+                _importer.Copy(in buffer, format, picture, TimeSpan.FromSeconds(10));
                 if (first)
                 {
                     FixtureChildProcess.Stage("first frame imported");

@@ -80,7 +80,7 @@ public sealed class LinuxCudaContextTests
     }
 
     [Fact]
-    public void ACopyOwnsOneDeviceFrameAndReleasesTheTextureAndTheContextStack()
+    public void ACopyIsQueuedOnTheStreamWithoutWaitingAndOwnsOneDeviceFrame()
     {
         using TestLayer t = _egl.Begin();
         using LinuxGpuContext graphics = FakeEglGraphics.Open();
@@ -91,12 +91,15 @@ public sealed class LinuxCudaContextTests
 
         LinuxCudaContext.DeviceFrame frame = cuda.CopyTexture(texture);
 
-        _driver.Calls.Should().Equal("Push", "RegisterImage", "Map", "MappedArray", "Allocate", "CopyArrayToDevice", "Synchronize", "Unmap", "Unregister", "Pop");
+        _driver.Calls.Should().Equal("Push", "RegisterImage", "Map", "MappedArray", "Allocate", "CopyArrayToDeviceAsync", "Unmap", "CreateEvent", "RecordEvent", "Pop");
         cuda.OutstandingFrames.Should().Be(1);
         (frame.Width, frame.Height, frame.Context).Should().Be((16, 8, FakeCudaDriver.ContextObject));
         _driver.Live.Should().Equal(frame.Pointer);
-        texture.IsRetained.Should().BeFalse("the texture lease ends once the copy completed");
         _driver.StackDepth.Should().Be(0);
+        _driver.Calls.Clear();
+        cuda.IsCopied(frame).Should().BeTrue();
+        _driver.Calls.Should().Equal("Push", "QueryEvent", "Pop");
+        frame.CopyEvent.Should().Be(0, "a finished copy's event returns to the pool");
 
         frame.Dispose();
         cuda.OutstandingFrames.Should().Be(0);
@@ -105,20 +108,21 @@ public sealed class LinuxCudaContextTests
     }
 
     [Fact]
-    public void AFailedCopyCleansUpItsTransferAndTheNextFrameCopies()
+    public void AFailedCopyUnmapsWaitsForTheStreamFreesItsAllocationAndTheNextFrameCopies()
     {
         using TestLayer t = _egl.Begin();
         using LinuxGpuContext graphics = FakeEglGraphics.Open();
         t.Use<ICudaDriver>(_driver);
         using var texture = LinuxOwnedTexture.Create(graphics, 16, 8);
         using LinuxCudaContext cuda = LinuxCudaContext.Create(graphics);
-        _driver.Statuses["CopyArrayToDevice"] = 1;
+        _driver.Statuses["CopyArrayToDeviceAsync"] = 1;
+        _driver.Calls.Clear();
 
         Action copy = () => cuda.CopyTexture(texture);
 
-        copy.Should().Throw<InvalidOperationException>().WithMessage("CUDA could not copy the texture into CUDA storage; driver status 1.");
+        copy.Should().Throw<InvalidOperationException>().WithMessage("CUDA could not queue the texture copy into CUDA storage; driver status 1.");
         _driver.Live.Should().BeEmpty("the incomplete allocation is freed");
-        texture.IsRetained.Should().BeFalse();
+        _driver.Calls.Should().ContainInOrder("Unmap", "Synchronize", "Free");
         cuda.OutstandingFrames.Should().Be(0);
         _driver.Statuses.Clear();
         using LinuxCudaContext.DeviceFrame next = cuda.CopyTexture(texture);
@@ -126,7 +130,7 @@ public sealed class LinuxCudaContextTests
     }
 
     [Fact]
-    public void ATransferWhoseCleanupFailsStaysPendingAndBlocksFurtherFrames()
+    public void ACopyWhoseUnmapFailsBlocksFurtherFramesUntilTeardown()
     {
         using TestLayer t = _egl.Begin();
         using LinuxGpuContext graphics = FakeEglGraphics.Open();
@@ -138,15 +142,50 @@ public sealed class LinuxCudaContextTests
 
         Action copy = () => cuda.CopyTexture(texture);
 
-        copy.Should().Throw<InvalidOperationException>().WithMessage("CUDA could not unmap the composition texture; driver status 3.");
-        texture.IsRetained.Should().BeTrue("a transfer that could not unmap keeps its texture");
+        copy.Should().Throw<InvalidOperationException>().WithMessage("CUDA could not allocate device-only recording storage; driver status 2.", "the copy's own failure is reported, not its cleanup's");
         _driver.Statuses.Clear();
         Action next = () => cuda.CopyTexture(texture);
         next.Should().Throw<InvalidOperationException>().WithMessage("A prior CUDA transfer requires cleanup before another frame.");
 
         cuda.Dispose();
-        texture.IsRetained.Should().BeFalse("teardown drains the pending transfer");
         _driver.ContextsReleased.Should().Be(1);
+    }
+
+    [Fact]
+    public void ACopyStillRunningIsNotCopiedAndAFailedCopyEventIsAFailure()
+    {
+        using TestLayer t = _egl.Begin();
+        using LinuxGpuContext graphics = FakeEglGraphics.Open();
+        t.Use<ICudaDriver>(_driver);
+        using var texture = LinuxOwnedTexture.Create(graphics, 16, 8);
+        using LinuxCudaContext cuda = LinuxCudaContext.Create(graphics);
+        using LinuxCudaContext.DeviceFrame frame = cuda.CopyTexture(texture);
+        _driver.Statuses["QueryEvent"] = LinuxCudaContext.NotReady;
+
+        cuda.IsCopied(frame).Should().BeFalse();
+        frame.CopyEvent.Should().NotBe(0);
+        _driver.Statuses["QueryEvent"] = 700;
+        Action failed = () => cuda.IsCopied(frame);
+
+        failed.Should().Throw<InvalidOperationException>().WithMessage("CUDA could not complete the texture copy; driver status 700.");
+        _driver.StackDepth.Should().Be(0);
+    }
+
+    [Fact]
+    public void TeardownUnregistersTheTextureAndDestroysTheEventsAndTheStream()
+    {
+        using TestLayer t = _egl.Begin();
+        using LinuxGpuContext graphics = FakeEglGraphics.Open();
+        t.Use<ICudaDriver>(_driver);
+        using var texture = LinuxOwnedTexture.Create(graphics, 16, 8);
+        LinuxCudaContext cuda = LinuxCudaContext.Create(graphics);
+        _driver.Calls.Should().EndWith(["NewContext", "Push", "CreateStream", "Pop"]);
+        cuda.CopyTexture(texture).Dispose();
+        _driver.Calls.Clear();
+
+        cuda.Dispose();
+
+        _driver.Calls.Should().Equal("Push", "Unregister", "DestroyEvent", "DestroyStream", "Pop", "Release");
     }
 
     [Fact]

@@ -9,8 +9,8 @@ using Xunit;
 namespace Denice.CrossPlatform.Tests;
 
 /// <summary>
-/// The compositor texture's own logic against a GPU with no hardware: allocation checks, the consumer lease reference
-/// count, and its guards (a retained texture is neither rendered again nor deleted). Not hardware tests. Each test runs
+/// The compositor texture's own logic against a GPU with no hardware: allocation checks, and deletion after the GPU work
+/// on it completes. Not hardware tests. Each test runs
 /// on its own layer (<see cref="FakeEglGraphics.Begin"/>).
 /// </summary>
 public sealed class LinuxOwnedTextureTests
@@ -92,83 +92,33 @@ public sealed class LinuxOwnedTextureTests
     }
 
     [Fact]
-    public void RetainingCompletesProducerWorkAndARetainedTextureIsNeitherRenderedNorDeleted()
+    public void DisposingCompletesTheGpuWorkThenDeletesTheTextureOnce()
     {
         using TestLayer t = _egl.Begin();
         using LinuxGpuContext graphics = FakeEglGraphics.Open();
-        _egl.Calls.Clear();
         var texture = LinuxOwnedTexture.Create(graphics, 32, 16);
+        _ = texture.Surface;
         _egl.Calls.Clear();
 
-        IDisposable lease = texture.Retain();
-
-        _egl.Calls.Should().Equal("MakeCurrent", "FlushSkiaAndWait", "Finish", "GlError");
-        texture.IsRetained.Should().BeTrue();
-        Action render = () => _ = texture.Surface;
-        render.Should().Throw<InvalidOperationException>().WithMessage("A retained compositor texture cannot be rendered again.");
-        Action delete = texture.Dispose;
-        delete.Should().Throw<InvalidOperationException>().WithMessage("GPU consumers must release the compositor texture before disposal.");
-        _egl.Deleted.Should().BeEmpty("the texture was not deleted");
-        _egl.Textures.Single().Name.Should().NotBe(0, "the texture was not deleted");
-
-        lease.Dispose();
-        texture.IsRetained.Should().BeFalse();
-        _ = texture.Surface;
         texture.Dispose();
+        texture.Dispose();
+
+        _egl.Calls.Should().Equal("FlushSkiaAndWait", "Finish", "DeleteOwnedTexture", "ResetSkia");
         _egl.Deleted.Should().ContainSingle("the texture was deleted once, through the GPU service").Which.Should().BeSameAs(_egl.Textures.Single());
         _egl.Textures.Single().Name.Should().Be(0, "the texture was deleted");
         texture.Texture.Should().Be(0);
     }
 
     [Fact]
-    public void EachLeaseCountsOnceHoweverOftenItIsReleased()
+    public void ADisposedTextureCannotBeRendered()
     {
         using TestLayer t = _egl.Begin();
         using LinuxGpuContext graphics = FakeEglGraphics.Open();
-        _egl.Calls.Clear();
-        using var texture = LinuxOwnedTexture.Create(graphics, 32, 16);
-        IDisposable first = texture.Retain();
-        IDisposable second = texture.Retain();
-
-        first.Dispose();
-        first.Dispose();
-
-        texture.IsRetained.Should().BeTrue("the second lease still holds the texture");
-        second.Dispose();
-        texture.IsRetained.Should().BeFalse();
-    }
-
-    [Fact]
-    public void AGlesErrorBeforeRetainingFailsWithoutALease()
-    {
-        using TestLayer t = _egl.Begin();
-        using LinuxGpuContext graphics = FakeEglGraphics.Open();
-        _egl.Calls.Clear();
-        using var texture = LinuxOwnedTexture.Create(graphics, 32, 16);
-        _egl.QueueGlErrors(0x0502);
-
-        Action retain = () => texture.Retain();
-
-        retain.Should().Throw<InvalidOperationException>().WithMessage("GLES could not complete the composition texture before recording.");
-        texture.IsRetained.Should().BeFalse();
-    }
-
-    [Fact]
-    public void ADisposedTextureCannotBeRetainedOrRendered()
-    {
-        using TestLayer t = _egl.Begin();
-        using LinuxGpuContext graphics = FakeEglGraphics.Open();
-        _egl.Calls.Clear();
         var texture = LinuxOwnedTexture.Create(graphics, 32, 16);
         texture.Dispose();
-        texture.Dispose();
 
-        Action retain = () => texture.Retain();
         Action render = () => _ = texture.Surface;
 
-        retain.Should().Throw<ObjectDisposedException>();
         render.Should().Throw<ObjectDisposedException>();
-        _egl.Calls.Count(call => string.Equals(call, "DeleteOwnedTexture", StringComparison.Ordinal)).Should().Be(1);
-        _egl.Deleted.Should().ContainSingle().Which.Should().BeSameAs(_egl.Textures.Single());
     }
 }

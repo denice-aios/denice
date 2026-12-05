@@ -9,35 +9,40 @@ using Denice.CrossPlatform.Linux.Hardware.Recording;
 namespace Denice.CrossPlatform.Linux.Recording;
 
 /// <summary>
-/// Copies compositor textures into device-only CUDA storage on the matching GPU. It keeps the decisions — device matching,
-/// the CUDA context stack, transfer bookkeeping and cleanup, device-frame ownership and the teardown guards — and reaches
-/// CUDA only through <see cref="ICudaDriver"/>, so that logic runs against a fake on any machine.
+/// Copies compositor textures into device-only CUDA storage on the matching GPU, without waiting: each copy maps the
+/// registered texture, copies it asynchronously and unmaps it on the context's own CUDA stream, which orders it after the
+/// GL work issued before it and the GL work issued after it behind it, and records a CUDA event that says when it is done
+/// (frame-ownership design, approved by Tim on 2026-12-05). It keeps the decisions — device matching, the CUDA context
+/// stack, the texture registration, the event pool, device-frame ownership and the teardown guards — and reaches CUDA only
+/// through <see cref="ICudaDriver"/>, so that logic runs against a fake on any machine.
 /// </summary>
 [SuppressMessage("Design", "CA2216", Justification = "The recorder drains frames and disposes the context explicitly before graphics shutdown.")]
-[SuppressMessage("Usage", "CA2213", Justification = "The recorder borrows the desktop graphics owner, which outlives the recording context.")]
 internal sealed class LinuxCudaContext : IDisposable
 {
-    /// <summary>The default CUDA stream, on which today's transfer maps, copies and unmaps synchronously.</summary>
-    private const nint DefaultStream = 0;
+    /// <summary>CUDA_ERROR_NOT_READY: an event's work is still running.</summary>
+    internal const int NotReady = 600;
 
-    private readonly LinuxGpuContext _graphics;
     private readonly System.Threading.Lock _gate = new();
-    private readonly List<Transfer> _pending = [];
     private readonly HashSet<DeviceFrame> _frames = [];
+    private readonly List<nint> _events = [];
+    private readonly Stack<nint> _freeEvents = new();
     private nint _context;
+    private nint _stream;
+    private uint _registeredTexture;
+    private nint _resource;
     private bool _contextStackFailed;
+    private bool _copyFailed;
     private Exception? _releaseFailure;
 
-    private LinuxCudaContext(LinuxGpuContext graphics, nint context)
+    private LinuxCudaContext(nint context)
     {
-        _graphics = graphics;
         _context = context;
     }
 
     /// <summary>Gets the CUDA context handle, while the context is open.</summary>
     internal nint Context => _context != 0 ? _context : throw new ObjectDisposedException(nameof(LinuxCudaContext));
 
-    /// <summary>Gets the number of retained device allocations.</summary>
+    /// <summary>Gets the number of retained device allocations, copies still running included.</summary>
     internal int OutstandingFrames
     {
         get
@@ -78,6 +83,10 @@ internal sealed class LinuxCudaContext : IDisposable
     }
 
     /// <inheritdoc />
+    /// <remarks>
+    /// No GL context is made current: the encoder may close on a finalization worker while the frames thread keeps the
+    /// window's context, and unregistering, freeing and destroying need only the CUDA context.
+    /// </remarks>
     [SuppressMessage("Design", "S3877", Justification = "Outstanding native references must prevent context teardown.")]
     public void Dispose()
     {
@@ -93,16 +102,29 @@ internal sealed class LinuxCudaContext : IDisposable
                 throw new InvalidOperationException("CUDA context teardown requires released frames and a valid context stack.");
             }
 
-            _graphics.MakeCurrent();
             Push();
             try
             {
-                foreach (Transfer transfer in _pending)
+                ICudaDriver driver = ServiceLookup.Get<ICudaDriver>();
+                if (_resource != 0)
                 {
-                    transfer.Dispose();
+                    Require(driver.Unregister(_resource), "unregister the composition texture");
+                    _resource = 0;
+                    _registeredTexture = 0;
                 }
 
-                _pending.Clear();
+                foreach (nint copied in _events)
+                {
+                    Require(driver.DestroyEvent(copied), "destroy a copy event");
+                }
+
+                _events.Clear();
+                _freeEvents.Clear();
+                if (_stream != 0)
+                {
+                    Require(driver.DestroyStream(_stream), "destroy the copy stream");
+                    _stream = 0;
+                }
             }
             finally
             {
@@ -114,7 +136,10 @@ internal sealed class LinuxCudaContext : IDisposable
         }
     }
 
-    /// <summary>Selects the CUDA device associated with the current compositor GL context.</summary>
+    /// <summary>
+    /// Selects the CUDA device associated with the compositor GL context, current on the calling thread (the frames
+    /// thread), and opens the context's copy stream.
+    /// </summary>
     /// <param name="graphics">The current graphics owner.</param>
     /// <returns>The device-matched CUDA context.</returns>
     internal static LinuxCudaContext Create(LinuxGpuContext graphics)
@@ -136,13 +161,31 @@ internal sealed class LinuxCudaContext : IDisposable
         }
 
         nint context = driver.NewContext((uint)device);
-        return context != 0 ? new LinuxCudaContext(graphics, context)
-            : throw new NotSupportedException("GStreamer could not create the compositor's CUDA context.");
+        if (context == 0)
+        {
+            throw new NotSupportedException("GStreamer could not create the compositor's CUDA context.");
+        }
+
+        var created = new LinuxCudaContext(context);
+        try
+        {
+            created.OpenStream();
+        }
+        catch
+        {
+            created.Dispose();
+            throw;
+        }
+
+        return created;
     }
 
-    /// <summary>Copies one completed texture without mapping pixel storage into CPU memory.</summary>
-    /// <param name="texture">The immutable producer image.</param>
-    /// <returns>The owned, tightly packed RGBA device allocation.</returns>
+    /// <summary>
+    /// Queues a copy of a completed texture into device-only storage on the copy stream, without waiting: the GL work issued
+    /// before it completes first, and GL work issued after it waits for it. <see cref="IsCopied"/> says when it is done.
+    /// </summary>
+    /// <param name="texture">The recorded texture, registered with CUDA on its first copy.</param>
+    /// <returns>The owned, tightly packed RGBA device allocation, being written until <see cref="IsCopied"/>.</returns>
     internal DeviceFrame CopyTexture(LinuxOwnedTexture texture)
     {
         ArgumentNullException.ThrowIfNull(texture);
@@ -153,7 +196,7 @@ internal sealed class LinuxCudaContext : IDisposable
         lock (_gate)
         {
             ObjectDisposedException.ThrowIf(_context == 0, this);
-            if (_contextStackFailed || _pending.Count != 0 || _releaseFailure is not null)
+            if (_contextStackFailed || _copyFailed || _releaseFailure is not null)
             {
                 throw new InvalidOperationException("A prior CUDA transfer requires cleanup before another frame.");
             }
@@ -161,38 +204,47 @@ internal sealed class LinuxCudaContext : IDisposable
             Push();
             try
             {
-                var transfer = new Transfer(texture);
-                _pending.Add(transfer);
-                try
-                {
-                    Require(ServiceLookup.Get<ICudaDriver>().RegisterImage(out nint resource, texture.Texture), "register the composition texture");
-                    transfer.Resource = resource;
-                    Require(ServiceLookup.Get<ICudaDriver>().Map(resource, DefaultStream), "map the composition texture");
-                    transfer.Mapped = true;
-                    Require(ServiceLookup.Get<ICudaDriver>().MappedArray(out nint array, transfer.Resource), "get the mapped texture array");
-                    Require(ServiceLookup.Get<ICudaDriver>().Allocate(out ulong device, bytes), "allocate device-only recording storage");
-                    transfer.Device = device;
-                    Require(ServiceLookup.Get<ICudaDriver>().CopyArrayToDevice(array, transfer.Device, pitch, (nuint)height), "copy the texture into CUDA storage");
-                    transfer.ReleaseSource();
-                    var frame = new DeviceFrame(this, transfer.Device, width, height);
-                    transfer.Device = 0;
-                    _ = _pending.Remove(transfer);
-                    _ = _frames.Add(frame);
-                    return frame;
-                }
-                catch
-                {
-                    // If synchronization/unmapping fails, Dispose throws before
-                    // releasing the lease. The pending transaction stays owned.
-                    transfer.Dispose();
-                    _ = _pending.Remove(transfer);
-                    throw;
-                }
+                return QueueCopy(texture.Texture, width, height, pitch, bytes);
             }
             finally
             {
                 Pop();
             }
+        }
+    }
+
+    /// <summary>Asks, without waiting, whether a frame's copy is done; a done copy's event returns to the pool.</summary>
+    /// <param name="frame">The frame <see cref="CopyTexture"/> made.</param>
+    /// <returns>Whether the copy is done.</returns>
+    internal bool IsCopied(DeviceFrame frame)
+    {
+        ArgumentNullException.ThrowIfNull(frame);
+        lock (_gate)
+        {
+            if (frame.CopyEvent == 0)
+            {
+                return true;
+            }
+
+            Push();
+            int status;
+            try
+            {
+                status = ServiceLookup.Get<ICudaDriver>().QueryEvent(frame.CopyEvent);
+            }
+            finally
+            {
+                Pop();
+            }
+
+            if (status == NotReady)
+            {
+                return false;
+            }
+
+            Require(status, "complete the texture copy");
+            ReturnEvent(frame);
+            return true;
         }
     }
 
@@ -202,6 +254,129 @@ internal sealed class LinuxCudaContext : IDisposable
         {
             throw new InvalidOperationException(string.Create(CultureInfo.InvariantCulture, $"CUDA could not {operation}; driver status {status}."));
         }
+    }
+
+    private void OpenStream()
+    {
+        lock (_gate)
+        {
+            Push();
+            try
+            {
+                Require(ServiceLookup.Get<ICudaDriver>().CreateStream(out _stream), "create the copy stream");
+            }
+            finally
+            {
+                Pop();
+            }
+        }
+    }
+
+    /// <summary>Maps, copies, unmaps and records the copy's event on the stream, under the lock with the context pushed.</summary>
+    private DeviceFrame QueueCopy(uint texture, int width, int height, nuint pitch, nuint bytes)
+    {
+        ICudaDriver driver = ServiceLookup.Get<ICudaDriver>();
+        Register(texture);
+        Require(driver.Map(_resource, _stream), "map the composition texture");
+        ulong device = 0;
+        try
+        {
+            Require(driver.MappedArray(out nint array, _resource), "get the mapped texture array");
+            Require(driver.Allocate(out device, bytes), "allocate device-only recording storage");
+            Require(driver.CopyArrayToDeviceAsync(array, device, pitch, (nuint)height, _stream), "queue the texture copy into CUDA storage");
+        }
+        catch
+        {
+            _copyFailed |= driver.Unmap(_resource, _stream) != 0;
+            ReleaseFailedCopy(driver, device);
+            throw;
+        }
+
+        int unmapped = driver.Unmap(_resource, _stream);
+        if (unmapped != 0)
+        {
+            // An unmapped state CUDA did not confirm blocks every further copy until teardown.
+            _copyFailed = true;
+            ReleaseFailedCopy(driver, device);
+            Require(unmapped, "unmap the composition texture");
+        }
+
+        nint copied = 0;
+        try
+        {
+            copied = TakeEvent();
+            Require(driver.RecordEvent(copied, _stream), "record the texture copy's event");
+        }
+        catch
+        {
+            if (copied != 0)
+            {
+                _freeEvents.Push(copied);
+            }
+
+            ReleaseFailedCopy(driver, device);
+            throw;
+        }
+
+        var frame = new DeviceFrame(this, device, width, height) { CopyEvent = copied };
+        _ = _frames.Add(frame);
+        return frame;
+    }
+
+    /// <summary>Registers the recorded texture on its first copy; a new texture replaces the registration when no copy runs.</summary>
+    private void Register(uint texture)
+    {
+        if (_resource != 0 && _registeredTexture == texture)
+        {
+            return;
+        }
+
+        ICudaDriver driver = ServiceLookup.Get<ICudaDriver>();
+        if (_resource != 0)
+        {
+            if (_frames.Any(frame => frame.CopyEvent != 0))
+            {
+                throw new InvalidOperationException("The recorded texture cannot change while a copy of it is running.");
+            }
+
+            Require(driver.Unregister(_resource), "unregister the replaced composition texture");
+            _resource = 0;
+            _registeredTexture = 0;
+        }
+
+        Require(driver.RegisterImage(out nint resource, texture), "register the composition texture");
+        _resource = resource;
+        _registeredTexture = texture;
+    }
+
+    /// <summary>
+    /// Frees a failed copy's allocation after waiting for the stream, which may still write it. A step that fails here
+    /// blocks further copies; the copy's own failure is the one reported.
+    /// </summary>
+    private void ReleaseFailedCopy(ICudaDriver driver, ulong device)
+    {
+        if (device != 0)
+        {
+            _copyFailed |= driver.Synchronize() != 0 || driver.Free(device) != 0;
+        }
+    }
+
+    private nint TakeEvent()
+    {
+        if (_freeEvents.TryPop(out nint reused))
+        {
+            return reused;
+        }
+
+        Require(ServiceLookup.Get<ICudaDriver>().CreateEvent(out nint created), "create a copy event");
+        _events.Add(created);
+        return created;
+    }
+
+    private void ReturnEvent(DeviceFrame frame)
+    {
+        _freeEvents.Push(frame.CopyEvent);
+        frame.CopyEvent = 0;
     }
 
     private void Push()
@@ -236,6 +411,12 @@ internal sealed class LinuxCudaContext : IDisposable
             try
             {
                 Require(ServiceLookup.Get<ICudaDriver>().Synchronize(), "complete device-frame consumers");
+                if (frame.CopyEvent != 0)
+                {
+                    // The synchronization completed the frame's copy too.
+                    ReturnEvent(frame);
+                }
+
                 Require(ServiceLookup.Get<ICudaDriver>().Free(frame.Pointer), "release device recording storage");
                 frame.Pointer = 0;
                 _ = _frames.Remove(frame);
@@ -273,6 +454,9 @@ internal sealed class LinuxCudaContext : IDisposable
 
         /// <inheritdoc />
         internal override nint Context => _owner.Context;
+
+        /// <summary>Gets or sets the CUDA event recorded after the frame's copy, zero once the copy is known done.</summary>
+        internal nint CopyEvent { get; set; }
 
         /// <summary>Gets or sets the first recording slot the frame was pushed for, or -1 before it is pushed.</summary>
         internal long FirstSlot { get; set; } = -1;
@@ -352,47 +536,6 @@ internal sealed class LinuxCudaContext : IDisposable
             {
                 _owner._releaseFailure ??= error;
             }
-        }
-    }
-
-    [SuppressMessage("Design", "CA2216", Justification = "The context retains failed transactions and explicitly drains them before teardown.")]
-    private sealed class Transfer(LinuxOwnedTexture texture) : IDisposable
-    {
-        private readonly IDisposable _lease = texture.Retain();
-
-        internal nint Resource { get; set; }
-
-        internal ulong Device { get; set; }
-
-        internal bool Mapped { get; set; }
-
-        public void Dispose()
-        {
-            ReleaseSource();
-            if (Device != 0)
-            {
-                Require(ServiceLookup.Get<ICudaDriver>().Free(Device), "release incomplete device recording storage");
-                Device = 0;
-            }
-        }
-
-        internal void ReleaseSource()
-        {
-            if (Resource != 0)
-            {
-                ICudaDriver driver = ServiceLookup.Get<ICudaDriver>();
-                Require(driver.Synchronize(), "complete texture transfer");
-                if (Mapped)
-                {
-                    Require(driver.Unmap(Resource, DefaultStream), "unmap the composition texture");
-                    Mapped = false;
-                }
-
-                Require(driver.Unregister(Resource), "unregister the composition texture");
-                Resource = 0;
-            }
-
-            _lease.Dispose();
         }
     }
 }

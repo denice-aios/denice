@@ -54,10 +54,11 @@ public sealed partial class DesktopGpuTests
         _output.WriteLine(surfaceless
             ? "Import context: surfaceless (EGL_NO_SURFACE), the display advertises " + SurfacelessExtension + "."
             : "Import context: on a 1x1 pbuffer, the display does not advertise " + SurfacelessExtension + ".");
-        Assert.True(graphics.Egl.CreateSharedContext(), EglFailure(graphics, "create the context sharing the window context's objects"));
+        EglImportState shared = graphics.Egl.CreateImportContext();
+        Assert.True(shared.Context != 0, EglFailure(graphics, "create the context sharing the window context's objects"));
         using (var import = new DedicatedThread("import GL context"))
         {
-            GpuTexture picture = import.Run(() => StartImportContext(graphics, surfaceless));
+            GpuTexture picture = import.Run(() => StartImportContext(graphics, shared, surfaceless));
             try
             {
                 foreach (SKColor color in (SKColor[])[new SKColor(0xE0, 0x30, 0x40), new SKColor(0x20, 0xC0, 0x90)])
@@ -82,10 +83,10 @@ public sealed partial class DesktopGpuTests
 
         if (!surfaceless)
         {
-            Assert.True(graphics.Egl.DestroySharedPbuffer(), EglFailure(graphics, "destroy the import context's pbuffer"));
+            Assert.True(graphics.Egl.DestroyImportPbuffer(shared), EglFailure(graphics, "destroy the import context's pbuffer"));
         }
 
-        Assert.True(graphics.Egl.DestroySharedContext(), EglFailure(graphics, "destroy the import context"));
+        Assert.True(graphics.Egl.DestroyImportContext(shared), EglFailure(graphics, "destroy the import context"));
         graphics.Dispose();
         Assert.False(graphics.CleanupFailed);
     }
@@ -116,16 +117,17 @@ public sealed partial class DesktopGpuTests
 
     /// <summary>On the import thread: gives the shared context its pbuffer when needed, makes it current and allocates the picture.</summary>
     /// <param name="graphics">The window's GPU context.</param>
+    /// <param name="shared">The import context.</param>
     /// <param name="surfaceless">Whether the display supports a context current with no surface.</param>
     /// <returns>The picture, allocated on the import context.</returns>
-    private static GpuTexture StartImportContext(LinuxGpuContext graphics, bool surfaceless)
+    private static GpuTexture StartImportContext(LinuxGpuContext graphics, EglImportState shared, bool surfaceless)
     {
         if (!surfaceless)
         {
-            Assert.True(graphics.Egl.CreateSharedPbuffer(), EglFailure(graphics, "create the import context's 1x1 pbuffer"));
+            Assert.True(graphics.Egl.CreateImportPbuffer(shared), EglFailure(graphics, "create the import context's 1x1 pbuffer"));
         }
 
-        Assert.True(graphics.Egl.MakeSharedCurrent(), EglFailure(graphics, "make the import context current on its own thread"));
+        Assert.True(graphics.Egl.MakeImportCurrent(shared), EglFailure(graphics, "make the import context current on its own thread"));
         GpuTexture picture = graphics.Egl.CreateTexture(SignalWidth, SignalHeight);
         Assert.Equal(0u, graphics.Egl.GlError());
         Assert.NotEqual(0u, picture.Name);
