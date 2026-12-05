@@ -353,11 +353,25 @@ fi
 video="$output/denice-orb.mp4"
 if [[ -e "$video" ]]; then echo 'The recording destination already exists.' >&2; exit 2; fi
 shopt -s nullglob
+# Denice starts the way a user starts it: the loader `denice` at the root of the install layout starts the versioned Rust
+# entry (the host), which loads Denice Runtime into its own process with the loader handshake.
+loader="$payload/denice"
+if [[ ! -x $loader ]]; then echo 'Expected the executable loader denice at the root of the linux-x64 install layout.' >&2; exit 2; fi
 entries=("$payload"/versions/*/denice-v*-linux-x64)
 if [[ ${#entries[@]} -ne 1 || ! -x ${entries[0]} ]]; then echo 'Expected exactly one executable linux-x64 versioned entry.' >&2; exit 2; fi
-entry=${entries[0]}
-if [[ ! -f $(dirname "$entry")/Denice.Runtime.dll ]]; then echo 'Packaged Runtime is missing beside Rust entry.' >&2; exit 2; fi
+version_dir=$(dirname "${entries[0]}")
+if [[ ! -f $version_dir/Denice.Runtime.dll ]]; then echo 'Packaged Runtime is missing beside Rust entry.' >&2; exit 2; fi
+if [[ -e $version_dir/.started ]]; then echo 'The install layout must be fresh: its version already records a start.' >&2; exit 2; fi
 command -v timeout >/dev/null
-timeout --kill-after=5s 120s "$entry" gui --duration 2.5 --record "$video" > "$output/application.stdout.txt" 2> "$output/application.stderr.txt"
+# Denice runs with a temporary home, with its background update check switched off through its own Settings, so the run
+# never reaches the network or the runner's own settings (as eng/loader-e2e-test.sh does).
+home=$(mktemp -d)
+trap 'rm -rf "$home"' EXIT
+mkdir -p "$home/.config/denice" && printf 'updates.enabled: false\n' > "$home/.config/denice/settings.yaml"
+HOME="$home" XDG_CONFIG_HOME="$home/.config" XDG_CACHE_HOME="$home/.cache" XDG_DATA_HOME="$home/.local/share" \
+  timeout --kill-after=5s 120s "$loader" gui --duration 2.5 --record "$video" > "$output/application.stdout.txt" 2> "$output/application.stderr.txt"
 if [[ ! -s "$video" ]]; then echo 'DENICE did not produce a nonempty MP4.' >&2; exit 1; fi
+# Denice Runtime writes .started only when the loader handshake reached it, so its presence proves the loader path.
+if [[ ! -f $version_dir/.started ]]; then echo 'Denice Runtime did not record a start through the loader (no .started marker).' >&2; exit 1; fi
+echo "The loader $loader started $(basename "${entries[0]}"), and Denice Runtime recorded the loader handshake in $(basename "$version_dir")/.started." | tee "$output/loader-launch.txt"
 echo 'DENICE exited zero and produced an MP4. Playback, GPU use, native-buffer import, frame rate and audio synchronization still require validation.'
