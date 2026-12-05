@@ -2,10 +2,13 @@
 
 using System.Globalization;
 using Denice.Composition;
+using Denice.CrossPlatform.Windows.Desktop;
 using Denice.CrossPlatform.Windows.Hardware.Desktop;
 using Denice.CrossPlatform.Windows.Hardware.Recording;
+using Denice.Desktop.Frames;
 using Denice.Desktop.Recording;
 using SharpGen.Runtime;
+using SkiaSharp;
 
 namespace Denice.CrossPlatform.Windows.Recording;
 
@@ -15,50 +18,54 @@ namespace Denice.CrossPlatform.Windows.Recording;
 /// what differs on Windows: a frame is captured by converting the presented D3D11 composition to a new NV12 texture;
 /// readiness is a free slot of the eight GPU samples the encoder may hold; frame and sample times are 100 ns units; the AAC
 /// input takes 16-bit PCM; and Media Foundation must select a hardware encoder. Media Foundation failures become
-/// <see cref="RecordingException"/>. It is made by the registered <see cref="VideoEncoderMaker"/>, and reaches the sink
-/// writer, the GPU textures, the Media Foundation session and its audio input through the lookup; it holds only their plain
-/// state.
+/// <see cref="RecordingException"/>. It is registered once per process; the run starts it (<see cref="Start"/>) on the
+/// registered window's compositor device, and the recording pipeline closes it (<see cref="Close"/>), after which it may
+/// start again. It reaches the sink writer, the GPU textures and the Media Foundation session through the lookup, and holds
+/// only their plain state. It is also its own AAC track input (<see cref="Audio"/>): each planned block reaches the Media
+/// Foundation AAC encoder as interleaved 16-bit PCM (<see cref="Pcm16"/>), the encoder's input format (the sink writer's
+/// converters are disabled); the sink writer queues every write and applies its own backpressure, so the input is always
+/// ready.
 /// </summary>
-internal sealed class WindowsVideoEncoder : IVideoEncoder
+internal sealed class WindowsVideoEncoder : IVideoEncoder, IAudioTrackInput
 {
     /// <summary>The GPU video samples the encoder may hold at once.</summary>
     internal const int Capacity = 8;
 
     private const long TicksPerSecond = 10_000_000;
-    private readonly Func<GpuTextureState> _presentation;
-    private readonly uint _width;
-    private readonly uint _height;
+    private uint _width;
+    private uint _height;
     private WindowsVideoConverter? _converter;
     private SinkWriterState? _writer;
     private GpuTextureState? _held;
     private IDisposable? _session;
     private int _videoStream;
     private int _audioStream;
-    private bool _disposed;
+    private short[] _pcm = [];
 
-    /// <summary>Initializes a new instance of the <see cref="WindowsVideoEncoder"/> class; <see cref="Start"/> opens it.</summary>
-    /// <param name="presentation">Returns the presented composition texture a frame captures.</param>
-    /// <param name="width">The even encoded width.</param>
-    /// <param name="height">The even encoded height.</param>
-    internal WindowsVideoEncoder(Func<GpuTextureState> presentation, uint width, uint height)
+    /// <summary>Initializes a new instance of the <see cref="WindowsVideoEncoder"/> class, closed; <see cref="Start"/> opens it.</summary>
+    internal WindowsVideoEncoder()
     {
-        _presentation = presentation ?? throw new ArgumentNullException(nameof(presentation));
-        _width = width;
-        _height = height;
     }
 
     /// <summary>Gets the hardware encoder's device link from its MFT attributes.</summary>
     public string Name { get; private set; } = string.Empty;
 
     /// <inheritdoc />
-    /// <remarks>Each read makes a new input over this encoder's audio stream; the recording reads it once, at its start.</remarks>
-    public IAudioTrackInput Audio => ServiceLookup.Get<AudioInputMaker>()(WriteAudio, EndAudio);
+    /// <remarks>The encoder is its own input, valid between <see cref="Start"/> and <see cref="Close"/>.</remarks>
+    public IAudioTrackInput Audio => this;
 
     /// <inheritdoc />
     public bool IsReadyForVideo => Slots.CurrentCount > 0;
 
     /// <inheritdoc />
     public string Readiness => string.Create(CultureInfo.InvariantCulture, $"video samples held by Media Foundation {Capacity - Slots.CurrentCount}/{Capacity}");
+
+    /// <inheritdoc />
+    bool IAudioTrackInput.IsReady => true;
+
+    /// <summary>Gets the registered window's open compositor, whose device the encoder shares and whose presentation it records.</summary>
+    private static WindowsGpuContext Compositor =>
+        (ServiceLookup.Get<IDesktopWindow>() as WindowsDesktopWindow ?? throw new InvalidOperationException("The encoder records the Windows desktop window.")).Gpu;
 
     /// <summary>Gets the writer's video sample capacity, which the writer owns.</summary>
     private SemaphoreSlim Slots => ServiceLookup.Get<ISinkWriter>().SampleSlots(_writer!);
@@ -78,7 +85,7 @@ internal sealed class WindowsVideoEncoder : IVideoEncoder
         GpuTextureState converted;
         try
         {
-            converted = _converter!.Convert(_presentation());
+            converted = _converter!.Convert(Compositor.Presentation);
         }
         catch (Exception exception) when (exception is IOException or SharpGenException)
         {
@@ -121,58 +128,74 @@ internal sealed class WindowsVideoEncoder : IVideoEncoder
     /// <summary>Leaves an empty recording unfinalized; Media Foundation has nothing to cancel.</summary>
     public void Cancel()
     {
-        // The sink writer has no cancel: an unfinalized writer is released by Dispose.
+        // The sink writer has no cancel: an unfinalized writer is released by Close.
     }
 
-    /// <summary>Releases the writer, the held frame, the converter and the Media Foundation session.</summary>
-    public void Dispose()
+    /// <inheritdoc />
+    /// <remarks>
+    /// Opens the encoder for an unused output path without a software fallback: the calling thread's Media Foundation
+    /// session (the registered <see cref="MediaSessionMaker"/>), the converter and the sink writer on the registered
+    /// window's compositor device, which is borrowed and outlives the recording. A failure releases what was opened.
+    /// </remarks>
+    public void Start(string path, SKSizeI size)
     {
-        if (_disposed)
+        if (_session is not null)
         {
-            return;
+            throw new InvalidOperationException("The encoder has already started.");
         }
 
-        _disposed = true;
+        _width = (uint)size.Width;
+        _height = (uint)size.Height;
+        try
+        {
+            Initialize(path, Compositor.Device);
+        }
+        catch
+        {
+            Close();
+            throw;
+        }
+    }
+
+    /// <summary>Releases the writer, the held frame, the converter and the Media Foundation session; the next <see cref="Start"/> opens them again.</summary>
+    public void Close()
+    {
         if (_writer is not null)
         {
             ServiceLookup.Get<ISinkWriter>().Release(_writer);
+            _writer = null;
         }
 
         if (_held is not null)
         {
             ServiceLookup.Get<IGpuTexture>().Release(_held);
+            _held = null;
         }
 
         _converter?.Dispose();
+        _converter = null;
 
         // The session closes only on the thread that opened it; it throws on any other thread.
-        _session?.Dispose();
+        IDisposable? session = _session;
+        _session = null;
+        session?.Dispose();
+        Name = string.Empty;
     }
 
-    /// <summary>
-    /// Opens a new encoder for an unused output path without a software fallback: the calling thread's Media Foundation
-    /// session (the registered <see cref="MediaSessionMaker"/>), the converter and the sink writer on the compositor's
-    /// device. A failure releases what was opened.
-    /// </summary>
-    /// <param name="encoder">The encoder, as made.</param>
-    /// <param name="path">The new MP4 destination.</param>
-    /// <param name="device">The compositor's multithread-protected hardware device, borrowed; it outlives the encoder.</param>
-    /// <returns>The started encoder.</returns>
-    internal static WindowsVideoEncoder Start(WindowsVideoEncoder encoder, string path, GpuDeviceState device)
+    /// <inheritdoc />
+    public void Dispose() => Close();
+
+    /// <inheritdoc />
+    void IAudioTrackInput.Write(float[] interleaved, int frames, long samplePosition)
     {
-        ArgumentNullException.ThrowIfNull(encoder);
-        ArgumentNullException.ThrowIfNull(device);
-        try
-        {
-            encoder.Initialize(path, device);
-            return encoder;
-        }
-        catch
-        {
-            encoder.Dispose();
-            throw;
-        }
+        int count = Pcm16.Convert(interleaved, frames, ref _pcm);
+
+        // The native write copies the samples before it returns, so the conversion buffer is reused.
+        WriteAudioSamples(_writer!, _audioStream, _pcm, count / AudioTrack.Channels, samplePosition);
     }
+
+    /// <inheritdoc />
+    void IAudioTrackInput.End() => Native(() => ServiceLookup.Get<ISinkWriter>().EndSegment(_writer!, _audioStream), "Media Foundation could not end the audio stream");
 
     /// <summary>
     /// Adds the recording's AAC track, 48 kHz stereo at 128 kbit/s from 16-bit PCM input, to a sink writer before it begins
@@ -253,10 +276,6 @@ internal sealed class WindowsVideoEncoder : IVideoEncoder
         writers.BeginWriting(_writer);
         RequireHardwareEncoder();
     }
-
-    private void WriteAudio(short[] samples, int frames, long position) => WriteAudioSamples(_writer!, _audioStream, samples, frames, position);
-
-    private void EndAudio() => Native(() => ServiceLookup.Get<ISinkWriter>().EndSegment(_writer!, _audioStream), "Media Foundation could not end the audio stream");
 
     private void RequireHardwareEncoder()
     {

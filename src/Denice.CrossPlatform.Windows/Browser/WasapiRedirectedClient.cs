@@ -16,10 +16,12 @@ namespace Denice.CrossPlatform.Windows.Browser;
 /// the output delay as written minus played, so a position that kept counting across Reset made that delay zero and
 /// let the page's output clock run ahead of the mix (run 46174966091). Chromium's COM reference owns each client, so it is
 /// made by the registered <see cref="RedirectedClientMaker"/>; it reaches the started mixer core, the clock and the
-/// redirection probe through the lookup, and names itself to the probe by its queue.
+/// redirection probe through the lookup, and names itself to the probe by its queue. What the mixer reads of it is its
+/// <see cref="RedirectedClientSource"/>, which it registers with the mixer core and the registered
+/// <see cref="WindowsRedirectedMixing"/> mixes.
 /// </summary>
 [GeneratedComClass]
-internal sealed partial class WasapiRedirectedClient : IAudioClient, IAudioRenderClient, IAudioClock, IRedirectedSource, IDisposable
+internal sealed partial class WasapiRedirectedClient : IAudioClient, IAudioRenderClient, IAudioClock, IDisposable
 {
     private const uint EventCallback = 0x00040000;
     private const uint SilentBuffer = 0x2;
@@ -29,16 +31,13 @@ internal sealed partial class WasapiRedirectedClient : IAudioClient, IAudioRende
     private const int BufferTooLarge = unchecked((int)0x88890006);
     private const int InvalidSize = unchecked((int)0x88890011);
     private const int MinimumBufferFrames = MixerCore.SampleRate / 25;
-    private readonly RedirectedRing _ring = new(MixerCore.SampleRate * 2);
+    private readonly RedirectedClientSource _source = new();
     private readonly string _device;
     private nint _buffer;
     private uint _bufferFrames;
     private int _channels;
     private int _bits;
     private bool _floating;
-    private BorrowedEvent? _event;
-    private volatile bool _started;
-    private long _counter;
     private long _positionBase;
 
     /// <summary>Initializes a new instance of the <see cref="WasapiRedirectedClient"/> class.</summary>
@@ -46,8 +45,10 @@ internal sealed partial class WasapiRedirectedClient : IAudioClient, IAudioRende
     internal WasapiRedirectedClient(string device)
     {
         _device = device;
-        ServiceLookup.Get<IWindowsRedirectionProbe>().OnClientCreated(device, _ring);
+        ServiceLookup.Get<IWindowsRedirectionProbe>().OnClientCreated(device, _source.Ring);
     }
+
+    private RedirectedRing Ring => _source.Ring;
 
     private int FrameBytes => _channels * (_bits / 8);
 
@@ -72,10 +73,10 @@ internal sealed partial class WasapiRedirectedClient : IAudioClient, IAudioRende
         // (about 15.6 ms on a default Windows timer) renders two or three 5 ms cycles at once. A 20 ms buffer could not hold
         // that burst plus the unfillable part of a packet and underran (run 46103627848); 40 ms absorbs it.
         _bufferFrames = (uint)Math.Clamp(bufferDuration * MixerCore.SampleRate / 10_000_000, MinimumBufferFrames, MixerCore.SampleRate);
-        _ring.PrebufferFrames = MinimumBufferFrames / 2;
+        Ring.PrebufferFrames = MinimumBufferFrames / 2;
         _buffer = ServiceLookup.Get<IComRuntime>().CopyToTaskMemory(new byte[BufferBytes]);
         AudioTrace.Note($"IAudioClient.Initialize on {_device}: flags 0x{flags:x} (event-driven={(flags & EventCallback) != 0}), buffer {bufferDuration} -> {_bufferFrames} frames, period {periodicity}, {DescribeFormat(format)}");
-        _ = ServiceLookup.Get<MixerCore>().Register(this);
+        _ = ServiceLookup.Get<MixerCore>().Register(_source);
         return ComNative.Ok;
     }
 
@@ -96,7 +97,7 @@ internal sealed partial class WasapiRedirectedClient : IAudioClient, IAudioRende
     /// <inheritdoc />
     public int GetCurrentPadding(out uint frames)
     {
-        frames = (uint)Math.Min(_ring.Pending, _bufferFrames);
+        frames = (uint)Math.Min(Ring.Pending, _bufferFrames);
         return ComNative.Ok;
     }
 
@@ -130,7 +131,7 @@ internal sealed partial class WasapiRedirectedClient : IAudioClient, IAudioRende
     /// <inheritdoc />
     public int Start()
     {
-        _started = true;
+        _source.Started = true;
         AudioTrace.Note($"IAudioClient.Start on {_device}");
         return ComNative.Ok;
     }
@@ -138,27 +139,27 @@ internal sealed partial class WasapiRedirectedClient : IAudioClient, IAudioRende
     /// <inheritdoc />
     public int Stop()
     {
-        _started = false;
-        ServiceLookup.Get<IWindowsRedirectionProbe>().OnClientStopped(_ring);
+        _source.Started = false;
+        ServiceLookup.Get<IWindowsRedirectionProbe>().OnClientStopped(Ring);
         return ComNative.Ok;
     }
 
     /// <inheritdoc />
     public int Reset()
     {
-        ServiceLookup.Get<IWindowsRedirectionProbe>().OnClientReset(_ring);
-        _ring.RequestFlush();
+        ServiceLookup.Get<IWindowsRedirectionProbe>().OnClientReset(Ring);
+        Ring.RequestFlush();
 
         // Chromium resets only a stopped stream, so nothing is mixed while the base moves.
-        Interlocked.Exchange(ref _positionBase, _ring.Mixed);
+        Interlocked.Exchange(ref _positionBase, Ring.Mixed);
         return ComNative.Ok;
     }
 
     /// <inheritdoc />
     public int SetEventHandle(nint handle)
     {
-        _event?.Dispose();
-        _event = BorrowedEvent.Create(handle);
+        _source.Event?.Dispose();
+        _source.Event = BorrowedEvent.Create(handle);
         return ComNative.Ok;
     }
 
@@ -211,8 +212,8 @@ internal sealed partial class WasapiRedirectedClient : IAudioClient, IAudioRende
             AudioTrace.Count("ReleaseBuffer AUDCLNT_BUFFERFLAGS_SILENT");
         }
 
-        ServiceLookup.Get<IWindowsRedirectionProbe>().OnClientReleased(_ring, left, right);
-        _ = _ring.Write(left, right);
+        ServiceLookup.Get<IWindowsRedirectionProbe>().OnClientReleased(Ring, left, right);
+        _ = Ring.Write(left, right);
         return ComNative.Ok;
     }
 
@@ -226,11 +227,11 @@ internal sealed partial class WasapiRedirectedClient : IAudioClient, IAudioRende
     /// <inheritdoc />
     public int GetPosition(out ulong position, nint counter)
     {
-        long mixed = _ring.Mixed - Interlocked.Read(ref _positionBase);
-        long reportedCounter = Interlocked.Read(ref _counter);
+        long mixed = Ring.Mixed - Interlocked.Read(ref _positionBase);
+        long reportedCounter = _source.Counter;
         position = (ulong)mixed;
         _ = ServiceLookup.Get<IComRuntime>().Store(counter, (ulong)reportedCounter);
-        ServiceLookup.Get<IWindowsRedirectionProbe>().OnClientPosition(_ring, mixed, reportedCounter);
+        ServiceLookup.Get<IWindowsRedirectionProbe>().OnClientPosition(Ring, mixed, reportedCounter);
         return ComNative.Ok;
     }
 
@@ -242,24 +243,11 @@ internal sealed partial class WasapiRedirectedClient : IAudioClient, IAudioRende
     }
 
     /// <inheritdoc />
-    public void MixInto(Span<float> left, Span<float> right, long hostNanoseconds, long cycle)
-    {
-        if (!_started)
-        {
-            return;
-        }
-
-        _ = _ring.MixInto(left, right);
-        Interlocked.Exchange(ref _counter, (long)ComNative.Counter100ns());
-        _event?.Set();
-    }
-
-    /// <inheritdoc />
     public void Dispose()
     {
-        ServiceLookup.Get<MixerCore>().Unregister(this);
-        _event?.Dispose();
-        _event = null;
+        ServiceLookup.Get<MixerCore>().Unregister(_source);
+        _source.Event?.Dispose();
+        _source.Event = null;
         if (_buffer != 0)
         {
             ServiceLookup.Get<IComRuntime>().FreeTaskMemory(_buffer);

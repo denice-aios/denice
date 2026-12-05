@@ -65,7 +65,14 @@ internal sealed partial class WasapiMixerOutput : IMixerOutput
             throw new InvalidOperationException("The browser audio output has already started.");
         }
 
+        // Restartable: each start begins a new run of the output's thread with its own counts and failures.
         _stopping = false;
+        Volatile.Write(ref _startFailure, null);
+        Interlocked.Exchange(ref _cycles, 0);
+        Interlocked.Exchange(ref _reopened, 0);
+        _endpointFailureReported = false;
+        _signals.DefaultChanged = false;
+        _ = _signals.Wake.Reset();
         _thread = new Thread(Run) { IsBackground = true, Name = "DENICE browser audio output", Priority = ThreadPriority.Highest };
         _thread.Start(render);
         try

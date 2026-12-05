@@ -5,8 +5,11 @@ using Denice.Desktop.Audio;
 
 namespace Denice.CrossPlatform.Windows.Browser;
 
-/// <summary>One redirected wave-out handle: the mixer pulls its queue; made by the registered <see cref="WaveOutSourceMaker"/>.</summary>
-internal sealed class WaveOutSource : IRedirectedSource, IDisposable
+/// <summary>
+/// One redirected wave-out handle as the mixer holds it: plain state whose queue the registered
+/// <see cref="WindowsRedirectedMixing"/> mixes; made by the registered <see cref="WaveOutSourceMaker"/>.
+/// </summary>
+internal sealed class WaveOutSource : MixerSource, IDisposable
 {
     private readonly int _channels;
     private readonly int _bits;
@@ -31,15 +34,6 @@ internal sealed class WaveOutSource : IRedirectedSource, IDisposable
 
     /// <inheritdoc />
     public void Dispose() => _completion?.Dispose();
-
-    /// <inheritdoc />
-    public void MixInto(Span<float> left, Span<float> right, long hostNanoseconds, long cycle)
-    {
-        if (!Paused)
-        {
-            _ = Ring.MixInto(left, right);
-        }
-    }
 
     /// <summary>Queues one written buffer and waits, on the lookup's clock, until the queue has room for about two more.</summary>
     /// <param name="data">The buffer's PCM bytes.</param>
