@@ -12,8 +12,8 @@ namespace Denice.CrossPlatform.Linux.Native;
 /// </summary>
 internal sealed unsafe partial class PulseAudio
 {
-    private static readonly Lock CallbackGate = new();
-    private static readonly Dictionary<nint, GCHandle> StreamHandles = [];
+    private readonly Lock _callbackGate = new();
+    private readonly Dictionary<nint, GCHandle> _streamHandles = [];
 
     private static nint SignalCallback => (nint)(delegate* unmanaged<nint, nint, void>)&Signal;
 
@@ -88,34 +88,6 @@ internal sealed unsafe partial class PulseAudio
         PaOperationUnref(operation);
     }
 
-    // The callback object a stream's write or read callback reaches, held until the stream is released.
-    private static nint Hold(nint stream, object callback)
-    {
-        GCHandle handle = GCHandle.Alloc(callback);
-        lock (CallbackGate)
-        {
-            if (StreamHandles.Remove(stream, out GCHandle previous))
-            {
-                previous.Free();
-            }
-
-            StreamHandles[stream] = handle;
-        }
-
-        return GCHandle.ToIntPtr(handle);
-    }
-
-    private static void Release(nint stream)
-    {
-        lock (CallbackGate)
-        {
-            if (StreamHandles.Remove(stream, out GCHandle handle))
-            {
-                handle.Free();
-            }
-        }
-    }
-
     // An operation libpulse refused never calls back, so its callback handle is freed at once.
     private static nint FreeUnlessStarted(nint operation, GCHandle box)
     {
@@ -130,10 +102,10 @@ internal sealed unsafe partial class PulseAudio
     private static Span<float> Floats(nint data, int count) => new((void*)data, count);
 
     [UnmanagedCallersOnly]
-    private static void Signal(nint source, nint mainloop) => Instance.MainloopSignal(mainloop, 0);
+    private static void Signal(nint source, nint mainloop) => SignalMainloop(mainloop);
 
     [UnmanagedCallersOnly]
-    private static void Succeeded(nint source, int success, nint mainloop) => Instance.MainloopSignal(mainloop, 0);
+    private static void Succeeded(nint source, int success, nint mainloop) => SignalMainloop(mainloop);
 
     [UnmanagedCallersOnly]
     private static void WriteRequested(nint stream, nuint bytes, nint userdata)
@@ -168,7 +140,7 @@ internal sealed unsafe partial class PulseAudio
             callback.Action(new PulseModuleInfo(*(uint*)info, Marshal.PtrToStringUTF8(*(nint*)(info + 8)), Marshal.PtrToStringUTF8(*(nint*)(info + 16))));
         }
 
-        Instance.MainloopSignal(callback.Mainloop, 0);
+        SignalMainloop(callback.Mainloop);
     }
 
     [UnmanagedCallersOnly]
@@ -178,7 +150,7 @@ internal sealed unsafe partial class PulseAudio
         var callback = (ModuleCallback<Action<uint>>)box.Target!;
         box.Free();
         callback.Action(index);
-        Instance.MainloopSignal(callback.Mainloop, 0);
+        SignalMainloop(callback.Mainloop);
     }
 
     [LibraryImport(Library, EntryPoint = "pa_stream_set_read_callback")]
@@ -216,6 +188,34 @@ internal sealed unsafe partial class PulseAudio
     [LibraryImport(Library, EntryPoint = "pa_operation_unref")]
     [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
     private static partial void PaOperationUnref(nint operation);
+
+    // The callback object a stream's write or read callback reaches, held until the stream is released.
+    private nint Hold(nint stream, object callback)
+    {
+        GCHandle handle = GCHandle.Alloc(callback);
+        lock (_callbackGate)
+        {
+            if (_streamHandles.Remove(stream, out GCHandle previous))
+            {
+                previous.Free();
+            }
+
+            _streamHandles[stream] = handle;
+        }
+
+        return GCHandle.ToIntPtr(handle);
+    }
+
+    private void Release(nint stream)
+    {
+        lock (_callbackGate)
+        {
+            if (_streamHandles.Remove(stream, out GCHandle handle))
+            {
+                handle.Free();
+            }
+        }
+    }
 
     /// <summary>A module operation's callback and the mainloop it signals.</summary>
     /// <typeparam name="T">The callback's type.</typeparam>

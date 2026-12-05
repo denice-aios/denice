@@ -2,6 +2,7 @@
 
 using System.Globalization;
 using System.Runtime.InteropServices;
+using Denice.Composition;
 using Denice.CrossPlatform.Linux.Hardware.Recording;
 using Microsoft.Win32.SafeHandles;
 
@@ -42,7 +43,6 @@ internal sealed class GstRecordingGraph : IDisposable
     internal const uint ErrorMessage = 2;
     private readonly int _width;
     private readonly int _height;
-    private readonly IGstMedia _media;
     private LinuxCudaContext? _cuda;
     private GstHardwareEncoder? _encoder;
     private SafeFileHandle? _file;
@@ -55,9 +55,8 @@ internal sealed class GstRecordingGraph : IDisposable
     private bool _disposed;
     private Exception? _failure;
 
-    private GstRecordingGraph(IGstMedia media, int width, int height)
+    private GstRecordingGraph(int width, int height)
     {
-        _media = media;
         _width = width;
         _height = height;
     }
@@ -65,11 +64,11 @@ internal sealed class GstRecordingGraph : IDisposable
     /// <summary>Gets the actual selected hardware factory.</summary>
     internal string HardwareEncoder { get; private set; } = string.Empty;
 
-    /// <summary>Gets the audio track's appsrc input.</summary>
-    internal GstAudioInput? Audio { get; private set; }
+    /// <summary>Gets the audio track's appsrc, zero before the graph is built.</summary>
+    internal nint AudioSource { get; private set; }
 
     /// <summary>Gets the video frames queued in the appsrc.</summary>
-    internal ulong QueuedFrames => _media.QueuedBuffers(_source);
+    internal ulong QueuedFrames => ServiceLookup.Get<IGstMedia>().QueuedBuffers(_source);
 
     /// <inheritdoc />
     public void Dispose()
@@ -88,7 +87,6 @@ internal sealed class GstRecordingGraph : IDisposable
     }
 
     /// <summary>Builds the video and audio graph on the recording's CUDA context, creates the destination and plays.</summary>
-    /// <param name="media">The initialized packaged media runtime.</param>
     /// <param name="cuda">The recording's CUDA context, which outlives the graph.</param>
     /// <param name="path">The new destination path.</param>
     /// <param name="width">The fixed recording width.</param>
@@ -97,12 +95,11 @@ internal sealed class GstRecordingGraph : IDisposable
     /// <returns>The playing graph, rooted until it is disposed.</returns>
     /// <exception cref="InvalidOperationException">An element of the audio track is unavailable; the message names it.</exception>
     /// <exception cref="AggregateException">The start failed and so did its native cleanup; resources remain retained.</exception>
-    internal static GstRecordingGraph Create(IGstMedia media, LinuxCudaContext cuda, string path, int width, int height, Func<string, SafeFileHandle> createFile)
+    internal static GstRecordingGraph Create(LinuxCudaContext cuda, string path, int width, int height, Func<string, SafeFileHandle> createFile)
     {
-        ArgumentNullException.ThrowIfNull(media);
         ArgumentNullException.ThrowIfNull(cuda);
         ArgumentNullException.ThrowIfNull(createFile);
-        var graph = new GstRecordingGraph(media, width, height);
+        var graph = new GstRecordingGraph(width, height);
         graph._lifetime = GCHandle.Alloc(graph);
         try
         {
@@ -137,7 +134,7 @@ internal sealed class GstRecordingGraph : IDisposable
 
         try
         {
-            RequireFlow(_media.PushCudaFrame(_source, frame, _cuda!.Driver, timestamp, duration), "queue a CUDA frame");
+            RequireFlow(ServiceLookup.Get<IGstMedia>().PushCudaFrame(_source, frame, ServiceLookup.Get<ICudaDriver>(), timestamp, duration), "queue a CUDA frame");
             CheckErrors();
         }
         catch (Exception error)
@@ -153,7 +150,7 @@ internal sealed class GstRecordingGraph : IDisposable
         CheckErrors();
         if (!_streamEnded)
         {
-            RequireFlow(_media.EndStream(_source), "end the input stream");
+            RequireFlow(ServiceLookup.Get<IGstMedia>().EndStream(_source), "end the input stream");
             _streamEnded = true;
         }
     }
@@ -163,7 +160,7 @@ internal sealed class GstRecordingGraph : IDisposable
     {
         if (!_endReceived)
         {
-            nint message = _media.PopMessage(_bus, Unbounded, EndMessage | ErrorMessage);
+            nint message = ServiceLookup.Get<IGstMedia>().PopMessage(_bus, Unbounded, EndMessage | ErrorMessage);
             if (message == 0)
             {
                 throw new InvalidOperationException("The Linux MP4 muxer stopped without an end of stream.");
@@ -191,7 +188,7 @@ internal sealed class GstRecordingGraph : IDisposable
         }
 
         nint message;
-        while ((message = _media.PopMessage(_bus, 0, EndMessage | ErrorMessage)) != 0)
+        while ((message = ServiceLookup.Get<IGstMedia>().PopMessage(_bus, 0, EndMessage | ErrorMessage)) != 0)
         {
             ConsumeMessage(message);
         }
@@ -206,11 +203,11 @@ internal sealed class GstRecordingGraph : IDisposable
             SetStateAndWait(NullState);
             if (_bus != 0)
             {
-                _media.Release(_bus);
+                ServiceLookup.Get<IGstMedia>().Release(_bus);
                 _bus = 0;
             }
 
-            _media.Release(_pipeline);
+            ServiceLookup.Get<IGstMedia>().Release(_pipeline);
             _pipeline = 0;
             _source = 0;
         }
@@ -229,15 +226,15 @@ internal sealed class GstRecordingGraph : IDisposable
         }
     }
 
-    private InvalidOperationException ReadError(nint message) =>
-        new(_media.ErrorText(message) ?? "The native hardware encoding pipeline failed.");
+    private static InvalidOperationException ReadError(nint message) =>
+        new(ServiceLookup.Get<IGstMedia>().ErrorText(message) ?? "The native hardware encoding pipeline failed.");
 
-    private void LinkAudioBranch(nint[] audio, nint muxer)
+    private static void LinkAudioBranch(nint[] audio, nint muxer)
     {
         for (int index = 0; index < audio.Length; index++)
         {
             nint next = index + 1 < audio.Length ? audio[index + 1] : muxer;
-            if (!_media.Link(audio[index], next))
+            if (!ServiceLookup.Get<IGstMedia>().Link(audio[index], next))
             {
                 GstElementSpec element = RecordingAudioBranch.Elements[index];
                 throw new NotSupportedException($"The recording's audio track cannot link {element.Factory} to {(index + 1 < audio.Length ? RecordingAudioBranch.Elements[index + 1].Factory : "mp4mux")}.");
@@ -248,16 +245,16 @@ internal sealed class GstRecordingGraph : IDisposable
     private void Initialize(LinuxCudaContext cuda, string path, Func<string, SafeFileHandle> createFile)
     {
         _cuda = cuda;
-        _encoder = GstHardwareEncoder.Create(_media, _cuda, _width, _height);
+        _encoder = GstHardwareEncoder.Create(_cuda, _width, _height);
         HardwareEncoder = _encoder.FactoryName;
-        _pipeline = _media.NewPipeline("denice-video-recording");
+        _pipeline = ServiceLookup.Get<IGstMedia>().NewPipeline("denice-video-recording");
         if (_pipeline == 0)
         {
             throw new InvalidOperationException("GStreamer could not create the recording pipeline.");
         }
 
-        _bus = _media.Bus(_pipeline);
-        if (_bus == 0 || !_media.AddToPipeline(_pipeline, _encoder.Element))
+        _bus = ServiceLookup.Get<IGstMedia>().Bus(_pipeline);
+        if (_bus == 0 || !ServiceLookup.Get<IGstMedia>().AddToPipeline(_pipeline, _encoder.Element))
         {
             throw new InvalidOperationException("GStreamer could not retain the hardware encoder in its pipeline.");
         }
@@ -270,19 +267,19 @@ internal sealed class GstRecordingGraph : IDisposable
         // The audio track is part of every recording: an element it cannot have fails the start, before the file exists.
         nint[] audio = AddAudioBranch();
         ConfigureInput();
-        Audio = GstAudioInput.Create(_media, audio[0]);
-        _media.SetUInt(_encoder.Element, "bframes", 0);
-        _media.SetUInt(_encoder.Element, "rc-lookahead", 0);
-        _media.SetBoolean(sink, "sync", false);
-        _media.SetBoolean(sink, "async", false);
+        AudioSource = GstAudioInput.Configure(audio[0]);
+        ServiceLookup.Get<IGstMedia>().SetUInt(_encoder.Element, "bframes", 0);
+        ServiceLookup.Get<IGstMedia>().SetUInt(_encoder.Element, "rc-lookahead", 0);
+        ServiceLookup.Get<IGstMedia>().SetBoolean(sink, "sync", false);
+        ServiceLookup.Get<IGstMedia>().SetBoolean(sink, "async", false);
         _file = createFile(path);
 
         // fdsink takes the descriptor; this owner keeps the file open until the native pipeline is NULL and released.
-        _media.SetFileDescriptor(sink, "fd", _file);
-        if (!_media.Link(_source, _encoder.Element)
-            || !_media.Link(_encoder.Element, parser)
-            || !_media.Link(parser, muxer)
-            || !_media.Link(muxer, sink))
+        ServiceLookup.Get<IGstMedia>().SetFileDescriptor(sink, "fd", _file);
+        if (!ServiceLookup.Get<IGstMedia>().Link(_source, _encoder.Element)
+            || !ServiceLookup.Get<IGstMedia>().Link(_encoder.Element, parser)
+            || !ServiceLookup.Get<IGstMedia>().Link(parser, muxer)
+            || !ServiceLookup.Get<IGstMedia>().Link(muxer, sink))
         {
             throw new NotSupportedException("The selected hardware elements cannot negotiate the requested recording pipeline.");
         }
@@ -291,7 +288,7 @@ internal sealed class GstRecordingGraph : IDisposable
 
         SetStateAndWait(ReadyState);
         _encoder.RequireContext(_cuda);
-        if (!_media.SetState(_pipeline, PlayingState))
+        if (!ServiceLookup.Get<IGstMedia>().SetState(_pipeline, PlayingState))
         {
             CheckErrors();
             throw new InvalidOperationException("The Linux recording pipeline could not start.");
@@ -300,10 +297,10 @@ internal sealed class GstRecordingGraph : IDisposable
 
     private nint Add(string factory, string plugin, string name)
     {
-        nint element = _media.CreateElement(factory, plugin, name);
-        if (!_media.AddToPipeline(_pipeline, element))
+        nint element = ServiceLookup.Get<IGstMedia>().CreateElement(factory, plugin, name);
+        if (!ServiceLookup.Get<IGstMedia>().AddToPipeline(_pipeline, element))
         {
-            _media.Release(element);
+            ServiceLookup.Get<IGstMedia>().Release(element);
             throw new InvalidOperationException("GStreamer could not add " + factory + " to the recording pipeline.");
         }
 
@@ -332,7 +329,7 @@ internal sealed class GstRecordingGraph : IDisposable
 
     private void ConfigureInput()
     {
-        if (!_media.ConfigureLiveSource(_source, GstHardwareEncoder.InputCaps(_width, _height), MaximumQueuedFrames))
+        if (!ServiceLookup.Get<IGstMedia>().ConfigureLiveSource(_source, GstHardwareEncoder.InputCaps(_width, _height), MaximumQueuedFrames))
         {
             throw new InvalidOperationException("GStreamer could not describe the recording input caps.");
         }
@@ -342,7 +339,7 @@ internal sealed class GstRecordingGraph : IDisposable
     {
         try
         {
-            uint type = _media.MessageType(message);
+            uint type = ServiceLookup.Get<IGstMedia>().MessageType(message);
             if (type == EndMessage && _streamEnded)
             {
                 _endReceived = true;
@@ -355,19 +352,19 @@ internal sealed class GstRecordingGraph : IDisposable
         }
         finally
         {
-            _media.ReleaseMessage(message);
+            ServiceLookup.Get<IGstMedia>().ReleaseMessage(message);
         }
     }
 
     private void SetStateAndWait(int state)
     {
-        if (!_media.SetState(_pipeline, state))
+        if (!ServiceLookup.Get<IGstMedia>().SetState(_pipeline, state))
         {
             throw new InvalidOperationException("The Linux media pipeline rejected its requested state.");
         }
 
         // SetState itself can block synchronously; this timeout only bounds the subsequent query.
-        int result = _media.GetState(_pipeline, out int current, StateTimeout);
+        int result = ServiceLookup.Get<IGstMedia>().GetState(_pipeline, out int current, StateTimeout);
         if (result is 0 or 2 || current != state)
         {
             throw new InvalidOperationException("The Linux media pipeline did not complete its requested state transition.");

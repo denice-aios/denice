@@ -1,6 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System.Runtime.InteropServices;
+using Denice.Composition;
 using Denice.CrossPlatform.Linux.Native;
 using Denice.Desktop;
 using Denice.Desktop.Audio;
@@ -17,36 +18,28 @@ namespace Denice.CrossPlatform.Linux.Browser;
 /// It also decides libcef.so's redirected dlsym lookups (<see cref="ISymbolLookupTarget"/>): a redirected name the real
 /// library provides gets its replacement, and the real function is remembered for it.
 /// </summary>
-internal sealed class PulseRedirection : IPulseRedirectionTarget, ISymbolLookupTarget
+internal sealed class PulseRedirection : IPulseRedirection
 {
     private const int StreamReady = 2;
     private const int StreamTerminated = 4;
     private const uint InvalidIndex = uint.MaxValue;
     private const uint StartCorked = 0x1;
     private const ulong RequestPeriodMicroseconds = 2500;
-    private readonly IPulseRedirectionHost _host;
-    private readonly MixerCore _mixer;
     private readonly Lock _gate = new();
     private readonly Dictionary<string, nint> _realFunctions = new(StringComparer.Ordinal);
     private readonly Dictionary<nint, PulsePlaybackStream> _playback = [];
     private readonly Dictionary<nint, PendingStream> _pending = [];
     private readonly Dictionary<nint, nint> _contextApis = [];
+    private IReadOnlyDictionary<string, nint> _replacements = new Dictionary<string, nint>(StringComparer.Ordinal);
 
-    /// <summary>Initializes a new instance of the <see cref="PulseRedirection"/> class and installs it with the owner.</summary>
-    /// <param name="host">The PulseAudio owner's redirection side.</param>
-    /// <param name="mixer">The started mixer core that pulls every redirected playback stream.</param>
-    internal PulseRedirection(IPulseRedirectionHost host, MixerCore mixer)
+    /// <summary>Initializes a new instance of the <see cref="PulseRedirection"/> class; made only in
+    /// <see cref="Registration.Register"/>. <see cref="Install"/> installs it with the owner.</summary>
+    internal PulseRedirection()
     {
-        _host = host ?? throw new ArgumentNullException(nameof(host));
-        _mixer = mixer ?? throw new ArgumentNullException(nameof(mixer));
-        Replacements = host.Redirect(this);
     }
 
-    /// <summary>Gets the replacement function for each redirected name.</summary>
-    internal IReadOnlyDictionary<string, nint> Replacements { get; }
-
-    /// <summary>Gets the playback streams DENICE holds now.</summary>
-    internal int OpenStreams
+    /// <inheritdoc />
+    public int OpenStreams
     {
         get
         {
@@ -58,10 +51,20 @@ internal sealed class PulseRedirection : IPulseRedirectionTarget, ISymbolLookupT
     }
 
     /// <inheritdoc />
+    public void Install(ElfJumpSlots cef)
+    {
+        ArgumentNullException.ThrowIfNull(cef);
+
+        // The replacements are in place before the dlsym slot is patched, so every redirected lookup finds them.
+        _replacements = ServiceLookup.Get<IPulseRedirectionHost>().Redirect(this);
+        ServiceLookup.Get<IImagePatcher>().RedirectSymbolLookups(this, replacement => cef.Patch("dlsym", replacement));
+    }
+
+    /// <inheritdoc />
     public nint Resolve(string? name, nint real)
     {
         TraceLookup(name);
-        if (name is null || real == 0 || !Replacements.TryGetValue(name, out nint replacement))
+        if (name is null || real == 0 || !_replacements.TryGetValue(name, out nint replacement))
         {
             return real;
         }
@@ -254,7 +257,7 @@ internal sealed class PulseRedirection : IPulseRedirectionTarget, ISymbolLookupT
         {
             PulsePlaybackStream playback = Held(stream);
             StopTimer(playback);
-            _mixer.Unregister(playback);
+            ServiceLookup.Get<MixerCore>().Unregister(playback);
             playback.State = StreamTerminated;
             AudioTrace.Note($"pa_stream_disconnect 0x{stream:x}: requests {playback.Requests}, bytes written {playback.BytesWritten}, frames mixed {playback.Ring.Mixed}, underruns {playback.Ring.Underruns}, overflow frames {playback.Ring.Overflows}");
             AudioTrace.Count("redirected playback disconnects");
@@ -280,7 +283,7 @@ internal sealed class PulseRedirection : IPulseRedirectionTarget, ISymbolLookupT
             if (playback is not null)
             {
                 StopTimer(playback);
-                _mixer.Unregister(playback);
+                ServiceLookup.Get<MixerCore>().Unregister(playback);
             }
         }
         catch (Exception error) when (Record(error))
@@ -303,7 +306,7 @@ internal sealed class PulseRedirection : IPulseRedirectionTarget, ISymbolLookupT
                 return 0;
             }
 
-            playback.ServiceRequests(_host);
+            playback.ServiceRequests(ServiceLookup.Get<IPulseRedirectionHost>());
             return RequestPeriodMicroseconds;
         }
         catch (Exception error) when (Record(error))
@@ -322,6 +325,32 @@ internal sealed class PulseRedirection : IPulseRedirectionTarget, ISymbolLookupT
         }
     }
 
+    private static bool Record(Exception error) => ServiceLookup.Get<MixerCore>().Failures.Record(CallbackSites.Redirection, error);
+
+    private static void Report(string message) => _ = ServiceLookup.Get<MixerCore>().Failures.Record(CallbackSites.Redirection, new RedirectionException(message));
+
+    private static void StartTimer(PulsePlaybackStream playback)
+    {
+        if (playback.Api == 0)
+        {
+            Report("A browser PulseAudio stream's mainloop API is unknown, so no write request can be delivered.");
+            return;
+        }
+
+        playback.TimeEvent = ServiceLookup.Get<IPulseRedirectionHost>().NewTimer(playback.Api, playback.Context);
+    }
+
+    private static void StopTimer(PulsePlaybackStream playback)
+    {
+        if (playback.TimeEvent == 0)
+        {
+            return;
+        }
+
+        ServiceLookup.Get<IPulseRedirectionHost>().FreeTimer(playback.Api, playback.TimeEvent);
+        playback.TimeEvent = 0;
+    }
+
     private PulsePlaybackStream? Find(nint stream)
     {
         lock (_gate)
@@ -333,14 +362,11 @@ internal sealed class PulseRedirection : IPulseRedirectionTarget, ISymbolLookupT
     // The owner asks about a held stream only after Holds said so.
     private PulsePlaybackStream Held(nint stream) => Find(stream) ?? throw new InvalidOperationException($"DENICE holds no PulseAudio stream 0x{stream:x}.");
 
-    private bool Record(Exception error) => _mixer.Failures.Record(CallbackSites.Redirection, error);
-
-    private void Report(string message) => _ = _mixer.Failures.Record(CallbackSites.Redirection, new RedirectionException(message));
-
     private int Redirect(nint stream, PendingStream pending, string? device, PulseBufferAttributes? attributes, uint flags)
     {
         // Chromium's real stream is never connected, so its own callbacks can never fire.
-        _host.ClearRealCallbacks(stream);
+        IPulseRedirectionHost host = ServiceLookup.Get<IPulseRedirectionHost>();
+        host.ClearRealCallbacks(stream, Real("pa_stream_set_state_callback"), Real("pa_stream_set_write_callback"));
         uint tlength = attributes?.TargetLength ?? uint.MaxValue;
         uint minreq = attributes?.MinimumRequest ?? uint.MaxValue;
         int bytesPerFrame = pending.Channels * (pending.Format == PulsePlaybackStream.Signed16 ? 2 : 4);
@@ -364,34 +390,12 @@ internal sealed class PulseRedirection : IPulseRedirectionTarget, ISymbolLookupT
             playback.Api = _contextApis.GetValueOrDefault(pending.Context);
         }
 
-        _mixer.Register(playback);
+        _ = ServiceLookup.Get<MixerCore>().Register(playback);
         StartTimer(playback);
-        _host.Notify(playback.StateCallback, stream);
+        host.Notify(playback.StateCallback, stream);
         AudioTrace.Count("redirected playback connects");
         AudioTrace.Note($"redirected pa_stream_connect_playback 0x{stream:x} device={playback.Device ?? "(default)"} format {pending.Format} rate {pending.Rate} channels {pending.Channels} flags 0x{flags:x} tlength {tlength} minreq {minreq} request {request} bytes, api 0x{playback.Api:x}");
         return 0;
-    }
-
-    private void StartTimer(PulsePlaybackStream playback)
-    {
-        if (playback.Api == 0)
-        {
-            Report("A browser PulseAudio stream's mainloop API is unknown, so no write request can be delivered.");
-            return;
-        }
-
-        playback.TimeEvent = _host.NewTimer(playback.Api, playback.Context);
-    }
-
-    private void StopTimer(PulsePlaybackStream playback)
-    {
-        if (playback.TimeEvent == 0)
-        {
-            return;
-        }
-
-        _host.FreeTimer(playback.Api, playback.TimeEvent);
-        playback.TimeEvent = 0;
     }
 
     /// <summary>A stream created by Chromium whose direction is not known yet.</summary>

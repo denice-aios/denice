@@ -5,12 +5,12 @@ using SkiaSharp;
 namespace Denice.CrossPlatform.Linux.Hardware.Desktop;
 
 /// <summary>
-/// The owned <see cref="IGpuTexture"/> adapter: one GLES texture with immutable RGBA8 storage, its Skia backend texture
-/// and render surface. It calls GLES only through the <see cref="GlesFunctions"/> its owner (<see cref="EglGraphics"/>)
-/// resolved, so it makes no native call of its own. It is <c>internal</c> with a <c>private</c> constructor and handed
-/// out only as its interface.
+/// One owned GLES texture with immutable RGBA8 storage, its Skia backend texture and render surface. It calls GLES only
+/// through the <see cref="GlesFunctions"/> its owner (<see cref="EglGraphics"/>) resolved, so it makes no native call of
+/// its own. It is plain state, not a service: the desktop holds several at once. Disposing releases the surface, its
+/// backend texture description and the GLES texture; the owner completes GPU work and guards consumers before it does.
 /// </summary>
-internal sealed class GpuTexture : IGpuTexture
+internal sealed class GpuTexture : IDisposable
 {
     private const uint Texture2D = 0x0DE1;
     private const uint Rgba8 = 0x8058;
@@ -20,7 +20,7 @@ internal sealed class GpuTexture : IGpuTexture
     private readonly int _height;
     private GRBackendTexture? _backend;
 
-    // Private constructor (Wall 1): only this class's own factory constructs it.
+    // Only Allocate makes a texture, after GLES generated and stored it.
     private GpuTexture(GlesFunctions gles, GRContext skia, uint name, int width, int height)
     {
         _gles = gles;
@@ -30,26 +30,11 @@ internal sealed class GpuTexture : IGpuTexture
         _height = height;
     }
 
-    /// <inheritdoc />
-    public uint Name { get; private set; }
+    /// <summary>Gets the GLES texture name, zero when GLES generated none.</summary>
+    internal uint Name { get; private set; }
 
-    /// <inheritdoc />
-    public SKSurface? Surface { get; private set; }
-
-    /// <inheritdoc />
-    public bool Wrap()
-    {
-        _backend = new GRBackendTexture(_width, _height, false, new GRGlTextureInfo(Texture2D, Name, Rgba8));
-        SKSurface surface = SKSurface.Create(_skia, _backend, GRSurfaceOrigin.TopLeft, SKColorType.Rgba8888);
-        if (surface.Handle == 0)
-        {
-            surface.Dispose();
-            return false;
-        }
-
-        Surface = surface;
-        return true;
-    }
+    /// <summary>Gets the Skia render surface, or <see langword="null"/> before a successful <see cref="Wrap"/>.</summary>
+    internal SKSurface? Surface { get; private set; }
 
     /// <inheritdoc />
     public void Dispose()
@@ -85,11 +70,27 @@ internal sealed class GpuTexture : IGpuTexture
     /// <param name="skia">The Skia context the surface is created on.</param>
     /// <param name="width">The pixel width.</param>
     /// <param name="height">The pixel height.</param>
-    /// <returns>The texture, as its interface.</returns>
-    internal static IGpuTexture Allocate(GlesFunctions gles, GRContext skia, int width, int height)
+    /// <returns>The texture.</returns>
+    internal static GpuTexture Allocate(GlesFunctions gles, GRContext skia, int width, int height)
     {
         uint name = Generate(gles);
         gles.TextureStorage(Texture2D, 1, Rgba8, width, height);
         return new GpuTexture(gles, skia, name, width, height);
+    }
+
+    /// <summary>Wraps the texture as a Skia render surface (top-left origin).</summary>
+    /// <returns>Whether Skia wrapped it.</returns>
+    internal bool Wrap()
+    {
+        _backend = new GRBackendTexture(_width, _height, false, new GRGlTextureInfo(Texture2D, Name, Rgba8));
+        SKSurface surface = SKSurface.Create(_skia, _backend, GRSurfaceOrigin.TopLeft, SKColorType.Rgba8888);
+        if (surface.Handle == 0)
+        {
+            surface.Dispose();
+            return false;
+        }
+
+        Surface = surface;
+        return true;
     }
 }

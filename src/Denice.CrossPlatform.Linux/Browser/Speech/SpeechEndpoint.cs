@@ -12,8 +12,14 @@ internal sealed class SpeechEndpoint : IApplicationEndpoint
 {
     private readonly SpeechBridge _bridge;
 
-    private SpeechEndpoint(SpeechBridge bridge, string token)
+    /// <summary>Initializes a new instance of the <see cref="SpeechEndpoint"/> class; made only by the
+    /// <see cref="SpeechEndpointMaker"/> registered in <see cref="Registration.Register"/>.</summary>
+    /// <param name="bridge">The run's bridge.</param>
+    /// <param name="token">The run's secret.</param>
+    internal SpeechEndpoint(SpeechBridge bridge, string token)
     {
+        ArgumentNullException.ThrowIfNull(bridge);
+        ArgumentException.ThrowIfNullOrEmpty(token);
         _bridge = bridge;
         Token = token;
     }
@@ -32,15 +38,4 @@ internal sealed class SpeechEndpoint : IApplicationEndpoint
 
     /// <inheritdoc />
     public Task RunAsync(IApplicationConnection connection, CancellationToken cancellation) => _bridge.RunAsync(connection, cancellation);
-
-    /// <summary>Creates the endpoint.</summary>
-    /// <param name="bridge">The speech bridge.</param>
-    /// <param name="token">The run's secret.</param>
-    /// <returns>The endpoint.</returns>
-    internal static IApplicationEndpoint Create(SpeechBridge bridge, string token)
-    {
-        ArgumentNullException.ThrowIfNull(bridge);
-        ArgumentException.ThrowIfNullOrEmpty(token);
-        return new SpeechEndpoint(bridge, token);
-    }
 }

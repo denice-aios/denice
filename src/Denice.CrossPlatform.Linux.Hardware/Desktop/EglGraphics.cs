@@ -9,8 +9,8 @@ namespace Denice.CrossPlatform.Linux.Hardware.Desktop;
 /// <summary>
 /// The owned <see cref="IEglGraphics"/> adapter and the native owner of libEGL and libGLESv2: the single owner of the EGL
 /// display, configuration, context and window surface, the GLES functions (resolved through eglGetProcAddress and called
-/// as managed delegates, so no unsafe code), the EGL DMA-BUF image import entry points, and the Skia GL context. Each member is one thin native step; the decisions belong to the desktop that holds the interface. It is
-/// <c>internal</c> with a <c>private</c> constructor and handed out only as its interface.
+/// as managed delegates, so no unsafe code), the EGL DMA-BUF image import entry points, and the Skia GL context. Each member is one thin native step; the decisions belong to the desktop that gets the interface. It is
+/// made only in this assembly's <see cref="Registration.Register"/> and handed out by the lookup as its interface.
 /// </summary>
 internal sealed partial class EglGraphics : IEglGraphics
 {
@@ -33,8 +33,9 @@ internal sealed partial class EglGraphics : IEglGraphics
     private DestroyImageFunction? _destroyImage;
     private ImageTargetFunction? _imageTarget;
 
-    // Private constructor (Wall 1): only this class's own factory constructs it.
-    private EglGraphics()
+    /// <summary>Initializes a new instance of the <see cref="EglGraphics"/> class with no native resources yet; the desktop
+    /// drives each native step. Made only in <see cref="Registration.Register"/>.</summary>
+    internal EglGraphics()
     {
     }
 
@@ -211,7 +212,7 @@ internal sealed partial class EglGraphics : IEglGraphics
         Checked(SKSurface.Create(Skia, false, new SKImageInfo(width, height, SKColorType.Rgba8888, SKAlphaType.Premul)));
 
     /// <inheritdoc />
-    public IGpuTexture CreateTexture(int width, int height) => GpuTexture.Allocate(Gles, Skia, width, height);
+    public GpuTexture CreateTexture(int width, int height) => GpuTexture.Allocate(Gles, Skia, width, height);
 
     /// <inheritdoc />
     public void BindImageImport()
@@ -257,7 +258,7 @@ internal sealed partial class EglGraphics : IEglGraphics
     }
 
     /// <inheritdoc />
-    public void Dispose()
+    public void ReleaseSkia()
     {
         _skia?.Dispose();
         _gl?.Dispose();
@@ -272,10 +273,6 @@ internal sealed partial class EglGraphics : IEglGraphics
     /// <returns>Whether EGL 1.5 or either get-all-proc-addresses extension holds.</returns>
     internal static bool GuaranteesAllProcAddresses(string clientVersion, string clientExtensions, string displayExtensions) =>
         AtLeast15(clientVersion) || HasExtension(clientExtensions, ClientExtension) || HasExtension(displayExtensions, DisplayExtension);
-
-    /// <summary>Creates the adapter with no native resources yet; the owner drives each native step.</summary>
-    /// <returns>The adapter, as its interface.</returns>
-    internal static IEglGraphics Create() => new EglGraphics();
 
     private static bool AtLeast15(string version)
     {

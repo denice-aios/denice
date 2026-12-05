@@ -53,13 +53,13 @@ internal interface ICudaDriver
 
     /// <summary>
     /// Wraps a device frame as GStreamer CUDA memory described by a video info. On success the frame belongs to GStreamer
-    /// until the memory's final reference releases it (<see cref="ICudaFrame.ReleaseNativeOwnership"/>); on failure its
+    /// until the memory's final reference releases it (<see cref="CudaFrame.ReleaseNativeOwnership"/>); on failure its
     /// native ownership is cancelled and this throws.
     /// </summary>
     /// <param name="frame">The device frame.</param>
     /// <param name="videoInfo">The frame's GstVideoInfo.</param>
     /// <returns>The owned GstMemory.</returns>
-    nint WrapFrame(ICudaFrame frame, nint videoInfo);
+    nint WrapFrame(CudaFrame frame, nint videoInfo);
 
     /// <summary>Registers a GL_TEXTURE_2D texture for read-only CUDA access.</summary>
     /// <param name="resource">The graphics resource.</param>

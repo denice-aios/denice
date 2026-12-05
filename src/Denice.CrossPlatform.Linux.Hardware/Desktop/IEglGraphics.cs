@@ -12,11 +12,11 @@ namespace Denice.CrossPlatform.Linux.Hardware.Desktop;
 /// check, error wording, teardown order), so that logic runs against a fake on any machine.
 /// </summary>
 /// <remarks>
-/// <see cref="IDisposable.Dispose"/> releases the Skia objects only. The EGL handles are released by
+/// <see cref="ReleaseSkia"/> releases the Skia objects only. The EGL handles are released by
 /// the explicit teardown steps (<see cref="ReleaseCurrent"/>, <see cref="DestroySurface"/>, <see cref="DestroyContext"/>,
 /// <see cref="Terminate"/>), which stay callable after it, in the order the owner chooses.
 /// </remarks>
-internal interface IEglGraphics : IDisposable
+internal interface IEglGraphics
 {
     /// <summary>Gets the EGL display, or zero before <see cref="OpenDisplay"/> succeeds.</summary>
     nint Display { get; }
@@ -155,7 +155,7 @@ internal interface IEglGraphics : IDisposable
     /// <param name="width">The pixel width.</param>
     /// <param name="height">The pixel height.</param>
     /// <returns>The texture; its name is zero when GLES generated none. Read <see cref="GlError"/> for the allocation.</returns>
-    IGpuTexture CreateTexture(int width, int height);
+    GpuTexture CreateTexture(int width, int height);
 
     /// <summary>
     /// Resolves the DMA-BUF image import entry points (eglCreateImageKHR, eglDestroyImageKHR,
@@ -188,4 +188,7 @@ internal interface IEglGraphics : IDisposable
     /// <param name="height">The pixel height.</param>
     /// <returns>The image, or <see langword="null"/> when Skia could not wrap it.</returns>
     SKImage? WrapTexture(uint texture, int width, int height);
+
+    /// <summary>Releases the Skia GL context and interface; later calls do nothing. The EGL handles stay.</summary>
+    void ReleaseSkia();
 }

@@ -10,7 +10,7 @@ namespace Denice.CrossPlatform.Linux.Native;
 /// <c>mprotect</c>, <c>getpagesize</c>, <c>dlsym</c>) in the native owner table. Its <c>LibraryImport</c> declarations, the
 /// <c>dl_iterate_phdr</c> visitor and the <c>dlsym</c> replacement are its own private members; the replacement only
 /// translates its arguments and forwards to the real dlsym, then lets the <see cref="ISymbolLookupTarget"/> decide. It is
-/// <c>internal</c> with a <c>private</c> constructor and handed out only as its interface.
+/// made only in this assembly's <see cref="Registration.Register"/> and handed out by the lookup as its interface.
 /// </summary>
 internal sealed unsafe partial class LinuxImagePatcher : IImagePatcher
 {
@@ -18,17 +18,17 @@ internal sealed unsafe partial class LinuxImagePatcher : IImagePatcher
     private const int ReadOnly = 1;
     private const int ReadWrite = 3;
     private const nint RtldNext = -1;
+
+    // The native callback slots (Tim's "strict"): written by Redirect before the dlsym slot is patched, and read only
+    // inside the [UnmanagedCallersOnly] Dlsym replacement, on whatever thread the patched image calls dlsym.
     private static ISymbolLookupTarget? lookupTarget;
     private static nint realDlsym;
     private static nint libc;
 
-    // Private constructor (Wall 1): only this class constructs it.
-    private LinuxImagePatcher()
+    /// <summary>Initializes a new instance of the <see cref="LinuxImagePatcher"/> class; made only in <see cref="Registration.Register"/>.</summary>
+    internal LinuxImagePatcher()
     {
     }
-
-    /// <summary>Gets the loaded-image owner, as its interface.</summary>
-    internal static IImagePatcher Shared { get; } = new LinuxImagePatcher();
 
     /// <inheritdoc />
     public IReadOnlyList<LoadedImage> LoadedImages()
@@ -87,13 +87,12 @@ internal sealed unsafe partial class LinuxImagePatcher : IImagePatcher
     // The replacement is static (an [UnmanagedCallersOnly] function), so what it forwards to is process-wide.
     private static void Redirect(ISymbolLookupTarget target, Func<nint, nint> patch)
     {
-        if (lookupTarget is not null)
+        if (Interlocked.CompareExchange(ref lookupTarget, target, null) is not null)
         {
             throw new InvalidOperationException("Symbol lookups are already redirected in this process.");
         }
 
         libc = NativeLibrary.Load(LibC);
-        lookupTarget = target;
         realDlsym = patch((nint)(delegate* unmanaged<nint, byte*, nint>)&Dlsym);
     }
 

@@ -3,6 +3,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Denice.Abstractions.Contracts;
+using Denice.Composition;
 using Denice.Desktop;
 using Denice.Desktop.Audio;
 
@@ -27,35 +28,15 @@ internal sealed class SpeechBridge
     /// <summary>How often a connection with an utterance under way looks for due events.</summary>
     internal static readonly TimeSpan PumpStep = TimeSpan.FromMilliseconds(1);
 
-    private readonly ISpeechEngine _engine;
-    private readonly MixerCore _mixer;
-    private readonly TimeProvider _clock;
-    private readonly ISpeechBridgeObserver? _observer;
     private readonly Lock _gate = new();
     private SpeechUtterance? _current;
     private int _sequence;
     private bool _stopped;
 
-    /// <summary>Initializes a new instance of the <see cref="SpeechBridge"/> class.</summary>
-    /// <param name="engine">The speech engine.</param>
-    /// <param name="mixer">The started browser mixer whose speech queue plays the utterances.</param>
-    /// <param name="clock">The injected clock, the mixer's host time base.</param>
-    /// <param name="observer">Sees the connections' traffic, or null.</param>
-    internal SpeechBridge(ISpeechEngine engine, MixerCore mixer, TimeProvider clock, ISpeechBridgeObserver? observer)
-    {
-        ArgumentNullException.ThrowIfNull(engine);
-        ArgumentNullException.ThrowIfNull(mixer);
-        ArgumentNullException.ThrowIfNull(clock);
-        _engine = engine;
-        _mixer = mixer;
-        _clock = clock;
-        _observer = observer;
-    }
-
     /// <summary>Gets the bridge as the application server's WebSocket endpoint "speech" for one run.</summary>
     /// <param name="token">The run's secret, which the extension reads from the application page.</param>
     /// <returns>The endpoint, which allows only the pinned extension's origin.</returns>
-    internal IApplicationEndpoint Endpoint(string token) => SpeechEndpoint.Create(this, token);
+    internal IApplicationEndpoint Endpoint(string token) => ServiceLookup.Get<SpeechEndpointMaker>()(this, token);
 
     /// <summary>Runs one accepted connection: the voices first, then each message handled and each due event pushed.</summary>
     /// <param name="connection">The connection.</param>
@@ -67,7 +48,7 @@ internal sealed class SpeechBridge
         Link link = Open();
         try
         {
-            await connection.SendAsync(link.Voices(), cancellation).ConfigureAwait(false);
+            await connection.SendAsync(Link.Voices(), cancellation).ConfigureAwait(false);
             Task<string?> receiving = Receive(connection, cancellation);
             while (true)
             {
@@ -77,7 +58,7 @@ internal sealed class SpeechBridge
                 }
 
                 // While an utterance is under way its events are looked for every millisecond; otherwise only a message wakes.
-                if (link.Busy && await Task.WhenAny(receiving, Task.Delay(PumpStep, _clock, cancellation)).ConfigureAwait(false) != receiving)
+                if (link.Busy && await Task.WhenAny(receiving, Task.Delay(PumpStep, ServiceLookup.Get<TimeProvider>(), cancellation)).ConfigureAwait(false) != receiving)
                 {
                     continue;
                 }
@@ -117,15 +98,11 @@ internal sealed class SpeechBridge
 
         if (cancel)
         {
-            _engine.Cancel();
+            ServiceLookup.Get<ISpeechEngine>().Cancel();
         }
     }
 
-    private static string? Text(JsonNode? node) => node is JsonValue value && value.TryGetValue(out string? text) ? text : null;
-
     private static Task<string?> Receive(IApplicationConnection connection, CancellationToken cancellation) => connection.ReceiveAsync(cancellation).AsTask();
-
-    private double Now() => _clock.GetTimestamp() * (1000.0 / _clock.TimestampFrequency);
 
     private void Control(Action<SpeechUtterance> control)
     {
@@ -159,17 +136,6 @@ internal sealed class SpeechBridge
         return true;
     }
 
-    private void Log(JsonNode? request)
-    {
-        // The extension reports whether it could declare the engine's voices with pause and resume.
-        if (!string.Equals(Text(request?["kind"]), "declared", StringComparison.Ordinal) || request?["details"]?["ok"] is not JsonValue ok || !ok.TryGetValue(out bool declared) || declared)
-        {
-            return;
-        }
-
-        _ = _mixer.Failures.Record(CallbackSites.SpeechHook, new RedirectionException("Linux page speech unavailable: the speech extension could not declare its voices: " + (Text(request["details"]?["error"]) ?? "no reason given")));
-    }
-
     /// <summary>One connection's exchange: its messages, the utterances it started and their pushed events.</summary>
     internal sealed class Link
     {
@@ -194,10 +160,10 @@ internal sealed class SpeechBridge
 
         /// <summary>Gets the first message of every connection: the engine's voices, which the worker declares.</summary>
         /// <returns>The JSON message.</returns>
-        internal string Voices() => new JsonObject
+        internal static string Voices() => new JsonObject
         {
             ["type"] = "voices",
-            ["voices"] = new JsonArray([.. _bridge._engine.Voices.Select(voice => new JsonObject { ["name"] = voice.Name, ["lang"] = voice.Language })]),
+            ["voices"] = new JsonArray([.. ServiceLookup.Get<ISpeechEngine>().Voices.Select(voice => new JsonObject { ["name"] = voice.Name, ["lang"] = voice.Language })]),
         }.ToJsonString();
 
         /// <summary>Handles one message from the worker.</summary>
@@ -217,27 +183,27 @@ internal sealed class SpeechBridge
             }
 
             string operation = Text(request?["op"]) ?? string.Empty;
-            _bridge._observer?.Received(operation, request?.DeepClone(), _bridge.Now());
+            ServiceLookup.Get<ISpeechBridgeObserver>().Received(operation, request?.DeepClone(), Now());
             int id = Integer(request?["id"]) ?? 0;
             switch (operation)
             {
                 case "speak":
                     return Speak(id, request);
                 case "pause":
-                    _bridge.Control(utterance => utterance.Hold(_bridge.Now()));
+                    _bridge.Control(utterance => utterance.Hold(Now()));
                     return null;
                 case "resume":
-                    _bridge.Control(utterance => utterance.Release(_bridge.Now()));
+                    _bridge.Control(utterance => utterance.Release(Now()));
                     return null;
                 case "stop":
                     if (_bridge.StopCurrent())
                     {
-                        _bridge._engine.Cancel();
+                        ServiceLookup.Get<ISpeechEngine>().Cancel();
                     }
 
                     return null;
                 case "log":
-                    _bridge.Log(request);
+                    Log(request);
                     return null;
                 case "keepalive":
                     return null;
@@ -253,14 +219,14 @@ internal sealed class SpeechBridge
             var due = new List<string>();
             lock (_bridge._gate)
             {
-                double now = _bridge.Now();
+                double now = Now();
                 foreach ((int id, SpeechUtterance utterance) in _owned.ToArray())
                 {
                     utterance.Pump(now);
                     while (utterance.TryTake(out SpeechEvent next))
                     {
                         var dispatch = new SpeechDispatch(++_bridge._sequence, id, next, now);
-                        _bridge._observer?.Dispatched(dispatch);
+                        ServiceLookup.Get<ISpeechBridgeObserver>().Dispatched(dispatch);
                         due.Add(dispatch.ToJson().ToJsonString());
                     }
 
@@ -293,7 +259,7 @@ internal sealed class SpeechBridge
 
             if (cancel)
             {
-                _bridge._engine.Cancel();
+                ServiceLookup.Get<ISpeechEngine>().Cancel();
             }
         }
 
@@ -302,6 +268,26 @@ internal sealed class SpeechBridge
         private static double? Number(JsonNode? node) => node is JsonValue value && value.TryGetValue(out double number) ? number : null;
 
         private static string Rejected(int id, string error) => new JsonObject { ["type"] = "rejected", ["id"] = id, ["error"] = error }.ToJsonString();
+
+        private static double Now()
+        {
+            // The run's clock, the mixer's host time base.
+            TimeProvider clock = ServiceLookup.Get<TimeProvider>();
+            return clock.GetTimestamp() * (1000.0 / clock.TimestampFrequency);
+        }
+
+        private static void Log(JsonNode? request)
+        {
+            // The extension reports whether it could declare the engine's voices with pause and resume.
+            if (!string.Equals(Text(request?["kind"]), "declared", StringComparison.Ordinal) || request?["details"]?["ok"] is not JsonValue ok || !ok.TryGetValue(out bool declared) || declared)
+            {
+                return;
+            }
+
+            _ = ServiceLookup.Get<MixerCore>().Failures.Record(CallbackSites.SpeechHook, new RedirectionException("Linux page speech unavailable: the speech extension could not declare its voices: " + (Text(request["details"]?["error"]) ?? "no reason given")));
+        }
+
+        private static string? Text(JsonNode? node) => node is JsonValue value && value.TryGetValue(out string? text) ? text : null;
 
         [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1031", Justification = "Any engine failure fails the utterance with its message, which the page receives as an error event and the run reports as an audio error.")]
         private string? Speak(int id, JsonNode? request)
@@ -326,20 +312,20 @@ internal sealed class SpeechBridge
 
                 // Chromium speaks one utterance at a time; one that is still sounding is replaced.
                 cancel = _bridge.StopCurrentLocked();
-                _bridge._mixer.HoldSpeech(false);
-                utterance = new SpeechUtterance(id, speech.Text, _bridge._gate, _bridge._mixer);
+                ServiceLookup.Get<MixerCore>().HoldSpeech(false);
+                utterance = new SpeechUtterance(id, speech.Text, _bridge._gate);
                 _owned[id] = utterance;
                 _bridge._current = utterance;
             }
 
             if (cancel)
             {
-                _bridge._engine.Cancel();
+                ServiceLookup.Get<ISpeechEngine>().Cancel();
             }
 
             try
             {
-                _bridge._engine.Speak(speech, utterance);
+                ServiceLookup.Get<ISpeechEngine>().Speak(speech, utterance);
             }
             catch (Exception error) when (error is not OutOfMemoryException)
             {

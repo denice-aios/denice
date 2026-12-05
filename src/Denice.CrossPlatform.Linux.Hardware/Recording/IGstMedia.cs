@@ -13,6 +13,13 @@ namespace Denice.CrossPlatform.Linux.Hardware.Recording;
 /// </summary>
 internal interface IGstMedia
 {
+    /// <summary>
+    /// Loads the packaged media libraries under a published directory and discovers their plugins, once per process;
+    /// later calls return at once. Every other member needs it first.
+    /// </summary>
+    /// <param name="baseDirectory">The absolute published application directory holding <c>media/</c>.</param>
+    void Initialize(string baseDirectory);
+
     /// <summary>Creates a pipeline.</summary>
     /// <param name="name">The pipeline name.</param>
     /// <returns>The owned pipeline, or zero.</returns>
@@ -118,7 +125,7 @@ internal interface IGstMedia
     /// <param name="timestamp">The presentation time in nanoseconds.</param>
     /// <param name="duration">The duration in nanoseconds.</param>
     /// <returns>The GstFlowReturn of the push.</returns>
-    int PushCudaFrame(nint source, ICudaFrame frame, ICudaDriver cuda, ulong timestamp, ulong duration);
+    int PushCudaFrame(nint source, CudaFrame frame, ICudaDriver cuda, ulong timestamp, ulong duration);
 
     /// <summary>
     /// Copies interleaved samples into a new timestamped buffer and pushes it; throws <see cref="IOException"/> when no

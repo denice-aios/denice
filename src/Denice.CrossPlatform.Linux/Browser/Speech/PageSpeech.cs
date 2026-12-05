@@ -17,27 +17,13 @@ namespace Denice.CrossPlatform.Linux.Browser;
 /// </summary>
 internal sealed class PageSpeech : IPageSpeech
 {
-    private readonly ISpeechEngine _engine;
-    private readonly MixerCore _mixer;
-    private readonly string _bundled;
-    private readonly ISpeechBridgeObserver? _observer;
     private IDisposable? _attachment;
     private SpeechBridge? _bridge;
 
-    /// <summary>Initializes a new instance of the <see cref="PageSpeech"/> class.</summary>
-    /// <param name="engine">The speech engine; page speech owns it from here.</param>
-    /// <param name="mixer">The browser mixer whose speech queue plays the utterances.</param>
-    /// <param name="baseDirectory">The application's base directory, which holds the bundled extension.</param>
-    /// <param name="observer">Sees the bridge's traffic (tests), or null.</param>
-    internal PageSpeech(ISpeechEngine engine, MixerCore mixer, string baseDirectory, ISpeechBridgeObserver? observer = null)
+    /// <summary>Initializes a new instance of the <see cref="PageSpeech"/> class; made only in
+    /// <see cref="Registration.Register"/>, when a speech engine is installed.</summary>
+    internal PageSpeech()
     {
-        ArgumentNullException.ThrowIfNull(engine);
-        ArgumentNullException.ThrowIfNull(mixer);
-        ArgumentException.ThrowIfNullOrEmpty(baseDirectory);
-        _engine = engine;
-        _mixer = mixer;
-        _bundled = Path.Combine(baseDirectory, SpeechExtension.DirectoryName);
-        _observer = observer;
     }
 
     /// <inheritdoc />
@@ -55,22 +41,23 @@ internal sealed class PageSpeech : IPageSpeech
             throw new InvalidOperationException("Page speech has already started.");
         }
 
-        if (_engine.Voices.Count == 0)
+        if (ServiceLookup.Get<ISpeechEngine>().Voices.Count == 0)
         {
             Unavailable("the speech engine offers no voices.");
             return;
         }
 
+        string bundled = Path.Combine(ServiceLookup.Get<IEnvironment>().GetBaseDirectory(), SpeechExtension.DirectoryName);
         IFileReader reader = ServiceLookup.Get<IFileReader>();
         string? missing = new[] { SpeechExtension.ManifestFile, SpeechExtension.WorkerFile, SpeechExtension.ContentScriptFile }
-            .FirstOrDefault(file => !reader.Exists(Path.Combine(_bundled, file)));
+            .FirstOrDefault(file => !reader.Exists(Path.Combine(bundled, file)));
         if (missing is not null)
         {
-            Unavailable($"the bundled speech extension has no {missing} in {_bundled}.");
+            Unavailable($"the bundled speech extension has no {missing} in {bundled}.");
             return;
         }
 
-        var bridge = new SpeechBridge(_engine, _mixer, clock, _observer);
+        var bridge = new SpeechBridge();
         try
         {
             _attachment = application.Attach(bridge.Endpoint(ServiceLookup.Get<IRandomGenerator>().NewGuid().ToString("N")));
@@ -82,10 +69,10 @@ internal sealed class PageSpeech : IPageSpeech
         }
 
         _bridge = bridge;
-        ExtensionDirectory = _bundled;
+        ExtensionDirectory = bundled;
     }
 
-    /// <summary>Ends page speech after the browser has shut down: the bridge is detached, the current utterance stops and the engine is released.</summary>
+    /// <summary>Ends page speech after the browser has shut down: the bridge is detached and the current utterance stops. The engine stays: the service lookup owns it.</summary>
     public void Stop()
     {
         _attachment?.Dispose();
@@ -93,12 +80,11 @@ internal sealed class PageSpeech : IPageSpeech
         _bridge?.Stop();
         _bridge = null;
         ExtensionDirectory = null;
-        _engine.Dispose();
     }
 
-    private void Unavailable(string reason, Exception? cause = null)
+    private static void Unavailable(string reason, Exception? cause = null)
     {
         string message = "Linux page speech unavailable: " + reason;
-        _ = _mixer.Failures.Record(CallbackSites.SpeechHook, cause is null ? new RedirectionException(message) : new RedirectionException(message, cause));
+        _ = ServiceLookup.Get<MixerCore>().Failures.Record(CallbackSites.SpeechHook, cause is null ? new RedirectionException(message) : new RedirectionException(message, cause));
     }
 }
