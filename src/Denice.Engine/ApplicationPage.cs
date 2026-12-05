@@ -23,8 +23,10 @@ internal static class ApplicationPage
           <style>html, body { margin: 0; width: 100%; height: 100%; background: transparent; overflow: hidden; }</style>
         </head>
         <body>
+          <script src="{{ScreenPath}}{{ScreenAssets.LayoutDataJs}}"></script>
           <script src="{{ScreenPath}}{{ScreenAssets.LayoutJs}}"></script>
           <script src="{{ScreenPath}}{{ScreenAssets.HostJs}}"></script>
+          <script src="{{ScreenPath}}{{ScreenAssets.ChannelJs}}"></script>
           <script src="{{ScreenPath}}{{ScreenAssets.ComponentsJs}}"></script>
           <script src="{{ScreenPath}}{{ScreenAssets.ScreenJs}}"></script>
         </body>

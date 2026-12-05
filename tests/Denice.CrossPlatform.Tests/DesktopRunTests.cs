@@ -36,7 +36,7 @@ public sealed class DesktopRunTests : IDisposable
 
     public DesktopRunTests()
     {
-        _desktop = DesktopRun.Create(_host);
+        _desktop = DesktopRun.Create(_host, InlineFrameRunner.Create);
         _startup = StartupTimeline.Create(_clock, _clock.GetTimestamp(), _startupLines.Add);
         _host.Script.ClosesAfterPumps = 1;
     }
@@ -80,7 +80,7 @@ public sealed class DesktopRunTests : IDisposable
     public void AFrameIsRenderedOncePerSixtyHertzSlot()
     {
         FrameStatistics statistics = FrameStatistics.Create();
-        using DesktopFrames frames = DesktopFrames.Create(_host.Window, RecordingPipeline.Create(), statistics, _startup, _clock);
+        using DesktopFrames frames = DesktopFrames.Create(_host.Window, RecordingPipeline.Create(), statistics, _startup, _clock, Show());
 
         frames.Start(encoders: null);
         _host.Window.Presented.Should().HaveCount(1, "starting renders the first frame");
@@ -238,7 +238,7 @@ public sealed class DesktopRunTests : IDisposable
     [Fact]
     public void ImportedLayersAndAShownPopupReachTheLayout()
     {
-        using DesktopFrames frames = DesktopFrames.Create(_host.Window, RecordingPipeline.Create(), FrameStatistics.Create(), _startup, _clock);
+        using DesktopFrames frames = DesktopFrames.Create(_host.Window, RecordingPipeline.Create(), FrameStatistics.Create(), _startup, _clock, Show());
         frames.Start(encoders: null);
         frames.HasPage.Should().BeFalse();
 
@@ -269,14 +269,15 @@ public sealed class DesktopRunTests : IDisposable
     {
         _host.Window.PixelSize = new SKSizeI(pixelWidth, pixelHeight);
         _host.Window.PointSize = new SKSizeI(pointWidth, pointHeight);
-        using DesktopFrames frames = DesktopFrames.Create(_host.Window, RecordingPipeline.Create(), FrameStatistics.Create(), _startup, _clock);
+        using DesktopFrames frames = DesktopFrames.Create(_host.Window, RecordingPipeline.Create(), FrameStatistics.Create(), _startup, _clock, Show());
 
         frames.Start(encoders: null);
 
         FakeDesktopWindow.Presentation presented = _host.Window.Presented.Single();
         presented.SceneSize.Should().Be(new SKSizeI(pointWidth, pointHeight), "one CSS pixel of the page is one window point");
         presented.SceneDestination.Should().Be(SKRect.Create(pixelWidth, pixelHeight), "nothing is letterboxed: the scene is the window");
-        presented.OrbSlot.Should().BeNull("no orb is drawn before the page reports its slot");
+        presented.OrbSlot.Should().Be(LayoutNumbers.Screen.NoneOrbSlot(new SKSizeI(pointWidth, pointHeight)), "before the page reports its slot, the orb is drawn from the first frame where the startup page will report it");
+        presented.OrbSlot.Should().NotBeNull();
     }
 
     [Fact]
@@ -312,24 +313,25 @@ public sealed class DesktopRunTests : IDisposable
     public void AWindowWithNoVisibleAreaRendersNothingAndKeepsItsSlot()
     {
         _host.Window.PixelSize = SKSizeI.Empty;
-        using DesktopFrames frames = DesktopFrames.Create(_host.Window, RecordingPipeline.Create(), FrameStatistics.Create(), _startup, _clock);
+        using DesktopFrames frames = DesktopFrames.Create(_host.Window, RecordingPipeline.Create(), FrameStatistics.Create(), _startup, _clock, Show());
         frames.Start(encoders: null);
         _host.Window.Presented.Should().BeEmpty();
 
-        _host.Window.PixelSize = new SKSizeI(800, 600);
+        // The window's size reaches the frames from the main thread (DesktopFrames.FollowWindow), never from the window.
+        frames.FollowWindow(new SKSizeI(800, 600), new SKSizeI(800, 600));
         frames.Render();
 
         _host.Window.Presented.Single().Seconds.Should().Be(0, "the slot was not taken while the window had no area");
     }
 
     [Fact]
-    public void TheOrbsParticleSpriteIsDrawnOnTheWindowsGpuAndReleasedWithTheFrames()
+    public void TheOrbsSpriteIsDrawnOnTheWindowsGpuAndReleasedWithTheFrames()
     {
-        DesktopFrames frames = DesktopFrames.Create(_host.Window, RecordingPipeline.Create(), FrameStatistics.Create(), _startup, _clock);
+        DesktopFrames frames = DesktopFrames.Create(_host.Window, RecordingPipeline.Create(), FrameStatistics.Create(), _startup, _clock, Show());
 
         frames.Dispose();
 
-        _host.Window.CreatedSurfaces.Should().Equal(new SKSizeI(16, 16));
+        _host.Window.CreatedSurfaces.Should().Equal(new SKSizeI(8, 8));
     }
 
     [Fact]
@@ -342,7 +344,8 @@ public sealed class DesktopRunTests : IDisposable
         _host.EncoderSize.Should().Be(new SKSizeI(1024, 768));
         _host.Encoder.Captured.Should().Equal(0, 1, 2);
         _desktop.LastFrameStatistics.Should().Contain("Rendered 3 frames; imported 0 browser frames. Recorder accepted 3 newly captured frames and encoded 3 frames including holds at 1024x768; dropped 0 while the encoder was busy.")
-            .And.EndWith("Browser audio: no failures.");
+            .And.Contain("Browser audio: no failures. Each second (browser frames asked/imported; frames rendered/captured/dropped; audio arrived/silence marked): 0s ")
+            .And.EndWith(" 3/3/0 0ms/0ms.", "the run's three frames all fall in its first second, each captured, and no browser audio or silence mark arrives");
     }
 
     [Fact]
@@ -408,6 +411,17 @@ public sealed class DesktopRunTests : IDisposable
         statistics.Describe(null).Should().StartWith("Renderer: none. Rendered 0 frames;");
     }
 
+    [Fact]
+    public void StatisticsReportEachSecondsAudioAndSilenceMarks()
+    {
+        FrameStatistics statistics = FrameStatistics.Create();
+        statistics.AudioArrivedAt(TimeSpan.FromSeconds(0.5), 4800);
+        statistics.SilenceMarkedAt(TimeSpan.FromSeconds(1.2), 300);
+        statistics.SilenceMarkedAt(TimeSpan.FromSeconds(1.7), 400);
+
+        statistics.Describe(null).Should().EndWith("audio arrived/silence marked): 0s 0/0 0/0/0 100ms/0ms; 1s 0/0 0/0/0 0ms/700ms.");
+    }
+
     [Theory]
     [InlineData(1024, 768, 1024, 768, 100, 100, 100, 100)]
     [InlineData(2048, 1536, 1024, 768, 200, 200, 100, 100)]
@@ -436,18 +450,48 @@ public sealed class DesktopRunTests : IDisposable
         using (SKSurface target = SKSurface.Create(new SKImageInfo(OrbScene.Width, OrbScene.Height, SKColorType.Bgra8888, SKAlphaType.Premul)))
         {
             target.Canvas.Clear(SKColors.Black);
-            scene.Draw(target.Canvas, 1.5, SKRect.Create(100, 200, 276, 276));
-            scene.Draw(target.Canvas, 1.5, SKRect.Create(700, 100, 0, 0));
+            scene.Draw(target.Canvas, 1.5, SKRect.Create(100, 200, 276, 276), OrbPose.AtRest(OrbLook.Idle));
+            scene.Draw(target.Canvas, 1.5, SKRect.Create(700, 100, 0, 0), OrbPose.AtRest(OrbLook.Idle));
             using SKImage image = target.Snapshot();
             using SKBitmap pixels = SKBitmap.FromImage(image);
             pixels.GetPixel(238, 338).Should().NotBe(SKColors.Black, "the orb is drawn at its slot's centre");
-            pixels.GetPixel(512, 384).Should().Be(SKColors.Black, "the orb and its glow stay inside the slot");
-            pixels.GetPixel(98, 338).Should().Be(SKColors.Black, "the orb and its glow stay inside the slot");
+            pixels.GetPixel(512, 384).Should().Be(SKColors.Black, "the orb stays inside its slot");
+            pixels.GetPixel(98, 338).Should().Be(SKColors.Black, "the orb stays inside its slot");
             pixels.GetPixel(700, 100).Should().Be(SKColors.Black, "an empty slot draws nothing");
         }
 
         Action unavailable = () => OrbScene.Create((_, _) => null!);
-        unavailable.Should().Throw<InvalidOperationException>().WithMessage("Cannot allocate the particle sprite on the GPU.");
+        unavailable.Should().Throw<InvalidOperationException>().WithMessage("Cannot allocate the orb's sprite on the GPU.");
+    }
+
+    [Fact]
+    public void EveryCrustLinkJoinsAnEvenCrustPointToOneOfItsTwoNearestNeighbours()
+    {
+        using OrbScene scene = OrbScene.Create((width, height) => SKSurface.Create(new SKImageInfo(width, height, SKColorType.Bgra8888, SKAlphaType.Premul)));
+        double[] points = scene.CrustPoints.ToArray();
+        int[] links = scene.CrustLinks.ToArray();
+        int count = points.Length / 3;
+
+        links.Should().HaveCount(count * 2, "every second point has two links, each a pair of indexes");
+        for (int index = 0; index < count; index += 2)
+        {
+            int from = index;
+            int[] nearestTwo = Enumerable.Range(0, count)
+                .Where(other => other != from)
+                .OrderBy(other => DistanceSquared(points, from, other))
+                .Take(2)
+                .ToArray();
+            int[] expected = [from, nearestTwo[0], from, nearestTwo[1]];
+            links.AsSpan(index * 2, 4).ToArray().Should().Equal(expected, "crust point {0} is joined to each of its two nearest neighbours (denice-orb.js links.push(i, a, i, b))", from);
+        }
+    }
+
+    private static double DistanceSquared(double[] points, int first, int second)
+    {
+        double dx = points[first * 3] - points[second * 3];
+        double dy = points[(first * 3) + 1] - points[(second * 3) + 1];
+        double dz = points[(first * 3) + 2] - points[(second * 3) + 2];
+        return (dx * dx) + (dy * dy) + (dz * dz);
     }
 
     private void CloseWindowAfter(TimeSpan open)
@@ -456,6 +500,8 @@ public sealed class DesktopRunTests : IDisposable
         _host.Window.OpenWhen = () => _clock.GetElapsedTime(started) < open;
     }
 
+    private BootShow Show() => BootShow.Create(_host.PlaySound, _startup);
+
     private int Run(string? recordingPath) =>
-        _desktop.Run(_session, _startup, recordingPath, durationSeconds: null, _clock, "cache", 0, TimeSpan.FromSeconds(10));
+        _desktop.Run(_session, _startup, recordingPath, durationSeconds: null, RunControl.Create(), _clock, "cache", 0, TimeSpan.FromSeconds(10));
 }

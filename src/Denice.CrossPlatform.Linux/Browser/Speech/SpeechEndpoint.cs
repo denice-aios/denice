@@ -28,6 +28,9 @@ internal sealed class SpeechEndpoint : IApplicationEndpoint
     public IReadOnlyCollection<string> AllowedOrigins { get; } = [SpeechExtension.Origin];
 
     /// <inheritdoc />
+    public bool AllowsApplicationPage => false;
+
+    /// <inheritdoc />
     public Task RunAsync(IApplicationConnection connection, CancellationToken cancellation) => _bridge.RunAsync(connection, cancellation);
 
     /// <summary>Creates the endpoint.</summary>

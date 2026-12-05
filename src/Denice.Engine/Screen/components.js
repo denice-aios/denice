@@ -73,6 +73,10 @@
         (hearing === 'starting' ? ' stroke-dasharray="1.6 1.4"' : '') + '/></g>' +
         (hearing === 'muted' || hearing === 'off' ? '<line x1="9" y1="18.5" x2="15.5" y2="24" stroke-width="2.2"/>' : ''), '0 0 24 25');
     },
+    // Diagnostics: the credits button's "i" in a circle, and the plain display mark that stands in for a logo whose
+    // maker opted out
+    credits: () => svg('<circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/>'),
+    display: () => svg('<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>'),
   };
 
   // ─────────────────────────── IconButton ───────────────────────────
@@ -455,7 +459,8 @@
    *         loading, progress, away (moved out past the window's right edge), awayDistance (px, from LayoutShell),
    *         pageTheme 'system'|'light'|'dark', dictation, interim (address-bar dictation),
    *         onBack, onForward, onReload, onNavigate(url), onMoveAway, onViewRect(rect) (the host draws the tab there).
-   *  Parts: .view (the slot the host draws the active tab into), .address (TextField). */
+   *  Parts: .view (the slot the host draws the active tab into), .empty (the slot the Diagnostics view fills while
+   *  content is 'empty'), .address (TextField). */
   function BrowserDisplay(props) {
     const frame = Panel({ emphasis: 'strong', label: 'Display' });
     frame.el.classList.add('dn-display');
@@ -495,7 +500,7 @@
       }
       requestAnimationFrame(report);
     })();
-    c.el = frame.el; c.view = view; c.address = address; c.parts = { back, fwd, reload, hide, security, progress };
+    c.el = frame.el; c.view = view; c.empty = empty; c.address = address; c.parts = { back, fwd, reload, hide, security, progress };
     c.set({});
     return c;
   }
@@ -624,6 +629,211 @@
 
   const LayoutShell = { MODES: layout.MODES, compute: layout.compute, orbIn: layout.orbIn, mount: mountShell };
 
+  // ─────────────────────────── Diagnostics ───────────────────────────
+  // The Diagnostics display draws only what the core sends over the screen channel (Diagnostics/DiagnosticsMessages.cs):
+  // the cards' facts, which cards are shown, and the run's snapshots. The run's rules live in the core.
+
+  /** A fact with no value reads "Unknown", with the reason in its tooltip and in the card's accessible name. */
+  const UNKNOWN = 'Unknown';
+  const ICON_PATH = '/screen/icons/';
+  /** Every logo a card can show, keyed by its wire name (Diagnostics/LogoBrand.cs): the maker's own file, its caption
+   *  (the logo's accessible name and hover text; a logo never draws without one), the maker, and the maker's trademark
+   *  line in the form it publishes, or the artist's attribution. */
+  const BRANDS = Object.freeze({
+    apple: { src: ICON_PATH + 'os/apple.svg', caption: 'Apple', maker: 'Apple Inc.',
+      notice: 'Apple, the Apple logo and macOS are trademarks of Apple Inc., registered in the U.S. and other countries and regions.' },
+    windows: { src: ICON_PATH + 'os/windows.svg', caption: 'Windows', maker: 'Microsoft',
+      notice: 'Microsoft, Windows and Windows Server are trademarks of the Microsoft group of companies.' },
+    ubuntu: { src: ICON_PATH + 'os/ubuntu-tag.svg', caption: 'Ubuntu', maker: 'Canonical Ltd.',
+      notice: 'Ubuntu and Canonical are registered trademarks of Canonical Ltd.' },
+    tux: { src: ICON_PATH + 'os/tux.svg', caption: 'Linux', maker: 'Larry Ewing',
+      notice: 'Tux was created by Larry Ewing. The vector version was re-illustrated by Garrett LeSage and refined and cleaned up by IFo Hancroft.' },
+    intel: { src: ICON_PATH + 'cpu/intel.svg', caption: 'Intel', maker: 'Intel Corporation',
+      notice: 'Intel, the Intel logo and Intel Core are trademarks of Intel Corporation or its subsidiaries.' },
+    amd: { src: ICON_PATH + 'cpu/amd.svg', caption: 'AMD', maker: 'Advanced Micro Devices, Inc.',
+      notice: 'AMD, the AMD Arrow logo and AMD EPYC are trademarks of Advanced Micro Devices, Inc.' },
+    qualcomm: { src: ICON_PATH + 'cpu/qualcomm.svg', caption: 'Qualcomm', maker: 'Qualcomm Technologies, Inc.',
+      notice: 'Snapdragon and Qualcomm branded products are products of Qualcomm Technologies, Inc. and/or its subsidiaries.' },
+    arm: { src: ICON_PATH + 'cpu/arm.svg', caption: 'Arm', maker: 'Arm Limited',
+      notice: 'Arm is a trademark or registered trademark of Arm Limited (or its subsidiaries or affiliates) in the US and/or elsewhere.' },
+  });
+  /** The makers who asked not to be shown: their cards show the plain display mark with the name, and they leave the
+   *  credits. Policy (Tim): "start with Attribution and let them chose to have their logo not indicated as being
+   *  supported for our product". No maker has asked. */
+  const OPTED_OUT = Object.freeze([]);
+  /** The logo of a brand, { src, caption }, or null for none or a maker who opted out. */
+  const logoFor = (key) => (key && Object.prototype.hasOwnProperty.call(BRANDS, key) && !OPTED_OUT.includes(key)
+    ? { src: BRANDS[key].src, caption: BRANDS[key].caption } : null);
+
+  /** One piece of a card line from a fact ({ value } or { unknown: reason }): its text, or { text, reason } when it is
+   *  unknown; null when the fact doesn't apply (not sent). label names the fact in the reason; say words the value. */
+  function piece(fact, label, say) {
+    if (!fact) return null;
+    const words = say || ((v) => v);
+    return fact.unknown !== undefined ? { text: words(UNKNOWN), reason: label + ': ' + fact.unknown } : words(fact.value);
+  }
+  const pieces = (...xs) => xs.filter((x) => x !== null && x !== undefined);
+
+  /** The OS card's head, from the core's OS facts (Diagnostics/OsFacts.cs). Line 1 the OS and its version with the
+   *  release name as its subscript; line 2 the full version (the update revision only when it is Unknown); Golden's
+   *  line 3 the kernel, also in line 2's tooltip. */
+  function osHead(os) {
+    const version = piece(os.version, 'Version'), kernel = piece(os.kernel, 'Kernel');
+    const revision = os.updateRevision && os.updateRevision.unknown !== undefined ? piece(os.updateRevision, 'UBR', (v) => 'UBR ' + v) : null;
+    return { logo: logoFor(os.brand), title: piece(os.name, 'OS'), sub: piece(os.release, 'Release'),
+      line2: pieces(version, revision),
+      line2Title: typeof version === 'string' && typeof kernel === 'string' ? version + ' · kernel ' + kernel : null,
+      line3: pieces(kernel) };
+  }
+  /** The CPU card's head, from the core's CPU facts (Diagnostics/CpuFacts.cs). Line 1 the chip, with the maker as its
+   *  subscript only when no logo carries it; line 2 the cores and threads; Golden's line 3 the architecture. */
+  function cpuHead(cpu) {
+    const logo = logoFor(cpu.brand), model = piece(cpu.model, 'Model');
+    return { logo, title: piece(cpu.chip, 'Chip'), sub: logo ? null : piece(cpu.maker, 'Maker'),
+      line2: pieces(piece(cpu.cores, 'Cores', (v) => v + ' cores'), piece(cpu.threads, 'Threads', (v) => v + ' threads')),
+      line2Title: typeof model === 'string' ? model : null, line3: pieces(piece(cpu.architecture, 'Architecture')) };
+  }
+  /** Each card's head from the facts, by card (Denice.Abstractions/Contracts/DiagnosticsCard.cs gives the wire names, in camelCase). */
+  const HEADS = Object.freeze({ os: (facts) => osHead(facts.os), cpu: (facts) => cpuHead(facts.cpu) });
+
+  /** A piece as it is read aloud: its text, and an unknown one's reason after it. */
+  const said = (x) => (typeof x === 'string' ? x : x.text + ' (' + x.reason + ')');
+  /** A piece as it is drawn: plain text, or an unknown one in its own span with its reason as the tooltip. */
+  const drawn = (x) => (typeof x === 'string' ? x : h('span', { class: 'dn-dg-unknown', title: x.reason, text: x.text }));
+  const joined = (xs) => xs.flatMap((x, i) => (i ? [' · ', drawn(x)] : [drawn(x)]));
+
+  // ─────────────────────────── HeadCard ───────────────────────────
+  /** HeadCard: one card naming one part of the machine (the OS card, the CPU card): the maker's logo at the left, then
+   *  line 1 (a name with a qualifier as its subscript) and line 2; Golden adds line 3.
+   *  props: density 'compact' | 'golden', head { logo { src, caption } | null, title, sub, line2 [], line2Title, line3 [] }.
+   *  title, sub and the lines' items are pieces: a string, or { text, reason } for a fact that is Unknown.
+   *  compact: 80 tall, radius 16, padding 8; logo 40, gap 8; line 1 24, line 2 20, centred beside the logo, so every line
+   *    fits the right bar at 256.
+   *  golden: 112 tall, padding 16; logo 80, gap 16; line 1 32, lines 2 and 3 24.
+   *  A logo needs its caption: it is the logo's accessible name and hover text, and the card is read as the caption,
+   *  then the lines ("Intel, Core i9-9980HK, 8 cores, 16 threads"). No logo: the plain display mark stands in. */
+  function HeadCard(props) {
+    const el = h('section', { class: 'dn-dg-head', role: 'group' });
+    const c = make((c) => {
+      const { density, head: d } = c.props;
+      el.dataset.density = density;
+      if (!d) { el.replaceChildren(); el.removeAttribute('aria-label'); return; }
+      if (d.logo && !d.logo.caption) throw new Error('HeadCard: a logo needs its caption');
+      const golden = density === 'golden';
+      const name = pieces(d.title, d.sub).map(said).join(' ');
+      el.setAttribute('aria-label', pieces(d.logo ? d.logo.caption : null, name || null).concat(d.line2.map(said), golden ? d.line3.map(said) : []).join(', '));
+      const logo = d.logo ? h('img', { src: d.logo.src, alt: d.logo.caption, title: d.logo.caption }) : null;
+      const lines = [h('b', {}, pieces(d.title ? drawn(d.title) : null, d.sub ? ' ' : null, d.sub ? h('sub', {}, [drawn(d.sub)]) : null)),
+        h('span', { title: d.line2Title || null }, joined(d.line2))];
+      if (golden && d.line3.length) lines.push(h('span', {}, joined(d.line3)));
+      el.replaceChildren(
+        h('span', { class: 'dn-dg-head-logo', 'aria-hidden': 'true', html: logo ? null : Icons.display() }, [logo]),
+        h('span', { class: 'dn-dg-head-text', 'aria-hidden': 'true' }, lines));
+    }, { density: 'compact', head: null }, props);
+    c.el = el; c.set({});
+    return c;
+  }
+
+  // ─────────────────────────── CardsView ───────────────────────────
+  /** CardsView: the cards in the place the window gives Diagnostics, in the order they were shown; once shown, a card
+   *  stays (Tim: "AS there is no remove once shown they STAY"). Compact and Golden: one column; Full: side by side.
+   *  props: density 'compact' | 'golden' | 'full', cards [{ key, head }], footer (an element pinned under the cards: the
+   *  runner) | null, enter (a card new in this set comes in with the entrance: from the right, fading in; under reduced
+   *  motion it only fades), onShown(key) (its entrance ended). */
+  function CardsView(props) {
+    const el = h('div', { class: 'dn-dg-view', role: 'region', 'aria-label': 'Diagnostics' });
+    const made = new Map();
+    const c = make((c) => {
+      const q = c.props;
+      el.dataset.density = q.density;
+      const density = q.density === 'compact' ? 'compact' : 'golden';
+      for (const { key, head } of q.cards) {
+        let card = made.get(key);
+        if (!card) {
+          card = HeadCard({});
+          made.set(key, card);
+          if (q.enter) {
+            const entering = card.el;
+            entering.dataset.enter = 'true';
+            entering.addEventListener('animationend', () => { delete entering.dataset.enter; if (c.props.onShown) c.props.onShown(key); }, { once: true });
+          }
+        }
+        card.set({ density, head });
+      }
+      el.replaceChildren(...q.cards.map(({ key }) => made.get(key).el).concat(q.footer ? [q.footer] : []));
+    }, { density: 'golden', cards: [], footer: null, enter: false, onShown: null }, props);
+    c.el = el; c.set({});
+    return c;
+  }
+
+  // ─────────────────────────── RunnerPanel ───────────────────────────
+  /** The words each state is written in (Denice.Abstractions/Contracts/StepState.cs gives the wire names, in camelCase). */
+  const STATE_WORDS = Object.freeze({ waiting: 'Waiting', running: 'Running', passed: 'Passed', failed: 'Failed', stopped: 'Stopped', skipped: 'Skipped' });
+  /** A state, written in its colour: one look everywhere a state shows. */
+  const stateWord = (state) => h('b', { class: 'dn-dg-st', 'data-state': state, text: STATE_WORDS[state] });
+
+  /** RunnerPanel: the run, in the bottom half of the Diagnostics display: the script with a live cursor. A heading line
+   *  ("Diagnostics run" and the run's state), then each step: its script line, its command and its state; the running
+   *  step is lit and carries its stage under it, and a step that failed or stopped carries its reason. When no step is
+   *  running, the run's stage shows under the list. A polite status says each new stage.
+   *  props: run, the core's snapshot (Diagnostics/DiagnosticsRun.cs) { run { state, stage }, steps [{ line, command,
+   *  state, stage, reason? }] }, or null (the panel is empty). */
+  function RunnerPanel(props) {
+    const el = h('section', { class: 'dn-dg-runner', 'aria-label': 'Diagnostics run' });
+    const say = h('span', { class: 'dn-visually-hidden', role: 'status' });
+    const c = make((c) => {
+      const snap = c.props.run;
+      if (!snap) { el.replaceChildren(say); say.textContent = ''; return; }
+      const current = snap.steps.find((x) => x.state === 'running') || null;
+      const stage = current ? current.stage : snap.run.stage;
+      const list = h('ol', { class: 'dn-dg-list' }, snap.steps.map((x) => {
+        const under = x === current ? x.stage : x.reason || null;
+        return h('li', { 'data-state': x.state, 'aria-current': x === current ? 'step' : null }, [
+          h('span', { class: 'dn-dg-list-n', text: String(x.line) }), h('span', { class: 'dn-dg-list-cmd', text: x.command }), stateWord(x.state)]
+          .concat(under ? [h('span', { class: 'dn-dg-list-stage', text: under })] : []));
+      }));
+      el.replaceChildren(h('header', { class: 'dn-dg-runner-head' }, [h('b', { text: 'Diagnostics run' }), stateWord(snap.run.state)]),
+        list, ...(current ? [] : [h('p', { class: 'dn-dg-runstage', text: snap.run.stage })]), say);
+      if (say.textContent !== stage) say.textContent = stage;
+    }, { run: null }, props);
+    c.el = el; c.set({});
+    return c;
+  }
+
+  // ─────────────────────────── Credits ───────────────────────────
+  let creditsMade = 0;
+  /** Credits: a small button at the bottom left of Denice's window, 8 from both edges, in every view, opens a panel that
+   *  slides up from the bottom edge (at most half the window, scrolling past that; under reduced motion it appears). It
+   *  says Denice is open source and that the logos imply no endorsement, then one line per logo Denice can show: the
+   *  logo with its caption, the maker, and the maker's trademark line or the artist's attribution. A maker on the
+   *  opt-out list is left out. The button or Escape closes it, and Escape returns focus to the button.
+   *  props: open, onToggle(open). */
+  function Credits(props) {
+    const panel = Panel({ emphasis: 'soft', label: 'Credits' });
+    panel.el.classList.add('dn-dg-credits');
+    panel.el.id = 'dn-dg-credits-' + (++creditsMade);
+    const list = h('ul', { class: 'dn-dg-credits-list' }, Object.keys(BRANDS).filter((k) => !OPTED_OUT.includes(k)).map((k) => {
+      const b = BRANDS[k];
+      return h('li', {}, [h('span', { class: 'dn-dg-credits-logo' }, [h('img', { src: b.src, alt: b.caption, title: b.caption })]),
+        h('span', {}, [h('b', { text: b.maker }), h('span', { text: b.notice })])]);
+    }));
+    panel.el.append(h('h2', { class: 'dn-dg-credits-title', text: 'Credits' }),
+      h('p', { class: 'dn-dg-credits-oss', text: 'Denice is open source. These logos identify the systems and hardware Denice reads on this machine. No maker endorses or supports Denice, and none is implied.' }), list);
+    const toggle = (open) => { c.set({ open }); if (c.props.onToggle) c.props.onToggle(open); };
+    const button = IconButton({ size: 'small', icon: Icons.credits(), label: 'Credits', onClick: () => toggle(!c.props.open) });
+    button.el.classList.add('dn-dg-credits-button');
+    button.el.setAttribute('aria-controls', panel.el.id);
+    const el = h('div', { class: 'dn-dg-credits-host' }, [panel.el, button.el]);
+    el.addEventListener('keydown', (e) => { if (e.key === 'Escape' && c.props.open) { toggle(false); button.el.focus(); } });
+    const c = make((c) => {
+      panel.el.dataset.open = String(!!c.props.open);
+      panel.el.inert = !c.props.open;
+      button.el.setAttribute('aria-expanded', String(!!c.props.open));
+    }, { open: false, onToggle: null }, props);
+    c.el = el; c.set({});
+    return c;
+  }
+
   // ─────────────────────────── word clock (design pages only) ───────────────────────────
   /** SpeakingClock: drives Transcript.spoken for the design pages at a fixed rate (170 words a minute, inside the
    *  BBC 160-180 range). In the app the word index comes from the speech engine's word timings, not a clock. */
@@ -646,5 +856,6 @@
   }
 
   window.DeniceUI = { ORB_STATES, applyTheme, h, esc, token, Icons, IconButton, Panel, Orb, Transcript, VoiceControls, SpeechRegion, SecurityIndicator,
-    ProgressLine, TextField, BrowserDisplay, LayoutShell, SpeakingClock, reducedMotion };
+    ProgressLine, TextField, BrowserDisplay, LayoutShell, SpeakingClock, reducedMotion,
+    UNKNOWN, BRANDS, OPTED_OUT, logoFor, osHead, cpuHead, HEADS, HeadCard, CardsView, RunnerPanel, Credits };
 })();

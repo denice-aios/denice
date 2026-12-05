@@ -17,6 +17,7 @@ using Denice.Desktop.Audio;
 using Denice.Desktop.Browser;
 using Denice.Desktop.Frames;
 using Denice.Desktop.Recording;
+using Denice.Engine;
 using Denice.TestHelpers;
 using Xunit;
 using Xunit.Abstractions;
@@ -78,6 +79,7 @@ public sealed class DesktopExecutionTests(ITestOutputHelper output)
     [InlineData("desktop")]
     [InlineData("recovery")]
     [InlineData(ScreenSlice.Scenario)]
+    [InlineData(DiagnosticsSlice.Scenario)]
     public async Task NativeDesktopCompletesWithRenderedContent(string scenario)
     {
         ISystemServices services = SystemServicesBuilder.Real().Build();
@@ -202,7 +204,7 @@ public sealed class DesktopExecutionTests(ITestOutputHelper output)
 
         bool software = args[0].StartsWith(SoftwareGraphicsPrefix, StringComparison.Ordinal);
         string scenario = software ? args[0][SoftwareGraphicsPrefix.Length..] : args[0];
-        if (scenario is not ("browser-audio" or "compositor" or "desktop" or "recovery" or "recovery-audio" or ScreenSlice.Scenario))
+        if (scenario is not ("browser-audio" or "compositor" or "desktop" or "recovery" or "recovery-audio" or ScreenSlice.Scenario or DiagnosticsSlice.Scenario))
         {
             return 2;
         }
@@ -220,7 +222,12 @@ public sealed class DesktopExecutionTests(ITestOutputHelper output)
         else if (string.Equals(scenario, ScreenSlice.Scenario, StringComparison.Ordinal))
         {
             // The screen's first slice, recorded on the Mac GPU (TestArtifacts/desktop-screen/screen-macos-*.mp4).
-            AssertScreen(services, browser, args[1]);
+            RecordScreen(services, browser, args[1], "screen", ScreenSlice.RunSeconds, ScreenSlice.Run);
+        }
+        else if (string.Equals(scenario, DiagnosticsSlice.Scenario, StringComparison.Ordinal))
+        {
+            // The Diagnostics display driven by the core, recorded on the Mac GPU (TestArtifacts/desktop-diagnostics/diagnostics-macos-*.mp4).
+            RecordScreen(services, browser, args[1], "diagnostics", DiagnosticsSlice.RunSeconds, (clock, stage, run, statistics) => DiagnosticsSlice.Run(clock, services.Random.NewGuid().ToString("N"), stage, run, statistics));
         }
         else if (scenario is "recovery" or "recovery-audio")
         {
@@ -242,26 +249,26 @@ public sealed class DesktopExecutionTests(ITestOutputHelper output)
         const string html = "<html><body style='margin:0;background:transparent'><button style='background:red;width:150px;height:80px'>Native fixture</button></body></html>";
         IPlatformDesktop desktop = DesktopRun.Create(browser.CreateDesktopHost(null));
         FixtureChildProcess.Stage(services, "desktop run");
-        int exit = desktop.Run(FixedApplicationSession.Create(new Uri("data:text/html," + Uri.EscapeDataString(html))), QuietStartup.Create(services.Clock), recording, 2, services.Clock, cache, 0, TimeSpan.FromSeconds(10));
+        int exit = desktop.Run(FixedApplicationSession.Create(new Uri("data:text/html," + Uri.EscapeDataString(html))), QuietStartup.Create(services.Clock), recording, 2, RunControl.Create(), services.Clock, cache, 0, TimeSpan.FromSeconds(10));
         Assert.Equal(0, exit);
-        Assert.Null(desktop.LastRecordingError);
+        RecordingAssert.NoError(desktop.LastRecordingError);
         Assert.True(services.FileSystem.GetFileReader().ReadAllBytes(recording).Length > 1024, "The finalized recording must contain encoded frame data.");
         services.Console.WriteLine(desktop.LastFrameStatistics);
         services.Console.WriteLine("Recording artifact: " + recording);
     }
 
     /// <summary>
-    /// The screen's first slice on the Mac GPU: None, Diagnostics pressed into Golden Right, pressed again back to None,
-    /// recorded to TestArtifacts/desktop-screen/screen-macos-*.mp4.
+    /// Records a screen slice on the Mac GPU (<see cref="ScreenSlice"/> or <see cref="DiagnosticsSlice"/>) to
+    /// TestArtifacts/desktop-{name}/{name}-macos-*.mp4.
     /// </summary>
-    private static void AssertScreen(ISystemServices services, FixtureBrowser browser, string directory)
+    private static void RecordScreen(ISystemServices services, FixtureBrowser browser, string directory, string name, double seconds, Func<TimeProvider, Action<string>, Func<IApplicationSession, IStartupTimeline, int>, Func<string>, BootSeen> slice)
     {
         string id = services.Random.NewGuid().ToString("N");
-        string recording = Path.Combine(directory, "screen-macos-" + id + ".mp4");
+        string recording = Path.Combine(directory, name + "-macos-" + id + ".mp4");
         IPlatformDesktop desktop = DesktopRun.Create(browser.CreateDesktopHost(null));
         string cache = Path.Combine(directory, "cache-" + id);
-        ScreenSlice.Run(services.Clock, text => FixtureChildProcess.Stage(services, text), (application, startup) => desktop.Run(application, startup, recording, ScreenSlice.RunSeconds, services.Clock, cache, ScreenSlice.DebugPort, TimeSpan.FromSeconds(10)), () => desktop.LastFrameStatistics);
-        ScreenSlice.AssertRecorded(services, recording, desktop.LastRecordingError, desktop.LastFrameStatistics);
+        BootSeen seen = slice(services.Clock, text => FixtureChildProcess.Stage(services, text), (application, startup) => desktop.Run(application, startup, recording, seconds, RunControl.Create(), services.Clock, cache, ScreenSlice.DebugPort, TimeSpan.FromSeconds(10)), () => desktop.LastFrameStatistics);
+        ScreenSlice.AssertRecorded(services, recording, desktop.LastRecordingError, desktop.LastFrameStatistics, seen, MacRecordingDecoder.Shared);
     }
 
     /// <summary>
@@ -282,7 +289,7 @@ public sealed class DesktopExecutionTests(ITestOutputHelper output)
         Task<int> plays = tone ? Task.Run(() => PlayOnEachLoadAsync(services.Clock, stopPlaying.Token)) : Task.FromResult(0);
         FixtureChildProcess.Stage(services, "recovery run");
         long started = services.Clock.GetTimestamp();
-        int exit = desktop.Run(session, QuietStartup.Create(services.Clock), recording, 6, services.Clock, cache, tone ? RecoveryAudioDebugPort : 0, TimeSpan.FromSeconds(10));
+        int exit = desktop.Run(session, QuietStartup.Create(services.Clock), recording, 6, RunControl.Create(), services.Clock, cache, tone ? RecoveryAudioDebugPort : 0, TimeSpan.FromSeconds(10));
         double seconds = services.Clock.GetElapsedTime(started).TotalSeconds;
         stopPlaying.Cancel();
         int played = plays.WaitAsync(TimeSpan.FromSeconds(30), services.Clock).GetAwaiter().GetResult();
@@ -294,7 +301,7 @@ public sealed class DesktopExecutionTests(ITestOutputHelper output)
         }
 
         Assert.Equal(0, exit);
-        Assert.Null(desktop.LastRecordingError);
+        RecordingAssert.NoError(desktop.LastRecordingError);
         Assert.Null(desktop.LastAudioError);
         Assert.True(session.Stopped.IsCompleted, "The desktop must stop the session before it closes.");
         Assert.True(services.FileSystem.GetFileReader().ReadAllBytes(recording).Length > 1024, "The finalized recording must contain encoded frame data.");
@@ -328,7 +335,7 @@ public sealed class DesktopExecutionTests(ITestOutputHelper output)
         Assert.False(audio.StartsWithEmptyEdit, "The audio track starts after the video: " + audio);
         Assert.True(Math.Abs(audio.DurationSeconds - video.DurationSeconds) <= 0.1, "The audio track does not cover the video: " + audio + " / " + video);
 
-        float[] left = DecodeLeftChannel(recording, out int sampleRate);
+        float[] left = MacRecordingDecoder.DecodeLeftChannel(recording, out int sampleRate);
         IReadOnlyList<ToneSegment> tones = ToneSegment.Find(left, sampleRate);
         services.Console.WriteLine(string.Create(CultureInfo.InvariantCulture, $"Decoded {left.Length / (double)sampleRate:F2} s at {sampleRate} Hz; tones: {string.Join(", ", tones)}"));
         foreach (ToneSegment segment in tones)
@@ -347,63 +354,6 @@ public sealed class DesktopExecutionTests(ITestOutputHelper output)
 
         double silence = tones[1].StartSeconds - tones[0].EndSeconds;
         Assert.True(silence >= (RestartAt - OutageAt).TotalSeconds, string.Create(CultureInfo.InvariantCulture, $"The silence between the tones must span the outage ({(RestartAt - OutageAt).TotalSeconds:F1} s); it lasted {silence:F2} s."));
-    }
-
-    /// <summary>
-    /// Decodes the recording's audio with AVFoundation's AVAudioFile, which the recording run already loaded, into the
-    /// left channel's float samples at the track's rate. The Objective-C runtime and native memory owners make every native
-    /// call; the samples are copied into a pinned managed array.
-    /// </summary>
-    private static float[] DecodeLeftChannel(string recording, out int sampleRate)
-    {
-        IObjectiveCRuntime runtime = ObjectiveCRuntime.Shared;
-        nint fileClass = runtime.Class("AVAudioFile");
-        Assert.True(fileClass != 0, "AVFAudio is not loaded; the recording run loads it with AVFoundation.");
-        nint url = runtime.Call(runtime.Class("NSURL"), "fileURLWithPath:", runtime.NewString(recording));
-
-        // A null error pointer: a failure returns nil, checked below.
-        nint file = runtime.Send(runtime.Call(fileClass, "alloc"), runtime.Selector("initForReading:error:"), url, 0);
-        Assert.True(file != 0, "AVAudioFile could not open the recording's audio track.");
-        nint buffer = 0;
-        try
-        {
-            nint format = runtime.Call(file, "processingFormat");
-            long length = runtime.Call(file, "length");
-            using (RetainedObject retainedFormat = runtime.Own(runtime.Call(format, "retain")))
-            {
-                sampleRate = (int)Math.Round(runtime.SendDouble(retainedFormat, runtime.Selector("sampleRate")));
-            }
-
-            buffer = runtime.Send(runtime.Call(runtime.Class("AVAudioPCMBuffer"), "alloc"), runtime.Selector("initWithPCMFormat:frameCapacity:"), format, (nint)length);
-            Assert.True(buffer != 0, "AVAudioPCMBuffer could not hold the recording's audio.");
-            _ = runtime.Send(file, runtime.Selector("readIntoBuffer:error:"), buffer, 0);
-            int frames = (int)(runtime.Call(buffer, "frameLength") & 0xFFFFFFFF);
-            Assert.True(frames > 0, "AVAudioFile decoded no audio frames.");
-            nint[] channels = new nint[1];
-            float[] samples = new float[frames];
-            CopyFromNative(runtime.Call(buffer, "floatChannelData"), channels, IntPtr.Size);
-            CopyFromNative(channels[0], samples, frames * sizeof(float));
-            return samples;
-        }
-        finally
-        {
-            runtime.Release(buffer);
-            runtime.Release(file);
-        }
-    }
-
-    private static void CopyFromNative<T>(nint source, T[] destination, int bytes)
-        where T : unmanaged
-    {
-        GCHandle pinned = GCHandle.Alloc(destination, GCHandleType.Pinned);
-        try
-        {
-            NativeMemoryCopier.Shared.CopyRows(pinned.AddrOfPinnedObject(), bytes, source, bytes, bytes, 1);
-        }
-        finally
-        {
-            pinned.Free();
-        }
     }
 
     /// <summary>
@@ -474,12 +424,15 @@ public sealed class DesktopExecutionTests(ITestOutputHelper output)
     {
         using MacGpuWindow window = MacGpuWindow.Create(AppKitApplication.Create());
         FixtureChildProcess.Stage(services, "application and GPU window created");
-        using (DesktopFrames frames = DesktopFrames.Create(window, RecordingPipeline.Create(), FrameStatistics.Create(), QuietStartup.Create(services.Clock), services.Clock))
+        using (DesktopFrames frames = DesktopFrames.Create(window, RecordingPipeline.Create(), FrameStatistics.Create(), QuietStartup.Create(services.Clock), services.Clock, BootShow.Create(_ => { }, QuietStartup.Create(services.Clock))))
         {
             // No page reports a slot here: the orb is drawn in the centred slot the None layout gives it.
             frames.OrbSlot = CenteredOrbSlot.In(window.PointSize);
-            byte[] first = ReadRenderedFrame(window, frames, 0);
-            byte[] second = ReadRenderedFrame(window, frames, 1);
+
+            // The boot show's tight orb fades in from the first frame, so both frames come after its fade: the tight orb at
+            // the mark beat's start, then the core becoming the mark.
+            byte[] first = ReadRenderedFrame(window, frames, BootShow.MarkFrom);
+            byte[] second = ReadRenderedFrame(window, frames, BootShow.MarkFrom + 0.4);
             Assert.True(
                 first.Where((value, index) => value != second[index]).Take(101).Count() > 100,
                 "The native orb must change rendered pixels as its animation advances.");

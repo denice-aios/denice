@@ -1,5 +1,6 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using System.Collections.Concurrent;
 using System.Globalization;
 using System.Text;
 using Denice.Abstractions.Contracts;
@@ -13,6 +14,7 @@ using Denice.Desktop.Audio;
 using Denice.Desktop.Browser;
 using Denice.Desktop.Frames;
 using Denice.Desktop.Recording;
+using Denice.Engine;
 using Denice.TestHelpers;
 using SkiaSharp;
 using Xunit;
@@ -52,8 +54,11 @@ public sealed partial class DesktopGpuTests
     /// <summary>The local debugging port the recording scenario uses to start the page's ramps with a user gesture.</summary>
     private const int RecordingDebugPort = 9225;
 
-    /// <summary>The recording scenario's duration from the first application page.</summary>
-    private const double RecordingSeconds = 5;
+    /// <summary>
+    /// The recording scenario's duration from the first application page: the rest of the boot show (4.5 s from the first
+    /// frame), then the ramps, which start after it and take 3.5 s.
+    /// </summary>
+    private const double RecordingSeconds = 10;
 
     /// <summary>The page's time from the lead ramp's start to the after-silence ramp's start: 0.4 s of ramp, then 2 s of silence.</summary>
     private const double LeadToAfterSeconds = 2.4;
@@ -73,9 +78,6 @@ public sealed partial class DesktopGpuTests
         + "const N=19200,b=c.createBuffer(2,N,48000),d=b.getChannelData(0);for(let i=0;i<N;i++)d[i]=0.5*(i+1)/N;"
         + "return c.resume().then(()=>{const t=c.currentTime+0.1;for(const o of [0,2.4,3.1]){const s=c.createBufferSource();s.buffer=b;"
         + "s.connect(c.destination);s.start(t+o);}return c.state;});};</script></body></html>";
-
-    /// <summary>The decoder the recording check runs: ffmpeg, which the GPU fixture job's test-host step installs.</summary>
-    private const string Ffmpeg = "ffmpeg";
 
     private const string ProcessInformationRoot = "/proc";
 
@@ -181,7 +183,7 @@ public sealed partial class DesktopGpuTests
         pipeline.Finish();
         _output.WriteLine("Hardware H.264 encoder: " + pipeline.EncoderName);
         _output.WriteLine($"Captured {pipeline.AcceptedFrames} of 60 GPU frames and encoded {pipeline.EncodedFrames}, dropped {pipeline.DroppedFrames}: PTS 2.00 through 2.58 seconds, then 3.00 through 3.58 seconds, the gap between held copies of frame 29; duration 0.02 seconds each. Quadrants switch at frame 30. The AAC track is silence from 0 to 3.60 seconds. MP4 decode must verify the retained artifact separately.");
-        Assert.Null(pipeline.RecordingError);
+        RecordingAssert.NoError(pipeline.RecordingError);
         Assert.Equal(80, pipeline.EncodedFrames);
         Assert.InRange(pipeline.AcceptedFrames, 31, 60);
         Assert.False(string.IsNullOrEmpty(pipeline.EncoderName));
@@ -236,7 +238,7 @@ public sealed partial class DesktopGpuTests
         using BrowserMixer refusedMixer = BrowserMixer.Create((_, _) => refusedOutput);
         IPlatformDesktop refused = DesktopRun.Create(LinuxDesktopHost.Create(services.Environment.GetBaseDirectory(), refusedMixer));
 
-        Assert.Throws<IOException>(() => refused.Run(FixedApplicationSession.Create(new Uri("http://127.0.0.1/")), QuietStartup.Create(services.Clock), existing, 1, services.Clock, Path.Combine(output, "desktop-recording-refused-cache"), 0, TimeSpan.FromSeconds(10)));
+        Assert.Throws<IOException>(() => refused.Run(FixedApplicationSession.Create(new Uri("http://127.0.0.1/")), QuietStartup.Create(services.Clock), existing, 1, RunControl.Create(), services.Clock, Path.Combine(output, "desktop-recording-refused-cache"), 0, TimeSpan.FromSeconds(10)));
 
         Assert.Equal("existing recording", services.FileSystem.GetFileReader().ReadAllText(existing));
         Assert.Equal(0, refusedOutput.Cycles);
@@ -275,6 +277,7 @@ public sealed partial class DesktopGpuTests
             SpeechRecoveryScenario => AssertSpeechRecovery,
             SoftwareBrowserAudioScenario => AssertSoftwareBrowserAudio,
             ScreenSlice.Scenario => AssertScreen,
+            DiagnosticsSlice.Scenario => AssertDiagnostics,
             _ => null,
         };
         if (scenario is null)
@@ -382,14 +385,32 @@ public sealed partial class DesktopGpuTests
         string recording = Path.Combine(output, "linux-desktop-recording.mp4");
         using var speakers = new FakeMixerOutput();
         using BrowserMixer mixer = BrowserMixer.Create((_, _) => speakers);
-        IPlatformDesktop desktop = DesktopRun.Create(LinuxDesktopHost.Create(services.Environment.GetBaseDirectory(), mixer));
-        Task<string> ramps = Task.Run(() => StartRampsAsync(services.Clock));
+        var host = new WindowSizeHost(LinuxDesktopHost.Create(services.Environment.GetBaseDirectory(), mixer));
+        IPlatformDesktop desktop = DesktopRun.Create(host);
+
+        // The ramps start once the boot show has finished and its sound has played out, and the track is measured from
+        // there: the show's sound plays before it, and the ramps after it.
+        TimeProvider clock = services.Clock;
+        long zero = clock.GetTimestamp();
+        var startupLines = new ConcurrentQueue<string>();
+        var showFinished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        IStartupTimeline startup = StartupTimeline.Create(clock, zero, startupLines.Enqueue, () => showFinished.TrySetResult());
+        Task<double> bootShowOver = Task.Run(async () =>
+        {
+            await WaitForBootShowAsync(clock, () => BootShowOver(showFinished.Task, mixer.Core)).ConfigureAwait(false);
+            return clock.GetElapsedTime(zero).TotalMilliseconds;
+        });
+        Task<string> ramps = Task.Run(async () =>
+        {
+            _ = await bootShowOver.ConfigureAwait(false);
+            return await StartRampsAsync(clock).ConfigureAwait(false);
+        });
         FixtureChildProcess.Stage(services, "recording run");
-        int exit = desktop.Run(FixedApplicationSession.Create(new Uri("data:text/html," + Uri.EscapeDataString(RampPage))), QuietStartup.Create(services.Clock), recording, RecordingSeconds, services.Clock, Path.Combine(output, "desktop-recording-cache"), RecordingDebugPort, TimeSpan.FromSeconds(10));
+        int exit = desktop.Run(FixedApplicationSession.Create(new Uri("data:text/html," + Uri.EscapeDataString(RampPage))), startup, recording, RecordingSeconds, RunControl.Create(), services.Clock, Path.Combine(output, "desktop-recording-cache"), RecordingDebugPort, TimeSpan.FromSeconds(10));
         services.Console.WriteLine(desktop.LastFrameStatistics);
         services.Console.WriteLine("Recording artifact: " + recording);
         Assert.Equal(0, exit);
-        Assert.Null(desktop.LastRecordingError);
+        RecordingAssert.NoError(desktop.LastRecordingError);
         Assert.Null(desktop.LastAudioError);
         Assert.True(ramps.IsCompleted, "The page's ramps were not started during the recording.");
         Assert.Equal("\"running\"", ramps.GetAwaiter().GetResult());
@@ -407,62 +428,34 @@ public sealed partial class DesktopGpuTests
         Assert.False(video.StartsWithEmptyEdit, "The video track starts after the audio: " + video);
         Assert.True(video.DurationSeconds >= RecordingSeconds - 0.5, "The recording is shorter than its duration: " + video);
 
-        // The recording is the presented frame at the window's pixel size; the fixture's window opens at 1024x768.
-        Assert.True(video.Width == OrbScene.Width && video.Height == OrbScene.Height, "The recording is not at the window's pixel size: " + video);
+        // The recording is the presented frame at the window's real pixel size (the window opens maximized; the window
+        // manager decides that size), made even for the encoder.
+        SKSizeI window = EncoderSize.Even(host.RecordedWindowSize ?? throw new InvalidOperationException("The run created no recording encoder."));
+        Assert.True(video.Width == window.Width && video.Height == window.Height, "The recording is not at the window's pixel size " + window + ": " + video);
         Assert.True(Math.Abs(audio.DurationSeconds - video.DurationSeconds) <= 0.1, "The audio track does not cover the video: " + audio + " / " + video);
 
-        // The recorded audio itself: decoded, the ramps must be complete, in place and separated by silence.
-        float[] left = AudioProofScore.Channel(DecodeAudio(recording, services.Clock), 0);
+        AssertRampsAfterTheBootShow(services, recording, StartupEventMilliseconds(startupLines, "first-frame"), bootShowOver.GetAwaiter().GetResult());
+        services.Console.WriteLine(string.Create(CultureInfo.InvariantCulture, $"Speaker cycles with sound: {speakers.AudibleCycles} of {speakers.Cycles}. The decoded AAC track carries the lead, after-silence and tail ramps complete, within RMS {LossyRampAnalysis.RmsBound} and ±{LossyRampAnalysis.OnsetTolerance} samples of the page's spacing, with silence between."));
+    }
+
+    /// <summary>
+    /// The recorded audio itself, decoded: after the boot show and its sound, the ramps must be complete, in place and
+    /// separated by silence. The recording starts at the first frame; the track is measured from the boot show's end there,
+    /// two AAC frames later so the encoder's priming cannot carry the show's last samples past the cut.
+    /// </summary>
+    private static void AssertRampsAfterTheBootShow(ISystemServices services, string recording, double firstFrameMs, double bootShowOverMs)
+    {
+        float[] left = new LinuxRecordingDecoder(services.FileSystem.GetFileReader(), services.Clock).DecodeLeftChannel(recording);
         foreach (LossyRampAnalysis.Segment segment in LossyRampAnalysis.Find(left))
         {
             services.Console.WriteLine("Recorded ramp: " + segment);
         }
 
-        List<string> failures = LossyRampAnalysis.CheckLeadGapAfterTail(left, LeadToAfterSeconds, AfterToTailSeconds);
+        int from = (int)Math.Round((bootShowOverMs - firstFrameMs) * 48) + (2 * LossyRampAnalysis.AacFrame);
+        services.Console.WriteLine(string.Create(CultureInfo.InvariantCulture, $"The ramps are measured from {from / 48000.0:F3} s, after the boot show and its sound."));
+        Assert.InRange(from, 0, left.Length);
+        List<string> failures = LossyRampAnalysis.CheckLeadGapAfterTail(left[from..], LeadToAfterSeconds, AfterToTailSeconds);
         Assert.True(failures.Count == 0, string.Join("\n", failures));
-        services.Console.WriteLine(string.Create(CultureInfo.InvariantCulture, $"Speaker cycles with sound: {speakers.AudibleCycles} of {speakers.Cycles}. The decoded AAC track carries the lead, after-silence and tail ramps complete, within RMS {LossyRampAnalysis.RmsBound} and ±{LossyRampAnalysis.OnsetTolerance} samples of the page's spacing, with silence between."));
-    }
-
-    /// <summary>
-    /// Decodes the recording's audio track to interleaved 48 kHz stereo float32 with ffmpeg, as the macOS validation's
-    /// mp4-ramps.py does. A missing ffmpeg fails the check: the fixture job installs it, and the check is never skipped.
-    /// </summary>
-    private static byte[] DecodeAudio(string recording, TimeProvider clock)
-    {
-        string[] arguments = ["-v", "error", "-i", recording, "-map", "0:a", "-f", "f32le", "-ar", "48000", "-"];
-        ITestProcess process;
-        try
-        {
-            process = TestProcess.Start(new TestProcessStart(Ffmpeg, arguments, [], RedirectInput: false, RedirectOutput: true, RedirectError: true));
-        }
-        catch (System.ComponentModel.Win32Exception missing)
-        {
-            throw new InvalidOperationException("The recording's audio check requires ffmpeg on the test host (the GPU fixture job's test-host step installs it); it was not found: " + missing.Message, missing);
-        }
-
-        using (process)
-        using (var pcm = new MemoryStream())
-        {
-            Task<string> errors = FixtureChildProcess.ReadTextAsync(process.StandardError);
-            process.StandardOutput.CopyTo(pcm);
-            int exitCode;
-            try
-            {
-                exitCode = process.WaitForExitAsync(TimeSpan.FromSeconds(60), clock).GetAwaiter().GetResult();
-            }
-            catch (TimeoutException timeout)
-            {
-                process.Kill(entireTree: false);
-                throw new TimeoutException("ffmpeg did not decode the recording within 60 seconds.", timeout);
-            }
-
-            if (exitCode != 0)
-            {
-                throw new InvalidOperationException($"ffmpeg could not decode the recording's audio (exit {exitCode}): {errors.GetAwaiter().GetResult()}");
-            }
-
-            return pcm.ToArray();
-        }
     }
 
     /// <summary>Calls the page's play() with a user gesture through the debug port, retrying until the page has loaded.</summary>
@@ -479,6 +472,34 @@ public sealed partial class DesktopGpuTests
             }
 
             await Task.Delay(TimeSpan.FromMilliseconds(50), clock).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>
+    /// Whether the boot show is over for a fixture that measures the mix: the show has finished (the start timeline's
+    /// show-finished) and the mixer has played every frame of the show's sound, which can outlast the show by a few frames.
+    /// </summary>
+    private static double StartupEventMilliseconds(IEnumerable<string> lines, string name)
+    {
+        string prefix = "startup event=" + name + " ms=";
+        string line = lines.FirstOrDefault(item => item.StartsWith(prefix, StringComparison.Ordinal)) ?? throw new InvalidOperationException("The start timeline has no " + name + " event.");
+        return double.Parse(line[prefix.Length..], CultureInfo.InvariantCulture);
+    }
+
+    private static bool BootShowOver(Task showFinished, MixerCore mixer) => showFinished.IsCompletedSuccessfully && mixer.HostSoundsPlayed;
+
+    /// <summary>Waits until the boot show is over (<see cref="BootShowOver"/>), checking every 10 ms for at most 30 s.</summary>
+    private static async Task WaitForBootShowAsync(TimeProvider clock, Func<bool> bootShowOver)
+    {
+        long started = clock.GetTimestamp();
+        while (!bootShowOver())
+        {
+            if (clock.GetElapsedTime(started) > TimeSpan.FromSeconds(30))
+            {
+                throw new TimeoutException("The boot show did not finish within 30 s.");
+            }
+
+            await Task.Delay(TimeSpan.FromMilliseconds(10), clock).ConfigureAwait(false);
         }
     }
 
@@ -638,7 +659,7 @@ public sealed partial class DesktopGpuTests
         using SKSurface surface = graphics.CreateWindowTarget();
         SKSizeI size = graphics.Window.Size;
         surface.Canvas.Clear(SKColors.Black);
-        scene.Draw(surface.Canvas, seconds, CenteredOrbSlot.In(size));
+        scene.Draw(surface.Canvas, seconds, CenteredOrbSlot.In(size), OrbPose.AtRest(OrbLook.Idle));
         surface.Flush();
         graphics.Egl.FlushSkiaAndWait();
         var bitmap = new SKBitmap(new SKImageInfo(size.Width, size.Height, SKColorType.Rgba8888, SKAlphaType.Premul));

@@ -6,6 +6,12 @@
 # card and uses its own fake output, so no page audio reaches DENICE (GPU run 46222042496); a null sink gives Chromium its
 # Pulse path, which DENICE redirects (as the L2 containers do).
 #
+# The null sink takes norewinds=1. Without it the sink renders up to two seconds ahead (module-null-sink's BLOCK_USEC) and
+# its timer is not re-armed when a stream connects, so DENICE's mixer stream got its first write requests and then none for
+# about two seconds: no mixer cycles, so the recording had no audio or silence and its muxer held the video back (the boot
+# show's logo beat was dropped from the Linux diagnostics video). With norewinds the sink renders at most 50 ms ahead
+# (BLOCK_USEC_NOREWINDS) and pulls steadily, as a device sink does; a sink that only discards audio never needs a rewind.
+#
 #   start-linux-pulse-null-sink.sh <evidence-dir>
 set -euo pipefail
 
@@ -16,7 +22,7 @@ runtime="$RUNNER_TEMP/pulse"
 mkdir -p "$runtime"
 PULSE_RUNTIME_PATH="$runtime" pulseaudio --daemonize=yes --exit-idle-time=-1 --disallow-exit -n \
   --load="module-native-protocol-unix socket=$runtime/native auth-anonymous=1" \
-  --load="module-null-sink sink_name=denice_null" --load="module-always-sink" --log-target="file:$PWD/$evidence/pulseaudio.log"
+  --load="module-null-sink sink_name=denice_null norewinds=1" --load="module-always-sink" --log-target="file:$PWD/$evidence/pulseaudio.log"
 for _ in $(seq 1 20); do PULSE_SERVER="unix:$runtime/native" pactl info > /dev/null 2>&1 && break; sleep 0.5; done
 PULSE_SERVER="unix:$runtime/native" pactl set-default-sink denice_null
 PULSE_SERVER="unix:$runtime/native" pactl info | tee "$evidence/pactl-info.txt"

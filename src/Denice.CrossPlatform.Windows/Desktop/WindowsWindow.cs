@@ -94,7 +94,9 @@ internal sealed class WindowsWindow : IDisposable
 
         var window = new WindowsWindow(handle, failures);
         Windows.Add(handle, window);
-        Win32.ShowWindow(handle, 5);
+
+        // Tim: start "max screen as much as the OS will easily allow": SW_MAXIMIZE.
+        Win32.ShowWindow(handle, 3);
         return window;
     }
 

@@ -1,6 +1,5 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
-using System.Runtime.InteropServices;
 using Denice.Abstractions.Contracts;
 using Denice.CrossPlatform.Windows.Hardware.Recording;
 using Denice.CrossPlatform.Windows.Recording;
@@ -49,7 +48,7 @@ public sealed class WindowsRecorderAudioTests
             writer.FinalizeFile();
         }
 
-        short[] decoded = Decode(path);
+        short[] decoded = WindowsRecordingDecoder.DecodePcm16Stereo(path);
 
         // AAC adds encoder priming and padding; the decoded length stays within a few frames of 1024 of the written second.
         Assert.InRange(decoded.Length / 2, Rate - 2048, Rate + 4096);
@@ -102,29 +101,6 @@ public sealed class WindowsRecorderAudioTests
         }
 
         track.Append([.. samples, .. samples], 2, frames, Rate, new RecordingAudioTimeline.Placement(position, 0));
-    }
-
-    private static short[] Decode(string path)
-    {
-        using MfNative.Session session = MfNative.OpenSession();
-        using IMediaReader reader = MediaReader.Open(path);
-        Assert.Equal(new DecodedAudioFormat(Rate, 2), reader.DecodeAudioAsPcm16());
-        var decoded = new List<short>();
-        for (int reads = 0; reads < 1000; reads++)
-        {
-            DecodedSample sample = reader.ReadAudio();
-            if (sample.Data is { } bytes)
-            {
-                decoded.AddRange(MemoryMarshal.Cast<byte, short>(bytes).ToArray());
-            }
-
-            if (sample.EndOfStream)
-            {
-                return [.. decoded];
-            }
-        }
-
-        throw new InvalidOperationException("The decoder did not reach the end of the audio track.");
     }
 
     private static double Rms(short[] stereo, double fromSeconds, double toSeconds)

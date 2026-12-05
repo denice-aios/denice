@@ -1,0 +1,7 @@
+# The Windows Rust programs (the loader and the entry) link the C runtime statically, so they start on a machine
+# without the Visual C++ Redistributable: the Windows GPU VM's loader exited 127 because VCRUNTIME140.dll was missing.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
+
+[target.aarch64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

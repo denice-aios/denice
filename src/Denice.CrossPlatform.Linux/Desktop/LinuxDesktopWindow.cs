@@ -62,6 +62,7 @@ internal sealed class LinuxDesktopWindow : IDesktopWindow
         }
 
         _disposed = true;
+        _graphics.BindForRelease();
         _resizedFrame?.Dispose();
         _presentation?.Dispose();
         _page.Dispose();
@@ -71,6 +72,13 @@ internal sealed class LinuxDesktopWindow : IDesktopWindow
 
     /// <inheritdoc />
     public IDisposable BeginIteration() => NoIterationScope.Instance;
+
+    /// <inheritdoc />
+    public IDisposable UseGpu()
+    {
+        _graphics.MakeCurrent();
+        return new GpuScope(_graphics.ReleaseCurrent);
+    }
 
     /// <inheritdoc />
     public void PumpEvents(IPlatformBrowser browser)
@@ -93,7 +101,7 @@ internal sealed class LinuxDesktopWindow : IDesktopWindow
     /// <inheritdoc />
     public void Present(double seconds, in SceneLayout layout)
     {
-        SKSizeI size = PixelSize;
+        SKSizeI size = layout.PixelSize;
         if (!IsOpen)
         {
             return;
@@ -166,7 +174,7 @@ internal sealed class LinuxDesktopWindow : IDesktopWindow
     /// <summary>Draws the orb in its slot, the page over the scene and a shown popup, mapped onto the canvas's pixel size.</summary>
     private void Compose(SKCanvas canvas, double seconds, in SceneLayout layout)
     {
-        canvas.Clear(SKColors.Black);
+        canvas.Clear(OrbScene.Ground);
         canvas.Save();
         layout.MapScene(canvas);
         layout.DrawOrb(canvas, seconds);
@@ -213,7 +221,7 @@ internal sealed class LinuxDesktopWindow : IDesktopWindow
 
         _resizedFrame ??= LinuxOwnedTexture.Create(_graphics, _recordingSize.Width, _recordingSize.Height);
         SKCanvas canvas = _resizedFrame.Surface.Canvas;
-        canvas.Clear(SKColors.Black);
+        canvas.Clear(OrbScene.Ground);
         using (SKImage image = presentation.Surface.Snapshot())
         {
             canvas.DrawImage(image, OrbScene.AspectFit(presentation.Width, presentation.Height, _recordingSize.Width, _recordingSize.Height), new SKSamplingOptions(SKFilterMode.Linear));

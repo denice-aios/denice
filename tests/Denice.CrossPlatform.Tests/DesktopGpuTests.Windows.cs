@@ -104,7 +104,7 @@ public sealed partial class DesktopGpuTests
             pipeline.RecordFrame(59);
             pipeline.StopIntake();
             pipeline.Finish();
-            Assert.Null(pipeline.RecordingError);
+            RecordingAssert.NoError(pipeline.RecordingError);
             Assert.Equal(50, pipeline.AcceptedFrames);
             Assert.Equal(60, pipeline.EncodedFrames);
             Assert.False(string.IsNullOrEmpty(pipeline.EncoderName));
@@ -214,29 +214,17 @@ public sealed partial class DesktopGpuTests
 
     private static void AssertDecodedRecording(string path)
     {
-        using var session = MfNative.OpenSession();
-        using IMediaReader reader = MediaReader.Open(path);
-        Assert.Equal(new DecodedVideoFormat(256, 256), reader.DecodeVideoAsNv12());
         int samples = 0;
-        bool ended = false;
-        for (int reads = 0; reads < 120; reads++)
+        bool ended = WindowsRecordingDecoder.ReadVideo(path, (format, sample) =>
         {
-            DecodedSample sample = reader.ReadVideo();
-            if (sample.Data is { } pixels)
-            {
-                Assert.True(samples < 60, "Decoder returned more than the scheduled sixty samples.");
-                long expected = samples * 10_000_000L / 60;
-                Assert.InRange(sample.Time, expected - 1, expected + 1);
-                AssertDecodedPattern(pixels, samples >= 30);
-                samples++;
-            }
-
-            if (sample.EndOfStream)
-            {
-                ended = true;
-                break;
-            }
-        }
+            Assert.Equal(new DecodedVideoFormat(256, 256), format);
+            Assert.True(samples < 60, "Decoder returned more than the scheduled sixty samples.");
+            long expected = samples * 10_000_000L / 60;
+            Assert.InRange(sample.Time, expected - 1, expected + 1);
+            AssertDecodedPattern(sample.Data!, samples >= 30);
+            samples++;
+            return true;
+        });
 
         Assert.True(ended, "Decoder did not reach end of stream.");
         Assert.Equal(60, samples);
@@ -265,7 +253,7 @@ public sealed partial class DesktopGpuTests
         using SKSurface target = context.CreateWindowTarget(size.Width, size.Height);
         SKCanvas canvas = target.Canvas;
         canvas.Clear(SKColors.Black);
-        scene.Draw(canvas, seconds, CenteredOrbSlot.In(size));
+        scene.Draw(canvas, seconds, CenteredOrbSlot.In(size), OrbPose.AtRest(OrbLook.Idle));
         target.Flush();
         context.FlushAndWait();
         var pixels = new SKBitmap(new SKImageInfo(size.Width, size.Height, SKColorType.Rgba8888, SKAlphaType.Premul));

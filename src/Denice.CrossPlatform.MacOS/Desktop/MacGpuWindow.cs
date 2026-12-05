@@ -15,7 +15,9 @@ namespace Denice.CrossPlatform.MacOS.Desktop;
 /// The macOS desktop window: the Cocoa event loop and autorelease pools, and the Metal compositor that draws the core's
 /// <see cref="SceneLayout"/> (the window's content in points, at its backing scale) into the encoder-aligned drawable and copies the presented frame into the encoder's buffers.
 /// Every GPU, Metal and window call goes through <see cref="IMetalWindow"/>, and every AppKit call through
-/// <see cref="IAppKitApplication"/>, so this logic runs against fakes on any machine.
+/// <see cref="IAppKitApplication"/>, so this logic runs against fakes on any machine. AppKit stays on the main thread:
+/// <see cref="Present"/> and the recording's copies run on the frames thread and touch only Metal, the layer's drawables and
+/// Skia, never the window's geometry or title.
 /// </summary>
 internal sealed class MacGpuWindow : IDesktopWindow
 {
@@ -26,7 +28,6 @@ internal sealed class MacGpuWindow : IDesktopWindow
     internal const int Height = OrbScene.Height;
 
     private const string Title = "DENICE — Native GPU Prototype";
-    private static readonly SKColor SceneBackground = new(5, 8, 18);
     private readonly IMetalWindow _gpu;
     private readonly IAppKitApplication _cocoa;
     private readonly nint _lifetimePool;
@@ -112,6 +113,10 @@ internal sealed class MacGpuWindow : IDesktopWindow
     public IDisposable BeginIteration() => new Pool(_cocoa);
 
     /// <inheritdoc />
+    /// <remarks>Metal is not bound to a thread: the scope is the calling thread's autorelease pool, which the frames thread needs for each drawable.</remarks>
+    public IDisposable UseGpu() => new Pool(_cocoa);
+
+    /// <inheritdoc />
     public void PumpEvents(IPlatformBrowser browser)
     {
         ArgumentNullException.ThrowIfNull(browser);
@@ -156,7 +161,7 @@ internal sealed class MacGpuWindow : IDesktopWindow
     /// <inheritdoc />
     public void Present(double seconds, in SceneLayout layout)
     {
-        SKSizeI size = PixelSize;
+        SKSizeI size = layout.PixelSize;
         SceneLayout frame = layout;
         _ = _gpu.Present(size.Width, size.Height, destination =>
         {
@@ -269,7 +274,7 @@ internal sealed class MacGpuWindow : IDesktopWindow
 
     private static void DrawAspectFit(SKCanvas canvas, SKImage image, int width, int height)
     {
-        canvas.Clear(SKColors.Black);
+        canvas.Clear(OrbScene.Ground);
         canvas.DrawImage(image, OrbScene.AspectFit(image.Width, image.Height, width, height), SKSamplingOptions.Default);
     }
 
@@ -284,7 +289,7 @@ internal sealed class MacGpuWindow : IDesktopWindow
     /// <summary>Draws the orb in its slot, the page over the scene and a shown popup, mapped onto the canvas's pixel size.</summary>
     private void Compose(SKCanvas canvas, double seconds, in SceneLayout layout)
     {
-        canvas.Clear(SceneBackground);
+        canvas.Clear(OrbScene.Ground);
         canvas.Save();
         layout.MapScene(canvas);
         layout.DrawOrb(canvas, seconds);

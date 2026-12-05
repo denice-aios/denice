@@ -1,0 +1,11 @@
+{
+  "margin": 16,
+  "gap": 12,
+  "golden": 0.382,
+  "compactRatio": 0.2,
+  "compactMin": 160,
+  "compactMax": 320,
+  "rail": 96,
+  "orbHeight": 0.36,
+  "displayMin": 280
+}

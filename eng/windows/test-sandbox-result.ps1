@@ -57,8 +57,9 @@ try {
 <UnitTestResult testName="ImportedTexturePreservesColorAndOrientation(textureFormat: &quot;Rgba8&quot;, colorType: Rgba8888)" outcome="Passed" />
 <UnitTestResult testName="ImportedTexturePreservesColorAndOrientation(textureFormat: &quot;Bgra8&quot;, colorType: Bgra8888)" outcome="Passed" />
 <UnitTestResult testName="TheScreenStartsInNoneAndDiagnosticsOpensAndClosesTheEmptyDisplayInGoldenRight" outcome="Passed" />
+<UnitTestResult testName="TheCoreOpensDiagnosticsAndShowsTheOsAndCpuCardsWithTheRunner" outcome="Passed" />
 </Results>
-<ResultSummary outcome="Completed"><Counters total="5" executed="5" passed="5" /></ResultSummary>
+<ResultSummary outcome="Completed"><Counters total="6" executed="6" passed="6" /></ResultSummary>
 </TestRun>
 '@
     $trxPath = Join-Path $directory 'hardware.trx'
@@ -68,7 +69,7 @@ try {
     Assert-Rejected 'encoder fixture absent' $readHardware
     $trx.Replace('&quot;Bgra8&quot;', '&quot;Rgba8&quot;') | Set-Content $trxPath
     Assert-Rejected 'BGRA fixture absent and RGBA duplicated' $readHardware
-    $trx.Replace('executed="5"', 'executed="4"') | Set-Content $trxPath
+    $trx.Replace('executed="6"', 'executed="5"') | Set-Content $trxPath
     Assert-Rejected 'incomplete execution counters' $readHardware
     $trx | Set-Content $trxPath
     $hardwareResult = & $readHardware

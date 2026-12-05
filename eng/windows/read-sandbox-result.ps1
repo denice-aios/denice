@@ -40,7 +40,7 @@ function Read-DeniceHardwareFixtureResult {
     $results = @($report.TestRun.Results.UnitTestResult)
     $counters = $report.TestRun.ResultSummary.Counters
     if ($report.TestRun.ResultSummary.outcome -ne 'Completed' -or
-        $results.Count -lt 5 -or [int]$counters.total -ne $results.Count -or
+        $results.Count -lt 6 -or [int]$counters.total -ne $results.Count -or
         [int]$counters.executed -ne $results.Count -or [int]$counters.passed -ne $results.Count -or
         @($results | Where-Object { $_.outcome -ne 'Passed' }).Count -ne 0) {
         throw 'Hardware fixture report is incomplete, skipped, or failed.'
@@ -115,8 +115,8 @@ function Assert-DeniceFixturePayload {
 function Assert-DeniceHardwareFixtureNames {
     [CmdletBinding()]
     param([Parameter(Mandatory = $true)][AllowEmptyCollection()][string[]]$Names)
-    if ($Names.Count -ne 5) { throw 'Expected exactly the five Windows GPU cases.' }
-    foreach ($name in @('HardwareWindowSubmitsDistinctGpuFramesAndCloses', 'HardwareEncoderDecodesHeldFramesWithCorrectOrientationAndTimes', 'TheScreenStartsInNoneAndDiagnosticsOpensAndClosesTheEmptyDisplayInGoldenRight')) {
+    if ($Names.Count -ne 6) { throw 'Expected exactly the six Windows GPU cases.' }
+    foreach ($name in @('HardwareWindowSubmitsDistinctGpuFramesAndCloses', 'HardwareEncoderDecodesHeldFramesWithCorrectOrientationAndTimes', 'TheScreenStartsInNoneAndDiagnosticsOpensAndClosesTheEmptyDisplayInGoldenRight', 'TheCoreOpensDiagnosticsAndShowsTheOsAndCpuCardsWithTheRunner')) {
         if (@($Names | Where-Object { $_ -match ('(^|\.)' + $name + '$') }).Count -ne 1) {
             throw "Required hardware fixture is absent or duplicated: $name"
         }

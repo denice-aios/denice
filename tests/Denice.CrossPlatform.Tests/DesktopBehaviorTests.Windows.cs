@@ -5,6 +5,7 @@ using Denice.CrossPlatform.Failures;
 using Denice.CrossPlatform.Windows.Desktop;
 using Denice.CrossPlatform.Windows.Recording;
 using Denice.Desktop;
+using Denice.Engine;
 using Denice.TestHelpers;
 using SkiaSharp;
 using Xunit;
@@ -101,12 +102,12 @@ public sealed class DesktopBehaviorTests
             IPlatformDesktop desktop = DesktopRun.Create(WindowsDesktopHost.Create(Termination()));
 
             TimeProvider clock = InstantWaitClock.Create();
-            Exception? failure = Record.Exception(() => desktop.Run(session, QuietStartup.Create(clock), existing, 1, clock, Path.Combine(directory, "cache"), 0, TimeSpan.FromSeconds(10)));
+            Exception? failure = Record.Exception(() => desktop.Run(session, QuietStartup.Create(clock), existing, 1, RunControl.Create(), clock, Path.Combine(directory, "cache"), 0, TimeSpan.FromSeconds(10)));
 
             Assert.NotNull(failure);
             Assert.Equal("existing recording", services.FileSystem.GetFileReader().ReadAllText(existing));
             Assert.Contains("Rendered 0 frames;", desktop.LastFrameStatistics, StringComparison.Ordinal);
-            Assert.Null(desktop.LastRecordingError);
+            RecordingAssert.NoError(desktop.LastRecordingError);
         }
         finally
         {

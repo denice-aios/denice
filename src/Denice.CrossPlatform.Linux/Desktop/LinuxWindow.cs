@@ -127,6 +127,9 @@ internal sealed class LinuxWindow : ILinuxWindow
             }
 
             _ = X11.StoreName(display, handle, "DENICE — Native GPU Prototype");
+
+            // Tim: start "max screen as much as the OS will easily allow": the window manager's maximize hint.
+            _ = X11.SetMaximized(display, handle);
             _ = X11.MapWindow(display, handle);
             _ = X11.Flush(display);
             return window;

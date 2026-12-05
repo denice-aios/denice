@@ -9,6 +9,8 @@ using System.Threading;
 using System.Threading.Tasks;
 using Denice.Abstractions.Contracts;
 using Denice.Engine;
+using Denice.Engine.Diagnostics;
+using Denice.Engine.Messages;
 using Denice.Updates;
 
 namespace Denice.Runtime;
@@ -141,12 +143,12 @@ internal sealed class Program
     /// Runs the desktop on the session, then stops the session on every path and waits up to ten seconds for its
     /// server to be released; a teardown failure or timeout is reported and makes the exit nonzero.
     /// </summary>
-    private static int RunDesktop(ISystemServices services, IApplicationSession application, IStartupTimeline startup, SettingsFile settings, string? recordingPath, double? seconds)
+    private static int RunDesktop(ISystemServices services, IApplicationSession application, IStartupTimeline startup, SettingsFile settings, string? recordingPath, double? seconds, IRunControl control)
     {
         int result = 1;
         try
         {
-            result = services.Platform.Desktop.Run(application, startup, recordingPath, seconds, services.Clock, settings.ReadBrowserCachePath(), settings.ReadBrowserDebugPort(), settings.ReadBrowserGpuCopyTimeout());
+            result = services.Platform.Desktop.Run(application, startup, recordingPath, seconds, control, services.Clock, settings.ReadBrowserCachePath(), settings.ReadBrowserDebugPort(), settings.ReadBrowserGpuCopyTimeout());
         }
         finally
         {
@@ -172,51 +174,84 @@ internal sealed class Program
         var command = new Command("gui", "Open the DENICE desktop.");
         var record = new Option<string?>("--record") { Description = "Record the complete window to a new MP4 file." };
         var duration = new Option<double?>("--duration") { Description = "Close after this many seconds and finalize recording." };
+        var script = new Option<string?>("--diagnostics-script")
+        {
+            Description = "Run a diagnostics script once the boot show finishes. With --record, its end stops the recording and closes Denice.",
+        };
         command.Options.Add(record);
         command.Options.Add(duration);
-        command.SetAction(parse =>
-        {
-            double? seconds = parse.GetValue(duration);
-            if (seconds.HasValue && (!double.IsFinite(seconds.Value) || seconds.Value <= 0))
-            {
-                services.Console.ErrorWriteLine("--duration must be a positive finite number of seconds.");
-                return 1;
-            }
-
-            // The start's timeline writes its lines to the run output, from main (zero) to the screen's ready.
-            IStartupTimeline startup = StartupTimeline.Create(services.Clock, started, services.Console.WriteLine);
-            try
-            {
-                var settings = new SettingsFile(services);
-                IApplicationSession application = ApplicationSupervisor.Create(
-                    services.Clock,
-                    address => services.Console.WriteLine($"DENICE interface: {address}"),
-                    services.Console.ErrorWriteLine);
-                using var release = application as IDisposable;
-                int result = RunDesktop(services, application, startup, settings, parse.GetValue(record), seconds);
-                services.Console.WriteLine(services.Platform.Desktop.LastFrameStatistics);
-                if (services.Platform.Desktop.LastRecordingError is { } recordingError)
-                {
-                    services.Console.ErrorWriteLine($"DENICE recording failed: {recordingError}");
-                    result = result == 0 ? 1 : result;
-                }
-
-                if (services.Platform.Desktop.LastAudioError is { } audioError)
-                {
-                    services.Console.ErrorWriteLine($"DENICE audio failed: {audioError}");
-                    result = result == 0 ? 1 : result;
-                }
-
-                return result;
-            }
-            catch (Exception exception) when (exception is not OutOfMemoryException)
-            {
-                startup.Failed();
-                services.Console.ErrorWriteLine($"DENICE could not start: {exception.Message}");
-                return 1;
-            }
-        });
+        command.Options.Add(script);
+        command.SetAction(parse => RunGui(services, started, parse.GetValue(record), parse.GetValue(duration), parse.GetValue(script)));
         return command;
+    }
+
+    /// <summary>
+    /// Opens the desktop. The core-screen channel is attached to the application server with this run's token, and a
+    /// diagnostics script, when one is given, is read, checked and built before any window: one that fails a gate ends
+    /// the launch. The desktop's statistics, and its recording and audio failures, are reported once it closes.
+    /// </summary>
+    private static int RunGui(ISystemServices services, long started, string? recordingPath, double? seconds, string? scriptPath)
+    {
+        if (seconds.HasValue && (!double.IsFinite(seconds.Value) || seconds.Value <= 0))
+        {
+            services.Console.ErrorWriteLine("--duration must be a positive finite number of seconds.");
+            return 1;
+        }
+
+        IRunControl control = RunControl.Create();
+        ScreenChannel channel = ScreenChannel.Create(services.Clock, services.Random.NewGuid().ToString("N"), services.Console.ErrorWriteLine);
+        IRunControl? endsRecording = recordingPath is null ? null : control;
+        using DiagnosticsLaunch? diagnostics = scriptPath is null ? null : new DiagnosticsLaunch(services, scriptPath, DiagnosticsScreen.Create(channel), endsRecording);
+        if (diagnostics?.Load() == false)
+        {
+            return 1;
+        }
+
+        // The start's timeline writes its lines to the run output, from main (zero) to the screen's ready; the boot show's
+        // end starts the diagnostics run.
+        IStartupTimeline startup = StartupTimeline.Create(services.Clock, started, services.Console.WriteLine, () => diagnostics?.Start());
+        try
+        {
+            var settings = new SettingsFile(services);
+            IApplicationSession application = ApplicationSupervisor.Create(
+                services.Clock,
+                address => services.Console.WriteLine($"DENICE interface: {address}"),
+                services.Console.ErrorWriteLine);
+            using var release = application as IDisposable;
+            using IDisposable attached = application.Attach(channel.Endpoint);
+            int result = RunDesktop(services, application, startup, settings, recordingPath, seconds, control);
+            if (diagnostics is not null)
+            {
+                result = diagnostics.Finish(result);
+            }
+
+            return ReportDesktop(services, result);
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            startup.Failed();
+            services.Console.ErrorWriteLine($"DENICE could not start: {exception.Message}");
+            return 1;
+        }
+    }
+
+    /// <summary>Writes the desktop's statistics, and its recording and audio failures, each of which makes the exit nonzero.</summary>
+    private static int ReportDesktop(ISystemServices services, int result)
+    {
+        services.Console.WriteLine(services.Platform.Desktop.LastFrameStatistics);
+        if (services.Platform.Desktop.LastRecordingError is { } recordingError)
+        {
+            services.Console.ErrorWriteLine($"DENICE recording failed: {recordingError}");
+            result = result == 0 ? 1 : result;
+        }
+
+        if (services.Platform.Desktop.LastAudioError is { } audioError)
+        {
+            services.Console.ErrorWriteLine($"DENICE audio failed: {audioError}");
+            result = result == 0 ? 1 : result;
+        }
+
+        return result;
     }
 
     /// <summary>

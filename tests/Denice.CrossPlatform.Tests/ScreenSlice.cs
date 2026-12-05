@@ -1,10 +1,13 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using System.Collections.Concurrent;
 using System.Globalization;
 using System.Net.WebSockets;
 using System.Text.Json.Nodes;
 using Denice.Abstractions.Contracts;
+using Denice.Desktop.Frames;
 using Denice.Engine;
+using SkiaSharp;
 using Xunit;
 
 namespace Denice.CrossPlatform.Tests;
@@ -33,7 +36,7 @@ internal static class ScreenSlice
     private const string StateScript = "(() => { const b = " + Diagnostics + ", d = document.querySelector('.dn-display'), o = document.querySelector('.dn-orb');"
         + " if (!b || !d || !o) return null; const r = b.getBoundingClientRect(), dr = d.getBoundingClientRect(), orb = o.getBoundingClientRect();"
         + " return { pressed: b.getAttribute('aria-pressed'), away: d.classList.contains('is-away'), button: { x: r.left + r.width / 2, y: r.top + r.height / 2 },"
-        + " display: { x: dr.left, width: dr.width }, orb: { x: orb.left, size: orb.width }, width: innerWidth,"
+        + " display: { x: dr.left, width: dr.width }, orb: { x: orb.left, y: orb.top, size: orb.width }, width: innerWidth, height: innerHeight,"
         + " speech: document.querySelectorAll('[data-region=\"speech\"]').length, reduce: matchMedia('(prefers-reduced-motion: reduce)').matches,"
         + " warm: document.querySelector('.dn-shell').dataset.warm }; })()";
 
@@ -65,13 +68,15 @@ internal static class ScreenSlice
     /// <param name="run">Runs the OS's desktop over the application, recording on the start's timeline, for <see cref="RunSeconds"/> with the browser's
     /// debugging port at <see cref="DebugPort"/>, returning its exit code.</param>
     /// <param name="statistics">Reads the run's frame statistics, logged before anything is checked.</param>
-    internal static void Run(TimeProvider clock, Action<string> stage, Func<IApplicationSession, IStartupTimeline, int> run, Func<string> statistics)
+    /// <returns>What the run showed of its start, for the recording's boot-show checks.</returns>
+    internal static BootSeen Run(TimeProvider clock, Action<string> stage, Func<IApplicationSession, IStartupTimeline, int> run, Func<string> statistics)
     {
         ArgumentNullException.ThrowIfNull(statistics);
         ArgumentNullException.ThrowIfNull(clock);
         ArgumentNullException.ThrowIfNull(stage);
         ArgumentNullException.ThrowIfNull(run);
-        IStartupTimeline startup = StartupTimeline.Create(clock, clock.GetTimestamp(), stage);
+        var timeline = new ConcurrentQueue<string>();
+        IStartupTimeline startup = WatchStartup(clock, stage, timeline);
         IApplicationSession application = ApplicationSupervisor.Create(clock, address => stage("application page ready at " + address));
         using var release = application as IDisposable;
         using var stop = new CancellationTokenSource();
@@ -83,20 +88,119 @@ internal static class ScreenSlice
         List<JsonNode> states = presses.WaitAsync(TimeSpan.FromSeconds(30), clock).GetAwaiter().GetResult();
         Assert.Equal(0, exit);
         AssertSlice(states);
+        return BootSeenIn(states[0], timeline, clock);
     }
 
-    /// <summary>Checks the run's recording finalized with encoded frames, and prints its statistics and path.</summary>
+    /// <summary>Starts the run's timeline, keeping each of its lines for the boot-show checks as it logs them.</summary>
+    /// <param name="clock">The fixture's real clock.</param>
+    /// <param name="stage">Logs a fixture stage; it also carries the timeline's lines, counted from here as main.</param>
+    /// <param name="timeline">Receives the timeline's lines.</param>
+    /// <returns>The run's start timeline.</returns>
+    internal static IStartupTimeline WatchStartup(TimeProvider clock, Action<string> stage, ConcurrentQueue<string> timeline)
+    {
+        ArgumentNullException.ThrowIfNull(stage);
+        ArgumentNullException.ThrowIfNull(timeline);
+        return StartupTimeline.Create(clock, clock.GetTimestamp(), line =>
+        {
+            timeline.Enqueue(line);
+            stage(line);
+        });
+    }
+
+    /// <summary>Checks the boot show finished, and reads what the run showed of its start for the recording's checks.</summary>
+    /// <param name="screen">A screen state read through <see cref="StateScript"/>: its window size is the content size.</param>
+    /// <param name="timeline">The run's timeline lines, from <see cref="WatchStartup"/>.</param>
+    /// <param name="clock">The fixture's real clock.</param>
+    /// <returns>What the run showed of its start.</returns>
+    internal static BootSeen BootSeenIn(JsonNode screen, ConcurrentQueue<string> timeline, TimeProvider clock)
+    {
+        ArgumentNullException.ThrowIfNull(screen);
+        ArgumentNullException.ThrowIfNull(timeline);
+        Assert.Contains(timeline, line => line.StartsWith("startup event=show-finished ms=", StringComparison.Ordinal));
+        return new BootSeen(new SKSizeI((int)(double)screen["width"]!, (int)(double)screen["height"]!), BootRecording.JitterSeconds([.. timeline], clock));
+    }
+
+    /// <summary>
+    /// Shows the page no motion preference when the OS asks for reduced motion, under which the design jumps (SPEC 6): the
+    /// recording is the designed motion.
+    /// </summary>
+    /// <param name="session">The page's debugging session.</param>
+    /// <param name="ready">The screen's first state, from <see cref="WaitForScreenAsync"/>.</param>
+    /// <param name="stage">Logs a fixture stage.</param>
+    /// <returns>A task that completes once the page is shown the preference.</returns>
+    internal static async Task ShowDesignedMotionAsync(DevToolsSession session, JsonNode ready, Action<string> stage)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        ArgumentNullException.ThrowIfNull(ready);
+        ArgumentNullException.ThrowIfNull(stage);
+        if ((bool)ready["reduce"]!)
+        {
+            stage("the OS asks for reduced motion; the page is shown no motion preference so the recording has the designed motion");
+            var feature = new JsonObject { ["name"] = "prefers-reduced-motion", ["value"] = "no-preference" };
+            _ = await session.SendAsync("Emulation.setEmulatedMedia", new JsonObject { ["features"] = new JsonArray(feature) }, Step).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>Waits until the screen's elements exist and the orb has a size.</summary>
+    /// <param name="session">The page's debugging session.</param>
+    /// <param name="clock">The fixture's real clock.</param>
+    /// <param name="stop">Stops the wait when the run ends.</param>
+    /// <returns>The screen's first state.</returns>
+    internal static async Task<JsonNode> WaitForScreenAsync(DevToolsSession session, TimeProvider clock, CancellationToken stop)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        while (true)
+        {
+            string value = await session.EvaluateAsync(StateScript, Step).ConfigureAwait(false);
+            if (JsonNode.Parse(value) is JsonObject state && state["orb"]?["size"] is { } size && (double)size > 0)
+            {
+                return state;
+            }
+
+            await Task.Delay(TimeSpan.FromMilliseconds(100), clock, stop).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>Attaches to the application page (served over loopback HTTP, not the startup page's data URL); null until it is listed.</summary>
+    /// <param name="clock">The fixture's real clock.</param>
+    /// <returns>The session, or null.</returns>
+    internal static async Task<DevToolsSession?> TryAttachAsync(TimeProvider clock)
+    {
+        try
+        {
+            return await DevToolsSession.AttachAsync(DebugPort, clock, IsApplicationPage, TimeSpan.FromSeconds(2)).ConfigureAwait(false);
+        }
+        catch (HttpRequestException)
+        {
+            return null;
+        }
+        catch (InvalidOperationException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Checks the run's recording finalized with encoded frames and carries the boot show, decoded with the OS's decoder:
+    /// the orb shown during the mark beat and the Inviting sound around the jitter and through the opening
+    /// (<see cref="BootRecording"/>). Prints its statistics, path and evidence.
+    /// </summary>
     /// <param name="services">The fixture's services.</param>
     /// <param name="recording">The recorded MP4.</param>
     /// <param name="recordingError">The desktop's last recording error.</param>
     /// <param name="statistics">The desktop's last frame statistics.</param>
-    internal static void AssertRecorded(ISystemServices services, string recording, string? recordingError, string statistics)
+    /// <param name="seen">What the run showed of its start (<see cref="Run"/>).</param>
+    /// <param name="decoder">The OS's recording decoder.</param>
+    internal static void AssertRecorded(ISystemServices services, string recording, string? recordingError, string statistics, BootSeen seen, IRecordingDecoder decoder)
     {
         ArgumentNullException.ThrowIfNull(services);
+        ArgumentNullException.ThrowIfNull(seen);
         services.Console.WriteLine(statistics);
         services.Console.WriteLine("Recording artifact: " + recording);
-        Assert.Null(recordingError);
+        RecordingAssert.NoError(recordingError);
         Assert.True(services.FileSystem.GetFileReader().ReadAllBytes(recording).Length > 1024, "The finalized recording must contain encoded frame data.");
+        BootRecording.AssertMarkShown(decoder, recording, seen.Window, services.Console.WriteLine);
+        BootRecording.AssertSoundAtJitterAndOpen(decoder, recording, seen.JitterSeconds, services.Console.WriteLine);
     }
 
     /// <summary>
@@ -112,6 +216,11 @@ internal static class ScreenSlice
         Assert.Equal("false", (string?)none["pressed"]);
         Assert.True((bool)none["away"]!, "At start the display is away: None, the orb alone.");
         Assert.Equal(0, (int)none["speech"]!);
+        var window = new SKSizeI((int)(double)none["width"]!, (int)(double)none["height"]!);
+        SKRect hostSlot = LayoutNumbers.Screen.NoneOrbSlot(window) ?? SKRect.Empty;
+        Assert.True(
+            Math.Abs(hostSlot.Left - (double)none["orb"]!["x"]!) < 0.5 && Math.Abs(hostSlot.Top - (double)none["orb"]!["y"]!) < 0.5 && Math.Abs(hostSlot.Width - (double)none["orb"]!["size"]!) < 0.5,
+            "The host draws the orb from the first frame in the None slot it computes from the layout numbers, which must be the slot the screen lays out: host " + hostSlot + ", screen " + none.ToJsonString());
         Assert.Equal("true", (string?)open["pressed"]);
         Assert.False((bool)open["away"]!, "Diagnostics opens the empty display.");
         Assert.True((double)open["display"]!["x"]! > (double)open["width"]! / 2, "The display is Golden Right's, on the right: " + open.ToJsonString());
@@ -198,14 +307,7 @@ internal static class ScreenSlice
         }
 
         stage(string.Create(CultureInfo.InvariantCulture, $"timer: 20 waits of 1 ms took {clock.GetElapsedTime(waits).TotalMilliseconds:F1} ms"));
-        if ((bool)ready["reduce"]!)
-        {
-            // The OS asks for reduced motion, under which the design jumps (SPEC 6). The recording is the designed motion,
-            // so the page is shown no motion preference.
-            stage("the OS asks for reduced motion; the page is shown no motion preference so the recording has the designed motion");
-            var feature = new JsonObject { ["name"] = "prefers-reduced-motion", ["value"] = "no-preference" };
-            _ = await session.SendAsync("Emulation.setEmulatedMedia", new JsonObject { ["features"] = new JsonArray(feature) }, Step).ConfigureAwait(false);
-        }
+        await ShowDesignedMotionAsync(session, ready, stage).ConfigureAwait(false);
 
         // The screen runs the display's slide once, hidden, as soon as motion is allowed; the presses come after it.
         long warming = clock.GetTimestamp();
@@ -256,21 +358,6 @@ internal static class ScreenSlice
         return state;
     }
 
-    /// <summary>Waits until the screen's elements exist and the orb has a size.</summary>
-    private static async Task<JsonNode> WaitForScreenAsync(DevToolsSession session, TimeProvider clock, CancellationToken stop)
-    {
-        while (true)
-        {
-            string value = await session.EvaluateAsync(StateScript, Step).ConfigureAwait(false);
-            if (JsonNode.Parse(value) is JsonObject state && state["orb"]?["size"] is { } size && (double)size > 0)
-            {
-                return state;
-            }
-
-            await Task.Delay(TimeSpan.FromMilliseconds(100), clock, stop).ConfigureAwait(false);
-        }
-    }
-
     /// <summary>Waits until the screen's hidden warm-up slide is done, or for <see cref="Step"/>.</summary>
     /// <returns>The warm-up's last state.</returns>
     private static async Task<string> WaitForWarmAsync(DevToolsSession session, TimeProvider clock, CancellationToken stop)
@@ -302,23 +389,6 @@ internal static class ScreenSlice
         {
             var parameters = new JsonObject { ["type"] = type, ["x"] = x, ["y"] = y, ["button"] = "left", ["clickCount"] = string.Equals(type, "mouseMoved", StringComparison.Ordinal) ? 0 : 1 };
             _ = await session.SendAsync("Input.dispatchMouseEvent", parameters, Step).ConfigureAwait(false);
-        }
-    }
-
-    /// <summary>Attaches to the application page (served over loopback HTTP, not the startup page's data URL); null until it is listed.</summary>
-    private static async Task<DevToolsSession?> TryAttachAsync(TimeProvider clock)
-    {
-        try
-        {
-            return await DevToolsSession.AttachAsync(DebugPort, clock, IsApplicationPage, TimeSpan.FromSeconds(2)).ConfigureAwait(false);
-        }
-        catch (HttpRequestException)
-        {
-            return null;
-        }
-        catch (InvalidOperationException)
-        {
-            return null;
         }
     }
 

@@ -50,6 +50,9 @@ internal static partial class NativeOwners
     /// <summary>The Authenticode verification library.</summary>
     internal const string WinTrust = "wintrust.dll";
 
+    /// <summary>The advanced Windows services library, whose registry reads the system-information owner makes.</summary>
+    internal const string Advapi32 = "advapi32.dll";
+
     private const string HardwareDesktopNamespace = CrossPlatformBoundary.WindowsHardwareName + ".Desktop";
     private const string HardwareRecordingNamespace = CrossPlatformBoundary.WindowsHardwareName + ".Recording";
     private const string WindowsNativeNamespace = CrossPlatformBoundary.WindowsNativeName;
@@ -62,8 +65,9 @@ internal static partial class NativeOwners
     // lookup, and mmdevapi.dll's exports, are IImagePatcher's (with libcef.dll's mapped image and slot rewrite); and winmm
     // is IWaveOutHooks' (libcef.dll's wave-out replacements, which call no real WINMM function). The kernel32.dll file
     // calls and wintrust.dll are the filesystem owner's (WindowsFileSystem, IPlatformFileSystem), and kernel32.dll's
-    // GetSystemFirmwareTable (the machine model) is the system-information owner's (WindowsSystem, IPlatformSystem), both in
-    // Denice.CrossPlatform.Windows.
+    // GetSystemFirmwareTable (the machine model), IsWow64Process2 (the machine's architecture) and
+    // GetLogicalProcessorInformationEx (the cores), and advapi32.dll's RegGetValueW (the OS and processor registry values),
+    // are the system-information owner's (WindowsSystem, IPlatformSystem), both in Denice.CrossPlatform.Windows.
     // ANGLE is imported directly, so its whole library is IAngle's. Direct3D 11, DXGI and Media Foundation are reached
     // through the managed Vortice bindings, which call each library's exports and its COM objects' methods; a family's
     // symbols are the exports an owner calls and the COM interface of the object that owner wraps (creates, holds and
@@ -85,6 +89,9 @@ internal static partial class NativeOwners
             ContractInterfaces.PlatformFileSystem[0].Name,
             OwnerClass.InAssembly(CrossPlatformBoundary.WindowsName));
 
+        // Denice.CrossPlatform.Windows: the system-information owner.
+        OwnerRow platformSystem = PlatformSystemIn(CrossPlatformBoundary.WindowsName);
+
         return ImmutableArray.Create(
             NativeOwnerEntry.WholeLibrary(User32, win32Window),
             NativeOwnerEntry.WholeLibrary(Shcore, win32Window),
@@ -95,7 +102,13 @@ internal static partial class NativeOwners
             NativeOwnerEntry.WholeLibrary(WinMM, OwnerRow.Of(WindowsNativeNamespace, "IWaveOutHooks", inWindowsNative)),
             NativeOwnerEntry.Family(Kernel32Dll, fileSystem, "CreateFileW", "DeviceIoControl", "LockFileEx", "GetFileInformationByHandleEx"),
             NativeOwnerEntry.WholeLibrary(WinTrust, fileSystem),
-            NativeOwnerEntry.Family(Kernel32Dll, PlatformSystemIn(CrossPlatformBoundary.WindowsName), "GetSystemFirmwareTable"))
+            NativeOwnerEntry.Family(
+                Kernel32Dll,
+                platformSystem,
+                "GetSystemFirmwareTable",
+                "IsWow64Process2",
+                "GetLogicalProcessorInformationEx"),
+            NativeOwnerEntry.Family(Advapi32, platformSystem, "RegGetValueW"))
             .AddRange(WindowsHardwareEntries());
     }
 

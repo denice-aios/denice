@@ -35,6 +35,9 @@ internal sealed class CefPlatformBrowser : IPlatformBrowser
     public SKRect? OrbSlot => _state.OrbSlot;
 
     /// <inheritdoc />
+    public bool? ReducedMotion => _state.ReducedMotion;
+
+    /// <inheritdoc />
     public void Start(Uri url, int width, int height, IPlatformBrowserFrameSink frames, IPlatformBrowserAudioSink audio, string cachePath, int debugPort)
     {
         ArgumentNullException.ThrowIfNull(url);

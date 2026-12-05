@@ -263,13 +263,13 @@ jobs:
           retention-days: 7
 
   # Hosted Windows targets run on the Azure T4 VM (eng/windows-gpu-vm.sh), which this workflow never starts or stops:
-  # ci.yml's windows-start / windows-stop jobs do, in the windows-gpu environment, so no Azure secret or id-token
+  # the callers' windows-start / windows-stop jobs (windows-gpu-vm.yml) do, in the windows-gpu environment, so no Azure secret or id-token
   # permission reaches this workflow (and no caller passes it secrets). The VM must be running when this job is queued.
   windows:
     needs: [prepare, windows-fixtures]
     if: always() && needs.prepare.result == 'success' && (needs.windows-fixtures.result == 'success' || needs.windows-fixtures.result == 'skipped') && (inputs.target == 'hosted-windows' || inputs.target == 'hosted-both' || inputs.target == 'windows-sandbox')
     runs-on: ${{ inputs.target == 'windows-sandbox' && fromJSON('["self-hosted","Windows","X64","denice-sandbox"]') || vars.DENICE_WINDOWS_GPU_RUNNER }}
-    timeout-minutes: 15
+    timeout-minutes: 20
     outputs:
       gpu_tests_win_x64: ${{ steps.gpucount.outputs.win_x64 }}
     defaults:
@@ -424,6 +424,53 @@ jobs:
           path: hardware-coverage/
           if-no-files-found: error
           retention-days: 30
+      # The one diagnostics test step (eng/run-diagnostics.sh): the CI run's win-x64 install layout launched through its
+      # real loader, recording, with the script diagnostics/this-build names. It runs with the hardware fixtures, on
+      # every build run that has a layout (a dispatched proof run, build run 0, has none).
+      - name: Download the win-x64 layout for the diagnostics run
+        id: diagnosticslayout
+        if: ${{ !cancelled() && inputs.windows_check == 'hardware-fixtures' && inputs.build_run_id != '0' && inputs.target != 'windows-sandbox' }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: diagnostics-layout-win-x64
+          path: diagnostics-download
+          run-id: ${{ inputs.build_run_id }}
+          github-token: ${{ github.token }}
+      # Chromium reports prefers-reduced-motion when Windows' client-area animation ("Animate controls and elements inside
+      # windows") is off, and Windows Server ships it off, so Denice played the reduced boot show: no jitter, no thump, no
+      # slides. The recording shows the full show, so it is turned on for the runner's user here, read back and required.
+      - name: Turn on Windows animation for the diagnostics run
+        if: ${{ !cancelled() && steps.diagnosticslayout.outcome == 'success' }}
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Add-Type -Namespace Denice -Name Spi -MemberDefinition '[DllImport("user32.dll", SetLastError = true)] public static extern bool SystemParametersInfo(uint action, uint param, ref bool value, uint flags); [DllImport("user32.dll", SetLastError = true)] public static extern bool SystemParametersInfo(uint action, uint param, System.IntPtr value, uint flags);'
+          $GetClientAreaAnimation = 0x1042; $SetClientAreaAnimation = 0x1043; $UpdateIniAndBroadcast = 0x3
+          $on = $false
+          if (-not [Denice.Spi]::SystemParametersInfo($GetClientAreaAnimation, 0, [ref]$on, 0)) { throw "Reading client-area animation failed ($([Runtime.InteropServices.Marshal]::GetLastWin32Error()))" }
+          "Client-area animation was $(if ($on) { 'on' } else { 'off' })."
+          if (-not [Denice.Spi]::SystemParametersInfo($SetClientAreaAnimation, 0, [IntPtr]1, $UpdateIniAndBroadcast)) { throw "Turning on client-area animation failed ($([Runtime.InteropServices.Marshal]::GetLastWin32Error()))" }
+          $on = $false
+          [void][Denice.Spi]::SystemParametersInfo($GetClientAreaAnimation, 0, [ref]$on, 0)
+          if (-not $on) { throw 'Client-area animation is still off.' }
+          'Client-area animation is on.'
+      # Its sound plays on the VM's virtual sound card, which windows-start set up (eng/windows/virtual-audio.ps1).
+      - name: Diagnostics run through the real loader (this build's script, recorded)
+        if: ${{ !cancelled() && steps.diagnosticslayout.outcome == 'success' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p diagnostics-layout
+          tar -xf diagnostics-download/diagnostics-layout-win-x64.tar -C diagnostics-layout
+          bash eng/run-diagnostics.sh diagnostics-layout win-x64 diagnostics-out
+      - name: Upload the diagnostics recording and result
+        if: ${{ always() && steps.diagnosticslayout.outcome == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: diagnostics-windows
+          path: diagnostics-out/
+          if-no-files-found: warn
+          retention-days: 90
       - name: Execute application directly on hosted GPU runner
         if: inputs.build_run_id != '0' && inputs.windows_check == 'application' && inputs.target != 'windows-sandbox'
         run: ./eng/windows/run-desktop-smoke.ps1 -PayloadDirectory payload -OutputDirectory evidence
@@ -521,7 +568,7 @@ jobs:
     needs: [prepare, windows, linux-fixtures]
     if: always() && needs.prepare.result == 'success' && (needs.linux-fixtures.result == 'success' || needs.linux-fixtures.result == 'skipped') && (inputs.target == 'hosted-linux' || inputs.target == 'hosted-both')
     runs-on: ${{ vars.DENICE_LINUX_GPU_RUNNER }}
-    timeout-minutes: 15
+    timeout-minutes: 20
     env:
       # Test host only, installed with the CEF libraries: the PulseAudio null sink (eng/start-linux-pulse-null-sink.sh),
       # gdb for native crash backtraces, and ffmpeg, which decodes the Linux --record GPU case's AAC to check its audio
@@ -775,6 +822,36 @@ jobs:
           path: hardware-coverage/
           if-no-files-found: error
           retention-days: 30
+      # The one diagnostics test step (eng/run-diagnostics.sh): the CI run's linux-x64 install layout launched through its
+      # real loader on the fixtures' Xorg and PulseAudio null sink, recording, with the script diagnostics/this-build
+      # names.
+      - name: Download the linux-x64 layout for the diagnostics run
+        id: diagnosticslayout
+        if: ${{ !cancelled() && inputs.linux_check == 'hardware-fixtures' && inputs.build_run_id != '0' }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: diagnostics-layout-linux-x64
+          path: diagnostics-download
+          run-id: ${{ inputs.build_run_id }}
+          github-token: ${{ github.token }}
+      # The video froze while GStreamer held every CUDA frame; its own trace of the encoder and the MP4 muxer, beside the
+      # recording, shows which of them holds the frames and what it waits for.
+      - name: Diagnostics run through the real loader (this build's script, recorded)
+        if: ${{ !cancelled() && steps.diagnosticslayout.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          mkdir -p diagnostics-layout diagnostics-out
+          export GST_DEBUG='nvencoder:6,qtmux:6' GST_DEBUG_NO_COLOR=1 GST_DEBUG_FILE="$PWD/diagnostics-out/gstreamer-linux.log"
+          tar -xf diagnostics-download/diagnostics-layout-linux-x64.tar -C diagnostics-layout
+          bash eng/run-diagnostics.sh diagnostics-layout linux-x64 diagnostics-out
+      - name: Upload the diagnostics recording and result
+        if: ${{ always() && steps.diagnosticslayout.outcome == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: diagnostics-linux
+          path: diagnostics-out/
+          if-no-files-found: warn
+          retention-days: 90
       - name: Stop ephemeral Xorg
         if: always() && inputs.linux_check == 'hardware-fixtures'
         run: bash eng/start-linux-gpu-xorg.sh stop evidence

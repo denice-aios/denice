@@ -53,6 +53,9 @@ internal sealed class WindowsDesktopHost : IDesktopHost
     /// <inheritdoc />
     public void ReleaseAudio() => _audio.Dispose();
 
+    /// <inheritdoc />
+    public void PlaySound(HostSound sound) => _audio.Core.PlaySound(sound);
+
     /// <summary>Creates the host whose browser audio plays on the system's default render endpoint.</summary>
     /// <param name="termination">Ends the process when a borrowed browser GPU frame cannot be completed safely.</param>
     /// <returns>The host.</returns>

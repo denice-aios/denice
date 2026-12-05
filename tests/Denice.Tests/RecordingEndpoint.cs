@@ -29,6 +29,9 @@ public sealed class RecordingEndpoint : IApplicationEndpoint
     /// <inheritdoc />
     public IReadOnlyCollection<string> AllowedOrigins { get; }
 
+    /// <inheritdoc />
+    public bool AllowsApplicationPage { get; private init; }
+
     /// <summary>Creates the endpoint.</summary>
     /// <param name="name">Its name.</param>
     /// <param name="token">Its token.</param>
@@ -37,6 +40,14 @@ public sealed class RecordingEndpoint : IApplicationEndpoint
     /// <returns>The endpoint.</returns>
     public static IApplicationEndpoint Create(string name, string token, IReadOnlyCollection<string> origins, EndpointLog log) =>
         new RecordingEndpoint(name, token, origins, log ?? throw new ArgumentNullException(nameof(log)));
+
+    /// <summary>Creates an endpoint that the application page may connect to, beside its listed origins.</summary>
+    /// <param name="name">Its name.</param>
+    /// <param name="token">Its token.</param>
+    /// <param name="log">Where it records its connections.</param>
+    /// <returns>The endpoint.</returns>
+    public static IApplicationEndpoint ForApplicationPage(string name, string token, EndpointLog log) =>
+        new RecordingEndpoint(name, token, [], log ?? throw new ArgumentNullException(nameof(log))) { AllowsApplicationPage = true };
 
     /// <inheritdoc />
     public async Task RunAsync(IApplicationConnection connection, CancellationToken cancellation)
