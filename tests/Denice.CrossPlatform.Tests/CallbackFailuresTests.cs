@@ -206,7 +206,7 @@ public sealed class CallbackFailuresTests
     }
 
     // The test's layer: the product's recorder, which each owner's failures record through.
-    private static TestLayer Begin() => TestLookup.Begin(Unfaked.Fail).Use<ICallbackFailures>(new CallbackFailureRecorder());
+    private static TestLayer Begin() => TestLookup.Begin(Unfaked.Fail).RecordsCallbackFailures();
 
     // A native callback's shape: the failure is recorded and a native failure value returned, never unwound.
     private static int Callback(CallbackFailures failures, Action body)

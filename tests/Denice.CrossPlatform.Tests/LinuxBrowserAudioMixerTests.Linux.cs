@@ -65,9 +65,8 @@ public sealed class LinuxBrowserAudioMixerTests
     [Fact]
     public void Start_WhenTheOutputCannotStart_ThrowsAndReleasesIt()
     {
-        using TestLayer t = Begin();
         using var failing = new FailingOutput();
-        t.Use<IMixerOutput>(failing);
+        using TestLayer t = Begin(failing);
         using var mixer = new BrowserMixer();
 
         InvalidOperationException error = Assert.Throws<InvalidOperationException>(() => mixer.Start(_clock));
@@ -115,13 +114,16 @@ public sealed class LinuxBrowserAudioMixerTests
     }
 
     // The Linux mixer output over the test server and device, the mixer core it plays, the run's clock and the trace.
-    private TestLayer Begin()
+    /// <summary>Begins the test's layer: the Linux output over the fake server and device, or <paramref name="output"/>.</summary>
+    /// <param name="output">An output that replaces the Linux one, or <see langword="null"/>.</param>
+    /// <returns>The layer.</returns>
+    private TestLayer Begin(IMixerOutput? output = null)
     {
         TestLayer t = TestLookup.Begin(Unfaked.Fail);
         t.Use<TimeProvider>(_clock);
         t.Use<IPulseAudio>(_server).Use<IAlsaPcm>(_device).Use<IRedirectionProbe>(_notes);
         t.Shared(_ => new MixerCore());
-        t.Shared<IMixerOutput>(_ => new LinuxMixerOutput());
+        _ = output is null ? t.Shared<IMixerOutput>(_ => new LinuxMixerOutput()) : t.Use(output);
         return t;
     }
 

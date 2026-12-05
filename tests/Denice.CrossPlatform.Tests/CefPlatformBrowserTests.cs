@@ -251,6 +251,7 @@ public sealed class CefPlatformBrowserTests : IDisposable
     }
 
     private TestLayer Begin() => TestLookup.Begin(Unfaked.Fail)
+        .RecordsCallbackFailures()
         .Use<TimeProvider>(_clock)
         .Use<IChromiumRuntime>(_runtime)
         .Use<IBrowserView>(_runtime.View)

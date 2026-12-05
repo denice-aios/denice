@@ -39,6 +39,7 @@ internal sealed class FakeDesktopHost : IDisposable
         FrameSink = (IPlatformBrowserFrameSink)desktop;
         AudioSink = (IPlatformBrowserAudioSink)desktop;
         _layer = TestLookup.Begin(Unfaked.Fail)
+            .RecordsCallbackFailures()
             .Use(clock)
             .Use<IDesktopWindow>(Window)
             .Use<IVideoEncoder>(Encoder)

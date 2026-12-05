@@ -13,12 +13,12 @@ namespace Denice.Composition;
 /// </summary>
 internal sealed class Layer : Registrar
 {
-    private static long changes;
     private readonly Dictionary<Type, Registration> registrations = [];
     private readonly List<Registration> inOrder = [];
     private readonly List<string> problems = [];
     private readonly Dictionary<Type, Built> kept = [];
     private readonly List<IDisposable> owned = [];
+    private long changes;
     private bool locked;
     private bool disposed;
 
@@ -47,10 +47,23 @@ internal sealed class Layer : Registrar
     }
 
     /// <summary>
-    /// Gets a number that changes whenever any layer's registrations change, so an answer remembered for a layer is
-    /// trusted only while it is the same.
+    /// Gets a number that changes whenever the registrations of this layer or of a layer below it change, so an answer
+    /// remembered for this layer is trusted only while it is the same. Each layer counts only its own changes, and the
+    /// number is their sum down the chain, so a test layer of another test changing never touches it.
     /// </summary>
-    internal static long Changes => Volatile.Read(ref changes);
+    internal long Changes
+    {
+        get
+        {
+            long sum = 0;
+            for (Layer? layer = this; layer is not null; layer = layer.Below)
+            {
+                sum += Volatile.Read(ref layer.changes);
+            }
+
+            return sum;
+        }
+    }
 
     /// <summary>
     /// Gets the layer this one sits on, or null for production.

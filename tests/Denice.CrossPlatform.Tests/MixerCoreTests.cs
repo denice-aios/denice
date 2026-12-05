@@ -278,7 +278,7 @@ public sealed class MixerCoreTests
     /// on the given clock.
     /// </summary>
     private static TestLayer Begin(TimeProvider clock) =>
-        TestLookup.Begin(Unfaked.Fail).Use<IRedirectedSource>(new TestSourceMixing()).Use(clock);
+        TestLookup.Begin(Unfaked.Fail).RecordsCallbackFailures().Use<IRedirectedSource>(new TestSourceMixing()).Use(clock);
 
     /// <summary>A redirected stream's state for these tests: it mixes itself, through <see cref="TestSourceMixing"/>.</summary>
     private abstract class TestSource : MixerSource

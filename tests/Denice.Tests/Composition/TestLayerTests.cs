@@ -1,6 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System;
+using System.Threading;
 using System.Threading.Tasks;
 using Denice.Composition;
 using Xunit;
@@ -242,6 +243,42 @@ public sealed class TestLayerTests
         long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
         Assert.Equal(0, different);
         Assert.Equal(0L, allocated);
+    }
+
+    [Fact]
+    public void FastGet_StaysAllocationFree_WhileAnotherTestOnItsOwnLayerAnswersTheSameTypeAndRegisters()
+    {
+        // Another test, on another thread with its own layer, asks for the same type and registers between this test's
+        // Gets: neither its answer nor its registration may drop the answer this thread keeps for its own layer.
+        StartProduction();
+        Layer mine = lookup.Begin(fallsThrough: true);
+        IDep first = lookup.Fast<IDep>();
+        var elsewhere = new Lookup();
+        int different = 0;
+        int answeredElsewhere = 0;
+        long allocated = 0;
+        for (int index = 0; index < 100; index++)
+        {
+            // A thread of its own, joined, so this test's Gets all stay on this thread.
+            var other = new Thread(() =>
+            {
+                Layer theirs = elsewhere.Begin(fallsThrough: false);
+                theirs.Use<IDep>(new Dep("theirs"));
+                answeredElsewhere += string.Equals(elsewhere.Fast<IDep>().Name, "theirs", StringComparison.Ordinal) ? 1 : 0;
+                elsewhere.End(theirs);
+            });
+            other.Start();
+            other.Join();
+
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            different += ReferenceEquals(first, lookup.Fast<IDep>()) ? 0 : 1;
+            allocated += GC.GetAllocatedBytesForCurrentThread() - before;
+        }
+
+        Assert.Equal(100, answeredElsewhere);
+        Assert.Equal(0, different);
+        Assert.Equal(0L, allocated);
+        lookup.End(mine);
     }
 
     [Fact]

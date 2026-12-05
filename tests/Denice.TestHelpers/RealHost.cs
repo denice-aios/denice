@@ -27,9 +27,21 @@ internal readonly record struct RealHost(
     /// </summary>
     internal static RealHost Values { get; } = Read();
 
+    /// <summary>
+    /// Reads the values on a thread that carries no test layer: production's services get what they use with Get as they
+    /// run, so read inside a test's layer they would get that test's fakes (or fail by name) instead of the real host's.
+    /// </summary>
     private static RealHost Read()
     {
         TestLookup.StartProduction();
+        using (ExecutionContext.SuppressFlow())
+        {
+            return Task.Run(ReadProduction).GetAwaiter().GetResult();
+        }
+    }
+
+    private static RealHost ReadProduction()
+    {
         IEnvironment environment = ServiceLookup.Process.Production<IEnvironment>();
         IPlatformFileSystem platform = ServiceLookup.Process.Production<IPlatformFileSystem>();
         string home = environment.GetHomeDirectory();

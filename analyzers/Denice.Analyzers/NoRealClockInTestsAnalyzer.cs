@@ -131,8 +131,8 @@ public sealed class NoRealClockInTestsAnalyzer : DiagnosticAnalyzer
 
     // Product source a test project compiles in through a link (the Linux speech bridge is linked into the tests on every
     // leg) is product code, judged where it ships: it reads the clock from the lookup as all product code does. It is
-    // told apart by its namespace, outside the test assembly's own root namespace; code in the global namespace counts
-    // as test code.
+    // told apart by its namespace: outside the test assembly's own root namespace, with no "...Tests" part; code in the
+    // global namespace counts as test code.
     private static bool IsLinkedProductCode(OperationAnalysisContext context)
     {
         INamespaceSymbol? space = context.ContainingSymbol.ContainingNamespace;
@@ -144,7 +144,23 @@ public sealed class NoRealClockInTestsAnalyzer : DiagnosticAnalyzer
         string name = space.ToDisplayString();
         string root = context.Compilation.AssemblyName ?? string.Empty;
         return !string.Equals(name, root, StringComparison.Ordinal)
-            && !name.StartsWith(root + ".", StringComparison.Ordinal);
+            && !name.StartsWith(root + ".", StringComparison.Ordinal)
+            && !IsTestNamespace(space);
+    }
+
+    // Test code from another test assembly keeps a namespace with a "...Tests" part (Denice.CrossPlatform.Tests), so it
+    // is never taken for linked product code.
+    private static bool IsTestNamespace(INamespaceSymbol space)
+    {
+        for (INamespaceSymbol? part = space; part is { IsGlobalNamespace: false }; part = part.ContainingNamespace)
+        {
+            if (part.Name.EndsWith("Tests", StringComparison.Ordinal))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     // A limit that provably never elapses (infinite) or never waits (zero) takes no wall time; any other value — a
