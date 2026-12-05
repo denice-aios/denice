@@ -25,7 +25,7 @@
   shell.parts.orb.set({ onRect: window.DeniceHost.orb });
   window.DeniceHost.motion();
   // The display's slide runs once now, unseen, so the browser has prepared it and the first press slides.
-  // Stall-trace experiment: the hidden warm-up slide is skipped, to see whether its GPU work is what stalls the frames.
+  shell.warmDisplay(opensIn);
   addEventListener('resize', () => shell.set({ width: innerWidth, height: innerHeight }));
 
   const credits = UI.Credits({});
