@@ -63,6 +63,8 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/install-pinned-dotnet
       - uses: ./.github/actions/build-patched-cefglue
+      # The proof containers build the browser helper with this pinned Rust and Zig, mounted read-only (run-pass.sh).
+      - uses: ./.github/actions/install-pinned-rust
       - name: Build the test-only proof containers (null sinks only)
         run: |
           docker build --build-arg SERVER=pipewire   -t denice-audio-proof:pipewire   eng/audio-proof/linux
