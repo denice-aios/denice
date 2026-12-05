@@ -79,6 +79,9 @@ internal sealed class FakeEglGraphics : IEglGraphics
     /// <summary>Gets the textures created; a deleted texture's name is zero.</summary>
     internal List<GpuTexture> Textures { get; } = [];
 
+    /// <summary>Gets the texture of each <see cref="DeleteOwnedTexture"/> call, in call order.</summary>
+    internal List<GpuTexture> Deleted { get; } = [];
+
     /// <summary>Gets the attributes of the last DMA-BUF image request.</summary>
     internal int[]? LastAttributes { get; private set; }
 
@@ -248,6 +251,7 @@ internal sealed class FakeEglGraphics : IEglGraphics
     {
         ArgumentNullException.ThrowIfNull(texture);
         Calls.Add(nameof(DeleteOwnedTexture));
+        Deleted.Add(texture);
         texture.Surface?.Dispose();
         texture.Surface = null;
         texture.Name = 0;

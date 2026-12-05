@@ -102,7 +102,7 @@ public sealed class AudioRedirectionProofTests
     /// <param name="redirected">Whether Chromium's audio is redirected into the mixer.</param>
     internal static void UseRedirectedBrowser(TestLayer t, bool redirected)
     {
-        t.Use<IRedirectionProbe>(AudioProofLog.Shared);
+        AudioProofLog.Install(t);
         t.Shared(_ => new MixerCore());
         t.Shared(_ => new BrowserMixer());
         t.Shared<IMixerOutput>(_ => new LinuxMixerOutput());
