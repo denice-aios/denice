@@ -15,9 +15,9 @@ namespace Denice.CrossPlatform.Tests;
 /// <summary>
 /// The boot show on every OS: the approved beats and their minimum holds, played as the stored clips (lead-in, mark loops of
 /// 10 to 30 frames, jitter to start), readiness driving the jitter and its sound at the next return to the mark, the show's
-/// end, reduced motion, and the orb drawn in the show's look from the window's first frame. The show plays its sound
-/// through the mixer on each test's fake host (its end on the start's timeline is the desktop run's, in
-/// <see cref="DesktopRunTests"/>).
+/// end, reduced motion, and the orb drawn in the show's look from the window's first frame. The show plans its sound at
+/// ready; the run's frames hand it to the mixer on each test's fake host, which plays it at its planned moment whether or
+/// not a frame is drawn (its end on the start's timeline is the desktop run's, in <see cref="DesktopRunTests"/>).
 /// </summary>
 public sealed class BootShowTests
 {
@@ -25,12 +25,11 @@ public sealed class BootShowTests
     private const double Lead = 0.08;
     private const double LongestLoop = 30.0 / 60;
     private const double Stored = 1e-6;
-    private readonly FakeTimeProvider _clock = new();
+    private readonly FakeTimeProvider _clock = new(PacingClock.RunStart);
 
     [Fact]
     public void AFastStartStillHoldsTheMarkForItsMinimumThenPlaysStraightThrough()
     {
-        using var host = FakeDesktopHost.Begin(_clock);
         BootShow show = Show();
         Play(show, 0, 0.3);
 
@@ -40,7 +39,8 @@ public sealed class BootShowTests
         show.JitterAt.Should().BeApproximately(BootShow.JitterFrom, 1e-9, "ready at 0.3 s still shows the mark until 2.0 s, the lead-in's end");
         ShouldMatch(show.Advance(BootShow.JitterFrom - Frame).Look, BootShow.LookAt(BootShow.JitterFrom - Frame, reduced: false));
         show.Advance(BootShow.JitterFrom).Look.Jitter.Should().Be(1, "the jitter starts at its beat");
-        host.Sounds.Should().ContainSingle("the sound starts its 0.08 s lead before the jitter").Which.Should().BeSameAs(HostSound.Inviting);
+        show.Sound.Should().BeSameAs(HostSound.Inviting);
+        show.SoundAt.Should().BeApproximately(BootShow.JitterFrom - Lead, 1e-9, "the sound starts its 0.08 s lead before the jitter");
         show.Advance(BootShow.End - Frame);
         show.Finished.Should().BeFalse();
         show.Advance(BootShow.End);
@@ -50,7 +50,6 @@ public sealed class BootShowTests
     [Fact]
     public void ASlowStartHoldsTheMarkAsALiveCoreModeUntilReady()
     {
-        using var host = FakeDesktopHost.Begin(_clock);
         BootShow show = Show();
         OrbPose pose = show.Advance(7.9);
         OrbLook held = pose.Look;
@@ -60,16 +59,16 @@ public sealed class BootShowTests
         held.Radius.Should().Be(0.75);
         held.Still.Should().BeFalse("the held mark is a live core mode: the orb keeps moving around it");
         pose.Edge.Should().BeGreaterThanOrEqualTo(0, "the hold plays a stored mark loop");
-        host.Sounds.Should().BeEmpty();
+        show.Sound.Should().BeNull("ready has not reached the show");
+        show.SoundAt.Should().Be(double.PositiveInfinity);
 
         show.Ready(8);
         show.JitterAt.Should().BeGreaterThanOrEqualTo(8 + Lead, "the sound's surge leads the jitter as on the page");
         show.JitterAt.Should().BeLessThan(8 + Lead + (2 * LongestLoop), "the jitter starts at a return to the mark within a loop or two");
+        show.SoundAt.Should().BeApproximately(show.JitterAt - Lead, 1e-9, "the sound starts its lead before the jitter");
+        show.SoundAt.Should().BeGreaterThanOrEqualTo(8, "the sound is planned at ready, never before it");
         show.Advance(8).Look.Jitter.Should().Be(0, "the mark holds through the sound's lead");
-        show.Advance(show.JitterAt - Lead - Frame);
-        host.Sounds.Should().BeEmpty("the sound starts its lead before the jitter");
-        show.Advance(show.JitterAt - Lead);
-        host.Sounds.Should().ContainSingle();
+        show.Advance(show.JitterAt - Frame).Look.Jitter.Should().Be(0);
         show.Advance(show.JitterAt).Look.Jitter.Should().Be(1);
         show.Advance(show.JitterAt + (BootShow.End - BootShow.JitterFrom) - Frame);
         show.Finished.Should().BeFalse("the show ends only after the jitter, the opening and idle have played");
@@ -80,7 +79,6 @@ public sealed class BootShowTests
     [Fact]
     public void WithoutReadyTheJitterNeverStartsAndTheShowNeverEnds()
     {
-        using var host = FakeDesktopHost.Begin(_clock);
         BootShow show = Show();
 
         for (double seconds = 0; seconds < 30; seconds += 0.25)
@@ -90,22 +88,22 @@ public sealed class BootShowTests
         }
 
         show.Finished.Should().BeFalse();
-        host.Sounds.Should().BeEmpty();
+        show.Sound.Should().BeNull();
     }
 
     [Fact]
     public void OnlyTheFirstReadyCountsAndTheShowEndsOnce()
     {
-        using var host = FakeDesktopHost.Begin(_clock);
         BootShow show = Show();
         show.Ready(3);
+        double soundAt = show.SoundAt;
         show.Ready(5);
         show.JitterAt.Should().BeInRange(3 + Lead, 3 + Lead + (2 * LongestLoop));
+        show.SoundAt.Should().Be(soundAt);
 
         Play(show, 0, 10);
 
         show.Finished.Should().BeTrue();
-        host.Sounds.Should().ContainSingle();
     }
 
     [Fact]
@@ -123,7 +121,6 @@ public sealed class BootShowTests
     [Fact]
     public void ReducedMotionHasNoJitterNothingMovesAndEachChangeIsAFade()
     {
-        using var host = FakeDesktopHost.Begin(_clock);
         BootShow show = Show();
         show.FollowMotion(true);
         show.Ready(1);
@@ -136,7 +133,7 @@ public sealed class BootShowTests
             look.Still.Should().BeTrue("the preference at ready stays for the rest of the show");
         }
 
-        host.Sounds.Should().ContainSingle().Which.Should().BeSameAs(HostSound.InvitingReduced);
+        show.Sound.Should().BeSameAs(HostSound.InvitingReduced, "the preference at ready chooses the sound");
         show.Finished.Should().BeTrue();
         BootShow.LookAt(0.65, reduced: true).Fade.Should().BeLessThan(1, "the tight orb fades out before the mark");
         BootShow.LookAt(1.5, reduced: true).Should().Be(OrbLook.Tight with { Radius = 0.75, Morph = 1, Filaments = 0.1, Still = true });
@@ -202,6 +199,25 @@ public sealed class BootShowTests
         frames.Render();
         frames.ShowFinished.Should().BeTrue();
         host.Window.Presented[^1].Look.Should().Be(OrbLook.Idle);
+    }
+
+    [Fact]
+    public void TheSoundStartsAtItsPlannedSampleThoughNoFrameIsDrawnAcrossIt()
+    {
+        using var host = FakeDesktopHost.Begin(_clock);
+        DesktopFrames frames = host.CreateFrames(RecordingPipeline.Create(), FrameStatistics.Create(), BootShow.Create());
+        long origin = FrameClock.Nanoseconds(_clock.GetTimestamp());
+        frames.Start(encoders: null);
+        _clock.Advance(TimeSpan.FromSeconds(3));
+        frames.Ready();
+        int drawn = host.Window.Presented.Count;
+        BootShow planned = BootShow.Create();
+        planned.Ready(3);
+
+        host.SoundStarts.Should().ContainSingle("the mixer played the sound with no frame drawn after ready")
+            .Which.Should().BeCloseTo(origin + (long)Math.Round(planned.SoundAt * 1e9), 1_000_000_000 / MixerCore.SampleRate, "it starts at the sample of its planned moment on the frame clock, its lead before the jitter");
+        host.Sounds.Should().ContainSingle().Which.Should().BeSameAs(HostSound.Inviting);
+        host.Window.Presented.Should().HaveCount(drawn, "no frame was drawn across the planned moment");
     }
 
     [Theory]

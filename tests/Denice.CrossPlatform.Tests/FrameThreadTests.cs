@@ -19,10 +19,10 @@ namespace Denice.CrossPlatform.Tests;
 /// </summary>
 public sealed class FrameThreadTests : IDisposable
 {
+    private const nint PageTexture = 0x1000;
     private static readonly TimeSpan Patience = TimeSpan.FromSeconds(10);
 
     // The frames thread paces itself with 1 ms delays: on the pacing clock each passes at once, so its slots fly by.
-    private const nint PageTexture = 0x1000;
     private readonly PacingClock _clock = new();
 
     public void Dispose() => _clock.Dispose();

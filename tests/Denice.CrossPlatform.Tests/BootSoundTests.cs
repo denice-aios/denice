@@ -59,7 +59,7 @@ public sealed class BootSoundTests
     {
         var core = new MixerCore();
         HostSound sound = HostSound.Read(Wav(Enumerable.Repeat((short)8192, Frames * 2 * 3 / 2).ToArray(), cue: null));
-        core.PlaySound(sound);
+        core.PlaySound(sound, 1_000_000);
         float[] left = new float[Frames];
         float[] right = new float[Frames];
 
@@ -79,8 +79,8 @@ public sealed class BootSoundTests
     public void QueuedHostSoundsPlayOneAfterAnother()
     {
         var core = new MixerCore();
-        core.PlaySound(HostSound.Read(Wav([8192, 8192], cue: null)));
-        core.PlaySound(HostSound.Read(Wav([16384, 16384], cue: null)));
+        core.PlaySound(HostSound.Read(Wav([8192, 8192], cue: null)), 0);
+        core.PlaySound(HostSound.Read(Wav([16384, 16384], cue: null)), 0);
         float[] left = new float[4];
         float[] right = new float[4];
 
@@ -88,7 +88,7 @@ public sealed class BootSoundTests
 
         left.Should().Equal(0.25f, 0.5f, 0f, 0f);
         right.Should().Equal(0.25f, 0.5f, 0f, 0f);
-        Action none = () => core.PlaySound(null!);
+        Action none = () => core.PlaySound(null!, 0);
         none.Should().Throw<ArgumentNullException>();
     }
 
@@ -97,7 +97,7 @@ public sealed class BootSoundTests
     {
         var core = new MixerCore();
         core.HostSoundsPlayed.Should().BeTrue("nothing is queued");
-        core.PlaySound(HostSound.Read(Wav([8192, 8192, 16384, 16384], cue: null)));
+        core.PlaySound(HostSound.Read(Wav([8192, 8192, 16384, 16384], cue: null)), 0);
         core.HostSoundsPlayed.Should().BeFalse("its two frames are queued and none is mixed");
 
         core.RenderCycle(new float[1], new float[1], 0);
@@ -105,6 +105,56 @@ public sealed class BootSoundTests
 
         core.RenderCycle(new float[1], new float[1], 0);
         core.HostSoundsPlayed.Should().BeTrue("both frames are mixed");
+    }
+
+    [Fact]
+    public void AHostSoundStartsAtTheSampleOfItsPlannedMomentInWhicheverCycleHoldsIt()
+    {
+        var core = new MixerCore();
+        const long cycleStart = 5_000_000_000;
+        const int planned = 300;
+        core.PlaySound(HostSound.Read(Wav([8192, 8192, 16384, 16384], cue: null)), cycleStart + (planned * 1_000_000_000L / MixerCore.SampleRate));
+        float[] left = new float[Frames];
+        float[] right = new float[Frames];
+
+        core.RenderCycle(left, right, cycleStart);
+        core.HostSoundFramesMixed.Should().Be(0, "the cycle ends before the planned moment");
+        left.Should().OnlyContain(sample => sample == 0);
+
+        core.RenderCycle(left, right, cycleStart + (Frames * 1_000_000_000L / MixerCore.SampleRate));
+
+        int at = planned - Frames;
+        left.Should().Equal(new float[at].Concat([0.25f, 0.5f]).Concat(new float[Frames - at - 2]), "the sound starts at its planned sample of the cycle that holds it");
+        right.Should().Equal(left);
+        core.HostSoundFramesMixed.Should().Be(2);
+        core.HostSoundsPlayed.Should().BeTrue();
+    }
+
+    [Fact]
+    public void AHostSoundWhoseMomentHasPassedStartsWholeAtTheNextCycle()
+    {
+        var core = new MixerCore();
+        core.PlaySound(HostSound.Read(Wav([8192, 8192, 16384, 16384], cue: null)), 1_000_000);
+        float[] left = new float[4];
+        float[] right = new float[4];
+
+        core.RenderCycle(left, right, 2_000_000);
+
+        left.Should().Equal(0.25f, 0.5f, 0f, 0f);
+    }
+
+    [Fact]
+    public void AHostSoundPlannedDuringTheOneBeforeItStartsWhenThatOneEnds()
+    {
+        var core = new MixerCore();
+        core.PlaySound(HostSound.Read(Wav([8192, 8192, 8192, 8192, 8192, 8192], cue: null)), 0);
+        core.PlaySound(HostSound.Read(Wav([16384, 16384], cue: null)), 1_000_000_000L / MixerCore.SampleRate);
+        float[] left = new float[5];
+        float[] right = new float[5];
+
+        core.RenderCycle(left, right, 0);
+
+        left.Should().Equal([0.25f, 0.25f, 0.25f, 0.5f, 0f], "queued sounds still play one after another, never over each other");
     }
 
     /// <summary>A 16-bit stereo WAV at the mixer's rate: samples interleaved left, right; an optional cue point.</summary>

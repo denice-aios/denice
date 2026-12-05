@@ -2,6 +2,7 @@
 
 using System.Globalization;
 using Denice.Composition;
+using Denice.Desktop.Audio;
 using Denice.Desktop.Browser;
 using Denice.Desktop.Recording;
 using SkiaSharp;
@@ -214,12 +215,16 @@ internal sealed class DesktopFrames
     }
 
     /// <summary>
-    /// Denice is ready: the boot show's jitter follows once the mark has had its minimum hold. The first call counts; the
-    /// statistics keep when it reached the show and when the jitter starts, on the frame clock the recording follows.
+    /// Denice is ready: the boot show's jitter follows once the mark has had its minimum hold, and its sound is handed to the
+    /// mixer now, to start at its planned moment on the frame clock whether or not a frame is drawn then. The first call
+    /// counts; the statistics keep when it reached the show and when the jitter starts, on the frame clock the recording
+    /// follows.
     /// </summary>
     internal void Ready()
     {
         FrameClock frames = _frames ?? throw new InvalidOperationException("The frame clock has not started.");
+        HostSound sound;
+        double soundAt;
         lock (_state)
         {
             if (_show.IsReady)
@@ -230,7 +235,12 @@ internal sealed class DesktopFrames
             double seconds = frames.Elapsed.TotalSeconds;
             _show.Ready(seconds);
             _statistics.ShowReady(seconds, _show.JitterAt);
+            sound = _show.Sound!;
+            soundAt = _show.SoundAt;
         }
+
+        // The mixer is handed the sound outside the frames' lock, which guards only the frames' own small state.
+        ServiceLookup.Get<MixerCore>().PlaySound(sound, frames.HostNanoseconds(soundAt));
     }
 
     /// <summary>Follows the page's motion preference in the boot show; with no report yet, full motion.</summary>
