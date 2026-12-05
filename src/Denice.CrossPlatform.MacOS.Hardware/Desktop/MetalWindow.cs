@@ -30,6 +30,8 @@ internal sealed partial class MetalWindow : IMetalWindow
     private const nint GpuFamilyMac2 = 2002;
     private const string CommandBuffer = "commandBuffer";
     private const string Commit = "commit";
+    private const string GpuStartTime = "GPUStartTime";
+    private const string GpuEndTime = "GPUEndTime";
     private const string QuartzCore = "/System/Library/Frameworks/QuartzCore.framework/QuartzCore";
 
     /// <summary>
@@ -318,8 +320,17 @@ internal sealed partial class MetalWindow : IMetalWindow
         // its wait is the GPU busy with work from other queues (Chromium's GPU thread, other processes).
         nint fresh = runtime.Call(window.Device, "newCommandQueue");
         nint other = runtime.Call(fresh, CommandBuffer);
+
+        // Real GPU work, not an empty buffer the driver may complete without the GPU: fill a small buffer with a blit.
+        nint buffer = runtime.Send(runtime.Call(fresh, "device"), runtime.Selector("newBufferWithLength:options:"), 4096, 0);
+        nint blit = runtime.Call(other, "blitCommandEncoder");
+        runtime.Send(blit, runtime.Selector("fillBuffer:range:value:"), buffer, new CocoaRange(0, 4096), 1);
+        runtime.Call(blit, "endEncoding");
+        double freshCommitted = CACurrentMediaTime();
         runtime.Call(other, Commit);
         runtime.Call(other, "waitUntilCompleted");
+        string freshGpu = string.Create(CultureInfo.InvariantCulture, $"GPU start +{(runtime.SendDouble(other, runtime.Selector(GpuStartTime)) - freshCommitted) * 1000:F0}, GPU end +{(runtime.SendDouble(other, runtime.Selector(GpuEndTime)) - freshCommitted) * 1000:F0} ms");
+        runtime.Release(buffer);
         runtime.Release(fresh);
         long freshProbed = clock.GetTimestamp();
         drawn = freshProbed;
@@ -328,16 +339,16 @@ internal sealed partial class MetalWindow : IMetalWindow
         runtime.Call(probe, Commit);
         runtime.Call(probe, "waitUntilCompleted");
         long probed = clock.GetTimestamp();
-        double gpuStart = runtime.SendDouble(probe, runtime.Selector("GPUStartTime"));
-        double gpuEnd = runtime.SendDouble(probe, runtime.Selector("GPUEndTime"));
+        double gpuStart = runtime.SendDouble(probe, runtime.Selector(GpuStartTime));
+        double gpuEnd = runtime.SendDouble(probe, runtime.Selector(GpuEndTime));
         double kernelStart = runtime.SendDouble(probe, runtime.Selector("kernelStartTime"));
         string present = window.LastPresent == 0
             ? "no present yet"
-            : string.Create(CultureInfo.InvariantCulture, $"latest frame: before-draw mark GPU end +{(runtime.SendDouble(window.LastBeforeDraw, runtime.Selector("GPUEndTime")) - window.LastPresentCommitted) * 1000:F0}, after-draw mark GPU start +{(runtime.SendDouble(window.LastAfterDraw, runtime.Selector("GPUStartTime")) - window.LastPresentCommitted) * 1000:F0} ms after the present's commit; latest present committed {(committed - window.LastPresentCommitted) * 1000:F0} ms before the probe, status {runtime.Call(window.LastPresent, "status")}, GPU start +{(runtime.SendDouble(window.LastPresent, runtime.Selector("GPUStartTime")) - window.LastPresentCommitted) * 1000:F0}, GPU end +{(runtime.SendDouble(window.LastPresent, runtime.Selector("GPUEndTime")) - window.LastPresentCommitted) * 1000:F0} ms after its commit");
+            : string.Create(CultureInfo.InvariantCulture, $"latest frame: before-draw mark GPU end +{(runtime.SendDouble(window.LastBeforeDraw, runtime.Selector(GpuEndTime)) - window.LastPresentCommitted) * 1000:F0}, after-draw mark GPU start +{(runtime.SendDouble(window.LastAfterDraw, runtime.Selector(GpuStartTime)) - window.LastPresentCommitted) * 1000:F0} ms after the present's commit; latest present committed {(committed - window.LastPresentCommitted) * 1000:F0} ms before the probe, status {runtime.Call(window.LastPresent, "status")}, GPU start +{(runtime.SendDouble(window.LastPresent, runtime.Selector(GpuStartTime)) - window.LastPresentCommitted) * 1000:F0}, GPU end +{(runtime.SendDouble(window.LastPresent, runtime.Selector(GpuEndTime)) - window.LastPresentCommitted) * 1000:F0} ms after its commit");
         window.Context.Flush(true, false);
         long submitted = clock.GetTimestamp();
         window.Context.Submit(true);
         long waited = clock.GetTimestamp();
-        LastCopyTiming = string.Create(CultureInfo.InvariantCulture, $"texture and draw {clock.GetElapsedTime(started, freshStart).TotalMilliseconds:F0} ms, fresh-queue empty probe {clock.GetElapsedTime(freshStart, freshProbed).TotalMilliseconds:F0} ms, own-queue empty probe {clock.GetElapsedTime(drawn, probed).TotalMilliseconds:F0} ms (kernel +{(kernelStart - committed) * 1000:F0}, GPU start +{(gpuStart - committed) * 1000:F0}, GPU end +{(gpuEnd - committed) * 1000:F0} ms), submit {clock.GetElapsedTime(probed, submitted).TotalMilliseconds:F0} ms, GPU wait {clock.GetElapsedTime(submitted, waited).TotalMilliseconds:F0} ms; {present}");
+        LastCopyTiming = string.Create(CultureInfo.InvariantCulture, $"texture and draw {clock.GetElapsedTime(started, freshStart).TotalMilliseconds:F0} ms, fresh-queue blit probe {clock.GetElapsedTime(freshStart, freshProbed).TotalMilliseconds:F0} ms ({freshGpu}), own-queue empty probe {clock.GetElapsedTime(drawn, probed).TotalMilliseconds:F0} ms (kernel +{(kernelStart - committed) * 1000:F0}, GPU start +{(gpuStart - committed) * 1000:F0}, GPU end +{(gpuEnd - committed) * 1000:F0} ms), submit {clock.GetElapsedTime(probed, submitted).TotalMilliseconds:F0} ms, GPU wait {clock.GetElapsedTime(submitted, waited).TotalMilliseconds:F0} ms; {present}");
     }
 }
