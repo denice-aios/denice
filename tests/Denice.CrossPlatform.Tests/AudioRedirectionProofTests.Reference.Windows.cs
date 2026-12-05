@@ -30,8 +30,9 @@ public sealed partial class AudioRedirectionProofTests
     [Trait("Category", "AudioRedirectionReference")]
     public void CefCaptureHoldsTheMediaElementFromItsFirstSample()
     {
-        // The browser's own audio handler captures what Chromium plays; the redirection is not installed.
-        using TestLayer t = TestLookup.Begin(Unfaked.Production)
+        // The browser's own audio handler captures what Chromium plays; the redirection is not installed. The pass runs
+        // alone in its test process, so its layer is the whole process's: CEF's capture threads see it.
+        using TestLayer t = TestLookup.BeginForProcess(Unfaked.Production)
             .Use<IRedirectionProbe>(AudioProofLog.Shared)
             .Use<IBrowserAudioRedirection>(new NoRedirection())
             .Wrap<IChromiumHost>(host => new ReferenceCaptureHost(host));

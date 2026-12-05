@@ -41,12 +41,12 @@ public sealed partial class DesktopGpuTests
         Assert.Equal(0, exitCode);
     }
 
-    private static void AssertScreen(string output) => RecordScreen(output, "screen", ScreenSlice.RunSeconds, ScreenSlice.Run);
+    private static void AssertScreen(TestLayer t, string output) => RecordScreen(t, output, "screen", ScreenSlice.RunSeconds, ScreenSlice.Run);
 
-    private static void AssertDiagnostics(string output) => RecordScreen(output, "diagnostics", DiagnosticsSlice.RunSeconds, (clock, stage, run, statistics) => DiagnosticsSlice.Run(clock, ServiceLookup.Get<IRandomGenerator>().NewGuid().ToString("N"), stage, run, statistics));
+    private static void AssertDiagnostics(TestLayer t, string output) => RecordScreen(t, output, "diagnostics", DiagnosticsSlice.RunSeconds, (clock, stage, run, statistics) => DiagnosticsSlice.Run(clock, ServiceLookup.Get<IRandomGenerator>().NewGuid().ToString("N"), stage, run, statistics));
 
     /// <summary>Records a screen slice to hardware-fixture-output/{name}-windows.mp4.</summary>
-    private static void RecordScreen(string output, string name, double seconds, Func<TimeProvider, Action<string>, Func<IApplicationSession, IStartupTimeline, int>, Func<string>, BootSeen> slice)
+    private static void RecordScreen(TestLayer t, string output, string name, double seconds, Func<TimeProvider, Action<string>, Func<IApplicationSession, IStartupTimeline, int>, Func<string>, BootSeen> slice)
     {
         string recording = Path.Combine(output, name + "-windows.mp4");
         string cache = Path.Combine(output, name + "-cache");
@@ -54,7 +54,7 @@ public sealed partial class DesktopGpuTests
         // The fixture child measures real time on the real clock; the browser's audio goes to the fixture's mixer output.
         TimeProvider clock = ServiceLookup.Get<TimeProvider>();
         using var speakers = new FakeMixerOutput();
-        using TestLayer t = TestLookup.Begin(Unfaked.Production).Use<IMixerOutput>(speakers);
+        _ = t.Use<IMixerOutput>(speakers);
         IPlatformDesktop desktop = ServiceLookup.Get<IPlatformDesktop>();
         BootSeen seen = slice(clock, FixtureChildProcess.Stage, (application, startup) => desktop.Run(application, startup, recording, seconds, new RunControl(), clock, cache, ScreenSlice.DebugPort, TimeSpan.FromSeconds(10)), () => desktop.LastFrameStatistics);
         ScreenSlice.AssertRecorded(recording, desktop.LastRecordingError, desktop.LastFrameStatistics, seen, new WindowsRecordingDecoder());

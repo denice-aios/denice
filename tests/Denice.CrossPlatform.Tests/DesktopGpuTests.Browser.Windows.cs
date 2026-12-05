@@ -38,9 +38,11 @@ public sealed partial class DesktopGpuTests
     /// <summary>Runs only the selected browser fixture, on the OS main thread.</summary>
     private static int Main(string[] args)
     {
-        using TestLayer t = TestLookup.Begin(Unfaked.Production);
+        // The child runs one scenario: its layer is the whole process's, so threads the OS starts (Chromium's audio
+        // and COM calls, the mixer's render) see the scenario's fakes.
+        using TestLayer t = TestLookup.BeginForProcess(Unfaked.Production);
         FixtureChildProcess.Begin();
-        Action<string>? scenario = args.Length != 2 ? null : args[0] switch
+        Action<TestLayer, string>? scenario = args.Length != 2 ? null : args[0] switch
         {
             SoftwareBrowserScenario => AssertSoftwareBrowser,
             ScreenSlice.Scenario => AssertScreen,
@@ -53,19 +55,18 @@ public sealed partial class DesktopGpuTests
         }
 
         FixtureChildProcess.Stage("start " + args[0]);
-        scenario(args[1]);
+        scenario(t, args[1]);
         ServiceLookup.Get<IConsole>().WriteLine("Native fixture completed: " + args[0]);
         return 0;
     }
 
-    private static void AssertSoftwareBrowser(string output)
+    private static void AssertSoftwareBrowser(TestLayer t, string output)
     {
         // The fixture child measures real time on the real clock.
         TimeProvider clock = ServiceLookup.Get<TimeProvider>();
         using var speakers = new FakeMixerOutput();
         var frames = new FrameLog();
         Action<string> stage = FixtureChildProcess.Stage;
-        using TestLayer t = TestLookup.Begin(Unfaked.Production);
         MixerCore mixer = ServiceLookup.Get<MixerCore>();
         var log = new SinkLog { SpeechProgress = () => mixer.SpeechFramesMixed };
 

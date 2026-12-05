@@ -37,10 +37,11 @@ public sealed partial class AudioRedirectionProofTests
     {
         // The redirection reports its calls to the proof log from the browser's creation on, the proof (virtual endpoint,
         // activation diagnostics, client history) is its probe, and the mixer runs on the timer-driven fake output.
-        using TestLayer t = TestLookup.Begin(Unfaked.Production);
-        t.Register(Denice.CrossPlatform.Windows.Proof.Registration.Register);
+        // The proof runs alone in its test process: its layer is the whole process's, so Chromium's WASAPI and COM calls on
+        // native threads see the proof's probe and the fake output.
+        using TestLayer t = TestLookup.BeginForProcess(Unfaked.Production);
         var output = new FakeMixerOutput();
-        t.Use<IRedirectionProbe>(AudioProofLog.Shared).Use<IMixerOutput>(output);
+        t.Register(Denice.CrossPlatform.Windows.Proof.Registration.Register).Use<IRedirectionProbe>(AudioProofLog.Shared).Use<IMixerOutput>(output);
         TimeProvider clock = ServiceLookup.Get<TimeProvider>();
         IEnvironment environment = ServiceLookup.Get<IEnvironment>();
         string directory = environment.GetEnvironmentVariable("DENICE_AUDIO_PROOF_OUT") ?? Path.Combine(environment.GetBaseDirectory(), "audio-proof");
