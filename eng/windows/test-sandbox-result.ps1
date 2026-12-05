@@ -60,7 +60,7 @@ try {
 <UnitTestResult testName="TheCoreOpensDiagnosticsAndShowsTheOsAndCpuCardsWithTheRunner" outcome="Passed" />
 <UnitTestResult testName="ImportDevicePicturesOpenOnTheDrawDeviceAndTheSharedFenceReachesEveryFrame" outcome="Passed" />
 </Results>
-<ResultSummary outcome="Completed"><Counters total="6" executed="6" passed="6" /></ResultSummary>
+<ResultSummary outcome="Completed"><Counters total="7" executed="7" passed="7" /></ResultSummary>
 </TestRun>
 '@
     $trxPath = Join-Path $directory 'hardware.trx'
@@ -70,7 +70,7 @@ try {
     Assert-Rejected 'encoder fixture absent' $readHardware
     $trx.Replace('&quot;Bgra8&quot;', '&quot;Rgba8&quot;') | Set-Content $trxPath
     Assert-Rejected 'BGRA fixture absent and RGBA duplicated' $readHardware
-    $trx.Replace('executed="6"', 'executed="5"') | Set-Content $trxPath
+    $trx.Replace('executed="7"', 'executed="6"') | Set-Content $trxPath
     Assert-Rejected 'incomplete execution counters' $readHardware
     $trx | Set-Content $trxPath
     $hardwareResult = & $readHardware
