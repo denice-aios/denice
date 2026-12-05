@@ -4,6 +4,7 @@ using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
 using Denice.Abstractions.Contracts;
+using Denice.Composition;
 using Denice.TestHelpers;
 using FluentAssertions;
 using Xunit;
@@ -25,17 +26,17 @@ public sealed class DesktopCliTests
     {
         var console = new RecordingConsole();
         IPlatformDesktop desktop = FakeDesktop.Create(desktopExit, recordingError, audioError);
-        var builder = SystemServicesBuilder.Real().SimulateFileSystem();
-        string home = builder.Build().FileSystem.GetDirectoryWriter().CreateTempSubdirectory("denice-desktop-cli-");
-        builder.With(FakeEnvironment.Create(
+        using TestLayer t = TestLookup.Begin(Unfaked.Production);
+        t.SimulateFileSystem();
+        string home = ServiceLookup.Get<IDirectoryWriter>().CreateTempSubdirectory("denice-desktop-cli-");
+        t.Use(FakeEnvironment.Create(
             home: home,
             variables: new Dictionary<string, string>(StringComparer.Ordinal) { ["LOCALAPPDATA"] = home }));
-        builder.With(console.Console);
-        builder.OnPlatform().With(desktop);
-        ISystemServices services = builder.Build();
+        t.Use(console.Console);
+        t.Use(desktop);
 
         string[] arguments = record ? ["gui", "--duration", "1", "--record", "capture.mp4"] : ["gui", "--duration", "1"];
-        int exit = await new Program(arguments).Run(services);
+        int exit = await new Program(arguments).Run();
 
         exit.Should().Be(expectedExit, console.Error);
         console.Output.Should().Contain(desktop.LastFrameStatistics);
