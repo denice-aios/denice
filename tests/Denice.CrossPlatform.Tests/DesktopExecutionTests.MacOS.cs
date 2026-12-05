@@ -23,6 +23,7 @@ using Denice.Desktop.Recording;
 using Denice.Engine;
 using Denice.TestHelpers;
 using Denice.Updates;
+using SkiaSharp;
 using Xunit;
 using Xunit.Abstractions;
 
@@ -470,13 +471,14 @@ public sealed class DesktopExecutionTests(ITestOutputHelper output)
             Assert.True(
                 first.Where((value, index) => value != second[index]).Take(101).Count() > 100,
                 "The native orb must change rendered pixels as its animation advances.");
-            int center = ((window.RecordingHeight / 2 * window.RecordingWidth) + (window.RecordingWidth / 2)) * 4;
+            SKSizeI recorded = frames.Composition;
+            int center = ((recorded.Height / 2 * recorded.Width) + (recorded.Width / 2)) * 4;
             Assert.False(
                 first.AsSpan(center, 3).SequenceEqual(first.AsSpan(0, 3)),
                 "The center of the rendered orb must differ from the background.");
             FixtureChildProcess.Stage("native frames rendered");
             AssertBrowserContent(layer, window, frames, directory);
-            ServiceLookup.Get<IConsole>().WriteLine($"Native rendered content: {window.RecordingWidth}x{window.RecordingHeight}.");
+            ServiceLookup.Get<IConsole>().WriteLine($"Native rendered content: {recorded.Width}x{recorded.Height}.");
         }
     }
 
@@ -583,15 +585,16 @@ public sealed class DesktopExecutionTests(ITestOutputHelper output)
 
     private static byte[] ReadRenderedFrame(MacGpuWindow window, DesktopFrames frames, double seconds)
     {
-        int stride = checked(window.RecordingWidth * 4);
-        byte[] pixels = new byte[checked(stride * window.RecordingHeight)];
+        SKSizeI size = frames.Composition;
+        int stride = checked(size.Width * 4);
+        byte[] pixels = new byte[checked(stride * size.Height)];
         GCHandle storage = GCHandle.Alloc(pixels, GCHandleType.Pinned);
         try
         {
             using (window.BeginIteration())
             {
                 frames.Present(seconds);
-                window.ReadFrame(storage.AddrOfPinnedObject(), stride);
+                window.ReadFrame(storage.AddrOfPinnedObject(), stride, size);
             }
 
             return pixels;

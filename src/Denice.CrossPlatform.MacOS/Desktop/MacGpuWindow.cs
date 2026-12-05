@@ -17,7 +17,7 @@ namespace Denice.CrossPlatform.MacOS.Desktop;
 /// The macOS desktop window: the Cocoa event loop and autorelease pools, and the Metal compositor that draws the core's
 /// <see cref="SceneLayout"/> into an off-screen composition at the layout's pixel size, shows it fitted into the
 /// encoder-aligned drawable (1:1 when the scene follows the window), and copies the composition into the encoder's buffers
-/// at the size the encoder started with.
+/// at the size the encoder records.
 /// Every GPU, Metal and window call goes through <see cref="IMetalWindow"/> on this window's
 /// <see cref="MetalWindowState"/>, and every AppKit call through <see cref="IAppKitApplication"/>, each got from the lookup
 /// where it is used, so this logic runs against fakes on any machine. AppKit stays on the main thread:
@@ -83,12 +83,6 @@ internal sealed class MacGpuWindow : IDesktopWindow
     /// <inheritdoc />
     public bool ReleaseFailed => false;
 
-    /// <summary>Gets the pixel width the encoder records at, from <see cref="StartRecording"/>.</summary>
-    internal int RecordingWidth { get; private set; }
-
-    /// <summary>Gets the pixel height the encoder records at, from <see cref="StartRecording"/>.</summary>
-    internal int RecordingHeight { get; private set; }
-
     private MetalWindowState Gpu => _gpu ?? throw new InvalidOperationException("The macOS window is not open.");
 
     /// <inheritdoc />
@@ -150,8 +144,6 @@ internal sealed class MacGpuWindow : IDesktopWindow
         _recording?.Dispose();
         _recording = null;
         _recordingSize = SKSizeI.Empty;
-        RecordingWidth = 0;
-        RecordingHeight = 0;
         gpu.Close(opened);
         _gpu = null;
         _timely?.Dispose();
@@ -240,39 +232,33 @@ internal sealed class MacGpuWindow : IDesktopWindow
         return EncoderSize.Even(checked((int)Math.Ceiling(points * backingScale)));
     }
 
-    /// <summary>Records at the encoder's size from now on; called when the encoder starts.</summary>
-    /// <param name="size">The encoder's even pixel size.</param>
-    internal void StartRecording(SKSizeI size)
-    {
-        RecordingWidth = size.Width;
-        RecordingHeight = size.Height;
-    }
-
     /// <summary>Reads the last presented frame, aspect-fit to the recording size, as BGRA pixels.</summary>
     /// <param name="destination">The BGRA pixel destination.</param>
     /// <param name="stride">The destination bytes per row.</param>
-    internal void ReadFrame(nint destination, int stride)
+    /// <param name="size">The recording's pixel size.</param>
+    internal void ReadFrame(nint destination, int stride, SKSizeI size)
     {
-        SKSurface recording = Layer(ref _recording, ref _recordingSize, new SKSizeI(RecordingWidth, RecordingHeight));
+        SKSurface recording = Layer(ref _recording, ref _recordingSize, size);
         SKImage presentation = SnapshotPresentation();
         using (presentation)
         {
-            OrbScene.DrawFitted(recording.Canvas, presentation, RecordingWidth, RecordingHeight, SKSamplingOptions.Default);
+            OrbScene.DrawFitted(recording.Canvas, presentation, size.Width, size.Height, SKSamplingOptions.Default);
         }
 
-        if (!recording.ReadPixels(new SKImageInfo(RecordingWidth, RecordingHeight, SKColorType.Bgra8888, SKAlphaType.Premul), destination, stride, 0, 0))
+        if (!recording.ReadPixels(new SKImageInfo(size.Width, size.Height, SKColorType.Bgra8888, SKAlphaType.Premul), destination, stride, 0, 0))
         {
             throw new IOException("Cannot read the composed GPU frame for recording.");
         }
     }
 
-    /// <summary>Copies the last presented frame directly into the encoder's GPU-backed buffer.</summary>
+    /// <summary>Copies the last presented frame, aspect-fit to the recording size, directly into the encoder's GPU-backed buffer.</summary>
     /// <param name="pixelBuffer">The encoder-owned buffer.</param>
-    internal void CopyRecordingFrame(PixelBufferState pixelBuffer)
+    /// <param name="size">The recording's pixel size, the buffer's.</param>
+    internal void CopyRecordingFrame(PixelBufferState pixelBuffer, SKSizeI size)
     {
         ArgumentNullException.ThrowIfNull(pixelBuffer);
         using SKImage presentation = SnapshotPresentation();
-        ServiceLookup.Get<IMetalWindow>().DrawToSharedSurface(Gpu, ServiceLookup.Get<IPixelBuffer>().Surface(pixelBuffer), RecordingWidth, RecordingHeight, target => OrbScene.DrawFitted(target, presentation, RecordingWidth, RecordingHeight, SKSamplingOptions.Default));
+        ServiceLookup.Get<IMetalWindow>().DrawToSharedSurface(Gpu, ServiceLookup.Get<IPixelBuffer>().Surface(pixelBuffer), size.Width, size.Height, target => OrbScene.DrawFitted(target, presentation, size.Width, size.Height, SKSamplingOptions.Default));
     }
 
     /// <summary>Maps a Cocoa mouse event in this window to the page's logical coordinates and forwards it to the browser.</summary>

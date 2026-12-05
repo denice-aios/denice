@@ -43,8 +43,6 @@ public sealed class MacGpuWindowTests : IDisposable
         using TestLayer layer = TestLookup.Begin(Unfaked.Fail);
         using MacGpuWindow window = gpu.OpenWindow(layer, _cocoa);
 
-        window.RecordingWidth.Should().Be(1602);
-        window.RecordingHeight.Should().Be(1200);
         window.PixelSize.Should().Be(new SKSizeI(1602, 1200));
         window.PointSize.Should().Be(new SKSizeI(800, 600), "the page's viewport is the window's content in points");
         window.Renderer.Should().Be("Metal");
@@ -197,10 +195,10 @@ public sealed class MacGpuWindowTests : IDisposable
 
         gpu.PresentedSizes.Should().BeEmpty();
         gpu.CreatedSurfaces.Should().HaveCount(1, "the presentation surface is created only for a drawable");
-        Action read = () => window.ReadFrame(0, 0);
+        Action read = () => window.ReadFrame(0, 0, window.PixelSize);
         read.Should().Throw<IOException>().WithMessage("No completed window frame*");
         using var reference = FakePixelBuffer.Create(1).Reference();
-        Action copy = () => window.CopyRecordingFrame(reference);
+        Action copy = () => window.CopyRecordingFrame(reference, window.PixelSize);
         copy.Should().Throw<IOException>().WithMessage("No completed window frame*");
     }
 
@@ -211,19 +209,20 @@ public sealed class MacGpuWindowTests : IDisposable
         using TestLayer layer = TestLookup.Begin(Unfaked.Fail);
         using MacGpuWindow window = gpu.OpenWindow(layer, _cocoa);
         window.Present(0, Layout(window));
-        int stride = window.RecordingWidth * 4;
-        byte[] pixels = new byte[stride * window.RecordingHeight];
+        SKSizeI recording = window.PixelSize;
+        int stride = recording.Width * 4;
+        byte[] pixels = new byte[stride * recording.Height];
         GCHandle pinned = GCHandle.Alloc(pixels, GCHandleType.Pinned);
         try
         {
-            window.ReadFrame(pinned.AddrOfPinnedObject(), stride);
+            window.ReadFrame(pinned.AddrOfPinnedObject(), stride, recording);
         }
         finally
         {
             pinned.Free();
         }
 
-        int corner = ((10 * window.RecordingWidth) + 10) * 4;
+        int corner = ((10 * recording.Width) + 10) * 4;
         pixels.AsSpan(corner, 4).ToArray().Should().Equal(OrbScene.Ground.Blue, OrbScene.Ground.Green, OrbScene.Ground.Red, (byte)255);
     }
 
@@ -239,7 +238,7 @@ public sealed class MacGpuWindowTests : IDisposable
         FakePixelBuffer buffer = FakePixelBuffer.Create(3);
         using var reference = buffer.Reference();
 
-        window.CopyRecordingFrame(reference);
+        window.CopyRecordingFrame(reference, window.PixelSize);
 
         gpu.SharedWrites.Should().Equal(new FakeMetalWindow.SharedWrite(buffer.Surface, 2048, 1536));
         gpu.LastSharedWrite!.GetPixel(1024, 768).Should().Be(SKColors.Red);
