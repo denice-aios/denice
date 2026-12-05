@@ -44,6 +44,15 @@ pub const RUNTIME_ASSEMBLY: &str = "Denice.Runtime.dll";
 /// `platform::entry_file_name`, and Denice Runtime's `LoaderProtocol.EntryFileName` builds the same name.
 pub const ENTRY_PREFIX: &str = "denice-v";
 
+/// The commands that start the browser: for these the entry loads the browser library before .NET starts.
+pub const BROWSER_COMMANDS: [&str; 1] = ["gui"];
+/// The browser library's path in a macOS version folder.
+pub const BROWSER_LIBRARY_OSX: &str = "CEF/Chromium Embedded Framework.framework/Chromium Embedded Framework";
+/// The browser library's path in a Windows version folder.
+pub const BROWSER_LIBRARY_WIN: &str = "CEF/libcef.dll";
+/// The browser library's path in a Linux version folder.
+pub const BROWSER_LIBRARY_LINUX: &str = "CEF/libcef.so";
+
 #[cfg(test)]
 #[path = "protocol_tests.rs"]
 mod tests;

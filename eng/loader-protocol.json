@@ -21,5 +21,14 @@
     "loaderBackupSuffix": ".old",
     "runtimeAssembly": "Denice.Runtime.dll",
     "entryPrefix": "denice-v"
+  },
+  "browser": {
+    "comment": "The commands that start the browser, and its library's path in a version folder per OS. For these commands the entry loads the library before .NET starts, so Chromium's static initializers (its allocator shim) run before any other thread exists; .NET's own load then finds the same image.",
+    "commands": ["gui"],
+    "library": {
+      "osx": "CEF/Chromium Embedded Framework.framework/Chromium Embedded Framework",
+      "win": "CEF/libcef.dll",
+      "linux": "CEF/libcef.so"
+    }
   }
 }
