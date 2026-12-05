@@ -4,6 +4,7 @@ using Denice.Composition;
 using Denice.CrossPlatform.Linux.Native;
 using Denice.Desktop;
 using Denice.Desktop.Audio;
+using Denice.Desktop.Recording;
 
 namespace Denice.CrossPlatform.Linux.Browser;
 
@@ -157,7 +158,7 @@ internal sealed class LinuxMixerOutput : IMixerOutput, IPulseStreamWriter
         TimeProvider clock = ServiceLookup.Get<TimeProvider>();
 
         int chunk = Math.Min(interleaved.Length / 2, MixerCore.MaximumCycleFrames);
-        long host = (long)(clock.GetTimestamp() * (1_000_000_000.0 / clock.TimestampFrequency));
+        long host = FrameClock.Nanoseconds(clock.GetTimestamp(), clock.TimestampFrequency);
         render.RenderCycle(_left.AsSpan(0, chunk), _right.AsSpan(0, chunk), host);
         for (int frame = 0; frame < chunk; frame++)
         {
