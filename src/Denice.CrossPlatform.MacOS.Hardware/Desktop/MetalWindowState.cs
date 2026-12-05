@@ -53,4 +53,10 @@ internal sealed class MetalWindowState
 
     /// <summary>Gets or sets when the latest present's command buffer was committed, in media time (diagnostic).</summary>
     internal double LastPresentCommitted { get; set; }
+
+    /// <summary>Gets or sets an empty command buffer committed just before the latest frame's drawing, retained (diagnostic).</summary>
+    internal nint LastBeforeDraw { get; set; }
+
+    /// <summary>Gets or sets an empty command buffer committed just after the latest frame's drawing was flushed, retained (diagnostic).</summary>
+    internal nint LastAfterDraw { get; set; }
 }

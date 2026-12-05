@@ -28,6 +28,8 @@ internal sealed partial class MetalWindow : IMetalWindow
 
     // MTLGPUFamilyMac2 in Metal's MTLGPUFamily enumeration.
     private const nint GpuFamilyMac2 = 2002;
+    private const string CommandBuffer = "commandBuffer";
+    private const string Commit = "commit";
     private const string QuartzCore = "/System/Library/Frameworks/QuartzCore.framework/QuartzCore";
 
     /// <summary>
@@ -193,12 +195,14 @@ internal sealed partial class MetalWindow : IMetalWindow
         nint texture = runtime.Call(drawable, "texture");
         using var backend = new GRBackendTexture(width, height, false, new GRMtlTextureInfo(texture));
         using SKSurface destination = Wrap(window, backend);
+        window.LastBeforeDraw = Mark(runtime, window, window.LastBeforeDraw);
         draw(destination.Canvas);
         destination.Flush();
         window.Context.Flush();
-        nint command = runtime.Call(window.Queue, "commandBuffer");
+        window.LastAfterDraw = Mark(runtime, window, window.LastAfterDraw);
+        nint command = runtime.Call(window.Queue, CommandBuffer);
         runtime.Call(command, "presentDrawable:", drawable);
-        runtime.Call(command, "commit");
+        runtime.Call(command, Commit);
         if (window.LastPresent != 0)
         {
             runtime.Release(window.LastPresent);
@@ -286,6 +290,19 @@ internal sealed partial class MetalWindow : IMetalWindow
         return texture != 0 ? texture : throw new IOException("Cannot import the shared IOSurface as a Metal texture.");
     }
 
+    // Diagnostic: commits an empty command buffer on the window's queue and keeps it, releasing the one it replaces.
+    private static nint Mark(IObjectiveCRuntime runtime, MetalWindowState window, nint previous)
+    {
+        if (previous != 0)
+        {
+            runtime.Release(previous);
+        }
+
+        nint mark = runtime.Call(window.Queue, CommandBuffer);
+        runtime.Call(mark, Commit);
+        return runtime.Call(mark, "retain");
+    }
+
     /// <summary>
     /// Diagnostic: submits the copy and waits for it in timed steps. Before the copy is submitted, an empty command buffer
     /// on the window's queue is committed and waited for: its wait is the GPU work already queued ahead (this window's own
@@ -300,15 +317,15 @@ internal sealed partial class MetalWindow : IMetalWindow
         // A second empty command buffer on a fresh queue of the same device: nothing of this window's is ahead of it, so
         // its wait is the GPU busy with work from other queues (Chromium's GPU thread, other processes).
         nint fresh = runtime.Call(window.Device, "newCommandQueue");
-        nint other = runtime.Call(fresh, "commandBuffer");
-        runtime.Call(other, "commit");
+        nint other = runtime.Call(fresh, CommandBuffer);
+        runtime.Call(other, Commit);
         runtime.Call(other, "waitUntilCompleted");
         runtime.Release(fresh);
         long freshProbed = clock.GetTimestamp();
         drawn = freshProbed;
-        nint probe = runtime.Call(window.Queue, "commandBuffer");
+        nint probe = runtime.Call(window.Queue, CommandBuffer);
         double committed = CACurrentMediaTime();
-        runtime.Call(probe, "commit");
+        runtime.Call(probe, Commit);
         runtime.Call(probe, "waitUntilCompleted");
         long probed = clock.GetTimestamp();
         double gpuStart = runtime.SendDouble(probe, runtime.Selector("GPUStartTime"));
@@ -316,7 +333,7 @@ internal sealed partial class MetalWindow : IMetalWindow
         double kernelStart = runtime.SendDouble(probe, runtime.Selector("kernelStartTime"));
         string present = window.LastPresent == 0
             ? "no present yet"
-            : string.Create(CultureInfo.InvariantCulture, $"latest present committed {(committed - window.LastPresentCommitted) * 1000:F0} ms before the probe, status {runtime.Call(window.LastPresent, "status")}, GPU start +{(runtime.SendDouble(window.LastPresent, runtime.Selector("GPUStartTime")) - window.LastPresentCommitted) * 1000:F0}, GPU end +{(runtime.SendDouble(window.LastPresent, runtime.Selector("GPUEndTime")) - window.LastPresentCommitted) * 1000:F0} ms after its commit");
+            : string.Create(CultureInfo.InvariantCulture, $"latest frame: before-draw mark GPU end +{(runtime.SendDouble(window.LastBeforeDraw, runtime.Selector("GPUEndTime")) - window.LastPresentCommitted) * 1000:F0}, after-draw mark GPU start +{(runtime.SendDouble(window.LastAfterDraw, runtime.Selector("GPUStartTime")) - window.LastPresentCommitted) * 1000:F0} ms after the present's commit; latest present committed {(committed - window.LastPresentCommitted) * 1000:F0} ms before the probe, status {runtime.Call(window.LastPresent, "status")}, GPU start +{(runtime.SendDouble(window.LastPresent, runtime.Selector("GPUStartTime")) - window.LastPresentCommitted) * 1000:F0}, GPU end +{(runtime.SendDouble(window.LastPresent, runtime.Selector("GPUEndTime")) - window.LastPresentCommitted) * 1000:F0} ms after its commit");
         window.Context.Flush(true, false);
         long submitted = clock.GetTimestamp();
         window.Context.Submit(true);
