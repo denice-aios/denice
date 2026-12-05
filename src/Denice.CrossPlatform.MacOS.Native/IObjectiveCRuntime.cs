@@ -97,6 +97,13 @@ internal interface IObjectiveCRuntime
     /// <returns>The result.</returns>
     nint Send(nint receiver, nint selector, RetainedObject first, nint second);
 
+    /// <summary>Sends a message with an owned first argument and a 64-bit unsigned second argument (<c>encodeSignalEvent:value:</c>).</summary>
+    /// <param name="receiver">The receiver.</param>
+    /// <param name="selector">The selector.</param>
+    /// <param name="first">The owned first argument.</param>
+    /// <param name="value">The 64-bit unsigned second argument.</param>
+    void Send(nint receiver, nint selector, RetainedObject first, ulong value);
+
     /// <summary>Sends a message with two pointer-sized arguments and an <c>NSError**</c> out argument.</summary>
     /// <param name="receiver">The receiver.</param>
     /// <param name="selector">The selector.</param>
