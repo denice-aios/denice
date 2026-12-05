@@ -2,8 +2,7 @@
 
 using System.Text.Json.Nodes;
 using Denice.Abstractions.Contracts;
-using Denice.CrossPlatform.Windows.Browser;
-using Denice.CrossPlatform.Windows.Proof;
+using Denice.Composition;
 using Denice.Desktop.Audio;
 using Denice.Desktop.Browser;
 using Denice.TestHelpers;
@@ -30,39 +29,39 @@ public sealed partial class AudioRedirectionProofTests
     public AudioRedirectionProofTests(ITestOutputHelper output)
     {
         _output = output;
-
-        // The redirection reports its calls to the proof log from the browser's creation on, and the proof (virtual
-        // endpoint, activation diagnostics, client history) is its probe.
-        AudioProofLog.Install();
-        WindowsRedirectionProof.Install();
     }
 
     [Fact]
     [Trait("Category", "AudioRedirectionProof")]
     public void ChromiumAudioReachesOnlyTheMixer()
     {
-        ISystemServices services = SystemServicesBuilder.Real().Build();
-        TimeProvider clock = services.Clock;
-        string directory = services.Environment.GetEnvironmentVariable("DENICE_AUDIO_PROOF_OUT") ?? Path.Combine(services.Environment.GetBaseDirectory(), "audio-proof");
-        string label = services.Environment.GetEnvironmentVariable("DENICE_AUDIO_EXPLICIT_LABEL") ?? string.Empty;
-        services.FileSystem.GetDirectoryWriter().CreateDirectory(directory);
+        // The redirection reports its calls to the proof log from the browser's creation on, the proof (virtual endpoint,
+        // activation diagnostics, client history) is its probe, and the mixer runs on the timer-driven fake output.
+        // The proof runs alone in its test process: its layer is the whole process's, so Chromium's WASAPI and COM calls on
+        // native threads see the proof's probe and the fake output.
+        using TestLayer t = TestLookup.BeginForProcess(Unfaked.Production);
+        using var output = new FakeMixerOutput();
+        t.Register(Denice.CrossPlatform.Windows.Proof.Registration.Register).Use<IRedirectionProbe>(AudioProofLog.Shared).Use<IMixerOutput>(output);
+        TimeProvider clock = ServiceLookup.Get<TimeProvider>();
+        IEnvironment environment = ServiceLookup.Get<IEnvironment>();
+        string directory = environment.GetEnvironmentVariable("DENICE_AUDIO_PROOF_OUT") ?? Path.Combine(environment.GetBaseDirectory(), "audio-proof");
+        string label = environment.GetEnvironmentVariable("DENICE_AUDIO_EXPLICIT_LABEL") ?? string.Empty;
+        ServiceLookup.Get<IDirectoryWriter>().CreateDirectory(directory);
         var facts = new JsonObject { ["output"] = nameof(FakeMixerOutput), ["explicitLabel"] = label };
         AudioProofDriver.Evidence evidence;
-        var output = new FakeMixerOutput();
-        var audio = WindowsBrowserAudio.Create(_ => output);
-        MixerCore core = audio.Core;
-        using (audio)
+        MixerCore core = ServiceLookup.Get<MixerCore>();
+        using (BrowserMixer audio = ServiceLookup.Get<BrowserMixer>())
         {
             audio.Start(clock);
-            IPlatformBrowser browser = WindowsChromiumHost.CreateBrowser(audio);
-            evidence = AudioProofDriver.Run(services, browser, core, Path.Combine(directory, "cache"), label, text => Stage(services, directory, text));
+            IPlatformBrowser browser = ServiceLookup.Get<IPlatformBrowser>();
+            evidence = AudioProofDriver.Run(browser, core, Path.Combine(directory, "cache"), label, text => Stage(directory, text));
         }
 
         facts["fakeOutputCycles"] = output.Cycles;
         facts["fakeOutputWakes"] = output.Wakes;
         facts["fakeOutputLateWakes"] = output.LateWakes;
         facts["fakeOutputSkippedCycles"] = output.SkippedCycles;
-        JsonObject report = AudioProofReport.Write(services, directory, evidence, core, facts, AudioProofReport.MediaReference(services, true), RampAnalysis.Precision.Float);
+        JsonObject report = AudioProofReport.Write(directory, evidence, core, facts, AudioProofReport.MediaReference(true), RampAnalysis.Precision.Float);
         _output.WriteLine(report.ToJsonString());
         Assert.True(evidence.Results.ContainsKey("final"), "The case table must run to its final ramp.");
         Assert.True(AudioProofLog.Shared.Counter("DENICE IAudioClient activations") > 0, "Chromium's WASAPI streams must be redirected.");
@@ -71,11 +70,11 @@ public sealed partial class AudioRedirectionProofTests
         Assert.Null(core.Failure);
     }
 
-    private void Stage(ISystemServices services, string directory, string text)
+    private void Stage(string directory, string text)
     {
         // Kept on disk at every stage, so a run that ends the test host still shows how far it got.
         _output.WriteLine(text);
         _progress.Add(text);
-        services.FileSystem.GetFileWriter().WriteAllText(Path.Combine(directory, "progress.log"), string.Join('\n', _progress) + "\n\n" + AudioProofLog.Shared.Events);
+        ServiceLookup.Get<IFileWriter>().WriteAllText(Path.Combine(directory, "progress.log"), string.Join('\n', _progress) + "\n\n" + AudioProofLog.Shared.Events);
     }
 }

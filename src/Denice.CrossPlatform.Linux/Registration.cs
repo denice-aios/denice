@@ -5,6 +5,7 @@ using Denice.Composition;
 using Denice.CrossPlatform.Linux.Browser;
 using Denice.CrossPlatform.Linux.Desktop;
 using Denice.CrossPlatform.Linux.Helpers;
+using Denice.CrossPlatform.Linux.Posix;
 using Denice.CrossPlatform.Linux.Recording;
 using Denice.Desktop.Audio;
 using Denice.Desktop.Browser;
@@ -15,8 +16,9 @@ namespace Denice.CrossPlatform.Linux;
 
 /// <summary>
 /// Registers the Linux desktop's own services: the X11 window and its startup error scope, the CUDA and GStreamer encoder
-/// with its audio input, the mixer output, the mixing of redirected streams, the CEF host, the browser audio redirection
-/// with its PulseAudio and ALSA sides, page speech, and the helper processes. The Linux platform services call it.
+/// with its audio input and recording file, the mixer output, the mixing of redirected streams, the CEF host, the browser
+/// audio redirection with its PulseAudio and ALSA sides, page speech, and the helper processes. The Linux platform
+/// services call it.
 /// </summary>
 internal static class Registration
 {
@@ -31,6 +33,7 @@ internal static class Registration
         r.Shared<IX11StartupErrors>(_ => new X11StartupErrors());
         r.Shared<IVideoEncoder>(_ => new LinuxVideoEncoder());
         r.Shared<AudioInputMaker>(_ => source => new GstAudioInput(source));
+        r.Shared<RecordingFileMaker>(_ => LinuxPosixVariant.CreateRecordingFile);
         r.Shared<IMixerOutput>(_ => new LinuxMixerOutput());
         r.Shared<IRedirectedSource>(_ => new LinuxRedirectedSource());
         r.Shared<IChromiumHost>(_ => new LinuxChromiumHost());

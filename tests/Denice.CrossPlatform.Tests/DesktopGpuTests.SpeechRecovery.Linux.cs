@@ -6,6 +6,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Threading.Channels;
 using Denice.Abstractions.Contracts;
+using Denice.Composition;
 using Denice.CrossPlatform.Linux.Browser;
 using Denice.CrossPlatform.Linux.Desktop;
 using Denice.Desktop;
@@ -19,8 +20,8 @@ using Xunit;
 namespace Denice.CrossPlatform.Tests;
 
 /// <summary>
-/// The Linux page speech recovery fixture: the real Linux desktop run (<see cref="DesktopRun"/>.Run over the <see cref="LinuxDesktopHost"/>, with its real page
-/// follower) over the real <see cref="ApplicationSupervisor"/>, whose attempts are real application servers
+/// The Linux page speech recovery fixture: the real Linux desktop run (<see cref="DesktopRun"/>.Run on the registered Linux
+/// platform, with its real page follower) over the real <see cref="ApplicationSupervisor"/>, whose attempts are real application servers
 /// (<see cref="RealApplicationHost"/>), with the production page speech and the test-only stub engine attached through
 /// IApplicationSession.Attach as the desktop attaches it. While an utterance is sounding, the supervisor's current attempt is
 /// stopped underneath it (<see cref="RealApplicationHost.Attempt.StopUnderneathAsync"/>, as ApplicationRecoveryIntegrationTests
@@ -68,35 +69,34 @@ public sealed partial class DesktopGpuTests
     public async Task PageSpeechDuringAnUtteranceRecoversThroughTheSupervisorsNewAttemptAndTheFollowersNavigation()
     {
         // The desktop's CEF runs on the main application thread, so the scenario runs in a bounded child of this executable.
-        ISystemServices services = SystemServicesBuilder.Real().Build();
-        string directory = Path.Combine(services.Environment.GetBaseDirectory(), "hardware-fixture-output");
-        int exitCode = await FixtureChildProcess.RunAsync(services, _output, SpeechRecoveryScenario, directory, [], (processId, artifacts) => CaptureThreadStatesAsync(services, processId, artifacts));
+        using TestLayer t = TestLookup.Begin(Unfaked.Production);
+        string directory = Path.Combine(ServiceLookup.Get<IEnvironment>().GetBaseDirectory(), "hardware-fixture-output");
+        int exitCode = await FixtureChildProcess.RunAsync(_output, SpeechRecoveryScenario, directory, [], (processId, artifacts) => CaptureThreadStatesAsync(processId, artifacts));
         Assert.Equal(0, exitCode);
     }
 
-    private static void AssertSpeechRecovery(ISystemServices services, string output)
+    private static void AssertSpeechRecovery(TestLayer t, string output)
     {
-        using var recovery = new SpeechRecoveryRun(services, output);
-        if (PulseServerMissing(services) is { } missing)
+        using var recovery = new SpeechRecoveryRun(output, t);
+        if (PulseServerMissing() is { } missing)
         {
             _ = recovery.Write("precondition: " + missing);
             Assert.Fail(missing);
         }
 
-        using ITimer watchdog = services.Clock.CreateTimer(_ => recovery.Abandon(), null, SpeechRecoveryWatchdog, Timeout.InfiniteTimeSpan);
+        using ITimer watchdog = ServiceLookup.Get<TimeProvider>().CreateTimer(_ => recovery.Abandon(), null, SpeechRecoveryWatchdog, Timeout.InfiniteTimeSpan);
         string? failure = null;
         Task? drive = null;
         JsonObject? report;
         try
         {
-            var speech = new PageSpeech(recovery.Engine, recovery.Mixer.Core, services.FileSystem, services.Random, recovery.BaseDirectory, recovery.Observer);
-            IPlatformDesktop desktop = DesktopRun.Create(LinuxDesktopHost.Create(recovery.BaseDirectory, recovery.Mixer, speech));
+            IPlatformDesktop desktop = ServiceLookup.Get<IPlatformDesktop>();
             RecoverySteps steps = recovery.Steps;
-            drive = Task.Run(() => DriveSpeechRecoveryAsync(services, steps));
+            drive = Task.Run(() => DriveSpeechRecoveryAsync(steps));
             recovery.Observed.Stage("speech recovery run");
-            int exit = desktop.Run(recovery.Session, QuietStartup.Create(services.Clock), null, SpeechRecoverySeconds, RunControl.Create(), services.Clock, Path.Combine(output, "speech-recovery-cache"), SpeechRecoveryDebugPort, TimeSpan.FromSeconds(10));
+            int exit = desktop.Run(recovery.Session, QuietStartup.Create(ServiceLookup.Get<TimeProvider>()), null, SpeechRecoverySeconds, new RunControl(), ServiceLookup.Get<TimeProvider>(), Path.Combine(output, "speech-recovery-cache"), SpeechRecoveryDebugPort, TimeSpan.FromSeconds(10));
             recovery.DesktopStatistics = desktop.LastFrameStatistics;
-            services.Console.WriteLine(recovery.DesktopStatistics);
+            ServiceLookup.Get<IConsole>().WriteLine(recovery.DesktopStatistics);
             failure = exit == 0 ? desktop.LastAudioError : "the desktop run exited " + exit.ToString(CultureInfo.InvariantCulture);
         }
         catch (Exception error)
@@ -121,7 +121,7 @@ public sealed partial class DesktopGpuTests
         }
 
         Assert.NotNull(report);
-        services.Console.WriteLine("Speech recovery verdicts: " + report["verdicts"]!.ToJsonString() + " reasons: " + report["reasons"]!.ToJsonString());
+        ServiceLookup.Get<IConsole>().WriteLine("Speech recovery verdicts: " + report["verdicts"]!.ToJsonString() + " reasons: " + report["reasons"]!.ToJsonString());
         Assert.True((bool)report["accept"]!, report["verdicts"]!.ToJsonString() + " " + report["reasons"]!.ToJsonString());
     }
 
@@ -135,9 +135,9 @@ public sealed partial class DesktopGpuTests
     /// connection failed, a reply was malformed) is recorded in the observation; any other exception is a fixture bug and
     /// fails the fixture when the steps are joined.
     /// </summary>
-    private static async Task DriveSpeechRecoveryAsync(ISystemServices services, RecoverySteps recovery)
+    private static async Task DriveSpeechRecoveryAsync(RecoverySteps recovery)
     {
-        TimeProvider clock = services.Clock;
+        TimeProvider clock = ServiceLookup.Get<TimeProvider>();
         SpeechRecoveryObservation run = recovery.Observed;
         try
         {
@@ -284,9 +284,9 @@ public sealed partial class DesktopGpuTests
     /// before the desktop starts, bounded at 10 s, so a missing server fails the case at once with its reason.
     /// </summary>
     /// <returns>Why the precondition fails, or null.</returns>
-    private static string? PulseServerMissing(ISystemServices services)
+    private static string? PulseServerMissing()
     {
-        string? server = services.Environment.GetEnvironmentVariable("PULSE_SERVER");
+        string? server = ServiceLookup.Get<IEnvironment>().GetEnvironmentVariable("PULSE_SERVER");
         if (string.IsNullOrEmpty(server))
         {
             return "PULSE_SERVER is not set: the fixture job must start a user PulseAudio with a null sink and export PULSE_SERVER before this case runs.";
@@ -309,7 +309,7 @@ public sealed partial class DesktopGpuTests
             int exitCode;
             try
             {
-                exitCode = process.WaitForExitAsync(TimeSpan.FromSeconds(10), services.Clock).GetAwaiter().GetResult();
+                exitCode = process.WaitForExitAsync(TimeSpan.FromSeconds(10), ServiceLookup.Get<TimeProvider>()).GetAwaiter().GetResult();
             }
             catch (TimeoutException)
             {
@@ -322,7 +322,7 @@ public sealed partial class DesktopGpuTests
                 return string.Create(CultureInfo.InvariantCulture, $"pactl info failed (exit {exitCode}) for PULSE_SERVER={server}: {errors.GetAwaiter().GetResult().Trim()}");
             }
 
-            FixtureChildProcess.Stage(services, "PulseAudio at PULSE_SERVER=" + server + ": " + answer.GetAwaiter().GetResult().Split('\n').FirstOrDefault(line => line.StartsWith("Server Name", StringComparison.Ordinal)));
+            FixtureChildProcess.Stage("PulseAudio at PULSE_SERVER=" + server + ": " + answer.GetAwaiter().GetResult().Split('\n').FirstOrDefault(line => line.StartsWith("Server Name", StringComparison.Ordinal)));
             return null;
         }
     }
@@ -385,33 +385,40 @@ public sealed partial class DesktopGpuTests
     private sealed record RecoverySteps(SpeechRecoveryObservation Observed, Channel<ReadyAddress> Ready, RecordingSpeechObserver Observer, RealApplicationHost Host, TaskCompletionSource ObserversAttached);
 
     /// <summary>
-    /// One recovery run's parts: the recorded mixer output and mixer, the stub engine and the bridge's observer, the real
-    /// supervisor over real server attempts, and what the steps observed; it writes the evidence file exactly once.
+    /// One recovery run's parts: the recorded mixer output, the stub engine and the bridge's observer, which it puts on the
+    /// run's layer with the production page speech, the registered supervisor over real server attempts, and what the steps
+    /// observed; it writes the evidence file exactly once.
     /// </summary>
     private sealed class SpeechRecoveryRun : IDisposable
     {
-        private readonly ISystemServices _services;
         private readonly string _output;
         private readonly FakeMixerOutput _speakers = new(record: true);
         private int _written;
 
-        internal SpeechRecoveryRun(ISystemServices services, string output)
+        /// <summary>
+        /// Initializes a new instance of the <see cref="SpeechRecoveryRun"/> class: the recorded mixer output, the stub engine,
+        /// the bridge's observer, the production page speech and the real server attempts go on the run's layer, and the
+        /// session is the registered supervisor over them. The run measures real time on the real clock.
+        /// </summary>
+        internal SpeechRecoveryRun(string output, TestLayer t)
         {
-            _services = services;
             _output = output;
-            BaseDirectory = services.Environment.GetBaseDirectory();
-            Mixer = BrowserMixer.Create((_, _) => _speakers);
-            Observed = new SpeechRecoveryObservation(services);
-            Host = RealApplicationHost.Create(services.Clock, ObserversAttached.Task);
-            Session = ApplicationSupervisor.Create(Host, services.Clock, address => Ready.Writer.TryWrite(new ReadyAddress(address, HostMilliseconds(services.Clock))));
+            TimeProvider clock = ServiceLookup.Get<TimeProvider>();
+            BaseDirectory = ServiceLookup.Get<IEnvironment>().GetBaseDirectory();
+            Observed = new SpeechRecoveryObservation();
+            Host = RealApplicationHost.Create(clock, ObserversAttached.Task);
+            t.Use<IMixerOutput>(_speakers)
+                .Use<ISpeechEngine>(Engine)
+                .Use<ISpeechBridgeObserver>(Observer)
+                .Use<IApplicationHost>(Host)
+                .Shared<IPageSpeech>(_ => new PageSpeech());
+            Session = ServiceLookup.Get<ApplicationSessionMaker>()(address => Ready.Writer.TryWrite(new ReadyAddress(address, HostMilliseconds(clock))), null);
         }
 
         internal string BaseDirectory { get; }
 
         /// <summary>Gets the gate the host's attempts wait on: completed once the page's DevTools session observes navigations.</summary>
         internal TaskCompletionSource ObserversAttached { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
-
-        internal BrowserMixer Mixer { get; }
 
         internal StubSpeechEngine Engine { get; } = new();
 
@@ -433,7 +440,6 @@ public sealed partial class DesktopGpuTests
         public void Dispose()
         {
             Engine.Dispose();
-            Mixer.Dispose();
             _speakers.Dispose();
         }
 
@@ -457,7 +463,7 @@ public sealed partial class DesktopGpuTests
             string failure = $"watchdog: the run did not finish within {SpeechRecoveryWatchdog.TotalSeconds:F0} s; last stage: {Observed.LastStage}";
             if (Write(failure) is not null)
             {
-                _services.Environment.FailFast(failure);
+                ServiceLookup.Get<IEnvironment>().FailFast(failure);
             }
         }
 
@@ -478,8 +484,8 @@ public sealed partial class DesktopGpuTests
                 ["journal"] = Observer.Journal(),
                 ["dispatches"] = new JsonArray([.. Observer.Dispatches.Select(dispatch => dispatch.ToJson())]),
             };
-            _services.FileSystem.GetDirectoryWriter().CreateDirectory(_output);
-            _services.FileSystem.GetFileWriter().WriteAllText(Path.Combine(_output, SpeechRecoveryEvidence), report.ToJsonString(IndentedJson));
+            ServiceLookup.Get<IDirectoryWriter>().CreateDirectory(_output);
+            ServiceLookup.Get<IFileWriter>().WriteAllText(Path.Combine(_output, SpeechRecoveryEvidence), report.ToJsonString(IndentedJson));
             return report;
         }
 
@@ -509,7 +515,7 @@ public sealed partial class DesktopGpuTests
                 ExpectedOrigin = SpeechExtension.Origin,
                 InterruptedText = InterruptedText,
                 SubsequentText = SubsequentText,
-                MixerFailure = Mixer.Core.Failure,
+                MixerFailure = ServiceLookup.Get<MixerCore>().Failure,
                 Failure = failure,
             };
         }
@@ -520,20 +526,20 @@ public sealed partial class DesktopGpuTests
             ["outage"] = "RealApplicationHost.Attempt.StopUnderneathAsync() on the first attempt: its host stops (listener closed, ApplicationStopping fired), and the supervisor's watch replaces it",
             ["bridge"] = "production PageSpeech/SpeechBridge attached through IApplicationSession.Attach, with the test-only stub engine",
             ["extensionDirectory"] = Path.Combine(BaseDirectory, SpeechExtension.DirectoryName),
-            ["pulseServer"] = _services.Environment.GetEnvironmentVariable("PULSE_SERVER"),
+            ["pulseServer"] = ServiceLookup.Get<IEnvironment>().GetEnvironmentVariable("PULSE_SERVER"),
             ["attemptsStarted"] = Host.Started,
             ["desktopStatistics"] = DesktopStatistics,
             ["engineCancels"] = Engine.Cancels,
             ["engineDisposed"] = Engine.Disposed,
-            ["speechFramesQueued"] = Mixer.Core.SpeechFramesQueued,
-            ["speechFramesMixed"] = Mixer.Core.SpeechFramesMixed,
+            ["speechFramesQueued"] = ServiceLookup.Get<MixerCore>().SpeechFramesQueued,
+            ["speechFramesMixed"] = ServiceLookup.Get<MixerCore>().SpeechFramesMixed,
             ["speakerCycles"] = _speakers.Cycles,
             ["stages"] = new JsonArray([.. Observed.Stages.Select(stage => JsonValue.Create(stage))]),
         };
     }
 
     /// <summary>What the recovery scenario observed, filled in by its steps and read by the evidence writer on any thread.</summary>
-    private sealed class SpeechRecoveryObservation(ISystemServices services)
+    private sealed class SpeechRecoveryObservation()
     {
         private readonly Lock _gate = new();
         private readonly List<string> _commands = [];
@@ -617,7 +623,7 @@ public sealed partial class DesktopGpuTests
                 _stages.Add(text);
             }
 
-            FixtureChildProcess.Stage(services, text);
+            FixtureChildProcess.Stage(text);
         }
 
         internal void Fail(string failure)

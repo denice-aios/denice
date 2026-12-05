@@ -6,9 +6,16 @@ using Denice.CrossPlatform.Windows.Hardware.Recording;
 
 namespace Denice.CrossPlatform.Tests;
 
-/// <summary>A video processor with no GPU: it records each description, configuration and conversion, and can refuse formats or fail a conversion.</summary>
-internal sealed class FakeVideoProcessor : IVideoProcessor
+/// <summary>
+/// A video processor with no GPU: it records each description, configuration and conversion, and can refuse formats or
+/// fail a conversion. Its GPU (<see cref="FakeGraphicsAdapters"/>) answers the video processor service for its
+/// <see cref="State"/>.
+/// </summary>
+internal sealed class FakeVideoProcessor
 {
+    /// <summary>Gets the state the video processor service hands out for this processor.</summary>
+    internal VideoProcessorState State { get; } = new(null!, null!);
+
     /// <summary>Gets or sets a value indicating whether the described conversion accepts the input format.</summary>
     internal bool InputSupported { get; set; } = true;
 
@@ -30,22 +37,25 @@ internal sealed class FakeVideoProcessor : IVideoProcessor
     /// <summary>Gets a value indicating whether the processor was released.</summary>
     internal bool IsDisposed { get; private set; }
 
-    /// <inheritdoc />
-    public void Describe(uint inputWidth, uint inputHeight, uint outputWidth, uint outputHeight) =>
+    /// <summary>Records a description.</summary>
+    /// <param name="inputWidth">The input width.</param>
+    /// <param name="inputHeight">The input height.</param>
+    /// <param name="outputWidth">The output width.</param>
+    /// <param name="outputHeight">The output height.</param>
+    internal void Describe(uint inputWidth, uint inputHeight, uint outputWidth, uint outputHeight) =>
         Described.Add(new Description(inputWidth, inputHeight, outputWidth, outputHeight));
 
-    /// <inheritdoc />
-    public bool SupportsInput(GpuFormat format) => InputSupported;
-
-    /// <inheritdoc />
-    public bool SupportsNv12Output() => Nv12Supported;
-
-    /// <inheritdoc />
-    public void Configure(VideoRect source, VideoRect destination, VideoRect target) =>
+    /// <summary>Records a configuration.</summary>
+    /// <param name="source">The input rectangle.</param>
+    /// <param name="destination">The output rectangle the input is scaled into.</param>
+    /// <param name="target">The whole output rectangle.</param>
+    internal void Configure(VideoRect source, VideoRect destination, VideoRect target) =>
         Configured.Add(new Configuration(source, destination, target));
 
-    /// <inheritdoc />
-    public void Convert(IGpuTexture source, IGpuTexture destination)
+    /// <summary>Records a conversion, or throws the scripted failure.</summary>
+    /// <param name="source">The input texture.</param>
+    /// <param name="destination">The NV12 texture.</param>
+    internal void Convert(FakeGpuTexture source, FakeGpuTexture destination)
     {
         if (ConvertFailure is { } failure)
         {
@@ -55,8 +65,8 @@ internal sealed class FakeVideoProcessor : IVideoProcessor
         Conversions.Add(new Conversion(source, destination));
     }
 
-    /// <inheritdoc />
-    public void Dispose() => IsDisposed = true;
+    /// <summary>Releases the processor.</summary>
+    internal void Release() => IsDisposed = true;
 
     /// <summary>One described conversion.</summary>
     /// <param name="InputWidth">The input width.</param>
@@ -77,5 +87,5 @@ internal sealed class FakeVideoProcessor : IVideoProcessor
     /// <param name="Source">The input texture.</param>
     /// <param name="Destination">The NV12 texture.</param>
     [StructLayout(LayoutKind.Auto)]
-    internal readonly record struct Conversion(IGpuTexture Source, IGpuTexture Destination);
+    internal readonly record struct Conversion(FakeGpuTexture Source, FakeGpuTexture Destination);
 }

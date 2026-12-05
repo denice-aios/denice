@@ -1,6 +1,8 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using Denice.Composition;
 using Denice.CrossPlatform.Windows.Browser;
+using Denice.CrossPlatform.Windows.Native;
 using Denice.CrossPlatform.Windows.Proof;
 using Denice.TestHelpers;
 using Xunit;
@@ -17,12 +19,14 @@ public sealed partial class AudioRedirectionProofTests
     [Trait("Category", "AudioRedirectionProof")]
     public void WithNoDefaultRenderEndpointTheProofSuppliesItsVirtualOne()
     {
-        TimeProvider clock = InstantWaitClock.Create();
-        var redirecting = new RedirectingEnumerator(new VirtualEndpointEnumerator(new FakeEnumerator(), clock), clock);
+        using TestLayer t = TestLookup.Begin(Unfaked.Production);
+        _ = t.Use<TimeProvider>(InstantWaitClock.Create());
+        var redirecting = new RedirectingEnumerator(new VirtualEndpointEnumerator(new FakeEnumerator()));
 
         Assert.Equal(0, redirecting.GetDefaultAudioEndpoint(0, 0, out nint device));
-        IMMDevice virtualDevice = ComNative.Com.Wrap<IMMDevice>(device);
-        _ = ComNative.Com.Release(device);
+        IComRuntime com = ServiceLookup.Get<IComRuntime>();
+        IMMDevice virtualDevice = com.Wrap<IMMDevice>(device);
+        _ = com.Release(device);
 
         Assert.Equal(VirtualEndpointEnumerator.VirtualId, WindowsBrowserAudioTests.Id(virtualDevice));
         WindowsBrowserAudioTests.AssertDeniceClient(virtualDevice);

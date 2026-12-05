@@ -1,7 +1,9 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using Denice.CrossPlatform.Linux.Desktop;
+using Denice.CrossPlatform.Linux.Hardware.Recording;
 using Denice.CrossPlatform.Linux.Recording;
+using Denice.TestHelpers;
 using FluentAssertions;
 using Xunit;
 
@@ -12,30 +14,19 @@ namespace Denice.CrossPlatform.Tests;
 /// context's device is chosen, every other candidate is released, and an encoder that does not answer with the input
 /// context (a CPU fallback) is rejected. Not hardware tests.
 /// </summary>
-public sealed class GstHardwareEncoderTests : IDisposable
+public sealed class GstHardwareEncoderTests
 {
     private readonly FakeEglGraphics _egl = new();
     private readonly FakeGstMedia _media = new();
-    private readonly LinuxGpuContext _graphics;
-    private readonly LinuxCudaContext _cuda;
-
-    public GstHardwareEncoderTests()
-    {
-        _graphics = _egl.Open();
-        _cuda = LinuxCudaContext.Create(_graphics, new FakeCudaDriver());
-    }
-
-    public void Dispose()
-    {
-        _cuda.Dispose();
-        _graphics.Dispose();
-        _egl.Dispose();
-    }
 
     [Fact]
     public void TheFirstFactoryFixedToTheInputDeviceIsSelectedAndGivenTheSharedContext()
     {
-        using GstHardwareEncoder encoder = GstHardwareEncoder.Create(_media, _cuda, 64, 48);
+        using TestLayer t = _egl.Begin();
+        using LinuxGpuContext graphics = FakeEglGraphics.Open();
+        t.Use<ICudaDriver>(new FakeCudaDriver()).Use<IGstMedia>(_media);
+        using LinuxCudaContext cuda = LinuxCudaContext.Create(graphics);
+        using GstHardwareEncoder encoder = GstHardwareEncoder.Create(cuda, 64, 48);
 
         encoder.FactoryName.Should().Be("nvcudah264enc");
         _media.Calls.Should().Equal(
@@ -50,9 +41,13 @@ public sealed class GstHardwareEncoderTests : IDisposable
     [Fact]
     public void AFactoryFixedToAnotherDeviceIsSkipped()
     {
+        using TestLayer t = _egl.Begin();
+        using LinuxGpuContext graphics = FakeEglGraphics.Open();
+        t.Use<ICudaDriver>(new FakeCudaDriver()).Use<IGstMedia>(_media);
+        using LinuxCudaContext cuda = LinuxCudaContext.Create(graphics);
         _media.FixedDevices["nvh264enc"] = 1;
 
-        using GstHardwareEncoder encoder = GstHardwareEncoder.Create(_media, _cuda, 64, 48);
+        using GstHardwareEncoder encoder = GstHardwareEncoder.Create(cuda, 64, 48);
 
         encoder.FactoryName.Should().Be("nvcudah264enc");
     }
@@ -60,9 +55,13 @@ public sealed class GstHardwareEncoderTests : IDisposable
     [Fact]
     public void NoFactoryOnTheInputDeviceIsNotSupported()
     {
+        using TestLayer t = _egl.Begin();
+        using LinuxGpuContext graphics = FakeEglGraphics.Open();
+        t.Use<ICudaDriver>(new FakeCudaDriver()).Use<IGstMedia>(_media);
+        using LinuxCudaContext cuda = LinuxCudaContext.Create(graphics);
         _media.FixedDevices.Clear();
 
-        Action create = () => GstHardwareEncoder.Create(_media, _cuda, 64, 48);
+        Action create = () => GstHardwareEncoder.Create(cuda, 64, 48);
 
         create.Should().Throw<NotSupportedException>().WithMessage("No packaged hardware H.264 encoder accepts RGBA CUDA memory on the compositor device.");
         _media.Released.Should().HaveCount(2);
@@ -72,9 +71,13 @@ public sealed class GstHardwareEncoderTests : IDisposable
     [Fact]
     public void AnInputContextWithoutADeviceIsNotSupported()
     {
+        using TestLayer t = _egl.Begin();
+        using LinuxGpuContext graphics = FakeEglGraphics.Open();
+        t.Use<ICudaDriver>(new FakeCudaDriver()).Use<IGstMedia>(_media);
+        using LinuxCudaContext cuda = LinuxCudaContext.Create(graphics);
         _media.ContextDevice = null;
 
-        Action create = () => GstHardwareEncoder.Create(_media, _cuda, 64, 48);
+        Action create = () => GstHardwareEncoder.Create(cuda, 64, 48);
 
         create.Should().Throw<NotSupportedException>().WithMessage("The input CUDA context did not identify its device.");
         _media.Calls.Should().NotContain(call => call.StartsWith("Create", StringComparison.Ordinal));
@@ -83,9 +86,13 @@ public sealed class GstHardwareEncoderTests : IDisposable
     [Fact]
     public void TheEncoderMustAnswerWithTheInputContext()
     {
-        using GstHardwareEncoder encoder = GstHardwareEncoder.Create(_media, _cuda, 64, 48);
+        using TestLayer t = _egl.Begin();
+        using LinuxGpuContext graphics = FakeEglGraphics.Open();
+        t.Use<ICudaDriver>(new FakeCudaDriver()).Use<IGstMedia>(_media);
+        using LinuxCudaContext cuda = LinuxCudaContext.Create(graphics);
+        using GstHardwareEncoder encoder = GstHardwareEncoder.Create(cuda, 64, 48);
 
-        Action require = () => encoder.RequireContext(_cuda);
+        Action require = () => encoder.RequireContext(cuda);
 
         require.Should().NotThrow();
     }
@@ -95,10 +102,14 @@ public sealed class GstHardwareEncoderTests : IDisposable
     [InlineData(0x7777)]
     public void AnEncoderOnAnotherContextIsACpuFallbackAndIsRejected(long context)
     {
-        using GstHardwareEncoder encoder = GstHardwareEncoder.Create(_media, _cuda, 64, 48);
+        using TestLayer t = _egl.Begin();
+        using LinuxGpuContext graphics = FakeEglGraphics.Open();
+        t.Use<ICudaDriver>(new FakeCudaDriver()).Use<IGstMedia>(_media);
+        using LinuxCudaContext cuda = LinuxCudaContext.Create(graphics);
+        using GstHardwareEncoder encoder = GstHardwareEncoder.Create(cuda, 64, 48);
         _media.AnsweredContext = (nint)context;
 
-        Action require = () => encoder.RequireContext(_cuda);
+        Action require = () => encoder.RequireContext(cuda);
 
         require.Should().Throw<NotSupportedException>().WithMessage("The selected encoder does not share the input CUDA context; CPU fallback is rejected.");
     }
@@ -106,10 +117,14 @@ public sealed class GstHardwareEncoderTests : IDisposable
     [Fact]
     public void AnEncoderThatDoesNotAnswerItsContextQueryIsRejected()
     {
-        using GstHardwareEncoder encoder = GstHardwareEncoder.Create(_media, _cuda, 64, 48);
+        using TestLayer t = _egl.Begin();
+        using LinuxGpuContext graphics = FakeEglGraphics.Open();
+        t.Use<ICudaDriver>(new FakeCudaDriver()).Use<IGstMedia>(_media);
+        using LinuxCudaContext cuda = LinuxCudaContext.Create(graphics);
+        using GstHardwareEncoder encoder = GstHardwareEncoder.Create(cuda, 64, 48);
         _media.AnswersContextQuery = false;
 
-        Action require = () => encoder.RequireContext(_cuda);
+        Action require = () => encoder.RequireContext(cuda);
 
         require.Should().Throw<NotSupportedException>().WithMessage("The selected encoder did not report its active CUDA context.");
     }
@@ -121,7 +136,11 @@ public sealed class GstHardwareEncoderTests : IDisposable
     [Fact]
     public void DisposingReleasesTheElementOnce()
     {
-        GstHardwareEncoder encoder = GstHardwareEncoder.Create(_media, _cuda, 64, 48);
+        using TestLayer t = _egl.Begin();
+        using LinuxGpuContext graphics = FakeEglGraphics.Open();
+        t.Use<ICudaDriver>(new FakeCudaDriver()).Use<IGstMedia>(_media);
+        using LinuxCudaContext cuda = LinuxCudaContext.Create(graphics);
+        GstHardwareEncoder encoder = GstHardwareEncoder.Create(cuda, 64, 48);
         _media.Released.Clear();
 
         encoder.Dispose();

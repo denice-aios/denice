@@ -1,5 +1,6 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using Denice.Composition;
 using Denice.CrossPlatform.Windows.Browser;
 using Denice.CrossPlatform.Windows.Native;
 using Denice.Desktop.Audio;
@@ -15,9 +16,9 @@ namespace Denice.CrossPlatform.Windows.Proof;
 internal sealed class ActivationDiagnostics : IComActivationProbe
 {
     private const string ActivateAudioInterface = "delay:mmdevapi.dll!#17";
-    private static readonly IImagePatcher Patcher = WindowsImagePatcher.Shared;
 
-    private ActivationDiagnostics()
+    /// <summary>Initializes a new instance of the <see cref="ActivationDiagnostics"/> class.</summary>
+    internal ActivationDiagnostics()
     {
     }
 
@@ -35,7 +36,7 @@ internal sealed class ActivationDiagnostics : IComActivationProbe
     /// <param name="cef">libcef.dll's import slots.</param>
     internal static void Install(PeImports cef)
     {
-        WinRtActivationHooks hooks = ComNative.Com.HookWinRtActivation(new ActivationDiagnostics(), Ordinal17(cef));
+        WinRtActivationHooks hooks = ServiceLookup.Get<IComRuntime>().HookWinRtActivation(ServiceLookup.Get<IComActivationProbe>(), Ordinal17(cef));
         cef.PatchIfPresent("delay:api-ms-win-core-winrt-l1-1-0.dll!RoActivateInstance", hooks.ActivateInstance);
         cef.PatchIfPresent("delay:api-ms-win-core-winrt-l1-1-0.dll!RoGetActivationFactory", hooks.GetActivationFactory);
         if (hooks.ActivateAudioInterface != 0)
@@ -48,10 +49,11 @@ internal sealed class ActivationDiagnostics : IComActivationProbe
     // libcef.dll imports it.
     private static nint Ordinal17(PeImports cef)
     {
-        nint mmdevapi = Patcher.LoadAudioEndpointModule();
-        nint function = Patcher.ResolveOrdinal(mmdevapi, 17);
-        string identity = PeExports.NameAt(Patcher.MappedImage(mmdevapi), mmdevapi, function);
-        bool activate = function != 0 && Patcher.ResolveExport(mmdevapi, "ActivateAudioInterfaceAsync") == function;
+        IImagePatcher patcher = ServiceLookup.Get<IImagePatcher>();
+        nint mmdevapi = patcher.LoadAudioEndpointModule();
+        nint function = patcher.ResolveOrdinal(mmdevapi, 17);
+        string identity = PeExports.NameAt(patcher.MappedImage(mmdevapi), mmdevapi, function);
+        bool activate = function != 0 && patcher.ResolveExport(mmdevapi, "ActivateAudioInterfaceAsync") == function;
         AudioTrace.Note($"MMDevAPI ordinal 17 = 0x{function:x}: export name '{identity}', equals ActivateAudioInterfaceAsync={activate}");
         return activate && cef.Slot(ActivateAudioInterface) != 0 ? function : 0;
     }

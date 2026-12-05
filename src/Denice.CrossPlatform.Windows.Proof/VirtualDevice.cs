@@ -1,6 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System.Runtime.InteropServices.Marshalling;
+using Denice.Composition;
 using Denice.CrossPlatform.Windows.Browser;
 using Denice.CrossPlatform.Windows.Native;
 using Denice.Desktop.Audio;
@@ -11,20 +12,18 @@ namespace Denice.CrossPlatform.Windows.Proof;
 /// The one virtual render endpoint the proof's endpoint source supplies when the system has none (hosted runners).
 /// Activate(IAudioClient) returns a DENICE client; it has no real device and an empty property store.
 /// </summary>
-/// <param name="clock">The injected clock.</param>
 [GeneratedComClass]
-internal sealed partial class VirtualDevice(TimeProvider clock) : IMMDevice, IMMEndpoint, IPropertyStore
+internal sealed partial class VirtualDevice : IMMDevice, IMMEndpoint, IPropertyStore
 {
     // E_INVALIDARG; DEVICE_STATE_ACTIVE; an empty PROPVARIANT's size.
     private const int InvalidArgument = unchecked((int)0x80070057);
     private const uint ActiveState = 1;
     private const int PropertyValueBytes = 24;
-    private static readonly IComRuntime Com = ComNative.Com;
 
     /// <inheritdoc />
     public int Activate(in Guid iid, uint context, nint parameters, out nint instance)
     {
-        if (RedirectingDevice.TryActivateClient(iid, VirtualEndpointEnumerator.VirtualId, clock, out instance))
+        if (RedirectingDevice.TryActivateClient(iid, VirtualEndpointEnumerator.VirtualId, out instance))
         {
             return ComNative.Ok;
         }
@@ -36,7 +35,7 @@ internal sealed partial class VirtualDevice(TimeProvider clock) : IMMDevice, IMM
     /// <inheritdoc />
     public int OpenPropertyStore(uint access, out nint store)
     {
-        store = Com.Expose(this, typeof(IPropertyStore).GUID);
+        store = ServiceLookup.Get<IComRuntime>().Expose(this, typeof(IPropertyStore).GUID);
         return ComNative.Ok;
     }
 
@@ -75,7 +74,7 @@ internal sealed partial class VirtualDevice(TimeProvider clock) : IMMDevice, IMM
     public int GetValue(nint key, nint value)
     {
         // An empty PROPVARIANT (VT_EMPTY): the virtual endpoint has no friendly name or form factor.
-        Com.Borrow<byte>(value, PropertyValueBytes).Clear();
+        ServiceLookup.Get<IComRuntime>().Borrow<byte>(value, PropertyValueBytes).Clear();
         return ComNative.Ok;
     }
 

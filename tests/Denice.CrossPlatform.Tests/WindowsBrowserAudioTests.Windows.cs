@@ -4,6 +4,7 @@ using System.Buffers.Binary;
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.InteropServices;
 using Denice.Abstractions.Contracts;
+using Denice.Composition;
 using Denice.CrossPlatform.Failures;
 using Denice.CrossPlatform.Windows.Browser;
 using Denice.CrossPlatform.Windows.Desktop;
@@ -48,7 +49,8 @@ public sealed class WindowsBrowserAudioTests
     [InlineData(0, 0, 48000, 32, true)]
     public void InitializeAcceptsOnlySharedModeMixableFormats(int shareMode, int expectedStatus, int rate, int bits, bool floating)
     {
-        using var client = new WasapiRedirectedClient(_clock, "endpoint");
+        using TestLayer t = Begin();
+        using var client = new WasapiRedirectedClient("endpoint");
         using TaskMemory format = TaskMemory.Format(rate, 2, bits, floating);
         bool mixable = shareMode == 0 && rate == 48000 && (bits == 16 || (bits == 32 && floating));
 
@@ -61,7 +63,8 @@ public sealed class WindowsBrowserAudioTests
     [Fact]
     public void InitializeOnlyOnceAndNotWithoutAFormat()
     {
-        using var client = new WasapiRedirectedClient(_clock, "endpoint");
+        using TestLayer t = Begin();
+        using var client = new WasapiRedirectedClient("endpoint");
         Assert.Equal(UnsupportedFormat, client.Initialize(0, EventCallback, 400_000, 0, 0, 0));
         Initialize(client, 2, 400_000);
         Assert.Equal(AlreadyInitialized, client.Initialize(0, EventCallback, 400_000, 0, 0, 0));
@@ -75,7 +78,8 @@ public sealed class WindowsBrowserAudioTests
     [InlineData(100_000_000, 48000u)]
     public void TheBufferHoldsAtLeastFortyMillisecondsAndAtMostOneSecond(long duration, uint frames)
     {
-        using var client = new WasapiRedirectedClient(_clock, "endpoint");
+        using TestLayer t = Begin();
+        using var client = new WasapiRedirectedClient("endpoint");
         uint size;
         Assert.Equal(NotInitialized, client.GetBufferSize(out size));
         Initialize(client, 2, duration);
@@ -86,10 +90,11 @@ public sealed class WindowsBrowserAudioTests
     [Fact]
     public void TheClientReportsTheMixersFormatAndFixedTiming()
     {
-        using var client = new WasapiRedirectedClient(_clock, "endpoint");
+        using TestLayer t = Begin();
+        using var client = new WasapiRedirectedClient("endpoint");
         Assert.Equal(0, client.GetMixFormat(out nint mix));
         Assert.Equal(new WaveFormat(0xFFFE, 2, 48000, 32, true), ComNative.ReadFormat(mix));
-        ComNative.Com.FreeTaskMemory(mix);
+        ServiceLookup.Get<IComRuntime>().FreeTaskMemory(mix);
 
         using TaskMemory period = TaskMemory.Zeroed(sizeof(long));
         using TaskMemory minimum = TaskMemory.Zeroed(sizeof(long));
@@ -107,7 +112,8 @@ public sealed class WindowsBrowserAudioTests
     [Fact]
     public void BuffersAreRefusedBeforeInitializeAndBeyondTheirSize()
     {
-        using var client = new WasapiRedirectedClient(_clock, "endpoint");
+        using TestLayer t = Begin();
+        using var client = new WasapiRedirectedClient("endpoint");
         Assert.Equal(NotInitialized, client.GetBuffer(10, out nint data));
         Assert.Equal(0, data);
         Initialize(client, 2, 400_000);
@@ -120,20 +126,21 @@ public sealed class WindowsBrowserAudioTests
     [Fact]
     public void AStoppedStreamIsNotMixedAndAStartedOneSignalsEachCycle()
     {
-        using var client = new WasapiRedirectedClient(_clock, "endpoint");
+        using TestLayer t = Begin();
+        using var client = new WasapiRedirectedClient("endpoint");
         using var signal = new EventWaitHandle(false, EventResetMode.AutoReset);
         Initialize(client, 2, 400_000);
         Assert.Equal(0, client.SetEventHandle(signal.SafeWaitHandle.DangerousGetHandle()));
         Write(client, 1920, 0.25f);
 
-        float[] left = Mix(client, 480);
+        float[] left = Mix(480);
         Assert.All(left, sample => Assert.Equal(0f, sample));
         Assert.False(signal.WaitOne(0));
         Assert.Equal(0ul, Position(client, out ulong idleCounter));
         Assert.Equal(0ul, idleCounter);
 
         Assert.Equal(0, client.Start());
-        left = Mix(client, 480);
+        left = Mix(480);
         Assert.All(left, sample => Assert.Equal(0.25f, sample));
         Assert.True(signal.WaitOne(0));
         Assert.Equal(480ul, Position(client, out ulong counter));
@@ -142,16 +149,18 @@ public sealed class WindowsBrowserAudioTests
 
         // The borrowed handle stays Chromium's: replacing or disposing the client never closes it.
         Assert.Equal(0, client.SetEventHandle(0));
-        _ = Mix(client, 480);
+        _ = Mix(480);
         Assert.False(signal.WaitOne(0));
     }
 
     [Fact]
     public void ChromiumsCallsThroughEveryClientRenderAndClockSlotReachTheClient()
     {
+        using TestLayer t = Begin();
+
         // Chromium holds the client only as COM pointers and calls it through their vtables: each IAudioClient,
         // IAudioRenderClient and IAudioClock slot is called here through them, through a stream's whole life.
-        using var managed = new WasapiRedirectedClient(_clock, "endpoint");
+        using var managed = new WasapiRedirectedClient("endpoint");
         using var signal = new EventWaitHandle(false, EventResetMode.AutoReset);
         IAudioClient client = ThroughCom<IAudioClient>(managed);
         Assert.Equal(0, client.GetService(typeof(IAudioRenderClient).GUID, out nint renderPointer));
@@ -163,10 +172,10 @@ public sealed class WindowsBrowserAudioTests
 
         // Chromium fills the buffer, starts the stream and reads the clock as the mixer plays it.
         Assert.Equal(0, render.GetBuffer(1920, out nint data));
-        ComNative.Com.Borrow<float>(data, 3840).Fill(0.25f);
+        ServiceLookup.Get<IComRuntime>().Borrow<float>(data, 3840).Fill(0.25f);
         Assert.Equal(0, render.ReleaseBuffer(1920, 0));
         Assert.Equal(0, client.Start());
-        Assert.All(Mix(managed, 1440), sample => Assert.Equal(0.25f, sample));
+        Assert.All(Mix(1440), sample => Assert.Equal(0.25f, sample));
         Assert.True(signal.WaitOne(0));
         Assert.Equal(0, client.GetCurrentPadding(out uint padding));
         using TaskMemory counter = TaskMemory.Zeroed(sizeof(ulong));
@@ -177,7 +186,7 @@ public sealed class WindowsBrowserAudioTests
         // Stop holds the position and mixes nothing more; Reset discards the queue and returns the position to 0, as
         // WASAPI documents, so Chromium's next Start counts from 0.
         Assert.Equal(0, client.Stop());
-        Assert.All(Mix(managed, 480), sample => Assert.Equal(0f, sample));
+        Assert.All(Mix(480), sample => Assert.Equal(0f, sample));
         Assert.False(signal.WaitOne(0));
         Assert.Equal(0, audioClock.GetPosition(out position, 0));
         Assert.Equal(1440ul, position);
@@ -190,17 +199,18 @@ public sealed class WindowsBrowserAudioTests
     [Fact]
     public void SixteenBitAndMonoStreamsBecomeFloatStereo()
     {
-        using var client = new WasapiRedirectedClient(_clock, "endpoint");
+        using TestLayer t = Begin();
+        using var client = new WasapiRedirectedClient("endpoint");
         using TaskMemory format = TaskMemory.Format(48000, 1, 16, floating: false);
         Assert.Equal(0, client.Initialize(0, EventCallback, 400_000, 0, format.Address, 0));
         Assert.Equal(0, client.GetBuffer(1920, out nint data));
-        ComNative.Com.Borrow<short>(data, 1920).Fill(16384);
+        ServiceLookup.Get<IComRuntime>().Borrow<short>(data, 1920).Fill(16384);
         Assert.Equal(0, client.ReleaseBuffer(1920, 0));
         Assert.Equal(0, client.Start());
 
         float[] left = new float[480];
         float[] right = new float[480];
-        client.MixInto(left, right, 0, 0);
+        ServiceLookup.Get<MixerCore>().RenderCycle(left, right, 0);
 
         Assert.All(left, sample => Assert.Equal(0.5f, sample));
         Assert.All(right, sample => Assert.Equal(0.5f, sample));
@@ -209,45 +219,48 @@ public sealed class WindowsBrowserAudioTests
     [Fact]
     public void ASilentReleaseQueuesSilenceThatStillAdvancesTheClock()
     {
-        using var client = new WasapiRedirectedClient(_clock, "endpoint");
+        using TestLayer t = Begin();
+        using var client = new WasapiRedirectedClient("endpoint");
         Initialize(client, 2, 400_000);
         Assert.Equal(0, client.GetBuffer(1920, out nint data));
-        ComNative.Com.Borrow<float>(data, 3840).Fill(0.75f);
+        ServiceLookup.Get<IComRuntime>().Borrow<float>(data, 3840).Fill(0.75f);
         Assert.Equal(0, client.ReleaseBuffer(1920, 0x2));
         Assert.Equal(0, client.Start());
 
-        Assert.All(Mix(client, 960), sample => Assert.Equal(0f, sample));
+        Assert.All(Mix(960), sample => Assert.Equal(0f, sample));
         Assert.Equal(960ul, Position(client, out _));
     }
 
     [Fact]
     public void AStreamStartsOnlyOnceHalfItsMinimumBufferHasArrived()
     {
-        using var client = new WasapiRedirectedClient(_clock, "endpoint");
+        using TestLayer t = Begin();
+        using var client = new WasapiRedirectedClient("endpoint");
         Initialize(client, 2, 400_000);
         Assert.Equal(0, client.Start());
         Write(client, 959, 0.5f);
-        Assert.All(Mix(client, 240), sample => Assert.Equal(0f, sample));
+        Assert.All(Mix(240), sample => Assert.Equal(0f, sample));
         Assert.Equal(0ul, Position(client, out _));
 
         Write(client, 1, 0.5f);
-        Assert.All(Mix(client, 240), sample => Assert.Equal(0.5f, sample));
+        Assert.All(Mix(240), sample => Assert.Equal(0.5f, sample));
         Assert.Equal(240ul, Position(client, out _));
     }
 
     [Fact]
     public void TheClientServesItsRenderClientAndClockOnly()
     {
-        using var client = new WasapiRedirectedClient(_clock, "endpoint");
+        using TestLayer t = Begin();
+        using var client = new WasapiRedirectedClient("endpoint");
         Guid render = typeof(IAudioRenderClient).GUID;
         Guid clock = typeof(IAudioClock).GUID;
         Guid volume = new("93014887-242D-4068-8A15-CF5E93B90FE3");
         Assert.Equal(0, client.GetService(render, out nint service));
         Assert.NotEqual(0, service);
-        _ = ComNative.Com.Release(service);
+        _ = ServiceLookup.Get<IComRuntime>().Release(service);
         Assert.Equal(0, client.GetService(clock, out service));
         Assert.NotEqual(0, service);
-        _ = ComNative.Com.Release(service);
+        _ = ServiceLookup.Get<IComRuntime>().Release(service);
         Assert.Equal(ComNative.NoInterface, client.GetService(volume, out service));
         Assert.Equal(0, service);
     }
@@ -255,46 +268,40 @@ public sealed class WindowsBrowserAudioTests
     [Fact]
     public void InitializeJoinsTheMixerAndDisposeLeavesIt()
     {
-        var core = new MixerCore();
-        core.UseClock(_clock);
-        WasapiRedirectedClient.Mixer = core;
+        using TestLayer t = Begin();
+        MixerCore core = ServiceLookup.Get<MixerCore>();
+        var client = new WasapiRedirectedClient("endpoint");
         try
         {
-            var client = new WasapiRedirectedClient(_clock, "endpoint");
-            try
-            {
-                Initialize(client, 2, 400_000);
-                Assert.Equal(1, core.RegisteredSources);
-                Assert.Equal(0, client.Start());
-                Write(client, 1920, 0.125f);
-
-                float[] left = new float[480];
-                float[] right = new float[480];
-                core.RenderCycle(left, right, 0);
-                Assert.All(left, sample => Assert.Equal(0.125f, sample));
-            }
-            finally
-            {
-                client.Dispose();
-            }
-
             Assert.Equal(0, core.RegisteredSources);
+            Initialize(client, 2, 400_000);
+            Assert.Equal(1, core.RegisteredSources);
+            Assert.Equal(0, client.Start());
+            Write(client, 1920, 0.125f);
+
+            float[] left = new float[480];
+            float[] right = new float[480];
+            core.RenderCycle(left, right, 0);
+            Assert.All(left, sample => Assert.Equal(0.125f, sample));
         }
         finally
         {
-            WasapiRedirectedClient.Mixer = null;
+            client.Dispose();
         }
+
+        Assert.Equal(0, core.RegisteredSources);
     }
 
     [Fact]
     public void TheDefaultRenderEndpointIsWrappedSoItsClientIsDenices()
     {
+        using TestLayer t = Begin();
         var real = new FakeEndpoint("{render}", 0);
         var enumerator = new FakeEnumerator { Default = _ => real };
-        var redirecting = new RedirectingEnumerator(enumerator, _clock);
+        var redirecting = new RedirectingEnumerator(enumerator);
 
         Assert.Equal(0, redirecting.GetDefaultAudioEndpoint(0, 0, out nint device));
-        IMMDevice wrapped = ComNative.Com.Wrap<IMMDevice>(device);
+        IMMDevice wrapped = ServiceLookup.Get<IComRuntime>().Wrap<IMMDevice>(device);
 
         Assert.Equal("{render}", Id(wrapped));
         AssertDeniceClient(wrapped);
@@ -309,30 +316,32 @@ public sealed class WindowsBrowserAudioTests
         Assert.Equal(ComNative.NotImplemented, wrapped.OpenPropertyStore(0, out _));
 
         // The wrapper is a render endpoint.
-        nint endpoint = ComNative.Com.QueryInterface(device, typeof(IMMEndpoint).GUID);
+        nint endpoint = ServiceLookup.Get<IComRuntime>().QueryInterface(device, typeof(IMMEndpoint).GUID);
         Assert.NotEqual(0, endpoint);
-        Assert.Equal(0, ComNative.Com.Wrap<IMMEndpoint>(endpoint).GetDataFlow(out int flow));
+        Assert.Equal(0, ServiceLookup.Get<IComRuntime>().Wrap<IMMEndpoint>(endpoint).GetDataFlow(out int flow));
         Assert.Equal(0, flow);
-        _ = ComNative.Com.Release(endpoint);
-        _ = ComNative.Com.Release(device);
+        _ = ServiceLookup.Get<IComRuntime>().Release(endpoint);
+        _ = ServiceLookup.Get<IComRuntime>().Release(device);
     }
 
     [Fact]
     public void ACaptureDefaultEndpointStaysReal()
     {
+        using TestLayer t = Begin();
         var real = new FakeEndpoint("{capture}", 1);
-        var redirecting = new RedirectingEnumerator(new FakeEnumerator { Default = _ => real }, _clock);
+        var redirecting = new RedirectingEnumerator(new FakeEnumerator { Default = _ => real });
 
         Assert.Equal(0, redirecting.GetDefaultAudioEndpoint(1, 0, out nint device));
         Assert.True(ComWrappers.TryGetObject(device, out object? managed));
         Assert.Same(real, managed);
-        _ = ComNative.Com.Release(device);
+        _ = ServiceLookup.Get<IComRuntime>().Release(device);
     }
 
     [Fact]
     public void WithNoDefaultRenderEndpointTheNormalBuildReportsNone()
     {
-        var redirecting = new RedirectingEnumerator(new FakeEnumerator(), _clock);
+        using TestLayer t = Begin();
+        var redirecting = new RedirectingEnumerator(new FakeEnumerator());
         int status = redirecting.GetDefaultAudioEndpoint(0, 0, out nint device);
         Assert.Equal(ComNative.NotFound, status);
         Assert.Equal(0, device);
@@ -341,6 +350,7 @@ public sealed class WindowsBrowserAudioTests
     [Fact]
     public void AnExplicitRenderDeviceIsWrappedAndACaptureDeviceIsNot()
     {
+        using TestLayer t = Begin();
         var enumerator = new FakeEnumerator();
         var speakers = new FakeEndpoint("{speakers}", 0);
         var microphone = new FakeEndpoint("{microphone}", 1);
@@ -348,7 +358,7 @@ public sealed class WindowsBrowserAudioTests
         enumerator.Add("{microphone}", microphone);
 
         // Chromium calls the enumerator through its COM vtable, as every call here does.
-        IMMDeviceEnumerator redirecting = ThroughCom<IMMDeviceEnumerator>(new RedirectingEnumerator(enumerator, _clock));
+        IMMDeviceEnumerator redirecting = ThroughCom<IMMDeviceEnumerator>(new RedirectingEnumerator(enumerator));
         nint device;
 
         using (TaskMemory id = TaskMemory.Text("{speakers}"))
@@ -356,8 +366,8 @@ public sealed class WindowsBrowserAudioTests
             Assert.Equal(0, redirecting.GetDevice(id.Address, out device));
         }
 
-        IMMDevice wrapped = ComNative.Com.Wrap<IMMDevice>(device);
-        _ = ComNative.Com.Release(device);
+        IMMDevice wrapped = ServiceLookup.Get<IComRuntime>().Wrap<IMMDevice>(device);
+        _ = ServiceLookup.Get<IComRuntime>().Release(device);
         Assert.Equal("{speakers}", Id(wrapped));
         AssertDeniceClient(wrapped);
         Assert.Equal(0, speakers.Activations);
@@ -369,7 +379,7 @@ public sealed class WindowsBrowserAudioTests
 
         Assert.True(ComWrappers.TryGetObject(device, out object? managed));
         Assert.Same(microphone, managed);
-        _ = ComNative.Com.Release(device);
+        _ = ServiceLookup.Get<IComRuntime>().Release(device);
 
         using (TaskMemory id = TaskMemory.Text("{missing}"))
         {
@@ -380,8 +390,9 @@ public sealed class WindowsBrowserAudioTests
     [Fact]
     public void EnumerationAndNotificationsGoToTheRealEnumerator()
     {
+        using TestLayer t = Begin();
         var enumerator = new FakeEnumerator { EnumStatus = ComNative.NotImplemented };
-        IMMDeviceEnumerator redirecting = ThroughCom<IMMDeviceEnumerator>(new RedirectingEnumerator(enumerator, _clock));
+        IMMDeviceEnumerator redirecting = ThroughCom<IMMDeviceEnumerator>(new RedirectingEnumerator(enumerator));
         int status = redirecting.EnumAudioEndpoints(1, 1, out _);
         Assert.Equal(ComNative.NotImplemented, status);
 
@@ -395,14 +406,14 @@ public sealed class WindowsBrowserAudioTests
     [Fact]
     public void LibcefsDeviceEnumeratorIsDenicesOverTheRealOne()
     {
+        using TestLayer t = Begin();
         WithCom(() =>
         {
-            var core = new MixerCore();
-            var context = new RedirectionContext(core, _clock);
-            Assert.Equal(0, WindowsAudioRedirection.Create(context, WindowsAudioRedirection.DeviceEnumerator, 0, ComNative.AllContexts, typeof(IMMDeviceEnumerator).GUID, out nint instance));
+            MixerCore core = ServiceLookup.Get<MixerCore>();
+            Assert.Equal(0, WindowsAudioRedirection.Create(WindowsAudioRedirection.DeviceEnumerator, 0, ComNative.AllContexts, typeof(IMMDeviceEnumerator).GUID, out nint instance));
             Assert.True(ComWrappers.TryGetObject(instance, out object? managed));
             Assert.IsType<RedirectingEnumerator>(managed);
-            _ = ComNative.Com.Release(instance);
+            _ = ServiceLookup.Get<IComRuntime>().Release(instance);
             Assert.Null(core.Failure);
         });
     }
@@ -410,16 +421,16 @@ public sealed class WindowsBrowserAudioTests
     [Fact]
     public void LibcefsSapiVoiceSpeaksIntoTheMixer()
     {
+        using TestLayer t = Begin();
         WithCom(() =>
         {
-            var core = new MixerCore();
-            var context = new RedirectionContext(core, _clock);
+            MixerCore core = ServiceLookup.Get<MixerCore>();
             Guid unknown = new("00000000-0000-0000-C000-000000000046");
 
-            Assert.Equal(0, WindowsAudioRedirection.Create(context, WindowsAudioRedirection.SpVoice, 0, ComNative.AllContexts, unknown, out nint voice));
+            Assert.Equal(0, WindowsAudioRedirection.Create(WindowsAudioRedirection.SpVoice, 0, ComNative.AllContexts, unknown, out nint voice));
             Assert.NotEqual(0, voice);
             Assert.False(ComWrappers.TryGetObject(voice, out _));
-            _ = ComNative.Com.Release(voice);
+            _ = ServiceLookup.Get<IComRuntime>().Release(voice);
 
             // ISpVoice::SetOutput accepted DENICE's 48 kHz 16-bit mono stream; a refusal would be the mixer's failure.
             Assert.Null(core.Failure);
@@ -429,18 +440,18 @@ public sealed class WindowsBrowserAudioTests
     [Fact]
     public void EveryOtherClassIsCreatedUnchanged()
     {
+        using TestLayer t = Begin();
         WithCom(() =>
         {
-            var core = new MixerCore();
-            var context = new RedirectionContext(core, _clock);
+            MixerCore core = ServiceLookup.Get<MixerCore>();
             Guid globalInterfaceTable = new("00000323-0000-0000-C000-000000000046");
             Guid unregistered = new("D3B1C1A0-1E5B-4F3A-9C77-0DE41CE00001");
             Guid unknown = new("00000000-0000-0000-C000-000000000046");
 
-            Assert.Equal(0, WindowsAudioRedirection.Create(context, globalInterfaceTable, 0, ComNative.AllContexts, unknown, out nint instance));
+            Assert.Equal(0, WindowsAudioRedirection.Create(globalInterfaceTable, 0, ComNative.AllContexts, unknown, out nint instance));
             Assert.False(ComWrappers.TryGetObject(instance, out _));
-            _ = ComNative.Com.Release(instance);
-            Assert.Equal(unchecked((int)0x80040154), WindowsAudioRedirection.Create(context, unregistered, 0, ComNative.AllContexts, unknown, out instance));
+            _ = ServiceLookup.Get<IComRuntime>().Release(instance);
+            Assert.Equal(unchecked((int)0x80040154), WindowsAudioRedirection.Create(unregistered, 0, ComNative.AllContexts, unknown, out instance));
             Assert.Null(core.Failure);
         });
     }
@@ -448,12 +459,12 @@ public sealed class WindowsBrowserAudioTests
     [Fact]
     public void AClassObjectRequestForARedirectedClassIsReported()
     {
-        var core = new MixerCore();
-        var context = new RedirectionContext(core, _clock);
+        using TestLayer t = Begin();
+        MixerCore core = ServiceLookup.Get<MixerCore>();
 
-        WindowsAudioRedirection.CheckClassObject(context, new Guid("00000323-0000-0000-C000-000000000046"));
+        WindowsAudioRedirection.CheckClassObject(new Guid("00000323-0000-0000-C000-000000000046"));
         Assert.Null(core.Failure);
-        WindowsAudioRedirection.CheckClassObject(context, WindowsAudioRedirection.DeviceEnumerator);
+        WindowsAudioRedirection.CheckClassObject(WindowsAudioRedirection.DeviceEnumerator);
         Assert.Contains("CoGetClassObject", core.Failure, StringComparison.Ordinal);
         Assert.Contains("outside the mix", core.Failure, StringComparison.Ordinal);
     }
@@ -461,16 +472,16 @@ public sealed class WindowsBrowserAudioTests
     [Fact]
     public void PageSpeechIsQueuedAtTheMixerRateAndPlayedOnBothChannels()
     {
-        var core = new MixerCore();
-        core.UseClock(_clock);
+        using TestLayer t = Begin();
+        MixerCore core = ServiceLookup.Get<MixerCore>();
 
         // SAPI calls the stream through its COM vtable (ISpStreamFormat over IStream over ISequentialStream), so every
         // call here goes through it: a slot out of order would reach the wrong method.
-        ISpStreamFormat stream = ThroughCom<ISpStreamFormat>(new SapiOutputStream(core, _clock));
+        ISpStreamFormat stream = ThroughCom<ISpStreamFormat>(new SapiOutputStream());
         Assert.Equal(0, stream.GetFormat(out Guid formatId, out nint format));
         Assert.Equal(new Guid("C31ADBAE-527F-4ff5-A230-F62BB61FF70C"), formatId);
         Assert.Equal(new WaveFormat(0xFFFE, 1, 48000, 16, false), ComNative.ReadFormat(format));
-        ComNative.Com.FreeTaskMemory(format);
+        ServiceLookup.Get<IComRuntime>().FreeTaskMemory(format);
 
         short[] speech = Enumerable.Repeat((short)8192, 480).ToArray();
         using TaskMemory data = TaskMemory.Of(MemoryMarshal.AsBytes(speech.AsSpan()));
@@ -507,10 +518,9 @@ public sealed class WindowsBrowserAudioTests
     [Fact]
     public void WaveOutStreamsJoinTheMixerAndNeverReachADevice()
     {
-        var core = new MixerCore();
-        core.UseClock(_clock);
-        var waveOut = new WaveOutRedirection(new RedirectionContext(core, _clock));
-        _ = WaveOutHooks.Shared.Hook(waveOut);
+        using TestLayer t = Begin();
+        MixerCore core = ServiceLookup.Get<MixerCore>();
+        var waveOut = new WaveOutRedirection();
         using var completion = new EventWaitHandle(false, EventResetMode.AutoReset);
         short[] samples = Enumerable.Repeat((short)-16384, 1920 * 2).ToArray();
         using TaskMemory data = TaskMemory.Of(MemoryMarshal.AsBytes(samples.AsSpan()));
@@ -519,13 +529,13 @@ public sealed class WindowsBrowserAudioTests
         BinaryPrimitives.WriteUInt32LittleEndian(header.Bytes[8..], (uint)(samples.Length * 2));
 
         Assert.Equal(1u, waveOut.DeviceCount());
-        Assert.Equal(0u, OpenWaveOut(48000, 0, 0x1, out _));
+        Assert.Equal(0u, OpenWaveOut(waveOut, 48000, 0, 0x1, out _));
         Assert.Equal(0, core.RegisteredSources);
-        Assert.Equal(0u, OpenWaveOut(48000, completion.SafeWaitHandle.DangerousGetHandle(), 0x50000, out nint handle));
+        Assert.Equal(0u, OpenWaveOut(waveOut, 48000, completion.SafeWaitHandle.DangerousGetHandle(), 0x50000, out nint handle));
         Assert.Equal(1, core.RegisteredSources);
         Assert.Equal(0u, WaveOutHooks.PrepareCall(header.Address, prepared: true));
         Assert.Equal(2u, HeaderFlags(header));
-        Assert.Equal(0u, WaveOutHooks.WriteCall(handle, header.Address));
+        Assert.Equal(0u, WaveOutHooks.WriteCall(waveOut, handle, header.Address));
 
         // Written means done: the header is marked done and Chromium's event is signalled.
         Assert.Equal(3u, HeaderFlags(header));
@@ -544,17 +554,17 @@ public sealed class WindowsBrowserAudioTests
         Assert.Equal(1u, HeaderFlags(header));
         Assert.Equal(0u, waveOut.Close(handle));
         Assert.Equal(0, core.RegisteredSources);
-        Assert.Equal(5u, WaveOutHooks.WriteCall(handle, header.Address));
+        Assert.Equal(5u, WaveOutHooks.WriteCall(waveOut, handle, header.Address));
         Assert.Null(core.Failure);
     }
 
     [Fact]
     public void AWaveOutFormatTheMixerCannotTakeIsRefusedAndReported()
     {
-        var core = new MixerCore();
-        _ = WaveOutHooks.Shared.Hook(new WaveOutRedirection(new RedirectionContext(core, _clock)));
+        using TestLayer t = Begin();
+        MixerCore core = ServiceLookup.Get<MixerCore>();
 
-        Assert.Equal(32u, OpenWaveOut(44100, 0, 0, out nint handle));
+        Assert.Equal(32u, OpenWaveOut(new WaveOutRedirection(), 44100, 0, 0, out nint handle));
 
         Assert.Equal(0, handle);
         Assert.Equal(0, core.RegisteredSources);
@@ -564,6 +574,7 @@ public sealed class WindowsBrowserAudioTests
     [Fact]
     public void ImportSlotsOfALoadedModuleAreFoundAndPatchedInPlace()
     {
+        using TestLayer t = Begin();
         WithCom(() =>
         {
             PeImports ole32 = PeImports.Find("ole32.dll");
@@ -574,9 +585,9 @@ public sealed class WindowsBrowserAudioTests
             Assert.InRange(slot, ole32.Module, ole32.Module + (nint)ole32.Size - 1);
 
             // Patching a slot with the value it already holds proves the write path and changes nothing.
-            nint current = ComNative.Com.Borrow<nint>(slot, 1)[0];
+            nint current = ServiceLookup.Get<IComRuntime>().Borrow<nint>(slot, 1)[0];
             Assert.Equal(current, ole32.Patch(key, current));
-            Assert.Equal(current, ComNative.Com.Borrow<nint>(slot, 1)[0]);
+            Assert.Equal(current, ServiceLookup.Get<IComRuntime>().Borrow<nint>(slot, 1)[0]);
 
             Assert.Equal(0, ole32.Slot("ole32.dll!NoSuchImport"));
             Assert.Equal("libcef.dll has no import slot ole32.dll!NoSuchImport.", Assert.Throws<InvalidOperationException>(() => ole32.Patch("ole32.dll!NoSuchImport", 0)).Message);
@@ -588,6 +599,7 @@ public sealed class WindowsBrowserAudioTests
     [Fact]
     public void ABorrowedEventIsSignalledButNeverClosed()
     {
+        using TestLayer t = Begin();
         using (BorrowedEvent? none = BorrowedEvent.Create(0))
         {
             Assert.Null(none);
@@ -631,10 +643,12 @@ public sealed class WindowsBrowserAudioTests
     [Fact]
     public void TheOutputPlaysTheDefaultEndpointInSharedEventDrivenAutoConvertedMode()
     {
+        using TestLayer t = Begin();
         using var client = new FakeAudioClient(_clock);
         var enumerator = new FakeEnumerator { Default = flow => new FakeEndpoint("{default}", flow, client) };
+        t.Use<DeviceEnumeratorMaker>(() => enumerator);
         var render = new ConstantRender(0.25f, -0.5f);
-        using var output = new WasapiMixerOutput(() => enumerator);
+        using var output = new WasapiMixerOutput();
 
         output.Start(render, _clock);
 
@@ -669,13 +683,16 @@ public sealed class WindowsBrowserAudioTests
     [Fact]
     public void AFullDeviceBufferIsWaitedOnAndPlaybackResumesWhenItDrains()
     {
+        using TestLayer t = Begin();
+
         // The device stops playing but keeps signalling its period, so every wake finds the buffer full: the output asks
         // for no buffer (more than the free part is AUDCLNT_E_BUFFER_TOO_LARGE, a stream failure that would reopen it)
         // and reports nothing, then writes again once the device drains.
         using var client = new FakeAudioClient(_clock);
         var enumerator = new FakeEnumerator { Default = flow => new FakeEndpoint("{default}", flow, client) };
+        t.Use<DeviceEnumeratorMaker>(() => enumerator);
         var render = new ConstantRender(0.5f, 0.5f);
-        using var output = new WasapiMixerOutput(() => enumerator);
+        using var output = new WasapiMixerOutput();
         output.Start(render, _clock);
 
         client.Stalled = true;
@@ -692,6 +709,7 @@ public sealed class WindowsBrowserAudioTests
     [Fact]
     public void TheOutputReopensOnANewDefaultRenderEndpoint()
     {
+        using TestLayer t = Begin();
         var clients = new List<FakeAudioClient>();
         var enumerator = new FakeEnumerator
         {
@@ -706,10 +724,11 @@ public sealed class WindowsBrowserAudioTests
                 return new FakeEndpoint("{default}", flow, client);
             },
         };
+        t.Use<DeviceEnumeratorMaker>(() => enumerator);
         var render = new ConstantRender(0.5f, 0.5f);
-        using var output = new WasapiMixerOutput(() => enumerator);
+        using var output = new WasapiMixerOutput();
         output.Start(render, _clock);
-        IMMNotificationClient notifications = ComNative.Com.Wrap<IMMNotificationClient>(enumerator.Registered);
+        IMMNotificationClient notifications = ServiceLookup.Get<IComRuntime>().Wrap<IMMNotificationClient>(enumerator.Registered);
 
         // Other roles, flows and notifications do not move the output.
         Assert.Equal(0, notifications.OnDefaultDeviceChanged(0, 2, 0));
@@ -738,6 +757,7 @@ public sealed class WindowsBrowserAudioTests
     [InlineData(false)]
     public void ALostEndpointIsReportedOnceAndTheOutputKeepsReopeningTheDefault(bool lostAtPadding)
     {
+        using TestLayer t = Begin();
         using var first = new FakeAudioClient(_clock);
         using var second = new FakeAudioClient(_clock);
         bool reopened = false;
@@ -748,8 +768,9 @@ public sealed class WindowsBrowserAudioTests
             reopened = true;
             return new FakeEndpoint("{default}", flow, client);
         };
+        t.Use<DeviceEnumeratorMaker>(() => enumerator);
         var render = new ConstantRender(0.5f, 0.5f);
-        using var output = new WasapiMixerOutput(() => enumerator);
+        using var output = new WasapiMixerOutput();
         output.Start(render, _clock);
 
         // The device disappears and, for a while, no default endpoint exists: one failure, then retries.
@@ -781,20 +802,26 @@ public sealed class WindowsBrowserAudioTests
     [Fact]
     public void AnOutputThatCannotOpenTheDefaultEndpointFailsItsStartWithTheCause()
     {
-        using var output = new WasapiMixerOutput(() => new FakeEnumerator());
+        using TestLayer t = Begin();
+        Func<IMMDeviceEnumerator> enumerators = () => new FakeEnumerator();
+        t.Use<DeviceEnumeratorMaker>(() => enumerators());
+        using var output = new WasapiMixerOutput();
         InvalidOperationException failure = Assert.Throws<InvalidOperationException>(() => output.Start(new ConstantRender(0, 0), _clock));
         Assert.Equal("The Windows audio output could not start on the default render endpoint: IMMDeviceEnumerator::GetDefaultAudioEndpoint failed with 0x80070490.", failure.Message);
 
         using var client = new FakeAudioClient(_clock) { InitializeStatus = UnsupportedFormat };
-        using var refused = new WasapiMixerOutput(() => new FakeEnumerator { Default = flow => new FakeEndpoint("{default}", flow, client) });
+        enumerators = () => new FakeEnumerator { Default = flow => new FakeEndpoint("{default}", flow, client) };
+        using var refused = new WasapiMixerOutput();
         failure = Assert.Throws<InvalidOperationException>(() => refused.Start(new ConstantRender(0, 0), _clock));
         Assert.EndsWith("IAudioClient::Initialize failed with 0x88890008.", failure.Message, StringComparison.Ordinal);
 
-        using var noClient = new WasapiMixerOutput(() => new FakeEnumerator { Default = flow => new FakeEndpoint("{default}", flow) });
+        enumerators = () => new FakeEnumerator { Default = flow => new FakeEndpoint("{default}", flow) };
+        using var noClient = new WasapiMixerOutput();
         failure = Assert.Throws<InvalidOperationException>(() => noClient.Start(new ConstantRender(0, 0), _clock));
         Assert.EndsWith("IMMDevice::Activate(IAudioClient) failed with 0x80004002.", failure.Message, StringComparison.Ordinal);
 
-        using var broken = new WasapiMixerOutput(() => throw new InvalidOperationException("no enumerator"));
+        enumerators = () => throw new InvalidOperationException("no enumerator");
+        using var broken = new WasapiMixerOutput();
         failure = Assert.Throws<InvalidOperationException>(() => broken.Start(new ConstantRender(0, 0), _clock));
         Assert.EndsWith("no enumerator", failure.Message, StringComparison.Ordinal);
     }
@@ -802,9 +829,12 @@ public sealed class WindowsBrowserAudioTests
     [Fact]
     public void TheSystemOutputPlaysOrFailsItsStartWithTheEndpointCause()
     {
-        // Hosted runners have no render endpoint; a machine with one plays this silent render briefly.
+        using TestLayer t = Begin();
+
+        // Hosted runners have no render endpoint; a machine with one plays this silent render briefly. The output opens
+        // production's system enumerator.
         var render = new ConstantRender(0, 0);
-        using WasapiMixerOutput output = WasapiMixerOutput.Create();
+        using var output = new WasapiMixerOutput();
         Exception? failure = Record.Exception(() => output.Start(render, _clock));
         if (failure is null)
         {
@@ -822,23 +852,22 @@ public sealed class WindowsBrowserAudioTests
     [Fact]
     public void TheMixerPlaysItsOutputFromStartUntilDisposed()
     {
+        using TestLayer t = Begin();
         using var output = new FakeMixerOutput();
-        MixerCore? given = null;
-        using var audio = WindowsBrowserAudio.Create(core =>
-        {
-            given = core;
-            return output;
-        });
+        using var given = new GivenOutput(output);
+        t.Use<IMixerOutput>(given);
+        using var audio = new BrowserMixer();
+        MixerCore core = ServiceLookup.Get<MixerCore>();
         Assert.False(audio.IsStarted);
-        Assert.Null(audio.Clock);
+        Assert.Null(given.Clock);
 
         audio.Start(_clock);
 
         Assert.True(audio.IsStarted);
-        Assert.Same(_clock, audio.Clock);
-        Assert.Same(audio.Core, given);
+        Assert.Same(_clock, given.Clock);
+        Assert.Same(core, given.Render);
         Assert.True(output.Cycles > 0);
-        Assert.True(audio.Core.Cycles > 0);
+        Assert.True(core.Cycles > 0);
         Assert.Equal("The browser audio output has already started.", Assert.Throws<InvalidOperationException>(() => audio.Start(_clock)).Message);
 
         audio.Dispose();
@@ -849,33 +878,35 @@ public sealed class WindowsBrowserAudioTests
     [Fact]
     public void AMixerWhoseOutputCannotStartReleasesItAndThrows()
     {
+        using TestLayer t = Begin();
         using var output = new ThrowingOutput();
-        using var audio = WindowsBrowserAudio.Create(_ => output);
+        t.Use<IMixerOutput>(output);
+        using var audio = new BrowserMixer();
         Assert.Equal("no device", Assert.Throws<InvalidOperationException>(() => audio.Start(_clock)).Message);
-        Assert.True(output.Disposed);
+        Assert.True(output.Stopped);
         Assert.False(audio.IsStarted);
-        Assert.Throws<ArgumentNullException>(() => WindowsBrowserAudio.Create(null!));
         Assert.Throws<ArgumentNullException>(() => audio.Start(null!));
-    }
-
-    [Fact]
-    public void TheWindowsBrowserNeedsItsMixer()
-    {
-        Assert.Throws<ArgumentNullException>(() => WindowsChromiumHost.CreateBrowser(null!));
     }
 
     [Fact]
     public void TheWindowsBrowserStartsClosedAndItsRedirectionReportsNoOpenStream()
     {
-        using var audio = WindowsBrowserAudio.Create(_ => new FakeMixerOutput());
-        IPlatformBrowser browser = WindowsChromiumHost.CreateBrowser(audio);
+        using TestLayer t = Begin();
+
+        // The one browser is made over the registered Windows host and redirection; a fresh one stands for it here, as the
+        // process's own may already have run.
+        Assert.IsType<WindowsChromiumHost>(ServiceLookup.Get<IChromiumHost>());
+        t.Shared<IPlatformBrowser>(_ => new CefPlatformBrowser());
+        IPlatformBrowser browser = ServiceLookup.Get<IPlatformBrowser>();
 
         browser.Pump();
         browser.Shutdown();
 
         Assert.True(browser.IsClosed);
         Assert.False(browser.IsReady);
-        Assert.Equal(0, WindowsBrowserAudioRedirection.Create().OpenStreams);
+        IBrowserAudioRedirection redirection = ServiceLookup.Get<IBrowserAudioRedirection>();
+        Assert.IsType<WindowsBrowserAudioRedirection>(redirection);
+        Assert.Equal(0, redirection.OpenStreams);
     }
 
     /// <summary>Initializes a client in shared, event-driven mode with 48 kHz float frames.</summary>
@@ -895,19 +926,20 @@ public sealed class WindowsBrowserAudioTests
     internal static void Write(WasapiRedirectedClient client, int frames, float level)
     {
         Assert.Equal(0, client.GetBuffer((uint)frames, out nint data));
-        ComNative.Com.Borrow<float>(data, frames * 2).Fill(level);
+        ServiceLookup.Get<IComRuntime>().Borrow<float>(data, frames * 2).Fill(level);
         Assert.Equal(0, client.ReleaseBuffer((uint)frames, 0));
     }
 
-    /// <summary>Mixes the client as the mixer does.</summary>
-    /// <param name="client">The client.</param>
+    /// <summary>
+    /// Runs one cycle of the test layer's mixer, which mixes every initialized client as the render thread does.
+    /// </summary>
     /// <param name="frames">The frames.</param>
     /// <returns>The left channel.</returns>
-    internal static float[] Mix(WasapiRedirectedClient client, int frames)
+    internal static float[] Mix(int frames)
     {
         float[] left = new float[frames];
         float[] right = new float[frames];
-        client.MixInto(left, right, 0, 0);
+        ServiceLookup.Get<MixerCore>().RenderCycle(left, right, 0);
         return left;
     }
 
@@ -939,8 +971,8 @@ public sealed class WindowsBrowserAudioTests
     internal static string Id(IMMDevice device)
     {
         Assert.Equal(0, device.GetId(out nint id));
-        string text = ComNative.Com.ReadString(id);
-        ComNative.Com.FreeTaskMemory(id);
+        string text = ServiceLookup.Get<IComRuntime>().ReadString(id);
+        ServiceLookup.Get<IComRuntime>().FreeTaskMemory(id);
         return text;
     }
 
@@ -951,7 +983,7 @@ public sealed class WindowsBrowserAudioTests
         Assert.Equal(0, device.Activate(typeof(IAudioClient).GUID, ComNative.AllContexts, 0, out nint client));
         Assert.True(ComWrappers.TryGetObject(client, out object? managed));
         Assert.IsType<WasapiRedirectedClient>(managed);
-        _ = ComNative.Com.Release(client);
+        _ = ServiceLookup.Get<IComRuntime>().Release(client);
     }
 
     // Chromium's setup of a stream through the vtables: the mix format, Initialize in it, the fixed timing, the event.
@@ -961,7 +993,7 @@ public sealed class WindowsBrowserAudioTests
         Assert.Equal(new WaveFormat(0xFFFE, 2, 48000, 32, true), ComNative.ReadFormat(mix));
         Assert.Equal(0, client.IsFormatSupported(0, mix, 0));
         Assert.Equal(0, client.Initialize(0, EventCallback, 400_000, 0, mix, 0));
-        ComNative.Com.FreeTaskMemory(mix);
+        ServiceLookup.Get<IComRuntime>().FreeTaskMemory(mix);
         using TaskMemory period = TaskMemory.Zeroed(sizeof(long));
         using TaskMemory minimum = TaskMemory.Zeroed(sizeof(long));
         Assert.Equal(0, client.GetDevicePeriod(period.Address, minimum.Address));
@@ -975,7 +1007,7 @@ public sealed class WindowsBrowserAudioTests
 
     // A managed COM object as its native caller holds it: exposed as the interface and called through its vtable.
     private static T ThroughCom<T>(object managed)
-        where T : class => ComNative.Take<T>(ComNative.Com.Expose(managed, typeof(T).GUID));
+        where T : class => ComNative.Take<T>(ServiceLookup.Get<IComRuntime>().Expose(managed, typeof(T).GUID));
 
     private static void WithCom(Action body)
     {
@@ -984,11 +1016,11 @@ public sealed class WindowsBrowserAudioTests
         body();
     }
 
-    private static uint OpenWaveOut(int rate, nint callback, uint flags, out nint handle)
+    private static uint OpenWaveOut(WaveOutRedirection target, int rate, nint callback, uint flags, out nint handle)
     {
         using TaskMemory format = TaskMemory.Format(rate, 2, 16, floating: false);
         using TaskMemory opened = TaskMemory.Zeroed(sizeof(long));
-        uint status = WaveOutHooks.OpenCall(opened.Address, 0, format.Address, callback, flags);
+        uint status = WaveOutHooks.OpenCall(target, opened.Address, 0, format.Address, callback, flags);
         handle = opened.Read<nint>();
         return status;
     }
@@ -1003,6 +1035,15 @@ public sealed class WindowsBrowserAudioTests
         core.RenderCycle(left, right, 0);
         Assert.All(left, sample => Assert.Equal(expected, sample));
         Assert.All(right, sample => Assert.Equal(expected, sample));
+    }
+
+    // The test's layer over production: the standing-still clock, and a mixer of the test's own that the clients,
+    // wave-out streams, speech and redirection report to.
+    private TestLayer Begin()
+    {
+        TestLayer t = TestLookup.Begin(Unfaked.Production);
+        _ = t.Use<TimeProvider>(_clock).Shared(_ => new MixerCore());
+        return t;
     }
 
     private void WaitUntil(Func<bool> condition, string failure)
@@ -1022,7 +1063,7 @@ public sealed class WindowsBrowserAudioTests
     {
         private long _host;
 
-        public ICallbackFailures Failures { get; } = CallbackFailures.Create();
+        public CallbackFailures Failures { get; } = new();
 
         internal long LastHostNanoseconds => Interlocked.Read(ref _host);
 
@@ -1037,15 +1078,35 @@ public sealed class WindowsBrowserAudioTests
     /// <summary>An output whose device cannot start.</summary>
     private sealed class ThrowingOutput : IMixerOutput
     {
-        internal bool Disposed { get; private set; }
+        internal bool Stopped { get; private set; }
 
         public void Start(IMixerRender render, TimeProvider clock) => throw new InvalidOperationException("no device");
 
-        public void Stop()
+        public void Stop() => Stopped = true;
+
+        public void Dispose()
         {
-            // Nothing started.
+            // Nothing to release.
+        }
+    }
+
+    /// <summary>An output that keeps the render and clock it was started with and plays through the fake output.</summary>
+    /// <param name="inner">The fake output.</param>
+    private sealed class GivenOutput(FakeMixerOutput inner) : IMixerOutput
+    {
+        internal IMixerRender? Render { get; private set; }
+
+        internal TimeProvider? Clock { get; private set; }
+
+        public void Start(IMixerRender render, TimeProvider clock)
+        {
+            Render = render;
+            Clock = clock;
+            inner.Start(render, clock);
         }
 
-        public void Dispose() => Disposed = true;
+        public void Stop() => inner.Stop();
+
+        public void Dispose() => inner.Dispose();
     }
 }

@@ -4,35 +4,33 @@ using Denice.CrossPlatform.Windows.Hardware.Desktop;
 
 namespace Denice.CrossPlatform.Tests;
 
-/// <summary>A texture with no GPU memory: a layout, a unique fake native pointer, and whether it was released.</summary>
-internal sealed class FakeGpuTexture : IGpuTexture
+/// <summary>
+/// A texture with no GPU memory: a layout, a unique fake native pointer, and whether it was released. Its GPU
+/// (<see cref="FakeGraphicsAdapters"/>) makes it and answers the texture service for its <see cref="State"/>.
+/// </summary>
+internal sealed class FakeGpuTexture
 {
-    private static long _nextPointer = 0x10_0000;
-
     /// <summary>Initializes a new instance of the <see cref="FakeGpuTexture"/> class.</summary>
     /// <param name="layout">The layout it reports.</param>
-    internal FakeGpuTexture(GpuTextureLayout layout)
+    /// <param name="pointer">Its fake native pointer.</param>
+    internal FakeGpuTexture(GpuTextureLayout layout, nint pointer)
     {
         Layout = layout;
-        NativePointer = (nint)Interlocked.Add(ref _nextPointer, 0x100);
+        NativePointer = pointer;
     }
 
-    /// <inheritdoc />
-    public GpuTextureLayout Layout { get; }
+    /// <summary>Gets the state the texture service hands out for this texture.</summary>
+    internal GpuTextureState State { get; } = new(null!);
 
-    /// <inheritdoc />
-    public nint NativePointer { get; }
+    /// <summary>Gets the layout it reports.</summary>
+    internal GpuTextureLayout Layout { get; }
+
+    /// <summary>Gets its fake native pointer.</summary>
+    internal nint NativePointer { get; }
 
     /// <summary>Gets a value indicating whether the texture was released.</summary>
     internal bool IsDisposed { get; private set; }
 
-    /// <inheritdoc />
-    public void Dispose() => IsDisposed = true;
-
-    /// <summary>Creates a single-level, single-sample texture.</summary>
-    /// <param name="width">The pixel width.</param>
-    /// <param name="height">The pixel height.</param>
-    /// <param name="format">The pixel format.</param>
-    /// <returns>The texture.</returns>
-    internal static FakeGpuTexture Create(uint width, uint height, GpuFormat format) => new(new GpuTextureLayout(width, height, format, 1, 1, 1));
+    /// <summary>Releases the texture.</summary>
+    internal void Release() => IsDisposed = true;
 }

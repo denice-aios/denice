@@ -26,7 +26,8 @@ namespace Denice.Analyzers;
 /// falsely. Outside the same named fixtures it is reported unless its limit provably never elapses
 /// (<c>Timeout.Infinite</c>, <c>Timeout.InfiniteTimeSpan</c>) or never waits (a zero poll, <c>0</c> or
 /// <c>TimeSpan.Zero</c>): the test waits without a limit and releases the waiter in a <c>finally</c>, or drives the
-/// wait with its fake clock. Product (non-test) assemblies are not affected.
+/// wait with its fake clock. Product (non-test) assemblies are not affected, and neither is product source a test project
+/// links in (a type outside the test assembly's root namespace).
 /// </summary>
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class NoRealClockInTestsAnalyzer : DiagnosticAnalyzer
@@ -87,7 +88,8 @@ public sealed class NoRealClockInTestsAnalyzer : DiagnosticAnalyzer
     private static void InspectClockGet(OperationAnalysisContext context, ISymbol member, INamedTypeSymbol type)
     {
         if (!TimeMembers.IsClock(LookupMembers.RequestedType(member))
-            || RealTimeFixtures.Allows(context.ContainingSymbol))
+            || RealTimeFixtures.Allows(context.ContainingSymbol)
+            || IsLinkedProductCode(context))
         {
             return;
         }
@@ -117,13 +119,32 @@ public sealed class NoRealClockInTestsAnalyzer : DiagnosticAnalyzer
         if (limit is null
             || !TimeoutMembers.IsWallTimeWait(method, method.ContainingType)
             || TakesNoWallTime(limit.Value)
-            || RealTimeFixtures.Allows(context.ContainingSymbol))
+            || RealTimeFixtures.Allows(context.ContainingSymbol)
+            || IsLinkedProductCode(context))
         {
             return;
         }
 
         context.ReportDiagnostic(Diagnostic.Create(
             Rule, context.Operation.Syntax.GetLocation(), context.Operation.Syntax.ToString(), TimedWaitReason));
+    }
+
+    // Product source a test project compiles in through a link (the Linux speech bridge is linked into the tests on every
+    // leg) is product code, judged where it ships: it reads the clock from the lookup as all product code does. It is
+    // told apart by its namespace, outside the test assembly's own root namespace; code in the global namespace counts
+    // as test code.
+    private static bool IsLinkedProductCode(OperationAnalysisContext context)
+    {
+        INamespaceSymbol? space = context.ContainingSymbol.ContainingNamespace;
+        if (space is null || space.IsGlobalNamespace)
+        {
+            return false;
+        }
+
+        string name = space.ToDisplayString();
+        string root = context.Compilation.AssemblyName ?? string.Empty;
+        return !string.Equals(name, root, StringComparison.Ordinal)
+            && !name.StartsWith(root + ".", StringComparison.Ordinal);
     }
 
     // A limit that provably never elapses (infinite) or never waits (zero) takes no wall time; any other value — a
