@@ -30,6 +30,16 @@ internal sealed class FrameClock
     /// <summary>Gets the time since the origin.</summary>
     internal TimeSpan Elapsed => ServiceLookup.Get<TimeProvider>().GetElapsedTime(OriginTimestamp);
 
+    /// <summary>
+    /// Gets a timestamp of the run's clock in host nanoseconds: the base the browser mixer stamps its cycles on, and the
+    /// recording places their audio by.
+    /// </summary>
+    /// <param name="timestamp">The timestamp on the run's clock.</param>
+    /// <returns>The same moment in nanoseconds.</returns>
+    /// <exception cref="OverflowException">The timestamp lies past what nanoseconds can hold.</exception>
+    internal static long Nanoseconds(long timestamp) =>
+        checked((long)((Int128)timestamp * 1_000_000_000 / ServiceLookup.Get<TimeProvider>().TimestampFrequency));
+
     /// <summary>Starts a timeline at the run's clock's current time.</summary>
     /// <param name="framesPerSecond">The frame slots per second.</param>
     /// <returns>The timeline, with no frame taken yet.</returns>
@@ -38,6 +48,15 @@ internal sealed class FrameClock
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(framesPerSecond);
         return new(framesPerSecond);
     }
+
+    /// <summary>
+    /// Gets a time on this timeline in host nanoseconds (<see cref="Nanoseconds"/>), so the mixer can play a sound at it
+    /// whether or not a frame is drawn then.
+    /// </summary>
+    /// <param name="seconds">The time since the origin.</param>
+    /// <returns>The time in host nanoseconds.</returns>
+    internal long HostNanoseconds(double seconds) =>
+        checked(Nanoseconds(OriginTimestamp) + (long)Math.Round(seconds * 1_000_000_000));
 
     /// <summary>Takes the current slot's frame unless that slot was already taken; missed slots are skipped, never replayed.</summary>
     /// <param name="frameIndex">The zero-based frame of the current slot.</param>

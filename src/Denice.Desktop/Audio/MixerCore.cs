@@ -102,7 +102,7 @@ internal sealed class MixerCore : IMixerRender
             }
 
             int speech = _speech.MixInto(mixLeft, mixRight);
-            int sound = _sounds.MixInto(mixLeft, mixRight);
+            int sound = _sounds.MixInto(mixLeft, mixRight, hostNanoseconds);
 
             // A cycle with no source, no speech and no host sound is silence: it is not queued, which keeps the queue empty
             // while CEF starts up and the main thread cannot drain it. Only its start is kept, so the recording's audio can be
@@ -181,9 +181,13 @@ internal sealed class MixerCore : IMixerRender
     /// <param name="samples">The 48 kHz mono samples.</param>
     internal void QueueSpeech(float[] samples) => _speech.Enqueue(samples);
 
-    /// <summary>Queues one of the host's own sounds, played after any queued before it.</summary>
+    /// <summary>
+    /// Queues one of the host's own sounds to start at the sample of its planned moment, whatever else the run is doing
+    /// then, after any queued before it.
+    /// </summary>
     /// <param name="sound">The sound, at the mixer rate.</param>
-    internal void PlaySound(HostSound sound) => _sounds.Enqueue(sound);
+    /// <param name="atNanoseconds">The moment its first frame plays, on the host clock the cycles are stamped with.</param>
+    internal void PlaySound(HostSound sound, long atNanoseconds) => _sounds.Enqueue(sound, atNanoseconds);
 
     /// <summary>Discards speech that has not been mixed yet, including the rest of the block being mixed.</summary>
     internal void ClearSpeech() => _speech.Clear();
