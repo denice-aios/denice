@@ -10,8 +10,9 @@ namespace Denice.Desktop.Recording;
 /// rule once: increasing frame times on the run's <see cref="FrameClock"/>; each new frame goes to the encoder at its own
 /// slot's time, and a missed slot or a frame the busy encoder cannot take (dropped and counted) adds no copy: the previous
 /// frame stays on screen longer (variable frame timing, Tim's decision 3B: "I aggree with all the recomendations"), but
-/// never longer than one slot under a movie fragment (<see cref="LongestFrameSlots"/>): a frame shown that long is submitted
-/// once more (Tim: "I would argue even before a second (like .9xx or something)"), once no capture is pending; each
+/// neither a new frame nor any audio goes past one slot under a movie fragment after the last video sample
+/// (<see cref="LongestFrameSlots"/>) until the frame on screen is submitted once more at that slot, after every pending
+/// capture (Tim: "I would argue even before a second (like .9xx or something)"); each
 /// captured frame's GPU copy is submitted without waiting and the frame waits in an ordered pending list, handed to the
 /// encoder once its copy has finished, and at finish the list drains, waiting with no lock held, failing when a copy has
 /// not finished in five seconds (frame-ownership design, approved by Tim on 2026-12-05); the audio track's silence, drain
@@ -34,8 +35,9 @@ internal sealed partial class RecordingPipeline
 
     /// <summary>
     /// The MP4 movie fragment interval, in seconds: the macOS writer closes a fragment this often (MacVideoEncoder passes it
-    /// to the writer), and one video sample must not outlast it. A frame shown 1.1 s failed AVAssetWriter's append with
-    /// AVFoundationErrorDomain -11800 / OSStatus -16341 (CI run 47570994146).
+    /// to the writer). Audio written more than a fragment past the last video sample's start fails AVAssetWriter's next
+    /// video append with AVFoundationErrorDomain -11800 / OSStatus -16341 (CI runs 47570994146 and 47576920425: real and
+    /// silent audio across a pause of 1.033 s or more), while a 10 s video sample with no audio across it finalizes.
     /// </summary>
     internal const int MovieFragmentSeconds = 1;
 
@@ -59,6 +61,7 @@ internal sealed partial class RecordingPipeline
     private long _lastSlot = -1;
     private long _lastRequestedFrame = -1;
     private bool _accepting;
+    private bool _videoEnded;
     private bool _dropping;
 
     private RecordingPipeline()
@@ -77,7 +80,7 @@ internal sealed partial class RecordingPipeline
     /// <summary>Gets the frames the encoder accepted: every frame that reached the video.</summary>
     internal long AcceptedFrames { get; private set; }
 
-    /// <summary>Gets the copies of a frame shown as long as <see cref="LongestFrameSlots"/>, submitted to keep it within a movie fragment.</summary>
+    /// <summary>Gets the copies of the frame on screen, each submitted <see cref="LongestFrameSlots"/> after the last video sample, so the audio and the next frame stay within a movie fragment of the video.</summary>
     internal long HeldCopies { get; private set; }
 
     /// <summary>Gets the frames dropped because the encoder was busy (backpressure).</summary>
@@ -98,8 +101,8 @@ internal sealed partial class RecordingPipeline
     private bool CanRecord => _attached && _accepting && RecordingError is null;
 
     /// <summary>
-    /// Gets the most slots one video sample may last at a frame rate: one slot under <see cref="MovieFragmentSeconds"/> (59
-    /// at 60 fps, 0.983 s), so no sample spans a whole movie fragment.
+    /// Gets the most slots the audio or a new frame may lead the last video sample's start by: one slot under
+    /// <see cref="MovieFragmentSeconds"/> (59 at 60 fps, 0.983 s).
     /// </summary>
     /// <param name="fps">The frame rate.</param>
     /// <returns>The slots.</returns>
@@ -157,10 +160,11 @@ internal sealed partial class RecordingPipeline
         _thread = Thread.CurrentThread;
         _frames = frames;
         _timeline = RecordingAudioTimeline.Create(() => frames.OriginTimestamp);
-        _audio = AudioTrack.Create();
+        _audio = AudioTrack.Create(VideoReaches);
         _showTitle = showTitle;
         _lastFrame = -1;
         _lastSlot = -1;
+        _videoEnded = false;
         _lastRequestedFrame = -1;
         EncoderName = encoder.Name;
         _attached = true;
@@ -283,6 +287,7 @@ internal sealed partial class RecordingPipeline
 
             DrainPending(encoder);
             _audio!.AdvanceSilenceTo(RecordingAudioTimeline.FrameSamplePosition(_lastRequestedFrame + 1, Fps));
+            _videoEnded = true;
             encoder.EndVideo();
             _audio.Finish();
 
@@ -352,18 +357,9 @@ internal sealed partial class RecordingPipeline
 
         _audio!.Drain();
 
-        // A frame on screen for LongestFrameSlots is submitted once more at that slot, as often as the gap needs. The copy
-        // follows every frame before it, so it is made only once no capture is pending (HandOver ran just before).
-        long longest = LongestFrameSlots(Fps);
-        while (_lastSlot >= 0 && frameIndex - _lastSlot > longest && _pending.Count == 0 && IsReady(encoder))
-        {
-            _lastSlot += longest;
-            encoder.SubmitHeld(_lastSlot, Fps);
-            HeldCopies++;
-        }
-
-        // Backpressure drops this frame and keeps its time gap: the last accepted frame stays on screen through it.
-        if (!IsReady(encoder) || (_lastSlot >= 0 && frameIndex - _lastSlot > longest))
+        // Backpressure drops this frame and keeps its time gap: the last accepted frame stays on screen through it. So does a
+        // copy that already reached this frame's slot, and a copy that cannot be made yet.
+        if (frameIndex <= _lastSlot || !VideoReaches(RecordingAudioTimeline.FrameSamplePosition(frameIndex, Fps)) || !IsReady(encoder))
         {
             if (!_dropping && _dropTrace.Count < MaximumDropTraceLines)
             {
@@ -385,6 +381,34 @@ internal sealed partial class RecordingPipeline
         _lastFrame = frameIndex;
         _lastSlot = frameIndex;
         AcceptedFrames++;
+    }
+
+    // Submits the frame on screen once more LongestFrameSlots after the last video sample, as often as it takes for the video
+    // to reach within that of the sample position; false while a copy cannot be made: a capture is still pending (the copy
+    // must follow it) or the encoder cannot take it. Audio and new frames are written only once it is true. Before the first
+    // frame and after the video ends there is nothing to copy.
+    private bool VideoReaches(long samplePosition)
+    {
+        if (_lastSlot < 0 || _videoEnded)
+        {
+            return true;
+        }
+
+        IVideoEncoder encoder = ServiceLookup.Get<IVideoEncoder>();
+        long longest = LongestFrameSlots(Fps);
+        while (samplePosition > RecordingAudioTimeline.FrameSamplePosition(_lastSlot + longest, Fps))
+        {
+            if (!HandOver(encoder) || !encoder.IsReadyForVideo)
+            {
+                return false;
+            }
+
+            _lastSlot += longest;
+            encoder.SubmitHeld(_lastSlot, Fps);
+            HeldCopies++;
+        }
+
+        return true;
     }
 
     /// <summary>
