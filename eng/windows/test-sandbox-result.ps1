@@ -58,6 +58,7 @@ try {
 <UnitTestResult testName="ImportedTexturePreservesColorAndOrientation(textureFormat: &quot;Bgra8&quot;, colorType: Bgra8888)" outcome="Passed" />
 <UnitTestResult testName="TheScreenStartsInNoneAndDiagnosticsOpensAndClosesTheEmptyDisplayInGoldenRight" outcome="Passed" />
 <UnitTestResult testName="TheCoreOpensDiagnosticsAndShowsTheOsAndCpuCardsWithTheRunner" outcome="Passed" />
+<UnitTestResult testName="ImportDevicePicturesOpenOnTheDrawDeviceAndTheSharedFenceReachesEveryFrame" outcome="Passed" />
 </Results>
 <ResultSummary outcome="Completed"><Counters total="6" executed="6" passed="6" /></ResultSummary>
 </TestRun>
