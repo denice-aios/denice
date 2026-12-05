@@ -44,6 +44,7 @@ public sealed class LoaderProtocolTests
         files.GetProperty("runtimeAssembly").GetString().Should().Be(LoaderProtocol.RuntimeAssembly);
         files.GetProperty("entryPrefix").GetString().Should().Be(LoaderProtocol.EntryPrefix);
         spec.GetProperty("browser").GetProperty("commands").EnumerateArray().Select(command => command.GetString()).Should().Equal(LoaderProtocol.BrowserCommand);
+        spec.GetProperty("browser").GetProperty("library").GetProperty("osx").GetString().Should().Be(LoaderProtocol.BrowserLibraryMacOS);
     }
 
     [Theory]
