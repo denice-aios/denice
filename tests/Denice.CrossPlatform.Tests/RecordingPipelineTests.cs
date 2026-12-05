@@ -11,7 +11,8 @@ namespace Denice.CrossPlatform.Tests;
 /// <summary>
 /// The one recording pipeline every desktop drives, against an encoder with no hardware, on every OS: the timeline's
 /// origin after the encoder's start, increasing frame times, backpressure drops that keep their time gap, held-frame
-/// fill (at most eight per submission) and the five-second traced drain, the audio track's silence and end, finalization
+/// fill (at most eight per submission) and the traced drain that fails once the encoder takes no held frame for five
+/// seconds, the audio track's silence and end, finalization
 /// on a worker under one thirty-second timeout with the encoder released only after the worker returns, the empty
 /// recording's cancel and single failure, start failures and recording errors (shown once in the window title), the
 /// browser audio forwarding, and the recording's thread.
@@ -177,7 +178,7 @@ public sealed class RecordingPipelineTests : IDisposable
     }
 
     [Fact]
-    public void AnEncoderThatCannotDrainHeldFramesWithinFiveSecondsFailsWithTheDrainTraceAndIsReleased()
+    public void AnEncoderThatTakesNoHeldFrameForFiveSecondsFailsWithTheDrainTraceAndIsReleased()
     {
         using TestLayer layer = Begin();
         Start();
@@ -189,7 +190,7 @@ public sealed class RecordingPipelineTests : IDisposable
 
         _pipeline.Finish();
 
-        _pipeline.RecordingError.Should().StartWith("The video encoder did not drain held frames within five seconds. Drain trace:\nS0 drain start at 0.0 ms: ")
+        _pipeline.RecordingError.Should().StartWith("The video encoder took no held frame for five seconds while the held frames drained. Drain trace:\nS0 drain start at 0.0 ms: ")
             .And.Contain(_pipeline.LastDrainTrace);
         _clock.GetElapsedTime(started).Should().BeGreaterThan(TimeSpan.FromSeconds(5)).And.BeLessThan(TimeSpan.FromSeconds(5.01));
         _encoder.Calls.Should().NotContain("end video");
@@ -216,14 +217,14 @@ public sealed class RecordingPipelineTests : IDisposable
         string[] lines = _pipeline.LastDrainTrace!.Split('\n');
         _pipeline.RecordingError.Should().Contain(_pipeline.LastDrainTrace);
         lines[0].Should().Be("S0 drain start at 0.0 ms: video submitted=3, accepted=2, encoded=2, last encoded frame=1 (ends 0.033 s), frames to drain=1, dropped=1, video ready=False (busy); audio queued=1 packets/480 frames, accepted to 0 samples (0.000 s), silence target=2400 complete=False, ready=False, ended=False", "the silence reaches the end of the last frame before the held frames drain");
-        lines[^1].Should().Match("S1 drain timeout at 50??.? ms: video submitted=3, accepted=2, encoded=2, * frames to drain=1, * video ready=False (busy); audio queued=1 packets/480 frames, * ready=False, ended=False");
+        lines[^1].Should().Match("S1 drain stalled at 50??.? ms: video submitted=3, accepted=2, encoded=2, * frames to drain=1, * video ready=False (busy); audio queued=1 packets/480 frames, * ready=False, ended=False");
         string[] trace = lines[1..^1];
         trace.Should().HaveCount(20).And.OnlyContain(line => line.StartsWith("drain at ", StringComparison.Ordinal) && line.Contains("video ready=False", StringComparison.Ordinal) && line.Contains("audio queued=1 packets/480 frames", StringComparison.Ordinal));
         trace.Select(ElapsedMilliseconds).Should().Equal(Enumerable.Range(1, 20).Select(step => step * 250d));
     }
 
     [Fact]
-    public void ADrainThatIsSlowThroughoutShowsTheEncodedCountRisingUntilTheTimeout()
+    public void ADrainSlowerThanFiveSecondsCompletesWhileTheEncoderKeepsTakingHeldFrames()
     {
         using TestLayer layer = Begin();
         Start();
@@ -234,11 +235,34 @@ public sealed class RecordingPipelineTests : IDisposable
 
         _pipeline.Finish();
 
-        _pipeline.RecordingError.Should().StartWith("The video encoder did not drain held frames within five seconds.");
-        long[] encoded = _pipeline.LastDrainTrace!.Split('\n').Select(EncodedCount).ToArray();
+        _pipeline.RecordingError.Should().BeNull("the encoder took eight held frames every 100 ms");
+        _clock.GetElapsedTime(started).Should().BeGreaterThan(TimeSpan.FromSeconds(7), "592 held frames at eight per 100 ms");
+        string[] lines = _pipeline.LastDrainTrace!.Split('\n');
+        long[] encoded = lines.Select(EncodedCount).ToArray();
         encoded[0].Should().Be(9, "frame 0 and eight held copies were encoded before the drain");
         encoded.Should().BeInAscendingOrder();
+        lines[^1].Should().StartWith("drained at ").And.Contain("encoded=601, ");
+        _encoder.Calls.Should().Contain("end video");
+    }
+
+    [Fact]
+    public void ADrainFailsFiveSecondsAfterTheEncoderTookItsLastHeldFrame()
+    {
+        using TestLayer layer = Begin();
+        Start();
+        _pipeline.RecordFrame(0);
+        _pipeline.RecordFrame(600);
+        long started = _clock.GetTimestamp();
+        _encoder.Ready = () => _clock.GetElapsedTime(started) < TimeSpan.FromSeconds(1) && (long)_clock.GetElapsedTime(started).TotalMilliseconds % 100 == 0;
+
+        _pipeline.Finish();
+
+        _pipeline.RecordingError.Should().StartWith("The video encoder took no held frame for five seconds while the held frames drained.");
+        _clock.GetElapsedTime(started).Should().BeGreaterThan(TimeSpan.FromSeconds(5.9)).And.BeLessThan(TimeSpan.FromSeconds(5.91), "the encoder took its last held frames at 900 ms");
+        long[] encoded = _pipeline.LastDrainTrace!.Split('\n').Select(EncodedCount).ToArray();
         encoded[^1].Should().BeGreaterThan(encoded[0]).And.BeLessThan(601);
+        _encoder.Calls.Should().NotContain("end video");
+        _encoder.Closes.Should().Be(1);
     }
 
     [Fact]

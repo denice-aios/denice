@@ -84,13 +84,17 @@ public sealed class DiagnosticsCliTests
     public async Task ARecordedRunWhoseFactsCannotBeRead_StopsTheRecording_AndReportsTheRunFailed()
     {
         bool endRequested = false;
+        Launch? running = null;
+        string? errorWhenEndRequested = null;
         using Launch launch = Prepare(
             (startup, control) =>
             {
                 startup.ShowFinished();
                 endRequested = SpinWait.SpinUntil(() => control.EndRequested, TimeSpan.FromSeconds(10));
+                errorWhenEndRequested = running!.Console.Error;
             },
             unreadableFacts: true);
+        running = launch;
         string path = launch.Write("show.yaml", YourScript);
 
         int exit = await Launch.RunAsync("gui", "--record", "out.mp4", "--diagnostics-script", path);
@@ -98,6 +102,7 @@ public sealed class DiagnosticsCliTests
         exit.Should().Be(1, "the run failed");
         endRequested.Should().BeTrue("a run that fails still stops its recording, which ends the recorded desktop run");
         launch.Console.Error.Should().Contain($"DENICE diagnostics run failed: {UnreadableFacts}");
+        errorWhenEndRequested.Should().Contain($"DENICE diagnostics run failed: {UnreadableFacts}", "why the run ended is written before its stop closes the desktop, so a crash in the browser's shutdown cannot lose it");
         launch.Console.Error.Should().NotContain("DENICE could not start", "the desktop started; the diagnostics run failed");
         launch.Console.Output.Should().NotContain("startup event=failed");
     }

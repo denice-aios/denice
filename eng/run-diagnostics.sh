@@ -17,6 +17,10 @@
 # A run that does not end in time is stopped with everything it started: the loader runs the version (the host and .NET)
 # as its child, so Denice gets its own process group (job control) and the whole group is stopped, TERM and then KILL
 # after DENICE_DIAGNOSTICS_GRACE seconds; on Windows taskkill ends the loader's process tree.
+# A run that fails keeps what Denice and Chromium wrote in the throwaway user's home: every chromium.log,
+# last-update-check.txt and settings.yaml* there is copied into <out-dir> as home-<its path under the home, / as _>, and
+# the .txt names each one. Denice's own output, the loader's included (the version runs as its child on the same
+# output), is the .log in full.
 # On macOS a run that fails also keeps the crash reports macOS wrote during it: every report ReportCrash adds to the
 # runner user's ~/Library/Logs/DiagnosticReports after the start is copied into <out-dir> as crash-<name>, and the .txt
 # names each one. Denice ended by a signal (exit over 128, such as 133 for SIGTRAP) waits up to
@@ -135,6 +139,18 @@ steps="$(awk '/^diagnostics step / { n++ } END { print n + 0 }' "$LOG")"
 failed_steps="$(awk '/^diagnostics step / && !/ state=Passed / { n++ } END { print n + 0 }' "$LOG")"
 [ "$failed_steps" -eq 0 ] || problems+=("$failed_steps step(s) did not pass")
 
+# What Denice and Chromium wrote in the throwaway home during a failed run, copied beside the result.
+home_files=()
+if [ ${#problems[@]} -gt 0 ]; then
+  while IFS= read -r written; do
+    [ -n "$written" ] || continue
+    copy="home-$(printf '%s' "${written#"$HOME_DIR"/}" | tr '/' '_')"
+    cp "$written" "$OUT/$copy"
+    home_files+=("$copy")
+  done <<< "$(find "$HOME_DIR" -type f \( -name chromium.log -o -name last-update-check.txt -o -name 'settings.yaml*' \) | sort)"
+  [ ${#home_files[@]} -gt 0 ] || echo "run-diagnostics: Denice wrote no chromium.log, last-update-check.txt or settings.yaml in its home" >> "$LOG"
+fi
+
 # The crash reports macOS wrote during a failed run, copied beside the result.
 new_reports() { [ -d "$REPORTS" ] && find "$REPORTS" -type f -newer "$START_MARK" | sort; }
 crash_reports=()
@@ -162,10 +178,11 @@ fi
   echo "exit: $exit_code"
   [ -z "$killed" ] || echo "killed: $killed"
   echo "recording: diagnostics-$OS.mp4, $size bytes"
-  awk '/^(startup event=|diagnostics (run|step) )/' "$LOG"
+  awk '/^(startup event=|browser load ms=|diagnostics (run|step) )/' "$LOG"
   awk '/^DENICE (diagnostics|recording|audio|could)/' "$LOG"
   # The run's frame statistics: totals, each second's browser and recorded frames, and the recording's drop trace.
   awk '/^(Renderer: |Recording drop )/' "$LOG"
+  [ ${#home_files[@]} -eq 0 ] || printf 'home file: %s\n' "${home_files[@]}"
   [ ${#crash_reports[@]} -eq 0 ] || printf 'crash report: %s\n' "${crash_reports[@]}"
   if [ ${#problems[@]} -eq 0 ]; then
     echo "RESULT: PASS"
