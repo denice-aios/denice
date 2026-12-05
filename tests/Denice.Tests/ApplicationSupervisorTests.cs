@@ -4,6 +4,7 @@ using System.Collections.Concurrent;
 using System.Globalization;
 using System.Threading.Channels;
 using Denice.Abstractions.Contracts;
+using Denice.Composition;
 using Denice.Engine;
 using Denice.TestHelpers;
 using FluentAssertions;
@@ -25,12 +26,20 @@ public sealed class ApplicationSupervisorTests : IAsyncLifetime
     private static readonly TimeSpan TenSecondLimit = TimeSpan.FromSeconds(10);
     private readonly FakeTimeProvider _clock = new();
     private readonly FakeApplicationHost _host = FakeApplicationHost.Create();
+    private readonly List<TestLayer> _layers = [];
 
     /// <inheritdoc />
     public Task InitializeAsync() => Task.CompletedTask;
 
     /// <inheritdoc />
-    public Task DisposeAsync() => _host.DisposeAsync().AsTask();
+    public async Task DisposeAsync()
+    {
+        await _host.DisposeAsync().ConfigureAwait(false);
+        for (int index = _layers.Count - 1; index >= 0; index--)
+        {
+            _layers[index].Dispose();
+        }
+    }
 
     [Fact]
     public async Task FailedStartsRetryWithTheApprovedBackOff()
@@ -42,7 +51,7 @@ public sealed class ApplicationSupervisorTests : IAsyncLifetime
 
         // The supervisor's own timer requests are read directly, so the result does not depend on worker scheduling.
         var timers = Channel.CreateUnbounded<TimeSpan>();
-        IApplicationSession session = ApplicationSupervisor.Create(_host, ObservedClock.Create(_clock, timers.Writer), null);
+        IApplicationSession session = Supervise(ObservedClock.Create(_clock, timers.Writer), null);
         session.Start();
         var backoff = new List<TimeSpan>();
         while (backoff.Count < 6)
@@ -74,7 +83,7 @@ public sealed class ApplicationSupervisorTests : IAsyncLifetime
 
         // The callback runs on the worker after the ready state is published, so the test waits for the callback itself.
         var ready = new ConcurrentQueue<Uri>();
-        IApplicationSession session = ApplicationSupervisor.Create(_host, _clock, ready.Enqueue);
+        IApplicationSession session = Supervise(_clock, ready.Enqueue);
         session.Start();
         Until(() => !ready.IsEmpty);
         session.State.Address.Should().Be(new Uri("http://127.0.0.1:5001/"));
@@ -89,7 +98,7 @@ public sealed class ApplicationSupervisorTests : IAsyncLifetime
     {
         FakeRunningApplication first = _host.Serves(5002);
         _ = _host.Serves(5003);
-        IApplicationSession session = ApplicationSupervisor.Create(_host, _clock, null);
+        IApplicationSession session = Supervise(_clock, null);
         session.Start();
         Until(() => session.State.Address is not null);
         long firstReady = session.State.Revision;
@@ -107,7 +116,7 @@ public sealed class ApplicationSupervisorTests : IAsyncLifetime
     {
         FakeRunningApplication first = _host.Serves(5004);
         _ = _host.Serves(5004);
-        IApplicationSession session = ApplicationSupervisor.Create(_host, _clock, null);
+        IApplicationSession session = Supervise(_clock, null);
         session.Start();
         Until(() => session.State.Address is not null);
         ApplicationPageState before = session.State;
@@ -122,7 +131,7 @@ public sealed class ApplicationSupervisorTests : IAsyncLifetime
     {
         _host.Fails("busy");
         _ = _host.Serves(5005);
-        IApplicationSession session = ApplicationSupervisor.Create(_host, _clock, null);
+        IApplicationSession session = Supervise(_clock, null);
         session.Start();
         Until(() => _host.Started == 1 && session.State.Error is not null);
         session.RequestStop();
@@ -137,7 +146,7 @@ public sealed class ApplicationSupervisorTests : IAsyncLifetime
     public void StoppingDuringAStartCancelsIt()
     {
         _host.Hangs();
-        IApplicationSession session = ApplicationSupervisor.Create(_host, _clock, null);
+        IApplicationSession session = Supervise(_clock, null);
         session.Start();
         Until(() => _host.Started == 1);
         session.RequestStop();
@@ -151,7 +160,7 @@ public sealed class ApplicationSupervisorTests : IAsyncLifetime
     {
         _host.Hangs();
         _ = _host.Serves(5006);
-        IApplicationSession session = ApplicationSupervisor.Create(_host, _clock, null);
+        IApplicationSession session = Supervise(_clock, null);
         session.Start();
         Until(() => session.State.Address is not null);
         _host.Started.Should().Be(2);
@@ -161,7 +170,7 @@ public sealed class ApplicationSupervisorTests : IAsyncLifetime
     [Fact]
     public void StopBeforeStartCompletesAndLaterStartDoesNothing()
     {
-        IApplicationSession session = ApplicationSupervisor.Create(_host, _clock, null);
+        IApplicationSession session = Supervise(_clock, null);
         session.RequestStop();
         session.RequestStop();
         session.Stopped.IsCompletedSuccessfully.Should().BeTrue();
@@ -176,7 +185,7 @@ public sealed class ApplicationSupervisorTests : IAsyncLifetime
     {
         FakeRunningApplication stuck = _host.Serves(5007, teardownHangs: true);
         _ = _host.Serves(5008);
-        IApplicationSession session = ApplicationSupervisor.Create(_host, _clock, null);
+        IApplicationSession session = Supervise(_clock, null);
         session.Start();
         Until(() => session.State.Address is not null);
         stuck.Stop();
@@ -247,6 +256,14 @@ public sealed class ApplicationSupervisorTests : IAsyncLifetime
         CultureInfo.InvariantCulture,
         $"The DENICE server at http://127.0.0.1:{port}/ missed a health check ({count} of {ApplicationSupervisor.MissedProbeLimit} in a row before it is restarted).");
 
+    // Begins the test's layer, which ends once the servers are released (see DisposeAsync): the real services, with the
+    // given clock and the fake host, and starts a supervisor on it.
+    private IApplicationSession Supervise(TimeProvider clock, Action<Uri>? ready, Action<string>? note = null)
+    {
+        _layers.Add(TestLookup.Begin(Unfaked.Production).Use(clock).Use<IApplicationHost>(_host));
+        return ServiceLookup.Get<ApplicationSessionMaker>()(ready, note);
+    }
+
     /// <summary>
     /// Starts a session whose first server answers the scripted probes once it is watched, and advances fake time by
     /// exactly one probe interval per scripted probe, reading the supervisor's own timer requests.
@@ -296,7 +313,7 @@ public sealed class ApplicationSupervisorTests : IAsyncLifetime
         {
             _test = test;
             Server = server;
-            Session = ApplicationSupervisor.Create(test._host, ObservedClock.Create(test._clock, _timers.Writer), address => _ready.Writer.TryWrite(address), _notes.Enqueue);
+            Session = test.Supervise(ObservedClock.Create(test._clock, _timers.Writer), address => _ready.Writer.TryWrite(address), _notes.Enqueue);
             Session.Start();
         }
 

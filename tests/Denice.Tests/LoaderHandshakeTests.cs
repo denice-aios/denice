@@ -3,6 +3,7 @@
 using System.Collections.Generic;
 using System.IO;
 using Denice.Abstractions.Contracts;
+using Denice.Composition;
 using Denice.TestHelpers;
 using Denice.Updates;
 using FluentAssertions;
@@ -18,28 +19,16 @@ public sealed class LoaderHandshakeTests
 {
     private const string LoaderVersion = "0.1.100-pre-release+aaaaaaa";
 
-    private readonly string root;
-    private readonly string versionDirectory;
-
-    /// <summary>
-    /// Initializes a new instance of the <see cref="LoaderHandshakeTests"/> class over a fresh temporary install root.
-    /// </summary>
-    public LoaderHandshakeTests()
-    {
-        ISystemServices real = SystemServicesBuilder.Real().Build();
-        root = real.FileSystem.GetDirectoryWriter().CreateTempSubdirectory("denice-handshake-");
-        versionDirectory = Path.Combine(root, LoaderProtocol.VersionsDirectory, "0.1.200-pre-release+bbbbbbb");
-        real.FileSystem.GetDirectoryWriter().CreateDirectory(versionDirectory);
-    }
+    private string root = null!;
+    private string versionDirectory = null!;
 
     [Fact]
     public void Read_WithoutTheLoaderVariables_IsNoHandshake()
     {
-        ISystemServices services = SystemServicesBuilder.Real()
-            .With(FakeEnvironment.Create(home: root, variables: new Dictionary<string, string>(System.StringComparer.Ordinal)))
-            .Build();
+        using TestLayer t = Begin();
+        t.Use(FakeEnvironment.Create(home: root, variables: new Dictionary<string, string>(System.StringComparer.Ordinal)));
 
-        LoaderHandshake.Read(services).Should().BeNull();
+        LoaderHandshake.Read().Should().BeNull();
     }
 
     [Theory]
@@ -49,23 +38,21 @@ public sealed class LoaderHandshakeTests
     [InlineData(LoaderProtocol.EnvVersionDirectory)]
     public void Read_WithAnyVariableMissing_IsNoHandshake(string missing)
     {
+        using TestLayer t = Begin();
         Dictionary<string, string> variables = LoaderVariables();
         variables.Remove(missing);
-        ISystemServices services = SystemServicesBuilder.Real()
-            .With(FakeEnvironment.Create(home: root, variables: variables))
-            .Build();
+        t.Use(FakeEnvironment.Create(home: root, variables: variables));
 
-        LoaderHandshake.Read(services).Should().BeNull();
+        LoaderHandshake.Read().Should().BeNull();
     }
 
     [Fact]
     public void Read_WithTheLoaderVariables_ExposesThem()
     {
-        ISystemServices services = SystemServicesBuilder.Real()
-            .With(FakeEnvironment.Create(home: root, variables: LoaderVariables()))
-            .Build();
+        using TestLayer t = Begin();
+        t.Use(FakeEnvironment.Create(home: root, variables: LoaderVariables()));
 
-        LoaderHandshake handshake = LoaderHandshake.Read(services)!;
+        LoaderHandshake handshake = LoaderHandshake.Read()!;
 
         handshake.Should().NotBeNull();
         handshake.InstallRoot.Should().Be(root);
@@ -76,13 +63,22 @@ public sealed class LoaderHandshakeTests
     [Fact]
     public void RecordStarted_WritesTheStartedMarkerInTheVersionFolder()
     {
-        ISystemServices services = SystemServicesBuilder.Real()
-            .With(FakeEnvironment.Create(home: root, variables: LoaderVariables()))
-            .Build();
+        using TestLayer t = Begin();
+        t.Use(FakeEnvironment.Create(home: root, variables: LoaderVariables()));
 
-        LoaderHandshake.Read(services)!.RecordStarted();
+        LoaderHandshake.Read()!.RecordStarted();
 
-        services.FileSystem.GetFileReader().Exists(Path.Combine(versionDirectory, LoaderProtocol.StartedMarker)).Should().BeTrue();
+        ServiceLookup.Get<IFileReader>().Exists(Path.Combine(versionDirectory, LoaderProtocol.StartedMarker)).Should().BeTrue();
+    }
+
+    // The test's layer over the real services, with a fresh temporary install root holding a version folder.
+    private TestLayer Begin()
+    {
+        TestLayer t = TestLookup.Begin(Unfaked.Production);
+        root = ServiceLookup.Get<IDirectoryWriter>().CreateTempSubdirectory("denice-handshake-");
+        versionDirectory = Path.Combine(root, LoaderProtocol.VersionsDirectory, "0.1.200-pre-release+bbbbbbb");
+        ServiceLookup.Get<IDirectoryWriter>().CreateDirectory(versionDirectory);
+        return t;
     }
 
     private Dictionary<string, string> LoaderVariables() => new(System.StringComparer.Ordinal)
