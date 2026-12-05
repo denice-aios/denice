@@ -5,20 +5,18 @@ using Denice.CrossPlatform.Windows.Hardware.Recording;
 using Denice.CrossPlatform.Windows.Recording;
 using Denice.TestHelpers;
 using FluentAssertions;
-using Microsoft.Extensions.Time.Testing;
 using Xunit;
 
 namespace Denice.CrossPlatform.Tests;
 
 /// <summary>
 /// The NV12 converter's own logic against a device and video processor with no GPU: the letterbox rectangle, reusing the
-/// processor until the input size changes, refusing unusable formats, and the ten-second completion deadline on a fake
-/// clock. Not hardware tests: they run on every Windows leg. Each test fakes the GPU and the clock on its own layer
-/// (<see cref="Fake"/>).
+/// processor until the input size changes, refusing unusable formats, and submitting the conversion without waiting for it
+/// (the window's frame signal says when it has finished). Not hardware tests: they run on every Windows leg. Each test
+/// fakes the GPU on its own layer (<see cref="Fake"/>).
 /// </summary>
 public sealed class WindowsVideoConverterTests
 {
-    private readonly FakeTimeProvider _clock = new();
     private readonly FakeGraphicsAdapters _gpu = new();
     private readonly FakeGpuDevice _device;
 
@@ -66,8 +64,8 @@ public sealed class WindowsVideoConverterTests
         converted.Layout.Should().Be(new GpuTextureLayout(1280, 720, GpuFormat.Nv12, 1, 1, 1));
         _device.CreatedUses.Single().Should().Be(GpuTextureUse.RenderTarget);
         Processor.Conversions.Should().Equal(new FakeVideoProcessor.Conversion(source, converted));
-        _device.CreatedFences.Single().Signals.Should().Be(1);
-        _device.CreatedFences.Single().IsDisposed.Should().BeTrue();
+        _device.CreatedFences.Should().BeEmpty("the conversion is submitted, not waited for");
+        converted.IsDisposed.Should().BeFalse();
     }
 
     [Fact]
@@ -112,40 +110,6 @@ public sealed class WindowsVideoConverterTests
     }
 
     [Fact]
-    public void AConversionThatDoesNotCompleteInTenSecondsFailsAndReleasesItsTexture()
-    {
-        using TestLayer t = Fake();
-        using WindowsVideoConverter converter = WindowsVideoConverter.Create(_device.State, 1280, 720);
-        var fence = new FakeGpuFence { OnPoll = () => _clock.Advance(TimeSpan.FromSeconds(1)) };
-        fence.Returns(1);
-        _device.Fences = () => fence;
-
-        FakeGpuTexture frame = _gpu.NewTexture(1280, 720, GpuFormat.Rgba8);
-        Action convert = () => converter.Convert(frame.State);
-
-        convert.Should().Throw<IOException>().WithMessage("GPU video conversion did not complete within ten seconds.");
-        fence.Polls.Should().Be(10);
-        _device.Created.Single().IsDisposed.Should().BeTrue();
-        fence.IsDisposed.Should().BeTrue();
-    }
-
-    [Fact]
-    public void AFailedCompletionQueryFailsTheConversionAndReleasesItsTexture()
-    {
-        using TestLayer t = Fake();
-        using WindowsVideoConverter converter = WindowsVideoConverter.Create(_device.State, 1280, 720);
-        var fence = new FakeGpuFence();
-        fence.Returns(unchecked((int)0x887A0005));
-        _device.Fences = () => fence;
-
-        FakeGpuTexture frame = _gpu.NewTexture(1280, 720, GpuFormat.Rgba8);
-        Action convert = () => converter.Convert(frame.State);
-
-        convert.Should().Throw<IOException>().WithMessage("GPU video conversion failed: its completion query returned 0x887A0005.");
-        _device.Created.Single().IsDisposed.Should().BeTrue();
-    }
-
-    [Fact]
     public void AProcessorFailureReleasesTheTexture()
     {
         using TestLayer t = Fake();
@@ -169,6 +133,6 @@ public sealed class WindowsVideoConverterTests
         _device.IsDisposed.Should().BeFalse();
     }
 
-    /// <summary>Begins the test's layer with this test's GPU and clock.</summary>
-    private TestLayer Fake() => _gpu.Use(TestLookup.Begin(Unfaked.Fail)).Use<TimeProvider>(_clock);
+    /// <summary>Begins the test's layer with this test's GPU.</summary>
+    private TestLayer Fake() => _gpu.Use(TestLookup.Begin(Unfaked.Fail));
 }

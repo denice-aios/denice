@@ -18,8 +18,9 @@ namespace Denice.CrossPlatform.Tests;
 
 /// <summary>
 /// The Windows encoder's own parts against a sink writer, device and session with no encoder: the stream order and the
-/// hardware-encoder requirement, the capture as a new NV12 conversion kept as the held frame, sample times in 100 ns units,
-/// the eight-sample capacity as readiness, Media Foundation failures as <see cref="RecordingException"/>, finalization,
+/// hardware-encoder requirement, the capture as a new NV12 conversion submitted without waiting, finished once the window's
+/// frame signal passes it, and kept as the held frame once submitted, sample times in 100 ns units, the eight-sample
+/// capacity (pending captures included) as readiness, Media Foundation failures as <see cref="RecordingException"/>, finalization,
 /// and one recording through the shared pipeline. The recording rules themselves are the pipeline's
 /// (<see cref="RecordingPipelineTests"/>). Not hardware tests: they run on every Windows leg. The encoder records the
 /// registered desktop window's composition: each test opens a real Win32 window (no graphics adapter is needed) whose GPU,
@@ -134,10 +135,10 @@ public sealed class WindowsVideoEncoderTests : IDisposable
         using Run run = Begin();
         IVideoEncoder encoder = Create();
 
-        encoder.CaptureAndSubmit(0, 60);
+        CaptureAndSubmit(encoder, 0);
         encoder.SubmitHeld(1, 60);
         encoder.SubmitHeld(2, 60);
-        encoder.CaptureAndSubmit(3, 60);
+        CaptureAndSubmit(encoder, 3);
 
         FakeGpuTexture first = Processor.Conversions[0].Destination;
         FakeGpuTexture second = Processor.Conversions[1].Destination;
@@ -156,14 +157,14 @@ public sealed class WindowsVideoEncoderTests : IDisposable
         _writer.RetainsSamples = true;
         using Run run = Begin();
         IVideoEncoder encoder = Create();
-        encoder.CaptureAndSubmit(0, 60);
+        CaptureAndSubmit(encoder, 0);
         for (int frame = 1; frame < WindowsVideoEncoder.Capacity; frame++)
         {
             encoder.SubmitHeld(frame, 60);
         }
 
         encoder.IsReadyForVideo.Should().BeFalse();
-        Action capture = () => encoder.CaptureAndSubmit(WindowsVideoEncoder.Capacity, 60);
+        Action capture = () => encoder.Capture(WindowsVideoEncoder.Capacity);
 
         capture.Should().Throw<RecordingException>().WithMessage("The hardware encoder retains all eight GPU video samples.");
         Processor.Conversions.Should().ContainSingle("capacity is reserved before a conversion texture is allocated");
@@ -174,13 +175,77 @@ public sealed class WindowsVideoEncoderTests : IDisposable
     }
 
     [Fact]
+    public void ACaptureIsSubmittedWithoutWaitingAndFinishesWhenTheWindowsFrameSignalPassesIt()
+    {
+        using Run run = Begin();
+        IVideoEncoder encoder = Create();
+
+        encoder.Capture(4);
+
+        Processor.Conversions.Should().ContainSingle();
+        Device.CreatedFences.Should().BeEmpty("the conversion is not waited for");
+        _writer.Video.Should().BeEmpty("a capture reaches the encoder only when it is submitted");
+        encoder.IsCaptured(4).Should().BeFalse();
+        _window.SignalFrame(3);
+        encoder.IsCaptured(4).Should().BeFalse("the window's signal has reached frame 3 only");
+        _window.SignalFrame(4);
+        encoder.IsCaptured(4).Should().BeTrue();
+        encoder.Submit(4, 60);
+        _writer.Video.Single().Texture.Should().BeSameAs(Processor.Conversions[0].Destination);
+    }
+
+    [Fact]
+    public void PendingCapturesHoldTheirSampleSlots()
+    {
+        using Run run = Begin();
+        IVideoEncoder encoder = Create();
+
+        for (int frame = 0; frame < WindowsVideoEncoder.Capacity; frame++)
+        {
+            encoder.Capture(frame);
+        }
+
+        encoder.IsReadyForVideo.Should().BeFalse("eight captures are still pending");
+        _writer.Slots.CurrentCount.Should().Be(0);
+        Processor.Conversions.Should().HaveCount(WindowsVideoEncoder.Capacity);
+    }
+
+    [Fact]
+    public void OnlyTheOldestCaptureIsSubmitted()
+    {
+        using Run run = Begin();
+        IVideoEncoder encoder = Create();
+        encoder.Capture(0);
+        encoder.Capture(1);
+        _window.SignalFrame(1);
+
+        Action submit = () => encoder.Submit(1, 60);
+
+        submit.Should().Throw<RecordingException>().WithMessage("The frame handed to the encoder is not its oldest capture.");
+        _writer.Video.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void ClosingReleasesThePendingCaptures()
+    {
+        using Run run = Begin();
+        IVideoEncoder encoder = Create();
+        encoder.Capture(0);
+        encoder.Capture(1);
+
+        encoder.Close();
+
+        Processor.Conversions.Select(conversion => conversion.Destination).Should().OnlyContain(texture => texture.IsDisposed);
+    }
+
+    [Fact]
     public void AFailedConversionIsARecordingFailureAndReturnsItsReservedSlot()
     {
         using Run run = Begin();
         IVideoEncoder encoder = Create();
         Processor.ConvertFailure = new IOException("blt failed");
 
-        Action capture = () => encoder.CaptureAndSubmit(0, 60);
+        Action capture = () => encoder.Capture(0);
 
         capture.Should().Throw<RecordingException>().WithMessage("blt failed").WithInnerException<IOException>();
         _writer.Slots.CurrentCount.Should().Be(WindowsVideoEncoder.Capacity);
@@ -216,7 +281,7 @@ public sealed class WindowsVideoEncoderTests : IDisposable
     {
         using Run run = Begin();
         IVideoEncoder encoder = Create();
-        encoder.CaptureAndSubmit(0, 60);
+        CaptureAndSubmit(encoder, 0);
 
         encoder.EndVideo();
         encoder.Audio.End();
@@ -253,8 +318,11 @@ public sealed class WindowsVideoEncoderTests : IDisposable
         RecordingPipeline pipeline = RecordingPipeline.Create();
         _ = pipeline.Start(Create, _ => { });
 
+        // The frames thread signals each frame after its recording copy, as the core does.
         pipeline.RecordFrame(0);
+        _window.SignalFrame(0);
         pipeline.RecordFrame(3);
+        _window.SignalFrame(3);
         pipeline.StopIntake();
         pipeline.Finish();
 
@@ -293,6 +361,15 @@ public sealed class WindowsVideoEncoderTests : IDisposable
     [InlineData(1L, 48_000, 208L)]
     public void ATimelinePositionIsItsMediaTimeInWhole100NanosecondUnits(long position, int rate, long expected) =>
         WindowsVideoEncoder.SampleTime(position, rate).Should().Be(expected);
+
+    /// <summary>Captures a frame, signals it on the window as the frames thread does after the copy, and submits it.</summary>
+    private void CaptureAndSubmit(IVideoEncoder encoder, long frame)
+    {
+        encoder.Capture(frame);
+        _window.SignalFrame(frame);
+        encoder.IsCaptured(frame).Should().BeTrue();
+        encoder.Submit(frame, 60);
+    }
 
     /// <summary>Starts the registered encoder on the compositor's 64x48 composition, as the desktop does.</summary>
     /// <returns>The started encoder.</returns>

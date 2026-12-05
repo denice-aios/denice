@@ -9,9 +9,11 @@ using SkiaSharp;
 namespace Denice.CrossPlatform.Windows.Desktop;
 
 /// <summary>
-/// Owns one hardware D3D11 device shared with ANGLE and the Skia compositor. It decides which adapter is acceptable (never a
-/// software rasterizer), the order of the EGL setup and teardown, what each EGL failure means, when the presentation
-/// texture is reallocated, how a window surface is swapped in or rolled back, and whether teardown failed; every DXGI,
+/// Owns the draw context: one hardware D3D11 device shared with ANGLE, the Skia compositor and the encoder, bound to one
+/// thread at a time (the frames thread while the window draws), and never waited on per frame. It decides which adapter is
+/// acceptable (never a software rasterizer), the order of the EGL setup and teardown, what each EGL failure means, when the
+/// presentation texture is reallocated and its picture rebound, how a window surface is swapped in or rolled back, and
+/// whether teardown failed; every DXGI,
 /// Direct3D, ANGLE and Skia GPU call goes through <see cref="IGraphicsAdapters"/>, <see cref="IGpuDevice"/>,
 /// <see cref="IGpuTexture"/>, <see cref="IAngle"/> and <see cref="ISkiaGpu"/>, fetched from the lookup where it is used,
 /// so this logic runs against fakes on any machine. It holds only the plain state of its device, presentation texture and
@@ -34,6 +36,7 @@ internal sealed class WindowsGpuContext : IDisposable
     private nint _config;
     private nint _presentationSurface;
     private GpuTextureState? _presentation;
+    private GlPicture? _presentationPicture;
     private SkiaGpuState? _skia;
     private bool _disposed;
 
@@ -67,6 +70,12 @@ internal sealed class WindowsGpuContext : IDisposable
         // The context is current on no thread between the desktop's GPU scopes; Skia's release needs it current here.
         IAngle angle = ServiceLookup.Get<IAngle>();
         bool released = _display == 0 || _context == 0 || angle.MakeCurrent(_display, _surface, _context);
+        if (_presentationPicture is not null)
+        {
+            ReleasePicture(_presentationPicture);
+            _presentationPicture = null;
+        }
+
         if (_skia is not null)
         {
             ServiceLookup.Get<ISkiaGpu>().Release(_skia);
@@ -178,14 +187,36 @@ internal sealed class WindowsGpuContext : IDisposable
         throw new InvalidOperationException("No hardware D3D11 adapter with video support is available; software rendering is not substituted. Adapters: " + (rejected.Count == 0 ? "none" : string.Join("; ", rejected)) + ".");
     }
 
-    /// <summary>Makes this context current on the calling thread, which the desktop's GPU scope gives it.</summary>
+    /// <summary>
+    /// Creates a second hardware device on exactly the adapter of a device, found by its locally unique identifier: the
+    /// main thread's import device beside the compositor's (frame-ownership design, Decision 2B).
+    /// </summary>
+    /// <param name="device">The device whose adapter the new one runs on.</param>
+    /// <returns>The new device, owned by the caller.</returns>
+    internal static GpuDeviceState CreateDeviceOnAdapterOf(GpuDeviceState device)
+    {
+        long luid = ServiceLookup.Get<IGpuDevice>().Adapter(device).Luid;
+        IGraphicsAdapters adapters = ServiceLookup.Get<IGraphicsAdapters>();
+        GraphicsAdaptersState enumeration = adapters.Open();
+        try
+        {
+            int created = adapters.CreateDeviceByLuid(enumeration, luid, out GpuDeviceState? second);
+            return second ?? throw new InvalidOperationException(string.Create(CultureInfo.InvariantCulture, $"No second D3D11 device could be created on the compositor's adapter (luid=0x{luid:X16}): HRESULT 0x{created:X8}."));
+        }
+        finally
+        {
+            adapters.Close(enumeration);
+        }
+    }
+
+    /// <summary>Binds this context to the calling thread: the thread that opens it, then the frames thread from the window's BeginDrawing to its EndDrawing.</summary>
     internal void MakeCurrent()
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         Require(ServiceLookup.Get<IAngle>().MakeCurrent(_display, _surface, _context), "make the graphics context current");
     }
 
-    /// <summary>Releases this context from the calling thread, so the desktop's other thread can make it current next.</summary>
+    /// <summary>Releases this context from the calling thread, so another thread can bind it next.</summary>
     internal void ReleaseCurrent()
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
@@ -238,7 +269,7 @@ internal sealed class WindowsGpuContext : IDisposable
         skia.Reset(Skia);
 
         // ANGLE stores GL row 0 of this D3D11-texture pbuffer in D3D row 0. A top-left origin keeps the texture's rows
-        // top-down, as DrawTexture's import and the encoder read them; a bottom-left origin stored the frame upside down
+        // top-down, as DrawPresentation's import and the encoder read them; a bottom-left origin stored the frame upside down
         // (T4 run 46381677513: window corners read blue where red was drawn).
         return skia.WrapTextureFramebuffer(Skia, width, height) ?? throw new InvalidOperationException("Skia could not wrap the composition framebuffer.");
     }
@@ -250,8 +281,14 @@ internal sealed class WindowsGpuContext : IDisposable
         Require(ServiceLookup.Get<IAngle>().SwapBuffers(_display, _surface), "present the composed GPU frame");
     }
 
-    /// <summary>Submits GPU drawing and waits until the GPU has completed it.</summary>
+    /// <summary>Submits GPU drawing and waits until the GPU has completed it; only where drawing ends, never per frame.</summary>
     internal void FlushAndWait() => ServiceLookup.Get<ISkiaGpu>().FlushAndWait(Skia);
+
+    /// <summary>
+    /// Submits Skia's recorded drawing to ANGLE without waiting: ANGLE records it on the device's immediate context, so any
+    /// later Direct3D step on that context (the recording's conversion, the frame's signal) runs after it.
+    /// </summary>
+    internal void Flush() => ServiceLookup.Get<ISkiaGpu>().Flush(Skia);
 
     /// <summary>Tells Skia that GLES state was changed outside it.</summary>
     internal void ResetSkia() => ServiceLookup.Get<ISkiaGpu>().Reset(Skia);
@@ -274,50 +311,99 @@ internal sealed class WindowsGpuContext : IDisposable
         return string.Create(CultureInfo.InvariantCulture, $"{adapter.Description}; vendor=0x{adapter.VendorId:X4}; device=0x{adapter.DeviceId:X4}");
     }
 
-    /// <summary>Draws an owned D3D11 image through ANGLE without a CPU pixel copy.</summary>
-    /// <param name="texture">The owned source texture, protected from concurrent updates.</param>
+    /// <summary>
+    /// Draws an owned D3D11 texture through ANGLE once, without a CPU pixel copy and without waiting: it is bound, drawn,
+    /// submitted and unbound (<see cref="BindTexture"/>, <see cref="DrawPicture"/>, <see cref="ReleasePicture"/>).
+    /// </summary>
+    /// <param name="texture">The owned source texture on this context's device.</param>
     /// <param name="canvas">The destination GPU canvas.</param>
     /// <param name="source">The visible source rectangle.</param>
     /// <param name="destination">The logical destination rectangle.</param>
     internal void DrawTexture(GpuTextureState texture, SKCanvas canvas, SKRect source, SKRect destination)
     {
-        ArgumentNullException.ThrowIfNull(texture);
-        ArgumentNullException.ThrowIfNull(canvas);
-        IAngle angle = ServiceLookup.Get<IAngle>();
-        ISkiaGpu skia = ServiceLookup.Get<ISkiaGpu>();
-        IGpuTexture textures = ServiceLookup.Get<IGpuTexture>();
-        nint image = angle.CreateTextureImage(_display, textures.NativePointer(texture));
-        Require(image != 0, "import the owned browser D3D11 texture");
-        uint name = 0;
+        GlPicture picture = BindTexture(texture);
         try
         {
-            name = angle.BindImageTexture(image);
-            if (name == 0 || angle.GlError() != 0)
-            {
-                throw new InvalidOperationException("ANGLE could not bind the owned browser texture.");
-            }
+            DrawPicture(picture, canvas, source, destination);
 
-            skia.Reset(Skia);
-            GpuTextureLayout layout = textures.Layout(texture);
-            if (!skia.DrawTexture(Skia, name, (int)layout.Width, (int)layout.Height, pixels => canvas.DrawImage(pixels, source, destination, SKSamplingOptions.Default)))
-            {
-                throw new InvalidOperationException("Skia could not wrap the owned browser texture.");
-            }
-
-            skia.FlushAndWait(Skia);
+            // Skia issues the draw's GL calls at its flush; the texture must still be bound then.
+            Flush();
         }
         finally
         {
-            // Complete all GL reads before the next CEF callback may overwrite our copy.
-            angle.Finish();
-            if (name != 0)
-            {
-                angle.DeleteTexture(name);
-            }
-
-            CleanupFailed |= !angle.DestroyImage(_display, image);
-            skia.Reset(Skia);
+            ReleasePicture(picture);
         }
+    }
+
+    /// <summary>
+    /// Binds an owned D3D11 texture on this context's device as a GLES texture (an EGL image), once for as long as it is
+    /// drawn; <see cref="ReleasePicture"/> unbinds it on the thread the context is current on.
+    /// </summary>
+    /// <param name="texture">The texture, which the caller keeps alive while the picture is bound.</param>
+    /// <returns>The bound picture.</returns>
+    internal GlPicture BindTexture(GpuTextureState texture)
+    {
+        ArgumentNullException.ThrowIfNull(texture);
+        IAngle angle = ServiceLookup.Get<IAngle>();
+        IGpuTexture textures = ServiceLookup.Get<IGpuTexture>();
+        nint image = angle.CreateTextureImage(_display, textures.NativePointer(texture));
+        Require(image != 0, "import the owned browser D3D11 texture");
+        uint name = angle.BindImageTexture(image);
+        if (name == 0 || angle.GlError() != 0)
+        {
+            ReleasePicture(new GlPicture(image, name, 0, 0));
+            throw new InvalidOperationException("ANGLE could not bind the owned browser texture.");
+        }
+
+        // The binding changed GLES state outside Skia.
+        ServiceLookup.Get<ISkiaGpu>().Reset(Skia);
+        GpuTextureLayout layout = textures.Layout(texture);
+        return new GlPicture(image, name, (int)layout.Width, (int)layout.Height);
+    }
+
+    /// <summary>Records a bound picture's draw on a canvas of this context; Skia issues it at its next flush, which nothing here waits for.</summary>
+    /// <param name="picture">The bound picture.</param>
+    /// <param name="canvas">The destination GPU canvas.</param>
+    /// <param name="source">The visible source rectangle.</param>
+    /// <param name="destination">The logical destination rectangle.</param>
+    internal void DrawPicture(GlPicture picture, SKCanvas canvas, SKRect source, SKRect destination)
+    {
+        ArgumentNullException.ThrowIfNull(picture);
+        ArgumentNullException.ThrowIfNull(canvas);
+        if (!ServiceLookup.Get<ISkiaGpu>().DrawTexture(Skia, picture.Texture, picture.Width, picture.Height, pixels => canvas.DrawImage(pixels, source, destination, SKSamplingOptions.Default)))
+        {
+            throw new InvalidOperationException("Skia could not wrap the owned browser texture.");
+        }
+    }
+
+    /// <summary>
+    /// Unbinds a picture after Skia has issued its draws: GLES keeps the texture's storage until the GPU has finished with
+    /// it, so nothing waits.
+    /// </summary>
+    /// <param name="picture">The bound picture.</param>
+    internal void ReleasePicture(GlPicture picture)
+    {
+        ArgumentNullException.ThrowIfNull(picture);
+        IAngle angle = ServiceLookup.Get<IAngle>();
+        if (picture.Texture != 0)
+        {
+            angle.DeleteTexture(picture.Texture);
+        }
+
+        CleanupFailed |= !angle.DestroyImage(_display, picture.Image);
+        ServiceLookup.Get<ISkiaGpu>().Reset(Skia);
+    }
+
+    /// <summary>
+    /// Draws the composed presentation texture onto a canvas at its full size, through its picture bound once per
+    /// presentation texture, without waiting.
+    /// </summary>
+    /// <param name="canvas">The destination GPU canvas, such as the window framebuffer.</param>
+    internal void DrawPresentation(SKCanvas canvas)
+    {
+        GlPicture picture = _presentationPicture ??= BindTexture(Presentation);
+        SKRect whole = SKRect.Create(picture.Width, picture.Height);
+        DrawPicture(picture, canvas, whole, whole);
     }
 
     private static bool HasSize(GpuTextureState texture, int width, int height)
@@ -349,6 +435,12 @@ internal sealed class WindowsGpuContext : IDisposable
         if (_presentationSurface != 0)
         {
             CleanupFailed |= !angle.DestroySurface(_display, _presentationSurface);
+        }
+
+        if (_presentationPicture is not null)
+        {
+            ReleasePicture(_presentationPicture);
+            _presentationPicture = null;
         }
 
         if (_presentation is not null)

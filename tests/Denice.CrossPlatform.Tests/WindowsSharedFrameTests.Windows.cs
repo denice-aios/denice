@@ -12,8 +12,9 @@ using Xunit;
 namespace Denice.CrossPlatform.Tests;
 
 /// <summary>
-/// The browser frame import's own logic against a device with no GPU: the layout check, reusing or reallocating the owned
-/// copy, and the completion loop with its deadline, termination and device-loss outcomes on a fake clock. Not hardware
+/// The browser frame import's own logic against devices with no GPU: the layout check, reusing or making again each of the
+/// layer's pictures on the import device (shareable, opened once on the draw device through a handle closed at once), and
+/// the completion loop with its deadline, termination and device-loss outcomes on a fake clock. Not hardware
 /// tests: they run on every Windows leg. Each test fakes the GPU, the clock and the environment (whose fail-fast throws)
 /// on its own layer (<see cref="Fake"/>).
 /// </summary>
@@ -24,11 +25,13 @@ public sealed class WindowsSharedFrameTests
     private readonly FakeTimeProvider _clock = new();
     private readonly FakeGraphicsAdapters _gpu = new();
     private readonly FakeGpuDevice _device;
+    private readonly FakeGpuDevice _draw;
     private readonly FakeGpuFence _fence = new();
 
     public WindowsSharedFrameTests()
     {
         _device = _gpu.NewDevice();
+        _draw = _gpu.NewDevice();
         _device.Fences = () => _fence;
     }
 
@@ -42,7 +45,7 @@ public sealed class WindowsSharedFrameTests
         Copy(frame, 64, 48);
 
         _device.OpenedHandles.Should().Equal(Handle);
-        _device.Copies.Should().Equal(new FakeGpuDevice.TextureCopy(_gpu.Of<FakeGpuTexture>(frame.Texture), _device.Opened.Single()));
+        _device.Copies.Should().Equal(new FakeGpuDevice.TextureCopy(_gpu.Of<FakeGpuTexture>(frame.Picture(0)!.Import), _device.Opened.Single()));
         _device.Opened.Single().IsDisposed.Should().BeTrue("the opened reference to CEF's texture is released after the copy");
         _fence.Signals.Should().Be(1);
         _fence.Polls.Should().Be(3);
@@ -124,17 +127,18 @@ public sealed class WindowsSharedFrameTests
     }
 
     [Fact]
-    public void TheOwnedCopyIsReusedUntilTheSizeOrFormatChanges()
+    public void APictureIsReusedUntilTheSizeOrFormatChanges()
     {
         using TestLayer t = Fake();
         using WindowsSharedFrame frame = NewFrame();
         Copy(frame, 64, 48);
-        FakeGpuTexture first = _gpu.Of<FakeGpuTexture>(frame.Texture);
+        WindowsPicture first = frame.Picture(0)!;
         Copy(frame, 64, 48);
-        frame.Texture.Should().BeSameAs(first.State);
-        _device.Created.Should().ContainSingle();
-        first.Layout.Should().Be(new GpuTextureLayout(64, 48, GpuFormat.Bgra8, 1, 1, 1));
-        _device.CreatedUses.Single().Should().Be(GpuTextureUse.ShaderResource | GpuTextureUse.RenderTarget);
+        frame.Picture(0).Should().BeSameAs(first);
+        FakeGpuTexture firstImport = _device.Created.Single();
+        firstImport.State.Should().BeSameAs(first.Import);
+        firstImport.Layout.Should().Be(new GpuTextureLayout(64, 48, GpuFormat.Bgra8, 1, 1, 1));
+        _device.CreatedUses.Single().Should().Be(GpuTextureUse.ShaderResource | GpuTextureUse.RenderTarget | GpuTextureUse.Shared);
 
         _device.SharedLayout = new GpuTextureLayout(64, 48, GpuFormat.Rgba8, 1, 1, 1);
         Copy(frame, 64, 48);
@@ -143,21 +147,54 @@ public sealed class WindowsSharedFrameTests
 
         _device.Created.Should().HaveCount(3);
         _device.Created.Take(2).Should().OnlyContain(texture => texture.IsDisposed);
-        frame.Texture.Should().BeSameAs(_device.Created[2].State);
-        _device.Copies.Select(copy => copy.Destination).Should().Equal(first, first, _device.Created[1], _device.Created[2]);
+        _draw.Opened.Should().HaveCount(3, "the draw device opens each picture once");
+        _draw.Opened.Take(2).Should().OnlyContain(texture => texture.IsDisposed);
+        frame.Picture(0)!.Import.Should().BeSameAs(_device.Created[2].State);
+        frame.Picture(0)!.Drawn.Should().BeSameAs(_draw.Opened[2].State);
+        _device.Copies.Select(copy => copy.Destination).Should().Equal(firstImport, firstImport, _device.Created[1], _device.Created[2]);
     }
 
     [Fact]
-    public void NoTextureExistsBeforeTheFirstFrame()
+    public void EachPictureIsOpenedOnTheDrawDeviceThroughAHandleClosedAtOnce()
     {
         using TestLayer t = Fake();
         using WindowsSharedFrame frame = NewFrame();
 
-        ((Func<GpuTextureState>)(() => frame.Texture)).Should().Throw<InvalidOperationException>().WithMessage("No browser GPU frame has arrived.");
+        Copy(frame, 64, 48);
+        frame.Copy(1, new BrowserGpuBuffer(Handle), 64, 48);
+
+        _device.Created.Should().HaveCount(2, "each of the layer's pictures has its own texture");
+        _draw.OpenedHandles.Should().HaveCount(2).And.OnlyHaveUniqueItems();
+        _gpu.ClosedHandles.Should().Equal(_draw.OpenedHandles);
+        frame.Picture(1)!.Drawn.Should().BeSameAs(_draw.Opened[1].State);
+        frame.Picture(2).Should().BeNull();
+    }
+
+    [Theory]
+    [InlineData(-1)]
+    [InlineData(3)]
+    public void APictureOutsideTheLayersIsRefused(int picture)
+    {
+        using TestLayer t = Fake();
+        using WindowsSharedFrame frame = NewFrame();
+
+        Action copy = () => frame.Copy(picture, new BrowserGpuBuffer(Handle), 64, 48);
+
+        copy.Should().Throw<ArgumentOutOfRangeException>();
+        _device.OpenedHandles.Should().BeEmpty();
     }
 
     [Fact]
-    public void DisposeReleasesTheCopyAndTheFenceButNotTheBorrowedDevice()
+    public void NoPictureExistsBeforeTheFirstFrame()
+    {
+        using TestLayer t = Fake();
+        using WindowsSharedFrame frame = NewFrame();
+
+        Enumerable.Range(0, 3).Select(frame.Picture).Should().OnlyContain(picture => picture == null);
+    }
+
+    [Fact]
+    public void DisposeReleasesThePicturesOnBothDevicesAndTheFenceButNotTheBorrowedDevices()
     {
         using TestLayer t = Fake();
         using WindowsSharedFrame frame = NewFrame();
@@ -166,23 +203,25 @@ public sealed class WindowsSharedFrameTests
         frame.Dispose();
 
         _device.Created.Single().IsDisposed.Should().BeTrue();
+        _draw.Opened.Single().IsDisposed.Should().BeTrue();
         _fence.IsDisposed.Should().BeTrue();
         _device.IsDisposed.Should().BeFalse();
+        _draw.IsDisposed.Should().BeFalse();
     }
 
     [Fact]
     public void ACopyTimeoutMustBePositive()
     {
         using TestLayer t = Fake();
-        Action create = () => new WindowsSharedFrame(_device.State, TimeSpan.Zero).Dispose();
+        Action create = () => new WindowsSharedFrame(_device.State, _draw.State, TimeSpan.Zero).Dispose();
 
         create.Should().Throw<ArgumentOutOfRangeException>();
     }
 
-    private static void Copy(WindowsSharedFrame frame, int width, int height) => frame.Copy(new BrowserGpuBuffer(Handle), width, height);
+    private static void Copy(WindowsSharedFrame frame, int width, int height) => frame.Copy(0, new BrowserGpuBuffer(Handle), width, height);
 
     /// <summary>Begins the test's layer with this test's GPU and clock, and an environment whose fail-fast throws.</summary>
     private TestLayer Fake() => _gpu.Use(TestLookup.Begin(Unfaked.Fail)).Use<TimeProvider>(_clock).Use<IEnvironment>(FakeEnvironment.ForHost());
 
-    private WindowsSharedFrame NewFrame() => new(_device.State, Deadline);
+    private WindowsSharedFrame NewFrame() => new(_device.State, _draw.State, Deadline);
 }

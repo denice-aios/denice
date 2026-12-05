@@ -91,10 +91,13 @@ public sealed partial class DesktopGpuTests
         using (IDesktopWindow window = ServiceLookup.Get<IDesktopWindow>())
         {
             window.Open(256, 256, new CallbackFailures(), TimeSpan.FromSeconds(10));
+            window.BeginDrawing();
             WindowsGpuContext context = ((WindowsDesktopWindow)window).Gpu;
 
-            // The recording runs through the shared pipeline on this test's thread. Each captured frame waits for a free
-            // encoder sample; the last slots are held copies, filled at most eight per submission and the rest at finish.
+            // The recording runs through the shared pipeline on this test's thread, the frames thread: each capture is
+            // submitted without waiting and signalled on the window after it, as the core does, and handed to the encoder
+            // once the signal passes it. Each captured frame waits for a free encoder sample; the last slots are held
+            // copies, filled at most eight per submission and the rest at finish.
             RecordingPipeline pipeline = RecordingPipeline.Create();
             IVideoEncoder encoder = ServiceLookup.Get<IVideoEncoder>();
             _ = pipeline.Start(
@@ -114,11 +117,14 @@ public sealed partial class DesktopGpuTests
 
                 WaitUntilReady(encoder, clock);
                 pipeline.RecordFrame(frame);
+                window.SignalFrame(frame);
             }
 
             pipeline.RecordFrame(59);
+            window.SignalFrame(59);
             pipeline.StopIntake();
             pipeline.Finish();
+            window.EndDrawing();
             RecordingAssert.NoError(pipeline.RecordingError);
             Assert.Equal(50, pipeline.AcceptedFrames);
             Assert.Equal(60, pipeline.EncodedFrames);
