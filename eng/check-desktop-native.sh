@@ -8,14 +8,16 @@ fi
 ROOT="$1"
 RID="$2"
 case "$RID" in
-  osx-x64) ARCH='x86_64'; KIND='Mach-O'; CEF='CEF/Chromium Embedded Framework.framework/Chromium Embedded Framework'; SKIA='libSkiaSharp.dylib'; RESOURCE='CEF/Chromium Embedded Framework.framework/Resources' ;;
-  osx-arm64) ARCH='arm64'; KIND='Mach-O'; CEF='CEF/Chromium Embedded Framework.framework/Chromium Embedded Framework'; SKIA='libSkiaSharp.dylib'; RESOURCE='CEF/Chromium Embedded Framework.framework/Resources' ;;
-  win-x64) ARCH='x86-64'; KIND='PE32+'; CEF='CEF/libcef.dll'; SKIA='libSkiaSharp.dll'; RESOURCE='CEF' ;;
-  win-arm64) ARCH='Aarch64'; KIND='PE32+'; CEF='CEF/libcef.dll'; SKIA='libSkiaSharp.dll'; RESOURCE='CEF' ;;
-  linux-x64) ARCH='x86-64'; KIND='ELF 64-bit'; CEF='CEF/libcef.so'; SKIA='libSkiaSharp.so'; RESOURCE='CEF' ;;
-  linux-arm64) ARCH='aarch64'; KIND='ELF 64-bit'; CEF='CEF/libcef.so'; SKIA='libSkiaSharp.so'; RESOURCE='CEF' ;;
+  osx-x64) ARCH='x86_64'; KIND='Mach-O'; SKIA='libSkiaSharp.dylib'; RESOURCE='CEF/Chromium Embedded Framework.framework/Resources' ;;
+  osx-arm64) ARCH='arm64'; KIND='Mach-O'; SKIA='libSkiaSharp.dylib'; RESOURCE='CEF/Chromium Embedded Framework.framework/Resources' ;;
+  win-x64) ARCH='x86-64'; KIND='PE32+'; SKIA='libSkiaSharp.dll'; RESOURCE='CEF' ;;
+  win-arm64) ARCH='Aarch64'; KIND='PE32+'; SKIA='libSkiaSharp.dll'; RESOURCE='CEF' ;;
+  linux-x64) ARCH='x86-64'; KIND='ELF 64-bit'; SKIA='libSkiaSharp.so'; RESOURCE='CEF' ;;
+  linux-arm64) ARCH='aarch64'; KIND='ELF 64-bit'; SKIA='libSkiaSharp.so'; RESOURCE='CEF' ;;
   *) echo "desktop-native: unsupported RID $RID" >&2; exit 2 ;;
 esac
+# The browser library's path is the loader protocol's (the entry preloads it from there): the payload must put it there.
+CEF="$(jq -er --arg os "${RID%%-*}" '.browser.library[$os]' "$(dirname "${BASH_SOURCE[0]}")/loader-protocol.json")"
 require_file() {
   [ -s "$ROOT/$1" ] || { echo "desktop-native: missing or empty $1 for $RID" >&2; exit 1; }
 }

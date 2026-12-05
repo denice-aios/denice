@@ -8,10 +8,11 @@
 #![allow(unsafe_code)]
 
 use denice_core::platform;
-use denice_core::protocol::RUNTIME_ASSEMBLY;
+use denice_core::protocol::{BROWSER_COMMANDS, RUNTIME_ASSEMBLY};
 use std::ffi::OsString;
 use std::fmt;
 use std::path::{Path, PathBuf};
+use std::time::Instant;
 
 /// Why Denice Runtime could not be started.
 #[derive(Debug)]
@@ -64,6 +65,13 @@ impl HostRequest<'_> {
         self.version_dir.join(RUNTIME_ASSEMBLY)
     }
 
+    /// The browser library path, when the command starts the browser (eng/loader-protocol.json, `browser`).
+    #[must_use]
+    pub fn browser_library_path(&self) -> Option<PathBuf> {
+        let command = self.args.first()?.to_str()?;
+        BROWSER_COMMANDS.contains(&command).then(|| self.version_dir.join(platform::browser_library()))
+    }
+
     /// The host resolver library path.
     #[must_use]
     pub fn hostfxr_path(&self) -> PathBuf {
@@ -93,6 +101,10 @@ pub fn run(request: &HostRequest<'_>) -> Result<i32, HostError> {
     let argument_count = i32::try_from(argument_pointers.len())
         .map_err(|_| HostError::InvalidText(OsString::from("too many arguments")))?;
 
+    // Before .NET starts, while this is the only thread: the browser's static initializers install Chromium's allocator
+    // shim, which traps on a free it cannot place if other threads are already allocating (exit 133, run 47490707840).
+    let _browser = preload_browser(request);
+
     // SAFETY: the library is .NET's hostfxr from the version folder; it stays loaded for the whole call.
     let library = unsafe { libloading::Library::new(&hostfxr_path) }
         .map_err(|e| HostError::LoadHostResolver(hostfxr_path.clone(), e.to_string()))?;
@@ -105,6 +117,38 @@ pub fn run(request: &HostRequest<'_>) -> Result<i32, HostError> {
         start(argument_count, argument_pointers.as_ptr(), host_path.as_ptr(), dotnet_root.as_ptr(), app_path.as_ptr())
     };
     Ok(code)
+}
+
+/// Loads the browser library for a command that starts the browser, and writes how long it took as
+/// `browser preload ms=<elapsed>`; .NET's own load later finds this image already loaded. A library that cannot be
+/// loaded is reported on standard error and the start goes on: .NET's load then fails with its own error, as before.
+fn preload_browser(request: &HostRequest<'_>) -> Option<libloading::Library> {
+    let path = request.browser_library_path()?;
+    let started = Instant::now();
+    match load_browser_library(&path) {
+        Ok(library) => {
+            eprintln!("browser preload ms={}", started.elapsed().as_millis());
+            Some(library)
+        }
+        Err(e) => {
+            eprintln!("denice: cannot preload the browser library {}: {e}", path.display());
+            None
+        }
+    }
+}
+
+// Windows: the library's own folder is searched for its dependencies (chrome_elf.dll and the rest of CEF/).
+#[cfg(windows)]
+fn load_browser_library(path: &Path) -> Result<libloading::Library, libloading::Error> {
+    use libloading::os::windows::{LOAD_WITH_ALTERED_SEARCH_PATH, Library};
+    // SAFETY: the library is CEF from the version folder; loading runs its initializers on this, the only, thread.
+    unsafe { Library::load_with_flags(path, LOAD_WITH_ALTERED_SEARCH_PATH) }.map(Into::into)
+}
+
+#[cfg(not(windows))]
+fn load_browser_library(path: &Path) -> Result<libloading::Library, libloading::Error> {
+    // SAFETY: the library is CEF from the version folder; loading runs its initializers on this, the only, thread.
+    unsafe { libloading::Library::new(path) }
 }
 
 #[cfg(windows)]

@@ -167,7 +167,7 @@ internal sealed class Program
 
     private static Command BuildDesktopCommand(long started)
     {
-        var command = new Command("gui", "Open the DENICE desktop.");
+        var command = new Command(LoaderProtocol.BrowserCommand, "Open the DENICE desktop.");
         var record = new Option<string?>("--record") { Description = "Record the complete window to a new MP4 file." };
         var duration = new Option<double?>("--duration") { Description = "Close after this many seconds and finalize recording." };
         var script = new Option<string?>("--diagnostics-script")
