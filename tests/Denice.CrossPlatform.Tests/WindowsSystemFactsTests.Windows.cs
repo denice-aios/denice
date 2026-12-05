@@ -3,6 +3,7 @@
 using System.Buffers.Binary;
 using System.Runtime.InteropServices;
 using Denice.Abstractions.Contracts;
+using Denice.Composition;
 using Denice.CrossPlatform.Windows;
 using Denice.Engine.Diagnostics;
 using Denice.Engine.Machine;
@@ -21,13 +22,12 @@ public sealed class WindowsSystemFactsTests
 {
     private const int RecordLength = 48;
 
-    private readonly ISystemServices _services = SystemServicesBuilder.Real().Build();
-
     [Fact]
     public void TheBrand_FollowsTheTable_AndTheVersion_IsTenZeroBuildAndUpdateRevision()
     {
-        OperatingSystemReading reading = _services.Platform.System.ReadOperatingSystem();
-        OperatingSystemFacts facts = _services.MachineFacts.OperatingSystem;
+        using TestLayer t = TestLookup.Begin(Unfaked.Production);
+        OperatingSystemReading reading = ServiceLookup.Get<IPlatformSystem>().ReadOperatingSystem();
+        OperatingSystemFacts facts = ServiceLookup.Get<IMachineFacts>().OperatingSystem;
 
         reading.Type.Should().Be(OperatingSystemType.Windows);
         facts.Brand.State.Should().Be(MachineFactState.Known, facts.Brand.Reason);
@@ -39,7 +39,8 @@ public sealed class WindowsSystemFactsTests
     [Fact]
     public void TheProcessorReads_GiveTheMachineAndItsCores()
     {
-        ProcessorFacts facts = _services.MachineFacts.Processor;
+        using TestLayer t = TestLookup.Begin(Unfaked.Production);
+        ProcessorFacts facts = ServiceLookup.Get<IMachineFacts>().Processor;
 
         facts.MachineArchitecture.Value.Should().BeOneOf(Architecture.X64, Architecture.Arm64);
         facts.ChipRaw.State.Should().Be(MachineFactState.Known, facts.ChipRaw.Reason);
@@ -63,11 +64,12 @@ public sealed class WindowsSystemFactsTests
     public void AnUnreadableUpdateRevision_ReachesTheOsCardAsUnknownWithTheReason()
     {
         const string Key = @"SOFTWARE\Microsoft\Windows NT\CurrentVersion";
+        using TestLayer t = TestLookup.Begin(Unfaked.Production);
         MachineFact<int> unread = WindowsSystem.RegistryNumber(Key, "DeniceNoSuchValue");
-        OperatingSystemReading reading = _services.Platform.System.ReadOperatingSystem() with { UpdateRevision = unread };
+        OperatingSystemReading reading = ServiceLookup.Get<IPlatformSystem>().ReadOperatingSystem() with { UpdateRevision = unread };
 
         OperatingSystemFacts facts = FactFormulas.OperatingSystem(reading);
-        OsFacts card = MachineCardFacts.Read(facts, _services.MachineFacts.Processor).Os;
+        OsFacts card = MachineCardFacts.Read(facts, ServiceLookup.Get<IMachineFacts>().Processor).Os;
 
         unread.State.Should().Be(MachineFactState.Unknown);
         unread.Reason.Should().Be($"The registry has no {Key}\\DeniceNoSuchValue value.");
