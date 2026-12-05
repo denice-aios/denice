@@ -1,6 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using Denice.Abstractions.Contracts;
+using Denice.Composition;
 using Denice.CrossPlatform.Linux.Posix;
 using Denice.TestHelpers;
 using FluentAssertions;
@@ -49,7 +50,7 @@ public sealed class LinuxSystemTests
     {
         using TestLayer t = TestLookup.Begin(Unfaked.Fail);
         arrange(t.FakeFileSystem());
-        IPlatformSystem system = new LinuxSystem();
-        return system.GetMachineModel();
+        t.Shared<IPlatformSystem>(_ => new LinuxSystem());
+        return ServiceLookup.Get<IPlatformSystem>().GetMachineModel();
     }
 }

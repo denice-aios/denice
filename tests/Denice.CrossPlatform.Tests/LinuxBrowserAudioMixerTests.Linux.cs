@@ -66,9 +66,9 @@ public sealed class LinuxBrowserAudioMixerTests
     public void Start_WhenTheOutputCannotStart_ThrowsAndReleasesIt()
     {
         using TestLayer t = Begin();
-        var failing = new FailingOutput();
+        using var failing = new FailingOutput();
         t.Use<IMixerOutput>(failing);
-        var mixer = new BrowserMixer();
+        using var mixer = new BrowserMixer();
 
         InvalidOperationException error = Assert.Throws<InvalidOperationException>(() => mixer.Start(_clock));
 
@@ -81,7 +81,7 @@ public sealed class LinuxBrowserAudioMixerTests
     public void ANewMixerIsNotStarted_AndItsStartNeedsAClock()
     {
         using TestLayer t = Begin();
-        var unstarted = new BrowserMixer();
+        using var unstarted = new BrowserMixer();
 
         Assert.Throws<ArgumentNullException>(() => unstarted.Start(null!));
         Assert.False(unstarted.IsStarted);

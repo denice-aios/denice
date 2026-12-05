@@ -46,7 +46,7 @@ public sealed class LinuxHelperProcessTests
         using TestLayer t = TestLookup.Begin(Unfaked.Production);
         string installation = ServiceLookup.Get<IDirectoryWriter>().CreateTempSubdirectory("installation-");
         IEnvironment real = ServiceLookup.Get<IEnvironment>();
-        t.Use(FakeEnvironment.Create(real.GetHomeDirectory(), tempDirectory: real.GetTempDirectory(), baseDirectory: installation));
+        t.Use(FakeEnvironment.Create(real.GetHomeDirectory(), baseDirectory: installation));
         IPlatformHelperProcesses helpers = ServiceLookup.Get<IPlatformHelperProcesses>();
         FileNotFoundException missing = Assert.Throws<FileNotFoundException>(() => helpers.Start("denice-speech", []));
         Assert.Equal(Path.Combine(installation, LinuxHelperProcesses.DirectoryName, "denice-speech"), missing.FileName);

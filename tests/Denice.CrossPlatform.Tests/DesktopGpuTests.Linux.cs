@@ -164,17 +164,10 @@ public sealed partial class DesktopGpuTests
         // 29, at most eight per submission while the encoder is ready, so captures are dropped behind them until the held
         // copies catch up.
         RecordingPipeline pipeline = RecordingPipeline.Create();
-        _ = pipeline.Start(
-            () =>
-            {
-                encoder.Start(path, new SKSizeI(256, 256));
-                return encoder;
-            },
-            _ => { },
-            framesPerSecond: 50);
+        _ = pipeline.Start(() => StartedAt256(encoder, path), _ => { }, framesPerSecond: 50);
 
-        // One presented frame at the recording size makes the window's presentation texture, which is the recorded frame;
-        // the pattern is drawn straight into it.
+        // One presented frame at the recording size makes the window's presentation texture, the recorded frame, and the
+        // pattern is drawn straight into it
         FakeEglGraphics.Present(window, 0, new SKSizeI(256, 256));
         LinuxOwnedTexture texture = window.RecordedTexture();
         long started = clock.GetTimestamp();
@@ -254,7 +247,7 @@ public sealed partial class DesktopGpuTests
         t.Use<IMixerOutput>(refusedOutput);
         IPlatformDesktop refused = ServiceLookup.Get<IPlatformDesktop>();
 
-        Assert.Throws<IOException>(() => refused.Run(FixedApplicationSession.Create(new Uri("http://127.0.0.1/")), QuietStartup.Create(ServiceLookup.Get<TimeProvider>()), existing, 1, RunControl.Create(), ServiceLookup.Get<TimeProvider>(), Path.Combine(output, "desktop-recording-refused-cache"), 0, TimeSpan.FromSeconds(10)));
+        Assert.Throws<IOException>(() => refused.Run(FixedApplicationSession.Create(new Uri("http://127.0.0.1/")), QuietStartup.Create(ServiceLookup.Get<TimeProvider>()), existing, 1, new RunControl(), ServiceLookup.Get<TimeProvider>(), Path.Combine(output, "desktop-recording-refused-cache"), 0, TimeSpan.FromSeconds(10)));
 
         Assert.Equal("existing recording", ServiceLookup.Get<IFileReader>().ReadAllText(existing));
         Assert.Equal(0, refusedOutput.Cycles);
@@ -278,7 +271,9 @@ public sealed partial class DesktopGpuTests
     /// <summary>Runs only the selected CEF fixture, on the OS main thread.</summary>
     private static int Main(string[] args)
     {
-        using TestLayer t = TestLookup.Begin(Unfaked.Production);
+        // The child runs one scenario, so its layer is the whole process's: native threads (PulseAudio and ALSA callbacks,
+        // Chromium's audio threads, GStreamer) see what the scenario puts on it.
+        using TestLayer t = TestLookup.BeginForProcess(Unfaked.Production);
         if (args is [TestStability.UnstableTestsListing])
         {
             WriteUnstableTests();
@@ -286,7 +281,7 @@ public sealed partial class DesktopGpuTests
         }
 
         FixtureChildProcess.Begin();
-        Action<string>? scenario = args.Length != 2 ? null : args[0] switch
+        Action<TestLayer, string>? scenario = args.Length != 2 ? null : args[0] switch
         {
             CefImportScenario => AssertCefImport,
             DesktopRecordingScenario => AssertDesktopRecording,
@@ -302,7 +297,7 @@ public sealed partial class DesktopGpuTests
         }
 
         FixtureChildProcess.Stage("start " + args[0]);
-        scenario(args[1]);
+        scenario(t, args[1]);
 
         ServiceLookup.Get<IConsole>().WriteLine("Native fixture completed: " + args[0]);
         return 0;
@@ -323,13 +318,13 @@ public sealed partial class DesktopGpuTests
         }
     }
 
-    private static void AssertCefImport(string output)
+    private static void AssertCefImport(TestLayer t, string output)
     {
         // Real CEF offscreen with shared textures: every accelerated frame goes through the published LinuxSharedFrame
         // import (DMA-BUF to EGLImage to an owned GLES texture), and the imported pixels are read back and checked.
         const string html = "<html><body style='margin:0;background:#000'><button onclick=\"this.style.background='lime'\" style='border:0;background:red;width:150px;height:80px'>Click</button></body></html>";
+
         // No page audio is involved: the browser mixer plays a device-free output and no redirection is installed.
-        using TestLayer t = TestLookup.Begin(Unfaked.Production);
         using var graphics = LinuxGpuContext.Create(OrbScene.Width, OrbScene.Height, new CallbackFailures());
         using var importer = LinuxSharedFrame.Create(graphics);
         var stats = new ImportStats();
@@ -366,10 +361,9 @@ public sealed partial class DesktopGpuTests
     /// one, and the browser's audio sink. CEF shutdown must leave no redirected stream open, which the browser reports as a
     /// mixer failure. No accelerated frame arrives on a host without a GBM device, so the click waits for the loaded page.
     /// </summary>
-    private static void AssertSoftwareBrowserAudio(string output)
+    private static void AssertSoftwareBrowserAudio(TestLayer t, string output)
     {
         // The fixture child measures real time on the real clock.
-        using TestLayer t = TestLookup.Begin(Unfaked.Production);
         TimeProvider clock = ServiceLookup.Get<TimeProvider>();
         using var speakers = new FakeMixerOutput();
         var log = new MixerHarness.SinkLog();
@@ -403,17 +397,16 @@ public sealed partial class DesktopGpuTests
     /// an after-silence ramp and a tail ramp; the decoded AAC track must carry all three, complete, at the page's spacing,
     /// with silence between (<see cref="LossyRampAnalysis"/>).
     /// </summary>
-    private static void AssertDesktopRecording(string output)
+    private static void AssertDesktopRecording(TestLayer t, string output)
     {
         string recording = Path.Combine(output, "linux-desktop-recording.mp4");
-        using TestLayer t = TestLookup.Begin(Unfaked.Production);
         using var speakers = new FakeMixerOutput();
         WindowSizeHost? host = null;
         t.Use<IMixerOutput>(speakers).Wrap<IVideoEncoder>(encoder => host = new WindowSizeHost(encoder));
         IPlatformDesktop desktop = ServiceLookup.Get<IPlatformDesktop>();
         Task<string> ramps = Task.Run(() => StartRampsAsync(ServiceLookup.Get<TimeProvider>()));
         FixtureChildProcess.Stage("recording run");
-        int exit = desktop.Run(FixedApplicationSession.Create(new Uri("data:text/html," + Uri.EscapeDataString(RampPage))), QuietStartup.Create(ServiceLookup.Get<TimeProvider>()), recording, RecordingSeconds, RunControl.Create(), ServiceLookup.Get<TimeProvider>(), Path.Combine(output, "desktop-recording-cache"), RecordingDebugPort, TimeSpan.FromSeconds(10));
+        int exit = desktop.Run(FixedApplicationSession.Create(new Uri("data:text/html," + Uri.EscapeDataString(RampPage))), QuietStartup.Create(ServiceLookup.Get<TimeProvider>()), recording, RecordingSeconds, new RunControl(), ServiceLookup.Get<TimeProvider>(), Path.Combine(output, "desktop-recording-cache"), RecordingDebugPort, TimeSpan.FromSeconds(10));
         ServiceLookup.Get<IConsole>().WriteLine(desktop.LastFrameStatistics);
         ServiceLookup.Get<IConsole>().WriteLine("Recording artifact: " + recording);
         Assert.Equal(0, exit);
@@ -504,6 +497,13 @@ public sealed partial class DesktopGpuTests
         {
             // The report is diagnostic only; the timeout failure and fixture cleanup proceed without it.
         }
+    }
+
+    /// <summary>Starts the registered encoder recording 256 x 256 to the path.</summary>
+    private static IVideoEncoder StartedAt256(IVideoEncoder encoder, string path)
+    {
+        encoder.Start(path, new SKSizeI(256, 256));
+        return encoder;
     }
 
     /// <summary>Puts the fixture's mixer output and browser sinks on the layer and starts the browser mixer the browser needs.</summary>

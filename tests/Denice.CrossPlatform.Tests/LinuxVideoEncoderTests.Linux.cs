@@ -1,6 +1,5 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
-using Denice.Abstractions.Contracts;
 using Denice.CrossPlatform.Linux.Desktop;
 using Denice.CrossPlatform.Linux.Hardware.Recording;
 using Denice.CrossPlatform.Linux.Recording;
@@ -25,20 +24,16 @@ public sealed class LinuxVideoEncoderTests
 {
     private const string Destination = "/recordings/linux.mp4";
     private const ulong FrameDuration = 16_666_666;
-    private readonly PacingClock _clock = new();
     private readonly FakeEglGraphics _egl = new();
     private readonly FakeCudaDriver _driver = new();
     private readonly FakeGstMedia _media = new();
     private readonly List<string> _files = [];
-    private LinuxDesktopWindow? _window;
-    private SafeFileHandle? _file;
-    private LinuxVideoEncoder? _encoder;
 
     [Fact]
     public void StartUpBuildsTheVideoAndAudioGraphAndPlaysItOnTheSharedContext()
     {
         using EncoderLayer layer = Begin();
-        LinuxVideoEncoder encoder = Start();
+        LinuxVideoEncoder encoder = layer.Start();
 
         _media.Calls.Should().ContainInOrder(
             "Add hardware-video-encoder",
@@ -85,7 +80,7 @@ public sealed class LinuxVideoEncoderTests
     public void ACapturedFrameIsCopiedOnceAndPushedAgainForEachHeldSlotAtItsOwnTime()
     {
         using EncoderLayer layer = Begin();
-        LinuxVideoEncoder encoder = Start();
+        LinuxVideoEncoder encoder = layer.Start();
 
         encoder.CaptureAndSubmit(120, 60);
         encoder.SubmitHeld(121, 60);
@@ -107,9 +102,9 @@ public sealed class LinuxVideoEncoderTests
     public void AFrameOfAnotherSizeIsRefused()
     {
         using EncoderLayer layer = Begin();
-        LinuxVideoEncoder encoder = Start();
-        _window!.StartRecording(new SKSizeI(32, 48));
-        FakeEglGraphics.Present(_window, 0);
+        LinuxVideoEncoder encoder = layer.Start();
+        layer.Window.StartRecording(new SKSizeI(32, 48));
+        FakeEglGraphics.Present(layer.Window, 0);
 
         Action capture = () => encoder.CaptureAndSubmit(0, 60);
 
@@ -121,7 +116,7 @@ public sealed class LinuxVideoEncoderTests
     public void ReadinessIsAShortInputQueueAndFewerThanSixRetainedDeviceFrames()
     {
         using EncoderLayer layer = Begin();
-        LinuxVideoEncoder encoder = Start();
+        LinuxVideoEncoder encoder = layer.Start();
         encoder.IsReadyForVideo.Should().BeTrue();
         _media.QueuedVideoBuffers = GstRecordingGraph.MaximumQueuedFrames;
         encoder.IsReadyForVideo.Should().BeFalse();
@@ -144,7 +139,7 @@ public sealed class LinuxVideoEncoderTests
     public void AFrameGstreamerCouldNotTakeIsFreedAndIsARecordingFailure()
     {
         using EncoderLayer layer = Begin();
-        LinuxVideoEncoder encoder = Start();
+        LinuxVideoEncoder encoder = layer.Start();
         _media.FrameBufferFails = true;
 
         Action capture = () => encoder.CaptureAndSubmit(0, 60);
@@ -157,7 +152,7 @@ public sealed class LinuxVideoEncoderTests
     public void ARefusedPushLatchesTheFailureAndKeepsTheFrameGstreamerTook()
     {
         using EncoderLayer layer = Begin();
-        LinuxVideoEncoder encoder = Start();
+        LinuxVideoEncoder encoder = layer.Start();
         _media.FrameFlow = -2;
 
         Action capture = () => encoder.CaptureAndSubmit(0, 60);
@@ -174,7 +169,7 @@ public sealed class LinuxVideoEncoderTests
     public void ABusErrorFailsTheNextCheckAndStaysLatched(string? text, string message)
     {
         using EncoderLayer layer = Begin();
-        LinuxVideoEncoder encoder = Start();
+        LinuxVideoEncoder encoder = layer.Start();
         _media.Post(GstRecordingGraph.ErrorMessage, text);
 
         Action check = encoder.ThrowIfFailed;
@@ -188,7 +183,7 @@ public sealed class LinuxVideoEncoderTests
     public void AnEndOfStreamBeforeFinalizationIsAFailure()
     {
         using EncoderLayer layer = Begin();
-        LinuxVideoEncoder encoder = Start();
+        LinuxVideoEncoder encoder = layer.Start();
         _media.Post(GstRecordingGraph.EndMessage);
 
         Action check = encoder.ThrowIfFailed;
@@ -200,7 +195,7 @@ public sealed class LinuxVideoEncoderTests
     public void ANativeReleaseFailureFailsTheRecording()
     {
         using EncoderLayer layer = Begin();
-        LinuxVideoEncoder encoder = Start();
+        LinuxVideoEncoder encoder = layer.Start();
         encoder.CaptureAndSubmit(0, 60);
         ((LinuxCudaContext.DeviceFrame)_media.Frames[0].Frame).RecordReleaseFailure(new InvalidOperationException("release failed"));
 
@@ -213,7 +208,7 @@ public sealed class LinuxVideoEncoderTests
     public void FinishingEndsTheVideoOnceWaitsForTheMuxerWithoutANativeBoundStopsTheGraphAndFreesTheHeldFrame()
     {
         using EncoderLayer layer = Begin();
-        LinuxVideoEncoder encoder = Start();
+        LinuxVideoEncoder encoder = layer.Start();
         encoder.CaptureAndSubmit(0, 60);
         _media.ReleaseFrames();
         _media.MessagesOnlyWhenWaiting = true;
@@ -230,7 +225,7 @@ public sealed class LinuxVideoEncoderTests
         _media.PopTimeouts.Should().Contain(GstRecordingGraph.Unbounded);
         GstRecordingGraph.Unbounded.Should().Be(ulong.MaxValue, "the recording pipeline's thirty-second timeout bounds the wait");
         _media.Released.Should().Contain(["bus", "pipeline:denice-video-recording", "hardware-video-encoder"]);
-        _file!.IsClosed.Should().BeTrue();
+        layer.File!.IsClosed.Should().BeTrue();
         _driver.Live.Should().BeEmpty();
         Action capture = () => encoder.CaptureAndSubmit(1, 60);
         capture.Should().Throw<RecordingException>().WithMessage("The Linux recording stream has ended.");
@@ -240,7 +235,7 @@ public sealed class LinuxVideoEncoderTests
     public void AMuxerThatStopsWithoutAnEndOfStreamFailsFinalization()
     {
         using EncoderLayer layer = Begin();
-        LinuxVideoEncoder encoder = Start();
+        LinuxVideoEncoder encoder = layer.Start();
         encoder.CaptureAndSubmit(0, 60);
         encoder.EndVideo();
 
@@ -253,7 +248,7 @@ public sealed class LinuxVideoEncoderTests
     public void AnErrorWhileFinishingFailsWithItsText()
     {
         using EncoderLayer layer = Begin();
-        LinuxVideoEncoder encoder = Start();
+        LinuxVideoEncoder encoder = layer.Start();
         encoder.CaptureAndSubmit(0, 60);
         _media.MessagesOnlyWhenWaiting = true;
         _media.Post(GstRecordingGraph.ErrorMessage, "mp4mux: not negotiated");
@@ -268,7 +263,7 @@ public sealed class LinuxVideoEncoderTests
     public void FramesTheEncoderStillHoldsAfterTheMuxerFinishedFailFinalization()
     {
         using EncoderLayer layer = Begin();
-        LinuxVideoEncoder encoder = Start();
+        LinuxVideoEncoder encoder = layer.Start();
         encoder.CaptureAndSubmit(0, 60);
         _media.MessagesOnlyWhenWaiting = true;
         _media.Post(GstRecordingGraph.EndMessage);
@@ -283,14 +278,14 @@ public sealed class LinuxVideoEncoderTests
     public void ACancelledRecordingStopsTheGraphWithoutAnEndOfStream()
     {
         using EncoderLayer layer = Begin();
-        LinuxVideoEncoder encoder = Start();
+        LinuxVideoEncoder encoder = layer.Start();
         _media.Calls.Clear();
 
         encoder.Cancel();
 
         _media.Calls.Should().Contain("SetState 1").And.NotContain(call => call.StartsWith("EndStream", StringComparison.Ordinal));
         _media.Released.Should().Contain("pipeline:denice-video-recording");
-        _file!.IsClosed.Should().BeTrue();
+        layer.File!.IsClosed.Should().BeTrue();
     }
 
     [Fact]
@@ -299,22 +294,23 @@ public sealed class LinuxVideoEncoderTests
         using EncoderLayer layer = Begin();
         _media.FailingLinks.Add("video-parser");
 
-        Action start = () => Start();
+        Action start = () => layer.Start();
 
         start.Should().Throw<NotSupportedException>().WithMessage("The selected hardware elements cannot negotiate the requested recording pipeline.");
         _media.Released.Should().Contain(["bus", "pipeline:denice-video-recording", "hardware-video-encoder"]);
         _driver.ContextsReleased.Should().Be(1);
-        _file!.IsClosed.Should().BeTrue();
+        layer.File!.IsClosed.Should().BeTrue();
     }
 
     [Fact]
     public void AStartUpFailureWhoseCleanupAlsoFailsReportsBothAndRetainsTheGraph()
     {
         using EncoderLayer layer = Begin();
+
         // GetState answers ASYNC: READY never completes, and neither does the cleanup's NULL.
         _media.StateResult = 2;
 
-        Action start = () => Start();
+        Action start = () => layer.Start();
 
         AggregateException failure = start.Should().Throw<AggregateException>().Which;
         failure.Message.Should().StartWith("Linux encoder startup and native cleanup failed; resources remain retained.");
@@ -331,7 +327,7 @@ public sealed class LinuxVideoEncoderTests
         _media.RejectedStates.Add(GstRecordingGraph.PlayingState);
         _media.Post(GstRecordingGraph.ErrorMessage, "nvh264enc0: no free encoder session");
 
-        Action start = () => Start();
+        Action start = () => layer.Start();
 
         start.Should().Throw<InvalidOperationException>().WithMessage("nvh264enc0: no free encoder session");
     }
@@ -342,7 +338,7 @@ public sealed class LinuxVideoEncoderTests
         using EncoderLayer layer = Begin();
         _media.RejectedStates.Add(GstRecordingGraph.PlayingState);
 
-        Action start = () => Start();
+        Action start = () => layer.Start();
 
         start.Should().Throw<InvalidOperationException>().WithMessage("The Linux recording pipeline could not start.");
     }
@@ -352,7 +348,7 @@ public sealed class LinuxVideoEncoderTests
     {
         using EncoderLayer layer = Begin();
         RecordingPipeline pipeline = RecordingPipeline.Create();
-        _ = pipeline.Start(() => Start(), _ => { });
+        _ = pipeline.Start(() => layer.Start(), _ => { });
 
         pipeline.RecordFrame(0);
         pipeline.RecordFrame(3);
@@ -372,43 +368,52 @@ public sealed class LinuxVideoEncoderTests
     }
 
     // The pacing clock, the fake GPU, CUDA and GStreamer, the fake recording file and the real desktop window (64 x 48) on a
-    // layer; disposing it frees what GStreamer still holds, closes the encoder, the file and the window, then ends the layer.
+    // layer over production.
     private EncoderLayer Begin()
     {
-        TestLayer t = _egl.Begin();
-        t.Use<TimeProvider>(_clock).Use<ICudaDriver>(_driver).Use<IGstMedia>(_media);
-        t.Use(FakeEnvironment.Create("/home/denice", baseDirectory: "/opt/denice"));
-        t.Shared<AudioInputMaker>(_ => source => new GstAudioInput(source));
+        TestLayer t = _egl.Begin(Unfaked.Production);
+        var layer = new EncoderLayer(t, _media);
+        t.Use<TimeProvider>(layer.Clock).Use<ICudaDriver>(_driver).Use<IGstMedia>(_media);
         t.Use<RecordingFileMaker>(path =>
         {
             _files.Add(path);
-            _file = new SafeFileHandle(5, ownsHandle: false);
-            return _file;
+            layer.File = new SafeFileHandle(5, ownsHandle: false);
+            return layer.File;
         });
-        _encoder = new LinuxVideoEncoder();
-        t.Use<IVideoEncoder>(_encoder);
-        _window = FakeEglGraphics.OpenWindow(t);
-        return new EncoderLayer(this, t);
+        t.Use<IVideoEncoder>(layer.Encoder);
+        return layer;
     }
 
-    // Starts the encoder at the window's size and presents one frame for it to record.
-    private LinuxVideoEncoder Start()
+    /// <summary>
+    /// One test's encoder on its layer; disposing it frees what GStreamer still holds, closes the encoder, the file and the
+    /// window, then ends the layer.
+    /// </summary>
+    private sealed class EncoderLayer(TestLayer layer, FakeGstMedia media) : IDisposable
     {
-        _encoder!.Start(Destination, new SKSizeI(64, 48));
-        FakeEglGraphics.Present(_window!, 0);
-        return _encoder;
-    }
+        internal PacingClock Clock { get; } = new();
 
-    private sealed class EncoderLayer(LinuxVideoEncoderTests owner, TestLayer layer) : IDisposable
-    {
+        internal LinuxVideoEncoder Encoder { get; } = new();
+
+        internal LinuxDesktopWindow Window { get; } = FakeEglGraphics.OpenWindow(layer);
+
+        internal SafeFileHandle? File { get; set; }
+
         public void Dispose()
         {
-            owner._media.ReleaseFrames();
-            owner._encoder?.Dispose();
-            owner._file?.Dispose();
-            owner._window?.Dispose();
+            media.ReleaseFrames();
+            Encoder.Dispose();
+            File?.Dispose();
+            Window.Dispose();
             layer.Dispose();
-            owner._clock.Dispose();
+            Clock.Dispose();
+        }
+
+        // Starts the encoder at the window's size and presents one frame for it to record.
+        internal LinuxVideoEncoder Start()
+        {
+            Encoder.Start(Destination, new SKSizeI(64, 48));
+            FakeEglGraphics.Present(Window, 0);
+            return Encoder;
         }
     }
 }

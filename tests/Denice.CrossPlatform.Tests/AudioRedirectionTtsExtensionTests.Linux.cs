@@ -54,7 +54,8 @@ public sealed class AudioRedirectionTtsExtensionTests
     [Trait("Category", "AudioRedirectionTtsExtension")]
     public void ExtensionTtsEngineSpeaksThroughTheMixerOverTheApplicationServerAndReconnectsAfterARestart()
     {
-        using TestLayer t = TestLookup.Begin(Unfaked.Production);
+        // The whole process's layer: PulseAudio and ALSA callbacks and Chromium's audio threads see what the run puts on it.
+        using TestLayer t = TestLookup.BeginForProcess(Unfaked.Production);
         TimeProvider clock = ServiceLookup.Get<TimeProvider>();
         string directory = ServiceLookup.Get<IEnvironment>().GetEnvironmentVariable("DENICE_AUDIO_PROOF_OUT") ?? Path.Combine(ServiceLookup.Get<IEnvironment>().GetBaseDirectory(), "audio-proof");
         bool server = !string.Equals(ServiceLookup.Get<IEnvironment>().GetEnvironmentVariable("DENICE_AUDIO_SERVER"), "none", StringComparison.Ordinal);
@@ -71,7 +72,7 @@ public sealed class AudioRedirectionTtsExtensionTests
         t.Use<ISpeechBridgeObserver>(observer);
         t.Shared<IPageSpeech>(_ => new PageSpeech());
         BrowserMixer audio = ServiceLookup.Get<BrowserMixer>();
-        var application = RestartingApplication.Create(clock);
+        var application = RestartingApplication.Create();
         IPageSpeech speech = ServiceLookup.Get<IPageSpeech>();
         AudioProofDriver.Evidence? evidence = null;
         string? failure = null;
@@ -133,7 +134,7 @@ public sealed class AudioRedirectionTtsExtensionTests
     private static bool ConnectedTo(RecordingSpeechObserver observer, string? origin) =>
         observer.Journal().Any(entry => string.Equals(entry?["body"]?["kind"]?.ToString(), "connected", StringComparison.Ordinal) && string.Equals(entry?["body"]?["details"]?["origin"]?.ToString(), origin, StringComparison.Ordinal));
 
-    private JsonObject Facts(string? output, AudioProofDriver.Evidence? evidence, MixerCore core, StubSpeechEngine engine) => new()
+    private static JsonObject Facts(string? output, AudioProofDriver.Evidence? evidence, MixerCore core, StubSpeechEngine engine) => new()
     {
         ["server"] = ServiceLookup.Get<IEnvironment>().GetEnvironmentVariable("DENICE_AUDIO_SERVER"),
         ["output"] = output,

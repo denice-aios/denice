@@ -75,11 +75,9 @@ public sealed partial class DesktopGpuTests
         Assert.Equal(0, exitCode);
     }
 
-    private static void AssertSpeechRecovery(string output)
+    private static void AssertSpeechRecovery(TestLayer t, string output)
     {
-        using TestLayer t = TestLookup.Begin(Unfaked.Production);
-        using var recovery = new SpeechRecoveryRun(output);
-        recovery.Use(t);
+        using var recovery = new SpeechRecoveryRun(output, t);
         if (PulseServerMissing() is { } missing)
         {
             _ = recovery.Write("precondition: " + missing);
@@ -96,7 +94,7 @@ public sealed partial class DesktopGpuTests
             RecoverySteps steps = recovery.Steps;
             drive = Task.Run(() => DriveSpeechRecoveryAsync(steps));
             recovery.Observed.Stage("speech recovery run");
-            int exit = desktop.Run(recovery.Session, QuietStartup.Create(ServiceLookup.Get<TimeProvider>()), null, SpeechRecoverySeconds, RunControl.Create(), ServiceLookup.Get<TimeProvider>(), Path.Combine(output, "speech-recovery-cache"), SpeechRecoveryDebugPort, TimeSpan.FromSeconds(10));
+            int exit = desktop.Run(recovery.Session, QuietStartup.Create(ServiceLookup.Get<TimeProvider>()), null, SpeechRecoverySeconds, new RunControl(), ServiceLookup.Get<TimeProvider>(), Path.Combine(output, "speech-recovery-cache"), SpeechRecoveryDebugPort, TimeSpan.FromSeconds(10));
             recovery.DesktopStatistics = desktop.LastFrameStatistics;
             ServiceLookup.Get<IConsole>().WriteLine(recovery.DesktopStatistics);
             failure = exit == 0 ? desktop.LastAudioError : "the desktop run exited " + exit.ToString(CultureInfo.InvariantCulture);
@@ -388,7 +386,7 @@ public sealed partial class DesktopGpuTests
 
     /// <summary>
     /// One recovery run's parts: the recorded mixer output, the stub engine and the bridge's observer, which it puts on the
-    /// run's layer with the production page speech, the real supervisor over real server attempts, and what the steps
+    /// run's layer with the production page speech, the registered supervisor over real server attempts, and what the steps
     /// observed; it writes the evidence file exactly once.
     /// </summary>
     private sealed class SpeechRecoveryRun : IDisposable
@@ -397,13 +395,24 @@ public sealed partial class DesktopGpuTests
         private readonly FakeMixerOutput _speakers = new(record: true);
         private int _written;
 
-        internal SpeechRecoveryRun(string output)
+        /// <summary>
+        /// Initializes a new instance of the <see cref="SpeechRecoveryRun"/> class: the recorded mixer output, the stub engine,
+        /// the bridge's observer, the production page speech and the real server attempts go on the run's layer, and the
+        /// session is the registered supervisor over them. The run measures real time on the real clock.
+        /// </summary>
+        internal SpeechRecoveryRun(string output, TestLayer t)
         {
             _output = output;
+            TimeProvider clock = ServiceLookup.Get<TimeProvider>();
             BaseDirectory = ServiceLookup.Get<IEnvironment>().GetBaseDirectory();
             Observed = new SpeechRecoveryObservation();
-            Host = RealApplicationHost.Create(ServiceLookup.Get<TimeProvider>(), ObserversAttached.Task);
-            Session = ApplicationSupervisor.Create(Host, ServiceLookup.Get<TimeProvider>(), address => Ready.Writer.TryWrite(new ReadyAddress(address, HostMilliseconds(ServiceLookup.Get<TimeProvider>()))));
+            Host = RealApplicationHost.Create(clock, ObserversAttached.Task);
+            t.Use<IMixerOutput>(_speakers)
+                .Use<ISpeechEngine>(Engine)
+                .Use<ISpeechBridgeObserver>(Observer)
+                .Use<IApplicationHost>(Host)
+                .Shared<IPageSpeech>(_ => new PageSpeech());
+            Session = ServiceLookup.Get<ApplicationSessionMaker>()(address => Ready.Writer.TryWrite(new ReadyAddress(address, HostMilliseconds(clock))), null);
         }
 
         internal string BaseDirectory { get; }
@@ -433,14 +442,6 @@ public sealed partial class DesktopGpuTests
             Engine.Dispose();
             _speakers.Dispose();
         }
-
-        /// <summary>Puts the recorded mixer output, the stub engine, the bridge's observer and the production page speech on the run's layer.</summary>
-        /// <param name="t">The run's layer.</param>
-        internal void Use(TestLayer t) =>
-            t.Use<IMixerOutput>(_speakers)
-                .Use<ISpeechEngine>(Engine)
-                .Use<ISpeechBridgeObserver>(Observer)
-                .Shared<IPageSpeech>(_ => new PageSpeech());
 
         /// <summary>Stops the supervisor and releases every server attempt, each within its bound.</summary>
         /// <returns>Why the release failed, or null.</returns>
@@ -483,8 +484,8 @@ public sealed partial class DesktopGpuTests
                 ["journal"] = Observer.Journal(),
                 ["dispatches"] = new JsonArray([.. Observer.Dispatches.Select(dispatch => dispatch.ToJson())]),
             };
-            _ServiceLookup.Get<IDirectoryWriter>().CreateDirectory(_output);
-            _ServiceLookup.Get<IFileWriter>().WriteAllText(Path.Combine(_output, SpeechRecoveryEvidence), report.ToJsonString(IndentedJson));
+            ServiceLookup.Get<IDirectoryWriter>().CreateDirectory(_output);
+            ServiceLookup.Get<IFileWriter>().WriteAllText(Path.Combine(_output, SpeechRecoveryEvidence), report.ToJsonString(IndentedJson));
             return report;
         }
 
@@ -525,7 +526,7 @@ public sealed partial class DesktopGpuTests
             ["outage"] = "RealApplicationHost.Attempt.StopUnderneathAsync() on the first attempt: its host stops (listener closed, ApplicationStopping fired), and the supervisor's watch replaces it",
             ["bridge"] = "production PageSpeech/SpeechBridge attached through IApplicationSession.Attach, with the test-only stub engine",
             ["extensionDirectory"] = Path.Combine(BaseDirectory, SpeechExtension.DirectoryName),
-            ["pulseServer"] = _ServiceLookup.Get<IEnvironment>().GetEnvironmentVariable("PULSE_SERVER"),
+            ["pulseServer"] = ServiceLookup.Get<IEnvironment>().GetEnvironmentVariable("PULSE_SERVER"),
             ["attemptsStarted"] = Host.Started,
             ["desktopStatistics"] = DesktopStatistics,
             ["engineCancels"] = Engine.Cancels,

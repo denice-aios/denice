@@ -34,18 +34,14 @@ public sealed class AudioRedirectionProofTests
     [Trait("Category", "AudioRedirectionProof")]
     public void ChromiumAudioReachesOnlyTheMixer()
     {
-        using TestLayer t = TestLookup.Begin(Unfaked.Production);
+        // The whole process's layer: PulseAudio and ALSA callbacks and Chromium's audio threads see what the run puts on it.
+        using TestLayer t = TestLookup.BeginForProcess(Unfaked.Production);
 
         // DENICE_AUDIO_PROOF_BASELINE=1 runs the same cases with the normal, unredirected browser (null sinks only), to
         // separate CEF's own behaviour in the container from the redirection's.
         bool baseline = string.Equals(ServiceLookup.Get<IEnvironment>().GetEnvironmentVariable("DENICE_AUDIO_PROOF_BASELINE"), "1", StringComparison.Ordinal);
 
-        // The Linux proof's own registrations (its page speech capture) beside the Linux platform services, the capture's
-        // burst observer, the redirected browser, and no page speech.
-        t.Register(Denice.CrossPlatform.Linux.Proof.Registration.Register);
-        t.Use<ISpeechCaptureObserver>(new BurstObserver(_bursts));
-        UseRedirectedBrowser(t, redirected: !baseline);
-        t.Shared<IPageSpeech>(l => l.Get<NoPageSpeech>());
+        UseProofServices(t, baseline);
         TimeProvider clock = ServiceLookup.Get<TimeProvider>();
         string directory = ServiceLookup.Get<IEnvironment>().GetEnvironmentVariable("DENICE_AUDIO_PROOF_OUT") ?? Path.Combine(ServiceLookup.Get<IEnvironment>().GetBaseDirectory(), "audio-proof");
         bool server = !string.Equals(ServiceLookup.Get<IEnvironment>().GetEnvironmentVariable("DENICE_AUDIO_SERVER"), "none", StringComparison.Ordinal);
@@ -296,6 +292,18 @@ public sealed class AudioRedirectionProofTests
         {
             Assert.True(AudioProofLog.Shared.Counter("redirected ALSA playback opens") > 0, "Chromium's ALSA playback must be redirected.");
         }
+    }
+
+    /// <summary>
+    /// Puts the Linux proof's own registrations (its page speech capture) beside the Linux platform services, the capture's
+    /// burst observer, the redirected (or, for the baseline, unredirected) browser, and no page speech on the run's layer.
+    /// </summary>
+    private void UseProofServices(TestLayer t, bool baseline)
+    {
+        t.Register(Denice.CrossPlatform.Linux.Proof.Registration.Register);
+        t.Use<ISpeechCaptureObserver>(new BurstObserver(_bursts));
+        UseRedirectedBrowser(t, redirected: !baseline);
+        t.Shared<IPageSpeech>(l => l.Get<NoPageSpeech>());
     }
 
     private void Stage(string directory, string text)
