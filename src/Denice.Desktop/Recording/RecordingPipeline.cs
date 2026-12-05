@@ -9,7 +9,8 @@ namespace Denice.Desktop.Recording;
 /// The one recording pipeline every desktop drives, over its OS's <see cref="IVideoEncoder"/>. It holds every recording
 /// rule once: increasing frame times on the run's <see cref="FrameClock"/>; a frame the busy encoder cannot take is
 /// dropped and counted, and its time gap kept; the held frame fills missed slots, at most eight per submission while the
-/// encoder is ready, and the rest within a five-second drain at finish (traced); the audio track's silence, drain and end;
+/// encoder is ready, and the rest by a drain at finish that waits while the encoder keeps taking them and fails once it
+/// has taken none for five seconds (traced); the audio track's silence, drain and end;
 /// finalization on a worker under one thirty-second timeout, with the encoder released only after the worker returns; an
 /// empty recording is cancelled with one <see cref="NoVideoFrames"/> failure; a failure before the first accepted frame is
 /// a recording-start failure and after it the run's recording error, shown in the window title; and every call stays on
@@ -29,8 +30,12 @@ internal sealed partial class RecordingPipeline
     /// <summary>The most drop streaks the drop trace keeps.</summary>
     internal const int MaximumDropTraceLines = 20;
 
-    /// <summary>The longest wait at finish for the encoder to take the remaining held frames.</summary>
-    internal static readonly TimeSpan HeldFrameDrainTimeout = TimeSpan.FromSeconds(5);
+    /// <summary>
+    /// The longest the drain at finish waits while the encoder takes no held frame. An encoder slower than the frame rate
+    /// (software H.264 on the Intel runners) ends a run with a backlog that grows with the run's length, so the drain is
+    /// bounded by the encoder stopping, not by the backlog's size.
+    /// </summary>
+    internal static readonly TimeSpan HeldFrameStallTimeout = TimeSpan.FromSeconds(5);
 
     /// <summary>The interval of the held-frame drain's trace while it waits.</summary>
     internal static readonly TimeSpan DrainTraceInterval = TimeSpan.FromMilliseconds(250);
@@ -81,7 +86,8 @@ internal sealed partial class RecordingPipeline
 
     /// <summary>
     /// Gets the latest held-frame drain's trace, one line per reading: the state at drain start (S0), every 250 ms while the
-    /// drain waits on the encoder, and when it drained or at the five-second timeout (S1). Each line is a read-only snapshot;
+    /// drain waits on the encoder, and when it drained or when the encoder had taken no held frame for five seconds (S1).
+    /// Each line is a read-only snapshot;
     /// <see langword="null"/> until a finish drains.
     /// </summary>
     internal string? LastDrainTrace { get; private set; }
@@ -391,16 +397,23 @@ internal sealed partial class RecordingPipeline
         long started = ServiceLookup.Get<TimeProvider>().GetTimestamp();
         List<string> trace = [DescribeDrain("S0 drain start", TimeSpan.Zero, encoder)];
         TimeSpan nextTrace = DrainTraceInterval;
+        long encoded = EncodedFrames;
+        TimeSpan progressed = TimeSpan.Zero;
         try
         {
             while (!FillHeldFrames(encoder, _lastRequestedFrame + 1))
             {
                 _audio!.Drain();
                 TimeSpan elapsed = ServiceLookup.Get<TimeProvider>().GetElapsedTime(started);
-                if (elapsed > HeldFrameDrainTimeout)
+                if (EncodedFrames != encoded)
                 {
-                    trace.Add(DescribeDrain("S1 drain timeout", elapsed, encoder));
-                    throw new RecordingException("The video encoder did not drain held frames within five seconds. Drain trace:\n" + string.Join('\n', trace));
+                    encoded = EncodedFrames;
+                    progressed = elapsed;
+                }
+                else if (elapsed - progressed > HeldFrameStallTimeout)
+                {
+                    trace.Add(DescribeDrain("S1 drain stalled", elapsed, encoder));
+                    throw new RecordingException("The video encoder took no held frame for five seconds while the held frames drained. Drain trace:\n" + string.Join('\n', trace));
                 }
 
                 if (elapsed >= nextTrace)
