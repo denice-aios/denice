@@ -74,6 +74,21 @@ public sealed class TestLayer : IDisposable
     }
 
     /// <summary>
+    /// Registers a whole assembly's services on this layer by running its <c>Register</c> method against the layer, so a
+    /// test runs that assembly's own registrations (for example
+    /// <c>t.Register(Denice.CrossPlatform.MacOS.Diagnostics.Registration.Register)</c> from a test the assembly shows its
+    /// internals to).
+    /// </summary>
+    /// <param name="register">The assembly's <c>Register</c> method.</param>
+    /// <returns>This layer, to fake the next service.</returns>
+    public TestLayer Register(Action<Registrar> register)
+    {
+        ArgumentNullException.ThrowIfNull(register);
+        register(layer);
+        return this;
+    }
+
+    /// <summary>
     /// Fakes the file system with a copy-on-write overlay over the real one below: reads fall through to the real disk,
     /// and every write, delete and link stays in memory, so the real disk is never changed.
     /// </summary>

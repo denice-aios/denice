@@ -28,6 +28,20 @@ public static class TestLookup
     }
 
     /// <summary>
+    /// Begins a test layer for the whole test process: what it fakes is seen by every flow of work in no test layer of its
+    /// own, including threads the operating system starts (a native audio or render callback), which a
+    /// <see cref="Begin"/> layer cannot reach. One at a time, so only a process that runs one scenario uses it (a fixture
+    /// child process).
+    /// </summary>
+    /// <param name="unfaked">What a service the test does not fake is: a failure by name, or production's.</param>
+    /// <returns>The test layer; dispose it when the scenario ends.</returns>
+    public static TestLayer BeginForProcess(Unfaked unfaked)
+    {
+        StartProduction();
+        return new TestLayer(ServiceLookup.Process.BeginForProcess(fallsThrough: unfaked == Unfaked.Production));
+    }
+
+    /// <summary>
     /// Starts production for this test process, once, with the app's own top registration method.
     /// </summary>
     internal static void StartProduction() => ServiceLookup.Process.StartForTests(Denice.Runtime.Registration.Register);

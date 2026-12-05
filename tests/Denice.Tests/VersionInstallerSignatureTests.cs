@@ -9,6 +9,7 @@ using System.Security.Cryptography;
 using System.Threading;
 using System.Threading.Tasks;
 using Denice.Abstractions.Contracts;
+using Denice.Composition;
 using Denice.TestHelpers;
 using Denice.Updates;
 using FluentAssertions;
@@ -34,27 +35,21 @@ public sealed class VersionInstallerSignatureTests
 
     private static readonly string NotPinned = string.Join(':', Enumerable.Repeat("00", 32));
 
-    private readonly ISystemServices services = SystemServicesBuilder.Real().Build();
-    private readonly string fixtures;
+    private static string Fixtures => Path.Combine(ServiceLookup.Get<IEnvironment>().GetBaseDirectory(), "Fixtures", "CodeSignature");
 
-    /// <summary>
-    /// Initializes a new instance of the <see cref="VersionInstallerSignatureTests"/> class.
-    /// </summary>
-    public VersionInstallerSignatureTests() =>
-        fixtures = Path.Combine(services.Environment.GetBaseDirectory(), "Fixtures", "CodeSignature");
+    private static bool Authenticode => ServiceLookup.Get<IPlatformFileSystem>().CodeSignatureFormat == CodeSignatureFormat.Authenticode;
 
-    private bool Authenticode => services.Platform.FileSystem.CodeSignatureFormat == CodeSignatureFormat.Authenticode;
+    /// <summary>Gets the rid whose entry the signed release carries.</summary>
+    private static string Rid => Authenticode ? "win-x64" : "osx-arm64";
 
-    /// <summary>The rid whose entry the signed release carries.</summary>
-    private string Rid => Authenticode ? "win-x64" : "osx-arm64";
-
-    private string OtherRid => Authenticode ? "win-arm64" : "osx-x64";
+    private static string OtherRid => Authenticode ? "win-arm64" : "osx-x64";
 
     [Fact]
     public async Task AReleaseSignedByAPinnedCertificate_Installs()
     {
-        string root = services.FileSystem.GetDirectoryWriter().CreateTempSubdirectory("denice-signed-");
-        var installer = new VersionInstaller(services, root, Rid, Trust(MacFixtureSigner, WindowsFixtureSigner));
+        using TestLayer t = TestLookup.Begin(Unfaked.Production);
+        string root = ServiceLookup.Get<IDirectoryWriter>().CreateTempSubdirectory("denice-signed-");
+        var installer = new VersionInstaller(root, Rid, Trust(MacFixtureSigner, WindowsFixtureSigner));
 
         InstallOutcome outcome = await installer.InstallAsync(SignedRelease(), CancellationToken.None);
 
@@ -64,25 +59,27 @@ public sealed class VersionInstallerSignatureTests
     [Fact]
     public async Task TwoDeniceInstallingOneVersionAtOnce_InstallItOnce_AndTheOneThatWaitedFindsItInstalled()
     {
+        using TestLayer t = TestLookup.Begin(Unfaked.Production);
+
         // pkg-db4b63e03ad4: both start while the install lock is held, so they race for it the moment it is released.
-        string root = services.FileSystem.GetDirectoryWriter().CreateTempSubdirectory("denice-race-");
+        string root = ServiceLookup.Get<IDirectoryWriter>().CreateTempSubdirectory("denice-race-");
         string versions = Path.Combine(root, LoaderProtocol.VersionsDirectory);
         string final = Path.Combine(versions, Version);
         byte[] release = SignedRelease();
         ReleaseTrust trust = Trust(MacFixtureSigner, WindowsFixtureSigner);
-        services.FileSystem.GetDirectoryWriter().CreateDirectory(versions);
+        ServiceLookup.Get<IDirectoryWriter>().CreateDirectory(versions);
 
         // The lock polls end at once on a clock that stands still, so the installers' two-minute give-up never passes.
         InstantWaitClock clock = InstantWaitClock.Create();
-        ISystemServices racing = SystemServicesBuilder.Real().With(clock).Build();
+        using TestLayer racing = TestLookup.Begin(Unfaked.Production).Use<TimeProvider>(clock);
         Task<InstallOutcome>[] installs;
-        using (IDisposable? held = services.Platform.FileSystem.TryLockExclusive(Path.Combine(versions, LoaderProtocol.InstallLock)))
+        using (IDisposable? held = ServiceLookup.Get<IPlatformFileSystem>().TryLockExclusive(Path.Combine(versions, LoaderProtocol.InstallLock)))
         {
             held.Should().NotBeNull();
             installs =
             [
-                new VersionInstaller(racing, root, Rid, trust).InstallAsync(release, CancellationToken.None),
-                new VersionInstaller(racing, root, Rid, trust).InstallAsync(release, CancellationToken.None),
+                new VersionInstaller(root, Rid, trust).InstallAsync(release, CancellationToken.None),
+                new VersionInstaller(root, Rid, trust).InstallAsync(release, CancellationToken.None),
             ];
 
             // Each installer has put a lock poll on the clock: both are waiting for the lock.
@@ -90,23 +87,25 @@ public sealed class VersionInstallerSignatureTests
             (await ObservedClock.NextTimerAsync(clock.Waits, bothDone)).Should().NotBeNull();
             (await ObservedClock.NextTimerAsync(clock.Waits, bothDone)).Should().NotBeNull();
             installs.Should().OnlyContain(install => !install.IsCompleted, "both wait while another Denice holds the lock");
-            services.FileSystem.GetDirectoryReader().DirectoryExists(final + LoaderProtocol.PartialSuffix).Should().BeFalse();
+            ServiceLookup.Get<IDirectoryEnumerator>().DirectoryExists(final + LoaderProtocol.PartialSuffix).Should().BeFalse();
         }
 
         InstallOutcome[] outcomes = await Task.WhenAll(installs);
 
         outcomes.Select(outcome => outcome.Result).Should().BeEquivalentTo([InstallResult.Installed, InstallResult.AlreadyInstalled]);
-        services.FileSystem.GetFileReader().Exists(Path.Combine(final, LoaderProtocol.EntryFileName(Version, Rid))).Should().BeTrue();
-        services.FileSystem.GetDirectoryReader().DirectoryExists(final + LoaderProtocol.PartialSuffix).Should().BeFalse();
+        ServiceLookup.Get<IFileReader>().Exists(Path.Combine(final, LoaderProtocol.EntryFileName(Version, Rid))).Should().BeTrue();
+        ServiceLookup.Get<IDirectoryEnumerator>().DirectoryExists(final + LoaderProtocol.PartialSuffix).Should().BeFalse();
     }
 
     [Fact]
     public async Task AnUnsignedFileSharingTheEntrysPrefix_IsNotCodeSignatureChecked()
     {
+        using TestLayer t = TestLookup.Begin(Unfaked.Production);
+
         // The Rust entry's debug file (denice-v<version>-win-x64.pdb) was shipped once and refused as "not signed by
         // Denice": only the entry program itself carries a code signature; the checksums and cosign cover the rest.
-        string root = services.FileSystem.GetDirectoryWriter().CreateTempSubdirectory("denice-debugfile-");
-        var installer = new VersionInstaller(services, root, Rid, Trust(MacFixtureSigner, WindowsFixtureSigner));
+        string root = ServiceLookup.Get<IDirectoryWriter>().CreateTempSubdirectory("denice-debugfile-");
+        var installer = new VersionInstaller(root, Rid, Trust(MacFixtureSigner, WindowsFixtureSigner));
 
         InstallOutcome outcome = await installer.InstallAsync(
             SignedRelease($"denice-v{Version}-{Rid}.pdb", "debug symbols"u8.ToArray()), CancellationToken.None);
@@ -117,13 +116,15 @@ public sealed class VersionInstallerSignatureTests
     [Fact]
     public async Task AReleaseWithoutTheEntryOfItsRid_InstallsNothingWhereTheOsSigns()
     {
+        using TestLayer t = TestLookup.Begin(Unfaked.Production);
+
         // The signed entry is the one named for this install's rid; an entry named for another rid does not stand in.
-        string root = services.FileSystem.GetDirectoryWriter().CreateTempSubdirectory("denice-otherrid-");
-        var installer = new VersionInstaller(services, root, OtherRid, Trust(MacFixtureSigner, WindowsFixtureSigner));
+        string root = ServiceLookup.Get<IDirectoryWriter>().CreateTempSubdirectory("denice-otherrid-");
+        var installer = new VersionInstaller(root, OtherRid, Trust(MacFixtureSigner, WindowsFixtureSigner));
 
         Func<Task> act = () => installer.InstallAsync(SignedRelease(), CancellationToken.None);
 
-        if (services.Platform.FileSystem.CodeSignatureFormat == CodeSignatureFormat.None)
+        if (ServiceLookup.Get<IPlatformFileSystem>().CodeSignatureFormat == CodeSignatureFormat.None)
         {
             await act.Should().NotThrowAsync();
         }
@@ -137,12 +138,13 @@ public sealed class VersionInstallerSignatureTests
     [Fact]
     public async Task AReleaseSignedByAnUnpinnedCertificate_InstallsNothingWhereTheOsSigns()
     {
-        string root = services.FileSystem.GetDirectoryWriter().CreateTempSubdirectory("denice-unpinned-");
-        var installer = new VersionInstaller(services, root, Rid, Trust(NotPinned));
+        using TestLayer t = TestLookup.Begin(Unfaked.Production);
+        string root = ServiceLookup.Get<IDirectoryWriter>().CreateTempSubdirectory("denice-unpinned-");
+        var installer = new VersionInstaller(root, Rid, Trust(NotPinned));
 
         Func<Task> act = () => installer.InstallAsync(SignedRelease(), CancellationToken.None);
 
-        if (services.Platform.FileSystem.CodeSignatureFormat == CodeSignatureFormat.None)
+        if (ServiceLookup.Get<IPlatformFileSystem>().CodeSignatureFormat == CodeSignatureFormat.None)
         {
             // No OS code signature on this platform: the checksum and cosign checks decide alone.
             await act.Should().NotThrowAsync();
@@ -150,7 +152,7 @@ public sealed class VersionInstallerSignatureTests
         else
         {
             (await act.Should().ThrowAsync<InvalidDataException>()).WithMessage("*is not signed by Denice*");
-            services.FileSystem.GetDirectoryReader()
+            ServiceLookup.Get<IDirectoryEnumerator>()
                 .DirectoryExists(Path.Combine(root, LoaderProtocol.VersionsDirectory, Version)).Should().BeFalse();
         }
     }
@@ -163,21 +165,21 @@ public sealed class VersionInstallerSignatureTests
             .Select(pair => $"{Convert.ToHexStringLower(SHA256.HashData(pair.Value))}  {pair.Key}\n"));
 
     /// <summary>The files CI signs, made of the fixture signed by the fixture certificate for this platform's format.</summary>
-    private Dictionary<string, byte[]> SignedFiles()
+    private static Dictionary<string, byte[]> SignedFiles()
     {
-        IFileReader reader = services.FileSystem.GetFileReader();
+        IFileReader reader = ServiceLookup.Get<IFileReader>();
         var files = new Dictionary<string, byte[]>(StringComparer.Ordinal);
         if (Authenticode)
         {
-            byte[] signed = reader.ReadAllBytes(Path.Combine(fixtures, "windows", "signed.dll"));
+            byte[] signed = reader.ReadAllBytes(Path.Combine(Fixtures, "windows", "signed.dll"));
             files["denice.exe"] = signed;
             files[LoaderProtocol.EntryFileName(Version, Rid)] = signed;
             files["Denice.Runtime.dll"] = signed;
         }
         else
         {
-            files[LoaderProtocol.EntryFileName(Version, Rid)] = reader.ReadAllBytes(Path.Combine(fixtures, "macos", "signed-macho"));
-            string app = Path.Combine(fixtures, "macos", "Signed.app");
+            files[LoaderProtocol.EntryFileName(Version, Rid)] = reader.ReadAllBytes(Path.Combine(Fixtures, "macos", "signed-macho"));
+            string app = Path.Combine(Fixtures, "macos", "Signed.app");
             foreach (string relative in FilesUnder(app, string.Empty))
             {
                 files["Denice.app/" + relative] = reader.ReadAllBytes(Path.Combine(app, relative));
@@ -187,9 +189,9 @@ public sealed class VersionInstallerSignatureTests
         return files;
     }
 
-    private IEnumerable<string> FilesUnder(string directory, string prefix)
+    private static IEnumerable<string> FilesUnder(string directory, string prefix)
     {
-        foreach (DirectoryChild child in services.FileSystem.GetDirectoryReader().EnumerateChildren(directory))
+        foreach (DirectoryChild child in ServiceLookup.Get<IDirectoryEnumerator>().EnumerateChildren(directory))
         {
             string relative = prefix + Path.GetFileName(child.FullPath);
             if (child.IsDirectory)
@@ -206,10 +208,10 @@ public sealed class VersionInstallerSignatureTests
         }
     }
 
-    private byte[] SignedRelease() => SignedRelease(null, []);
+    private static byte[] SignedRelease() => SignedRelease(null, []);
 
     /// <summary>The signed release, with one more (unsigned) file in the version folder when a name is given.</summary>
-    private byte[] SignedRelease(string? extraName, byte[] extraContent)
+    private static byte[] SignedRelease(string? extraName, byte[] extraContent)
     {
         Dictionary<string, byte[]> files = SignedFiles();
         if (extraName is not null)

@@ -97,8 +97,7 @@ dotnet_diagnostic.DN0001.severity = warning
 # DN0002: bans tuple return types, surfaced as a warning (promoted to error by TreatWarningsAsErrors).
 dotnet_diagnostic.DN0002.severity = warning
 
-# DN0003-DN0007: the contract-implementation pattern rules, warnings (promoted to error by TreatWarningsAsErrors).
-dotnet_diagnostic.DN0003.severity = warning
+# DN0004-DN0007: the contract-implementation pattern rules, warnings (promoted to error by TreatWarningsAsErrors).
 dotnet_diagnostic.DN0004.severity = warning
 dotnet_diagnostic.DN0005.severity = warning
 dotnet_diagnostic.DN0006.severity = warning

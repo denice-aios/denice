@@ -3,9 +3,9 @@
 namespace Denice.Analyzers.Tests;
 
 /// <summary>
-/// The fixture text the service rules (DN0024, DN0044, DN0045, and DN0003's loosening) and the lookup rules (DN0017,
-/// DN0042) share, spelled once: the lookup's types as the rules recognise them, a service interface with its class, a
-/// Denice class with no interface, and a COM interface. A fixture compiled into an assembly whose name starts with
+/// The fixture text the service rules (DN0024, DN0044 and DN0045) and the lookup rules (DN0017, DN0042) share, spelled
+/// once: the lookup's types as the rules recognise them, a service interface with its class, a Denice class with no
+/// interface, and a COM interface. A fixture compiled into an assembly whose name starts with
 /// <c>Denice</c> makes these Denice types; one compiled into <see cref="LookupAssembly"/> is the real lookup.
 /// </summary>
 internal static class ServiceRuleSources

@@ -6,6 +6,7 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using Denice.Abstractions.Contracts;
+using Denice.Composition;
 using Denice.TestHelpers;
 using Denice.Updates;
 using FluentAssertions;
@@ -25,24 +26,13 @@ public sealed class ReleaseSignatureTests
     private const string GoogleIssuer = "https://accounts.google.com";
     private const string Workflow = "https://github.com/denice-aios/denice/.github/workflows/ci.yml@refs/heads/";
 
-    private readonly byte[] artifact;
-    private readonly string bundle;
-
-    /// <summary>
-    /// Initializes a new instance of the <see cref="ReleaseSignatureTests"/> class from the fixture files.
-    /// </summary>
-    public ReleaseSignatureTests()
-    {
-        ISystemServices services = SystemServicesBuilder.Real().Build();
-        string fixtures = Path.Combine(services.Environment.GetBaseDirectory(), "Fixtures", "Sigstore");
-        IFileReader reader = services.FileSystem.GetFileReader();
-        artifact = reader.ReadAllBytes(Path.Combine(fixtures, "cosign_checksums.txt"));
-        bundle = reader.ReadAllText(Path.Combine(fixtures, "cosign_checksums.txt.sigstore.json"));
-    }
+    private byte[] artifact = null!;
+    private string bundle = null!;
 
     [Fact]
     public async Task AGenuineSignature_WithItsSignerPinned_Verifies()
     {
+        using TestLayer t = Load();
         string? problem = await ReleaseSignature.ProblemAsync(artifact, bundle, CosignIdentity, GoogleIssuer, CancellationToken.None);
 
         problem.Should().BeNull();
@@ -51,6 +41,7 @@ public sealed class ReleaseSignatureTests
     [Fact]
     public async Task AGenuineSignature_ByAnotherSigner_IsNotDenices()
     {
+        using TestLayer t = Load();
         string? problem = await ReleaseSignature.ProblemAsync(artifact, bundle, ReleaseSignature.AnyReleaseWorkflowPattern, CancellationToken.None);
 
         problem.Should().Contain("not a valid signature by Denice's release workflow");
@@ -59,6 +50,7 @@ public sealed class ReleaseSignatureTests
     [Fact]
     public async Task TheRightSigner_WithTheWrongIssuer_IsRefused()
     {
+        using TestLayer t = Load();
         string? problem = await ReleaseSignature.ProblemAsync(
             artifact, bundle, CosignIdentity, ReleaseSignature.GitHubActionsIssuer, CancellationToken.None);
 
@@ -68,6 +60,7 @@ public sealed class ReleaseSignatureTests
     [Fact]
     public async Task OneChangedByte_IsRefused()
     {
+        using TestLayer t = Load();
         byte[] changed = (byte[])artifact.Clone();
         changed[10] ^= 1;
 
@@ -82,6 +75,7 @@ public sealed class ReleaseSignatureTests
     [InlineData("not json")]
     public async Task AnUnreadableBundle_IsRefusedWithoutThrowing(string unreadable)
     {
+        using TestLayer t = Load();
         string? problem = await ReleaseSignature.ProblemAsync(artifact, unreadable, CosignIdentity, GoogleIssuer, CancellationToken.None);
 
         problem.Should().NotBeNull();
@@ -124,4 +118,15 @@ public sealed class ReleaseSignatureTests
 
     private static System.Text.RegularExpressions.Regex Pattern(string pattern) =>
         new(pattern, System.Text.RegularExpressions.RegexOptions.ExplicitCapture, TimeSpan.FromSeconds(1));
+
+    // The test's layer over the real services, with the fixture files read through them.
+    private TestLayer Load()
+    {
+        TestLayer t = TestLookup.Begin(Unfaked.Production);
+        string fixtures = Path.Combine(ServiceLookup.Get<IEnvironment>().GetBaseDirectory(), "Fixtures", "Sigstore");
+        IFileReader reader = ServiceLookup.Get<IFileReader>();
+        artifact = reader.ReadAllBytes(Path.Combine(fixtures, "cosign_checksums.txt"));
+        bundle = reader.ReadAllText(Path.Combine(fixtures, "cosign_checksums.txt.sigstore.json"));
+        return t;
+    }
 }

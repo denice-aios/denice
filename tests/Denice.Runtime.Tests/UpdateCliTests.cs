@@ -36,7 +36,8 @@ public sealed class UpdateCliTests
     public void Progress_IsShownOncePerTenthOfTheFile()
     {
         var recorder = new RecordingConsole(string.Empty);
-        var progress = new ConsoleDownloadProgress(recorder.Console);
+        using TestLayer t = TestLookup.Begin(Unfaked.Fail).Use(recorder.Console);
+        var progress = new ConsoleDownloadProgress();
         const long total = 40L * 1024 * 1024;
 
         for (long received = 0; received <= total; received += 1024 * 1024)
@@ -54,7 +55,8 @@ public sealed class UpdateCliTests
     public void Progress_WithAnUnknownSize_ShowsTheStartOnly()
     {
         var recorder = new RecordingConsole(string.Empty);
-        var progress = new ConsoleDownloadProgress(recorder.Console);
+        using TestLayer t = TestLookup.Begin(Unfaked.Fail).Use(recorder.Console);
+        var progress = new ConsoleDownloadProgress();
 
         progress.Report(new DownloadProgress(10, 0));
         progress.Report(new DownloadProgress(20, 0));

@@ -116,6 +116,40 @@ public sealed class TestLayerTests
     }
 
     [Fact]
+    public async Task ALayerForTheWholeProcess_ReachesAThreadWithNoFlowOfWork_OneAtATime_AndAFlowsOwnLayerWins()
+    {
+        StartProduction();
+        Layer process = lookup.BeginForProcess(fallsThrough: true);
+        process.Use<IDep>(new Dep("process"));
+        Assert.Throws<InvalidOperationException>(() => lookup.BeginForProcess(fallsThrough: true));
+
+        string? seen = null;
+        var thread = new Thread(() => seen = lookup.Fast<IDep>().Name);
+        thread.UnsafeStart();
+        thread.Join();
+        Assert.Equal("process", seen);
+
+        Layer own = lookup.Begin(fallsThrough: true);
+        own.Use<IDep>(new Dep("own"));
+        Assert.Equal("own", lookup.Fast<IDep>().Name);
+        lookup.End(own);
+        Assert.Equal("process", await Task.Run(() => lookup.Fast<IDep>().Name));
+
+        lookup.End(process);
+        Assert.Equal("real", lookup.Fast<IDep>().Name);
+        Layer again = lookup.BeginForProcess(fallsThrough: false);
+        lookup.End(again);
+    }
+
+    [Fact]
+    public void ALayerForTheWholeProcess_CannotBeginInAProcessTheAppStarted_OrFallThroughBeforeProduction()
+    {
+        Assert.Throws<InvalidOperationException>(() => lookup.BeginForProcess(fallsThrough: true));
+        _ = lookup.Start(r => r.Shared<IDep>(_ => new Dep("app")));
+        Assert.Throws<InvalidOperationException>(() => lookup.BeginForProcess(fallsThrough: false));
+    }
+
+    [Fact]
     public void Production_AnswersTheRealService_WhateverTestLayerIsCurrent()
     {
         Assert.Throws<InvalidOperationException>(() => lookup.Production<IDep>());
