@@ -178,7 +178,7 @@ fi
   echo "exit: $exit_code"
   [ -z "$killed" ] || echo "killed: $killed"
   echo "recording: diagnostics-$OS.mp4, $size bytes"
-  awk '/^(startup event=|diagnostics (run|step) )/' "$LOG"
+  awk '/^(startup event=|browser load ms=|diagnostics (run|step) )/' "$LOG"
   awk '/^DENICE (diagnostics|recording|audio|could)/' "$LOG"
   # The run's frame statistics: totals, each second's browser and recorded frames, and the recording's drop trace.
   awk '/^(Renderer: |Recording drop )/' "$LOG"
