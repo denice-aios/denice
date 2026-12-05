@@ -125,6 +125,31 @@ public class GuardedConstructionAnalyzerTests
         }
         """;
 
+    // A fake Denice.Engine holding the container DN0017 guards, with the InternalsVisibleTo grant Engine gives the main
+    // test assembly, so a direct Create() written there COMPILES and the assertion turns on the analyzer. DN0017 still
+    // keys on the ISystemServices return type, so this fixture keeps that shape; the shared fake Engine models the
+    // registration method the other access rules now guard.
+    private const string EngineWithContainerSource = """
+        using System.Runtime.CompilerServices;
+
+        [assembly: InternalsVisibleTo("Denice.Tests")]
+
+        namespace Denice.Abstractions.Contracts
+        {
+            public interface ISystemServices { }
+        }
+
+        namespace Denice.Engine
+        {
+            using Denice.Abstractions.Contracts;
+
+            internal static class SystemServices
+            {
+                internal static ISystemServices Create() => null!;
+            }
+        }
+        """;
+
     // ---- DN0033 wrapper construction ----
 
     // The wrapper stub in namespace Denice.CrossPlatform whose static Create factory returns the OWNED
@@ -407,8 +432,8 @@ public class GuardedConstructionAnalyzerTests
             """;
 
         Diagnostic diagnostic = Assert.Single(
-            await SharedAnalyzerSources.RunAgainstFakeEngineAsync<GuardedConstructionAnalyzer>(
-                source, "Denice.Tests"));
+            await AnalyzerRunner.RunWithReferenceAsync<GuardedConstructionAnalyzer>(
+                source, "Denice.Tests", EngineWithContainerSource, SharedAnalyzerSources.EngineAssemblyName));
 
         Assert.Equal("DN0017", diagnostic.Id);
         Assert.Equal(DiagnosticSeverity.Warning, diagnostic.Severity);
