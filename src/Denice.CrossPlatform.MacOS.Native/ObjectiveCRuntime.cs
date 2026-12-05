@@ -88,6 +88,9 @@ internal sealed unsafe partial class ObjectiveCRuntime : IObjectiveCRuntime
     public nint Send(nint receiver, nint selector, RetainedObject first, nint second) => Message(receiver, Required(selector), first, second);
 
     /// <inheritdoc />
+    public void Send(nint receiver, nint selector, RetainedObject first, ulong value) => UnsignedLongMessage(receiver, Required(selector), first, value);
+
+    /// <inheritdoc />
     public nint Send(nint receiver, nint selector, nint first, nint second, out nint error) =>
         ErrorMessage(receiver, Required(selector), first, second, out error);
 
@@ -349,6 +352,10 @@ internal sealed unsafe partial class ObjectiveCRuntime : IObjectiveCRuntime
     [LibraryImport(Library, EntryPoint = "objc_msgSend")]
     [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
     private static partial nint UnsignedMessage(nint receiver, nint selector, nuint first, nuint second, nuint third, byte flag);
+
+    [LibraryImport(Library, EntryPoint = "objc_msgSend")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    private static partial void UnsignedLongMessage(nint receiver, nint selector, RetainedObject first, ulong value);
 
     [LibraryImport(Library, EntryPoint = "objc_msgSend")]
     [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
