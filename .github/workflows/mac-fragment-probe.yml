@@ -76,7 +76,7 @@ jobs:
           echo "### ${{ matrix.rid }} item 3" >> "$GITHUB_STEP_SUMMARY"
           for fragments in 1 0; do
             out="$RUNNER_TEMP/kill-fragments-$fragments.mp4"
-            rm -f "$out" "$out.started"
+            rm -f "$out" "$out.started" "$out.progress"
             DENICE_PROBE_KILL_PATH="$out" DENICE_PROBE_FRAGMENT_SECONDS="$fragments" \
               dotnet test tests/Denice.CrossPlatform.Tests/Denice.CrossPlatform.Tests.csproj -c Release --no-build \
               --filter "FullyQualifiedName~RecordingSpecTests.KillProbeRecords" > "kill-$fragments-${{ matrix.rid }}.txt" 2>&1 &
@@ -84,7 +84,7 @@ jobs:
             [ -f "$out.started" ] || { echo "fragments=$fragments: recording never started" | tee -a "$GITHUB_STEP_SUMMARY"; continue; }
             sleep 5
             pids=$(pgrep -f "testhost" | tr '\n' ' ')
-            echo "fragments=$fragments: SIGKILL testhost pids $pids" | tee -a "$GITHUB_STEP_SUMMARY"
+            echo "fragments=$fragments: SIGKILL testhost pids $pids; last progress: $(cat "$out.progress" 2>/dev/null || echo none)" | tee -a "$GITHUB_STEP_SUMMARY"
             kill -9 $pids
             wait
             size=$(stat -f %z "$out" 2>/dev/null || echo missing)

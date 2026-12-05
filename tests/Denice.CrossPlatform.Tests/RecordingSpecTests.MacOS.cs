@@ -112,7 +112,9 @@ public sealed class RecordingSpecTests : IDisposable
     [InlineData(1024, 768, 420, 420, false, 0, 300)]
     public void NativeEncoderFinalizesVideoAndCapturedPcm(int width, int height, int totalFrames, int audioFrameLimit, bool audioBeforeVideo, int audioStartFrame, int startupSkipFrames)
     {
-        // Real time: the hardware encoder is paced and measured on the real clock.
+        // Real time: the hardware encoder is paced and measured on the real clock. PROBE ONLY: run alone (the probe's filter),
+        // nothing has started the service lookup yet, so a production layer comes first.
+        using TestLayer production = TestLookup.Begin(Unfaked.Production);
         TimeProvider clock = ServiceLookup.Get<TimeProvider>();
         using TestLayer layer = Begin(clock);
         string path = Path.Combine(_directory, $"encoder-fixture-{width}x{height}-{totalFrames}-{audioBeforeVideo}.mp4");
@@ -276,7 +278,7 @@ public sealed class RecordingSpecTests : IDisposable
         using var encoder = new MacVideoEncoder();
         _ = Encoder(layer, encoder, path)();
         ServiceLookup.Get<IFileWriter>().WriteAllText(path + ".started", "started");
-        new ProbeRun(encoder, clock, 0, video.Pixels).Record(0, 1800);
+        new ProbeRun(encoder, clock, 0, video.Pixels) { ProgressPath = path + ".progress" }.Record(0, 1800);
     }
 
     [Fact]
@@ -403,6 +405,9 @@ public sealed class RecordingSpecTests : IDisposable
 
         internal List<string> Lines { get; } = [];
 
+        /// <summary>Gets the file that gets every thirtieth append's line, if any (the kill probe's progress).</summary>
+        internal string? ProgressPath { get; init; }
+
         private TimeSpan Elapsed => clock.GetElapsedTime(_started);
 
         internal void Record(int pause, int total)
@@ -410,7 +415,9 @@ public sealed class RecordingSpecTests : IDisposable
             for (long slot = 0; slot < total; slot++)
             {
                 bool frame = slot == 0 || slot > pause;
-                while (Elapsed < TimeSpan.FromSeconds((double)slot / Fps) || (frame && !encoder.IsReadyForVideo))
+
+                // A run behind real time still makes every copy due before the slot.
+                while (Elapsed < TimeSpan.FromSeconds((double)slot / Fps) || (frame && !encoder.IsReadyForVideo) || (copyEvery > 0 && _lastVideo >= 0 && _lastVideo + copyEvery < slot))
                 {
                     encoder.ThrowIfFailed();
                     Assert.True(Elapsed < TimeSpan.FromSeconds(((double)slot / Fps) + 30), "No progress within thirty seconds.");
@@ -463,6 +470,10 @@ public sealed class RecordingSpecTests : IDisposable
                 submit();
                 _lastVideo = slot;
                 Lines.Add(line + "; " + encoder.ProbeWriterState);
+                if (ProgressPath is { } progress && Lines.Count % 30 == 0)
+                {
+                    ServiceLookup.Get<IFileWriter>().WriteAllText(progress, line);
+                }
             }
             catch (RecordingException)
             {
