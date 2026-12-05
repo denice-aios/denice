@@ -199,6 +199,13 @@ internal sealed partial class MetalWindow : IMetalWindow
         nint command = runtime.Call(window.Queue, "commandBuffer");
         runtime.Call(command, "presentDrawable:", drawable);
         runtime.Call(command, "commit");
+        if (window.LastPresent != 0)
+        {
+            runtime.Release(window.LastPresent);
+        }
+
+        window.LastPresent = runtime.Call(command, "retain");
+        window.LastPresentCommitted = CACurrentMediaTime();
         return true;
     }
 
@@ -307,10 +314,13 @@ internal sealed partial class MetalWindow : IMetalWindow
         double gpuStart = runtime.SendDouble(probe, runtime.Selector("GPUStartTime"));
         double gpuEnd = runtime.SendDouble(probe, runtime.Selector("GPUEndTime"));
         double kernelStart = runtime.SendDouble(probe, runtime.Selector("kernelStartTime"));
+        string present = window.LastPresent == 0
+            ? "no present yet"
+            : string.Create(CultureInfo.InvariantCulture, $"latest present committed {(committed - window.LastPresentCommitted) * 1000:F0} ms before the probe, status {runtime.Call(window.LastPresent, "status")}, GPU start +{(runtime.SendDouble(window.LastPresent, runtime.Selector("GPUStartTime")) - window.LastPresentCommitted) * 1000:F0}, GPU end +{(runtime.SendDouble(window.LastPresent, runtime.Selector("GPUEndTime")) - window.LastPresentCommitted) * 1000:F0} ms after its commit");
         window.Context.Flush(true, false);
         long submitted = clock.GetTimestamp();
         window.Context.Submit(true);
         long waited = clock.GetTimestamp();
-        LastCopyTiming = string.Create(CultureInfo.InvariantCulture, $"texture and draw {clock.GetElapsedTime(started, freshStart).TotalMilliseconds:F0} ms, fresh-queue empty probe {clock.GetElapsedTime(freshStart, freshProbed).TotalMilliseconds:F0} ms, own-queue empty probe {clock.GetElapsedTime(drawn, probed).TotalMilliseconds:F0} ms (kernel +{(kernelStart - committed) * 1000:F0}, GPU start +{(gpuStart - committed) * 1000:F0}, GPU end +{(gpuEnd - committed) * 1000:F0} ms), submit {clock.GetElapsedTime(probed, submitted).TotalMilliseconds:F0} ms, GPU wait {clock.GetElapsedTime(submitted, waited).TotalMilliseconds:F0} ms");
+        LastCopyTiming = string.Create(CultureInfo.InvariantCulture, $"texture and draw {clock.GetElapsedTime(started, freshStart).TotalMilliseconds:F0} ms, fresh-queue empty probe {clock.GetElapsedTime(freshStart, freshProbed).TotalMilliseconds:F0} ms, own-queue empty probe {clock.GetElapsedTime(drawn, probed).TotalMilliseconds:F0} ms (kernel +{(kernelStart - committed) * 1000:F0}, GPU start +{(gpuStart - committed) * 1000:F0}, GPU end +{(gpuEnd - committed) * 1000:F0} ms), submit {clock.GetElapsedTime(probed, submitted).TotalMilliseconds:F0} ms, GPU wait {clock.GetElapsedTime(submitted, waited).TotalMilliseconds:F0} ms; {present}");
     }
 }

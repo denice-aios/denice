@@ -47,4 +47,10 @@ internal sealed class MetalWindowState
 
     /// <summary>Gets or sets a value indicating whether the window has been closed.</summary>
     internal bool IsClosed { get; set; }
+
+    /// <summary>Gets or sets the latest present's command buffer, retained, for the stall trace (diagnostic).</summary>
+    internal nint LastPresent { get; set; }
+
+    /// <summary>Gets or sets when the latest present's command buffer was committed, in media time (diagnostic).</summary>
+    internal double LastPresentCommitted { get; set; }
 }
