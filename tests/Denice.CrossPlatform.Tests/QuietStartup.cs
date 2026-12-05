@@ -8,8 +8,11 @@ namespace Denice.CrossPlatform.Tests;
 /// <summary>The start's timeline for a desktop fixture that does not report its start: the real timeline, writing nowhere.</summary>
 internal static class QuietStartup
 {
-    /// <summary>Creates a timeline counted from now on <paramref name="clock"/> whose lines are discarded.</summary>
+    /// <summary>
+    /// Creates a timeline counted from now on <paramref name="clock"/> whose lines are discarded. The timeline reads the
+    /// time from the lookup's clock as it records, so the test's layer uses the same <paramref name="clock"/>.
+    /// </summary>
     /// <param name="clock">The fixture's clock.</param>
     /// <returns>The timeline.</returns>
-    internal static IStartupTimeline Create(TimeProvider clock) => StartupTimeline.Create(clock, clock.GetTimestamp(), _ => { });
+    internal static IStartupTimeline Create(TimeProvider clock) => new StartupTimeline(clock.GetTimestamp(), _ => { }, () => { });
 }

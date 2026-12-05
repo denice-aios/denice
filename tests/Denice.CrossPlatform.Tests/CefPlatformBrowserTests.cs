@@ -24,35 +24,26 @@ public sealed class CefPlatformBrowserTests : IDisposable
     private readonly SinkLog _audioLog = new();
     private readonly PopupLog _frames = new();
     private readonly FakeMixerOutput _output = new();
-    private readonly BrowserMixer _mixer;
+    private readonly MixerCore _core = new();
+    private readonly BrowserMixer _mixer = new();
     private readonly FakeAudioRedirection _redirection;
 
-    public CefPlatformBrowserTests()
-    {
-        _mixer = BrowserMixer.Create((_, _) => _output);
-        _redirection = new FakeAudioRedirection(_runtime.Events);
-    }
+    public CefPlatformBrowserTests() => _redirection = new FakeAudioRedirection(_runtime.Events);
 
-    private IPlatformBrowserAudioSink Audio => LoggingSink.Create(_audioLog);
-
-    public void Dispose()
-    {
-        _mixer.Dispose();
-        _output.Dispose();
-    }
+    public void Dispose() => _output.Dispose();
 
     [Fact]
     public void Start_LoadsCefThenRedirectsAudioThenInitializesThenCreatesTheBrowser()
     {
+        using TestLayer layer = Begin();
         _mixer.Start(_clock);
-        IPlatformBrowser browser = CefPlatformBrowser.Create(_runtime, RedirectedBrowserAudio.Create(_mixer, _redirection));
+        IPlatformBrowser browser = new CefPlatformBrowser();
 
-        browser.Start(Page, 640, 360, _frames, Audio, "/cache", 9222);
+        browser.Start(Page, 640, 360, "/cache", 9222);
 
         Assert.Equal(["load", "redirect audio", "initialize /cache 9222", "create " + Page.AbsoluteUri], _runtime.Events);
-        Assert.Same(_mixer.Core, _redirection.Core);
+        Assert.Same(_core, _redirection.Core);
         Assert.Same(_clock, _redirection.Clock);
-        Assert.Same(_frames, _runtime.Frames);
         Assert.False(browser.IsClosed);
         Assert.False(browser.IsReady);
         Assert.Null(browser.LastLoadError);
@@ -64,21 +55,12 @@ public sealed class CefPlatformBrowserTests : IDisposable
     }
 
     [Fact]
-    public void Start_WithoutRedirectedAudio_KeepsChromiumsOwnOutput()
-    {
-        IPlatformBrowser browser = CefPlatformBrowser.Create(_runtime, null);
-
-        browser.Start(Page, 10, 10, _frames, Audio, "/cache", 0);
-
-        Assert.Equal(["load", "initialize /cache 0", "create " + Page.AbsoluteUri], _runtime.Events);
-    }
-
-    [Fact]
     public void Start_BeforeTheMixerStarted_ThrowsBeforeCefInitializes()
     {
-        IPlatformBrowser browser = CefPlatformBrowser.Create(_runtime, RedirectedBrowserAudio.Create(_mixer, _redirection));
+        using TestLayer layer = Begin();
+        IPlatformBrowser browser = new CefPlatformBrowser();
 
-        InvalidOperationException error = Assert.Throws<InvalidOperationException>(() => browser.Start(Page, 10, 10, _frames, Audio, "/cache", 0));
+        InvalidOperationException error = Assert.Throws<InvalidOperationException>(() => browser.Start(Page, 10, 10, "/cache", 0));
 
         Assert.Contains("must start before the browser", error.Message, StringComparison.Ordinal);
         Assert.Equal(["load"], _runtime.Events);
@@ -90,20 +72,24 @@ public sealed class CefPlatformBrowserTests : IDisposable
     [Fact]
     public void Start_Twice_Throws()
     {
-        IPlatformBrowser browser = CefPlatformBrowser.Create(_runtime, null);
-        browser.Start(Page, 10, 10, _frames, Audio, "/cache", 0);
+        using TestLayer layer = Begin();
+        _mixer.Start(_clock);
+        IPlatformBrowser browser = new CefPlatformBrowser();
+        browser.Start(Page, 10, 10, "/cache", 0);
 
-        Assert.Throws<InvalidOperationException>(() => browser.Start(Page, 10, 10, _frames, Audio, "/cache", 0));
+        Assert.Throws<InvalidOperationException>(() => browser.Start(Page, 10, 10, "/cache", 0));
     }
 
     [Fact]
     public void Start_WhenCreationFailsAfterTheBrowserExists_RequestsCloseAndRethrows()
     {
+        using TestLayer layer = Begin();
+        _mixer.Start(_clock);
         var failure = new InvalidOperationException("created then failed");
         _runtime.CreateFailure = failure;
-        IPlatformBrowser browser = CefPlatformBrowser.Create(_runtime, null);
+        IPlatformBrowser browser = new CefPlatformBrowser();
 
-        Assert.Same(failure, Assert.Throws<InvalidOperationException>(() => browser.Start(Page, 10, 10, _frames, Audio, "/cache", 0)));
+        Assert.Same(failure, Assert.Throws<InvalidOperationException>(() => browser.Start(Page, 10, 10, "/cache", 0)));
 
         Assert.Equal("close", _runtime.Events[^1]);
         Assert.True(_runtime.State!.Closing);
@@ -113,11 +99,13 @@ public sealed class CefPlatformBrowserTests : IDisposable
     [Fact]
     public void Start_WhenNoBrowserWasCreated_ShutsCefDownAndRethrows()
     {
+        using TestLayer layer = Begin();
+        _mixer.Start(_clock);
         _runtime.CreateFailure = new InvalidOperationException("CEF did not create the native application browser.");
         _runtime.CreatesBeforeFailing = false;
-        IPlatformBrowser browser = CefPlatformBrowser.Create(_runtime, null);
+        IPlatformBrowser browser = new CefPlatformBrowser();
 
-        Assert.Throws<InvalidOperationException>(() => browser.Start(Page, 10, 10, _frames, Audio, "/cache", 0));
+        Assert.Throws<InvalidOperationException>(() => browser.Start(Page, 10, 10, "/cache", 0));
 
         Assert.Equal("shutdown", _runtime.Events[^1]);
         Assert.True(browser.IsClosed);
@@ -126,9 +114,11 @@ public sealed class CefPlatformBrowserTests : IDisposable
     [Fact]
     public void BeginFrame_AsksTheLiveBrowserForAFrame_ButNotBeforeItExistsOrWhileItCloses()
     {
-        IPlatformBrowser browser = CefPlatformBrowser.Create(_runtime, null);
+        using TestLayer layer = Begin();
+        _mixer.Start(_clock);
+        IPlatformBrowser browser = new CefPlatformBrowser();
         browser.BeginFrame();
-        browser.Start(Page, 640, 360, _frames, Audio, "/cache", 9222);
+        browser.Start(Page, 640, 360, "/cache", 9222);
 
         browser.BeginFrame();
         browser.RequestClose();
@@ -141,7 +131,8 @@ public sealed class CefPlatformBrowserTests : IDisposable
     [Fact]
     public void Pump_BeforeStart_DoesNothing()
     {
-        IPlatformBrowser browser = CefPlatformBrowser.Create(_runtime, null);
+        using TestLayer layer = Begin();
+        IPlatformBrowser browser = new CefPlatformBrowser();
 
         browser.Pump();
         browser.Shutdown();
@@ -152,10 +143,11 @@ public sealed class CefPlatformBrowserTests : IDisposable
     [Fact]
     public void Pump_RunsCefThenDrainsTheMixedAudio_AndRethrowsACallbackFailureOnce()
     {
+        using TestLayer layer = Begin();
         _mixer.Start(_clock);
-        IPlatformBrowser browser = CefPlatformBrowser.Create(_runtime, RedirectedBrowserAudio.Create(_mixer, _redirection));
-        browser.Start(Page, 10, 10, _frames, Audio, "/cache", 0);
-        _ = _mixer.Core.Failures.Record(CallbackSites.MixerRender, new AudioDeviceException("device lost"));
+        IPlatformBrowser browser = new CefPlatformBrowser();
+        browser.Start(Page, 10, 10, "/cache", 0);
+        _ = _core.Failures.Record(CallbackSites.MixerRender, new AudioDeviceException("device lost"));
         _runtime.OnMessageLoop = () => _runtime.State!.OnCpuPaint();
 
         InvalidOperationException error = Assert.Throws<InvalidOperationException>(browser.Pump);
@@ -170,8 +162,10 @@ public sealed class CefPlatformBrowserTests : IDisposable
     [Fact]
     public void Navigate_RequestsTheNewDocumentAndResetsReadiness()
     {
-        IPlatformBrowser browser = CefPlatformBrowser.Create(_runtime, null);
-        browser.Start(Page, 10, 10, _frames, Audio, "/cache", 0);
+        using TestLayer layer = Begin();
+        _mixer.Start(_clock);
+        IPlatformBrowser browser = new CefPlatformBrowser();
+        browser.Start(Page, 10, 10, "/cache", 0);
         BrowserState state = _runtime.State!;
         state.OnLoadStart(true);
         state.OnLoadEnd(true, Page.AbsoluteUri, 500);
@@ -191,8 +185,10 @@ public sealed class CefPlatformBrowserTests : IDisposable
     [Fact]
     public void Resize_SetsTheViewportBeforeCefReadsItBack()
     {
-        IPlatformBrowser browser = CefPlatformBrowser.Create(_runtime, null);
-        browser.Start(Page, 10, 10, _frames, Audio, "/cache", 0);
+        using TestLayer layer = Begin();
+        _mixer.Start(_clock);
+        IPlatformBrowser browser = new CefPlatformBrowser();
+        browser.Start(Page, 10, 10, "/cache", 0);
 
         browser.Resize(1280, 720);
 
@@ -203,9 +199,11 @@ public sealed class CefPlatformBrowserTests : IDisposable
     [Fact]
     public void Input_ReachesTheLiveBrowser_AndNothingAfterItClosed()
     {
-        IPlatformBrowser browser = CefPlatformBrowser.Create(_runtime, null);
+        using TestLayer layer = Begin();
+        _mixer.Start(_clock);
+        IPlatformBrowser browser = new CefPlatformBrowser();
         browser.MouseMove(1, 2, false);
-        browser.Start(Page, 10, 10, _frames, Audio, "/cache", 0);
+        browser.Start(Page, 10, 10, "/cache", 0);
 
         browser.MouseMove(3, 4, true);
         browser.MouseClick(5, 6, 2, true, 2);
@@ -213,16 +211,17 @@ public sealed class CefPlatformBrowserTests : IDisposable
         _runtime.State!.OnBeforeClose();
         browser.MouseClick(9, 9, 0, false, 1);
 
-        Assert.Equal(["move 3,4 True", "click 5,6 2 True 2", "wheel 7,8 0,-120"], _runtime.Events.Skip(3));
-        Assert.True(_runtime.View!.Disposed);
+        Assert.Equal(["move 3,4 True", "click 5,6 2 True 2", "wheel 7,8 0,-120"], _runtime.Events.Skip(4));
+        Assert.Same(_runtime.Handle, Assert.Single(_runtime.View.Released));
     }
 
     [Fact]
     public void Shutdown_BeforeTheBrowserClosed_Throws_ThenShutsCefDownAndFinishesTheAudio()
     {
+        using TestLayer layer = Begin();
         _mixer.Start(_clock);
-        IPlatformBrowser browser = CefPlatformBrowser.Create(_runtime, RedirectedBrowserAudio.Create(_mixer, _redirection));
-        browser.Start(Page, 10, 10, _frames, Audio, "/cache", 0);
+        IPlatformBrowser browser = new CefPlatformBrowser();
+        browser.Start(Page, 10, 10, "/cache", 0);
 
         Assert.Throws<InvalidOperationException>(browser.Shutdown);
         browser.RequestClose();
@@ -237,4 +236,19 @@ public sealed class CefPlatformBrowserTests : IDisposable
         Assert.True(_audioLog.Stopped);
         Assert.Empty(_audioLog.Errors);
     }
+
+    /// <summary>
+    /// Begins the test's layer: the browser gets this test's runtime, view, mixer, output, redirection, audio sink and
+    /// clock, and any other service fails.
+    /// </summary>
+    private TestLayer Begin() => TestLookup.Begin(Unfaked.Fail)
+        .Use<TimeProvider>(_clock)
+        .Use<IChromiumRuntime>(_runtime)
+        .Use<IBrowserView>(_runtime.View)
+        .Use(_core)
+        .Use<IMixerOutput>(_output)
+        .Use(_mixer)
+        .Use<IBrowserAudioRedirection>(_redirection)
+        .Use(LoggingSink.Create(_audioLog))
+        .Use<IPlatformBrowserFrameSink>(_frames);
 }

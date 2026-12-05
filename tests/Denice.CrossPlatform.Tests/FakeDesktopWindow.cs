@@ -1,6 +1,8 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System.Runtime.InteropServices;
+using Denice.Composition;
+using Denice.CrossPlatform.Failures;
 using Denice.Desktop.Browser;
 using Denice.Desktop.Frames;
 using SkiaSharp;
@@ -8,8 +10,8 @@ using SkiaSharp;
 namespace Denice.CrossPlatform.Tests;
 
 /// <summary>
-/// A desktop window with no OS and no GPU: CPU raster surfaces stand in for the GPU ones, and every import, presentation,
-/// event pump, iteration scope and title is recorded, so the shared desktop run is tested on every OS.
+/// A desktop window with no OS and no GPU: CPU raster surfaces stand in for the GPU ones, and its open and close, every
+/// import, presentation, event pump, iteration scope and title is recorded, so the shared desktop run is tested on every OS.
 /// </summary>
 internal sealed class FakeDesktopWindow : IDesktopWindow
 {
@@ -21,7 +23,7 @@ internal sealed class FakeDesktopWindow : IDesktopWindow
     internal FakeDesktopWindow(List<string> events) => _events = events;
 
     /// <inheritdoc />
-    public bool IsOpen => OpenWhen?.Invoke() ?? Open;
+    public bool IsOpen => OpenWhen?.Invoke() ?? Shown;
 
     /// <inheritdoc />
     public SKSizeI PixelSize { get; set; } = new(OrbScene.Width, OrbScene.Height);
@@ -35,7 +37,13 @@ internal sealed class FakeDesktopWindow : IDesktopWindow
     /// <inheritdoc />
     public bool ReleaseFailed { get; set; }
 
-    internal bool Open { get; set; } = true;
+    internal bool Shown { get; set; } = true;
+
+    /// <summary>Gets or sets the failure opening the window throws, as a window whose graphics cannot run does.</summary>
+    internal Exception? OpenFailure { get; set; }
+
+    /// <summary>Gets the run's graphics failures the window was opened with.</summary>
+    internal CallbackFailures? Graphics { get; private set; }
 
     internal Func<bool>? OpenWhen { get; set; }
 
@@ -60,13 +68,31 @@ internal sealed class FakeDesktopWindow : IDesktopWindow
 
     internal List<string> Titles { get; } = [];
 
-    internal int Disposals { get; private set; }
+    internal int Closes { get; private set; }
+
+    /// <inheritdoc />
+    public void Open(int width, int height, CallbackFailures graphics, TimeSpan browserGpuCopyTimeout)
+    {
+        _events.Add($"window open {width}x{height}");
+        if (OpenFailure is { } failure)
+        {
+            throw failure;
+        }
+
+        Graphics = graphics;
+    }
+
+    /// <inheritdoc />
+    public void Close()
+    {
+        Closes++;
+        _events.Add("window close");
+    }
 
     /// <inheritdoc />
     public void Dispose()
     {
-        Disposals++;
-        _events.Add("window dispose");
+        // The test owns the fake and the run closes it: nothing more is released.
     }
 
     /// <inheritdoc />
@@ -85,10 +111,10 @@ internal sealed class FakeDesktopWindow : IDesktopWindow
     }
 
     /// <inheritdoc />
-    public void PumpEvents(IPlatformBrowser browser)
+    public void PumpEvents()
     {
         Pumps++;
-        OnPump?.Invoke(browser);
+        OnPump?.Invoke(ServiceLookup.Get<IPlatformBrowser>());
     }
 
     /// <inheritdoc />

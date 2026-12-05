@@ -1,6 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using Denice.Abstractions.Contracts;
+using Denice.Composition;
 using Denice.TestHelpers;
 using FluentAssertions;
 using Xunit;
@@ -18,13 +19,13 @@ public sealed class BaseDirectoryAccessorTests
     [Fact]
     public void GetBaseDirectory_ReturnsANonEmptyPathToADirectoryThatExists()
     {
-        ISystemServices services = SystemServicesBuilder.Real().Build();
+        using TestLayer layer = TestLookup.Begin(Unfaked.Production);
 
-        string baseDirectory = services.Environment.GetBaseDirectory();
+        string baseDirectory = ServiceLookup.Get<IEnvironment>().GetBaseDirectory();
 
         baseDirectory.Should().NotBeNullOrWhiteSpace(
             "GetBaseDirectory() returns the real base directory the application was loaded from");
-        services.FileSystem.GetDirectoryReader().DirectoryExists(baseDirectory).Should().BeTrue(
+        ServiceLookup.Get<IDirectoryEnumerator>().DirectoryExists(baseDirectory).Should().BeTrue(
             "the base directory the assemblies were loaded from is a real directory on disk");
     }
 }

@@ -2,6 +2,7 @@
 
 using System.Collections.Generic;
 using Denice.Abstractions.Contracts;
+using Denice.Composition;
 using Denice.TestHelpers;
 using FluentAssertions;
 using Xunit;
@@ -12,7 +13,7 @@ namespace Denice.CrossPlatform.Tests;
 /// Spec for <see cref="IPlatformFileSystem.CheckCodeSignature"/> against REAL signatures. The fixtures under
 /// <c>Fixtures/CodeSignature</c> were signed with throwaway self-signed, untrusted code-signing certificates the same
 /// way CI signs Denice (<c>codesign --options runtime</c> on macOS, Authenticode SHA-256 on Windows; see
-/// <c>make-fixtures.sh</c> there), so a pinned fixture certificate stands in for Denice's pinned certificate. Every test
+/// <c>make-Fixtures.sh</c> there), so a pinned fixture certificate stands in for Denice's pinned certificate. Every test
 /// runs on every OS through the real per-OS platform and never branches on the OS: it picks the fixture set by the
 /// platform's own <see cref="IPlatformFileSystem.CodeSignatureFormat"/>, and on Linux (no OS code signature) every
 /// check is expected to be <see cref="CodeSignatureStatus.NotApplicable"/>. Fixture copies are made in a temporary
@@ -58,37 +59,33 @@ public sealed class CodeSignatureSpecTests : IDisposable
                 []),
         };
 
-    private readonly ISystemServices services;
-    private readonly string root;
-    private readonly IPlatformFileSystem fileSystem;
-    private readonly SignatureFixtures fixtures;
-    private readonly string fixtureDirectory;
+    private string root = string.Empty;
 
-    public CodeSignatureSpecTests()
-    {
-        services = SystemServicesBuilder.Real().Build();
-        root = services.FileSystem.GetDirectoryWriter().CreateTempSubdirectory("denice-code-signature-");
-        fileSystem = services.Platform.FileSystem;
-        fixtures = FixturesByFormat[fileSystem.CodeSignatureFormat];
-        fixtureDirectory = Path.Combine(
-            services.Environment.GetBaseDirectory(), "Fixtures", "CodeSignature", fixtures.Directory);
-    }
+    // The platform file system under test, the real per-OS one each test's layer falls through to.
+    private static IPlatformFileSystem FileSystem => ServiceLookup.Get<IPlatformFileSystem>();
 
-    private bool HasNoOsSignature => fileSystem.CodeSignatureFormat == CodeSignatureFormat.None;
+    private static SignatureFixtures Fixtures => FixturesByFormat[FileSystem.CodeSignatureFormat];
+
+    private static string FixtureDirectory => Path.Combine(
+        ServiceLookup.Get<IEnvironment>().GetBaseDirectory(), "Fixtures", "CodeSignature", Fixtures.Directory);
+
+    private static bool HasNoOsSignature => FileSystem.CodeSignatureFormat == CodeSignatureFormat.None;
 
     [Fact]
     public void CheckCodeSignature_WhenTheSignerIsPinned_IsValid()
     {
-        CodeSignatureCheck check = fileSystem.CheckCodeSignature(CopyIn(fixtures.Signed), [fixtures.Signer]);
+        using TestLayer layer = Begin();
+        CodeSignatureCheck check = FileSystem.CheckCodeSignature(CopyIn(Fixtures.Signed), [Fixtures.Signer]);
 
         check.Status.Should().Be(Expected(CodeSignatureStatus.Valid), check.Detail);
-        check.SignerSha256.Should().Be(HasNoOsSignature ? null : fixtures.Signer);
+        check.SignerSha256.Should().Be(HasNoOsSignature ? null : Fixtures.Signer);
     }
 
     [Fact]
     public void CheckCodeSignature_WhenTheSignerIsPinnedAmongOthers_IsValid()
     {
-        CodeSignatureCheck check = fileSystem.CheckCodeSignature(CopyIn(fixtures.Signed), [NotPinned, fixtures.Signer]);
+        using TestLayer layer = Begin();
+        CodeSignatureCheck check = FileSystem.CheckCodeSignature(CopyIn(Fixtures.Signed), [NotPinned, Fixtures.Signer]);
 
         check.Status.Should().Be(Expected(CodeSignatureStatus.Valid), check.Detail);
     }
@@ -96,19 +93,21 @@ public sealed class CodeSignatureSpecTests : IDisposable
     [Fact]
     public void CheckCodeSignature_WhenTheSignerIsNotPinned_IsUnpinnedAndNamesTheSigner()
     {
-        CodeSignatureCheck check = fileSystem.CheckCodeSignature(CopyIn(fixtures.Signed), [NotPinned]);
+        using TestLayer layer = Begin();
+        CodeSignatureCheck check = FileSystem.CheckCodeSignature(CopyIn(Fixtures.Signed), [NotPinned]);
 
         check.Status.Should().Be(Expected(CodeSignatureStatus.UnpinnedSigner), check.Detail);
-        check.SignerSha256.Should().Be(HasNoOsSignature ? null : fixtures.Signer);
+        check.SignerSha256.Should().Be(HasNoOsSignature ? null : Fixtures.Signer);
     }
 
     [Fact]
     public async Task CheckCodeSignature_WhenTheSignedFileWasModified_IsInvalid()
     {
-        string copy = CopyIn(fixtures.Signed);
-        await FlipByteAsync(copy, fixtures.TamperOffset);
+        using TestLayer layer = Begin();
+        string copy = CopyIn(Fixtures.Signed);
+        await FlipByteAsync(copy, Fixtures.TamperOffset);
 
-        CodeSignatureCheck check = fileSystem.CheckCodeSignature(copy, [fixtures.Signer]);
+        CodeSignatureCheck check = FileSystem.CheckCodeSignature(copy, [Fixtures.Signer]);
 
         check.Status.Should().Be(Expected(CodeSignatureStatus.Invalid), check.Detail);
     }
@@ -116,7 +115,8 @@ public sealed class CodeSignatureSpecTests : IDisposable
     [Fact]
     public void CheckCodeSignature_WhenTheFileIsUnsigned_IsNotSigned()
     {
-        CodeSignatureCheck check = fileSystem.CheckCodeSignature(CopyIn(fixtures.Unsigned), [fixtures.Signer]);
+        using TestLayer layer = Begin();
+        CodeSignatureCheck check = FileSystem.CheckCodeSignature(CopyIn(Fixtures.Unsigned), [Fixtures.Signer]);
 
         check.Status.Should().Be(Expected(CodeSignatureStatus.NotSigned), check.Detail);
         check.SignerSha256.Should().BeNull();
@@ -125,7 +125,8 @@ public sealed class CodeSignatureSpecTests : IDisposable
     [Fact]
     public void CheckCodeSignature_WhenTheFileIsMissing_IsInvalid()
     {
-        CodeSignatureCheck check = fileSystem.CheckCodeSignature(Path.Combine(root, "missing"), [fixtures.Signer]);
+        using TestLayer layer = Begin();
+        CodeSignatureCheck check = FileSystem.CheckCodeSignature(Path.Combine(root, "missing"), [Fixtures.Signer]);
 
         check.Status.Should().Be(Expected(CodeSignatureStatus.Invalid), check.Detail);
     }
@@ -133,7 +134,8 @@ public sealed class CodeSignatureSpecTests : IDisposable
     [Fact]
     public async Task CheckCodeSignature_FormatSpecificCases_HaveTheirExpectedStatus()
     {
-        foreach (SignatureCase signatureCase in fixtures.ExtraCases)
+        using TestLayer layer = Begin();
+        foreach (SignatureCase signatureCase in Fixtures.ExtraCases)
         {
             string copy = CopyIn(signatureCase.Path);
             if (signatureCase.TamperFile is not null)
@@ -141,7 +143,7 @@ public sealed class CodeSignatureSpecTests : IDisposable
                 await FlipByteAsync(Path.Combine(root, signatureCase.TamperFile), signatureCase.TamperOffset);
             }
 
-            CodeSignatureCheck check = fileSystem.CheckCodeSignature(copy, [fixtures.Signer]);
+            CodeSignatureCheck check = FileSystem.CheckCodeSignature(copy, [Fixtures.Signer]);
 
             check.Status.Should().Be(Expected(signatureCase.Expected), $"{signatureCase.Description}: {check.Detail}");
             DeleteCopy(signatureCase.Path);
@@ -151,7 +153,8 @@ public sealed class CodeSignatureSpecTests : IDisposable
     [Fact]
     public void CheckCodeSignature_WhenAPinIsMalformed_Throws()
     {
-        Action act = () => fileSystem.CheckCodeSignature(CopyIn(fixtures.Signed), [fixtures.Signer, "not-a-fingerprint"]);
+        using TestLayer layer = Begin();
+        Action act = () => FileSystem.CheckCodeSignature(CopyIn(Fixtures.Signed), [Fixtures.Signer, "not-a-fingerprint"]);
 
         act.Should().Throw<ArgumentException>().WithMessage("*not-a-fingerprint*");
     }
@@ -159,16 +162,23 @@ public sealed class CodeSignatureSpecTests : IDisposable
     [Fact]
     public void CheckCodeSignature_WhenThePathIsEmpty_Throws()
     {
-        Action act = () => fileSystem.CheckCodeSignature(string.Empty, [fixtures.Signer]);
+        using TestLayer layer = Begin();
+        Action act = () => FileSystem.CheckCodeSignature(string.Empty, [Fixtures.Signer]);
 
         act.Should().Throw<ArgumentException>();
     }
 
     public void Dispose()
     {
+        if (root.Length == 0)
+        {
+            return;
+        }
+
+        using TestLayer cleanup = TestLookup.Begin(Unfaked.Production);
         try
         {
-            services.FileSystem.GetDirectoryWriter().DeleteDirectory(root, recursive: true);
+            ServiceLookup.Get<IDirectoryWriter>().DeleteDirectory(root, recursive: true);
         }
         catch (DirectoryNotFoundException)
         {
@@ -176,32 +186,40 @@ public sealed class CodeSignatureSpecTests : IDisposable
         }
     }
 
+    // Begins the test's layer over production and makes the test's fresh temporary directory.
+    private TestLayer Begin()
+    {
+        TestLayer layer = TestLookup.Begin(Unfaked.Production);
+        root = ServiceLookup.Get<IDirectoryWriter>().CreateTempSubdirectory("denice-code-signature-");
+        return layer;
+    }
+
     // What a check reports on this platform: the given status where the OS has a code signature, NotApplicable where it
     // has none (Linux).
-    private CodeSignatureStatus Expected(CodeSignatureStatus withAnOsSignature) =>
+    private static CodeSignatureStatus Expected(CodeSignatureStatus withAnOsSignature) =>
         HasNoOsSignature ? CodeSignatureStatus.NotApplicable : withAnOsSignature;
 
     // Copies a fixture file or bundle into the temporary directory and returns the copy's path.
     private string CopyIn(string relative)
     {
-        string source = Path.Combine(fixtureDirectory, relative);
+        string source = Path.Combine(FixtureDirectory, relative);
         string destination = Path.Combine(root, relative);
-        if (services.FileSystem.GetDirectoryReader().DirectoryExists(source))
+        if (ServiceLookup.Get<IDirectoryEnumerator>().DirectoryExists(source))
         {
             CopyTree(source, destination);
         }
         else
         {
-            services.FileSystem.GetFileWriter().Copy(source, destination);
+            ServiceLookup.Get<IFileWriter>().Copy(source, destination);
         }
 
         return destination;
     }
 
-    private void CopyTree(string source, string destination)
+    private static void CopyTree(string source, string destination)
     {
-        services.FileSystem.GetDirectoryWriter().CreateDirectory(destination);
-        foreach (DirectoryChild child in services.FileSystem.GetDirectoryReader().EnumerateChildren(source))
+        ServiceLookup.Get<IDirectoryWriter>().CreateDirectory(destination);
+        foreach (DirectoryChild child in ServiceLookup.Get<IDirectoryEnumerator>().EnumerateChildren(source))
         {
             string target = Path.Combine(destination, Path.GetFileName(child.FullPath));
             if (child.IsDirectory)
@@ -210,7 +228,7 @@ public sealed class CodeSignatureSpecTests : IDisposable
             }
             else
             {
-                services.FileSystem.GetFileWriter().Copy(child.FullPath, target);
+                ServiceLookup.Get<IFileWriter>().Copy(child.FullPath, target);
             }
         }
     }
@@ -218,21 +236,21 @@ public sealed class CodeSignatureSpecTests : IDisposable
     private void DeleteCopy(string relative)
     {
         string copy = Path.Combine(root, relative);
-        if (services.FileSystem.GetDirectoryReader().DirectoryExists(copy))
+        if (ServiceLookup.Get<IDirectoryEnumerator>().DirectoryExists(copy))
         {
-            services.FileSystem.GetDirectoryWriter().DeleteDirectory(copy, recursive: true);
+            ServiceLookup.Get<IDirectoryWriter>().DeleteDirectory(copy, recursive: true);
         }
         else
         {
-            services.FileSystem.GetFileWriter().DeleteFile(copy);
+            ServiceLookup.Get<IFileWriter>().DeleteFile(copy);
         }
     }
 
-    private async Task FlipByteAsync(string path, int offset)
+    private static async Task FlipByteAsync(string path, int offset)
     {
-        byte[] bytes = services.FileSystem.GetFileReader().ReadAllBytes(path);
+        byte[] bytes = ServiceLookup.Get<IFileReader>().ReadAllBytes(path);
         bytes[offset] ^= 0xFF;
-        await services.FileSystem.GetFileWriter().WriteAllBytesAsync(path, bytes, CancellationToken.None).ConfigureAwait(false);
+        await ServiceLookup.Get<IFileWriter>().WriteAllBytesAsync(path, bytes, CancellationToken.None).ConfigureAwait(false);
     }
 
     // One OS's fixture set: the directory under Fixtures/CodeSignature, the signed and unsigned files, a byte offset whose

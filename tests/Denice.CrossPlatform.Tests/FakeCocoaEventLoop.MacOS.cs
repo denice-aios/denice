@@ -21,6 +21,15 @@ internal sealed class FakeCocoaEventLoop : IAppKitApplication
     /// <summary>Gets the number of timely activities begun and not yet ended.</summary>
     internal int TimelyActivities { get; private set; }
 
+    internal int Starts { get; private set; }
+
+    public void Start() => Starts++;
+
+    public void AttachCefProtocol()
+    {
+        // No CEF application protocol without CEF.
+    }
+
     /// <inheritdoc />
     public nint CreatePool()
     {

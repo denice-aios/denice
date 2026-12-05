@@ -1,6 +1,8 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using Denice.Abstractions.Contracts;
+using Denice.Composition;
+using Denice.Desktop;
 using Denice.Desktop.Browser;
 using Denice.TestHelpers;
 using FluentAssertions;
@@ -17,7 +19,11 @@ public sealed class DesktopAudioErrorTests
     [Fact]
     public void Desktop_KeepsTheFirstBrowserAudioFailure_WithoutARecording()
     {
-        IPlatformDesktop desktop = SystemServicesBuilder.Real().Build().Platform.Desktop;
+        // A fresh desktop run on the test's layer, registered as the platform desktop as production registers it: the
+        // production one is process-wide, so the test does not change it.
+        using TestLayer layer = TestLookup.Begin(Unfaked.Fail);
+        _ = layer.Shared(_ => new DesktopRun()).Shared<IPlatformDesktop>(l => l.Get<DesktopRun>());
+        IPlatformDesktop desktop = ServiceLookup.Get<IPlatformDesktop>();
         IPlatformBrowserAudioSink sink = Assert.IsAssignableFrom<IPlatformBrowserAudioSink>(desktop);
         desktop.LastAudioError.Should().BeNull();
 

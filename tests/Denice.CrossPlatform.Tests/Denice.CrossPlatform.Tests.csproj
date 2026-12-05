@@ -180,7 +180,7 @@
   <ItemGroup Condition="!$(DenicePlatformRid.StartsWith('win')) and !('$(DenicePlatformRid)' == '' and $([MSBuild]::IsOSPlatform('Windows')))">
     <Compile Include="../../src/Denice.CrossPlatform.Windows/Browser/WaveFormat.cs" Link="WindowsAudio/Pure/WaveFormat.cs" />
     <Compile Include="../../src/Denice.CrossPlatform.Windows/Browser/PeImportTable.cs" Link="WindowsAudio/Pure/PeImportTable.cs" />
-    <Compile Include="../../src/Denice.CrossPlatform.Windows/Recording/WindowsAudioInput.cs" Link="WindowsAudio/Pure/WindowsAudioInput.cs" />
+    <Compile Include="../../src/Denice.CrossPlatform.Windows/Recording/Pcm16.cs" Link="WindowsAudio/Pure/Pcm16.cs" />
   </ItemGroup>
 
   <!-- The Windows desktop fixtures compile on every Windows leg: the GPU runner runs Category=GpuHardware, the hosted legs
@@ -232,6 +232,7 @@
     <Compile Remove="LinuxCudaContextTests.Linux.cs" />
     <Compile Remove="GstHardwareEncoderTests.Linux.cs" />
     <Compile Remove="LinuxVideoEncoderTests.Linux.cs" />
+    <Compile Remove="ImagePatcherProbe.Linux.cs" />
   </ItemGroup>
 
   <!-- The Linux library's pure pieces (the ELF reader behind the browser-audio redirection, the recorder's audio branch

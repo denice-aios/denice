@@ -1,38 +1,51 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using Denice.Abstractions.Contracts;
-using Denice.CrossPlatform.Failures;
+using Denice.Composition;
 using Denice.Desktop;
 using Denice.Desktop.Audio;
 using Denice.Desktop.Browser;
 using Denice.Desktop.Frames;
 using Denice.Desktop.Recording;
-using SkiaSharp;
+using Denice.TestHelpers;
 
 namespace Denice.CrossPlatform.Tests;
 
 /// <summary>
-/// An OS host with no OS: a scripted browser, a fake window and a fake encoder, and every call the run makes on it written
-/// to one ordered event log shared with the browser and window, so the run's start and stop order is asserted on every OS.
+/// An OS with no OS for the one desktop run: a test layer, begun by the test that makes it, holding a scripted browser, a
+/// fake window, a fake encoder, an inline frame runner, a logged mixer output and page speech, its own mixer, and a fresh
+/// desktop run, so the run under test gets every OS part from the lookup as it does in production. Every call the run makes
+/// on them is written to one ordered event log, so the run's start and stop order is asserted on every OS. Any other
+/// service the run asks for fails by name. Disposing it ends the layer.
 /// </summary>
-internal sealed class FakeDesktopHost : IDesktopHost
+internal sealed class FakeDesktopHost : IDisposable
 {
-    private readonly LoggedSpeech _speech;
+    private readonly TestLayer _layer;
+    private readonly List<HostSound> _heard = [];
 
-    /// <summary>Initializes a new instance of the <see cref="FakeDesktopHost"/> class.</summary>
-    internal FakeDesktopHost()
+    private FakeDesktopHost(TimeProvider clock)
     {
         Script.Events = Events;
+        Encoder.Events = Events;
         Window = new FakeDesktopWindow(Events);
-        Browser = Script.Browser();
-        _speech = new LoggedSpeech(Events);
+        _layer = TestLookup.Begin(Unfaked.Fail)
+            .Use(clock)
+            .Use<IDesktopWindow>(Window)
+            .Use<IVideoEncoder>(Encoder)
+            .Use<IFrameRunner>(new InlineFrameRunner())
+            .Use(Script.Browser())
+            .Use<IPageSpeech>(new LoggedSpeech(Events))
+            .Use<IMixerOutput>(new LoggedOutput(this))
+            .Shared(_ => new MixerCore())
+            .Shared(_ => new BrowserMixer())
+            .Use(Desktop)
+            .Use<IPlatformDesktop>(Desktop)
+            .Use<IPlatformBrowserFrameSink>(Desktop)
+            .Use<IPlatformBrowserAudioSink>(Desktop);
     }
 
-    /// <inheritdoc />
-    public IPlatformBrowser Browser { get; }
-
-    /// <inheritdoc />
-    public IPageSpeech Speech => _speech;
+    /// <summary>Gets the desktop run under test, fresh for this test.</summary>
+    internal DesktopRun Desktop { get; } = new();
 
     internal List<string> Events { get; } = [];
 
@@ -42,56 +55,69 @@ internal sealed class FakeDesktopHost : IDesktopHost
 
     internal FakeVideoEncoder Encoder { get; } = new();
 
-    internal ICallbackFailures? Graphics { get; private set; }
-
-    internal Exception? OpenFailure { get; set; }
-
     internal Exception? AudioFailure { get; set; }
 
-    internal SKSizeI EncoderSize { get; private set; }
-
-    /// <summary>Gets the host sounds the run played, in order.</summary>
-    internal List<HostSound> Sounds { get; } = [];
-
-    /// <inheritdoc />
-    public IDesktopWindow OpenWindow(int width, int height, ICallbackFailures graphics, TimeSpan browserGpuCopyTimeout, TimeProvider clock)
+    /// <summary>
+    /// Gets the host sounds the run played through its mixer, in order: the mixer is rendered until every queued sound has
+    /// been mixed, and the mixed samples are matched to the known sounds.
+    /// </summary>
+    internal IReadOnlyList<HostSound> Sounds
     {
-        Events.Add($"window open {width}x{height}");
-        if (OpenFailure is { } failure)
+        get
         {
-            throw failure;
-        }
-
-        Graphics = graphics;
-        return Window;
-    }
-
-    /// <inheritdoc />
-    public IVideoEncoder CreateEncoder(IDesktopWindow window, string path, SKSizeI size, TimeProvider clock)
-    {
-        Events.Add("encoder " + path);
-        EncoderSize = size;
-        return Encoder;
-    }
-
-    /// <inheritdoc />
-    public void StartAudio(TimeProvider clock)
-    {
-        Events.Add("audio start");
-        if (AudioFailure is { } failure)
-        {
-            throw failure;
+            Drain(ServiceLookup.Get<MixerCore>(), _heard);
+            return _heard;
         }
     }
 
-    /// <inheritdoc />
-    public void ReleaseAudio() => Events.Add("audio release");
+    /// <summary>
+    /// Begins a test's fake host: its layer is current for the rest of the test's flow, which disposes it. Its browser
+    /// closes one pump after a close is requested.
+    /// </summary>
+    /// <param name="clock">The run's clock, which the test keeps and advances.</param>
+    /// <returns>The host.</returns>
+    internal static FakeDesktopHost Begin(TimeProvider clock)
+    {
+        var host = new FakeDesktopHost(clock);
+        host.Script.ClosesAfterPumps = 1;
+        return host;
+    }
 
     /// <inheritdoc />
-    public void PlaySound(HostSound sound)
+    public void Dispose()
     {
-        Sounds.Add(sound);
-        Events.Add("sound " + sound.Frames);
+        _layer.Dispose();
+        Encoder.Release();
+    }
+
+    /// <summary>
+    /// Renders the mixer until no host sound is left to mix, and adds each whole sound its mixed samples are, in order.
+    /// No browser stream is registered, so every mixed sample is a host sound's.
+    /// </summary>
+    private static void Drain(MixerCore mixer, List<HostSound> heard)
+    {
+        HostSound[] known = [HostSound.Inviting, HostSound.InvitingReduced];
+        var left = new float[MixerCore.MaximumCycleFrames];
+        var right = new float[MixerCore.MaximumCycleFrames];
+        var mixed = new List<float>();
+        long before;
+        do
+        {
+            before = mixer.HostSoundFramesMixed;
+            mixer.RenderCycle(left, right, 0);
+            mixed.AddRange(left.AsSpan(0, (int)(mixer.HostSoundFramesMixed - before)));
+        }
+        while (mixer.HostSoundFramesMixed > before);
+
+        int offset = 0;
+        while (offset < mixed.Count)
+        {
+            int start = offset;
+            HostSound sound = known.FirstOrDefault(candidate => candidate.Frames <= mixed.Count - start && candidate.Left.SequenceEqual(mixed.GetRange(start, candidate.Frames).ToArray()))
+                ?? throw new InvalidOperationException($"The mixer played {mixed.Count - start} frames that are not a known host sound.");
+            heard.Add(sound);
+            offset += sound.Frames;
+        }
     }
 
     /// <summary>Records the page speech's start and stop in the event log.</summary>
@@ -102,5 +128,25 @@ internal sealed class FakeDesktopHost : IDesktopHost
         public void Start(IApplicationSession application, TimeProvider clock) => events.Add("speech start");
 
         public void Stop() => events.Add("speech stop");
+    }
+
+    /// <summary>Records the mixer output's start and stop in the event log; a scripted failure fails the start.</summary>
+    private sealed class LoggedOutput(FakeDesktopHost host) : IMixerOutput
+    {
+        public void Start(IMixerRender render, TimeProvider clock)
+        {
+            host.Events.Add("audio start");
+            if (host.AudioFailure is { } failure)
+            {
+                throw failure;
+            }
+        }
+
+        public void Stop() => host.Events.Add("audio release");
+
+        public void Dispose()
+        {
+            // The host owns the fake: the run stops it.
+        }
     }
 }

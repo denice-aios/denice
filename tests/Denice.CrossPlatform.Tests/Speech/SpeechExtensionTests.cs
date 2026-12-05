@@ -5,6 +5,7 @@ using System.Text.Json.Nodes;
 using Denice.Abstractions.Contracts;
 using Denice.CrossPlatform.Linux.Browser;
 using Denice.Desktop.Audio;
+using Denice.Composition;
 using Denice.Engine;
 using Denice.TestHelpers;
 using Microsoft.Extensions.Time.Testing;
@@ -62,27 +63,29 @@ public sealed class SpeechExtensionTests
     }
 
     [Fact]
-    public async Task PageSpeech_Start_AttachesTheBridgeToTheApplicationServerAndStopDetachesItAndReleasesTheEngine()
+    public async Task PageSpeech_Start_AttachesTheBridgeToTheApplicationServerAndStopDetachesIt()
     {
-        ISystemServices services = SystemServicesBuilder.Real().Build();
+        using TestLayer layer = TestLookup.Begin(Unfaked.Production);
         var core = new MixerCore();
         using var engine = new StubSpeechEngine();
-        var speech = new PageSpeech(engine, core, services.FileSystem, services.Random, services.Environment.GetBaseDirectory());
-        IApplicationSession session = ApplicationSupervisor.Create(services.Clock, null);
+        layer.Use(core).Use<ISpeechEngine>(engine);
+        TimeProvider clock = ServiceLookup.Get<TimeProvider>();
+        string baseDirectory = ServiceLookup.Get<IEnvironment>().GetBaseDirectory();
+        var speech = new PageSpeech();
+        IApplicationSession session = ServiceLookup.Get<ApplicationSessionMaker>()(null, null);
         try
         {
             session.Start();
-            Uri page = await RestartingApplicationTests.ReadyAsync(session, services.Clock, null);
-            speech.Start(session, services.Clock);
-            Assert.Equal(Path.Combine(services.Environment.GetBaseDirectory(), SpeechExtension.DirectoryName), speech.ExtensionDirectory);
+            Uri page = await RestartingApplicationTests.ReadyAsync(session, clock, null);
+            speech.Start(session, clock);
+            Assert.Equal(Path.Combine(baseDirectory, SpeechExtension.DirectoryName), speech.ExtensionDirectory);
             using var http = new HttpClient();
             Assert.Matches("^[0-9a-f]{32}$", await http.GetStringAsync(new Uri(page, "/platform/speech/token")));
-            _ = Assert.Throws<InvalidOperationException>(() => speech.Start(session, services.Clock));
+            _ = Assert.Throws<InvalidOperationException>(() => speech.Start(session, clock));
             Assert.Null(core.Failure);
 
             speech.Stop();
             Assert.Null(speech.ExtensionDirectory);
-            Assert.True(engine.Disposed);
             using HttpResponseMessage detached = await http.GetAsync(new Uri(page, "/platform/speech/token"));
             Assert.Equal(System.Net.HttpStatusCode.NotFound, detached.StatusCode);
         }
@@ -96,45 +99,54 @@ public sealed class SpeechExtensionTests
     [Fact]
     public void PageSpeech_WithoutTheBundledExtensionOrVoicesOrWhenSpeechIsAttached_LoadsNoExtensionAndReportsPageSpeechUnavailable()
     {
-        ISystemServices services = SystemServicesBuilder.Real().Build();
         IApplicationSession session = FixedApplicationSession.Create(new Uri("http://127.0.0.1:9/"));
-        string empty = services.FileSystem.GetDirectoryWriter().CreateTempSubdirectory("speech-no-bundle-");
-        var core = new MixerCore();
-        using var engine = new StubSpeechEngine();
-        var speech = new PageSpeech(engine, core, services.FileSystem, services.Random, empty);
-        speech.Start(session, services.Clock);
-        Assert.Null(speech.ExtensionDirectory);
-        Assert.StartsWith("Linux page speech unavailable: the bundled speech extension has no manifest.json", core.Failure, StringComparison.Ordinal);
-        speech.Stop();
+        using (TestLayer layer = TestLookup.Begin(Unfaked.Production))
+        {
+            // The base directory is an empty one, so it has no bundled extension.
+            layer.SimulateFileSystem();
+            string empty = ServiceLookup.Get<IDirectoryWriter>().CreateTempSubdirectory("speech-no-bundle-");
+            var core = new MixerCore();
+            using var engine = new StubSpeechEngine();
+            layer.Use(core).Use<ISpeechEngine>(engine).Use(FakeEnvironment.Create(empty, baseDirectory: empty));
+            var speech = new PageSpeech();
+            speech.Start(session, new FakeTimeProvider());
+            Assert.Null(speech.ExtensionDirectory);
+            Assert.StartsWith("Linux page speech unavailable: the bundled speech extension has no manifest.json", core.Failure, StringComparison.Ordinal);
+            speech.Stop();
+        }
 
-        var silent = new MixerCore();
-        using var none = new Voiceless();
-        var voiceless = new PageSpeech(none, silent, services.FileSystem, services.Random, services.Environment.GetBaseDirectory());
-        voiceless.Start(session, new FakeTimeProvider());
-        Assert.Null(voiceless.ExtensionDirectory);
-        Assert.Equal("Linux page speech unavailable: the speech engine offers no voices.", silent.Failure);
+        using (TestLayer layer = TestLookup.Begin(Unfaked.Production))
+        {
+            var silent = new MixerCore();
+            using var none = new Voiceless();
+            layer.Use(silent).Use<ISpeechEngine>(none);
+            var voiceless = new PageSpeech();
+            voiceless.Start(session, new FakeTimeProvider());
+            Assert.Null(voiceless.ExtensionDirectory);
+            Assert.Equal("Linux page speech unavailable: the speech engine offers no voices.", silent.Failure);
+        }
 
-        IApplicationSession taken = ApplicationSupervisor.Create(services.Clock, null);
-        var refused = new MixerCore();
-        using var other = new StubSpeechEngine();
-        using IDisposable first = taken.Attach(new SpeechBridge(other, refused, services.Clock, null).Endpoint("first"));
-        var second = new PageSpeech(other, refused, services.FileSystem, services.Random, services.Environment.GetBaseDirectory());
-        second.Start(taken, services.Clock);
-        Assert.Null(second.ExtensionDirectory);
-        Assert.Equal("Linux page speech unavailable: An application endpoint named 'speech' is already attached.", refused.Failure);
+        using (TestLayer layer = TestLookup.Begin(Unfaked.Production))
+        {
+            var refused = new MixerCore();
+            using var other = new StubSpeechEngine();
+            layer.Use(refused).Use<ISpeechEngine>(other);
+            IApplicationSession taken = ServiceLookup.Get<ApplicationSessionMaker>()(null, null);
+            using IDisposable first = taken.Attach(new SpeechBridge().Endpoint("first"));
+            var second = new PageSpeech();
+            second.Start(taken, new FakeTimeProvider());
+            Assert.Null(second.ExtensionDirectory);
+            Assert.Equal("Linux page speech unavailable: An application endpoint named 'speech' is already attached.", refused.Failure);
+        }
     }
 
     [Fact]
-    public void Engines_NoneIsShipped()
-    {
-        using ISpeechEngine? engine = LinuxSpeechEngines.Create();
-        Assert.Null(engine);
-    }
+    public void Engines_NoneIsShipped() => Assert.False(LinuxSpeechEngines.Installed);
 
     private static string Bundled(string file)
     {
-        ISystemServices services = SystemServicesBuilder.Real().Build();
-        return services.FileSystem.GetFileReader().ReadAllText(Path.Combine(services.Environment.GetBaseDirectory(), SpeechExtension.DirectoryName, file));
+        using TestLayer layer = TestLookup.Begin(Unfaked.Production);
+        return ServiceLookup.Get<IFileReader>().ReadAllText(Path.Combine(ServiceLookup.Get<IEnvironment>().GetBaseDirectory(), SpeechExtension.DirectoryName, file));
     }
 
     /// <summary>An engine with no voices.</summary>
@@ -142,7 +154,7 @@ public sealed class SpeechExtensionTests
     {
         public IReadOnlyList<SpeechVoice> Voices { get; } = [];
 
-        public void Speak(SpeechRequest request, ISpeechEngineSink sink) => sink.OnEnd();
+        public void Speak(SpeechRequest request, SpeechUtterance utterance) => utterance.OnEnd();
 
         public void Cancel()
         {

@@ -7,21 +7,15 @@ namespace Denice.CrossPlatform.Tests;
 
 /// <summary>
 /// An H.264 writer with no encoder: it records what the recorder asks of it and lets a test script readiness, pool
-/// backpressure, failures and a slow finalization. The test that creates it disposes its events with
-/// <see cref="Release"/>; the recorder's <see cref="Dispose"/> only marks the writer released.
+/// backpressure, failures and a slow finalization. The writer and its AAC input are states over empty handles, so a
+/// test sees whether the recorder released them. The test that creates it disposes its events with
+/// <see cref="Release"/>.
 /// </summary>
 internal sealed class FakeVideoWriter : IVideoWriter
 {
     private readonly Queue<int> _poolStatuses = new();
-
-    /// <inheritdoc />
-    public bool IsWriting => Writing;
-
-    /// <inheritdoc />
-    public bool IsReadyForVideo => ReadyForVideo();
-
-    /// <inheritdoc />
-    public string ErrorDescription => "fake encoder error (FakeDomain 7). details";
+    private RetainedObject? _writer;
+    private RetainedObject? _audio;
 
     internal bool Writing { get; set; } = true;
 
@@ -39,11 +33,21 @@ internal sealed class FakeVideoWriter : IVideoWriter
 
     internal ManualResetEventSlim FinishEntered { get; } = new();
 
-    internal ManualResetEventSlim Disposed { get; } = new();
-
     internal List<long> Appended { get; } = [];
 
     internal List<FakePixelBuffer> Buffers { get; } = [];
+
+    /// <summary>Gets the destination and size the writer was opened with, null before it was.</summary>
+    internal (string Path, int Width, int Height)? Opened { get; private set; }
+
+    /// <summary>Gets the AAC input the writer added, null before it added one.</summary>
+    internal AudioInputState? AudioInput { get; private set; }
+
+    /// <summary>Gets a value indicating whether the recorder released the writer it opened.</summary>
+    internal bool WriterReleased => _writer is { IsClosed: true };
+
+    /// <summary>Gets a value indicating whether the recorder released the AAC input the writer added.</summary>
+    internal bool AudioReleased => _audio is { IsClosed: true };
 
     internal int InputsAdded { get; private set; }
 
@@ -56,22 +60,39 @@ internal sealed class FakeVideoWriter : IVideoWriter
     /// <summary>Gets the pixel buffer references still held.</summary>
     internal int LiveReferences => Buffers.Sum(buffer => buffer.References);
 
-    /// <inheritdoc />
-    public IAudioInput AddAudioInput(int sampleRate, int channels, int bitRate)
+    public VideoWriterState Open(string destination, int width, int height)
     {
-        InputsAdded++;
-        return AcceptsInput ? new WriterAudioInput() : throw new IOException("The MP4 writer cannot accept AAC audio.");
+        Opened = (destination, width, height);
+        _writer = Empty();
+        return new VideoWriterState(width, height) { Writer = _writer };
     }
 
-    /// <inheritdoc />
-    public bool Start(int fps)
+    public bool IsWriting(VideoWriterState writer) => Writing;
+
+    public bool IsReadyForVideo(VideoWriterState writer) => ReadyForVideo();
+
+    public string ErrorDescription(VideoWriterState writer) => "fake encoder error (FakeDomain 7). details";
+
+    public AudioInputState AddAudioInput(VideoWriterState writer, int sampleRate, int channels, int bitRate)
+    {
+        InputsAdded++;
+        if (!AcceptsInput)
+        {
+            throw new IOException("The MP4 writer cannot accept AAC audio.");
+        }
+
+        _audio = Empty();
+        AudioInput = new AudioInputState(_audio);
+        return AudioInput;
+    }
+
+    public bool Start(VideoWriterState writer, int fps)
     {
         StartedFps = fps;
         return StartResult;
     }
 
-    /// <inheritdoc />
-    public int TryCreatePixelBuffer(out IPixelBuffer? buffer)
+    public int TryCreatePixelBuffer(VideoWriterState writer, out PixelBufferState? buffer)
     {
         int status = _poolStatuses.Count > 0 ? _poolStatuses.Dequeue() : 0;
         if (status != 0)
@@ -86,29 +107,22 @@ internal sealed class FakeVideoWriter : IVideoWriter
         return 0;
     }
 
-    /// <inheritdoc />
-    public bool Append(IPixelBuffer buffer, long frameIndex, int fps)
+    public bool Append(VideoWriterState writer, PixelBufferState buffer, long frameIndex, int fps)
     {
         Appended.Add(frameIndex);
         return AppendResult;
     }
 
-    /// <inheritdoc />
-    public void FinishVideo() => VideoFinished = true;
+    public void FinishVideo(VideoWriterState writer) => VideoFinished = true;
 
-    /// <inheritdoc />
-    public bool FinishWriting()
+    public bool FinishWriting(VideoWriterState writer)
     {
         FinishEntered.Set();
         HoldFinish?.Wait();
         return FinishResult;
     }
 
-    /// <inheritdoc />
-    public void CancelWriting() => Cancelled = true;
-
-    /// <inheritdoc />
-    public void Dispose() => Disposed.Set();
+    public void CancelWriting(VideoWriterState writer) => Cancelled = true;
 
     /// <summary>Queues the status of the next pool allocations.</summary>
     /// <param name="statuses">The Core Video statuses, in order.</param>
@@ -121,24 +135,7 @@ internal sealed class FakeVideoWriter : IVideoWriter
     }
 
     /// <summary>Disposes the writer's events at the end of the test.</summary>
-    internal void Release()
-    {
-        FinishEntered.Dispose();
-        Disposed.Dispose();
-    }
+    internal void Release() => FinishEntered.Dispose();
 
-    private sealed class WriterAudioInput : IAudioInput
-    {
-        public bool IsReady => true;
-
-        public bool Append(RetainedObject sampleBuffer) => true;
-
-        public void Finish()
-        {
-        }
-
-        public void Dispose()
-        {
-        }
-    }
+    private static RetainedObject Empty() => RetainedObject.Own(0, RetainedObject.Release.ObjectiveC);
 }
