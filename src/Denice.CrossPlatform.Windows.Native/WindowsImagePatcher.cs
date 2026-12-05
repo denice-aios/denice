@@ -8,7 +8,7 @@ namespace Denice.CrossPlatform.Windows.Native;
 /// The owned <see cref="IImagePatcher"/> adapter: the single owner of kernel32's <c>GetModuleHandleW</c>,
 /// <c>VirtualProtect</c> and <c>GetProcAddress</c>, and of <c>mmdevapi.dll</c>, in the native owner table. Its
 /// <c>LibraryImport</c> declarations are its own private members and its pointer reads and slot writes stay inside it.
-/// It is <c>internal</c> with a <c>private</c> constructor and handed out only as its interface.
+/// It is made only in this assembly's <see cref="Registration.Register"/> and handed out only as its interface.
 /// </summary>
 internal sealed unsafe partial class WindowsImagePatcher : IImagePatcher
 {
@@ -16,13 +16,10 @@ internal sealed unsafe partial class WindowsImagePatcher : IImagePatcher
     private const string AudioEndpoints = "mmdevapi.dll";
     private const uint ReadWrite = 0x04;
 
-    // Private constructor (Wall 1): only this class constructs it.
-    private WindowsImagePatcher()
+    /// <summary>Initializes a new instance of the <see cref="WindowsImagePatcher"/> class.</summary>
+    internal WindowsImagePatcher()
     {
     }
-
-    /// <summary>Gets the loaded-module owner, as its interface.</summary>
-    internal static IImagePatcher Shared { get; } = new WindowsImagePatcher();
 
     /// <inheritdoc />
     public nint FindModule(string? name)
