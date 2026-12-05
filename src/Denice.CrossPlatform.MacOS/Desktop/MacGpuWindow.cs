@@ -32,7 +32,6 @@ internal sealed class MacGpuWindow : IDesktopWindow
     internal const int Height = OrbScene.Height;
 
     private const string Title = "DENICE — Native GPU Prototype";
-    private static readonly SKColor SceneBackground = new(5, 8, 18);
     private MetalWindowState? _gpu;
     private nint _lifetimePool;
     private IDisposable? _timely;
@@ -305,7 +304,7 @@ internal sealed class MacGpuWindow : IDesktopWindow
 
     private static void DrawAspectFit(SKCanvas canvas, SKImage image, int width, int height)
     {
-        canvas.Clear(SKColors.Black);
+        canvas.Clear(OrbScene.Ground);
         canvas.DrawImage(image, OrbScene.AspectFit(image.Width, image.Height, width, height), SKSamplingOptions.Default);
     }
 
@@ -321,7 +320,7 @@ internal sealed class MacGpuWindow : IDesktopWindow
     /// <summary>Draws the orb in its slot, the page over the scene and a shown popup, mapped onto the canvas's pixel size.</summary>
     private void Compose(SKCanvas canvas, double seconds, in SceneLayout layout)
     {
-        canvas.Clear(SceneBackground);
+        canvas.Clear(OrbScene.Ground);
         canvas.Save();
         layout.MapScene(canvas);
         layout.DrawOrb(canvas, seconds);

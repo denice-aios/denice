@@ -152,7 +152,7 @@ internal sealed class WindowsDesktopWindow : IDesktopWindow
         using (SKSurface target = context.CreatePresentationTarget(size.Width, size.Height))
         {
             SKCanvas canvas = target.Canvas;
-            canvas.Clear(SKColors.Black);
+            canvas.Clear(OrbScene.Ground);
             layout.MapScene(canvas);
             layout.DrawOrb(canvas, seconds);
             if (layout.PageSource is { } page && _page is { } pageFrame)

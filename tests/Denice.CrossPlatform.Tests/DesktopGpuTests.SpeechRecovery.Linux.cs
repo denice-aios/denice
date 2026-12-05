@@ -94,7 +94,7 @@ public sealed partial class DesktopGpuTests
             RecoverySteps steps = recovery.Steps;
             drive = Task.Run(() => DriveSpeechRecoveryAsync(steps));
             recovery.Observed.Stage("speech recovery run");
-            int exit = desktop.Run(recovery.Session, QuietStartup.Create(ServiceLookup.Get<TimeProvider>()), null, SpeechRecoverySeconds, new RunControl(), ServiceLookup.Get<TimeProvider>(), Path.Combine(output, "speech-recovery-cache"), SpeechRecoveryDebugPort, TimeSpan.FromSeconds(10));
+            int exit = desktop.Run(recovery.Session, QuietStartup.Create(ServiceLookup.Get<TimeProvider>(), recovery.ShowFinished), null, SpeechRecoverySeconds, new RunControl(), ServiceLookup.Get<TimeProvider>(), Path.Combine(output, "speech-recovery-cache"), SpeechRecoveryDebugPort, TimeSpan.FromSeconds(10));
             recovery.DesktopStatistics = desktop.LastFrameStatistics;
             ServiceLookup.Get<IConsole>().WriteLine(recovery.DesktopStatistics);
             failure = exit == 0 ? desktop.LastAudioError : "the desktop run exited " + exit.ToString(CultureInfo.InvariantCulture);
@@ -243,6 +243,10 @@ public sealed partial class DesktopGpuTests
     /// <summary>Waits for the extension on the first attempt's page, then speaks the long utterance until two words have sounded.</summary>
     private static async Task SpeakUntilSoundingAsync(TimeProvider clock, RecoverySteps recovery, DevToolsSession page, Uri first)
     {
+        // The speech starts once the boot show is over, so the show's sound is not in the mix the speech is measured in.
+        await WaitForBootShowAsync(recovery.IsBootShowOver).ConfigureAwait(false);
+        recovery.Observed.BootShowOverMs = HostMilliseconds(clock);
+        recovery.Observed.Stage("boot show over");
         await DefineOnAttemptPageAsync(clock, recovery, page, first, "the first attempt").ConfigureAwait(false);
         string speaking = await recovery.Observed.EvaluateAsync(page, Speak(SpeechRecoveryVerdicts.Interrupted, InterruptedText, wait: false), RecoveryStepLimit).ConfigureAwait(false);
         recovery.Observed.Stage("interrupted utterance: " + speaking);
@@ -382,7 +386,8 @@ public sealed partial class DesktopGpuTests
     /// <param name="Observer">The speech bridge's observer.</param>
     /// <param name="Host">The real application server attempts.</param>
     /// <param name="ObserversAttached">The gate the host's first attempt waits on, released once the page is observed.</param>
-    private sealed record RecoverySteps(SpeechRecoveryObservation Observed, Channel<ReadyAddress> Ready, RecordingSpeechObserver Observer, RealApplicationHost Host, TaskCompletionSource ObserversAttached);
+    /// <param name="IsBootShowOver">Whether the boot show has finished and its sound has played out.</param>
+    private sealed record RecoverySteps(SpeechRecoveryObservation Observed, Channel<ReadyAddress> Ready, RecordingSpeechObserver Observer, RealApplicationHost Host, TaskCompletionSource ObserversAttached, Func<bool> IsBootShowOver);
 
     /// <summary>
     /// One recovery run's parts: the recorded mixer output, the stub engine and the bridge's observer, which it puts on the
@@ -420,6 +425,9 @@ public sealed partial class DesktopGpuTests
         /// <summary>Gets the gate the host's attempts wait on: completed once the page's DevTools session observes navigations.</summary>
         internal TaskCompletionSource ObserversAttached { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
+        /// <summary>Gets the boot show's end, completed by the run's start timeline.</summary>
+        internal TaskCompletionSource ShowFinished { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
         internal StubSpeechEngine Engine { get; } = new();
 
         internal RecordingSpeechObserver Observer { get; } = new();
@@ -435,7 +443,7 @@ public sealed partial class DesktopGpuTests
         internal string DesktopStatistics { get; set; } = string.Empty;
 
         /// <summary>Gets the parts the steps beside the desktop run use.</summary>
-        internal RecoverySteps Steps => new(Observed, Ready, Observer, Host, ObserversAttached);
+        internal RecoverySteps Steps => new(Observed, Ready, Observer, Host, ObserversAttached, () => BootShowOver(ShowFinished.Task));
 
         public void Dispose()
         {
@@ -507,6 +515,7 @@ public sealed partial class DesktopGpuTests
                 FirstAddress = Observed.FirstAddress,
                 SecondAddress = Observed.SecondAddress,
                 FinalPageUrl = Observed.FinalPageUrl,
+                BootShowOverMs = Observed.BootShowOverMs,
                 InducedMs = Observed.InducedMs,
                 StoppedMs = Observed.StoppedMs,
                 SecondReadyMs = Observed.SecondReadyMs,
@@ -549,6 +558,8 @@ public sealed partial class DesktopGpuTests
         internal Uri? FirstAddress { get; set; }
 
         internal Uri? SecondAddress { get; set; }
+
+        internal double? BootShowOverMs { get; set; }
 
         internal double? InducedMs { get; set; }
 

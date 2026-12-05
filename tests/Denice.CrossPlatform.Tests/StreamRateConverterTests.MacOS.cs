@@ -15,6 +15,8 @@ namespace Denice.CrossPlatform.Tests;
 public sealed class StreamRateConverterTests(ITestOutputHelper output)
 {
     private const double SourceRate = 44100;
+    private const int WarmUpWindows = 10;
+    private const int MeasuredWindows = 2;
 
     [Fact]
     public void Converts44100To48000AtTheSamePitchAndLevel()
@@ -189,25 +191,32 @@ public sealed class StreamRateConverterTests(ITestOutputHelper output)
             _ = converter.Pull(FakeSource.MixerHostTime, 512);
         }
 
-        // One-time runtime work (tiered recompilation, stub creation) can land in a window and allocate a few thousand bytes
-        // once (CI run 46100513422 saw 2624). A per-pull allocation shows in every window as at least 10,000 objects, so the
-        // render path passes only when every window stays under one byte per pull and a window allocates exactly zero.
-        var windows = new List<long>();
-        for (int window = 0; window < 3 && (windows.Count == 0 || windows[^1] != 0); window++)
+        // One-time runtime work (tiered recompilation, stub creation) can land in a window and allocate once (CI run
+        // 46100513422 saw 2624 bytes; the Intel Mac in run 47467361927 saw 32664, then 0). So the path warms up until one
+        // 10000-pull window allocates exactly zero, and every window measured after it must allocate exactly zero too: an
+        // allocation per pull, or any allocation once warm, fails.
+        var warmUp = new List<long>();
+        while (warmUp.Count < WarmUpWindows && (warmUp.Count == 0 || warmUp[^1] != 0))
         {
-            long before = GC.GetAllocatedBytesForCurrentThread();
-            for (int cycle = 0; cycle < 10000; cycle++)
-            {
-                _ = converter.Pull(FakeSource.MixerHostTime, 512);
-            }
-
-            windows.Add(GC.GetAllocatedBytesForCurrentThread() - before);
+            warmUp.Add(AllocatedOverPulls(converter));
         }
 
+        long[] measured = [.. Enumerable.Range(0, MeasuredWindows).Select(_ => AllocatedOverPulls(converter))];
         source.Recording = true;
-        output.WriteLine($"managed bytes allocated per 10000-pull window: {string.Join(", ", windows)}");
-        Assert.All(windows, allocated => Assert.True(allocated < 10000, $"A 10000-pull window allocated {allocated} bytes."));
-        Assert.Equal(0, windows[^1]);
+        output.WriteLine($"managed bytes allocated per 10000-pull window: warm-up {string.Join(", ", warmUp)}; measured {string.Join(", ", measured)}");
+        Assert.True(warmUp[^1] == 0, $"No 10000-pull window allocated zero within {WarmUpWindows} warm-up windows: {string.Join(", ", warmUp)}.");
+        Assert.All(measured, allocated => Assert.True(allocated == 0, $"A 10000-pull window allocated {allocated} bytes after the warm-up."));
+    }
+
+    private static long AllocatedOverPulls(StreamRateConverter converter)
+    {
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        for (int cycle = 0; cycle < 10000; cycle++)
+        {
+            _ = converter.Pull(FakeSource.MixerHostTime, 512);
+        }
+
+        return GC.GetAllocatedBytesForCurrentThread() - before;
     }
 
     private static float[] Convert(FakeSource source, RenderFunction signal, int channels, uint[] labels, int cycle, int total) => Convert(source, signal, channels, labels, cycle, total, out _);

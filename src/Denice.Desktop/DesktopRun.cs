@@ -162,7 +162,11 @@ internal sealed class DesktopRun : IPlatformDesktop, IPlatformBrowserFrameSink, 
     }
 
     /// <inheritdoc />
-    public void OnAudioSilentThrough(long pts) => OnRecordingThread(() => _recording.AudioSilentThrough(pts));
+    public void OnAudioSilentThrough(long pts) => OnRecordingThread(() =>
+    {
+        _frames?.SilenceMarked(pts);
+        _recording.AudioSilentThrough(pts);
+    });
 
     /// <inheritdoc />
     public void OnAudioStopped() => OnRecordingThread(_recording.AudioStopped);
