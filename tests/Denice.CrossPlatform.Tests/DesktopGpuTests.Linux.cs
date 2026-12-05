@@ -217,9 +217,12 @@ public sealed partial class DesktopGpuTests
         _output.WriteLine("Retained hardware encoder artifact: " + path);
         using var window = (LinuxDesktopWindow)ServiceLookup.Get<IDesktopWindow>();
         window.Open(256, 256, new CallbackFailures(), TimeSpan.FromSeconds(10));
+
+        // The encoder starts first, as the desktop starts it: its start gives the window the recording size, so the frame
+        // presented next makes the recorded texture the pattern is drawn into.
+        IVideoEncoder encoder = StartedAt256(ServiceLookup.Get<IVideoEncoder>(), path);
         FakeEglGraphics.Present(window, 0, new SKSizeI(256, 256));
         LinuxOwnedTexture texture = window.RecordedTexture();
-        IVideoEncoder encoder = StartedAt256(ServiceLookup.Get<IVideoEncoder>(), path);
 
         UnevenFrameTimesProof.Record(encoder, frame => DrawRecordingPattern(texture.Surface.Canvas, frame % 2 == 1), window.PumpEvents, ServiceLookup.Get<TimeProvider>());
 
