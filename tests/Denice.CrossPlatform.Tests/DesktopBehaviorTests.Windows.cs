@@ -6,6 +6,7 @@ using Denice.CrossPlatform.Failures;
 using Denice.CrossPlatform.Windows.Desktop;
 using Denice.CrossPlatform.Windows.Recording;
 using Denice.Desktop;
+using Denice.Desktop.Frames;
 using Denice.Engine;
 using Denice.TestHelpers;
 using SkiaSharp;
@@ -32,7 +33,7 @@ public sealed class DesktopBehaviorTests
             Assert.NotEqual(0, window.Handle);
             SKSizeI client = window.GetClientSize();
             Assert.True(client.Width > 0 && client.Height > 0);
-            window.Pump();
+            window.Pump(SceneFit.FollowsWindow);
             Assert.True(window.IsOpen);
         }
         finally
@@ -109,7 +110,7 @@ public sealed class DesktopBehaviorTests
             IPlatformDesktop desktop = ServiceLookup.Get<IPlatformDesktop>();
 
             TimeProvider clock = InstantWaitClock.Create();
-            Exception? failure = Record.Exception(() => desktop.RunAndShutDown(run => run.Run(session, QuietStartup.Create(clock), existing, 1, new RunControl(), clock, Path.Combine(directory, "cache"), 0, TimeSpan.FromSeconds(10))));
+            Exception? failure = Record.Exception(() => desktop.RunAndShutDown(run => run.Run(session, QuietStartup.Create(clock), existing, 1, new RunControl(), clock, Path.Combine(directory, "cache"), 0, TimeSpan.FromSeconds(10), recordingSize: null)));
 
             Assert.NotNull(failure);
             Assert.Equal("existing recording", ServiceLookup.Get<IFileReader>().ReadAllText(existing));

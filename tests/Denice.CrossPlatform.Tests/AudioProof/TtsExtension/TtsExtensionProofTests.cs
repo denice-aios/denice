@@ -63,6 +63,30 @@ public sealed class TtsExtensionProofTests
         Assert.False(StubMix.Analyze([first, second], packets, times).Identical);
     }
 
+    [Theory]
+    [InlineData(480)]
+    [InlineData(-480)]
+    public void Mix_NamesWhereItFirstLeavesTheTone(int jump)
+    {
+        // A mix that skips (or repeats) a block of the square tone mid-utterance first differs at the first sample after the
+        // cut that is not the plan's; the mismatch names that sample, its plan frame and when it was mixed.
+        StubSpeechPlan plan = StubSpeechPlan.Create("one two three four five");
+        float[] tone = [.. plan.Samples.Where(sample => sample != 0f)];
+        const int Cut = 2000;
+        float[] mixed = [.. tone.Take(Cut), .. tone.Skip(Cut + jump).Take(3000)];
+        float[][] packets = [.. mixed.Chunk(CycleFrames)];
+        long[] times = [.. Enumerable.Range(0, packets.Length).Select(index => 1000L + (index * 10))];
+        int first = Enumerable.Range(Cut, mixed.Length - Cut).First(index => !mixed[index].Equals(tone[index]));
+
+        StubMix mix = StubMix.Analyze([plan], packets, times);
+
+        Assert.False(mix.Identical);
+        StubMismatch mismatch = Assert.IsType<StubMismatch>(mix.FirstMismatch);
+        Assert.Equal((0, first, first, tone[first], mixed[first]), (mismatch.Utterance, mismatch.Frame, mismatch.MixedIndex, mismatch.Expected, mismatch.Actual));
+        Assert.Equal(1000 + ((first / CycleFrames) * 10) + ((first % CycleFrames) / 48.0), mismatch.HostMilliseconds, 0.001);
+        Assert.Null(StubMix.Analyze([plan], [[.. tone.Take(Cut)]], [1000L]).FirstMismatch);
+    }
+
     [Fact]
     public async Task Verdicts_AcceptAConsistentSimulatedRunAndRejectStubSoundWhilePaused()
     {

@@ -12,9 +12,10 @@ namespace Denice.CrossPlatform.Linux.Desktop;
 /// <summary>
 /// The Linux desktop window: the X11 window with its EGL and GLES compositor, and the two owned copies of Chromium's
 /// DMA-BUF frames (page and popup). Without a recording it draws the core's <see cref="SceneLayout"/> straight into the
-/// window surface. While recording, CUDA reads only GLES textures, never the EGL window surface, so the same frame at the
-/// same size is drawn into an owned texture that is presented 1:1 and read by the encoder; a frame of another size than the
-/// encoder's, after a resize or an odd window dimension, is aspect-fitted into a texture of the recording size.
+/// window surface. While recording, CUDA reads only GLES textures, never the EGL window surface, so the frame is drawn at
+/// the layout's composition size into an owned texture that the encoder reads and the window shows fitted (1:1 when the
+/// scene follows the window); a frame of another size than the encoder's, after a resize or an odd window dimension, is
+/// aspect-fitted into a texture of the recording size.
 /// </summary>
 internal sealed class LinuxDesktopWindow : IDesktopWindow
 {
@@ -128,9 +129,9 @@ internal sealed class LinuxDesktopWindow : IDesktopWindow
     }
 
     /// <inheritdoc />
-    public void PumpEvents()
+    public void PumpEvents(SceneFit fit)
     {
-        Graphics.Window.Pump(ServiceLookup.Get<IPlatformBrowser>());
+        Graphics.Window.Pump(ServiceLookup.Get<IPlatformBrowser>(), fit);
     }
 
     /// <inheritdoc />
@@ -161,13 +162,13 @@ internal sealed class LinuxDesktopWindow : IDesktopWindow
         }
         else
         {
-            // Recording: the same frame at the same size, drawn into a texture CUDA can read and presented 1:1.
+            // Recording: the frame at the composition's size, drawn into a texture CUDA can read and shown fitted.
             LinuxOwnedTexture presentation = PresentationTexture(size);
             Compose(presentation.Surface.Canvas, seconds, layout);
             presentation.Surface.Flush();
             using (SKImage image = presentation.Surface.Snapshot())
             {
-                target.Canvas.DrawImage(image, 0, 0, SKSamplingOptions.Default);
+                OrbScene.DrawFitted(target.Canvas, image, layout.WindowSize.Width, layout.WindowSize.Height, new SKSamplingOptions(SKFilterMode.Linear));
             }
 
             target.Flush();
@@ -210,7 +211,7 @@ internal sealed class LinuxDesktopWindow : IDesktopWindow
         canvas.Restore();
     }
 
-    /// <summary>Returns the presentation texture at the window's current pixel size, replacing it after a resize.</summary>
+    /// <summary>Returns the presentation texture at the composition's pixel size, replacing it when that size changes.</summary>
     private LinuxOwnedTexture PresentationTexture(SKSizeI size)
     {
         if (_presentation is { } current && current.Width == size.Width && current.Height == size.Height)
@@ -237,11 +238,9 @@ internal sealed class LinuxDesktopWindow : IDesktopWindow
         }
 
         _resizedFrame ??= LinuxOwnedTexture.Create(Graphics, _recordingSize.Width, _recordingSize.Height);
-        SKCanvas canvas = _resizedFrame.Surface.Canvas;
-        canvas.Clear(OrbScene.Ground);
         using (SKImage image = presentation.Surface.Snapshot())
         {
-            canvas.DrawImage(image, OrbScene.AspectFit(presentation.Width, presentation.Height, _recordingSize.Width, _recordingSize.Height), new SKSamplingOptions(SKFilterMode.Linear));
+            OrbScene.DrawFitted(_resizedFrame.Surface.Canvas, image, _recordingSize.Width, _recordingSize.Height, new SKSamplingOptions(SKFilterMode.Linear));
         }
 
         _resizedFrame.Surface.Flush();

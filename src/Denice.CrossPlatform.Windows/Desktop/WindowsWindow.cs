@@ -25,6 +25,7 @@ internal sealed class WindowsWindow : IDisposable
     private readonly nint _handle;
     private readonly CallbackFailures _failures;
     private bool _browserAttached;
+    private SceneFit _fit;
     private bool _closed;
     private bool _closeRequested;
     private bool _disposed;
@@ -125,9 +126,14 @@ internal sealed class WindowsWindow : IDisposable
     /// <param name="title">The title to display.</param>
     internal void ShowTitle(string title) => _ = ServiceLookup.Get<IWin32Window>().SetWindowText(_handle, title);
 
-    /// <summary>Dispatches pending native messages without blocking the browser pump.</summary>
-    internal void Pump()
+    /// <summary>
+    /// Dispatches pending native messages without blocking the browser pump; their pointer input maps to the scene as the
+    /// fit says, until the next pump.
+    /// </summary>
+    /// <param name="fit">How the scene sits in the window.</param>
+    internal void Pump(SceneFit fit)
     {
+        _fit = fit;
         IWin32Window win32 = ServiceLookup.Get<IWin32Window>();
         while (win32.PumpMessage(out WindowMessage message))
         {
@@ -226,7 +232,12 @@ internal sealed class WindowsWindow : IDisposable
             throw new InvalidOperationException("Win32 could not translate mouse wheel coordinates.");
         }
 
-        SKPointI logical = ToScene(point);
+        if (!ToScene(point, out SKPointI logical) && _fit != SceneFit.FollowsWindow)
+        {
+            // A point in a bar beside a fixed scene maps to nothing.
+            return;
+        }
+
         if (message == 0x0200)
         {
             TrackPointerLeave(win32);
@@ -254,11 +265,10 @@ internal sealed class WindowsWindow : IDisposable
         }
     }
 
-    private SKPointI ToScene(WindowPoint point)
+    private bool ToScene(WindowPoint point, out SKPointI scene)
     {
         SKSizeI size = GetClientSize();
-        _ = OrbScene.TryToScene(point.X, point.Y, size.Width, size.Height, GetClientPoints(), out SKPointI scene);
-        return scene;
+        return _fit.TryToScene(point.X, point.Y, size.Width, size.Height, GetClientPoints(), out scene);
     }
 
     private void TrackPointerLeave(IWin32Window win32)

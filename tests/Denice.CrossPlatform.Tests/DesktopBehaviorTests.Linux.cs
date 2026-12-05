@@ -96,6 +96,31 @@ public sealed class DesktopBehaviorTests
     }
 
     [Fact]
+    public void AFixedCompositionIsRecordedOneToOneAndShownFittedInTheWindow()
+    {
+        var egl = new FakeEglGraphics();
+        using TestLayer t = egl.Begin();
+        using LinuxDesktopWindow window = FakeEglGraphics.OpenWindow(t);
+        var composition = new SKSizeI(128, 72);
+        window.StartRecording(composition);
+
+        FakeEglGraphics.Present(window, 1.5, composition);
+
+        egl.Textures.Should().ContainSingle("the composition's texture is the recorded frame: no fitted copy is needed");
+        LinuxOwnedTexture recorded = window.RecordedTexture();
+        recorded.Width.Should().Be(128);
+        recorded.Height.Should().Be(72);
+        recorded.Texture.Should().Be(egl.Textures[0].Name);
+        egl.Textures.Should().ContainSingle();
+        SKBitmap shown = egl.ShownFrame!;
+        shown.Width.Should().Be(64, "the window's drawable keeps the window's size");
+        shown.Height.Should().Be(48);
+        shown.GetPixel(32, 2).Should().Be(OrbScene.Ground, "128x72 fits 64x48 as 64x36 from 6 pixels down, with bars of the ground");
+        shown.GetPixel(32, 45).Should().Be(OrbScene.Ground);
+        shown.GetPixel(32, 24).Should().NotBe(OrbScene.Ground, "the composition's centre, its orb, is the window's centre");
+    }
+
+    [Fact]
     public void AFrameOfAnotherSizeThanTheRecordingIsFittedIntoATextureOfTheRecordingSize()
     {
         var egl = new FakeEglGraphics();
