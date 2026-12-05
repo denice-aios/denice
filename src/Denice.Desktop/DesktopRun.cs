@@ -414,8 +414,8 @@ internal sealed class DesktopRun : IPlatformDesktop, IPlatformBrowserFrameSink, 
     }
 
     /// <summary>
-    /// Finalizes the recording on its thread, the frames thread, with the window's GPU for the held frames; its failure
-    /// becomes the recording error. The statistics keep its counts.
+    /// Finalizes the recording on its thread, the frames thread, with the window's GPU; its failure becomes the recording
+    /// error. The statistics keep its counts.
     /// </summary>
     private void FinishRecording()
     {
@@ -429,10 +429,8 @@ internal sealed class DesktopRun : IPlatformDesktop, IPlatformBrowserFrameSink, 
         }
 
         _statistics.CapturedVideoFrames = _recording.AcceptedFrames;
-        _statistics.EncodedVideoFrames = _recording.EncodedFrames;
         _statistics.DroppedVideoFrames = _recording.DroppedFrames;
         _statistics.CaptureMilliseconds = _recording.CaptureMilliseconds;
-        _statistics.HeldMilliseconds = _recording.HeldMilliseconds;
         _statistics.DropTrace = [.. _recording.DropTrace];
     }
 

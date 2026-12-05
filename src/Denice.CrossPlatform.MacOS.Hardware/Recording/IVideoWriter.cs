@@ -5,7 +5,7 @@ namespace Denice.CrossPlatform.MacOS.Hardware.Recording;
 /// <summary>
 /// The macOS hardware H.264 encoder: AVFoundation MP4 writers (<see cref="VideoWriterState"/>), each with its real-time
 /// video input, the pixel-buffer adaptor and its pool, and the AAC input the recording's audio track feeds. Each member is
-/// one native step; the recorder that keeps the writer owns every decision (frame order, backpressure, held frames,
+/// one native step; the recorder that keeps the writer owns every decision (frame order, backpressure,
 /// timeouts, error wording), so that logic runs against a fake on any machine.
 /// </summary>
 internal interface IVideoWriter
@@ -42,11 +42,12 @@ internal interface IVideoWriter
     /// <exception cref="IOException">The writer cannot accept the input.</exception>
     AudioInputState AddAudioInput(VideoWriterState writer, int sampleRate, int channels, int bitRate);
 
-    /// <summary>Starts writing with one-second movie fragments and opens the session at time zero.</summary>
+    /// <summary>Starts writing with movie fragments of the given length and opens the session at time zero.</summary>
     /// <param name="writer">The writer.</param>
     /// <param name="fps">The video timescale.</param>
+    /// <param name="fragmentSeconds">The movie fragment interval, in seconds.</param>
     /// <returns>Whether writing started.</returns>
-    bool Start(VideoWriterState writer, int fps);
+    bool Start(VideoWriterState writer, int fps, int fragmentSeconds);
 
     /// <summary>Takes a buffer from the pool, which applies a fixed allocation threshold.</summary>
     /// <param name="writer">The writer.</param>

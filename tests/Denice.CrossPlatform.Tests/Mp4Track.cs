@@ -63,7 +63,11 @@ internal sealed record Mp4Track(string Handler, int Width, int Height, double Du
         return tracks;
     }
 
-    private static ReadOnlyMemory<byte>? Child(ReadOnlyMemory<byte> parent, string type)
+    /// <summary>Gets the body of a box's first child of a type.</summary>
+    /// <param name="parent">The box's body.</param>
+    /// <param name="type">The child's four-character type.</param>
+    /// <returns>The child's body, or null when it has none.</returns>
+    internal static ReadOnlyMemory<byte>? Child(ReadOnlyMemory<byte> parent, string type)
     {
         foreach (Mp4Box box in Boxes(parent))
         {
@@ -76,7 +80,10 @@ internal sealed record Mp4Track(string Handler, int Width, int Height, double Du
         return null;
     }
 
-    private static List<Mp4Box> Boxes(ReadOnlyMemory<byte> data)
+    /// <summary>Reads the boxes one after another in a file or a box's body.</summary>
+    /// <param name="data">The file or the body.</param>
+    /// <returns>The boxes in order.</returns>
+    internal static List<Mp4Box> Boxes(ReadOnlyMemory<byte> data)
     {
         var boxes = new List<Mp4Box>();
         int offset = 0;

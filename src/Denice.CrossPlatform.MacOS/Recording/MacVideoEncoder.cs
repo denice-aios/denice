@@ -83,7 +83,7 @@ internal sealed class MacVideoEncoder : IVideoEncoder
         try
         {
             _audio = RecordedAudio.Open(_writer);
-            if (!writer.Start(_writer, FrameClock.DefaultFramesPerSecond))
+            if (!writer.Start(_writer, FrameClock.DefaultFramesPerSecond, RecordingPipeline.MovieFragmentSeconds))
             {
                 throw WriterError("Cannot start MP4 recording");
             }

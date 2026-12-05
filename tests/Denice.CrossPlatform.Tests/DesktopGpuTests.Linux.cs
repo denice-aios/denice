@@ -154,10 +154,7 @@ public sealed partial class DesktopGpuTests
         using TestLayer t = TestLookup.Begin(Unfaked.Production);
         t.Register(PlatformServices.Register);
         TimeProvider clock = ServiceLookup.Get<TimeProvider>();
-        string directory = Path.Combine(ServiceLookup.Get<IEnvironment>().GetBaseDirectory(), "hardware-fixture-output");
-        ServiceLookup.Get<IDirectoryWriter>().CreateDirectory(directory);
-        string path = Path.Combine(directory, "linux-hardware.mp4");
-        _output.WriteLine("Retained hardware encoder artifact: " + path);
+        string path = HardwareArtifact(_output, "linux-hardware.mp4");
         using var window = (LinuxDesktopWindow)ServiceLookup.Get<IDesktopWindow>();
         window.Open(256, 256, new CallbackFailures(), TimeSpan.FromSeconds(10));
         IVideoEncoder encoder = ServiceLookup.Get<IVideoEncoder>();
@@ -165,9 +162,8 @@ public sealed partial class DesktopGpuTests
         // The recording runs through the shared pipeline on this test's thread, at 50 frames per second so each frame
         // lasts 0.02 seconds, and no frame is submitted before its slot, as the desktop's frame clock paces it. Each
         // captured frame also waits for the pipeline's readiness, which keeps the silent audio track moving: mp4mux takes
-        // video only as far as the audio reaches. The 0.4-second gap before frame 30 is filled with held copies of frame
-        // 29, at most eight per submission while the encoder is ready, so captures are dropped behind them until the held
-        // copies catch up.
+        // video only as far as the audio reaches. Across the 0.4-second gap before frame 30, frame 29 stays on screen: no
+        // copy of it is encoded.
         RecordingPipeline pipeline = RecordingPipeline.Create();
         _ = pipeline.Start(() => StartedAt256(encoder, path), _ => { }, framesPerSecond: 50);
 
@@ -194,14 +190,35 @@ public sealed partial class DesktopGpuTests
         pipeline.StopIntake();
         pipeline.Finish();
         _output.WriteLine("Hardware H.264 encoder: " + pipeline.EncoderName);
-        _output.WriteLine($"Captured {pipeline.AcceptedFrames} of 60 GPU frames and encoded {pipeline.EncodedFrames}, dropped {pipeline.DroppedFrames}: PTS 2.00 through 2.58 seconds, then 3.00 through 3.58 seconds, the gap between held copies of frame 29; duration 0.02 seconds each. Quadrants switch at frame 30. The AAC track is silence from 0 to 3.60 seconds. MP4 decode must verify the retained artifact separately.");
+        _output.WriteLine($"Captured {pipeline.AcceptedFrames} of 60 GPU frames, dropped {pipeline.DroppedFrames}: PTS 2.00 through 2.58 seconds, then 3.00 through 3.58 seconds, frame 29 on screen through the gap. Quadrants switch at frame 30. The AAC track is silence from 0 to 3.60 seconds. MP4 decode must verify the retained artifact separately.");
         RecordingAssert.NoError(pipeline.RecordingError);
-        Assert.Equal(80, pipeline.EncodedFrames);
-        Assert.InRange(pipeline.AcceptedFrames, 31, 60);
+        Assert.Equal(60, pipeline.AcceptedFrames);
         Assert.False(string.IsNullOrEmpty(pipeline.EncoderName));
 
         Assert.False(texture.IsRetained);
         Assert.NotEmpty(ServiceLookup.Get<IFileReader>().ReadAllBytes(path));
+    }
+
+    [Fact]
+    [Trait("Category", "GpuHardware")]
+    public void HardwareEncoderKeepsUnevenFrameTimes()
+    {
+        // GStreamer's NVENC encoder and mp4mux, fed only captured frames at uneven slots (UnevenFrameTimesProof).
+        using TestLayer t = TestLookup.Begin(Unfaked.Production);
+        t.Register(PlatformServices.Register);
+        string path = HardwareArtifact(_output, "linux-uneven-frame-times.mp4");
+        using var window = (LinuxDesktopWindow)ServiceLookup.Get<IDesktopWindow>();
+        window.Open(256, 256, new CallbackFailures(), TimeSpan.FromSeconds(10));
+
+        // The encoder starts first, as the desktop starts it: its start gives the window the recording size, so the frame
+        // presented next makes the recorded texture the pattern is drawn into.
+        IVideoEncoder encoder = StartedAt256(ServiceLookup.Get<IVideoEncoder>(), path);
+        FakeEglGraphics.Present(window, 0, new SKSizeI(256, 256));
+        LinuxOwnedTexture texture = window.RecordedTexture();
+
+        UnevenFrameTimesProof.Record(encoder, frame => DrawRecordingPattern(texture.Surface.Canvas, frame % 2 == 1), () => window.PumpEvents(SceneFit.FollowsWindow), ServiceLookup.Get<TimeProvider>());
+
+        UnevenFrameTimesProof.AssertTimes(path, _output);
     }
 
     /// <summary>
@@ -582,6 +599,16 @@ public sealed partial class DesktopGpuTests
     }
 
     /// <summary>Starts the registered encoder recording 256 x 256 to the path.</summary>
+    /// <summary>The path a hardware fixture's recording is kept at, in hardware-fixture-output, written to the test output.</summary>
+    private static string HardwareArtifact(ITestOutputHelper output, string name)
+    {
+        string directory = Path.Combine(ServiceLookup.Get<IEnvironment>().GetBaseDirectory(), "hardware-fixture-output");
+        ServiceLookup.Get<IDirectoryWriter>().CreateDirectory(directory);
+        string path = Path.Combine(directory, name);
+        output.WriteLine("Retained hardware encoder artifact: " + path);
+        return path;
+    }
+
     private static IVideoEncoder StartedAt256(IVideoEncoder encoder, string path)
     {
         encoder.Start(path, new SKSizeI(256, 256));

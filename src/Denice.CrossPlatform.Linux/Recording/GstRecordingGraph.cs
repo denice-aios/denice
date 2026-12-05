@@ -264,7 +264,7 @@ internal sealed class GstRecordingGraph : IDisposable
 
         // mp4mux interleaves its tracks: it takes encoded video only as far as the audio reaches. Without this queue the
         // encoder's output waited on the muxer, its five tasks stayed busy and its CUDA input frames were never released
-        // ("No available task, waiting for release"), so the recording refused new frames and a final held-frame drain could
+        // ("No available task, waiting for release"), so the recording refused new frames and its finalization could
         // never finish. Encoded frames wait here, in system memory, for up to the queue's default second instead.
         nint encodedVideo = Add("queue", "libgstcoreelements.so", "encoded-video-queue");
         nint muxer = Add("mp4mux", "libgstisomp4.so", "recording-muxer");

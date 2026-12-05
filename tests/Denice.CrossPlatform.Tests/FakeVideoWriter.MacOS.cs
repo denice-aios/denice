@@ -53,6 +53,8 @@ internal sealed class FakeVideoWriter : IVideoWriter
 
     internal int? StartedFps { get; private set; }
 
+    internal int? StartedFragmentSeconds { get; private set; }
+
     internal bool VideoFinished { get; private set; }
 
     internal bool Cancelled { get; private set; }
@@ -86,9 +88,10 @@ internal sealed class FakeVideoWriter : IVideoWriter
         return AudioInput;
     }
 
-    public bool Start(VideoWriterState writer, int fps)
+    public bool Start(VideoWriterState writer, int fps, int fragmentSeconds)
     {
         StartedFps = fps;
+        StartedFragmentSeconds = fragmentSeconds;
         return StartResult;
     }
 

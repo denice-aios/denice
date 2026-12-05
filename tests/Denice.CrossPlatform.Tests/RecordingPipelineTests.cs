@@ -1,6 +1,5 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
-using System.Globalization;
 using Denice.Desktop.Recording;
 using Denice.TestHelpers;
 using FluentAssertions;
@@ -10,9 +9,9 @@ namespace Denice.CrossPlatform.Tests;
 
 /// <summary>
 /// The one recording pipeline every desktop drives, against an encoder with no hardware, on every OS: the timeline's
-/// origin after the encoder's start, increasing frame times, backpressure drops that keep their time gap, held-frame
-/// fill (at most eight per submission) and the traced drain that fails once the encoder takes no held frame for five
-/// seconds, the audio track's silence and end, finalization
+/// origin after the encoder's start, increasing frame times, each frame at its own slot with no copy in a gap (the last
+/// frame stays on screen through it), backpressure drops that keep their time gap, the audio track's silence and end,
+/// finalization
 /// on a worker under one thirty-second timeout with the encoder released only after the worker returns, the empty
 /// recording's cancel and single failure, start failures and recording errors (shown once in the window title), the
 /// browser audio forwarding, and the recording's thread.
@@ -96,7 +95,7 @@ public sealed class RecordingPipelineTests : IDisposable
     }
 
     [Fact]
-    public void AFrameTheBusyEncoderCannotTakeIsDroppedAndItsGapIsFilledWithTheHeldFrame()
+    public void AFrameTheBusyEncoderCannotTakeIsDroppedAndTheLastFrameStaysOnScreenThroughItsGap()
     {
         using TestLayer layer = Begin();
         Start();
@@ -110,50 +109,108 @@ public sealed class RecordingPipelineTests : IDisposable
         ready = true;
         _pipeline.RecordFrame(3);
 
-        _encoder.Calls.Should().Equal("capture 0", "held 1", "held 2", "capture 3");
+        _encoder.Calls.Should().Equal(["capture 0", "capture 3"], "no copy of frame 0 fills slots 1 and 2");
         _encoder.LastFps.Should().Be(60);
         _pipeline.AcceptedFrames.Should().Be(2);
-        _pipeline.EncodedFrames.Should().Be(4);
+        _pipeline.DropTrace.Should().ContainSingle("one run of drops is traced once").Which.Should().StartWith("drop at 16.7 ms: video submitted=2, accepted=1, last accepted frame=0 at 0.000 s, held copies=0, dropped=0, video ready=False (busy); audio ");
     }
 
     [Fact]
-    public void AnEncoderThatBecomesBusyDuringTheHeldFillDropsTheFrameAndTheFillContinuesLater()
+    public void AFrameOnScreenForLessThanAFragmentGetsNoCopy()
     {
         using TestLayer layer = Begin();
         Start();
         _pipeline.RecordFrame(0);
-        _encoder.Ready = () => _encoder.Submitted.Count < 3;
+        _pipeline.RecordFrame(59);
 
-        _pipeline.RecordFrame(5);
-        _encoder.Calls.Should().Equal("capture 0", "held 1", "held 2");
-        _encoder.Ready = () => true;
-        _pipeline.RecordFrame(6);
-
-        _encoder.Calls.Should().Equal("capture 0", "held 1", "held 2", "held 3", "held 4", "held 5", "capture 6");
-        _pipeline.DroppedFrames.Should().Be(1);
+        _encoder.Calls.Should().Equal(["capture 0", "capture 59"], "59 slots (0.983 s) is the longest a frame may stay on screen");
+        _pipeline.HeldCopies.Should().Be(0);
+        RecordingPipeline.LongestFrameSlots(60).Should().Be(59, "one slot under the one-second movie fragment");
+        RecordingPipeline.LongestFrameSlots(50).Should().Be(49);
     }
 
     [Fact]
-    public void AGapIsFilledAtMostEightHeldFramesPerSubmissionAndCompletedOnFinish()
+    public void AFrameOnScreenForAFragmentIsSubmittedOnceMoreJustUnderEachFragmentAndFinishingAddsNoCopy()
     {
         using TestLayer layer = Begin();
         Start();
         _pipeline.RecordFrame(0);
+        _pipeline.RecordFrame(60);
         _pipeline.RecordFrame(600);
-
-        _encoder.Captured.Should().Equal([0L], "frame 600 is dropped behind the eight held copies");
-        _encoder.Submitted.Should().Equal(Enumerable.Range(0, 9).Select(frame => (long)frame));
-        _pipeline.EncodedFrames.Should().Be(9);
 
         _pipeline.Finish();
 
-        _encoder.Submitted.Should().Equal(Enumerable.Range(0, 601).Select(frame => (long)frame));
-        _pipeline.EncodedFrames.Should().Be(601);
-        _pipeline.AcceptedFrames.Should().Be(1);
+        _encoder.Submitted.Should().Equal(
+            [0L, 59L, 60L, 119L, 178L, 237L, 296L, 355L, 414L, 473L, 532L, 591L, 600L],
+            "a frame on screen 59 slots is submitted once more, and so on through a long pause");
+        _encoder.Captured.Should().Equal([0L, 60L, 600L], "every new frame goes in at its own slot");
+        _pipeline.HeldCopies.Should().Be(10);
+        _pipeline.AcceptedFrames.Should().Be(3);
         _encoder.Calls[^1].Should().Be("end video");
         _encoder.Closes.Should().Be(1, "finishing closes the encoder");
         _pipeline.RecordingError.Should().BeNull();
         _pipeline.IsRecording.Should().BeFalse();
+    }
+
+    [Fact]
+    public void AnEncoderBusyBeforeTheCopyDropsTheFrameAndTheCopyGoesInWithTheNextOne()
+    {
+        using TestLayer layer = Begin();
+        Start();
+        _pipeline.RecordFrame(0);
+        bool ready = false;
+        _encoder.Ready = () => ready;
+
+        _pipeline.RecordFrame(70);
+        _pipeline.DroppedFrames.Should().Be(1);
+        _encoder.Submitted.Should().Equal([0L], "a busy encoder takes neither the copy nor the frame");
+        ready = true;
+        _pipeline.RecordFrame(71);
+
+        _encoder.Calls.Should().Equal(["capture 0", "held 59", "capture 71"], "the copy at slot 59 goes in before frame 71");
+        _pipeline.HeldCopies.Should().Be(1);
+    }
+
+    [Fact]
+    public void ACopyThatFillsTheEncoderDropsTheFrameAfterIt()
+    {
+        using TestLayer layer = Begin();
+        Start();
+        _pipeline.RecordFrame(0);
+        _encoder.Ready = () => _encoder.Submitted.Count < 2;
+
+        _pipeline.RecordFrame(70);
+
+        _encoder.Calls.Should().Equal(["capture 0", "held 59"], "the copy goes in while the encoder is ready");
+        _pipeline.DroppedFrames.Should().Be(1, "frame 70 waits for the encoder the copy filled");
+        _pipeline.AcceptedFrames.Should().Be(1);
+    }
+
+    [Fact]
+    public void AudioGoesNoFurtherThan59SlotsPastTheLastVideoSampleUntilTheFrameOnScreenIsCopied()
+    {
+        using TestLayer layer = Begin();
+        FrameClock frames = _pipeline.Start(() => _encoder, _titles.Add);
+        _pipeline.MixerStarted();
+        _pipeline.RecordFrame(0);
+        bool ready = false;
+        _encoder.Ready = () => ready;
+
+        // Two silent seconds while no new frame comes: the busy encoder takes no copy, so the track stops at slot 59.
+        _pipeline.AudioSilentThrough(OriginMilliseconds(frames) + 2000);
+        Poll();
+        AudioWritten().Should().BeInRange(RecordingAudioTimeline.FrameSamplePosition(59, 60) - AudioWritePlanner.SilenceBlockFrames, RecordingAudioTimeline.FrameSamplePosition(59, 60), "audio waits for the copy at slot 59");
+        _encoder.Submitted.Should().Equal([0L], "the busy encoder takes no copy");
+
+        ready = true;
+        Poll();
+        AudioWritten().Should().Be(96_000, "with the copies in, the two silent seconds are written");
+
+        _encoder.Calls.Should().Equal(["capture 0", "held 59", "held 118"], "each copy goes in before the audio passes its slot");
+        _pipeline.RecordFrame(119);
+        _pipeline.RecordFrame(120);
+        _encoder.Captured.Should().Equal([0L, 120L], "frame 119 is past: the copy at 118 shows it");
+        _pipeline.DroppedFrames.Should().Be(1);
     }
 
     [Fact]
@@ -179,138 +236,15 @@ public sealed class RecordingPipelineTests : IDisposable
     }
 
     [Fact]
-    public void AnEncoderThatTakesNoHeldFrameForFiveSecondsFailsWithTheDrainTraceAndIsReleased()
-    {
-        using TestLayer layer = Begin();
-        Start();
-        _pipeline.RecordFrame(0);
-        _pipeline.RecordFrame(1);
-        _encoder.Ready = () => false;
-        _pipeline.RecordFrame(2);
-        long started = _clock.GetTimestamp();
-
-        _pipeline.Finish();
-
-        _pipeline.RecordingError.Should().StartWith("The video encoder took no held frame for five seconds while the held frames drained. Drain trace:\nS0 drain start at 0.0 ms: ")
-            .And.Contain(_pipeline.LastDrainTrace);
-        _clock.GetElapsedTime(started).Should().BeGreaterThan(TimeSpan.FromSeconds(5)).And.BeLessThan(TimeSpan.FromSeconds(5.01));
-        _encoder.Calls.Should().NotContain("end video");
-        _encoder.FinishEntered.IsSet.Should().BeFalse();
-        _encoder.Closes.Should().Be(1);
-        _titles.Should().Equal(RecordingPipeline.FailedTitle + _pipeline.RecordingError);
-    }
-
-    [Fact]
-    public void ADrainStalledWhileAudioIsWithheldShowsBothInputsAtTheStartEveryQuarterSecondAndAtTheTimeout()
-    {
-        using TestLayer layer = Begin();
-        Start();
-        _pipeline.RecordFrame(0);
-        _pipeline.AudioStarted(2, RecordingAudioTimeline.SampleRate);
-        _encoder.AacInput.Ready = false;
-        _pipeline.AudioPacket(Packet480, 480, 5_000);
-        _pipeline.RecordFrame(1);
-        _encoder.Ready = () => false;
-        _pipeline.RecordFrame(2);
-
-        _pipeline.Finish();
-
-        string[] lines = _pipeline.LastDrainTrace!.Split('\n');
-        _pipeline.RecordingError.Should().Contain(_pipeline.LastDrainTrace);
-        lines[0].Should().Be("S0 drain start at 0.0 ms: video submitted=3, accepted=2, encoded=2, last encoded frame=1 (ends 0.033 s), frames to drain=1, dropped=1, video ready=False (busy); audio queued=1 packets/480 frames, accepted to 0 samples (0.000 s), silence target=2400 complete=False, ready=False, ended=False", "the silence reaches the end of the last frame before the held frames drain");
-        lines[^1].Should().Match("S1 drain stalled at 50??.? ms: video submitted=3, accepted=2, encoded=2, * frames to drain=1, * video ready=False (busy); audio queued=1 packets/480 frames, * ready=False, ended=False");
-        string[] trace = lines[1..^1];
-        trace.Should().HaveCount(20).And.OnlyContain(line => line.StartsWith("drain at ", StringComparison.Ordinal) && line.Contains("video ready=False", StringComparison.Ordinal) && line.Contains("audio queued=1 packets/480 frames", StringComparison.Ordinal));
-        trace.Select(ElapsedMilliseconds).Should().Equal(Enumerable.Range(1, 20).Select(step => step * 250d));
-    }
-
-    [Fact]
-    public void ADrainSlowerThanFiveSecondsCompletesWhileTheEncoderKeepsTakingHeldFrames()
-    {
-        using TestLayer layer = Begin();
-        Start();
-        _pipeline.RecordFrame(0);
-        _pipeline.RecordFrame(600);
-        long started = _clock.GetTimestamp();
-        _encoder.Ready = () => (long)_clock.GetElapsedTime(started).TotalMilliseconds % 100 == 0;
-
-        _pipeline.Finish();
-
-        _pipeline.RecordingError.Should().BeNull("the encoder took eight held frames every 100 ms");
-        _clock.GetElapsedTime(started).Should().BeGreaterThan(TimeSpan.FromSeconds(7), "592 held frames at eight per 100 ms");
-        string[] lines = _pipeline.LastDrainTrace!.Split('\n');
-        long[] encoded = lines.Select(EncodedCount).ToArray();
-        encoded[0].Should().Be(9, "frame 0 and eight held copies were encoded before the drain");
-        encoded.Should().BeInAscendingOrder();
-        lines[^1].Should().StartWith("drained at ").And.Contain("encoded=601, ");
-        _encoder.Calls.Should().Contain("end video");
-    }
-
-    [Fact]
-    public void ADrainFailsFiveSecondsAfterTheEncoderTookItsLastHeldFrame()
-    {
-        using TestLayer layer = Begin();
-        Start();
-        _pipeline.RecordFrame(0);
-        _pipeline.RecordFrame(600);
-        long started = _clock.GetTimestamp();
-        _encoder.Ready = () => _clock.GetElapsedTime(started) < TimeSpan.FromSeconds(1) && (long)_clock.GetElapsedTime(started).TotalMilliseconds % 100 == 0;
-
-        _pipeline.Finish();
-
-        _pipeline.RecordingError.Should().StartWith("The video encoder took no held frame for five seconds while the held frames drained.");
-        _clock.GetElapsedTime(started).Should().BeGreaterThan(TimeSpan.FromSeconds(5.9)).And.BeLessThan(TimeSpan.FromSeconds(5.91), "the encoder took its last held frames at 900 ms");
-        long[] encoded = _pipeline.LastDrainTrace!.Split('\n').Select(EncodedCount).ToArray();
-        encoded[^1].Should().BeGreaterThan(encoded[0]).And.BeLessThan(601);
-        _encoder.Calls.Should().NotContain("end video");
-        _encoder.Closes.Should().Be(1);
-    }
-
-    [Fact]
-    public void ADrainThatCompletesKeepsItsStartAndEndSnapshots()
-    {
-        using TestLayer layer = Begin();
-        Start();
-        _pipeline.RecordFrame(0);
-        _pipeline.RecordFrame(600);
-
-        _pipeline.Finish();
-
-        string[] lines = _pipeline.LastDrainTrace!.Split('\n');
-        lines[0].Should().StartWith("S0 drain start at 0.0 ms: video submitted=601, accepted=1, encoded=9, ");
-        lines[^1].Should().Match("drained at * ms: video submitted=601, accepted=1, encoded=601, last encoded frame=600 (ends 10.017 s), frames to drain=0, *");
-    }
-
-    [Fact]
-    public void HeldFramesThatWaitOnTheAudioDrainBecauseTheAudioKeepsMovingWhileTheyWait()
-    {
-        using TestLayer layer = Begin();
-
-        // Like Linux mp4mux, the encoder takes a frame only once the audio reaches its start: T4 runs 46624563544 and
-        // 46624620769 timed out here when the audio advanced only after the held frames drained.
-        Start();
-        _pipeline.RecordFrame(0);
-        _pipeline.RecordFrame(600);
-        _encoder.Ready = () => _encoder.AacInput.Writes.Sum(write => (long)write.Frames) >= _encoder.Submitted.Count * 800L;
-
-        _pipeline.Finish();
-
-        _pipeline.RecordingError.Should().BeNull();
-        _encoder.Submitted.Should().Equal(Enumerable.Range(0, 601).Select(frame => (long)frame));
-        _encoder.AacInput.Writes.Sum(write => (long)write.Frames).Should().Be(601 * 800, "silence runs to the end of frame 600");
-        _encoder.AacInput.Ended.Should().BeTrue();
-    }
-
-    [Fact]
     public void ACallerWaitingForTheEncoderKeepsTheAudioMovingTowardTheLastFrame()
     {
         using TestLayer layer = Begin();
         Start();
         _pipeline.RecordFrame(0);
-        _pipeline.RecordFrame(600);
-        _encoder.Ready = () => _encoder.AacInput.Writes.Sum(write => (long)write.Frames) >= 600 * 800L;
+        _encoder.Ready = () => _encoder.AacInput.Writes.Sum(write => (long)write.Frames) >= 50 * 800L;
+        _pipeline.RecordFrame(50);
         long written = _encoder.AacInput.Writes.Sum(write => (long)write.Frames);
-        written.Should().BeLessThan(600 * 800, "one submission writes at most eight silence blocks");
+        written.Should().BeLessThan(50 * 800, "one submission writes at most eight silence blocks");
 
         int polls = 0;
         while (!_pipeline.IsReadyForFrame())
@@ -319,7 +253,7 @@ public sealed class RecordingPipelineTests : IDisposable
             polls.Should().BeLessThan(100, "every poll writes more silence");
         }
 
-        _encoder.AacInput.Writes.Sum(write => (long)write.Frames).Should().Be(600 * 800, "the silence reaches frame 600's start");
+        _encoder.AacInput.Writes.Sum(write => (long)write.Frames).Should().Be(50 * 800, "the silence reaches frame 50's start");
         _encoder.Captured.Should().Equal([0L], "polling submits no frame");
     }
 
@@ -690,9 +624,8 @@ public sealed class RecordingPipelineTests : IDisposable
         _pipeline.RecordingError.Should().BeNull();
         _pipeline.EncoderName.Should().BeNull();
         _pipeline.AcceptedFrames.Should().Be(0);
-        _pipeline.EncodedFrames.Should().Be(0);
         _pipeline.DroppedFrames.Should().Be(0);
-        _pipeline.LastDrainTrace.Should().BeNull();
+        _pipeline.DropTrace.Should().BeEmpty();
     }
 
     [Fact]
@@ -732,22 +665,21 @@ public sealed class RecordingPipelineTests : IDisposable
         _encoder.LastFps.Should().Be(50);
     }
 
-    private static double ElapsedMilliseconds(string traceLine) =>
-        double.Parse(Between(traceLine, " at ", " ms:"), CultureInfo.InvariantCulture);
-
-    private static long EncodedCount(string traceLine) =>
-        long.Parse(Between(traceLine, " encoded=", ","), CultureInfo.InvariantCulture);
-
-    private static string Between(string text, string before, string after)
-    {
-        int start = text.IndexOf(before, StringComparison.Ordinal) + before.Length;
-        return text[start..text.IndexOf(after, start, StringComparison.Ordinal)];
-    }
-
     private void Start() => _pipeline.Start(() => _encoder, _titles.Add);
 
     /// <summary>Begins the test's layer: the pipeline gets this test's clock and encoder, and any other service fails.</summary>
     private TestLayer Begin() => TestLookup.Begin(Unfaked.Fail).Use<TimeProvider>(_clock).Use<IVideoEncoder>(_encoder);
+
+    // Polls as the run's frame loop does between frames: each poll writes at most eight silence blocks.
+    private void Poll()
+    {
+        for (int poll = 0; poll < 100; poll++)
+        {
+            _ = _pipeline.IsReadyForFrame();
+        }
+    }
+
+    private long AudioWritten() => _encoder.AacInput.Writes.Sum(write => (long)write.Frames);
 
     private long OriginMilliseconds(FrameClock frames) => frames.OriginTimestamp / (_clock.TimestampFrequency / 1000);
 }

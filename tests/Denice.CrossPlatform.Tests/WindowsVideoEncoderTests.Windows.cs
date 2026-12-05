@@ -18,7 +18,7 @@ namespace Denice.CrossPlatform.Tests;
 
 /// <summary>
 /// The Windows encoder's own parts against a sink writer, device and session with no encoder: the stream order and the
-/// hardware-encoder requirement, the capture as a new NV12 conversion kept as the held frame, sample times in 100 ns units,
+/// hardware-encoder requirement, the capture as a new NV12 conversion kept until the next capture, sample times in 100 ns units,
 /// the eight-sample capacity as readiness, Media Foundation failures as <see cref="RecordingException"/>, finalization,
 /// and one recording through the shared pipeline. The recording rules themselves are the pipeline's
 /// (<see cref="RecordingPipelineTests"/>). Not hardware tests: they run on every Windows leg. The encoder records the
@@ -129,23 +129,21 @@ public sealed class WindowsVideoEncoderTests : IDisposable
     }
 
     [Fact]
-    public void ACaptureConvertsThePresentationToANewTextureThatStaysTheHeldFrameAtItsOwnTimes()
+    public void ACaptureConvertsThePresentationToANewTextureWrittenAtItsOwnSlot()
     {
         using Run run = Begin();
         IVideoEncoder encoder = Create();
 
         encoder.CaptureAndSubmit(0, 60);
-        encoder.SubmitHeld(1, 60);
-        encoder.SubmitHeld(2, 60);
         encoder.CaptureAndSubmit(3, 60);
 
         FakeGpuTexture first = Processor.Conversions[0].Destination;
         FakeGpuTexture second = Processor.Conversions[1].Destination;
-        _writer.Video.Select(sample => sample.Texture).Should().Equal(first, first, first, second);
-        _writer.Video.Select(sample => sample.Time).Should().Equal(0L, 166_666L, 333_333L, 500_000L);
-        _writer.Video.Select(sample => sample.Duration).Should().Equal(166_666L, 166_667L, 166_667L, 166_666L);
+        _writer.Video.Select(sample => sample.Texture).Should().Equal(first, second);
+        _writer.Video.Select(sample => sample.Time).Should().Equal([0L, 500_000L], "slots 1 and 2 get no copy: frame 0 stays on screen until frame 3");
+        _writer.Video.Select(sample => sample.Duration).Should().Equal(166_666L, 166_666L);
         _writer.Video.Should().OnlyContain(sample => sample.Stream == FakeSinkWriter.VideoStream);
-        first.IsDisposed.Should().BeTrue("the held image is released once a newer one replaces it");
+        first.IsDisposed.Should().BeTrue("the last image is released once a newer one replaces it");
         second.IsDisposed.Should().BeFalse();
         Processor.Conversions.Should().OnlyContain(conversion => ReferenceEquals(conversion.Source, Presentation));
     }
@@ -156,20 +154,19 @@ public sealed class WindowsVideoEncoderTests : IDisposable
         _writer.RetainsSamples = true;
         using Run run = Begin();
         IVideoEncoder encoder = Create();
-        encoder.CaptureAndSubmit(0, 60);
-        for (int frame = 1; frame < WindowsVideoEncoder.Capacity; frame++)
+        for (int frame = 0; frame < WindowsVideoEncoder.Capacity; frame++)
         {
-            encoder.SubmitHeld(frame, 60);
+            encoder.CaptureAndSubmit(frame, 60);
         }
 
         encoder.IsReadyForVideo.Should().BeFalse();
         Action capture = () => encoder.CaptureAndSubmit(WindowsVideoEncoder.Capacity, 60);
 
         capture.Should().Throw<RecordingException>().WithMessage("The hardware encoder retains all eight GPU video samples.");
-        Processor.Conversions.Should().ContainSingle("capacity is reserved before a conversion texture is allocated");
+        Processor.Conversions.Should().HaveCount(WindowsVideoEncoder.Capacity, "capacity is reserved before a conversion texture is allocated");
         _writer.ReleaseRetained(1);
         encoder.IsReadyForVideo.Should().BeTrue();
-        encoder.SubmitHeld(WindowsVideoEncoder.Capacity, 60);
+        encoder.CaptureAndSubmit(WindowsVideoEncoder.Capacity, 60);
         _writer.Video.Should().HaveCount(WindowsVideoEncoder.Capacity + 1);
     }
 
@@ -197,18 +194,6 @@ public sealed class WindowsVideoEncoderTests : IDisposable
         Action write = () => encoder.Audio.Write(new float[960], 480, 0);
 
         write.Should().Throw<RecordingException>().WithMessage("Media Foundation rejected recorded audio: *");
-    }
-
-    [Fact]
-    public void AHeldFrameNeedsACapturedFrame()
-    {
-        using Run run = Begin();
-        IVideoEncoder encoder = Create();
-
-        Action held = () => encoder.SubmitHeld(0, 60);
-
-        held.Should().Throw<RecordingException>().WithMessage("No captured frame is held.");
-        _writer.Slots.CurrentCount.Should().Be(WindowsVideoEncoder.Capacity);
     }
 
     [Fact]
@@ -247,7 +232,7 @@ public sealed class WindowsVideoEncoderTests : IDisposable
     }
 
     [Fact]
-    public void OneRecordingThroughThePipelineHoldsTheImageThroughMissedSlotsAndFinalizes()
+    public void OneRecordingThroughThePipelineWritesEachFrameAtItsSlotAndFinalizes()
     {
         using Run run = Begin();
         RecordingPipeline pipeline = RecordingPipeline.Create();
@@ -258,7 +243,7 @@ public sealed class WindowsVideoEncoderTests : IDisposable
         pipeline.StopIntake();
         pipeline.Finish();
 
-        _writer.Video.Select(sample => sample.Time).Should().Equal(0L, 166_666L, 333_333L, 500_000L);
+        _writer.Video.Select(sample => sample.Time).Should().Equal([0L, 500_000L], "frame 0 stays on screen until frame 3");
         Processor.Conversions.Should().HaveCount(2);
         _writer.EndedSegments.Should().BeEquivalentTo(new[] { FakeSinkWriter.AudioStream, FakeSinkWriter.VideoStream });
         _writer.Finalized.Should().BeTrue();
