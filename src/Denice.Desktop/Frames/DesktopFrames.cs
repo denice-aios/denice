@@ -350,8 +350,10 @@ internal sealed class DesktopFrames : IDisposable
                 Present(seconds, size);
                 _statistics.RenderMilliseconds += clock.GetElapsedTime(renderStart).TotalMilliseconds;
                 long recordStart = Step("frames thread: drawing and presenting", renderStart);
+                double capture = _recording.CaptureMilliseconds;
+                double held = _recording.HeldMilliseconds;
                 _recording.RecordFrame(frameIndex);
-                _ = Step("frames thread: recording the frame", recordStart);
+                _ = Step(string.Create(CultureInfo.InvariantCulture, $"frames thread: recording the frame (capture and submit {_recording.CaptureMilliseconds - capture:F0} ms, held frames {_recording.HeldMilliseconds - held:F0} ms; the rest is the audio and the encoder's readiness)"), recordStart);
             }
 
             _statistics.Frames++;
