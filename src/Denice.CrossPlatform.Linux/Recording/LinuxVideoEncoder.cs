@@ -15,8 +15,9 @@ namespace Denice.CrossPlatform.Linux.Recording;
 /// <summary>
 /// The Linux hardware H.264/AAC MP4 encoder for the shared <see cref="RecordingPipeline"/>: NVENC through GStreamer
 /// (<see cref="GstRecordingGraph"/>) fed from CUDA (<see cref="LinuxCudaContext"/>). Its own parts are only what differs
-/// on Linux: a frame is captured by copying the presented GLES texture into device-only CUDA memory, which stays the held
-/// frame and is pushed again for held slots; readiness is the appsrc queue below three frames and fewer than six retained
+/// on Linux: a frame is captured by queueing a copy of the recording texture into device-only CUDA memory on the CUDA
+/// context's stream, without waiting; the capture has finished once that copy's CUDA event has; the finished frame stays
+/// the held frame and is pushed again for held slots; readiness is the appsrc queue below three frames and fewer than six retained
 /// device frames; frame times are nanoseconds; the AAC input is interleaved float32; the hardware factory is chosen by
 /// capability; and the output file is created exclusively and handed to GStreamer by descriptor. GStreamer and CUDA
 /// failures become <see cref="RecordingException"/>.
@@ -27,6 +28,7 @@ internal sealed class LinuxVideoEncoder : IVideoEncoder
     internal const int MaximumOutstandingFrames = 6;
 
     private const ulong NanosecondsPerSecond = 1_000_000_000;
+    private readonly Queue<CapturedFrame> _captures = new();
     private SKSizeI _size;
     private LinuxCudaContext? _cuda;
     private GstRecordingGraph? _graph;
@@ -58,7 +60,7 @@ internal sealed class LinuxVideoEncoder : IVideoEncoder
     public void ThrowIfFailed() => Guard(Graph.CheckErrors);
 
     /// <inheritdoc />
-    public void CaptureAndSubmit(long frameIndex, int fps)
+    public void Capture(long frameIndex)
     {
         LinuxOwnedTexture texture = ((LinuxDesktopWindow)ServiceLookup.Get<IDesktopWindow>()).RecordedTexture();
         if (texture.Width != _size.Width || texture.Height != _size.Height)
@@ -81,6 +83,25 @@ internal sealed class LinuxVideoEncoder : IVideoEncoder
 
             frame.FirstSlot = frameIndex;
             frame.LastSlot = frameIndex;
+            _captures.Enqueue(new CapturedFrame(frameIndex, frame));
+        });
+    }
+
+    /// <inheritdoc />
+    public bool IsCaptured(long frameIndex)
+    {
+        bool copied = false;
+        Guard(() => copied = Cuda.IsCopied(Captured(frameIndex).Frame));
+        return copied;
+    }
+
+    /// <inheritdoc />
+    public void Submit(long frameIndex, int fps)
+    {
+        LinuxCudaContext.DeviceFrame frame = Captured(frameIndex).Frame;
+        _ = _captures.Dequeue();
+        Guard(() =>
+        {
             try
             {
                 Graph.Push(frame, FrameTime(frameIndex, fps), FrameDuration(frameIndex, fps));
@@ -184,6 +205,11 @@ internal sealed class LinuxVideoEncoder : IVideoEncoder
     {
         _graph?.Dispose();
         _graph = null;
+        while (_captures.TryDequeue(out CapturedFrame pending))
+        {
+            pending.Frame.Dispose();
+        }
+
         ReleaseHeld();
         _cuda?.Dispose();
         _cuda = null;
@@ -213,9 +239,21 @@ internal sealed class LinuxVideoEncoder : IVideoEncoder
         }
     }
 
+    /// <summary>Gets the oldest capture, which must be the frame asked about: captures finish and submit in order.</summary>
+    private CapturedFrame Captured(long frameIndex) =>
+        _captures.TryPeek(out CapturedFrame oldest) && oldest.FrameIndex == frameIndex
+            ? oldest
+            : throw new RecordingException(string.Create(CultureInfo.InvariantCulture, $"Frame {frameIndex} is not the encoder's oldest capture."));
+
     private void ReleaseHeld()
     {
         _held?.Dispose();
         _held = null;
     }
+
+    /// <summary>A captured frame whose copy may still run on the CUDA stream.</summary>
+    /// <param name="FrameIndex">The frame's slot.</param>
+    /// <param name="Frame">The device frame being written.</param>
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Auto)]
+    private readonly record struct CapturedFrame(long FrameIndex, LinuxCudaContext.DeviceFrame Frame);
 }

@@ -4,6 +4,7 @@ using Denice.Abstractions.Contracts;
 using Denice.Composition;
 using Denice.CrossPlatform.Linux.Browser;
 using Denice.CrossPlatform.Linux.Desktop;
+using Denice.CrossPlatform.Linux.Hardware.Desktop;
 using Denice.Desktop;
 using Denice.Desktop.Browser;
 using Denice.Desktop.Frames;
@@ -62,7 +63,7 @@ public sealed class DesktopBehaviorTests
     }
 
     [Fact]
-    public void WithoutARecordingTheLayoutIsDrawnStraightIntoTheWindowSurface()
+    public void EachFrameIsDrawnIntoThePresentationTextureAndOnlyAFrameForTheScreenIsSwapped()
     {
         var egl = new FakeEglGraphics();
         using TestLayer t = egl.Begin();
@@ -70,33 +71,33 @@ public sealed class DesktopBehaviorTests
         egl.Calls.Clear();
 
         FakeEglGraphics.Present(window, 0);
+        FakeEglGraphics.Present(window, 0.1);
 
         egl.Calls.Should().ContainInOrder("CreateWindowTarget", "SwapBuffers");
-        egl.Textures.Should().BeEmpty("no texture is needed when nothing records the frame");
-        Action recorded = () => window.RecordedTexture();
-        recorded.Should().Throw<InvalidOperationException>().WithMessage("No frame has been presented for recording.");
+        egl.Textures.Should().ContainSingle("the presentation texture is kept while the window's size holds");
+        window.Presented.Width.Should().Be(64);
+        egl.Calls.Clear();
+        using OrbScene scene = OrbScene.Create((width, height) => SKSurface.Create(new SKImageInfo(width, height)));
+        SKSizeI size = window.PixelSize;
+        window.Present(0.2, new SceneLayout(scene, size, SKRect.Create(size.Width, size.Height), CenteredOrbSlot.In(size), null, null, default, OrbPose.AtRest(OrbLook.Idle)), toScreen: false);
+        egl.Calls.Should().NotContain("SwapBuffers", "a frame only recorded is not shown");
     }
 
     [Fact]
-    public void WhileRecordingTheFrameIsDrawnIntoAnOwnedTexturePresentedOneToOneAndRecorded()
+    public void BeforeAnyFrameNothingCanBeRecorded()
     {
         var egl = new FakeEglGraphics();
         using TestLayer t = egl.Begin();
         using LinuxDesktopWindow window = FakeEglGraphics.OpenWindow(t);
         window.StartRecording(new SKSizeI(64, 48));
 
-        FakeEglGraphics.Present(window, 0);
-        FakeEglGraphics.Present(window, 0.1);
+        Action recorded = () => window.RecordedTexture();
 
-        egl.Textures.Should().ContainSingle("the presentation texture is kept while the window's size holds");
-        LinuxOwnedTexture recorded = window.RecordedTexture();
-        recorded.Width.Should().Be(64);
-        recorded.Height.Should().Be(48);
-        recorded.Texture.Should().Be(egl.Textures[0].Name, "at the recording size the presented texture itself is recorded");
+        recorded.Should().Throw<InvalidOperationException>().WithMessage("No frame has been presented.");
     }
 
     [Fact]
-    public void AFrameOfAnotherSizeThanTheRecordingIsFittedIntoATextureOfTheRecordingSize()
+    public void WhileRecordingOneRecordingTextureAtTheEncodersSizeServesEveryCapture()
     {
         var egl = new FakeEglGraphics();
         using TestLayer t = egl.Begin();
@@ -104,10 +105,96 @@ public sealed class DesktopBehaviorTests
         window.StartRecording(new SKSizeI(32, 24));
         FakeEglGraphics.Present(window, 0);
 
-        LinuxOwnedTexture recorded = window.RecordedTexture();
+        LinuxOwnedTexture first = window.RecordedTexture();
+        FakeEglGraphics.Present(window, 0.1);
+        LinuxOwnedTexture second = window.RecordedTexture();
 
-        recorded.Width.Should().Be(32);
-        recorded.Height.Should().Be(24);
+        second.Should().BeSameAs(first);
+        (first.Width, first.Height).Should().Be((32, 24));
+        first.Texture.Should().NotBe(window.Presented.Texture, "the presentation texture is free for the next frame while CUDA copies");
         egl.Textures.Should().HaveCount(2);
+    }
+
+    [Fact]
+    public void AFrameIsCompletedOnlyOnceItsFenceHasPassedAndFramesCompleteInOrder()
+    {
+        var egl = new FakeEglGraphics();
+        using TestLayer t = egl.Begin();
+        using LinuxDesktopWindow window = FakeEglGraphics.OpenWindow(t);
+        window.BeginDrawing();
+        egl.FencePoll = GlSyncWait.TimeoutExpired;
+
+        window.SignalFrame(0);
+        window.SignalFrame(1);
+
+        window.CompletedFrames.Should().Be(0, "neither fence has passed");
+        egl.Calls.Should().NotContain("Finish", "a frame's fence is polled, never waited on, while drawing");
+        egl.FencePoll = GlSyncWait.AlreadySignaled;
+        window.SignalFrame(2);
+        window.CompletedFrames.Should().Be(3);
+        egl.LiveFences.Should().BeEmpty("a passed fence is deleted");
+    }
+
+    [Fact]
+    public void EndingDrawingCompletesEveryFrameAndClosingDeletesFencesStillQueued()
+    {
+        var egl = new FakeEglGraphics();
+        using TestLayer t = egl.Begin();
+        LinuxDesktopWindow window = FakeEglGraphics.OpenWindow(t);
+        window.BeginDrawing();
+        egl.FencePoll = GlSyncWait.TimeoutExpired;
+        window.SignalFrame(0);
+        egl.FencePoll = GlSyncWait.ConditionSatisfied;
+
+        window.EndDrawing();
+
+        window.CompletedFrames.Should().Be(1);
+        egl.Calls.Should().EndWith(["Finish", "ClientWaitSync", "DeleteSync", "ReleaseCurrent"]);
+        window.BeginDrawing();
+        egl.FencePoll = GlSyncWait.TimeoutExpired;
+        window.SignalFrame(1);
+        window.Close();
+        egl.LiveFences.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void ABrowserFrameIsCopiedIntoItsLayersPictureWhichIsRemadeOnlyWhenTheFrameSizeChanges()
+    {
+        var egl = new FakeEglGraphics();
+        using TestLayer t = egl.Begin();
+        using LinuxDesktopWindow window = FakeEglGraphics.OpenWindow(t);
+        egl.Calls.Clear();
+
+        Import(window, BrowserLayer.Page, 1, 64, 32);
+        Import(window, BrowserLayer.Page, 1, 64, 32);
+        Import(window, BrowserLayer.Page, 1, 48, 32);
+
+        egl.Calls.Count(call => string.Equals(call, "CreateTexture", StringComparison.Ordinal)).Should().Be(2);
+        egl.Calls.Count(call => string.Equals(call, "CopyToTexture", StringComparison.Ordinal)).Should().Be(3);
+        egl.Deleted.Should().ContainSingle("the 64x32 picture was replaced");
+        egl.Calls.Should().NotContain("MakeCurrent", "the main thread never touches the window's context");
+        egl.LastCopyTimeout.Should().Be(1_000_000_000UL);
+    }
+
+    [Fact]
+    public void ClosingReleasesThePicturesAndTheImportSideBeforeTheWindowsContext()
+    {
+        var egl = new FakeEglGraphics();
+        using TestLayer t = egl.Begin();
+        LinuxDesktopWindow window = FakeEglGraphics.OpenWindow(t);
+        window.IsImportSurfaceless.Should().BeTrue();
+        Import(window, BrowserLayer.Popup, 0, 16, 16);
+        egl.Calls.Clear();
+
+        window.Close();
+
+        egl.Calls.Should().ContainInOrder("DeleteOwnedTexture", "ReleaseImportSkia", "DestroyImportContext", "MakeCurrent", "ReleaseSkia");
+        window.ReleaseFailed.Should().BeFalse();
+    }
+
+    private static void Import(LinuxDesktopWindow window, BrowserLayer layer, int picture, int width, int height)
+    {
+        var buffer = new BrowserGpuBuffer([new BrowserGpuPlane(5, (uint)(width * 4), 0, (ulong)(width * 4 * height))], 0);
+        window.ImportBrowserFrame(layer, picture, in buffer, (int)Xilium.CefGlue.CefColorType.Rgba8888, width, height);
     }
 }
