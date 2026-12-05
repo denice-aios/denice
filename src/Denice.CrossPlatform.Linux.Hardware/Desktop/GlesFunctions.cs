@@ -8,8 +8,7 @@ namespace Denice.CrossPlatform.Linux.Hardware.Desktop;
 /// The Linux desktop's OpenGL ES functions as managed delegates. <see cref="EglGraphics"/>, the owner of libEGL and
 /// libGLESv2, resolves each one through eglGetProcAddress after the display is initialized and converts it to its delegate
 /// (approved: document-e613bd2d…, revision 4bd7edc0…: resolved through EGL, never by linking libGLESv2 by name). This
-/// class only holds them: calling a delegate is ordinary managed code, so <see cref="GpuTexture"/> can use them without
-/// being a native owner and without unsafe code.
+/// class only holds them: calling a delegate is ordinary managed code, with no unsafe code.
 /// </summary>
 internal sealed class GlesFunctions
 {

@@ -157,6 +157,18 @@ internal interface IEglGraphics
     /// <returns>The texture; its name is zero when GLES generated none. Read <see cref="GlError"/> for the allocation.</returns>
     GpuTexture CreateTexture(int width, int height);
 
+    /// <summary>Wraps an owned texture as its Skia render surface (top-left origin), stored on the texture.</summary>
+    /// <param name="texture">The texture <see cref="CreateTexture"/> allocated.</param>
+    /// <returns>Whether Skia wrapped it.</returns>
+    bool WrapOwnedTexture(GpuTexture texture);
+
+    /// <summary>
+    /// Releases an owned texture: its Skia surface and backend texture description, then the GLES texture when GLES
+    /// generated one; its name is zero afterwards, and a second call does nothing.
+    /// </summary>
+    /// <param name="texture">The texture.</param>
+    void DeleteOwnedTexture(GpuTexture texture);
+
     /// <summary>
     /// Resolves the DMA-BUF image import entry points (eglCreateImageKHR, eglDestroyImageKHR,
     /// glEGLImageTargetTexture2DOES); throws <see cref="NotSupportedException"/> when EGL does not expose one.
