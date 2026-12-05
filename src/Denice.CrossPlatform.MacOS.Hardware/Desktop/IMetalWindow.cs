@@ -44,20 +44,20 @@ internal interface IMetalWindow
     SKSurface CreateSurface(MetalWindowState window, int width, int height);
 
     /// <summary>
-    /// Imports a borrowed IOSurface as a GPU image for the duration of <paramref name="draw"/>, then waits for the GPU to
-    /// finish reading it, because its owner may reuse it as soon as this call returns.
+    /// Copies a borrowed IOSurface into a picture on the import side's own queue and Skia context, then waits for that copy
+    /// only, because its owner may reuse the surface as soon as this call returns; the draw queue's work is not waited for.
     /// </summary>
-    /// <param name="window">The window.</param>
-    /// <param name="surface">The borrowed IOSurface.</param>
+    /// <param name="window">The window, whose device imports the surface.</param>
+    /// <param name="import">The import side.</param>
+    /// <param name="surface">The borrowed IOSurface, the picture's size.</param>
     /// <param name="colorType">The surface's pixel layout: BGRA or RGBA, eight bits per channel.</param>
-    /// <param name="width">The pixel width.</param>
-    /// <param name="height">The pixel height.</param>
-    /// <param name="draw">Draws the imported image.</param>
-    void DrawFromSharedSurface(MetalWindowState window, nint surface, SKColorType colorType, int width, int height, Action<SKImage> draw);
+    /// <param name="picture">The picture written.</param>
+    void CopyToPicture(MetalWindowState window, MetalImportState import, nint surface, SKColorType colorType, MetalPicture picture);
 
     /// <summary>
-    /// Wraps a BGRA IOSurface as a GPU render target for the duration of <paramref name="draw"/>, then flushes and waits for
-    /// the GPU to finish writing it.
+    /// Wraps a BGRA IOSurface as a GPU render target for the duration of <paramref name="draw"/> on the window's draw
+    /// context, and submits the drawing to the draw queue without waiting: a signal committed after it on that queue says
+    /// when it has finished.
     /// </summary>
     /// <param name="window">The window.</param>
     /// <param name="surface">The IOSurface to render into.</param>
@@ -125,8 +125,8 @@ internal interface IMetalWindow
     void ReleaseSignal(MetalSignalState signal);
 
     /// <summary>
-    /// Commits a command buffer on the window's draw queue that sets the signal to <paramref name="value"/> once the work
-    /// committed before it completes; does not wait.
+    /// Submits the draw context's recorded work, then commits a command buffer on the window's draw queue that sets the
+    /// signal to <paramref name="value"/> once all of it completes; does not wait.
     /// </summary>
     /// <param name="window">The window.</param>
     /// <param name="signal">The signal.</param>

@@ -7,7 +7,7 @@ namespace Denice.Desktop.Recording;
 /// <summary>
 /// One OS's hardware H.264/AAC MP4 encoder as the shared <see cref="RecordingPipeline"/> drives it (AVFoundation, Media
 /// Foundation, NVENC through GStreamer). Each member is one encoder step; the pipeline owns every recording decision:
-/// frame order, backpressure drops, held frames, the drains, the finalization timeout and the thread. Each OS registers its
+/// frame order, the pending captures, backpressure drops, held frames, the drains, the finalization timeout and the thread. Each OS registers its
 /// one encoder as a shared service in its PlatformServices.Register; the run starts it (<see cref="Start"/>) for a
 /// recording and the pipeline closes it (<see cref="Close"/>) when the recording is released, after which it may start
 /// again. Once started, every member throws only <see cref="RecordingException"/>. Disposing it (the lookup does at
@@ -51,10 +51,23 @@ internal interface IVideoEncoder : IDisposable
     /// <exception cref="RecordingException">The encoder failed.</exception>
     void ThrowIfFailed();
 
-    /// <summary>Copies the presented frame into the encoder, submits it at its time, and keeps it as the held frame.</summary>
-    /// <param name="frameIndex">The frame's timestamp numerator.</param>
+    /// <summary>
+    /// Copies the frame the window just drew into the encoder's next buffer, on the window's draw context, and submits the
+    /// copy to the GPU without waiting; the buffer is the encoder's until <see cref="Submit"/>. Called only while
+    /// <see cref="IsReadyForVideo"/>, which counts buffers still being copied.
+    /// </summary>
+    /// <param name="frameIndex">The frame's slot on the run's frame clock, which the window signals after the copy.</param>
+    void Capture(long frameIndex);
+
+    /// <summary>Gets whether a capture's GPU copy has finished, without waiting; captures finish in the order they were made.</summary>
+    /// <param name="frameIndex">The captured frame's slot.</param>
+    /// <returns><see langword="true"/> once the copy has finished.</returns>
+    bool IsCaptured(long frameIndex);
+
+    /// <summary>Hands a finished capture to the encoder at its time, and keeps it as the held frame.</summary>
+    /// <param name="frameIndex">The frame's timestamp numerator, the slot it was captured at.</param>
     /// <param name="fps">The frame's timestamp denominator.</param>
-    void CaptureAndSubmit(long frameIndex, int fps);
+    void Submit(long frameIndex, int fps);
 
     /// <summary>Submits the held frame again at a later time.</summary>
     /// <param name="frameIndex">The frame's timestamp numerator.</param>
