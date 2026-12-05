@@ -92,7 +92,9 @@ public sealed class MacVideoEncoderTests : IDisposable
         encoder.SubmitHeld(2, 60);
 
         _writer.Appended.Should().Equal(0, 1, 2);
-        _gpu.SharedWrites.Should().ContainSingle("the frame is copied once").Which.Surface.Should().Be(_writer.Buffers.Single().Surface);
+        _gpu.SharedWrites.Should().ContainSingle("the frame is copied once").Which.Should().Be(
+            new FakeMetalWindow.SharedWrite(_writer.Buffers.Single().Surface, Size.Width, Size.Height),
+            "the frame is copied at the size the encoder started with, not the window's");
         _writer.LiveReferences.Should().Be(1, "the encoder keeps the held frame");
 
         encoder.CaptureAndSubmit(3, 60);
@@ -289,7 +291,7 @@ public sealed class MacVideoEncoderTests : IDisposable
         {
             using OrbScene scene = OrbScene.Create((width, height) => SKSurface.Create(new SKImageInfo(width, height, SKColorType.Bgra8888, SKAlphaType.Premul)));
             SKSizeI size = window.PixelSize;
-            window.Present(0, new SceneLayout(scene, window.PointSize, SKRect.Create(size.Width, size.Height), null, null, null, default, OrbPose.AtRest(OrbLook.Idle)));
+            window.Present(0, new SceneLayout(scene, window.PointSize, SKRect.Create(size.Width, size.Height), size, null, null, null, default, OrbPose.AtRest(OrbLook.Idle)));
         }
 
         return window;

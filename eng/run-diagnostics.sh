@@ -13,7 +13,12 @@
 # that's what we are "proving" for that build. BUT it would be the same "test" or action in teh build to run it it just
 # get's a different istruciton."). Run as `denice gui --record <mp4> --diagnostics-script <script>`, so the script's end
 # stops the recording and closes Denice. Passes when Denice exits 0, the MP4 is over 1 KB, the start's timeline has
-# first-frame, ready and show-finished, the run Passed and every step Passed. The .txt is written whether it passes or not.
+# first-frame, ready and show-finished, the run Passed, every step Passed, and the video was recorded at RECORDING_SIZE.
+# The .txt is written whether it passes or not.
+# Every OS records at one size (Tim, #149: "Once they are the same size (and from now on they should stay so) we can then
+# merge the together and make a composit showing denice on every OS."): before the run, the throwaway user's Setting
+# recording.size is set to RECORDING_SIZE through the loader, so Denice draws and records the run at that size off-screen
+# whatever the runner's screen, and its window shows the recording fitted.
 # A run that does not end in time is stopped with everything it started: the loader runs the version (the host and .NET)
 # as its child, so Denice gets its own process group (job control) and the whole group is stopped, TERM and then KILL
 # after DENICE_DIAGNOSTICS_GRACE seconds; on Windows taskkill ends the loader's process tree.
@@ -61,6 +66,7 @@ esac
 NAME="$(tr -d '[:space:]' < "$REPO_ROOT/diagnostics/this-build")"
 SCRIPT="$REPO_ROOT/diagnostics/$NAME"
 [ -n "$NAME" ] && [ -f "$SCRIPT" ] || { echo "run-diagnostics: diagnostics/this-build names no script in diagnostics/ ('$NAME')" >&2; exit 2; }
+RECORDING_SIZE=1920x1080
 VIDEO="$OUT/diagnostics-$OS.mp4"
 RESULT="$OUT/diagnostics-$OS.txt"
 LOG="$OUT/diagnostics-$OS.log"
@@ -152,12 +158,17 @@ sample_stall() {
   fi
 }
 
+# The recording's size is a Setting of the throwaway user, set through the loader like any user would.
+HOME="$HOME_DIR" LOCALAPPDATA="$(native "$HOME_DIR")" \
+  "$LOADER" settings set recording.size "$RECORDING_SIZE" < /dev/null > "$LOG" 2>&1 \
+  || { cat "$LOG" >&2; echo "run-diagnostics: could not set recording.size $RECORDING_SIZE" >&2; exit 1; }
+
 # Job control: the background job below is its own process group, whose id is the loader's pid.
 set -m
 started="$(date +%s)"
 killed=""
 HOME="$HOME_DIR" LOCALAPPDATA="$(native "$HOME_DIR")" \
-  "$LOADER" gui --record "$(native "$VIDEO")" --diagnostics-script "$(native "$SCRIPT")" < /dev/null > "$LOG" 2>&1 &
+  "$LOADER" gui --record "$(native "$VIDEO")" --diagnostics-script "$(native "$SCRIPT")" < /dev/null >> "$LOG" 2>&1 &
 pid=$!
 [ -z "$stall_note" ] || echo "$stall_note" >> "$LOG"
 while kill -0 "$pid" 2> /dev/null; do
@@ -187,6 +198,7 @@ steps="$(awk '/^diagnostics step / { n++ } END { print n + 0 }' "$LOG")"
 [ "$steps" -gt 0 ] || problems+=("the run lists no steps")
 failed_steps="$(awk '/^diagnostics step / && !/ state=Passed / { n++ } END { print n + 0 }' "$LOG")"
 [ "$failed_steps" -eq 0 ] || problems+=("$failed_steps step(s) did not pass")
+grep -q " frames including holds at $RECORDING_SIZE;" "$LOG" || problems+=("the recording is not $RECORDING_SIZE")
 
 # What Denice and Chromium wrote in the throwaway home during a failed run, copied beside the result.
 home_files=()

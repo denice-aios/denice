@@ -56,6 +56,9 @@ internal sealed class FakeDesktopWindow : IDesktopWindow
 
     internal int Pumps { get; private set; }
 
+    /// <summary>Gets how the scene sat in the window at each pump, as the core gave it.</summary>
+    internal List<SceneFit> Fits { get; } = [];
+
     internal Action<IPlatformBrowser>? OnPump { get; set; }
 
     internal Exception? ImportFailure { get; set; }
@@ -111,9 +114,10 @@ internal sealed class FakeDesktopWindow : IDesktopWindow
     }
 
     /// <inheritdoc />
-    public void PumpEvents()
+    public void PumpEvents(SceneFit fit)
     {
         Pumps++;
+        Fits.Add(fit);
         OnPump?.Invoke(ServiceLookup.Get<IPlatformBrowser>());
     }
 
@@ -139,7 +143,7 @@ internal sealed class FakeDesktopWindow : IDesktopWindow
     public void Present(double seconds, in SceneLayout layout)
     {
         _events.Add("present");
-        Presented.Add(new Presentation(seconds, layout.PixelSize, layout.SceneSize, layout.SceneDestination, layout.OrbSlot, layout.PageSource, layout.PopupSource, layout.PopupDestination, layout.Look));
+        Presented.Add(new Presentation(seconds, layout.PixelSize, layout.SceneSize, layout.SceneDestination, layout.WindowSize, layout.WindowDestination, layout.OrbSlot, layout.PageSource, layout.PopupSource, layout.PopupDestination, layout.Look));
     }
 
     /// <inheritdoc />
@@ -165,7 +169,7 @@ internal sealed class FakeDesktopWindow : IDesktopWindow
     /// <param name="PopupDestination">The popup's rectangle in the scene.</param>
     /// <param name="Look">How the orb looked.</param>
     [StructLayout(LayoutKind.Auto)]
-    internal readonly record struct Presentation(double Seconds, SKSizeI Size, SKSizeI SceneSize, SKRect SceneDestination, SKRect? OrbSlot, SKRect? PageSource, SKRect? PopupSource, SKRect PopupDestination, OrbLook Look);
+    internal readonly record struct Presentation(double Seconds, SKSizeI Size, SKSizeI SceneSize, SKRect SceneDestination, SKSizeI WindowSize, SKRect WindowDestination, SKRect? OrbSlot, SKRect? PageSource, SKRect? PopupSource, SKRect PopupDestination, OrbLook Look);
 
     private sealed class Scope(FakeDesktopWindow window) : IDisposable
     {

@@ -187,7 +187,7 @@ public sealed partial class DesktopGpuTests
         {
             context.AttachWindow(window.Handle);
             using var scene = OrbScene.Create(context.CreateSurface);
-            window.Pump();
+            window.Pump(SceneFit.FollowsWindow);
             SKSizeI size = window.GetClientSize();
             Assert.True(size.Width > 0 && size.Height > 0);
             using SKBitmap first = DrawFrame(context, scene, size, 0);

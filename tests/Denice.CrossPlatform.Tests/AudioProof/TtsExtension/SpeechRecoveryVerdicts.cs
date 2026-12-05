@@ -312,6 +312,16 @@ internal static class SpeechRecoveryVerdicts
                 ["toneFramesMixed"] = segment.Mix.Matched,
                 ["nonZeroInSegment"] = segment.Mix.InMix,
                 ["identical"] = segment.Mix.Identical,
+                ["firstMismatch"] = segment.Mix.FirstMismatch is { } mismatch
+                    ? new JsonObject
+                    {
+                        ["frame"] = mismatch.Frame,
+                        ["mixedIndex"] = mismatch.MixedIndex,
+                        ["expected"] = mismatch.Expected,
+                        ["actual"] = mismatch.Actual,
+                        ["hostMs"] = mismatch.HostMilliseconds,
+                    }
+                    : null,
             });
         }
 

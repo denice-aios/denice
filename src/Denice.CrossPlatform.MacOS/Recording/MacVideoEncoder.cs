@@ -25,6 +25,7 @@ internal sealed class MacVideoEncoder : IVideoEncoder
     internal const int AllocationThresholdExceeded = -6689;
 
     private string _destination = string.Empty;
+    private SKSizeI _size;
     private VideoWriterState? _writer;
     private RecordedAudioState? _audio;
     private PixelBufferState? _reserved;
@@ -76,6 +77,7 @@ internal sealed class MacVideoEncoder : IVideoEncoder
         // An existing output causes an error.
         IVideoWriter writer = ServiceLookup.Get<IVideoWriter>();
         _destination = path;
+        _size = size;
         _poolFailure = 0;
         _writer = writer.Open(path, width, height);
         try
@@ -137,7 +139,7 @@ internal sealed class MacVideoEncoder : IVideoEncoder
         try
         {
             MacGpuWindow window = ServiceLookup.Get<IDesktopWindow>() as MacGpuWindow ?? throw new RecordingException("The encoder captures the macOS window.");
-            window.CopyRecordingFrame(buffer);
+            window.CopyRecordingFrame(buffer, _size);
             Append(buffer, frameIndex, fps);
         }
         catch (IOException exception)

@@ -2,6 +2,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Drawing;
 using System.Globalization;
 using System.IO;
 using System.Linq;
@@ -98,6 +99,19 @@ public sealed class SettingsFile
         return TimeSpan.FromSeconds(values.TryGetValue(SettingDefinition.BrowserGpuCopyTimeoutSecondsName, out string? seconds)
             ? int.Parse(seconds, CultureInfo.InvariantCulture)
             : 10);
+    }
+
+    /// <summary>
+    /// Reads the size a recorded run draws and records at: <see langword="null"/> for the window's own size (the default,
+    /// <c>window</c>), otherwise the fixed size in pixels, one pixel per point.
+    /// </summary>
+    /// <returns>The fixed recording size, or <see langword="null"/> to follow the window.</returns>
+    public Size? ReadRecordingSize()
+    {
+        IReadOnlyDictionary<string, string> values = Locked(Load);
+        return values.TryGetValue(SettingDefinition.RecordingSizeName, out string? size) && SettingDefinition.TryParseRecordingSize(size, out int width, out int height)
+            ? new Size(width, height)
+            : null;
     }
 
     /// <summary>Reads the typed update settings.</summary>
