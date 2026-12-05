@@ -1,6 +1,6 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
-using Denice.Abstractions.Contracts;
+using Denice.Composition;
 using Denice.Desktop.Audio;
 
 namespace Denice.Desktop.Frames;
@@ -18,8 +18,8 @@ namespace Denice.Desktop.Frames;
 /// Tim agreed: the jitter starts at the first return to the mark, at or after the mark's minimum hold, that leaves the
 /// sound its lead before it once Denice is ready; a fast start plays straight through. Tim: "some parts of it (liek the
 /// Adaptive AI enterprise logo) should be held for min time." The show follows the page's motion preference until ready,
-/// and keeps the one it had at ready for the rest. When the jitter to start ends the show has finished, which the start's
-/// timeline records once. Times are seconds on the run's frame clock. Not thread-safe: its owner serializes its calls.
+/// and keeps the one it had at ready for the rest. When the jitter to start ends the show has finished (<see cref="Finished"/>),
+/// which the run reports to the start's timeline once. Its sound plays through the desktop host's mixer. Times are seconds on the run's frame clock. Not thread-safe: its owner serializes its calls.
 /// </summary>
 internal sealed class BootShow
 {
@@ -46,8 +46,6 @@ internal sealed class BootShow
     private readonly Queue<int> _plannedLoops = new();
     private readonly HostSound _sound;
     private readonly HostSound _reducedSound;
-    private readonly Action<HostSound> _play;
-    private readonly IStartupTimeline _startup;
     private HostSound? _readySound;
     private double _soundAt = double.PositiveInfinity;
     private double _jitterAt = double.PositiveInfinity;
@@ -57,14 +55,12 @@ internal sealed class BootShow
     private int _route;
     private double _clipStart;
 
-    private BootShow(OrbMotion motion, HostSound sound, HostSound reducedSound, Action<HostSound> play, IStartupTimeline startup)
+    private BootShow(OrbMotion motion, HostSound sound, HostSound reducedSound)
     {
         _rig = motion.Rig;
         _opening = motion.Opening;
         _sound = sound;
         _reducedSound = reducedSound;
-        _play = play;
-        _startup = startup;
         _edge = _rig.FindEdge(OrbClip.LeadIn);
         _route = Pick(_rig.Edges[_edge].Routes);
     }
@@ -79,36 +75,28 @@ internal sealed class BootShow
     internal double JitterAt => _jitterAt;
 
     /// <summary>Creates the show with the embedded Inviting sounds.</summary>
-    /// <param name="play">Plays a sound into the speakers and the recording.</param>
-    /// <param name="startup">The start's timeline, which records the show's end.</param>
     /// <returns>The show, before its first frame.</returns>
-    internal static BootShow Create(Action<HostSound> play, IStartupTimeline startup) =>
-        Create(HostSound.Inviting, HostSound.InvitingReduced, play, startup);
+    internal static BootShow Create() =>
+        Create(HostSound.Inviting, HostSound.InvitingReduced);
 
     /// <summary>Creates the show with the given sounds, playing the stored motion embedded in the app.</summary>
     /// <param name="sound">The sound played at the jitter, lined up on its cue.</param>
     /// <param name="reducedSound">The sound played instead with reduced motion.</param>
-    /// <param name="play">Plays a sound into the speakers and the recording.</param>
-    /// <param name="startup">The start's timeline, which records the show's end.</param>
     /// <returns>The show, before its first frame.</returns>
-    internal static BootShow Create(HostSound sound, HostSound reducedSound, Action<HostSound> play, IStartupTimeline startup) =>
-        Create(OrbMotion.Stored, sound, reducedSound, play, startup);
+    internal static BootShow Create(HostSound sound, HostSound reducedSound) =>
+        Create(OrbMotion.Stored, sound, reducedSound);
 
     /// <summary>Creates the show with the given sounds over the given stored motion.</summary>
     /// <param name="motion">The orb's stored motion, whose boot clips the show plays.</param>
     /// <param name="sound">The sound played at the jitter, lined up on its cue.</param>
     /// <param name="reducedSound">The sound played instead with reduced motion.</param>
-    /// <param name="play">Plays a sound into the speakers and the recording.</param>
-    /// <param name="startup">The start's timeline, which records the show's end.</param>
     /// <returns>The show, before its first frame.</returns>
-    internal static BootShow Create(OrbMotion motion, HostSound sound, HostSound reducedSound, Action<HostSound> play, IStartupTimeline startup)
+    internal static BootShow Create(OrbMotion motion, HostSound sound, HostSound reducedSound)
     {
         ArgumentNullException.ThrowIfNull(motion);
         ArgumentNullException.ThrowIfNull(sound);
         ArgumentNullException.ThrowIfNull(reducedSound);
-        ArgumentNullException.ThrowIfNull(play);
-        ArgumentNullException.ThrowIfNull(startup);
-        return new BootShow(motion, sound, reducedSound, play, startup);
+        return new BootShow(motion, sound, reducedSound);
     }
 
     /// <summary>
@@ -187,7 +175,7 @@ internal sealed class BootShow
         if (_readySound is { } sound && !_soundPlayed && seconds >= _soundAt)
         {
             _soundPlayed = true;
-            _play(sound);
+            ServiceLookup.Get<IDesktopHost>().PlaySound(sound);
         }
 
         while (seconds - _clipStart >= _rig.Seconds(_edge, _route))
@@ -266,7 +254,6 @@ internal sealed class BootShow
         if (played.Clip == OrbClip.JitterToStart && !Finished)
         {
             Finished = true;
-            _startup.ShowFinished();
         }
 
         _edge = _rig.FindEdge(OrbClip.Idle, played.To);

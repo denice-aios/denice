@@ -1,6 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System.Globalization;
+using Denice.Composition;
 
 namespace Denice.Desktop.Recording;
 
@@ -94,8 +95,6 @@ internal sealed partial class RecordingPipeline
 
     private int Fps => _frames!.FramesPerSecond;
 
-    private TimeProvider Clock => _frames!.Clock;
-
     private bool CanRecord => _encoder is not null && _accepting && RecordingError is null;
 
     /// <summary>Creates the desktop's pipeline, with no recording attached.</summary>
@@ -129,14 +128,12 @@ internal sealed partial class RecordingPipeline
     /// starts. The timeline's origin follows the encoder's start, so frame 0 is the recording's first video frame and audio
     /// sample. The calling thread becomes the recording's thread.
     /// </summary>
-    /// <param name="clock">The run's clock.</param>
     /// <param name="encoders">Creates and starts the encoder, or <see langword="null"/> for a run without a recording.</param>
     /// <param name="showTitle">Shows a window title: <see cref="FailedTitle"/> and the recording error, once, when it is first kept.</param>
     /// <param name="framesPerSecond">The frame slots per second.</param>
     /// <returns>The run's frame timeline.</returns>
-    internal FrameClock Start(TimeProvider clock, Func<IVideoEncoder>? encoders, Action<string> showTitle, int framesPerSecond = FrameClock.DefaultFramesPerSecond)
+    internal FrameClock Start(Func<IVideoEncoder>? encoders, Action<string> showTitle, int framesPerSecond = FrameClock.DefaultFramesPerSecond)
     {
-        ArgumentNullException.ThrowIfNull(clock);
         ArgumentNullException.ThrowIfNull(showTitle);
         if (_encoder is not null)
         {
@@ -144,7 +141,7 @@ internal sealed partial class RecordingPipeline
         }
 
         IVideoEncoder? encoder = encoders?.Invoke();
-        FrameClock frames = FrameClock.Start(clock, framesPerSecond);
+        FrameClock frames = FrameClock.Start(framesPerSecond);
         if (encoder is null)
         {
             return frames;
@@ -152,8 +149,8 @@ internal sealed partial class RecordingPipeline
 
         _thread = Thread.CurrentThread;
         _frames = frames;
-        _timeline = RecordingAudioTimeline.Create(clock, () => frames.OriginTimestamp);
-        _audio = AudioTrack.Create(encoder.Audio, clock);
+        _timeline = RecordingAudioTimeline.Create(() => frames.OriginTimestamp);
+        _audio = AudioTrack.Create(encoder.Audio);
         _showTitle = showTitle;
         _lastFrame = -1;
         _lastRequestedFrame = -1;
@@ -307,12 +304,12 @@ internal sealed partial class RecordingPipeline
     private static string Snapshot(string label, TimeSpan elapsed) =>
         string.Create(CultureInfo.InvariantCulture, $"{label} at {elapsed.TotalMilliseconds:F1} ms");
 
-    private void AwaitFinalization(IVideoEncoder encoder, Task<bool> worker)
+    private static void AwaitFinalization(IVideoEncoder encoder, Task<bool> worker)
     {
         bool finalized;
         try
         {
-            finalized = worker.WaitAsync(FinalizationTimeout, Clock, CancellationToken.None).GetAwaiter().GetResult();
+            finalized = worker.WaitAsync(FinalizationTimeout, ServiceLookup.Get<TimeProvider>(), CancellationToken.None).GetAwaiter().GetResult();
         }
         catch (TimeoutException exception)
         {
@@ -358,9 +355,9 @@ internal sealed partial class RecordingPipeline
 
         _dropping = false;
 
-        long started = Clock.GetTimestamp();
+        long started = ServiceLookup.Get<TimeProvider>().GetTimestamp();
         encoder.CaptureAndSubmit(frameIndex, Fps);
-        CaptureMilliseconds += Clock.GetElapsedTime(started).TotalMilliseconds;
+        CaptureMilliseconds += ServiceLookup.Get<TimeProvider>().GetElapsedTime(started).TotalMilliseconds;
         _lastFrame = frameIndex;
         AcceptedFrames++;
         EncodedFrames++;
@@ -376,9 +373,9 @@ internal sealed partial class RecordingPipeline
                 return false;
             }
 
-            long started = Clock.GetTimestamp();
+            long started = ServiceLookup.Get<TimeProvider>().GetTimestamp();
             encoder.SubmitHeld(_lastFrame + 1, Fps);
-            HeldMilliseconds += Clock.GetElapsedTime(started).TotalMilliseconds;
+            HeldMilliseconds += ServiceLookup.Get<TimeProvider>().GetElapsedTime(started).TotalMilliseconds;
             _lastFrame++;
             EncodedFrames++;
             submitted++;
@@ -389,7 +386,7 @@ internal sealed partial class RecordingPipeline
 
     private void DrainHeldFrames(IVideoEncoder encoder)
     {
-        long started = Clock.GetTimestamp();
+        long started = ServiceLookup.Get<TimeProvider>().GetTimestamp();
         List<string> trace = [DescribeDrain("S0 drain start", TimeSpan.Zero, encoder)];
         TimeSpan nextTrace = DrainTraceInterval;
         try
@@ -397,7 +394,7 @@ internal sealed partial class RecordingPipeline
             while (!FillHeldFrames(encoder, _lastRequestedFrame + 1))
             {
                 _audio!.Drain();
-                TimeSpan elapsed = Clock.GetElapsedTime(started);
+                TimeSpan elapsed = ServiceLookup.Get<TimeProvider>().GetElapsedTime(started);
                 if (elapsed > HeldFrameDrainTimeout)
                 {
                     trace.Add(DescribeDrain("S1 drain timeout", elapsed, encoder));
@@ -413,10 +410,10 @@ internal sealed partial class RecordingPipeline
                     }
                 }
 
-                Task.Delay(DrainPoll, Clock).GetAwaiter().GetResult();
+                Task.Delay(DrainPoll, ServiceLookup.Get<TimeProvider>()).GetAwaiter().GetResult();
             }
 
-            trace.Add(DescribeDrain("drained", Clock.GetElapsedTime(started), encoder));
+            trace.Add(DescribeDrain("drained", ServiceLookup.Get<TimeProvider>().GetElapsedTime(started), encoder));
         }
         finally
         {

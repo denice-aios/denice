@@ -1,5 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using Denice.Composition;
+
 namespace Denice.Desktop.Recording;
 
 /// <summary>
@@ -13,15 +15,11 @@ internal sealed class FrameClock
 
     private long _lastFrame = -1;
 
-    private FrameClock(TimeProvider clock, int framesPerSecond)
+    private FrameClock(int framesPerSecond)
     {
-        Clock = clock;
         FramesPerSecond = framesPerSecond;
-        OriginTimestamp = clock.GetTimestamp();
+        OriginTimestamp = ServiceLookup.Get<TimeProvider>().GetTimestamp();
     }
-
-    /// <summary>Gets the run's clock.</summary>
-    internal TimeProvider Clock { get; }
 
     /// <summary>Gets the frame slots per second, the video timestamp rate.</summary>
     internal int FramesPerSecond { get; }
@@ -30,17 +28,15 @@ internal sealed class FrameClock
     internal long OriginTimestamp { get; }
 
     /// <summary>Gets the time since the origin.</summary>
-    internal TimeSpan Elapsed => Clock.GetElapsedTime(OriginTimestamp);
+    internal TimeSpan Elapsed => ServiceLookup.Get<TimeProvider>().GetElapsedTime(OriginTimestamp);
 
-    /// <summary>Starts a timeline at the clock's current time.</summary>
-    /// <param name="clock">The run's clock.</param>
+    /// <summary>Starts a timeline at the run's clock's current time.</summary>
     /// <param name="framesPerSecond">The frame slots per second.</param>
     /// <returns>The timeline, with no frame taken yet.</returns>
-    internal static FrameClock Start(TimeProvider clock, int framesPerSecond = DefaultFramesPerSecond)
+    internal static FrameClock Start(int framesPerSecond = DefaultFramesPerSecond)
     {
-        ArgumentNullException.ThrowIfNull(clock);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(framesPerSecond);
-        return new(clock, framesPerSecond);
+        return new(framesPerSecond);
     }
 
     /// <summary>Takes the current slot's frame unless that slot was already taken; missed slots are skipped, never replayed.</summary>

@@ -1,5 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using Denice.Composition;
+
 namespace Denice.Desktop.Audio;
 
 /// <summary>
@@ -14,12 +16,6 @@ internal sealed class BrowserMixer : IDisposable
     private IMixerOutput? _output;
 
     private BrowserMixer(Func<MixerCore, TimeProvider, IMixerOutput> createOutput) => _createOutput = createOutput;
-
-    /// <summary>Gets the mixer core every redirected stream and page speech joins.</summary>
-    internal MixerCore Core { get; } = new();
-
-    /// <summary>Gets the injected clock given to Start, or null before the mixer has started.</summary>
-    internal TimeProvider? Clock { get; private set; }
 
     /// <summary>Gets a value indicating whether the mixer's output is playing.</summary>
     internal bool IsStarted => _output is not null;
@@ -53,11 +49,11 @@ internal sealed class BrowserMixer : IDisposable
             throw new InvalidOperationException("The browser audio output has already started.");
         }
 
-        Core.UseClock(clock);
-        IMixerOutput output = _createOutput(Core, clock);
+        MixerCore core = ServiceLookup.Get<MixerCore>();
+        IMixerOutput output = _createOutput(core, clock);
         try
         {
-            output.Start(Core, clock);
+            output.Start(core, clock);
         }
         catch
         {
@@ -66,6 +62,5 @@ internal sealed class BrowserMixer : IDisposable
         }
 
         _output = output;
-        Clock = clock;
     }
 }

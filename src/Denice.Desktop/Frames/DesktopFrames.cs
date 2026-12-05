@@ -1,6 +1,6 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
-using Denice.Abstractions.Contracts;
+using Denice.Composition;
 using Denice.Desktop.Browser;
 using Denice.Desktop.Recording;
 using SkiaSharp;
@@ -25,8 +25,6 @@ internal sealed class DesktopFrames : IDisposable
     private readonly IDesktopWindow _window;
     private readonly RecordingPipeline _recording;
     private readonly FrameStatistics _statistics;
-    private readonly IStartupTimeline _startup;
-    private readonly TimeProvider _clock;
     private readonly OrbScene _scene;
     private readonly BootShow _show;
     private readonly LayoutNumbers _layout;
@@ -39,14 +37,13 @@ internal sealed class DesktopFrames : IDisposable
     private SKSizeI _pixels;
     private SKSizeI _points;
     private string? _pendingStatus;
+    private bool _presented;
 
-    private DesktopFrames(IDesktopWindow window, RecordingPipeline recording, FrameStatistics statistics, IStartupTimeline startup, TimeProvider clock, BootShow show, LayoutNumbers layout)
+    private DesktopFrames(IDesktopWindow window, RecordingPipeline recording, FrameStatistics statistics, BootShow show, LayoutNumbers layout)
     {
         _window = window;
         _recording = recording;
         _statistics = statistics;
-        _startup = startup;
-        _clock = clock;
         _show = show;
         _layout = layout;
         _pixels = window.PixelSize;
@@ -65,6 +62,18 @@ internal sealed class DesktopFrames : IDisposable
             lock (_layers)
             {
                 return _pageSource.HasValue;
+            }
+        }
+    }
+
+    /// <summary>Gets a value indicating whether a frame has been presented; the run reports the first to the start's timeline.</summary>
+    internal bool Presented
+    {
+        get
+        {
+            lock (_layers)
+            {
+                return _presented;
             }
         }
     }
@@ -111,19 +120,15 @@ internal sealed class DesktopFrames : IDisposable
     /// <param name="window">The run's window, which outlives these frames.</param>
     /// <param name="recording">The run's recording pipeline.</param>
     /// <param name="statistics">The counters this run adds to.</param>
-    /// <param name="startup">The start's timeline, which records the first presented frame.</param>
-    /// <param name="clock">The run's clock.</param>
     /// <param name="show">The boot show the orb plays from the first frame.</param>
     /// <returns>The frames.</returns>
-    internal static DesktopFrames Create(IDesktopWindow window, RecordingPipeline recording, FrameStatistics statistics, IStartupTimeline startup, TimeProvider clock, BootShow show)
+    internal static DesktopFrames Create(IDesktopWindow window, RecordingPipeline recording, FrameStatistics statistics, BootShow show)
     {
         ArgumentNullException.ThrowIfNull(window);
         ArgumentNullException.ThrowIfNull(recording);
         ArgumentNullException.ThrowIfNull(statistics);
-        ArgumentNullException.ThrowIfNull(startup);
-        ArgumentNullException.ThrowIfNull(clock);
         ArgumentNullException.ThrowIfNull(show);
-        return new DesktopFrames(window, recording, statistics, startup, clock, show, LayoutNumbers.Screen);
+        return new DesktopFrames(window, recording, statistics, show, LayoutNumbers.Screen);
     }
 
     /// <summary>
@@ -155,7 +160,7 @@ internal sealed class DesktopFrames : IDisposable
     /// <exception cref="RecordingException">The encoder could not start or failed before its first frame.</exception>
     internal void Start(Func<IVideoEncoder>? encoders)
     {
-        WithGpu(() => _frames = _recording.Start(_clock, encoders, KeepStatus));
+        WithGpu(() => _frames = _recording.Start(encoders, KeepStatus));
         Render();
     }
 
@@ -309,9 +314,10 @@ internal sealed class DesktopFrames : IDisposable
             long dropped = _recording.DroppedFrames;
             using (_window.UseGpu())
             {
-                long renderStart = _clock.GetTimestamp();
+                TimeProvider clock = ServiceLookup.Get<TimeProvider>();
+                long renderStart = clock.GetTimestamp();
                 Present(seconds, size);
-                _statistics.RenderMilliseconds += _clock.GetElapsedTime(renderStart).TotalMilliseconds;
+                _statistics.RenderMilliseconds += clock.GetElapsedTime(renderStart).TotalMilliseconds;
                 _recording.RecordFrame(frameIndex);
             }
 
@@ -357,6 +363,6 @@ internal sealed class DesktopFrames : IDisposable
             _popupDestination,
             _show.Advance(seconds));
         _window.Present(seconds, in layout);
-        _startup.FirstFrame();
+        _presented = true;
     }
 }

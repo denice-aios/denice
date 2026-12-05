@@ -1,5 +1,6 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using Denice.Composition;
 using Denice.CrossPlatform.Failures;
 using Denice.CrossPlatform.Windows.Browser;
 using Denice.CrossPlatform.Windows.Recording;
@@ -34,10 +35,10 @@ internal sealed class WindowsDesktopHost : IDesktopHost
     public IPlatformBrowser Browser { get; }
 
     /// <inheritdoc />
-    public IPageSpeech Speech => NoPageSpeech.Instance;
+    public IPageSpeech Speech => ServiceLookup.Get<NoPageSpeech>();
 
     /// <inheritdoc />
-    public IDesktopWindow OpenWindow(int width, int height, ICallbackFailures graphics, TimeSpan browserGpuCopyTimeout, TimeProvider clock) =>
+    public IDesktopWindow OpenWindow(int width, int height, CallbackFailures graphics, TimeSpan browserGpuCopyTimeout, TimeProvider clock) =>
         WindowsDesktopWindow.Create(width, height, graphics, browserGpuCopyTimeout, _termination, clock);
 
     /// <inheritdoc />
@@ -54,7 +55,7 @@ internal sealed class WindowsDesktopHost : IDesktopHost
     public void ReleaseAudio() => _audio.Dispose();
 
     /// <inheritdoc />
-    public void PlaySound(HostSound sound) => _audio.Core.PlaySound(sound);
+    public void PlaySound(HostSound sound) => ServiceLookup.Get<MixerCore>().PlaySound(sound);
 
     /// <summary>Creates the host whose browser audio plays on the system's default render endpoint.</summary>
     /// <param name="termination">Ends the process when a borrowed browser GPU frame cannot be completed safely.</param>

@@ -10,6 +10,16 @@ namespace Denice.Desktop.Frames;
 /// </summary>
 internal interface IFrameRunner : IDisposable
 {
+    /// <summary>Gets a value indicating whether the runner is open: between <see cref="Open"/> and <see cref="Close"/>.</summary>
+    bool IsOpen { get; }
+
+    /// <summary>Opens the runner over one run's frames, rendering nothing until <see cref="StartFrames"/>.</summary>
+    /// <param name="frames">The run's frames, disposed after the runner closes.</param>
+    void Open(DesktopFrames frames);
+
+    /// <summary>Closes the runner: its thread finishes its queued work and ends. A closed runner may be opened again.</summary>
+    void Close();
+
     /// <summary>Starts the frame clock and the recording and renders the first frame; returns once it is presented.</summary>
     /// <param name="encoders">Creates the recording's encoder, or <see langword="null"/> for no recording.</param>
     /// <exception cref="RecordingException">The encoder could not start or failed before its first frame.</exception>

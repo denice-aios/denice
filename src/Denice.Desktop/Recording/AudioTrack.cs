@@ -1,6 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System.Globalization;
+using Denice.Composition;
 
 namespace Denice.Desktop.Recording;
 
@@ -17,16 +18,11 @@ internal sealed class AudioTrack
     private const int MaximumSilenceBlocksPerDrain = 8;
     private static readonly float[] SilentSamples = new float[AudioWritePlanner.SilenceBlockFrames * Channels];
     private readonly IAudioTrackInput _input;
-    private readonly TimeProvider _clock;
     private readonly AudioPacketQueue _pending = AudioPacketQueue.Create(96000);
     private readonly AudioWritePlanner _plan = AudioWritePlanner.Create(MaximumSilenceBlocksPerDrain);
     private bool _ended;
 
-    private AudioTrack(IAudioTrackInput input, TimeProvider clock)
-    {
-        _input = input;
-        _clock = clock;
-    }
+    private AudioTrack(IAudioTrackInput input) => _input = input;
 
     /// <summary>Gets the sample position after everything submitted so far.</summary>
     internal long WrittenPosition => _plan.WrittenPosition;
@@ -39,13 +35,11 @@ internal sealed class AudioTrack
 
     /// <summary>Creates the track over its encoder input.</summary>
     /// <param name="input">The encoder input.</param>
-    /// <param name="clock">The shared recording clock that bounds <see cref="Finish"/>.</param>
     /// <returns>The empty track.</returns>
-    internal static AudioTrack Create(IAudioTrackInput input, TimeProvider clock)
+    internal static AudioTrack Create(IAudioTrackInput input)
     {
         ArgumentNullException.ThrowIfNull(input);
-        ArgumentNullException.ThrowIfNull(clock);
-        return new(input, clock);
+        return new(input);
     }
 
     /// <summary>
@@ -117,18 +111,19 @@ internal sealed class AudioTrack
             return;
         }
 
-        long started = _clock.GetTimestamp();
+        TimeProvider clock = ServiceLookup.Get<TimeProvider>();
+        long started = clock.GetTimestamp();
         while (_pending.Count > 0 || !_plan.IsSilenceComplete)
         {
             Drain();
             if (_pending.Count > 0 || !_plan.IsSilenceComplete)
             {
-                if (_clock.GetElapsedTime(started) > TimeSpan.FromSeconds(5))
+                if (clock.GetElapsedTime(started) > TimeSpan.FromSeconds(5))
                 {
                     throw new IOException("The audio encoder did not drain within five seconds.");
                 }
 
-                Task.Delay(TimeSpan.FromMilliseconds(1), _clock).GetAwaiter().GetResult();
+                Task.Delay(TimeSpan.FromMilliseconds(1), clock).GetAwaiter().GetResult();
             }
         }
 

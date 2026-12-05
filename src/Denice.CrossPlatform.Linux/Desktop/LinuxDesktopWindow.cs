@@ -139,7 +139,7 @@ internal sealed class LinuxDesktopWindow : IDesktopWindow
     /// <param name="graphics">Records the X error handler's failures for the run loop.</param>
     /// <returns>The window.</returns>
     /// <remarks>X11 startup trapping is finished and restored before CefInitialize.</remarks>
-    internal static LinuxDesktopWindow Create(int width, int height, ICallbackFailures graphics) =>
+    internal static LinuxDesktopWindow Create(int width, int height, CallbackFailures graphics) =>
         Create(LinuxGpuContext.Create(width, height, graphics));
 
     /// <summary>Composes over the given GPU context, which the window then owns, with the DMA-BUF import on it.</summary>

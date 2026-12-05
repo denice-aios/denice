@@ -1,5 +1,6 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using Denice.Composition;
 using Denice.Desktop.Audio;
 using Denice.Desktop.Browser;
 using Xilium.CefGlue;
@@ -48,5 +49,5 @@ internal sealed class WindowsChromiumHost : IChromiumHost
     /// <param name="mixer">The browser mixer; the desktop starts it before the browser starts and disposes it after CEF shutdown.</param>
     /// <returns>The browser capability.</returns>
     internal static IPlatformBrowser CreateBrowser(IChromiumHost host, BrowserMixer mixer) =>
-        CefPlatformBrowser.Create(host, NoPageSpeech.Instance, RedirectedBrowserAudio.Create(mixer, WindowsBrowserAudioRedirection.Create()));
+        CefPlatformBrowser.Create(host, ServiceLookup.Get<NoPageSpeech>(), RedirectedBrowserAudio.Create(mixer, WindowsBrowserAudioRedirection.Create()));
 }

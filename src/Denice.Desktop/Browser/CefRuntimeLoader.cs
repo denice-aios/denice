@@ -11,12 +11,12 @@ namespace Denice.Desktop.Browser;
 /// </summary>
 internal sealed class CefRuntimeLoader : ICefRuntimeLoader
 {
-    private CefRuntimeLoader()
+    /// <summary>
+    /// Initializes a new instance of the <see cref="CefRuntimeLoader"/> class. Made only in the assembly's Register method.
+    /// </summary>
+    internal CefRuntimeLoader()
     {
     }
-
-    /// <summary>Gets the loader.</summary>
-    internal static ICefRuntimeLoader Instance { get; } = new CefRuntimeLoader();
 
     /// <inheritdoc />
     public void Load()

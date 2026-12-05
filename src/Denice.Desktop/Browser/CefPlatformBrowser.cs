@@ -52,7 +52,7 @@ internal sealed class CefPlatformBrowser : IPlatformBrowser
         _runtime.Load();
 
         // After CefRuntime.Load and before Initialize: the redirection must be in place before CEF creates any audio stream.
-        _audio?.Install(audio);
+        _audio?.Install();
         _runtime.Initialize(cachePath, debugPort);
         _initialized = true;
         try

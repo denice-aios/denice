@@ -27,7 +27,7 @@ internal sealed class PulseSpeechCapture : IRedirectedSource, IPulseStreamReader
     private readonly float[] _scratch = new float[MixerCore.SampleRate];
     private readonly PulseConnection _connection;
     private readonly TimeProvider _clock;
-    private readonly ICallbackFailures _failures;
+    private readonly CallbackFailures _failures;
     private readonly ISpeechCaptureObserver _observer;
     private readonly List<uint> _modules = [];
     private nint _stream;
@@ -37,7 +37,7 @@ internal sealed class PulseSpeechCapture : IRedirectedSource, IPulseStreamReader
     private volatile bool _armed;
     private long _trimmedFrames;
 
-    private PulseSpeechCapture(PulseConnection connection, TimeProvider clock, ICallbackFailures failures, ISpeechCaptureObserver observer, string sink)
+    private PulseSpeechCapture(PulseConnection connection, TimeProvider clock, CallbackFailures failures, ISpeechCaptureObserver observer, string sink)
     {
         _connection = connection;
         _clock = clock;
@@ -126,7 +126,7 @@ internal sealed class PulseSpeechCapture : IRedirectedSource, IPulseStreamReader
     /// <param name="failures">The run's audio recorder, which the capture callback reports its failures through.</param>
     /// <param name="observer">What times the sounding bursts.</param>
     /// <returns>The capture.</returns>
-    internal static PulseSpeechCapture Start(int processId, TimeProvider clock, ICallbackFailures failures, ISpeechCaptureObserver observer)
+    internal static PulseSpeechCapture Start(int processId, TimeProvider clock, CallbackFailures failures, ISpeechCaptureObserver observer)
     {
         ArgumentNullException.ThrowIfNull(failures);
         ArgumentNullException.ThrowIfNull(observer);

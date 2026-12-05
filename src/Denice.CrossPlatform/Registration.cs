@@ -29,6 +29,6 @@ internal static class Registration
         r.Shared<FileSystemInfoMaker>(_ => entry => new AbstractedFileSystemInfo(entry));
         r.Shared<IEnvironment>(_ => new EnvironmentAdapter());
         r.Shared<IRandomGenerator>(_ => new RandomGeneratorAdapter());
-        r.Each<ICallbackFailures>(_ => new CallbackFailures());
+        r.Shared<ICallbackFailures>(_ => new CallbackFailureRecorder());
     }
 }

@@ -1,5 +1,6 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using Denice.Composition;
 using Denice.CrossPlatform.Failures;
 using Denice.CrossPlatform.Linux.Browser;
 using Denice.CrossPlatform.Linux.Recording;
@@ -26,7 +27,7 @@ internal sealed class LinuxDesktopHost : IDesktopHost
     {
         _audio = audio;
         _baseDirectory = baseDirectory;
-        Speech = speech ?? NoPageSpeech.Instance;
+        Speech = speech is null ? ServiceLookup.Get<NoPageSpeech>() : speech;
         Browser = LinuxChromiumHost.CreateBrowser(audio, Speech);
     }
 
@@ -37,7 +38,7 @@ internal sealed class LinuxDesktopHost : IDesktopHost
     public IPageSpeech Speech { get; }
 
     /// <inheritdoc />
-    public IDesktopWindow OpenWindow(int width, int height, ICallbackFailures graphics, TimeSpan browserGpuCopyTimeout, TimeProvider clock) =>
+    public IDesktopWindow OpenWindow(int width, int height, CallbackFailures graphics, TimeSpan browserGpuCopyTimeout, TimeProvider clock) =>
         LinuxDesktopWindow.Create(width, height, graphics);
 
     /// <inheritdoc />
@@ -55,7 +56,7 @@ internal sealed class LinuxDesktopHost : IDesktopHost
     public void ReleaseAudio() => _audio.Dispose();
 
     /// <inheritdoc />
-    public void PlaySound(HostSound sound) => _audio.Core.PlaySound(sound);
+    public void PlaySound(HostSound sound) => ServiceLookup.Get<MixerCore>().PlaySound(sound);
 
     /// <summary>Creates the Linux desktop host.</summary>
     /// <param name="baseDirectory">The application's base directory, which holds the packaged media runtime the recorder loads.</param>
@@ -70,7 +71,7 @@ internal sealed class LinuxDesktopHost : IDesktopHost
     {
         ArgumentException.ThrowIfNullOrEmpty(baseDirectory);
         ArgumentNullException.ThrowIfNull(audio);
-        return Create(baseDirectory, audio, CreateSpeech(baseDirectory, audio));
+        return Create(baseDirectory, audio, CreateSpeech(baseDirectory));
     }
 
     /// <summary>Creates the Linux desktop host on a given browser mixer with the given page speech over that mixer.</summary>
@@ -85,7 +86,7 @@ internal sealed class LinuxDesktopHost : IDesktopHost
         return new LinuxDesktopHost(audio, speech, baseDirectory);
     }
 
-    private static PageSpeech? CreateSpeech(string baseDirectory, BrowserMixer audio)
+    private static PageSpeech? CreateSpeech(string baseDirectory)
     {
         // Page speech exists only with a speech engine; none is shipped, so normal builds load no speech extension.
         if (LinuxSpeechEngines.Create() is not { } engine)
@@ -93,6 +94,6 @@ internal sealed class LinuxDesktopHost : IDesktopHost
             return null;
         }
 
-        return new PageSpeech(engine, audio.Core, baseDirectory);
+        return new PageSpeech(engine, ServiceLookup.Get<MixerCore>(), baseDirectory);
     }
 }

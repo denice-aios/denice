@@ -12,7 +12,7 @@ namespace Denice.Desktop;
 /// <summary>
 /// What one OS supplies to the shared <see cref="DesktopRun"/>: its window, its video encoder over that window, its browser
 /// with the browser audio mixer the host's own sounds play through, and its page speech. One class per OS (MacDesktopHost, WindowsDesktopHost,
-/// LinuxDesktopHost), built by that OS's PlatformServices, the one door into the desktop.
+/// LinuxDesktopHost), registered by that OS's PlatformServices.Register beside this assembly's Registration.Register.
 /// </summary>
 internal interface IDesktopHost
 {
@@ -25,11 +25,11 @@ internal interface IDesktopHost
     /// <summary>Opens the run's window and its GPU compositor.</summary>
     /// <param name="width">The scene's logical width, the window's initial size.</param>
     /// <param name="height">The scene's logical height, the window's initial size.</param>
-    /// <param name="graphics">The run's graphics failure recorder, which the window's own native callbacks record into.</param>
+    /// <param name="graphics">The run's graphics failures, which the window's own native callbacks record into.</param>
     /// <param name="browserGpuCopyTimeout">How long a borrowed browser GPU copy may stay pending (setting browser.gpuCopyTimeoutSeconds).</param>
     /// <param name="clock">The run's clock.</param>
     /// <returns>The window, disposed by the run once the browser has closed.</returns>
-    IDesktopWindow OpenWindow(int width, int height, ICallbackFailures graphics, TimeSpan browserGpuCopyTimeout, TimeProvider clock);
+    IDesktopWindow OpenWindow(int width, int height, CallbackFailures graphics, TimeSpan browserGpuCopyTimeout, TimeProvider clock);
 
     /// <summary>Creates the OS's hardware video encoder, capturing the frames <paramref name="window"/> presents.</summary>
     /// <param name="window">The window this host opened for the run.</param>

@@ -9,7 +9,8 @@ using Denice.Desktop;
 namespace Denice.CrossPlatform;
 
 /// <summary>
-/// Registers Windows's platform services: its file system, system information and desktop (Tim's "keep-platformservices":
+/// Registers Windows's platform services: its file system, system information, desktop host and the shared desktop core's
+/// services (Tim's "keep-platformservices":
 /// PlatformServices.Register replaces PlatformServices.Create()). <c>Denice.Engine</c>'s Register method is the one
 /// caller (DN0029), so the type is <c>internal</c> with an <c>InternalsVisibleTo</c> grant.
 /// </summary>
@@ -24,7 +25,8 @@ internal static class PlatformServices
         ArgumentNullException.ThrowIfNull(r);
         r.Shared<IPlatformFileSystem>(_ => new WindowsFileSystem());
         r.Shared<IPlatformSystem>(_ => new WindowsSystem());
-        r.Shared<IPlatformDesktop>(l => DesktopRun.Create(Windows.Desktop.WindowsDesktopHost.Create(
-            new Windows.Desktop.BrowserGpuCopyTermination(l.Get<IEnvironment>()))));
+        global::Denice.Desktop.Registration.Register(r);
+        r.Shared<IDesktopHost>(l => Windows.Desktop.WindowsDesktopHost.Create(
+            new Windows.Desktop.BrowserGpuCopyTermination(l.Get<IEnvironment>())));
     }
 }
