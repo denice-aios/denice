@@ -259,7 +259,7 @@ internal sealed class DesktopRun : IPlatformDesktop, IPlatformBrowserFrameSink, 
         {
             using (window.BeginIteration())
             {
-                window.PumpEvents(ServiceLookup.Get<IPlatformBrowser>());
+                window.PumpEvents();
                 ServiceLookup.Get<IPlatformBrowser>().Pump();
                 _graphics.ThrowIfFailed();
                 frameThread.ThrowIfFailed();
@@ -360,7 +360,7 @@ internal sealed class DesktopRun : IPlatformDesktop, IPlatformBrowserFrameSink, 
                 IDesktopWindow window = ServiceLookup.Get<IDesktopWindow>();
                 using (window.BeginIteration())
                 {
-                    window.PumpEvents(ServiceLookup.Get<IPlatformBrowser>());
+                    window.PumpEvents();
                     ServiceLookup.Get<IPlatformBrowser>().Pump();
                 }
             }

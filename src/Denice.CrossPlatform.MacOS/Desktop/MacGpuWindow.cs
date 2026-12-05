@@ -176,13 +176,12 @@ internal sealed class MacGpuWindow : IDesktopWindow
     public IDisposable UseGpu() => new Pool();
 
     /// <inheritdoc />
-    public void PumpEvents(IPlatformBrowser browser)
+    public void PumpEvents()
     {
-        ArgumentNullException.ThrowIfNull(browser);
         IAppKitApplication cocoa = ServiceLookup.Get<IAppKitApplication>();
         while (cocoa.NextEvent() is var evt && evt != 0)
         {
-            HandleEvent(evt, browser);
+            HandleEvent(evt, ServiceLookup.Get<IPlatformBrowser>());
             cocoa.SendEvent(evt);
         }
 

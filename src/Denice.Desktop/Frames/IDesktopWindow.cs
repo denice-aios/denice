@@ -65,9 +65,11 @@ internal interface IDesktopWindow : IDisposable
     /// <returns>The scope.</returns>
     IDisposable UseGpu();
 
-    /// <summary>Dispatches the window's pending OS events, forwarding its mouse input to the browser in scene coordinates (points).</summary>
-    /// <param name="browser">The browser receiving page input.</param>
-    void PumpEvents(IPlatformBrowser browser);
+    /// <summary>
+    /// Dispatches the window's pending OS events, forwarding its mouse input to the registered browser
+    /// (<see cref="IPlatformBrowser"/>) in scene coordinates (points).
+    /// </summary>
+    void PumpEvents();
 
     /// <summary>Creates an offscreen premultiplied surface on the window's GPU context, such as the orb's particle sprite.</summary>
     /// <param name="width">The pixel width.</param>

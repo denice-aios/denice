@@ -120,10 +120,9 @@ internal sealed class WindowsDesktopWindow : IDesktopWindow
     }
 
     /// <inheritdoc />
-    /// <remarks>The window sends pointer messages to the registered browser, the one passed here.</remarks>
-    public void PumpEvents(IPlatformBrowser browser)
+    /// <remarks>The window sends pointer messages to the registered browser.</remarks>
+    public void PumpEvents()
     {
-        ArgumentNullException.ThrowIfNull(browser);
         WindowsWindow window = Window;
         window.AttachBrowser();
         window.Pump();
