@@ -1,9 +1,12 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using Denice.Desktop.Browser;
 using Denice.Desktop.Frames;
 using Denice.Desktop.Recording;
 using Denice.Engine;
 using FluentAssertions;
+using SkiaSharp;
+using Xilium.CefGlue;
 using Xunit;
 
 namespace Denice.CrossPlatform.Tests;
@@ -19,6 +22,7 @@ public sealed class FrameThreadTests : IDisposable
     private static readonly TimeSpan Patience = TimeSpan.FromSeconds(10);
 
     // The frames thread paces itself with 1 ms delays: on the pacing clock each passes at once, so its slots fly by.
+    private const nint PageTexture = 0x1000;
     private readonly PacingClock _clock = new();
 
     public void Dispose() => _clock.Dispose();
@@ -47,6 +51,62 @@ public sealed class FrameThreadTests : IDisposable
         host.Window.Drawing.Should().BeTrue("the draw context stays bound to the frames thread while it is open");
         thread.Close();
         host.Window.Drawing.Should().BeFalse("the frames thread releases the draw context when it ends");
+        host.Window.LockedCalls.Should().BeEmpty("no window call is made under the frames' lock");
+    }
+
+    [Fact]
+    public void TheFramesThreadKeepsDrawingEverySlotWhileAnImportOnTheMainThreadIsSlow()
+    {
+        using var host = FakeDesktopHost.Begin(_clock);
+        FrameStatistics statistics = FrameStatistics.Create();
+        DesktopFrames frames = host.CreateFrames(RecordingPipeline.Create(), statistics, BootShow.Create());
+        using var thread = new FrameThread();
+        thread.Open(frames);
+        thread.StartFrames(encoders: null);
+
+        // The import's GPU copy is slow: it returns only after the frames thread has drawn thirty more frames, which it
+        // could not if it waited for the import or its lock were held across the copy.
+        int drawnWhileImporting = 0;
+        host.Window.DuringImport = () =>
+        {
+            int before = Drawn(host.Window);
+            SpinWait.SpinUntil(() => Drawn(host.Window) >= before + 30, Patience).Should().BeTrue("the frames thread keeps drawing while the import copies");
+            drawnWhileImporting = Drawn(host.Window) - before;
+        };
+        frames.Import(BrowserLayer.Page, new BrowserGpuBuffer(PageTexture), (int)CefColorType.Bgra8888, 64, 64, SKRect.Create(64, 64));
+
+        drawnWhileImporting.Should().BeGreaterThanOrEqualTo(30);
+        SpinWait.SpinUntil(() => host.Window.Presented.Any(frame => frame.PageSource is not null), Patience).Should().BeTrue("the finished picture is drawn");
+        thread.Close();
+        host.Window.LockedCalls.Should().BeEmpty("no window call is made under the frames' lock");
+    }
+
+    [Fact]
+    public void AnImportFinishesWhileThePresentOnTheFramesThreadIsBlocked()
+    {
+        using var host = FakeDesktopHost.Begin(_clock);
+        DesktopFrames frames = host.CreateFrames(RecordingPipeline.Create(), FrameStatistics.Create(), BootShow.Create());
+        using var thread = new FrameThread();
+        thread.Open(frames);
+        thread.StartFrames(encoders: null);
+
+        // The next present blocks, as on a stalled screen, until the main thread's import has finished.
+        using var imported = new ManualResetEventSlim();
+        using var blocked = new ManualResetEventSlim();
+        host.Window.DuringPresent = () =>
+        {
+            if (!blocked.IsSet)
+            {
+                blocked.Set();
+                SpinWait.SpinUntil(() => imported.IsSet, Patience).Should().BeTrue("the import does not wait for the frames thread");
+            }
+        };
+        SpinWait.SpinUntil(() => blocked.IsSet, Patience).Should().BeTrue();
+        frames.Import(BrowserLayer.Page, new BrowserGpuBuffer(PageTexture), (int)CefColorType.Bgra8888, 64, 64, SKRect.Create(64, 64));
+        imported.Set();
+
+        frames.HasPage.Should().BeTrue("the import finished while the present was blocked");
+        thread.Close();
         host.Window.LockedCalls.Should().BeEmpty("no window call is made under the frames' lock");
     }
 
@@ -95,5 +155,13 @@ public sealed class FrameThreadTests : IDisposable
         thread.Dispose();
 
         FluentActions.Invoking(() => thread.Invoke(() => { })).Should().Throw<ObjectDisposedException>();
+    }
+
+    private static int Drawn(FakeDesktopWindow window)
+    {
+        lock (window.Presented)
+        {
+            return window.Presented.Count;
+        }
     }
 }
