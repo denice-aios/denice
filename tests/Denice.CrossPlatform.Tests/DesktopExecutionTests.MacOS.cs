@@ -455,7 +455,11 @@ public sealed partial class DesktopExecutionTests(ITestOutputHelper output)
         using var window = (MacGpuWindow)ServiceLookup.Get<IDesktopWindow>();
         window.Open(MacGpuWindow.Width, MacGpuWindow.Height, new CallbackFailures(), TimeSpan.FromSeconds(10));
         FixtureChildProcess.Stage("application and GPU window created");
-        using (DesktopFrames frames = DesktopFrames.Create(window, RecordingPipeline.Create(), FrameStatistics.Create(), BootShow.Create()))
+        DesktopFrames frames = DesktopFrames.Create(window, RecordingPipeline.Create(), FrameStatistics.Create(), BootShow.Create(), TimeSpan.FromSeconds(10));
+
+        // This thread is both the main thread, which imports, and the frames thread, which draws.
+        frames.BeginDrawing();
+        try
         {
             // No page reports a slot here: the orb is drawn in the centred slot the None layout gives it.
             frames.OrbSlot = CenteredOrbSlot.In(window.PointSize);
@@ -474,6 +478,10 @@ public sealed partial class DesktopExecutionTests(ITestOutputHelper output)
             FixtureChildProcess.Stage("native frames rendered");
             AssertBrowserContent(layer, window, frames, directory);
             ServiceLookup.Get<IConsole>().WriteLine($"Native rendered content: {window.RecordingWidth}x{window.RecordingHeight}.");
+        }
+        finally
+        {
+            frames.EndDrawing();
         }
     }
 

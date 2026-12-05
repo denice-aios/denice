@@ -23,7 +23,7 @@ internal sealed class FakeDesktopWindow : IDesktopWindow
     private readonly List<string> _lockedCalls = [];
     private long _signaled;
     private long _completed;
-    private int _drawingThread;
+    private Thread? _drawingThread;
 
     /// <summary>Initializes a new instance of the <see cref="FakeDesktopWindow"/> class.</summary>
     /// <param name="events">The run's shared event log.</param>
@@ -86,7 +86,7 @@ internal sealed class FakeDesktopWindow : IDesktopWindow
     internal List<long> Signals { get; } = [];
 
     /// <summary>Gets a value indicating whether the draw context is bound to a thread.</summary>
-    internal bool Drawing => Volatile.Read(ref _drawingThread) != 0;
+    internal bool Drawing => Volatile.Read(ref _drawingThread) is not null;
 
     internal bool Shown { get; set; } = true;
 
@@ -155,7 +155,7 @@ internal sealed class FakeDesktopWindow : IDesktopWindow
     public void BeginDrawing()
     {
         Guard(nameof(BeginDrawing));
-        if (Interlocked.CompareExchange(ref _drawingThread, Environment.CurrentManagedThreadId, 0) != 0)
+        if (Interlocked.CompareExchange(ref _drawingThread, Thread.CurrentThread, null) is not null)
         {
             throw new InvalidOperationException("The draw context is already bound to a thread.");
         }
@@ -167,14 +167,11 @@ internal sealed class FakeDesktopWindow : IDesktopWindow
     public void EndDrawing()
     {
         Guard(nameof(EndDrawing));
-        if (Interlocked.Exchange(ref _drawingThread, 0) != 0)
+        if (Interlocked.Exchange(ref _drawingThread, null) is not null)
         {
             _events.Add("end drawing");
         }
     }
-
-    /// <summary>Finishes every signalled frame on the held-back GPU.</summary>
-    internal void FinishGpu() => Volatile.Write(ref _completed, Volatile.Read(ref _signaled));
 
     /// <inheritdoc />
     public void PumpEvents()
@@ -243,6 +240,31 @@ internal sealed class FakeDesktopWindow : IDesktopWindow
     /// <inheritdoc />
     public void ShowStatus(string message) => Titles.Add(message);
 
+    /// <summary>Finishes every signalled frame on the held-back GPU.</summary>
+    internal void FinishGpu() => Volatile.Write(ref _completed, Volatile.Read(ref _signaled));
+
+    private void Guard(string call)
+    {
+        if (Frames is { HoldsLock: true })
+        {
+            lock (_lockedCalls)
+            {
+                _lockedCalls.Add(call);
+            }
+
+            throw new InvalidOperationException($"The window's {call} was called under the frames' lock.");
+        }
+    }
+
+    private void RequireDrawThread(string call)
+    {
+        Guard(call);
+        if (!ReferenceEquals(Volatile.Read(ref _drawingThread), Thread.CurrentThread))
+        {
+            throw new InvalidOperationException($"The window's {call} was called off the thread the draw context is bound to.");
+        }
+    }
+
     /// <summary>One imported browser frame.</summary>
     /// <param name="Layer">Its layer.</param>
     /// <param name="Picture">The layer's picture it was copied into.</param>
@@ -266,28 +288,6 @@ internal sealed class FakeDesktopWindow : IDesktopWindow
     /// <param name="ToScreen">Whether it reached the screen.</param>
     [StructLayout(LayoutKind.Auto)]
     internal readonly record struct Presentation(double Seconds, SKSizeI Size, SKSizeI SceneSize, SKRect SceneDestination, SKRect? OrbSlot, PictureSource? PageSource, PictureSource? PopupSource, SKRect PopupDestination, OrbLook Look, bool ToScreen);
-
-    private void Guard(string call)
-    {
-        if (Frames is { HoldsLock: true })
-        {
-            lock (_lockedCalls)
-            {
-                _lockedCalls.Add(call);
-            }
-
-            throw new InvalidOperationException($"The window's {call} was called under the frames' lock.");
-        }
-    }
-
-    private void RequireDrawThread(string call)
-    {
-        Guard(call);
-        if (Volatile.Read(ref _drawingThread) != Environment.CurrentManagedThreadId)
-        {
-            throw new InvalidOperationException($"The window's {call} was called off the thread the draw context is bound to.");
-        }
-    }
 
     private sealed class Scope(FakeDesktopWindow window) : IDisposable
     {

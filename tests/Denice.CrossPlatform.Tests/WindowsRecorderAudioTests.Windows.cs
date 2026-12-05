@@ -196,7 +196,11 @@ public sealed class WindowsRecorderAudioTests
             // Every failure is thrown by the call that met it.
         }
 
-        public void CaptureAndSubmit(long frameIndex, int fps) => throw new NotSupportedException("The audio-only encoder has no video.");
+        public void Capture(long frameIndex) => throw new NotSupportedException("The audio-only encoder has no video.");
+
+        public bool IsCaptured(long frameIndex) => throw new NotSupportedException("The audio-only encoder has no video.");
+
+        public void Submit(long frameIndex, int fps) => throw new NotSupportedException("The audio-only encoder has no video.");
 
         public void SubmitHeld(long frameIndex, int fps) => throw new NotSupportedException("The audio-only encoder has no video.");
 

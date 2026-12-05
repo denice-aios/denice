@@ -64,6 +64,9 @@ internal sealed class FakeMetalWindow : IMetalWindow, IDisposable
 
     internal int Closes { get; private set; }
 
+    /// <summary>Gets or sets a value indicating whether the fake GPU holds back its signals, as if still working.</summary>
+    internal bool HoldGpu { get; set; }
+
     public MetalWindowState Open(string title, int width, int height) =>
 
         // No Metal device, queue, context, window or layer: the desktop window only hands the state back to this fake.
@@ -86,16 +89,12 @@ internal sealed class FakeMetalWindow : IMetalWindow, IDisposable
     }
 
     /// <inheritdoc />
-    public void DrawFromSharedSurface(MetalWindowState window, nint surface, SKColorType colorType, int width, int height, Action<SKImage> draw)
+    public void CopyToPicture(MetalWindowState window, MetalImportState import, nint surface, SKColorType colorType, MetalPicture picture)
     {
-        SharedReads.Add(new SharedRead(surface, colorType, width, height));
-        using SKSurface source = SKSurface.Create(new SKImageInfo(width, height, colorType, SKAlphaType.Premul));
-        source.Canvas.Clear(surface == FakeSurfaces.Popup ? PopupColor : PageColor);
-        using SKImage image = source.Snapshot();
-        draw(image);
+        SharedReads.Add(new SharedRead(surface, colorType, picture.Width, picture.Height));
+        _pictures[picture].Canvas.Clear(surface == FakeSurfaces.Popup ? PopupColor : PageColor);
     }
 
-    /// <inheritdoc />
     public void DrawToSharedSurface(MetalWindowState window, nint surface, int width, int height, Action<SKCanvas> draw)
     {
         SharedWrites.Add(new SharedWrite(surface, width, height));
@@ -187,9 +186,12 @@ internal sealed class FakeMetalWindow : IMetalWindow, IDisposable
     /// <inheritdoc />
     public void Signal(MetalWindowState window, MetalSignalState signal, ulong value)
     {
-        // The fake GPU has no pending work, so the signal is set at once.
+        // The fake GPU finishes its work at once unless the test holds it back.
         SignalsSent.Add(value);
-        _signals[signal] = value;
+        if (!HoldGpu)
+        {
+            _signals[signal] = value;
+        }
     }
 
     /// <inheritdoc />
@@ -251,6 +253,16 @@ internal sealed class FakeMetalWindow : IMetalWindow, IDisposable
     /// <summary>Registers a fake Cocoa event.</summary>
     /// <param name="evt">The event's identity.</param>
     /// <param name="value">The event.</param>
+    /// <summary>Lets the held-back GPU finish everything signalled so far.</summary>
+    internal void FinishGpu()
+    {
+        HoldGpu = false;
+        foreach (MetalSignalState signal in _signals.Keys.ToList())
+        {
+            _signals[signal] = SignalsSent[^1];
+        }
+    }
+
     internal void AddEvent(nint evt, FakeCocoaEvent value) => _events[evt] = value;
 
     private static RetainedObject Empty() => RetainedObject.Own(0, RetainedObject.Release.ObjectiveC);

@@ -207,7 +207,11 @@ public sealed class AudioTrackTests : IDisposable
 
         public void Start(string path, SkiaSharp.SKSizeI size) => throw new NotSupportedException("The audio track does not start the encoder.");
 
-        public void CaptureAndSubmit(long frameIndex, int fps) => throw new NotSupportedException("The audio track does not write video.");
+        public void Capture(long frameIndex) => throw new NotSupportedException("The audio track does not write video.");
+
+        public bool IsCaptured(long frameIndex) => throw new NotSupportedException("The audio track does not write video.");
+
+        public void Submit(long frameIndex, int fps) => throw new NotSupportedException("The audio track does not write video.");
 
         public void SubmitHeld(long frameIndex, int fps) => throw new NotSupportedException("The audio track does not write video.");
 

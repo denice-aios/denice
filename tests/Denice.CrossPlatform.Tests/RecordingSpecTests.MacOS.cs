@@ -249,7 +249,7 @@ public sealed class RecordingSpecTests : IDisposable
         _ = layer.Use<IDesktopWindow>(window);
         using OrbScene scene = OrbScene.Create((width, height) => SKSurface.Create(new SKImageInfo(width, height, SKColorType.Bgra8888, SKAlphaType.Premul)));
         SKSizeI size = window.PixelSize;
-        window.Present(0, new SceneLayout(scene, window.PointSize, SKRect.Create(size.Width, size.Height), null, null, null, default, OrbPose.AtRest(OrbLook.Idle)));
+        window.Present(0, new SceneLayout(scene, window.PointSize, SKRect.Create(size.Width, size.Height), null, null, null, default, OrbPose.AtRest(OrbLook.Idle)), toScreen: true);
         return window;
     }
 

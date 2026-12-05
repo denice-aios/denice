@@ -56,6 +56,9 @@ internal sealed class FakeDesktopHost : IDisposable
             .Use(AudioSink);
     }
 
+    /// <summary>Gets how long an import waits for a free picture in frames the tests make: long, so only a stuck GPU reaches it.</summary>
+    internal static TimeSpan PictureTimeout { get; } = TimeSpan.FromSeconds(5);
+
     /// <summary>Gets the desktop run under test, fresh for this test.</summary>
     internal IPlatformDesktop Desktop { get; }
 
@@ -72,9 +75,6 @@ internal sealed class FakeDesktopHost : IDisposable
     internal FakeDesktopWindow Window { get; }
 
     internal FakeVideoEncoder Encoder { get; } = new();
-
-    /// <summary>Gets how long an import waits for a free picture in frames the tests make: long, so only a stuck GPU reaches it.</summary>
-    internal static TimeSpan PictureTimeout { get; } = TimeSpan.FromSeconds(5);
 
     internal Exception? AudioFailure { get; set; }
 
@@ -101,6 +101,19 @@ internal sealed class FakeDesktopHost : IDisposable
     }
 
     /// <summary>
+    /// Begins a test's fake host: its layer is current for the rest of the test's flow, which disposes it. Its browser
+    /// closes one pump after a close is requested.
+    /// </summary>
+    /// <param name="clock">The run's clock, which the test keeps and advances.</param>
+    /// <returns>The host.</returns>
+    internal static FakeDesktopHost Begin(TimeProvider clock)
+    {
+        var host = new FakeDesktopHost(clock);
+        host.Script.ClosesAfterPumps = 1;
+        return host;
+    }
+
+    /// <summary>
     /// Creates frames over the fake window, which then refuses and records every call made under the frames' lock.
     /// </summary>
     /// <param name="recording">The recording pipeline.</param>
@@ -112,19 +125,6 @@ internal sealed class FakeDesktopHost : IDisposable
         DesktopFrames frames = DesktopFrames.Create(Window, recording, statistics, show, PictureTimeout);
         Window.Frames = frames;
         return frames;
-    }
-
-    /// <summary>
-    /// Begins a test's fake host: its layer is current for the rest of the test's flow, which disposes it. Its browser
-    /// closes one pump after a close is requested.
-    /// </summary>
-    /// <param name="clock">The run's clock, which the test keeps and advances.</param>
-    /// <returns>The host.</returns>
-    internal static FakeDesktopHost Begin(TimeProvider clock)
-    {
-        var host = new FakeDesktopHost(clock);
-        host.Script.ClosesAfterPumps = 1;
-        return host;
     }
 
     /// <summary>
