@@ -17,8 +17,13 @@
 # A run that does not end in time is stopped with everything it started: the loader runs the version (the host and .NET)
 # as its child, so Denice gets its own process group (job control) and the whole group is stopped, TERM and then KILL
 # after DENICE_DIAGNOSTICS_GRACE seconds; on Windows taskkill ends the loader's process tree.
+# On macOS a run that fails also keeps the crash reports macOS wrote during it: every report ReportCrash adds to the
+# runner user's ~/Library/Logs/DiagnosticReports after the start is copied into <out-dir> as crash-<name>, and the .txt
+# names each one. Denice ended by a signal (exit over 128, such as 133 for SIGTRAP) waits up to
+# DENICE_DIAGNOSTICS_CRASH_WAIT seconds for the report, since ReportCrash writes it after the process has gone.
 # Environment: DENICE_DIAGNOSTICS_TIMEOUT (seconds, default 180), DENICE_DIAGNOSTICS_GRACE (seconds, default 10),
-# GITHUB_SHA (the commit the .txt names; otherwise git names HEAD, and the step fails when it cannot).
+# DENICE_DIAGNOSTICS_CRASH_WAIT (seconds, default 30), GITHUB_SHA (the commit the .txt names; otherwise git names HEAD,
+# and the step fails when it cannot).
 set -euo pipefail
 
 [ $# -eq 3 ] || { echo "usage: $0 <install-layout> <rid> <out-dir>" >&2; exit 2; }
@@ -29,6 +34,7 @@ OUT="$(cd "$3" && pwd)"
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 TIMEOUT="${DENICE_DIAGNOSTICS_TIMEOUT:-180}"
 GRACE="${DENICE_DIAGNOSTICS_GRACE:-10}"
+CRASH_WAIT="${DENICE_DIAGNOSTICS_CRASH_WAIT:-30}"
 COMMIT="${GITHUB_SHA:-}"
 [ -n "$COMMIT" ] || COMMIT="$(git -C "$REPO_ROOT" rev-parse HEAD)"
 
@@ -51,7 +57,11 @@ rm -f "$VIDEO" "$RESULT" "$LOG"
 # A throwaway user: Denice's settings and versions never touch the runner's own. On macOS the loader finds versions in
 # ~/Library/Application Support/Denice/versions (pkg-494745156d56 macos-versions); elsewhere beside itself.
 HOME_DIR="$(mktemp -d)"
-trap 'rm -rf "$HOME_DIR"' EXIT
+# The start's mark: crash reports newer than it were written during this run. ReportCrash writes to the real user's
+# reports folder, not the throwaway HOME's.
+START_MARK="$(mktemp)"
+REPORTS="$HOME/Library/Logs/DiagnosticReports"
+trap 'rm -rf "$HOME_DIR" "$START_MARK"' EXIT
 if [ "$OS" = macos ]; then
   mkdir -p "$HOME_DIR/Library/Application Support/Denice/versions"
   cp -R "$LAYOUT/versions/." "$HOME_DIR/Library/Application Support/Denice/versions/"
@@ -125,6 +135,26 @@ steps="$(awk '/^diagnostics step / { n++ } END { print n + 0 }' "$LOG")"
 failed_steps="$(awk '/^diagnostics step / && !/ state=Passed / { n++ } END { print n + 0 }' "$LOG")"
 [ "$failed_steps" -eq 0 ] || problems+=("$failed_steps step(s) did not pass")
 
+# The crash reports macOS wrote during a failed run, copied beside the result.
+new_reports() { [ -d "$REPORTS" ] && find "$REPORTS" -type f -newer "$START_MARK" | sort; }
+crash_reports=()
+if [ "$OS" = macos ] && [ ${#problems[@]} -gt 0 ]; then
+  waited=0
+  if [ "$exit_code" -gt 128 ]; then
+    while [ "$waited" -lt "$CRASH_WAIT" ] && [ -z "$(new_reports)" ]; do
+      sleep 1
+      waited=$(( waited + 1 ))
+    done
+  fi
+  while IFS= read -r report; do
+    [ -n "$report" ] || continue
+    copy="crash-$(basename "$report")"
+    cp "$report" "$OUT/$copy"
+    crash_reports+=("$copy")
+  done <<< "$(new_reports)"
+  [ ${#crash_reports[@]} -gt 0 ] || echo "run-diagnostics: macOS wrote no crash report in $REPORTS (waited ${waited}s)" >> "$LOG"
+fi
+
 {
   echo "Denice diagnostics on $OS ($RID)"
   echo "script: diagnostics/$NAME"
@@ -136,6 +166,7 @@ failed_steps="$(awk '/^diagnostics step / && !/ state=Passed / { n++ } END { pri
   awk '/^DENICE (diagnostics|recording|audio|could)/' "$LOG"
   # The run's frame statistics: totals, each second's browser and recorded frames, and the recording's drop trace.
   awk '/^(Renderer: |Recording drop )/' "$LOG"
+  [ ${#crash_reports[@]} -eq 0 ] || printf 'crash report: %s\n' "${crash_reports[@]}"
   if [ ${#problems[@]} -eq 0 ]; then
     echo "RESULT: PASS"
   else

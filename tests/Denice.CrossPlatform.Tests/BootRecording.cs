@@ -1,9 +1,11 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System.Globalization;
+using System.Text.RegularExpressions;
 using Denice.Desktop.Audio;
 using Denice.Desktop.Frames;
 using Denice.Desktop.Recording;
+using Microsoft.Extensions.Time.Testing;
 using SkiaSharp;
 using Xunit;
 
@@ -34,20 +36,50 @@ internal static class BootRecording
 
     private const int Rate = RecordingAudioTimeline.SampleRate;
 
+    /// <summary>The slack for the start's timeline, which counts whole milliseconds.</summary>
+    private const double TimelineSlack = 0.002;
+
+    /// <summary>Half a millisecond: how far the statistics' times, written to the millisecond, may lie from the run's own.</summary>
+    private const double RoundedSlack = 0.0005;
+
     /// <summary>
-    /// Gets when the jitter started on the recording's timeline, from the start's timeline: ready reached the show when
-    /// the run's timeline wrote it, counted from the first frame, which the frame clock renders at its zero. The show's own
-    /// rule places the jitter from there (<see cref="BootShow.Ready"/>).
+    /// Gets the earliest time ready can have reached the show on the recording's timeline, from the start's timeline: its
+    /// ready counted from its first frame. The run writes first-frame once the frames thread has presented, captured and
+    /// handed back the first frame, which takes a varying time after the frame clock's zero (0.1 to 0.75 s on the hosted Mac
+    /// runners), so the show's ready on the frame clock is never earlier than this, and may be later.
     /// </summary>
     /// <param name="timeline">The start's timeline lines, <c>startup event=&lt;name&gt; ms=&lt;elapsed&gt;</c>.</param>
-    /// <param name="clock">The fixture's clock.</param>
+    /// <returns>The earliest ready, in seconds of the recording.</returns>
+    internal static double EarliestReadySeconds(IReadOnlyCollection<string> timeline) =>
+        (Moment(timeline, "ready") - Moment(timeline, "first-frame")) / 1000;
+
+    /// <summary>
+    /// Gets when the jitter started on the recording's timeline, as the run's frames planned it when ready reached the show
+    /// (the statistics' boot show sentence, on the frame clock the recording follows). Checks ready reached the show no
+    /// earlier than the start's timeline allows, and the jitter lies where the show's own rule puts it after that ready
+    /// (<see cref="BootShow.Ready"/>), within the statistics' rounding.
+    /// </summary>
+    /// <param name="statistics">The desktop's last frame statistics.</param>
+    /// <param name="earliestReady">The earliest ready the start's timeline allows (<see cref="EarliestReadySeconds"/>).</param>
+    /// <param name="log">Writes the evidence.</param>
     /// <returns>The jitter's start, in seconds of the recording.</returns>
-    internal static double JitterSeconds(IReadOnlyCollection<string> timeline, TimeProvider clock)
+    internal static double JitterSeconds(string statistics, double earliestReady, Action<string> log)
     {
-        double ready = (Moment(timeline, "ready") - Moment(timeline, "first-frame")) / 1000;
-        BootShow show = BootShow.Create(static _ => { }, QuietStartup.Create(clock));
-        show.Ready(ready);
-        return show.JitterAt;
+        ArgumentNullException.ThrowIfNull(statistics);
+        ArgumentNullException.ThrowIfNull(log);
+        Match show = Regex.Match(statistics, @"Boot show: ready at (?<ready>[0-9.]+) s, jitter at (?<jitter>[0-9.]+) s of the frame clock\.", RegexOptions.ExplicitCapture | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+        Assert.True(show.Success, "The run's statistics do not say when ready reached the boot show: " + statistics);
+        double ready = double.Parse(show.Groups["ready"].Value, CultureInfo.InvariantCulture);
+        double jitter = double.Parse(show.Groups["jitter"].Value, CultureInfo.InvariantCulture);
+        log(string.Create(CultureInfo.InvariantCulture, $"Boot show ready at {ready:F3} s of the frame clock (the start's timeline allows {earliestReady:F3} s at the earliest); jitter at {jitter:F3} s."));
+        Assert.True(ready >= earliestReady - TimelineSlack, string.Create(CultureInfo.InvariantCulture, $"Ready reached the boot show at {ready:F3} s of the frame clock, before the start's timeline wrote it ({earliestReady:F3} s after its first frame)."));
+
+        // The statistics round to the millisecond: the show's rule from the latest ready they allow is the latest jitter. The
+        // planned show is never advanced, so its sound and timeline are never used.
+        BootShow planned = BootShow.Create(static _ => { }, QuietStartup.Create(new FakeTimeProvider()));
+        planned.Ready(ready + RoundedSlack);
+        Assert.True(jitter >= ready + HostSound.Inviting.LeadSeconds - TimelineSlack && jitter <= planned.JitterAt + RoundedSlack, string.Create(CultureInfo.InvariantCulture, $"The jitter at {jitter:F3} s is not the first return to the mark that leaves the sound its lead after ready at {ready:F3} s (the show's rule: {planned.JitterAt:F3} s)."));
+        return jitter;
     }
 
     /// <summary>

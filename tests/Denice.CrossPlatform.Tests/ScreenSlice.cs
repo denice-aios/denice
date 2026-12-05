@@ -88,7 +88,7 @@ internal static class ScreenSlice
         List<JsonNode> states = presses.WaitAsync(TimeSpan.FromSeconds(30), clock).GetAwaiter().GetResult();
         Assert.Equal(0, exit);
         AssertSlice(states);
-        return BootSeenIn(states[0], timeline, clock);
+        return BootSeenIn(states[0], timeline);
     }
 
     /// <summary>Starts the run's timeline, keeping each of its lines for the boot-show checks as it logs them.</summary>
@@ -110,14 +110,13 @@ internal static class ScreenSlice
     /// <summary>Checks the boot show finished, and reads what the run showed of its start for the recording's checks.</summary>
     /// <param name="screen">A screen state read through <see cref="StateScript"/>: its window size is the content size.</param>
     /// <param name="timeline">The run's timeline lines, from <see cref="WatchStartup"/>.</param>
-    /// <param name="clock">The fixture's real clock.</param>
     /// <returns>What the run showed of its start.</returns>
-    internal static BootSeen BootSeenIn(JsonNode screen, ConcurrentQueue<string> timeline, TimeProvider clock)
+    internal static BootSeen BootSeenIn(JsonNode screen, ConcurrentQueue<string> timeline)
     {
         ArgumentNullException.ThrowIfNull(screen);
         ArgumentNullException.ThrowIfNull(timeline);
         Assert.Contains(timeline, line => line.StartsWith("startup event=show-finished ms=", StringComparison.Ordinal));
-        return new BootSeen(new SKSizeI((int)(double)screen["width"]!, (int)(double)screen["height"]!), BootRecording.JitterSeconds([.. timeline], clock));
+        return new BootSeen(new SKSizeI((int)(double)screen["width"]!, (int)(double)screen["height"]!), BootRecording.EarliestReadySeconds([.. timeline]));
     }
 
     /// <summary>
@@ -200,7 +199,7 @@ internal static class ScreenSlice
         RecordingAssert.NoError(recordingError);
         Assert.True(services.FileSystem.GetFileReader().ReadAllBytes(recording).Length > 1024, "The finalized recording must contain encoded frame data.");
         BootRecording.AssertMarkShown(decoder, recording, seen.Window, services.Console.WriteLine);
-        BootRecording.AssertSoundAtJitterAndOpen(decoder, recording, seen.JitterSeconds, services.Console.WriteLine);
+        BootRecording.AssertSoundAtJitterAndOpen(decoder, recording, BootRecording.JitterSeconds(statistics, seen.EarliestReadySeconds, services.Console.WriteLine), services.Console.WriteLine);
     }
 
     /// <summary>

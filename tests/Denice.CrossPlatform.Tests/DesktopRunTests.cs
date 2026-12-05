@@ -412,6 +412,22 @@ public sealed class DesktopRunTests : IDisposable
     }
 
     [Fact]
+    public void StatisticsReportTheBootShowsReadyAndJitterOnTheFrameClockUntilReset()
+    {
+        FrameStatistics statistics = FrameStatistics.Create();
+        statistics.Describe(null).Should().NotContain("Boot show", "ready has not reached the show");
+
+        statistics.ShowReady(2.6704, 2.8833);
+        statistics.AudioArrivedAt(TimeSpan.FromSeconds(0.5), 4800);
+        statistics.Describe(null).Should().Contain("Browser audio: no failures. Boot show: ready at 2.670 s, jitter at 2.883 s of the frame clock. Each second ");
+
+        statistics.Reset();
+        statistics.ShowReadySeconds.Should().BeNull();
+        statistics.ShowJitterSeconds.Should().BeNull();
+        statistics.Describe(null).Should().NotContain("Boot show");
+    }
+
+    [Fact]
     public void StatisticsReportEachSecondsAudioAndSilenceMarks()
     {
         FrameStatistics statistics = FrameStatistics.Create();

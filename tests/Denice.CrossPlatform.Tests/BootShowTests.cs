@@ -175,7 +175,8 @@ public sealed class BootShowTests : IDisposable
     [Fact]
     public void TheFramesDrawTheShowFromTheFirstFrameAndReadyStartsItsJitterAndSound()
     {
-        using DesktopFrames frames = DesktopFrames.Create(_host.Window, RecordingPipeline.Create(), FrameStatistics.Create(), _startup, _clock, BootShow.Create(_host.PlaySound, _startup));
+        FrameStatistics statistics = FrameStatistics.Create();
+        using DesktopFrames frames = DesktopFrames.Create(_host.Window, RecordingPipeline.Create(), statistics, _startup, _clock, BootShow.Create(_host.PlaySound, _startup));
         frames.Start(encoders: null);
 
         FakeDesktopWindow.Presentation first = _host.Window.Presented.Single();
@@ -185,8 +186,16 @@ public sealed class BootShowTests : IDisposable
         _clock.Advance(TimeSpan.FromSeconds(3));
         frames.Render();
         _host.Window.Presented[^1].Look.Morph.Should().Be(1, "the mark holds until ready");
+        statistics.ShowReadySeconds.Should().BeNull("ready has not reached the show");
         frames.Ready();
         frames.ShowFinished.Should().BeFalse();
+        BootShow planned = BootShow.Create(static _ => { }, QuietStartup.Create(_clock));
+        planned.Ready(3);
+        statistics.ShowReadySeconds.Should().Be(3, "the statistics keep when ready reached the show on the frame clock");
+        statistics.ShowJitterSeconds.Should().Be(planned.JitterAt, "and the jitter the show's rule puts after it");
+        _clock.Advance(TimeSpan.FromSeconds(Frame));
+        frames.Ready();
+        statistics.ShowReadySeconds.Should().Be(3, "only the first ready counts");
         for (int frame = 0; frame < 60 && !(_host.Window.Presented[^1].Look.Jitter > 0); frame++)
         {
             _clock.Advance(TimeSpan.FromSeconds(Frame));
