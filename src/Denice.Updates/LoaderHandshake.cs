@@ -13,11 +13,8 @@ namespace Denice.Updates;
 /// </summary>
 public sealed class LoaderHandshake
 {
-    private readonly IFileWriter _writer;
-
-    private LoaderHandshake(IFileWriter writer, string installRoot, string loaderPath, string loaderVersion, string versionDirectory)
+    private LoaderHandshake(string installRoot, string loaderPath, string loaderVersion, string versionDirectory)
     {
-        _writer = writer;
         InstallRoot = installRoot;
         LoaderPath = loaderPath;
         LoaderVersion = loaderVersion;
@@ -54,12 +51,12 @@ public sealed class LoaderHandshake
             return null;
         }
 
-        return new LoaderHandshake(ServiceLookup.Get<IFileWriter>(), installRoot, loaderPath, loaderVersion, versionDirectory);
+        return new LoaderHandshake(installRoot, loaderPath, loaderVersion, versionDirectory);
     }
 
     /// <summary>
     /// Records that this version has started, so the loader keeps it and removes older versions
     /// (pkg-a0206b25f619: "the previous version stays until the new one has started successfully once").
     /// </summary>
-    public void RecordStarted() => _writer.WriteAllText(Path.Combine(VersionDirectory, LoaderProtocol.StartedMarker), string.Empty);
+    public void RecordStarted() => ServiceLookup.Get<IFileWriter>().WriteAllText(Path.Combine(VersionDirectory, LoaderProtocol.StartedMarker), string.Empty);
 }
