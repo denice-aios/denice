@@ -9,22 +9,23 @@ using static Denice.Tests.Composition.Parts;
 namespace Denice.Tests.Composition;
 
 /// <summary>
-/// The process-wide <see cref="ServiceLookup"/> and the pieces of its messages. The process has one lookup and it
-/// starts once, so a single test walks it through its whole life: get before start, start, get, start again. Nothing
-/// else in this test process starts it.
+/// The lookup's life and the pieces of its messages. Only Program may start the process lookup (DN0017), and this test
+/// process runs tests on it through TestLookup, so the life of a lookup is walked on its own instance: get before
+/// start, start, get, start again.
 /// </summary>
 public sealed class ServiceLookupTests
 {
     [Fact]
-    public void TheProcessLookup_RefusesGetBeforeStart_StartsOnce_AndThenAnswers()
+    public void ALookup_RefusesGetBeforeStart_StartsOnce_AndThenAnswers()
     {
-        Assert.Throws<InvalidOperationException>(() => ServiceLookup.Get<IDep>());
+        var lookup = new Lookup();
+        Assert.Throws<InvalidOperationException>(() => lookup.Fast<IDep>());
 
-        Resolver resolver = ServiceLookup.Start(r => r.Shared<IDep>(_ => new Dep("process")));
+        Resolver resolver = lookup.Start(r => r.Shared<IDep>(_ => new Dep("process")));
 
-        Assert.Same(resolver.Get<IDep>(), ServiceLookup.Get<IDep>());
-        Assert.Equal("process", ServiceLookup.Get<IDep>().Name);
-        Assert.Throws<InvalidOperationException>(() => ServiceLookup.Start(_ => { }));
+        Assert.Same(resolver.Get<IDep>(), lookup.Fast<IDep>());
+        Assert.Equal("process", lookup.Fast<IDep>().Name);
+        Assert.Throws<InvalidOperationException>(() => lookup.Start(_ => { }));
     }
 
     [Theory]

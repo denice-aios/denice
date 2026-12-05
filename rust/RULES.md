@@ -29,7 +29,7 @@ errors, no `unwrap`/`expect`/`panic` in product code, rustfmt (eng/rust-checks.s
 | DN0023, DN0029, DN0040, DN0041 | One door between assemblies | R11: crate dependency direction: `denice-loader` and `denice-entry` depend only on `denice-core` among workspace crates; `denice-core` depends on none (Cargo already forbids cycles) | built |
 | DN0039 | No caller file path | R12: no `file!()`, `line!()` or `#[track_caller]` in product code | built |
 | DN0001, DN0003, DN0004, DN0005, DN0006, DN0007 | The C# contract pattern: interfaces in Abstractions, private constructors, no exposed concrete types | Not applicable: the Rust code has no contract assembly and no interface/implementation pairs reached by consumers; its one trait seam (`Launcher`, `SwapFiles`) exists for tests | n/a |
-| DN0010, DN0017, DN0019, DN0022, DN0024, DN0025, DN0030, DN0031, DN0034 | The C# `ISystemServices` container: one composition point, one owner per interface, no static holders, no service parameters | Not applicable: the Rust programs have no service container; each `main.rs` is the only composition point and passes plain values | n/a |
+| DN0017, DN0024, DN0025, DN0044, DN0045 | The C# service lookup: one start point, one owner per interface, no service kept in a field or static, services made only in Register | Not applicable: the Rust programs have no service lookup; each `main.rs` is the only composition point and passes plain values | n/a |
 | DN0035, DN0036 | Test fixtures must not seed literal fake roots or case modes | Not applicable: the Rust tests use real temporary folders (`tempfile`), never a seeded fake file system | n/a |
 
 Built as dylint lints (Tim, pkg-697310396f74 rust-rules: "dylint now") in rust/lints/denice_rules, on the nightly pinned in

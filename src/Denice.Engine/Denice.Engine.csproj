@@ -7,15 +7,12 @@
   </PropertyGroup>
 
 
-  <!-- The concrete ISystemServices container and its one SystemServices.Create() composition factory live here and are
-       internal (Wall 1). The two legal callers of SystemServices.Create() reach it through these grants
-       (single-construction-point, two-walls-stop-the-bypass): the CLI's Program composition method (compiled as
-       "Denice.Runtime") and the test SystemServicesBuilder. DN0041 pins both grants to that one invocation — no other Engine
-       internal is reachable from either, while every public Engine API stays reachable. Keyless in source; the signing target injects the public key on a signed build. -->
+  <!-- Engine's internals, its Registration.Register among them, are reached through these grants. The CLI (compiled as
+       "Denice.Runtime") reaches only Registration.Register (DN0041); every public Engine API stays reachable. Keyless in
+       source; the signing target injects the public key on a signed build. -->
   <ItemGroup>
     <InternalsVisibleTo Include="Denice.Tests" />
     <InternalsVisibleTo Include="Denice.Runtime" />
-    <InternalsVisibleTo Include="Denice.TestHelpers" />
     <!-- Test-only: the Linux GPU page speech recovery fixture runs the real supervisor over real server attempts it can
          stop underneath (the linked tests/Denice.Tests/RealApplicationHost.cs), as Denice.Tests' recovery tests do. -->
     <InternalsVisibleTo Include="Denice.CrossPlatform.Tests" />
