@@ -21,6 +21,7 @@ internal sealed class MixerCore : IMixerRender
     internal const int MaximumCycleFrames = 4096;
 
     private const int OutputChannels = 2;
+    private const long NanosecondsPerSecond = 1_000_000_000;
     private readonly Lock _gate = new();
     private readonly MixedAudioQueue _mixed = new(SampleRate * 2, 1024);
     private readonly SpeechQueue _speech = new();
@@ -33,6 +34,8 @@ internal sealed class MixerCore : IMixerRender
     private bool _sinkStarted;
     private bool _failureReported;
     private long _droppedReported;
+    private long _silentThrough;
+    private long _silenceReported;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="MixerCore"/> class: the process's one mixer, made only in the assembly's
@@ -99,11 +102,16 @@ internal sealed class MixerCore : IMixerRender
             int speech = _speech.MixInto(mixLeft, mixRight);
             int sound = _sounds.MixInto(mixLeft, mixRight);
 
-            // A cycle with no source, no speech and no host sound is silence; the sink records gaps as silence, so it is
-            // not queued. This keeps the queue empty while CEF starts up and the main thread cannot drain it.
+            // A cycle with no source, no speech and no host sound is silence: it is not queued, which keeps the queue empty
+            // while CEF starts up and the main thread cannot drain it. Only its end is kept, so the recording's audio can be
+            // silence to there (DrainTo); an encoder that interleaves its tracks holds the video back while audio stops.
             if (claims.Length > 0 || speech > 0 || sound > 0)
             {
                 _ = _mixed.TryWrite(mixLeft, mixRight, hostNanoseconds);
+            }
+            else
+            {
+                Volatile.Write(ref _silentThrough, hostNanoseconds + (frames * NanosecondsPerSecond / SampleRate));
             }
         }
         catch (Exception error) when (Failures.Record(CallbackSites.MixerRender, error))
@@ -180,11 +188,15 @@ internal sealed class MixerCore : IMixerRender
     /// <param name="held">Whether speech is held.</param>
     internal void HoldSpeech(bool held) => _speech.Hold(held);
 
-    /// <summary>Hands mixed blocks, and any first failure, to the sink on the main thread.</summary>
+    /// <summary>Hands mixed blocks, then the end of any later silence, and any first failure, to the sink on the main thread.</summary>
     /// <param name="sink">The browser's audio sink.</param>
     internal void DrainTo(IPlatformBrowserAudioSink sink)
     {
         ArgumentNullException.ThrowIfNull(sink);
+
+        // The silence's end is read before the queue is drained: a packet produced before it was queued before it was
+        // written, so it is drained below and the silence never runs past audio not yet handed over.
+        long silentThrough = Volatile.Read(ref _silentThrough);
         while (_mixed.TryRead(_drainLeft, _drainRight, out int frames, out long host))
         {
             if (!_sinkStarted)
@@ -197,6 +209,12 @@ internal sealed class MixerCore : IMixerRender
             _drainLeft.AsSpan(0, frames).CopyTo(_drainPlanar);
             _drainRight.AsSpan(0, frames).CopyTo(_drainPlanar.AsSpan(frames));
             sink.OnAudioPacket(_drainPlanar.AsSpan(0, frames * OutputChannels), frames, host / 1_000_000);
+        }
+
+        if (silentThrough > _silenceReported)
+        {
+            _silenceReported = silentThrough;
+            sink.OnAudioSilentThrough(silentThrough / 1_000_000);
         }
 
         long dropped = _mixed.Dropped;

@@ -77,6 +77,30 @@ internal sealed partial class RecordingPipeline
         }
     }
 
+    /// <summary>
+    /// Writes silence up to the end of the mixer's silent cycles, while the recording takes audio. The mixer queues no
+    /// packets for silence, so without this the track stops at the last sound, and an encoder that interleaves its tracks
+    /// (Media Foundation's sink writer, GStreamer's mp4mux) holds the video back until audio arrives.
+    /// </summary>
+    /// <param name="pts">The end of the silence, in milliseconds on the packets' timestamp base.</param>
+    internal void AudioSilentThrough(long pts)
+    {
+        if (!CanRecord)
+        {
+            return;
+        }
+
+        RequireThread();
+        try
+        {
+            _audio!.AdvanceSilenceTo(_timeline!.SilentThrough(pts));
+        }
+        catch (IOException exception)
+        {
+            Fail(WithTimeline(exception.Message));
+        }
+    }
+
     /// <summary>Marks the browser stream inactive, so the video's time is silence again.</summary>
     internal void AudioStopped()
     {

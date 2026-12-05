@@ -9,6 +9,11 @@
 #   install-linux-cef-libraries.sh [extra-package ...]
 #   install-linux-cef-libraries.sh --list      prints the list, one package per line, and installs nothing (eng/devsetup.sh
 #                                              checks a developer's machine against it)
+#
+# DENICE_APT_DEB_CACHE=<dir> (the Linux GPU job keeps <dir> in the Actions cache): when <dir> holds a Packages index, it
+# is a local repository of the .debs an earlier run downloaded, and apt installs from it with no mirror in its sources
+# (Azure mirror stalls failed PR #139's GPU runs twice). Otherwise apt installs from the mirror, keeps each .deb it
+# downloads in <dir>, and the Packages index is written for the next run.
 set -euo pipefail
 
 packages=(
@@ -22,5 +27,42 @@ if [ "${1:-}" = --list ]; then
   exit 0
 fi
 
+cache=${DENICE_APT_DEB_CACHE:-}
+if [ -z "$cache" ]; then
+  sudo apt-get update -q
+  sudo apt-get install -y -q --no-install-recommends "${packages[@]}" "$@"
+  exit 0
+fi
+
+mkdir -p "$cache"
+cache=$(realpath "$cache")
+if [ -f "$cache/Packages" ]; then
+  # The cached repository is apt's only source: its own source list, an empty sources.list.d and its own package lists.
+  echo "Installing from the cached .debs in $cache; no mirror is in apt's sources:"
+  awk '/^Filename: / { print "  " $2 }' "$cache/Packages"
+  state=$(mktemp -d)
+  mkdir -p "$state/sources.list.d" "$state/lists/partial" "$state/archives/partial"
+  echo "deb [trusted=yes] file:$cache ./" > "$state/sources.list"
+  local_only=(-o "Dir::Etc::SourceList=$state/sources.list" -o "Dir::Etc::SourceParts=$state/sources.list.d"
+    -o "Dir::State::Lists=$state/lists" -o "Dir::Cache::Archives=$state/archives")
+  sudo apt-get update -q "${local_only[@]}"
+  sudo apt-get install -y -q --no-install-recommends "${local_only[@]}" "${packages[@]}" "$@"
+  exit 0
+fi
+
+echo "No cached .debs in $cache: installing from the mirror and keeping each downloaded .deb there."
+mkdir -p "$cache/partial"
 sudo apt-get update -q
-sudo apt-get install -y -q --no-install-recommends "${packages[@]}" "$@"
+sudo apt-get install -y -q --no-install-recommends -o "Dir::Cache::Archives=$cache" "${packages[@]}" "$@"
+sudo rm -rf "$cache/partial" "$cache/lock"
+sudo chown -R "$(id -u):$(id -g)" "$cache"
+# The Packages index: each .deb's control fields plus the Filename, Size and SHA256 apt needs to read it.
+: > "$cache/Packages"
+shopt -s nullglob
+for deb in "$cache"/*.deb; do
+  {
+    dpkg-deb --field "$deb"
+    printf 'Filename: ./%s\nSize: %s\nSHA256: %s\n\n' "$(basename "$deb")" "$(stat -c %s "$deb")" "$(sha256sum "$deb" | cut -d' ' -f1)"
+  } >> "$cache/Packages"
+  echo "  cached $(basename "$deb")"
+done

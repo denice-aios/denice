@@ -31,6 +31,9 @@ internal sealed class ContainedAudioSink : IPlatformBrowserAudioSink
     }
 
     /// <inheritdoc />
+    public void OnAudioSilentThrough(long pts) => _state.Contain(() => ServiceLookup.Get<IPlatformBrowserAudioSink>().OnAudioSilentThrough(pts));
+
+    /// <inheritdoc />
     public void OnAudioStopped() => _state.Contain(() => ServiceLookup.Get<IPlatformBrowserAudioSink>().OnAudioStopped());
 
     /// <inheritdoc />

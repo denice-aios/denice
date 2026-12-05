@@ -261,6 +261,12 @@ internal sealed class GstRecordingGraph : IDisposable
 
         _source = Add("appsrc", "libgstapp.so", "compositor-input");
         nint parser = Add("h264parse", "libgstvideoparsersbad.so", "video-parser");
+
+        // mp4mux interleaves its tracks: it takes encoded video only as far as the audio reaches. Without this queue the
+        // encoder's output waited on the muxer, its five tasks stayed busy and its CUDA input frames were never released
+        // ("No available task, waiting for release"), so the recording refused new frames and a final held-frame drain could
+        // never finish. Encoded frames wait here, in system memory, for up to the queue's default second instead.
+        nint encodedVideo = Add("queue", "libgstcoreelements.so", "encoded-video-queue");
         nint muxer = Add("mp4mux", "libgstisomp4.so", "recording-muxer");
         nint sink = Add("fdsink", "libgstcoreelements.so", "recording-output");
 
@@ -275,11 +281,13 @@ internal sealed class GstRecordingGraph : IDisposable
         _file = createFile(path);
 
         // fdsink takes the descriptor; this owner keeps the file open until the native pipeline is NULL and released.
-        ServiceLookup.Get<IGstMedia>().SetFileDescriptor(sink, "fd", _file);
-        if (!ServiceLookup.Get<IGstMedia>().Link(_source, _encoder.Element)
-            || !ServiceLookup.Get<IGstMedia>().Link(_encoder.Element, parser)
-            || !ServiceLookup.Get<IGstMedia>().Link(parser, muxer)
-            || !ServiceLookup.Get<IGstMedia>().Link(muxer, sink))
+        IGstMedia media = ServiceLookup.Get<IGstMedia>();
+        media.SetFileDescriptor(sink, "fd", _file);
+        if (!media.Link(_source, _encoder.Element)
+            || !media.Link(_encoder.Element, parser)
+            || !media.Link(parser, encodedVideo)
+            || !media.Link(encodedVideo, muxer)
+            || !media.Link(muxer, sink))
         {
             throw new NotSupportedException("The selected hardware elements cannot negotiate the requested recording pipeline.");
         }

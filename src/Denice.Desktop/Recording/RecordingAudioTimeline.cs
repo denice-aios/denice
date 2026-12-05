@@ -130,6 +130,21 @@ internal sealed class RecordingAudioTimeline
     /// <param name="frames">The packet's sample frames.</param>
     internal void Advance(long position, int frames) => _nextSample = position + frames;
 
+    /// <summary>
+    /// Moves the timeline to the end of the mixer's silence: its cycles up to that timestamp were silent, so the track is
+    /// silence to there, and the next packet starts there unless it was produced later. It never moves the timeline back.
+    /// </summary>
+    /// <param name="ptsMilliseconds">The end of the mixer's silence, on the packets' timestamp base.</param>
+    /// <returns>The track's sample position the silence reaches.</returns>
+    internal long SilentThrough(long ptsMilliseconds)
+    {
+        long position = _origin is { } origin
+            ? _startSample + ((ptsMilliseconds - origin) * SampleRate / 1000)
+            : (TimeSpan.FromMilliseconds(ptsMilliseconds) - OnClockBase(_recordingOrigin())).Ticks * SampleRate / TimeSpan.TicksPerSecond;
+        _nextSample = Math.Max(_nextSample, position);
+        return _nextSample;
+    }
+
     /// <summary>Describes the placed audio for an encoder failure report.</summary>
     /// <returns>The sample, gap, trimmed, packet and source-duration counts.</returns>
     internal string Describe() =>

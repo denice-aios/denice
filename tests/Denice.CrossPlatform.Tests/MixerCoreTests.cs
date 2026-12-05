@@ -141,6 +141,34 @@ public sealed class MixerCoreTests
     }
 
     [Fact]
+    public void DrainTo_HandsOverTheSoundThenTheEndOfTheSilenceAfterIt_OnceEach()
+    {
+        var core = new MixerCore();
+        var calls = new List<string>();
+        IPlatformBrowserAudioSink sink = DelegatingAudioSink.Create((_, _) => { }, (_, frames, pts) => calls.Add($"packet {pts} ms"), () => { }, _ => { }, pts => calls.Add($"silent through {pts} ms"));
+        core.QueueSpeech(Enumerable.Repeat(0.5f, Frames).ToArray());
+
+        // 256 frames at 48 kHz last 5.333 ms: the sound cycle at 10 ms, then two silent cycles ending at 15.333 and 20.666 ms.
+        core.RenderCycle(new float[Frames], new float[Frames], 10_000_000);
+        core.RenderCycle(new float[Frames], new float[Frames], 10_000_000);
+        core.RenderCycle(new float[Frames], new float[Frames], 15_333_333);
+        core.DrainTo(sink);
+        core.DrainTo(sink);
+
+        Assert.Equal(["packet 10 ms", "silent through 20 ms"], calls);
+    }
+
+    [Fact]
+    public void DrainTo_ReportsNoSilenceBeforeAnySilentCycle()
+    {
+        var core = new MixerCore();
+        var silences = new List<long>();
+        core.DrainTo(DelegatingAudioSink.Create((_, _) => { }, (_, _, _) => { }, () => { }, _ => { }, silences.Add));
+
+        Assert.Empty(silences);
+    }
+
+    [Fact]
     public void DrainTo_ReportsTheFirstFailureOnceAndRunsTheMainThreadTick()
     {
         using TestLayer layer = Begin(new FakeTimeProvider());
