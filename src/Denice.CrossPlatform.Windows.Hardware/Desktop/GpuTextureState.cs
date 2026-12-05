@@ -5,7 +5,7 @@ using Vortice.Direct3D11;
 namespace Denice.CrossPlatform.Windows.Hardware.Desktop;
 
 /// <summary>
-/// One owned reference to a Direct3D 11 texture on the compositor's device (the plain half of <see cref="IGpuTexture"/>).
+/// One owned reference to a Direct3D 11 texture on one of the hardware devices (the plain half of <see cref="IGpuTexture"/>).
 /// Its holder keeps it in a field and releases it through <see cref="IGpuTexture.Release"/>; only this assembly reads the
 /// native texture.
 /// </summary>

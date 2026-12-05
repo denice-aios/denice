@@ -28,6 +28,16 @@ internal interface IGraphicsAdapters
     /// <returns>The <c>D3D11CreateDevice</c> HRESULT.</returns>
     int CreateDevice(GraphicsAdaptersState adapters, uint index, out GpuDeviceState? device);
 
+    /// <summary>
+    /// Creates a device like <see cref="CreateDevice"/> on the adapter with a locally unique identifier
+    /// (<c>IDXGIFactory4::EnumAdapterByLuid</c>), so a second device runs on exactly the adapter of a first one.
+    /// </summary>
+    /// <param name="adapters">The enumeration.</param>
+    /// <param name="luid">The adapter's <see cref="DisplayAdapter.Luid"/>.</param>
+    /// <param name="device">The device, owned by the caller, or <see langword="null"/> when no adapter has the identifier or creation failed.</param>
+    /// <returns>The <c>EnumAdapterByLuid</c> HRESULT when it failed, otherwise the <c>D3D11CreateDevice</c> HRESULT.</returns>
+    int CreateDeviceByLuid(GraphicsAdaptersState adapters, long luid, out GpuDeviceState? device);
+
     /// <summary>Releases the enumeration's DXGI factory.</summary>
     /// <param name="adapters">The enumeration.</param>
     void Close(GraphicsAdaptersState adapters);

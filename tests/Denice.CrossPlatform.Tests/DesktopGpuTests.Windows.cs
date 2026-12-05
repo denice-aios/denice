@@ -142,17 +142,7 @@ public sealed partial class DesktopGpuTests
         using var window = WindowsWindow.Create(64, 64, new CallbackFailures());
         using var context = WindowsGpuContext.Create();
         context.AttachWindow(window.Handle);
-        using var pattern = new SKBitmap(new SKImageInfo(8, 8, colorType, SKAlphaType.Premul));
-        for (int y = 0; y < 8; y++)
-        {
-            for (int x = 0; x < 8; x++)
-            {
-                SKColor left = y < 4 ? SKColors.Red : SKColors.Blue;
-                SKColor right = y < 4 ? SKColors.Lime : SKColors.Yellow;
-                pattern.SetPixel(x, y, x < 4 ? left : right);
-            }
-        }
-
+        using SKBitmap pattern = CornerPattern(colorType);
         GpuTextureState texture = ServiceLookup.Get<IGpuDevice>().CreateTexture(context.Device, 8, 8, format, GpuTextureUse.ShaderResource | GpuTextureUse.RenderTarget, pattern.GetPixels(), (uint)pattern.RowBytes);
         try
         {
@@ -214,14 +204,45 @@ public sealed partial class DesktopGpuTests
         return callback.DisposeWhenReleasedAsync();
     }
 
-    private static void WaitUntilReady(IVideoEncoder encoder, TimeProvider clock)
+    private static void WaitUntilReady(IVideoEncoder encoder, TimeProvider clock) =>
+        PollUntil(() => encoder.IsReadyForVideo, clock, TimeSpan.FromSeconds(30), () => "The hardware encoder did not release a GPU sample within 30 seconds.");
+
+    /// <summary>Yields until a condition holds, and fails once a time limit on the clock passes first.</summary>
+    /// <param name="done">The condition, read once per turn.</param>
+    /// <param name="clock">The clock the limit is measured on.</param>
+    /// <param name="limit">The time limit.</param>
+    /// <param name="failure">The failure message, made only when the limit passes.</param>
+    private static void PollUntil(Func<bool> done, TimeProvider clock, TimeSpan limit, Func<string> failure)
     {
         long started = clock.GetTimestamp();
-        while (!encoder.IsReadyForVideo)
+        while (!done())
         {
-            Assert.True(clock.GetElapsedTime(started) < TimeSpan.FromSeconds(30), "The hardware encoder did not release a GPU sample within 30 seconds.");
+            if (clock.GetElapsedTime(started) >= limit)
+            {
+                Assert.Fail(failure());
+            }
+
             Thread.Yield();
         }
+    }
+
+    /// <summary>Makes the 8x8 pattern whose red, green, blue and yellow quarters show colour and orientation.</summary>
+    /// <param name="colorType">The pixel layout.</param>
+    /// <returns>The caller-owned pattern.</returns>
+    private static SKBitmap CornerPattern(SKColorType colorType)
+    {
+        var pattern = new SKBitmap(new SKImageInfo(8, 8, colorType, SKAlphaType.Premul));
+        for (int y = 0; y < 8; y++)
+        {
+            for (int x = 0; x < 8; x++)
+            {
+                SKColor left = y < 4 ? SKColors.Red : SKColors.Blue;
+                SKColor right = y < 4 ? SKColors.Lime : SKColors.Yellow;
+                pattern.SetPixel(x, y, x < 4 ? left : right);
+            }
+        }
+
+        return pattern;
     }
 
     private static void DrawRecordingPattern(WindowsGpuContext context, bool bottomRight)

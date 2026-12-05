@@ -40,8 +40,7 @@ internal sealed class GpuDevice : IGpuDevice
         using var dxgi = device.Device.QueryInterface<IDXGIDevice>();
         using IDXGIAdapter adapter = dxgi.GetAdapter();
         using var described = adapter.QueryInterface<IDXGIAdapter1>();
-        AdapterDescription1 description = described.Description1;
-        return new DisplayAdapter(description.Description, description.VendorId, description.DeviceId, (description.Flags & AdapterFlags.Software) == AdapterFlags.Software);
+        return GraphicsAdapters.Describe(described.Description1);
     }
 
     /// <inheritdoc />
@@ -100,6 +99,24 @@ internal sealed class GpuDevice : IGpuDevice
     }
 
     /// <inheritdoc />
+    public GpuSharedFenceState CreateSharedFence(GpuDeviceState device)
+    {
+        ArgumentNullException.ThrowIfNull(device);
+        using var fences = device.Device.QueryInterface<ID3D11Device5>();
+        return new GpuSharedFenceState(device.Commands, fences.CreateFence(0, FenceFlags.Shared));
+    }
+
+    /// <inheritdoc />
+    public GpuSharedFenceState OpenSharedFence(GpuDeviceState device, nint handle)
+    {
+        ArgumentNullException.ThrowIfNull(device);
+
+        // The opened reference is ours; the handle stays its creator's.
+        using var fences = device.Device.QueryInterface<ID3D11Device5>();
+        return new GpuSharedFenceState(device.Commands, fences.OpenSharedFence(handle));
+    }
+
+    /// <inheritdoc />
     public VideoProcessorState CreateVideoProcessor(GpuDeviceState device)
     {
         ArgumentNullException.ThrowIfNull(device);
@@ -135,6 +152,6 @@ internal sealed class GpuDevice : IGpuDevice
         BindFlags = (use.HasFlag(GpuTextureUse.RenderTarget) ? BindFlags.RenderTarget : BindFlags.None)
             | (use.HasFlag(GpuTextureUse.ShaderResource) ? BindFlags.ShaderResource : BindFlags.None),
         CPUAccessFlags = CpuAccessFlags.None,
-        MiscFlags = ResourceOptionFlags.None,
+        MiscFlags = use.HasFlag(GpuTextureUse.Shared) ? ResourceOptionFlags.SharedNTHandle | ResourceOptionFlags.Shared : ResourceOptionFlags.None,
     };
 }
