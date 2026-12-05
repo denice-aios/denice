@@ -1,9 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
-using Denice.Abstractions.Contracts;
 using Denice.Composition;
 using Denice.CrossPlatform.MacOS.Native;
-using Denice.Desktop.Audio;
 using Denice.Desktop.Browser;
 using Xilium.CefGlue;
 
@@ -19,7 +17,12 @@ internal sealed class MacChromiumHost : IChromiumHost
 {
     private readonly string _processPath;
 
-    private MacChromiumHost(string? processPath)
+    /// <summary>
+    /// Initializes a new instance of the <see cref="MacChromiumHost"/> class. Made only in the assembly's Register
+    /// method.
+    /// </summary>
+    /// <param name="processPath">The browser's own executable, CEF's subprocess path.</param>
+    internal MacChromiumHost(string? processPath)
     {
         ArgumentException.ThrowIfNullOrEmpty(processPath);
         _processPath = processPath;
@@ -29,7 +32,7 @@ internal sealed class MacChromiumHost : IChromiumHost
     public void ConfigureSettings(CefSettings settings)
     {
         ArgumentNullException.ThrowIfNull(settings);
-        AppKitApplication.AttachCefProtocol();
+        ServiceLookup.Get<IAppKitApplication>().AttachCefProtocol();
         settings.FrameworkDirPath = CefRuntimeLocator.GetFrameworkDirPath();
 
         // Unset, CEF on macOS derives the subprocess path from the app bundle around the executable
@@ -56,31 +59,4 @@ internal sealed class MacChromiumHost : IChromiumHost
     /// <inheritdoc />
     public void ForwardFrame(IPlatformBrowserFrameSink sink, CefPaintElementType type, CefAcceleratedPaintInfo info) =>
         ChromiumFrames.ForwardSharedTexture(sink, type, info);
-
-    /// <summary>Creates the macOS part of the browser, for a caller that decorates it (a test adds its own switches).</summary>
-    /// <returns>The host.</returns>
-    internal static IChromiumHost CreateHost() => new MacChromiumHost(ServiceLookup.Get<IEnvironment>().GetProcessPath());
-
-    /// <summary>Creates the macOS browser whose audio and page speech go through the given mixer.</summary>
-    /// <param name="mixer">The browser mixer, created by <paramref name="redirection"/>; the desktop starts it before the browser starts and disposes it after CEF shutdown.</param>
-    /// <param name="redirection">The redirection whose Core Audio cycle the mixer's output renders.</param>
-    /// <returns>The browser capability.</returns>
-    internal static IPlatformBrowser CreateBrowser(BrowserMixer mixer, MacAudioRedirection redirection) => CreateBrowser(CreateHost(), mixer, redirection);
-
-    /// <summary>Creates the macOS browser over a host from <see cref="CreateHost"/>, its audio and page speech through the given mixer.</summary>
-    /// <param name="host">The host, as created or decorated.</param>
-    /// <param name="mixer">The browser mixer, created by <paramref name="redirection"/>; the desktop starts it before the browser starts and disposes it after CEF shutdown.</param>
-    /// <param name="redirection">The redirection whose Core Audio cycle the mixer's output renders.</param>
-    /// <returns>The browser capability.</returns>
-    internal static IPlatformBrowser CreateBrowser(IChromiumHost host, BrowserMixer mixer, MacAudioRedirection redirection) =>
-        CefPlatformBrowser.Create(host, ServiceLookup.Get<NoPageSpeech>(), RedirectedBrowserAudio.Create(mixer, redirection));
-
-    /// <summary>Creates the macOS browser with Chromium's own audio output, for fixtures that measure no audio.</summary>
-    /// <returns>The browser capability.</returns>
-    internal static IPlatformBrowser CreateBrowser() => CreateBrowser(CreateHost());
-
-    /// <summary>Creates the macOS browser over a host from <see cref="CreateHost"/> with Chromium's own audio output.</summary>
-    /// <param name="host">The host, as created or decorated.</param>
-    /// <returns>The browser capability.</returns>
-    internal static IPlatformBrowser CreateBrowser(IChromiumHost host) => CefPlatformBrowser.Create(host, ServiceLookup.Get<NoPageSpeech>(), null);
 }

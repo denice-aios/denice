@@ -1,5 +1,6 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using Denice.Composition;
 using Denice.CrossPlatform.Browser;
 using Denice.CrossPlatform.MacOS.Native;
 using Denice.Desktop;
@@ -13,36 +14,41 @@ namespace Denice.CrossPlatform.MacOS.Browser;
 /// image's GOT entries for its AudioToolbox output calls (<see cref="IAudioToolbox.RedirectionHooks"/>, rebound by
 /// <see cref="IImagePatcher"/>), so Chromium's HAL output units are configured but never started and their render callbacks
 /// go to the mixer, for default and explicitly selected devices alike. The replacements stay installed until the process
-/// exits. The one instance is the hooks' target: every call arrives already translated from its native arguments, and a
-/// managed exception must not cross into Chromium, so each handler records what it cannot handle for the main thread and
-/// lets the real function run.
+/// exits. The one registered instance is the hooks' target: every call arrives already translated from its native
+/// arguments, and a managed exception must not cross into Chromium, so each handler records what it cannot handle for the
+/// main thread and lets the real function run. The mixer it feeds is the registered browser mixer's, got from the lookup
+/// at each use once the hooks are installed.
 /// </summary>
 internal sealed class AudioOutputRedirection : IAudioUnitHookTarget
 {
     private const string CefImageSuffix = "/Chromium Embedded Framework";
     private const uint HalOutputSubType = 0x6168616C;
     private const int ParameterError = -50;
-    private static readonly IAudioToolbox Toolbox = AudioToolbox.Shared;
-    private static readonly AudioOutputRedirection Instance = new();
     private readonly Lock _gate = new();
     private readonly Dictionary<nint, RedirectedStream> _streams = [];
-    private MixerCore? _mixer;
-    private CoreAudioCycle? _cycle;
+    private bool _installed;
     private int _replacedSlots;
     private int _unitsTracked;
     private int _startsRedirected;
     private int _startsForwarded;
     private int _disposals;
 
-    private AudioOutputRedirection()
+    /// <summary>
+    /// Initializes a new instance of the <see cref="AudioOutputRedirection"/> class. Made only in the assembly's Register
+    /// method.
+    /// </summary>
+    internal AudioOutputRedirection()
     {
     }
 
     /// <summary>Gets the CEF HAL output units still tracked.</summary>
-    internal static int TrackedUnits => Instance.CountTracked();
+    internal int TrackedUnits => CountTracked();
 
     /// <summary>Gets the redirection counters as text.</summary>
-    internal static string Report => Instance.Describe();
+    internal string Report => Describe();
+
+    // The registered mixer core once the hooks are installed, got from the lookup at each use.
+    private MixerCore? Mixer => _installed ? ServiceLookup.Get<MixerCore>() : null;
 
     /// <inheritdoc />
     public bool Tracks(nint unit) => Tracked(unit) is not null;
@@ -59,7 +65,7 @@ internal sealed class AudioOutputRedirection : IAudioUnitHookTarget
         {
             lock (_gate)
             {
-                _streams[unit] = RedirectedStream.Create(unit);
+                _streams[unit] = new RedirectedStream(unit);
                 _unitsTracked++;
             }
 
@@ -86,7 +92,7 @@ internal sealed class AudioOutputRedirection : IAudioUnitHookTarget
                 Leave(stream);
             }
 
-            stream.Source = callback.Procedure == 0 ? null : Toolbox.Source(callback);
+            stream.Callback = callback.Procedure == 0 ? null : callback;
             if (stream.State == StreamState.Created)
             {
                 stream.State = StreamState.Configured;
@@ -128,7 +134,7 @@ internal sealed class AudioOutputRedirection : IAudioUnitHookTarget
                 return;
             }
 
-            bool restart = stream.State == StreamState.Registered && _mixer is not null;
+            bool restart = stream.State == StreamState.Registered && _installed;
             if (restart)
             {
                 // A format change on a playing stream: stop pulling it, rebuild its converter, then pull it again.
@@ -174,7 +180,7 @@ internal sealed class AudioOutputRedirection : IAudioUnitHookTarget
         try
         {
             RedirectedStream? stream = Tracked(unit);
-            if (stream is not null && _mixer is not null)
+            if (stream is not null && _installed)
             {
                 if (stream.Format.Flags != AudioStreamFormat.FloatNonInterleavedFlags)
                 {
@@ -268,25 +274,19 @@ internal sealed class AudioOutputRedirection : IAudioUnitHookTarget
 
     /// <summary>
     /// Replaces the CEF image's GOT entries for the redirected AudioToolbox calls, once per process, while no CEF audio
-    /// unit exists.
+    /// unit exists. The registered browser mixer, already started, pulls every redirected stream on the registered Core
+    /// Audio cycle of its output.
     /// </summary>
-    /// <param name="target">The started mixer core that will pull every redirected stream.</param>
-    /// <param name="renderCycle">The Core Audio cycle of the mixer's output, whose AudioTimeStamp the redirected streams receive.</param>
-    internal static void Install(MixerCore target, CoreAudioCycle renderCycle) => Instance.InstallHooks(target, renderCycle);
-
-    private void InstallHooks(MixerCore target, CoreAudioCycle renderCycle)
+    internal void Install()
     {
-        ArgumentNullException.ThrowIfNull(target);
-        ArgumentNullException.ThrowIfNull(renderCycle);
-        if (_mixer is not null)
+        if (_installed)
         {
             throw new InvalidOperationException("Browser audio redirection is already installed in this process.");
         }
 
-        _mixer = target;
-        _cycle = renderCycle;
-        IReadOnlyDictionary<string, nint> replacements = Toolbox.RedirectionHooks(this);
-        IReadOnlyList<ReboundSlot> slots = MacImagePatcher.Shared.RebindImage(CefImageSuffix, replacements)
+        _installed = true;
+        IReadOnlyDictionary<string, nint> replacements = ServiceLookup.Get<IAudioToolbox>().RedirectionHooks(this);
+        IReadOnlyList<ReboundSlot> slots = ServiceLookup.Get<IImagePatcher>().RebindImage(CefImageSuffix, replacements)
             ?? throw new InvalidOperationException("The Chromium Embedded Framework image is not loaded.");
         foreach (ReboundSlot slot in slots)
         {
@@ -316,11 +316,11 @@ internal sealed class AudioOutputRedirection : IAudioUnitHookTarget
         }
     }
 
-    /// <summary>Hands a timed control-thread event to the audio diagnostics probe; a normal build has none.</summary>
+    /// <summary>Hands a timed control-thread event to the audio diagnostics probe; a normal run's does nothing.</summary>
     /// <param name="what">The event.</param>
     /// <param name="unit">The HAL output unit.</param>
     /// <param name="stream">The unit's stream, or null.</param>
-    private void Timed(string what, nint unit, RedirectedStream? stream) => MacAudioDiagnostics.Probe?.OnControl(what, unit, stream, _mixer);
+    private void Timed(string what, nint unit, RedirectedStream? stream) => ServiceLookup.Get<ICoreAudioProbe>().OnControl(what, unit, stream, Mixer);
 
     private void PrepareConverter(RedirectedStream stream)
     {
@@ -356,17 +356,17 @@ internal sealed class AudioOutputRedirection : IAudioUnitHookTarget
         }
     }
 
-    private void Join(RedirectedStream stream) => stream.Join(_mixer!, _cycle!);
+    private void Join(RedirectedStream stream) => stream.Join(Mixer!);
 
     private void Leave(RedirectedStream stream)
     {
-        if (_mixer is { } core)
+        if (Mixer is { } core)
         {
             stream.Leave(core);
         }
     }
 
-    private bool Record(Exception error) => _mixer is { } owner && owner.Failures.Record(CallbackSites.Redirection, error);
+    private bool Record(Exception error) => Mixer is { } owner && owner.Failures.Record(CallbackSites.Redirection, error);
 
-    private void Refuse(string message) => _ = _mixer?.Failures.Record(CallbackSites.Redirection, new RedirectionException(message));
+    private void Refuse(string message) => _ = Mixer?.Failures.Record(CallbackSites.Redirection, new RedirectionException(message));
 }

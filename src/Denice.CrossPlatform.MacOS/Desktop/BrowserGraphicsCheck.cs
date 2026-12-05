@@ -2,6 +2,7 @@
 
 using System.Globalization;
 using Denice.Abstractions.Contracts;
+using Denice.Composition;
 using Denice.CrossPlatform.MacOS.Hardware.Desktop;
 
 namespace Denice.CrossPlatform.MacOS.Desktop;
@@ -23,7 +24,7 @@ namespace Denice.CrossPlatform.MacOS.Desktop;
 /// minimum, passes, as it does in ANGLE. ANGLE's one other gate, arm64 macOS 15.0.x with a non-ASCII executable path, is
 /// not applied here.
 /// </remarks>
-internal sealed class BrowserGraphicsCheck
+internal static class BrowserGraphicsCheck
 {
     // ANGLE's minimum machine models: { name, major, minor } and the Mac each first names.
     private static readonly (string Name, int Major, int Minor)[] MinimumModels =
@@ -36,26 +37,15 @@ internal sealed class BrowserGraphicsCheck
         ("iMacPro", 1, 1), // iMac Pro
     ];
 
-    private readonly IPlatformSystem _system;
-    private readonly IMetalRendererProbe _probe;
-
-    /// <summary>Initializes a new instance of the <see cref="BrowserGraphicsCheck"/> class over the platform's system information and the Metal device probe.</summary>
-    /// <param name="system">Reads the machine model.</param>
-    /// <param name="probe">Reads the Metal device.</param>
-    internal BrowserGraphicsCheck(IPlatformSystem system, IMetalRendererProbe probe)
-    {
-        ArgumentNullException.ThrowIfNull(system);
-        ArgumentNullException.ThrowIfNull(probe);
-        _system = system;
-        _probe = probe;
-    }
-
-    /// <summary>Throws when Chromium's Metal renderer would refuse this Mac's graphics; returns without effect otherwise.</summary>
+    /// <summary>
+    /// Throws when Chromium's Metal renderer would refuse this Mac's graphics; returns without effect otherwise. The machine
+    /// model comes from the platform's system information and the Metal device from the renderer probe.
+    /// </summary>
     /// <exception cref="PlatformNotSupportedException">The reason, naming the machine model and GPU, for the user.</exception>
-    internal void EnsureSupported()
+    internal static void EnsureSupported()
     {
-        string? model = _system.GetMachineModel();
-        MetalRendererFacts facts = _probe.Read();
+        string? model = ServiceLookup.Get<IPlatformSystem>().GetMachineModel();
+        MetalRendererFacts facts = ServiceLookup.Get<IMetalRendererProbe>().Read();
         if (FindRefusal(model, facts) is { } reason)
         {
             throw new PlatformNotSupportedException(string.Create(CultureInfo.InvariantCulture, $"This Mac's graphics ({model ?? "unknown model"}, {facts.GpuName ?? "no Metal GPU"}) cannot run Denice's browser: {reason}"));

@@ -7,8 +7,8 @@ namespace Denice.CrossPlatform.MacOS.Browser;
 /// <summary>
 /// What the macOS browser-audio diagnostics (Denice.CrossPlatform.MacOS.Diagnostics) observe, beyond the trace every
 /// OS reports (<see cref="IRedirectionProbe"/>): the render cycles and each redirected stream's pulls on the render thread,
-/// the redirection's timed control-thread events, and a report after CEF shutdown. A normal run installs none
-/// (<see cref="MacAudioDiagnostics"/>).
+/// the redirection's timed control-thread events, and a report after CEF shutdown. A normal run registers one that
+/// observes nothing (<see cref="NoCoreAudioProbe"/>).
 /// </summary>
 internal interface ICoreAudioProbe : IRedirectionProbe
 {

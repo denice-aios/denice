@@ -18,8 +18,8 @@
     <ProjectReference Include="../Denice.CrossPlatform/Denice.CrossPlatform.csproj" />
   </ItemGroup>
 
-  <!-- The two POSIX per-OS assemblies implement IPosixVariant and build the file system from their own
-       PlatformServices.Create(). Keyless in source; the signing target injects the public key on a signed build. -->
+  <!-- The two POSIX per-OS assemblies implement IPosixVariant and call this assembly's Registration.Register, which
+       registers the file system, from their own PlatformServices.Register. Keyless in source; the signing target injects the public key on a signed build. -->
   <ItemGroup>
     <InternalsVisibleTo Include="Denice.CrossPlatform.MacOS" />
     <InternalsVisibleTo Include="Denice.CrossPlatform.Linux" />

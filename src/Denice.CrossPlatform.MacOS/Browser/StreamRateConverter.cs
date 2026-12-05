@@ -1,6 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System.Runtime.InteropServices;
+using Denice.Composition;
 using Denice.CrossPlatform.MacOS.Native;
 using Denice.Desktop.Audio;
 
@@ -10,13 +11,13 @@ namespace Denice.CrossPlatform.MacOS.Browser;
 /// Turns one Chromium stream at its own rate and channel layout into 48 kHz stereo for the mixer (approved per-stream
 /// conversion amendment). Channels are folded to stereo first; a stream at another rate is then converted with
 /// AudioToolbox's AudioConverter (<see cref="IAudioToolbox"/>), which pulls this converter's folded frames from its input
-/// procedure. Everything the render thread touches is allocated here, on the control thread.
+/// procedure (a <see cref="ConverterInputMaker"/> input over this state). Everything the render thread touches is
+/// allocated here, on the control thread. It is plain state: it holds no service and gets the toolbox where it uses it.
 /// </summary>
-internal sealed class StreamRateConverter : IAudioConverterSource, IDisposable
+internal sealed class StreamRateConverter : IDisposable
 {
     private const int MaximumFrames = 4096;
     private const float Half = 0.70710678f;
-    private static readonly IAudioToolbox Toolbox = AudioToolbox.Shared;
     private readonly RedirectedStream _stream;
     private readonly float[] _leftGains;
     private readonly float[] _rightGains;
@@ -34,7 +35,7 @@ internal sealed class StreamRateConverter : IAudioConverterSource, IDisposable
         double rate = stream.Format.SampleRate;
         if (Math.Abs(rate - MixerCore.SampleRate) > 0.5)
         {
-            int status = Toolbox.CreateConverter(rate, MixerCore.SampleRate, this, out _converter);
+            int status = ServiceLookup.Get<IAudioToolbox>().CreateConverter(rate, MixerCore.SampleRate, ServiceLookup.Get<ConverterInputMaker>()(this), out _converter);
             if (status != 0)
             {
                 throw new RedirectionException($"AudioConverterNew failed for {rate} Hz: OSStatus {status}.");
@@ -72,17 +73,6 @@ internal sealed class StreamRateConverter : IAudioConverterSource, IDisposable
     /// <inheritdoc />
     public void Dispose() => _converter?.Dispose();
 
-    /// <inheritdoc />
-    public int Provide(int requested, out RenderBufferList input)
-    {
-        // AudioConverter's input procedure, on the render thread: one Chromium pull, folded to stereo. A failed Chromium pull
-        // is zero-filled by Fold; the converter still receives the frames it asked for.
-        int frames = Math.Min(requested, MaximumFrames);
-        _ = Fold(frames, _folded);
-        input = _folded;
-        return frames;
-    }
-
     /// <summary>Whether a stream needs a converter: anything but 48 kHz stereo.</summary>
     /// <param name="stream">The stream.</param>
     /// <returns>Whether to build one.</returns>
@@ -105,6 +95,20 @@ internal sealed class StreamRateConverter : IAudioConverterSource, IDisposable
         return new StreamRateConverter(stream, plan.Left, plan.Right) { UnknownLayout = plan.Unknown };
     }
 
+    /// <summary>Provides the converter's next input frames: one Chromium pull, folded to stereo.</summary>
+    /// <param name="requested">The frames the converter asks for.</param>
+    /// <param name="input">Receives the folded stereo buffers.</param>
+    /// <returns>The frames provided, at most <paramref name="requested"/>.</returns>
+    internal int Provide(int requested, out RenderBufferList input)
+    {
+        // AudioConverter's input procedure, on the render thread: one Chromium pull, folded to stereo. A failed Chromium pull
+        // is zero-filled by Fold; the converter still receives the frames it asked for.
+        int frames = Math.Min(requested, MaximumFrames);
+        _ = Fold(frames, _folded);
+        input = _folded;
+        return frames;
+    }
+
     /// <summary>Render thread: produces the cycle's 48 kHz stereo frames into <see cref="Left"/> and <see cref="Right"/>.</summary>
     /// <param name="hostTime">The mixer cycle's host time, in host ticks, which is passed on to Chromium.</param>
     /// <param name="frames">The frames to produce.</param>
@@ -117,7 +121,7 @@ internal sealed class StreamRateConverter : IAudioConverterSource, IDisposable
             return Fold(frames, _output);
         }
 
-        int status = Toolbox.Convert(_converter, _output, frames, out int produced);
+        int status = ServiceLookup.Get<IAudioToolbox>().Convert(_converter, _output, frames, out int produced);
         if (status != 0 || produced < frames)
         {
             Left[produced..frames].Clear();
@@ -132,7 +136,7 @@ internal sealed class StreamRateConverter : IAudioConverterSource, IDisposable
     {
         if (_converter is not null)
         {
-            Toolbox.ResetConverter(_converter);
+            ServiceLookup.Get<IAudioToolbox>().ResetConverter(_converter);
         }
     }
 
@@ -183,8 +187,8 @@ internal sealed class StreamRateConverter : IAudioConverterSource, IDisposable
         // Calls Chromium's render callback for this stream's own frames, with a sample time in those frames.
         RenderBufferList source = _stream.Buffers;
         int channels = _leftGains.Length;
-        int status = _stream.Source is { } chromium
-            ? chromium.Render(new AudioRenderTime(0, _sampleTime, _hostTime), source, channels, frames)
+        int status = _stream.Callback is { } chromium
+            ? ServiceLookup.Get<IAudioToolbox>().Render(chromium, new AudioRenderTime(0, _sampleTime, _hostTime), source, channels, frames)
             : -1;
         _sampleTime += frames;
         Span<float> left = into.Channel(0)[..frames];
