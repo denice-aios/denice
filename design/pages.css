@@ -101,7 +101,7 @@ th { font-weight: 600; }
 .sg-diagram figure, .sg-modes figure { margin: 0; }
 .sg-diagram svg, .sg-modes svg { display: block; max-width: 100%; height: auto; }
 .sg-modes { display: grid; grid-template-columns: repeat(auto-fill, minmax(144px, 1fr)); gap: 16px; margin: 8px 0 16px; }
-.sg-d-window { fill: #080d14; stroke: #34485f; stroke-width: 4; }
+.sg-d-window { fill: var(--dn-ground); stroke: #34485f; stroke-width: 4; }
 .sg-d-display { fill: rgba(115, 200, 250, .06); stroke: #73c8fa; stroke-width: 4; }
 .sg-d-bar { fill: rgba(115, 200, 250, .03); stroke: #607892; stroke-width: 4; stroke-dasharray: 16 8; }
 .sg-d-speech { fill: rgba(115, 200, 250, .03); stroke: #a7b5c6; stroke-width: 4; }
@@ -141,7 +141,7 @@ th { font-weight: 600; }
 .dg-spec ol > li { margin: 8px 0; }
 .dg-cite { display: block; font-size: 12px; color: var(--pg-soft); }
 .dg-cite::before { content: "Source: "; font-weight: 700; }
-.dg-logo-cell { width: 72px; background: #080d14; text-align: center; }
+.dg-logo-cell { width: 72px; background: var(--dn-ground); text-align: center; }
 .dg-logo-cell img { width: 56px; height: 32px; object-fit: contain; display: inline-block; }
 .dg-run { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr)); gap: 8px 24px; margin-top: 12px; }
 .dg-run h3 { margin: 0 0 4px; }
