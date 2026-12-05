@@ -24,6 +24,10 @@ public sealed class TestLayerTests
     {
     }
 
+    private interface IAnsweredElsewhere
+    {
+    }
+
     [Fact]
     public void AFake_IsAnsweredFirst_AndWhatTheTestDidNotFake_FallsThroughToProduction()
     {
@@ -282,6 +286,25 @@ public sealed class TestLayerTests
     }
 
     [Fact]
+    public void FastGet_OnAThreadThatNeverAsked_TakesTheAnswerAnotherThreadWasHanded_WithNothingAllocated()
+    {
+        // Core Audio's real-time thread first asks for what the starting thread already answered: it must not take the
+        // full path (and the lookup's lock) for it. A type no other test asks for, so nothing in parallel replaces it.
+        lookup.StartForTests(r => r.Shared<IAnsweredElsewhere>(_ => new AnsweredElsewhere()));
+        IAnsweredElsewhere? answered = null;
+        var starter = new Thread(() => answered = lookup.Fast<IAnsweredElsewhere>());
+        starter.Start();
+        starter.Join();
+
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        IAnsweredElsewhere here = lookup.Fast<IAnsweredElsewhere>();
+        long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+        Assert.Same(answered, here);
+        Assert.Equal(0L, allocated);
+    }
+
+    [Fact]
     public void FastGet_OfAnEachService_IsNewEveryTime()
     {
         lookup.StartForTests(r => r.Each<IDep>(_ => new Dep("each")));
@@ -339,6 +362,10 @@ public sealed class TestLayerTests
     });
 
     private sealed class Measured : IMeasured
+    {
+    }
+
+    private sealed class AnsweredElsewhere : IAnsweredElsewhere
     {
     }
 }

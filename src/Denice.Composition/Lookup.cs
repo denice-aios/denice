@@ -160,9 +160,9 @@ internal sealed class Lookup : Resolver
     }
 
     /// <summary>
-    /// Gets a service, fast: a shared service this thread already answered from the current layer, with no registration
-    /// of that layer's chain changed since, is handed back with no lock and nothing allocated. Everything else takes the
-    /// full path.
+    /// Gets a service, fast: a shared service already answered from the current layer, by this thread or the last one to
+    /// ask, with no registration of that layer's chain changed since, is handed back with no lock and nothing allocated.
+    /// Everything else takes the full path.
     /// </summary>
     /// <typeparam name="T">The service type.</typeparam>
     /// <returns>The service.</returns>
@@ -175,17 +175,24 @@ internal sealed class Lookup : Resolver
         }
 
         Layer layer = Current;
-        Answered<T>? answered = Answered<T>.Last;
-        if (answered is not null && ReferenceEquals(answered.Layer, layer) && answered.Changes == layer.Changes)
+        long changes = layer.Changes;
+        if (Answered<T>.Mine is { } mine && mine.Holds(layer, changes))
         {
-            return answered.Service;
+            return mine.Service;
         }
 
-        long changes = layer.Changes;
+        if (Answered<T>.Last is { } last && last.Holds(layer, changes))
+        {
+            Answered<T>.Mine = last;
+            return last.Service;
+        }
+
         var service = (T)new Resolution(layer).Answer(typeof(T));
         if (layer.Find(typeof(T)) is { IsShared: true })
         {
-            Answered<T>.Last = new Answered<T>(layer, changes, service);
+            var answered = new Answered<T>(layer, changes, service);
+            Answered<T>.Mine = answered;
+            Answered<T>.Last = answered;
         }
 
         return service;
