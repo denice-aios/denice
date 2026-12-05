@@ -48,6 +48,7 @@ public sealed class DesktopRunTests : IDisposable
         exit.Should().Be(0);
         host.Events.Where(entry => !string.Equals(entry, "present", StringComparison.Ordinal)).Should().Equal(
             "window open 1024x768",
+            "begin drawing",
             "encoder out.mp4",
             "audio start",
             "speech start",
@@ -56,8 +57,9 @@ public sealed class DesktopRunTests : IDisposable
             "browser shutdown",
             "speech stop",
             "audio release",
+            "end drawing",
             "window close");
-        host.Events.IndexOf("present").Should().Be(2, "the first frame is rendered once the encoder exists, before the mixer starts");
+        host.Events.IndexOf("present").Should().Be(3, "the first frame is rendered once the encoder exists, before the mixer starts");
         _session.Stopped.IsCompleted.Should().BeTrue("the session stops before the browser closes");
         host.Encoder.Calls.Should().Contain("end video");
         host.Desktop.LastRecordingError.Should().BeNull();
@@ -70,7 +72,7 @@ public sealed class DesktopRunTests : IDisposable
     {
         using var host = FakeDesktopHost.Begin(_clock);
         FrameStatistics statistics = FrameStatistics.Create();
-        using DesktopFrames frames = DesktopFrames.Create(host.Window, RecordingPipeline.Create(), statistics, BootShow.Create());
+        DesktopFrames frames = host.CreateFrames(RecordingPipeline.Create(), statistics, BootShow.Create());
 
         frames.Start(encoders: null);
         host.Window.Presented.Should().HaveCount(1, "starting renders the first frame");
@@ -166,7 +168,7 @@ public sealed class DesktopRunTests : IDisposable
         run.Should().Throw<RecordingException>().WithMessage("*encoder refused the frame*");
         host.Events.Should().NotContain(["audio start", "speech start", "audio release"]);
         host.Events.Should().NotContain(entry => entry.StartsWith("browser start", StringComparison.Ordinal));
-        host.Events.Should().EndWith(["speech stop", "window close"]);
+        host.Events.Should().EndWith(["speech stop", "end drawing", "window close"], "the frames thread releases the draw context before the window closes");
         host.Desktop.LastRecordingError.Should().Be(RecordingPipeline.NoVideoFrames, "the pipeline cancels a recording that accepted no frame and keeps that as the recording error");
     }
 
@@ -238,27 +240,30 @@ public sealed class DesktopRunTests : IDisposable
     public void ImportedLayersAndAShownPopupReachTheLayout()
     {
         using var host = FakeDesktopHost.Begin(_clock);
-        using DesktopFrames frames = DesktopFrames.Create(host.Window, RecordingPipeline.Create(), FrameStatistics.Create(), BootShow.Create());
+        DesktopFrames frames = host.CreateFrames(RecordingPipeline.Create(), FrameStatistics.Create(), BootShow.Create());
         frames.Start(encoders: null);
         frames.HasPage.Should().BeFalse();
 
         frames.Popup(true, 1, 2, 30, 40);
         frames.Import(BrowserLayer.Popup, new BrowserGpuBuffer(PopupTexture), (int)CefColorType.Bgra8888, 30, 40, SKRect.Create(30, 40));
         frames.Import(BrowserLayer.Page, new BrowserGpuBuffer(PageTexture), (int)CefColorType.Rgba8888, 1024, 768, SKRect.Create(512, 384));
-        frames.Present(0.5);
+        _clock.Advance(TimeSpan.FromMilliseconds(17));
+        frames.Render();
         frames.Popup(false, 1, 2, 30, 40);
-        frames.Present(0.6);
+        _clock.Advance(TimeSpan.FromMilliseconds(17));
+        frames.Render();
 
         frames.HasPage.Should().BeTrue();
         host.Window.Imports.Should().Equal(
-            new FakeDesktopWindow.Import(BrowserLayer.Popup, PopupTexture, (int)CefColorType.Bgra8888, 30, 40),
-            new FakeDesktopWindow.Import(BrowserLayer.Page, PageTexture, (int)CefColorType.Rgba8888, 1024, 768));
+            new FakeDesktopWindow.Import(BrowserLayer.Popup, 0, PopupTexture, (int)CefColorType.Bgra8888, 30, 40),
+            new FakeDesktopWindow.Import(BrowserLayer.Page, 0, PageTexture, (int)CefColorType.Rgba8888, 1024, 768));
         FakeDesktopWindow.Presentation shown = host.Window.Presented[^2];
-        shown.PageSource.Should().Be(SKRect.Create(512, 384));
-        shown.PopupSource.Should().Be(SKRect.Create(30, 40));
+        shown.PageSource.Should().Be(new PictureSource(0, SKRect.Create(512, 384)));
+        shown.PopupSource.Should().Be(new PictureSource(0, SKRect.Create(30, 40)));
         shown.PopupDestination.Should().Be(SKRect.Create(1, 2, 30, 40));
         host.Window.Presented[^1].PopupSource.Should().BeNull("a hidden popup is not drawn");
         host.Window.Presented[0].PageSource.Should().BeNull("no page frame had arrived");
+        host.Window.LockedCalls.Should().BeEmpty();
     }
 
     [Theory]
@@ -270,7 +275,7 @@ public sealed class DesktopRunTests : IDisposable
         using var host = FakeDesktopHost.Begin(_clock);
         host.Window.PixelSize = new SKSizeI(pixelWidth, pixelHeight);
         host.Window.PointSize = new SKSizeI(pointWidth, pointHeight);
-        using DesktopFrames frames = DesktopFrames.Create(host.Window, RecordingPipeline.Create(), FrameStatistics.Create(), BootShow.Create());
+        DesktopFrames frames = host.CreateFrames(RecordingPipeline.Create(), FrameStatistics.Create(), BootShow.Create());
 
         frames.Start(encoders: null);
 
@@ -332,7 +337,7 @@ public sealed class DesktopRunTests : IDisposable
     {
         using var host = FakeDesktopHost.Begin(_clock);
         host.Window.PixelSize = SKSizeI.Empty;
-        using DesktopFrames frames = DesktopFrames.Create(host.Window, RecordingPipeline.Create(), FrameStatistics.Create(), BootShow.Create());
+        DesktopFrames frames = host.CreateFrames(RecordingPipeline.Create(), FrameStatistics.Create(), BootShow.Create());
         frames.Start(encoders: null);
         host.Window.Presented.Should().BeEmpty();
 
@@ -344,14 +349,18 @@ public sealed class DesktopRunTests : IDisposable
     }
 
     [Fact]
-    public void TheOrbsSpriteIsDrawnOnTheWindowsGpuAndReleasedWithTheFrames()
+    public void TheOrbsSpriteIsDrawnOnTheDrawContextAndReleasedWhenDrawingEnds()
     {
         using var host = FakeDesktopHost.Begin(_clock);
-        DesktopFrames frames = DesktopFrames.Create(host.Window, RecordingPipeline.Create(), FrameStatistics.Create(), BootShow.Create());
+        DesktopFrames frames = host.CreateFrames(RecordingPipeline.Create(), FrameStatistics.Create(), BootShow.Create());
+        host.Window.CreatedSurfaces.Should().BeEmpty("nothing is drawn before the frames start");
 
-        frames.Dispose();
-
+        frames.Start(encoders: null);
         host.Window.CreatedSurfaces.Should().Equal(new SKSizeI(8, 8));
+        frames.EndDrawing();
+
+        host.Window.Drawing.Should().BeFalse();
+        host.Events.Should().ContainInOrder("begin drawing", "present", "end drawing");
     }
 
     [Fact]

@@ -23,7 +23,7 @@ internal sealed class FakeDesktopHost : IDisposable
 {
     private readonly TestLayer _layer;
     private readonly List<HostSound> _heard = [];
-    private readonly InlineFrameRunner _frames = new();
+    private readonly InlineFrameRunner _frames;
     private readonly LoggedOutput _output;
 
     private FakeDesktopHost(TimeProvider clock)
@@ -31,6 +31,7 @@ internal sealed class FakeDesktopHost : IDisposable
         Script.Events = Events;
         Encoder.Events = Events;
         Window = new FakeDesktopWindow(Events);
+        _frames = new InlineFrameRunner(Window);
         _output = new LoggedOutput(this);
 
         // The desktop run under test, fresh for this test, is the run, the frame sink and the audio sink the lookup gives.
@@ -72,6 +73,9 @@ internal sealed class FakeDesktopHost : IDisposable
 
     internal FakeVideoEncoder Encoder { get; } = new();
 
+    /// <summary>Gets how long an import waits for a free picture in frames the tests make: long, so only a stuck GPU reaches it.</summary>
+    internal static TimeSpan PictureTimeout { get; } = TimeSpan.FromSeconds(5);
+
     internal Exception? AudioFailure { get; set; }
 
     /// <summary>
@@ -94,6 +98,20 @@ internal sealed class FakeDesktopHost : IDisposable
         Encoder.Release();
         _frames.Dispose();
         _output.Dispose();
+    }
+
+    /// <summary>
+    /// Creates frames over the fake window, which then refuses and records every call made under the frames' lock.
+    /// </summary>
+    /// <param name="recording">The recording pipeline.</param>
+    /// <param name="statistics">The counters.</param>
+    /// <param name="show">The boot show.</param>
+    /// <returns>The frames.</returns>
+    internal DesktopFrames CreateFrames(RecordingPipeline recording, FrameStatistics statistics, BootShow show)
+    {
+        DesktopFrames frames = DesktopFrames.Create(Window, recording, statistics, show, PictureTimeout);
+        Window.Frames = frames;
+        return frames;
     }
 
     /// <summary>

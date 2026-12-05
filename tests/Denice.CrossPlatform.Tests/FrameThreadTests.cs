@@ -11,7 +11,8 @@ namespace Denice.CrossPlatform.Tests;
 /// <summary>
 /// The frames thread on every OS: it renders the first frame before returning from its start and keeps rendering every
 /// 60 Hz slot while the main thread is busy (as while the browser starts); the recording's work runs on it, waited for or
-/// not; its failures reach the main thread; each frame's GPU work is inside the window's GPU scope; and it stops on request.
+/// not; its failures reach the main thread; it binds the window's draw context for as long as it runs; it keeps drawing
+/// and recording every slot while an import is slow or the screen blocks; and it stops on request.
 /// </summary>
 public sealed class FrameThreadTests : IDisposable
 {
@@ -26,7 +27,7 @@ public sealed class FrameThreadTests : IDisposable
     public void FramesKeepRenderingWhileTheMainThreadIsBusy()
     {
         using var host = FakeDesktopHost.Begin(_clock);
-        using DesktopFrames frames = DesktopFrames.Create(host.Window, RecordingPipeline.Create(), FrameStatistics.Create(), BootShow.Create());
+        DesktopFrames frames = host.CreateFrames(RecordingPipeline.Create(), FrameStatistics.Create(), BootShow.Create());
         using var thread = new FrameThread();
         thread.Open(frames);
         thread.StartFrames(encoders: null);
@@ -39,18 +40,21 @@ public sealed class FrameThreadTests : IDisposable
         thread.StopRendering();
         int presented = host.Window.Presented.Count;
         presented.Should().BeGreaterThan(1);
-        host.Window.OpenGpuScopes.Should().Be(0, "every frame's GPU work closes its scope");
         thread.Invoke(() => { });
         host.Window.Presented.Should().HaveCount(presented, "no frame is rendered after rendering stops");
         thread.TakeRendered();
         thread.TakeRendered().Should().BeFalse();
+        host.Window.Drawing.Should().BeTrue("the draw context stays bound to the frames thread while it is open");
+        thread.Close();
+        host.Window.Drawing.Should().BeFalse("the frames thread releases the draw context when it ends");
+        host.Window.LockedCalls.Should().BeEmpty("no window call is made under the frames' lock");
     }
 
     [Fact]
     public void WorkRunsOnTheFramesThreadAndItsFailureReachesTheMainThread()
     {
         using var host = FakeDesktopHost.Begin(_clock);
-        using DesktopFrames frames = DesktopFrames.Create(host.Window, RecordingPipeline.Create(), FrameStatistics.Create(), BootShow.Create());
+        DesktopFrames frames = host.CreateFrames(RecordingPipeline.Create(), FrameStatistics.Create(), BootShow.Create());
         using var thread = new FrameThread();
         thread.Open(frames);
         Thread? framesThread = null;
@@ -73,7 +77,7 @@ public sealed class FrameThreadTests : IDisposable
     public void ARecordingThatCannotStartFailsTheStartOnTheMainThread()
     {
         using var host = FakeDesktopHost.Begin(_clock);
-        using DesktopFrames frames = DesktopFrames.Create(host.Window, RecordingPipeline.Create(), FrameStatistics.Create(), BootShow.Create());
+        DesktopFrames frames = host.CreateFrames(RecordingPipeline.Create(), FrameStatistics.Create(), BootShow.Create());
         using var thread = new FrameThread();
         thread.Open(frames);
         FluentActions.Invoking(() => thread.StartFrames(() => throw new RecordingException("refused")))
@@ -85,7 +89,7 @@ public sealed class FrameThreadTests : IDisposable
     public void ADisposedThreadTakesNoMoreWork()
     {
         using var host = FakeDesktopHost.Begin(_clock);
-        using DesktopFrames frames = DesktopFrames.Create(host.Window, RecordingPipeline.Create(), FrameStatistics.Create(), BootShow.Create());
+        DesktopFrames frames = host.CreateFrames(RecordingPipeline.Create(), FrameStatistics.Create(), BootShow.Create());
         using var thread = new FrameThread();
         thread.Open(frames);
         thread.Dispose();

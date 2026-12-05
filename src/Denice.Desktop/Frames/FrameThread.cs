@@ -177,6 +177,9 @@ internal sealed class FrameThread : IFrameRunner
         }
 
         RunWork();
+
+        // The draw context is bound to this thread from the first frame; it is released here, its last use.
+        Frames.EndDrawing();
     }
 
     private void RunWork()

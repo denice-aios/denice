@@ -76,7 +76,7 @@ internal sealed class DesktopRun : IPlatformDesktop, IPlatformBrowserFrameSink, 
         try
         {
             IDesktopWindow window = OpenWindow(browserGpuCopyTimeout);
-            DesktopFrames frames = DesktopFrames.Create(window, _recording, _statistics, BootShow.Create());
+            DesktopFrames frames = DesktopFrames.Create(window, _recording, _statistics, BootShow.Create(), browserGpuCopyTimeout);
             _frames = frames;
             IFrameRunner frameThread = StartFrames(window, frames, recordingPath);
             ReportFirstFrame(frames, startup);
@@ -386,14 +386,14 @@ internal sealed class DesktopRun : IPlatformDesktop, IPlatformBrowserFrameSink, 
     }
 
     /// <summary>
-    /// Finalizes the recording on its thread, the frames thread, with the window's GPU for the held frames; its failure
+    /// Finalizes the recording on its thread, the frames thread, where the window's draw context is bound; its failure
     /// becomes the recording error. The statistics keep its counts.
     /// </summary>
     private void FinishRecording()
     {
-        if (ServiceLookup.Get<IFrameRunner>() is { IsOpen: true } frameThread && _frames is { } frames)
+        if (ServiceLookup.Get<IFrameRunner>() is { IsOpen: true } frameThread && _frames is not null)
         {
-            frameThread.Invoke(() => frames.WithGpu(_recording.Finish));
+            frameThread.Invoke(_recording.Finish);
         }
         else
         {
@@ -423,7 +423,6 @@ internal sealed class DesktopRun : IPlatformDesktop, IPlatformBrowserFrameSink, 
         // Only after CEF shutdown: no Chromium stream can still call into the mixer.
         ServiceLookup.Get<BrowserMixer>().Stop();
         ServiceLookup.Get<IFrameRunner>().Close();
-        _frames?.Dispose();
         _frames = null;
         bool releaseFailed = false;
         if (_windowRetained)
