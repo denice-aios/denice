@@ -15,10 +15,12 @@ namespace Denice.CrossPlatform.Windows.Recording;
 /// <summary>
 /// The Windows hardware H.264/AAC MP4 encoder for the shared <see cref="RecordingPipeline"/>: one Media Foundation sink
 /// writer (<see cref="ISinkWriter"/>) with GPU video and 16-bit PCM audio (production-audio-core). Its own parts are only
-/// what differs on Windows: a frame is captured by submitting a conversion of the presented D3D11 composition to a new NV12
-/// texture on the window's draw device, without waiting, and the capture has finished once the window's frame signal has
-/// passed its frame; readiness is a free slot of the eight GPU samples the encoder may hold, counting the captures still
-/// pending; frame and sample times are 100 ns units; the AAC
+/// what differs on Windows: a frame is captured by submitting a conversion of the presented D3D11 composition into a free
+/// slot's NV12 texture of a pool of eight (<see cref="Nv12Pool"/>) on the window's draw device, without waiting, and the
+/// capture has finished once the window's frame signal has passed its frame. A slot is free while no pending capture, no
+/// held frame and no sample Media Foundation still holds uses its texture; each slot's tracked-sample allocator callback
+/// tells the encoder when Media Foundation releases a sample of it. Readiness is a free slot, with at most eight GPU
+/// samples held by Media Foundation or pending at once; frame and sample times are 100 ns units; the AAC
 /// input takes 16-bit PCM; and Media Foundation must select a hardware encoder. Media Foundation failures become
 /// <see cref="RecordingException"/>. It is registered once per process; the run starts it (<see cref="Start"/>) on the
 /// registered window's compositor device, and the recording pipeline closes it (<see cref="Close"/>), after which it may
@@ -30,16 +32,18 @@ namespace Denice.CrossPlatform.Windows.Recording;
 /// </summary>
 internal sealed class WindowsVideoEncoder : IVideoEncoder, IAudioTrackInput
 {
-    /// <summary>The GPU video samples the encoder may hold at once.</summary>
+    /// <summary>The NV12 slots, and the GPU video samples Media Foundation may hold or the encoder have pending at once.</summary>
     internal const int Capacity = 8;
 
     private const long TicksPerSecond = 10_000_000;
-    private readonly Queue<(long Frame, GpuTextureState Texture)> _captures = new();
+    private const int NoSlot = -1;
+    private readonly Queue<(long Frame, int Slot)> _captures = new();
+    private readonly Nv12Pool _pool = new(Capacity);
     private uint _width;
     private uint _height;
     private WindowsVideoConverter? _converter;
     private SinkWriterState? _writer;
-    private GpuTextureState? _held;
+    private int _held = NoSlot;
     private IDisposable? _session;
     private int _videoStream;
     private int _audioStream;
@@ -58,10 +62,11 @@ internal sealed class WindowsVideoEncoder : IVideoEncoder, IAudioTrackInput
     public IAudioTrackInput Audio => this;
 
     /// <inheritdoc />
-    public bool IsReadyForVideo => Slots.CurrentCount > 0;
+    public bool IsReadyForVideo => Outstanding < Capacity && FreeSlot() != NoSlot;
 
     /// <inheritdoc />
-    public string Readiness => string.Create(CultureInfo.InvariantCulture, $"video samples held by Media Foundation {Capacity - Slots.CurrentCount}/{Capacity}");
+    public string Readiness =>
+        string.Create(CultureInfo.InvariantCulture, $"video samples held by Media Foundation {Slots.Total}, captures pending {_captures.Count}, of {Capacity}; free NV12 slot {FreeSlot() != NoSlot}");
 
     /// <inheritdoc />
     bool IAudioTrackInput.IsReady => true;
@@ -70,8 +75,11 @@ internal sealed class WindowsVideoEncoder : IVideoEncoder, IAudioTrackInput
     private static WindowsGpuContext Compositor =>
         (ServiceLookup.Get<IDesktopWindow>() as WindowsDesktopWindow ?? throw new InvalidOperationException("The encoder records the Windows desktop window.")).Gpu;
 
-    /// <summary>Gets the writer's video sample capacity, which the writer owns.</summary>
-    private SemaphoreSlim Slots => ServiceLookup.Get<ISinkWriter>().SampleSlots(_writer!);
+    /// <summary>Gets the samples Media Foundation holds on each slot, which the writer owns.</summary>
+    private VideoSampleSlots Slots => ServiceLookup.Get<ISinkWriter>().SampleSlots(_writer!);
+
+    /// <summary>Gets the GPU video samples Media Foundation holds and the captures pending, together.</summary>
+    private int Outstanding => Slots.Total + _captures.Count;
 
     /// <summary>Does nothing: every Media Foundation failure surfaces from the call that met it.</summary>
     public void ThrowIfFailed()
@@ -81,59 +89,58 @@ internal sealed class WindowsVideoEncoder : IVideoEncoder, IAudioTrackInput
 
     /// <inheritdoc />
     /// <remarks>
-    /// The capture's slot is reserved before its GPU texture is allocated, so delayed native consumers cannot collect an
-    /// unbounded number of conversion surfaces; it stays reserved until the encoder releases the sample.
+    /// The conversion goes into a free slot's texture, which stays the capture's until it is handed over; a failed
+    /// conversion leaves the slot free.
     /// </remarks>
     public void Capture(long frameIndex)
     {
-        ReserveSlot();
-        GpuTextureState converted;
+        RequireCapacity();
+        int slot = FreeSlot();
+        if (slot == NoSlot)
+        {
+            throw new RecordingException("The hardware encoder has no free NV12 slot of eight.");
+        }
+
         try
         {
-            converted = _converter!.Convert(Compositor.Presentation);
+            _converter!.Convert(Compositor.Presentation, _pool.Texture(slot));
         }
         catch (Exception exception) when (exception is IOException or SharpGenException)
         {
-            _ = Slots.Release();
             throw new RecordingException(exception.Message, exception);
         }
-        catch
-        {
-            _ = Slots.Release();
-            throw;
-        }
 
-        _captures.Enqueue((frameIndex, converted));
+        _captures.Enqueue((frameIndex, slot));
     }
 
     /// <inheritdoc />
     public bool IsCaptured(long frameIndex) => ServiceLookup.Get<IDesktopWindow>().CompletedFrames > frameIndex;
 
     /// <inheritdoc />
-    /// <remarks>The capture's reserved slot goes with its sample; the texture stays the held frame.</remarks>
+    /// <remarks>The capture's slot becomes the held frame's; the previous held frame's slot is free once Media Foundation releases its samples.</remarks>
     public void Submit(long frameIndex, int fps)
     {
-        if (!_captures.TryPeek(out (long Frame, GpuTextureState Texture) capture) || capture.Frame != frameIndex)
+        if (!_captures.TryPeek(out (long Frame, int Slot) capture) || capture.Frame != frameIndex)
         {
             throw new RecordingException("The frame handed to the encoder is not its oldest capture.");
         }
 
         _ = _captures.Dequeue();
-        if (_held is not null)
-        {
-            ServiceLookup.Get<IGpuTexture>().Release(_held);
-        }
-
-        _held = capture.Texture;
-        Write(capture.Texture, frameIndex, fps);
+        _held = capture.Slot;
+        Write(capture.Slot, frameIndex, fps);
     }
 
     /// <inheritdoc />
+    /// <remarks>The held frame's texture is written again on its own slot; no texture is converted.</remarks>
     public void SubmitHeld(long frameIndex, int fps)
     {
-        GpuTextureState held = _held ?? throw new RecordingException("No captured frame is held.");
-        ReserveSlot();
-        Write(held, frameIndex, fps);
+        if (_held == NoSlot)
+        {
+            throw new RecordingException("No captured frame is held.");
+        }
+
+        RequireCapacity();
+        Write(_held, frameIndex, fps);
     }
 
     /// <inheritdoc />
@@ -179,8 +186,9 @@ internal sealed class WindowsVideoEncoder : IVideoEncoder, IAudioTrackInput
     }
 
     /// <summary>
-    /// Releases the writer, the pending captures, the held frame, the converter and the Media Foundation session; the next
-    /// <see cref="Start"/> opens them again.
+    /// Releases the writer, forgets the pending captures and the held frame, and releases the converter and the Media
+    /// Foundation session; the next <see cref="Start"/> opens them again. The NV12 pool stays for the next recording of
+    /// the same size on the same device.
     /// </summary>
     public void Close()
     {
@@ -190,17 +198,8 @@ internal sealed class WindowsVideoEncoder : IVideoEncoder, IAudioTrackInput
             _writer = null;
         }
 
-        while (_captures.TryDequeue(out (long Frame, GpuTextureState Texture) capture))
-        {
-            ServiceLookup.Get<IGpuTexture>().Release(capture.Texture);
-        }
-
-        if (_held is not null)
-        {
-            ServiceLookup.Get<IGpuTexture>().Release(_held);
-            _held = null;
-        }
-
+        _captures.Clear();
+        _held = NoSlot;
         _converter?.Dispose();
         _converter = null;
 
@@ -211,8 +210,12 @@ internal sealed class WindowsVideoEncoder : IVideoEncoder, IAudioTrackInput
         Name = string.Empty;
     }
 
-    /// <inheritdoc />
-    public void Dispose() => Close();
+    /// <summary>Closes the encoder and releases its NV12 pool.</summary>
+    public void Dispose()
+    {
+        Close();
+        _pool.Dispose();
+    }
 
     /// <inheritdoc />
     void IAudioTrackInput.Write(float[] interleaved, int frames, long samplePosition)
@@ -298,6 +301,7 @@ internal sealed class WindowsVideoEncoder : IVideoEncoder, IAudioTrackInput
         }
 
         _converter = WindowsVideoConverter.Create(device, _width, _height);
+        _pool.Ensure(device, _width, _height);
         ISinkWriter writers = ServiceLookup.Get<ISinkWriter>();
         _writer = writers.Create(path, device, Capacity);
         _videoStream = writers.AddVideoStream(_writer, _width, _height, FrameClock.DefaultFramesPerSecond);
@@ -321,21 +325,35 @@ internal sealed class WindowsVideoEncoder : IVideoEncoder, IAudioTrackInput
         }
     }
 
-    private void ReserveSlot()
+    private void RequireCapacity()
     {
-        if (!Slots.Wait(0))
+        if (Outstanding >= Capacity)
         {
             throw new RecordingException("The hardware encoder retains all eight GPU video samples.");
         }
     }
 
-    private void Write(GpuTextureState texture, long frameIndex, int fps)
+    /// <summary>Gets the lowest slot no pending capture, held frame or Media Foundation sample uses, or <see cref="NoSlot"/>.</summary>
+    private int FreeSlot()
+    {
+        VideoSampleSlots slots = Slots;
+        for (int slot = 0; slot < Capacity; slot++)
+        {
+            if (slot != _held && slots.Held(slot) == 0 && !_captures.Any(capture => capture.Slot == slot))
+            {
+                return slot;
+            }
+        }
+
+        return NoSlot;
+    }
+
+    private void Write(int slot, long frameIndex, int fps)
     {
         long time = SampleTime(frameIndex, fps);
         long duration = SampleTime(frameIndex + 1, fps) - time;
 
-        // The writer returns the reserved slot exactly once: when the encoder releases the sample, or at once if it was not
-        // tracked.
-        Native(() => ServiceLookup.Get<ISinkWriter>().WriteVideo(_writer!, _videoStream, texture, time, duration), "Media Foundation rejected a video sample");
+        // The writer counts the sample on its slot until the encoder releases it, or not at all if it was not tracked.
+        Native(() => ServiceLookup.Get<ISinkWriter>().WriteVideo(_writer!, _videoStream, slot, _pool.Texture(slot), time, duration), "Media Foundation rejected a video sample");
     }
 }
