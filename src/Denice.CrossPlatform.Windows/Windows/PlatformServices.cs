@@ -4,15 +4,24 @@ using System;
 using Denice.Abstractions.Contracts;
 using Denice.Composition;
 using Denice.CrossPlatform.Windows;
-using Denice.Desktop;
+using Denice.CrossPlatform.Windows.Browser;
+using Denice.CrossPlatform.Windows.Desktop;
+using Denice.CrossPlatform.Windows.Native;
+using Denice.CrossPlatform.Windows.Recording;
+using Denice.Desktop.Audio;
+using Denice.Desktop.Browser;
+using Denice.Desktop.Frames;
+using Denice.Desktop.Recording;
 
 namespace Denice.CrossPlatform;
 
 /// <summary>
-/// Registers Windows's platform services: its file system, system information, desktop host and the shared desktop core's
-/// services (Tim's "keep-platformservices":
-/// PlatformServices.Register replaces PlatformServices.Create()). <c>Denice.Engine</c>'s Register method is the one
-/// caller (DN0029), so the type is <c>internal</c> with an <c>InternalsVisibleTo</c> grant.
+/// Registers Windows's platform services: its file system and system information (Tim's "keep-platformservices":
+/// PlatformServices.Register replaces PlatformServices.Create()), the Windows native owners and hardware adapters (each
+/// assembly's own <c>Registration.Register</c>), the shared desktop core's services, and what Windows supplies to them: the
+/// window, the encoder, the mixer output, the redirected streams' mixing, the CEF host, the browser audio redirection and
+/// its parts, and the page speech of a desktop whose speech travels with the redirected audio. <c>Denice.Engine</c>'s
+/// Register method is the one caller (DN0029), so the type is <c>internal</c> with an <c>InternalsVisibleTo</c> grant.
 /// </summary>
 internal static class PlatformServices
 {
@@ -23,10 +32,32 @@ internal static class PlatformServices
     internal static void Register(Registrar r)
     {
         ArgumentNullException.ThrowIfNull(r);
+        Windows.Native.Registration.Register(r);
+        Windows.Hardware.Registration.Register(r);
+        global::Denice.Desktop.Registration.Register(r);
         r.Shared<IPlatformFileSystem>(_ => new WindowsFileSystem());
         r.Shared<IPlatformSystem>(_ => new WindowsSystem());
-        global::Denice.Desktop.Registration.Register(r);
-        r.Shared<IDesktopHost>(l => Windows.Desktop.WindowsDesktopHost.Create(
-            new Windows.Desktop.BrowserGpuCopyTermination(l.Get<IEnvironment>())));
+
+        // The browser audio redirection: libcef.dll's activation and wave-out targets, the clients and sources they make,
+        // how their streams are mixed, the probe (none in production), and the mixer's output on the default render endpoint.
+        r.Shared<IComActivationTarget>(_ => new RedirectionActivation());
+        r.Shared<IWaveOutTarget>(_ => new WaveOutRedirection());
+        r.Shared<IWindowsRedirectionProbe>(_ => new WindowsRedirectionProbe());
+        r.Shared<RedirectedClientMaker>(_ => device => new WasapiRedirectedClient(device));
+        r.Shared<WaveOutSourceMaker>(_ => (channels, bits, completion) => new WaveOutSource(channels, bits, completion));
+        r.Shared<IRedirectedSource>(_ => new WindowsRedirectedMixing());
+        r.Shared<DeviceEnumeratorMaker>(_ => WasapiMixerOutput.CreateSystemEnumerator);
+        r.Shared<IMixerOutput>(_ => new WasapiMixerOutput());
+        r.Shared<IBrowserAudioRedirection>(_ => new WindowsBrowserAudioRedirection());
+
+        // The browser's Windows host; page speech travels with the redirected audio.
+        r.Shared<IChromiumHost>(_ => new WindowsChromiumHost());
+        r.Shared<IPageSpeech>(l => l.Get<NoPageSpeech>());
+
+        // The desktop: the window class's procedure, the window, and the encoder with its Media Foundation session.
+        r.Shared<WindowProcedure>(_ => new WindowProcedure());
+        r.Shared<IDesktopWindow>(_ => new WindowsDesktopWindow());
+        r.Shared<MediaSessionMaker>(_ => MfNative.OpenSession);
+        r.Shared<IVideoEncoder>(_ => new WindowsVideoEncoder());
     }
 }

@@ -1,0 +1,37 @@
+// Copyright (c) Denice.ai. All rights reserved.
+
+using Denice.Desktop.Audio;
+
+namespace Denice.CrossPlatform.Windows.Browser;
+
+/// <summary>
+/// What the mixer reads of one DENICE IAudioClient (<see cref="WasapiRedirectedClient"/>): plain state, registered with
+/// the mixer core and mixed by the registered <see cref="WindowsRedirectedMixing"/> on the render thread. The client
+/// writes its queue, start flag and event on Chromium's threads; the render thread reads them and stamps the QPC time of
+/// each mixed cycle.
+/// </summary>
+internal sealed class RedirectedClientSource : MixerSource
+{
+    private volatile bool _started;
+    private long _counter;
+
+    /// <summary>Gets the client's queue.</summary>
+    internal RedirectedRing Ring { get; } = new(MixerCore.SampleRate * 2);
+
+    /// <summary>Gets or sets a value indicating whether Chromium started the client.</summary>
+    internal bool Started
+    {
+        get => _started;
+        set => _started = value;
+    }
+
+    /// <summary>Gets or sets Chromium's event, signalled once per mixed cycle, or null before Chromium sets one.</summary>
+    internal BorrowedEvent? Event { get; set; }
+
+    /// <summary>Gets the QPC time, in 100 ns units, of the latest mixed cycle.</summary>
+    internal long Counter => Interlocked.Read(ref _counter);
+
+    /// <summary>Records the QPC time of a mixed cycle.</summary>
+    /// <param name="counter">The time, in 100 ns units.</param>
+    internal void Stamp(long counter) => Interlocked.Exchange(ref _counter, counter);
+}

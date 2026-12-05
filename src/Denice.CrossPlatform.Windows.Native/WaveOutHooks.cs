@@ -7,8 +7,9 @@ namespace Denice.CrossPlatform.Windows.Native;
 /// <summary>
 /// The owned <see cref="IWaveOutHooks"/> adapter: the single owner of <c>winmm</c> in the native owner table. Its
 /// replacements are <c>[UnmanagedCallersOnly]</c> methods that only translate each call for the target; the translation
-/// itself is in the <c>internal</c> methods they forward to, so the tests drive the same path. It is <c>internal</c> with a
-/// <c>private</c> constructor and handed out only as its interface.
+/// itself is in the <c>internal</c> methods they forward to, so the tests drive the same path. The target is a native
+/// callback slot, read only inside the replacements, which hand it to those methods. It is made only in this assembly's
+/// <see cref="Registration.Register"/> and handed out only as its interface.
 /// </summary>
 internal sealed unsafe class WaveOutHooks : IWaveOutHooks
 {
@@ -27,15 +28,10 @@ internal sealed unsafe class WaveOutHooks : IWaveOutHooks
 
     private static IWaveOutTarget? hookTarget;
 
-    // Private constructor (Wall 1): only this class constructs it.
-    private WaveOutHooks()
+    /// <summary>Initializes a new instance of the <see cref="WaveOutHooks"/> class.</summary>
+    internal WaveOutHooks()
     {
     }
-
-    /// <summary>Gets the wave-out owner, as its interface.</summary>
-    internal static IWaveOutHooks Shared { get; } = new WaveOutHooks();
-
-    private static IWaveOutTarget Target => Volatile.Read(ref hookTarget)!;
 
     /// <inheritdoc />
     public IReadOnlyDictionary<string, nint> Hook(IWaveOutTarget target)
@@ -57,15 +53,17 @@ internal sealed unsafe class WaveOutHooks : IWaveOutHooks
     }
 
     /// <summary><c>waveOutOpen</c>, translated: the target's new handle is written through the caller's out pointer.</summary>
+    /// <param name="target">The redirection, from the replacement's slot.</param>
     /// <param name="handle">The caller's out pointer; WAVE_FORMAT_QUERY callers may pass zero.</param>
     /// <param name="device">The device.</param>
     /// <param name="format">The WAVEFORMATEX.</param>
     /// <param name="callback">The callback.</param>
     /// <param name="flags">The open flags.</param>
     /// <returns>The MMRESULT.</returns>
-    internal static uint OpenCall(nint handle, uint device, nint format, nint callback, uint flags)
+    internal static uint OpenCall(IWaveOutTarget target, nint handle, uint device, nint format, nint callback, uint flags)
     {
-        uint status = Target.Open(out nint opened, device, format, callback, flags);
+        ArgumentNullException.ThrowIfNull(target);
+        uint status = target.Open(out nint opened, device, format, callback, flags);
         if (opened == 0)
         {
             return status;
@@ -73,7 +71,7 @@ internal sealed unsafe class WaveOutHooks : IWaveOutHooks
 
         if (handle == 0)
         {
-            _ = Target.Close(opened);
+            _ = target.Close(opened);
             return InvalidParameter;
         }
 
@@ -93,29 +91,31 @@ internal sealed unsafe class WaveOutHooks : IWaveOutHooks
     }
 
     /// <summary><c>waveOutWrite</c>, translated: the target takes the header's data, then the header is marked done.</summary>
+    /// <param name="target">The redirection, from the replacement's slot.</param>
     /// <param name="handle">The handle.</param>
     /// <param name="header">The WAVEHDR.</param>
     /// <returns>The MMRESULT.</returns>
-    internal static uint WriteCall(nint handle, nint header)
+    internal static uint WriteCall(IWaveOutTarget target, nint handle, nint header)
     {
+        ArgumentNullException.ThrowIfNull(target);
         var data = new ReadOnlySpan<byte>((void*)*(nint*)(header + DataOffset), (int)*(uint*)(header + LengthOffset));
-        uint status = Target.Write(handle, data);
+        uint status = target.Write(handle, data);
         if (status != Ok)
         {
             return status;
         }
 
         *(uint*)(header + FlagsOffset) |= Done;
-        Target.Done(handle);
+        target.Done(handle);
         return Ok;
     }
 
     [UnmanagedCallersOnly]
-    private static uint GetNumDevs() => Target.DeviceCount();
+    private static uint GetNumDevs() => Volatile.Read(ref hookTarget)!.DeviceCount();
 
     [UnmanagedCallersOnly]
     private static uint Open(nint handle, uint device, nint format, nint callback, nint instance, uint flags) =>
-        OpenCall(handle, device, format, callback, flags);
+        OpenCall(Volatile.Read(ref hookTarget)!, handle, device, format, callback, flags);
 
     [UnmanagedCallersOnly]
     private static uint PrepareHeader(nint handle, nint header, uint size) => PrepareCall(header, prepared: true);
@@ -124,17 +124,17 @@ internal sealed unsafe class WaveOutHooks : IWaveOutHooks
     private static uint UnprepareHeader(nint handle, nint header, uint size) => PrepareCall(header, prepared: false);
 
     [UnmanagedCallersOnly]
-    private static uint Write(nint handle, nint header, uint size) => WriteCall(handle, header);
+    private static uint Write(nint handle, nint header, uint size) => WriteCall(Volatile.Read(ref hookTarget)!, handle, header);
 
     [UnmanagedCallersOnly]
-    private static uint Reset(nint handle) => Target.Reset(handle);
+    private static uint Reset(nint handle) => Volatile.Read(ref hookTarget)!.Reset(handle);
 
     [UnmanagedCallersOnly]
-    private static uint Pause(nint handle) => Target.Pause(handle);
+    private static uint Pause(nint handle) => Volatile.Read(ref hookTarget)!.Pause(handle);
 
     [UnmanagedCallersOnly]
-    private static uint Restart(nint handle) => Target.Restart(handle);
+    private static uint Restart(nint handle) => Volatile.Read(ref hookTarget)!.Restart(handle);
 
     [UnmanagedCallersOnly]
-    private static uint Close(nint handle) => Target.Close(handle);
+    private static uint Close(nint handle) => Volatile.Read(ref hookTarget)!.Close(handle);
 }
