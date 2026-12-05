@@ -1,5 +1,6 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using System.Runtime.InteropServices;
 using Denice.Abstractions.Contracts;
 using Denice.Composition;
 using Denice.Desktop;
@@ -21,13 +22,17 @@ namespace Denice.CrossPlatform.Tests;
 /// </summary>
 internal sealed class FakeDesktopHost : IDisposable
 {
+    private const long NanosecondsPerSecond = 1_000_000_000;
+    private const int DrainLimitSeconds = 60;
     private readonly TestLayer _layer;
-    private readonly List<HostSound> _heard = [];
+    private readonly TimeProvider _clock;
+    private readonly List<Heard> _heard = [];
     private readonly InlineFrameRunner _frames = new();
     private readonly LoggedOutput _output;
 
     private FakeDesktopHost(TimeProvider clock)
     {
+        _clock = clock;
         Script.Events = Events;
         Encoder.Events = Events;
         Window = new FakeDesktopWindow(Events);
@@ -75,15 +80,25 @@ internal sealed class FakeDesktopHost : IDisposable
     internal Exception? AudioFailure { get; set; }
 
     /// <summary>
-    /// Gets the host sounds the run played through its mixer, in order: the mixer is rendered until every queued sound has
-    /// been mixed, and the mixed samples are matched to the known sounds.
+    /// Gets the host sounds the run played through its mixer, in order: the mixer is rendered on the run's clock from now
+    /// until every queued sound has been mixed, and the mixed samples are matched to the known sounds.
     /// </summary>
     internal IReadOnlyList<HostSound> Sounds
     {
         get
         {
-            Drain(ServiceLookup.Get<MixerCore>(), _heard);
-            return _heard;
+            Drain(ServiceLookup.Get<MixerCore>());
+            return _heard.ConvertAll(heard => heard.Sound);
+        }
+    }
+
+    /// <summary>Gets when each host sound in <see cref="Sounds"/> started, in host nanoseconds of the mixer's cycles.</summary>
+    internal IReadOnlyList<long> SoundStarts
+    {
+        get
+        {
+            Drain(ServiceLookup.Get<MixerCore>());
+            return _heard.ConvertAll(heard => heard.StartNanoseconds);
         }
     }
 
@@ -109,35 +124,50 @@ internal sealed class FakeDesktopHost : IDisposable
         return host;
     }
 
+    /// <summary>Whether the mixed samples hold the whole sound from a frame at or after the end of the last one found.</summary>
+    private static bool Matches(List<float> mixed, HostSound candidate, int start, int from) =>
+        start >= from && candidate.Frames <= mixed.Count - start
+        && candidate.Left.SequenceEqual(CollectionsMarshal.AsSpan(mixed).Slice(start, candidate.Frames));
+
     /// <summary>
-    /// Renders the mixer until no host sound is left to mix, and adds each whole sound its mixed samples are, in order.
-    /// No browser stream is registered, so every mixed sample is a host sound's.
+    /// Renders the mixer's cycles on the run's clock from now, as an output does, until no host sound is left to mix, and
+    /// adds each whole sound its mixed samples are, in order, with the moment its first frame played. No browser stream is
+    /// registered, so every mixed sample is a host sound's; the silence between them is the time before each one's moment.
     /// </summary>
-    private static void Drain(MixerCore mixer, List<HostSound> heard)
+    private void Drain(MixerCore mixer)
     {
         HostSound[] known = [HostSound.Inviting, HostSound.InvitingReduced];
         var left = new float[MixerCore.MaximumCycleFrames];
         var right = new float[MixerCore.MaximumCycleFrames];
         var mixed = new List<float>();
-        long before;
-        do
+        long first = FrameClock.Nanoseconds(_clock.GetTimestamp());
+        while (!mixer.HostSoundsPlayed)
         {
-            before = mixer.HostSoundFramesMixed;
-            mixer.RenderCycle(left, right, 0);
-            mixed.AddRange(left.AsSpan(0, (int)(mixer.HostSoundFramesMixed - before)));
+            if (mixed.Count > MixerCore.SampleRate * DrainLimitSeconds)
+            {
+                throw new InvalidOperationException($"The mixer's host sounds were not all played within {DrainLimitSeconds} s of the run's clock.");
+            }
+
+            mixer.RenderCycle(left, right, first + (mixed.Count * NanosecondsPerSecond / MixerCore.SampleRate));
+            mixed.AddRange(left);
         }
-        while (mixer.HostSoundFramesMixed > before);
 
         int offset = 0;
-        while (offset < mixed.Count)
+        int sounding;
+        while ((sounding = CollectionsMarshal.AsSpan(mixed)[offset..].IndexOfAnyExcept(0f)) >= 0)
         {
-            int start = offset;
-            HostSound sound = known.FirstOrDefault(candidate => candidate.Frames <= mixed.Count - start && candidate.Left.SequenceEqual(mixed.GetRange(start, candidate.Frames).ToArray()))
-                ?? throw new InvalidOperationException($"The mixer played {mixed.Count - start} frames that are not a known host sound.");
-            heard.Add(sound);
-            offset += sound.Frames;
+            int at = offset + sounding;
+            HostSound sound = Array.Find(known, candidate => Matches(mixed, candidate, at - candidate.Left.IndexOfAnyExcept(0f), offset))
+                ?? throw new InvalidOperationException($"The mixer played sound from frame {at} that is not a known host sound.");
+            int start = at - sound.Left.IndexOfAnyExcept(0f);
+            _heard.Add(new Heard(sound, first + (start * NanosecondsPerSecond / MixerCore.SampleRate)));
+            offset = start + sound.Frames;
         }
     }
+
+    /// <summary>A host sound the mixer played, and the moment its first frame played.</summary>
+    [StructLayout(LayoutKind.Auto)]
+    private readonly record struct Heard(HostSound Sound, long StartNanoseconds);
 
     /// <summary>Records the page speech's start and stop in the event log.</summary>
     private sealed class LoggedSpeech(List<string> events) : IPageSpeech

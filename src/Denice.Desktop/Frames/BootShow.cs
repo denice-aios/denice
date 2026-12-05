@@ -1,6 +1,5 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
-using Denice.Composition;
 using Denice.Desktop.Audio;
 
 namespace Denice.Desktop.Frames;
@@ -19,7 +18,10 @@ namespace Denice.Desktop.Frames;
 /// sound its lead before it once Denice is ready; a fast start plays straight through. Tim: "some parts of it (liek the
 /// Adaptive AI enterprise logo) should be held for min time." The show follows the page's motion preference until ready,
 /// and keeps the one it had at ready for the rest. When the jitter to start ends the show has finished (<see cref="Finished"/>),
-/// which the run reports to the start's timeline once. Its sound plays through the browser mixer. Times are seconds on the run's frame clock. Not thread-safe: its owner serializes its calls.
+/// which the run reports to the start's timeline once. Ready fixes when its sound starts, its lead before the jitter
+/// (<see cref="SoundAt"/>); the run's frames hand it to the browser mixer then, which plays it at that moment whether or not
+/// a frame is drawn, as Tim approved: "Yes, we can make them independent." Times are seconds on the run's frame clock. Not
+/// thread-safe: its owner serializes its calls.
 /// </summary>
 internal sealed class BootShow
 {
@@ -46,11 +48,8 @@ internal sealed class BootShow
     private readonly Queue<int> _plannedLoops = new();
     private readonly HostSound _sound;
     private readonly HostSound _reducedSound;
-    private HostSound? _readySound;
-    private double _soundAt = double.PositiveInfinity;
     private double _jitterAt = double.PositiveInfinity;
     private bool _reduced;
-    private bool _soundPlayed;
     private int _edge;
     private int _route;
     private double _clipStart;
@@ -69,10 +68,16 @@ internal sealed class BootShow
     internal bool Finished { get; private set; }
 
     /// <summary>Gets a value indicating whether Denice's readiness has reached the show.</summary>
-    internal bool IsReady => _readySound is not null;
+    internal bool IsReady => Sound is not null;
 
     /// <summary>Gets the time the jitter starts, once ready has reached the show; otherwise positive infinity.</summary>
     internal double JitterAt => _jitterAt;
+
+    /// <summary>Gets the sound the show plays, chosen by the motion preference at ready; <see langword="null"/> before ready.</summary>
+    internal HostSound? Sound { get; private set; }
+
+    /// <summary>Gets the time the sound starts, its lead before the jitter, once ready has reached the show; otherwise positive infinity.</summary>
+    internal double SoundAt { get; private set; } = double.PositiveInfinity;
 
     /// <summary>Creates the show with the embedded Inviting sounds.</summary>
     /// <returns>The show, before its first frame.</returns>
@@ -138,8 +143,8 @@ internal sealed class BootShow
     }
 
     /// <summary>
-    /// Denice is ready: the jitter starts at the first return to the mark that leaves the sound its lead before it, and the
-    /// mark loops until then are drawn now. Only the first call counts.
+    /// Denice is ready: the jitter starts at the first return to the mark that leaves the sound its lead before it, the sound
+    /// starts that lead before the jitter, and the mark loops until then are drawn now. Only the first call counts.
     /// </summary>
     /// <param name="seconds">The time ready reached the show.</param>
     internal void Ready(double seconds)
@@ -150,7 +155,7 @@ internal sealed class BootShow
         }
 
         HostSound sound = _reduced ? _reducedSound : _sound;
-        _readySound = sound;
+        Sound = sound;
         int loop = _rig.FindEdge(OrbClip.Loop);
         double jitterAt = _clipStart + _rig.Seconds(_edge, _route);
         while (jitterAt - sound.LeadSeconds < seconds)
@@ -161,23 +166,16 @@ internal sealed class BootShow
         }
 
         _jitterAt = jitterAt;
-        _soundAt = jitterAt - sound.LeadSeconds;
+        SoundAt = jitterAt - sound.LeadSeconds;
     }
 
     /// <summary>
-    /// Gets what the orb plays in a frame, playing the sound when its lead before the jitter is reached and recording the
-    /// show's end when the jitter to start has played.
+    /// Gets what the orb plays in a frame, recording the show's end when the jitter to start has played.
     /// </summary>
     /// <param name="seconds">The frame's time.</param>
     /// <returns>The pose: the stored clip, its route, the time into it and its look.</returns>
     internal OrbPose Advance(double seconds)
     {
-        if (_readySound is { } sound && !_soundPlayed && seconds >= _soundAt)
-        {
-            _soundPlayed = true;
-            ServiceLookup.Get<MixerCore>().PlaySound(sound);
-        }
-
         while (seconds - _clipStart >= _rig.Seconds(_edge, _route))
         {
             _clipStart += _rig.Seconds(_edge, _route);
