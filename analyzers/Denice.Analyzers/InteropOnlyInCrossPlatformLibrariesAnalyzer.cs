@@ -11,7 +11,7 @@ namespace Denice.Analyzers;
 /// Reports a native-interop P/Invoke declaration — a method carrying <c>[DllImport]</c> or <c>[LibraryImport]</c> —
 /// declared outside the <c>Denice.CrossPlatform.*</c> platform implementation libraries. Native interop lives
 /// only inside those per-OS libraries, behind the locked interfaces; the rest of the codebase stays OS-agnostic
-/// and consumes platform capabilities through <c>IPlatformServices</c>.
+/// and gets platform capabilities from the service lookup (<c>ServiceLookup.Get</c>).
 /// </summary>
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class InteropOnlyInCrossPlatformLibrariesAnalyzer : DiagnosticAnalyzer
@@ -30,7 +30,7 @@ public sealed class InteropOnlyInCrossPlatformLibrariesAnalyzer : DiagnosticAnal
         category: Category,
         defaultSeverity: DiagnosticSeverity.Warning,
         isEnabledByDefault: true,
-        description: "A method carrying [DllImport] or [LibraryImport] may be declared only inside the Denice.CrossPlatform.* platform implementation libraries. All other assemblies consume platform capabilities through IPlatformServices and stay free of native interop.");
+        description: "A method carrying [DllImport] or [LibraryImport] may be declared only inside the Denice.CrossPlatform.* platform implementation libraries. All other assemblies get platform capabilities from the service lookup and stay free of native interop.");
 
     private static readonly ImmutableArray<DiagnosticDescriptor> SupportedRules = ImmutableArray.Create(Rule);
 

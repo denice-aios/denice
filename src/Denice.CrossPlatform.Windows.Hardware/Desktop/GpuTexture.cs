@@ -6,47 +6,50 @@ using Vortice.DXGI;
 namespace Denice.CrossPlatform.Windows.Hardware.Desktop;
 
 /// <summary>
-/// The owned <see cref="IGpuTexture"/> adapter over one <c>ID3D11Texture2D</c> reference, and the single owner of the
-/// mapping between <see cref="GpuFormat"/> and DXGI formats. It is <c>internal</c> with a <c>private</c> constructor and
-/// handed out only as its interface.
+/// The owned <see cref="IGpuTexture"/> adapter over <c>ID3D11Texture2D</c> references, and the single owner of the mapping
+/// between <see cref="GpuFormat"/> and DXGI formats. It holds no state; each reference is the caller's
+/// <see cref="GpuTextureState"/>. It is made only in this assembly's <see cref="Registration.Register"/> and handed out only
+/// as its interface.
 /// </summary>
 internal sealed class GpuTexture : IGpuTexture
 {
-    private readonly ID3D11Texture2D _texture;
-
-    // Private constructor (Wall 1): only this class's own factory constructs it.
-    private GpuTexture(ID3D11Texture2D texture)
+    /// <summary>Initializes a new instance of the <see cref="GpuTexture"/> class.</summary>
+    internal GpuTexture()
     {
-        _texture = texture;
     }
 
     /// <inheritdoc />
-    public GpuTextureLayout Layout
+    public GpuTextureLayout Layout(GpuTextureState texture)
     {
-        get
-        {
-            Texture2DDescription description = _texture.Description;
-            return new GpuTextureLayout(description.Width, description.Height, FromDxgi(description.Format), description.ArraySize, description.MipLevels, description.SampleDescription.Count);
-        }
+        ArgumentNullException.ThrowIfNull(texture);
+        Texture2DDescription description = texture.Texture.Description;
+        return new GpuTextureLayout(description.Width, description.Height, FromDxgi(description.Format), description.ArraySize, description.MipLevels, description.SampleDescription.Count);
     }
 
     /// <inheritdoc />
-    public nint NativePointer => _texture.NativePointer;
+    public nint NativePointer(GpuTextureState texture)
+    {
+        ArgumentNullException.ThrowIfNull(texture);
+        return texture.Texture.NativePointer;
+    }
 
     /// <inheritdoc />
-    public void Dispose() => _texture.Dispose();
+    public nint CreateSharedHandle(GpuTextureState texture)
+    {
+        ArgumentNullException.ThrowIfNull(texture);
+        using var resource = texture.Texture.QueryInterface<IDXGIResource1>();
+        return resource.CreateSharedHandle(null, Vortice.DXGI.SharedResourceFlags.Read | Vortice.DXGI.SharedResourceFlags.Write, null);
+    }
 
-    /// <summary>Takes ownership of a texture reference.</summary>
-    /// <param name="texture">The reference, released when the returned texture is disposed.</param>
-    /// <returns>The texture, as its interface.</returns>
-    internal static IGpuTexture Own(ID3D11Texture2D texture) => new GpuTexture(texture);
+    /// <inheritdoc />
+    public void CloseSharedHandle(nint handle) => SharedHandle.Close(handle);
 
-    /// <summary>Gets the native texture behind a texture this assembly created.</summary>
-    /// <param name="texture">The texture.</param>
-    /// <returns>The borrowed native texture.</returns>
-    /// <exception cref="ArgumentException">The texture did not come from this assembly.</exception>
-    internal static ID3D11Texture2D Native(IGpuTexture texture) =>
-        texture is GpuTexture owned ? owned._texture : throw new ArgumentException("The texture is not a Direct3D 11 texture of this device.", nameof(texture));
+    /// <inheritdoc />
+    public void Release(GpuTextureState texture)
+    {
+        ArgumentNullException.ThrowIfNull(texture);
+        texture.Texture.Dispose();
+    }
 
     /// <summary>Maps a format to its DXGI format.</summary>
     /// <param name="format">The format.</param>

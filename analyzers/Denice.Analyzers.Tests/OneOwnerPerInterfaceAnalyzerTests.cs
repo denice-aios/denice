@@ -10,9 +10,8 @@ namespace Denice.Analyzers.Tests;
 
 public class OneOwnerPerInterfaceAnalyzerTests
 {
-    // The one ISystemServices container fixture the derived owner set (derive-service-set-from-isystemservices) walks
-    // is SharedAnalyzerSources.AbstractionsPrefix (IFileReader is the leaf service accessor, ISystemServices the
-    // container). It is prepended to every source below.
+    // SharedAnalyzerSources.AbstractionsPrefix declares IFileReader, one of the owner interfaces the rule guards
+    // (OwnedPrimitives.OwnerInterfaces). It is prepended to every IFileReader source below.
 
     // A Fake (InMemoryFileSystem) and a Wrap proxy base (RecordingFileReader) legitimately co-implement the same owner
     // interface — exactly what the test system (test-system decision) ships per service. In a shipping assembly this is
@@ -25,6 +24,22 @@ public class OneOwnerPerInterfaceAnalyzerTests
             public class RecordingFileReader : Denice.Abstractions.Contracts.IFileReader { }
         }
         """;
+
+    // Every owner interface the rule guards, each in Denice.Abstractions.Contracts: the four filesystem owners, the
+    // environment, randomness, console and build-info owners, and the platform file system and system.
+    public static TheoryData<string> OwnerInterfaces => new()
+    {
+        "IFileReader",
+        "IDirectoryEnumerator",
+        "IFileWriter",
+        "IDirectoryWriter",
+        "IEnvironment",
+        "IRandomGenerator",
+        "IConsole",
+        "IBuildInfo",
+        "IPlatformFileSystem",
+        "IPlatformSystem",
+    };
 
     [Fact]
     public async Task SecondImplementerOfOwnerInterface_IsReported()
@@ -45,6 +60,30 @@ public class OneOwnerPerInterfaceAnalyzerTests
         Assert.Equal("DN0025", diagnostic.Id);
         Assert.Equal(DiagnosticSeverity.Warning, diagnostic.Severity);
         Assert.Contains("IFileReader", diagnostic.GetMessage(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [MemberData(nameof(OwnerInterfaces))]
+    public async Task SecondImplementerOfEachOwnerInterface_IsReported(string ownerInterface)
+    {
+        // The guarded set is every owned boundary service whose one implementing class owns raw primitives, so a second
+        // implementer of any of them is RED, not only of the filesystem owners.
+        string source = $$"""
+            namespace Denice.Abstractions.Contracts
+            {
+                public interface {{ownerInterface}} { }
+            }
+
+            namespace App
+            {
+                public sealed class Owner : Denice.Abstractions.Contracts.{{ownerInterface}} { }
+                public sealed class Sneaky : Denice.Abstractions.Contracts.{{ownerInterface}} { }
+            }
+            """;
+
+        Diagnostic diagnostic = Assert.Single(await AnalyzerRunner.RunAsync<OneOwnerPerInterfaceAnalyzer>(source));
+        Assert.Equal("DN0025", diagnostic.Id);
+        Assert.Contains(ownerInterface, diagnostic.GetMessage(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -114,9 +153,8 @@ public class OneOwnerPerInterfaceAnalyzerTests
     [Fact]
     public async Task TwoImplementersOfNonOwnerInterface_IsNotReported()
     {
-        // The rule only guards the owned boundary interfaces derived from ISystemServices; an ordinary interface may
-        // have any number of implementers. The container is present (so the derived owner set is the non-empty
-        // {IFileReader}) yet IWidget — not reached from it — is correctly excluded.
+        // The rule only guards the owner interfaces; an ordinary interface may have any number of implementers. An
+        // owner interface is present beside it, yet IWidget — not one of them — is correctly excluded.
         string source = SharedAnalyzerSources.AbstractionsPrefix + """
 
             namespace App

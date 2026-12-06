@@ -3,6 +3,7 @@
 using System;
 using System.IO;
 using Denice.Abstractions.Contracts;
+using Denice.Composition;
 
 namespace Denice.Updates;
 
@@ -12,26 +13,16 @@ namespace Denice.Updates;
 /// never half of either. The temporary file is removed if anything fails before the move. Denice's per-user files
 /// (<c>settings.yaml</c>, the last update check) are all written this way.
 /// </summary>
-internal sealed class AtomicTextFile
+internal static class AtomicTextFile
 {
-    private readonly ISystemServices _services;
-
-    /// <summary>Initializes a new instance of the <see cref="AtomicTextFile"/> class.</summary>
-    /// <param name="services">The owned services every file operation goes through.</param>
-    internal AtomicTextFile(ISystemServices services)
-    {
-        ArgumentNullException.ThrowIfNull(services);
-        _services = services;
-    }
-
     /// <summary>Replaces <paramref name="path"/> with <paramref name="contents"/>, creating its folder if needed.</summary>
     /// <param name="path">The file to write.</param>
     /// <param name="contents">The file's whole new text.</param>
-    internal void Write(string path, string contents)
+    internal static void Write(string path, string contents)
     {
-        IFileWriter writer = _services.FileSystem.GetFileWriter();
-        _services.FileSystem.GetDirectoryWriter().CreateDirectory(Path.GetDirectoryName(path)!);
-        string temporary = _services.Random.TemporarySiblingPath(path);
+        IFileWriter writer = ServiceLookup.Get<IFileWriter>();
+        ServiceLookup.Get<IDirectoryWriter>().CreateDirectory(Path.GetDirectoryName(path)!);
+        string temporary = ServiceLookup.Get<IRandomGenerator>().TemporarySiblingPath(path);
         try
         {
             writer.WriteAllText(temporary, contents);
@@ -39,7 +30,7 @@ internal sealed class AtomicTextFile
         }
         finally
         {
-            if (_services.FileSystem.GetFileReader().Exists(temporary))
+            if (ServiceLookup.Get<IFileReader>().Exists(temporary))
             {
                 writer.DeleteFile(temporary);
             }

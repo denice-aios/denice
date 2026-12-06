@@ -1,0 +1,144 @@
+// Copyright (c) Denice.ai. All rights reserved.
+
+using Denice.Desktop.Browser;
+using Denice.Desktop.Frames;
+using Denice.Desktop.Recording;
+using FluentAssertions;
+using SkiaSharp;
+using Xilium.CefGlue;
+using Xunit;
+
+namespace Denice.CrossPlatform.Tests;
+
+/// <summary>
+/// The frames' picture hand-over on every OS, over the fake window and its GPU (frame-ownership design §4 and decision 4):
+/// imports go into free pictures and the frames draw the latest finished one; an import waits, holding nothing, for the
+/// oldest retiring picture only when the GPU is two frames behind, and fails when it never comes free; a failed import
+/// gives its picture back; the screen is skipped while two frames are unfinished, and every slot is still drawn; and no
+/// window call is ever made under the frames' lock.
+/// </summary>
+public sealed class DesktopFramesTests : IDisposable
+{
+    private const nint PageTexture = 0x1000;
+    private readonly PacingClock _clock = new();
+
+    public void Dispose() => _clock.Dispose();
+
+    [Fact]
+    public void ImportsGoIntoFreePicturesAndTheFramesDrawTheLatestFinishedOne()
+    {
+        using var host = FakeDesktopHost.Begin(_clock);
+        DesktopFrames frames = host.CreateFrames(RecordingPipeline.Create(), FrameStatistics.Create(), BootShow.Create());
+        frames.Start(encoders: null);
+
+        Import(frames, SKRect.Create(100, 100));
+        Import(frames, SKRect.Create(200, 200));
+        NextSlot(frames);
+
+        host.Window.Imports.Select(import => import.Picture).Should().Equal(0, 1);
+        host.Window.Presented[^1].PageSource.Should().Be(new PictureSource(1, SKRect.Create(200, 200)), "the latest finished picture wins");
+        Import(frames, SKRect.Create(300, 300));
+        host.Window.Imports[^1].Picture.Should().Be(0, "the replaced ready picture was never shown, so it was free again");
+        host.Window.LockedCalls.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void AnImportWaitsWithoutTheLockForTheOldestRetiringPictureWhenTheGpuIsTwoFramesBehind()
+    {
+        using var host = FakeDesktopHost.Begin(_clock);
+        DesktopFrames frames = host.CreateFrames(RecordingPipeline.Create(), FrameStatistics.Create(), BootShow.Create());
+        frames.Start(encoders: null);
+        host.Window.HoldGpu = true;
+        FillEveryPicture(frames);
+
+        // The GPU finishes the held frames only after the waiting import has read its signal a few times.
+        int reads = 0;
+        host.Window.OnCompletedFramesRead = () =>
+        {
+            frames.HoldsLock.Should().BeFalse("the signal is read outside the lock");
+            if (++reads == 10)
+            {
+                host.Window.FinishGpu();
+            }
+        };
+        Import(frames, SKRect.Create(400, 400));
+
+        reads.Should().BeGreaterThanOrEqualTo(10, "no picture was free until the GPU finished the oldest retiring one's frame");
+        host.Window.Imports[^1].Picture.Should().Be(0, "picture 0 retired first");
+        host.Window.LockedCalls.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void AnImportFailsWhenNoPictureComesFreeInTime()
+    {
+        using var host = FakeDesktopHost.Begin(_clock);
+        DesktopFrames frames = host.CreateFrames(RecordingPipeline.Create(), FrameStatistics.Create(), BootShow.Create());
+        frames.Start(encoders: null);
+        host.Window.HoldGpu = true;
+        FillEveryPicture(frames);
+        int imports = host.Window.Imports.Count;
+
+        FluentActions.Invoking(() => Import(frames, SKRect.Create(400, 400))).Should().Throw<BrowserFrameException>()
+            .WithMessage("No Page picture came free: the GPU did not finish frame * within 5 s (browser.gpuCopyTimeoutSeconds).");
+        host.Window.Imports.Should().HaveCount(imports, "nothing was copied");
+    }
+
+    [Fact]
+    public void AFailedImportGivesItsPictureBackUnseen()
+    {
+        using var host = FakeDesktopHost.Begin(_clock);
+        DesktopFrames frames = host.CreateFrames(RecordingPipeline.Create(), FrameStatistics.Create(), BootShow.Create());
+        frames.Start(encoders: null);
+        host.Window.ImportFailure = new BrowserFrameException("refused");
+
+        FluentActions.Invoking(() => Import(frames, SKRect.Create(100, 100))).Should().Throw<BrowserFrameException>();
+        host.Window.ImportFailure = null;
+        Import(frames, SKRect.Create(100, 100));
+        NextSlot(frames);
+
+        frames.HasPage.Should().BeTrue();
+        host.Window.Imports.Single().Picture.Should().Be(0, "the failed import's picture is free again");
+        host.Window.Presented[^1].PageSource.Should().Be(new PictureSource(0, SKRect.Create(100, 100)));
+    }
+
+    [Fact]
+    public void TheScreenIsSkippedWhileTwoFramesAreUnfinishedAndEverySlotIsStillDrawn()
+    {
+        using var host = FakeDesktopHost.Begin(_clock);
+        FrameStatistics statistics = FrameStatistics.Create();
+        DesktopFrames frames = host.CreateFrames(RecordingPipeline.Create(), statistics, BootShow.Create());
+        frames.Start(encoders: null);
+        host.Window.HoldGpu = true;
+
+        for (int slot = 0; slot < 5; slot++)
+        {
+            NextSlot(frames);
+        }
+
+        host.Window.Presented.Select(frame => frame.ToScreen).Should().Equal(true, true, true, false, false, false);
+        host.Window.FinishGpu();
+        NextSlot(frames);
+        host.Window.Presented[^1].ToScreen.Should().BeTrue("the GPU caught up");
+        statistics.Frames.Should().Be(7, "every slot was drawn, on screen or not");
+        host.Window.Signals.Should().HaveCount(7, "every drawn frame is signalled");
+    }
+
+    private static void Import(DesktopFrames frames, SKRect visible) =>
+        frames.Import(BrowserLayer.Page, new BrowserGpuBuffer(PageTexture), (int)CefColorType.Bgra8888, (int)visible.Width, (int)visible.Height, visible);
+
+    private void NextSlot(DesktopFrames frames)
+    {
+        _clock.Advance(TimeSpan.FromMilliseconds(17));
+        frames.Render().Should().BeTrue();
+    }
+
+    /// <summary>Leaves one picture on screen and two retiring after frames the held-back GPU has not finished.</summary>
+    private void FillEveryPicture(DesktopFrames frames)
+    {
+        for (int picture = 0; picture < LayerPictures.Count; picture++)
+        {
+            Import(frames, SKRect.Create(100, 100));
+            NextSlot(frames);
+        }
+    }
+}

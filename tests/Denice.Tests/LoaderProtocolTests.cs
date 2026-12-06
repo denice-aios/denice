@@ -1,8 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
-using System.IO;
+using System.Linq;
 using System.Text.Json;
-using Denice.Abstractions.Contracts;
 using Denice.TestHelpers;
 using Denice.Updates;
 using FluentAssertions;
@@ -17,8 +16,6 @@ namespace Denice.Tests;
 public sealed class LoaderProtocolTests
 {
     private const string Version = "0.1.5-pre-release+abcdef0";
-
-    private readonly ISystemServices services = SystemServicesBuilder.Real().Build();
 
     [Fact]
     public void Constants_EqualTheSharedProtocolFile()
@@ -43,6 +40,8 @@ public sealed class LoaderProtocolTests
         files.GetProperty("loaderBackupSuffix").GetString().Should().Be(LoaderProtocol.LoaderBackupSuffix);
         files.GetProperty("runtimeAssembly").GetString().Should().Be(LoaderProtocol.RuntimeAssembly);
         files.GetProperty("entryPrefix").GetString().Should().Be(LoaderProtocol.EntryPrefix);
+        spec.GetProperty("browser").GetProperty("commands").EnumerateArray().Select(command => command.GetString()).Should().Equal(LoaderProtocol.BrowserCommand);
+        spec.GetProperty("browser").GetProperty("library").GetProperty("osx").GetString().Should().Be(LoaderProtocol.BrowserLibraryMacOS);
     }
 
     [Theory]
@@ -68,17 +67,9 @@ public sealed class LoaderProtocolTests
     public void EntryRid_OfAFileThatIsNotExactlyTheVersionsEntry_IsNull(string fileName) =>
         LoaderProtocol.EntryRid(fileName, Version).Should().BeNull();
 
-    private JsonElement Spec()
+    private static JsonElement Spec()
     {
-        IFileReader reader = services.FileSystem.GetFileReader();
-        string? directory = services.Environment.GetBaseDirectory();
-        while (directory is not null && !reader.Exists(Path.Combine(directory, "eng", "loader-protocol.json")))
-        {
-            directory = Path.GetDirectoryName(directory.TrimEnd('/', '\\'));
-        }
-
-        directory.Should().NotBeNull("the test runs inside the repository");
-        using JsonDocument document = JsonDocument.Parse(reader.ReadAllText(Path.Combine(directory!, "eng", "loader-protocol.json")));
-        return document.RootElement.Clone();
+        using TestLayer t = TestLookup.Begin(Unfaked.Production);
+        return LoaderProtocolSpec.Read();
     }
 }

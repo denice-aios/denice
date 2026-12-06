@@ -4,6 +4,7 @@ using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Denice.Abstractions.Contracts;
+using Denice.Composition;
 using Denice.Desktop.Audio;
 
 namespace Denice.CrossPlatform.Tests;
@@ -17,7 +18,6 @@ internal static class AudioProofReport
     private static readonly JsonSerializerOptions Indented = new() { WriteIndented = true };
 
     /// <summary>Writes the evidence files and returns the report.</summary>
-    /// <param name="services">The real system services.</param>
     /// <param name="directory">The evidence directory.</param>
     /// <param name="evidence">The run's evidence.</param>
     /// <param name="core">The mixer core.</param>
@@ -25,12 +25,11 @@ internal static class AudioProofReport
     /// <param name="mediaReference">The unredirected reference's media-element lead-in (or empty) and its facts.</param>
     /// <param name="precision">The precision of the path the ramps took.</param>
     /// <returns>The report.</returns>
-    internal static JsonObject Write(ISystemServices services, string directory, AudioProofDriver.Evidence evidence, MixerCore core, JsonObject facts, AudioProofScore.MediaReference mediaReference, RampAnalysis.Precision precision)
+    internal static JsonObject Write(string directory, AudioProofDriver.Evidence evidence, MixerCore core, JsonObject facts, AudioProofScore.MediaReference mediaReference, RampAnalysis.Precision precision)
     {
-        ArgumentNullException.ThrowIfNull(services);
         ArgumentNullException.ThrowIfNull(evidence);
         ArgumentNullException.ThrowIfNull(core);
-        services.FileSystem.GetDirectoryWriter().CreateDirectory(directory);
+        ServiceLookup.Get<IDirectoryWriter>().CreateDirectory(directory);
         var report = new JsonObject
         {
             ["cases"] = AudioProofScore.Score(evidence.Left, evidence.Right, mediaReference, precision),
@@ -49,12 +48,12 @@ internal static class AudioProofReport
             ["cpuPaints"] = evidence.CpuPaints,
             ["pageClock"] = new JsonObject { ["hostMinusPageMs"] = evidence.PageOffsetMilliseconds, ["uncertaintyMs"] = evidence.PageOffsetUncertaintyMilliseconds },
             ["speechInMix"] = SpeechSegments(evidence),
-            ["counters"] = AudioProofLog.Shared.CounterReport,
+            ["counters"] = AudioProofLog.Installed().CounterReport,
             ["facts"] = facts,
         };
-        services.FileSystem.GetFileWriter().WriteAllText(Path.Combine(directory, "report.json"), report.ToJsonString(Indented));
-        services.FileSystem.GetFileWriter().WriteAllText(Path.Combine(directory, "calls.log"), AudioProofLog.Shared.Events + "\n");
-        WriteInterleaved(services, Path.Combine(directory, "mix.f32"), evidence);
+        ServiceLookup.Get<IFileWriter>().WriteAllText(Path.Combine(directory, "report.json"), report.ToJsonString(Indented));
+        ServiceLookup.Get<IFileWriter>().WriteAllText(Path.Combine(directory, "calls.log"), AudioProofLog.Installed().Events + "\n");
+        WriteInterleaved(Path.Combine(directory, "mix.f32"), evidence);
         return report;
     }
 
@@ -62,16 +61,14 @@ internal static class AudioProofReport
     /// Writes the Windows media-element reference pass's evidence: reference.json and CEF's capture of the page as
     /// media-reference.f32 (interleaved stereo float32, the format DENICE_AUDIO_PROOF_MEDIA_REFERENCE names).
     /// </summary>
-    /// <param name="services">The real system services.</param>
     /// <param name="directory">The reference evidence directory.</param>
     /// <param name="evidence">The reference run's evidence, whose sink received CEF's capture.</param>
     /// <param name="facts">OS-specific measured facts.</param>
     /// <returns>The reference report.</returns>
-    internal static JsonObject WriteReference(ISystemServices services, string directory, AudioProofDriver.Evidence evidence, JsonObject facts)
+    internal static JsonObject WriteReference(string directory, AudioProofDriver.Evidence evidence, JsonObject facts)
     {
-        ArgumentNullException.ThrowIfNull(services);
         ArgumentNullException.ThrowIfNull(evidence);
-        services.FileSystem.GetDirectoryWriter().CreateDirectory(directory);
+        ServiceLookup.Get<IDirectoryWriter>().CreateDirectory(directory);
         string capture = Path.Combine(directory, "media-reference.f32");
         var report = new JsonObject
         {
@@ -91,11 +88,11 @@ internal static class AudioProofReport
             },
             ["pageResults"] = Results(evidence),
             ["pageClock"] = new JsonObject { ["hostMinusPageMs"] = evidence.PageOffsetMilliseconds, ["uncertaintyMs"] = evidence.PageOffsetUncertaintyMilliseconds },
-            ["counters"] = AudioProofLog.Shared.CounterReport,
+            ["counters"] = AudioProofLog.Installed().CounterReport,
             ["facts"] = facts,
         };
-        services.FileSystem.GetFileWriter().WriteAllText(Path.Combine(directory, "reference.json"), report.ToJsonString(Indented));
-        WriteInterleaved(services, capture, evidence);
+        ServiceLookup.Get<IFileWriter>().WriteAllText(Path.Combine(directory, "reference.json"), report.ToJsonString(Indented));
+        WriteInterleaved(capture, evidence);
         return report;
     }
 
@@ -105,16 +102,14 @@ internal static class AudioProofReport
     /// media-reference.f32); an empty lead-in when none is named, or when a required complete reference is not complete,
     /// which leaves the media row unaccepted.
     /// </summary>
-    /// <param name="services">The real system services.</param>
     /// <param name="requireComplete">Whether the capture must hold the element from its first sample.</param>
     /// <returns>The reference lead-in, or empty, and its facts.</returns>
-    internal static AudioProofScore.MediaReference MediaReference(ISystemServices services, bool requireComplete)
+    internal static AudioProofScore.MediaReference MediaReference(bool requireComplete)
     {
-        ArgumentNullException.ThrowIfNull(services);
-        string? path = services.Environment.GetEnvironmentVariable("DENICE_AUDIO_PROOF_MEDIA_REFERENCE");
-        return string.IsNullOrEmpty(path) || !services.FileSystem.GetFileReader().Exists(path)
+        string? path = ServiceLookup.Get<IEnvironment>().GetEnvironmentVariable("DENICE_AUDIO_PROOF_MEDIA_REFERENCE");
+        return string.IsNullOrEmpty(path) || !ServiceLookup.Get<IFileReader>().Exists(path)
             ? AudioProofScore.MediaReference.None("DENICE_AUDIO_PROOF_MEDIA_REFERENCE names no capture")
-            : AudioProofScore.MediaReference.FromCapture(AudioProofScore.Channel(services.FileSystem.GetFileReader().ReadAllBytes(path), 1), path, requireComplete);
+            : AudioProofScore.MediaReference.FromCapture(AudioProofScore.Channel(ServiceLookup.Get<IFileReader>().ReadAllBytes(path), 1), path, requireComplete);
     }
 
     private static JsonObject Results(AudioProofDriver.Evidence evidence)
@@ -128,7 +123,7 @@ internal static class AudioProofReport
         return results;
     }
 
-    private static void WriteInterleaved(ISystemServices services, string path, AudioProofDriver.Evidence evidence)
+    private static void WriteInterleaved(string path, AudioProofDriver.Evidence evidence)
     {
         float[] interleaved = new float[evidence.Left.Length * 2];
         for (int frame = 0; frame < evidence.Left.Length; frame++)
@@ -137,7 +132,7 @@ internal static class AudioProofReport
             interleaved[(2 * frame) + 1] = evidence.Right[frame];
         }
 
-        services.FileSystem.GetFileWriter().WriteAllBytesAsync(path, MemoryMarshal.AsBytes(interleaved.AsSpan()).ToArray(), CancellationToken.None).GetAwaiter().GetResult();
+        ServiceLookup.Get<IFileWriter>().WriteAllBytesAsync(path, MemoryMarshal.AsBytes(interleaved.AsSpan()).ToArray(), CancellationToken.None).GetAwaiter().GetResult();
     }
 
     private static JsonArray SpeechSegments(AudioProofDriver.Evidence evidence)

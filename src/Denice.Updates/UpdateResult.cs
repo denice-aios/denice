@@ -13,6 +13,12 @@ public enum UpdateResult
     /// <summary>This version was not started by a loader (a developer run), so there is nothing to update.</summary>
     NotInstalledByLoader,
 
+    /// <summary>
+    /// This is a local build (eng/devsetup.sh run): it stays on its own version and never checks for updates (Tim: "it
+    /// should fix to it's version so it's not fighting the debuger").
+    /// </summary>
+    LocalBuild,
+
     /// <summary>The channel has no version newer than the running one.</summary>
     NoNewerVersion,
 

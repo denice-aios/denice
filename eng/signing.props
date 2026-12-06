@@ -8,7 +8,12 @@
                      declarations get the public key injected.
     Unsigned build = no key present. The build proceeds UNSIGNED (decision 20, reversed): InternalsVisibleTo
                      stays keyless and nothing is strong-named, so a developer can build with no keys at all.
-    DENICE_REQUIRE_SIGNED (set in CI) turns a missing key into a hard failure, so CI never ships unsigned.
+    Public-signed  = only the public key is present (a CI pull-request or merge-queue build; #87). Assemblies get the
+                     same identity as a signed build (public key, public-key tokens of their references, keyed
+                     InternalsVisibleTo) with an empty signature blob, so the tested build and the shipped build are
+                     the same assemblies apart from the signature. .NET does not verify strong-name signatures.
+    DENICE_REQUIRE_SIGNED (set in CI on push) turns a missing key into a hard failure, so CI never ships unsigned.
+    DENICE_REQUIRE_PUBLIC_KEY (set in CI on every other build) turns a missing public key into a hard failure.
 
     The analyzer and its tests (DeniceIsAnalyzerProject) are excluded: the Roslyn analyzer stays
     netstandard2.0 and unsigned, and that folder is out of scope here.
@@ -19,17 +24,26 @@
     <DeniceKeyDir Condition="'$(DeniceKeyDir)' == ''">$(MSBuildThisFileDirectory)signing/local</DeniceKeyDir>
     <DeniceStrongNameKey Condition="'$(DeniceStrongNameKey)' == ''">$(DeniceKeyDir)/denice-strongname.snk</DeniceStrongNameKey>
     <DenicePublicKeyFile Condition="'$(DenicePublicKeyFile)' == ''">$(DeniceKeyDir)/denice-strongname.publickey</DenicePublicKeyFile>
+    <!-- The same public key as a binary blob: the key file the compiler public-signs with (eng/ci-restore-signing-key.sh). -->
+    <DenicePublicKeyBlob Condition="'$(DenicePublicKeyBlob)' == ''">$(DeniceKeyDir)/denice-strongname-public.snk</DenicePublicKeyBlob>
 
     <!-- Signed iff the strong-name key file exists (unless a caller forced the value). -->
     <DeniceSigned Condition="'$(DeniceSigned)' == '' and Exists('$(DeniceStrongNameKey)')">true</DeniceSigned>
     <DeniceSigned Condition="'$(DeniceSigned)' == ''">false</DeniceSigned>
+
+    <!-- Public-signed iff not signed and both public-key files exist (unless a caller forced the value). -->
+    <DenicePublicSigned Condition="'$(DenicePublicSigned)' == '' and '$(DeniceSigned)' != 'true' and Exists('$(DenicePublicKeyBlob)') and Exists('$(DenicePublicKeyFile)')">true</DenicePublicSigned>
+    <DenicePublicSigned Condition="'$(DenicePublicSigned)' == ''">false</DenicePublicSigned>
   </PropertyGroup>
 
-  <!-- CI safety net (decision 20): required-signed but no key => fail hard, never silently unsigned. -->
+  <!-- CI safety net (decision 20): a required key that is missing fails hard, never a silently keyless build. -->
   <Target Name="DeniceRequireSignedGuard"
           BeforeTargets="BeforeBuild"
-          Condition="'$(DENICE_REQUIRE_SIGNED)' == 'true' and '$(DeniceSigned)' != 'true' and '$(DeniceIsAnalyzerProject)' != 'true'">
-    <Error Text="DENICE_REQUIRE_SIGNED is set but no strong-name key was found at '$(DeniceStrongNameKey)'. Run eng/generate-dev-keys.sh (macOS/Linux) or eng/generate-dev-keys.ps1 (Windows), or provide the CI signing key. CI must never ship an unsigned build." />
+          Condition="'$(DeniceIsAnalyzerProject)' != 'true'">
+    <Error Condition="'$(DENICE_REQUIRE_SIGNED)' == 'true' and '$(DeniceSigned)' != 'true'"
+           Text="DENICE_REQUIRE_SIGNED is set but no strong-name key was found at '$(DeniceStrongNameKey)'. Run eng/generate-dev-keys.sh (macOS/Linux) or eng/generate-dev-keys.ps1 (Windows), or provide the CI signing key. CI must never ship an unsigned build." />
+    <Error Condition="'$(DENICE_REQUIRE_PUBLIC_KEY)' == 'true' and '$(DeniceSigned)' != 'true' and '$(DenicePublicSigned)' != 'true'"
+           Text="DENICE_REQUIRE_PUBLIC_KEY is set but the strong-name public key was not found at '$(DenicePublicKeyBlob)' and '$(DenicePublicKeyFile)'. eng/ci-restore-signing-key.sh public restores it; CI must never build without the strong-name identity." />
   </Target>
 
   <!-- Turn on strong-naming when signed. -->
@@ -38,15 +52,22 @@
     <AssemblyOriginatorKeyFile>$(DeniceStrongNameKey)</AssemblyOriginatorKeyFile>
   </PropertyGroup>
 
+  <!-- Public-sign when only the public key is present: the signed identity, with the signature left empty. -->
+  <PropertyGroup Condition="'$(DenicePublicSigned)' == 'true' and '$(DeniceIsAnalyzerProject)' != 'true'">
+    <SignAssembly>true</SignAssembly>
+    <PublicSign>true</PublicSign>
+    <AssemblyOriginatorKeyFile>$(DenicePublicKeyBlob)</AssemblyOriginatorKeyFile>
+  </PropertyGroup>
+
   <!--
     InternalsVisibleTo transform (decision 35): source keeps plain <InternalsVisibleTo Include="X" /> with no
-    key. On a signed build this target reads the public key and stamps it onto every such item before the SDK
+    key. On a signed or public-signed build this target reads the public key and stamps it onto every such item before the SDK
     turns them into assembly attributes, so a strong-named friend reference is valid. On an unsigned build the
     target does nothing and the friend reference stays keyless.
   -->
   <Target Name="DeniceInjectStrongNameKey"
           BeforeTargets="GetAssemblyAttributes"
-          Condition="'$(DeniceSigned)' == 'true' and '@(InternalsVisibleTo)' != ''">
+          Condition="('$(DeniceSigned)' == 'true' or '$(DenicePublicSigned)' == 'true') and '@(InternalsVisibleTo)' != ''">
     <PropertyGroup>
       <DenicePublicKey>$([System.IO.File]::ReadAllText('$(DenicePublicKeyFile)').Trim())</DenicePublicKey>
     </PropertyGroup>

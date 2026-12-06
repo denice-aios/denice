@@ -1,5 +1,6 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using System.Collections.Frozen;
 using System.Runtime.InteropServices;
 using Denice.Desktop.Audio;
 
@@ -20,8 +21,8 @@ internal static class RampAnalysis
     private const int MinimumRun = 64;
     private static readonly float[] FloatRamp = Build(index => (float)(0.5 * (index + 1) / AudioProofPage.RampSamples));
     private static readonly float[] S16Ramp = Build(index => PcmMath.S16ToFloat(PcmMath.ChromiumFloatToS16(FloatRamp[index])));
-    private static readonly Dictionary<float, int[]> FloatIndex = IndexOf(FloatRamp);
-    private static readonly Dictionary<float, int[]> S16Index = IndexOf(S16Ramp);
+    private static readonly FrozenDictionary<float, int[]> FloatIndex = IndexOf(FloatRamp);
+    private static readonly FrozenDictionary<float, int[]> S16Index = IndexOf(S16Ramp);
 
     /// <summary>Which ramp samples a path delivers.</summary>
     internal enum Precision
@@ -47,7 +48,7 @@ internal static class RampAnalysis
     {
         ArgumentNullException.ThrowIfNull(samples);
         float[] ramp = precision == Precision.Float ? FloatRamp : S16Ramp;
-        Dictionary<float, int[]> index = precision == Precision.Float ? FloatIndex : S16Index;
+        FrozenDictionary<float, int[]> index = precision == Precision.Float ? FloatIndex : S16Index;
         var runs = new List<Run>();
         int position = 0;
         while (position < samples.Length)
@@ -234,7 +235,7 @@ internal static class RampAnalysis
         return new ReferenceCheck(true, start, $"{start} captured samples precede the element's first sample, then its {leadFrames}-sample lead-in and the exact ramp to index {AudioProofPage.RampSamples}");
     }
 
-    private static Run Longest(float[] samples, int position, float[] ramp, Dictionary<float, int[]> index)
+    private static Run Longest(float[] samples, int position, float[] ramp, FrozenDictionary<float, int[]> index)
     {
         var best = new Run(position, 0, 0);
         if (BitConverter.SingleToInt32Bits(samples[position]) == 0 || !index.TryGetValue(samples[position], out int[]? candidates))
@@ -264,8 +265,8 @@ internal static class RampAnalysis
 
     private static float[] Build(Func<int, float> sample) => [.. Enumerable.Range(0, AudioProofPage.RampSamples).Select(sample)];
 
-    private static Dictionary<float, int[]> IndexOf(float[] ramp) =>
-        Enumerable.Range(0, ramp.Length).GroupBy(index => ramp[index]).ToDictionary(group => group.Key, group => group.ToArray());
+    private static FrozenDictionary<float, int[]> IndexOf(float[] ramp) =>
+        Enumerable.Range(0, ramp.Length).GroupBy(index => ramp[index]).ToFrozenDictionary(group => group.Key, group => group.ToArray());
 
     /// <summary>One run of exact ramp samples in the mix.</summary>
     /// <param name="Position">Its first sample's position in the channel.</param>

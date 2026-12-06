@@ -2,7 +2,7 @@
 
   <!-- Linux per-OS impl assembly. The shared POSIX file system lives in Denice.CrossPlatform.Posix (referenced, not
        link-shared); this assembly supplies its Linux half, LinuxPosixVariant under Posix/ (the user data folder, the
-       open/errno constants, the recording-file creation), and the self-building PlatformServices.Create factory. The
+       open/errno constants, the recording-file creation), and PlatformServices.Register, which registers Linux's platform services. The
        [LibraryImport] source generator requires unsafe blocks. One of the Denice.CrossPlatform.* platform libraries the
        interop/OS-branching analyzers (DN0008/DN0009) exempt. -->
   <PropertyGroup>
@@ -39,13 +39,14 @@
     </Content>
   </ItemGroup>
 
-  <!-- PlatformServices.Create() is internal (platform-create-internal); Denice.Engine reaches this one door
-       through the grant, and only from SystemServices.Create() (DN0029); the grant moved here from
+  <!-- PlatformServices.Register is internal (platform-create-internal); Denice.Engine reaches this one door
+       through the grant, and only from its Registration.Register (DN0029); the grant moved here from
        Denice.Boundaries with the container itself. Keyless in source; the signing target injects the public key
        on a signed build. -->
   <ItemGroup>
     <InternalsVisibleTo Include="Denice.Engine" />
-    <!-- The test-only redirection proof's speech sink opens its server connection through PulseConnection. -->
+    <!-- The test-only redirection proof's speech sink opens its server connection through PulseConnection and is a
+         RedirectedStream. -->
     <InternalsVisibleTo Include="Denice.CrossPlatform.Linux.Proof" />
     <InternalsVisibleTo Include="Denice.CrossPlatform.Tests" />
   </ItemGroup>

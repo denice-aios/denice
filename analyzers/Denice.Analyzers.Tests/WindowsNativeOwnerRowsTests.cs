@@ -36,6 +36,7 @@ public class WindowsNativeOwnerRowsTests
             public interface IGpuDevice { }
             public interface IGpuTexture { }
             public interface IGpuFence { }
+            public interface IGpuSharedFence { }
         }
 
         namespace Denice.CrossPlatform.Windows.Hardware.Recording
@@ -55,6 +56,7 @@ public class WindowsNativeOwnerRowsTests
     [InlineData(NativeOwners.D3D11, "ID3D11Device", Desktop, "IGpuDevice")]
     [InlineData(NativeOwners.D3D11, "ID3D11Texture2D", Desktop, "IGpuTexture")]
     [InlineData(NativeOwners.D3D11, "ID3D11Query", Desktop, "IGpuFence")]
+    [InlineData(NativeOwners.D3D11, "ID3D11Fence", Desktop, "IGpuSharedFence")]
     [InlineData(NativeOwners.D3D11, "ID3D11VideoProcessor", Recording, "IVideoProcessor")]
     [InlineData(NativeOwners.MediaFoundationPlatform, "MFStartup", Recording, "ISinkWriter")]
     [InlineData(NativeOwners.MediaFoundationPlatform, "MFCreateMediaType", Recording, "ISinkWriter")]
@@ -76,6 +78,7 @@ public class WindowsNativeOwnerRowsTests
     [InlineData(NativeOwners.Dxgi, "CreateDXGIFactory2")]
     [InlineData(NativeOwners.MediaFoundationPlatform, "MFCreateVideoSampleAllocatorEx")]
     [InlineData(NativeOwners.Kernel32, "VirtualAlloc")]
+    [InlineData(NativeOwners.Advapi32, "RegSetValueExW")]
     public void AnUnlistedSymbol_HasNoWindowsOwner(string library, string symbol) =>
         Assert.Null(NativeOwners.Resolve(library, symbol));
 
@@ -142,10 +145,14 @@ public class WindowsNativeOwnerRowsTests
     public async Task AnOwnedImport_InThePerOsAssembly_IsRefused(string library, string entryPoint, string area) =>
         AssertDeclarationAndCallReported(await RunDn0101Async(Import(PerOs + area, string.Empty, library, entryPoint), PerOs));
 
-    [Fact]
-    public void TheMachineModelRead_IsOwnedByThePlatformSystemInThePerOsAssembly()
+    [Theory]
+    [InlineData(NativeOwners.Kernel32Dll, "GetSystemFirmwareTable")]
+    [InlineData(NativeOwners.Kernel32Dll, "IsWow64Process2")]
+    [InlineData(NativeOwners.Kernel32Dll, "GetLogicalProcessorInformationEx")]
+    [InlineData(NativeOwners.Advapi32, "RegGetValueW")]
+    public void TheSystemInformationReads_AreOwnedByThePlatformSystemInThePerOsAssembly(string library, string symbol)
     {
-        OwnerRow row = Assert.IsType<OwnerRow>(NativeOwners.Resolve(NativeOwners.Kernel32Dll, "GetSystemFirmwareTable"));
+        OwnerRow row = Assert.IsType<OwnerRow>(NativeOwners.Resolve(library, symbol));
 
         Assert.Equal("Denice.Abstractions.Contracts", row.Namespace);
         Assert.Equal("IPlatformSystem", row.Name);

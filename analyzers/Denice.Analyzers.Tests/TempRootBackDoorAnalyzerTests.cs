@@ -117,10 +117,11 @@ public class TempRootBackDoorAnalyzerTests
         }
         """;
 
-    // temp-root-owner-exemption: a GetTempDirectory() call INSIDE the test SystemServicesBuilder in
-    // Denice.TestHelpers — the one owner licensed to read the real host temp root to seed the copy-on-write fake.
-    // Compiled into the Denice.TestHelpers assembly, this is exempt; elsewhere it stays a build error.
-    private const string GetTempDirectoryInsideSystemServicesBuilderSource = """
+    // temp-root-owner-exemption: a GetTempDirectory() call INSIDE RealHost in Denice.TestHelpers — the one owner
+    // licensed to read the real host's temp root once, as a plain value the overlay seeds itself from. Compiled into
+    // the Denice.TestHelpers assembly, this is exempt; elsewhere it stays a build error. RealHost is an internal record
+    // struct, as the real one is.
+    private const string GetTempDirectoryInsideRealHostSource = """
         namespace Denice.Abstractions.Contracts
         {
             public interface IEnvironment
@@ -133,14 +134,14 @@ public class TempRootBackDoorAnalyzerTests
         {
             using Denice.Abstractions.Contracts;
 
-            public sealed class SystemServicesBuilder
+            internal readonly record struct RealHost(string Temp)
             {
-                public string Seed(IEnvironment environment) => environment.GetTempDirectory();
+                internal static RealHost Read(IEnvironment environment) => new RealHost(environment.GetTempDirectory());
             }
         }
         """;
 
-    // A GetTempDirectory() call inside Denice.TestHelpers but NOT in SystemServicesBuilder — the exemption is for
+    // A GetTempDirectory() call inside Denice.TestHelpers but NOT in RealHost — the exemption is for
     // the one owner, not the whole assembly, so this stays a build error.
     private const string GetTempDirectoryElsewhereInTestHelpersSource = """
         namespace Denice.Abstractions.Contracts
@@ -236,12 +237,12 @@ public class TempRootBackDoorAnalyzerTests
     }
 
     [Fact]
-    public async Task GetTempDirectoryInsideSystemServicesBuilder_IsExempt()
+    public async Task GetTempDirectoryInsideRealHost_IsExempt()
     {
-        // temp-root-owner-exemption: SystemServicesBuilder in the Denice.TestHelpers assembly is the one licensed
-        // owner, so its seed read of the real temp root is allowed.
+        // temp-root-owner-exemption: RealHost in the Denice.TestHelpers assembly is the one licensed owner, so its
+        // one read of the real temp root is allowed.
         Assert.Empty(await AnalyzerRunner.RunAsync<TempRootBackDoorAnalyzer>(
-            GetTempDirectoryInsideSystemServicesBuilderSource, "Denice.TestHelpers"));
+            GetTempDirectoryInsideRealHostSource, "Denice.TestHelpers"));
     }
 
     [Fact]
@@ -254,12 +255,12 @@ public class TempRootBackDoorAnalyzerTests
     }
 
     [Fact]
-    public async Task GetTempDirectoryInSystemServicesBuilderOfAnotherAssembly_IsStillReported()
+    public async Task GetTempDirectoryInRealHostOfAnotherAssembly_IsStillReported()
     {
-        // The exemption keys on the Denice.TestHelpers assembly too: a same-named SystemServicesBuilder compiled
+        // The exemption keys on the Denice.TestHelpers assembly too: a same-named RealHost compiled
         // into a different assembly cannot self-grant it, so the ban still fires.
         Diagnostic diagnostic = Assert.Single(await AnalyzerRunner.RunAsync<TempRootBackDoorAnalyzer>(
-            GetTempDirectoryInsideSystemServicesBuilderSource, "Denice.Other"));
+            GetTempDirectoryInsideRealHostSource, "Denice.Other"));
         Assert.Equal("AGS5443", diagnostic.Id);
     }
 }

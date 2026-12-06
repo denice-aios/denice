@@ -1,20 +1,28 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Diagnostics;
+using Microsoft.CodeAnalysis.Operations;
 
 namespace Denice.Analyzers;
 
 /// <summary>
-/// Reports a static (non-const) field or property typed <c>ISystemServices</c> or any of its service types — the
-/// owned boundary interfaces derived from the container plus <c>System.TimeProvider</c> — declared outside the
-/// composition point. DN0017 only stops re-calling <c>SystemServices.Create()</c>; nothing stopped stashing the result
-/// (or one service) in a static and reading it ambiently, which is the service-locator shortcut constructor injection
-/// forbids (ag0024-no-static-service-holder). Services arrive by constructor injection; the only place a service type
-/// may sit in a static is the composition point (the <c>Program</c> method or the test <c>SystemServicesBuilder</c>).
-/// A constant is exempt because a <c>const</c> cannot hold a service instance. The service-type set is the one derived
-/// from <c>ISystemServices</c> by <see cref="BoundaryServices.Resolve"/>, captured once per compilation.
+/// Reports a static that holds a service, or mutable state, anywhere outside the lookup (Tim, 2026-12-02: "I would argue
+/// you should never store a service. Only ever call Get and then use it."; 2026-12-04: mutable statics of Denice classes
+/// become services). A static (not <c>const</c>) field or property is reported in each of these cases.
+/// <list type="bullet">
+/// <item>its type's tree holds a service type (<see cref="ServiceType"/>);</item>
+/// <item>it holds a service further down: a Denice class or struct in its tree has a field that holds one, all the way
+/// down (Tim's "close");</item>
+/// <item>it is mutable: a field that is not <c>readonly</c>, or an auto-property with a setter;</item>
+/// <item>it is a <c>readonly</c> field (or getter-only auto-property) of a mutable collection class from
+/// <c>System.Collections.Generic</c> or <c>System.Collections.Concurrent</c>.</item>
+/// </list>
+/// The one exemption is a native callback slot (<see cref="CallbackSlot"/>, Tim's "strict"): a private static field read
+/// only inside an <c>[UnmanagedCallersOnly]</c> method of its own type. The lookup's own assembly holds the services and is
+/// not analysed. The state moves into a registered service, reached with <c>ServiceLookup.Get</c> where it is used.
 /// </summary>
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class NoStaticServiceHolderAnalyzer : DiagnosticAnalyzer
@@ -25,15 +33,20 @@ public sealed class NoStaticServiceHolderAnalyzer : DiagnosticAnalyzer
     public const string DiagnosticId = "DN0024";
 
     private const string Category = "Denice.Architecture";
+    private const string HoldsService = "holds a service";
+    private const string HoldsServiceInside = "holds a service inside a field of what it holds";
+    private const string IsMutable = "is mutable state";
+    private const string IsMutableCollection = "is a mutable collection";
 
     private static readonly DiagnosticDescriptor Rule = new(
         id: DiagnosticId,
-        title: "A static field or property must not hold a service type outside the composition point",
-        messageFormat: "Static holder '{0}' is typed as the ISystemServices container or one of its service types; receive the service through the constructor instead of stashing it in a static",
+        title: "A static must not hold a service or mutable state",
+        messageFormat: "Static '{0}' {1}; register it in its assembly's Register method and call ServiceLookup.Get where it is used",
         category: Category,
         defaultSeverity: DiagnosticSeverity.Warning,
         isEnabledByDefault: true,
-        description: "A static (non-const) field or property typed ISystemServices or one of its service types (the owned boundary interfaces derived from the container plus System.TimeProvider) is a build error outside the composition point. Reading a service ambiently off a static is the service-locator shortcut constructor injection forbids; services arrive through the constructor.");
+        description: "A static field or property must not hold a service (an interface declared in a Denice assembly other than a COM interface, a Denice class or struct implementing one, or TimeProvider), anywhere in its type or inside the fields of the Denice types it holds, and must not be mutable state (a non-readonly field, a settable auto-property, or a mutable collection). The state belongs to a registered service, fetched with ServiceLookup.Get at the point of use. The only exemption is a native callback slot: a private static field read only inside an [UnmanagedCallersOnly] method of its own type.",
+        customTags: WellKnownDiagnosticTags.CompilationEnd);
 
     private static readonly ImmutableArray<DiagnosticDescriptor> SupportedRules = ImmutableArray.Create(Rule);
 
@@ -55,53 +68,101 @@ public sealed class NoStaticServiceHolderAnalyzer : DiagnosticAnalyzer
 
     private static void OnCompilationStart(CompilationStartAnalysisContext context)
     {
-        // Derive the service-type set from ISystemServices once per compilation, then capture it for the per-symbol
-        // callbacks — no hand-maintained list (derive-service-set-from-isystemservices).
-        DerivedServices services = BoundaryServices.Resolve(context.Compilation);
-        context.RegisterSymbolAction(symbolContext => AnalyzeField(symbolContext, services), SymbolKind.Field);
-        context.RegisterSymbolAction(symbolContext => AnalyzeProperty(symbolContext, services), SymbolKind.Property);
-    }
-
-    private static void AnalyzeField(SymbolAnalysisContext context, DerivedServices services)
-    {
-        var field = (IFieldSymbol)context.Symbol;
-
-        // A const cannot hold a service instance; only a static, non-const field is a holder.
-        if (!field.IsStatic || field.IsConst)
+        if (string.Equals(context.Compilation.AssemblyName, ServiceType.LookupAssemblyName, StringComparison.Ordinal))
         {
             return;
         }
 
-        Report(context, services, field, field.Type as INamedTypeSymbol);
+        var slots = new CallbackSlot();
+        var found = new ConcurrentBag<Finding>();
+        context.RegisterOperationAction(slots.Observe, OperationKind.FieldReference);
+        context.RegisterSymbolAction(symbolContext => Inspect(symbolContext.Symbol, found), SymbolKind.Field, SymbolKind.Property);
+        context.RegisterCompilationEndAction(endContext =>
+        {
+            foreach (Finding finding in found)
+            {
+                if (finding.Holder is IFieldSymbol field && slots.IsSlot(field))
+                {
+                    continue;
+                }
+
+                endContext.ReportDiagnostic(Diagnostic.Create(Rule, finding.Holder.Locations[0], finding.Holder.Name, finding.Reason));
+            }
+        });
     }
 
-    private static void AnalyzeProperty(SymbolAnalysisContext context, DerivedServices services)
+    private static void Inspect(ISymbol holder, ConcurrentBag<Finding> found)
     {
-        var property = (IPropertySymbol)context.Symbol;
-
-        if (!property.IsStatic)
+        if (!holder.IsStatic || holder.IsImplicitlyDeclared)
         {
             return;
         }
 
-        Report(context, services, property, property.Type as INamedTypeSymbol);
+        string? why = holder switch
+        {
+            IFieldSymbol { IsConst: true } => null,
+            IFieldSymbol field => Why(field.Type, mutable: !field.IsReadOnly),
+            IPropertySymbol property when IsAutoProperty(property) => Why(property.Type, mutable: property.SetMethod is not null),
+            IPropertySymbol property => ServiceType.InTree(property.Type) ? HoldsService : null,
+            _ => null,
+        };
+
+        if (why is not null)
+        {
+            found.Add(new Finding(holder, why));
+        }
     }
 
-    private static void Report(
-        SymbolAnalysisContext context, DerivedServices services, ISymbol holder, INamedTypeSymbol? holderType)
+    private static string? Why(ITypeSymbol type, bool mutable)
     {
-        // The composition point (the Program method / the SystemServicesBuilder) is the one place a service type may
-        // sit in a static; everywhere else is RED. Walk the holder's enclosing types with the same Encloses form the
-        // three sibling composition-point rules use (DN0017/DN0031/DN0015), so a static nested inside the composition
-        // point is exempt too, not only one whose immediate containing type is the composition point.
-        if (CompositionPoint.Encloses(holder))
+        if (ServiceType.InTree(type))
         {
-            return;
+            return HoldsService;
         }
 
-        if (services.IsServiceType(holderType))
+        if (ServiceType.HeldInside(type))
         {
-            context.ReportDiagnostic(Diagnostic.Create(Rule, holder.Locations[0], holder.Name));
+            return HoldsServiceInside;
         }
+
+        if (mutable)
+        {
+            return IsMutable;
+        }
+
+        return IsMutableCollectionType(type) ? IsMutableCollection : null;
+    }
+
+    private static bool IsAutoProperty(IPropertySymbol property)
+    {
+        foreach (ISymbol member in property.ContainingType.GetMembers())
+        {
+            if (member is IFieldSymbol field && SymbolEqualityComparer.Default.Equals(field.AssociatedSymbol, property))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool IsMutableCollectionType(ITypeSymbol type)
+    {
+        return type is INamedTypeSymbol { TypeKind: TypeKind.Class } named
+            && (WellKnownType.IsInNamespace(named, KnownNamespaces.SystemCollectionsGeneric)
+                || WellKnownType.IsInNamespace(named, KnownNamespaces.SystemCollectionsConcurrent));
+    }
+
+    private sealed class Finding
+    {
+        internal Finding(ISymbol holder, string reason)
+        {
+            Holder = holder;
+            Reason = reason;
+        }
+
+        internal ISymbol Holder { get; }
+
+        internal string Reason { get; }
     }
 }

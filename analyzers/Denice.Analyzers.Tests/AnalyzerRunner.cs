@@ -151,7 +151,7 @@ internal static class AnalyzerRunner
     /// <summary>
     /// Compiles <paramref name="source"/> against the net9.0 reference assemblies and returns the raw
     /// <see cref="Compilation"/>, so a test can drive an internal helper (for example
-    /// <c>BoundaryServices.Resolve</c>) directly rather than only through an analyzer's diagnostics.
+    /// <c>CompositionPoint.IsContainerFactoryMethod</c>) directly rather than only through an analyzer's diagnostics.
     /// </summary>
     /// <param name="source">The C# source to compile.</param>
     /// <param name="assemblyName">The assembly name to compile the source into.</param>

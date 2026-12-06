@@ -3,21 +3,24 @@
 namespace Denice.CrossPlatform.MacOS.Hardware.Recording;
 
 /// <summary>
-/// One owned reference to an encoder pixel buffer: a BGRA, Metal-compatible Core Video buffer from the video writer's
-/// pool, backed by an IOSurface the GPU can render into. Disposing releases this reference only; the buffer lives on while
-/// another reference (from <see cref="Retain"/>) or the encoder still holds it.
+/// The native steps on an encoder pixel buffer (<see cref="PixelBufferState"/>): a BGRA, Metal-compatible Core Video buffer
+/// from the video writer's pool, backed by an IOSurface the GPU can render into.
 /// </summary>
-internal interface IPixelBuffer : IDisposable
+internal interface IPixelBuffer
 {
-    /// <summary>Gets the IOSurface backing the buffer, borrowed for as long as this reference is held.</summary>
-    nint Surface { get; }
+    /// <summary>Gets the IOSurface backing the buffer, borrowed for as long as the reference is held.</summary>
+    /// <param name="buffer">The buffer reference.</param>
+    /// <returns>The IOSurface.</returns>
+    nint Surface(PixelBufferState buffer);
 
     /// <summary>Copies complete BGRA rows from CPU memory into the buffer.</summary>
+    /// <param name="buffer">The buffer reference.</param>
     /// <param name="bgra">The first source row.</param>
     /// <param name="stride">The bytes between source rows; at least four bytes per pixel of the buffer's width.</param>
-    void CopyFrom(nint bgra, int stride);
+    void CopyFrom(PixelBufferState buffer, nint bgra, int stride);
 
     /// <summary>Takes another owned reference to the same buffer.</summary>
+    /// <param name="buffer">The buffer reference.</param>
     /// <returns>The new reference, released independently.</returns>
-    IPixelBuffer Retain();
+    PixelBufferState Retain(PixelBufferState buffer);
 }

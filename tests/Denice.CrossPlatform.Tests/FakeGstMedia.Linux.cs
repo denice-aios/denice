@@ -1,6 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using Denice.CrossPlatform.Linux.Hardware.Recording;
+using Denice.CrossPlatform.Linux.Recording;
 using Microsoft.Win32.SafeHandles;
 
 namespace Denice.CrossPlatform.Tests;
@@ -15,6 +16,7 @@ internal sealed class FakeGstMedia : IGstMedia
     private readonly Dictionary<nint, string> _names = [];
     private readonly Queue<(uint Type, string? Error)> _messages = new();
     private nint _next = 0x100;
+    private int _held;
 
     /// <summary>Gets every step in order.</summary>
     internal List<string> Calls { get; } = [];
@@ -52,6 +54,12 @@ internal sealed class FakeGstMedia : IGstMedia
     /// <summary>Gets or sets a value indicating whether the next frame pushes fail before wrapping (no buffer).</summary>
     internal bool FrameBufferFails { get; set; }
 
+    /// <summary>
+    /// Gets or sets a value indicating whether an element keeps its frames after the pipeline stops, as a leaking
+    /// encoder would; by default stopping releases them.
+    /// </summary>
+    internal bool HoldsFramesAfterStop { get; set; }
+
     /// <summary>Gets the frames GStreamer took, with their timestamps.</summary>
     internal List<PushedFrame> Frames { get; } = [];
 
@@ -69,6 +77,9 @@ internal sealed class FakeGstMedia : IGstMedia
 
     /// <summary>Gets or sets a value indicating whether a bus message is delivered only when popped with a timeout.</summary>
     internal bool MessagesOnlyWhenWaiting { get; set; }
+
+    /// <inheritdoc />
+    public void Initialize(string baseDirectory) => Calls.Add(nameof(Initialize));
 
     /// <inheritdoc />
     public nint NewPipeline(string name) => Element("pipeline:" + name);
@@ -135,6 +146,12 @@ internal sealed class FakeGstMedia : IGstMedia
     public bool SetState(nint element, int state)
     {
         Calls.Add("SetState " + state);
+        if (state == GstRecordingGraph.NullState && !HoldsFramesAfterStop)
+        {
+            // Stopping the pipeline drops every buffer it still holds, as GStreamer's flush to NULL does.
+            ReleaseHeld();
+        }
+
         return !RejectedStates.Contains(state);
     }
 
@@ -151,7 +168,7 @@ internal sealed class FakeGstMedia : IGstMedia
     public ulong QueuedBuffers(nint source) => string.Equals(Name(source), "compositor-input", StringComparison.Ordinal) ? QueuedVideoBuffers : 0;
 
     /// <inheritdoc />
-    public int PushCudaFrame(nint source, ICudaFrame frame, ICudaDriver cuda, ulong timestamp, ulong duration)
+    public int PushCudaFrame(nint source, CudaFrame frame, ICudaDriver cuda, ulong timestamp, ulong duration)
     {
         if (FrameBufferFails)
         {
@@ -228,12 +245,18 @@ internal sealed class FakeGstMedia : IGstMedia
     /// <summary>Releases every frame GStreamer still holds, as its final memory unref does.</summary>
     internal void ReleaseFrames()
     {
-        foreach (PushedFrame pushed in Frames)
-        {
-            pushed.Frame.ReleaseNativeOwnership();
-        }
-
+        ReleaseHeld();
         Frames.Clear();
+        _held = 0;
+    }
+
+    // Releases the frames pushed since the last release; the pushed frames stay listed with their timestamps.
+    private void ReleaseHeld()
+    {
+        for (; _held < Frames.Count; _held++)
+        {
+            Frames[_held].Frame.ReleaseNativeOwnership();
+        }
     }
 
     private string Name(nint element) => _names.TryGetValue(element, out string? name) ? name.Split('/')[0] : "?";
@@ -250,5 +273,5 @@ internal sealed class FakeGstMedia : IGstMedia
     /// <param name="Frame">The device frame.</param>
     /// <param name="Timestamp">The presentation time in nanoseconds.</param>
     /// <param name="Duration">The duration in nanoseconds.</param>
-    internal sealed record PushedFrame(ICudaFrame Frame, ulong Timestamp, ulong Duration);
+    internal sealed record PushedFrame(CudaFrame Frame, ulong Timestamp, ulong Duration);
 }

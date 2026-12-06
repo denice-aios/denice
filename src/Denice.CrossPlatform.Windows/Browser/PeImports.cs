@@ -1,5 +1,6 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using Denice.Composition;
 using Denice.CrossPlatform.Windows.Native;
 using Denice.Desktop.Audio;
 
@@ -13,7 +14,6 @@ namespace Denice.CrossPlatform.Windows.Browser;
 /// </summary>
 internal sealed class PeImports
 {
-    private static readonly IImagePatcher Patcher = WindowsImagePatcher.Shared;
     private readonly PeImportTable _table;
 
     private PeImports(nint module, PeImportTable table)
@@ -36,13 +36,14 @@ internal sealed class PeImports
     /// <returns>The slots.</returns>
     internal static PeImports Find(string moduleName)
     {
-        nint module = Patcher.FindModule(moduleName);
+        IImagePatcher patcher = ServiceLookup.Get<IImagePatcher>();
+        nint module = patcher.FindModule(moduleName);
         if (module == 0)
         {
             throw new InvalidOperationException(moduleName + " is not loaded.");
         }
 
-        return new PeImports(module, PeImportTable.Read(Patcher.MappedImage(module)));
+        return new PeImports(module, PeImportTable.Read(patcher.MappedImage(module)));
     }
 
     /// <summary>Gets a slot.</summary>
@@ -66,7 +67,7 @@ internal sealed class PeImports
             throw new InvalidOperationException("libcef.dll has no import slot " + key + ".");
         }
 
-        if (!Patcher.TryReplaceSlot(slot, replacement, out nint original))
+        if (!ServiceLookup.Get<IImagePatcher>().TryReplaceSlot(slot, replacement, out nint original))
         {
             throw new InvalidOperationException("VirtualProtect failed for " + key + ".");
         }

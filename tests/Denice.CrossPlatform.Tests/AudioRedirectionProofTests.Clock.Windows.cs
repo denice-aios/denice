@@ -22,13 +22,16 @@ public sealed partial class AudioRedirectionProofTests
     [Trait("Category", "AudioRedirectionProof")]
     public void ResetReturnsThePositionToZeroAndDelayMatchesTheQueue()
     {
-        using var client = new WasapiRedirectedClient(SystemServicesBuilder.Real().Build().Clock, "test-endpoint");
+        // The client reports to a mixer of the test's own, which mixes it as the render thread does.
+        using TestLayer t = TestLookup.Begin(Unfaked.Production);
+        _ = t.Shared(_ => new MixerCore());
+        using var client = new WasapiRedirectedClient("test-endpoint");
         WindowsBrowserAudioTests.Initialize(client, 2, 400_000);
 
         // First run: Chromium writes 1920 frames, the mixer takes 1440, 480 stay queued.
         Assert.Equal(0, client.Start());
         WindowsBrowserAudioTests.Write(client, Frames, 0.25f);
-        _ = WindowsBrowserAudioTests.Mix(client, 1440);
+        _ = WindowsBrowserAudioTests.Mix(1440);
         Assert.Equal(1440ul, WindowsBrowserAudioTests.Position(client, out _));
         Assert.Equal(480u, WindowsBrowserAudioTests.Padding(client));
 
@@ -42,11 +45,11 @@ public sealed partial class AudioRedirectionProofTests
         // Second run: positions count from the new Start, and written minus position is exactly what is still queued.
         Assert.Equal(0, client.Start());
         WindowsBrowserAudioTests.Write(client, Frames, 0.5f);
-        _ = WindowsBrowserAudioTests.Mix(client, 1200);
+        _ = WindowsBrowserAudioTests.Mix(1200);
         ulong position = WindowsBrowserAudioTests.Position(client, out _);
         Assert.Equal(1200ul, position);
         Assert.Equal((ulong)Frames - position, WindowsBrowserAudioTests.Padding(client));
-        _ = WindowsBrowserAudioTests.Mix(client, 720);
+        _ = WindowsBrowserAudioTests.Mix(720);
         Assert.Equal((ulong)Frames, WindowsBrowserAudioTests.Position(client, out _));
         Assert.Equal(0u, WindowsBrowserAudioTests.Padding(client));
     }

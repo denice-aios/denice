@@ -1,0 +1,80 @@
+name: Back-merge
+
+# The automatic back-merge, one level down only (Tim: "automatic merged is only to DOWN levels.  Humans have to determin
+# if somethign goes up from fast -> main (or any inbetween)."): after CI passes on a push to main, dev or fast, the
+# branch below it (main -> dev -> fast -> working) gets whatever it is missing as a new merge commit, through a pull
+# request the denice-backmerge GitHub App opens with auto-merge on, so it runs CI and merges through that branch's merge
+# queue. Nothing missing (the normal case after a promotion up): nothing happens. A conflict: an issue. The logic and its
+# rules are eng/backmerge.sh (tested by eng/test-backmerge.sh in CI's backmerge-checks job).
+#
+# The app is configured only by the repository secrets DENICE_BACKMERGE_APP_ID (its App ID; the token action accepts it
+# as its client-id) and DENICE_BACKMERGE_APP_KEY (its private key). Its token, not GITHUB_TOKEN, opens the pull requests:
+# GitHub starts no workflow for a GITHUB_TOKEN push or pull request.
+#
+# workflow_dispatch runs the dry proof only: a throwaway pull request into working (working's head plus one empty commit)
+# opened as the app, kept until a CI run starts for it, then closed and its branch deleted. It never touches fast, dev
+# or main. workflow_run workflows run from the default branch (working).
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main, dev, fast]
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: The dry proof (a throwaway pull request into working, opened as the app, must start CI)
+        type: choice
+        options: [dry-proof]
+        required: true
+
+permissions:
+  contents: read
+
+# One back-merge at a time per upper branch, queued, never cancelled.
+concurrency:
+  group: backmerge-${{ github.event.workflow_run.head_branch || 'dry-proof' }}
+  cancel-in-progress: false
+
+jobs:
+  backmerge:
+    if: >-
+      github.repository == 'denice-aios/denice' && (github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.event == 'push' && github.event.workflow_run.conclusion == 'success'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: app
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ secrets.DENICE_BACKMERGE_APP_ID }}
+          private-key: ${{ secrets.DENICE_BACKMERGE_APP_KEY }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+          permission-pull-requests: write
+          permission-issues: write
+          permission-workflows: write   # a back-merge may carry changes to .github/workflows
+          permission-actions: read      # the dry proof finds the CI run of its pull request
+      - name: Back-merge the passing commit one level down
+        if: github.event_name == 'workflow_run'
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          REPOSITORY: ${{ github.repository }}
+          APP_SLUG: ${{ steps.app.outputs.app-slug }}
+          UPPER: ${{ github.event.workflow_run.head_branch }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
+          RUN_URL: ${{ github.event.workflow_run.html_url }}
+        run: eng/backmerge.sh run "$UPPER" "$SHA"
+      - name: Dry proof (a pull request into working opened as the app starts CI)
+        if: github.event_name == 'workflow_dispatch' && inputs.mode == 'dry-proof'
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          REPOSITORY: ${{ github.repository }}
+          APP_SLUG: ${{ steps.app.outputs.app-slug }}
+          RUN_ID: ${{ github.run_id }}
+        run: eng/backmerge.sh proof

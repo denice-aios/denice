@@ -2,13 +2,15 @@
 
 using System.Runtime.InteropServices;
 using Denice.Desktop.Recording;
+using FluentAssertions;
+using SkiaSharp;
 
 namespace Denice.CrossPlatform.Tests;
 
 /// <summary>
-/// A video encoder with no encoder, for the shared recording pipeline on every OS: it records each step the pipeline asks
-/// for, scripts readiness, failures and a slow finalization, and its AAC input records every block. The test that creates
-/// it disposes its events with <see cref="Release"/>; the pipeline's <see cref="Dispose"/> only counts.
+/// A video encoder with no encoder, for the shared recording pipeline on every OS: it records its start and each step the
+/// pipeline asks for, scripts readiness, failures and a slow finalization, and its AAC input records every block. The test
+/// that creates it disposes its events with <see cref="Release"/>; the pipeline's <see cref="Close"/> only counts.
 /// </summary>
 internal sealed class FakeVideoEncoder : IVideoEncoder
 {
@@ -34,6 +36,9 @@ internal sealed class FakeVideoEncoder : IVideoEncoder
     /// <summary>Gets or sets the readiness the encoder reports.</summary>
     internal Func<bool> Ready { get; set; } = () => true;
 
+    /// <summary>Gets or sets whether a capture's GPU copy has finished; by default every copy finishes at once.</summary>
+    internal Func<long, bool> CopyFinished { get; set; } = _ => true;
+
     /// <summary>Gets or sets the failure <see cref="ThrowIfFailed"/> reports.</summary>
     internal RecordingException? Failure { get; set; }
 
@@ -55,17 +60,22 @@ internal sealed class FakeVideoEncoder : IVideoEncoder
     /// <summary>Gets an event set once finalization has started.</summary>
     internal ManualResetEventSlim FinishEntered { get; } = new();
 
-    /// <summary>Gets an event set once the encoder is released.</summary>
-    internal ManualResetEventSlim Disposed { get; } = new();
+    /// <summary>Gets an event set once the encoder is closed.</summary>
+    internal ManualResetEventSlim Closed { get; } = new();
+
+    /// <summary>Gets or sets the log the encoder's start and finalization are written to, in order with the run's other events.</summary>
+    internal List<string> Events { get; set; } = [];
+
+    /// <summary>Gets the size the encoder was last started at.</summary>
+    internal SKSizeI StartedSize { get; private set; }
 
     /// <summary>Gets the steps, in order.</summary>
     internal List<string> Calls { get; } = [];
 
-    /// <summary>Gets every frame submitted, captured or held, in order.</summary>
-    internal List<long> Submitted { get; } = [];
-
-    /// <summary>Gets the newly captured frames, in order.</summary>
+    /// <summary>Gets the captured frames, in order.</summary>
     internal List<long> Captured { get; } = [];
+
+    internal List<long> Submitted { get; } = [];
 
     /// <summary>Gets the timestamp rate of the last submission.</summary>
     internal int LastFps { get; private set; }
@@ -76,8 +86,18 @@ internal sealed class FakeVideoEncoder : IVideoEncoder
     /// <summary>Gets the thread that finalized the recording.</summary>
     internal Thread? FinishThread { get; private set; }
 
-    /// <summary>Gets the number of times the encoder was released.</summary>
-    internal int Disposals { get; private set; }
+    /// <summary>Gets a value indicating whether the finalization ran on a thread-pool thread, read on that thread.</summary>
+    internal bool FinishedOnThePool { get; private set; }
+
+    /// <summary>Gets the number of times the encoder was closed.</summary>
+    internal int Closes { get; private set; }
+
+    /// <inheritdoc />
+    public void Start(string path, SKSizeI size)
+    {
+        Events.Add("encoder " + path);
+        StartedSize = size;
+    }
 
     /// <inheritdoc />
     public void ThrowIfFailed()
@@ -89,7 +109,7 @@ internal sealed class FakeVideoEncoder : IVideoEncoder
     }
 
     /// <inheritdoc />
-    public void CaptureAndSubmit(long frameIndex, int fps)
+    public void Capture(long frameIndex)
     {
         if (CaptureFailure is { } failure)
         {
@@ -98,14 +118,14 @@ internal sealed class FakeVideoEncoder : IVideoEncoder
 
         Calls.Add("capture " + frameIndex);
         Captured.Add(frameIndex);
-        Submitted.Add(frameIndex);
-        LastFps = fps;
     }
 
-    /// <inheritdoc />
-    public void SubmitHeld(long frameIndex, int fps)
+    public bool IsCaptured(long frameIndex) => CopyFinished(frameIndex);
+
+    public void Submit(long frameIndex, int fps)
     {
-        Calls.Add("held " + frameIndex);
+        CopyFinished(frameIndex).Should().BeTrue("a capture is handed over only once its GPU copy finished");
+        Calls.Add("submit " + frameIndex);
         Submitted.Add(frameIndex);
         LastFps = fps;
     }
@@ -124,7 +144,9 @@ internal sealed class FakeVideoEncoder : IVideoEncoder
     /// <inheritdoc />
     public bool FinishWriting()
     {
+        Events.Add("encoder finish");
         FinishThread = Thread.CurrentThread;
+        FinishedOnThePool = Thread.CurrentThread.IsThreadPoolThread;
         FinishEntered.Set();
         HoldFinish?.Wait();
         if (FinishFailure is { } failure)
@@ -139,17 +161,23 @@ internal sealed class FakeVideoEncoder : IVideoEncoder
     public void Cancel() => Calls.Add("cancel");
 
     /// <inheritdoc />
+    public void Close()
+    {
+        Closes++;
+        Closed.Set();
+    }
+
+    /// <inheritdoc />
     public void Dispose()
     {
-        Disposals++;
-        Disposed.Set();
+        // The test owns the fake and releases its events with Release.
     }
 
     /// <summary>Disposes the encoder's events at the end of the test.</summary>
     internal void Release()
     {
         FinishEntered.Dispose();
-        Disposed.Dispose();
+        Closed.Dispose();
     }
 
     /// <summary>One block written to the track.</summary>

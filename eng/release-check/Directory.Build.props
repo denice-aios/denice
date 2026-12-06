@@ -1,0 +1,8 @@
+<Project>
+  <!-- Stops the repository's Directory.Build.props from applying (the eng/release-probe and eng/fingerprint pattern):
+       release-check.cs is a CI tool, not product code, so the product's architecture analyzers (single owners for file
+       and console access, the service lookup) and its version stamp and strong-name key do not apply to it. It is built
+       unsigned, against an unsigned Denice.Updates (eng/release-check/check.sh passes DeniceSigned=false and
+       DenicePublicSigned=false), so the InternalsVisibleTo in Denice.Updates.csproj needs no key. The tool keeps its own
+       gate in its #:property lines (warnings are errors, the latest .NET analyzers). -->
+</Project>

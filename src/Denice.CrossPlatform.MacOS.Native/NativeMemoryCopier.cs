@@ -6,18 +6,17 @@ namespace Denice.CrossPlatform.MacOS.Native;
 
 /// <summary>
 /// The owned <see cref="INativeMemory"/> adapter: the single owner of libSystem's <c>memmove</c> in the native owner table.
-/// Its <c>LibraryImport</c> declaration is its own private member. It is <c>internal</c> with a <c>private</c> constructor
-/// and handed out only as its interface.
+/// Its <c>LibraryImport</c> declaration is its own private member. It is <c>internal</c>, made only in its assembly's <c>Registration.Register</c> and handed out only as its interface.
 /// </summary>
 internal sealed partial class NativeMemoryCopier : INativeMemory
 {
-    // Private constructor (Wall 1): only this class constructs it.
-    private NativeMemoryCopier()
+    /// <summary>
+    /// Initializes a new instance of the <see cref="NativeMemoryCopier"/> class. Made only in the assembly's Register
+    /// method.
+    /// </summary>
+    internal NativeMemoryCopier()
     {
     }
-
-    /// <summary>Gets the native memory owner, as its interface.</summary>
-    internal static INativeMemory Shared { get; } = new NativeMemoryCopier();
 
     /// <inheritdoc />
     public void CopyRows(nint destination, int destinationStride, nint source, int sourceStride, int rowBytes, int rows)

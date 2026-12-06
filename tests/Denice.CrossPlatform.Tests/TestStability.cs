@@ -20,8 +20,14 @@ internal static class TestStability
     internal const string CauseTrait = "UnstableCause";
 
     /// <summary>
-    /// The test executable's argument that writes each <see cref="Unstable"/> test's full name and cause, tab-separated, one
-    /// per line. eng/run-linux-desktop-smoke.sh passes it.
+    /// The trait holding the text a failed test's own output carries when its <see cref="CauseTrait"/> is what failed it. The
+    /// step summary names the cause only for a failure whose output contains it, so any other failure is read on its own.
+    /// </summary>
+    internal const string SignatureTrait = "UnstableSignature";
+
+    /// <summary>
+    /// The test executable's argument that writes each <see cref="Unstable"/> test's full name, cause and signature,
+    /// tab-separated, one per line. eng/run-linux-desktop-smoke.sh passes it.
     /// </summary>
     internal const string UnstableTestsListing = "unstable-tests";
 }

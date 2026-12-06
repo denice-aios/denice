@@ -1,7 +1,10 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System.Text;
+using Denice.Abstractions.Contracts;
+using Denice.Composition;
 using Denice.CrossPlatform.Windows;
+using Denice.TestHelpers;
 using FluentAssertions;
 using Xunit;
 
@@ -9,10 +12,18 @@ namespace Denice.CrossPlatform.Tests;
 
 /// <summary>
 /// Reading the Windows machine model from a raw SMBIOS table: the System Information structure's product name, found past
-/// other structures, and the tables that have none.
+/// other structures, and the tables that have none; and the platform's own read of the machine's real table.
 /// </summary>
 public sealed class SmbiosTableTests
 {
+    // Not hardware: every Windows machine, a hosted runner's virtual machine included, publishes its SMBIOS table.
+    [Fact]
+    public void ThePlatformReportsTheMachineModelFromTheFirmwareTable()
+    {
+        using TestLayer t = TestLookup.Begin(Unfaked.Production);
+        ServiceLookup.Get<IPlatformSystem>().GetMachineModel().Should().NotBeNullOrWhiteSpace();
+    }
+
     [Fact]
     public void TheProductNameIsTheSystemInformationStringItNames()
     {

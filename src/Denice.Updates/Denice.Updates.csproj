@@ -11,10 +11,15 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="Denice.Tests" />
+    <!-- The release job's check that `denice update` on a release's own channel picks it (eng/release-check): it calls
+         ReleaseCandidate.Highest itself instead of a copy of the updater's choice. -->
+    <InternalsVisibleTo Include="Denice.ReleaseCheck" />
   </ItemGroup>
 
   <ItemGroup>
     <ProjectReference Include="../Denice.Abstractions/Denice.Abstractions.csproj" />
+    <!-- The strict YAML scalar rules settings.yaml shares with the diagnostics script language (one copy). -->
+    <ProjectReference Include="../Denice.Yaml/Denice.Yaml.csproj" />
   </ItemGroup>
 
   <ItemGroup>

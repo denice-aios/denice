@@ -4,14 +4,18 @@
 // .github/actions/build-fingerprint via `dotnet run eng/fingerprint/fingerprint.cs -- <command> ...`.
 //
 // Purpose (Tim, 2026-11-30): "detect if there is nothing but a version change coming out of the .NET build, because
-// that will affect test reruns". It is the base for reusing test results granularly. REPORT ONLY for now: nothing
-// reads its output to skip, reuse or fail anything.
+// that will affect test reruns". manifest and compare are report only; test-outputs is what CI reuses test results
+// by (layer 4 of #83).
 //
 //   manifest <repoRoot> <out.json> [key=value ...]
 //       Finds every project (*.csproj) that has build output under its bin/ folder and writes a JSON manifest of every
 //       file in each output folder: a RAW SHA-256 for every file and, for every managed assembly, also a NORMALIZED
 //       SHA-256 plus one hash per normalization of the values it blanked (so a comparison can name what differed).
 //       The key=value pairs (rid, run, ref, commit, version, ...) are recorded as the manifest's context.
+//   test-outputs <manifest.json>
+//       Writes JSON {test project: hash of its build output} for the CI test-result proof keys (layer 4 of #83,
+//       .github/actions/ci-test-reuse): every file under the project's bin/ folder by normalized hash where it has one,
+//       by raw hash otherwise, symbol files (*.pdb) left out.
 //   compare <current.json> [baseline.json]
 //       Writes a Markdown report to stdout: per assembly "identical", "version/signature-only" or "real change", and per
 //       test project whether its own assembly and every Denice assembly it references (transitively) are identical
@@ -37,7 +41,15 @@
 //   strong-name-key          the public key / public key tokens of Denice assemblies and the strong-name-signed flag:
 //                            pull request builds are not strong-name signed and branch pushes are, so without this
 //                            every PR-to-branch comparison would be a "real change"
-// Every other file (and an assembly the walk cannot read, which then carries an error) is compared by raw hash only.
+//   deps-versions            in a *.deps.json, the version of every project library (the Denice projects): its
+//                            Name/Version keys, its version as a dependency, its runtime files' assembly and file versions
+//   deps-package-hashes      in a *.deps.json, each package library's sha512: the hash of the .nupkg archive, not of what
+//                            the build copied out of it (those files are fingerprinted themselves). The patched CefGlue
+//                            package is rebuilt on Windows in every run (eng/cefglue/test-ensure.sh) and its zip carries
+//                            timestamps, so its sha512 changed every run there (CI 46716141871 vs 46712142928, win-x64)
+// A native .exe (the apphost) is normalized too: its PE/COFF fields, its Win32 resources (the version resource blanked)
+// and every other section's content. Every other file (and an assembly the walk cannot read, which then carries an
+// error) is compared by raw hash only.
 
 // Its own gate (eng/fingerprint/Directory.Build.props keeps the product's analyzers and version stamp off this tool):
 // warnings are errors and the latest .NET analyzers run. Never published, so no native AOT, which would also pull the
@@ -55,6 +67,7 @@ using System.Reflection.PortableExecutable;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 
@@ -63,6 +76,7 @@ return args switch
     ["manifest", string root, string output, .. string[] context] => ManifestCommand.Run(root, output, context),
     ["compare", string current] => CompareCommand.Run(current, baselinePath: null),
     ["compare", string current, string baseline] => CompareCommand.Run(current, baseline),
+    ["test-outputs", string manifest] => TestOutputsCommand.Run(manifest),
     _ => Usage(),
 };
 
@@ -70,6 +84,7 @@ static int Usage()
 {
     Console.Error.WriteLine("usage: fingerprint.cs manifest <repoRoot> <out.json> [key=value ...]");
     Console.Error.WriteLine("       fingerprint.cs compare <current.json> [baseline.json]");
+    Console.Error.WriteLine("       fingerprint.cs test-outputs <manifest.json>");
     return 2;
 }
 
@@ -98,11 +113,20 @@ internal sealed record FileFingerprint(
     PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
     DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
 [JsonSerializable(typeof(BuildManifest))]
+[JsonSerializable(typeof(SortedDictionary<string, string>))]
 internal sealed partial class ManifestJson : JsonSerializerContext;
 
 /// <summary>Writes a build's manifest.</summary>
 internal static class ManifestCommand
 {
+    /// <summary>
+    /// The manifest schema. Raise it whenever a hash changes meaning (what the walk keeps or blanks), so a comparison
+    /// with a manifest written by another version of this tool is refused instead of reported as "real change".
+    /// 2: signatures are blanked whether or not they are present. 3: deps.json and apphosts are normalized. 4: package
+    /// hashes in deps.json are blanked.
+    /// </summary>
+    public const int Schema = 4;
+
     public static int Run(string root, string output, string[] context)
     {
         string fullRoot = Path.GetFullPath(root);
@@ -116,7 +140,7 @@ internal static class ManifestCommand
         Parallel.ForEach(paths, path => files[Paths.Relative(fullRoot, path)] = FileHasher.Fingerprint(path, own));
 
         var manifest = new BuildManifest(
-            Schema: 1,
+            Schema,
             ParseContext(context),
             projects,
             new SortedDictionary<string, FileFingerprint>(files, StringComparer.Ordinal));
@@ -124,7 +148,7 @@ internal static class ManifestCommand
         Directory.CreateDirectory(Path.GetDirectoryName(fullOutput)!);
         File.WriteAllText(fullOutput, JsonSerializer.Serialize(manifest, ManifestJson.Default.BuildManifest));
 
-        int assemblies = files.Values.Count(f => f.Normalized is not null);
+        int assemblies = files.Values.Count(f => f.Assembly is not null);
         int errors = files.Values.Count(f => f.Error is not null);
         Console.WriteLine(
             $"wrote {fullOutput}: {projects.Count} project outputs, {files.Count} files, {assemblies} normalized assemblies, {errors} not normalizable");
@@ -228,6 +252,12 @@ internal static class FileHasher
     public static FileFingerprint Fingerprint(string path, IReadOnlySet<string> own)
     {
         string extension = Path.GetExtension(path);
+        if (path.EndsWith(".deps.json", StringComparison.OrdinalIgnoreCase))
+        {
+            byte[] deps = File.ReadAllBytes(path);
+            return DepsNormalizer.Fingerprint(deps, Sha.Of(deps));
+        }
+
         if (!extension.Equals(".dll", StringComparison.OrdinalIgnoreCase)
             && !extension.Equals(".exe", StringComparison.OrdinalIgnoreCase))
         {
@@ -238,7 +268,8 @@ internal static class FileHasher
         string raw = Sha.Of(bytes);
         try
         {
-            return AssemblyNormalizer.Fingerprint(bytes, raw, own);
+            return AssemblyNormalizer.Fingerprint(
+                bytes, raw, own, isExecutable: extension.Equals(".exe", StringComparison.OrdinalIgnoreCase));
         }
         catch (Exception e) when (e is BadImageFormatException or InvalidOperationException
                                      or NotSupportedException or ArgumentOutOfRangeException)
@@ -336,6 +367,8 @@ internal static class Normalization
     public const string Authenticode = "authenticode";
     public const string Win32VersionResource = "win32-version-resource";
     public const string StrongNameKey = "strong-name-key";
+    public const string DepsVersions = "deps-versions";
+    public const string DepsPackageHashes = "deps-package-hashes";
 }
 
 /// <summary>Canonicalizes one managed assembly (PE headers, Win32 resources, then the metadata walk).</summary>
@@ -343,12 +376,14 @@ internal static class AssemblyNormalizer
 {
     private const int ResourceTypeVersion = 16;
 
-    public static FileFingerprint Fingerprint(byte[] bytes, string raw, IReadOnlySet<string> own)
+    public static FileFingerprint Fingerprint(byte[] bytes, string raw, IReadOnlySet<string> own, bool isExecutable)
     {
         using var pe = new PEReader(ImmutableArray.Create(bytes));
         if (!pe.HasMetadata)
         {
-            return new FileFingerprint(raw);
+            // A native .exe beside a managed assembly is its apphost: the SDK's template plus that assembly's Win32
+            // resources (the version). Any other native file compares raw.
+            return isExecutable ? NativeExecutableNormalizer.Fingerprint(pe, bytes, raw) : new FileFingerprint(raw);
         }
 
         MetadataReader md = pe.GetMetadataReader();
@@ -367,6 +402,13 @@ internal static class AssemblyNormalizer
 
     private static void CanonicalizeHeaders(PEReader pe, byte[] bytes, CanonicalHash canon)
     {
+        CanonicalizePeHeaders(pe, bytes, canon);
+        CanonicalizeCliHeader(pe, bytes, canon);
+    }
+
+    /// <summary>The PE/COFF fields every image has (managed or native).</summary>
+    internal static void CanonicalizePeHeaders(PEReader pe, byte[] bytes, CanonicalHash canon)
+    {
         PEHeaders headers = pe.PEHeaders;
         CoffHeader coff = headers.CoffHeader;
         canon.Keep((long)coff.Machine);
@@ -379,28 +421,32 @@ internal static class AssemblyNormalizer
         canon.Keep((long)optional.DllCharacteristics);
         canon.Blank(Normalization.PeChecksum, optional.CheckSum);
 
+        // A signature is blanked whether or not it is present: Blank also writes the normalization's name into the
+        // normalized hash, so blanking only a present one made every signed-vs-unsigned build (a PR or merge-queue build
+        // against a branch push) a "real change".
         // The certificate table's "RVA" is a file offset (PE/COFF spec, "The Attribute Certificate Table").
         DirectoryEntry certificates = optional.CertificateTableDirectory;
-        if (certificates.Size > 0)
-        {
-            canon.Blank(Normalization.Authenticode, bytes.AsSpan(certificates.RelativeVirtualAddress, certificates.Size));
-        }
+        canon.Blank(
+            Normalization.Authenticode,
+            certificates.Size > 0 ? bytes.AsSpan(certificates.RelativeVirtualAddress, certificates.Size) : []);
 
         foreach (DebugDirectoryEntry entry in pe.ReadDebugDirectory())
         {
             canon.Blank(Normalization.DebugDirectory, (long)entry.Type);
             canon.Blank(Normalization.DebugDirectory, bytes.AsSpan(entry.DataPointer, entry.DataSize));
         }
+    }
 
-        CorHeader cor = headers.CorHeader ?? throw new BadImageFormatException("no CLI header");
+    private static void CanonicalizeCliHeader(PEReader pe, byte[] bytes, CanonicalHash canon)
+    {
+        CorHeader cor = pe.PEHeaders.CorHeader ?? throw new BadImageFormatException("no CLI header");
         canon.Keep((long)(cor.Flags & ~CorFlags.StrongNameSigned));
         canon.Blank(Normalization.StrongNameKey, (long)(cor.Flags & CorFlags.StrongNameSigned));
         canon.Keep(cor.EntryPointTokenOrRelativeVirtualAddress);
         DirectoryEntry signature = cor.StrongNameSignatureDirectory;
-        if (signature.Size > 0)
-        {
-            canon.Blank(Normalization.StrongNameSignature, Section(pe, signature.RelativeVirtualAddress, signature.Size).AsSpan());
-        }
+        canon.Blank(
+            Normalization.StrongNameSignature,
+            signature.Size > 0 ? Section(pe, signature.RelativeVirtualAddress, signature.Size).AsSpan() : []);
 
         if (cor.ManagedNativeHeaderDirectory.Size > 0)
         {
@@ -409,7 +455,7 @@ internal static class AssemblyNormalizer
         }
     }
 
-    private static void CanonicalizeWin32Resources(PEReader pe, CanonicalHash canon)
+    internal static void CanonicalizeWin32Resources(PEReader pe, CanonicalHash canon)
     {
         DirectoryEntry resources = pe.PEHeaders.PEHeader!.ResourceTableDirectory;
         if (resources.Size == 0)
@@ -471,6 +517,180 @@ internal static class Le
 
     public static uint U32(ReadOnlySpan<byte> data, int offset) =>
         System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(data[offset..]);
+}
+
+/// <summary>
+/// Canonicalizes a native executable (the apphost): the PE/COFF fields, the Win32 resources with the version resource
+/// blanked, and every other section's content by name. Section placement is left out: a version resource that grows
+/// moves the sections after .rsrc without changing what they hold.
+/// </summary>
+internal static class NativeExecutableNormalizer
+{
+    private const string ResourceSection = ".rsrc";
+
+    public static FileFingerprint Fingerprint(PEReader pe, byte[] bytes, string raw)
+    {
+        using var canon = new CanonicalHash();
+        AssemblyNormalizer.CanonicalizePeHeaders(pe, bytes, canon);
+        AssemblyNormalizer.CanonicalizeWin32Resources(pe, canon);
+        foreach (SectionHeader section in pe.PEHeaders.SectionHeaders)
+        {
+            if (string.Equals(section.Name, ResourceSection, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            canon.Keep(section.Name);
+            canon.Keep(bytes.AsSpan(section.PointerToRawData, section.SizeOfRawData));
+        }
+
+        return new FileFingerprint(raw, canon.Normalized(), Normalizations: canon.Normalizations());
+    }
+}
+
+/// <summary>
+/// Canonicalizes a <c>*.deps.json</c>: every value in document order, with the version of each project library (the
+/// Denice projects, <c>"type": "project"</c>) blanked wherever it appears: in its <c>Name/Version</c> keys, as a
+/// dependency's version, and as the assembly and file versions of its runtime files; and with each library's
+/// <c>sha512</c> (the package archive's hash) blanked.
+/// </summary>
+internal static class DepsNormalizer
+{
+    private const string PackageHash = "sha512";
+    private static readonly string[] ProjectFileVersions = ["assemblyVersion", "fileVersion"];
+
+    public static FileFingerprint Fingerprint(byte[] bytes, string raw)
+    {
+        JsonNode root = JsonNode.Parse(bytes) ?? throw new InvalidDataException("a deps.json holds no document");
+        var projects = new Dictionary<string, string>(StringComparer.Ordinal);
+        if (root["libraries"] is JsonObject libraries)
+        {
+            foreach ((string key, JsonNode? library) in libraries)
+            {
+                int slash = key.LastIndexOf('/');
+                if (slash > 0 && string.Equals(library?["type"]?.GetValue<string>(), "project", StringComparison.Ordinal))
+                {
+                    projects[key[..slash]] = key[(slash + 1)..];
+                }
+            }
+        }
+
+        using var canon = new CanonicalHash();
+        Walk(root, name: null, inProject: false, projects, canon);
+        return new FileFingerprint(raw, canon.Normalized(), Normalizations: canon.Normalizations());
+    }
+
+    private static void Walk(
+        JsonNode? node, string? name, bool inProject, Dictionary<string, string> projects, CanonicalHash canon)
+    {
+        switch (node)
+        {
+            case JsonObject obj:
+                canon.Keep("{");
+                foreach ((string key, JsonNode? child) in obj)
+                {
+                    int slash = key.LastIndexOf('/');
+                    bool project = slash > 0
+                                   && projects.TryGetValue(key[..slash], out string? version)
+                                   && string.Equals(version, key[(slash + 1)..], StringComparison.Ordinal);
+                    if (project)
+                    {
+                        canon.Keep(key[..(slash + 1)]);
+                        canon.Blank(Normalization.DepsVersions, key[(slash + 1)..]);
+                    }
+                    else
+                    {
+                        canon.Keep(key);
+                    }
+
+                    Walk(child, key, inProject || project, projects, canon);
+                }
+
+                canon.Keep("}");
+                break;
+            case JsonArray array:
+                canon.Keep("[");
+                foreach (JsonNode? child in array)
+                {
+                    Walk(child, name: null, inProject, projects, canon);
+                }
+
+                canon.Keep("]");
+                break;
+            case null:
+                canon.Keep("null");
+                break;
+            default:
+                string text = node.ToJsonString();
+                bool dependencyVersion = name is not null
+                                         && projects.TryGetValue(name, out string? expected)
+                                         && node is JsonValue value
+                                         && value.TryGetValue(out string? actual)
+                                         && string.Equals(actual, expected, StringComparison.Ordinal);
+                bool fileVersion = inProject && name is not null && ProjectFileVersions.Contains(name, StringComparer.Ordinal);
+                if (dependencyVersion || fileVersion)
+                {
+                    canon.Blank(Normalization.DepsVersions, text);
+                }
+                else if (string.Equals(name, PackageHash, StringComparison.Ordinal))
+                {
+                    canon.Blank(Normalization.DepsPackageHashes, text);
+                }
+                else
+                {
+                    canon.Keep(text);
+                }
+
+                break;
+        }
+    }
+}
+
+/// <summary>
+/// Writes, per test project, the hash of everything its run loads from its build output (layer 4 of #83): every file
+/// under the project's bin/ folder by its normalized hash where it has one (assemblies, apphosts, deps.json) and by its
+/// raw hash otherwise. Symbol files (*.pdb) are left out: they follow their assembly, and carry the source line numbers a
+/// comment-only change moves. The CI proof key of a test project's results is built on this
+/// (.github/actions/ci-test-reuse).
+/// </summary>
+internal static class TestOutputsCommand
+{
+    private const string Bin = "/bin/";
+
+    public static int Run(string manifestPath)
+    {
+        BuildManifest manifest = CompareCommand.Load(manifestPath);
+        var outputs = new SortedDictionary<string, string>(StringComparer.Ordinal);
+        foreach (ProjectOutput project in manifest.Projects.Where(p => p.Test))
+        {
+            int bin = project.Directory.IndexOf(Bin, StringComparison.Ordinal);
+            if (bin < 0)
+            {
+                throw new InvalidDataException($"{project.Directory}: not under a bin/ folder");
+            }
+
+            string prefix = project.Directory[..(bin + Bin.Length)];
+            var hash = new StringBuilder();
+            foreach ((string path, FileFingerprint file) in manifest.Files
+                         .Where(f => f.Key.StartsWith(prefix, StringComparison.Ordinal)
+                                     && !f.Key.EndsWith(".pdb", StringComparison.OrdinalIgnoreCase))
+                         .OrderBy(f => f.Key, StringComparer.Ordinal))
+            {
+                hash.Append(path[prefix.Length..]).Append('\0').Append(file.Normalized ?? file.Raw).Append('\n');
+            }
+
+            string value = Sha.Of(Encoding.UTF8.GetBytes(hash.ToString()));
+            if (outputs.TryGetValue(project.Project, out string? other) && !string.Equals(other, value, StringComparison.Ordinal))
+            {
+                throw new InvalidDataException($"{project.Project}: two different bin/ folders");
+            }
+
+            outputs[project.Project] = value;
+        }
+
+        Console.WriteLine(JsonSerializer.Serialize(outputs, ManifestJson.Default.SortedDictionaryStringString));
+        return 0;
+    }
 }
 
 /// <summary>
@@ -1033,11 +1253,19 @@ internal static class CompareCommand
     {
         BuildManifest current = Load(currentPath);
         BuildManifest? baseline = baselinePath is null ? null : Load(baselinePath);
+        if (baseline is not null && baseline.Schema != current.Schema)
+        {
+            Console.Write(Report.Render(current, baseline: null));
+            Console.WriteLine(
+                $"(the comparison manifest has schema {baseline.Schema} and this one {current.Schema}: their hashes do not compare)");
+            return 0;
+        }
+
         Console.Write(Report.Render(current, baseline));
         return 0;
     }
 
-    private static BuildManifest Load(string path) =>
+    internal static BuildManifest Load(string path) =>
         JsonSerializer.Deserialize(File.ReadAllText(path), ManifestJson.Default.BuildManifest)
         ?? throw new InvalidDataException($"{path} holds no manifest");
 }

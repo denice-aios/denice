@@ -1,6 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System.Globalization;
+using Denice.Composition;
 using Denice.CrossPlatform.Linux.Hardware.Recording;
 using Denice.Desktop.Recording;
 
@@ -15,24 +16,25 @@ internal sealed class GstAudioInput : IAudioTrackInput
     /// <summary>The appsrc queue depth the track keeps below.</summary>
     internal const ulong MaximumQueuedBuffers = 32;
 
-    private readonly IGstMedia _media;
     private readonly nint _source;
 
-    private GstAudioInput(IGstMedia media, nint source)
+    /// <summary>Initializes a new instance of the <see cref="GstAudioInput"/> class; made only by the
+    /// <see cref="AudioInputMaker"/> registered in <see cref="Registration.Register"/>.</summary>
+    /// <param name="source">The audio appsrc, configured by <see cref="Configure"/>.</param>
+    internal GstAudioInput(nint source)
     {
-        _media = media;
         _source = source;
     }
 
     /// <inheritdoc />
-    public bool IsReady => _media.QueuedBuffers(_source) < MaximumQueuedBuffers;
+    public bool IsReady => ServiceLookup.Get<IGstMedia>().QueuedBuffers(_source) < MaximumQueuedBuffers;
 
     /// <inheritdoc />
     public void Write(float[] interleaved, int frames, long samplePosition)
     {
         ArgumentNullException.ThrowIfNull(interleaved);
         nuint bytes = checked((nuint)frames * AudioTrack.Channels * sizeof(float));
-        int flow = _media.PushSamples(_source, interleaved, bytes, RecordingAudioBranch.Nanoseconds(samplePosition), RecordingAudioBranch.Duration(samplePosition, frames));
+        int flow = ServiceLookup.Get<IGstMedia>().PushSamples(_source, interleaved, bytes, RecordingAudioBranch.Nanoseconds(samplePosition), RecordingAudioBranch.Duration(samplePosition, frames));
         if (flow != 0)
         {
             throw new RecordingException(string.Create(CultureInfo.InvariantCulture, $"GStreamer could not queue recorded audio; flow status {flow}."));
@@ -42,27 +44,24 @@ internal sealed class GstAudioInput : IAudioTrackInput
     /// <inheritdoc />
     public void End()
     {
-        int flow = _media.EndStream(_source);
+        int flow = ServiceLookup.Get<IGstMedia>().EndStream(_source);
         if (flow != 0)
         {
             throw new RecordingException(string.Create(CultureInfo.InvariantCulture, $"GStreamer could not end the recorded audio stream; flow status {flow}."));
         }
     }
 
-    /// <summary>Configures the audio branch's appsrc and creates the input on it.</summary>
-    /// <param name="media">The packaged media runtime.</param>
+    /// <summary>Configures the audio branch's appsrc for the track's caps.</summary>
     /// <param name="source">The audio appsrc.</param>
-    /// <returns>The input.</returns>
-    internal static GstAudioInput Create(IGstMedia media, nint source)
+    /// <returns>The configured appsrc.</returns>
+    internal static nint Configure(nint source)
     {
-        ArgumentNullException.ThrowIfNull(media);
-
         // The track bounds the queue itself (IsReady), so the appsrc holds whatever it is given.
-        if (!media.ConfigureLiveSource(source, RecordingAudioBranch.Caps, 0))
+        if (!ServiceLookup.Get<IGstMedia>().ConfigureLiveSource(source, RecordingAudioBranch.Caps, 0))
         {
             throw new InvalidOperationException("GStreamer could not parse the recording audio caps.");
         }
 
-        return new GstAudioInput(media, source);
+        return source;
     }
 }

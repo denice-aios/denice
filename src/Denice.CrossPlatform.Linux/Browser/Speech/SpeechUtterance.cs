@@ -1,18 +1,19 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using Denice.Composition;
 using Denice.Desktop;
 using Denice.Desktop.Audio;
 
 namespace Denice.CrossPlatform.Linux.Browser;
 
 /// <summary>
-/// One utterance of page speech: the engine's sink, which converts its samples to the mixer rate and queues them as
+/// One utterance of page speech: the engine's output, which it converts its samples to the mixer rate and queues them as
 /// <see cref="BlockFrames"/>-frame speech blocks, and the utterance's events, each released once the mix has reached it.
 /// Positions are mixer frames counted from <see cref="Base"/>, the speech queue's position when the utterance began; the
 /// speech queue counts a frame done once it is mixed or discarded, so an event is due once the done count passes it. Every
 /// member runs under the bridge's lock, which the sink takes itself because the engine may call it from any thread.
 /// </summary>
-internal sealed class SpeechUtterance : ISpeechEngineSink
+internal sealed class SpeechUtterance
 {
     /// <summary>The frames of each queued speech block: a hold takes effect at the next block boundary, so within 10 ms.</summary>
     internal const int BlockFrames = 480;
@@ -20,7 +21,6 @@ internal sealed class SpeechUtterance : ISpeechEngineSink
     private const float ShortScale = 32768f;
 
     private readonly Lock _gate;
-    private readonly MixerCore _mixer;
     private readonly List<Marker> _markers = [];
     private readonly Queue<SpeechEvent> _outbox = new();
     private LinearResampler? _resampler;
@@ -43,14 +43,12 @@ internal sealed class SpeechUtterance : ISpeechEngineSink
     /// <param name="id">The extension's utterance number.</param>
     /// <param name="text">The utterance text.</param>
     /// <param name="gate">The bridge's lock.</param>
-    /// <param name="mixer">The mixer whose speech queue plays the utterance.</param>
-    internal SpeechUtterance(int id, string text, Lock gate, MixerCore mixer)
+    internal SpeechUtterance(int id, string text, Lock gate)
     {
         Id = id;
         Text = text;
         _gate = gate;
-        _mixer = mixer;
-        Base = mixer.SpeechFramesQueued;
+        Base = ServiceLookup.Get<MixerCore>().SpeechFramesQueued;
     }
 
     /// <summary>Gets the extension's utterance number.</summary>
@@ -100,8 +98,10 @@ internal sealed class SpeechUtterance : ISpeechEngineSink
 
     private bool Accepting => !Stopped && Error is null && !_ended;
 
-    /// <inheritdoc />
-    public void OnSamples(ReadOnlySpan<short> mono, int sampleRate)
+    /// <summary>Receives the next mono samples of the utterance.</summary>
+    /// <param name="mono">The 16-bit mono samples.</param>
+    /// <param name="sampleRate">Their rate, the same for the whole utterance.</param>
+    internal void OnSamples(ReadOnlySpan<short> mono, int sampleRate)
     {
         lock (_gate)
         {
@@ -132,8 +132,11 @@ internal sealed class SpeechUtterance : ISpeechEngineSink
         }
     }
 
-    /// <inheritdoc />
-    public void OnWord(long sampleOffset, int charIndex, int charLength)
+    /// <summary>Receives one word's position.</summary>
+    /// <param name="sampleOffset">The utterance's sample, counted from its first at the engine's rate, where the word starts.</param>
+    /// <param name="charIndex">The word's first UTF-16 index in the utterance text.</param>
+    /// <param name="charLength">The word's length in UTF-16 units.</param>
+    internal void OnWord(long sampleOffset, int charIndex, int charLength)
     {
         lock (_gate)
         {
@@ -144,8 +147,8 @@ internal sealed class SpeechUtterance : ISpeechEngineSink
         }
     }
 
-    /// <inheritdoc />
-    public void OnEnd()
+    /// <summary>Receives the end of the utterance: every sample has been delivered.</summary>
+    internal void OnEnd()
     {
         lock (_gate)
         {
@@ -156,8 +159,9 @@ internal sealed class SpeechUtterance : ISpeechEngineSink
         }
     }
 
-    /// <inheritdoc />
-    public void OnError(string message)
+    /// <summary>Receives a failure; no further output arrives for the utterance.</summary>
+    /// <param name="message">What failed.</param>
+    internal void OnError(string message)
     {
         lock (_gate)
         {
@@ -184,7 +188,7 @@ internal sealed class SpeechUtterance : ISpeechEngineSink
             return;
         }
 
-        long done = _mixer.SpeechFramesDone - Base;
+        long done = ServiceLookup.Get<MixerCore>().SpeechFramesDone - Base;
         bool silent = _ended && _queued == 0;
         if (!_started && (done > 0 || silent))
         {
@@ -229,7 +233,7 @@ internal sealed class SpeechUtterance : ISpeechEngineSink
         _pauseSent = false;
         _settleDone = -1;
         _holdRequested = now;
-        _mixer.HoldSpeech(true);
+        ServiceLookup.Get<MixerCore>().HoldSpeech(true);
     }
 
     /// <summary>
@@ -252,7 +256,7 @@ internal sealed class SpeechUtterance : ISpeechEngineSink
         }
 
         _held = false;
-        _mixer.HoldSpeech(false);
+        ServiceLookup.Get<MixerCore>().HoldSpeech(false);
         _outbox.Enqueue(new SpeechEvent("resume", _charIndex, null, null, now));
     }
 
@@ -261,9 +265,9 @@ internal sealed class SpeechUtterance : ISpeechEngineSink
     {
         Stopped = true;
         _outbox.Clear();
-        _mixer.ClearSpeech();
+        ServiceLookup.Get<MixerCore>().ClearSpeech();
         _held = false;
-        _mixer.HoldSpeech(false);
+        ServiceLookup.Get<MixerCore>().HoldSpeech(false);
     }
 
     private long Target(long offset)
@@ -277,7 +281,7 @@ internal sealed class SpeechUtterance : ISpeechEngineSink
     {
         for (int start = 0; start < samples.Length; start += BlockFrames)
         {
-            _mixer.QueueSpeech(samples.AsSpan(start, Math.Min(BlockFrames, samples.Length - start)).ToArray());
+            ServiceLookup.Get<MixerCore>().QueueSpeech(samples.AsSpan(start, Math.Min(BlockFrames, samples.Length - start)).ToArray());
         }
 
         _queued += samples.Length;
@@ -288,7 +292,7 @@ internal sealed class SpeechUtterance : ISpeechEngineSink
         // The hold has taken effect once the done count stays put while the mixer renders two more cycles: the cycle in
         // progress when the count was first seen may still have been mixing, the one after it mixed no speech. The pause
         // carries the time the count was first seen, from when on every mixed cycle is silent.
-        long cycles = _mixer.Cycles;
+        long cycles = ServiceLookup.Get<MixerCore>().Cycles;
         if (done != _settleDone)
         {
             _settleDone = done;
@@ -307,9 +311,9 @@ internal sealed class SpeechUtterance : ISpeechEngineSink
     private void Fail(string message)
     {
         Error = message;
-        _mixer.ClearSpeech();
-        _mixer.HoldSpeech(false);
-        _ = _mixer.Failures.Record(CallbackSites.SpeechHook, new RedirectionException("Linux page speech failed: " + message));
+        ServiceLookup.Get<MixerCore>().ClearSpeech();
+        ServiceLookup.Get<MixerCore>().HoldSpeech(false);
+        _ = ServiceLookup.Get<MixerCore>().Failures.Record(CallbackSites.SpeechHook, new RedirectionException("Linux page speech failed: " + message));
     }
 
     /// <summary>One word's position from the engine.</summary>

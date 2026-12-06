@@ -42,21 +42,9 @@ fi
 VERSION="$DENICE_VERSION"
 VERSION_ARGS="-p:DeniceDay=$DENICE_DAY -p:DeniceTime=$DENICE_TIME -p:DeniceCombined=$DENICE_COMBINED -p:DeniceHash=$DENICE_HASH -p:DeniceChannel=${DENICE_CHANNEL:-} -p:DeniceTag=$DENICE_TAG -p:DeniceVersion=$DENICE_VERSION"
 
-# Linux Rust programs link against glibc 2.17 through cargo-zigbuild (Tim, pkg-2a7c75112d13: "build-with-cargo-zigbuild"),
-# so they run on every Linux Denice Runtime's .NET runs on (eng/check-glibc.sh enforces it). BUILD/RUSTC pick the cargo
-# subcommands; GLIBC is the target suffix cargo-zigbuild reads.
-# `cargo zigbuild` builds; the rustc form is the cargo-zigbuild program itself (`cargo-zigbuild rustc`).
-BUILD="build"; RUSTC_CMD="$CARGO rustc"; GLIBC=""
-case "$RID" in linux-*) BUILD="zigbuild"; RUSTC_CMD="cargo-zigbuild rustc"; GLIBC=".2.17" ;; esac
-case "$RID" in
-  osx-arm64)   TARGET=aarch64-apple-darwin;      EXE="" ;;
-  osx-x64)     TARGET=x86_64-apple-darwin;       EXE="" ;;
-  win-x64)     TARGET=x86_64-pc-windows-msvc;    EXE=".exe" ;;
-  win-arm64)   TARGET=aarch64-pc-windows-msvc;   EXE=".exe" ;;
-  linux-x64)   TARGET=x86_64-unknown-linux-gnu;  EXE="" ;;
-  linux-arm64) TARGET=aarch64-unknown-linux-gnu; EXE="" ;;
-  *) echo "build-install-layout: unknown rid '$RID'" >&2; exit 2 ;;
-esac
+# shellcheck source=eng/rust-target.sh
+source "$REPO_ROOT/eng/rust-target.sh"
+rust_target "$RID" || exit 2
 
 mkdir -p "$OUT"
 OUT="$(cd "$OUT" && pwd)"   # absolute: the Rust step runs in rust/ and rustc writes beside the output path

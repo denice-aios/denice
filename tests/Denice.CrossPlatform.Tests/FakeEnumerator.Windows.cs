@@ -1,7 +1,9 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System.Runtime.InteropServices.Marshalling;
+using Denice.Composition;
 using Denice.CrossPlatform.Windows.Browser;
+using Denice.CrossPlatform.Windows.Native;
 
 namespace Denice.CrossPlatform.Tests;
 
@@ -45,16 +47,16 @@ internal sealed partial class FakeEnumerator : IMMDeviceEnumerator
             return ComNative.NotFound;
         }
 
-        endpoint = ComNative.Com.Expose(create(flow), typeof(IMMDevice).GUID);
+        endpoint = ServiceLookup.Get<IComRuntime>().Expose(create(flow), typeof(IMMDevice).GUID);
         return ComNative.Ok;
     }
 
     /// <inheritdoc />
     public int GetDevice(nint id, out nint device)
     {
-        if (_devices.TryGetValue(ComNative.Com.ReadString(id), out FakeEndpoint? found))
+        if (_devices.TryGetValue(ServiceLookup.Get<IComRuntime>().ReadString(id), out FakeEndpoint? found))
         {
-            device = ComNative.Com.Expose(found, typeof(IMMDevice).GUID);
+            device = ServiceLookup.Get<IComRuntime>().Expose(found, typeof(IMMDevice).GUID);
             return ComNative.Ok;
         }
 

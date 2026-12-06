@@ -1,6 +1,8 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using Denice.Composition;
 using Denice.CrossPlatform.MacOS.Native;
+using Denice.TestHelpers;
 using Xunit;
 
 namespace Denice.CrossPlatform.Tests;
@@ -11,21 +13,21 @@ namespace Denice.CrossPlatform.Tests;
 /// </summary>
 public sealed class MacNativeOwnersTests
 {
-    private static readonly IObjectiveCRuntime Runtime = ObjectiveCRuntime.Shared;
-
     [Fact]
     public void TheRuntimeLogsALineWithFormatCharactersAsGiven()
     {
-        nint pool = Runtime.Call(Runtime.Class("NSAutoreleasePool"), "new");
+        using TestLayer layer = TestLookup.Begin(Unfaked.Production);
+        IObjectiveCRuntime runtime = ServiceLookup.Get<IObjectiveCRuntime>();
+        nint pool = runtime.Call(runtime.Class("NSAutoreleasePool"), "new");
         try
         {
-            Runtime.Log("DENICE native owner test: 100% of %@ is written as given");
+            runtime.Log("DENICE native owner test: 100% of %@ is written as given");
         }
         finally
         {
-            Runtime.Release(pool);
+            runtime.Release(pool);
         }
 
-        Assert.Throws<ArgumentNullException>(() => Runtime.Log(null!));
+        Assert.Throws<ArgumentNullException>(() => runtime.Log(null!));
     }
 }

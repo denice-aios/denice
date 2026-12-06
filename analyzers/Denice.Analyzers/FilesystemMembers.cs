@@ -180,6 +180,13 @@ internal static class FilesystemMembers
         "SetCurrentDirectory");
 
     /// <summary>
+    /// Gets the four OS-uniform filesystem owner interfaces as one set: the owners <see cref="OwningInterfaceFor"/> resolves a
+    /// filesystem member to. DN0025 reads it so each of them has one owner class per compilation.
+    /// </summary>
+    internal static ImmutableArray<(string Namespace, string Name)> OwnerInterfaces =>
+        FileReaderOwner.AddRange(DirectoryEnumeratorOwner).AddRange(FileWriterOwner).AddRange(DirectoryWriterOwner);
+
+    /// <summary>
     /// Gets a value indicating whether <paramref name="member"/> is one of the OS-divergent STATIC symlink or
     /// Unix-mode members on <c>File</c>/<c>Directory</c> that DN0101 owns.
     /// </summary>

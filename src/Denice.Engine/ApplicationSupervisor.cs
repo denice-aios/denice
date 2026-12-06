@@ -2,6 +2,7 @@
 
 using System.Globalization;
 using Denice.Abstractions.Contracts;
+using Denice.Composition;
 
 namespace Denice.Engine;
 
@@ -12,7 +13,9 @@ namespace Denice.Engine;
 /// longer than one second, cannot connect, or does not answer "ready"); any probe that answers ready resets the count.
 /// Each missed probe is reported to the note callback with its count.
 /// Every start attempt and transition publishes a new <see cref="ApplicationPageState"/> revision. The supervisor owns the
-/// session's attached WebSocket endpoints, which every attempt serves.
+/// session's attached WebSocket endpoints, which every attempt serves. Its attempts come from the registered
+/// <see cref="IApplicationHost"/>, and its limits, probes and back-off run on the lookup's clock; it is made by the
+/// registered <see cref="ApplicationSessionMaker"/>.
 /// </summary>
 public sealed class ApplicationSupervisor : IApplicationSession, IDisposable
 {
@@ -26,8 +29,6 @@ public sealed class ApplicationSupervisor : IApplicationSession, IDisposable
     private static readonly TimeSpan ProbeInterval = TimeSpan.FromSeconds(1);
     private static readonly TimeSpan ProbeTimeout = TimeSpan.FromSeconds(1);
     private static readonly TimeSpan TeardownLimit = TimeSpan.FromSeconds(10);
-    private readonly IApplicationHost _host;
-    private readonly TimeProvider _clock;
     private readonly Action<Uri>? _ready;
     private readonly Action<string>? _note;
     private readonly CancellationTokenSource _stop = new();
@@ -38,15 +39,14 @@ public sealed class ApplicationSupervisor : IApplicationSession, IDisposable
     private int _phase;
     private bool _disposed;
 
-    /// <summary>Initializes a new instance of the <see cref="ApplicationSupervisor"/> class.</summary>
-    /// <param name="host">Starts server attempts.</param>
-    /// <param name="clock">The clock for limits, probes and back-off.</param>
+    /// <summary>
+    /// Initializes a new instance of the <see cref="ApplicationSupervisor"/> class that has not started. Made only in the
+    /// assembly's Register method, by the <see cref="ApplicationSessionMaker"/> it registers.
+    /// </summary>
     /// <param name="ready">Called with each newly ready address, on a worker thread.</param>
     /// <param name="note">Called with each missed health probe's explanation, on a worker thread.</param>
-    private ApplicationSupervisor(IApplicationHost host, TimeProvider clock, Action<Uri>? ready, Action<string>? note)
+    internal ApplicationSupervisor(Action<Uri>? ready, Action<string>? note)
     {
-        _host = host ?? throw new ArgumentNullException(nameof(host));
-        _clock = clock ?? throw new ArgumentNullException(nameof(clock));
         _ready = ready;
         _note = note;
     }
@@ -59,20 +59,6 @@ public sealed class ApplicationSupervisor : IApplicationSession, IDisposable
 
     /// <inheritdoc />
     public Task Stopped => _stopped.Task;
-
-    /// <summary>Creates a supervisor of the real application server.</summary>
-    /// <param name="clock">The clock for limits, probes and back-off.</param>
-    /// <param name="ready">Called with each newly ready address, on a worker thread.</param>
-    /// <returns>A supervisor that has not started.</returns>
-    public static IApplicationSession Create(TimeProvider clock, Action<Uri>? ready) => Create(clock, ready, null);
-
-    /// <summary>Creates a supervisor of the real application server that reports each missed health probe.</summary>
-    /// <param name="clock">The clock for limits, probes and back-off.</param>
-    /// <param name="ready">Called with each newly ready address, on a worker thread.</param>
-    /// <param name="note">Called with each missed health probe's explanation, on a worker thread.</param>
-    /// <returns>A supervisor that has not started.</returns>
-    public static IApplicationSession Create(TimeProvider clock, Action<Uri>? ready, Action<string>? note) =>
-        Create(new ApplicationServer.Host(clock), clock, ready, note);
 
     /// <inheritdoc />
     public void Start()
@@ -118,7 +104,7 @@ public sealed class ApplicationSupervisor : IApplicationSession, IDisposable
     }
 
     /// <inheritdoc />
-    public IDisposable Attach(IApplicationEndpoint endpoint) => _endpoints.Attach(endpoint);
+    public IDisposable Attach(ApplicationEndpoint endpoint) => _endpoints.Attach(endpoint);
 
     /// <summary>Stops the session if needed, and releases the stop signal once the supervisor has finished.</summary>
     public void Dispose()
@@ -134,22 +120,6 @@ public sealed class ApplicationSupervisor : IApplicationSession, IDisposable
         }
     }
 
-    /// <summary>Creates a supervisor of the given server host.</summary>
-    /// <param name="host">Starts server attempts.</param>
-    /// <param name="clock">The clock for limits, probes and back-off.</param>
-    /// <param name="ready">Called with each newly ready address, on a worker thread.</param>
-    /// <returns>A supervisor that has not started.</returns>
-    internal static IApplicationSession Create(IApplicationHost host, TimeProvider clock, Action<Uri>? ready) => Create(host, clock, ready, null);
-
-    /// <summary>Creates a supervisor of the given server host that reports each missed health probe.</summary>
-    /// <param name="host">Starts server attempts.</param>
-    /// <param name="clock">The clock for limits, probes and back-off.</param>
-    /// <param name="ready">Called with each newly ready address, on a worker thread.</param>
-    /// <param name="note">Called with each missed health probe's explanation, on a worker thread.</param>
-    /// <returns>A supervisor that has not started.</returns>
-    internal static IApplicationSession Create(IApplicationHost host, TimeProvider clock, Action<Uri>? ready, Action<string>? note) =>
-        new ApplicationSupervisor(host, clock, ready, note);
-
     private async Task SuperviseAsync(CancellationToken stop)
     {
         int failures = 0;
@@ -159,7 +129,7 @@ public sealed class ApplicationSupervisor : IApplicationSession, IDisposable
             await RunAttemptAsync(() => failures = 0, stop).ConfigureAwait(false);
             try
             {
-                await Task.Delay(Backoff[Math.Min(failures, Backoff.Length - 1)], _clock, stop).ConfigureAwait(false);
+                await Task.Delay(Backoff[Math.Min(failures, Backoff.Length - 1)], ServiceLookup.Get<TimeProvider>(), stop).ConfigureAwait(false);
             }
             catch (OperationCanceledException)
             {
@@ -177,10 +147,10 @@ public sealed class ApplicationSupervisor : IApplicationSession, IDisposable
         string error;
         try
         {
-            using (var limit = new CancellationTokenSource(AttemptLimit, _clock))
+            using (var limit = new CancellationTokenSource(AttemptLimit, ServiceLookup.Get<TimeProvider>()))
             using (var attempt = CancellationTokenSource.CreateLinkedTokenSource(stop, limit.Token))
             {
-                server = await _host.StartAsync(_endpoints, attempt.Token).ConfigureAwait(false);
+                server = await ServiceLookup.Get<IApplicationHost>().StartAsync(_endpoints, attempt.Token).ConfigureAwait(false);
             }
 
             error = await ServeAsync(server, becameReady, stop).ConfigureAwait(false);
@@ -230,7 +200,7 @@ public sealed class ApplicationSupervisor : IApplicationSession, IDisposable
         int missed = 0;
         while (true)
         {
-            await Task.Delay(ProbeInterval, _clock, stop).ConfigureAwait(false);
+            await Task.Delay(ProbeInterval, ServiceLookup.Get<TimeProvider>(), stop).ConfigureAwait(false);
 
             // A stopped server, including one that stopped while it was probed, is a definite failure, not a stall.
             bool answered = !server.Stopping.IsCancellationRequested && await server.ProbeAsync(ProbeTimeout, stop).ConfigureAwait(false);
@@ -260,7 +230,7 @@ public sealed class ApplicationSupervisor : IApplicationSession, IDisposable
     {
         // A server that cannot finish teardown must not be followed by an overlapping second server: the session ends.
         Task disposed = server.DisposeAsync().AsTask();
-        if (await Task.WhenAny(disposed, Task.Delay(TeardownLimit, _clock, CancellationToken.None)).ConfigureAwait(false) != disposed)
+        if (await Task.WhenAny(disposed, Task.Delay(TeardownLimit, ServiceLookup.Get<TimeProvider>(), CancellationToken.None)).ConfigureAwait(false) != disposed)
         {
             const string Message = "The DENICE server did not stop within ten seconds.";
             Publish(null, Message, stop);

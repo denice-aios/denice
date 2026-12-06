@@ -5,6 +5,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using Denice.Abstractions.Contracts;
+using Denice.Composition;
 using Denice.TestHelpers;
 using Denice.Updates;
 using FluentAssertions;
@@ -25,38 +26,20 @@ public sealed class SettingsHistoryTests : IDisposable
 
     private static readonly DateTimeOffset Start = new(2026, 11, 16, 9, 30, 0, TimeSpan.Zero);
 
-    private readonly ISystemServices real;
-    private readonly string home;
     private readonly FakeTimeProvider clock = new(Start);
     private readonly RecordingConsole console = new();
-    private readonly SettingsFile settings;
-
-    /// <summary>
-    /// Initializes a new instance of the <see cref="SettingsHistoryTests"/> class over a fresh temporary home, which is
-    /// also the <c>LOCALAPPDATA</c> folder so the same test runs on Windows.
-    /// </summary>
-    public SettingsHistoryTests()
-    {
-        real = SystemServicesBuilder.Real().Build();
-        home = real.FileSystem.GetDirectoryWriter().CreateTempSubdirectory("denice-settings-history-");
-        ISystemServices services = SystemServicesBuilder.Real()
-            .With(FakeEnvironment.Create(
-                home: home,
-                variables: new Dictionary<string, string>(StringComparer.Ordinal) { ["LOCALAPPDATA"] = home }))
-            .With(clock)
-            .With(console.Console)
-            .Build();
-        settings = new SettingsFile(services);
-    }
+    private string? home;
+    private SettingsFile settings = null!;
 
     private string HistoryFolder => Path.Combine(Path.GetDirectoryName(settings.FilePath)!, "settings-history");
 
     [Fact]
     public void WithNoFile_NothingIsSaved_AndOnlyVersion0IsListed()
     {
+        using TestLayer t = Begin();
         settings.List();
 
-        real.FileSystem.GetDirectoryReader().DirectoryExists(HistoryFolder).Should().BeFalse();
+        ServiceLookup.Get<IDirectoryEnumerator>().DirectoryExists(HistoryFolder).Should().BeFalse();
         settings.History().Should().ContainSingle()
             .Which.Should().BeEquivalentTo(new { Number = 0, Saved = (DateTimeOffset?)null, SavedDescription = "the original", SettingsDescription = "every default" });
     }
@@ -64,6 +47,7 @@ public sealed class SettingsHistoryTests : IDisposable
     [Fact]
     public void ASuccessfulLoad_SavesTheFilesExactTextWithItsTime()
     {
+        using TestLayer t = Begin();
         settings.Set("updates.enabled", "false");
         clock.Advance(TimeSpan.FromMinutes(5));
 
@@ -71,7 +55,7 @@ public sealed class SettingsHistoryTests : IDisposable
 
         List<string> copies = Copies();
         copies.Should().ContainSingle().Which.Should().EndWith("000001-20261116T093500Z.yaml");
-        real.FileSystem.GetFileReader().ReadAllText(copies[0]).Should().Be(Read());
+        ServiceLookup.Get<IFileReader>().ReadAllText(copies[0]).Should().Be(Read());
         settings.History()[0].Should().BeEquivalentTo(new
         {
             Number = 1,
@@ -85,11 +69,12 @@ public sealed class SettingsHistoryTests : IDisposable
     [Fact]
     public void AnUnchangedFile_IsNotSavedAgain()
     {
+        using TestLayer t = Begin();
         settings.Set("updates.enabled", "false");
 
         settings.List();
         settings.ReadUpdateSettings();
-        UpdateSettings.Read(SystemServicesFor());
+        UpdateSettings.Read();
         settings.List();
 
         Copies().Should().ContainSingle();
@@ -98,6 +83,7 @@ public sealed class SettingsHistoryTests : IDisposable
     [Fact]
     public void TheHistory_KeepsTheNewest20_DroppingTheOldest()
     {
+        using TestLayer t = Begin();
         for (int hours = 1; hours <= 25; hours++)
         {
             settings.Set("updates.checkIntervalHours", hours.ToString(System.Globalization.CultureInfo.InvariantCulture));
@@ -116,6 +102,7 @@ public sealed class SettingsHistoryTests : IDisposable
     [Fact]
     public void ABrokenFile_IsRestoredToTheNewestSavedCopy_KeptAsBroken_AndReported()
     {
+        using TestLayer t = Begin();
         settings.Set("updates.enabled", "false");
         settings.List();
         string good = Read();
@@ -125,7 +112,7 @@ public sealed class SettingsHistoryTests : IDisposable
 
         read.Enabled.Should().BeFalse();
         Read().Should().Be(good);
-        real.FileSystem.GetFileReader().ReadAllText(settings.BrokenFilePath).Should().Be(Broken);
+        ServiceLookup.Get<IFileReader>().ReadAllText(settings.BrokenFilePath).Should().Be(Broken);
         settings.BrokenFilePath.Should().Be(settings.FilePath + ".broken");
         console.Error.TrimEnd().Should().Be(
             $"The settings file was broken: {settings.FilePath}, line 2: flow style ('[...]', '{{...}}') is not supported. "
@@ -137,18 +124,20 @@ public sealed class SettingsHistoryTests : IDisposable
     [Fact]
     public void ABrokenFile_WithNoSavedCopy_IsRestoredToVersion0()
     {
+        using TestLayer t = Begin();
         Write(Broken);
 
         settings.List().Should().OnlyContain(state => state.Value == state.DefaultValue);
 
         Read().Split('\n', StringSplitOptions.RemoveEmptyEntries).Should().OnlyContain(line => line.StartsWith('#'));
-        real.FileSystem.GetFileReader().ReadAllText(settings.BrokenFilePath).Should().Be(Broken);
+        ServiceLookup.Get<IFileReader>().ReadAllText(settings.BrokenFilePath).Should().Be(Broken);
         console.Error.Should().Contain("Denice restored settings version 0 (the original; every default);");
     }
 
     [Fact]
     public void ABrokenFile_IsReportedOnce()
     {
+        using TestLayer t = Begin();
         Write(Broken);
 
         settings.List();
@@ -160,6 +149,7 @@ public sealed class SettingsHistoryTests : IDisposable
     [Fact]
     public void ALaterBreakage_ReplacesTheKeptBrokenFile()
     {
+        using TestLayer t = Begin();
         Write(Broken);
         settings.List();
         const string Later = "updates.enabled: maybe\n";
@@ -167,12 +157,13 @@ public sealed class SettingsHistoryTests : IDisposable
 
         settings.List();
 
-        real.FileSystem.GetFileReader().ReadAllText(settings.BrokenFilePath).Should().Be(Later);
+        ServiceLookup.Get<IFileReader>().ReadAllText(settings.BrokenFilePath).Should().Be(Later);
     }
 
     [Fact]
     public void SetAndReset_WorkAfterABreakage()
     {
+        using TestLayer t = Begin();
         settings.Set("updates.channel", "stable");
         settings.List();
         Write(Broken);
@@ -188,11 +179,12 @@ public sealed class SettingsHistoryTests : IDisposable
     [Fact]
     public void Restore_OfASavedVersion_MakesItTheCurrentFile_AndSavesTheOneItReplaced()
     {
+        using TestLayer t = Begin();
         settings.Set("updates.channel", "stable");
         clock.Advance(TimeSpan.FromMinutes(1));
         settings.Set("updates.channel", "pre-release");
         clock.Advance(TimeSpan.FromMinutes(1));
-        string stable = real.FileSystem.GetFileReader().ReadAllText(Copies()[^1]);
+        string stable = ServiceLookup.Get<IFileReader>().ReadAllText(Copies()[^1]);
 
         SettingsVersion restored = settings.Restore(2);
 
@@ -205,6 +197,7 @@ public sealed class SettingsHistoryTests : IDisposable
     [Fact]
     public void Restore_OfVersion0_ReturnsEverySettingToItsDefault()
     {
+        using TestLayer t = Begin();
         settings.Set("updates.enabled", "false");
 
         SettingsVersion restored = settings.Restore(0);
@@ -219,6 +212,7 @@ public sealed class SettingsHistoryTests : IDisposable
     [InlineData(-1)]
     public void Restore_OfAVersionThatDoesNotExist_IsRefusedAndWritesNothing(int number)
     {
+        using TestLayer t = Begin();
         settings.Set("updates.enabled", "false");
         string before = Read();
 
@@ -232,37 +226,50 @@ public sealed class SettingsHistoryTests : IDisposable
     [Fact]
     public void ASavedCopyThatNoLongerReads_IsNotOffered()
     {
+        using TestLayer t = Begin();
         settings.Set("updates.enabled", "false");
         settings.List();
-        real.FileSystem.GetFileWriter().WriteAllText(Copies()[0], Broken);
-        real.FileSystem.GetFileWriter().DeleteFile(settings.FilePath);
+        ServiceLookup.Get<IFileWriter>().WriteAllText(Copies()[0], Broken);
+        ServiceLookup.Get<IFileWriter>().DeleteFile(settings.FilePath);
 
         settings.History().Should().ContainSingle().Which.Number.Should().Be(0);
     }
 
-    public void Dispose() => real.FileSystem.GetDirectoryWriter().DeleteDirectory(home, recursive: true);
+    public void Dispose()
+    {
+        if (home is not null)
+        {
+            ServiceLookup.Process.Production<IDirectoryWriter>().DeleteDirectory(home, recursive: true);
+        }
+    }
 
-    // A second container over the same temporary home, as the update check builds its own SettingsFile.
-    private ISystemServices SystemServicesFor() =>
-        SystemServicesBuilder.Real()
-            .With(FakeEnvironment.Create(
+    // The test's layer: the real services, with the fake clock, the recorded console, and an environment whose home is a
+    // fresh temporary folder, which is also the LOCALAPPDATA folder so the same test runs on Windows.
+    private TestLayer Begin()
+    {
+        TestLayer t = TestLookup.Begin(Unfaked.Production);
+        home = ServiceLookup.Get<IDirectoryWriter>().CreateTempSubdirectory("denice-settings-history-");
+        t.Use<IEnvironment>(FakeEnvironment.Create(
                 home: home,
                 variables: new Dictionary<string, string>(StringComparer.Ordinal) { ["LOCALAPPDATA"] = home }))
-            .With(clock)
-            .Build();
+            .Use<TimeProvider>(clock)
+            .Use(console.Console);
+        settings = new SettingsFile();
+        return t;
+    }
 
     // The saved copies' paths, oldest first.
     private List<string> Copies() =>
-        real.FileSystem.GetDirectoryReader().EnumerateChildren(HistoryFolder)
+        ServiceLookup.Get<IDirectoryEnumerator>().EnumerateChildren(HistoryFolder)
             .Select(child => child.FullPath)
             .Order(StringComparer.Ordinal)
             .ToList();
 
-    private string Read() => real.FileSystem.GetFileReader().ReadAllText(settings.FilePath);
+    private string Read() => ServiceLookup.Get<IFileReader>().ReadAllText(settings.FilePath);
 
     private void Write(string text)
     {
-        real.FileSystem.GetDirectoryWriter().CreateDirectory(Path.GetDirectoryName(settings.FilePath)!);
-        real.FileSystem.GetFileWriter().WriteAllText(settings.FilePath, text);
+        ServiceLookup.Get<IDirectoryWriter>().CreateDirectory(Path.GetDirectoryName(settings.FilePath)!);
+        ServiceLookup.Get<IFileWriter>().WriteAllText(settings.FilePath, text);
     }
 }

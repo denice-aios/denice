@@ -4,11 +4,11 @@ namespace Denice.Analyzers;
 
 /// <summary>
 /// Identifies Denice Runtime, the .NET DLL the Rust entry hosts, whose single <c>Program</c> composition method is the
-/// one place <c>SystemServices.Create()</c> may be called (DN0017). The match has two halves that are checked
+/// one place <c>ServiceLookup.Start</c> may be called (DN0017). The match has two halves that are checked
 /// separately: the <c>Program</c> TYPE by its namespace (<see cref="RootNamespace"/>) + name, and the ASSEMBLY by its
 /// real compiled name (<see cref="CompiledName"/>, what <c>Program.ContainingAssembly.Name</c> reports). Requiring both
 /// stops a class merely named <c>Program</c> in another namespace or another assembly from self-granting the right to
-/// reconstruct the container. The single owner of both values, mirroring <see cref="BoundaryAssembly"/> and
+/// start the lookup. The single owner of both values, mirroring <see cref="BoundaryAssembly"/> and
 /// <see cref="TestAssembly"/>.
 /// </summary>
 internal static class RuntimeAssembly

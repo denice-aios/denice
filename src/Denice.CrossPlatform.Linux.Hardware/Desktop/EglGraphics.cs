@@ -9,8 +9,8 @@ namespace Denice.CrossPlatform.Linux.Hardware.Desktop;
 /// <summary>
 /// The owned <see cref="IEglGraphics"/> adapter and the native owner of libEGL and libGLESv2: the single owner of the EGL
 /// display, configuration, context and window surface, the GLES functions (resolved through eglGetProcAddress and called
-/// as managed delegates, so no unsafe code), the EGL DMA-BUF image import entry points, and the Skia GL context. Each member is one thin native step; the decisions belong to the desktop that holds the interface. It is
-/// <c>internal</c> with a <c>private</c> constructor and handed out only as its interface.
+/// as managed delegates, so no unsafe code), the EGL DMA-BUF image import entry points, and the Skia GL context. Each member is one thin native step; the decisions belong to the desktop that gets the interface. It is
+/// made only in this assembly's <see cref="Registration.Register"/> and handed out by the lookup as its interface.
 /// </summary>
 internal sealed partial class EglGraphics : IEglGraphics
 {
@@ -21,9 +21,11 @@ internal sealed partial class EglGraphics : IEglGraphics
     private const int EglNone = 0x3038;
     private const string DisplayExtension = "EGL_KHR_get_all_proc_addresses";
     private const string ClientExtension = "EGL_KHR_client_get_all_proc_addresses";
+    private const uint Framebuffer = 0x8D40;
     private static readonly int[] ConfigAttributes = [0x3024, 8, 0x3023, 8, 0x3022, 8, 0x3021, 8, 0x3033, 4, 0x3040, 0x40, EglNone];
     private static readonly int[] ContextAttributes = [0x3098, 3, EglNone];
     private static readonly int[] SurfaceAttributes = [EglNone];
+    private static readonly int[] PbufferAttributes = [0x3057, 1, 0x3056, 1, EglNone];
     private nint _config;
     private nint _surface;
     private GlesFunctions? _gles;
@@ -33,8 +35,9 @@ internal sealed partial class EglGraphics : IEglGraphics
     private DestroyImageFunction? _destroyImage;
     private ImageTargetFunction? _imageTarget;
 
-    // Private constructor (Wall 1): only this class's own factory constructs it.
-    private EglGraphics()
+    /// <summary>Initializes a new instance of the <see cref="EglGraphics"/> class with no native resources yet; the desktop
+    /// drives each native step. Made only in <see cref="Registration.Register"/>.</summary>
+    internal EglGraphics()
     {
     }
 
@@ -106,7 +109,18 @@ internal sealed partial class EglGraphics : IEglGraphics
             Resolve<GlesFunctions.FinishFunction>("glFinish"),
             Resolve<GlesFunctions.GetIntegerFunction>("glGetIntegerv"),
             Resolve<GlesFunctions.GetStringAtFunction>("glGetStringi"),
-            Resolve<GlesFunctions.TextureStorageFunction>("glTexStorage2D"));
+            Resolve<GlesFunctions.TextureStorageFunction>("glTexStorage2D"),
+            Resolve<GlesFunctions.FlushFunction>("glFlush"),
+            Resolve<GlesFunctions.FenceSyncFunction>("glFenceSync"),
+            Resolve<GlesFunctions.ClientWaitSyncFunction>("glClientWaitSync"),
+            Resolve<GlesFunctions.DeleteSyncFunction>("glDeleteSync"),
+            Resolve<GlesFunctions.GenFramebuffersFunction>("glGenFramebuffers"),
+            Resolve<GlesFunctions.BindFramebufferFunction>("glBindFramebuffer"),
+            Resolve<GlesFunctions.FramebufferTextureFunction>("glFramebufferTexture2D"),
+            Resolve<GlesFunctions.CheckFramebufferStatusFunction>("glCheckFramebufferStatus"),
+            Resolve<GlesFunctions.DeleteFramebuffersFunction>("glDeleteFramebuffers"),
+            Resolve<GlesFunctions.ClearColorFunction>("glClearColor"),
+            Resolve<GlesFunctions.ClearFunction>("glClear"));
     }
 
     /// <inheritdoc />
@@ -119,10 +133,69 @@ internal sealed partial class EglGraphics : IEglGraphics
     public bool ReadVisual(out int visual) => EglGetConfigAttribute(Display, _config, 0x302E, out visual) != 0;
 
     /// <inheritdoc />
+    public bool ReadSurfaceTypes(out int surfaceTypes) => EglGetConfigAttribute(Display, _config, 0x3033, out surfaceTypes) != 0;
+
+    /// <inheritdoc />
     public bool CreateContext()
     {
         NativeContext = EglCreateContext(Display, _config, 0, ContextAttributes);
         return NativeContext != 0;
+    }
+
+    /// <inheritdoc />
+    public EglImportState CreateImportContext() => new(EglCreateContext(Display, _config, NativeContext, ContextAttributes));
+
+    /// <inheritdoc />
+    public bool CreateImportPbuffer(EglImportState import)
+    {
+        ArgumentNullException.ThrowIfNull(import);
+        import.Surface = EglCreatePbufferSurface(Display, _config, PbufferAttributes);
+        return import.Surface != 0;
+    }
+
+    /// <inheritdoc />
+    public bool MakeImportCurrent(EglImportState import)
+    {
+        ArgumentNullException.ThrowIfNull(import);
+        return EglMakeCurrent(Display, import.Surface, import.Surface, import.Context) != 0;
+    }
+
+    /// <inheritdoc />
+    public SkiaCreation CreateImportSkia(EglImportState import)
+    {
+        ArgumentNullException.ThrowIfNull(import);
+        SkiaCreation created = NewSkia(out GRGlInterface gl, out GRContext? skia);
+        import.Gl = gl;
+        import.Skia = skia;
+        return created;
+    }
+
+    /// <inheritdoc />
+    public void ReleaseImportSkia(EglImportState import)
+    {
+        ArgumentNullException.ThrowIfNull(import);
+        import.Skia?.Dispose();
+        import.Gl?.Dispose();
+        import.Skia = null;
+        import.Gl = null;
+    }
+
+    /// <inheritdoc />
+    public bool DestroyImportPbuffer(EglImportState import)
+    {
+        ArgumentNullException.ThrowIfNull(import);
+        bool destroyed = EglDestroySurface(Display, import.Surface) != 0;
+        import.Surface = 0;
+        return destroyed;
+    }
+
+    /// <inheritdoc />
+    public bool DestroyImportContext(EglImportState import)
+    {
+        ArgumentNullException.ThrowIfNull(import);
+        bool destroyed = EglDestroyContext(Display, import.Context) != 0;
+        import.Context = 0;
+        return destroyed;
     }
 
     /// <inheritdoc />
@@ -151,7 +224,10 @@ internal sealed partial class EglGraphics : IEglGraphics
     public bool Terminate() => EglTerminate(Display) != 0;
 
     /// <inheritdoc />
-    public string ReadRenderer() => Marshal.PtrToStringUTF8(Gles.GetString(0x1F01)) ?? string.Empty;
+    public string ReadRenderer() => ReadGlString(0x1F01);
+
+    /// <inheritdoc />
+    public string ReadVersion() => ReadGlString(0x1F02);
 
     /// <inheritdoc />
     public int GlExtensionCount()
@@ -170,22 +246,46 @@ internal sealed partial class EglGraphics : IEglGraphics
     public void Finish() => Gles.Finish();
 
     /// <inheritdoc />
-    public SkiaCreation CreateSkia()
+    public void Flush() => Gles.Flush();
+
+    /// <inheritdoc />
+    public nint FenceSync() => Gles.FenceSync(0x9117, 0);
+
+    /// <inheritdoc />
+    public GlSyncWait ClientWaitSync(nint sync, bool flushFirst, ulong timeoutNanoseconds) =>
+        (GlSyncWait)Gles.ClientWaitSync(sync != 0 ? sync : throw new ArgumentException("A GL sync object is required.", nameof(sync)), flushFirst ? 1u : 0u, timeoutNanoseconds);
+
+    /// <inheritdoc />
+    public void DeleteSync(nint sync) => Gles.DeleteSync(sync);
+
+    /// <inheritdoc />
+    public uint CreateFramebuffer(uint texture)
     {
-        _gl = GRGlInterface.CreateGles(EglGetProcAddress);
-        if (_gl.Handle == 0 || !_gl.Validate())
-        {
-            return SkiaCreation.IncompleteInterface;
-        }
-
-        _skia = GRContext.CreateGl(_gl);
-        if (_skia.Handle == 0)
-        {
-            return SkiaCreation.NoContext;
-        }
-
-        return SkiaCreation.Ready;
+        Gles.GenFramebuffers(1, out uint framebuffer);
+        Gles.BindFramebuffer(Framebuffer, framebuffer);
+        Gles.FramebufferTexture(Framebuffer, 0x8CE0, Texture2D, texture, 0);
+        return framebuffer;
     }
+
+    /// <inheritdoc />
+    public uint FramebufferStatus() => Gles.CheckFramebufferStatus(Framebuffer);
+
+    /// <inheritdoc />
+    public void Clear(SKColor color)
+    {
+        Gles.ClearColor(color.Red / 255f, color.Green / 255f, color.Blue / 255f, color.Alpha / 255f);
+        Gles.Clear(0x4000);
+    }
+
+    /// <inheritdoc />
+    public void DeleteFramebuffer(uint framebuffer)
+    {
+        Gles.BindFramebuffer(Framebuffer, 0);
+        Gles.DeleteFramebuffers(1, in framebuffer);
+    }
+
+    /// <inheritdoc />
+    public SkiaCreation CreateSkia() => NewSkia(out _gl, out _skia);
 
     /// <inheritdoc />
     public void FlushSkia() => Skia.Flush();
@@ -211,7 +311,67 @@ internal sealed partial class EglGraphics : IEglGraphics
         Checked(SKSurface.Create(Skia, false, new SKImageInfo(width, height, SKColorType.Rgba8888, SKAlphaType.Premul)));
 
     /// <inheritdoc />
-    public IGpuTexture CreateTexture(int width, int height) => GpuTexture.Allocate(Gles, Skia, width, height);
+    public GpuTexture CreateTexture(int width, int height)
+    {
+        uint name = Generate();
+        Gles.TextureStorage(Texture2D, 1, Rgba8, width, height);
+        return new GpuTexture(name, width, height);
+    }
+
+    /// <inheritdoc />
+    public bool WrapOwnedTexture(GpuTexture texture) => Wrap(Skia, texture);
+
+    /// <inheritdoc />
+    public bool WrapImportTexture(EglImportState import, GpuTexture texture) => Wrap(ImportSkia(import), texture);
+
+    /// <inheritdoc />
+    public GlSyncWait CopyToTexture(EglImportState import, uint source, GpuTexture target, ulong timeoutNanoseconds)
+    {
+        ArgumentNullException.ThrowIfNull(target);
+        GRContext skia = ImportSkia(import);
+        SKSurface surface = target.Surface ?? throw new InvalidOperationException("The target texture is not wrapped on the import side.");
+
+        // Binding the EGL image to its texture changed GL state outside Skia.
+        skia.ResetContext();
+        using (var backend = new GRBackendTexture(target.Width, target.Height, false, new GRGlTextureInfo(Texture2D, source, Rgba8)))
+        using (SKImage? image = SKImage.FromTexture(skia, backend, GRSurfaceOrigin.TopLeft, SKColorType.Rgba8888, SKAlphaType.Premul))
+        {
+            if (image is null)
+            {
+                return GlSyncWait.WaitFailed;
+            }
+
+            surface.Canvas.Clear(SKColors.Transparent);
+            surface.Canvas.DrawImage(image, 0, 0, new SKSamplingOptions(SKFilterMode.Nearest));
+            surface.Flush();
+        }
+
+        nint fence = FenceSync();
+        if (fence == 0)
+        {
+            return GlSyncWait.WaitFailed;
+        }
+
+        GlSyncWait waited = ClientWaitSync(fence, true, timeoutNanoseconds);
+        Gles.DeleteSync(fence);
+        return waited;
+    }
+
+    /// <inheritdoc />
+    public void DeleteOwnedTexture(GpuTexture texture)
+    {
+        ArgumentNullException.ThrowIfNull(texture);
+        texture.Surface?.Dispose();
+        texture.Backend?.Dispose();
+        texture.Surface = null;
+        texture.Backend = null;
+        if (texture.Name != 0)
+        {
+            uint name = texture.Name;
+            Gles.DeleteTextures(1, in name);
+            texture.Name = 0;
+        }
+    }
 
     /// <inheritdoc />
     public void BindImageImport()
@@ -240,7 +400,7 @@ internal sealed partial class EglGraphics : IEglGraphics
     public uint TextureFromImage(nint image)
     {
         ImageTargetFunction imageTarget = _imageTarget ?? throw ImageImportUnbound();
-        uint texture = GpuTexture.Generate(Gles);
+        uint texture = Generate();
         imageTarget(Texture2D, image);
         return texture;
     }
@@ -257,7 +417,7 @@ internal sealed partial class EglGraphics : IEglGraphics
     }
 
     /// <inheritdoc />
-    public void Dispose()
+    public void ReleaseSkia()
     {
         _skia?.Dispose();
         _gl?.Dispose();
@@ -273,10 +433,6 @@ internal sealed partial class EglGraphics : IEglGraphics
     internal static bool GuaranteesAllProcAddresses(string clientVersion, string clientExtensions, string displayExtensions) =>
         AtLeast15(clientVersion) || HasExtension(clientExtensions, ClientExtension) || HasExtension(displayExtensions, DisplayExtension);
 
-    /// <summary>Creates the adapter with no native resources yet; the owner drives each native step.</summary>
-    /// <returns>The adapter, as its interface.</returns>
-    internal static IEglGraphics Create() => new EglGraphics();
-
     private static bool AtLeast15(string version)
     {
         // "major.minor" followed by vendor text, per EGL section 3.3.
@@ -289,6 +445,40 @@ internal sealed partial class EglGraphics : IEglGraphics
 
     private static bool HasExtension(string extensions, string name) =>
         extensions.Split(' ', StringSplitOptions.RemoveEmptyEntries).Contains(name, StringComparer.Ordinal);
+
+    private static SkiaCreation NewSkia(out GRGlInterface gl, out GRContext? skia)
+    {
+        skia = null;
+        gl = GRGlInterface.CreateGles(EglGetProcAddress);
+        if (gl.Handle == 0 || !gl.Validate())
+        {
+            return SkiaCreation.IncompleteInterface;
+        }
+
+        skia = GRContext.CreateGl(gl);
+        return skia.Handle == 0 ? SkiaCreation.NoContext : SkiaCreation.Ready;
+    }
+
+    private static GRContext ImportSkia(EglImportState import)
+    {
+        ArgumentNullException.ThrowIfNull(import);
+        return import.Skia ?? throw new InvalidOperationException("The import side's Skia GPU context has not been created.");
+    }
+
+    private static bool Wrap(GRContext skia, GpuTexture texture)
+    {
+        ArgumentNullException.ThrowIfNull(texture);
+        texture.Backend = new GRBackendTexture(texture.Width, texture.Height, false, new GRGlTextureInfo(Texture2D, texture.Name, Rgba8));
+        SKSurface surface = SKSurface.Create(skia, texture.Backend, GRSurfaceOrigin.TopLeft, SKColorType.Rgba8888);
+        if (surface.Handle == 0)
+        {
+            surface.Dispose();
+            return false;
+        }
+
+        texture.Surface = surface;
+        return true;
+    }
 
     private static SKSurface? Checked(SKSurface surface)
     {
@@ -313,4 +503,18 @@ internal sealed partial class EglGraphics : IEglGraphics
 
     private static InvalidOperationException ImageImportUnbound() =>
         new("The EGL DMA-BUF image import was used before its entry points were bound.");
+
+    // Generates one texture with linear filtering and edge clamping, bound to GL_TEXTURE_2D; zero when GLES generated none.
+    private uint Generate()
+    {
+        Gles.GenTextures(1, out uint texture);
+        Gles.BindTexture(Texture2D, texture);
+        Gles.TexParameter(Texture2D, 0x2801, 0x2601);
+        Gles.TexParameter(Texture2D, 0x2800, 0x2601);
+        Gles.TexParameter(Texture2D, 0x2802, 0x812F);
+        Gles.TexParameter(Texture2D, 0x2803, 0x812F);
+        return texture;
+    }
+
+    private string ReadGlString(uint name) => Marshal.PtrToStringUTF8(Gles.GetString(name)) ?? string.Empty;
 }

@@ -1,0 +1,36 @@
+name: Install the pinned Rust toolchains and cargo tools
+description: >-
+  Installs what Denice's Rust programs build with, the way a developer does, through eng/devsetup: both pinned toolchains
+  (rust/rust-toolchain.toml with its components and all six targets; the custom rules' nightly) and the cargo tools at
+  their eng/dev-tools.json pins; on Linux also Zig and cargo-zigbuild, which link the Linux programs against glibc 2.17
+  (pkg-2a7c75112d13), Zig checked against its eng/dev-tools.json SHA-256. They are cached and reinstalled only when a pin
+  changes (they took 3-7 minutes per OS every run); what the cache restored is found and skipped. Every job that builds a
+  desktop project needs it first: each desktop build builds the browser helper (eng/build-browser-helper.sh).
+runs:
+  using: composite
+  steps:
+    - name: Cache the pinned Rust toolchains and cargo tools
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          ~/.rustup/toolchains
+          ~/.rustup/update-hashes
+          ~/.cargo/bin
+          ~/.cargo/.crates.toml
+          ~/.cargo/.crates2.json
+        # Per processor too: an arm64 runner's tools cannot run on an x64 one (Exec format error), and both build here.
+        key: rust-tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust/rust-toolchain.toml', 'rust/lints/denice_rules/rust-toolchain*', 'eng/dev-tools.json') }}
+    - name: Install (Windows, eng/devsetup.ps1)
+      if: runner.os == 'Windows'
+      shell: pwsh
+      run: |
+        & "$env:GITHUB_WORKSPACE/eng/devsetup.ps1" install rust
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    - name: Install (macOS, eng/devsetup.sh)
+      if: runner.os == 'macOS'
+      shell: bash
+      run: '"$GITHUB_WORKSPACE/eng/devsetup.sh" install rust'
+    - name: Install with Zig and cargo-zigbuild (Linux, eng/devsetup.sh)
+      if: runner.os == 'Linux'
+      shell: bash
+      run: '"$GITHUB_WORKSPACE/eng/devsetup.sh" install rust zig'

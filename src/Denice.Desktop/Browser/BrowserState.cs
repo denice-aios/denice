@@ -1,17 +1,21 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System.Globalization;
+using Denice.Composition;
+using SkiaSharp;
 
 namespace Denice.Desktop.Browser;
 
 /// <summary>
 /// The browser's state and the rules CEF's callbacks apply to it, apart from the CEF handler shells that only translate
 /// each callback into one call here (<see cref="CefChromiumRuntime"/>): the live browser, the viewport, the current
-/// navigation's readiness and failure, the popup layer, and the first failure a native callback contained for the main
-/// thread.
+/// navigation's readiness and failure, the orb slot and the motion preference the page reports, the popup layer, and the first failure a native
+/// callback contained for the main thread.
 /// </summary>
 internal sealed class BrowserState
 {
+    private const string OrbReport = "denice:orb ";
+    private const string MotionReport = "denice:motion ";
     private int _popupX;
     private int _popupY;
     private int _popupWidth;
@@ -19,10 +23,16 @@ internal sealed class BrowserState
     private bool _popupVisible;
 
     /// <summary>Gets or sets the live browser, or null before CEF created it and after it closed.</summary>
-    internal IBrowserView? Browser { get; set; }
+    internal BrowserHandle? Browser { get; set; }
 
     /// <summary>Gets or sets a value indicating whether close was requested; frames are no longer forwarded after it.</summary>
     internal bool Closing { get; set; }
+
+    /// <summary>
+    /// Gets how many paints CEF has delivered, CPU or GPU, including those that arrive while the browser closes: each is
+    /// the end of a readback Chromium had in flight.
+    /// </summary>
+    internal int Paints { get; private set; }
 
     /// <summary>Gets or sets the viewport width.</summary>
     internal int Width { get; set; }
@@ -38,6 +48,12 @@ internal sealed class BrowserState
 
     /// <summary>Gets or sets the failure of the current main-document navigation.</summary>
     internal string? LoadError { get; set; }
+
+    /// <summary>Gets the orb's slot the main page last reported, in page points; null before its first report.</summary>
+    internal SKRect? OrbSlot { get; private set; }
+
+    /// <summary>Gets whether the main page last reported that its reader prefers reduced motion; null before its first report.</summary>
+    internal bool? ReducedMotion { get; private set; }
 
     /// <summary>Gets or sets the main-document URL most recently requested through Navigate or Start.</summary>
     internal Uri? Requested { get; set; }
@@ -110,19 +126,83 @@ internal sealed class BrowserState
         }
     }
 
+    /// <summary>
+    /// The page's own process ended (it runs outside DENICE, started by CEF from the browser helper): the page is no
+    /// longer loaded, and its end is the current navigation's failure, which the desktop follows as any load failure (the
+    /// startup page shows it, then the application page is loaded again). DENICE itself runs on.
+    /// </summary>
+    /// <param name="status">How the process ended, as CEF names it.</param>
+    /// <param name="exitCode">The process's exit code.</param>
+    /// <param name="errorText">CEF's description of the end.</param>
+    internal void OnPageProcessEnded(string status, int exitCode, string errorText)
+    {
+        Pending = false;
+        Ready = false;
+        LoadError = string.Create(CultureInfo.InvariantCulture, $"The page's process ended: {status}, exit code {exitCode} ({errorText}).");
+    }
+
+    /// <summary>
+    /// Reads one console message of the main page: the screen reports the orb's slot as "denice:orb x y size", in page
+    /// points, and its reader's motion preference as "denice:motion reduce" or "denice:motion full". A report the host acts
+    /// on is consumed; any other message is left to Chromium's log.
+    /// </summary>
+    /// <param name="message">The console message.</param>
+    /// <returns><see langword="true"/> when the message was a valid orb or motion report.</returns>
+    internal bool OnConsoleMessage(string message)
+    {
+        if (message is null)
+        {
+            return false;
+        }
+
+        if (message.StartsWith(MotionReport, StringComparison.Ordinal))
+        {
+            return OnMotionReport(message[MotionReport.Length..]);
+        }
+
+        if (!message.StartsWith(OrbReport, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        string[] parts = message[OrbReport.Length..].Split(' ');
+        if (parts.Length != 3
+            || !double.TryParse(parts[0], NumberStyles.Float, CultureInfo.InvariantCulture, out double x)
+            || !double.TryParse(parts[1], NumberStyles.Float, CultureInfo.InvariantCulture, out double y)
+            || !double.TryParse(parts[2], NumberStyles.Float, CultureInfo.InvariantCulture, out double size)
+            || !double.IsFinite(x) || !double.IsFinite(y) || !double.IsFinite(size) || size < 0)
+        {
+            return false;
+        }
+
+        OrbSlot = SKRect.Create((float)x, (float)y, (float)size, (float)size);
+        return true;
+    }
+
     /// <summary>CEF created a browser: it is the live one.</summary>
     /// <param name="browser">The created browser.</param>
-    internal void OnAfterCreated(IBrowserView browser) => Browser = browser;
+    internal void OnAfterCreated(BrowserHandle browser) => Browser = browser;
 
     /// <summary>CEF is about to close the browser: it is released and the browser is closed.</summary>
     internal void OnBeforeClose()
     {
-        Browser?.Dispose();
+        if (Browser is { } closed)
+        {
+            ServiceLookup.Get<IBrowserView>().Release(closed);
+        }
+
         Browser = null;
     }
 
+    /// <summary>CEF delivered a paint, CPU or GPU: one readback Chromium had in flight has finished.</summary>
+    internal void OnPaint() => Paints++;
+
     /// <summary>CEF painted CPU pixels, which DENICE never accepts.</summary>
-    internal void OnCpuPaint() => Failure = "CEF produced CPU pixels instead of the required GPU buffer.";
+    internal void OnCpuPaint()
+    {
+        OnPaint();
+        Failure = "CEF produced CPU pixels instead of the required GPU buffer.";
+    }
 
     /// <summary>Shows or hides the popup layer at its last size.</summary>
     /// <param name="sink">The frame sink.</param>
@@ -175,4 +255,19 @@ internal sealed class BrowserState
     }
 
     private static string WithoutFragment(string url) => url.IndexOf('#', StringComparison.Ordinal) is var hash and >= 0 ? url[..hash] : url;
+
+    private bool OnMotionReport(string preference)
+    {
+        switch (preference)
+        {
+            case "reduce":
+                ReducedMotion = true;
+                return true;
+            case "full":
+                ReducedMotion = false;
+                return true;
+            default:
+                return false;
+        }
+    }
 }

@@ -6,8 +6,7 @@ namespace Denice.CrossPlatform.MacOS.Native;
 
 /// <summary>
 /// The owned <see cref="ICoreMedia"/> adapter: the single owner of the <c>CoreMedia</c> framework in the native owner
-/// table. Its <c>LibraryImport</c> declarations are its own private members. It is <c>internal</c> with a
-/// <c>private</c> constructor and handed out only as its interface.
+/// table. Its <c>LibraryImport</c> declarations are its own private members. It is <c>internal</c>, made only in its assembly's <c>Registration.Register</c> and handed out only as its interface.
 /// </summary>
 internal sealed partial class CoreMedia : ICoreMedia
 {
@@ -16,13 +15,13 @@ internal sealed partial class CoreMedia : ICoreMedia
     // kCMBlockBufferAssureMemoryNowFlag: the block's memory is allocated when it is created.
     private const uint AssureMemoryNow = 1;
 
-    // Private constructor (Wall 1): only this class constructs it.
-    private CoreMedia()
+    /// <summary>
+    /// Initializes a new instance of the <see cref="CoreMedia"/> class. Made only in the assembly's Register
+    /// method.
+    /// </summary>
+    internal CoreMedia()
     {
     }
-
-    /// <summary>Gets the Core Media owner, as its interface.</summary>
-    internal static ICoreMedia Shared { get; } = new CoreMedia();
 
     /// <inheritdoc />
     public long HostNanoseconds() => Nanoseconds(ClockGetTime(ClockGetHostTimeClock()));

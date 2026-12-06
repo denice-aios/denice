@@ -8,8 +8,8 @@ namespace Denice.Analyzers;
 /// </summary>
 internal static class KnownNamespaces
 {
-    /// <summary>The <c>Denice.Abstractions.Contracts</c> sub-namespace, where the owned boundary interfaces and
-    /// the <c>ISystemServices</c> container are defined.</summary>
+    /// <summary>The <c>Denice.Abstractions.Contracts</c> sub-namespace, where the owned boundary interfaces are
+    /// defined.</summary>
     internal const string DeniceAbstractionsContracts = "Denice.Abstractions.Contracts";
 
     /// <summary>The <c>System</c> namespace.</summary>
@@ -33,9 +33,18 @@ internal static class KnownNamespaces
     /// <summary>The <c>System.Runtime.InteropServices</c> namespace.</summary>
     internal const string SystemRuntimeInteropServices = "System.Runtime.InteropServices";
 
+    /// <summary>The source-generated COM namespace, whose <c>[GeneratedComInterface]</c> marks a COM interface.</summary>
+    internal const string SystemRuntimeInteropServicesMarshalling = "System.Runtime.InteropServices.Marshalling";
+
+    /// <summary>The lookup's namespace: <c>ServiceLookup</c>, <c>Registrar</c>, <c>Resolver</c>.</summary>
+    internal const string DeniceComposition = "Denice.Composition";
+
     /// <summary>The <c>System.Runtime.CompilerServices</c> namespace, home of <c>CallerFilePathAttribute</c> — the
     /// compile-time source-path capture the DN0039 rule bans.</summary>
     internal const string SystemRuntimeCompilerServices = "System.Runtime.CompilerServices";
+
+    /// <summary>The generic collections namespace, whose classes are mutable collections.</summary>
+    internal const string SystemCollectionsGeneric = "System.Collections.Generic";
 
     /// <summary>The <c>System.Collections.Concurrent</c> namespace, home of <c>BlockingCollection&lt;T&gt;</c> — whose
     /// timed <c>TryTake</c>/<c>TryAdd</c> DN0042 matches against.</summary>

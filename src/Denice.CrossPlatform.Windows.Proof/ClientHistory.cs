@@ -3,19 +3,19 @@
 using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Text;
-using Denice.CrossPlatform.Windows.Browser;
+using Denice.Composition;
 using Denice.Desktop.Audio;
 
 namespace Denice.CrossPlatform.Windows.Proof;
 
 /// <summary>
 /// One redirected client's accounting and the last answers it gave Chromium's IAudioClock.GetPosition (the final-tail clock
-/// question), written to the proof log at Stop and Reset. No behaviour depends on them.
+/// question), written to the proof log at Stop and Reset. No behaviour depends on them. The proof's probe
+/// (<see cref="WindowsRedirectionProof"/>) keeps one per client queue.
 /// </summary>
 /// <param name="device">The endpoint id the client was activated on.</param>
 /// <param name="ring">The client's queue.</param>
-/// <param name="clock">The injected clock.</param>
-internal sealed class ClientHistory(string device, RedirectedRing ring, TimeProvider clock) : IRedirectedClientObserver
+internal sealed class ClientHistory(string device, RedirectedRing ring)
 {
     private const int PositionHistory = 64;
     private readonly PositionAnswer[] _positions = new PositionAnswer[PositionHistory];
@@ -23,10 +23,10 @@ internal sealed class ClientHistory(string device, RedirectedRing ring, TimeProv
     private long _released;
     private long _releasedSounding;
 
-    /// <inheritdoc />
-    public void Stopped()
+    /// <summary>Chromium stopped the client: writes its accounting and GetPosition history to the proof log.</summary>
+    internal void Stopped()
     {
-        AudioTrace.Note($"IAudioClient.Stop on {device} at {HostMilliseconds():F1} ms: {Accounting()}, underruns {ring.Underruns}");
+        AudioTrace.Note($"IAudioClient.Stop on {device} at {HostNow():F1} ms: {Accounting()}, underruns {ring.Underruns}");
         long calls = Interlocked.Read(ref _positionCalls);
         long first = Math.Max(0, calls - PositionHistory);
         var lines = new StringBuilder();
@@ -39,12 +39,14 @@ internal sealed class ClientHistory(string device, RedirectedRing ring, TimeProv
         AudioTrace.Note($"IAudioClient.GetPosition history on {device} ({calls} calls, last {calls - first}):{lines}");
     }
 
-    /// <inheritdoc />
-    public void Reset() =>
-        AudioTrace.Note($"IAudioClient.Reset on {device} at {HostMilliseconds():F1} ms: discarded {ring.Pending} queued frames ({ring.PendingSounding} sounding); {Accounting()}");
+    /// <summary>Chromium reset the client: writes what it discarded to the proof log.</summary>
+    internal void Reset() =>
+        AudioTrace.Note($"IAudioClient.Reset on {device} at {HostNow():F1} ms: discarded {ring.Pending} queued frames ({ring.PendingSounding} sounding); {Accounting()}");
 
-    /// <inheritdoc />
-    public void Released(ReadOnlySpan<float> left, ReadOnlySpan<float> right)
+    /// <summary>Counts one buffer Chromium released, and its sounding frames.</summary>
+    /// <param name="left">The left channel.</param>
+    /// <param name="right">The right channel.</param>
+    internal void Released(ReadOnlySpan<float> left, ReadOnlySpan<float> right)
     {
         long sounding = 0;
         for (int frame = 0; frame < left.Length; frame++)
@@ -56,18 +58,25 @@ internal sealed class ClientHistory(string device, RedirectedRing ring, TimeProv
         Interlocked.Add(ref _releasedSounding, sounding);
     }
 
-    /// <inheritdoc />
-    public void Position(long position, long counter)
+    /// <summary>Keeps one IAudioClock::GetPosition answer.</summary>
+    /// <param name="position">The position reported.</param>
+    /// <param name="counter">The QPC counter reported, in 100 ns units.</param>
+    internal void Position(long position, long counter)
     {
         long call = Interlocked.Increment(ref _positionCalls) - 1;
-        _positions[call % PositionHistory] = new PositionAnswer(HostMilliseconds(), position, counter / 10_000.0, ring.Written, ring.Pending);
+        _positions[call % PositionHistory] = new PositionAnswer(HostNow(), position, counter / 10_000.0, ring.Written, ring.Pending);
+    }
+
+    /// <summary>The host clock now, in milliseconds.</summary>
+    private static double HostNow()
+    {
+        TimeProvider clock = ServiceLookup.Get<TimeProvider>();
+        return clock.GetTimestamp() * 1000.0 / clock.TimestampFrequency;
     }
 
     /// <summary>Released, mixed and queued frames of this stream, each with its sounding count.</summary>
     private string Accounting() =>
         $"released {Interlocked.Read(ref _released)} ({Interlocked.Read(ref _releasedSounding)} sounding), mixed {ring.Mixed} ({ring.MixedSounding} sounding), queued {ring.Pending} ({ring.PendingSounding} sounding)";
-
-    private double HostMilliseconds() => clock.GetTimestamp() * 1000.0 / clock.TimestampFrequency;
 
     /// <summary>One GetPosition answer, for the diagnostic history.</summary>
     /// <param name="HostMilliseconds">When Chromium asked, on the host clock.</param>

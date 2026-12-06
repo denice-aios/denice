@@ -4,8 +4,8 @@ namespace Denice.TestHelpers;
 
 /// <summary>
 /// The filesystem operation a per-path <see cref="PathHandler"/> is asked to take control of. A test's
-/// <c>OnFileSystem().Handle(path, ...)</c> lambda receives this so it can branch — throw for one operation, override
-/// another, and pass the rest through — the way <see cref="SystemServicesBuilder"/>'s <c>MarkInaccessible</c>
+/// <c>FileSystemOverlay.Handle(path, ...)</c> lambda receives this so it can branch — throw for one operation, override
+/// another, and pass the rest through — the way <see cref="FileSystemOverlay.MarkInaccessible"/>
 /// convenience throws on <see cref="EnumerateChildren"/> while leaving <see cref="DirectoryExists"/> answering true.
 /// </summary>
 public enum FileSystemOperation

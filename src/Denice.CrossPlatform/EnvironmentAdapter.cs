@@ -9,19 +9,22 @@ using Denice.Abstractions.Contracts;
 namespace Denice.CrossPlatform;
 
 /// <summary>
-/// The owned <see cref="IEnvironment"/> adapter. It is the single class that implements the OS-environment read
-/// seam, so it is the ONE place the raw <c>System.Environment</c> members are allowed (DN0012 exempts exactly this
-/// owner class in <c>Denice.CrossPlatform</c>); every other type reads the environment through
-/// <see cref="IEnvironment"/> pulled off <see cref="ISystemServices"/> or handed to it by constructor. The Windows
-/// desktop consumes it (the approved GPU completion policy ends the process through <see cref="IEnvironment.FailFast"/>),
-/// so the owner lives in <c>Denice.CrossPlatform</c> beside the other platform-consumed adapters and is reached through
-/// <see cref="CrossPlatformAdapters"/> (owners-live-at-lowest-consumer). It is <c>internal</c> with a <c>private</c>
-/// constructor (Wall 1) and handed out only as its interface.
+/// The owned <see cref="IEnvironment"/> adapter. It is the single class that implements the OS-environment read seam,
+/// so it is the ONE place the raw <c>System.Environment</c> members are allowed (DN0012 exempts exactly this owner
+/// class in <c>Denice.CrossPlatform</c>); every other type reads the environment through <see cref="IEnvironment"/> got
+/// from the lookup where it is used. The Windows desktop consumes it (the approved GPU completion policy ends the
+/// process through <see cref="IEnvironment.FailFast"/>), so the owner lives in <c>Denice.CrossPlatform</c> beside the
+/// other platform-consumed adapters and is reached through this assembly's Register method
+/// (owners-live-at-lowest-consumer). It is <c>internal</c>, made only in its assembly's Register method, and handed out
+/// only as its interface.
 /// </summary>
 internal sealed class EnvironmentAdapter : IEnvironment
 {
-    // Private constructor (DN0003, Wall 1): only this class's own factory constructs it.
-    private EnvironmentAdapter()
+    /// <summary>
+    /// Initializes a new instance of the <see cref="EnvironmentAdapter"/> class. Made only in the assembly's Register
+    /// method.
+    /// </summary>
+    internal EnvironmentAdapter()
     {
     }
 
@@ -62,10 +65,4 @@ internal sealed class EnvironmentAdapter : IEnvironment
     /// <inheritdoc />
     [DoesNotReturn]
     public void FailFast(string message) => Environment.FailFast(message);
-
-    /// <summary>
-    /// Creates the environment adapter.
-    /// </summary>
-    /// <returns>The environment adapter, as its interface.</returns>
-    internal static IEnvironment Create() => new EnvironmentAdapter();
 }

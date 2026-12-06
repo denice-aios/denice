@@ -4,6 +4,7 @@ using System;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using Denice.Abstractions.Contracts;
+using Denice.Composition;
 using Denice.CrossPlatform.MacOS.Native;
 
 namespace Denice.CrossPlatform.MacOS.Posix;
@@ -49,22 +50,21 @@ internal sealed partial class MacPosixVariant
     // first. Read from the Security framework's export table, never re-spelled as its string value.
     private const string CertificatesKeySymbol = "kSecCodeInfoCertificates";
 
-    private static readonly ICoreFoundation CoreFoundationOwner = CoreFoundation.Shared;
-
     /// <inheritdoc />
     public CodeSignatureFormat CodeSignatureFormat => CodeSignatureFormat.AppleCodeSignature;
 
     /// <inheritdoc />
     public CodeSignatureCheck CheckCodeSignature(string path, IReadOnlyCollection<string> pinnedSignerSha256)
     {
-        using RetainedObject url = CoreFoundationOwner.CreateFileUrl(path);
+        ICoreFoundation coreFoundation = ServiceLookup.Get<ICoreFoundation>();
+        using RetainedObject url = coreFoundation.CreateFileUrl(path);
         if (url.IsInvalid)
         {
             return CodeSignatureVerdict.Invalid(path, "the path could not be turned into a file URL");
         }
 
         int status = SecStaticCodeCreateWithPath(url, DefaultFlags, out IntPtr created);
-        using RetainedObject staticCode = CoreFoundationOwner.Own(created);
+        using RetainedObject staticCode = coreFoundation.Own(created);
         if (status != Success)
         {
             return CodeSignatureVerdict.Invalid(path, $"it could not be opened as code (OSStatus {status})");
@@ -75,6 +75,7 @@ internal sealed partial class MacPosixVariant
 
     private static CodeSignatureCheck CheckStaticCode(string path, RetainedObject staticCode, IReadOnlyCollection<string> pinned)
     {
+        ICoreFoundation coreFoundation = ServiceLookup.Get<ICoreFoundation>();
         int validity = SecStaticCodeCheckValidity(staticCode, StrictValidityFlags, IntPtr.Zero);
         if (validity == CodeNotSigned)
         {
@@ -87,7 +88,7 @@ internal sealed partial class MacPosixVariant
         }
 
         int copied = SecCodeCopySigningInformation(staticCode, SigningInformationFlags, out IntPtr copiedInformation);
-        using RetainedObject information = CoreFoundationOwner.Own(copiedInformation);
+        using RetainedObject information = coreFoundation.Own(copiedInformation);
         if (copied != Success)
         {
             return CodeSignatureVerdict.Invalid(path, $"its signing information could not be read (OSStatus {copied})");
@@ -103,14 +104,15 @@ internal sealed partial class MacPosixVariant
     // signature carries no certificate).
     private static byte[]? LeafCertificate(RetainedObject information)
     {
-        IntPtr certificates = CoreFoundationOwner.DictionaryValue(information, CertificatesKey());
-        if (certificates == IntPtr.Zero || CoreFoundationOwner.ArrayCount(certificates) == 0)
+        ICoreFoundation coreFoundation = ServiceLookup.Get<ICoreFoundation>();
+        IntPtr certificates = coreFoundation.DictionaryValue(information, CertificatesKey());
+        if (certificates == IntPtr.Zero || coreFoundation.ArrayCount(certificates) == 0)
         {
             return null;
         }
 
-        using RetainedObject data = CoreFoundationOwner.Own(SecCertificateCopyData(CoreFoundationOwner.ArrayValue(certificates, 0)));
-        return CoreFoundationOwner.CopyBytes(data);
+        using RetainedObject data = coreFoundation.Own(SecCertificateCopyData(coreFoundation.ArrayValue(certificates, 0)));
+        return coreFoundation.CopyBytes(data);
     }
 
     // The kSecCodeInfoCertificates CFStringRef, read through the exported symbol (a pointer to the CFStringRef). The

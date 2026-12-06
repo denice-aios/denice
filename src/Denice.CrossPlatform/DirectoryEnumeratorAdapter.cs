@@ -5,6 +5,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using Denice.Abstractions.Contracts;
+using Denice.Composition;
 
 namespace Denice.CrossPlatform;
 
@@ -12,22 +13,23 @@ namespace Denice.CrossPlatform;
 /// The owned <see cref="IDirectoryEnumerator"/> adapter. It is the single class that implements read-only directory
 /// access, so it is the ONE place the raw <c>Directory</c> enumeration members are allowed (DN0011 exempts exactly this
 /// owner class in this assembly). Its <see cref="EnumerateChildren"/> is the SINGLE directory walk: one pass over the
-/// injected <see cref="IFileInfoFactory"/>'s <see cref="IDirectoryInfo.EnumerateFileSystemInfos"/>, reading each
-/// child's kind and reparse flag from the entry that one pass already materialized — never a second walk and never a
-/// per-child re-stat. It owns the fail-closed guarantee — the parameterless
-/// <see cref="DirectoryInfo.EnumerateFileSystemInfos()"/> throws on an inaccessible directory rather than skipping it,
-/// and this enumerator materializes the sequence to a list so that failure lands at the call. No enumerating member
-/// guarantees any ordering (enumeration-no-order-guarantee). It is <c>internal</c> with a <c>private</c> constructor
-/// (Wall 1) and handed out only as its interface.
+/// registered <see cref="DirectoryInfoMaker"/>'s view's <see cref="IDirectoryInfo.EnumerateFileSystemInfos"/>, reading
+/// each child's kind and reparse flag from the entry that one pass already materialized — never a second walk and never
+/// a per-child re-stat. It owns the fail-closed guarantee — the parameterless <see
+/// cref="DirectoryInfo.EnumerateFileSystemInfos()"/> throws on an inaccessible directory rather than skipping it, and
+/// this enumerator materializes the sequence to a list so that failure lands at the call. No enumerating member
+/// guarantees any ordering (enumeration-no-order-guarantee). It is <c>internal</c>, made only in its assembly's
+/// Register method, and handed out only as its interface.
 /// </summary>
 internal sealed class DirectoryEnumeratorAdapter : IDirectoryEnumerator
 {
-    private readonly IFileInfoFactory _factory;
-
-    // Private constructor (DN0003, Wall 1). It receives the wrapper factory directly — one of the two seams that
-    // cannot route back through IFileSystem (which itself holds this enumerator), so the factory is injected here
-    // (fileinfo-factory-breaks-the-cycle) — and uses it for the single directory walk.
-    private DirectoryEnumeratorAdapter(IFileInfoFactory factory) => _factory = factory;
+    /// <summary>
+    /// Initializes a new instance of the <see cref="DirectoryEnumeratorAdapter"/> class. Made only in the assembly's Register
+    /// method.
+    /// </summary>
+    internal DirectoryEnumeratorAdapter()
+    {
+    }
 
     /// <inheritdoc />
     public bool DirectoryExists(string path) => Directory.Exists(path);
@@ -35,7 +37,7 @@ internal sealed class DirectoryEnumeratorAdapter : IDirectoryEnumerator
     /// <inheritdoc />
     public IReadOnlyList<DirectoryChild> EnumerateChildren(string directoryPath)
     {
-        // The ONE directory walk: a single pass over the directory's children through the injected factory. Each
+        // The ONE directory walk: a single pass over the directory's children through the registered directory maker. Each
         // child's kind and reparse flag are read from the entry that pass already materialized (FullName -> FullPath,
         // Attributes.HasFlag(Directory) -> IsDirectory, Attributes.HasFlag(ReparsePoint) -> IsReparsePoint) — no second
         // walk and no per-child re-stat. Materializing into the list here forces the lazy enumeration, so an
@@ -43,7 +45,7 @@ internal sealed class DirectoryEnumeratorAdapter : IDirectoryEnumerator
         // applied (enumeration-no-order-guarantee).
         var children = new List<DirectoryChild>();
 
-        foreach (IFileSystemInfo entry in _factory.GetDirectoryInfo(directoryPath).EnumerateFileSystemInfos())
+        foreach (IFileSystemInfo entry in ServiceLookup.Get<DirectoryInfoMaker>()(directoryPath).EnumerateFileSystemInfos())
         {
             FileAttributes attributes = entry.Attributes;
             children.Add(new DirectoryChild(
@@ -65,11 +67,4 @@ internal sealed class DirectoryEnumeratorAdapter : IDirectoryEnumerator
 
     /// <inheritdoc />
     public DateTimeOffset GetLastWriteTimeUtc(string path) => new(Directory.GetLastWriteTimeUtc(path), TimeSpan.Zero);
-
-    /// <summary>
-    /// Creates the directory enumerator. It builds the dependency-free wrapper factory it walks through, so the seam
-    /// is never passed in as a method argument.
-    /// </summary>
-    /// <returns>The directory enumerator, as its interface.</returns>
-    internal static IDirectoryEnumerator Create() => new DirectoryEnumeratorAdapter(FileInfoFactory.Create());
 }

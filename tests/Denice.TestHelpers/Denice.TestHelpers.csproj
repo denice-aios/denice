@@ -1,14 +1,12 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
-  <!-- The one test-only helpers assembly: SystemServicesBuilder (the single approved way a test builds the
-       ISystemServices container), the shared copy-on-write overlay, and the fakes. It references
-       Denice.Engine so SystemServicesBuilder.Real() can call the internal SystemServices.Create() through
-       the InternalsVisibleTo grant Engine declares; the container moved there, and DN0041 pins this grant to that one
-       invocation, so no other Engine internal is reachable from here. Denice.Abstractions comes transitively. A
-       reference to this assembly from any shipping assembly is a build error (DN0018). It is classified a test
-       project so it inherits the shared test relaxations — EXCEPT the documentation rules, re-enabled for this
-       one project (GenerateDocumentationFile + the local .editorconfig) so its public builder and fake API carry
-       XML docs. -->
+  <!-- The one test-only helpers assembly: the test layer API (Testing.Begin, TestLayer: Use, Shared, Each, Wrap, the
+       file system overlay; Tim, decide-test-api-home "in-testhelpers"), the shared copy-on-write overlay, and the fakes.
+       It references Denice.Runtime so Testing starts production for a test process with the app's own top registration
+       method, Denice.Runtime.Registration.Register, through the InternalsVisibleTo grant Runtime declares. A reference
+       to this assembly from any shipping assembly is a build error (DN0018). It is classified a test project so it
+       inherits the shared test relaxations, EXCEPT the documentation rules, re-enabled for this one project
+       (GenerateDocumentationFile + the local .editorconfig) so its public API carries XML docs. -->
   <PropertyGroup>
     <DeniceIsTestProject>true</DeniceIsTestProject>
     <RootNamespace>Denice.TestHelpers</RootNamespace>
@@ -23,8 +21,15 @@
     <PackageReference Include="Microsoft.Extensions.TimeProvider.Testing" />
   </ItemGroup>
 
+  <!-- Private="false": this library compiles against Denice.Runtime but does not carry Runtime's files into its own
+       output. Runtime is an app (apphost + runtimeconfig.json), and this library is RID-agnostic, so through this
+       reference Runtime builds WITHOUT the RuntimeIdentifier; the test project that references this library gets
+       Runtime again as a transitive reference, built WITH its RuntimeIdentifier (an app is never RID-agnostic). Were
+       both builds copied, a self-contained per-RID publish of a test project would get two apphosts and two
+       runtimeconfig.json files for the same paths (NETSDK1152). The consuming test project's own transitive
+       reference copies the one Runtime that matches its build. -->
   <ItemGroup>
-    <ProjectReference Include="../../src/Denice.Engine/Denice.Engine.csproj" />
+    <ProjectReference Include="../../src/Denice.Runtime/Denice.Runtime.csproj" Private="false" />
   </ItemGroup>
 
 </Project>

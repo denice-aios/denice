@@ -58,6 +58,18 @@ public static class LoaderProtocol
     /// <summary>The start of the versioned entry's file name; <see cref="EntryFileName"/> builds the whole name.</summary>
     public const string EntryPrefix = "denice-v";
 
+    /// <summary>
+    /// The command that starts the browser: for it the entry loads the browser library before .NET starts (the protocol's
+    /// <c>browser.commands</c>).
+    /// </summary>
+    public const string BrowserCommand = "gui";
+
+    /// <summary>
+    /// The browser library's path in a macOS version folder (the protocol's <c>browser.library.osx</c>): the image the
+    /// entry loads before .NET starts.
+    /// </summary>
+    public const string BrowserLibraryMacOS = "CEF/Chromium Embedded Framework.framework/Chromium Embedded Framework";
+
     private const string WindowsRidPrefix = "win-";
     private const string WindowsExecutableSuffix = ".exe";
 

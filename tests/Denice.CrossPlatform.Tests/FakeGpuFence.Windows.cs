@@ -6,11 +6,15 @@ namespace Denice.CrossPlatform.Tests;
 
 /// <summary>
 /// An event query with no GPU: each poll returns the next scripted HRESULT and then keeps returning the last one (zero,
-/// done, when nothing is scripted), after running <see cref="OnPoll"/>, which a test uses to move a fake clock.
+/// done, when nothing is scripted), after running <see cref="OnPoll"/>, which a test uses to move a fake clock. Its GPU
+/// (<see cref="FakeGraphicsAdapters"/>) answers the fence service for its <see cref="State"/>.
 /// </summary>
-internal sealed class FakeGpuFence : IGpuFence
+internal sealed class FakeGpuFence
 {
     private readonly Queue<int> _results = new();
+
+    /// <summary>Gets the state the fence service hands out for this fence.</summary>
+    internal GpuFenceState State { get; } = new(null!, null!);
 
     /// <summary>Gets or sets the action run at each poll, before its result is returned.</summary>
     internal Action? OnPoll { get; set; }
@@ -24,11 +28,12 @@ internal sealed class FakeGpuFence : IGpuFence
     /// <summary>Gets a value indicating whether the fence was released.</summary>
     internal bool IsDisposed { get; private set; }
 
-    /// <inheritdoc />
-    public void Signal() => Signals++;
+    /// <summary>Signals the fence.</summary>
+    internal void Signal() => Signals++;
 
-    /// <inheritdoc />
-    public int Poll()
+    /// <summary>Polls the fence.</summary>
+    /// <returns>The next scripted HRESULT.</returns>
+    internal int Poll()
     {
         Polls++;
         OnPoll?.Invoke();
@@ -40,8 +45,8 @@ internal sealed class FakeGpuFence : IGpuFence
         };
     }
 
-    /// <inheritdoc />
-    public void Dispose() => IsDisposed = true;
+    /// <summary>Releases the fence.</summary>
+    internal void Release() => IsDisposed = true;
 
     /// <summary>Scripts the poll results in order; the last repeats.</summary>
     /// <param name="results">The HRESULTs.</param>
