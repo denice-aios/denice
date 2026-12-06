@@ -21,7 +21,6 @@ jobs:
           [ "$(defaults read com.apple.universalaccess reduceMotion)" = 0 ]
       - uses: ./.github/actions/install-pinned-dotnet
       - uses: ./.github/actions/build-patched-cefglue
-      - uses: ./.github/actions/install-pinned-rust
       - name: Restore the strong-name public key
         env:
           DENICE_STRONGNAME_PUBLICKEY: ${{ secrets.DENICE_STRONGNAME_PUBLICKEY }}
