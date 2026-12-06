@@ -53,7 +53,7 @@ const NOT_A_SUBPROCESS: c_int = -1;
 /// Returns why CEF's process could not run; once it runs, every outcome is its exit code.
 pub fn run(library: &Path, args: &[OsString]) -> Result<i32, SubprocessError> {
     let main_args = MainArgs::new(args)?;
-    let cef = denice_core::platform::load_browser_library(library)
+    let cef = denice_core::platform::load_library(library)
         .map_err(|e| SubprocessError::LoadLibrary(library.to_path_buf(), e.to_string()))?;
     // SAFETY: cef_api_hash has exactly this signature (include/capi/cef_api_hash.h, CEF 156).
     let api_hash: libloading::Symbol<'_, ApiHashFn> = unsafe { cef.get(b"cef_api_hash\0") }
