@@ -31,10 +31,14 @@ jobs:
         env:
           DENICE_STRONGNAME_PUBLICKEY: ${{ secrets.DENICE_STRONGNAME_PUBLICKEY }}
         run: eng/ci-restore-signing-key.sh public
+      # The whole build first, as CI's macOS job does: two test projects building at once race on eng/obj/version.g.props
+      # (run 47705302896, MSB3680).
+      - name: Build
+        run: dotnet build -c Release
       - name: The triggers' unit tests
         run: |
-          dotnet test tests/Denice.Tests/Denice.Tests.csproj -c Release --filter "FullyQualifiedName~ScriptRunnerTests|FullyQualifiedName~ScriptValidatorTests" -l "console;verbosity=normal"
-          dotnet test tests/Denice.CrossPlatform.Tests/Denice.CrossPlatform.Tests.csproj -c Release --filter "FullyQualifiedName~CefPlatformBrowserTests|FullyQualifiedName~GraphicsCrashRequestsTests" -l "console;verbosity=normal"
+          dotnet test tests/Denice.Tests/Denice.Tests.csproj -c Release --no-build --filter "FullyQualifiedName~ScriptRunnerTests|FullyQualifiedName~ScriptValidatorTests" -l "console;verbosity=normal"
+          dotnet test tests/Denice.CrossPlatform.Tests/Denice.CrossPlatform.Tests.csproj -c Release --no-build --filter "FullyQualifiedName~CefPlatformBrowserTests|FullyQualifiedName~GraphicsCrashRequestsTests" -l "console;verbosity=normal"
       - name: Build the osx-arm64 install layout
         run: eng/build-install-layout.sh osx-arm64 layouts/osx-arm64
       - name: Diagnostics runs, each trigger RUNS times
