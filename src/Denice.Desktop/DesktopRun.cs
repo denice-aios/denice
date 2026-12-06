@@ -1,6 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System.Drawing;
+using System.Globalization;
 using Denice.Abstractions.Contracts;
 using Denice.Composition;
 using Denice.CrossPlatform.Failures;
@@ -288,6 +289,11 @@ internal sealed class DesktopRun : IPlatformDesktop, IPlatformBrowserFrameSink, 
         var follower = new ApplicationPageFollower();
         bool firstFrameReported = ReportFirstFrame(frames, startup);
         bool showFinishedReported = false;
+
+        // THROWAWAY (probe/ask-spacing): a rendered tick's ask waits until this long has passed since the last ask.
+        double spacing = double.TryParse(ServiceLookup.Get<IEnvironment>().GetEnvironmentVariable("DENICE_PROBE_ASK_SPACING_MS"), NumberStyles.Float, CultureInfo.InvariantCulture, out double parsed) ? parsed : 0;
+        long lastAsk = 0;
+        bool owed = false;
         while (window.IsOpen && !ServiceLookup.Get<IPlatformBrowser>().IsClosed)
         {
             using (window.BeginIteration())
@@ -324,8 +330,11 @@ internal sealed class DesktopRun : IPlatformDesktop, IPlatformBrowserFrameSink, 
 
                 // One frame clock: each tick the frames thread rendered asks the browser for its next frame. The pump of a
                 // later iteration delivers that frame and the orb slot its page reported in it, both shown on a later tick.
-                if (frameThread.TakeRendered())
+                owed |= frameThread.TakeRendered();
+                if (owed && (lastAsk == 0 || clock.GetElapsedTime(lastAsk).TotalMilliseconds >= spacing))
                 {
+                    owed = false;
+                    lastAsk = clock.GetTimestamp();
                     ServiceLookup.Get<IPlatformBrowser>().BeginFrame();
                     frames.BrowserFrameAsked();
                 }

@@ -375,6 +375,19 @@ internal static class ScreenSlice
             {
                 stage(line);
             }
+
+            // THROWAWAY (probe/ask-spacing): the display scheduler's begin-frame and deadline events, raw, for the probe.
+            if (ServiceLookup.Get<IEnvironment>().GetEnvironmentVariable("DENICE_PROBE_TRACE_FILE") is { Length: > 0 } dump)
+            {
+                string[] names = ["ExternalBeginFrameSource::OnBeginFrame", "DisplayScheduler::BeginFrame", "Using new deadline", "Using existing deadline", "No damage yet", "All active surfaces ready", "More damage expected soon", "Root frame missing", "Swap throttled", "Entire display damaged", "Waiting for next BeginFrame", "DisplayScheduler::OnBeginFrameDeadline", "Display::DrawAndSwap", "Scheduler::BeginImplFrame", "thread_name"];
+                IEnumerable<string> rows = session.Events
+                    .Where(message => string.Equals((string?)message["method"], "Tracing.dataCollected", StringComparison.Ordinal))
+                    .SelectMany(message => message["params"]?["value"]?.AsArray() ?? [])
+                    .OfType<JsonNode>()
+                    .Where(slice => names.Contains((string?)slice["name"], StringComparer.Ordinal))
+                    .Select(slice => slice.ToJsonString());
+                ServiceLookup.Get<IFileWriter>().WriteAllText(dump, string.Join('\n', rows));
+            }
         }
         catch (Exception error) when (error is WebSocketException or OperationCanceledException)
         {

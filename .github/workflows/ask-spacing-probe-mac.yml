@@ -1,0 +1,60 @@
+# THROWAWAY (branch probe/ask-spacing, no pull request, never merged): on PR #202 (no compositor-stages switch, unclamped),
+# why CEF drops begin-frame asks and whether spacing Denice's asks fixes the page frame rate. The arm64 screen fixture
+# N times in each mode, alternating: (g) asks as built, one per rendered tick; (h) a tick's ask waits until
+# DENICE_PROBE_ASK_SPACING_MS has passed since the last ask. The Mac sync check is on to measure; raw viz trace kept.
+name: ask-spacing-probe-mac (throwaway)
+on:
+  push:
+    branches: [probe/ask-spacing]
+permissions:
+  contents: read
+jobs:
+  mac:
+    runs-on: macos-latest
+    timeout-minutes: 240
+    env:
+      RUNS: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Turn off Reduce Motion
+        run: |
+          defaults write com.apple.universalaccess reduceMotion -bool false
+          [ "$(defaults read com.apple.universalaccess reduceMotion)" = 0 ]
+      - uses: ./.github/actions/install-pinned-dotnet
+      - uses: ./.github/actions/build-patched-cefglue
+      - uses: ./.github/actions/install-pinned-rust
+      - name: Restore the strong-name public key
+        env:
+          DENICE_STRONGNAME_PUBLICKEY: ${{ secrets.DENICE_STRONGNAME_PUBLICKEY }}
+        run: eng/ci-restore-signing-key.sh public
+      - name: Build
+        run: dotnet build tests/Denice.CrossPlatform.Tests/Denice.CrossPlatform.Tests.csproj -c Release
+      - name: Screen fixture, unclamped, two ask pacings alternating
+        run: |
+          mkdir -p out
+          for i in $(seq 1 "$RUNS"); do
+            for mode in g h; do
+              code=0
+              DENICE_PROBE_ASK_SPACING_MS=$([ "$mode" = h ] && echo 17.7 || echo 0) DENICE_PROBE_TRACE_FILE="$PWD/out/trace-$mode-$i.jsonl" \
+                eng/macos/run-unclamped.sh dotnet test tests/Denice.CrossPlatform.Tests/Denice.CrossPlatform.Tests.csproj -c Release --no-build \
+                --filter "FullyQualifiedName~DesktopExecutionTests.NativeDesktopCompletesWithRenderedContent&DisplayName~screen" \
+                -l "console;verbosity=detailed" > "out/$mode-$i.txt" 2>&1 || code=$?
+              f=out/$mode-$i.txt
+              frames=$(grep -o 'imported [0-9]* browser frames' "$f" | head -1)
+              why=$(grep -m1 -oE '(TrueException|EqualException|FailException): [^"]{0,100}' "$f" | head -1)
+              gap=$(grep -m1 -oE 'Compositor Scheduler::BeginImplFrame: [0-9]+, typical gap [0-9.]+ ms' "$f")
+              sync=$(grep -oE 'A/V sync: [^"]*' "$f" | head -1 | cut -c1-160)
+              printf '%s\t%s\texit %s\t%s\t%s\t%s\t%s\n' "$mode" "$i" "$code" "${frames:-no frames line}" "${gap:-no gap}" "${why:-}" "${sync:-no sync line}" | tee -a out/summary.tsv
+            done
+          done
+          for mode in g h; do
+            awk -F'\t' -v m="$mode" '$1 == m { n++; if ($3 != "exit 0") f++ } END { printf "mode %s: %d runs, %d failed\n", m, n, f }' out/summary.tsv
+          done | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: ask-spacing-probe-mac
+          retention-days: 30
+          path: out/
