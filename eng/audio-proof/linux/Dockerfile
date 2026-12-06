@@ -6,7 +6,7 @@ FROM ubuntu:24.04
 ARG SERVER=pipewire
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends \
-      curl ca-certificates libicu74 python3 xvfb xauth dbus dbus-x11 \
+      curl ca-certificates libicu74 python3 xvfb xauth dbus dbus-x11 gcc libc6-dev \
       pulseaudio-utils alsa-utils libasound2t64 libasound2-plugins \
       speech-dispatcher speech-dispatcher-espeak-ng \
       libnss3 libnspr4 libatk1.0-0t64 libatk-bridge2.0-0t64 libcups2t64 libdrm2 libxkbcommon0 libxcomposite1 \
@@ -20,4 +20,5 @@ RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends \
  && rm -rf /var/lib/apt/lists/*
 RUN curl -sSL https://dot.net/v1/dotnet-install.sh -o /tmp/dotnet-install.sh \
  && bash /tmp/dotnet-install.sh --version 10.0.400 --install-dir /dotnet >/dev/null
+# gcc links the browser helper's Rust build scripts (the helper itself links through Zig); Rust and Zig come from the host.
 ENV PATH=/dotnet:$PATH DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 DENICE_AUDIO_SERVER=$SERVER

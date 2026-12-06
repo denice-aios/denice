@@ -1,10 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
-using System.IO;
 using System.Linq;
 using System.Text.Json;
-using Denice.Abstractions.Contracts;
-using Denice.Composition;
 using Denice.TestHelpers;
 using Denice.Updates;
 using FluentAssertions;
@@ -73,15 +70,6 @@ public sealed class LoaderProtocolTests
     private static JsonElement Spec()
     {
         using TestLayer t = TestLookup.Begin(Unfaked.Production);
-        IFileReader reader = ServiceLookup.Get<IFileReader>();
-        string? directory = ServiceLookup.Get<IEnvironment>().GetBaseDirectory();
-        while (directory is not null && !reader.Exists(Path.Combine(directory, "eng", "loader-protocol.json")))
-        {
-            directory = Path.GetDirectoryName(directory.TrimEnd('/', '\\'));
-        }
-
-        directory.Should().NotBeNull("the test runs inside the repository");
-        using JsonDocument document = JsonDocument.Parse(reader.ReadAllText(Path.Combine(directory!, "eng", "loader-protocol.json")));
-        return document.RootElement.Clone();
+        return LoaderProtocolSpec.Read();
     }
 }

@@ -179,9 +179,13 @@ internal sealed partial class RecordingPipeline
     }
 
     /// <summary>
-    /// Submits what the audio track's input accepts, then reports whether the encoder takes a frame now. A muxer that
-    /// interleaves the tracks (Linux mp4mux) takes video only as far as the audio reaches, so a caller that waits for the
-    /// encoder must keep the audio moving, as <see cref="RecordFrame"/> does before it submits.
+    /// Hands the encoder every pending capture whose GPU copy has finished and submits what the audio track's input accepts,
+    /// then reports whether the encoder takes a frame now. A pending capture holds one of the encoder's samples until it is
+    /// handed over, and a muxer that interleaves the tracks (Linux mp4mux, Media Foundation's sink writer) takes video only
+    /// as far as the audio reaches, so a caller that waits for the encoder must keep both moving, as
+    /// <see cref="RecordFrame"/> does before it submits: an encoder holding its other samples until it gets input only a
+    /// handed-over capture or more audio would give it is never ready otherwise (the Windows hardware fixture's wait on the
+    /// encoder alone timed out after 30 s in CI runs 47609233930 and 47621457923).
     /// </summary>
     /// <returns><see langword="true"/> when the recording takes frames and the encoder is ready for one.</returns>
     /// <exception cref="RecordingException">The encoder failed.</exception>
@@ -193,8 +197,10 @@ internal sealed partial class RecordingPipeline
         }
 
         RequireThread();
+        IVideoEncoder encoder = ServiceLookup.Get<IVideoEncoder>();
+        _ = HandOver(encoder);
         _audio!.Drain();
-        return IsReady(ServiceLookup.Get<IVideoEncoder>());
+        return IsReady(encoder);
     }
 
     /// <summary>

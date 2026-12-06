@@ -14,7 +14,11 @@ using static Denice.CrossPlatform.Tests.MixerHarness;
 
 namespace Denice.CrossPlatform.Tests;
 
-/// <summary>Validation cases 1 to 7 of the approved per-stream conversion amendment, against the real AudioConverter.</summary>
+/// <summary>
+/// Validation cases 1 to 7 of the approved per-stream conversion amendment, against the real AudioConverter. The class runs
+/// alone, after the parallel tests (<see cref="AllocationMeasurements"/>).
+/// </summary>
+[Collection(AllocationMeasurements.Name)]
 public sealed class StreamRateConverterTests(ITestOutputHelper output)
 {
     private const double SourceRate = 44100;
@@ -199,8 +203,13 @@ public sealed class StreamRateConverterTests(ITestOutputHelper output)
         // 46100513422 saw 2624 bytes; the Intel Mac in run 47467361927 saw 32664, then 0). So the path warms up until one
         // 10000-pull window allocates exactly zero, and every window measured after it must allocate exactly zero too: an
         // allocation per pull, or any allocation once warm, fails.
+        // A window that allocated nothing can still be followed by one that allocates once: in run 47626081283 the pull
+        // path's methods were still being promoted to their final tier (their last promotion, FakeSource.Fill, landed at
+        // the start of measured window 2, where pull 97 allocated 7392 bytes), because the background compiler's queue
+        // was full of the parallel tests' methods. So the warm-up also waits for a zero window in which none of the pull
+        // path's methods was compiled again.
         var warmUp = new List<long>();
-        while (warmUp.Count < WarmUpWindows && (warmUp.Count == 0 || warmUp[^1] != 0))
+        while (warmUp.Count < WarmUpWindows && (warmUp.Count == 0 || warmUp[^1] != 0 || !evidence.Settled))
         {
             warmUp.Add(AllocatedOverPulls(converter, evidence));
         }
@@ -214,7 +223,7 @@ public sealed class StreamRateConverterTests(ITestOutputHelper output)
             output.WriteLine(evidence.Describe());
         }
 
-        Assert.True(warmUp[^1] == 0, $"No 10000-pull window allocated zero within {WarmUpWindows} warm-up windows: {string.Join(", ", warmUp)}.");
+        Assert.True(warmUp[^1] == 0 && evidence.Settled, $"No 10000-pull window allocated zero with the pull path's compilation settled within {WarmUpWindows} warm-up windows: {string.Join(", ", warmUp)}.");
         Assert.All(measured, allocated => Assert.True(allocated == 0, $"A 10000-pull window allocated {allocated} bytes after the warm-up."));
     }
 
@@ -296,15 +305,44 @@ public sealed class StreamRateConverterTests(ITestOutputHelper output)
         // GC (0x1), Loader (0x8), Jit (0x10), Compilation (0x1000000000, tiered compilation) and TypeDiagnostic (0x8000000000).
         private const long RuntimeKeywords = 0x1 | 0x8 | 0x10 | 0x10_0000_0000 | 0x80_0000_0000;
 
+        // Over the runtime's 100 KB allocation-tick threshold: allocating it raises a GC allocation tick event.
+        private const int FenceBytes = 256 * 1024;
+
+        // The types every pull runs through: a compilation of one of their methods during a window means the path has not
+        // settled.
+        private static readonly string[] PullPath =
+        [
+            typeof(StreamRateConverter).FullName!,
+            typeof(RedirectedStream).FullName!,
+            typeof(AudioToolbox).FullName!,
+            typeof(RenderBufferList).FullName!,
+            typeof(MixerHarness).FullName + "+FakeChromiumStreams",
+            typeof(MixerHarness).FullName + "+StreamToolbox",
+            typeof(FakeSource).FullName!,
+        ];
+
+        // How long the end of a window waits for the runtime's events from it, which arrive on the listener's own thread.
+        private static readonly TimeSpan EventDelivery = TimeSpan.FromSeconds(5);
+
         private readonly ConcurrentQueue<EventWrittenEventArgs> _events = new();
         private readonly List<string> _windows = [];
         private readonly long[] _pulls = new long[10000];
         private WindowMarks? _marks;
         private int _window;
+        private int _pullPathCompilations;
+        private int _compilationsAtBegin;
+        private long _latestRuntimeEvent;
+        private long _lastEnd;
 
         private AllocationEvidence()
         {
         }
+
+        /// <summary>
+        /// Gets a value indicating whether the last window's runtime events all arrived and none of them compiled a method
+        /// of the pull path.
+        /// </summary>
+        internal bool Settled { get; private set; }
 
         public override void Dispose()
         {
@@ -321,6 +359,7 @@ public sealed class StreamRateConverterTests(ITestOutputHelper output)
 
         internal long[] BeginWindow()
         {
+            _compilationsAtBegin = Volatile.Read(ref _pullPathCompilations);
             _marks?.Begin(_window);
             Array.Clear(_pulls);
             return _pulls;
@@ -329,8 +368,16 @@ public sealed class StreamRateConverterTests(ITestOutputHelper output)
         internal void EndWindow(long allocated)
         {
             _marks?.End(_window, allocated);
+
+            // The runtime's events arrive in time order on the listener's thread, so once one stamped after the window's end
+            // mark has arrived, all of the window's have. A large array's allocation tick is one, whatever else runs.
+            long ended = Volatile.Read(ref _lastEnd);
+            _ = GC.AllocateUninitializedArray<byte>(FenceBytes);
+            bool delivered = SpinWait.SpinUntil(() => Volatile.Read(ref _latestRuntimeEvent) >= ended, EventDelivery);
+            int compilations = Volatile.Read(ref _pullPathCompilations) - _compilationsAtBegin;
+            Settled = delivered && compilations == 0;
             string[] allocating = [.. _pulls.Select((bytes, pull) => (bytes, pull)).Where(entry => entry.bytes != 0).Select(entry => string.Create(CultureInfo.InvariantCulture, $"pull {entry.pull}: {entry.bytes} bytes"))];
-            _windows.Add(string.Create(CultureInfo.InvariantCulture, $"window {_window}: {allocated} bytes{(allocating.Length == 0 ? string.Empty : "; " + string.Join(", ", allocating))}"));
+            _windows.Add(string.Create(CultureInfo.InvariantCulture, $"window {_window}: {allocated} bytes{(allocating.Length == 0 ? string.Empty : "; " + string.Join(", ", allocating))}; pull path compiled {compilations} times{(delivered ? string.Empty : "; its events did not all arrive")}"));
             _window++;
         }
 
@@ -354,7 +401,35 @@ public sealed class StreamRateConverterTests(ITestOutputHelper output)
             }
         }
 
-        protected override void OnEventWritten(EventWrittenEventArgs eventData) => _events.Enqueue(eventData);
+        protected override void OnEventWritten(EventWrittenEventArgs eventData)
+        {
+            _events.Enqueue(eventData);
+            long stamp = eventData.TimeStamp.ToUniversalTime().Ticks;
+            if (!string.Equals(eventData.EventSource.Name, RuntimeSource, StringComparison.Ordinal))
+            {
+                if (string.Equals(eventData.EventName, nameof(WindowMarks.End), StringComparison.Ordinal))
+                {
+                    Volatile.Write(ref _lastEnd, stamp);
+                }
+
+                return;
+            }
+
+            if (string.Equals(eventData.EventName, "MethodLoadVerbose_V2", StringComparison.Ordinal)
+                && eventData.PayloadNames?.IndexOf("MethodNamespace") is int at and >= 0
+                && eventData.Payload?[at] is string type
+                && Array.Exists(PullPath, path => type.StartsWith(path, StringComparison.Ordinal)))
+            {
+                _ = Interlocked.Increment(ref _pullPathCompilations);
+            }
+
+            long latest;
+            do
+            {
+                latest = Volatile.Read(ref _latestRuntimeEvent);
+            }
+            while (stamp > latest && Interlocked.CompareExchange(ref _latestRuntimeEvent, stamp, latest) != latest);
+        }
 
         private static string Line(EventWrittenEventArgs written)
         {

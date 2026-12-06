@@ -1,5 +1,6 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using Denice.Abstractions.Contracts;
 using Denice.Composition;
 using Xilium.CefGlue;
 
@@ -47,7 +48,12 @@ internal sealed class CefChromiumRuntime : IChromiumRuntime
             BackgroundColor = new CefColor(0, 0, 0, 0),
             ResourcesDirPath = CefRuntimeLocator.GetResourceDirPath(),
         };
-        ServiceLookup.Get<IChromiumHost>().ConfigureSettings(settings);
+        IChromiumHost host = ServiceLookup.Get<IChromiumHost>();
+        host.ConfigureSettings(settings);
+
+        // CEF starts the browser's page processes from the browser helper beside CEF (eng/loader-protocol.json,
+        // browser.helper), never from DENICE's own programs.
+        settings.BrowserSubprocessPath = Path.Combine(ServiceLookup.Get<IEnvironment>().GetBaseDirectory(), host.BrowserHelper);
         CefRuntime.Initialize(new CefMainArgs(["denice"]), settings, _application, nint.Zero);
     }
 
@@ -136,17 +142,29 @@ internal sealed class CefChromiumRuntime : IChromiumRuntime
 
         protected override void OnBeforeCommandLineProcessing(string processType, CefCommandLine commandLine)
         {
-            commandLine.AppendSwitch("single-process");
+            // The minimal multi-process browser (Tim, 2026-12-05: "Okay then I approve the minimal switch."): only the web
+            // page (renderer) processes run outside DENICE, started and managed by CEF from the browser helper
+            // (Initialize). Graphics, sound and network stay inside: the GPU process runs in this process, the audio
+            // service in this process (Chromium's default is out of process on Windows, macOS and Linux), and the network
+            // service in this process. Web page notifications are off, so the macOS Alerts helper is never used
+            // ("THEIR presence is not an authorization of their use"). Anything else moves out of DENICE only to solve a
+            // proven problem, with its own approval.
             commandLine.AppendSwitch("in-process-gpu");
             commandLine.AppendSwitch("disable-gpu-sandbox");
+
+            commandLine.AppendSwitch("enable-features", "NetworkServiceInProcess2");
+            commandLine.AppendSwitch("disable-notifications");
+            List<string> disabled = ["AudioServiceOutOfProcess"];
             if (ServiceLookup.Get<IPageSpeech>().ExtensionDirectory is { } extension)
             {
                 // Page speech: the bundled speech extension is the only speech engine. The disabled feature keeps
                 // --load-extension honoured should this build gate it.
                 commandLine.AppendSwitch("load-extension", extension);
-                commandLine.AppendSwitch("disable-features", "DisableLoadExtensionCommandLineSwitch");
+                disabled.Add("DisableLoadExtensionCommandLineSwitch");
             }
 
+            // One disable-features switch: a second one would replace the first.
+            commandLine.AppendSwitch("disable-features", string.Join(',', disabled));
             ServiceLookup.Get<IChromiumHost>().ConfigureCommandLine(commandLine);
         }
     }
@@ -170,6 +188,7 @@ internal sealed class CefChromiumRuntime : IChromiumRuntime
         private readonly CefAudioHandler? _audio;
         private readonly Loading _loading;
         private readonly Display _display;
+        private readonly Requests _requests;
 
         internal Client(BrowserState state)
         {
@@ -178,6 +197,7 @@ internal sealed class CefChromiumRuntime : IChromiumRuntime
             _audio = ServiceLookup.Get<IChromiumHost>().CreateAudioHandler(ServiceLookup.Get<ContainedAudioSinkMaker>()(state));
             _loading = new Loading(state);
             _display = new Display(state);
+            _requests = new Requests(state);
         }
 
         protected override CefRenderHandler GetRenderHandler() => _renderer;
@@ -189,6 +209,17 @@ internal sealed class CefChromiumRuntime : IChromiumRuntime
         protected override CefLoadHandler GetLoadHandler() => _loading;
 
         protected override CefDisplayHandler GetDisplayHandler() => _display;
+
+        protected override CefRequestHandler GetRequestHandler() => _requests;
+    }
+
+    private sealed class Requests(BrowserState state) : CefRequestHandler
+    {
+        // No resource handling of its own: CEF's default handling for every request.
+        protected override CefResourceRequestHandler GetResourceRequestHandler(CefBrowser browser, CefFrame frame, CefRequest request, bool isNavigation, bool isDownload, string requestInitiator, ref bool disableDefaultHandling) => null!;
+
+        protected override void OnRenderProcessTerminated(CefBrowser browser, CefTerminationStatus status, int error_code, string error) =>
+            state.OnPageProcessEnded(status.ToString(), error_code, error);
     }
 
     private sealed class Display(BrowserState state) : CefDisplayHandler
@@ -235,6 +266,7 @@ internal sealed class CefChromiumRuntime : IChromiumRuntime
 
         protected override void OnAcceleratedPaint(CefBrowser browser, CefPaintElementType type, CefRectangle[] dirtyRects, CefAcceleratedPaintInfo info)
         {
+            state.OnPaint();
             if (!state.Closing)
             {
                 state.Contain(static frame => ServiceLookup.Get<IChromiumHost>().ForwardFrame(ServiceLookup.Get<IPlatformBrowserFrameSink>(), frame.Type, frame.Info), (Type: type, Info: info));

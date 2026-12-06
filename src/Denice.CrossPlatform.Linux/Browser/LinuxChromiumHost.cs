@@ -15,11 +15,17 @@ namespace Denice.CrossPlatform.Linux.Browser;
 /// </summary>
 internal sealed class LinuxChromiumHost : IChromiumHost
 {
+    /// <summary>The browser helper's path in a Linux version folder (<c>browser.helper.linux</c>).</summary>
+    internal const string Helper = "CEF/denice-browser-helper";
+
     /// <summary>Initializes a new instance of the <see cref="LinuxChromiumHost"/> class; made only in
     /// <see cref="Registration.Register"/>.</summary>
     internal LinuxChromiumHost()
     {
     }
+
+    /// <inheritdoc />
+    public string BrowserHelper => Helper;
 
     /// <inheritdoc />
     public void ConfigureSettings(CefSettings settings)

@@ -12,6 +12,18 @@ namespace Denice.Desktop.Browser;
 /// </summary>
 internal sealed class CefPlatformBrowser : IPlatformBrowser
 {
+    /// <summary>
+    /// The quiet a closed browser's pump must reach before CEF shuts down: this many drain slices in a row with no paint,
+    /// six frames in all.
+    /// </summary>
+    internal const int DrainQuietSlices = 6;
+
+    /// <summary>The most drain slices before CEF shuts down anyway, two seconds in all.</summary>
+    internal const int DrainLimitSlices = 120;
+
+    /// <summary>One drain slice: one pump, then a frame's wait.</summary>
+    private static readonly TimeSpan DrainSlice = TimeSpan.FromMilliseconds(1000.0 / 60);
+
     private readonly BrowserState _state = new();
     private readonly RedirectedBrowserAudio _audio = new();
     private bool _initialized;
@@ -85,8 +97,7 @@ internal sealed class CefPlatformBrowser : IPlatformBrowser
             return;
         }
 
-        ServiceLookup.Get<IChromiumRuntime>().DoMessageLoopWork();
-        _audio.Pump();
+        PumpCef();
         if (_state.TakeFailure() is { } message)
         {
             throw new InvalidOperationException(message);
@@ -147,6 +158,7 @@ internal sealed class CefPlatformBrowser : IPlatformBrowser
             throw new InvalidOperationException("The browser must close before CEF shuts down.");
         }
 
+        DrainReadbacks();
         ServiceLookup.Get<IChromiumRuntime>().Shutdown();
         _audio.Finish();
         _initialized = false;
@@ -176,6 +188,33 @@ internal sealed class CefPlatformBrowser : IPlatformBrowser
         if (_state.Browser is { } browser)
         {
             ServiceLookup.Get<IBrowserView>().MouseWheel(browser, x, y, deltaX, deltaY);
+        }
+    }
+
+    /// <summary>Runs pending CEF work on this thread, then hands the mixed browser audio on.</summary>
+    private void PumpCef()
+    {
+        ServiceLookup.Get<IChromiumRuntime>().DoMessageLoopWork();
+        _audio.Pump();
+    }
+
+    /// <summary>
+    /// Pumps the closed browser's CEF work until no paint has arrived for <see cref="DrainQuietSlices"/> slices in a row,
+    /// at most <see cref="DrainLimitSlices"/>: every readback Chromium still had in flight finishes before CEF shuts down.
+    /// CEF's shutdown tears down the GPU thread's Skia context, which runs a readback still in flight there and drops its
+    /// video frame onto the GPU scheduler CEF has already freed (#189).
+    /// </summary>
+    private void DrainReadbacks()
+    {
+        TimeProvider clock = ServiceLookup.Get<TimeProvider>();
+        int paints = _state.Paints;
+        int quiet = 0;
+        for (int slice = 0; slice < DrainLimitSlices && quiet < DrainQuietSlices; slice++)
+        {
+            PumpCef();
+            Task.Delay(DrainSlice, clock).GetAwaiter().GetResult();
+            quiet = _state.Paints == paints ? quiet + 1 : 0;
+            paints = _state.Paints;
         }
     }
 }

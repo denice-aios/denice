@@ -55,7 +55,9 @@ internal interface IPlatformBrowser
     /// <summary>Begins asynchronous browser shutdown.</summary>
     void RequestClose();
 
-    /// <summary>Releases CEF after IsClosed becomes true.</summary>
+    /// <summary>
+    /// Releases CEF after IsClosed becomes true, once the readbacks Chromium still had in flight have finished (bounded).
+    /// </summary>
     void Shutdown();
 
     /// <summary>Delivers a pointer movement.</summary>

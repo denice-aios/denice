@@ -14,7 +14,7 @@
 
   <ItemGroup>
     <!-- Private=false: nothing is copied; at run time the probe loads these from the release itself (Program.cs). -->
-    <Reference Include="Denice.Abstractions" HintPath="$(DeniceReleaseVersionDir)/Denice.Abstractions.dll" Private="false" />
+    <Reference Include="Denice.Composition" HintPath="$(DeniceReleaseVersionDir)/Denice.Composition.dll" Private="false" />
     <Reference Include="Denice.Updates" HintPath="$(DeniceReleaseVersionDir)/Denice.Updates.dll" Private="false" />
   </ItemGroup>
 

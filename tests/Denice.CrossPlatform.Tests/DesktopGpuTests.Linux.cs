@@ -44,6 +44,7 @@ public sealed partial class DesktopGpuTests
 
     /// <summary>The browser-audio scenario, which runs the product's host on SwiftShader (<see cref="SoftwareGraphicsChromiumHost"/>).</summary>
     private const string SoftwareBrowserAudioScenario = "software-browser-audio";
+    private const string SoftwareSecondBrowserScenario = "software-" + SecondBrowserScenario.Name;
 
     /// <summary>
     /// The browser-audio page: a click plays a 0.4 s 440 Hz tone through an AudioContext, which Chromium opens as a
@@ -314,6 +315,40 @@ public sealed partial class DesktopGpuTests
         Assert.Equal(0, exitCode);
     }
 
+    /// <summary>
+    /// A second browser instance with its own request context beside DENICE's own (<see cref="SecondBrowserScenario"/>),
+    /// on the Linux GPU.
+    /// </summary>
+    /// <returns>The fixture run.</returns>
+    [Fact]
+    [Trait("Category", "GpuHardware")]
+    public Task SecondBrowserInstanceRunsInItsOwnRequestContext() => RunBrowserScenarioAsync(_output, SecondBrowserScenario.Name);
+
+    /// <summary>The same with SwiftShader, for the hosted Linux legs, which have no GPU.</summary>
+    /// <returns>The fixture run.</returns>
+    [Fact]
+    [Trait("Category", "SoftwareGraphics")]
+    public Task SecondBrowserInstanceRunsInItsOwnRequestContextWithSoftwareGraphics() => RunBrowserScenarioAsync(_output, SoftwareSecondBrowserScenario);
+
+    private static async Task RunBrowserScenarioAsync(ITestOutputHelper output, string scenario)
+    {
+        using TestLayer t = TestLookup.Begin(Unfaked.Production);
+        string directory = Path.Combine(ServiceLookup.Get<IEnvironment>().GetBaseDirectory(), "fixture-output", scenario);
+        int exitCode = await FixtureChildProcess.RunAsync(output, scenario, directory, [], (processId, artifacts) => CaptureThreadStatesAsync(processId, artifacts)).ConfigureAwait(false);
+        Assert.Equal(0, exitCode);
+    }
+
+    private static void AssertSecondBrowser(TestLayer t, string output, bool software)
+    {
+        if (software)
+        {
+            t.Wrap<IChromiumHost>(host => new SoftwareGraphicsChromiumHost(host, SoftwareGraphicsChromiumHost.SwiftShader));
+        }
+
+        using var speakers = new FakeMixerOutput();
+        SecondBrowserScenario.RunOnSilentMixer(t, speakers, browser => browser.PumpAndBeginFrame, ServiceLookup.Get<TimeProvider>(), output, FixtureChildProcess.Stage);
+    }
+
     /// <summary>Runs only the selected CEF fixture, on the OS main thread.</summary>
     private static int Main(string[] args)
     {
@@ -333,6 +368,8 @@ public sealed partial class DesktopGpuTests
             DesktopRecordingScenario => AssertDesktopRecording,
             SpeechRecoveryScenario => AssertSpeechRecovery,
             SoftwareBrowserAudioScenario => AssertSoftwareBrowserAudio,
+            SecondBrowserScenario.Name => (layer, output) => AssertSecondBrowser(layer, output, software: false),
+            SoftwareSecondBrowserScenario => (layer, output) => AssertSecondBrowser(layer, output, software: true),
             ScreenSlice.Scenario => AssertScreen,
             DiagnosticsSlice.Scenario => AssertDiagnostics,
             _ => null,

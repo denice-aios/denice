@@ -28,6 +28,12 @@ internal sealed class BrowserState
     /// <summary>Gets or sets a value indicating whether close was requested; frames are no longer forwarded after it.</summary>
     internal bool Closing { get; set; }
 
+    /// <summary>
+    /// Gets how many paints CEF has delivered, CPU or GPU, including those that arrive while the browser closes: each is
+    /// the end of a readback Chromium had in flight.
+    /// </summary>
+    internal int Paints { get; private set; }
+
     /// <summary>Gets or sets the viewport width.</summary>
     internal int Width { get; set; }
 
@@ -121,6 +127,21 @@ internal sealed class BrowserState
     }
 
     /// <summary>
+    /// The page's own process ended (it runs outside DENICE, started by CEF from the browser helper): the page is no
+    /// longer loaded, and its end is the current navigation's failure, which the desktop follows as any load failure (the
+    /// startup page shows it, then the application page is loaded again). DENICE itself runs on.
+    /// </summary>
+    /// <param name="status">How the process ended, as CEF names it.</param>
+    /// <param name="exitCode">The process's exit code.</param>
+    /// <param name="errorText">CEF's description of the end.</param>
+    internal void OnPageProcessEnded(string status, int exitCode, string errorText)
+    {
+        Pending = false;
+        Ready = false;
+        LoadError = string.Create(CultureInfo.InvariantCulture, $"The page's process ended: {status}, exit code {exitCode} ({errorText}).");
+    }
+
+    /// <summary>
     /// Reads one console message of the main page: the screen reports the orb's slot as "denice:orb x y size", in page
     /// points, and its reader's motion preference as "denice:motion reduce" or "denice:motion full". A report the host acts
     /// on is consumed; any other message is left to Chromium's log.
@@ -173,8 +194,15 @@ internal sealed class BrowserState
         Browser = null;
     }
 
+    /// <summary>CEF delivered a paint, CPU or GPU: one readback Chromium had in flight has finished.</summary>
+    internal void OnPaint() => Paints++;
+
     /// <summary>CEF painted CPU pixels, which DENICE never accepts.</summary>
-    internal void OnCpuPaint() => Failure = "CEF produced CPU pixels instead of the required GPU buffer.";
+    internal void OnCpuPaint()
+    {
+        OnPaint();
+        Failure = "CEF produced CPU pixels instead of the required GPU buffer.";
+    }
 
     /// <summary>Shows or hides the popup layer at its last size.</summary>
     /// <param name="sink">The frame sink.</param>

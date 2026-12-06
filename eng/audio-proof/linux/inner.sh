@@ -7,8 +7,10 @@ SERVER=${DENICE_AUDIO_SERVER:-pipewire}
 CATEGORY=${DENICE_AUDIO_PROOF_CATEGORY:-AudioRedirectionProof}
 OUT=/out
 RID=linux-x64; [ "$(uname -m)" = aarch64 ] && RID=linux-arm64
-export PATH=/dotnet:$PATH DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1
+export PATH=/dotnet:/tools/cargo-bin:/tools/zig:$PATH DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1
 export XDG_RUNTIME_DIR=/tmp/xdg-$(id -u) HOME=/tmp/home DOTNET_CLI_HOME=/tmp/home NUGET_PACKAGES=/nuget/
+# The host's pinned Rust and Zig (run-pass.sh), read-only; cargo's own downloads go to the writable home.
+export RUSTUP_HOME=/tools/rustup CARGO_HOME=/tmp/home/.cargo
 mkdir -p -m 700 "$XDG_RUNTIME_DIR" "$HOME"
 Xvfb :99 -screen 0 1280x800x24 -nolisten tcp >"$OUT/xvfb.log" 2>&1 &
 export DISPLAY=:99

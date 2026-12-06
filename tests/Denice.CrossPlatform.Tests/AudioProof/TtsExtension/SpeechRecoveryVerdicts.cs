@@ -416,7 +416,7 @@ internal static class SpeechRecoveryVerdicts
         var times = new List<long>();
         for (int at = 0; at < run.Packets.Count; at++)
         {
-            if (run.PacketTimes[at] >= from && run.PacketTimes[at] < to)
+            if (run.RenderedTimes[at] >= from && run.RenderedTimes[at] < to)
             {
                 packets.Add(run.Packets[at]);
                 times.Add(run.PacketTimes[at]);
@@ -431,7 +431,7 @@ internal static class SpeechRecoveryVerdicts
         int count = 0;
         for (int at = 0; at < run.Packets.Count; at++)
         {
-            if (run.PacketTimes[at] >= from && run.PacketTimes[at] < to)
+            if (run.RenderedTimes[at] >= from && run.RenderedTimes[at] < to)
             {
                 count += run.Packets[at].Count(sample => sample != 0f);
             }
@@ -497,6 +497,12 @@ internal static class SpeechRecoveryVerdicts
 
         /// <summary>Gets every mixer cycle's host time in milliseconds.</summary>
         internal required IReadOnlyList<long> PacketTimes { get; init; }
+
+        /// <summary>
+        /// Gets the host milliseconds at which every mixer cycle's render finished. A request's samples can only be in cycles
+        /// rendered after it arrived, so cycles are assigned to requests by this time, not by their slot.
+        /// </summary>
+        internal required IReadOnlyList<double> RenderedTimes { get; init; }
 
         /// <summary>Gets the page's speech log entries (<see cref="ReadPageLog"/>).</summary>
         internal required IReadOnlyList<JsonNode> PageLog { get; init; }
