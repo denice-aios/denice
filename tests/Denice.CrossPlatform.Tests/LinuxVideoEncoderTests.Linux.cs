@@ -14,8 +14,9 @@ namespace Denice.CrossPlatform.Tests;
 
 /// <summary>
 /// The Linux encoder's own parts against GStreamer and CUDA with no hardware: the graph it builds, the capture queued into
-/// device memory on the CUDA stream, handed over only once its CUDA event says the copy is done, which then stays the held
-/// frame and is pushed again for held slots (only for the movie-fragment cap), frame times in nanoseconds, readiness (queued
+/// device memory on the CUDA stream, handed over only once its CUDA event says the copy is done and kept until the next
+/// frame, each frame pushed once at its own slot with skipped slots getting no copy, the pooled device storage and copy
+/// events, frame times in nanoseconds, readiness (queued
 /// below 3, retained below 6), error latching as <see cref="RecordingException"/>, the end-of-stream wait and state waits,
 /// the start-up cleanup aggregate, and one recording through the shared pipeline. The recording rules themselves are the
 /// pipeline's (<see cref="RecordingPipelineTests"/>). The frames come from the real desktop window on a fake GPU, and the
@@ -80,26 +81,25 @@ public sealed class LinuxVideoEncoderTests
     }
 
     [Fact]
-    public void ACapturedFrameIsCopiedOnceAndPushedAgainForEachHeldSlotAtItsOwnTime()
+    public void ACapturedFrameIsCopiedOnceAndPushedOnceAtItsOwnSlot()
     {
         using EncoderLayer layer = Begin();
         LinuxVideoEncoder encoder = layer.Start();
 
         CaptureAndSubmit(encoder, 120);
-        encoder.SubmitHeld(121, 60);
-        encoder.SubmitHeld(122, 60);
 
-        _media.Frames.Select(frame => (frame.Timestamp, frame.Duration)).Should().Equal((2_000_000_000UL, FrameDuration), (2_016_666_666UL, 16_666_667UL), (2_033_333_333UL, 16_666_667UL));
-        _media.Frames.Select(frame => frame.Frame).Distinct().Should().ContainSingle("held slots reuse the retained device frame");
+        _media.Frames.Select(frame => (frame.Timestamp, frame.Duration)).Should().Equal((2_000_000_000UL, FrameDuration));
         _driver.Calls.Count(call => string.Equals(call, "Allocate", StringComparison.Ordinal)).Should().Be(1);
         _driver.Live.Should().ContainSingle();
 
         CaptureAndSubmit(encoder, 123);
+        _media.Frames.Select(frame => frame.Timestamp).Should().Equal([2_000_000_000UL, 2_050_000_000UL], "slots 121 and 122 get no copy: frame 120 stays on screen until frame 123");
+        _driver.Calls.Count(call => string.Equals(call, "CopyArrayToDeviceAsync", StringComparison.Ordinal)).Should().Be(2, "a skipped slot is never copied");
         _driver.Live.Should().HaveCount(2, "GStreamer still holds the replaced frame");
         encoder.Readiness.Should().Contain("CUDA frames held 2/6");
         _media.ReleaseFrames();
 
-        encoder.Readiness.Should().Contain("CUDA frames held 1/6", "the replaced frame is released by its last native reference; the new one is held");
+        encoder.Readiness.Should().Contain("CUDA frames held 1/6", "the replaced frame is released by its last native reference; the new one is kept until the next frame");
         CaptureAndSubmit(encoder, 124);
         _driver.Calls.Count(call => string.Equals(call, "Allocate", StringComparison.Ordinal)).Should().Be(2, "the released frame's storage is reused");
         _driver.Calls.Should().NotContain("Free", "no storage is freed while recording at one size");
@@ -278,7 +278,7 @@ public sealed class LinuxVideoEncoderTests
     }
 
     [Fact]
-    public void FinishingEndsTheVideoOnceWaitsForTheMuxerWithoutANativeBoundStopsTheGraphAndFreesTheHeldFrame()
+    public void FinishingEndsTheVideoOnceWaitsForTheMuxerWithoutANativeBoundStopsTheGraphAndFreesTheLastFrame()
     {
         using EncoderLayer layer = Begin();
         LinuxVideoEncoder encoder = layer.Start();
@@ -426,7 +426,7 @@ public sealed class LinuxVideoEncoderTests
         pipeline.RecordFrame(0);
         pipeline.RecordFrame(3);
         pipeline.StopIntake();
-        _media.Frames.Select(frame => frame.Timestamp).Should().Equal([0UL, 50_000_000UL], "frame 0 stays on screen until frame 3, with no copy");
+        _media.Frames.Select(frame => frame.Timestamp).Should().Equal([0UL, 50_000_000UL], "frame 0 stays on screen until frame 3");
         _media.Frames.Select(frame => frame.Frame).Distinct().Should().HaveCount(2);
         _media.ReleaseFrames();
         _media.MessagesOnlyWhenWaiting = true;

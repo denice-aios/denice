@@ -419,7 +419,7 @@ public sealed class DesktopRunTests : IDisposable
         host.Window.Fits.Should().NotBeEmpty().And.OnlyContain(fit => fit == new SceneFit(new SKSizeI(1920, 1080)));
         host.Window.Presented[^1].SceneSize.Should().Be(new SKSizeI(1920, 1080));
         host.Window.Presented[^1].WindowSize.Should().Be(new SKSizeI(1800, 1400), "the window's drawable still follows the window");
-        host.Desktop.LastFrameStatistics.Should().Contain(" frames including holds at 1920x1080;");
+        host.Desktop.LastFrameStatistics.Should().Contain(" captured frames into the video at 1920x1080;");
     }
 
     [Fact]

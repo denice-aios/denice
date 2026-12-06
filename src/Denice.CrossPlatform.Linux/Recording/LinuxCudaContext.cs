@@ -64,8 +64,8 @@ internal sealed class LinuxCudaContext : IDisposable
     }
 
     /// <summary>
-    /// Gets the retained device frames, oldest first: each frame's first and last recording slot and how many GStreamer
-    /// memory references still hold it. A frame whose slots are long past but which GStreamer still holds shows that
+    /// Gets the retained device frames, oldest first: each frame's recording slot and how many GStreamer memory references
+    /// still hold it. A frame whose slots are long past but which GStreamer still holds shows that
     /// GStreamer, not the recorder, keeps the frames that stop the recording taking new ones.
     /// </summary>
     internal string HeldFrames
@@ -74,7 +74,7 @@ internal sealed class LinuxCudaContext : IDisposable
         {
             lock (_gate)
             {
-                return string.Join(' ', _frames.OrderBy(frame => frame.FirstSlot).Select(frame => string.Create(CultureInfo.InvariantCulture, $"{frame.FirstSlot}-{frame.LastSlot}x{frame.NativeReferences}")));
+                return string.Join(' ', _frames.OrderBy(frame => frame.Slot).Select(frame => string.Create(CultureInfo.InvariantCulture, $"{frame.Slot}x{frame.NativeReferences}")));
             }
         }
     }
@@ -529,11 +529,8 @@ internal sealed class LinuxCudaContext : IDisposable
         /// <summary>Gets or sets the CUDA event recorded after the frame's copy, zero once the copy is known done.</summary>
         internal nint CopyEvent { get; set; }
 
-        /// <summary>Gets or sets the first recording slot the frame was pushed for, or -1 before it is pushed.</summary>
-        internal long FirstSlot { get; set; } = -1;
-
-        /// <summary>Gets or sets the last recording slot the frame was pushed for (later slots are held copies).</summary>
-        internal long LastSlot { get; set; } = -1;
+        /// <summary>Gets or sets the recording slot the frame was pushed for, or -1 before it is pushed.</summary>
+        internal long Slot { get; set; } = -1;
 
         /// <summary>Gets the GStreamer memory references that hold the allocation; read under the owner's lock.</summary>
         internal int NativeReferences => _nativeReferences;
