@@ -1,0 +1,54 @@
+# THROWAWAY (branch probe/cef-drain, no pull request, never merged): the #189 shutdown-crash probe on the CI Mac
+# (macos-latest, arm64), where the crash (exit 139 in Chrome_InProcGpuThread during CefShutdown) happens. Pushing the
+# branch runs it: RUNS start-to-quit diagnostics runs of the fix (this branch's parent, fix/cef-shutdown-drain) and as
+# many of working (BASE, the fix's base), alternating, each with its exit code, result and crash report.
+name: drain-probe-mac (throwaway)
+on:
+  push:
+    branches: [probe/cef-drain]
+permissions:
+  contents: read
+jobs:
+  mac:
+    runs-on: macos-latest
+    timeout-minutes: 360
+    env:
+      RUNS: 30
+      BASE: 86e3193f5fd67bf988c1794b07d8b0713f33ce7f
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Turn off Reduce Motion
+        run: |
+          defaults write com.apple.universalaccess reduceMotion -bool false
+          [ "$(defaults read com.apple.universalaccess reduceMotion)" = 0 ]
+      - uses: ./.github/actions/install-pinned-dotnet
+      - uses: ./.github/actions/build-patched-cefglue
+      - uses: ./.github/actions/install-pinned-rust
+      - name: Restore the strong-name public key
+        env:
+          DENICE_STRONGNAME_PUBLICKEY: ${{ secrets.DENICE_STRONGNAME_PUBLICKEY }}
+        run: eng/ci-restore-signing-key.sh public
+      - name: Build the fix's layout (this branch)
+        run: eng/build-install-layout.sh osx-arm64 layouts/fix
+      - name: Build working's layout (the base)
+        run: |
+          set -euo pipefail
+          git worktree add ../base "$BASE"
+          mkdir -p ../base/eng/obj ../base/eng/signing/local
+          cp -R eng/obj/cefglue ../base/eng/obj/
+          cp -R eng/signing/local/. ../base/eng/signing/local/
+          (cd ../base && eng/build-install-layout.sh osx-arm64 "$GITHUB_WORKSPACE/layouts/base")
+      - name: Start-to-quit runs, fix and working alternating
+        run: bash eng/drain-probe/mac-probe.sh "$RUNS" probe-out
+      - name: Summary
+        if: always()
+        run: '[ ! -f probe-out/summary.md ] || cat probe-out/summary.md >> "$GITHUB_STEP_SUMMARY"'
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: drain-probe-mac
+          retention-days: 30
+          path: probe-out/
