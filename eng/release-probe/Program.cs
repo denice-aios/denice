@@ -12,7 +12,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
-using Denice.Abstractions.Contracts;
+using Denice.Composition;
 using Denice.Updates;
 
 namespace Denice.ReleaseProbe;
@@ -20,9 +20,9 @@ namespace Denice.ReleaseProbe;
 /// <summary>
 /// Proves rust/REQUIREMENTS.md E3 on a published release: hands the genuine release file, then altered copies, to
 /// Denice Runtime's own installer exactly as <c>denice update</c> does after its download (UpdateService:
-/// <c>new VersionInstaller(services, installRoot, ReleaseTrust.Denice).InstallAsync(zip)</c>). The public constructor
-/// uses Denice's production trust (the cosign identity of Denice's CI and the pinned code-signing certificates), and
-/// <c>SystemServices.Create()</c> gives the real per-OS code-signature check. Every Denice assembly is loaded from the
+/// <c>new VersionInstaller(installRoot, rid, ReleaseTrust.Denice).InstallAsync(zip)</c>). The public constructor uses
+/// Denice's production trust (the cosign identity of Denice's CI and the pinned code-signing certificates), and the service
+/// lookup, started with Denice Runtime's own registration, gives the real per-OS code-signature check. Every Denice assembly is loaded from the
 /// release's own version folder, so the code that judges the release is the code the release ships; this program only
 /// prepares the inputs and reports. Exit code 0 when the genuine release is installed and every altered copy is
 /// refused with nothing left behind; 1 otherwise; 2 for a usage error.
@@ -69,12 +69,15 @@ internal static class Program
 
         Console.WriteLine($"probe: judging with Denice.Updates {installer.GetName().Version} from {installer.Location}");
 
-        // SystemServices is internal to Denice Runtime (InternalsVisibleTo); its public Create() is the one composition
-        // point Denice Runtime itself calls, reached here through reflection on the shipped Denice.Engine.
-        var services = (ISystemServices)Assembly.Load("Denice.Engine")
-            .GetType("Denice.Engine.SystemServices", throwOnError: true)!
-            .GetMethod("Create", BindingFlags.Public | BindingFlags.Static)!
-            .Invoke(null, null)!;
+        // Denice Runtime's composition point: its entry point starts the service lookup with Denice.Runtime.Registration.Register,
+        // which is internal and is reached here through reflection on the shipped Denice.Runtime. The installer then gets
+        // every service from the lookup, exactly as `denice update` does.
+        var register = (Action<Registrar>)Delegate.CreateDelegate(
+            typeof(Action<Registrar>),
+            Assembly.Load("Denice.Runtime")
+                .GetType("Denice.Runtime.Registration", throwOnError: true)!
+                .GetMethod("Register", BindingFlags.NonPublic | BindingFlags.Static)!);
+        _ = ServiceLookup.Start(register);
 
         var cases = new List<(string Name, byte[] Zip, bool Accept)>
         {
@@ -96,19 +99,19 @@ internal static class Program
         {
             string root = Path.Combine(work, $"case-{++index}");
             Directory.CreateDirectory(root);
-            ok &= await JudgeAsync(services, root, rid, name, zip, accept).ConfigureAwait(false);
+            ok &= await JudgeAsync(root, rid, name, zip, accept).ConfigureAwait(false);
         }
 
         Console.WriteLine(ok ? "probe RESULT: PASS" : "probe RESULT: FAIL");
         return ok ? 0 : 1;
     }
 
-    private static async Task<bool> JudgeAsync(ISystemServices services, string root, string rid, string name, byte[] zip, bool accept)
+    private static async Task<bool> JudgeAsync(string root, string rid, string name, byte[] zip, bool accept)
     {
         string verdict;
         try
         {
-            InstallOutcome outcome = await new VersionInstaller(services, root, rid).InstallAsync(zip, CancellationToken.None)
+            InstallOutcome outcome = await new VersionInstaller(root, rid).InstallAsync(zip, CancellationToken.None)
                 .ConfigureAwait(false);
             verdict = $"{outcome.Result} {outcome.Version}";
         }
