@@ -198,7 +198,7 @@ steps="$(awk '/^diagnostics step / { n++ } END { print n + 0 }' "$LOG")"
 [ "$steps" -gt 0 ] || problems+=("the run lists no steps")
 failed_steps="$(awk '/^diagnostics step / && !/ state=Passed / { n++ } END { print n + 0 }' "$LOG")"
 [ "$failed_steps" -eq 0 ] || problems+=("$failed_steps step(s) did not pass")
-grep -q " frames including holds at $RECORDING_SIZE;" "$LOG" || problems+=("the recording is not $RECORDING_SIZE")
+grep -q " captured frames into the video at $RECORDING_SIZE;" "$LOG" || problems+=("the recording is not $RECORDING_SIZE")
 
 # What Denice and Chromium wrote in the throwaway home during a failed run, copied beside the result.
 home_files=()
