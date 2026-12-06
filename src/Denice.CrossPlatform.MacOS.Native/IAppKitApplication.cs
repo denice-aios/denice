@@ -14,6 +14,15 @@ internal interface IAppKitApplication
     /// <summary>Gets a value indicating whether Cocoa requested application termination.</summary>
     bool QuitRequested { get; }
 
+    /// <summary>
+    /// Registers the Cocoa application subclass and starts the main application, on the main thread, before any other
+    /// member reaches the application. Only the first call does anything: a window that opens again finds it started.
+    /// </summary>
+    void Start();
+
+    /// <summary>Attaches the CEF application protocol to the subclass, after CEF's framework registers the protocol object.</summary>
+    void AttachCefProtocol();
+
     /// <summary>Pushes a new autorelease pool.</summary>
     /// <returns>The pool.</returns>
     nint CreatePool();
@@ -32,4 +41,13 @@ internal interface IAppKitApplication
 
     /// <summary>Lets the application update its windows after a batch of events.</summary>
     void UpdateWindows();
+
+    /// <summary>
+    /// Tells macOS that the application's work is user-initiated and latency-critical (an <c>NSProcessInfo</c>
+    /// activity), so the system does not slow its timers (App Nap) while it runs, even when it is not in front. It does
+    /// not keep the Mac from idle sleep.
+    /// </summary>
+    /// <param name="reason">The reason macOS records for the activity.</param>
+    /// <returns>The activity; disposing it ends the activity.</returns>
+    IDisposable BeginTimelyActivity(string reason);
 }

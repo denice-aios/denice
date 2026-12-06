@@ -1,57 +1,42 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using Denice.Composition;
 using Denice.Desktop.Audio;
 
 namespace Denice.Desktop.Browser;
 
 /// <summary>
-/// The browser's sole audio channel on every OS: every Chromium output stream (and page speech) redirected into the
-/// browser mixer, whose mixed output the mixer plays and the browser hands to its audio sink on the main thread. The
-/// desktop owns the mixer's lifetime: it starts it before the browser starts and disposes it after CEF shutdown. CEF's own
-/// audio capture is not used.
+/// The browser's sole audio channel on every OS: every Chromium output stream (and page speech) redirected by the OS's
+/// registered <see cref="IBrowserAudioRedirection"/> into the browser mixer, whose mixed output the mixer plays and the
+/// browser hands to the registered audio sink on the main thread. The desktop owns the mixer's lifetime: it starts it before
+/// the browser starts and stops it after CEF shutdown. CEF's own audio capture is not used. Plain state: whether the
+/// redirection is installed for the browser's run.
 /// </summary>
 internal sealed class RedirectedBrowserAudio
 {
-    private readonly BrowserMixer _mixer;
-    private readonly IBrowserAudioRedirection _redirection;
-    private IPlatformBrowserAudioSink? _sink;
-
-    private RedirectedBrowserAudio(BrowserMixer mixer, IBrowserAudioRedirection redirection)
-    {
-        _mixer = mixer;
-        _redirection = redirection;
-    }
-
-    /// <summary>Creates the browser audio over a stopped or started mixer and the OS's redirection.</summary>
-    /// <param name="mixer">The browser mixer, which must have started by the time the browser starts.</param>
-    /// <param name="redirection">The OS's redirection of Chromium's output streams.</param>
-    /// <returns>The browser audio.</returns>
-    internal static RedirectedBrowserAudio Create(BrowserMixer mixer, IBrowserAudioRedirection redirection)
-    {
-        ArgumentNullException.ThrowIfNull(mixer);
-        ArgumentNullException.ThrowIfNull(redirection);
-        return new RedirectedBrowserAudio(mixer, redirection);
-    }
+    private bool _installed;
 
     /// <summary>
     /// Installs the redirection into the started mixer; called after CefRuntime.Load and before CefRuntime.Initialize, so
-    /// no Chromium stream exists before it.
+    /// no Chromium stream exists before it. From here on the registered audio sink receives the mixed audio.
     /// </summary>
-    /// <param name="sink">The browser's audio sink, which receives the mixed audio from here on.</param>
-    internal void Install(IPlatformBrowserAudioSink sink)
+    internal void Install()
     {
-        ArgumentNullException.ThrowIfNull(sink);
-        TimeProvider clock = _mixer.Clock ?? throw new InvalidOperationException("The browser audio mixer must start before the browser.");
-        _redirection.Install(_mixer.Core, clock);
-        _sink = sink;
+        if (!ServiceLookup.Get<BrowserMixer>().IsStarted)
+        {
+            throw new InvalidOperationException("The browser audio mixer must start before the browser.");
+        }
+
+        ServiceLookup.Get<IBrowserAudioRedirection>().Install(ServiceLookup.Get<MixerCore>(), ServiceLookup.Get<TimeProvider>());
+        _installed = true;
     }
 
     /// <summary>Hands pending mixed audio, and any first failure, to the sink after each message pump.</summary>
     internal void Pump()
     {
-        if (_sink is not null)
+        if (_installed)
         {
-            _mixer.Core.DrainTo(_sink);
+            ServiceLookup.Get<MixerCore>().DrainTo(ServiceLookup.Get<IPlatformBrowserAudioSink>());
         }
     }
 
@@ -61,19 +46,21 @@ internal sealed class RedirectedBrowserAudio
     /// </summary>
     internal void Finish()
     {
-        if (_sink is null)
+        if (!_installed)
         {
             return;
         }
 
-        int open = _redirection.OpenStreams;
+        MixerCore core = ServiceLookup.Get<MixerCore>();
+        int open = ServiceLookup.Get<IBrowserAudioRedirection>().OpenStreams;
         if (open != 0)
         {
-            _ = _mixer.Core.Failures.Record(CallbackSites.Redirection, new RedirectionException($"{open} redirected browser audio streams were still open after CEF shutdown."));
+            _ = core.Failures.Record(CallbackSites.Redirection, new RedirectionException($"{open} redirected browser audio streams were still open after CEF shutdown."));
         }
 
-        _mixer.Core.DrainTo(_sink);
-        _sink.OnAudioStopped();
-        _sink = null;
+        IPlatformBrowserAudioSink sink = ServiceLookup.Get<IPlatformBrowserAudioSink>();
+        core.DrainTo(sink);
+        sink.OnAudioStopped();
+        _installed = false;
     }
 }

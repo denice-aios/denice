@@ -2,9 +2,11 @@
 
 using System.Text.Json.Nodes;
 using Denice.Abstractions.Contracts;
+using Denice.Composition;
 using Denice.CrossPlatform.Linux.Browser;
 using Denice.Desktop.Audio;
 using Denice.Desktop.Browser;
+using Denice.Desktop.Recording;
 using Denice.TestHelpers;
 using Microsoft.Extensions.Time.Testing;
 using Xunit;
@@ -61,6 +63,30 @@ public sealed class TtsExtensionProofTests
         Assert.False(StubMix.Analyze([first, second], packets, times).Identical);
     }
 
+    [Theory]
+    [InlineData(480)]
+    [InlineData(-480)]
+    public void Mix_NamesWhereItFirstLeavesTheTone(int jump)
+    {
+        // A mix that skips (or repeats) a block of the square tone mid-utterance first differs at the first sample after the
+        // cut that is not the plan's; the mismatch names that sample, its plan frame and when it was mixed.
+        StubSpeechPlan plan = StubSpeechPlan.Create("one two three four five");
+        float[] tone = [.. plan.Samples.Where(sample => sample != 0f)];
+        const int Cut = 2000;
+        float[] mixed = [.. tone.Take(Cut), .. tone.Skip(Cut + jump).Take(3000)];
+        float[][] packets = [.. mixed.Chunk(CycleFrames)];
+        long[] times = [.. Enumerable.Range(0, packets.Length).Select(index => 1000L + (index * 10))];
+        int first = Enumerable.Range(Cut, mixed.Length - Cut).First(index => !mixed[index].Equals(tone[index]));
+
+        StubMix mix = StubMix.Analyze([plan], packets, times);
+
+        Assert.False(mix.Identical);
+        StubMismatch mismatch = Assert.IsType<StubMismatch>(mix.FirstMismatch);
+        Assert.Equal((0, first, first, tone[first], mixed[first]), (mismatch.Utterance, mismatch.Frame, mismatch.MixedIndex, mismatch.Expected, mismatch.Actual));
+        Assert.Equal(1000 + ((first / CycleFrames) * 10) + ((first % CycleFrames) / 48.0), mismatch.HostMilliseconds, 0.001);
+        Assert.Null(StubMix.Analyze([plan], [[.. tone.Take(Cut)]], [1000L]).FirstMismatch);
+    }
+
     [Fact]
     public async Task Verdicts_AcceptAConsistentSimulatedRunAndRejectStubSoundWhilePaused()
     {
@@ -87,8 +113,9 @@ public sealed class TtsExtensionProofTests
     [Fact]
     public void Evidence_WhenTheExtensionNeverLoads_WritesEveryVerdictFalseWithItsReasonAndTheJournal()
     {
-        ISystemServices services = SystemServicesBuilder.Fake().Build();
-        string directory = services.FileSystem.GetDirectoryWriter().CreateTempSubdirectory("tts-never-loads-");
+        using TestLayer layer = TestLookup.Begin(Unfaked.Fail);
+        _ = layer.FakeFileSystem();
+        string directory = ServiceLookup.Get<IDirectoryWriter>().CreateTempSubdirectory("tts-never-loads-");
         var observer = new RecordingSpeechObserver();
         observer.Received("status", null, 0);
         var page = new JsonObject { ["voices"] = new JsonArray(), ["events"] = new JsonArray(), ["error"] = "the extension worker did not report loaded within 20 s" };
@@ -98,9 +125,9 @@ public sealed class TtsExtensionProofTests
             Journal = run.Journal, Page = page, Utterances = run.Utterances, Dispatches = run.Dispatches, EngineCancels = 0, Packets = run.Packets, PacketTimes = run.PacketTimes,
             PageOffsetMilliseconds = 0, PageOffsetUncertaintyMilliseconds = 0, Voice = run.Voice, Lang = run.Lang, RealPlaybackConnects = 0, Texts = Texts,
         };
-        _ = TtsExtensionEvidence.Write(services, directory, run, new JsonObject { ["server"] = "pipewire" });
+        _ = TtsExtensionEvidence.Write(directory, run, new JsonObject { ["server"] = "pipewire" });
 
-        JsonNode written = JsonNode.Parse(services.FileSystem.GetFileReader().ReadAllText(Path.Combine(directory, TtsExtensionEvidence.VerdictFile)))!;
+        JsonNode written = JsonNode.Parse(ServiceLookup.Get<IFileReader>().ReadAllText(Path.Combine(directory, TtsExtensionEvidence.VerdictFile)))!;
         string[] names = ["extensionLoaded", "ttsEngineApiPresent", "voiceListed", "onSpeakReached", "pauseResumeDeclarable", "allTrusted", "wordEvents", "pauseEffective", "resumeEffective", "cancelDelivered", "stubSamplesInMix", "noDirectOutput"];
         Assert.False((bool)written["accept"]!);
         Assert.Equal(names, written["verdicts"]!.AsObject().Select(pair => pair.Key));
@@ -108,7 +135,7 @@ public sealed class TtsExtensionProofTests
         Assert.Equal(names, written["reasons"]!.AsObject().Select(pair => pair.Key));
         Assert.EndsWith("; the extension worker did not report loaded within 20 s", (string)written["reasons"]!["extensionLoaded"]!, StringComparison.Ordinal);
         Assert.Equal("pipewire", (string)written["run"]!["server"]!);
-        JsonNode relayed = JsonNode.Parse(services.FileSystem.GetFileReader().ReadAllText(Path.Combine(directory, TtsExtensionEvidence.RelayFile)))!;
+        JsonNode relayed = JsonNode.Parse(ServiceLookup.Get<IFileReader>().ReadAllText(Path.Combine(directory, TtsExtensionEvidence.RelayFile)))!;
         Assert.Equal("status", (string)relayed["journal"]![0]!["path"]!);
         Assert.Empty(relayed["dispatches"]!.AsArray());
     }
@@ -164,13 +191,14 @@ public sealed class TtsExtensionProofTests
     [Fact]
     public void Evidence_WhenTheRunIsAbandoned_RecordsTheFailureAndDoesNotAccept()
     {
-        ISystemServices services = SystemServicesBuilder.Fake().Build();
-        string directory = services.FileSystem.GetDirectoryWriter().CreateTempSubdirectory("tts-abandoned-");
-        JsonObject report = TtsExtensionEvidence.Write(services, directory, TtsExtensionEvidence.Incomplete(new RecordingSpeechObserver(), new StubSpeechEngine(), "watchdog: the run did not finish within 120 s", null, Texts), []);
+        using TestLayer layer = TestLookup.Begin(Unfaked.Fail);
+        _ = layer.FakeFileSystem();
+        string directory = ServiceLookup.Get<IDirectoryWriter>().CreateTempSubdirectory("tts-abandoned-");
+        JsonObject report = TtsExtensionEvidence.Write(directory, TtsExtensionEvidence.Incomplete(new RecordingSpeechObserver(), new StubSpeechEngine(), "watchdog: the run did not finish within 120 s", null, Texts), []);
         Assert.False((bool)report["accept"]!);
         Assert.Equal("watchdog: the run did not finish within 120 s", (string)report["evidence"]!["runFailure"]!);
         Assert.Contains("watchdog", (string)report["reasons"]!["voiceListed"]!, StringComparison.Ordinal);
-        Assert.True(services.FileSystem.GetFileReader().Exists(Path.Combine(directory, TtsExtensionEvidence.VerdictFile)));
+        Assert.True(ServiceLookup.Get<IFileReader>().Exists(Path.Combine(directory, TtsExtensionEvidence.VerdictFile)));
     }
 
     private static JsonObject Connected(string origin) => new() { ["path"] = "log", ["body"] = new JsonObject { ["op"] = "log", ["kind"] = "connected", ["details"] = new JsonObject { ["origin"] = origin } } };
@@ -191,7 +219,8 @@ public sealed class TtsExtensionProofTests
         // The whole proof without a browser: the production bridge and the stub engine on the mixer core, a fake clock that
         // advances one 10 ms cycle at a time, and a page that receives each dispatched event 12 ms after the bridge saw the
         // mix reach it (page clock = host - 1000 ms).
-        var rig = new Rig();
+        using TestLayer layer = TestLookup.Begin(Unfaked.Production);
+        var rig = new Rig(layer);
         _ = rig.Link.Handle("""{"op":"log","kind":"loaded","details":{"ttsEngine":true,"onSpeak":true}}""");
         _ = rig.Link.Handle("""{"op":"log","kind":"declared","details":{"ok":true,"reportedEventTypes":["start","word","end","error","pause","resume"]}}""");
         for (int id = 1; id <= 3; id++)
@@ -284,9 +313,12 @@ public sealed class TtsExtensionProofTests
         private readonly float[] _left = new float[CycleFrames];
         private readonly float[] _right = new float[CycleFrames];
 
-        internal Rig()
+        /// <summary>Puts the rig's clock, mixer core, stub engine and observer on the run's layer, where the bridge gets them.</summary>
+        /// <param name="layer">The simulated run's layer.</param>
+        internal Rig(TestLayer layer)
         {
-            Bridge = new SpeechBridge(Engine, Core, Clock, Observer);
+            _ = layer.Use<TimeProvider>(Clock).Use(Core).Use<ISpeechEngine>(Engine).Use<ISpeechBridgeObserver>(Observer);
+            Bridge = new SpeechBridge();
             Link = Bridge.Open();
             Sink = LoggingSink.Create(Log);
         }
@@ -312,7 +344,7 @@ public sealed class TtsExtensionProofTests
         /// <summary>Renders one cycle at the clock's time, then advances the clock by the cycle and drains the mix.</summary>
         internal void Render()
         {
-            long host = (long)(Clock.GetTimestamp() * (1_000_000_000.0 / Clock.TimestampFrequency));
+            long host = FrameClock.Nanoseconds(Clock.GetTimestamp(), Clock.TimestampFrequency);
             Core.RenderCycle(_left, _right, host);
             Clock.Advance(Cycle);
             Core.DrainTo(Sink);

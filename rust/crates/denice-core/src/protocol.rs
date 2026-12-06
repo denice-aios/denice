@@ -44,6 +44,28 @@ pub const RUNTIME_ASSEMBLY: &str = "Denice.Runtime.dll";
 /// `platform::entry_file_name`, and Denice Runtime's `LoaderProtocol.EntryFileName` builds the same name.
 pub const ENTRY_PREFIX: &str = "denice-v";
 
+/// The commands that start the browser: for these the entry loads the browser library before .NET starts.
+pub const BROWSER_COMMANDS: [&str; 1] = ["gui"];
+/// The browser library's path in a macOS version folder.
+pub const BROWSER_LIBRARY_OSX: &str = "CEF/Chromium Embedded Framework.framework/Chromium Embedded Framework";
+/// The browser library's path in a Windows version folder.
+pub const BROWSER_LIBRARY_WIN: &str = "CEF/libcef.dll";
+/// The browser library's path in a Linux version folder.
+pub const BROWSER_LIBRARY_LINUX: &str = "CEF/libcef.so";
+
+/// The libraries the entry loads first, in this order, before the browser library and before .NET starts, by their path
+/// in a macOS version folder: none ship there.
+pub const SHARED_LIBRARIES_OSX: [&str; 0] = [];
+/// The same in a Windows version folder: none ship there.
+pub const SHARED_LIBRARIES_WIN: [&str; 0] = [];
+/// The same in a Linux version folder: Denice's own `GLib` from the media stack, so the whole process shares it.
+pub const SHARED_LIBRARIES_LINUX: [&str; 4] = [
+    "media/lib/libglib-2.0.so.0",
+    "media/lib/libgobject-2.0.so.0",
+    "media/lib/libgmodule-2.0.so.0",
+    "media/lib/libgio-2.0.so.0",
+];
+
 #[cfg(test)]
 #[path = "protocol_tests.rs"]
 mod tests;

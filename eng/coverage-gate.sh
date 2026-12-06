@@ -9,7 +9,8 @@
 # For ONE target (--target) the gate merges only that target's ordinary cobertura reports with ReportGenerator and
 # enforces, on every branch and every stage (there are no branch-dependent exemptions):
 #   aggregate                          Engine + Denice.Runtime + Denice.Updates + Denice.CrossPlatform + Denice.Boundaries
-#                                      + Denice.Desktop (the shared desktop core),
+#                                      + Denice.Desktop (the shared desktop core) + Denice.Yaml (the strict YAML reader)
+#                                      + Denice.Scripting (the diagnostics script language),
 #                                      at 75% line coverage.
 #   the per-OS implementation          Denice.CrossPlatform.MacOS at a locked 65% floor (osx-arm64, issue #116) and at 75%
 #                                      (osx-x64); Denice.CrossPlatform.Windows (win-*) and Denice.CrossPlatform.Linux
@@ -36,6 +37,9 @@
 #                                      and audio server only the GPU run has.
 #   the shared POSIX implementation    Denice.CrossPlatform.Posix at 75% on the four POSIX targets (osx-*, linux-*), from
 #                                      the ordinary reports (core-layering design, step 13). Windows does not build it.
+#   the central service lookup         Denice.Composition at 75% on its own, on every target, from the ordinary reports
+#                                      (Tim, 2026-12-01: "Require 75% for the lookup"; "Keep the existing shared-library
+#                                      minimum as well."). It is not part of the aggregate, which stays as it was.
 # Temporary floors (Tim, 2026-11-29, approved as written): "enforce platform coverage floors Linux 40% both
 # architectures, Windows 55% both architectures; Mac and aggregate remain 75%. Remove branch-dependent NOT EVALUATED
 # exemptions so numeric gates are enforced." Restoring 75% per architecture is tracked in issue #19 (Linux) and
@@ -119,6 +123,9 @@ done
 # only (Windows does not build it).
 POSIX_SHARED=Denice.CrossPlatform.Posix
 
+# The central service lookup: gated on its own at $MIN on every target (not pooled into the aggregate).
+LOOKUP=Denice.Composition
+
 # The six targets: each one's per-OS implementation and its floor (PER_OS_MIN), its OS's hardware assembly with whether this target's run has GPU hardware to count it (HARDWARE_COUNTED), and the
 # shared POSIX implementation where the target builds it.
 # HARDWARE is a space-separated list: the OS's device-backed assemblies, each gated on its own. HARDWARE_COUNTED is yes,
@@ -158,7 +165,7 @@ TREE="$(git -C "$REPO_ROOT" rev-parse 'HEAD^{tree}' 2>/dev/null || echo unknown)
 
 # The aggregate counted set — the single source of truth, shared by the counted-set self-check below and the gate math
 # at the end. Denice Runtime builds as `Denice.Runtime.dll` (assembly `Denice.Runtime`).
-AGGREGATE=(Denice.Engine Denice.Runtime Denice.Updates Denice.CrossPlatform Denice.Boundaries Denice.Desktop)
+AGGREGATE=(Denice.Engine Denice.Runtime Denice.Updates Denice.CrossPlatform Denice.Boundaries Denice.Desktop Denice.Yaml Denice.Scripting)
 
 # Resolve the Python used for the self-check, report selection, and the gate math below.
 PYTHON="python3"
@@ -173,10 +180,10 @@ command -v python3 >/dev/null 2>&1 || PYTHON="python"
 # no coverage run needed. This is the direction the report-presence check does NOT catch (that one fails on a gated but
 # un-instrumented assembly; this fails on an instrumented but un-gated one).
 RUNSETTINGS="$REPO_ROOT/.runsettings"
-"$PYTHON" - "$RUNSETTINGS" "${AGGREGATE[*]}" "${HARDWARE_GATED[*]}" "$POSIX_SHARED" <<'PY'
+"$PYTHON" - "$RUNSETTINGS" "${AGGREGATE[*]}" "${HARDWARE_GATED[*]}" "$POSIX_SHARED" "$LOOKUP" <<'PY'
 import re, sys
 
-runsettings_path, aggregate_joined, hardware_joined, posix_shared = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
+runsettings_path, aggregate_joined, hardware_joined, posix_shared, lookup = sys.argv[1:6]
 aggregate = set(aggregate_joined.split())
 hardware_gated = set(hardware_joined.split())
 
@@ -190,13 +197,18 @@ if not match:
 included = set(re.findall(r"\[([^\]]+)\]\*", match.group(1)))
 hardware = {name for name in included if name.endswith((".Hardware", ".Native"))}
 per_os = {name for name in included if name.endswith((".MacOS", ".Linux", ".Windows"))}
-everything_else = included - per_os - hardware - {posix_shared}
+everything_else = included - per_os - hardware - {posix_shared, lookup}
 
 if hardware != hardware_gated:
     sys.stderr.write(
         "::error::counted-set consistency: the instrumented device-backed assemblies %s are not the device-backed assemblies "
         "the gate reports %s (an instrumented assembly would be measured but reported nowhere).\n"
         % (sorted(hardware), sorted(hardware_gated)))
+    sys.exit(1)
+if lookup not in included:
+    sys.stderr.write(
+        "::error::counted-set consistency: the central service lookup %s is gated on every target but is not in the "
+        ".runsettings Include set (it would be gated but never measured).\n" % lookup)
     sys.exit(1)
 if posix_shared not in included:
     sys.stderr.write(
@@ -212,8 +224,8 @@ if everything_else != aggregate:
     sys.exit(1)
 
 sys.stderr.write(
-    "coverage-gate: counted-set consistency OK (non-per-OS Include == AGGREGATE == %s; per-OS == %s; hardware == %s; POSIX == %s).\n"
-    % (sorted(aggregate), sorted(per_os), sorted(hardware), posix_shared))
+    "coverage-gate: counted-set consistency OK (non-per-OS Include == AGGREGATE == %s; per-OS == %s; hardware == %s; POSIX == %s; lookup == %s).\n"
+    % (sorted(aggregate), sorted(per_os), sorted(hardware), posix_shared, lookup))
 PY
 
 WORK="$(mktemp -d)"
@@ -372,11 +384,11 @@ summarize() { # <out-dir> <report-glob-dirs...>
 summarize "$WORK/ordinary" "$WORK/n/*.xml"
 [ "$USE_HARDWARE" = no ] || summarize "$WORK/merged" "$WORK/n/*.xml" "$WORK/h/*.xml"
 
-"$PYTHON" - "$WORK" "$MIN" "${AGGREGATE[*]}" "$TARGET" "$PER_OS" "$PER_OS_MIN" "$USE_HARDWARE" "$HARDWARE" "$HARDWARE_MIN" "$HARDWARE_FLOORS" "$HARDWARE_COUNTED" "$OWNER_NATIVE" "$POSIX" <<'PY'
+"$PYTHON" - "$WORK" "$MIN" "${AGGREGATE[*]}" "$TARGET" "$PER_OS" "$PER_OS_MIN" "$USE_HARDWARE" "$HARDWARE" "$HARDWARE_MIN" "$HARDWARE_FLOORS" "$HARDWARE_COUNTED" "$OWNER_NATIVE" "$POSIX" "$LOOKUP" <<'PY'
 import glob, json, os, sys, xml.etree.ElementTree as ET
 from decimal import Decimal
 
-work, min_pct, aggregate, target, per_os, per_os_min, use_hardware, hardware, hardware_min, hardware_floors, hardware_counted, owner_native, posix = sys.argv[1:]
+work, min_pct, aggregate, target, per_os, per_os_min, use_hardware, hardware, hardware_min, hardware_floors, hardware_counted, owner_native, posix, lookup = sys.argv[1:]
 min_pct, per_os_min, AGGREGATE = int(min_pct), Decimal(per_os_min), aggregate.split()  # exact: a floor may be fractional (49.30)
 hardware_min = Decimal(hardware_min)
 hardware_floors = {name: Decimal(floor) for name, floor in (pair.split('=') for pair in hardware_floors.split())}
@@ -430,7 +442,7 @@ if missing:
     print(f"::error::per-target {target} aggregate: required assemblies absent from the merged report: {missing}.")
     failed = True
 else:
-    gate("aggregate(Engine+Runtime+Updates+CrossPlatform+Boundaries+Desktop)", ordinary, AGGREGATE, min_pct)
+    gate("aggregate(Engine+Runtime+Updates+CrossPlatform+Boundaries+Desktop+Yaml+Scripting)", ordinary, AGGREGATE, min_pct)
 
 def gate_per_os(name, floor):
     """One per-OS assembly at its floor: from the ordinary reports, or merged with the same-target, same-tree hardware
@@ -475,14 +487,22 @@ for device_backed in hardware.split():
         measured = f"{coverable} coverable lines ({pct(covered, coverable)} by the tests this target runs)" if coverable else "absent from this target's reports"
         print(f"NOT COUNTED ({reason}) per-target {target} {device_backed}: {measured}")
 
-# The shared POSIX implementation, on the POSIX targets, from the ordinary reports.
-if posix:
-    if posix not in ordinary:
-        print(f"FAIL per-target {target} {posix}: absent from the merged report (it was not instrumented).")
-        print(f"::error::per-target {target} {posix}: absent from the merged report (it was not instrumented).")
+def gate_own(name):
+    """One assembly gated on its own at the minimum, from the ordinary reports; absent means it was not measured."""
+    global failed
+    if name not in ordinary:
+        print(f"FAIL per-target {target} {name}: absent from the merged report (it was not instrumented).")
+        print(f"::error::per-target {target} {name}: absent from the merged report (it was not instrumented).")
         failed = True
     else:
-        gate(posix, ordinary, [posix], min_pct)
+        gate(name, ordinary, [name], min_pct)
+
+# The shared POSIX implementation, on the POSIX targets, from the ordinary reports.
+if posix:
+    gate_own(posix)
+
+# The central service lookup, on every target, from the ordinary reports.
+gate_own(lookup)
 
 sys.exit(1 if failed else 0)
 PY

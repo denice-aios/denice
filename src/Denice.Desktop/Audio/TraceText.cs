@@ -6,7 +6,7 @@ using System.Runtime.CompilerServices;
 namespace Denice.Desktop.Audio;
 
 /// <summary>
-/// An interpolated <see cref="AudioTrace"/> message: formatted, with the invariant culture, only while a probe is installed,
+/// An interpolated <see cref="AudioTrace"/> message: formatted, with the invariant culture, only while the registered probe is on,
 /// so a normal build never formats a trace message or evaluates its holes' formatting.
 /// </summary>
 [InterpolatedStringHandler]
@@ -18,7 +18,7 @@ internal ref struct TraceText
     /// <summary>Initializes a new instance of the <see cref="TraceText"/> struct.</summary>
     /// <param name="literalLength">The literal characters in the message.</param>
     /// <param name="formattedCount">The holes in the message.</param>
-    /// <param name="on">Whether a probe is installed, and so whether the message is formatted.</param>
+    /// <param name="on">Whether the probe is on, and so whether the message is formatted.</param>
     public TraceText(int literalLength, int formattedCount, out bool on)
     {
         _on = on = AudioTrace.IsOn;
@@ -41,6 +41,6 @@ internal ref struct TraceText
     public void AppendFormatted<T>(T value, string? format) => _text.AppendFormatted(value, format);
 
     /// <summary>Gets the formatted message.</summary>
-    /// <returns>The message, or null when no probe was installed.</returns>
+    /// <returns>The message, or null when the probe was off.</returns>
     internal string? Text() => _on ? _text.ToStringAndClear() : null;
 }

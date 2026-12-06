@@ -8,11 +8,14 @@ namespace Denice.CrossPlatform.Windows.Browser;
 /// <summary>
 /// The Windows browser-audio redirection (<see cref="WindowsAudioRedirection"/>): libcef.dll's WASAPI enumerator, SAPI
 /// voice and wave-out imports lead into the shared <see cref="BrowserMixer"/>, played on the default render endpoint by a
-/// <see cref="WasapiMixerOutput"/>.
+/// <see cref="WasapiMixerOutput"/>. It is registered once per process and patches libcef.dll at most once.
 /// </summary>
 internal sealed class WindowsBrowserAudioRedirection : IBrowserAudioRedirection
 {
-    private WindowsBrowserAudioRedirection()
+    private bool _installed;
+
+    /// <summary>Initializes a new instance of the <see cref="WindowsBrowserAudioRedirection"/> class.</summary>
+    internal WindowsBrowserAudioRedirection()
     {
     }
 
@@ -23,9 +26,20 @@ internal sealed class WindowsBrowserAudioRedirection : IBrowserAudioRedirection
     public int OpenStreams => 0;
 
     /// <inheritdoc />
-    public void Install(MixerCore core, TimeProvider clock) => WindowsAudioRedirection.Install(core, clock);
+    /// <remarks>
+    /// The redirected objects reach the started core (<see cref="MixerCore"/>) and the clock through the lookup, so the
+    /// arguments are only checked.
+    /// </remarks>
+    public void Install(MixerCore core, TimeProvider clock)
+    {
+        ArgumentNullException.ThrowIfNull(core);
+        ArgumentNullException.ThrowIfNull(clock);
+        if (_installed)
+        {
+            throw new InvalidOperationException("Browser audio redirection is already installed in this process.");
+        }
 
-    /// <summary>Creates the redirection.</summary>
-    /// <returns>The redirection.</returns>
-    internal static IBrowserAudioRedirection Create() => new WindowsBrowserAudioRedirection();
+        _installed = true;
+        WindowsAudioRedirection.Install();
+    }
 }

@@ -1,10 +1,13 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using Denice.Abstractions.Contracts;
+using Denice.Composition;
 using Denice.CrossPlatform.Failures;
 using Denice.CrossPlatform.Windows.Desktop;
 using Denice.CrossPlatform.Windows.Recording;
 using Denice.Desktop;
+using Denice.Desktop.Frames;
+using Denice.Engine;
 using Denice.TestHelpers;
 using SkiaSharp;
 using Xunit;
@@ -22,14 +25,15 @@ public sealed class DesktopBehaviorTests
     [Trait(TestStability.CauseTrait, WindowDpiAwarenessRandom)]
     public void WindowOpensWithAClientAreaPumpsAndDisposesCleanly()
     {
-        WindowsWindow window = WindowsWindow.Create(320, 240, CallbackFailures.Create());
+        using TestLayer t = TestLookup.Begin(Unfaked.Production);
+        WindowsWindow window = WindowsWindow.Create(320, 240, new CallbackFailures());
         try
         {
             Assert.True(window.IsOpen);
             Assert.NotEqual(0, window.Handle);
             SKSizeI client = window.GetClientSize();
             Assert.True(client.Width > 0 && client.Height > 0);
-            window.Pump();
+            window.Pump(SceneFit.FollowsWindow);
             Assert.True(window.IsOpen);
         }
         finally
@@ -45,6 +49,7 @@ public sealed class DesktopBehaviorTests
     [Fact]
     public void MediaFoundationSessionClosesOnlyOnItsOpeningThread()
     {
+        using TestLayer t = TestLookup.Begin(Unfaked.Production);
         MfNative.Session session = MfNative.OpenSession();
         try
         {
@@ -68,6 +73,7 @@ public sealed class DesktopBehaviorTests
     [Fact]
     public void GpuContextUsesAHardwareAdapterOrRefusesSoftwareRendering()
     {
+        using TestLayer t = TestLookup.Begin(Unfaked.Production);
         WindowsGpuContext? context = null;
         Exception? failure = Record.Exception(() => context = WindowsGpuContext.Create());
         using (context)
@@ -90,43 +96,50 @@ public sealed class DesktopBehaviorTests
     {
         // The recorder is created on the compositor's device before the mixer and browser start. On a hardware adapter the
         // existing destination refuses the recorder; on a host without one the compositor refuses first. Either way the run
-        // ends with that error before any frame is presented or the browser starts, and the existing file is untouched.
-        ISystemServices services = SystemServicesBuilder.Real().Build();
-        string directory = services.FileSystem.GetDirectoryWriter().CreateTempSubdirectory("denice-windows-recording-");
+        // ends with that error before any frame is presented or the browser starts, and the existing file is untouched. The
+        // run's platform (the desktop, its window, encoder and mixer) is registered fresh on the test's layer, so this run
+        // leaves production's shared services untouched.
+        using TestLayer t = TestLookup.Begin(Unfaked.Production);
+        t.Register(PlatformServices.Register);
+        string directory = ServiceLookup.Get<IDirectoryWriter>().CreateTempSubdirectory("denice-windows-recording-");
         try
         {
             string existing = Path.Combine(directory, "existing.mp4");
-            services.FileSystem.GetFileWriter().WriteAllText(existing, "existing recording");
+            ServiceLookup.Get<IFileWriter>().WriteAllText(existing, "existing recording");
             var session = FixedApplicationSession.Create(new Uri("http://127.0.0.1/"));
-            IPlatformDesktop desktop = DesktopRun.Create(WindowsDesktopHost.Create(Termination()));
+            IPlatformDesktop desktop = ServiceLookup.Get<IPlatformDesktop>();
 
-            Exception? failure = Record.Exception(() => desktop.Run(session, existing, 1, InstantWaitClock.Create(), Path.Combine(directory, "cache"), 0, TimeSpan.FromSeconds(10)));
+            TimeProvider clock = InstantWaitClock.Create();
+            Exception? failure = Record.Exception(() => desktop.RunAndShutDown(run => run.Run(session, QuietStartup.Create(clock), existing, 1, new RunControl(), clock, Path.Combine(directory, "cache"), 0, TimeSpan.FromSeconds(10), recordingSize: null)));
 
             Assert.NotNull(failure);
-            Assert.Equal("existing recording", services.FileSystem.GetFileReader().ReadAllText(existing));
+            Assert.Equal("existing recording", ServiceLookup.Get<IFileReader>().ReadAllText(existing));
             Assert.Contains("Rendered 0 frames;", desktop.LastFrameStatistics, StringComparison.Ordinal);
-            Assert.Null(desktop.LastRecordingError);
+            RecordingAssert.NoError(desktop.LastRecordingError);
         }
         finally
         {
-            services.FileSystem.GetDirectoryWriter().DeleteDirectory(directory, true);
+            ServiceLookup.Get<IDirectoryWriter>().DeleteDirectory(directory, true);
         }
     }
 
     [Fact]
     public void AnUnsafeBrowserGpuCopyEndsTheProcessThroughTheOwnedEnvironment()
     {
-        // The termination the Windows door hands the desktop calls IEnvironment.FailFast with the reason; the fake
-        // environment throws where the real one ends the process.
-        var termination = Termination();
-        FakeFailFastException ended = Assert.Throws<FakeFailFastException>(() => termination.Terminate("copy still pending"));
+        // The termination calls the environment's FailFast with the reason; the fake environment throws where the real one
+        // ends the process.
+        using TestLayer t = TestLookup.Begin(Unfaked.Fail).Use<IEnvironment>(FakeEnvironment.ForHost());
+        FakeFailFastException ended = Assert.Throws<FakeFailFastException>(() => BrowserGpuCopyTermination.Terminate("copy still pending"));
         Assert.Equal("copy still pending", ended.Message);
     }
 
     [Fact]
     public void TheTerminationRequiresAnEnvironment()
     {
-        Assert.Throws<ArgumentNullException>(() => new BrowserGpuCopyTermination(null!));
+        // The termination gets the environment where it ends the process: with none, it is refused by name.
+        using TestLayer t = TestLookup.Begin(Unfaked.Fail);
+        ServiceRegistrationException refused = Assert.Throws<ServiceRegistrationException>(() => BrowserGpuCopyTermination.Terminate("copy still pending"));
+        Assert.Contains(nameof(IEnvironment), refused.Message, StringComparison.Ordinal);
     }
 
     [Theory]
@@ -148,8 +161,4 @@ public sealed class DesktopBehaviorTests
         // a removed or reset device is an ordinary error, and an unexplained failure on a live device ends the process.
         Assert.Equal((WindowsSharedFrame.CompletionStep)expected, WindowsSharedFrame.Classify(queryStatus, removedReason, TimeSpan.FromSeconds(elapsedSeconds), TimeSpan.FromSeconds(10)));
     }
-
-    // The termination the Windows door builds, over a fake environment whose FailFast throws instead of ending the run.
-    private static BrowserGpuCopyTermination Termination() =>
-        new(FakeEnvironment.Create(SystemServicesBuilder.Real().Build().Environment.GetHomeDirectory()));
 }

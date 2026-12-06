@@ -5,48 +5,46 @@ using Denice.Desktop.Browser;
 namespace Denice.CrossPlatform.Tests;
 
 /// <summary>
-/// A CEF runtime with no CEF: every call the browser makes on it, and on the browser it creates, is written to one ordered
-/// event log, and the browser's <see cref="BrowserState"/> is kept so a test can play CEF's callbacks into it.
+/// A CEF runtime with no CEF: it records each call in order and creates a browser handle with no native browser, so
+/// the one browser's state machine runs on any OS. Its <see cref="View"/> is the browser view the test registers.
 /// </summary>
 internal sealed class FakeChromiumRuntime : IChromiumRuntime
 {
-    /// <summary>Gets the ordered calls.</summary>
+    internal FakeChromiumRuntime() => View = new FakeBrowserView(Events);
+
+    /// <summary>Gets every call in order.</summary>
     internal List<string> Events { get; } = [];
 
-    /// <summary>Gets the state the browser handed to CreateBrowser.</summary>
+    /// <summary>Gets the state the browser was created with.</summary>
     internal BrowserState? State { get; private set; }
 
-    /// <summary>Gets the frame sink the browser handed to CreateBrowser.</summary>
-    internal IPlatformBrowserFrameSink? Frames { get; private set; }
+    /// <summary>Gets the handle of the created browser, null before one was created.</summary>
+    internal BrowserHandle? Handle { get; private set; }
 
-    /// <summary>Gets the live browser CreateBrowser made, if any.</summary>
-    internal FakeBrowserView? View { get; private set; }
+    /// <summary>Gets the browser view that records each call on the live browser into <see cref="Events"/>.</summary>
+    internal FakeBrowserView View { get; }
 
-    /// <summary>Gets or sets a value indicating whether CreateBrowser makes the browser (as OnAfterCreated would) before it fails.</summary>
+    /// <summary>Gets or sets whether a failing creation still creates the browser before it throws.</summary>
     internal bool CreatesBeforeFailing { get; set; } = true;
 
-    /// <summary>Gets or sets the failure CreateBrowser throws, or null.</summary>
+    /// <summary>Gets or sets the failure creation throws.</summary>
     internal Exception? CreateFailure { get; set; }
 
-    /// <summary>Gets or sets work run on each message-loop pass, as CEF's callbacks would run.</summary>
+    /// <summary>Gets or sets what one message loop pass does.</summary>
     internal Action? OnMessageLoop { get; set; }
 
-    /// <inheritdoc />
     public void Load() => Events.Add("load");
 
-    /// <inheritdoc />
     public void Initialize(string cachePath, int debugPort) => Events.Add($"initialize {cachePath} {debugPort}");
 
-    /// <inheritdoc />
-    public void CreateBrowser(Uri url, BrowserState state, IPlatformBrowserFrameSink frames, IPlatformBrowserAudioSink audio)
+    public void CreateBrowser(Uri url, BrowserState state)
     {
         Events.Add("create " + url.AbsoluteUri);
         State = state;
-        Frames = frames;
         if (CreateFailure is null || CreatesBeforeFailing)
         {
-            View = new FakeBrowserView(Events);
-            state.OnAfterCreated(View);
+            Handle = new BrowserHandle(null);
+            state.OnAfterCreated(Handle);
         }
 
         if (CreateFailure is { } failure)
@@ -55,35 +53,35 @@ internal sealed class FakeChromiumRuntime : IChromiumRuntime
         }
     }
 
-    /// <inheritdoc />
     public void DoMessageLoopWork()
     {
         Events.Add("message loop");
         OnMessageLoop?.Invoke();
     }
 
-    /// <inheritdoc />
     public void Shutdown() => Events.Add("shutdown");
 
-    /// <summary>The live browser, logging what the state machine asks of it.</summary>
-    /// <param name="events">The shared event log.</param>
+    /// <summary>A browser view that records each call on a browser, and keeps the browsers it released.</summary>
+    /// <param name="events">Where it records.</param>
     internal sealed class FakeBrowserView(List<string> events) : IBrowserView
     {
-        /// <summary>Gets a value indicating whether CEF released the browser.</summary>
-        internal bool Disposed { get; private set; }
+        /// <summary>Gets the browsers released, in order.</summary>
+        internal List<BrowserHandle> Released { get; } = [];
 
-        public void LoadUrl(string url) => events.Add("load url " + url);
+        public void LoadUrl(BrowserHandle browser, string url) => events.Add("load url " + url);
 
-        public void WasResized() => events.Add("resized");
+        public void WasResized(BrowserHandle browser) => events.Add("resized");
 
-        public void Close() => events.Add("close");
+        public void BeginFrame(BrowserHandle browser) => events.Add("begin frame");
 
-        public void MouseMove(int x, int y, bool leave) => events.Add($"move {x},{y} {leave}");
+        public void Close(BrowserHandle browser) => events.Add("close");
 
-        public void MouseClick(int x, int y, int button, bool mouseUp, int clickCount) => events.Add($"click {x},{y} {button} {mouseUp} {clickCount}");
+        public void MouseMove(BrowserHandle browser, int x, int y, bool leave) => events.Add($"move {x},{y} {leave}");
 
-        public void MouseWheel(int x, int y, int deltaX, int deltaY) => events.Add($"wheel {x},{y} {deltaX},{deltaY}");
+        public void MouseClick(BrowserHandle browser, int x, int y, int button, bool mouseUp, int clickCount) => events.Add($"click {x},{y} {button} {mouseUp} {clickCount}");
 
-        public void Dispose() => Disposed = true;
+        public void MouseWheel(BrowserHandle browser, int x, int y, int deltaX, int deltaY) => events.Add($"wheel {x},{y} {deltaX},{deltaY}");
+
+        public void Release(BrowserHandle browser) => Released.Add(browser);
     }
 }

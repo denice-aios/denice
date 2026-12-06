@@ -3,6 +3,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Denice.Abstractions.Contracts;
+using Denice.Composition;
 
 namespace Denice.CrossPlatform.Tests;
 
@@ -16,13 +17,11 @@ internal static class AudioProofOffline
     private static readonly JsonSerializerOptions Indented = new() { WriteIndented = true };
 
     /// <summary>Scores every pass under the evidence root and returns the result.</summary>
-    /// <param name="services">The real system services.</param>
     /// <param name="root">handoff/audio-proofs/evidence.</param>
     /// <returns>The JSON result.</returns>
-    internal static string Run(ISystemServices services, string root)
+    internal static string Run(string root)
     {
-        ArgumentNullException.ThrowIfNull(services);
-        IFileReader files = services.FileSystem.GetFileReader();
+        IFileReader files = ServiceLookup.Get<IFileReader>();
         float[] baselineRight = AudioProofScore.Channel(files.ReadAllBytes(Path.Combine(root, "linux-x64-baseline", "out-sink.f32")), 1);
         AudioProofScore.MediaReference reference = AudioProofScore.MediaReference.FromCapture(baselineRight, "linux-x64-baseline/out-sink.f32", false);
         var result = new JsonObject

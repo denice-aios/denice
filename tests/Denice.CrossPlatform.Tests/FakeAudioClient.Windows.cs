@@ -1,7 +1,9 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System.Runtime.InteropServices.Marshalling;
+using Denice.Composition;
 using Denice.CrossPlatform.Windows.Browser;
+using Denice.CrossPlatform.Windows.Native;
 
 namespace Denice.CrossPlatform.Tests;
 
@@ -19,7 +21,7 @@ internal sealed partial class FakeAudioClient(TimeProvider clock) : IAudioClient
     internal const uint BufferFrames = 960;
 
     // The render buffer Chromium would write, native as WASAPI's is: stereo float frames.
-    private readonly nint _buffer = ComNative.Com.CopyToTaskMemory(new byte[BufferFrames * 2 * sizeof(float)]);
+    private readonly nint _buffer = ServiceLookup.Get<IComRuntime>().CopyToTaskMemory(new byte[BufferFrames * 2 * sizeof(float)]);
     private readonly List<float> _written = [];
     private readonly Lock _gate = new();
     private BorrowedEvent? _event;
@@ -131,7 +133,7 @@ internal sealed partial class FakeAudioClient(TimeProvider clock) : IAudioClient
         var ticks = new CancellationTokenSource();
         _ticks = ticks;
         CancellationToken token = ticks.Token;
-        _ = Task.Run(() => Tick(token), token);
+        _ = DedicatedThread.Run(() => Tick(token));
         return ComNative.Ok;
     }
 
@@ -158,7 +160,7 @@ internal sealed partial class FakeAudioClient(TimeProvider clock) : IAudioClient
     /// <inheritdoc />
     public int GetService(in Guid iid, out nint service)
     {
-        service = iid == typeof(IAudioRenderClient).GUID ? ComNative.Com.Expose(this, iid) : 0;
+        service = iid == typeof(IAudioRenderClient).GUID ? ServiceLookup.Get<IComRuntime>().Expose(this, iid) : 0;
         return service == 0 ? ComNative.NoInterface : ComNative.Ok;
     }
 
@@ -185,7 +187,7 @@ internal sealed partial class FakeAudioClient(TimeProvider clock) : IAudioClient
         {
             lock (_gate)
             {
-                _written.AddRange(ComNative.Com.Borrow<float>(_buffer, (int)frames * 2).ToArray());
+                _written.AddRange(ServiceLookup.Get<IComRuntime>().Borrow<float>(_buffer, (int)frames * 2).ToArray());
             }
         }
 
@@ -200,7 +202,7 @@ internal sealed partial class FakeAudioClient(TimeProvider clock) : IAudioClient
         _ticks?.Dispose();
         _ticks = null;
         _event?.Dispose();
-        ComNative.Com.FreeTaskMemory(_buffer);
+        ServiceLookup.Get<IComRuntime>().FreeTaskMemory(_buffer);
     }
 
     private void Tick(CancellationToken stop)

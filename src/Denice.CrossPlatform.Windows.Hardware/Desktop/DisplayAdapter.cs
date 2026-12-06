@@ -9,5 +9,6 @@ namespace Denice.CrossPlatform.Windows.Hardware.Desktop;
 /// <param name="VendorId">The PCI vendor identifier.</param>
 /// <param name="DeviceId">The PCI device identifier.</param>
 /// <param name="IsSoftware">Whether DXGI flags the adapter as a software rasterizer.</param>
+/// <param name="Luid">The adapter's locally unique identifier, which names this adapter (not a model) until the system restarts.</param>
 [StructLayout(LayoutKind.Auto)]
-internal readonly record struct DisplayAdapter(string Description, uint VendorId, uint DeviceId, bool IsSoftware);
+internal readonly record struct DisplayAdapter(string Description, uint VendorId, uint DeviceId, bool IsSoftware, long Luid);

@@ -23,12 +23,18 @@ import xml.etree.ElementTree as ET
 
 EXPECTED = {
     'Denice.CrossPlatform.Tests.DesktopGpuTests.ADesktopRecordingThatCannotStart_EndsBeforeTheBrowserStarts_AndKeepsTheExistingFile',
+    'Denice.CrossPlatform.Tests.DesktopGpuTests.APlatformRegisteredFreshAfterGStreamerStartedInTheProcessCreatesPackagedElements',
+    'Denice.CrossPlatform.Tests.DesktopGpuTests.ASharedContextOnItsOwnThreadWritesPicturesTheWindowContextReadsAndFencesPassBothWays',
     'Denice.CrossPlatform.Tests.DesktopGpuTests.CefDmaBufFramesImportThroughLinuxSharedFrameAndKeepTheirColors',
+    'Denice.CrossPlatform.Tests.DesktopGpuTests.CudaMapOnAStreamOrdersEachRecordingCopyAfterTheWindowsGlWorkWithoutAGlFinish',
     'Denice.CrossPlatform.Tests.DesktopGpuTests.DesktopRecordingCarriesVideoAndBrowserAudioFromTheFirstSample',
     'Denice.CrossPlatform.Tests.DesktopGpuTests.HardwareEncoderFinalizesGpuFramesWithOriginalTimestamps',
+    'Denice.CrossPlatform.Tests.DesktopGpuTests.HardwareEncoderKeepsUnevenFrameTimes',
     'Denice.CrossPlatform.Tests.DesktopGpuTests.HardwareWindowRendersDistinctFramebuffersAndPresents',
     'Denice.CrossPlatform.Tests.DesktopGpuTests.PageSpeechDuringAnUtteranceRecoversThroughTheSupervisorsNewAttemptAndTheFollowersNavigation',
     'Denice.CrossPlatform.Tests.DesktopGpuTests.RecordingDestinationCreatesExclusivelyAndPreservesExistingBytes',
+    'Denice.CrossPlatform.Tests.DesktopGpuTests.TheCoreOpensDiagnosticsAndShowsTheOsAndCpuCardsWithTheRunner',
+    'Denice.CrossPlatform.Tests.DesktopGpuTests.TheScreenStartsInNoneAndDiagnosticsOpensAndClosesTheEmptyDisplayInGoldenRight',
 }
 NS = {'t': 'http://microsoft.com/schemas/VisualStudio/TeamTest/2010'}
 
@@ -37,7 +43,7 @@ def require(ok, message):
         raise ValueError(message)
 
 def names(actual):
-    require(collections.Counter(actual) == collections.Counter(EXPECTED), 'Expected exactly the Linux renderer, recording-destination, hardware encoder, CEF DMA-BUF import, desktop recording start-failure, desktop recording and page speech recovery cases.')
+    require(collections.Counter(actual) == collections.Counter(EXPECTED), 'Expected exactly the Linux renderer, recording-destination, hardware encoder, uneven frame times, CEF DMA-BUF import, desktop recording start-failure, fresh-platform GStreamer, desktop recording, page speech recovery, screen and Diagnostics cases, and the frame-ownership probes (shared import context, CUDA stream ordering).')
 
 def discovery(path):
     text = Path(path).read_text()
@@ -72,20 +78,25 @@ def unstable(directory):
         print('No hardware.trx: the Linux GPU fixtures did not produce results.')
         return
     require(listing.is_file(), 'Missing unstable-tests.txt beside hardware.trx.')
+    # Each line: name, cause, and the signature (the text the test's own output carries when that cause is what failed it).
     causes = {}
     for line in listing.read_text().splitlines():
-        name, separator, cause = line.partition('\t')
-        require(separator == '\t' and name in EXPECTED and cause and name not in causes, 'Invalid Unstable test listing line: ' + line)
-        causes[name] = cause
+        fields = line.split('\t')
+        require(len(fields) == 3 and fields[0] in EXPECTED and all(fields) and fields[0] not in causes, 'Invalid Unstable test listing line: ' + line)
+        causes[fields[0]] = (fields[1], fields[2])
     rows = ET.parse(report).getroot().findall('t:Results/t:UnitTestResult', NS)
-    failed = sorted(row.get('testName') for row in rows if row.get('outcome') != 'Passed')
+    failed = sorted((row for row in rows if row.get('outcome') != 'Passed'), key=lambda row: row.get('testName'))
     if not failed:
         print('Linux GPU fixtures: no failed tests.')
         return
     print('Linux GPU fixtures failed:')
     print()
-    for name in failed:
-        flag = ' - Unstable: ' + causes[name] if name in causes else ''
+    for row in failed:
+        name = row.get('testName')
+        # The cause is named only when the failed test's own output (its StdOut and error) carries the cause's signature;
+        # any other failure of a flagged test is read from its own evidence.
+        cause, signature = causes.get(name, (None, None))
+        flag = ' - Unstable: ' + cause if cause and signature in ''.join(row.itertext()) else ''
         print('- `' + name.rsplit('.', 1)[-1] + '`' + flag)
 
 def inventory(root):
@@ -200,10 +211,24 @@ def self_test():
             report.write_text(invalid)
             rejected(lambda: results(root))
         listing = root / 'unstable-tests.txt'
-        listing.write_text(sorted(EXPECTED)[0] + '\tcef#0 synthetic cause\n')
-        report.write_text(valid.replace('outcome="Passed"', 'outcome="Failed"', 1))
-        unstable(root)
-        listing.write_text('UnknownTest\tcause\n')
+        listing.write_text(sorted(EXPECTED)[0] + '\tcef#0 synthetic cause\tsynthetic abort\n')
+        def summary():
+            captured, stdout = io.StringIO(), sys.stdout
+            sys.stdout = captured
+            try:
+                unstable(root)
+            finally:
+                sys.stdout = stdout
+            return captured.getvalue()
+        first = '<UnitTestResult testName="' + sorted(EXPECTED)[0] + '" outcome="Passed" />'
+        # A flagged test that failed for another reason is listed without the cause; one whose output carries the signature names it.
+        report.write_text(valid.replace(first, first.replace('Passed', 'Failed').replace(' />', '><Output><StdOut>assertion failed</StdOut></Output></UnitTestResult>')))
+        require('cef#0' not in summary(), 'The Unstable cause was named for a failure whose output lacks its signature.')
+        report.write_text(valid.replace(first, first.replace('Passed', 'Failed').replace(' />', '><Output><StdOut>synthetic abort</StdOut></Output></UnitTestResult>')))
+        require('Unstable: cef#0 synthetic cause' in summary(), 'The Unstable cause was not named for a failure whose output carries its signature.')
+        listing.write_text('UnknownTest\tcause\tsignature\n')
+        rejected(lambda: unstable(root))
+        listing.write_text(sorted(EXPECTED)[0] + '\tcause\n')
         rejected(lambda: unstable(root))
         listing.write_text(sorted(EXPECTED)[0] + '\n')
         rejected(lambda: unstable(root))
@@ -312,7 +337,7 @@ if [[ ${3:-} == --hardware-fixtures ]]; then
     exit "$status"
   }
   trap preserve_fixture_output EXIT
-  printf '%s\n' 'Scope: X11/EGL/Skia renderer/presentation, exclusive recording destination, hardware encoder EOS/artifact creation, CEF DMA-BUF import, desktop recording start failure, desktop recording with browser audio (decoded ramps: lead, silence, after-silence and tail), and page speech recovery during an utterance (supervisor restart, follower navigation, extension reconnection; verdicts in speech-recovery.json).' \
+  printf '%s\n' 'Scope: X11/EGL/Skia renderer/presentation, exclusive recording destination, hardware encoder EOS/artifact creation, CEF DMA-BUF import, desktop recording start failure, desktop recording with browser audio (decoded ramps: lead, silence, after-silence and tail), page speech recovery during an utterance (supervisor restart, follower navigation, extension reconnection; verdicts in speech-recovery.json), the screen (None, Diagnostics into Golden Right and back, pressed through the debugging port; screen-linux.mp4), and Diagnostics driven by the core (the OS and CPU cards with the runner; diagnostics-linux.mp4).' \
     'Displayed scanout and a sound device: NOT_TESTED. Independent decoded MP4 colors/timestamps: PENDING.' > "$output/linux-fixture-scope.txt"
   # The Stability=Unstable tests and their causes, from the test assembly's own traits, for the step summary (--fixture-unstable).
   "$payload/tests/Denice.CrossPlatform.Tests" unstable-tests > "$output/unstable-tests.txt"
@@ -332,11 +357,25 @@ fi
 video="$output/denice-orb.mp4"
 if [[ -e "$video" ]]; then echo 'The recording destination already exists.' >&2; exit 2; fi
 shopt -s nullglob
+# Denice starts the way a user starts it: the loader `denice` at the root of the install layout starts the versioned Rust
+# entry (the host), which loads Denice Runtime into its own process with the loader handshake.
+loader="$payload/denice"
+if [[ ! -x $loader ]]; then echo 'Expected the executable loader denice at the root of the linux-x64 install layout.' >&2; exit 2; fi
 entries=("$payload"/versions/*/denice-v*-linux-x64)
 if [[ ${#entries[@]} -ne 1 || ! -x ${entries[0]} ]]; then echo 'Expected exactly one executable linux-x64 versioned entry.' >&2; exit 2; fi
-entry=${entries[0]}
-if [[ ! -f $(dirname "$entry")/Denice.Runtime.dll ]]; then echo 'Packaged Runtime is missing beside Rust entry.' >&2; exit 2; fi
+version_dir=$(dirname "${entries[0]}")
+if [[ ! -f $version_dir/Denice.Runtime.dll ]]; then echo 'Packaged Runtime is missing beside Rust entry.' >&2; exit 2; fi
+if [[ -e $version_dir/.started ]]; then echo 'The install layout must be fresh: its version already records a start.' >&2; exit 2; fi
 command -v timeout >/dev/null
-timeout --kill-after=5s 120s "$entry" gui --duration 2.5 --record "$video" > "$output/application.stdout.txt" 2> "$output/application.stderr.txt"
+# Denice runs with a temporary home, with its background update check switched off through its own Settings, so the run
+# never reaches the network or the runner's own settings (as eng/loader-e2e-test.sh does).
+home=$(mktemp -d)
+trap 'rm -rf "$home"' EXIT
+mkdir -p "$home/.config/denice" && printf 'updates.enabled: false\n' > "$home/.config/denice/settings.yaml"
+HOME="$home" XDG_CONFIG_HOME="$home/.config" XDG_CACHE_HOME="$home/.cache" XDG_DATA_HOME="$home/.local/share" \
+  timeout --kill-after=5s 120s "$loader" gui --duration 2.5 --record "$video" > "$output/application.stdout.txt" 2> "$output/application.stderr.txt"
 if [[ ! -s "$video" ]]; then echo 'DENICE did not produce a nonempty MP4.' >&2; exit 1; fi
+# Denice Runtime writes .started only when the loader handshake reached it, so its presence proves the loader path.
+if [[ ! -f $version_dir/.started ]]; then echo 'Denice Runtime did not record a start through the loader (no .started marker).' >&2; exit 1; fi
+echo "The loader $loader started $(basename "${entries[0]}"), and Denice Runtime recorded the loader handshake in $(basename "$version_dir")/.started." | tee "$output/loader-launch.txt"
 echo 'DENICE exited zero and produced an MP4. Playback, GPU use, native-buffer import, frame rate and audio synchronization still require validation.'

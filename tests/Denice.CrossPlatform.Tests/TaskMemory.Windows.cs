@@ -1,6 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System.Runtime.InteropServices;
+using Denice.Composition;
 using Denice.CrossPlatform.Windows.Browser;
 using Denice.CrossPlatform.Windows.Native;
 
@@ -12,7 +13,6 @@ namespace Denice.CrossPlatform.Tests;
 /// </summary>
 internal sealed class TaskMemory : IDisposable
 {
-    private static readonly IComRuntime Com = ComNative.Com;
     private readonly int _length;
 
     private TaskMemory(nint address, int length)
@@ -25,15 +25,15 @@ internal sealed class TaskMemory : IDisposable
     internal nint Address { get; }
 
     /// <summary>Gets the memory's bytes.</summary>
-    internal Span<byte> Bytes => Com.Borrow<byte>(Address, _length);
+    internal Span<byte> Bytes => ServiceLookup.Get<IComRuntime>().Borrow<byte>(Address, _length);
 
     /// <inheritdoc />
-    public void Dispose() => Com.FreeTaskMemory(Address);
+    public void Dispose() => ServiceLookup.Get<IComRuntime>().FreeTaskMemory(Address);
 
     /// <summary>Copies bytes into new memory.</summary>
     /// <param name="bytes">The bytes.</param>
     /// <returns>The memory.</returns>
-    internal static TaskMemory Of(ReadOnlySpan<byte> bytes) => new(Com.CopyToTaskMemory(bytes), bytes.Length);
+    internal static TaskMemory Of(ReadOnlySpan<byte> bytes) => new(ServiceLookup.Get<IComRuntime>().CopyToTaskMemory(bytes), bytes.Length);
 
     /// <summary>Allocates zeroed memory, such as an out parameter's.</summary>
     /// <param name="length">The size in bytes.</param>

@@ -8,14 +8,15 @@
 #
 #   windows-gpu-vm.sh start       for each VM in order: stamp the run's start on it and start it (retrying transient
 #                                 errors); when its region has no capacity, move to the next. Wait until the started
-#                                 VM's guest agent is ready and report it (notice, step summary, outputs vm-name and
-#                                 runner-name)
+#                                 VM's guest agent is ready, give it its sound device (eng/windows/virtual-audio.ps1,
+#                                 as SYSTEM through the VM's run command) and report it (notice, step summary, outputs
+#                                 vm-name and runner-name)
 #   windows-gpu-vm.sh deallocate  deallocate every VM that is not deallocated, unless another CI run still needs them
-#                                 (ci.yml windows-stop)
+#                                 (windows-gpu-vm.yml, the windows-stop job)
 #   windows-gpu-vm.sh reap        the same, with a warning for each VM it deallocates (scheduled backstop)
 #
 # Needs an `az` session (azure/login, OIDC, environment windows-gpu) whose only rights are read, instanceView/read,
-# start, deallocate and tags/write on these VMs, and: AZURE_SUBSCRIPTION_ID, VM_RESOURCE_GROUP, VM_NAMES (space
+# start, deallocate, runCommand and tags/write on these VMs (role "Denice CI GPU VM operator"), and: AZURE_SUBSCRIPTION_ID, VM_RESOURCE_GROUP, VM_NAMES (space
 # separated, in order), GH_TOKEN (actions: read), GITHUB_REPOSITORY, GITHUB_RUN_ID and RUNNER_LABEL (the runners'
 # label, variable DENICE_WINDOWS_GPU_RUNNER); start also writes GITHUB_OUTPUT and GITHUB_STEP_SUMMARY.
 set -euo pipefail
@@ -83,6 +84,17 @@ wait_ready() {
   exit 1
 }
 
+# Gives the started VM its sound device (eng/windows/virtual-audio.ps1), run as SYSTEM through the VM's run command, so
+# the runner never needs administrator rights; idempotent. Its output goes to the log and the step summary.
+setup_audio() {
+  local vm=$1 message
+  message=$(az vm run-command invoke --ids "$(vm_id "$vm")" --command-id RunPowerShellScript \
+    --scripts "@$(dirname "${BASH_SOURCE[0]}")/windows/virtual-audio.ps1" --query 'value[].message' -o tsv)
+  echo "$message"
+  { echo "Sound device on \`$vm\` (eng/windows/virtual-audio.ps1):"; echo '```'; echo "$message"; echo '```'; } >>"$GITHUB_STEP_SUMMARY"
+  grep -q '^virtual-audio: ready' <<<"$message" || { echo "::error title=Windows GPU VM has no sound device::eng/windows/virtual-audio.ps1 did not finish on $vm; see its output above."; exit 1; }
+}
+
 start() {
   : "${GITHUB_OUTPUT:?}" "${GITHUB_STEP_SUMMARY:?}" "${RUNNER_LABEL:?}"
   local vm region
@@ -90,6 +102,7 @@ start() {
     stamp_run_start "$vm"
     start_vm "$vm" || continue
     wait_ready "$vm"
+    setup_audio "$vm"
     region=$(az vm show --ids "$(vm_id "$vm")" --query location -o tsv)
     # Each VM's runner is named after the VM.
     echo "::notice title=Windows GPU VM::$vm ($region) is running; its runner is $vm (label $RUNNER_LABEL)."

@@ -4,6 +4,7 @@
 //! (the Rust counterpart of the C# rule that OS branching lives only in the cross-platform layer).
 
 use crate::protocol::ENTRY_PREFIX;
+use crate::version::Version;
 use std::path::{Path, PathBuf};
 
 /// The .NET runtime identifier of this build's target (the same names the release files use).
@@ -48,6 +49,33 @@ const HOSTFXR: &str = "hostfxr.dll";
 const HOSTFXR: &str = "libhostfxr.dylib";
 #[cfg(target_os = "linux")]
 const HOSTFXR: &str = "libhostfxr.so";
+
+/// The browser library's path in a version folder on this platform (eng/loader-protocol.json, `browser.library`).
+#[must_use]
+pub const fn browser_library() -> &'static str {
+    BROWSER_LIBRARY
+}
+
+#[cfg(windows)]
+const BROWSER_LIBRARY: &str = crate::protocol::BROWSER_LIBRARY_WIN;
+#[cfg(target_os = "macos")]
+const BROWSER_LIBRARY: &str = crate::protocol::BROWSER_LIBRARY_OSX;
+#[cfg(target_os = "linux")]
+const BROWSER_LIBRARY: &str = crate::protocol::BROWSER_LIBRARY_LINUX;
+
+/// The libraries the entry loads first, in order, by their path in a version folder on this platform
+/// (eng/loader-protocol.json, `sharedLibraries`).
+#[must_use]
+pub const fn shared_libraries() -> &'static [&'static str] {
+    SHARED_LIBRARIES
+}
+
+#[cfg(windows)]
+const SHARED_LIBRARIES: &[&str] = &crate::protocol::SHARED_LIBRARIES_WIN;
+#[cfg(target_os = "macos")]
+const SHARED_LIBRARIES: &[&str] = &crate::protocol::SHARED_LIBRARIES_OSX;
+#[cfg(target_os = "linux")]
+const SHARED_LIBRARIES: &[&str] = &crate::protocol::SHARED_LIBRARIES_LINUX;
 
 /// The loader program's file name: `denice`, or `denice.exe` on Windows (Tim, 16 November 2026).
 #[must_use]
@@ -113,19 +141,22 @@ pub fn is_loader_artifact(path: &Path) -> bool {
 
 /// The folder that holds `versions/` for the running loader program. On macOS it is
 /// `~/Library/Application Support/Denice` (Tim, pkg-494745156d56 macos-versions: "Application Support"), so `Denice.app`
-/// can live anywhere; elsewhere it is the loader's own folder (the per-user install folder).
+/// can live anywhere; elsewhere it is the loader's own folder (the per-user install folder). A local build
+/// ([`Version::is_local`], eng/devsetup.sh run) keeps its versions beside its own app on macOS too, never in the
+/// installed Denice's folder.
 #[must_use]
 pub fn data_root_of(loader_program: &Path) -> Option<PathBuf> {
-    data_root_for(loader_program, std::env::var_os("HOME").map(PathBuf::from).as_deref())
+    let local_build = Version::of_this_build().is_ok_and(|version| version.is_local());
+    data_root_for(loader_program, std::env::var_os("HOME").map(PathBuf::from).as_deref(), local_build)
 }
 
-/// [`data_root_of`] with the home folder given (macOS only reads it).
+/// [`data_root_of`] with the home folder (macOS only reads it) and whether this is a local build given.
 #[must_use]
-pub fn data_root_for(loader_program: &Path, home: Option<&Path>) -> Option<PathBuf> {
-    if LOADER_ARTIFACT.is_some() {
-        home.map(|home| home.join(MAC_DATA_FOLDER))
-    } else {
-        loader_program.parent().map(Path::to_path_buf)
+pub fn data_root_for(loader_program: &Path, home: Option<&Path>, local_build: bool) -> Option<PathBuf> {
+    match LOADER_ARTIFACT {
+        Some(_) if local_build => loader_artifact_of(loader_program)?.parent().map(Path::to_path_buf),
+        Some(_) => home.map(|home| home.join(MAC_DATA_FOLDER)),
+        None => loader_program.parent().map(Path::to_path_buf),
     }
 }
 

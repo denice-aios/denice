@@ -1,0 +1,109 @@
+/* The Denice screen: the decided layout, with only what is real today. It starts in None, the orb alone. The
+ * Diagnostics button opens the Diagnostics display in Golden Right, entering from the right, and pressing it again
+ * returns to None. There is no speech region and no way to switch layouts yet. The host draws the GPU orb where the
+ * Orb slot reports, and its boot show follows the motion preference the page reports. The Credits button sits at the
+ * window's bottom left.
+ *
+ * Diagnostics draws only what the core sends over the screen channel (channel.js; Diagnostics/DiagnosticsMessages.cs):
+ * the cards' facts, the cards shown so far, and the run's snapshots. The core asks it to open Diagnostics (answered once
+ * the display has slid in, after the hidden warm-up) and to show each card (answered once the card's entrance ends).
+ */
+(function () {
+  'use strict';
+
+  const UI = window.DeniceUI;
+  const opensIn = 'goldenRight';
+  const shell = UI.LayoutShell.mount(document.body, {
+    mode: 'none',
+    width: innerWidth,
+    height: innerHeight,
+    speech: false,
+    hostDrawn: true,
+    display: { content: 'empty' },
+    onDiagnostics: (open) => shell.set({ mode: open ? opensIn : 'none' }),
+  });
+  shell.parts.orb.set({ onRect: window.DeniceHost.orb });
+  window.DeniceHost.motion();
+  // The display's slide runs once now, unseen, so the browser has prepared it and the first press slides.
+  shell.warmDisplay(opensIn);
+  addEventListener('resize', () => shell.set({ width: innerWidth, height: innerHeight }));
+
+  const credits = UI.Credits({});
+  shell.el.append(credits.el);
+
+  // ── Diagnostics ──
+  /** Where the window shows Diagnostics in a layout: the right bar at Compact density in the compacted layouts, the
+   *  display otherwise (Full side by side, Golden in one column). The run shows in Golden only for now (Tim: "Let me
+   *  see it in Goldan Right first then We'll figure out how to compress it"). */
+  const placeOf = (mode) => (mode.startsWith('compact') ? { density: 'compact', slot: shell.parts.rightBar.el }
+    : { density: mode === 'full' ? 'full' : 'golden', slot: shell.parts.display.empty });
+  const entering = new Map();
+  const runner = UI.RunnerPanel({});
+  const view = UI.CardsView({ onShown: (key) => { const done = entering.get(key); entering.delete(key); if (done) done(); } });
+  let facts = null, run = null;
+  const shown = [];
+
+  /** Draws the cards shown so far and the run where the layout puts them; enter: a card new in this draw comes in. */
+  function draw(enter) {
+    const place = placeOf(shell.props.mode);
+    if (view.el.parentNode !== place.slot) place.slot.append(view.el);
+    runner.set({ run });
+    view.set({ density: place.density, enter, footer: run && place.density === 'golden' ? runner.el : null,
+      cards: facts ? shown.map((key) => ({ key, head: UI.HEADS[key](facts) })) : [] });
+  }
+
+  const isOpen = () => shell.props.mode === opensIn;
+  const press = () => { shell.parts.diagnostics.set({ pressed: true }); shell.set({ mode: opensIn }); draw(false); };
+  /** Resolves once the hidden warm-up slide is not running (it is done, or waits for motion and a set() ends it). */
+  const warmed = () => new Promise((resolve) => {
+    const settled = () => shell.el.dataset.warm !== 'running';
+    if (settled()) { resolve(); return; }
+    const watch = new MutationObserver(() => { if (settled()) { watch.disconnect(); resolve(); } });
+    watch.observe(shell.el, { attributes: true, attributeFilter: ['data-warm'] });
+  });
+  /** Resolves once the display's own slide ends; at once when nothing slides (reduced motion). */
+  const slid = () => new Promise((resolve) => {
+    const display = shell.parts.display.el;
+    if (UI.reducedMotion(shell.el)) { resolve(); return; }
+    const end = (e) => {
+      if (e.target !== display || e.propertyName !== 'transform') return;
+      display.removeEventListener('transitionend', end); display.removeEventListener('transitioncancel', end);
+      resolve();
+    };
+    display.addEventListener('transitionend', end);
+    display.addEventListener('transitioncancel', end);
+  });
+
+  const channel = window.DeniceChannel.connect({ endpoint: 'screen', onNote: (line) => console.warn(line) });
+  channel.on('diagnostics.facts', (body) => { facts = body; draw(false); });
+  channel.on('diagnostics.run', (body) => { run = body; draw(false); });
+  // What the display holds, drawn at once with no entrance: a page that loads mid-run shows the same.
+  channel.on('diagnostics.view', (body) => {
+    for (const key of body.cards) if (!shown.includes(key)) shown.push(key);
+    if (body.open && !isOpen()) press(); else draw(false);
+  });
+  channel.handle('diagnostics.open', async () => {
+    await warmed();
+    if (isOpen()) return {};
+    const slide = slid();
+    press();
+    await slide;
+    return {};
+  });
+  channel.handle('diagnostics.show', ({ card }) => {
+    if (!facts) throw Object.assign(new Error('the ' + card + ' card has no facts yet'), { code: window.DeniceChannel.FAULTS.refused });
+    if (shown.includes(card)) return {};
+    shown.push(card);
+    return new Promise((resolve) => {
+      entering.set(card, () => resolve({}));
+      try {
+        draw(true);
+      } catch (err) {
+        // The card could not be drawn (a logo without its caption): it is not shown, and the core hears why.
+        shown.splice(shown.indexOf(card), 1);
+        entering.delete(card);
+        throw err;
+      }
+    });
+  });
+})();

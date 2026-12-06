@@ -1,6 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using Denice.Desktop.Recording;
+using Denice.TestHelpers;
 using Microsoft.Extensions.Time.Testing;
 using Xunit;
 
@@ -24,6 +25,7 @@ public sealed class RecordingAudioTimelineTests
     [Fact]
     public void FrameSamplePosition_MapsVideoTimeToAudioSamples()
     {
+        using TestLayer layer = Begin();
         Assert.Equal(0, RecordingAudioTimeline.FrameSamplePosition(0, 60));
         Assert.Equal(800, RecordingAudioTimeline.FrameSamplePosition(1, 60));
         Assert.Equal(48000, RecordingAudioTimeline.FrameSamplePosition(60, 60));
@@ -33,6 +35,7 @@ public sealed class RecordingAudioTimelineTests
     [Fact]
     public void Stream_IsInactiveUntilBegunOrAPacketArrives_AndInactiveAgainAfterEnd()
     {
+        using TestLayer layer = Begin();
         RecordingAudioTimeline timeline = Create();
         Assert.False(timeline.IsStreamActive);
 
@@ -49,6 +52,7 @@ public sealed class RecordingAudioTimelineTests
     [Fact]
     public void Place_AnchorsTheFirstPacketWhereItWasProduced_NotWhereItWasDelivered_ReadingTheOriginOnlyThen()
     {
+        using TestLayer layer = Begin();
         RecordingAudioTimeline timeline = Create();
         _clock.Advance(TimeSpan.FromMilliseconds(250));
         long produced = Pts(250);
@@ -68,6 +72,7 @@ public sealed class RecordingAudioTimelineTests
     [Fact]
     public void Place_StartsAPacketProducedBeforeTheOriginAtTheOrigin_AndContinuesFromIt()
     {
+        using TestLayer layer = Begin();
         RecordingAudioTimeline timeline = Create();
 
         long first = Place(timeline, Pts(-500));
@@ -82,6 +87,7 @@ public sealed class RecordingAudioTimelineTests
     [Fact]
     public void Place_ContinuesFromThePreviousPacket_WhenTheTimestampDriftsByLessThanAPacket()
     {
+        using TestLayer layer = Begin();
         RecordingAudioTimeline timeline = Create();
         _clock.Advance(TimeSpan.FromSeconds(6));
         long first = Place(timeline, Pts(5000));
@@ -98,6 +104,7 @@ public sealed class RecordingAudioTimelineTests
     [Fact]
     public void Place_PreservesAGapLargerThanAPacket_AsSilenceTheNextPacketEstablishes()
     {
+        using TestLayer layer = Begin();
         RecordingAudioTimeline timeline = Create();
         _clock.Advance(TimeSpan.FromSeconds(6));
         long first = Place(timeline, Pts(5000));
@@ -114,6 +121,7 @@ public sealed class RecordingAudioTimelineTests
     [Fact]
     public void Place_StartsANewEpochOnABackwardsClockJump_WithoutRewindingPlacedSamples()
     {
+        using TestLayer layer = Begin();
         RecordingAudioTimeline timeline = Create();
         _clock.Advance(TimeSpan.FromSeconds(6));
         long first = Place(timeline, Pts(5000));
@@ -133,6 +141,7 @@ public sealed class RecordingAudioTimelineTests
     [Fact]
     public void BeginStream_ReanchorsTheNextPacket_WhereItWasProducedButNeverBeforePlacedSamples()
     {
+        using TestLayer layer = Begin();
         RecordingAudioTimeline timeline = Create();
         long first = Place(timeline, Pts(0));
         timeline.Advance(first, Frames);
@@ -151,6 +160,7 @@ public sealed class RecordingAudioTimelineTests
     [Fact]
     public void Place_WithoutAdvance_LeavesTheNextPacketAtTheSamePosition()
     {
+        using TestLayer layer = Begin();
         RecordingAudioTimeline timeline = Create();
         long first = Place(timeline, Pts(0));
 
@@ -161,6 +171,7 @@ public sealed class RecordingAudioTimelineTests
     [Fact]
     public void Describe_ReportsTheCountsAndTheSourceDuration()
     {
+        using TestLayer layer = Begin();
         RecordingAudioTimeline timeline = Create();
         Assert.Equal("Audio samples=0, gaps=0, trimmed=0, packets=0, source duration=ms", timeline.Describe());
 
@@ -174,6 +185,7 @@ public sealed class RecordingAudioTimelineTests
     [Fact]
     public void Place_TrimsTheLeadingFramesOfAPacketThatStartsBeforeCommittedAudio_InsteadOfOverlappingIt()
     {
+        using TestLayer layer = Begin();
         RecordingAudioTimeline timeline = Create();
         _clock.Advance(TimeSpan.FromSeconds(2));
 
@@ -192,6 +204,7 @@ public sealed class RecordingAudioTimelineTests
     [Fact]
     public void Place_TrimsAPacketEntirelyCoveredByCommittedAudio_AndKeepsTheEpochOnItsProducedTimes()
     {
+        using TestLayer layer = Begin();
         RecordingAudioTimeline timeline = Create();
         _clock.Advance(TimeSpan.FromSeconds(2));
 
@@ -205,10 +218,10 @@ public sealed class RecordingAudioTimelineTests
     }
 
     [Fact]
-    public void Create_RejectsAMissingClockOrOrigin()
+    public void Create_RejectsAMissingOrigin()
     {
-        Assert.Throws<ArgumentNullException>(() => RecordingAudioTimeline.Create(null!, () => 0));
-        Assert.Throws<ArgumentNullException>(() => RecordingAudioTimeline.Create(_clock, null!));
+        using TestLayer layer = Begin();
+        Assert.Throws<ArgumentNullException>(() => RecordingAudioTimeline.Create(null!));
     }
 
     private static long Place(RecordingAudioTimeline timeline, long ptsMilliseconds)
@@ -218,13 +231,16 @@ public sealed class RecordingAudioTimelineTests
         return placement.Position;
     }
 
+    /// <summary>Begins the test's layer, with the test's clock.</summary>
+    private TestLayer Begin() => TestLookup.Begin(Unfaked.Fail).Use<TimeProvider>(_clock);
+
     /// <summary>Gets the timestamp of a packet produced at a time after the recording's origin.</summary>
     /// <param name="millisecondsAfterOrigin">When the packet was produced, relative to the origin.</param>
     /// <returns>The packet's timestamp in milliseconds on the clock's timestamp base.</returns>
     private long Pts(long millisecondsAfterOrigin) =>
         (_origin / (_clock.TimestampFrequency / 1000)) + millisecondsAfterOrigin;
 
-    private RecordingAudioTimeline Create() => RecordingAudioTimeline.Create(_clock, () =>
+    private RecordingAudioTimeline Create() => RecordingAudioTimeline.Create(() =>
     {
         _originReads++;
         return _origin;

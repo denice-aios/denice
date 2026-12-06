@@ -1,5 +1,8 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using System.Globalization;
+using Denice.Composition;
+using Denice.Desktop.Audio;
 using Denice.Desktop.Browser;
 using Denice.Desktop.Recording;
 using SkiaSharp;
@@ -7,32 +10,61 @@ using SkiaSharp;
 namespace Denice.Desktop.Frames;
 
 /// <summary>
-/// One run's frames on every OS: the orb scene on the window's GPU, the browser page and popup the window imported and
-/// where they are shown, at most one rendered frame per 60 Hz slot of the run's <see cref="FrameClock"/>, each submitted to
-/// the shared <see cref="RecordingPipeline"/>, and the frame statistics. The window only imports and draws; this decides
-/// what, where and when. Chromium's paint callback and the frame loop share the layers under one lock.
+/// One run's frames on every OS: the orb on the window's GPU, from the first frame, playing the boot show
+/// (<see cref="BootShow"/>) in the slot the screen reported, or before any report in the None layout's slot from the
+/// layout numbers, where the startup page will report it; the browser page and popup the window imported and where they
+/// are shown; at most one rendered frame per 60 Hz slot of the run's <see cref="FrameClock"/>, each submitted to the shared
+/// <see cref="RecordingPipeline"/>; and the frame statistics. The window only imports and draws; this decides what, where
+/// and when. Each thread owns its GPU context (frame-ownership design, approved by Tim on 2026-12-05): the main thread
+/// imports Chromium's frames into the layers' pictures (<see cref="LayerPictures"/>) and the frames thread
+/// (<see cref="FrameThread"/>) draws the latest finished ones, so neither waits for the other. The one lock guards only
+/// small state (the window's size, the orb's slot, the popup, the boot show, a pending title, the counters) and each
+/// layer's picture swap; nothing inside it calls the GPU, the window or the encoder, or waits. The window's size reaches
+/// the frames from the main thread (<see cref="FollowWindow"/>), and a status the recording shows is held for the main
+/// thread (<see cref="ShowPendingStatus"/>), so the frames thread never asks the window's OS objects anything. The scene and
+/// the composition it is drawn into follow the window, or, for a recording at a fixed size, stay that size at one pixel per
+/// point while the window shows the composition fitted.
 /// </summary>
-internal sealed class DesktopFrames : IDisposable
+internal sealed class DesktopFrames
 {
-    private readonly Lock _layers = new();
-    private readonly IDesktopWindow _window;
+    /// <summary>The unfinished frames at which the frames thread skips the screen for a slot (design decision 4).</summary>
+    internal const int UnfinishedFramesToSkipScreen = 2;
+
+    private static readonly TimeSpan PictureWaitPoll = TimeSpan.FromMilliseconds(1);
+    private readonly Lock _state = new();
     private readonly RecordingPipeline _recording;
     private readonly FrameStatistics _statistics;
-    private readonly TimeProvider _clock;
-    private readonly OrbScene _scene;
+    private readonly BootShow _show;
+    private readonly LayoutNumbers _layout;
+    private readonly TimeSpan _pictureTimeout;
+    private readonly LayerPictures _page = new();
+    private readonly LayerPictures _popup = new();
+    private readonly SKSizeI? _fixed;
+    private OrbScene? _scene;
     private FrameClock? _frames;
-    private SKRect? _pageSource;
-    private SKRect? _popupFrame;
     private SKRect _popupDestination;
     private bool _popupShown;
+    private SKRect? _orbSlot;
+    private SKSizeI _pixels;
+    private SKSizeI _points;
+    private SKSizeI _window;
+    private long? _silenceMark;
+    private string? _pendingStatus;
+    private bool _presented;
+    private bool _drawing;
+    private long _lastSignaled = -1;
 
-    private DesktopFrames(IDesktopWindow window, RecordingPipeline recording, FrameStatistics statistics, TimeProvider clock)
+    private DesktopFrames(IDesktopWindow window, RecordingPipeline recording, FrameStatistics statistics, BootShow show, LayoutNumbers layout, SKSizeI? composition, TimeSpan pictureTimeout)
     {
-        _window = window;
         _recording = recording;
         _statistics = statistics;
-        _clock = clock;
-        _scene = OrbScene.Create(window.CreateSurface);
+        _show = show;
+        _layout = layout;
+        _pictureTimeout = pictureTimeout;
+        _fixed = composition;
+        _window = window.PixelSize;
+        _pixels = composition ?? _window;
+        _points = composition ?? window.PointSize;
     }
 
     /// <summary>Gets a value indicating whether a page frame has been imported.</summary>
@@ -40,29 +72,114 @@ internal sealed class DesktopFrames : IDisposable
     {
         get
         {
-            lock (_layers)
+            lock (_state)
             {
-                return _pageSource.HasValue;
+                return _page.HasPicture;
             }
         }
     }
 
-    /// <inheritdoc />
-    public void Dispose() => _scene.Dispose();
+    /// <summary>Gets a value indicating whether a frame has been presented; the run reports the first to the start's timeline.</summary>
+    internal bool Presented
+    {
+        get
+        {
+            lock (_state)
+            {
+                return _presented;
+            }
+        }
+    }
 
-    /// <summary>Creates the run's frames over its window, drawing the orb's particle sprite on the window's GPU.</summary>
-    /// <param name="window">The run's window, which outlives these frames.</param>
+    /// <summary>Gets a value indicating whether the boot show has reached idle's end.</summary>
+    internal bool ShowFinished
+    {
+        get
+        {
+            lock (_state)
+            {
+                return _show.Finished;
+            }
+        }
+    }
+
+    /// <summary>Gets the scene's size in points, the page's viewport: the window's content, or the fixed composition.</summary>
+    internal SKSizeI Scene
+    {
+        get
+        {
+            lock (_state)
+            {
+                return _points;
+            }
+        }
+    }
+
+    /// <summary>Gets the composition's size in pixels, which a recording records: the window's drawable, or the fixed size.</summary>
+    internal SKSizeI Composition
+    {
+        get
+        {
+            lock (_state)
+            {
+                return _pixels;
+            }
+        }
+    }
+
+    /// <summary>Gets how the scene sits in the window, for the window's pointer input.</summary>
+    internal SceneFit Fit => new(_fixed ?? SKSizeI.Empty);
+
+    /// <summary>
+    /// Gets or sets the orb's slot in the scene, as the screen last reported it; before the first report the orb is drawn in
+    /// the None layout's slot.
+    /// </summary>
+    internal SKRect? OrbSlot
+    {
+        get
+        {
+            lock (_state)
+            {
+                return _orbSlot;
+            }
+        }
+
+        set
+        {
+            lock (_state)
+            {
+                _orbSlot = value;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Gets a value indicating whether the calling thread holds the frames' lock; a window used inside it breaks the rule
+    /// that the lock never wraps GPU work, which the tests' window checks on every call.
+    /// </summary>
+    internal bool HoldsLock => _state.IsHeldByCurrentThread;
+
+    /// <summary>Creates the run's frames over its opened window; nothing is drawn until <see cref="Start"/>.</summary>
+    /// <param name="window">The run's opened window, which outlives these frames; got from the lookup at each use.</param>
     /// <param name="recording">The run's recording pipeline.</param>
     /// <param name="statistics">The counters this run adds to.</param>
-    /// <param name="clock">The run's clock.</param>
+    /// <param name="show">The boot show the orb plays from the first frame.</param>
+    /// <param name="composition">
+    /// The fixed size the scene is drawn and recorded at, one pixel per point, or <see langword="null"/> to follow the window.
+    /// </param>
+    /// <param name="pictureTimeout">
+    /// How long an import may wait for the GPU to finish the frame that last drew a picture, when none is free
+    /// (browser.gpuCopyTimeoutSeconds, the bound on every browser frame's GPU wait).
+    /// </param>
     /// <returns>The frames.</returns>
-    internal static DesktopFrames Create(IDesktopWindow window, RecordingPipeline recording, FrameStatistics statistics, TimeProvider clock)
+    internal static DesktopFrames Create(IDesktopWindow window, RecordingPipeline recording, FrameStatistics statistics, BootShow show, SKSizeI? composition, TimeSpan pictureTimeout)
     {
         ArgumentNullException.ThrowIfNull(window);
         ArgumentNullException.ThrowIfNull(recording);
         ArgumentNullException.ThrowIfNull(statistics);
-        ArgumentNullException.ThrowIfNull(clock);
-        return new DesktopFrames(window, recording, statistics, clock);
+        ArgumentNullException.ThrowIfNull(show);
+        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(pictureTimeout, TimeSpan.Zero);
+        return new DesktopFrames(window, recording, statistics, show, LayoutNumbers.Screen, composition, pictureTimeout);
     }
 
     /// <summary>
@@ -86,42 +203,202 @@ internal sealed class DesktopFrames : IDisposable
             && (long)visibleX + cropWidth <= width && (long)visibleY + cropHeight <= height;
     }
 
-    /// <summary>Starts the run's frame clock, with the recording's encoder when one is given; the first frame is rendered.</summary>
+    /// <summary>
+    /// Binds the window's draw context to the calling thread, which becomes the frames thread, and makes the orb's sprite on
+    /// it. <see cref="Start"/> begins drawing when it has not begun.
+    /// </summary>
+    internal void BeginDrawing()
+    {
+        if (_drawing)
+        {
+            return;
+        }
+
+        ServiceLookup.Get<IDesktopWindow>().BeginDrawing();
+        _drawing = true;
+        _scene = OrbScene.Create(ServiceLookup.Get<IDesktopWindow>().CreateSurface);
+    }
+
+    /// <summary>
+    /// Begins drawing on the calling thread, starts the run's frame clock, with the recording's encoder when one is given,
+    /// and renders the first frame. The calling thread becomes the frames thread and the recording's thread, and renders
+    /// every frame after.
+    /// </summary>
     /// <param name="encoders">Creates the recording's encoder, or <see langword="null"/> for no recording.</param>
     /// <exception cref="RecordingException">The encoder could not start or failed before its first frame.</exception>
     internal void Start(Func<IVideoEncoder>? encoders)
     {
-        _frames = _recording.Start(_clock, encoders, _window.ShowStatus);
+        BeginDrawing();
+        _frames = _recording.Start(encoders, KeepStatus);
         Render();
     }
 
-    /// <summary>Copies a borrowed browser frame into its layer through the window, and keeps its visible rectangle.</summary>
+    /// <summary>
+    /// Ends drawing on the frames thread: the orb's sprite is released and the window's draw context is released from the
+    /// thread, so the main thread can close the window. Ending frames that never started does nothing.
+    /// </summary>
+    internal void EndDrawing()
+    {
+        if (!_drawing)
+        {
+            return;
+        }
+
+        _scene?.Dispose();
+        _scene = null;
+        _drawing = false;
+        ServiceLookup.Get<IDesktopWindow>().EndDrawing();
+    }
+
+    /// <summary>
+    /// Denice is ready: the boot show's jitter follows once the mark has had its minimum hold, and its sound is handed to the
+    /// mixer now, to start at its planned moment on the frame clock whether or not a frame is drawn then. The first call
+    /// counts; the statistics keep when it reached the show and when the jitter starts, on the frame clock the recording
+    /// follows.
+    /// </summary>
+    internal void Ready()
+    {
+        FrameClock frames = _frames ?? throw new InvalidOperationException("The frame clock has not started.");
+        HostSound sound;
+        double soundAt;
+        lock (_state)
+        {
+            if (_show.IsReady)
+            {
+                return;
+            }
+
+            double seconds = frames.Elapsed.TotalSeconds;
+            _show.Ready(seconds);
+            _statistics.ShowReady(seconds, _show.JitterAt);
+            sound = _show.Sound!;
+            soundAt = _show.SoundAt;
+        }
+
+        // The mixer is handed the sound outside the frames' lock, which guards only the frames' own small state.
+        ServiceLookup.Get<MixerCore>().PlaySound(sound, frames.HostNanoseconds(soundAt));
+    }
+
+    /// <summary>Follows the page's motion preference in the boot show; with no report yet, full motion.</summary>
+    /// <param name="reduced">Whether the page's reader prefers reduced motion, or <see langword="null"/> before its first report.</param>
+    internal void FollowMotion(bool? reduced)
+    {
+        lock (_state)
+        {
+            _show.FollowMotion(reduced ?? false);
+        }
+    }
+
+    /// <summary>
+    /// Takes the window's size, read on the main thread, for the frames that follow: the drawable the composition is shown
+    /// in, and, unless the composition is fixed, the scene and the composition too.
+    /// </summary>
+    /// <param name="pixels">The window's drawable size in pixels.</param>
+    /// <param name="points">The window's content size in points.</param>
+    internal void FollowWindow(SKSizeI pixels, SKSizeI points)
+    {
+        lock (_state)
+        {
+            _window = pixels;
+            _pixels = _fixed ?? pixels;
+            _points = _fixed ?? points;
+        }
+    }
+
+    /// <summary>Shows, on the main thread, the status the recording kept for the window's title since the last call.</summary>
+    internal void ShowPendingStatus()
+    {
+        string? status;
+        lock (_state)
+        {
+            status = _pendingStatus;
+            _pendingStatus = null;
+        }
+
+        if (status is not null)
+        {
+            ServiceLookup.Get<IDesktopWindow>().ShowStatus(status);
+        }
+    }
+
+    /// <summary>
+    /// Copies a borrowed browser frame into a free picture of its layer through the window, on the main thread, and
+    /// publishes it as the layer's latest finished picture. Only the picture's hand-over holds the lock; the copy and its
+    /// wait do not. When no picture is free the GPU is two frames behind, and the call waits, without the lock, for the frame
+    /// that last drew the oldest retiring one.
+    /// </summary>
     /// <param name="layer">The frame's layer.</param>
     /// <param name="buffer">The callback-borrowed GPU buffer.</param>
     /// <param name="format">The Chromium color type.</param>
     /// <param name="width">The frame's pixel width.</param>
     /// <param name="height">The frame's pixel height.</param>
     /// <param name="visible">The frame's visible rectangle, from <see cref="TryVisible"/>.</param>
-    /// <exception cref="BrowserFrameException">The window cannot import the frame.</exception>
+    /// <exception cref="BrowserFrameException">The window cannot import the frame, or no picture came free in time.</exception>
     internal void Import(BrowserLayer layer, scoped in BrowserGpuBuffer buffer, int format, int width, int height, SKRect visible)
     {
-        lock (_layers)
+        LayerPictures pictures = layer == BrowserLayer.Popup ? _popup : _page;
+        TimeProvider clock = ServiceLookup.Get<TimeProvider>();
+        long started = clock.GetTimestamp();
+        int picture = TakeFreePicture(layer, pictures, clock);
+        TimeSpan waited = clock.GetElapsedTime(started);
+        try
         {
-            _window.ImportBrowserFrame(layer, in buffer, format, width, height);
-            if (layer == BrowserLayer.Popup)
+            ServiceLookup.Get<IDesktopWindow>().ImportBrowserFrame(layer, picture, in buffer, format, width, height);
+        }
+        catch
+        {
+            lock (_state)
             {
-                _popupFrame = visible;
-            }
-            else
-            {
-                _pageSource = visible;
+                pictures.Abandon(picture);
             }
 
+            throw;
+        }
+
+        TimeSpan imported = clock.GetElapsedTime(started);
+        lock (_state)
+        {
+            pictures.Publish(picture, visible);
             _statistics.Imports++;
+            if (_frames is { } frames)
+            {
+                _statistics.BrowserFrameImported(frames.Elapsed, imported, waited);
+            }
         }
     }
 
-    /// <summary>Shows or hides the popup at its rectangle in scene coordinates.</summary>
+    /// <summary>Counts a browser frame asked for (a begin-frame sent to Chromium) on the run's frame clock.</summary>
+    internal void BrowserFrameAsked()
+    {
+        if (_frames is { } frames)
+        {
+            _statistics.BrowserFrameAsked(frames.Elapsed);
+        }
+    }
+
+    /// <summary>Counts browser audio that reached the recording's thread, on the run's frame clock.</summary>
+    /// <param name="sampleFrames">The sample frames that arrived.</param>
+    internal void AudioArrived(int sampleFrames)
+    {
+        if (_frames is { } frames)
+        {
+            _statistics.AudioArrivedAt(frames.Elapsed, sampleFrames);
+        }
+    }
+
+    /// <summary>Counts how far a mixer silence mark that reached the recording's thread moved the silence, on the run's frame clock.</summary>
+    /// <param name="pts">The end of the silence, in milliseconds on the packets' timestamp base.</param>
+    internal void SilenceMarked(long pts)
+    {
+        long moved = _silenceMark is { } previous ? pts - previous : 0;
+        _silenceMark = pts;
+        if (_frames is { } frames)
+        {
+            _statistics.SilenceMarkedAt(frames.Elapsed, moved);
+        }
+    }
+
+    /// <summary>Shows or hides the popup at its rectangle in scene coordinates (the page's points).</summary>
     /// <param name="visible">Whether the popup is shown.</param>
     /// <param name="x">The horizontal position.</param>
     /// <param name="y">The vertical position.</param>
@@ -129,7 +406,7 @@ internal sealed class DesktopFrames : IDisposable
     /// <param name="height">The height.</param>
     internal void Popup(bool visible, int x, int y, int width, int height)
     {
-        lock (_layers)
+        lock (_state)
         {
             _popupShown = visible;
             _popupDestination = SKRect.Create(x, y, width, height);
@@ -138,45 +415,139 @@ internal sealed class DesktopFrames : IDisposable
 
     /// <summary>
     /// Renders the frame of the current 60 Hz slot, unless that slot was rendered or the window has no visible area, and
-    /// submits it to the recording at its slot.
+    /// submits it to the recording at its slot; the screen is skipped for the slot while
+    /// <see cref="UnfinishedFramesToSkipScreen"/> frames are unfinished on the GPU, so a blocked present never costs the
+    /// recording a slot. Nothing here waits for the GPU. Called on the thread that started the frames.
     /// </summary>
-    internal void Render()
+    /// <returns><see langword="true"/> when this call rendered the slot's frame: one tick of the run's frame clock.</returns>
+    internal bool Render()
     {
         FrameClock frames = _frames ?? throw new InvalidOperationException("The frame clock has not started.");
-        SKSizeI size = _window.PixelSize;
-        if (size.Width <= 0 || size.Height <= 0 || !frames.TryNextFrame(out long frameIndex, out double seconds))
+        OrbScene scene = _scene ?? throw new InvalidOperationException("The frames are not drawing.");
+        SceneLayout layout;
+        long frameIndex;
+        double seconds;
+        lock (_state)
         {
-            return;
+            if (_window.Width <= 0 || _window.Height <= 0 || !frames.TryNextFrame(out frameIndex, out seconds))
+            {
+                return false;
+            }
+
+            layout = NextLayout(scene, seconds);
         }
 
-        lock (_layers)
+        IDesktopWindow window = ServiceLookup.Get<IDesktopWindow>();
+        bool toScreen = _lastSignaled + 1 - window.CompletedFrames < UnfinishedFramesToSkipScreen;
+        long accepted = _recording.AcceptedFrames;
+        long dropped = _recording.DroppedFrames;
+        TimeProvider clock = ServiceLookup.Get<TimeProvider>();
+        long renderStart = clock.GetTimestamp();
+        window.Present(seconds, in layout, toScreen);
+        double rendered = clock.GetElapsedTime(renderStart).TotalMilliseconds;
+        _recording.RecordFrame(frameIndex);
+        window.SignalFrame(frameIndex);
+        _lastSignaled = frameIndex;
+        lock (_state)
         {
-            long renderStart = _clock.GetTimestamp();
-            Present(seconds, size);
-            _statistics.RenderMilliseconds += _clock.GetElapsedTime(renderStart).TotalMilliseconds;
-            _recording.RecordFrame(frameIndex);
+            _presented |= toScreen;
+            _statistics.RenderMilliseconds += rendered;
             _statistics.Frames++;
+            _statistics.FrameRendered(TimeSpan.FromSeconds(seconds), _recording.AcceptedFrames - accepted, _recording.DroppedFrames - dropped, toScreen);
         }
+
+        return true;
     }
 
-    /// <summary>Draws and presents the current layers at the window's current size, outside the frame clock.</summary>
+    /// <summary>
+    /// Draws and presents the latest pictures at the last followed sizes and an orb time of the caller's choosing, outside any frame clock and
+    /// unrecorded, as the GPU fixtures read a frame at a chosen moment of the show. Only before the frame clock starts, on
+    /// the thread that began drawing.
+    /// </summary>
     /// <param name="seconds">The orb's animation time.</param>
     internal void Present(double seconds)
     {
-        lock (_layers)
+        if (_frames is not null)
         {
-            Present(seconds, _window.PixelSize);
+            throw new InvalidOperationException("Frames outside the frame clock are drawn only before it starts.");
+        }
+
+        OrbScene scene = _scene ?? throw new InvalidOperationException("The frames are not drawing.");
+        SceneLayout layout;
+        lock (_state)
+        {
+            layout = NextLayout(scene, seconds);
+        }
+
+        IDesktopWindow window = ServiceLookup.Get<IDesktopWindow>();
+        window.Present(seconds, in layout, toScreen: true);
+        window.SignalFrame(++_lastSignaled);
+        lock (_state)
+        {
+            _presented = true;
         }
     }
 
-    private void Present(double seconds, SKSizeI size)
+    private static BrowserFrameException PictureTimeout(BrowserLayer layer, long frame, TimeSpan timeout) =>
+        new(string.Create(CultureInfo.InvariantCulture, $"No {layer} picture came free: the GPU did not finish frame {frame} within {timeout.TotalSeconds:0.###} s (browser.gpuCopyTimeoutSeconds)."));
+
+    /// <summary>Takes a free picture of the layer, waiting without the lock for the GPU to free one when none is.</summary>
+    private int TakeFreePicture(BrowserLayer layer, LayerPictures pictures, TimeProvider clock)
     {
-        var layout = new SceneLayout(
-            _scene,
-            OrbScene.AspectFit(OrbScene.Width, OrbScene.Height, size.Width, size.Height),
-            _pageSource,
-            _popupShown ? _popupFrame : null,
-            _popupDestination);
-        _window.Present(seconds, in layout);
+        long started = clock.GetTimestamp();
+        while (true)
+        {
+            long? awaited;
+            long completed = ServiceLookup.Get<IDesktopWindow>().CompletedFrames;
+            lock (_state)
+            {
+                if (pictures.TryTakeFree(completed, out int picture))
+                {
+                    return picture;
+                }
+
+                awaited = pictures.OldestRetiringFrame();
+            }
+
+            // The GPU is at least two frames behind: wait for the oldest retiring picture's frame, holding nothing.
+            long frame = awaited ?? throw new InvalidOperationException("Every picture of the layer is in use, and none is retiring.");
+            while (ServiceLookup.Get<IDesktopWindow>().CompletedFrames <= frame)
+            {
+                if (clock.GetElapsedTime(started) > _pictureTimeout)
+                {
+                    throw PictureTimeout(layer, frame, _pictureTimeout);
+                }
+
+                Task.Delay(PictureWaitPoll, clock).GetAwaiter().GetResult();
+            }
+        }
+    }
+
+    private void KeepStatus(string status)
+    {
+        lock (_state)
+        {
+            _pendingStatus = status;
+        }
+    }
+
+    /// <summary>Picks up each layer's latest finished picture and lays out the frame; under the lock, so no GPU call.</summary>
+    private SceneLayout NextLayout(OrbScene scene, double seconds)
+    {
+        _page.PickUp(_lastSignaled);
+        _popup.PickUp(_lastSignaled);
+
+        // The scene covers the whole composition, which the window shows fitted into its drawable.
+        SKSizeI size = _points;
+        return new SceneLayout(
+            scene,
+            size,
+            SKRect.Create(_pixels.Width, _pixels.Height),
+            _window,
+            _orbSlot ?? _layout.NoneOrbSlot(size),
+            _page.OnScreen,
+            _popupShown ? _popup.OnScreen : null,
+            _popupDestination,
+            _show.Advance(seconds));
     }
 }

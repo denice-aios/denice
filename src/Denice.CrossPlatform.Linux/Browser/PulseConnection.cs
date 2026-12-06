@@ -1,5 +1,6 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using Denice.Composition;
 using Denice.CrossPlatform.Linux.Native;
 using Denice.Desktop.Audio;
 
@@ -20,7 +21,6 @@ internal sealed class PulseConnection : IDisposable
 
     /// <summary>PA_CONTEXT_TERMINATED.</summary>
     private const int ContextTerminated = 6;
-    private static readonly IPulseAudio Pulse = PulseAudio.Shared;
 
     private bool _disposed;
 
@@ -47,11 +47,11 @@ internal sealed class PulseConnection : IDisposable
         _disposed = true;
         Locked(() =>
         {
-            Pulse.ContextDisconnect(Context);
-            Pulse.ContextUnref(Context);
+            ServiceLookup.Get<IPulseAudio>().ContextDisconnect(Context);
+            ServiceLookup.Get<IPulseAudio>().ContextUnref(Context);
         });
-        Pulse.MainloopStop(Mainloop);
-        Pulse.MainloopFree(Mainloop);
+        ServiceLookup.Get<IPulseAudio>().MainloopStop(Mainloop);
+        ServiceLookup.Get<IPulseAudio>().MainloopFree(Mainloop);
     }
 
     /// <summary>
@@ -68,19 +68,19 @@ internal sealed class PulseConnection : IDisposable
         nint mainloop;
         try
         {
-            mainloop = Pulse.MainloopNew();
+            mainloop = ServiceLookup.Get<IPulseAudio>().MainloopNew();
         }
         catch (DllNotFoundException)
         {
             return null;
         }
 
-        nint context = Pulse.ContextNew(Pulse.MainloopGetApi(mainloop), name);
-        Pulse.ContextSignalOnStateChange(context, mainloop);
-        if (Pulse.ContextConnect(context, 0, NoAutospawn, 0) < 0 || Pulse.MainloopStart(mainloop) < 0)
+        nint context = ServiceLookup.Get<IPulseAudio>().ContextNew(ServiceLookup.Get<IPulseAudio>().MainloopGetApi(mainloop), name);
+        ServiceLookup.Get<IPulseAudio>().ContextSignalOnStateChange(context, mainloop);
+        if (ServiceLookup.Get<IPulseAudio>().ContextConnect(context, 0, NoAutospawn, 0) < 0 || ServiceLookup.Get<IPulseAudio>().MainloopStart(mainloop) < 0)
         {
-            Pulse.ContextUnref(context);
-            Pulse.MainloopFree(mainloop);
+            ServiceLookup.Get<IPulseAudio>().ContextUnref(context);
+            ServiceLookup.Get<IPulseAudio>().MainloopFree(mainloop);
             return null;
         }
 
@@ -91,7 +91,7 @@ internal sealed class PulseConnection : IDisposable
             connection.WaitUntil(
                 () =>
                 {
-                    state = Pulse.ContextGetState(context);
+                    state = ServiceLookup.Get<IPulseAudio>().ContextGetState(context);
                     return Classify(state) != ServerAnswer.Pending;
                 },
                 clock,
@@ -128,8 +128,8 @@ internal sealed class PulseConnection : IDisposable
     internal nint NewStream(string name, byte channels)
     {
         var spec = new PulseSampleSpec { Format = PulsePlaybackStream.Float32, Rate = MixerCore.SampleRate, Channels = channels };
-        nint stream = Pulse.StreamNew(Context, name, in spec);
-        Pulse.StreamSignalOnStateChange(stream, Mainloop);
+        nint stream = ServiceLookup.Get<IPulseAudio>().StreamNew(Context, name, in spec);
+        ServiceLookup.Get<IPulseAudio>().StreamSignalOnStateChange(stream, Mainloop);
         return stream;
     }
 
@@ -138,14 +138,14 @@ internal sealed class PulseConnection : IDisposable
     internal void Locked(Action work)
     {
         ArgumentNullException.ThrowIfNull(work);
-        Pulse.MainloopLock(Mainloop);
+        ServiceLookup.Get<IPulseAudio>().MainloopLock(Mainloop);
         try
         {
             work();
         }
         finally
         {
-            Pulse.MainloopUnlock(Mainloop);
+            ServiceLookup.Get<IPulseAudio>().MainloopUnlock(Mainloop);
         }
     }
 

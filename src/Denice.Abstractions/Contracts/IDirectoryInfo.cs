@@ -10,7 +10,7 @@ namespace Denice.Abstractions.Contracts;
 /// 1:1, carrying only the members the engine needs today (its <see cref="IFileSystemInfo"/> base plus the one-pass
 /// child enumeration). The raw <see cref="DirectoryInfo"/> lives only inside the wrapper class that implements this
 /// interface in <c>Denice.CrossPlatform</c>; every other site obtains one through
-/// <see cref="IFileSystem.GetDirectoryInfo(string)"/>.
+/// <see cref="DirectoryInfoMaker"/>.
 /// </summary>
 public interface IDirectoryInfo : IFileSystemInfo
 {

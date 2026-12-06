@@ -6,25 +6,18 @@ namespace Denice.CrossPlatform.Linux.Native;
 
 /// <summary>
 /// The owned <see cref="IPulseAudio"/> adapter: the single owner of <c>libpulse</c> and of libc's <c>gettimeofday</c> and
-/// <c>setenv</c> in the native owner table. Its <c>LibraryImport</c> declarations are its own private members. It is <c>internal</c> with a
-/// <c>private</c> constructor and handed out only as its interface.
+/// <c>setenv</c> in the native owner table. Its <c>LibraryImport</c> declarations are its own private members. It is made only
+/// in this assembly's <see cref="Registration.Register"/> and handed out by the lookup as <see cref="IPulseAudio"/> and as
+/// <see cref="IPulseRedirectionHost"/>.
 /// </summary>
 internal sealed partial class PulseAudio : IPulseAudio, IPulseRedirectionHost
 {
     private const string Library = "libpulse.so.0";
 
-    private static readonly PulseAudio Instance = new();
-
-    // Private constructor (Wall 1): only this class constructs it.
-    private PulseAudio()
+    /// <summary>Initializes a new instance of the <see cref="PulseAudio"/> class; made only in <see cref="Registration.Register"/>.</summary>
+    internal PulseAudio()
     {
     }
-
-    /// <summary>Gets the PulseAudio owner, as its interface.</summary>
-    internal static IPulseAudio Shared => Instance;
-
-    /// <summary>Gets the PulseAudio owner's browser-redirection side, as its interface.</summary>
-    internal static IPulseRedirectionHost RedirectionHost => Instance;
 
     /// <inheritdoc />
     public PulseTimeValue Now(ulong later) =>
@@ -210,6 +203,13 @@ internal sealed partial class PulseAudio : IPulseAudio, IPulseRedirectionHost
         ArgumentOutOfRangeException.ThrowIfZero(stream);
         PaStreamUnref(stream);
         Release(stream);
+    }
+
+    // The mainloop signal the static callbacks send (pa_threaded_mainloop_signal with no wait for accept).
+    private static void SignalMainloop(nint mainloop)
+    {
+        ArgumentOutOfRangeException.ThrowIfZero(mainloop);
+        ThreadedMainloopSignal(mainloop, 0);
     }
 
     // The wall-clock time later by some microseconds; false when gettimeofday failed. Callbacks use it, as they must not

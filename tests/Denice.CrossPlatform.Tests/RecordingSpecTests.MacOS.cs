@@ -2,9 +2,15 @@
 
 using System.Runtime.InteropServices;
 using Denice.Abstractions.Contracts;
+using Denice.Composition;
+using Denice.CrossPlatform.MacOS.Desktop;
+using Denice.CrossPlatform.MacOS.Hardware.Desktop;
+using Denice.CrossPlatform.MacOS.Hardware.Recording;
 using Denice.CrossPlatform.MacOS.Recording;
+using Denice.Desktop.Frames;
 using Denice.Desktop.Recording;
 using Denice.TestHelpers;
+using SkiaSharp;
 using Xunit;
 using Xunit.Abstractions;
 
@@ -14,36 +20,47 @@ public sealed class RecordingSpecTests : IDisposable
 {
     private static readonly float[] ExpectedFirstSamples = [0.1f, 0.2f, 0.3f, 0.4f];
 
-    private readonly ISystemServices _services = SystemServicesBuilder.Real().Build();
-
-    // The recorder's drain polls end at once on a clock that stands still, so its five-second give-up never passes while
-    // the encoder works; only the GpuHardware leg below measures real time.
+    // The recorder's waits (the audio track's drain at finish) end at once on a clock that stands still, so its five-second
+    // give-up never passes while the encoder works; only the GpuHardware legs below measure real time.
     private readonly InstantWaitClock _clock = InstantWaitClock.Create();
-    private readonly string _directory;
+    private readonly FakeMetalWindow _gpu = new();
+    private readonly FakeCocoaEventLoop _cocoa = new();
     private readonly ITestOutputHelper _output;
+    private string _directory = string.Empty;
 
-    public RecordingSpecTests(ITestOutputHelper output)
+    public RecordingSpecTests(ITestOutputHelper output) => _output = output;
+
+    public void Dispose()
     {
-        _output = output;
-        _directory = _services.FileSystem.GetDirectoryWriter().CreateTempSubdirectory("denice-recording-spec-");
-    }
+        _gpu.Dispose();
+        if (_directory.Length == 0)
+        {
+            return;
+        }
 
-    public void Dispose() => _services.FileSystem.GetDirectoryWriter().DeleteDirectory(_directory, recursive: true);
+        using TestLayer cleanup = TestLookup.Begin(Unfaked.Production);
+        ServiceLookup.Get<IDirectoryWriter>().DeleteDirectory(_directory, recursive: true);
+    }
 
     [Fact]
     public void ExistingDestinationIsNeverOverwritten()
     {
+        using TestLayer layer = Begin(_clock);
         string path = Path.Combine(_directory, "existing.mp4");
-        _services.FileSystem.GetFileWriter().WriteAllText(path, "existing data");
-        Assert.Throws<RecordingException>(() => MacVideoEncoder.Create(path, 64, 64, _ => { }));
-        Assert.Equal("existing data", _services.FileSystem.GetFileReader().ReadAllText(path));
+        ServiceLookup.Get<IFileWriter>().WriteAllText(path, "existing data");
+        using var encoder = new MacVideoEncoder();
+        Assert.Throws<RecordingException>(() => encoder.Start(path, new SKSizeI(64, 64)));
+        Assert.Equal("existing data", ServiceLookup.Get<IFileReader>().ReadAllText(path));
     }
 
     [Fact]
     public void EmptyRecordingCannotReportSuccessfulFinalization()
     {
+        using TestLayer layer = Begin(_clock);
+        using MacGpuWindow window = Window(layer);
         RecordingPipeline pipeline = RecordingPipeline.Create();
-        _ = pipeline.Start(_clock, () => MacVideoEncoder.Create(Path.Combine(_directory, "empty.mp4"), 64, 64, _ => { }), _ => { });
+        using var encoder = new MacVideoEncoder();
+        _ = pipeline.Start(Encoder(layer, encoder, Path.Combine(_directory, "empty.mp4")), _ => { });
 
         pipeline.Finish();
 
@@ -51,28 +68,24 @@ public sealed class RecordingSpecTests : IDisposable
     }
 
     [Fact]
-    public void HeldFrameCatchupIsBoundedAndFinalizesLongGap()
+    public void ALongGapFinalizesWithEachFrameAtItsOwnSlot()
     {
-        var pixels = new byte[64 * 64 * 4];
-        GCHandle video = GCHandle.Alloc(pixels, GCHandleType.Pinned);
-        try
-        {
-            RecordingPipeline pipeline = RecordingPipeline.Create();
-            nint bgra = video.AddrOfPinnedObject();
-            _ = pipeline.Start(_clock, () => MacVideoEncoder.Create(Path.Combine(_directory, "held-gap.mp4"), 64, 64, buffer => buffer.CopyFrom(bgra, 64 * 4)), _ => { });
-            pipeline.RecordFrame(0);
-            pipeline.RecordFrame(600);
-            Assert.Equal(1, pipeline.AcceptedFrames);
-            Assert.InRange(pipeline.EncodedFrames, 1, 9);
-            FinishWithDrainTrace(pipeline);
-            Assert.Null(pipeline.RecordingError);
-            Assert.Equal(601, pipeline.EncodedFrames);
-            Assert.Equal(1, pipeline.AcceptedFrames);
-        }
-        finally
-        {
-            video.Free();
-        }
+        using TestLayer layer = Begin(_clock);
+        using MacGpuWindow window = Window(layer);
+        using CapturedPixels video = CapturedPixels.Fill(layer, 64, 64);
+        RecordingPipeline pipeline = RecordingPipeline.Create();
+        using var encoder = new MacVideoEncoder();
+        _ = pipeline.Start(Encoder(layer, encoder, Path.Combine(_directory, "long-gap.mp4")), _ => { });
+
+        // The frames thread signals each frame after its recording copy, as the core does.
+        pipeline.RecordFrame(0);
+        window.SignalFrame(0);
+        pipeline.RecordFrame(600);
+        window.SignalFrame(600);
+        Assert.Equal(2, pipeline.AcceptedFrames);
+        FinishAndReport(pipeline);
+        RecordingAssert.NoError(pipeline.RecordingError);
+        Assert.Equal(2, pipeline.AcceptedFrames);
     }
 
     // GPU: the hardware video encoder (VideoToolbox). Only the osx-arm64 leg runs it until Intel Mac GPU hardware exists.
@@ -82,65 +95,89 @@ public sealed class RecordingSpecTests : IDisposable
     [InlineData(1024, 768, 60, 60, false, 0, 0)]
     [InlineData(1024, 768, 240, 162, true, 0, 0)]
     [InlineData(2048, 1450, 240, 230, false, 72, 65)]
+
+    // A pause just over a second (frame 0 on screen for 62 slots, 1.033 s) and one of five seconds, each followed by frames:
+    // with one-second movie fragments these failed AVAssetWriter with -11800 / -16341 (CI run 47576920425); unfragmented,
+    // each frame stays on screen through its pause with no copy.
+    [InlineData(1024, 768, 180, 180, false, 0, 61)]
+    [InlineData(1024, 768, 420, 420, false, 0, 300)]
     public void NativeEncoderFinalizesVideoAndCapturedPcm(int width, int height, int totalFrames, int audioFrameLimit, bool audioBeforeVideo, int audioStartFrame, int startupSkipFrames)
     {
+        // Real time: the hardware encoder is paced and measured on the real clock.
+        TimeProvider clock = ServiceLookup.Get<TimeProvider>();
+        using TestLayer layer = Begin(clock);
         string path = Path.Combine(_directory, $"encoder-fixture-{width}x{height}-{totalFrames}-{audioBeforeVideo}.mp4");
-        var pixels = new byte[width * height * 4];
         var left = new float[800];
         var right = new float[800];
-        GCHandle video = GCHandle.Alloc(pixels, GCHandleType.Pinned);
-        try
+        using MacGpuWindow window = Window(layer, new WindowGeometry(width, height, 1));
+        using CapturedPixels video = CapturedPixels.Fill(layer, width, height);
+
+        // The whole recording runs on this test's thread, the recording's thread.
+        RecordingPipeline pipeline = RecordingPipeline.Create();
+        using var encoder = new MacVideoEncoder();
+        FrameClock frames = pipeline.Start(Encoder(layer, encoder, path), _ => { });
+        long started = clock.GetTimestamp();
+
+        // Packet timestamps are milliseconds on the recording clock's base: each packet is produced at its frame's time.
+        long originMilliseconds = frames.OriginTimestamp / (clock.TimestampFrequency / 1000);
+        for (int frame = 0; frame < totalFrames; frame++)
         {
-            // The whole recording runs on this test's thread, the recording's thread.
-            RecordingPipeline pipeline = RecordingPipeline.Create();
-            nint bgra = video.AddrOfPinnedObject();
-            FrameClock frames = pipeline.Start(_services.Clock, () => MacVideoEncoder.Create(path, width, height, buffer => buffer.CopyFrom(bgra, width * 4)), _ => { });
-            long started = _services.Clock.GetTimestamp();
-
-            // Packet timestamps are milliseconds on the recording clock's base: each packet is produced at its frame's time.
-            long originMilliseconds = frames.OriginTimestamp / (_services.Clock.TimestampFrequency / 1000);
-            for (int frame = 0; frame < totalFrames; frame++)
+            Array.Fill(video.Pixels, (byte)((frame % 64) * 4));
+            if (frame >= audioStartFrame)
             {
-                Array.Fill(pixels, (byte)((frame % 64) * 4));
-                if (frame >= audioStartFrame)
-                {
-                    FillTone(left, right, frame);
-                }
-
-                // The browser's stream starts with its first packet, as the mixer reports it.
-                if (frame == audioStartFrame)
-                {
-                    pipeline.AudioStarted(2, 48000);
-                }
-
-                if (audioBeforeVideo && frame >= audioStartFrame && frame < audioFrameLimit)
-                {
-                    pipeline.AudioPacket([.. left, .. right], 800, originMilliseconds + (frame * 1000 / 60));
-                }
-
-                if (frame == 0 || frame > startupSkipFrames)
-                {
-                    pipeline.RecordFrame(frame);
-                }
-
-                if (!audioBeforeVideo && frame >= audioStartFrame && frame < audioFrameLimit)
-                {
-                    pipeline.AudioPacket([.. left, .. right], 800, originMilliseconds + (frame * 1000 / 60));
-                }
-
-                Pace(TimeSpan.FromSeconds((frame + 1d) / 60) - _services.Clock.GetElapsedTime(started), _services.Clock);
+                FillTone(left, right, frame);
             }
 
-            _output.WriteLine($"Submitted {totalFrames} frames; accepted {pipeline.AcceptedFrames}; encoded {pipeline.EncodedFrames}; dropped {pipeline.DroppedFrames}; elapsed {_services.Clock.GetElapsedTime(started).TotalMilliseconds:F2} ms at {width}x{height}.");
-            pipeline.StopIntake();
-            FinishWithDrainTrace(pipeline);
-            Assert.Null(pipeline.RecordingError);
-        }
-        finally
-        {
-            video.Free();
+            // The browser's stream starts with its first packet, as the mixer reports it.
+            if (frame == audioStartFrame)
+            {
+                pipeline.AudioStarted(2, 48000);
+            }
+
+            if (audioBeforeVideo && frame >= audioStartFrame && frame < audioFrameLimit)
+            {
+                pipeline.AudioPacket([.. left, .. right], 800, originMilliseconds + (frame * 1000 / 60));
+            }
+
+            if (frame == 0 || frame > startupSkipFrames)
+            {
+                pipeline.RecordFrame(frame);
+                window.SignalFrame(frame);
+            }
+
+            if (!audioBeforeVideo && frame >= audioStartFrame && frame < audioFrameLimit)
+            {
+                pipeline.AudioPacket([.. left, .. right], 800, originMilliseconds + (frame * 1000 / 60));
+            }
+
+            Pace(TimeSpan.FromSeconds((frame + 1d) / 60) - clock.GetElapsedTime(started), clock);
         }
 
+        _output.WriteLine($"Submitted {totalFrames} frames; accepted {pipeline.AcceptedFrames}; dropped {pipeline.DroppedFrames}; elapsed {clock.GetElapsedTime(started).TotalMilliseconds:F2} ms at {width}x{height}.");
+        pipeline.StopIntake();
+        FinishAndReport(pipeline);
+        RecordingAssert.NoError(pipeline.RecordingError);
+
+        InspectFixture(path);
+    }
+
+    // GPU: VideoToolbox's hardware H.264 encoder through AVAssetWriter, fed only captured frames at uneven slots
+    // (UnevenFrameTimesProof).
+    [Fact]
+    [Trait("Category", "GpuHardware")]
+    public void NativeEncoderKeepsUnevenFrameTimes()
+    {
+        TimeProvider clock = ServiceLookup.Get<TimeProvider>();
+        using TestLayer layer = Begin(clock);
+        string path = Path.Combine(_directory, "uneven-frame-times.mp4");
+        using MacGpuWindow window = Window(layer, new WindowGeometry(256, 256, 1));
+        using CapturedPixels video = CapturedPixels.Fill(layer, 256, 256);
+        using var encoder = new MacVideoEncoder();
+        IVideoEncoder started = Encoder(layer, encoder, path)();
+
+        UnevenFrameTimesProof.Record(started, frame => Array.Fill(video.Pixels, (byte)(frame * 16)), () => { }, clock);
+
+        UnevenFrameTimesProof.AssertTimes(path, _output);
         InspectFixture(path);
     }
 
@@ -186,25 +223,109 @@ public sealed class RecordingSpecTests : IDisposable
         }
     }
 
-    // Writes the held-frame drain's snapshots (S0, every 250 ms, then drained or S1 at the timeout) to the test output,
-    // whether the recording finalized or failed.
-    private void FinishWithDrainTrace(RecordingPipeline pipeline)
+    /// <summary>Registers the real encoder on the layer and returns the start the pipeline calls, which records to the path at the window's size.</summary>
+    private static Func<IVideoEncoder> Encoder(TestLayer layer, MacVideoEncoder encoder, string path)
     {
-        pipeline.Finish();
-        _output.WriteLine(pipeline.LastDrainTrace ?? "No held-frame drain ran.");
-        _output.WriteLine(pipeline.RecordingError ?? "The recording finalized.");
+        _ = layer.Use<IVideoEncoder>(encoder);
+        return () =>
+        {
+            encoder.Start(path, ServiceLookup.Get<IDesktopWindow>().PixelSize);
+            return encoder;
+        };
     }
 
-    private void InspectFixture(string path)
+    private static void InspectFixture(string path)
     {
-        byte[] encoded = _services.FileSystem.GetFileReader().ReadAllBytes(path);
+        byte[] encoded = ServiceLookup.Get<IFileReader>().ReadAllBytes(path);
         Assert.True(encoded.Length > 1000);
         Assert.Equal("ftyp", System.Text.Encoding.ASCII.GetString(encoded, 4, 4));
         Assert.Contains("avc1", System.Text.Encoding.Latin1.GetString(encoded), StringComparison.Ordinal);
         Assert.Contains("mp4a", System.Text.Encoding.Latin1.GetString(encoded), StringComparison.Ordinal);
 
-        string artifacts = Path.Combine(_services.Environment.GetBaseDirectory(), "TestArtifacts");
-        _services.FileSystem.GetDirectoryWriter().CreateDirectory(artifacts);
-        _services.FileSystem.GetFileWriter().Copy(path, Path.Combine(artifacts, Path.GetFileName(path)), overwrite: true);
+        string artifacts = Path.Combine(ServiceLookup.Get<IEnvironment>().GetBaseDirectory(), "TestArtifacts");
+        ServiceLookup.Get<IDirectoryWriter>().CreateDirectory(artifacts);
+        ServiceLookup.Get<IFileWriter>().Copy(path, Path.Combine(artifacts, Path.GetFileName(path)), overwrite: true);
+    }
+
+    // Writes whether the recording finalized or failed to the test output.
+    private void FinishAndReport(RecordingPipeline pipeline)
+    {
+        pipeline.Finish();
+        _output.WriteLine(pipeline.RecordingError ?? "The recording finalized.");
+    }
+
+    /// <summary>
+    /// Begins the test's layer over production, which gives the real writer, pool buffers, Core Media and AAC input, with
+    /// the given clock, and makes the test's fresh temporary directory.
+    /// </summary>
+    private TestLayer Begin(TimeProvider clock)
+    {
+        TestLayer layer = TestLookup.Begin(Unfaked.Production).Use(clock);
+        _directory = ServiceLookup.Get<IDirectoryWriter>().CreateTempSubdirectory("denice-recording-spec-");
+        return layer;
+    }
+
+    /// <summary>
+    /// Opens the desktop window the encoder captures, over the GPU window with no GPU, registered on the layer, with one
+    /// presented frame.
+    /// </summary>
+    private MacGpuWindow Window(TestLayer layer, WindowGeometry? geometry = null)
+    {
+        _gpu.CurrentGeometry = geometry ?? new WindowGeometry(64, 64, 1);
+        MacGpuWindow window = _gpu.OpenWindow(layer, _cocoa);
+        _ = layer.Use<IDesktopWindow>(window);
+        using OrbScene scene = OrbScene.Create((width, height) => SKSurface.Create(new SKImageInfo(width, height, SKColorType.Bgra8888, SKAlphaType.Premul)));
+        SKSizeI size = window.PixelSize;
+        window.Present(0, new SceneLayout(scene, window.PointSize, SKRect.Create(size.Width, size.Height), size, null, null, null, default, OrbPose.AtRest(OrbLook.Idle)), toScreen: true);
+        return window;
+    }
+
+    /// <summary>
+    /// The BGRA frame every recording buffer is filled from, pinned for the test: each buffer the window captures into is
+    /// first given these pixels, the content the recording encodes, as the encoder's own CPU copy gave them before.
+    /// </summary>
+    private sealed class CapturedPixels : IDisposable
+    {
+        private readonly GCHandle _pin;
+
+        private CapturedPixels(int width, int height)
+        {
+            Pixels = new byte[width * height * 4];
+            Stride = width * 4;
+            _pin = GCHandle.Alloc(Pixels, GCHandleType.Pinned);
+        }
+
+        /// <summary>Gets the pixels, which the test changes between frames.</summary>
+        internal byte[] Pixels { get; }
+
+        private int Stride { get; }
+
+        public void Dispose() => _pin.Free();
+
+        /// <summary>Pins a frame of the size and has the layer's pixel buffers filled from it at every capture.</summary>
+        /// <param name="layer">The test's layer.</param>
+        /// <param name="width">The frame width.</param>
+        /// <param name="height">The frame height.</param>
+        /// <returns>The pinned frame, released when disposed.</returns>
+        internal static CapturedPixels Fill(TestLayer layer, int width, int height)
+        {
+            var pixels = new CapturedPixels(width, height);
+            _ = layer.Wrap<IPixelBuffer>(real => new FilledPixelBuffer(real, pixels));
+            return pixels;
+        }
+
+        /// <summary>The real pixel buffers, each filled from the pinned frame when the window asks for its surface to capture into.</summary>
+        private sealed class FilledPixelBuffer(IPixelBuffer real, CapturedPixels pixels) : IPixelBuffer
+        {
+            public nint Surface(PixelBufferState buffer)
+            {
+                real.CopyFrom(buffer, pixels._pin.AddrOfPinnedObject(), pixels.Stride);
+                return real.Surface(buffer);
+            }
+
+            public void CopyFrom(PixelBufferState buffer, nint bgra, int stride) => real.CopyFrom(buffer, bgra, stride);
+
+            public PixelBufferState Retain(PixelBufferState buffer) => real.Retain(buffer);
+        }
     }
 }

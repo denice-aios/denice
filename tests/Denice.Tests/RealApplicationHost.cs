@@ -2,6 +2,7 @@
 
 using System.Collections.Concurrent;
 using Denice.Engine;
+using Denice.TestHelpers;
 using Microsoft.Extensions.Time.Testing;
 
 namespace Denice.Tests;
@@ -9,19 +10,19 @@ namespace Denice.Tests;
 /// <summary>
 /// Starts real <see cref="ApplicationServer"/> attempts for supervisor integration tests and keeps each one, so a test
 /// can stop a real server underneath the supervisor and check that every server it started was released. Also compiled
-/// into Denice.CrossPlatform.Tests, whose Linux GPU page speech recovery fixture stops a real attempt the same way.
+/// into Denice.CrossPlatform.Tests, whose Linux GPU page speech recovery fixture stops a real attempt the same way. A
+/// real server gets its clock from the lookup, so each attempt starts, and each of its health probes runs, in a test layer
+/// over the caller's that puts this host's clock there: the servers keep their own clock, apart from the supervisor's.
 /// </summary>
 internal sealed class RealApplicationHost : IApplicationHost, IAsyncDisposable
 {
-    private readonly IApplicationHost _real;
     private readonly Task _startGate;
     private readonly TimeProvider _clock;
     private readonly ConcurrentQueue<Attempt> _attempts = new();
     private int _started;
 
-    private RealApplicationHost(IApplicationHost real, Task startGate, TimeProvider clock)
+    private RealApplicationHost(Task startGate, TimeProvider clock)
     {
-        _real = real;
         _startGate = startGate;
         _clock = clock;
     }
@@ -38,9 +39,18 @@ internal sealed class RealApplicationHost : IApplicationHost, IAsyncDisposable
         // Bounded by the caller's cancellation (the supervisor's attempt limit), not by a timeout of its own.
         await _startGate.WaitAsync(Timeout.InfiniteTimeSpan, _clock, cancellation).ConfigureAwait(false);
         Interlocked.Increment(ref _started);
-        var attempt = Attempt.Wrap(await _real.StartAsync(endpoints, cancellation).ConfigureAwait(false));
-        _attempts.Enqueue(attempt);
-        return attempt;
+        TestLayer onServerClock = OnClock(_clock);
+        try
+        {
+            var attempt = Attempt.Wrap(await new ApplicationServer.Host().StartAsync(endpoints, cancellation).ConfigureAwait(false), onServerClock, _clock);
+            _attempts.Enqueue(attempt);
+            return attempt;
+        }
+        catch
+        {
+            onServerClock.Dispose();
+            throw;
+        }
     }
 
     /// <summary>Releases any server a test left running.</summary>
@@ -70,22 +80,27 @@ internal sealed class RealApplicationHost : IApplicationHost, IAsyncDisposable
     /// <param name="clock">The servers' clock; the real clock for a fixture that runs in real time.</param>
     /// <param name="startGate">Completes when attempts may start; once complete, every later attempt starts at once.</param>
     /// <returns>The host.</returns>
-    internal static RealApplicationHost Create(TimeProvider clock, Task startGate) => new(new ApplicationServer.Host(clock), startGate, clock);
+    internal static RealApplicationHost Create(TimeProvider clock, Task startGate) => new(startGate, clock);
+
+    /// <summary>Begins a layer over the caller's whose clock is the given one: what a real server gets while it runs.</summary>
+    private static TestLayer OnClock(TimeProvider clock) => TestLookup.Begin(Unfaked.Production).Use(clock);
 
     /// <summary>One real server attempt; disposal reaches the real server exactly once, whoever asks first.</summary>
     internal sealed class Attempt : IRunningApplication
     {
         private readonly IRunningApplication _server;
+        private readonly TimeProvider _clock;
         private readonly Lazy<Task> _release;
         private int _supervisorDisposed;
 
-        private Attempt(IRunningApplication server)
+        private Attempt(IRunningApplication server, TestLayer onServerClock, TimeProvider clock)
         {
             _server = server;
+            _clock = clock;
 
             // The real host's stopping token, read while its services exist; the real token fires when the host stops.
             Stopping = server.Stopping;
-            _release = new Lazy<Task>(() => server.DisposeAsync().AsTask(), LazyThreadSafetyMode.ExecutionAndPublication);
+            _release = new Lazy<Task>(() => ReleaseAsync(server, onServerClock), LazyThreadSafetyMode.ExecutionAndPublication);
         }
 
         /// <inheritdoc />
@@ -98,7 +113,11 @@ internal sealed class RealApplicationHost : IApplicationHost, IAsyncDisposable
         internal bool DisposedBySupervisor => Volatile.Read(ref _supervisorDisposed) == 1;
 
         /// <inheritdoc />
-        public Task<bool> ProbeAsync(TimeSpan timeout, CancellationToken cancellation) => _server.ProbeAsync(timeout, cancellation);
+        public async Task<bool> ProbeAsync(TimeSpan timeout, CancellationToken cancellation)
+        {
+            using TestLayer onServerClock = OnClock(_clock);
+            return await _server.ProbeAsync(timeout, cancellation).ConfigureAwait(false);
+        }
 
         /// <inheritdoc />
         public async ValueTask DisposeAsync()
@@ -109,11 +128,21 @@ internal sealed class RealApplicationHost : IApplicationHost, IAsyncDisposable
 
         /// <summary>Wraps a started real server.</summary>
         /// <param name="server">The real server.</param>
+        /// <param name="onServerClock">The layer the server started in; it ends once the server is released.</param>
+        /// <param name="clock">The server's clock, which bounds its health probes.</param>
         /// <returns>The attempt.</returns>
-        internal static Attempt Wrap(IRunningApplication server) => new(server);
+        internal static Attempt Wrap(IRunningApplication server, TestLayer onServerClock, TimeProvider clock) => new(server, onServerClock, clock);
 
         /// <summary>Stops the real server underneath the supervisor: its listener closes and its host reports stopping.</summary>
         /// <returns>A task that completes once the real server has stopped.</returns>
         internal Task StopUnderneathAsync() => _release.Value;
+
+        private static async Task ReleaseAsync(IRunningApplication server, TestLayer onServerClock)
+        {
+            using (onServerClock)
+            {
+                await server.DisposeAsync().ConfigureAwait(false);
+            }
+        }
     }
 }

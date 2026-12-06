@@ -19,18 +19,18 @@ public class TimeMustUseTimeProviderAnalyzerTests
         }
         """;
 
-    // The relocated container reading the clock: Denice.Engine's SystemServices acquiring TimeProvider.System.
-    // ONE source run under two different assembly names — the real Engine, where it is the construction site and is
-    // accepted, and a same-named decoy assembly, where it is not — so the two tests differ only in that argument.
-    // Same technique as UtcNowSource above, which the two DateTime.UtcNow tests share the same way.
-    private const string SystemServicesInEngineSource = """
-        using System;
-
+    // Engine's registration method registering the clock: Denice.Engine's Registration.Register handing the lookup
+    // TimeProvider.System. ONE source run under two different assembly names — the real Engine, where it is the
+    // construction site and is accepted, and a same-named decoy assembly, where it is not — so the two tests differ
+    // only in that argument. Same technique as UtcNowSource above, which the two DateTime.UtcNow tests share the same
+    // way.
+    private const string RegistrationInEngineSource = $$"""
+        {{ServiceRuleSources.Lookup}}
         namespace Denice.Engine
         {
-            internal static class SystemServices
+            internal static class Registration
             {
-                private static TimeProvider Compose() => TimeProvider.System;
+                internal static void Register(Denice.Composition.Registrar r) => r.Shared<System.TimeProvider>(_ => System.TimeProvider.System);
             }
         }
         """;
@@ -105,8 +105,8 @@ public class TimeMustUseTimeProviderAnalyzerTests
     [Fact]
     public async Task TimeProviderSystem_OutsideComposition_IsReported()
     {
-        // A direct TimeProvider acquisition outside the composition point is RED — code reads the clock off
-        // ISystemServices.Clock (timeprovider-on-the-container).
+        // A direct TimeProvider acquisition outside Engine's registration method is RED — code gets the clock from the
+        // lookup with ServiceLookup.Get<TimeProvider>().
         const string source = """
             using System;
 
@@ -122,28 +122,26 @@ public class TimeMustUseTimeProviderAnalyzerTests
     }
 
     [Fact]
-    public async Task TimeProviderSystem_InSystemServicesCreate_IsNotReported()
+    public async Task TimeProviderSystem_InEngineRegistrationRegister_IsNotReported()
     {
-        // clock-legal-in-create-and-builder: TimeProvider.System is legal inside SystemServices in
-        // Denice.Engine — whose Create() wires the clock into the container. This is the construction site the
-        // clock is acquired at, distinct from the composition CALLERS (Program + builder) that only call the factory.
-        // The construction site moved to Engine with the container; DN0015 keeps its TYPE-level test, so anywhere
-        // inside the container class qualifies.
+        // TimeProvider.System is legal inside Registration in Denice.Engine — whose Register method registers the
+        // clock with the lookup. This is the construction site the clock is acquired at. DN0015 keeps its TYPE-level
+        // test, so anywhere inside that class qualifies, the lambda the clock is registered through included.
         Assert.Empty(await AnalyzerRunner.RunAsync<TimeMustUseTimeProviderAnalyzer>(
-            SystemServicesInEngineSource, "Denice.Engine"));
+            RegistrationInEngineSource, "Denice.Engine"));
     }
 
     [Fact]
-    public async Task TimeProviderSystem_InSystemServicesLeftBehindInBoundaries_IsReported()
+    public async Task TimeProviderSystem_InAnotherAssemblysRegistration_IsReported()
     {
-        // The retarget, proved from the other side: the construction-site exemption is anchored on the container in
-        // Denice.Engine, so the same class left in Denice.Boundaries no longer carries it.
+        // The site proved from the other side: the construction-site exemption is anchored on Registration in
+        // Denice.Engine, so Denice.Boundaries' own Registration does not carry it.
         const string source = """
             using System;
 
             namespace Denice.Boundaries
             {
-                internal static class SystemServices
+                internal static class Registration
                 {
                     private static TimeProvider Compose() => TimeProvider.System;
                 }
@@ -159,38 +157,41 @@ public class TimeMustUseTimeProviderAnalyzerTests
     public async Task TimeProviderSystem_InSameNamedContainerInAnotherAssembly_IsReported()
     {
         // The construction-site identity is the namespace-plus-assembly conjunction, so a class merely NAMED
-        // SystemServices in the Denice.Engine namespace but compiled elsewhere cannot self-grant the exemption.
+        // Registration in the Denice.Engine namespace but compiled elsewhere cannot self-grant the exemption.
         Diagnostic diagnostic = Assert.Single(
             await AnalyzerRunner.RunAsync<TimeMustUseTimeProviderAnalyzer>(
-                SystemServicesInEngineSource, "Denice.Engine.Decoy"));
+                RegistrationInEngineSource, "Denice.Engine.Decoy"));
         Assert.Equal("DN0015", diagnostic.Id);
     }
 
     [Fact]
-    public async Task TimeProviderSystem_InSystemServicesBuilder_IsNotReported()
+    public async Task TimeProviderSystem_InTestHelpers_IsReported()
     {
-        // The other construction site: the test SystemServicesBuilder in Denice.TestHelpers.
+        // Engine's Registration is the ONLY construction site: the test helpers have none. A test that wants a clock
+        // puts a FakeTimeProvider on its layer, and one that falls through gets production's, registered in Engine.
         const string source = """
             using System;
 
             namespace Denice.TestHelpers
             {
-                public sealed class SystemServicesBuilder
+                public static class TestLookup
                 {
-                    private TimeProvider Compose() => TimeProvider.System;
+                    private static TimeProvider Compose() => TimeProvider.System;
                 }
             }
             """;
 
-        Assert.Empty(await AnalyzerRunner.RunAsync<TimeMustUseTimeProviderAnalyzer>(source, "Denice.TestHelpers"));
+        Diagnostic diagnostic = Assert.Single(
+            await AnalyzerRunner.RunAsync<TimeMustUseTimeProviderAnalyzer>(source, "Denice.TestHelpers"));
+        Assert.Equal("DN0015", diagnostic.Id);
     }
 
     [Fact]
     public async Task TimeProviderSystem_InProgramCaller_IsReported()
     {
         // The composition CALLER (Program in Denice.Runtime, compiled into the real assembly name "Denice.Runtime") is NOT the
-        // clock construction site: Program calls the already-built factory, it does not acquire the clock. So a direct
-        // TimeProvider.System there is RED (clock-legal-in-create-and-builder — the "painted into a corner" fix).
+        // clock construction site: Program only starts the lookup, it does not acquire the clock. So a direct
+        // TimeProvider.System there is RED.
         const string source = """
             using System;
 

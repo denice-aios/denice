@@ -4,15 +4,15 @@
        demonstrates"). It holds ONLY the thin owned adapters for the GPU, graphics and video-encode native calls: EGL, the
        GLES functions resolved through eglGetProcAddress, the EGL DMA-BUF image import, the Skia GL context and the orb
        scene on it, the CUDA driver with GStreamer's CUDA context, and the GStreamer/GObject recording pipeline (its
-       packaged runtime, element and property access, and appsrc buffers). Each adapter is internal sealed with a private
-       constructor and is handed out only as its interface (the Denice.Boundaries pattern). Denice.CrossPlatform.Linux
+       packaged runtime, element and property access, and appsrc buffers). Each adapter is internal sealed, made only in this
+       assembly's Registration.Register and handed out by the service lookup only as its interface. Denice.CrossPlatform.Linux
        keeps the logic and reaches hardware only through those interfaces, so the logic is unit-tested with fakes on every
        machine. X11 windowing, PulseAudio/ALSA and the ELF import rewriting stay in Denice.CrossPlatform.Linux. DN0104
        allows the Linux GPU/media native libraries and the Skia GPU types only here, and the native owner table (DN0101) and
        DN0105 are enforced here (as in every assembly): EglGraphics owns libEGL/libGLESv2, CudaDriver owns libcuda/libgstcuda
        and GstMedia owns the GStreamer, GObject and GLib libraries; each holds its imports as private members, and no class
        here has unsafe code (GLES and EGL extension functions are called through managed delegates). It references nothing
-       of the per-OS assembly (that assembly references this one). GstMedia's import resolver serves THIS assembly's
+       of the per-OS assembly (that assembly references this one), only the service lookup (Denice.Composition). GstMedia's import resolver serves THIS assembly's
        GStreamer imports, so every GStreamer declaration lives here. The [LibraryImport] source generator requires unsafe
        blocks. -->
   <PropertyGroup>
@@ -20,6 +20,12 @@
     <AssemblyName>Denice.CrossPlatform.Linux.Hardware</AssemblyName>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
+
+  <!-- The service lookup: this assembly's Registration.Register registers its owners, which the Linux platform services
+       call. -->
+  <ItemGroup>
+    <ProjectReference Include="../Denice.Composition/Denice.Composition.csproj" />
+  </ItemGroup>
 
   <ItemGroup>
     <PackageReference Include="SkiaSharp" />

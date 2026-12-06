@@ -1,6 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System.Globalization;
+using Denice.Composition;
 
 namespace Denice.Desktop.Recording;
 
@@ -26,7 +27,7 @@ internal sealed partial class RecordingPipeline
     /// </summary>
     internal void MixerStarted()
     {
-        if (_encoder is null)
+        if (!_attached)
         {
             return;
         }
@@ -42,7 +43,7 @@ internal sealed partial class RecordingPipeline
     {
         _channels = channels;
         _sampleRate = sampleRate;
-        if (_encoder is null)
+        if (!_attached)
         {
             return;
         }
@@ -66,7 +67,7 @@ internal sealed partial class RecordingPipeline
         RecordingAudioTimeline.Placement placement = _timeline!.Place(pts, frames, _sampleRate, _audio!.CommittedPosition);
         try
         {
-            _encoder!.ThrowIfFailed();
+            ServiceLookup.Get<IVideoEncoder>().ThrowIfFailed();
             _audio.Append(planarSamples, _channels, frames, _sampleRate, placement);
             _timeline.Advance(placement.Position, frames);
         }
@@ -76,10 +77,34 @@ internal sealed partial class RecordingPipeline
         }
     }
 
+    /// <summary>
+    /// Writes silence up to the end of the mixer's silent cycles, while the recording takes audio. The mixer queues no
+    /// packets for silence, so without this the track stops at the last sound, and an encoder that interleaves its tracks
+    /// (Media Foundation's sink writer, GStreamer's mp4mux) holds the video back until audio arrives.
+    /// </summary>
+    /// <param name="pts">The end of the silence, in milliseconds on the packets' timestamp base.</param>
+    internal void AudioSilentThrough(long pts)
+    {
+        if (!CanRecord)
+        {
+            return;
+        }
+
+        RequireThread();
+        try
+        {
+            _audio!.AdvanceSilenceTo(_timeline!.SilentThrough(pts));
+        }
+        catch (IOException exception)
+        {
+            Fail(WithTimeline(exception.Message));
+        }
+    }
+
     /// <summary>Marks the browser stream inactive, so the video's time is silence again.</summary>
     internal void AudioStopped()
     {
-        if (_encoder is null)
+        if (!_attached)
         {
             return;
         }
@@ -94,7 +119,7 @@ internal sealed partial class RecordingPipeline
     {
         // The first browser audio failure of the run is kept whether or not it recorded.
         _ = Interlocked.CompareExchange(ref _audioError, message, null);
-        if (_encoder is null)
+        if (!_attached)
         {
             return;
         }

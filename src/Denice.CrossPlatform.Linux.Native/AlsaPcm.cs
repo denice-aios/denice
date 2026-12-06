@@ -6,8 +6,9 @@ namespace Denice.CrossPlatform.Linux.Native;
 
 /// <summary>
 /// The owned <see cref="IAlsaPcm"/> adapter: the single owner of <c>libasound</c> in the native owner table. Its
-/// <c>LibraryImport</c> declarations are its own private members. It is <c>internal</c> with a <c>private</c>
-/// constructor and handed out only as its interface.
+/// <c>LibraryImport</c> declarations are its own private members. It is made only in this assembly's
+/// <see cref="Registration.Register"/> and handed out by the lookup as <see cref="IAlsaPcm"/> and as
+/// <see cref="IAlsaRedirectionHost"/>.
 /// </summary>
 internal sealed partial class AlsaPcm : IAlsaPcm, IAlsaRedirectionHost
 {
@@ -16,18 +17,10 @@ internal sealed partial class AlsaPcm : IAlsaPcm, IAlsaRedirectionHost
     private const int Blocking = 0;
     private const int Silent = 1;
 
-    private static readonly AlsaPcm Instance = new();
-
-    // Private constructor (Wall 1): only this class constructs it.
-    private AlsaPcm()
+    /// <summary>Initializes a new instance of the <see cref="AlsaPcm"/> class; made only in <see cref="Registration.Register"/>.</summary>
+    internal AlsaPcm()
     {
     }
-
-    /// <summary>Gets the ALSA owner, as its interface.</summary>
-    internal static IAlsaPcm Shared => Instance;
-
-    /// <summary>Gets the ALSA owner's browser-redirection side, as its interface.</summary>
-    internal static IAlsaRedirectionHost RedirectionHost => Instance;
 
     /// <inheritdoc />
     public int OpenPlayback(string name, out nint pcm) => SndPcmOpen(out pcm, name, Playback, Blocking);

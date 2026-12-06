@@ -8,7 +8,7 @@
 #![allow(unsafe_code)]
 
 use denice_core::platform;
-use denice_core::protocol::RUNTIME_ASSEMBLY;
+use denice_core::protocol::{BROWSER_COMMANDS, RUNTIME_ASSEMBLY};
 use std::ffi::OsString;
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -64,6 +64,24 @@ impl HostRequest<'_> {
         self.version_dir.join(RUNTIME_ASSEMBLY)
     }
 
+    /// The browser library path, when the command starts the browser (eng/loader-protocol.json, `browser`).
+    #[must_use]
+    pub fn browser_library_path(&self) -> Option<PathBuf> {
+        let command = self.args.first()?.to_str()?;
+        BROWSER_COMMANDS.contains(&command).then(|| self.version_dir.join(platform::browser_library()))
+    }
+
+    /// The libraries loaded before .NET starts, in load order: the shared libraries (eng/loader-protocol.json,
+    /// `sharedLibraries`) for every command, then the browser library when the command starts the browser.
+    #[must_use]
+    pub fn preload_paths(&self) -> Vec<PathBuf> {
+        platform::shared_libraries()
+            .iter()
+            .map(|library| self.version_dir.join(library))
+            .chain(self.browser_library_path())
+            .collect()
+    }
+
     /// The host resolver library path.
     #[must_use]
     pub fn hostfxr_path(&self) -> PathBuf {
@@ -93,6 +111,12 @@ pub fn run(request: &HostRequest<'_>) -> Result<i32, HostError> {
     let argument_count = i32::try_from(argument_pointers.len())
         .map_err(|_| HostError::InvalidText(OsString::from("too many arguments")))?;
 
+    // Before .NET starts, while this is the only thread: the browser's static initializers install Chromium's allocator
+    // shim, which traps on a free it cannot place if other threads are already allocating (exit 133, run 47490707840).
+    // The shared libraries come first, so the browser library binds Denice's GLib, not an older system one that the
+    // packaged GStreamer cannot use (undefined symbol g_sort_array, run 47573797602).
+    let _preloaded = preload(request);
+
     // SAFETY: the library is .NET's hostfxr from the version folder; it stays loaded for the whole call.
     let library = unsafe { libloading::Library::new(&hostfxr_path) }
         .map_err(|e| HostError::LoadHostResolver(hostfxr_path.clone(), e.to_string()))?;
@@ -105,6 +129,33 @@ pub fn run(request: &HostRequest<'_>) -> Result<i32, HostError> {
         start(argument_count, argument_pointers.as_ptr(), host_path.as_ptr(), dotnet_root.as_ptr(), app_path.as_ptr())
     };
     Ok(code)
+}
+
+/// Loads the preload libraries in order (`HostRequest::preload_paths`); later loads, the browser's and .NET's, find these
+/// images already loaded. A library that cannot be loaded is reported on standard error and the start goes on: a later
+/// load then fails with its own error, as before.
+fn preload(request: &HostRequest<'_>) -> Vec<libloading::Library> {
+    request
+        .preload_paths()
+        .iter()
+        .filter_map(|path| {
+            load_library(path).inspect_err(|e| eprintln!("denice: cannot preload {}: {e}", path.display())).ok()
+        })
+        .collect()
+}
+
+// Windows: the library's own folder is searched for its dependencies (chrome_elf.dll and the rest of CEF/).
+#[cfg(windows)]
+fn load_library(path: &Path) -> Result<libloading::Library, libloading::Error> {
+    use libloading::os::windows::{LOAD_WITH_ALTERED_SEARCH_PATH, Library};
+    // SAFETY: the library is from the version folder; loading runs its initializers on this, the only, thread.
+    unsafe { Library::load_with_flags(path, LOAD_WITH_ALTERED_SEARCH_PATH) }.map(Into::into)
+}
+
+#[cfg(not(windows))]
+fn load_library(path: &Path) -> Result<libloading::Library, libloading::Error> {
+    // SAFETY: the library is from the version folder; loading runs its initializers on this, the only, thread.
+    unsafe { libloading::Library::new(path) }
 }
 
 #[cfg(windows)]

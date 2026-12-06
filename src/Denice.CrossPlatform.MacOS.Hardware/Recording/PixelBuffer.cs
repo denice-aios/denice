@@ -1,44 +1,42 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System.Runtime.InteropServices;
+using Denice.Composition;
 using Denice.CrossPlatform.MacOS.Native;
 
 namespace Denice.CrossPlatform.MacOS.Hardware.Recording;
 
 /// <summary>
-/// The owned <see cref="IPixelBuffer"/> adapter: one retained <c>CVPixelBuffer</c> reference. It is <c>internal</c> with a
-/// <c>private</c> constructor and handed out only as its interface, by the video writer that allocates the buffers. It is
-/// the native owner of the Core Video pixel-buffer access family (its <c>LibraryImport</c> declarations are its own private
-/// members); its reference counting goes through <see cref="ICoreFoundation"/> and its row copies through
-/// <see cref="INativeMemory"/>.
+/// The owned <see cref="IPixelBuffer"/> adapter: the native steps on a retained <c>CVPixelBuffer</c> reference
+/// (<see cref="PixelBufferState"/>). It is <c>internal</c>, made only in its assembly's <c>Registration.Register</c> and
+/// handed out only as its interface. It is the native owner of the Core Video pixel-buffer access family (its
+/// <c>LibraryImport</c> declarations are its own private members); its reference counting goes through
+/// <see cref="ICoreFoundation"/> and its row copies through <see cref="INativeMemory"/>.
 /// </summary>
 internal sealed partial class PixelBuffer : IPixelBuffer
 {
     private const string CoreVideo = "/System/Library/Frameworks/CoreVideo.framework/CoreVideo";
 
-    private static readonly ICoreFoundation CoreFoundationOwner = CoreFoundation.Shared;
-    private static readonly INativeMemory Memory = NativeMemoryCopier.Shared;
-    private readonly int _width;
-    private readonly int _height;
-
-    // Private constructor (Wall 1): only the writer's pool and Retain construct it.
-    private PixelBuffer(RetainedObject handle, int width, int height)
+    /// <summary>
+    /// Initializes a new instance of the <see cref="PixelBuffer"/> class. Made only in the assembly's Register
+    /// method.
+    /// </summary>
+    internal PixelBuffer()
     {
-        Handle = handle;
-        _width = width;
-        _height = height;
     }
 
     /// <inheritdoc />
-    public nint Surface => CVPixelBufferGetIOSurface(Handle);
-
-    /// <summary>Gets the retained Core Video reference, for the writer that appends it.</summary>
-    internal RetainedObject Handle { get; }
+    public nint Surface(PixelBufferState buffer)
+    {
+        ArgumentNullException.ThrowIfNull(buffer);
+        return CVPixelBufferGetIOSurface(buffer.Handle);
+    }
 
     /// <inheritdoc />
-    public void CopyFrom(nint bgra, int stride)
+    public void CopyFrom(PixelBufferState buffer, nint bgra, int stride)
     {
-        int result = CVPixelBufferLockBaseAddress(Handle, 0);
+        ArgumentNullException.ThrowIfNull(buffer);
+        int result = CVPixelBufferLockBaseAddress(buffer.Handle, 0);
         if (result != 0)
         {
             throw new IOException($"Cannot lock recording pixel buffer: {result}.");
@@ -46,28 +44,22 @@ internal sealed partial class PixelBuffer : IPixelBuffer
 
         try
         {
-            nint target = CVPixelBufferGetBaseAddress(Handle);
-            int targetStride = checked((int)CVPixelBufferGetBytesPerRow(Handle));
-            Memory.CopyRows(target, targetStride, bgra, stride, _width * 4, _height);
+            nint target = CVPixelBufferGetBaseAddress(buffer.Handle);
+            int targetStride = checked((int)CVPixelBufferGetBytesPerRow(buffer.Handle));
+            ServiceLookup.Get<INativeMemory>().CopyRows(target, targetStride, bgra, stride, buffer.Width * 4, buffer.Height);
         }
         finally
         {
-            _ = CVPixelBufferUnlockBaseAddress(Handle, 0);
+            _ = CVPixelBufferUnlockBaseAddress(buffer.Handle, 0);
         }
     }
 
     /// <inheritdoc />
-    public IPixelBuffer Retain() => new PixelBuffer(CoreFoundationOwner.Retain(Handle), _width, _height);
-
-    /// <inheritdoc />
-    public void Dispose() => Handle.Dispose();
-
-    /// <summary>Takes ownership of a buffer the pool just created.</summary>
-    /// <param name="buffer">The owned Core Video buffer.</param>
-    /// <param name="width">The buffer's pixel width.</param>
-    /// <param name="height">The buffer's pixel height.</param>
-    /// <returns>The buffer, as its interface.</returns>
-    internal static IPixelBuffer Own(nint buffer, int width, int height) => new PixelBuffer(CoreFoundationOwner.Own(buffer), width, height);
+    public PixelBufferState Retain(PixelBufferState buffer)
+    {
+        ArgumentNullException.ThrowIfNull(buffer);
+        return new PixelBufferState(ServiceLookup.Get<ICoreFoundation>().Retain(buffer.Handle), buffer.Width, buffer.Height);
+    }
 
     [LibraryImport(CoreVideo)]
     [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]

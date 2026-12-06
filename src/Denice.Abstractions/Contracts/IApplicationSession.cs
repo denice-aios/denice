@@ -26,5 +26,5 @@ public interface IApplicationSession
     /// </summary>
     /// <param name="endpoint">The endpoint.</param>
     /// <returns>A handle; disposing it detaches the endpoint and closes its open connections.</returns>
-    IDisposable Attach(IApplicationEndpoint endpoint);
+    IDisposable Attach(ApplicationEndpoint endpoint);
 }

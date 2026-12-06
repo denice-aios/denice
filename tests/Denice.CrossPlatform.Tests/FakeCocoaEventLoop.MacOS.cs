@@ -18,6 +18,18 @@ internal sealed class FakeCocoaEventLoop : IAppKitApplication
 
     internal List<nint> Sent { get; } = [];
 
+    /// <summary>Gets the number of timely activities begun and not yet ended.</summary>
+    internal int TimelyActivities { get; private set; }
+
+    internal int Starts { get; private set; }
+
+    public void Start() => Starts++;
+
+    public void AttachCefProtocol()
+    {
+        // No CEF application protocol without CEF.
+    }
+
     /// <inheritdoc />
     public nint CreatePool()
     {
@@ -37,6 +49,13 @@ internal sealed class FakeCocoaEventLoop : IAppKitApplication
     /// <inheritdoc />
     public void UpdateWindows() => Pumps++;
 
+    /// <inheritdoc />
+    public IDisposable BeginTimelyActivity(string reason)
+    {
+        TimelyActivities++;
+        return new Ending(this);
+    }
+
     /// <summary>Queues events for the next pump.</summary>
     /// <param name="events">The event identities.</param>
     internal void Queue(params nint[] events)
@@ -44,6 +63,20 @@ internal sealed class FakeCocoaEventLoop : IAppKitApplication
         foreach (nint evt in events)
         {
             _events.Enqueue(evt);
+        }
+    }
+
+    private sealed class Ending(FakeCocoaEventLoop loop) : IDisposable
+    {
+        private bool _ended;
+
+        public void Dispose()
+        {
+            if (!_ended)
+            {
+                _ended = true;
+                loop.TimelyActivities--;
+            }
         }
     }
 }

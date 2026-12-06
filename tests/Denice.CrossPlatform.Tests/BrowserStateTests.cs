@@ -1,6 +1,8 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using Denice.Desktop.Browser;
+using Denice.TestHelpers;
+using SkiaSharp;
 using Xunit;
 using static Denice.CrossPlatform.Tests.MixerHarness;
 
@@ -8,12 +10,69 @@ namespace Denice.CrossPlatform.Tests;
 
 /// <summary>
 /// The rules CEF's callbacks apply to the browser's state, on every OS: which load results belong to the requested
-/// navigation, the popup layer, CPU paints, and the containment of a managed callback's failure for the main loop.
+/// navigation, the orb slot the page reports, the popup layer, CPU paints, and the containment of a managed callback's failure for the main loop.
 /// </summary>
 public sealed class BrowserStateTests
 {
     private static readonly Uri Page = new("http://127.0.0.1:5000/app");
     private readonly BrowserState _state = new();
+
+    [Fact]
+    public void TheMainPagesOrbReportSetsTheOrbSlotAndIsConsumed()
+    {
+        Assert.Null(_state.OrbSlot);
+
+        Assert.True(_state.OnConsoleMessage("denice:orb 374 246.5 276"));
+
+        Assert.Equal(SKRect.Create(374, 246.5f, 276, 276), _state.OrbSlot);
+    }
+
+    [Theory]
+    [InlineData("hello")]
+    [InlineData("denice:orb 1 2")]
+    [InlineData("denice:orb 1 2 x")]
+    [InlineData("denice:orb x 2 3")]
+    [InlineData("denice:orb 1 x 3")]
+    [InlineData("denice:orb 1 2 -3")]
+    [InlineData("denice:orb 1 2 NaN")]
+    [InlineData("denice:orb Infinity 2 3")]
+    [InlineData("denice:orb 1 -Infinity 3")]
+    [InlineData("denice:orb 1 2 3 4")]
+    [InlineData(null)]
+    public void AnyOtherConsoleMessageIsLeftToChromiumsLogAndKeepsTheLastSlot(string? message)
+    {
+        Assert.True(_state.OnConsoleMessage("denice:orb 10 20 30"));
+
+        Assert.False(_state.OnConsoleMessage(message!));
+
+        Assert.Equal(SKRect.Create(10, 20, 30, 30), _state.OrbSlot);
+    }
+
+    [Fact]
+    public void TheMainPagesMotionReportSetsTheReducedMotionPreferenceAndIsConsumed()
+    {
+        Assert.Null(_state.ReducedMotion);
+
+        Assert.True(_state.OnConsoleMessage("denice:motion reduce"));
+        Assert.True(_state.ReducedMotion);
+
+        Assert.True(_state.OnConsoleMessage("denice:motion full"));
+        Assert.False(_state.ReducedMotion);
+    }
+
+    [Theory]
+    [InlineData("denice:motion")]
+    [InlineData("denice:motion ")]
+    [InlineData("denice:motion reduced")]
+    [InlineData("denice:motion full extra")]
+    public void AMalformedMotionReportIsLeftToChromiumsLogAndKeepsTheLastPreference(string message)
+    {
+        Assert.True(_state.OnConsoleMessage("denice:motion reduce"));
+
+        Assert.False(_state.OnConsoleMessage(message));
+
+        Assert.True(_state.ReducedMotion);
+    }
 
     [Fact]
     public void AMainLoadThatStartsAndEndsWithSuccess_IsReady()
@@ -179,23 +238,25 @@ public sealed class BrowserStateTests
     [Fact]
     public void CloseReleasesTheLiveBrowser()
     {
-        var events = new List<string>();
-        using var view = new FakeChromiumRuntime.FakeBrowserView(events);
-        _state.OnAfterCreated(view);
-        Assert.Same(view, _state.Browser);
+        var view = new FakeChromiumRuntime.FakeBrowserView([]);
+        using TestLayer layer = TestLookup.Begin(Unfaked.Fail).Use<IBrowserView>(view);
+        var browser = new BrowserHandle(null);
+        _state.OnAfterCreated(browser);
+        Assert.Same(browser, _state.Browser);
 
         _state.OnBeforeClose();
         _state.OnBeforeClose();
 
         Assert.Null(_state.Browser);
-        Assert.True(view.Disposed);
+        Assert.Same(browser, Assert.Single(view.Released));
     }
 
     [Fact]
     public void TheContainedAudioSinkKeepsTheSinksFailureForTheMainLoop()
     {
         var log = new SinkLog();
-        IPlatformBrowserAudioSink sink = ContainedAudioSink.Create(_state, LoggingSink.Create(log));
+        using TestLayer layer = TestLookup.Begin(Unfaked.Fail).Use(LoggingSink.Create(log));
+        var sink = new ContainedAudioSink(_state);
 
         sink.OnAudioStarted(2, 48000);
         sink.OnAudioPacket([0.5f, 0.25f], 1, 10);
@@ -209,6 +270,6 @@ public sealed class BrowserStateTests
         Assert.Null(_state.Failure);
         sink.OnAudioPacket([1f], 2, 20);
         Assert.Contains(nameof(ArgumentOutOfRangeException), _state.TakeFailure(), StringComparison.Ordinal);
-        Assert.Throws<ArgumentNullException>(() => ContainedAudioSink.Create(_state, null!));
+        Assert.Throws<ArgumentNullException>(() => new ContainedAudioSink(null!));
     }
 }

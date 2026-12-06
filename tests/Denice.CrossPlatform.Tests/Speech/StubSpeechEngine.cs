@@ -61,9 +61,9 @@ internal sealed class StubSpeechEngine : ISpeechEngine
     internal bool Disposed => _disposed;
 
     /// <inheritdoc />
-    public void Speak(SpeechRequest request, ISpeechEngineSink sink)
+    public void Speak(SpeechRequest request, SpeechUtterance utterance)
     {
-        ArgumentNullException.ThrowIfNull(sink);
+        ArgumentNullException.ThrowIfNull(utterance);
         StubSpeechPlan plan;
         try
         {
@@ -71,7 +71,7 @@ internal sealed class StubSpeechEngine : ISpeechEngine
         }
         catch (ArgumentException error)
         {
-            sink.OnError(error.Message);
+            utterance.OnError(error.Message);
             return;
         }
 
@@ -83,15 +83,15 @@ internal sealed class StubSpeechEngine : ISpeechEngine
 
         foreach (StubSpeechPlan.Word word in plan.Words)
         {
-            sink.OnWord(word.FirstFrame, word.CharIndex, word.Length);
+            utterance.OnWord(word.FirstFrame, word.CharIndex, word.Length);
         }
 
         for (int start = 0; start < plan.Pcm.Length; start += ChunkFrames)
         {
-            sink.OnSamples(plan.Pcm.AsSpan(start, Math.Min(ChunkFrames, plan.Pcm.Length - start)), MixerCore.SampleRate);
+            utterance.OnSamples(plan.Pcm.AsSpan(start, Math.Min(ChunkFrames, plan.Pcm.Length - start)), MixerCore.SampleRate);
         }
 
-        sink.OnEnd();
+        utterance.OnEnd();
     }
 
     /// <inheritdoc />

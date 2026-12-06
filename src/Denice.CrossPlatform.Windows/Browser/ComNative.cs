@@ -1,13 +1,14 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using Denice.Composition;
 using Denice.CrossPlatform.Windows.Native;
 
 namespace Denice.CrossPlatform.Windows.Browser;
 
 /// <summary>
 /// The HRESULTs and COM shapes of the Windows browser-audio redirection and output, over the COM runtime owner: every COM
-/// call, wrapper and borrowed pointer is <see cref="IComRuntime"/>'s (Denice.CrossPlatform.Windows.Native), so this class
-/// holds no pointer.
+/// call, wrapper and borrowed pointer is <see cref="IComRuntime"/>'s (Denice.CrossPlatform.Windows.Native), fetched from the
+/// lookup at each call, so this class holds no pointer and no service.
 /// </summary>
 internal static class ComNative
 {
@@ -32,13 +33,10 @@ internal static class ComNative
     /// <summary>CLSCTX_ALL.</summary>
     internal const uint AllContexts = 0x17;
 
-    /// <summary>Gets the COM runtime owner every COM call goes through.</summary>
-    internal static IComRuntime Com { get; } = ComRuntime.Shared;
-
     /// <summary>Copies a string into CoTaskMem, zero-terminated, as GetId returns it.</summary>
     /// <param name="text">The string.</param>
     /// <returns>The CoTaskMem copy.</returns>
-    internal static nint TaskString(string text) => Com.CopyToTaskMemory(System.Runtime.InteropServices.MemoryMarshal.AsBytes((text + '\0').AsSpan()));
+    internal static nint TaskString(string text) => ServiceLookup.Get<IComRuntime>().CopyToTaskMemory(System.Runtime.InteropServices.MemoryMarshal.AsBytes((text + '\0').AsSpan()));
 
     /// <summary>Writes a WAVEFORMATEXTENSIBLE into CoTaskMem.</summary>
     /// <param name="rate">The rate.</param>
@@ -50,14 +48,17 @@ internal static class ComNative
     {
         Span<byte> format = stackalloc byte[WaveFormat.ExtensibleSize];
         WaveFormat.WriteExtensible(format, rate, channels, bits, floating);
-        return Com.CopyToTaskMemory(format);
+        return ServiceLookup.Get<IComRuntime>().CopyToTaskMemory(format);
     }
 
     /// <summary>Reads the WAVEFORMATEX a native caller lends for one call.</summary>
     /// <param name="format">The format; never zero.</param>
     /// <returns>The format.</returns>
-    internal static WaveFormat ReadFormat(nint format) =>
-        WaveFormat.Read(Com.Borrow<byte>(format, WaveFormat.SizeOf(Com.Borrow<ushort>(format, 1)[0])));
+    internal static WaveFormat ReadFormat(nint format)
+    {
+        IComRuntime com = ServiceLookup.Get<IComRuntime>();
+        return WaveFormat.Read(com.Borrow<byte>(format, WaveFormat.SizeOf(com.Borrow<ushort>(format, 1)[0])));
+    }
 
     /// <summary>Wraps a real COM object and releases the caller's reference to it, leaving the wrapper's own.</summary>
     /// <typeparam name="T">The generated COM interface.</typeparam>
@@ -66,13 +67,17 @@ internal static class ComNative
     internal static T Take<T>(nint pointer)
         where T : class
     {
-        T wrapped = Com.Wrap<T>(pointer);
-        _ = Com.Release(pointer);
+        IComRuntime com = ServiceLookup.Get<IComRuntime>();
+        T wrapped = com.Wrap<T>(pointer);
+        _ = com.Release(pointer);
         return wrapped;
     }
 
-    /// <summary>Gets the QPC time in 100 ns units from the injected clock (on Windows its timestamps are QPC ticks).</summary>
-    /// <param name="clock">The clock.</param>
+    /// <summary>Gets the QPC time in 100 ns units from the lookup's clock (on Windows its timestamps are QPC ticks).</summary>
     /// <returns>The time.</returns>
-    internal static ulong Counter100ns(TimeProvider clock) => (ulong)(clock.GetTimestamp() * (10_000_000.0 / clock.TimestampFrequency));
+    internal static ulong Counter100ns()
+    {
+        TimeProvider clock = ServiceLookup.Get<TimeProvider>();
+        return (ulong)(clock.GetTimestamp() * (10_000_000.0 / clock.TimestampFrequency));
+    }
 }

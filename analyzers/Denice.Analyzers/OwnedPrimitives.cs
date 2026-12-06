@@ -24,8 +24,7 @@ internal static class OwnedPrimitives
     /// The single authoritative (namespace, name) identity of the owned <c>IFileInfo</c> wrapper — the owner of the raw
     /// <c>System.IO.FileInfo</c> primitive (the AbstractedFileInfo wrapper in Denice.CrossPlatform, where raw
     /// <c>FileInfo</c> construction and every <c>FileInfo</c> member is legal). Held as a one-element set so the resolver
-    /// hands it straight to <see cref="OwnerClass"/> without allocating per operation. DN0033's WrapperInterfaces is
-    /// built from this owner (and <see cref="DirectoryInfoOwner"/>), so the <c>IFileInfo</c> literal is spelled once.
+    /// hands it straight to <see cref="OwnerClass"/> without allocating per operation.
     /// </summary>
     internal static readonly ImmutableArray<(string Namespace, string Name)> FileInfoOwner =
         ImmutableArray.Create((KnownNamespaces.DeniceAbstractionsContracts, "IFileInfo"));
@@ -33,22 +32,9 @@ internal static class OwnedPrimitives
     /// <summary>
     /// The single authoritative (namespace, name) identity of the owned <c>IDirectoryInfo</c> wrapper — the owner of the
     /// raw <c>System.IO.DirectoryInfo</c> primitive (the AbstractedDirectoryInfo wrapper in Denice.CrossPlatform).
-    /// DN0033's WrapperInterfaces is built from this owner (and <see cref="FileInfoOwner"/>), so the
-    /// <c>IDirectoryInfo</c> literal is spelled once.
     /// </summary>
     internal static readonly ImmutableArray<(string Namespace, string Name)> DirectoryInfoOwner =
         ImmutableArray.Create((KnownNamespaces.DeniceAbstractionsContracts, "IDirectoryInfo"));
-
-    /// <summary>
-    /// The two owned <c>*Info</c> wrapper interfaces (<c>IFileInfo</c> + <c>IDirectoryInfo</c>) as one combined set,
-    /// composed once from <see cref="FileInfoOwner"/> and <see cref="DirectoryInfoOwner"/> so the
-    /// <c>FileInfoOwner.AddRange(DirectoryInfoOwner)</c> is spelled exactly once. Both DN0033's wrapper-construction pin
-    /// (<see cref="GuardedConstructionAnalyzer"/>) and DN0034's sub-container <c>*Info</c>-factory allowance
-    /// (<see cref="SystemServicesMemberMustBeServiceAccessorAnalyzer"/>) reference this instead of each recomputing the
-    /// same union.
-    /// </summary>
-    internal static readonly ImmutableArray<(string Namespace, string Name)> InfoWrapperInterfaces =
-        FileInfoOwner.AddRange(DirectoryInfoOwner);
 
     /// <summary>
     /// The assembly gate for the owners that live in Denice.CrossPlatform (owners-live-at-lowest-consumer): the
@@ -70,8 +56,8 @@ internal static class OwnedPrimitives
 
     // The FileSystemInfo base owner (fileinfo-abstraction-stays-in-ag0011): the FileSystemInfo base is owned wholesale by
     // the class implementing IFileSystemInfo — the *Info wrappers in Denice.CrossPlatform, where raw *Info
-    // construction and every *Info member is legal, fully. IFileSystemInfo is the base, not an DN0033 wrapper, so it is
-    // not part of WrapperInterfaces. Held as a one-element set so the resolver hands it straight to OwnerClass.IsOwner
+    // construction and every *Info member is legal, fully. IFileSystemInfo is the base the *Info wrappers share. Held as
+    // a one-element set so the resolver hands it straight to OwnerClass.IsOwner
     // without allocating per operation.
     private static readonly ImmutableArray<(string Namespace, string Name)> FileSystemInfoOwner =
         ImmutableArray.Create((KnownNamespaces.DeniceAbstractionsContracts, "IFileSystemInfo"));
@@ -138,6 +124,15 @@ internal static class OwnedPrimitives
     private static readonly OwnedPrimitive ProcessOwners = OwnedPrimitive.OwnedByRows(ImmutableArray.Create(
         OwnerRow.Of(KnownNamespaces.DeniceAbstractionsContracts, "IHelperProcess", OwnerClass.InAssembly(CrossPlatformBoundary.LinuxName)),
         OwnerRow.Of(TestAssembly.TestHelpersName, "ITestProcess", OwnerClass.InAssembly(TestAssembly.TestHelpersName))));
+
+    /// <summary>
+    /// Gets every owned boundary service whose single implementing class owns raw primitives: the four filesystem owners,
+    /// the environment, randomness, console and build-info owners, and the platform file system and system. DN0025
+    /// reads it, so a second implementer cannot launder a raw call through the owner exemption.
+    /// </summary>
+    internal static ImmutableArray<(string Namespace, string Name)> OwnerInterfaces =>
+        FilesystemMembers.OwnerInterfaces.AddRange(EnvironmentOwner).AddRange(RandomGeneratorOwner).AddRange(ConsoleOwner)
+            .AddRange(BuildInfoOwner).AddRange(ContractInterfaces.PlatformFileSystem).AddRange(ContractInterfaces.PlatformSystem);
 
     /// <summary>
     /// Resolves the single owner of a raw OS/CLR primitive reference, or <see langword="null"/> when the reference is

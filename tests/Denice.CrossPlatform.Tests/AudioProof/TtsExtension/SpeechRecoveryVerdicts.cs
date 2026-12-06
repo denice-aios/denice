@@ -312,11 +312,23 @@ internal static class SpeechRecoveryVerdicts
                 ["toneFramesMixed"] = segment.Mix.Matched,
                 ["nonZeroInSegment"] = segment.Mix.InMix,
                 ["identical"] = segment.Mix.Identical,
+                ["firstMismatch"] = segment.Mix.FirstMismatch is { } mismatch
+                    ? new JsonObject
+                    {
+                        ["frame"] = mismatch.Frame,
+                        ["mixedIndex"] = mismatch.MixedIndex,
+                        ["expected"] = mismatch.Expected,
+                        ["actual"] = mismatch.Actual,
+                        ["hostMs"] = mismatch.HostMilliseconds,
+                    }
+                    : null,
             });
         }
 
         double firstSpeak = run.Plans.Count == 0 ? double.PositiveInfinity : SpeakMs(run, 0) ?? double.PositiveInfinity;
-        int before = NonZero(run, double.NegativeInfinity, firstSpeak);
+
+        // Before the first speak the mix is silent from the boot show's end: the show's own sound plays before it.
+        int before = NonZero(run, run.BootShowOverMs ?? double.NegativeInfinity, firstSpeak);
         int interrupted = PlanIndex(run, run.InterruptedText);
         Segment? cut = interrupted < 0 ? null : SegmentOf(run, interrupted);
         int late = cut is null || run.StoppedMs is not { } stopped ? -1 : NonZero(run, stopped + LateMarginMilliseconds, cut.To);
@@ -326,6 +338,7 @@ internal static class SpeechRecoveryVerdicts
         {
             ["segments"] = segments,
             ["nonZeroBeforeFirstSpeak"] = before,
+            ["bootShowOverHostMs"] = run.BootShowOverMs,
             ["interruptedToneFramesNotMixed"] = remaining,
             ["interruptedNonZeroAfterStop"] = late,
             ["lateMarginMs"] = LateMarginMilliseconds,
@@ -502,6 +515,12 @@ internal static class SpeechRecoveryVerdicts
 
         /// <summary>Gets the page's URL at the end, or null.</summary>
         internal required string? FinalPageUrl { get; init; }
+
+        /// <summary>
+        /// Gets the host milliseconds at which the boot show was over, its sound played out, before the first speak; null
+        /// counts the whole mix before the first speak.
+        /// </summary>
+        internal double? BootShowOverMs { get; init; }
 
         /// <summary>Gets the host milliseconds just before the attempt was stopped, or null.</summary>
         internal required double? InducedMs { get; init; }

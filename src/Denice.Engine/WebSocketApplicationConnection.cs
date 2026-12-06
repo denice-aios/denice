@@ -4,6 +4,7 @@ using System.Buffers;
 using System.Net.WebSockets;
 using System.Text;
 using Denice.Abstractions.Contracts;
+using Denice.Composition;
 
 namespace Denice.Engine;
 
@@ -11,7 +12,7 @@ namespace Denice.Engine;
 /// An accepted WebSocket as an <see cref="IApplicationConnection"/>: text messages only, each at most
 /// <see cref="MessageLimit"/> bytes. A binary message, a larger message or text that is not UTF-8 closes the connection with
 /// its WebSocket close status, and the receive then answers null, as when the peer closes. <see cref="RunAsync"/> hands one
-/// accepted socket to an endpoint.
+/// accepted socket to an endpoint, over a connection the registered <see cref="ApplicationConnectionMaker"/> makes.
 /// </summary>
 internal sealed class WebSocketApplicationConnection : IApplicationConnection, IDisposable
 {
@@ -22,15 +23,15 @@ internal sealed class WebSocketApplicationConnection : IApplicationConnection, I
     private static readonly TimeSpan CloseLimit = TimeSpan.FromSeconds(1);
     private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
     private readonly WebSocket _socket;
-    private readonly TimeProvider _clock;
     private readonly SemaphoreSlim _sending = new(1, 1);
     private readonly byte[] _block = new byte[ReceiveBlock];
 
-    private WebSocketApplicationConnection(WebSocket socket, TimeProvider clock)
-    {
-        _socket = socket;
-        _clock = clock;
-    }
+    /// <summary>
+    /// Initializes a new instance of the <see cref="WebSocketApplicationConnection"/> class over an accepted socket. Made
+    /// only in the assembly's Register method, by the <see cref="ApplicationConnectionMaker"/> it registers.
+    /// </summary>
+    /// <param name="socket">The accepted socket, owned by the request.</param>
+    internal WebSocketApplicationConnection(WebSocket socket) => _socket = socket;
 
     /// <inheritdoc />
     public async ValueTask<string?> ReceiveAsync(CancellationToken cancellation)
@@ -98,14 +99,17 @@ internal sealed class WebSocketApplicationConnection : IApplicationConnection, I
     /// </summary>
     /// <param name="socket">The accepted socket, owned by the request.</param>
     /// <param name="endpoint">The endpoint.</param>
-    /// <param name="clock">The clock that bounds a closing handshake.</param>
     /// <param name="cancellation">Cancelled on detach, when the request is aborted or when the attempt stops.</param>
     /// <returns>A task that completes once the endpoint has finished and the socket is closed or aborted.</returns>
-    internal static Task RunAsync(WebSocket socket, IApplicationEndpoint endpoint, TimeProvider clock, CancellationToken cancellation) =>
-        new WebSocketApplicationConnection(socket, clock).ServeAsync(endpoint, cancellation);
+    internal static Task RunAsync(WebSocket socket, ApplicationEndpoint endpoint, CancellationToken cancellation) =>
+        ServiceLookup.Get<ApplicationConnectionMaker>()(socket).ServeAsync(endpoint, cancellation);
 
+    /// <summary>Runs an endpoint on this connection until it finishes, then closes the socket and disposes the connection.</summary>
+    /// <param name="endpoint">The endpoint.</param>
+    /// <param name="cancellation">Aborts the socket at once when cancelled.</param>
+    /// <returns>A task that completes once the endpoint has finished and the socket is closed or aborted.</returns>
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1031", Justification = "An endpoint's failure ends only its own connection; the attempt keeps serving.")]
-    private async Task ServeAsync(IApplicationEndpoint endpoint, CancellationToken cancellation)
+    internal async Task ServeAsync(ApplicationEndpoint endpoint, CancellationToken cancellation)
     {
         using (this)
         {
@@ -113,7 +117,7 @@ internal sealed class WebSocketApplicationConnection : IApplicationConnection, I
             {
                 try
                 {
-                    await endpoint.RunAsync(this, cancellation).ConfigureAwait(false);
+                    await endpoint.Run(this, cancellation).ConfigureAwait(false);
                 }
                 catch (Exception error) when (error is not OutOfMemoryException)
                 {
@@ -134,7 +138,7 @@ internal sealed class WebSocketApplicationConnection : IApplicationConnection, I
     /// <returns>A task that completes once the closing frame is sent or the socket is aborted.</returns>
     private async Task CloseAsync(WebSocketCloseStatus status, string description)
     {
-        using var limit = new CancellationTokenSource(CloseLimit, _clock);
+        using var limit = new CancellationTokenSource(CloseLimit, ServiceLookup.Get<TimeProvider>());
         try
         {
             await _sending.WaitAsync(limit.Token).ConfigureAwait(false);

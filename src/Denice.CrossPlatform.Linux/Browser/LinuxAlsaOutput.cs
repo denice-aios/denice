@@ -1,18 +1,20 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using Denice.Composition;
 using Denice.CrossPlatform.Linux.Native;
 using Denice.Desktop.Audio;
+using Denice.Desktop.Recording;
 
 namespace Denice.CrossPlatform.Linux.Browser;
 
 /// <summary>
-/// The Linux mixer output when no PulseAudio-compatible server is reachable: one 48 kHz float stereo playback PCM on the
+/// The ALSA device path of the Linux mixer output (<see cref="LinuxMixerOutput"/>), when no PulseAudio-compatible server is reachable: one 48 kHz float stereo playback PCM on the
 /// ALSA "default" device, through DENICE's own libasound imports (not libcef.so's redirected slots). A writer thread
 /// renders one 240-frame cycle at a time and blocks in snd_pcm_writei, which paces it at the device's rate. A device that
 /// never blocks (the ALSA null or file plugin with no sound card) would let the writer run unpaced, so the writer also
 /// waits on the clock whenever it is more than <see cref="AheadLimitFrames"/> ahead of real time.
 /// </summary>
-internal sealed class LinuxAlsaOutput : IMixerOutput
+internal sealed class LinuxAlsaOutput
 {
     private const int Frames = 240;
     private const int FloatLittleEndian = 14;
@@ -20,7 +22,6 @@ internal sealed class LinuxAlsaOutput : IMixerOutput
 
     /// <summary>The frames the writer may run ahead of real time before it waits: two cycles.</summary>
     private const int AheadLimitFrames = 2 * Frames;
-    private static readonly IAlsaPcm Alsa = AlsaPcm.Shared;
     private readonly float[] _left = new float[Frames];
     private readonly float[] _right = new float[Frames];
     private readonly float[] _interleaved = new float[Frames * 2];
@@ -34,8 +35,10 @@ internal sealed class LinuxAlsaOutput : IMixerOutput
     /// <summary>Gets the cycles written so far.</summary>
     internal long Cycles => Interlocked.Read(ref _cycles);
 
-    /// <inheritdoc />
-    public void Start(IMixerRender render, TimeProvider clock)
+    /// <summary>Opens the default device and starts the writer thread, which renders the mixer on the clock.</summary>
+    /// <param name="render">The mixer core.</param>
+    /// <param name="clock">The run's clock.</param>
+    internal void Start(IMixerRender render, TimeProvider clock)
     {
         ArgumentNullException.ThrowIfNull(render);
         ArgumentNullException.ThrowIfNull(clock);
@@ -44,13 +47,13 @@ internal sealed class LinuxAlsaOutput : IMixerOutput
             throw new InvalidOperationException("The browser audio output has already started.");
         }
 
-        if (Alsa.OpenPlayback("default", out nint pcm) < 0)
+        if (ServiceLookup.Get<IAlsaPcm>().OpenPlayback("default", out nint pcm) < 0)
         {
             throw new InvalidOperationException("DENICE could not open the ALSA default device.");
         }
 
         _pcm = pcm;
-        if (Alsa.SetParams(_pcm, FloatLittleEndian, Interleaved, 2, MixerCore.SampleRate, true, 20_000) < 0)
+        if (ServiceLookup.Get<IAlsaPcm>().SetParams(_pcm, FloatLittleEndian, Interleaved, 2, MixerCore.SampleRate, true, 20_000) < 0)
         {
             Stop();
             throw new InvalidOperationException("The ALSA default device refused 48 kHz float stereo.");
@@ -63,8 +66,8 @@ internal sealed class LinuxAlsaOutput : IMixerOutput
         AudioTrace.Note("DENICE mixer output: ALSA playback PCM on default, 48 kHz float stereo");
     }
 
-    /// <inheritdoc />
-    public void Stop()
+    /// <summary>Stops the writer thread and closes the device; does nothing when it is not open.</summary>
+    internal void Stop()
     {
         _stopping = true;
         _writer?.Join();
@@ -74,14 +77,11 @@ internal sealed class LinuxAlsaOutput : IMixerOutput
             return;
         }
 
-        _ = Alsa.Drop(_pcm);
-        _ = Alsa.Close(_pcm);
+        _ = ServiceLookup.Get<IAlsaPcm>().Drop(_pcm);
+        _ = ServiceLookup.Get<IAlsaPcm>().Close(_pcm);
         _pcm = 0;
         AudioTrace.Note($"DENICE ALSA output stopped after {Cycles} cycles, {Interlocked.Read(ref _errors)} write errors, {Interlocked.Read(ref _paced)} clock waits");
     }
-
-    /// <inheritdoc />
-    public void Dispose() => Stop();
 
     private void Run(IMixerRender render, TimeProvider clock)
     {
@@ -89,7 +89,7 @@ internal sealed class LinuxAlsaOutput : IMixerOutput
         while (!_stopping)
         {
             PaceAgainstClock(clock, started);
-            long host = (long)(clock.GetTimestamp() * (1_000_000_000.0 / clock.TimestampFrequency));
+            long host = FrameClock.Nanoseconds(clock.GetTimestamp(), clock.TimestampFrequency);
             render.RenderCycle(_left, _right, host);
             for (int frame = 0; frame < Frames; frame++)
             {
@@ -97,11 +97,11 @@ internal sealed class LinuxAlsaOutput : IMixerOutput
                 _interleaved[(2 * frame) + 1] = _right[frame];
             }
 
-            long written = Alsa.WriteInterleaved(_pcm, _interleaved, 2);
+            long written = ServiceLookup.Get<IAlsaPcm>().WriteInterleaved(_pcm, _interleaved, 2);
             if (written < 0)
             {
                 _ = Interlocked.Increment(ref _errors);
-                _ = Alsa.Recover(_pcm, (int)written);
+                _ = ServiceLookup.Get<IAlsaPcm>().Recover(_pcm, (int)written);
             }
 
             _ = Interlocked.Increment(ref _cycles);

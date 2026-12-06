@@ -3,6 +3,7 @@
 using System.Net.WebSockets;
 using System.Threading.Channels;
 using Denice.Abstractions.Contracts;
+using Denice.Composition;
 using Denice.Engine;
 using Denice.TestHelpers;
 using FluentAssertions;
@@ -27,6 +28,7 @@ public sealed class ApplicationRecoveryIntegrationTests : IAsyncLifetime
     private readonly Channel<Uri> _ready = Channel.CreateUnbounded<Uri>();
     private readonly RealApplicationHost _host = RealApplicationHost.Create();
     private IApplicationSession? _session;
+    private TestLayer? _layer;
 
     /// <inheritdoc />
     public Task InitializeAsync() => Task.CompletedTask;
@@ -36,6 +38,7 @@ public sealed class ApplicationRecoveryIntegrationTests : IAsyncLifetime
     {
         _session?.RequestStop();
         await _host.DisposeAsync().ConfigureAwait(false);
+        _layer?.Dispose();
     }
 
     [Fact]
@@ -133,7 +136,8 @@ public sealed class ApplicationRecoveryIntegrationTests : IAsyncLifetime
     [Fact]
     public async Task ARealProbeWhoseDeadlineHasPassedReportsNotReadyAndACallerStopThrows()
     {
-        IRunningApplication server = await new ApplicationServer.Host(new FakeTimeProvider()).StartAsync(new ApplicationEndpoints(), CancellationToken.None);
+        using TestLayer t = TestLookup.Begin(Unfaked.Production).Use<TimeProvider>(new FakeTimeProvider());
+        IRunningApplication server = await ServiceLookup.Get<IApplicationHost>().StartAsync(new ApplicationEndpoints(), CancellationToken.None);
         try
         {
             (await server.ProbeAsync(TimeSpan.Zero, CancellationToken.None)).Should().BeFalse();
@@ -165,9 +169,14 @@ public sealed class ApplicationRecoveryIntegrationTests : IAsyncLifetime
         }
     }
 
+    // Begins the test's layer, which ends once the session has been asked to stop and the servers are released (see
+    // DisposeAsync): the real services, with the supervisor's observed clock and the host of real servers.
     private IApplicationSession StartSession()
     {
-        _session = ApplicationSupervisor.Create(_host, ObservedClock.Create(_clock, _timers.Writer), address => _ready.Writer.TryWrite(address));
+        _layer = TestLookup.Begin(Unfaked.Production)
+            .Use<TimeProvider>(ObservedClock.Create(_clock, _timers.Writer))
+            .Use<IApplicationHost>(_host);
+        _session = ServiceLookup.Get<ApplicationSessionMaker>()(address => _ready.Writer.TryWrite(address), null);
         _session.Start();
         return _session;
     }

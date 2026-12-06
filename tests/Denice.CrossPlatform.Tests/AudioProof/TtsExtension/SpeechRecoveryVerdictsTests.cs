@@ -43,6 +43,19 @@ public sealed class SpeechRecoveryVerdictsTests
     }
 
     [Fact]
+    public void SoundBeforeTheBootShowIsOverIsNotCountedBeforeTheFirstSpeak_ButSoundAfterItIs()
+    {
+        var bootSound = new Placed(910, [.. Enumerable.Repeat(0.25f, 960)]);
+        JsonObject over = SpeechRecoveryVerdicts.Evaluate(Make(new Parts { Extra = bootSound, BootShowOverMs = 950 }));
+        Assert.True((bool)over["accept"]!, over.ToJsonString());
+        Assert.Equal(0, (int)over["evidence"]!["mix"]!["nonZeroBeforeFirstSpeak"]!);
+
+        JsonObject early = SpeechRecoveryVerdicts.Evaluate(Make(new Parts { Extra = bootSound, BootShowOverMs = 905 }));
+        Assert.False((bool)early["verdicts"]!["noDuplicatePlayback"]!);
+        Assert.Equal(960, (int)early["evidence"]!["mix"]!["nonZeroBeforeFirstSpeak"]!);
+    }
+
+    [Fact]
     public void TheSubsequentUtteranceMixedTwiceFailsNoDuplicatePlaybackAndSubsequentSpeech()
     {
         JsonObject report = SpeechRecoveryVerdicts.Evaluate(Make(new Parts { Extra = new Placed(6000, StubSpeechPlan.Create(SubsequentText).Samples) }));
@@ -146,6 +159,7 @@ public sealed class SpeechRecoveryVerdictsTests
             FirstAddress = First,
             SecondAddress = Second,
             FinalPageUrl = Second.ToString(),
+            BootShowOverMs = parts.BootShowOverMs,
             InducedMs = 1515,
             StoppedMs = parts.StoppedMs,
             SecondReadyMs = 2600,
@@ -241,6 +255,8 @@ public sealed class SpeechRecoveryVerdictsTests
         internal Placed? Extra { get; init; }
 
         internal double StoppedMs { get; init; } = 1530;
+
+        internal double? BootShowOverMs { get; init; }
 
         internal Func<JsonNode, bool>? DropPage { get; init; }
 

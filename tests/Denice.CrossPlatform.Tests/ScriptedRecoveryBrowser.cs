@@ -1,6 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using Denice.Desktop.Browser;
+using SkiaSharp;
 
 namespace Denice.CrossPlatform.Tests;
 
@@ -20,6 +21,10 @@ internal sealed class ScriptedRecoveryBrowser : IPlatformBrowser
 
     public string? LastLoadError => script.LoadError;
 
+    public SKRect? OrbSlot => null;
+
+    public bool? ReducedMotion => null;
+
     /// <summary>Creates the browser.</summary>
     /// <param name="script">The script its load results come from.</param>
     /// <returns>The browser.</returns>
@@ -32,11 +37,16 @@ internal sealed class ScriptedRecoveryBrowser : IPlatformBrowser
         script.LoadError = null;
     }
 
-    public void Start(Uri url, int width, int height, IPlatformBrowserFrameSink frames, IPlatformBrowserAudioSink audio, string cachePath, int debugPort) => throw new NotSupportedException();
+    public void Start(Uri url, int width, int height, string cachePath, int debugPort) => throw new NotSupportedException();
 
     public void Pump()
     {
         // Nothing to pump.
+    }
+
+    public void BeginFrame()
+    {
+        // Not used by the follower.
     }
 
     public void Resize(int width, int height)

@@ -18,7 +18,7 @@ internal sealed class ApplicationEndpoints
     /// <returns>The handle; disposing it detaches the endpoint and closes its open connections.</returns>
     /// <exception cref="ArgumentException">The name is not lower-case letters only, the token is empty or the origins are missing.</exception>
     /// <exception cref="InvalidOperationException">An endpoint of the same name is attached.</exception>
-    internal IDisposable Attach(IApplicationEndpoint endpoint)
+    internal IDisposable Attach(ApplicationEndpoint endpoint)
     {
         ArgumentNullException.ThrowIfNull(endpoint);
         string name = endpoint.Name;
@@ -50,7 +50,7 @@ internal sealed class ApplicationEndpoints
     /// <param name="endpoint">The endpoint, when attached.</param>
     /// <param name="detached">Cancelled when the endpoint is detached.</param>
     /// <returns>Whether an endpoint is attached under the name.</returns>
-    internal bool TryFind(string name, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out IApplicationEndpoint? endpoint, out CancellationToken detached)
+    internal bool TryFind(string name, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out ApplicationEndpoint? endpoint, out CancellationToken detached)
     {
         lock (_gate)
         {
@@ -87,7 +87,7 @@ internal sealed class ApplicationEndpoints
         private readonly CancellationTokenSource _detach = new();
         private int _disposed;
 
-        internal Attachment(ApplicationEndpoints owner, string name, IApplicationEndpoint endpoint)
+        internal Attachment(ApplicationEndpoints owner, string name, ApplicationEndpoint endpoint)
         {
             _owner = owner;
             Name = name;
@@ -97,7 +97,7 @@ internal sealed class ApplicationEndpoints
 
         internal string Name { get; }
 
-        internal IApplicationEndpoint Endpoint { get; }
+        internal ApplicationEndpoint Endpoint { get; }
 
         internal CancellationToken Detached { get; }
 

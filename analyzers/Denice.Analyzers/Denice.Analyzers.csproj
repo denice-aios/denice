@@ -21,8 +21,7 @@
   </ItemGroup>
 
   <!-- The analyzer is unsigned (signing.props excludes DeniceIsAnalyzerProject), so the test project reaches the
-       internal container walk (BoundaryServices.Resolve / DerivedServices) to assert it is byte-identical after the
-       tree extraction, with no public-key injection. -->
+       analyzer's internal helpers (CompositionPoint, the native owner table) directly, with no public-key injection. -->
   <ItemGroup>
     <InternalsVisibleTo Include="Denice.Analyzers.Tests" />
   </ItemGroup>

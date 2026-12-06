@@ -5,6 +5,22 @@
 ; They count as used and are never reissued. They cannot be listed under '### Removed Rules' because
 ; that section requires a prior shipped release, and nothing has shipped yet (RS2007).
 ;   DN0012  DN0013  DN0014  DN0016  DN0021  DN0028
+; RETIRED with the move to the service lookup (the containers they guarded are gone; a service is a parameter only as a
+; stack local, which Tim allows: "temporary storage of a service (stack local variable)"):
+;   DN0010  DN0022  DN0031  DN0034
+; RETIRED because the container tree that defined its leaf set is gone, and tests now swap any service through the
+; lookup (Tim: "make them services so that we can MOCK change anythign at any time"):
+;   DN0030
+; RETIRED because FileInfoFactory is gone: the IFileInfo/IDirectoryInfo views are made by registered makers in a Register
+; method, and DN0045 (a service is made only in its assembly's Register method) covers their construction:
+;   DN0033
+; RETIRED because the test builder and the container it mirrored are gone: a test layer fakes any type, so there is no
+; builder surface to keep complete:
+;   DN0019
+; RETIRED because DN0045 (a service is made only in its assembly's Register method) fails the build at zero violations,
+; and the private-constructor rule it loosened retires with it (Tim, 2026-12-02, "keep-old-loosened": "the new 'made
+; only in Register' rule reports until zero violations, then fails the build and the old rule retires"):
+;   DN0003
 
 ### New Rules
 
@@ -12,44 +28,38 @@ Rule ID | Category | Severity | Notes
 --------|----------|----------|-------
 DN0001  | Denice.Architecture | Warning | NoClassInAbstractionsAnalyzer
 DN0002  | Denice.Design | Warning | ReturnTypesMustNotBeTuplesAnalyzer
-DN0003  | Denice.Architecture | Warning | ContractConstructorMustBePrivateAnalyzer
 DN0004  | Denice.Architecture | Warning | ContractMustNotExposeConcreteTypeAnalyzer
 DN0005  | Denice.Architecture | Warning | ContractPublicSurfaceMustMatchInterfaceAnalyzer
 DN0006  | Denice.Architecture | Warning | ContractConcreteTypeMustNotBeReferencedAnalyzer
 DN0007  | Denice.Architecture | Warning | ContractConcreteTypeMustNotBeCastToAnalyzer
 DN0008  | Denice.Architecture | Warning | InteropOnlyInCrossPlatformLibrariesAnalyzer
 DN0009  | Denice.Architecture | Warning | NoOsBranchingOutsideCrossPlatformAnalyzer
-DN0010  | Denice.Architecture | Warning | PlatformFactoryMustReturnContainerAnalyzer
 DN0011  | Denice.Architecture | Warning | RawPrimitiveOnlyInOwnerAnalyzer (folds the former DN0012/0013/0014/0016/0021/0028 and the *Info half of DN0101)
 DN0015  | Denice.Architecture | Warning | TimeMustUseTimeProviderAnalyzer
-DN0017  | Denice.Architecture | Warning | GuardedConstructionAnalyzer (container factory)
+DN0017  | Denice.Architecture | Warning | GuardedConstructionAnalyzer (ServiceLookup.Start only in Program in Denice.Runtime)
 DN0018  | Denice.Architecture | Warning | TestHelpersOnlyInTestsAnalyzer
-DN0019  | Denice.Architecture | Warning | BuilderCompletenessAnalyzer
 DN0020  | Denice.Architecture | Warning | PathPurityAnalyzer
-DN0022  | Denice.Architecture | Warning | ContainerInterfaceSingleOwnerAnalyzer
 DN0023  | Denice.Architecture | Warning | OneDoorIntoCrossPlatformAnalyzer
 DN0024  | Denice.Architecture | Warning | NoStaticServiceHolderAnalyzer
 DN0025  | Denice.Architecture | Warning | OneOwnerPerInterfaceAnalyzer
 DN0026  | Denice.Architecture | Warning | NoOsSkipInTestsAnalyzer
-DN0027  | Denice.Architecture | Warning | GuardedConstructionAnalyzer (InMemoryFileSystemStore single construction)
+DN0027  | Denice.Architecture | Warning | GuardedConstructionAnalyzer (InMemoryFileSystemStore constructed only in FileSystemOverlay)
 DN0029  | Denice.Architecture | Warning | OneDoorIntoPerOsAnalyzer
-DN0030  | Denice.Architecture | Warning | LeafPlatformSingleImplementerAnalyzer
-DN0031  | Denice.Architecture | Warning | NoServiceAsParameterAnalyzer
 DN0032  | Denice.Architecture | Warning | NoCoverageOptOutAnalyzer
-DN0033  | Denice.Architecture | Warning | GuardedConstructionAnalyzer (*Info wrapper construction)
-DN0034  | Denice.Architecture | Warning | SystemServicesMemberMustBeServiceAccessorAnalyzer
 DN0035  | Denice.Architecture | Warning | NoLiteralFakeRootAnalyzer
 DN0036  | Denice.Architecture | Warning | NoLiteralCaseModeSeedAnalyzer
 DN0037  | Denice.Architecture | Warning | NoOsBranchingOutsideCrossPlatformAnalyzer (single-OS branch inside a per-OS implementation library)
 DN0038  | Denice.Architecture | Warning | TimeoutMustUseTimeProviderAnalyzer (bounded waits/timeouts flow through the injected TimeProvider)
 DN0039  | Denice.Architecture | Warning | NoCallerFilePathAnalyzer ([CallerFilePath] banned production and test alike, wherever the custom analyzers are wired in; reach the base directory through IEnvironment.GetBaseDirectory())
-DN0040  | Denice.Architecture | Warning | EngineToBoundariesOneDoorAnalyzer (Engine reaches Denice.Boundaries only through the four permitted adapter factories, and only from SystemServices.Create())
-DN0041  | Denice.Architecture | Warning | EngineInternalsOneDoorAnalyzer (the CLI and Denice.TestHelpers reach only the SystemServices.Create() invocation among Denice.Engine internals)
-DN0042  | Denice.Architecture | Warning | NoRealClockInTestsAnalyzer (test code must not get the real clock: ISystemServices.Clock in a test assembly must be provably fake-clocked, and a timed wait — a wait/block API given a TimeSpan or millisecond limit other than Timeout.Infinite/InfiniteTimeSpan or zero, or a CancellationTokenSource timeout without a TimeProvider — is real time too; real time only in the named fixtures in RealTimeFixtures)
+DN0040  | Denice.Architecture | Warning | EngineToBoundariesOneDoorAnalyzer (Engine reaches Denice.Boundaries only through the four permitted adapter factories, and only from Denice.Engine.Registration.Register)
+DN0041  | Denice.Architecture | Warning | EngineInternalsOneDoorAnalyzer (the CLI and Denice.TestHelpers reach only the Denice.Engine.Registration.Register invocation among Denice.Engine internals)
+DN0042  | Denice.Architecture | Warning | NoRealClockInTestsAnalyzer (test code must not get the real clock: a test assembly must not get TimeProvider, or a type derived from it, from ServiceLookup.Get or Resolver.Get, and a timed wait — a wait/block API given a TimeSpan or millisecond limit other than Timeout.Infinite/InfiniteTimeSpan or zero, or a CancellationTokenSource timeout without a TimeProvider — is real time too; real time only in the named fixtures in RealTimeFixtures)
+DN0044  | Denice.Architecture | Warning | NoStoredServiceAnalyzer (never store a service: no instance field, auto-property or captured primary-constructor parameter holds one; call ServiceLookup.Get where it is used)
+DN0045  | Denice.Architecture | Warning | ConstructionOnlyInRegisterAnalyzer (a service is made only in its assembly's Register method; its constructors are internal or private)
 DN0043  | Denice.Architecture | Warning | DesktopRunOneDoorAnalyzer (a per-OS library reaches the shared desktop run only through DesktopRun.Create(), called from its PlatformServices)
 DN0101  | Denice.Architecture | Warning | OsDivergentFilesystemOnlyInCrossPlatformAnalyzer (shrunk to static OS-divergent members, Marshal, and P/Invoke; in every assembly, the six native-use shapes are confined to their library's owner class by the native owner table, which replaced the per-OS DesktopNativeInterop lists)
 DN0102  | Denice.Architecture | Warning | PInvokeSignatureMustBeBlittableAnalyzer (no object/dynamic/unconstrained-generic/variadic in a P/Invoke signature)
 DN0103  | Denice.Architecture | Warning | MacOsNativeBoolMustBeI1Analyzer (macOS native bool marshalled as UnmanagedType.I1)
 DN0104  | Denice.Architecture | Warning | GpuMediaInteropOnlyInHardwareAnalyzer (GPU/graphics/video-encode native libraries and Skia GPU types only in the OS's Denice.CrossPlatform.<OS>.Hardware assembly; macOS and Windows enforced)
 DN0105  | Denice.Architecture | Warning | UnsafeOnlyInNativeOwnerAnalyzer (unsafe, pointer and function-pointer types, fixed and address-of only inside a native owner class in a *.Native assembly)
-AGS5443 | Denice.Architecture | Warning | TempRootBackDoorAnalyzer (IEnvironment.GetTempDirectory call sites; owned equivalent of Sonar S5443)
+AGS5443 | Denice.Architecture | Warning | TempRootBackDoorAnalyzer (IEnvironment.GetTempDirectory call sites outside RealHost in Denice.TestHelpers; owned equivalent of Sonar S5443)
