@@ -40,7 +40,12 @@ public sealed class WindowsDesktopWindowTests : IDisposable
 
     public void Dispose()
     {
-        _window.Dispose();
+        // A test's own fake layer has ended by now; the window releases its fence references through the same fakes.
+        using (Fake())
+        {
+            _window.Dispose();
+        }
+
         _scene.Dispose();
     }
 

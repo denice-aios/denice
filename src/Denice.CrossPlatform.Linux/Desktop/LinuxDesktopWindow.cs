@@ -190,13 +190,14 @@ internal sealed class LinuxDesktopWindow : IDesktopWindow
             return;
         }
 
-        using (SKSurface target = Graphics.CreateWindowTarget())
+        // The target borrows the window framebuffer until the swap has shown it.
+        using SKSurface target = Graphics.CreateWindowTarget();
         using (SKImage image = presentation.Surface.Snapshot())
         {
             OrbScene.DrawFitted(target.Canvas, image, layout.WindowSize.Width, layout.WindowSize.Height, new SKSamplingOptions(SKFilterMode.Linear));
-            target.Flush();
         }
 
+        target.Flush();
         Graphics.Present();
     }
 
