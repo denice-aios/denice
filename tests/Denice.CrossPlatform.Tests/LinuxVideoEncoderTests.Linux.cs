@@ -338,6 +338,7 @@ public sealed class LinuxVideoEncoderTests
         using EncoderLayer layer = Begin();
         LinuxVideoEncoder encoder = layer.Start();
         CaptureAndSubmit(encoder, 0);
+        _media.HoldsFramesAfterStop = true;
         _media.MessagesOnlyWhenWaiting = true;
         _media.Post(GstRecordingGraph.EndMessage);
         encoder.EndVideo();

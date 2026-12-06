@@ -109,6 +109,12 @@ internal sealed class FakeVideoWriter : IVideoWriter
 
     public bool Append(VideoWriterState writer, PixelBufferState buffer, long frameIndex, int fps)
     {
+        // AVAssetWriterInputPixelBufferAdaptor raises NSInternalInconsistencyException, which ends the process.
+        if (!ReadyForVideo())
+        {
+            throw new InvalidOperationException("A pixel buffer cannot be appended when readyForMoreMediaData is NO.");
+        }
+
         Appended.Add(frameIndex);
         return AppendResult;
     }
