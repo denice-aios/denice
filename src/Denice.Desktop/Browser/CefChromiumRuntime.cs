@@ -157,7 +157,17 @@ internal sealed class CefChromiumRuntime : IChromiumRuntime
             // a late timer delays the next change. A process started under a latency QoS clamp (a CI runner's, measured
             // with taskinfo: requested tier 0, effective tier 3) gets its timers coalesced 80-150 ms late, and the Mac
             // recording put a page's sound that far before its picture (issue #195; probe run 47611778174).
-            commandLine.AppendSwitch("run-all-compositor-stages-before-draw");
+            // THROWAWAY (probe/compositor-stages): the probe's modes.
+            if (!string.Equals(ServiceLookup.Get<IEnvironment>().GetEnvironmentVariable("DENICE_PROBE_NO_RUN_ALL_STAGES"), "1", StringComparison.Ordinal))
+            {
+                commandLine.AppendSwitch("run-all-compositor-stages-before-draw");
+            }
+
+            if (string.Equals(ServiceLookup.Get<IEnvironment>().GetEnvironmentVariable("DENICE_PROBE_DISABLE_RENDERER_BACKGROUNDING"), "1", StringComparison.Ordinal))
+            {
+                commandLine.AppendSwitch("disable-renderer-backgrounding");
+            }
+
             commandLine.AppendSwitch("enable-features", "NetworkServiceInProcess2");
             commandLine.AppendSwitch("disable-notifications");
             List<string> disabled = ["AudioServiceOutOfProcess"];
