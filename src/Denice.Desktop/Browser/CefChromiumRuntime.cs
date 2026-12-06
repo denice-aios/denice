@@ -149,7 +149,7 @@ internal sealed class CefChromiumRuntime : IChromiumRuntime
             // service in this process. Web page notifications are off, so the macOS Alerts helper is never used
             // ("THEIR presence is not an authorization of their use"). Anything else moves out of DENICE only to solve a
             // proven problem, with its own approval.
-            commandLine.AppendSwitch("in-process-gpu");
+            // THROWAWAY PROBE (#189): in-process-gpu removed, so Chromium runs its GPU process as a helper.
             commandLine.AppendSwitch("disable-gpu-sandbox");
 
             commandLine.AppendSwitch("enable-features", "NetworkServiceInProcess2");
