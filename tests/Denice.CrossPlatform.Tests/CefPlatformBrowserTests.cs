@@ -231,10 +231,53 @@ public sealed class CefPlatformBrowserTests : IDisposable
         browser.Shutdown();
 
         Assert.True(browser.IsClosed);
-        Assert.Equal("shutdown", _runtime.Events[^1]);
+        int closed = _runtime.Events.IndexOf("close") + 1;
+        Assert.Equal([.. Enumerable.Repeat("message loop", CefPlatformBrowser.DrainQuietSlices), "shutdown"], _runtime.Events.GetRange(closed, _runtime.Events.Count - closed));
         Assert.Single(_runtime.Events, entry => string.Equals(entry, "shutdown", StringComparison.Ordinal));
         Assert.True(_audioLog.Stopped);
         Assert.Empty(_audioLog.Errors);
+    }
+
+    [Fact]
+    public void Shutdown_PumpsTheClosedBrowserUntilNoPaintArrivesForTheQuietSlices_ThenShutsCefDown()
+    {
+        using TestLayer layer = Begin();
+        using BrowserMixer mixer = StartMixer();
+        var browser = new CefPlatformBrowser();
+        browser.Start(Page, 10, 10, "/cache", 0);
+        browser.RequestClose();
+        _runtime.State!.OnBeforeClose();
+        int pumps = 0;
+
+        // Readbacks still in flight land as paints during the first three pumps after the close.
+        _runtime.OnMessageLoop = () =>
+        {
+            if (++pumps <= 3)
+            {
+                _runtime.State.OnPaint();
+            }
+        };
+        _runtime.Events.Clear();
+        browser.Shutdown();
+
+        Assert.Equal([.. Enumerable.Repeat("message loop", 3 + CefPlatformBrowser.DrainQuietSlices), "shutdown"], _runtime.Events);
+    }
+
+    [Fact]
+    public void Shutdown_EndsTheDrainAtItsLimitWhilePaintsKeepArriving()
+    {
+        using TestLayer layer = Begin();
+        using BrowserMixer mixer = StartMixer();
+        var browser = new CefPlatformBrowser();
+        browser.Start(Page, 10, 10, "/cache", 0);
+        browser.RequestClose();
+        _runtime.State!.OnBeforeClose();
+        _runtime.OnMessageLoop = _runtime.State.OnPaint;
+        _runtime.Events.Clear();
+
+        browser.Shutdown();
+
+        Assert.Equal([.. Enumerable.Repeat("message loop", CefPlatformBrowser.DrainLimitSlices), "shutdown"], _runtime.Events);
     }
 
     /// <summary>

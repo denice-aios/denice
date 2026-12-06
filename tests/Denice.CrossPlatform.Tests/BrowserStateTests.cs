@@ -236,6 +236,17 @@ public sealed class BrowserStateTests
     }
 
     [Fact]
+    public void EveryPaintIsCountedCpuOrGpuAndWhileTheBrowserCloses()
+    {
+        _state.OnPaint();
+        _state.Closing = true;
+        _state.OnPaint();
+        _state.OnCpuPaint();
+
+        Assert.Equal(3, _state.Paints);
+    }
+
+    [Fact]
     public void CloseReleasesTheLiveBrowser()
     {
         var view = new FakeChromiumRuntime.FakeBrowserView([]);
