@@ -31,6 +31,7 @@ internal sealed class FakeMixerOutput : IMixerOutput
     private readonly Lock _recording = new();
     private readonly List<float[]> _packets = [];
     private readonly List<long> _packetTimes = [];
+    private readonly List<double> _renderedTimes = [];
     private CancellationTokenSource? _stop;
     private Task? _loop;
     private long _cycles;
@@ -126,7 +127,7 @@ internal sealed class FakeMixerOutput : IMixerOutput
     {
         lock (_recording)
         {
-            return new RecordedMix([.. _packets], [.. _packetTimes]);
+            return new RecordedMix([.. _packets], [.. _packetTimes], [.. _renderedTimes]);
         }
     }
 
@@ -152,6 +153,7 @@ internal sealed class FakeMixerOutput : IMixerOutput
         {
             long nanoseconds = originNanoseconds + (cycle * _bufferFrames * 1_000_000_000L / MixerCore.SampleRate);
             _renderCycle(render, _left, _right, nanoseconds, cycle * _bufferFrames);
+            double rendered = clock.GetTimestamp() * (1000.0 / clock.TimestampFrequency);
             bool audible = IsAudible(_left) || IsAudible(_right);
             if (audible)
             {
@@ -164,6 +166,7 @@ internal sealed class FakeMixerOutput : IMixerOutput
                 {
                     _packets.Add(_left.Any(sample => sample != 0f) ? [.. _left] : []);
                     _packetTimes.Add(nanoseconds / 1_000_000);
+                    _renderedTimes.Add(rendered);
                 }
             }
 
@@ -215,6 +218,10 @@ internal sealed class FakeMixerOutput : IMixerOutput
 
     /// <summary>What a recording output kept.</summary>
     /// <param name="Packets">Each cycle's left channel, empty when silent.</param>
-    /// <param name="Times">Each cycle's host time in milliseconds.</param>
-    internal sealed record RecordedMix(IReadOnlyList<float[]> Packets, IReadOnlyList<long> Times);
+    /// <param name="Times">Each cycle's host time in milliseconds: its slot, when its samples are output.</param>
+    /// <param name="RenderedTimes">
+    /// The host milliseconds at which each cycle's render finished. A cycle is rendered after its slot, as late as the
+    /// output's wake, so it can carry samples queued after its slot time but never samples queued after this time.
+    /// </param>
+    internal sealed record RecordedMix(IReadOnlyList<float[]> Packets, IReadOnlyList<long> Times, IReadOnlyList<double> RenderedTimes);
 }
