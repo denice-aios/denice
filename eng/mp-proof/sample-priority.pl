@@ -10,7 +10,10 @@ while (1) {
     next unless $line =~ /Denice\.CrossPlatform\.Tests|Denice Helper|testhost|dotnet test/;
     next if $line =~ /sample-priority|grep/;
     chomp $line; $line =~ s/^\s+//;
-    my @f = split(/\s+/, $line, 7); $f[6] = substr($f[6], 0, 160);
+    my @f = split(/\s+/, $line, 7);
+    my ($type) = $f[6] =~ /--type=(\S+)/; my ($sub) = $f[6] =~ /--utility-sub-type=(\S+)/;
+    my $kind = $f[6] =~ /Denice Helper/ ? 'helper:' . ($type // 'none') . ($sub ? ":$sub" : '') : ($f[6] =~ /Denice\.CrossPlatform\.Tests\.app/ ? 'denice-fixture(browser+main)' : 'test-host');
+    $f[6] = $kind;
     print $out join("\t", $t, @f), "\n";
   }
   sleep 0.5;

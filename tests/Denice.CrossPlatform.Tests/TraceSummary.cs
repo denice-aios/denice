@@ -46,14 +46,15 @@ internal static class TraceSummary
             .SelectMany(message => message["params"]?["value"]?.AsArray() ?? [])
             .OfType<JsonNode>()];
         double origin = slices.Select(slice => (double?)slice["ts"] ?? double.MaxValue).DefaultIfEmpty(0).Min();
-        string[] words = ["priority", "visib", "hidden", "shown", "background", "foreground", "throttl", "occlu", "frozen", "freeze", "lifecycle", "budget", "taskrole", "qos"];
+        string[] words = ["processpriority", "setpriority", "priority_", "wasshown", "washidden", "setvisible", "pagevisib", "visibilitystate", "is_visible", "backgrounded", "setbackground", "renderer_backgrounded", "frozen", "freeze", "throttlingstate", "timerqueue", "budget", "taskrole", "qos", "occlu", "rendererprocessbackgrounded", "is_hidden", "page_visible", "SetIsHidden"];
         int lines = 0;
         foreach (JsonNode slice in slices)
         {
             string name = (string?)slice["name"] ?? string.Empty;
             string args = slice["args"]?.ToJsonString() ?? string.Empty;
             string text = name + " " + args;
-            if (!words.Any(word => text.Contains(word, StringComparison.OrdinalIgnoreCase)) || lines >= 400)
+            string category = (string?)slice["cat"] ?? string.Empty;
+            if (category.StartsWith("cc", StringComparison.Ordinal) || !words.Any(word => text.Contains(word, StringComparison.OrdinalIgnoreCase)) || lines >= 400)
             {
                 continue;
             }
