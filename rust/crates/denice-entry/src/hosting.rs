@@ -71,6 +71,17 @@ impl HostRequest<'_> {
         BROWSER_COMMANDS.contains(&command).then(|| self.version_dir.join(platform::browser_library()))
     }
 
+    /// The libraries loaded before .NET starts, in load order: the shared libraries (eng/loader-protocol.json,
+    /// `sharedLibraries`) for every command, then the browser library when the command starts the browser.
+    #[must_use]
+    pub fn preload_paths(&self) -> Vec<PathBuf> {
+        platform::shared_libraries()
+            .iter()
+            .map(|library| self.version_dir.join(library))
+            .chain(self.browser_library_path())
+            .collect()
+    }
+
     /// The host resolver library path.
     #[must_use]
     pub fn hostfxr_path(&self) -> PathBuf {
@@ -102,7 +113,9 @@ pub fn run(request: &HostRequest<'_>) -> Result<i32, HostError> {
 
     // Before .NET starts, while this is the only thread: the browser's static initializers install Chromium's allocator
     // shim, which traps on a free it cannot place if other threads are already allocating (exit 133, run 47490707840).
-    let _browser = preload_browser(request);
+    // The shared libraries come first, so the browser library binds Denice's GLib, not an older system one that the
+    // packaged GStreamer cannot use (undefined symbol g_sort_array, run 47573797602).
+    let _preloaded = preload(request);
 
     // SAFETY: the library is .NET's hostfxr from the version folder; it stays loaded for the whole call.
     let library = unsafe { libloading::Library::new(&hostfxr_path) }
@@ -118,14 +131,19 @@ pub fn run(request: &HostRequest<'_>) -> Result<i32, HostError> {
     Ok(code)
 }
 
-/// Loads the browser library for a command that starts the browser; .NET's own load later finds this image already
-/// loaded. A library that cannot be loaded is reported on standard error and the start goes on: .NET's load then fails
-/// with its own error, as before.
-fn preload_browser(request: &HostRequest<'_>) -> Option<libloading::Library> {
-    let path = request.browser_library_path()?;
-    platform::load_browser_library(&path)
-        .inspect_err(|e| eprintln!("denice: cannot preload the browser library {}: {e}", path.display()))
-        .ok()
+/// Loads the preload libraries in order (`HostRequest::preload_paths`); later loads, the browser's and .NET's, find these
+/// images already loaded. A library that cannot be loaded is reported on standard error and the start goes on: a later
+/// load then fails with its own error, as before.
+fn preload(request: &HostRequest<'_>) -> Vec<libloading::Library> {
+    request
+        .preload_paths()
+        .iter()
+        .filter_map(|path| {
+            platform::load_library(path)
+                .inspect_err(|e| eprintln!("denice: cannot preload {}: {e}", path.display()))
+                .ok()
+        })
+        .collect()
 }
 
 #[cfg(windows)]

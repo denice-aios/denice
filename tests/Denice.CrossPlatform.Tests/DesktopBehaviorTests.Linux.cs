@@ -135,7 +135,7 @@ public sealed class DesktopBehaviorTests
 
         second.Should().BeSameAs(first);
         (first.Width, first.Height).Should().Be((32, 24));
-        first.Texture.Should().NotBe(window.Presented.Texture, "the presentation texture is free for the next frame while CUDA copies");
+        first.Should().NotBeSameAs(window.Presented, "the presentation texture is free for the next frame while CUDA copies");
         egl.Textures.Should().HaveCount(2);
     }
 

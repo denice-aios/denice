@@ -163,7 +163,21 @@ internal sealed class MacVideoEncoder : IVideoEncoder
     }
 
     /// <inheritdoc />
-    public bool IsCaptured(long frameIndex) => ServiceLookup.Get<IDesktopWindow>().CompletedFrames > frameIndex;
+    /// <remarks>
+    /// A finished copy also waits for the writer's input to take it: AVFoundation raises an exception .NET cannot catch when
+    /// a frame is appended while the input is not ready for more media data. A writer that stopped is reported as its
+    /// failure.
+    /// </remarks>
+    public bool IsCaptured(long frameIndex)
+    {
+        if (ServiceLookup.Get<IDesktopWindow>().CompletedFrames <= frameIndex)
+        {
+            return false;
+        }
+
+        ThrowIfFailed();
+        return ServiceLookup.Get<IVideoWriter>().IsReadyForVideo(Writer);
+    }
 
     /// <inheritdoc />
     public void Submit(long frameIndex, int fps)

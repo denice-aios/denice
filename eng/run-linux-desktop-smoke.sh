@@ -33,6 +33,7 @@ EXPECTED = {
     'Denice.CrossPlatform.Tests.DesktopGpuTests.HardwareWindowRendersDistinctFramebuffersAndPresents',
     'Denice.CrossPlatform.Tests.DesktopGpuTests.PageSpeechDuringAnUtteranceRecoversThroughTheSupervisorsNewAttemptAndTheFollowersNavigation',
     'Denice.CrossPlatform.Tests.DesktopGpuTests.RecordingDestinationCreatesExclusivelyAndPreservesExistingBytes',
+    'Denice.CrossPlatform.Tests.DesktopGpuTests.SecondBrowserInstanceRunsInItsOwnRequestContext',
     'Denice.CrossPlatform.Tests.DesktopGpuTests.TheCoreOpensDiagnosticsAndShowsTheOsAndCpuCardsWithTheRunner',
     'Denice.CrossPlatform.Tests.DesktopGpuTests.TheScreenStartsInNoneAndDiagnosticsOpensAndClosesTheEmptyDisplayInGoldenRight',
 }
@@ -43,7 +44,7 @@ def require(ok, message):
         raise ValueError(message)
 
 def names(actual):
-    require(collections.Counter(actual) == collections.Counter(EXPECTED), 'Expected exactly the Linux renderer, recording-destination, hardware encoder, uneven frame times, CEF DMA-BUF import, desktop recording start-failure, fresh-platform GStreamer, desktop recording, page speech recovery, screen and Diagnostics cases, and the frame-ownership probes (shared import context, CUDA stream ordering).')
+    require(collections.Counter(actual) == collections.Counter(EXPECTED), 'Expected exactly the Linux renderer, recording-destination, hardware encoder, uneven frame times, CEF DMA-BUF import, desktop recording start-failure, fresh-platform GStreamer, desktop recording, page speech recovery, second browser instance, screen and Diagnostics cases, and the frame-ownership probes (shared import context, CUDA stream ordering).')
 
 def discovery(path):
     text = Path(path).read_text()

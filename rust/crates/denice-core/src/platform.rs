@@ -89,12 +89,13 @@ pub fn browser_library_beside_helper(helper_program: &Path) -> Option<PathBuf> {
     in_place.then(|| version_dir.join(browser_library()))
 }
 
-/// Loads the browser library (CEF) at `path`: on Windows the library's own folder is searched for its dependencies
-/// (`chrome_elf.dll` and the rest of `CEF/`). Its static initializers run on the calling thread.
+/// Loads a library of a version folder at `path`, such as the browser library (CEF) or a shared library the entry loads
+/// first: on Windows the library's own folder is searched for its dependencies (for CEF, `chrome_elf.dll` and the rest
+/// of `CEF/`). Its static initializers run on the calling thread.
 ///
 /// # Errors
 /// Returns why the library could not be loaded.
-pub fn load_browser_library(path: &Path) -> Result<libloading::Library, libloading::Error> {
+pub fn load_library(path: &Path) -> Result<libloading::Library, libloading::Error> {
     load_library_with_its_folder(path)
 }
 
@@ -102,16 +103,30 @@ pub fn load_browser_library(path: &Path) -> Result<libloading::Library, libloadi
 #[allow(unsafe_code)]
 fn load_library_with_its_folder(path: &Path) -> Result<libloading::Library, libloading::Error> {
     use libloading::os::windows::{LOAD_WITH_ALTERED_SEARCH_PATH, Library};
-    // SAFETY: the library is CEF from the version folder; loading runs its initializers on the calling thread.
+    // SAFETY: the library is from the version folder; loading runs its initializers on the calling thread.
     unsafe { Library::load_with_flags(path, LOAD_WITH_ALTERED_SEARCH_PATH) }.map(Into::into)
 }
 
 #[cfg(not(windows))]
 #[allow(unsafe_code)]
 fn load_library_with_its_folder(path: &Path) -> Result<libloading::Library, libloading::Error> {
-    // SAFETY: the library is CEF from the version folder; loading runs its initializers on the calling thread.
+    // SAFETY: the library is from the version folder; loading runs its initializers on the calling thread.
     unsafe { libloading::Library::new(path) }
 }
+
+/// The libraries the entry loads first, in order, by their path in a version folder on this platform
+/// (eng/loader-protocol.json, `sharedLibraries`).
+#[must_use]
+pub const fn shared_libraries() -> &'static [&'static str] {
+    SHARED_LIBRARIES
+}
+
+#[cfg(windows)]
+const SHARED_LIBRARIES: &[&str] = &crate::protocol::SHARED_LIBRARIES_WIN;
+#[cfg(target_os = "macos")]
+const SHARED_LIBRARIES: &[&str] = &crate::protocol::SHARED_LIBRARIES_OSX;
+#[cfg(target_os = "linux")]
+const SHARED_LIBRARIES: &[&str] = &crate::protocol::SHARED_LIBRARIES_LINUX;
 
 /// The loader program's file name: `denice`, or `denice.exe` on Windows (Tim, 16 November 2026).
 #[must_use]

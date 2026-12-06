@@ -338,6 +338,7 @@ public sealed class LinuxVideoEncoderTests
         using EncoderLayer layer = Begin();
         LinuxVideoEncoder encoder = layer.Start();
         CaptureAndSubmit(encoder, 0);
+        _media.HoldsFramesAfterStop = true;
         _media.MessagesOnlyWhenWaiting = true;
         _media.Post(GstRecordingGraph.EndMessage);
         encoder.EndVideo();
@@ -426,13 +427,13 @@ public sealed class LinuxVideoEncoderTests
         pipeline.RecordFrame(0);
         pipeline.RecordFrame(3);
         pipeline.StopIntake();
-        _media.Frames.Select(frame => frame.Timestamp).Should().Equal([0UL, 50_000_000UL], "frame 0 stays on screen until frame 3");
-        _media.Frames.Select(frame => frame.Frame).Distinct().Should().HaveCount(2);
-        _media.ReleaseFrames();
+        _media.Frames.Select(frame => frame.Timestamp).Should().Equal([0UL], "frame 3's copy is still pending; the next frame or the finish hands it over");
         _media.MessagesOnlyWhenWaiting = true;
         _media.Post(GstRecordingGraph.EndMessage);
         pipeline.Finish();
 
+        _media.Frames.Select(frame => frame.Timestamp).Should().Equal([0UL, 50_000_000UL], "frame 0 stays on screen until frame 3");
+        _media.Frames.Select(frame => frame.Frame).Distinct().Should().HaveCount(2);
         pipeline.RecordingError.Should().BeNull();
         pipeline.AcceptedFrames.Should().Be(2);
         _media.Calls.Should().Contain(["EndStream compositor-input", "EndStream browser-audio-input"]);

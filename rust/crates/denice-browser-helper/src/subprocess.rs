@@ -10,6 +10,8 @@ use std::ffi::{OsString, c_char, c_int, c_void};
 use std::fmt;
 use std::path::{Path, PathBuf};
 
+use crate::report::Step;
+
 /// The CEF API version the browser's `CefGlue` binding selects (its `CEF_API_VERSION`): CEF 156. A test keeps it equal to
 /// the pinned CEF (`DeniceCefVersion` in Directory.Packages.props).
 pub const CEF_API_VERSION: c_int = 15600;
@@ -42,6 +44,19 @@ impl fmt::Display for SubprocessError {
     }
 }
 
+impl SubprocessError {
+    /// The helper's step that failed, which gives the helper's exit code.
+    pub const fn step(&self) -> Step {
+        match self {
+            Self::LoadLibrary(..) => Step::LoadLibrary,
+            Self::MissingFunction(..) => Step::Function,
+            #[cfg(not(windows))]
+            Self::InvalidArgument(_) => Step::CommandLine,
+            Self::NotACefProcess => Step::CommandLine,
+        }
+    }
+}
+
 impl std::error::Error for SubprocessError {}
 
 /// The value `cef_execute_process` returns for a command line that names no CEF process (the browser process itself).
@@ -53,7 +68,7 @@ const NOT_A_SUBPROCESS: c_int = -1;
 /// Returns why CEF's process could not run; once it runs, every outcome is its exit code.
 pub fn run(library: &Path, args: &[OsString]) -> Result<i32, SubprocessError> {
     let main_args = MainArgs::new(args)?;
-    let cef = denice_core::platform::load_browser_library(library)
+    let cef = denice_core::platform::load_library(library)
         .map_err(|e| SubprocessError::LoadLibrary(library.to_path_buf(), e.to_string()))?;
     // SAFETY: cef_api_hash has exactly this signature (include/capi/cef_api_hash.h, CEF 156).
     let api_hash: libloading::Symbol<'_, ApiHashFn> = unsafe { cef.get(b"cef_api_hash\0") }

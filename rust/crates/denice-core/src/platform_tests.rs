@@ -95,5 +95,5 @@ fn a_program_outside_the_helpers_place_has_no_browser_library() {
 
 #[test]
 fn a_missing_browser_library_does_not_load() {
-    assert!(load_browser_library(Path::new("/nonexistent/CEF/libcef")).is_err());
+    assert!(load_library(Path::new("/nonexistent/CEF/libcef")).is_err());
 }
