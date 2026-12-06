@@ -265,6 +265,7 @@ internal sealed class CefChromiumRuntime : IChromiumRuntime
 
         protected override void OnAcceleratedPaint(CefBrowser browser, CefPaintElementType type, CefRectangle[] dirtyRects, CefAcceleratedPaintInfo info)
         {
+            state.OnPaint();
             if (!state.Closing)
             {
                 state.Contain(static frame => ServiceLookup.Get<IChromiumHost>().ForwardFrame(ServiceLookup.Get<IPlatformBrowserFrameSink>(), frame.Type, frame.Info), (Type: type, Info: info));

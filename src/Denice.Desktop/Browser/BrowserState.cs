@@ -28,6 +28,12 @@ internal sealed class BrowserState
     /// <summary>Gets or sets a value indicating whether close was requested; frames are no longer forwarded after it.</summary>
     internal bool Closing { get; set; }
 
+    /// <summary>
+    /// Gets how many paints CEF has delivered, CPU or GPU, including those that arrive while the browser closes: each is
+    /// the end of a readback Chromium had in flight.
+    /// </summary>
+    internal int Paints { get; private set; }
+
     /// <summary>Gets or sets the viewport width.</summary>
     internal int Width { get; set; }
 
@@ -188,8 +194,15 @@ internal sealed class BrowserState
         Browser = null;
     }
 
+    /// <summary>CEF delivered a paint, CPU or GPU: one readback Chromium had in flight has finished.</summary>
+    internal void OnPaint() => Paints++;
+
     /// <summary>CEF painted CPU pixels, which DENICE never accepts.</summary>
-    internal void OnCpuPaint() => Failure = "CEF produced CPU pixels instead of the required GPU buffer.";
+    internal void OnCpuPaint()
+    {
+        OnPaint();
+        Failure = "CEF produced CPU pixels instead of the required GPU buffer.";
+    }
 
     /// <summary>Shows or hides the popup layer at its last size.</summary>
     /// <param name="sink">The frame sink.</param>
