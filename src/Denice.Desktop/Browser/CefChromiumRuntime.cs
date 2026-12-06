@@ -55,6 +55,12 @@ internal sealed class CefChromiumRuntime : IChromiumRuntime
         // browser.helper), never from DENICE's own programs.
         settings.BrowserSubprocessPath = Path.Combine(ServiceLookup.Get<IEnvironment>().GetBaseDirectory(), host.BrowserHelper);
         CefRuntime.Initialize(new CefMainArgs(["denice"]), settings, _application, nint.Zero);
+
+        // THROWAWAY (probe/capture-origin): Chromium's trace from here until just before CefShutdown.
+        if (ProbeTraceFile() is not null)
+        {
+            CaptureProbeLog.Add("BeginTracing " + CefRuntime.BeginTracing("gpu.capture,viz,cef", null!).ToString());
+        }
     }
 
     /// <inheritdoc />
@@ -118,6 +124,21 @@ internal sealed class CefChromiumRuntime : IChromiumRuntime
     /// <inheritdoc />
     public void Shutdown()
     {
+        if (ProbeTraceFile() is { } trace)
+        {
+            var done = new TraceWritten();
+            CaptureProbeLog.Add("EndTracing " + CefRuntime.EndTracing(trace, done).ToString());
+            TimeProvider clock = ServiceLookup.Get<TimeProvider>();
+            long started = clock.GetTimestamp();
+            while (!done.Finished && clock.GetElapsedTime(started) < TimeSpan.FromSeconds(20))
+            {
+                CefRuntime.DoMessageLoopWork();
+                Task.Delay(TimeSpan.FromMilliseconds(1), clock).GetAwaiter().GetResult();
+            }
+
+            CaptureProbeLog.Add("EndTracing written " + done.Finished.ToString());
+        }
+
         CaptureProbeLog.Add("CefShutdown call");
         CaptureProbeLog.Flush();
         CefRuntime.Shutdown();
@@ -129,6 +150,9 @@ internal sealed class CefChromiumRuntime : IChromiumRuntime
     }
 
     /// <summary>CEF's requests for immediate main-thread work, made from any thread and taken by the pump.</summary>
+    private static string? ProbeTraceFile() =>
+        ServiceLookup.Get<IEnvironment>().GetEnvironmentVariable("DENICE_PROBE_TRACE_FILE") is { Length: > 0 } trace ? trace : null;
+
     private sealed class WorkRequests
     {
         private int _immediate;
@@ -153,16 +177,6 @@ internal sealed class CefChromiumRuntime : IChromiumRuntime
             // service in this process. Web page notifications are off, so the macOS Alerts helper is never used
             // ("THEIR presence is not an authorization of their use"). Anything else moves out of DENICE only to solve a
             // proven problem, with its own approval.
-            // THROWAWAY (probe/capture-origin): Chromium's own trace from startup to shutdown, the newest events kept.
-            if (ServiceLookup.Get<IEnvironment>().GetEnvironmentVariable("DENICE_PROBE_TRACE_FILE") is { Length: > 0 } trace)
-            {
-                commandLine.AppendSwitch("trace-startup", "gpu.capture,viz,cef");
-                commandLine.AppendSwitch("trace-startup-file", trace);
-                commandLine.AppendSwitch("trace-startup-duration", "0");
-                commandLine.AppendSwitch("trace-startup-format", "json");
-                commandLine.AppendSwitch("trace-startup-record-mode", "record-continuously");
-            }
-
             commandLine.AppendSwitch("in-process-gpu");
             commandLine.AppendSwitch("disable-gpu-sandbox");
 
@@ -262,6 +276,13 @@ internal sealed class CefChromiumRuntime : IChromiumRuntime
 
         protected override void OnLoadError(CefBrowser browser, CefFrame frame, CefErrorCode errorCode, string errorText, string failedUrl) =>
             state.OnLoadError(frame.IsMain, errorCode == CefErrorCode.Aborted, errorText, (int)errorCode, failedUrl);
+    }
+
+    private sealed class TraceWritten : CefEndTracingCallback
+    {
+        internal bool Finished { get; private set; }
+
+        protected override void OnEndTracingComplete(string tracingFile) => Finished = true;
     }
 
     private sealed class Renderer(BrowserState state) : CefRenderHandler
