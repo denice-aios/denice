@@ -79,14 +79,14 @@ public sealed class DesktopRunTests : IDisposable
 
         exit.Should().Be(0);
         host.Events.Should().ContainInOrder("browser close", "encoder finish");
-        host.Events.Should().NotContain(["browser shutdown", "speech stop", "audio release", "window close"], "CEF shuts down, and the desktop is released, only once the run's results are written");
+        host.Events.Should().NotContain(["browser shutdown", "speech stop", "audio release", "end drawing", "window close"], "CEF shuts down, and the desktop is released, only once the run's results are written");
         host.Encoder.Closes.Should().Be(1, "the recording is finished and released before CEF shuts down");
         Action again = () => host.Desktop.Run(_session, _startup, Recording, durationSeconds: null, new RunControl(), _clock, "cache", 0, TimeSpan.FromSeconds(10), recordingSize: null);
         again.Should().Throw<InvalidOperationException>().WithMessage("A prior desktop run has not finished shutdown*", "a run that was not shut down keeps its window");
 
         host.Desktop.Shutdown().Should().Be(0);
 
-        host.Events.Should().EndWith(["browser shutdown", "speech stop", "audio release", "window close"]);
+        host.Events.Should().EndWith(["browser shutdown", "speech stop", "audio release", "end drawing", "window close"], "the frames thread releases the draw context before the window closes");
         host.Desktop.Shutdown().Should().Be(0, "a second shutdown has no run to end");
         host.Events.Count(entry => string.Equals(entry, "browser shutdown", StringComparison.Ordinal)).Should().Be(1);
     }
@@ -523,8 +523,8 @@ public sealed class DesktopRunTests : IDisposable
         host.Encoder.StartedSize.Should().Be(new SKSizeI(1024, 768));
         host.Encoder.Captured.Should().Equal(0, 1, 2);
         host.Desktop.LastFrameStatistics.Should().Contain("Rendered 3 frames; imported 0 browser frames. Recorder accepted 3 captured frames into the video at 1024x768; dropped 0 while the encoder was busy.")
-            .And.Contain("Browser audio: no failures. Each second (browser frames asked/imported; frames rendered/captured/dropped; audio arrived/silence marked): 0s ")
-            .And.EndWith(" 3/3/0 0ms/0ms.", "the run's three frames all fall in its first second, each captured, and no browser audio or silence mark arrives");
+            .And.Contain("Browser audio: no failures. Each second (browser frames asked/imported; frames rendered/captured/dropped/screen skipped; main-thread import ms/waiting for a picture ms; audio arrived/silence marked): 0s ")
+            .And.EndWith(" 3/3/0/0 0ms/0ms 0ms/0ms.", "the run's three frames all fall in its first second, each captured and none skipped on screen, no import or picture wait, and no browser audio or silence mark arrives");
     }
 
     [Fact]
@@ -616,7 +616,7 @@ public sealed class DesktopRunTests : IDisposable
         statistics.SilenceMarkedAt(TimeSpan.FromSeconds(1.2), 300);
         statistics.SilenceMarkedAt(TimeSpan.FromSeconds(1.7), 400);
 
-        statistics.Describe(null).Should().EndWith("audio arrived/silence marked): 0s 0/0 0/0/0 100ms/0ms; 1s 0/0 0/0/0 0ms/700ms.");
+        statistics.Describe(null).Should().EndWith("audio arrived/silence marked): 0s 0/0 0/0/0/0 0ms/0ms 100ms/0ms; 1s 0/0 0/0/0/0 0ms/0ms 0ms/700ms.");
     }
 
     [Theory]
