@@ -112,12 +112,12 @@ public sealed partial class DesktopGpuTests
                     DrawRecordingPattern(context, bottomRight: true);
                 }
 
-                WaitUntilReady(encoder, clock);
+                WaitUntilReady(pipeline, encoder, clock);
                 pipeline.RecordFrame(frame);
                 window.SignalFrame(frame);
             }
 
-            WaitUntilReady(encoder, clock);
+            WaitUntilReady(pipeline, encoder, clock);
             pipeline.RecordFrame(59);
             window.SignalFrame(59);
             pipeline.StopIntake();
@@ -242,8 +242,13 @@ public sealed partial class DesktopGpuTests
         return path;
     }
 
-    private static void WaitUntilReady(IVideoEncoder encoder, TimeProvider clock) =>
-        PollUntil(() => encoder.IsReadyForVideo, clock, TimeSpan.FromSeconds(30), () => "The hardware encoder did not release a GPU sample within 30 seconds.");
+    /// <summary>
+    /// Waits as a caller of the pipeline must: each poll hands the encoder the captures whose copies have finished and drains
+    /// the audio (<see cref="RecordingPipeline.IsReadyForFrame"/>), so Media Foundation gets the input it waits for before it
+    /// releases a sample.
+    /// </summary>
+    private static void WaitUntilReady(RecordingPipeline pipeline, IVideoEncoder encoder, TimeProvider clock) =>
+        PollUntil(pipeline.IsReadyForFrame, clock, TimeSpan.FromSeconds(30), () => "The hardware encoder did not release a GPU sample within 30 seconds: " + encoder.Readiness + ".");
 
     /// <summary>Yields until a condition holds, and fails once a time limit on the clock passes first.</summary>
     /// <param name="done">The condition, read once per turn.</param>

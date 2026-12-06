@@ -178,6 +178,27 @@ public sealed class RecordingPipelineTests : IDisposable
     }
 
     [Fact]
+    public void ACallerWaitingForTheEncoderHandsOverTheCapturesWhoseCopiesFinished()
+    {
+        // As the Windows hardware encoder does: it releases no sample until it gets the pending capture, so a wait that
+        // only polls the encoder never ends (CI 47609233930, 47621457923).
+        using TestLayer layer = Begin();
+        bool copied = false;
+        _encoder.CopyFinished = _ => copied;
+        Start();
+        _pipeline.RecordFrame(0);
+        _encoder.Ready = () => _encoder.Submitted.Contains(0);
+        _pipeline.IsReadyForFrame().Should().BeFalse("frame 0's copy has not finished");
+        _encoder.Submitted.Should().BeEmpty();
+
+        copied = true;
+
+        _pipeline.IsReadyForFrame().Should().BeTrue("polling hands over the finished capture the encoder waits for");
+        _encoder.Submitted.Should().Equal([0L], "the finished capture is handed over once");
+        _encoder.Captured.Should().Equal([0L], "polling captures no frame");
+    }
+
+    [Fact]
     public void WithoutARecordingThePipelineIsNotReadyForAFrame()
     {
         using TestLayer layer = Begin();
