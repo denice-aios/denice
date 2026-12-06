@@ -108,14 +108,6 @@ internal sealed class WindowsVideoEncoder : IVideoEncoder, IAudioTrackInput
     }
 
     /// <inheritdoc />
-    public void SubmitHeld(long frameIndex, int fps)
-    {
-        GpuTextureState held = _held ?? throw new RecordingException("No captured frame is held.");
-        ReserveSlot();
-        Write(held, frameIndex, fps);
-    }
-
-    /// <inheritdoc />
     public void EndVideo() => Native(() => ServiceLookup.Get<ISinkWriter>().EndSegment(_writer!, _videoStream), "Media Foundation could not end the video stream");
 
     /// <inheritdoc />
@@ -157,7 +149,7 @@ internal sealed class WindowsVideoEncoder : IVideoEncoder, IAudioTrackInput
         }
     }
 
-    /// <summary>Releases the writer, the held frame, the converter and the Media Foundation session; the next <see cref="Start"/> opens them again.</summary>
+    /// <summary>Releases the writer, the last captured frame, the converter and the Media Foundation session; the next <see cref="Start"/> opens them again.</summary>
     public void Close()
     {
         if (_writer is not null)

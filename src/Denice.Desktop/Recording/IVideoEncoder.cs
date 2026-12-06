@@ -7,8 +7,7 @@ namespace Denice.Desktop.Recording;
 /// <summary>
 /// One OS's hardware H.264/AAC MP4 encoder as the shared <see cref="RecordingPipeline"/> drives it (AVFoundation, Media
 /// Foundation, NVENC through GStreamer). Each member is one encoder step; the pipeline owns every recording decision:
-/// frame order, backpressure drops, the copy that keeps a long-shown frame within a movie fragment, the finalization
-/// timeout and the thread. Each OS registers its
+/// frame order, backpressure drops, the finalization timeout and the thread. Each OS registers its
 /// one encoder as a shared service in its PlatformServices.Register; the run starts it (<see cref="Start"/>) for a
 /// recording and the pipeline closes it (<see cref="Close"/>) when the recording is released, after which it may start
 /// again. Once started, every member throws only <see cref="RecordingException"/>. Disposing it (the lookup does at
@@ -60,14 +59,6 @@ internal interface IVideoEncoder : IDisposable
     /// <param name="frameIndex">The frame's timestamp numerator: its slot on the run's frame clock.</param>
     /// <param name="fps">The frame's timestamp denominator.</param>
     void CaptureAndSubmit(long frameIndex, int fps);
-
-    /// <summary>
-    /// Submits the last captured frame again at a later slot. The recording does this only when a frame has stayed on screen
-    /// as long as one MP4 movie fragment may hold it (<see cref="RecordingPipeline.LongestFrameSlots"/>).
-    /// </summary>
-    /// <param name="frameIndex">The copy's slot on the run's frame clock.</param>
-    /// <param name="fps">The frame's timestamp denominator.</param>
-    void SubmitHeld(long frameIndex, int fps);
 
     /// <summary>Ends the video stream after its last frame.</summary>
     void EndVideo();

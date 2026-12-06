@@ -196,7 +196,7 @@ public sealed class MacVideoEncoderTests : IDisposable
         Action finish = () => encoder.FinishWriting();
 
         _writer.VideoFinished.Should().BeTrue();
-        finish.Should().Throw<RecordingException>().WithMessage($"Cannot finalize recording; recoverable fragments remain at {Destination}: {WriterError}");
+        finish.Should().Throw<RecordingException>().WithMessage($"Cannot finalize recording at {Destination}: {WriterError}");
     }
 
     [Fact]
@@ -213,17 +213,6 @@ public sealed class MacVideoEncoderTests : IDisposable
         _writer.VideoFinished.Should().BeFalse();
         _writer.WriterReleased.Should().BeTrue();
         _writer.AudioReleased.Should().BeTrue();
-    }
-
-    [Fact]
-    public void AHeldFrameNeedsACapturedFrame()
-    {
-        using TestLayer layer = Begin();
-        using MacVideoEncoder encoder = Start();
-
-        Action held = () => encoder.SubmitHeld(0, 60);
-
-        held.Should().Throw<RecordingException>().WithMessage("No captured frame is held.");
     }
 
     [Fact]
