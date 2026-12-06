@@ -303,7 +303,7 @@ public sealed partial class DesktopExecutionTests(ITestOutputHelper output)
         IPlatformDesktop desktop = ServiceLookup.Get<IPlatformDesktop>();
         string cache = Path.Combine(directory, "cache-" + id);
         BootSeen seen = slice(clock, FixtureChildProcess.Stage, (application, startup) => desktop.RunAndShutDown(run => run.Run(application, startup, recording, seconds, new RunControl(), clock, cache, ScreenSlice.DebugPort, TimeSpan.FromSeconds(10), ScreenSlice.RecordingSize)), () => desktop.LastFrameStatistics);
-        ScreenSlice.AssertRecorded(recording, desktop.LastRecordingError, desktop.LastFrameStatistics, seen, new MacRecordingDecoder());
+        ScreenSlice.AssertRecordedInSync(recording, desktop.LastRecordingError, desktop.LastFrameStatistics, seen, new MacRecordingDecoder());
     }
 
     /// <summary>
