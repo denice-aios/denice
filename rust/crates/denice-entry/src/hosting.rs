@@ -139,7 +139,9 @@ fn preload(request: &HostRequest<'_>) -> Vec<libloading::Library> {
         .preload_paths()
         .iter()
         .filter_map(|path| {
-            platform::load_library(path).inspect_err(|e| eprintln!("denice: cannot preload {}: {e}", path.display())).ok()
+            platform::load_library(path)
+                .inspect_err(|e| eprintln!("denice: cannot preload {}: {e}", path.display()))
+                .ok()
         })
         .collect()
 }
