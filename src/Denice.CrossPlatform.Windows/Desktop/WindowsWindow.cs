@@ -75,8 +75,8 @@ internal sealed class WindowsWindow : IDisposable
         WindowProcedure procedure = ServiceLookup.Get<WindowProcedure>();
         EnsurePhysicalCoordinates(win32);
         nint instance = ServiceLookup.Get<IImagePatcher>().FindModule(null);
-        procedure.EnsureClassRegistered(instance);
-        nint handle = win32.CreateWindow(WindowProcedure.ClassName, "DENICE — Native GPU Prototype", 0x00CF0000, 0x100, 0x100, width, height, instance);
+        WindowProcedure.EnsureClassRegistered(instance);
+        nint handle = win32.CreateWindow(WindowProcedure.ClassName, "DENICE — Native GPU Prototype", 0x00CF0000, 0x100, 0x100, width, height, instance, procedure);
         if (handle == 0)
         {
             throw new InvalidOperationException("Win32 could not create the native desktop window.");

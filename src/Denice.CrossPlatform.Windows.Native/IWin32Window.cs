@@ -28,17 +28,18 @@ internal interface IWin32Window
 
     /// <summary>
     /// Registers a window class (<c>RegisterClassExW</c>); Win32 copies the class name. A class is the process's: when the
-    /// process already registered it, it stays registered, its atom is returned, and its messages now reach
-    /// <paramref name="procedure"/>.
+    /// process already registered it, it stays registered and its atom is returned. Its procedure hands each window's
+    /// messages to the target that window was created with (<see cref="CreateWindow"/>).
     /// </summary>
     /// <param name="className">The class name.</param>
     /// <param name="instance">The module instance.</param>
-    /// <param name="procedure">What the class's window procedure hands each message to. The owner's procedure translates
-    /// the call and passes every message the target does not handle to <c>DefWindowProcW</c>.</param>
     /// <returns>The class atom, or zero when registration failed.</returns>
-    ushort RegisterClass(string className, nint instance, IWindowProcedureTarget procedure);
+    ushort RegisterClass(string className, nint instance);
 
-    /// <summary>Creates a top-level window of a registered class (<c>CreateWindowExW</c>).</summary>
+    /// <summary>
+    /// Creates a top-level window of a registered class (<c>CreateWindowExW</c>) whose messages, from <c>WM_NCCREATE</c> to
+    /// <c>WM_NCDESTROY</c>, go to <paramref name="procedure"/>, whatever other windows or registrations the process has.
+    /// </summary>
     /// <param name="className">The class name.</param>
     /// <param name="title">The window title.</param>
     /// <param name="style">The window style.</param>
@@ -47,8 +48,10 @@ internal interface IWin32Window
     /// <param name="width">The window width.</param>
     /// <param name="height">The window height.</param>
     /// <param name="instance">The module instance.</param>
+    /// <param name="procedure">What the class's window procedure hands this window's messages to. The owner's procedure
+    /// translates the call and passes every message the target does not handle to <c>DefWindowProcW</c>.</param>
     /// <returns>The window handle, or zero when creation failed.</returns>
-    nint CreateWindow(string className, string title, uint style, int x, int y, int width, int height, nint instance);
+    nint CreateWindow(string className, string title, uint style, int x, int y, int width, int height, nint instance, IWindowProcedureTarget procedure);
 
     /// <summary>Runs the default window procedure (<c>DefWindowProcW</c>).</summary>
     /// <param name="window">The window.</param>
