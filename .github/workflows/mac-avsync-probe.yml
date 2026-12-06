@@ -30,6 +30,8 @@ jobs:
       - name: Build with analyzers off (probe code)
         run: dotnet build tests/Denice.CrossPlatform.Tests/Denice.CrossPlatform.Tests.csproj -c Release -p:RunAnalyzers=false -p:TreatWarningsAsErrors=false
       - name: Screen fixture twice
+        env:
+          DENICE_PROBE_TRACE: ${{ github.workspace }}/out/trace
         run: |
           set +e
           mkdir -p out

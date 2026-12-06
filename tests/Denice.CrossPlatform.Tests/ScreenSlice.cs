@@ -363,7 +363,7 @@ internal static class ScreenSlice
         // Chromium's own trace of both moves, summarized into the log: where its threads spent the time between frames, and
         // how many of the frames the host asked for reached each step of Chromium's frame pipeline, up to the capture
         // that hands a frame to the host.
-        var categories = new JsonObject { ["categories"] = "toplevel,cc,gpu,viz,benchmark,blink,graphics.pipeline,gpu.capture,gpu.dawn,cef,disabled-by-default-devtools.timeline,disabled-by-default-cc.debug.scheduler.frames", ["transferMode"] = "ReportEvents" };
+        var categories = new JsonObject { ["categories"] = "toplevel,cc,gpu,viz,benchmark,blink,graphics.pipeline,gpu.capture,gpu.dawn,cef,disabled-by-default-devtools.timeline,disabled-by-default-cc.debug.scheduler.frames,disabled-by-default-viz.debug,toplevel.flow", ["transferMode"] = "ReportEvents" };
         _ = await session.SendAsync("Tracing.start", categories, Step).ConfigureAwait(false);
         states.Add(await PressAndFollowAsync(session, none["button"]!, clock, stage, "Golden Right", stop).ConfigureAwait(false));
         states.Add(await PressAndFollowAsync(session, states[1]["button"]!, clock, stage, "None again", stop).ConfigureAwait(false));
@@ -371,6 +371,21 @@ internal static class ScreenSlice
         {
             _ = await session.SendAsync("Tracing.end", [], Step).ConfigureAwait(false);
             await session.WaitForEventAsync("Tracing.tracingComplete", Step).ConfigureAwait(false);
+            if (Environment.GetEnvironmentVariable("DENICE_PROBE_TRACE") is { Length: > 0 } probeTrace)
+            {
+                var all = new JsonArray();
+                foreach (JsonNode message in session.Events.Where(message => string.Equals((string?)message["method"], "Tracing.dataCollected", StringComparison.Ordinal)))
+                {
+                    foreach (JsonNode? item in message["params"]?["value"]?.AsArray() ?? [])
+                    {
+                        all.Add(item?.DeepClone());
+                    }
+                }
+
+                File.WriteAllText(probeTrace + "-" + Environment.ProcessId + ".json", all.ToJsonString());
+                stage("PROBE trace written: " + all.Count);
+            }
+
             foreach (string line in TraceSummary.Lines(session.Events, 25))
             {
                 stage(line);
