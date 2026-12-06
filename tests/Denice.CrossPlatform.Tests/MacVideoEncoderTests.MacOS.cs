@@ -162,6 +162,26 @@ public sealed class MacVideoEncoderTests : IDisposable
     }
 
     [Fact]
+    public void AFinishedCaptureWaitsForTheInputToTakeItAndAStoppedWriterIsItsFailure()
+    {
+        using TestLayer layer = Begin();
+        using MacGpuWindow window = Window(layer);
+        using MacVideoEncoder encoder = Start();
+        encoder.Capture(0);
+        window.SignalFrame(0);
+        _writer.ReadyForVideo = () => false;
+
+        encoder.IsCaptured(0).Should().BeFalse("AVFoundation ends the process when a frame is appended while its input is not ready");
+        _writer.ReadyForVideo = () => true;
+        encoder.IsCaptured(0).Should().BeTrue();
+        _writer.Writing = false;
+
+        Action ask = () => encoder.IsCaptured(0);
+        ask.Should().Throw<RecordingException>().WithMessage("Recording encoder stopped: " + WriterError);
+        _writer.Appended.Should().BeEmpty();
+    }
+
+    [Fact]
     public void ReadinessFollowsTheVideoInputAndAStoppedWriterIsAFailure()
     {
         using TestLayer layer = Begin();

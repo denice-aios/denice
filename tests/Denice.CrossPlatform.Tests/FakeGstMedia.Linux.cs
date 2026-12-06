@@ -54,6 +54,12 @@ internal sealed class FakeGstMedia : IGstMedia
     /// <summary>Gets or sets a value indicating whether the next frame pushes fail before wrapping (no buffer).</summary>
     internal bool FrameBufferFails { get; set; }
 
+    /// <summary>
+    /// Gets or sets a value indicating whether an element keeps its frames after the pipeline stops, as a leaking
+    /// encoder would; by default stopping releases them.
+    /// </summary>
+    internal bool HoldsFramesAfterStop { get; set; }
+
     /// <summary>Gets the frames GStreamer took, with their timestamps.</summary>
     internal List<PushedFrame> Frames { get; } = [];
 
@@ -140,7 +146,7 @@ internal sealed class FakeGstMedia : IGstMedia
     public bool SetState(nint element, int state)
     {
         Calls.Add("SetState " + state);
-        if (state == GstRecordingGraph.NullState)
+        if (state == GstRecordingGraph.NullState && !HoldsFramesAfterStop)
         {
             // Stopping the pipeline drops every buffer it still holds, as GStreamer's flush to NULL does.
             ReleaseHeld();
