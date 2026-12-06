@@ -9,7 +9,12 @@ CEF = "Chromium Embedded Framework"
 
 
 def load(path):
-    return json.loads(open(path).read().split("\n", 1)[1])
+    # Some reports end without the body's closing brace (working run 47683882459's).
+    body = open(path).read().split("\n", 1)[1].rstrip()
+    try:
+        return json.loads(body)
+    except json.JSONDecodeError:
+        return json.loads(body + "\n}")
 
 
 def main():
