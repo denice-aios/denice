@@ -28,7 +28,7 @@ public sealed class LinuxCudaContextTests
         using LinuxCudaContext cuda = LinuxCudaContext.Create(graphics);
 
         cuda.Context.Should().Be(FakeCudaDriver.ContextObject);
-        _driver.Calls.Should().Equal("Initialize", "GetGlDevices", "LoadGstCuda", "NewContext");
+        _driver.Calls.Should().Equal(["Initialize", "GetGlDevices", "LoadGstCuda", "NewContext", "Push", "CreateStream", "Pop"], "the copy stream is opened once, with the new context pushed");
         cuda.OutstandingFrames.Should().Be(0);
     }
 
