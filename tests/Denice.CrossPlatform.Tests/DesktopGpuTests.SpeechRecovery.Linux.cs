@@ -509,6 +509,7 @@ public sealed partial class DesktopGpuTests
                 Dispatches = Observer.Dispatches,
                 Packets = mix.Packets,
                 PacketTimes = mix.Times,
+                RenderedTimes = mix.RenderedTimes,
                 PageLog = SpeechRecoveryVerdicts.ReadPageLog(pageEvents),
                 Navigations = SpeechRecoveryVerdicts.MainFrameNavigations(pageEvents),
                 DevToolsCommands = Observed.Commands,
