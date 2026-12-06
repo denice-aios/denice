@@ -199,8 +199,7 @@ internal static class ScreenSlice
     /// <summary>
     /// Checks the run's recording finalized with encoded frames and carries the boot show, decoded with the OS's decoder:
     /// the orb shown during the mark beat and the Inviting sound around the jitter and through the opening
-    /// (<see cref="BootRecording"/>), and, when the run flashed with a tone, sound and picture in sync (<see cref="AvSync"/>).
-    /// Prints its statistics, path and evidence.
+    /// (<see cref="BootRecording"/>). Prints its statistics, path and evidence.
     /// </summary>
     /// <param name="recording">The recorded MP4.</param>
     /// <param name="recordingError">The desktop's last recording error.</param>
@@ -221,9 +220,23 @@ internal static class ScreenSlice
         Assert.True(seen.Window.Width == RecordingSize.Width && seen.Window.Height == RecordingSize.Height, "The page was not laid out at the recording's size, one CSS pixel to one pixel: " + seen.Window);
         BootRecording.AssertMarkShown(decoder, recording, seen.Window, console.WriteLine);
         BootRecording.AssertSoundAtJitterAndOpen(decoder, recording, BootRecording.JitterSeconds(statistics, seen.EarliestReadySeconds, console.WriteLine), console.WriteLine);
+    }
+
+    /// <summary>
+    /// Checks the run's recording as <see cref="AssertRecorded"/> does, then, when the run flashed with a tone (the screen
+    /// slice does, the diagnostics slice does not), that sound and picture are in sync (<see cref="AvSync"/>).
+    /// </summary>
+    /// <param name="recording">The recorded MP4.</param>
+    /// <param name="recordingError">The desktop's last recording error.</param>
+    /// <param name="statistics">The desktop's last frame statistics.</param>
+    /// <param name="seen">What the run showed of its start (<see cref="Run"/>).</param>
+    /// <param name="decoder">The OS's recording decoder.</param>
+    internal static void AssertRecordedInSync(string recording, string? recordingError, string statistics, BootSeen seen, IRecordingDecoder decoder)
+    {
+        AssertRecorded(recording, recordingError, statistics, seen, decoder);
         if (seen.FlashedWithTone)
         {
-            AvSync.AssertInSync(decoder, recording, console.WriteLine);
+            AvSync.AssertInSync(decoder, recording, ServiceLookup.Get<IConsole>().WriteLine);
         }
     }
 

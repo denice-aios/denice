@@ -151,6 +151,13 @@ internal sealed class CefChromiumRuntime : IChromiumRuntime
             // proven problem, with its own approval.
             commandLine.AppendSwitch("in-process-gpu");
             commandLine.AppendSwitch("disable-gpu-sandbox");
+
+            // Full-pipe frames: a begin-frame on which nothing changed ends as soon as every surface is ready, instead of at
+            // the display scheduler's timed deadline. CEF drops each begin-frame the host sends until the last one ends, so
+            // a late timer delays the next change. A process started under a latency QoS clamp (a CI runner's, measured
+            // with taskinfo: requested tier 0, effective tier 3) gets its timers coalesced 80-150 ms late, and the Mac
+            // recording put a page's sound that far before its picture (issue #195; probe run 47611778174).
+            commandLine.AppendSwitch("run-all-compositor-stages-before-draw");
             commandLine.AppendSwitch("enable-features", "NetworkServiceInProcess2");
             commandLine.AppendSwitch("disable-notifications");
             List<string> disabled = ["AudioServiceOutOfProcess"];
