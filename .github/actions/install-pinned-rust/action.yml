@@ -18,7 +18,8 @@ runs:
           ~/.cargo/bin
           ~/.cargo/.crates.toml
           ~/.cargo/.crates2.json
-        key: rust-tools-${{ runner.os }}-${{ hashFiles('rust/rust-toolchain.toml', 'rust/lints/denice_rules/rust-toolchain*', 'eng/dev-tools.json') }}
+        # Per processor too: an arm64 runner's tools cannot run on an x64 one (Exec format error), and both build here.
+        key: rust-tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust/rust-toolchain.toml', 'rust/lints/denice_rules/rust-toolchain*', 'eng/dev-tools.json') }}
     - name: Install (Windows, eng/devsetup.ps1)
       if: runner.os == 'Windows'
       shell: pwsh
