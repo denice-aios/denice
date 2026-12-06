@@ -18,6 +18,14 @@ mkdir -p "$SRC/eng/obj" && cp -R "$ROOT/eng/obj/cefglue" "$SRC/eng/obj/cefglue"
 chmod 777 "$OUT/run"
 cp -R "$ROOT/eng/audio-proof/linux" "$OUT/p"
 docker volume create denice-audio-proof-nuget >/dev/null
+# The test build builds the browser helper (eng/build-browser-helper.sh), so the container gets this machine's pinned
+# Rust, cargo-zigbuild and Zig, read-only, exactly as eng/devsetup.sh installed them (no second pin; CI installs them with
+# .github/actions/install-pinned-rust, a developer with `eng/devsetup.sh install rust zig`).
+for tool in cargo-zigbuild zig; do
+  command -v "$tool" >/dev/null || { echo "run-pass.sh: $tool is not on PATH; run eng/devsetup.sh install rust zig" >&2; exit 2; }
+done
+TOOL_ARGS=(-v "$(dirname "$(command -v cargo-zigbuild)")":/tools/cargo-bin:ro -v "$(dirname "$(command -v zig)")":/tools/zig:ro
+  -v "${RUSTUP_HOME:-$HOME/.rustup}":/tools/rustup:ro)
 REF_ARGS=() REF_ENV=""
 if [ -n "$REFERENCE" ]; then
   cp "$REFERENCE" "$OUT/media-reference.f32"
@@ -29,6 +37,6 @@ DEV_ARGS=()
 if [ "$PASS" = alsa ] && [ -d /dev/snd ]; then DEV_ARGS=(--device /dev/snd); fi
 perl -e 'alarm 2400; exec @ARGV' docker run --rm --shm-size=1g ${DEV_ARGS[@]+"${DEV_ARGS[@]}"} \
   -e DENICE_AUDIO_SERVER=$SERVER -e DENICE_AUDIO_PROOF_BASELINE=$BASELINE -e DENICE_AUDIO_PROOF_CATEGORY=$CATEGORY -e REF_ENV="$REF_ENV" ${REF_ARGS[@]+"${REF_ARGS[@]}"} \
-  -v "$SRC":/src -v "$OUT/run":/out -v "$OUT/p":/p:ro -v denice-audio-proof-nuget:/nuget \
+  "${TOOL_ARGS[@]}" -v "$SRC":/src -v "$OUT/run":/out -v "$OUT/p":/p:ro -v denice-audio-proof-nuget:/nuget \
   denice-audio-proof:$PASS bash -c 'chmod 777 /nuget; [ -d /dev/snd ] && chmod a+rw /dev/snd/*; useradd -m -u 1500 tester; chown -R tester /src; su tester -c "$REF_ENV DENICE_AUDIO_SERVER=$DENICE_AUDIO_SERVER DENICE_AUDIO_PROOF_BASELINE=$DENICE_AUDIO_PROOF_BASELINE DENICE_AUDIO_PROOF_CATEGORY=$DENICE_AUDIO_PROOF_CATEGORY bash /p/inner.sh"'
 echo "container exit=$?"

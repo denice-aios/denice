@@ -23,12 +23,17 @@
     "entryPrefix": "denice-v"
   },
   "browser": {
-    "comment": "The commands that start the browser, and its library's path in a version folder per OS. For these commands the entry loads the library before .NET starts, so Chromium's static initializers (its allocator shim) run before any other thread exists; .NET's own load then finds the same image.",
+    "comment": "The commands that start the browser, and its library's path in a version folder per OS. For these commands the entry loads the library before .NET starts, so Chromium's static initializers (its allocator shim) run before any other thread exists; .NET's own load then finds the same image. The helper is the browser helper's path in a version folder per OS: the program the browser names as CEF's subprocess program. It only runs CefExecuteProcess with that library; no .NET loads in it. On macOS it is the base app of the standard helper set (Denice Helper, and the same program as Denice Helper (Renderer), (GPU), (Plugin) and (Alerts) beside it), from which Chromium picks the variant a process needs.",
     "commands": ["gui"],
     "library": {
       "osx": "CEF/Chromium Embedded Framework.framework/Chromium Embedded Framework",
       "win": "CEF/libcef.dll",
       "linux": "CEF/libcef.so"
+    },
+    "helper": {
+      "osx": "CEF/Denice Helper.app/Contents/MacOS/Denice Helper",
+      "win": "CEF/denice-browser-helper.exe",
+      "linux": "CEF/denice-browser-helper"
     }
   },
   "sharedLibraries": {

@@ -13,6 +13,12 @@ namespace Denice.Desktop.Browser;
 /// </summary>
 internal interface IChromiumHost
 {
+    /// <summary>
+    /// Gets the browser helper's path in the version folder on this OS (eng/loader-protocol.json, <c>browser.helper</c>):
+    /// the program the browser names as CEF's subprocess program, so CEF starts it for the browser's page processes.
+    /// </summary>
+    string BrowserHelper { get; }
+
     /// <summary>Adds the OS's CEF settings to the shared ones, just before CefRuntime.Initialize.</summary>
     /// <param name="settings">The shared settings.</param>
     void ConfigureSettings(CefSettings settings);

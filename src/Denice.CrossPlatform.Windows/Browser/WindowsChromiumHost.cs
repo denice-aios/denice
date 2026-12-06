@@ -14,10 +14,16 @@ namespace Denice.CrossPlatform.Windows.Browser;
 /// </summary>
 internal sealed class WindowsChromiumHost : IChromiumHost
 {
+    /// <summary>The browser helper's path in a Windows version folder (<c>browser.helper.win</c>).</summary>
+    internal const string Helper = "CEF/denice-browser-helper.exe";
+
     /// <summary>Initializes a new instance of the <see cref="WindowsChromiumHost"/> class.</summary>
     internal WindowsChromiumHost()
     {
     }
+
+    /// <inheritdoc />
+    public string BrowserHelper => Helper;
 
     /// <inheritdoc />
     public void ConfigureSettings(CefSettings settings)

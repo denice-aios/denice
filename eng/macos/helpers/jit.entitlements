@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Chromium's chrome/app/helper-renderer-entitlements.plist and helper-gpu-entitlements.plist: V8 and SwiftShader
+     generate code. Used by Denice Helper (Renderer) and Denice Helper (GPU) (eng/macos/helpers/variants.txt). -->
+<plist version="1.0">
+<dict>
+  <key>com.apple.security.cs.allow-jit</key>
+  <true/>
+</dict>
+</plist>
