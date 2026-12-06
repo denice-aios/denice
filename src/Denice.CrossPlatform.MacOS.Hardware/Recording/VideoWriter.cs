@@ -92,13 +92,13 @@ internal sealed partial class VideoWriter : IVideoWriter
     }
 
     /// <inheritdoc />
-    public bool Start(VideoWriterState writer, int fps, int fragmentSeconds)
+    public bool Start(VideoWriterState writer, int fps)
     {
         IObjectiveCRuntime runtime = ServiceLookup.Get<IObjectiveCRuntime>();
         nint pool = CreatePool();
         try
         {
-            runtime.Send(Writer(writer), runtime.Selector("setMovieFragmentInterval:"), new PresentationTime(fragmentSeconds, 1));
+            runtime.Send(Writer(writer), runtime.Selector("setMovieFragmentInterval:"), new PresentationTime(1, 1));
             if (!runtime.SendBool(Writer(writer), runtime.Selector("startWriting")))
             {
                 return false;

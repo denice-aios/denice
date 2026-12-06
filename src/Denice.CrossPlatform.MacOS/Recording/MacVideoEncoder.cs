@@ -85,7 +85,7 @@ internal sealed class MacVideoEncoder : IVideoEncoder
         try
         {
             _audio = RecordedAudio.Open(_writer);
-            if (!writer.Start(_writer, FrameClock.DefaultFramesPerSecond, RecordingPipeline.MovieFragmentSeconds))
+            if (!writer.Start(_writer, FrameClock.DefaultFramesPerSecond))
             {
                 throw WriterError("Cannot start MP4 recording");
             }
@@ -184,14 +184,10 @@ internal sealed class MacVideoEncoder : IVideoEncoder
             throw;
         }
 
-        // The encoder holds its own reference to every buffer it accepted; this one stays the held frame.
+        // The encoder holds its own reference to every buffer it accepted; this one is kept until the next one is handed over.
         _held?.Dispose();
         _held = capture.Buffer;
     }
-
-    /// <inheritdoc />
-    public void SubmitHeld(long frameIndex, int fps) =>
-        Append(_held ?? throw new RecordingException("No captured frame is held."), frameIndex, fps);
 
     /// <inheritdoc />
     public void EndVideo() => ServiceLookup.Get<IVideoWriter>().FinishVideo(Writer);

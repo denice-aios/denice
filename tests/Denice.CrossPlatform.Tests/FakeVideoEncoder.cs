@@ -72,10 +72,9 @@ internal sealed class FakeVideoEncoder : IVideoEncoder
     /// <summary>Gets the steps, in order.</summary>
     internal List<string> Calls { get; } = [];
 
-    /// <summary>Gets the newly captured frames, in order.</summary>
+    /// <summary>Gets the captured frames, in order.</summary>
     internal List<long> Captured { get; } = [];
 
-    /// <summary>Gets every frame submitted, handed-over captures and held copies, in order.</summary>
     internal List<long> Submitted { get; } = [];
 
     /// <summary>Gets the timestamp rate of the last submission.</summary>
@@ -121,23 +120,12 @@ internal sealed class FakeVideoEncoder : IVideoEncoder
         Captured.Add(frameIndex);
     }
 
-    /// <inheritdoc />
     public bool IsCaptured(long frameIndex) => CopyFinished(frameIndex);
 
-    /// <inheritdoc />
     public void Submit(long frameIndex, int fps)
     {
         CopyFinished(frameIndex).Should().BeTrue("a capture is handed over only once its GPU copy finished");
         Calls.Add("submit " + frameIndex);
-        Submitted.Add(frameIndex);
-        LastFps = fps;
-    }
-
-    /// <inheritdoc />
-    public void SubmitHeld(long frameIndex, int fps)
-    {
-        Submitted.Should().NotBeEmpty("a copy repeats a frame already handed over");
-        Calls.Add("held " + frameIndex);
         Submitted.Add(frameIndex);
         LastFps = fps;
     }

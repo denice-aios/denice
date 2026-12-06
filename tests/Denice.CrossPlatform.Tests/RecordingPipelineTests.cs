@@ -112,97 +112,25 @@ public sealed class RecordingPipelineTests : IDisposable
         _encoder.Calls.Should().Equal(["capture 0", "submit 0", "capture 3"], "no copy of frame 0 fills slots 1 and 2; frame 0 is handed over once its copy finished");
         _encoder.LastFps.Should().Be(60);
         _pipeline.AcceptedFrames.Should().Be(2);
-        _pipeline.DropTrace.Should().ContainSingle("one run of drops is traced once").Which.Should().StartWith("drop at 16.7 ms: video submitted=2, accepted=1, last accepted frame=0 at 0.000 s, held copies=0, pending copies=0, dropped=0, video ready=False (busy); audio ");
+        _pipeline.DropTrace.Should().ContainSingle("one run of drops is traced once").Which.Should().StartWith("drop at 16.7 ms: video submitted=2, accepted=1, last accepted frame=0 at 0.000 s, pending copies=0, dropped=0, video ready=False (busy); audio ");
     }
 
     [Fact]
-    public void AFrameOnScreenForLessThanAFragmentGetsNoCopy()
+    public void AFrameAfterMissedSlotsGoesToTheEncoderAtItsOwnSlotAndFinishingAddsNoCopy()
     {
         using TestLayer layer = Begin();
         Start();
         _pipeline.RecordFrame(0);
-        _pipeline.RecordFrame(59);
-
-        _encoder.Calls.Should().Equal(["capture 0", "submit 0", "capture 59"], "59 slots (0.983 s) is the longest a frame may stay on screen");
-        _pipeline.HeldCopies.Should().Be(0);
-        RecordingPipeline.LongestFrameSlots(60).Should().Be(59, "one slot under the one-second movie fragment");
-        RecordingPipeline.LongestFrameSlots(50).Should().Be(49);
-    }
-
-    [Fact]
-    public void AFrameOnScreenForAFragmentIsSubmittedOnceMoreJustUnderEachFragmentAndFinishingAddsNoCopy()
-    {
-        using TestLayer layer = Begin();
-        Start();
-        _pipeline.RecordFrame(0);
-        _pipeline.RecordFrame(60);
         _pipeline.RecordFrame(600);
 
         _pipeline.Finish();
 
-        _encoder.Submitted.Should().Equal(
-            [0L, 59L, 60L, 119L, 178L, 237L, 296L, 355L, 414L, 473L, 532L, 591L, 600L],
-            "a frame on screen 59 slots is submitted once more, and so on through a long pause");
-        _encoder.Captured.Should().Equal([0L, 60L, 600L], "every new frame goes in at its own slot");
-        _pipeline.HeldCopies.Should().Be(10);
-        _pipeline.AcceptedFrames.Should().Be(3);
+        _encoder.Captured.Should().Equal([0L, 600L], "frame 0 stays on screen until frame 600, at its own time");
+        _pipeline.AcceptedFrames.Should().Be(2);
         _encoder.Calls[^1].Should().Be("end video");
         _encoder.Closes.Should().Be(1, "finishing closes the encoder");
         _pipeline.RecordingError.Should().BeNull();
         _pipeline.IsRecording.Should().BeFalse();
-    }
-
-    [Fact]
-    public void AnEncoderBusyBeforeTheCopyDropsTheFrameAndTheCopyGoesInWithTheNextOne()
-    {
-        using TestLayer layer = Begin();
-        Start();
-        _pipeline.RecordFrame(0);
-        bool ready = false;
-        _encoder.Ready = () => ready;
-
-        _pipeline.RecordFrame(70);
-        _pipeline.DroppedFrames.Should().Be(1);
-        _encoder.Submitted.Should().Equal([0L], "a busy encoder takes neither the copy nor the frame");
-        ready = true;
-        _pipeline.RecordFrame(71);
-
-        _encoder.Calls.Should().Equal(["capture 0", "submit 0", "held 59", "capture 71"], "the copy at slot 59 goes in before frame 71");
-        _pipeline.HeldCopies.Should().Be(1);
-    }
-
-    [Fact]
-    public void ACopyThatFillsTheEncoderDropsTheFrameAfterIt()
-    {
-        using TestLayer layer = Begin();
-        Start();
-        _pipeline.RecordFrame(0);
-        _encoder.Ready = () => _encoder.Submitted.Count < 2;
-
-        _pipeline.RecordFrame(70);
-
-        _encoder.Calls.Should().Equal(["capture 0", "submit 0", "held 59"], "the copy goes in while the encoder is ready");
-        _pipeline.DroppedFrames.Should().Be(1, "frame 70 waits for the encoder the copy filled");
-        _pipeline.AcceptedFrames.Should().Be(1);
-    }
-
-    [Fact]
-    public void ACopyWaitsUntilTheFrameItRepeatsHasBeenHandedOverAndTheFrameAfterItIsDroppedMeanwhile()
-    {
-        using TestLayer layer = Begin();
-        Start();
-        bool copied = false;
-        _encoder.CopyFinished = _ => copied;
-        _pipeline.RecordFrame(0);
-
-        _pipeline.RecordFrame(70);
-        _encoder.Calls.Should().Equal(["capture 0"], "frame 0's GPU copy has not finished, so no copy of it can follow it yet");
-        _pipeline.DroppedFrames.Should().Be(1, "frame 70 would leave frame 0 on screen longer than a fragment");
-        copied = true;
-        _pipeline.RecordFrame(71);
-
-        _encoder.Calls.Should().Equal(["capture 0", "submit 0", "held 59", "capture 71"], "the copy follows frame 0 once it is handed over");
-        _pipeline.HeldCopies.Should().Be(1);
     }
 
     [Fact]
