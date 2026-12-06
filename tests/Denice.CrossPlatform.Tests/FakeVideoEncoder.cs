@@ -2,6 +2,7 @@
 
 using System.Runtime.InteropServices;
 using Denice.Desktop.Recording;
+using FluentAssertions;
 using SkiaSharp;
 
 namespace Denice.CrossPlatform.Tests;
@@ -34,6 +35,9 @@ internal sealed class FakeVideoEncoder : IVideoEncoder
 
     /// <summary>Gets or sets the readiness the encoder reports.</summary>
     internal Func<bool> Ready { get; set; } = () => true;
+
+    /// <summary>Gets or sets whether a capture's GPU copy has finished; by default every copy finishes at once.</summary>
+    internal Func<long, bool> CopyFinished { get; set; } = _ => true;
 
     /// <summary>Gets or sets the failure <see cref="ThrowIfFailed"/> reports.</summary>
     internal RecordingException? Failure { get; set; }
@@ -71,6 +75,8 @@ internal sealed class FakeVideoEncoder : IVideoEncoder
     /// <summary>Gets the captured frames, in order.</summary>
     internal List<long> Captured { get; } = [];
 
+    internal List<long> Submitted { get; } = [];
+
     /// <summary>Gets the timestamp rate of the last submission.</summary>
     internal int LastFps { get; private set; }
 
@@ -103,7 +109,7 @@ internal sealed class FakeVideoEncoder : IVideoEncoder
     }
 
     /// <inheritdoc />
-    public void CaptureAndSubmit(long frameIndex, int fps)
+    public void Capture(long frameIndex)
     {
         if (CaptureFailure is { } failure)
         {
@@ -112,6 +118,15 @@ internal sealed class FakeVideoEncoder : IVideoEncoder
 
         Calls.Add("capture " + frameIndex);
         Captured.Add(frameIndex);
+    }
+
+    public bool IsCaptured(long frameIndex) => CopyFinished(frameIndex);
+
+    public void Submit(long frameIndex, int fps)
+    {
+        CopyFinished(frameIndex).Should().BeTrue("a capture is handed over only once its GPU copy finished");
+        Calls.Add("submit " + frameIndex);
+        Submitted.Add(frameIndex);
         LastFps = fps;
     }
 

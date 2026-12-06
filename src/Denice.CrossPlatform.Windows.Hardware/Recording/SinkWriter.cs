@@ -28,7 +28,7 @@ internal sealed class SinkWriter : ISinkWriter
     public SinkWriterState Create(string path, GpuDeviceState device, int capacity)
     {
         ArgumentNullException.ThrowIfNull(device);
-        var slots = new SemaphoreSlim(capacity, capacity);
+        var slots = new VideoSampleSlots(capacity);
         IMFDXGIDeviceManager manager = MediaFactory.MFCreateDXGIDeviceManager();
         IMFByteStream? stream = null;
         try
@@ -44,13 +44,12 @@ internal sealed class SinkWriter : ISinkWriter
             attributes.Set(SinkWriterAttributeKeys.ReadwriteEnableHardwareTransforms, true).CheckError();
             attributes.Set(TranscodeAttributeKeys.TranscodeContainertype, TranscodeContainerTypeGuids.Mpeg4).CheckError();
             IMFSinkWriter writer = MediaFactory.MFCreateSinkWriterFromURL(null!, stream, attributes);
-            return new SinkWriterState(writer, stream, manager, slots, new SampleRelease(slots));
+            return new SinkWriterState(writer, stream, manager, slots, [.. Enumerable.Range(0, capacity).Select(slot => new SampleRelease(slots, slot))]);
         }
         catch
         {
             stream?.Dispose();
             manager.Dispose();
-            slots.Dispose();
             throw;
         }
     }
@@ -60,7 +59,7 @@ internal sealed class SinkWriter : ISinkWriter
         new(MediaFactory.MFCreateSinkWriterFromURL(path, null!, null!), null, null, null, null);
 
     /// <inheritdoc />
-    public SemaphoreSlim SampleSlots(SinkWriterState writer)
+    public VideoSampleSlots SampleSlots(SinkWriterState writer)
     {
         ArgumentNullException.ThrowIfNull(writer);
         return writer.Slots ?? throw new InvalidOperationException("This MP4 writer has no GPU video input.");
@@ -115,11 +114,13 @@ internal sealed class SinkWriter : ISinkWriter
     }
 
     /// <inheritdoc />
-    public void WriteVideo(SinkWriterState writer, int stream, GpuTextureState texture, long time, long duration)
+    public void WriteVideo(SinkWriterState writer, int stream, int slot, GpuTextureState texture, long time, long duration)
     {
         ArgumentNullException.ThrowIfNull(writer);
         ArgumentNullException.ThrowIfNull(texture);
-        SampleRelease release = writer.Release ?? throw new InvalidOperationException("This MP4 writer has no GPU video input.");
+        SampleRelease release = (writer.Releases ?? throw new InvalidOperationException("This MP4 writer has no GPU video input."))[slot];
+        VideoSampleSlots slots = writer.Slots!;
+        slots.Written(slot);
         bool tracked = false;
         try
         {
@@ -142,7 +143,7 @@ internal sealed class SinkWriter : ISinkWriter
         {
             if (!tracked)
             {
-                writer.Slots!.Release();
+                _ = slots.Released(slot);
             }
         }
     }
@@ -195,9 +196,12 @@ internal sealed class SinkWriter : ISinkWriter
         writer.Stream?.Dispose();
         writer.Manager?.Dispose();
 
-        // SharpGen's native wrapper holds only a weak managed reference. The task roots the callback until native COM
-        // ownership has actually ended, then disposes this writer's capacity semaphore.
-        _ = writer.Release?.DisposeWhenReleasedAsync();
+        // SharpGen's native wrapper holds only a weak managed reference. Each task roots its slot's callback until native
+        // COM ownership has actually ended, then disposes it.
+        foreach (SampleRelease release in writer.Releases ?? [])
+        {
+            _ = release.DisposeWhenReleasedAsync();
+        }
     }
 
     /// <summary>

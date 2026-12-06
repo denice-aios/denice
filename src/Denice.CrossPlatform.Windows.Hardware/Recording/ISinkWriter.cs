@@ -14,12 +14,12 @@ namespace Denice.CrossPlatform.Windows.Hardware.Recording;
 internal interface ISinkWriter
 {
     /// <summary>
-    /// Creates a hardware-transform MP4 writer for a new file on the compositor's device, with a capacity of
-    /// <paramref name="capacity"/> GPU video samples held by the encoder at once.
+    /// Creates a hardware-transform MP4 writer for a new file on the compositor's device, with <paramref name="capacity"/>
+    /// NV12 slots, each with its own tracked-sample allocator callback.
     /// </summary>
     /// <param name="path">The new MP4 destination; an existing file fails the call.</param>
     /// <param name="device">The compositor's multithread-protected hardware device.</param>
-    /// <param name="capacity">The video samples the encoder may hold at once.</param>
+    /// <param name="capacity">The recorder's NV12 slots.</param>
     /// <returns>The writer, released by <see cref="Release"/>.</returns>
     SinkWriterState Create(string path, GpuDeviceState device, int capacity);
 
@@ -32,13 +32,13 @@ internal interface ISinkWriter
     SinkWriterState CreateForAudio(string path);
 
     /// <summary>
-    /// Gets the capacity of GPU video samples the encoder may hold at once: one slot is reserved for each video sample
-    /// before it is written and returned when the encoder releases it. The writer owns the semaphore and disposes it once
-    /// native ownership of every sample has ended; the holder only waits on and releases it.
+    /// Gets how many video samples Media Foundation still holds on each NV12 slot: <see cref="WriteVideo"/> counts one on its
+    /// slot, and the slot's allocator callback counts it off when the sink writer releases the sample. The writer owns it;
+    /// the holder only reads it.
     /// </summary>
     /// <param name="writer">The writer.</param>
-    /// <returns>The capacity.</returns>
-    SemaphoreSlim SampleSlots(SinkWriterState writer);
+    /// <returns>The slots.</returns>
+    VideoSampleSlots SampleSlots(SinkWriterState writer);
 
     /// <summary>Adds the H.264 video stream (12 Mbit/s, progressive, BT.709) with NV12 input, before writing starts.</summary>
     /// <param name="writer">The writer.</param>
@@ -66,16 +66,16 @@ internal interface ISinkWriter
     EncoderSelection DescribeEncoder(SinkWriterState writer, int stream);
 
     /// <summary>
-    /// Writes one NV12 texture as a video sample, for which the caller has reserved a slot of <see cref="SampleSlots"/>.
-    /// The call returns that slot exactly once: through the sample's allocator when the encoder releases the sample, or at
-    /// once when the sample could not be tracked.
+    /// Writes one NV12 slot's texture as a video sample, tracked by the slot's allocator callback: the sample counts on the
+    /// slot in <see cref="SampleSlots"/> until the encoder releases it, or not at all when it could not be tracked.
     /// </summary>
     /// <param name="writer">The writer.</param>
     /// <param name="stream">The video stream index.</param>
-    /// <param name="texture">The NV12 texture, read by the encoder until it releases the sample.</param>
+    /// <param name="slot">The NV12 slot, 0 to the writer's capacity - 1.</param>
+    /// <param name="texture">The slot's NV12 texture, read by the encoder until it releases the sample.</param>
     /// <param name="time">The sample time in 100 ns units.</param>
     /// <param name="duration">The sample duration in 100 ns units.</param>
-    void WriteVideo(SinkWriterState writer, int stream, GpuTextureState texture, long time, long duration);
+    void WriteVideo(SinkWriterState writer, int stream, int slot, GpuTextureState texture, long time, long duration);
 
     /// <summary>Writes interleaved 16-bit PCM as an audio sample.</summary>
     /// <param name="writer">The writer.</param>
@@ -96,8 +96,8 @@ internal interface ISinkWriter
     void FinalizeFile(SinkWriterState writer);
 
     /// <summary>
-    /// Releases the writer, its byte stream and device manager; its sample capacity is disposed once native ownership of
-    /// every sample has ended.
+    /// Releases the writer, its byte stream and device manager; each slot's allocator callback is disposed once native
+    /// ownership of it has ended.
     /// </summary>
     /// <param name="writer">The writer.</param>
     void Release(SinkWriterState writer);

@@ -87,7 +87,7 @@ public sealed class MacVideoEncoderTests : IDisposable
         MacVideoEncoder encoder = Start();
         encoder.IsReadyForVideo.Should().BeTrue();
 
-        encoder.CaptureAndSubmit(0, 60);
+        CaptureAndSubmit(encoder, window, 0);
 
         _writer.Appended.Should().Equal(0);
         _gpu.SharedWrites.Should().ContainSingle("the frame is copied once").Which.Should().Be(
@@ -95,7 +95,7 @@ public sealed class MacVideoEncoderTests : IDisposable
             "the frame is copied at the size the encoder started with, not the window's");
         _writer.LiveReferences.Should().Be(1, "the encoder keeps the last captured frame until the next capture");
 
-        encoder.CaptureAndSubmit(3, 60);
+        CaptureAndSubmit(encoder, window, 3);
 
         _writer.Appended.Should().Equal([0L, 3L], "slots 1 and 2 get no copy: frame 0 stays on screen until frame 3");
         _writer.Buffers.Should().HaveCount(2);
@@ -103,6 +103,30 @@ public sealed class MacVideoEncoderTests : IDisposable
         _writer.LiveReferences.Should().Be(1);
         encoder.Dispose();
         _writer.LiveReferences.Should().Be(0);
+    }
+
+    [Fact]
+    public void ACaptureIsCopiedWithoutWaitingAndHandedOverOnlyOnceTheWindowSignalsItsFrame()
+    {
+        using TestLayer layer = Begin();
+        using MacGpuWindow window = Window(layer);
+        using MacVideoEncoder encoder = Start();
+        _gpu.HoldGpu = true;
+
+        encoder.Capture(0);
+        window.SignalFrame(0);
+        encoder.Capture(1);
+        window.SignalFrame(1);
+
+        _gpu.SharedWrites.Should().HaveCount(2, "both copies were submitted while the GPU was still busy");
+        encoder.IsCaptured(0).Should().BeFalse("the GPU has not finished frame 0");
+        _gpu.FinishGpu();
+        encoder.IsCaptured(0).Should().BeTrue();
+        encoder.IsCaptured(1).Should().BeTrue();
+        FluentActions.Invoking(() => encoder.Submit(1, 60)).Should().Throw<RecordingException>().WithMessage("The frame handed to the encoder is not its oldest capture.");
+        encoder.Submit(0, 60);
+        encoder.Submit(1, 60);
+        _writer.Appended.Should().Equal(0, 1);
     }
 
     [Fact]
@@ -119,7 +143,7 @@ public sealed class MacVideoEncoderTests : IDisposable
         encoder.IsReadyForVideo.Should().BeTrue();
 
         _writer.Buffers.Should().ContainSingle("the reserved buffer is kept for the next frame");
-        encoder.CaptureAndSubmit(0, 60);
+        CaptureAndSubmit(encoder, window, 0);
         _writer.Buffers.Should().ContainSingle();
         _writer.Appended.Should().Equal(0);
     }
@@ -135,6 +159,26 @@ public sealed class MacVideoEncoderTests : IDisposable
         Action check = encoder.ThrowIfFailed;
 
         check.Should().Throw<RecordingException>().WithMessage("Cannot allocate recording pixel buffer: -6660.");
+    }
+
+    [Fact]
+    public void AFinishedCaptureWaitsForTheInputToTakeItAndAStoppedWriterIsItsFailure()
+    {
+        using TestLayer layer = Begin();
+        using MacGpuWindow window = Window(layer);
+        using MacVideoEncoder encoder = Start();
+        encoder.Capture(0);
+        window.SignalFrame(0);
+        _writer.ReadyForVideo = () => false;
+
+        encoder.IsCaptured(0).Should().BeFalse("AVFoundation ends the process when a frame is appended while its input is not ready");
+        _writer.ReadyForVideo = () => true;
+        encoder.IsCaptured(0).Should().BeTrue();
+        _writer.Writing = false;
+
+        Action ask = () => encoder.IsCaptured(0);
+        ask.Should().Throw<RecordingException>().WithMessage("Recording encoder stopped: " + WriterError);
+        _writer.Appended.Should().BeEmpty();
     }
 
     [Fact]
@@ -162,7 +206,7 @@ public sealed class MacVideoEncoderTests : IDisposable
         using MacVideoEncoder encoder = Start();
         _writer.AppendResult = false;
 
-        Action capture = () => encoder.CaptureAndSubmit(0, 60);
+        Action capture = () => CaptureAndSubmit(encoder, window, 0);
 
         capture.Should().Throw<RecordingException>().WithMessage("Cannot append recording frame: " + WriterError);
         _writer.LiveReferences.Should().Be(0);
@@ -177,7 +221,7 @@ public sealed class MacVideoEncoderTests : IDisposable
         using MacGpuWindow window = Window(layer, present: false);
         using MacVideoEncoder encoder = Start();
 
-        Action capture = () => encoder.CaptureAndSubmit(0, 60);
+        Action capture = () => encoder.Capture(0);
 
         capture.Should().Throw<RecordingException>().WithMessage("No completed window frame is available for recording.").WithInnerException<IOException>();
         _writer.LiveReferences.Should().Be(0);
@@ -231,8 +275,11 @@ public sealed class MacVideoEncoderTests : IDisposable
             },
             _ => { });
 
+        // The frames thread signals each frame after its recording copy, as the core does.
         pipeline.RecordFrame(0);
+        window.SignalFrame(0);
         pipeline.RecordFrame(3);
+        window.SignalFrame(3);
         pipeline.StopIntake();
         pipeline.Finish();
 
@@ -245,6 +292,15 @@ public sealed class MacVideoEncoderTests : IDisposable
         _audio.Writes.Should().OnlyContain(write => write.Silent);
         pipeline.RecordingError.Should().BeNull();
         pipeline.AcceptedFrames.Should().Be(2);
+    }
+
+    /// <summary>Captures a frame, lets the window signal it as the frames thread does, and hands it to the encoder.</summary>
+    private static void CaptureAndSubmit(MacVideoEncoder encoder, MacGpuWindow window, long frameIndex)
+    {
+        encoder.Capture(frameIndex);
+        window.SignalFrame(frameIndex);
+        encoder.IsCaptured(frameIndex).Should().BeTrue();
+        encoder.Submit(frameIndex, 60);
     }
 
     /// <summary>Starts an encoder for the destination at the test's size.</summary>
@@ -279,7 +335,7 @@ public sealed class MacVideoEncoderTests : IDisposable
         {
             using OrbScene scene = OrbScene.Create((width, height) => SKSurface.Create(new SKImageInfo(width, height, SKColorType.Bgra8888, SKAlphaType.Premul)));
             SKSizeI size = window.PixelSize;
-            window.Present(0, new SceneLayout(scene, window.PointSize, SKRect.Create(size.Width, size.Height), size, null, null, null, default, OrbPose.AtRest(OrbLook.Idle)));
+            window.Present(0, new SceneLayout(scene, window.PointSize, SKRect.Create(size.Width, size.Height), size, null, null, null, default, OrbPose.AtRest(OrbLook.Idle)), toScreen: true);
         }
 
         return window;

@@ -1,6 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using SharpGen.Runtime;
+using Vortice;
 using Vortice.Direct3D;
 using Vortice.Direct3D11;
 using Vortice.DXGI;
@@ -35,8 +36,7 @@ internal sealed class GraphicsAdapters : IGraphicsAdapters
                 return false;
             }
 
-            AdapterDescription1 description = found.Description1;
-            adapter = new DisplayAdapter(description.Description, description.VendorId, description.DeviceId, (description.Flags & AdapterFlags.Software) == AdapterFlags.Software);
+            adapter = Describe(found.Description1);
             return true;
         }
         finally
@@ -54,23 +54,25 @@ internal sealed class GraphicsAdapters : IGraphicsAdapters
         try
         {
             Result enumerated = adapters.Factory.EnumAdapters1(index, out adapter);
-            if (!enumerated.Success || adapter is null)
-            {
-                return enumerated.Code;
-            }
+            return enumerated.Success && adapter is not null ? CreateOn(adapter, out device) : enumerated.Code;
+        }
+        finally
+        {
+            adapter?.Dispose();
+        }
+    }
 
-            Result created = D3D11.D3D11CreateDevice(adapter, DriverType.Unknown, DeviceCreationFlags.BgraSupport | DeviceCreationFlags.VideoSupport, [FeatureLevel.Level_11_1, FeatureLevel.Level_11_0], out ID3D11Device? native);
-            if (created.Success && native is not null)
-            {
-                // Vortice caches the immediate context wrapper on the device; the device's release disposes it once.
-                device = new GpuDeviceState(native, native.ImmediateContext);
-            }
-            else
-            {
-                native?.Dispose();
-            }
-
-            return created.Code;
+    /// <inheritdoc />
+    public int CreateDeviceByLuid(GraphicsAdaptersState adapters, long luid, out GpuDeviceState? device)
+    {
+        ArgumentNullException.ThrowIfNull(adapters);
+        device = null;
+        IDXGIAdapter1? adapter = null;
+        try
+        {
+            using var factory = adapters.Factory.QueryInterface<IDXGIFactory4>();
+            Result found = factory.EnumAdapterByLuid(Luid.FromInt64(luid), out adapter);
+            return found.Success && adapter is not null ? CreateOn(adapter, out device) : found.Code;
         }
         finally
         {
@@ -83,5 +85,28 @@ internal sealed class GraphicsAdapters : IGraphicsAdapters
     {
         ArgumentNullException.ThrowIfNull(adapters);
         adapters.Factory.Dispose();
+    }
+
+    /// <summary>Maps an adapter's DXGI description to the adapter as callers see it.</summary>
+    /// <param name="description">The DXGI description.</param>
+    /// <returns>The adapter.</returns>
+    internal static DisplayAdapter Describe(AdapterDescription1 description) =>
+        new(description.Description, description.VendorId, description.DeviceId, (description.Flags & AdapterFlags.Software) == AdapterFlags.Software, description.Luid);
+
+    private static int CreateOn(IDXGIAdapter1 adapter, out GpuDeviceState? device)
+    {
+        device = null;
+        Result created = D3D11.D3D11CreateDevice(adapter, DriverType.Unknown, DeviceCreationFlags.BgraSupport | DeviceCreationFlags.VideoSupport, [FeatureLevel.Level_11_1, FeatureLevel.Level_11_0], out ID3D11Device? native);
+        if (created.Success && native is not null)
+        {
+            // Vortice caches the immediate context wrapper on the device; the device's release disposes it once.
+            device = new GpuDeviceState(native, native.ImmediateContext);
+        }
+        else
+        {
+            native?.Dispose();
+        }
+
+        return created.Code;
     }
 }

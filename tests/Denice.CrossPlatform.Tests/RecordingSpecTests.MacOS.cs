@@ -76,8 +76,12 @@ public sealed class RecordingSpecTests : IDisposable
         RecordingPipeline pipeline = RecordingPipeline.Create();
         using var encoder = new MacVideoEncoder();
         _ = pipeline.Start(Encoder(layer, encoder, Path.Combine(_directory, "long-gap.mp4")), _ => { });
+
+        // The frames thread signals each frame after its recording copy, as the core does.
         pipeline.RecordFrame(0);
+        window.SignalFrame(0);
         pipeline.RecordFrame(600);
+        window.SignalFrame(600);
         Assert.Equal(2, pipeline.AcceptedFrames);
         FinishAndReport(pipeline);
         RecordingAssert.NoError(pipeline.RecordingError);
@@ -138,6 +142,7 @@ public sealed class RecordingSpecTests : IDisposable
             if (frame == 0 || frame > startupSkipFrames)
             {
                 pipeline.RecordFrame(frame);
+                window.SignalFrame(frame);
             }
 
             if (!audioBeforeVideo && frame >= audioStartFrame && frame < audioFrameLimit)
@@ -271,7 +276,7 @@ public sealed class RecordingSpecTests : IDisposable
         _ = layer.Use<IDesktopWindow>(window);
         using OrbScene scene = OrbScene.Create((width, height) => SKSurface.Create(new SKImageInfo(width, height, SKColorType.Bgra8888, SKAlphaType.Premul)));
         SKSizeI size = window.PixelSize;
-        window.Present(0, new SceneLayout(scene, window.PointSize, SKRect.Create(size.Width, size.Height), size, null, null, null, default, OrbPose.AtRest(OrbLook.Idle)));
+        window.Present(0, new SceneLayout(scene, window.PointSize, SKRect.Create(size.Width, size.Height), size, null, null, null, default, OrbPose.AtRest(OrbLook.Idle)), toScreen: true);
         return window;
     }
 

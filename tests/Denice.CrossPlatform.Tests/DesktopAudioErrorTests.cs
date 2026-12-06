@@ -23,7 +23,8 @@ public sealed class DesktopAudioErrorTests
         // A fresh desktop run on the test's layer, registered as the platform desktop as production registers it: the
         // production one is process-wide, so the test does not change it. With no run started, its frame runner is not
         // open, so the run takes each failure on the calling thread.
-        using var frames = new InlineFrameRunner();
+        using var window = new FakeDesktopWindow([]);
+        using var frames = new InlineFrameRunner(window);
         using TestLayer layer = TestLookup.Begin(Unfaked.Fail);
         _ = layer.Shared(_ => new DesktopRun()).Shared<IPlatformDesktop>(l => l.Get<DesktopRun>()).Use<IFrameRunner>(frames);
         IPlatformDesktop desktop = ServiceLookup.Get<IPlatformDesktop>();

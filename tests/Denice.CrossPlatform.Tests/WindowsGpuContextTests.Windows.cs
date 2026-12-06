@@ -13,15 +13,16 @@ namespace Denice.CrossPlatform.Tests;
 /// <summary>
 /// The Windows compositor context's own logic against adapters, ANGLE and Skia with no GPU: refusing software adapters,
 /// the EGL setup order and its error mapping, releasing everything on a failed start, accumulating teardown failures,
-/// reallocating the presentation texture on resize, and swapping a window surface in or rolling it back. Not hardware
+/// reallocating the presentation texture on resize and binding it once per texture, drawing a texture without waiting,
+/// creating the import device on the compositor's adapter, and swapping a window surface in or rolling it back. Not hardware
 /// tests: they run on every Windows leg. Each test fakes the GPU services on its own layer (<see cref="Fake"/>).
 /// </summary>
 public sealed class WindowsGpuContextTests
 {
-    private static readonly DisplayAdapter Warp = new("Microsoft Basic Render Driver (WARP)", 0x1414, 0x0001, true);
-    private static readonly DisplayAdapter BasicRender = new("Microsoft Basic Render Driver", WindowsGpuContext.MicrosoftVendor, WindowsGpuContext.BasicRenderDevice, false);
-    private static readonly DisplayAdapter Broken = new("Broken GPU", 0x8086, 0x1234, false);
-    private static readonly DisplayAdapter Hardware = new("Fake GPU", 0x10DE, 0x2204, false);
+    private static readonly DisplayAdapter Warp = new("Microsoft Basic Render Driver (WARP)", 0x1414, 0x0001, true, 0x1_0000_0001);
+    private static readonly DisplayAdapter BasicRender = new("Microsoft Basic Render Driver", WindowsGpuContext.MicrosoftVendor, WindowsGpuContext.BasicRenderDevice, false, 0x1_0000_0002);
+    private static readonly DisplayAdapter Broken = new("Broken GPU", 0x8086, 0x1234, false, 0x1_0000_0003);
+    private static readonly DisplayAdapter Hardware = new("Fake GPU", 0x10DE, 0x2204, false, 0x1_0000_A001);
     private readonly FakeGraphicsAdapters _adapters = new(Hardware);
     private readonly FakeAngle _angle = new();
     private readonly FakeSkiaGpu _skia = new();
@@ -76,7 +77,7 @@ public sealed class WindowsGpuContextTests
     [InlineData(0x1414u, 0x0001u, false, false)]
     [InlineData(0x10DEu, 0x008Cu, false, false)]
     public void ASoftwareAdapterIsFlaggedByDxgiOrIsTheBasicRenderDriver(uint vendor, uint device, bool flagged, bool expected) =>
-        WindowsGpuContext.IsSoftwareAdapter(new DisplayAdapter("adapter", vendor, device, flagged)).Should().Be(expected);
+        WindowsGpuContext.IsSoftwareAdapter(new DisplayAdapter("adapter", vendor, device, flagged, 0x1_0000_0004)).Should().Be(expected);
 
     [Fact]
     public void CreateBindsAngleToTheDeviceInOrderAndReleasesTheAdapters()
@@ -311,8 +312,9 @@ public sealed class WindowsGpuContextTests
 
         _angle.ImportedTextures.Should().Equal(texture.NativePointer);
         _skia.Textures.Should().Equal(new FakeSkiaGpu.DrawnTexture(7, 32, 16));
-        _skia.FlushesAndWaits.Should().Be(1);
-        _angle.Finishes.Should().Be(1);
+        _skia.Flushes.Should().Be(1, "the draw is submitted while the texture is still bound");
+        _skia.FlushesAndWaits.Should().Be(0, "nothing waits for the GPU");
+        _angle.Finishes.Should().Be(0);
         _angle.DeletedTextures.Should().Equal(7u);
         _angle.DestroyedImages.Should().Equal(_angle.Images.Single());
         context.CleanupFailed.Should().BeFalse();
@@ -330,7 +332,7 @@ public sealed class WindowsGpuContextTests
 
         draw.Should().Throw<InvalidOperationException>().WithMessage("ANGLE could not bind the owned browser texture.");
         _skia.Textures.Should().BeEmpty();
-        _angle.Finishes.Should().Be(1);
+        _angle.Finishes.Should().Be(0);
         _angle.DeletedTextures.Should().Equal(7u);
         _angle.DestroyedImages.Should().ContainSingle();
     }
@@ -362,6 +364,68 @@ public sealed class WindowsGpuContextTests
 
         draw.Should().Throw<InvalidOperationException>().WithMessage("ANGLE could not import the owned browser D3D11 texture; EGL error 0x300C.");
         _angle.Finishes.Should().Be(0);
+    }
+
+    [Fact]
+    public void ThePresentationIsBoundOnceAndBoundAgainOnlyWhenItIsReallocated()
+    {
+        using TestLayer t = Fake();
+        using WindowsGpuContext context = Open();
+        using var screen = SKSurface.Create(new SKImageInfo(80, 60));
+        context.CreatePresentationTarget(64, 48).Dispose();
+
+        context.DrawPresentation(screen.Canvas, screen.Canvas.LocalClipBounds);
+        context.DrawPresentation(screen.Canvas, screen.Canvas.LocalClipBounds);
+
+        _angle.ImportedTextures.Should().Equal(Device.Created[0].NativePointer);
+        _angle.DestroyedImages.Should().BeEmpty();
+        context.CreatePresentationTarget(80, 60).Dispose();
+        _angle.DestroyedImages.Should().Equal(_angle.Images[0]);
+        context.DrawPresentation(screen.Canvas, screen.Canvas.LocalClipBounds);
+        _angle.ImportedTextures.Should().Equal(Device.Created[0].NativePointer, Device.Created[1].NativePointer);
+        _skia.Textures.Should().Equal(new FakeSkiaGpu.DrawnTexture(7, 64, 48), new FakeSkiaGpu.DrawnTexture(7, 64, 48), new FakeSkiaGpu.DrawnTexture(7, 80, 60));
+        _skia.FlushesAndWaits.Should().Be(0);
+        _angle.Finishes.Should().Be(0);
+    }
+
+    [Fact]
+    public void DisposeReleasesThePresentationsBinding()
+    {
+        using TestLayer t = Fake();
+        WindowsGpuContext context = Open();
+        using var screen = SKSurface.Create(new SKImageInfo(64, 48));
+        context.CreatePresentationTarget(64, 48).Dispose();
+        context.DrawPresentation(screen.Canvas, screen.Canvas.LocalClipBounds);
+
+        context.Dispose();
+
+        _angle.DestroyedImages.Should().Equal(_angle.Images.Single());
+        _angle.DeletedTextures.Should().Equal(7u);
+        context.CleanupFailed.Should().BeFalse();
+    }
+
+    [Fact]
+    public void AnImportDeviceIsCreatedOnTheAdapterWithTheDevicesLuid()
+    {
+        using TestLayer t = Fake();
+        using WindowsGpuContext context = Open();
+
+        GpuDeviceState import = WindowsGpuContext.CreateDeviceOnAdapterOf(context.Device);
+
+        import.Should().BeSameAs(_adapters.Created[1].State);
+        _adapters.CreateAttempts.Should().Equal(0u, 0u);
+    }
+
+    [Fact]
+    public void AnImportDeviceWithNoAdapterOfTheLuidIsRefusedWithItsHresult()
+    {
+        using TestLayer t = Fake();
+        using WindowsGpuContext context = Open();
+        Device.Adapter = Hardware with { Luid = 0x2_0000_0001 };
+
+        Action create = () => WindowsGpuContext.CreateDeviceOnAdapterOf(context.Device);
+
+        create.Should().Throw<InvalidOperationException>().WithMessage("No second D3D11 device could be created on the compositor's adapter (luid=0x0000000200000001): HRESULT 0x887A0002.");
     }
 
     [Fact]

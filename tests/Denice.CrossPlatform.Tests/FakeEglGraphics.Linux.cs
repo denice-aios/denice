@@ -20,6 +20,7 @@ namespace Denice.CrossPlatform.Tests;
 internal sealed class FakeEglGraphics : IEglGraphics
 {
     private readonly Queue<uint> _glErrors = new();
+    private int _fencesMade;
     private SKSurface? _windowTarget;
 
     /// <inheritdoc />
@@ -50,7 +51,7 @@ internal sealed class FakeEglGraphics : IEglGraphics
     internal int Error { get; set; } = 0x3009;
 
     /// <summary>Gets or sets the display's EGL_EXTENSIONS string.</summary>
-    internal string Extensions { get; set; } = "EGL_KHR_image_base EGL_EXT_image_dma_buf_import EGL_EXT_image_dma_buf_import_modifiers";
+    internal string Extensions { get; set; } = "EGL_KHR_image_base EGL_EXT_image_dma_buf_import EGL_EXT_image_dma_buf_import_modifiers EGL_KHR_surfaceless_context";
 
     /// <summary>Gets the GLES extension names.</summary>
     internal List<string> GlExtensions { get; } = ["GL_EXT_texture_storage", "GL_OES_EGL_image"];
@@ -63,6 +64,18 @@ internal sealed class FakeEglGraphics : IEglGraphics
 
     /// <summary>Gets or sets the GL renderer.</summary>
     internal string Renderer { get; set; } = "Tesla T4/PCIe/SSE2";
+
+    /// <summary>Gets or sets what CreateImportSkia reports.</summary>
+    internal SkiaCreation ImportSkia { get; set; } = SkiaCreation.Ready;
+
+    /// <summary>Gets or sets what each CopyToTexture wait reports.</summary>
+    internal GlSyncWait CopyWait { get; set; } = GlSyncWait.ConditionSatisfied;
+
+    /// <summary>Gets or sets what the zero-timeout poll of a frame fence reports.</summary>
+    internal GlSyncWait FencePoll { get; set; } = GlSyncWait.AlreadySignaled;
+
+    /// <summary>Gets the GL sync objects made and not yet deleted.</summary>
+    internal HashSet<nint> LiveFences { get; } = [];
 
     /// <summary>Gets or sets what CreateSkia reports.</summary>
     internal SkiaCreation Skia { get; set; } = SkiaCreation.Ready;
@@ -84,6 +97,9 @@ internal sealed class FakeEglGraphics : IEglGraphics
 
     /// <summary>Gets the texture of each <see cref="DeleteOwnedTexture"/> call, in call order.</summary>
     internal List<GpuTexture> Deleted { get; } = [];
+
+    /// <summary>Gets the timeout, in nanoseconds, of the last CopyToTexture.</summary>
+    internal ulong LastCopyTimeout { get; private set; }
 
     /// <summary>Gets the attributes of the last DMA-BUF image request.</summary>
     internal int[]? LastAttributes { get; private set; }
@@ -133,6 +149,58 @@ internal sealed class FakeEglGraphics : IEglGraphics
     }
 
     /// <inheritdoc />
+    public bool ReadSurfaceTypes(out int surfaceTypes)
+    {
+        surfaceTypes = 0x5;
+        return Step(nameof(ReadSurfaceTypes));
+    }
+
+    /// <inheritdoc />
+    public EglImportState CreateImportContext()
+    {
+        bool success = Step(nameof(CreateImportContext));
+        return new EglImportState(success ? 0x700 : 0);
+    }
+
+    /// <inheritdoc />
+    public bool CreateImportPbuffer(EglImportState import)
+    {
+        ArgumentNullException.ThrowIfNull(import);
+        bool success = Step(nameof(CreateImportPbuffer));
+        import.Surface = success ? 0x710 : 0;
+        return success;
+    }
+
+    /// <inheritdoc />
+    public bool MakeImportCurrent(EglImportState import) => Step(nameof(MakeImportCurrent));
+
+    /// <inheritdoc />
+    public SkiaCreation CreateImportSkia(EglImportState import)
+    {
+        Calls.Add(nameof(CreateImportSkia));
+        return ImportSkia;
+    }
+
+    /// <inheritdoc />
+    public void ReleaseImportSkia(EglImportState import) => Calls.Add(nameof(ReleaseImportSkia));
+
+    /// <inheritdoc />
+    public bool DestroyImportPbuffer(EglImportState import)
+    {
+        ArgumentNullException.ThrowIfNull(import);
+        import.Surface = 0;
+        return Step(nameof(DestroyImportPbuffer));
+    }
+
+    /// <inheritdoc />
+    public bool DestroyImportContext(EglImportState import)
+    {
+        ArgumentNullException.ThrowIfNull(import);
+        import.Context = 0;
+        return Step(nameof(DestroyImportContext));
+    }
+
+    /// <inheritdoc />
     public bool CreateContext()
     {
         bool success = Step(nameof(CreateContext));
@@ -179,6 +247,13 @@ internal sealed class FakeEglGraphics : IEglGraphics
     }
 
     /// <inheritdoc />
+    public string ReadVersion()
+    {
+        Calls.Add(nameof(ReadVersion));
+        return "OpenGL ES 3.2 fake";
+    }
+
+    /// <inheritdoc />
     public int GlExtensionCount() => GlExtensions.Count;
 
     /// <inheritdoc />
@@ -193,6 +268,48 @@ internal sealed class FakeEglGraphics : IEglGraphics
 
     /// <inheritdoc />
     public void Finish() => Calls.Add(nameof(Finish));
+
+    /// <inheritdoc />
+    public void Flush() => Calls.Add(nameof(Flush));
+
+    /// <inheritdoc />
+    public nint FenceSync()
+    {
+        Calls.Add(nameof(FenceSync));
+        nint fence = 0x900 + _fencesMade++;
+        _ = LiveFences.Add(fence);
+        return fence;
+    }
+
+    /// <inheritdoc />
+    public GlSyncWait ClientWaitSync(nint sync, bool flushFirst, ulong timeoutNanoseconds)
+    {
+        Calls.Add(nameof(ClientWaitSync));
+        return FencePoll;
+    }
+
+    /// <inheritdoc />
+    public void DeleteSync(nint sync)
+    {
+        Calls.Add(nameof(DeleteSync));
+        _ = LiveFences.Remove(sync);
+    }
+
+    /// <inheritdoc />
+    public uint CreateFramebuffer(uint texture)
+    {
+        Calls.Add(nameof(CreateFramebuffer));
+        return 0x11;
+    }
+
+    /// <inheritdoc />
+    public uint FramebufferStatus() => 0x8CD5;
+
+    /// <inheritdoc />
+    public void Clear(SKColor color) => Calls.Add(nameof(Clear));
+
+    /// <inheritdoc />
+    public void DeleteFramebuffer(uint framebuffer) => Calls.Add(nameof(DeleteFramebuffer));
 
     /// <inheritdoc />
     public SkiaCreation CreateSkia()
@@ -260,6 +377,29 @@ internal sealed class FakeEglGraphics : IEglGraphics
 
         texture.Surface = Raster(texture.Width, texture.Height);
         return true;
+    }
+
+    /// <inheritdoc />
+    public bool WrapImportTexture(EglImportState import, GpuTexture texture)
+    {
+        ArgumentNullException.ThrowIfNull(texture);
+        if (!Step(nameof(WrapImportTexture)))
+        {
+            return false;
+        }
+
+        texture.Surface = Raster(texture.Width, texture.Height);
+        return true;
+    }
+
+    /// <inheritdoc />
+    public GlSyncWait CopyToTexture(EglImportState import, uint source, GpuTexture target, ulong timeoutNanoseconds)
+    {
+        ArgumentNullException.ThrowIfNull(target);
+        Calls.Add(nameof(CopyToTexture));
+        LastCopyTimeout = timeoutNanoseconds;
+        target.Surface?.Canvas.Clear(SKColors.Red);
+        return CopyWait;
     }
 
     /// <inheritdoc />
@@ -349,7 +489,7 @@ internal sealed class FakeEglGraphics : IEglGraphics
     {
         ArgumentNullException.ThrowIfNull(window);
         using OrbScene scene = OrbScene.Create((width, height) => SKSurface.Create(new SKImageInfo(width, height)));
-        window.Present(seconds, new SceneLayout(scene, size, SKRect.Create(size.Width, size.Height), window.PixelSize, CenteredOrbSlot.In(size), null, null, default, OrbPose.AtRest(OrbLook.Idle)));
+        window.Present(seconds, new SceneLayout(scene, size, SKRect.Create(size.Width, size.Height), window.PixelSize, CenteredOrbSlot.In(size), null, null, default, OrbPose.AtRest(OrbLook.Idle)), toScreen: true);
     }
 
     /// <summary>

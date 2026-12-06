@@ -3,6 +3,7 @@
 using Denice.Abstractions.Contracts;
 using Denice.CrossPlatform.Linux.Browser;
 using Denice.CrossPlatform.Linux.Desktop;
+using Denice.CrossPlatform.Linux.Hardware.Desktop;
 using Denice.Desktop.Browser;
 using Denice.TestHelpers;
 using FluentAssertions;
@@ -13,14 +14,15 @@ using Xunit;
 namespace Denice.CrossPlatform.Tests;
 
 /// <summary>
-/// The DMA-BUF importer's own logic against a GPU with no hardware: the extensions it requires, the copy, and the order
-/// that completes the borrowed read on every path (drain, abandon on a failed flush, then release the texture and image).
-/// Not hardware tests.
+/// The import side's own logic against a GPU with no hardware: the extensions it requires, the import context it opens in
+/// the window context's share group (surfaceless, or on a 1x1 pbuffer), its pictures, the copy that waits for its own fence
+/// only and completes the borrowed read on every path, and its teardown. Not hardware tests.
 /// </summary>
 public sealed class LinuxSharedFrameTests
 {
     private const int Width = 64;
     private const int Height = 32;
+    private static readonly TimeSpan CopyTimeout = TimeSpan.FromSeconds(2);
     private readonly FakeEglGraphics _egl = new();
 
     [Theory]
@@ -37,6 +39,7 @@ public sealed class LinuxSharedFrameTests
 
         create.Should().Throw<NotSupportedException>().WithMessage($"*{missing}*");
         _egl.Calls.Should().NotContain("BindImageImport");
+        _egl.Calls.Should().NotContain("CreateImportContext");
     }
 
     [Fact]
@@ -52,48 +55,118 @@ public sealed class LinuxSharedFrameTests
     }
 
     [Fact]
-    public void ACopyDrawsTheImportedImageAndCompletesTheBorrowedReadBeforeReleasingIt()
+    public void TheImportContextTakesTheWindowContextsPlaceOnThisThreadWithNoSurface()
     {
         using TestLayer t = _egl.Begin();
         using LinuxGpuContext graphics = FakeEglGraphics.Open();
-        using LinuxSharedFrame frame = LinuxSharedFrame.Create(graphics);
         _egl.Calls.Clear();
 
-        Copy(frame);
+        using LinuxSharedFrame frame = LinuxSharedFrame.Create(graphics);
 
-        _egl.Calls.Should().Equal(
-            "MakeCurrent",
-            "CreateDmaBufImage",
-            "TextureFromImage",
-            "GlError",
-            "ResetSkia",
-            "WrapTexture",
-            "CreateSurface",
-            "FlushSkiaAndWait",
-            "FlushSkiaAndWait",
-            "Finish",
-            "DeleteTexture",
-            "DestroyImage",
-            "ResetSkia");
-        _egl.LastAttributes.Should().NotBeEmpty();
-        frame.Surface.Canvas.DeviceClipBounds.Size.Should().Be(new SKSizeI(Width, Height));
-        using var pixels = new SKBitmap(Width, Height, SKColorType.Rgba8888, SKAlphaType.Premul);
-        frame.Surface.ReadPixels(pixels.Info, pixels.GetPixels(), pixels.RowBytes, 0, 0).Should().BeTrue();
-        pixels.GetPixel(10, 10).Should().Be(SKColors.Red);
+        frame.IsSurfaceless.Should().BeTrue();
+        _egl.Calls.Should().EndWith(["BindImageImport", "ReleaseCurrent", "CreateImportContext", "MakeImportCurrent", "CreateImportSkia"]);
     }
 
     [Fact]
-    public void TheOwnedSurfaceIsReusedAtTheSameSize()
+    public void WithoutSurfacelessContextsTheImportContextIsCurrentOnAOnePixelPbuffer()
+    {
+        using TestLayer t = _egl.Begin();
+        _egl.Extensions = _egl.Extensions.Replace(" " + LinuxSharedFrame.SurfacelessExtension, string.Empty, StringComparison.Ordinal);
+        using LinuxGpuContext graphics = FakeEglGraphics.Open();
+        _egl.Calls.Clear();
+
+        LinuxSharedFrame frame = LinuxSharedFrame.Create(graphics);
+        frame.IsSurfaceless.Should().BeFalse();
+        _egl.Calls.Should().EndWith(["CreateImportContext", "CreateImportPbuffer", "MakeImportCurrent", "CreateImportSkia"]);
+        _egl.Calls.Clear();
+
+        frame.Dispose();
+
+        _egl.Calls.Should().Equal("ReleaseImportSkia", "ReleaseCurrent", "DestroyImportPbuffer", "DestroyImportContext");
+        frame.CleanupFailed.Should().BeFalse();
+    }
+
+    [Fact]
+    public void AnImportContextEglRefusesFailsTheOpenWithTheEglError()
+    {
+        using TestLayer t = _egl.Begin();
+        using LinuxGpuContext graphics = FakeEglGraphics.Open();
+        _egl.Failing.Add("CreateImportContext");
+        _egl.Calls.Clear();
+
+        Action create = () => LinuxSharedFrame.Create(graphics);
+
+        create.Should().Throw<InvalidOperationException>().WithMessage("EGL could not create the import context in the window context's share group; error 0x3009.");
+        _egl.Calls.Should().NotContain("MakeImportCurrent");
+        _egl.Calls.Should().NotContain("DestroyImportContext");
+    }
+
+    [Fact]
+    public void AnImportSkiaThatCannotBeCreatedReleasesTheImportContext()
+    {
+        using TestLayer t = _egl.Begin();
+        using LinuxGpuContext graphics = FakeEglGraphics.Open();
+        _egl.ImportSkia = SkiaCreation.NoContext;
+        _egl.Calls.Clear();
+
+        Action create = () => LinuxSharedFrame.Create(graphics);
+
+        create.Should().Throw<InvalidOperationException>().WithMessage("Skia could not create the import side's GPU context.");
+        _egl.Calls.Should().EndWith(["CreateImportSkia", "ReleaseImportSkia", "ReleaseCurrent", "DestroyImportContext"]);
+    }
+
+    [Fact]
+    public void ACopyWaitsForItsOwnFenceAndReleasesTheBorrowedImage()
     {
         using TestLayer t = _egl.Begin();
         using LinuxGpuContext graphics = FakeEglGraphics.Open();
         using LinuxSharedFrame frame = LinuxSharedFrame.Create(graphics);
-        Copy(frame);
+        GpuTexture picture = frame.CreatePicture(Width, Height);
         _egl.Calls.Clear();
 
-        Copy(frame);
+        Copy(frame, picture);
 
-        _egl.Calls.Should().NotContain("CreateSurface");
+        _egl.Calls.Should().Equal("CreateDmaBufImage", "TextureFromImage", "GlError", "CopyToTexture", "DeleteTexture", "DestroyImage");
+        _egl.LastCopyTimeout.Should().Be(2_000_000_000UL, "the browser's GPU copy timeout bounds the fence wait");
+        _egl.LastAttributes.Should().NotBeEmpty();
+        using var pixels = new SKBitmap(Width, Height, SKColorType.Rgba8888, SKAlphaType.Premul);
+        picture.Surface!.ReadPixels(pixels.Info, pixels.GetPixels(), pixels.RowBytes, 0, 0).Should().BeTrue();
+        pixels.GetPixel(10, 10).Should().Be(SKColors.Red);
+        _egl.Calls.Should().NotContain("Finish", "only the copy's fence is waited on");
+    }
+
+    [Fact]
+    public void APictureIsAnImportTextureWrappedForTheImportSkiaAndAFailedWrapDeletesIt()
+    {
+        using TestLayer t = _egl.Begin();
+        using LinuxGpuContext graphics = FakeEglGraphics.Open();
+        using LinuxSharedFrame frame = LinuxSharedFrame.Create(graphics);
+        _egl.Calls.Clear();
+
+        GpuTexture picture = frame.CreatePicture(Width, Height);
+
+        _egl.Calls.Should().Equal("CreateTexture", "GlError", "WrapImportTexture");
+        (picture.Width, picture.Height).Should().Be((Width, Height));
+        _egl.Failing.Add("WrapImportTexture");
+        Action failed = () => frame.CreatePicture(Width, Height);
+        failed.Should().Throw<InvalidOperationException>().WithMessage("The import context could not make a 64x32 picture; GL error 0x0000.");
+        _egl.Calls.Should().EndWith("DeleteOwnedTexture");
+    }
+
+    [Fact]
+    public void ACopyWhoseFenceDoesNotPassFinishesTheImportWorkBeforeFailing()
+    {
+        using TestLayer t = _egl.Begin();
+        using LinuxGpuContext graphics = FakeEglGraphics.Open();
+        using LinuxSharedFrame frame = LinuxSharedFrame.Create(graphics);
+        GpuTexture picture = frame.CreatePicture(Width, Height);
+        _egl.CopyWait = GlSyncWait.TimeoutExpired;
+        _egl.Calls.Clear();
+
+        Action copy = () => Copy(frame, picture);
+
+        copy.Should().Throw<BrowserFrameException>().WithMessage("The DMA-BUF copy into the picture did not complete within 2 s (browser.gpuCopyTimeoutSeconds): TimeoutExpired.");
+        _egl.Calls.Should().Equal("CreateDmaBufImage", "TextureFromImage", "GlError", "CopyToTexture", "Finish", "DeleteTexture", "DestroyImage");
     }
 
     [Fact]
@@ -102,10 +175,11 @@ public sealed class LinuxSharedFrameTests
         using TestLayer t = _egl.Begin();
         using LinuxGpuContext graphics = FakeEglGraphics.Open();
         using LinuxSharedFrame frame = LinuxSharedFrame.Create(graphics);
+        GpuTexture picture = frame.CreatePicture(Width, Height);
         _egl.Image = 0;
         _egl.Calls.Clear();
 
-        Action copy = () => Copy(frame);
+        Action copy = () => Copy(frame, picture);
 
         copy.Should().Throw<InvalidOperationException>().WithMessage("EGL rejected the CEF DMA-BUF format, planes or modifier.");
         _egl.Calls.Should().NotContain("TextureFromImage");
@@ -113,74 +187,24 @@ public sealed class LinuxSharedFrameTests
     }
 
     [Fact]
-    public void ATextureGlesCannotSampleIsDeletedWithItsImageAndNothingIsDrained()
+    public void ATextureGlesCannotSampleIsDeletedWithItsImageAndNothingIsCopied()
     {
         using TestLayer t = _egl.Begin();
         using LinuxGpuContext graphics = FakeEglGraphics.Open();
         using LinuxSharedFrame frame = LinuxSharedFrame.Create(graphics);
+        GpuTexture picture = frame.CreatePicture(Width, Height);
         _egl.Calls.Clear();
         _egl.QueueGlErrors(0x0500);
 
-        Action copy = () => Copy(frame);
+        Action copy = () => Copy(frame, picture);
 
         copy.Should().Throw<InvalidOperationException>().WithMessage("GLES cannot sample this DMA-BUF as a two-dimensional texture.");
-        _egl.Calls.Should().Equal("MakeCurrent", "CreateDmaBufImage", "TextureFromImage", "GlError", "DeleteTexture", "DestroyImage", "ResetSkia");
-        Action surface = () => _ = frame.Surface;
-        surface.Should().Throw<InvalidOperationException>().WithMessage("No Linux browser frame has arrived.");
+        _egl.Calls.Should().Equal("CreateDmaBufImage", "TextureFromImage", "GlError", "DeleteTexture", "DestroyImage");
     }
 
-    [Fact]
-    public void AnImageSkiaCannotWrapIsReleasedWithoutDraining()
-    {
-        using TestLayer t = _egl.Begin();
-        using LinuxGpuContext graphics = FakeEglGraphics.Open();
-        using LinuxSharedFrame frame = LinuxSharedFrame.Create(graphics);
-        _egl.Failing.Add("WrapTexture");
-        _egl.Calls.Clear();
-
-        Action copy = () => Copy(frame);
-
-        copy.Should().Throw<InvalidOperationException>().WithMessage("Skia could not wrap the imported DMA-BUF texture.");
-        _egl.Calls.Should().NotContain("Finish");
-        _egl.Calls.Should().EndWith(["DeleteTexture", "DestroyImage", "ResetSkia"]);
-    }
-
-    [Fact]
-    public void AFailedDrainAbandonsSkiaThenFinishesAndReleasesWithoutResettingTheAbandonedContext()
-    {
-        using TestLayer t = _egl.Begin();
-        using LinuxGpuContext graphics = FakeEglGraphics.Open();
-        using LinuxSharedFrame frame = LinuxSharedFrame.Create(graphics);
-        _egl.Calls.Clear();
-
-        // The copy's own flush fails; the drain's flush fails again and abandons the context.
-        _egl.FlushAndWaitFailsAfter = 0;
-
-        Action copy = () => Copy(frame);
-
-        copy.Should().Throw<InvalidOperationException>().WithMessage("fake GPU flush failure");
-        _egl.Calls.Should().EndWith(["FlushSkiaAndWait", "FlushSkiaAndWait", "AbandonSkia", "Finish", "DeleteTexture", "DestroyImage"]);
-        _egl.IsSkiaAbandoned.Should().BeTrue();
-    }
-
-    [Fact]
-    public void AFailedDrainAfterASuccessfulCopyAlsoAbandonsAndReleases()
-    {
-        using TestLayer t = _egl.Begin();
-        using LinuxGpuContext graphics = FakeEglGraphics.Open();
-        using LinuxSharedFrame frame = LinuxSharedFrame.Create(graphics);
-        _egl.Calls.Clear();
-        _egl.FlushAndWaitFailsAfter = 1;
-
-        Action copy = () => Copy(frame);
-
-        copy.Should().Throw<InvalidOperationException>().WithMessage("fake GPU flush failure");
-        _egl.Calls.Should().EndWith(["AbandonSkia", "Finish", "DeleteTexture", "DestroyImage"]);
-    }
-
-    private static void Copy(LinuxSharedFrame frame)
+    private static void Copy(LinuxSharedFrame frame, GpuTexture picture)
     {
         var buffer = new BrowserGpuBuffer([new BrowserGpuPlane(5, Width * 4, 0, Width * 4 * Height)], 0);
-        frame.Copy(in buffer, (int)CefColorType.Rgba8888, Width, Height);
+        frame.Copy(in buffer, (int)CefColorType.Rgba8888, picture, CopyTimeout);
     }
 }

@@ -109,10 +109,10 @@ public sealed class RecordingPipelineTests : IDisposable
         ready = true;
         _pipeline.RecordFrame(3);
 
-        _encoder.Calls.Should().Equal(["capture 0", "capture 3"], "no copy of frame 0 fills slots 1 and 2");
+        _encoder.Calls.Should().Equal(["capture 0", "submit 0", "capture 3"], "no copy of frame 0 fills slots 1 and 2; frame 0 is handed over once its copy finished");
         _encoder.LastFps.Should().Be(60);
         _pipeline.AcceptedFrames.Should().Be(2);
-        _pipeline.DropTrace.Should().ContainSingle("one run of drops is traced once").Which.Should().StartWith("drop at 16.7 ms: video submitted=2, accepted=1, last accepted frame=0 at 0.000 s, dropped=0, video ready=False (busy); audio ");
+        _pipeline.DropTrace.Should().ContainSingle("one run of drops is traced once").Which.Should().StartWith("drop at 16.7 ms: video submitted=2, accepted=1, last accepted frame=0 at 0.000 s, pending copies=0, dropped=0, video ready=False (busy); audio ");
     }
 
     [Fact]
@@ -581,8 +581,66 @@ public sealed class RecordingPipelineTests : IDisposable
         _pipeline.Start(() => _encoder, _titles.Add, framesPerSecond: 50);
 
         _pipeline.RecordFrame(100);
+        _pipeline.RecordFrame(101);
 
+        _encoder.Submitted.Should().Equal([100L], "frame 100 is handed over at the next frame, once its copy finished");
         _encoder.LastFps.Should().Be(50);
+    }
+
+    [Fact]
+    public void ACaptureIsHandedToTheEncoderOnlyOnceItsGpuCopyFinishedAndInOrder()
+    {
+        using TestLayer layer = Begin();
+        Start();
+        var finished = new HashSet<long>();
+        _encoder.CopyFinished = finished.Contains;
+
+        _pipeline.RecordFrame(0);
+        _pipeline.RecordFrame(1);
+        _pipeline.RecordFrame(2);
+        _encoder.Submitted.Should().BeEmpty("no copy has finished");
+        _encoder.Captured.Should().Equal([0L, 1L, 2L], "each copy was submitted without waiting");
+
+        finished.Add(1);
+        _pipeline.RecordFrame(3);
+        _encoder.Submitted.Should().BeEmpty("frame 1 waits behind frame 0, whose copy has not finished");
+
+        finished.Add(0);
+        _pipeline.RecordFrame(4);
+        _encoder.Submitted.Should().Equal([0L, 1L], "the finished copies are handed over oldest first");
+    }
+
+    [Fact]
+    public void FinishingHandsOverEveryPendingCaptureBeforeTheVideoEnds()
+    {
+        using TestLayer layer = Begin();
+        Start();
+        int checks = 0;
+        _encoder.CopyFinished = _ => ++checks > 5;
+        _pipeline.RecordFrame(0);
+        _pipeline.RecordFrame(1);
+
+        _pipeline.Finish();
+
+        _encoder.Submitted.Should().Equal(0L, 1L);
+        _encoder.Calls.IndexOf("end video").Should().BeGreaterThan(_encoder.Calls.IndexOf("submit 1"), "the video ends after its last frame was handed over");
+        _pipeline.RecordingError.Should().BeNull();
+    }
+
+    [Fact]
+    public void FinishingFailsTheRecordingWhenAPendingCopyNeverFinishes()
+    {
+        using TestLayer layer = Begin();
+        Start();
+        _encoder.CopyFinished = _ => false;
+        _pipeline.RecordFrame(0);
+
+        _pipeline.Finish();
+
+        _pipeline.RecordingError.Should().StartWith("The GPU did not finish the recording's copy of frame 0 within 5 s. pending copies at ");
+        _encoder.Submitted.Should().BeEmpty();
+        _encoder.Calls.Should().NotContain("end video");
+        _encoder.Closes.Should().Be(1, "the encoder is still released");
     }
 
     private void Start() => _pipeline.Start(() => _encoder, _titles.Add);

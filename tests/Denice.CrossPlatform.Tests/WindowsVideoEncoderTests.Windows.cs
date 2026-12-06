@@ -18,8 +18,12 @@ namespace Denice.CrossPlatform.Tests;
 
 /// <summary>
 /// The Windows encoder's own parts against a sink writer, device and session with no encoder: the stream order and the
-/// hardware-encoder requirement, the capture as a new NV12 conversion kept until the next capture, sample times in 100 ns units,
-/// the eight-sample capacity as readiness, Media Foundation failures as <see cref="RecordingException"/>, finalization,
+/// hardware-encoder requirement, the capture as an NV12 conversion into a free slot of a pool of eight textures, submitted
+/// without waiting and finished once the window's frame signal passes it, each frame written once at its own slot's time
+/// with no copy for the slots it skips, a slot freed when Media Foundation releases its sample (no frame is kept after it
+/// is written), the pool kept across recordings of one size, sample times in 100 ns units, a free slot and the eight-sample
+/// capacity (pending captures included) as readiness, Media Foundation failures as <see cref="RecordingException"/>,
+/// finalization,
 /// and one recording through the shared pipeline. The recording rules themselves are the pipeline's
 /// (<see cref="RecordingPipelineTests"/>). Not hardware tests: they run on every Windows leg. The encoder records the
 /// registered desktop window's composition: each test opens a real Win32 window (no graphics adapter is needed) whose GPU,
@@ -30,7 +34,7 @@ public sealed class WindowsVideoEncoderTests : IDisposable
 {
     private const string Destination = @"C:\recordings\out.mp4";
     private readonly PacingClock _clock = new();
-    private readonly FakeGraphicsAdapters _gpu = new(new DisplayAdapter("Fake GPU", 0x10DE, 0x2204, false));
+    private readonly FakeGraphicsAdapters _gpu = new(new DisplayAdapter("Fake GPU", 0x10DE, 0x2204, false, 0x1_0000_A001));
     private readonly FakeAngle _angle = new();
     private readonly FakeSkiaGpu _skia = new();
     private readonly FakeMediaSession _session = new();
@@ -51,12 +55,17 @@ public sealed class WindowsVideoEncoderTests : IDisposable
 
     private FakeVideoProcessor Processor => Device.Processor;
 
+    /// <summary>Gets the NV12 textures made on the compositor's device, in the order they were made.</summary>
+    private List<FakeGpuTexture> Nv12Textures => [.. Device.Created.Where(texture => texture.Layout.Format == GpuFormat.Nv12)];
+
+    /// <summary>Gets the NV12 slot of each video sample written, in order.</summary>
+    private IEnumerable<int> WrittenSlots => _writer.Video.Select(sample => sample.Slot);
+
     public void Dispose()
     {
         // Each test's run has closed the encoder and the window already; closing again does nothing.
         _encoder.Dispose();
         _window.Dispose();
-        _writer.Dispose();
         _session.Dispose();
         _clock.Dispose();
     }
@@ -74,7 +83,10 @@ public sealed class WindowsVideoEncoderTests : IDisposable
         _writer.DescribedStream.Should().Be(FakeSinkWriter.VideoStream);
         encoder.Name.Should().Be("fake-hardware-encoder");
         encoder.IsReadyForVideo.Should().BeTrue();
-        _writer.Slots.CurrentCount.Should().Be(WindowsVideoEncoder.Capacity);
+        _writer.Slots.Capacity.Should().Be(WindowsVideoEncoder.Capacity);
+        _writer.Slots.Total.Should().Be(0);
+        Nv12Textures.Should().HaveCount(WindowsVideoEncoder.Capacity, "the pool is made at the recording size when it starts");
+        Nv12Textures.Should().OnlyContain(texture => texture.Layout == new GpuTextureLayout(64, 48, GpuFormat.Nv12, 1, 1, 1));
     }
 
     [Fact]
@@ -129,59 +141,201 @@ public sealed class WindowsVideoEncoderTests : IDisposable
     }
 
     [Fact]
-    public void ACaptureConvertsThePresentationToANewTextureWrittenAtItsOwnSlot()
+    public void ACaptureConvertsThePresentationIntoAPooledTextureWrittenOnceAtItsOwnSlot()
     {
         using Run run = Begin();
         IVideoEncoder encoder = Create();
 
-        encoder.CaptureAndSubmit(0, 60);
-        encoder.CaptureAndSubmit(3, 60);
+        CaptureAndSubmit(encoder, 0);
+        CaptureAndSubmit(encoder, 3);
 
-        FakeGpuTexture first = Processor.Conversions[0].Destination;
-        FakeGpuTexture second = Processor.Conversions[1].Destination;
-        _writer.Video.Select(sample => sample.Texture).Should().Equal(first, second);
+        Processor.Conversions.Should().HaveCount(2, "skipped slots are not copied");
+        _writer.Video.Select(sample => sample.Texture).Should().Equal(Nv12Textures[0], Nv12Textures[0]);
+        WrittenSlots.Should().Equal([0, 0], "frame 0's slot is free once Media Foundation releases it; nothing keeps it");
         _writer.Video.Select(sample => sample.Time).Should().Equal([0L, 500_000L], "slots 1 and 2 get no copy: frame 0 stays on screen until frame 3");
         _writer.Video.Select(sample => sample.Duration).Should().Equal(166_666L, 166_666L);
         _writer.Video.Should().OnlyContain(sample => sample.Stream == FakeSinkWriter.VideoStream);
-        first.IsDisposed.Should().BeTrue("the last image is released once a newer one replaces it");
-        second.IsDisposed.Should().BeFalse();
+        Nv12Textures.Should().HaveCount(WindowsVideoEncoder.Capacity, "no capture makes a texture");
+        Nv12Textures.Should().OnlyContain(texture => !texture.IsDisposed);
         Processor.Conversions.Should().OnlyContain(conversion => ReferenceEquals(conversion.Source, Presentation));
     }
 
     [Fact]
-    public void ReadinessIsAFreeSampleSlotAndAFullEncoderTakesNoFrameAndAllocatesNoTexture()
+    public void ASlotsTextureIsReusedOnceMediaFoundationReleasesItsSample()
+    {
+        using Run run = Begin();
+        IVideoEncoder encoder = Create();
+
+        CaptureAndSubmit(encoder, 0);
+        CaptureAndSubmit(encoder, 1);
+        CaptureAndSubmit(encoder, 2);
+
+        WrittenSlots.Should().Equal(0, 0, 0);
+        Processor.Conversions.Select(conversion => conversion.Destination).Should().Equal(Nv12Textures[0], Nv12Textures[0], Nv12Textures[0]);
+        Nv12Textures.Should().HaveCount(WindowsVideoEncoder.Capacity);
+    }
+
+    [Fact]
+    public void ASlotStaysBusyUntilMediaFoundationReleasesItsSample()
+    {
+        _writer.RetainsSamples = true;
+        using Run run = Begin();
+        IVideoEncoder encoder = Create();
+        CaptureAndSubmit(encoder, 0);
+        CaptureAndSubmit(encoder, 1);
+
+        encoder.Capture(2);
+        _writer.ReleaseRetained(1);
+        encoder.Capture(3);
+
+        Processor.Conversions.Select(conversion => conversion.Destination).Should().Equal(Nv12Textures[0], Nv12Textures[1], Nv12Textures[2], Nv12Textures[0]);
+        _writer.Slots.Held(0).Should().Be(0);
+        _writer.Slots.Held(1).Should().Be(1);
+    }
+
+    [Fact]
+    public void AWrittenFrameKeepsNoSlotSoEightCapturesCanFollowIt()
+    {
+        using Run run = Begin();
+        IVideoEncoder encoder = Create();
+        CaptureAndSubmit(encoder, 0);
+        for (int frame = 1; frame <= WindowsVideoEncoder.Capacity; frame++)
+        {
+            encoder.Capture(frame);
+        }
+
+        Processor.Conversions.Select(conversion => conversion.Destination).Skip(1).Should().Equal(Nv12Textures, "frame 0's slot is not kept once it is written");
+        encoder.IsReadyForVideo.Should().BeFalse("eight captures are pending");
+        Action capture = () => encoder.Capture(WindowsVideoEncoder.Capacity + 1);
+
+        capture.Should().Throw<RecordingException>().WithMessage("The hardware encoder retains all eight GPU video samples.");
+        Processor.Conversions.Should().HaveCount(WindowsVideoEncoder.Capacity + 1);
+        WrittenSlots.Should().Equal(0);
+    }
+
+    [Fact]
+    public void EightSamplesHeldByMediaFoundationMakeTheEncoderBusyUntilOneIsReleased()
     {
         _writer.RetainsSamples = true;
         using Run run = Begin();
         IVideoEncoder encoder = Create();
         for (int frame = 0; frame < WindowsVideoEncoder.Capacity; frame++)
         {
-            encoder.CaptureAndSubmit(frame, 60);
+            CaptureAndSubmit(encoder, frame);
         }
 
         encoder.IsReadyForVideo.Should().BeFalse();
-        Action capture = () => encoder.CaptureAndSubmit(WindowsVideoEncoder.Capacity, 60);
+        Action capture = () => encoder.Capture(WindowsVideoEncoder.Capacity);
 
         capture.Should().Throw<RecordingException>().WithMessage("The hardware encoder retains all eight GPU video samples.");
-        Processor.Conversions.Should().HaveCount(WindowsVideoEncoder.Capacity, "capacity is reserved before a conversion texture is allocated");
+        Processor.Conversions.Should().HaveCount(WindowsVideoEncoder.Capacity, "capacity is checked before a conversion");
+        WrittenSlots.Should().Equal(Enumerable.Range(0, WindowsVideoEncoder.Capacity));
         _writer.ReleaseRetained(1);
         encoder.IsReadyForVideo.Should().BeTrue();
-        encoder.CaptureAndSubmit(WindowsVideoEncoder.Capacity, 60);
+        CaptureAndSubmit(encoder, WindowsVideoEncoder.Capacity);
         _writer.Video.Should().HaveCount(WindowsVideoEncoder.Capacity + 1);
+        _writer.Video[^1].Slot.Should().Be(0, "slot 0's sample was the one Media Foundation released");
     }
 
     [Fact]
-    public void AFailedConversionIsARecordingFailureAndReturnsItsReservedSlot()
+    public void ACaptureIsSubmittedWithoutWaitingAndFinishesWhenTheWindowsFrameSignalPassesIt()
+    {
+        using Run run = Begin();
+        IVideoEncoder encoder = Create();
+
+        encoder.Capture(4);
+
+        Processor.Conversions.Should().ContainSingle();
+        Device.CreatedFences.Should().BeEmpty("the conversion is not waited for");
+        _writer.Video.Should().BeEmpty("a capture reaches the encoder only when it is submitted");
+        encoder.IsCaptured(4).Should().BeFalse();
+        _window.SignalFrame(3);
+        encoder.IsCaptured(4).Should().BeFalse("the window's signal has reached frame 3 only");
+        _window.SignalFrame(4);
+        encoder.IsCaptured(4).Should().BeTrue();
+        encoder.Submit(4, 60);
+        _writer.Video.Single().Texture.Should().BeSameAs(Processor.Conversions[0].Destination);
+    }
+
+    [Fact]
+    public void PendingCapturesHoldTheirSampleSlots()
+    {
+        using Run run = Begin();
+        IVideoEncoder encoder = Create();
+
+        for (int frame = 0; frame < WindowsVideoEncoder.Capacity; frame++)
+        {
+            encoder.Capture(frame);
+        }
+
+        encoder.IsReadyForVideo.Should().BeFalse("eight captures are still pending");
+        Processor.Conversions.Select(conversion => conversion.Destination).Should().Equal(Nv12Textures);
+    }
+
+    [Fact]
+    public void OnlyTheOldestCaptureIsSubmitted()
+    {
+        using Run run = Begin();
+        IVideoEncoder encoder = Create();
+        encoder.Capture(0);
+        encoder.Capture(1);
+        _window.SignalFrame(1);
+
+        Action submit = () => encoder.Submit(1, 60);
+
+        submit.Should().Throw<RecordingException>().WithMessage("The frame handed to the encoder is not its oldest capture.");
+        _writer.Video.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void ClosingForgetsThePendingCapturesAndARestartAtTheSameSizeReusesThePool()
+    {
+        using Run run = Begin();
+        IVideoEncoder encoder = Create();
+        encoder.Capture(0);
+        encoder.Capture(1);
+
+        encoder.Close();
+        Nv12Textures.Should().OnlyContain(texture => !texture.IsDisposed, "the pool stays for the next recording");
+        _ = Create();
+        CaptureAndSubmit(encoder, 0);
+
+        Nv12Textures.Should().HaveCount(WindowsVideoEncoder.Capacity, "a restart at the same size makes no texture");
+        WrittenSlots.Should().Equal(0);
+    }
+
+    [Fact]
+    public void ARestartAtAnotherSizeMakesThePoolAgainAndDisposingReleasesIt()
+    {
+        using Run run = Begin();
+        IVideoEncoder encoder = Create();
+        List<FakeGpuTexture> first = Nv12Textures;
+
+        encoder.Close();
+        encoder.Start(Destination, new SKSizeI(32, 24));
+
+        first.Should().OnlyContain(texture => texture.IsDisposed);
+        List<FakeGpuTexture> second = [.. Nv12Textures.Except(first)];
+        second.Should().HaveCount(WindowsVideoEncoder.Capacity);
+        second.Should().OnlyContain(texture => texture.Layout == new GpuTextureLayout(32, 24, GpuFormat.Nv12, 1, 1, 1) && !texture.IsDisposed);
+        encoder.Dispose();
+        second.Should().OnlyContain(texture => texture.IsDisposed);
+    }
+
+    [Fact]
+    public void AFailedConversionIsARecordingFailureAndLeavesItsSlotFree()
     {
         using Run run = Begin();
         IVideoEncoder encoder = Create();
         Processor.ConvertFailure = new IOException("blt failed");
 
-        Action capture = () => encoder.CaptureAndSubmit(0, 60);
+        Action capture = () => encoder.Capture(0);
 
         capture.Should().Throw<RecordingException>().WithMessage("blt failed").WithInnerException<IOException>();
-        _writer.Slots.CurrentCount.Should().Be(WindowsVideoEncoder.Capacity);
         _writer.Video.Should().BeEmpty();
+        Processor.ConvertFailure = null;
+        CaptureAndSubmit(encoder, 0);
+        WrittenSlots.Should().Equal(0);
     }
 
     [Fact]
@@ -201,7 +355,7 @@ public sealed class WindowsVideoEncoderTests : IDisposable
     {
         using Run run = Begin();
         IVideoEncoder encoder = Create();
-        encoder.CaptureAndSubmit(0, 60);
+        CaptureAndSubmit(encoder, 0);
 
         encoder.EndVideo();
         encoder.Audio.End();
@@ -215,6 +369,7 @@ public sealed class WindowsVideoEncoderTests : IDisposable
         _writer.IsDisposed.Should().BeTrue();
         Processor.IsDisposed.Should().BeTrue();
         _session.IsDisposed.Should().BeTrue();
+        Nv12Textures.Should().OnlyContain(texture => texture.IsDisposed);
         Device.IsDisposed.Should().BeFalse("the compositor's device is borrowed");
     }
 
@@ -238,8 +393,11 @@ public sealed class WindowsVideoEncoderTests : IDisposable
         RecordingPipeline pipeline = RecordingPipeline.Create();
         _ = pipeline.Start(Create, _ => { });
 
+        // The frames thread signals each frame after its recording copy, as the core does.
         pipeline.RecordFrame(0);
+        _window.SignalFrame(0);
         pipeline.RecordFrame(3);
+        _window.SignalFrame(3);
         pipeline.StopIntake();
         pipeline.Finish();
 
@@ -278,6 +436,15 @@ public sealed class WindowsVideoEncoderTests : IDisposable
     [InlineData(1L, 48_000, 208L)]
     public void ATimelinePositionIsItsMediaTimeInWhole100NanosecondUnits(long position, int rate, long expected) =>
         WindowsVideoEncoder.SampleTime(position, rate).Should().Be(expected);
+
+    /// <summary>Captures a frame, signals it on the window as the frames thread does after the copy, and submits it.</summary>
+    private void CaptureAndSubmit(IVideoEncoder encoder, long frame)
+    {
+        encoder.Capture(frame);
+        _window.SignalFrame(frame);
+        encoder.IsCaptured(frame).Should().BeTrue();
+        encoder.Submit(frame, 60);
+    }
 
     /// <summary>Starts the registered encoder on the compositor's 64x48 composition, as the desktop does.</summary>
     /// <returns>The started encoder.</returns>
@@ -328,7 +495,10 @@ public sealed class WindowsVideoEncoderTests : IDisposable
         }
     }
 
-    /// <summary>One test's layer with its window and encoder, closed while the layer still answers their services.</summary>
+    /// <summary>
+    /// One test's layer with its window and encoder, which is disposed (its NV12 pool released) while the layer still
+    /// answers their services.
+    /// </summary>
     /// <param name="layer">The test's layer.</param>
     /// <param name="window">The desktop window.</param>
     /// <param name="encoder">The encoder.</param>
@@ -336,7 +506,7 @@ public sealed class WindowsVideoEncoderTests : IDisposable
     {
         public void Dispose()
         {
-            encoder.Close();
+            encoder.Dispose();
             window.Close();
             layer.Dispose();
         }
@@ -367,6 +537,10 @@ public sealed class WindowsVideoEncoderTests : IDisposable
         public void Copy(GpuDeviceState device, GpuTextureState destination, GpuTextureState source) => real.Copy(device, destination, source);
 
         public GpuFenceState CreateFence(GpuDeviceState device) => real.CreateFence(device);
+
+        public GpuSharedFenceState CreateSharedFence(GpuDeviceState device) => real.CreateSharedFence(device);
+
+        public GpuSharedFenceState OpenSharedFence(GpuDeviceState device, nint handle) => real.OpenSharedFence(device, handle);
 
         public VideoProcessorState CreateVideoProcessor(GpuDeviceState device) => real.CreateVideoProcessor(device);
 

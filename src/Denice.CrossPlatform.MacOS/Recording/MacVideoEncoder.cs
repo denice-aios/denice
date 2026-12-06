@@ -12,7 +12,8 @@ namespace Denice.CrossPlatform.MacOS.Recording;
 /// <summary>
 /// The macOS hardware H.264/AAC MP4 encoder for the shared <see cref="RecordingPipeline"/>: one AVFoundation writer
 /// (<see cref="IVideoWriter"/>) with its AAC input. Its own parts are only what differs on macOS: a frame is captured by
-/// copying the presented GPU frame into a pixel buffer from the writer's pool; readiness is the video input's readiness
+/// copying the drawn GPU frame into a pixel buffer from the writer's pool on the window's draw queue, without waiting, and
+/// the capture has finished once the window's frame signal has passed its frame; readiness is the video input's readiness
 /// and a pool buffer below the pool's allocation threshold (-6689 is backpressure, reserved for the next frame); frame
 /// times are <c>CMTime</c> fractions; and an empty recording is cancelled, which removes its output. The writer, its
 /// pixel buffers and its AAC input are plain state; every call on them goes through the registered hardware services. The
@@ -24,6 +25,7 @@ internal sealed class MacVideoEncoder : IVideoEncoder
     /// <summary>The Core Video status for a pool that would exceed its allocation threshold (real-time backpressure).</summary>
     internal const int AllocationThresholdExceeded = -6689;
 
+    private readonly Queue<(long Frame, PixelBufferState Buffer)> _captures = new();
     private string _destination = string.Empty;
     private SKSizeI _size;
     private VideoWriterState? _writer;
@@ -102,6 +104,11 @@ internal sealed class MacVideoEncoder : IVideoEncoder
         _reserved = null;
         _held?.Dispose();
         _held = null;
+        while (_captures.TryDequeue(out (long Frame, PixelBufferState Buffer) capture))
+        {
+            capture.Buffer.Dispose();
+        }
+
         _audio?.Dispose();
         _audio = null;
         _writer?.Dispose();
@@ -126,7 +133,7 @@ internal sealed class MacVideoEncoder : IVideoEncoder
     }
 
     /// <inheritdoc />
-    public void CaptureAndSubmit(long frameIndex, int fps)
+    public void Capture(long frameIndex)
     {
         if (!Reserve())
         {
@@ -140,7 +147,6 @@ internal sealed class MacVideoEncoder : IVideoEncoder
         {
             MacGpuWindow window = ServiceLookup.Get<IDesktopWindow>() as MacGpuWindow ?? throw new RecordingException("The encoder captures the macOS window.");
             window.CopyRecordingFrame(buffer, _size);
-            Append(buffer, frameIndex, fps);
         }
         catch (IOException exception)
         {
@@ -153,9 +159,48 @@ internal sealed class MacVideoEncoder : IVideoEncoder
             throw new RecordingException(exception.Message, exception);
         }
 
-        // The encoder holds its own reference to every buffer it accepted; this one is kept until the next capture.
+        _captures.Enqueue((frameIndex, buffer));
+    }
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// A finished copy also waits for the writer's input to take it: AVFoundation raises an exception .NET cannot catch when
+    /// a frame is appended while the input is not ready for more media data. A writer that stopped is reported as its
+    /// failure.
+    /// </remarks>
+    public bool IsCaptured(long frameIndex)
+    {
+        if (ServiceLookup.Get<IDesktopWindow>().CompletedFrames <= frameIndex)
+        {
+            return false;
+        }
+
+        ThrowIfFailed();
+        return ServiceLookup.Get<IVideoWriter>().IsReadyForVideo(Writer);
+    }
+
+    /// <inheritdoc />
+    public void Submit(long frameIndex, int fps)
+    {
+        if (!_captures.TryPeek(out (long Frame, PixelBufferState Buffer) capture) || capture.Frame != frameIndex)
+        {
+            throw new RecordingException("The frame handed to the encoder is not its oldest capture.");
+        }
+
+        _ = _captures.Dequeue();
+        try
+        {
+            Append(capture.Buffer, frameIndex, fps);
+        }
+        catch
+        {
+            capture.Buffer.Dispose();
+            throw;
+        }
+
+        // The encoder holds its own reference to every buffer it accepted; this one is kept until the next one is handed over.
         _held?.Dispose();
-        _held = buffer;
+        _held = capture.Buffer;
     }
 
     /// <inheritdoc />

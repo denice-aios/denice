@@ -3,6 +3,7 @@
 using System.Globalization;
 using Denice.Abstractions.Contracts;
 using Denice.Composition;
+using Denice.Desktop.Frames;
 using Denice.Desktop.Recording;
 using Xunit;
 using Xunit.Abstractions;
@@ -29,7 +30,7 @@ internal static class UnevenFrameTimesProof
 
     /// <summary>
     /// Records <see cref="Slots"/> with a started encoder, the registered one, alone: <paramref name="draw"/> changes what
-    /// the encoder captures before each frame, then the frame is captured and submitted at its slot. Ends and finalizes the
+    /// the encoder captures before each frame, then the frame is captured, signalled on the registered window as the frames thread signals it, and submitted at its slot once its copy has finished. Ends and finalizes the
     /// recording and closes the encoder.
     /// </summary>
     /// <param name="encoder">The started encoder.</param>
@@ -56,7 +57,19 @@ internal static class UnevenFrameTimesProof
                     Thread.Yield();
                 }
 
-                encoder.CaptureAndSubmit(slot, FramesPerSecond);
+                // As the frames thread does: the copy is submitted without waiting, the window signals the frame after it,
+                // and the frame is handed to the encoder once the signal says its copy has finished.
+                encoder.Capture(slot);
+                ServiceLookup.Get<IDesktopWindow>().SignalFrame(slot);
+                long copying = clock.GetTimestamp();
+                while (!encoder.IsCaptured(slot))
+                {
+                    Assert.True(clock.GetElapsedTime(copying) < ReadyLimit, "The GPU did not finish the frame's copy within thirty seconds.");
+                    pump();
+                    Thread.Yield();
+                }
+
+                encoder.Submit(slot, FramesPerSecond);
             }
 
             audio.AdvanceSilenceTo(RecordingAudioTimeline.FrameSamplePosition(Slots[^1] + 1, FramesPerSecond));

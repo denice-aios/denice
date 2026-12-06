@@ -130,6 +130,7 @@ internal static partial class NativeOwners
             NativeOwnerEntry.Family(D3D11, Desktop("IGpuDevice"), "ID3D11Device"),
             NativeOwnerEntry.Family(D3D11, Desktop("IGpuTexture"), "ID3D11Texture2D"),
             NativeOwnerEntry.Family(D3D11, Desktop("IGpuFence"), "ID3D11Query"),
+            NativeOwnerEntry.Family(D3D11, Desktop("IGpuSharedFence"), "ID3D11Fence"),
             NativeOwnerEntry.Family(
                 D3D11,
                 Recording("IVideoProcessor"),

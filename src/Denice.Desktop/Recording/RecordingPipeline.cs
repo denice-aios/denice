@@ -9,8 +9,11 @@ namespace Denice.Desktop.Recording;
 /// The one recording pipeline every desktop drives, over its OS's <see cref="IVideoEncoder"/>. It holds every recording
 /// rule once: increasing frame times on the run's <see cref="FrameClock"/>; each new frame goes to the encoder at its own
 /// slot's time, and a missed slot or a frame the busy encoder cannot take (dropped and counted) adds no copy: the previous
-/// frame stays on screen longer (variable frame timing, Tim's decision 3B: "I aggree with all the recomendations");
-/// the audio track's silence, drain and end;
+/// frame stays on screen longer (variable frame timing, Tim's decision 3B: "I aggree with all the recomendations"); each
+/// captured frame's GPU copy is submitted without waiting and the frame waits in an ordered pending list, handed to the
+/// encoder once its copy has finished, and at finish the list drains, waiting with no lock held, failing when a copy has
+/// not finished in five seconds (frame-ownership design, approved by Tim on 2026-12-05); the audio track's silence, drain
+/// and end;
 /// finalization on a worker under one thirty-second timeout, with the encoder released only after the worker returns; an
 /// empty recording is cancelled with one <see cref="NoVideoFrames"/> failure; a failure before the first accepted frame is
 /// a recording-start failure and after it the run's recording error, shown in the window title; and every call stays on
@@ -30,7 +33,13 @@ internal sealed partial class RecordingPipeline
     /// <summary>The longest wait for the encoder's worker to finalize the MP4.</summary>
     internal static readonly TimeSpan FinalizationTimeout = TimeSpan.FromSeconds(30);
 
+    /// <summary>The longest wait at finish for a pending capture's GPU copy.</summary>
+    internal static readonly TimeSpan PendingCopyTimeout = TimeSpan.FromSeconds(5);
+
+    private static readonly TimeSpan PendingPoll = TimeSpan.FromMilliseconds(1);
+
     private readonly List<string> _dropTrace = [];
+    private readonly Queue<long> _pending = new();
     private bool _attached;
     private FrameClock? _frames;
     private RecordingAudioTimeline? _timeline;
@@ -95,6 +104,7 @@ internal sealed partial class RecordingPipeline
         DroppedFrames = 0;
         CaptureMilliseconds = 0;
         _dropTrace.Clear();
+        _pending.Clear();
         _dropping = false;
     }
 
@@ -152,7 +162,9 @@ internal sealed partial class RecordingPipeline
         RequireThread();
         try
         {
-            SubmitFrame(ServiceLookup.Get<IVideoEncoder>(), frameIndex);
+            IVideoEncoder encoder = ServiceLookup.Get<IVideoEncoder>();
+            _ = HandOver(encoder);
+            SubmitFrame(encoder, frameIndex);
         }
         catch (IOException exception)
         {
@@ -246,6 +258,7 @@ internal sealed partial class RecordingPipeline
                 return;
             }
 
+            DrainPending(encoder);
             _audio!.AdvanceSilenceTo(RecordingAudioTimeline.FrameSamplePosition(_lastRequestedFrame + 1, Fps));
             encoder.EndVideo();
             _audio.Finish();
@@ -331,16 +344,61 @@ internal sealed partial class RecordingPipeline
 
         _dropping = false;
 
+        // The copy is submitted to the GPU without waiting; the frame waits in the pending list until it has finished.
         long started = ServiceLookup.Get<TimeProvider>().GetTimestamp();
-        encoder.CaptureAndSubmit(frameIndex, Fps);
+        encoder.Capture(frameIndex);
         CaptureMilliseconds += ServiceLookup.Get<TimeProvider>().GetElapsedTime(started).TotalMilliseconds;
+        _pending.Enqueue(frameIndex);
         _lastFrame = frameIndex;
         AcceptedFrames++;
     }
 
+    /// <summary>
+    /// Hands the encoder every pending capture whose GPU copy has finished, oldest first, so the order is kept; checks
+    /// without waiting.
+    /// </summary>
+    /// <returns><see langword="true"/> when no capture is pending.</returns>
+    private bool HandOver(IVideoEncoder encoder)
+    {
+        while (_pending.TryPeek(out long frameIndex))
+        {
+            if (!encoder.IsCaptured(frameIndex))
+            {
+                return false;
+            }
+
+            long started = ServiceLookup.Get<TimeProvider>().GetTimestamp();
+            encoder.Submit(frameIndex, Fps);
+            CaptureMilliseconds += ServiceLookup.Get<TimeProvider>().GetElapsedTime(started).TotalMilliseconds;
+            _ = _pending.Dequeue();
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// Hands over the captures still pending at finish, polling their copies with no lock held while the audio track keeps
+    /// draining; a copy the GPU has not finished within <see cref="PendingCopyTimeout"/> fails the recording.
+    /// </summary>
+    private void DrainPending(IVideoEncoder encoder)
+    {
+        TimeProvider clock = ServiceLookup.Get<TimeProvider>();
+        long started = clock.GetTimestamp();
+        while (!HandOver(encoder))
+        {
+            if (clock.GetElapsedTime(started) > PendingCopyTimeout)
+            {
+                throw new RecordingException(string.Create(CultureInfo.InvariantCulture, $"The GPU did not finish the recording's copy of frame {_pending.Peek()} within {PendingCopyTimeout.TotalSeconds:0} s. {DescribeState("pending copies", clock.GetElapsedTime(started), encoder)}"));
+            }
+
+            _audio!.Drain();
+            Task.Delay(PendingPoll, clock).GetAwaiter().GetResult();
+        }
+    }
+
     // One read-only snapshot of the recording: figures and readiness only, so it changes no submission or wait.
     private string DescribeState(string label, TimeSpan elapsed, IVideoEncoder encoder) =>
-        string.Create(CultureInfo.InvariantCulture, $"{Snapshot(label, elapsed)}: video submitted={_lastRequestedFrame + 1}, accepted={AcceptedFrames}, last accepted frame={_lastFrame} at {(double)_lastFrame / Fps:F3} s, dropped={DroppedFrames}, video ready={encoder.IsReadyForVideo} ({encoder.Readiness}); {_audio!.DescribeState()}");
+        string.Create(CultureInfo.InvariantCulture, $"{Snapshot(label, elapsed)}: video submitted={_lastRequestedFrame + 1}, accepted={AcceptedFrames}, last accepted frame={_lastFrame} at {(double)_lastFrame / Fps:F3} s, pending copies={_pending.Count}, dropped={DroppedFrames}, video ready={encoder.IsReadyForVideo} ({encoder.Readiness}); {_audio!.DescribeState()}");
 
     private string WithTimeline(string message) =>
         string.Create(CultureInfo.InvariantCulture, $"{message.TrimEnd('.')}. {_timeline!.Describe()}.");
@@ -360,6 +418,7 @@ internal sealed partial class RecordingPipeline
     {
         _attached = false;
         _accepting = false;
+        _pending.Clear();
         _audio?.Clear();
         _audio = null;
         _showTitle = null;

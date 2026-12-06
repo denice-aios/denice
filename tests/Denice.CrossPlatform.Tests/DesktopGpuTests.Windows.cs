@@ -39,40 +39,40 @@ public sealed partial class DesktopGpuTests
         // The cleanup's release polls end at once on a clock that stands still; the native reference count alone decides.
         InstantWaitClock clock = InstantWaitClock.Create();
         using TestLayer t = TestLookup.Begin(Unfaked.Fail).Use<TimeProvider>(clock);
-        using var slots = new SemaphoreSlim(0, 1);
-        using var callback = new SampleRelease(slots);
+        var slots = new VideoSampleSlots(1);
+        slots.Written(0);
+        using var callback = new SampleRelease(slots, 0);
         Assert.Equal(2u, callback.AddRef());
         Task cleanup = callback.DisposeWhenReleasedAsync();
         Assert.False(cleanup.IsCompleted);
         Assert.True(callback.Invoke(null!).Success);
-        Assert.Equal(1, slots.CurrentCount);
+        Assert.Equal(0, slots.Held(0));
         Assert.False(cleanup.IsCompleted);
         Assert.Equal(1u, callback.Release());
         await cleanup.WaitAsync(TimeSpan.FromSeconds(5), clock);
         await cleanup;
-        Assert.Throws<ObjectDisposedException>(() => slots.Wait(0));
+        Assert.False(callback.Invoke(null!).Success);
     }
 
     [Fact]
     [Trait(TestStability.Trait, TestStability.Unstable)]
     [Trait(TestStability.CauseTrait, AllocatorCleanupRandomRefCount)]
     [SuppressMessage("CodeQuality", "S1215", Justification = "This regression must force collection to detect a native callback retained only by a weak GCHandle.")]
-    [SuppressMessage("Reliability", "CA2000", Justification = "Semaphore ownership transfers to the callback cleanup task, which this test awaits.")]
     public async Task AllocatorCleanupRootsCallbackUntilNativeOwnershipEnds()
     {
         // The cleanup's release polls end at once on a clock that stands still; the native reference count alone decides.
         InstantWaitClock clock = InstantWaitClock.Create();
         using TestLayer t = TestLookup.Begin(Unfaked.Fail).Use<TimeProvider>(clock);
-        Task cleanup = BeginDetachedCleanup(out SemaphoreSlim slots, out WeakReference<SampleRelease> reference);
+        Task cleanup = BeginDetachedCleanup(out VideoSampleSlots slots, out WeakReference<SampleRelease> reference);
         GC.Collect();
         GC.WaitForPendingFinalizers();
         GC.Collect();
         Assert.True(reference.TryGetTarget(out SampleRelease? callback));
         Assert.True(callback.Invoke(null!).Success);
+        Assert.Equal(0, slots.Held(0));
         Assert.Equal(1u, callback.Release());
         await cleanup.WaitAsync(TimeSpan.FromSeconds(5), clock);
         await cleanup;
-        Assert.Throws<ObjectDisposedException>(() => slots.Wait(0));
     }
 
     [Fact]
@@ -88,10 +88,13 @@ public sealed partial class DesktopGpuTests
         using (IDesktopWindow window = ServiceLookup.Get<IDesktopWindow>())
         {
             window.Open(256, 256, new CallbackFailures(), TimeSpan.FromSeconds(10));
+            window.BeginDrawing();
             WindowsGpuContext context = ((WindowsDesktopWindow)window).Gpu;
 
-            // The recording runs through the shared pipeline on this test's thread. Each captured frame waits for a free
-            // encoder sample; slots 50 to 58 are missed, so frame 49 stays on screen until frame 59, with no copy.
+            // The recording runs through the shared pipeline on this test's thread, the frames thread: each capture is
+            // submitted without waiting and signalled on the window after it, as the core does, and handed to the encoder
+            // once the signal passes it. Each captured frame waits for a free encoder sample; slots 50 to 58 are missed, so
+            // frame 49 stays on screen until frame 59, with no copy.
             RecordingPipeline pipeline = RecordingPipeline.Create();
             IVideoEncoder encoder = ServiceLookup.Get<IVideoEncoder>();
             _ = pipeline.Start(
@@ -111,12 +114,15 @@ public sealed partial class DesktopGpuTests
 
                 WaitUntilReady(encoder, clock);
                 pipeline.RecordFrame(frame);
+                window.SignalFrame(frame);
             }
 
             WaitUntilReady(encoder, clock);
             pipeline.RecordFrame(59);
+            window.SignalFrame(59);
             pipeline.StopIntake();
             pipeline.Finish();
+            window.EndDrawing();
             RecordingAssert.NoError(pipeline.RecordingError);
             Assert.Equal(51, pipeline.AcceptedFrames);
             Assert.False(string.IsNullOrEmpty(pipeline.EncoderName));
@@ -138,11 +144,13 @@ public sealed partial class DesktopGpuTests
         using (IDesktopWindow window = ServiceLookup.Get<IDesktopWindow>())
         {
             window.Open(256, 256, new CallbackFailures(), TimeSpan.FromSeconds(10));
+            window.BeginDrawing();
             WindowsGpuContext context = ((WindowsDesktopWindow)window).Gpu;
             IVideoEncoder encoder = ServiceLookup.Get<IVideoEncoder>();
             encoder.Start(path, new SKSizeI(256, 256));
 
             UnevenFrameTimesProof.Record(encoder, frame => DrawRecordingPattern(context, bottomRight: frame % 2 == 1), () => window.PumpEvents(SceneFit.FollowsWindow), ServiceLookup.Get<TimeProvider>());
+            window.EndDrawing();
         }
 
         UnevenFrameTimesProof.AssertTimes(path, _output);
@@ -161,17 +169,7 @@ public sealed partial class DesktopGpuTests
         using var window = WindowsWindow.Create(64, 64, new CallbackFailures());
         using var context = WindowsGpuContext.Create();
         context.AttachWindow(window.Handle);
-        using var pattern = new SKBitmap(new SKImageInfo(8, 8, colorType, SKAlphaType.Premul));
-        for (int y = 0; y < 8; y++)
-        {
-            for (int x = 0; x < 8; x++)
-            {
-                SKColor left = y < 4 ? SKColors.Red : SKColors.Blue;
-                SKColor right = y < 4 ? SKColors.Lime : SKColors.Yellow;
-                pattern.SetPixel(x, y, x < 4 ? left : right);
-            }
-        }
-
+        using SKBitmap pattern = CornerPattern(colorType);
         GpuTextureState texture = ServiceLookup.Get<IGpuDevice>().CreateTexture(context.Device, 8, 8, format, GpuTextureUse.ShaderResource | GpuTextureUse.RenderTarget, pattern.GetPixels(), (uint)pattern.RowBytes);
         try
         {
@@ -224,10 +222,11 @@ public sealed partial class DesktopGpuTests
     }
 
     [SuppressMessage("Reliability", "CA2000", Justification = "The cleanup task owns and disposes the callback after the simulated native reference is released.")]
-    private static Task BeginDetachedCleanup(out SemaphoreSlim slots, out WeakReference<SampleRelease> reference)
+    private static Task BeginDetachedCleanup(out VideoSampleSlots slots, out WeakReference<SampleRelease> reference)
     {
-        slots = new SemaphoreSlim(0, 1);
-        var callback = new SampleRelease(slots);
+        slots = new VideoSampleSlots(1);
+        slots.Written(0);
+        var callback = new SampleRelease(slots, 0);
         _ = callback.AddRef();
         reference = new WeakReference<SampleRelease>(callback);
         return callback.DisposeWhenReleasedAsync();
@@ -243,14 +242,45 @@ public sealed partial class DesktopGpuTests
         return path;
     }
 
-    private static void WaitUntilReady(IVideoEncoder encoder, TimeProvider clock)
+    private static void WaitUntilReady(IVideoEncoder encoder, TimeProvider clock) =>
+        PollUntil(() => encoder.IsReadyForVideo, clock, TimeSpan.FromSeconds(30), () => "The hardware encoder did not release a GPU sample within 30 seconds.");
+
+    /// <summary>Yields until a condition holds, and fails once a time limit on the clock passes first.</summary>
+    /// <param name="done">The condition, read once per turn.</param>
+    /// <param name="clock">The clock the limit is measured on.</param>
+    /// <param name="limit">The time limit.</param>
+    /// <param name="failure">The failure message, made only when the limit passes.</param>
+    private static void PollUntil(Func<bool> done, TimeProvider clock, TimeSpan limit, Func<string> failure)
     {
         long started = clock.GetTimestamp();
-        while (!encoder.IsReadyForVideo)
+        while (!done())
         {
-            Assert.True(clock.GetElapsedTime(started) < TimeSpan.FromSeconds(30), "The hardware encoder did not release a GPU sample within 30 seconds.");
+            if (clock.GetElapsedTime(started) >= limit)
+            {
+                Assert.Fail(failure());
+            }
+
             Thread.Yield();
         }
+    }
+
+    /// <summary>Makes the 8x8 pattern whose red, green, blue and yellow quarters show colour and orientation.</summary>
+    /// <param name="colorType">The pixel layout.</param>
+    /// <returns>The caller-owned pattern.</returns>
+    private static SKBitmap CornerPattern(SKColorType colorType)
+    {
+        var pattern = new SKBitmap(new SKImageInfo(8, 8, colorType, SKAlphaType.Premul));
+        for (int y = 0; y < 8; y++)
+        {
+            for (int x = 0; x < 8; x++)
+            {
+                SKColor left = y < 4 ? SKColors.Red : SKColors.Blue;
+                SKColor right = y < 4 ? SKColors.Lime : SKColors.Yellow;
+                pattern.SetPixel(x, y, x < 4 ? left : right);
+            }
+        }
+
+        return pattern;
     }
 
     private static void DrawRecordingPattern(WindowsGpuContext context, bool bottomRight)

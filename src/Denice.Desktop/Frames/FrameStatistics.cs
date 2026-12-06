@@ -10,7 +10,7 @@ namespace Denice.Desktop.Frames;
 /// The desktop run's frame and recording counters, and the one sentence that reports them on every OS; once ready has
 /// reached the boot show, a sentence gives when, and when its jitter starts, on the frame clock. After a run with
 /// frames a second sentence gives each second of the run's frame clock (the browser frames asked for and imported, the frames
-/// rendered, captured and dropped, and the milliseconds of browser audio that reached the recording), and the recording's drop trace follows, one line per run of dropped frames, so a
+/// rendered, captured, dropped and kept off the screen, the main thread's milliseconds importing browser frames and waiting for a free picture, and the milliseconds of browser audio that reached the recording), and the recording's drop trace follows, one line per run of dropped frames, so a
 /// video that froze or a page that painted rarely shows when and where its frames stopped.
 /// </summary>
 internal sealed class FrameStatistics
@@ -22,6 +22,10 @@ internal sealed class FrameStatistics
     private const int Dropped = 4;
     private const int AudioArrived = 5;
     private const int SilenceMarked = 6;
+    private const int ScreenSkipped = 7;
+    private const int ImportMilliseconds = 8;
+    private const int ImportWaitMilliseconds = 9;
+    private const int Counters = 10;
     private readonly Lock _seconds = new();
     private readonly List<long[]> _perSecond = [];
 
@@ -93,17 +97,32 @@ internal sealed class FrameStatistics
     /// <param name="at">The frame clock's elapsed time.</param>
     internal void BrowserFrameAsked(TimeSpan at) => Count(at, Asked, 1);
 
-    /// <summary>Counts one browser frame imported at that time of the run's frame clock.</summary>
+    /// <summary>
+    /// Counts one browser frame imported at that time of the run's frame clock, with how long the main thread spent on it:
+    /// the whole import, the GPU copy's wait included, and the part spent waiting for a free picture.
+    /// </summary>
     /// <param name="at">The frame clock's elapsed time.</param>
-    internal void BrowserFrameImported(TimeSpan at) => Count(at, Imported, 1);
+    /// <param name="imported">The import's time on the main thread.</param>
+    /// <param name="waited">The part of it spent waiting for the GPU to free a picture.</param>
+    internal void BrowserFrameImported(TimeSpan at, TimeSpan imported, TimeSpan waited)
+    {
+        Count(at, Imported, 1);
+        Count(at, ImportMilliseconds, (long)imported.TotalMilliseconds);
+        Count(at, ImportWaitMilliseconds, (long)waited.TotalMilliseconds);
+    }
 
-    /// <summary>Counts one rendered frame at that time of the run's frame clock, with what the recording did with it.</summary>
+    /// <summary>
+    /// Counts one rendered frame at that time of the run's frame clock, with what the recording did with it and whether it
+    /// reached the screen.
+    /// </summary>
     /// <param name="at">The frame clock's elapsed time.</param>
     /// <param name="captured">The captured frames the recording accepted with it (0 or 1).</param>
     /// <param name="dropped">The frames the recording dropped with it.</param>
-    internal void FrameRendered(TimeSpan at, long captured, long dropped)
+    /// <param name="toScreen">Whether it was presented, or the screen was skipped while the GPU was behind.</param>
+    internal void FrameRendered(TimeSpan at, long captured, long dropped, bool toScreen)
     {
         Count(at, Rendered, 1);
+        Count(at, ScreenSkipped, toScreen ? 0 : 1);
         Count(at, Captured, captured);
         Count(at, Dropped, dropped);
     }
@@ -151,8 +170,8 @@ internal sealed class FrameStatistics
         {
             perSecond = _perSecond.Count == 0
                 ? string.Empty
-                : " Each second (browser frames asked/imported; frames rendered/captured/dropped; audio arrived/silence marked): "
-                    + string.Join("; ", _perSecond.Select((counts, second) => string.Create(CultureInfo.InvariantCulture, $"{second}s {counts[Asked]}/{counts[Imported]} {counts[Rendered]}/{counts[Captured]}/{counts[Dropped]} {counts[AudioArrived] * 1000 / MixerCore.SampleRate}ms/{counts[SilenceMarked]}ms")))
+                : " Each second (browser frames asked/imported; frames rendered/captured/dropped/screen skipped; main-thread import ms/waiting for a picture ms; audio arrived/silence marked): "
+                    + string.Join("; ", _perSecond.Select((counts, second) => string.Create(CultureInfo.InvariantCulture, $"{second}s {counts[Asked]}/{counts[Imported]} {counts[Rendered]}/{counts[Captured]}/{counts[Dropped]}/{counts[ScreenSkipped]} {counts[ImportMilliseconds]}ms/{counts[ImportWaitMilliseconds]}ms {counts[AudioArrived] * 1000 / MixerCore.SampleRate}ms/{counts[SilenceMarked]}ms")))
                     + ".";
         }
 
@@ -171,7 +190,7 @@ internal sealed class FrameStatistics
         {
             while (_perSecond.Count <= second)
             {
-                _perSecond.Add(new long[SilenceMarked + 1]);
+                _perSecond.Add(new long[Counters]);
             }
 
             _perSecond[second][counter] += count;

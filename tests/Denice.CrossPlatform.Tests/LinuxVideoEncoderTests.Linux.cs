@@ -13,8 +13,10 @@ using Xunit;
 namespace Denice.CrossPlatform.Tests;
 
 /// <summary>
-/// The Linux encoder's own parts against GStreamer and CUDA with no hardware: the graph it builds, the capture into device
-/// memory kept until the next capture, each frame pushed once at its own slot, frame times in nanoseconds, readiness (queued
+/// The Linux encoder's own parts against GStreamer and CUDA with no hardware: the graph it builds, the capture queued into
+/// device memory on the CUDA stream, handed over only once its CUDA event says the copy is done and kept until the next
+/// frame, each frame pushed once at its own slot with skipped slots getting no copy, the pooled device storage and copy
+/// events, frame times in nanoseconds, readiness (queued
 /// below 3, retained below 6), error latching as <see cref="RecordingException"/>, the end-of-stream wait and state waits,
 /// the start-up cleanup aggregate, and one recording through the shared pipeline. The recording rules themselves are the
 /// pipeline's (<see cref="RecordingPipelineTests"/>). The frames come from the real desktop window on a fake GPU, and the
@@ -84,18 +86,87 @@ public sealed class LinuxVideoEncoderTests
         using EncoderLayer layer = Begin();
         LinuxVideoEncoder encoder = layer.Start();
 
-        encoder.CaptureAndSubmit(120, 60);
+        CaptureAndSubmit(encoder, 120);
 
         _media.Frames.Select(frame => (frame.Timestamp, frame.Duration)).Should().Equal((2_000_000_000UL, FrameDuration));
         _driver.Calls.Count(call => string.Equals(call, "Allocate", StringComparison.Ordinal)).Should().Be(1);
         _driver.Live.Should().ContainSingle();
 
-        encoder.CaptureAndSubmit(123, 60);
+        CaptureAndSubmit(encoder, 123);
         _media.Frames.Select(frame => frame.Timestamp).Should().Equal([2_000_000_000UL, 2_050_000_000UL], "slots 121 and 122 get no copy: frame 120 stays on screen until frame 123");
+        _driver.Calls.Count(call => string.Equals(call, "CopyArrayToDeviceAsync", StringComparison.Ordinal)).Should().Be(2, "a skipped slot is never copied");
         _driver.Live.Should().HaveCount(2, "GStreamer still holds the replaced frame");
+        encoder.Readiness.Should().Contain("CUDA frames held 2/6");
         _media.ReleaseFrames();
 
-        _driver.Live.Should().ContainSingle("the replaced frame is freed by its last native reference; the new one is held");
+        encoder.Readiness.Should().Contain("CUDA frames held 1/6", "the replaced frame is released by its last native reference; the new one is kept until the next frame");
+        CaptureAndSubmit(encoder, 124);
+        _driver.Calls.Count(call => string.Equals(call, "Allocate", StringComparison.Ordinal)).Should().Be(2, "the released frame's storage is reused");
+        _driver.Calls.Should().NotContain("Free", "no storage is freed while recording at one size");
+    }
+
+    [Fact]
+    public void ACaptureQueuesItsCopyWithoutWaitingAndIsHandedOverOnlyOnceItsEventSaysTheCopyIsDone()
+    {
+        using EncoderLayer layer = Begin();
+        LinuxVideoEncoder encoder = layer.Start();
+        _driver.Calls.Clear();
+        _driver.Statuses["QueryEvent"] = LinuxCudaContext.NotReady;
+
+        encoder.Capture(7);
+
+        _driver.Calls.Should().Equal("Push", "RegisterImage", "Map", "MappedArray", "Allocate", "CopyArrayToDeviceAsync", "Unmap", "CreateEvent", "RecordEvent", "Pop");
+        encoder.IsCaptured(7).Should().BeFalse("the copy's event has not passed");
+        _driver.Calls.Should().NotContain("Synchronize", "nothing waits for the GPU on the frames thread");
+        _driver.Statuses.Clear();
+        encoder.IsCaptured(7).Should().BeTrue();
+        encoder.Submit(7, 60);
+        _media.Frames.Should().ContainSingle().Which.Timestamp.Should().Be(116_666_666UL);
+    }
+
+    [Fact]
+    public void TheRecordedTextureIsRegisteredOnceAndTheCopyEventsAreReused()
+    {
+        using EncoderLayer layer = Begin();
+        LinuxVideoEncoder encoder = layer.Start();
+
+        CaptureAndSubmit(encoder, 0);
+        CaptureAndSubmit(encoder, 1);
+        CaptureAndSubmit(encoder, 2);
+
+        _driver.Calls.Count(call => string.Equals(call, "RegisterImage", StringComparison.Ordinal)).Should().Be(1);
+        _driver.Calls.Count(call => string.Equals(call, "CreateEvent", StringComparison.Ordinal)).Should().Be(1, "a finished copy returns its event to the pool");
+        _driver.Calls.Count(call => string.Equals(call, "RecordEvent", StringComparison.Ordinal)).Should().Be(3);
+    }
+
+    [Fact]
+    public void OnlyTheOldestCaptureIsHandedOver()
+    {
+        using EncoderLayer layer = Begin();
+        LinuxVideoEncoder encoder = layer.Start();
+        encoder.Capture(4);
+
+        Action submit = () => encoder.Submit(5, 60);
+        Action ask = () => encoder.IsCaptured(5);
+
+        submit.Should().Throw<RecordingException>().WithMessage("Frame 5 is not the encoder's oldest capture.");
+        ask.Should().Throw<RecordingException>().WithMessage("Frame 5 is not the encoder's oldest capture.");
+        _media.Frames.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void ClosingFreesCapturesThatWereNeverHandedOver()
+    {
+        using EncoderLayer layer = Begin();
+        LinuxVideoEncoder encoder = layer.Start();
+        encoder.Capture(0);
+        encoder.Capture(1);
+        _driver.Live.Should().HaveCount(2);
+
+        encoder.Close();
+
+        _driver.Live.Should().BeEmpty();
+        _driver.ContextsReleased.Should().Be(1);
     }
 
     [Fact]
@@ -106,7 +177,7 @@ public sealed class LinuxVideoEncoderTests
         layer.Window.StartRecording(new SKSizeI(32, 48));
         FakeEglGraphics.Present(layer.Window, 0);
 
-        Action capture = () => encoder.CaptureAndSubmit(0, 60);
+        Action capture = () => CaptureAndSubmit(encoder, 0);
 
         capture.Should().Throw<RecordingException>().WithMessage("The recording frame must match the encoder's dimensions.");
         _media.Frames.Should().BeEmpty();
@@ -125,7 +196,7 @@ public sealed class LinuxVideoEncoderTests
 
         for (long frame = 0; frame < LinuxVideoEncoder.MaximumOutstandingFrames; frame++)
         {
-            encoder.CaptureAndSubmit(frame, 60);
+            CaptureAndSubmit(encoder, frame);
         }
 
         encoder.IsReadyForVideo.Should().BeFalse("six device frames are still retained");
@@ -142,9 +213,11 @@ public sealed class LinuxVideoEncoderTests
         LinuxVideoEncoder encoder = layer.Start();
         _media.FrameBufferFails = true;
 
-        Action capture = () => encoder.CaptureAndSubmit(0, 60);
+        Action capture = () => CaptureAndSubmit(encoder, 0);
 
         capture.Should().Throw<RecordingException>().WithMessage("GStreamer could not allocate a recording buffer.");
+        encoder.Readiness.Should().Contain("CUDA frames held 0/6");
+        encoder.Close();
         _driver.Live.Should().BeEmpty();
     }
 
@@ -155,7 +228,7 @@ public sealed class LinuxVideoEncoderTests
         LinuxVideoEncoder encoder = layer.Start();
         _media.FrameFlow = -2;
 
-        Action capture = () => encoder.CaptureAndSubmit(0, 60);
+        Action capture = () => CaptureAndSubmit(encoder, 0);
 
         Exception first = capture.Should().Throw<RecordingException>().WithMessage("GStreamer could not queue a CUDA frame; flow status -2.").Which.InnerException!;
         _media.Frames.Should().ContainSingle().Which.Frame.Should().Match<LinuxCudaContext.DeviceFrame>(frame => frame.IsNativeOwned);
@@ -196,7 +269,7 @@ public sealed class LinuxVideoEncoderTests
     {
         using EncoderLayer layer = Begin();
         LinuxVideoEncoder encoder = layer.Start();
-        encoder.CaptureAndSubmit(0, 60);
+        CaptureAndSubmit(encoder, 0);
         ((LinuxCudaContext.DeviceFrame)_media.Frames[0].Frame).RecordReleaseFailure(new InvalidOperationException("release failed"));
 
         Action check = encoder.ThrowIfFailed;
@@ -209,7 +282,7 @@ public sealed class LinuxVideoEncoderTests
     {
         using EncoderLayer layer = Begin();
         LinuxVideoEncoder encoder = layer.Start();
-        encoder.CaptureAndSubmit(0, 60);
+        CaptureAndSubmit(encoder, 0);
         _media.ReleaseFrames();
         _media.MessagesOnlyWhenWaiting = true;
         _media.Post(GstRecordingGraph.EndMessage);
@@ -226,8 +299,8 @@ public sealed class LinuxVideoEncoderTests
         GstRecordingGraph.Unbounded.Should().Be(ulong.MaxValue, "the recording pipeline's thirty-second timeout bounds the wait");
         _media.Released.Should().Contain(["bus", "pipeline:denice-video-recording", "hardware-video-encoder"]);
         layer.File!.IsClosed.Should().BeTrue();
-        _driver.Live.Should().BeEmpty();
-        Action capture = () => encoder.CaptureAndSubmit(1, 60);
+        _driver.Live.Should().ContainSingle("the released frame's storage stays pooled until the encoder closes");
+        Action capture = () => CaptureAndSubmit(encoder, 1);
         capture.Should().Throw<RecordingException>().WithMessage("The Linux recording stream has ended.");
     }
 
@@ -236,7 +309,7 @@ public sealed class LinuxVideoEncoderTests
     {
         using EncoderLayer layer = Begin();
         LinuxVideoEncoder encoder = layer.Start();
-        encoder.CaptureAndSubmit(0, 60);
+        CaptureAndSubmit(encoder, 0);
         encoder.EndVideo();
 
         Action finish = () => encoder.FinishWriting();
@@ -249,7 +322,7 @@ public sealed class LinuxVideoEncoderTests
     {
         using EncoderLayer layer = Begin();
         LinuxVideoEncoder encoder = layer.Start();
-        encoder.CaptureAndSubmit(0, 60);
+        CaptureAndSubmit(encoder, 0);
         _media.MessagesOnlyWhenWaiting = true;
         _media.Post(GstRecordingGraph.ErrorMessage, "mp4mux: not negotiated");
         encoder.EndVideo();
@@ -264,7 +337,8 @@ public sealed class LinuxVideoEncoderTests
     {
         using EncoderLayer layer = Begin();
         LinuxVideoEncoder encoder = layer.Start();
-        encoder.CaptureAndSubmit(0, 60);
+        CaptureAndSubmit(encoder, 0);
+        _media.HoldsFramesAfterStop = true;
         _media.MessagesOnlyWhenWaiting = true;
         _media.Post(GstRecordingGraph.EndMessage);
         encoder.EndVideo();
@@ -353,18 +427,26 @@ public sealed class LinuxVideoEncoderTests
         pipeline.RecordFrame(0);
         pipeline.RecordFrame(3);
         pipeline.StopIntake();
-        _media.Frames.Select(frame => frame.Timestamp).Should().Equal([0UL, 50_000_000UL], "frame 0 stays on screen until frame 3");
-        _media.Frames.Select(frame => frame.Frame).Distinct().Should().HaveCount(2);
-        _media.ReleaseFrames();
+        _media.Frames.Select(frame => frame.Timestamp).Should().Equal([0UL], "frame 3's copy is still pending; the next frame or the finish hands it over");
         _media.MessagesOnlyWhenWaiting = true;
         _media.Post(GstRecordingGraph.EndMessage);
         pipeline.Finish();
 
+        _media.Frames.Select(frame => frame.Timestamp).Should().Equal([0UL, 50_000_000UL], "frame 0 stays on screen until frame 3");
+        _media.Frames.Select(frame => frame.Frame).Distinct().Should().HaveCount(2);
         pipeline.RecordingError.Should().BeNull();
         pipeline.AcceptedFrames.Should().Be(2);
         _media.Calls.Should().Contain(["EndStream compositor-input", "EndStream browser-audio-input"]);
         _driver.Live.Should().BeEmpty();
         _driver.ContextsReleased.Should().Be(1, "finishing releases the encoder and its CUDA context");
+    }
+
+    // Captures a frame, which the fake CUDA driver reports copied at once, and hands it to the encoder.
+    private static void CaptureAndSubmit(LinuxVideoEncoder encoder, long frameIndex)
+    {
+        encoder.Capture(frameIndex);
+        encoder.IsCaptured(frameIndex).Should().BeTrue();
+        encoder.Submit(frameIndex, 60);
     }
 
     // The pacing clock, the fake GPU, CUDA and GStreamer, the fake recording file and the real desktop window (64 x 48) on a

@@ -8,9 +8,9 @@ namespace Denice.CrossPlatform.Tests;
 /// <summary>
 /// Renders the run's frames on the main thread's own ticks, one 60 Hz slot check per tick, so a run's tests over a
 /// <see cref="PacingClock"/> keep exact frame counts; the frames thread itself is tested in <see cref="FrameThreadTests"/>.
-/// A test fakes the registered <see cref="IFrameRunner"/> with it.
+/// A test fakes the registered <see cref="IFrameRunner"/> with it, over the fake window, which then refuses every call made under the frames' lock.
 /// </summary>
-internal sealed class InlineFrameRunner : IFrameRunner
+internal sealed class InlineFrameRunner(FakeDesktopWindow window) : IFrameRunner
 {
     private DesktopFrames? _frames;
     private bool _rendering;
@@ -30,6 +30,7 @@ internal sealed class InlineFrameRunner : IFrameRunner
         }
 
         _frames = frames;
+        window.Frames = frames;
         _rendering = false;
     }
 
@@ -37,6 +38,7 @@ internal sealed class InlineFrameRunner : IFrameRunner
     public void Close()
     {
         _rendering = false;
+        _frames?.EndDrawing();
         _frames = null;
     }
 

@@ -7,13 +7,12 @@ using Denice.CrossPlatform.Windows.Hardware.Recording;
 namespace Denice.CrossPlatform.Tests;
 
 /// <summary>
-/// An MP4 sink writer with no encoder: it records the streams, samples and segment ends the recorder asks for, and returns
-/// each video sample's capacity slot at once, or holds it while <see cref="RetainsSamples"/> is set until the test releases
-/// it, as a slow encoder would. It owns its capacity semaphore and disposes it with itself. A test puts
-/// it on its layer as the sink writer service; it serves one writer, whose video samples it reads as the fake GPU's
-/// textures.
+/// An MP4 sink writer with no encoder: it records the streams, samples and segment ends the recorder asks for, and releases
+/// each video sample from its NV12 slot at once, or holds it while <see cref="RetainsSamples"/> is set until the test
+/// releases it, as a slow encoder would. A test puts it on its layer as the sink writer service; it serves one writer, whose
+/// video samples it reads as the fake GPU's textures.
 /// </summary>
-internal sealed class FakeSinkWriter : ISinkWriter, IDisposable
+internal sealed class FakeSinkWriter : ISinkWriter
 {
     /// <summary>The video stream index the fake hands out.</summary>
     internal const int VideoStream = 0;
@@ -22,8 +21,9 @@ internal sealed class FakeSinkWriter : ISinkWriter, IDisposable
     internal const int AudioStream = 1;
 
     private readonly FakeGraphicsAdapters _gpu;
+    private readonly Queue<int> _retained = new();
     private SinkWriterState? _state;
-    private SemaphoreSlim? _slots;
+    private VideoSampleSlots? _slots;
 
     /// <summary>Initializes a new instance of the <see cref="FakeSinkWriter"/> class.</summary>
     /// <param name="gpu">The fake GPU whose textures the video samples are.</param>
@@ -32,8 +32,8 @@ internal sealed class FakeSinkWriter : ISinkWriter, IDisposable
         _gpu = gpu;
     }
 
-    /// <summary>Gets the capacity semaphore of the opened writer.</summary>
-    internal SemaphoreSlim Slots => _slots ?? throw new InvalidOperationException("The fake writer has no video input.");
+    /// <summary>Gets the held samples per NV12 slot of the opened writer.</summary>
+    internal VideoSampleSlots Slots => _slots ?? throw new InvalidOperationException("The fake writer has no video input.");
 
     /// <summary>Gets the state the writer service handed out.</summary>
     internal SinkWriterState State => _state ?? throw new InvalidOperationException("The fake writer was not opened.");
@@ -88,8 +88,8 @@ internal sealed class FakeSinkWriter : ISinkWriter, IDisposable
     {
         Path = path;
         Device = device;
-        _slots?.Dispose();
-        _slots = new SemaphoreSlim(capacity, capacity);
+        _retained.Clear();
+        _slots = new VideoSampleSlots(capacity);
         return _state = new SinkWriterState(null!, null, null, _slots, null);
     }
 
@@ -102,7 +102,7 @@ internal sealed class FakeSinkWriter : ISinkWriter, IDisposable
     }
 
     /// <inheritdoc />
-    public SemaphoreSlim SampleSlots(SinkWriterState writer) => Of(writer).Slots ?? throw new InvalidOperationException("The fake writer has no video input.");
+    public VideoSampleSlots SampleSlots(SinkWriterState writer) => Of(writer).Slots ?? throw new InvalidOperationException("The fake writer has no video input.");
 
     /// <inheritdoc />
     public int AddVideoStream(SinkWriterState writer, uint width, uint height, int framesPerSecond)
@@ -132,12 +132,13 @@ internal sealed class FakeSinkWriter : ISinkWriter, IDisposable
     }
 
     /// <inheritdoc />
-    public void WriteVideo(SinkWriterState writer, int stream, GpuTextureState texture, long time, long duration)
+    public void WriteVideo(SinkWriterState writer, int stream, int slot, GpuTextureState texture, long time, long duration)
     {
-        Video.Add(new VideoSample(stream, _gpu.Of<FakeGpuTexture>(texture), time, duration));
-        if (!RetainsSamples)
+        Video.Add(new VideoSample(stream, slot, _gpu.Of<FakeGpuTexture>(texture), time, duration));
+        if (RetainsSamples)
         {
-            _ = SampleSlots(writer).Release();
+            SampleSlots(writer).Written(slot);
+            _retained.Enqueue(slot);
         }
     }
 
@@ -165,12 +166,15 @@ internal sealed class FakeSinkWriter : ISinkWriter, IDisposable
         IsDisposed = true;
     }
 
-    /// <inheritdoc />
-    public void Dispose() => _slots?.Dispose();
-
-    /// <summary>Releases retained video samples, as the encoder would once it has read them.</summary>
+    /// <summary>Releases the oldest retained video samples from their slots, as the encoder would once it has read them.</summary>
     /// <param name="count">The samples released.</param>
-    internal void ReleaseRetained(int count) => _ = Slots.Release(count);
+    internal void ReleaseRetained(int count)
+    {
+        for (int released = 0; released < count; released++)
+        {
+            _ = Slots.Released(_retained.Dequeue());
+        }
+    }
 
     private SinkWriterState Of(SinkWriterState writer) =>
         ReferenceEquals(writer, _state) ? writer : throw new InvalidOperationException("The fake writer did not hand out this writer.");
@@ -190,11 +194,12 @@ internal sealed class FakeSinkWriter : ISinkWriter, IDisposable
 
     /// <summary>One video sample.</summary>
     /// <param name="Stream">The stream index.</param>
+    /// <param name="Slot">The NV12 slot.</param>
     /// <param name="Texture">The NV12 texture.</param>
     /// <param name="Time">The sample time in 100 ns units.</param>
     /// <param name="Duration">The sample duration in 100 ns units.</param>
     [StructLayout(LayoutKind.Auto)]
-    internal readonly record struct VideoSample(int Stream, FakeGpuTexture Texture, long Time, long Duration);
+    internal readonly record struct VideoSample(int Stream, int Slot, FakeGpuTexture Texture, long Time, long Duration);
 
     /// <summary>One audio sample.</summary>
     /// <param name="Stream">The stream index.</param>

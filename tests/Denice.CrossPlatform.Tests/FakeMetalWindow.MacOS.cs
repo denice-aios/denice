@@ -17,6 +17,8 @@ namespace Denice.CrossPlatform.Tests;
 internal sealed class FakeMetalWindow : IMetalWindow, IDisposable
 {
     private readonly Dictionary<nint, FakeCocoaEvent> _events = [];
+    private readonly Dictionary<MetalPicture, SKSurface> _pictures = [];
+    private readonly Dictionary<MetalSignalState, ulong> _signals = [];
 
     internal bool Visible { get; set; } = true;
 
@@ -46,7 +48,24 @@ internal sealed class FakeMetalWindow : IMetalWindow, IDisposable
 
     internal int GpuWaits { get; private set; }
 
+    internal int ImportsOpened { get; private set; }
+
+    internal int ImportsClosed { get; private set; }
+
+    internal List<SKSizeI> CreatedPictures { get; } = [];
+
+    internal int PicturesReleased { get; private set; }
+
+    internal int PictureDraws { get; private set; }
+
+    internal int PictureWraps { get; private set; }
+
+    internal List<ulong> SignalsSent { get; } = [];
+
     internal int Closes { get; private set; }
+
+    /// <summary>Gets or sets a value indicating whether the fake GPU holds back its signals, as if still working.</summary>
+    internal bool HoldGpu { get; set; }
 
     public MetalWindowState Open(string title, int width, int height) =>
 
@@ -70,16 +89,12 @@ internal sealed class FakeMetalWindow : IMetalWindow, IDisposable
     }
 
     /// <inheritdoc />
-    public void DrawFromSharedSurface(MetalWindowState window, nint surface, SKColorType colorType, int width, int height, Action<SKImage> draw)
+    public void CopyToPicture(MetalWindowState window, MetalImportState import, nint surface, SKColorType colorType, MetalPicture picture)
     {
-        SharedReads.Add(new SharedRead(surface, colorType, width, height));
-        using SKSurface source = SKSurface.Create(new SKImageInfo(width, height, colorType, SKAlphaType.Premul));
-        source.Canvas.Clear(surface == FakeSurfaces.Popup ? PopupColor : PageColor);
-        using SKImage image = source.Snapshot();
-        draw(image);
+        SharedReads.Add(new SharedRead(surface, colorType, picture.Width, picture.Height));
+        _pictures[picture].Canvas.Clear(surface == FakeSurfaces.Popup ? PopupColor : PageColor);
     }
 
-    /// <inheritdoc />
     public void DrawToSharedSurface(MetalWindowState window, nint surface, int width, int height, Action<SKCanvas> draw)
     {
         SharedWrites.Add(new SharedWrite(surface, width, height));
@@ -106,6 +121,83 @@ internal sealed class FakeMetalWindow : IMetalWindow, IDisposable
     }
 
     /// <inheritdoc />
+    public MetalImportState OpenImport(MetalWindowState window)
+    {
+        ImportsOpened++;
+
+        // No queue or Skia context: pictures are CPU raster surfaces this fake keeps.
+        return new MetalImportState(Empty(), null!);
+    }
+
+    /// <inheritdoc />
+    public void CloseImport(MetalImportState import)
+    {
+        if (!import.IsClosed)
+        {
+            ImportsClosed++;
+            import.IsClosed = true;
+        }
+    }
+
+    /// <inheritdoc />
+    public MetalPicture CreatePicture(MetalWindowState window, int width, int height)
+    {
+        CreatedPictures.Add(new SKSizeI(width, height));
+        var picture = new MetalPicture(Empty(), 0, width, height);
+        _pictures[picture] = SKSurface.Create(new SKImageInfo(width, height, SKColorType.Bgra8888, SKAlphaType.Premul));
+        return picture;
+    }
+
+    /// <inheritdoc />
+    public void ReleasePicture(MetalPicture picture)
+    {
+        PicturesReleased++;
+        if (_pictures.Remove(picture, out SKSurface? surface))
+        {
+            surface.Dispose();
+        }
+    }
+
+    /// <inheritdoc />
+    public void DrawToPicture(MetalImportState import, MetalPicture picture, Action<SKCanvas> draw)
+    {
+        PictureDraws++;
+        draw(_pictures[picture].Canvas);
+    }
+
+    /// <inheritdoc />
+    public SKImage WrapPicture(MetalWindowState window, MetalPicture picture)
+    {
+        PictureWraps++;
+        return _pictures[picture].Snapshot();
+    }
+
+    /// <inheritdoc />
+    public MetalSignalState CreateSignal(MetalWindowState window)
+    {
+        var signal = new MetalSignalState(Empty());
+        _signals[signal] = 0;
+        return signal;
+    }
+
+    /// <inheritdoc />
+    public void ReleaseSignal(MetalSignalState signal) => _signals.Remove(signal);
+
+    /// <inheritdoc />
+    public void Signal(MetalWindowState window, MetalSignalState signal, ulong value)
+    {
+        // The fake GPU finishes its work at once unless the test holds it back.
+        SignalsSent.Add(value);
+        if (!HoldGpu)
+        {
+            _signals[signal] = value;
+        }
+    }
+
+    /// <inheritdoc />
+    public ulong SignaledValue(MetalSignalState signal) => _signals[signal];
+
+    /// <inheritdoc />
     public void WaitForGpu(MetalWindowState window) => GpuWaits++;
 
     /// <inheritdoc />
@@ -129,6 +221,12 @@ internal sealed class FakeMetalWindow : IMetalWindow, IDisposable
 
     public void Dispose()
     {
+        foreach (SKSurface picture in _pictures.Values)
+        {
+            picture.Dispose();
+        }
+
+        _pictures.Clear();
         LastPresented?.Dispose();
         LastSharedWrite?.Dispose();
     }
@@ -155,6 +253,16 @@ internal sealed class FakeMetalWindow : IMetalWindow, IDisposable
     /// <summary>Registers a fake Cocoa event.</summary>
     /// <param name="evt">The event's identity.</param>
     /// <param name="value">The event.</param>
+    /// <summary>Lets the held-back GPU finish everything signalled so far.</summary>
+    internal void FinishGpu()
+    {
+        HoldGpu = false;
+        foreach (MetalSignalState signal in _signals.Keys.ToList())
+        {
+            _signals[signal] = SignalsSent[^1];
+        }
+    }
+
     internal void AddEvent(nint evt, FakeCocoaEvent value) => _events[evt] = value;
 
     private static RetainedObject Empty() => RetainedObject.Own(0, RetainedObject.Release.ObjectiveC);

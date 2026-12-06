@@ -10,6 +10,7 @@ using Denice.Desktop.Frames;
 using Denice.Desktop.Recording;
 using Denice.Engine;
 using Denice.TestHelpers;
+using SkiaSharp;
 
 namespace Denice.CrossPlatform.Tests;
 
@@ -27,7 +28,7 @@ internal sealed class FakeDesktopHost : IDisposable
     private readonly TestLayer _layer;
     private readonly TimeProvider _clock;
     private readonly List<Heard> _heard = [];
-    private readonly InlineFrameRunner _frames = new();
+    private readonly InlineFrameRunner _frames;
     private readonly LoggedOutput _output;
 
     private FakeDesktopHost(TimeProvider clock)
@@ -36,6 +37,7 @@ internal sealed class FakeDesktopHost : IDisposable
         Script.Events = Events;
         Encoder.Events = Events;
         Window = new FakeDesktopWindow(Events);
+        _frames = new InlineFrameRunner(Window);
         _output = new LoggedOutput(this);
 
         // The desktop run under test, fresh for this test, is the run, the frame sink and the audio sink the lookup gives.
@@ -59,6 +61,9 @@ internal sealed class FakeDesktopHost : IDisposable
             .Use(FrameSink)
             .Use(AudioSink);
     }
+
+    /// <summary>Gets how long an import waits for a free picture in frames the tests make: long, so only a stuck GPU reaches it.</summary>
+    internal static TimeSpan PictureTimeout { get; } = TimeSpan.FromSeconds(5);
 
     /// <summary>Gets the desktop run under test, fresh for this test.</summary>
     internal IPlatformDesktop Desktop { get; }
@@ -122,6 +127,21 @@ internal sealed class FakeDesktopHost : IDisposable
         var host = new FakeDesktopHost(clock);
         host.Script.ClosesAfterPumps = 1;
         return host;
+    }
+
+    /// <summary>
+    /// Creates frames over the fake window, which then refuses and records every call made under the frames' lock.
+    /// </summary>
+    /// <param name="recording">The recording pipeline.</param>
+    /// <param name="statistics">The counters.</param>
+    /// <param name="show">The boot show.</param>
+    /// <param name="composition">The fixed composition size, or <see langword="null"/> to follow the window.</param>
+    /// <returns>The frames.</returns>
+    internal DesktopFrames CreateFrames(RecordingPipeline recording, FrameStatistics statistics, BootShow show, SKSizeI? composition = null)
+    {
+        DesktopFrames frames = DesktopFrames.Create(Window, recording, statistics, show, composition, PictureTimeout);
+        Window.Frames = frames;
+        return frames;
     }
 
     /// <summary>Whether the mixed samples hold the whole sound from a frame at or after the end of the last one found.</summary>

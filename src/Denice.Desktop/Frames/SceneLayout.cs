@@ -19,12 +19,12 @@ namespace Denice.Desktop.Frames;
 /// <param name="SceneDestination">The scene's rectangle in the composition's pixels: the whole composition.</param>
 /// <param name="WindowSize">The window's drawable size in pixels, which the composition is fitted into.</param>
 /// <param name="OrbSlot">The orb's slot in the scene, or <see langword="null"/> when the scene has no room for one.</param>
-/// <param name="PageSource">The visible rectangle of the last imported page frame, or <see langword="null"/> before the first.</param>
-/// <param name="PopupSource">The visible rectangle of the last popup frame while the popup is shown, otherwise <see langword="null"/>.</param>
+/// <param name="PageSource">The page picture on screen and its visible rectangle, or <see langword="null"/> before the first.</param>
+/// <param name="PopupSource">The popup picture on screen and its visible rectangle while the popup is shown, otherwise <see langword="null"/>.</param>
 /// <param name="PopupDestination">The popup's rectangle in scene coordinates.</param>
 /// <param name="Pose">What the orb plays in this frame: its look and its stored motion.</param>
 [StructLayout(LayoutKind.Auto)]
-internal readonly record struct SceneLayout(OrbScene Scene, SKSizeI SceneSize, SKRect SceneDestination, SKSizeI WindowSize, SKRect? OrbSlot, SKRect? PageSource, SKRect? PopupSource, SKRect PopupDestination, OrbPose Pose)
+internal readonly record struct SceneLayout(OrbScene Scene, SKSizeI SceneSize, SKRect SceneDestination, SKSizeI WindowSize, SKRect? OrbSlot, PictureSource? PageSource, PictureSource? PopupSource, SKRect PopupDestination, OrbPose Pose)
 {
     /// <summary>Gets how the orb looks in this frame.</summary>
     internal OrbLook Look => Pose.Look;

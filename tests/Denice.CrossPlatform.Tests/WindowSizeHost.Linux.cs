@@ -45,7 +45,13 @@ internal sealed class WindowSizeHost(IVideoEncoder encoder) : IVideoEncoder
     public void ThrowIfFailed() => encoder.ThrowIfFailed();
 
     /// <inheritdoc />
-    public void CaptureAndSubmit(long frameIndex, int fps) => encoder.CaptureAndSubmit(frameIndex, fps);
+    public void Capture(long frameIndex) => encoder.Capture(frameIndex);
+
+    /// <inheritdoc />
+    public bool IsCaptured(long frameIndex) => encoder.IsCaptured(frameIndex);
+
+    /// <inheritdoc />
+    public void Submit(long frameIndex, int fps) => encoder.Submit(frameIndex, fps);
 
     /// <inheritdoc />
     public void EndVideo() => encoder.EndVideo();
