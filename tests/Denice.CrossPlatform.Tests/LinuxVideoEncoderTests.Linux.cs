@@ -14,7 +14,7 @@ namespace Denice.CrossPlatform.Tests;
 
 /// <summary>
 /// The Linux encoder's own parts against GStreamer and CUDA with no hardware: the graph it builds, the capture into device
-/// memory that stays the held frame and is pushed again for held slots, frame times in nanoseconds, readiness (queued
+/// memory kept until the next capture, each frame pushed once at its own slot, frame times in nanoseconds, readiness (queued
 /// below 3, retained below 6), error latching as <see cref="RecordingException"/>, the end-of-stream wait and state waits,
 /// the start-up cleanup aggregate, and one recording through the shared pipeline. The recording rules themselves are the
 /// pipeline's (<see cref="RecordingPipelineTests"/>). The frames come from the real desktop window on a fake GPU, and the
@@ -79,21 +79,19 @@ public sealed class LinuxVideoEncoderTests
     }
 
     [Fact]
-    public void ACapturedFrameIsCopiedOnceAndPushedAgainForEachHeldSlotAtItsOwnTime()
+    public void ACapturedFrameIsCopiedOnceAndPushedOnceAtItsOwnSlot()
     {
         using EncoderLayer layer = Begin();
         LinuxVideoEncoder encoder = layer.Start();
 
         encoder.CaptureAndSubmit(120, 60);
-        encoder.SubmitHeld(121, 60);
-        encoder.SubmitHeld(122, 60);
 
-        _media.Frames.Select(frame => (frame.Timestamp, frame.Duration)).Should().Equal((2_000_000_000UL, FrameDuration), (2_016_666_666UL, 16_666_667UL), (2_033_333_333UL, 16_666_667UL));
-        _media.Frames.Select(frame => frame.Frame).Distinct().Should().ContainSingle("held slots reuse the retained device frame");
+        _media.Frames.Select(frame => (frame.Timestamp, frame.Duration)).Should().Equal((2_000_000_000UL, FrameDuration));
         _driver.Calls.Count(call => string.Equals(call, "Allocate", StringComparison.Ordinal)).Should().Be(1);
         _driver.Live.Should().ContainSingle();
 
         encoder.CaptureAndSubmit(123, 60);
+        _media.Frames.Select(frame => frame.Timestamp).Should().Equal([2_000_000_000UL, 2_050_000_000UL], "slots 121 and 122 get no copy: frame 120 stays on screen until frame 123");
         _driver.Live.Should().HaveCount(2, "GStreamer still holds the replaced frame");
         _media.ReleaseFrames();
 
@@ -207,7 +205,7 @@ public sealed class LinuxVideoEncoderTests
     }
 
     [Fact]
-    public void FinishingEndsTheVideoOnceWaitsForTheMuxerWithoutANativeBoundStopsTheGraphAndFreesTheHeldFrame()
+    public void FinishingEndsTheVideoOnceWaitsForTheMuxerWithoutANativeBoundStopsTheGraphAndFreesTheLastFrame()
     {
         using EncoderLayer layer = Begin();
         LinuxVideoEncoder encoder = layer.Start();
@@ -346,7 +344,7 @@ public sealed class LinuxVideoEncoderTests
     }
 
     [Fact]
-    public void OneRecordingThroughThePipelineFillsTheGapWithTheRetainedFrameAndFinalizes()
+    public void OneRecordingThroughThePipelinePushesEachFrameAtItsSlotAndFinalizes()
     {
         using EncoderLayer layer = Begin();
         RecordingPipeline pipeline = RecordingPipeline.Create();
@@ -355,7 +353,7 @@ public sealed class LinuxVideoEncoderTests
         pipeline.RecordFrame(0);
         pipeline.RecordFrame(3);
         pipeline.StopIntake();
-        _media.Frames.Select(frame => frame.Timestamp).Should().Equal(0UL, 16_666_666UL, 33_333_333UL, 50_000_000UL);
+        _media.Frames.Select(frame => frame.Timestamp).Should().Equal([0UL, 50_000_000UL], "frame 0 stays on screen until frame 3");
         _media.Frames.Select(frame => frame.Frame).Distinct().Should().HaveCount(2);
         _media.ReleaseFrames();
         _media.MessagesOnlyWhenWaiting = true;
@@ -363,7 +361,7 @@ public sealed class LinuxVideoEncoderTests
         pipeline.Finish();
 
         pipeline.RecordingError.Should().BeNull();
-        pipeline.EncodedFrames.Should().Be(4);
+        pipeline.AcceptedFrames.Should().Be(2);
         _media.Calls.Should().Contain(["EndStream compositor-input", "EndStream browser-audio-input"]);
         _driver.Live.Should().BeEmpty();
         _driver.ContextsReleased.Should().Be(1, "finishing releases the encoder and its CUDA context");

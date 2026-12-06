@@ -5,7 +5,7 @@ namespace Denice.CrossPlatform.MacOS.Hardware.Recording;
 /// <summary>
 /// The macOS hardware H.264 encoder: AVFoundation MP4 writers (<see cref="VideoWriterState"/>), each with its real-time
 /// video input, the pixel-buffer adaptor and its pool, and the AAC input the recording's audio track feeds. Each member is
-/// one native step; the recorder that keeps the writer owns every decision (frame order, backpressure, held frames,
+/// one native step; the recorder that keeps the writer owns every decision (frame order, backpressure,
 /// timeouts, error wording), so that logic runs against a fake on any machine.
 /// </summary>
 internal interface IVideoWriter
@@ -42,7 +42,12 @@ internal interface IVideoWriter
     /// <exception cref="IOException">The writer cannot accept the input.</exception>
     AudioInputState AddAudioInput(VideoWriterState writer, int sampleRate, int channels, int bitRate);
 
-    /// <summary>Starts writing with one-second movie fragments and opens the session at time zero.</summary>
+    /// <summary>
+    /// Starts writing and opens the session at time zero. The MP4 is not fragmented (Tim's choice, option A: "GO"): with
+    /// one-second movie fragments AVAssetWriter failed with AVFoundationErrorDomain -11800 / OSStatus -16341 after any pause
+    /// longer than a quarter second between frames (probe runs 47581814797 and 47584034747), and without them pauses of up
+    /// to ten seconds finalize. The index is written when the recording finalizes, as on Windows and Linux.
+    /// </summary>
     /// <param name="writer">The writer.</param>
     /// <param name="fps">The video timescale.</param>
     /// <returns>Whether writing started.</returns>
