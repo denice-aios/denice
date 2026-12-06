@@ -8,6 +8,7 @@
 // A Windows GUI program: CEF's processes open no console window. Other targets ignore the attribute.
 #![windows_subsystem = "windows"]
 
+mod report;
 mod subprocess;
 
 use std::ffi::OsString;
@@ -20,21 +21,14 @@ fn main() {
 fn run(args: &[OsString]) -> i32 {
     let helper = match denice_core::platform::running_program() {
         Ok(path) => path,
-        Err(e) => return report(&format!("cannot find this program's own path: {e}")),
+        Err(e) => return report::failure(args, &format!("cannot find this program's own path: {e}")),
     };
     let Some(library) = denice_core::platform::browser_library_beside_helper(&helper) else {
-        return report(&format!("{} is not in a version folder's browser helper place", helper.display()));
+        let message = format!("{} is not in a version folder's browser helper place", helper.display());
+        return report::failure(args, &message);
     };
     match subprocess::run(&library, args) {
         Ok(code) => code,
-        Err(e) => report(&e.to_string()),
+        Err(e) => report::failure(args, &e.to_string()),
     }
-}
-
-/// The exit code when the helper cannot run CEF's process.
-const EXIT_FAILED: i32 = 1;
-
-fn report(message: &str) -> i32 {
-    eprintln!("denice-browser-helper: {message}");
-    EXIT_FAILED
 }
