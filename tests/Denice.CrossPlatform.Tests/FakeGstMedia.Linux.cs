@@ -1,6 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using Denice.CrossPlatform.Linux.Hardware.Recording;
+using Denice.CrossPlatform.Linux.Recording;
 using Microsoft.Win32.SafeHandles;
 
 namespace Denice.CrossPlatform.Tests;
@@ -15,6 +16,7 @@ internal sealed class FakeGstMedia : IGstMedia
     private readonly Dictionary<nint, string> _names = [];
     private readonly Queue<(uint Type, string? Error)> _messages = new();
     private nint _next = 0x100;
+    private int _held;
 
     /// <summary>Gets every step in order.</summary>
     internal List<string> Calls { get; } = [];
@@ -138,6 +140,12 @@ internal sealed class FakeGstMedia : IGstMedia
     public bool SetState(nint element, int state)
     {
         Calls.Add("SetState " + state);
+        if (state == GstRecordingGraph.NullState)
+        {
+            // Stopping the pipeline drops every buffer it still holds, as GStreamer's flush to NULL does.
+            ReleaseHeld();
+        }
+
         return !RejectedStates.Contains(state);
     }
 
@@ -231,12 +239,18 @@ internal sealed class FakeGstMedia : IGstMedia
     /// <summary>Releases every frame GStreamer still holds, as its final memory unref does.</summary>
     internal void ReleaseFrames()
     {
-        foreach (PushedFrame pushed in Frames)
-        {
-            pushed.Frame.ReleaseNativeOwnership();
-        }
-
+        ReleaseHeld();
         Frames.Clear();
+        _held = 0;
+    }
+
+    // Releases the frames pushed since the last release; the pushed frames stay listed with their timestamps.
+    private void ReleaseHeld()
+    {
+        for (; _held < Frames.Count; _held++)
+        {
+            Frames[_held].Frame.ReleaseNativeOwnership();
+        }
     }
 
     private string Name(nint element) => _names.TryGetValue(element, out string? name) ? name.Split('/')[0] : "?";
