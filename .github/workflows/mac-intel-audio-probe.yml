@@ -27,7 +27,7 @@ jobs:
           DENICE_STRONGNAME_PUBLICKEY: ${{ secrets.DENICE_STRONGNAME_PUBLICKEY }}
         run: eng/ci-restore-signing-key.sh public
       - name: Build
-        run: dotnet build tests/Denice.CrossPlatform.Tests/Denice.CrossPlatform.Tests.csproj -c Release
+        run: dotnet build tests/Denice.CrossPlatform.Tests/Denice.CrossPlatform.Tests.csproj -c Release -p:RunAnalyzers=false -p:TreatWarningsAsErrors=false
       - name: browser-audio, with and without the switch
         run: |
           set +e
