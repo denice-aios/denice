@@ -1,0 +1,71 @@
+# Throwaway (issue #189): symbolicate the macOS exit-139 crash reports against CEF 156.0.15 release symbols.
+name: repro-cef-symbolicate
+on:
+  push:
+    branches: [repro/cef-symbolicate]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  symbolicate:
+    runs-on: macos-latest
+    timeout-minutes: 90
+    env:
+      GH_TOKEN: ${{ github.token }}
+      CEF_BUILD: 156.0.15+gcf671c0+chromium-156.0.8078.80
+      CEF_UUID: 4C4C4406-5555-3144-A1D0-D7B25F95108D
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch crash reports from run artifacts
+        run: |
+          set -euo pipefail
+          mkdir -p ips dl
+          fetch() { # artifact-id label
+            mkdir -p "dl/$1"; gh api "repos/${{ github.repository }}/actions/artifacts/$1/zip" > "dl/$1.zip"
+            (cd "dl/$1" && unzip -qo "../$1.zip")
+            n=0; find "dl/$1" -name '*.ips' | sort | while read -r f; do n=$((n+1)); cp "$f" "ips/$2-$(basename "$f")"; done
+          }
+          fetch 15957253425 mq-47579055860
+          fetch 15962489566 proof-47588379326
+          fetch 15963126878 mq-47590804637
+          fetch 15972254555 pr197-47611757276-a
+          fetch 15972530771 pr197-47611757276-b
+          ls -la ips
+      - name: Fetch CEF binary (NuGet cef.runtime.osx-arm64 156.0.15) and release symbols
+        run: |
+          set -euo pipefail
+          curl -fsSL -o cef.nupkg https://api.nuget.org/v3-flatcontainer/cef.runtime.osx-arm64/156.0.15/cef.runtime.osx-arm64.156.0.15.nupkg
+          mkdir -p nupkg && unzip -qo cef.nupkg 'CEF/osx-arm64/Chromium Embedded Framework.framework/Chromium Embedded Framework' -d nupkg
+          enc=$(python3 -c "import urllib.parse,os;print(urllib.parse.quote(os.environ['CEF_BUILD']))")
+          curl -fsSL -o sym.tar.bz2 "https://cef-builds.spotifycdn.com/cef_binary_${enc}_macosarm64_release_symbols.tar.bz2"
+          brew install lbzip2 >/dev/null 2>&1 || true
+          mkdir -p sym
+          if command -v lbzip2 >/dev/null; then lbzip2 -dc sym.tar.bz2 | tar -x -C sym --include '*Chromium Embedded Framework.dSYM*'; else tar -xjf sym.tar.bz2 -C sym --include '*Chromium Embedded Framework.dSYM*'; fi
+          rm sym.tar.bz2
+          find sym -maxdepth 3
+      - name: Verify UUIDs match the crash reports
+        run: |
+          set -euo pipefail
+          BIN="nupkg/CEF/osx-arm64/Chromium Embedded Framework.framework/Chromium Embedded Framework"
+          DSYM=$(find sym -name 'Chromium Embedded Framework.dSYM' -maxdepth 3 | head -1)
+          dwarfdump --uuid "$BIN" | tee uuids.txt
+          dwarfdump --uuid "$DSYM" | tee -a uuids.txt
+          [ "$(grep -c "$CEF_UUID" uuids.txt)" -ge 2 ] || { echo "UUID mismatch"; exit 1; }
+          echo "DSYM=$DSYM" >> "$GITHUB_ENV"; echo "BIN=$BIN" >> "$GITHUB_ENV"
+      - name: Symbolicate crashing + main threads (lldb)
+        run: python3 repro/cef-symbolicate/symbolicate.py "$BIN" "$DSYM" out ips/*.ips
+      - name: Full reports (Xcode CrashSymbolicator)
+        continue-on-error: true
+        run: |
+          CS=$(xcode-select -p)/../SharedFrameworks/CoreSymbolicationDT.framework/Resources/CrashSymbolicator.py
+          mkdir -p out/full
+          cp "$BIN" "$(dirname "$DSYM")/" || true
+          for f in ips/*.ips; do python3 "$CS" -d "$DSYM" -o "out/full/$(basename "$f")" "$f" || echo "failed $f"; done
+          ls -la out/full
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cef-symbolicated
+          path: |
+            out
+            uuids.txt
