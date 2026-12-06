@@ -1,0 +1,51 @@
+# PROBE ONLY (branch repro/mac-avsync-intel, no PR, never merged): does --run-all-compositor-stages-before-draw cause
+# the Intel browser-audio tone failure on PR #198 (818.5 Hz, range 820-940)? The PR's merged build (d87b2061), the
+# software-graphics browser-audio fixture 5 times with the switch and 5 times without it, alternating.
+name: mac-intel-audio-probe (throwaway)
+on:
+  push:
+    branches: [repro/mac-avsync-intel]
+permissions:
+  contents: read
+jobs:
+  intel:
+    runs-on: macos-15-intel
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Turn off Reduce Motion
+        run: |
+          defaults write com.apple.universalaccess reduceMotion -bool false
+          [ "$(defaults read com.apple.universalaccess reduceMotion)" = 0 ]
+      - uses: ./.github/actions/install-pinned-dotnet
+      - uses: ./.github/actions/build-patched-cefglue
+      - uses: ./.github/actions/install-pinned-rust
+      - name: Restore the strong-name public key
+        env:
+          DENICE_STRONGNAME_PUBLICKEY: ${{ secrets.DENICE_STRONGNAME_PUBLICKEY }}
+        run: eng/ci-restore-signing-key.sh public
+      - name: Build
+        run: dotnet build tests/Denice.CrossPlatform.Tests/Denice.CrossPlatform.Tests.csproj -c Release
+      - name: browser-audio, with and without the switch
+        run: |
+          set +e
+          mkdir -p out
+          for i in 1 2 3 4 5; do
+            for v in switch none; do
+              if [ $v = none ]; then export DENICE_PROBE_NO_SWITCH=1; else unset DENICE_PROBE_NO_SWITCH; fi
+              dotnet test tests/Denice.CrossPlatform.Tests/Denice.CrossPlatform.Tests.csproj -c Release --no-build \
+                --filter "FullyQualifiedName~DesktopExecutionTests.NativeDesktopCompletesWithSoftwareGraphics&DisplayName~browser-audio" \
+                -l "console;verbosity=detailed" > "out/$v-$i.txt" 2>&1
+              echo "$v $i exit $? $(grep -o 'tones heard by the mixer: [^;]*' "out/$v-$i.txt" | head -1)" | tee -a out/summary.txt
+            done
+          done
+          cat out/summary.txt >> "$GITHUB_STEP_SUMMARY"
+          exit 0
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: mac-intel-audio-probe
+          retention-days: 7
+          path: out/
