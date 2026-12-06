@@ -61,14 +61,16 @@ impl HostRequest<'_> {
     /// Denice Runtime's assembly path.
     #[must_use]
     pub fn runtime_path(&self) -> PathBuf {
-        self.version_dir.join(RUNTIME_ASSEMBLY)
+        platform::version_file(self.version_dir, RUNTIME_ASSEMBLY)
     }
 
     /// The browser library path, when the command starts the browser (eng/loader-protocol.json, `browser`).
     #[must_use]
     pub fn browser_library_path(&self) -> Option<PathBuf> {
         let command = self.args.first()?.to_str()?;
-        BROWSER_COMMANDS.contains(&command).then(|| self.version_dir.join(platform::browser_library()))
+        BROWSER_COMMANDS
+            .contains(&command)
+            .then(|| platform::version_file(self.version_dir, platform::browser_library()))
     }
 
     /// The libraries loaded before .NET starts, in load order: the shared libraries (eng/loader-protocol.json,
@@ -77,7 +79,7 @@ impl HostRequest<'_> {
     pub fn preload_paths(&self) -> Vec<PathBuf> {
         platform::shared_libraries()
             .iter()
-            .map(|library| self.version_dir.join(library))
+            .map(|library| platform::version_file(self.version_dir, library))
             .chain(self.browser_library_path())
             .collect()
     }
@@ -85,7 +87,7 @@ impl HostRequest<'_> {
     /// The host resolver library path.
     #[must_use]
     pub fn hostfxr_path(&self) -> PathBuf {
-        self.version_dir.join(platform::hostfxr_file_name())
+        platform::version_file(self.version_dir, platform::hostfxr_file_name())
     }
 }
 
