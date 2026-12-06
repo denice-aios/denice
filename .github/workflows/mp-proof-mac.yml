@@ -19,7 +19,7 @@ jobs:
     env:
       RUNS: 25
       KILLS: 3
-      SINGLE_PROCESS_BASE: 16b135f6045192469b0e0ca209e130e3ad946831
+      SINGLE_PROCESS_BASE: 391657e2648e9e19672fbfdc738beb91fe44ae9b
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
