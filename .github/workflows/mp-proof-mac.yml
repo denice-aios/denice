@@ -8,8 +8,7 @@
 #     browser instance in its own request context.
 name: mp-proof-mac (throwaway)
 on:
-  push:
-    branches: [mp-proof]
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
