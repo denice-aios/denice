@@ -1,0 +1,93 @@
+# THROWAWAY (branch probe/crash-trigger-proof, no pull request, never merged): proves the graphics crash triggers of
+# crash-trigger/gpu on a hosted Mac. Runs the triggers' unit tests, then the real-loader diagnostics run (recorded) RUNS
+# times with diagnostics/graphics-crash-at-quit.yaml and RUNS times with diagnostics/graphics-crash-now.yaml, keeping each
+# run's video, result, log and crash report, and symbolicates every crash report against CEF 156.0.15's release symbols.
+name: crash-trigger-proof-mac (throwaway)
+on:
+  push:
+    branches: [probe/crash-trigger-proof]
+permissions:
+  contents: read
+jobs:
+  mac:
+    runs-on: macos-latest
+    timeout-minutes: 300
+    env:
+      RUNS: 10
+      CEF_BUILD: 156.0.15+gcf671c0+chromium-156.0.8078.80
+      CEF_UUID: 4C4C4406-5555-3144-A1D0-D7B25F95108D
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Turn off Reduce Motion
+        run: |
+          defaults write com.apple.universalaccess reduceMotion -bool false
+          [ "$(defaults read com.apple.universalaccess reduceMotion)" = 0 ]
+      - uses: ./.github/actions/install-pinned-dotnet
+      - uses: ./.github/actions/build-patched-cefglue
+      - uses: ./.github/actions/install-pinned-rust
+      - name: Restore the strong-name public key
+        env:
+          DENICE_STRONGNAME_PUBLICKEY: ${{ secrets.DENICE_STRONGNAME_PUBLICKEY }}
+        run: eng/ci-restore-signing-key.sh public
+      - name: The triggers' unit tests
+        run: |
+          dotnet test tests/Denice.Tests/Denice.Tests.csproj -c Release --filter "FullyQualifiedName~ScriptRunnerTests|FullyQualifiedName~ScriptValidatorTests" -l "console;verbosity=normal"
+          dotnet test tests/Denice.CrossPlatform.Tests/Denice.CrossPlatform.Tests.csproj -c Release --filter "FullyQualifiedName~CefPlatformBrowserTests|FullyQualifiedName~GraphicsCrashRequestsTests" -l "console;verbosity=normal"
+      - name: Build the osx-arm64 install layout
+        run: eng/build-install-layout.sh osx-arm64 layouts/osx-arm64
+      - name: Diagnostics runs, each trigger RUNS times
+        run: |
+          mkdir -p out
+          for script in graphics-crash-at-quit graphics-crash-now; do
+            for i in $(seq 1 "$RUNS"); do
+              echo "$script.yaml" > diagnostics/this-build
+              dir="out/$script/run-$i"
+              DENICE_DIAGNOSTICS_STALL_SAMPLES="" bash eng/run-diagnostics.sh layouts/osx-arm64 osx-arm64 "$dir" > /dev/null 2>&1 || true
+              printf '%s\t%s\t%s\t%s\n' "$script" "$i" "$(grep '^exit:' "$dir/diagnostics-macos.txt" 2>/dev/null || echo 'exit: none')" \
+                "$(ls "$dir"/crash-*.ips 2>/dev/null | wc -l | tr -d ' ') crash report(s)" | tee -a out/summary.tsv
+            done
+          done
+          git checkout -- diagnostics/this-build
+          cat out/summary.tsv >> "$GITHUB_STEP_SUMMARY"
+      - name: Fetch CEF binary and release symbols
+        if: always()
+        run: |
+          set -euo pipefail
+          curl -fsSL -o cef.nupkg https://api.nuget.org/v3-flatcontainer/cef.runtime.osx-arm64/156.0.15/cef.runtime.osx-arm64.156.0.15.nupkg
+          mkdir -p nupkg && unzip -qo cef.nupkg 'CEF/osx-arm64/Chromium Embedded Framework.framework/Chromium Embedded Framework' -d nupkg
+          enc=$(python3 -c "import urllib.parse,os;print(urllib.parse.quote(os.environ['CEF_BUILD']))")
+          curl -fsSL -o sym.tar.bz2 "https://cef-builds.spotifycdn.com/cef_binary_${enc}_macosarm64_release_symbols.tar.bz2"
+          mkdir -p sym && tar -xjf sym.tar.bz2 -C sym --include '*Chromium Embedded Framework.dSYM*' && rm sym.tar.bz2
+          BIN="nupkg/CEF/osx-arm64/Chromium Embedded Framework.framework/Chromium Embedded Framework"
+          DSYM=$(find sym -name 'Chromium Embedded Framework.dSYM' -maxdepth 3 | head -1)
+          dwarfdump --uuid "$BIN" "$DSYM" | tee uuids.txt
+          [ "$(grep -c "$CEF_UUID" uuids.txt)" -ge 2 ] || { echo "UUID mismatch"; exit 1; }
+          echo "DSYM=$DSYM" >> "$GITHUB_ENV"; echo "BIN=$BIN" >> "$GITHUB_ENV"
+      - name: Symbolicate every crash report (crashing and main threads)
+        if: always()
+        run: |
+          for script in graphics-crash-at-quit graphics-crash-now; do
+            mkdir -p "ips/$script"
+            for f in out/$script/run-*/crash-*.ips; do [ -f "$f" ] && cp "$f" "ips/$script/$(basename "$(dirname "$f")")-$(basename "$f")"; done
+            ls ips/$script/*.ips > /dev/null 2>&1 && python3 repro/cef-symbolicate/symbolicate.py "$BIN" "$DSYM" "out/symbolicated-$script" ips/$script/*.ips || echo "no reports for $script"
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: crash-trigger-at-quit-macos
+          retention-days: 90
+          path: |
+            out/graphics-crash-at-quit/
+            out/symbolicated-graphics-crash-at-quit/
+            out/summary.tsv
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: crash-trigger-now-macos
+          retention-days: 90
+          path: |
+            out/graphics-crash-now/
+            out/symbolicated-graphics-crash-now/
+            out/summary.tsv
