@@ -10,8 +10,8 @@ namespace Denice.Desktop;
 
 /// <summary>
 /// Registers the shared desktop core's services: the one desktop run, which is also the browser's frame and audio sink,
-/// its frames thread, the browser mixer and its core, the one CEF browser with its runtime, view and contained audio sink,
-/// the CEF library loader, the page speech of a desktop with none, and the redirection's trace probe. Each per-OS
+/// its frames thread, the browser mixer and its core, the one CEF browser with its runtime, view, contained audio sink and
+/// the graphics crashes a diagnostics script asks of it, the CEF library loader, the page speech of a desktop with none, and the redirection's trace probe. Each per-OS
 /// PlatformServices.Register calls it, beside the OS's own window (IDesktopWindow), encoder (IVideoEncoder), mixer output
 /// (IMixerOutput), redirected-source mixing (IRedirectedSource), CEF host (IChromiumHost), audio redirection
 /// (IBrowserAudioRedirection) and page speech (IPageSpeech).
@@ -35,6 +35,8 @@ internal static class Registration
         r.Shared<IPlatformBrowser>(_ => new CefPlatformBrowser());
         r.Shared<IChromiumRuntime>(_ => new CefChromiumRuntime());
         r.Shared<IBrowserView>(_ => new CefBrowserView());
+        r.Shared<GraphicsCrashRequests>(_ => new GraphicsCrashRequests());
+        r.Shared<IGraphicsCrashTrigger>(_ => new GraphicsCrashTrigger());
         r.Shared<ContainedAudioSinkMaker>(_ => state => new ContainedAudioSink(state));
         r.Shared<ICefRuntimeLoader>(_ => new CefRuntimeLoader());
         r.Shared<NoPageSpeech>(_ => new NoPageSpeech());

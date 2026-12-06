@@ -27,6 +27,7 @@ public sealed class ScriptRunnerTests
 
     private readonly ScriptRunLog _log = new();
     private readonly FakeTimeProvider _time = new();
+    private readonly List<GraphicsCrashMoment> _crashes = [];
 
     public static TheoryData<string, bool> TruthTests() => new()
     {
@@ -394,13 +395,46 @@ public sealed class ScriptRunnerTests
         _log.Stops.Should().Be(1);
     }
 
+    [Fact]
+    public void TheCrashAtQuit_IsAskedFor_AndItsStepPasses_SoTheRunGoesOnToItsEnd()
+    {
+        RunSnapshot end = Run(TestScripts.Script("- call: { action: graphics.crash, with: { when: at-quit } }", "- end:"));
+
+        Listing(end).Should().Equal("3 graphics.crash when: at-quit #1 Passed", "4 end #1 Passed");
+        _crashes.Should().Equal(GraphicsCrashMoment.AtQuit);
+        _log.Snapshots.Select(snapshot => snapshot.Stage).Distinct(StringComparer.Ordinal).Should().Contain(
+            ["Setting the graphics to crash at quit", "The graphics will crash at quit"]);
+        end.State.Should().Be(StepState.Passed);
+    }
+
+    [Fact]
+    public async Task AMidRunCrashThatDoesNotEndDenice_FailsItsStepAtTheLimit_OnTheInjectedClock()
+    {
+        var timers = Channel.CreateUnbounded<TimeSpan>();
+        using TestLayer t = Layer(TestDiagnosticsDisplay.Showing(_log), ObservedClock.Create(_time, timers.Writer), TestRunRecorder.Create(_log));
+        ScriptProgram program = ScriptEngine.Create().Load(TestScripts.Script("- call: { action: graphics.crash, with: { when: now } }", "- end:"));
+
+        Task<RunSnapshot> work = Task.Run(() => program.Run(_log.Changed, CancellationToken.None));
+        TimeSpan? limit = await ObservedClock.NextTimerAsync(timers.Reader, work).ConfigureAwait(true);
+        limit.Should().Be(TimeSpan.FromSeconds(10));
+        _crashes.Should().Equal(GraphicsCrashMoment.Now);
+        _time.Advance(limit!.Value);
+        RunSnapshot end = await work.ConfigureAwait(true);
+
+        Listing(end).Should().Equal("3 graphics.crash when: now #1 Failed", "4 end #1 Skipped");
+        end.Steps[0].Reason.Should().Be("The graphics did not crash within 10 seconds.");
+        _log.Snapshots.Select(snapshot => snapshot.Stage).Should().Contain("Crashing the graphics");
+        _log.Stops.Should().Be(1);
+    }
+
     // Each step as "line command #turn state".
     private static string[] Listing(RunSnapshot run) =>
         [.. run.Steps.Select(step => $"{step.Line} {step.Command} #{step.Turn} {step.State}")];
 
     // The layer a run's services come from: the display, the test's facts, the clock and the recording; nothing else.
-    private static TestLayer Layer(IDiagnosticsDisplay display, TimeProvider clock, IRunRecorder recorder) =>
-        TestLookup.Begin(Unfaked.Fail).Use(display).Use<IScriptFacts>(new TestScriptFacts()).Use(clock).Use(recorder);
+    private TestLayer Layer(IDiagnosticsDisplay display, TimeProvider clock, IRunRecorder recorder) =>
+        TestLookup.Begin(Unfaked.Fail).Use(display).Use<IScriptFacts>(new TestScriptFacts()).Use(clock).Use(recorder)
+            .Use<IGraphicsCrashTrigger>(new CrashRequests(_crashes));
 
     private RunSnapshot Run(string script, IDiagnosticsDisplay? display = null, Exception? recordingFailure = null, CancellationToken stopping = default)
     {
@@ -410,4 +444,10 @@ public sealed class ScriptRunnerTests
 
     // The first snapshot in which a step is in a state.
     private int FirstWith(int step, StepState state) => _log.Snapshots.FindIndex(snapshot => snapshot.Steps[step].State == state);
+
+    // Lists the graphics crashes a run asks for, in order; none crashes.
+    private sealed class CrashRequests(List<GraphicsCrashMoment> asked) : IGraphicsCrashTrigger
+    {
+        public void Request(GraphicsCrashMoment moment) => asked.Add(moment);
+    }
 }

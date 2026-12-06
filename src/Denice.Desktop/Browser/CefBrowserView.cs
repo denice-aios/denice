@@ -24,6 +24,9 @@ internal sealed class CefBrowserView : IBrowserView
     public void BeginFrame(BrowserHandle browser) => Cef(browser).GetHost().SendExternalBeginFrame();
 
     /// <inheritdoc />
+    public void RunScript(BrowserHandle browser, string code) => Cef(browser).GetMainFrame().ExecuteJavaScript(code, "denice:script", 1);
+
+    /// <inheritdoc />
     /// <remarks>
     /// The browser is hidden first, which stops Chromium capturing its frames, so the close and CEF's shutdown after it do
     /// not start while new frames are being copied back from the GPU. In single-process mode CEF's shutdown can free the GPU

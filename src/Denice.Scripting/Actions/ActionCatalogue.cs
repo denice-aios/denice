@@ -22,7 +22,7 @@ internal sealed class ActionCatalogue
 
     /// <summary>Makes the list: every action Denice offers a script.</summary>
     /// <returns>The list.</returns>
-    internal static ActionCatalogue Create() => new(DiagnosticsActions.Actions());
+    internal static ActionCatalogue Create() => new(DiagnosticsActions.Actions().Concat(GraphicsActions.Actions()));
 
     /// <summary>Finds an action by name.</summary>
     /// <param name="name">The name, such as <c>diagnostics.show</c>.</param>

@@ -74,6 +74,8 @@ internal sealed class FakeChromiumRuntime : IChromiumRuntime
 
         public void BeginFrame(BrowserHandle browser) => events.Add("begin frame");
 
+        public void RunScript(BrowserHandle browser, string code) => events.Add("run script");
+
         public void Close(BrowserHandle browser) => events.Add("close");
 
         public void MouseMove(BrowserHandle browser, int x, int y, bool leave) => events.Add($"move {x},{y} {leave}");

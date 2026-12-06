@@ -24,6 +24,11 @@ internal interface IBrowserView
     /// <param name="browser">The live browser.</param>
     void BeginFrame(BrowserHandle browser);
 
+    /// <summary>Runs JavaScript in the page's main frame; it runs on the page's own thread, after this returns.</summary>
+    /// <param name="browser">The live browser.</param>
+    /// <param name="code">The script.</param>
+    void RunScript(BrowserHandle browser, string code);
+
     /// <summary>Hides the browser, so its frames stop being captured, and begins closing it, forcing it closed.</summary>
     /// <param name="browser">The live browser.</param>
     void Close(BrowserHandle browser);

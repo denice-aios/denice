@@ -21,8 +21,17 @@ internal sealed class CefPlatformBrowser : IPlatformBrowser
     /// <summary>The most drain slices before CEF shuts down anyway, two seconds in all.</summary>
     internal const int DrainLimitSlices = 120;
 
-    /// <summary>One drain slice: one pump, then a frame's wait.</summary>
-    private static readonly TimeSpan DrainSlice = TimeSpan.FromMilliseconds(1000.0 / 60);
+    /// <summary>
+    /// The slices the crash at quit asks the page for frames before the close, about half a second: the page runs its GPU
+    /// load (<see cref="GpuLoadScript"/>) and the frame that shows it is drawn and copied.
+    /// </summary>
+    internal const int GpuLoadSlices = 30;
+
+    /// <summary>The page Chromium crashes its GPU thread for (content's debug URLs, <c>blink::kChromeUIGpuCrashURL</c>).</summary>
+    internal static readonly Uri GpuCrashPage = new("chrome://gpucrash/");
+
+    /// <summary>One slice: one pump, then a frame's wait.</summary>
+    private static readonly TimeSpan Slice = TimeSpan.FromMilliseconds(1000.0 / 60);
 
     private readonly BrowserState _state = new();
     private readonly RedirectedBrowserAudio _audio = new();
@@ -102,6 +111,13 @@ internal sealed class CefPlatformBrowser : IPlatformBrowser
         {
             throw new InvalidOperationException(message);
         }
+
+        // The mid-run graphics crash a diagnostics script asked for: Chromium crashes its own GPU thread, which runs in
+        // this process, so the process ends.
+        if (!_state.Closing && _state.Browser is { } browser && ServiceLookup.Get<GraphicsCrashRequests>().TakeNow())
+        {
+            ServiceLookup.Get<IBrowserView>().LoadUrl(browser, GpuCrashPage.AbsoluteUri);
+        }
     }
 
     /// <inheritdoc />
@@ -138,6 +154,11 @@ internal sealed class CefPlatformBrowser : IPlatformBrowser
     /// <inheritdoc />
     public void RequestClose()
     {
+        if (!_state.Closing && _state.Browser is { } loaded && ServiceLookup.Get<GraphicsCrashRequests>().TakeAtQuit())
+        {
+            LoadGpuBeforeClose(loaded);
+        }
+
         _state.Closing = true;
         if (_state.Browser is { } browser)
         {
@@ -199,6 +220,22 @@ internal sealed class CefPlatformBrowser : IPlatformBrowser
     }
 
     /// <summary>
+    /// The crash at quit a diagnostics script asked for: the page queues seconds of GPU work, then is asked for frames for
+    /// <see cref="GpuLoadSlices"/> slices, so the frame that shows it is drawn and its copy back from the GPU waits behind
+    /// that work through the close, the drain and CEF's shutdown (#189).
+    /// </summary>
+    private void LoadGpuBeforeClose(BrowserHandle browser)
+    {
+        ServiceLookup.Get<IBrowserView>().RunScript(browser, GpuLoadScript.Code);
+        TimeProvider clock = ServiceLookup.Get<TimeProvider>();
+        for (int slice = 0; slice < GpuLoadSlices; slice++)
+        {
+            ServiceLookup.Get<IBrowserView>().BeginFrame(browser);
+            PumpSlice(clock);
+        }
+    }
+
+    /// <summary>
     /// Pumps the closed browser's CEF work until no paint has arrived for <see cref="DrainQuietSlices"/> slices in a row,
     /// at most <see cref="DrainLimitSlices"/>: every readback Chromium still had in flight finishes before CEF shuts down.
     /// CEF's shutdown tears down the GPU thread's Skia context, which runs a readback still in flight there and drops its
@@ -211,10 +248,16 @@ internal sealed class CefPlatformBrowser : IPlatformBrowser
         int quiet = 0;
         for (int slice = 0; slice < DrainLimitSlices && quiet < DrainQuietSlices; slice++)
         {
-            PumpCef();
-            Task.Delay(DrainSlice, clock).GetAwaiter().GetResult();
+            PumpSlice(clock);
             quiet = _state.Paints == paints ? quiet + 1 : 0;
             paints = _state.Paints;
         }
+    }
+
+    /// <summary>One slice: the browser's CEF work, then a frame's wait.</summary>
+    private void PumpSlice(TimeProvider clock)
+    {
+        PumpCef();
+        Task.Delay(Slice, clock).GetAwaiter().GetResult();
     }
 }

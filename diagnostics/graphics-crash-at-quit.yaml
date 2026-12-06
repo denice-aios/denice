@@ -1,0 +1,12 @@
+language: denice-script/1
+run:
+  - call:
+      action: graphics.crash
+      with: { when: at-quit }
+  - call:
+      action: diagnostics.show
+      with: { card: os }
+  - call:
+      action: diagnostics.show
+      with: { card: cpu }
+  - end:

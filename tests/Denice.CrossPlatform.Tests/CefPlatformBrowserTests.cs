@@ -1,5 +1,6 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using Denice.Abstractions.Contracts;
 using Denice.Composition;
 using Denice.Desktop;
 using Denice.Desktop.Audio;
@@ -27,6 +28,7 @@ public sealed class CefPlatformBrowserTests : IDisposable
     private readonly FakeMixerOutput _output = new();
     private readonly MixerCore _core = new();
     private readonly FakeAudioRedirection _redirection;
+    private readonly GraphicsCrashRequests _crashes = new();
 
     public CefPlatformBrowserTests() => _redirection = new FakeAudioRedirection(_runtime.Events);
 
@@ -157,6 +159,44 @@ public sealed class CefPlatformBrowserTests : IDisposable
         _runtime.OnMessageLoop = null;
         browser.Pump();
         Assert.Equal(2, _runtime.Events.Count(entry => string.Equals(entry, "message loop", StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public void Pump_AfterTheMidRunCrashWasAsked_LoadsChromiumsGpuCrashPageOnce_ButNotWhileTheBrowserCloses()
+    {
+        using TestLayer layer = Begin();
+        using BrowserMixer mixer = StartMixer();
+        var browser = new CefPlatformBrowser();
+        browser.Start(Page, 10, 10, "/cache", 0);
+        _runtime.Events.Clear();
+
+        _crashes.Ask(GraphicsCrashMoment.Now);
+        browser.Pump();
+        browser.Pump();
+        browser.RequestClose();
+        _crashes.Ask(GraphicsCrashMoment.Now);
+        browser.Pump();
+
+        Assert.Equal(["message loop", "load url chrome://gpucrash/", "message loop", "close", "message loop"], _runtime.Events);
+        Assert.Same(Page, _runtime.State!.Requested);
+    }
+
+    [Fact]
+    public void RequestClose_AfterTheCrashAtQuitWasAsked_RunsTheGpuLoad_AsksForFramesWhileItIsDrawn_ThenCloses()
+    {
+        using TestLayer layer = Begin();
+        using BrowserMixer mixer = StartMixer();
+        var browser = new CefPlatformBrowser();
+        browser.Start(Page, 10, 10, "/cache", 0);
+        _runtime.Events.Clear();
+
+        _crashes.Ask(GraphicsCrashMoment.AtQuit);
+        browser.Pump();
+        browser.RequestClose();
+
+        string[] frames = [.. Enumerable.Repeat<string[]>(["begin frame", "message loop"], CefPlatformBrowser.GpuLoadSlices).SelectMany(pair => pair)];
+        Assert.Equal(["message loop", "run script", .. frames, "close"], _runtime.Events);
+        Assert.False(_crashes.TakeAtQuit());
     }
 
     [Fact]
@@ -303,5 +343,6 @@ public sealed class CefPlatformBrowserTests : IDisposable
         .Shared(_ => new BrowserMixer())
         .Use<IBrowserAudioRedirection>(_redirection)
         .Use(LoggingSink.Create(_audioLog))
-        .Use<IPlatformBrowserFrameSink>(_frames);
+        .Use<IPlatformBrowserFrameSink>(_frames)
+        .Use(_crashes);
 }
