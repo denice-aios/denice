@@ -56,6 +56,19 @@ public sealed class SpeechRecoveryVerdictsTests
     }
 
     [Fact]
+    public void ACycleWhoseSlotIsBeforeTheSpeakButRenderedAfterItBelongsToThatSpeak_ButNotOneRenderedBeforeIt()
+    {
+        // CI run 47609870338: a cycle stamped 0.245 ms before the speak arrived, rendered after it, carried its first samples.
+        var late = new Parts { SubsequentFirstSampleMs = SubsequentSpeakMs - 5, RenderLatencyMs = 5.5 };
+        JsonObject accepted = SpeechRecoveryVerdicts.Evaluate(Make(late));
+        Assert.True((bool)accepted["accept"]!, accepted.ToJsonString());
+
+        JsonObject early = SpeechRecoveryVerdicts.Evaluate(Make(new Parts { SubsequentFirstSampleMs = SubsequentSpeakMs - 5, RenderLatencyMs = 4.5 }));
+        Assert.False((bool)early["verdicts"]!["noDuplicatePlayback"]!);
+        Assert.False((bool)early["verdicts"]!["subsequentSpeechCorrect"]!);
+    }
+
+    [Fact]
     public void TheSubsequentUtteranceMixedTwiceFailsNoDuplicatePlaybackAndSubsequentSpeech()
     {
         JsonObject report = SpeechRecoveryVerdicts.Evaluate(Make(new Parts { Extra = new Placed(6000, StubSpeechPlan.Create(SubsequentText).Samples) }));
@@ -153,6 +166,7 @@ public sealed class SpeechRecoveryVerdictsTests
             Dispatches = dispatches,
             Packets = mix.Packets,
             PacketTimes = mix.Times,
+            RenderedTimes = mix.RenderedTimes,
             PageLog = [.. PageLog(parts, subsequent).Where(entry => parts.DropPage is null || !parts.DropPage(entry))],
             Navigations = [First.ToString(), "data:text/html,DENICE%20server%20stopped", Second.ToString()],
             DevToolsCommands = parts.Commands,
@@ -180,7 +194,7 @@ public sealed class SpeechRecoveryVerdictsTests
         float[] timeline = new float[frames];
         void Place(double ms, float[] samples) => samples.CopyTo(timeline, (int)((ms - MixStartMs) * 48));
         Place(InterruptedSpeakMs + 10, interrupted.Samples[..24000]);
-        Place(SubsequentSpeakMs + 10, subsequent.Samples);
+        Place(parts.SubsequentFirstSampleMs, subsequent.Samples);
         if (parts.Extra is { } extra)
         {
             Place(extra.Ms, extra.Samples);
@@ -188,6 +202,7 @@ public sealed class SpeechRecoveryVerdictsTests
 
         var packets = new List<float[]>();
         var times = new List<long>();
+        var rendered = new List<double>();
         for (int start = 0; start < frames; start += FakeMixerOutput.CycleFrames)
         {
             long time = MixStartMs + (start / 48);
@@ -199,9 +214,10 @@ public sealed class SpeechRecoveryVerdictsTests
             float[] cycle = timeline[start..Math.Min(frames, start + FakeMixerOutput.CycleFrames)];
             packets.Add(cycle.Any(sample => sample != 0f) ? cycle : []);
             times.Add(time);
+            rendered.Add(time + parts.RenderLatencyMs);
         }
 
-        return new MixedCycles(packets, times);
+        return new MixedCycles(packets, times, rendered);
     }
 
     private static List<JsonNode> PageLog(Parts parts, StubSpeechPlan subsequent)
@@ -267,6 +283,10 @@ public sealed class SpeechRecoveryVerdictsTests
         internal string HandshakeOrigin { get; init; } = SpeechExtension.Origin;
 
         internal Gap? CycleGap { get; init; }
+
+        internal double SubsequentFirstSampleMs { get; init; } = SubsequentSpeakMs + 10;
+
+        internal double RenderLatencyMs { get; init; }
     }
 
     /// <summary>Extra samples placed in the mix.</summary>
@@ -277,7 +297,8 @@ public sealed class SpeechRecoveryVerdictsTests
     /// <summary>The synthetic mixer cycles.</summary>
     /// <param name="Packets">Each cycle's left channel, empty when silent.</param>
     /// <param name="Times">Each cycle's host milliseconds.</param>
-    private sealed record MixedCycles(List<float[]> Packets, List<long> Times);
+    /// <param name="RenderedTimes">The host milliseconds at which each cycle's render finished.</param>
+    private sealed record MixedCycles(List<float[]> Packets, List<long> Times, List<double> RenderedTimes);
 
     /// <summary>A stretch with no mixer cycles.</summary>
     /// <param name="From">The host milliseconds after which cycles stop.</param>
