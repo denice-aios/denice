@@ -310,11 +310,7 @@ public sealed partial class DesktopExecutionTests(ITestOutputHelper output)
         string cache = Path.Combine(directory, "cache-" + id);
         BootSeen seen = slice(clock, FixtureChildProcess.Stage, (application, startup) => desktop.RunAndShutDown(run => run.Run(application, startup, recording, seconds, new RunControl(), clock, cache, ScreenSlice.DebugPort, TimeSpan.FromSeconds(10), ScreenSlice.RecordingSize)), () => desktop.LastFrameStatistics);
 
-        // No sync check on macOS until its recordings carry sound and picture in sync (issue #195). Without
-        // run-all-compositor-stages-before-draw, which stalled the page, the page's frames come about every 30 ms instead of
-        // 16.7 ms (CEF drops begin-frames), so the flash waits up to a page frame and the sound leads by 16-49 ms against a
-        // 45 ms limit (probe run 47637379858). Linux and Windows check it (AssertRecordedInSync).
-        ScreenSlice.AssertRecorded(recording, desktop.LastRecordingError, desktop.LastFrameStatistics, seen, new MacRecordingDecoder());
+        ScreenSlice.AssertRecordedInSync(recording, desktop.LastRecordingError, desktop.LastFrameStatistics, seen, new MacRecordingDecoder());
     }
 
     /// <summary>

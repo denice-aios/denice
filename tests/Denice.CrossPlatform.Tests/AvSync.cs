@@ -18,8 +18,15 @@ internal static class AvSync
     /// <summary>The tone's frequency: well above the boot show's sounds.</summary>
     internal const double ToneHz = 3000;
 
-    /// <summary>The furthest the sound may come before the picture, in milliseconds (ITU-R BT.1359).</summary>
-    internal const double AudioLeadLimitMs = 45;
+    /// <summary>
+    /// The furthest the sound may come before the picture, in milliseconds (Tim, 2026-12-06: 65 ms on every OS). CEF holds an
+    /// idle page's frame to Chromium's "No damage yet" late deadline, one 16.7 ms interval after it starts (fired 18-21 ms
+    /// after it), and drops every begin-frame asked meanwhile, so an idle page's frames come about 33 ms apart; with up to
+    /// one recorder slot (about 17 ms) the flash's lead spans a band about 33 ms wide. The most measured on macOS, unclamped,
+    /// is 49.2 ms over 36 runs (probe runs 47637379858, 47676545952, 47676998028); ITU-R BT.1359's acceptable lead is 90 ms.
+    /// Issue #195 keeps the frame-timing fix open.
+    /// </summary>
+    internal const double AudioLeadLimitMs = 65;
 
     /// <summary>The furthest the sound may come after the picture, in milliseconds (ITU-R BT.1359).</summary>
     internal const double AudioLagLimitMs = 125;
