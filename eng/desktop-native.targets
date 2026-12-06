@@ -18,6 +18,11 @@
     <_DeniceSkiaNativePackage Condition="'$(DeniceDesktopPlatform)' == 'osx'">macos</_DeniceSkiaNativePackage>
     <_DeniceSkiaNativePackage Condition="'$(DeniceDesktopPlatform)' == 'win'">win32</_DeniceSkiaNativePackage>
     <_DeniceSkiaNativePackage Condition="'$(DeniceDesktopPlatform)' == 'linux'">linux</_DeniceSkiaNativePackage>
+    <!-- The browser helper (eng/build-browser-helper.sh), built for this RID beside CEF in every build and publish. A
+         Rust program builds only on its own OS, so a build for another OS's RID (the local three-RID .NET check) has no
+         helper; eng/check-desktop-native.sh refuses any payload without it. -->
+    <_DeniceBrowserHelperRoot>$([MSBuild]::NormalizeDirectory('$(MSBuildThisFileDirectory)', 'obj', 'browser-helper', '$(DeniceDesktopRid)'))</_DeniceBrowserHelperRoot>
+    <_DeniceBrowserHelperBuildable Condition="('$(DeniceDesktopPlatform)' == 'osx' and $([MSBuild]::IsOSPlatform('OSX'))) or ('$(DeniceDesktopPlatform)' == 'win' and $([MSBuild]::IsOSPlatform('Windows'))) or ('$(DeniceDesktopPlatform)' == 'linux' and $([MSBuild]::IsOSPlatform('Linux')))">true</_DeniceBrowserHelperBuildable>
     <_DeniceSkiaNativeRoot>$(NuGetPackageRoot)skiasharp.nativeassets.$(_DeniceSkiaNativePackage)/$(DeniceSkiaVersion)/</_DeniceSkiaNativeRoot>
   </PropertyGroup>
 
@@ -75,6 +80,21 @@
       <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
     </Content>
   </ItemGroup>
+
+  <!-- Builds the browser helper, then adds it as content under CEF/ (its place in eng/loader-protocol.json). Added inside
+       the target because the files exist only once the helper is built; AssignTargetPaths gives them their output and
+       publish places, also when a referencing project (tests, Denice Runtime) collects this project's content. -->
+  <Target Name="DeniceBuildBrowserHelper" BeforeTargets="AssignTargetPaths" Condition="'$(_DeniceBrowserHelperBuildable)' == 'true'">
+    <Exec Command="&quot;$(DeniceCefGlueBash)&quot; &quot;$(MSBuildThisFileDirectory)build-browser-helper.sh&quot; $(DeniceDesktopRid) &quot;$(_DeniceBrowserHelperRoot.TrimEnd('/').TrimEnd('\'))&quot;" />
+    <ItemGroup>
+      <_DeniceBrowserHelperFile Include="$(_DeniceBrowserHelperRoot)**/*" />
+      <Content Include="@(_DeniceBrowserHelperFile)">
+        <Link>CEF/%(RecursiveDir)%(Filename)%(Extension)</Link>
+        <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+        <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+      </Content>
+    </ItemGroup>
+  </Target>
 
   <Target Name="DeniceValidateDesktopNativeAssets" BeforeTargets="PrepareForBuild">
     <Error Condition="'$(DeniceDesktopRid)' != '$(DeniceDesktopPlatform)-x64' and '$(DeniceDesktopRid)' != '$(DeniceDesktopPlatform)-arm64'"

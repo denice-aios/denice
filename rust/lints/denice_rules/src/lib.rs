@@ -57,7 +57,7 @@ pub struct CrateDependencies {
 }
 
 /// Every Denice workspace crate (R11 governs uses among these).
-pub const WORKSPACE_CRATES: [&str; 3] = ["denice_core", "denice_loader", "denice_entry"];
+pub const WORKSPACE_CRATES: [&str; 4] = ["denice_core", "denice_loader", "denice_entry", "denice_browser_helper"];
 
 #[allow(clippy::no_mangle_with_rust_abi)]
 #[unsafe(no_mangle)]

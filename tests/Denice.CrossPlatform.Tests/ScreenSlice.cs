@@ -4,6 +4,7 @@ using System.Collections.Concurrent;
 using System.Drawing;
 using System.Globalization;
 using System.Net.WebSockets;
+using System.Runtime.CompilerServices;
 using System.Text.Json.Nodes;
 using Denice.Abstractions.Contracts;
 using Denice.Composition;
@@ -18,7 +19,8 @@ namespace Denice.CrossPlatform.Tests;
 /// The screen's first slice, recorded on an OS's GPU fixture: the real desktop run over the real application supervisor and
 /// server, showing the real screen page. It starts in None, the orb alone; the Diagnostics button is pressed, and the
 /// empty Diagnostics display enters from the right in Golden Right; it is pressed again, and the display leaves to the
-/// right, back to None. The presses are mouse events sent into Chromium through the browser's debugging port
+/// right, back to None. Then the page flashes white with a tone, for the recording's sound-and-picture sync check
+/// (<see cref="AvSync"/>). The presses are mouse events sent into Chromium through the browser's debugging port
 /// (Input.dispatchMouseEvent at the button's centre), not through the OS window. The recording is the run's own MP4, drawn
 /// and recorded at <see cref="RecordingSize"/> off-screen whatever the OS's window, so every OS's video is the same size.
 /// </summary>
@@ -30,8 +32,8 @@ internal static class ScreenSlice
     /// <summary>The local debugging port the fixture presses the button through.</summary>
     internal const int DebugPort = 9227;
 
-    /// <summary>The run's length from the first application page: None, Golden Right, then None again.</summary>
-    internal const double RunSeconds = 14;
+    /// <summary>The run's length from the first application page: None, Golden Right, None again, then the flash and tone.</summary>
+    internal const double RunSeconds = 17;
 
     /// <summary>
     /// The one size every OS's screen fixtures record at (setting recording.size), as the diagnostics run does. Tim, #149:
@@ -90,7 +92,8 @@ internal static class ScreenSlice
         IApplicationSession application = ServiceLookup.Get<ApplicationSessionMaker>()(address => stage("application page ready at " + address), null);
         using var release = application as IDisposable;
         using var stop = new CancellationTokenSource();
-        Task<List<JsonNode>> presses = Task.Run(() => PressDiagnosticsTwiceAsync(clock, stage, stop.Token));
+        var flashed = new StrongBox<bool>();
+        Task<List<JsonNode>> presses = Task.Run(() => PressDiagnosticsTwiceAsync(clock, stage, flashed, stop.Token));
         stage("screen run");
         int exit = run(application, startup);
         stage(statistics());
@@ -98,7 +101,8 @@ internal static class ScreenSlice
         List<JsonNode> states = presses.WaitAsync(TimeSpan.FromSeconds(30), clock).GetAwaiter().GetResult();
         Assert.Equal(0, exit);
         AssertSlice(states);
-        return BootSeenIn(states[0], timeline);
+        Assert.True(flashed.Value, "The run ended before the page flashed with the tone for the sync check.");
+        return BootSeenIn(states[0], timeline) with { FlashedWithTone = true };
     }
 
     /// <summary>Starts the run's timeline, keeping each of its lines for the boot-show checks as it logs them.</summary>
@@ -219,6 +223,24 @@ internal static class ScreenSlice
     }
 
     /// <summary>
+    /// Checks the run's recording as <see cref="AssertRecorded"/> does, then, when the run flashed with a tone (the screen
+    /// slice does, the diagnostics slice does not), that sound and picture are in sync (<see cref="AvSync"/>).
+    /// </summary>
+    /// <param name="recording">The recorded MP4.</param>
+    /// <param name="recordingError">The desktop's last recording error.</param>
+    /// <param name="statistics">The desktop's last frame statistics.</param>
+    /// <param name="seen">What the run showed of its start (<see cref="Run"/>).</param>
+    /// <param name="decoder">The OS's recording decoder.</param>
+    internal static void AssertRecordedInSync(string recording, string? recordingError, string statistics, BootSeen seen, IRecordingDecoder decoder)
+    {
+        AssertRecorded(recording, recordingError, statistics, seen, decoder);
+        if (seen.FlashedWithTone)
+        {
+            AvSync.AssertInSync(decoder, recording, ServiceLookup.Get<IConsole>().WriteLine);
+        }
+    }
+
+    /// <summary>
     /// Checks the three states: None with the display away and no speech region; Golden Right with the display in, on the
     /// right, and the orb moved left; None again with the display away and the orb back.
     /// </summary>
@@ -273,10 +295,11 @@ internal static class ScreenSlice
 
     /// <summary>
     /// Attaches to the application page, then records None, presses Diagnostics, records Golden Right, presses it again and
-    /// records None. A session the browser closes, as a navigation may, is attached again; the run's end stops it.
+    /// records None, then flashes the page with a tone. A session the browser closes, as a navigation may, is attached again;
+    /// the run's end stops it.
     /// </summary>
     /// <returns>The states read after each step, as far as the run got.</returns>
-    private static async Task<List<JsonNode>> PressDiagnosticsTwiceAsync(TimeProvider clock, Action<string> stage, CancellationToken stop)
+    private static async Task<List<JsonNode>> PressDiagnosticsTwiceAsync(TimeProvider clock, Action<string> stage, StrongBox<bool> flashed, CancellationToken stop)
     {
         List<JsonNode> states = [];
         try
@@ -294,6 +317,8 @@ internal static class ScreenSlice
                     try
                     {
                         await StepThroughAsync(session, clock, stage, states, stop).ConfigureAwait(false);
+                        await AvSync.FlashWithToneAsync(session, (point, what) => ClickAsync(session, point, stage, what), clock, stop).ConfigureAwait(false);
+                        flashed.Value = true;
                     }
                     catch (WebSocketException)
                     {
@@ -363,7 +388,7 @@ internal static class ScreenSlice
     private static async Task<JsonNode> PressAndFollowAsync(DevToolsSession session, JsonNode button, TimeProvider clock, Action<string> stage, string name, CancellationToken stop)
     {
         _ = await session.EvaluateAsync(MotionStartScript, Step).ConfigureAwait(false);
-        await ClickAsync(session, button, stage).ConfigureAwait(false);
+        await ClickAsync(session, button, stage, "Diagnostics").ConfigureAwait(false);
         await Task.Delay(Settle, clock, stop).ConfigureAwait(false);
         JsonNode motion = JsonNode.Parse(await session.EvaluateAsync(MotionStopScript, Step).ConfigureAwait(false)) ?? new JsonArray();
         JsonNode state = await ReadStateAsync(session).ConfigureAwait(false);
@@ -395,11 +420,11 @@ internal static class ScreenSlice
             ?? throw new InvalidOperationException("The screen's elements are gone.");
 
     /// <summary>Presses and releases the left button at a page point, as Chromium's input pipeline receives a mouse click.</summary>
-    private static async Task ClickAsync(DevToolsSession session, JsonNode point, Action<string> stage)
+    private static async Task ClickAsync(DevToolsSession session, JsonNode point, Action<string> stage, string what)
     {
         double x = (double)point["x"]!;
         double y = (double)point["y"]!;
-        stage(string.Create(CultureInfo.InvariantCulture, $"press Diagnostics at {x:F0},{y:F0}"));
+        stage(string.Create(CultureInfo.InvariantCulture, $"press {what} at {x:F0},{y:F0}"));
         foreach (string type in new[] { "mouseMoved", "mousePressed", "mouseReleased" })
         {
             var parameters = new JsonObject { ["type"] = type, ["x"] = x, ["y"] = y, ["button"] = "left", ["clickCount"] = string.Equals(type, "mouseMoved", StringComparison.Ordinal) ? 0 : 1 };

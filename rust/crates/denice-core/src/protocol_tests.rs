@@ -49,4 +49,7 @@ fn constants_equal_the_shared_protocol_file() {
     for (key, value) in expected {
         assert!(has(&spec, key, &value), "eng/loader-protocol.json: {key} is not {value}");
     }
+    for (os, helper) in [("osx", BROWSER_HELPER_OSX), ("win", BROWSER_HELPER_WIN), ("linux", BROWSER_HELPER_LINUX)] {
+        assert!(has(&spec, os, helper), "eng/loader-protocol.json: browser.helper.{os} is not {helper}");
+    }
 }

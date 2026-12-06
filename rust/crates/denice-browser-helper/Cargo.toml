@@ -1,0 +1,22 @@
+[package]
+name = "denice-browser-helper"
+description = "The browser helper (`CEF/denice-browser-helper` in a version folder): the one program CEF starts for each of the browser's own processes. It only runs CefExecuteProcess; no .NET loads in it."
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "denice-browser-helper"
+path = "src/main.rs"
+
+[dependencies]
+denice-core.workspace = true
+libloading.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = ["Win32_System_LibraryLoader"] }
+
+[lints]
+workspace = true
