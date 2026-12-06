@@ -97,10 +97,10 @@ public sealed class Win32WindowTests
 
         Assert.Throws<ArgumentOutOfRangeException>(() => ServiceLookup.Get<IWin32Window>().SetProcessDpiAwareness(3));
         Assert.Throws<ArgumentOutOfRangeException>(() => ServiceLookup.Get<IWin32Window>().SetProcessDpiAwareness(-1));
-        Assert.Throws<ArgumentException>(() => ServiceLookup.Get<IWin32Window>().RegisterClass(string.Empty, 0, new IgnoringProcedure()));
-        Assert.Throws<ArgumentNullException>(() => ServiceLookup.Get<IWin32Window>().RegisterClass("DeniceUnused", 0, null!));
-        Assert.Throws<ArgumentException>(() => ServiceLookup.Get<IWin32Window>().CreateWindow(string.Empty, "title", 0, 0, 0, 1, 1, 0));
-        Assert.Throws<ArgumentNullException>(() => ServiceLookup.Get<IWin32Window>().CreateWindow("DeniceUnused", null!, 0, 0, 0, 1, 1, 0));
+        Assert.Throws<ArgumentException>(() => ServiceLookup.Get<IWin32Window>().RegisterClass(string.Empty, 0));
+        Assert.Throws<ArgumentException>(() => ServiceLookup.Get<IWin32Window>().CreateWindow(string.Empty, "title", 0, 0, 0, 1, 1, 0, new IgnoringProcedure()));
+        Assert.Throws<ArgumentNullException>(() => ServiceLookup.Get<IWin32Window>().CreateWindow("DeniceUnused", null!, 0, 0, 0, 1, 1, 0, new IgnoringProcedure()));
+        Assert.Throws<ArgumentNullException>(() => ServiceLookup.Get<IWin32Window>().CreateWindow("DeniceUnused", "title", 0, 0, 0, 1, 1, 0, null!));
         Assert.Throws<ArgumentOutOfRangeException>(() => ServiceLookup.Get<IWin32Window>().DefaultProcedure(0, 0, 0, 0));
         Assert.Throws<ArgumentOutOfRangeException>(() => ServiceLookup.Get<IWin32Window>().DestroyWindow(0));
         Assert.Throws<ArgumentOutOfRangeException>(() => ServiceLookup.Get<IWin32Window>().ShowWindow(0, 5));
@@ -131,6 +131,30 @@ public sealed class Win32WindowTests
 
             Assert.False(window.IsOpen, $"Platform {platform}'s window did not get its WM_CLOSE.");
         }
+    }
+
+    [Fact]
+    public void WindowsOpenAtOnceFromTwoPlatformsEachGetTheirOwnMessages()
+    {
+        // Each window keeps the procedure it was created with: the second platform's registration, made while the first
+        // platform's window is still open, must not take that window's messages. SC_CLOSE through DefWindowProcW sends
+        // WM_CLOSE through the class's procedure to the window's own procedure.
+        using TestLayer first = TestLookup.Begin(Unfaked.Production);
+        first.Register(PlatformServices.Register);
+        using var one = WindowsWindow.Create(320, 240, new CallbackFailures());
+        using TestLayer second = TestLookup.Begin(Unfaked.Production);
+        second.Register(PlatformServices.Register);
+        using var two = WindowsWindow.Create(320, 240, new CallbackFailures());
+        Assert.True(one.IsOpen && two.IsOpen);
+
+        _ = ServiceLookup.Get<IWin32Window>().DefaultProcedure(one.Handle, 0x0112, 0xF060, 0);
+
+        Assert.False(one.IsOpen, "The first platform's window did not get its WM_CLOSE while the second platform's was open.");
+        Assert.True(two.IsOpen, "The second platform's window took the first platform's WM_CLOSE.");
+
+        _ = ServiceLookup.Get<IWin32Window>().DefaultProcedure(two.Handle, 0x0112, 0xF060, 0);
+
+        Assert.False(two.IsOpen, "The second platform's window did not get its WM_CLOSE.");
     }
 
     /// <summary>A window procedure target that handles nothing.</summary>

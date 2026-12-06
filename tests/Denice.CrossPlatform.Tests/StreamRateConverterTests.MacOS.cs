@@ -1,5 +1,8 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using System.Collections.Concurrent;
+using System.Diagnostics.Tracing;
+using System.Globalization;
 using System.Runtime.InteropServices;
 using Denice.CrossPlatform.MacOS.Browser;
 using Denice.CrossPlatform.MacOS.Native;
@@ -186,6 +189,7 @@ public sealed class StreamRateConverterTests(ITestOutputHelper output)
         using StreamRateConverter converter = StreamRateConverter.Create(stream);
         source.Select(source.Sine);
         source.Recording = false;
+        using var evidence = AllocationEvidence.Start();
         for (int cycle = 0; cycle < 100; cycle++)
         {
             _ = converter.Pull(FakeSource.MixerHostTime, 512);
@@ -198,25 +202,40 @@ public sealed class StreamRateConverterTests(ITestOutputHelper output)
         var warmUp = new List<long>();
         while (warmUp.Count < WarmUpWindows && (warmUp.Count == 0 || warmUp[^1] != 0))
         {
-            warmUp.Add(AllocatedOverPulls(converter));
+            warmUp.Add(AllocatedOverPulls(converter, evidence));
         }
 
-        long[] measured = [.. Enumerable.Range(0, MeasuredWindows).Select(_ => AllocatedOverPulls(converter))];
+        long[] measured = [.. Enumerable.Range(0, MeasuredWindows).Select(_ => AllocatedOverPulls(converter, evidence))];
         source.Recording = true;
         output.WriteLine($"managed bytes allocated per 10000-pull window: warm-up {string.Join(", ", warmUp)}; measured {string.Join(", ", measured)}");
+        if (warmUp[^1] != 0 || measured.Any(allocated => allocated != 0))
+        {
+            // Evidence for the cause, before any change to the warm-up (run 47570994146: warm-up 0, then 7952 once).
+            output.WriteLine(evidence.Describe());
+        }
+
         Assert.True(warmUp[^1] == 0, $"No 10000-pull window allocated zero within {WarmUpWindows} warm-up windows: {string.Join(", ", warmUp)}.");
         Assert.All(measured, allocated => Assert.True(allocated == 0, $"A 10000-pull window allocated {allocated} bytes after the warm-up."));
     }
 
-    private static long AllocatedOverPulls(StreamRateConverter converter)
+    // Each pull's own allocation goes into the evidence's preallocated array, so measuring it allocates nothing; the
+    // window's marks and its record are written outside the measured span.
+    private static long AllocatedOverPulls(StreamRateConverter converter, AllocationEvidence evidence)
     {
+        long[] pulls = evidence.BeginWindow();
         long before = GC.GetAllocatedBytesForCurrentThread();
-        for (int cycle = 0; cycle < 10000; cycle++)
+        long last = before;
+        for (int cycle = 0; cycle < pulls.Length; cycle++)
         {
             _ = converter.Pull(FakeSource.MixerHostTime, 512);
+            long now = GC.GetAllocatedBytesForCurrentThread();
+            pulls[cycle] = now - last;
+            last = now;
         }
 
-        return GC.GetAllocatedBytesForCurrentThread() - before;
+        long allocated = last - before;
+        evidence.EndWindow(allocated);
+        return allocated;
     }
 
     private static float[] Convert(FakeSource source, RenderFunction signal, int channels, uint[] labels, int cycle, int total) => Convert(source, signal, channels, labels, cycle, total, out _);
@@ -265,6 +284,100 @@ public sealed class StreamRateConverterTests(ITestOutputHelper output)
     /// One test's fake Chromium stream source: the selected signal, pulled exactly as the redirection pulls Chromium's render
     /// callback, and the requests it received.
     /// </summary>
+    /// <summary>
+    /// What a failing allocation window shows: the pulls that allocated and how much, and the runtime's own events (JIT and
+    /// tiered compilation, type and assembly loads, GC) in time order between each window's start and end marks, so a
+    /// one-time runtime step can be told from an allocation in the converter.
+    /// </summary>
+    private sealed class AllocationEvidence : EventListener
+    {
+        private const string RuntimeSource = "Microsoft-Windows-DotNETRuntime";
+
+        // GC (0x1), Loader (0x8), Jit (0x10), Compilation (0x1000000000, tiered compilation) and TypeDiagnostic (0x8000000000).
+        private const long RuntimeKeywords = 0x1 | 0x8 | 0x10 | 0x10_0000_0000 | 0x80_0000_0000;
+
+        private readonly ConcurrentQueue<EventWrittenEventArgs> _events = new();
+        private readonly List<string> _windows = [];
+        private readonly long[] _pulls = new long[10000];
+        private WindowMarks? _marks;
+        private int _window;
+
+        private AllocationEvidence()
+        {
+        }
+
+        public override void Dispose()
+        {
+            _marks?.Dispose();
+            base.Dispose();
+        }
+
+        internal static AllocationEvidence Start()
+        {
+            var evidence = new AllocationEvidence();
+            evidence._marks = new WindowMarks();
+            return evidence;
+        }
+
+        internal long[] BeginWindow()
+        {
+            _marks?.Begin(_window);
+            Array.Clear(_pulls);
+            return _pulls;
+        }
+
+        internal void EndWindow(long allocated)
+        {
+            _marks?.End(_window, allocated);
+            string[] allocating = [.. _pulls.Select((bytes, pull) => (bytes, pull)).Where(entry => entry.bytes != 0).Select(entry => string.Create(CultureInfo.InvariantCulture, $"pull {entry.pull}: {entry.bytes} bytes"))];
+            _windows.Add(string.Create(CultureInfo.InvariantCulture, $"window {_window}: {allocated} bytes{(allocating.Length == 0 ? string.Empty : "; " + string.Join(", ", allocating))}"));
+            _window++;
+        }
+
+        internal string Describe()
+        {
+            EventWrittenEventArgs[] events = [.. _events.OrderBy(written => written.TimeStamp)];
+            var lines = new List<string>(_windows) { string.Create(CultureInfo.InvariantCulture, $"runtime events received: {events.Length}, in time order (window marks included):") };
+            lines.AddRange(events.Select(Line));
+            return string.Join('\n', lines);
+        }
+
+        protected override void OnEventSourceCreated(EventSource eventSource)
+        {
+            if (string.Equals(eventSource.Name, RuntimeSource, StringComparison.Ordinal))
+            {
+                EnableEvents(eventSource, EventLevel.Verbose, (EventKeywords)RuntimeKeywords);
+            }
+            else if (string.Equals(eventSource.Name, WindowMarks.SourceName, StringComparison.Ordinal))
+            {
+                EnableEvents(eventSource, EventLevel.Informational);
+            }
+        }
+
+        protected override void OnEventWritten(EventWrittenEventArgs eventData) => _events.Enqueue(eventData);
+
+        private static string Line(EventWrittenEventArgs written)
+        {
+            string payload = written.PayloadNames is { } names && written.Payload is { } values
+                ? string.Join(", ", names.Zip(values, (name, value) => name + "=" + System.Convert.ToString(value, CultureInfo.InvariantCulture)))
+                : string.Empty;
+            return string.Create(CultureInfo.InvariantCulture, $"{written.TimeStamp:HH:mm:ss.ffffff} {written.EventName} {payload}");
+        }
+    }
+
+    /// <summary>The start and end of each measured window, in the same event stream as the runtime's events.</summary>
+    [EventSource(Name = SourceName)]
+    private sealed class WindowMarks : EventSource
+    {
+        internal const string SourceName = "Denice-Tests-AllocationWindows";
+
+        [Event(1, Level = EventLevel.Informational)]
+        public void Begin(int window) => WriteEvent(1, window);
+
+        [Event(2, Level = EventLevel.Informational)]
+        public void End(int window, long allocated) => WriteEvent(2, window, allocated);
+    }
+
     private sealed class FakeSource
     {
         internal const ulong MixerHostTime = 123456789;
