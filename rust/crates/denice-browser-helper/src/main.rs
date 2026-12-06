@@ -21,14 +21,14 @@ fn main() {
 fn run(args: &[OsString]) -> i32 {
     let helper = match denice_core::platform::running_program() {
         Ok(path) => path,
-        Err(e) => return report::failure(args, &format!("cannot find this program's own path: {e}")),
+        Err(e) => return report::failure(report::Step::OwnPath, &format!("cannot find this program's own path: {e}")),
     };
     let Some(library) = denice_core::platform::browser_library_beside_helper(&helper) else {
         let message = format!("{} is not in a version folder's browser helper place", helper.display());
-        return report::failure(args, &message);
+        return report::failure(report::Step::Place, &message);
     };
     match subprocess::run(&library, args) {
         Ok(code) => code,
-        Err(e) => report::failure(args, &e.to_string()),
+        Err(e) => report::failure(e.step(), &e.to_string()),
     }
 }

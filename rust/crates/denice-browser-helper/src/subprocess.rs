@@ -10,6 +10,8 @@ use std::ffi::{OsString, c_char, c_int, c_void};
 use std::fmt;
 use std::path::{Path, PathBuf};
 
+use crate::report::Step;
+
 /// The CEF API version the browser's `CefGlue` binding selects (its `CEF_API_VERSION`): CEF 156. A test keeps it equal to
 /// the pinned CEF (`DeniceCefVersion` in Directory.Packages.props).
 pub const CEF_API_VERSION: c_int = 15600;
@@ -38,6 +40,19 @@ impl fmt::Display for SubprocessError {
                 write!(f, "cannot pass {} to CEF: it contains a NUL character", text.to_string_lossy())
             }
             Self::NotACefProcess => write!(f, "only the browser starts this program, for one of its own processes"),
+        }
+    }
+}
+
+impl SubprocessError {
+    /// The helper's step that failed, which gives the helper's exit code.
+    pub const fn step(&self) -> Step {
+        match self {
+            Self::LoadLibrary(..) => Step::LoadLibrary,
+            Self::MissingFunction(..) => Step::Function,
+            #[cfg(not(windows))]
+            Self::InvalidArgument(_) => Step::CommandLine,
+            Self::NotACefProcess => Step::CommandLine,
         }
     }
 }

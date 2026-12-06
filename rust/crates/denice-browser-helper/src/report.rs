@@ -1,42 +1,30 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 //! How the helper reports that it could not run CEF's process. The browser sees only the process's exit code, and on
-//! Windows the helper has no console, so the reason goes to standard error and also into the browser's log file: CEF
-//! passes the browser's `--log-file` to each of its processes.
+//! Windows the helper has no console, so each step that can fail has its own exit code (CI reads it from the browser's
+//! report of the page process's end); the reason also goes to standard error.
 
-use std::ffi::OsString;
-use std::io::Write;
-use std::path::PathBuf;
-
-/// The exit code when the helper cannot run CEF's process. It is not one of Chromium's own small result codes (CEF's
-/// `cef_resultcode_t`, where 1 is `RESULT_CODE_KILLED`), so the browser's report of the process's end tells the helper's
-/// failure apart from Chromium's.
-pub const EXIT_FAILED: i32 = 100;
-
-/// The switch that names the browser's log file on each of CEF's processes' command lines.
-const LOG_FILE_SWITCH: &str = "--log-file=";
-
-/// Reports `message` on standard error and in the browser's log file, if the command line names one; returns
-/// [`EXIT_FAILED`].
-pub fn failure(args: &[OsString], message: &str) -> i32 {
-    let line = format!("denice-browser-helper (exit code {EXIT_FAILED}): {message}");
-    eprintln!("{line}");
-    if let Some(log) = log_file(args) {
-        let written = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&log)
-            .and_then(|mut file| writeln!(file, "{line}"));
-        if let Err(e) = written {
-            eprintln!("denice-browser-helper: cannot write to the browser's log file {}: {e}", log.display());
-        }
-    }
-    EXIT_FAILED
+/// A step of the helper that can fail before CEF's process runs. Each has its own exit code, above Chromium's own small
+/// result codes (CEF's `cef_resultcode_t`, where 1 is `RESULT_CODE_KILLED`), so the browser's report tells them apart.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Step {
+    /// Finding this program's own path.
+    OwnPath = 100,
+    /// Finding the version folder's CEF library from the helper's place in it.
+    Place = 101,
+    /// Loading the CEF library.
+    LoadLibrary = 102,
+    /// Finding a function the helper calls in the CEF library.
+    Function = 103,
+    /// Reading the command line CEF started the helper with.
+    CommandLine = 104,
 }
 
-/// The browser's log file that `args` names, if any.
-fn log_file(args: &[OsString]) -> Option<PathBuf> {
-    args.iter().find_map(|arg| arg.to_str()?.strip_prefix(LOG_FILE_SWITCH).map(PathBuf::from))
+/// Reports `message` for `step` on standard error; returns the step's exit code.
+pub fn failure(step: Step, message: &str) -> i32 {
+    let code = step as i32;
+    eprintln!("denice-browser-helper (exit code {code}): {message}");
+    code
 }
 
 #[cfg(test)]
