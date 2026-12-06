@@ -57,7 +57,7 @@ on:
   # working pushes build and upload the normal artifacts with releases suppressed (ship=false below);
   # dev publishes pre-releases and main public releases.
   push:
-    branches: [working, fast, dev, main]
+    branches: [working, fast, dev, main, probe/gpu-out-of-process]
   # GitHub's merge queue (Tim, 2026-11-30: batch merges so CI is not one PR at a time): each queued group of PRs is
   # built on top of the latest target branch and must pass `gate` before the whole group merges; a failing group is
   # split by GitHub until the breaking PR is found. A merge group never signs or releases (those run on the push the
@@ -312,6 +312,8 @@ jobs:
           ship=true
           # working is the default branch for quick merges: its pushes build and upload artifacts but never release.
           if [ "${{ github.ref }}" = refs/heads/working ]; then ship=false; fi
+          # THROWAWAY PROBE (#189): this branch never releases.
+          if [ "${{ github.ref }}" = refs/heads/probe/gpu-out-of-process ]; then ship=false; fi
           if [ "$ship" = true ] && [ "${{ github.event_name }}" = push ] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
             changed="$(git diff --name-only "$BEFORE" "$GITHUB_SHA")"
             if [ -n "$changed" ] && ! grep -vE '(^docs/|\.md$)' <<< "$changed" > /dev/null; then ship=false; fi
@@ -328,7 +330,7 @@ jobs:
         uses: ./.github/actions/ci-version-file
         with:
           github-token: ${{ github.token }}
-          channel: ${{ github.event_name == 'merge_group' && 'merge-queue' || github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || (github.ref == 'refs/heads/dev' && 'dev' || (github.ref == 'refs/heads/fast' && 'fast' || (github.ref == 'refs/heads/working' && 'working' || ''))) }}
+          channel: ${{ github.event_name == 'merge_group' && 'merge-queue' || github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || (github.ref == 'refs/heads/dev' && 'dev' || (github.ref == 'refs/heads/fast' && 'fast' || ((github.ref == 'refs/heads/working' || github.ref == 'refs/heads/probe/gpu-out-of-process') && 'working' || ''))) }}
       - name: Capture immutable ordinary CI checkout provenance
         env:
           SOURCE_REPOSITORY: ${{ github.repository }}
