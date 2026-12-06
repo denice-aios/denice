@@ -53,21 +53,26 @@ try {
 <TestRun xmlns="http://microsoft.com/schemas/VisualStudio/TeamTest/2010">
 <Results>
 <UnitTestResult testName="HardwareWindowSubmitsDistinctGpuFramesAndCloses" outcome="Passed" />
-<UnitTestResult testName="HardwareEncoderDecodesHeldFramesWithCorrectOrientationAndTimes" outcome="Passed" />
+<UnitTestResult testName="HardwareEncoderDecodesFramesWithCorrectOrientationAndTimes" outcome="Passed" />
+<UnitTestResult testName="HardwareEncoderKeepsUnevenFrameTimes" outcome="Passed" />
 <UnitTestResult testName="ImportedTexturePreservesColorAndOrientation(textureFormat: &quot;Rgba8&quot;, colorType: Rgba8888)" outcome="Passed" />
 <UnitTestResult testName="ImportedTexturePreservesColorAndOrientation(textureFormat: &quot;Bgra8&quot;, colorType: Bgra8888)" outcome="Passed" />
+<UnitTestResult testName="TheScreenStartsInNoneAndDiagnosticsOpensAndClosesTheEmptyDisplayInGoldenRight" outcome="Passed" />
+<UnitTestResult testName="TheCoreOpensDiagnosticsAndShowsTheOsAndCpuCardsWithTheRunner" outcome="Passed" />
+<UnitTestResult testName="ImportDevicePicturesOpenOnTheDrawDeviceAndTheSharedFenceReachesEveryFrame" outcome="Passed" />
+<UnitTestResult testName="SecondBrowserInstanceRunsInItsOwnRequestContext" outcome="Passed" />
 </Results>
-<ResultSummary outcome="Completed"><Counters total="4" executed="4" passed="4" /></ResultSummary>
+<ResultSummary outcome="Completed"><Counters total="9" executed="9" passed="9" /></ResultSummary>
 </TestRun>
 '@
     $trxPath = Join-Path $directory 'hardware.trx'
     $trx.Replace('outcome="Passed"', 'outcome="NotExecuted"') | Set-Content $trxPath
     Assert-Rejected 'skipped hardware fixtures' $readHardware
-    $trx.Replace('HardwareEncoderDecodesHeldFramesWithCorrectOrientationAndTimes', 'SomeOtherTest') | Set-Content $trxPath
+    $trx.Replace('HardwareEncoderDecodesFramesWithCorrectOrientationAndTimes', 'SomeOtherTest') | Set-Content $trxPath
     Assert-Rejected 'encoder fixture absent' $readHardware
     $trx.Replace('&quot;Bgra8&quot;', '&quot;Rgba8&quot;') | Set-Content $trxPath
     Assert-Rejected 'BGRA fixture absent and RGBA duplicated' $readHardware
-    $trx.Replace('executed="4"', 'executed="3"') | Set-Content $trxPath
+    $trx.Replace('executed="9"', 'executed="8"') | Set-Content $trxPath
     Assert-Rejected 'incomplete execution counters' $readHardware
     $trx | Set-Content $trxPath
     $hardwareResult = & $readHardware

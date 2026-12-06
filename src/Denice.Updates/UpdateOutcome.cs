@@ -16,6 +16,9 @@ public sealed record UpdateOutcome(UpdateResult Result, string? Version, string?
     /// <summary>Gets the outcome of a check in a version no loader started.</summary>
     public static UpdateOutcome NotInstalledByLoader { get; } = new(UpdateResult.NotInstalledByLoader, null, null);
 
+    /// <summary>Gets the outcome of a check in a local build, which never updates.</summary>
+    public static UpdateOutcome LocalBuild { get; } = new(UpdateResult.LocalBuild, null, null);
+
     /// <summary>Gets the outcome of a check that found nothing newer.</summary>
     public static UpdateOutcome NoNewerVersion { get; } = new(UpdateResult.NoNewerVersion, null, null);
 

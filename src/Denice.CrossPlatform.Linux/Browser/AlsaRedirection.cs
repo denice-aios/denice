@@ -1,5 +1,6 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using Denice.Composition;
 using Denice.CrossPlatform.Linux.Native;
 using Denice.Desktop;
 using Denice.Desktop.Audio;
@@ -14,31 +15,22 @@ namespace Denice.CrossPlatform.Linux.Browser;
 /// recover, drain, close) is answered from its queue. Capture handles and every call on a handle DENICE did not open go to
 /// the real libasound; device listing is not patched.
 /// </summary>
-internal sealed class AlsaRedirection : IAlsaRedirectionTarget
+internal sealed class AlsaRedirection : IAlsaRedirection
 {
     private const int Invalid = -22;
     private const int Again = -11;
-    private readonly IAlsaRedirectionHost _host;
-    private readonly MixerCore _mixer;
     private readonly Lock _gate = new();
     private readonly Dictionary<string, nint> _originals = new(StringComparer.Ordinal);
     private readonly Dictionary<nint, AlsaPlaybackStream> _streams = [];
 
-    /// <summary>Initializes a new instance of the <see cref="AlsaRedirection"/> class and installs it with the owner.</summary>
-    /// <param name="host">The ALSA owner's redirection side.</param>
-    /// <param name="mixer">The mixer that pulls every redirected playback handle.</param>
-    internal AlsaRedirection(IAlsaRedirectionHost host, MixerCore mixer)
+    /// <summary>Initializes a new instance of the <see cref="AlsaRedirection"/> class; made only in
+    /// <see cref="Registration.Register"/>. <see cref="Install"/> installs it with the owner.</summary>
+    internal AlsaRedirection()
     {
-        _host = host ?? throw new ArgumentNullException(nameof(host));
-        _mixer = mixer ?? throw new ArgumentNullException(nameof(mixer));
-        Replacements = host.Redirect(this);
     }
 
-    /// <summary>Gets the replacement function for each redirected snd_pcm_* name.</summary>
-    internal IReadOnlyDictionary<string, nint> Replacements { get; }
-
-    /// <summary>Gets the DENICE playback handles open now.</summary>
-    internal int OpenStreams
+    /// <inheritdoc />
+    public int OpenStreams
     {
         get
         {
@@ -61,7 +53,7 @@ internal sealed class AlsaRedirection : IAlsaRedirectionTarget
     /// <inheritdoc />
     public nint OpenPlayback(string device, int mode)
     {
-        var playback = new AlsaPlaybackStream(_host, device);
+        var playback = new AlsaPlaybackStream(device);
         lock (_gate)
         {
             _streams[playback.Handle] = playback;
@@ -102,7 +94,7 @@ internal sealed class AlsaRedirection : IAlsaRedirectionTarget
             return Invalid;
         }
 
-        _mixer.Register(stream);
+        _ = ServiceLookup.Get<MixerCore>().Register(stream);
         AudioTrace.Note($"redirected ALSA stream 0x{pcm:x}: buffer {stream.BufferFrames} frames");
         return 0;
     }
@@ -154,7 +146,7 @@ internal sealed class AlsaRedirection : IAlsaRedirectionTarget
                 return null;
             }
 
-            _mixer.Unregister(stream);
+            ServiceLookup.Get<MixerCore>().Unregister(stream);
             AudioTrace.Note($"closed redirected ALSA stream 0x{pcm:x}: frames written {stream.FramesWritten}, mixed {stream.Ring.Mixed}, underruns {stream.Ring.Underruns}");
             return 0;
         }
@@ -244,12 +236,12 @@ internal sealed class AlsaRedirection : IAlsaRedirectionTarget
         return Invalid;
     }
 
-    /// <summary>Replaces libcef.so's snd_pcm_* slots that are present.</summary>
-    /// <param name="cef">libcef.so's slots.</param>
-    internal void Install(ElfJumpSlots cef)
+    /// <inheritdoc />
+    public void Install(ElfJumpSlots cef)
     {
         ArgumentNullException.ThrowIfNull(cef);
-        foreach (KeyValuePair<string, nint> replacement in Replacements.Where(replacement => cef.Slot(replacement.Key) != 0))
+        IReadOnlyDictionary<string, nint> replacements = ServiceLookup.Get<IAlsaRedirectionHost>().Redirect(this);
+        foreach (KeyValuePair<string, nint> replacement in replacements.Where(replacement => cef.Slot(replacement.Key) != 0))
         {
             nint original = cef.Patch(replacement.Key, replacement.Value);
             lock (_gate)
@@ -259,6 +251,10 @@ internal sealed class AlsaRedirection : IAlsaRedirectionTarget
         }
     }
 
+    private static bool Record(Exception error) => ServiceLookup.Get<MixerCore>().Failures.Record(CallbackSites.Redirection, error);
+
+    private static void Report(string message) => _ = ServiceLookup.Get<MixerCore>().Failures.Record(CallbackSites.Redirection, new RedirectionException(message));
+
     private AlsaPlaybackStream? Find(nint pcm)
     {
         lock (_gate)
@@ -266,8 +262,4 @@ internal sealed class AlsaRedirection : IAlsaRedirectionTarget
             return _streams.GetValueOrDefault(pcm);
         }
     }
-
-    private bool Record(Exception error) => _mixer.Failures.Record(CallbackSites.Redirection, error);
-
-    private void Report(string message) => _ = _mixer.Failures.Record(CallbackSites.Redirection, new RedirectionException(message));
 }

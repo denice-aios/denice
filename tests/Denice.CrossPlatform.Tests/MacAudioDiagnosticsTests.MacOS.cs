@@ -1,8 +1,11 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using Denice.Composition;
 using Denice.CrossPlatform.MacOS.Browser;
 using Denice.CrossPlatform.MacOS.Diagnostics;
+using Denice.CrossPlatform.MacOS.Native;
 using Denice.Desktop.Audio;
+using Denice.TestHelpers;
 using Xunit;
 
 namespace Denice.CrossPlatform.Tests;
@@ -10,17 +13,18 @@ namespace Denice.CrossPlatform.Tests;
 /// <summary>
 /// The macOS browser-audio diagnostics (Denice.CrossPlatform.MacOS.Diagnostics): the probe records the render cycles,
 /// each stream's pulls and the timed events from spans and plain values, and writes its report through the Objective-C
-/// runtime owner's NSLog; installing it makes it the diagnostics and trace probe, and removing it stops both.
+/// runtime owner's NSLog; registering the diagnostics on a layer makes one probe the diagnostics and trace probe there, and
+/// without them neither is on.
 /// </summary>
-[Collection(AudioTraceTests.Collection)]
 public sealed class MacAudioDiagnosticsTests
 {
     [Fact]
     public void TheProbeRecordsCyclesPullsAndEventsAndReportsThem()
     {
+        using TestLayer layer = TestLookup.Begin(Unfaked.Production);
         var probe = new CoreAudioDiagnostics();
         var core = new MixerCore();
-        using RedirectedStream stream = RedirectedStream.Create(0x51);
+        using var stream = new RedirectedStream(0x51);
         float[] silent = new float[4];
         float[] sounding = [0, 0.5f, 0.25f, 0];
 
@@ -34,34 +38,32 @@ public sealed class MacAudioDiagnosticsTests
         probe.Call(0x51, "start", null);
         probe.OwnHandle(0x51);
 
-        nint pool = MacOS.Native.ObjectiveCRuntime.Shared.Call(MacOS.Native.ObjectiveCRuntime.Shared.Class("NSAutoreleasePool"), "new");
+        IObjectiveCRuntime runtime = ServiceLookup.Get<IObjectiveCRuntime>();
+        nint pool = runtime.Call(runtime.Class("NSAutoreleasePool"), "new");
         try
         {
             probe.Report(core);
         }
         finally
         {
-            MacOS.Native.ObjectiveCRuntime.Shared.Release(pool);
+            runtime.Release(pool);
         }
 
         Assert.Throws<ArgumentNullException>(() => probe.Report(null!));
     }
 
     [Fact]
-    public void InstallingTheProbeMakesItTheDiagnosticsAndTraceProbe()
+    public void RegisteringTheDiagnosticsMakesOneProbeTheDiagnosticsAndTraceProbe()
     {
-        CoreAudioDiagnostics probe = CoreAudioDiagnostics.Install();
-        try
+        using (TestLookup.Begin(Unfaked.Production).Register(Denice.CrossPlatform.MacOS.Diagnostics.Registration.Register))
         {
-            Assert.Same(probe, MacAudioDiagnostics.Probe);
+            CoreAudioDiagnostics probe = Assert.IsType<CoreAudioDiagnostics>(ServiceLookup.Get<ICoreAudioProbe>());
+            Assert.Same(probe, ServiceLookup.Get<IRedirectionProbe>());
             Assert.True(AudioTrace.IsOn);
         }
-        finally
-        {
-            MacAudioDiagnostics.Use(null);
-        }
 
-        Assert.Null(MacAudioDiagnostics.Probe);
+        using TestLayer product = TestLookup.Begin(Unfaked.Production);
+        Assert.IsType<NoCoreAudioProbe>(ServiceLookup.Get<ICoreAudioProbe>());
         Assert.False(AudioTrace.IsOn);
     }
 }

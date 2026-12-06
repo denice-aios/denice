@@ -1,0 +1,47 @@
+// Copyright (c) Denice.ai. All rights reserved.
+
+using System;
+using System.Collections.Generic;
+using System.Threading;
+using Denice.Abstractions.Contracts;
+using Denice.Scripting.Run;
+
+namespace Denice.Scripting;
+
+/// <summary>
+/// A script that passed the four gates and was built into its expression tree, ready to run. Read once and built
+/// before it runs, so later edits to its file have no effect.
+/// </summary>
+public sealed class ScriptProgram
+{
+    private readonly Action<ScriptRun> _body;
+    private readonly IReadOnlyList<StepPlan> _plans;
+
+    /// <summary>Initializes a new instance of the <see cref="ScriptProgram"/> class.</summary>
+    /// <param name="body">The compiled tree.</param>
+    /// <param name="plans">The run's steps.</param>
+    internal ScriptProgram(Action<ScriptRun> body, IReadOnlyList<StepPlan> plans)
+    {
+        _body = body;
+        _plans = plans;
+    }
+
+    /// <summary>Gets the compiled tree, for the check that it runs interpreted.</summary>
+    internal Delegate Compiled => _body;
+
+    /// <summary>
+    /// Runs the script on the calling thread, which is the run's own thread: each action call waits until it is done.
+    /// However it ends (passed, failed or stopped) the recording is told to stop, in the run's finally.
+    /// </summary>
+    /// <param name="changed">Receives a new snapshot after every change, on the run's thread.</param>
+    /// <param name="stopping">Stops the run: the running step is Stopped and the steps after it are Skipped.</param>
+    /// <returns>The run as it ended.</returns>
+    public RunSnapshot Run(Action<RunSnapshot> changed, CancellationToken stopping)
+    {
+        ArgumentNullException.ThrowIfNull(changed);
+        var run = new ScriptRun(_plans, changed, stopping);
+        run.Start();
+        _body(run);
+        return run.Snapshot();
+    }
+}

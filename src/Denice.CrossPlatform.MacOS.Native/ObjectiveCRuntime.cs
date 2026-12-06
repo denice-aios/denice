@@ -7,7 +7,7 @@ namespace Denice.CrossPlatform.MacOS.Native;
 /// <summary>
 /// The owned <see cref="IObjectiveCRuntime"/> adapter: the single owner of <c>libobjc</c>, of Foundation's <c>NSLog</c>
 /// and of libSystem's <c>free</c> and <c>_NSConcreteGlobalBlock</c> in the native owner table. Its <c>LibraryImport</c> declarations are its own private members; every other class
-/// reaches the runtime through the interface. It is <c>internal</c> with a <c>private</c> constructor and handed out only as its interface.
+/// reaches the runtime through the interface. It is <c>internal</c>, made only in its assembly's <c>Registration.Register</c> and handed out only as its interface.
 /// </summary>
 internal sealed unsafe partial class ObjectiveCRuntime : IObjectiveCRuntime
 {
@@ -22,13 +22,13 @@ internal sealed unsafe partial class ObjectiveCRuntime : IObjectiveCRuntime
     // The runtime exports objc_msgSend_stret exactly where the indirect convention applies.
     private static readonly bool RectReturnedIndirectly = NativeLibrary.TryGetExport(NativeLibrary.Load(Library), "objc_msgSend_stret", out _);
 
-    // Private constructor (Wall 1): only this class constructs it.
-    private ObjectiveCRuntime()
+    /// <summary>
+    /// Initializes a new instance of the <see cref="ObjectiveCRuntime"/> class. Made only in the assembly's Register
+    /// method.
+    /// </summary>
+    internal ObjectiveCRuntime()
     {
     }
-
-    /// <summary>Gets the runtime, as its interface.</summary>
-    internal static IObjectiveCRuntime Shared { get; } = new ObjectiveCRuntime();
 
     /// <inheritdoc />
     public nint Class(string name) => GetClass(Required(name));
@@ -86,6 +86,9 @@ internal sealed unsafe partial class ObjectiveCRuntime : IObjectiveCRuntime
 
     /// <inheritdoc />
     public nint Send(nint receiver, nint selector, RetainedObject first, nint second) => Message(receiver, Required(selector), first, second);
+
+    /// <inheritdoc />
+    public void Send(nint receiver, nint selector, RetainedObject first, ulong value) => UnsignedLongMessage(receiver, Required(selector), first, value);
 
     /// <inheritdoc />
     public nint Send(nint receiver, nint selector, nint first, nint second, out nint error) =>
@@ -349,6 +352,10 @@ internal sealed unsafe partial class ObjectiveCRuntime : IObjectiveCRuntime
     [LibraryImport(Library, EntryPoint = "objc_msgSend")]
     [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
     private static partial nint UnsignedMessage(nint receiver, nint selector, nuint first, nuint second, nuint third, byte flag);
+
+    [LibraryImport(Library, EntryPoint = "objc_msgSend")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    private static partial void UnsignedLongMessage(nint receiver, nint selector, RetainedObject first, ulong value);
 
     [LibraryImport(Library, EntryPoint = "objc_msgSend")]
     [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]

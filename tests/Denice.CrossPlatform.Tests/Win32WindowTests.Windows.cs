@@ -1,9 +1,12 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System.Runtime.InteropServices;
+using Denice.Composition;
 using Denice.CrossPlatform.Failures;
 using Denice.CrossPlatform.Windows.Desktop;
 using Denice.CrossPlatform.Windows.Native;
+using Denice.Desktop.Frames;
+using Denice.TestHelpers;
 using SkiaSharp;
 using Xunit;
 
@@ -15,21 +18,23 @@ namespace Denice.CrossPlatform.Tests;
 /// </summary>
 public sealed class Win32WindowTests
 {
-    private static readonly IWin32Window Win32 = Win32Window.Shared;
-
     [Fact]
     public void ADesktopWindowShowsItsTitleReportsItsClientAreaPumpsItsMessagesAndCloses()
     {
-        var window = WindowsWindow.Create(320, 240, CallbackFailures.Create());
+        using TestLayer t = TestLookup.Begin(Unfaked.Production);
+        var window = WindowsWindow.Create(320, 240, new CallbackFailures());
         try
         {
             window.ShowTitle("DENICE — Recording failed: disk full");
-            window.Pump();
+            window.Pump(SceneFit.FollowsWindow);
             SKSizeI size = window.GetClientSize();
 
             Assert.True(size.Width > 0 && size.Height > 0, $"The client area is {size.Width}x{size.Height}.");
+            int dpi = ServiceLookup.Get<IWin32Window>().WindowDpi(window.Handle);
+            Assert.True(dpi >= 96, $"The window's monitor reports {dpi} DPI.");
+            Assert.Equal(WindowsWindow.ToPoints(size, dpi), window.GetClientPoints());
             Assert.True(window.IsOpen);
-            Assert.Equal(2, Win32.ReadProcessDpiAwareness());
+            Assert.Equal(2, ServiceLookup.Get<IWin32Window>().ReadProcessDpiAwareness());
         }
         finally
         {
@@ -40,33 +45,43 @@ public sealed class Win32WindowTests
         Assert.False(window.IsOpen);
     }
 
+    [Theory]
+    [InlineData(1024, 768, 96, 1024, 768)]
+    [InlineData(1536, 1152, 144, 1024, 768)]
+    [InlineData(2048, 1536, 192, 1024, 768)]
+    [InlineData(1000, 700, 0, 1000, 700)]
+    public void ThePhysicalClientSizeIsInPointsAtTheMonitorsDpi(int width, int height, int dpi, int pointWidth, int pointHeight) =>
+        Assert.Equal(new SKSizeI(pointWidth, pointHeight), WindowsWindow.ToPoints(new SKSizeI(width, height), dpi));
+
     [Fact]
     public void TheOwnersWindowStepsActOnARealWindow()
     {
-        using var window = WindowsWindow.Create(320, 240, CallbackFailures.Create());
+        using TestLayer t = TestLookup.Begin(Unfaked.Production);
+        using var window = WindowsWindow.Create(320, 240, new CallbackFailures());
         nint handle = window.Handle;
         var point = new WindowPoint { X = 0x100, Y = 0x100 };
 
-        Assert.True(Win32.ScreenToClient(handle, ref point));
-        Win32.CaptureMouse(handle, capture: true);
-        Win32.CaptureMouse(handle, capture: false);
-        _ = Win32.TrackMouseLeave(handle);
-        Assert.True(Win32.SetWindowPosition(handle, new WindowRectangle { Left = 0x100, Top = 0x100, Right = 0x100 + 400, Bottom = 0x100 + 300 }));
-        Assert.True(Win32.SetWindowText(handle, "DENICE — Win32 owner test"));
-        window.Pump();
-        Assert.True(Win32.GetClientRect(handle, out WindowRectangle client));
+        Assert.True(ServiceLookup.Get<IWin32Window>().ScreenToClient(handle, ref point));
+        ServiceLookup.Get<IWin32Window>().CaptureMouse(handle, capture: true);
+        ServiceLookup.Get<IWin32Window>().CaptureMouse(handle, capture: false);
+        _ = ServiceLookup.Get<IWin32Window>().TrackMouseLeave(handle);
+        Assert.True(ServiceLookup.Get<IWin32Window>().SetWindowPosition(handle, new WindowRectangle { Left = 0x100, Top = 0x100, Right = 0x100 + 400, Bottom = 0x100 + 300 }));
+        Assert.True(ServiceLookup.Get<IWin32Window>().SetWindowText(handle, "DENICE — Win32 owner test"));
+        window.Pump(SceneFit.FollowsWindow);
+        Assert.True(ServiceLookup.Get<IWin32Window>().GetClientRect(handle, out WindowRectangle client));
         Assert.True(client.Right > client.Left && client.Bottom > client.Top);
     }
 
     [Fact]
     public void ARectangleAMessagePointsToIsRead()
     {
+        using TestLayer t = TestLookup.Begin(Unfaked.Production);
         var expected = new WindowRectangle { Left = 1, Top = 2, Right = 30, Bottom = 40 };
         WindowRectangle[] storage = [expected];
         GCHandle pinned = GCHandle.Alloc(storage, GCHandleType.Pinned);
         try
         {
-            Assert.Equal(expected, Win32.ReadRectangle(pinned.AddrOfPinnedObject()));
+            Assert.Equal(expected, ServiceLookup.Get<IWin32Window>().ReadRectangle(pinned.AddrOfPinnedObject()));
         }
         finally
         {
@@ -77,36 +92,74 @@ public sealed class Win32WindowTests
     [Fact]
     public void AZeroHandleAnEmptyNameOrAnUnknownAwarenessIsRefusedBeforeTheNativeCall()
     {
+        using TestLayer t = TestLookup.Begin(Unfaked.Production);
         var point = default(WindowPoint);
 
-        Assert.Throws<ArgumentOutOfRangeException>(() => Win32.SetProcessDpiAwareness(3));
-        Assert.Throws<ArgumentOutOfRangeException>(() => Win32.SetProcessDpiAwareness(-1));
-        Assert.Throws<ArgumentException>(() => Win32.RegisterClass(string.Empty, 0, IgnoringProcedure.Instance));
-        Assert.Throws<ArgumentNullException>(() => Win32.RegisterClass("DeniceUnused", 0, null!));
-        Assert.Throws<ArgumentException>(() => Win32.CreateWindow(string.Empty, "title", 0, 0, 0, 1, 1, 0));
-        Assert.Throws<ArgumentNullException>(() => Win32.CreateWindow("DeniceUnused", null!, 0, 0, 0, 1, 1, 0));
-        Assert.Throws<ArgumentOutOfRangeException>(() => Win32.DefaultProcedure(0, 0, 0, 0));
-        Assert.Throws<ArgumentOutOfRangeException>(() => Win32.DestroyWindow(0));
-        Assert.Throws<ArgumentOutOfRangeException>(() => Win32.ShowWindow(0, 5));
-        Assert.Throws<ArgumentOutOfRangeException>(() => Win32.GetClientRect(0, out _));
-        Assert.Throws<ArgumentOutOfRangeException>(() => Win32.CaptureMouse(0, capture: true));
-        Assert.Throws<ArgumentOutOfRangeException>(() => Win32.TrackMouseLeave(0));
-        Assert.Throws<ArgumentOutOfRangeException>(() => Win32.ScreenToClient(0, ref point));
-        Assert.Throws<ArgumentOutOfRangeException>(() => Win32.SetWindowPosition(0, default));
-        Assert.Throws<ArgumentOutOfRangeException>(() => Win32.ReadRectangle(0));
-        Assert.Throws<ArgumentOutOfRangeException>(() => Win32.SetWindowText(0, "title"));
-        Assert.Throws<ArgumentNullException>(() => Win32.SetWindowText(1, null!));
+        Assert.Throws<ArgumentOutOfRangeException>(() => ServiceLookup.Get<IWin32Window>().SetProcessDpiAwareness(3));
+        Assert.Throws<ArgumentOutOfRangeException>(() => ServiceLookup.Get<IWin32Window>().SetProcessDpiAwareness(-1));
+        Assert.Throws<ArgumentException>(() => ServiceLookup.Get<IWin32Window>().RegisterClass(string.Empty, 0));
+        Assert.Throws<ArgumentException>(() => ServiceLookup.Get<IWin32Window>().CreateWindow(string.Empty, "title", 0, 0, 0, 1, 1, 0, new IgnoringProcedure()));
+        Assert.Throws<ArgumentNullException>(() => ServiceLookup.Get<IWin32Window>().CreateWindow("DeniceUnused", null!, 0, 0, 0, 1, 1, 0, new IgnoringProcedure()));
+        Assert.Throws<ArgumentNullException>(() => ServiceLookup.Get<IWin32Window>().CreateWindow("DeniceUnused", "title", 0, 0, 0, 1, 1, 0, null!));
+        Assert.Throws<ArgumentOutOfRangeException>(() => ServiceLookup.Get<IWin32Window>().DefaultProcedure(0, 0, 0, 0));
+        Assert.Throws<ArgumentOutOfRangeException>(() => ServiceLookup.Get<IWin32Window>().DestroyWindow(0));
+        Assert.Throws<ArgumentOutOfRangeException>(() => ServiceLookup.Get<IWin32Window>().ShowWindow(0, 5));
+        Assert.Throws<ArgumentOutOfRangeException>(() => ServiceLookup.Get<IWin32Window>().GetClientRect(0, out _));
+        Assert.Throws<ArgumentOutOfRangeException>(() => ServiceLookup.Get<IWin32Window>().CaptureMouse(0, capture: true));
+        Assert.Throws<ArgumentOutOfRangeException>(() => ServiceLookup.Get<IWin32Window>().TrackMouseLeave(0));
+        Assert.Throws<ArgumentOutOfRangeException>(() => ServiceLookup.Get<IWin32Window>().ScreenToClient(0, ref point));
+        Assert.Throws<ArgumentOutOfRangeException>(() => ServiceLookup.Get<IWin32Window>().SetWindowPosition(0, default));
+        Assert.Throws<ArgumentOutOfRangeException>(() => ServiceLookup.Get<IWin32Window>().ReadRectangle(0));
+        Assert.Throws<ArgumentOutOfRangeException>(() => ServiceLookup.Get<IWin32Window>().SetWindowText(0, "title"));
+        Assert.Throws<ArgumentNullException>(() => ServiceLookup.Get<IWin32Window>().SetWindowText(1, null!));
+    }
+
+    [Fact]
+    public void EachFreshlyRegisteredPlatformsWindowGetsItsOwnMessages()
+    {
+        // The desktop window class is the process's: a platform registered fresh on a test layer finds it registered by an
+        // earlier platform, and its own window must still get its messages. SC_CLOSE through DefWindowProcW sends WM_CLOSE
+        // through the class's procedure, which only the window's own procedure routes to the window.
+        for (int platform = 1; platform <= 2; platform++)
+        {
+            using TestLayer t = TestLookup.Begin(Unfaked.Production);
+            t.Register(PlatformServices.Register);
+            using var window = WindowsWindow.Create(320, 240, new CallbackFailures());
+            Assert.True(window.IsOpen);
+
+            _ = ServiceLookup.Get<IWin32Window>().DefaultProcedure(window.Handle, 0x0112, 0xF060, 0);
+
+            Assert.False(window.IsOpen, $"Platform {platform}'s window did not get its WM_CLOSE.");
+        }
+    }
+
+    [Fact]
+    public void WindowsOpenAtOnceFromTwoPlatformsEachGetTheirOwnMessages()
+    {
+        // Each window keeps the procedure it was created with: the second platform's registration, made while the first
+        // platform's window is still open, must not take that window's messages. SC_CLOSE through DefWindowProcW sends
+        // WM_CLOSE through the class's procedure to the window's own procedure.
+        using TestLayer first = TestLookup.Begin(Unfaked.Production);
+        first.Register(PlatformServices.Register);
+        using var one = WindowsWindow.Create(320, 240, new CallbackFailures());
+        using TestLayer second = TestLookup.Begin(Unfaked.Production);
+        second.Register(PlatformServices.Register);
+        using var two = WindowsWindow.Create(320, 240, new CallbackFailures());
+        Assert.True(one.IsOpen && two.IsOpen);
+
+        _ = ServiceLookup.Get<IWin32Window>().DefaultProcedure(one.Handle, 0x0112, 0xF060, 0);
+
+        Assert.False(one.IsOpen, "The first platform's window did not get its WM_CLOSE while the second platform's was open.");
+        Assert.True(two.IsOpen, "The second platform's window took the first platform's WM_CLOSE.");
+
+        _ = ServiceLookup.Get<IWin32Window>().DefaultProcedure(two.Handle, 0x0112, 0xF060, 0);
+
+        Assert.False(two.IsOpen, "The second platform's window did not get its WM_CLOSE.");
     }
 
     /// <summary>A window procedure target that handles nothing.</summary>
     private sealed class IgnoringProcedure : IWindowProcedureTarget
     {
-        private IgnoringProcedure()
-        {
-        }
-
-        internal static IgnoringProcedure Instance { get; } = new();
-
         public bool Handle(nint window, uint message, nuint wParam, nint lParam) => false;
     }
 }

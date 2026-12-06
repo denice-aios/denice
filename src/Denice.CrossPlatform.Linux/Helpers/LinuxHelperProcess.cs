@@ -14,7 +14,10 @@ internal sealed class LinuxHelperProcess : IHelperProcess
 {
     private readonly Process _process;
 
-    private LinuxHelperProcess(Process process)
+    /// <summary>Initializes a new instance of the <see cref="LinuxHelperProcess"/> class over a started helper; made only
+    /// by the <see cref="HelperProcessMaker"/> registered in <see cref="Registration.Register"/>.</summary>
+    /// <param name="process">The started helper, from <see cref="Launch"/>.</param>
+    internal LinuxHelperProcess(Process process)
     {
         _process = process;
         Input = process.StandardInput.BaseStream;
@@ -56,8 +59,8 @@ internal sealed class LinuxHelperProcess : IHelperProcess
     /// <summary>Starts a resolved helper file.</summary>
     /// <param name="path">The helper file's full path in the installation's helper directory.</param>
     /// <param name="arguments">Its arguments, passed as they are, with no shell.</param>
-    /// <returns>The running helper.</returns>
-    internal static IHelperProcess Start(string path, IReadOnlyList<string> arguments)
+    /// <returns>The running helper's process.</returns>
+    internal static Process Launch(string path, IReadOnlyList<string> arguments)
     {
         ArgumentException.ThrowIfNullOrEmpty(path);
         ArgumentNullException.ThrowIfNull(arguments);
@@ -72,7 +75,6 @@ internal sealed class LinuxHelperProcess : IHelperProcess
             start.ArgumentList.Add(argument);
         }
 
-        Process process = Process.Start(start) ?? throw new InvalidOperationException($"The helper {path} did not start.");
-        return new LinuxHelperProcess(process);
+        return Process.Start(start) ?? throw new InvalidOperationException($"The helper {path} did not start.");
     }
 }

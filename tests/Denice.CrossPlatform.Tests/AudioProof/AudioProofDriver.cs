@@ -5,6 +5,7 @@ using System.Net;
 using System.Net.Sockets;
 using System.Text.Json.Nodes;
 using Denice.Abstractions.Contracts;
+using Denice.Composition;
 using Denice.Desktop.Audio;
 using Denice.Desktop.Browser;
 using Denice.TestHelpers;
@@ -24,7 +25,6 @@ internal static class AudioProofDriver
     private static readonly TimeSpan CaseLimit = TimeSpan.FromSeconds(60);
 
     /// <summary>Runs every case and returns the evidence.</summary>
-    /// <param name="services">The real system services.</param>
     /// <param name="browser">The browser created with the proof's mixer.</param>
     /// <param name="core">The started mixer core.</param>
     /// <param name="cache">The browser cache directory.</param>
@@ -35,10 +35,10 @@ internal static class AudioProofDriver
     /// <param name="only">The page cases to run instead of the whole table (the Windows media-element reference pass runs
     /// only "concurrent"), or null for the whole table.</param>
     /// <returns>The evidence.</returns>
-    internal static Evidence Run(ISystemServices services, IPlatformBrowser browser, MixerCore core, string cache, string explicitDevice, Action<string> stage, Action? started = null, IReadOnlyList<string>? only = null)
+    internal static Evidence Run(IPlatformBrowser browser, MixerCore core, string cache, string explicitDevice, Action<string> stage, Action? started = null, IReadOnlyList<string>? only = null)
     {
         using LoopbackPageServer server = LoopbackPageServer.Start(AudioProofPage.Html);
-        return Drive(services, browser, core, cache, server.First, stage, started, driving =>
+        return Drive(browser, core, cache, server.First, stage, started, driving =>
         {
             if (only is null)
             {
@@ -58,7 +58,6 @@ internal static class AudioProofDriver
     /// Starts the browser on a page, attaches to it once it has loaded, measures the page clock, runs the steps while
     /// pumping the browser, then closes and shuts the browser down with the mixer running and returns the evidence.
     /// </summary>
-    /// <param name="services">The real system services.</param>
     /// <param name="browser">The browser created with the proof's mixer.</param>
     /// <param name="core">The started mixer core.</param>
     /// <param name="cache">The browser cache directory.</param>
@@ -68,18 +67,24 @@ internal static class AudioProofDriver
     /// <param name="steps">The run's steps, on the thread that owns CEF.</param>
     /// <returns>The evidence.</returns>
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Reliability", "CA2000", Justification = "The attached session is disposed by the using declaration once the awaited task completes.")]
-    internal static Evidence Drive(ISystemServices services, IPlatformBrowser browser, MixerCore core, string cache, Uri start, Action<string> stage, Action? started, Action<Driving> steps)
+    internal static Evidence Drive(IPlatformBrowser browser, MixerCore core, string cache, Uri start, Action<string> stage, Action? started, Action<Driving> steps)
     {
-        ArgumentNullException.ThrowIfNull(services);
         ArgumentNullException.ThrowIfNull(steps);
-        TimeProvider clock = services.Clock;
+
+        // A real-time fixture: the real clock paces the run.
+        TimeProvider clock = ServiceLookup.Get<TimeProvider>();
         var evidence = new Evidence();
         evidence.Log.SpeechProgress = () => core.SpeechFramesMixed;
         long origin = clock.GetTimestamp();
         evidence.Log.Now = () => clock.GetElapsedTime(origin).TotalMilliseconds;
         int port = FreePort();
         stage("starting the browser at " + start);
-        browser.Start(start, 400, 200, RecordingFrameSink.Create(new FrameLog()), LoggingSink.Create(evidence.Log), cache, port);
+
+        // The browser delivers its frames and drained audio to the sinks on this run's layer, over the caller's.
+        using TestLayer sinks = TestLookup.Begin(Unfaked.Production)
+            .Use(RecordingFrameSink.Create(new FrameLog()))
+            .Use(LoggingSink.Create(evidence.Log));
+        browser.Start(start, 400, 200, cache, port);
         stage($"browser started, DevTools port {port}");
         var driving = new Driving(browser, clock, evidence, stage, port);
         try
@@ -255,7 +260,7 @@ internal static class AudioProofDriver
             {
                 try
                 {
-                    _browser.Pump();
+                    _browser.PumpAndBeginFrame();
                 }
                 catch (InvalidOperationException error) when (error.Message.Contains("CPU pixels", StringComparison.Ordinal))
                 {

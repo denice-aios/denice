@@ -40,7 +40,7 @@ public sealed class FixedApplicationSession : IApplicationSession
     /// <summary>Attaches an endpoint to a scripted session that has no application server: it is never served.</summary>
     /// <param name="endpoint">The endpoint.</param>
     /// <returns>A handle whose disposal has nothing to detach.</returns>
-    public static IDisposable Unserved(IApplicationEndpoint endpoint)
+    public static IDisposable Unserved(ApplicationEndpoint endpoint)
     {
         ArgumentNullException.ThrowIfNull(endpoint);
         return new UnservedEndpoint();
@@ -59,7 +59,7 @@ public sealed class FixedApplicationSession : IApplicationSession
     public void RequestStop() => stopped.TrySetResult();
 
     /// <inheritdoc />
-    public IDisposable Attach(IApplicationEndpoint endpoint) => Unserved(endpoint);
+    public IDisposable Attach(ApplicationEndpoint endpoint) => Unserved(endpoint);
 
     /// <summary>The handle of an endpoint that no server serves.</summary>
     private sealed class UnservedEndpoint : IDisposable

@@ -17,18 +17,26 @@ fail() { echo "release-update: FAIL: $*" >&2; exit 1; }
 pass() { echo "release-update: ok: $*"; }
 semver_of() { sed -n 's/^SemVer: //p' <<< "$1" | tr -d '\r'; }
 hash_of() { { sha256sum "$1" 2>/dev/null || shasum -a 256 "$1"; } | cut -d' ' -f1; }
+# shellcheck source=eng/install/release-channel.sh
+. "$(dirname "${BASH_SOURCE[0]}")/release-channel.sh"
+# B is tested on its own users' channel (Tim, 2026-12-02: "A user is on main (published) by default, can be invited into
+# dev and fast."): internal for fast, pre-release for dev, the default for main.
+CHANNEL="$(update_channel_of "$B")" || fail "$B is on no release channel"
 
 # A: the newest release published before B that is in the install layout (it ships install.sh and a checksummed zip
-# for this platform, the marker install.sh itself uses). For an internal B, A is an earlier internal build: only a
-# Denice that knows the internal update channel can be offered B. awk reads to the end: exiting early would break gh's
-# pipe (exit 141 under pipefail).
-A="$(gh api "repos/$REPO/releases?per_page=100" --jq '.[] | select(.draft | not) | [.tag_name, ([.assets[].name] | join(" "))] | @tsv' \
+# for this platform, the marker install.sh itself uses) and that B's own users can have installed before it
+# (can_update_from: for main an earlier main, for dev an earlier dev or main, for fast an earlier fast). awk reads to the
+# end: exiting early would break gh's pipe (exit 141 under pipefail).
+EARLIER="$(gh api "repos/$REPO/releases?per_page=100" --jq '.[] | select(.draft | not) | [.tag_name, ([.assets[].name] | join(" "))] | @tsv' \
   | awk -F'\t' -v b="$B" -v rid="$RID" '
       $1 == b { seen = 1; next }
-      !found && seen && (b !~ /-internal$/ || $1 ~ /-internal$/) && index(" " $2 " ", " install.sh ") \
-        && $2 ~ ("denice-v[^ ]*-" rid "\\.zip\\.sha256") { print $1; found = 1 }')"
+      seen && index(" " $2 " ", " install.sh ") && $2 ~ ("denice-v[^ ]*-" rid "\\.zip\\.sha256") { print $1 }')"
+A=""
+for tag in $EARLIER; do
+  if can_update_from "$B" "$tag"; then A="$tag"; break; fi
+done
 if [ -z "$A" ]; then
-  echo "release-update: NOT PROVEN: no release before $B is in the install layout for $RID, so there is nothing to update from yet;"
+  echo "release-update: NOT PROVEN: no release before $B that its users can update from is in the install layout for $RID, so there is nothing to update from yet;"
   echo "release-update: the next release proves this (A = $B)."
   exit 0
 fi
@@ -45,8 +53,7 @@ case "$RID" in
 esac
 # The background check at every start is switched off through Denice's own Settings, so only `denice update` downloads.
 mkdir -p "$DATA" && printf 'updates.enabled: false\n' > "$DATA/settings.yaml"
-# An internal build (from fast) is offered only on the internal update channel.
-case "$B" in *-internal) printf 'updates.channel: internal\n' >> "$DATA/settings.yaml" ;; esac
+[ -z "$CHANNEL" ] || printf 'updates.channel: %s\n' "$CHANNEL" >> "$DATA/settings.yaml"
 INSTALL_URL="https://github.com/$REPO/releases/download/$B/install.sh"
 
 curl -fsSL "$INSTALL_URL" | sh -s -- --version "$A" --no-run --no-modify-path

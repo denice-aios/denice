@@ -2,9 +2,11 @@
 
 using System;
 using System.Collections.Generic;
+using System.Drawing;
 using System.IO;
 using System.Linq;
 using Denice.Abstractions.Contracts;
+using Denice.Composition;
 using Denice.TestHelpers;
 using Denice.Updates;
 using FluentAssertions;
@@ -24,26 +26,13 @@ public sealed class SettingsFileTests : IDisposable
 
     private static readonly UpdateSettings Defaults = new(true, UpdateChannel.PreReleaseUntilStable, TimeSpan.FromHours(6));
 
-    private readonly ISystemServices real;
-    private readonly string home;
-    private readonly ISystemServices services;
-    private readonly SettingsFile settings;
-
-    /// <summary>
-    /// Initializes a new instance of the <see cref="SettingsFileTests"/> class over a fresh temporary home, which is also
-    /// the <c>LOCALAPPDATA</c> folder so the same test runs on Windows.
-    /// </summary>
-    public SettingsFileTests()
-    {
-        real = SystemServicesBuilder.Real().Build();
-        home = real.FileSystem.GetDirectoryWriter().CreateTempSubdirectory("denice-settings-");
-        services = SystemServicesBuilder.Real().With(TemporaryHome(home)).Build();
-        settings = new SettingsFile(services);
-    }
+    private string? home;
+    private SettingsFile settings = null!;
 
     [Fact]
     public void FilePath_IsSettingsYamlInsideTheTemporaryHome()
     {
+        using TestLayer t = Begin();
         settings.FilePath.Should().StartWith(home);
         Path.GetFileName(settings.FilePath).Should().Be("settings.yaml");
     }
@@ -51,15 +40,17 @@ public sealed class SettingsFileTests : IDisposable
     [Fact]
     public void WithNoFile_EverySettingHasItsDefault()
     {
+        using TestLayer t = Begin();
         settings.List().Should().Equal(
             new SettingState("browser.debugPort", "0", "0"),
             new SettingState("browser.gpuCopyTimeoutSeconds", "10", "10"),
             new SettingState("browser.profile", "default", "default"),
+            new SettingState("recording.size", "window", "window"),
             new SettingState("updates.enabled", "true", "true"),
             new SettingState("updates.channel", ChannelDefault, ChannelDefault),
             new SettingState("updates.checkIntervalHours", "6", "6"));
         settings.ReadUpdateSettings().Should().Be(Defaults);
-        UpdateSettings.Read(services).Should().Be(Defaults);
+        UpdateSettings.Read().Should().Be(Defaults);
         UpdateSettings.Defaults.Should().Be(Defaults);
         Exists(settings.FilePath).Should().BeFalse("listing never creates the file");
     }
@@ -67,6 +58,7 @@ public sealed class SettingsFileTests : IDisposable
     [Fact]
     public void BrowserDebugging_IsDisabledByDefaultAndControlledThroughSettings()
     {
+        using TestLayer t = Begin();
         settings.ReadBrowserDebugPort().Should().Be(0);
         settings.Set("browser.debugPort", "9223");
         settings.ReadBrowserDebugPort().Should().Be(9223);
@@ -80,6 +72,7 @@ public sealed class SettingsFileTests : IDisposable
     [InlineData("-1")]
     public void BrowserDebugging_RejectsInvalidPorts(string port)
     {
+        using TestLayer t = Begin();
         Action change = () => settings.Set("browser.debugPort", port);
         change.Should().Throw<InvalidSettingException>();
     }
@@ -87,6 +80,7 @@ public sealed class SettingsFileTests : IDisposable
     [Fact]
     public void BrowserGpuCopyTimeout_IsTenSecondsByDefaultAndControlledThroughSettings()
     {
+        using TestLayer t = Begin();
         settings.ReadBrowserGpuCopyTimeout().Should().Be(TimeSpan.FromSeconds(10));
         settings.Set("browser.gpuCopyTimeoutSeconds", "1");
         settings.ReadBrowserGpuCopyTimeout().Should().Be(TimeSpan.FromSeconds(1));
@@ -104,13 +98,62 @@ public sealed class SettingsFileTests : IDisposable
     [InlineData("ten")]
     public void BrowserGpuCopyTimeout_RejectsValuesOutsideOneToThreeHundredSeconds(string seconds)
     {
+        using TestLayer t = Begin();
         Action change = () => settings.Set("browser.gpuCopyTimeoutSeconds", seconds);
         change.Should().Throw<InvalidSettingException>();
     }
 
     [Fact]
+    public void RecordingSize_FollowsTheWindowByDefaultAndIsFixedThroughSettings()
+    {
+        using TestLayer t = Begin();
+        settings.ReadRecordingSize().Should().BeNull("window, the default, follows the window");
+        settings.Set("recording.size", "1920x1080");
+        settings.ReadRecordingSize().Should().Be(new Size(1920, 1080));
+        settings.Set("recording.size", "320x240");
+        settings.ReadRecordingSize().Should().Be(new Size(320, 240));
+        settings.Set("recording.size", "3840x2160");
+        settings.ReadRecordingSize().Should().Be(new Size(3840, 2160));
+        settings.Set("recording.size", "window");
+        settings.ReadRecordingSize().Should().BeNull();
+        settings.Set("recording.size", "1280x720");
+        settings.Reset("recording.size");
+        settings.ReadRecordingSize().Should().BeNull();
+    }
+
+    [Theory]
+    [InlineData("1921x1080")]
+    [InlineData("1920x1081")]
+    [InlineData("318x240")]
+    [InlineData("320x238")]
+    [InlineData("3842x2160")]
+    [InlineData("3840x2162")]
+    [InlineData("01920x1080")]
+    [InlineData("1920x01080")]
+    [InlineData("1920X1080")]
+    [InlineData("1920x")]
+    [InlineData("x1080")]
+    [InlineData("1920")]
+    [InlineData("-1920x1080")]
+    [InlineData("+1920x1080")]
+    [InlineData("1920x1080x2")]
+    [InlineData("1920 x 1080")]
+    [InlineData("Window")]
+    [InlineData("")]
+    public void RecordingSize_RejectsOddUnboundedOrMalformedSizes(string size)
+    {
+        using TestLayer t = Begin();
+        Action change = () => settings.Set("recording.size", size);
+
+        change.Should().Throw<InvalidSettingException>()
+            .WithMessage($"'{size}' is not a valid value for recording.size; use window, or <width>x<height> in even pixels from 320x240 to 3840x2160.");
+        Exists(settings.FilePath).Should().BeFalse();
+    }
+
+    [Fact]
     public void BrowserProfile_SelectsDirectoryInsideTheSettingsFolder()
     {
+        using TestLayer t = Begin();
         settings.Set("browser.profile", "clean-profile");
         settings.ReadBrowserCachePath().Should().Be(Path.Combine(Path.GetDirectoryName(settings.FilePath)!, "Browser", "clean-profile"));
         settings.Reset("browser.profile");
@@ -124,6 +167,7 @@ public sealed class SettingsFileTests : IDisposable
     [InlineData("space name")]
     public void BrowserProfile_RejectsPathsAndInvalidNames(string profile)
     {
+        using TestLayer t = Begin();
         Action change = () => settings.Set("browser.profile", profile);
         change.Should().Throw<InvalidSettingException>();
     }
@@ -136,8 +180,11 @@ public sealed class SettingsFileTests : IDisposable
     [InlineData("updates.channel", "pre-release")]
     [InlineData("updates.checkIntervalHours", "1")]
     [InlineData("updates.checkIntervalHours", "720")]
+    [InlineData("recording.size", "1920x1080")]
+    [InlineData("recording.size", "window")]
     public void Set_OfAValidValue_IsListedAndWritten(string name, string value)
     {
+        using TestLayer t = Begin();
         SettingState state = settings.Set(name, value);
 
         state.Name.Should().Be(name);
@@ -149,11 +196,12 @@ public sealed class SettingsFileTests : IDisposable
     [Fact]
     public void Set_ReachesTheTypedSettings()
     {
+        using TestLayer t = Begin();
         settings.Set("updates.enabled", "false");
         settings.Set("updates.channel", "stable");
         settings.Set("updates.checkIntervalHours", "24");
 
-        UpdateSettings.Read(services).Should().Be(new UpdateSettings(false, UpdateChannel.Stable, TimeSpan.FromHours(24)));
+        UpdateSettings.Read().Should().Be(new UpdateSettings(false, UpdateChannel.Stable, TimeSpan.FromHours(24)));
     }
 
     [Theory]
@@ -162,6 +210,7 @@ public sealed class SettingsFileTests : IDisposable
     [InlineData("internal", UpdateChannel.Internal)]
     public void AChosenChannel_AlwaysWinsOverTheDefault(string value, UpdateChannel expected)
     {
+        using TestLayer t = Begin();
         settings.Set("updates.channel", value);
 
         settings.ReadUpdateSettings().Channel.Should().Be(expected);
@@ -172,6 +221,7 @@ public sealed class SettingsFileTests : IDisposable
     [Fact]
     public void TheChannelDefault_IsNotAValueTheSettingAccepts()
     {
+        using TestLayer t = Begin();
         Action act = () => settings.Set("updates.channel", ChannelDefault);
 
         act.Should().Throw<InvalidSettingException>();
@@ -184,6 +234,7 @@ public sealed class SettingsFileTests : IDisposable
     [InlineData("updates.checkIntervalHours", "721", "a whole number of hours from 1 to 720")]
     public void Set_OfAnInvalidValue_IsRefusedAndWritesNothing(string name, string value, string allowed)
     {
+        using TestLayer t = Begin();
         Action act = () => settings.Set(name, value);
 
         act.Should().Throw<InvalidSettingException>()
@@ -194,6 +245,7 @@ public sealed class SettingsFileTests : IDisposable
     [Fact]
     public void Set_OfAnUnknownName_IsRefusedNamingTheSettings()
     {
+        using TestLayer t = Begin();
         Action act = () => settings.Set("updates.colour", "red");
 
         act.Should().Throw<InvalidSettingException>().WithMessage("'updates.colour' is not a setting; the settings are *");
@@ -203,6 +255,7 @@ public sealed class SettingsFileTests : IDisposable
     [Fact]
     public void Reset_OfAnUnknownName_IsRefused()
     {
+        using TestLayer t = Begin();
         Action act = () => settings.Reset("updates.colour");
 
         act.Should().Throw<InvalidSettingException>().WithMessage("'updates.colour' is not a setting*");
@@ -211,6 +264,7 @@ public sealed class SettingsFileTests : IDisposable
     [Fact]
     public void Reset_ReturnsOneSettingToItsDefaultAndKeepsTheOthers()
     {
+        using TestLayer t = Begin();
         settings.Set("updates.channel", "stable");
         settings.Set("updates.checkIntervalHours", "12");
 
@@ -224,6 +278,7 @@ public sealed class SettingsFileTests : IDisposable
     [Fact]
     public void Reset_OfEverySetting_LeavesOnlyComments()
     {
+        using TestLayer t = Begin();
         settings.Set("updates.enabled", "false");
 
         settings.Reset("updates.enabled");
@@ -235,14 +290,16 @@ public sealed class SettingsFileTests : IDisposable
     [Fact]
     public void ASecondReader_SeesTheSameSettingsFromTheSameFile()
     {
+        using TestLayer t = Begin();
         settings.Set("updates.channel", "stable");
 
-        new SettingsFile(services).List().Single(state => string.Equals(state.Name, "updates.channel", StringComparison.Ordinal)).Value.Should().Be("stable");
+        new SettingsFile().List().Single(state => string.Equals(state.Name, "updates.channel", StringComparison.Ordinal)).Value.Should().Be("stable");
     }
 
     [Fact]
     public void AHandWrittenFile_WithCommentsAndQuoting_IsRead()
     {
+        using TestLayer t = Begin();
         Write("# mine\nupdates.enabled: 'false'  # off for now\n\nupdates.checkIntervalHours: \"48\"\n");
 
         settings.ReadUpdateSettings().Should().Be(Defaults with { Enabled = false, CheckInterval = TimeSpan.FromHours(48) });
@@ -251,42 +308,46 @@ public sealed class SettingsFileTests : IDisposable
     [Fact]
     public void Write_LeavesOnlyTheSettingsFileAndItsHistoryInItsFolder()
     {
+        using TestLayer t = Begin();
         settings.Set("updates.channel", "stable");
         settings.Set("updates.channel", "pre-release");
 
         string folder = Path.GetDirectoryName(settings.FilePath)!;
-        real.FileSystem.GetDirectoryReader().EnumerateChildren(folder)
+        ServiceLookup.Get<IDirectoryEnumerator>().EnumerateChildren(folder)
             .Select(child => Path.GetFileName(child.FullPath))
             .Should().BeEquivalentTo("settings.yaml", "settings-history");
-        real.FileSystem.GetDirectoryReader().EnumerateChildren(Path.Combine(folder, "settings-history"))
+        ServiceLookup.Get<IDirectoryEnumerator>().EnumerateChildren(Path.Combine(folder, "settings-history"))
             .Should().ContainSingle().Which.FullPath.Should().EndWith(".yaml");
     }
 
     [Fact]
     public void Write_ThatFailsBeforeTheReplace_KeepsTheOldFileAndRemovesTheTemporaryFile()
     {
+        using TestLayer t = Begin();
         settings.Set("updates.channel", "stable");
         string before = Read();
         IRandomGenerator random = FixedGuidFactory.Create();
         string temporary = random.TemporarySiblingPath(settings.FilePath);
-        SystemServicesBuilder builder = SystemServicesBuilder.Real()
-            .SimulateFileSystem()
-            .With(TemporaryHome(home))
-            .With(random);
-        builder.OnFileSystem().Handle(temporary, (operation, passThrough) => operation == FileSystemOperation.ReadAllBytes
+        using TestLayer failing = TestLookup.Begin(Unfaked.Production).Use(random);
+        failing.SimulateFileSystem().Handle(temporary, (operation, passThrough) => operation == FileSystemOperation.ReadAllBytes
             ? throw new IOException("The disk is full.")
             : passThrough());
-        ISystemServices failing = builder.Build();
-        var failingSettings = new SettingsFile(failing);
+        var failingSettings = new SettingsFile();
 
         Action act = () => failingSettings.Set("updates.channel", "pre-release");
 
         act.Should().Throw<IOException>().WithMessage("The disk is full.");
-        failing.FileSystem.GetFileReader().Exists(temporary).Should().BeFalse();
-        failing.FileSystem.GetFileReader().ReadAllText(settings.FilePath).Should().Be(before);
+        ServiceLookup.Get<IFileReader>().Exists(temporary).Should().BeFalse();
+        ServiceLookup.Get<IFileReader>().ReadAllText(settings.FilePath).Should().Be(before);
     }
 
-    public void Dispose() => real.FileSystem.GetDirectoryWriter().DeleteDirectory(home, recursive: true);
+    public void Dispose()
+    {
+        if (home is not null)
+        {
+            ServiceLookup.Process.Production<IDirectoryWriter>().DeleteDirectory(home, recursive: true);
+        }
+    }
 
     // A fake environment whose home is the temporary folder; LOCALAPPDATA points there too, so the per-user folder is
     // inside it on every OS.
@@ -295,13 +356,23 @@ public sealed class SettingsFileTests : IDisposable
             home: root,
             variables: new Dictionary<string, string>(StringComparer.Ordinal) { ["LOCALAPPDATA"] = root });
 
-    private bool Exists(string path) => real.FileSystem.GetFileReader().Exists(path);
+    private static bool Exists(string path) => ServiceLookup.Get<IFileReader>().Exists(path);
 
-    private string Read() => real.FileSystem.GetFileReader().ReadAllText(settings.FilePath);
+    // The test's layer: the real services, with an environment whose home is a fresh temporary folder.
+    private TestLayer Begin()
+    {
+        TestLayer t = TestLookup.Begin(Unfaked.Production);
+        home = ServiceLookup.Get<IDirectoryWriter>().CreateTempSubdirectory("denice-settings-");
+        t.Use(TemporaryHome(home));
+        settings = new SettingsFile();
+        return t;
+    }
+
+    private string Read() => ServiceLookup.Get<IFileReader>().ReadAllText(settings.FilePath);
 
     private void Write(string text)
     {
-        real.FileSystem.GetDirectoryWriter().CreateDirectory(Path.GetDirectoryName(settings.FilePath)!);
-        real.FileSystem.GetFileWriter().WriteAllText(settings.FilePath, text);
+        ServiceLookup.Get<IDirectoryWriter>().CreateDirectory(Path.GetDirectoryName(settings.FilePath)!);
+        ServiceLookup.Get<IFileWriter>().WriteAllText(settings.FilePath, text);
     }
 }

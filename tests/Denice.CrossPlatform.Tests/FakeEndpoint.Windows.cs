@@ -1,7 +1,9 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System.Runtime.InteropServices.Marshalling;
+using Denice.Composition;
 using Denice.CrossPlatform.Windows.Browser;
+using Denice.CrossPlatform.Windows.Native;
 
 namespace Denice.CrossPlatform.Tests;
 
@@ -23,7 +25,7 @@ internal sealed partial class FakeEndpoint(string endpointId, int endpointFlow, 
         _ = Interlocked.Increment(ref _activations);
         if (iid == typeof(IAudioClient).GUID && client is not null)
         {
-            instance = ComNative.Com.Expose(client, iid);
+            instance = ServiceLookup.Get<IComRuntime>().Expose(client, iid);
             return ComNative.Ok;
         }
 

@@ -1,11 +1,12 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using Denice.Abstractions.Contracts;
-using Denice.CrossPlatform.Windows.Browser;
+using Denice.Composition;
 using Denice.Desktop.Audio;
 using Denice.Desktop.Browser;
 using Denice.TestHelpers;
 using Xunit;
+using Xunit.Abstractions;
 using static Denice.CrossPlatform.Tests.MixerHarness;
 
 namespace Denice.CrossPlatform.Tests;
@@ -16,11 +17,13 @@ namespace Denice.CrossPlatform.Tests;
 /// browser-audio redirection installed into a mixer whose output pulls it like a device without reaching one. The browser
 /// must hand over accelerated frames and stop cleanly. What the mixer hears of the page's tone and speech is logged, not
 /// checked: the hosted Windows runners have no audio endpoint, and the mixer heard neither (CI 46476456030), so the audio
-/// checks wait on a decision about an endpoint for these runners.
+/// checks wait on a decision about an endpoint for these runners. The child runs on production's services, with the
+/// fixture's mixer output, sinks and trace probe, and the software graphics around the Windows host, on its layer.
 /// </summary>
 public sealed partial class DesktopGpuTests
 {
     private const string SoftwareBrowserScenario = "software-browser";
+    private const string SoftwareSecondBrowserScenario = "software-" + SecondBrowserScenario.Name;
 
     /// <summary>Runs the browser scenario in a bounded child of this executable, whose main thread CEF runs on.</summary>
     /// <returns>The fixture run.</returns>
@@ -28,47 +31,86 @@ public sealed partial class DesktopGpuTests
     [Trait("Category", "SoftwareGraphics")]
     public async Task CefBrowserPaintsAndStopsCleanlyWithSoftwareGraphics()
     {
-        ISystemServices services = SystemServicesBuilder.Real().Build();
-        string directory = Path.Combine(services.Environment.GetBaseDirectory(), "software-fixture-output", SoftwareBrowserScenario);
-        int exitCode = await FixtureChildProcess.RunAsync(services, _output, SoftwareBrowserScenario, directory, [], static (_, _) => Task.CompletedTask);
+        using TestLayer t = TestLookup.Begin(Unfaked.Production);
+        string directory = Path.Combine(ServiceLookup.Get<IEnvironment>().GetBaseDirectory(), "software-fixture-output", SoftwareBrowserScenario);
+        int exitCode = await FixtureChildProcess.RunAsync(_output, SoftwareBrowserScenario, directory, [], static (_, _) => Task.CompletedTask);
+        Assert.Equal(0, exitCode);
+    }
+
+    /// <summary>
+    /// A second browser instance with its own request context beside DENICE's own (<see cref="SecondBrowserScenario"/>),
+    /// on the Windows GPU.
+    /// </summary>
+    /// <returns>The fixture run.</returns>
+    [Fact]
+    [Trait("Category", "GpuHardware")]
+    public Task SecondBrowserInstanceRunsInItsOwnRequestContext() => RunBrowserScenarioAsync(_output, SecondBrowserScenario.Name);
+
+    /// <summary>The same with software graphics, for the Windows legs, which have no GPU.</summary>
+    /// <returns>The fixture run.</returns>
+    [Fact]
+    [Trait("Category", "SoftwareGraphics")]
+    public Task SecondBrowserInstanceRunsInItsOwnRequestContextWithSoftwareGraphics() => RunBrowserScenarioAsync(_output, SoftwareSecondBrowserScenario);
+
+    private static async Task RunBrowserScenarioAsync(ITestOutputHelper output, string scenario)
+    {
+        using TestLayer t = TestLookup.Begin(Unfaked.Production);
+        string directory = Path.Combine(ServiceLookup.Get<IEnvironment>().GetBaseDirectory(), "fixture-output", scenario);
+        int exitCode = await FixtureChildProcess.RunAsync(output, scenario, directory, [], static (_, _) => Task.CompletedTask).ConfigureAwait(false);
         Assert.Equal(0, exitCode);
     }
 
     /// <summary>Runs only the selected browser fixture, on the OS main thread.</summary>
     private static int Main(string[] args)
     {
-        ISystemServices services = SystemServicesBuilder.Real().Build();
-        FixtureChildProcess.Begin(services);
-        if (args.Length != 2 || !string.Equals(args[0], SoftwareBrowserScenario, StringComparison.Ordinal))
+        // The child runs one scenario: its layer is the whole process's, so threads the OS starts (Chromium's audio
+        // and COM calls, the mixer's render) see the scenario's fakes.
+        using TestLayer t = TestLookup.BeginForProcess(Unfaked.Production);
+        FixtureChildProcess.Begin(t);
+        Action<TestLayer, string>? scenario = args.Length != 2 ? null : args[0] switch
+        {
+            SoftwareBrowserScenario => AssertSoftwareBrowser,
+            SecondBrowserScenario.Name => (layer, output) => AssertSecondBrowser(layer, output, software: false),
+            SoftwareSecondBrowserScenario => (layer, output) => AssertSecondBrowser(layer, output, software: true),
+            ScreenSlice.Scenario => AssertScreen,
+            DiagnosticsSlice.Scenario => AssertDiagnostics,
+            _ => null,
+        };
+        if (scenario is null)
         {
             return 2;
         }
 
-        FixtureChildProcess.Stage(services, "start " + args[0]);
-        AssertSoftwareBrowser(services, args[1]);
-        services.Console.WriteLine("Native fixture completed: " + args[0]);
+        FixtureChildProcess.Stage("start " + args[0]);
+        scenario(t, args[1]);
+        ServiceLookup.Get<IConsole>().WriteLine("Native fixture completed: " + args[0]);
         return 0;
     }
 
-    private static void AssertSoftwareBrowser(ISystemServices services, string output)
+    private static void AssertSoftwareBrowser(TestLayer t, string output)
     {
-        TimeProvider clock = services.Clock;
+        // The fixture child measures real time on the real clock.
+        TimeProvider clock = ServiceLookup.Get<TimeProvider>();
         using var speakers = new FakeMixerOutput();
-        using BrowserMixer audio = BrowserMixer.Create((_, _) => speakers);
-        audio.Start(clock);
-        MixerCore mixer = audio.Core;
-        var log = new SinkLog { SpeechProgress = () => mixer.SpeechFramesMixed };
-        IPlatformBrowser browser = WindowsChromiumHost.CreateBrowser(new SoftwareGraphicsChromiumHost(WindowsChromiumHost.CreateHost(), SoftwareGraphicsChromiumHost.D3D11Warp), audio);
         var frames = new FrameLog();
-        Action pump = browser.Pump;
-        Action<string> stage = text => FixtureChildProcess.Stage(services, text);
+        Action<string> stage = FixtureChildProcess.Stage;
+        MixerCore mixer = ServiceLookup.Get<MixerCore>();
+        var log = new SinkLog { SpeechProgress = () => mixer.SpeechFramesMixed };
 
         // The redirection's trace (endpoint lookups, SAPI voice, streams) goes to the fixture log, so a missing tone or
         // speech says where it stopped.
-        AudioTrace.Use(new StageProbe(stage));
+        t.Use<IMixerOutput>(speakers)
+            .Use<IPlatformBrowserFrameSink>(RecordingFrameSink.Create(frames))
+            .Use<IPlatformBrowserAudioSink>(LoggingSink.Create(log))
+            .Use<IRedirectionProbe>(new StageProbe(stage))
+            .Wrap<IChromiumHost>(host => new SoftwareGraphicsChromiumHost(host, SoftwareGraphicsChromiumHost.D3D11Warp));
+        using BrowserMixer audio = ServiceLookup.Get<BrowserMixer>();
+        audio.Start(clock);
+        IPlatformBrowser browser = ServiceLookup.Get<IPlatformBrowser>();
+        Action pump = browser.PumpAndBeginFrame;
         try
         {
-            browser.Start(new Uri("data:text/html," + Uri.EscapeDataString(BrowserAudioScenario.ToneSpeechTonePage)), 400, 200, RecordingFrameSink.Create(frames), LoggingSink.Create(log), Path.Combine(output, "browser-audio-cache"), 0);
+            browser.Start(new Uri("data:text/html," + Uri.EscapeDataString(BrowserAudioScenario.ToneSpeechTonePage)), 400, 200, Path.Combine(output, "browser-audio-cache"), 0);
             stage("browser started with the audio redirection installed");
             BrowserAudioScenario.ClickUntilTone(browser, pump, clock, () => browser.IsReady, log, stage);
         }
@@ -80,6 +122,17 @@ public sealed partial class DesktopGpuTests
         stage($"accelerated frames {frames.Frames}; tones heard by the mixer {log.Tones().Count}; speech mixed {mixer.SpeechFramesMixed} frames; mixer output cycles {speakers.Cycles}");
         Assert.True(frames.Frames > 0, "CEF on Direct3D 11 with WARP must hand over accelerated frames.");
         BrowserAudioScenario.AssertEndedCleanly(log, mixer);
+    }
+
+    private static void AssertSecondBrowser(TestLayer t, string output, bool software)
+    {
+        if (software)
+        {
+            t.Wrap<IChromiumHost>(host => new SoftwareGraphicsChromiumHost(host, SoftwareGraphicsChromiumHost.D3D11Warp));
+        }
+
+        using var speakers = new FakeMixerOutput();
+        SecondBrowserScenario.RunOnSilentMixer(t, speakers, browser => browser.PumpAndBeginFrame, ServiceLookup.Get<TimeProvider>(), output, FixtureChildProcess.Stage);
     }
 
     /// <summary>Writes the redirection's trace events to the fixture log.</summary>

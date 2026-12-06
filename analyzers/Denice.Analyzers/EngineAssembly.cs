@@ -3,11 +3,11 @@
 namespace Denice.Analyzers;
 
 /// <summary>
-/// Identifies the one application assembly — <c>Denice.Engine</c> — that holds the <c>SystemServices</c>
-/// container and its <c>Create()</c> composition factory. Engine is the only assembly permitted to reach into
-/// <c>Denice.Boundaries</c> (DN0040), into the core <c>Denice.CrossPlatform</c> assembly (DN0023), and into a
-/// per-OS implementation assembly (DN0029), and then only from <c>SystemServices.Create()</c>; it is also the assembly
-/// whose internals the CLI and the test helpers may reach only through that one factory call (DN0041). This is the
+/// Identifies the one application assembly — <c>Denice.Engine</c> — whose <c>Registration.Register</c> registers the
+/// clock and calls the registration methods of the assemblies under it. Engine is the only assembly permitted to reach
+/// into <c>Denice.Boundaries</c> (DN0040), into the core <c>Denice.CrossPlatform</c> assembly (DN0023), and into a
+/// per-OS implementation assembly (DN0029), and then only from <c>Registration.Register</c>; it is also the assembly
+/// whose internals the CLI and the test helpers may reach only through that one method call (DN0041). This is the
 /// single owner of the name, mirroring <see cref="BoundaryAssembly"/>, <see cref="RuntimeAssembly"/>, and
 /// <see cref="TestAssembly"/>, so a rename touches one place.
 /// </summary>

@@ -1,6 +1,9 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using System.Globalization;
 using System.Runtime.InteropServices;
+using Denice.Abstractions.Contracts;
+using Denice.Composition;
 using Xilium.CefGlue;
 
 namespace Denice.Desktop.Browser;
@@ -11,20 +14,29 @@ namespace Denice.Desktop.Browser;
 /// </summary>
 internal sealed class CefRuntimeLoader : ICefRuntimeLoader
 {
-    private CefRuntimeLoader()
+    /// <summary>
+    /// Initializes a new instance of the <see cref="CefRuntimeLoader"/> class. Made only in the assembly's Register method.
+    /// </summary>
+    internal CefRuntimeLoader()
     {
     }
 
-    /// <summary>Gets the loader.</summary>
-    internal static ICefRuntimeLoader Instance { get; } = new CefRuntimeLoader();
-
     /// <inheritdoc />
+    /// <remarks>
+    /// Writes how long the load took to the run output as <c>browser load ms=&lt;elapsed&gt;</c>: the native library's load
+    /// and the binding's. Started by the entry for the <c>gui</c> command, the library is already loaded (the entry
+    /// preloads it, running its static initializers), so this finds that image; without the preload it includes the
+    /// initializers. It is not an event of the start's timeline.
+    /// </remarks>
     public void Load()
     {
+        TimeProvider clock = ServiceLookup.Get<TimeProvider>();
+        long started = clock.GetTimestamp();
         string nativeLibrary = CefRuntimeLocator.FindLibrary() ?? throw new InvalidOperationException("The CEF native library was not deployed.");
         nint nativeHandle = NativeLibrary.Load(nativeLibrary);
         NativeLibrary.SetDllImportResolver(typeof(CefRuntime).Assembly, (name, assembly, path) => string.Equals(name, "libcef", StringComparison.Ordinal) ? nativeHandle : nint.Zero);
         CefRuntime.Load();
+        ServiceLookup.Get<IConsole>().WriteLine(string.Create(CultureInfo.InvariantCulture, $"browser load ms={clock.GetElapsedTime(started).TotalMilliseconds:F0}"));
     }
 
     /// <inheritdoc />

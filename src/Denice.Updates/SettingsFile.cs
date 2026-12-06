@@ -2,11 +2,13 @@
 
 using System;
 using System.Collections.Generic;
+using System.Drawing;
 using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Threading;
 using Denice.Abstractions.Contracts;
+using Denice.Composition;
 
 namespace Denice.Updates;
 
@@ -39,23 +41,19 @@ public sealed class SettingsFile
     // the restored text.
     private static readonly Lock Gate = new();
 
-    private readonly ISystemServices _services;
     private readonly SettingsHistory _history;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="SettingsFile"/> class, resolving where the file lives for this user
     /// on this OS.
     /// </summary>
-    /// <param name="services">The owned services the folder, the environment, and every file operation come from.</param>
     /// <exception cref="InvalidOperationException">The folder's base cannot be resolved (on Windows,
     /// <c>LOCALAPPDATA</c> is not set to an absolute path).</exception>
-    public SettingsFile(ISystemServices services)
+    public SettingsFile()
     {
-        ArgumentNullException.ThrowIfNull(services);
-        _services = services;
-        string folder = ResolveFolder(services);
+        string folder = ResolveFolder();
         FilePath = Path.Combine(folder, FileName);
-        _history = new SettingsHistory(services, folder);
+        _history = new SettingsHistory(folder);
     }
 
     /// <summary>Gets the settings file's absolute path.</summary>
@@ -101,6 +99,19 @@ public sealed class SettingsFile
         return TimeSpan.FromSeconds(values.TryGetValue(SettingDefinition.BrowserGpuCopyTimeoutSecondsName, out string? seconds)
             ? int.Parse(seconds, CultureInfo.InvariantCulture)
             : 10);
+    }
+
+    /// <summary>
+    /// Reads the size a recorded run draws and records at: <see langword="null"/> for the window's own size (the default,
+    /// <c>window</c>), otherwise the fixed size in pixels, one pixel per point.
+    /// </summary>
+    /// <returns>The fixed recording size, or <see langword="null"/> to follow the window.</returns>
+    public Size? ReadRecordingSize()
+    {
+        IReadOnlyDictionary<string, string> values = Locked(Load);
+        return values.TryGetValue(SettingDefinition.RecordingSizeName, out string? size) && SettingDefinition.TryParseRecordingSize(size, out int width, out int height)
+            ? new Size(width, height)
+            : null;
     }
 
     /// <summary>Reads the typed update settings.</summary>
@@ -174,7 +185,7 @@ public sealed class SettingsFile
             SettingsCandidate chosen = versions.FirstOrDefault(candidate => candidate.Version.Number == number)
                 ?? throw new InvalidSettingException(
                     $"There is no settings version {number}; the versions are 0 to {versions.Count - 1} (see 'denice settings history').");
-            new AtomicTextFile(_services).Write(FilePath, chosen.Text);
+            AtomicTextFile.Write(FilePath, chosen.Text);
             return chosen.Version;
         });
 
@@ -182,18 +193,17 @@ public sealed class SettingsFile
     /// Resolves the per-user Denice data folder: the platform says where it is on this OS (DN0009 keeps the OS knowledge
     /// in the platform layer), and the base it names is read through the owned environment.
     /// </summary>
-    /// <param name="services">The owned services the folder and the environment come from.</param>
     /// <returns>The per-user Denice data folder's absolute path.</returns>
     /// <exception cref="InvalidOperationException">The folder's base cannot be resolved.</exception>
-    internal static string ResolveFolder(ISystemServices services)
+    internal static string ResolveFolder()
     {
-        UserDataFolder folder = services.Platform.FileSystem.UserDataFolder;
+        UserDataFolder folder = ServiceLookup.Get<IPlatformFileSystem>().UserDataFolder;
         if (folder.EnvironmentVariable is null)
         {
-            return Path.Combine(services.Environment.GetHomeDirectory(), folder.RelativePath);
+            return Path.Combine(ServiceLookup.Get<IEnvironment>().GetHomeDirectory(), folder.RelativePath);
         }
 
-        string? root = services.Environment.GetEnvironmentVariable(folder.EnvironmentVariable);
+        string? root = ServiceLookup.Get<IEnvironment>().GetEnvironmentVariable(folder.EnvironmentVariable);
         if (string.IsNullOrEmpty(root) || !Path.IsPathRooted(root))
         {
             throw new InvalidOperationException(
@@ -227,7 +237,7 @@ public sealed class SettingsFile
     // replaced by the last known good version. A missing file is every default and is not saved: that is version 0.
     private IReadOnlyDictionary<string, string> Load()
     {
-        IFileReader reader = _services.FileSystem.GetFileReader();
+        IFileReader reader = ServiceLookup.Get<IFileReader>();
         if (!reader.Exists(FilePath))
         {
             return new Dictionary<string, string>(StringComparer.Ordinal);
@@ -253,10 +263,9 @@ public sealed class SettingsFile
     private IReadOnlyDictionary<string, string> RestoreLastKnownGood(string brokenText, InvalidDataException broken)
     {
         SettingsCandidate lastKnownGood = Versions()[0];
-        var file = new AtomicTextFile(_services);
-        file.Write(BrokenFilePath, brokenText);
-        file.Write(FilePath, lastKnownGood.Text);
-        _services.Console.ErrorWriteLine(
+        AtomicTextFile.Write(BrokenFilePath, brokenText);
+        AtomicTextFile.Write(FilePath, lastKnownGood.Text);
+        ServiceLookup.Get<IConsole>().ErrorWriteLine(
             $"The settings file was broken: {broken.Message} Denice restored settings {lastKnownGood.Version.Description}; the broken file is kept at {BrokenFilePath}.");
         return lastKnownGood.Values;
     }
@@ -268,7 +277,7 @@ public sealed class SettingsFile
         var versions = new List<SettingsCandidate>();
         foreach (SettingsHistoryEntry entry in _history.Entries())
         {
-            string text = _history.Read(entry);
+            string text = SettingsHistory.Read(entry);
             IReadOnlyDictionary<string, string> set;
             try
             {
@@ -291,5 +300,5 @@ public sealed class SettingsFile
 
     // Rewrites the whole file in one step (AtomicTextFile), so a crash never leaves half a file.
     private void Write(IReadOnlyDictionary<string, string> set) =>
-        new AtomicTextFile(_services).Write(FilePath, SettingsYaml.Format(set));
+        AtomicTextFile.Write(FilePath, SettingsYaml.Format(set));
 }

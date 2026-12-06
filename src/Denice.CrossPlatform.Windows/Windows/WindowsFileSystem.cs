@@ -6,6 +6,7 @@ using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
 using Denice.Abstractions.Contracts;
+using Denice.Composition;
 using Denice.CrossPlatform;
 using Microsoft.Win32.SafeHandles;
 
@@ -26,7 +27,7 @@ namespace Denice.CrossPlatform.Windows;
 /// OS-uniform filesystem call. Windows has no executable bit, so <see cref="NeedsExecutableFlag"/> is
 /// <see langword="false"/> and the executable-flag methods throw.
 /// </summary>
-internal sealed partial class WindowsFileSystem : PlatformFileSystemBase, IPlatformFileSystem
+internal sealed partial class WindowsFileSystem : IPlatformFileSystem
 {
     // ERROR_PRIVILEGE_NOT_HELD (1314): the failure Windows raises for a symlink operation when the user is neither
     // an administrator nor has Developer Mode enabled — the only case this message advises on. It surfaces as a raw
@@ -46,15 +47,12 @@ internal sealed partial class WindowsFileSystem : PlatformFileSystemBase, IPlatf
         "Creating a symlink requires privilege on Windows. Run as an administrator, or "
         + "enable Developer Mode (Settings > Privacy & security > For developers), then re-run the command.";
 
-    private readonly PlatformFileSystemShared _shared;
-    private readonly IFileInfoFactory _factory;
-
-    // Private constructor (DN0003): the per-OS PlatformServices.Create() is the only thing that builds it, through
-    // Create().
-    private WindowsFileSystem(PlatformFileSystemShared shared, IFileInfoFactory factory)
+    /// <summary>
+    /// Initializes a new instance of the <see cref="WindowsFileSystem"/> class. Made only in the assembly's Register
+    /// method.
+    /// </summary>
+    internal WindowsFileSystem()
     {
-        _shared = shared;
-        _factory = factory;
     }
 
     /// <inheritdoc/>
@@ -67,15 +65,16 @@ internal sealed partial class WindowsFileSystem : PlatformFileSystemBase, IPlatf
     public UserDataFolder UserDataFolder { get; } = new(EnvironmentVariable: "LOCALAPPDATA", RelativePath: "Denice");
 
     /// <inheritdoc />
-    // The wrapper factory this per-OS class injects directly (fileinfo-factory-breaks-the-cycle); the shared base reads
-    // the OS-uniform symlink target through it, so IsLinkTarget/ReadLinkTarget live once on the base, not here.
-    protected override IFileInfoFactory Factory => _factory;
+    public bool IsLinkTarget(string linkPath) => ReadLinkTarget(linkPath) is not null;
+
+    /// <inheritdoc />
+    public string? ReadLinkTarget(string linkPath) => PlatformFileSystemShared.ReadLinkTarget(linkPath);
 
     /// <inheritdoc/>
     public void MakeLinkTarget(string linkPath, string relativeTarget)
     {
-        _shared.RefuseIfRealEntry(linkPath, "point", IsLinkTarget(linkPath));
-        _shared.CreateDirectory(Path.GetDirectoryName(linkPath)!);
+        PlatformFileSystemShared.RefuseIfRealEntry(linkPath, "point", IsLinkTarget(linkPath));
+        PlatformFileSystemShared.CreateDirectory(Path.GetDirectoryName(linkPath)!);
 
         // A version pointer is a directory symlink, which MoveFileEx cannot rename over. So a fresh link is created
         // directly, and an existing link is re-pointed by rewriting its reparse data in place (never absent, never a
@@ -94,12 +93,12 @@ internal sealed partial class WindowsFileSystem : PlatformFileSystemBase, IPlatf
     /// <inheritdoc/>
     public void RemoveLinkTarget(string linkPath)
     {
-        _shared.RefuseIfRealEntry(linkPath, "remove", IsLinkTarget(linkPath));
+        PlatformFileSystemShared.RefuseIfRealEntry(linkPath, "remove", IsLinkTarget(linkPath));
 
         // Removes the link itself (the directory-symlink delete for a directory link, the file-symlink delete for a
         // file link) through the owned adapters; each removes the link and never follows it, so the target is
         // untouched. A no-op when absent.
-        _shared.DeleteLinkEntry(linkPath, IsLinkTarget(linkPath));
+        PlatformFileSystemShared.DeleteLinkEntry(linkPath, IsLinkTarget(linkPath));
     }
 
     /// <inheritdoc/>
@@ -129,7 +128,7 @@ internal sealed partial class WindowsFileSystem : PlatformFileSystemBase, IPlatf
             return caseSensitive;
         }
 
-        return _shared.ProbeCaseSensitive(path);
+        return PlatformFileSystemShared.ProbeCaseSensitive(path);
     }
 
     /// <inheritdoc/>
@@ -164,16 +163,6 @@ internal sealed partial class WindowsFileSystem : PlatformFileSystemBase, IPlatf
             ? null
             : throw new IOException($"Cannot lock '{lockPath}' (Win32 error {error}).");
     }
-
-    /// <summary>
-    /// Creates the Windows file system, wired to the shared OS-uniform helper it routes its uniform calls through and
-    /// the wrapper factory the shared base reads the OS-uniform symlink target through.
-    /// </summary>
-    /// <param name="shared">The shared OS-uniform file operations, built once by the platform factory.</param>
-    /// <param name="factory">The wrapper factory the symlink-target read obtains <c>*Info</c> views through.</param>
-    /// <returns>The file system, as its interface.</returns>
-    internal static IPlatformFileSystem Create(PlatformFileSystemShared shared, IFileInfoFactory factory) =>
-        new WindowsFileSystem(shared, factory);
 
     // The OVERLAPPED structure only carries the range's start offset (zero); the call completes at once
     // (LOCKFILE_FAIL_IMMEDIATELY on a synchronous handle), so it lives on the stack.
@@ -317,7 +306,7 @@ internal sealed partial class WindowsFileSystem : PlatformFileSystemBase, IPlatf
         return buffer;
     }
 
-    private void CreateFreshLink(string linkPath, string relativeTarget)
+    private static void CreateFreshLink(string linkPath, string relativeTarget)
     {
         // Windows records a directory symlink and a file symlink distinctly and needs the right one for the link to
         // resolve, so the kind is inferred from the resolved target's existence — through the owned directory
@@ -329,7 +318,7 @@ internal sealed partial class WindowsFileSystem : PlatformFileSystemBase, IPlatf
 
         try
         {
-            if (_shared.DirectoryExists(Path.GetFullPath(relativeTarget, linkDirectory)))
+            if (PlatformFileSystemShared.DirectoryExists(Path.GetFullPath(relativeTarget, linkDirectory)))
             {
                 Directory.CreateSymbolicLink(linkPath, relativeTarget);
             }

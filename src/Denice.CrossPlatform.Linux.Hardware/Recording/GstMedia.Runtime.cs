@@ -11,14 +11,17 @@ namespace Denice.CrossPlatform.Linux.Hardware.Recording;
 /// </summary>
 internal sealed partial class GstMedia
 {
-    private static readonly System.Threading.Lock Gate = new();
-    private static string _baseDirectory = string.Empty;
-    private static bool _initialized;
-    private static bool _resolverInstalled;
+    private readonly System.Threading.Lock _gate = new();
+    private string _baseDirectory = string.Empty;
+    private bool _initialized;
 
-    /// <summary>Loads the packaged media libraries and discovers their plugins.</summary>
-    /// <param name="baseDirectory">The published directory supplied by the environment owner.</param>
-    private static void InitializeRuntime(string baseDirectory)
+    /// <summary><c>gboolean gst_is_initialized(void)</c>.</summary>
+    /// <returns>Nonzero when GStreamer is initialized.</returns>
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    private delegate int IsInitializedFunction();
+
+    /// <inheritdoc />
+    public void Initialize(string baseDirectory)
     {
         ArgumentException.ThrowIfNullOrEmpty(baseDirectory);
         if (!baseDirectory.StartsWith('/'))
@@ -26,19 +29,25 @@ internal sealed partial class GstMedia
             throw new ArgumentException("The published Linux directory must be absolute.", nameof(baseDirectory));
         }
 
-        lock (Gate)
+        lock (_gate)
         {
             if (_initialized)
             {
                 return;
             }
 
+            // This assembly's import resolver and GStreamer are process-wide; this owner's state is not. An owner that
+            // finds the packaged GStreamer already initialized in the process (an earlier owner's work, such as
+            // production's before a test layer's freshly registered platform) adopts the prefix and initializes nothing:
+            // the resolver is already installed, and setting it again would throw.
             _baseDirectory = baseDirectory;
-            if (!_resolverInstalled)
+            if (PackagedRuntimeInitialized(baseDirectory))
             {
-                NativeLibrary.SetDllImportResolver(typeof(GstMedia).Assembly, ResolveLibrary);
-                _resolverInstalled = true;
+                _initialized = true;
+                return;
             }
+
+            NativeLibrary.SetDllImportResolver(typeof(GstMedia).Assembly, ResolveLibrary);
 
             // The media prefix carries no subprocess scanner. Scan its plugins
             // inside this process, with the same relocated library closure.
@@ -48,7 +57,7 @@ internal sealed partial class GstMedia
                 throw ReadError(error, "GStreamer initialization failed.");
             }
 
-            string plugins = Path.Combine(_baseDirectory, "media", "lib", "gstreamer-1.0");
+            string plugins = MediaLibrary(_baseDirectory, "gstreamer-1.0");
 
             // False means unchanged, including an already-current registry.
             _ = GstScanRegistry(GstGetRegistry(), plugins);
@@ -56,6 +65,31 @@ internal sealed partial class GstMedia
             _initialized = true;
         }
     }
+
+    /// <summary>
+    /// Asks the packaged GStreamer library itself (<c>gst_is_initialized</c>, loaded by its path so no import resolver is
+    /// involved) whether the process already initialized it.
+    /// </summary>
+    /// <param name="baseDirectory">The absolute published application directory holding <c>media/</c>.</param>
+    /// <returns>Whether GStreamer is initialized in this process.</returns>
+    private static bool PackagedRuntimeInitialized(string baseDirectory)
+    {
+        nint library = NativeLibrary.Load(MediaLibrary(baseDirectory, "libgstreamer-1.0.so.0"));
+        try
+        {
+            return Marshal.GetDelegateForFunctionPointer<IsInitializedFunction>(NativeLibrary.GetExport(library, "gst_is_initialized"))() != 0;
+        }
+        finally
+        {
+            NativeLibrary.Free(library);
+        }
+    }
+
+    /// <summary>A path under the packaged media prefix's <c>lib</c> folder.</summary>
+    /// <param name="baseDirectory">The absolute published application directory holding <c>media/</c>.</param>
+    /// <param name="name">The library, or folder, under <c>media/lib</c>.</param>
+    /// <returns>Its absolute path.</returns>
+    private static string MediaLibrary(string baseDirectory, string name) => Path.Combine(baseDirectory, "media", "lib", name);
 
     /// <summary>Reads and frees a GLib error returned by a native operation.</summary>
     /// <param name="error">The owned GError pointer, or zero.</param>
@@ -84,12 +118,46 @@ internal sealed partial class GstMedia
         }
     }
 
+    // gst_init_check(int* argc, char*** argv, GError**): the three arguments and the argv cell live in unmanaged memory
+    // written with Marshal, so no unsafe code is needed; GStreamer copies what it keeps before returning.
+    private static int InitializeNative(out nint error)
+    {
+        string[] arguments = ["denice", "--gst-disable-registry-update", "--gst-disable-registry-fork"];
+        nint[] strings = new nint[arguments.Length];
+        nint argv = Marshal.AllocHGlobal(nint.Size * (arguments.Length + 1));
+        nint argvCell = Marshal.AllocHGlobal(nint.Size);
+        nint argc = Marshal.AllocHGlobal(sizeof(int));
+        try
+        {
+            for (int index = 0; index < arguments.Length; index++)
+            {
+                strings[index] = Marshal.StringToCoTaskMemUTF8(arguments[index]);
+                Marshal.WriteIntPtr(argv, index * nint.Size, strings[index]);
+            }
+
+            Marshal.WriteIntPtr(argv, arguments.Length * nint.Size, 0);
+            Marshal.WriteIntPtr(argvCell, argv);
+            Marshal.WriteInt32(argc, arguments.Length);
+            return GstInitialize(argc, argvCell, out error);
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(argc);
+            Marshal.FreeHGlobal(argvCell);
+            Marshal.FreeHGlobal(argv);
+            foreach (nint value in strings)
+            {
+                Marshal.FreeCoTaskMem(value);
+            }
+        }
+    }
+
     /// <summary>Creates an element only from its expected packaged plugin.</summary>
     /// <param name="factoryName">The exact selected element factory.</param>
     /// <param name="pluginFilename">The expected plugin basename in the packaged prefix.</param>
     /// <param name="instanceName">The pipeline instance name.</param>
     /// <returns>The owned floating element reference.</returns>
-    private static nint CreatePackagedElement(string factoryName, string pluginFilename, string instanceName)
+    private nint CreatePackagedElement(string factoryName, string pluginFilename, string instanceName)
     {
         ArgumentException.ThrowIfNullOrEmpty(factoryName);
         ArgumentException.ThrowIfNullOrEmpty(pluginFilename);
@@ -99,7 +167,7 @@ internal sealed partial class GstMedia
             throw new ArgumentException("The expected plugin must be a basename.", nameof(pluginFilename));
         }
 
-        lock (Gate)
+        lock (_gate)
         {
             if (!_initialized)
             {
@@ -138,7 +206,7 @@ internal sealed partial class GstMedia
         }
     }
 
-    private static void RequirePackagedPlugin(nint factory, string factoryName, string pluginFilename)
+    private void RequirePackagedPlugin(nint factory, string factoryName, string pluginFilename)
     {
         nint plugin = GstGetFeaturePlugin(factory);
         if (plugin == 0)
@@ -149,7 +217,7 @@ internal sealed partial class GstMedia
         try
         {
             string? actual = Marshal.PtrToStringUTF8(GstGetPluginFilename(plugin));
-            string expected = Path.Combine(_baseDirectory, "media", "lib", "gstreamer-1.0", pluginFilename);
+            string expected = Path.Combine(MediaLibrary(_baseDirectory, "gstreamer-1.0"), pluginFilename);
             if (!string.Equals(actual, expected, StringComparison.Ordinal))
             {
                 throw new NotSupportedException("GStreamer selected " + factoryName + " outside its expected packaged plugin: " + actual);
@@ -161,46 +229,12 @@ internal sealed partial class GstMedia
         }
     }
 
-    // gst_init_check(int* argc, char*** argv, GError**): the three arguments and the argv cell live in unmanaged memory
-    // written with Marshal, so no unsafe code is needed; GStreamer copies what it keeps before returning.
-    private static int InitializeNative(out nint error)
-    {
-        string[] arguments = ["denice", "--gst-disable-registry-update", "--gst-disable-registry-fork"];
-        nint[] strings = new nint[arguments.Length];
-        nint argv = Marshal.AllocHGlobal(nint.Size * (arguments.Length + 1));
-        nint argvCell = Marshal.AllocHGlobal(nint.Size);
-        nint argc = Marshal.AllocHGlobal(sizeof(int));
-        try
-        {
-            for (int index = 0; index < arguments.Length; index++)
-            {
-                strings[index] = Marshal.StringToCoTaskMemUTF8(arguments[index]);
-                Marshal.WriteIntPtr(argv, index * nint.Size, strings[index]);
-            }
-
-            Marshal.WriteIntPtr(argv, arguments.Length * nint.Size, 0);
-            Marshal.WriteIntPtr(argvCell, argv);
-            Marshal.WriteInt32(argc, arguments.Length);
-            return GstInitialize(argc, argvCell, out error);
-        }
-        finally
-        {
-            Marshal.FreeHGlobal(argc);
-            Marshal.FreeHGlobal(argvCell);
-            Marshal.FreeHGlobal(argv);
-            foreach (nint value in strings)
-            {
-                Marshal.FreeCoTaskMem(value);
-            }
-        }
-    }
-
-    private static nint ResolveLibrary(string name, Assembly assembly, DllImportSearchPath? searchPath)
+    private nint ResolveLibrary(string name, Assembly assembly, DllImportSearchPath? searchPath)
     {
         if (name is "libgstreamer-1.0.so.0" or "libgstapp-1.0.so.0" or "libgstvideo-1.0.so.0"
             or "libgstgl-1.0.so.0" or "libgstcuda-1.0.so.0" or "libglib-2.0.so.0" or "libgobject-2.0.so.0")
         {
-            return NativeLibrary.Load(Path.Combine(_baseDirectory, "media", "lib", name), assembly, searchPath);
+            return NativeLibrary.Load(MediaLibrary(_baseDirectory, name), assembly, searchPath);
         }
 
         return 0;

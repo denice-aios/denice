@@ -13,6 +13,9 @@ internal sealed unsafe partial class AlsaPcm
 {
     private const int HandleBytes = 16;
     private static readonly GCHandle DefaultName = GCHandle.Alloc("default\0"u8.ToArray(), GCHandleType.Pinned);
+
+    // The native callback slot (Tim's "strict"): written once by Redirect, before the engine can call a replacement, and
+    // read only inside the [UnmanagedCallersOnly] replacements, each of which hands the target to the helpers it uses.
     private static IAlsaRedirectionTarget? redirection;
 
     private static IReadOnlyDictionary<string, nint> Replacements { get; } = new Dictionary<string, nint>(StringComparer.Ordinal)
@@ -49,9 +52,6 @@ internal sealed unsafe partial class AlsaPcm
         ["snd_pcm_hw_params_set_period_size_near"] = (nint)(delegate* unmanaged<nint, nint, nint, nint, int>)&SetPeriodSizeNear,
     };
 
-    // The target, which every replacement is installed for before the engine can call one.
-    private static IAlsaRedirectionTarget Target => Volatile.Read(ref redirection)!;
-
     /// <inheritdoc />
     public IReadOnlyDictionary<string, nint> Redirect(IAlsaRedirectionTarget target)
     {
@@ -70,87 +70,102 @@ internal sealed unsafe partial class AlsaPcm
     /// <inheritdoc />
     public void FreeHandle(nint handle) => NativeMemory.Free((void*)handle);
 
-    private static nint Original(string name) => Target.Original(name);
+    // The helpers take the target their replacement read from the slot: only the replacements read it.
+    private static int Control(IAlsaRedirectionTarget target, nint pcm, string call) =>
+        target.Control(pcm, call) ?? ((delegate* unmanaged<nint, int>)target.Original("snd_pcm_" + call))(pcm);
 
-    private static int Control(nint pcm, string call) =>
-        Target.Control(pcm, call) ?? ((delegate* unmanaged<nint, int>)Original("snd_pcm_" + call))(pcm);
+    private static int Guarded2(IAlsaRedirectionTarget target, string name, nint pcm, nint first) =>
+        target.Holds(pcm) ? target.Refuse(pcm, name) : ((delegate* unmanaged<nint, nint, int>)target.Original(name))(pcm, first);
 
-    private static int Guarded2(string name, nint pcm, nint first) =>
-        Target.Holds(pcm) ? Target.Refuse(pcm, name) : ((delegate* unmanaged<nint, nint, int>)Original(name))(pcm, first);
+    private static int Guarded3(IAlsaRedirectionTarget target, string name, nint pcm, nint first, nint second) =>
+        target.Holds(pcm) ? target.Refuse(pcm, name) : ((delegate* unmanaged<nint, nint, nint, int>)target.Original(name))(pcm, first, second);
 
-    private static int Guarded3(string name, nint pcm, nint first, nint second) =>
-        Target.Holds(pcm) ? Target.Refuse(pcm, name) : ((delegate* unmanaged<nint, nint, nint, int>)Original(name))(pcm, first, second);
-
-    private static int Guarded4(string name, nint pcm, nint first, nint second, nint third) =>
-        Target.Holds(pcm) ? Target.Refuse(pcm, name) : ((delegate* unmanaged<nint, nint, nint, nint, int>)Original(name))(pcm, first, second, third);
+    private static int Guarded4(IAlsaRedirectionTarget target, string name, nint pcm, nint first, nint second, nint third) =>
+        target.Holds(pcm) ? target.Refuse(pcm, name) : ((delegate* unmanaged<nint, nint, nint, nint, int>)target.Original(name))(pcm, first, second, third);
 
     [UnmanagedCallersOnly]
     private static int Open(nint* pcm, byte* name, int stream, int mode)
     {
+        IAlsaRedirectionTarget target = Volatile.Read(ref redirection)!;
         string device = Marshal.PtrToStringUTF8((nint)name) ?? "(null)";
         if (stream != 0)
         {
-            int real = ((delegate* unmanaged<nint*, byte*, int, int, int>)Original("snd_pcm_open"))(pcm, name, stream, mode);
-            Target.CaptureOpened(device, mode, real, real == 0 ? *pcm : 0);
+            int real = ((delegate* unmanaged<nint*, byte*, int, int, int>)target.Original("snd_pcm_open"))(pcm, name, stream, mode);
+            target.CaptureOpened(device, mode, real, real == 0 ? *pcm : 0);
             return real;
         }
 
-        *pcm = Target.OpenPlayback(device, mode);
+        *pcm = target.OpenPlayback(device, mode);
         return 0;
     }
 
     [UnmanagedCallersOnly]
-    private static int SetParamsReplacement(nint pcm, int format, int access, uint channels, uint rate, int resample, uint latency) =>
-        Target.SetParams(pcm, format, access, channels, rate, resample, latency)
-            ?? ((delegate* unmanaged<nint, int, int, uint, uint, int, uint, int>)Original("snd_pcm_set_params"))(pcm, format, access, channels, rate, resample, latency);
+    private static int SetParamsReplacement(nint pcm, int format, int access, uint channels, uint rate, int resample, uint latency)
+    {
+        IAlsaRedirectionTarget target = Volatile.Read(ref redirection)!;
+        return target.SetParams(pcm, format, access, channels, rate, resample, latency) ?? ((delegate* unmanaged<nint, int, int, uint, uint, int, uint, int>)target.Original("snd_pcm_set_params"))(pcm, format, access, channels, rate, resample, latency);
+    }
 
     [UnmanagedCallersOnly]
-    private static int Prepare(nint pcm) => Control(pcm, "prepare");
+    private static int Prepare(nint pcm) => Control(Volatile.Read(ref redirection)!, pcm, "prepare");
 
     [UnmanagedCallersOnly]
-    private static int DropReplacement(nint pcm) => Control(pcm, "drop");
+    private static int DropReplacement(nint pcm) => Control(Volatile.Read(ref redirection)!, pcm, "drop");
 
     [UnmanagedCallersOnly]
-    private static int Drain(nint pcm) => Control(pcm, "drain");
+    private static int Drain(nint pcm) => Control(Volatile.Read(ref redirection)!, pcm, "drain");
 
     [UnmanagedCallersOnly]
-    private static int Start(nint pcm) => Control(pcm, "start");
+    private static int Start(nint pcm) => Control(Volatile.Read(ref redirection)!, pcm, "start");
 
     [UnmanagedCallersOnly]
-    private static int Resume(nint pcm) => Control(pcm, "resume");
+    private static int Resume(nint pcm) => Control(Volatile.Read(ref redirection)!, pcm, "resume");
 
     [UnmanagedCallersOnly]
-    private static int State(nint pcm) => Control(pcm, "state");
+    private static int State(nint pcm) => Control(Volatile.Read(ref redirection)!, pcm, "state");
 
     [UnmanagedCallersOnly]
-    private static int CloseHandle(nint pcm) => Target.Close(pcm) ?? ((delegate* unmanaged<nint, int>)Original("snd_pcm_close"))(pcm);
+    private static int CloseHandle(nint pcm)
+    {
+        IAlsaRedirectionTarget target = Volatile.Read(ref redirection)!;
+        return target.Close(pcm) ?? ((delegate* unmanaged<nint, int>)target.Original("snd_pcm_close"))(pcm);
+    }
 
     [UnmanagedCallersOnly]
-    private static long AvailUpdate(nint pcm) => Target.Available(pcm) ?? ((delegate* unmanaged<nint, long>)Original("snd_pcm_avail_update"))(pcm);
+    private static long AvailUpdate(nint pcm)
+    {
+        IAlsaRedirectionTarget target = Volatile.Read(ref redirection)!;
+        return target.Available(pcm) ?? ((delegate* unmanaged<nint, long>)target.Original("snd_pcm_avail_update"))(pcm);
+    }
 
     [UnmanagedCallersOnly]
     private static long WriteReplacement(nint pcm, nint buffer, ulong frames)
     {
-        if (Target.FrameBytes(pcm) is not { } frameBytes)
+        IAlsaRedirectionTarget target = Volatile.Read(ref redirection)!;
+        if (target.FrameBytes(pcm) is not { } frameBytes)
         {
-            return ((delegate* unmanaged<nint, nint, ulong, long>)Original("snd_pcm_writei"))(pcm, buffer, frames);
+            return ((delegate* unmanaged<nint, nint, ulong, long>)target.Original("snd_pcm_writei"))(pcm, buffer, frames);
         }
 
         long offered = (long)Math.Min(frames, (ulong)(int.MaxValue / Math.Max(1, frameBytes)));
         ReadOnlySpan<byte> interleaved = buffer == 0 ? ReadOnlySpan<byte>.Empty : new ReadOnlySpan<byte>((void*)buffer, (int)(offered * frameBytes));
-        return Target.Write(pcm, interleaved, buffer == 0 ? 0 : offered);
+        return target.Write(pcm, interleaved, buffer == 0 ? 0 : offered);
     }
 
     [UnmanagedCallersOnly]
-    private static long ReadInterleaved(nint pcm, nint buffer, ulong frames) =>
-        Target.Holds(pcm) ? Target.Refuse(pcm, "snd_pcm_readi") : ((delegate* unmanaged<nint, nint, ulong, long>)Original("snd_pcm_readi"))(pcm, buffer, frames);
+    private static long ReadInterleaved(nint pcm, nint buffer, ulong frames)
+    {
+        IAlsaRedirectionTarget target = Volatile.Read(ref redirection)!;
+        return target.Holds(pcm) ? target.Refuse(pcm, "snd_pcm_readi") : ((delegate* unmanaged<nint, nint, ulong, long>)target.Original("snd_pcm_readi"))(pcm, buffer, frames);
+    }
 
     [UnmanagedCallersOnly]
     private static int Delay(nint pcm, long* delay)
     {
-        if (Target.Delay(pcm) is not { } frames)
+        IAlsaRedirectionTarget target = Volatile.Read(ref redirection)!;
+        if (target.Delay(pcm) is not { } frames)
         {
-            return ((delegate* unmanaged<nint, long*, int>)Original("snd_pcm_delay"))(pcm, delay);
+            return ((delegate* unmanaged<nint, long*, int>)target.Original("snd_pcm_delay"))(pcm, delay);
         }
 
         *delay = frames;
@@ -158,19 +173,26 @@ internal sealed unsafe partial class AlsaPcm
     }
 
     [UnmanagedCallersOnly]
-    private static int RecoverReplacement(nint pcm, int error, int silent) =>
-        Target.Recover(pcm, error) ?? ((delegate* unmanaged<nint, int, int, int>)Original("snd_pcm_recover"))(pcm, error, silent);
+    private static int RecoverReplacement(nint pcm, int error, int silent)
+    {
+        IAlsaRedirectionTarget target = Volatile.Read(ref redirection)!;
+        return target.Recover(pcm, error) ?? ((delegate* unmanaged<nint, int, int, int>)target.Original("snd_pcm_recover"))(pcm, error, silent);
+    }
 
     [UnmanagedCallersOnly]
-    private static byte* Name(nint pcm) =>
-        Target.Holds(pcm) ? (byte*)DefaultName.AddrOfPinnedObject() : ((delegate* unmanaged<nint, byte*>)Original("snd_pcm_name"))(pcm);
+    private static byte* Name(nint pcm)
+    {
+        IAlsaRedirectionTarget target = Volatile.Read(ref redirection)!;
+        return target.Holds(pcm) ? (byte*)DefaultName.AddrOfPinnedObject() : ((delegate* unmanaged<nint, byte*>)target.Original("snd_pcm_name"))(pcm);
+    }
 
     [UnmanagedCallersOnly]
     private static int GetParams(nint pcm, ulong* buffer, ulong* period)
     {
-        if (!Target.TryGetParams(pcm, out ulong bufferFrames, out ulong periodFrames))
+        IAlsaRedirectionTarget target = Volatile.Read(ref redirection)!;
+        if (!target.TryGetParams(pcm, out ulong bufferFrames, out ulong periodFrames))
         {
-            return ((delegate* unmanaged<nint, ulong*, ulong*, int>)Original("snd_pcm_get_params"))(pcm, buffer, period);
+            return ((delegate* unmanaged<nint, ulong*, ulong*, int>)target.Original("snd_pcm_get_params"))(pcm, buffer, period);
         }
 
         *buffer = bufferFrames;
@@ -179,44 +201,44 @@ internal sealed unsafe partial class AlsaPcm
     }
 
     [UnmanagedCallersOnly]
-    private static int HwParamsAny(nint pcm, nint parameters) => Guarded2("snd_pcm_hw_params_any", pcm, parameters);
+    private static int HwParamsAny(nint pcm, nint parameters) => Guarded2(Volatile.Read(ref redirection)!, "snd_pcm_hw_params_any", pcm, parameters);
 
     [UnmanagedCallersOnly]
-    private static int HwParams(nint pcm, nint parameters) => Guarded2("snd_pcm_hw_params", pcm, parameters);
+    private static int HwParams(nint pcm, nint parameters) => Guarded2(Volatile.Read(ref redirection)!, "snd_pcm_hw_params", pcm, parameters);
 
     [UnmanagedCallersOnly]
-    private static int SwParamsCurrent(nint pcm, nint parameters) => Guarded2("snd_pcm_sw_params_current", pcm, parameters);
+    private static int SwParamsCurrent(nint pcm, nint parameters) => Guarded2(Volatile.Read(ref redirection)!, "snd_pcm_sw_params_current", pcm, parameters);
 
     [UnmanagedCallersOnly]
-    private static int SwParams(nint pcm, nint parameters) => Guarded2("snd_pcm_sw_params", pcm, parameters);
+    private static int SwParams(nint pcm, nint parameters) => Guarded2(Volatile.Read(ref redirection)!, "snd_pcm_sw_params", pcm, parameters);
 
     [UnmanagedCallersOnly]
-    private static int SetAccess(nint pcm, nint parameters, nint value) => Guarded3("snd_pcm_hw_params_set_access", pcm, parameters, value);
+    private static int SetAccess(nint pcm, nint parameters, nint value) => Guarded3(Volatile.Read(ref redirection)!, "snd_pcm_hw_params_set_access", pcm, parameters, value);
 
     [UnmanagedCallersOnly]
-    private static int SetFormat(nint pcm, nint parameters, nint value) => Guarded3("snd_pcm_hw_params_set_format", pcm, parameters, value);
+    private static int SetFormat(nint pcm, nint parameters, nint value) => Guarded3(Volatile.Read(ref redirection)!, "snd_pcm_hw_params_set_format", pcm, parameters, value);
 
     [UnmanagedCallersOnly]
-    private static int SetChannels(nint pcm, nint parameters, nint value) => Guarded3("snd_pcm_hw_params_set_channels", pcm, parameters, value);
+    private static int SetChannels(nint pcm, nint parameters, nint value) => Guarded3(Volatile.Read(ref redirection)!, "snd_pcm_hw_params_set_channels", pcm, parameters, value);
 
     [UnmanagedCallersOnly]
-    private static int SetRateResample(nint pcm, nint parameters, nint value) => Guarded3("snd_pcm_hw_params_set_rate_resample", pcm, parameters, value);
+    private static int SetRateResample(nint pcm, nint parameters, nint value) => Guarded3(Volatile.Read(ref redirection)!, "snd_pcm_hw_params_set_rate_resample", pcm, parameters, value);
 
     [UnmanagedCallersOnly]
-    private static int TestFormat(nint pcm, nint parameters, nint value) => Guarded3("snd_pcm_hw_params_test_format", pcm, parameters, value);
+    private static int TestFormat(nint pcm, nint parameters, nint value) => Guarded3(Volatile.Read(ref redirection)!, "snd_pcm_hw_params_test_format", pcm, parameters, value);
 
     [UnmanagedCallersOnly]
-    private static int SetBufferSizeNear(nint pcm, nint parameters, nint value) => Guarded3("snd_pcm_hw_params_set_buffer_size_near", pcm, parameters, value);
+    private static int SetBufferSizeNear(nint pcm, nint parameters, nint value) => Guarded3(Volatile.Read(ref redirection)!, "snd_pcm_hw_params_set_buffer_size_near", pcm, parameters, value);
 
     [UnmanagedCallersOnly]
-    private static int SetAvailMin(nint pcm, nint parameters, nint value) => Guarded3("snd_pcm_sw_params_set_avail_min", pcm, parameters, value);
+    private static int SetAvailMin(nint pcm, nint parameters, nint value) => Guarded3(Volatile.Read(ref redirection)!, "snd_pcm_sw_params_set_avail_min", pcm, parameters, value);
 
     [UnmanagedCallersOnly]
-    private static int SetStartThreshold(nint pcm, nint parameters, nint value) => Guarded3("snd_pcm_sw_params_set_start_threshold", pcm, parameters, value);
+    private static int SetStartThreshold(nint pcm, nint parameters, nint value) => Guarded3(Volatile.Read(ref redirection)!, "snd_pcm_sw_params_set_start_threshold", pcm, parameters, value);
 
     [UnmanagedCallersOnly]
-    private static int SetRateNear(nint pcm, nint parameters, nint value, nint direction) => Guarded4("snd_pcm_hw_params_set_rate_near", pcm, parameters, value, direction);
+    private static int SetRateNear(nint pcm, nint parameters, nint value, nint direction) => Guarded4(Volatile.Read(ref redirection)!, "snd_pcm_hw_params_set_rate_near", pcm, parameters, value, direction);
 
     [UnmanagedCallersOnly]
-    private static int SetPeriodSizeNear(nint pcm, nint parameters, nint value, nint direction) => Guarded4("snd_pcm_hw_params_set_period_size_near", pcm, parameters, value, direction);
+    private static int SetPeriodSizeNear(nint pcm, nint parameters, nint value, nint direction) => Guarded4(Volatile.Read(ref redirection)!, "snd_pcm_hw_params_set_period_size_near", pcm, parameters, value, direction);
 }

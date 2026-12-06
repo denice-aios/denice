@@ -1,0 +1,59 @@
+name: Save the test projects' proofs (layer 4 of #83)
+description: >
+  Run after the leg's tests passed. Saves a proof (./.github/actions/ci-proof-save) for every test project that ran in
+  full here, keyed as ./.github/actions/ci-test-reuse keyed it, carrying the project's results directory
+  (TestResults/<rid>/<project>/: TRX and coverage) so a later leg with the same key restores them instead of running it.
+  An action cannot loop over `uses:`, so it has one slot per test project; more projects than slots fails loudly.
+inputs:
+  keys:
+    description: The ci-test-reuse action's keys output.
+    required: true
+  save:
+    description: The ci-test-reuse action's save output.
+    required: true
+runs:
+  using: composite
+  steps:
+    - id: slots
+      shell: bash
+      env:
+        PYTHON: ${{ runner.os == 'Windows' && 'python' || 'python3' }}  # Windows images name it python
+        SAVE: ${{ inputs.save }}
+      run: |
+        set -euo pipefail
+        "$PYTHON" -I -c '
+        import json, os, sys
+        SLOTS = 4
+        save = json.loads(os.environ["SAVE"])
+        if len(save) > SLOTS:
+            sys.exit(f"::error::{len(save)} test projects to save, the save action has {SLOTS} slots: add slots")
+        with open(os.environ["GITHUB_OUTPUT"], "a", newline="\n") as f:
+            for i in range(SLOTS):
+                s = save[i] if i < len(save) else {"unit": "", "files": ""}
+                unit, files = s["unit"], s["files"]
+                f.write(f"unit{i}={unit}\nfiles{i}={files}\n")
+        '
+    - if: steps.slots.outputs.unit0 != ''
+      uses: ./.github/actions/ci-proof-save
+      with:
+        unit: ${{ steps.slots.outputs.unit0 }}
+        keys: ${{ inputs.keys }}
+        files: ${{ steps.slots.outputs.files0 }}
+    - if: steps.slots.outputs.unit1 != ''
+      uses: ./.github/actions/ci-proof-save
+      with:
+        unit: ${{ steps.slots.outputs.unit1 }}
+        keys: ${{ inputs.keys }}
+        files: ${{ steps.slots.outputs.files1 }}
+    - if: steps.slots.outputs.unit2 != ''
+      uses: ./.github/actions/ci-proof-save
+      with:
+        unit: ${{ steps.slots.outputs.unit2 }}
+        keys: ${{ inputs.keys }}
+        files: ${{ steps.slots.outputs.files2 }}
+    - if: steps.slots.outputs.unit3 != ''
+      uses: ./.github/actions/ci-proof-save
+      with:
+        unit: ${{ steps.slots.outputs.unit3 }}
+        keys: ${{ inputs.keys }}
+        files: ${{ steps.slots.outputs.files3 }}

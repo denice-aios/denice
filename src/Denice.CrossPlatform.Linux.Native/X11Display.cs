@@ -6,28 +6,34 @@ namespace Denice.CrossPlatform.Linux.Native;
 
 /// <summary>
 /// The owned <see cref="IX11Display"/> adapter: the single owner of <c>libX11</c> in the native owner table. Its
-/// <c>LibraryImport</c> declarations are its own private members. It is <c>internal</c> with a <c>private</c>
-/// constructor and handed out only as its interface.
+/// <c>LibraryImport</c> declarations are its own private members. It is made only in this assembly's
+/// <see cref="Registration.Register"/> and handed out by the lookup as its interface.
 /// </summary>
 internal sealed unsafe partial class X11Display : IX11Display
 {
     private const string Library = "libX11.so.6";
     private const nint VisualIdMask = 1;
     private const uint InputOutput = 1;
+    private const nuint AtomType = 4;
+    private const int ReplaceProperty = 0;
 
+    // The native callback slots (Tim's "strict"): written by BeginErrorCapture and EndErrorCapture, and read only inside
+    // the [UnmanagedCallersOnly] OnError handler, which Xlib calls on the thread that made the failing request.
     private static IX11ErrorTarget? errorTarget;
     private static nint earlierErrorHandler;
 
-    // Private constructor (Wall 1): only this class constructs it.
-    private X11Display()
+    // The capture's own record of what to restore, so EndErrorCapture never reads the slots.
+    private readonly Lock _captureGate = new();
+    private bool _capturing;
+    private nint _restoreHandler;
+
+    /// <summary>Initializes a new instance of the <see cref="X11Display"/> class; made only in <see cref="Registration.Register"/>.</summary>
+    internal X11Display()
     {
     }
 
-    /// <summary>Gets the Xlib owner, as its interface.</summary>
-    internal static IX11Display Shared { get; } = new X11Display();
-
     /// <inheritdoc />
-    public nint OpenDefaultDisplay() => XOpenDisplay(0);
+    public nint OpenDefaultDisplay() => XInitThreads() != 0 ? XOpenDisplay(0) : 0;
 
     /// <inheritdoc />
     public int CloseDisplay(nint display)
@@ -119,6 +125,14 @@ internal sealed unsafe partial class X11Display : IX11Display
     }
 
     /// <inheritdoc />
+    public int SetMaximized(nint display, nuint window)
+    {
+        ArgumentOutOfRangeException.ThrowIfZero(display);
+        ReadOnlySpan<nuint> states = [XInternAtom(display, "_NET_WM_STATE_MAXIMIZED_VERT", 0), XInternAtom(display, "_NET_WM_STATE_MAXIMIZED_HORZ", 0)];
+        return XChangeProperty(display, window, XInternAtom(display, "_NET_WM_STATE", 0), AtomType, 32, ReplaceProperty, in states[0], states.Length);
+    }
+
+    /// <inheritdoc />
     public int SetProtocol(nint display, nuint window, nuint protocol)
     {
         ArgumentOutOfRangeException.ThrowIfZero(display);
@@ -150,11 +164,39 @@ internal sealed unsafe partial class X11Display : IX11Display
     public void BeginErrorCapture(IX11ErrorTarget target)
     {
         ArgumentNullException.ThrowIfNull(target);
-        BeginCapture(target);
+        lock (_captureGate)
+        {
+            if (_capturing)
+            {
+                throw new InvalidOperationException("An X11 error capture is already installed.");
+            }
+
+            // The target is in place before the handler can be called. Xlib reports its own default handler as the
+            // earlier one when none was installed, so the restore always hands a real handler back.
+            Volatile.Write(ref errorTarget, target);
+            _restoreHandler = XSetErrorHandler((nint)(delegate* unmanaged<nint, byte*, int>)&OnError);
+            Volatile.Write(ref earlierErrorHandler, _restoreHandler);
+            _capturing = true;
+        }
     }
 
     /// <inheritdoc />
-    public void EndErrorCapture() => EndCapture();
+    public void EndErrorCapture()
+    {
+        lock (_captureGate)
+        {
+            if (!_capturing)
+            {
+                return;
+            }
+
+            _ = XSetErrorHandler(_restoreHandler);
+            _restoreHandler = 0;
+            Volatile.Write(ref earlierErrorHandler, 0);
+            Volatile.Write(ref errorTarget, null);
+            _capturing = false;
+        }
+    }
 
     /// <inheritdoc />
     public int Sync(nint display)
@@ -162,6 +204,10 @@ internal sealed unsafe partial class X11Display : IX11Display
         ArgumentOutOfRangeException.ThrowIfZero(display);
         return XSync(display, 0);
     }
+
+    [LibraryImport(Library, EntryPoint = "XInitThreads")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    private static partial int XInitThreads();
 
     [LibraryImport(Library, EntryPoint = "XOpenDisplay")]
     [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
@@ -211,6 +257,10 @@ internal sealed unsafe partial class X11Display : IX11Display
     [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
     private static partial nuint XInternAtom(nint display, string name, int onlyIfExists);
 
+    [LibraryImport(Library, EntryPoint = "XChangeProperty")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    private static partial int XChangeProperty(nint display, nuint window, nuint property, nuint type, int format, int mode, in nuint data, int count);
+
     [LibraryImport(Library, EntryPoint = "XSetWMProtocols")]
     [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
     private static partial int XSetWMProtocols(nint display, nuint window, ref nuint protocols, int count);
@@ -227,31 +277,6 @@ internal sealed unsafe partial class X11Display : IX11Display
     [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
     private static partial int XFlush(nint display);
 
-    // The handler is static (an [UnmanagedCallersOnly] function), so the capture is process-wide.
-    private static void BeginCapture(IX11ErrorTarget target)
-    {
-        if (Interlocked.CompareExchange(ref errorTarget, target, null) is not null)
-        {
-            throw new InvalidOperationException("An X11 error capture is already installed.");
-        }
-
-        // Xlib reports its own default handler as the earlier one when none was installed, so the restore always hands a
-        // real handler back.
-        earlierErrorHandler = XSetErrorHandler((nint)(delegate* unmanaged<nint, byte*, int>)&OnError);
-    }
-
-    private static void EndCapture()
-    {
-        if (Volatile.Read(ref errorTarget) is null)
-        {
-            return;
-        }
-
-        _ = XSetErrorHandler(earlierErrorHandler);
-        earlierErrorHandler = 0;
-        Volatile.Write(ref errorTarget, null);
-    }
-
     [UnmanagedCallersOnly]
     private static int OnError(nint display, byte* error)
     {
@@ -261,7 +286,7 @@ internal sealed unsafe partial class X11Display : IX11Display
             return 0;
         }
 
-        nint earlier = earlierErrorHandler;
+        nint earlier = Volatile.Read(ref earlierErrorHandler);
         return earlier != 0 ? ((delegate* unmanaged<nint, byte*, int>)earlier)(display, error) : 0;
     }
 

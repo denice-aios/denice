@@ -13,6 +13,7 @@ use denice_core::protocol::{
     BAD_MARKER, ENV_INSTALL_ROOT, ENV_LOADER_PATH, ENV_LOADER_VERSION, ENV_VERSION_DIR, EXIT_LOADER_REPLACED,
     EXIT_RESTART_INTO_NEWER_VERSION, STARTED_MARKER, VERSIONS_DIR,
 };
+use denice_core::version::Version;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -124,11 +125,17 @@ struct Install {
 
 fn fresh_install() -> Install {
     let dir = tempfile::tempdir().unwrap();
-    let home = dir.path().join("home");
-    let program = InstallLayout::new(dir.path().join("apps")).loader_program_path();
+    // On macOS and Linux the loader resolves its own path (macOS's temp folder is a link to /private/var), and a local
+    // build's versions are beside its app, so the install is made at the path the loader will report. Windows does not
+    // resolve it (platform::running_program).
+    let base = if cfg!(windows) { dir.path().to_path_buf() } else { dir.path().canonicalize().unwrap() };
+    let home = base.join("home");
+    let program = InstallLayout::new(base.join("apps")).loader_program_path();
     std::fs::create_dir_all(program.parent().unwrap()).unwrap();
     let _ = std::fs::copy(env!("CARGO_BIN_EXE_denice"), &program).unwrap();
-    let root = data_root_for(&program, Some(&home)).unwrap();
+    // The loader under test is built like this test, so it is a local build exactly when this test is.
+    let local_build = Version::of_this_build().unwrap().is_local();
+    let root = data_root_for(&program, Some(&home), local_build).unwrap();
     std::fs::create_dir_all(&root).unwrap();
     Install { _dir: dir, root, home, program }
 }

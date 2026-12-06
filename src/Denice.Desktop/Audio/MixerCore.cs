@@ -1,15 +1,16 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using Denice.Abstractions.Contracts;
+using Denice.Composition;
 using Denice.CrossPlatform.Failures;
 using Denice.Desktop.Browser;
 
 namespace Denice.Desktop.Audio;
 
 /// <summary>
-/// The OS-agnostic browser mixer. Each render cycle of the mixer's own output sums every registered redirected source
-/// and queued page speech at unity gain into 48 kHz stereo, and queues the same samples for the browser's audio sink,
-/// which receives them on the main thread, so playback and recording carry identical audio.
+/// The OS-agnostic browser mixer. Each render cycle of the mixer's own output sums every registered redirected source,
+/// queued page speech and the host's own queued sounds at unity gain into 48 kHz stereo, and queues the same samples for
+/// the browser's audio sink, which receives them on the main thread, so playback and recording carry identical audio.
 /// </summary>
 internal sealed class MixerCore : IMixerRender
 {
@@ -23,18 +24,28 @@ internal sealed class MixerCore : IMixerRender
     private readonly Lock _gate = new();
     private readonly MixedAudioQueue _mixed = new(SampleRate * 2, 1024);
     private readonly SpeechQueue _speech = new();
+    private readonly HostSoundQueue _sounds = new();
     private readonly float[] _drainLeft = new float[MaximumCycleFrames];
     private readonly float[] _drainRight = new float[MaximumCycleFrames];
     private readonly float[] _drainPlanar = new float[MaximumCycleFrames * OutputChannels];
-    private TimeProvider? _clock;
     private MixerClaim[] _claims = [];
     private long _cycles;
     private bool _sinkStarted;
     private bool _failureReported;
     private long _droppedReported;
+    private long _silentThrough;
+    private long _silenceReported;
+
+    /// <summary>
+    /// Initializes a new instance of the <see cref="MixerCore"/> class: the process's one mixer, made only in the assembly's
+    /// Register method.
+    /// </summary>
+    internal MixerCore()
+    {
+    }
 
     /// <inheritdoc />
-    public ICallbackFailures Failures { get; } = CallbackFailures.Create();
+    public CallbackFailures Failures { get; } = new();
 
     /// <summary>Gets the number of completed render cycles.</summary>
     internal long Cycles => Interlocked.Read(ref _cycles);
@@ -47,6 +58,12 @@ internal sealed class MixerCore : IMixerRender
 
     /// <summary>Gets the speech frames mixed into the output so far.</summary>
     internal long SpeechFramesMixed => _speech.Mixed;
+
+    /// <summary>Gets the host sound frames mixed into the output so far.</summary>
+    internal long HostSoundFramesMixed => _sounds.Mixed;
+
+    /// <summary>Gets a value indicating whether every host sound queued so far has been mixed to its end.</summary>
+    internal bool HostSoundsPlayed => _sounds.Mixed >= _sounds.Queued;
 
     /// <summary>Gets or sets the work run on the main thread each time mixed audio is drained (speech events).</summary>
     internal Action? MainThreadTick { get; set; }
@@ -75,18 +92,30 @@ internal sealed class MixerCore : IMixerRender
             Span<float> mixLeft = left[..count];
             Span<float> mixRight = right[..count];
             MixerClaim[] claims = Volatile.Read(ref _claims);
-            foreach (MixerClaim claim in claims)
+            if (claims.Length > 0)
             {
-                MixSource(claim, mixLeft, mixRight, hostNanoseconds, cycle);
+                IRedirectedSource mixing = ServiceLookup.Get<IRedirectedSource>();
+                foreach (MixerClaim claim in claims)
+                {
+                    MixSource(mixing, claim, mixLeft, mixRight, hostNanoseconds, cycle);
+                }
             }
 
             int speech = _speech.MixInto(mixLeft, mixRight);
+            int sound = _sounds.MixInto(mixLeft, mixRight, hostNanoseconds);
 
-            // A cycle with no source and no speech is silence; the sink records gaps as silence, so it is not queued. This
-            // keeps the queue empty while CEF starts up and the main thread cannot drain it.
-            if (claims.Length > 0 || speech > 0)
+            // A cycle with no source, no speech and no host sound is silence: it is not queued, which keeps the queue empty
+            // while CEF starts up and the main thread cannot drain it. Only its start is kept, so the recording's audio can be
+            // silence to there (DrainTo); an encoder that interleaves its tracks holds the video back while audio stops. Not
+            // its end: an output that renders cycles back to back (libpulse's write requests) stamps the next cycle before
+            // this one's end, and silence past that would cut the start of the sound that follows.
+            if (claims.Length > 0 || speech > 0 || sound > 0)
             {
                 _ = _mixed.TryWrite(mixLeft, mixRight, hostNanoseconds);
+            }
+            else
+            {
+                Volatile.Write(ref _silentThrough, hostNanoseconds);
             }
         }
         catch (Exception error) when (Failures.Record(CallbackSites.MixerRender, error))
@@ -99,14 +128,10 @@ internal sealed class MixerCore : IMixerRender
         }
     }
 
-    /// <summary>Sets the injected clock that bounds the mixer's waits.</summary>
-    /// <param name="clock">The clock.</param>
-    internal void UseClock(TimeProvider clock) => _clock = clock;
-
     /// <summary>Adds a source to the snapshot the render thread reads; registering a registered source changes nothing.</summary>
     /// <param name="source">The source.</param>
     /// <returns>The source's registration.</returns>
-    internal MixerClaim Register(IRedirectedSource source)
+    internal MixerClaim Register(MixerSource source)
     {
         ArgumentNullException.ThrowIfNull(source);
         lock (_gate)
@@ -130,7 +155,7 @@ internal sealed class MixerCore : IMixerRender
     /// continues.
     /// </summary>
     /// <param name="source">The source.</param>
-    internal void Unregister(IRedirectedSource source)
+    internal void Unregister(MixerSource source)
     {
         ArgumentNullException.ThrowIfNull(source);
         MixerClaim? removed;
@@ -156,6 +181,14 @@ internal sealed class MixerCore : IMixerRender
     /// <param name="samples">The 48 kHz mono samples.</param>
     internal void QueueSpeech(float[] samples) => _speech.Enqueue(samples);
 
+    /// <summary>
+    /// Queues one of the host's own sounds to start at the sample of its planned moment, whatever else the run is doing
+    /// then, after any queued before it.
+    /// </summary>
+    /// <param name="sound">The sound, at the mixer rate.</param>
+    /// <param name="atNanoseconds">The moment its first frame plays, on the host clock the cycles are stamped with.</param>
+    internal void PlaySound(HostSound sound, long atNanoseconds) => _sounds.Enqueue(sound, atNanoseconds);
+
     /// <summary>Discards speech that has not been mixed yet, including the rest of the block being mixed.</summary>
     internal void ClearSpeech() => _speech.Clear();
 
@@ -163,11 +196,15 @@ internal sealed class MixerCore : IMixerRender
     /// <param name="held">Whether speech is held.</param>
     internal void HoldSpeech(bool held) => _speech.Hold(held);
 
-    /// <summary>Hands mixed blocks, and any first failure, to the sink on the main thread.</summary>
+    /// <summary>Hands mixed blocks, then the end of any later silence, and any first failure, to the sink on the main thread.</summary>
     /// <param name="sink">The browser's audio sink.</param>
     internal void DrainTo(IPlatformBrowserAudioSink sink)
     {
         ArgumentNullException.ThrowIfNull(sink);
+
+        // The silence's end is read before the queue is drained: a packet produced before it was queued before it was
+        // written, so it is drained below and the silence never runs past audio not yet handed over.
+        long silentThrough = Volatile.Read(ref _silentThrough);
         while (_mixed.TryRead(_drainLeft, _drainRight, out int frames, out long host))
         {
             if (!_sinkStarted)
@@ -180,6 +217,12 @@ internal sealed class MixerCore : IMixerRender
             _drainLeft.AsSpan(0, frames).CopyTo(_drainPlanar);
             _drainRight.AsSpan(0, frames).CopyTo(_drainPlanar.AsSpan(frames));
             sink.OnAudioPacket(_drainPlanar.AsSpan(0, frames * OutputChannels), frames, host / 1_000_000);
+        }
+
+        if (silentThrough > _silenceReported)
+        {
+            _silenceReported = silentThrough;
+            sink.OnAudioSilentThrough(silentThrough / 1_000_000);
         }
 
         long dropped = _mixed.Dropped;
@@ -198,7 +241,7 @@ internal sealed class MixerCore : IMixerRender
         MainThreadTick?.Invoke();
     }
 
-    private static void MixSource(MixerClaim claim, Span<float> left, Span<float> right, long hostNanoseconds, long cycle)
+    private static void MixSource(IRedirectedSource mixing, MixerClaim claim, Span<float> left, Span<float> right, long hostNanoseconds, long cycle)
     {
         if (!claim.TryEnter())
         {
@@ -208,7 +251,7 @@ internal sealed class MixerCore : IMixerRender
 
         try
         {
-            claim.Source.MixInto(left, right, hostNanoseconds, cycle);
+            mixing.MixInto(claim.Source, left, right, hostNanoseconds, cycle);
         }
         finally
         {
@@ -218,17 +261,11 @@ internal sealed class MixerCore : IMixerRender
 
     private void WaitWhileInCallback(MixerClaim claim)
     {
-        long started = _clock?.GetTimestamp() ?? 0;
+        TimeProvider clock = ServiceLookup.Get<TimeProvider>();
+        long started = clock.GetTimestamp();
         bool reported = false;
-        var spin = default(SpinWait);
         while (claim.InCallback)
         {
-            if (_clock is not { } clock)
-            {
-                spin.SpinOnce();
-                continue;
-            }
-
             if (!reported && clock.GetElapsedTime(started) > TimeSpan.FromSeconds(2))
             {
                 reported = true;

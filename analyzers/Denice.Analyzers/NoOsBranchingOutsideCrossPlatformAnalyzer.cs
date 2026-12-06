@@ -15,7 +15,8 @@ namespace Denice.Analyzers;
 /// <item><b>DN0009</b> — a call to <c>OperatingSystem.Is*</c> or <c>RuntimeInformation.IsOSPlatform</c>, or a
 /// platform <c>#if</c>, declared OUTSIDE the <c>Denice.CrossPlatform.*</c> platform implementation libraries.
 /// OS-agnostic code must stay free of platform branches; platform-specific behavior is absorbed by the per-OS
-/// implementation selected in the csproj and reached through <c>IPlatformServices</c>.</item>
+/// implementation selected in the csproj, which registers its services with the lookup, and reached through
+/// <c>ServiceLookup.Get</c>.</item>
 /// <item><b>DN0037</b> — the inverted case: a single-OS POSITIVE branch (<c>OperatingSystem.IsMacOS()</c>,
 /// <c>IsLinux()</c>, <c>IsFreeBSD()</c>, and the like — anything but the cross-POSIX <c>!IsWindows()</c> family gate)
 /// declared INSIDE a per-OS implementation library (<c>.MacOS</c>/<c>.Linux</c>/<c>.Windows</c>). A file that is
@@ -56,7 +57,7 @@ public sealed class NoOsBranchingOutsideCrossPlatformAnalyzer : DiagnosticAnalyz
     private static readonly DiagnosticDescriptor Rule = new(
         id: DiagnosticId,
         title: "OS branching is not allowed outside the Denice.CrossPlatform libraries",
-        messageFormat: "OS branching ('{0}') is not allowed outside the Denice.CrossPlatform.* libraries; keep OS-agnostic code free of platform branches and reach platform-specific behavior through IPlatformServices",
+        messageFormat: "OS branching ('{0}') is not allowed outside the Denice.CrossPlatform.* libraries; keep OS-agnostic code free of platform branches and get platform-specific behavior from the service lookup",
         category: Category,
         defaultSeverity: DiagnosticSeverity.Warning,
         isEnabledByDefault: true,

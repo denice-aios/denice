@@ -2,6 +2,7 @@
 
 using System.Globalization;
 using System.Runtime.InteropServices;
+using Denice.Composition;
 
 namespace Denice.Desktop.Recording;
 
@@ -22,16 +23,14 @@ internal sealed class RecordingAudioTimeline
     /// <summary>The recording's audio sample rate.</summary>
     internal const int SampleRate = 48000;
 
-    private readonly TimeProvider _clock;
     private readonly Func<long> _recordingOrigin;
     private long? _origin;
     private long _startSample;
     private long _nextSample;
     private long _lastPts;
 
-    private RecordingAudioTimeline(TimeProvider clock, Func<long> recordingOrigin)
+    private RecordingAudioTimeline(Func<long> recordingOrigin)
     {
-        _clock = clock;
         _recordingOrigin = recordingOrigin;
     }
 
@@ -51,14 +50,12 @@ internal sealed class RecordingAudioTimeline
     internal long Packets { get; private set; }
 
     /// <summary>Creates the timeline of a recording.</summary>
-    /// <param name="clock">The shared recording clock, whose timestamp base the packet timestamps share.</param>
-    /// <param name="recordingOrigin">Reads the recording's origin timestamp on that clock; read only when a stream epoch anchors.</param>
+    /// <param name="recordingOrigin">Reads the recording's origin timestamp on the run's clock, whose timestamp base the packet timestamps share; read only when a stream epoch anchors.</param>
     /// <returns>The empty timeline.</returns>
-    internal static RecordingAudioTimeline Create(TimeProvider clock, Func<long> recordingOrigin)
+    internal static RecordingAudioTimeline Create(Func<long> recordingOrigin)
     {
-        ArgumentNullException.ThrowIfNull(clock);
         ArgumentNullException.ThrowIfNull(recordingOrigin);
-        return new(clock, recordingOrigin);
+        return new(recordingOrigin);
     }
 
     /// <summary>Gets the audio sample position of a video frame timestamp.</summary>
@@ -133,10 +130,28 @@ internal sealed class RecordingAudioTimeline
     /// <param name="frames">The packet's sample frames.</param>
     internal void Advance(long position, int frames) => _nextSample = position + frames;
 
+    /// <summary>
+    /// Moves the timeline to the end of the mixer's silence: its cycles up to that timestamp were silent, so the track is
+    /// silence to there, and the next packet starts there unless it was produced later. It never moves the timeline back.
+    /// </summary>
+    /// <param name="ptsMilliseconds">The end of the mixer's silence, on the packets' timestamp base.</param>
+    /// <returns>The track's sample position the silence reaches.</returns>
+    internal long SilentThrough(long ptsMilliseconds)
+    {
+        long position = _origin is { } origin
+            ? _startSample + ((ptsMilliseconds - origin) * SampleRate / 1000)
+            : (TimeSpan.FromMilliseconds(ptsMilliseconds) - OnClockBase(_recordingOrigin())).Ticks * SampleRate / TimeSpan.TicksPerSecond;
+        _nextSample = Math.Max(_nextSample, position);
+        return _nextSample;
+    }
+
     /// <summary>Describes the placed audio for an encoder failure report.</summary>
     /// <returns>The sample, gap, trimmed, packet and source-duration counts.</returns>
     internal string Describe() =>
         string.Create(CultureInfo.InvariantCulture, $"Audio samples={Samples}, gaps={GapSamples}, trimmed={TrimmedSamples}, packets={Packets}, source duration={_lastPts - _origin}ms");
+
+    private static TimeSpan OnClockBase(long timestamp) =>
+        new(checked((long)((Int128)timestamp * TimeSpan.TicksPerSecond / ServiceLookup.Get<TimeProvider>().TimestampFrequency)));
 
     private void Anchor(long ptsMilliseconds, int sampleRate)
     {
@@ -148,9 +163,6 @@ internal sealed class RecordingAudioTimeline
         _origin = ptsMilliseconds;
         _startSample = Math.Max(_nextSample, atPacket.Ticks * sampleRate / TimeSpan.TicksPerSecond);
     }
-
-    private TimeSpan OnClockBase(long timestamp) =>
-        new(checked((long)((Int128)timestamp * TimeSpan.TicksPerSecond / _clock.TimestampFrequency)));
 
     /// <summary>Where a packet goes on the timeline.</summary>
     /// <param name="Position">The packet's first sample position before trimming; <see cref="Advance"/> takes it.</param>

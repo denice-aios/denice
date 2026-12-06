@@ -1,5 +1,6 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using Denice.Composition;
 using Denice.CrossPlatform.MacOS.Native;
 using Denice.Desktop.Audio;
 
@@ -7,7 +8,8 @@ namespace Denice.CrossPlatform.MacOS.Browser;
 
 /// <summary>
 /// The Core Audio render cycle in progress: its time, whose AudioTimeStamp Chromium's render callbacks and AudioConverter
-/// receive. Written by the render thread before each cycle, read by the redirected streams during it.
+/// receive. Written by the render thread before each cycle, read by the redirected streams during it. One is registered:
+/// the mixer's output renders it and every redirected stream reads it.
 /// </summary>
 internal sealed class CoreAudioCycle
 {
@@ -22,8 +24,8 @@ internal sealed class CoreAudioCycle
     internal void Render(IMixerRender render, AudioRenderTime time, Span<float> left, Span<float> right)
     {
         Time = time;
-        long host = CoreMedia.Shared.HostTimeToNanoseconds(time.HostTime);
-        MacAudioDiagnostics.Probe?.OnCycle(host, left.Length, render);
+        long host = ServiceLookup.Get<ICoreMedia>().HostTimeToNanoseconds(time.HostTime);
+        ServiceLookup.Get<ICoreAudioProbe>().OnCycle(host, left.Length, render);
         render.RenderCycle(left, right, host);
     }
 }

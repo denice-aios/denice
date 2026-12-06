@@ -10,6 +10,7 @@ using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using Denice.Abstractions.Contracts;
+using Denice.Composition;
 
 namespace Denice.Updates;
 
@@ -36,14 +37,12 @@ public sealed class UpdateService : IDisposable
 
     private const int ChunkBytes = 81920;
 
-    private readonly ISystemServices _services;
     private readonly HttpClient _http;
     private readonly ReleaseTrust _trust;
 
     /// <summary>Initializes a new instance of the <see cref="UpdateService"/> class over the network.</summary>
-    /// <param name="services">The owned services the settings, the clock, the version and every file come from.</param>
-    public UpdateService(ISystemServices services)
-        : this(services, null, ReleaseTrust.Denice)
+    public UpdateService()
+        : this(null, ReleaseTrust.Denice)
     {
     }
 
@@ -51,15 +50,12 @@ public sealed class UpdateService : IDisposable
     /// Initializes a new instance of the <see cref="UpdateService"/> class over the given HTTP handler and release trust
     /// (tests stand in for GitHub and for the cosign check; production uses the network and <see cref="ReleaseTrust.Denice"/>).
     /// </summary>
-    /// <param name="services">The owned services.</param>
     /// <param name="handler">The HTTP handler every request goes through, which the service disposes; null for the
     /// network.</param>
     /// <param name="trust">Who a release must come from.</param>
-    internal UpdateService(ISystemServices services, HttpMessageHandler? handler, ReleaseTrust trust)
+    internal UpdateService(HttpMessageHandler? handler, ReleaseTrust trust)
     {
-        ArgumentNullException.ThrowIfNull(services);
         ArgumentNullException.ThrowIfNull(trust);
-        _services = services;
         _trust = trust;
         _http = handler is null ? new HttpClient() : new HttpClient(handler, disposeHandler: true);
     }
@@ -96,24 +92,42 @@ public sealed class UpdateService : IDisposable
     /// <inheritdoc />
     public void Dispose() => _http.Dispose();
 
+    // This version's entry is versions/<version>/denice-v<version>-<rid> (.exe on Windows); its name gives the rid.
+    private static string RuntimeIdentifier(string versionDirectory, string running)
+    {
+        string? rid = ServiceLookup.Get<IDirectoryEnumerator>().EnumerateChildren(versionDirectory)
+            .Where(child => !child.IsDirectory)
+            .Select(child => LoaderProtocol.EntryRid(Path.GetFileName(child.FullPath), running))
+            .FirstOrDefault(found => found is not null);
+        return rid ?? throw new InvalidDataException(
+            $"This version's folder '{versionDirectory}' has no {LoaderProtocol.EntryPrefix}{running}-<rid> entry.");
+    }
+
     private async Task<UpdateOutcome> CheckAsync(UpdateRequest request, IProgress<DownloadProgress>? progress, CancellationToken ct)
     {
         // A developer run (no loader) has nothing to update and never touches the user's settings.
-        LoaderHandshake? handshake = LoaderHandshake.Read(_services);
+        LoaderHandshake? handshake = LoaderHandshake.Read();
         if (handshake is null)
         {
             return UpdateOutcome.NotInstalledByLoader;
         }
 
+        // A local build stays on its own version, whatever the request (Tim: "it should fix to it's version so it's not
+        // fighting the debuger").
+        if (DeniceVersion.Parse(ServiceLookup.Get<IBuildInfo>().SemVer)?.IsLocalBuild == true)
+        {
+            return UpdateOutcome.LocalBuild;
+        }
+
         bool manual = request == UpdateRequest.Manual;
-        UpdateSettings settings = UpdateSettings.Read(_services);
+        UpdateSettings settings = UpdateSettings.Read();
         if (!manual && !settings.Enabled)
         {
             return UpdateOutcome.Disabled;
         }
 
-        var lastCheck = new LastUpdateCheck(_services);
-        string running = _services.BuildInfo.SemVer;
+        var lastCheck = new LastUpdateCheck();
+        string running = ServiceLookup.Get<IBuildInfo>().SemVer;
         DeniceVersion runningVersion = DeniceVersion.Parse(running)
             ?? throw new InvalidDataException($"The running version '{running}' is not a Denice version.");
         string rid = RuntimeIdentifier(handshake.VersionDirectory, running);
@@ -121,7 +135,7 @@ public sealed class UpdateService : IDisposable
         ReleaseCandidate? newest = ReleaseCandidate.Highest(releases, settings.Channel, rid);
         if (newest is null || DeniceVersion.Order.Compare(newest.Version, runningVersion) <= 0)
         {
-            lastCheck.Record(_services.Clock.GetUtcNow());
+            lastCheck.Record(ServiceLookup.Get<TimeProvider>().GetUtcNow());
             return UpdateOutcome.NoNewerVersion;
         }
 
@@ -129,31 +143,20 @@ public sealed class UpdateService : IDisposable
         string installed = Path.Combine(handshake.InstallRoot, LoaderProtocol.VersionsDirectory, version);
 
         // A newer version the loader marked as failing to start is not offered again (it would restart every interval).
-        if (_services.FileSystem.GetFileReader().Exists(Path.Combine(installed, LoaderProtocol.BadMarker)))
+        if (ServiceLookup.Get<IFileReader>().Exists(Path.Combine(installed, LoaderProtocol.BadMarker)))
         {
-            lastCheck.Record(_services.Clock.GetUtcNow());
+            lastCheck.Record(ServiceLookup.Get<TimeProvider>().GetUtcNow());
             return UpdateOutcome.NoNewerVersion;
         }
 
-        if (!_services.FileSystem.GetDirectoryReader().DirectoryExists(installed))
+        if (!ServiceLookup.Get<IDirectoryEnumerator>().DirectoryExists(installed))
         {
             byte[] zip = await DownloadCheckedAsync(newest, progress, ct).ConfigureAwait(false);
-            await new VersionInstaller(_services, handshake.InstallRoot, rid, _trust).InstallAsync(zip, ct).ConfigureAwait(false);
+            await new VersionInstaller(handshake.InstallRoot, rid, _trust).InstallAsync(zip, ct).ConfigureAwait(false);
         }
 
-        lastCheck.Record(_services.Clock.GetUtcNow());
+        lastCheck.Record(ServiceLookup.Get<TimeProvider>().GetUtcNow());
         return UpdateOutcome.Installed(version);
-    }
-
-    // This version's entry is versions/<version>/denice-v<version>-<rid> (.exe on Windows); its name gives the rid.
-    private string RuntimeIdentifier(string versionDirectory, string running)
-    {
-        string? rid = _services.FileSystem.GetDirectoryReader().EnumerateChildren(versionDirectory)
-            .Where(child => !child.IsDirectory)
-            .Select(child => LoaderProtocol.EntryRid(Path.GetFileName(child.FullPath), running))
-            .FirstOrDefault(found => found is not null);
-        return rid ?? throw new InvalidDataException(
-            $"This version's folder '{versionDirectory}' has no {LoaderProtocol.EntryPrefix}{running}-<rid> entry.");
     }
 
     private async Task<byte[]> DownloadCheckedAsync(ReleaseCandidate release, IProgress<DownloadProgress>? progress, CancellationToken ct)
@@ -222,7 +225,7 @@ public sealed class UpdateService : IDisposable
     private async Task<HttpResponseMessage> SendAsync(Uri url, CancellationToken ct)
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, url);
-        request.Headers.UserAgent.Add(new ProductInfoHeaderValue("Denice", _services.BuildInfo.SemVer));
+        request.Headers.UserAgent.Add(new ProductInfoHeaderValue("Denice", ServiceLookup.Get<IBuildInfo>().SemVer));
         request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/octet-stream"));
         HttpResponseMessage response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct)
             .ConfigureAwait(false);

@@ -8,17 +8,16 @@ namespace Denice.Analyzers;
 
 /// <summary>
 /// Reports a reach from <c>Denice.Boundaries</c> or <c>Denice.Engine</c> into a per-OS implementation assembly
-/// (<c>.MacOS</c>/<c>.Linux</c>/<c>.Windows</c>) that is not <c>PlatformServices.Create()</c>. The per-OS
+/// (<c>.MacOS</c>/<c>.Linux</c>/<c>.Windows</c>) that is not <c>PlatformServices.Register</c>. The per-OS
 /// <c>InternalsVisibleTo</c> grants otherwise expose every internal member to the consumer; DN0023 pins only the core
 /// CrossPlatform assembly, so this rule pins the per-OS door. The one legal call is the static
-/// <c>PlatformServices.Create()</c> that <c>SystemServices.Create()</c> uses to obtain the OS-divergent platform
-/// container — the self-building factory the <c>container-is-one-class-with-its-own-create</c> mandate makes the one
-/// door, whose identity lives once in <see cref="PlatformFactory"/>.
+/// <c>PlatformServices.Register</c> that Engine's <c>Registration.Register</c> calls to register the OS-divergent
+/// platform services — the one door, whose identity lives once in <see cref="PlatformFactory"/>.
 /// <para>
 /// The two gates are deliberately different, on the same terms as DN0023. The <c>Denice.Boundaries</c> gate is
 /// UNCHANGED: member access only, door only, no caller constraint, so nothing outside Engine is loosened. The
 /// <c>Denice.Engine</c> gate adds the caller constraint — the door may be reached only from
-/// <c>Denice.Engine.SystemServices.Create()</c> — and adds TYPE-reference coverage through the two shared lenses,
+/// <c>Denice.Engine.Registration.Register</c> — and adds TYPE-reference coverage through the two shared lenses,
 /// <see cref="WrittenNameScanner"/> and <see cref="DeclaredTypeScanner"/>.
 /// </para>
 /// <para>
@@ -43,12 +42,12 @@ public sealed class OneDoorIntoPerOsAnalyzer : DiagnosticAnalyzer
 
     private static readonly DiagnosticDescriptor Rule = new(
         id: DiagnosticId,
-        title: "A per-OS assembly is reached only through PlatformServices.Create(), and from Engine only inside SystemServices.Create()",
-        messageFormat: "Reach from '{0}' into a per-OS implementation assembly is permitted only through the one door PlatformServices.Create(), and from Denice.Engine only inside " + CompositionPoint.ContainerFactoryDescription + ": {1}",
+        title: "A per-OS assembly is reached only through PlatformServices.Register, and from Engine only inside Engine's Registration.Register",
+        messageFormat: "Reach from '{0}' into a per-OS implementation assembly is permitted only through the one door PlatformServices.Register, and from Denice.Engine only inside " + CompositionPoint.ContainerFactoryDescription + ": {1}",
         category: Category,
         defaultSeverity: DiagnosticSeverity.Warning,
         isEnabledByDefault: true,
-        description: "A reach into a per-OS implementation assembly (.MacOS/.Linux/.Windows) is legal only as PlatformServices.Create(), the static factory that hands back the OS-divergent platform container. The per-OS InternalsVisibleTo grants otherwise expose every internal member. From Denice.Boundaries the door may be called from anywhere in that assembly. From Denice.Engine the door may be reached only inside Denice.Engine.SystemServices.Create(), and a written or carried TYPE reference to a per-OS type counts as a reach just as a member access does.");
+        description: "A reach into a per-OS implementation assembly (.MacOS/.Linux/.Windows) is legal only as PlatformServices.Register, the static method that registers the OS-divergent platform services. The per-OS InternalsVisibleTo grants otherwise expose every internal member. From Denice.Boundaries the door may be called from anywhere in that assembly. From Denice.Engine the door may be reached only inside Denice.Engine.Registration.Register, and a written or carried TYPE reference to a per-OS type counts as a reach just as a member access does.");
 
     private static readonly ImmutableArray<DiagnosticDescriptor> SupportedRules = ImmutableArray.Create(Rule);
 
@@ -62,8 +61,8 @@ public sealed class OneDoorIntoPerOsAnalyzer : DiagnosticAnalyzer
     // Denice.CrossPlatform namespace, as the one owner of that partition decides. The squatter half is what makes
     // THIS rule reject a wrong-assembly imitation of its OWN door: the decoy lands in scope and then fails the
     // assembly-pinned door test below, rather than falling out of scope and being silently accepted at the one site
-    // that may call the real door. The core assembly is excluded there, so the legitimate CrossPlatformAdapters call
-    // inside SystemServices.Create() stays DN0023's business and is not reported here.
+    // that may call the real door. The core assembly is excluded there, so the legitimate CrossPlatform
+    // Registration.Register call inside Engine's Registration.Register stays DN0023's business and is not reported here.
     private static readonly Func<INamedTypeSymbol, bool> IsPerOsTypeFromEngine =
         type => IsPerOsType(type) || CrossPlatformBoundary.IsSharedNamespaceDecoy(type);
 

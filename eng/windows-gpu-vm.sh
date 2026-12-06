@@ -1,79 +1,124 @@
 #!/usr/bin/env bash
-# The Windows GPU CI VM (Azure, Standard_NC4as_T4_v3, East US; Tim, 2026-11-30: "option A, a stopped T4 started per job").
-# It stays deallocated; CI starts it for the Windows GPU job and deallocates it afterwards. Its persistent self-hosted
-# runner (label in the DENICE_WINDOWS_GPU_RUNNER variable) comes online in an auto-logon desktop session at every boot.
+# The Windows GPU CI VMs (Azure, Standard_NC4as_T4_v3; Tim, 2026-11-30: "option A, a stopped T4 started per job"): one
+# per region with approved T4 quota, each a copy of the East US one, listed in the order CI tries them in the
+# DENICE_WINDOWS_GPU_VM_NAMES variable (East US, Central US, South Central US, West US 3, West US). They stay
+# deallocated; CI starts the first one Azure has capacity for and deallocates them all afterwards. Each runs a persistent
+# self-hosted runner named after its VM, all with the one label in the DENICE_WINDOWS_GPU_RUNNER variable, that comes
+# online in an auto-logon desktop session at every boot.
 #
-#   windows-gpu-vm.sh start       stamp the run's start on the VM, start it (retrying transient errors) and wait until its
-#                                 guest agent is ready
-#   windows-gpu-vm.sh deallocate  deallocate the VM unless another CI run still needs it (ci.yml windows-stop)
-#   windows-gpu-vm.sh reap        deallocate the VM if it is running and no CI run needs it (scheduled backstop)
+#   windows-gpu-vm.sh start       for each VM in order: stamp the run's start on it and start it (retrying transient
+#                                 errors); when its region has no capacity, move to the next. Wait until the started
+#                                 VM's guest agent is ready, give it its sound device (eng/windows/virtual-audio.ps1,
+#                                 as SYSTEM through the VM's run command) and report it (notice, step summary, outputs
+#                                 vm-name and runner-name)
+#   windows-gpu-vm.sh deallocate  deallocate every VM that is not deallocated, unless another CI run still needs them
+#                                 (windows-gpu-vm.yml, the windows-stop job)
+#   windows-gpu-vm.sh reap        the same, with a warning for each VM it deallocates (scheduled backstop)
 #
 # Needs an `az` session (azure/login, OIDC, environment windows-gpu) whose only rights are read, instanceView/read,
-# start, deallocate and tags/write on this one VM, and: AZURE_SUBSCRIPTION_ID, VM_RESOURCE_GROUP, VM_NAME, GH_TOKEN
-# (actions: read), GITHUB_REPOSITORY, GITHUB_RUN_ID and RUNNER_LABEL (the VM runner's label, variable
-# DENICE_WINDOWS_GPU_RUNNER).
+# start, deallocate, runCommand and tags/write on these VMs (role "Denice CI GPU VM operator"), and: AZURE_SUBSCRIPTION_ID, VM_RESOURCE_GROUP, VM_NAMES (space
+# separated, in order), GH_TOKEN (actions: read), GITHUB_REPOSITORY, GITHUB_RUN_ID and RUNNER_LABEL (the runners'
+# label, variable DENICE_WINDOWS_GPU_RUNNER); start also writes GITHUB_OUTPUT and GITHUB_STEP_SUMMARY.
 set -euo pipefail
 
-: "${AZURE_SUBSCRIPTION_ID:?}" "${VM_RESOURCE_GROUP:?}" "${VM_NAME:?}"
-vm_id="/subscriptions/$AZURE_SUBSCRIPTION_ID/resourceGroups/$VM_RESOURCE_GROUP/providers/Microsoft.Compute/virtualMachines/$VM_NAME"
+: "${AZURE_SUBSCRIPTION_ID:?}" "${VM_RESOURCE_GROUP:?}" "${VM_NAMES:?}"
+read -r -a vms <<<"$VM_NAMES"
 
-power_state() {
-  az vm get-instance-view --ids "$vm_id" --query "instanceView.statuses[?starts_with(code, 'PowerState/')].code | [0]" -o tsv
+vm_id() {
+  echo "/subscriptions/$AZURE_SUBSCRIPTION_ID/resourceGroups/$VM_RESOURCE_GROUP/providers/Microsoft.Compute/virtualMachines/$1"
 }
 
-# The Azure backstop (Logic App denice-win-gpu-backstop in the VM's resource group, hourly) deallocates the VM once the
-# later of its last start and this tag is over 90 minutes old. Every run stamps the tag before starting the VM, so
+power_state() {
+  az vm get-instance-view --ids "$(vm_id "$1")" --query "instanceView.statuses[?starts_with(code, 'PowerState/')].code | [0]" -o tsv
+}
+
+# The Azure backstop (Logic App denice-win-gpu-backstop in the VMs' resource group, hourly) deallocates each VM once the
+# later of its last start and this tag is over 90 minutes old. Every run stamps the tag before starting a VM, so
 # back-to-back runs that keep it running (their stops leave it for each other) are never cut off. Only the Tags API is
 # used: the role's narrowest write (Microsoft.Resources/tags/write), not virtualMachines/write.
 stamp_run_start() {
-  local attempt now
+  local vm=$1 attempt now
   now=$(date -u +%FT%TZ)
   for attempt in 1 2 3 4; do
-    if az rest --method patch --url "https://management.azure.com$vm_id/providers/Microsoft.Resources/tags/default?api-version=2021-04-01" \
+    if az rest --method patch --url "https://management.azure.com$(vm_id "$vm")/providers/Microsoft.Resources/tags/default?api-version=2021-04-01" \
         --body "{\"operation\":\"Merge\",\"properties\":{\"tags\":{\"denice-ci-last-run-start\":\"$now\"}}}" -o none; then
-      echo "Stamped denice-ci-last-run-start=$now on $VM_NAME."
+      echo "Stamped denice-ci-last-run-start=$now on $vm."
       return 0
     fi
-    [[ $attempt -lt 4 ]] || { echo "::error title=Windows GPU VM not stamped::$VM_NAME's denice-ci-last-run-start tag could not be set after $attempt attempts; without it the Azure backstop could deallocate the VM under a later run."; exit 1; }
+    [[ $attempt -lt 4 ]] || { echo "::error title=Windows GPU VM not stamped::$vm's denice-ci-last-run-start tag could not be set after $attempt attempts; without it the Azure backstop could deallocate the VM under a later run."; exit 1; }
     sleep $((attempt * 10))
   done
 }
 
-start() {
-  local attempt output
-  stamp_run_start
+# Starts one VM. Returns 0 once it started and 1 when its region has no T4 capacity (the one failure start moves past);
+# anything else fails the step.
+start_vm() {
+  local vm=$1 attempt output
   for attempt in 1 2 3 4; do
-    if output=$(az vm start --ids "$vm_id" 2>&1); then
-      echo "Started $VM_NAME (attempt $attempt)."
-      break
+    if output=$(az vm start --ids "$(vm_id "$vm")" 2>&1); then
+      echo "Started $vm (attempt $attempt)."
+      return 0
     fi
     echo "$output" >&2
-    # No T4 capacity in East US is not transient: fail clearly. South Central US (same quota) is the documented future
-    # fallback; it is not built.
+    # No T4 capacity in a region is not transient: move to the next region.
     if grep -qE 'AllocationFailed|ZonalAllocationFailed|OverconstrainedAllocationRequest|SkuNotAvailable' <<<"$output"; then
-      echo "::error title=No Azure T4 capacity::$VM_NAME could not be allocated in its region (Azure capacity). Retry later; South Central US is the documented fallback region (not built)."
-      exit 1
+      echo "::warning title=No Azure T4 capacity::$vm could not be allocated in its region (Azure capacity); trying the next region."
+      return 1
     fi
-    [[ $attempt -lt 4 ]] || { echo "::error title=Windows GPU VM did not start::$VM_NAME did not start after $attempt attempts."; exit 1; }
+    [[ $attempt -lt 4 ]] || { echo "::error title=Windows GPU VM did not start::$vm did not start after $attempt attempts."; exit 1; }
     sleep $((attempt * 20))
   done
-  # The runner starts at auto-logon, shortly after the guest agent reports ready (cold start about 75 s + 35 s).
-  local i
+}
+
+# The runner starts at auto-logon, shortly after the guest agent reports ready (cold start about 75 s + 35 s).
+wait_ready() {
+  local vm=$1 i
   for i in $(seq 1 30); do
-    if [[ $(az vm get-instance-view --ids "$vm_id" --query "instanceView.vmAgent.statuses[0].displayStatus" -o tsv) == Ready ]]; then
+    if [[ $(az vm get-instance-view --ids "$(vm_id "$vm")" --query "instanceView.vmAgent.statuses[0].displayStatus" -o tsv) == Ready ]]; then
       echo "Guest agent ready after $((i * 10)) s."
       return 0
     fi
     sleep 10
   done
-  echo "::error title=Windows GPU VM not ready::$VM_NAME is running but its guest agent was not ready within 300 s."
+  echo "::error title=Windows GPU VM not ready::$vm is running but its guest agent was not ready within 300 s."
   exit 1
 }
 
-# The one check both deallocate and reap use: does a CI run other than this one still need the VM? A run needs it while
-# any of its jobs that runs on the VM's runner (RUNNER_LABEL) is not completed, and from its windows-start job until
-# its windows-stop job completes (which also covers its fixture build, before its VM job is queued). A windows-start
-# that began over two hours ago no longer counts (its own stop has had ample time).
+# Gives the started VM its sound device (eng/windows/virtual-audio.ps1), run as SYSTEM through the VM's run command, so
+# the runner never needs administrator rights; idempotent. Its output goes to the log and the step summary.
+setup_audio() {
+  local vm=$1 message
+  message=$(az vm run-command invoke --ids "$(vm_id "$vm")" --command-id RunPowerShellScript \
+    --scripts "@$(dirname "${BASH_SOURCE[0]}")/windows/virtual-audio.ps1" --query 'value[].message' -o tsv)
+  echo "$message"
+  { echo "Sound device on \`$vm\` (eng/windows/virtual-audio.ps1):"; echo '```'; echo "$message"; echo '```'; } >>"$GITHUB_STEP_SUMMARY"
+  grep -q '^virtual-audio: ready' <<<"$message" || { echo "::error title=Windows GPU VM has no sound device::eng/windows/virtual-audio.ps1 did not finish on $vm; see its output above."; exit 1; }
+}
+
+start() {
+  : "${GITHUB_OUTPUT:?}" "${GITHUB_STEP_SUMMARY:?}" "${RUNNER_LABEL:?}"
+  local vm region
+  for vm in "${vms[@]}"; do
+    stamp_run_start "$vm"
+    start_vm "$vm" || continue
+    wait_ready "$vm"
+    setup_audio "$vm"
+    region=$(az vm show --ids "$(vm_id "$vm")" --query location -o tsv)
+    # Each VM's runner is named after the VM.
+    echo "::notice title=Windows GPU VM::$vm ($region) is running; its runner is $vm (label $RUNNER_LABEL)."
+    echo "Windows GPU VM: \`$vm\` ($region), runner \`$vm\`." >>"$GITHUB_STEP_SUMMARY"
+    printf 'vm-name=%s\nrunner-name=%s\n' "$vm" "$vm" >>"$GITHUB_OUTPUT"
+    return 0
+  done
+  echo "::error title=No Azure T4 capacity::None of the Windows GPU VMs (${vms[*]}) could be allocated: no Azure capacity in any of their regions. Retry later."
+  exit 1
+}
+
+# The one check deallocate and reap use: does a CI run other than this one still need the VMs? All their runners share
+# one label, so a run's job can be on any of them. A run needs them while any of its jobs that runs on that label
+# (RUNNER_LABEL) is not completed, and from its windows-start job until its windows-stop job completes (which also
+# covers its fixture build, before its VM job is queued). A windows-start that began over two hours ago no longer counts
+# (its own stop has had ample time).
 needed_by_other_run() {
   : "${GH_TOKEN:?}" "${GITHUB_REPOSITORY:?}" "${GITHUB_RUN_ID:?}" "${RUNNER_LABEL:?}"
   local cutoff status run
@@ -86,7 +131,7 @@ needed_by_other_run() {
           | ($jobs | any(.status != "completed" and (.labels | index($label) != null)))
             or (($jobs | any((.name | test("(^|/ )windows-start$")) and (.started_at // "9") > $cutoff and .conclusion != "skipped"))
                 and ($jobs | any((.name | test("(^|/ )windows-stop$")) and .status == "completed") | not))' >/dev/null; then
-        echo "Run $run still needs $VM_NAME."
+        echo "Run $run still needs the Windows GPU VMs."
         return 0
       fi
     done
@@ -94,32 +139,37 @@ needed_by_other_run() {
   return 1
 }
 
-deallocate_vm() {
-  az vm deallocate --ids "$vm_id"
-  echo "Deallocated $VM_NAME ($(power_state))."
+# Sets active_vms to the VMs that are not deallocated: running, starting, stopping and stopped all bill compute.
+find_active_vms() {
+  local vm state
+  active_vms=()
+  for vm in "${vms[@]}"; do
+    state=$(power_state "$vm")
+    echo "$vm: $state"
+    [[ $state == PowerState/deallocated || $state == PowerState/deallocating ]] || active_vms+=("$vm")
+  done
 }
 
-deallocate() {
+# deallocate and reap: deallocate every VM that is not deallocated, unless another CI run still needs them. $1 is the
+# annotation written before each deallocation (empty for none).
+deallocate_all() {
+  local annotation=$1 vm
+  find_active_vms
+  [[ ${#active_vms[@]} -gt 0 ]] || return 0
   if needed_by_other_run; then
-    echo "Leaving $VM_NAME running for that run; its own windows-stop, the reaper or the nightly shutdown deallocates it."
+    echo "Leaving ${active_vms[*]} running for that run; its own windows-stop, the reaper or the Azure backstop deallocates them."
     return 0
   fi
-  deallocate_vm
-}
-
-reap() {
-  local state
-  state=$(power_state)
-  echo "$VM_NAME: $state"
-  [[ $state == PowerState/running || $state == PowerState/starting ]] || return 0
-  needed_by_other_run && return 0
-  echo "::warning title=Windows GPU VM reaped::$VM_NAME was running with no CI run needing it; deallocating."
-  deallocate_vm
+  for vm in "${active_vms[@]}"; do
+    [[ -z $annotation ]] || echo "$annotation::$vm was running with no CI run needing it; deallocating."
+    az vm deallocate --ids "$(vm_id "$vm")"
+    echo "Deallocated $vm ($(power_state "$vm"))."
+  done
 }
 
 case "${1:-}" in
   start) start ;;
-  deallocate) deallocate ;;
-  reap) reap ;;
+  deallocate) deallocate_all '' ;;
+  reap) deallocate_all '::warning title=Windows GPU VM reaped' ;;
   *) echo "usage: $0 start|deallocate|reap" >&2; exit 2 ;;
 esac

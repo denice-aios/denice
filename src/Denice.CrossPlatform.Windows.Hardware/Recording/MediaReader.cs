@@ -7,48 +7,53 @@ namespace Denice.CrossPlatform.Windows.Hardware.Recording;
 
 /// <summary>
 /// The owned <see cref="IMediaReader"/> adapter: the owner of the Media Foundation source reader in the native owner table.
-/// Its media types come from the platform exports' owner, <see cref="SinkWriter.CreateMediaType"/>. It is <c>internal</c> with a <c>private</c> constructor and handed out only as its interface.
+/// Its media types come from the platform exports' owner, <see cref="SinkWriter.CreateMediaType"/>. It holds no state; each
+/// reader is the caller's <see cref="MediaReaderState"/>. It is made only in this assembly's
+/// <see cref="Registration.Register"/> and handed out only as its interface.
 /// </summary>
 internal sealed class MediaReader : IMediaReader
 {
-    private readonly IMFSourceReader _reader;
-
-    // Private constructor (Wall 1): only this class's own factory constructs it.
-    private MediaReader(IMFSourceReader reader)
+    /// <summary>Initializes a new instance of the <see cref="MediaReader"/> class.</summary>
+    internal MediaReader()
     {
-        _reader = reader;
     }
 
     /// <inheritdoc />
-    public DecodedAudioFormat DecodeAudioAsPcm16()
+    public MediaReaderState Open(string path) => new(MediaFactory.MFCreateSourceReaderFromURL(path, null!));
+
+    /// <inheritdoc />
+    public DecodedAudioFormat DecodeAudioAsPcm16(MediaReaderState reader)
     {
+        ArgumentNullException.ThrowIfNull(reader);
         using (IMFMediaType type = SinkWriter.CreateMediaType(MediaTypeGuids.Audio, AudioFormatGuids.Pcm))
         {
             type.Set(MediaTypeAttributeKeys.AudioBitsPerSample, 16u).CheckError();
-            _reader.SetCurrentMediaType(SourceReaderIndex.FirstAudioStream, type);
+            reader.Reader.SetCurrentMediaType(SourceReaderIndex.FirstAudioStream, type);
         }
 
-        using IMFMediaType actual = _reader.GetCurrentMediaType(SourceReaderIndex.FirstAudioStream);
+        using IMFMediaType actual = reader.Reader.GetCurrentMediaType(SourceReaderIndex.FirstAudioStream);
         return new DecodedAudioFormat((int)actual.GetUInt32(MediaTypeAttributeKeys.AudioSamplesPerSecond), (int)actual.GetUInt32(MediaTypeAttributeKeys.AudioNumChannels));
     }
 
     /// <inheritdoc />
-    public DecodedVideoFormat DecodeVideoAsNv12()
+    public DecodedVideoFormat DecodeVideoAsNv12(MediaReaderState reader)
     {
+        ArgumentNullException.ThrowIfNull(reader);
         using (IMFMediaType type = SinkWriter.CreateMediaType(MediaTypeGuids.Video, VideoFormatGuids.NV12))
         {
-            _reader.SetCurrentMediaType(SourceReaderIndex.FirstVideoStream, type);
+            reader.Reader.SetCurrentMediaType(SourceReaderIndex.FirstVideoStream, type);
         }
 
-        using IMFMediaType actual = _reader.GetCurrentMediaType(SourceReaderIndex.FirstVideoStream);
+        using IMFMediaType actual = reader.Reader.GetCurrentMediaType(SourceReaderIndex.FirstVideoStream);
         ulong size = actual.GetUInt64(MediaTypeAttributeKeys.FrameSize);
         return new DecodedVideoFormat((uint)(size >> 32), (uint)size);
     }
 
     /// <inheritdoc />
-    public DecodedSample ReadAudio()
+    public DecodedSample ReadAudio(MediaReaderState reader)
     {
-        using IMFSample? sample = _reader.ReadSample(SourceReaderIndex.FirstAudioStream, SourceReaderControlFlag.None, out _, out SourceReaderFlag flags, out long time);
+        ArgumentNullException.ThrowIfNull(reader);
+        using IMFSample? sample = reader.Reader.ReadSample(SourceReaderIndex.FirstAudioStream, SourceReaderControlFlag.None, out _, out SourceReaderFlag flags, out long time);
         byte[]? data = null;
         if (sample is not null)
         {
@@ -69,9 +74,10 @@ internal sealed class MediaReader : IMediaReader
     }
 
     /// <inheritdoc />
-    public DecodedSample ReadVideo()
+    public DecodedSample ReadVideo(MediaReaderState reader)
     {
-        using IMFSample? sample = _reader.ReadSample(SourceReaderIndex.FirstVideoStream, SourceReaderControlFlag.None, out _, out SourceReaderFlag flags, out long time);
+        ArgumentNullException.ThrowIfNull(reader);
+        using IMFSample? sample = reader.Reader.ReadSample(SourceReaderIndex.FirstVideoStream, SourceReaderControlFlag.None, out _, out SourceReaderFlag flags, out long time);
         byte[]? data = null;
         if (sample is not null)
         {
@@ -85,10 +91,9 @@ internal sealed class MediaReader : IMediaReader
     }
 
     /// <inheritdoc />
-    public void Dispose() => _reader.Dispose();
-
-    /// <summary>Opens an MP4 for decoding; the calling thread must hold a Media Foundation session.</summary>
-    /// <param name="path">The MP4 file.</param>
-    /// <returns>The reader, as its interface.</returns>
-    internal static IMediaReader Open(string path) => new MediaReader(MediaFactory.MFCreateSourceReaderFromURL(path, null!));
+    public void Release(MediaReaderState reader)
+    {
+        ArgumentNullException.ThrowIfNull(reader);
+        reader.Reader.Dispose();
+    }
 }

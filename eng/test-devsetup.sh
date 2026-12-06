@@ -1,0 +1,297 @@
+#!/usr/bin/env bash
+# Tests eng/devsetup.sh on this machine's OS (macOS or Linux), without the network and without touching the real home
+# folder: a scratch copy of the repository's pin files, a scratch home, and stand-ins for every tool and download.
+#   1. check finds each tool where its normal installer puts it, even when it is not on PATH (Tim's Mac: rustup in
+#      ~/.cargo/bin, not on PATH), and names what is missing and the steps each gap blocks; exit 0 only when nothing is.
+#   2. check reads the pins from the files CI reads: global.json, both rust-toolchain.toml files, eng/dev-tools.json.
+#   3. install adds only what is missing, each into its installer's default place (no --install-dir, rustup with
+#      --no-modify-path), never edits a profile, skips what is there, and in GitHub Actions publishes PATH.
+#   4. Tools that need an administrator are checked only, with the exact command printed.
+#   5. run builds the real app (eng/build-install-layout.sh <rid> .private/local/<rid> local) and starts its loader.
+#   6. Linux: Zig is checked against its SHA-256 before it is installed; the CEF libraries are checked against
+#      eng/install-linux-cef-libraries.sh's own list.
+set -euo pipefail
+
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+repo="$(cd "$here/.." && pwd)"
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+fail() { echo "test-devsetup.sh: FAIL $*" >&2; exit 1; }
+ok() { echo "test-devsetup.sh: ok  $*"; }
+
+case "$(uname -s)" in Darwin) os=osx ;; *) os=linux ;; esac
+case "$(uname -m)" in x86_64 | amd64) rid="$os-x64"; zig_arch=x86_64 ;; *) rid="$os-arm64"; zig_arch=aarch64 ;; esac
+
+# The scratch repository: devsetup and the real pin files, with a stand-in for the layout build.
+fixture="$work/repo"
+mkdir -p "$fixture/eng" "$fixture/rust/lints/denice_rules"
+cp "$repo/eng/devsetup.sh" "$repo/eng/install-linux-cef-libraries.sh" "$repo/eng/dev-tools.json" "$fixture/eng/"
+cp "$repo/global.json" "$fixture/"
+cp "$repo/rust/rust-toolchain.toml" "$fixture/rust/"
+cp "$repo/rust/lints/denice_rules/rust-toolchain.toml" "$fixture/rust/lints/denice_rules/"
+cat > "$fixture/eng/build-install-layout.sh" <<'EOF'
+#!/usr/bin/env bash
+echo "$*" > "$CALLS/layout"
+case "$1" in osx-*) loader="$2/Denice.app/Contents/MacOS/denice" ;; *) loader="$2/denice" ;; esac
+mkdir -p "$(dirname "$loader")"
+printf '#!/bin/sh\necho "loader started: $*"\n' > "$loader"
+chmod +x "$loader"
+EOF
+chmod +x "$fixture/eng/build-install-layout.sh"
+pin() { sed -n "s/^[[:space:]]*\"$1\"[[:space:]]*:[[:space:]]*\"\([^\"]*\)\".*/\1/p" "$fixture/eng/dev-tools.json"; }
+dotnet_pin="$(sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' "$repo/global.json")"
+product_channel="$(sed -n 's/^channel *= *"\(.*\)"/\1/p' "$repo/rust/rust-toolchain.toml")"
+rules_channel="$(sed -n 's/^channel *= *"\(.*\)"/\1/p' "$repo/rust/lints/denice_rules/rust-toolchain.toml")"
+
+# Only these system programs are on PATH; every developer tool is a stand-in below.
+base="$work/base"
+mkdir -p "$base"
+for tool in bash sh sed awk grep dirname uname sort wc tr mktemp rm mkdir mv cp cut cat ls chmod tar xz sha256sum; do
+  if command -v "$tool" > /dev/null; then ln -s "$(command -v "$tool")" "$base/$tool"; fi
+done
+calls="$work/calls"
+tools="$work/tools"   # stand-ins for system packages, put on PATH per test
+stub() { # stub <path> <body>: a shell program
+  mkdir -p "$(dirname "$1")"
+  printf '#!/bin/sh\n%s\n' "$2" > "$1"
+  chmod +x "$1"
+}
+
+# A .NET whose SDK folder decides whether it resolves global.json.
+dotnet_stub() { # dotnet_stub <dir> <sdk-version>
+  stub "$1/dotnet" '[ "$1" = --version ] || exit 3
+pin=$(sed -n "s/.*\"version\": *\"\([^\"]*\)\".*/\1/p" global.json)
+if [ -d "$(dirname "$0")/sdk/$pin" ]; then echo "$pin"; else echo "A compatible .NET SDK was not found." >&2; exit 145; fi'
+  mkdir -p "$1/sdk/$2"
+}
+# rustup and cargo as rustup-init installs them, keeping toolchains in ~/.rustup/state/<channel>.
+rust_stubs() { # rust_stubs <dir>
+  stub "$1/rustup" 'state="$HOME/.rustup/state"
+case "$1 $2" in
+  "toolchain list") for c in $(ls "$state" 2> /dev/null); do echo "$c-test-triple"; done ;;
+  "component list") cat "$state/$5/components" ;;
+  "target list") cat "$state/$5/targets" ;;
+  "toolchain install")
+    channel=$(sed -n "s/^channel *= *\"\(.*\)\"/\1/p" rust-toolchain.toml)
+    echo "toolchain install $channel in $PWD" >> "$CALLS/rustup"
+    mkdir -p "$state/$channel"
+    awk "/^components/" rust-toolchain.toml | grep -o "\"[^\"]*\"" | tr -d "\"" | sed "s/-preview\$//; s/\$/-test-triple/" > "$state/$channel/components"
+    awk "/^targets/,/\]/" rust-toolchain.toml | grep -o "\"[^\"]*\"" | tr -d "\"" > "$state/$channel/targets" ;;
+  *) exit 3 ;;
+esac'
+  stub "$1/cargo" '[ "$1 $3 $5" = "install --version --locked" ] || exit 3
+echo "cargo install $2 $4 in $PWD" >> "$CALLS/cargo"
+echo "\"$2 $4 (registry+https://github.com/rust-lang/crates.io-index)\" = [\"$2\"]" >> "$HOME/.cargo/.crates.toml"
+printf "#!/bin/sh\n" > "$HOME/.cargo/bin/$2"; chmod +x "$HOME/.cargo/bin/$2"'
+}
+# Every program of the Xcode Command Line Tools (macOS) or the system packages (Linux) devsetup checks for.
+system_tools() {
+  stub "$tools/git" 'exit 0'
+  stub "$tools/python3" 'exit 0'
+  stub "$tools/cc" 'exit 0'
+  stub "$tools/jq" 'exit 0'
+  stub "$tools/xcode-select" '[ "$1" = -p ] && echo /Library/Developer/CommandLineTools'
+  stub "$tools/dpkg-query" 'echo installed'
+}
+# The downloads: Microsoft's dotnet-install.sh, rustup-init and Zig, each recording its arguments.
+downloads() {
+  stub "$tools/curl" 'url= out=
+while [ $# -gt 0 ]; do case "$1" in -o) out=$2; shift 2 ;; https://*) url=$1; shift ;; *) shift ;; esac; done
+case "$url" in
+  https://dot.net/v1/dotnet-install.sh) cp "$FAKES/dotnet-install.sh" "$out" ;;
+  https://sh.rustup.rs) cp "$FAKES/rustup-init.sh" "$out" ;;
+  https://ziglang.org/*) cp "$FAKES/zig.tar.xz" "$out" ;;
+  *) exit 22 ;;
+esac'
+}
+fakes="$work/fakes"
+mkdir -p "$fakes"
+cat > "$fakes/dotnet-install.sh" <<EOF
+echo "dotnet-install.sh \$*" >> "\$CALLS/installers"
+dir="\$HOME/.dotnet"
+mkdir -p "\$dir/sdk/$dotnet_pin"
+cp "$work/dotnet-stub" "\$dir/dotnet"
+EOF
+dotnet_stub "$work/dotnet-template" "$dotnet_pin"
+cp "$work/dotnet-template/dotnet" "$work/dotnet-stub"
+rust_stubs "$fakes/cargo-bin"
+cat > "$fakes/rustup-init.sh" <<EOF
+echo "rustup-init \$*" >> "\$CALLS/installers"
+mkdir -p "\$HOME/.cargo/bin"
+cp "$fakes/cargo-bin/rustup" "$fakes/cargo-bin/cargo" "\$HOME/.cargo/bin/"
+EOF
+# Linux: a stand-in Zig download, and the fixture's pin set to its SHA-256 (test 10 checks a mismatch is refused).
+if [ "$os" = linux ]; then
+  mkdir -p "$work/zig-src/zig-$zig_arch-linux-$(pin zig)"
+  stub "$work/zig-src/zig-$zig_arch-linux-$(pin zig)/zig" "echo $(pin zig)"
+  tar -cJf "$fakes/zig.tar.xz" -C "$work/zig-src" "zig-$zig_arch-linux-$(pin zig)"
+  sum="$(sha256sum "$fakes/zig.tar.xz" | cut -d' ' -f1)"
+  sed -i "s/\"zig-$zig_arch-linux-sha256\": \"[^\"]*\"/\"zig-$zig_arch-linux-sha256\": \"$sum\"/" "$fixture/eng/dev-tools.json"
+fi
+
+# A clean machine for each test: an empty home, no tools, no records.
+fresh() {
+  rm -rf "$work/home" "$tools" "$calls"
+  mkdir -p "$work/home" "$tools" "$calls"
+  export HOME="$work/home" CALLS="$calls" FAKES="$fakes" PATH="$tools:$base"
+  unset CARGO_HOME RUSTUP_HOME XDG_DATA_HOME GITHUB_PATH DENICE_DEVSETUP_SYSTEM_ROOT
+}
+devsetup() { "$fixture/eng/devsetup.sh" "$@"; }
+everything() { # every tool installed in its default place
+  system_tools
+  dotnet_stub "$HOME/.dotnet" "$dotnet_pin"
+  mkdir -p "$HOME/.cargo/bin"
+  cp "$fakes/cargo-bin/rustup" "$fakes/cargo-bin/cargo" "$HOME/.cargo/bin/"
+  ( cd "$fixture/rust" && "$HOME/.cargo/bin/rustup" toolchain install )
+  ( cd "$fixture/rust/lints/denice_rules" && "$HOME/.cargo/bin/rustup" toolchain install )
+  local tool
+  for tool in cargo-llvm-cov cargo-dylint dylint-link cargo-zigbuild; do
+    ( cd "$fixture/rust" && "$HOME/.cargo/bin/cargo" install "$tool" --version "$(pin "$tool")" --locked )
+  done
+  if [ "$os" = linux ]; then
+    stub "$HOME/.local/share/denice-dev/zig/$(pin zig)/zig" "echo $(pin zig)"
+  fi
+  rm -f "$calls"/*
+}
+line() { grep -E "^  $1 " <<< "$2" || fail "no line for $1 in: $2"; }
+
+# 1. A machine with nothing: everything missing, the build blocked, the administrator commands printed.
+fresh
+if out="$(devsetup check)"; then fail "check passed on an empty machine: $out"; fi
+line '\.NET SDK' "$out" | grep -q "MISSING .*no .NET SDK $dotnet_pin (global.json)" || fail ".NET is not reported missing: $out"
+line 'rustup' "$out" | grep -q MISSING || fail "rustup is not reported missing: $out"
+grep -q "blocks: build app" <<< "$out" || fail "the .NET gap does not name the steps it blocks: $out"
+grep -q "^Blocked: build (dotnet build)" <<< "$out" || fail "the build is not reported blocked: $out"
+if [ "$os" = osx ]; then
+  grep -q "^  xcode-select --install$" <<< "$out" || fail "the Xcode command is not printed: $out"
+else
+  grep -q "^  sudo apt-get install git$" <<< "$out" || fail "the git command is not printed: $out"
+  grep -q "^  sudo bash eng/install-linux-cef-libraries.sh$" <<< "$out" || fail "the CEF libraries command is not printed: $out"
+fi
+ok "an empty machine: every tool missing, the steps each blocks, the administrator commands printed, exit 1"
+
+# 2. Tim's Mac: every tool where its installer put it, rustup not on PATH. Found, and nothing missing.
+fresh
+everything
+out="$(devsetup check)" || fail "check failed with every tool installed: $out"
+line 'rustup' "$out" | grep -q "ok .*$HOME/.cargo/bin (not on your PATH; devsetup uses it directly)" \
+  || fail "rustup in ~/.cargo/bin is not found off PATH: $out"
+line '\.NET SDK' "$out" | grep -q "ok .*$dotnet_pin  $HOME/.dotnet" || fail ".NET in ~/.dotnet is not found: $out"
+line 'Rust \(product\)' "$out" | grep -q "ok .*$product_channel  (3 components, 6 targets)" \
+  || fail "the product toolchain is not read from rust/rust-toolchain.toml: $out"
+line 'Rust \(custom rules\)' "$out" | grep -q "ok .*$rules_channel" || fail "the rules toolchain is not found: $out"
+line 'cargo-llvm-cov' "$out" | grep -q "ok .*$(pin cargo-llvm-cov)" || fail "cargo-llvm-cov is not read from eng/dev-tools.json: $out"
+grep -q "^Ready:   real app" <<< "$out" || fail "the real app is not ready: $out"
+[ ! -e "$calls/installers" ] && [ ! -e "$calls/cargo" ] || fail "check installed something"
+ok "every tool in its default place (rustup off PATH) is found; pins from global.json, rust-toolchain.toml, dev-tools.json"
+
+# 3. The SDK search: a dotnet on PATH without the pinned SDK is passed over for the package's default folder.
+fresh
+everything
+rm -rf "$HOME/.dotnet"
+dotnet_stub "$tools" 9.0.100
+export DENICE_DEVSETUP_SYSTEM_ROOT="$work/system"
+dotnet_stub "$work/system/usr/local/share/dotnet" "$dotnet_pin"
+out="$(devsetup check)" || fail "check failed with the SDK in /usr/local/share/dotnet: $out"
+line '\.NET SDK' "$out" | grep -q "ok .*$work/system/usr/local/share/dotnet" || fail "the package's dotnet is not found: $out"
+ok "a dotnet on PATH without the pinned SDK is passed over for /usr/local/share/dotnet, which has it"
+
+# 4. What is wrong is named: a missing target, a cargo tool at another version.
+fresh
+everything
+grep -v '^x86_64-pc-windows-msvc$' "$HOME/.rustup/state/$product_channel/targets" > "$work/targets"
+mv "$work/targets" "$HOME/.rustup/state/$product_channel/targets"
+sed -i.bak "s/^\"cargo-dylint [^ ]*/\"cargo-dylint 0.0.1/" "$HOME/.cargo/.crates.toml"
+if out="$(devsetup check)"; then fail "check passed with a target missing: $out"; fi
+line 'Rust \(product\)' "$out" | grep -q "MISSING .*$product_channel lacks: x86_64-pc-windows-msvc" || fail "the missing target is not named: $out"
+line 'cargo-dylint' "$out" | grep -q "MISSING .*0.0.1, pinned $(pin cargo-dylint) (eng/dev-tools.json)" \
+  || fail "the wrong cargo-dylint version is not named: $out"
+grep -q "^Blocked: real app" <<< "$out" || fail "a missing target does not block the real app: $out"
+grep -q "^Ready:   build" <<< "$out" || fail "a Rust gap blocks the .NET build: $out"
+ok "a missing target and a cargo tool at another version are named, and block only their steps"
+
+# 5. install from nothing: each installer at its default place, nothing on a profile, then everything is there.
+fresh
+system_tools
+downloads
+out="$(devsetup install)" || fail "install failed: $out"
+grep -qx "dotnet-install.sh --jsonfile $fixture/global.json" "$calls/installers" \
+  || fail "dotnet-install.sh is not run with only --jsonfile global.json: $(cat "$calls/installers")"
+grep -qx "rustup-init -y --no-modify-path --default-toolchain none" "$calls/installers" \
+  || fail "rustup-init is not run with --no-modify-path: $(cat "$calls/installers")"
+[ "$(cat "$calls/rustup")" = "toolchain install $product_channel in $fixture/rust
+toolchain install $rules_channel in $fixture/rust/lints/denice_rules" ] || fail "the toolchains are installed as $(cat "$calls/rustup")"
+expected_cargo="cargo install cargo-llvm-cov $(pin cargo-llvm-cov) in $fixture/rust
+cargo install cargo-dylint $(pin cargo-dylint) in $fixture/rust
+cargo install dylint-link $(pin dylint-link) in $fixture/rust"
+if [ "$os" = linux ]; then expected_cargo="$expected_cargo
+cargo install cargo-zigbuild $(pin cargo-zigbuild) in $fixture/rust"; fi
+[ "$(cat "$calls/cargo")" = "$expected_cargo" ] || fail "the cargo tools are installed as $(cat "$calls/cargo")"
+if ls -A "$HOME" | grep -qE '^\.(profile|bashrc|bash_profile|bash_login|zshrc|zshenv|zprofile)$'; then
+  fail "install wrote a profile: $(ls -A "$HOME")"
+fi
+out="$(devsetup check)" || fail "check failed after install: $out"
+ok "install adds .NET, rustup, both toolchains and the cargo tools at their pins, in default places, with no profile edits"
+
+# 6. install again: nothing missing, nothing run.
+rm -f "$calls"/*
+out="$(devsetup install)" || fail "a second install failed: $out"
+grep -q "devsetup: .NET SDK already installed, skipped" <<< "$out" || fail "the second install did not skip .NET: $out"
+[ -z "$(ls "$calls")" ] || fail "the second install ran $(cat "$calls"/*)"
+ok "install skips what is already there"
+
+# 7. In GitHub Actions, install of one group publishes the tools' folders for the later steps.
+export GITHUB_PATH="$work/github-path"
+: > "$GITHUB_PATH"
+out="$(devsetup install rust)" || fail "install rust failed: $out"
+grep -qx "$HOME/.cargo/bin" "$GITHUB_PATH" || fail "\$GITHUB_PATH does not get ~/.cargo/bin: $(cat "$GITHUB_PATH")"
+if grep -q '\.NET SDK' <<< "$out"; then fail "install rust reported .NET: $out"; fi
+unset GITHUB_PATH
+ok "install rust handles only Rust, and puts ~/.cargo/bin on \$GITHUB_PATH"
+
+# 8. Administrator tools are checked, never installed.
+fresh
+everything
+if [ "$os" = osx ]; then rm "$tools/xcode-select" "$tools/cc"; missing_label='C linker'; else rm "$tools/cc"; missing_label='C linker'; fi
+if out="$(devsetup install)"; then fail "install passed without a C linker: $out"; fi
+line "$missing_label" "$out" | grep -q 'MISSING (admin)' || fail "the C linker is not reported as an administrator install: $out"
+ok "an administrator tool (the C linker) is reported with its command and never installed"
+
+# 9. run: blocked when the real app cannot be built; else the real app is built as a local build and its loader started.
+fresh
+if out="$(devsetup run gui 2>&1)"; then fail "run went ahead on an empty machine: $out"; fi
+grep -q "Not ready to run" <<< "$out" || fail "run does not say it is not ready: $out"
+[ ! -e "$calls/layout" ] || fail "run built on an empty machine"
+fresh
+everything
+out="$(devsetup run gui --flag)" || fail "run failed: $out"
+[ "$(cat "$calls/layout")" = "$rid $fixture/.private/local/$rid local" ] || fail "the layout is built as $(cat "$calls/layout")"
+grep -qx "loader started: gui --flag" <<< "$out" || fail "the loader is not started with the arguments: $out"
+ok "run builds the real app ($rid, .private/local/$rid, channel local) and starts its loader with the arguments"
+
+if [ "$os" = linux ]; then
+  # 10. Zig: the download must match eng/dev-tools.json's SHA-256 for this processor.
+  fresh
+  everything
+  rm -rf "$HOME/.local/share/denice-dev"
+  downloads
+  out="$(devsetup install zig)" || fail "a verified Zig was not installed: $out"
+  line 'Zig' "$out" | grep -q "ok .*$HOME/.local/share/denice-dev/zig/$(pin zig)" || fail "Zig is not in its folder: $out"
+  rm -rf "$HOME/.local/share/denice-dev"
+  cp "$fixture/eng/dev-tools.json" "$work/dev-tools.json"
+  cp "$repo/eng/dev-tools.json" "$fixture/eng/dev-tools.json"
+  if out="$(devsetup install zig 2>&1)"; then fail "a Zig download that does not match its SHA-256 was installed: $out"; fi
+  [ ! -e "$HOME/.local/share/denice-dev/zig/$(pin zig)" ] || fail "the unverified Zig was unpacked"
+  cp "$work/dev-tools.json" "$fixture/eng/dev-tools.json"
+  ok "Zig is installed only when its download matches eng/dev-tools.json's SHA-256"
+
+  # 11. The CEF libraries: each package of eng/install-linux-cef-libraries.sh --list is asked of dpkg.
+  fresh
+  everything
+  stub "$tools/dpkg-query" '[ "$3" = libnss3 ] && exit 1; echo installed'
+  if out="$(devsetup check)"; then fail "check passed with libnss3 missing: $out"; fi
+  line 'CEF system libraries' "$out" | grep -q "MISSING (admin) *missing: libnss3$" || fail "the missing CEF library is not named: $out"
+  grep -q "^Blocked: desktop" <<< "$out" || fail "a missing CEF library does not block the desktop: $out"
+  ok "the CEF libraries are checked against eng/install-linux-cef-libraries.sh's own list"
+fi
+echo "test-devsetup.sh: PASS"

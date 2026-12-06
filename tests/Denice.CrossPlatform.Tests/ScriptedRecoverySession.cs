@@ -32,5 +32,5 @@ public sealed class ScriptedRecoverySession : IApplicationSession
         // Nothing to stop.
     }
 
-    public IDisposable Attach(IApplicationEndpoint endpoint) => Denice.TestHelpers.FixedApplicationSession.Unserved(endpoint);
+    public IDisposable Attach(ApplicationEndpoint endpoint) => Denice.TestHelpers.FixedApplicationSession.Unserved(endpoint);
 }

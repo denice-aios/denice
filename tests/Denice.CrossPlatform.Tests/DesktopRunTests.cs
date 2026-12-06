@@ -1,11 +1,13 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using System.Drawing;
 using Denice.Abstractions.Contracts;
 using Denice.CrossPlatform.Failures;
-using Denice.Desktop;
+using Denice.Desktop.Audio;
 using Denice.Desktop.Browser;
 using Denice.Desktop.Frames;
 using Denice.Desktop.Recording;
+using Denice.Engine;
 using Denice.TestHelpers;
 using FluentAssertions;
 using SkiaSharp;
@@ -18,7 +20,8 @@ namespace Denice.CrossPlatform.Tests;
 /// The one desktop run loop and its frames against a fake OS host and window, off the main thread, on every OS: start and
 /// stop order, 60 Hz frame gating, the ten-second browser close, retention after a browser that did not close, graphics
 /// failures captured in Chromium's callbacks and rethrown, the layout the window draws, the frames' route into the shared
-/// recording pipeline, the exit code, and the one statistics sentence.
+/// recording pipeline, the boot show's end on the start's timeline, the exit code, and the one statistics sentence. Each
+/// test begins its own fake host's layer (<see cref="FakeDesktopHost.Begin"/>).
 /// </summary>
 public sealed class DesktopRunTests : IDisposable
 {
@@ -27,174 +30,227 @@ public sealed class DesktopRunTests : IDisposable
     private const nint PopupTexture = 0x2000;
     private static readonly Uri StartupPage = new("data:text/html,startup");
     private readonly PacingClock _clock = new();
-    private readonly FakeDesktopHost _host = new();
-    private readonly IPlatformDesktop _desktop;
     private readonly IApplicationSession _session = FixedApplicationSession.Create(StartupPage);
+    private readonly List<string> _startupLines = [];
+    private readonly IStartupTimeline _startup;
 
-    public DesktopRunTests()
-    {
-        _desktop = DesktopRun.Create(_host);
-        _host.Script.ClosesAfterPumps = 1;
-    }
+    public DesktopRunTests() => _startup = new StartupTimeline(_clock.GetTimestamp(), _startupLines.Add, () => { });
 
-    private IPlatformBrowserFrameSink Frames => (IPlatformBrowserFrameSink)_desktop;
-
-    public void Dispose()
-    {
-        _host.Encoder.Release();
-        _clock.Dispose();
-    }
+    public void Dispose() => _clock.Dispose();
 
     [Fact]
     public void ARunStartsAndStopsInTheDesignedOrder()
     {
-        CloseWindowAfter(TimeSpan.FromMilliseconds(50));
+        using var host = FakeDesktopHost.Begin(_clock);
+        CloseWindowAfter(host, TimeSpan.FromMilliseconds(50));
 
-        int exit = Run(Recording);
+        int exit = Run(host, Recording);
 
         exit.Should().Be(0);
-        _host.Events.Where(entry => !string.Equals(entry, "present", StringComparison.Ordinal)).Should().Equal(
+        host.Events.Where(entry => !string.Equals(entry, "present", StringComparison.Ordinal)).Should().Equal(
             "window open 1024x768",
+            "begin drawing",
             "encoder out.mp4",
             "audio start",
             "speech start",
             "browser start " + _session.StartupPage,
             "browser close",
+            "encoder finish",
             "browser shutdown",
             "speech stop",
             "audio release",
-            "window dispose");
-        _host.Events.IndexOf("present").Should().Be(2, "the first frame is rendered once the encoder exists, before the mixer starts");
+            "end drawing",
+            "window close");
+        host.Events.IndexOf("present").Should().Be(3, "the first frame is rendered once the encoder exists, before the mixer starts");
         _session.Stopped.IsCompleted.Should().BeTrue("the session stops before the browser closes");
-        _host.Encoder.Calls.Should().Contain("end video");
-        _desktop.LastRecordingError.Should().BeNull();
+        host.Encoder.Calls.Should().Contain("end video");
+        host.Desktop.LastRecordingError.Should().BeNull();
+        _startupLines.Should().HaveCount(2, "the start writes main and the first presented frame once each, and is not ready");
+        _startupLines[1].Should().StartWith("startup event=first-frame ms=");
+    }
+
+    [Fact]
+    public void TheRunFinishesTheRecordingAndLeavesTheBrowserEngineUpUntilItsShutdown()
+    {
+        using var host = FakeDesktopHost.Begin(_clock);
+        CloseWindowAfter(host, TimeSpan.FromMilliseconds(50));
+
+        int exit = host.Desktop.Run(_session, _startup, Recording, durationSeconds: null, new RunControl(), _clock, "cache", 0, TimeSpan.FromSeconds(10), recordingSize: null);
+
+        exit.Should().Be(0);
+        host.Events.Should().ContainInOrder("browser close", "encoder finish");
+        host.Events.Should().NotContain(["browser shutdown", "speech stop", "audio release", "end drawing", "window close"], "CEF shuts down, and the desktop is released, only once the run's results are written");
+        host.Encoder.Closes.Should().Be(1, "the recording is finished and released before CEF shuts down");
+        Action again = () => host.Desktop.Run(_session, _startup, Recording, durationSeconds: null, new RunControl(), _clock, "cache", 0, TimeSpan.FromSeconds(10), recordingSize: null);
+        again.Should().Throw<InvalidOperationException>().WithMessage("A prior desktop run has not finished shutdown*", "a run that was not shut down keeps its window");
+
+        host.Desktop.Shutdown().Should().Be(0);
+
+        host.Events.Should().EndWith(["browser shutdown", "speech stop", "audio release", "end drawing", "window close"], "the frames thread releases the draw context before the window closes");
+        host.Desktop.Shutdown().Should().Be(0, "a second shutdown has no run to end");
+        host.Events.Count(entry => string.Equals(entry, "browser shutdown", StringComparison.Ordinal)).Should().Be(1);
+    }
+
+    [Fact]
+    public void BrowserAudioHandedOverAfterThePageClosedDoesNotReachTheFinishedRecording()
+    {
+        using var host = FakeDesktopHost.Begin(_clock);
+        CloseWindowAfter(host, TimeSpan.FromMilliseconds(50));
+        int exit = host.Desktop.Run(_session, _startup, Recording, durationSeconds: null, new RunControl(), _clock, "cache", 0, TimeSpan.FromSeconds(10), recordingSize: null);
+        exit.Should().Be(0);
+        int written = host.Encoder.AacInput.Writes.Count;
+        host.Encoder.AacInput.Ended.Should().BeTrue("the recording finished once the page had closed");
+
+        // What CEF's shutdown hands over: the mixer's last audio, the stream's end and a failure it found.
+        IPlatformBrowserAudioSink sink = host.AudioSink;
+        sink.OnAudioStarted(2, 48_000);
+        sink.OnAudioPacket(Enumerable.Repeat(0.5f, 480 * 2).ToArray(), 480, 10_000);
+        sink.OnAudioSilentThrough(10_100);
+        sink.OnAudioStopped();
+        sink.OnAudioError("1 redirected browser audio streams were still open after CEF shutdown.");
+        host.Desktop.Shutdown().Should().Be(0);
+
+        host.Encoder.AacInput.Writes.Should().HaveCount(written, "the finished recording takes no audio");
+        host.Desktop.LastRecordingError.Should().BeNull("audio after the recording finished is not a recording failure");
+        host.Desktop.LastAudioError.Should().Be("1 redirected browser audio streams were still open after CEF shutdown.", "a failure CEF's shutdown finds is still the run's audio failure");
     }
 
     [Fact]
     public void AFrameIsRenderedOncePerSixtyHertzSlot()
     {
+        using var host = FakeDesktopHost.Begin(_clock);
         FrameStatistics statistics = FrameStatistics.Create();
-        using DesktopFrames frames = DesktopFrames.Create(_host.Window, RecordingPipeline.Create(), statistics, _clock);
+        DesktopFrames frames = host.CreateFrames(RecordingPipeline.Create(), statistics, BootShow.Create());
 
         frames.Start(encoders: null);
-        _host.Window.Presented.Should().HaveCount(1, "starting renders the first frame");
+        host.Window.Presented.Should().HaveCount(1, "starting renders the first frame");
         frames.Render();
         _clock.Advance(TimeSpan.FromMilliseconds(16));
         frames.Render();
-        _host.Window.Presented.Should().HaveCount(1, "the first 60 Hz slot lasts 16.7 ms");
+        host.Window.Presented.Should().HaveCount(1, "the first 60 Hz slot lasts 16.7 ms");
 
         _clock.Advance(TimeSpan.FromMilliseconds(1));
         frames.Render();
         _clock.Advance(TimeSpan.FromMilliseconds(100));
         frames.Render();
 
-        _host.Window.Presented.Select(frame => frame.Seconds).Should().Equal(0, 0.017, 0.117);
+        host.Window.Presented.Select(frame => frame.Seconds).Should().Equal(0, 0.017, 0.117);
         statistics.Frames.Should().Be(3, "a late frame renders once, skipping the missed slots");
     }
 
     [Fact]
     public void TheLoopRunsAtSixtyFramesPerSecondUntilTheWindowCloses()
     {
-        CloseWindowAfter(TimeSpan.FromSeconds(1));
+        using var host = FakeDesktopHost.Begin(_clock);
+        CloseWindowAfter(host, TimeSpan.FromSeconds(1));
 
-        _ = Run(recordingPath: null);
+        _ = Run(host, recordingPath: null);
 
-        _desktop.LastFrameStatistics.Should().StartWith("Renderer: fake renderer. Rendered 60 frames; imported 0 browser frames.");
-        _host.Window.Pumps.Should().Be(1001, "the window's events are pumped every millisecond, and once more while the browser closes");
-        _host.Script.Pumps.Should().Be(1001);
-        _host.Window.OpenScopes.Should().Be(0, "every iteration's scope is closed");
-        _host.Window.Iterations.Should().Be(1001);
+        host.Desktop.LastFrameStatistics.Should().StartWith("Renderer: fake renderer. Rendered 60 frames; imported 0 browser frames.");
+        host.Window.Pumps.Should().Be(1001, "the window's events are pumped every millisecond, and once more while the browser closes");
+        host.Script.Pumps.Should().Be(1001);
+        host.Window.OpenScopes.Should().Be(0, "every iteration's scope is closed");
+        host.Window.Iterations.Should().Be(1001);
     }
 
     [Fact]
     public void TheLoopEndsWhenTheBrowserCloses()
     {
-        _host.Script.ClosesAfterPumps = 3;
-        _host.Window.OnPump = browser =>
+        using var host = FakeDesktopHost.Begin(_clock);
+        host.Script.ClosesAfterPumps = 3;
+        host.Window.OnPump = browser =>
         {
-            if (!_host.Script.CloseRequested)
+            if (!host.Script.CloseRequested)
             {
                 browser.RequestClose();
             }
         };
 
-        int exit = Run(recordingPath: null);
+        int exit = Run(host, recordingPath: null);
 
         exit.Should().Be(0);
-        _host.Script.Pumps.Should().Be(3);
-        _host.Events.Count(entry => string.Equals(entry, "browser close", StringComparison.Ordinal)).Should().Be(1, "a closed browser is not asked to close again");
-        _host.Window.Disposals.Should().Be(1);
+        host.Script.Pumps.Should().Be(3);
+        host.Events.Count(entry => string.Equals(entry, "browser close", StringComparison.Ordinal)).Should().Be(1, "a closed browser is not asked to close again");
+        host.Window.Closes.Should().Be(1);
     }
 
     [Fact]
     public void ABrowserThatDoesNotCloseWithinTenSecondsFailsAndKeepsTheWindowAndMixer()
     {
-        _host.Script.ClosesAfterPumps = null;
-        CloseWindowAfter(TimeSpan.FromMilliseconds(10));
+        using var host = FakeDesktopHost.Begin(_clock);
+        host.Script.ClosesAfterPumps = null;
+        CloseWindowAfter(host, TimeSpan.FromMilliseconds(10));
 
-        Action run = () => Run(recordingPath: null);
+        Action run = () => Run(host, recordingPath: null);
 
         run.Should().Throw<IOException>().WithMessage("Chromium did not close within ten seconds*");
-        _host.Events.Should().NotContain(["browser shutdown", "speech stop", "audio release", "window dispose"], "native callbacks may still reach them");
-        _host.Window.Disposals.Should().Be(0);
-        Action again = () => Run(recordingPath: null);
+        host.Events.Should().NotContain(["browser shutdown", "speech stop", "audio release", "window close"], "native callbacks may still reach them");
+        host.Window.Closes.Should().Be(0);
+        Action again = () => Run(host, recordingPath: null);
         again.Should().Throw<InvalidOperationException>().WithMessage("A prior desktop run has not finished shutdown*");
     }
 
     [Fact]
     public void AWindowThatCannotOpenEndsTheRunBeforeTheMixerAndBrowserStart()
     {
-        _host.OpenFailure = new InvalidOperationException("no GPU");
+        using var host = FakeDesktopHost.Begin(_clock);
+        host.Window.OpenFailure = new InvalidOperationException("no GPU");
 
-        Action run = () => Run(Recording);
+        Action run = () => Run(host, Recording);
 
         run.Should().Throw<InvalidOperationException>().WithMessage("no GPU");
-        _host.Events.Should().Equal("window open 1024x768", "speech stop", "audio release");
-        _desktop.LastFrameStatistics.Should().StartWith("Renderer: none. Rendered 0 frames;");
+        host.Events.Should().Equal(["window open 1024x768", "speech stop"], "the mixer never started, so it has no output to release");
+        host.Desktop.LastFrameStatistics.Should().StartWith("Renderer: none. Rendered 0 frames;");
+        _startupLines.Should().HaveCount(2, "a run that cannot open its window fails before any frame");
+        _startupLines[1].Should().StartWith("startup event=failed ms=");
     }
 
     [Fact]
     public void ARecordingThatCannotStartEndsTheRunBeforeTheMixerAndBrowserStart()
     {
-        _host.Encoder.CaptureFailure = new RecordingException("encoder refused the frame");
+        using var host = FakeDesktopHost.Begin(_clock);
+        host.Encoder.CaptureFailure = new RecordingException("encoder refused the frame");
 
-        Action run = () => Run(Recording);
+        Action run = () => Run(host, Recording);
 
         run.Should().Throw<RecordingException>().WithMessage("*encoder refused the frame*");
-        _host.Events.Should().NotContain(["audio start", "speech start"]);
-        _host.Events.Should().NotContain(entry => entry.StartsWith("browser start", StringComparison.Ordinal));
-        _host.Events.Should().EndWith(["audio release", "window dispose"]);
-        _desktop.LastRecordingError.Should().Be(RecordingPipeline.NoVideoFrames, "the pipeline cancels a recording that accepted no frame and keeps that as the recording error");
+        host.Events.Should().NotContain(["audio start", "speech start", "audio release"]);
+        host.Events.Should().NotContain(entry => entry.StartsWith("browser start", StringComparison.Ordinal));
+        host.Events.Should().EndWith(["speech stop", "end drawing", "window close"], "the frames thread releases the draw context before the window closes");
+        host.Desktop.LastRecordingError.Should().Be(RecordingPipeline.NoVideoFrames, "the pipeline cancels a recording that accepted no frame and keeps that as the recording error");
     }
 
     [Fact]
     public void AWindowWhoseReleaseFailedEndsTheRunWithExitCodeOne()
     {
-        _host.Window.ReleaseFailed = true;
-        CloseWindowAfter(TimeSpan.FromMilliseconds(5));
+        using var host = FakeDesktopHost.Begin(_clock);
+        host.Window.ReleaseFailed = true;
+        CloseWindowAfter(host, TimeSpan.FromMilliseconds(5));
 
-        Run(recordingPath: null).Should().Be(1);
+        Run(host, recordingPath: null).Should().Be(1);
     }
 
     [Fact]
     public void AnAcceleratedFrameOutsideItsTextureIsRecordedAndRethrownByTheLoop()
     {
-        _host.Window.OnPump = _ => Frames.OnAcceleratedFrame(new BrowserGpuBuffer(PageTexture), (int)CefColorType.Bgra8888, 100, 100, 50, 0, 60, 100, popup: false);
+        using var host = FakeDesktopHost.Begin(_clock);
+        host.Window.OnPump = _ => Frames(host).OnAcceleratedFrame(new BrowserGpuBuffer(PageTexture), (int)CefColorType.Bgra8888, 100, 100, 50, 0, 60, 100, popup: false);
 
-        Action run = () => Run(recordingPath: null);
+        Action run = () => Run(host, recordingPath: null);
 
         run.Should().Throw<CallbackFailedException>().WithMessage("The native BrowserFrame callback failed: *visible rectangle*")
             .WithInnerException<BrowserFrameException>();
-        _host.Window.Imports.Should().BeEmpty("a checked condition is recorded without reaching the window");
+        host.Window.Imports.Should().BeEmpty("a checked condition is recorded without reaching the window");
     }
 
     [Fact]
     public void AWindowImportFailureInsideTheCallbackIsRethrownWithItsCause()
     {
-        _host.Window.ImportFailure = new BrowserFrameException("Unsupported Chromium GPU color format 99.");
-        _host.Window.OnPump = _ => Frames.OnAcceleratedFrame(new BrowserGpuBuffer(PageTexture), 99, 10, 10, 0, 0, 0, 0, popup: false);
+        using var host = FakeDesktopHost.Begin(_clock);
+        host.Window.ImportFailure = new BrowserFrameException("Unsupported Chromium GPU color format 99.");
+        host.Window.OnPump = _ => Frames(host).OnAcceleratedFrame(new BrowserGpuBuffer(PageTexture), 99, 10, 10, 0, 0, 0, 0, popup: false);
 
-        Action run = () => Run(recordingPath: null);
+        Action run = () => Run(host, recordingPath: null);
 
         run.Should().Throw<CallbackFailedException>().WithInnerException<BrowserFrameException>().WithMessage("*color format 99*");
     }
@@ -202,10 +258,11 @@ public sealed class DesktopRunTests : IDisposable
     [Fact]
     public void AFrameBeforeTheWindowExistsIsRecordedAsUnavailable()
     {
-        Frames.OnAcceleratedFrame(new BrowserGpuBuffer(PageTexture), (int)CefColorType.Bgra8888, 10, 10, 0, 0, 0, 0, popup: false);
-        CloseWindowAfter(TimeSpan.FromMilliseconds(5));
+        using var host = FakeDesktopHost.Begin(_clock);
+        Frames(host).OnAcceleratedFrame(new BrowserGpuBuffer(PageTexture), (int)CefColorType.Bgra8888, 10, 10, 0, 0, 0, 0, popup: false);
+        CloseWindowAfter(host, TimeSpan.FromMilliseconds(5));
 
-        Action run = () => Run(recordingPath: null);
+        Action run = () => Run(host, recordingPath: null);
 
         run.Should().NotThrow("a new run resets the graphics failures of the last");
     }
@@ -230,116 +287,285 @@ public sealed class DesktopRunTests : IDisposable
     [Fact]
     public void ImportedLayersAndAShownPopupReachTheLayout()
     {
-        using DesktopFrames frames = DesktopFrames.Create(_host.Window, RecordingPipeline.Create(), FrameStatistics.Create(), _clock);
+        using var host = FakeDesktopHost.Begin(_clock);
+        DesktopFrames frames = host.CreateFrames(RecordingPipeline.Create(), FrameStatistics.Create(), BootShow.Create());
         frames.Start(encoders: null);
         frames.HasPage.Should().BeFalse();
 
         frames.Popup(true, 1, 2, 30, 40);
         frames.Import(BrowserLayer.Popup, new BrowserGpuBuffer(PopupTexture), (int)CefColorType.Bgra8888, 30, 40, SKRect.Create(30, 40));
         frames.Import(BrowserLayer.Page, new BrowserGpuBuffer(PageTexture), (int)CefColorType.Rgba8888, 1024, 768, SKRect.Create(512, 384));
-        frames.Present(0.5);
+        _clock.Advance(TimeSpan.FromMilliseconds(17));
+        frames.Render();
         frames.Popup(false, 1, 2, 30, 40);
-        frames.Present(0.6);
+        _clock.Advance(TimeSpan.FromMilliseconds(17));
+        frames.Render();
 
         frames.HasPage.Should().BeTrue();
-        _host.Window.Imports.Should().Equal(
-            new FakeDesktopWindow.Import(BrowserLayer.Popup, PopupTexture, (int)CefColorType.Bgra8888, 30, 40),
-            new FakeDesktopWindow.Import(BrowserLayer.Page, PageTexture, (int)CefColorType.Rgba8888, 1024, 768));
-        FakeDesktopWindow.Presentation shown = _host.Window.Presented[^2];
-        shown.PageSource.Should().Be(SKRect.Create(512, 384));
-        shown.PopupSource.Should().Be(SKRect.Create(30, 40));
+        host.Window.Imports.Should().Equal(
+            new FakeDesktopWindow.Import(BrowserLayer.Popup, 0, PopupTexture, (int)CefColorType.Bgra8888, 30, 40),
+            new FakeDesktopWindow.Import(BrowserLayer.Page, 0, PageTexture, (int)CefColorType.Rgba8888, 1024, 768));
+        FakeDesktopWindow.Presentation shown = host.Window.Presented[^2];
+        shown.PageSource.Should().Be(new PictureSource(0, SKRect.Create(512, 384)));
+        shown.PopupSource.Should().Be(new PictureSource(0, SKRect.Create(30, 40)));
         shown.PopupDestination.Should().Be(SKRect.Create(1, 2, 30, 40));
-        _host.Window.Presented[^1].PopupSource.Should().BeNull("a hidden popup is not drawn");
-        _host.Window.Presented[0].PageSource.Should().BeNull("no page frame had arrived");
+        host.Window.Presented[^1].PopupSource.Should().BeNull("a hidden popup is not drawn");
+        host.Window.Presented[0].PageSource.Should().BeNull("no page frame had arrived");
+        host.Window.LockedCalls.Should().BeEmpty();
     }
 
     [Theory]
-    [InlineData(1920, 1080, 240, 0, 1440, 1080)]
-    [InlineData(1024, 1024, 0, 128, 1024, 768)]
-    [InlineData(2048, 1536, 0, 0, 2048, 1536)]
-    public void TheSceneIsAspectFittedIntoTheWindowsPixels(int width, int height, float x, float y, float fitWidth, float fitHeight)
+    [InlineData(1920, 1080, 1920, 1080)]
+    [InlineData(2048, 1536, 1024, 768)]
+    [InlineData(1200, 900, 800, 600)]
+    public void TheSceneIsTheWindowsPointsOverItsWholeDrawable(int pixelWidth, int pixelHeight, int pointWidth, int pointHeight)
     {
-        _host.Window.PixelSize = new SKSizeI(width, height);
-        using DesktopFrames frames = DesktopFrames.Create(_host.Window, RecordingPipeline.Create(), FrameStatistics.Create(), _clock);
+        using var host = FakeDesktopHost.Begin(_clock);
+        host.Window.PixelSize = new SKSizeI(pixelWidth, pixelHeight);
+        host.Window.PointSize = new SKSizeI(pointWidth, pointHeight);
+        DesktopFrames frames = host.CreateFrames(RecordingPipeline.Create(), FrameStatistics.Create(), BootShow.Create());
 
         frames.Start(encoders: null);
 
-        _host.Window.Presented.Single().SceneDestination.Should().Be(SKRect.Create(x, y, fitWidth, fitHeight));
+        FakeDesktopWindow.Presentation presented = host.Window.Presented.Single();
+        presented.SceneSize.Should().Be(new SKSizeI(pointWidth, pointHeight), "one CSS pixel of the page is one window point");
+        presented.SceneDestination.Should().Be(SKRect.Create(pixelWidth, pixelHeight), "nothing is letterboxed: the scene is the window");
+        presented.WindowSize.Should().Be(new SKSizeI(pixelWidth, pixelHeight));
+        presented.WindowDestination.Should().Be(SKRect.Create(pixelWidth, pixelHeight), "the composition is the drawable, copied 1:1");
+        presented.OrbSlot.Should().Be(LayoutNumbers.Screen.NoneOrbSlot(new SKSizeI(pointWidth, pointHeight)), "before the page reports its slot, the orb is drawn from the first frame where the startup page will report it");
+        presented.OrbSlot.Should().NotBeNull();
+    }
+
+    [Theory]
+    [InlineData(1024, 768, 1024, 768, 0, 96, 1024, 576)]
+    [InlineData(2048, 1536, 1024, 768, 0, 192, 2048, 1152)]
+    [InlineData(1280, 738, 1280, 738, 0, 9, 1280, 720)]
+    [InlineData(3000, 1080, 3000, 1080, 540, 0, 1920, 1080)]
+    public void AFixedCompositionIsTheSceneAtOnePixelPerPointFittedIntoTheDrawable(int pixelWidth, int pixelHeight, int pointWidth, int pointHeight, int left, int top, int width, int height)
+    {
+        using var host = FakeDesktopHost.Begin(_clock);
+        host.Window.PixelSize = new SKSizeI(pixelWidth, pixelHeight);
+        host.Window.PointSize = new SKSizeI(pointWidth, pointHeight);
+        var fixedSize = new SKSizeI(1920, 1080);
+        DesktopFrames frames = host.CreateFrames(RecordingPipeline.Create(), FrameStatistics.Create(), BootShow.Create(), fixedSize);
+
+        frames.Start(encoders: null);
+
+        FakeDesktopWindow.Presentation presented = host.Window.Presented.Single();
+        presented.SceneSize.Should().Be(fixedSize, "the page's viewport is the fixed size, one CSS pixel to one pixel");
+        presented.SceneDestination.Should().Be(SKRect.Create(1920, 1080), "the composition is the fixed size, whatever the window");
+        presented.Size.Should().Be(fixedSize);
+        presented.WindowSize.Should().Be(new SKSizeI(pixelWidth, pixelHeight), "the window shows the composition in its own drawable");
+        SKRectI.Round(presented.WindowDestination).Should().Be(SKRectI.Create(left, top, width, height), "the composition keeps its shape, centred with bars");
+        presented.OrbSlot.Should().Be(LayoutNumbers.Screen.NoneOrbSlot(fixedSize), "the orb's first slot is laid out in the fixed scene");
+        frames.Scene.Should().Be(fixedSize);
+        frames.Composition.Should().Be(fixedSize);
+        frames.Fit.Should().Be(new SceneFit(fixedSize));
+    }
+
+    [Fact]
+    public void AFixedCompositionDoesNotFollowTheWindowWhoseDrawableStillDoes()
+    {
+        using var host = FakeDesktopHost.Begin(_clock);
+        var fixedSize = new SKSizeI(1920, 1080);
+        DesktopFrames frames = host.CreateFrames(RecordingPipeline.Create(), FrameStatistics.Create(), BootShow.Create(), fixedSize);
+        frames.Start(encoders: null);
+
+        frames.FollowWindow(new SKSizeI(800, 600), new SKSizeI(400, 300));
+        _clock.Advance(TimeSpan.FromMilliseconds(17));
+        frames.Render();
+
+        FakeDesktopWindow.Presentation presented = host.Window.Presented[^1];
+        presented.SceneSize.Should().Be(fixedSize);
+        presented.SceneDestination.Should().Be(SKRect.Create(1920, 1080));
+        presented.WindowSize.Should().Be(new SKSizeI(800, 600));
+        SKRectI.Round(presented.WindowDestination).Should().Be(SKRectI.Create(0, 75, 800, 450));
+        frames.Scene.Should().Be(fixedSize);
+        frames.Composition.Should().Be(fixedSize);
+    }
+
+    [Fact]
+    public void ThePageFollowsTheWindowAndInputMapsOverIt_WhenTheSceneFollowsTheWindow()
+    {
+        using var host = FakeDesktopHost.Begin(_clock);
+        CloseWindowAfter(host, TimeSpan.FromMilliseconds(5));
+
+        _ = Run(host, Recording);
+
+        host.Window.Fits.Should().NotBeEmpty().And.OnlyContain(fit => fit == SceneFit.FollowsWindow);
+    }
+
+    [Fact]
+    public void ARunRecordedAtAFixedSizeStartsThePageAndTheEncoderAtItNeverFollowsTheWindowAndMapsInputThroughTheFit()
+    {
+        using var host = FakeDesktopHost.Begin(_clock);
+        host.Window.PixelSize = new SKSizeI(2048, 1284);
+        host.Window.PointSize = new SKSizeI(1024, 642);
+        host.Window.OnPump = _ =>
+        {
+            if (host.Window.Pumps == 2)
+            {
+                host.Window.PixelSize = new SKSizeI(1800, 1400);
+                host.Window.PointSize = new SKSizeI(900, 700);
+            }
+        };
+        CloseWindowAfter(host, TimeSpan.FromMilliseconds(100));
+
+        _ = Run(host, Recording, new Size(1920, 1080));
+
+        host.Script.StartViewport.Should().Be(new SKSizeI(1920, 1080), "the page is laid out at the fixed size on every OS");
+        host.Script.Viewports.Should().BeEmpty("the fixed scene never follows the window");
+        host.Encoder.StartedSize.Should().Be(new SKSizeI(1920, 1080), "the recording is the fixed size, whatever the window");
+        host.Window.Fits.Should().NotBeEmpty().And.OnlyContain(fit => fit == new SceneFit(new SKSizeI(1920, 1080)));
+        host.Window.Presented[^1].SceneSize.Should().Be(new SKSizeI(1920, 1080));
+        host.Window.Presented[^1].WindowSize.Should().Be(new SKSizeI(1800, 1400), "the window's drawable still follows the window");
+        host.Desktop.LastFrameStatistics.Should().Contain(" captured frames into the video at 1920x1080;");
+    }
+
+    [Fact]
+    public void ARunThatIsNotRecordedFollowsTheWindowWhateverTheRecordingSize()
+    {
+        using var host = FakeDesktopHost.Begin(_clock);
+        host.Window.PointSize = new SKSizeI(1280, 800);
+        CloseWindowAfter(host, TimeSpan.FromMilliseconds(5));
+
+        _ = Run(host, null, new Size(1920, 1080));
+
+        host.Script.StartViewport.Should().Be(new SKSizeI(1280, 800), "only a recorded run is drawn at the fixed size");
+        host.Window.Fits.Should().OnlyContain(fit => fit == SceneFit.FollowsWindow);
+    }
+
+    [Fact]
+    public void ThePageStartsAtTheWindowsPointsFollowsItsResizesAndPlacesTheOrb()
+    {
+        using var host = FakeDesktopHost.Begin(_clock);
+        var slot = SKRect.Create(374, 246, 276, 276);
+        host.Window.PointSize = new SKSizeI(1280, 800);
+        host.Window.OnPump = _ =>
+        {
+            if (host.Window.Pumps == 2)
+            {
+                host.Window.PointSize = new SKSizeI(900, 700);
+                host.Script.OrbSlot = slot;
+            }
+
+            if (host.Window.Pumps == 3)
+            {
+                host.Window.PointSize = SKSizeI.Empty;
+            }
+        };
+        CloseWindowAfter(host, TimeSpan.FromMilliseconds(100));
+
+        _ = Run(host, null);
+
+        host.Script.StartViewport.Should().Be(new SKSizeI(1280, 800));
+        host.Script.Viewports.Should().Equal([new SKSizeI(900, 700)], "the browser follows a resize once, and never to an empty window");
+        host.Window.Presented[^1].OrbSlot.Should().Be(slot);
+        host.Script.BeginFrames.Should().BePositive("each rendered tick asks the browser for its next frame");
+        host.Script.BeginFrames.Should().BeLessThan(host.Window.Presented.Count, "the first frame is rendered before the browser starts, and no frame is asked for outside a tick");
+    }
+
+    [Fact]
+    public void TheBootShowsEndIsWrittenToTheStartsTimelineOnce()
+    {
+        using var host = FakeDesktopHost.Begin(_clock);
+        host.Script.Ready = true;
+        host.Window.OnPump = _ => Frames(host).OnAcceleratedFrame(new BrowserGpuBuffer(PageTexture), (int)CefColorType.Bgra8888, 1024, 768, 0, 0, 0, 0, popup: false);
+        CloseWindowAfter(host, TimeSpan.FromSeconds(8));
+
+        int exit = Run(host, recordingPath: null);
+
+        exit.Should().Be(0);
+        _startupLines.Should().Contain(line => line.StartsWith("startup event=ready ms=", StringComparison.Ordinal), "the page was ready, so the show could play its jitter");
+        _startupLines.Where(line => line.StartsWith("startup event=show-finished", StringComparison.Ordinal)).Should().ContainSingle("the run reports the show's end once, though it renders frames long after it");
+        host.Sounds.Should().ContainSingle("the show's sound plays once").Which.Should().BeSameAs(HostSound.Inviting);
     }
 
     [Fact]
     public void AWindowWithNoVisibleAreaRendersNothingAndKeepsItsSlot()
     {
-        _host.Window.PixelSize = SKSizeI.Empty;
-        using DesktopFrames frames = DesktopFrames.Create(_host.Window, RecordingPipeline.Create(), FrameStatistics.Create(), _clock);
+        using var host = FakeDesktopHost.Begin(_clock);
+        host.Window.PixelSize = SKSizeI.Empty;
+        DesktopFrames frames = host.CreateFrames(RecordingPipeline.Create(), FrameStatistics.Create(), BootShow.Create());
         frames.Start(encoders: null);
-        _host.Window.Presented.Should().BeEmpty();
+        host.Window.Presented.Should().BeEmpty();
 
-        _host.Window.PixelSize = new SKSizeI(800, 600);
+        // The window's size reaches the frames from the main thread (DesktopFrames.FollowWindow), never from the window.
+        frames.FollowWindow(new SKSizeI(800, 600), new SKSizeI(800, 600));
         frames.Render();
 
-        _host.Window.Presented.Single().Seconds.Should().Be(0, "the slot was not taken while the window had no area");
+        host.Window.Presented.Single().Seconds.Should().Be(0, "the slot was not taken while the window had no area");
     }
 
     [Fact]
-    public void TheOrbsParticleSpriteIsDrawnOnTheWindowsGpuAndReleasedWithTheFrames()
+    public void TheOrbsSpriteIsDrawnOnTheDrawContextAndReleasedWhenDrawingEnds()
     {
-        DesktopFrames frames = DesktopFrames.Create(_host.Window, RecordingPipeline.Create(), FrameStatistics.Create(), _clock);
+        using var host = FakeDesktopHost.Begin(_clock);
+        DesktopFrames frames = host.CreateFrames(RecordingPipeline.Create(), FrameStatistics.Create(), BootShow.Create());
+        host.Window.CreatedSurfaces.Should().BeEmpty("nothing is drawn before the frames start");
 
-        frames.Dispose();
+        frames.Start(encoders: null);
+        host.Window.CreatedSurfaces.Should().Equal(new SKSizeI(8, 8));
+        frames.EndDrawing();
 
-        _host.Window.CreatedSurfaces.Should().Equal(new SKSizeI(16, 16));
+        host.Window.Drawing.Should().BeFalse();
+        host.Events.Should().ContainInOrder("begin drawing", "present", "end drawing");
     }
 
     [Fact]
     public void EachRenderedFrameIsSubmittedToTheEncoderAtItsSlotAndTheStatisticsKeepTheCounts()
     {
-        CloseWindowAfter(TimeSpan.FromMilliseconds(50));
+        using var host = FakeDesktopHost.Begin(_clock);
+        CloseWindowAfter(host, TimeSpan.FromMilliseconds(50));
 
-        _ = Run(Recording);
+        _ = Run(host, Recording);
 
-        _host.EncoderSize.Should().Be(new SKSizeI(1024, 768));
-        _host.Encoder.Captured.Should().Equal(0, 1, 2);
-        _desktop.LastFrameStatistics.Should().Contain("Rendered 3 frames; imported 0 browser frames. Recorder accepted 3 newly captured frames and encoded 3 frames including holds at 1024x768; dropped 0 while the encoder was busy.")
-            .And.EndWith("Browser audio: no failures.");
+        host.Encoder.StartedSize.Should().Be(new SKSizeI(1024, 768));
+        host.Encoder.Captured.Should().Equal(0, 1, 2);
+        host.Desktop.LastFrameStatistics.Should().Contain("Rendered 3 frames; imported 0 browser frames. Recorder accepted 3 captured frames into the video at 1024x768; dropped 0 while the encoder was busy.")
+            .And.Contain("Browser audio: no failures. Each second (browser frames asked/imported; frames rendered/captured/dropped/screen skipped; main-thread import ms/waiting for a picture ms; audio arrived/silence marked): 0s ")
+            .And.EndWith(" 3/3/0/0 0ms/0ms 0ms/0ms.", "the run's three frames all fall in its first second, each captured and none skipped on screen, no import or picture wait, and no browser audio or silence mark arrives");
     }
 
     [Fact]
     public void TheRecordingIsAtTheWindowsEvenPixelSize()
     {
-        _host.Window.PixelSize = new SKSizeI(1023, 767);
-        CloseWindowAfter(TimeSpan.FromMilliseconds(5));
+        using var host = FakeDesktopHost.Begin(_clock);
+        host.Window.PixelSize = new SKSizeI(1023, 767);
+        CloseWindowAfter(host, TimeSpan.FromMilliseconds(5));
 
-        _ = Run(Recording);
+        _ = Run(host, Recording);
 
-        _host.EncoderSize.Should().Be(new SKSizeI(1024, 768));
+        host.Encoder.StartedSize.Should().Be(new SKSizeI(1024, 768));
     }
 
     [Fact]
     public void ARecordingFailureAfterTheFirstFrameIsShownInTheTitleAndTheRunContinues()
     {
-        _host.Window.OnPump = _ =>
+        using var host = FakeDesktopHost.Begin(_clock);
+        host.Window.OnPump = _ =>
         {
-            if (_host.Encoder.Captured.Count > 0)
+            if (host.Encoder.Captured.Count > 0)
             {
-                _host.Encoder.CaptureFailure = new RecordingException("fake encoder error");
+                host.Encoder.CaptureFailure = new RecordingException("fake encoder error");
             }
         };
-        CloseWindowAfter(TimeSpan.FromMilliseconds(50));
+        CloseWindowAfter(host, TimeSpan.FromMilliseconds(50));
 
-        int exit = Run(Recording);
+        int exit = Run(host, Recording);
 
         exit.Should().Be(0);
-        _desktop.LastRecordingError.Should().StartWith("fake encoder error");
-        _host.Window.Titles.Should().Equal([RecordingPipeline.FailedTitle + _desktop.LastRecordingError], "the error is shown once, when it is first kept");
-        _desktop.LastFrameStatistics.Should().Contain("Rendered 3 frames");
+        host.Desktop.LastRecordingError.Should().StartWith("fake encoder error");
+        host.Window.Titles.Should().Equal([RecordingPipeline.FailedTitle + host.Desktop.LastRecordingError], "the error is shown once, when it is first kept");
+        host.Desktop.LastFrameStatistics.Should().Contain("Rendered 3 frames");
     }
 
     [Fact]
     public void TheFirstBrowserAudioFailureIsKeptWithoutARecordingAndReportedInTheStatistics()
     {
-        var sink = (IPlatformBrowserAudioSink)_desktop;
-        _desktop.LastFrameStatistics.Should().EndWith("Browser audio: no failures.");
+        using var host = FakeDesktopHost.Begin(_clock);
+        IPlatformBrowserAudioSink sink = host.AudioSink;
+        host.Desktop.LastFrameStatistics.Should().EndWith("Browser audio: no failures.");
 
         sink.OnAudioStarted(2, 48_000);
         sink.OnAudioPacket(new float[240 * 2], 240, 5);
@@ -347,36 +573,64 @@ public sealed class DesktopRunTests : IDisposable
         sink.OnAudioError("The output device was lost.");
         sink.OnAudioError("a later failure");
 
-        _desktop.LastAudioError.Should().Be("The output device was lost.");
-        _desktop.LastRecordingError.Should().BeNull();
-        _desktop.LastFrameStatistics.Should().EndWith("Browser audio: FAILED: The output device was lost.");
+        host.Desktop.LastAudioError.Should().Be("The output device was lost.");
+        host.Desktop.LastRecordingError.Should().BeNull();
+        host.Desktop.LastFrameStatistics.Should().EndWith("Browser audio: FAILED: The output device was lost.");
     }
 
     [Fact]
     public void StatisticsReportMeansPerFrameAndTheAudioFailure()
     {
         FrameStatistics statistics = FrameStatistics.Create();
-        statistics.Describe("boom").Should().Be("Renderer: none. Rendered 0 frames; imported 0 browser frames. Recorder accepted 0 newly captured frames and encoded 0 frames including holds at 0x0; dropped 0 while the encoder was busy. Mean GPU render: 0.00 ms; recording capture: 0.00 ms; held-frame submission: 0.00 ms. Browser audio: FAILED: boom");
+        statistics.Describe("boom").Should().Be("Renderer: none. Rendered 0 frames; imported 0 browser frames. Recorder accepted 0 captured frames into the video at 0x0; dropped 0 while the encoder was busy. Mean GPU render: 0.00 ms; recording capture: 0.00 ms. Browser audio: FAILED: boom");
 
         statistics.Frames = 4;
         statistics.RenderMilliseconds = 10;
         statistics.CaptureMilliseconds = 2;
-        statistics.HeldMilliseconds = 1;
-        statistics.Describe(null).Should().Contain("Mean GPU render: 2.50 ms; recording capture: 0.50 ms; held-frame submission: 0.25 ms.");
+        statistics.Describe(null).Should().Contain("Mean GPU render: 2.50 ms; recording capture: 0.50 ms.");
         statistics.Reset();
         statistics.Describe(null).Should().StartWith("Renderer: none. Rendered 0 frames;");
     }
 
-    [Theory]
-    [InlineData(1024, 768, 100, 100, 100, 100)]
-    [InlineData(2048, 1536, 200, 200, 100, 100)]
-    [InlineData(2048, 768, 612, 100, 100, 100)]
-    public void WindowPointsMapToSceneCoordinatesWithoutTheLetterbox(double width, double height, double x, double y, int sceneX, int sceneY)
+    [Fact]
+    public void StatisticsReportTheBootShowsReadyAndJitterOnTheFrameClockUntilReset()
     {
-        OrbScene.TryToScene(x, y, width, height, out SKPointI scene).Should().BeTrue();
-        scene.Should().Be(new SKPointI(sceneX, sceneY));
-        OrbScene.TryToScene(x, y, 0, height, out SKPointI none).Should().BeFalse("a window with no area maps nothing");
+        FrameStatistics statistics = FrameStatistics.Create();
+        statistics.Describe(null).Should().NotContain("Boot show", "ready has not reached the show");
+
+        statistics.ShowReady(2.6704, 2.8833);
+        statistics.AudioArrivedAt(TimeSpan.FromSeconds(0.5), 4800);
+        statistics.Describe(null).Should().Contain("Browser audio: no failures. Boot show: ready at 2.670 s, jitter at 2.883 s of the frame clock. Each second ");
+
+        statistics.Reset();
+        statistics.ShowReadySeconds.Should().BeNull();
+        statistics.ShowJitterSeconds.Should().BeNull();
+        statistics.Describe(null).Should().NotContain("Boot show");
+    }
+
+    [Fact]
+    public void StatisticsReportEachSecondsAudioAndSilenceMarks()
+    {
+        FrameStatistics statistics = FrameStatistics.Create();
+        statistics.AudioArrivedAt(TimeSpan.FromSeconds(0.5), 4800);
+        statistics.SilenceMarkedAt(TimeSpan.FromSeconds(1.2), 300);
+        statistics.SilenceMarkedAt(TimeSpan.FromSeconds(1.7), 400);
+
+        statistics.Describe(null).Should().EndWith("audio arrived/silence marked): 0s 0/0 0/0/0/0 0ms/0ms 100ms/0ms; 1s 0/0 0/0/0/0 0ms/0ms 0ms/700ms.");
+    }
+
+    [Theory]
+    [InlineData(1024, 768, 1024, 768, 100, 100, 100, 100)]
+    [InlineData(2048, 1536, 1024, 768, 200, 200, 100, 100)]
+    [InlineData(1500, 900, 1000, 600, 612, 150, 408, 100)]
+    public void WindowInputMapsToTheScenesPoints(double width, double height, int sceneWidth, int sceneHeight, double x, double y, int sceneX, int sceneY)
+    {
+        var scene = new SKSizeI(sceneWidth, sceneHeight);
+        OrbScene.TryToScene(x, y, width, height, scene, out SKPointI point).Should().BeTrue();
+        point.Should().Be(new SKPointI(sceneX, sceneY));
+        OrbScene.TryToScene(x, y, 0, height, scene, out SKPointI none).Should().BeFalse("a window with no area maps nothing");
         none.Should().Be(new SKPointI(-1, -1));
+        OrbScene.TryToScene(x, y, width, height, SKSizeI.Empty, out _).Should().BeFalse("an empty scene maps nothing");
     }
 
     [Theory]
@@ -386,6 +640,65 @@ public sealed class DesktopRunTests : IDisposable
     public void AspectFitCentresTheImageWithoutChangingItsShape(int imageWidth, int imageHeight, int width, int height, float x, float y, float fitWidth, float fitHeight) =>
         OrbScene.AspectFit(imageWidth, imageHeight, width, height).Should().Be(SKRect.Create(x, y, fitWidth, fitHeight));
 
+    [Theory]
+    [InlineData(1024, 768, 1024, 768, 100, 100, 100, 100)]
+    [InlineData(2048, 1536, 1024, 768, 200, 200, 100, 100)]
+    [InlineData(1500, 900, 1000, 600, 612, 150, 408, 100)]
+    [InlineData(1023.2, 640.5, 1023, 641, 1000.4, 640.4, 1000, 640)]
+    public void InputOverAWindowThatIsTheSceneMapsExactlyAsBefore(double width, double height, int sceneWidth, int sceneHeight, double x, double y, int sceneX, int sceneY)
+    {
+        var scene = new SKSizeI(sceneWidth, sceneHeight);
+        SceneFit.FollowsWindow.TryToScene(x, y, width, height, scene, out SKPointI point).Should().BeTrue();
+        OrbScene.TryToScene(x, y, width, height, scene, out SKPointI before).Should().BeTrue();
+        point.Should().Be(before, "a scene that follows the window maps through the whole window, as before");
+        point.Should().Be(new SKPointI(sceneX, sceneY));
+        SceneFit.FollowsWindow.TryToScene(-10, -10, width, height, scene, out SKPointI outside).Should().BeTrue("a captured point outside the window still maps");
+        outside.Should().Be(new SKPointI((int)(-10 * sceneWidth / width), (int)(-10 * sceneHeight / height)));
+    }
+
+    [Theory]
+    [InlineData(1024, 768, 512, 384, 960, 540)]
+    [InlineData(1024, 768, 0, 96, 0, 0)]
+    [InlineData(1024, 768, 1023, 671, 1918, 1078)]
+    [InlineData(3000, 1080, 540, 0, 0, 0)]
+    [InlineData(3000, 1080, 1500, 540, 960, 540)]
+    [InlineData(2048, 1152, 1024, 576, 960, 540)]
+    public void InputOverAFixedSceneMapsThroughTheFittedRectangle(double width, double height, double x, double y, int sceneX, int sceneY)
+    {
+        var fit = new SceneFit(new SKSizeI(1920, 1080));
+
+        fit.TryToScene(x, y, width, height, new SKSizeI(1, 1), out SKPointI point).Should().BeTrue();
+
+        point.Should().Be(new SKPointI(sceneX, sceneY), "the window's own content size plays no part in a fixed scene");
+    }
+
+    [Theory]
+    [InlineData(1024, 768, 512, 50)]
+    [InlineData(1024, 768, 512, 700)]
+    [InlineData(1024, 768, 0, 0)]
+    [InlineData(3000, 1080, 100, 540)]
+    [InlineData(3000, 1080, 2900, 540)]
+    public void InputInABarBesideAFixedSceneMapsToNothing(double width, double height, double x, double y)
+    {
+        var fit = new SceneFit(new SKSizeI(1920, 1080));
+
+        fit.TryToScene(x, y, width, height, SKSizeI.Empty, out SKPointI point).Should().BeFalse();
+
+        point.Should().Be(new SKPointI(-1, -1));
+    }
+
+    [Fact]
+    public void InputOutsideTheWindowMapsThroughTheFitAndAWindowOrSceneWithNoAreaMapsNothing()
+    {
+        var fit = new SceneFit(new SKSizeI(1920, 1080));
+
+        fit.TryToScene(-1024, 384, 1024, 768, SKSizeI.Empty, out SKPointI captured).Should().BeTrue("a captured drag beyond the window keeps mapping");
+        captured.Should().Be(new SKPointI(-1920, 540));
+        fit.TryToScene(10, 10, 0, 768, SKSizeI.Empty, out SKPointI none).Should().BeFalse("a window with no area maps nothing");
+        none.Should().Be(new SKPointI(-1, -1));
+        OrbScene.TryToFittedScene(10, 10, 1024, 768, SKSizeI.Empty, out _).Should().BeFalse("an empty scene maps nothing");
+    }
+
     [Fact]
     public void TheOrbDrawsOnAnyCanvasAndASpriteSurfaceThatCannotBeAllocatedFails()
     {
@@ -393,22 +706,58 @@ public sealed class DesktopRunTests : IDisposable
         using (SKSurface target = SKSurface.Create(new SKImageInfo(OrbScene.Width, OrbScene.Height, SKColorType.Bgra8888, SKAlphaType.Premul)))
         {
             target.Canvas.Clear(SKColors.Black);
-            scene.Draw(target.Canvas, 1.5);
+            scene.Draw(target.Canvas, 1.5, SKRect.Create(100, 200, 276, 276), OrbPose.AtRest(OrbLook.Idle));
+            scene.Draw(target.Canvas, 1.5, SKRect.Create(700, 100, 0, 0), OrbPose.AtRest(OrbLook.Idle));
             using SKImage image = target.Snapshot();
             using SKBitmap pixels = SKBitmap.FromImage(image);
-            pixels.GetPixel(512, 384).Should().NotBe(SKColors.Black, "the orb's glow covers the scene's centre");
+            pixels.GetPixel(238, 338).Should().NotBe(SKColors.Black, "the orb is drawn at its slot's centre");
+            pixels.GetPixel(512, 384).Should().Be(SKColors.Black, "the orb stays inside its slot");
+            pixels.GetPixel(98, 338).Should().Be(SKColors.Black, "the orb stays inside its slot");
+            pixels.GetPixel(700, 100).Should().Be(SKColors.Black, "an empty slot draws nothing");
         }
 
         Action unavailable = () => OrbScene.Create((_, _) => null!);
-        unavailable.Should().Throw<InvalidOperationException>().WithMessage("Cannot allocate the particle sprite on the GPU.");
+        unavailable.Should().Throw<InvalidOperationException>().WithMessage("Cannot allocate the orb's sprite on the GPU.");
     }
 
-    private void CloseWindowAfter(TimeSpan open)
+    [Fact]
+    public void EveryCrustLinkJoinsAnEvenCrustPointToOneOfItsTwoNearestNeighbours()
+    {
+        using OrbScene scene = OrbScene.Create((width, height) => SKSurface.Create(new SKImageInfo(width, height, SKColorType.Bgra8888, SKAlphaType.Premul)));
+        double[] points = scene.CrustPoints.ToArray();
+        int[] links = scene.CrustLinks.ToArray();
+        int count = points.Length / 3;
+
+        links.Should().HaveCount(count * 2, "every second point has two links, each a pair of indexes");
+        for (int index = 0; index < count; index += 2)
+        {
+            int from = index;
+            int[] nearestTwo = Enumerable.Range(0, count)
+                .Where(other => other != from)
+                .OrderBy(other => DistanceSquared(points, from, other))
+                .Take(2)
+                .ToArray();
+            int[] expected = [from, nearestTwo[0], from, nearestTwo[1]];
+            links.AsSpan(index * 2, 4).ToArray().Should().Equal(expected, "crust point {0} is joined to each of its two nearest neighbours (denice-orb.js links.push(i, a, i, b))", from);
+        }
+    }
+
+    private static double DistanceSquared(double[] points, int first, int second)
+    {
+        double dx = points[first * 3] - points[second * 3];
+        double dy = points[(first * 3) + 1] - points[(second * 3) + 1];
+        double dz = points[(first * 3) + 2] - points[(second * 3) + 2];
+        return (dx * dx) + (dy * dy) + (dz * dz);
+    }
+
+    private static IPlatformBrowserFrameSink Frames(FakeDesktopHost host) => host.FrameSink;
+
+    private void CloseWindowAfter(FakeDesktopHost host, TimeSpan open)
     {
         long started = _clock.GetTimestamp();
-        _host.Window.OpenWhen = () => _clock.GetElapsedTime(started) < open;
+        host.Window.OpenWhen = () => _clock.GetElapsedTime(started) < open;
     }
 
-    private int Run(string? recordingPath) =>
-        _desktop.Run(_session, recordingPath, durationSeconds: null, _clock, "cache", 0, TimeSpan.FromSeconds(10));
+    private int Run(FakeDesktopHost host, string? recordingPath, Size? recordingSize = null) =>
+        host.Desktop.RunAndShutDown(desktop => desktop.Run(_session, _startup, recordingPath, durationSeconds: null, new RunControl(), _clock, "cache", 0, TimeSpan.FromSeconds(10), recordingSize));
 }

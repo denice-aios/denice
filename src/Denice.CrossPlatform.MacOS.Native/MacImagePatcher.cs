@@ -8,7 +8,7 @@ namespace Denice.CrossPlatform.MacOS.Native;
 /// The owned <see cref="IImagePatcher"/> adapter: the single owner of libSystem's dyld image walk, <c>vm_protect</c> and
 /// <c>mach_task_self_</c> in the native owner table. It reads the image's Mach-O load commands, finds each named symbol's
 /// slot through the indirect symbol table, and rewrites the slot with its page made writable for the write. It is
-/// <c>internal</c> with a <c>private</c> constructor and handed out only as its interface.
+/// <c>internal</c>, made only in its assembly's <c>Registration.Register</c> and handed out only as its interface.
 /// </summary>
 internal sealed unsafe partial class MacImagePatcher : IImagePatcher
 {
@@ -21,13 +21,13 @@ internal sealed unsafe partial class MacImagePatcher : IImagePatcher
     private const int ReadOnly = 0x1;
     private const int ReadWriteCopy = 0x1 | 0x2 | 0x10;
 
-    // Private constructor (Wall 1): only this class constructs it.
-    private MacImagePatcher()
+    /// <summary>
+    /// Initializes a new instance of the <see cref="MacImagePatcher"/> class. Made only in the assembly's Register
+    /// method.
+    /// </summary>
+    internal MacImagePatcher()
     {
     }
-
-    /// <summary>Gets the image patcher, as its interface.</summary>
-    internal static IImagePatcher Shared { get; } = new MacImagePatcher();
 
     /// <inheritdoc />
     public IReadOnlyList<ReboundSlot>? RebindImage(string imageSuffix, IReadOnlyDictionary<string, nint> replacements)

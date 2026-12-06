@@ -16,14 +16,14 @@ namespace Denice.Analyzers;
 /// Two gates exist, and they are deliberately different. The <c>Denice.Boundaries</c> gate carries NO caller
 /// constraint — the pre-existing behaviour, preserved exactly, so the door may be called from anywhere in that
 /// assembly and nothing outside Engine is loosened. The <c>Denice.Engine</c> gate adds the caller constraint (the
-/// door may be reached only from <c>Denice.Engine.SystemServices.Create()</c>, matched by
+/// door may be reached only from <c>Denice.Engine.Registration.Register</c>, matched by
 /// <see cref="CompositionPoint.IsContainerFactoryMethod"/>) and adds TYPE-reference coverage through the two shared
 /// lenses, <see cref="WrittenNameScanner"/> and <see cref="DeclaredTypeScanner"/>.
 /// </para>
 /// <para>
 /// Every message is built the same way: <c>{0}</c> is the calling assembly and <c>{1}</c> is the list of conditions
 /// that failed. Each rule's descriptor names its own door in the fixed text, so the failure list stays rule-neutral
-/// and a reach that IS the door but sits outside <c>Create()</c> reports that its site is wrong — never the falsehood
+/// and a reach that IS the door but sits outside <c>Register</c> reports that its site is wrong — never the falsehood
 /// that a reach to the door is not the door.
 /// </para>
 /// </summary>
@@ -38,7 +38,7 @@ internal static class OneDoorRule
 
     private const string FailureSeparator = "; and ";
 
-    // The site requirement of the two gates that pin a door to Denice.Engine.SystemServices.Create(), and of the gate that
+    // The site requirement of the two gates that pin a door to Denice.Engine.Registration.Register, and of the gate that
     // places no requirement on the site.
     private static readonly SiteRequirement ContainerFactorySite = new(CompositionPoint.IsContainerFactoryMethod, CallSiteFailure);
 
@@ -46,7 +46,7 @@ internal static class OneDoorRule
 
     /// <summary>
     /// Registers the single <c>Denice.Engine</c> CALL gate: a member use that reaches the guarded assembly is
-    /// reported unless it is the door AND the call site is <c>Denice.Engine.SystemServices.Create()</c>. This is
+    /// reported unless it is the door AND the call site is <c>Denice.Engine.Registration.Register</c>. This is
     /// DN0040's whole shape — it guards calls into <c>Denice.Boundaries</c> and adds no type-reference coverage,
     /// because Engine legitimately names Boundaries nowhere at all.
     /// </summary>
@@ -242,7 +242,7 @@ internal static class OneDoorRule
 
     // A TYPE reference — a type the source wrote out, or a type a declaration carries. It is reported unless every
     // guarded type it reaches is this rule's door type AND the reference sits directly inside
-    // Denice.Engine.SystemServices.Create(). The whole type tree is walked through the shared TypeTree owner, so a
+    // Denice.Engine.Registration.Register. The whole type tree is walked through the shared TypeTree owner, so a
     // guarded type nested inside a generic argument, an array element, or a pointer target is caught; the two walks
     // are separate so the message can tell "reaches a guarded type that is not the door" from "reaches the door from
     // the wrong site".

@@ -100,7 +100,7 @@ internal sealed class FakeCudaDriver : ICudaDriver
     }
 
     /// <inheritdoc />
-    public nint WrapFrame(ICudaFrame frame, nint videoInfo)
+    public nint WrapFrame(CudaFrame frame, nint videoInfo)
     {
         Calls.Add(nameof(WrapFrame));
         frame.BeginNativeOwnership();
@@ -115,7 +115,7 @@ internal sealed class FakeCudaDriver : ICudaDriver
     }
 
     /// <inheritdoc />
-    public int Map(nint resource) => Status(nameof(Map));
+    public int Map(nint resource, nint stream) => Status(nameof(Map));
 
     /// <inheritdoc />
     public int MappedArray(out nint array, nint resource)
@@ -141,7 +141,39 @@ internal sealed class FakeCudaDriver : ICudaDriver
     public int CopyArrayToDevice(nint array, ulong device, nuint pitch, nuint height) => Status(nameof(CopyArrayToDevice));
 
     /// <inheritdoc />
-    public int Unmap(nint resource) => Status(nameof(Unmap));
+    public int Unmap(nint resource, nint stream) => Status(nameof(Unmap));
+
+    /// <inheritdoc />
+    public int CopyArrayToDeviceAsync(nint array, ulong device, nuint pitch, nuint height, nint stream) => Status(nameof(CopyArrayToDeviceAsync));
+
+    /// <inheritdoc />
+    public int CopyDeviceToHost(byte[] host, ulong device) => Status(nameof(CopyDeviceToHost));
+
+    /// <inheritdoc />
+    public int CreateStream(out nint stream)
+    {
+        stream = 0x7400;
+        return Status(nameof(CreateStream));
+    }
+
+    /// <inheritdoc />
+    public int DestroyStream(nint stream) => Status(nameof(DestroyStream));
+
+    /// <inheritdoc />
+    public int CreateEvent(out nint cudaEvent)
+    {
+        cudaEvent = 0x7500;
+        return Status(nameof(CreateEvent));
+    }
+
+    /// <inheritdoc />
+    public int RecordEvent(nint cudaEvent, nint stream) => Status(nameof(RecordEvent));
+
+    /// <inheritdoc />
+    public int QueryEvent(nint cudaEvent) => Status(nameof(QueryEvent));
+
+    /// <inheritdoc />
+    public int DestroyEvent(nint cudaEvent) => Status(nameof(DestroyEvent));
 
     /// <inheritdoc />
     public int Unregister(nint resource) => Status(nameof(Unregister));

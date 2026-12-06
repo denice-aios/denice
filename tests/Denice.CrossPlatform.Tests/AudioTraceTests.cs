@@ -1,26 +1,23 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using Denice.Desktop.Audio;
+using Denice.TestHelpers;
 using Xunit;
 
 namespace Denice.CrossPlatform.Tests;
 
 /// <summary>
-/// The browser-audio redirection's trace seam (<see cref="AudioTrace"/>): with no probe installed nothing is formatted;
-/// an installed probe receives every event, counter and handle call, formatted with the invariant culture. The trace is
-/// process-wide and other tests' redirection code may report into it meanwhile, so each test looks for its own entries.
+/// The browser-audio redirection's trace seam (<see cref="AudioTrace"/>): with the product's probe, which traces nothing,
+/// nothing is formatted; a registered probe receives every event, counter and handle call, formatted with the invariant
+/// culture. Each test registers its probe on its own layer.
 /// </summary>
-[Collection(Collection)]
 public sealed class AudioTraceTests
 {
-    /// <summary>The tests that install a process-wide trace probe run one at a time.</summary>
-    internal const string Collection = "Process-wide audio trace";
-
     [Fact]
     public void WithNoProbeAMessageIsNeverFormatted()
     {
+        using TestLayer layer = TestLookup.Begin(Unfaked.Fail).Use<IRedirectionProbe>(new NoRedirectionProbe());
         var hole = new CountingHole();
-        AudioTrace.Use(null);
 
         AudioTrace.Note($"event {hole}");
         AudioTrace.Count($"counter {hole}");
@@ -34,8 +31,7 @@ public sealed class AudioTraceTests
     public void AnInstalledProbeReceivesEveryKindOfReport()
     {
         var probe = new RecordingProbe();
-        AudioTrace.Use(probe);
-        try
+        using (TestLookup.Begin(Unfaked.Fail).Use<IRedirectionProbe>(probe))
         {
             AudioTrace.Note("plain event 7a1");
             AudioTrace.Note($"formatted event {1.5:F1} 7a1");
@@ -46,10 +42,6 @@ public sealed class AudioTraceTests
             AudioTrace.OwnHandle(0x7a1);
 
             Assert.True(AudioTrace.IsOn);
-        }
-        finally
-        {
-            AudioTrace.Use(null);
         }
 
         Assert.Contains("plain event 7a1", probe.Entries);

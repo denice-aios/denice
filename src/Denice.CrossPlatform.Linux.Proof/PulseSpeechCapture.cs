@@ -2,11 +2,13 @@
 
 using System.Globalization;
 using System.Runtime.InteropServices;
+using Denice.Composition;
 using Denice.CrossPlatform.Failures;
 using Denice.CrossPlatform.Linux.Browser;
 using Denice.CrossPlatform.Linux.Native;
 using Denice.Desktop;
 using Denice.Desktop.Audio;
+using Denice.Desktop.Recording;
 
 namespace Denice.CrossPlatform.Linux.Proof;
 
@@ -18,18 +20,14 @@ namespace Denice.CrossPlatform.Linux.Proof;
 /// so Chromium's libspeechd, which reads the native environment, connects to the private daemon. Every libpulse call is
 /// IPulseAudio's; the captured fragments arrive as spans.
 /// </summary>
-internal sealed class PulseSpeechCapture : IRedirectedSource, IPulseStreamReader, IDisposable
+internal sealed class PulseSpeechCapture : RedirectedStream, IPulseStreamReader, IDisposable
 {
     private const string SinkPrefix = "denice_speech_";
     private const int OperationRunning = 0;
-    private static readonly IPulseAudio Pulse = PulseAudio.Shared;
     private readonly RedirectedRing _ring = new(MixerCore.SampleRate * 2) { PrebufferFrames = 960 };
     private readonly float[] _scratch = new float[MixerCore.SampleRate];
-    private readonly PulseConnection _connection;
-    private readonly TimeProvider _clock;
-    private readonly ICallbackFailures _failures;
-    private readonly ISpeechCaptureObserver _observer;
     private readonly List<uint> _modules = [];
+    private PulseConnection? _connection;
     private nint _stream;
     private uint _module = uint.MaxValue;
     private long _framesCaptured;
@@ -37,17 +35,14 @@ internal sealed class PulseSpeechCapture : IRedirectedSource, IPulseStreamReader
     private volatile bool _armed;
     private long _trimmedFrames;
 
-    private PulseSpeechCapture(PulseConnection connection, TimeProvider clock, ICallbackFailures failures, ISpeechCaptureObserver observer, string sink)
+    /// <summary>Initializes a new instance of the <see cref="PulseSpeechCapture"/> class, with nothing open yet; made
+    /// only in <see cref="Registration.Register"/>. <see cref="Start"/> opens it.</summary>
+    internal PulseSpeechCapture()
     {
-        _connection = connection;
-        _clock = clock;
-        _failures = failures;
-        _observer = observer;
-        Sink = sink;
     }
 
     /// <summary>Gets the null sink's name.</summary>
-    internal string Sink { get; }
+    internal string Sink { get; private set; } = string.Empty;
 
     /// <summary>Gets the frames captured from the sink's monitor.</summary>
     internal long FramesCaptured => Interlocked.Read(ref _framesCaptured);
@@ -61,21 +56,16 @@ internal sealed class PulseSpeechCapture : IRedirectedSource, IPulseStreamReader
     /// <summary>Gets the frames the mixer took from the capture.</summary>
     internal long FramesMixed => _ring.Mixed;
 
-    /// <inheritdoc />
-    public void MixInto(Span<float> left, Span<float> right, long hostNanoseconds, long cycle)
-    {
-        _ = _ring.MixInto(left, right);
-        _observer.OnMixed(_ring.Mixed, hostNanoseconds);
-    }
+    private PulseConnection Connection => _connection ?? throw new InvalidOperationException("The speech capture has not started.");
 
     /// <inheritdoc />
     public void ReadAvailable(nint stream)
     {
         try
         {
-            Pulse.StreamDrain(stream, this);
+            ServiceLookup.Get<IPulseAudio>().StreamDrain(stream, this);
         }
-        catch (Exception error) when (_failures.Record(CallbackSites.Redirection, error))
+        catch (Exception error) when (ServiceLookup.Get<MixerCore>().Failures.Record(CallbackSites.Redirection, error))
         {
             // Recorded for the main thread: a managed exception must not cross the libpulse callback.
         }
@@ -100,12 +90,17 @@ internal sealed class PulseSpeechCapture : IRedirectedSource, IPulseStreamReader
     /// <inheritdoc />
     public void Dispose()
     {
+        if (_connection is null)
+        {
+            return;
+        }
+
         if (_stream != 0)
         {
-            _connection.Locked(() =>
+            Connection.Locked(() =>
             {
-                _ = Pulse.StreamDisconnect(_stream);
-                Pulse.StreamUnref(_stream);
+                _ = ServiceLookup.Get<IPulseAudio>().StreamDisconnect(_stream);
+                ServiceLookup.Get<IPulseAudio>().StreamUnref(_stream);
             });
             _stream = 0;
         }
@@ -118,33 +113,43 @@ internal sealed class PulseSpeechCapture : IRedirectedSource, IPulseStreamReader
         }
 
         _connection.Dispose();
-    }
-
-    /// <summary>Loads the speech sink and starts capturing its monitor.</summary>
-    /// <param name="processId">This process's id, which names the sink.</param>
-    /// <param name="clock">The injected clock.</param>
-    /// <param name="failures">The run's audio recorder, which the capture callback reports its failures through.</param>
-    /// <param name="observer">What times the sounding bursts.</param>
-    /// <returns>The capture.</returns>
-    internal static PulseSpeechCapture Start(int processId, TimeProvider clock, ICallbackFailures failures, ISpeechCaptureObserver observer)
-    {
-        ArgumentNullException.ThrowIfNull(failures);
-        ArgumentNullException.ThrowIfNull(observer);
-        PulseConnection connection = PulseConnection.TryOpen("DENICE browser speech", clock)
-            ?? throw new InvalidOperationException("DENICE could not connect to the PulseAudio-compatible server.");
-        var capture = new PulseSpeechCapture(connection, clock, failures, observer, SinkPrefix + processId.ToString(CultureInfo.InvariantCulture));
-        capture.RemoveStaleSinks();
-        capture.LoadSink();
-        capture.StartMonitor();
-        return capture;
+        _connection = null;
     }
 
     /// <summary>Points libspeechd at the private daemon through the native environment.</summary>
     /// <param name="socketPath">The daemon's unix socket.</param>
     internal static void UseSpeechAddress(string socketPath)
     {
-        Pulse.SetEnvironment("SPEECHD_ADDRESS", "unix_socket:" + socketPath);
+        ServiceLookup.Get<IPulseAudio>().SetEnvironment("SPEECHD_ADDRESS", "unix_socket:" + socketPath);
         AudioTrace.Note("SPEECHD_ADDRESS=unix_socket:" + socketPath);
+    }
+
+    /// <summary>
+    /// Loads the speech sink and starts capturing its monitor. The capture callback reports its failures through the
+    /// registered mixer core's recorder; the registered <see cref="ISpeechCaptureObserver"/> times the sounding bursts.
+    /// </summary>
+    /// <param name="processId">This process's id, which names the sink.</param>
+    internal void Start(int processId)
+    {
+        if (_connection is not null)
+        {
+            throw new InvalidOperationException("The speech capture has already started.");
+        }
+
+        _connection = PulseConnection.TryOpen("DENICE browser speech", ServiceLookup.Get<TimeProvider>())
+            ?? throw new InvalidOperationException("DENICE could not connect to the PulseAudio-compatible server.");
+        Sink = SinkPrefix + processId.ToString(CultureInfo.InvariantCulture);
+        _modules.Clear();
+        RemoveStaleSinks();
+        LoadSink();
+        StartMonitor();
+    }
+
+    /// <inheritdoc />
+    internal override void MixInto(Span<float> left, Span<float> right, long hostNanoseconds, long cycle)
+    {
+        _ = _ring.MixInto(left, right);
+        ServiceLookup.Get<ISpeechCaptureObserver>().OnMixed(_ring.Mixed, hostNanoseconds);
     }
 
     /// <summary>
@@ -156,7 +161,7 @@ internal sealed class PulseSpeechCapture : IRedirectedSource, IPulseStreamReader
     private void RemoveStaleSinks()
     {
         nint operation = 0;
-        _connection.Locked(() => operation = Pulse.ContextListModules(_connection.Context, _connection.Mainloop, module =>
+        Connection.Locked(() => operation = ServiceLookup.Get<IPulseAudio>().ContextListModules(Connection.Context, Connection.Mainloop, module =>
         {
             if (string.Equals(module.Name, "module-null-sink", StringComparison.Ordinal) && module.Argument is { } argument && argument.Contains("sink_name=" + SinkPrefix, StringComparison.Ordinal))
             {
@@ -175,7 +180,7 @@ internal sealed class PulseSpeechCapture : IRedirectedSource, IPulseStreamReader
     {
         nint operation = 0;
         string argument = $"sink_name={Sink} sink_properties=device.description={Sink} rate={MixerCore.SampleRate} channels=1";
-        _connection.Locked(() => operation = Pulse.ContextLoadModule(_connection.Context, "module-null-sink", argument, _connection.Mainloop, index => _module = index));
+        Connection.Locked(() => operation = ServiceLookup.Get<IPulseAudio>().ContextLoadModule(Connection.Context, "module-null-sink", argument, Connection.Mainloop, index => _module = index));
         Await(operation, "load the speech sink");
         if (_module == uint.MaxValue)
         {
@@ -188,7 +193,7 @@ internal sealed class PulseSpeechCapture : IRedirectedSource, IPulseStreamReader
     private void Unload(uint module)
     {
         nint operation = 0;
-        _connection.Locked(() => operation = Pulse.ContextUnloadModule(_connection.Context, module, _connection.Mainloop));
+        Connection.Locked(() => operation = ServiceLookup.Get<IPulseAudio>().ContextUnloadModule(Connection.Context, module, Connection.Mainloop));
         Await(operation, "unload a speech sink");
     }
 
@@ -200,23 +205,23 @@ internal sealed class PulseSpeechCapture : IRedirectedSource, IPulseStreamReader
             throw new InvalidOperationException($"PulseAudio refused to {what}.");
         }
 
-        _connection.WaitUntil(() => Pulse.OperationGetState(operation) != OperationRunning, _clock, what);
-        _connection.Locked(() => Pulse.OperationUnref(operation));
+        Connection.WaitUntil(() => ServiceLookup.Get<IPulseAudio>().OperationGetState(operation) != OperationRunning, ServiceLookup.Get<TimeProvider>(), what);
+        Connection.Locked(() => ServiceLookup.Get<IPulseAudio>().OperationUnref(operation));
     }
 
     private void StartMonitor()
     {
-        _connection.Locked(() =>
+        Connection.Locked(() =>
         {
-            _stream = _connection.NewStream("DENICE speech capture", 1);
-            Pulse.StreamSetReader(_stream, this);
+            _stream = Connection.NewStream("DENICE speech capture", 1);
+            ServiceLookup.Get<IPulseAudio>().StreamSetReader(_stream, this);
             var attributes = new PulseBufferAttributes { MaximumLength = uint.MaxValue, TargetLength = uint.MaxValue, Prebuffer = uint.MaxValue, MinimumRequest = uint.MaxValue, FragmentSize = 480 * 4 };
-            if (Pulse.StreamConnectRecord(_stream, Sink + ".monitor", in attributes, PulseNative.AdjustLatency) < 0)
+            if (ServiceLookup.Get<IPulseAudio>().StreamConnectRecord(_stream, Sink + ".monitor", in attributes, PulseNative.AdjustLatency) < 0)
             {
                 throw new InvalidOperationException("The speech sink's monitor could not be recorded.");
             }
         });
-        _connection.WaitUntil(() => Pulse.StreamGetState(_stream) == PulseNative.StreamReady, _clock, "the speech monitor stream");
+        Connection.WaitUntil(() => ServiceLookup.Get<IPulseAudio>().StreamGetState(_stream) == PulseNative.StreamReady, ServiceLookup.Get<TimeProvider>(), "the speech monitor stream");
         AudioTrace.Note($"recording {Sink}.monitor into the mixer");
     }
 
@@ -240,8 +245,9 @@ internal sealed class PulseSpeechCapture : IRedirectedSource, IPulseStreamReader
             long queuedFrom = _ring.Written;
             long pending = _ring.Pending;
             _ = _ring.Write(samples, samples);
-            long host = (long)(_clock.GetTimestamp() * (1_000_000_000.0 / _clock.TimestampFrequency));
-            _observer.OnCaptured(samples, queuedFrom, pending, _ring.Overflows, host);
+            TimeProvider clock = ServiceLookup.Get<TimeProvider>();
+            long host = FrameClock.Nanoseconds(clock.GetTimestamp(), clock.TimestampFrequency);
+            ServiceLookup.Get<ISpeechCaptureObserver>().OnCaptured(samples, queuedFrom, pending, _ring.Overflows, host);
         }
 
         Interlocked.Add(ref _framesCaptured, samples.Length);

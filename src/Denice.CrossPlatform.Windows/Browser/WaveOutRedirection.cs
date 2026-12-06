@@ -1,5 +1,6 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using Denice.Composition;
 using Denice.CrossPlatform.Windows.Native;
 using Denice.Desktop.Audio;
 
@@ -9,10 +10,11 @@ namespace Denice.CrossPlatform.Windows.Browser;
 /// libcef.dll's WINMM wave-out imports, redirected: every wave-out handle Chromium opens is a DENICE source the mixer
 /// pulls, so Chromium's linear wave-out fallback never reaches a device. A written header is marked done, and the
 /// handle's event signalled, once the source has room for about two more buffers. Expected opens: 0. The replacements
-/// and the WAVEHDR are <see cref="IWaveOutHooks"/>' (Denice.CrossPlatform.Windows.Native); this class is their target.
+/// and the WAVEHDR are <see cref="IWaveOutHooks"/>' (Denice.CrossPlatform.Windows.Native); this class is their target,
+/// registered once per process. Each handle's source is made by the registered <see cref="WaveOutSourceMaker"/>; the
+/// started mixer core and the clock come from the lookup.
 /// </summary>
-/// <param name="context">The mixer and the injected clock the redirected handles use.</param>
-internal sealed class WaveOutRedirection(RedirectionContext context) : IWaveOutTarget
+internal sealed class WaveOutRedirection : IWaveOutTarget
 {
     private const uint Ok = 0;
     private const uint BadFormat = 32;
@@ -23,6 +25,11 @@ internal sealed class WaveOutRedirection(RedirectionContext context) : IWaveOutT
     private readonly Lock _gate = new();
     private readonly Dictionary<nint, WaveOutSource> _handles = [];
     private long _lastHandle;
+
+    /// <summary>Initializes a new instance of the <see cref="WaveOutRedirection"/> class.</summary>
+    internal WaveOutRedirection()
+    {
+    }
 
     /// <inheritdoc />
     public uint DeviceCount()
@@ -40,7 +47,7 @@ internal sealed class WaveOutRedirection(RedirectionContext context) : IWaveOutT
         if (!wave.IsMixable(MixerCore.SampleRate))
         {
             // Mixing another rate or layout unconverted would play it wrongly, so the stream is refused and reported.
-            context.Refuse($"Chromium opened a wave-out stream DENICE cannot mix ({wave.Describe()}); it was refused.");
+            WindowsAudioRedirection.Refuse($"Chromium opened a wave-out stream DENICE cannot mix ({wave.Describe()}); it was refused.");
             return BadFormat;
         }
 
@@ -50,7 +57,7 @@ internal sealed class WaveOutRedirection(RedirectionContext context) : IWaveOutT
         }
 
         AudioTrace.Count("waveOutOpen (redirected)");
-        var source = new WaveOutSource(wave.Channels, wave.Bits, (flags & CallbackTypeMask) == CallbackEvent ? callback : 0);
+        WaveOutSource source = ServiceLookup.Get<WaveOutSourceMaker>()(wave.Channels, wave.Bits, (flags & CallbackTypeMask) == CallbackEvent ? callback : 0);
 
         // A wave-out handle is opaque to its caller: DENICE numbers its own.
         handle = (nint)Interlocked.Increment(ref _lastHandle);
@@ -59,7 +66,7 @@ internal sealed class WaveOutRedirection(RedirectionContext context) : IWaveOutT
             _handles[handle] = source;
         }
 
-        context.Mixer.Register(source);
+        _ = ServiceLookup.Get<MixerCore>().Register(source);
         return Ok;
     }
 
@@ -71,7 +78,7 @@ internal sealed class WaveOutRedirection(RedirectionContext context) : IWaveOutT
             return InvalidHandle;
         }
 
-        source.Queue(data, context.Clock);
+        source.Queue(data);
         return Ok;
     }
 
@@ -104,7 +111,7 @@ internal sealed class WaveOutRedirection(RedirectionContext context) : IWaveOutT
 
             if (source is not null)
             {
-                context.Mixer.Unregister(source);
+                ServiceLookup.Get<MixerCore>().Unregister(source);
                 AudioTrace.Note($"waveOutClose: frames mixed {source.Ring.Mixed}");
             }
         }
@@ -132,41 +139,5 @@ internal sealed class WaveOutRedirection(RedirectionContext context) : IWaveOutT
         {
             return _handles.GetValueOrDefault(handle);
         }
-    }
-
-    /// <summary>One redirected wave-out handle.</summary>
-    private sealed class WaveOutSource(int channels, int bits, nint completion) : IRedirectedSource, IDisposable
-    {
-        private readonly BorrowedEvent? _completion = BorrowedEvent.Create(completion);
-
-        internal RedirectedRing Ring { get; } = new(MixerCore.SampleRate * 2) { PrebufferFrames = 960 };
-
-        internal bool Paused { get; set; }
-
-        public void Dispose() => _completion?.Dispose();
-
-        public void MixInto(Span<float> left, Span<float> right, long hostNanoseconds, long cycle)
-        {
-            if (!Paused)
-            {
-                _ = Ring.MixInto(left, right);
-            }
-        }
-
-        internal void Queue(ReadOnlySpan<byte> data, TimeProvider time)
-        {
-            int frames = data.Length / (channels * (bits / 8));
-            float[] left = new float[frames];
-            float[] right = new float[frames];
-            WaveFormat.ToStereo(data, channels, floating: bits != 16, left, right);
-            _ = Ring.Write(left, right);
-            long started = time.GetTimestamp();
-            while (Ring.Pending > frames * 2L && time.GetElapsedTime(started) < TimeSpan.FromSeconds(2))
-            {
-                Task.Delay(TimeSpan.FromMilliseconds(1), time).GetAwaiter().GetResult();
-            }
-        }
-
-        internal void Signal() => _completion?.Set();
     }
 }

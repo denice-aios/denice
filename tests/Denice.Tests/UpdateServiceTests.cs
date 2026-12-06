@@ -13,6 +13,7 @@ using System.Threading;
 using System.Threading.Channels;
 using System.Threading.Tasks;
 using Denice.Abstractions.Contracts;
+using Denice.Composition;
 using Denice.TestHelpers;
 using Denice.Tests.Shared;
 using Denice.Updates;
@@ -35,6 +36,7 @@ public sealed class UpdateServiceTests : IDisposable
     private const string Running = "0.1.200-pre-release+bbbbbbb";
     private const string Rid = "osx-arm64";
     private const string Downloads = "https://github.test/download/";
+    private const string Entry = "denice-v" + Running + "-" + Rid;
 
     private static readonly DateTimeOffset Start = new(2026, 11, 16, 9, 30, 0, TimeSpan.Zero);
 
@@ -43,34 +45,22 @@ public sealed class UpdateServiceTests : IDisposable
     private readonly RecordingConsole console = new();
     private readonly List<object> releases = [];
     private readonly Channel<TimeSpan> waits = Channel.CreateUnbounded<TimeSpan>();
-    private readonly ISystemServices services;
-    private readonly string root;
-    private readonly string versionDirectory;
+    private string root = null!;
+    private string versionDirectory = null!;
     private UpdateService? service;
-
-    /// <summary>
-    /// Initializes a new instance of the <see cref="UpdateServiceTests"/> class: a loader-started install of
-    /// <see cref="Running"/> on a simulated disk, whose temporary install root is also the user's home.
-    /// </summary>
-    public UpdateServiceTests()
-    {
-        ISystemServices disk = SystemServicesBuilder.Real().SimulateFileSystem().Build();
-        root = disk.FileSystem.GetDirectoryWriter().CreateTempSubdirectory("denice-update-");
-        versionDirectory = Path.Combine(root, LoaderProtocol.VersionsDirectory, Running);
-        services = Services(LoaderVariables(), entry: $"denice-v{Running}-{Rid}");
-    }
 
     private static ReleaseTrust AcceptingCosign { get; } =
         new((_, _, _, _) => Task.FromResult<string?>(null), DeniceSigningCertificates.Sha256Fingerprints.ToArray());
 
-    private UpdateService Service => service ??= new UpdateService(services, github, AcceptingCosign);
+    private UpdateService Service => service ??= new UpdateService(github, AcceptingCosign);
 
     [Theory]
     [InlineData(UpdateRequest.AtStart)]
     [InlineData(UpdateRequest.WhileRunning)]
     public async Task WhenUpdatesAreSwitchedOff_NothingIsChecked(UpdateRequest request)
     {
-        new SettingsFile(services).Set("updates.enabled", "false");
+        using TestLayer t = Begin();
+        new SettingsFile().Set("updates.enabled", "false");
 
         UpdateOutcome outcome = await Service.CheckAndInstallAsync(request, null, CancellationToken.None);
 
@@ -82,8 +72,9 @@ public sealed class UpdateServiceTests : IDisposable
     [Fact]
     public async Task AManualCheck_OverridesTheOffSwitch()
     {
+        using TestLayer t = Begin();
         const string version = "0.1.300-pre-release+ccccccc";
-        new SettingsFile(services).Set("updates.enabled", "false");
+        new SettingsFile().Set("updates.enabled", "false");
         RecordLastCheck(Start - TimeSpan.FromMinutes(1));
         AddRelease(version, prerelease: true, zip: TestReleases.Release(version, TestReleases.Files(version)));
         ServeReleases();
@@ -96,10 +87,11 @@ public sealed class UpdateServiceTests : IDisposable
     [Fact]
     public async Task ANewerVersionTheLoaderMarkedBad_IsNotOfferedAgain()
     {
+        using TestLayer t = Begin();
         const string version = "0.1.300-pre-release+ccccccc";
         string folder = Path.Combine(root, LoaderProtocol.VersionsDirectory, version);
-        services.FileSystem.GetDirectoryWriter().CreateDirectory(folder);
-        services.FileSystem.GetFileWriter().WriteAllText(Path.Combine(folder, LoaderProtocol.BadMarker), string.Empty);
+        ServiceLookup.Get<IDirectoryWriter>().CreateDirectory(folder);
+        ServiceLookup.Get<IFileWriter>().WriteAllText(Path.Combine(folder, LoaderProtocol.BadMarker), string.Empty);
         AddRelease(version, prerelease: true, zip: TestReleases.Release(version, TestReleases.Files(version)));
         ServeReleases();
 
@@ -111,12 +103,35 @@ public sealed class UpdateServiceTests : IDisposable
     [Fact]
     public async Task WithoutALoader_ThereIsNothingToUpdate()
     {
-        var developerRun = new UpdateService(Services(new Dictionary<string, string>(StringComparer.Ordinal), entry: null), github, AcceptingCosign);
+        using TestLayer t = Begin(loader: false, entry: null);
+        var developerRun = new UpdateService(github, AcceptingCosign);
         using (developerRun)
         {
             UpdateOutcome outcome = await developerRun.CheckAndInstallAsync(UpdateRequest.AtStart, null, CancellationToken.None);
 
             outcome.Should().Be(UpdateOutcome.NotInstalledByLoader);
+        }
+
+        github.Requests.Should().BeEmpty();
+    }
+
+    // Tim: "it should fix to it's version so it's not fighting the debuger": a local build (eng/devsetup.sh run) never
+    // checks for updates, even when asked to now.
+    [Theory]
+    [InlineData(UpdateRequest.AtStart)]
+    [InlineData(UpdateRequest.WhileRunning)]
+    [InlineData(UpdateRequest.Manual)]
+    public async Task ALocalBuild_NeverChecksForUpdates(UpdateRequest request)
+    {
+        using TestLayer t = Begin(running: "0.1.300-local+ccccccc");
+        AddRelease("0.1.900-pre-release+ddddddd", prerelease: true);
+        ServeReleases();
+        var localBuild = new UpdateService(github, AcceptingCosign);
+        using (localBuild)
+        {
+            UpdateOutcome outcome = await localBuild.CheckAndInstallAsync(request, null, CancellationToken.None);
+
+            outcome.Should().Be(UpdateOutcome.LocalBuild);
         }
 
         github.Requests.Should().BeEmpty();
@@ -132,6 +147,7 @@ public sealed class UpdateServiceTests : IDisposable
     [InlineData(UpdateRequest.Manual, -1)]
     public async Task EveryCheck_RunsWhateverTheLastCheck_AndRecordsIt(UpdateRequest request, int lastCheckMinutesFromNow)
     {
+        using TestLayer t = Begin();
         RecordLastCheck(Start + TimeSpan.FromMinutes(lastCheckMinutesFromNow));
         ServeReleases();
 
@@ -145,8 +161,9 @@ public sealed class UpdateServiceTests : IDisposable
     [Fact]
     public async Task AnUnreadableLastCheck_CountsAsNoCheck()
     {
-        new LastUpdateCheck(services).Record(Start);
-        services.FileSystem.GetFileWriter().WriteAllText(new LastUpdateCheck(services).FilePath, "yesterday");
+        using TestLayer t = Begin();
+        new LastUpdateCheck().Record(Start);
+        ServiceLookup.Get<IFileWriter>().WriteAllText(new LastUpdateCheck().FilePath, "yesterday");
         ServeReleases();
 
         (await Service.CheckAndInstallAsync(UpdateRequest.AtStart, null, CancellationToken.None)).Should().Be(UpdateOutcome.NoNewerVersion);
@@ -155,19 +172,21 @@ public sealed class UpdateServiceTests : IDisposable
     [Fact]
     public void TheLastCheck_IsOneTimeInItsOwnFileBesideTheSettings()
     {
-        var lastCheck = new LastUpdateCheck(services);
+        using TestLayer t = Begin();
+        var lastCheck = new LastUpdateCheck();
         lastCheck.Record(Start);
 
-        Path.GetDirectoryName(lastCheck.FilePath).Should().Be(Path.GetDirectoryName(new SettingsFile(services).FilePath));
+        Path.GetDirectoryName(lastCheck.FilePath).Should().Be(Path.GetDirectoryName(new SettingsFile().FilePath));
         Path.GetFileName(lastCheck.FilePath).Should().Be("last-update-check.txt");
-        services.FileSystem.GetFileReader().ReadAllText(lastCheck.FilePath).Should().Be("2026-11-16T09:30:00.0000000+00:00\n");
-        new SettingsFile(services).List().Select(setting => setting.Name).Should().NotContain(name => name.Contains("last", StringComparison.Ordinal));
+        ServiceLookup.Get<IFileReader>().ReadAllText(lastCheck.FilePath).Should().Be("2026-11-16T09:30:00.0000000+00:00\n");
+        new SettingsFile().List().Select(setting => setting.Name).Should().NotContain(name => name.Contains("last", StringComparison.Ordinal));
     }
 
     [Fact]
     public async Task TheStableChannel_IgnoresPreReleases()
     {
-        new SettingsFile(services).Set("updates.channel", "stable");
+        using TestLayer t = Begin();
+        new SettingsFile().Set("updates.channel", "stable");
         AddRelease("0.1.300+ccccccc", prerelease: false);
         AddRelease("0.1.400-pre-release+ddddddd", prerelease: true);
         ServeReleases();
@@ -185,7 +204,8 @@ public sealed class UpdateServiceTests : IDisposable
     [InlineData("0.1.300+ccccccc", "0.1.300-pre-release+ddddddd", "0.1.300+ccccccc")]
     public async Task ThePreReleaseChannel_TakesTheHighestOfReleasesAndPreReleases(string release, string preRelease, string expected)
     {
-        new SettingsFile(services).Set("updates.channel", "pre-release");
+        using TestLayer t = Begin();
+        new SettingsFile().Set("updates.channel", "pre-release");
         AddRelease(release, prerelease: false);
         AddRelease(preRelease, prerelease: true);
         ServeReleases();
@@ -202,9 +222,10 @@ public sealed class UpdateServiceTests : IDisposable
     [InlineData("stable")]
     public async Task EveryChannelButInternal_NeverOffersAnInternalBuild(string? channel)
     {
+        using TestLayer t = Begin();
         if (channel is not null)
         {
-            new SettingsFile(services).Set("updates.channel", channel);
+            new SettingsFile().Set("updates.channel", channel);
         }
 
         AddRelease("0.1.300+ccccccc", prerelease: false);
@@ -224,7 +245,8 @@ public sealed class UpdateServiceTests : IDisposable
     public async Task TheInternalChannel_TakesTheHighestOfInternalPreReleaseAndStable(
         string internalBuild, string preRelease, string stable, string expected)
     {
-        new SettingsFile(services).Set("updates.channel", "internal");
+        using TestLayer t = Begin();
+        new SettingsFile().Set("updates.channel", "internal");
         AddRelease(stable, prerelease: false);
         AddRelease(preRelease, prerelease: true);
         AddRelease(internalBuild, prerelease: true);
@@ -238,6 +260,7 @@ public sealed class UpdateServiceTests : IDisposable
     [Fact]
     public async Task TheDefaultChannel_WhileNoStableReleaseExists_FollowsPreReleases()
     {
+        using TestLayer t = Begin();
         AddRelease("0.1.900+eeeeeee", prerelease: false, draft: true);
         AddRelease("0.1.300-pre-release+ccccccc", prerelease: true);
         AddRelease("0.1.400-pre-release+ddddddd", prerelease: true);
@@ -253,6 +276,7 @@ public sealed class UpdateServiceTests : IDisposable
     [InlineData("0.1.100+ccccccc", null)]
     public async Task TheDefaultChannel_OnceAStableReleaseExists_FollowsStableOnly(string stable, string? expected)
     {
+        using TestLayer t = Begin();
         AddRelease(stable, prerelease: false);
         AddRelease("0.1.400-pre-release+ddddddd", prerelease: true);
         ServeReleases();
@@ -266,6 +290,7 @@ public sealed class UpdateServiceTests : IDisposable
     [Fact]
     public async Task TheDefaultChannel_CountsAStableReleaseForAnyPlatform()
     {
+        using TestLayer t = Begin();
         AddRelease("0.1.300+ccccccc", prerelease: false, rids: ["linux-x64"]);
         AddRelease("0.1.400-pre-release+ddddddd", prerelease: true);
         ServeReleases();
@@ -277,6 +302,7 @@ public sealed class UpdateServiceTests : IDisposable
     [Fact]
     public async Task OfTwoBuildsOfOneVersion_TheBuildHashBreaksTheTie()
     {
+        using TestLayer t = Begin();
         AddRelease("0.1.300-pre-release+aaaaaaa", prerelease: true);
         AddRelease("0.1.300-pre-release+fffffff", prerelease: true);
         AddRelease("0.1.300-pre-release+ccccccc", prerelease: true);
@@ -289,6 +315,7 @@ public sealed class UpdateServiceTests : IDisposable
     [Fact]
     public async Task Drafts_AreSkipped()
     {
+        using TestLayer t = Begin();
         AddRelease("0.1.900-pre-release+eeeeeee", prerelease: true, draft: true);
         AddRelease("0.1.300-pre-release+ccccccc", prerelease: true);
         ServeReleases();
@@ -304,6 +331,7 @@ public sealed class UpdateServiceTests : IDisposable
     [InlineData("0.1.100+fffffff")]
     public async Task WithNothingNewer_NothingIsDownloadedAndTheCheckIsRecorded(string highest)
     {
+        using TestLayer t = Begin();
         AddRelease(highest, prerelease: true);
         ServeReleases();
 
@@ -318,6 +346,7 @@ public sealed class UpdateServiceTests : IDisposable
     [Fact]
     public async Task OnlyThisPlatformsReleaseFile_IsConsidered()
     {
+        using TestLayer t = Begin();
         AddRelease("0.1.500-pre-release+eeeeeee", prerelease: true, rids: ["linux-x64", "win-x64"]);
         AddRelease("0.1.300-pre-release+ccccccc", prerelease: true, rids: ["linux-x64", Rid, "win-x64"]);
         ServeReleases();
@@ -331,7 +360,8 @@ public sealed class UpdateServiceTests : IDisposable
     [Fact]
     public async Task OnWindows_TheEntrysExeSuffixIsNotPartOfThePlatform()
     {
-        using var windows = new UpdateService(Services(LoaderVariables(), entry: $"denice-v{Running}-win-x64.exe"), github, AcceptingCosign);
+        using TestLayer t = Begin(entry: $"denice-v{Running}-win-x64.exe");
+        using var windows = new UpdateService(github, AcceptingCosign);
         AddRelease("0.1.300-pre-release+ccccccc", prerelease: true, rids: [Rid, "win-x64"]);
         ServeReleases();
 
@@ -343,9 +373,9 @@ public sealed class UpdateServiceTests : IDisposable
     [Fact]
     public async Task AFileSharingTheEntrysPrefix_DoesNotNameThePlatform()
     {
-        ISystemServices windowsServices = Services(LoaderVariables(), entry: $"denice-v{Running}-win-x64.exe");
-        windowsServices.FileSystem.GetFileWriter().WriteAllText(Path.Combine(versionDirectory, $"denice-v{Running}-win-x64.pdb"), "debug");
-        using var windows = new UpdateService(windowsServices, github, AcceptingCosign);
+        using TestLayer t = Begin(entry: $"denice-v{Running}-win-x64.exe");
+        ServiceLookup.Get<IFileWriter>().WriteAllText(Path.Combine(versionDirectory, $"denice-v{Running}-win-x64.pdb"), "debug");
+        using var windows = new UpdateService(github, AcceptingCosign);
         AddRelease("0.1.300-pre-release+ccccccc", prerelease: true, rids: [Rid, "win-x64"]);
         ServeReleases();
 
@@ -357,7 +387,8 @@ public sealed class UpdateServiceTests : IDisposable
     [Fact]
     public async Task AVersionFolderWithOnlyADebugFileSharingTheEntrysPrefix_Fails()
     {
-        using var broken = new UpdateService(Services(LoaderVariables(), entry: $"denice-v{Running}-win-x64.pdb"), github, AcceptingCosign);
+        using TestLayer t = Begin(entry: $"denice-v{Running}-win-x64.pdb");
+        using var broken = new UpdateService(github, AcceptingCosign);
         ServeReleases();
 
         UpdateOutcome outcome = await broken.CheckAndInstallAsync(UpdateRequest.AtStart, null, CancellationToken.None);
@@ -370,7 +401,8 @@ public sealed class UpdateServiceTests : IDisposable
     [Fact]
     public async Task AVersionFolderWithoutItsEntry_Fails()
     {
-        using var broken = new UpdateService(Services(LoaderVariables(), entry: "something-else"), github, AcceptingCosign);
+        using TestLayer t = Begin(entry: "something-else");
+        using var broken = new UpdateService(github, AcceptingCosign);
         ServeReleases();
 
         UpdateOutcome outcome = await broken.CheckAndInstallAsync(UpdateRequest.AtStart, null, CancellationToken.None);
@@ -383,6 +415,7 @@ public sealed class UpdateServiceTests : IDisposable
     [Fact]
     public async Task AReleaseWithoutItsZipSha256_FailsAndRecordsNothing()
     {
+        using TestLayer t = Begin();
         AddRelease("0.1.300-pre-release+ccccccc", prerelease: true, withChecksum: false);
         ServeReleases();
 
@@ -396,6 +429,7 @@ public sealed class UpdateServiceTests : IDisposable
     [Fact]
     public async Task AZipThatDoesNotMatchItsSha256_FailsInstallsNothingAndRecordsNothing()
     {
+        using TestLayer t = Begin();
         const string version = "0.1.300-pre-release+ccccccc";
         AddRelease(version, prerelease: true);
         ServeReleases();
@@ -411,8 +445,9 @@ public sealed class UpdateServiceTests : IDisposable
     [Fact]
     public async Task AReleaseTheInstallerRefuses_FailsAndRecordsNothing()
     {
+        using TestLayer t = Begin();
         const string version = "0.1.300-pre-release+ccccccc";
-        using var refusing = new UpdateService(services, github, new ReleaseTrust(
+        using var refusing = new UpdateService(github, new ReleaseTrust(
             (signed, _, _, _) => Task.FromResult<string?>(IsReleaseList(signed) ? null : "not Denice's release workflow"), []));
         AddRelease(version, prerelease: true);
         ServeReleases();
@@ -427,8 +462,9 @@ public sealed class UpdateServiceTests : IDisposable
     [Fact]
     public async Task AReleaseListNotSignedByDenice_IsNotUsed_AndNothingIsInstalledOrRecorded()
     {
+        using TestLayer t = Begin();
         const string version = "0.1.300-pre-release+ccccccc";
-        using var refusing = new UpdateService(services, github, new ReleaseTrust(
+        using var refusing = new UpdateService(github, new ReleaseTrust(
             (signed, _, _, _) => Task.FromResult<string?>(IsReleaseList(signed) ? "not Denice's release workflow" : null),
             DeniceSigningCertificates.Sha256Fingerprints.ToArray()));
         AddRelease(version, prerelease: true);
@@ -444,6 +480,7 @@ public sealed class UpdateServiceTests : IDisposable
     [Fact]
     public async Task AReleaseListWithoutItsSignature_IsNotUsed()
     {
+        using TestLayer t = Begin();
         const string version = "0.1.300-pre-release+ccccccc";
         AddRelease(version, prerelease: true);
         github.Answer(UpdateService.ReleasesUrl.AbsoluteUri, JsonSerializer.Serialize(releases));
@@ -457,6 +494,7 @@ public sealed class UpdateServiceTests : IDisposable
     [Fact]
     public void TheReleaseList_IsAReleaseDownload_NotGitHubsApi()
     {
+        using TestLayer t = Begin();
         UpdateService.ReleasesUrl.Host.Should().Be("github.com");
         UpdateService.ReleasesSignatureUrl.AbsoluteUri.Should().Be(UpdateService.ReleasesUrl.AbsoluteUri + ".cosign.bundle");
     }
@@ -464,6 +502,7 @@ public sealed class UpdateServiceTests : IDisposable
     [Fact]
     public async Task TheReleaseListHolder_IsNeverOfferedAsAVersion()
     {
+        using TestLayer t = Begin();
         releases.Add(new Dictionary<string, object>(StringComparer.Ordinal)
         {
             ["tag_name"] = "release-list",
@@ -484,6 +523,7 @@ public sealed class UpdateServiceTests : IDisposable
     [Fact]
     public async Task ASuccessfulDownload_IsInstalledAndTheCheckRecorded()
     {
+        using TestLayer t = Begin();
         const string version = "0.1.300-pre-release+ccccccc";
         AddRelease(version, prerelease: true);
         ServeReleases();
@@ -493,7 +533,7 @@ public sealed class UpdateServiceTests : IDisposable
         outcome.Should().Be(UpdateOutcome.Installed(version));
         outcome.Version.Should().Be(version);
         Installed(version).Should().BeTrue();
-        services.FileSystem.GetFileReader()
+        ServiceLookup.Get<IFileReader>()
             .ReadAllText(Path.Combine(root, LoaderProtocol.VersionsDirectory, version, "Denice.Runtime.dll")).Should().Be("runtime");
         LastCheck().Should().Be(Start);
     }
@@ -501,6 +541,7 @@ public sealed class UpdateServiceTests : IDisposable
     [Fact]
     public async Task EveryRequest_NamesDeniceAndItsVersion_AndTheSignedListComesFirst()
     {
+        using TestLayer t = Begin();
         AddRelease("0.1.300-pre-release+ccccccc", prerelease: true);
         ServeReleases();
 
@@ -517,8 +558,9 @@ public sealed class UpdateServiceTests : IDisposable
     [Fact]
     public async Task AVersionAlreadyInstalled_IsReadyWithoutDownloadingItAgain()
     {
+        using TestLayer t = Begin();
         const string version = "0.1.300-pre-release+ccccccc";
-        services.FileSystem.GetDirectoryWriter().CreateDirectory(Path.Combine(root, LoaderProtocol.VersionsDirectory, version));
+        ServiceLookup.Get<IDirectoryWriter>().CreateDirectory(Path.Combine(root, LoaderProtocol.VersionsDirectory, version));
         AddRelease(version, prerelease: true);
         ServeReleases();
 
@@ -530,6 +572,7 @@ public sealed class UpdateServiceTests : IDisposable
     [Fact]
     public async Task ANetworkError_FailsAndRecordsNothing()
     {
+        using TestLayer t = Begin();
         github.Answer(UpdateService.ReleasesUrl.AbsoluteUri, () => throw new HttpRequestException("No such host is known."));
 
         UpdateOutcome outcome = await Service.CheckAndInstallAsync(UpdateRequest.AtStart, null, CancellationToken.None);
@@ -541,6 +584,7 @@ public sealed class UpdateServiceTests : IDisposable
     [Fact]
     public async Task ATimedOutRequest_Fails()
     {
+        using TestLayer t = Begin();
         github.Answer(UpdateService.ReleasesUrl.AbsoluteUri, () => throw new TaskCanceledException("timed out"));
 
         UpdateOutcome outcome = await Service.CheckAndInstallAsync(UpdateRequest.AtStart, null, CancellationToken.None);
@@ -555,6 +599,7 @@ public sealed class UpdateServiceTests : IDisposable
     [InlineData(HttpStatusCode.InternalServerError)]
     public async Task AnHttpErrorFromTheList_Fails(HttpStatusCode status)
     {
+        using TestLayer t = Begin();
         github.Answer(UpdateService.ReleasesUrl.AbsoluteUri, () => new HttpResponseMessage(status));
 
         UpdateOutcome outcome = await Service.CheckAndInstallAsync(UpdateRequest.AtStart, null, CancellationToken.None);
@@ -567,6 +612,7 @@ public sealed class UpdateServiceTests : IDisposable
     [Fact]
     public async Task AnHttpErrorFromTheDownload_FailsAndRecordsNothing()
     {
+        using TestLayer t = Begin();
         const string version = "0.1.300-pre-release+ccccccc";
         AddRelease(version, prerelease: true);
         ServeReleases();
@@ -583,6 +629,7 @@ public sealed class UpdateServiceTests : IDisposable
     [InlineData("{\"message\": \"Not Found\"}")]
     public async Task AListThatIsNotAListOfReleases_Fails(string body)
     {
+        using TestLayer t = Begin();
         github.Answer(UpdateService.ReleasesUrl.AbsoluteUri, body);
 
         (await Service.CheckAndInstallAsync(UpdateRequest.AtStart, null, CancellationToken.None)).Result.Should().Be(UpdateResult.Failed);
@@ -592,19 +639,21 @@ public sealed class UpdateServiceTests : IDisposable
     [Fact]
     public async Task ABrokenSettingsFile_IsRestoredToTheLastKnownGood_AndTheCheckGoesOn()
     {
-        var settingsFile = new SettingsFile(services);
-        services.FileSystem.GetDirectoryWriter().CreateDirectory(Path.GetDirectoryName(settingsFile.FilePath)!);
-        services.FileSystem.GetFileWriter().WriteAllText(settingsFile.FilePath, "updates.enabled: maybe\n");
+        using TestLayer t = Begin();
+        var settingsFile = new SettingsFile();
+        ServiceLookup.Get<IDirectoryWriter>().CreateDirectory(Path.GetDirectoryName(settingsFile.FilePath)!);
+        ServiceLookup.Get<IFileWriter>().WriteAllText(settingsFile.FilePath, "updates.enabled: maybe\n");
         ServeReleases();
 
         (await Service.CheckAndInstallAsync(UpdateRequest.AtStart, null, CancellationToken.None)).Result.Should().Be(UpdateResult.NoNewerVersion);
-        services.FileSystem.GetFileReader().ReadAllText(settingsFile.BrokenFilePath).Should().Be("updates.enabled: maybe\n");
+        ServiceLookup.Get<IFileReader>().ReadAllText(settingsFile.BrokenFilePath).Should().Be("updates.enabled: maybe\n");
         settingsFile.ReadUpdateSettings().Should().Be(UpdateSettings.Defaults);
     }
 
     [Fact]
     public async Task Cancellation_PropagatesAndRecordsNothing()
     {
+        using TestLayer t = Begin();
         const string version = "0.1.300-pre-release+ccccccc";
         AddRelease(version, prerelease: true);
         ServeReleases();
@@ -626,6 +675,7 @@ public sealed class UpdateServiceTests : IDisposable
     [Fact]
     public async Task Progress_ReportsTheBytesSoFarUpToTheWholeFile()
     {
+        using TestLayer t = Begin();
         const string version = "0.1.300-pre-release+ccccccc";
         Dictionary<string, string> files = TestReleases.Files(version);
         files["large.bin"] = Incompressible(400_000);
@@ -646,6 +696,7 @@ public sealed class UpdateServiceTests : IDisposable
     [Fact]
     public async Task TheLoop_ChecksAtEachInterval_NotBefore()
     {
+        using TestLayer t = Begin();
         ServeReleases();
         using var stop = new CancellationTokenSource();
         Task<NewerVersionReady?> run = Loop().RunUntilNewerVersionAsync(stop.Token);
@@ -668,7 +719,8 @@ public sealed class UpdateServiceTests : IDisposable
     [Fact]
     public async Task TheLoop_WhileUpdatesAreOff_ChecksNothing_AndChecksOnceTheyAreOnAgain()
     {
-        new SettingsFile(services).Set("updates.enabled", "false");
+        using TestLayer t = Begin();
+        new SettingsFile().Set("updates.enabled", "false");
         ServeReleases();
         using var stop = new CancellationTokenSource();
         Task<NewerVersionReady?> run = Loop().RunUntilNewerVersionAsync(stop.Token);
@@ -681,7 +733,7 @@ public sealed class UpdateServiceTests : IDisposable
 
         (await NextWaitAsync(run)).Should().Be(TimeSpan.FromHours(6));
         github.Requests.Should().BeEmpty();
-        new SettingsFile(services).Set("updates.enabled", "true");
+        new SettingsFile().Set("updates.enabled", "true");
         clock.Advance(TimeSpan.FromHours(6));
         (await NextWaitAsync(run)).Should().Be(TimeSpan.FromHours(6));
         ListReads().Should().ContainSingle();
@@ -693,12 +745,13 @@ public sealed class UpdateServiceTests : IDisposable
     [Fact]
     public async Task TheLoop_TakesAChangedIntervalAtTheNextWait()
     {
+        using TestLayer t = Begin();
         ServeReleases();
         using var stop = new CancellationTokenSource();
         Task<NewerVersionReady?> run = Loop().RunUntilNewerVersionAsync(stop.Token);
         (await NextWaitAsync(run)).Should().Be(TimeSpan.FromHours(6));
 
-        new SettingsFile(services).Set("updates.checkIntervalHours", "1");
+        new SettingsFile().Set("updates.checkIntervalHours", "1");
         clock.Advance(TimeSpan.FromHours(1));
         github.Requests.Should().BeEmpty("the wait under way keeps the interval it started with");
         clock.Advance(TimeSpan.FromHours(5));
@@ -715,6 +768,7 @@ public sealed class UpdateServiceTests : IDisposable
     [Fact]
     public async Task TheLoop_EndsWhenANewerVersionIsInstalled_WithTheRestartExitCode()
     {
+        using TestLayer t = Begin();
         const string version = "0.1.300-pre-release+ccccccc";
         ServeReleases();
         Task<NewerVersionReady?> run = Loop().RunUntilNewerVersionAsync(CancellationToken.None);
@@ -737,6 +791,7 @@ public sealed class UpdateServiceTests : IDisposable
     [Fact]
     public async Task TheLoop_KeepsGoingAfterAFailedCheck()
     {
+        using TestLayer t = Begin();
         const string version = "0.1.300-pre-release+ccccccc";
         github.Answer(UpdateService.ReleasesUrl.AbsoluteUri, () => throw new HttpRequestException("No such host is known."));
         Task<NewerVersionReady?> run = Loop().RunUntilNewerVersionAsync(CancellationToken.None);
@@ -756,9 +811,10 @@ public sealed class UpdateServiceTests : IDisposable
     [Fact]
     public async Task TheLoop_WithABrokenSettingsFile_RestoresItAndKeepsGoing()
     {
-        string settings = new SettingsFile(services).FilePath;
-        services.FileSystem.GetDirectoryWriter().CreateDirectory(Path.GetDirectoryName(settings)!);
-        services.FileSystem.GetFileWriter().WriteAllText(settings, "updates.checkIntervalHours: soon\n");
+        using TestLayer t = Begin();
+        string settings = new SettingsFile().FilePath;
+        ServiceLookup.Get<IDirectoryWriter>().CreateDirectory(Path.GetDirectoryName(settings)!);
+        ServiceLookup.Get<IFileWriter>().WriteAllText(settings, "updates.checkIntervalHours: soon\n");
         ServeReleases();
         using var stop = new CancellationTokenSource();
         Task<NewerVersionReady?> run = Loop().RunUntilNewerVersionAsync(stop.Token);
@@ -767,7 +823,7 @@ public sealed class UpdateServiceTests : IDisposable
         clock.Advance(TimeSpan.FromHours(6));
         (await NextWaitAsync(run)).Should().Be(TimeSpan.FromHours(6));
         github.Requests.Should().NotBeEmpty("the broken file is restored to version 0, every default, and the checks go on");
-        services.FileSystem.GetFileReader().Exists(settings + ".broken").Should().BeTrue();
+        ServiceLookup.Get<IFileReader>().Exists(settings + ".broken").Should().BeTrue();
 
         await stop.CancelAsync();
         (await run).Should().BeNull();
@@ -776,8 +832,9 @@ public sealed class UpdateServiceTests : IDisposable
     [Fact]
     public async Task TheLoop_CancelledWhileWaiting_EndsWithoutAVersion()
     {
+        using TestLayer t = Begin();
         using var stop = new CancellationTokenSource();
-        Task<NewerVersionReady?> run = new UpdateLoop(services, Service).RunUntilNewerVersionAsync(stop.Token);
+        Task<NewerVersionReady?> run = new UpdateLoop(Service).RunUntilNewerVersionAsync(stop.Token);
 
         await stop.CancelAsync();
 
@@ -788,6 +845,7 @@ public sealed class UpdateServiceTests : IDisposable
     [Fact]
     public async Task TheLoop_CancelledDuringACheck_EndsWithoutAVersionAndInstallsNothing()
     {
+        using TestLayer t = Begin();
         const string version = "0.1.300-pre-release+ccccccc";
         AddRelease(version, prerelease: true);
         ServeReleases();
@@ -812,6 +870,7 @@ public sealed class UpdateServiceTests : IDisposable
     [Fact]
     public async Task TheLoop_ReportsAFailedCheckOnStandardError()
     {
+        using TestLayer t = Begin();
         github.Answer(UpdateService.ReleasesUrl.AbsoluteUri, () => throw new HttpRequestException("No such host is known."));
         using var stop = new CancellationTokenSource();
         Task<NewerVersionReady?> run = Loop().RunUntilNewerVersionAsync(stop.Token);
@@ -830,6 +889,7 @@ public sealed class UpdateServiceTests : IDisposable
     [Fact]
     public async Task TheHost_AnIntervalCheckThatFindsNothing_KeepsTheCommandRunning()
     {
+        using TestLayer t = Begin();
         ServeReleases();
         var command = new LongRunningTestCommand();
         Task<int> session = Host().RunAsync(command.RunAsync, CancellationToken.None);
@@ -847,6 +907,7 @@ public sealed class UpdateServiceTests : IDisposable
     [Fact]
     public async Task TheHost_WhenANewerVersionIsReady_StopsTheCommandAndEndsWithTheRestartExitCode()
     {
+        using TestLayer t = Begin();
         const string version = "0.1.300-pre-release+ccccccc";
         AddRelease(version, prerelease: true);
         ServeReleases();
@@ -865,6 +926,7 @@ public sealed class UpdateServiceTests : IDisposable
     [Fact]
     public async Task TheHost_WhenTheCommandEndsFirst_ItsExitCodeWinsAndTheChecksStop()
     {
+        using TestLayer t = Begin();
         const string version = "0.1.300-pre-release+ccccccc";
         AddRelease(version, prerelease: true);
         ServeReleases();
@@ -884,8 +946,9 @@ public sealed class UpdateServiceTests : IDisposable
     [Fact]
     public async Task TheHost_WithUpdatesSwitchedOff_ChecksNothingAndTheCommandRunsToCompletion()
     {
+        using TestLayer t = Begin();
         const string version = "0.1.300-pre-release+ccccccc";
-        new SettingsFile(services).Set("updates.enabled", "false");
+        new SettingsFile().Set("updates.enabled", "false");
         AddRelease(version, prerelease: true);
         ServeReleases();
         var command = new LongRunningTestCommand();
@@ -908,6 +971,7 @@ public sealed class UpdateServiceTests : IDisposable
     [Fact]
     public async Task TheHost_AfterAFailedCheck_ReportsItAndKeepsTheCommandRunning()
     {
+        using TestLayer t = Begin();
         const string version = "0.1.300-pre-release+ccccccc";
         github.Answer(UpdateService.ReleasesUrl.AbsoluteUri, () => throw new HttpRequestException("No such host is known."));
         var command = new LongRunningTestCommand();
@@ -929,6 +993,7 @@ public sealed class UpdateServiceTests : IDisposable
     [Fact]
     public async Task TheHost_WhenTheStartCheckInstallsANewerVersion_StopsTheCommandAndEndsWithTheRestartExitCodeAtOnce()
     {
+        using TestLayer t = Begin();
         const string version = "0.1.300-pre-release+ccccccc";
         AddRelease(version, prerelease: true);
         ServeReleases();
@@ -945,8 +1010,9 @@ public sealed class UpdateServiceTests : IDisposable
     [Fact]
     public async Task TheHost_WhenTheStartCheckFindsANewerVersionAlreadyInstalled_EndsWithTheRestartExitCodeAtOnce()
     {
+        using TestLayer t = Begin();
         const string version = "0.1.300-pre-release+ccccccc";
-        services.FileSystem.GetDirectoryWriter().CreateDirectory(Path.Combine(root, LoaderProtocol.VersionsDirectory, version));
+        ServiceLookup.Get<IDirectoryWriter>().CreateDirectory(Path.Combine(root, LoaderProtocol.VersionsDirectory, version));
         AddRelease(version, prerelease: true);
         ServeReleases();
         var command = new LongRunningTestCommand();
@@ -962,6 +1028,7 @@ public sealed class UpdateServiceTests : IDisposable
     [Fact]
     public async Task TheHost_WhenTheStartCheckFindsNothing_TheIntervalChecksGoOn()
     {
+        using TestLayer t = Begin();
         const string version = "0.1.300-pre-release+ccccccc";
         ServeReleases();
         var command = new LongRunningTestCommand();
@@ -981,6 +1048,7 @@ public sealed class UpdateServiceTests : IDisposable
     [Fact]
     public async Task TheHost_WhenTheStartCheckFails_ReportsItAndTheIntervalChecksGoOn()
     {
+        using TestLayer t = Begin();
         github.Answer(UpdateService.ReleasesUrl.AbsoluteUri, () => throw new HttpRequestException("No such host is known."));
         var command = new LongRunningTestCommand();
         Task<int> session = HostAfterStartCheck(StartCheck()).RunAsync(command.RunAsync, CancellationToken.None);
@@ -996,6 +1064,7 @@ public sealed class UpdateServiceTests : IDisposable
     [Fact]
     public async Task TheLoop_CancelledWhileTheStartCheckRuns_EndsWithoutWaitingForIt()
     {
+        using TestLayer t = Begin();
         var startCheck = new TaskCompletionSource<UpdateOutcome>();
         using var stop = new CancellationTokenSource();
         Task<NewerVersionReady?> run = Loop().RunUntilNewerVersionAsync(startCheck.Task, stop.Token);
@@ -1009,6 +1078,7 @@ public sealed class UpdateServiceTests : IDisposable
     [Fact]
     public async Task TheHost_WhenTheSessionIsEnded_StopsTheCommandAndTheChecks()
     {
+        using TestLayer t = Begin();
         ServeReleases();
         var command = new LongRunningTestCommand();
         using var stop = new CancellationTokenSource();
@@ -1027,6 +1097,7 @@ public sealed class UpdateServiceTests : IDisposable
     [Fact]
     public async Task TheHost_WhenTheCommandFailsAtOnce_StopsTheChecksAndRethrows()
     {
+        using TestLayer t = Begin();
         Task<int> session = Host().RunAsync(_ => throw new InvalidOperationException("broken command"), CancellationToken.None);
 
         Func<Task> ended = () => session;
@@ -1038,9 +1109,10 @@ public sealed class UpdateServiceTests : IDisposable
     [Fact]
     public async Task TheHost_RejectsMissingArguments()
     {
+        using TestLayer t = Begin();
         Action noLoop = () => _ = new LongRunningHost((UpdateLoop)null!);
         Action noWatch = () => _ = new LongRunningHost((Func<CancellationToken, Task<NewerVersionReady?>>)null!);
-        Func<Task> noCommand = () => new LongRunningHost(new UpdateLoop(services, Service)).RunAsync(null!, CancellationToken.None);
+        Func<Task> noCommand = () => new LongRunningHost(new UpdateLoop(Service)).RunAsync(null!, CancellationToken.None);
 
         noLoop.Should().Throw<ArgumentNullException>();
         noWatch.Should().Throw<ArgumentNullException>();
@@ -1050,17 +1122,17 @@ public sealed class UpdateServiceTests : IDisposable
     [Fact]
     public void TheLoop_RejectsMissingArguments()
     {
-        Action noServices = () => _ = new UpdateLoop(null!, Service);
-        Action noUpdates = () => _ = new UpdateLoop(services, null!);
+        using TestLayer t = Begin();
+        Action noUpdates = () => _ = new UpdateLoop(null!);
 
-        noServices.Should().Throw<ArgumentNullException>();
         noUpdates.Should().Throw<ArgumentNullException>();
     }
 
     [Fact]
     public void TheNetworkService_BuildsAndDisposesWithoutTouchingTheNetwork()
     {
-        Action build = () => new UpdateService(services).Dispose();
+        using TestLayer t = Begin();
+        Action build = () => new UpdateService().Dispose();
 
         build.Should().NotThrow();
     }
@@ -1068,10 +1140,9 @@ public sealed class UpdateServiceTests : IDisposable
     [Fact]
     public void Constructor_RejectsMissingArguments()
     {
-        Action noServices = () => _ = new UpdateService(null!);
-        Action noTrust = () => _ = new UpdateService(services, null, null!);
+        using TestLayer t = Begin();
+        Action noTrust = () => _ = new UpdateService(null, null!);
 
-        noServices.Should().Throw<ArgumentNullException>();
         noTrust.Should().Throw<ArgumentNullException>();
     }
 
@@ -1106,24 +1177,33 @@ public sealed class UpdateServiceTests : IDisposable
         return text.ToString();
     }
 
-    private ISystemServices Services(Dictionary<string, string> variables, string? entry)
+    private static void RecordLastCheck(DateTimeOffset when) => new LastUpdateCheck().Record(when);
+
+    private static DateTimeOffset? LastCheck() => new LastUpdateCheck().Read();
+
+    // The test's layer: an install of the running version on a simulated disk, whose temporary install root is also the
+    // user's home, started by the loader (or not) with the given entry in its version folder, with the fake clock and the
+    // recorded console.
+    private TestLayer Begin(bool loader = true, string? entry = Entry, string running = Running)
     {
+        TestLayer t = TestLookup.Begin(Unfaked.Production);
+        t.SimulateFileSystem();
+        root = ServiceLookup.Get<IDirectoryWriter>().CreateTempSubdirectory("denice-update-");
+        versionDirectory = Path.Combine(root, LoaderProtocol.VersionsDirectory, Running);
+        Dictionary<string, string> variables = loader ? LoaderVariables() : new(StringComparer.Ordinal);
         variables["LOCALAPPDATA"] = root;
-        ISystemServices built = SystemServicesBuilder.Real()
-            .SimulateFileSystem()
-            .With(FakeEnvironment.Create(home: root, variables: variables))
-            .With(FixedBuildInfo.Create(Running))
-            .With(clock)
-            .With(console.Console)
-            .Build();
-        built.FileSystem.GetDirectoryWriter().CreateDirectory(root);
-        built.FileSystem.GetDirectoryWriter().CreateDirectory(versionDirectory);
+        t.Use(FakeEnvironment.Create(home: root, variables: variables))
+            .Use(FixedBuildInfo.Create(running))
+            .Use<TimeProvider>(clock)
+            .Use(console.Console);
+        ServiceLookup.Get<IDirectoryWriter>().CreateDirectory(root);
+        ServiceLookup.Get<IDirectoryWriter>().CreateDirectory(versionDirectory);
         if (entry is not null)
         {
-            built.FileSystem.GetFileWriter().WriteAllText(Path.Combine(versionDirectory, entry), "entry");
+            ServiceLookup.Get<IFileWriter>().WriteAllText(Path.Combine(versionDirectory, entry), "entry");
         }
 
-        return built;
+        return t;
     }
 
     private Dictionary<string, string> LoaderVariables() => new(StringComparer.Ordinal)
@@ -1165,7 +1245,7 @@ public sealed class UpdateServiceTests : IDisposable
     }
 
     // An update loop over the fake GitHub that reports each wait once it is on the fake clock.
-    private UpdateLoop Loop() => new(services, Service, interval => waits.Writer.TryWrite(interval));
+    private UpdateLoop Loop() => new(Service, interval => waits.Writer.TryWrite(interval));
 
     // The long-running host over the update loop that reports each wait (see Loop).
     private LongRunningHost Host() => new(Loop());
@@ -1199,17 +1279,13 @@ public sealed class UpdateServiceTests : IDisposable
     private IEnumerable<HttpRequestMessage> ListReads() =>
         github.Requests.Where(request => request.RequestUri! == UpdateService.ReleasesUrl);
 
-    private void RecordLastCheck(DateTimeOffset when) => new LastUpdateCheck(services).Record(when);
-
-    private DateTimeOffset? LastCheck() => new LastUpdateCheck(services).Read();
-
     private bool Installed(string version) =>
-        services.FileSystem.GetDirectoryReader().DirectoryExists(Path.Combine(root, LoaderProtocol.VersionsDirectory, version));
+        ServiceLookup.Get<IDirectoryEnumerator>().DirectoryExists(Path.Combine(root, LoaderProtocol.VersionsDirectory, version));
 
     private void NothingInstalledOrRecorded(string version)
     {
         Installed(version).Should().BeFalse();
-        services.FileSystem.GetDirectoryReader()
+        ServiceLookup.Get<IDirectoryEnumerator>()
             .DirectoryExists(Path.Combine(root, LoaderProtocol.VersionsDirectory, version + LoaderProtocol.PartialSuffix))
             .Should().BeFalse();
         LastCheck().Should().BeNull();

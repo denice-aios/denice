@@ -5,8 +5,8 @@
        IDesktopWindow (Frames), the browser audio mixer (Audio), the one recording pipeline with its audio track and timeline
        (Recording), and the one CEF browser over each OS's IChromiumHost with the browser contracts and the application
        page follower (Browser), authored once and referenced by
-       each per-OS library instead of compile-linked into it. Each per-OS PlatformServices is the one door into the run
-       (DN0043). It is an ordinary assembly, NOT one of the Denice.CrossPlatform.*
+       each per-OS library instead of compile-linked into it. Each per-OS PlatformServices.Register registers its services
+       (Registration.Register) beside the OS's desktop host. It is an ordinary assembly, NOT one of the Denice.CrossPlatform.*
        libraries: it holds no native code (DN0008, DN0101), no unsafe code (DN0105), no OS branching (DN0009) and no Skia
        GPU types (DN0104), only the SkiaSharp CPU types. -->
   <PropertyGroup>
@@ -24,6 +24,16 @@
   <ItemGroup>
     <ProjectReference Include="../Denice.Abstractions/Denice.Abstractions.csproj" />
     <ProjectReference Include="../Denice.CrossPlatform/Denice.CrossPlatform.csproj" />
+  </ItemGroup>
+
+  <!-- The boot show's data, one file each (BootAssets): the AAIE mark's points and the Inviting sound with its
+       reduced-motion form, rendered from the approved design page by eng/boot-show/render-boot-data.mjs, the orb's stored
+       motion (orb-motion.bin), baked from the approved orb's math by Frames/OrbMotionBake, and the layout
+       numbers, whose one file is the screen's (Denice.Engine/Screen/layout-data.json), so the orb is drawn from the first
+       frame where the page will report it. -->
+  <ItemGroup>
+    <EmbeddedResource Include="Boot/*.json;Boot/*.wav;Boot/*.bin" LogicalName="Denice.Desktop.Boot.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="../Denice.Engine/Screen/layout-data.json" Link="Boot/layout-data.json" LogicalName="Denice.Desktop.Boot.layout-data.json" />
   </ItemGroup>
 
   <!-- Every type is internal: the three per-OS libraries (the consumers) and the platform tests see them, nothing else.

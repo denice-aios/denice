@@ -43,4 +43,12 @@ if ($dxdiag) {
     }
     if ($process.ExitCode -ne 0) { throw "dxdiag exited $($process.ExitCode)." }
 }
+# The sound device the diagnostics video's audio plays on: what eng/windows/virtual-audio.ps1 found and did when the VM
+# started, and the audio services and render endpoints now.
+$audioLog = Join-Path $env:ProgramData 'Denice\virtual-audio.log'
+if (Test-Path $audioLog) { Copy-Item $audioLog (Join-Path $OutputDirectory 'virtual-audio.log') }
+@(
+    Get-Service -Name AudioEndpointBuilder, Audiosrv -ErrorAction SilentlyContinue | Format-Table -AutoSize Name, Status, StartType | Out-String -Width 200
+    Get-PnpDevice -Class AudioEndpoint -PresentOnly -ErrorAction SilentlyContinue | Format-Table -AutoSize Status, FriendlyName, InstanceId | Out-String -Width 300
+) | Set-Content -Encoding UTF8 (Join-Path $OutputDirectory 'audio-endpoints.txt')
 Write-Host 'Windows inventory saved. Native graphics, shared-texture import, and hardware encoding are NOT TESTED by this inspection.'

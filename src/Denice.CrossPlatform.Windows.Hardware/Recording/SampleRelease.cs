@@ -1,14 +1,19 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using Denice.Composition;
 using SharpGen.Runtime;
 using Vortice.MediaFoundation;
 
 namespace Denice.CrossPlatform.Windows.Hardware.Recording;
 
-/// <summary>Owns the allocator callback and releases capacity after each native sample lifetime.</summary>
-/// <param name="slots">The capacity semaphore transferred to this callback for disposal.</param>
-/// <param name="clock">The injected cleanup scheduling clock.</param>
-internal sealed class SampleRelease(SemaphoreSlim slots, TimeProvider clock) : CallbackBase, IMFAsyncCallback
+/// <summary>
+/// One NV12 slot's tracked-sample allocator callback (<c>IMFTrackedSample::SetAllocator</c>): Media Foundation invokes it
+/// when the sink writer releases a sample written on the slot, and it counts that sample off the slot, so the recorder
+/// knows the slot's texture is free again.
+/// </summary>
+/// <param name="slots">The writer's slots.</param>
+/// <param name="slot">The slot this callback counts off.</param>
+internal sealed class SampleRelease(VideoSampleSlots slots, int slot) : CallbackBase, IMFAsyncCallback
 {
     /// <inheritdoc />
     public Result GetParameters(out AsyncCallbackFlags pdwFlags, out int pdwQueue)
@@ -20,45 +25,29 @@ internal sealed class SampleRelease(SemaphoreSlim slots, TimeProvider clock) : C
 
     /// <inheritdoc />
     /// <remarks>
-    /// An allocator callback returns an HRESULT rather than unwinding across the native ABI. Releasing a slot can fail in
-    /// exactly two ways, each reported as <c>E_FAIL</c>: more releases than reservations, or a semaphore already disposed.
+    /// An allocator callback returns an HRESULT rather than unwinding across the native ABI: a release on a slot that holds
+    /// no sample is reported as <c>E_FAIL</c>.
     /// </remarks>
-    public Result Invoke(IMFAsyncResult asyncResult)
-    {
-        try
-        {
-            slots.Release();
-            return Result.Ok;
-        }
-        catch (SemaphoreFullException)
-        {
-            return Result.Fail;
-        }
-        catch (ObjectDisposedException)
-        {
-            return Result.Fail;
-        }
-    }
+    public Result Invoke(IMFAsyncResult asyncResult) => slots.Released(slot) ? Result.Ok : Result.Fail;
 
-    /// <summary>Retains the callback until only its initial managed-owner COM reference remains.</summary>
-    /// <returns>The asynchronous completion of callback and semaphore disposal.</returns>
+    /// <summary>Retains the callback until only its initial managed-owner COM reference remains, then disposes it.</summary>
+    /// <returns>The asynchronous completion of the callback's disposal.</returns>
     internal async Task DisposeWhenReleasedAsync()
     {
         // AddRef/Release uses SharpGen's interlocked native reference count.
         // The owner's initial reference prevents a zero-count race while probing.
         // An outstanding Invoke still has the native caller's reference even
-        // after it has returned the sample's semaphore slot.
+        // after it has counted the sample off. The cleanup is scheduled on the lookup's clock.
         while (true)
         {
             _ = AddRef();
             if (Release() == 1)
             {
                 Dispose();
-                slots.Dispose();
                 return;
             }
 
-            await Task.Delay(TimeSpan.FromMilliseconds(100), clock).ConfigureAwait(false);
+            await Task.Delay(TimeSpan.FromMilliseconds(100), ServiceLookup.Get<TimeProvider>()).ConfigureAwait(false);
         }
     }
 }

@@ -4,8 +4,6 @@ using System.Buffers.Binary;
 using System.Text;
 using Denice.CrossPlatform.Windows.Browser;
 using Denice.CrossPlatform.Windows.Recording;
-using Denice.Desktop.Recording;
-using Microsoft.Extensions.Time.Testing;
 using Xunit;
 
 namespace Denice.CrossPlatform.Tests;
@@ -139,60 +137,28 @@ public sealed class WindowsAudioPureTests
     [InlineData(0.5f, 16384)]
     public void FloatSamplesBecomeClampedPcm16(float sample, short expected)
     {
-        Assert.Equal(expected, WindowsAudioInput.ToPcm16(sample));
+        Assert.Equal(expected, Pcm16.ToPcm16(sample));
     }
 
     [Fact]
-    public void BlocksReachTheEncoderAsClampedInterleavedPcm16()
+    public void BlocksBecomeClampedInterleavedPcm16InABufferThatGrowsToFitAndIsReused()
     {
-        var writes = new List<(short[] Samples, int Frames, long Position)>();
-        var input = WindowsAudioInput.Create((samples, frames, position) => writes.Add((samples[..(frames * 2)], frames, position)), () => { });
+        short[] pcm = [];
 
-        input.Write([0.5f, 0.25f, -0.5f, 0f, 2f, -2f, 9f, 9f], 3, 480);
+        int count = Pcm16.Convert([0.5f, 0.25f, -0.5f, 0f, 2f, -2f, 9f, 9f], 3, ref pcm);
 
-        Assert.True(input.IsReady);
-        (short[] samples, int written, long at) = Assert.Single(writes);
-        Assert.Equal(new short[] { 16384, 8192, -16384, 0, 32767, -32767 }, samples);
-        Assert.Equal((3, 480L), (written, at));
+        Assert.Equal(6, count);
+        Assert.Equal(new short[] { 16384, 8192, -16384, 0, 32767, -32767 }, pcm[..count]);
+        short[] grown = pcm;
+        Assert.Equal(2, Pcm16.Convert([1f, -1f], 1, ref pcm));
+        Assert.Same(grown, pcm);
     }
 
     [Fact]
-    public void APacketAfterALongGapLandsAfterAllTheSilenceBeforeIt()
+    public void ConversionNeedsSamples()
     {
-        var writes = new List<(int Frames, long Position, bool Silent)>();
-        int ends = 0;
-        var input = WindowsAudioInput.Create((samples, frames, position) => writes.Add((frames, position, samples.Take(frames * 2).All(sample => sample == 0))), () => ends++);
-        var track = AudioTrack.Create(input, new FakeTimeProvider());
-
-        // Beyond one drain's eight blocks: the shared track keeps the packet until a later drain reaches its position.
-        Append(track, frames: 480, position: 10_000, level: 0.5f);
-        Assert.Equal(8, writes.Count);
-        track.Drain();
-
-        // 10,000 frames of silence: nine full 1024-frame blocks and one of 784, then the packet.
-        Assert.Equal(11, writes.Count);
-        Assert.All(writes.Take(10), write => Assert.True(write.Silent));
-        Assert.Equal(Enumerable.Range(0, 10).Select(block => (long)block * AudioWritePlanner.SilenceBlockFrames), writes.Take(10).Select(write => write.Position));
-        Assert.Equal(10_000 - (9 * AudioWritePlanner.SilenceBlockFrames), writes[9].Frames);
-        Assert.Equal((480, 10_000L, false), writes[10]);
-        Assert.Equal(10_480, track.WrittenPosition);
-
-        track.Finish();
-        Assert.Equal(1, ends);
-    }
-
-    [Fact]
-    public void TheInputNeedsAWriterAndAnEnd()
-    {
-        Assert.Throws<ArgumentNullException>(() => WindowsAudioInput.Create(null!, () => { }));
-        Assert.Throws<ArgumentNullException>(() => WindowsAudioInput.Create((_, _, _) => { }, null!));
-        Assert.Throws<ArgumentNullException>(() => WindowsAudioInput.Create((_, _, _) => { }, () => { }).Write(null!, 0, 0));
-    }
-
-    private static void Append(AudioTrack track, int frames, long position, float level)
-    {
-        float[] planar = Enumerable.Repeat(level, frames * 2).ToArray();
-        track.Append(planar, 2, frames, RecordingAudioTimeline.SampleRate, new RecordingAudioTimeline.Placement(position, 0));
+        short[] pcm = [];
+        Assert.Throws<ArgumentNullException>(() => Pcm16.Convert(null!, 0, ref pcm));
     }
 
     /// <summary>A minimal PE32+ image: one ordinary import descriptor, one bound-only descriptor, one delay descriptor.</summary>

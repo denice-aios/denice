@@ -3,7 +3,8 @@
   <!-- The macOS browser-audio diagnostics (core-layering design §7, Tim: proof and diagnostics code in their own
        assemblies): the probe that keeps the event log, the render-cycle ring and each redirected stream's pulls, and writes
        them to the system log after CEF shutdown. It is not part of the application: a run that wants the diagnostics
-       references this assembly and calls CoreAudioDiagnostics.Install() before it creates the desktop host. It has no
+       references this assembly and calls its Registration.Register in a layer above the platform's, which replaces the
+       normal run's probe before the desktop host is created. It has no
        native code of its own (the log line is IObjectiveCRuntime's) and no unsafe code: the render thread hands it spans. -->
   <PropertyGroup>
     <RootNamespace>Denice.CrossPlatform.MacOS.Diagnostics</RootNamespace>

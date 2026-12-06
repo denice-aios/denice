@@ -6,6 +6,7 @@ using System.IO;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using Denice.Abstractions.Contracts;
+using Denice.Composition;
 using Microsoft.Win32.SafeHandles;
 
 namespace Denice.CrossPlatform.Posix;
@@ -23,11 +24,11 @@ namespace Denice.CrossPlatform.Posix;
 /// OS-UNIFORM operations (create a directory, delete a file, existence checks, the case-sensitivity fallback probe) are
 /// NOT authored here — they go through the injected <see cref="PlatformFileSystemShared"/>, which routes each through an
 /// owned adapter, so this class makes no raw OS-uniform filesystem call. It obtains <c>*Info</c> views through the
-/// injected <see cref="IFileInfoFactory"/> seam. The executable-flag methods read and write the Unix file mode; the OS
+/// registered entry views. The executable-flag methods read and write the Unix file mode; the OS
 /// guard on each states the impl runs only on POSIX, which lets the managed Unix-mode calls be reached and satisfies the
 /// platform compatibility analyzer without a suppression.
 /// </summary>
-internal sealed partial class PosixFileSystem : PlatformFileSystemBase, IPlatformFileSystem
+internal sealed partial class PosixFileSystem : IPlatformFileSystem
 {
     /// <summary>open(2) O_RDWR: the same value on macOS and Linux.</summary>
     internal const int OpenReadWrite = 2;
@@ -42,17 +43,12 @@ internal sealed partial class PosixFileSystem : PlatformFileSystemBase, IPlatfor
     private const string WindowsNotSupported =
         "The POSIX file system implementation does not run on Windows; the executable bit is a POSIX concept.";
 
-    private readonly PlatformFileSystemShared _shared;
-    private readonly IFileInfoFactory _factory;
-    private readonly IPosixVariant _variant;
-
-    // Private constructor (DN0003): the per-OS PlatformServices.Create() is the only thing that builds it, through
-    // Create().
-    private PosixFileSystem(PlatformFileSystemShared shared, IFileInfoFactory factory, IPosixVariant variant)
+    /// <summary>
+    /// Initializes a new instance of the <see cref="PosixFileSystem"/> class. Made only in the assembly's Register
+    /// method.
+    /// </summary>
+    internal PosixFileSystem()
     {
-        _shared = shared;
-        _factory = factory;
-        _variant = variant;
     }
 
     /// <inheritdoc/>
@@ -61,27 +57,28 @@ internal sealed partial class PosixFileSystem : PlatformFileSystemBase, IPlatfor
     public char DirectorySeparator => Path.DirectorySeparatorChar;
 
     /// <inheritdoc />
-    public UserDataFolder UserDataFolder => _variant.UserDataFolder;
+    public UserDataFolder UserDataFolder => ServiceLookup.Get<IPosixVariant>().UserDataFolder;
 
     /// <inheritdoc />
-    public CodeSignatureFormat CodeSignatureFormat => _variant.CodeSignatureFormat;
+    public CodeSignatureFormat CodeSignatureFormat => ServiceLookup.Get<IPosixVariant>().CodeSignatureFormat;
 
     /// <inheritdoc />
-    // The wrapper factory this per-OS class injects directly (fileinfo-factory-breaks-the-cycle); the shared base reads
-    // the OS-uniform symlink target through it, so IsLinkTarget/ReadLinkTarget live once on the base, not here.
-    protected override IFileInfoFactory Factory => _factory;
+    public bool IsLinkTarget(string linkPath) => ReadLinkTarget(linkPath) is not null;
+
+    /// <inheritdoc />
+    public string? ReadLinkTarget(string linkPath) => PlatformFileSystemShared.ReadLinkTarget(linkPath);
 
     /// <inheritdoc/>
     public void MakeLinkTarget(string linkPath, string relativeTarget)
     {
-        _shared.RefuseIfRealEntry(linkPath, "point", IsLinkTarget(linkPath));
-        _shared.CreateDirectory(Path.GetDirectoryName(linkPath)!);
+        PlatformFileSystemShared.RefuseIfRealEntry(linkPath, "point", IsLinkTarget(linkPath));
+        PlatformFileSystemShared.CreateDirectory(Path.GetDirectoryName(linkPath)!);
 
         // Write the new link to a unique temporary sibling in the same directory (so the rename stays on one
         // filesystem), then rename it over the destination. rename(2) replaces an existing symlink atomically, so
         // the link at linkPath is never momentarily absent — and creating over an absent destination just creates
         // it. The temporary is consumed by the rename, so no stray sibling is ever left behind.
-        string temporaryPath = _shared.TemporarySiblingPath(linkPath);
+        string temporaryPath = PlatformFileSystemShared.TemporarySiblingPath(linkPath);
         TryRemoveLink(temporaryPath);
         Directory.CreateSymbolicLink(temporaryPath, relativeTarget);
 
@@ -97,12 +94,12 @@ internal sealed partial class PosixFileSystem : PlatformFileSystemBase, IPlatfor
     /// <inheritdoc/>
     public void RemoveLinkTarget(string linkPath)
     {
-        _shared.RefuseIfRealEntry(linkPath, "remove", IsLinkTarget(linkPath));
+        PlatformFileSystemShared.RefuseIfRealEntry(linkPath, "remove", IsLinkTarget(linkPath));
 
         // On POSIX, deleting a symlink unlinks the link itself and never follows it, so the target and its contents
         // are untouched. The owned file-delete maps to unlink(2) and removes a link to a directory as well as a link to
         // a file. A no-op when the link is already absent.
-        _shared.DeleteFile(linkPath);
+        PlatformFileSystemShared.DeleteFile(linkPath);
     }
 
     /// <inheritdoc/>
@@ -150,12 +147,12 @@ internal sealed partial class PosixFileSystem : PlatformFileSystemBase, IPlatfor
         // source free of any single-OS branch (DN0037). Whenever no native query answers — Linux always, and macOS when
         // pathconf cannot answer — the shared read-only probe is the fallback, and the probe's own documented
         // case-sensitive default is the last resort.
-        if (_variant.TryQueryCaseSensitivity(path, out bool caseSensitive))
+        if (ServiceLookup.Get<IPosixVariant>().TryQueryCaseSensitivity(path, out bool caseSensitive))
         {
             return caseSensitive;
         }
 
-        return _shared.ProbeCaseSensitive(path);
+        return PlatformFileSystemShared.ProbeCaseSensitive(path);
     }
 
     /// <inheritdoc />
@@ -165,16 +162,16 @@ internal sealed partial class PosixFileSystem : PlatformFileSystemBase, IPlatfor
         // OS's own signature (Linux has none).
         ArgumentException.ThrowIfNullOrEmpty(path);
         CodeSignatureVerdict.RequireWellFormed(pinnedSignerSha256);
-        return _variant.CheckCodeSignature(path, pinnedSignerSha256);
+        return ServiceLookup.Get<IPosixVariant>().CheckCodeSignature(path, pinnedSignerSha256);
     }
 
     /// <inheritdoc/>
     public IDisposable? TryLockExclusive(string lockPath)
     {
-        _shared.CreateFileIfMissing(lockPath);
+        PlatformFileSystemShared.CreateFileIfMissing(lockPath);
 
         // open(2) without O_CREAT takes no mode argument, so the variadic call is made with its fixed arguments only.
-        SafeFileHandle handle = Open(lockPath, OpenReadWrite | _variant.OpenCloseOnExec);
+        SafeFileHandle handle = Open(lockPath, OpenReadWrite | ServiceLookup.Get<IPosixVariant>().OpenCloseOnExec);
         if (handle.IsInvalid)
         {
             int openError = Marshal.GetLastPInvokeError();
@@ -189,19 +186,8 @@ internal sealed partial class PosixFileSystem : PlatformFileSystemBase, IPlatfor
 
         int error = Marshal.GetLastPInvokeError();
         handle.Dispose();
-        return error == _variant.WouldBlockErrno ? null : throw new IOException($"Cannot lock '{lockPath}' (errno {error}).");
+        return error == ServiceLookup.Get<IPosixVariant>().WouldBlockErrno ? null : throw new IOException($"Cannot lock '{lockPath}' (errno {error}).");
     }
-
-    /// <summary>
-    /// Creates the POSIX file system, wired to the shared OS-uniform helper it routes its uniform calls through, the
-    /// wrapper factory the shared base reads the OS-uniform symlink target through, and the variant of the OS it runs on.
-    /// </summary>
-    /// <param name="shared">The shared OS-uniform file operations, built once by the platform factory.</param>
-    /// <param name="factory">The wrapper factory the symlink-target read obtains <c>*Info</c> views through.</param>
-    /// <param name="variant">What differs on this OS (macOS or Linux).</param>
-    /// <returns>The file system, as its interface.</returns>
-    internal static IPlatformFileSystem Create(PlatformFileSystemShared shared, IFileInfoFactory factory, IPosixVariant variant) =>
-        new PosixFileSystem(shared, factory, variant);
 
     // The single Windows guard for the three POSIX-only executable-bit methods. [UnsupportedOSPlatformGuard("windows")]
     // states that a true result guarantees the code is not on Windows, so the File.Get/SetUnixFileMode calls each
@@ -228,11 +214,11 @@ internal sealed partial class PosixFileSystem : PlatformFileSystemBase, IPlatfor
     [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
     private static partial int Flock(SafeFileHandle handle, int operation);
 
-    private void TryRemoveLink(string linkPath)
+    private static void TryRemoveLink(string linkPath)
     {
         try
         {
-            _shared.DeleteFile(linkPath);
+            PlatformFileSystemShared.DeleteFile(linkPath);
         }
         catch (IOException)
         {

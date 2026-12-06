@@ -7,12 +7,10 @@ namespace Denice.CrossPlatform.Windows.Browser;
 /// <summary>The production redirection probe: it patches nothing more, uses the system's endpoints, and observes no client.</summary>
 internal sealed class WindowsRedirectionProbe : IWindowsRedirectionProbe
 {
-    private WindowsRedirectionProbe()
+    /// <summary>Initializes a new instance of the <see cref="WindowsRedirectionProbe"/> class.</summary>
+    internal WindowsRedirectionProbe()
     {
     }
-
-    /// <summary>Gets the probe that adds nothing.</summary>
-    internal static IWindowsRedirectionProbe None { get; } = new WindowsRedirectionProbe();
 
     /// <inheritdoc />
     public void OnInstalled(PeImports cef)
@@ -21,8 +19,35 @@ internal sealed class WindowsRedirectionProbe : IWindowsRedirectionProbe
     }
 
     /// <inheritdoc />
-    public IMMDeviceEnumerator Endpoints(IMMDeviceEnumerator system, TimeProvider clock) => system;
+    public IMMDeviceEnumerator Endpoints(IMMDeviceEnumerator system) => system;
 
     /// <inheritdoc />
-    public IRedirectedClientObserver? ObserveClient(string device, RedirectedRing ring, TimeProvider clock) => null;
+    public void OnClientCreated(string device, RedirectedRing client)
+    {
+        // Production observes no client.
+    }
+
+    /// <inheritdoc />
+    public void OnClientStopped(RedirectedRing client)
+    {
+        // Production observes no client.
+    }
+
+    /// <inheritdoc />
+    public void OnClientReset(RedirectedRing client)
+    {
+        // Production observes no client.
+    }
+
+    /// <inheritdoc />
+    public void OnClientReleased(RedirectedRing client, ReadOnlySpan<float> left, ReadOnlySpan<float> right)
+    {
+        // Production observes no client.
+    }
+
+    /// <inheritdoc />
+    public void OnClientPosition(RedirectedRing client, long position, long counter)
+    {
+        // Production observes no client.
+    }
 }

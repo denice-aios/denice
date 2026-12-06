@@ -1,25 +1,26 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System.Runtime.CompilerServices;
+using Denice.Composition;
 
 namespace Denice.CrossPlatform.Linux.Hardware.Recording;
 
 /// <summary>
 /// The owned <see cref="ICudaDriver"/> adapter and the native owner of libcuda (graphics interop) and libgstcuda (the
 /// GStreamer CUDA context and memory wrapper). Each member is one native call. A GstCudaContext is a GStreamer object, so
-/// its reference is released through the GStreamer owner. It is <c>internal</c> with a <c>private</c> constructor and
-/// handed out only as its interface.
+/// its reference is released through the GStreamer owner. It is made only in this assembly's
+/// <see cref="Registration.Register"/> and handed out by the lookup as its interface.
 /// </summary>
 internal sealed partial class CudaDriver : ICudaDriver
 {
     private const uint Texture2D = 0x0DE1;
     private const uint ReadOnlyRegistration = 1;
-    private readonly IGstMedia _media;
+    private const uint NonBlockingStream = 1;
+    private const uint EventWithoutTiming = 2;
 
-    // Private constructor (Wall 1): only this class's own factory constructs it.
-    private CudaDriver(IGstMedia media)
+    /// <summary>Initializes a new instance of the <see cref="CudaDriver"/> class; made only in <see cref="Registration.Register"/>.</summary>
+    internal CudaDriver()
     {
-        _media = media;
     }
 
     /// <inheritdoc />
@@ -44,7 +45,7 @@ internal sealed partial class CudaDriver : ICudaDriver
     public nint Handle(nint context) => GstGetCudaContextHandle(Required(context));
 
     /// <inheritdoc />
-    public void Release(nint context) => _media.Release(context);
+    public void Release(nint context) => ServiceLookup.Get<IGstMedia>().Release(context);
 
     /// <inheritdoc />
     public nint NewContextMessage(nint context) => GstNewCudaContextMessage(Required(context));
@@ -53,7 +54,7 @@ internal sealed partial class CudaDriver : ICudaDriver
     public int RegisterImage(out nint resource, uint texture) => CudaRegisterImage(out resource, texture, Texture2D, ReadOnlyRegistration);
 
     /// <inheritdoc />
-    public int Map(nint resource) => CudaMapResources(1, Required(resource), 0);
+    public int Map(nint resource, nint stream) => CudaMapResources(1, Required(resource), stream);
 
     /// <inheritdoc />
     public int MappedArray(out nint array, nint resource) => CudaGetMappedArray(out array, Required(resource), 0, 0);
@@ -62,23 +63,39 @@ internal sealed partial class CudaDriver : ICudaDriver
     public int Allocate(out ulong device, nuint bytes) => CudaAllocate(out device, bytes != 0 ? bytes : throw new ArgumentOutOfRangeException(nameof(bytes), bytes, "An allocation needs at least one byte."));
 
     /// <inheritdoc />
-    public int CopyArrayToDevice(nint array, ulong device, nuint pitch, nuint height)
+    public int CopyArrayToDevice(nint array, ulong device, nuint pitch, nuint height) => CudaCopy(ArrayToDevice(array, device, pitch, height));
+
+    /// <inheritdoc />
+    public int CopyArrayToDeviceAsync(nint array, ulong device, nuint pitch, nuint height, nint stream) =>
+        CudaCopyAsync(ArrayToDevice(array, device, pitch, height), Required(stream));
+
+    /// <inheritdoc />
+    public int CopyDeviceToHost(byte[] host, ulong device)
     {
-        var copy = new CudaCopy2D
-        {
-            SourceType = 3,
-            SourceArray = array,
-            DestinationType = 2,
-            DestinationDevice = device,
-            DestinationPitch = pitch,
-            WidthBytes = pitch,
-            Height = height,
-        };
-        return CudaCopy(in copy);
+        ArgumentNullException.ThrowIfNull(host);
+        return CudaCopyDeviceToHost(host, device != 0 ? device : throw new ArgumentException("A device pointer is required.", nameof(device)), (nuint)host.Length);
     }
 
     /// <inheritdoc />
-    public int Unmap(nint resource) => CudaUnmapResources(1, Required(resource), 0);
+    public int CreateStream(out nint stream) => CudaCreateStream(out stream, NonBlockingStream);
+
+    /// <inheritdoc />
+    public int DestroyStream(nint stream) => CudaDestroyStream(Required(stream));
+
+    /// <inheritdoc />
+    public int CreateEvent(out nint cudaEvent) => CudaCreateEvent(out cudaEvent, EventWithoutTiming);
+
+    /// <inheritdoc />
+    public int RecordEvent(nint cudaEvent, nint stream) => CudaRecordEvent(Required(cudaEvent), Required(stream));
+
+    /// <inheritdoc />
+    public int QueryEvent(nint cudaEvent) => CudaQueryEvent(Required(cudaEvent));
+
+    /// <inheritdoc />
+    public int DestroyEvent(nint cudaEvent) => CudaDestroyEvent(Required(cudaEvent));
+
+    /// <inheritdoc />
+    public int Unmap(nint resource, nint stream) => CudaUnmapResources(1, Required(resource), stream);
 
     /// <inheritdoc />
     public int Unregister(nint resource) => CudaUnregisterResource(Required(resource));
@@ -89,14 +106,17 @@ internal sealed partial class CudaDriver : ICudaDriver
     /// <inheritdoc />
     public int Synchronize() => CudaSynchronize();
 
-    /// <summary>Creates the driver adapter.</summary>
-    /// <param name="media">The initialized GStreamer runtime, which releases GstCudaContext references.</param>
-    /// <returns>The adapter, as its interface.</returns>
-    internal static ICudaDriver Create(IGstMedia media)
+    // A CUDA array copied row by row into tightly pitched device memory.
+    private static CudaCopy2D ArrayToDevice(nint array, ulong device, nuint pitch, nuint height) => new()
     {
-        ArgumentNullException.ThrowIfNull(media);
-        return new CudaDriver(media);
-    }
+        SourceType = 3,
+        SourceArray = array,
+        DestinationType = 2,
+        DestinationDevice = device,
+        DestinationPitch = pitch,
+        WidthBytes = pitch,
+        Height = height,
+    };
 
     // Every native handle a wrapper passes on must be a real one: a zero handle is a programming error caught here, not a
     // crash inside the driver.

@@ -1,5 +1,6 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using Denice.Composition;
 using Denice.CrossPlatform.Linux.Native;
 using Denice.Desktop.Audio;
 
@@ -12,12 +13,10 @@ namespace Denice.CrossPlatform.Linux.Browser;
 /// </summary>
 internal sealed class ElfJumpSlots
 {
-    private readonly IImagePatcher _patcher;
     private readonly Dictionary<string, nint> _slots;
 
-    private ElfJumpSlots(IImagePatcher patcher, string path, nint baseAddress, Dictionary<string, nint> slots, ElfImage.Segments segments)
+    private ElfJumpSlots(string path, nint baseAddress, Dictionary<string, nint> slots, ElfImage.Segments segments)
     {
-        _patcher = patcher;
         Path = path;
         BaseAddress = baseAddress;
         _slots = slots;
@@ -44,12 +43,11 @@ internal sealed class ElfJumpSlots
     internal IEnumerable<string> Names => _slots.Keys;
 
     /// <summary>Finds a loaded image by path suffix and reads its JUMP_SLOTs.</summary>
-    /// <param name="patcher">The loaded-image owner.</param>
     /// <param name="suffix">The path suffix, such as "/libcef.so".</param>
     /// <returns>The image's slots.</returns>
-    internal static ElfJumpSlots Find(IImagePatcher patcher, string suffix)
+    internal static ElfJumpSlots Find(string suffix)
     {
-        ArgumentNullException.ThrowIfNull(patcher);
+        IImagePatcher patcher = ServiceLookup.Get<IImagePatcher>();
         LoadedImage image = patcher.LoadedImages().FirstOrDefault(candidate => candidate.Name.EndsWith(suffix, StringComparison.Ordinal));
         if (image.Name is null)
         {
@@ -57,7 +55,7 @@ internal sealed class ElfJumpSlots
         }
 
         ElfImage.Segments segments = ElfImage.ReadSegments(patcher.View, image.Bias, image.Headers, image.HeaderCount);
-        return new ElfJumpSlots(patcher, image.Name, image.Bias, ElfImage.ReadJumpSlots(patcher.View, image.Bias, segments.Dynamic), segments);
+        return new ElfJumpSlots(image.Name, image.Bias, ElfImage.ReadJumpSlots(patcher.View, image.Bias, segments.Dynamic), segments);
     }
 
     /// <summary>Gets one import's slot address.</summary>
@@ -78,7 +76,7 @@ internal sealed class ElfJumpSlots
         }
 
         bool relro = slot >= RelroStart && slot < RelroEnd;
-        nint original = _patcher.ReplaceSlot(slot, replacement, relro);
+        nint original = ServiceLookup.Get<IImagePatcher>().ReplaceSlot(slot, replacement, relro);
         AudioTrace.Note($"patched {name} slot 0x{slot:x} (image offset 0x{slot - BaseAddress:x}, in GNU_RELRO={relro}, bound before patch={original != 0}) from 0x{original:x}");
         return original;
     }

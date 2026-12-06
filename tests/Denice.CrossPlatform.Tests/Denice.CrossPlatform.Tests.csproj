@@ -76,6 +76,7 @@
   <ItemGroup Condition="!$(DenicePlatformRid.StartsWith('osx')) and !('$(DenicePlatformRid)' == '' and $([MSBuild]::IsOSPlatform('OSX')))">
     <Compile Remove="RecordingSpecTests.MacOS.cs" />
     <Compile Remove="DesktopExecutionTests.MacOS.cs" />
+    <Compile Remove="DesktopExecutionTests.FrameSignal.MacOS.cs" />
     <Compile Remove="BrowserAudioTests.MacOS.cs" />
     <Compile Remove="BrowserAudioMixerTests.MacOS.cs" />
     <Compile Remove="MixerHarness.MacOS.cs" />
@@ -96,6 +97,8 @@
     <Compile Remove="FakeMetalRendererProbe.MacOS.cs" />
     <Compile Remove="MetalRendererProbeTests.MacOS.cs" />
     <Compile Remove="MacNativeTests.MacOS.cs" />
+    <Compile Remove="MacSystemFactsTests.MacOS.cs" />
+    <Compile Remove="MacRecordingDecoder.MacOS.cs" />
   </ItemGroup>
 
   <!-- Cocoa fixtures execute on a child process main thread within this existing test assembly. -->
@@ -124,11 +127,9 @@
     <Compile Remove="AudioRedirectionProofTests.*.cs" />
     <Compile Remove="AudioRedirectionTtsExtensionTests.Linux.cs;ProofChromiumHost.Linux.cs" />
   </ItemGroup>
-  <!-- The DevTools client also starts the page tones of the Linux desktop fixtures and of the macOS recovery-audio fixture
-       with a user gesture. -->
-  <ItemGroup Condition="'$(DeniceAudioRedirectionProof)' != 'true' and !($(DenicePlatformRid.StartsWith('osx')) or ('$(DenicePlatformRid)' == '' and $([MSBuild]::IsOSPlatform('OSX')))) and '$(_DeniceLinuxTestTarget)' != 'true'">
-    <Compile Remove="AudioProof/DevToolsSession.cs" />
-  </ItemGroup>
+  <!-- The DevTools client (AudioProof/DevToolsSession.cs) compiles on every leg: it also starts the page tones of the Linux
+       desktop fixtures and of the macOS recovery-audio fixture with a user gesture, and presses the screen's Diagnostics
+       button in every OS's screen fixture (ScreenSlice.cs). -->
 
   <ItemGroup Condition="'$(DeniceAudioRedirectionProof)' == 'true' and !$(DenicePlatformRid.StartsWith('linux'))">
     <Compile Remove="AudioRedirectionProofTests.Linux.cs" />
@@ -154,8 +155,10 @@
     <Compile Remove="FakeAudioClient.Windows.cs" />
     <Compile Remove="TaskMemory.Windows.cs" />
     <Compile Remove="WindowsRecorderAudioTests.Windows.cs" />
+    <Compile Remove="WindowsRecordingDecoder.Windows.cs" />
     <Compile Remove="FakeGpuTexture.Windows.cs" />
     <Compile Remove="FakeGpuFence.Windows.cs" />
+    <Compile Remove="FakeGpuSharedFence.Windows.cs" />
     <Compile Remove="FakeGpuDevice.Windows.cs" />
     <Compile Remove="FakeGraphicsAdapters.Windows.cs" />
     <Compile Remove="FakeAngle.Windows.cs" />
@@ -164,12 +167,14 @@
     <Compile Remove="FakeSinkWriter.Windows.cs" />
     <Compile Remove="FakeMediaSession.Windows.cs" />
     <Compile Remove="WindowsGpuContextTests.Windows.cs" />
+    <Compile Remove="WindowsDesktopWindowTests.Windows.cs" />
     <Compile Remove="WindowsSharedFrameTests.Windows.cs" />
     <Compile Remove="WindowsVideoConverterTests.Windows.cs" />
     <Compile Remove="WindowsVideoEncoderTests.Windows.cs" />
     <Compile Remove="Win32WindowTests.Windows.cs" />
     <Compile Remove="WindowsNativeOwnersTests.Windows.cs" />
     <Compile Remove="SmbiosTableTests.Windows.cs" />
+    <Compile Remove="WindowsSystemFactsTests.Windows.cs" />
   </ItemGroup>
 
   <!-- The pure pieces of the Windows browser audio (production-audio-core) have no native call; where the referenced
@@ -178,19 +183,19 @@
   <ItemGroup Condition="!$(DenicePlatformRid.StartsWith('win')) and !('$(DenicePlatformRid)' == '' and $([MSBuild]::IsOSPlatform('Windows')))">
     <Compile Include="../../src/Denice.CrossPlatform.Windows/Browser/WaveFormat.cs" Link="WindowsAudio/Pure/WaveFormat.cs" />
     <Compile Include="../../src/Denice.CrossPlatform.Windows/Browser/PeImportTable.cs" Link="WindowsAudio/Pure/PeImportTable.cs" />
-    <Compile Include="../../src/Denice.CrossPlatform.Windows/Recording/WindowsAudioInput.cs" Link="WindowsAudio/Pure/WindowsAudioInput.cs" />
+    <Compile Include="../../src/Denice.CrossPlatform.Windows/Recording/Pcm16.cs" Link="WindowsAudio/Pure/Pcm16.cs" />
   </ItemGroup>
 
   <!-- The Windows desktop fixtures compile on every Windows leg: the GPU runner runs Category=GpuHardware, the hosted legs
        run Category=SoftwareGraphics (Chromium on Direct3D 11 with WARP) and leave GpuHardware out. -->
   <ItemGroup Condition="'$(_DeniceWindowsTestTarget)' != 'true'">
-    <Compile Remove="DesktopGpuTests.Windows.cs;DesktopGpuTests.Browser.Windows.cs" />
+    <Compile Remove="DesktopGpuTests.Windows.cs;DesktopGpuTests.Browser.Windows.cs;DesktopGpuTests.Screen.Windows.cs;DesktopGpuTests.FrameSignal.Windows.cs" />
   </ItemGroup>
 
   <!-- The Linux CEF fixtures compile on every Linux leg: the GPU runner runs Category=GpuHardware, the hosted legs run
        Category=SoftwareGraphics (Chromium on SwiftShader) and leave GpuHardware out. -->
   <ItemGroup Condition="'$(_DeniceLinuxTestTarget)' != 'true'">
-    <Compile Remove="DesktopGpuTests.Linux.cs;DesktopGpuTests.SpeechRecovery.Linux.cs" />
+    <Compile Remove="DesktopGpuTests.Linux.cs;DesktopGpuTests.SpeechRecovery.Linux.cs;DesktopGpuTests.Screen.Linux.cs;DesktopGpuTests.FrameSignals.Linux.cs;LinuxRecordingDecoder.Linux.cs;WindowSizeHost.Linux.cs" />
   </ItemGroup>
 
   <!-- Hardware fixtures collect coverage with the SAME .runsettings as every other run, sealed into the payload. -->
@@ -209,6 +214,7 @@
   <ItemGroup Condition="!$(DenicePlatformRid.StartsWith('linux')) and !('$(DenicePlatformRid)' == '' and $([MSBuild]::IsOSPlatform('Linux')))">
     <Compile Remove="DmaBufAttributesTests.Linux.cs" />
     <Compile Remove="LinuxSystemTests.Linux.cs" />
+    <Compile Remove="LinuxSystemFactsTests.Linux.cs" />
     <Compile Remove="CudaAbiTests.Linux.cs" />
     <Compile Remove="DesktopBehaviorTests.Linux.cs" />
     <Compile Remove="GlesBindingTests.Linux.cs" />
@@ -229,6 +235,7 @@
     <Compile Remove="LinuxCudaContextTests.Linux.cs" />
     <Compile Remove="GstHardwareEncoderTests.Linux.cs" />
     <Compile Remove="LinuxVideoEncoderTests.Linux.cs" />
+    <Compile Remove="ImagePatcherProbe.Linux.cs" />
   </ItemGroup>
 
   <!-- The Linux library's pure pieces (the ELF reader behind the browser-audio redirection, the recorder's audio branch
@@ -245,6 +252,7 @@
   <ItemGroup Condition="'$(_DeniceLinuxTestTarget)' != 'true'">
     <Compile Include="../../src/Denice.CrossPlatform.Linux/Browser/Speech/*.cs" LinkBase="LinuxPure/Speech" />
     <Compile Include="../../src/Denice.CrossPlatform.Linux/Helpers/LinuxHelperProcesses.cs" Link="LinuxPure/Helpers/LinuxHelperProcesses.cs" />
+    <Compile Include="../../src/Denice.CrossPlatform.Linux/Helpers/HelperProcessMaker.cs" Link="LinuxPure/Helpers/HelperProcessMaker.cs" />
     <None Include="../../src/Denice.CrossPlatform.Linux/Browser/Speech/Extension/*" Link="speech-extension/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 

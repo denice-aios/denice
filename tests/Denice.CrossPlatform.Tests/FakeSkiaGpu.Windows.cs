@@ -8,12 +8,15 @@ namespace Denice.CrossPlatform.Tests;
 
 /// <summary>
 /// A Skia GPU context with no GPU: framebuffers and wrapped textures are CPU raster surfaces and images, and every reset,
-/// flush and wrap is counted or recorded.
+/// flush and wrap is counted or recorded. A test puts it on its layer as the Skia GPU service; it serves one context.
 /// </summary>
 internal sealed class FakeSkiaGpu : ISkiaGpu
 {
-    /// <inheritdoc />
-    public string Backend => "Fake";
+    /// <summary>Gets or sets the failure creating the context throws.</summary>
+    internal Exception? CreateFailure { get; set; }
+
+    /// <summary>Gets a value indicating whether the context was created.</summary>
+    internal bool IsCreated { get; private set; }
 
     /// <summary>Gets or sets a value indicating whether wrapping a framebuffer fails.</summary>
     internal bool FramebufferFails { get; set; }
@@ -43,26 +46,41 @@ internal sealed class FakeSkiaGpu : ISkiaGpu
     internal bool IsDisposed { get; private set; }
 
     /// <inheritdoc />
-    public void Reset() => Resets++;
+    public SkiaGpuState Create()
+    {
+        if (CreateFailure is { } failure)
+        {
+            throw failure;
+        }
+
+        IsCreated = true;
+        return new SkiaGpuState(null!, null!);
+    }
 
     /// <inheritdoc />
-    public void Flush() => Flushes++;
+    public string Backend(SkiaGpuState skia) => "Fake";
 
     /// <inheritdoc />
-    public void FlushAndWait() => FlushesAndWaits++;
+    public void Reset(SkiaGpuState skia) => Resets++;
 
     /// <inheritdoc />
-    public SKSurface? WrapFramebuffer(int width, int height)
+    public void Flush(SkiaGpuState skia) => Flushes++;
+
+    /// <inheritdoc />
+    public void FlushAndWait(SkiaGpuState skia) => FlushesAndWaits++;
+
+    /// <inheritdoc />
+    public SKSurface? WrapFramebuffer(SkiaGpuState skia, int width, int height)
     {
         Framebuffers.Add(new SKSizeI(width, height));
         return FramebufferFails ? null : SKSurface.Create(new SKImageInfo(width, height));
     }
 
     /// <inheritdoc />
-    public SKSurface? WrapTextureFramebuffer(int width, int height) => WrapFramebuffer(width, height);
+    public SKSurface? WrapTextureFramebuffer(SkiaGpuState skia, int width, int height) => WrapFramebuffer(skia, width, height);
 
     /// <inheritdoc />
-    public bool DrawTexture(uint texture, int width, int height, Action<SKImage> draw)
+    public bool DrawTexture(SkiaGpuState skia, uint texture, int width, int height, Action<SKImage> draw)
     {
         ArgumentNullException.ThrowIfNull(draw);
         Textures.Add(new DrawnTexture(texture, width, height));
@@ -78,14 +96,14 @@ internal sealed class FakeSkiaGpu : ISkiaGpu
     }
 
     /// <inheritdoc />
-    public SKSurface? CreateSurface(int width, int height)
+    public SKSurface? CreateSurface(SkiaGpuState skia, int width, int height)
     {
         Surfaces.Add(new SKSizeI(width, height));
         return SKSurface.Create(new SKImageInfo(width, height, SKColorType.Rgba8888, SKAlphaType.Premul));
     }
 
     /// <inheritdoc />
-    public void Dispose() => IsDisposed = true;
+    public void Release(SkiaGpuState skia) => IsDisposed = true;
 
     /// <summary>One texture wrapped for drawing.</summary>
     /// <param name="Name">The GLES texture name.</param>
