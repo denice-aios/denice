@@ -209,12 +209,17 @@ internal sealed class CefPlatformBrowser : IPlatformBrowser
         TimeProvider clock = ServiceLookup.Get<TimeProvider>();
         int paints = _state.Paints;
         int quiet = 0;
+        int slices = 0;
+        CaptureProbeLog.Add(string.Create(System.Globalization.CultureInfo.InvariantCulture, $"drain start paints={paints}"));
         for (int slice = 0; slice < DrainLimitSlices && quiet < DrainQuietSlices; slice++)
         {
             PumpCef();
             Task.Delay(DrainSlice, clock).GetAwaiter().GetResult();
             quiet = _state.Paints == paints ? quiet + 1 : 0;
             paints = _state.Paints;
+            slices++;
         }
+
+        CaptureProbeLog.Add(string.Create(System.Globalization.CultureInfo.InvariantCulture, $"drain end slices={slices} paints={paints}"));
     }
 }

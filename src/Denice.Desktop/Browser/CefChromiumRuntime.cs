@@ -118,7 +118,11 @@ internal sealed class CefChromiumRuntime : IChromiumRuntime
     /// <inheritdoc />
     public void Shutdown()
     {
+        CaptureProbeLog.Add("CefShutdown call");
+        CaptureProbeLog.Flush();
         CefRuntime.Shutdown();
+        CaptureProbeLog.Add("CefShutdown returned");
+        CaptureProbeLog.Flush();
         GC.KeepAlive(_client);
         GC.KeepAlive(_application);
         _client = null;
@@ -149,6 +153,16 @@ internal sealed class CefChromiumRuntime : IChromiumRuntime
             // service in this process. Web page notifications are off, so the macOS Alerts helper is never used
             // ("THEIR presence is not an authorization of their use"). Anything else moves out of DENICE only to solve a
             // proven problem, with its own approval.
+            // THROWAWAY (probe/capture-origin): Chromium's own trace from startup to shutdown, the newest events kept.
+            if (ServiceLookup.Get<IEnvironment>().GetEnvironmentVariable("DENICE_PROBE_TRACE_FILE") is { Length: > 0 } trace)
+            {
+                commandLine.AppendSwitch("trace-startup", "gpu.capture,viz,cef");
+                commandLine.AppendSwitch("trace-startup-file", trace);
+                commandLine.AppendSwitch("trace-startup-duration", "0");
+                commandLine.AppendSwitch("trace-startup-format", "json");
+                commandLine.AppendSwitch("trace-startup-record-mode", "record-continuously");
+            }
+
             commandLine.AppendSwitch("in-process-gpu");
             commandLine.AppendSwitch("disable-gpu-sandbox");
 
@@ -262,10 +276,15 @@ internal sealed class CefChromiumRuntime : IChromiumRuntime
 
         protected override void OnPopupSize(CefBrowser browser, CefRectangle rect) => state.OnPopupSize(ServiceLookup.Get<IPlatformBrowserFrameSink>(), rect.X, rect.Y, rect.Width, rect.Height);
 
-        protected override void OnPaint(CefBrowser browser, CefPaintElementType type, CefRectangle[] dirtyRects, nint buffer, int width, int height) => state.OnCpuPaint();
+        protected override void OnPaint(CefBrowser browser, CefPaintElementType type, CefRectangle[] dirtyRects, nint buffer, int width, int height)
+        {
+            CaptureProbeLog.Add("OnPaint");
+            state.OnCpuPaint();
+        }
 
         protected override void OnAcceleratedPaint(CefBrowser browser, CefPaintElementType type, CefRectangle[] dirtyRects, CefAcceleratedPaintInfo info)
         {
+            CaptureProbeLog.Add("OnAcceleratedPaint");
             state.OnPaint();
             if (!state.Closing)
             {

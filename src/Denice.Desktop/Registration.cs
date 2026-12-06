@@ -35,6 +35,7 @@ internal static class Registration
         r.Shared<IPlatformBrowser>(_ => new CefPlatformBrowser());
         r.Shared<IChromiumRuntime>(_ => new CefChromiumRuntime());
         r.Shared<IBrowserView>(_ => new CefBrowserView());
+        r.Shared<CaptureProbeLog>(_ => new CaptureProbeLog());
         r.Shared<ContainedAudioSinkMaker>(_ => state => new ContainedAudioSink(state));
         r.Shared<ICefRuntimeLoader>(_ => new CefRuntimeLoader());
         r.Shared<NoPageSpeech>(_ => new NoPageSpeech());

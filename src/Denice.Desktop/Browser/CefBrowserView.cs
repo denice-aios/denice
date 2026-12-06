@@ -21,7 +21,11 @@ internal sealed class CefBrowserView : IBrowserView
     public void WasResized(BrowserHandle browser) => Cef(browser).GetHost().WasResized();
 
     /// <inheritdoc />
-    public void BeginFrame(BrowserHandle browser) => Cef(browser).GetHost().SendExternalBeginFrame();
+    public void BeginFrame(BrowserHandle browser)
+    {
+        CaptureProbeLog.Add("SendExternalBeginFrame");
+        Cef(browser).GetHost().SendExternalBeginFrame();
+    }
 
     /// <inheritdoc />
     /// <remarks>
@@ -34,6 +38,7 @@ internal sealed class CefBrowserView : IBrowserView
     public void Close(BrowserHandle browser)
     {
         CefBrowserHost host = Cef(browser).GetHost();
+        CaptureProbeLog.Add("WasHidden+CloseBrowser");
         host.WasHidden(true);
         host.CloseBrowser(true);
     }
