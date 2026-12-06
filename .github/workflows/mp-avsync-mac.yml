@@ -3,8 +3,7 @@
 # multi-process (as built) and single-process (the one switch --single-process added), on two CI Macs at once.
 name: mp-avsync-mac (throwaway)
 on:
-  push:
-    branches: [mp-proof]
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:

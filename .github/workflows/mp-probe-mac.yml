@@ -1,0 +1,60 @@
+# THROWAWAY (branch mp-proof, no pull request, never merged): does renderer backgrounding stall the page on the CI Mac?
+# The arm64 screen fixture N times each way, alternating: without and with --disable-renderer-backgrounding (the probe's
+# DENICE_PROBE_DISABLE_RENDERER_BACKGROUNDING=1), with priority/visibility trace categories and every test, Denice and
+# Chromium process's priority sampled by ps every 0.5 s.
+name: mp-probe-mac (throwaway)
+on:
+  push:
+    branches: [mp-proof]
+permissions:
+  contents: read
+jobs:
+  mac:
+    runs-on: macos-latest
+    timeout-minutes: 240
+    env:
+      RUNS: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Turn off Reduce Motion
+        run: |
+          defaults write com.apple.universalaccess reduceMotion -bool false
+          [ "$(defaults read com.apple.universalaccess reduceMotion)" = 0 ]
+      - uses: ./.github/actions/install-pinned-dotnet
+      - uses: ./.github/actions/build-patched-cefglue
+      - uses: ./.github/actions/install-pinned-rust
+      - name: Restore the strong-name public key
+        env:
+          DENICE_STRONGNAME_PUBLICKEY: ${{ secrets.DENICE_STRONGNAME_PUBLICKEY }}
+        run: eng/ci-restore-signing-key.sh public
+      - name: Build
+        run: dotnet build tests/Denice.CrossPlatform.Tests/Denice.CrossPlatform.Tests.csproj -c Release
+      - name: Screen fixture, alternating without and with --disable-renderer-backgrounding
+        run: |
+          mkdir -p out
+          for i in $(seq 1 "$RUNS"); do
+            for mode in without with; do
+              name="$mode-$i"
+              perl eng/mp-proof/sample-priority.pl "out/$name.ps.tsv" & sampler=$!
+              code=0
+              DENICE_PROBE_DISABLE_RENDERER_BACKGROUNDING=$([ "$mode" = with ] && echo 1 || echo 0) \
+                dotnet test tests/Denice.CrossPlatform.Tests/Denice.CrossPlatform.Tests.csproj -c Release --no-build \
+                --filter "FullyQualifiedName~DesktopExecutionTests.NativeDesktopCompletesWithRenderedContent&DisplayName~screen" \
+                -l "console;verbosity=detailed" > "out/$name.txt" 2>&1 || code=$?
+              kill "$sampler"; wait "$sampler" 2> /dev/null
+              frames=$(grep -o 'imported [0-9]* browser frames' "out/$name.txt" | head -1)
+              why=$(grep -oE 'The screen was not seen[^:]*|jumped from [0-9]+ to [0-9]+ in [0-9]+ frames|did not render green pixels|Sound and picture[^;]*|Unhandled exception[^.]*' "out/$name.txt" | head -1)
+              printf '%s\t%s\texit %s\t%s\t%s\n' "$mode" "$i" "$code" "${frames:-no frames line}" "${why:-}" | tee -a out/summary.tsv
+            done
+          done
+          for mode in without with; do
+            awk -F'\t' -v m="$mode" '$1 == m { n++; if ($3 != "exit 0") f++ } END { printf "%s --disable-renderer-backgrounding: %d runs, %d failed\n", m, n, f }' out/summary.tsv
+          done | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: mp-probe-mac
+          retention-days: 30
+          path: out/

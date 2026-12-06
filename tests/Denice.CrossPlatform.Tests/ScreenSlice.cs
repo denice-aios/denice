@@ -363,8 +363,9 @@ internal static class ScreenSlice
         // Chromium's own trace of both moves, summarized into the log: where its threads spent the time between frames, and
         // how many of the frames the host asked for reached each step of Chromium's frame pipeline, up to the capture
         // that hands a frame to the host.
-        var categories = new JsonObject { ["categories"] = "toplevel,cc,gpu,viz,benchmark,blink,graphics.pipeline,gpu.capture,gpu.dawn,cef,disabled-by-default-devtools.timeline,disabled-by-default-cc.debug.scheduler.frames", ["transferMode"] = "ReportEvents" };
+        var categories = new JsonObject { ["categories"] = "toplevel,cc,gpu,viz,benchmark,blink,graphics.pipeline,gpu.capture,gpu.dawn,cef,disabled-by-default-devtools.timeline,disabled-by-default-cc.debug.scheduler.frames,renderer_host,content,navigation,renderer.scheduler,disabled-by-default-renderer.scheduler,disabled-by-default-renderer.scheduler.debug,base,sequence_manager,process,performance_manager.cpu_metrics", ["transferMode"] = "ReportEvents" };
         _ = await session.SendAsync("Tracing.start", categories, Step).ConfigureAwait(false);
+        stage(string.Create(CultureInfo.InvariantCulture, $"probe wall ms at trace start: {clock.GetUtcNow().ToUnixTimeMilliseconds()}"));
         states.Add(await PressAndFollowAsync(session, none["button"]!, clock, stage, "Golden Right", stop).ConfigureAwait(false));
         states.Add(await PressAndFollowAsync(session, states[1]["button"]!, clock, stage, "None again", stop).ConfigureAwait(false));
         try
@@ -372,6 +373,11 @@ internal static class ScreenSlice
             _ = await session.SendAsync("Tracing.end", [], Step).ConfigureAwait(false);
             await session.WaitForEventAsync("Tracing.tracingComplete", Step).ConfigureAwait(false);
             foreach (string line in TraceSummary.Lines(session.Events, 25))
+            {
+                stage(line);
+            }
+
+            foreach (string line in TraceSummary.ProbeLines(session.Events))
             {
                 stage(line);
             }
@@ -388,6 +394,7 @@ internal static class ScreenSlice
     private static async Task<JsonNode> PressAndFollowAsync(DevToolsSession session, JsonNode button, TimeProvider clock, Action<string> stage, string name, CancellationToken stop)
     {
         _ = await session.EvaluateAsync(MotionStartScript, Step).ConfigureAwait(false);
+        stage(string.Create(CultureInfo.InvariantCulture, $"probe wall ms at press {name}: {clock.GetUtcNow().ToUnixTimeMilliseconds()}"));
         await ClickAsync(session, button, stage, "Diagnostics").ConfigureAwait(false);
         await Task.Delay(Settle, clock, stop).ConfigureAwait(false);
         JsonNode motion = JsonNode.Parse(await session.EvaluateAsync(MotionStopScript, Step).ConfigureAwait(false)) ?? new JsonArray();

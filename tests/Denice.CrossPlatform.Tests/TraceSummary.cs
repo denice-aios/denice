@@ -36,6 +36,37 @@ internal static class TraceSummary
     /// <param name="events">The protocol events the session read.</param>
     /// <param name="count">How many lines of the time and longest kinds.</param>
     /// <returns>The lines.</returns>
+    /// <summary>THROWAWAY (mp-proof): the trace's process priority, visibility and throttling events, one line each.</summary>
+    /// <param name="events">The protocol events the session read.</param>
+    /// <returns>The lines.</returns>
+    internal static IEnumerable<string> ProbeLines(IEnumerable<JsonNode> events)
+    {
+        JsonNode[] slices = [.. events
+            .Where(message => string.Equals((string?)message["method"], "Tracing.dataCollected", StringComparison.Ordinal))
+            .SelectMany(message => message["params"]?["value"]?.AsArray() ?? [])
+            .OfType<JsonNode>()];
+        double origin = slices.Select(slice => (double?)slice["ts"] ?? double.MaxValue).DefaultIfEmpty(0).Min();
+        string[] words = ["priority", "visib", "hidden", "shown", "background", "foreground", "throttl", "occlu", "frozen", "freeze", "lifecycle", "budget", "taskrole", "qos"];
+        int lines = 0;
+        foreach (JsonNode slice in slices)
+        {
+            string name = (string?)slice["name"] ?? string.Empty;
+            string args = slice["args"]?.ToJsonString() ?? string.Empty;
+            string text = name + " " + args;
+            if (!words.Any(word => text.Contains(word, StringComparison.OrdinalIgnoreCase)) || lines >= 400)
+            {
+                continue;
+            }
+
+            lines++;
+            double ms = (((double?)slice["ts"] ?? origin) - origin) / Microseconds;
+            string shortArgs = args.Length > 300 ? args[..300] : args;
+            yield return string.Create(CultureInfo.InvariantCulture, $"probe event: at {ms:F0} ms pid {slice["pid"]} tid {slice["tid"]} ph {Phase(slice)} cat {(string?)slice["cat"]} {name} {shortArgs}");
+        }
+
+        yield return string.Create(CultureInfo.InvariantCulture, $"probe events: {lines} of {slices.Length}");
+    }
+
     internal static IEnumerable<string> Lines(IEnumerable<JsonNode> events, int count)
     {
         JsonNode[] slices = [.. events

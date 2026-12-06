@@ -160,6 +160,12 @@ internal sealed class CefChromiumRuntime : IChromiumRuntime
             commandLine.AppendSwitch("run-all-compositor-stages-before-draw");
             commandLine.AppendSwitch("enable-features", "NetworkServiceInProcess2");
             commandLine.AppendSwitch("disable-notifications");
+            if (string.Equals(ServiceLookup.Get<IEnvironment>().GetEnvironmentVariable("DENICE_PROBE_DISABLE_RENDERER_BACKGROUNDING"), "1", StringComparison.Ordinal))
+            {
+                // THROWAWAY (mp-proof): the renderer-backgrounding probe's "with" mode.
+                commandLine.AppendSwitch("disable-renderer-backgrounding");
+            }
+
             List<string> disabled = ["AudioServiceOutOfProcess"];
             if (ServiceLookup.Get<IPageSpeech>().ExtensionDirectory is { } extension)
             {
