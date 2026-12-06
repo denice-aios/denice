@@ -19,6 +19,7 @@ internal sealed class FrameClock
     {
         FramesPerSecond = framesPerSecond;
         OriginTimestamp = ServiceLookup.Get<TimeProvider>().GetTimestamp();
+        System.Console.Error.WriteLine($"PROBE origin ts {OriginTimestamp} freq {ServiceLookup.Get<TimeProvider>().TimestampFrequency} sw {System.Diagnostics.Stopwatch.GetTimestamp()} swfreq {System.Diagnostics.Stopwatch.Frequency}");
     }
 
     /// <summary>Gets the frame slots per second, the video timestamp rate.</summary>

@@ -363,6 +363,7 @@ internal sealed class DesktopFrames
             if (_frames is { } frames)
             {
                 _statistics.BrowserFrameImported(frames.Elapsed, imported, waited);
+                System.Console.Error.WriteLine($"PROBE import {layer} at {frames.Elapsed.TotalMilliseconds:F1} ms ({width}x{height}) began {(started - frames.OriginTimestamp) * 1000.0 / clock.TimestampFrequency:F1} ms");
             }
         }
     }

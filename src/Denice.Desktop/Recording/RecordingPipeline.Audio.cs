@@ -14,6 +14,7 @@ namespace Denice.Desktop.Recording;
 internal sealed partial class RecordingPipeline
 {
     private string? _audioError;
+    private float _probePrevious;
     private int _channels;
     private int _sampleRate;
 
@@ -65,6 +66,18 @@ internal sealed partial class RecordingPipeline
 
         RequireThread();
         RecordingAudioTimeline.Placement placement = _timeline!.Place(pts, frames, _sampleRate, _audio!.CommittedPosition);
+        float probePeak = 0;
+        foreach (float value in planarSamples[..frames])
+        {
+            probePeak = Math.Max(probePeak, Math.Abs(value));
+        }
+
+        if (probePeak > 0.2f && _probePrevious < 0.02f)
+        {
+            System.Console.Error.WriteLine($"PROBE packet onset pts {pts - (Denice.Desktop.Recording.FrameClock.Nanoseconds(_frames!.OriginTimestamp) / 1_000_000)} ms after origin, placed at {placement.Position * 1000.0 / _sampleRate:F1} ms, trimmed {placement.TrimmedFrames}, committed {_audio.CommittedPosition * 1000.0 / _sampleRate:F1} ms, delivered at {_frames.Elapsed.TotalMilliseconds:F1} ms, frames {frames}");
+        }
+
+        _probePrevious = probePeak;
         try
         {
             ServiceLookup.Get<IVideoEncoder>().ThrowIfFailed();

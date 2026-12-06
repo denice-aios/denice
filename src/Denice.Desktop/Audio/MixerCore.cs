@@ -35,6 +35,20 @@ internal sealed class MixerCore : IMixerRender
     private long _droppedReported;
     private long _silentThrough;
     private long _silenceReported;
+    internal static readonly long[] ProbeHost = new long[64];
+    internal static readonly long[] ProbeNow = new long[64];
+    internal static readonly int[] ProbeFrames = new int[64];
+    internal static int ProbeCount;
+    internal static float ProbePrevious;
+
+    internal static void ProbeDump(long originTimestamp)
+    {
+        long originNs = Denice.Desktop.Recording.FrameClock.Nanoseconds(originTimestamp);
+        for (int index = 0; index < ProbeCount; index++)
+        {
+            System.Console.Error.WriteLine($"PROBE mixer onset cycle host {(ProbeHost[index] - originNs) / 1e6:F1} ms, rendered at {(Denice.Desktop.Recording.FrameClock.Nanoseconds(ProbeNow[index]) - originNs) / 1e6:F1} ms, frames {ProbeFrames[index]}");
+        }
+    }
 
     /// <summary>
     /// Initializes a new instance of the <see cref="MixerCore"/> class: the process's one mixer, made only in the assembly's
@@ -109,6 +123,21 @@ internal sealed class MixerCore : IMixerRender
             // silence to there (DrainTo); an encoder that interleaves its tracks holds the video back while audio stops. Not
             // its end: an output that renders cycles back to back (libpulse's write requests) stamps the next cycle before
             // this one's end, and silence past that would cut the start of the sound that follows.
+            float probePeak = 0;
+            foreach (float value in mixLeft)
+            {
+                probePeak = Math.Max(probePeak, Math.Abs(value));
+            }
+
+            if (probePeak > 0.2f && ProbePrevious < 0.02f && ProbeCount < ProbeHost.Length)
+            {
+                ProbeHost[ProbeCount] = hostNanoseconds;
+                ProbeNow[ProbeCount] = System.Diagnostics.Stopwatch.GetTimestamp();
+                ProbeFrames[ProbeCount] = frames;
+                ProbeCount++;
+            }
+
+            ProbePrevious = probePeak;
             if (claims.Length > 0 || speech > 0 || sound > 0)
             {
                 _ = _mixed.TryWrite(mixLeft, mixRight, hostNanoseconds);

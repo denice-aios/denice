@@ -245,6 +245,8 @@ internal sealed partial class RecordingPipeline
             return;
         }
 
+        Denice.Desktop.Audio.MixerCore.ProbeDump(_frames!.OriginTimestamp);
+
         IVideoEncoder encoder = ServiceLookup.Get<IVideoEncoder>();
         RequireThread();
         _accepting = false;
