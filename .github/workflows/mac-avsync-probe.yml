@@ -28,7 +28,7 @@ jobs:
         run: eng/ci-restore-signing-key.sh public
       - name: Install ffmpeg (ffprobe)
         run: command -v ffprobe || brew install ffmpeg
-      - name: Build (probe code: analyzers off)
+      - name: Build with analyzers off (probe code)
         run: dotnet build tests/Denice.CrossPlatform.Tests/Denice.CrossPlatform.Tests.csproj -c Release -p:RunAnalyzers=false -p:TreatWarningsAsErrors=false
       - name: Screen fixture twice
         run: |
