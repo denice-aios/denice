@@ -194,7 +194,7 @@ internal sealed class MacVideoEncoder : IVideoEncoder
 
     /// <inheritdoc />
     public bool FinishWriting() =>
-        ServiceLookup.Get<IVideoWriter>().FinishWriting(Writer) ? true : throw WriterError("Cannot finalize recording; recoverable fragments remain at " + _destination);
+        ServiceLookup.Get<IVideoWriter>().FinishWriting(Writer) ? true : throw WriterError("Cannot finalize recording at " + _destination);
 
     /// <inheritdoc />
     public void Cancel() => ServiceLookup.Get<IVideoWriter>().CancelWriting(Writer);

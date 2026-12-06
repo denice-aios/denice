@@ -95,6 +95,12 @@ public sealed class RecordingSpecTests : IDisposable
     [InlineData(1024, 768, 60, 60, false, 0, 0)]
     [InlineData(1024, 768, 240, 162, true, 0, 0)]
     [InlineData(2048, 1450, 240, 230, false, 72, 65)]
+
+    // A pause just over a second (frame 0 on screen for 62 slots, 1.033 s) and one of five seconds, each followed by frames:
+    // with one-second movie fragments these failed AVAssetWriter with -11800 / -16341 (CI run 47576920425); unfragmented,
+    // each frame stays on screen through its pause with no copy.
+    [InlineData(1024, 768, 180, 180, false, 0, 61)]
+    [InlineData(1024, 768, 420, 420, false, 0, 300)]
     public void NativeEncoderFinalizesVideoAndCapturedPcm(int width, int height, int totalFrames, int audioFrameLimit, bool audioBeforeVideo, int audioStartFrame, int startupSkipFrames)
     {
         // Real time: the hardware encoder is paced and measured on the real clock.

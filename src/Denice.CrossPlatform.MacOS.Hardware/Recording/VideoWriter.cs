@@ -98,7 +98,6 @@ internal sealed partial class VideoWriter : IVideoWriter
         nint pool = CreatePool();
         try
         {
-            runtime.Send(Writer(writer), runtime.Selector("setMovieFragmentInterval:"), new PresentationTime(1, 1));
             if (!runtime.SendBool(Writer(writer), runtime.Selector("startWriting")))
             {
                 return false;

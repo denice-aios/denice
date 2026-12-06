@@ -220,7 +220,7 @@ public sealed class MacVideoEncoderTests : IDisposable
         Action finish = () => encoder.FinishWriting();
 
         _writer.VideoFinished.Should().BeTrue();
-        finish.Should().Throw<RecordingException>().WithMessage($"Cannot finalize recording; recoverable fragments remain at {Destination}: {WriterError}");
+        finish.Should().Throw<RecordingException>().WithMessage($"Cannot finalize recording at {Destination}: {WriterError}");
     }
 
     [Fact]
