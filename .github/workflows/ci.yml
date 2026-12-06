@@ -395,6 +395,10 @@ jobs:
           DENICE_STRONGNAME_PUBLICKEY: ${{ secrets.DENICE_STRONGNAME_PUBLICKEY }}
           DENICE_STRONGNAME_SNK: ${{ github.event_name == 'push' && secrets.DENICE_STRONGNAME_SNK || '' }}
         run: eng/ci-restore-signing-key.sh ${{ github.event_name == 'push' && 'private' || 'public' }}
+      # Only the osx-arm64 leg installs the cargo tools; the Intel leg builds with the runner's rustup, which fetches the
+      # pinned toolchain (rust/rust-toolchain.toml) the first time cargo runs, as its layout build always has.
+      - uses: ./.github/actions/install-pinned-rust
+        if: matrix.rid == 'osx-arm64'
       - name: Build (the lint/analyzer gate too)
         run: |
           mkdir -p evidence
@@ -405,25 +409,6 @@ jobs:
         with:
           rid: ${{ matrix.rid }}
           version: ${{ needs.version.outputs.version }}
-      # The toolchains and cargo tools are reinstalled only when a pin changes (they took 3-7 minutes per OS every run).
-      - name: Cache the pinned Rust toolchains and cargo tools
-        if: matrix.rid == 'osx-arm64'
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.rustup/toolchains
-            ~/.rustup/update-hashes
-            ~/.cargo/bin
-            ~/.cargo/.crates.toml
-            ~/.cargo/.crates2.json
-          key: rust-tools-${{ runner.os }}-${{ hashFiles('rust/rust-toolchain.toml', 'rust/lints/denice_rules/rust-toolchain*', 'eng/dev-tools.json') }}
-      - name: Install the pinned Rust toolchains and cargo tools (eng/devsetup.sh)
-        if: matrix.rid == 'osx-arm64'
-        # The same install a developer runs (eng/devsetup.sh): both pinned toolchains (rust/rust-toolchain.toml with its
-        # components and all six targets; the custom rules' nightly) and the cargo tools at their eng/dev-tools.json pins.
-        # What the cache restored is found and skipped.
-        shell: bash
-        run: eng/devsetup.sh install rust
       - name: Build both mac install layouts (loader + versioned entry + Denice Runtime)
         id: layouts
         run: |
@@ -677,6 +662,13 @@ jobs:
             done < <(find "$CEF/Libraries" -type f -print0)
             codesign --force --options runtime $TS --keychain "$KC" --sign "$IDENTITY" "$CEF"
             codesign --verify --deep --strict "$CEF"
+            # The browser helper apps (the standard set, eng/macos/helpers): each with only Chromium's entitlements for
+            # its variant, none for the base and Alerts apps. $sign_entitlements is empty or one --entitlements pair.
+            while IFS='|' read -r name _id entitlements; do
+              sign_entitlements=(); [ -z "$entitlements" ] || sign_entitlements=(--entitlements "$entitlements")
+              codesign --force --options runtime $TS ${sign_entitlements[@]+"${sign_entitlements[@]}"} --keychain "$KC" --sign "$IDENTITY" "$V/CEF/$name.app"
+              codesign --verify --strict "$V/CEF/$name.app"
+            done < <(source eng/macos/helpers/helper-apps.sh && helper_apps)
             # Sign the root app once and copy it into the version: two separate signatures differ (each carries its
             # own signing time), and ci-stage-layout.sh requires the carried loader to equal the root one.
             # $TS is empty (test) or --timestamp (developer-id), so it is left unquoted on purpose.
@@ -816,6 +808,7 @@ jobs:
           DENICE_STRONGNAME_PUBLICKEY: ${{ secrets.DENICE_STRONGNAME_PUBLICKEY }}
           DENICE_STRONGNAME_SNK: ${{ github.event_name == 'push' && secrets.DENICE_STRONGNAME_SNK || '' }}
         run: eng/ci-restore-signing-key.sh ${{ github.event_name == 'push' && 'private' || 'public' }}
+      - uses: ./.github/actions/install-pinned-rust
       - name: Build (the lint/analyzer gate too)
         # bash (not the default pwsh) so $AG word-splits into separate -p args, matching the mac/linux jobs;
         # under pwsh "$env:AG" is passed as ONE malformed argument and DeniceStampVersion fails the build.
@@ -829,25 +822,6 @@ jobs:
         with:
           rid: win-x64
           version: ${{ needs.version.outputs.version }}
-      # The toolchains and cargo tools are reinstalled only when a pin changes (they took 3-7 minutes per OS every run).
-      - name: Cache the pinned Rust toolchains and cargo tools
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.rustup/toolchains
-            ~/.rustup/update-hashes
-            ~/.cargo/bin
-            ~/.cargo/.crates.toml
-            ~/.cargo/.crates2.json
-          key: rust-tools-${{ runner.os }}-${{ hashFiles('rust/rust-toolchain.toml', 'rust/lints/denice_rules/rust-toolchain*', 'eng/dev-tools.json') }}
-      - name: Install the pinned Rust toolchains and cargo tools (eng/devsetup.ps1)
-        # The same install a developer runs (eng/devsetup.ps1): both pinned toolchains (rust/rust-toolchain.toml with its
-        # components and all six targets; the custom rules' nightly) and the cargo tools at their eng/dev-tools.json pins.
-        # What the cache restored is found and skipped.
-        shell: pwsh
-        run: |
-          ./eng/devsetup.ps1 install rust
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Build both windows install layouts (loader + versioned entry + Denice Runtime)
         shell: bash
         run: |
@@ -914,7 +888,8 @@ jobs:
       # tests, so the setup programs are built once (from the signed layouts), signed, and the tests below install the
       # signed setup that ships; a pull request (no signing) builds and tests the unsigned setup, as before.
       - name: Signing hand-off 1 of 2 — collect Denice's unsigned files from both layouts
-        # Denice's own files in each layout: the root loader, the versioned entry and the Denice.*.dll assemblies. The
+        # Denice's own files in each layout: the root loader, the versioned entry, the browser helper (its place in
+        # eng/loader-protocol.json, browser.helper.win) and the Denice.*.dll assemblies. The
         # carried loader is not handed off: it is copied from the signed root one afterwards, because two separate
         # signatures differ (each has its own timestamp) and ci-stage-layout.sh requires the two to be equal. The .NET
         # runtime's own files keep Microsoft's signatures.
@@ -923,9 +898,10 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $out = Join-Path $env:RUNNER_TEMP 'winsign\layouts-unsigned'
+          $helper = (Get-Content eng/loader-protocol.json -Raw | ConvertFrom-Json).browser.helper.win -replace '/', '\'
           foreach ($rid in 'win-x64','win-arm64') {
             $layout = "layouts\$rid"; $versionRel = "versions\$env:DENICE_ASSET_VERSION"
-            $rels = @('denice.exe', "$versionRel\denice-v$env:DENICE_ASSET_VERSION-$rid.exe") +
+            $rels = @('denice.exe', "$versionRel\denice-v$env:DENICE_ASSET_VERSION-$rid.exe", "$versionRel\$helper") +
                     @(Get-ChildItem -Path (Join-Path $layout $versionRel) -Filter 'Denice.*.dll' | ForEach-Object { "$versionRel\$($_.Name)" })
             foreach ($rel in $rels) {
               $dest = Join-Path $out "$rid\$rel"
@@ -1290,6 +1266,7 @@ jobs:
           DENICE_STRONGNAME_PUBLICKEY: ${{ secrets.DENICE_STRONGNAME_PUBLICKEY }}
           DENICE_STRONGNAME_SNK: ${{ github.event_name == 'push' && secrets.DENICE_STRONGNAME_SNK || '' }}
         run: eng/ci-restore-signing-key.sh ${{ github.event_name == 'push' && 'private' || 'public' }}
+      - uses: ./.github/actions/install-pinned-rust
       - name: Build (the lint/analyzer gate too)
         run: |
           mkdir -p evidence
@@ -1307,25 +1284,6 @@ jobs:
       - name: Compile the dev-key generator (build only)
         if: env.TESTS_PROVEN != 'true'
         run: dotnet build eng/dev-keys/generate-dev-keys.cs
-      # The toolchains and cargo tools are reinstalled only when a pin changes (they took 3-7 minutes per OS every run).
-      - name: Cache the pinned Rust toolchains and cargo tools
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.rustup/toolchains
-            ~/.rustup/update-hashes
-            ~/.cargo/bin
-            ~/.cargo/.crates.toml
-            ~/.cargo/.crates2.json
-          key: rust-tools-${{ runner.os }}-${{ hashFiles('rust/rust-toolchain.toml', 'rust/lints/denice_rules/rust-toolchain*', 'eng/dev-tools.json') }}
-      - name: Install the pinned Rust toolchains, cargo tools, Zig and cargo-zigbuild (eng/devsetup.sh)
-        # The same install a developer runs (eng/devsetup.sh): both pinned toolchains (rust/rust-toolchain.toml with its
-        # components and all six targets; the custom rules' nightly) and the cargo tools at their eng/dev-tools.json pins.
-        # What the cache restored is found and skipped.
-        # Linux Rust programs link against glibc 2.17 through Zig and cargo-zigbuild (pkg-2a7c75112d13); Zig is checked
-        # against its eng/dev-tools.json SHA-256 before it is unpacked.
-        shell: bash
-        run: eng/devsetup.sh install rust zig
       - name: Build both linux install layouts (loader + versioned entry + Denice Runtime)
         # cargo-zigbuild links both architectures from this arm64 runner, against glibc 2.17.
         run: |
@@ -1501,6 +1459,7 @@ jobs:
         env:
           DENICE_STRONGNAME_PUBLICKEY: ${{ secrets.DENICE_STRONGNAME_PUBLICKEY }}
         run: eng/ci-restore-signing-key.sh public
+      - uses: ./.github/actions/install-pinned-rust
       - name: Build (fingerprinted before the tests write into bin/)
         shell: bash
         run: dotnet build -c Release $AG

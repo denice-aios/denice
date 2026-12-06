@@ -63,6 +63,18 @@ internal static class BrowserAudioFixture
         stage("browser audio verified: " + units.Report + "; " + ServiceLookup.Get<SpeechRedirection>().Report);
     }
 
+    /// <summary>Runs the second-instance scenario (<see cref="SecondBrowserScenario"/>) on the AppKit main thread, silently.</summary>
+    /// <param name="layer">The fixture child's layer, over production with the browser host the scenario selected.</param>
+    /// <param name="directory">The fixture's working directory.</param>
+    /// <param name="stage">Writes a progress marker.</param>
+    internal static void RunSecondBrowser(TestLayer layer, string directory, Action<string> stage)
+    {
+        IAppKitApplication app = ServiceLookup.Get<IAppKitApplication>();
+        app.Start();
+        using FakeMixerOutput output = SilentCoreAudioOutput();
+        SecondBrowserScenario.RunOnSilentMixer(layer, output, browser => Pump(app, browser), ServiceLookup.Get<TimeProvider>(), directory, stage);
+    }
+
     /// <summary>One pump of the browser and of the AppKit main thread.</summary>
     /// <param name="app">The AppKit application.</param>
     /// <param name="browser">The browser.</param>

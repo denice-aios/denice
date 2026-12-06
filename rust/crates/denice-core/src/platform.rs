@@ -63,6 +63,67 @@ const BROWSER_LIBRARY: &str = crate::protocol::BROWSER_LIBRARY_OSX;
 #[cfg(target_os = "linux")]
 const BROWSER_LIBRARY: &str = crate::protocol::BROWSER_LIBRARY_LINUX;
 
+/// The browser helper's path in a version folder on this platform (eng/loader-protocol.json, `browser.helper`).
+#[must_use]
+pub const fn browser_helper() -> &'static str {
+    BROWSER_HELPER
+}
+
+#[cfg(windows)]
+const BROWSER_HELPER: &str = crate::protocol::BROWSER_HELPER_WIN;
+#[cfg(target_os = "macos")]
+const BROWSER_HELPER: &str = crate::protocol::BROWSER_HELPER_OSX;
+#[cfg(target_os = "linux")]
+const BROWSER_HELPER: &str = crate::protocol::BROWSER_HELPER_LINUX;
+
+/// The browser library of the version folder a browser helper program belongs to. The helper sits at
+/// [`browser_helper`] in its version folder; on macOS Chromium also starts the same program as a variant app beside it
+/// (`Denice Helper (Renderer).app/Contents/MacOS/Denice Helper (Renderer)`), at the same depth in the same folder. `None`
+/// when the program is not at that depth under the helper's folder.
+#[must_use]
+pub fn browser_library_beside_helper(helper_program: &Path) -> Option<PathBuf> {
+    let helper = Path::new(browser_helper());
+    let version_dir = helper_program.ancestors().nth(helper.components().count())?;
+    let place = helper.components().next()?;
+    let in_place = helper_program.strip_prefix(version_dir).ok()?.components().next()? == place;
+    in_place.then(|| version_file(version_dir, browser_library()))
+}
+
+/// The file at `protocol_path` in `version_dir`. A path in eng/loader-protocol.json separates its folders with `/`; each
+/// becomes a separate component here, so the result uses this OS's own separator (Windows's `LoadLibraryExW` with
+/// `LOAD_WITH_ALTERED_SEARCH_PATH` requires backslashes).
+#[must_use]
+pub fn version_file(version_dir: &Path, protocol_path: &str) -> PathBuf {
+    let mut path = version_dir.to_path_buf();
+    path.extend(protocol_path.split('/'));
+    path
+}
+
+/// Loads a library of a version folder at `path`, such as the browser library (CEF) or a shared library the entry loads
+/// first: on Windows the library's own folder is searched for its dependencies (for CEF, `chrome_elf.dll` and the rest
+/// of `CEF/`). Its static initializers run on the calling thread.
+///
+/// # Errors
+/// Returns why the library could not be loaded.
+pub fn load_library(path: &Path) -> Result<libloading::Library, libloading::Error> {
+    load_library_with_its_folder(path)
+}
+
+#[cfg(windows)]
+#[allow(unsafe_code)]
+fn load_library_with_its_folder(path: &Path) -> Result<libloading::Library, libloading::Error> {
+    use libloading::os::windows::{LOAD_WITH_ALTERED_SEARCH_PATH, Library};
+    // SAFETY: the library is from the version folder; loading runs its initializers on the calling thread.
+    unsafe { Library::load_with_flags(path, LOAD_WITH_ALTERED_SEARCH_PATH) }.map(Into::into)
+}
+
+#[cfg(not(windows))]
+#[allow(unsafe_code)]
+fn load_library_with_its_folder(path: &Path) -> Result<libloading::Library, libloading::Error> {
+    // SAFETY: the library is from the version folder; loading runs its initializers on the calling thread.
+    unsafe { libloading::Library::new(path) }
+}
+
 /// The libraries the entry loads first, in order, by their path in a version folder on this platform
 /// (eng/loader-protocol.json, `sharedLibraries`).
 #[must_use]

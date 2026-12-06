@@ -16,6 +16,9 @@ namespace Denice.CrossPlatform.Tests;
 internal sealed class ProofChromiumHost(IChromiumHost inner) : IChromiumHost
 {
     /// <inheritdoc />
+    public string BrowserHelper => inner.BrowserHelper;
+
+    /// <inheritdoc />
     public void ConfigureSettings(CefSettings settings) => inner.ConfigureSettings(settings);
 
     /// <inheritdoc />

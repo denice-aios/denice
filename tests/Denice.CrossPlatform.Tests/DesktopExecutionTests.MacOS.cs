@@ -95,6 +95,7 @@ public sealed partial class DesktopExecutionTests(ITestOutputHelper output)
     [InlineData("recovery")]
     [InlineData(ScreenSlice.Scenario)]
     [InlineData(DiagnosticsSlice.Scenario)]
+    [InlineData(SecondBrowserScenario.Name)]
     public async Task NativeDesktopCompletesWithRenderedContent(string scenario)
     {
         using TestLayer layer = TestLookup.Begin(Unfaked.Production);
@@ -143,6 +144,7 @@ public sealed partial class DesktopExecutionTests(ITestOutputHelper output)
     [InlineData("compositor")]
     [InlineData("desktop")]
     [InlineData("recovery")]
+    [InlineData(SecondBrowserScenario.Name)]
     public Task NativeDesktopCompletesWithSoftwareGraphics(string scenario) => NativeDesktopCompletesWithRenderedContent(SoftwareGraphicsPrefix + scenario);
 
     /// <summary>Records the timed-out child's thread stacks with the system sampler before it is killed. Best effort: it never
@@ -223,7 +225,7 @@ public sealed partial class DesktopExecutionTests(ITestOutputHelper output)
 
         bool software = args[0].StartsWith(SoftwareGraphicsPrefix, StringComparison.Ordinal);
         string scenario = software ? args[0][SoftwareGraphicsPrefix.Length..] : args[0];
-        if (scenario is not ("browser-audio" or "compositor" or "desktop" or "recovery" or "recovery-audio" or ScreenSlice.Scenario or DiagnosticsSlice.Scenario or FrameSignalScenario))
+        if (scenario is not ("browser-audio" or "compositor" or "desktop" or "recovery" or "recovery-audio" or ScreenSlice.Scenario or DiagnosticsSlice.Scenario or FrameSignalScenario or SecondBrowserScenario.Name))
         {
             return 2;
         }
@@ -245,6 +247,10 @@ public sealed partial class DesktopExecutionTests(ITestOutputHelper output)
         if (string.Equals(scenario, "browser-audio", StringComparison.Ordinal))
         {
             BrowserAudioFixture.Run(layer, directory, FixtureChildProcess.Stage);
+        }
+        else if (string.Equals(scenario, SecondBrowserScenario.Name, StringComparison.Ordinal))
+        {
+            BrowserAudioFixture.RunSecondBrowser(layer, directory, FixtureChildProcess.Stage);
         }
         else if (string.Equals(scenario, "compositor", StringComparison.Ordinal))
         {
@@ -303,6 +309,9 @@ public sealed partial class DesktopExecutionTests(ITestOutputHelper output)
         IPlatformDesktop desktop = ServiceLookup.Get<IPlatformDesktop>();
         string cache = Path.Combine(directory, "cache-" + id);
         BootSeen seen = slice(clock, FixtureChildProcess.Stage, (application, startup) => desktop.RunAndShutDown(run => run.Run(application, startup, recording, seconds, new RunControl(), clock, cache, ScreenSlice.DebugPort, TimeSpan.FromSeconds(10), ScreenSlice.RecordingSize)), () => desktop.LastFrameStatistics);
+
+        // No sync check on macOS until its recordings carry sound and picture in sync (issue #195: sound 140-180 ms ahead of
+        // the picture, in single-process as in multi-process); Linux and Windows check it (AssertRecordedInSync).
         ScreenSlice.AssertRecorded(recording, desktop.LastRecordingError, desktop.LastFrameStatistics, seen, new MacRecordingDecoder());
     }
 

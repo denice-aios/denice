@@ -5,13 +5,15 @@
 unsafe_allowed = [
   "crates/denice-entry/src/hosting.rs",      # .NET hostfxr and the libraries loaded before it
   "crates/denice-loader/src/launcher.rs",    # Ctrl+C handling while the version runs
-  "crates/denice-core/src/platform.rs",      # exit through the C runtime on Windows
+  "crates/denice-core/src/platform.rs",      # exit through the C runtime on Windows; loading a version folder's libraries
+  "crates/denice-browser-helper/src/subprocess.rs", # CEF's C API (cef_api_hash, cef_execute_process)
 ]
 # R3 (C# DN0009/DN0101): branching on the OS or architecture.
 os_branching_allowed = [
   "crates/denice-core/src/platform.rs",
   "crates/denice-loader/src/launcher.rs",
   "crates/denice-entry/src/hosting.rs",
+  "crates/denice-browser-helper/src/subprocess.rs", # cef_main_args_t differs on Windows
 ]
 # R4 (C# DN0011): the single owners of processes and environment variables.
 process_allowed = ["crates/denice-loader/src/launcher.rs"]
@@ -29,6 +31,10 @@ may_use = ["denice_core"]
 
 [[denice_rules.crate_dependencies]]
 krate = "denice_entry"
+may_use = ["denice_core"]
+
+[[denice_rules.crate_dependencies]]
+krate = "denice_browser_helper"
 may_use = ["denice_core"]
 
 [[denice_rules.crate_dependencies]]

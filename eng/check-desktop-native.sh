@@ -38,6 +38,17 @@ while IFS= read -r shared; do
   check_binary "$shared"
 done < <(jq -r --arg os "${RID%%-*}" '.sharedLibraries[$os][]' "$PROTOCOL")
 check_binary "$SKIA"
+# The browser helper, at the protocol's place (eng/build-browser-helper.sh); on macOS the whole standard helper set.
+case "$RID" in
+  osx-*)
+    # shellcheck source=eng/macos/helpers/helper-apps.sh
+    source "$(dirname "${BASH_SOURCE[0]}")/macos/helpers/helper-apps.sh"
+    while IFS='|' read -r name _id _entitlements; do
+      check_binary "CEF/$name.app/Contents/MacOS/$name"
+    done < <(helper_apps)
+    ;;
+  *) check_binary "$(jq -er --arg os "${RID%%-*}" '.browser.helper[$os]' "$(dirname "${BASH_SOURCE[0]}")/loader-protocol.json")" ;;
+esac
 while IFS= read -r -d '' binary; do
   [ "$binary" = "$ROOT/$CEF" ] || check_binary "${binary#"$ROOT/"}"
 done < <(find "$ROOT/CEF" -type f \( -name '*.dll' -o -name '*.so' -o -name '*.so.*' -o -name '*.dylib' \) -print0)
