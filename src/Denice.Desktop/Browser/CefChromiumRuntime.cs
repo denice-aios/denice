@@ -20,6 +20,7 @@ internal sealed class CefChromiumRuntime : IChromiumRuntime
     private const int MaxImmediateRuns = 8;
 
     private readonly WorkRequests _work = new();
+    private readonly ChildProcesses _children = new();
     private readonly Application _application;
     private Client? _client;
 
@@ -27,7 +28,7 @@ internal sealed class CefChromiumRuntime : IChromiumRuntime
     /// Initializes a new instance of the <see cref="CefChromiumRuntime"/> class: the process's one, made only in the
     /// assembly's Register method.
     /// </summary>
-    internal CefChromiumRuntime() => _application = new Application(_work);
+    internal CefChromiumRuntime() => _application = new Application(_work, _children);
 
     /// <inheritdoc />
     public void Load() => ServiceLookup.Get<ICefRuntimeLoader>().Load();
@@ -54,6 +55,7 @@ internal sealed class CefChromiumRuntime : IChromiumRuntime
         // CEF starts the browser's page processes from the browser helper beside CEF (eng/loader-protocol.json,
         // browser.helper), never from DENICE's own programs.
         settings.BrowserSubprocessPath = Path.Combine(ServiceLookup.Get<IEnvironment>().GetBaseDirectory(), host.BrowserHelper);
+        _children.LogFile = settings.LogFile;
         CefRuntime.Initialize(new CefMainArgs(["denice"]), settings, _application, nint.Zero);
     }
 
@@ -134,11 +136,30 @@ internal sealed class CefChromiumRuntime : IChromiumRuntime
         internal bool TakeImmediate() => Interlocked.Exchange(ref _immediate, 0) == 1;
     }
 
-    private sealed class Application(WorkRequests work) : CefApp
+    /// <summary>What the browser gives each process CEF starts from the browser helper.</summary>
+    private sealed class ChildProcesses
     {
-        private readonly Pumping _pumping = new(work);
+        /// <summary>Gets or sets the browser's log file (CefSettings.LogFile), named on each process's command line.</summary>
+        internal string? LogFile { get; set; }
 
-        protected override CefBrowserProcessHandler GetBrowserProcessHandler() => _pumping;
+        /// <summary>
+        /// Names the browser's log file on a process's command line, unless CEF already did: the helper writes there
+        /// why it could not run the process, which the browser otherwise sees only as an exit code.
+        /// </summary>
+        internal void Configure(CefCommandLine commandLine)
+        {
+            if (LogFile is { } logFile && !commandLine.HasSwitch("log-file"))
+            {
+                commandLine.AppendSwitch("log-file", logFile);
+            }
+        }
+    }
+
+    private sealed class Application(WorkRequests work, ChildProcesses children) : CefApp
+    {
+        private readonly BrowserProcess _browserProcess = new(work, children);
+
+        protected override CefBrowserProcessHandler GetBrowserProcessHandler() => _browserProcess;
 
         protected override void OnBeforeCommandLineProcessing(string processType, CefCommandLine commandLine)
         {
@@ -168,9 +189,14 @@ internal sealed class CefChromiumRuntime : IChromiumRuntime
         }
     }
 
-    /// <summary>Records CEF's requests for immediate main-thread work for the pump.</summary>
-    private sealed class Pumping(WorkRequests work) : CefBrowserProcessHandler
+    /// <summary>
+    /// Records CEF's requests for immediate main-thread work for the pump, and gives each process CEF starts what the
+    /// browser names for it.
+    /// </summary>
+    private sealed class BrowserProcess(WorkRequests work, ChildProcesses children) : CefBrowserProcessHandler
     {
+        protected override void OnBeforeChildProcessLaunch(CefCommandLine commandLine) => children.Configure(commandLine);
+
         protected override void OnScheduleMessagePumpWork(long delayMs)
         {
             if (delayMs <= 0)
