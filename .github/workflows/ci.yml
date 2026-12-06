@@ -474,7 +474,8 @@ jobs:
           DENICE_EXPECT_ARCH: ${{ matrix.arch }}
           TEST_FILTER: ${{ matrix.filter }}
           SOLUTION: ${{ steps.tests.outputs.solution }}
-        run: dotnet test "$SOLUTION" -c Release $AG ${TEST_FILTER:+--filter "$TEST_FILTER"} -l "console;verbosity=detailed" --logger "trx;LogFileName=macos-${{ matrix.rid }}.trx"
+        # At a user-launched app's priority, not the runner's QoS clamp (eng/macos/run-unclamped.sh, issue #195).
+        run: eng/macos/run-unclamped.sh dotnet test "$SOLUTION" -c Release $AG ${TEST_FILTER:+--filter "$TEST_FILTER"} -l "console;verbosity=detailed" --logger "trx;LogFileName=macos-${{ matrix.rid }}.trx"
       - name: Save a proof for each test project that ran here
         if: env.TESTS_PROVEN != 'true' && steps.tests.outputs.run == 'true'
         uses: ./.github/actions/ci-test-reuse/save
