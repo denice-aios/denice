@@ -3,8 +3,7 @@
 # branch runs it.
 name: mp-names-mac (throwaway)
 on:
-  push:
-    branches: [mp-proof]
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
