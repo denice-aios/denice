@@ -97,3 +97,13 @@ fn a_program_outside_the_helpers_place_has_no_browser_library() {
 fn a_missing_browser_library_does_not_load() {
     assert!(load_library(Path::new("/nonexistent/CEF/libcef")).is_err());
 }
+
+#[test]
+fn a_protocol_path_in_a_version_folder_uses_this_oss_separator() {
+    let version_dir = Path::new("versions").join("0.1.5");
+    let file = version_file(&version_dir, "CEF/sub/libcef");
+    assert_eq!(file, version_dir.join("CEF").join("sub").join("libcef"));
+    let text = file.to_string_lossy();
+    let expected = ["versions", "0.1.5", "CEF", "sub", "libcef"].join(std::path::MAIN_SEPARATOR_STR);
+    assert_eq!(text, expected);
+}

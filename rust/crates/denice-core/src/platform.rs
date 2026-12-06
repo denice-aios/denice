@@ -86,7 +86,17 @@ pub fn browser_library_beside_helper(helper_program: &Path) -> Option<PathBuf> {
     let version_dir = helper_program.ancestors().nth(helper.components().count())?;
     let place = helper.components().next()?;
     let in_place = helper_program.strip_prefix(version_dir).ok()?.components().next()? == place;
-    in_place.then(|| version_dir.join(browser_library()))
+    in_place.then(|| version_file(version_dir, browser_library()))
+}
+
+/// The file at `protocol_path` in `version_dir`. A path in eng/loader-protocol.json separates its folders with `/`; each
+/// becomes a separate component here, so the result uses this OS's own separator (Windows's `LoadLibraryExW` with
+/// `LOAD_WITH_ALTERED_SEARCH_PATH` requires backslashes).
+#[must_use]
+pub fn version_file(version_dir: &Path, protocol_path: &str) -> PathBuf {
+    let mut path = version_dir.to_path_buf();
+    path.extend(protocol_path.split('/'));
+    path
 }
 
 /// Loads a library of a version folder at `path`, such as the browser library (CEF) or a shared library the entry loads
