@@ -139,6 +139,11 @@ internal sealed class CefChromiumRuntime : IChromiumRuntime
             commandLine.AppendSwitch("single-process");
             commandLine.AppendSwitch("in-process-gpu");
             commandLine.AppendSwitch("disable-gpu-sandbox");
+            if (System.Environment.GetEnvironmentVariable("DENICE_PROBE_SWITCH") is { Length: > 0 } probeSwitch)
+            {
+                commandLine.AppendSwitch(probeSwitch);
+                System.Console.Error.WriteLine("PROBE switch " + probeSwitch);
+            }
             if (ServiceLookup.Get<IPageSpeech>().ExtensionDirectory is { } extension)
             {
                 // Page speech: the bundled speech extension is the only speech engine. The disabled feature keeps

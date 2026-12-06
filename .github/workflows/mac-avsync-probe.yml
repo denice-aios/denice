@@ -29,20 +29,23 @@ jobs:
         run: command -v ffprobe || brew install ffmpeg
       - name: Build with analyzers off (probe code)
         run: dotnet build tests/Denice.CrossPlatform.Tests/Denice.CrossPlatform.Tests.csproj -c Release -p:RunAnalyzers=false -p:TreatWarningsAsErrors=false
-      - name: Screen fixture twice
+      - name: Screen fixture, as built and with the switch
         env:
           DENICE_PROBE_TRACE: ${{ github.workspace }}/out/trace
         run: |
           set +e
           mkdir -p out
-          for i in 1 2; do
+          for v in plain switch plain2 switch2; do
+            case $v in switch*) export DENICE_PROBE_SWITCH=run-all-compositor-stages-before-draw;; *) unset DENICE_PROBE_SWITCH;; esac
+            ( for i in $(seq 1 40); do sleep 3; for p in $(pgrep -f "Denice.CrossPlatform.Tests.app/Contents/MacOS"); do echo "=== t=$((i*3)) pid $p $(ps -o command= -p $p | cut -c1-200)"; sudo taskinfo $p 2>&1 | grep -i -E "qos|darwinbg|throttl|role|latency|suppress|nap|tier|effective|requested" | head -40; ps -M -p $p | awk 'NR==1||$0~/[0-9]/' | head -60; done; done ) > out/taskinfo-$v.txt 2>&1 &
+            watcher=$!
             dotnet test tests/Denice.CrossPlatform.Tests/Denice.CrossPlatform.Tests.csproj -c Release --no-build \
               --filter "FullyQualifiedName~DesktopExecutionTests.NativeDesktopCompletesWithRenderedContent&DisplayName~screen" \
-              -l "console;verbosity=detailed" > "out/run$i.txt" 2>&1
-            echo "run $i exit $? $(grep -o 'A/V sync:.*' "out/run$i.txt" | head -1)" | tee -a out/summary.txt
-            for f in $(find tests -path '*TestArtifacts/desktop-screen/*.mp4' -newer out/summary.txt 2>/dev/null) $(find tests -path '*TestArtifacts/desktop-screen/*.mp4' -mmin -10); do cp "$f" "out/run$i-$(basename "$f")"; done
+              -l "console;verbosity=detailed" > "out/$v.txt" 2>&1
+            echo "$v exit $?" | tee -a out/summary.txt
+            kill $watcher 2>/dev/null
+            for f in $(find tests -path '*TestArtifacts/desktop-screen/*.mp4' -mmin -6); do cp "$f" "out/$v-$(basename "$f")"; done
           done
-          for f in out/*.mp4; do echo "== $f"; ffprobe -v error -show_entries stream=codec_type,start_time,duration,time_base:stream_tags=:format=duration -of compact "$f"; ffprobe -v error -select_streams a -show_packets -read_intervals "%+0.2" -of compact=p=0 "$f" | head -5; done 2>&1 | tee out/ffprobe.txt
           cat out/summary.txt >> "$GITHUB_STEP_SUMMARY"
           exit 0
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
