@@ -25,7 +25,7 @@ public static class DiagnosticsMessages
     public static RequestMessage<Empty, Empty> Open { get; } = MessageType.Request("diagnostics.open", MessageSide.Core, ScreenJson.Default.Empty, ScreenJson.Default.Empty);
 
     /// <summary>Gets the request to show a card, answered once its entrance has ended.</summary>
-    public static RequestMessage<ShowCard, Empty> Show { get; } = MessageType.Request("diagnostics.show", MessageSide.Core, ScreenJson.Default.ShowCard, ScreenJson.Default.Empty);
+    public static RequestMessage<ShownCard, Empty> Show { get; } = MessageType.Request("diagnostics.show", MessageSide.Core, ScreenJson.Default.ShownCard, ScreenJson.Default.Empty);
 
     /// <summary>Gets every Diagnostics message.</summary>
     internal static IEnumerable<MessageType> All => [Facts, Run, View, Open, Show];

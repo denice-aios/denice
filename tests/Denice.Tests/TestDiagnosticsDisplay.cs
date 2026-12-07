@@ -5,7 +5,8 @@ using Denice.Abstractions.Contracts;
 namespace Denice.Tests;
 
 /// <summary>
-/// A test Diagnostics screen: it records each card it is asked to show in its <see cref="ScriptRunLog"/>, then does
+/// A test Diagnostics screen: it records each card it is asked to show, and each message card's message, in its
+/// <see cref="ScriptRunLog"/>, then does
 /// what the test chose (finish the entrance at once, never finish it, throw).
 /// </summary>
 public sealed class TestDiagnosticsDisplay : IDiagnosticsDisplay
@@ -32,9 +33,14 @@ public sealed class TestDiagnosticsDisplay : IDiagnosticsDisplay
         new TestDiagnosticsDisplay(log ?? throw new ArgumentNullException(nameof(log)), show);
 
     /// <inheritdoc />
-    public Task ShowAsync(DiagnosticsCard card, CancellationToken cancellation)
+    public Task ShowAsync(DiagnosticsCard card, string? message, CancellationToken cancellation)
     {
         _log.Shown.Add(card);
+        if (message is not null)
+        {
+            _log.Messages.Add(message);
+        }
+
         return _show(card, cancellation);
     }
 }

@@ -21,6 +21,9 @@ internal sealed class CefPlatformBrowser : IPlatformBrowser
     /// <summary>The most drain slices before CEF shuts down anyway, two seconds in all.</summary>
     internal const int DrainLimitSlices = 120;
 
+    /// <summary>The page Chromium crashes its graphics process for (content's debug URLs, <c>blink::kChromeUIGpuCrashURL</c>).</summary>
+    internal static readonly Uri GpuCrashPage = new("chrome://gpucrash/");
+
     /// <summary>One drain slice: one pump, then a frame's wait.</summary>
     private static readonly TimeSpan DrainSlice = TimeSpan.FromMilliseconds(1000.0 / 60);
 
@@ -52,7 +55,7 @@ internal sealed class CefPlatformBrowser : IPlatformBrowser
     public bool? ReducedMotion => _state.ReducedMotion;
 
     /// <inheritdoc />
-    public void Start(Uri url, int width, int height, string cachePath, int debugPort)
+    public void Start(Uri url, int width, int height, string cachePath, int debugPort, bool gpuOwnProcess)
     {
         ArgumentNullException.ThrowIfNull(url);
         if (_initialized)
@@ -68,7 +71,7 @@ internal sealed class CefPlatformBrowser : IPlatformBrowser
 
         // After CefRuntime.Load and before Initialize: the redirection must be in place before CEF creates any audio stream.
         _audio.Install();
-        runtime.Initialize(cachePath, debugPort);
+        runtime.Initialize(cachePath, debugPort, gpuOwnProcess ? ServiceLookup.Get<GraphicsAnnouncements>().Open() : null);
         _initialized = true;
         try
         {
@@ -101,6 +104,13 @@ internal sealed class CefPlatformBrowser : IPlatformBrowser
         if (_state.TakeFailure() is { } message)
         {
             throw new InvalidOperationException(message);
+        }
+
+        // The crash of Chromium's graphics process a diagnostics script asked for: Chromium crashes its graphics on its own
+        // debug page.
+        if (!_state.Closing && _state.Browser is { } browser && ServiceLookup.Get<GraphicsCrashRequests>().Take())
+        {
+            ServiceLookup.Get<IBrowserView>().LoadUrl(browser, GpuCrashPage.AbsoluteUri);
         }
     }
 
@@ -159,6 +169,9 @@ internal sealed class CefPlatformBrowser : IPlatformBrowser
         }
 
         DrainReadbacks();
+
+        // Chromium's graphics process ends with CEF: that end is Denice closing, not a part going down.
+        ServiceLookup.Get<GraphicsAnnouncements>().Close();
         ServiceLookup.Get<IChromiumRuntime>().Shutdown();
         _audio.Finish();
         _initialized = false;

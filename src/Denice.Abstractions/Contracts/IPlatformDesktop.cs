@@ -33,12 +33,13 @@ public interface IPlatformDesktop
     /// <param name="browserCachePath">The selected browser profile directory.</param>
     /// <param name="browserDebugPort">The optional localhost debugging port, or zero.</param>
     /// <param name="browserGpuCopyTimeout">How long a borrowed browser GPU copy may stay pending (setting browser.gpuCopyTimeoutSeconds).</param>
+    /// <param name="webEngineGpuOwnProcess">Whether the web engine's graphics run as their own process (setting webengine.gpuProcess).</param>
     /// <param name="recordingSize">
     /// The fixed size a recorded run draws and records at off-screen, the window showing it fitted (setting recording.size),
     /// or <see langword="null"/> to follow the window; a run that is not recorded always follows the window.
     /// </param>
     /// <returns>Zero once the run has ended; a failure throws.</returns>
-    int Run(IApplicationSession application, IStartupTimeline startup, string? recordingPath, double? durationSeconds, IRunControl control, TimeProvider clock, string browserCachePath, int browserDebugPort, TimeSpan browserGpuCopyTimeout, Size? recordingSize);
+    int Run(IApplicationSession application, IStartupTimeline startup, string? recordingPath, double? durationSeconds, IRunControl control, TimeProvider clock, string browserCachePath, int browserDebugPort, TimeSpan browserGpuCopyTimeout, bool webEngineGpuOwnProcess, Size? recordingSize);
 
     /// <summary>
     /// Ends the latest run after its results are written: shuts the browser engine down, whose own shutdown can end the

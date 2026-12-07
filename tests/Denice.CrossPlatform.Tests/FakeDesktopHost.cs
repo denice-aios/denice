@@ -48,6 +48,7 @@ internal sealed class FakeDesktopHost : IDisposable
         _layer = TestLookup.Begin(Unfaked.Fail)
             .RecordsCallbackFailures()
             .Use(clock)
+            .Use(RecordingStatus.Create(Status))
             .Use<IDesktopWindow>(Window)
             .Use<IVideoEncoder>(Encoder)
             .Use<IFrameRunner>(_frames)
@@ -75,6 +76,9 @@ internal sealed class FakeDesktopHost : IDisposable
     internal IPlatformBrowserAudioSink AudioSink { get; }
 
     internal List<string> Events { get; } = [];
+
+    /// <summary>Gets the reports the status door took: no part is Down unless a test reports one.</summary>
+    internal StatusLog Status { get; } = new();
 
     internal DesktopBrowserScript Script { get; } = new();
 

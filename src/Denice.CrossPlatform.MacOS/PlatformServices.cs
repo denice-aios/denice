@@ -45,6 +45,7 @@ internal static class PlatformServices
 
         // The browser: CEF's macOS host and no page speech service, since page speech travels with the redirected audio.
         r.Shared<IChromiumHost>(_ => new MacChromiumHost());
+        r.Shared<IProcessExits>(_ => new MacProcessExits());
         r.Shared<IPageSpeech>(l => l.Get<NoPageSpeech>());
 
         // The browser audio: Chromium's HAL output units and page speech redirected into the mixer, which plays on the

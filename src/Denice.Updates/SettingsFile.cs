@@ -102,6 +102,18 @@ public sealed class SettingsFile
     }
 
     /// <summary>
+    /// Reads whether the web engine's graphics run as their own process (<c>webengine.gpuProcess: own-process</c>); by default
+    /// (<c>in-process</c>) they run inside Denice's own process.
+    /// </summary>
+    /// <returns><see langword="true"/> when the web engine's graphics run as their own process.</returns>
+    public bool ReadWebEngineGpuOwnProcess()
+    {
+        IReadOnlyDictionary<string, string> values = Locked(Load);
+        return values.TryGetValue(SettingDefinition.WebEngineGpuProcessName, out string? placement)
+            && string.Equals(placement, SettingDefinition.GpuOwnProcess, StringComparison.Ordinal);
+    }
+
+    /// <summary>
     /// Reads the size a recorded run draws and records at: <see langword="null"/> for the window's own size (the default,
     /// <c>window</c>), otherwise the fixed size in pixels, one pixel per point.
     /// </summary>

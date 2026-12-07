@@ -216,7 +216,7 @@ internal sealed class FakeDesktopWindow : IDesktopWindow
         _events.Add(toScreen ? "present" : "draw off screen");
         lock (Presented)
         {
-            Presented.Add(new Presentation(seconds, layout.PixelSize, layout.SceneSize, layout.SceneDestination, layout.WindowSize, layout.WindowDestination, layout.OrbSlot, layout.PageSource, layout.PopupSource, layout.PopupDestination, layout.Look, toScreen));
+            Presented.Add(new Presentation(seconds, layout.PixelSize, layout.SceneSize, layout.SceneDestination, layout.WindowSize, layout.WindowDestination, layout.OrbSlot, layout.PageSource, layout.PopupSource, layout.PopupDestination, layout.Look, layout.Pose.Degraded, toScreen));
         }
     }
 
@@ -291,9 +291,10 @@ internal sealed class FakeDesktopWindow : IDesktopWindow
     /// <param name="PopupSource">The popup's picture and visible rectangle, if shown.</param>
     /// <param name="PopupDestination">The popup's rectangle in the scene.</param>
     /// <param name="Look">How the orb looked.</param>
+    /// <param name="Degraded">How Degraded showed on the orb.</param>
     /// <param name="ToScreen">Whether it reached the screen.</param>
     [StructLayout(LayoutKind.Auto)]
-    internal readonly record struct Presentation(double Seconds, SKSizeI Size, SKSizeI SceneSize, SKRect SceneDestination, SKSizeI WindowSize, SKRect WindowDestination, SKRect? OrbSlot, PictureSource? PageSource, PictureSource? PopupSource, SKRect PopupDestination, OrbLook Look, bool ToScreen);
+    internal readonly record struct Presentation(double Seconds, SKSizeI Size, SKSizeI SceneSize, SKRect SceneDestination, SKSizeI WindowSize, SKRect WindowDestination, SKRect? OrbSlot, PictureSource? PageSource, PictureSource? PopupSource, SKRect PopupDestination, OrbLook Look, OrbDegradedLook Degraded, bool ToScreen);
 
     private sealed class Scope(FakeDesktopWindow window) : IDisposable
     {

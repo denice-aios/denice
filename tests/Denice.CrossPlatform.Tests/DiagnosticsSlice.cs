@@ -174,10 +174,10 @@ internal static class DiagnosticsSlice
             await diagnostics.OpenAsync(stop).ConfigureAwait(false);
             seen.States.Add(await ReadAsync(session, stage, "open").ConfigureAwait(false));
             diagnostics.ShowRun(Snapshot(1));
-            await diagnostics.ShowAsync(DiagnosticsCard.Os, stop).ConfigureAwait(false);
+            await diagnostics.ShowAsync(DiagnosticsCard.Os, message: null, stop).ConfigureAwait(false);
             seen.States.Add(await ReadAsync(session, stage, "OS card").ConfigureAwait(false));
             diagnostics.ShowRun(Snapshot(2));
-            await diagnostics.ShowAsync(DiagnosticsCard.Cpu, stop).ConfigureAwait(false);
+            await diagnostics.ShowAsync(DiagnosticsCard.Cpu, message: null, stop).ConfigureAwait(false);
             seen.States.Add(await ReadAsync(session, stage, "CPU card").ConfigureAwait(false));
             seen.Uncaptioned = JsonNode.Parse(await session.EvaluateAsync(UncaptionedScript, Step).ConfigureAwait(false))?.GetValue<string>();
             seen.Revision = JsonNode.Parse(await session.EvaluateAsync(UnreadRevisionScript, Step).ConfigureAwait(false));

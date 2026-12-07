@@ -15,6 +15,9 @@ namespace Denice.Desktop.Frames;
 [StructLayout(LayoutKind.Auto)]
 internal readonly record struct OrbPose(OrbLook Look, int Edge, int Route, double ClipSeconds)
 {
+    /// <summary>Gets how Degraded shows in this frame: normal unless a part is Down (<see cref="OrbDegraded"/>).</summary>
+    internal OrbDegradedLook Degraded { get; init; }
+
     /// <summary>Gets the orb at rest with a look: no clip plays, so nothing moves but the look.</summary>
     /// <param name="look">The look.</param>
     /// <returns>The pose.</returns>

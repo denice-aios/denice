@@ -28,11 +28,11 @@ public sealed partial class ScreenBodyTests
             new CpuFacts(CardFact.Missing("no vendor"), CardFact.Missing("no model name"), CardFact.Known("4"), CardFact.Missing("not read"), CardFact.Known("Arm64")))),
         Body(DiagnosticsMessages.Run, new DiagnosticsRun(new RunStatus(StepState.Failed, "Run ended"), [new RunStep(3, "diagnostics.show: os", StepState.Failed, "Showing the OS", "the card did not finish showing"), new RunStep(4, "end", StepState.Skipped, "Skipped")])),
         Body(DiagnosticsMessages.Run, new DiagnosticsRun(new RunStatus(StepState.Waiting, "Waiting"), [])),
-        Body(DiagnosticsMessages.View, new DiagnosticsView(true, [DiagnosticsCard.Os, DiagnosticsCard.Cpu])),
+        Body(DiagnosticsMessages.View, new DiagnosticsView(true, [new ShownCard("os", DiagnosticsCard.Os), new ShownCard("cpu", DiagnosticsCard.Cpu)])),
         Body(DiagnosticsMessages.View, new DiagnosticsView(false, [])),
         Body(DiagnosticsMessages.Open, Empty.Value),
         Reply(DiagnosticsMessages.Open, Empty.Value),
-        Body(DiagnosticsMessages.Show, new ShowCard(DiagnosticsCard.Cpu)),
+        Body(DiagnosticsMessages.Show, new ShownCard("cpu", DiagnosticsCard.Cpu)),
         Reply(DiagnosticsMessages.Show, Empty.Value),
     ];
 

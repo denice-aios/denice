@@ -3,11 +3,11 @@
 using System;
 using System.IO;
 using System.Linq;
-using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using Denice.Abstractions.Contracts;
 using Denice.Composition;
+using Denice.Engine;
 using Denice.Engine.Diagnostics;
 using Denice.Engine.Messages;
 using Denice.Scripting;
@@ -154,17 +154,15 @@ internal sealed class DiagnosticsLaunch : IDisposable
         RunSnapshot snapshot = outcome.Snapshot!;
         foreach (StepSnapshot step in snapshot.Steps)
         {
-            ServiceLookup.Get<IConsole>().WriteLine($"diagnostics step line={step.Line} turn={step.Turn} state={step.State} command={Quoted(step.Command)}{ReasonText(step.Reason)}");
+            ServiceLookup.Get<IConsole>().WriteLine($"diagnostics step line={step.Line} turn={step.Turn} state={step.State} command={RunOutputText.Quoted(step.Command)}{ReasonText(step.Reason)}");
         }
 
-        ServiceLookup.Get<IConsole>().WriteLine($"diagnostics run state={snapshot.State} stage={Quoted(snapshot.Stage)}{ReasonText(snapshot.Reason)}");
+        ServiceLookup.Get<IConsole>().WriteLine($"diagnostics run state={snapshot.State} stage={RunOutputText.Quoted(snapshot.Stage)}{ReasonText(snapshot.Reason)}");
     }
 
     private static int Failed(int desktopResult) => desktopResult == 0 ? 1 : desktopResult;
 
-    private static string Quoted(string text) => "\"" + JsonEncodedText.Encode(text).ToString() + "\"";
-
-    private static string ReasonText(string? reason) => reason is null ? string.Empty : " reason=" + Quoted(reason);
+    private static string ReasonText(string? reason) => reason is null ? string.Empty : " reason=" + RunOutputText.Quoted(reason);
 
     // The run's snapshot as the runner panel draws it.
     private static DiagnosticsRun Drawn(RunSnapshot snapshot) => new(

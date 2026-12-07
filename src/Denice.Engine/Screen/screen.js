@@ -5,7 +5,8 @@
  * window's bottom left.
  *
  * Diagnostics draws only what the core sends over the screen channel (channel.js; Diagnostics/DiagnosticsMessages.cs):
- * the cards' facts, the cards shown so far, and the run's snapshots. The core asks it to open Diagnostics (answered once
+ * the cards' facts, the cards shown so far (each { key, card, message }: the OS and CPU cards keyed by their names, each
+ * message card by its place among the messages), and the run's snapshots. The core asks it to open Diagnostics (answered once
  * the display has slid in, after the hidden warm-up) and to show each card (answered once the card's entrance ends).
  */
 (function () {
@@ -41,7 +42,11 @@
   const runner = UI.RunnerPanel({});
   const view = UI.CardsView({ onShown: (key) => { const done = entering.get(key); entering.delete(key); if (done) done(); } });
   let facts = null, run = null;
+  /** The cards shown so far, in the order shown: { key, card, message } as the core sends them. */
   const shown = [];
+  const has = (key) => shown.some((x) => x.key === key);
+  /** A shown card as CardsView draws it: a message card its message, the OS and CPU cards their heads from the facts. */
+  const drawn = (x) => (x.card === 'message' ? { key: x.key, message: x.message } : { key: x.key, head: UI.HEADS[x.card](facts) });
 
   /** Draws the cards shown so far and the run where the layout puts them; enter: a card new in this draw comes in. */
   function draw(enter) {
@@ -49,7 +54,7 @@
     if (view.el.parentNode !== place.slot) place.slot.append(view.el);
     runner.set({ run });
     view.set({ density: place.density, enter, footer: run && place.density === 'golden' ? runner.el : null,
-      cards: facts ? shown.map((key) => ({ key, head: UI.HEADS[key](facts) })) : [] });
+      cards: facts ? shown.map(drawn) : shown.filter((x) => x.card === 'message').map(drawn) });
   }
 
   const isOpen = () => shell.props.mode === opensIn;
@@ -79,7 +84,7 @@
   channel.on('diagnostics.run', (body) => { run = body; draw(false); });
   // What the display holds, drawn at once with no entrance: a page that loads mid-run shows the same.
   channel.on('diagnostics.view', (body) => {
-    for (const key of body.cards) if (!shown.includes(key)) shown.push(key);
+    for (const x of body.cards) if (!has(x.key)) shown.push(x);
     if (body.open && !isOpen()) press(); else draw(false);
   });
   channel.handle('diagnostics.open', async () => {
@@ -90,18 +95,18 @@
     await slide;
     return {};
   });
-  channel.handle('diagnostics.show', ({ card }) => {
-    if (!facts) throw Object.assign(new Error('the ' + card + ' card has no facts yet'), { code: window.DeniceChannel.FAULTS.refused });
-    if (shown.includes(card)) return {};
-    shown.push(card);
+  channel.handle('diagnostics.show', (x) => {
+    if (x.card !== 'message' && !facts) throw Object.assign(new Error('the ' + x.card + ' card has no facts yet'), { code: window.DeniceChannel.FAULTS.refused });
+    if (has(x.key)) return {};
+    shown.push(x);
     return new Promise((resolve) => {
-      entering.set(card, () => resolve({}));
+      entering.set(x.key, () => resolve({}));
       try {
         draw(true);
       } catch (err) {
         // The card could not be drawn (a logo without its caption): it is not shown, and the core hears why.
-        shown.splice(shown.indexOf(card), 1);
-        entering.delete(card);
+        shown.splice(shown.indexOf(x), 1);
+        entering.delete(x.key);
         throw err;
       }
     });

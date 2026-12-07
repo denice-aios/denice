@@ -26,8 +26,8 @@ internal sealed class DiagnosticsDisplay : IDiagnosticsDisplay
 
     /// <inheritdoc />
     /// <exception cref="InvalidOperationException">The port is not open on a screen.</exception>
-    public Task ShowAsync(DiagnosticsCard card, CancellationToken cancellation) =>
-        (Volatile.Read(ref _screen) ?? throw new InvalidOperationException("The Diagnostics display is not open on a screen.")).ShowAsync(card, cancellation);
+    public Task ShowAsync(DiagnosticsCard card, string? message, CancellationToken cancellation) =>
+        (Volatile.Read(ref _screen) ?? throw new InvalidOperationException("The Diagnostics display is not open on a screen.")).ShowAsync(card, message, cancellation);
 
     /// <summary>Opens the port on the run's Diagnostics screen; the cards the script shows go to it.</summary>
     /// <param name="screen">The core's side of the Diagnostics display.</param>

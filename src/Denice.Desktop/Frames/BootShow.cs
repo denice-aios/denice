@@ -44,6 +44,7 @@ internal sealed class BootShow
     private const uint WalkSeed = 23;
     private readonly OrbRig _rig;
     private readonly OrbOpening _opening;
+    private readonly OrbDegraded _degraded;
     private readonly SeededRandom _walk = new(WalkSeed);
     private readonly Queue<int> _plannedLoops = new();
     private readonly HostSound _sound;
@@ -58,6 +59,7 @@ internal sealed class BootShow
     {
         _rig = motion.Rig;
         _opening = motion.Opening;
+        _degraded = OrbDegraded.Over(_rig);
         _sound = sound;
         _reducedSound = reducedSound;
         _edge = _rig.FindEdge(OrbClip.LeadIn);
@@ -184,6 +186,19 @@ internal sealed class BootShow
 
         double into = seconds - _clipStart;
         return new OrbPose(_opening.Look(_rig.Edges[_edge].Clip, _reduced, into), _edge, _route, into);
+    }
+
+    /// <summary>
+    /// Gets what the orb plays in a frame, as <see cref="Advance(double)"/>, with the Degraded look while any part is Down
+    /// (<see cref="OrbDegraded"/>).
+    /// </summary>
+    /// <param name="seconds">The frame's time.</param>
+    /// <param name="anyDown">Whether any part is Down in this frame.</param>
+    /// <returns>The pose, with its Degraded look.</returns>
+    internal OrbPose Advance(double seconds, bool anyDown)
+    {
+        OrbPose pose = Advance(seconds);
+        return pose with { Degraded = _degraded.Next(pose, seconds, anyDown) };
     }
 
     private static double Smooth(double x) => OrbLook.Smooth(x);

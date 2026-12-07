@@ -42,15 +42,15 @@ public sealed partial class DiagnosticsScreenTests
 
         diagnostics.ShowFacts(Facts());
         ((string?)(await screen.NextAsync())["name"]).Should().Be("diagnostics.facts");
-        Task showing = diagnostics.ShowAsync(DiagnosticsCard.Os, CancellationToken.None);
+        Task showing = diagnostics.ShowAsync(DiagnosticsCard.Os, message: null, CancellationToken.None);
         JsonObject show = await screen.NextAsync();
-        show["body"]!.ToJsonString().Should().Be("""{"card":"os"}""");
+        show["body"]!.ToJsonString().Should().Be("""{"key":"os","card":"os"}""");
         Answer(screen, show);
         await showing;
-        (await screen.NextTextAsync()).Should().Be("""{"v":1,"kind":"event","name":"diagnostics.view","body":{"open":true,"cards":["os"]}}""");
+        (await screen.NextTextAsync()).Should().Be("""{"v":1,"kind":"event","name":"diagnostics.view","body":{"open":true,"cards":[{"key":"os","card":"os"}]}}""");
 
         // A card shown stays and is not shown again: no request goes out.
-        await diagnostics.ShowAsync(DiagnosticsCard.Os, CancellationToken.None);
+        await diagnostics.ShowAsync(DiagnosticsCard.Os, message: null, CancellationToken.None);
         diagnostics.ShowRun(new DiagnosticsRun(new RunStatus(StepState.Passed, "Run ended"), []));
         ((string?)(await screen.NextAsync())["name"]).Should().Be("diagnostics.run");
 
@@ -59,11 +59,62 @@ public sealed partial class DiagnosticsScreenTests
     }
 
     [Fact]
+    public async Task EachMessage_IsACardOfItsOwn_ShownExactlyAsWritten_InTheOrderTheScriptShowsThem_EvenBeforeTheFacts()
+    {
+        using TestLayer t = TestLookup.Begin(Unfaked.Production).Use<TimeProvider>(new FakeTimeProvider());
+        ScreenChannel channel = ScreenChannel.Create(Token, null);
+        var diagnostics = DiagnosticsScreen.Create(channel);
+        var screen = new MemoryConnection();
+        Task run = channel.Endpoint().Run(screen.Connection, CancellationToken.None);
+        _ = await screen.NextAsync();
+
+        Task first = diagnostics.ShowAsync(DiagnosticsCard.Message, "Display Graphics System Crash", CancellationToken.None);
+        JsonObject show = await screen.NextAsync();
+        ((string?)show["name"]).Should().Be("diagnostics.show");
+        show["body"]!.ToJsonString().Should().Be("""{"key":"message-1","card":"message","message":"Display Graphics System Crash"}""");
+        Answer(screen, show);
+        await first;
+        (await screen.NextTextAsync()).Should().Be("""{"v":1,"kind":"event","name":"diagnostics.view","body":{"open":false,"cards":[{"key":"message-1","card":"message","message":"Display Graphics System Crash"}]}}""");
+
+        diagnostics.ShowFacts(Facts());
+        _ = await screen.NextAsync();
+        Task os = diagnostics.ShowAsync(DiagnosticsCard.Os, message: null, CancellationToken.None);
+        Answer(screen, await screen.NextAsync());
+        await os;
+        _ = await screen.NextAsync();
+
+        // The same message again is a card of its own, below the ones before it.
+        Task again = diagnostics.ShowAsync(DiagnosticsCard.Message, "Display Graphics System Crash", CancellationToken.None);
+        show = await screen.NextAsync();
+        ((string?)show["body"]!["key"]).Should().Be("message-2");
+        Answer(screen, show);
+        await again;
+        JsonObject view = await screen.NextAsync();
+        view["body"]!["cards"]!.AsArray().Select(card => (string?)card!["key"]).Should().Equal("message-1", "os", "message-2");
+
+        screen.Close();
+        await run;
+    }
+
+    [Theory]
+    [InlineData(DiagnosticsCard.Message, null)]
+    [InlineData(DiagnosticsCard.Message, "")]
+    [InlineData(DiagnosticsCard.Os, "Display Graphics System Crash")]
+    [InlineData(DiagnosticsCard.Cpu, "Display Graphics System Crash")]
+    public async Task AMessageGoesOnlyWithAMessageCard_AndIsNeverEmpty(DiagnosticsCard card, string? message)
+    {
+        using TestLayer t = TestLookup.Begin(Unfaked.Production).Use<TimeProvider>(new FakeTimeProvider());
+        var diagnostics = DiagnosticsScreen.Create(ScreenChannel.Create(Token, null));
+        diagnostics.ShowFacts(Facts());
+        await diagnostics.Awaiting(d => d.ShowAsync(card, message, CancellationToken.None)).Should().ThrowAsync<ArgumentException>();
+    }
+
+    [Fact]
     public async Task ACardIsShownOnlyAfterItsFacts()
     {
         using TestLayer t = TestLookup.Begin(Unfaked.Production).Use<TimeProvider>(new FakeTimeProvider());
         var diagnostics = DiagnosticsScreen.Create(ScreenChannel.Create(Token, null));
-        await diagnostics.Awaiting(d => d.ShowAsync(DiagnosticsCard.Cpu, CancellationToken.None)).Should().ThrowAsync<InvalidOperationException>();
+        await diagnostics.Awaiting(d => d.ShowAsync(DiagnosticsCard.Cpu, message: null, CancellationToken.None)).Should().ThrowAsync<InvalidOperationException>();
     }
 
     [Fact]

@@ -92,6 +92,9 @@ internal static partial class NativeOwners
         // Denice.CrossPlatform.Windows: the system-information owner.
         OwnerRow platformSystem = PlatformSystemIn(CrossPlatformBoundary.WindowsName);
 
+        // Denice.CrossPlatform.Windows: the exit signal of a watched process (its handle).
+        OwnerRow processExits = OwnerRow.Of(DesktopBrowserNamespace, ProcessExitsName, OwnerClass.InAssembly(CrossPlatformBoundary.WindowsName));
+
         return ImmutableArray.Create(
             NativeOwnerEntry.WholeLibrary(User32, win32Window),
             NativeOwnerEntry.WholeLibrary(Shcore, win32Window),
@@ -108,7 +111,8 @@ internal static partial class NativeOwners
                 "GetSystemFirmwareTable",
                 "IsWow64Process2",
                 "GetLogicalProcessorInformationEx"),
-            NativeOwnerEntry.Family(Advapi32, platformSystem, "RegGetValueW"))
+            NativeOwnerEntry.Family(Advapi32, platformSystem, "RegGetValueW"),
+            NativeOwnerEntry.Family(Kernel32Dll, processExits, "OpenProcess", "WaitForSingleObject", "GetExitCodeProcess", "CloseHandle"))
             .AddRange(WindowsHardwareEntries());
     }
 

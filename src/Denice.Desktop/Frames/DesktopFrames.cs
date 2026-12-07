@@ -1,6 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System.Globalization;
+using Denice.Abstractions.Contracts;
 using Denice.Composition;
 using Denice.Desktop.Audio;
 using Denice.Desktop.Browser;
@@ -10,7 +11,8 @@ using SkiaSharp;
 namespace Denice.Desktop.Frames;
 
 /// <summary>
-/// One run's frames on every OS: the orb on the window's GPU, from the first frame, playing the boot show
+/// One run's frames on every OS: the orb on the window's GPU, from the first frame, Degraded while any part reported to
+/// the status door is Down (read each frame), playing the boot show
 /// (<see cref="BootShow"/>) in the slot the screen reported, or before any report in the None layout's slot from the
 /// layout numbers, where the startup page will report it; the browser page and popup the window imported and where they
 /// are shown; at most one rendered frame per 60 Hz slot of the run's <see cref="FrameClock"/>, each submitted to the shared
@@ -548,6 +550,6 @@ internal sealed class DesktopFrames
             _page.OnScreen,
             _popupShown ? _popup.OnScreen : null,
             _popupDestination,
-            _show.Advance(seconds));
+            _show.Advance(seconds, ServiceLookup.Get<IStatus>().AnyDown));
     }
 }

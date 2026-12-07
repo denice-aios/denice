@@ -13,8 +13,14 @@ namespace Denice.Desktop.Frames;
 /// </summary>
 internal static class OrbMotionBake
 {
-    /// <summary>The length of each idle clip, in seconds.</summary>
-    internal const double IdleSeconds = 4;
+    /// <summary>
+    /// The length of each idle clip, in seconds: 10 frames, the idle ring's keyframes 10 frames apart (Tim: "BETWEEN each of
+    /// those 10 frames, there would be 10 rountes (randomly drawn)"; "KeyFrames every 10 frames").
+    /// </summary>
+    internal const double IdleSeconds = (double)IdleFrames / OrbOpening.FramesPerSecond;
+
+    /// <summary>The frames of each idle clip: every idle route is 10 frames long.</summary>
+    internal const int IdleFrames = 10;
 
     /// <summary>The idle ring's keyframes.</summary>
     internal const int IdleKeys = 10;

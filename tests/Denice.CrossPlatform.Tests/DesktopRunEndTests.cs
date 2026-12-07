@@ -72,5 +72,5 @@ public sealed class DesktopRunEndTests : IDisposable
     }
 
     private int Run(FakeDesktopHost host, string? recordingPath) =>
-        host.Desktop.RunAndShutDown(desktop => desktop.Run(_session, QuietStartup.Create(_clock), recordingPath, durationSeconds: null, ServiceLookup.Get<IRunControl>(), _clock, "cache", 0, TimeSpan.FromSeconds(10), recordingSize: null));
+        host.Desktop.RunAndShutDown(desktop => desktop.Run(_session, QuietStartup.Create(_clock), recordingPath, durationSeconds: null, ServiceLookup.Get<IRunControl>(), _clock, "cache", 0, TimeSpan.FromSeconds(10), webEngineGpuOwnProcess: false, recordingSize: null));
 }

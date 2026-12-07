@@ -64,6 +64,21 @@ public sealed class SettingsCliTests : IDisposable
     }
 
     [Fact]
+    public void SettingsSet_PutsTheWebEnginesGraphicsInTheirOwnProcess_AsTheDiagnosticsRunDoes()
+    {
+        using TestLayer t = Begin();
+        CliResult before = CliRunner.RunInHome(home!, "settings");
+        CliResult set = CliRunner.RunInHome(home!, "settings", "set", "webengine.gpuProcess", "own-process");
+        CliResult wrong = CliRunner.RunInHome(home!, "settings", "set", "webengine.gpuProcess", "out");
+
+        before.StandardOutput.Should().Contain("webengine.gpuProcess: in-process");
+        set.ExitCode.Should().Be(0, set.StandardError);
+        set.StandardOutput.Should().Contain("webengine.gpuProcess: own-process (saved to ");
+        wrong.ExitCode.Should().Be(1);
+        wrong.StandardError.Should().Contain("'out' is not a valid value for webengine.gpuProcess; use in-process or own-process.");
+    }
+
+    [Fact]
     public void SettingsReset_ReturnsTheSettingToItsDefault()
     {
         using TestLayer t = Begin();
@@ -94,7 +109,7 @@ public sealed class SettingsCliTests : IDisposable
         CliResult result = CliRunner.RunInHome(home!, "settings", "reset", "updates.colour");
 
         result.ExitCode.Should().Be(1);
-        result.StandardError.Should().Contain("'updates.colour' is not a setting; the settings are browser.debugPort, browser.gpuCopyTimeoutSeconds, browser.profile, recording.size, updates.enabled");
+        result.StandardError.Should().Contain("'updates.colour' is not a setting; the settings are browser.debugPort, browser.gpuCopyTimeoutSeconds, webengine.gpuProcess, browser.profile, recording.size, updates.enabled");
     }
 
     [Fact]

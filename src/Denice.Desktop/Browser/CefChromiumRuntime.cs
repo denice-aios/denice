@@ -20,6 +20,7 @@ internal sealed class CefChromiumRuntime : IChromiumRuntime
     private const int MaxImmediateRuns = 8;
 
     private readonly WorkRequests _work = new();
+    private readonly GraphicsPlacement _graphics = new();
     private readonly Application _application;
     private Client? _client;
 
@@ -27,14 +28,15 @@ internal sealed class CefChromiumRuntime : IChromiumRuntime
     /// Initializes a new instance of the <see cref="CefChromiumRuntime"/> class: the process's one, made only in the
     /// assembly's Register method.
     /// </summary>
-    internal CefChromiumRuntime() => _application = new Application(_work);
+    internal CefChromiumRuntime() => _application = new Application(_work, _graphics);
 
     /// <inheritdoc />
     public void Load() => ServiceLookup.Get<ICefRuntimeLoader>().Load();
 
     /// <inheritdoc />
-    public void Initialize(string cachePath, int debugPort)
+    public void Initialize(string cachePath, int debugPort, string? graphicsAnnounce)
     {
+        _graphics.Announce = graphicsAnnounce;
         var settings = new CefSettings
         {
             RootCachePath = cachePath,
@@ -134,9 +136,18 @@ internal sealed class CefChromiumRuntime : IChromiumRuntime
         internal bool TakeImmediate() => Interlocked.Exchange(ref _immediate, 0) == 1;
     }
 
-    private sealed class Application(WorkRequests work) : CefApp
+    /// <summary>
+    /// Where Chromium's graphics run, set before CEF initializes: inside this process (no announcement), or as their own
+    /// process, each started with the announcement switch.
+    /// </summary>
+    private sealed class GraphicsPlacement
     {
-        private readonly Pumping _pumping = new(work);
+        internal string? Announce { get; set; }
+    }
+
+    private sealed class Application(WorkRequests work, GraphicsPlacement graphics) : CefApp
+    {
+        private readonly Pumping _pumping = new(work, graphics);
 
         protected override CefBrowserProcessHandler GetBrowserProcessHandler() => _pumping;
 
@@ -148,8 +159,14 @@ internal sealed class CefChromiumRuntime : IChromiumRuntime
             // service in this process (Chromium's default is out of process on Windows, macOS and Linux), and the network
             // service in this process. Web page notifications are off, so the macOS Alerts helper is never used
             // ("THEIR presence is not an authorization of their use"). Anything else moves out of DENICE only to solve a
-            // proven problem, with its own approval.
-            commandLine.AppendSwitch("in-process-gpu");
+            // proven problem, with its own approval. The one exception is the setting webengine.gpuProcess: own-process,
+            // for the forced graphics crash test (decided 2026-12-06: that test runs with the graphics out), which leaves the GPU
+            // process to Chromium, started from the browser helper like the page processes.
+            if (graphics.Announce is null)
+            {
+                commandLine.AppendSwitch("in-process-gpu");
+            }
+
             commandLine.AppendSwitch("disable-gpu-sandbox");
 
             commandLine.AppendSwitch("enable-features", "NetworkServiceInProcess2");
@@ -169,9 +186,20 @@ internal sealed class CefChromiumRuntime : IChromiumRuntime
         }
     }
 
-    /// <summary>Records CEF's requests for immediate main-thread work for the pump.</summary>
-    private sealed class Pumping(WorkRequests work) : CefBrowserProcessHandler
+    /// <summary>
+    /// Records CEF's requests for immediate main-thread work for the pump, and gives each graphics process Chromium starts
+    /// the switch it announces itself with, when Chromium's graphics run as their own process.
+    /// </summary>
+    private sealed class Pumping(WorkRequests work, GraphicsPlacement graphics) : CefBrowserProcessHandler
     {
+        protected override void OnBeforeChildProcessLaunch(CefCommandLine commandLine)
+        {
+            if (graphics.Announce is { } announce && string.Equals(commandLine.GetSwitchValue("type"), "gpu-process", StringComparison.Ordinal))
+            {
+                commandLine.AppendSwitch(GraphicsAnnouncements.Switch, announce);
+            }
+        }
+
         protected override void OnScheduleMessagePumpWork(long delayMs)
         {
             if (delayMs <= 0)

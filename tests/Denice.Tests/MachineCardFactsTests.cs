@@ -128,10 +128,10 @@ public sealed class MachineCardFactsTests
         screen.ShowFacts(MachineCardFacts.Read(Os(OperatingSystemType.MacOS, "macOS", "Tahoe", "26.6.2", "25G83", "25.6.0"), Cpu()));
         _ = await page.NextAsync();
 
-        Task showing = display.ShowAsync(DiagnosticsCard.Cpu, CancellationToken.None);
+        Task showing = display.ShowAsync(DiagnosticsCard.Cpu, message: null, CancellationToken.None);
         JsonObject show = await page.NextAsync();
         ((string?)show["name"]).Should().Be("diagnostics.show");
-        show["body"]!.ToJsonString().Should().Be("""{"card":"cpu"}""");
+        show["body"]!.ToJsonString().Should().Be("""{"key":"cpu","card":"cpu"}""");
         page.Send(new JsonObject { ["v"] = 1, ["kind"] = "response", ["id"] = show["id"]!.DeepClone(), ["body"] = new JsonObject() });
         await showing;
 

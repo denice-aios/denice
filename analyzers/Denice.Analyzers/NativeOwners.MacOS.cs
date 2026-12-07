@@ -65,7 +65,8 @@ internal static partial class NativeOwners
     private static ImmutableArray<NativeOwnerEntry> MacOsEntries() => MacOsNativeEntries().AddRange(MacOsHardwareEntries());
 
     // Denice.CrossPlatform.MacOS.Native: the non-GPU owners the per-OS and hardware assemblies reach the operating system
-    // through; and Denice.CrossPlatform.MacOS: the OS half of the shared POSIX file system's owner.
+    // through; and Denice.CrossPlatform.MacOS: the OS half of the shared POSIX file system's owner, the system information,
+    // and the exit signal of a watched process (kqueue).
     private static ImmutableArray<NativeOwnerEntry> MacOsNativeEntries()
     {
         Func<Compilation, bool> inMacOsNative = OwnerClass.InAssembly(CrossPlatformBoundary.MacOsNativeName);
@@ -94,7 +95,13 @@ internal static partial class NativeOwners
             NativeOwnerEntry.Family(AppKit, OwnerRow.Of(NativeNamespace, "IAppKitApplication", inMacOsNative), "NSApplication"),
             NativeOwnerEntry.WholeLibrary(Security, posixVariant),
             NativeOwnerEntry.Family(PosixLibC, posixVariant, "pathconf"),
-            NativeOwnerEntry.Family(PosixLibC, PlatformSystemIn(CrossPlatformBoundary.MacOsName), "sysctlbyname"));
+            NativeOwnerEntry.Family(PosixLibC, PlatformSystemIn(CrossPlatformBoundary.MacOsName), "sysctlbyname"),
+            NativeOwnerEntry.Family(
+                LibSystem,
+                OwnerRow.Of(DesktopBrowserNamespace, ProcessExitsName, OwnerClass.InAssembly(CrossPlatformBoundary.MacOsName)),
+                "kqueue",
+                "kevent",
+                "close"));
     }
 
     // Denice.CrossPlatform.MacOS.Hardware: the GPU window and the video writer (DN0104's macOS libraries).

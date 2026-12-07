@@ -282,11 +282,13 @@ internal sealed class OrbScene : IDisposable
         // Lines and sprites add their light, as JARVIS's additive WebGL does; the sprites take their colours from the atlas.
         using var lines = new SKPaint { BlendMode = SKBlendMode.Plus, Color = SKColors.White };
         using var sprites = new SKPaint { BlendMode = SKBlendMode.Plus, Color = SKColors.White };
-        ProjectParticles(frame);
-        GatherFilaments(frame, look);
-        ProjectCrust(frame, look);
+        OrbJerk? jerk = OrbJerk.Of(pose.Degraded);
+        double amber = pose.Degraded.Amber;
+        ProjectParticles(frame, jerk);
+        GatherFilaments(frame, look, amber);
+        ProjectCrust(frame, look, jerk, amber);
         _lines.Draw(canvas, lines);
-        DrawSphere(canvas, sprites, frame, look);
+        DrawSphere(canvas, sprites, frame, look, amber);
         DrawSprites(canvas, sprites, _crustRects, _crustTransforms, _crustColors);
         if (look.Core > 0.01 || look.Morph > 0.001)
         {
@@ -296,15 +298,29 @@ internal sealed class OrbScene : IDisposable
         DrawCore(canvas, frame, look);
     }
 
-    private static byte Alpha(double alpha) => (byte)Math.Round(Math.Clamp(alpha, 0, 1) * 255);
-
-    private static SKColor Lit(SKColor color, double alpha) => color.WithAlpha(Alpha(alpha));
+    private static SKColor Lit(SKColor color, double alpha) => color.WithAlpha(OrbAmber.Alpha(alpha));
 
     /// <summary>Sets a sprite square of side <paramref name="size"/> centred at the point.</summary>
     private static SKRotationScaleMatrix Square(double x, double y, double size)
     {
         float scale = (float)(size / SpriteSize);
         return new SKRotationScaleMatrix(scale, 0, (float)(x - (size / 2)), (float)(y - (size / 2)));
+    }
+
+    /// <summary>
+    /// A projected point moved by a Degraded jerk path's shove, which is in the orb's units as seen: points in the scene are
+    /// the orb's units times the focal length over the camera's distance.
+    /// </summary>
+    private static SKPoint Jerked(SKPoint point, in Frame frame, OrbJerk? jerk)
+    {
+        if (jerk is not { } shoving)
+        {
+            return point;
+        }
+
+        double unit = frame.Focal / CameraZ;
+        SKPoint shove = shoving.Shove((point.X - frame.Centre.X) / unit, (frame.Centre.Y - point.Y) / unit);
+        return new SKPoint((float)(point.X + (shove.X * unit)), (float)(point.Y - (shove.Y * unit)));
     }
 
     /// <summary>The dark screen behind the core shift: a disc that dims the sphere where the mark forms.</summary>
@@ -438,19 +454,19 @@ internal sealed class OrbScene : IDisposable
         return tumbling;
     }
 
-    private void ProjectParticles(in Frame frame)
+    private void ProjectParticles(in Frame frame, OrbJerk? jerk)
     {
         for (int index = 0; index < OrbParticles.SphereCount; index++)
         {
             int at = index * 3;
             Projection p = frame.Project((_position[at] * frame.Scale) + frame.Shake(index * 2), (_position[at + 1] * frame.Scale) + frame.Shake((index * 2) + 1), _position[at + 2] * frame.Scale, true);
-            _projected[index] = p.Point;
+            _projected[index] = Jerked(p.Point, frame, jerk);
             _depth[index] = p.Depth;
         }
     }
 
     /// <summary>The filaments: JARVIS's connection lines, each stored pair drawn while nearer than 8, at most 8,000, each line added.</summary>
-    private void GatherFilaments(in Frame frame, in OrbLook look)
+    private void GatherFilaments(in Frame frame, in OrbLook look, double amber)
     {
         if (look.Filaments <= 0.01)
         {
@@ -458,7 +474,7 @@ internal sealed class OrbScene : IDisposable
         }
 
         const double reach = FilamentReach * FilamentReach;
-        SKColor color = Lit(Blue, look.Filaments * 0.12 * frame.Light);
+        double light = look.Filaments * 0.12 * frame.Light;
         float width = (float)frame.LineWidth;
         int drawn = 0;
         for (int pair = 0; pair < _filaments.Length && drawn < MaxFilaments; pair += 2)
@@ -470,28 +486,28 @@ internal sealed class OrbScene : IDisposable
             double dz = _position[other + 2] - _position[index + 2];
             if ((dx * dx) + (dy * dy) + (dz * dz) < reach)
             {
-                _lines.Add(_projected[_filaments[pair]], _projected[_filaments[pair + 1]], width, color);
+                _lines.Add(_projected[_filaments[pair]], _projected[_filaments[pair + 1]], width, OrbAmber.Of(drawn, Blue, light, amber));
                 drawn++;
             }
         }
     }
 
     /// <summary>The sphere: JARVIS's dots, their light and size set by the density.</summary>
-    private void DrawSphere(SKCanvas canvas, SKPaint sprites, in Frame frame, in OrbLook look)
+    private void DrawSphere(SKCanvas canvas, SKPaint sprites, in Frame frame, in OrbLook look, double amber)
     {
-        SKColor color = Lit(Blue, (0.25 + (0.5 * look.Density)) * frame.Light);
+        double light = (0.25 + (0.5 * look.Density)) * frame.Light;
         double size = (0.25 + (0.2 * look.Density)) * frame.Half;
         for (int index = 0; index < OrbParticles.SphereCount; index++)
         {
             _particleTransforms[index] = Square(_projected[index].X, _projected[index].Y, Math.Max(1, size / _depth[index]));
-            _particleColors[index] = color;
+            _particleColors[index] = OrbAmber.Of(index, Blue, light, amber);
         }
 
         DrawSprites(canvas, sprites, _particleRects, _particleTransforms, _particleColors);
     }
 
     /// <summary>The crust: the sphere's surface, its points lighter at the centre and brighter at the rim, and its links.</summary>
-    private void ProjectCrust(in Frame frame, in OrbLook look)
+    private void ProjectCrust(in Frame frame, in OrbLook look, OrbJerk? jerk, double amber)
     {
         ReadOnlySpan<double> crust = _particles.Crust;
         double size = (0.2 + (0.15 * look.Density)) * frame.Half / CameraZ;
@@ -500,22 +516,22 @@ internal sealed class OrbScene : IDisposable
         {
             int at = index * 3;
             Projection p = frame.Project((crust[at] * frame.Scale) + frame.Shake(shake + (index * 2)), (crust[at + 1] * frame.Scale) + frame.Shake(shake + (index * 2) + 1), crust[at + 2] * frame.Scale, true);
-            _crustProjected[index] = p.Point;
+            _crustProjected[index] = Jerked(p.Point, frame, jerk);
             double fromCentre = Math.Sqrt(Math.Pow(p.Point.X - frame.Centre.X, 2) + Math.Pow(p.Point.Y - frame.Centre.Y, 2));
             double rim = Math.Pow(Math.Min(1, fromCentre / (OrbParticles.CrustRadius * frame.Scale * frame.Focal / p.Depth)), 3);
             double alpha = Math.Round((0.06 + (0.12 * look.Density) + (0.4 * rim)) * frame.Light * 40) / 40;
-            _crustTransforms[index] = Square(p.Point.X, p.Point.Y, size);
-            _crustColors[index] = Lit(Blue, alpha);
+            _crustTransforms[index] = Square(_crustProjected[index].X, _crustProjected[index].Y, size);
+            _crustColors[index] = OrbAmber.Of(index, Blue, alpha, amber);
         }
 
         ReadOnlySpan<int> links = _particles.CrustLinks;
-        SKColor color = Lit(Blue, (0.03 + (0.06 * look.Density)) * frame.Light);
+        double light = (0.03 + (0.06 * look.Density)) * frame.Light;
         float width = (float)frame.LineWidth;
         for (int link = 0; link < links.Length; link += 2)
         {
             if (links[link] >= 0 && links[link + 1] >= 0)
             {
-                _lines.Add(_crustProjected[links[link]], _crustProjected[links[link + 1]], width, color);
+                _lines.Add(_crustProjected[links[link]], _crustProjected[links[link + 1]], width, OrbAmber.Of(link / 2, Blue, light, amber));
             }
         }
     }
@@ -561,7 +577,7 @@ internal sealed class OrbScene : IDisposable
                 (byte)Math.Round(CoreLight.Red + ((toward.Red - CoreLight.Red) * step)),
                 (byte)Math.Round(CoreLight.Green + ((toward.Green - CoreLight.Green) * step)),
                 (byte)Math.Round(CoreLight.Blue + ((toward.Blue - CoreLight.Blue) * step)),
-                Alpha(alpha));
+                OrbAmber.Alpha(alpha));
             bool formed = step > 0.9;
             _coreTransforms[index] = Square(p.Point.X, p.Point.Y, pointSize * (1 + (step * 0.25)));
             _coreAdded[index] = formed ? SKColors.Transparent : color;

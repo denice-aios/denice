@@ -163,6 +163,13 @@ HOME="$HOME_DIR" LOCALAPPDATA="$(native "$HOME_DIR")" \
   "$LOADER" settings set recording.size "$RECORDING_SIZE" < /dev/null > "$LOG" 2>&1 \
   || { cat "$LOG" >&2; echo "run-diagnostics: could not set recording.size $RECORDING_SIZE" >&2; exit 1; }
 
+# This build's script forces a crash of the web engine's graphics, which needs those graphics in their own process: the
+# Setting webengine.gpuProcess is own-process for this run, set through the loader like recording.size. It goes with
+# diagnostics/this-build: when this build's script changes, this line changes with it.
+HOME="$HOME_DIR" LOCALAPPDATA="$(native "$HOME_DIR")" \
+  "$LOADER" settings set webengine.gpuProcess own-process < /dev/null >> "$LOG" 2>&1 \
+  || { cat "$LOG" >&2; echo "run-diagnostics: could not set webengine.gpuProcess own-process" >&2; exit 1; }
+
 # Job control: the background job below is its own process group, whose id is the loader's pid.
 set -m
 started="$(date +%s)"

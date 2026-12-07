@@ -14,7 +14,9 @@ namespace Denice.Scripting.Actions;
 /// <summary>
 /// The Diagnostics screen's actions. Tim: "THE first part of the langauge is to show somethign on the diagnostics
 /// display.  WE'll have 2 "actions" one to show the OS and one for the Chip." Decided: one show action, called twice,
-/// because both cards are one component: <c>diagnostics.show</c> with <c>card: os</c> or <c>card: cpu</c>.
+/// because both cards are one component: <c>diagnostics.show</c> with <c>card: os</c> or <c>card: cpu</c>. The message
+/// card (Tim, 2026-12-06: "We need a dignostics.show: { card: message, message: "Display Graphics System Crash" }") is
+/// <c>card: message</c> with its <c>message</c>, which goes only with it.
 /// </summary>
 internal static class DiagnosticsActions
 {
@@ -24,23 +26,31 @@ internal static class DiagnosticsActions
     /// </summary>
     internal static readonly TimeSpan ShownLimit = TimeSpan.FromSeconds(10);
 
+    private const string MessageWord = "message";
+
     private static readonly ActionParameter Card =
-        ActionParameter.Choice("card", ("os", DiagnosticsCard.Os), ("cpu", DiagnosticsCard.Cpu));
+        ActionParameter.Choice("card", ("os", DiagnosticsCard.Os), ("cpu", DiagnosticsCard.Cpu), (MessageWord, DiagnosticsCard.Message));
+
+    private static readonly ActionParameter Message =
+        ActionParameter.Text(MessageWord, new ParameterCondition(Card.Name, MessageWord, DiagnosticsCard.Message));
 
     /// <summary>Lists the actions.</summary>
     /// <returns>The actions.</returns>
     internal static IEnumerable<ScriptAction> Actions() =>
-        [ScriptAction.Of<DiagnosticsCard>("diagnostics.show", Card, Show, WordsFor)];
+        [ScriptAction.Of<DiagnosticsCard>("diagnostics.show", Card, Message, Show, WordsFor)];
 
-    // The stage lines the Diagnostics runner shows (diagnostics.js COMMANDS).
-    private static StepWords WordsFor(DiagnosticsCard card) => card == DiagnosticsCard.Os
-        ? new StepWords("Showing the OS", "The OS is shown")
-        : new StepWords("Showing the chip", "The chip is shown");
+    // The stage lines the Diagnostics runner shows (diagnostics.js COMMANDS; diagnostics-message.html for the message).
+    private static StepWords WordsFor(DiagnosticsCard card, string? message) => card switch
+    {
+        DiagnosticsCard.Os => new StepWords("Showing the OS", "The OS is shown"),
+        DiagnosticsCard.Cpu => new StepWords("Showing the chip", "The chip is shown"),
+        _ => new StepWords("Showing the message", "The message is shown"),
+    };
 
     // Shows a card and returns once its entrance has ended: Passed when it is shown.
-    private static void Show(DiagnosticsCard card, CancellationToken stopping)
+    private static void Show(DiagnosticsCard card, string? message, CancellationToken stopping)
     {
-        Task shown = ServiceLookup.Get<IDiagnosticsDisplay>().ShowAsync(card, stopping);
+        Task shown = ServiceLookup.Get<IDiagnosticsDisplay>().ShowAsync(card, message, stopping);
         try
         {
             shown.WaitAsync(ShownLimit, ServiceLookup.Get<TimeProvider>(), stopping).GetAwaiter().GetResult();

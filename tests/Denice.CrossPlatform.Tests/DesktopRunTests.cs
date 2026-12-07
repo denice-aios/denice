@@ -75,13 +75,13 @@ public sealed class DesktopRunTests : IDisposable
         using var host = FakeDesktopHost.Begin(_clock);
         CloseWindowAfter(host, TimeSpan.FromMilliseconds(50));
 
-        int exit = host.Desktop.Run(_session, _startup, Recording, durationSeconds: null, new RunControl(), _clock, "cache", 0, TimeSpan.FromSeconds(10), recordingSize: null);
+        int exit = host.Desktop.Run(_session, _startup, Recording, durationSeconds: null, new RunControl(), _clock, "cache", 0, TimeSpan.FromSeconds(10), webEngineGpuOwnProcess: false, recordingSize: null);
 
         exit.Should().Be(0);
         host.Events.Should().ContainInOrder("browser close", "encoder finish");
         host.Events.Should().NotContain(["browser shutdown", "speech stop", "audio release", "end drawing", "window close"], "CEF shuts down, and the desktop is released, only once the run's results are written");
         host.Encoder.Closes.Should().Be(1, "the recording is finished and released before CEF shuts down");
-        Action again = () => host.Desktop.Run(_session, _startup, Recording, durationSeconds: null, new RunControl(), _clock, "cache", 0, TimeSpan.FromSeconds(10), recordingSize: null);
+        Action again = () => host.Desktop.Run(_session, _startup, Recording, durationSeconds: null, new RunControl(), _clock, "cache", 0, TimeSpan.FromSeconds(10), webEngineGpuOwnProcess: false, recordingSize: null);
         again.Should().Throw<InvalidOperationException>().WithMessage("A prior desktop run has not finished shutdown*", "a run that was not shut down keeps its window");
 
         host.Desktop.Shutdown().Should().Be(0);
@@ -96,7 +96,7 @@ public sealed class DesktopRunTests : IDisposable
     {
         using var host = FakeDesktopHost.Begin(_clock);
         CloseWindowAfter(host, TimeSpan.FromMilliseconds(50));
-        int exit = host.Desktop.Run(_session, _startup, Recording, durationSeconds: null, new RunControl(), _clock, "cache", 0, TimeSpan.FromSeconds(10), recordingSize: null);
+        int exit = host.Desktop.Run(_session, _startup, Recording, durationSeconds: null, new RunControl(), _clock, "cache", 0, TimeSpan.FromSeconds(10), webEngineGpuOwnProcess: false, recordingSize: null);
         exit.Should().Be(0);
         int written = host.Encoder.AacInput.Writes.Count;
         host.Encoder.AacInput.Ended.Should().BeTrue("the recording finished once the page had closed");
@@ -759,5 +759,5 @@ public sealed class DesktopRunTests : IDisposable
     }
 
     private int Run(FakeDesktopHost host, string? recordingPath, Size? recordingSize = null) =>
-        host.Desktop.RunAndShutDown(desktop => desktop.Run(_session, _startup, recordingPath, durationSeconds: null, new RunControl(), _clock, "cache", 0, TimeSpan.FromSeconds(10), recordingSize));
+        host.Desktop.RunAndShutDown(desktop => desktop.Run(_session, _startup, recordingPath, durationSeconds: null, new RunControl(), _clock, "cache", 0, TimeSpan.FromSeconds(10), webEngineGpuOwnProcess: false, recordingSize));
 }

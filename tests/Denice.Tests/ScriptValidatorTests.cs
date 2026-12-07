@@ -30,7 +30,7 @@ public sealed class ScriptValidatorTests
         {
             TestScripts.Script("- call:", "    action: diagnostics.show", "    with: { card: gpu }", "- end:"),
             ScriptGate.Meaning,
-            "Line 5: card is os or cpu, not gpu."
+            "Line 5: parameter card: is os, cpu or message, not gpu."
         },
         { TestScripts.Script("- call:", "    action: diagnostics.show", "    with: { card: cpu }"), ScriptGate.Rules, "Line 5: run must end with end." },
     };
@@ -78,9 +78,9 @@ public sealed class ScriptValidatorTests
     public static TheoryData<string, string> MeaningRefusals() => new()
     {
         { TestScripts.Script("- call: { action: diagnostics.hide, with: { card: os } }", "- end:"), "Line 3: diagnostics.hide is not an action." },
-        { TestScripts.Script("- call: { action: diagnostics.show, with: { card: os, size: big } }", "- end:"), "Line 3: diagnostics.show takes card, not size." },
-        { TestScripts.Script("- call: { action: diagnostics.show }", "- end:"), "Line 3: diagnostics.show needs card." },
-        { TestScripts.Script("- call: { action: diagnostics.show, with: { card: 4 } }", "- end:"), "Line 3: card is os or cpu, not 4." },
+        { TestScripts.Script("- call: { action: diagnostics.show, with: { card: os, size: big } }", "- end:"), "Line 3: diagnostics.show takes parameters card: and message:, not size:." },
+        { TestScripts.Script("- call: { action: diagnostics.show }", "- end:"), "Line 3: diagnostics.show needs parameter card:." },
+        { TestScripts.Script("- call: { action: diagnostics.show, with: { card: 4 } }", "- end:"), "Line 3: parameter card: is os, cpu or message, not 4." },
         { TestScripts.Script("- if: { test: { fact: os.typo }, then: [ { end: } ] }", "- end:"), "Line 3: os.typo is not a fact." },
         { TestScripts.Script("- if: { test: { var: gpu }, then: [ { end: } ] }", "- end:"), "Line 3: gpu is not a variable here; only for-each makes one." },
         { TestScripts.Script("- if: { test: yes, then: [ { end: } ] }", "- end:"), "Line 3: test must be true or false, not “yes”." },

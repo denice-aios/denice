@@ -3,7 +3,6 @@
 using System;
 using Denice.Abstractions.Contracts;
 using Denice.Composition;
-using Denice.Scripting.Values;
 
 namespace Denice.Runtime;
 
@@ -22,7 +21,7 @@ internal static class Registration
     {
         ArgumentNullException.ThrowIfNull(r);
         Engine.Registration.Register(r);
-        r.Shared<IScriptFacts>(_ => new NoScriptFacts());
+        Scripting.Registration.Register(r);
         r.Shared<RunRecording>(_ => new RunRecording());
         r.Shared<IRunRecorder>(l => l.Get<RunRecording>());
     }

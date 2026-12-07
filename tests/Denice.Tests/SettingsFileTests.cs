@@ -44,6 +44,7 @@ public sealed class SettingsFileTests : IDisposable
         settings.List().Should().Equal(
             new SettingState("browser.debugPort", "0", "0"),
             new SettingState("browser.gpuCopyTimeoutSeconds", "10", "10"),
+            new SettingState("webengine.gpuProcess", "in-process", "in-process"),
             new SettingState("browser.profile", "default", "default"),
             new SettingState("recording.size", "window", "window"),
             new SettingState("updates.enabled", "true", "true"),
@@ -75,6 +76,33 @@ public sealed class SettingsFileTests : IDisposable
         using TestLayer t = Begin();
         Action change = () => settings.Set("browser.debugPort", port);
         change.Should().Throw<InvalidSettingException>();
+    }
+
+    [Fact]
+    public void WebEngineGpuProcess_IsInProcessByDefaultAndControlledThroughSettings()
+    {
+        using TestLayer t = Begin();
+        settings.ReadWebEngineGpuOwnProcess().Should().BeFalse();
+        settings.Set("webengine.gpuProcess", "own-process");
+        settings.ReadWebEngineGpuOwnProcess().Should().BeTrue();
+        settings.Set("webengine.gpuProcess", "in-process");
+        settings.ReadWebEngineGpuOwnProcess().Should().BeFalse();
+        settings.Set("webengine.gpuProcess", "own-process");
+        settings.Reset("webengine.gpuProcess");
+        settings.ReadWebEngineGpuOwnProcess().Should().BeFalse();
+    }
+
+    [Theory]
+    [InlineData("own")]
+    [InlineData("Own-Process")]
+    [InlineData("out-of-process")]
+    [InlineData("")]
+    public void WebEngineGpuProcess_RejectsAnythingButInProcessOrOwnProcess(string placement)
+    {
+        using TestLayer t = Begin();
+        Action change = () => settings.Set("webengine.gpuProcess", placement);
+        change.Should().Throw<InvalidSettingException>().WithMessage("*in-process or own-process*");
+        settings.ReadWebEngineGpuOwnProcess().Should().BeFalse();
     }
 
     [Fact]

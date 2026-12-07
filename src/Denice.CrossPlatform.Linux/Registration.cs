@@ -37,6 +37,7 @@ internal static class Registration
         r.Shared<IMixerOutput>(_ => new LinuxMixerOutput());
         r.Shared<IRedirectedSource>(_ => new LinuxRedirectedSource());
         r.Shared<IChromiumHost>(_ => new LinuxChromiumHost());
+        r.Shared<IProcessExits>(_ => new LinuxProcessExits());
         r.Shared<IBrowserAudioRedirection>(_ => new LinuxBrowserAudioRedirection());
         r.Shared<IPulseRedirection>(_ => new PulseRedirection());
         r.Shared<IAlsaRedirection>(_ => new AlsaRedirection());

@@ -26,13 +26,13 @@ public sealed partial class ScreenChannelTests
     private static readonly EventMessage<Empty> Ping = MessageType.Event("test.ping", MessageSide.Core, ScreenJson.Default.Empty, retained: false);
 
     /// <summary>A request the screen asks.</summary>
-    private static readonly RequestMessage<ShowCard, Empty> Ask = MessageType.Request("test.ask", MessageSide.Screen, ScreenJson.Default.ShowCard, ScreenJson.Default.Empty);
+    private static readonly RequestMessage<ShownCard, Empty> Ask = MessageType.Request("test.ask", MessageSide.Screen, ScreenJson.Default.ShownCard, ScreenJson.Default.Empty);
 
     /// <summary>An event the screen sends.</summary>
-    private static readonly EventMessage<ShowCard> Tell = MessageType.Event("test.tell", MessageSide.Screen, ScreenJson.Default.ShowCard, retained: false);
+    private static readonly EventMessage<ShownCard> Tell = MessageType.Event("test.tell", MessageSide.Screen, ScreenJson.Default.ShownCard, retained: false);
 
     /// <summary>A core request whose reply carries a body, so replies are read through their contract.</summary>
-    private static readonly RequestMessage<ShowCard, ShowCard> Echo = MessageType.Request("test.echo", MessageSide.Core, ScreenJson.Default.ShowCard, ScreenJson.Default.ShowCard);
+    private static readonly RequestMessage<ShownCard, ShownCard> Echo = MessageType.Request("test.echo", MessageSide.Core, ScreenJson.Default.ShownCard, ScreenJson.Default.ShownCard);
 
     private static readonly MessageCatalogue Catalogue = MessageCatalogue.Create([.. DiagnosticsMessages.All, Ping, Ask, Tell, Echo]);
 
@@ -57,7 +57,7 @@ public sealed partial class ScreenChannelTests
         ((string?)show["from"]).Should().Be("core");
         ((string?)show["kind"]).Should().Be("request");
         ((bool)show["retained"]!).Should().BeFalse();
-        show["body"]!["properties"]!["card"]!["enum"]!.AsArray().Select(value => (string?)value).Should().Equal("os", "cpu");
+        show["body"]!["properties"]!["card"]!["enum"]!.AsArray().Select(value => (string?)value).Should().Equal("os", "cpu", "message");
         show["reply"].Should().NotBeNull();
         JsonObject facts = messages.Single(message => string.Equals((string?)message!["name"], "diagnostics.facts", StringComparison.Ordinal))!.AsObject();
         ((bool)facts["retained"]!).Should().BeTrue();
@@ -85,9 +85,9 @@ public sealed partial class ScreenChannelTests
         ((string?)(await screen.NextAsync())["name"]).Should().Be("diagnostics.facts");
 
         // The ping was not retained: the next envelope is the one published now.
-        channel.Publish(DiagnosticsMessages.View, new DiagnosticsView(true, [DiagnosticsCard.Os]));
+        channel.Publish(DiagnosticsMessages.View, new DiagnosticsView(true, [new ShownCard("os", DiagnosticsCard.Os)]));
         JsonObject view = await screen.NextAsync();
-        view.ToJsonString().Should().Be("""{"v":1,"kind":"event","name":"diagnostics.view","body":{"open":true,"cards":["os"]}}""");
+        view.ToJsonString().Should().Be("""{"v":1,"kind":"event","name":"diagnostics.view","body":{"open":true,"cards":[{"key":"os","card":"os"}]}}""");
         await EndAsync(screen, run);
     }
 
@@ -96,7 +96,7 @@ public sealed partial class ScreenChannelTests
     {
         using TestLayer t = TestLookup.Begin(Unfaked.Production).Use<TimeProvider>(new FakeTimeProvider());
         ScreenChannel channel = Channel();
-        Task<ShowCard> asking = channel.RequestAsync(Echo, new ShowCard(DiagnosticsCard.Cpu), CancellationToken.None);
+        Task<ShownCard> asking = channel.RequestAsync(Echo, new ShownCard("cpu", DiagnosticsCard.Cpu), CancellationToken.None);
         asking.IsCompleted.Should().BeFalse();
 
         var screen = new MemoryConnection();
@@ -106,9 +106,9 @@ public sealed partial class ScreenChannelTests
         ((string?)request["kind"]).Should().Be("request");
         ((string?)request["name"]).Should().Be("test.echo");
         ((string?)request["body"]!["card"]).Should().Be("cpu");
-        screen.Send(new JsonObject { ["v"] = 1, ["kind"] = "response", ["id"] = request["id"]!.DeepClone(), ["body"] = new JsonObject { ["card"] = "os" } });
+        screen.Send(new JsonObject { ["v"] = 1, ["kind"] = "response", ["id"] = request["id"]!.DeepClone(), ["body"] = new JsonObject { ["key"] = "k", ["card"] = "os" } });
 
-        (await asking).Should().Be(new ShowCard(DiagnosticsCard.Os));
+        (await asking).Should().Be(new ShownCard("k", DiagnosticsCard.Os));
         await EndAsync(screen, run);
     }
 
@@ -126,7 +126,7 @@ public sealed partial class ScreenChannelTests
         screen.Send(new JsonObject { ["v"] = 1, ["kind"] = "error", ["id"] = request["id"]!.DeepClone(), ["error"] = new JsonObject { ["code"] = "refused", ["message"] = "not now" } });
         (await refused.Invoking(task => task).Should().ThrowAsync<MessageException>()).Which.Code.Should().Be(MessageFaults.Refused);
 
-        Task<ShowCard> badReply = channel.RequestAsync(Echo, new ShowCard(DiagnosticsCard.Os), CancellationToken.None);
+        Task<ShownCard> badReply = channel.RequestAsync(Echo, new ShownCard("os", DiagnosticsCard.Os), CancellationToken.None);
         request = await screen.NextAsync();
         screen.Send(new JsonObject { ["v"] = 1, ["kind"] = "response", ["id"] = request["id"]!.DeepClone(), ["body"] = new JsonObject { ["card"] = "disk" } });
         (await badReply.Invoking(task => task).Should().ThrowAsync<MessageException>()).Which.Code.Should().Be(MessageFaults.BadBody);
@@ -161,20 +161,20 @@ public sealed partial class ScreenChannelTests
     [Theory]
     [InlineData("not json", MessageFaults.BadEnvelope, null)]
     [InlineData("[]", MessageFaults.BadEnvelope, null)]
-    [InlineData("""{"v":2,"kind":"request","id":4,"name":"test.ask","body":{"card":"os"}}""", MessageFaults.UnsupportedVersion, 4L)]
-    [InlineData("""{"v":"1","kind":"event","name":"test.tell","body":{"card":"os"}}""", MessageFaults.BadEnvelope, null)]
-    [InlineData("""{"v":1,"kind":1,"name":"test.tell","body":{"card":"os"}}""", MessageFaults.BadEnvelope, null)]
-    [InlineData("""{"v":1,"kind":"event","name":"test.tell","body":{"card":"os"},"extra":1}""", MessageFaults.BadEnvelope, null)]
-    [InlineData("""{"v":1,"kind":"event","body":{"card":"os"}}""", MessageFaults.BadEnvelope, null)]
+    [InlineData("""{"v":2,"kind":"request","id":4,"name":"test.ask","body":{"key":"k","card":"os"}}""", MessageFaults.UnsupportedVersion, 4L)]
+    [InlineData("""{"v":"1","kind":"event","name":"test.tell","body":{"key":"k","card":"os"}}""", MessageFaults.BadEnvelope, null)]
+    [InlineData("""{"v":1,"kind":1,"name":"test.tell","body":{"key":"k","card":"os"}}""", MessageFaults.BadEnvelope, null)]
+    [InlineData("""{"v":1,"kind":"event","name":"test.tell","body":{"key":"k","card":"os"},"extra":1}""", MessageFaults.BadEnvelope, null)]
+    [InlineData("""{"v":1,"kind":"event","body":{"key":"k","card":"os"}}""", MessageFaults.BadEnvelope, null)]
     [InlineData("""{"v":1,"kind":"request","id":5,"name":"test.ask"}""", MessageFaults.BadEnvelope, 5L)]
     [InlineData("""{"v":1,"kind":"welcome","body":{}}""", MessageFaults.BadEnvelope, null)]
     [InlineData("""{"v":1,"kind":"event","name":"diagnostics.facts","body":{}}""", MessageFaults.UnknownMessage, null)]
-    [InlineData("""{"v":1,"kind":"request","id":6,"name":"diagnostics.show","body":{"card":"os"}}""", MessageFaults.UnknownMessage, 6L)]
-    [InlineData("""{"v":1,"kind":"request","id":7,"name":"test.tell","body":{"card":"os"}}""", MessageFaults.UnknownMessage, 7L)]
-    [InlineData("""{"v":1,"kind":"request","id":8,"name":"test.ask","body":{"card":"disk"}}""", MessageFaults.BadBody, 8L)]
+    [InlineData("""{"v":1,"kind":"request","id":6,"name":"diagnostics.show","body":{"key":"k","card":"os"}}""", MessageFaults.UnknownMessage, 6L)]
+    [InlineData("""{"v":1,"kind":"request","id":7,"name":"test.tell","body":{"key":"k","card":"os"}}""", MessageFaults.UnknownMessage, 7L)]
+    [InlineData("""{"v":1,"kind":"request","id":8,"name":"test.ask","body":{"key":"k","card":"disk"}}""", MessageFaults.BadBody, 8L)]
     [InlineData("""{"v":1,"kind":"request","id":9,"name":"test.ask","body":{}}""", MessageFaults.BadBody, 9L)]
-    [InlineData("""{"v":1,"kind":"request","id":10,"name":"test.ask","body":{"card":"os","more":1}}""", MessageFaults.BadBody, 10L)]
-    [InlineData("""{"v":1,"kind":"event","name":"test.tell","body":{"card":2}}""", MessageFaults.BadBody, null)]
+    [InlineData("""{"v":1,"kind":"request","id":10,"name":"test.ask","body":{"key":"k","card":"os","more":1}}""", MessageFaults.BadBody, 10L)]
+    [InlineData("""{"v":1,"kind":"event","name":"test.tell","body":{"key":"k","card":2}}""", MessageFaults.BadBody, null)]
     [InlineData("""{"v":1,"kind":"response","id":11,"body":{}}""", MessageFaults.UnknownRequest, null)]
     public async Task AnEnvelopeThatCannotBeHandledIsRefusedWithItsCodeAndNoted(string text, string code, long? id)
     {
@@ -194,7 +194,7 @@ public sealed partial class ScreenChannelTests
         _notes.Should().ContainSingle().Which.Should().Contain(code);
 
         // The connection carries on.
-        screen.Send("""{"v":1,"kind":"request","id":12,"name":"test.ask","body":{"card":"cpu"}}""");
+        screen.Send("""{"v":1,"kind":"request","id":12,"name":"test.ask","body":{"key":"k","card":"cpu"}}""");
         (await screen.NextTextAsync()).Should().Be("""{"v":1,"kind":"response","id":12,"body":{}}""");
         await EndAsync(screen, run);
     }
@@ -211,15 +211,15 @@ public sealed partial class ScreenChannelTests
         Task run = channel.Endpoint().Run(screen.Connection, CancellationToken.None);
         _ = await screen.NextAsync();
 
-        screen.Send("""{"v":1,"kind":"event","name":"test.tell","body":{"card":"cpu"}}""");
-        screen.Send("""{"v":1,"kind":"request","id":1,"name":"test.ask","body":{"card":"os"}}""");
+        screen.Send("""{"v":1,"kind":"event","name":"test.tell","body":{"key":"k","card":"cpu"}}""");
+        screen.Send("""{"v":1,"kind":"request","id":1,"name":"test.ask","body":{"key":"k","card":"os"}}""");
         (await screen.NextTextAsync()).Should().Be("""{"v":1,"kind":"response","id":1,"body":{}}""");
         heard.Should().Equal(DiagnosticsCard.Cpu);
-        screen.Send("""{"v":1,"kind":"request","id":2,"name":"test.ask","body":{"card":"cpu"}}""");
+        screen.Send("""{"v":1,"kind":"request","id":2,"name":"test.ask","body":{"key":"k","card":"cpu"}}""");
         (await screen.NextTextAsync()).Should().Be("""{"v":1,"kind":"error","id":2,"error":{"code":"refused","message":"only the OS card"}}""");
 
         answering.Dispose();
-        screen.Send("""{"v":1,"kind":"request","id":3,"name":"test.ask","body":{"card":"os"}}""");
+        screen.Send("""{"v":1,"kind":"request","id":3,"name":"test.ask","body":{"key":"k","card":"os"}}""");
         ((string?)(await screen.NextAsync())["error"]!["code"]).Should().Be(MessageFaults.UnknownMessage);
         await EndAsync(screen, run);
     }
@@ -241,15 +241,15 @@ public sealed partial class ScreenChannelTests
         Task run = channel.Endpoint().Run(screen.Connection, CancellationToken.None);
         _ = await screen.NextAsync();
 
-        screen.Send("""{"v":1,"kind":"request","id":1,"name":"test.ask","body":{"card":"os"}}""");
+        screen.Send("""{"v":1,"kind":"request","id":1,"name":"test.ask","body":{"key":"k","card":"os"}}""");
         JsonObject echo = await screen.NextAsync();
         ((string?)echo["name"]).Should().Be("test.echo");
         ((string?)echo["body"]!["card"]).Should().Be("os");
 
         // While the handler waits for the screen, the envelopes after its request are still read: the event is heard and
         // the screen's answer reaches the handler, which then answers the screen's request.
-        screen.Send("""{"v":1,"kind":"event","name":"test.tell","body":{"card":"cpu"}}""");
-        screen.Send(new JsonObject { ["v"] = 1, ["kind"] = "response", ["id"] = echo["id"]!.DeepClone(), ["body"] = new JsonObject { ["card"] = "cpu" } });
+        screen.Send("""{"v":1,"kind":"event","name":"test.tell","body":{"key":"k","card":"cpu"}}""");
+        screen.Send(new JsonObject { ["v"] = 1, ["kind"] = "response", ["id"] = echo["id"]!.DeepClone(), ["body"] = new JsonObject { ["key"] = "k", ["card"] = "cpu" } });
         (await screen.NextTextAsync()).Should().Be("""{"v":1,"kind":"response","id":1,"body":{}}""");
         heard.Should().Equal(DiagnosticsCard.Cpu);
         echoed.Should().Be(DiagnosticsCard.Cpu);
@@ -282,7 +282,7 @@ public sealed partial class ScreenChannelTests
         Task run = channel.Endpoint().Run(screen.Connection, CancellationToken.None);
         _ = await screen.NextAsync();
 
-        screen.Send("""{"v":1,"kind":"request","id":1,"name":"test.ask","body":{"card":"os"}}""");
+        screen.Send("""{"v":1,"kind":"request","id":1,"name":"test.ask","body":{"key":"k","card":"os"}}""");
         await started.Task;
         await EndAsync(screen, run);
         cancelled.Should().BeTrue();
@@ -308,9 +308,9 @@ public sealed partial class ScreenChannelTests
     {
         using TestLayer t = TestLookup.Begin(Unfaked.Production).Use<TimeProvider>(new FakeTimeProvider());
         ScreenChannel channel = Channel();
-        channel.Invoking(c => c.Publish(Tell, new ShowCard(DiagnosticsCard.Os))).Should().Throw<ArgumentException>();
+        channel.Invoking(c => c.Publish(Tell, new ShownCard("os", DiagnosticsCard.Os))).Should().Throw<ArgumentException>();
         channel.Invoking(c => c.On(Ping, _ => { })).Should().Throw<ArgumentException>();
-        await channel.Awaiting(c => c.RequestAsync(Ask, new ShowCard(DiagnosticsCard.Os), CancellationToken.None)).Should().ThrowAsync<ArgumentException>();
+        await channel.Awaiting(c => c.RequestAsync(Ask, new ShownCard("os", DiagnosticsCard.Os), CancellationToken.None)).Should().ThrowAsync<ArgumentException>();
         EventMessage<Empty> stranger = MessageType.Event("test.stranger", MessageSide.Core, ScreenJson.Default.Empty, retained: false);
         channel.Invoking(c => c.Publish(stranger, Empty.Value)).Should().Throw<ArgumentException>();
         using IDisposable first = channel.Handle(Ask, (_, _) => Task.FromResult(Empty.Value));

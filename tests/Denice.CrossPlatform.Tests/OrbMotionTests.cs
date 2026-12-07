@@ -95,16 +95,22 @@ public sealed class OrbMotionTests
     }
 
     [Fact]
-    public void TheIdleGraphHasTenKeyframesWithTenRoutesBetweenEach()
+    public void TheIdleGraphHasTenKeyframesWithTenRoutesOfTenFramesBetweenEach()
     {
         OrbRig rig = OrbMotion.Stored.Rig;
         int idle = 0;
-        foreach (OrbEdge edge in rig.Edges)
+        for (int edge = 0; edge < rig.Edges.Length; edge++)
         {
-            if (edge.Clip == OrbClip.Idle)
+            if (rig.Edges[edge].Clip != OrbClip.Idle)
             {
-                idle++;
-                edge.Routes.Should().Be(10);
+                continue;
+            }
+
+            idle++;
+            rig.Edges[edge].Routes.Should().Be(10);
+            for (int route = 0; route < rig.Edges[edge].Routes; route++)
+            {
+                (rig.Seconds(edge, route) * OrbOpening.FramesPerSecond).Should().BeApproximately(OrbMotionBake.IdleFrames, 1e-3, "Tim: \"10 RANDOM routs OF 10 FRAMS\"");
             }
         }
 
