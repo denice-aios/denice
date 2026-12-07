@@ -203,7 +203,7 @@ class VersionStamp(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             env = os.environ.copy()
             env.pop("GITHUB_OUTPUT", None)
-            env["CI_PROBE"] = "true"
+            env["CI_PROBE_VERSION_STAMP"] = "true"
             results = []
             for name in ("first", "second"):
                 version_file = Path(directory, name)
@@ -212,6 +212,22 @@ class VersionStamp(unittest.TestCase):
                 results.append(json.loads(version_file.read_text()))
             self.assertEqual(results[0], results[1])
             self.assertEqual(results[0]["combined"], (stamp - 1577836800) // 2)
+
+    def test_nested_fixture_builds_keep_wall_clock_versioning(self):
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory)
+            date = work / "date"
+            # Freeze the wall clock so the fixture distinguishes the two version sources.
+            date.write_text("#!/bin/sh\nprintf '%s\\n' 1800000000\n")
+            date.chmod(0o755)
+            env = os.environ.copy()
+            env.pop("GITHUB_OUTPUT", None)
+            env.pop("CI_PROBE_VERSION_STAMP", None)
+            env.update(CI_PROBE="true", PATH=str(work) + os.pathsep + env["PATH"])
+            version_file = work / "version.json"
+            subprocess.run(["bash", "eng/compute-build-id.sh", "dev", str(version_file), "HEAD"],
+                           cwd=ROOT, env=env, capture_output=True, check=True)
+            self.assertEqual(json.loads(version_file.read_text())["combined"], (1800000000 - 1577836800) // 2)
 
 
 class Launcher(unittest.TestCase):

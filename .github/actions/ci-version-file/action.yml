@@ -182,7 +182,7 @@ runs:
       shell: bash
       env:
         CHANNEL: ${{ inputs.channel }}
-        CI_PROBE: ${{ inputs.probe }}
+        CI_PROBE_VERSION_STAMP: ${{ inputs.probe }}
         FILE: ${{ steps.find.outputs.file }}
         # The hash is the commit's own SHA: a release's commit, else this run's commit (never the temporary merge commit).
         NUMBER_COMMIT: ${{ steps.find.outputs.number_commit || steps.find.outputs.commit }}

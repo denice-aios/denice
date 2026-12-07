@@ -54,7 +54,7 @@ elif [ -n "$VERSION_FILE" ] && [ -e "$VERSION_FILE" ]; then
   fi
 else
   EPOCH=1577836800                       # 2020-01-01T00:00:00Z
-  if [ "${CI_PROBE:-false}" = true ]; then
+  if [ "${CI_PROBE_VERSION_STAMP:-false}" = true ]; then
     NOW=$(git show -s --format=%ct "$COMMIT")
   else
     NOW=$(date -u +%s)
