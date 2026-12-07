@@ -29,7 +29,7 @@ internal sealed class CefPlatformBrowser : IPlatformBrowser
     internal const string ProbeScript = """
         (() => { if (window.__deniceProbe) return; window.__deniceProbe = 1;
           const box = document.createElement('div');
-          box.style.cssText = 'position:fixed;left:8px;top:8px;z-index:2147483647;padding:6px 10px;font:600 22px monospace;color:#fff;background:#c0392b;border-radius:6px';
+          box.style.cssText = 'pointer-events:none;position:fixed;left:8px;top:8px;z-index:2147483647;padding:6px 10px;font:600 22px monospace;color:#fff;background:#c0392b;border-radius:6px';
           document.documentElement.appendChild(box);
           let raf = 0; const tick = () => { raf++; box.textContent = 'page frame ' + raf; requestAnimationFrame(tick); }; requestAnimationFrame(tick);
           let timer = 0; setInterval(() => console.log('denice:probe page timer=' + (++timer) + ' raf=' + raf), 1000);
