@@ -8,6 +8,7 @@ import re
 import shlex
 import subprocess
 import sys
+import tempfile
 import time
 import uuid
 
@@ -43,9 +44,48 @@ def exact_commit(value):
 
 
 def remove_ref(ref, commit):
-    # The lease protects a ref later repointed by someone else; each invocation only creates its own UUID ref.
-    subprocess.run(["git", "push", f"--force-with-lease=refs/heads/{ref}:{commit}", "origin", f":refs/heads/{ref}"],
-                   check=True)
+    full_ref = f"refs/heads/{ref}"
+    recorded = run("git", "ls-remote", "--heads", "origin", full_ref).strip()
+    if not recorded:
+        return  # A previous collection already removed this ref.
+    if recorded.split("\t", 1)[0] != commit:
+        raise RequestError(f"temporary ref {ref} has moved. The GitHub run still records the original SHA.")
+    # The lease also protects a ref repointed while this collector is running.
+    subprocess.run(["git", "push", f"--force-with-lease={full_ref}:{commit}", "origin", f":{full_ref}"], check=True)
+
+
+def retain_run_identity(destination, status):
+    destination.mkdir(parents=True, exist_ok=True)
+    marker = destination / "run.json"
+    try:
+        with marker.open("x", encoding="utf-8") as stream:
+            json.dump(status, stream, indent=2)
+            stream.write("\n")
+    except FileExistsError:
+        try:
+            existing = json.loads(marker.read_text(encoding="utf-8"))
+        except ValueError as error:
+            raise RequestError(f"{marker} contains an unreadable result. Choose another results directory.") from error
+        if not isinstance(existing, dict) or existing.get("url") != status["url"]:
+            raise RequestError(f"{destination} already contains evidence for another run. Choose another results directory.")
+
+
+def download_artifacts(repo, run_id, destination, names):
+    if destination.is_dir() or not names:
+        return
+    selectors = [argument for name in names for argument in ("--name", name)]
+    # gh refuses to extract atop existing files. Only publish a successful download,
+    # so an interrupted retry cannot leave an apparently complete directory.
+    with tempfile.TemporaryDirectory(prefix="probe-artifacts-", dir=destination.parent) as work:
+        staging = Path(work, "artifacts")
+        subprocess.run(["gh", "run", "download", str(run_id), "--repo", repo,
+                        "--dir", str(staging), *selectors], check=True)
+        try:
+            staging.rename(destination)
+        except OSError:
+            if not destination.is_dir():
+                raise
+
 
 
 def wait_and_collect(repo, run_id, directory=None):
@@ -55,8 +95,7 @@ def wait_and_collect(repo, run_id, directory=None):
     if status["status"] != "completed":
         raise RequestError(f"{status['url']} has status {status['status']}; collect it after GitHub finishes the run")
     destination = Path(directory or Path(".private/probe-results") / str(run_id))
-    destination.mkdir(parents=True, exist_ok=True)
-    (destination / "run.json").write_text(json.dumps(status, indent=2) + "\n", encoding="utf-8")
+    retain_run_identity(destination, status)
     print(f"Probe concluded {status['conclusion']}. Collecting files in {destination}", flush=True)
     errors = []
     with (destination / "workflow.log").open("wb") as logs:
@@ -67,12 +106,10 @@ def wait_and_collect(repo, run_id, directory=None):
         pages = github_api(repo, f"actions/runs/{run_id}/artifacts?per_page=100", "--paginate", "--slurp")
         names = [artifact["name"] for page in pages for artifact in page["artifacts"] if not artifact["expired"]]
         requested = [name for name in names if not name.startswith(("probe-proof-", "probe-build-", "probe-version-"))]
-        if requested:
-            selectors = [argument for name in requested for argument in ("--name", name)]
-            result = subprocess.run(["gh", "run", "download", str(run_id), "--repo", repo,
-                                     "--dir", str(destination / "artifacts"), *selectors])
-            if result.returncode:
-                errors.append("workflow artifacts")
+        try:
+            download_artifacts(repo, run_id, destination / "artifacts", requested)
+        except (OSError, subprocess.CalledProcessError) as error:
+            errors.append(f"workflow artifacts ({error})")
         if "probe-request" not in names or (status["conclusion"] == "success" and "probe-outcome" not in names):
             errors.append("required probe evidence artifacts")
     except (subprocess.CalledProcessError, ValueError) as error:

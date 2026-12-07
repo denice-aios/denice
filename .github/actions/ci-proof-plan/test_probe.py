@@ -195,6 +195,24 @@ class ProofLookup(unittest.TestCase):
         self.assertIsNone(self.do_lookup(event="push"))
 
 
+class VersionStamp(unittest.TestCase):
+    def test_simultaneous_probes_derive_the_same_first_version(self):
+        commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, encoding="utf-8").strip()
+        stamp = int(subprocess.check_output(["git", "show", "-s", "--format=%ct", commit], cwd=ROOT))
+        with tempfile.TemporaryDirectory() as directory:
+            env = os.environ.copy()
+            env.pop("GITHUB_OUTPUT", None)
+            env["CI_PROBE"] = "true"
+            results = []
+            for name in ("first", "second"):
+                version_file = Path(directory, name)
+                subprocess.run(["bash", "eng/compute-build-id.sh", "pr-0", str(version_file), commit],
+                               cwd=ROOT, env=env, capture_output=True, check=True)
+                results.append(json.loads(version_file.read_text()))
+            self.assertEqual(results[0], results[1])
+            self.assertEqual(results[0]["combined"], (stamp - 1577836800) // 2)
+
+
 class Launcher(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -214,6 +232,50 @@ class Launcher(unittest.TestCase):
         ]) as api:
             self.assertEqual(launch.dispatch("test/repo", ref, SHA, {}), (9, "url"))
             self.assertNotIn("-X", api.call_args.args)
+
+    def test_result_retry_keeps_the_original_run(self):
+        launch = self.launcher
+        current = {"url": "one"}
+        with tempfile.TemporaryDirectory() as directory:
+            destination = Path(directory)
+            launch.retain_run_identity(destination, current)
+            launch.retain_run_identity(destination, current)
+            with self.assertRaisesRegex(RequestError, "another run"):
+                launch.retain_run_identity(destination, {"url": "two"})
+            self.assertEqual(json.loads((destination / "run.json").read_text()), current)
+
+    def test_an_interrupted_download_never_publishes_partial_files(self):
+        launch = self.launcher
+
+        def download(args, *, check):
+            staging = Path(args[args.index("--dir") + 1])
+            staging.mkdir()
+            (staging / "result.txt").write_text("retained")
+            return subprocess.CompletedProcess(args, 0)
+
+        with tempfile.TemporaryDirectory() as directory:
+            destination = Path(directory, "artifacts")
+            failure = subprocess.CalledProcessError(1, ["gh"])
+            with patch.object(launch.subprocess, "run", side_effect=failure), self.assertRaises(subprocess.CalledProcessError):
+                launch.download_artifacts("test/repo", 9, destination, ["report"])
+            self.assertFalse(destination.exists())
+            with patch.object(launch.subprocess, "run", side_effect=download) as request:
+                launch.download_artifacts("test/repo", 9, destination, ["report"])
+                launch.download_artifacts("test/repo", 9, destination, ["report"])
+                request.assert_called_once()
+            self.assertEqual((destination / "result.txt").read_text(), "retained")
+
+    def test_ref_cleanup_retries_or_detects_a_moved_ref(self):
+        launch = self.launcher
+        with patch.object(launch, "run", return_value=""), patch.object(launch.subprocess, "run") as push:
+            launch.remove_ref("probe/specimen", SHA)
+            push.assert_not_called()
+        with patch.object(launch, "run", return_value="b" * 40 + "\trefs/heads/probe/specimen"), \
+                patch.object(launch.subprocess, "run") as push, self.assertRaisesRegex(RequestError, "has moved"):
+            try:
+                launch.remove_ref("probe/specimen", SHA)
+            finally:
+                push.assert_not_called()
 
     def test_rejected_dispatch_deletes_only_its_ref(self):
         launch = self.launcher

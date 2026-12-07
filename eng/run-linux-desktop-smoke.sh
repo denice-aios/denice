@@ -345,12 +345,13 @@ if [[ ${3:-} == --hardware-fixtures ]]; then
     exit "$status"
   }
   trap preserve_fixture_output EXIT
+  hardware_filter="${DENICE_GPU_TEST_FILTER:-Category=GpuHardware}"
   printf '%s\n' 'Scope: X11/EGL/Skia renderer/presentation, exclusive recording destination, hardware encoder EOS/artifact creation, CEF DMA-BUF import, desktop recording start failure, desktop recording with browser audio (decoded ramps: lead, silence, after-silence and tail), page speech recovery during an utterance (supervisor restart, follower navigation, extension reconnection; verdicts in speech-recovery.json), the screen (None, Diagnostics into Golden Right and back, pressed through the debugging port; screen-linux.mp4), and Diagnostics driven by the core (the OS and CPU cards with the runner; diagnostics-linux.mp4).' \
     'Displayed scanout and a sound device: NOT_TESTED. Independent decoded MP4 colors/timestamps: PENDING.' > "$output/linux-fixture-scope.txt"
   # The Stability=Unstable tests and their causes, from the test assembly's own traits, for the step summary (--fixture-unstable).
   "$payload/tests/Denice.CrossPlatform.Tests" unstable-tests > "$output/unstable-tests.txt"
   (cd "$payload/tests" && timeout --kill-after=5s 300s env GST_PLUGIN_SYSTEM_PATH_1_0= GST_PLUGIN_PATH_1_0="$payload/tests/media/lib/gstreamer-1.0" "$payload/dotnet/dotnet" vstest Denice.CrossPlatform.Tests.dll \
-    "--TestCaseFilter:${DENICE_GPU_TEST_FILTER:-Category=GpuHardware}" --TestAdapterPath:. "--Settings:$payload/tests/coverage.runsettings" "--ResultsDirectory:$output" \
+    "--TestCaseFilter:$hardware_filter" --TestAdapterPath:. "--Settings:$payload/tests/coverage.runsettings" "--ResultsDirectory:$output" \
     '--Logger:trx;LogFileName=hardware.trx') > "$output/hardware-fixtures.stdout.txt" 2> "$output/hardware-fixtures.stderr.txt"
   if [[ -d "$payload/tests/hardware-fixture-output" ]]; then
     mkdir -p "$output/hardware-fixtures"
@@ -358,7 +359,7 @@ if [[ ${3:-} == --hardware-fixtures ]]; then
   fi
   # Coverage with the same .runsettings as every ordinary run; the TRX attachment copy under In/ is the same report.
   mapfile -t reports < <(find "$output" -path "$output/hardware-coverage" -prune -o -path '*/In/*' -prune -o -name coverage.cobertura.xml -type f -print)
-  [[ ${#reports[@]} -eq 1 ]] || { echo "Expected exactly one hardware coverage report, found ${#reports[@]}." >&2; exit 1; }
+  [[ ${#reports[@]} -eq 1 ]] || { echo "linux-x64 filter '$hardware_filter' expected one hardware coverage report, found ${#reports[@]}." >&2; exit 1; }
   mkdir -p "$output/hardware-coverage" && mv "${reports[0]}" "$output/hardware-coverage/coverage.cobertura.xml"
   fixture_validation --fixture-results "$output" "${DENICE_GPU_FILTERED:-}"
   if [[ -n "${DENICE_GPU_FILTERED:-}" ]]; then

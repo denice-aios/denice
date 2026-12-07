@@ -9,6 +9,8 @@ description: >
   computes a new number and writes the file. eng/compute-build-id.sh adds this run's channel; the hash is the commit's
   own SHA. The file is saved again under this run's commit.
   The commit: a pull request's head, a merge group's head, a push's commit.
+  A pinned probe uses the published number when one exists, otherwise the commit timestamp yields the same number
+  across simultaneous launches. Probe version artifacts stay separate from ordinary CI version artifacts.
   Carried through merges: a merge group, or a push whose commit is a pull request merge, with no file of its own uses the
   file of the merged pull request whose head contains the most of the others' heads (Tim: "WHICH ever has the "most
   inclusive" commit so that the build of that "includes the other""), and when that leaves a tie the highest pull request
@@ -126,6 +128,10 @@ runs:
           find_file "$1"
         }
 
+        if [ "$VERSION_PREFIX" = probe-version- ]; then
+          find_release "$commit"
+          exit 0
+        fi
         lookup "$commit"
         if [ -n "$found" ]; then exit 0; fi
 
@@ -176,6 +182,7 @@ runs:
       shell: bash
       env:
         CHANNEL: ${{ inputs.channel }}
+        CI_PROBE: ${{ inputs.probe }}
         FILE: ${{ steps.find.outputs.file }}
         # The hash is the commit's own SHA: a release's commit, else this run's commit (never the temporary merge commit).
         NUMBER_COMMIT: ${{ steps.find.outputs.number_commit || steps.find.outputs.commit }}

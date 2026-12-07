@@ -54,7 +54,11 @@ elif [ -n "$VERSION_FILE" ] && [ -e "$VERSION_FILE" ]; then
   fi
 else
   EPOCH=1577836800                       # 2020-01-01T00:00:00Z
-  NOW=$(date -u +%s)
+  if [ "${CI_PROBE:-false}" = true ]; then
+    NOW=$(git show -s --format=%ct "$COMMIT")
+  else
+    NOW=$(date -u +%s)
+  fi
   DAY=$(( (NOW - EPOCH) / 86400 ))
   TIME=$(( (NOW % 86400) / 2 ))
   COMBINED=$(( DAY * 43200 + TIME ))

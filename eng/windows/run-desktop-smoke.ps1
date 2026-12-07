@@ -51,7 +51,7 @@ if ($HardwareFixtures) {
     }
     # Coverage with the same .runsettings as every ordinary run; the TRX attachment copy under In\ is the same report.
     $reports = @(Get-ChildItem -LiteralPath $output -Recurse -File -Filter coverage.cobertura.xml | Where-Object { $_.FullName -notmatch '[\\/]In[\\/]' })
-    if ($reports.Count -ne 1) { throw "Expected exactly one hardware coverage report, found $($reports.Count)." }
+    if ($reports.Count -ne 1) { throw "win-x64 filter '$HardwareFilter' expected one hardware coverage report, found $($reports.Count)." }
     $coverage = New-Item -ItemType Directory -Force -Path (Join-Path $output 'hardware-coverage')
     Move-Item -LiteralPath $reports[0].FullName -Destination (Join-Path $coverage.FullName 'coverage.cobertura.xml')
     Read-DeniceHardwareFixtureResult -OutputDirectory $output -Filtered:$FilteredHardwareFixtures | Out-Null
