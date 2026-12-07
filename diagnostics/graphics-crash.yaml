@@ -6,5 +6,5 @@ run:
   - call: { action: webengine.graphics.crash }
   - call: { action: pause, with: { seconds: 8 } }
   - call: { action: webengine.graphics.crash }
-  - call: { action: pause, with: { seconds: 14 } }
+  - call: { action: pause, with: { seconds: 10 } }
   - end:

@@ -1,5 +1,6 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using System.Globalization;
 using Denice.Composition;
 using SkiaSharp;
 
@@ -21,6 +22,21 @@ internal sealed class CefPlatformBrowser : IPlatformBrowser
     /// <summary>The most drain slices before CEF shuts down anyway, two seconds in all.</summary>
     internal const int DrainLimitSlices = 120;
 
+    /// <summary>
+    /// Probe (probe/gpu-crash-recovery): a visible counter of the page's animation frames, a once-a-second console report
+    /// of it (timers run without frames; animation frames only with them), and a report of each pointer move the page gets.
+    /// </summary>
+    internal const string ProbeScript = """
+        (() => { if (window.__deniceProbe) return; window.__deniceProbe = 1;
+          const box = document.createElement('div');
+          box.style.cssText = 'position:fixed;left:8px;top:8px;z-index:2147483647;padding:6px 10px;font:600 22px monospace;color:#fff;background:#c0392b;border-radius:6px';
+          document.documentElement.appendChild(box);
+          let raf = 0; const tick = () => { raf++; box.textContent = 'page frame ' + raf; requestAnimationFrame(tick); }; requestAnimationFrame(tick);
+          let timer = 0; setInterval(() => console.log('denice:probe page timer=' + (++timer) + ' raf=' + raf), 1000);
+          addEventListener('mousemove', e => console.log('denice:probe page mouse ' + e.clientX + ' ' + e.clientY));
+        })();
+        """;
+
     /// <summary>The page Chromium crashes its graphics process for (content's debug URLs, <c>blink::kChromeUIGpuCrashURL</c>).</summary>
     internal static readonly Uri GpuCrashPage = new("chrome://gpucrash/");
 
@@ -31,6 +47,12 @@ internal sealed class CefPlatformBrowser : IPlatformBrowser
     private readonly RedirectedBrowserAudio _audio = new();
     private bool _initialized;
     private bool _replacing;
+    private int _probeAnnounced;
+    private long _probeUpAt = -1;
+    private int _probePaintsAtUp;
+    private bool _probeAwaitingPicture;
+    private bool _probeInjected;
+    private int _probeMouse;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="CefPlatformBrowser"/> class: the process's one browser, made only in
@@ -67,6 +89,7 @@ internal sealed class CefPlatformBrowser : IPlatformBrowser
         IChromiumRuntime runtime = ServiceLookup.Get<IChromiumRuntime>();
         _state.Width = width;
         _state.Height = height;
+        _state.ProbeZero = ServiceLookup.Get<TimeProvider>().GetTimestamp();
         _state.Request(url);
         runtime.Load();
 
@@ -108,6 +131,7 @@ internal sealed class CefPlatformBrowser : IPlatformBrowser
         }
 
         ReplaceAfterGraphicsLoss();
+        ProbeTick();
 
         // The crash of Chromium's graphics process a diagnostics script asked for: Chromium crashes its graphics on its own
         // debug page.
@@ -261,6 +285,43 @@ internal sealed class CefPlatformBrowser : IPlatformBrowser
             Task.Delay(DrainSlice, clock).GetAwaiter().GetResult();
             quiet = _state.Paints == paints ? quiet + 1 : 0;
             paints = _state.Paints;
+        }
+    }
+
+    private void ProbeTick()
+    {
+        TimeProvider clock = ServiceLookup.Get<TimeProvider>();
+        int announced = ServiceLookup.Get<GraphicsProcessReporter>().Announcements;
+        if (announced != _probeAnnounced)
+        {
+            _probeAnnounced = announced;
+            _probeUpAt = clock.GetTimestamp();
+            _probePaintsAtUp = _state.Paints;
+            _probeAwaitingPicture = announced > 1;
+            _state.ProbeLine(string.Create(CultureInfo.InvariantCulture, $"graphics process #{announced} announced, paints={_state.Paints}"));
+        }
+
+        if (_probeAwaitingPicture && _state.Paints > _probePaintsAtUp)
+        {
+            _probeAwaitingPicture = false;
+            _state.ProbeLine(string.Create(CultureInfo.InvariantCulture, $"first picture after graphics process #{announced}: {clock.GetElapsedTime(_probeUpAt).TotalMilliseconds:F0} ms after it announced"));
+        }
+
+        if (!_state.Ready)
+        {
+            _probeInjected = false;
+        }
+        else if (!_probeInjected && _state.Browser is { } page)
+        {
+            _probeInjected = true;
+            ServiceLookup.Get<IBrowserView>().RunScript(page, ProbeScript);
+            _state.ProbeLine("page probe script run");
+        }
+        else if (announced > 1 && _probeMouse < announced && !_probeAwaitingPicture && _state.Browser is { } moved)
+        {
+            _probeMouse = announced;
+            ServiceLookup.Get<IBrowserView>().MouseMove(moved, _state.Width / 2, _state.Height / 2, false);
+            _state.ProbeLine(string.Create(CultureInfo.InvariantCulture, $"mouse moved to {_state.Width / 2} {_state.Height / 2}"));
         }
     }
 }
