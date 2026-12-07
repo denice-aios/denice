@@ -38,6 +38,7 @@ internal static class Registration
         r.Shared<IChromiumRuntime>(_ => new CefChromiumRuntime());
         r.Shared<IBrowserView>(_ => new CefBrowserView());
         r.Shared<GraphicsCrashRequests>(_ => new GraphicsCrashRequests());
+        r.Shared<GraphicsLosses>(_ => new GraphicsLosses());
         r.Shared<IGraphicsCrashTrigger>(_ => new GraphicsCrashTrigger());
         r.Shared<GraphicsAnnouncements>(_ => new GraphicsAnnouncements());
         r.Shared<GraphicsProcessReporter>(_ => new GraphicsProcessReporter());

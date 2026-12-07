@@ -1,6 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using Denice.Abstractions.Contracts;
+using Denice.Composition;
 using Denice.Desktop.Browser;
 using Denice.TestHelpers;
 using Xunit;
@@ -32,6 +33,7 @@ public sealed class GraphicsProcessReporterTests
         await watched;
 
         Assert.Equal(["webengine.graphics up gpu process 41 started", "webengine.graphics down gpu process 41 exited 139"], _status.Reports);
+        Assert.True(ServiceLookup.Get<GraphicsLosses>().Take());
     }
 
     [Fact]
@@ -114,5 +116,6 @@ public sealed class GraphicsProcessReporterTests
     private TestLayer Begin() => TestLookup.Begin(Unfaked.Fail)
         .Use(RecordingStatus.Create(_status))
         .Use<IProcessExits>(_exits)
-        .Use(_console.Console);
+        .Use(_console.Console)
+        .Shared(_ => new GraphicsLosses());
 }

@@ -108,6 +108,65 @@ public sealed class CefPlatformBrowserTests : IDisposable
     }
 
     [Fact]
+    public void Pump_AfterTheGraphicsProcessIsLost_ClosesTheBrowser_ThenOpensTheRequestedPageInANewOne()
+    {
+        using TestLayer layer = Begin();
+        using BrowserMixer mixer = StartMixer();
+        var browser = new CefPlatformBrowser();
+        browser.Start(Page, 10, 10, "/cache", 0, gpuOwnProcess: true);
+        BrowserState state = _runtime.State!;
+        BrowserHandle old = _runtime.Handle!;
+        state.OnLoadStart(true);
+        state.OnLoadEnd(true, Page.AbsoluteUri, 200);
+        state.OnPopupShow(_frames, true);
+        _runtime.Events.Clear();
+
+        ServiceLookup.Get<GraphicsLosses>().Ask();
+        ServiceLookup.Get<GraphicsLosses>().Ask();
+        browser.Pump();
+        browser.Pump();
+        Assert.Equal(["message loop", "close", "message loop"], _runtime.Events);
+        Assert.Equal(["True 0,0 0x0", "False 0,0 0x0"], _frames.Popups);
+
+        state.OnBeforeClose();
+        browser.Pump();
+        browser.Pump();
+
+        Assert.Equal(["message loop", "close", "message loop", "message loop", "create " + Page.AbsoluteUri, "message loop"], _runtime.Events);
+        Assert.Equal([old], _runtime.View.Released);
+        Assert.NotSame(old, _runtime.Handle);
+        Assert.False(browser.IsClosed);
+        Assert.False(browser.IsReady);
+        Assert.True(state.Pending);
+        browser.RequestClose();
+        state.OnBeforeClose();
+        browser.Shutdown();
+    }
+
+    [Fact]
+    public void Pump_WhileDeniceClosesTheBrowser_ReplacesNothing_EvenMidReplacement()
+    {
+        using TestLayer layer = Begin();
+        using BrowserMixer mixer = StartMixer();
+        var browser = new CefPlatformBrowser();
+        browser.Start(Page, 10, 10, "/cache", 0, gpuOwnProcess: true);
+        BrowserState state = _runtime.State!;
+        ServiceLookup.Get<GraphicsLosses>().Ask();
+        browser.Pump();
+        _runtime.Events.Clear();
+
+        browser.RequestClose();
+        state.OnBeforeClose();
+        ServiceLookup.Get<GraphicsLosses>().Ask();
+        browser.Pump();
+
+        // Only DENICE's own close, and no new browser.
+        Assert.Equal(["close", "message loop"], _runtime.Events);
+        Assert.True(browser.IsClosed);
+        browser.Shutdown();
+    }
+
+    [Fact]
     public void Start_BeforeTheMixerStarted_ThrowsBeforeCefInitializes()
     {
         using TestLayer layer = Begin();
@@ -354,6 +413,7 @@ public sealed class CefPlatformBrowserTests : IDisposable
         .Use<IRandomGenerator>(FixedGuidFactory.Create())
         .Use(_console.Console)
         .Shared(_ => new GraphicsCrashRequests())
+        .Shared(_ => new GraphicsLosses())
         .Shared(_ => new GraphicsAnnouncements())
         .Shared(_ => new GraphicsProcessReporter())
         .Use<TimeProvider>(_clock)

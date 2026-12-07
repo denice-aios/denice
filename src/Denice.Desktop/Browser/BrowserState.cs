@@ -225,6 +225,16 @@ internal sealed class BrowserState
         Contain(() => sink.OnPopup(show, _popupX, _popupY, _popupWidth, _popupHeight));
     }
 
+    /// <summary>Hides the popup layer if it is shown: the browser that showed it is being replaced.</summary>
+    /// <param name="sink">The frame sink.</param>
+    internal void HidePopup(IPlatformBrowserFrameSink sink)
+    {
+        if (_popupVisible)
+        {
+            OnPopupShow(sink, false);
+        }
+    }
+
     /// <summary>Moves or resizes the popup layer, keeping its visibility.</summary>
     /// <param name="sink">The frame sink.</param>
     /// <param name="x">The horizontal coordinate.</param>

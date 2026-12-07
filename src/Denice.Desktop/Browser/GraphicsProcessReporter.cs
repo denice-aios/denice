@@ -10,7 +10,8 @@ namespace Denice.Desktop.Browser;
 /// The reporter of Chromium's graphics (status engineering design S4): when Chromium's graphics process announces itself
 /// it reports <c>webengine.graphics</c> Up to the status door (<see cref="IStatus"/>) and waits on that process with the
 /// OS's exit signal (<see cref="IProcessExits"/>) on a thread of its own; when the process ends it reports Down. The next
-/// graphics process Chromium starts announces itself in turn, which reports Up again. The end of a process that is no
+/// graphics process Chromium starts announces itself in turn, which reports Up again. Each reported end is also a
+/// <see cref="GraphicsLosses"/> request, on which the browser replaces itself. The end of a process that is no
 /// longer the current one, or of the current one once the browser has stopped watching (it is shutting down), is not
 /// reported. Thread-safe. One per process, made only in the assembly's Register method.
 /// </summary>
@@ -66,6 +67,7 @@ internal sealed class GraphicsProcessReporter
         if (Interlocked.CompareExchange(ref _current, 0, processId) == processId)
         {
             ServiceLookup.Get<IStatus>().Report(IStatus.WebEngineGraphics, PartState.Down, Exited(processId, exitCode));
+            ServiceLookup.Get<GraphicsLosses>().Ask();
         }
     }
 }
