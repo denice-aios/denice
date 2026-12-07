@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import zipfile
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -243,6 +244,26 @@ class Launcher(unittest.TestCase):
             with self.assertRaisesRegex(RequestError, "another run"):
                 launch.retain_run_identity(destination, {"url": "two"})
             self.assertEqual(json.loads((destination / "run.json").read_text()), current)
+
+    def test_cancelled_job_without_logs_uses_the_workflow_archive(self):
+        launch = self.launcher
+        commands = []
+
+        def get_logs(args, *, stdout, stderr):
+            commands.append(args)
+            if args[1] == "run":
+                return subprocess.CompletedProcess(args, 1, stderr=b"log not found")
+            with zipfile.ZipFile(stdout, "w") as archive:
+                archive.writestr("started job.txt", "selected log")
+            return subprocess.CompletedProcess(args, 0, stderr=b"")
+
+        with tempfile.TemporaryDirectory() as directory:
+            destination = Path(directory)
+            with patch.object(launch.subprocess, "run", side_effect=get_logs):
+                launch.download_logs("test/repo", 9, destination)
+            self.assertEqual([cmd[1] for cmd in commands], ["run", "api"])
+            with zipfile.ZipFile(destination / "workflow-logs.zip") as archive:
+                self.assertEqual(archive.read("started job.txt"), b"selected log")
 
     def test_an_interrupted_download_never_publishes_partial_files(self):
         launch = self.launcher

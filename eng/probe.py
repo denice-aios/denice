@@ -11,6 +11,7 @@ import sys
 import tempfile
 import time
 import uuid
+import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / ".github/actions/ci-proof-plan"))
 from probe import RequestError, Source, read_request, resolve  # noqa: E402
@@ -70,6 +71,31 @@ def retain_run_identity(destination, status):
             raise RequestError(f"{destination} already contains evidence for another run. Choose another results directory.")
 
 
+def download_logs(repo, run_id, destination):
+    with tempfile.TemporaryDirectory(prefix="probe-logs-", dir=destination) as work:
+        text = Path(work, "workflow.log")
+        with text.open("wb") as stream:
+            result = subprocess.run(["gh", "run", "view", str(run_id), "--repo", repo, "--log"],
+                                    stdout=stream, stderr=subprocess.PIPE)
+        if result.returncode == 0:
+            text.replace(destination / text.name)
+            return
+        # A cancelled job may never have started. gh run view then rejects the
+        # entire text download even when its workflow archive has the other logs.
+        archive = Path(work, "workflow-logs.zip")
+        with archive.open("wb") as stream:
+            result = subprocess.run(["gh", "api", f"repos/{repo}/actions/runs/{run_id}/logs"],
+                                    stdout=stream, stderr=subprocess.PIPE)
+        if result.returncode == 0 and zipfile.is_zipfile(archive):
+            archive.replace(destination / archive.name)
+            return
+        if text.stat().st_size:
+            text.replace(destination / "workflow-partial.log")
+        detail = result.stderr.decode("utf-8", errors="replace").strip()
+        raise RequestError(f"workflow logs ({detail or 'GitHub returned no log archive'})")
+
+
+
 def download_artifacts(repo, run_id, destination, names):
     if destination.is_dir() or not names:
         return
@@ -98,10 +124,10 @@ def wait_and_collect(repo, run_id, directory=None):
     retain_run_identity(destination, status)
     print(f"Probe concluded {status['conclusion']}. Collecting files in {destination}", flush=True)
     errors = []
-    with (destination / "workflow.log").open("wb") as logs:
-        result = subprocess.run(["gh", "run", "view", str(run_id), "--repo", repo, "--log"], stdout=logs)
-        if result.returncode:
-            errors.append("workflow logs")
+    try:
+        download_logs(repo, run_id, destination)
+    except (OSError, RequestError) as error:
+        errors.append(str(error))
     try:
         pages = github_api(repo, f"actions/runs/{run_id}/artifacts?per_page=100", "--paginate", "--slurp")
         names = [artifact["name"] for page in pages for artifact in page["artifacts"] if not artifact["expired"]]
