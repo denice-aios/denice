@@ -98,6 +98,12 @@ class Requests(unittest.TestCase):
         self.assertIn("(Category!=GpuHardware)&(", units["target-tests/linux-x64"]["scope"]["filter"])
         self.assertEqual(set(units["target-tests/linux-x64"]["scope"]["filter_files"]), {ARCHITECTURE, VERSION})
 
+    def test_unassigned_pr_number_uses_the_existing_pr_version_format(self):
+        for mode in ("pr", "selected"):
+            result = self.resolve(f"run-type: {mode}\nsystems: [{MAC}]\n"
+                                  "jobs: {overrides: {requirements: {selection: include}}}")
+            self.assertRegex(result["channel"], r"^pr-[0-9]+$")
+
     def test_conflicts_fail(self):
         for body in (
             "tests: none\njobs: {overrides: {rust-gate: {selection: include}}}",
@@ -152,7 +158,7 @@ class Planning(unittest.TestCase):
 
 
 class ProofLookup(unittest.TestCase):
-    def do_lookup(self, **changes):
+    def do_lookup(self, *, head_sha=SHA, present=None, **changes):
         expected = dict(unit="requirements", key=KEY, result="success", run_id="9", sha=SHA,
                         event="workflow_dispatch", probe_scope_key=KEY, artifacts=["report"])
         expected.update(changes)
@@ -161,7 +167,7 @@ class ProofLookup(unittest.TestCase):
         }):
             lookup = Lookup(".github/workflows/ci.yml", directory)
             listing = [{"artifacts": [{"expired": False, "created_at": "now",
-                                      "workflow_run": {"id": 9, "head_repository_id": 1}}]}]
+                                      "workflow_run": {"id": 9, "head_repository_id": 1, "head_sha": head_sha}}]}]
 
             def download(args):
                 result = Path(args[-1])
@@ -171,7 +177,7 @@ class ProofLookup(unittest.TestCase):
 
             with patch.object(lookup, "api", return_value=listing) as api, \
                     patch.object(lookup, "ci_run", return_value=True), \
-                    patch.object(lookup, "artifacts_of", return_value={"report"}), \
+                    patch.object(lookup, "artifacts_of", return_value={"report"} if present is None else present), \
                     patch("proofs.subprocess.run", side_effect=download):
                 hit, _ = lookup.find("requirements", KEY, probe_commit=SHA, required_artifacts=["report"])
                 self.assertIn(f"name=probe-proof-{KEY}", api.call_args.args[0])
@@ -182,6 +188,10 @@ class ProofLookup(unittest.TestCase):
         self.assertIsNone(self.do_lookup(probe_scope_key=None))
         self.assertIsNone(self.do_lookup(sha="b" * 40))
         self.assertIsNone(self.do_lookup(artifacts=[]))
+        self.assertIsNone(self.do_lookup(artifacts=None))
+        self.assertIsNone(self.do_lookup(learned={"files": ["not a mapping"]}))
+        self.assertIsNone(self.do_lookup(head_sha="b" * 40))
+        self.assertIsNone(self.do_lookup(present=set()))
         self.assertIsNone(self.do_lookup(event="push"))
 
 

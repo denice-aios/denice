@@ -403,7 +403,7 @@ def resolve(request, catalog, source):
 
     return {
         "commit": source.commit, "stage": stage, "run_type": run_type,
-        "channel": {"pr": "pr-probe", "fast": "fast", "dev": "dev", "main": ""}.get(run_type, "pr-probe"),
+        "channel": {"fast": "fast", "dev": "dev", "main": "", "all": ""}.get(run_type, "pr-0"),
         "units": list(units.values()), "systems": sorted(selected), "test_mode": test_mode,
         "omitted": omitted, "gpu_proof_save": overrides.get("gpu-proof-save", {}).get("execution", request["policy"]) if save_gpu else "",
         "version_tests": bool(tests) and (baseline or selection("tests") == "include"),

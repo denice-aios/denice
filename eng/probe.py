@@ -2,6 +2,7 @@
 """Launch a pinned ci.yml probe and collect its evidence."""
 import argparse
 import json
+import os
 from pathlib import Path
 import re
 import shlex
@@ -140,10 +141,16 @@ def launch(request_path, plan_only):
     directory = request["results"]["directory"]
     if request["results"]["wait"]:
         return wait_and_collect(repo, run_id, directory)
-    args = ["eng/probe.sh", "--collect", str(run_id)]
-    if directory:
-        args.extend(("--directory", directory))
-    print("Collect results: " + shlex.join(args))
+    if os.name == "nt":
+        command = rf".\eng\probe.ps1 --collect {run_id}"
+        if directory:
+            command += " --directory '" + directory.replace("'", "''") + "'"
+    else:
+        args = ["eng/probe.sh", "--collect", str(run_id)]
+        if directory:
+            args.extend(("--directory", directory))
+        command = shlex.join(args)
+    print("Collect results: " + command)
     return 0
 
 

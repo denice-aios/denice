@@ -15,6 +15,12 @@ inputs:
     description: The authored YAML from the dispatch.
   probe-sha:
     description: The exact SHA pinned by the launcher.
+  probe-public-key:
+    description: The strong-name public key used by probe builds.
+  linux-gpu-runner:
+    description: Configured Linux graphics runner label.
+  windows-gpu-runner:
+    description: Configured Windows graphics runner label.
   workflow:
     description: The workflow file holding the jobs.
     required: false
@@ -99,6 +105,9 @@ runs:
         WORKFLOW: ${{ inputs.workflow }}
         PROBE_REQUEST: ${{ inputs.probe-request }}
         PROBE_VERSION: ${{ steps.probe-version.outputs.version }}
+        PROBE_PUBLIC_KEY: ${{ inputs.probe-public-key }}
+        PROBE_GPU_LINUX: ${{ inputs.linux-gpu-runner }}
+        PROBE_GPU_WINDOWS: ${{ inputs.windows-gpu-runner }}
         EVENT: ${{ github.event_name }}
         BASE_REF: ${{ github.base_ref }}
         MERGE_GROUP_BASE: ${{ github.event.merge_group.base_ref }}

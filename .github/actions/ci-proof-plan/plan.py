@@ -56,6 +56,7 @@ def run_plan(probe=None):
         relevant = ["gpu-windows"]
 
     keys = {}
+    gpu_runners = {"gpu-linux": env.get("PROBE_GPU_LINUX"), "gpu-windows": env.get("PROBE_GPU_WINDOWS")}
 
     def key(uid):
         if uid not in keys:
@@ -68,6 +69,10 @@ def run_plan(probe=None):
             if probe:
                 inputs["probe"] = {"commit": probe["commit"], "type": probe["run_type"], "stage": stage,
                                    "version": env["PROBE_VERSION"], "unit": uid, "scope": unit["scope"]}
+                if unit["kind"] == "build":
+                    inputs["probe"]["public_signing_key"] = sha(env.get("PROBE_PUBLIC_KEY", ""))
+                if unit["job"] in gpu_runners:
+                    inputs["probe"]["runner"] = gpu_runners[unit["job"]]
             keys[uid] = sha(inputs)
         return keys[uid]
 
