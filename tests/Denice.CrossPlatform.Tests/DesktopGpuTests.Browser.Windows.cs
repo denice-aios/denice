@@ -110,7 +110,7 @@ public sealed partial class DesktopGpuTests
         Action pump = browser.PumpAndBeginFrame;
         try
         {
-            browser.Start(new Uri("data:text/html," + Uri.EscapeDataString(BrowserAudioScenario.ToneSpeechTonePage)), 400, 200, Path.Combine(output, "browser-audio-cache"), 0);
+            browser.Start(new Uri("data:text/html," + Uri.EscapeDataString(BrowserAudioScenario.ToneSpeechTonePage)), 400, 200, Path.Combine(output, "browser-audio-cache"), 0, gpuOwnProcess: false);
             stage("browser started with the audio redirection installed");
             BrowserAudioScenario.ClickUntilTone(browser, pump, clock, () => browser.IsReady, log, stage);
         }
