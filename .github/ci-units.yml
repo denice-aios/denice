@@ -1,0 +1,132 @@
+# Every unit, with the matrix legs of the matrix jobs (their single source). The macOS legs: osx-arm64 and
+# osx-x64, both GitHub-hosted (no personal hardware). GPU tests (Category=GpuHardware: the CEF desktop fixtures
+# and the hardware encoder) run only on osx-arm64 until Intel Mac GPU hardware exists (Tim, 2026-11-29: "PULL
+# GPU tests back to only osx-arm and linux-x64 until we have hardware"): the hosted Intel VM's paravirtual GPU
+# fails ANGLE's Metal check, so CEF exits 133 there. The Intel leg runs the same CEF desktop fixtures with Chromium
+# on SwiftShader instead (Category=SoftwareGraphics), so their code counts in its coverage; osx-arm64 leaves them
+# out, since its GpuHardware run already covers that code. target-tests' runners have no GPU: GpuHardware is
+# left out there, and the CEF fixtures run with software graphics. The GPU stages are keyed by target, not stage, so main
+# reuses the fast promotion's Linux and the dev promotion's Windows GPU proofs for the same source.
+- id: macos/osx-arm64
+  job: macos
+  matrix: {rid: osx-arm64, runner: '"macos-latest"', arch: Arm64, filter: 'Category!=SoftwareGraphics'}
+  gate: true
+  signs: true
+  version: true
+  artifacts:
+    - {name: coverage-osx-arm64, for: coverage/osx-arm64}
+    - {name: evidence-macos-osx-arm64, for: release}
+    - {name: diagnostics-macos, for: release}
+- id: macos/osx-x64
+  job: macos
+  matrix: {rid: osx-x64, runner: '"macos-15-intel"', arch: X64, filter: 'Category!=GpuHardware'}
+  gate: true
+  version: true
+  artifacts:
+    - {name: coverage-osx-x64, for: coverage/osx-x64}
+    - {name: evidence-macos-osx-x64, for: release}
+- id: windows
+  job: windows
+  gate: true
+  signs: true
+  version: true
+  artifacts:
+    - {name: coverage-win-x64, for: coverage/win-x64}
+    - {name: evidence-windows, for: release}
+    - {name: diagnostics-layout-win-x64, for: gpu-windows}
+- id: linux-media/linux-x64
+  job: linux-media
+  matrix: {rid: linux-x64, runner: ubuntu-24.04}
+  version: true
+  artifacts:
+    - {name: linux-media-linux-x64, for: linux}
+    - {name: linux-media-source-linux-x64, for: gpu-linux}
+- id: linux-media/linux-arm64
+  job: linux-media
+  matrix: {rid: linux-arm64, runner: ubuntu-24.04-arm}
+  version: true
+  artifacts:
+    - {name: linux-media-linux-arm64, for: linux}
+    - {name: linux-media-source-linux-arm64, for: none}
+- id: linux
+  job: linux
+  gate: true
+  signs: true
+  version: true
+  upstream: [linux-media/linux-x64, linux-media/linux-arm64]
+  artifacts:
+    - {name: coverage-linux-arm64, for: coverage/linux-arm64}
+    - {name: evidence-linux, for: release}
+    - {name: diagnostics-layout-linux-x64, for: gpu-linux}
+- id: target-tests/win-arm64
+  job: target-tests
+  matrix: {rid: win-arm64, runner: windows-11-arm, arch: Arm64, filter: 'Category!=GpuHardware'}
+  gate: true
+  version: true
+  artifacts:
+    - {name: coverage-win-arm64, for: coverage/win-arm64}
+    - {name: evidence-win-arm64, for: none}
+- id: target-tests/linux-x64
+  job: target-tests
+  matrix: {rid: linux-x64, runner: ubuntu-24.04, arch: X64, filter: 'Category!=GpuHardware'}
+  gate: true
+  version: true
+  artifacts:
+    - {name: coverage-linux-x64, for: coverage/linux-x64}
+    - {name: evidence-linux-x64, for: none}
+- {id: coverage/osx-arm64, job: coverage, matrix: {target: osx-arm64}, gate: true, upstream: [macos/osx-arm64]}
+- {id: coverage/osx-x64, job: coverage, matrix: {target: osx-x64}, gate: true, upstream: [macos/osx-x64]}
+- {id: coverage/win-x64, job: coverage, matrix: {target: win-x64}, gate: true, upstream: [windows]}
+- {id: coverage/win-arm64, job: coverage, matrix: {target: win-arm64}, gate: true, upstream: [target-tests/win-arm64]}
+- {id: coverage/linux-x64, job: coverage, matrix: {target: linux-x64}, gate: true, upstream: [target-tests/linux-x64]}
+- {id: coverage/linux-arm64, job: coverage, matrix: {target: linux-arm64}, gate: true, upstream: [linux]}
+- {id: requirements, job: requirements, paths: [rust/REQUIREMENTS.md]}
+- {id: release-checks, job: release-checks, gate: true}
+- {id: backmerge-checks, job: backmerge-checks, gate: true}
+- {id: devsetup-checks/macOS, job: devsetup-checks, matrix: {os: macOS, runner: macos-latest}, gate: true}
+- {id: devsetup-checks/Linux, job: devsetup-checks, matrix: {os: Linux, runner: ubuntu-latest}, gate: true}
+- {id: devsetup-checks/Windows, job: devsetup-checks, matrix: {os: Windows, runner: windows-latest}, gate: true}
+# The Rust gate is keyed on the rust/ subtree only (source: rust), the scripts and files it reads outside it
+# (eng/loader-protocol.json is read at run time by a test, which dep-info cannot see), and the inputs outside
+# rust/ that its last passing run's dep-info named (checked by the plan against that proof's manifest).
+- id: rust-gate/macOS
+  job: rust-gate
+  matrix: {os: macOS, runner: macos-latest}
+  gate: true
+  source: rust
+  paths: [eng/rust-checks.sh, eng/loader-protocol.json, eng/devsetup.sh, eng/devsetup.ps1, eng/dev-tools.json]
+  artifacts:
+    - {name: evidence-rust-macOS, for: release}
+- id: rust-gate/Windows
+  job: rust-gate
+  matrix: {os: Windows, runner: windows-latest}
+  gate: true
+  source: rust
+  paths: [eng/rust-checks.sh, eng/loader-protocol.json, eng/devsetup.sh, eng/devsetup.ps1, eng/dev-tools.json]
+  artifacts:
+    - {name: evidence-rust-Windows, for: release}
+- id: rust-gate/Linux
+  job: rust-gate
+  matrix: {os: Linux, runner: ubuntu-24.04-arm}
+  gate: true
+  source: rust
+  paths: [eng/rust-checks.sh, eng/loader-protocol.json, eng/devsetup.sh, eng/devsetup.ps1, eng/dev-tools.json]
+  artifacts:
+    - {name: evidence-rust-Linux, for: release}
+# desktop-capability.yml requires its own run's version and linux-media (linux-x64) jobs, so they run with it.
+- id: gpu-linux
+  job: gpu-linux
+  gate: true
+  stages: [fast, main]
+  version: true
+  upstream: [linux-media/linux-x64]
+  forces: [linux-media/linux-x64]
+  artifacts:
+    - {name: diagnostics-linux, for: release}
+- id: gpu-windows
+  job: gpu-windows
+  gate: true
+  stages: [dev, main]
+  version: true
+  artifacts:
+    - {name: diagnostics-windows, for: release}

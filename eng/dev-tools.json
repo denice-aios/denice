@@ -5,5 +5,11 @@
   "cargo-zigbuild": "0.24.1",
   "zig": "0.15.2",
   "zig-x86_64-linux-sha256": "02aa270f183da276e5b5920b1dac44a63f1a49e55050ebde3aecc9eb82f93239",
-  "zig-aarch64-linux-sha256": "958ed7d1e00d0ea76590d27666efbf7a932281b3d7ba0c6b01b0ff26498f667f"
+  "zig-aarch64-linux-sha256": "958ed7d1e00d0ea76590d27666efbf7a932281b3d7ba0c6b01b0ff26498f667f",
+  "yq": "4.44.6",
+  "yq_darwin_arm64-sha256": "164e10e5f7df62990e4f3823205e7ea42ba5660523a428df07c7386c0b62e3d9",
+  "yq_darwin_amd64-sha256": "71813c67f87766a532a072d9ef9c24dd5615f6b7d2e49b2a56cd26cf3de021e1",
+  "yq_linux_arm64-sha256": "9477ac3cc447b6c083986129e35af8122eb2b938fe55c9c3e40436fb966e5813",
+  "yq_linux_amd64-sha256": "0c2b24e645b57d8e7c0566d18643a6d4f5580feeea3878127354a46f2a1e4598",
+  "yq_windows_amd64.exe-sha256": "d9219f7ea2f0d9b72d8dc16c2a61eb2b30599dc19ee71c41c4f5691dbf3e7c9a"
 }

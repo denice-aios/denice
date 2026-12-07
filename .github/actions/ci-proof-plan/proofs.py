@@ -79,6 +79,10 @@ class Definitions:
         return {**(self.wf.get("env") or {}), **(self.wf["jobs"][job].get("env") or {})}
 
 
+def proof_prefix(probe):
+    return "probe-proof-" if probe else "proof-"
+
+
 class Lookup:
     """Finds the newest unexpired proof-<key> from this repository's workflow whose manifest is a pass of this unit and
     key, whose learned inputs still match and whose recorded artifacts still exist. Anything unreadable is a miss: the
@@ -108,9 +112,9 @@ class Lookup:
             self.run_artifacts[run_id] = None if r is None else {a["name"] for page in r for a in page["artifacts"] if not a["expired"]}
         return self.run_artifacts[run_id]
 
-    def find(self, uid, key):
+    def find(self, uid, key, *, probe_commit=None, required_artifacts=()):
         """(hit, note): hit is {run_id, result, outputs, artifacts, dir} (dir: the downloaded proof) or None."""
-        name = "proof-" + key
+        name = proof_prefix(probe_commit is not None) + key
         listing = self.api(f"repos/{self.repo}/actions/artifacts?name={name}&per_page=100")
         if listing is None:
             return None, "artifacts API did not answer"
@@ -134,6 +138,13 @@ class Lookup:
                 continue
             if (m.get("unit"), m.get("key"), m.get("result"), str(m.get("run_id"))) != (uid, key, "success", str(run_id)):
                 print(f"{uid}: run {run_id}: the manifest is not a pass of this unit and key")
+                continue
+            if probe_commit is not None and (
+                m.get("event") != "workflow_dispatch" or m.get("sha") != probe_commit
+                or m.get("probe_scope_key") != key
+                or not set(required_artifacts).issubset(m.get("artifacts", []))
+            ):
+                print(f"{uid}: run {run_id}: probe scope, source or artifact declaration differs")
                 continue
             # Inputs the unit learned on its passing run (the Rust gate's dep-info): each must still match.
             learned = m.get("learned") or {}

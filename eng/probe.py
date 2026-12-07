@@ -1,0 +1,149 @@
+#!/usr/bin/env python3
+"""Launch a pinned ci.yml probe and collect its evidence."""
+import argparse
+import json
+from pathlib import Path
+import re
+import shlex
+import subprocess
+import sys
+import uuid
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / ".github/actions/ci-proof-plan"))
+from probe import RequestError, Source, read_request, resolve  # noqa: E402
+from proofs import run  # noqa: E402
+
+
+REF_PREFIX = "probe/"
+MAX_INPUT_BYTES = 65535
+DISPATCH_API = "2022-11-28"
+REPO_PATH = re.compile(r"^(?:git@github\.com:|(?:https|ssh)://(?:git@)?github\.com/)([\w.-]+/[\w.-]+?)(?:\.git)?/?$")
+
+
+def repo_from_origin():
+    remote = run("git", "remote", "get-url", "origin").strip()
+    match = REPO_PATH.fullmatch(remote)
+    if not match:
+        raise RequestError("origin must be a GitHub repository URL")
+    return match[1]
+
+
+def github_api(repo, path, *arguments, stdin=None):
+    return json.loads(run("gh", "api", f"repos/{repo}/{path}", *arguments, stdin=stdin))
+
+
+def exact_commit(value):
+    result = subprocess.run(["git", "rev-parse", "--verify", "--end-of-options", f"{value}^{{commit}}"],
+                            capture_output=True, text=True)
+    if result.returncode:
+        raise RequestError(f"source.ref {value!r} does not resolve to a local commit")
+    return result.stdout.strip()
+
+
+def remove_ref(ref, commit):
+    # The lease protects a ref later repointed by someone else; each invocation only creates its own UUID ref.
+    subprocess.run(["git", "push", f"--force-with-lease=refs/heads/{ref}:{commit}", "origin", f":refs/heads/{ref}"],
+                   check=True)
+
+
+def wait_and_collect(repo, run_id, directory=None):
+    watch = subprocess.run(["gh", "run", "watch", str(run_id), "--repo", repo, "--exit-status", "-i", "120"])
+    status = json.loads(run("gh", "run", "view", str(run_id), "--repo", repo,
+                            "--json", "status,conclusion,headBranch,headSha,url,workflowName"))
+    if status["status"] != "completed":
+        raise RequestError(f"{status['url']} has status {status['status']}; collect it after GitHub finishes the run")
+    destination = Path(directory or Path(".private/probe-results") / str(run_id))
+    destination.mkdir(parents=True, exist_ok=True)
+    (destination / "run.json").write_text(json.dumps(status, indent=2) + "\n", encoding="utf-8")
+    print(f"Probe concluded {status['conclusion']}. Collecting files in {destination}", flush=True)
+    errors = []
+    with (destination / "workflow.log").open("wb") as logs:
+        result = subprocess.run(["gh", "run", "view", str(run_id), "--repo", repo, "--log"], stdout=logs)
+        if result.returncode:
+            errors.append("workflow logs")
+    try:
+        pages = github_api(repo, f"actions/runs/{run_id}/artifacts?per_page=100", "--paginate", "--slurp")
+        names = [artifact["name"] for page in pages for artifact in page["artifacts"] if not artifact["expired"]]
+        requested = [name for name in names if not name.startswith(("probe-proof-", "probe-build-", "probe-version-"))]
+        if requested:
+            selectors = [argument for name in requested for argument in ("--name", name)]
+            result = subprocess.run(["gh", "run", "download", str(run_id), "--repo", repo,
+                                     "--dir", str(destination / "artifacts"), *selectors])
+            if result.returncode:
+                errors.append("workflow artifacts")
+        if "probe-request" not in names or (status["conclusion"] == "success" and "probe-outcome" not in names):
+            errors.append("required probe evidence artifacts")
+    except (subprocess.CalledProcessError, ValueError) as error:
+        errors.append(f"workflow artifact listing ({error})")
+    branch = status["headBranch"]
+    if not errors and re.fullmatch(r"probe/[0-9a-f]{32}", branch):
+        remove_ref(branch, status["headSha"])
+    if errors:
+        raise RequestError("could not collect " + ", ".join(errors) + f" from {status['url']}")
+    print(f"Results: {destination.resolve()}")
+    return 0 if status["conclusion"] == "success" and watch.returncode == 0 else 1
+
+
+def launch(request_path, plan_only):
+    raw = Path(request_path).read_text(encoding="utf-8")
+    request = read_request(raw)
+    commit = exact_commit(request["source_ref"])
+    source = Source(commit)
+    resolved = resolve(request, source.catalog(), source)
+    if plan_only:
+        print(json.dumps(resolved, indent=2))
+        return 0
+    payload_inputs = {"probe_request": raw, "probe_sha": commit}
+    if sum(len(text.encode("utf-8")) for text in payload_inputs.values()) > MAX_INPUT_BYTES:
+        raise RequestError("probe request exceeds GitHub's dispatch input limit")
+    referenced = set(request["tests"][1] + request["diagnostics"][1])
+    for path in sorted(referenced):
+        if run("git", "status", "--porcelain", "--", f":(literal){path}"):
+            print(f"{path} has uncommitted local changes. CI uses its bytes in {commit}.", file=sys.stderr)
+    repo = repo_from_origin()
+    branch = REF_PREFIX + uuid.uuid4().hex
+    subprocess.run(["git", "push", f"--force-with-lease=refs/heads/{branch}:", "origin",
+                    f"{commit}:refs/heads/{branch}"], check=True)
+    payload = {"ref": branch, "return_run_details": True, "inputs": payload_inputs}
+    try:
+        dispatched = github_api(repo, "actions/workflows/ci.yml/dispatches", "-X", "POST",
+                                "-H", f"X-GitHub-Api-Version: {DISPATCH_API}", "--input", "-",
+                                stdin=json.dumps(payload))
+        run_id, url = dispatched["workflow_run_id"], dispatched["html_url"]
+    except (subprocess.CalledProcessError, ValueError, KeyError) as error:
+        # A lost response can follow a successful dispatch. Retain the ref until its run can be located.
+        raise RequestError(f"could not identify the dispatch for {branch} at {commit}: {error}") from error
+    print(f"Probe {url} at {commit}", flush=True)
+    directory = request["results"]["directory"]
+    if request["results"]["wait"]:
+        return wait_and_collect(repo, run_id, directory)
+    args = ["eng/probe.sh", "--collect", str(run_id)]
+    if directory:
+        args.extend(("--directory", directory))
+    print("Collect results: " + shlex.join(args))
+    return 0
+
+
+def main():
+    cli = argparse.ArgumentParser(description=__doc__)
+    source = cli.add_mutually_exclusive_group(required=True)
+    source.add_argument("request", nargs="?", help="path to a probe request YAML")
+    source.add_argument("--collect", type=int, metavar="RUN_ID", help="wait for and download an earlier probe")
+    cli.add_argument("--plan-only", action="store_true", help="validate and print the selected plan without GitHub writes")
+    cli.add_argument("--directory", help="destination override for --collect")
+    args = cli.parse_args()
+    if args.collect and args.plan_only or args.request and args.directory:
+        cli.error("--plan-only applies to a request and --directory applies to --collect")
+    try:
+        if args.collect is not None:
+            return wait_and_collect(repo_from_origin(), args.collect, args.directory)
+        return launch(args.request, args.plan_only)
+    except (RequestError, FileNotFoundError, subprocess.CalledProcessError) as error:
+        print(f"probe: {error}", file=sys.stderr)
+        return 1
+    except KeyboardInterrupt:
+        return 130
+
+
+if __name__ == "__main__":
+    sys.exit(main())

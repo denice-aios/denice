@@ -382,7 +382,7 @@ publish_path_to_github() {
 
 # ---- Modes --------------------------------------------------------------------------------------------------------
 
-USAGE="usage: eng/devsetup.sh [check | install [dotnet|rust|zig ...] | run [args ...]]"
+USAGE="usage: eng/devsetup.sh [check | install [dotnet|rust|zig ...] | install probe | run [args ...]]"
 mode="${1:-check}"
 if [ $# -gt 0 ]; then shift; fi
 case "$mode" in
@@ -397,6 +397,9 @@ case "$mode" in
     fi
     ;;
   install)
+    if [ "${1:-}" = probe ] && [ "$#" -eq 1 ]; then
+      exec python3 -IB "$REPO_ROOT/.github/actions/ci-proof-plan/yaml_tool.py"
+    fi
     groups="${*:-all}"
     for group in $groups; do
       case "$OS:$group" in

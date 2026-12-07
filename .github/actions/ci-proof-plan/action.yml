@@ -11,14 +11,10 @@ description: >
   event, PR number, attempt, commit metadata, other jobs and comments never change it. Outputs the run plan: which units
   run, the matrices of the matrix jobs, which outputs to restore and every unit's result for the gate.
 inputs:
-  units:
-    description: >
-      YAML list of units. Each: id, job, matrix (the leg's matrix values, exactly as the job's include entry), gate (the
-      gate requires it), stages (only on these GPU stages), signs (a push runs it to sign even when its tests are
-      proven), version (it needs the version job), upstream (unit ids whose outputs it consumes), forces (units that
-      must run in this run whenever it runs), paths (extra excluded paths it reads), artifacts ({name, for}: the
-      artifacts it uploads, restored when the unit or 'release' named by `for` runs and this unit does not upload them).
-    required: true
+  probe-request:
+    description: The authored YAML from the dispatch.
+  probe-sha:
+    description: The exact SHA pinned by the launcher.
   workflow:
     description: The workflow file holding the jobs.
     required: false
@@ -27,6 +23,21 @@ inputs:
     description: Token with actions:read.
     required: true
 outputs:
+  mode:
+    description: normal, probe or legacy.
+    value: ${{ steps.plan.outputs.mode }}
+  tasks:
+    description: Selected probe tasks keyed by the job's ordinary unit id.
+    value: ${{ steps.plan.outputs.tasks }}
+  version:
+    description: Resolved build version values for a probe.
+    value: ${{ toJSON(steps.probe-version.outputs) }}
+  gpu_proof_save:
+    description: The probe's policy for saving a hardware test result.
+    value: ${{ steps.plan.outputs.gpu_proof_save }}
+  version_tests:
+    description: Whether the probe selected the embedded version tests.
+    value: ${{ steps.probe-input.outputs.version_tests }}
   stage:
     description: working, fast, dev or main.
     value: ${{ steps.plan.outputs.stage }}
@@ -63,17 +74,44 @@ outputs:
 runs:
   using: composite
   steps:
+    - name: Obtain the pinned probe YAML tool
+      if: inputs.probe-request != '' || inputs.probe-sha != ''
+      shell: bash
+      run: bash eng/devsetup.sh install probe
+    - id: probe-input
+      if: inputs.probe-request != '' || inputs.probe-sha != ''
+      shell: bash
+      env:
+        PROBE_REQUEST: ${{ inputs.probe-request }}
+        PROBE_SHA: ${{ inputs.probe-sha }}
+      run: python3 -IB "$GITHUB_ACTION_PATH/plan.py" --prepare-request
+    - id: probe-version
+      if: steps.probe-input.outcome == 'success'
+      uses: ./.github/actions/ci-version-file
+      with:
+        channel: ${{ steps.probe-input.outputs.channel }}
+        github-token: ${{ inputs.github-token }}
+        probe: 'true'
     - id: plan
       shell: bash
       env:
         GH_TOKEN: ${{ inputs.github-token }}
-        UNITS: ${{ inputs.units }}
         WORKFLOW: ${{ inputs.workflow }}
+        PROBE_REQUEST: ${{ inputs.probe-request }}
+        PROBE_VERSION: ${{ steps.probe-version.outputs.version }}
         EVENT: ${{ github.event_name }}
         BASE_REF: ${{ github.base_ref }}
         MERGE_GROUP_BASE: ${{ github.event.merge_group.base_ref }}
       run: |
         set -euo pipefail
         command -v yq > /dev/null || { echo "::error::yq is not on this runner"; exit 1; }
-        yq -o=json -I=0 '.' - <<< "$UNITS" > "$RUNNER_TEMP/ci-proof-units.json"
-        python3 -I "$GITHUB_ACTION_PATH/plan.py" "$RUNNER_TEMP/ci-proof-units.json"
+        python3 -IB "$GITHUB_ACTION_PATH/plan.py"
+    - name: Retain the original request and resolved plan
+      if: always() && steps.probe-input.outcome == 'success'
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: probe-request
+        path: ${{ runner.temp }}/ci-probe/
+        if-no-files-found: error
+        overwrite: true
+        retention-days: 90

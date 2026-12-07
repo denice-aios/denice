@@ -55,15 +55,17 @@ runs:
         fi
         # shellcheck disable=SC2086 # the artifact names are space-separated words
         jq -n --arg unit "$UNIT" --arg key "$key" --arg run "$GITHUB_RUN_ID" --arg attempt "$GITHUB_RUN_ATTEMPT" \
-          --arg event "$GITHUB_EVENT_NAME" --arg ref "$GITHUB_REF" --arg sha "$GITHUB_SHA" --argjson outputs "$OUTPUTS" --argjson learned "$LEARNED" \
+          --arg event "$GITHUB_EVENT_NAME" --arg ref "$GITHUB_REF" --arg sha "$GITHUB_SHA" --arg probe "${CI_PROBE:-false}" --argjson outputs "$OUTPUTS" --argjson learned "$LEARNED" \
           --args '{unit: $unit, key: $key, run_id: $run, run_attempt: $attempt, event: $event, ref: $ref, sha: $sha,
-                   result: "success", outputs: $outputs, learned: $learned, artifacts: $ARGS.positional}' $ARTIFACTS > "$dir/manifest.json"
+                   result: "success", outputs: $outputs, learned: $learned, artifacts: $ARGS.positional} + (if $probe == "true" then {probe_scope_key: $key} else {} end)' $ARTIFACTS > "$dir/manifest.json"
         cat "$dir/manifest.json"
-        echo "key=$key" >> "$GITHUB_OUTPUT"
-    - name: Upload proof-${{ steps.manifest.outputs.key }}
+        prefix=proof
+        if [ "${CI_PROBE:-}" = true ]; then prefix=probe-proof; fi
+        echo "name=$prefix-$key" >> "$GITHUB_OUTPUT"
+    - name: Upload ${{ steps.manifest.outputs.name }}
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
-        name: proof-${{ steps.manifest.outputs.key }}
+        name: ${{ steps.manifest.outputs.name }}
         path: ${{ runner.temp }}/ci-proof-save/
         if-no-files-found: error
         overwrite: true

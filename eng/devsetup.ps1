@@ -34,7 +34,7 @@ $ProductToolchain = Join-Path $RepoRoot 'rust/rust-toolchain.toml'
 $RulesToolchain = Join-Path $RepoRoot 'rust/lints/denice_rules/rust-toolchain.toml'
 $DevTools = Get-Content -Raw (Join-Path $RepoRoot 'eng/dev-tools.json') | ConvertFrom-Json
 $DotnetPin = (Get-Content -Raw (Join-Path $RepoRoot 'global.json') | ConvertFrom-Json).sdk.version
-$Usage = 'usage: eng\devsetup.ps1 [check | install [dotnet|rust ...] | run [args ...]]'
+$Usage = 'usage: eng\devsetup.ps1 [check | install [dotnet|rust ...] | install probe | run [args ...]]'
 
 $Arch = switch ([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture) {
     'X64' { 'x64' }
@@ -353,6 +353,12 @@ switch ($mode) {
         exit 0
     }
     'install' {
+        if ($rest.Count -eq 1 -and $rest[0] -eq 'probe') {
+            $python = Get-Command python -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+            if (-not $python) { $python = Get-Command python3 -CommandType Application | Select-Object -First 1 }
+            Invoke-Checked $python.Source @('-IB', (Join-Path $RepoRoot '.github/actions/ci-proof-plan/yaml_tool.py'))
+            exit 0
+        }
         $groups = if ($rest.Count -gt 0) { $rest } else { @('all') }
         foreach ($group in $groups) { if ($group -notin 'all', 'dotnet', 'rust') { throw $Usage } }
         $work = Join-Path ([IO.Path]::GetTempPath()) ('denice-devsetup-' + [Guid]::NewGuid())
