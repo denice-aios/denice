@@ -252,7 +252,16 @@ internal sealed class CefChromiumRuntime : IChromiumRuntime
 
     private sealed class Display(BrowserState state) : CefDisplayHandler
     {
-        protected override bool OnConsoleMessage(CefBrowser browser, CefLogSeverity level, string message, string source, int line) => state.OnConsoleMessage(message);
+        protected override bool OnConsoleMessage(CefBrowser browser, CefLogSeverity level, string message, string source, int line)
+        {
+            if (message is not null && message.StartsWith("denice:probe ", StringComparison.Ordinal))
+            {
+                state.ProbeLine(message["denice:probe ".Length..]);
+                return true;
+            }
+
+            return state.OnConsoleMessage(message!);
+        }
     }
 
     private sealed class Lifetime(BrowserState state) : CefLifeSpanHandler

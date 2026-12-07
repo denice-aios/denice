@@ -17,6 +17,7 @@ namespace Denice.Desktop.Browser;
 internal sealed class GraphicsProcessReporter
 {
     private int _current;
+    private int _announced;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="GraphicsProcessReporter"/> class, watching no process. Made only in
@@ -26,12 +27,16 @@ internal sealed class GraphicsProcessReporter
     {
     }
 
+    /// <summary>Gets how many graphics processes have announced themselves (probe).</summary>
+    internal int Announcements => Volatile.Read(ref _announced);
+
     /// <summary>A graphics process announced itself: it is the current one, Up, and watched until it ends.</summary>
     /// <param name="processId">The process's id.</param>
     /// <returns>A task that completes once the process has ended and its end is handled.</returns>
     internal Task Announced(int processId)
     {
         Volatile.Write(ref _current, processId);
+        Interlocked.Increment(ref _announced);
         ServiceLookup.Get<IStatus>().Report(IStatus.WebEngineGraphics, PartState.Up, $"gpu process {processId} started");
         return Task.Factory.StartNew(() => Watch(processId), CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
     }

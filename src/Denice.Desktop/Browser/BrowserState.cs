@@ -1,6 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System.Globalization;
+using Denice.Abstractions.Contracts;
 using Denice.Composition;
 using SkiaSharp;
 
@@ -60,6 +61,17 @@ internal sealed class BrowserState
 
     /// <summary>Gets or sets a value indicating whether the requested navigation has not started loading yet.</summary>
     internal bool Pending { get; set; }
+
+    /// <summary>Gets or sets the clock timestamp probe lines count from (probe).</summary>
+    internal long ProbeZero { get; set; }
+
+    /// <summary>Writes one probe line, with the milliseconds since the browser started (probe).</summary>
+    /// <param name="text">The line.</param>
+    internal void ProbeLine(string text)
+    {
+        long ms = (long)ServiceLookup.Get<TimeProvider>().GetElapsedTime(ProbeZero).TotalMilliseconds;
+        ServiceLookup.Get<IConsole>().WriteLine(string.Create(CultureInfo.InvariantCulture, $"probe {text} browser-ms={ms}"));
+    }
 
     /// <summary>Whether a main-frame load result belongs to the requested navigation; fragments are ignored.</summary>
     /// <param name="url">The frame URL CEF reported.</param>

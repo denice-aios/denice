@@ -52,6 +52,11 @@ internal interface IBrowserView
     /// <param name="deltaY">The vertical wheel delta.</param>
     void MouseWheel(BrowserHandle browser, int x, int y, int deltaX, int deltaY);
 
+    /// <summary>Runs a script in the main frame (probe).</summary>
+    /// <param name="browser">The live browser.</param>
+    /// <param name="script">The script.</param>
+    void RunScript(BrowserHandle browser, string script);
+
     /// <summary>Releases the browser wrapper once CEF has closed the browser.</summary>
     /// <param name="browser">The closed browser.</param>
     void Release(BrowserHandle browser);

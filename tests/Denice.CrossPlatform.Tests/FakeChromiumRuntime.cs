@@ -82,6 +82,8 @@ internal sealed class FakeChromiumRuntime : IChromiumRuntime
 
         public void MouseWheel(BrowserHandle browser, int x, int y, int deltaX, int deltaY) => events.Add($"wheel {x},{y} {deltaX},{deltaY}");
 
+        public void RunScript(BrowserHandle browser, string script) => events.Add("run script");
+
         public void Release(BrowserHandle browser) => Released.Add(browser);
     }
 }

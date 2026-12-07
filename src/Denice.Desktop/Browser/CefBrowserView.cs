@@ -51,6 +51,9 @@ internal sealed class CefBrowserView : IBrowserView
         Cef(browser).GetHost().SendMouseWheelEvent(new CefMouseEvent(x, y, CefEventFlags.None), deltaX, deltaY);
 
     /// <inheritdoc />
+    public void RunScript(BrowserHandle browser, string script) => Cef(browser).GetMainFrame().ExecuteJavaScript(script, "denice-probe", 0);
+
+    /// <inheritdoc />
     public void Release(BrowserHandle browser) => browser?.Browser?.Dispose();
 
     private static CefBrowser Cef(BrowserHandle browser) =>
