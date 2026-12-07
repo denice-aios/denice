@@ -68,13 +68,20 @@ internal sealed class FakeChromiumRuntime : IChromiumRuntime
         /// <summary>Gets the browsers released, in order.</summary>
         internal List<BrowserHandle> Released { get; } = [];
 
+        /// <summary>Gets or sets what closing does after it is recorded (CEF can close a browser at once, inside the call).</summary>
+        internal Action? OnClose { get; set; }
+
         public void LoadUrl(BrowserHandle browser, string url) => events.Add("load url " + url);
 
         public void WasResized(BrowserHandle browser) => events.Add("resized");
 
         public void BeginFrame(BrowserHandle browser) => events.Add("begin frame");
 
-        public void Close(BrowserHandle browser) => events.Add("close");
+        public void Close(BrowserHandle browser)
+        {
+            events.Add("close");
+            OnClose?.Invoke();
+        }
 
         public void MouseMove(BrowserHandle browser, int x, int y, bool leave) => events.Add($"move {x},{y} {leave}");
 

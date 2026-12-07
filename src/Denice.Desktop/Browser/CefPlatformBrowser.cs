@@ -63,7 +63,8 @@ internal sealed class CefPlatformBrowser : IPlatformBrowser
     }
 
     /// <inheritdoc />
-    public bool IsClosed => _state.Browser is null;
+    /// <remarks>A browser being replaced after a graphics loss is not closed: a new one opens once the old one has.</remarks>
+    public bool IsClosed => _state.Browser is null && !_replacing;
 
     /// <inheritdoc />
     public bool IsReady => _state.Ready;
@@ -176,6 +177,7 @@ internal sealed class CefPlatformBrowser : IPlatformBrowser
     public void RequestClose()
     {
         _state.Closing = true;
+        _replacing = false;
         if (_state.Browser is { } browser)
         {
             ServiceLookup.Get<IBrowserView>().Close(browser);
@@ -253,7 +255,9 @@ internal sealed class CefPlatformBrowser : IPlatformBrowser
             _state.HidePopup(ServiceLookup.Get<IPlatformBrowserFrameSink>());
             ServiceLookup.Get<IBrowserView>().Close(browser);
         }
-        else if (_replacing && _state.Browser is null && _state.Requested is { } page)
+
+        // CEF may finish the close at once, inside Close, or in a later pump.
+        if (_replacing && _state.Browser is null && _state.Requested is { } page)
         {
             _replacing = false;
             _state.Request(page);

@@ -129,6 +129,7 @@ public sealed class CefPlatformBrowserTests : IDisposable
         Assert.Equal(["True 0,0 0x0", "False 0,0 0x0"], _frames.Popups);
 
         state.OnBeforeClose();
+        Assert.False(browser.IsClosed);
         browser.Pump();
         browser.Pump();
 
@@ -138,6 +139,28 @@ public sealed class CefPlatformBrowserTests : IDisposable
         Assert.False(browser.IsClosed);
         Assert.False(browser.IsReady);
         Assert.True(state.Pending);
+        browser.RequestClose();
+        state.OnBeforeClose();
+        browser.Shutdown();
+    }
+
+    [Fact]
+    public void Pump_AfterTheGraphicsProcessIsLost_OpensTheNewBrowserAtOnce_WhenCefClosesTheOldOneInsideClose()
+    {
+        using TestLayer layer = Begin();
+        using BrowserMixer mixer = StartMixer();
+        var browser = new CefPlatformBrowser();
+        browser.Start(Page, 10, 10, "/cache", 0, gpuOwnProcess: true);
+        BrowserState state = _runtime.State!;
+        _runtime.View.OnClose = state.OnBeforeClose;
+        _runtime.Events.Clear();
+
+        ServiceLookup.Get<GraphicsLosses>().Ask();
+        browser.Pump();
+
+        Assert.Equal(["message loop", "close", "create " + Page.AbsoluteUri], _runtime.Events);
+        Assert.False(browser.IsClosed);
+        _runtime.View.OnClose = null;
         browser.RequestClose();
         state.OnBeforeClose();
         browser.Shutdown();
