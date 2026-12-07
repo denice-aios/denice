@@ -5,7 +5,7 @@ import hashlib, json, os, subprocess
 
 
 def run(*args, stdin=None):
-    return subprocess.run(args, input=stdin, capture_output=True, text=True, check=True).stdout
+    return subprocess.run(args, input=stdin, capture_output=True, encoding="utf-8", check=True).stdout
 
 
 def load_yaml(path):
@@ -132,7 +132,8 @@ class Lookup:
                 print(f"{uid}: run {run_id}: {name} could not be downloaded")
                 continue
             try:
-                m = json.load(open(os.path.join(dest, "manifest.json")))
+                with open(os.path.join(dest, "manifest.json"), encoding="utf-8") as manifest:
+                    m = json.load(manifest)
             except (OSError, ValueError) as e:
                 print(f"{uid}: run {run_id}: unreadable manifest ({e})")
                 continue

@@ -7,6 +7,7 @@ import re
 import shlex
 import subprocess
 import sys
+import time
 import uuid
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / ".github/actions/ci-proof-plan"))
@@ -84,8 +85,37 @@ def wait_and_collect(repo, run_id, directory=None):
     return 0 if status["conclusion"] == "success" and watch.returncode == 0 else 1
 
 
+def dispatch(repo, branch, commit, payload):
+    try:
+        dispatched = github_api(repo, "actions/workflows/ci.yml/dispatches", "-X", "POST",
+                                "-H", f"X-GitHub-Api-Version: {DISPATCH_API}", "--input", "-",
+                                stdin=json.dumps(payload))
+        return dispatched["workflow_run_id"], dispatched["html_url"]
+    except subprocess.CalledProcessError as error:
+        failure = (error.stderr or "").strip()
+        if re.search(r"HTTP (400|401|403|404|405|422)\b", failure):
+            remove_ref(branch, commit)
+            raise RequestError(f"GitHub rejected dispatch: {failure}") from error
+    except (ValueError, KeyError):
+        pass
+    # The transport can lose a response after the POST succeeds. Look up this launcher's
+    # unique branch without sending a second dispatch.
+    for delay in (0, 1, 2, 4, 8):
+        time.sleep(delay)
+        try:
+            result = github_api(repo, f"actions/workflows/ci.yml/runs?event=workflow_dispatch&branch={branch}")
+        except (subprocess.CalledProcessError, ValueError):
+            continue
+        matches = [run for run in result["workflow_runs"] if
+                   run["head_branch"] == branch and run["head_sha"] == commit]
+        if len(matches) == 1:
+            return matches[0]["id"], matches[0]["html_url"]
+    raise RequestError(f"could not identify the dispatch for {branch} at {commit}. Its temporary ref is available for recovery.")
+
+
+
 def launch(request_path, plan_only):
-    raw = Path(request_path).read_text(encoding="utf-8")
+    raw = Path(request_path).read_bytes().decode("utf-8")
     request = read_request(raw)
     commit = exact_commit(request["source_ref"])
     source = Source(commit)
@@ -98,21 +128,14 @@ def launch(request_path, plan_only):
         raise RequestError("probe request exceeds GitHub's dispatch input limit")
     referenced = set(request["tests"][1] + request["diagnostics"][1])
     for path in sorted(referenced):
-        if run("git", "status", "--porcelain", "--", f":(literal){path}"):
+        if run("git", "status", "--porcelain", "--", f":(top,literal){path}"):
             print(f"{path} has uncommitted local changes. CI uses its bytes in {commit}.", file=sys.stderr)
     repo = repo_from_origin()
     branch = REF_PREFIX + uuid.uuid4().hex
     subprocess.run(["git", "push", f"--force-with-lease=refs/heads/{branch}:", "origin",
                     f"{commit}:refs/heads/{branch}"], check=True)
     payload = {"ref": branch, "return_run_details": True, "inputs": payload_inputs}
-    try:
-        dispatched = github_api(repo, "actions/workflows/ci.yml/dispatches", "-X", "POST",
-                                "-H", f"X-GitHub-Api-Version: {DISPATCH_API}", "--input", "-",
-                                stdin=json.dumps(payload))
-        run_id, url = dispatched["workflow_run_id"], dispatched["html_url"]
-    except (subprocess.CalledProcessError, ValueError, KeyError) as error:
-        # A lost response can follow a successful dispatch. Retain the ref until its run can be located.
-        raise RequestError(f"could not identify the dispatch for {branch} at {commit}: {error}") from error
+    run_id, url = dispatch(repo, branch, commit, payload)
     print(f"Probe {url} at {commit}", flush=True)
     directory = request["results"]["directory"]
     if request["results"]["wait"]:

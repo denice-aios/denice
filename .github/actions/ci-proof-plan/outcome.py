@@ -4,7 +4,8 @@ import os
 from pathlib import Path
 import sys
 
-from proofs import run
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from proofs import run  # noqa: E402
 
 
 def main():

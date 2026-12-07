@@ -121,6 +121,8 @@ def run_plan(probe=None):
         for uid, unit in by_id.items():
             kind = unit["kind"]
             task = {"unit": uid, "run": uid in scheduled, "scope": unit["scope"], "artifacts": unit["artifacts"]}
+            if kind == "diagnostics":
+                task["timeout"] = 20 + 4 * len(unit["scope"]["scripts"])
             tasks.setdefault(unit["ci_unit"], {})[kind] = task
             unit_results[uid].update(task, execution=unit["execution"], selection=unit["selection"],
                                      lookup=notes[uid], key=keys[uid])

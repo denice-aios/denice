@@ -29,6 +29,9 @@ on:
       probe:
         type: boolean
         default: false
+      probe_timeout:
+        type: number
+        default: 20
       probe_diagnostics:
         type: string
         default: ''
@@ -290,6 +293,7 @@ jobs:
           name: windows-hardware-fixture-build
           path: evidence/
           if-no-files-found: warn
+          overwrite: ${{ env.CI_PROBE == 'true' }}
           retention-days: 7
 
   # Hosted Windows targets run on the Azure T4 VM (eng/windows-gpu-vm.sh), which this workflow never starts or stops:
@@ -299,7 +303,7 @@ jobs:
     needs: [prepare, windows-fixtures]
     if: always() && needs.prepare.result == 'success' && (needs.windows-fixtures.result == 'success' || needs.windows-fixtures.result == 'skipped' || (inputs.probe && inputs.probe_diagnostics != '')) && (inputs.target == 'hosted-windows' || inputs.target == 'hosted-both' || inputs.target == 'windows-sandbox')
     runs-on: ${{ inputs.target == 'windows-sandbox' && fromJSON('["self-hosted","Windows","X64","denice-sandbox"]') || vars.DENICE_WINDOWS_GPU_RUNNER }}
-    timeout-minutes: 20
+    timeout-minutes: ${{ inputs.probe && inputs.probe_timeout || 20 }}
     outputs:
       gpu_passed: ${{ steps.gpucount.outcome == 'success' }}
       gpu_tests_win_x64: ${{ steps.gpucount.outputs.win_x64 }}
@@ -463,6 +467,7 @@ jobs:
           name: hardware-coverage-win-x64-${{ needs.prepare.outputs.build_tree }}
           path: hardware-coverage/
           if-no-files-found: error
+          overwrite: ${{ env.CI_PROBE == 'true' }}
           retention-days: 30
       # The one diagnostics test step (eng/run-diagnostics.sh): the CI run's win-x64 install layout launched through its
       # real loader, recording, with the script diagnostics/this-build names. It runs with the hardware fixtures, on
@@ -513,6 +518,7 @@ jobs:
           name: diagnostics-windows
           path: diagnostics-out/
           if-no-files-found: ${{ inputs.probe && 'error' || 'warn' }}
+          overwrite: ${{ env.CI_PROBE == 'true' }}
           retention-days: 90
       - name: Retain the selected diagnostics results
         if: always() && inputs.probe && steps.diagnostics.outcome == 'success'
@@ -541,6 +547,7 @@ jobs:
           name: ${{ inputs.probe && 'probe-gpu-windows-evidence' || format('desktop-{0}-windows-{1}', inputs.target, github.run_attempt) }}
           path: evidence/
           if-no-files-found: warn
+          overwrite: ${{ env.CI_PROBE == 'true' }}
           retention-days: 7
       - name: Preserve Sandbox outputs outside the disposable checkout
         if: always() && steps.sandbox.outputs.work != ''
@@ -614,13 +621,14 @@ jobs:
           name: linux-hardware-fixture-build
           path: evidence/
           if-no-files-found: warn
+          overwrite: ${{ env.CI_PROBE == 'true' }}
           retention-days: 7
 
   linux:
     needs: [prepare, windows, linux-fixtures]
     if: always() && needs.prepare.result == 'success' && (needs.linux-fixtures.result == 'success' || needs.linux-fixtures.result == 'skipped' || (inputs.probe && inputs.probe_diagnostics != '')) && (inputs.target == 'hosted-linux' || inputs.target == 'hosted-both')
     runs-on: ${{ vars.DENICE_LINUX_GPU_RUNNER }}
-    timeout-minutes: 20
+    timeout-minutes: ${{ inputs.probe && inputs.probe_timeout || 20 }}
     outputs:
       gpu_passed: ${{ steps.fixtures.outcome == 'success' && (inputs.hardware_filter != '' || steps.renderer.outcome == 'success') }}
     env:
@@ -880,6 +888,7 @@ jobs:
           name: hardware-coverage-linux-x64-${{ needs.prepare.outputs.build_tree }}
           path: hardware-coverage/
           if-no-files-found: error
+          overwrite: ${{ env.CI_PROBE == 'true' }}
           retention-days: 30
       # The one diagnostics test step (eng/run-diagnostics.sh): the CI run's linux-x64 install layout launched through its
       # real loader on the fixtures' Xorg and PulseAudio null sink, recording, with the script diagnostics/this-build
@@ -913,6 +922,7 @@ jobs:
           name: diagnostics-linux
           path: diagnostics-out/
           if-no-files-found: ${{ inputs.probe && 'error' || 'warn' }}
+          overwrite: ${{ env.CI_PROBE == 'true' }}
           retention-days: 90
       - name: Retain the selected diagnostics results
         if: always() && inputs.probe && steps.diagnostics.outcome == 'success'
@@ -932,4 +942,5 @@ jobs:
           name: ${{ inputs.probe && 'probe-gpu-linux-evidence' || format('desktop-{0}-linux-{1}', inputs.target, github.run_attempt) }}
           path: evidence/
           if-no-files-found: warn
+          overwrite: ${{ env.CI_PROBE == 'true' }}
           retention-days: 7

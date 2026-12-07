@@ -229,6 +229,7 @@ jobs:
           name: ci-source
           path: ${{ runner.temp }}/denice-media-source/source.json
           if-no-files-found: error
+          overwrite: ${{ env.CI_PROBE == 'true' }}
           retention-days: 30   # a few hundred bytes; a GPU run for this head may be approved days later
 
   macos:
@@ -441,6 +442,7 @@ jobs:
             TestResults/${{ matrix.rid }}/**/coverage.cobertura.xml
             !TestResults/${{ matrix.rid }}/**/In/**
           if-no-files-found: error
+          overwrite: ${{ env.CI_PROBE == 'true' }}
           retention-days: 90  # as long as a proof that records it (ci-proof-save)
       - name: End-to-end loader test on ${{ matrix.rid }} (install, update, loader replacement, fallback; rust/REQUIREMENTS.md E1)
         if: env.TESTS_PROVEN != 'true'
@@ -478,6 +480,7 @@ jobs:
         with:
           name: evidence-macos-${{ matrix.rid }}
           if-no-files-found: warn
+          overwrite: ${{ env.CI_PROBE == 'true' }}
           retention-days: 90  # as long as a proof that records it (ci-proof-save)
           path: |
             evidence/*.binlog
@@ -502,6 +505,7 @@ jobs:
         with:
           name: screen-recording-macos-${{ matrix.rid }}
           if-no-files-found: warn
+          overwrite: ${{ env.CI_PROBE == 'true' }}
           retention-days: 90
           path: |
             tests/Denice.CrossPlatform.Tests/bin/**/TestArtifacts/desktop-screen/*.mp4
@@ -534,6 +538,7 @@ jobs:
         with:
           name: diagnostics-macos
           if-no-files-found: ${{ env.CI_PROBE == 'true' && 'error' || 'warn' }}
+          overwrite: ${{ env.CI_PROBE == 'true' }}
           retention-days: 90
           path: diagnostics-out/
       - name: Retain the selected diagnostics results
@@ -802,6 +807,7 @@ jobs:
           name: diagnostics-layout-win-x64
           path: diagnostics-layout-win-x64.tar
           if-no-files-found: error
+          overwrite: ${{ env.CI_PROBE == 'true' }}
           retention-days: 90  # as long as a proof that records it (ci-proof-save)
       - name: Retain the exact selected build
         id: probe-build-retain
@@ -857,6 +863,7 @@ jobs:
             TestResults/win-x64/**/coverage.cobertura.xml
             !TestResults/win-x64/**/In/**
           if-no-files-found: error
+          overwrite: ${{ env.CI_PROBE == 'true' }}
           retention-days: 90  # as long as a proof that records it (ci-proof-save)
       - name: End-to-end loader test on win-x64 (install, update, loader replacement, fallback; rust/REQUIREMENTS.md E1)
         if: env.TESTS_PROVEN != 'true'
@@ -1066,6 +1073,7 @@ jobs:
         with:
           name: evidence-windows
           if-no-files-found: warn
+          overwrite: ${{ env.CI_PROBE == 'true' }}
           retention-days: 90  # as long as a proof that records it (ci-proof-save)
           path: |
             evidence/*.binlog
@@ -1198,6 +1206,7 @@ jobs:
           name: linux-media-${{ matrix.rid }}
           path: eng/obj/native-media/${{ matrix.rid }}/
           if-no-files-found: error
+          overwrite: ${{ env.CI_PROBE == 'true' }}
           retention-days: 90  # as long as a proof that records it (ci-proof-save)
 
       - name: Retain exact native-media source provenance
@@ -1206,6 +1215,7 @@ jobs:
           name: linux-media-source-${{ matrix.rid }}
           path: ${{ runner.temp }}/denice-media-source/source.json
           if-no-files-found: error
+          overwrite: ${{ env.CI_PROBE == 'true' }}
           retention-days: 90  # as long as a proof that records it (ci-proof-save); a few hundred bytes
       - name: Save this leg's proof
         uses: ./.github/actions/ci-proof-save
@@ -1314,6 +1324,7 @@ jobs:
           name: diagnostics-layout-linux-x64
           path: diagnostics-layout-linux-x64.tar
           if-no-files-found: error
+          overwrite: ${{ env.CI_PROBE == 'true' }}
           retention-days: 90  # as long as a proof that records it (ci-proof-save)
       - name: Retain the exact selected build
         id: probe-build-retain
@@ -1381,6 +1392,7 @@ jobs:
             TestResults/linux-arm64/**/coverage.cobertura.xml
             !TestResults/linux-arm64/**/In/**
           if-no-files-found: error
+          overwrite: ${{ env.CI_PROBE == 'true' }}
           retention-days: 90  # as long as a proof that records it (ci-proof-save)
       - name: End-to-end loader test on linux-arm64 (install, update, loader replacement, fallback; rust/REQUIREMENTS.md E1)
         if: env.TESTS_PROVEN != 'true'
@@ -1416,6 +1428,7 @@ jobs:
         with:
           name: evidence-linux
           if-no-files-found: warn
+          overwrite: ${{ env.CI_PROBE == 'true' }}
           retention-days: 90  # as long as a proof that records it (ci-proof-save)
           path: |
             evidence/*.binlog
@@ -1561,6 +1574,7 @@ jobs:
             TestResults/${{ matrix.rid }}/**/coverage.cobertura.xml
             !TestResults/${{ matrix.rid }}/**/In/**
           if-no-files-found: error
+          overwrite: ${{ env.CI_PROBE == 'true' }}
           retention-days: 90  # as long as a proof that records it (ci-proof-save)
       - name: Upload test evidence (coverage + test results + VSTest diagnostic logs)
         if: always()
@@ -1568,6 +1582,7 @@ jobs:
         with:
           name: evidence-${{ matrix.rid }}
           if-no-files-found: warn
+          overwrite: ${{ env.CI_PROBE == 'true' }}
           retention-days: 90  # as long as a proof that records it (ci-proof-save)
           path: |
             TestResults/${{ matrix.rid }}/**/coverage.cobertura.xml
@@ -1646,6 +1661,7 @@ jobs:
           name: evidence-rust-${{ matrix.os }}
           path: evidence/rust-coverage-${{ runner.os }}.lcov
           if-no-files-found: error
+          overwrite: ${{ env.CI_PROBE == 'true' }}
           retention-days: 90  # as long as a proof that records it (ci-proof-save)
       - name: Learn the inputs outside rust/ that this build read (cargo dep-info, build-script env)
         # Every file cargo's dep-info names outside rust/ (other than the Cargo registry and the pinned toolchain, which
@@ -1915,6 +1931,7 @@ jobs:
       linux_check: ${{ (needs.plan.outputs.mode != 'probe' || fromJSON(needs.plan.outputs.tasks)['gpu-linux']['gpu-linux'].run) && 'hardware-fixtures' || 'diagnostics' }}
       probe: ${{ needs.plan.outputs.mode == 'probe' }}
       probe_keys: ${{ needs.plan.outputs.keys }}
+      probe_timeout: ${{ fromJSON(needs.plan.outputs.tasks)['gpu-linux'].diagnostics.timeout || 20 }}
       probe_diagnostics: ${{ fromJSON(needs.plan.outputs.tasks)['gpu-linux'].diagnostics.run && toJSON(fromJSON(needs.plan.outputs.tasks)['gpu-linux'].diagnostics.scope.scripts) || '' }}
       hardware_filter: ${{ fromJSON(needs.plan.outputs.tasks)['gpu-linux']['gpu-linux'].scope.filtered && fromJSON(needs.plan.outputs.tasks)['gpu-linux']['gpu-linux'].scope.filter || '' }}
       build_run_id: ${{ format('{0}', github.run_id) }}
@@ -1940,6 +1957,7 @@ jobs:
       windows_check: ${{ (needs.plan.outputs.mode != 'probe' || fromJSON(needs.plan.outputs.tasks)['gpu-windows']['gpu-windows'].run) && 'hardware-fixtures' || 'diagnostics' }}
       probe: ${{ needs.plan.outputs.mode == 'probe' }}
       probe_keys: ${{ needs.plan.outputs.keys }}
+      probe_timeout: ${{ fromJSON(needs.plan.outputs.tasks)['gpu-windows'].diagnostics.timeout || 20 }}
       probe_diagnostics: ${{ fromJSON(needs.plan.outputs.tasks)['gpu-windows'].diagnostics.run && toJSON(fromJSON(needs.plan.outputs.tasks)['gpu-windows'].diagnostics.scope.scripts) || '' }}
       hardware_filter: ${{ fromJSON(needs.plan.outputs.tasks)['gpu-windows']['gpu-windows'].scope.filtered && fromJSON(needs.plan.outputs.tasks)['gpu-windows']['gpu-windows'].scope.filter || '' }}
       linux_check: application
@@ -2102,6 +2120,10 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: ./eng/test-devsetup.ps1
+      - name: Exercise the probe launcher on Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./eng/probe.ps1 --help
       - name: Save this job's proof
         uses: ./.github/actions/ci-proof-save
         with:

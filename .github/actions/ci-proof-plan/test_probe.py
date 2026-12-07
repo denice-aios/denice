@@ -1,0 +1,220 @@
+"""Fixture tests for CI planning and launchers. No GitHub writes or product commands."""
+import contextlib
+import importlib.util
+import io
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import plan  # noqa: E402
+from probe import CATALOG, RequestError, SYSTEMS, checked_filter, read_request, resolve  # noqa: E402
+from proofs import Lookup, load_yaml  # noqa: E402
+
+ROOT = Path(__file__).resolve().parents[3]
+SHA = "a" * 40
+KEY = "b" * 64
+ARCHITECTURE = ".github/ci-probe-fixtures/architecture.yaml"
+VERSION = ".github/ci-probe-fixtures/build-version.yaml"
+MAC = "osx-arm64"
+
+
+class FixtureSource:
+    commit = SHA
+
+    def file(self, name):
+        if name == "diagnostics/this-build":
+            return "1", "show-os-and-chip.yaml\n"
+        if name.startswith("../") or not (ROOT / name).is_file():
+            raise RequestError(f"{name} is not in the fixture source")
+        path = ROOT / name
+        return str(path.stat().st_size), path.read_text(encoding="utf-8")
+
+
+class Requests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.catalog = load_yaml(ROOT / CATALOG)
+
+    def read(self, body):
+        return read_request("version: 1\nsource: {ref: HEAD}\n" + body)
+
+    def resolve(self, body):
+        return resolve(self.read(body), self.catalog, FixtureSource())
+
+    def test_duplicate_unknown_alias_multiple_documents_and_type(self):
+        for body in (
+            "run-type: pr\nrun-type: main", "run-type: pr\ntarget: all",
+            "run-type: &stage pr\nresults: *stage", "run-type: !stage pr", "run-type: pr\n---\nrun-type: main",
+            "run-type: pr\n<<: {systems: default}", "run-type: pr\nresults: {wait: 'false'}",
+            "run-type: pr\nsystems: []", "run-type: pr\nsystems: none", "run-type: pr\ndiagnostics: {scripts: []}",
+            "run-type: selected\njobs: {overrides: {requirements: {selection: include}}}",
+        ):
+            with self.subTest(body=body), self.assertRaises(RequestError):
+                self.resolve(body)
+
+    def test_stage_graphics_defaults(self):
+        for stage, expected in (
+            ("pr", set()), ("fast", {"gpu-linux"}), ("dev", {"gpu-windows"}),
+            ("main", {"gpu-linux", "gpu-windows"}), ("all", {"gpu-linux", "gpu-windows"}),
+        ):
+            with self.subTest(stage=stage):
+                result = self.resolve(f"run-type: {stage}\ndiagnostics: none")
+                units = {unit["id"] for unit in result["units"]}
+                self.assertEqual(expected, units & {"gpu-linux", "gpu-windows"})
+                self.assertEqual(set(SYSTEMS), {rid for unit in result["units"] if unit["kind"] == "build"
+                                                for rid in unit["scope"]["rids"]})
+                self.assertFalse(units & {"gate", "release", "release-proof-macos"})
+
+    def test_required_builds_and_tests_off_graphics_recording(self):
+        result = self.resolve("run-type: selected\nsystems: [gpu-linux, gpu-windows, osx-arm64]\n"
+                              "tests: none\ndiagnostics: {scripts: [diagnostics/show-os-and-chip.yaml, "
+                              ".github/ci-probe-fixtures/show-os.yaml]}")
+        selected = {unit["id"]: unit for unit in result["units"]}
+        self.assertEqual(set(selected), {
+            "linux-media/linux-x64", "build/linux", "build/windows", "build/macos/osx-arm64",
+            "diagnostics/gpu-linux", "diagnostics/gpu-windows", "diagnostics/macos/osx-arm64",
+        })
+        self.assertEqual(selected["build/linux"]["scope"]["rids"], ["linux-x64"])
+        self.assertEqual(selected["build/windows"]["scope"]["rids"], ["win-x64"])
+        self.assertEqual(len(selected["diagnostics/gpu-windows"]["scope"]["scripts"]), 2)
+        self.assertFalse(result["version_tests"])
+
+    def test_filter_scope_and_independent_policy(self):
+        result = self.resolve("run-type: pr\nsystems: [osx-arm64, linux-x64]\ndiagnostics: none\n"
+                              f"tests: {{filters: [{ARCHITECTURE}, {VERSION}]}}\n"
+                              "jobs: {execution: reuse, overrides: {tests: {execution: fresh}, "
+                              "target-tests: {execution: reuse}, rust-gate: {selection: exclude}}}")
+        units = {unit["id"]: unit for unit in result["units"]}
+        self.assertEqual(units["build/macos/osx-arm64"]["execution"], "reuse")
+        self.assertEqual(units["tests/macos/osx-arm64"]["execution"], "fresh")
+        self.assertEqual(units["target-tests/linux-x64"]["execution"], "reuse")
+        self.assertFalse(any(unit.startswith(("rust-gate", "coverage/")) for unit in units))
+        self.assertIn("(Category!=GpuHardware)&(", units["target-tests/linux-x64"]["scope"]["filter"])
+        self.assertEqual(set(units["target-tests/linux-x64"]["scope"]["filter_files"]), {ARCHITECTURE, VERSION})
+
+    def test_conflicts_fail(self):
+        for body in (
+            "tests: none\njobs: {overrides: {rust-gate: {selection: include}}}",
+            "diagnostics: none\njobs: {overrides: {diagnostics: {selection: include}}}",
+            "jobs: {overrides: {build: {selection: exclude}}}", "tests: {filters: ['../missing.yaml']}",
+            f"tests: {{filters: [{ARCHITECTURE}]}}\njobs: {{overrides: {{coverage: {{selection: include}}}}}}",
+            "jobs: {overrides: {target-tests: {selection: include}}}",
+        ):
+            with self.subTest(body=body), self.assertRaises(RequestError):
+                self.resolve(f"run-type: pr\nsystems: [{MAC}]\n" + body)
+        for value in ("A~", "(A=B", "A && B", "A~  "):
+            with self.subTest(value=value), self.assertRaises(RequestError):
+                checked_filter(value, "filters")
+
+
+class Planning(unittest.TestCase):
+    selected = {"id": "requirements", "ci_unit": "requirements", "kind": "requirements",
+                "job": "requirements", "artifacts": ["report"], "selection": "explicit",
+                "scope": {}}
+
+    def do_plan(self, directory, *, execution, mode="selected", inputs=None):
+        env = dict(EVENT="workflow_dispatch", GITHUB_REPOSITORY="test/repo", GITHUB_REPOSITORY_ID="1",
+                   GITHUB_RUN_ID="123", GITHUB_WORKFLOW_SHA=SHA, GITHUB_SHA=SHA, PROBE_VERSION="0.1.1+abc",
+                   GITHUB_REF="refs/heads/probe/foo", BASE_REF="", MERGE_GROUP_BASE="", WORKFLOW=".github/workflows/ci.yml",
+                   RUNNER_TEMP=directory, GITHUB_OUTPUT=f"{directory}/output", GITHUB_STEP_SUMMARY=f"{directory}/summary")
+        unit = dict(self.selected, execution=execution, scope=inputs or {})
+        with patch.dict(os.environ, env, clear=False), patch.object(plan, "tree_hash", return_value="tree"), \
+                patch.object(plan, "Definitions") as definition, patch.object(plan.Lookup, "find") as find, \
+                contextlib.redirect_stdout(io.StringIO()):
+            definition.return_value.return_value = "definition"
+            find.return_value = ({"run_id": "9", "result": "success", "outputs": {}, "artifacts": ["report"]}, "hit")
+            Path(directory, "ci-probe").mkdir(exist_ok=True)
+            Path(env["GITHUB_OUTPUT"]).write_text("")
+            plan.run_plan({"units": [unit], "commit": SHA, "stage": "working", "run_type": mode,
+                           "systems": [MAC], "gpu_proof_save": "", "omitted": {}})
+            if execution == "fresh":
+                find.assert_not_called()
+            else:
+                self.assertEqual(find.call_args.kwargs["probe_commit"], SHA)
+            return json.loads(Path(directory, "ci-probe/plan.json").read_text())
+
+    def test_seeded_result_reuse_and_fresh_share_key_changed_scope_does_not(self):
+        with tempfile.TemporaryDirectory() as directory:
+            reused = self.do_plan(directory, execution="reuse")
+            fresh = self.do_plan(directory, execution="fresh")
+            changed = self.do_plan(directory, execution="fresh", inputs={"filter": "changed"})
+        self.assertEqual(reused["units"]["requirements"]["key"], fresh["units"]["requirements"]["key"])
+        self.assertNotEqual(fresh["units"]["requirements"]["key"], changed["units"]["requirements"]["key"])
+        self.assertEqual(reused["restore"], [{"name": "report", "run_id": "9"}])
+        self.assertFalse(reused["units"]["requirements"]["scheduled"])
+        self.assertTrue(fresh["units"]["requirements"]["scheduled"])
+
+
+class ProofLookup(unittest.TestCase):
+    def do_lookup(self, **changes):
+        expected = dict(unit="requirements", key=KEY, result="success", run_id="9", sha=SHA,
+                        event="workflow_dispatch", probe_scope_key=KEY, artifacts=["report"])
+        expected.update(changes)
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {
+            "GITHUB_REPOSITORY": "test/repo", "GITHUB_REPOSITORY_ID": "1", "GITHUB_RUN_ID": "123",
+        }):
+            lookup = Lookup(".github/workflows/ci.yml", directory)
+            listing = [{"artifacts": [{"expired": False, "created_at": "now",
+                                      "workflow_run": {"id": 9, "head_repository_id": 1}}]}]
+
+            def download(args):
+                result = Path(args[-1])
+                result.mkdir(parents=True)
+                (result / "manifest.json").write_text(json.dumps(expected))
+                return subprocess.CompletedProcess(args, 0)
+
+            with patch.object(lookup, "api", return_value=listing) as api, \
+                    patch.object(lookup, "ci_run", return_value=True), \
+                    patch.object(lookup, "artifacts_of", return_value={"report"}), \
+                    patch("proofs.subprocess.run", side_effect=download):
+                hit, _ = lookup.find("requirements", KEY, probe_commit=SHA, required_artifacts=["report"])
+                self.assertIn(f"name=probe-proof-{KEY}", api.call_args.args[0])
+                return hit
+
+    def test_scope_commit_and_declared_artifacts(self):
+        self.assertEqual(self.do_lookup()["run_id"], "9")
+        self.assertIsNone(self.do_lookup(probe_scope_key=None))
+        self.assertIsNone(self.do_lookup(sha="b" * 40))
+        self.assertIsNone(self.do_lookup(artifacts=[]))
+        self.assertIsNone(self.do_lookup(event="push"))
+
+
+class Launcher(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        spec = importlib.util.spec_from_file_location("launcher", ROOT / "eng/probe.py")
+        cls.launcher = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cls.launcher)
+
+    def test_direct_response_and_recovery_do_not_dispatch_twice(self):
+        launch = self.launcher
+        ref = "probe/specimen"
+        with patch.object(launch, "github_api", return_value={"workflow_run_id": 9, "html_url": "url"}) as api:
+            self.assertEqual(launch.dispatch("test/repo", ref, SHA, {}), (9, "url"))
+            self.assertEqual(api.call_count, 1)
+        with patch.object(launch.time, "sleep"), patch.object(launch, "github_api", side_effect=[
+            ValueError("lost response"), {"workflow_runs": [{"head_branch": ref, "head_sha": SHA,
+                                                             "id": 9, "html_url": "url"}]},
+        ]) as api:
+            self.assertEqual(launch.dispatch("test/repo", ref, SHA, {}), (9, "url"))
+            self.assertNotIn("-X", api.call_args.args)
+
+    def test_rejected_dispatch_deletes_only_its_ref(self):
+        launch = self.launcher
+        error = subprocess.CalledProcessError(1, ["gh"], stderr="gh: Validation Failed (HTTP 422)")
+        with patch.object(launch, "github_api", side_effect=error), \
+                patch.object(launch, "remove_ref") as cleanup, self.assertRaisesRegex(RequestError, "HTTP 422"):
+            try:
+                launch.dispatch("test/repo", "probe/specimen", SHA, {})
+            finally:
+                cleanup.assert_called_once_with("probe/specimen", SHA)
+
+
+if __name__ == "__main__":
+    unittest.main()

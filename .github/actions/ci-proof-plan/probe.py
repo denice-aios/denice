@@ -235,6 +235,7 @@ def resolve(request, catalog, source):
     baseline = run_type != "selected"
     default_systems = request["systems"] == "default"
     selected = set(SYSTEMS if default_systems else request["systems"])
+    hosted_targets = selected & SYSTEMS.keys()
     overrides = request["overrides"]
     test_mode, filter_paths = request["tests"]
     diagnostic_mode, scripts = request["diagnostics"]
@@ -273,7 +274,8 @@ def resolve(request, catalog, source):
 
     gpu_tests = {}
     for gpu, rid in GPU_TARGETS.items():
-        default_gpu = gpu in selected or (default_systems and stage in available[gpu]["stages"])
+        default_gpu = (gpu in selected or (default_systems and stage in available[gpu]["stages"])
+                       or (selection("gpu-proof-save") == "include" and rid in hosted_targets))
         gpu_tests[gpu] = include(gpu, default_gpu)
         if gpu_tests[gpu]:
             selected.update((gpu, rid))
@@ -289,7 +291,9 @@ def resolve(request, catalog, source):
         raise RequestError("diagnostics.scripts conflicts with jobs.overrides.diagnostics.selection: exclude")
     diagnostics = {}
     if wants_diagnostics:
-        for rid in sorted(selected & SYSTEMS.keys()):
+        # Record the explicit hosted systems and any graphics system selected for hardware tests.
+        recording_targets = hosted_targets | {rid for gpu, rid in GPU_TARGETS.items() if gpu in selected}
+        for rid in sorted(recording_targets):
             unit = SYSTEMS[rid][2]
             if unit:
                 diagnostics[unit] = rid
@@ -322,7 +326,7 @@ def resolve(request, catalog, source):
                              artifacts=artifacts)
 
     tests = {}
-    for rid in sorted(selected & SYSTEMS.keys()):
+    for rid in sorted(hosted_targets):
         build_unit, test_unit, _ = SYSTEMS[rid]
         kind = "target-tests" if test_unit.startswith("target-tests/") else "tests"
         base = available[test_unit]
@@ -344,23 +348,41 @@ def resolve(request, catalog, source):
             artifacts.append(f"evidence-{base['job']}")
         tests[rid] = add(test_unit, kind, scope, upstream=(build_ids[build_unit],), artifacts=artifacts,
                          extra={"execution": policy})
+    if selection("target-tests") == "include" and not any(
+        SYSTEMS[rid][1].startswith("target-tests/") for rid in hosted_targets
+    ):
+        raise RequestError("target-tests needs linux-x64 or win-arm64 in systems")
+    if selection("tests") == "include" and not (tests or any(gpu_tests.values())):
+        raise RequestError("tests has no compatible selected system")
     if filters and not tests and not any(gpu_tests.values()):
         raise RequestError("tests.filters selected no compatible test jobs")
     if include("coverage", baseline):
-        if filters or not tests or tests.keys() != (selected & SYSTEMS.keys()):
+        if filters or not tests or tests.keys() != hosted_targets:
             if selection("coverage") == "include":
                 raise RequestError("coverage requires full tests on every selected build target")
             omitted["coverage"] = "full test evidence is unavailable"
         else:
             for rid, test_unit in tests.items():
                 add(f"coverage/{rid}", "coverage", upstream=(test_unit,))
+    runners = {
+        "macOS": select_runner(selected, ("osx-arm64", "macos-latest"), ("osx-x64", "macos-15-intel")),
+        "Windows": select_runner(selected, ("win-x64", "windows-latest"), ("win-arm64", "windows-11-arm")),
+        "Linux": select_runner(selected, ("linux-arm64", "ubuntu-24.04-arm"), ("linux-x64", "ubuntu-24.04")),
+    }
     for check in CHECKS:
-        if include(check, baseline):
-            families = {"macOS" if rid.startswith("osx-") else "Windows" if rid.startswith("win-") else "Linux"
-                        for rid in builds_rids(builds)}
-            for unit in catalog:
-                if unit["job"] == check and (not unit.get("matrix") or unit["matrix"]["os"] in families):
-                    add(unit["id"], check, artifacts=[a["name"] for a in unit.get("artifacts", [])])
+        if not include(check, baseline):
+            continue
+        for unit in catalog:
+            if unit["job"] != check:
+                continue
+            matrix = unit.get("matrix")
+            extra = {}
+            if matrix:
+                runner = runners[matrix["os"]]
+                if not runner:
+                    continue
+                extra["matrix"] = dict(matrix, runner=runner)
+            add(unit["id"], check, artifacts=[a["name"] for a in unit.get("artifacts", [])], extra=extra)
 
     for gpu, enabled in gpu_tests.items():
         if enabled:
@@ -388,5 +410,5 @@ def resolve(request, catalog, source):
     }
 
 
-def builds_rids(builds):
-    return (rid for rids in builds.values() for rid in rids)
+def select_runner(systems, *choices):
+    return next((runner for rid, runner in choices if rid in systems), None)
