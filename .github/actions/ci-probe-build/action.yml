@@ -34,7 +34,7 @@ runs:
     - name: Restore layouts and compiled solution outputs
       if: inputs.restore-run != ''
       shell: bash
-      run: tar -xf "$RUNNER_TEMP/ci-probe-build/build.tar"
+      run: tar -xf - < "$RUNNER_TEMP/ci-probe-build/build.tar"
     - name: Archive the layouts and compiled solution outputs
       if: inputs.restore-run == ''
       shell: bash
@@ -42,7 +42,8 @@ runs:
         set -euo pipefail
         mkdir -p "$RUNNER_TEMP/ci-probe-build"
         { printf 'layouts\0'; find src tests analyzers -type d \( -name bin -o -name obj \) -prune -print0; } |
-          tar -cf "$RUNNER_TEMP/ci-probe-build/build.tar" --null -T -
+          # Stream to the file so GNU tar on Windows does not parse the drive letter as a remote host.
+          tar -cf - --null -T - > "$RUNNER_TEMP/ci-probe-build/build.tar"
     - name: Upload the build archive
       if: inputs.restore-run == ''
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
