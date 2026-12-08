@@ -350,9 +350,16 @@ if [[ ${3:-} == --hardware-fixtures ]]; then
     'Displayed scanout and a sound device: NOT_TESTED. Independent decoded MP4 colors/timestamps: PENDING.' > "$output/linux-fixture-scope.txt"
   # The Stability=Unstable tests and their causes, from the test assembly's own traits, for the step summary (--fixture-unstable).
   "$payload/tests/Denice.CrossPlatform.Tests" unstable-tests > "$output/unstable-tests.txt"
-  (cd "$payload/tests" && timeout --kill-after=5s 300s env GST_PLUGIN_SYSTEM_PATH_1_0= GST_PLUGIN_PATH_1_0="$payload/tests/media/lib/gstreamer-1.0" "$payload/dotnet/dotnet" vstest Denice.CrossPlatform.Tests.dll \
+  if (cd "$payload/tests" && timeout --kill-after=5s 300s env GST_PLUGIN_SYSTEM_PATH_1_0= GST_PLUGIN_PATH_1_0="$payload/tests/media/lib/gstreamer-1.0" "$payload/dotnet/dotnet" vstest Denice.CrossPlatform.Tests.dll \
     "--TestCaseFilter:$hardware_filter" --TestAdapterPath:. "--Settings:$payload/tests/coverage.runsettings" "--ResultsDirectory:$output" \
-    '--Logger:trx;LogFileName=hardware.trx') > "$output/hardware-fixtures.stdout.txt" 2> "$output/hardware-fixtures.stderr.txt"
+    '--Logger:trx;LogFileName=hardware.trx') > >(tee "$output/hardware-fixtures.stdout.txt") 2> >(tee "$output/hardware-fixtures.stderr.txt" >&2); then
+    fixture_status=0
+  else
+    fixture_status=$?
+  fi
+  # Drain both tee processes before the EXIT trap preserves evidence or the job uploads it.
+  wait
+  if (( fixture_status != 0 )); then exit "$fixture_status"; fi
   if [[ -d "$payload/tests/hardware-fixture-output" ]]; then
     mkdir -p "$output/hardware-fixtures"
     cp -R "$payload/tests/hardware-fixture-output/." "$output/hardware-fixtures/"
