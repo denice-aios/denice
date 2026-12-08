@@ -1,0 +1,3 @@
+version: 1
+filters:
+  - 'FullyQualifiedName=Denice.CrossPlatform.Tests.DesktopGpuTests.DesktopRecordingCarriesVideoAndBrowserAudioFromTheFirstSample&Diagnostic=AudioOutput'

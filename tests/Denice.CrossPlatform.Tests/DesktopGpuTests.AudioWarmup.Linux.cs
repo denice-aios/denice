@@ -7,6 +7,8 @@ using System.Text;
 using System.Text.Json.Nodes;
 using Denice.Abstractions.Contracts;
 using Denice.Composition;
+using Denice.CrossPlatform.Linux.Browser;
+using Denice.CrossPlatform.Linux.Recording;
 using Denice.Desktop;
 using Denice.Desktop.Audio;
 using Denice.Desktop.Recording;
@@ -19,11 +21,13 @@ namespace Denice.CrossPlatform.Tests;
 public sealed partial class DesktopGpuTests
 {
     private const string AudioWarmupDiagnostic = "AudioWarmup";
-    private const string AudioWarmupFilter = "FullyQualifiedName=Denice.CrossPlatform.Tests.DesktopGpuTests."
-        + nameof(DesktopRecordingCarriesVideoAndBrowserAudioFromTheFirstSample) + "&Diagnostic=" + AudioWarmupDiagnostic;
+    private const string AudioOutputDiagnostic = "AudioOutput";
+    private const string AudioDiagnosticFilterPrefix = "FullyQualifiedName=Denice.CrossPlatform.Tests.DesktopGpuTests."
+        + nameof(DesktopRecordingCarriesVideoAndBrowserAudioFromTheFirstSample) + "&Diagnostic=";
 
     private const string AudioWarmupColdScenario = "audio-warmup-cold";
     private const string AudioWarmupPreparedScenario = "audio-warmup-prepared";
+    private const string AudioOutputProductionScenario = "audio-output-production";
     private const int AudioWarmupRunSeconds = 50;
 
     // Keep the same AudioProofPage ramp as the other browser-audio proofs. All offsets and durations are Web Audio seconds.
@@ -69,19 +73,31 @@ public sealed partial class DesktopGpuTests
 
     private static readonly TimeSpan WarmupDevToolsTimeout = TimeSpan.FromSeconds(6);
 
-    private static bool AudioWarmupSelected()
+    private static bool AudioDiagnosticSelected(string diagnostic)
     {
         string? filter = ServiceLookup.Get<IEnvironment>().GetEnvironmentVariable("DENICE_GPU_TEST_FILTER");
-        return string.Equals(filter, AudioWarmupFilter, StringComparison.Ordinal)
-            || string.Equals(filter, "(Category=GpuHardware)&((" + AudioWarmupFilter + "))", StringComparison.Ordinal);
+        string requested = AudioDiagnosticFilterPrefix + diagnostic;
+        return string.Equals(filter, requested, StringComparison.Ordinal)
+            || string.Equals(filter, "(Category=GpuHardware)&((" + requested + "))", StringComparison.Ordinal);
     }
 
-    private static void RecordAudioWarmup(TestLayer layer, string output, bool warm)
+    private static void RecordAudioWarmup(TestLayer layer, string output, bool warm, bool productionOutput = false)
     {
         TimeProvider clock = ServiceLookup.Get<TimeProvider>();
         var trace = new AudioWarmupTrace(clock);
-        using var speakers = new FakeMixerOutput(renderCycle: trace.Render);
-        layer.Use<IMixerOutput>(speakers).Use<IRedirectionProbe>(trace).Wrap<IVideoEncoder>(encoder => new WindowSizeHost(encoder, trace.Observe));
+        using FakeMixerOutput? speakers = productionOutput ? null : new FakeMixerOutput(renderCycle: trace.Render, observeWake: trace.Wake);
+        if (speakers is not null)
+        {
+            layer.Use<IMixerOutput>(speakers);
+        }
+        else
+        {
+            var outputDevice = (LinuxMixerOutput)ServiceLookup.Get<IMixerOutput>();
+            outputDevice.ObservePulseRender = trace.PulseRender;
+        }
+
+        trace.Event(productionOutput ? "production Linux audio output; headless PulseAudio null sink" : "simulated output; fixed 240-frame slots");
+        layer.Use<IRedirectionProbe>(trace).Wrap<IVideoEncoder>(encoder => new WindowSizeHost(encoder, trace.Observe, trace.Video));
         var showFinished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         IStartupTimeline startup = new StartupTimeline(clock.GetTimestamp(), line => trace.Event(line), () => showFinished.TrySetResult());
         using var stop = new CancellationTokenSource();
@@ -119,6 +135,7 @@ public sealed partial class DesktopGpuTests
         RecordingAssert.NoError(desktop.LastRecordingError);
         Assert.Null(desktop.LastAudioError);
         Assert.True(trace.Complete, "The bounded diagnostic trace overflowed or did not receive mixer and recorder samples.");
+        Assert.True(!productionOutput || trace.PulseOutput, "The production arm did not use PulseAudio.");
         float[] left = new LinuxRecordingDecoder(ServiceLookup.Get<IFileReader>(), clock).DecodeLeftChannel(recording);
         List<LossyRampAnalysis.Segment> segments = LossyRampAnalysis.Find(left);
         ServiceLookup.Get<IFileWriter>().WriteAllText(Path.Combine(output, "decoded-segments.txt"), string.Join("\n", segments));
@@ -185,12 +202,12 @@ public sealed partial class DesktopGpuTests
 
     // The fixture results validator expects the original test name. This explicit selection runs both diagnostic arms
     // through the existing child harness while ordinary discovery and the original assertion keep their existing paths.
-    private async Task RunAudioWarmupAsync()
+    private async Task RunAudioDiagnosticAsync(string secondScenario)
     {
         string directory = Path.Combine(ServiceLookup.Get<IEnvironment>().GetBaseDirectory(), "hardware-fixture-output");
         int? cold = await Run(AudioWarmupColdScenario).ConfigureAwait(false);
-        int? prepared = await Run(AudioWarmupPreparedScenario).ConfigureAwait(false);
-        Assert.True(cold == 0 && prepared == 0, $"Audio warm-up diagnostic: cold child {Describe(cold)}, prepared child {Describe(prepared)}.");
+        int? comparison = await Run(secondScenario).ConfigureAwait(false);
+        Assert.True(cold == 0 && comparison == 0, $"Browser audio diagnostic: {AudioWarmupColdScenario} {Describe(cold)}, {secondScenario} {Describe(comparison)}.");
 
         static string Describe(int? exit) => exit is int code ? string.Create(CultureInfo.InvariantCulture, $"exit {code}") : "timed out";
 
@@ -226,7 +243,13 @@ public sealed partial class DesktopGpuTests
         private readonly AudioBlock[] _cycles = new AudioBlock[MaximumBlocks];
         private readonly AudioBlock[] _writes = new AudioBlock[MaximumBlocks];
         private readonly NativeEvent[] _native = new NativeEvent[512];
+        private readonly WakeSample[] _wakes = new WakeSample[MaximumBlocks];
+        private readonly QueueSample[] _audioDepth = new QueueSample[MaximumBlocks * 4];
+        private readonly VideoSample[] _video = new VideoSample[MaximumBlocks];
         private readonly ConcurrentQueue<string> _events = new();
+        private int _wakeCount;
+        private int _audioDepthCount;
+        private int _videoCount;
         private int _cycleCount;
         private int _mixedFrames;
         private int _writeCount;
@@ -234,15 +257,25 @@ public sealed partial class DesktopGpuTests
         private int _nativeCount;
         private bool _mixOverflow;
         private bool _writeOverflow;
+        private bool _timelineOverflow;
+        private bool _pulseOutput;
 
         internal long Now => FrameClock.Nanoseconds(clock.GetTimestamp(), clock.TimestampFrequency);
 
-        internal bool Complete => !_mixOverflow && !_writeOverflow && _nativeCount <= _native.Length && _cycleCount > 0 && _writeCount > 0;
+        internal bool Complete => !_mixOverflow && !_writeOverflow && !_timelineOverflow && _nativeCount <= _native.Length && _cycleCount > 0 && _writeCount > 0;
+
+        internal bool PulseOutput => _pulseOutput;
 
         // AudioTrace emits lifecycle notes away from the mixer callback. Ignore its high-volume counters and calls.
         void IRedirectionProbe.Note(string text)
         {
-            if (!text.StartsWith("redirected pa_stream_connect_playback ", StringComparison.Ordinal)
+            bool outputStarted = text.StartsWith("DENICE mixer output: libpulse playback stream", StringComparison.Ordinal);
+            if (outputStarted)
+            {
+                _pulseOutput = true;
+            }
+
+            if (!outputStarted && !text.StartsWith("redirected pa_stream_connect_playback ", StringComparison.Ordinal)
                 && !text.StartsWith("pa_stream_disconnect ", StringComparison.Ordinal)
                 && !text.StartsWith("pa_stream_cork ", StringComparison.Ordinal)
                 && !text.StartsWith("pa_stream_flush ", StringComparison.Ordinal))
@@ -281,25 +314,44 @@ public sealed partial class DesktopGpuTests
             _events.Enqueue(row.ToJsonString());
         }
 
-        internal void Render(IMixerRender render, float[] left, float[] right, long slotNanoseconds, long cycleSample)
+        internal void Wake(long beforeWait, long woke, long requested, long selected)
         {
-            render.RenderCycle(left, right, slotNanoseconds);
-            long rendered = Now;
-            if (_cycleCount == _cycles.Length || left.Length > _left.Length - _mixedFrames)
+            if (_wakeCount >= _wakes.Length)
             {
-                _mixOverflow = true;
+                _timelineOverflow = true;
                 return;
             }
 
-            _cycles[_cycleCount++] = new AudioBlock(rendered, cycleSample, slotNanoseconds, _mixedFrames, left.Length);
-            left.CopyTo(_left.AsSpan(_mixedFrames));
-            right.CopyTo(_right.AsSpan(_mixedFrames));
-            _mixedFrames += left.Length;
+            long started = FrameClock.Nanoseconds(beforeWait, clock.TimestampFrequency);
+            long ended = FrameClock.Nanoseconds(woke, clock.TimestampFrequency);
+            _wakes[_wakeCount++] = new WakeSample(started, ended, requested, selected);
         }
+
+        internal void Video(IVideoEncoder encoder, string operation, long frame)
+        {
+            if (_videoCount >= _video.Length)
+            {
+                _timelineOverflow = true;
+                return;
+            }
+
+            var linux = (LinuxVideoEncoder)encoder;
+            _video[_videoCount++] = new VideoSample(Now, operation, frame, linux.QueuedVideoBuffers, linux.HeldVideoFrames);
+        }
+
+        internal void Render(IMixerRender render, float[] left, float[] right, long slotNanoseconds, long cycleSample)
+        {
+            long started = Now;
+            render.RenderCycle(left, right, slotNanoseconds);
+            CaptureRender(left, right, started, slotNanoseconds, cycleSample);
+        }
+
+        internal void PulseRender(ReadOnlySpan<float> left, ReadOnlySpan<float> right, long hostNanoseconds) =>
+            CaptureRender(left, right, hostNanoseconds, hostNanoseconds, _mixedFrames);
 
         internal IAudioTrackInput Observe(IAudioTrackInput input) => new AudioTap(input, this);
 
-        internal void Save(string output, FakeMixerOutput speakers)
+        internal void Save(string output, FakeMixerOutput? speakers)
         {
             IFileWriter files = ServiceLookup.Get<IFileWriter>();
             ObserveMixedBrowserSignals();
@@ -309,7 +361,13 @@ public sealed partial class DesktopGpuTests
                 Event(entry.Text, entry.HostNanoseconds);
             }
 
-            Event($"mixer cycles skipped={speakers.SkippedCycles}; late wakes={speakers.LateWakes}; longest late ticks={speakers.LongestLate.Ticks}; mix overflow={_mixOverflow}; write overflow={_writeOverflow}; native events={_nativeCount}");
+            if (speakers is not null)
+            {
+                Event($"mixer cycles skipped={speakers.SkippedCycles}; late wakes={speakers.LateWakes}; longest late ticks={speakers.LongestLate.Ticks}");
+            }
+
+            Event($"mix overflow={_mixOverflow}; write overflow={_writeOverflow}; timeline overflow={_timelineOverflow}; native events={_nativeCount}");
+            SaveProgress(files, output);
 
             files.WriteAllText(Path.Combine(output, "events.jsonl"), string.Join("\n", _events));
             SaveBlocks("mixer-cycles.csv", _cycles, _cycleCount);
@@ -320,10 +378,10 @@ public sealed partial class DesktopGpuTests
 
             void SaveBlocks(string file, AudioBlock[] blocks, int count)
             {
-                var csv = new StringBuilder("host_nanoseconds,timeline_sample,slot_nanoseconds,pcm_frame,frames\n");
+                var csv = new StringBuilder("host_nanoseconds,timeline_sample,slot_nanoseconds,pcm_frame,frames,render_started_nanoseconds\n");
                 foreach (AudioBlock block in blocks.AsSpan(0, count))
                 {
-                    csv.Append(CultureInfo.InvariantCulture, $"{block.HostNanoseconds},{block.TimelineSample},{block.SlotNanoseconds},{block.PcmFrame},{block.Frames}\n");
+                    csv.Append(CultureInfo.InvariantCulture, $"{block.HostNanoseconds},{block.TimelineSample},{block.SlotNanoseconds},{block.PcmFrame},{block.Frames},{block.StartedNanoseconds}\n");
                 }
 
                 files.WriteAllText(Path.Combine(output, file), csv.ToString());
@@ -331,6 +389,61 @@ public sealed partial class DesktopGpuTests
 
             void SaveSamples(string file, ReadOnlySpan<float> samples) => files.WriteAllBytesAsync(
                 Path.Combine(output, file), MemoryMarshal.AsBytes(samples).ToArray(), CancellationToken.None).GetAwaiter().GetResult();
+        }
+
+        private void CaptureRender(ReadOnlySpan<float> left, ReadOnlySpan<float> right, long started, long slotNanoseconds, long cycleSample)
+        {
+            long rendered = Now;
+            if (_cycleCount == _cycles.Length || left.Length > _left.Length - _mixedFrames)
+            {
+                _mixOverflow = true;
+                return;
+            }
+
+            _cycles[_cycleCount++] = new AudioBlock(rendered, cycleSample, slotNanoseconds, _mixedFrames, left.Length, started);
+            left.CopyTo(_left.AsSpan(_mixedFrames));
+            right.CopyTo(_right.AsSpan(_mixedFrames));
+            _mixedFrames += left.Length;
+        }
+
+        private void SaveProgress(IFileWriter files, string output)
+        {
+            var wakes = new StringBuilder("wait_started_nanoseconds,woke_nanoseconds,requested_slot,selected_slot\n");
+            foreach (WakeSample item in _wakes.AsSpan(0, _wakeCount))
+            {
+                wakes.Append(CultureInfo.InvariantCulture, $"{item.WaitStarted},{item.Woke},{item.Requested},{item.Selected}\n");
+            }
+
+            var audio = new StringBuilder("host_nanoseconds,appsrc_buffers,completed_writes\n");
+            foreach (QueueSample item in _audioDepth.AsSpan(0, _audioDepthCount))
+            {
+                audio.Append(CultureInfo.InvariantCulture, $"{item.HostNanoseconds},{item.AppSrcBuffers},{item.CompletedWrites}\n");
+            }
+
+            var video = new StringBuilder("host_nanoseconds,operation,frame,appsrc_buffers,cuda_frames\n");
+            foreach (VideoSample item in _video.AsSpan(0, _videoCount))
+            {
+                video.Append(CultureInfo.InvariantCulture, $"{item.HostNanoseconds},{item.Operation},{item.Frame},{item.AppSrcBuffers},{item.CudaFrames}\n");
+            }
+
+            files.WriteAllText(Path.Combine(output, "mixer-wakes.csv"), wakes.ToString());
+            files.WriteAllText(Path.Combine(output, "recorder-audio-queue.csv"), audio.ToString());
+            files.WriteAllText(Path.Combine(output, "recorder-video-progress.csv"), video.ToString());
+        }
+
+        private bool AudioReady(GstAudioInput input, int completedWrites)
+        {
+            ulong level = input.QueuedBuffers;
+            if (_audioDepthCount < _audioDepth.Length)
+            {
+                _audioDepth[_audioDepthCount++] = new QueueSample(Now, level, completedWrites);
+            }
+            else
+            {
+                _timelineOverflow = true;
+            }
+
+            return level < GstAudioInput.MaximumQueuedBuffers;
         }
 
         private void ObserveMixedBrowserSignals()
@@ -392,14 +505,25 @@ public sealed partial class DesktopGpuTests
         }
 
         [StructLayout(LayoutKind.Auto)]
-        private readonly record struct AudioBlock(long HostNanoseconds, long TimelineSample, long SlotNanoseconds, int PcmFrame, int Frames);
+        private readonly record struct AudioBlock(long HostNanoseconds, long TimelineSample, long SlotNanoseconds, int PcmFrame, int Frames, long StartedNanoseconds = 0);
+
+        [StructLayout(LayoutKind.Auto)]
+        private readonly record struct WakeSample(long WaitStarted, long Woke, long Requested, long Selected);
+
+        [StructLayout(LayoutKind.Auto)]
+        private readonly record struct QueueSample(long HostNanoseconds, ulong AppSrcBuffers, int CompletedWrites);
+
+        [StructLayout(LayoutKind.Auto)]
+        private readonly record struct VideoSample(long HostNanoseconds, string Operation, long Frame, ulong AppSrcBuffers, int CudaFrames);
 
         [StructLayout(LayoutKind.Auto)]
         private readonly record struct NativeEvent(long HostNanoseconds, string Text);
 
         private sealed class AudioTap(IAudioTrackInput input, AudioWarmupTrace trace) : IAudioTrackInput
         {
-            public bool IsReady => input.IsReady;
+            private int _completedWrites;
+
+            public bool IsReady => trace.AudioReady((GstAudioInput)input, _completedWrites);
 
             public void Write(float[] interleaved, int frames, long samplePosition)
             {
@@ -416,6 +540,7 @@ public sealed partial class DesktopGpuTests
                 }
 
                 input.Write(interleaved, frames, samplePosition);
+                _completedWrites++;
             }
 
             public void End() => input.End();

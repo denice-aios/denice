@@ -28,6 +28,7 @@ internal sealed class FakeMixerOutput : IMixerOutput
     private readonly int _bufferFrames;
     private readonly bool _record;
     private readonly CycleRenderer _renderCycle;
+    private readonly Action<long, long, long, long>? _observeWake;
     private readonly Lock _recording = new();
     private readonly List<float[]> _packets = [];
     private readonly List<long> _packetTimes = [];
@@ -45,7 +46,8 @@ internal sealed class FakeMixerOutput : IMixerOutput
     /// <param name="record">Whether to keep every cycle's host time and left channel.</param>
     /// <param name="renderCycle">Fills one cycle; by default the mixer's own <see cref="IMixerRender.RenderCycle"/>.</param>
     /// <param name="bufferFrames">The I/O buffer the output models: the frames of one cycle, rendered once per their duration.</param>
-    internal FakeMixerOutput(bool record = false, CycleRenderer? renderCycle = null, int bufferFrames = CycleFrames)
+    /// <param name="observeWake">Optional wait-start ticks, wake ticks, next slot and chosen slot.</param>
+    internal FakeMixerOutput(bool record = false, CycleRenderer? renderCycle = null, int bufferFrames = CycleFrames, Action<long, long, long, long>? observeWake = null)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(bufferFrames);
         _bufferFrames = bufferFrames;
@@ -53,6 +55,7 @@ internal sealed class FakeMixerOutput : IMixerOutput
         _right = new float[bufferFrames];
         _record = record;
         _renderCycle = renderCycle ?? RenderDirectly;
+        _observeWake = observeWake;
     }
 
     /// <summary>Fills one cycle of the mixer into the output's channels, as the OS's device callback would.</summary>
@@ -172,6 +175,7 @@ internal sealed class FakeMixerOutput : IMixerOutput
 
             _ = Interlocked.Increment(ref _cycles);
             long next = cycle + 1;
+            long waitStarted = _observeWake is null ? 0 : clock.GetTimestamp();
             TimeSpan wait = Slot(next) - clock.GetElapsedTime(origin);
             if (wait > TimeSpan.Zero)
             {
@@ -186,7 +190,9 @@ internal sealed class FakeMixerOutput : IMixerOutput
             }
 
             _ = Interlocked.Increment(ref _wakes);
-            cycle = NextCycle(next, clock.GetElapsedTime(origin));
+            long woke = clock.GetTimestamp();
+            cycle = NextCycle(next, clock.GetElapsedTime(origin, woke));
+            _observeWake?.Invoke(waitStarted, woke, next, cycle);
         }
     }
 

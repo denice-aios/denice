@@ -304,15 +304,22 @@ public sealed partial class DesktopGpuTests
     [Fact]
     [Trait("Category", "GpuHardware")]
     [Trait("Diagnostic", AudioWarmupDiagnostic)]
+    [Trait("Diagnostic", AudioOutputDiagnostic)]
     [Trait(TestStability.Trait, TestStability.Unstable)]
     [Trait(TestStability.CauseTrait, CefXFreeAllocatorMismatch)]
     [Trait(TestStability.SignatureTrait, CefXFreeAbort)]
     public async Task DesktopRecordingCarriesVideoAndBrowserAudioFromTheFirstSample()
     {
         using TestLayer t = TestLookup.Begin(Unfaked.Production);
-        if (AudioWarmupSelected())
+        if (AudioDiagnosticSelected(AudioWarmupDiagnostic))
         {
-            await RunAudioWarmupAsync();
+            await RunAudioDiagnosticAsync(AudioWarmupPreparedScenario);
+            return;
+        }
+
+        if (AudioDiagnosticSelected(AudioOutputDiagnostic))
+        {
+            await RunAudioDiagnosticAsync(AudioOutputProductionScenario);
             return;
         }
 
@@ -375,6 +382,7 @@ public sealed partial class DesktopGpuTests
             DesktopRecordingScenario => AssertDesktopRecording,
             AudioWarmupColdScenario => (layer, output) => RecordAudioWarmup(layer, output, warm: false),
             AudioWarmupPreparedScenario => (layer, output) => RecordAudioWarmup(layer, output, warm: true),
+            AudioOutputProductionScenario => (layer, output) => RecordAudioWarmup(layer, output, warm: false, productionOutput: true),
             SpeechRecoveryScenario => AssertSpeechRecovery,
             SoftwareBrowserAudioScenario => AssertSoftwareBrowserAudio,
             SecondBrowserScenario.Name => (layer, output) => AssertSecondBrowser(layer, output, software: false),

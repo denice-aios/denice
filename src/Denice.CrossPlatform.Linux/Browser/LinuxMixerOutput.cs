@@ -32,6 +32,15 @@ internal sealed class LinuxMixerOutput : IMixerOutput, IPulseStreamWriter
     {
     }
 
+    /// <summary>Observes the PCM filled for the PulseAudio server's own buffer.</summary>
+    /// <param name="left">The rendered left channel.</param>
+    /// <param name="right">The rendered right channel.</param>
+    /// <param name="hostNanoseconds">The host timestamp passed to the mixer.</param>
+    internal delegate void PulseRenderObserver(ReadOnlySpan<float> left, ReadOnlySpan<float> right, long hostNanoseconds);
+
+    /// <summary>Gets or sets the optional diagnostic observer for completed PulseAudio renders.</summary>
+    internal PulseRenderObserver? ObservePulseRender { get; set; }
+
     /// <summary>Gets the cycles rendered so far.</summary>
     internal long Cycles => Interlocked.Read(ref _cycles);
 
@@ -159,7 +168,10 @@ internal sealed class LinuxMixerOutput : IMixerOutput, IPulseStreamWriter
 
         int chunk = Math.Min(interleaved.Length / 2, MixerCore.MaximumCycleFrames);
         long host = FrameClock.Nanoseconds(clock.GetTimestamp(), clock.TimestampFrequency);
-        render.RenderCycle(_left.AsSpan(0, chunk), _right.AsSpan(0, chunk), host);
+        Span<float> left = _left.AsSpan(0, chunk);
+        Span<float> right = _right.AsSpan(0, chunk);
+        render.RenderCycle(left, right, host);
+        ObservePulseRender?.Invoke(left, right, host);
         for (int frame = 0; frame < chunk; frame++)
         {
             interleaved[2 * frame] = _left[frame];
