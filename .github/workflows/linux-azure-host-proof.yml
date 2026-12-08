@@ -1,0 +1,42 @@
+name: Linux Azure host proof
+
+on:
+  push:
+    branches: [spike/linux-gpu-azure]
+    paths: [.github/workflows/linux-azure-host-proof.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  host:
+    runs-on: [self-hosted, linux, x64, denice-linux-gpu-azure-spike]
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: Verify the Azure Linux host and physical NVIDIA GPU
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          {
+            hostname
+            uname -a
+            cat /etc/os-release
+            id
+            df -h /
+            nvidia-smi --query-gpu=name,driver_version,memory.total --format=csv
+          } | tee evidence/host.txt
+          nvidia-smi --query-gpu=name --format=csv,noheader | grep -F T4
+          bash eng/inspect-linux-gpu.sh evidence
+          printf '%s\n' 'GitHub checkout, Linux job execution, and NVIDIA T4 driver access passed.' >> "$GITHUB_STEP_SUMMARY"
+          printf '%s\n' 'Denice rendering, audio, and recording are not tested by this host proof.' >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload host evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: linux-azure-host-proof
+          path: evidence/
+          if-no-files-found: error
+          retention-days: 7
