@@ -29,8 +29,10 @@ function Read-DeniceSandboxResult {
 # Both direct execution and Sandbox completion use the same required-fixture checks.
 function Read-DeniceHardwareFixtureResult {
     [CmdletBinding()]
-    param([Parameter(Mandatory = $true)][string]$OutputDirectory)
-    foreach ($relative in @('hardware.trx', 'hardware-fixtures/hardware.mp4')) {
+    param([Parameter(Mandatory = $true)][string]$OutputDirectory, [switch]$Filtered)
+    $required = @('hardware.trx')
+    if (-not $Filtered) { $required += 'hardware-fixtures/hardware.mp4' }
+    foreach ($relative in $required) {
         $file = Get-Item -LiteralPath (Join-Path $OutputDirectory $relative) -ErrorAction Stop
         if ($file.PSIsContainer -or $file.Length -le 0 -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
             throw "Missing nonempty regular fixture artifact: $relative"
@@ -40,19 +42,25 @@ function Read-DeniceHardwareFixtureResult {
     $results = @($report.TestRun.Results.UnitTestResult)
     $counters = $report.TestRun.ResultSummary.Counters
     if ($report.TestRun.ResultSummary.outcome -ne 'Completed' -or
-        $results.Count -lt 8 -or [int]$counters.total -ne $results.Count -or
+        $results.Count -lt 1 -or [int]$counters.total -ne $results.Count -or
         [int]$counters.executed -ne $results.Count -or [int]$counters.passed -ne $results.Count -or
         @($results | Where-Object { $_.outcome -ne 'Passed' }).Count -ne 0) {
         throw 'Hardware fixture report is incomplete, skipped, or failed.'
     }
-    Assert-DeniceHardwareFixtureNames -Names @($results | ForEach-Object { $_.testName })
+    if ($Filtered) {
+        if (@($results | Where-Object { $_.testName -notlike 'Denice.CrossPlatform.Tests.DesktopGpuTests.*' }).Count -ne 0) {
+            throw 'The filtered hardware results contain a different fixture class.'
+        }
+    } else {
+        Assert-DeniceHardwareFixtureNames -Names @($results | ForEach-Object { $_.testName })
+    }
     $coverage = Join-Path $OutputDirectory 'hardware-coverage/coverage.cobertura.xml'
     if (Test-Path -LiteralPath $coverage) {
         $item = Get-Item -LiteralPath $coverage -Force
         if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Hardware coverage must be a regular file.' }
         [xml]$cobertura = Get-Content -LiteralPath $coverage -Raw
         $packages = @($cobertura.coverage.packages.package | Where-Object { $_.name -eq 'Denice.CrossPlatform.Windows' })
-        if ($packages.Count -ne 1 -or @($packages[0].SelectNodes('.//line')).Count -eq 0) { throw 'Hardware coverage does not instrument Denice.CrossPlatform.Windows.' }
+        if (-not $Filtered -and ($packages.Count -ne 1 -or @($packages[0].SelectNodes('.//line')).Count -eq 0)) { throw 'Hardware coverage does not instrument Denice.CrossPlatform.Windows.' }
     }
     return $report
 }

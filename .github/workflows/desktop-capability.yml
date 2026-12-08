@@ -26,10 +26,26 @@ on:
         type: string
         required: false
         default: ''
+      probe:
+        type: boolean
+        default: false
+      probe_timeout:
+        type: number
+        default: 20
+      probe_diagnostics:
+        type: string
+        default: ''
+      hardware_filter:
+        type: string
+        default: ''
     outputs:
       # The number of win-x64 GpuHardware fixtures that passed on the Windows GPU runner (empty when they did not run).
       gpu_tests_win_x64:
         value: ${{ jobs.windows.outputs.gpu_tests_win_x64 }}
+      gpu_passed:
+        value: ${{ jobs.windows.outputs.gpu_passed || jobs.linux.outputs.gpu_passed }}
+      diagnostics_passed:
+        value: ${{ jobs.windows.outputs.diagnostics_passed == 'true' || jobs.linux.outputs.diagnostics_passed == 'true' }}
   workflow_dispatch:
     inputs:
       target:
@@ -67,8 +83,11 @@ permissions:
 # that need the same machine (Linux T4: fast and main; Azure VM: dev and main) wait for its runner instead: GitHub keeps
 # a job queued until a matching runner is online and idle (up to 24 hours).
 concurrency:
-  group: denice-desktop-capability-${{ inputs.stage || 'proof' }}${{ github.event_name == 'pull_request' && format('-pr-{0}', github.event.pull_request.number) || '' }}
+  group: ${{ inputs.probe && format('denice-desktop-probe-{0}-{1}', github.ref, inputs.target) || format('denice-desktop-capability-{0}{1}', inputs.stage || 'proof', github.event_name == 'pull_request' && format('-pr-{0}', github.event.pull_request.number) || '') }}
   cancel-in-progress: false
+
+env:
+  CI_PROBE: ${{ inputs.probe }}
 
 jobs:
   prepare:
@@ -100,6 +119,7 @@ jobs:
           MERGE_GROUP_BASE: ${{ github.event.merge_group.base_ref }}
           INVOKING_RUN: ${{ github.run_id }}
           STAGE: ${{ inputs.stage }}
+          PROBE: ${{ inputs.probe }}
           LINUX_CHECK: ${{ inputs.linux_check }}
           WINDOWS_CHECK: ${{ inputs.windows_check }}
           GPU_ENABLED: ${{ vars.DENICE_GPU_PROOF_ENABLED }}
@@ -109,7 +129,11 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$BUILD_RUN_ID" =~ ^[0-9]+$ ]] || { echo 'build_run_id must be an integer.' >&2; exit 2; }
-          if [[ "$STAGE" == fast || "$STAGE" == dev || "$STAGE" == main ]]; then
+          if [[ "$PROBE" == true ]]; then
+            [[ "$INVOKING_EVENT" == workflow_dispatch && "$INVOKING_REF" == refs/heads/probe/* &&
+               "$BUILD_RUN_ID" == "$INVOKING_RUN" && ( "$TARGET" == hosted-windows || "$TARGET" == hosted-linux ) ]] ||
+              { echo 'CI probes must use their own pinned workflow dispatch and hosted graphics runner.' >&2; exit 2; }
+          elif [[ "$STAGE" == fast || "$STAGE" == dev || "$STAGE" == main ]]; then
             # A staged run: only this repository's pull requests into the stage's branch and pushes to it, on this run's
             # own build. fast and main run the Linux hardware fixtures; dev and main the Windows ones.
             [[ "$BUILD_RUN_ID" == "$INVOKING_RUN" ]] || { echo "The $STAGE stage runs on its own CI run only." >&2; exit 2; }
@@ -157,15 +181,15 @@ jobs:
             if [[ "$application_selected" == true ]]; then
               jq -e '.conclusion == "success"' build-run.json >/dev/null || { echo "Application mode requires CI run $BUILD_RUN_ID to have succeeded." >&2; exit 2; }
             fi
-            if [[ ( "$TARGET" != hosted-linux && "$WINDOWS_CHECK" == hardware-fixtures ) || ( ( "$TARGET" == hosted-linux || "$TARGET" == hosted-both ) && "$LINUX_CHECK" == hardware-fixtures ) ]]; then
+            if [[ "$PROBE" == true || ( "$TARGET" != hosted-linux && "$WINDOWS_CHECK" == hardware-fixtures ) || ( ( "$TARGET" == hosted-linux || "$TARGET" == hosted-both ) && "$LINUX_CHECK" == hardware-fixtures ) ]]; then
               require_successful_job version
-              if [[ ( "$TARGET" == hosted-linux || "$TARGET" == hosted-both ) && "$LINUX_CHECK" == hardware-fixtures ]]; then
+              if [[ "$PROBE" != true && ( "$TARGET" == hosted-linux || "$TARGET" == hosted-both ) && "$LINUX_CHECK" == hardware-fixtures ]]; then
                 require_successful_job 'linux-media (linux-x64, ubuntu-24.04)'
               fi
               printf 'Isolated fixtures use validated source/target artifacts; ordinary CI conclusion is %s and remains a separate release gate.\n' "$(jq -r '.conclusion // .status' build-run.json)" >> "$GITHUB_STEP_SUMMARY"
             fi
             build_sha=$(jq -r .head_sha build-run.json)
-            if [[ "$LINUX_CHECK" == hardware-fixtures || "$WINDOWS_CHECK" == hardware-fixtures ]]; then
+            if [[ "$PROBE" == true || "$LINUX_CHECK" == hardware-fixtures || "$WINDOWS_CHECK" == hardware-fixtures ]]; then
               gh run download "$BUILD_RUN_ID" --repo "$REPOSITORY" --name ci-source --dir media-source
               jq -e --arg repository "$REPOSITORY" --arg run "$BUILD_RUN_ID" --arg head "$build_sha" '.repository == $repository and .run_id == $run and .head_sha == $head and (.checkout_sha | test("^[0-9a-f]{40}$")) and (.base_sha | test("^[0-9a-f]{40}$"))' media-source/source.json >/dev/null || { echo "ci-source/source.json does not name CI run $BUILD_RUN_ID of $REPOSITORY at $build_sha with full checkout and base SHAs." >&2; exit 2; }
               if [[ "$INVOKING_EVENT" == pull_request && -z "$STAGE" ]]; then
@@ -180,12 +204,19 @@ jobs:
                 jq -e --arg head "$(jq -r .head_sha media-source/source.json)" --arg base "$(jq -r .base_sha media-source/source.json)" '([.parents[].sha] | index($head) != null and index($base) != null)' checkout-commit.json >/dev/null || { echo "Checkout commit $build_sha does not have the source head and base as parents." >&2; exit 2; }
               fi
             fi
+            if [[ "$PROBE" == true && "$build_sha" != "$GITHUB_SHA" ]]; then
+              echo 'Proof checkout does not match the pinned CI probe commit.' >&2; exit 2
+            fi
             echo "build_sha=$build_sha" >> "$GITHUB_OUTPUT"
             if [[ "$LINUX_CHECK" == hardware-fixtures && ( "$TARGET" == hosted-linux || "$TARGET" == hosted-both ) ]]; then
               gh api --paginate --slurp "repos/$REPOSITORY/actions/runs/$BUILD_RUN_ID/artifacts?per_page=100" > media-artifacts.json
               jq -e --arg sha "$(jq -r .head_sha build-run.json)" '[.[].artifacts[] | select(.name == "linux-media-linux-x64")] | length == 1 and .[0].expired == false and .[0].workflow_run.head_sha == $sha' media-artifacts.json >/dev/null || { echo 'Expected one unexpired linux-media-linux-x64 artifact from the selected source SHA.' >&2; exit 2; }
               gh run download "$BUILD_RUN_ID" --repo "$REPOSITORY" --name linux-media-source-linux-x64 --dir native-media-source
-              cmp media-source/source.json native-media-source/source.json || { echo 'linux-media-source-linux-x64/source.json differs from ci-source/source.json.' >&2; exit 2; }
+              if [[ "$PROBE" == true ]]; then
+                jq -e --arg sha "$GITHUB_SHA" --arg repo "$REPOSITORY" '.repository == $repo and .head_sha == $sha and .checkout_sha == $sha' native-media-source/source.json >/dev/null
+              else
+                cmp media-source/source.json native-media-source/source.json || { echo 'linux-media-source-linux-x64/source.json differs from ci-source/source.json.' >&2; exit 2; }
+              fi
             fi
             printf 'Selected source/artifacts come from CI run %s, commit %s.\n' "$BUILD_RUN_ID" "$(jq -r .head_sha build-run.json)" >> "$GITHUB_STEP_SUMMARY"
           fi
@@ -261,6 +292,7 @@ jobs:
           name: windows-hardware-fixture-build
           path: evidence/
           if-no-files-found: warn
+          overwrite: ${{ env.CI_PROBE == 'true' }}
           retention-days: 7
 
   # Hosted Windows targets run on the Azure T4 VM (eng/windows-gpu-vm.sh), which this workflow never starts or stops:
@@ -268,10 +300,12 @@ jobs:
   # permission reaches this workflow (and no caller passes it secrets). The VM must be running when this job is queued.
   windows:
     needs: [prepare, windows-fixtures]
-    if: always() && needs.prepare.result == 'success' && (needs.windows-fixtures.result == 'success' || needs.windows-fixtures.result == 'skipped') && (inputs.target == 'hosted-windows' || inputs.target == 'hosted-both' || inputs.target == 'windows-sandbox')
+    if: always() && needs.prepare.result == 'success' && (needs.windows-fixtures.result == 'success' || needs.windows-fixtures.result == 'skipped' || (inputs.probe && inputs.probe_diagnostics != '')) && (inputs.target == 'hosted-windows' || inputs.target == 'hosted-both' || inputs.target == 'windows-sandbox')
     runs-on: ${{ inputs.target == 'windows-sandbox' && fromJSON('["self-hosted","Windows","X64","denice-sandbox"]') || vars.DENICE_WINDOWS_GPU_RUNNER }}
-    timeout-minutes: 20
+    timeout-minutes: ${{ inputs.probe && inputs.probe_timeout || 20 }}
     outputs:
+      diagnostics_passed: ${{ steps.diagnostics.outcome == 'success' }}
+      gpu_passed: ${{ steps.gpucount.outcome == 'success' }}
       gpu_tests_win_x64: ${{ steps.gpucount.outputs.win_x64 }}
     defaults:
       run:
@@ -279,6 +313,7 @@ jobs:
     steps:
       # The job also runs when windows-fixtures was skipped, which is right only when fixtures were not requested.
       - name: Require the fixture build when hardware fixtures were requested
+        if: '!inputs.probe'
         env:
           FIXTURES: ${{ needs.windows-fixtures.result }}
           CHECK: ${{ inputs.windows_check }}
@@ -292,6 +327,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Validate controller completion handling without launching a guest
+        if: '!inputs.probe || inputs.windows_check == ''hardware-fixtures'''
         run: ./eng/windows/test-sandbox-result.ps1
       # GPU and self-hosted images can resolve `bash` to the WSL launcher in System32 (run 45887460560). Later `shell: bash`
       # steps need Git for Windows Bash and its `file`, found from the same git.exe that checkout used.
@@ -370,13 +406,13 @@ jobs:
           [[ ${#versions[@]} -eq 1 && -d ${versions[0]} ]] || { echo 'Expected one version directory.' >&2; exit 2; }
           bash native-check-source/eng/check-desktop-native.sh "${versions[0]}" win-x64 | tee evidence/native-payload.txt
       - name: Download offline Windows hardware fixtures
-        if: inputs.windows_check == 'hardware-fixtures'
+        if: needs.windows-fixtures.result == 'success' && inputs.windows_check == 'hardware-fixtures'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: windows-hardware-fixtures
           path: payload
       - name: Verify exact fixture payload and source identity
-        if: inputs.windows_check == 'hardware-fixtures'
+        if: needs.windows-fixtures.result == 'success' && inputs.windows_check == 'hardware-fixtures'
         env:
           EXPECTED_FIXTURE_COMMIT: ${{ needs.prepare.outputs.build_sha || github.sha }}
         run: |
@@ -385,8 +421,15 @@ jobs:
           Copy-Item payload/fixture-source.txt, payload/payload-sha256.json evidence/
       - name: Execute isolated Windows hardware fixtures
         id: fixtures
-        if: inputs.windows_check == 'hardware-fixtures' && inputs.target != 'windows-sandbox' && (vars.DENICE_WINDOWS_DRIVER_MODEL_DIAGNOSTIC != 'true' || steps.drivermodel.outputs.hardware == 'true')
-        run: ./eng/windows/run-desktop-smoke.ps1 -PayloadDirectory payload -OutputDirectory evidence -HardwareFixtures -TimeoutSeconds 300
+        if: needs.windows-fixtures.result == 'success' && inputs.windows_check == 'hardware-fixtures' && inputs.target != 'windows-sandbox' && (vars.DENICE_WINDOWS_DRIVER_MODEL_DIAGNOSTIC != 'true' || steps.drivermodel.outputs.hardware == 'true')
+        env:
+          HARDWARE_FILTER: ${{ inputs.hardware_filter }}
+        run: |
+          $options = @{}
+          if ($env:HARDWARE_FILTER) {
+            $options = @{ HardwareFilter = $env:HARDWARE_FILTER; FilteredHardwareFixtures = $true }
+          }
+          ./eng/windows/run-desktop-smoke.ps1 -PayloadDirectory payload -OutputDirectory evidence -HardwareFixtures -TimeoutSeconds 300 @options
       # The ci.yml gate requires more than 0 on the dev and main stages (as for osx-arm64). The fixtures run only
       # Category=GpuHardware (run-desktop-smoke.ps1), all in DesktopGpuTests; a result from any other class means the
       # filter was not applied, and fails here instead of counting as a GPU test.
@@ -408,7 +451,7 @@ jobs:
       # win-x64 hardware coverage, bound to the exact source tree, published only after every required fixture passed.
       - name: Bind win-x64 hardware coverage to the exact source tree
         id: bind
-        if: steps.fixtures.outcome == 'success' && needs.prepare.outputs.build_tree != ''
+        if: steps.fixtures.outcome == 'success' && !inputs.probe && needs.prepare.outputs.build_tree != ''
         shell: bash
         env:
           TARGET: win-x64
@@ -424,13 +467,14 @@ jobs:
           name: hardware-coverage-win-x64-${{ needs.prepare.outputs.build_tree }}
           path: hardware-coverage/
           if-no-files-found: error
+          overwrite: ${{ env.CI_PROBE == 'true' }}
           retention-days: 30
       # The one diagnostics test step (eng/run-diagnostics.sh): the CI run's win-x64 install layout launched through its
       # real loader, recording, with the script diagnostics/this-build names. It runs with the hardware fixtures, on
       # every build run that has a layout (a dispatched proof run, build run 0, has none).
       - name: Download the win-x64 layout for the diagnostics run
         id: diagnosticslayout
-        if: ${{ !cancelled() && inputs.windows_check == 'hardware-fixtures' && inputs.build_run_id != '0' && inputs.target != 'windows-sandbox' }}
+        if: ${{ !cancelled() && ((inputs.probe && inputs.probe_diagnostics != '') || (!inputs.probe && inputs.build_run_id != '0' && inputs.windows_check == 'hardware-fixtures')) }}
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: diagnostics-layout-win-x64
@@ -457,8 +501,11 @@ jobs:
           'Client-area animation is on.'
       # Its sound plays on the VM's virtual sound card, which windows-start set up (eng/windows/virtual-audio.ps1).
       - name: Diagnostics run through the real loader (this build's script, recorded)
+        id: diagnostics
         if: ${{ !cancelled() && steps.diagnosticslayout.outcome == 'success' }}
         shell: bash
+        env:
+          DIAGNOSTICS_SCRIPTS: ${{ inputs.probe_diagnostics }}
         run: |
           set -euo pipefail
           mkdir -p diagnostics-layout
@@ -470,7 +517,8 @@ jobs:
         with:
           name: diagnostics-windows
           path: diagnostics-out/
-          if-no-files-found: warn
+          if-no-files-found: ${{ inputs.probe && 'error' || 'warn' }}
+          overwrite: ${{ env.CI_PROBE == 'true' }}
           retention-days: 90
       - name: Execute application directly on hosted GPU runner
         if: inputs.build_run_id != '0' && inputs.windows_check == 'application' && inputs.target != 'windows-sandbox'
@@ -488,9 +536,10 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: desktop-${{ inputs.target }}-windows-${{ github.run_attempt }}
+          name: ${{ inputs.probe && 'probe-gpu-windows-evidence' || format('desktop-{0}-windows-{1}', inputs.target, github.run_attempt) }}
           path: evidence/
           if-no-files-found: warn
+          overwrite: ${{ env.CI_PROBE == 'true' }}
           retention-days: 7
       - name: Preserve Sandbox outputs outside the disposable checkout
         if: always() && steps.sandbox.outputs.work != ''
@@ -564,13 +613,17 @@ jobs:
           name: linux-hardware-fixture-build
           path: evidence/
           if-no-files-found: warn
+          overwrite: ${{ env.CI_PROBE == 'true' }}
           retention-days: 7
 
   linux:
     needs: [prepare, windows, linux-fixtures]
-    if: always() && needs.prepare.result == 'success' && (needs.linux-fixtures.result == 'success' || needs.linux-fixtures.result == 'skipped') && (inputs.target == 'hosted-linux' || inputs.target == 'hosted-both')
+    if: always() && needs.prepare.result == 'success' && (needs.linux-fixtures.result == 'success' || needs.linux-fixtures.result == 'skipped' || (inputs.probe && inputs.probe_diagnostics != '')) && (inputs.target == 'hosted-linux' || inputs.target == 'hosted-both')
     runs-on: ${{ vars.DENICE_LINUX_GPU_RUNNER }}
-    timeout-minutes: 20
+    timeout-minutes: ${{ inputs.probe && inputs.probe_timeout || 20 }}
+    outputs:
+      diagnostics_passed: ${{ steps.diagnostics.outcome == 'success' }}
+      gpu_passed: ${{ steps.fixtures.outcome == 'success' && (inputs.hardware_filter != '' || steps.renderer.outcome == 'success') }}
     env:
       # Test host only, installed with the CEF libraries: the PulseAudio null sink (eng/start-linux-pulse-null-sink.sh),
       # gdb for native crash backtraces, and ffmpeg, which decodes the Linux --record GPU case's AAC to check its audio
@@ -579,6 +632,7 @@ jobs:
     steps:
       # The job also runs when linux-fixtures was skipped, which is right only when fixtures were not requested.
       - name: Require the fixture build when hardware fixtures were requested
+        if: '!inputs.probe'
         env:
           FIXTURES: ${{ needs.linux-fixtures.result }}
           CHECK: ${{ inputs.linux_check }}
@@ -641,22 +695,6 @@ jobs:
       - name: Execute application on hosted Linux GPU runner
         if: inputs.build_run_id != '0' && inputs.linux_check == 'application'
         run: bash eng/run-linux-desktop-smoke.sh payload evidence
-      - name: Download offline Linux hardware fixtures
-        if: inputs.linux_check == 'hardware-fixtures'
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: linux-hardware-fixtures
-          path: downloaded-fixtures
-      - name: Verify and extract exact fixture payload
-        if: inputs.linux_check == 'hardware-fixtures'
-        env:
-          EXPECTED_FIXTURE_COMMIT: ${{ needs.prepare.outputs.build_sha }}
-        run: |
-          set -euo pipefail
-          (cd downloaded-fixtures && sha256sum -c linux-hardware-fixtures.tar.gz.sha256)
-          cp downloaded-fixtures/linux-hardware-fixtures.tar.gz.sha256 evidence/
-          bash eng/run-linux-desktop-smoke.sh --fixture-extract downloaded-fixtures/linux-hardware-fixtures.tar.gz payload
-          bash eng/run-linux-desktop-smoke.sh --fixture-verify payload "$EXPECTED_FIXTURE_COMMIT"
       # The job's packages come from the Actions cache (eng/install-linux-cef-libraries.sh, DENICE_APT_DEB_CACHE): Azure
       # mirror stalls failed PR #139's GPU runs twice. The key is the Ubuntu release, the package list and the image's
       # installed packages, so a list or image change downloads once more and saves a new entry.
@@ -731,7 +769,8 @@ jobs:
             done
           } 2>&1 | tee evidence/gpu-drm-access.txt
       - name: Start ephemeral Xorg on the NVIDIA GPU (probes first; installs nothing; never Xvfb)
-        if: inputs.linux_check == 'hardware-fixtures'
+        id: xorg
+        if: inputs.linux_check == 'hardware-fixtures' || (inputs.probe && inputs.probe_diagnostics != '')
         run: |
           bash eng/start-linux-gpu-xorg.sh start evidence :99
           echo "DISPLAY=:99" >> "$GITHUB_ENV"
@@ -739,8 +778,25 @@ jobs:
         # GPU run 46222042496: with no sound server on the T4 host, Chromium fell back to ALSA, found no card and used its own
         # FAKE output, so no page audio reached DENICE and the --record content check could not be evaluated. A user
         # PulseAudio with only a null sink gives Chromium its Pulse path, which DENICE redirects (as the L2 containers do).
-        if: inputs.linux_check == 'hardware-fixtures'
+        id: pulse
+        if: inputs.linux_check == 'hardware-fixtures' || (inputs.probe && inputs.probe_diagnostics != '')
         run: bash eng/start-linux-pulse-null-sink.sh evidence
+      - name: Download offline Linux hardware fixtures
+        if: needs.linux-fixtures.result == 'success' && inputs.linux_check == 'hardware-fixtures'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: linux-hardware-fixtures
+          path: downloaded-fixtures
+      - name: Verify and extract exact fixture payload
+        if: needs.linux-fixtures.result == 'success' && inputs.linux_check == 'hardware-fixtures'
+        env:
+          EXPECTED_FIXTURE_COMMIT: ${{ needs.prepare.outputs.build_sha }}
+        run: |
+          set -euo pipefail
+          (cd downloaded-fixtures && sha256sum -c linux-hardware-fixtures.tar.gz.sha256)
+          cp downloaded-fixtures/linux-hardware-fixtures.tar.gz.sha256 evidence/
+          bash eng/run-linux-desktop-smoke.sh --fixture-extract downloaded-fixtures/linux-hardware-fixtures.tar.gz payload
+          bash eng/run-linux-desktop-smoke.sh --fixture-verify payload "$EXPECTED_FIXTURE_COMMIT"
       - name: Prepare native crash backtraces for the fixtures
         # GPU runs 46193280658 and 46197049913: the CEF import child ends in SIGSEGV (exit 139) before CEF's first frame
         # callback reaches DENICE. A core dump of the child, read with gdb, names the faulting library and stack.
@@ -756,11 +812,13 @@ jobs:
           sudo sysctl -w "kernel.core_pattern=$RUNNER_TEMP/cores/core.%p.%E" | tee evidence/core-pattern.txt
       - name: Execute isolated linux-x64 hardware fixtures
         id: fixtures
-        if: inputs.linux_check == 'hardware-fixtures'
+        if: needs.linux-fixtures.result == 'success' && inputs.linux_check == 'hardware-fixtures'
         env:
           # GPU run 46199429018: the crashing main-thread frames lie outside every shared library (JIT'd or generated
           # code). .NET's perf map names each JIT'd method's address range, so the backtrace can be resolved.
           DOTNET_PerfMapEnabled: '1'
+          DENICE_GPU_TEST_FILTER: ${{ inputs.hardware_filter }}
+          DENICE_GPU_FILTERED: ${{ inputs.hardware_filter != '' && 'true' || '' }}
         run: |
           ulimit -c unlimited
           bash eng/run-linux-desktop-smoke.sh payload evidence --hardware-fixtures
@@ -800,14 +858,14 @@ jobs:
           bash eng/startup-times.sh linux-x64 evidence/hardware.trx | tee evidence/startup-times-linux-x64.txt >> "$GITHUB_STEP_SUMMARY"
       - name: Require the NVIDIA hardware renderer in fixture evidence
         id: renderer
-        if: inputs.linux_check == 'hardware-fixtures'
+        if: inputs.linux_check == 'hardware-fixtures' && inputs.hardware_filter == ''
         run: |
           grep -E 'GL renderer: .*(NVIDIA|Tesla)' evidence/hardware.trx
       # linux-x64 hardware coverage, bound to the exact source tree, published only after every required fixture passed on
       # the NVIDIA renderer.
       - name: Bind linux-x64 hardware coverage to the exact source tree
         id: bind
-        if: steps.fixtures.outcome == 'success' && steps.renderer.outcome == 'success' && needs.prepare.outputs.build_tree != ''
+        if: steps.fixtures.outcome == 'success' && !inputs.probe && steps.renderer.outcome == 'success' && needs.prepare.outputs.build_tree != ''
         shell: bash
         env:
           TARGET: linux-x64
@@ -823,13 +881,14 @@ jobs:
           name: hardware-coverage-linux-x64-${{ needs.prepare.outputs.build_tree }}
           path: hardware-coverage/
           if-no-files-found: error
+          overwrite: ${{ env.CI_PROBE == 'true' }}
           retention-days: 30
       # The one diagnostics test step (eng/run-diagnostics.sh): the CI run's linux-x64 install layout launched through its
       # real loader on the fixtures' Xorg and PulseAudio null sink, recording, with the script diagnostics/this-build
       # names.
       - name: Download the linux-x64 layout for the diagnostics run
         id: diagnosticslayout
-        if: ${{ !cancelled() && inputs.linux_check == 'hardware-fixtures' && inputs.build_run_id != '0' }}
+        if: ${{ !cancelled() && ((inputs.probe && inputs.probe_diagnostics != '' && steps.xorg.outcome == 'success' && steps.pulse.outcome == 'success') || (!inputs.probe && inputs.build_run_id != '0' && inputs.linux_check == 'hardware-fixtures')) }}
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: diagnostics-layout-linux-x64
@@ -839,7 +898,10 @@ jobs:
       # The video froze while GStreamer held every CUDA frame; its own trace of the encoder and the MP4 muxer, beside the
       # recording, shows which of them holds the frames and what it waits for.
       - name: Diagnostics run through the real loader (this build's script, recorded)
+        id: diagnostics
         if: ${{ !cancelled() && steps.diagnosticslayout.outcome == 'success' }}
+        env:
+          DIAGNOSTICS_SCRIPTS: ${{ inputs.probe_diagnostics }}
         run: |
           set -euo pipefail
           mkdir -p diagnostics-layout diagnostics-out
@@ -852,16 +914,18 @@ jobs:
         with:
           name: diagnostics-linux
           path: diagnostics-out/
-          if-no-files-found: warn
+          if-no-files-found: ${{ inputs.probe && 'error' || 'warn' }}
+          overwrite: ${{ env.CI_PROBE == 'true' }}
           retention-days: 90
       - name: Stop ephemeral Xorg
-        if: always() && inputs.linux_check == 'hardware-fixtures'
+        if: always() && steps.xorg.outcome != 'skipped'
         run: bash eng/start-linux-gpu-xorg.sh stop evidence
       - name: Preserve evidence even after failure
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: desktop-${{ inputs.target }}-linux-${{ github.run_attempt }}
+          name: ${{ inputs.probe && 'probe-gpu-linux-evidence' || format('desktop-{0}-linux-{1}', inputs.target, github.run_attempt) }}
           path: evidence/
           if-no-files-found: warn
+          overwrite: ${{ env.CI_PROBE == 'true' }}
           retention-days: 7

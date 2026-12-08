@@ -51,24 +51,31 @@ def discovery(path):
     require(not re.search(r'Test Run Aborted|TestPlatformException|fatal error|No test matches|^\s*Error\b|exited with error', text, re.I | re.M), 'Discovery reported an error regardless of process exit status.')
     names(line.strip() for line in text.splitlines() if line.strip().startswith('Denice.CrossPlatform.Tests.DesktopGpuTests.'))
 
-def results(directory):
+def results(directory, filtered=""):
     path = Path(directory) / 'hardware.trx'
     require(path.is_file() and not path.is_symlink(), 'Missing regular hardware.trx.')
     video = Path(directory) / 'hardware-fixtures/linux-hardware.mp4'
-    require(video.is_file() and not video.is_symlink() and video.stat().st_size > 0, 'Missing retained Linux hardware encoder MP4; decoding remains separate.')
+    if not filtered:
+        require(video.is_file() and not video.is_symlink() and video.stat().st_size > 0, 'Missing retained Linux hardware encoder MP4; decoding remains separate.')
     report = ET.parse(path).getroot()
     summary = report.find('t:ResultSummary', NS)
     require(summary is not None and summary.get('outcome') == 'Completed', 'Hardware test run did not complete.')
     rows = report.findall('t:Results/t:UnitTestResult', NS)
-    names(row.get('testName') for row in rows)
+    actual = [row.get('testName') for row in rows]
+    if filtered:
+        require(actual and len(actual) == len(set(actual)) and set(actual) <= EXPECTED,
+                'No matching hardware fixtures or unexpected/duplicate fixtures.')
+    else:
+        names(actual)
     require(all(row.get('outcome') == 'Passed' for row in rows), 'A required Linux case failed or was skipped.')
     counters = summary.find('t:Counters', NS)
-    require(counters is not None and all(int(counters.get(key, '-1')) == len(EXPECTED) for key in ('total', 'executed', 'passed')), 'Linux execution counters are incomplete.')
+    require(counters is not None and all(int(counters.get(key, '-1')) == len(actual) for key in ('total', 'executed', 'passed')), 'Linux execution counters are incomplete.')
     coverage = Path(directory) / 'hardware-coverage/coverage.cobertura.xml'
     if coverage.exists():
         require(coverage.is_file() and not coverage.is_symlink(), 'Hardware coverage must be a regular file.')
         packages = [p for p in ET.parse(coverage).getroot().iter('package') if p.get('name') == 'Denice.CrossPlatform.Linux']
-        require(len(packages) == 1 and any(True for _ in packages[0].iter('line')), 'Hardware coverage does not instrument Denice.CrossPlatform.Linux.')
+        if not filtered:
+            require(len(packages) == 1 and any(True for _ in packages[0].iter('line')), 'Hardware coverage does not instrument Denice.CrossPlatform.Linux.')
 
 def unstable(directory):
     # The step summary's list of failed cases. The TRX carries no xUnit traits, so the Stability=Unstable flags and their
@@ -338,20 +345,27 @@ if [[ ${3:-} == --hardware-fixtures ]]; then
     exit "$status"
   }
   trap preserve_fixture_output EXIT
+  hardware_filter="${DENICE_GPU_TEST_FILTER:-Category=GpuHardware}"
   printf '%s\n' 'Scope: X11/EGL/Skia renderer/presentation, exclusive recording destination, hardware encoder EOS/artifact creation, CEF DMA-BUF import, desktop recording start failure, desktop recording with browser audio (decoded ramps: lead, silence, after-silence and tail), page speech recovery during an utterance (supervisor restart, follower navigation, extension reconnection; verdicts in speech-recovery.json), the screen (None, Diagnostics into Golden Right and back, pressed through the debugging port; screen-linux.mp4), and Diagnostics driven by the core (the OS and CPU cards with the runner; diagnostics-linux.mp4).' \
     'Displayed scanout and a sound device: NOT_TESTED. Independent decoded MP4 colors/timestamps: PENDING.' > "$output/linux-fixture-scope.txt"
   # The Stability=Unstable tests and their causes, from the test assembly's own traits, for the step summary (--fixture-unstable).
   "$payload/tests/Denice.CrossPlatform.Tests" unstable-tests > "$output/unstable-tests.txt"
   (cd "$payload/tests" && timeout --kill-after=5s 300s env GST_PLUGIN_SYSTEM_PATH_1_0= GST_PLUGIN_PATH_1_0="$payload/tests/media/lib/gstreamer-1.0" "$payload/dotnet/dotnet" vstest Denice.CrossPlatform.Tests.dll \
-    --TestCaseFilter:Category=GpuHardware --TestAdapterPath:. "--Settings:$payload/tests/coverage.runsettings" "--ResultsDirectory:$output" \
+    "--TestCaseFilter:$hardware_filter" --TestAdapterPath:. "--Settings:$payload/tests/coverage.runsettings" "--ResultsDirectory:$output" \
     '--Logger:trx;LogFileName=hardware.trx') > "$output/hardware-fixtures.stdout.txt" 2> "$output/hardware-fixtures.stderr.txt"
-  mkdir -p "$output/hardware-fixtures"
-  cp -R "$payload/tests/hardware-fixture-output/." "$output/hardware-fixtures/"
+  if [[ -d "$payload/tests/hardware-fixture-output" ]]; then
+    mkdir -p "$output/hardware-fixtures"
+    cp -R "$payload/tests/hardware-fixture-output/." "$output/hardware-fixtures/"
+  fi
   # Coverage with the same .runsettings as every ordinary run; the TRX attachment copy under In/ is the same report.
   mapfile -t reports < <(find "$output" -path "$output/hardware-coverage" -prune -o -path '*/In/*' -prune -o -name coverage.cobertura.xml -type f -print)
-  [[ ${#reports[@]} -eq 1 ]] || { echo "Expected exactly one hardware coverage report, found ${#reports[@]}." >&2; exit 1; }
+  [[ ${#reports[@]} -eq 1 ]] || { echo "linux-x64 filter '$hardware_filter' expected one hardware coverage report, found ${#reports[@]}." >&2; exit 1; }
   mkdir -p "$output/hardware-coverage" && mv "${reports[0]}" "$output/hardware-coverage/coverage.cobertura.xml"
-  fixture_validation --fixture-results "$output"
+  fixture_validation --fixture-results "$output" "${DENICE_GPU_FILTERED:-}"
+  if [[ -n "${DENICE_GPU_FILTERED:-}" ]]; then
+    printf 'Selected Linux hardware fixtures passed (%s).\n' "$DENICE_GPU_TEST_FILTER"
+    exit 0
+  fi
   echo 'Isolated linux-x64 graphics, destination, encoder finalization, CEF import, desktop recording and page speech recovery fixtures passed. Decoded video colors and timestamps remain pending.'
   exit 0
 fi
