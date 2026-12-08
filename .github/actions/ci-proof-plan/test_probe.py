@@ -180,7 +180,9 @@ class ProofLookup(unittest.TestCase):
                     patch.object(lookup, "ci_run", return_value=True), \
                     patch.object(lookup, "artifacts_of", return_value={"report"} if present is None else present), \
                     patch("proofs.subprocess.run", side_effect=download):
-                hit, _ = lookup.find("requirements", KEY, probe_commit=SHA, required_artifacts=["report"])
+                hit, note = lookup.find("requirements", KEY, probe_commit=SHA, required_artifacts=["report"])
+                if hit:
+                    self.assertEqual(note, "matching passing proof")
                 self.assertIn(f"name=probe-proof-{KEY}", api.call_args.args[0])
                 return hit
 

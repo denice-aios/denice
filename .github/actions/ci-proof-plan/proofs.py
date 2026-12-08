@@ -185,5 +185,5 @@ class Lookup:
                 print(f"{uid}: run {run_id}: its artifacts {missing} are gone")
                 continue
             return {"run_id": str(run_id), "result": m["result"], "outputs": m.get("outputs", {}),
-                    "artifacts": artifacts, "dir": dest}, note
+                    "artifacts": artifacts, "dir": dest}, "matching passing proof"
         return None, note
