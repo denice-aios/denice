@@ -533,7 +533,7 @@ jobs:
           (fromJSON(needs.plan.outputs.tasks)[format('macos/{0}', matrix.rid)].diagnostics.run &&
           (steps.layouts.outcome == 'success' || steps.probe-build.outcome == 'success'))) }}
         env:
-          DIAGNOSTICS_SCRIPTS: ${{ toJSON(fromJSON(needs.plan.outputs.tasks)[format('macos/{0}', matrix.rid)].diagnostics.scope.scripts) }}
+          DIAGNOSTICS_SCRIPTS: ${{ fromJSON(needs.plan.outputs.tasks)[format('macos/{0}', matrix.rid)].diagnostics.script_paths }}
         run: bash eng/run-diagnostics.sh layouts/osx-arm64 osx-arm64 diagnostics-out
       - name: Upload the diagnostics recording and result
         if: always() && matrix.rid == 'osx-arm64' && (env.CI_PROBE != 'true' || steps.diagnostics.outcome != 'skipped')
@@ -1933,9 +1933,8 @@ jobs:
       windows_check: application
       linux_check: ${{ (needs.plan.outputs.mode != 'probe' || fromJSON(needs.plan.outputs.tasks)['gpu-linux']['gpu-linux'].run) && 'hardware-fixtures' || 'diagnostics' }}
       probe: ${{ needs.plan.outputs.mode == 'probe' }}
-      probe_keys: ${{ needs.plan.outputs.keys }}
       probe_timeout: ${{ fromJSON(needs.plan.outputs.tasks)['gpu-linux'].diagnostics.timeout || 20 }}
-      probe_diagnostics: ${{ fromJSON(needs.plan.outputs.tasks)['gpu-linux'].diagnostics.run && toJSON(fromJSON(needs.plan.outputs.tasks)['gpu-linux'].diagnostics.scope.scripts) || '' }}
+      probe_diagnostics: ${{ fromJSON(needs.plan.outputs.tasks)['gpu-linux'].diagnostics.run && fromJSON(needs.plan.outputs.tasks)['gpu-linux'].diagnostics.script_paths || '' }}
       hardware_filter: ${{ fromJSON(needs.plan.outputs.tasks)['gpu-linux']['gpu-linux'].scope.filtered && fromJSON(needs.plan.outputs.tasks)['gpu-linux']['gpu-linux'].scope.filter || '' }}
       build_run_id: ${{ format('{0}', github.run_id) }}
       stage: ${{ needs.plan.outputs.mode != 'probe' && ((github.base_ref == 'main' || github.ref == 'refs/heads/main' || github.event.merge_group.base_ref == 'refs/heads/main') && 'main' || 'fast') || '' }}
@@ -1959,9 +1958,8 @@ jobs:
       target: hosted-windows
       windows_check: ${{ (needs.plan.outputs.mode != 'probe' || fromJSON(needs.plan.outputs.tasks)['gpu-windows']['gpu-windows'].run) && 'hardware-fixtures' || 'diagnostics' }}
       probe: ${{ needs.plan.outputs.mode == 'probe' }}
-      probe_keys: ${{ needs.plan.outputs.keys }}
       probe_timeout: ${{ fromJSON(needs.plan.outputs.tasks)['gpu-windows'].diagnostics.timeout || 20 }}
-      probe_diagnostics: ${{ fromJSON(needs.plan.outputs.tasks)['gpu-windows'].diagnostics.run && toJSON(fromJSON(needs.plan.outputs.tasks)['gpu-windows'].diagnostics.scope.scripts) || '' }}
+      probe_diagnostics: ${{ fromJSON(needs.plan.outputs.tasks)['gpu-windows'].diagnostics.run && fromJSON(needs.plan.outputs.tasks)['gpu-windows'].diagnostics.script_paths || '' }}
       hardware_filter: ${{ fromJSON(needs.plan.outputs.tasks)['gpu-windows']['gpu-windows'].scope.filtered && fromJSON(needs.plan.outputs.tasks)['gpu-windows']['gpu-windows'].scope.filter || '' }}
       linux_check: application
       build_run_id: ${{ needs.plan.outputs.mode == 'legacy' && '0' || format('{0}', github.run_id) }}
@@ -1972,9 +1970,11 @@ jobs:
     needs: [plan, gpu-linux, gpu-windows, restore]
     if: ${{ !cancelled() && (
       (needs.plan.outputs.mode == 'normal' && (needs.gpu-linux.result == 'success' || needs.gpu-windows.result == 'success')) ||
+      (needs.plan.outputs.mode == 'probe' &&
+      (needs.gpu-linux.outputs.diagnostics_passed == 'true' || needs.gpu-windows.outputs.diagnostics_passed == 'true')) ||
       (needs.plan.outputs.mode == 'probe' && needs.plan.outputs.gpu_proof_save != '' &&
       (needs.gpu-linux.outputs.gpu_passed == 'true' || needs.gpu-windows.outputs.gpu_passed == 'true' ||
-      (needs.plan.outputs.gpu_proof_save == 'fresh' && contains(fromJSON('["success","skipped"]'), needs.restore.result) &&
+      (needs.plan.outputs.gpu_proof_save == 'fresh' && needs.restore.result == 'success' &&
       (fromJSON(needs.plan.outputs.units)['gpu-linux'].hit || fromJSON(needs.plan.outputs.units)['gpu-windows'].hit))))) }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -1986,7 +1986,7 @@ jobs:
           persist-credentials: false
           sparse-checkout: .github/actions/ci-proof-save
       - if: ${{ (needs.plan.outputs.mode == 'normal' && needs.gpu-linux.result == 'success') ||
-          needs.gpu-linux.outputs.gpu_passed == 'true' || (needs.plan.outputs.gpu_proof_save == 'fresh' &&
+          (needs.plan.outputs.gpu_proof_save != '' && needs.gpu-linux.outputs.gpu_passed == 'true') || (needs.plan.outputs.gpu_proof_save == 'fresh' &&
           fromJSON(needs.plan.outputs.units)['gpu-linux'].hit && needs.restore.result == 'success') }}
         uses: ./.github/actions/ci-proof-save
         with:
@@ -1994,7 +1994,7 @@ jobs:
           keys: ${{ needs.plan.outputs.keys }}
           artifacts: ${{ join(fromJSON(needs.plan.outputs.units)['gpu-linux'].artifacts, ' ') }}
       - if: ${{ (needs.plan.outputs.mode == 'normal' && needs.gpu-windows.result == 'success') ||
-          needs.gpu-windows.outputs.gpu_passed == 'true' || (needs.plan.outputs.gpu_proof_save == 'fresh' &&
+          (needs.plan.outputs.gpu_proof_save != '' && needs.gpu-windows.outputs.gpu_passed == 'true') || (needs.plan.outputs.gpu_proof_save == 'fresh' &&
           fromJSON(needs.plan.outputs.units)['gpu-windows'].hit && needs.restore.result == 'success') }}
         uses: ./.github/actions/ci-proof-save
         with:
@@ -2003,6 +2003,21 @@ jobs:
           artifacts: ${{ join(fromJSON(needs.plan.outputs.units)['gpu-windows'].artifacts, ' ') }}
           outputs: >-
             {"gpu_tests_win_x64":"${{ needs.gpu-windows.outputs.gpu_tests_win_x64 || fromJSON(needs.plan.outputs.units)['gpu-windows'].hit.outputs.gpu_tests_win_x64 }}"}
+
+      - name: Retain the Linux GPU diagnostics proof
+        if: needs.plan.outputs.mode == 'probe' && needs.gpu-linux.outputs.diagnostics_passed == 'true'
+        uses: ./.github/actions/ci-proof-save
+        with:
+          unit: diagnostics/gpu-linux
+          keys: ${{ needs.plan.outputs.keys }}
+          artifacts: diagnostics-linux
+      - name: Retain the Windows GPU diagnostics proof
+        if: needs.plan.outputs.mode == 'probe' && needs.gpu-windows.outputs.diagnostics_passed == 'true'
+        uses: ./.github/actions/ci-proof-save
+        with:
+          unit: diagnostics/gpu-windows
+          keys: ${{ needs.plan.outputs.keys }}
+          artifacts: diagnostics-windows
 
   # The Windows GPU runner is one of several Azure T4 VMs, one per region, kept deallocated (eng/windows-gpu-vm.sh).
   # windows-start starts the first one with Azure capacity before gpu-windows and windows-stop deallocates every one after

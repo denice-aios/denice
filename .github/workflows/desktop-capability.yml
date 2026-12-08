@@ -38,15 +38,14 @@ on:
       hardware_filter:
         type: string
         default: ''
-      probe_keys:
-        type: string
-        default: '{}'
     outputs:
       # The number of win-x64 GpuHardware fixtures that passed on the Windows GPU runner (empty when they did not run).
       gpu_tests_win_x64:
         value: ${{ jobs.windows.outputs.gpu_tests_win_x64 }}
       gpu_passed:
         value: ${{ jobs.windows.outputs.gpu_passed || jobs.linux.outputs.gpu_passed }}
+      diagnostics_passed:
+        value: ${{ jobs.windows.outputs.diagnostics_passed == 'true' || jobs.linux.outputs.diagnostics_passed == 'true' }}
   workflow_dispatch:
     inputs:
       target:
@@ -305,6 +304,7 @@ jobs:
     runs-on: ${{ inputs.target == 'windows-sandbox' && fromJSON('["self-hosted","Windows","X64","denice-sandbox"]') || vars.DENICE_WINDOWS_GPU_RUNNER }}
     timeout-minutes: ${{ inputs.probe && inputs.probe_timeout || 20 }}
     outputs:
+      diagnostics_passed: ${{ steps.diagnostics.outcome == 'success' }}
       gpu_passed: ${{ steps.gpucount.outcome == 'success' }}
       gpu_tests_win_x64: ${{ steps.gpucount.outputs.win_x64 }}
     defaults:
@@ -520,14 +520,6 @@ jobs:
           if-no-files-found: ${{ inputs.probe && 'error' || 'warn' }}
           overwrite: ${{ env.CI_PROBE == 'true' }}
           retention-days: 90
-      - name: Retain the selected diagnostics results
-        if: always() && inputs.probe && steps.diagnostics.outcome == 'success'
-        uses: ./.github/actions/ci-proof-save
-        with:
-          unit: diagnostics/gpu-windows
-          keys: ${{ inputs.probe_keys }}
-          artifacts: diagnostics-windows
-
       - name: Execute application directly on hosted GPU runner
         if: inputs.build_run_id != '0' && inputs.windows_check == 'application' && inputs.target != 'windows-sandbox'
         run: ./eng/windows/run-desktop-smoke.ps1 -PayloadDirectory payload -OutputDirectory evidence
@@ -630,6 +622,7 @@ jobs:
     runs-on: ${{ vars.DENICE_LINUX_GPU_RUNNER }}
     timeout-minutes: ${{ inputs.probe && inputs.probe_timeout || 20 }}
     outputs:
+      diagnostics_passed: ${{ steps.diagnostics.outcome == 'success' }}
       gpu_passed: ${{ steps.fixtures.outcome == 'success' && (inputs.hardware_filter != '' || steps.renderer.outcome == 'success') }}
     env:
       # Test host only, installed with the CEF libraries: the PulseAudio null sink (eng/start-linux-pulse-null-sink.sh),
@@ -924,14 +917,6 @@ jobs:
           if-no-files-found: ${{ inputs.probe && 'error' || 'warn' }}
           overwrite: ${{ env.CI_PROBE == 'true' }}
           retention-days: 90
-      - name: Retain the selected diagnostics results
-        if: always() && inputs.probe && steps.diagnostics.outcome == 'success'
-        uses: ./.github/actions/ci-proof-save
-        with:
-          unit: diagnostics/gpu-linux
-          keys: ${{ inputs.probe_keys }}
-          artifacts: diagnostics-linux
-
       - name: Stop ephemeral Xorg
         if: always() && steps.xorg.outcome != 'skipped'
         run: bash eng/start-linux-gpu-xorg.sh stop evidence

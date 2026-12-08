@@ -63,9 +63,8 @@ case "$RID" in
 esac
 [ -x "$LOADER" ] || { echo "run-diagnostics: no loader at $LOADER" >&2; exit 2; }
 
-if [ $# -eq 3 ] && [ "${DIAGNOSTICS_SCRIPTS:-null}" != null ]; then
-  # The planner supplies validated paths keyed by their Git blob ids. Sort them for stable artifact paths.
-  paths="$(jq -er 'keys | if length > 0 then .[] else error("no diagnostics scripts") end' <<< "$DIAGNOSTICS_SCRIPTS")"
+if [ $# -eq 3 ] && [ -n "${DIAGNOSTICS_SCRIPTS:-}" ]; then
+  # The plan supplies sorted repository paths, one per line.
   status=0
   index=0
   while IFS= read -r path; do
@@ -75,8 +74,8 @@ if [ $# -eq 3 ] && [ "${DIAGNOSTICS_SCRIPTS:-null}" != null ]; then
     if ! bash "$REPO_ROOT/eng/run-diagnostics.sh" "$LAYOUT" "$RID" "$OUT/$directory" "$path"; then
       status=1
     fi
-  done <<< "$paths"
-  printf '%s\n' "$DIAGNOSTICS_SCRIPTS" > "$OUT/scripts.json"
+  done <<< "$DIAGNOSTICS_SCRIPTS"
+  printf '%s\n' "$DIAGNOSTICS_SCRIPTS" > "$OUT/scripts.txt"
   exit "$status"
 fi
 NAME="${4:-diagnostics/$(tr -d '[:space:]' < "$REPO_ROOT/diagnostics/this-build")}"
