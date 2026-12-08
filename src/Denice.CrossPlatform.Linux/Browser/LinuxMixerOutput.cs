@@ -25,6 +25,9 @@ internal sealed class LinuxMixerOutput : IMixerOutput, IPulseStreamWriter
     private volatile bool _started;
     private nint _stream;
     private long _cycles;
+    private long _pulseFrames;
+    private long _pulseCaptureOrigin;
+    private long _pulseCaptureThrough;
 
     /// <summary>Initializes a new instance of the <see cref="LinuxMixerOutput"/> class, with nothing open yet; made only
     /// in <see cref="Registration.Register"/>.</summary>
@@ -54,6 +57,7 @@ internal sealed class LinuxMixerOutput : IMixerOutput, IPulseStreamWriter
             throw new InvalidOperationException("The browser audio output has already started.");
         }
 
+        _pulseFrames = 0;
         _started = true;
         _ = Interlocked.Exchange(ref _cycles, 0);
         _connection = PulseConnection.TryOpen("DENICE browser audio", clock);
@@ -168,9 +172,20 @@ internal sealed class LinuxMixerOutput : IMixerOutput, IPulseStreamWriter
 
         int chunk = Math.Min(interleaved.Length / 2, MixerCore.MaximumCycleFrames);
         long host = FrameClock.Nanoseconds(clock.GetTimestamp(), clock.TimestampFrequency);
+        if (_pulseFrames == 0)
+        {
+            _pulseCaptureOrigin = host;
+            _pulseCaptureThrough = host;
+        }
+
+        // PulseAudio requests consecutive frames and can request several chunks at once. The recording taps that
+        // sample sequence before submission to the sink. Keep the callback clock for scheduling the mix itself.
+        long capture = _pulseCaptureThrough;
+        _pulseFrames += chunk;
+        _pulseCaptureThrough = _pulseCaptureOrigin + FrameClock.Nanoseconds(_pulseFrames, MixerCore.SampleRate);
         Span<float> left = _left.AsSpan(0, chunk);
         Span<float> right = _right.AsSpan(0, chunk);
-        render.RenderCycle(left, right, host);
+        render.RenderCycle(left, right, host, capture, _pulseCaptureThrough);
         ObservePulseRender?.Invoke(left, right, host);
         for (int frame = 0; frame < chunk; frame++)
         {
