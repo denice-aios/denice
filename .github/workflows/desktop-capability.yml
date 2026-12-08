@@ -695,6 +695,22 @@ jobs:
       - name: Execute application on hosted Linux GPU runner
         if: inputs.build_run_id != '0' && inputs.linux_check == 'application'
         run: bash eng/run-linux-desktop-smoke.sh payload evidence
+      - name: Download offline Linux hardware fixtures
+        if: needs.linux-fixtures.result == 'success' && inputs.linux_check == 'hardware-fixtures'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: linux-hardware-fixtures
+          path: downloaded-fixtures
+      - name: Verify and extract exact fixture payload
+        if: needs.linux-fixtures.result == 'success' && inputs.linux_check == 'hardware-fixtures'
+        env:
+          EXPECTED_FIXTURE_COMMIT: ${{ needs.prepare.outputs.build_sha }}
+        run: |
+          set -euo pipefail
+          (cd downloaded-fixtures && sha256sum -c linux-hardware-fixtures.tar.gz.sha256)
+          cp downloaded-fixtures/linux-hardware-fixtures.tar.gz.sha256 evidence/
+          bash eng/run-linux-desktop-smoke.sh --fixture-extract downloaded-fixtures/linux-hardware-fixtures.tar.gz payload
+          bash eng/run-linux-desktop-smoke.sh --fixture-verify payload "$EXPECTED_FIXTURE_COMMIT"
       # The job's packages come from the Actions cache (eng/install-linux-cef-libraries.sh, DENICE_APT_DEB_CACHE): Azure
       # mirror stalls failed PR #139's GPU runs twice. The key is the Ubuntu release, the package list and the image's
       # installed packages, so a list or image change downloads once more and saves a new entry.
@@ -781,22 +797,6 @@ jobs:
         id: pulse
         if: inputs.linux_check == 'hardware-fixtures' || (inputs.probe && inputs.probe_diagnostics != '')
         run: bash eng/start-linux-pulse-null-sink.sh evidence
-      - name: Download offline Linux hardware fixtures
-        if: needs.linux-fixtures.result == 'success' && inputs.linux_check == 'hardware-fixtures'
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: linux-hardware-fixtures
-          path: downloaded-fixtures
-      - name: Verify and extract exact fixture payload
-        if: needs.linux-fixtures.result == 'success' && inputs.linux_check == 'hardware-fixtures'
-        env:
-          EXPECTED_FIXTURE_COMMIT: ${{ needs.prepare.outputs.build_sha }}
-        run: |
-          set -euo pipefail
-          (cd downloaded-fixtures && sha256sum -c linux-hardware-fixtures.tar.gz.sha256)
-          cp downloaded-fixtures/linux-hardware-fixtures.tar.gz.sha256 evidence/
-          bash eng/run-linux-desktop-smoke.sh --fixture-extract downloaded-fixtures/linux-hardware-fixtures.tar.gz payload
-          bash eng/run-linux-desktop-smoke.sh --fixture-verify payload "$EXPECTED_FIXTURE_COMMIT"
       - name: Prepare native crash backtraces for the fixtures
         # GPU runs 46193280658 and 46197049913: the CEF import child ends in SIGSEGV (exit 139) before CEF's first frame
         # callback reaches DENICE. A core dump of the child, read with gdb, names the faulting library and stack.
