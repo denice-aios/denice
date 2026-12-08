@@ -135,7 +135,7 @@ jobs:
           probe-request: ${{ inputs.probe_request }}
           probe-sha: ${{ inputs.probe_sha }}
           probe-public-key: ${{ inputs.probe_request != '' && secrets.DENICE_STRONGNAME_PUBLICKEY || '' }}
-          linux-gpu-runner: ${{ vars.DENICE_LINUX_GPU_RUNNER }}
+          linux-gpu-runner: ${{ inputs.probe_request != '' && vars.DENICE_LINUX_GPU_PROBE_RUNNER || vars.DENICE_LINUX_GPU_RUNNER }}
           windows-gpu-runner: ${{ vars.DENICE_WINDOWS_GPU_RUNNER }}
 
   # Republishes the artifacts of reused units that a job running here reads (the plan's restore list).

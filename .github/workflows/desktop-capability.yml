@@ -124,7 +124,7 @@ jobs:
           WINDOWS_CHECK: ${{ inputs.windows_check }}
           GPU_ENABLED: ${{ vars.DENICE_GPU_PROOF_ENABLED }}
           WINDOWS_RUNNER: ${{ vars.DENICE_WINDOWS_GPU_RUNNER }}
-          LINUX_RUNNER: ${{ vars.DENICE_LINUX_GPU_RUNNER }}
+          LINUX_RUNNER: ${{ inputs.probe && vars.DENICE_LINUX_GPU_PROBE_RUNNER || vars.DENICE_LINUX_GPU_RUNNER }}
           SANDBOX_ENABLED: ${{ vars.DENICE_SANDBOX_PROOF_ENABLED }}
         run: |
           set -euo pipefail
@@ -619,7 +619,7 @@ jobs:
   linux:
     needs: [prepare, windows, linux-fixtures]
     if: always() && needs.prepare.result == 'success' && (needs.linux-fixtures.result == 'success' || needs.linux-fixtures.result == 'skipped' || (inputs.probe && inputs.probe_diagnostics != '')) && (inputs.target == 'hosted-linux' || inputs.target == 'hosted-both')
-    runs-on: ${{ vars.DENICE_LINUX_GPU_RUNNER }}
+    runs-on: ${{ inputs.probe && vars.DENICE_LINUX_GPU_PROBE_RUNNER || vars.DENICE_LINUX_GPU_RUNNER }}
     timeout-minutes: ${{ inputs.probe && inputs.probe_timeout || 20 }}
     outputs:
       diagnostics_passed: ${{ steps.diagnostics.outcome == 'success' }}
