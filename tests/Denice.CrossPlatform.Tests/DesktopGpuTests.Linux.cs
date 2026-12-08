@@ -303,13 +303,20 @@ public sealed partial class DesktopGpuTests
 
     [Fact]
     [Trait("Category", "GpuHardware")]
+    [Trait("Diagnostic", AudioWarmupDiagnostic)]
     [Trait(TestStability.Trait, TestStability.Unstable)]
     [Trait(TestStability.CauseTrait, CefXFreeAllocatorMismatch)]
     [Trait(TestStability.SignatureTrait, CefXFreeAbort)]
     public async Task DesktopRecordingCarriesVideoAndBrowserAudioFromTheFirstSample()
     {
-        // The desktop's CEF runs on the main application thread, so the scenario runs in a bounded child of this executable.
         using TestLayer t = TestLookup.Begin(Unfaked.Production);
+        if (AudioWarmupSelected())
+        {
+            await RunAudioWarmupAsync();
+            return;
+        }
+
+        // The desktop's CEF runs on the main application thread, so the scenario runs in a bounded child of this executable.
         string directory = Path.Combine(ServiceLookup.Get<IEnvironment>().GetBaseDirectory(), "hardware-fixture-output");
         int exitCode = await FixtureChildProcess.RunAsync(_output, DesktopRecordingScenario, directory, [], (processId, artifacts) => CaptureThreadStatesAsync(processId, artifacts));
         Assert.Equal(0, exitCode);
@@ -366,6 +373,8 @@ public sealed partial class DesktopGpuTests
         {
             CefImportScenario => AssertCefImport,
             DesktopRecordingScenario => AssertDesktopRecording,
+            AudioWarmupColdScenario => (layer, output) => RecordAudioWarmup(layer, output, warm: false),
+            AudioWarmupPreparedScenario => (layer, output) => RecordAudioWarmup(layer, output, warm: true),
             SpeechRecoveryScenario => AssertSpeechRecovery,
             SoftwareBrowserAudioScenario => AssertSoftwareBrowserAudio,
             SecondBrowserScenario.Name => (layer, output) => AssertSecondBrowser(layer, output, software: false),

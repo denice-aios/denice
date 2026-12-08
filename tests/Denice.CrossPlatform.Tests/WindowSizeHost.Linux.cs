@@ -14,13 +14,16 @@ namespace Denice.CrossPlatform.Tests;
 /// encoder.
 /// </summary>
 /// <param name="encoder">The OS's real encoder.</param>
-internal sealed class WindowSizeHost(IVideoEncoder encoder) : IVideoEncoder
+/// <param name="observeAudio">An optional test tap for the recorder's audio input.</param>
+internal sealed class WindowSizeHost(IVideoEncoder encoder, Func<IAudioTrackInput, IAudioTrackInput>? observeAudio = null) : IVideoEncoder
 {
+    private IAudioTrackInput? _audio;
+
     /// <inheritdoc />
     public string Name => encoder.Name;
 
     /// <inheritdoc />
-    public IAudioTrackInput Audio => encoder.Audio;
+    public IAudioTrackInput Audio => observeAudio is null ? encoder.Audio : _audio ??= observeAudio(encoder.Audio);
 
     /// <inheritdoc />
     public bool IsReadyForVideo => encoder.IsReadyForVideo;
