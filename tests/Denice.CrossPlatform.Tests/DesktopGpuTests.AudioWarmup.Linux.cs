@@ -21,9 +21,10 @@ namespace Denice.CrossPlatform.Tests;
 public sealed partial class DesktopGpuTests
 {
     private const string AudioWarmupDiagnostic = "AudioWarmup";
-    private const string AudioOutputDiagnostic = "AudioOutput";
+    private const string AudioOutputTrait = "AudioOutput";
+    private const string AudioOutputDiagnostic = "Comparison";
     private const string AudioDiagnosticFilterPrefix = "FullyQualifiedName=Denice.CrossPlatform.Tests.DesktopGpuTests."
-        + nameof(DesktopRecordingCarriesVideoAndBrowserAudioFromTheFirstSample) + "&Diagnostic=";
+        + nameof(DesktopRecordingCarriesVideoAndBrowserAudioFromTheFirstSample) + "&";
 
     private const string AudioWarmupColdScenario = "audio-warmup-cold";
     private const string AudioWarmupPreparedScenario = "audio-warmup-prepared";
@@ -73,10 +74,10 @@ public sealed partial class DesktopGpuTests
 
     private static readonly TimeSpan WarmupDevToolsTimeout = TimeSpan.FromSeconds(6);
 
-    private static bool AudioDiagnosticSelected(string diagnostic)
+    private static bool AudioDiagnosticSelected(string trait, string value)
     {
         string? filter = ServiceLookup.Get<IEnvironment>().GetEnvironmentVariable("DENICE_GPU_TEST_FILTER");
-        string requested = AudioDiagnosticFilterPrefix + diagnostic;
+        string requested = AudioDiagnosticFilterPrefix + trait + "=" + value;
         return string.Equals(filter, requested, StringComparison.Ordinal)
             || string.Equals(filter, "(Category=GpuHardware)&((" + requested + "))", StringComparison.Ordinal);
     }

@@ -304,20 +304,20 @@ public sealed partial class DesktopGpuTests
     [Fact]
     [Trait("Category", "GpuHardware")]
     [Trait("Diagnostic", AudioWarmupDiagnostic)]
-    [Trait("Diagnostic", AudioOutputDiagnostic)]
+    [Trait(AudioOutputTrait, AudioOutputDiagnostic)]
     [Trait(TestStability.Trait, TestStability.Unstable)]
     [Trait(TestStability.CauseTrait, CefXFreeAllocatorMismatch)]
     [Trait(TestStability.SignatureTrait, CefXFreeAbort)]
     public async Task DesktopRecordingCarriesVideoAndBrowserAudioFromTheFirstSample()
     {
         using TestLayer t = TestLookup.Begin(Unfaked.Production);
-        if (AudioDiagnosticSelected(AudioWarmupDiagnostic))
+        if (AudioDiagnosticSelected("Diagnostic", AudioWarmupDiagnostic))
         {
             await RunAudioDiagnosticAsync(AudioWarmupPreparedScenario);
             return;
         }
 
-        if (AudioDiagnosticSelected(AudioOutputDiagnostic))
+        if (AudioDiagnosticSelected(AudioOutputTrait, AudioOutputDiagnostic))
         {
             await RunAudioDiagnosticAsync(AudioOutputProductionScenario);
             return;
