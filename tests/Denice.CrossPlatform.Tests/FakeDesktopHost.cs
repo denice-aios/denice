@@ -16,10 +16,10 @@ namespace Denice.CrossPlatform.Tests;
 
 /// <summary>
 /// An OS with no OS for the one desktop run: a test layer, begun by the test that makes it, holding a scripted browser, a
-/// fake window, a fake encoder, an inline frame runner, a logged mixer output and page speech, its own mixer, a run control and a
-/// fresh desktop run, so the run under test gets every OS part from the lookup as it does in production. Every call the run makes
-/// on them is written to one ordered event log, so the run's start and stop order is asserted on every OS. Any other
-/// service the run asks for fails by name. Disposing it ends the layer.
+/// fake window, a fake encoder, an inline frame runner, a logged mixer output and page speech, the OS's Reduce Motion
+/// setting, its own mixer, a run control and a fresh desktop run, so the run under test gets every OS part from the lookup
+/// as it does in production. Every call the run makes on them is written to one ordered event log, so the run's start and
+/// stop order is asserted on every OS. Any other service the run asks for fails by name. Disposing it ends the layer.
 /// </summary>
 internal sealed class FakeDesktopHost : IDisposable
 {
@@ -57,6 +57,8 @@ internal sealed class FakeDesktopHost : IDisposable
             .Use(Script.Browser())
             .Use<IPageSpeech>(new LoggedSpeech(Events))
             .Use<IMixerOutput>(_output)
+            .Use<IReduceMotionSetting>(Motion)
+            .Shared(_ => new MotionPreference())
             .Shared(_ => new MixerCore())
             .Shared(_ => new BrowserMixer())
             .Shared<IRunControl>(_ => new RunControl())
@@ -86,6 +88,9 @@ internal sealed class FakeDesktopHost : IDisposable
     internal StatusLog Status { get; } = new();
 
     internal DesktopBrowserScript Script { get; } = new();
+
+    /// <summary>Gets the OS's Reduce Motion setting the run reads: off unless a test turns it on.</summary>
+    internal FakeReduceMotionSetting Motion { get; } = new();
 
     internal FakeDesktopWindow Window { get; }
 

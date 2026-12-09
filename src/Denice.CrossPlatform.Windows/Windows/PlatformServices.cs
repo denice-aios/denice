@@ -53,6 +53,8 @@ internal static class PlatformServices
         // The browser's Windows host; page speech travels with the redirected audio.
         r.Shared<IChromiumHost>(_ => new WindowsChromiumHost());
         r.Shared<IProcessExits>(_ => new WindowsProcessExits());
+        r.Shared<WindowsReduceMotion>(_ => new WindowsReduceMotion());
+        r.Shared<IReduceMotionSetting>(l => l.Get<WindowsReduceMotion>());
         r.Shared<IPageSpeech>(l => l.Get<NoPageSpeech>());
 
         // The desktop: the window class's procedure, the window, and the encoder with its Media Foundation session.

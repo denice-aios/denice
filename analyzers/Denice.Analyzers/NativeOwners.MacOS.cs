@@ -65,7 +65,7 @@ internal static partial class NativeOwners
     private static ImmutableArray<NativeOwnerEntry> MacOsEntries() => MacOsNativeEntries().AddRange(MacOsHardwareEntries());
 
     // Denice.CrossPlatform.MacOS.Native: the non-GPU owners the per-OS and hardware assemblies reach the operating system
-    // through; and Denice.CrossPlatform.MacOS: the OS half of the shared POSIX file system's owner, the system information,
+    // through (AppKit's NSWorkspace family, the Reduce Motion setting and its change notification, is IAccessibilityDisplay's); and Denice.CrossPlatform.MacOS: the OS half of the shared POSIX file system's owner, the system information,
     // and the exit signal of a watched process (kqueue).
     private static ImmutableArray<NativeOwnerEntry> MacOsNativeEntries()
     {
@@ -93,6 +93,11 @@ internal static partial class NativeOwners
             NativeOwnerEntry.WholeLibrary(AudioToolbox, OwnerRow.Of(NativeNamespace, "IAudioToolbox", inMacOsNative)),
             NativeOwnerEntry.WholeLibrary(AVFAudio, OwnerRow.Of(NativeNamespace, "ISpeechSynthesizerHook", inMacOsNative)),
             NativeOwnerEntry.Family(AppKit, OwnerRow.Of(NativeNamespace, "IAppKitApplication", inMacOsNative), "NSApplication"),
+            NativeOwnerEntry.Family(
+                AppKit,
+                OwnerRow.Of(NativeNamespace, "IAccessibilityDisplay", inMacOsNative),
+                "NSWorkspace",
+                "NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification"),
             NativeOwnerEntry.WholeLibrary(Security, posixVariant),
             NativeOwnerEntry.Family(PosixLibC, posixVariant, "pathconf"),
             NativeOwnerEntry.Family(PosixLibC, PlatformSystemIn(CrossPlatformBoundary.MacOsName), "sysctlbyname"),

@@ -48,6 +48,9 @@ internal static class PlatformServices
         r.Shared<IProcessExits>(_ => new MacProcessExits());
         r.Shared<IPageSpeech>(l => l.Get<NoPageSpeech>());
 
+        // The OS's Reduce Motion setting and its change notification, which the orb follows.
+        r.Shared<IReduceMotionSetting>(_ => new MacReduceMotion());
+
         // The browser audio: Chromium's HAL output units and page speech redirected into the mixer, which plays on the
         // default output device on the Core Audio cycle every redirected stream reads. A normal run's audio diagnostics
         // probe observes nothing.

@@ -9,6 +9,14 @@ namespace Denice.CrossPlatform.Windows.Native;
 /// </summary>
 internal interface IWin32Window
 {
+    /// <summary>
+    /// Reads whether the OS's "Animation effects" setting is on (<c>SystemParametersInfoW</c> with
+    /// <c>SPI_GETCLIENTAREAANIMATION</c>): off is Windows' Reduce Motion.
+    /// </summary>
+    /// <returns><see langword="true"/> when animation effects are on.</returns>
+    /// <exception cref="InvalidOperationException">Windows refused the read; the message says why.</exception>
+    bool ReadClientAreaAnimation();
+
     /// <summary>Reads the current process's DPI awareness (<c>GetProcessDpiAwareness</c>).</summary>
     /// <returns>The awareness value (0 unaware, 1 system, 2 per monitor), or -1 when it cannot be read.</returns>
     int ReadProcessDpiAwareness();

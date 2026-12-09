@@ -55,6 +55,8 @@ public class MacNativeOwnerRowsTests
     [InlineData(NativeOwners.AudioToolbox, "AudioConverterFillComplexBuffer", Native, "IAudioToolbox")]
     [InlineData(NativeOwners.AVFAudio, "", Native, "ISpeechSynthesizerHook")]
     [InlineData(NativeOwners.AppKit, "NSApplication", Native, "IAppKitApplication")]
+    [InlineData(NativeOwners.AppKit, "NSWorkspace", Native, "IAccessibilityDisplay")]
+    [InlineData(NativeOwners.AppKit, "NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification", Native, "IAccessibilityDisplay")]
     [InlineData(NativeOwners.Metal, "MTLCreateSystemDefaultDevice", Desktop, "IMetalWindow")]
     [InlineData(NativeOwners.QuartzCore, "", Desktop, "IMetalWindow")]
     [InlineData(NativeOwners.IOSurface, "", Desktop, "IMetalWindow")]
