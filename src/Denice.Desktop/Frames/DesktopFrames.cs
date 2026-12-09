@@ -546,12 +546,14 @@ internal sealed class DesktopFrames
 
         // The scene covers the whole composition, which the window shows fitted into its drawable.
         SKSizeI size = _points;
-        OrbPose pose = _show.Advance(seconds, ServiceLookup.Get<IStatus>().AnyDown);
+        bool anyDown = ServiceLookup.Get<IStatus>().AnyDown;
+        OrbPose pose = _show.Advance(seconds, anyDown);
         NoteOrbChange();
 
-        // While Degraded goes in, the orb keeps the slot it had, so a new layout's slide (as the page lays out again after a
-        // graphics restart) never hides the going-in jerk; it moves on once that step has played.
-        SKRect? slot = pose.Degraded.GoingIn && _shownSlot is { } held ? held : _orbSlot ?? _layout.NoneOrbSlot(size);
+        // From the moment a part goes Down until the orb is back to normal, the orb keeps the slot it was shown in: the page
+        // reloads after a graphics restart and reports passing slots as it lays out again (the orb in the middle of a page
+        // with no panel yet), which would carry the orb out of its place just as Degraded goes in.
+        SKRect? slot = (anyDown || _show.Degraded) && _shownSlot is { } held ? held : _orbSlot ?? _layout.NoneOrbSlot(size);
         _shownSlot = slot;
         return new SceneLayout(
             scene,

@@ -28,15 +28,6 @@ internal static class OrbMotionBake
     /// </summary>
     internal const int ShellIdleKeys = 15;
 
-    /// <summary>The coin's two full turns: the first keyframe they start at and the keyframe they end at (Tim: "I want 2 full rotations in the scene and space on both sides with no rotation.").</summary>
-    internal const int TurnFromKey = 6;
-
-    /// <summary>The keyframe the coin's turns end at: 50 frames after they start, 2.4 turns a second.</summary>
-    internal const int TurnToKey = 11;
-
-    /// <summary>The coin's full turns.</summary>
-    internal const int LogoTurns = 2;
-
     /// <summary>The core rig's primary control points.</summary>
     internal const int CorePrimaries = 192;
 
@@ -85,16 +76,8 @@ internal static class OrbMotionBake
         Chain shellChain = Chain.Build(ShellIdleKeys);
         OrbGraph shellGraph = OrbGraph.Create(shellChain.Frames.Length, shellChain.Edges);
         OrbRig shell = BakeRig(shellGraph, shellChain, Shells(ShellShells), ShellSeed, ShellRoutes, ShellEnvelope);
-        return OrbMotion.Create(core, Turns(chain), shell, Opening(), OrbFogBake.Bake());
+        return OrbMotion.Create(core, shell, Opening(), OrbFogBake.Bake());
     }
-
-    /// <summary>
-    /// The coin's turns at each of the core layer's keyframes: none until <see cref="TurnFromKey"/>, then evenly to
-    /// <see cref="LogoTurns"/> full turns at <see cref="TurnToKey"/>, and those turns from there on, so it is still before
-    /// and after and every step between keyframes turns at the same pace.
-    /// </summary>
-    private static float[] Turns(Chain chain) =>
-        [.. chain.Frames.Select((frame, key) => chain.InRing[key] ? LogoTurns : (float)(LogoTurns * Math.Clamp((frame - (TurnFromKey * OrbGraph.KeyFrames)) / (double)((TurnToKey - TurnFromKey) * OrbGraph.KeyFrames), 0, 1)))];
 
     /// <summary>The core's reach at a frame of the walk: still at the start, quieter while the mark is formed so it reads.</summary>
     private static double CoreEnvelope(int frame, bool ring)

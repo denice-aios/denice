@@ -42,6 +42,9 @@ internal sealed class OrbLines
     private readonly int _places;
     private readonly int _capacity;
     private readonly int _indexRoom;
+    private readonly SKPoint[] _piece;
+    private readonly float[] _pieceWidths;
+    private readonly SKColor[] _pieceColors;
     private int _count;
     private int _batch;
 
@@ -49,6 +52,9 @@ internal sealed class OrbLines
     {
         _capacity = capacity;
         _places = places;
+        _piece = new SKPoint[places + 1];
+        _pieceWidths = new float[places + 1];
+        _pieceColors = new SKColor[places + 1];
 
         // A batch's segments: each of its places but each strip's first; the strips with the most places have the most.
         int placesInBatch = BatchVertices / Across;
@@ -90,6 +96,64 @@ internal sealed class OrbLines
     /// <param name="width">The line's width, in scene coordinates.</param>
     /// <param name="color">The line's colour and light along its middle.</param>
     internal void Add(SKPoint from, SKPoint to, float width, SKColor color) => Add([from, to], [width, width], [color, color]);
+
+    /// <summary>Adds one line broken by a Degraded jerk's slices, as <see cref="Add(ReadOnlySpan{SKPoint}, ReadOnlySpan{float}, ReadOnlySpan{SKColor}, in OrbSlices)"/>.</summary>
+    /// <param name="from">The line's start, in scene coordinates, before any shove.</param>
+    /// <param name="to">The line's end, before any shove.</param>
+    /// <param name="width">The line's width, in scene coordinates.</param>
+    /// <param name="color">The line's colour and light along its middle.</param>
+    /// <param name="slices">The jerk's slices.</param>
+    internal void Add(SKPoint from, SKPoint to, float width, SKColor color, in OrbSlices slices) => Add([from, to], [width, width], [color, color], slices);
+
+    /// <summary>
+    /// Adds one strip through its places broken by a Degraded jerk's slices: while a shove is not zero, the strip is cut
+    /// where it crosses from one slice to another whose shove differs, and each piece is moved by its own slice's shove, so a
+    /// line breaks as the orb's slices are shoved apart; once the shove is back to zero the pieces line up and it is whole.
+    /// With no jerk, or none shoving, the strip is added whole.
+    /// </summary>
+    /// <param name="places">The strip's places, in scene coordinates, before any shove.</param>
+    /// <param name="halfWidths">The strip's half-width at each place.</param>
+    /// <param name="colors">The strip's colour and light at each place.</param>
+    /// <param name="slices">The jerk's slices.</param>
+    internal void Add(ReadOnlySpan<SKPoint> places, ReadOnlySpan<float> halfWidths, ReadOnlySpan<SKColor> colors, in OrbSlices slices)
+    {
+        if (!slices.Cutting || places.Length < 2)
+        {
+            Add(places, halfWidths, colors);
+            return;
+        }
+
+        double across = slices.Across(places[0]);
+        int slice = (int)Math.Floor(across);
+        int piece = Put(0, slices.Shoved(places[0], slice), halfWidths[0], colors[0]);
+        for (int at = 1; at < places.Length; at++)
+        {
+            double next = slices.Across(places[at]);
+            int to = (int)Math.Floor(next);
+            while (slice != to)
+            {
+                int step = to > slice ? 1 : -1;
+                if (slices.Shove(slice) != slices.Shove(slice + step))
+                {
+                    // The edge between the two slices: the piece ends on it, and the next piece starts on it.
+                    float t = (float)(((step > 0 ? slice + 1 : slice) - across) / (next - across));
+                    SKPoint edge = places[at - 1] + new SKPoint((places[at].X - places[at - 1].X) * t, (places[at].Y - places[at - 1].Y) * t);
+                    float width = halfWidths[at - 1] + ((halfWidths[at] - halfWidths[at - 1]) * t);
+                    SKColor color = Mix(colors[at - 1], colors[at], t);
+                    piece = Put(piece, slices.Shoved(edge, slice), width, color);
+                    AddPiece(piece);
+                    piece = Put(0, slices.Shoved(edge, slice + step), width, color);
+                }
+
+                slice += step;
+            }
+
+            across = next;
+            piece = Put(piece, slices.Shoved(places[at], slice), halfWidths[at], colors[at]);
+        }
+
+        AddPiece(piece);
+    }
 
     /// <summary>
     /// Adds one strip through its places, unless the frame's room is full. Each place is widened across the strip's way
@@ -181,6 +245,12 @@ internal sealed class OrbLines
     }
 
     /// <summary>A segment's quad, edge to edge, from its first place's first vertex.</summary>
+    private static SKColor Mix(SKColor from, SKColor to, float t) => new(
+        (byte)(from.Red + ((to.Red - from.Red) * t)),
+        (byte)(from.Green + ((to.Green - from.Green) * t)),
+        (byte)(from.Blue + ((to.Blue - from.Blue) * t)),
+        (byte)(from.Alpha + ((to.Alpha - from.Alpha) * t)));
+
     private static void Quads(Span<ushort> into, int v)
     {
         into[5] = (ushort)(v + 2);
@@ -205,6 +275,25 @@ internal sealed class OrbLines
         }
 
         return _batches[_batch];
+    }
+
+    /// <summary>Puts a place into the piece being gathered.</summary>
+    /// <returns>The piece's places now.</returns>
+    private int Put(int piece, SKPoint place, float halfWidth, SKColor color)
+    {
+        _piece[piece] = place;
+        _pieceWidths[piece] = halfWidth;
+        _pieceColors[piece] = color;
+        return piece + 1;
+    }
+
+    /// <summary>Adds the gathered piece as a strip, when it has a length.</summary>
+    private void AddPiece(int piece)
+    {
+        if (piece >= 2)
+        {
+            Add(_piece.AsSpan(0, piece), _pieceWidths.AsSpan(0, piece), _pieceColors.AsSpan(0, piece));
+        }
     }
 
     /// <summary>One draw call's strips: their vertices, colours and triangles, and how much of each this frame fills.</summary>

@@ -91,33 +91,43 @@ public sealed class OrbDegradedTests
     }
 
     [Theory]
-    [InlineData(1, 1)]
-    [InlineData(2, 3)]
-    public void EachStep_ShovesSharplyOnceWithReduceMotionOnAndThreeTimesInTheFasterMode_AndIsStillAtBothSharedKeyframes(double pace, int shoves)
+    [InlineData(1, 2)]
+    [InlineData(2, 4)]
+    public void ShovesTwiceASecondWithReduceMotionOnAndFourTimesInTheFasterMode_EachHoldingThenSnappingBack(double pace, int perSecond)
     {
-        // Tim: "My point was we should design for the reduced limit, and allow a faster mode for people who are not
-        // affected by it."; with Reduce Motion on, 3 a second ("WE LIMITED all motion to 3 per seciond BY DESIGN"); off, as
-        // ring.html ("That's it it's all in all").
-        foreach (long path in new long[] { 3, 4, 11 })
-        {
-            double[] sizes = [.. Enumerable.Range(0, OrbDegraded.PathFrames + 1).Select(frame => Size(OrbJerk.Of(new OrbDegradedLook(1, path, (double)frame / OrbDegraded.PathFrames), pace)!.Value))];
-            int jumps = Enumerable.Range(1, OrbDegraded.PathFrames).Count(frame => sizes[frame] > 0.5 && sizes[frame] > 3 * sizes[frame - 1]);
+        // Tim: "Okay it should be 2 per second for reduced motion and 4 for faster."
+        const int seconds = 4;
+        double[] sizes = [.. Play(pace, downFrames: OrbOpening.FramesPerSecond * seconds, frames: OrbOpening.FramesPerSecond * (seconds + 1)).Select(look => look.Jerking ? Size(OrbJerk.Of(look, pace)!.Value) : 0)];
+        int[] starts = [.. Enumerable.Range(1, sizes.Length - 1).Where(frame => sizes[frame] > 0 && sizes[frame - 1] <= 0)];
 
-            OrbJerk.Of(new OrbDegradedLook(1, path, 0.5), pace)!.Value.Shoves.Should().Be(shoves);
-            jumps.Should().Be(shoves, "each shove starts at its full size in one frame, a sharp jump, not a slide out of nothing");
-            sizes[0].Should().Be(0, "still at the shared keyframe it starts on");
-            sizes[^1].Should().BeLessThan(1e-6, "still again by the shared keyframe it ends on");
-            sizes.Max().Should().BeLessThanOrEqualTo((0.35 * 3) + 1e-6, "the approved Light (0.35)");
+        for (int second = 0; second < seconds; second++)
+        {
+            starts.Count(frame => frame / OrbOpening.FramesPerSecond == second).Should().Be(perSecond, $"second {second} while Degraded is held");
         }
 
-        (OrbJerk.Of(new OrbDegradedLook(1, 3, 0.5), 1)!.Value.Shoves / OrbDegraded.PathSeconds).Should().BeLessThanOrEqualTo(3 + 1e-9, "Tim: \"WE LIMITED all motion to 3 per seciond BY DESIGN\"");
+        foreach (int start in starts)
+        {
+            int end = start;
+            while (sizes[end] > 0)
+            {
+                sizes[end].Should().BeApproximately(sizes[start], 0.2, "a shove holds at its full size");
+                end++;
+            }
+
+            (end - start).Should().BeGreaterThan(1, "it holds for more than a frame");
+            sizes[end].Should().Be(0, "then snaps straight back, with no slide");
+        }
+
+        Enumerable.Range(0, sizes.Length).Where(frame => frame % OrbDegraded.PathFrames == 0).Should()
+            .AllSatisfy(frame => sizes[frame].Should().Be(0, "still at every shared keyframe"));
+        sizes.Max().Should().BeLessThanOrEqualTo((0.35 * 3) + 1e-6, "the approved Light (0.35)");
     }
 
     [Fact]
     public void AJerkPath_ShovesSlicesAtItsOwnAngle()
     {
-        OrbJerk middle = OrbJerk.Of(new OrbDegradedLook(1, 3, 0.3), 1)!.Value;
-        OrbJerk other = OrbJerk.Of(new OrbDegradedLook(1, 4, 0.3), 1)!.Value;
+        OrbJerk middle = OrbJerk.Of(new OrbDegradedLook(1, 3, 0.2), 1)!.Value;
+        OrbJerk other = OrbJerk.Of(new OrbDegradedLook(1, 4, 0.2), 1)!.Value;
         SKPoint[] shoved = [.. Grid().Select(point => middle.Shove(point.X, point.Y)).Where(shove => shove != SKPoint.Empty)];
         shoved.Should().NotBeEmpty("some slices are shoved");
         shoved.Length.Should().BeLessThan(Grid().Length, "not every slice is shoved");
@@ -126,27 +136,20 @@ public sealed class OrbDegradedTests
         OrbJerk.Of(OrbDegradedLook.Normal, 1).Should().BeNull("normal never jerks");
     }
 
-    [Fact]
-    public void EveryPath_JerksWhileDegraded_GoingIn_EveryHeldStep_AndComingOut()
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    public void ThePathsGoingInAndComingOutJerk_AndTheHeldPathsAtTheModesRate(double pace)
     {
-        // Tim: "That's it it's all in all".
-        OrbDegraded degraded = OrbDegraded.Create();
-        var kinds = new List<(bool Jerking, double Amber, bool GoingIn)>();
-        for (int frame = 0; frame < OrbDegraded.PathFrames * 8; frame++)
-        {
-            double seconds = (double)frame / OrbOpening.FramesPerSecond;
-            var pose = new OrbPose(OrbLook.Idle, 0, 0, 0, seconds % OrbGraph.KeySeconds) { Key = frame / OrbGraph.KeyFrames };
-            OrbDegradedLook look = degraded.Next(pose, seconds, anyDown: frame < OrbDegraded.PathFrames * 4);
-            if (frame % OrbDegraded.PathFrames == OrbDegraded.PathFrames / 2)
-            {
-                kinds.Add((look.Jerking, look.Amber, look.GoingIn));
-            }
-        }
+        // Tim: "That's it it's all in all"; at 2 a second, one held 20-frame path in three falls between two shoves.
+        OrbDegradedLook[] looks = [.. Play(pace, downFrames: OrbDegraded.PathFrames * 7, frames: OrbDegraded.PathFrames * 10)];
+        int[] shoving = [.. Enumerable.Range(0, 10).Select(path => Enumerable.Range(path * OrbDegraded.PathFrames, OrbDegraded.PathFrames).Count(frame => looks[frame].Jerking && !OrbJerk.Of(looks[frame], pace)!.Value.Still))];
 
-        kinds[0].Should().Be((true, kinds[0].Amber, true), "the path going in jerks");
-        kinds.Skip(1).Take(3).Should().AllSatisfy(kind => kind.Jerking.Should().BeTrue("every held path jerks"));
-        kinds[4].Jerking.Should().BeTrue("the path coming out jerks");
-        kinds.Skip(5).Should().AllSatisfy(kind => kind.Jerking.Should().BeFalse("normal again"));
+        shoving[0].Should().BePositive("the path going in jerks");
+        shoving[7].Should().BePositive("the path coming out jerks");
+        looks[7 * OrbDegraded.PathFrames].ComingOut.Should().BeTrue();
+        shoving[1..7].Count(frames => frames > 0).Should().Be(pace > 1 ? 6 : 4, "with Reduce Motion on two held paths in three shove, in the faster mode every one");
+        shoving[8..].Should().AllSatisfy(frames => frames.Should().Be(0, "normal again"));
     }
 
     [Fact]
@@ -196,6 +199,37 @@ public sealed class OrbDegradedTests
     }
 
     [Fact]
+    public void TheOrbKeepsItsSpot_FromAPartGoingDownUntilItIsNormalAgain_ThoughThePageReportsPassingSlotsAsItLaysOutAgain()
+    {
+        // The take's recording: after the graphics restart the reloading page reported the orb's slot in the middle of a page
+        // with no panel yet, and the orb left its spot just as Degraded went in.
+        using var host = FakeDesktopHost.Begin(_clock);
+        DesktopFrames frames = host.CreateFrames(RecordingPipeline.Create(), FrameStatistics.Create(), BootShow.Create());
+        var spot = SKRect.Create(100, 200, 300, 300);
+        var passing = SKRect.Create(362, 200, 300, 300);
+        frames.OrbSlot = spot;
+        frames.Start(encoders: null);
+        frames.Ready();
+        _clock.Advance(TimeSpan.FromSeconds(8));
+        frames.Render();
+        int before = host.Window.Presented.Count;
+
+        ServiceLookup.Get<IStatus>().Report(IStatus.WebEngineGraphics, PartState.Down, "gpu process 41 exited");
+        Render(frames, 3);
+        frames.OrbSlot = passing;
+        Render(frames, 60);
+        ServiceLookup.Get<IStatus>().Report(IStatus.WebEngineGraphics, PartState.Up, "gpu process 42 started");
+        frames.OrbSlot = spot;
+        int back = RenderUntil(frames, host, "orb state=normal");
+
+        host.Window.Presented.Skip(before).Take(63 + back).Should().AllSatisfy(shown => shown.OrbSlot.Should().Be(spot), "the orb stays in its spot through going in, held and coming out");
+        host.Window.Presented.Skip(before).Should().Contain(shown => shown.Degraded.Jerking, "Degraded went in meanwhile");
+        frames.OrbSlot = passing;
+        Render(frames, 1);
+        host.Window.Presented[^1].OrbSlot.Should().Be(passing, "once normal, the orb follows the page again");
+    }
+
+    [Fact]
     public void TheFrames_WriteTheOrbsDegradedLines_AtTheFramesWhereItGoesInAndHasComeBack()
     {
         using var host = FakeDesktopHost.Begin(_clock);
@@ -216,6 +250,18 @@ public sealed class OrbDegradedTests
         host.Window.Presented[^1].Degraded.Should().Be(OrbDegradedLook.Normal, "the line is written on the first frame back to normal");
         host.Window.Presented[^2].Degraded.Jerking.Should().BeTrue("the frame before it was the end of coming out");
         (goingIn + back).Should().BeLessThan(120, "each change waits at most for the next shared keyframes");
+    }
+
+    // The Degraded looks of a run of frames, Down for its first frames, from the shared keyframe at frame 0.
+    private static IEnumerable<OrbDegradedLook> Play(double pace, int downFrames, int frames)
+    {
+        OrbDegraded degraded = OrbDegraded.Create();
+        for (int frame = 0; frame < frames; frame++)
+        {
+            double seconds = (double)frame / OrbOpening.FramesPerSecond;
+            var pose = new OrbPose(OrbLook.Idle, 0, 0, 0, (double)(frame % OrbGraph.KeyFrames) / OrbOpening.FramesPerSecond) { Key = frame / OrbGraph.KeyFrames, Faster = pace > 1 };
+            yield return degraded.Next(pose, seconds, anyDown: frame < downFrames);
+        }
     }
 
     // The largest shove any point of the orb takes in a frame of a jerk path.

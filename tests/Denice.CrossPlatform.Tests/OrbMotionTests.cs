@@ -28,7 +28,6 @@ public sealed class OrbMotionTests
         stored.Graph.KeyCount.Should().Be(baked.Graph.KeyCount);
         stored.Graph.Edges.ToArray().Should().Equal(baked.Graph.Edges.ToArray());
         stored.ShellGraph.Edges.ToArray().Should().Equal(baked.ShellGraph.Edges.ToArray());
-        stored.LogoTurns.ToArray().Should().Equal(baked.LogoTurns.ToArray());
         foreach ((OrbRig was, OrbRig bake) in new[] { (stored.Core, baked.Core), (stored.Shell, baked.Shell) })
         {
             was.Routes.Should().Be(bake.Routes);

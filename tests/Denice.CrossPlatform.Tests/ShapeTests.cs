@@ -96,6 +96,34 @@ public sealed class ShapeTests
         Difference(still, jerked).Should().BeGreaterThan(0, "a jerk shoves the face's slices");
     }
 
+    [Fact]
+    public void ALine_BreaksWhereItCrossesASliceEdgeWhileAShoveIsNotZero_AndIsWholeAtZero()
+    {
+        var centre = new SKPoint(Size / 2f, Size / 2f);
+        SKPoint[] across = [.. Enumerable.Range(0, 9).Select(at => new SKPoint(centre.X + ((at - 4) * 3), centre.Y + ((at - 4) * 40)))];
+        float[] widths = [.. across.Select(_ => 1f)];
+        SKColor[] colors = [.. across.Select(_ => SKColors.White)];
+        var shoving = new OrbSlices(OrbJerk.Of(new OrbDegradedLook(1, 3, 0.2), 1), centre, 4);
+        var still = new OrbSlices(OrbJerk.Of(new OrbDegradedLook(1, 3, 0.6), 1), centre, 4);
+        shoving.Cutting.Should().BeTrue();
+        still.Cutting.Should().BeFalse("the shove is back to zero");
+
+        OrbLines broken = OrbLines.Create(64, across.Length);
+        broken.Add(across, widths, colors, shoving);
+        OrbLines whole = OrbLines.Create(64, across.Length);
+        whole.Add(across, widths, colors, still);
+        OrbLines link = OrbLines.Create(64);
+        link.Add(across[0], across[^1], 1, SKColors.White, shoving);
+
+        int differing = Enumerable.Range(0, across.Length - 1).Count(at => Differ(shoving, across[at], across[at + 1]));
+        differing.Should().BePositive("the line crosses slices shoved apart");
+        broken.Count.Should().BeGreaterThan(1, "a piece for each run of slices, each moved by its own slice's shove");
+        whole.Count.Should().Be(1, "at zero the pieces line up and the line is whole");
+        link.Count.Should().BeGreaterThan(1, "a crust link breaks the same way");
+        SKPoint edge = across[0];
+        shoving.Shoved(edge, (int)Math.Floor(shoving.Across(edge))).Should().NotBe(edge, "the line's first piece is shoved");
+    }
+
     internal static ShapeMaterial Material(ShapeMaterialKind kind, double opacity) => new(kind, new SKColor(200, 160, 120), opacity);
 
     private static SKBitmap Draw(ShapeMaterial material, OrbJerk? jerk = null)
@@ -115,6 +143,14 @@ public sealed class ShapeTests
         lines.Draw(canvas, paint);
         canvas.Flush();
         return bitmap;
+    }
+
+    // Whether two points' slices, or any between them, are shoved differently.
+    private static bool Differ(OrbSlices slices, SKPoint from, SKPoint to)
+    {
+        int a = (int)Math.Floor(slices.Across(from));
+        int b = (int)Math.Floor(slices.Across(to));
+        return Enumerable.Range(Math.Min(a, b), Math.Abs(b - a) + 1).Select(slices.Shove).Distinct().Count() > 1;
     }
 
     private static int Brightness(SKBitmap bitmap)

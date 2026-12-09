@@ -111,20 +111,6 @@ internal sealed class ShapePainter : IDisposable
         }
     }
 
-    /// <summary>
-    /// Adds a path through points to the frame's strips: each point shown, shoved by the jerk, with its own width and colour.
-    /// </summary>
-    /// <param name="places">The path's points, shown.</param>
-    /// <param name="halfWidths">Its half-width at each.</param>
-    /// <param name="colors">Its colour and light at each.</param>
-    internal void AddPath(ReadOnlySpan<SKPoint> places, ReadOnlySpan<float> halfWidths, ReadOnlySpan<SKColor> colors)
-    {
-        if (places.Length >= 2)
-        {
-            _lines.Add(places, halfWidths, colors);
-        }
-    }
-
     private static void Grow<T>(ref T[] buffer, int length)
     {
         if (buffer.Length < length)
@@ -381,13 +367,13 @@ internal sealed class ShapePainter : IDisposable
                 for (int at = 0; at < count; at++)
                 {
                     Vector3 turned = Vector3.Transform(new Vector3(_bentX[at], _bentY[at], _bentZ[at]), turn);
-                    _strip[at] = view.Jerked(view.Project(turned), outline.Jerk);
+                    _strip[at] = view.Project(turned);
                     _widths[at] = outline.Width;
                     double lit = sphere ? Math.Min(1, OrbCrust.Lit(turned.X, turned.Y, turned.Z)) * (0.6 + (0.4 * Math.Clamp(turned.Z / shape.Placement.Size, -1, 1))) : 1;
                     _colors[at] = OrbAmber.Of(outline.Index, shape.Material.Color, edge * lit, outline.Amber);
                 }
 
-                AddPath(_strip.AsSpan(0, count), _widths.AsSpan(0, count), _colors.AsSpan(0, count));
+                _lines.Add(_strip.AsSpan(0, count), _widths.AsSpan(0, count), _colors.AsSpan(0, count), view.Slices(outline.Jerk));
             }
         }
     }

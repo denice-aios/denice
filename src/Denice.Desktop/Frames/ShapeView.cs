@@ -54,19 +54,14 @@ internal readonly record struct ShapeView(SKPoint Centre, double Focal, double C
             (float)w);
     }
 
+    /// <summary>A Degraded jerk's slices as this view shows them.</summary>
+    /// <param name="jerk">The jerk, or <see langword="null"/> for none.</param>
+    /// <returns>The slices.</returns>
+    internal OrbSlices Slices(OrbJerk? jerk) => new(jerk, Centre, Unit);
+
     /// <summary>A shown point moved by a Degraded jerk's shove, which is in the orb's units as seen.</summary>
     /// <param name="point">The shown point.</param>
     /// <param name="jerk">The jerk, or <see langword="null"/> for none.</param>
     /// <returns>The point, shoved.</returns>
-    internal SKPoint Jerked(SKPoint point, OrbJerk? jerk)
-    {
-        if (jerk is not { } shoving)
-        {
-            return point;
-        }
-
-        double unit = Unit;
-        SKPoint shove = shoving.Shove((point.X - Centre.X) / unit, (Centre.Y - point.Y) / unit);
-        return new SKPoint((float)(point.X + (shove.X * unit)), (float)(point.Y - (shove.Y * unit)));
-    }
+    internal SKPoint Jerked(SKPoint point, OrbJerk? jerk) => Slices(jerk).Shoved(point);
 }

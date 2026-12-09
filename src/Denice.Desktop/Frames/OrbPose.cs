@@ -21,6 +21,9 @@ internal readonly record struct OrbPose(OrbLook Look, int Edge, int CoreRoute, i
     /// <summary>Gets the shell layer's edge being played, in its own motion graph, or -1 at rest.</summary>
     internal int ShellEdge { get; init; } = -1;
 
+    /// <summary>Gets the coin's turns, in full turns: still, then its two turns in the warm-up, then still.</summary>
+    internal double CoinTurns { get; init; }
+
     /// <summary>Gets the time into the step's clip, from the clip's first step: a boot clip's looks and jitter are stored on it.</summary>
     internal double ClipSeconds { get; init; }
 

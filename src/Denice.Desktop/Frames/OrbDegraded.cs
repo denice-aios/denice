@@ -23,6 +23,7 @@ internal sealed class OrbDegraded
     private PathKind _kind = PathKind.Normal;
     private long _key = -1;
     private long _path;
+    private long _wentIn;
     private double _pathStart;
 
     private OrbDegraded()
@@ -60,6 +61,7 @@ internal sealed class OrbDegraded
         {
             _kind = NextKind(anyDown);
             _path++;
+            _wentIn = _kind == PathKind.GoingIn ? _path : _wentIn;
             _pathStart = seconds - pose.Seconds;
         }
 
@@ -84,9 +86,9 @@ internal sealed class OrbDegraded
         double progress = Math.Clamp((seconds - _pathStart) / PathSeconds, 0, 1);
         return _kind switch
         {
-            PathKind.GoingIn => new OrbDegradedLook(Ease(progress), _path, progress) { GoingIn = true },
-            PathKind.Held => new OrbDegradedLook(1, _path, progress),
-            PathKind.ComingOut => new OrbDegradedLook(1 - Ease(progress), _path, progress),
+            PathKind.GoingIn => new OrbDegradedLook(Ease(progress), _path, progress),
+            PathKind.Held => new OrbDegradedLook(1, _path, progress) { Since = _path - _wentIn },
+            PathKind.ComingOut => new OrbDegradedLook(1 - Ease(progress), _path, progress) { Since = _path - _wentIn, ComingOut = true },
             _ => OrbDegradedLook.Normal,
         };
     }

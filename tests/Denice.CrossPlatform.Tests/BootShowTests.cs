@@ -28,23 +28,26 @@ public sealed class BootShowTests
     private const double Step = 10.0 / 60;
     private const double Stored = 1e-6;
     private static readonly double Lead = HostSound.Inviting.LeadSeconds;
+
+    // The warm-up: the static (the sound's lead) and the coin's turns and stillness, all ending at the thump.
+    private static readonly double WarmUp = Math.Max(Lead, BootShow.CoinTurnSeconds + BootShow.CoinStillSeconds);
     private readonly FakeTimeProvider _clock = new(PacingClock.RunStart);
 
     [Fact]
-    public void AFastStartHoldsTheMarkUntilTheSoundsLeadFitsAfterReady()
+    public void AFastStartHoldsTheMarkUntilTheWarmUpFitsAfterReadyAndTheFormedCoin()
     {
         BootShow show = Show();
         Play(show, 0, 0.3);
 
         show.Ready(0.3);
 
-        double earliest = Math.Max(BootShow.JitterFrom, 0.3 + Lead);
-        show.JitterAt.Should().BeGreaterThanOrEqualTo(earliest - 1e-9, "the jitter waits for the mark's minimum hold and for the sound's lead after ready");
+        double earliest = Math.Max(BootShow.JitterFrom, BootShow.MarkFormed + WarmUp);
+        show.JitterAt.Should().BeGreaterThanOrEqualTo(earliest - 1e-9, "the warm-up starts once Denice is ready and the coin has formed");
         show.JitterAt.Should().BeLessThan(earliest + (4 * Step) + 1e-9, "the jitter starts at a return to the mark within a loop and a step");
         ShouldBeShared(show.JitterAt);
         show.Sound.Should().BeSameAs(HostSound.Inviting);
         show.SoundAt.Should().BeApproximately(show.JitterAt - Lead, 1e-9, "the sound starts its lead before the jitter");
-        show.SoundAt.Should().BeGreaterThanOrEqualTo(0.3, "the sound is planned at ready, never before it");
+        show.SoundAt.Should().BeGreaterThanOrEqualTo(BootShow.MarkFormed, "the static starts once ready and formed, never before");
         Play(show, 0.3, show.JitterAt - Frame);
         OrbLook held = show.Advance(show.JitterAt - Frame).Look;
         held.Morph.Should().Be(1, "the mark holds until the jitter");
@@ -57,24 +60,54 @@ public sealed class BootShowTests
     }
 
     [Fact]
-    public void AFastStartWithASoundWhoseLeadFitsStillHoldsTheMarkForItsMinimumThenPlaysStraightThrough()
+    public void AFastStartWithAShortSoundStillGivesTheCoinItsTurnsAndItsStillnessBeforeTheThump()
     {
         HostSound sound = HostSound.Read(BootSoundTests.Wav(new short[ShortLeadFrames * 2], cue: ShortLeadFrames));
         BootShow show = BootShow.Create(sound);
         Play(show, 0, 0.3);
 
         show.Ready(0.3);
-        Play(show, 0.3, BootShow.JitterFrom - Frame);
 
-        show.JitterAt.Should().BeApproximately(BootShow.JitterFrom, 1e-9, "ready at 0.3 s still shows the mark until 2.0 s, the lead-in's end");
-        ShouldMatch(show.Advance(BootShow.JitterFrom - Frame).Look, BootShow.LookAt(BootShow.JitterFrom - Frame));
-        show.Advance(BootShow.JitterFrom).Look.Jitter.Should().Be(1, "the jitter starts at its beat");
+        show.JitterAt.Should().BeApproximately(220.0 / 60, 1e-9, "the formed coin at frame 80, then 2.25 s of turns and stillness, to the next shared return to the mark");
         show.Sound.Should().BeSameAs(sound);
-        show.SoundAt.Should().BeApproximately(BootShow.JitterFrom - sound.LeadSeconds, 1e-9, "the sound starts its lead before the jitter");
-        show.Advance(BootShow.End - Frame);
+        show.SoundAt.Should().BeApproximately(show.JitterAt - sound.LeadSeconds, 1e-9, "the sound starts its lead before the jitter");
+        Play(show, 0.3, show.JitterAt - Frame);
+        show.Advance(show.JitterAt).Look.Jitter.Should().Be(1, "the jitter starts at its planned return to the mark");
+        show.Advance(show.JitterAt + (BootShow.End - BootShow.JitterFrom) - Frame);
         show.Finished.Should().BeFalse();
-        show.Advance(BootShow.End);
+        show.Advance(show.JitterAt + (BootShow.End - BootShow.JitterFrom));
         show.Finished.Should().BeTrue();
+    }
+
+    [Theory]
+    [InlineData(0.3)]
+    [InlineData(1.0)]
+    [InlineData(4.2)]
+    [InlineData(8)]
+    public void TheWarmUp_StaticThenTwoTurnsOverTwoSecondsThenAQuarterSecondStill_EndsAtTheThump(double ready)
+    {
+        // Tim: "warm up, .25 turn starts / turn for 2.0 / .25 after turn ends stable. / Durring that time static. / End
+        // thump." and "Static start's when it has to... maybe when the turn starts.  Do the math the end of the static and
+        // the thump and the still time shoudl align corectly."
+        BootShow show = Show();
+        Play(show, 0, ready);
+        show.CoinTurnsAt(ready).Should().Be(0, "the coin is still before ready");
+
+        show.Ready(ready);
+
+        double thump = show.JitterAt;
+        double turnsFrom = thump - BootShow.CoinStillSeconds - BootShow.CoinTurnSeconds;
+        show.SoundAt.Should().BeApproximately(thump - Lead, 1e-9, "the static ends at the thump");
+        show.SoundAt.Should().BeGreaterThanOrEqualTo(Math.Max(ready, BootShow.MarkFormed) - 1e-9, "the warm-up starts once Denice is ready and the coin has formed");
+        show.SoundAt.Should().BeLessThanOrEqualTo(turnsFrom, "the static starts as the turns do, a moment before");
+        show.CoinTurnsAt(turnsFrom - Frame).Should().Be(0, "still before the turns");
+        show.CoinTurnsAt(turnsFrom + 1).Should().BeApproximately(1, 1e-9, "one turn a second");
+        show.CoinTurnsAt(thump - BootShow.CoinStillSeconds).Should().Be(BootShow.CoinTurns, "exactly two turns, over 2.0 s");
+        show.CoinTurnsAt(thump - BootShow.CoinStillSeconds - Frame).Should().BeLessThan(BootShow.CoinTurns);
+        show.CoinTurnsAt(thump).Should().Be(BootShow.CoinTurns, "still for 0.25 s before the thump");
+        show.Advance(thump - Frame).Look.Jitter.Should().Be(0);
+        show.Advance(thump).Look.Jitter.Should().Be(1, "the thump: all the startup steps are done");
+        show.Advance(thump).CoinTurns.Should().Be(BootShow.CoinTurns);
     }
 
     [Fact]
@@ -92,8 +125,8 @@ public sealed class BootShowTests
         show.SoundAt.Should().Be(double.PositiveInfinity);
 
         show.Ready(8);
-        show.JitterAt.Should().BeGreaterThanOrEqualTo(8 + Lead, "the sound's surge leads the jitter as on the page");
-        show.JitterAt.Should().BeLessThan(8 + Lead + (4 * Step) + 1e-9, "the jitter starts at a return to the mark within a loop and a step");
+        show.JitterAt.Should().BeGreaterThanOrEqualTo(8 + WarmUp, "the sound's surge leads the jitter as on the page");
+        show.JitterAt.Should().BeLessThan(8 + WarmUp + (4 * Step) + 1e-9, "the jitter starts at a return to the mark within a loop and a step");
         ShouldBeShared(show.JitterAt);
         show.SoundAt.Should().BeApproximately(show.JitterAt - Lead, 1e-9, "the sound starts its lead before the jitter");
         show.SoundAt.Should().BeGreaterThanOrEqualTo(8, "the sound is planned at ready, never before it");
@@ -128,7 +161,7 @@ public sealed class BootShowTests
         show.Ready(3);
         double soundAt = show.SoundAt;
         show.Ready(5);
-        show.JitterAt.Should().BeInRange(3 + Lead, 3 + Lead + (4 * Step) + 1e-9);
+        show.JitterAt.Should().BeInRange(3 + WarmUp, 3 + WarmUp + (4 * Step) + 1e-9);
         show.SoundAt.Should().Be(soundAt);
 
         Play(show, 0, show.JitterAt + (BootShow.End - BootShow.JitterFrom));
@@ -164,7 +197,7 @@ public sealed class BootShowTests
         show.Ready(ready);
 
         ShouldBeShared(show.JitterAt);
-        show.JitterAt.Should().BeGreaterThanOrEqualTo(Math.Max(BootShow.JitterFrom, ready + Lead) - 1e-9);
+        show.JitterAt.Should().BeGreaterThanOrEqualTo(Math.Max(BootShow.JitterFrom, Math.Max(ready, BootShow.MarkFormed) + WarmUp) - 1e-9);
     }
 
     [Fact]

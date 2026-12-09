@@ -97,8 +97,11 @@ internal sealed class OrbScene : IDisposable
     // How much of the shell rig's motion carries the crust's geographic shapes: the shell's work, a little.
     private const float ShellWork = 0.3f;
 
+    // How many pieces a frame's lines may be broken into, on average, by a Degraded jerk's slices.
+    private const int Broken = 3;
+
     // The most outlines and paths of shapes a frame draws, and the most points along one.
-    private const int ShapeStrips = 1024;
+    private const int ShapeStrips = 1024 * Broken;
     private const int ShapePlaces = 1024;
 
     // The coin shows as the mark is formed: from this share of the morph to the whole of it.
@@ -177,8 +180,10 @@ internal sealed class OrbScene : IDisposable
         _graph = motion.Graph;
         _opening = motion.Opening;
         _body = OrbBody.Create(_particles, mark, motion);
-        _lines = OrbLines.Create(_particles.CrustLinks.Length / 2);
-        _ribbons = OrbLines.Create(_fog.MostAlive, OrbFog.Places);
+
+        // Room for each line and ribbon broken into pieces by a Degraded jerk's slices.
+        _lines = OrbLines.Create(_particles.CrustLinks.Length / 2 * Broken);
+        _ribbons = OrbLines.Create(_fog.MostAlive * Broken, OrbFog.Places);
         _shapeLines = OrbLines.Create(ShapeStrips, ShapePlaces);
         _painter = new ShapePainter(_shapeLines);
         int places = ((_fog.MostAlive * OrbFog.Places) + Vector<float>.Count - 1) / Vector<float>.Count * Vector<float>.Count;
@@ -445,17 +450,10 @@ internal sealed class OrbScene : IDisposable
     /// A projected point moved by a Degraded jerk path's shove, which is in the orb's units as seen: points in the scene are
     /// the orb's units times the focal length over the camera's distance.
     /// </summary>
-    private static SKPoint Jerked(SKPoint point, in Frame frame, OrbJerk? jerk)
-    {
-        if (jerk is not { } shoving)
-        {
-            return point;
-        }
+    private static SKPoint Jerked(SKPoint point, in Frame frame, OrbJerk? jerk) => Slices(frame, jerk).Shoved(point);
 
-        double unit = frame.Focal / CameraZ;
-        SKPoint shove = shoving.Shove((point.X - frame.Centre.X) / unit, (frame.Centre.Y - point.Y) / unit);
-        return new SKPoint((float)(point.X + (shove.X * unit)), (float)(point.Y - (shove.Y * unit)));
-    }
+    /// <summary>A Degraded jerk's slices as the frame shows them.</summary>
+    private static OrbSlices Slices(in Frame frame, OrbJerk? jerk) => new(jerk, frame.Centre, frame.Focal / CameraZ);
 
     /// <summary>The dark screen behind the core shift: a disc that dims the sphere where the mark forms.</summary>
     private static void DrawScreen(SKCanvas canvas, in Frame frame, double markSize, double morph)
@@ -577,7 +575,8 @@ internal sealed class OrbScene : IDisposable
         for (int index = 0; index < OrbParticles.CrustCount; index++)
         {
             Placed p = frame.Place(turn, crust, index, shake);
-            _crustProjected[index] = Jerked(p.Point, frame, jerk);
+            _crustProjected[index] = p.Point;
+            SKPoint shown = Jerked(p.Point, frame, jerk);
             double front = ((p.Z / radius) + 1) / 2;
             double day = OrbCrust.Lit(p.X, p.Y, p.Z);
             double light = day * land[index] * (1 - (OrbCrust.DepthLight * 2 * (0.5 - front)));
@@ -591,10 +590,11 @@ internal sealed class OrbScene : IDisposable
             double limb = edge < 0.5 ? 0 : Math.Pow(edge, OrbCrust.RimPower) * OrbCrust.Rim * (OrbCrust.RimNight + ((1 - OrbCrust.RimNight) * Math.Min(1, day)));
             double side = size * dots[index] * (1 - (OrbCrust.DepthSize / 2) + (OrbCrust.DepthSize * front));
             double alpha = ((OrbCrust.Surface * light) + limb) * brightness[index] * Math.Min(1, side * side) * frame.Light;
-            _crustTransforms[index] = Square(_crustProjected[index].X, _crustProjected[index].Y, side, DotSize);
+            _crustTransforms[index] = Square(shown.X, shown.Y, side, DotSize);
             _crustColors[index] = OrbAmber.Of(index, Blue, alpha, amber);
         }
 
+        OrbSlices slices = Slices(frame, jerk);
         ReadOnlySpan<int> links = _particles.CrustLinks;
         double linkLight = (0.03 + (0.06 * look.Density)) * OrbCrust.Links * frame.Light;
         float width = (float)frame.LineWidth;
@@ -611,7 +611,7 @@ internal sealed class OrbScene : IDisposable
             SKColor color = OrbAmber.Of(link / 2, Blue, linkLight * (_crustLight[from] + _crustLight[to]) / 2, amber);
             if (color.Alpha > (EveryPlace ? 0 : 1))
             {
-                _lines.Add(_crustProjected[from], _crustProjected[to], width, color);
+                _lines.Add(_crustProjected[from], _crustProjected[to], width, color, slices);
             }
         }
     }
@@ -660,14 +660,14 @@ internal sealed class OrbScene : IDisposable
                 int behind = _fog.FramesBehind(particle, m);
                 double front = _fogFront[at];
                 double near = _fogNear[at];
-                _ribbonPlaces[k] = Jerked(new SKPoint(_fogPlaceX[at], _fogPlaceY[at]), frame, jerk);
+                _ribbonPlaces[k] = new SKPoint(_fogPlaceX[at], _fogPlaceY[at]);
                 _ribbonWidths[k] = (float)(halfWidth * _fogWidth[at] * (0.65 + (0.5 * front)) * Taper[behind] * (1 + (HeartWider * near)));
                 _ribbonColors[k] = OrbAmber.Of(id, Blue, light * Fade[behind] * (0.5 + (0.5 * front)) * (1 + (HeartBrighter * near * near)), amber);
             }
 
             if (kept >= 2)
             {
-                _ribbons.Add(_ribbonPlaces.AsSpan(0, kept), _ribbonWidths.AsSpan(0, kept), _ribbonColors.AsSpan(0, kept));
+                _ribbons.Add(_ribbonPlaces.AsSpan(0, kept), _ribbonWidths.AsSpan(0, kept), _ribbonColors.AsSpan(0, kept), Slices(frame, jerk));
             }
         }
     }
@@ -782,7 +782,7 @@ internal sealed class OrbScene : IDisposable
         bool active = look.Core > 0.01 || look.Morph > 0.001;
         if (active)
         {
-            double turns = _motion.LogoTurn(pose.Edge, pose.Seconds);
+            double turns = pose.CoinTurns;
             _body.Place(look.Morph, turns);
             DrawCoreMode(canvas, sprites, frame, look, jerk, pose.Degraded.Amber, view, turns);
             _shapeLines.Draw(canvas, lines);

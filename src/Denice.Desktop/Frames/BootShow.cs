@@ -14,8 +14,12 @@ namespace Denice.Desktop.Frames;
 /// variaiton)  Jitter to Start (with Some variation)." The lead-in plays the steps to the formed mark; the mark then holds as
 /// loops of one to three 10-frame steps back to itself; and the jitter to start plays the jitter and the opening into the
 /// idle orb, which then walks its ring. Readiness drives it, as Tim agreed: the jitter starts at the first return to the
-/// mark, at or after the mark's minimum hold, that is a shared keyframe and leaves the sound its lead before it once Denice
-/// is ready; a fast start plays straight through. Tim: "some parts of it (liek the Adaptive AI enterprise logo) should be
+/// mark, at or after the mark's minimum hold, that is a shared keyframe and leaves the warm-up its time once Denice is ready
+/// and the coin has formed (Tim: "The thump means all start steps are done and the logo turn and static is a startup
+/// step."). The warm-up, measured back from the thump (Tim: "Do the math the end of the static and the thump and the still
+/// time shoudl align corectly."): the coin holds still for <see cref="CoinStillSeconds"/> before it, turns
+/// <see cref="CoinTurns"/> full turns over <see cref="CoinTurnSeconds"/> before that, and the static, the sound's lead,
+/// starts that lead before the thump, a moment before the turns. Tim: "some parts of it (liek the Adaptive AI enterprise logo) should be
 /// held for min time." The default is the base design, which keeps every motion to 3 a second; the faster mode plays only
 /// while the OS Reduce Motion setting is off. When the jitter to start ends the show has finished (<see cref="Finished"/>),
 /// which the run reports to the start's timeline once. Ready fixes when its sound starts, its lead before the jitter
@@ -48,6 +52,15 @@ internal sealed class BootShow
 
     /// <summary>The most steps in one loop of the held mark.</summary>
     internal const int LoopStepsMax = 3;
+
+    /// <summary>The coin's full turns in the warm-up.</summary>
+    internal const int CoinTurns = 2;
+
+    /// <summary>The seconds the coin's turns take (Tim: "turn for 2.0").</summary>
+    internal const double CoinTurnSeconds = 2.0;
+
+    /// <summary>The seconds the coin holds still after its turns, before the thump (Tim: ".25 after turn ends stable").</summary>
+    internal const double CoinStillSeconds = 0.25;
 
     private const double MarkRadius = 0.75;
     private const double TightFadeIn = 0.25;
@@ -167,12 +180,16 @@ internal sealed class BootShow
             ? JitterFrom
             : _stepStart + (_loopSteps * OrbGraph.KeySeconds);
         long key = (long)Math.Round(jitterAt / OrbGraph.KeySeconds);
-        while (jitterAt - _sound.LeadSeconds < seconds || key % OrbGraph.SharedEvery != 0)
+
+        // The warm-up, the last startup step, begins once Denice is ready and the coin has formed: its static (the sound's
+        // lead) and the coin's turns and stillness all end at the thump, which lands on the first return to the mark that is
+        // a shared keyframe and leaves them their time.
+        double earliest = Math.Max(seconds, MarkFormed) + Math.Max(_sound.LeadSeconds, CoinTurnSeconds + CoinStillSeconds);
+        while (jitterAt < earliest - 1e-9 || key % OrbGraph.SharedEvery != 0)
         {
-            int steps = jitterAt - _sound.LeadSeconds < seconds ? PickLoop() : LoopStepsMin;
-            _plannedLoops.Enqueue(steps);
-            jitterAt += steps * OrbGraph.KeySeconds;
-            key += steps;
+            _plannedLoops.Enqueue(LoopStepsMin);
+            jitterAt += LoopStepsMin * OrbGraph.KeySeconds;
+            key += LoopStepsMin;
         }
 
         _jitterAt = jitterAt;
@@ -208,6 +225,7 @@ internal sealed class BootShow
             Variation = _variation,
             Key = _key,
             Faster = _faster,
+            CoinTurns = CoinTurnsAt(seconds),
         };
     }
 
@@ -222,6 +240,18 @@ internal sealed class BootShow
     {
         OrbPose pose = Advance(seconds);
         return pose with { Degraded = _degraded.Next(pose, seconds, anyDown) };
+    }
+
+    /// <summary>
+    /// Gets the coin's turns at a time: still until the warm-up's turns start, then evenly through <see cref="CoinTurns"/> full
+    /// turns over <see cref="CoinTurnSeconds"/>, ending <see cref="CoinStillSeconds"/> before the thump, and still from there.
+    /// </summary>
+    /// <param name="seconds">The time.</param>
+    /// <returns>The coin's turns, in full turns.</returns>
+    internal double CoinTurnsAt(double seconds)
+    {
+        double from = _jitterAt - CoinStillSeconds - CoinTurnSeconds;
+        return IsReady ? CoinTurns * Math.Clamp((seconds - from) / CoinTurnSeconds, 0, 1) : 0;
     }
 
     private static double Smooth(double x) => OrbLook.Smooth(x);
