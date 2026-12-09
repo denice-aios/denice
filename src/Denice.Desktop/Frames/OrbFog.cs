@@ -162,8 +162,11 @@ internal sealed class OrbFog
     /// each the lane's first knot once the ribbon reaches back past its birth.
     /// </summary>
     /// <param name="particle">The particle.</param>
-    /// <param name="places">The ribbon's <see cref="Places"/> places: x, y, z and the width for each.</param>
-    internal void Trail(int particle, Span<float> places)
+    /// <param name="x">The x of each of the ribbon's <see cref="Places"/> places.</param>
+    /// <param name="y">The y of each place.</param>
+    /// <param name="z">The z of each place.</param>
+    /// <param name="width">The width at each place.</param>
+    internal void Trail(int particle, Span<float> x, Span<float> y, Span<float> z, Span<float> width)
     {
         const int Channels = OrbFogLanes.Channels;
         const int Knot = OrbFogLanes.KnotFrames;
@@ -173,15 +176,18 @@ internal sealed class OrbFog
         OrbPacked.Widen(_lanes.Knots.Slice((_lanes.Start(_lane[particle]) + low) * Channels, (top - low + 1) * Channels), _lanes.Scale, _window);
         int head = (top - low) * Channels;
         float share = (float)(age % Knot) / Knot;
-        for (int channel = 0; channel < Channels; channel++)
-        {
-            float to = _window[head + channel];
-            places[channel] = share > 0 ? to + ((_window[head - Channels + channel] - to) * (1 - share)) : to;
-        }
-
+        int before = share > 0 ? head - Channels : head;
+        x[0] = _window[head] + ((_window[before] - _window[head]) * (1 - share));
+        y[0] = _window[head + 1] + ((_window[before + 1] - _window[head + 1]) * (1 - share));
+        z[0] = _window[head + 2] + ((_window[before + 2] - _window[head + 2]) * (1 - share));
+        width[0] = _window[head + 3] + ((_window[before + 3] - _window[head + 3]) * (1 - share));
         for (int place = 1; place < Places; place++)
         {
-            _window.AsSpan((Math.Max(0, top - (place * Stride)) - low) * Channels, Channels).CopyTo(places[(place * Channels)..]);
+            int at = (Math.Max(0, top - (place * Stride)) - low) * Channels;
+            x[place] = _window[at];
+            y[place] = _window[at + 1];
+            z[place] = _window[at + 2];
+            width[place] = _window[at + 3];
         }
     }
 

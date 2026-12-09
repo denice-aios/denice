@@ -90,7 +90,7 @@ public sealed class OrbPlanetCostTests(ITestOutputHelper output)
         OrbFog fog = OrbFog.Create(OrbMotion.Stored);
         OrbCrust crust = OrbCrust.Create(OrbParticles.Create());
         OrbLines ribbons = OrbLines.Create(fog.MostAlive, OrbFog.Places);
-        float[] trail = new float[OrbFog.Places * OrbFogLanes.Channels];
+        float[][] trail = [.. Enumerable.Range(0, OrbFogLanes.Channels).Select(_ => new float[OrbFog.Places])];
         using var paint = new SKPaint { BlendMode = SKBlendMode.Plus };
         double turnBetween = (2 * Math.PI / OrbScene.FogTurnSeconds) - (2 * Math.PI / OrbScene.CrustTurnSeconds);
         double[][] rounds = [.. Enumerable.Range(0, 5).Select(_ => new double[Rounds])];
@@ -110,7 +110,7 @@ public sealed class OrbPlanetCostTests(ITestOutputHelper output)
                 fog.MoveToTick(first + frame, idle.Faster);
                 for (int particle = 0; particle < fog.Count; particle++)
                 {
-                    fog.Trail(particle, trail);
+                    fog.Trail(particle, trail[0], trail[1], trail[2], trail[3]);
                 }
             });
             rounds[2][round] = Time(clock, _ => crust.Feed(fog, turnBetween));
@@ -147,7 +147,7 @@ public sealed class OrbPlanetCostTests(ITestOutputHelper output)
     }
 
     // The fog's particles' ribbons as strips, straight from their places: the count and shape of the ribbons Skia takes.
-    private static int Strips(OrbFog fog, OrbLines ribbons, float[] trail)
+    private static int Strips(OrbFog fog, OrbLines ribbons, float[][] trail)
     {
         Span<SKPoint> places = stackalloc SKPoint[OrbFog.Places];
         Span<float> widths = stackalloc float[OrbFog.Places];
@@ -155,12 +155,11 @@ public sealed class OrbPlanetCostTests(ITestOutputHelper output)
         colors.Fill(SKColors.White);
         for (int particle = 0; particle < fog.Count; particle++)
         {
-            fog.Trail(particle, trail);
+            fog.Trail(particle, trail[0], trail[1], trail[2], trail[3]);
             for (int m = 0; m < OrbFog.Places; m++)
             {
-                int at = m * OrbFogLanes.Channels;
-                places[m] = new SKPoint((Size / 2f) + (trail[at] * 9), (Size / 2f) - (trail[at + 1] * 9));
-                widths[m] = trail[at + 3];
+                places[m] = new SKPoint((Size / 2f) + (trail[0][m] * 9), (Size / 2f) - (trail[1][m] * 9));
+                widths[m] = trail[3][m];
             }
 
             ribbons.Add(places, widths, colors);

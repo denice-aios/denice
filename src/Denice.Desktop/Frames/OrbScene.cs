@@ -1,5 +1,6 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using System.Numerics;
 using SkiaSharp;
 
 namespace Denice.Desktop.Frames;
@@ -101,7 +102,14 @@ internal sealed class OrbScene : IDisposable
     private readonly OrbBody _body;
     private readonly OrbLines _lines;
     private readonly OrbLines _ribbons;
-    private readonly float[] _ribbon = new float[OrbFog.Places * OrbFogLanes.Channels];
+    private readonly float[] _fogX;
+    private readonly float[] _fogY;
+    private readonly float[] _fogZ;
+    private readonly float[] _fogWidth;
+    private readonly float[] _fogPlaceX;
+    private readonly float[] _fogPlaceY;
+    private readonly float[] _fogFront;
+    private readonly float[] _fogNear;
     private readonly SKPoint[] _ribbonPlaces = new SKPoint[OrbFog.Places];
     private readonly float[] _ribbonWidths = new float[OrbFog.Places];
     private readonly SKColor[] _ribbonColors = new SKColor[OrbFog.Places];
@@ -133,6 +141,15 @@ internal sealed class OrbScene : IDisposable
         _body = OrbBody.Create(_particles, mark, motion);
         _lines = OrbLines.Create(_particles.CrustLinks.Length / 2);
         _ribbons = OrbLines.Create(_fog.MostAlive, OrbFog.Places);
+        int places = ((_fog.MostAlive * OrbFog.Places) + Vector<float>.Count - 1) / Vector<float>.Count * Vector<float>.Count;
+        _fogX = new float[places];
+        _fogY = new float[places];
+        _fogZ = new float[places];
+        _fogWidth = new float[places];
+        _fogPlaceX = new float[places];
+        _fogPlaceY = new float[places];
+        _fogFront = new float[places];
+        _fogNear = new float[places];
         Array.Fill(_crustRects, SKRect.Create(DotAt, 0, DotSize, DotSize));
         Array.Fill(_coreRects, SKRect.Create(SpriteSize, SpriteSize));
     }
@@ -525,34 +542,103 @@ internal sealed class OrbScene : IDisposable
         double push = _fog.Drive();
         double heartReach = HeartReach * (0.85 + (0.15 * push));
         double halfWidth = RibbonHalfWidth * 2 * frame.Half;
-        double radius = OrbParticles.CrustRadius * frame.Scale;
-        double reach = heartReach * heartReach;
-        Turn turn = frame.FogTurn;
-        Span<float> places = _ribbon;
         for (int particle = 0; particle < _fog.Count; particle++)
         {
-            _fog.Trail(particle, places);
+            int from = particle * OrbFog.Places;
+            _fog.Trail(particle, _fogX.AsSpan(from, OrbFog.Places), _fogY.AsSpan(from, OrbFog.Places), _fogZ.AsSpan(from, OrbFog.Places), _fogWidth.AsSpan(from, OrbFog.Places));
+        }
+
+        PlaceFog(frame, heartReach * heartReach, push * heart);
+        for (int particle = 0; particle < _fog.Count; particle++)
+        {
+            int from = particle * OrbFog.Places;
             int id = _fog.Id(particle);
             double light = gain * OrbLook.Smooth(_fog.Age(particle) * OrbFlow.TickSeconds / 0.1)
-                * (1 - (0.75 * OrbLook.Smooth((Math.Sqrt((places[0] * places[0]) + (places[1] * places[1]) + (places[2] * places[2])) - 22.5) / (OrbFlow.Taken - 22.5))))
+                * (1 - (0.75 * OrbLook.Smooth((Math.Sqrt((_fogX[from] * _fogX[from]) + (_fogY[from] * _fogY[from]) + (_fogZ[from] * _fogZ[from])) - 22.5) / (OrbFlow.Taken - 22.5))))
                 * (_fog.Stray(particle) ? StrayLight : 1);
             for (int m = 0; m < OrbFog.Places; m++)
             {
-                int at = m * OrbFogLanes.Channels;
-                double x = places[at];
-                double y = places[at + 1];
-                double z = places[at + 2];
+                int at = from + m;
                 int behind = _fog.FramesBehind(particle, m);
-                Placed p = frame.Place(turn, x, y, z, id * 2);
-                double front = ((p.Z / radius) + 1) / 2;
-                double away = (x * x) + (y * y) + (z * z);
-                double near = away < reach ? (1 - OrbLook.Smooth(Math.Sqrt(away / reach))) * push * heart : 0;
-                _ribbonPlaces[m] = Jerked(p.Point, frame, jerk);
-                _ribbonWidths[m] = (float)(halfWidth * places[at + 3] * (0.65 + (0.5 * front)) * Taper[behind] * (1 + (HeartWider * near)));
+                double front = _fogFront[at];
+                double near = _fogNear[at];
+                _ribbonPlaces[m] = Jerked(new SKPoint(_fogPlaceX[at], _fogPlaceY[at]), frame, jerk);
+                _ribbonWidths[m] = (float)(halfWidth * _fogWidth[at] * (0.65 + (0.5 * front)) * Taper[behind] * (1 + (HeartWider * near)));
                 _ribbonColors[m] = OrbAmber.Of(id, Blue, light * Fade[behind] * (0.5 + (0.5 * front)) * (1 + (HeartBrighter * near * near)), amber);
             }
 
             _ribbons.Add(_ribbonPlaces, _ribbonWidths, _ribbonColors);
+        }
+    }
+
+    /// <summary>
+    /// Places every place of the fog's ribbons many at a time (<see cref="Vector{T}"/>), as <see cref="Frame.Place(in Turn, double, double, double, int)"/>
+    /// places one: sized, shaken by the jitter (each ribbon as one), turned by the fog's turn and projected; with how far
+    /// toward the viewer each is (0 at the back of the crust, 1 at its front) and how much of the feeding heart is there.
+    /// </summary>
+    private void PlaceFog(in Frame frame, double reach, double heartPush)
+    {
+        int count = _fog.Count * OrbFog.Places;
+        SizeFog(frame, count);
+        Turn turn = frame.FogTurn;
+        var xx = new Vector<float>((float)turn[0]);
+        var xy = new Vector<float>((float)turn[1]);
+        var xz = new Vector<float>((float)turn[2]);
+        var yx = new Vector<float>((float)turn[3]);
+        var yy = new Vector<float>((float)turn[4]);
+        var yz = new Vector<float>((float)turn[5]);
+        var zx = new Vector<float>((float)turn[6]);
+        var zy = new Vector<float>((float)turn[7]);
+        var zz = new Vector<float>((float)turn[8]);
+
+        var scale = new Vector<float>((float)frame.Scale);
+        var focal = new Vector<float>((float)frame.Focal);
+        var cameraZ = new Vector<float>((float)CameraZ);
+        var centreX = new Vector<float>(frame.Centre.X);
+        var centreY = new Vector<float>(frame.Centre.Y);
+        var halfOverRadius = new Vector<float>((float)(0.5 / (OrbParticles.CrustRadius * frame.Scale)));
+        var half = new Vector<float>(0.5f);
+        var overReach = new Vector<float>((float)(1 / reach));
+        var heart = new Vector<float>((float)heartPush);
+        var three = new Vector<float>(3);
+        for (int at = 0; at < count; at += Vector<float>.Count)
+        {
+            var x = new Vector<float>(_fogPlaceX.AsSpan(at));
+            var y = new Vector<float>(_fogPlaceY.AsSpan(at));
+            var z = new Vector<float>(_fogZ.AsSpan(at)) * scale;
+            Vector<float> tx = (xx * x) + (xy * y) + (xz * z);
+            Vector<float> ty = (yx * x) + (yy * y) + (yz * z);
+            Vector<float> tz = (zx * x) + (zy * y) + (zz * z);
+            Vector<float> lens = focal / (cameraZ - tz);
+            (centreX + (tx * lens)).CopyTo(_fogPlaceX.AsSpan(at));
+            (centreY - (ty * lens)).CopyTo(_fogPlaceY.AsSpan(at));
+            ((tz * halfOverRadius) + half).CopyTo(_fogFront.AsSpan(at));
+            var ox = new Vector<float>(_fogX.AsSpan(at));
+            var oy = new Vector<float>(_fogY.AsSpan(at));
+            var oz = new Vector<float>(_fogZ.AsSpan(at));
+            Vector<float> u = Vector.Min(Vector<float>.One, Vector.SquareRoot(((ox * ox) + (oy * oy) + (oz * oz)) * overReach));
+            ((Vector<float>.One - (u * u * (three - u - u))) * heart).CopyTo(_fogNear.AsSpan(at));
+        }
+    }
+
+    /// <summary>The fog's places sized by the look, x and y shaken by the jitter, into the places they are turned from.</summary>
+    private void SizeFog(in Frame frame, int count)
+    {
+        float scale = (float)frame.Scale;
+        for (int at = 0; at < count; at++)
+        {
+            _fogPlaceX[at] = _fogX[at] * scale;
+            _fogPlaceY[at] = _fogY[at] * scale;
+        }
+
+        if (frame.Shaking)
+        {
+            for (int at = 0; at < count; at++)
+            {
+                int shaken = _fog.Id(at / OrbFog.Places) * 2;
+                _fogPlaceX[at] += (float)frame.Shake(shaken);
+                _fogPlaceY[at] += (float)frame.Shake(shaken + 1);
+            }
         }
     }
 
@@ -639,6 +725,21 @@ internal sealed class OrbScene : IDisposable
             (_xy, _yy, _zy) = Apply(0, 1, 0, angle, spin);
             (_xz, _yz, _zz) = Apply(0, 0, 1, angle, spin);
         }
+
+        /// <summary>Gets one of the turn's nine numbers, row by row: x's from x, y and z, then y's, then z's.</summary>
+        /// <param name="index">The number, 0 to 8.</param>
+        internal double this[int index] => index switch
+        {
+            0 => _xx,
+            1 => _xy,
+            2 => _xz,
+            3 => _yx,
+            4 => _yy,
+            5 => _yz,
+            6 => _zx,
+            7 => _zy,
+            _ => _zz,
+        };
 
         /// <summary>Turns a point.</summary>
         internal Turned Of(double x, double y, double z) =>
@@ -733,6 +834,9 @@ internal sealed class OrbScene : IDisposable
 
         /// <summary>Gets the fog's turn at the frame's time: once every <see cref="FogTurnSeconds"/>.</summary>
         internal Turn FogTurn { get; }
+
+        /// <summary>Gets a value indicating whether the jitter shakes the points.</summary>
+        internal bool Shaking => _jitter > 0;
 
         /// <summary>Gets a coordinate's stored shake under the jitter, in world units; zero without one.</summary>
         /// <param name="coordinate">The coordinate's own index among every shaken coordinate.</param>

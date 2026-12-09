@@ -155,7 +155,7 @@ public sealed class OrbFogTests
     public void AFogFrameAllocatesNothing()
     {
         OrbFog fog = OrbFog.Create(OrbMotion.Stored);
-        float[] trail = new float[OrbFog.Places * OrbFogLanes.Channels];
+        float[][] trail = [.. Enumerable.Range(0, OrbFogLanes.Channels).Select(_ => new float[OrbFog.Places])];
         fog.MoveToTick(10 * Second, faster: true);
         long before = GC.GetAllocatedBytesForCurrentThread();
         for (long tick = (10 * Second) + 1; tick <= 11 * Second; tick++)
@@ -163,7 +163,7 @@ public sealed class OrbFogTests
             fog.MoveToTick(tick, faster: true);
             for (int particle = 0; particle < fog.Count; particle++)
             {
-                fog.Trail(particle, trail);
+                fog.Trail(particle, trail[0], trail[1], trail[2], trail[3]);
             }
         }
 
@@ -179,13 +179,15 @@ public sealed class OrbFogTests
     // Every particle's lane and age, in the fog's order.
     private static OnItsWay[] Particles(OrbFog fog) => [.. Enumerable.Range(0, fog.Count).Select(particle => new OnItsWay(fog.Lane(particle), fog.Age(particle)))];
 
-    // Every particle's ribbon, one after another: the fog's pose.
+    // Every particle's ribbon, one after another: the fog's pose, x, y, z and the width at each place.
     private static float[] Pose(OrbFog fog)
     {
-        float[] pose = new float[fog.Count * OrbFog.Places * OrbFogLanes.Channels];
+        const int Places = OrbFog.Places;
+        float[] pose = new float[fog.Count * Places * OrbFogLanes.Channels];
         for (int particle = 0; particle < fog.Count; particle++)
         {
-            fog.Trail(particle, pose.AsSpan(particle * OrbFog.Places * OrbFogLanes.Channels, OrbFog.Places * OrbFogLanes.Channels));
+            Span<float> ribbon = pose.AsSpan(particle * Places * OrbFogLanes.Channels, Places * OrbFogLanes.Channels);
+            fog.Trail(particle, ribbon[..Places], ribbon[Places..(2 * Places)], ribbon[(2 * Places)..(3 * Places)], ribbon[(3 * Places)..]);
         }
 
         return pose;
