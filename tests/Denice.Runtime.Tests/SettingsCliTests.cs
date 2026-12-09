@@ -71,7 +71,7 @@ public sealed class SettingsCliTests : IDisposable
         CliResult set = CliRunner.RunInHome(home!, "settings", "set", "webengine.gpuProcess", "own-process");
         CliResult wrong = CliRunner.RunInHome(home!, "settings", "set", "webengine.gpuProcess", "out");
 
-        before.StandardOutput.Should().Contain("webengine.gpuProcess: in-process");
+        before.StandardOutput.Should().Contain("webengine.gpuProcess: own-process");
         set.ExitCode.Should().Be(0, set.StandardError);
         set.StandardOutput.Should().Contain("webengine.gpuProcess: own-process (saved to ");
         wrong.ExitCode.Should().Be(1);

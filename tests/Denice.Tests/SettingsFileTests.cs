@@ -44,7 +44,7 @@ public sealed class SettingsFileTests : IDisposable
         settings.List().Should().Equal(
             new SettingState("browser.debugPort", "0", "0"),
             new SettingState("browser.gpuCopyTimeoutSeconds", "10", "10"),
-            new SettingState("webengine.gpuProcess", "in-process", "in-process"),
+            new SettingState("webengine.gpuProcess", "own-process", "own-process"),
             new SettingState("browser.profile", "default", "default"),
             new SettingState("recording.size", "window", "window"),
             new SettingState("updates.enabled", "true", "true"),
@@ -79,17 +79,17 @@ public sealed class SettingsFileTests : IDisposable
     }
 
     [Fact]
-    public void WebEngineGpuProcess_IsInProcessByDefaultAndControlledThroughSettings()
+    public void WebEngineGpuProcess_IsOwnProcessByDefaultAndControlledThroughSettings()
     {
         using TestLayer t = Begin();
-        settings.ReadWebEngineGpuOwnProcess().Should().BeFalse();
-        settings.Set("webengine.gpuProcess", "own-process");
         settings.ReadWebEngineGpuOwnProcess().Should().BeTrue();
         settings.Set("webengine.gpuProcess", "in-process");
         settings.ReadWebEngineGpuOwnProcess().Should().BeFalse();
         settings.Set("webengine.gpuProcess", "own-process");
+        settings.ReadWebEngineGpuOwnProcess().Should().BeTrue();
+        settings.Set("webengine.gpuProcess", "in-process");
         settings.Reset("webengine.gpuProcess");
-        settings.ReadWebEngineGpuOwnProcess().Should().BeFalse();
+        settings.ReadWebEngineGpuOwnProcess().Should().BeTrue();
     }
 
     [Theory]
@@ -102,7 +102,7 @@ public sealed class SettingsFileTests : IDisposable
         using TestLayer t = Begin();
         Action change = () => settings.Set("webengine.gpuProcess", placement);
         change.Should().Throw<InvalidSettingException>().WithMessage("*in-process or own-process*");
-        settings.ReadWebEngineGpuOwnProcess().Should().BeFalse();
+        settings.ReadWebEngineGpuOwnProcess().Should().BeTrue();
     }
 
     [Fact]

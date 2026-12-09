@@ -153,15 +153,13 @@ internal sealed class CefChromiumRuntime : IChromiumRuntime
 
         protected override void OnBeforeCommandLineProcessing(string processType, CefCommandLine commandLine)
         {
-            // The minimal multi-process browser (Tim, 2026-12-05: "Okay then I approve the minimal switch."): only the web
-            // page (renderer) processes run outside DENICE, started and managed by CEF from the browser helper
-            // (Initialize). Graphics, sound and network stay inside: the GPU process runs in this process, the audio
-            // service in this process (Chromium's default is out of process on Windows, macOS and Linux), and the network
-            // service in this process. Web page notifications are off, so the macOS Alerts helper is never used
-            // ("THEIR presence is not an authorization of their use"). Anything else moves out of DENICE only to solve a
-            // proven problem, with its own approval. The one exception is the setting webengine.gpuProcess: own-process,
-            // for the forced graphics crash test (decided 2026-12-06: that test runs with the graphics out), which leaves the GPU
-            // process to Chromium, started from the browser helper like the page processes.
+            // The web page (renderer) processes and the web engine's graphics (GPU) process run outside DENICE, started and
+            // managed by CEF from the browser helper (Initialize), so a crash of either cannot bring DENICE down (Tim,
+            // 2026-12-08: "THE PUROSE OF ALL OF TH*IS FUCKNG WORK IS TO TAKE GRAPHICS OUT OF DENICE SO THIS GOD DMAN CRASH
+            // WILL STOP FUCKING B$RINGING US DOWN"). The setting webengine.gpuProcess: in-process keeps the graphics inside.
+            // Sound and network stay inside: the audio service in this process (Chromium's default is out of process on
+            // Windows, macOS and Linux) and the network service in this process. Web page notifications are off, so the
+            // macOS Alerts helper is never used ("THEIR presence is not an authorization of their use").
             if (graphics.Announce is null)
             {
                 commandLine.AppendSwitch("in-process-gpu");

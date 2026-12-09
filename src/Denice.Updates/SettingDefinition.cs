@@ -113,7 +113,7 @@ internal sealed class SettingDefinition
             "10",
             $"a whole number of seconds from 1 to {MaxBrowserGpuCopyTimeoutSeconds.ToString(CultureInfo.InvariantCulture)}",
             value => int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out int seconds) && seconds is >= 1 and <= MaxBrowserGpuCopyTimeoutSeconds),
-        new(WebEngineGpuProcessName, GpuInProcess, $"{GpuInProcess} or {GpuOwnProcess}", value => value is GpuInProcess or GpuOwnProcess),
+        new(WebEngineGpuProcessName, GpuOwnProcess, $"{GpuInProcess} or {GpuOwnProcess}", value => value is GpuInProcess or GpuOwnProcess),
         new(BrowserProfileName, BrowserProfileDefault, "1 to 64 letters, digits, underscores, or hyphens", value => value.Length is > 0 and <= 64 && value.All(character => char.IsAsciiLetterOrDigit(character) || character is '_' or '-')),
         new(
             RecordingSizeName,

@@ -102,15 +102,15 @@ public sealed class SettingsFile
     }
 
     /// <summary>
-    /// Reads whether the web engine's graphics run as their own process (<c>webengine.gpuProcess: own-process</c>); by default
-    /// (<c>in-process</c>) they run inside Denice's own process.
+    /// Reads whether the web engine's graphics run as their own process: by default (<c>webengine.gpuProcess: own-process</c>)
+    /// they do, so a crash of the web engine's graphics cannot bring Denice down; <c>in-process</c> runs them inside Denice.
     /// </summary>
     /// <returns><see langword="true"/> when the web engine's graphics run as their own process.</returns>
     public bool ReadWebEngineGpuOwnProcess()
     {
         IReadOnlyDictionary<string, string> values = Locked(Load);
-        return values.TryGetValue(SettingDefinition.WebEngineGpuProcessName, out string? placement)
-            && string.Equals(placement, SettingDefinition.GpuOwnProcess, StringComparison.Ordinal);
+        return !values.TryGetValue(SettingDefinition.WebEngineGpuProcessName, out string? placement)
+            || !string.Equals(placement, SettingDefinition.GpuInProcess, StringComparison.Ordinal);
     }
 
     /// <summary>
