@@ -72,7 +72,7 @@ public sealed class BootAssetsTests
     {
         HostSound sound = HostSound.Inviting;
 
-        sound.LeadSeconds.Should().BeApproximately(0.08, 1e-6, "the surge starts 0.08 s before the jitter");
+        sound.LeadSeconds.Should().BeApproximately(2.28, 1e-6, "the Lead-in 50 sound starts 2.28 s before the jitter");
         int jitter = sound.CueFrame;
         int open = jitter + (int)((BootShow.OpenFrom - BootShow.JitterFrom) * Rate);
         int idle = jitter + (int)((BootShow.IdleFrom - BootShow.JitterFrom) * Rate);
