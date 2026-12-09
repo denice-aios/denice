@@ -1,5 +1,6 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using System.Numerics;
 using SkiaSharp;
 
 namespace Denice.Desktop.Frames;
@@ -54,12 +55,16 @@ internal sealed class OrbLines
     private readonly int _places;
     private readonly int _perBatch;
     private readonly int _capacity;
+    private readonly float[] _normalX;
+    private readonly float[] _normalY;
     private int _count;
 
     private OrbLines(int capacity, int places)
     {
         _capacity = capacity;
         _places = places;
+        _normalX = new float[(capacity * places) + Vector<float>.Count];
+        _normalY = new float[(capacity * places) + Vector<float>.Count];
         _perBatch = BatchVertices / (places * Across);
         _indices = places == 2 ? LineIndices : Indices(places, _perBatch);
         int batches = (capacity + _perBatch - 1) / _perBatch;
@@ -116,38 +121,52 @@ internal sealed class OrbLines
     /// <param name="amber">Whether the strip is one that turns amber under Degraded.</param>
     internal void Add(ReadOnlySpan<SKPoint> places, ReadOnlySpan<float> halfWidths, ReadOnlySpan<float> lights, bool amber)
     {
-        if (places.Length != _places || halfWidths.Length != _places || lights.Length != _places)
+        Span<float> xs = stackalloc float[places.Length];
+        Span<float> ys = stackalloc float[places.Length];
+        for (int place = 0; place < places.Length; place++)
         {
-            throw new ArgumentException("A strip has the places the strips were made with.", nameof(places));
+            xs[place] = places[place].X;
+            ys[place] = places[place].Y;
         }
 
-        if (_count == _capacity)
+        Add(xs, ys, halfWidths, lights, [amber]);
+    }
+
+    /// <summary>
+    /// Adds strips through their places given as x and y, place after place and strip after strip, as
+    /// <see cref="Add(ReadOnlySpan{SKPoint}, ReadOnlySpan{float}, ReadOnlySpan{float}, bool)"/> adds each, until the frame's
+    /// room is full. Each place's way across is worked out for many places at once (<see cref="Vector{T}"/>).
+    /// </summary>
+    /// <param name="xs">The strips' places' x, in scene coordinates: the strips made with this many places each.</param>
+    /// <param name="ys">The strips' places' y.</param>
+    /// <param name="halfWidths">The strips' half-width at each place, in scene coordinates.</param>
+    /// <param name="lights">The strips' light along their middle at each place, 0..1.</param>
+    /// <param name="amber">Whether each strip is one that turns amber under Degraded.</param>
+    internal void Add(ReadOnlySpan<float> xs, ReadOnlySpan<float> ys, ReadOnlySpan<float> halfWidths, ReadOnlySpan<float> lights, ReadOnlySpan<bool> amber)
+    {
+        int strips = amber.Length;
+        if (xs.Length < strips * _places || ys.Length < xs.Length || halfWidths.Length < xs.Length || lights.Length < xs.Length || xs.Length % _places != 0)
         {
-            return;
+            throw new ArgumentException("A strip has the places the strips were made with.", nameof(xs));
         }
 
-        SKPoint[] positions = _positions[_count / _perBatch];
-        SKPoint[] coordinates = _coordinates[_count / _perBatch];
-        int at = (_count % _perBatch) * _places * Across;
-        float sign = amber ? -1 : 1;
-        for (int place = 0; place < _places; place++)
+        strips = Math.Min(strips, _capacity - _count);
+        Normals(xs, ys, halfWidths, strips * _places);
+        for (int strip = 0; strip < strips; strip++, _count++)
         {
-            SKPoint before = places[Math.Max(0, place - 1)];
-            SKPoint after = places[Math.Min(_places - 1, place + 1)];
-            float dx = after.X - before.X;
-            float dy = after.Y - before.Y;
-            float length = MathF.Sqrt((dx * dx) + (dy * dy));
-            float scale = length > 0 ? halfWidths[place] / length : 0;
-            var normal = new SKPoint(-dy * scale, dx * scale);
-            float light = sign * (lights[place] + ((place & 1) * Apart));
-            int v = at + (place * Across);
-            positions[v] = places[place] - normal;
-            positions[v + 1] = places[place] + normal;
-            coordinates[v] = new SKPoint(light, -1);
-            coordinates[v + 1] = new SKPoint(light, 1);
+            SKPoint[] positions = _positions[_count / _perBatch];
+            SKPoint[] coordinates = _coordinates[_count / _perBatch];
+            int v = (_count % _perBatch) * _places * Across;
+            float sign = amber[strip] ? -1 : 1;
+            for (int place = 0, at = strip * _places; place < _places; place++, at++, v += Across)
+            {
+                float light = sign * (lights[at] + ((place & 1) * Apart));
+                positions[v] = new SKPoint(xs[at] - _normalX[at], ys[at] - _normalY[at]);
+                positions[v + 1] = new SKPoint(xs[at] + _normalX[at], ys[at] + _normalY[at]);
+                coordinates[v] = new SKPoint(light, -1);
+                coordinates[v + 1] = new SKPoint(light, 1);
+            }
         }
-
-        _count++;
     }
 
     /// <summary>Draws the gathered strips, adding their light in their colour, and empties the frame's room.</summary>
@@ -208,5 +227,46 @@ internal sealed class OrbLines
         }
 
         return indices;
+    }
+
+    /// <summary>
+    /// Each place's way across its strip, half its width long: square to the way from the place before to the place after
+    /// (a strip's end uses itself), none where that way has no length.
+    /// </summary>
+    private void Normals(ReadOnlySpan<float> xs, ReadOnlySpan<float> ys, ReadOnlySpan<float> halfWidths, int places)
+    {
+        int width = Vector<float>.Count;
+        int at = 1;
+        for (; at + width + 1 <= places; at += width)
+        {
+            Vector<float> dx = new Vector<float>(xs[(at + 1)..]) - new Vector<float>(xs[(at - 1)..]);
+            Vector<float> dy = new Vector<float>(ys[(at + 1)..]) - new Vector<float>(ys[(at - 1)..]);
+            Vector<float> length = Vector.SquareRoot((dx * dx) + (dy * dy));
+            Vector<float> scale = Vector.ConditionalSelect(Vector.GreaterThan(length, Vector<float>.Zero), new Vector<float>(halfWidths[at..]) / length, Vector<float>.Zero);
+            (-dy * scale).CopyTo(_normalX, at);
+            (dx * scale).CopyTo(_normalY, at);
+        }
+
+        for (; at < places; at++)
+        {
+            Normal(xs, ys, halfWidths, at, at - 1, Math.Min(places - 1, at + 1));
+        }
+
+        // Each strip's ends use themselves for the place beyond.
+        for (int first = 0; first < places; first += _places)
+        {
+            Normal(xs, ys, halfWidths, first, first, first + 1);
+            Normal(xs, ys, halfWidths, first + _places - 1, first + _places - 2, first + _places - 1);
+        }
+    }
+
+    private void Normal(ReadOnlySpan<float> xs, ReadOnlySpan<float> ys, ReadOnlySpan<float> halfWidths, int at, int before, int after)
+    {
+        float dx = xs[after] - xs[before];
+        float dy = ys[after] - ys[before];
+        float length = MathF.Sqrt((dx * dx) + (dy * dy));
+        float scale = length > 0 ? halfWidths[at] / length : 0;
+        _normalX[at] = -dy * scale;
+        _normalY[at] = dx * scale;
     }
 }

@@ -71,27 +71,8 @@ internal sealed class OrbScene : IDisposable
     private const double TiltZ = -0.30;
     private const double TiltX = 0.38;
 
-    // The fog's light: each ribbon's light (many fine currents' 0.9 of the flow's 0.5), a break-away's more, and its
-    // half-width, 0.9 of a pixel on the design's orb, which is 560 CSS pixels wide on Tim's screen.
-    private const double FlowLight = 0.5 * 0.9;
-    private const double StrayLight = 1.25;
-    private const double RibbonHalfWidth = 0.9 / 560;
-
-    // Each ribbon's places, evenly along the flow's trail of 36 frames, head to tail.
-    private const int RibbonPlaces = 23;
-    private const double RibbonStep = (OrbFlow.Trail - 1.0) / (RibbonPlaces - 1);
-
-    // The feeding heart: the ribbons within 6 of the centre (more as the core pushes) grow wider and brighter.
-    private const double HeartReach = 6;
-    private const double HeartWider = 1.4;
-    private const double HeartBrighter = 0.4;
-
     private static readonly SKColor Blue = new(76, 168, 232);
     private static readonly SKColor CoreLight = new(216, 243, 255);
-
-    // Along each ribbon, from its head to its tail: its light fading and its width narrowing.
-    private static readonly double[] Fade = [.. Enumerable.Range(0, RibbonPlaces).Select(m => Math.Pow(1 - ((double)m / (RibbonPlaces - 1)), 1.4))];
-    private static readonly double[] Taper = [.. Enumerable.Range(0, RibbonPlaces).Select(m => 1 - (0.5 * m / (RibbonPlaces - 1)))];
 
     private readonly OrbMark _mark;
     private readonly SKImage _sprite;
@@ -104,9 +85,8 @@ internal sealed class OrbScene : IDisposable
     private readonly OrbBody _body;
     private readonly OrbLines _lines;
     private readonly OrbLines _ribbons;
-    private readonly SKPoint[] _ribbonPlaces = new SKPoint[RibbonPlaces];
-    private readonly float[] _ribbonWidths = new float[RibbonPlaces];
-    private readonly float[] _ribbonLights = new float[RibbonPlaces];
+    private readonly OrbRibbons _fogRibbons;
+    private readonly float[] _shakes;
     private readonly SKPoint[] _crustProjected = new SKPoint[OrbParticles.CrustCount];
     private readonly double[] _crustLight = new double[OrbParticles.CrustCount];
     private readonly SKRect[] _coreRects = new SKRect[OrbParticles.CoreCount];
@@ -132,7 +112,9 @@ internal sealed class OrbScene : IDisposable
         _opening = motion.Opening;
         _body = OrbBody.Create(_particles, mark, motion);
         _lines = OrbLines.Create(_particles.CrustLinks.Length / 2);
-        _ribbons = OrbLines.Create(_fog.Lanes * (1 + (_fog.Frames.ToArray().Max() / OrbFog.Ring)), RibbonPlaces);
+        _fogRibbons = OrbRibbons.Create(_fog);
+        _ribbons = OrbLines.Create(_fogRibbons.Capacity, OrbRibbons.Places);
+        _shakes = new float[_fog.Lanes * 2];
         Array.Fill(_coreRects, SKRect.Create(SpriteSize, SpriteSize));
     }
 
@@ -518,47 +500,36 @@ internal sealed class OrbScene : IDisposable
     }
 
     /// <summary>
-    /// The fog: each particle's ribbon along its lane, from its head back along its path, brightest at its head and fading
-    /// behind, its width its own changing thickness, narrowing behind. It fades in as it leaves the core and dims in its last
-    /// stretch, as it is taken into the crust; a break-away is a little brighter. The feeding heart is the same ribbons near
-    /// the centre, wider and brighter as the core pushes, as much as the core is idle (the active core shows instead). The
-    /// ribbons are as bright as the orb is dense, the same as idle's at idle's density.
+    /// The fog: each live particle's ribbon along its lane (<see cref="OrbRibbons"/>), turned with the fog, shaken by the
+    /// jitter and moved by Degraded's jerk as the crust is; the feeding heart is as much as the core is idle (the active
+    /// core shows instead).
     /// </summary>
     private void GatherFog(in Frame frame, in OrbLook look, OrbJerk? jerk, double now)
     {
-        double heart = 1 - Math.Clamp(look.Core, 0, 1);
-        double gain = FlowLight * (0.25 + (0.5 * look.Density)) / (0.25 + (0.5 * OrbLook.Idle.Density)) * frame.Light;
-        double push = _fog.Drive(now);
-        double heartReach = HeartReach * (0.85 + (0.15 * push));
-        double halfWidth = RibbonHalfWidth * 2 * frame.Half;
-        double radius = OrbParticles.CrustRadius * frame.Scale;
-        double reach = heartReach * heartReach;
-        Turn turn = frame.FogTurn;
-        ReadOnlySpan<int> trips = _fog.Frames;
-        for (int lane = 0; lane < _fog.Lanes; lane++)
+        bool shaking = frame.Shake(0) != 0 || frame.Shake(1) != 0;
+        if (shaking)
         {
-            for (long born = _fog.LastBorn(lane, now); now - born < trips[lane]; born -= OrbFog.Ring)
+            for (int at = 0; at < _shakes.Length; at++)
             {
-                double age = now - born;
-                OrbFog.FogPlace head = _fog.Place(lane, born, age);
-                double light = gain * OrbLook.Smooth(age / OrbOpening.FramesPerSecond / 0.1)
-                    * (1 - (0.75 * OrbLook.Smooth((Math.Sqrt((head.X * head.X) + (head.Y * head.Y) + (head.Z * head.Z)) - 22.5) / (OrbFlow.Taken - 22.5))))
-                    * (head.Stray ? StrayLight : 1);
-                for (int m = 0; m < RibbonPlaces; m++)
-                {
-                    OrbFog.FogPlace at = m == 0 ? head : _fog.Place(lane, born, age - (m * RibbonStep));
-                    Placed p = frame.Place(turn, at.X, at.Y, at.Z, lane * 2);
-                    double front = ((p.Z / radius) + 1) / 2;
-                    double away = (at.X * at.X) + (at.Y * at.Y) + (at.Z * at.Z);
-                    double near = away < reach ? (1 - OrbLook.Smooth(Math.Sqrt(away / reach))) * push * heart : 0;
-                    _ribbonPlaces[m] = Jerked(p.Point, frame, jerk);
-                    _ribbonWidths[m] = (float)(halfWidth * at.Thickness * (0.65 + (0.5 * front)) * Taper[m] * (1 + (HeartWider * near)));
-                    _ribbonLights[m] = (float)(light * Fade[m] * (0.5 + (0.5 * front)) * (1 + (HeartBrighter * near * near)));
-                }
-
-                _ribbons.Add(_ribbonPlaces, _ribbonWidths, _ribbonLights, OrbAmber.Turns(lane));
+                _shakes[at] = (float)frame.Shake(at);
             }
         }
+
+        var view = new OrbRibbons.RibbonView(
+            frame.FogTurn.Columns(),
+            frame.Scale,
+            frame.Centre,
+            frame.Focal,
+            CameraZ,
+            OrbParticles.CrustRadius * frame.Scale,
+            frame.Half,
+            _fog.Drive(now),
+            1 - Math.Clamp(look.Core, 0, 1),
+            OrbRibbons.RibbonView.LightOf(look, frame.Light),
+            now);
+        Frame seen = frame;
+        _fogRibbons.Build(view, shaking ? _shakes : [], jerk is { } shove ? point => Jerked(point, seen, shove) : null);
+        _fogRibbons.AddTo(_ribbons);
     }
 
     /// <summary>

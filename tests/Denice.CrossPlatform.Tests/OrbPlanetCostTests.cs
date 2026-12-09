@@ -68,7 +68,8 @@ public sealed class OrbPlanetCostTests(ITestOutputHelper output)
         rastered.Median.Should().BePositive();
     }
 
-    // A frame's cost on the wall clock: the median frame, which a busy machine's stalls move least, and the mean.
+    // A frame's cost on the wall clock: the quickest frame (the work alone, on a machine busy with other work), the median
+    // frame, and the mean.
     private static Cost PerFrame(TimeProvider clock, double from, Action<double> frame)
     {
         double[] each = new double[Frames];
@@ -79,11 +80,11 @@ public sealed class OrbPlanetCostTests(ITestOutputHelper output)
             each[at] = clock.GetElapsedTime(start).TotalMilliseconds;
         }
 
-        return new Cost(each.Order().ElementAt(Frames / 2), each.Average());
+        return new Cost(each.Min(), each.Order().ElementAt(Frames / 2), each.Average());
     }
 
-    private sealed record Cost(double Median, double Mean)
+    private sealed record Cost(double Least, double Median, double Mean)
     {
-        public override string ToString() => $"{Median:0.00} ms median ({Mean:0.00} mean) a frame";
+        public override string ToString() => $"{Least:0.00} ms quickest, {Median:0.00} ms median ({Mean:0.00} mean) a frame";
     }
 }

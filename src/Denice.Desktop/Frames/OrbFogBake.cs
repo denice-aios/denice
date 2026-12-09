@@ -3,11 +3,13 @@
 namespace Denice.Desktop.Frames;
 
 /// <summary>
-/// Bakes the fog's lanes (<see cref="OrbFog"/>) ahead of time from the flow (<see cref="OrbFlow"/>, its currents held
-/// still): the flow runs until it is under way, and of its rings the one whose births are the median of
-/// <see cref="Rings"/> is taken, so the fog holds as many particles as the flow does on average; every particle that sets
-/// off from the core during that ring is followed, frame by frame, to the crust, and its trip becomes a lane with its phase in the ring. Each lane is stored at
-/// the keyframes it passes and, between each two, on <see cref="OrbFog.Routes"/> routes of <see cref="OrbRig.Samples"/>
+/// Bakes the fog's lanes (<see cref="OrbFog"/>) ahead of time from the flow (<see cref="OrbFlow"/>): the flow runs until it
+/// is under way, and of its rings the one whose births are the median of <see cref="Rings"/> is taken, so the fog holds
+/// as many particles as the flow does on average; every particle that sets off from the core during that ring is
+/// followed, frame by frame, to the crust, and its trip becomes a lane with its phase in the ring. A lane keeps the
+/// particle's own way through the drifting currents, so its ribbon curves as the flow's did; a frame of the fog shows the
+/// young particles of one ring of the flow, the older ones of the ring after it, and so on. Each lane is stored at the
+/// keyframes it passes and, between each two, on <see cref="OrbFog.Routes"/> routes of <see cref="OrbRig.Samples"/>
 /// samples: the first the particle's own way, each other bowed a little away from it sideways at random, as the rigs'
 /// routes are. The heart's push is stored at each of the ring's keyframes. Seeded, in the base design (each particle's
 /// sudden changes at most 3 a second), so the same bake every time. Stored at half precision, which the bake keeps.
@@ -25,7 +27,7 @@ internal static class OrbFogBake
     internal static OrbFog Bake()
     {
         long start = MedianRing() * OrbFog.Ring;
-        OrbFlow flow = OrbFlow.CreateStill();
+        OrbFlow flow = OrbFlow.Create();
         var trips = new List<Trip>();
         var following = new Trip?[OrbFlow.Count];
         bool[] wasAlive = new bool[OrbFlow.Count];
@@ -78,7 +80,7 @@ internal static class OrbFogBake
     /// <summary>The ring, among <see cref="Rings"/> from <see cref="FirstRing"/>, whose births are the median.</summary>
     private static int MedianRing()
     {
-        OrbFlow flow = OrbFlow.CreateStill();
+        OrbFlow flow = OrbFlow.Create();
         int[] births = new int[Rings];
         bool[] wasAlive = new bool[OrbFlow.Count];
         for (long tick = 0; tick < (FirstRing + Rings) * (long)OrbFog.Ring; tick++)

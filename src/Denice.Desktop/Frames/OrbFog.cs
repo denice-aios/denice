@@ -35,6 +35,10 @@ internal sealed class OrbFog
     private const int StepPlaces = 1 + (Routes * OrbRig.Samples);
     private const uint RouteSeed = 907;
 
+    // The routes drawn for the keyframes, repeating after this many (11 minutes): looked up, not drawn, each place.
+    private const int RouteKeys = 4096;
+    private static readonly byte[] RouteOf = [.. Enumerable.Range(0, RouteKeys).Select(key => (byte)(SeededRandom.Mix(RouteSeed, (uint)key, 0) % Routes))];
+
     private readonly int[] _phase;
     private readonly int[] _frames;
     private readonly int[] _from;
@@ -123,7 +127,7 @@ internal sealed class OrbFog
     /// <summary>Gets the route a step takes: drawn from the seed and the keyframe it leaves.</summary>
     /// <param name="key">The step's first keyframe, counted on the frame clock (frame / 10).</param>
     /// <returns>The route.</returns>
-    internal static int Route(long key) => (int)(SeededRandom.Mix(RouteSeed, unchecked((uint)key), unchecked((uint)(key >> 32))) % Routes);
+    internal static int Route(long key) => RouteOf[key & (RouteKeys - 1)];
 
     /// <summary>
     /// Gets the frame the last particle of a lane set off at, at or before a time of the frame clock; the ones before it
@@ -144,23 +148,32 @@ internal sealed class OrbFog
     /// <returns>The place.</returns>
     internal FogPlace Place(int lane, long born, double age)
     {
-        double clamped = Math.Clamp(age, 0, _frames[lane] - 1);
-        double along = (clamped - _from[lane]) / Spacing;
-        int index = Math.Min((int)along, (_steps[lane] * (OrbRig.Samples + 1)) - 1);
-        double s = along - index;
-        int step = index / (OrbRig.Samples + 1);
-        int sample = index - (step * (OrbRig.Samples + 1));
-        int route = Route(((born + _from[lane]) / OrbGraph.KeyFrames) + step);
-        int at = _first[lane] + (step * StepPlaces);
-        int a = (sample == 0 ? at : at + 1 + (route * OrbRig.Samples) + sample - 1) * Channels;
-        int b = (sample == OrbRig.Samples ? at + StepPlaces : at + 1 + (route * OrbRig.Samples) + sample) * Channels;
-        float w = _places[a + 3];
-        return new FogPlace(
-            (float)(_places[a] + ((_places[b] - _places[a]) * s)),
-            (float)(_places[a + 1] + ((_places[b + 1] - _places[a + 1]) * s)),
-            (float)(_places[a + 2] + ((_places[b + 2] - _places[a + 2]) * s)),
-            (float)(Math.Abs(w) + ((Math.Abs(_places[b + 3]) - Math.Abs(w)) * s)),
-            w < 0);
+        float w = Read(lane, FirstKey(lane, born), age, out float x, out float y, out float z);
+        return new FogPlace(x, y, z, Math.Abs(w), w < 0);
+    }
+
+    /// <summary>
+    /// Reads a particle's ribbon from its lane: its places at its head's age and every <paramref name="step"/> frames before,
+    /// as many as the spans hold, as <see cref="Place"/> gives each.
+    /// </summary>
+    /// <param name="lane">The lane.</param>
+    /// <param name="born">The frame of the frame clock the particle set off.</param>
+    /// <param name="head">Its age in frames.</param>
+    /// <param name="step">The frames between two places of the ribbon.</param>
+    /// <param name="places">The ribbon's places from its head: x, y, z and the thickness, each its own span, all as long.</param>
+    /// <returns>Whether it has broken away from its stream at its head.</returns>
+    internal bool Ribbon(int lane, long born, double head, double step, in RibbonSpans places)
+    {
+        long key = FirstKey(lane, born);
+        bool stray = false;
+        for (int place = 0; place < places.X.Length; place++)
+        {
+            float w = Read(lane, key, head - (place * step), out places.X[place], out places.Y[place], out places.Z[place]);
+            places.Thickness[place] = Math.Abs(w);
+            stray |= place == 0 && w < 0;
+        }
+
+        return stray;
     }
 
     /// <summary>Gets the frame of the ring a lane's particles are taken in by the crust at.</summary>
@@ -191,6 +204,34 @@ internal sealed class OrbFog
         phase >= 0 && phase < Ring && frames > 0 && from <= 0 && from > -OrbGraph.KeyFrames && (phase + from) % OrbGraph.KeyFrames == 0
         && steps > 0 && from + (steps * OrbGraph.KeyFrames) >= frames - 1;
 
+    /// <summary>The keyframe, counted on the frame clock, of a particle's first stored place.</summary>
+    private long FirstKey(int lane, long born) => (born + _from[lane]) / OrbGraph.KeyFrames;
+
+    /// <summary>
+    /// A particle's place at an age of its trip: x, y and z, and its signed thickness returned. Its lane's stored places are
+    /// the keyframes' and, between, the step's route's; the place runs straight between them.
+    /// </summary>
+    private float Read(int lane, long firstKey, double age, out float x, out float y, out float z)
+    {
+        double along = (Math.Clamp(age, 0, _frames[lane] - 1) - _from[lane]) / Spacing;
+        int index = Math.Min((int)along, (_steps[lane] * (OrbRig.Samples + 1)) - 1);
+        float s = (float)(along - index);
+        int step = index / (OrbRig.Samples + 1);
+        int sample = index - (step * (OrbRig.Samples + 1));
+        int route = Route(firstKey + step);
+        int at = _first[lane] + (step * StepPlaces);
+        int a = (sample == 0 ? at : at + 1 + (route * OrbRig.Samples) + sample - 1) * Channels;
+        int b = (sample == OrbRig.Samples ? at + StepPlaces : at + 1 + (route * OrbRig.Samples) + sample) * Channels;
+        float[] places = _places;
+        x = places[a] + ((places[b] - places[a]) * s);
+        y = places[a + 1] + ((places[b + 1] - places[a + 1]) * s);
+        z = places[a + 2] + ((places[b + 2] - places[a + 2]) * s);
+        float wa = places[a + 3];
+        float wb = places[b + 3];
+        float w = Math.Abs(wa) + ((Math.Abs(wb) - Math.Abs(wa)) * s);
+        return wa < 0 ? -w : w;
+    }
+
     /// <summary>A place on a lane: x, y and z in the orb's units before the fog's turn, the thickness, and whether it has broken away.</summary>
     /// <param name="X">The x.</param>
     /// <param name="Y">The y, up.</param>
@@ -199,4 +240,25 @@ internal sealed class OrbFog
     /// <param name="Stray">Whether it has broken away from its stream.</param>
     [StructLayout(LayoutKind.Auto)]
     internal readonly record struct FogPlace(float X, float Y, float Z, float Thickness, bool Stray);
+
+    /// <summary>Where a ribbon's places are read into: x, y, z and the thickness, each its own span, all as long.</summary>
+    /// <param name="x">The places' x.</param>
+    /// <param name="y">The places' y.</param>
+    /// <param name="z">The places' z.</param>
+    /// <param name="thickness">The places' thickness.</param>
+    [StructLayout(LayoutKind.Auto)]
+    internal readonly ref struct RibbonSpans(Span<float> x, Span<float> y, Span<float> z, Span<float> thickness)
+    {
+        /// <summary>Gets the places' x.</summary>
+        internal Span<float> X { get; } = x;
+
+        /// <summary>Gets the places' y.</summary>
+        internal Span<float> Y { get; } = y;
+
+        /// <summary>Gets the places' z.</summary>
+        internal Span<float> Z { get; } = z;
+
+        /// <summary>Gets the places' thickness.</summary>
+        internal Span<float> Thickness { get; } = thickness;
+    }
 }
