@@ -24,15 +24,43 @@ namespace Denice.CrossPlatform.Tests;
 public sealed class BootShowTests
 {
     private const double Frame = 1.0 / 60;
-    private const double Lead = 0.08;
+    private const int ShortLeadFrames = MixerCore.SampleRate * 8 / 100;
     private const double Step = 10.0 / 60;
     private const double Stored = 1e-6;
+    private static readonly double Lead = HostSound.Inviting.LeadSeconds;
     private readonly FakeTimeProvider _clock = new(PacingClock.RunStart);
 
     [Fact]
-    public void AFastStartStillHoldsTheMarkForItsMinimumThenPlaysStraightThrough()
+    public void AFastStartHoldsTheMarkUntilTheSoundsLeadFitsAfterReady()
     {
         BootShow show = Show();
+        Play(show, 0, 0.3);
+
+        show.Ready(0.3);
+
+        double earliest = Math.Max(BootShow.JitterFrom, 0.3 + Lead);
+        show.JitterAt.Should().BeGreaterThanOrEqualTo(earliest - 1e-9, "the jitter waits for the mark's minimum hold and for the sound's lead after ready");
+        show.JitterAt.Should().BeLessThan(earliest + (4 * Step) + 1e-9, "the jitter starts at a return to the mark within a loop and a step");
+        ShouldBeShared(show.JitterAt);
+        show.Sound.Should().BeSameAs(HostSound.Inviting);
+        show.SoundAt.Should().BeApproximately(show.JitterAt - Lead, 1e-9, "the sound starts its lead before the jitter");
+        show.SoundAt.Should().BeGreaterThanOrEqualTo(0.3, "the sound is planned at ready, never before it");
+        Play(show, 0.3, show.JitterAt - Frame);
+        OrbLook held = show.Advance(show.JitterAt - Frame).Look;
+        held.Morph.Should().Be(1, "the mark holds until the jitter");
+        held.Jitter.Should().Be(0);
+        show.Advance(show.JitterAt).Look.Jitter.Should().Be(1, "the jitter starts at its planned return to the mark");
+        show.Advance(show.JitterAt + (BootShow.End - BootShow.JitterFrom) - Frame);
+        show.Finished.Should().BeFalse();
+        show.Advance(show.JitterAt + (BootShow.End - BootShow.JitterFrom));
+        show.Finished.Should().BeTrue();
+    }
+
+    [Fact]
+    public void AFastStartWithASoundWhoseLeadFitsStillHoldsTheMarkForItsMinimumThenPlaysStraightThrough()
+    {
+        HostSound sound = HostSound.Read(BootSoundTests.Wav(new short[ShortLeadFrames * 2], cue: ShortLeadFrames));
+        BootShow show = BootShow.Create(sound);
         Play(show, 0, 0.3);
 
         show.Ready(0.3);
@@ -41,8 +69,8 @@ public sealed class BootShowTests
         show.JitterAt.Should().BeApproximately(BootShow.JitterFrom, 1e-9, "ready at 0.3 s still shows the mark until 2.0 s, the lead-in's end");
         ShouldMatch(show.Advance(BootShow.JitterFrom - Frame).Look, BootShow.LookAt(BootShow.JitterFrom - Frame));
         show.Advance(BootShow.JitterFrom).Look.Jitter.Should().Be(1, "the jitter starts at its beat");
-        show.Sound.Should().BeSameAs(HostSound.Inviting);
-        show.SoundAt.Should().BeApproximately(BootShow.JitterFrom - Lead, 1e-9, "the sound starts its 0.08 s lead before the jitter");
+        show.Sound.Should().BeSameAs(sound);
+        show.SoundAt.Should().BeApproximately(BootShow.JitterFrom - sound.LeadSeconds, 1e-9, "the sound starts its lead before the jitter");
         show.Advance(BootShow.End - Frame);
         show.Finished.Should().BeFalse();
         show.Advance(BootShow.End);
@@ -103,7 +131,7 @@ public sealed class BootShowTests
         show.JitterAt.Should().BeInRange(3 + Lead, 3 + Lead + (4 * Step) + 1e-9);
         show.SoundAt.Should().Be(soundAt);
 
-        Play(show, 0, 10);
+        Play(show, 0, show.JitterAt + (BootShow.End - BootShow.JitterFrom));
 
         show.Finished.Should().BeTrue();
     }
@@ -151,7 +179,7 @@ public sealed class BootShowTests
         show.FollowMotion(true);
         show.Advance(1.2).Faster.Should().BeFalse();
         show.Ready(1.2);
-        Play(show, 1.2, BootShow.End + 1);
+        Play(show, 1.2, show.JitterAt + (BootShow.End - BootShow.JitterFrom));
         show.Finished.Should().BeTrue("the show plays the same in both");
     }
 
@@ -184,13 +212,16 @@ public sealed class BootShowTests
         frames.Ready();
         frames.ShowFinished.Should().BeFalse();
         BootShow planned = BootShow.Create();
+        planned.Advance(0);
+        planned.Advance(3);
         planned.Ready(3);
         statistics.ShowReadySeconds.Should().Be(3, "the statistics keep when ready reached the show on the frame clock");
         statistics.ShowJitterSeconds.Should().BeApproximately(planned.JitterAt, 1e-9, "and the jitter the show's rule puts after it");
         _clock.Advance(TimeSpan.FromSeconds(Frame));
         frames.Ready();
         statistics.ShowReadySeconds.Should().Be(3, "only the first ready counts");
-        for (int frame = 0; frame < 60 && !(host.Window.Presented[^1].Look.Jitter > 0); frame++)
+        int framesToJitter = (int)Math.Ceiling((planned.JitterAt - 3) / Frame) + 1;
+        for (int frame = 0; frame < framesToJitter && !(host.Window.Presented[^1].Look.Jitter > 0); frame++)
         {
             _clock.Advance(TimeSpan.FromSeconds(Frame));
             frames.Render();
