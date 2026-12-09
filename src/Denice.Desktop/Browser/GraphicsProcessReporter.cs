@@ -12,9 +12,10 @@ namespace Denice.Desktop.Browser;
 /// waited on with the OS's exit signal (<see cref="IProcessExits"/>) on a thread of its own; when it ends,
 /// <c>webengine.graphics</c> is reported Down to the status door (<see cref="IStatus"/>): the pictures stopped. A new
 /// process starting is not Up: Up is reported only once the page draws again (<see cref="GraphicsStatusWatch"/>). Each
-/// reported end is also a <see cref="GraphicsLosses"/> request, on which the browser replaces itself. The end of a process
-/// that is no longer the current one, or of the current one once the browser has stopped watching (it is shutting down),
-/// is not reported. Thread-safe. One per process, made only in the assembly's Register method.
+/// reported end is also a <see cref="GraphicsLosses"/> request, on which the browser replaces itself. A new process that
+/// announces itself while another is current ends that one the same way, before the OS signals its end. The end of a
+/// process that is no longer the current one, or of the current one once the browser has stopped watching (it is shutting
+/// down), is not reported. Thread-safe. One per process, made only in the assembly's Register method.
 /// </summary>
 internal sealed class GraphicsProcessReporter
 {
@@ -44,7 +45,15 @@ internal sealed class GraphicsProcessReporter
     /// <returns>A task that completes once the process has ended and its end is handled.</returns>
     internal Task Announced(int processId)
     {
-        Volatile.Write(ref _current, processId);
+        // Chromium runs one graphics process: a new one announcing itself while another is current means that one is gone,
+        // even when the OS has not signalled its end yet (Windows CI run 48199233412: the new process announced itself
+        // first, and the page stayed dead with no Down).
+        int previous = Interlocked.Exchange(ref _current, processId);
+        if (previous != 0 && previous != processId)
+        {
+            Lost(string.Create(CultureInfo.InvariantCulture, $"gpu process {previous} lost; gpu process {processId} started"));
+        }
+
         Interlocked.Increment(ref _announced);
         ServiceLookup.Get<IConsole>().WriteLine(string.Create(CultureInfo.InvariantCulture, $"{IStatus.WebEngineGraphics} process={processId} started ms={ServiceLookup.Get<IRunClock>().Milliseconds}"));
         return Task.Factory.StartNew(() => Watch(processId), CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
@@ -74,9 +83,15 @@ internal sealed class GraphicsProcessReporter
 
         if (Interlocked.CompareExchange(ref _current, 0, processId) == processId)
         {
-            Interlocked.Increment(ref _losses);
-            ServiceLookup.Get<IStatus>().Report(IStatus.WebEngineGraphics, PartState.Down, Exited(processId, exitCode));
-            ServiceLookup.Get<GraphicsLosses>().Ask();
+            Lost(Exited(processId, exitCode));
         }
+    }
+
+    // The current process is gone: Down, with why, and a loss for the browser to replace itself on.
+    private void Lost(string reason)
+    {
+        Interlocked.Increment(ref _losses);
+        ServiceLookup.Get<IStatus>().Report(IStatus.WebEngineGraphics, PartState.Down, reason);
+        ServiceLookup.Get<GraphicsLosses>().Ask();
     }
 }
