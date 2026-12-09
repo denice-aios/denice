@@ -40,7 +40,7 @@ public sealed class OrbRibbonLodTests(ITestOutputHelper output)
     }
 
     [Fact]
-    public void AnIdleFrameHandsSkiaAThirdOfTheVerticesOrFewerAndADegradedJerkDrawsEveryPlace()
+    public void AnIdleFrameHandsSkiaAThirdOfTheVerticesOrFewer_AndADegradedJerkKeepsThatAndBreaksItsLinesAtTheSlices()
     {
         using TestLayer layer = TestLookup.Begin(Unfaked.Production);
         using OrbScene scene = Scene();
@@ -50,20 +50,22 @@ public sealed class OrbRibbonLodTests(ITestOutputHelper output)
         OrbPose idle = OrbPose.AtRest(OrbLook.Idle) with { Faster = true };
         scene.Draw(nothing, 6, SKRect.Create(Size, Size), idle);
         int shown = cost.Vertices;
-        int shownPlaces = cost.Places;
+        int shownStrips = cost.Strips;
         scene.EveryPlace = true;
         scene.Draw(nothing, 6, SKRect.Create(Size, Size), idle);
         int every = cost.Vertices;
         scene.EveryPlace = false;
         scene.Draw(nothing, 6, SKRect.Create(Size, Size), idle with { Degraded = new OrbDegradedLook(0, 7, 0.5) });
-        int jerked = cost.Places;
+        int jerked = cost.Vertices;
+        int jerkedStrips = cost.Strips;
 
         // Before, a frame handed every particle's whole trail: 4,000 ribbons of 36 places, 3 vertices each.
         const int before = OrbFlow.Count * OrbFlow.Trail * 3;
         output.WriteLine($"An idle frame hands Skia {shown:N0} vertices; through every place of its live ribbons, {every:N0}; before, {before:N0} and more.");
         shown.Should().BeLessThanOrEqualTo(before / 3, "a ribbon's straight runs, faint tails and unlit links are left out");
         shown.Should().BeLessThan(every, "the stored fog's ribbons are already a few places each, so leaving out straight runs and faint tails trims what is left");
-        jerked.Should().BeGreaterThan(shownPlaces, "a jerk shoves the orb in slices, so every place of a ribbon is drawn");
+        jerkedStrips.Should().BeGreaterThan(shownStrips, "a jerk breaks the lines and ribbons where they cross its slices");
+        jerked.Should().BeLessThan(every, "and still leaves out what does not show");
     }
 
     [Fact]

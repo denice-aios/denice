@@ -16,6 +16,18 @@ namespace Denice.Desktop.Frames;
 [StructLayout(LayoutKind.Auto)]
 internal readonly record struct OrbSlices(OrbJerk? Jerk, SKPoint Centre, double Unit)
 {
+    private readonly SKPoint[]? _shoves;
+    private readonly int _first;
+    private readonly int _count;
+
+    private OrbSlices(OrbJerk? jerk, SKPoint centre, double unit, SKPoint[] shoves, int first, int count)
+        : this(jerk, centre, unit)
+    {
+        _shoves = shoves;
+        _first = first;
+        _count = count;
+    }
+
     /// <summary>Gets a value indicating whether lines are cut at the slices' edges now: only while a shove is not zero.</summary>
     internal bool Cutting => Jerk is { Still: false };
 
@@ -35,19 +47,55 @@ internal readonly record struct OrbSlices(OrbJerk? Jerk, SKPoint Centre, double 
     /// <returns>The point, shoved.</returns>
     internal SKPoint Shoved(SKPoint point, int slice)
     {
-        if (Jerk is not { } jerk)
+        if (Jerk is null)
         {
             return point;
         }
 
-        SKPoint shove = jerk.SliceShove(slice);
+        SKPoint shove = Shove(slice);
         return new SKPoint((float)(point.X + (shove.X * Unit)), (float)(point.Y - (shove.Y * Unit)));
     }
 
-    /// <summary>Gets a slice's shove in scene coordinates.</summary>
+    /// <summary>Gets a slice's shove, in the orb's units, up positive: from the worked-out shoves where it has them.</summary>
     /// <param name="slice">The slice.</param>
     /// <returns>The shove, or none.</returns>
-    internal SKPoint Shove(int slice) => Jerk is { } jerk ? jerk.SliceShove(slice) : SKPoint.Empty;
+    internal SKPoint Shove(int slice)
+    {
+        int at = slice - _first;
+        if (_shoves is not null && at >= 0 && at < _count)
+        {
+            return _shoves[at];
+        }
+
+        return Jerk is { } jerk ? jerk.SliceShove(slice) : SKPoint.Empty;
+    }
+
+    /// <summary>
+    /// Gets these slices with every shove within a reach of the centre worked out once into a buffer, so a frame's many
+    /// points each look their slice's shove up instead of working it out.
+    /// </summary>
+    /// <param name="shoves">The buffer, kept from frame to frame; slices past its length are worked out as needed.</param>
+    /// <param name="reach">How far from the centre the shoves are worked out, in scene points.</param>
+    /// <returns>The slices.</returns>
+    internal OrbSlices Worked(SKPoint[] shoves, double reach)
+    {
+        ArgumentNullException.ThrowIfNull(shoves);
+        if (Jerk is not { } jerk)
+        {
+            return this;
+        }
+
+        double units = reach / Unit;
+        double[] corners = [jerk.Across(-units, -units), jerk.Across(units, -units), jerk.Across(-units, units), jerk.Across(units, units)];
+        int first = (int)Math.Floor(corners.Min());
+        int count = Math.Min(shoves.Length, (int)Math.Floor(corners.Max()) - first + 1);
+        for (int at = 0; at < count; at++)
+        {
+            shoves[at] = jerk.SliceShove(first + at);
+        }
+
+        return new OrbSlices(jerk, Centre, Unit, shoves, first, count);
+    }
 
     private double X(SKPoint point) => (point.X - Centre.X) / Unit;
 

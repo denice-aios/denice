@@ -84,11 +84,11 @@ public sealed class BootShowTests
     [InlineData(1.0)]
     [InlineData(4.2)]
     [InlineData(8)]
-    public void TheWarmUp_StaticThenTwoTurnsOverTwoSecondsThenAQuarterSecondStill_EndsAtTheThump(double ready)
+    public void TheWarmUp_StaticThenOneTurnOverTwoSecondsThenAQuarterSecondStill_EndsAtTheThump(double ready)
     {
         // Tim: "warm up, .25 turn starts / turn for 2.0 / .25 after turn ends stable. / Durring that time static. / End
         // thump." and "Static start's when it has to... maybe when the turn starts.  Do the math the end of the static and
-        // the thump and the still time shoudl align corectly."
+        // the thump and the still time shoudl align corectly." and "the logo should only do two flips.  4 is too much."
         BootShow show = Show();
         Play(show, 0, ready);
         show.CoinTurnsAt(ready).Should().Be(0, "the coin is still before ready");
@@ -101,8 +101,8 @@ public sealed class BootShowTests
         show.SoundAt.Should().BeGreaterThanOrEqualTo(Math.Max(ready, BootShow.MarkFormed) - 1e-9, "the warm-up starts once Denice is ready and the coin has formed");
         show.SoundAt.Should().BeLessThanOrEqualTo(turnsFrom, "the static starts as the turns do, a moment before");
         show.CoinTurnsAt(turnsFrom - Frame).Should().Be(0, "still before the turns");
-        show.CoinTurnsAt(turnsFrom + 1).Should().BeApproximately(1, 1e-9, "one turn a second");
-        show.CoinTurnsAt(thump - BootShow.CoinStillSeconds).Should().Be(BootShow.CoinTurns, "exactly two turns, over 2.0 s");
+        show.CoinTurnsAt(turnsFrom + 1).Should().BeApproximately(0.5, 1e-9, "the flip to its back, a second in");
+        show.CoinTurnsAt(thump - BootShow.CoinStillSeconds).Should().Be(1, "exactly one full turn, two flips, over 2.0 s, back at its start angle");
         show.CoinTurnsAt(thump - BootShow.CoinStillSeconds - Frame).Should().BeLessThan(BootShow.CoinTurns);
         show.CoinTurnsAt(thump).Should().Be(BootShow.CoinTurns, "still for 0.25 s before the thump");
         show.Advance(thump - Frame).Look.Jitter.Should().Be(0);

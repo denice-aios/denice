@@ -104,9 +104,9 @@ public sealed class ShapeTests
         float[] widths = [.. across.Select(_ => 1f)];
         SKColor[] colors = [.. across.Select(_ => SKColors.White)];
         var shoving = new OrbSlices(OrbJerk.Of(new OrbDegradedLook(1, 3, 0.2), 1), centre, 4);
-        var still = new OrbSlices(OrbJerk.Of(new OrbDegradedLook(1, 3, 0.6), 1), centre, 4);
+        var still = new OrbSlices(OrbJerk.Of(new OrbDegradedLook(0, 9, 1) { Since = 2, ComingOut = true }, 1), centre, 4);
         shoving.Cutting.Should().BeTrue();
-        still.Cutting.Should().BeFalse("the shove is back to zero");
+        still.Cutting.Should().BeFalse("the shove is back to zero where Degraded has come out");
 
         OrbLines broken = OrbLines.Create(64, across.Length);
         broken.Add(across, widths, colors, shoving);
@@ -120,8 +120,7 @@ public sealed class ShapeTests
         broken.Count.Should().BeGreaterThan(1, "a piece for each run of slices, each moved by its own slice's shove");
         whole.Count.Should().Be(1, "at zero the pieces line up and the line is whole");
         link.Count.Should().BeGreaterThan(1, "a crust link breaks the same way");
-        SKPoint edge = across[0];
-        shoving.Shoved(edge, (int)Math.Floor(shoving.Across(edge))).Should().NotBe(edge, "the line's first piece is shoved");
+        across.Should().Contain(point => shoving.Shoved(point) != point, "some of the line's pieces are shoved");
     }
 
     internal static ShapeMaterial Material(ShapeMaterialKind kind, double opacity) => new(kind, new SKColor(200, 160, 120), opacity);

@@ -1,5 +1,6 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using System.Globalization;
 using Denice.Composition;
 using Denice.Desktop.Boot;
 using Denice.Desktop.Frames;
@@ -43,13 +44,26 @@ public sealed class OrbCostTests(ITestOutputHelper output)
             foreach (Part part in Parts)
             {
                 Measured measured = Measure(part, reduced);
-                output.WriteLine($"{part.Name}, Reduce Motion {(reduced ? "on" : "off")}: {measured.Built:0.00} ms a frame built, {measured.Rastered:0.00} ms drawn on the CPU raster; {measured.Vertices:N0} vertices a frame on average, {measured.MostVertices:N0} at most.");
+                output.WriteLine($"{part.Name}, Reduce Motion {(reduced ? "on" : "off")}: {measured.Built:0.00} ms a frame built, {measured.Rastered:0.00} ms drawn on the CPU raster; {measured.Vertices:N0} vertices a frame on average, {measured.MostVertices:N0} at most; stages (ms) {measured.Stages}.");
                 measured.Built.Should().BePositive();
                 measured.Vertices.Should().BePositive();
             }
         }
 
         shipped.Should().BePositive();
+    }
+
+    [Fact]
+    public void ADegradedFrame_CostsLittleMoreThanAnIdleOne()
+    {
+        // Degraded must hold 60 frames a second: its frame is built in no more than a quarter more time than idle's, which a
+        // Release build on the Mac takes well inside 16.7 ms (the runners measure with coverage on, so the limit is relative).
+        using TestLayer layer = TestLookup.Begin(Unfaked.Production);
+        Measured idle = Measure(Parts[1], reduced: false);
+        Measured degraded = Measure(Parts[2], reduced: false);
+        output.WriteLine($"Idle {idle.Built:0.00} ms a frame built; Degraded {degraded.Built:0.00} ms.");
+        degraded.Built.Should().BeLessThan(idle.Built * 1.25, "cutting the lines at the slices costs little");
+        degraded.Vertices.Should().BeLessThan(idle.Vertices * 6 / 5, "a jerk leaves out what does not show, as idle does");
     }
 
     private static Measured Measure(Part part, bool reduced)
@@ -76,6 +90,7 @@ public sealed class OrbCostTests(ITestOutputHelper output)
         }
 
         double built = clock.GetElapsedTime(start).TotalMilliseconds / poses.Length;
+        string stages = string.Join(", ", Enum.GetValues<OrbFrameStage>().Select(stage => string.Create(CultureInfo.InvariantCulture, $"{stage} {cost.Milliseconds(stage):0.00}")));
         scene.Cost = null;
         start = clock.GetTimestamp();
         for (int frame = 0; frame < poses.Length; frame++)
@@ -85,7 +100,7 @@ public sealed class OrbCostTests(ITestOutputHelper output)
         }
 
         double rastered = clock.GetElapsedTime(start).TotalMilliseconds / poses.Length;
-        return new Measured(built, rastered, vertices / poses.Length, most);
+        return new Measured(built, rastered, vertices / poses.Length, most, stages);
     }
 
     private static void Play(OrbScene scene, SKCanvas canvas, SKRect slot, OrbPose[] poses, Part part)
@@ -117,5 +132,5 @@ public sealed class OrbCostTests(ITestOutputHelper output)
 
     private sealed record Part(string Name, int From, int To, bool Down);
 
-    private sealed record Measured(double Built, double Rastered, long Vertices, long MostVertices);
+    private sealed record Measured(double Built, double Rastered, long Vertices, long MostVertices, string Stages);
 }

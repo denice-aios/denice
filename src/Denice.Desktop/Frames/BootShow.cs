@@ -53,8 +53,8 @@ internal sealed class BootShow
     /// <summary>The most steps in one loop of the held mark.</summary>
     internal const int LoopStepsMax = 3;
 
-    /// <summary>The coin's full turns in the warm-up.</summary>
-    internal const int CoinTurns = 2;
+    /// <summary>The coin's full turns in the warm-up: two flips, front to back to front (Tim: "the logo should only do two flips.  4 is too much.").</summary>
+    internal const int CoinTurns = 1;
 
     /// <summary>The seconds the coin's turns take (Tim: "turn for 2.0").</summary>
     internal const double CoinTurnSeconds = 2.0;

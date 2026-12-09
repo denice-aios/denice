@@ -6,15 +6,15 @@ using SkiaSharp;
 namespace Denice.Desktop.Frames;
 
 /// <summary>
-/// One frame of a Degraded jerk path, as ring.html draws it (decided: "New angle each burst" at "Light (0.35)"): the orb,
-/// as seen, is cut into parallel slices at a new angle and thickness for each path, and some slices are shoved along that
-/// angle. Each shove jumps to its full size at its moment, holds there, and snaps straight back to nothing, so the orb is
-/// still at every shared keyframe. Tim's rate (Tim: "Okay it should be 2 per second for reduced motion and 4 for
-/// faster."): with the OS Reduce Motion setting on, 2 shoves a second; with it off, the faster mode, 4. The shoves keep
-/// their even beat from the path going in, so with Reduce Motion on one held path in three, 20 frames each, falls between
-/// two shoves; the path coming out always shoves once, so going in, held and coming out all jerk (Tim: "That's it it's all
-/// in all"). The size is the approved Light (0.35). Every point of the orb, the shell's and the core's, takes the same
-/// shove. Positions are in the orb's units as seen from the camera: across from the orb's centre, up positive.
+/// One frame of a Degraded jerk, as ring.html draws it (decided: "New angle each burst" at "Light (0.35)"): the orb, as
+/// seen, is cut into parallel slices at a new angle and thickness for each shove, and some slices are shoved along that
+/// angle. Tim's rate and length (Tim: "there can be 4 shoves a second (2 in reduced) but they must last .25 seconds or .5
+/// seconds respectrively."): with the OS Reduce Motion setting on, a shove each half second; with it off, the faster
+/// mode, one each quarter second. Each holds at its full size for its whole slot and the next replaces it at once, so from
+/// the shared keyframe where Degraded goes in to the one where it has come out, the orb is always torn, jumping to a new
+/// tear each slot; it is whole only before and after. The size is the approved Light (0.35). Every point of the orb, the
+/// shell's and the core's, takes the same shove. Positions are in the orb's units as seen from the camera: across from the
+/// orb's centre, up positive.
 /// </summary>
 [StructLayout(LayoutKind.Auto)]
 internal readonly struct OrbJerk
@@ -28,13 +28,6 @@ internal readonly struct OrbJerk
     // ring.html: the shove's light (0.35) and its multiplier.
     private const double Light = 0.35;
     private const double Strength = 3;
-
-    // Each mode's beat: the frames from one shove to the next, the frame of its path the first lands on, and the frames it
-    // holds; each shove lands and snaps back inside its own path, before the closing shared keyframe.
-    private const int BaseFirst = 2;
-    private const int BaseHold = 6;
-    private const int FasterFirst = 1;
-    private const int FasterHold = 3;
     private const double ThinnestSlice = 1.8;
     private const double ThickestSlice = 8;
 
@@ -49,7 +42,14 @@ internal readonly struct OrbJerk
 
     private OrbJerk(in OrbDegradedLook look, double pace)
     {
-        double seed = look.Path;
+        // The frames since Degraded went in, and the shove whose slot holds this frame.
+        int every = OrbOpening.FramesPerSecond / (pace > 1 ? FasterPerSecond : BasePerSecond);
+        double frame = (look.Since + Math.Clamp(look.Progress, 0, 1)) * OrbDegraded.PathFrames;
+        long shove = (long)Math.Floor((frame / every) + 1e-9);
+        Slot = shove;
+
+        // Each shove its own angle, slices and shoved slices, seeded by the path Degraded went in on and the shove.
+        double seed = ((look.Path - look.Since) * 97.0) + shove;
         double degrees = (25 + (40 * Unit(seed + 0.53, 8))) * (Noise(seed + 0.91, 8) < 0 ? -1 : 1);
         (double sin, double cos) = Math.SinCos(degrees * Math.PI / 180);
         _alongX = cos;
@@ -57,33 +57,13 @@ internal readonly struct OrbJerk
         _acrossX = -sin;
         _acrossY = cos;
         _thickness = ThinnestSlice + ((ThickestSlice - ThinnestSlice) * Unit(seed + 0.71, 8));
-        bool faster = pace > 1;
-        int every = OrbOpening.FramesPerSecond / (faster ? FasterPerSecond : BasePerSecond);
-        int first = faster ? FasterFirst : BaseFirst;
-        int hold = faster ? FasterHold : BaseHold;
-
-        // The frames since the path going in began, and the shove last landed on that beat.
-        long start = look.Since * OrbDegraded.PathFrames;
-        double frame = start + (Math.Clamp(look.Progress, 0, 1) * OrbDegraded.PathFrames);
-        long tick = (long)Math.Floor((frame - first) / every);
-        long landed = first + (tick * every);
-        Shoves = Count(start, first, every);
-        if (Shoves == 0 && look.ComingOut)
-        {
-            // The path coming out shoves once even where the beat falls between two.
-            Shoves = 1;
-            tick = -1 - look.Since;
-            landed = start + first;
-        }
-
-        bool shoving = frame >= landed && frame < landed + hold && landed >= start;
-        _offset = Unit((seed * 31.7) + (tick * 7.3) + 0.19, 8) * _thickness;
-        _pick = (seed * 31.7) + (tick * 7.3);
-        _size = shoving ? Light * Strength : 0;
+        _offset = Unit((seed * 31.7) + 0.19, 8) * _thickness;
+        _pick = seed * 31.7;
+        _size = look.ComingOut && look.Progress >= 1 ? 0 : Light * Strength;
     }
 
-    /// <summary>Gets the shoves in the jerk's 20-frame path.</summary>
-    internal int Shoves { get; }
+    /// <summary>Gets the shove playing, counted from 0 where Degraded went in.</summary>
+    internal long Slot { get; }
 
     /// <summary>Gets a value indicating whether no slice is shoved in this frame, so the orb is whole and in its place.</summary>
     internal bool Still => _size <= 0;
@@ -142,18 +122,6 @@ internal readonly struct OrbJerk
         double r = Noise((slice * 5.91) + _pick + 0.3, 8.9);
         double shove = _size * (r < 0 ? -1 : 1) * (0.55 + (0.45 * Math.Abs(r)));
         return new SKPoint((float)(_alongX * shove), (float)(_alongY * shove));
-    }
-
-    // The shoves that land in the path starting at a frame, on a beat every so many frames from a first frame.
-    private static int Count(long start, int first, int every)
-    {
-        int count = 0;
-        for (long frame = start; frame < start + OrbDegraded.PathFrames; frame++)
-        {
-            count += (frame - first) % every == 0 && frame >= first ? 1 : 0;
-        }
-
-        return count;
     }
 
     // ring.html's hash noise, -1..1, and its 0..1 form.

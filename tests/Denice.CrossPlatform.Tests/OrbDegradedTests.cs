@@ -93,34 +93,31 @@ public sealed class OrbDegradedTests
     [Theory]
     [InlineData(1, 2)]
     [InlineData(2, 4)]
-    public void ShovesTwiceASecondWithReduceMotionOnAndFourTimesInTheFasterMode_EachHoldingThenSnappingBack(double pace, int perSecond)
+    public void ShovesTwiceASecondWithReduceMotionOnAndFourTimesInTheFasterMode_EachLastingItsWholeSlot_BackToBack(double pace, int perSecond)
     {
-        // Tim: "Okay it should be 2 per second for reduced motion and 4 for faster."
+        // Tim: "there can be 4 shoves a second (2 in reduced) but they must last .25 seconds or .5 seconds respectrively."
         const int seconds = 4;
-        double[] sizes = [.. Play(pace, downFrames: OrbOpening.FramesPerSecond * seconds, frames: OrbOpening.FramesPerSecond * (seconds + 1)).Select(look => look.Jerking ? Size(OrbJerk.Of(look, pace)!.Value) : 0)];
-        int[] starts = [.. Enumerable.Range(1, sizes.Length - 1).Where(frame => sizes[frame] > 0 && sizes[frame - 1] <= 0)];
+        OrbDegradedLook[] looks = [.. Play(pace, downFrames: OrbOpening.FramesPerSecond * seconds, frames: OrbOpening.FramesPerSecond * (seconds + 1))];
+        OrbJerk?[] jerks = [.. looks.Select(look => OrbJerk.Of(look, pace))];
+        int degraded = Array.FindLastIndex(jerks, jerk => jerk is not null) + 1;
+        int slot = OrbOpening.FramesPerSecond / perSecond;
+
+        jerks[..degraded].Should().AllSatisfy(jerk => jerk!.Value.Still.Should().BeFalse("from going in to coming out the orb is always torn"));
+        jerks[degraded..].Should().AllSatisfy(jerk => jerk.Should().BeNull("whole again once it has come out"));
+        (degraded % OrbDegraded.PathFrames).Should().Be(0, "it comes out at a shared keyframe");
+        for (int frame = 0; frame < degraded; frame++)
+        {
+            jerks[frame]!.Value.Slot.Should().Be(frame / slot, $"frame {frame}: each shove holds its whole {slot}-frame slot and the next replaces it at once");
+        }
 
         for (int second = 0; second < seconds; second++)
         {
-            starts.Count(frame => frame / OrbOpening.FramesPerSecond == second).Should().Be(perSecond, $"second {second} while Degraded is held");
+            Enumerable.Range(second * OrbOpening.FramesPerSecond, OrbOpening.FramesPerSecond).Select(frame => jerks[frame]!.Value.Slot).Distinct().Should().HaveCount(perSecond, $"{perSecond} shoves in second {second}");
         }
 
-        foreach (int start in starts)
-        {
-            int end = start;
-            while (sizes[end] > 0)
-            {
-                sizes[end].Should().BeApproximately(sizes[start], 0.2, "a shove holds at its full size");
-                end++;
-            }
-
-            (end - start).Should().BeGreaterThan(1, "it holds for more than a frame");
-            sizes[end].Should().Be(0, "then snaps straight back, with no slide");
-        }
-
-        Enumerable.Range(0, sizes.Length).Where(frame => frame % OrbDegraded.PathFrames == 0).Should()
-            .AllSatisfy(frame => sizes[frame].Should().Be(0, "still at every shared keyframe"));
-        sizes.Max().Should().BeLessThanOrEqualTo((0.35 * 3) + 1e-6, "the approved Light (0.35)");
+        double[] sizes = [.. jerks[..degraded].Select(jerk => Size(jerk!.Value))];
+        sizes.Should().AllSatisfy(size => size.Should().BePositive().And.BeLessThanOrEqualTo((0.35 * 3) + 1e-6, "the approved Light (0.35)"));
+        Size(OrbJerk.Of(new OrbDegradedLook(1, 9, 1) { Since = 2, ComingOut = true }, pace)!.Value).Should().Be(0, "whole at the shared keyframe where coming out ends");
     }
 
     [Fact]
@@ -134,22 +131,6 @@ public sealed class OrbDegradedTests
         SKPoint[] otherShoved = [.. Grid().Select(point => other.Shove(point.X, point.Y)).Where(shove => shove != SKPoint.Empty)];
         Angle(otherShoved[0]).Should().NotBeApproximately(Angle(shoved[0]), 1e-3, "each burst has a new angle");
         OrbJerk.Of(OrbDegradedLook.Normal, 1).Should().BeNull("normal never jerks");
-    }
-
-    [Theory]
-    [InlineData(1)]
-    [InlineData(2)]
-    public void ThePathsGoingInAndComingOutJerk_AndTheHeldPathsAtTheModesRate(double pace)
-    {
-        // Tim: "That's it it's all in all"; at 2 a second, one held 20-frame path in three falls between two shoves.
-        OrbDegradedLook[] looks = [.. Play(pace, downFrames: OrbDegraded.PathFrames * 7, frames: OrbDegraded.PathFrames * 10)];
-        int[] shoving = [.. Enumerable.Range(0, 10).Select(path => Enumerable.Range(path * OrbDegraded.PathFrames, OrbDegraded.PathFrames).Count(frame => looks[frame].Jerking && !OrbJerk.Of(looks[frame], pace)!.Value.Still))];
-
-        shoving[0].Should().BePositive("the path going in jerks");
-        shoving[7].Should().BePositive("the path coming out jerks");
-        looks[7 * OrbDegraded.PathFrames].ComingOut.Should().BeTrue();
-        shoving[1..7].Count(frames => frames > 0).Should().Be(pace > 1 ? 6 : 4, "with Reduce Motion on two held paths in three shove, in the faster mode every one");
-        shoving[8..].Should().AllSatisfy(frames => frames.Should().Be(0, "normal again"));
     }
 
     [Fact]

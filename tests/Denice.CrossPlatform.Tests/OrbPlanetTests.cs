@@ -135,7 +135,10 @@ public sealed class OrbPlanetTests
         OrbPose idle = OrbPose.AtRest(OrbLook.Idle);
         using SKBitmap normal = Draw(scene, 5, idle);
         using SKBitmap amber = Draw(scene, 5, idle with { Degraded = new OrbDegradedLook(1, 0, 0) });
-        using SKBitmap jerked = Draw(scene, 5, idle with { Degraded = new OrbDegradedLook(0, 7, 0.5) });
+
+        // A jerk whose slice through the centre is shoved, so the heart moves with it.
+        long path = Enumerable.Range(1, 64).First(at => OrbJerk.Of(new OrbDegradedLook(0, at, 0.5), 1)!.Value.Shove(0, 0) != SKPoint.Empty);
+        using SKBitmap jerked = Draw(scene, 5, idle with { Degraded = new OrbDegradedLook(0, path, 0.5) });
 
         // The heart: within 4% of the slot's width of its centre; the fog: a tenth to a quarter out; the crust's edge, a third.
         Amber(normal, 0, 0.04).Should().Be(0);

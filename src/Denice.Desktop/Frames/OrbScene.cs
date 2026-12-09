@@ -148,6 +148,7 @@ internal sealed class OrbScene : IDisposable
     private readonly float[] _ribbonRawWidths = new float[OrbFog.Places];
     private readonly int[] _ribbonKept = new int[OrbFog.Places];
     private readonly SKPoint[] _crustProjected = new SKPoint[OrbParticles.CrustCount];
+    private readonly SKPoint[] _sliceShoves = new SKPoint[512];
     private readonly double[] _crustLight = new double[OrbParticles.CrustCount];
     private readonly SKRect[] _coreRects = new SKRect[OrbParticles.CoreCount];
     private readonly SKRotationScaleMatrix[] _crustTransforms = new SKRotationScaleMatrix[OrbParticles.CrustCount];
@@ -159,6 +160,7 @@ internal sealed class OrbScene : IDisposable
     private readonly double[] _spin = new double[3];
     private readonly double[] _spinStart = new double[3];
     private double _motionSeconds;
+    private OrbSlices _slices;
     private double _turn;
     private double _lastSeconds = double.NaN;
     private bool _tumbling;
@@ -405,6 +407,7 @@ internal sealed class OrbScene : IDisposable
         using var lines = new SKPaint { BlendMode = SKBlendMode.Plus, Color = SKColors.White };
         using var sprites = new SKPaint { BlendMode = SKBlendMode.Plus, Color = SKColors.White };
         OrbJerk? jerk = OrbJerk.Of(pose.Degraded, pose.Pace);
+        _slices = new OrbSlices(jerk, frame.Centre, frame.Focal / CameraZ).Worked(_sliceShoves, frame.Half * 2);
         double amber = pose.Degraded.Amber;
         Cost?.Start();
         _fog.MoveTo(seconds, pose.Faster);
@@ -413,10 +416,10 @@ internal sealed class OrbScene : IDisposable
         Cost?.Lap(OrbFrameStage.Glow);
         _painter.Reset();
         var view = new ShapeView(frame.Centre, frame.Focal, CameraZ);
-        ProjectCrust(frame, look, jerk, amber);
+        ProjectCrust(frame, look, amber);
         DrawMap(frame, view, jerk, amber);
         Cost?.Lap(OrbFrameStage.Crust);
-        GatherFog(frame, look, jerk, amber);
+        GatherFog(frame, look, amber);
         Cost?.Lap(OrbFrameStage.Ribbons);
         _lines.Draw(canvas, lines);
         _shapeLines.Draw(canvas, lines);
@@ -445,15 +448,6 @@ internal sealed class OrbScene : IDisposable
         float scale = (float)(size / side);
         return new SKRotationScaleMatrix(scale, 0, (float)(x - (size / 2)), (float)(y - (size / 2)));
     }
-
-    /// <summary>
-    /// A projected point moved by a Degraded jerk path's shove, which is in the orb's units as seen: points in the scene are
-    /// the orb's units times the focal length over the camera's distance.
-    /// </summary>
-    private static SKPoint Jerked(SKPoint point, in Frame frame, OrbJerk? jerk) => Slices(frame, jerk).Shoved(point);
-
-    /// <summary>A Degraded jerk's slices as the frame shows them.</summary>
-    private static OrbSlices Slices(in Frame frame, OrbJerk? jerk) => new(jerk, frame.Centre, frame.Focal / CameraZ);
 
     /// <summary>The dark screen behind the core shift: a disc that dims the sphere where the mark forms.</summary>
     private static void DrawScreen(SKCanvas canvas, in Frame frame, double markSize, double morph)
@@ -558,10 +552,16 @@ internal sealed class OrbScene : IDisposable
     }
 
     /// <summary>
+    /// A projected point moved by a Degraded jerk path's shove, which is in the orb's units as seen: points in the scene are
+    /// the orb's units times the focal length over the camera's distance.
+    /// </summary>
+    private SKPoint Jerked(SKPoint point) => _slices.Shoved(point);
+
+    /// <summary>
     /// The crust: each dot lit by the fixed light, its surface feature and the flow's feeding, dimmer and smaller on the far
     /// side, with the edge's glow (brighter on the day side, never gone on the night side); and its faint links.
     /// </summary>
-    private void ProjectCrust(in Frame frame, in OrbLook look, OrbJerk? jerk, double amber)
+    private void ProjectCrust(in Frame frame, in OrbLook look, double amber)
     {
         ReadOnlySpan<double> crust = _crust.Points;
         ReadOnlySpan<double> land = _crust.Land;
@@ -576,7 +576,7 @@ internal sealed class OrbScene : IDisposable
         {
             Placed p = frame.Place(turn, crust, index, shake);
             _crustProjected[index] = p.Point;
-            SKPoint shown = Jerked(p.Point, frame, jerk);
+            SKPoint shown = Jerked(p.Point);
             double front = ((p.Z / radius) + 1) / 2;
             double day = OrbCrust.Lit(p.X, p.Y, p.Z);
             double light = day * land[index] * (1 - (OrbCrust.DepthLight * 2 * (0.5 - front)));
@@ -594,7 +594,6 @@ internal sealed class OrbScene : IDisposable
             _crustColors[index] = OrbAmber.Of(index, Blue, alpha, amber);
         }
 
-        OrbSlices slices = Slices(frame, jerk);
         ReadOnlySpan<int> links = _particles.CrustLinks;
         double linkLight = (0.03 + (0.06 * look.Density)) * OrbCrust.Links * frame.Light;
         float width = (float)frame.LineWidth;
@@ -611,7 +610,7 @@ internal sealed class OrbScene : IDisposable
             SKColor color = OrbAmber.Of(link / 2, Blue, linkLight * (_crustLight[from] + _crustLight[to]) / 2, amber);
             if (color.Alpha > (EveryPlace ? 0 : 1))
             {
-                _lines.Add(_crustProjected[from], _crustProjected[to], width, color, slices);
+                _lines.Add(_crustProjected[from], _crustProjected[to], width, color, _slices);
             }
         }
     }
@@ -623,7 +622,7 @@ internal sealed class OrbScene : IDisposable
     /// wider and brighter as the core pushes, as much as the core is idle (the active core shows instead). The ribbons are
     /// as bright as the orb is dense, the same as idle's at idle's density.
     /// </summary>
-    private void GatherFog(in Frame frame, in OrbLook look, OrbJerk? jerk, double amber)
+    private void GatherFog(in Frame frame, in OrbLook look, double amber)
     {
         double heart = 1 - Math.Clamp(look.Core, 0, 1);
         double gain = FlowLight * (0.25 + (0.5 * look.Density)) / (0.25 + (0.5 * OrbLook.Idle.Density)) * frame.Light;
@@ -652,7 +651,7 @@ internal sealed class OrbScene : IDisposable
             double light = gain * OrbLook.Smooth(_fog.Age(particle) * OrbFlow.TickSeconds / 0.1)
                 * (1 - (0.75 * OrbLook.Smooth((Math.Sqrt((_fogX[from] * _fogX[from]) + (_fogY[from] * _fogY[from]) + (_fogZ[from] * _fogZ[from])) - 22.5) / (OrbFlow.Taken - 22.5))))
                 * (_fog.Stray(particle) ? StrayLight : 1);
-            int kept = KeptPlaces(particle, from, light * brightest, tolerance, jerk is null && !EveryPlace);
+            int kept = KeptPlaces(particle, from, light * brightest, tolerance, !EveryPlace);
             for (int k = 0; k < kept; k++)
             {
                 int m = _ribbonKept[k];
@@ -667,7 +666,7 @@ internal sealed class OrbScene : IDisposable
 
             if (kept >= 2)
             {
-                _ribbons.Add(_ribbonPlaces.AsSpan(0, kept), _ribbonWidths.AsSpan(0, kept), _ribbonColors.AsSpan(0, kept), Slices(frame, jerk));
+                _ribbons.Add(_ribbonPlaces.AsSpan(0, kept), _ribbonWidths.AsSpan(0, kept), _ribbonColors.AsSpan(0, kept), _slices);
             }
         }
     }
@@ -824,7 +823,7 @@ internal sealed class OrbScene : IDisposable
         for (int index = 0; index < OrbParticles.CoreCount; index++)
         {
             Projection p = frame.Project(core, index, shake);
-            SKPoint point = Jerked(p.Point, frame, jerk);
+            SKPoint point = Jerked(p.Point);
             double m = morph[index];
             double step = Math.Round(m * 16) / 16;
             double nexus = index < NexusCount ? 0.4 * look.Core : 0;
