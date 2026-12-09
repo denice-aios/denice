@@ -1,6 +1,5 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
-using System.Numerics;
 using SkiaSharp;
 
 namespace Denice.Desktop.Frames;
@@ -107,9 +106,7 @@ internal sealed class OrbScene : IDisposable
     private readonly OrbBody _body;
     private readonly OrbLines _lines;
     private readonly OrbLines _ribbons;
-    private readonly double[] _ribbonNear = new double[OrbFlow.Trail];
-    private readonly Vector3[] _ribbonTrail = new Vector3[OrbFlow.Trail];
-    private readonly float[] _ribbonWidths = new float[OrbFlow.Trail];
+    private readonly OrbRibbonKeys _keys = OrbRibbonKeys.Create(HeartReach * (0.85 + (0.15 * OrbFlow.PushMost)));
     private readonly int[] _ribbonKept = new int[OrbFlow.Trail];
     private readonly SKPoint[] _keptPlaces = new SKPoint[OrbFlow.Trail];
     private readonly float[] _keptWidths = new float[OrbFlow.Trail];
@@ -163,6 +160,12 @@ internal sealed class OrbScene : IDisposable
 
     /// <summary>Gets the fog's flow, as the last frame drew it.</summary>
     internal OrbFlow Flow => _flow;
+
+    /// <summary>
+    /// Gets or sets a value indicating whether every ribbon is drawn through every place it keeps, and every lit link is
+    /// drawn, as the design draws them, instead of only what shows: to measure what leaving out costs the look.
+    /// </summary>
+    internal bool EveryPlace { get; set; }
 
     /// <summary>Gets or sets what keeps the frames' cost as they are drawn, or <see langword="null"/> to keep none.</summary>
     internal OrbFrameCost? Cost { get; set; }
@@ -489,8 +492,8 @@ internal sealed class OrbScene : IDisposable
 
     /// <summary>
     /// The crust: each dot lit by the fixed light, its surface feature and the flow's feeding, dimmer and smaller on the far
-    /// side, with the edge's glow (brighter on the day side, never gone on the night side); and its faint links, those with
-    /// any light.
+    /// side, with the edge's glow (brighter on the day side, never gone on the night side); and its faint links, those
+    /// brighter than one 8-bit step of light.
     /// </summary>
     private void ProjectCrust(in Frame frame, in OrbLook look, OrbJerk? jerk, double amber)
     {
@@ -533,9 +536,9 @@ internal sealed class OrbScene : IDisposable
                 continue;
             }
 
-            // A link too faint for one step of light draws nothing, so it is not handed to Skia.
+            // A link no brighter than one 8-bit step of light (most of the night side and the far side's) is not handed to Skia.
             SKColor color = OrbAmber.Of(link / 2, Blue, linkLight * (_crustLight[from] + _crustLight[to]) / 2, amber);
-            if (color.Alpha > 0)
+            if (color.Alpha > (EveryPlace ? 0 : 1))
             {
                 _lines.Add(_crustProjected[from], _crustProjected[to], width, color);
             }
@@ -562,8 +565,11 @@ internal sealed class OrbScene : IDisposable
             heartReach * heartReach,
             RibbonHalfWidth * 2 * frame.Half,
             OrbParticles.CrustRadius * frame.Scale,
-            amber,
-            (float)(RibbonTolerance * (CameraZ - (OrbParticles.CrustRadius * frame.Scale)) / (frame.Scale * frame.Focal)));
+            amber);
+
+        // How far in the orb's units a ribbon may pass from a place it leaves out: RibbonTolerance where the orb is nearest
+        // the camera, so no more anywhere.
+        _keys.Update(_flow, (float)(RibbonTolerance * (CameraZ - fog.Radius) / (frame.Scale * frame.Focal)));
         for (int particle = 0; particle < OrbFlow.Count; particle++)
         {
             if (_flow.Alive(particle))
@@ -573,55 +579,61 @@ internal sealed class OrbScene : IDisposable
         }
     }
 
-    /// <summary>One particle's ribbon, through the places that show (<see cref="GatherFog"/>).</summary>
+    /// <summary>
+    /// One particle's ribbon (<see cref="GatherFog"/>): through its places since it left the core, up to where its light
+    /// fades out, and of those through its keys (<see cref="OrbRibbonKeys"/>), or every one while a Degraded jerk shoves the
+    /// orb in slices as seen, which can part a straight run.
+    /// </summary>
     private void GatherRibbon(in Frame frame, in Fog fog, OrbJerk? jerk, int particle)
     {
         double light = fog.Gain * OrbLook.Smooth(_flow.Age(particle) / 0.1)
             * (1 - (0.75 * OrbLook.Smooth((_flow.Radius(particle) - 22.5) / (OrbFlow.Taken - 22.5))))
             * (_flow.Stray(particle) ? StrayLight : 1);
         double peak = light * fog.Brightest;
-        if (peak < Faint)
-        {
-            return;
-        }
+        long tick = _flow.Tick;
 
-        int count = OrbFlow.Trail;
-        while (count > 2 && peak * Fade[count - 2] < Faint)
+        // Its places older than its life are where it was born: they draw nothing.
+        int count = (int)Math.Min(OrbFlow.Trail, Math.Min(Math.Round(_flow.Age(particle) / OrbFlow.TickSeconds), tick) + 1);
+        while (!EveryPlace && count > 1 && peak * Fade[count - 2] < Faint)
         {
             count--;
         }
 
-        ReadOnlySpan<float> places = _flow.Places;
-        int first = particle * OrbFlow.Trail;
-        for (int m = 0, slot = _flow.Head; m < count; m++, slot = slot == 0 ? OrbFlow.Trail - 1 : slot - 1)
+        if (count < 2)
         {
-            int at = (first + slot) * 4;
-            var place = new Vector3(places[at], places[at + 1], places[at + 2]);
-            float away = place.LengthSquared();
-            double near = away < fog.Reach ? (1 - OrbLook.Smooth(Math.Sqrt(away / fog.Reach))) * fog.Heart : 0;
-            _ribbonTrail[m] = place;
-            _ribbonNear[m] = near;
-            _ribbonWidths[m] = (float)(places[at + 3] * (1 + (HeartWider * near)));
+            return;
         }
 
-        // The taper narrows a ribbon evenly along it, so only the particle's own width and the heart's keep a place. A
-        // Degraded jerk shoves the orb in slices as seen, which can part a straight run, so while it shoves every place is kept.
-        int kept = jerk is null
-            ? OrbRibbonPlaces.Keep(_ribbonTrail.AsSpan(0, count), _ribbonWidths.AsSpan(0, count), fog.Tolerance, _ribbonKept)
-            : OrbRibbonPlaces.All(count, _ribbonKept);
+        int kept = jerk is null && !EveryPlace ? _keys.Places(particle, tick, count, _ribbonKept) : OrbRibbonPlaces.All(count, _ribbonKept);
+        int first = particle * OrbFlow.Trail;
+        int head = _flow.Head;
         for (int k = 0; k < kept; k++)
         {
             int m = _ribbonKept[k];
-            Vector3 place = _ribbonTrail[m];
-            Placed p = frame.Place(frame.FogTurn, place.X, place.Y, place.Z, particle * 2);
-            double front = ((p.Z / fog.Radius) + 1) / 2;
-            double near = _ribbonNear[m];
-            _keptPlaces[k] = Jerked(p.Point, frame, jerk);
-            _keptWidths[k] = (float)(fog.HalfWidth * _ribbonWidths[m] * Taper[m] * (0.65 + (0.5 * front)));
-            _keptColors[k] = OrbAmber.Of(particle, Blue, light * Fade[m] * (0.5 + (0.5 * front)) * (1 + (HeartBrighter * near * near)), fog.Amber);
+            AddPlace(frame, fog, jerk, particle, light, m, (first + (head >= m ? head - m : head - m + OrbFlow.Trail)) * 4, k);
         }
 
         _ribbons.Add(_keptPlaces.AsSpan(0, kept), _keptWidths.AsSpan(0, kept), _keptColors.AsSpan(0, kept));
+    }
+
+    /// <summary>
+    /// One place of a ribbon, the <paramref name="m"/>th back from its head and at <paramref name="at"/> among the flow's
+    /// places, as its <paramref name="k"/>th drawn: its width and light there, nearer the camera wider and brighter, and
+    /// the heart's swell.
+    /// </summary>
+    private void AddPlace(in Frame frame, in Fog fog, OrbJerk? jerk, int particle, double light, int m, int at, int k)
+    {
+        ReadOnlySpan<float> places = _flow.Places;
+        double x = places[at];
+        double y = places[at + 1];
+        double z = places[at + 2];
+        Placed p = frame.Place(frame.FogTurn, x, y, z, particle * 2);
+        double front = ((p.Z / fog.Radius) + 1) / 2;
+        double away = (x * x) + (y * y) + (z * z);
+        double near = away < fog.Reach ? (1 - OrbLook.Smooth(Math.Sqrt(away / fog.Reach))) * fog.Heart : 0;
+        _keptPlaces[k] = Jerked(p.Point, frame, jerk);
+        _keptWidths[k] = (float)(fog.HalfWidth * places[at + 3] * (0.65 + (0.5 * front)) * Taper[m] * (1 + (HeartWider * near)));
+        _keptColors[k] = OrbAmber.Of(particle, Blue, light * Fade[m] * (0.5 + (0.5 * front)) * (1 + (HeartBrighter * near * near)), fog.Amber);
     }
 
     /// <summary>
@@ -682,12 +694,11 @@ internal sealed class OrbScene : IDisposable
 
     /// <summary>
     /// One frame's fog: the ribbons' light, the heart's push (as much as the core is idle) and its reach squared, the
-    /// ribbons' half-width, the crust's radius, Degraded's amber, how far in the orb's units a ribbon may pass from a place
-    /// it leaves out (<see cref="RibbonTolerance"/> where the orb is nearest the camera, so no less anywhere), and the most a
-    /// place's light is raised above its ribbon's, by the heart at its centre and by the amber.
+    /// ribbons' half-width, the crust's radius, Degraded's amber, and the most a place's light is raised above its ribbon's,
+    /// by the heart at its centre and by the amber.
     /// </summary>
     [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Auto)]
-    private readonly record struct Fog(double Gain, double Heart, double Reach, double HalfWidth, double Radius, double Amber, float Tolerance)
+    private readonly record struct Fog(double Gain, double Heart, double Reach, double HalfWidth, double Radius, double Amber)
     {
         internal double Brightest { get; } = (1 + (HeartBrighter * Heart * Heart)) * (1 + (OrbAmber.Brighter * Amber));
     }

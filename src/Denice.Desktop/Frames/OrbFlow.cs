@@ -47,6 +47,9 @@ internal sealed class OrbFlow
     /// <summary>How long a landing still brightens the crust, in seconds: shorter than any life, so one landing per particle.</summary>
     internal const double LandingSeconds = 2.5;
 
+    /// <summary>The hardest the core pushes (<see cref="Push"/>): when its three waves all crest together.</summary>
+    internal const double PushMost = 1 + (0.75 * (0.5 + 0.35 + 0.3));
+
     private const uint FlowSeed = 903;
     private const int Currents = 48;
     private const double Focus = 30;

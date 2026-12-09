@@ -24,7 +24,6 @@ internal sealed class OrbLines
     private const int BatchVertices = 6144;
     private const int Across = 3;
     private const int IndicesPerSegment = 12;
-    private static readonly int[] Quads = [0, 1, 3, 1, 4, 3, 1, 2, 4, 2, 5, 4];
     private readonly List<Batch> _batches = [];
     private readonly int _places;
     private readonly int _capacity;
@@ -120,18 +119,13 @@ internal sealed class OrbLines
         }
 
         // Each segment is two quads, edge to middle on each side.
-        ushort[] indices = batch.Indices;
-        int at = batch.IndexCount;
+        Span<ushort> indices = batch.Indices.AsSpan(batch.IndexCount, (count - 1) * IndicesPerSegment);
         for (int segment = 0; segment < count - 1; segment++)
         {
-            int v = first + (segment * Across);
-            foreach (int corner in Quads)
-            {
-                indices[at++] = (ushort)(v + corner);
-            }
+            Quads(indices.Slice(segment * IndicesPerSegment, IndicesPerSegment), first + (segment * Across));
         }
 
-        batch.IndexCount = at;
+        batch.IndexCount += indices.Length;
         batch.Vertices += count * Across;
         _count++;
     }
@@ -170,6 +164,23 @@ internal sealed class OrbLines
 
         _count = 0;
         _batch = 0;
+    }
+
+    /// <summary>A segment's two quads, edge to middle on each side, from its first place's first vertex.</summary>
+    private static void Quads(Span<ushort> into, int v)
+    {
+        into[11] = (ushort)(v + 4);
+        into[0] = (ushort)v;
+        into[1] = (ushort)(v + 1);
+        into[2] = (ushort)(v + 3);
+        into[3] = (ushort)(v + 1);
+        into[4] = (ushort)(v + 4);
+        into[5] = (ushort)(v + 3);
+        into[6] = (ushort)(v + 1);
+        into[7] = (ushort)(v + 2);
+        into[8] = (ushort)(v + 4);
+        into[9] = (ushort)(v + 2);
+        into[10] = (ushort)(v + 5);
     }
 
     /// <summary>The batch with room for a strip of a number of places: the one being filled, or the next.</summary>
