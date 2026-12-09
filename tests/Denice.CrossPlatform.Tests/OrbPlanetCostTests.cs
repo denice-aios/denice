@@ -70,6 +70,50 @@ public sealed class OrbPlanetCostTests(ITestOutputHelper output)
         rastered.Should().BePositive();
     }
 
+    [Fact]
+    [Trait("Category", "GpuHardware")]
+    public void TheFogsSharedMotionsAreMeasured()
+    {
+        OrbFogBake.Recorded lanes = OrbFogBake.Record(faster: false);
+        OrbFogBake.Recorded faster = OrbFogBake.Record(faster: true);
+        double points = Size / 2 / Math.Tan(Math.PI / 8) / OrbScene.CameraZ;
+        long full = (lanes.Trips.Sum(trip => (long)trip.Frames) + faster.Trips.Sum(trip => (long)trip.Frames)) * OrbFogLanes.Channels * sizeof(float);
+        output.WriteLine($"The fog baked frame by frame: {full:N0} bytes, {lanes.Trips.Length} lanes a mode.");
+        foreach (int motions in new[] { 1, 2, 3, 4, 6 })
+        {
+            OrbFog fog = OrbFogBake.Bake(lanes, faster, motions);
+            Distance off = Off(lanes, fog.Lanes);
+            long bytes = (fog.Lanes.Keys.Length + fog.Lanes.Weights.Length + fog.FasterLanes.Keys.Length + fog.FasterLanes.Weights.Length) * sizeof(float);
+            output.WriteLine($"{motions} shared motions: {bytes:N0} bytes; off the flow {Math.Sqrt(off.Squares / off.Places) * points:0.000} points on average, {off.Farthest * points:0.00} at most (orb {Size} points wide).");
+            off.Places.Should().BePositive();
+        }
+    }
+
+    /// <summary>How far stored lanes' places are from the recorded flow's: the squares' sum, the farthest, and the places.</summary>
+    private static Distance Off(OrbFogBake.Recorded recorded, OrbFogLanes lanes)
+    {
+        double squares = 0;
+        double farthest = 0;
+        long places = 0;
+        for (int lane = 0; lane < lanes.Count; lane++)
+        {
+            float[] flow = recorded.Trips[lane].Places;
+            for (int frame = 0; frame < lanes.Trip[lane]; frame++)
+            {
+                System.Numerics.Vector4 place = lanes.Place(lane, frame);
+                double dx = place.X - flow[frame * OrbFogLanes.Channels];
+                double dy = place.Y - flow[(frame * OrbFogLanes.Channels) + 1];
+                double dz = place.Z - flow[(frame * OrbFogLanes.Channels) + 2];
+                double off = (dx * dx) + (dy * dy) + (dz * dz);
+                squares += off;
+                farthest = Math.Max(farthest, Math.Sqrt(off));
+                places++;
+            }
+        }
+
+        return new Distance(squares, farthest, places);
+    }
+
     /// <summary>The milliseconds a frame's work takes, on average over <see cref="Frames"/> frames.</summary>
     private static double Average(TimeProvider clock, Action<int> work)
     {
@@ -100,4 +144,10 @@ public sealed class OrbPlanetCostTests(ITestOutputHelper output)
         floats += motion.Opening.Looks.Sum(track => (long)track.Length) + motion.Opening.Jitter.Sum(track => (long)track.Length) + motion.Opening.Spin.Sum(track => (long)track.Length) + motion.Opening.Shakes.Length;
         return floats * sizeof(float);
     }
+
+    /// <summary>How far stored places are from the flow's.</summary>
+    /// <param name="Squares">The squared distances' sum.</param>
+    /// <param name="Farthest">The farthest.</param>
+    /// <param name="Places">The places compared.</param>
+    private sealed record Distance(double Squares, double Farthest, long Places);
 }

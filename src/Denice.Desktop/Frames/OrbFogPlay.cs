@@ -194,22 +194,31 @@ internal sealed class OrbFogPlay
         }
     }
 
-    /// <summary>One frame of the fog: each living particle's newest place; a particle just born keeps only its first.</summary>
+    /// <summary>
+    /// One frame of the fog: a particle whose lane starts its next trip now starts down it, and each living particle gets
+    /// its newest place; a particle just born keeps only its first.
+    /// </summary>
     private void Step(long tick)
     {
         _tick = tick;
-        Start(tick);
         Span<Vector4> trail = MemoryMarshal.Cast<float, Vector4>(_trail.AsSpan());
+        ReadOnlySpan<int> trips = _lanes.Trip;
         int head = Slot(tick);
-        for (int particle = 0; particle < Count; particle++)
+        int lanes = _lanes.Count * OrbFog.Passes;
+        for (int particle = 0; particle < lanes; particle++)
         {
-            if (!Alive(particle))
+            if (tick - _start[particle] == OrbFog.Passes * OrbFog.RingFrames)
+            {
+                _start[particle] = tick;
+            }
+
+            long frame = tick - _start[particle];
+            if (frame >= trips[particle / OrbFog.Passes])
             {
                 continue;
             }
 
-            long frame = tick - _start[particle];
-            Vector4 place = _lanes.Place(Lane(particle), frame);
+            Vector4 place = _lanes.Place(particle / OrbFog.Passes, frame);
             if (frame == 0)
             {
                 trail.Slice(particle * Trail, Trail).Fill(place);
