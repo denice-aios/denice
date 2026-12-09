@@ -73,10 +73,15 @@ internal static class BootRecording
         log(string.Create(CultureInfo.InvariantCulture, $"Boot show ready at {ready:F3} s of the frame clock (the start's timeline allows {earliestReady:F3} s at the earliest); jitter at {jitter:F3} s."));
         Assert.True(ready >= earliestReady - TimelineSlack, string.Create(CultureInfo.InvariantCulture, $"Ready reached the boot show at {ready:F3} s of the frame clock, before the start's timeline wrote it ({earliestReady:F3} s after its first frame)."));
 
-        // The statistics round to the millisecond: the show's rule from the latest ready they allow is the latest jitter.
-        BootShow planned = BootShow.Create();
-        planned.Ready(ready + RoundedSlack);
-        Assert.True(jitter >= ready + HostSound.Inviting.LeadSeconds - TimelineSlack && jitter <= planned.JitterAt + RoundedSlack, string.Create(CultureInfo.InvariantCulture, $"The jitter at {jitter:F3} s is not the first return to the mark that leaves the sound its lead after ready at {ready:F3} s (the show's rule: {planned.JitterAt:F3} s)."));
+        // The show's rule (BootShow.Ready): the jitter leaves the sound its lead after ready, falls on a shared keyframe, and
+        // is reached by the mark's loops, each of which may run up to LoopStepsMax steps, so it lies no later than one
+        // longest loop and one shared keyframe beyond the lead. The loops' lengths come from the show's walk, so the exact
+        // keyframe is the run's, not one a fresh show can repeat.
+        double shared = OrbGraph.SharedEvery * OrbGraph.KeySeconds;
+        double earliest = ready + HostSound.Inviting.LeadSeconds - TimelineSlack;
+        double latest = ready + HostSound.Inviting.LeadSeconds + ((BootShow.LoopStepsMax * OrbGraph.KeySeconds) + shared) + RoundedSlack;
+        double offShared = Math.Abs(jitter - (Math.Round(jitter / shared) * shared));
+        Assert.True(jitter >= earliest && jitter <= latest && offShared <= RoundedSlack, string.Create(CultureInfo.InvariantCulture, $"The jitter at {jitter:F3} s is not a shared keyframe that leaves the sound its {HostSound.Inviting.LeadSeconds:F2} s lead after ready at {ready:F3} s within one loop ({earliest:F3} s to {latest:F3} s)."));
         return jitter;
     }
 

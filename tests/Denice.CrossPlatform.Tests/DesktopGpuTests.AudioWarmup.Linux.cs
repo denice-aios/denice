@@ -121,7 +121,7 @@ public sealed partial class DesktopGpuTests
         try
         {
             IApplicationSession session = FixedApplicationSession.Create(new Uri("data:text/html," + Uri.EscapeDataString(page)));
-            int exit = desktop.RunAndShutDown(run => run.Run(session, startup, recording, AudioWarmupRunSeconds, control, clock, Path.Combine(output, "browser-cache"), RecordingDebugPort, TimeSpan.FromSeconds(10), recordingSize: null));
+            int exit = desktop.RunAndShutDown(run => run.Run(session, startup, recording, AudioWarmupRunSeconds, control, clock, Path.Combine(output, "browser-cache"), RecordingDebugPort, TimeSpan.FromSeconds(10), webEngineGpuOwnProcess: false, recordingSize: null));
             Assert.Equal(0, exit);
             Assert.True(drive.IsCompleted, "The diagnostic driver did not finish before the recording stopped.");
             drive.GetAwaiter().GetResult();
