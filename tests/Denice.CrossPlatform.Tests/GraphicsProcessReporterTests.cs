@@ -13,8 +13,8 @@ namespace Denice.CrossPlatform.Tests;
 /// The watcher of the web engine's graphics process (status engineering design S4) against an OS exit signal with no
 /// process behind it (<see cref="FakeProcessExits"/>): an announced process is the current one and noted, but not Up (Up
 /// waits for the page to draw, GraphicsStatusWatchTests); its end is Down, with the exit code when the OS gives one, and a
-/// loss; the end of a process that is no longer the current one, or of any once the browser has stopped watching, is not
-/// reported; a process the OS refuses to watch is noted.
+/// loss; a new process announced while another is current ends that one as a loss; the end of a process that is no
+/// longer the current one, or of any once the browser has stopped watching, is not reported; a process the OS refuses to watch is noted.
 /// </summary>
 public sealed class GraphicsProcessReporterTests
 {
@@ -74,21 +74,25 @@ public sealed class GraphicsProcessReporterTests
     }
 
     [Fact]
-    public async Task TheEndOfAProcessNoLongerCurrent_IsNotReported()
+    public async Task ANewProcessAnnouncedBeforeTheOsSignalsTheCurrentOnesEnd_EndsItAsALoss_AndItsLaterEndIsNotReported()
     {
         using TestLayer t = Begin();
         var reporter = new GraphicsProcessReporter();
 
         Task first = reporter.Announced(41);
         Task second = reporter.Announced(42);
+
+        Assert.Equal(["webengine.graphics down gpu process 41 lost; gpu process 42 started"], _status.Reports);
+        Assert.Equal(1, reporter.Losses);
+        Assert.True(ServiceLookup.Get<GraphicsLosses>().Take());
+        Assert.Equal(42, reporter.Current);
         _exits.Exit(41, 139);
         await first;
-
-        Assert.Empty(_status.Reports);
-        Assert.Equal(0, reporter.Losses);
+        Assert.Single(_status.Reports);
         _exits.Exit(42, 0);
         await second;
-        Assert.Equal(["webengine.graphics down gpu process 42 exited 0"], _status.Reports);
+        Assert.Equal("webengine.graphics down gpu process 42 exited 0", _status.Reports[^1]);
+        Assert.Equal(2, reporter.Losses);
     }
 
     [Fact]
