@@ -79,8 +79,8 @@ internal sealed class GraphicsStatusWatch
         }
     }
 
-    // While not Up: Up once the frames have flowed for long enough with a picture from the current process; otherwise
-    // the page's next frame is asked.
+    // While not Up: Up once the frames have flowed for long enough, from the first answer to the latest, with a picture
+    // from the current process; otherwise the page's next frame is asked.
     private void Watch(BrowserState state, BrowserHandle? browser, int process, long now)
     {
         TimeProvider clock = ServiceLookup.Get<TimeProvider>();
@@ -103,7 +103,7 @@ internal sealed class GraphicsStatusWatch
             return;
         }
 
-        if (_since is { } since && clock.GetElapsedTime(since, now) >= Flowing && state.Paints > _paintsAtProcess)
+        if (_since is { } since && clock.GetElapsedTime(since, _lastAnswer) >= Flowing && state.Paints > _paintsAtProcess)
         {
             _up = true;
             ServiceLookup.Get<IStatus>().Report(IStatus.WebEngineGraphics, PartState.Up, string.Create(CultureInfo.InvariantCulture, $"gpu process {process} drawing the page for {Flowing.TotalSeconds:0} s"));
