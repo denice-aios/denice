@@ -4,7 +4,9 @@ run:
   - call: { action: diagnostics.show, with: { card: os } }
   - call: { action: pause, with: { seconds: 3 } }
   - call: { action: webengine.graphics.crash }
-  - call: { action: pause, with: { seconds: 8 } }
-  - call: { action: webengine.graphics.crash }
-  - call: { action: pause, with: { seconds: 10 } }
+  - while:
+      test: { equal: [ { fact: webengine.graphics }, down ] }
+      do:
+        - call: { action: pause, with: { seconds: 0.1 } }
+  - call: { action: pause, with: { seconds: 5 } }
   - end:
