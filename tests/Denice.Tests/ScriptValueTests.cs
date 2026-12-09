@@ -47,7 +47,7 @@ public sealed class ScriptValueTests
         Gpu.ToString().Should().Be("{ cores: 10, name: M2 }");
         list.Describe().Should().Be("a list");
         Gpu.Describe().Should().Be("a record");
-        ScriptValue.Text("macos").Describe().Should().Be("“macos”");
+        ScriptValue.Text("macos").Describe().Should().Be("macos");
         ScriptValue.Number(-3).Describe().Should().Be("-3");
         ScriptValue.Truth(true).Describe().Should().Be("true");
         list.Kind.Should().Be(ScriptValueKind.List);

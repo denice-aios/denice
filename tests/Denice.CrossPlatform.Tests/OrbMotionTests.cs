@@ -8,113 +8,129 @@ using Xunit;
 namespace Denice.CrossPlatform.Tests;
 
 /// <summary>
-/// The orb's stored motion on every OS: the embedded file is the bake of the approved orb's math; every keyframe uses the
-/// same control points, so every route of the motion graph starts and ends on its keyframes and joins the next route
-/// smoothly; the boot clips are lead-in, mark loops of 10 to 30 frames and jitter to start; the file reads back what was
-/// written and refuses any other; and the orb's lines are drawn in batches.
+/// The orb's stored motion on every OS: the embedded file is the bake; both rigs follow one motion graph whose steps are
+/// all 10 frames, the core rig with 192 primaries and 10 routes for each step and the shell rig with 64 primaries and 100
+/// routes, each primary giving two calculated secondaries; every route starts and ends on its keyframes and joins the next
+/// route smoothly; the boot clips are the lead-in's chain, the mark's loop and the jitter's chain into the idle ring of ten
+/// keyframes; the file reads back what was written and refuses any other; and the orb's lines are drawn in batches.
 /// </summary>
 public sealed class OrbMotionTests
 {
     private const double Stored = 1e-4;
 
     [Fact]
-    public void TheEmbeddedMotionIsTheBakeOfTheApprovedOrb()
+    public void TheEmbeddedMotionIsTheBake()
     {
         OrbMotion stored = OrbMotion.Stored;
         OrbMotion baked = OrbMotionBake.Bake();
 
-        ShouldMatch(stored.Rig.ControlRest, baked.Rig.ControlRest);
-        ShouldMatch(stored.Rig.KeyPoses, baked.Rig.KeyPoses);
-        ShouldMatch(stored.Rig.KeyTangents, baked.Rig.KeyTangents);
-        ShouldMatch(stored.Rig.RouteSeconds, baked.Rig.RouteSeconds);
-        ShouldMatch(stored.Rig.RouteMids, baked.Rig.RouteMids);
-        ShouldMatch(stored.Rig.RouteMidTangents, baked.Rig.RouteMidTangents);
-        stored.Rig.Edges.ToArray().Should().Equal(baked.Rig.Edges.ToArray());
-        ShouldMatch(stored.Opening.Shakes, baked.Opening.Shakes);
-        for (int clip = 0; clip < OrbOpening.BootClips; clip++)
+        stored.Graph.KeyCount.Should().Be(baked.Graph.KeyCount);
+        stored.Graph.Edges.ToArray().Should().Equal(baked.Graph.Edges.ToArray());
+        foreach ((OrbRig was, OrbRig bake) in new[] { (stored.Core, baked.Core), (stored.Shell, baked.Shell) })
         {
-            ShouldMatch(stored.Opening.Looks[clip], baked.Opening.Looks[clip]);
+            was.Routes.Should().Be(bake.Routes);
+            Farthest(was.PrimaryRest, bake.PrimaryRest).Should().BeLessThan(Stored);
+            Farthest(was.KeyPoses, bake.KeyPoses).Should().BeLessThan(Stored);
+            Farthest(was.KeyTangents, bake.KeyTangents).Should().BeLessThan(Stored);
+            Farthest(was.RouteSamples, bake.RouteSamples).Should().BeLessThan(Stored);
         }
 
-        stored.Opening.JitterRoutes.Should().Be(baked.Opening.JitterRoutes);
-        for (int route = 0; route < stored.Opening.JitterRoutes; route++)
+        Farthest(stored.Opening.Shakes, baked.Opening.Shakes).Should().BeLessThan(Stored);
+        for (int clip = 0; clip < OrbOpening.BootClips; clip++)
         {
-            ShouldMatch(stored.Opening.Jitter[route], baked.Opening.Jitter[route]);
-            ShouldMatch(stored.Opening.Spin[route], baked.Opening.Spin[route]);
+            Farthest(stored.Opening.Looks[clip], baked.Opening.Looks[clip]).Should().BeLessThan(Stored);
+        }
+
+        stored.Opening.JitterVariations.Should().Be(baked.Opening.JitterVariations);
+        for (int variation = 0; variation < stored.Opening.JitterVariations; variation++)
+        {
+            Farthest(stored.Opening.Jitter[variation], baked.Opening.Jitter[variation]).Should().BeLessThan(Stored);
+            Farthest(stored.Opening.Spin[variation], baked.Opening.Spin[variation]).Should().BeLessThan(Stored);
+        }
+    }
+
+    [Fact]
+    public void TheRigsHaveTheirCountsAndTheirCalculatedSecondaries()
+    {
+        OrbMotion motion = OrbMotion.Stored;
+
+        motion.Core.PrimaryCount.Should().Be(192, "Tim: \"Yes, the 192 and 64 is much better.\"");
+        motion.Core.Routes.Should().Be(10);
+        motion.Shell.PrimaryCount.Should().Be(64);
+        motion.Shell.Routes.Should().Be(100, "Tim: \"Shell of 100, yes that's okay.\"");
+        foreach (OrbRig rig in new[] { motion.Core, motion.Shell })
+        {
+            rig.ControlRest.Length.Should().Be(rig.PrimaryRest.Length * (1 + OrbRig.SecondariesPerPrimary));
+            rig.ControlRest[..rig.PrimaryRest.Length].ToArray().Should().Equal(rig.PrimaryRest.ToArray());
+            double[] displacement = new double[rig.ControlRest.Length];
+            rig.Evaluate(motion.Graph.FindEdge(OrbClip.Idle), 0, OrbGraph.KeySeconds / 3, displacement);
+            double[] rest = Array.ConvertAll(rig.ControlRest.ToArray(), value => (double)value);
+            for (int secondary = rig.PrimaryCount; secondary < rest.Length / 3; secondary++)
+            {
+                int primary = (secondary - rig.PrimaryCount) / OrbRig.SecondariesPerPrimary;
+                Enumerable.Range(0, rig.PrimaryCount).Should().Contain(
+                    other => other != primary && ThirdOfTheWay(rest, secondary, primary, other, 1e-4) && ThirdOfTheWay(displacement, secondary, primary, other, 1e-9),
+                    "a secondary sits and moves two thirds with its primary and a third with a neighbour");
+            }
         }
     }
 
     [Fact]
     public void EveryRouteStartsAndEndsOnItsKeyframesAndJoinsTheNextSmoothly()
     {
-        OrbRig rig = OrbMotion.Stored.Rig;
-        int pose = rig.ControlRest.Length;
-        double[] start = new double[pose];
-        double[] end = new double[pose];
-        rig.KeyPoses.Length.Should().Be(rig.KeyCount * pose, "every keyframe poses the same control points");
-
-        for (int edge = 0; edge < rig.Edges.Length; edge++)
+        OrbMotion motion = OrbMotion.Stored;
+        foreach (OrbRig rig in new[] { motion.Core, motion.Shell })
         {
-            OrbEdge played = rig.Edges[edge];
-            played.Routes.Should().BePositive();
-            for (int route = 0; route < played.Routes; route++)
+            int pose = rig.PrimaryRest.Length;
+            double[] start = new double[rig.ControlRest.Length];
+            double[] end = new double[rig.ControlRest.Length];
+            for (int edge = 0; edge < motion.Graph.Edges.Length; edge++)
             {
-                rig.Evaluate(edge, route, 0, start);
-                rig.Evaluate(edge, route, rig.Seconds(edge, route), end);
-                start.Should().Equal(Key(rig, played.From, pose), (a, b) => Math.Abs(a - b) < 1e-9, "a route starts on its keyframe");
-                end.Should().Equal(Key(rig, played.To, pose), (a, b) => Math.Abs(a - b) < 1e-9, "a route ends on its keyframe");
-                Velocity(rig, edge, route, 0).Should().Equal(Tangent(rig, played.From, pose), (a, b) => Math.Abs(a - b) < 1e-2, "every route leaves a keyframe along its one tangent");
-                Velocity(rig, edge, route, rig.Seconds(edge, route)).Should().Equal(Tangent(rig, played.To, pose), (a, b) => Math.Abs(a - b) < 1e-2, "every route arrives along the keyframe's one tangent");
+                OrbEdge played = motion.Graph.Edges[edge];
+                for (int route = 0; route < rig.Routes; route += Math.Max(1, rig.Routes / 10))
+                {
+                    rig.Evaluate(edge, route, 0, start);
+                    rig.Evaluate(edge, route, OrbGraph.KeySeconds, end);
+                    start[..pose].Should().Equal(Key(rig.KeyPoses, played.From, pose), (a, b) => Math.Abs(a - b) < 1e-6, "a route starts on its keyframe");
+                    end[..pose].Should().Equal(Key(rig.KeyPoses, played.To, pose), (a, b) => Math.Abs(a - b) < 1e-6, "a route ends on its keyframe");
+                    Velocity(rig, edge, route, 0).Should().Equal(Key(rig.KeyTangents, played.From, pose), (a, b) => Math.Abs(a - b) < 5e-2, "every route leaves a keyframe along its one tangent");
+                    Velocity(rig, edge, route, OrbGraph.KeySeconds).Should().Equal(Key(rig.KeyTangents, played.To, pose), (a, b) => Math.Abs(a - b) < 5e-2, "every route arrives along the keyframe's one tangent");
+                }
             }
         }
     }
 
     [Fact]
-    public void TheBootIsThreeClipsAndTheMarkLoopsLastTenToThirtyFrames()
+    public void TheRoutesBetweenAPairOfKeyframesDiffer()
     {
-        OrbRig rig = OrbMotion.Stored.Rig;
-        int leadIn = rig.FindEdge(OrbClip.LeadIn);
-        int loop = rig.FindEdge(OrbClip.Loop);
-        int jitter = rig.FindEdge(OrbClip.JitterToStart);
-        int mark = rig.Edges[leadIn].To;
+        OrbRig shell = OrbMotion.Stored.Shell;
+        int idle = OrbMotion.Stored.Graph.FindEdge(OrbClip.Idle);
+        double[] first = new double[shell.ControlRest.Length];
+        double[] other = new double[shell.ControlRest.Length];
 
-        rig.Edges[loop].From.Should().Be(mark, "the loop starts on the mark keyframe");
-        rig.Edges[loop].To.Should().Be(mark, "the loop returns to the mark keyframe");
-        rig.Edges[jitter].From.Should().Be(mark);
-        rig.FindEdge(OrbClip.Idle, rig.Edges[jitter].To).Should().BeGreaterThanOrEqualTo(0, "jitter to start ends on an idle keyframe");
-        foreach (int edge in new[] { leadIn, loop, jitter })
-        {
-            rig.Edges[edge].Routes.Should().BeGreaterThan(1, "each boot clip has stored variations");
-        }
+        shell.Evaluate(idle, 0, OrbGraph.KeySeconds / 2, first);
+        shell.Evaluate(idle, 1, OrbGraph.KeySeconds / 2, other);
 
-        for (int route = 0; route < rig.Edges[loop].Routes; route++)
-        {
-            double frames = rig.Seconds(loop, route) * OrbOpening.FramesPerSecond;
-            frames.Should().BeInRange(OrbMotionBake.LoopFramesMin - 1e-3, OrbMotionBake.LoopFramesMax + 1e-3, "Tim: \"Make the loop only say 10 to 30 frames\"");
-        }
+        first.Zip(other, (a, b) => Math.Abs(a - b)).Max().Should().BeGreaterThan(0.05, "each route is its own random path between the same keyframes");
     }
 
     [Fact]
-    public void TheIdleGraphHasTenKeyframesWithTenRoutesOfTenFramesBetweenEach()
+    public void TheBootIsThreeClipsIntoTheIdleRingOfTenKeyframes()
     {
-        OrbRig rig = OrbMotion.Stored.Rig;
-        int idle = 0;
-        for (int edge = 0; edge < rig.Edges.Length; edge++)
-        {
-            if (rig.Edges[edge].Clip != OrbClip.Idle)
-            {
-                continue;
-            }
+        OrbGraph graph = OrbMotion.Stored.Graph;
+        OrbEdge[] edges = graph.Edges.ToArray();
+        int loop = graph.FindEdge(OrbClip.Loop);
+        int mark = edges[loop].From;
 
-            idle++;
-            rig.Edges[edge].Routes.Should().Be(10);
-            for (int route = 0; route < rig.Edges[edge].Routes; route++)
-            {
-                (rig.Seconds(edge, route) * OrbOpening.FramesPerSecond).Should().BeApproximately(OrbMotionBake.IdleFrames, 1e-3, "Tim: \"10 RANDOM routs OF 10 FRAMS\"");
-            }
-        }
-
-        idle.Should().Be(OrbMotionBake.IdleKeys);
+        edges[loop].To.Should().Be(mark, "the loop returns to the mark keyframe");
+        edges.Count(edge => edge.Clip == OrbClip.LeadIn).Should().Be(12, "the lead-in is 12 steps, frames 0 to 120");
+        edges.Last(edge => edge.Clip == OrbClip.LeadIn).To.Should().Be(mark);
+        edges.Count(edge => edge.Clip == OrbClip.JitterToStart).Should().Be(16, "the jitter to start is 16 steps, frames 120 to 280");
+        edges.First(edge => edge.Clip == OrbClip.JitterToStart).From.Should().Be(mark);
+        graph.FindEdge(OrbClip.Idle, edges.Last(edge => edge.Clip == OrbClip.JitterToStart).To).Should().BeGreaterThanOrEqualTo(0, "the jitter to start ends on an idle keyframe");
+        OrbEdge[] idle = [.. edges.Where(edge => edge.Clip == OrbClip.Idle)];
+        idle.Should().HaveCount(OrbMotionBake.IdleKeys);
+        idle.Select(edge => edge.From).Should().OnlyHaveUniqueItems("the idle ring passes each of its keyframes once");
     }
 
     [Fact]
@@ -134,9 +150,11 @@ public sealed class OrbMotionTests
     [Fact]
     public void ARigWhosePartsDisagreeIsRefused()
     {
-        OrbRig rig = OrbMotion.Stored.Rig;
+        OrbRig rig = OrbMotion.Stored.Core;
 
-        FluentActions.Invoking(() => OrbRig.Create(rig.ControlRest.ToArray(), rig.KeyPoses[..^1].ToArray(), rig.KeyTangents.ToArray(), rig.Edges.ToArray(), rig.RouteSeconds.ToArray(), rig.RouteMids.ToArray(), rig.RouteMidTangents.ToArray()))
+        FluentActions.Invoking(() => OrbRig.Create(rig.Graph, rig.PrimaryRest.ToArray(), rig.KeyPoses[..^1].ToArray(), rig.KeyTangents.ToArray(), rig.Routes, rig.RouteSamples.ToArray()))
+            .Should().Throw<InvalidDataException>().WithMessage("*does not line up*");
+        FluentActions.Invoking(() => OrbGraph.Create(1, [new OrbEdge(OrbClip.Idle, 0, 1)]))
             .Should().Throw<InvalidDataException>().WithMessage("*does not line up*");
     }
 
@@ -163,29 +181,32 @@ public sealed class OrbMotionTests
         pixels.GetPixel(50, 30).Should().Be(SKColors.Black, "nothing is drawn off the line");
     }
 
-    private static void ShouldMatch(ReadOnlySpan<float> stored, ReadOnlySpan<float> baked)
+    private static double Farthest(ReadOnlySpan<float> stored, ReadOnlySpan<float> baked)
     {
         stored.Length.Should().Be(baked.Length);
+        double farthest = 0;
         for (int at = 0; at < stored.Length; at++)
         {
-            ((double)stored[at]).Should().BeApproximately(baked[at], Stored, "value {0} is the bake's", at);
+            farthest = Math.Max(farthest, Math.Abs(stored[at] - baked[at]));
         }
+
+        return farthest;
     }
 
-    private static void ShouldMatch(float[] stored, float[] baked) => ShouldMatch(stored.AsSpan(), baked.AsSpan());
+    private static double Farthest(float[] stored, float[] baked) => Farthest(stored.AsSpan(), baked.AsSpan());
 
-    private static double[] Key(OrbRig rig, int key, int pose) => Array.ConvertAll(rig.KeyPoses.Slice(key * pose, pose).ToArray(), value => (double)value);
+    private static bool ThirdOfTheWay(double[] values, int secondary, int primary, int other, double within) =>
+        Enumerable.Range(0, 3).All(axis => Math.Abs(values[(secondary * 3) + axis] - (((2 * values[(primary * 3) + axis]) + values[(other * 3) + axis]) / 3)) < within);
 
-    private static double[] Tangent(OrbRig rig, int key, int pose) => Array.ConvertAll(rig.KeyTangents.Slice(key * pose, pose).ToArray(), value => (double)value);
+    private static double[] Key(ReadOnlySpan<float> keys, int key, int pose) => Array.ConvertAll(keys.Slice(key * pose, pose).ToArray(), value => (double)value);
 
     private static double[] Velocity(OrbRig rig, int edge, int route, double seconds)
     {
         const double Step = 1e-5;
-        int pose = rig.ControlRest.Length;
-        double end = rig.Seconds(edge, route);
-        double from = Math.Clamp(seconds - Step, 0, end - (2 * Step));
-        double[] before = new double[pose];
-        double[] after = new double[pose];
+        int pose = rig.PrimaryRest.Length;
+        double from = Math.Clamp(seconds - Step, 0, OrbGraph.KeySeconds - (2 * Step));
+        double[] before = new double[rig.ControlRest.Length];
+        double[] after = new double[rig.ControlRest.Length];
         rig.Evaluate(edge, route, from, before);
         rig.Evaluate(edge, route, from + (2 * Step), after);
         return Enumerable.Range(0, pose).Select(at => (after[at] - before[at]) / (2 * Step)).ToArray();

@@ -99,5 +99,5 @@ internal sealed class ActionParameter
 
     // The refusal of a value a parameter does not accept: "is os, cpu or message, not gpu", the value bare.
     private static Func<ScriptValue, string> Refused(string accepts) =>
-        value => $"is {accepts}, not {(value.Kind == ScriptValueKind.Text ? value.ToString() : value.Describe())}";
+        value => $"is {accepts}, not {value.Describe()}";
 }

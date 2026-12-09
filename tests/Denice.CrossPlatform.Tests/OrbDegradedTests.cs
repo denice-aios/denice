@@ -13,11 +13,12 @@ using Xunit;
 namespace Denice.CrossPlatform.Tests;
 
 /// <summary>
-/// The Degraded orb (ring.html; decided 2026-12-06 and 2026-12-07): the idle ring's keyframes are 10 frames apart and
-/// Degraded goes in and out only at every other one, 20 frames (1/3 s) apart; going in and coming out are each one jerk
-/// path with the amber easing over it, every path jerks while Degraded, each path at a new angle, and the shove is zero
-/// at the shared keyframes; 72 of each 100 points and lines turn amber, 25% brighter; the frames read the status door
-/// each frame. Fakes only: a walk of the stored idle ring, a raster surface, the fake desktop host.
+/// The Degraded orb (ring.html; decided 2026-12-06 and 2026-12-07): the keyframes are 10 frames apart and Degraded goes in
+/// and out only at every other one, 20 frames (1/3 s) apart, in the boot show as in idle; going in and coming out are each
+/// one jerk path with the amber easing over it, every path jerks while Degraded, each path at a new angle, the shove is zero
+/// at the shared keyframes, and the base design shoves 3 times a second; 72 of each 100 points and lines turn amber, 25%
+/// brighter, the mark's too; the frames read the status door each frame. Fakes only: a walk of the stored idle ring, a
+/// raster surface, the fake desktop host.
 /// </summary>
 public sealed class OrbDegradedTests
 {
@@ -27,7 +28,7 @@ public sealed class OrbDegradedTests
     [Fact]
     public void WithNothingDown_TheOrbStaysNormal()
     {
-        var walk = IdleWalk.Over(OrbMotion.Stored.Rig);
+        var walk = IdleWalk.Over(OrbMotion.Stored.Graph);
 
         for (int frame = 0; frame < 200; frame++)
         {
@@ -38,7 +39,7 @@ public sealed class OrbDegradedTests
     [Fact]
     public void ADown_GoesInAtTheNextSharedKeyframe_HoldsWhileDown_AndComesOutAtASharedKeyframe()
     {
-        var walk = IdleWalk.Over(OrbMotion.Stored.Rig);
+        var walk = IdleWalk.Over(OrbMotion.Stored.Graph);
         var looks = new OrbDegradedLook[140];
 
         // Down from frame 25, between shared keyframes; Up again from frame 70.
@@ -63,7 +64,7 @@ public sealed class OrbDegradedTests
     [Fact]
     public void ADownAtAnInBetweenKeyframe_WaitsForTheSharedOne()
     {
-        var walk = IdleWalk.Over(OrbMotion.Stored.Rig);
+        var walk = IdleWalk.Over(OrbMotion.Stored.Graph);
 
         for (int frame = 0; frame < 40; frame++)
         {
@@ -74,22 +75,37 @@ public sealed class OrbDegradedTests
     }
 
     [Fact]
-    public void TheBootShow_HasNoSharedKeyframes_SoTheOrbStaysNormalUntilItIdles()
+    public void TheBootShow_SharesItsKeyframes_SoTheMarkGoesDegradedWithTheShell()
     {
-        OrbRig rig = OrbMotion.Stored.Rig;
-        OrbDegraded degraded = OrbDegraded.Over(rig);
-        var boot = new OrbPose(OrbLook.Tight, rig.FindEdge(OrbClip.LeadIn), 0, 0.5);
+        BootShow show = BootShow.Create();
+        OrbPose pose = show.Advance(0, anyDown: false);
+        for (int frame = 1; frame <= 100; frame++)
+        {
+            pose = show.Advance(frame * Frame, anyDown: frame >= 70);
+        }
 
-        degraded.Next(boot, 0.5, anyDown: true).Should().Be(OrbDegradedLook.Normal);
+        pose.Look.Morph.Should().Be(1, "the mark is showing");
+        pose.Degraded.Jerking.Should().BeTrue("Degraded went in at the shared keyframe at frame 80, while the mark showed");
+        int marked = AmberPixels(pose.Degraded, pose.Look);
+        marked.Should().BeGreaterThan(AmberPixels(OrbDegradedLook.Normal, pose.Look), "the mark's points turn amber with the shell's");
+    }
+
+    [Fact]
+    public void TheBaseDesign_ShovesThreeTimesASecond_AndTheFasterModeAtItsPace()
+    {
+        var look = new OrbDegradedLook(1, 3, 0.5);
+
+        (OrbJerk.Of(look, 1)!.Value.Shoves / OrbDegraded.PathSeconds).Should().BeLessThanOrEqualTo(3 + 1e-9, "Tim: \"WE LIMITED all motion to 3 per seciond BY DESIGN\"");
+        OrbJerk.Of(look, 2)!.Value.Shoves.Should().Be(2);
     }
 
     [Fact]
     public void AJerkPath_ShovesSlicesAtItsOwnAngle_AndIsStillAtBothSharedKeyframes()
     {
-        OrbJerk start = OrbJerk.Of(new OrbDegradedLook(1, 3, 0))!.Value;
-        OrbJerk end = OrbJerk.Of(new OrbDegradedLook(1, 3, 1))!.Value;
-        OrbJerk middle = OrbJerk.Of(new OrbDegradedLook(1, 3, 0.05))!.Value;
-        OrbJerk other = OrbJerk.Of(new OrbDegradedLook(1, 4, 0.05))!.Value;
+        OrbJerk start = OrbJerk.Of(new OrbDegradedLook(1, 3, 0), 1)!.Value;
+        OrbJerk end = OrbJerk.Of(new OrbDegradedLook(1, 3, 1), 1)!.Value;
+        OrbJerk middle = OrbJerk.Of(new OrbDegradedLook(1, 3, 0.05), 1)!.Value;
+        OrbJerk other = OrbJerk.Of(new OrbDegradedLook(1, 4, 0.05), 1)!.Value;
         SKPoint[] points = [.. Enumerable.Range(0, 400).Select(at => new SKPoint(((at % 20) * 3) - 30, ((at / 20) * 3) - 30))];
 
         points.Select(point => start.Shove(point.X, point.Y)).Should().AllSatisfy(shove => shove.Should().Be(SKPoint.Empty));
@@ -100,7 +116,7 @@ public sealed class OrbDegradedTests
         shoved.Max(shove => shove.Length).Should().BeLessThanOrEqualTo(0.35f * 3, "Light (0.35)");
         SKPoint[] otherShoved = [.. points.Select(point => other.Shove(point.X, point.Y)).Where(shove => shove != SKPoint.Empty)];
         Angle(otherShoved[0]).Should().NotBeApproximately(Angle(shoved[0]), 1e-3, "each burst has a new angle");
-        OrbJerk.Of(OrbDegradedLook.Normal).Should().BeNull("normal never jerks");
+        OrbJerk.Of(OrbDegradedLook.Normal, 1).Should().BeNull("normal never jerks");
     }
 
     [Fact]
@@ -119,8 +135,8 @@ public sealed class OrbDegradedTests
     [Fact]
     public void TheWholeOrb_TurnsAmberWhenDegraded()
     {
-        int normal = AmberPixels(OrbDegradedLook.Normal);
-        int degraded = AmberPixels(new OrbDegradedLook(1, 5, 0.5));
+        int normal = AmberPixels(OrbDegradedLook.Normal, OrbLook.Idle);
+        int degraded = AmberPixels(new OrbDegradedLook(1, 5, 0.5), OrbLook.Idle);
 
         normal.Should().Be(0);
         degraded.Should().BeGreaterThan(1000, "the sphere, its filaments and its crust turn amber");
@@ -175,12 +191,12 @@ public sealed class OrbDegradedTests
     private static double Angle(SKPoint shove) => Math.Abs(Math.Atan2(shove.Y, shove.X) % Math.PI);
 
     // The pixels of a drawn idle orb that are amber: red well above blue.
-    private static int AmberPixels(OrbDegradedLook degraded)
+    private static int AmberPixels(OrbDegradedLook degraded, OrbLook look)
     {
         using OrbScene scene = OrbScene.Create((width, height) => SKSurface.Create(new SKImageInfo(width, height, SKColorType.Bgra8888, SKAlphaType.Premul)));
         using SKSurface surface = SKSurface.Create(new SKImageInfo(300, 300, SKColorType.Bgra8888, SKAlphaType.Premul));
         surface.Canvas.Clear(SKColors.Black);
-        scene.Draw(surface.Canvas, 1, SKRect.Create(10, 10, 280, 280), OrbPose.AtRest(OrbLook.Idle) with { Degraded = degraded });
+        scene.Draw(surface.Canvas, 1, SKRect.Create(10, 10, 280, 280), OrbPose.AtRest(look) with { Degraded = degraded });
         using SKPixmap pixels = surface.PeekPixels();
         int amber = 0;
         for (int y = 0; y < 300; y++)
@@ -226,23 +242,22 @@ public sealed class OrbDegradedTests
     /// <summary>A walk of the stored idle ring, one 10-frame route per keyframe, frame by frame from its first keyframe.</summary>
     private sealed class IdleWalk
     {
-        private readonly OrbRig _rig;
-        private readonly OrbDegraded _degraded;
+        private readonly OrbGraph _graph;
+        private readonly OrbDegraded _degraded = OrbDegraded.Create();
         private readonly int _firstKey;
 
-        private IdleWalk(OrbRig rig)
+        private IdleWalk(OrbGraph graph)
         {
-            _rig = rig;
-            _degraded = OrbDegraded.Over(rig);
-            _firstKey = rig.Edges[rig.FindEdge(OrbClip.Idle)].From;
+            _graph = graph;
+            _firstKey = graph.Edges[graph.FindEdge(OrbClip.Idle)].From;
         }
 
-        internal static IdleWalk Over(OrbRig rig) => new(rig);
+        internal static IdleWalk Over(OrbGraph graph) => new(graph);
 
         internal OrbDegradedLook Next(int frame, bool anyDown)
         {
-            int edge = _rig.FindEdge(OrbClip.Idle, _firstKey + ((frame / 10) % 10));
-            var pose = new OrbPose(OrbLook.Idle, edge, 0, (frame % 10) * Frame);
+            int edge = _graph.FindEdge(OrbClip.Idle, _firstKey + ((frame / 10) % 10));
+            var pose = new OrbPose(OrbLook.Idle, edge, 0, 0, (frame % 10) * Frame) { Key = frame / 10 };
             return _degraded.Next(pose, frame * Frame, anyDown);
         }
     }

@@ -5,30 +5,28 @@ namespace Denice.Desktop.Frames;
 /// <summary>
 /// When the orb is Degraded (status engineering design S1: each frame, any part Down gives the Degraded look). Tim: "EVERY
 /// even key frame is the same key frame as the idle ... THIS way we can go in and out of it on every other key frame"; the
-/// idle ring's keyframes are 10 frames apart, so normal and Degraded share every other one, 20 frames (1/3 s) apart, and
-/// Degraded goes in and out only there. Each 20-frame path between shared keyframes is one of: normal; going in (a jerk
-/// path, the amber share easing in); Degraded (a jerk path, all of it amber: "every path jerks while Degraded"); coming
-/// out (a jerk path, the amber easing back). The boot show has no shared keyframes, so the orb stays normal until it idles.
-/// Played by the frames thread, one frame at a time.
+/// motion graph's keyframes are 10 frames apart, so Degraded goes in and out only at the shared keyframes, every other one
+/// of the walk, 20 frames (1/3 s) apart, in the boot show as in idle. Each 20-frame path between shared keyframes is one
+/// of: normal; going in (a jerk path, the amber share easing in); Degraded (a jerk path, all of it amber: "every path jerks
+/// while Degraded"); coming out (a jerk path, the amber easing back). It is a modifier: both rigs' points take the same
+/// look (Tim: "if the logo happened to be showing when we entered distressed state.  IT would also jerk in a way that
+/// works with the deisressed jerk on the shell"). Played by the frames thread, one frame at a time.
 /// </summary>
 internal sealed class OrbDegraded
 {
-    /// <summary>The frames between shared keyframes: two idle keyframe steps of 10 frames.</summary>
-    internal const int PathFrames = 20;
+    /// <summary>The frames between shared keyframes.</summary>
+    internal const int PathFrames = OrbGraph.KeyFrames * OrbGraph.SharedEvery;
 
-    private const double PathSeconds = (double)PathFrames / OrbOpening.FramesPerSecond;
+    /// <summary>The seconds between shared keyframes.</summary>
+    internal const double PathSeconds = (double)PathFrames / OrbOpening.FramesPerSecond;
 
-    private readonly OrbRig _rig;
-    private readonly int _firstIdleKey;
     private PathKind _kind = PathKind.Normal;
-    private int _edge = -1;
+    private long _key = -1;
     private long _path;
     private double _pathStart;
 
-    private OrbDegraded(OrbRig rig)
+    private OrbDegraded()
     {
-        _rig = rig;
-        _firstIdleKey = rig.Edges[rig.FindEdge(OrbClip.Idle)].From;
     }
 
     private enum PathKind
@@ -45,14 +43,9 @@ internal sealed class OrbDegraded
     /// </summary>
     internal bool Shown => _kind != PathKind.Normal;
 
-    /// <summary>Creates the Degraded play over the orb's motion graph, normal until its first shared keyframe.</summary>
-    /// <param name="rig">The rig whose idle ring the orb walks.</param>
+    /// <summary>Creates the Degraded play, normal until its first shared keyframe.</summary>
     /// <returns>The play.</returns>
-    internal static OrbDegraded Over(OrbRig rig)
-    {
-        ArgumentNullException.ThrowIfNull(rig);
-        return new OrbDegraded(rig);
-    }
+    internal static OrbDegraded Create() => new();
 
     /// <summary>
     /// The Degraded look for a frame: at each shared keyframe the next path is chosen from whether any part is Down now.
@@ -63,20 +56,14 @@ internal sealed class OrbDegraded
     /// <returns>The look.</returns>
     internal OrbDegradedLook Next(in OrbPose pose, double seconds, bool anyDown)
     {
-        if (pose.Edge < 0 || _rig.Edges[pose.Edge].Clip != OrbClip.Idle)
-        {
-            _edge = pose.Edge;
-            return Look(seconds);
-        }
-
-        if (pose.Edge != _edge && (_rig.Edges[pose.Edge].From - _firstIdleKey) % 2 == 0)
+        if (pose.Edge >= 0 && pose.Key != _key && pose.Key % OrbGraph.SharedEvery == 0)
         {
             _kind = NextKind(anyDown);
             _path++;
-            _pathStart = seconds - pose.ClipSeconds;
+            _pathStart = seconds - pose.Seconds;
         }
 
-        _edge = pose.Edge;
+        _key = pose.Key;
         return Look(seconds);
     }
 

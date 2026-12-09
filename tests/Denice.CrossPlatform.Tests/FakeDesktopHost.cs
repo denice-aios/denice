@@ -165,7 +165,7 @@ internal sealed class FakeDesktopHost : IDisposable
     /// </summary>
     private void Drain(MixerCore mixer)
     {
-        HostSound[] known = [HostSound.Inviting, HostSound.InvitingReduced];
+        HostSound[] known = [HostSound.Inviting];
         var left = new float[MixerCore.MaximumCycleFrames];
         var right = new float[MixerCore.MaximumCycleFrames];
         var mixed = new List<float>();

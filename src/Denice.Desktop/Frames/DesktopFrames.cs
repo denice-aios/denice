@@ -282,13 +282,16 @@ internal sealed class DesktopFrames
         ServiceLookup.Get<MixerCore>().PlaySound(sound, frames.HostNanoseconds(soundAt));
     }
 
-    /// <summary>Follows the page's motion preference in the boot show; with no report yet, full motion.</summary>
-    /// <param name="reduced">Whether the page's reader prefers reduced motion, or <see langword="null"/> before its first report.</param>
+    /// <summary>
+    /// Follows the OS Reduce Motion setting, as the page reports it, in the orb: off plays the faster mode; on, and with no
+    /// report yet, the base design, which keeps every motion to 3 a second.
+    /// </summary>
+    /// <param name="reduced">Whether Reduce Motion is on, or <see langword="null"/> before the page's first report.</param>
     internal void FollowMotion(bool? reduced)
     {
         lock (_state)
         {
-            _show.FollowMotion(reduced ?? false);
+            _show.FollowMotion(reduced ?? true);
         }
     }
 

@@ -131,6 +131,7 @@ public sealed class ApplicationServerTests
         screen.Should().Contain("window.DeniceChannel.connect({ endpoint: 'screen'")
             .And.Contain("channel.handle('diagnostics.open'")
             .And.Contain("channel.handle('diagnostics.show'")
+            .And.Contain("channel.handle('diagnostics.drawn'")
             .And.Contain("shell.el.append(credits.el)");
         ScreenAssets.Text(ScreenAssets.HostJs).Should().Contain("'denice:motion '").And.Contain("prefers-reduced-motion: reduce");
         ScreenAssets.Text(ScreenAssets.LayoutDataJs).Should().StartWith("window.DeniceLayoutData = {").And.Contain("\"orbHeight\": 0.36");

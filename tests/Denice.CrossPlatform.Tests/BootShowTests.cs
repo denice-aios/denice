@@ -13,9 +13,11 @@ using Xunit;
 namespace Denice.CrossPlatform.Tests;
 
 /// <summary>
-/// The boot show on every OS: the approved beats and their minimum holds, played as the stored clips (lead-in, mark loops of
-/// 10 to 30 frames, jitter to start), readiness driving the jitter and its sound at the next return to the mark, the show's
-/// end, reduced motion, and the orb drawn in the show's look from the window's first frame. The show plans its sound at
+/// The boot show on every OS: the approved beats snapped to the shared keyframes and their minimum holds, played as the
+/// stored clips (the lead-in's chain, mark loops of one to three 10-frame steps, the jitter's chain), readiness driving the
+/// jitter and its sound at the next return to the mark that is a shared keyframe, the show's end, the base design by
+/// default and the faster mode only while Reduce Motion is off, and the orb drawn in the show's look from the window's first
+/// frame. The show plans its sound at
 /// ready; the run's frames hand it to the mixer on each test's fake host, which plays it at its planned moment whether or
 /// not a frame is drawn (its end on the start's timeline is the desktop run's, in <see cref="DesktopRunTests"/>).
 /// </summary>
@@ -23,7 +25,7 @@ public sealed class BootShowTests
 {
     private const double Frame = 1.0 / 60;
     private const double Lead = 0.08;
-    private const double LongestLoop = 30.0 / 60;
+    private const double Step = 10.0 / 60;
     private const double Stored = 1e-6;
     private readonly FakeTimeProvider _clock = new(PacingClock.RunStart);
 
@@ -37,7 +39,7 @@ public sealed class BootShowTests
         Play(show, 0.3, BootShow.JitterFrom - Frame);
 
         show.JitterAt.Should().BeApproximately(BootShow.JitterFrom, 1e-9, "ready at 0.3 s still shows the mark until 2.0 s, the lead-in's end");
-        ShouldMatch(show.Advance(BootShow.JitterFrom - Frame).Look, BootShow.LookAt(BootShow.JitterFrom - Frame, reduced: false));
+        ShouldMatch(show.Advance(BootShow.JitterFrom - Frame).Look, BootShow.LookAt(BootShow.JitterFrom - Frame));
         show.Advance(BootShow.JitterFrom).Look.Jitter.Should().Be(1, "the jitter starts at its beat");
         show.Sound.Should().BeSameAs(HostSound.Inviting);
         show.SoundAt.Should().BeApproximately(BootShow.JitterFrom - Lead, 1e-9, "the sound starts its 0.08 s lead before the jitter");
@@ -57,14 +59,14 @@ public sealed class BootShowTests
         held.Morph.Should().Be(1, "the mark is formed");
         held.Jitter.Should().Be(0);
         held.Radius.Should().Be(0.75);
-        held.Still.Should().BeFalse("the held mark is a live core mode: the orb keeps moving around it");
-        pose.Edge.Should().BeGreaterThanOrEqualTo(0, "the hold plays a stored mark loop");
+        pose.Edge.Should().BeGreaterThanOrEqualTo(0, "the hold plays a stored mark loop: the orb keeps moving around it");
         show.Sound.Should().BeNull("ready has not reached the show");
         show.SoundAt.Should().Be(double.PositiveInfinity);
 
         show.Ready(8);
         show.JitterAt.Should().BeGreaterThanOrEqualTo(8 + Lead, "the sound's surge leads the jitter as on the page");
-        show.JitterAt.Should().BeLessThan(8 + Lead + (2 * LongestLoop), "the jitter starts at a return to the mark within a loop or two");
+        show.JitterAt.Should().BeLessThan(8 + Lead + (4 * Step) + 1e-9, "the jitter starts at a return to the mark within a loop and a step");
+        ShouldBeShared(show.JitterAt);
         show.SoundAt.Should().BeApproximately(show.JitterAt - Lead, 1e-9, "the sound starts its lead before the jitter");
         show.SoundAt.Should().BeGreaterThanOrEqualTo(8, "the sound is planned at ready, never before it");
         show.Advance(8).Look.Jitter.Should().Be(0, "the mark holds through the sound's lead");
@@ -98,7 +100,7 @@ public sealed class BootShowTests
         show.Ready(3);
         double soundAt = show.SoundAt;
         show.Ready(5);
-        show.JitterAt.Should().BeInRange(3 + Lead, 3 + Lead + (2 * LongestLoop));
+        show.JitterAt.Should().BeInRange(3 + Lead, 3 + Lead + (4 * Step) + 1e-9);
         show.SoundAt.Should().Be(soundAt);
 
         Play(show, 0, 10);
@@ -107,58 +109,60 @@ public sealed class BootShowTests
     }
 
     [Fact]
-    public void TheBeatsAreTheApprovedAnimationsLooks()
+    public void TheBeatsAreTheApprovedAnimationsLooksSnappedToTheSharedKeyframes()
     {
-        BootShow.LookAt(0, reduced: false).Fade.Should().Be(0, "the tight orb fades in over its first 0.25 s");
-        BootShow.LookAt(0.3, reduced: false).Should().Be(OrbLook.Tight);
-        BootShow.LookAt(1.2, reduced: false).Should().Be(OrbLook.Tight with { Radius = 0.75, Morph = 1, Filaments = 0.1 }, "the core has become the mark by 1.15 s");
-        BootShow.LookAt(2.0, reduced: false).Should().Be(OrbLook.Tight with { Radius = 0.75, Morph = 1, Filaments = 0.25, Jitter = 1 });
-        BootShow.LookAt(2.3, reduced: false).Morph.Should().Be(0, "the mark has gone by the end of the jitter");
-        BootShow.LookAt(BootShow.IdleFrom + 0.01, reduced: false).Should().Be(OrbLook.Idle, "the orb is at idle from 3.9 s");
-        BootShow.LookAt(BootShow.End, reduced: false).Should().Be(OrbLook.Idle);
+        new[] { BootShow.MarkFrom, BootShow.MarkFormed, BootShow.JitterFrom, BootShow.OpenFrom, BootShow.IdleFrom, BootShow.End }
+            .Select(beat => beat * 60).Should().Equal([40, 80, 120, 140, 240, 280], (a, b) => Math.Abs(a - b) < 1e-9, "every beat is on a 20-frame step");
+        BootShow.LookAt(0).Fade.Should().Be(0, "the tight orb fades in over its first 0.25 s");
+        BootShow.LookAt(0.3).Should().Be(OrbLook.Tight);
+        BootShow.LookAt(BootShow.MarkFormed).Should().Be(OrbLook.Tight with { Radius = 0.75, Morph = 1, Filaments = 0.1 }, "the core has become the mark by frame 80");
+        BootShow.LookAt(BootShow.JitterFrom).Should().Be(OrbLook.Tight with { Radius = 0.75, Morph = 1, Filaments = 0.25, Jitter = 1 });
+        BootShow.LookAt(BootShow.OpenFrom).Morph.Should().Be(0, "the mark has left by frame 140");
+        BootShow.LookAt(BootShow.IdleFrom).Should().Be(OrbLook.Idle, "the orb is at idle from frame 240");
+        BootShow.LookAt(BootShow.End).Should().Be(OrbLook.Idle);
+        BootShow.HoldLook.Should().Be(BootShow.LookAt(BootShow.MarkFormed));
     }
 
-    [Fact]
-    public void ReducedMotionHasNoJitterNothingMovesAndEachChangeIsAFade()
+    [Theory]
+    [InlineData(0.3)]
+    [InlineData(2.05)]
+    [InlineData(2.4)]
+    [InlineData(5.55)]
+    public void TheJitterStartsOnASharedKeyframe(double ready)
     {
         BootShow show = Show();
-        show.FollowMotion(true);
-        show.Ready(1);
-        show.FollowMotion(false);
+        Play(show, 0, ready);
 
-        for (double seconds = 0; seconds <= BootShow.End + 1; seconds += Frame)
-        {
-            OrbLook look = show.Advance(seconds).Look;
-            look.Jitter.Should().Be(0);
-            look.Still.Should().BeTrue("the preference at ready stays for the rest of the show");
-        }
+        show.Ready(ready);
 
-        show.Sound.Should().BeSameAs(HostSound.InvitingReduced, "the preference at ready chooses the sound");
-        show.Finished.Should().BeTrue();
-        BootShow.LookAt(0.65, reduced: true).Fade.Should().BeLessThan(1, "the tight orb fades out before the mark");
-        BootShow.LookAt(1.5, reduced: true).Should().Be(OrbLook.Tight with { Radius = 0.75, Morph = 1, Filaments = 0.1, Still = true });
-        BootShow.LookAt(BootShow.End, reduced: true).Should().Be(OrbLook.Idle with { Still = true });
+        ShouldBeShared(show.JitterAt);
+        show.JitterAt.Should().BeGreaterThanOrEqualTo(Math.Max(BootShow.JitterFrom, ready + Lead) - 1e-9);
     }
 
     [Fact]
-    public void BeforeReadyTheShowFollowsThePagesMotionPreference()
+    public void TheBaseDesignIsTheDefaultAndTheFasterModePlaysOnlyWhileReduceMotionIsOff()
     {
         BootShow show = Show();
 
-        show.FollowMotion(true);
-        show.Advance(1).Look.Still.Should().BeTrue();
+        show.Advance(1).Faster.Should().BeFalse("the default is the base design");
+        show.Advance(1).Pace.Should().Be(1);
         show.FollowMotion(false);
-        show.Advance(1.1).Look.Still.Should().BeFalse();
+        show.Advance(1.1).Faster.Should().BeTrue("Reduce Motion is off");
+        show.FollowMotion(true);
+        show.Advance(1.2).Faster.Should().BeFalse();
+        show.Ready(1.2);
+        Play(show, 1.2, BootShow.End + 1);
+        show.Finished.Should().BeTrue("the show plays the same in both");
     }
 
     [Fact]
-    public void ItNeedsItsSounds()
+    public void ItNeedsItsSoundAndItsMotion()
     {
-        Action noSound = () => BootShow.Create(null!, HostSound.InvitingReduced);
-        Action noReduced = () => BootShow.Create(HostSound.Inviting, null!);
+        Action noSound = () => BootShow.Create(null!);
+        Action noMotion = () => BootShow.Create(null!, HostSound.Inviting);
 
         noSound.Should().Throw<ArgumentNullException>();
-        noReduced.Should().Throw<ArgumentNullException>();
+        noMotion.Should().Throw<ArgumentNullException>();
     }
 
     [Fact]
@@ -171,7 +175,7 @@ public sealed class BootShowTests
 
         FakeDesktopWindow.Presentation first = host.Window.Presented.Single();
         first.OrbSlot.Should().Be(SKRect.Create(374, 246, 276, 276), "the orb is drawn from the first frame in the None slot");
-        ShouldMatch(first.Look, BootShow.LookAt(0, reduced: false));
+        ShouldMatch(first.Look, BootShow.LookAt(0));
 
         _clock.Advance(TimeSpan.FromSeconds(3));
         frames.Render();
@@ -182,7 +186,7 @@ public sealed class BootShowTests
         BootShow planned = BootShow.Create();
         planned.Ready(3);
         statistics.ShowReadySeconds.Should().Be(3, "the statistics keep when ready reached the show on the frame clock");
-        statistics.ShowJitterSeconds.Should().Be(planned.JitterAt, "and the jitter the show's rule puts after it");
+        statistics.ShowJitterSeconds.Should().BeApproximately(planned.JitterAt, 1e-9, "and the jitter the show's rule puts after it");
         _clock.Advance(TimeSpan.FromSeconds(Frame));
         frames.Ready();
         statistics.ShowReadySeconds.Should().Be(3, "only the first ready counts");
@@ -195,7 +199,7 @@ public sealed class BootShowTests
         host.Window.Presented[^1].Look.Jitter.Should().BePositive("the jitter follows ready at the next return to the mark");
         host.Sounds.Should().ContainSingle().Which.Should().BeSameAs(HostSound.Inviting);
 
-        _clock.Advance(TimeSpan.FromSeconds(2.5));
+        _clock.Advance(TimeSpan.FromSeconds(BootShow.End - BootShow.JitterFrom));
         frames.Render();
         frames.ShowFinished.Should().BeTrue();
         host.Window.Presented[^1].Look.Should().Be(OrbLook.Idle);
@@ -228,7 +232,7 @@ public sealed class BootShowTests
     [InlineData(4.5, false)]
     [InlineData(1.5, true)]
     [InlineData(4.5, true)]
-    public void TheOrbDrawsEachBeatInsideItsSlot(double t, bool reduced)
+    public void TheOrbDrawsEachBeatInsideItsSlot(double t, bool faster)
     {
         using var host = FakeDesktopHost.Begin(_clock);
         var slot = SKRect.Create(100, 200, 276, 276);
@@ -236,7 +240,7 @@ public sealed class BootShowTests
         using SKSurface target = SKSurface.Create(new SKImageInfo(OrbScene.Width, OrbScene.Height, SKColorType.Bgra8888, SKAlphaType.Premul));
         target.Canvas.Clear(SKColors.Black);
         BootShow show = Show();
-        show.FollowMotion(reduced);
+        show.FollowMotion(!faster);
         show.Ready(0);
 
         for (int frame = 0; frame < 3; frame++)
@@ -287,7 +291,13 @@ public sealed class BootShowTests
         stored.Morph.Should().BeApproximately(approved.Morph, Stored);
         stored.Jitter.Should().BeApproximately(approved.Jitter, Stored);
         stored.Fade.Should().BeApproximately(approved.Fade, Stored);
-        stored.Still.Should().Be(approved.Still);
+    }
+
+    /// <summary>A time on the walk's clock from the show's start is a shared keyframe: a whole number of 20-frame steps.</summary>
+    private static void ShouldBeShared(double seconds)
+    {
+        double steps = seconds / (2 * Step);
+        steps.Should().BeApproximately(Math.Round(steps), 1e-6, "{0} s is a shared keyframe", seconds);
     }
 
     private static void Play(BootShow show, double from, double to)

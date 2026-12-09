@@ -7,18 +7,19 @@ namespace Denice.Desktop.Frames;
 
 /// <summary>
 /// One frame of a Degraded jerk path, as ring.html draws it (decided: "New angle each burst" at "Light (0.35)"): the orb,
-/// as seen, is cut into parallel slices at a new angle and thickness for each path, and about 10 times a second some
-/// slices are shoved along that angle, each shove dying away quickly. The shove is shaped by the path so it is exactly 0 at
-/// both of its shared keyframes. Positions are in the orb's units as seen from the camera: across from the orb's centre,
-/// up positive.
+/// as seen, is cut into parallel slices at a new angle and thickness for each path, and some slices are shoved along that
+/// angle, each shove dying away quickly. The base design shoves 3 times a second, one shove for each 20-frame path (Tim:
+/// "WE LIMITED all motion to 3 per seciond BY DESIGN"); the faster mode shoves at its pace. The shove is shaped by the path
+/// so it is exactly 0 at both of its shared keyframes. Every point of the orb, the shell's and the core's, takes the same
+/// shove. Positions are in the orb's units as seen from the camera: across from the orb's centre, up positive.
 /// </summary>
 [StructLayout(LayoutKind.Auto)]
 internal readonly struct OrbJerk
 {
-    // ring.html: the shove's light (0.35) and its multiplier, and how often shoves come.
+    // ring.html: the shove's light (0.35) and its multiplier; the base design's shoves a second.
     private const double Light = 0.35;
     private const double Strength = 3;
-    private const double ShovesPerSecond = 10;
+    private const double ShovesPerSecond = 3;
     private const double DieAway = 3.2;
     private const double ThinnestSlice = 1.8;
     private const double ThickestSlice = 8;
@@ -32,7 +33,7 @@ internal readonly struct OrbJerk
     private readonly double _pick;
     private readonly double _size;
 
-    private OrbJerk(long path, double progress)
+    private OrbJerk(long path, double progress, double pace)
     {
         double seed = path;
         double degrees = (25 + (40 * Unit(seed + 0.53, 8))) * (Noise(seed + 0.91, 8) < 0 ? -1 : 1);
@@ -42,20 +43,25 @@ internal readonly struct OrbJerk
         _acrossX = -sin;
         _acrossY = cos;
         _thickness = ThinnestSlice + ((ThickestSlice - ThinnestSlice) * Unit(seed + 0.71, 8));
-        double pathSeconds = (double)OrbDegraded.PathFrames / OrbOpening.FramesPerSecond;
-        double shoves = ShovesPerSecond * pathSeconds;
+        double rate = ShovesPerSecond * pace;
+        double shoves = Math.Round(rate * OrbDegraded.PathSeconds);
+        Shoves = (int)shoves;
         double tick = Math.Floor(progress * shoves);
-        double age = ((progress * shoves) - tick) / shoves * pathSeconds;
-        double gain = Math.Exp(-age * ShovesPerSecond * DieAway);
+        double age = ((progress * shoves) - tick) / shoves * OrbDegraded.PathSeconds;
+        double gain = Math.Exp(-age * rate * DieAway);
         _offset = Unit((seed * 31.7) + (tick * 7.3) + 0.19, 8) * _thickness;
         _pick = (seed * 31.7) + (tick * 7.3);
         _size = Light * Strength * gain * Math.Sin(Math.PI * progress);
     }
 
+    /// <summary>Gets the shoves in the jerk's 20-frame path.</summary>
+    internal int Shoves { get; }
+
     /// <summary>Gets the jerk of a Degraded look's path, or <see langword="null"/> when no path jerks.</summary>
     /// <param name="look">The look.</param>
+    /// <param name="pace">How many times faster than the base design the shoves come: 1 in the base design.</param>
     /// <returns>The jerk.</returns>
-    internal static OrbJerk? Of(in OrbDegradedLook look) => look.Jerking ? new OrbJerk(look.Path, look.Progress) : null;
+    internal static OrbJerk? Of(in OrbDegradedLook look, double pace) => look.Jerking ? new OrbJerk(look.Path, look.Progress, pace) : null;
 
     /// <summary>Gets how far a point is shoved, along the path's angle, in the orb's units.</summary>
     /// <param name="x">The point across from the orb's centre, in the orb's units.</param>

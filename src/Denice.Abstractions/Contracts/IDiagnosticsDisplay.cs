@@ -20,4 +20,13 @@ public interface IDiagnosticsDisplay
     /// <returns>A task that completes when the card has finished coming in (its entrance has ended).</returns>
     /// <exception cref="System.ArgumentException">A message card has no message, or another card has one.</exception>
     Task ShowAsync(DiagnosticsCard card, string? message, CancellationToken cancellation);
+
+    /// <summary>
+    /// Waits until the screen has drawn everything sent to it before this call, such as the run's step now Running, so a
+    /// step runs only once the page shows it (Tim: "WE shold probably have the page advance to the next step visually
+    /// (BEFORE we run it) and it can affect the page.").
+    /// </summary>
+    /// <param name="cancellation">Ends the wait when the run is stopped.</param>
+    /// <returns>A task that completes once the screen has drawn it.</returns>
+    Task DrawnAsync(CancellationToken cancellation);
 }

@@ -7,14 +7,17 @@ namespace Denice.Desktop.Frames;
 /// <summary>
 /// The Denice orb on the window's GPU, drawn into the orb slot in the scene every desktop presents: the window's content in
 /// points, which the page covers one CSS pixel to one point. It is the approved orb (denice-orb.js), ported from JARVIS's
-/// orb with its numbers: the sphere (2,000 particles), its filaments (the lines joining near particles, the sphere's
-/// material), its crust (2,600 points on a thin shell, every second one joined to each of its two nearest neighbours,
-/// brighter at the rim) and its core, whose activity is its mode: the living core, or the Adaptive AI Enterprise mark
-/// (<see cref="OrbMark"/>). It plays the orb's stored motion (<see cref="OrbMotion"/>) and simulates nothing: each frame's
-/// <see cref="OrbPose"/> names a stored clip and the time into it, the rig's curves give the control points'
-/// displacements, and the particles follow their ties (<see cref="OrbSkin"/>) with a cheap seeded wave of their own (their
-/// life). The filaments are the stored pairs near enough to ever join, each drawn while nearer than 8, with no search; the
-/// jitter's knocks, flicker, shakes and tumble are the clip's stored draws. Lines are drawn in batches
+/// orb with its numbers and every group doubled: the sphere (4,000 particles), its filaments (the lines joining near
+/// particles, the sphere's material), its crust (5,200 points on a thin shell, every second one joined to each of its two
+/// nearest neighbours, brighter at the rim) and its core (12,000 points), whose activity is its mode: the living core, or
+/// the Adaptive AI Enterprise mark (<see cref="OrbMark"/>). It plays the orb's stored motion (<see cref="OrbMotion"/>) and
+/// simulates nothing: each frame's <see cref="OrbPose"/> names a stored step and the time into it, and the body
+/// (<see cref="OrbBody"/>) places every point from the two rigs. The orb is never still (Tim: "the orb should never be
+/// still."): the shell (the sphere and the crust) turns slowly and steadily and the orb breathes, and the core is placed
+/// inside the shell's turn and size each frame. The modifiers, Degraded's jerk and amber and the jitter's knocks, apply to
+/// every point of both rigs the same way. The filaments are the stored pairs near enough to ever join, each drawn while
+/// nearer than 8, with no search; the jitter's knocks, flicker, shakes and tumble are the clip's stored draws. Lines are
+/// drawn in batches
 /// (<see cref="OrbLines"/>) and points as sprites. It also holds the one mapping from a window's own input units to the
 /// scene. Its square sprite lives on the window's GPU context: the window creates the sprite's surface
 /// (<see cref="IDesktopWindow.CreateSurface"/>), so this core type holds no GPU-context types. Drawn by one thread at a time.
@@ -43,36 +46,32 @@ internal sealed class OrbScene : IDisposable
     internal static readonly SKColor Ground = new(0x05, 0x08, 0x12);
 
     private const int SpriteSize = 8;
-    private const int NexusCount = 2400;
+    private const int NexusCount = OrbParticles.CoreCount * 2 / 5;
     private const int MaxFilaments = 8000;
     private const double FilamentReach = 8;
     private const double NearestZ = 10;
     private const double Fill = 0.95;
     private const double FieldOfView = 45 * Math.PI / 180;
-    private const double LifeAmplitude = 1;
-    private const double LifeX = 0.30;
-    private const double LifeY = 0.36;
-    private const double LifeZ = 0.33;
-    private const double RigSlack = 2;
+    private const double LifeSlack = 2 * 1.7320508;
+    private const double RigSlack = 3;
+    private const double CandidateReach = FilamentReach + LifeSlack + RigSlack;
     private const int ShakeStride = 1597;
 
-    private static readonly double CandidateReach = FilamentReach + (2 * Math.Sqrt(3) * LifeAmplitude) + RigSlack;
+    // The shell's steady turn in the base design: one turn in 90 s, "slow and not anoying, and slow enough to not triger
+    // someone".
+    private const double TurnPerSecond = 2 * Math.PI / 90;
+
     private static readonly SKColor Blue = new(76, 168, 232);
     private static readonly SKColor CoreLight = new(216, 243, 255);
 
     private readonly OrbMark _mark;
     private readonly SKImage _sprite;
     private readonly OrbParticles _particles;
-    private readonly OrbRig _rig;
+    private readonly OrbGraph _graph;
     private readonly OrbOpening _opening;
-    private readonly OrbSkin _skin;
+    private readonly OrbBody _body;
     private readonly int[] _filaments;
     private readonly OrbLines _lines;
-    private readonly double[] _displacement;
-    private readonly double[] _rigged;
-    private readonly double[] _position;
-    private readonly double[] _lifeStart;
-    private readonly double[] _coreSpeed;
     private readonly SKPoint[] _projected = new SKPoint[OrbParticles.SphereCount];
     private readonly double[] _depth = new double[OrbParticles.SphereCount];
     private readonly SKPoint[] _crustProjected = new SKPoint[OrbParticles.CrustCount];
@@ -89,24 +88,20 @@ internal sealed class OrbScene : IDisposable
     private readonly double[] _spin = new double[3];
     private readonly double[] _spinStart = new double[3];
     private double _motionSeconds;
+    private double _turn;
     private double _lastSeconds = double.NaN;
-    private int _tumbleEdge = -1;
+    private bool _tumbling;
 
     private OrbScene(SKImage sprite, OrbMark mark, OrbMotion motion)
     {
         _sprite = sprite;
         _mark = mark;
         _particles = OrbParticles.Create();
-        _rig = motion.Rig;
+        _graph = motion.Graph;
         _opening = motion.Opening;
-        _skin = OrbSkin.Bind(_particles.Rest, _rig.ControlRest);
+        _body = OrbBody.Create(_particles, mark, motion);
         _filaments = FilamentCandidates(_particles.Rest);
         _lines = OrbLines.Create(MaxFilaments + (_particles.CrustLinks.Length / 2));
-        _displacement = new double[_rig.ControlRest.Length];
-        _rigged = new double[_particles.Rest.Length];
-        _position = _particles.Rest.ToArray();
-        _lifeStart = LifeStart(_particles.Phase);
-        _coreSpeed = Enumerable.Range(0, OrbParticles.CoreCount).Select(index => 0.6 + (0.18 * Math.Sin(index))).ToArray();
         var whole = SKRect.Create(SpriteSize, SpriteSize);
         Array.Fill(_particleRects, whole);
         Array.Fill(_crustRects, whole);
@@ -272,7 +267,7 @@ internal sealed class OrbScene : IDisposable
 
         OrbLook look = pose.Look;
         bool tumbling = Play(seconds, pose);
-        OrbOpening.JitterDraws draws = tumbling ? _opening.Draws(pose.Route, pose.ClipSeconds) : OrbOpening.JitterDraws.None;
+        OrbOpening.JitterDraws draws = tumbling ? _opening.Draws(pose.Variation, pose.ClipSeconds) : OrbOpening.JitterDraws.None;
         var frame = new Frame(this, slot, width, look, draws, tumbling ? OrbOpening.Frame(pose.ClipSeconds) * ShakeStride : 0);
         if (frame.Light <= 0.001)
         {
@@ -282,7 +277,7 @@ internal sealed class OrbScene : IDisposable
         // Lines and sprites add their light, as JARVIS's additive WebGL does; the sprites take their colours from the atlas.
         using var lines = new SKPaint { BlendMode = SKBlendMode.Plus, Color = SKColors.White };
         using var sprites = new SKPaint { BlendMode = SKBlendMode.Plus, Color = SKColors.White };
-        OrbJerk? jerk = OrbJerk.Of(pose.Degraded);
+        OrbJerk? jerk = OrbJerk.Of(pose.Degraded, pose.Pace);
         double amber = pose.Degraded.Amber;
         ProjectParticles(frame, jerk);
         GatherFilaments(frame, look, amber);
@@ -292,7 +287,7 @@ internal sealed class OrbScene : IDisposable
         DrawSprites(canvas, sprites, _crustRects, _crustTransforms, _crustColors);
         if (look.Core > 0.01 || look.Morph > 0.001)
         {
-            DrawCoreMode(canvas, sprites, frame, seconds, look);
+            DrawCoreMode(canvas, sprites, frame, look, jerk, amber);
         }
 
         DrawCore(canvas, frame, look);
@@ -380,86 +375,44 @@ internal sealed class OrbScene : IDisposable
         return [.. pairs];
     }
 
-    /// <summary>Each particle's life at the orb's start, so its life starts from its rest.</summary>
-    private static double[] LifeStart(ReadOnlySpan<double> phase)
-    {
-        var start = new double[phase.Length * 3];
-        for (int index = 0; index < phase.Length; index++)
-        {
-            start[index * 3] = Math.Sin(phase[index]);
-            start[(index * 3) + 1] = Math.Cos(phase[index] * 1.3);
-            start[(index * 3) + 2] = Math.Sin(phase[index] * 0.7);
-        }
-
-        return start;
-    }
-
     /// <summary>
-    /// Moves the orb's motion on to this frame: a Jitter-to-start clip turns the orb by its stored tumble, and unless the look
-    /// is still, the stored clip places the control points and the particles take their ties and their life.
+    /// Moves the orb's motion on to this frame: a jitter-to-start clip turns the orb by its stored tumble, the shell turns on
+    /// at its steady pace, and the body places every point from the stored step.
     /// </summary>
-    /// <returns>Whether this frame plays a Jitter-to-start clip, whose stored draws knock the orb.</returns>
+    /// <returns>Whether this frame plays a jitter-to-start clip, whose stored draws knock the orb.</returns>
     private bool Play(double seconds, in OrbPose pose)
     {
-        bool tumbling = pose.Edge >= 0 && _rig.Edges[pose.Edge].Clip == OrbClip.JitterToStart;
+        bool tumbling = pose.Edge >= 0 && _graph.Edges[pose.Edge].Clip == OrbClip.JitterToStart;
         if (tumbling)
         {
-            if (_tumbleEdge != pose.Edge)
+            if (!_tumbling)
             {
                 _spin.CopyTo(_spinStart, 0);
-                _tumbleEdge = pose.Edge;
             }
 
             Span<double> turned = stackalloc double[3];
-            _opening.Tumble(pose.Route, pose.ClipSeconds, turned);
+            _opening.Tumble(pose.Variation, pose.ClipSeconds, turned);
             for (int axis = 0; axis < 3; axis++)
             {
                 _spin[axis] = _spinStart[axis] + turned[axis];
             }
         }
-        else
-        {
-            _tumbleEdge = -1;
-        }
 
+        _tumbling = tumbling;
         double step = double.IsNaN(_lastSeconds) ? 0 : Math.Max(0, seconds - _lastSeconds);
         _lastSeconds = seconds;
-        if (pose.Look.Still)
-        {
-            return tumbling;
-        }
-
         _motionSeconds += step;
-        if (pose.Edge >= 0)
-        {
-            _rig.Evaluate(pose.Edge, pose.Route, pose.ClipSeconds, _displacement);
-        }
-        else
-        {
-            Array.Clear(_displacement);
-        }
-
-        _skin.Pose(_particles.Rest, _displacement, _rigged);
-        ReadOnlySpan<double> phase = _particles.Phase;
-        double t = _motionSeconds;
-        for (int index = 0; index < phase.Length; index++)
-        {
-            int at = index * 3;
-            double p = phase[index];
-            _position[at] = _rigged[at] + (LifeAmplitude * (Math.Sin((t * LifeX) + p) - _lifeStart[at]));
-            _position[at + 1] = _rigged[at + 1] + (LifeAmplitude * (Math.Cos((t * LifeY) + (p * 1.3)) - _lifeStart[at + 1]));
-            _position[at + 2] = _rigged[at + 2] + (LifeAmplitude * (Math.Sin((t * LifeZ) + (p * 0.7)) - _lifeStart[at + 2]));
-        }
-
+        _turn += step * TurnPerSecond * pose.Pace;
+        _body.Move(pose, _motionSeconds);
         return tumbling;
     }
 
     private void ProjectParticles(in Frame frame, OrbJerk? jerk)
     {
+        ReadOnlySpan<double> sphere = _body.Sphere;
         for (int index = 0; index < OrbParticles.SphereCount; index++)
         {
-            int at = index * 3;
-            Projection p = frame.Project((_position[at] * frame.Scale) + frame.Shake(index * 2), (_position[at + 1] * frame.Scale) + frame.Shake((index * 2) + 1), _position[at + 2] * frame.Scale, true);
+            Projection p = frame.Project(sphere, index, 0);
             _projected[index] = Jerked(p.Point, frame, jerk);
             _depth[index] = p.Depth;
         }
@@ -474,6 +427,7 @@ internal sealed class OrbScene : IDisposable
         }
 
         const double reach = FilamentReach * FilamentReach;
+        ReadOnlySpan<double> position = _body.Sphere;
         double light = look.Filaments * 0.12 * frame.Light;
         float width = (float)frame.LineWidth;
         int drawn = 0;
@@ -481,9 +435,9 @@ internal sealed class OrbScene : IDisposable
         {
             int index = _filaments[pair] * 3;
             int other = _filaments[pair + 1] * 3;
-            double dx = _position[other] - _position[index];
-            double dy = _position[other + 1] - _position[index + 1];
-            double dz = _position[other + 2] - _position[index + 2];
+            double dx = position[other] - position[index];
+            double dy = position[other + 1] - position[index + 1];
+            double dz = position[other + 2] - position[index + 2];
             if ((dx * dx) + (dy * dy) + (dz * dz) < reach)
             {
                 _lines.Add(_projected[_filaments[pair]], _projected[_filaments[pair + 1]], width, OrbAmber.Of(drawn, Blue, light, amber));
@@ -509,13 +463,12 @@ internal sealed class OrbScene : IDisposable
     /// <summary>The crust: the sphere's surface, its points lighter at the centre and brighter at the rim, and its links.</summary>
     private void ProjectCrust(in Frame frame, in OrbLook look, OrbJerk? jerk, double amber)
     {
-        ReadOnlySpan<double> crust = _particles.Crust;
+        ReadOnlySpan<double> crust = _body.Crust;
         double size = (0.2 + (0.15 * look.Density)) * frame.Half / CameraZ;
         int shake = OrbParticles.SphereCount * 2;
         for (int index = 0; index < OrbParticles.CrustCount; index++)
         {
-            int at = index * 3;
-            Projection p = frame.Project((crust[at] * frame.Scale) + frame.Shake(shake + (index * 2)), (crust[at + 1] * frame.Scale) + frame.Shake(shake + (index * 2) + 1), crust[at + 2] * frame.Scale, true);
+            Projection p = frame.Project(crust, index, shake);
             _crustProjected[index] = Jerked(p.Point, frame, jerk);
             double fromCentre = Math.Sqrt(Math.Pow(p.Point.X - frame.Centre.X, 2) + Math.Pow(p.Point.Y - frame.Centre.Y, 2));
             double rim = Math.Pow(Math.Min(1, fromCentre / (OrbParticles.CrustRadius * frame.Scale * frame.Focal / p.Depth)), 3);
@@ -537,49 +490,33 @@ internal sealed class OrbScene : IDisposable
     }
 
     /// <summary>
-    /// The core's activity, made of the same points: the nexus (the living core) and the mark. While the mark forms, a dark
-    /// disc dims what is behind it, and the formed mark is drawn opaque over it.
+    /// The core's activity, made of the same points: the nexus (the living core) and the mark, placed by the core rig inside
+    /// the shell's turn and size. While the mark forms, a dark disc dims what is behind it, and the formed mark is drawn
+    /// opaque over it. Degraded's jerk and amber move and colour the core's points as they do the shell's.
     /// </summary>
-    private void DrawCoreMode(SKCanvas canvas, SKPaint sprites, in Frame frame, double t, in OrbLook look)
+    private void DrawCoreMode(SKCanvas canvas, SKPaint sprites, in Frame frame, in OrbLook look, OrbJerk? jerk, double amber)
     {
-        double coreRadius = IdleRadius * frame.Scale * 0.45;
-        double markSize = IdleRadius * frame.Scale * 0.86;
+        double markSize = OrbBody.MarkSize * frame.Scale;
         double pointSize = 0.22 * frame.Focal / CameraZ * 1.4;
-        ReadOnlySpan<double> order = _particles.CoreOrder;
+        ReadOnlySpan<double> core = _body.Core;
+        ReadOnlySpan<double> morph = _body.CoreMorph;
         int shake = (OrbParticles.SphereCount + OrbParticles.CrustCount) * 2;
         for (int index = 0; index < OrbParticles.CoreCount; index++)
         {
-            double angle = (index * 2.39996) + (t * _coreSpeed[index]);
-            double u = (index + 0.5) / OrbParticles.CoreCount;
-            double zz = (2 * u) - 1;
-            double ring = Math.Sqrt(1 - (zz * zz));
-            double r = (0.65 + (1.9 * (0.5 + (0.5 * Math.Sin((index * 1.7) + (t * 0.9)))))) / 2.55;
-            (double sin, double cos) = Math.SinCos(angle);
-            double x = r * ring * cos * coreRadius;
-            double y = r * ring * sin * coreRadius;
-            double z = r * zz * coreRadius;
-            double m = 0;
-            OrbMark.MarkPoint mark = _mark[index % _mark.Count];
-            if (look.Morph > 0)
-            {
-                m = OrbLook.Smooth((look.Morph - order[index]) / 0.65);
-                x += ((mark.X * markSize) - x) * m;
-                y += ((-mark.Y * markSize) - y) * m;
-                z -= z * m;
-            }
-
-            Projection p = frame.Project(x + frame.Shake(shake + (index * 2)), y + frame.Shake(shake + (index * 2) + 1), z, false);
+            Projection p = frame.Project(core, index, shake);
+            SKPoint point = Jerked(p.Point, frame, jerk);
+            double m = morph[index];
             double step = Math.Round(m * 16) / 16;
             double nexus = index < NexusCount ? 0.4 * look.Core : 0;
             double alpha = Math.Min(32, Math.Round(((nexus * (1 - step)) + step) * frame.Light * 32)) / 32;
-            SKColor toward = m > 0 ? mark.Light : CoreLight;
-            var color = new SKColor(
+            SKColor toward = m > 0 ? _mark[index % _mark.Count].Light : CoreLight;
+            var own = new SKColor(
                 (byte)Math.Round(CoreLight.Red + ((toward.Red - CoreLight.Red) * step)),
                 (byte)Math.Round(CoreLight.Green + ((toward.Green - CoreLight.Green) * step)),
-                (byte)Math.Round(CoreLight.Blue + ((toward.Blue - CoreLight.Blue) * step)),
-                OrbAmber.Alpha(alpha));
+                (byte)Math.Round(CoreLight.Blue + ((toward.Blue - CoreLight.Blue) * step)));
+            SKColor color = OrbAmber.Of(index, own, alpha, amber);
             bool formed = step > 0.9;
-            _coreTransforms[index] = Square(p.Point.X, p.Point.Y, pointSize * (1 + (step * 0.25)));
+            _coreTransforms[index] = Square(point.X, point.Y, pointSize * (1 + (step * 0.25)));
             _coreAdded[index] = formed ? SKColors.Transparent : color;
             _coreOver[index] = formed ? color : SKColors.Transparent;
         }
@@ -606,7 +543,7 @@ internal sealed class OrbScene : IDisposable
 
     /// <summary>
     /// One frame's projection: the slot's centre and half-width, the camera's focal length, the look's radius scale, the
-    /// jitter's stored knock, flicker and shakes, and the tumble (three.js Euler XYZ, a perspective camera at
+    /// jitter's stored knock, flicker and shakes, and the shell's turn with the tumble (three.js Euler XYZ, a perspective camera at
     /// <see cref="CameraZ"/>).
     /// </summary>
     [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Auto)]
@@ -630,7 +567,7 @@ internal sealed class OrbScene : IDisposable
             _shakeFrom = shakeFrom;
             _z = Breath(scene._motionSeconds);
             (_sinX, _cosX) = Math.SinCos(scene._spin[0]);
-            (_sinY, _cosY) = Math.SinCos(scene._spin[1]);
+            (_sinY, _cosY) = Math.SinCos(scene._spin[1] + scene._turn);
             (_sinZ, _cosZ) = Math.SinCos(scene._spin[2]);
             Half = width / 2;
             Focal = Half / Math.Tan(FieldOfView / 2);
@@ -673,7 +610,22 @@ internal sealed class OrbScene : IDisposable
         /// <returns>The shake.</returns>
         internal double Shake(int coordinate) => _jitter > 0 ? _opening.Shake(_shakeFrom + coordinate) * 4 * _jitter : 0;
 
-        /// <summary>Projects a world point into the scene, turned by the tumble when it spins with the sphere.</summary>
+        /// <summary>
+        /// Projects one of a group of the orb's points into the scene: sized by the look, shaken by the jitter, and turned with
+        /// the shell.
+        /// </summary>
+        /// <param name="points">The group's points, in the orb's units: x, y and z for each.</param>
+        /// <param name="index">The point's index in its group.</param>
+        /// <param name="shake">The group's first shaken coordinate among every shaken coordinate.</param>
+        /// <returns>The projection.</returns>
+        internal Projection Project(ReadOnlySpan<double> points, int index, int shake)
+        {
+            int at = index * 3;
+            int shaken = shake + (index * 2);
+            return Project((points[at] * Scale) + Shake(shaken), (points[at + 1] * Scale) + Shake(shaken + 1), points[at + 2] * Scale, true);
+        }
+
+        /// <summary>Projects a world point into the scene, turned by the shell's turn and the tumble when it spins with the sphere.</summary>
         /// <param name="x">The world x.</param>
         /// <param name="y">The world y, up.</param>
         /// <param name="z">The world z, toward the camera.</param>

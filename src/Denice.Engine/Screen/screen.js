@@ -7,7 +7,8 @@
  * Diagnostics draws only what the core sends over the screen channel (channel.js; Diagnostics/DiagnosticsMessages.cs):
  * the cards' facts, the cards shown so far (each { key, card, message }: the OS and CPU cards keyed by their names, each
  * message card by its place among the messages), and the run's snapshots. The core asks it to open Diagnostics (answered once
- * the display has slid in, after the hidden warm-up) and to show each card (answered once the card's entrance ends).
+ * the display has slid in, after the hidden warm-up), to show each card (answered once the card's entrance ends), and
+ * before each step runs, to say it has drawn what was sent (answered once the frame holding it has been drawn).
  */
 (function () {
   'use strict';
@@ -95,6 +96,12 @@
     await slide;
     return {};
   });
+  // Everything the core sent before this request is already in the page (envelopes arrive in order and each event draws
+  // at once). The first animation frame's callback runs before that frame is drawn; the second runs only after the page
+  // has finished that frame, so answering there means the frame holding the step now Running has been drawn.
+  channel.handle('diagnostics.drawn', () => new Promise((resolve) => {
+    requestAnimationFrame(() => requestAnimationFrame(() => resolve({})));
+  }));
   channel.handle('diagnostics.show', (x) => {
     if (x.card !== 'message' && !facts) throw Object.assign(new Error('the ' + x.card + ' card has no facts yet'), { code: window.DeniceChannel.FAULTS.refused });
     if (has(x.key)) return {};

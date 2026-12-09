@@ -34,6 +34,8 @@ public sealed partial class ScreenBodyTests
         Reply(DiagnosticsMessages.Open, Empty.Value),
         Body(DiagnosticsMessages.Show, new ShownCard("cpu", DiagnosticsCard.Cpu)),
         Reply(DiagnosticsMessages.Show, Empty.Value),
+        Body(DiagnosticsMessages.Drawn, Empty.Value),
+        Reply(DiagnosticsMessages.Drawn, Empty.Value),
     ];
 
     [Fact]

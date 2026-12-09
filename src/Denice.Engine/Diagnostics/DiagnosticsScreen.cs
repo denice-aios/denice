@@ -96,6 +96,15 @@ public sealed class DiagnosticsScreen
         });
     }
 
+    /// <summary>
+    /// Returns once the screen has drawn everything sent before this call (the run's latest snapshot among it): the
+    /// screen answers after its next animation frame has been drawn.
+    /// </summary>
+    /// <param name="cancellation">The caller's bound.</param>
+    /// <returns>A task that completes once the screen has drawn it.</returns>
+    /// <exception cref="MessageException">The screen refused, or disconnected first.</exception>
+    public Task DrawnAsync(CancellationToken cancellation) => _channel.RequestAsync(DiagnosticsMessages.Drawn, Empty.Value, cancellation);
+
     /// <summary>Makes a change and sends the view it leaves, under one lock, so views go out in the order of their changes.</summary>
     private void Change(Action change)
     {

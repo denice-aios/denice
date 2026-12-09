@@ -96,6 +96,30 @@ public sealed partial class DiagnosticsScreenTests
         await run;
     }
 
+    [Fact]
+    public async Task TheScreenIsAskedWhetherItHasDrawnARunAfterTheRunIsSent_AndTheWaitEndsWhenItAnswers()
+    {
+        using TestLayer t = TestLookup.Begin(Unfaked.Production).Use<TimeProvider>(new FakeTimeProvider());
+        ScreenChannel channel = ScreenChannel.Create(Token, null);
+        var diagnostics = DiagnosticsScreen.Create(channel);
+        var screen = new MemoryConnection();
+        Task run = channel.Endpoint().Run(screen.Connection, CancellationToken.None);
+        _ = await screen.NextAsync();
+
+        diagnostics.ShowRun(new DiagnosticsRun(new RunStatus(StepState.Running, "Showing the OS"), [new RunStep(3, "diagnostics.show: os", StepState.Running, "Showing the OS")]));
+        Task drawn = diagnostics.DrawnAsync(CancellationToken.None);
+        ((string?)(await screen.NextAsync())["name"]).Should().Be("diagnostics.run");
+        JsonObject asked = await screen.NextAsync();
+        ((string?)asked["name"]).Should().Be("diagnostics.drawn");
+        asked["body"]!.ToJsonString().Should().Be("{}");
+        drawn.IsCompleted.Should().BeFalse();
+        Answer(screen, asked);
+        await drawn;
+
+        screen.Close();
+        await run;
+    }
+
     [Theory]
     [InlineData(DiagnosticsCard.Message, null)]
     [InlineData(DiagnosticsCard.Message, "")]

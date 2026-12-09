@@ -117,8 +117,7 @@ internal static class BootRecording
     /// <summary>
     /// Checks the recording is not silent around the jitter, from its sound's lead to the opening, and through the opening,
     /// to idle: each stretch carries at least <see cref="HeardSeconds"/> of sound (<see cref="LossyRampAnalysis.Find"/>, above
-    /// <see cref="LossyRampAnalysis.Threshold"/>). Both forms of the Inviting sound pass: the full one is loudest at the
-    /// jitter, the reduced one swells from 0.15 s after it.
+    /// <see cref="LossyRampAnalysis.Threshold"/>). The Inviting sound is loudest at the jitter.
     /// </summary>
     /// <param name="decoder">The OS's decoder.</param>
     /// <param name="recording">The run's MP4.</param>
