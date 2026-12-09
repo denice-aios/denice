@@ -11,13 +11,15 @@ namespace Denice.Desktop.Frames;
 /// </summary>
 internal static class OrbAmber
 {
+    /// <summary>How much brighter a point or line that turns is once Degraded has come in (ring.html: 25% brighter).</summary>
+    internal const double Brighter = 0.25;
+
     /// <summary>The amber Degraded turns to (ring.html, #f2c66d).</summary>
     internal static readonly SKColor Amber = new(0xf2, 0xc6, 0x6d);
 
-    // ring.html: 72 of each 100, picked by (index * 37) % 100, and 25% brighter.
+    // ring.html: 72 of each 100, picked by (index * 37) % 100.
     private const int Share = 72;
     private const int Spread = 37;
-    private const double Brighter = 0.25;
 
     /// <summary>Gets a value indicating whether the point or line at an index is one that turns amber.</summary>
     /// <param name="index">Its index among its part's points or lines.</param>

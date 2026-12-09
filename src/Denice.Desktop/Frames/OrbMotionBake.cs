@@ -14,7 +14,8 @@ namespace Denice.Desktop.Frames;
 /// way it came. The core rig (<see cref="CorePrimaries"/> primaries, <see cref="CoreRoutes"/> routes for each step) and the
 /// shell rig (<see cref="ShellPrimaries"/> primaries, <see cref="ShellRoutes"/> routes for each step) are baked the same
 /// way (Tim: "Yes, the 192 and 64 is much better.  Shell of 100, yes that's okay."). The boot clips' looks, jitter draws
-/// and tumbles are sampled from the approved boot show (<see cref="BootShow.LookAt"/>) at 60 Hz. The embedded file is this
+/// and tumbles are sampled from the approved boot show (<see cref="BootShow.LookAt"/>) at 60 Hz, and the fog's lanes are
+/// baked from the flow (<see cref="OrbFogBake"/>). The embedded file is this
 /// bake's output; a test holds the two together.
 /// </summary>
 internal static class OrbMotionBake
@@ -69,7 +70,7 @@ internal static class OrbMotionBake
         OrbGraph graph = OrbGraph.Create(chain.Frames.Length, chain.Edges);
         OrbRig core = BakeRig(graph, chain, Shells(CoreShells), CoreSeed, CoreRoutes, CoreEnvelope);
         OrbRig shell = BakeRig(graph, chain, Shells(ShellShells), ShellSeed, ShellRoutes, ShellEnvelope);
-        return OrbMotion.Create(core, shell, Opening());
+        return OrbMotion.Create(core, shell, Opening(), OrbFogBake.Bake());
     }
 
     /// <summary>The core's reach at a frame of the walk: still at the start, quieter while the mark is formed so it reads.</summary>

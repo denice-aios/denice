@@ -150,13 +150,12 @@ public sealed class OrbPlanetTests
     public void ARibbonsWidthAndLightChangeAlongIt()
     {
         OrbLines ribbons = OrbLines.Create(2, 3);
-        ribbons.Add([new SKPoint(10, 20), new SKPoint(50, 20), new SKPoint(90, 20)], [1, 4, 8], [SKColors.White, SKColors.White.WithAlpha(128), SKColors.White]);
-        Action wrong = () => ribbons.Add([new SKPoint(0, 0), new SKPoint(1, 1)], [1, 1], [SKColors.White, SKColors.White]);
+        ribbons.Add([new SKPoint(10, 20), new SKPoint(50, 20), new SKPoint(90, 20)], [1, 4, 8], [1, 0.5f, 1], amber: false);
+        Action wrong = () => ribbons.Add([new SKPoint(0, 0), new SKPoint(1, 1)], [1, 1], [1, 1], amber: false);
         wrong.Should().Throw<ArgumentException>();
         using SKSurface target = SKSurface.Create(new SKImageInfo(100, 40, SKColorType.Bgra8888, SKAlphaType.Premul));
         target.Canvas.Clear(SKColors.Black);
-        using var paint = new SKPaint { BlendMode = SKBlendMode.Plus };
-        ribbons.Draw(target.Canvas, paint);
+        ribbons.Draw(target.Canvas, SKColors.White, amber: 0);
 
         using SKImage image = target.Snapshot();
         using SKBitmap pixels = SKBitmap.FromImage(image);

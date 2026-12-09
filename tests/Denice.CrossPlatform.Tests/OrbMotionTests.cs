@@ -162,17 +162,16 @@ public sealed class OrbMotionTests
     public void LinesAreDrawnInBatchesAndAFullFrameKeepsItsFirstLines()
     {
         OrbLines lines = OrbLines.Create(OrbLines.BatchLines + 2);
-        lines.Add(new SKPoint(10, 10), new SKPoint(90, 10), 2, SKColors.White);
+        lines.Add(new SKPoint(10, 10), new SKPoint(90, 10), 2, 1, amber: false);
         for (int line = 0; line < OrbLines.BatchLines + 5; line++)
         {
-            lines.Add(new SKPoint(10, 50), new SKPoint(10, 50), 1, SKColors.White);
+            lines.Add(new SKPoint(10, 50), new SKPoint(10, 50), 1, 1, amber: false);
         }
 
         lines.Count.Should().Be(OrbLines.BatchLines + 2, "a full frame takes no more lines");
         using SKSurface target = SKSurface.Create(new SKImageInfo(100, 100, SKColorType.Bgra8888, SKAlphaType.Premul));
         target.Canvas.Clear(SKColors.Black);
-        using var paint = new SKPaint { BlendMode = SKBlendMode.Plus };
-        lines.Draw(target.Canvas, paint);
+        lines.Draw(target.Canvas, SKColors.White, amber: 0);
 
         lines.Count.Should().Be(0, "drawing empties the frame's room");
         using SKImage image = target.Snapshot();

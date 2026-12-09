@@ -505,7 +505,7 @@ public sealed class DesktopRunTests : IDisposable
         host.Window.CreatedSurfaces.Should().BeEmpty("nothing is drawn before the frames start");
 
         frames.Start(encoders: null);
-        host.Window.CreatedSurfaces.Should().Equal([OrbScene.SpriteAtlas], "one surface holds both sprites: the active core's square and the crust's round dot");
+        host.Window.CreatedSurfaces.Should().Equal([OrbScene.SpriteAtlas], "one surface holds the sprite, the active core's square; the crust's dots are drawn by the GPU");
         frames.EndDrawing();
 
         host.Window.Drawing.Should().BeFalse();

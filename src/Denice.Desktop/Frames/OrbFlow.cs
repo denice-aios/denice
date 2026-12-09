@@ -109,11 +109,13 @@ internal sealed class OrbFlow
     private readonly float[] _trail = new float[Count * Trail * 4];
     private readonly long[] _landedAt = new long[Count];
     private readonly double[] _landed = new double[Count * 3];
+    private readonly bool _still;
     private long _tick = long.MinValue;
     private bool _faster;
 
-    private OrbFlow()
+    private OrbFlow(bool still)
     {
+        _still = still;
         var random = new SeededRandom(FlowSeed);
         Span<double> k = stackalloc double[3];
         Span<double> o = stackalloc double[3];
@@ -167,7 +169,15 @@ internal sealed class OrbFlow
 
     /// <summary>Creates the flow from its seed, before its first tick.</summary>
     /// <returns>The flow.</returns>
-    internal static OrbFlow Create() => new();
+    internal static OrbFlow Create() => new(still: false);
+
+    /// <summary>
+    /// Creates the flow from its seed with its currents and swirl held where they stand at the frame clock's start, so the
+    /// streams keep their places and only the births and the particles' own changes move with the clock: the flow the
+    /// fog's lanes are baked from (<see cref="OrbFogBake"/>), which repeat every idle ring while the fog's turn moves them.
+    /// </summary>
+    /// <returns>The flow.</returns>
+    internal static OrbFlow CreateStill() => new(still: true);
 
     /// <summary>Gets the tick at or before a time of the frame clock.</summary>
     /// <param name="seconds">The frame clock's time.</param>
@@ -375,7 +385,7 @@ internal sealed class OrbFlow
     /// <summary>One tick of the flow: the currents drift, particles are born, move, and are taken in by the crust.</summary>
     private void Step(long tick)
     {
-        double t = tick * TickSeconds;
+        double t = _still ? 0 : tick * TickSeconds;
         _tick = tick;
         PlaceCurrents(t);
 

@@ -9,8 +9,9 @@ namespace Denice.Desktop.Frames;
 /// medium, a few large) and brightness, and each keeping its distance from the centre, so the edge is always a perfect
 /// circle. It turns as one body (no rig drift) and carries surface features round with it: large light and dark regions
 /// (Tim: "Okay so surface features (C)..."). A fixed light from the upper left gives a bright day side, a dark night side
-/// and a clean edge line (Tim: "I agree with all"). Where the fog's particles are taken in, the crust brightens a little
-/// (<see cref="Feed"/>). Seeded, so it is the same every time. Used by one thread at a time.
+/// and a clean edge line (Tim: "I agree with all"). Where the fog's particles are taken in, the crust brightens a little:
+/// by <see cref="FeedGain"/> at a landing, less out to <see cref="FeedAngle"/> from it, fading over
+/// <see cref="FeedSeconds"/>, which the GPU works out for each dot (<see cref="OrbLandings"/>). Seeded, so it is the same every time. Used by one thread at a time.
 /// </summary>
 internal sealed class OrbCrust
 {
@@ -38,18 +39,20 @@ internal sealed class OrbCrust
     /// <summary>How much smaller the far side's dots are.</summary>
     internal const double DepthSize = 0.6;
 
+    /// <summary>How long a landing brightens the crust, in seconds.</summary>
+    internal const double FeedSeconds = 0.5;
+
+    /// <summary>How much a landing brightens the crust.</summary>
+    internal const double FeedGain = 0.35;
+
+    /// <summary>How far from a landing the crust brightens, in radians.</summary>
+    internal const double FeedAngle = 0.06;
+
     private const uint VariedSeed = 101;
     private const double Ambient = 0.07;
     private const double LightFrom = -0.12;
     private const double LightTo = 0.22;
     private const double Peak = 1.7;
-    private const double FeedSeconds = 0.5;
-    private const double FeedGain = 0.35;
-
-    // The points' directions sorted into cubes of the feeding's reach, so a landing looks only at the points beside it.
-    private const double Cell = 0.06;
-    private static readonly int Cells = (int)Math.Ceiling(2 / Cell) + 1;
-    private static readonly double FeedReach = Math.Cos(0.06);
 
     // The fixed light, from the upper left and toward the viewer.
     private static readonly double[] Light = Normalised(-0.72, 0.5, 0.48);
@@ -62,9 +65,6 @@ internal sealed class OrbCrust
     private readonly double[] _size = new double[OrbParticles.CrustCount];
     private readonly double[] _light = new double[OrbParticles.CrustCount];
     private readonly double[] _land = new double[OrbParticles.CrustCount];
-    private readonly int[] _cellStart = new int[(Cells * Cells * Cells) + 1];
-    private readonly int[] _cellPoints = new int[OrbParticles.CrustCount];
-    private readonly double[] _feed = new double[OrbParticles.CrustCount];
 
     private OrbCrust(ReadOnlySpan<double> crust)
     {
@@ -99,9 +99,20 @@ internal sealed class OrbCrust
             // Dark seas (x0.08) and bright lands (x2.1).
             _land[index] = 0.08 + (2.0 * OrbLook.Smooth(((field / Lands.Length) + 0.05) / 0.3));
         }
-
-        SortIntoCells();
     }
+
+    /// <summary>Gets the cosine of <see cref="FeedAngle"/>: a landing brightens the points whose direction faces it more.</summary>
+    internal static double FeedReach => Math.Cos(FeedAngle);
+
+    /// <summary>
+    /// Gets the SkSL function <c>lit(p)</c>, the fixed light on a point of the turned shell, as <see cref="Lit"/> gives it.
+    /// </summary>
+    internal static string LitFunction => $$"""
+        float lit(float3 p) {
+            float facing = dot(p, float3({{OrbShaders.Number(Light[0])}}, {{OrbShaders.Number(Light[1])}}, {{OrbShaders.Number(Light[2])}})) / max(length(p), 1e-6);
+            return {{OrbShaders.Number(Ambient)}} + ({{OrbShaders.Number(Peak - Ambient)}} * smoothstep(0, 1, (facing - {{OrbShaders.Number(LightFrom)}}) / {{OrbShaders.Number(LightTo - LightFrom)}}));
+        }
+        """;
 
     /// <summary>Gets the crust's points on the planet's shell: x, y and z for each, in the orb's units.</summary>
     internal ReadOnlySpan<double> Points => _points;
@@ -115,8 +126,8 @@ internal sealed class OrbCrust
     /// <summary>Gets each point's surface feature: its share of light, dark seas to bright lands.</summary>
     internal ReadOnlySpan<double> Land => _land;
 
-    /// <summary>Gets how much each point was last fed by the flow (<see cref="Feed"/>), 0..1.</summary>
-    internal ReadOnlySpan<double> Fed => _feed;
+    /// <summary>Gets each point's direction from the centre: x, y and z for each.</summary>
+    internal ReadOnlySpan<double> Directions => _directions;
 
     /// <summary>Makes the planet's crust from the crust's points.</summary>
     /// <param name="particles">The orb's particles.</param>
@@ -141,52 +152,6 @@ internal sealed class OrbCrust
         return Ambient + ((Peak - Ambient) * OrbLook.Smooth((facing - LightFrom) / (LightTo - LightFrom)));
     }
 
-    /// <summary>
-    /// Brightens the crust where the flow's particles were taken in: each point near a landing, more the nearer, fading
-    /// over half a second. A landing is turned from the fog's turn into the crust's own as the turns stood at its tick.
-    /// </summary>
-    /// <param name="flow">The flow, at the frame's tick.</param>
-    /// <param name="turnBetween">How fast the fog turns ahead of the crust, in radians a second about the turn's axis.</param>
-    internal void Feed(OrbFlow flow, double turnBetween)
-    {
-        ArgumentNullException.ThrowIfNull(flow);
-        Array.Clear(_feed);
-        Span<double> landed = stackalloc double[3];
-        for (int particle = 0; particle < OrbFlow.Count; particle++)
-        {
-            if (!flow.Landed(particle, landed, out long tick))
-            {
-                continue;
-            }
-
-            (double sin, double cos) = Math.SinCos(turnBetween * tick * OrbFlow.TickSeconds);
-            double x = (landed[0] * cos) + (landed[2] * sin);
-            double y = landed[1];
-            double z = (-landed[0] * sin) + (landed[2] * cos);
-            double fade = FeedGain * Math.Exp(-(flow.Tick - tick) * OrbFlow.TickSeconds / FeedSeconds) / (1 - FeedReach);
-            int cx = CellOf(x);
-            int cy = CellOf(y);
-            int cz = CellOf(z);
-            for (int ix = Math.Max(0, cx - 1); ix <= Math.Min(Cells - 1, cx + 1); ix++)
-            {
-                for (int iy = Math.Max(0, cy - 1); iy <= Math.Min(Cells - 1, cy + 1); iy++)
-                {
-                    for (int iz = Math.Max(0, cz - 1); iz <= Math.Min(Cells - 1, cz + 1); iz++)
-                    {
-                        FeedCell((((ix * Cells) + iy) * Cells) + iz, x, y, z, fade);
-                    }
-                }
-            }
-        }
-
-        for (int point = 0; point < _feed.Length; point++)
-        {
-            _feed[point] = Math.Min(1, _feed[point]);
-        }
-    }
-
-    private static int CellOf(double coordinate) => Math.Clamp((int)((coordinate + 1) / Cell), 0, Cells - 1);
-
     /// <summary>A dot's own size: mostly small (7 in 10), some medium, a few large.</summary>
     private static double DotSize(SeededRandom random)
     {
@@ -203,42 +168,5 @@ internal sealed class OrbCrust
     {
         double n = Math.Sqrt((x * x) + (y * y) + (z * z));
         return [x / n, y / n, z / n];
-    }
-
-    /// <summary>Sorts the points into the cubes of their directions: each cube's points together, the cubes in order.</summary>
-    private void SortIntoCells()
-    {
-        int[] cellOf = new int[OrbParticles.CrustCount];
-        for (int point = 0; point < OrbParticles.CrustCount; point++)
-        {
-            int at = point * 3;
-            cellOf[point] = (((CellOf(_directions[at]) * Cells) + CellOf(_directions[at + 1])) * Cells) + CellOf(_directions[at + 2]);
-            _cellStart[cellOf[point] + 1]++;
-        }
-
-        for (int cell = 0; cell < Cells * Cells * Cells; cell++)
-        {
-            _cellStart[cell + 1] += _cellStart[cell];
-        }
-
-        int[] filled = new int[Cells * Cells * Cells];
-        for (int point = 0; point < OrbParticles.CrustCount; point++)
-        {
-            _cellPoints[_cellStart[cellOf[point]] + filled[cellOf[point]]++] = point;
-        }
-    }
-
-    /// <summary>Feeds the points of one cube that are within the feeding's reach of a landing, more the nearer.</summary>
-    private void FeedCell(int cell, double x, double y, double z, double fade)
-    {
-        for (int at = _cellStart[cell]; at < _cellStart[cell + 1]; at++)
-        {
-            int point = _cellPoints[at];
-            double facing = (x * _directions[point * 3]) + (y * _directions[(point * 3) + 1]) + (z * _directions[(point * 3) + 2]);
-            if (facing > FeedReach)
-            {
-                _feed[point] += (facing - FeedReach) * fade;
-            }
-        }
     }
 }

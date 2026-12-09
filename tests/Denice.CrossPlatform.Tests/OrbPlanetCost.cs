@@ -7,19 +7,15 @@ namespace Denice.CrossPlatform.Tests;
 
 /// <summary>
 /// The planet orb's parts, each timed alone by <see cref="OrbPlanetCostTests"/>, and the vertices a frame hands to Skia:
-/// the fog's flow moved on a tick, and the crust fed by its landings; the ribbons (3 vertices across each of a live
-/// particle's 36 places) and the crust's links (3 across each end).
+/// the fog's lanes read for every live particle's ribbon (each lane's particles, 23 places each), which is all the fog's
+/// motion costs the CPU now that it is stored. The crust's feeding is the GPU's.
 /// </summary>
 internal static class OrbPlanetCost
 {
     /// <summary>Gets the vertices the last frame handed to Skia.</summary>
     /// <param name="scene">The scene, after a frame.</param>
     /// <returns>The vertices.</returns>
-    internal static int Vertices(OrbScene scene)
-    {
-        int alive = Enumerable.Range(0, OrbFlow.Count).Count(scene.Flow.Alive);
-        return (alive * OrbFlow.Trail * 3) + (scene.CrustLinks.Length / 2 * 2 * 3);
-    }
+    internal static int Vertices(OrbScene scene) => scene.PlanetVertices;
 
     /// <summary>Gets each part's work for a frame at a time of the frame clock.</summary>
     /// <param name="slot">The orb's slot.</param>
@@ -27,10 +23,24 @@ internal static class OrbPlanetCost
     internal static IEnumerable<Part> Parts(SKRect slot)
     {
         _ = slot;
-        OrbFlow flow = OrbFlow.Create();
-        OrbCrust crust = OrbCrust.Create(OrbParticles.Create());
-        yield return new Part("fog flow moved a tick", seconds => flow.MoveTo(seconds, faster: true));
-        yield return new Part("crust fed by the landings", _ => crust.Feed(flow, (2 * Math.PI / OrbScene.FogTurnSeconds) - (2 * Math.PI / OrbScene.CrustTurnSeconds)));
+        OrbFog fog = OrbMotion.Stored.Fog;
+        float sink = 0;
+        yield return new Part("fog lanes read for every ribbon", seconds =>
+        {
+            double now = seconds * OrbOpening.FramesPerSecond;
+            for (int lane = 0; lane < fog.Lanes; lane++)
+            {
+                for (long born = fog.LastBorn(lane, now); now - born < fog.Frames[lane]; born -= OrbFog.Ring)
+                {
+                    for (int place = 0; place < 23; place++)
+                    {
+                        sink += fog.Place(lane, born, now - born - (place * 35.0 / 22)).X;
+                    }
+                }
+            }
+
+            GC.KeepAlive(sink);
+        });
     }
 
     /// <summary>Gets the bytes the stored motion holds once read: every stored number.</summary>
@@ -44,6 +54,7 @@ internal static class OrbPlanetCost
             floats += rig.PrimaryRest.Length + rig.ControlRest.Length + rig.KeyPoses.Length + rig.KeyTangents.Length + rig.RouteSamples.Length;
         }
 
+        floats += motion.Fog.Places.Length + motion.Fog.Landings.Length + motion.Fog.Drives.Length + (4 * motion.Fog.Lanes);
         floats += motion.Opening.Shakes.Length + motion.Opening.Looks.Sum(track => track.Length) + motion.Opening.Jitter.Sum(track => track.Length) + motion.Opening.Spin.Sum(track => track.Length);
         return floats * sizeof(float);
     }
