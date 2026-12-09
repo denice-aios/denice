@@ -1,7 +1,9 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using System.Numerics;
 using Denice.Desktop.Frames;
 using FluentAssertions;
+using SkiaSharp;
 using Xunit;
 
 namespace Denice.CrossPlatform.Tests;
@@ -13,6 +15,10 @@ namespace Denice.CrossPlatform.Tests;
 public sealed class OrbTakeTests
 {
     private const double Frame = 1.0 / OrbOpening.FramesPerSecond;
+    private const int Size = 400;
+
+    // From when the coin shows: the mark is most of the way formed.
+    private const double MarkShown = 1.2;
 
     [Fact]
     public void TheCoreAndFogLayer_AndTheShellLayer_WalkTheirOwnKeyframes_OverlaidOnlyWhenDrawn()
@@ -62,6 +68,34 @@ public sealed class OrbTakeTests
         parts.Where(part => !string.Equals(part.Name, "coin-body", StringComparison.Ordinal)).Should().AllSatisfy(part => part.Base.Kind.Should().Be(ShapeKind.Symbol, "each part is its curve outlines, with their holes"));
         parts.Should().AllSatisfy(part => part.Material.Opacity.Should().BeInRange(0, 1));
         parts.Select(part => part.Material.Kind).Distinct().Should().Contain([ShapeMaterialKind.Glow, ShapeMaterialKind.Solid]);
+    }
+
+    [Fact]
+    public void TheCoinTurnsByItsOwnTurnAlone_BackAtItsStartAngleFromTheEndOfItsTurnToTheThump_WithTheSteadyTurnRunning()
+    {
+        // Tim: "I still don't know why the logo does more than 2 full turns thogh (it does 2 + a touch more, find out why and
+        // fix it)."
+        using OrbScene scene = OrbScene.Create((width, height) => SKSurface.Create(new SKImageInfo(width, height, SKColorType.Bgra8888, SKAlphaType.Premul)));
+        using var nothing = new SKNoDrawCanvas(Size, Size);
+        BootShow show = BootShow.Create();
+        show.FollowMotion(reduced: false);
+        show.Ready(0.3);
+        double thump = show.JitterAt;
+        double turnsFrom = thump - BootShow.CoinStillSeconds - BootShow.CoinTurnSeconds;
+        var angles = new List<(double Seconds, double Angle)>();
+        for (int frame = 0; frame * Frame < thump; frame++)
+        {
+            OrbPose pose = show.Advance(frame * Frame);
+            scene.Draw(nothing, frame * Frame, SKRect.Create(Size, Size), pose);
+            Matrix4x4 coin = scene.CoinPlaced;
+            angles.Add((frame * Frame, Math.Atan2(-coin.M13, coin.M11)));
+        }
+
+        angles.Where(at => at.Seconds >= MarkShown && at.Seconds <= turnsFrom).Should()
+            .AllSatisfy(at => at.Angle.Should().BeApproximately(0, 1e-5, "still at its start angle before its turn, though the core turns"));
+        angles.Where(at => at.Seconds >= thump - BootShow.CoinStillSeconds).Should().HaveCountGreaterThan(10)
+            .And.AllSatisfy(at => at.Angle.Should().BeApproximately(0, 1e-4, "back at its start angle and still until the thump"));
+        angles.First(at => at.Seconds >= turnsFrom + (BootShow.CoinTurnSeconds / 2)).Angle.Should().Match(angle => Math.Abs(Math.Abs(angle) - Math.PI) < 0.06, "on its back halfway");
     }
 
     private static IEnumerable<OrbPose> Walk()

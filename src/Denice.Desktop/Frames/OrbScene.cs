@@ -225,6 +225,9 @@ internal sealed class OrbScene : IDisposable
     /// </summary>
     internal bool EveryPlace { get; set; }
 
+    /// <summary>Gets the coin's transform into the orb's units as seen, as last drawn: its turn, size and the core's breath.</summary>
+    internal Matrix4x4 CoinPlaced { get; private set; }
+
     /// <summary>Gets or sets what keeps the frames' cost as they are drawn, or <see langword="null"/> to keep none.</summary>
     internal OrbFrameCost? Cost { get; set; }
 
@@ -781,9 +784,10 @@ internal sealed class OrbScene : IDisposable
         bool active = look.Core > 0.01 || look.Morph > 0.001;
         if (active)
         {
-            double turns = pose.CoinTurns;
-            _body.Place(look.Morph, turns);
-            DrawCoreMode(canvas, sprites, frame, look, jerk, pose.Degraded.Amber, view, turns);
+            // The coin turns by its own turns alone: neither the core's steady turn nor the jitter's tumble moves it.
+            Matrix4x4 coinTurn = Matrix4x4.CreateFromQuaternion(OrbCoin.Turn(pose.CoinTurns));
+            _body.Place(look.Morph, coinTurn * Matrix4x4.Transpose(frame.CoreRotation));
+            DrawCoreMode(canvas, sprites, frame, look, jerk, pose.Degraded.Amber, view, coinTurn);
             _shapeLines.Draw(canvas, lines);
         }
 
@@ -812,7 +816,7 @@ internal sealed class OrbScene : IDisposable
     /// the shell's turn and size. While the mark forms, a dark disc dims what is behind it, and the formed mark is drawn
     /// opaque over it. Degraded's jerk and amber move and colour the core's points as they do the shell's.
     /// </summary>
-    private void DrawCoreMode(SKCanvas canvas, SKPaint sprites, in Frame frame, in OrbLook look, OrbJerk? jerk, double amber, in ShapeView view, double turns)
+    private void DrawCoreMode(SKCanvas canvas, SKPaint sprites, in Frame frame, in OrbLook look, OrbJerk? jerk, double amber, in ShapeView view, Matrix4x4 coinTurn)
     {
         double coin = OrbLook.Smooth((look.Morph - CoinFrom) / (1 - CoinFrom));
         double markSize = OrbBody.MarkSize * frame.Scale;
@@ -845,10 +849,11 @@ internal sealed class OrbScene : IDisposable
             DrawScreen(canvas, frame, markSize, look.Morph);
         }
 
-        // The coin, turned by the core layer's stored turns inside the core's own turn, under the points gathering onto it.
+        // The coin, turned by its own turns alone at the core's place and breath, under the points gathering onto it.
         if (coin > 0.001)
         {
-            Matrix4x4 placed = Matrix4x4.CreateFromQuaternion(OrbCoin.Turn(turns)) * Matrix4x4.CreateScale((float)(OrbBody.MarkSize * frame.Scale)) * frame.CoreMatrix;
+            Matrix4x4 placed = coinTurn * Matrix4x4.CreateScale((float)(OrbBody.MarkSize * frame.Scale)) * frame.CoreBreath;
+            CoinPlaced = placed;
             _coin.Draw(canvas, _painter, placed, view, coin * frame.Light, (float)frame.LineWidth, jerk, amber);
         }
 
@@ -1002,12 +1007,14 @@ internal sealed class OrbScene : IDisposable
         /// <summary>Gets the orb's centre in the scene, knocked by the jitter.</summary>
         internal SKPoint Centre { get; }
 
-        /// <summary>Gets the active core's turn and breath with the tumble, as <see cref="Project(double, double, double, bool)"/> turns a point, as a transform.</summary>
-        internal Matrix4x4 CoreMatrix =>
+        /// <summary>Gets the active core's turn with the tumble, as <see cref="Project(double, double, double, bool)"/> turns a point, as a transform.</summary>
+        internal Matrix4x4 CoreRotation =>
             new Matrix4x4((float)_cosZ, (float)_sinZ, 0, 0, (float)-_sinZ, (float)_cosZ, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1)
             * new Matrix4x4((float)_cosY, 0, (float)-_sinY, 0, 0, 1, 0, 0, (float)_sinY, 0, (float)_cosY, 0, 0, 0, 0, 1)
-            * new Matrix4x4(1, 0, 0, 0, 0, (float)_cosX, (float)_sinX, 0, 0, (float)-_sinX, (float)_cosX, 0, 0, 0, 0, 1)
-            * Matrix4x4.CreateTranslation(0, 0, (float)_z);
+            * new Matrix4x4(1, 0, 0, 0, 0, (float)_cosX, (float)_sinX, 0, 0, (float)-_sinX, (float)_cosX, 0, 0, 0, 0, 1);
+
+        /// <summary>Gets the active core's breath, as <see cref="Project(double, double, double, bool)"/> moves a point, as a transform.</summary>
+        internal Matrix4x4 CoreBreath => Matrix4x4.CreateTranslation(0, 0, (float)_z);
 
         /// <summary>Gets the orb's light: its fade, flickered by the jitter.</summary>
         internal double Light { get; }

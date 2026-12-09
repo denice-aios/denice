@@ -11,8 +11,8 @@ namespace Denice.Desktop.Frames;
 /// The Adaptive AI Enterprise mark as a coin, read from its one file (aaie-coin.json) of shapes (<see cref="ShapeData"/>):
 /// the mark split into its parts (Tim: "we need the logo really split up into it's parts to provide a 3D (think coin)
 /// shape.  That way it can rotate."), each part's outline a symbol extruded into the coin's face, the icons raised above the
-/// leaves, all standing on the coin's glass body, the enterprise circle. It turns about its upright axis by the core
-/// show's turns (<see cref="BootShow.CoinTurnsAt"/>); the core's points gather onto its face and turn with it
+/// leaves, all standing on the coin's glass body, the enterprise circle. It turns about its upright axis by the boot
+/// show's turns alone (<see cref="BootShow.CoinTurnsAt"/>), never by the core's steady turn or the jitter's tumble; the core's points gather onto its face and turn with it
 /// (<see cref="OrbBody"/>). Its parts are drawn far to near each frame. Its units are the mark's half-width, y up.
 /// </summary>
 internal sealed class OrbCoin

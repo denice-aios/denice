@@ -1,5 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using System.Numerics;
+
 namespace Denice.Desktop.Frames;
 
 /// <summary>
@@ -83,8 +85,11 @@ internal sealed class OrbBody
 
     /// <summary>Places the core's points for the frame the rig was moved to: between the nexus and the turned coin's face by the morph.</summary>
     /// <param name="morph">How far the core has become the mark.</param>
-    /// <param name="coinTurns">The coin's turns now.</param>
-    internal void Place(double morph, double coinTurns) => PlaceCore(morph, coinTurns);
+    /// <param name="markTurn">
+    /// How the coin's face is turned in the core's own frame: the coin's turn, undoing the core's turn, so the gathered points
+    /// turn with the coin alone.
+    /// </param>
+    internal void Place(double morph, Matrix4x4 markTurn) => PlaceCore(morph, markTurn);
 
     /// <summary>The mark's points at rest, one for each core point: flat, facing the camera, y up.</summary>
     private static double[] MarkRest(OrbMark mark)
@@ -102,7 +107,7 @@ internal sealed class OrbBody
     }
 
     /// <summary>The core's points: the nexus, the mark, or between them, each point by its own stagger in the morph.</summary>
-    private void PlaceCore(double morph, double coinTurns)
+    private void PlaceCore(double morph, Matrix4x4 markTurn)
     {
         if (morph <= 0)
         {
@@ -112,10 +117,10 @@ internal sealed class OrbBody
         }
 
         _markSkin.Pose(_markRest, _coreDisplacement, _marked);
-        (double sin, double cos) = Math.SinCos(2 * Math.PI * coinTurns);
         for (int at = 0; at < _marked.Length; at += 3)
         {
-            (_marked[at], _marked[at + 2]) = ((_marked[at] * cos) + (_marked[at + 2] * sin), (-_marked[at] * sin) + (_marked[at + 2] * cos));
+            var turned = Vector3.Transform(new Vector3((float)_marked[at], (float)_marked[at + 1], (float)_marked[at + 2]), markTurn);
+            (_marked[at], _marked[at + 1], _marked[at + 2]) = (turned.X, turned.Y, turned.Z);
         }
 
         if (morph >= 1)
