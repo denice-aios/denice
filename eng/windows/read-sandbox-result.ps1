@@ -66,6 +66,21 @@ function Read-DeniceHardwareFixtureResult {
 }
 
 
+# True only when VSTest completed and reported that the requested filter matches no test on this machine. A probe's
+# filter chosen for other systems can select no GpuHardware test here; that is not a fixture failure.
+function Test-DeniceEmptyHardwareSelection {
+    [CmdletBinding()]
+    param([Parameter(Mandatory = $true)][string]$OutputDirectory)
+    [xml]$report = Get-Content -LiteralPath (Join-Path $OutputDirectory 'hardware.trx') -Raw -ErrorAction Stop
+    $summary = $report.TestRun.ResultSummary
+    $counters = $summary.Counters
+    $results = @($report.TestRun.Results.UnitTestResult | Where-Object { $null -ne $_ })
+    $notices = @($summary.RunInfos.RunInfo | Where-Object { $null -ne $_ -and "$($_.Text)".StartsWith('No test matches the given testcase filter') })
+    return ($summary.outcome -eq 'Completed' -and $null -ne $counters -and [int]$counters.total -eq 0 -and
+        [int]$counters.executed -eq 0 -and $results.Count -eq 0 -and $notices.Count -gt 0)
+}
+
+
 # Verifies the intentionally constructed SDK/test payload before any code is executed.
 function Assert-DeniceFixturePayload {
     [CmdletBinding()]

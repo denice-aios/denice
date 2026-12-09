@@ -49,6 +49,12 @@ if ($HardwareFixtures) {
             Copy-Item -LiteralPath $media -Destination (Join-Path $output 'hardware-fixtures') -Recurse
         }
     }
+    if ($FilteredHardwareFixtures -and (Test-DeniceEmptyHardwareSelection -OutputDirectory $output)) {
+        $message = "The requested test filters select no GpuHardware test on win-x64 ($HardwareFilter)."
+        Set-Content -LiteralPath (Join-Path $output 'hardware-selection-empty.txt') -Value $message -Encoding UTF8
+        Write-Host $message
+        return
+    }
     # Coverage with the same .runsettings as every ordinary run; the TRX attachment copy under In\ is the same report.
     $reports = @(Get-ChildItem -LiteralPath $output -Recurse -File -Filter coverage.cobertura.xml | Where-Object { $_.FullName -notmatch '[\\/]In[\\/]' })
     if ($reports.Count -ne 1) { throw "win-x64 filter '$HardwareFilter' expected one hardware coverage report, found $($reports.Count)." }

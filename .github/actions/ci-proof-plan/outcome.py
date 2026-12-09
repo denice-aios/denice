@@ -7,6 +7,11 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from proofs import run  # noqa: E402
 
+# The requester's test filters selected no hardware test on that GPU machine. The machine's other work
+# (its diagnostics recording) decides its result.
+EMPTY_SELECTION = "no hardware tests selected by the requested filters"
+PASSED = {"success", "reused", EMPTY_SELECTION}
+
 
 def main():
     env = os.environ
@@ -29,6 +34,9 @@ def main():
         elif name in {"gpu-linux", "gpu-windows"}:
             if job["outputs"].get("gpu_passed") == "true":
                 state = "success"
+            elif job["outputs"].get("hardware_selection_empty") == "true":
+                # The fixtures step finished with nothing selected; a later failure in the job belongs to the recording.
+                state = EMPTY_SELECTION
             elif state == "success":
                 state = "hardware tests produced no passing result"
         elif proof_name in artifacts:
@@ -36,7 +44,7 @@ def main():
             state = "success"
         declared = unit["artifacts"]
         missing = sorted(set(declared) - artifacts.keys())
-        if state not in {"success", "reused"} or missing:
+        if state not in PASSED or missing:
             failures.append(f"{name}: {state}" + (f"; missing {', '.join(missing)}" if missing else ""))
         outcomes[name] = {
             "status": state, "job": unit["job"], "selection": unit["selection"],

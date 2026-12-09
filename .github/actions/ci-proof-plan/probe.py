@@ -132,9 +132,11 @@ def read_request(text):
     directory = results.get("directory")
     if directory is not None:
         string(directory, "results.directory")
+    # Naming a GPU system selects its work: its hardware tests, its diagnostics recording, or both.
     if run_type == "selected" and (systems == "default" or not (
         any(spec.get("selection") == "include" for spec in overrides.values())
         or tests[0] == "override" or diagnostics[0] == "override"
+        or any(system in GPU_TARGETS for system in systems)
     )):
         raise RequestError("selected requires an explicit system list and an optional job, filter or diagnostics selection")
     return {
@@ -277,6 +279,9 @@ def resolve(request, catalog, source):
         default_gpu = (gpu in selected or (default_systems and stage in available[gpu]["stages"])
                        or (selection("gpu-proof-save") == "include" and rid in hosted_targets))
         gpu_tests[gpu] = include(gpu, default_gpu)
+        if gpu in omitted:
+            # Only the machine's hardware tests are off. Its diagnostics recording is decided separately below.
+            omitted[f"tests/{gpu}"] = omitted.pop(gpu)
         if gpu_tests[gpu]:
             selected.update((gpu, rid))
         elif gpu in selected:
