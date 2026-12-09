@@ -1,6 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using Denice.Composition;
+using Denice.Desktop.Boot;
 using Denice.Desktop.Frames;
 using Denice.TestHelpers;
 using FluentAssertions;
@@ -11,16 +12,18 @@ using Xunit.Abstractions;
 namespace Denice.CrossPlatform.Tests;
 
 /// <summary>
-/// What the planet orb costs a frame, measured on the real clock (so it runs with the hardware fixtures): the frame's own
-/// work, the flow moved on one tick and every crust dot, link and ribbon built and handed to Skia, on a canvas that draws
-/// nothing; and the same frame drawn on a CPU raster surface, the most the drawing itself can cost. It reports the averages
-/// over half a second of frames at the design's orb size. It sets no limit: the runners measure with coverage on, which
-/// slows the code many times over, so the numbers are read, not checked.
+/// What the planet orb costs, measured on the real clock (so it runs with the hardware fixtures): a frame's own work, the
+/// fog moved on one frame of its stored lanes, the crust fed by its landings, and every crust dot, link and ribbon built
+/// and handed to Skia, on a canvas that draws nothing; the same frame drawn on a CPU raster surface, the most the drawing
+/// itself can cost; the vertices a frame hands to Skia; and the stored motion's file, its bake and the memory it holds.
+/// It reports averages over a second of frames at the design's orb size. It sets no limit: the runners measure with
+/// coverage on, which slows the code many times over, so the numbers are read, not checked.
 /// </summary>
 public sealed class OrbPlanetCostTests(ITestOutputHelper output)
 {
-    private const int Frames = OrbOpening.FramesPerSecond / 2;
+    private const int Frames = OrbOpening.FramesPerSecond;
     private const int Size = 560;
+    private const int Across = 3;
 
     [Fact]
     [Trait("Category", "GpuHardware")]
@@ -35,23 +38,66 @@ public sealed class OrbPlanetCostTests(ITestOutputHelper output)
         OrbPose idle = OrbPose.AtRest(OrbLook.Idle) with { Faster = true };
         scene.Draw(nothing, 10, slot, idle);
 
-        long start = clock.GetTimestamp();
-        for (int frame = 1; frame <= Frames; frame++)
-        {
-            scene.Draw(nothing, 10 + ((double)frame / OrbOpening.FramesPerSecond), slot, idle);
-        }
+        OrbFogPlay fog = OrbFogPlay.Create(OrbMotion.Stored.Fog);
+        OrbCrust crust = OrbCrust.Create(OrbParticles.Create());
+        fog.MoveToTick(600, faster: true);
+        double moved = Average(clock, frame => fog.MoveToTick(600 + frame, faster: true));
+        double fed = Average(clock, frame => crust.Feed(fog, (2 * Math.PI / OrbScene.FogTurnSeconds) - (2 * Math.PI / OrbScene.CrustTurnSeconds)));
+        int alive = Enumerable.Range(0, fog.Count).Count(fog.Alive);
 
-        double built = clock.GetElapsedTime(start).TotalMilliseconds / Frames;
-        start = clock.GetTimestamp();
-        for (int frame = 1; frame <= Frames; frame++)
+        double built = Average(clock, frame => scene.Draw(nothing, 10 + ((double)frame / OrbOpening.FramesPerSecond), slot, idle));
+        double rastered = Average(clock, frame =>
         {
             raster.Canvas.Clear(OrbScene.Ground);
             scene.Draw(raster.Canvas, 20 + ((double)frame / OrbOpening.FramesPerSecond), slot, idle);
-        }
+        });
+        int perBatch = OrbLines.Create(fog.Count, OrbFogPlay.Trail).PerBatch;
+        int handed = ((alive + perBatch - 1) / perBatch * perBatch * OrbFogPlay.Trail * Across) + (scene.CrustLinks.Length / 2 * 2 * Across);
 
-        double rastered = clock.GetElapsedTime(start).TotalMilliseconds / Frames;
-        output.WriteLine($"Planet orb at {Size} points: {built:0.00} ms a frame built (flow, crust, ribbons, Skia's vertices); {rastered:0.00} ms a frame drawn on the CPU raster.");
+        byte[] file = BootAssets.Read(BootAssets.OrbMotion);
+        long memory = Held(OrbMotion.Read(file));
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        GC.KeepAlive(OrbFogPlay.Create(OrbMotion.Stored.Fog));
+        long playing = GC.GetAllocatedBytesForCurrentThread() - before;
+        long start = clock.GetTimestamp();
+        OrbMotionBake.Bake();
+        double baked = clock.GetElapsedTime(start).TotalMilliseconds;
+
+        output.WriteLine($"Planet orb at {Size} points, a frame: fog moved {moved:0.000} ms; crust fed {fed:0.000} ms; built {built:0.00} ms (fog, crust, ribbons, Skia's vertices); drawn on the CPU raster {rastered:0.00} ms.");
+        output.WriteLine($"Ribbons alive {alive}; vertices handed to Skia {handed:N0}.");
+        output.WriteLine($"Stored motion: file {file.Length:N0} bytes; held {memory:N0} bytes, the fog's play {playing:N0} bytes more; baked in {baked:0} ms.");
         built.Should().BePositive();
         rastered.Should().BePositive();
+    }
+
+    /// <summary>The milliseconds a frame's work takes, on average over <see cref="Frames"/> frames.</summary>
+    private static double Average(TimeProvider clock, Action<int> work)
+    {
+        long start = clock.GetTimestamp();
+        for (int frame = 1; frame <= Frames; frame++)
+        {
+            work(frame);
+        }
+
+        return clock.GetElapsedTime(start).TotalMilliseconds / Frames;
+    }
+
+    /// <summary>The bytes the stored motion's own arrays hold.</summary>
+    private static long Held(OrbMotion motion)
+    {
+        long floats = 0;
+        foreach (OrbRig rig in new[] { motion.Core, motion.Shell })
+        {
+            floats += rig.PrimaryRest.Length + rig.KeyPoses.Length + rig.KeyTangents.Length + rig.Basis.Curves.Length + rig.RouteWeights.Length;
+        }
+
+        foreach (OrbFogLanes lanes in new[] { motion.Fog.Lanes, motion.Fog.FasterLanes })
+        {
+            floats += lanes.Keys.Length + lanes.Weights.Length + (lanes.Count * 3L) + (lanes.Count * 3L);
+        }
+
+        floats += motion.Fog.Basis.Curves.Length + motion.Fog.Drive.Length;
+        floats += motion.Opening.Looks.Sum(track => (long)track.Length) + motion.Opening.Jitter.Sum(track => (long)track.Length) + motion.Opening.Spin.Sum(track => (long)track.Length) + motion.Opening.Shakes.Length;
+        return floats * sizeof(float);
     }
 }

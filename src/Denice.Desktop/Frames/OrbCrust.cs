@@ -145,16 +145,16 @@ internal sealed class OrbCrust
     /// Brightens the crust where the flow's particles were taken in: each point near a landing, more the nearer, fading
     /// over half a second. A landing is turned from the fog's turn into the crust's own as the turns stood at its tick.
     /// </summary>
-    /// <param name="flow">The flow, at the frame's tick.</param>
+    /// <param name="fog">The fog, at the frame.</param>
     /// <param name="turnBetween">How fast the fog turns ahead of the crust, in radians a second about the turn's axis.</param>
-    internal void Feed(OrbFlow flow, double turnBetween)
+    internal void Feed(OrbFogPlay fog, double turnBetween)
     {
-        ArgumentNullException.ThrowIfNull(flow);
+        ArgumentNullException.ThrowIfNull(fog);
         Array.Clear(_feed);
         Span<double> landed = stackalloc double[3];
-        for (int particle = 0; particle < OrbFlow.Count; particle++)
+        for (int particle = 0; particle < fog.Count; particle++)
         {
-            if (!flow.Landed(particle, landed, out long tick))
+            if (!fog.Landed(particle, landed, out long tick))
             {
                 continue;
             }
@@ -163,7 +163,7 @@ internal sealed class OrbCrust
             double x = (landed[0] * cos) + (landed[2] * sin);
             double y = landed[1];
             double z = (-landed[0] * sin) + (landed[2] * cos);
-            double fade = FeedGain * Math.Exp(-(flow.Tick - tick) * OrbFlow.TickSeconds / FeedSeconds) / (1 - FeedReach);
+            double fade = FeedGain * Math.Exp(-(fog.Tick - tick) * OrbFlow.TickSeconds / FeedSeconds) / (1 - FeedReach);
             int cx = CellOf(x);
             int cy = CellOf(y);
             int cz = CellOf(z);

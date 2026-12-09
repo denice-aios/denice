@@ -8,7 +8,7 @@ using Xunit;
 namespace Denice.CrossPlatform.Tests;
 
 /// <summary>
-/// The orb's stored motion on every OS: the embedded file is the bake; both rigs follow one motion graph whose steps are
+/// The orb's stored motion on every OS: the embedded file is the bake, the fog's lanes with it; both rigs follow one motion graph whose steps are
 /// all 10 frames, the core rig with 192 primaries and 10 routes for each step and the shell rig with 64 primaries and 100
 /// routes, each primary giving two calculated secondaries; every route starts and ends on its keyframes and joins the next
 /// route smoothly; the boot clips are the lead-in's chain, the mark's loop and the jitter's chain into the idle ring of ten
@@ -32,7 +32,19 @@ public sealed class OrbMotionTests
             Farthest(was.PrimaryRest, bake.PrimaryRest).Should().BeLessThan(Stored);
             Farthest(was.KeyPoses, bake.KeyPoses).Should().BeLessThan(Stored);
             Farthest(was.KeyTangents, bake.KeyTangents).Should().BeLessThan(Stored);
-            Farthest(was.RouteSamples, bake.RouteSamples).Should().BeLessThan(Stored);
+            Farthest(was.Basis.Curves, bake.Basis.Curves).Should().BeLessThan(Stored);
+            Farthest(was.RouteWeights, bake.RouteWeights).Should().BeLessThan(Stored);
+        }
+
+        Farthest(stored.Fog.Basis.Curves, baked.Fog.Basis.Curves).Should().BeLessThan(Stored);
+        Farthest(stored.Fog.Drive, baked.Fog.Drive).Should().BeLessThan(Stored);
+        foreach ((OrbFogLanes was, OrbFogLanes bake) in new[] { (stored.Fog.Lanes, baked.Fog.Lanes), (stored.Fog.FasterLanes, baked.Fog.FasterLanes) })
+        {
+            was.Born.ToArray().Should().Equal(bake.Born.ToArray());
+            was.Trip.ToArray().Should().Equal(bake.Trip.ToArray());
+            was.Strays.ToArray().Should().Equal(bake.Strays.ToArray());
+            Farthest(was.Keys, bake.Keys).Should().BeLessThan(Stored);
+            Farthest(was.Weights, bake.Weights).Should().BeLessThan(Stored);
         }
 
         Farthest(stored.Opening.Shakes, baked.Opening.Shakes).Should().BeLessThan(Stored);
@@ -152,7 +164,7 @@ public sealed class OrbMotionTests
     {
         OrbRig rig = OrbMotion.Stored.Core;
 
-        FluentActions.Invoking(() => OrbRig.Create(rig.Graph, rig.PrimaryRest.ToArray(), rig.KeyPoses[..^1].ToArray(), rig.KeyTangents.ToArray(), rig.Routes, rig.RouteSamples.ToArray()))
+        FluentActions.Invoking(() => OrbRig.Create(rig.Graph, rig.PrimaryRest.ToArray(), rig.KeyPoses[..^1].ToArray(), rig.KeyTangents.ToArray(), rig.Routes, rig.Basis, rig.RouteWeights.ToArray()))
             .Should().Throw<InvalidDataException>().WithMessage("*does not line up*");
         FluentActions.Invoking(() => OrbGraph.Create(1, [new OrbEdge(OrbClip.Idle, 0, 1)]))
             .Should().Throw<InvalidDataException>().WithMessage("*does not line up*");

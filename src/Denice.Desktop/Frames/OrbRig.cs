@@ -9,9 +9,12 @@ namespace Denice.Desktop.Frames;
 /// each primary gives <see cref="SecondariesPerPrimary"/>, a third of the way toward each of its nearest primaries, moved
 /// by the same share of the two. Each keyframe of the motion graph (<see cref="OrbGraph"/>) poses the primaries and gives
 /// each one tangent; each edge has the rig's own stored routes, each route <see cref="Samples"/> samples of every primary
-/// between the edge's keyframes. A route is evaluated as a smooth curve through its keyframes and its samples, leaving and
-/// reaching each keyframe along that keyframe's one tangent, so every route through a keyframe joins the next one
-/// smoothly. Displacements are in the orb's units from each control point's rest; tangents are per second.
+/// between the edge's keyframes. A route's samples are not stored one by one: each is the smooth path between its keyframes
+/// (<see cref="Hermite"/>, through their poses along their tangents) plus the route's own wander from it, and every wander
+/// is a weighted sum of a small bank of shared motions (<see cref="OrbBasis"/>), so a route stores only its weights. A
+/// route is evaluated as a smooth curve through its keyframes and its samples, leaving and reaching each keyframe along
+/// that keyframe's one tangent, so every route through a keyframe joins the next one smoothly; the keyframes themselves
+/// are stored exactly. Displacements are in the orb's units from each control point's rest; tangents are per second.
 /// </summary>
 internal sealed class OrbRig
 {
@@ -30,16 +33,18 @@ internal sealed class OrbRig
     private readonly int[] _secondaryOf;
     private readonly float[] _keyPose;
     private readonly float[] _keyTangent;
-    private readonly float[] _samples;
+    private readonly OrbBasis _basis;
+    private readonly float[] _weights;
 
-    private OrbRig(OrbGraph graph, float[] primaryRest, float[] keyPose, float[] keyTangent, int routes, float[] samples)
+    private OrbRig(OrbGraph graph, float[] primaryRest, float[] keyPose, float[] keyTangent, int routes, OrbBasis basis, float[] weights)
     {
         _graph = graph;
         _primaryRest = primaryRest;
         _keyPose = keyPose;
         _keyTangent = keyTangent;
         Routes = routes;
-        _samples = samples;
+        _basis = basis;
+        _weights = weights;
         _secondaryOf = Secondaries(primaryRest);
         _controlRest = new float[primaryRest.Length * (1 + SecondariesPerPrimary)];
         primaryRest.CopyTo(_controlRest, 0);
@@ -67,8 +72,11 @@ internal sealed class OrbRig
     /// <summary>Gets each keyframe's tangent: the primaries' velocities, per second.</summary>
     internal ReadOnlySpan<float> KeyTangents => _keyTangent;
 
-    /// <summary>Gets every route's samples: per edge, per route, per sample, the primaries' displacements.</summary>
-    internal ReadOnlySpan<float> RouteSamples => _samples;
+    /// <summary>Gets the shared motions every route's wander is made from.</summary>
+    internal OrbBasis Basis => _basis;
+
+    /// <summary>Gets every route's weights: per edge, per route, per shared motion, the primaries' coordinates.</summary>
+    internal ReadOnlySpan<float> RouteWeights => _weights;
 
     /// <summary>Creates a rig from its stored parts, checking that they line up.</summary>
     /// <param name="graph">The motion graph.</param>
@@ -76,26 +84,51 @@ internal sealed class OrbRig
     /// <param name="keyPose">The keyframes' poses.</param>
     /// <param name="keyTangent">The keyframes' tangents.</param>
     /// <param name="routes">The routes stored for each edge.</param>
-    /// <param name="samples">Every route's samples.</param>
+    /// <param name="basis">The shared motions, over a route's samples.</param>
+    /// <param name="weights">Every route's weights.</param>
     /// <returns>The rig.</returns>
     /// <exception cref="InvalidDataException">The parts do not line up.</exception>
-    internal static OrbRig Create(OrbGraph graph, float[] primaryRest, float[] keyPose, float[] keyTangent, int routes, float[] samples)
+    internal static OrbRig Create(OrbGraph graph, float[] primaryRest, float[] keyPose, float[] keyTangent, int routes, OrbBasis basis, float[] weights)
     {
         ArgumentNullException.ThrowIfNull(graph);
         ArgumentNullException.ThrowIfNull(primaryRest);
         ArgumentNullException.ThrowIfNull(keyPose);
         ArgumentNullException.ThrowIfNull(keyTangent);
-        ArgumentNullException.ThrowIfNull(samples);
+        ArgumentNullException.ThrowIfNull(basis);
+        ArgumentNullException.ThrowIfNull(weights);
         int pose = primaryRest.Length;
         bool lined = pose / 3 > SecondariesPerPrimary && pose % 3 == 0 && keyPose.Length == graph.KeyCount * pose && keyTangent.Length == keyPose.Length
-            && routes > 0 && samples.Length == (long)graph.Edges.Length * routes * Samples * pose;
+            && routes > 0 && basis.Length == Samples && weights.Length == (long)graph.Edges.Length * routes * basis.Count * pose;
         if (!lined)
         {
             throw new InvalidDataException("The orb's rig does not line up: its keyframes, edges and routes disagree.");
         }
 
-        return new OrbRig(graph, primaryRest, keyPose, keyTangent, routes, samples);
+        return new OrbRig(graph, primaryRest, keyPose, keyTangent, routes, basis, weights);
     }
+
+    /// <summary>
+    /// The smooth path between two keyframes at a share of the way (a cubic Hermite curve): it leaves the first pose along
+    /// its tangent and reaches the second along its own.
+    /// </summary>
+    /// <param name="s">The share of the way, 0..1.</param>
+    /// <param name="from">The first pose's value.</param>
+    /// <param name="fromTangent">The first pose's tangent, per second.</param>
+    /// <param name="to">The second pose's value.</param>
+    /// <param name="toTangent">The second pose's tangent, per second.</param>
+    /// <param name="seconds">The seconds the way takes.</param>
+    /// <returns>The path's value.</returns>
+    internal static double Hermite(double s, double from, double fromTangent, double to, double toTangent, double seconds)
+    {
+        double s2 = s * s;
+        double s3 = s2 * s;
+        return (((2 * s3) - (3 * s2) + 1) * from) + ((s3 - (2 * s2) + s) * seconds * fromTangent) + (((-2 * s3) + (3 * s2)) * to) + ((s3 - s2) * seconds * toTangent);
+    }
+
+    /// <summary>Gets a route sample's share of the way between its keyframes.</summary>
+    /// <param name="sample">The sample, from 0.</param>
+    /// <returns>The share.</returns>
+    internal static double SampleShare(int sample) => (sample + 1.0) / Segments;
 
     /// <summary>
     /// Evaluates one route of an edge: every control point's displacement, primaries then secondaries, at a time of the step.
@@ -110,23 +143,17 @@ internal sealed class OrbRig
         OrbEdge played = _graph.Edges[edge];
         int from = played.From * pose;
         int to = played.To * pose;
-        int first = ((edge * Routes) + route) * Samples * pose;
+        var path = new Route(this, edge, route, played);
         double t = Math.Clamp(seconds / OrbGraph.KeySeconds, 0, 1) * Segments;
         int segment = Math.Min((int)t, Segments - 1);
         double s = t - segment;
-        double s2 = s * s;
-        double s3 = s2 * s;
-        double h00 = (2 * s3) - (3 * s2) + 1;
-        double h10 = (s3 - (2 * s2) + s) * SegmentSeconds;
-        double h01 = (-2 * s3) + (3 * s2);
-        double h11 = (s3 - s2) * SegmentSeconds;
         for (int at = 0; at < pose; at++)
         {
-            double p0 = Point(segment, at, from, to, first, pose);
-            double p1 = Point(segment + 1, at, from, to, first, pose);
-            double m0 = segment == 0 ? _keyTangent[from + at] : (p1 - Point(segment - 1, at, from, to, first, pose)) / (2 * SegmentSeconds);
-            double m1 = segment + 1 == Segments ? _keyTangent[to + at] : (Point(segment + 2, at, from, to, first, pose) - p0) / (2 * SegmentSeconds);
-            displacement[at] = (h00 * p0) + (h10 * m0) + (h01 * p1) + (h11 * m1);
+            double p0 = path.Point(segment, at);
+            double p1 = path.Point(segment + 1, at);
+            double m0 = segment == 0 ? _keyTangent[from + at] : (p1 - path.Point(segment - 1, at)) / (2 * SegmentSeconds);
+            double m1 = segment + 1 == Segments ? _keyTangent[to + at] : (path.Point(segment + 2, at) - p0) / (2 * SegmentSeconds);
+            displacement[at] = Hermite(s, p0, m0, p1, m1, SegmentSeconds);
         }
 
         Second<double>(displacement, pose);
@@ -146,14 +173,6 @@ internal sealed class OrbRig
         return of;
     }
 
-    /// <summary>One of a route's points: its start keyframe, a sample, or its end keyframe.</summary>
-    private double Point(int index, int at, int from, int to, int first, int pose) => index switch
-    {
-        0 => _keyPose[from + at],
-        Segments => _keyPose[to + at],
-        _ => _samples[first + ((index - 1) * pose) + at],
-    };
-
     /// <summary>Calculates the secondaries from the primaries, in place after them: two thirds of each primary, a third of its neighbour.</summary>
     private void Second<T>(Span<T> values, int pose)
         where T : System.Numerics.IFloatingPoint<T>
@@ -169,6 +188,53 @@ internal sealed class OrbRig
             {
                 values[at + axis] = (two * values[point + axis]) + (one * values[other + axis]);
             }
+        }
+    }
+
+    /// <summary>
+    /// One route of one edge as it is evaluated: its points are its start keyframe, its samples (the smooth path between its
+    /// keyframes plus its wander, the weighted sum of the shared motions) and its end keyframe.
+    /// </summary>
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Auto)]
+    private readonly ref struct Route
+    {
+        private readonly OrbRig _rig;
+        private readonly int _from;
+        private readonly int _to;
+        private readonly int _weights;
+        private readonly int _pose;
+
+        internal Route(OrbRig rig, int edge, int route, OrbEdge played)
+        {
+            _rig = rig;
+            _pose = rig._primaryRest.Length;
+            _from = played.From * _pose;
+            _to = played.To * _pose;
+            _weights = ((edge * rig.Routes) + route) * rig._basis.Count * _pose;
+        }
+
+        /// <summary>One of the route's points for one coordinate: its start keyframe, a sample, or its end keyframe.</summary>
+        internal double Point(int index, int at)
+        {
+            if (index == 0)
+            {
+                return _rig._keyPose[_from + at];
+            }
+
+            if (index == Segments)
+            {
+                return _rig._keyPose[_to + at];
+            }
+
+            OrbBasis basis = _rig._basis;
+            double wander = 0;
+            for (int curve = 0; curve < basis.Count; curve++)
+            {
+                wander += _rig._weights[_weights + (curve * _pose) + at] * (double)basis.Curves[(curve * basis.Length) + index - 1];
+            }
+
+            double path = Hermite(SampleShare(index - 1), _rig._keyPose[_from + at], _rig._keyTangent[_from + at], _rig._keyPose[_to + at], _rig._keyTangent[_to + at], OrbGraph.KeySeconds);
+            return path + wander;
         }
     }
 }

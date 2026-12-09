@@ -13,7 +13,10 @@ namespace Denice.Desktop.Frames;
 /// a point around at most about twice a second, and a route bows sideways to its step, so it never sends a point back the
 /// way it came. The core rig (<see cref="CorePrimaries"/> primaries, <see cref="CoreRoutes"/> routes for each step) and the
 /// shell rig (<see cref="ShellPrimaries"/> primaries, <see cref="ShellRoutes"/> routes for each step) are baked the same
-/// way (Tim: "Yes, the 192 and 64 is much better.  Shell of 100, yes that's okay."). The boot clips' looks, jitter draws
+/// way (Tim: "Yes, the 192 and 64 is much better.  Shell of 100, yes that's okay."). A route is stored as its weights over
+/// the rig's shared motions (<see cref="OrbBasis"/>): its keyframes' smooth path is calculated, and its bow, one shape over
+/// the step for every primary, is carried by one shared motion. The fog is baked by <see cref="OrbFogBake"/>. The boot
+/// clips' looks, jitter draws
 /// and tumbles are sampled from the approved boot show (<see cref="BootShow.LookAt"/>) at 60 Hz. The embedded file is this
 /// bake's output; a test holds the two together.
 /// </summary>
@@ -55,6 +58,10 @@ internal static class OrbMotionBake
     private const uint RouteSeed = 17;
     private const uint JitterSeed = 7;
 
+    // The shared motions every rig route's wander is made from: the bake's bows are one shape (half a sine) over the step,
+    // so one carries them.
+    private const int RouteMotions = 1;
+
     // The core rig's primaries: fibonacci shells through the core and out to where the mark reaches (count, radius).
     private static readonly (int Count, double Radius)[] CoreShells = [(32, 4), (64, 8.5), (96, 13)];
 
@@ -69,7 +76,7 @@ internal static class OrbMotionBake
         OrbGraph graph = OrbGraph.Create(chain.Frames.Length, chain.Edges);
         OrbRig core = BakeRig(graph, chain, Shells(CoreShells), CoreSeed, CoreRoutes, CoreEnvelope);
         OrbRig shell = BakeRig(graph, chain, Shells(ShellShells), ShellSeed, ShellRoutes, ShellEnvelope);
-        return OrbMotion.Create(core, shell, Opening());
+        return OrbMotion.Create(core, shell, Opening(), OrbFogBake.Bake());
     }
 
     /// <summary>The core's reach at a frame of the walk: still at the start, quieter while the mark is formed so it reads.</summary>
@@ -124,19 +131,50 @@ internal static class OrbMotionBake
         int pose = primaryRest.Length;
         double[][] poses = Keyframes(chain, pose, seed, envelope);
         double[][] tangents = Tangents(chain, poses);
+        float[] keyPose = Flatten(poses);
+        float[] keyTangent = Flatten(tangents);
         var random = new SeededRandom(RouteSeed + seed);
-        var samples = new float[graph.Edges.Length * routes * OrbRig.Samples * pose];
+        var wanders = new float[graph.Edges.Length * routes * pose * OrbRig.Samples];
         int at = 0;
         foreach (OrbEdge edge in graph.Edges)
         {
             double floor = RouteFloor * Math.Max(envelope(chain.Frames[edge.From], chain.InRing[edge.From]), envelope(chain.Frames[edge.To], chain.InRing[edge.To]));
+            var keys = new Keys(poses[edge.From], tangents[edge.From], poses[edge.To], tangents[edge.To]);
+            var stored = new Keys(keyPose.AsSpan(edge.From * pose, pose), keyTangent.AsSpan(edge.From * pose, pose), keyPose.AsSpan(edge.To * pose, pose), keyTangent.AsSpan(edge.To * pose, pose));
             for (int route = 0; route < routes; route++)
             {
-                at = AddRoute(random, poses[edge.From], tangents[edge.From], poses[edge.To], tangents[edge.To], floor, samples, at);
+                at = AddRoute(random, keys, stored, floor, wanders, at);
             }
         }
 
-        return OrbRig.Create(graph, primaryRest, Flatten(poses), Flatten(tangents), routes, samples);
+        OrbBasis basis = OrbBasis.Fit(wanders, OrbRig.Samples, RouteMotions);
+        return OrbRig.Create(graph, primaryRest, keyPose, keyTangent, routes, basis, Weigh(basis, wanders, pose));
+    }
+
+    /// <summary>
+    /// Every route's weights from its wanders (each coordinate's wander over the route's samples): per route, per shared
+    /// motion, the coordinates.
+    /// </summary>
+    private static float[] Weigh(OrbBasis basis, float[] wanders, int pose)
+    {
+        int length = basis.Length;
+        int count = basis.Count;
+        int routes = wanders.Length / (pose * length);
+        var weights = new float[routes * count * pose];
+        Span<float> weight = stackalloc float[count];
+        for (int route = 0; route < routes; route++)
+        {
+            for (int coordinate = 0; coordinate < pose; coordinate++)
+            {
+                basis.Weigh(wanders.AsSpan(((route * pose) + coordinate) * length, length), weight);
+                for (int curve = 0; curve < count; curve++)
+                {
+                    weights[(((route * count) + curve) * pose) + coordinate] = weight[curve];
+                }
+            }
+        }
+
+        return weights;
     }
 
     /// <summary>
@@ -188,18 +226,19 @@ internal static class OrbMotionBake
 
     /// <summary>
     /// One route: the smooth path between its keyframes, sampled <see cref="OrbRig.Samples"/> times, each primary bowed away
-    /// from it sideways to its step by a random reach and direction.
+    /// from it sideways to its step by a random reach and direction. What is kept is each coordinate's wander over the
+    /// samples: the bowed sample less the smooth path through the keyframes as they are stored.
     /// </summary>
-    private static int AddRoute(SeededRandom random, double[] from, double[] fromTangent, double[] to, double[] toTangent, double floor, float[] samples, int at)
+    private static int AddRoute(SeededRandom random, in Keys keys, in Keys stored, double floor, float[] wanders, int at)
     {
-        int pose = from.Length;
+        int pose = keys.From.Length;
         Span<double> bow = stackalloc double[3];
         Span<double> step = stackalloc double[3];
         for (int point = 0; point < pose; point += 3)
         {
             for (int axis = 0; axis < 3; axis++)
             {
-                step[axis] = to[point + axis] - from[point + axis];
+                step[axis] = keys.To[point + axis] - keys.From[point + axis];
                 bow[axis] = random.NextCentered();
             }
 
@@ -217,19 +256,13 @@ internal static class OrbMotionBake
             double reach = ((RouteSpread * travel) + floor) * (0.5 + (0.5 * random.Next())) / Math.Max(length, 1e-9);
             for (int sample = 0; sample < OrbRig.Samples; sample++)
             {
-                double s = (sample + 1.0) / (OrbRig.Samples + 1);
-                double s2 = s * s;
-                double s3 = s2 * s;
-                double h00 = (2 * s3) - (3 * s2) + 1;
-                double h10 = (s3 - (2 * s2) + s) * OrbGraph.KeySeconds;
-                double h01 = (-2 * s3) + (3 * s2);
-                double h11 = (s3 - s2) * OrbGraph.KeySeconds;
+                double s = OrbRig.SampleShare(sample);
                 double sideways = reach * Math.Sin(Math.PI * s);
                 for (int axis = 0; axis < 3; axis++)
                 {
                     int i = point + axis;
-                    double path = (h00 * from[i]) + (h10 * fromTangent[i]) + (h01 * to[i]) + (h11 * toTangent[i]);
-                    samples[at + (sample * pose) + i] = (float)(path + (bow[axis] * sideways));
+                    float bowed = (float)(keys.Path(s, i) + (bow[axis] * sideways));
+                    wanders[at + (i * OrbRig.Samples) + sample] = (float)(bowed - stored.Path(s, i));
                 }
             }
         }
@@ -326,6 +359,38 @@ internal static class OrbMotionBake
     }
 
     private static float[] Flatten(double[][] rows) => rows.SelectMany(row => row.Select(value => (float)value)).ToArray();
+
+    /// <summary>Two keyframes' poses and tangents, and the smooth path between them.</summary>
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Auto)]
+    private readonly ref struct Keys(ReadOnlySpan<double> from, ReadOnlySpan<double> fromTangent, ReadOnlySpan<double> to, ReadOnlySpan<double> toTangent)
+    {
+        internal Keys(ReadOnlySpan<float> from, ReadOnlySpan<float> fromTangent, ReadOnlySpan<float> to, ReadOnlySpan<float> toTangent)
+            : this(Widen(from), Widen(fromTangent), Widen(to), Widen(toTangent))
+        {
+        }
+
+        internal ReadOnlySpan<double> From { get; } = from;
+
+        internal ReadOnlySpan<double> To { get; } = to;
+
+        private ReadOnlySpan<double> FromTangent { get; } = fromTangent;
+
+        private ReadOnlySpan<double> ToTangent { get; } = toTangent;
+
+        /// <summary>The smooth path's value for one coordinate at a share of the way.</summary>
+        internal double Path(double s, int i) => OrbRig.Hermite(s, From[i], FromTangent[i], To[i], ToTangent[i], OrbGraph.KeySeconds);
+
+        private static double[] Widen(ReadOnlySpan<float> values)
+        {
+            var wide = new double[values.Length];
+            for (int at = 0; at < values.Length; at++)
+            {
+                wide[at] = values[at];
+            }
+
+            return wide;
+        }
+    }
 
     /// <summary>
     /// The motion graph's keyframes and steps, 10 frames apart: the lead-in's keyframes from frame 0 to the mark, the

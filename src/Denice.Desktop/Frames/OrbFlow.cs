@@ -24,7 +24,9 @@ namespace Denice.Desktop.Frames;
 /// the same video. The base design keeps each particle's sudden changes (its corners and its new widths) at least a third
 /// of a second apart, at most 3 a second (Tim: "WE LIMITED all motion to 3 per seciond BY DESIGN"); the faster mode, while
 /// the OS Reduce Motion setting is off, changes at the design's own moments. Positions are in the orb's units, before the
-/// fog's turn. Used by one thread at a time.
+/// fog's turn. The orb no longer plays the flow live: <see cref="OrbFogBake"/> runs it ahead of time and stores its trips
+/// as the fog's lanes (<see cref="OrbFog"/>), which the orb plays through its keyframes (<see cref="OrbFogPlay"/>). Used by
+/// one thread at a time.
 /// </para>
 /// </summary>
 internal sealed class OrbFlow
