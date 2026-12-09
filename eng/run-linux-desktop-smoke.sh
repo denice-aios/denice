@@ -77,6 +77,19 @@ def results(directory, filtered=""):
         if not filtered:
             require(len(packages) == 1 and any(True for _ in packages[0].iter('line')), 'Hardware coverage does not instrument Denice.CrossPlatform.Linux.')
 
+def selection(directory):
+    # 'empty' only when VSTest completed and reported that the requested filter matches no test on this machine; a probe's
+    # filter chosen for other systems can select no GpuHardware test here, which is not a fixture failure.
+    report = ET.parse(Path(directory) / 'hardware.trx').getroot()
+    summary = report.find('t:ResultSummary', NS)
+    counters = summary.find('t:Counters', NS) if summary is not None else None
+    notices = [info.findtext('t:Text', '', NS) for info in report.findall('t:ResultSummary/t:RunInfos/t:RunInfo', NS)]
+    empty = (summary is not None and summary.get('outcome') == 'Completed' and counters is not None
+             and int(counters.get('total', '-1')) == 0 and int(counters.get('executed', '-1')) == 0
+             and not report.findall('t:Results/t:UnitTestResult', NS)
+             and any(text.startswith('No test matches the given testcase filter') for text in notices))
+    print('empty' if empty else 'tests')
+
 def unstable(directory):
     # The step summary's list of failed cases. The TRX carries no xUnit traits, so the Stability=Unstable flags and their
     # causes come from the test assembly itself (its 'unstable-tests' listing, written before the run). A flag never
@@ -243,6 +256,27 @@ def self_test():
         listing.unlink()
         rejected(lambda: unstable(root))
         report.write_text(valid)
+        def selected():
+            captured, stdout = io.StringIO(), sys.stdout
+            sys.stdout = captured
+            try:
+                selection(root)
+            finally:
+                sys.stdout = stdout
+            return captured.getvalue().strip()
+        require(selected() == 'tests', 'A run with passing fixtures was read as an empty selection.')
+        # VSTest's report when a probe's filter matches no GpuHardware test on this machine (run 48199233412).
+        empty = ('<TestRun xmlns="' + NS['t'] + '"><ResultSummary outcome="Completed"><Counters total="0" executed="0" passed="0" />'
+                 '<RunInfos><RunInfo outcome="Warning"><Text>No test matches the given testcase filter `(Category=GpuHardware)&amp;(FullyQualifiedName~Elsewhere)`'
+                 '</Text></RunInfo></RunInfos></ResultSummary></TestRun>')
+        report.write_text(empty)
+        require(selected() == 'empty', 'An empty filtered selection was not recognised.')
+        rejected(lambda: results(root, 'true'))
+        for invalid in (empty.replace('No test matches', 'Test Run Aborted:'), empty.replace('outcome="Completed"', 'outcome="Failed"'),
+                        empty.replace('total="0"', 'total="1"')):
+            report.write_text(invalid)
+            require(selected() == 'tests', 'A failed or incomplete run was read as an empty selection.')
+        report.write_text(valid)
         log = root / 'discovery.txt'
         log.write_text('\n'.join('    ' + name for name in sorted(EXPECTED)))
         discovery(log)
@@ -310,7 +344,7 @@ def self_test():
 mode, args = sys.argv[1], sys.argv[2:]
 try:
     {'--fixture-seal': seal, '--fixture-verify': verify, '--fixture-extract': extract,
-     '--fixture-discovery': discovery, '--fixture-results': results, '--fixture-unstable': unstable,
+     '--fixture-discovery': discovery, '--fixture-results': results, '--fixture-selection': selection, '--fixture-unstable': unstable,
      '--fixture-self-test': self_test}[mode](*args)
 except (ValueError, KeyError, OSError, ET.ParseError, TypeError) as error:
     sys.exit('Linux fixture validation failed: ' + str(error))
@@ -356,6 +390,10 @@ if [[ ${3:-} == --hardware-fixtures ]]; then
   if [[ -d "$payload/tests/hardware-fixture-output" ]]; then
     mkdir -p "$output/hardware-fixtures"
     cp -R "$payload/tests/hardware-fixture-output/." "$output/hardware-fixtures/"
+  fi
+  if [[ -n "${DENICE_GPU_FILTERED:-}" && $(fixture_validation --fixture-selection "$output") == empty ]]; then
+    printf 'The requested test filters select no GpuHardware test on linux-x64 (%s).\n' "$hardware_filter" | tee "$output/hardware-selection-empty.txt"
+    exit 0
   fi
   # Coverage with the same .runsettings as every ordinary run; the TRX attachment copy under In/ is the same report.
   mapfile -t reports < <(find "$output" -path "$output/hardware-coverage" -prune -o -path '*/In/*' -prune -o -name coverage.cobertura.xml -type f -print)

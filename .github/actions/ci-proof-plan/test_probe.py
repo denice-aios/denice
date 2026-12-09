@@ -13,6 +13,7 @@ import zipfile
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import outcome  # noqa: E402
 import plan  # noqa: E402
 from probe import CATALOG, RequestError, SYSTEMS, checked_filter, read_request, resolve  # noqa: E402
 from proofs import Lookup, load_yaml  # noqa: E402
@@ -86,6 +87,23 @@ class Requests(unittest.TestCase):
         self.assertEqual(len(selected["diagnostics/gpu-windows"]["scope"]["scripts"]), 2)
         self.assertFalse(result["version_tests"])
 
+    def test_tests_off_keeps_each_graphics_machine_and_its_default_recording(self):
+        # Diagnostics is its own setting: no tests must not drop a GPU machine's recording.
+        for mode in ("selected", "pr"):
+            for gpu in ("gpu-linux", "gpu-windows"):
+                with self.subTest(mode=mode, gpu=gpu):
+                    result = self.resolve(f"run-type: {mode}\nsystems: [{gpu}]\ntests: none")
+                    units = {unit["id"]: unit for unit in result["units"]}
+                    self.assertIn(gpu, result["systems"])
+                    self.assertEqual(units[f"diagnostics/{gpu}"]["job"], gpu)
+                    self.assertEqual(set(units[f"diagnostics/{gpu}"]["scope"]["scripts"]),
+                                     {"diagnostics/show-os-and-chip.yaml"})
+                    self.assertNotIn(gpu, units)
+                    self.assertEqual(result["omitted"].get(f"tests/{gpu}"), "tests: none")
+                    self.assertNotIn(gpu, result["omitted"])
+        with self.assertRaisesRegex(RequestError, "hardware tests or a diagnostics recording"):
+            self.resolve("run-type: selected\nsystems: [gpu-linux]\ntests: none\ndiagnostics: none")
+
     def test_filter_scope_and_independent_policy(self):
         result = self.resolve("run-type: pr\nsystems: [osx-arm64, linux-x64]\ndiagnostics: none\n"
                               f"tests: {{filters: [{ARCHITECTURE}, {VERSION}]}}\n"
@@ -125,12 +143,12 @@ class Planning(unittest.TestCase):
                 "job": "requirements", "artifacts": ["report"], "selection": "explicit",
                 "scope": {}}
 
-    def do_plan(self, directory, *, execution, mode="selected", inputs=None):
+    @contextlib.contextmanager
+    def planning(self, directory):
         env = dict(EVENT="workflow_dispatch", GITHUB_REPOSITORY="test/repo", GITHUB_REPOSITORY_ID="1",
                    GITHUB_RUN_ID="123", GITHUB_WORKFLOW_SHA=SHA, GITHUB_SHA=SHA, PROBE_VERSION="0.1.1+abc",
                    GITHUB_REF="refs/heads/probe/foo", BASE_REF="", MERGE_GROUP_BASE="", WORKFLOW=".github/workflows/ci.yml",
                    RUNNER_TEMP=directory, GITHUB_OUTPUT=f"{directory}/output", GITHUB_STEP_SUMMARY=f"{directory}/summary")
-        unit = dict(self.selected, execution=execution, scope=inputs or {})
         with patch.dict(os.environ, env, clear=False), patch.object(plan, "tree_hash", return_value="tree"), \
                 patch.object(plan, "Definitions") as definition, patch.object(plan.Lookup, "find") as find, \
                 contextlib.redirect_stdout(io.StringIO()):
@@ -138,6 +156,11 @@ class Planning(unittest.TestCase):
             find.return_value = ({"run_id": "9", "result": "success", "outputs": {}, "artifacts": ["report"]}, "hit")
             Path(directory, "ci-probe").mkdir(exist_ok=True)
             Path(env["GITHUB_OUTPUT"]).write_text("")
+            yield find
+
+    def do_plan(self, directory, *, execution, mode="selected", inputs=None):
+        unit = dict(self.selected, execution=execution, scope=inputs or {})
+        with self.planning(directory) as find:
             plan.run_plan({"units": [unit], "commit": SHA, "stage": "working", "run_type": mode,
                            "systems": [MAC], "gpu_proof_save": "", "omitted": {}})
             if execution == "fresh":
@@ -145,6 +168,24 @@ class Planning(unittest.TestCase):
             else:
                 self.assertEqual(find.call_args.kwargs["probe_commit"], SHA)
             return json.loads(Path(directory, "ci-probe/plan.json").read_text())
+
+    def test_a_recording_only_graphics_machine_still_runs_its_job(self):
+        # ci.yml starts gpu-linux / gpu-windows when the plan runs their job, and asks desktop-capability.yml for the
+        # diagnostics check (no hardware fixtures) when the job's own hardware-test task is absent.
+        catalog = load_yaml(ROOT / CATALOG)
+        request = read_request("version: 1\nsource: {ref: HEAD}\nrun-type: selected\n"
+                               "systems: [gpu-linux, gpu-windows]\ntests: none")
+        probe = resolve(request, catalog, FixtureSource())
+        with tempfile.TemporaryDirectory() as directory, self.planning(directory):
+            plan.run_plan(probe)
+            written = dict(line.split("=", 1) for line in Path(directory, "output").read_text().splitlines())
+        jobs, tasks = json.loads(written["run"]), json.loads(written["tasks"])
+        for gpu in ("gpu-linux", "gpu-windows"):
+            with self.subTest(gpu=gpu):
+                self.assertIn(gpu, jobs)
+                self.assertNotIn(gpu, tasks[gpu])
+                self.assertTrue(tasks[gpu]["diagnostics"]["run"])
+                self.assertEqual(tasks[gpu]["diagnostics"]["script_paths"], "diagnostics/show-os-and-chip.yaml")
 
     def test_seeded_result_reuse_and_fresh_share_key_changed_scope_does_not(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -156,6 +197,88 @@ class Planning(unittest.TestCase):
         self.assertEqual(reused["restore"], [{"name": "report", "run_id": "9"}])
         self.assertFalse(reused["units"]["requirements"]["scheduled"])
         self.assertTrue(fresh["units"]["requirements"]["scheduled"])
+
+
+class GraphicsWorkflow(unittest.TestCase):
+    """desktop-capability.yml: a recording-only GPU job and an empty requested test selection."""
+    @classmethod
+    def setUpClass(cls):
+        workflow = load_yaml(ROOT / ".github/workflows/desktop-capability.yml")
+        cls.jobs = workflow["jobs"]
+        cls.outputs = workflow["on"]["workflow_call"]["outputs"]
+
+    def steps(self, job):
+        return {step.get("name", step.get("uses")): (index, step) for index, step in enumerate(self.jobs[job]["steps"])}
+
+    def test_linux_checks_cef_dependencies_after_every_payload_it_reads(self):
+        # A diagnostics-only probe has no fixture payload; the layout it records must be unpacked before the check.
+        steps = self.steps("linux")
+        check, step = next(value for name, value in steps.items() if name.startswith("Install the Ubuntu 24.04 system libraries"))
+        self.assertIn("diagnostics-layout", step["run"])
+        for name in ("Verify and extract exact fixture payload", "Unpack the linux-x64 layout for the diagnostics run"):
+            self.assertLess(steps[name][0], check, name)
+
+    def test_the_recording_never_waits_on_hardware_fixtures(self):
+        for job in ("linux", "windows"):
+            with self.subTest(job=job):
+                steps = self.steps(job)
+                recording = steps["Diagnostics run through the real loader (this build's script, recorded)"][1]
+                self.assertIn("!cancelled()", recording["if"])
+                self.assertNotIn("steps.fixtures", recording["if"])
+                self.assertNotIn("linux-fixtures", recording["if"])
+
+    def test_an_empty_requested_selection_is_reported_and_never_counted_as_passing(self):
+        self.assertIn("hardware_selection_empty", self.outputs)
+        for job in ("linux", "windows"):
+            with self.subTest(job=job):
+                outputs = self.jobs[job]["outputs"]
+                self.assertIn("steps.fixtures.outputs.selection == 'empty'", outputs["hardware_selection_empty"])
+                fixtures = next(step for step in self.jobs[job]["steps"] if step.get("id") == "fixtures")
+                self.assertIn("hardware-selection-empty.txt", fixtures["run"])
+        self.assertIn("steps.fixtures.outputs.selection != 'empty'", self.jobs["linux"]["outputs"]["gpu_passed"])
+        count = next(step for step in self.jobs["windows"]["steps"] if step.get("id") == "gpucount")
+        self.assertIn("steps.fixtures.outputs.selection != 'empty'", count["if"])
+
+
+class ProbeOutcome(unittest.TestCase):
+    """outcome.py: the requester's empty hardware-test selection passes; the recording decides the machine."""
+    KEYS = {"gpu-windows": "c" * 64, "diagnostics/gpu-windows": "d" * 64}
+
+    def check(self, job_result, **job_outputs):
+        units = {name: {"job": "gpu-windows", "key": key, "hit": None, "selection": "inherited or selected by system",
+                        "artifacts": [artifact]} for (name, key), artifact in
+                 zip(self.KEYS.items(), ("probe-gpu-windows-evidence", "diagnostics-windows"))}
+        needs = {name: {"result": "skipped", "outputs": {}} for name in ("windows-start", "windows-stop")}
+        needs.update({"version": {"result": "success", "outputs": {}},
+                      "gpu-windows": {"result": job_result, "outputs": job_outputs}})
+        names = ["probe-gpu-windows-evidence", "diagnostics-windows"]
+        if job_outputs.get("diagnostics_passed") == "true":
+            names.append("probe-proof-" + self.KEYS["diagnostics/gpu-windows"])
+        listing = json.dumps([{"artifacts": [{"name": name, "id": index, "expired": False} for index, name in enumerate(names)]}])
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {
+            "PROBE_UNITS": json.dumps(units), "PROBE_NEEDS": json.dumps(needs), "GITHUB_REPOSITORY": "test/repo",
+            "GITHUB_RUN_ID": "1", "GITHUB_SHA": SHA, "GITHUB_WORKFLOW_SHA": SHA, "RUNNER_TEMP": directory,
+            "GITHUB_STEP_SUMMARY": f"{directory}/summary",
+        }), patch.object(outcome, "run", return_value=listing), contextlib.redirect_stdout(io.StringIO()):
+            code = outcome.main()
+            return code, json.loads(Path(directory, "probe-outcome.json").read_text())
+
+    def test_empty_selection_with_a_passing_recording_passes(self):
+        code, result = self.check("success", gpu_passed="false", hardware_selection_empty="true", diagnostics_passed="true")
+        self.assertEqual(code, 0, result["failures"])
+        self.assertEqual(result["units"]["gpu-windows"]["status"], outcome.EMPTY_SELECTION)
+        self.assertEqual(result["units"]["diagnostics/gpu-windows"]["status"], "success")
+
+    def test_the_recording_decides_after_an_empty_selection(self):
+        code, result = self.check("failure", gpu_passed="false", hardware_selection_empty="true", diagnostics_passed="false")
+        self.assertEqual(code, 1)
+        self.assertIn("diagnostics/gpu-windows: failure", result["failures"])
+        self.assertEqual(result["units"]["gpu-windows"]["status"], outcome.EMPTY_SELECTION)
+
+    def test_hardware_tests_that_ran_without_passing_still_fail(self):
+        code, result = self.check("success", gpu_passed="false", hardware_selection_empty="false", diagnostics_passed="true")
+        self.assertEqual(code, 1)
+        self.assertIn("gpu-windows: hardware tests produced no passing result", result["failures"])
 
 
 class ProofLookup(unittest.TestCase):
