@@ -99,6 +99,7 @@
     <Compile Remove="MacNativeTests.MacOS.cs" />
     <Compile Remove="MacSystemFactsTests.MacOS.cs" />
     <Compile Remove="MacRecordingDecoder.MacOS.cs" />
+    <Compile Remove="MacReduceMotionTests.MacOS.cs" />
   </ItemGroup>
 
   <!-- Cocoa fixtures execute on a child process main thread within this existing test assembly. -->
@@ -175,6 +176,7 @@
     <Compile Remove="WindowsNativeOwnersTests.Windows.cs" />
     <Compile Remove="SmbiosTableTests.Windows.cs" />
     <Compile Remove="WindowsSystemFactsTests.Windows.cs" />
+    <Compile Remove="WindowsReduceMotionTests.Windows.cs" />
   </ItemGroup>
 
   <!-- The pure pieces of the Windows browser audio (production-audio-core) have no native call; where the referenced
@@ -236,14 +238,17 @@
     <Compile Remove="GstHardwareEncoderTests.Linux.cs" />
     <Compile Remove="LinuxVideoEncoderTests.Linux.cs" />
     <Compile Remove="ImagePatcherProbe.Linux.cs" />
+    <Compile Remove="FakeXSettingsDisplay.Linux.cs" />
+    <Compile Remove="LinuxReduceMotionTests.Linux.cs" />
   </ItemGroup>
 
   <!-- The Linux library's pure pieces (the ELF reader behind the browser-audio redirection, the recorder's audio branch
-       description) have no native calls, so the tests compile the same source themselves on every other leg. -->
+       description, the XSETTINGS reader behind the Reduce Motion setting) have no native calls, so the tests compile the same source themselves on every other leg. -->
   <ItemGroup Condition="'$(_DeniceLinuxTestTarget)' != 'true'">
     <Compile Include="../../src/Denice.CrossPlatform.Linux/Browser/ElfImage.cs" Link="LinuxPure/ElfImage.cs" />
     <Compile Include="../../src/Denice.CrossPlatform.Linux/Recording/RecordingAudioBranch.cs" Link="LinuxPure/RecordingAudioBranch.cs" />
     <Compile Include="../../src/Denice.CrossPlatform.Linux/Recording/GstElementSpec.cs" Link="LinuxPure/GstElementSpec.cs" />
+    <Compile Include="../../src/Denice.CrossPlatform.Linux/Desktop/XSettings.cs" Link="LinuxPure/XSettings.cs" />
   </ItemGroup>
 
   <!-- Linux page speech (linux-speech-route) has no native call: the speech bridge, its extension, and the helper

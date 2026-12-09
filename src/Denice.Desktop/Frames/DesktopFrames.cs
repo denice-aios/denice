@@ -283,15 +283,15 @@ internal sealed class DesktopFrames
     }
 
     /// <summary>
-    /// Follows the OS Reduce Motion setting, as the page reports it, in the orb: off plays the faster mode; on, and with no
-    /// report yet, the base design, which keeps every motion to 3 a second.
+    /// Follows the OS Reduce Motion setting (<see cref="MotionPreference"/>) in the orb: off plays the faster mode; on, the
+    /// base design, which keeps every motion to 3 a second.
     /// </summary>
-    /// <param name="reduced">Whether Reduce Motion is on, or <see langword="null"/> before the page's first report.</param>
-    internal void FollowMotion(bool? reduced)
+    /// <param name="reduced">Whether Reduce Motion is on.</param>
+    internal void FollowMotion(bool reduced)
     {
         lock (_state)
         {
-            _show.FollowMotion(reduced ?? true);
+            _show.FollowMotion(reduced);
         }
     }
 

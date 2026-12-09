@@ -168,6 +168,10 @@ internal sealed class WindowsWindow : IDisposable
                 _closeRequested = true;
                 return true;
             }
+            else if (WindowsReduceMotion.IsChange(message, wParam))
+            {
+                ServiceLookup.Get<WindowsReduceMotion>().Changed();
+            }
             else if (message == 0x02E0)
             {
                 IWin32Window win32 = ServiceLookup.Get<IWin32Window>();

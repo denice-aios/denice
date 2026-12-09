@@ -24,8 +24,6 @@ internal sealed class ScriptedDesktopBrowser : IPlatformBrowser
 
     public SKRect? OrbSlot => _script.OrbSlot;
 
-    public bool? ReducedMotion => _script.ReducedMotion;
-
     public void Start(Uri url, int width, int height, string cachePath, int debugPort, bool gpuOwnProcess) => _script.Start(url, width, height);
 
     public void Pump() => _script.Pump();

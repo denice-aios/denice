@@ -139,7 +139,7 @@ internal sealed class BootShow
         return t < OpenFrom ? JitterLook(t) : OpenLook(t);
     }
 
-    /// <summary>Follows the OS Reduce Motion setting, as the page reports it: off plays the faster mode.</summary>
+    /// <summary>Follows the OS Reduce Motion setting (<see cref="MotionPreference"/>): off plays the faster mode.</summary>
     /// <param name="reduced">Whether Reduce Motion is on.</param>
     internal void FollowMotion(bool reduced) => _faster = !reduced;
 

@@ -17,7 +17,6 @@ namespace Denice.Desktop.Browser;
 internal sealed class BrowserState
 {
     private const string OrbReport = "denice:orb ";
-    private const string MotionReport = "denice:motion ";
     private readonly Queue<string> _answers = new();
     private int _popupX;
     private int _popupY;
@@ -54,9 +53,6 @@ internal sealed class BrowserState
 
     /// <summary>Gets the orb's slot the main page last reported, in page points; null before its first report.</summary>
     internal SKRect? OrbSlot { get; private set; }
-
-    /// <summary>Gets whether the main page last reported that its reader prefers reduced motion; null before its first report.</summary>
-    internal bool? ReducedMotion { get; private set; }
 
     /// <summary>Gets or sets the main-document URL most recently requested through Navigate or Start.</summary>
     internal Uri? Requested { get; set; }
@@ -157,12 +153,11 @@ internal sealed class BrowserState
 
     /// <summary>
     /// Reads one console message of the main page: the screen reports the orb's slot as "denice:orb x y size", in page
-    /// points, and its reader's motion preference as "denice:motion reduce" or "denice:motion full"; a page answers a
-    /// question Denice asked it (<see cref="PageQuestions"/>) as "denice:answer ...", kept until taken. A report the host
-    /// acts on is consumed; any other message is left to Chromium's log.
+    /// points; a page answers a question Denice asked it (<see cref="PageQuestions"/>) as "denice:answer ...", kept until
+    /// taken. A report the host acts on is consumed; any other message is left to Chromium's log.
     /// </summary>
     /// <param name="message">The console message.</param>
-    /// <returns><see langword="true"/> when the message was a valid orb or motion report, or an answer.</returns>
+    /// <returns><see langword="true"/> when the message was a valid orb report, or an answer.</returns>
     internal bool OnConsoleMessage(string message)
     {
         if (message is null)
@@ -174,11 +169,6 @@ internal sealed class BrowserState
         {
             _answers.Enqueue(message[PageQuestions.Answer.Length..]);
             return true;
-        }
-
-        if (message.StartsWith(MotionReport, StringComparison.Ordinal))
-        {
-            return OnMotionReport(message[MotionReport.Length..]);
         }
 
         if (!message.StartsWith(OrbReport, StringComparison.Ordinal))
@@ -291,19 +281,4 @@ internal sealed class BrowserState
     }
 
     private static string WithoutFragment(string url) => url.IndexOf('#', StringComparison.Ordinal) is var hash and >= 0 ? url[..hash] : url;
-
-    private bool OnMotionReport(string preference)
-    {
-        switch (preference)
-        {
-            case "reduce":
-                ReducedMotion = true;
-                return true;
-            case "full":
-                ReducedMotion = false;
-                return true;
-            default:
-                return false;
-        }
-    }
 }
