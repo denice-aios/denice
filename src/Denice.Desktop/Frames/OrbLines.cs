@@ -10,8 +10,9 @@ namespace Denice.Desktop.Frames;
 /// none at its edges, its half-width out on each side, so a line carries the light of an antialiased line of that width
 /// and a ribbon's light falls off softly across it (Skia's own strokes cannot change width along their length). A line is
 /// a strip of two places; a ribbon's places each have their own width and light, so it can taper and fade. The strips add
-/// their light as the orb's lines do. A batch holds as many strips as one call's 16-bit indexes reach; its arrays are kept
-/// from frame to frame, and the room a frame leaves empty holds strips of no area, which draw nothing.
+/// their light as the orb's lines do. A batch holds as many strips as one call's 16-bit indexes reach, or as the frame's
+/// room holds if fewer, so Skia is not handed a batch of empty strips; its arrays are kept from frame to frame, and the
+/// room a frame leaves empty holds strips of no area, which draw nothing.
 /// </summary>
 internal sealed class OrbLines
 {
@@ -21,7 +22,6 @@ internal sealed class OrbLines
     private const int BatchVertices = 60000;
     private const int Across = 3;
     private const int IndicesPerSegment = 12;
-    private static readonly ushort[] LineIndices = Indices(2, BatchLines);
     private readonly SKPoint[][] _positions;
     private readonly SKColor[][] _colors;
     private readonly ushort[] _indices;
@@ -34,8 +34,8 @@ internal sealed class OrbLines
     {
         _capacity = capacity;
         _places = places;
-        _perBatch = BatchVertices / (places * Across);
-        _indices = places == 2 ? LineIndices : Indices(places, _perBatch);
+        _perBatch = Math.Min(BatchVertices / (places * Across), capacity);
+        _indices = Indices(places, _perBatch);
         int batches = (capacity + _perBatch - 1) / _perBatch;
         _positions = new SKPoint[batches][];
         _colors = new SKColor[batches][];
