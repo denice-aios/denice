@@ -17,7 +17,6 @@ namespace Denice.CrossPlatform.Tests;
 public sealed class OrbPlanetTests
 {
     private const int Second = OrbOpening.FramesPerSecond;
-    private static readonly SKRect Slot = SKRect.Create(10, 10, 280, 280);
 
     [Fact]
     public void TheFlowAtATickIsTheSameSteppedFrameByFrameOrRebuiltAtOnce()
@@ -48,15 +47,15 @@ public sealed class OrbPlanetTests
     [Fact]
     public void TheSameClockDrawsTheSameFrameHoweverTheFramesBeforeItWent()
     {
-        using OrbScene everyFrame = Scene();
-        using OrbScene lastFrame = Scene();
+        using OrbScene everyFrame = OrbSceneDrawing.Scene();
+        using OrbScene lastFrame = OrbSceneDrawing.Scene();
         for (int frame = 0; frame <= 2 * Second; frame++)
         {
-            using SKBitmap drawn = Draw(everyFrame, (double)frame / Second, OrbPose.AtRest(OrbLook.Idle));
+            using SKBitmap drawn = OrbSceneDrawing.Draw(everyFrame, (double)frame / Second, OrbPose.AtRest(OrbLook.Idle));
         }
 
-        using SKBitmap drawnEveryFrame = Draw(everyFrame, 2, OrbPose.AtRest(OrbLook.Idle));
-        using SKBitmap drawnOnce = Draw(lastFrame, 2, OrbPose.AtRest(OrbLook.Idle));
+        using SKBitmap drawnEveryFrame = OrbSceneDrawing.Draw(everyFrame, 2, OrbPose.AtRest(OrbLook.Idle));
+        using SKBitmap drawnOnce = OrbSceneDrawing.Draw(lastFrame, 2, OrbPose.AtRest(OrbLook.Idle));
 
         drawnOnce.Pixels.Should().Equal(drawnEveryFrame.Pixels, "the fog and the crust come from the seeds and the frame clock alone");
     }
@@ -109,12 +108,12 @@ public sealed class OrbPlanetTests
     [Fact]
     public void TheCrustTurnsOnceIn25SecondsAndTheFogOnceIn38()
     {
-        using OrbScene scene = Scene();
+        using OrbScene scene = OrbSceneDrawing.Scene();
         foreach ((bool fog, double turn) in new[] { (false, OrbScene.CrustTurnSeconds), (true, OrbScene.FogTurnSeconds) })
         {
-            SKPoint start = scene.PlaceOnPlanet(Slot, 3, fog, 20, 5, 0);
-            Distance(scene.PlaceOnPlanet(Slot, 3 + turn, fog, 20, 5, 0), start).Should().BeLessThan(0.01f, "one whole turn brings it back");
-            Distance(scene.PlaceOnPlanet(Slot, 3 + (turn / 2), fog, 20, 5, 0), start).Should().BeGreaterThan(50, "half a turn takes it round the far side");
+            SKPoint start = scene.PlaceOnPlanet(OrbSceneDrawing.Slot, 3, fog, 20, 5, 0);
+            Distance(scene.PlaceOnPlanet(OrbSceneDrawing.Slot, 3 + turn, fog, 20, 5, 0), start).Should().BeLessThan(0.01f, "one whole turn brings it back");
+            Distance(scene.PlaceOnPlanet(OrbSceneDrawing.Slot, 3 + (turn / 2), fog, 20, 5, 0), start).Should().BeGreaterThan(50, "half a turn takes it round the far side");
         }
 
         OrbScene.CrustTurnSeconds.Should().Be(25, "Tim: \"LOOK the spin shoudl be about 25s / revolution.\"");
@@ -131,11 +130,11 @@ public sealed class OrbPlanetTests
     [Fact]
     public void DegradedTurnsTheFogAndTheHeartAmberAndJerksThemWithTheCrust()
     {
-        using OrbScene scene = Scene();
+        using OrbScene scene = OrbSceneDrawing.Scene();
         OrbPose idle = OrbPose.AtRest(OrbLook.Idle);
-        using SKBitmap normal = Draw(scene, 5, idle);
-        using SKBitmap amber = Draw(scene, 5, idle with { Degraded = new OrbDegradedLook(1, 0, 0) });
-        using SKBitmap jerked = Draw(scene, 5, idle with { Degraded = new OrbDegradedLook(0, 7, 0.5) });
+        using SKBitmap normal = OrbSceneDrawing.Draw(scene, 5, idle);
+        using SKBitmap amber = OrbSceneDrawing.Draw(scene, 5, idle with { Degraded = new OrbDegradedLook(1, 0, 0) });
+        using SKBitmap jerked = OrbSceneDrawing.Draw(scene, 5, idle with { Degraded = new OrbDegradedLook(0, 7, 0.5) });
 
         // The heart: within 4% of the slot's width of its centre; the fog: a tenth to a quarter out; the crust's edge, a third.
         Amber(normal, 0, 0.04).Should().Be(0);
@@ -164,18 +163,6 @@ public sealed class OrbPlanetTests
         pixels.GetPixel(50, 20).Red.Should().BeLessThan(pixels.GetPixel(88, 20).Red, "its light is dimmer where its colour is");
     }
 
-    private static OrbScene Scene() =>
-        OrbScene.Create((width, height) => SKSurface.Create(new SKImageInfo(width, height, SKColorType.Bgra8888, SKAlphaType.Premul)));
-
-    private static SKBitmap Draw(OrbScene scene, double seconds, in OrbPose pose)
-    {
-        using SKSurface surface = SKSurface.Create(new SKImageInfo(300, 300, SKColorType.Bgra8888, SKAlphaType.Premul));
-        surface.Canvas.Clear(SKColors.Black);
-        scene.Draw(surface.Canvas, seconds, Slot, pose);
-        using SKImage image = surface.Snapshot();
-        return SKBitmap.FromImage(image);
-    }
-
     private static float Distance(SKPoint a, SKPoint b) => SKPoint.Distance(a, b);
 
     // The pixels between two distances from the slot's centre, as shares of its width.
@@ -185,7 +172,7 @@ public sealed class OrbPlanetTests
         {
             for (int x = 0; x < 300; x++)
             {
-                double away = Math.Sqrt(Math.Pow(x - Slot.MidX, 2) + Math.Pow(y - Slot.MidY, 2)) / Slot.Width;
+                double away = Math.Sqrt(Math.Pow(x - OrbSceneDrawing.Slot.MidX, 2) + Math.Pow(y - OrbSceneDrawing.Slot.MidY, 2)) / OrbSceneDrawing.Slot.Width;
                 if (away >= from && away < to)
                 {
                     yield return new SKPointI(x, y);

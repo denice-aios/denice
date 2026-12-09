@@ -47,6 +47,14 @@ public sealed class OrbMotionTests
             Farthest(stored.Opening.Jitter[variation], baked.Opening.Jitter[variation]).Should().BeLessThan(Stored);
             Farthest(stored.Opening.Spin[variation], baked.Opening.Spin[variation]).Should().BeLessThan(Stored);
         }
+
+        stored.Fog.Phases.ToArray().Should().Equal(baked.Fog.Phases.ToArray());
+        stored.Fog.Frames.ToArray().Should().Equal(baked.Fog.Frames.ToArray());
+        stored.Fog.From.ToArray().Should().Equal(baked.Fog.From.ToArray());
+        stored.Fog.Steps.ToArray().Should().Equal(baked.Fog.Steps.ToArray());
+        stored.Fog.Places.ToArray().Should().Equal(baked.Fog.Places.ToArray(), "the bake stores the fog at half precision, which it keeps");
+        stored.Fog.Landings.ToArray().Should().Equal(baked.Fog.Landings.ToArray());
+        stored.Fog.Drives.ToArray().Should().Equal(baked.Fog.Drives.ToArray());
     }
 
     [Fact]
