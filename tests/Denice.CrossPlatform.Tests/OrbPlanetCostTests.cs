@@ -34,7 +34,12 @@ public sealed class OrbPlanetCostTests(ITestOutputHelper output)
         using SKSurface raster = SKSurface.Create(new SKImageInfo(Size, Size, SKColorType.Bgra8888, SKAlphaType.Premul));
         var slot = SKRect.Create(Size, Size);
         OrbPose idle = OrbPose.AtRest(OrbLook.Idle) with { Faster = true };
-        scene.Draw(nothing, 10, slot, idle);
+
+        // A second of frames first, so the timed frames run the fully compiled code from where the flow stands.
+        for (int frame = 0; frame <= OrbOpening.FramesPerSecond; frame++)
+        {
+            scene.Draw(nothing, 9 + ((double)frame / OrbOpening.FramesPerSecond), slot, idle);
+        }
 
         long start = clock.GetTimestamp();
         for (int frame = 1; frame <= Frames; frame++)
