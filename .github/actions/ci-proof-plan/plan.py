@@ -1,97 +1,183 @@
-# The plan job's run plan (.github/actions/ci-proof-plan/action.yml): a proof key per unit, the lookup of each unit's
-# proof (proofs.py), and which units run.
-import json, os, sys
+"""Schedule ordinary CI and pinned probes using the same proof store and workflow definitions."""
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from proofs import Definitions, Lookup, obj, sha, tree_hash  # noqa: E402
+from probe import CATALOG, RequestError, Source, read_request, resolve  # noqa: E402
+from proofs import Definitions, Lookup, load_yaml, obj, run, sha, tree_hash  # noqa: E402
+
 
 env = os.environ
-units = json.load(open(sys.argv[1]))
-by_id = {u["id"]: u for u in units}
-assert len(by_id) == len(units), "duplicate unit ids"
 
-# Source: the tree without .github/ (job definitions are keyed per job below) and docs (the ship step's rule).
-source = tree_hash(lambda path: path.startswith((".github/", "docs/")) or path.endswith(".md"))
-# What the test legs' per-test-project keys add to a test project's build output (.github/actions/ci-test-reuse): every
-# repository file outside the sources that compile into the build output (src/, tests/, analyzers/), the Rust tree
-# (rust/: no .NET test uses it), .github/ (keyed per job) and docs. eng/ is in it: the scripts that prepare the tests'
-# machine and the files tests read from the checkout (eng/loader-protocol.json).
-test_support = tree_hash(lambda path: path.startswith((".github/", "docs/", "src/", "tests/", "analyzers/", "rust/")) or path.endswith(".md"))
 
-definition = Definitions(env["WORKFLOW"])
+def outputs(values):
+    with open(env["GITHUB_OUTPUT"], "a", encoding="utf-8") as f:
+        for name, value in values.items():
+            f.write(f"{name}={value if isinstance(value, str) else json.dumps(value, separators=(',', ':'))}\n")
 
-keys = {}
-def key(uid):
-    if uid not in keys:
-        u = by_id[uid]
-        # A unit with `source: <dir>` is keyed on that subtree instead of the whole source (the Rust gate: rust/).
-        scope = obj(u["source"]) if "source" in u else source
-        assert scope, f"{uid}: source {u.get('source')} does not exist"
-        keys[uid] = sha({"v": 1, "source": scope, "definition": definition(u["job"]), "matrix": u.get("matrix"),
-                         "paths": {p: obj(p) for p in u.get("paths", [])},
-                         "upstream": {x: key(x) for x in u.get("upstream", [])}})
-    return keys[uid]
-for uid in by_id:
-    key(uid)
 
-def is_ref(name):
-    return env["GITHUB_REF"] == "refs/heads/" + name or env["BASE_REF"] == name or env["MERGE_GROUP_BASE"] == "refs/heads/" + name
-stage = next((s for s in ("main", "dev", "fast") if is_ref(s)), "working")
-push = env["EVENT"] == "push"
-releasing = push and env["GITHUB_REF"] in ("refs/heads/fast", "refs/heads/dev", "refs/heads/main")
-relevant = [uid for uid, u in by_id.items() if "stages" not in u or stage in u["stages"]]
+def prepare_request(directory):
+    commit = run("git", "rev-parse", "HEAD").strip()
+    if (commit != env.get("PROBE_SHA") or commit != env["GITHUB_SHA"]
+            or commit != env.get("GITHUB_WORKFLOW_SHA") or not env["GITHUB_REF"].startswith("refs/heads/probe/")):
+        raise RequestError("dispatch the probe workflow on a probe/* ref at the exact requested source SHA")
+    raw = env["PROBE_REQUEST"]
+    source = Source(commit)
+    probe = resolve(read_request(raw), source.catalog(), source)
+    directory.mkdir(parents=True, exist_ok=True)
+    (directory / "request.yaml").write_text(raw, encoding="utf-8")
+    (directory / "resolved-plan.json").write_text(json.dumps(probe, indent=2) + "\n", encoding="utf-8")
+    outputs({"channel": probe["channel"], "version_tests": str(probe["version_tests"]).lower()})
 
-lookup = Lookup(env["WORKFLOW"], os.path.join(env["RUNNER_TEMP"], "ci-proof-plan"))
-hits, notes = {}, {}
-for uid in relevant:
-    lookup.job_env = lambda uid=uid: definition.env(by_id[uid]["job"])
-    hit, notes[uid] = lookup.find(uid, keys[uid])
-    if hit:
-        hits[uid] = {k: v for k, v in hit.items() if k != "dir"}
 
-# Schedule: a unit runs when it has no proof, or to sign on a push; a unit that runs brings the units it forces.
-scheduled = {uid for uid in relevant if uid not in hits or (push and by_id[uid].get("signs"))}
-for uid in sorted(scheduled):
-    scheduled.update(by_id[uid].get("forces", []))
-def consumer_runs(target):
-    return releasing if target == "release" else target in scheduled
-restore = []
-for uid, hit in hits.items():
-    if uid in scheduled and not by_id[uid].get("signs"):
-        continue  # it runs in full here and uploads its own outputs
-    for a in by_id[uid].get("artifacts", []):
-        if consumer_runs(a["for"]):
-            restore.append({"name": a["name"], "run_id": hit["run_id"]})
+def run_plan(probe=None):
+    legacy = env["EVENT"] == "workflow_dispatch" and probe is None
+    units = probe["units"] if probe else load_yaml(CATALOG)
+    by_id = {u["id"]: u for u in units}
+    assert len(by_id) == len(units), "duplicate unit ids"
+    # Source excludes .github/ (each job hashes the definitions it uses) and docs (the ship step's rule).
+    source = tree_hash(lambda path: path.startswith((".github/", "docs/")) or path.endswith(".md"))
+    test_support = tree_hash(lambda path: path.startswith(
+        (".github/", "docs/", "src/", "tests/", "analyzers/", "rust/")) or path.endswith(".md"))
+    definitions = Definitions(env["WORKFLOW"])
 
-matrices, jobs_run = {}, []
-for uid, u in by_id.items():
-    if "matrix" in u:
-        matrices.setdefault(u["job"], [])
-        if uid in scheduled:
-            matrices[u["job"]].append(u["matrix"])
-    if uid in scheduled and u["job"] not in jobs_run:
-        jobs_run.append(u["job"])
-out = {
-    "stage": stage,
-    "run": jobs_run,
-    "matrices": matrices,
-    "mac_matrix": [u["matrix"] for u in units if u["job"] == "macos"],
-    "proven": sorted(hits),
-    "restore": restore,
-    "units": {uid: {"job": by_id[uid]["job"], "gate": bool(by_id[uid].get("gate")), "scheduled": uid in scheduled,
-                    "hit": hits.get(uid)} for uid in relevant},
-    "keys": keys,
-    "test_inputs": {"support": test_support, "definitions": {by_id[uid]["job"]: definition(by_id[uid]["job"]) for uid in relevant}},
-    "need_version": "true" if any(by_id[uid].get("version") for uid in scheduled) else "false",
-}
-with open(env["GITHUB_OUTPUT"], "a") as f:
-    for k, v in out.items():
-        f.write(f"{k}={v if isinstance(v, str) else json.dumps(v, separators=(',', ':'))}\n")
-with open(env["GITHUB_STEP_SUMMARY"], "a") as f:
-    f.write(f"### Run plan ({stage} stage, source {source[:12]})\n\n| unit | key | proof | this run |\n|---|---|---|---|\n")
+    def is_ref(name):
+        return (env["GITHUB_REF"] == "refs/heads/" + name or env["BASE_REF"] == name
+                or env["MERGE_GROUP_BASE"] == "refs/heads/" + name)
+
+    stage = probe["stage"] if probe else next((s for s in ("main", "dev", "fast") if is_ref(s)), "working")
+    push = env["EVENT"] == "push"
+    releasing = push and env["GITHUB_REF"] in ("refs/heads/fast", "refs/heads/dev", "refs/heads/main")
+    relevant = [uid for uid, unit in by_id.items() if "stages" not in unit or stage in unit["stages"]]
+    if legacy:
+        relevant = ["gpu-windows"]
+
+    keys = {}
+    gpu_runners = {"gpu-linux": env.get("PROBE_GPU_LINUX"), "gpu-windows": env.get("PROBE_GPU_WINDOWS")}
+
+    def key(uid):
+        if uid not in keys:
+            unit = by_id[uid]
+            scope = obj(unit["source"]) if "source" in unit else source
+            assert scope, f"{uid}: source {unit.get('source')} does not exist"
+            inputs = {"v": 1, "source": scope, "definition": definitions(unit["job"]),
+                      "matrix": unit.get("matrix"), "paths": {p: obj(p) for p in unit.get("paths", [])},
+                      "upstream": {dep: key(dep) for dep in unit.get("upstream", [])}}
+            if probe:
+                inputs["probe"] = {"commit": probe["commit"], "type": probe["run_type"], "stage": stage,
+                                   "version": env["PROBE_VERSION"], "unit": uid, "scope": unit["scope"]}
+                if unit["kind"] == "build":
+                    inputs["probe"]["public_signing_key"] = sha(env.get("PROBE_PUBLIC_KEY", ""))
+                if unit["job"] in gpu_runners:
+                    inputs["probe"]["runner"] = gpu_runners[unit["job"]]
+            keys[uid] = sha(inputs)
+        return keys[uid]
+
+    if not legacy:
+        for uid in by_id:
+            key(uid)
+    lookup = Lookup(env["WORKFLOW"], os.path.join(env["RUNNER_TEMP"], "ci-proof-plan"))
+    hits, notes = {}, {}
     for uid in relevant:
-        hit = hits.get(uid)
-        proof = f"[run {hit['run_id']}](https://github.com/{lookup.repo}/actions/runs/{hit['run_id']})" if hit else notes.get(uid, "")
-        mode = ("signs (tests proven)" if hit else "runs") if uid in scheduled else "skips (proven)"
-        f.write(f"| {uid} | `{keys[uid][:12]}` | {proof} | {mode} |\n")
-print(json.dumps(out, indent=1))
+        unit = by_id[uid]
+        if legacy or (probe and unit["execution"] == "fresh"):
+            notes[uid] = "legacy fixture dispatch" if legacy else "fresh execution requested"
+            continue
+        lookup.job_env = lambda unit=unit: definitions.env(unit["job"])
+        options = {"probe_commit": probe["commit"], "required_artifacts": unit["artifacts"]} if probe else {}
+        hit, notes[uid] = lookup.find(uid, keys[uid], **options)
+        if hit:
+            hits[uid] = {k: v for k, v in hit.items() if k != "dir"}
+
+    scheduled = {uid for uid in relevant if uid not in hits or (push and by_id[uid].get("signs"))}
+    for uid in sorted(scheduled):
+        scheduled.update(by_id[uid].get("forces", []))
+
+    restore = []
+    for uid, hit in hits.items():
+        if probe:
+            # Retain evidence as well as any artifact another job consumes.
+            restore.extend({"name": name, "run_id": hit["run_id"]} for name in by_id[uid]["artifacts"])
+        elif uid not in scheduled or by_id[uid].get("signs"):
+            for artifact in by_id[uid].get("artifacts", []):
+                target = artifact["for"]
+                if (target == "release" and releasing) or target in scheduled:
+                    restore.append({"name": artifact["name"], "run_id": hit["run_id"]})
+
+    matrices, jobs_run = {}, []
+    for uid, unit in by_id.items():
+        job = unit["job"]
+        if "matrix" in unit:
+            legs = matrices.setdefault(job, [])
+            if uid in scheduled and unit["matrix"] not in legs:
+                legs.append(unit["matrix"])
+        if uid in scheduled and job not in jobs_run:
+            jobs_run.append(job)
+
+    unit_results = {uid: {"job": by_id[uid]["job"], "gate": bool(by_id[uid].get("gate")),
+                          "scheduled": uid in scheduled, "hit": hits.get(uid)} for uid in relevant}
+    tasks, test_inputs = {}, {"support": test_support,
+                             "definitions": {by_id[uid]["job"]: definitions(by_id[uid]["job"]) for uid in relevant}}
+    if probe:
+        test_inputs["probe"] = {"commit": probe["commit"], "scopes": {}}
+        for uid, unit in by_id.items():
+            kind = unit["kind"]
+            task = {"unit": uid, "run": uid in scheduled, "scope": unit["scope"], "artifacts": unit["artifacts"]}
+            if kind == "diagnostics":
+                task["timeout"] = 20 + 4 * len(unit["scope"]["scripts"])
+                task["script_paths"] = "\n".join(sorted(unit["scope"]["scripts"]))
+            tasks.setdefault(unit["ci_unit"], {})[kind] = task
+            unit_results[uid].update(task, execution=unit["execution"], selection=unit["selection"],
+                                     lookup=notes[uid], key=keys[uid])
+            if kind in {"tests", "target-tests"}:
+                test_inputs["probe"]["scopes"][unit["ci_unit"]] = {
+                    "execution": unit["execution"], "key": keys[uid],
+                }
+
+    out = {
+        "stage": stage, "run": jobs_run, "matrices": matrices,
+        "mac_matrix": [u["matrix"] for u in units if u["job"] == "macos"] if not probe else [],
+        "proven": sorted(hits), "restore": restore, "units": unit_results, "keys": keys,
+        "test_inputs": test_inputs, "tasks": tasks,
+        "need_version": str(not legacy and any(by_id[uid].get("version") for uid in scheduled)).lower(),
+        "mode": "probe" if probe else "legacy" if legacy else "normal",
+        "gpu_proof_save": probe["gpu_proof_save"] if probe else "",
+
+    }
+    outputs(out)
+    if probe:
+        directory = Path(env["RUNNER_TEMP"], "ci-probe")
+        (directory / "plan.json").write_text(json.dumps({
+            "source_sha": probe["commit"], "workflow_sha": env["GITHUB_WORKFLOW_SHA"], "version": env["PROBE_VERSION"],
+            "mode": probe["run_type"], "systems": probe["systems"], "omitted": probe["omitted"],
+            "units": unit_results, "restore": restore,
+        }, indent=2) + "\n", encoding="utf-8")
+    with open(env["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as f:
+        if probe:
+            f.write(f"### Probe source and workflow\n\n`{probe['commit']}` · {probe['run_type']} · {env['PROBE_VERSION']}\n\n")
+            f.write("Systems: " + ", ".join(probe["systems"]) + "\n\n")
+        f.write(f"### Run plan ({stage} stage, source {source[:12]})\n\n| unit | key | proof | this run |\n|---|---|---|---|\n")
+        for uid in relevant:
+            hit = hits.get(uid)
+            proof = f"[run {hit['run_id']}](https://github.com/{lookup.repo}/actions/runs/{hit['run_id']})" if hit else notes[uid]
+            mode = ("signs (tests proven)" if hit else "runs") if uid in scheduled else "skips (proven)"
+            f.write(f"| {uid} | `{keys.get(uid, '')[:12]}` | {proof} | {mode} |\n")
+        if probe:
+            for unit, reason in probe["omitted"].items():
+                f.write(f"\n- `{unit}`: {reason}\n")
+    print(json.dumps(out, indent=1))
+
+
+if __name__ == "__main__":
+    folder = Path(env["RUNNER_TEMP"], "ci-probe")
+    try:
+        if sys.argv[1:] == ["--prepare-request"]:
+            prepare_request(folder)
+        else:
+            probe = json.loads((folder / "resolved-plan.json").read_text()) if env.get("PROBE_REQUEST") else None
+            run_plan(probe)
+    except (RequestError, subprocess.CalledProcessError) as error:
+        sys.exit(f"::error::{error}")

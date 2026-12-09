@@ -13,6 +13,8 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="Denice.Tests" />
+    <!-- Denice.Runtime's Registration.Register calls this assembly's Registration.Register, as it calls Denice.Engine's. -->
+    <InternalsVisibleTo Include="Denice.Runtime" />
   </ItemGroup>
 
   <ItemGroup>

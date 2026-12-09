@@ -23,8 +23,6 @@ internal sealed class ScriptedRecoveryBrowser : IPlatformBrowser
 
     public SKRect? OrbSlot => null;
 
-    public bool? ReducedMotion => null;
-
     /// <summary>Creates the browser.</summary>
     /// <param name="script">The script its load results come from.</param>
     /// <returns>The browser.</returns>
@@ -37,7 +35,7 @@ internal sealed class ScriptedRecoveryBrowser : IPlatformBrowser
         script.LoadError = null;
     }
 
-    public void Start(Uri url, int width, int height, string cachePath, int debugPort) => throw new NotSupportedException();
+    public void Start(Uri url, int width, int height, string cachePath, int debugPort, bool gpuOwnProcess) => throw new NotSupportedException();
 
     public void Pump()
     {

@@ -144,7 +144,7 @@ internal sealed class Program
         int result = 1;
         try
         {
-            result = ServiceLookup.Get<IPlatformDesktop>().Run(application, startup, recordingPath, seconds, ServiceLookup.Get<IRunControl>(), ServiceLookup.Get<TimeProvider>(), settings.ReadBrowserCachePath(), settings.ReadBrowserDebugPort(), settings.ReadBrowserGpuCopyTimeout(), settings.ReadRecordingSize());
+            result = ServiceLookup.Get<IPlatformDesktop>().Run(application, startup, recordingPath, seconds, ServiceLookup.Get<IRunControl>(), ServiceLookup.Get<TimeProvider>(), settings.ReadBrowserCachePath(), settings.ReadBrowserDebugPort(), settings.ReadBrowserGpuCopyTimeout(), settings.ReadWebEngineGpuOwnProcess(), settings.ReadRecordingSize());
         }
         finally
         {

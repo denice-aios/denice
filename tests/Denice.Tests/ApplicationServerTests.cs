@@ -63,7 +63,7 @@ public sealed class ApplicationServerTests
             .And.Contain(ScreenAssets.Text(ScreenAssets.LayoutJs))
             .And.Contain(ScreenAssets.Text(ScreenAssets.HostJs))
             .And.Contain("DeniceHost.orb(DeniceLayout.compute('none', innerWidth, innerHeight, { speech: false }).orb)")
-            .And.Contain("DeniceHost.motion()");
+            .And.NotContain("DeniceHost.motion", "the host reads the OS's Reduce Motion setting itself");
         html.IndexOf("window.DeniceLayoutData =", StringComparison.Ordinal).Should().BeLessThan(html.IndexOf("window.DeniceLayout =", StringComparison.Ordinal), "the layout numbers are set before layout.js runs");
         html.Should().NotContain("<script src", "the startup page loads without the server");
     }
@@ -127,12 +127,13 @@ public sealed class ApplicationServerTests
             .And.Contain("onDiagnostics: (open) => shell.set({ mode: open ? opensIn : 'none' })")
             .And.Contain("shell.warmDisplay(opensIn)")
             .And.Contain("onRect: window.DeniceHost.orb")
-            .And.Contain("window.DeniceHost.motion()");
+            .And.NotContain("DeniceHost.motion", "the host reads the OS's Reduce Motion setting itself");
         screen.Should().Contain("window.DeniceChannel.connect({ endpoint: 'screen'")
             .And.Contain("channel.handle('diagnostics.open'")
             .And.Contain("channel.handle('diagnostics.show'")
+            .And.Contain("channel.handle('diagnostics.drawn'")
             .And.Contain("shell.el.append(credits.el)");
-        ScreenAssets.Text(ScreenAssets.HostJs).Should().Contain("'denice:motion '").And.Contain("prefers-reduced-motion: reduce");
+        ScreenAssets.Text(ScreenAssets.HostJs).Should().Contain("'denice:orb '").And.NotContain("denice:motion", "the host reads the OS's Reduce Motion setting itself");
         ScreenAssets.Text(ScreenAssets.LayoutDataJs).Should().StartWith("window.DeniceLayoutData = {").And.Contain("\"orbHeight\": 0.36");
         ScreenAssets.TryFind("missing.js", out string text, out string type).Should().BeFalse();
         text.Should().BeEmpty();

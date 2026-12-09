@@ -1,6 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System.Globalization;
+using Denice.Abstractions.Contracts;
 using Denice.Composition;
 using Denice.Desktop.Audio;
 using Denice.Desktop.Browser;
@@ -10,7 +11,8 @@ using SkiaSharp;
 namespace Denice.Desktop.Frames;
 
 /// <summary>
-/// One run's frames on every OS: the orb on the window's GPU, from the first frame, playing the boot show
+/// One run's frames on every OS: the orb on the window's GPU, from the first frame, Degraded while any part reported to
+/// the status door is Down (read each frame), playing the boot show
 /// (<see cref="BootShow"/>) in the slot the screen reported, or before any report in the None layout's slot from the
 /// layout numbers, where the startup page will report it; the browser page and popup the window imported and where they
 /// are shown; at most one rendered frame per 60 Hz slot of the run's <see cref="FrameClock"/>, each submitted to the shared
@@ -53,6 +55,7 @@ internal sealed class DesktopFrames
     private bool _presented;
     private bool _drawing;
     private long _lastSignaled = -1;
+    private bool _degraded;
 
     private DesktopFrames(IDesktopWindow window, RecordingPipeline recording, FrameStatistics statistics, BootShow show, LayoutNumbers layout, SKSizeI? composition, TimeSpan pictureTimeout)
     {
@@ -279,13 +282,16 @@ internal sealed class DesktopFrames
         ServiceLookup.Get<MixerCore>().PlaySound(sound, frames.HostNanoseconds(soundAt));
     }
 
-    /// <summary>Follows the page's motion preference in the boot show; with no report yet, full motion.</summary>
-    /// <param name="reduced">Whether the page's reader prefers reduced motion, or <see langword="null"/> before its first report.</param>
-    internal void FollowMotion(bool? reduced)
+    /// <summary>
+    /// Follows the OS Reduce Motion setting (<see cref="MotionPreference"/>) in the orb: off plays the faster mode; on, the
+    /// base design, which keeps every motion to 3 a second.
+    /// </summary>
+    /// <param name="reduced">Whether Reduce Motion is on.</param>
+    internal void FollowMotion(bool reduced)
     {
         lock (_state)
         {
-            _show.FollowMotion(reduced ?? false);
+            _show.FollowMotion(reduced);
         }
     }
 
@@ -539,6 +545,8 @@ internal sealed class DesktopFrames
 
         // The scene covers the whole composition, which the window shows fitted into its drawable.
         SKSizeI size = _points;
+        OrbPose pose = _show.Advance(seconds, ServiceLookup.Get<IStatus>().AnyDown);
+        NoteOrbChange();
         return new SceneLayout(
             scene,
             size,
@@ -548,6 +556,21 @@ internal sealed class DesktopFrames
             _page.OnScreen,
             _popupShown ? _popup.OnScreen : null,
             _popupDestination,
-            _show.Advance(seconds));
+            pose);
+    }
+
+    /// <summary>
+    /// Writes one run-output line, with its time on the run's clock, each time the orb goes Degraded and each time it has
+    /// come back: <c>orb state=degraded ms=...</c> and <c>orb state=normal ms=...</c>.
+    /// </summary>
+    private void NoteOrbChange()
+    {
+        if (_show.Degraded == _degraded)
+        {
+            return;
+        }
+
+        _degraded = _show.Degraded;
+        ServiceLookup.Get<IConsole>().WriteLine(string.Create(CultureInfo.InvariantCulture, $"orb state={(_degraded ? "degraded" : "normal")} ms={ServiceLookup.Get<IRunClock>().Milliseconds}"));
     }
 }

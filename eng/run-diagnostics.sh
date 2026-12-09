@@ -4,7 +4,7 @@
 # build and output the result"): launches Denice through its REAL loader from an install layout, recording, with this
 # build's diagnostics script, and checks the run.
 #
-# Usage: eng/run-diagnostics.sh <install-layout> <rid> <out-dir>
+# Usage: eng/run-diagnostics.sh <install-layout> <rid> <out-dir> [repository-script]
 #   <install-layout>  a layout built by eng/build-install-layout.sh (the loader, versions/<version>/...)
 #   <rid>             osx-arm64 | osx-x64 | win-x64 | win-arm64 | linux-x64 | linux-arm64
 #   <out-dir>         receives diagnostics-<os>.mp4, diagnostics-<os>.txt (the run's result) and diagnostics-<os>.log
@@ -13,7 +13,9 @@
 # that's what we are "proving" for that build. BUT it would be the same "test" or action in teh build to run it it just
 # get's a different istruciton."). Run as `denice gui --record <mp4> --diagnostics-script <script>`, so the script's end
 # stops the recording and closes Denice. Passes when Denice exits 0, the MP4 is over 1 KB, the start's timeline has
-# first-frame, ready and show-finished, the run Passed, every step Passed, and the video was recorded at RECORDING_SIZE.
+# first-frame, ready and show-finished, the run Passed, the log meets eng/check-diagnostics-log.sh's rules (every step
+# Passed; for diagnostics/graphics-crash.yaml also one forced crash of webengine.graphics, its one down and then up, and
+# the orb degraded between them and normal again before the end, and the CPU card shown after the up), and the video was recorded at RECORDING_SIZE.
 # The .txt is written whether it passes or not.
 # Every OS records at one size (Tim, #149: "Once they are the same size (and from now on they should stay so) we can then
 # merge the together and make a composit showing denice on every OS."): before the run, the throwaway user's Setting
@@ -42,7 +44,7 @@
 # and the step fails when it cannot).
 set -euo pipefail
 
-[ $# -eq 3 ] || { echo "usage: $0 <install-layout> <rid> <out-dir>" >&2; exit 2; }
+[ $# -eq 3 ] || [ $# -eq 4 ] || { echo "usage: $0 <install-layout> <rid> <out-dir> [repository-script]" >&2; exit 2; }
 LAYOUT="$(cd "$1" && pwd)"
 RID="$2"
 mkdir -p "$3"
@@ -63,9 +65,25 @@ case "$RID" in
 esac
 [ -x "$LOADER" ] || { echo "run-diagnostics: no loader at $LOADER" >&2; exit 2; }
 
-NAME="$(tr -d '[:space:]' < "$REPO_ROOT/diagnostics/this-build")"
-SCRIPT="$REPO_ROOT/diagnostics/$NAME"
-[ -n "$NAME" ] && [ -f "$SCRIPT" ] || { echo "run-diagnostics: diagnostics/this-build names no script in diagnostics/ ('$NAME')" >&2; exit 2; }
+if [ $# -eq 3 ] && [ -n "${DIAGNOSTICS_SCRIPTS:-}" ]; then
+  # The plan supplies sorted repository paths, one per line.
+  status=0
+  index=0
+  while IFS= read -r path; do
+    index=$((index + 1))
+    directory="$(printf '%03d' "$index")"
+    printf 'Recording %s into %s/%s\n' "$path" "$OUT" "$directory"
+    if ! bash "$REPO_ROOT/eng/run-diagnostics.sh" "$LAYOUT" "$RID" "$OUT/$directory" "$path"; then
+      status=1
+    fi
+  done <<< "$DIAGNOSTICS_SCRIPTS"
+  printf '%s\n' "$DIAGNOSTICS_SCRIPTS" > "$OUT/scripts.txt"
+  exit "$status"
+fi
+NAME="${4:-diagnostics/$(tr -d '[:space:]' < "$REPO_ROOT/diagnostics/this-build")}"
+case "$NAME" in /*|../*|*/../*|*/..) echo "run-diagnostics: invalid repository script path '$NAME'" >&2; exit 2;; esac
+SCRIPT="$REPO_ROOT/$NAME"
+[ -f "$SCRIPT" ] || { echo "run-diagnostics: no repository script at '$NAME'" >&2; exit 2; }
 RECORDING_SIZE=1920x1080
 VIDEO="$OUT/diagnostics-$OS.mp4"
 RESULT="$OUT/diagnostics-$OS.txt"
@@ -83,6 +101,11 @@ trap 'rm -rf "$HOME_DIR" "$START_MARK"' EXIT
 if [ "$OS" = macos ]; then
   mkdir -p "$HOME_DIR/Library/Application Support/Denice/versions"
   cp -R "$LAYOUT/versions/." "$HOME_DIR/Library/Application Support/Denice/versions/"
+elif [ $# -eq 4 ]; then
+  # The loader writes beside the non-Mac layout. Each script starts from the same clean build.
+  mkdir -p "$HOME_DIR/layout"
+  cp -R "$LAYOUT/." "$HOME_DIR/layout/"
+  LOADER="$HOME_DIR/layout/${LOADER##*/}"
 fi
 
 # Git Bash on Windows: the loader takes Windows paths.
@@ -163,6 +186,13 @@ HOME="$HOME_DIR" LOCALAPPDATA="$(native "$HOME_DIR")" \
   "$LOADER" settings set recording.size "$RECORDING_SIZE" < /dev/null > "$LOG" 2>&1 \
   || { cat "$LOG" >&2; echo "run-diagnostics: could not set recording.size $RECORDING_SIZE" >&2; exit 1; }
 
+# This build's script forces a crash of the web engine's graphics, which needs those graphics in their own process: the
+# Setting webengine.gpuProcess is own-process for this run, set through the loader like recording.size. It goes with
+# diagnostics/this-build: when this build's script changes, this line changes with it.
+HOME="$HOME_DIR" LOCALAPPDATA="$(native "$HOME_DIR")" \
+  "$LOADER" settings set webengine.gpuProcess own-process < /dev/null >> "$LOG" 2>&1 \
+  || { cat "$LOG" >&2; echo "run-diagnostics: could not set webengine.gpuProcess own-process" >&2; exit 1; }
+
 # Job control: the background job below is its own process group, whose id is the loader's pid.
 set -m
 started="$(date +%s)"
@@ -194,10 +224,16 @@ for event in first-frame ready show-finished; do
   grep -q "^startup event=$event ms=" "$LOG" || problems+=("the start has no $event")
 done
 grep -q '^diagnostics run state=Passed ' "$LOG" || problems+=("the run did not pass")
-steps="$(awk '/^diagnostics step / { n++ } END { print n + 0 }' "$LOG")"
-[ "$steps" -gt 0 ] || problems+=("the run lists no steps")
-failed_steps="$(awk '/^diagnostics step / && !/ state=Passed / { n++ } END { print n + 0 }' "$LOG")"
-[ "$failed_steps" -eq 0 ] || problems+=("$failed_steps step(s) did not pass")
+# The log's own rules (eng/check-diagnostics-log.sh): every run lists its steps and every step passed; a script that
+# forces a crash of a part also has the part's crash, its down and up, and the orb's degraded and normal checked.
+log_check=()
+case "$NAME" in
+  diagnostics/graphics-crash.yaml) log_check=(--part-crash webengine.graphics --after-up "diagnostics.show card: cpu") ;;
+esac
+if ! log_problems="$(bash "$REPO_ROOT/eng/check-diagnostics-log.sh" "$LOG" ${log_check[@]+"${log_check[@]}"})"; then
+  [ -n "$log_problems" ] || log_problems="eng/check-diagnostics-log.sh could not check the log"
+  while IFS= read -r problem; do problems+=("$problem"); done <<< "$log_problems"
+fi
 grep -q " captured frames into the video at $RECORDING_SIZE;" "$LOG" || problems+=("the recording is not $RECORDING_SIZE")
 
 # What Denice and Chromium wrote in the throwaway home during a failed run, copied beside the result.
@@ -234,7 +270,7 @@ fi
 
 {
   echo "Denice diagnostics on $OS ($RID)"
-  echo "script: diagnostics/$NAME"
+  echo "script: $NAME"
   echo "commit: $COMMIT"
   echo "exit: $exit_code"
   [ -z "$killed" ] || echo "killed: $killed"

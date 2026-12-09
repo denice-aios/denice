@@ -6,7 +6,8 @@ namespace Denice.CrossPlatform.MacOS.Native;
 
 /// <summary>
 /// Registers the macOS native owners this assembly holds: the Objective-C runtime, Core Foundation, Core Media, native
-/// memory copies, AudioToolbox, the loaded-image patcher, the AVSpeechSynthesizer hook and the Cocoa application. The
+/// memory copies, AudioToolbox, the loaded-image patcher, the AVSpeechSynthesizer hook, the Cocoa application and the
+/// workspace's accessibility display options. The
 /// macOS <c>PlatformServices.Register</c> calls it; code gets each owner with <c>ServiceLookup.Get</c> where it uses it.
 /// </summary>
 internal static class Registration
@@ -24,5 +25,6 @@ internal static class Registration
         r.Shared<IImagePatcher>(_ => new MacImagePatcher());
         r.Shared<ISpeechSynthesizerHook>(_ => new SpeechSynthesizerHook());
         r.Shared<IAppKitApplication>(_ => new AppKitApplication());
+        r.Shared<IAccessibilityDisplay>(_ => new AccessibilityDisplay());
     }
 }

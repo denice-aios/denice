@@ -8,7 +8,9 @@ param(
     [Parameter(Mandatory = $true)][string]$OutputDirectory,
     [ValidateRange(1, 10)][double]$DurationSeconds = 2.5,
     [ValidateRange(10, 600)][int]$TimeoutSeconds = 120,
-    [switch]$HardwareFixtures
+    [switch]$HardwareFixtures,
+    [string]$HardwareFilter = 'Category=GpuHardware',
+    [switch]$FilteredHardwareFixtures
 )
 $ErrorActionPreference = 'Stop'
 # Windows PowerShell 5.1 loses ExitCode for a redirected Start-Process unless the handle is opened while it runs (run 45906718383).
@@ -26,8 +28,10 @@ if ($HardwareFixtures) {
     }
     if (Test-Path (Join-Path $output 'hardware.trx')) { throw 'Hardware fixture results already exist.' }
     Copy-Item -LiteralPath (Join-Path $payload 'fixture-source.txt'), (Join-Path $payload 'payload-sha256.json') -Destination $output
+    # Start-Process joins ArgumentList on Windows PowerShell 5.1. Preserve one exact filter argument.
+    $filterArgument = $HardwareFilter -replace '(\\*)"', '$1$1\"' -replace '(\\+)$', '$1$1'
     $process = Start-Process -FilePath $dotnet -WorkingDirectory $tests -ArgumentList @(
-        'vstest', ('"' + $assembly + '"'), '--TestCaseFilter:Category=GpuHardware',
+        'vstest', ('"' + $assembly + '"'), ('--TestCaseFilter:"' + $filterArgument + '"'),
         ('--TestAdapterPath:"' + $tests + '"'), ('--Settings:"' + (Join-Path $tests 'coverage.runsettings') + '"'),
         ('--ResultsDirectory:"' + $output + '"'),
         '--Logger:"trx;LogFileName=hardware.trx"'
@@ -45,12 +49,22 @@ if ($HardwareFixtures) {
             Copy-Item -LiteralPath $media -Destination (Join-Path $output 'hardware-fixtures') -Recurse
         }
     }
+    if ($FilteredHardwareFixtures -and (Test-DeniceEmptyHardwareSelection -OutputDirectory $output)) {
+        $message = "The requested test filters select no GpuHardware test on win-x64 ($HardwareFilter)."
+        Set-Content -LiteralPath (Join-Path $output 'hardware-selection-empty.txt') -Value $message -Encoding UTF8
+        Write-Host $message
+        return
+    }
     # Coverage with the same .runsettings as every ordinary run; the TRX attachment copy under In\ is the same report.
     $reports = @(Get-ChildItem -LiteralPath $output -Recurse -File -Filter coverage.cobertura.xml | Where-Object { $_.FullName -notmatch '[\\/]In[\\/]' })
-    if ($reports.Count -ne 1) { throw "Expected exactly one hardware coverage report, found $($reports.Count)." }
+    if ($reports.Count -ne 1) { throw "win-x64 filter '$HardwareFilter' expected one hardware coverage report, found $($reports.Count)." }
     $coverage = New-Item -ItemType Directory -Force -Path (Join-Path $output 'hardware-coverage')
     Move-Item -LiteralPath $reports[0].FullName -Destination (Join-Path $coverage.FullName 'coverage.cobertura.xml')
-    Read-DeniceHardwareFixtureResult -OutputDirectory $output | Out-Null
+    Read-DeniceHardwareFixtureResult -OutputDirectory $output -Filtered:$FilteredHardwareFixtures | Out-Null
+    if ($FilteredHardwareFixtures) {
+        Write-Host "Selected Windows hardware fixtures passed ($HardwareFilter)."
+        return
+    }
     Write-Host 'Isolated win-x64 graphics and hardware-encoder fixtures passed, including decoded video checks. CEF callback safety, product audio, and ARM64 execution remain untested.'
     return
 }

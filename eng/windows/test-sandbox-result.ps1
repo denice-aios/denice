@@ -78,6 +78,28 @@ try {
     $hardwareResult = & $readHardware
     if ($hardwareResult.checkKind -ne 'hardware-fixtures') { throw 'Hardware result was not accepted.' }
     $passed++
+    if (Test-DeniceEmptyHardwareSelection -OutputDirectory $directory) { throw 'A run with passing fixtures was read as an empty selection.' }
+    $passed++
+    # VSTest's report when a probe's filter matches no GpuHardware test on this machine (run 48199233412).
+    $emptyTrx = @'
+<TestRun xmlns="http://microsoft.com/schemas/VisualStudio/TeamTest/2010">
+<ResultSummary outcome="Completed">
+<Counters total="0" executed="0" passed="0" failed="0" />
+<RunInfos><RunInfo outcome="Warning"><Text>No test matches the given testcase filter `(Category=GpuHardware)&amp;(FullyQualifiedName~Elsewhere)` in Denice.CrossPlatform.Tests.dll</Text></RunInfo></RunInfos>
+</ResultSummary>
+</TestRun>
+'@
+    $emptyTrx | Set-Content $trxPath
+    if (-not (Test-DeniceEmptyHardwareSelection -OutputDirectory $directory)) { throw 'An empty filtered selection was not recognised.' }
+    $passed++
+    Assert-Rejected 'empty selection read as passing fixtures' { Read-DeniceHardwareFixtureResult -OutputDirectory $directory -Filtered }
+    $emptyTrx.Replace('No test matches', 'Test Run Aborted:') | Set-Content $trxPath
+    if (Test-DeniceEmptyHardwareSelection -OutputDirectory $directory) { throw 'An aborted run with no results was read as an empty selection.' }
+    $passed++
+    $emptyTrx.Replace('outcome="Completed"', 'outcome="Failed"') | Set-Content $trxPath
+    if (Test-DeniceEmptyHardwareSelection -OutputDirectory $directory) { throw 'A failed run was read as an empty selection.' }
+    $passed++
+    $trx | Set-Content $trxPath
     [xml]$validTrx = $trx
     $discoveryPath = Join-Path $directory 'discovery.txt'
     $discovery = @($validTrx.TestRun.Results.UnitTestResult | ForEach-Object { '    Denice.CrossPlatform.Tests.DesktopGpuTests.' + $_.testName })

@@ -50,17 +50,17 @@ public sealed class ScriptRunnerTests
     public static TheoryData<string, string> FailingTests() => new()
     {
         { "{ fact: missing }", $"The fact missing is Unknown: {TestScriptFacts.MissingReason}" },
-        { "{ fact: os.type }", "test must be true or false, not “macos”." },
-        { "{ less: [ { fact: os.type }, 4 ] }", "less compares two numbers or two texts, not “macos” and 4." },
+        { "{ fact: os.type }", "test must be true or false, not macos." },
+        { "{ less: [ { fact: os.type }, 4 ] }", "less compares two numbers or two texts, not macos and 4." },
         { "{ greater: [ { fact: gpus }, 4 ] }", "greater compares two numbers or two texts, not a list and 4." },
         { "{ not: { fact: cores } }", "not must be true or false, not 8." },
     };
 
     public static TheoryData<string, string, string> FailingItems() => new()
     {
-        { "{ fact: os.type }", "{ var: gpu }", "in needs a list, not “macos”." },
+        { "{ fact: os.type }", "{ var: gpu }", "in needs a list, not macos." },
         { "{ fact: gpus }", "{ var: gpu.speed }", "gpu has no speed." },
-        { "{ fact: gpus }", "{ var: gpu.name.first }", "gpu.name is “Apple M2”, which has no first." },
+        { "{ fact: gpus }", "{ var: gpu.name.first }", "gpu.name is Apple M2, which has no first." },
         { "{ fact: gpus }", "{ var: gpu }", "test must be true or false, not a record." },
     };
 
@@ -87,6 +87,26 @@ public sealed class ScriptRunnerTests
     }
 
     [Fact]
+    public void EachStep_KeepsWhenItStartedAndEnded_OnTheClock_AndAStepNeverReachedKeepsNeither()
+    {
+        long zero = _time.GetTimestamp();
+        IDiagnosticsDisplay display = TestDiagnosticsDisplay.Create(_log, (card, _) =>
+        {
+            _time.Advance(TimeSpan.FromMilliseconds(card == DiagnosticsCard.Os ? 300 : 500));
+            return card == DiagnosticsCard.Cpu ? throw new InvalidOperationException("The screen is gone.") : Task.CompletedTask;
+        });
+
+        RunSnapshot end = Run(TestScripts.YourScript, display);
+
+        Milliseconds(zero, end.Steps[0].Started).Should().Be(0);
+        Milliseconds(zero, end.Steps[0].Ended).Should().Be(300, "showing the OS took 300 ms");
+        Milliseconds(zero, end.Steps[1].Started).Should().Be(300);
+        Milliseconds(zero, end.Steps[1].Ended).Should().Be(800, "a step that fails ends too");
+        end.Steps[2].Started.Should().BeNull("the end step was skipped");
+        end.Steps[2].Ended.Should().BeNull();
+    }
+
+    [Fact]
     public void YourScript_StartsWithEveryStepWaiting_AndIsStoppingTheRecordingWhenTheRecordingIsToldToStop()
     {
         Run(TestScripts.YourScript);
@@ -98,6 +118,38 @@ public sealed class ScriptRunnerTests
         _log.AtStop!.State.Should().Be(StepState.Running);
         _log.AtStop.Stage.Should().Be("Stopping the recording");
         _log.AtStop.Steps[2].State.Should().Be(StepState.Running);
+    }
+
+    [Fact]
+    public void EveryStep_IsDrawnRunningOnTheScreen_BeforeItRuns()
+    {
+        List<int> drawnWhenShown = [];
+        IDiagnosticsDisplay display = TestDiagnosticsDisplay.Create(_log, (_, _) =>
+        {
+            drawnWhenShown.Add(_log.Drawn.Count);
+            return Task.CompletedTask;
+        });
+
+        Run(TestScripts.YourScript, display);
+
+        _log.Drawn.Select((snapshot, step) => (snapshot.State, snapshot.Steps[step].State)).Should().Equal(
+            Enumerable.Repeat((StepState.Running, StepState.Running), 3));
+        _log.Drawn.Select(snapshot => snapshot.Stage).Take(2).Should().Equal("Showing the OS", "Showing the chip");
+        drawnWhenShown.Should().Equal(1, 2);
+    }
+
+    [Fact]
+    public void AScreenThatCannotSayItDrewAStep_FailsThatStepWithTheReason_AndTheStepDoesNotRun()
+    {
+        IDiagnosticsDisplay display = TestDiagnosticsDisplay.Create(_log, (_, _) => Task.CompletedTask, _ => Task.FromException(new InvalidOperationException("The screen is gone.")));
+
+        RunSnapshot end = Run(TestScripts.YourScript, display);
+
+        Listing(end).Should().Equal($"3 {Os} #1 Failed", $"6 {Cpu} #1 Skipped", "9 end #1 Skipped");
+        end.Steps[0].Reason.Should().Be("The screen is gone.");
+        end.State.Should().Be(StepState.Failed);
+        _log.Shown.Should().BeEmpty();
+        _log.Stops.Should().Be(1);
     }
 
     [Fact]
@@ -138,28 +190,39 @@ public sealed class ScriptRunnerTests
         _log.Stops.Should().Be(1);
     }
 
-    [Fact]
-    public void AStopWhileAStepRuns_StopsThatStep_SkipsTheRest_AndStillStopsTheRecording()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AStopWhileAStepRuns_OrWhileTheScreenHasNotDrawnIt_StopsThatStep_SkipsTheRest_AndStillStopsTheRecording(bool beforeDrawn)
     {
         using var stop = new CancellationTokenSource();
         var never = new TaskCompletionSource();
-        IDiagnosticsDisplay display = TestDiagnosticsDisplay.Create(_log, async (card, _) =>
+        async Task StopAndWait(CancellationToken waiting)
         {
-            if (card == DiagnosticsCard.Os)
-            {
-                return;
-            }
-
             await stop.CancelAsync().ConfigureAwait(true);
-            await never.Task.ConfigureAwait(true);
-        });
+            await using (waiting.Register(() => never.TrySetCanceled(waiting)).ConfigureAwait(true))
+            {
+                await never.Task.ConfigureAwait(true);
+            }
+        }
+
+        IDiagnosticsDisplay display = TestDiagnosticsDisplay.Create(
+            _log,
+            (card, waiting) => beforeDrawn || card == DiagnosticsCard.Os ? Task.CompletedTask : StopAndWait(waiting),
+            waiting => beforeDrawn ? StopAndWait(waiting) : Task.CompletedTask);
 
         RunSnapshot end = Run(TestScripts.YourScript, display, stopping: stop.Token);
 
-        Listing(end).Should().Equal($"3 {Os} #1 Passed", $"6 {Cpu} #1 Stopped", "9 end #1 Skipped");
-        end.Steps[1].Reason.Should().Be("The run was stopped.");
+        // Stopped before the screen drew it, the step never ran: its card was never asked for.
+        int stopped = beforeDrawn ? 0 : 1;
+        Listing(end).Should().Equal(
+            $"3 {Os} #1 {(beforeDrawn ? StepState.Stopped : StepState.Passed)}",
+            $"6 {Cpu} #1 {(beforeDrawn ? StepState.Skipped : StepState.Stopped)}",
+            "9 end #1 Skipped");
+        end.Steps[stopped].Reason.Should().Be("The run was stopped.");
         end.State.Should().Be(StepState.Stopped);
         end.Stage.Should().Be("Run stopped; the recording stopped");
+        _log.Shown.Should().HaveCount(stopped * 2);
         _log.Stops.Should().Be(1);
     }
 
@@ -407,6 +470,9 @@ public sealed class ScriptRunnerTests
         using TestLayer t = Layer(display ?? TestDiagnosticsDisplay.Showing(_log), _time, TestRunRecorder.Create(_log, recordingFailure));
         return ScriptEngine.Create().Load(script).Run(_log.Changed, stopping);
     }
+
+    // A step's moment, in whole milliseconds after the zero; null for a moment it never reached.
+    private long? Milliseconds(long zero, long? at) => at is { } moment ? (long)_time.GetElapsedTime(zero, moment).TotalMilliseconds : null;
 
     // The first snapshot in which a step is in a state.
     private int FirstWith(int step, StepState state) => _log.Snapshots.FindIndex(snapshot => snapshot.Steps[step].State == state);

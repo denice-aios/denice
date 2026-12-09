@@ -11,7 +11,7 @@ namespace Denice.Scripting.Script;
 /// <summary>
 /// Gate 3 (Meaning): every action is on the closed action list and its arguments are ones it accepts, every fact is
 /// one the facts know, every variable is made by a for-each around it, and every literal is the kind its place needs
-/// (true or false for a test; a number or text to order). <c>Line 5: card is os or cpu, not gpu.</c>.
+/// (true or false for a test; a number or text to order). <c>Line 5: parameter card: is os, cpu or message, not gpu.</c>.
 /// </summary>
 internal sealed class ScriptMeaning
 {

@@ -27,6 +27,11 @@ pub fn failure(step: Step, message: &str) -> i32 {
     code
 }
 
+/// Reports `message` on standard error for a step that does not stop the helper.
+pub fn note(message: &str) {
+    eprintln!("denice-browser-helper: {message}");
+}
+
 #[cfg(test)]
 #[path = "report_tests.rs"]
 mod tests;

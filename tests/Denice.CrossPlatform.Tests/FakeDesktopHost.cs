@@ -16,10 +16,10 @@ namespace Denice.CrossPlatform.Tests;
 
 /// <summary>
 /// An OS with no OS for the one desktop run: a test layer, begun by the test that makes it, holding a scripted browser, a
-/// fake window, a fake encoder, an inline frame runner, a logged mixer output and page speech, its own mixer, a run control and a
-/// fresh desktop run, so the run under test gets every OS part from the lookup as it does in production. Every call the run makes
-/// on them is written to one ordered event log, so the run's start and stop order is asserted on every OS. Any other
-/// service the run asks for fails by name. Disposing it ends the layer.
+/// fake window, a fake encoder, an inline frame runner, a logged mixer output and page speech, the OS's Reduce Motion
+/// setting, its own mixer, a run control and a fresh desktop run, so the run under test gets every OS part from the lookup
+/// as it does in production. Every call the run makes on them is written to one ordered event log, so the run's start and
+/// stop order is asserted on every OS. Any other service the run asks for fails by name. Disposing it ends the layer.
 /// </summary>
 internal sealed class FakeDesktopHost : IDisposable
 {
@@ -48,12 +48,17 @@ internal sealed class FakeDesktopHost : IDisposable
         _layer = TestLookup.Begin(Unfaked.Fail)
             .RecordsCallbackFailures()
             .Use(clock)
+            .Use(RecordingStatus.Create(Status))
+            .Use(Console.Console)
+            .Use(TestRunClock.Create(clock))
             .Use<IDesktopWindow>(Window)
             .Use<IVideoEncoder>(Encoder)
             .Use<IFrameRunner>(_frames)
             .Use(Script.Browser())
             .Use<IPageSpeech>(new LoggedSpeech(Events))
             .Use<IMixerOutput>(_output)
+            .Use<IReduceMotionSetting>(Motion)
+            .Shared(_ => new MotionPreference())
             .Shared(_ => new MixerCore())
             .Shared(_ => new BrowserMixer())
             .Shared<IRunControl>(_ => new RunControl())
@@ -64,6 +69,9 @@ internal sealed class FakeDesktopHost : IDisposable
 
     /// <summary>Gets how long an import waits for a free picture in frames the tests make: long, so only a stuck GPU reaches it.</summary>
     internal static TimeSpan PictureTimeout { get; } = TimeSpan.FromSeconds(5);
+
+    /// <summary>Gets the run output the desktop writes, such as the orb's Degraded lines.</summary>
+    internal RecordingConsole Console { get; } = new();
 
     /// <summary>Gets the desktop run under test, fresh for this test.</summary>
     internal IPlatformDesktop Desktop { get; }
@@ -76,7 +84,13 @@ internal sealed class FakeDesktopHost : IDisposable
 
     internal List<string> Events { get; } = [];
 
+    /// <summary>Gets the reports the status door took: no part is Down unless a test reports one.</summary>
+    internal StatusLog Status { get; } = new();
+
     internal DesktopBrowserScript Script { get; } = new();
+
+    /// <summary>Gets the OS's Reduce Motion setting the run reads: off unless a test turns it on.</summary>
+    internal FakeReduceMotionSetting Motion { get; } = new();
 
     internal FakeDesktopWindow Window { get; }
 
@@ -156,7 +170,7 @@ internal sealed class FakeDesktopHost : IDisposable
     /// </summary>
     private void Drain(MixerCore mixer)
     {
-        HostSound[] known = [HostSound.Inviting, HostSound.InvitingReduced];
+        HostSound[] known = [HostSound.Inviting];
         var left = new float[MixerCore.MaximumCycleFrames];
         var right = new float[MixerCore.MaximumCycleFrames];
         var mixed = new List<float>();

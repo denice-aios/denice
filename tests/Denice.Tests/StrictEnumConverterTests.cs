@@ -17,7 +17,7 @@ namespace Denice.Tests;
 /// </summary>
 public sealed class StrictEnumConverterTests
 {
-    private static readonly string[] Cards = ["os", "cpu"];
+    private static readonly string[] Cards = ["os", "cpu", "message"];
 
     private static readonly string[] States = ["waiting", "running", "passed", "failed", "stopped", "skipped"];
 
@@ -88,7 +88,7 @@ public sealed class StrictEnumConverterTests
     [Theory]
     [MemberData(nameof(RefusedCards))]
     public void ABodyWithACardInAnyOtherFormIsABadBody(string json) =>
-        new Action(() => DiagnosticsMessages.Show.Read(JsonNode.Parse($$"""{"card":{{json}}}""")!.AsObject()))
+        new Action(() => DiagnosticsMessages.Show.Read(JsonNode.Parse($$"""{"key":"k","card":{{json}}}""")!.AsObject()))
             .Should().Throw<MessageException>().Which.Code.Should().Be(MessageFaults.BadBody);
 
     [Fact]
@@ -100,7 +100,7 @@ public sealed class StrictEnumConverterTests
     public void TheSchemaListsEachEnumsNamesExactlyAsBefore()
     {
         Same(Body(DiagnosticsMessages.Show)["properties"]!["card"], Listing(Cards));
-        Same(Body(DiagnosticsMessages.View)["properties"]!["cards"], new JsonObject { ["type"] = "array", ["items"] = Listing(Cards) });
+        Same(Body(DiagnosticsMessages.View)["properties"]!["cards"]!["items"]!["properties"]!["card"], Listing(Cards));
 
         JsonNode run = Body(DiagnosticsMessages.Run)["properties"]!;
         Same(run["run"]!["properties"]!["state"], Listing(States));

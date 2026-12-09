@@ -60,5 +60,10 @@ public sealed class StrictEnumConverter<TEnum> : JsonConverter<TEnum>, IStrictEn
             : throw new JsonException($"{value} is not a declared {typeof(TEnum).Name}, so it has no wire name."));
     }
 
+    /// <summary>Gets a member's one wire name, as the channel writes it.</summary>
+    /// <param name="value">A declared member.</param>
+    /// <returns>The wire name, such as <c>os</c>.</returns>
+    internal static string WireName(TEnum value) => NameOf[value];
+
     private static string Choices() => string.Join(", ", WireNames.Select(name => $"\"{name}\""));
 }

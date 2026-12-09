@@ -112,7 +112,9 @@ public sealed class RecordingPipelineTests : IDisposable
         _encoder.Calls.Should().Equal(["capture 0", "submit 0", "capture 3"], "no copy of frame 0 fills slots 1 and 2; frame 0 is handed over once its copy finished");
         _encoder.LastFps.Should().Be(60);
         _pipeline.AcceptedFrames.Should().Be(2);
-        _pipeline.DropTrace.Should().ContainSingle("one run of drops is traced once").Which.Should().StartWith("drop at 16.7 ms: video submitted=2, accepted=1, last accepted frame=0 at 0.000 s, pending copies=0, dropped=0, video ready=False (busy); audio ");
+        string traced = _pipeline.DropTrace.Should().ContainSingle("one run of drops is traced once").Which;
+        traced.Should().StartWith("drop at 16.7 ms: video submitted=2, accepted=1, last accepted frame=0 at 0.000 s, pending copies=0, dropped=0, video ready=False (busy); audio ");
+        traced.Should().EndWith("; run ms=0, frames dropped in a row=2", "the line gives when the run of drops started on the run's clock and how many frames it dropped");
     }
 
     [Fact]
@@ -667,7 +669,7 @@ public sealed class RecordingPipelineTests : IDisposable
     private void Start() => _pipeline.Start(() => _encoder, _titles.Add);
 
     /// <summary>Begins the test's layer: the pipeline gets this test's clock and encoder, and any other service fails.</summary>
-    private TestLayer Begin() => TestLookup.Begin(Unfaked.Fail).Use<TimeProvider>(_clock).Use<IVideoEncoder>(_encoder);
+    private TestLayer Begin() => TestLookup.Begin(Unfaked.Fail).Use<TimeProvider>(_clock).Use(TestRunClock.Create(_clock)).Use<IVideoEncoder>(_encoder);
 
     private long OriginMilliseconds(FrameClock frames) => frames.OriginTimestamp / (_clock.TimestampFrequency / 1000);
 }

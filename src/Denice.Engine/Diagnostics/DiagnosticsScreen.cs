@@ -15,9 +15,10 @@ public sealed class DiagnosticsScreen
 {
     private readonly ScreenChannel _channel;
     private readonly Lock _gate = new();
-    private readonly List<DiagnosticsCard> _cards = [];
+    private readonly List<ShownCard> _cards = [];
     private bool _open;
     private bool _hasFacts;
+    private int _messages;
 
     private DiagnosticsScreen(ScreenChannel channel) => _channel = channel;
 
@@ -66,36 +67,43 @@ public sealed class DiagnosticsScreen
         Change(() => _open = true);
     }
 
-    /// <summary>Shows a card, and returns once its entrance has ended. A card already shown stays, and is not shown again.</summary>
+    /// <summary>
+    /// Shows a card, and returns once its entrance has ended. An OS or CPU card already shown stays, and is not shown
+    /// again; every message is a card of its own, below the cards before it.
+    /// </summary>
     /// <param name="card">The card.</param>
+    /// <param name="message">A message card's message; <see langword="null"/> for every other card.</param>
     /// <param name="cancellation">The caller's bound.</param>
     /// <returns>A task that completes once the card is shown.</returns>
-    /// <exception cref="InvalidOperationException">The facts have not been sent.</exception>
+    /// <exception cref="ArgumentException">A message card has no message, or another card has one.</exception>
+    /// <exception cref="InvalidOperationException">An OS or CPU card is shown before the facts are sent.</exception>
     /// <exception cref="MessageException">The screen refused, or disconnected first.</exception>
-    public async Task ShowAsync(DiagnosticsCard card, CancellationToken cancellation)
+    public async Task ShowAsync(DiagnosticsCard card, string? message, CancellationToken cancellation)
     {
-        lock (_gate)
+        ShownCard? shown = Next(card, message);
+        if (shown is null)
         {
-            if (!_hasFacts)
-            {
-                throw new InvalidOperationException("Diagnostics shows a card only after its facts are sent.");
-            }
-
-            if (_cards.Contains(card))
-            {
-                return;
-            }
+            return;
         }
 
-        _ = await _channel.RequestAsync(DiagnosticsMessages.Show, new ShowCard(card), cancellation).ConfigureAwait(false);
+        _ = await _channel.RequestAsync(DiagnosticsMessages.Show, shown, cancellation).ConfigureAwait(false);
         Change(() =>
         {
-            if (!_cards.Contains(card))
+            if (!_cards.Exists(each => string.Equals(each.Key, shown.Key, StringComparison.Ordinal)))
             {
-                _cards.Add(card);
+                _cards.Add(shown);
             }
         });
     }
+
+    /// <summary>
+    /// Returns once the screen has drawn everything sent before this call (the run's latest snapshot among it): the
+    /// screen answers after its next animation frame has been drawn.
+    /// </summary>
+    /// <param name="cancellation">The caller's bound.</param>
+    /// <returns>A task that completes once the screen has drawn it.</returns>
+    /// <exception cref="MessageException">The screen refused, or disconnected first.</exception>
+    public Task DrawnAsync(CancellationToken cancellation) => _channel.RequestAsync(DiagnosticsMessages.Drawn, Empty.Value, cancellation);
 
     /// <summary>Makes a change and sends the view it leaves, under one lock, so views go out in the order of their changes.</summary>
     private void Change(Action change)
@@ -104,6 +112,32 @@ public sealed class DiagnosticsScreen
         {
             change();
             _channel.Publish(DiagnosticsMessages.View, new DiagnosticsView(_open, [.. _cards]));
+        }
+    }
+
+    // The card to show next, or null when it is an OS or CPU card already shown. A message is keyed by its place among
+    // the messages shown, counting the ones asked for and not yet shown.
+    private ShownCard? Next(DiagnosticsCard card, string? message)
+    {
+        if ((card == DiagnosticsCard.Message) != (message is not null) || message is { Length: 0 })
+        {
+            throw new ArgumentException("A message card shows its message, and no other card has one.", nameof(message));
+        }
+
+        lock (_gate)
+        {
+            if (card == DiagnosticsCard.Message)
+            {
+                return new ShownCard($"message-{++_messages}", card, message);
+            }
+
+            if (!_hasFacts)
+            {
+                throw new InvalidOperationException("Diagnostics shows a card only after its facts are sent.");
+            }
+
+            string key = StrictEnumConverter<DiagnosticsCard>.WireName(card);
+            return _cards.Exists(each => string.Equals(each.Key, key, StringComparison.Ordinal)) ? null : new ShownCard(key, card);
         }
     }
 }

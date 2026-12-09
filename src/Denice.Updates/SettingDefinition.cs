@@ -57,6 +57,19 @@ internal sealed class SettingDefinition
     /// <summary>The largest browser GPU copy deadline, in seconds.</summary>
     internal const int MaxBrowserGpuCopyTimeoutSeconds = 300;
 
+    /// <summary>
+    /// Where the web engine's graphics (GPU) process runs: inside Denice's own process (the default; Tim, 2026-12-05: "Okay
+    /// then I approve the minimal switch."), or as its own process, as the forced graphics crash test runs it (decided
+    /// 2026-12-06: that test runs with the graphics out).
+    /// </summary>
+    internal const string WebEngineGpuProcessName = "webengine.gpuProcess";
+
+    /// <summary>The <c>webengine.gpuProcess</c> value that runs the web engine's graphics inside Denice's own process.</summary>
+    internal const string GpuInProcess = "in-process";
+
+    /// <summary>The <c>webengine.gpuProcess</c> value that runs the web engine's graphics as their own process.</summary>
+    internal const string GpuOwnProcess = "own-process";
+
     /// <summary>The default local browser profile.</summary>
     internal const string BrowserProfileDefault = "default";
 
@@ -100,6 +113,7 @@ internal sealed class SettingDefinition
             "10",
             $"a whole number of seconds from 1 to {MaxBrowserGpuCopyTimeoutSeconds.ToString(CultureInfo.InvariantCulture)}",
             value => int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out int seconds) && seconds is >= 1 and <= MaxBrowserGpuCopyTimeoutSeconds),
+        new(WebEngineGpuProcessName, GpuOwnProcess, $"{GpuInProcess} or {GpuOwnProcess}", value => value is GpuInProcess or GpuOwnProcess),
         new(BrowserProfileName, BrowserProfileDefault, "1 to 64 letters, digits, underscores, or hyphens", value => value.Length is > 0 and <= 64 && value.All(character => char.IsAsciiLetterOrDigit(character) || character is '_' or '-')),
         new(
             RecordingSizeName,

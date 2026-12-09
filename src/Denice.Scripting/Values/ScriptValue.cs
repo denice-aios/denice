@@ -145,11 +145,13 @@ public sealed class ScriptValue
             : throw new ScriptStepException($"{path} has no {member}.");
     }
 
-    /// <summary>Describes the value for a reason: <c>“macos”</c>, <c>4</c>, <c>true</c>, <c>a list</c>, <c>a record</c>.</summary>
+    /// <summary>
+    /// Describes the value for a reason, a value bare as the script writes it: <c>macos</c>, <c>4</c>, <c>true</c>,
+    /// <c>a list</c>, <c>a record</c>. Tim's rule for every script error message: values bare, no quotes.
+    /// </summary>
     /// <returns>The description.</returns>
     public string Describe() => Kind switch
     {
-        ScriptValueKind.Text => $"“{TextPart}”",
         ScriptValueKind.List => "a list",
         ScriptValueKind.Record => "a record",
         _ => ToString(),

@@ -18,6 +18,9 @@ internal sealed partial class Win32Window : IWin32Window
     private const uint NonClientCreate = 0x0081;
     private const uint NonClientDestroy = 0x0082;
 
+    // winuser.h: SPI_GETCLIENTAREAANIMATION, the "Animation effects" setting.
+    private const uint GetClientAreaAnimation = 0x1042;
+
     // GWLP_USERDATA: the window's own slot, which holds its target's handle from WM_NCCREATE to WM_NCDESTROY.
     private const int UserData = -21;
 
@@ -25,6 +28,11 @@ internal sealed partial class Win32Window : IWin32Window
     internal Win32Window()
     {
     }
+
+    /// <inheritdoc />
+    public bool ReadClientAreaAnimation() => SystemParametersInfoNative(GetClientAreaAnimation, 0, out int on, 0) != 0
+        ? on != 0
+        : throw new InvalidOperationException($"SystemParametersInfo could not read the Animation effects setting (error {Marshal.GetLastPInvokeError()}).");
 
     /// <inheritdoc />
     public int ReadProcessDpiAwareness() => GetProcessDpiAwarenessNative(0, out int awareness) == 0 ? awareness : -1;
@@ -242,6 +250,10 @@ internal sealed partial class Win32Window : IWin32Window
     [LibraryImport(Shcore, EntryPoint = "GetDpiForMonitor")]
     [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
     private static partial int GetDpiForMonitorNative(nint monitor, int type, out uint dpiX, out uint dpiY);
+
+    [LibraryImport(User32, EntryPoint = "SystemParametersInfoW", SetLastError = true)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    private static partial int SystemParametersInfoNative(uint action, uint parameter, out int value, uint update);
 
     [LibraryImport(User32, EntryPoint = "MonitorFromWindow")]
     [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]

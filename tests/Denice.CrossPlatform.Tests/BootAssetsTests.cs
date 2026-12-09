@@ -11,9 +11,10 @@ using Xunit;
 namespace Denice.CrossPlatform.Tests;
 
 /// <summary>
-/// The boot show's data files embedded in the app, one file each, on every OS: the AAIE mark (6,000 points, as the design
-/// file brand/aaie-logo-02-points.js at e7b538b has), the Inviting sound and its reduced-motion form (each loud and quiet
-/// where the startup page's sound is), and the layout numbers the host places the orb with before any page reports.
+/// The boot show's data files embedded in the app, one file each, on every OS: the AAIE mark (12,000 points, one for each of
+/// the orb's core points: the 6,000 the design file brand/aaie-logo-02-points.js at e7b538b has, each with one more along its
+/// stroke), the Inviting sound (loud and quiet where the startup page's sound is), and the layout numbers the host places the
+/// orb with before any page reports.
 /// </summary>
 public sealed class BootAssetsTests
 {
@@ -24,7 +25,7 @@ public sealed class BootAssetsTests
     {
         OrbMark mark = OrbMark.Aaie;
 
-        mark.Count.Should().Be(6000, "the design's traced mark has 6,000 points");
+        mark.Count.Should().Be(OrbParticles.CoreCount, "the mark has one point for each of the core's 12,000 points");
         var lights = new HashSet<SKColor>();
         for (int index = 0; index < mark.Count; index++)
         {
@@ -71,7 +72,7 @@ public sealed class BootAssetsTests
     {
         HostSound sound = HostSound.Inviting;
 
-        sound.LeadSeconds.Should().BeApproximately(0.08, 1e-6, "the surge starts 0.08 s before the jitter");
+        sound.LeadSeconds.Should().BeApproximately(2.28, 1e-6, "the Lead-in 50 sound starts 2.28 s before the jitter");
         int jitter = sound.CueFrame;
         int open = jitter + (int)((BootShow.OpenFrom - BootShow.JitterFrom) * Rate);
         int idle = jitter + (int)((BootShow.IdleFrom - BootShow.JitterFrom) * Rate);
@@ -79,17 +80,6 @@ public sealed class BootAssetsTests
         LoudestWindow(sound, open, sound.Frames).Should().BeInRange(open, idle, "the swell rises and falls under the opening");
         Peak(sound, jitter + (int)(0.2 * Rate), jitter + (int)(0.3 * Rate)).Should().BeLessThan(Peak(sound, open + (int)(0.6 * Rate), open + (int)(0.9 * Rate)), "the page is quiet between the jitter and the swell");
         Peak(sound, sound.Frames - (int)(0.05 * Rate), sound.Frames).Should().BeLessThan(0.001f, "the room's tail has died away");
-    }
-
-    [Fact]
-    public void TheReducedSoundIsSilentThroughTheJitterAndSwellsAsTheIdleOrbFadesIn()
-    {
-        HostSound sound = HostSound.InvitingReduced;
-
-        sound.LeadSeconds.Should().BeApproximately(0.08, 1e-6, "both forms line up on the jitter's moment");
-        int jitter = sound.CueFrame;
-        Peak(sound, 0, jitter + (int)(0.14 * Rate)).Should().Be(0, "reduced motion has no surge, sparkle or thump; its swell starts as the mark fades out");
-        LoudestWindow(sound, 0, sound.Frames).Should().BeInRange(jitter + (int)(0.15 * Rate), jitter + (int)(0.75 * Rate), "the swell is 0.6 s long");
     }
 
     [Fact]

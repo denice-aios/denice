@@ -734,12 +734,37 @@
     return c;
   }
 
+  // ─────────────────────────── MessageCard ───────────────────────────
+  /** MessageCard: the card diagnostics.show { card: message, message: "..." } shows (Tim, 2026-12-06; approved on the design
+   *  site's diagnostics-message page). The OS card's Golden frame and size: 1px divider, radius 16, padding 16, 112 tall.
+   *  Its only content is the message, exactly as the script wrote it, centred, weight 600, drawn at the largest size that
+   *  fits inside the padding, from 48 down to 18, wrapping between words. No logo, no title, no other field.
+   *  props: message. */
+  const MESSAGE_LARGEST = 48, MESSAGE_SMALLEST = 18;
+  function MessageCard(props) {
+    const text = h('p', { class: 'dn-dg-msg-text' });
+    const el = h('section', { class: 'dn-dg-msg', role: 'group', 'aria-label': 'Message' }, [text]);
+    const fit = () => {
+      let size = MESSAGE_LARGEST;
+      text.style.fontSize = size + 'px';
+      while (size > MESSAGE_SMALLEST && (text.scrollHeight > text.clientHeight || text.scrollWidth > text.clientWidth)) {
+        size -= 1;
+        text.style.fontSize = size + 'px';
+      }
+    };
+    const c = make((c) => { text.textContent = c.props.message; fit(); }, { message: '' }, props);
+    new ResizeObserver(fit).observe(el);
+    c.el = el; c.set({});
+    return c;
+  }
+
   // ─────────────────────────── CardsView ───────────────────────────
   /** CardsView: the cards in the place the window gives Diagnostics, in the order they were shown; once shown, a card
    *  stays (Tim: "AS there is no remove once shown they STAY"). Compact and Golden: one column; Full: side by side.
-   *  props: density 'compact' | 'golden' | 'full', cards [{ key, head }], footer (an element pinned under the cards: the
-   *  runner) | null, enter (a card new in this set comes in with the entrance: from the right, fading in; under reduced
-   *  motion it only fades), onShown(key) (its entrance ended). */
+   *  props: density 'compact' | 'golden' | 'full', cards [{ key, head } | { key, message }] (a HeadCard's head, or a
+   *  MessageCard's message), footer (an element pinned under the cards: the runner) | null, enter (a card new in this set
+   *  comes in with the entrance: from the right, fading in; under reduced motion it only fades), onShown(key) (its
+   *  entrance ended). */
   function CardsView(props) {
     const el = h('div', { class: 'dn-dg-view', role: 'region', 'aria-label': 'Diagnostics' });
     const made = new Map();
@@ -747,10 +772,11 @@
       const q = c.props;
       el.dataset.density = q.density;
       const density = q.density === 'compact' ? 'compact' : 'golden';
-      for (const { key, head } of q.cards) {
+      for (const shown of q.cards) {
+        const { key } = shown;
         let card = made.get(key);
         if (!card) {
-          card = HeadCard({});
+          card = shown.message === undefined ? HeadCard({}) : MessageCard({});
           made.set(key, card);
           if (q.enter) {
             const entering = card.el;
@@ -758,7 +784,7 @@
             entering.addEventListener('animationend', () => { delete entering.dataset.enter; if (c.props.onShown) c.props.onShown(key); }, { once: true });
           }
         }
-        card.set({ density, head });
+        card.set(shown.message === undefined ? { density, head: shown.head } : { message: shown.message });
       }
       el.replaceChildren(...q.cards.map(({ key }) => made.get(key).el).concat(q.footer ? [q.footer] : []));
     }, { density: 'golden', cards: [], footer: null, enter: false, onShown: null }, props);
@@ -857,5 +883,5 @@
 
   window.DeniceUI = { ORB_STATES, applyTheme, h, esc, token, Icons, IconButton, Panel, Orb, Transcript, VoiceControls, SpeechRegion, SecurityIndicator,
     ProgressLine, TextField, BrowserDisplay, LayoutShell, SpeakingClock, reducedMotion,
-    UNKNOWN, BRANDS, OPTED_OUT, logoFor, osHead, cpuHead, HEADS, HeadCard, CardsView, RunnerPanel, Credits };
+    UNKNOWN, BRANDS, OPTED_OUT, logoFor, osHead, cpuHead, HEADS, HeadCard, MessageCard, CardsView, RunnerPanel, Credits };
 })();

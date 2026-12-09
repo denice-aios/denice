@@ -1,13 +1,14 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System;
+using System.Globalization;
 using System.IO;
 using System.Linq;
-using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using Denice.Abstractions.Contracts;
 using Denice.Composition;
+using Denice.Engine;
 using Denice.Engine.Diagnostics;
 using Denice.Engine.Messages;
 using Denice.Scripting;
@@ -154,17 +155,20 @@ internal sealed class DiagnosticsLaunch : IDisposable
         RunSnapshot snapshot = outcome.Snapshot!;
         foreach (StepSnapshot step in snapshot.Steps)
         {
-            ServiceLookup.Get<IConsole>().WriteLine($"diagnostics step line={step.Line} turn={step.Turn} state={step.State} command={Quoted(step.Command)}{ReasonText(step.Reason)}");
+            ServiceLookup.Get<IConsole>().WriteLine($"diagnostics step line={step.Line} turn={step.Turn} state={step.State}{TimeText("start-ms", step.Started)}{TimeText("end-ms", step.Ended)} command={RunOutputText.Quoted(step.Command)}{ReasonText(step.Reason)}");
         }
 
-        ServiceLookup.Get<IConsole>().WriteLine($"diagnostics run state={snapshot.State} stage={Quoted(snapshot.Stage)}{ReasonText(snapshot.Reason)}");
+        ServiceLookup.Get<IConsole>().WriteLine($"diagnostics run state={snapshot.State} stage={RunOutputText.Quoted(snapshot.Stage)}{ReasonText(snapshot.Reason)}");
     }
 
     private static int Failed(int desktopResult) => desktopResult == 0 ? 1 : desktopResult;
 
-    private static string Quoted(string text) => "\"" + JsonEncodedText.Encode(text).ToString() + "\"";
+    // A step's start or end on the run's clock, as its status and startup lines count; nothing for a moment it never reached.
+    private static string TimeText(string name, long? timestamp) => timestamp is { } at
+        ? string.Create(CultureInfo.InvariantCulture, $" {name}={ServiceLookup.Get<IRunClock>().MillisecondsAt(at)}")
+        : string.Empty;
 
-    private static string ReasonText(string? reason) => reason is null ? string.Empty : " reason=" + Quoted(reason);
+    private static string ReasonText(string? reason) => reason is null ? string.Empty : " reason=" + RunOutputText.Quoted(reason);
 
     // The run's snapshot as the runner panel draws it.
     private static DiagnosticsRun Drawn(RunSnapshot snapshot) => new(

@@ -6,8 +6,8 @@ namespace Denice.Desktop.Frames;
 
 /// <summary>
 /// The boot show's stored channels, baked ahead of time (<see cref="OrbMotionBake"/>) so the opening only plays: for each
-/// boot clip the orb's look at every 60 Hz frame, in full and in reduced motion (the approved animation's look,
-/// <see cref="BootShow.LookAt"/>); for each Jitter-to-start route the jitter's draws at each frame (its flicker, the radius
+/// boot clip the orb's look at every 60 Hz frame from the clip's start (the approved animation's look,
+/// <see cref="BootShow.LookAt"/>); for each of the jitter's stored variations its draws at each frame (its flicker, the radius
 /// knock and the whole orb's knock) and the tumble it starts; and one table of shakes every point reads from. A frame looks up
 /// the stored frame at or before its time.
 /// </summary>
@@ -41,25 +41,25 @@ internal sealed class OrbOpening
         _shakes = shakes;
     }
 
-    /// <summary>Gets the Jitter-to-start routes with stored draws.</summary>
-    internal int JitterRoutes => _jitter.Length;
+    /// <summary>Gets the jitter's stored variations.</summary>
+    internal int JitterVariations => _jitter.Length;
 
-    /// <summary>Gets the stored looks: per boot clip, full motion then reduced, each frame's channels.</summary>
+    /// <summary>Gets the stored looks: per boot clip, each frame's channels.</summary>
     internal IReadOnlyList<float[]> Looks => _looks;
 
-    /// <summary>Gets each Jitter-to-start route's draws, each frame's channels.</summary>
+    /// <summary>Gets each jitter variation's draws, each frame's channels.</summary>
     internal IReadOnlyList<float[]> Jitter => _jitter;
 
-    /// <summary>Gets each Jitter-to-start route's tumble, each frame's angles.</summary>
+    /// <summary>Gets each jitter variation's tumble, each frame's angles.</summary>
     internal IReadOnlyList<float[]> Spin => _spin;
 
     /// <summary>Gets the shake table, centred draws in [-0.5, 0.5).</summary>
     internal ReadOnlySpan<float> Shakes => _shakes;
 
     /// <summary>Creates the channels from their stored parts, checking that they line up.</summary>
-    /// <param name="looks">Per boot clip, full motion then reduced: each frame's look channels.</param>
-    /// <param name="jitter">Per Jitter-to-start route: each frame's jitter draws.</param>
-    /// <param name="spin">Per Jitter-to-start route: each frame's tumble.</param>
+    /// <param name="looks">Per boot clip: each frame's look channels.</param>
+    /// <param name="jitter">Per jitter variation: each frame's jitter draws.</param>
+    /// <param name="spin">Per jitter variation: each frame's tumble.</param>
     /// <param name="shakes">The shake table, its length a power of two.</param>
     /// <returns>The channels.</returns>
     /// <exception cref="InvalidDataException">The parts do not line up.</exception>
@@ -69,7 +69,7 @@ internal sealed class OrbOpening
         ArgumentNullException.ThrowIfNull(jitter);
         ArgumentNullException.ThrowIfNull(spin);
         ArgumentNullException.ThrowIfNull(shakes);
-        bool lined = looks.Length == BootClips * 2 && looks.All(track => track.Length > 0 && track.Length % LookChannels == 0)
+        bool lined = looks.Length == BootClips && looks.All(track => track.Length > 0 && track.Length % LookChannels == 0)
             && jitter.Length > 0 && spin.Length == jitter.Length
             && jitter.All(track => track.Length > 0 && track.Length % JitterChannels == 0)
             && spin.All(track => track.Length > 0 && track.Length % SpinChannels == 0)
@@ -89,23 +89,22 @@ internal sealed class OrbOpening
 
     /// <summary>Gets the orb's look at a time of a clip: a boot clip's stored look, or the orb at idle.</summary>
     /// <param name="clip">The clip.</param>
-    /// <param name="reduced">Whether the reader prefers reduced motion.</param>
-    /// <param name="seconds">The time into the clip.</param>
+    /// <param name="seconds">The time into the clip, from its first step.</param>
     /// <returns>The look.</returns>
-    internal OrbLook Look(OrbClip clip, bool reduced, double seconds)
+    internal OrbLook Look(OrbClip clip, double seconds)
     {
         if (clip == OrbClip.Idle)
         {
-            return OrbLook.Idle with { Still = reduced };
+            return OrbLook.Idle;
         }
 
-        float[] track = _looks[((int)clip * 2) + (reduced ? 1 : 0)];
+        float[] track = _looks[(int)clip];
         int at = Math.Min(Frame(seconds), (track.Length / LookChannels) - 1) * LookChannels;
-        return new OrbLook(track[at], track[at + 1], track[at + 2], track[at + 3], track[at + 4], track[at + 5], track[at + 6], reduced);
+        return new OrbLook(track[at], track[at + 1], track[at + 2], track[at + 3], track[at + 4], track[at + 5], track[at + 6]);
     }
 
-    /// <summary>Gets a Jitter-to-start route's draws at a time of the clip; after its last stored frame, draws that move nothing.</summary>
-    /// <param name="route">The route.</param>
+    /// <summary>Gets a jitter variation's draws at a time of the clip; after its last stored frame, draws that move nothing.</summary>
+    /// <param name="route">The variation.</param>
     /// <param name="seconds">The time into the clip.</param>
     /// <returns>The draws.</returns>
     internal JitterDraws Draws(int route, double seconds)
@@ -121,8 +120,8 @@ internal sealed class OrbOpening
         return new JitterDraws(track[at], track[at + 1], track[at + 2], track[at + 3], track[at + 4]);
     }
 
-    /// <summary>Gets the tumble a Jitter-to-start route has turned the orb by at a time of the clip.</summary>
-    /// <param name="route">The route.</param>
+    /// <summary>Gets the tumble a jitter variation has turned the orb by at a time of the clip.</summary>
+    /// <param name="route">The variation.</param>
     /// <param name="seconds">The time into the clip.</param>
     /// <param name="angles">The angles about x, y and z.</param>
     internal void Tumble(int route, double seconds, Span<double> angles)

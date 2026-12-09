@@ -26,9 +26,9 @@
     <ProjectReference Include="../Denice.CrossPlatform/Denice.CrossPlatform.csproj" />
   </ItemGroup>
 
-  <!-- The boot show's data, one file each (BootAssets): the AAIE mark's points and the Inviting sound with its
-       reduced-motion form, rendered from the approved design page by eng/boot-show/render-boot-data.mjs, the orb's stored
-       motion (orb-motion.bin), baked from the approved orb's math by Frames/OrbMotionBake, and the layout
+  <!-- The boot show's data, one file each (BootAssets): the AAIE mark's points and the Inviting sound, rendered from the
+       approved design page by eng/boot-show/render-boot-data.mjs, the orb's stored motion (orb-motion.bin), baked by
+       Frames/OrbMotionBake, and the layout
        numbers, whose one file is the screen's (Denice.Engine/Screen/layout-data.json), so the orb is drawn from the first
        frame where the page will report it. -->
   <ItemGroup>
