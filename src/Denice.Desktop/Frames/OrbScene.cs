@@ -153,6 +153,9 @@ internal sealed class OrbScene : IDisposable
     /// <summary>Gets the fog's flow, as the last frame drew it.</summary>
     internal OrbFlow Flow => _flow;
 
+    /// <summary>Gets or sets what keeps the frames' cost as they are drawn, or <see langword="null"/> to keep none.</summary>
+    internal OrbFrameCost? Cost { get; set; }
+
     /// <inheritdoc />
     public void Dispose() => _sprite.Dispose();
 
@@ -329,19 +332,28 @@ internal sealed class OrbScene : IDisposable
         using var sprites = new SKPaint { BlendMode = SKBlendMode.Plus, Color = SKColors.White };
         OrbJerk? jerk = OrbJerk.Of(pose.Degraded, pose.Pace);
         double amber = pose.Degraded.Amber;
+        Cost?.Start();
         _flow.MoveTo(seconds, pose.Faster);
+        Cost?.Lap(OrbFrameStage.Flow);
         _crust.Feed(_flow, (2 * Math.PI / FogTurnSeconds) - (2 * Math.PI / CrustTurnSeconds));
+        Cost?.Lap(OrbFrameStage.Glow);
         ProjectCrust(frame, look, jerk, amber);
+        Cost?.Lap(OrbFrameStage.Crust);
         GatherFog(frame, look, jerk, amber);
+        Cost?.Lap(OrbFrameStage.Ribbons);
         _lines.Draw(canvas, lines);
         _ribbons.Draw(canvas, lines);
         DrawSprites(canvas, sprites, _crustRects, _crustTransforms, _crustColors);
-        if (look.Core > 0.01 || look.Morph > 0.001)
+        Cost?.Lap(OrbFrameStage.HandOff);
+        bool active = look.Core > 0.01 || look.Morph > 0.001;
+        if (active)
         {
             DrawCoreMode(canvas, sprites, frame, look, jerk, amber);
         }
 
         DrawCore(canvas, frame, look);
+        Cost?.Lap(OrbFrameStage.Core);
+        Cost?.End(_lines.Handed + _ribbons.Handed, _crustRects.Length + (active ? 2 * _coreRects.Length : 0));
     }
 
     private static SKColor Lit(SKColor color, double alpha) => color.WithAlpha(OrbAmber.Alpha(alpha));

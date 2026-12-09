@@ -14,8 +14,9 @@ namespace Denice.CrossPlatform.Tests;
 /// What the planet orb costs a frame, measured on the real clock (so it runs with the hardware fixtures): the frame's own
 /// work, the flow moved on one tick and every crust dot, link and ribbon built and handed to Skia, on a canvas that draws
 /// nothing; and the same frame drawn on a CPU raster surface, the most the drawing itself can cost. It reports the averages
-/// over half a second of frames at the design's orb size. It sets no limit: the runners measure with coverage on, which
-/// slows the code many times over, so the numbers are read, not checked.
+/// over half a second of frames at the design's orb size, each stage's share of a frame, and the vertices a frame hands to
+/// Skia. It sets no limit: the runners measure with coverage on, which slows the code many times over, so the numbers are
+/// read, not checked.
 /// </summary>
 public sealed class OrbPlanetCostTests(ITestOutputHelper output)
 {
@@ -42,6 +43,19 @@ public sealed class OrbPlanetCostTests(ITestOutputHelper output)
         }
 
         double built = clock.GetElapsedTime(start).TotalMilliseconds / Frames;
+        scene.Draw(nothing, 30, slot, idle);
+        var cost = new OrbFrameCost();
+        scene.Cost = cost;
+        for (int frame = 1; frame <= Frames; frame++)
+        {
+            scene.Draw(nothing, 30 + ((double)frame / OrbOpening.FramesPerSecond), slot, idle);
+        }
+
+        output.WriteLine(
+            $"Stages a frame (ms): flow {cost.Milliseconds(OrbFrameStage.Flow):0.00}, crust glow {cost.Milliseconds(OrbFrameStage.Glow):0.00}, "
+            + $"crust {cost.Milliseconds(OrbFrameStage.Crust):0.00}, ribbons built {cost.Milliseconds(OrbFrameStage.Ribbons):0.00}, "
+            + $"handed to Skia {cost.Milliseconds(OrbFrameStage.HandOff):0.00}, core {cost.Milliseconds(OrbFrameStage.Core):0.00}; "
+            + $"{cost.Vertices:N0} vertices and {cost.Sprites:N0} sprites handed to Skia in the last frame.");
         start = clock.GetTimestamp();
         for (int frame = 1; frame <= Frames; frame++)
         {
@@ -52,6 +66,7 @@ public sealed class OrbPlanetCostTests(ITestOutputHelper output)
         double rastered = clock.GetElapsedTime(start).TotalMilliseconds / Frames;
         output.WriteLine($"Planet orb at {Size} points: {built:0.00} ms a frame built (flow, crust, ribbons, Skia's vertices); {rastered:0.00} ms a frame drawn on the CPU raster.");
         built.Should().BePositive();
+        cost.Vertices.Should().BePositive();
         rastered.Should().BePositive();
     }
 }

@@ -49,6 +49,9 @@ internal sealed class OrbLines
     /// <summary>Gets the strips gathered since the last draw.</summary>
     internal int Count => _count;
 
+    /// <summary>Gets the vertices the last <see cref="Draw"/> handed to Skia.</summary>
+    internal int Handed { get; private set; }
+
     /// <summary>Gets the strips one draw call takes.</summary>
     internal int PerBatch => _perBatch;
 
@@ -128,6 +131,7 @@ internal sealed class OrbLines
         ArgumentNullException.ThrowIfNull(canvas);
         ArgumentNullException.ThrowIfNull(paint);
         int vertices = _places * Across;
+        Handed = 0;
         for (int batch = 0; batch * _perBatch < _count; batch++)
         {
             int strips = Math.Min(_perBatch, _count - (batch * _perBatch));
@@ -135,6 +139,7 @@ internal sealed class OrbLines
 
             // The vertices' own colours are the light (Dst keeps them); the paint adds it to the frame.
             canvas.DrawVertices(SKVertexMode.Triangles, _positions[batch], null, _colors[batch], SKBlendMode.Dst, _indices, paint);
+            Handed += _positions[batch].Length;
         }
 
         _count = 0;
