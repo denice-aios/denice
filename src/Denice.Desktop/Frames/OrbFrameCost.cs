@@ -23,6 +23,12 @@ internal sealed class OrbFrameCost
     /// <summary>Gets the sprites the last frame handed to Skia.</summary>
     internal int Sprites { get; private set; }
 
+    /// <summary>Gets the strips the last frame drew: the crust's links and the fog's ribbons.</summary>
+    internal int Strips { get; private set; }
+
+    /// <summary>Gets the places the last frame's strips were drawn through.</summary>
+    internal int Places { get; private set; }
+
     /// <summary>Starts timing a frame.</summary>
     internal void Start() => _from = ServiceLookup.Get<TimeProvider>().GetTimestamp();
 
@@ -38,11 +44,15 @@ internal sealed class OrbFrameCost
     /// <summary>Ends a frame and keeps what it handed to Skia.</summary>
     /// <param name="vertices">The vertices it handed.</param>
     /// <param name="sprites">The sprites it handed.</param>
-    internal void End(int vertices, int sprites)
+    /// <param name="strips">The strips it drew.</param>
+    /// <param name="places">The places its strips were drawn through.</param>
+    internal void End(int vertices, int sprites, int strips, int places)
     {
         Frames++;
         Vertices = vertices;
         Sprites = sprites;
+        Strips = strips;
+        Places = places;
     }
 
     /// <summary>Gets a stage's mean CPU time a frame since the last <see cref="Reset"/>.</summary>

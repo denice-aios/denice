@@ -55,7 +55,8 @@ public sealed class OrbPlanetCostTests(ITestOutputHelper output)
             $"Stages a frame (ms): flow {cost.Milliseconds(OrbFrameStage.Flow):0.00}, crust glow {cost.Milliseconds(OrbFrameStage.Glow):0.00}, "
             + $"crust {cost.Milliseconds(OrbFrameStage.Crust):0.00}, ribbons built {cost.Milliseconds(OrbFrameStage.Ribbons):0.00}, "
             + $"handed to Skia {cost.Milliseconds(OrbFrameStage.HandOff):0.00}, core {cost.Milliseconds(OrbFrameStage.Core):0.00}; "
-            + $"{cost.Vertices:N0} vertices and {cost.Sprites:N0} sprites handed to Skia in the last frame.");
+            + $"{cost.Vertices:N0} vertices and {cost.Sprites:N0} sprites handed to Skia in the last frame, "
+            + $"its {cost.Strips:N0} links and ribbons drawn through {cost.Places:N0} places.");
         start = clock.GetTimestamp();
         for (int frame = 1; frame <= Frames; frame++)
         {
