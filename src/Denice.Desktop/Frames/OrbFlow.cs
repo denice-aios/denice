@@ -47,6 +47,9 @@ internal sealed class OrbFlow
     /// <summary>How long a landing still brightens the crust, in seconds: shorter than any life, so one landing per particle.</summary>
     internal const double LandingSeconds = 2.5;
 
+    /// <summary>The seconds over which the core's push is smoothed into its drive.</summary>
+    internal const double DriveSeconds = 0.4;
+
     private const uint FlowSeed = 903;
     private const int Currents = 48;
     private const double Focus = 30;
@@ -62,7 +65,6 @@ internal sealed class OrbFlow
     private const int Bins = 32;
     private const double BornFrom = 0.2;
     private const double BornTo = 1;
-    private const double DriveSeconds = 0.4;
     private const int DriveTicks = 180;
     private const double JoinWaitTicks = Wait * OrbOpening.FramesPerSecond;
     private const long LandingTicks = (long)(LandingSeconds * OrbOpening.FramesPerSecond);
@@ -282,6 +284,38 @@ internal sealed class OrbFlow
         }
     }
 
+    /// <summary>
+    /// Counts the particles born in each of a run of rings of ticks, from their schedules alone, moving nothing. The flow
+    /// is rebuilt at its next move.
+    /// </summary>
+    /// <param name="from">The first ring's first tick.</param>
+    /// <param name="ringTicks">The ticks of each ring.</param>
+    /// <param name="rings">The rings.</param>
+    /// <returns>Each ring's births.</returns>
+    internal int[] BirthsPerRing(long from, int ringTicks, int rings)
+    {
+        var counts = new int[rings];
+        long to = from + ((long)ringTicks * rings);
+        for (int particle = 0; particle < Count; particle++)
+        {
+            uint life = 0;
+            Schedule(particle, life, 0);
+            while (_bornAt[particle] < to)
+            {
+                if (_bornAt[particle] >= from)
+                {
+                    counts[(_bornAt[particle] - from) / ringTicks]++;
+                }
+
+                life++;
+                Schedule(particle, life, _nextBornAt[particle]);
+            }
+        }
+
+        _tick = long.MinValue;
+        return counts;
+    }
+
     private static void Unit(SeededRandom random, Span<double> into)
     {
         double z = (2 * random.Next()) - 1;
@@ -296,6 +330,9 @@ internal sealed class OrbFlow
 
     /// <summary>A particle's way out from the centre in one tick: fastest near the core, slowing toward the crust.</summary>
     private static double OutStep(double speed, double radius) => OutSpeed * speed * (1.6 - (1.2 * radius / OrbParticles.CrustRadius));
+
+    /// <summary>The first tick at or after a tick that falls on the fog lanes' knots.</summary>
+    private static long OnKnot(long tick) => (long)Math.Ceiling((double)tick / OrbFogLanes.KnotFrames) * OrbFogLanes.KnotFrames;
 
     /// <summary>Rebuilds the flow at a tick: each particle replays its life there (and the life before, if it landed recently).</summary>
     private void Rebuild(long tick)
@@ -353,9 +390,11 @@ internal sealed class OrbFlow
             way++;
         }
 
+        // On the fog lanes' knots (OrbFogLanes): every birth and every taking in falls on one.
+        way = OnKnot(way);
         if (life == 0)
         {
-            bornAt -= (long)(SeededRandom.Next(ref draws) * (way + JoinWaitTicks));
+            bornAt = OnKnot(bornAt - (long)(SeededRandom.Next(ref draws) * (way + JoinWaitTicks)));
         }
 
         long takenAt = bornAt + way;
@@ -369,7 +408,7 @@ internal sealed class OrbFlow
             waited += Push(next * TickSeconds) / Wait * TickSeconds;
         }
 
-        _nextBornAt[particle] = next;
+        _nextBornAt[particle] = OnKnot(next);
     }
 
     /// <summary>One tick of the flow: the currents drift, particles are born, move, and are taken in by the crust.</summary>

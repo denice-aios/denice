@@ -1,0 +1,204 @@
+// Copyright (c) Denice.ai. All rights reserved.
+
+namespace Denice.Desktop.Frames;
+
+/// <summary>
+/// The orb's fog played from its stored lanes (<see cref="OrbFogLanes"/>, orb-planet.html's flow baked ahead of time): no
+/// particle is simulated, each is read from where its lane has taken it. The fog's keyframes are the idle ring's, every
+/// <see cref="OrbGraph.KeyFrames"/> frames of the frame clock, and its pose repeats every ring: at each keyframe every
+/// particle has moved on along its lane and the one behind has taken its place, and between keyframes each follows its
+/// lane's knots. Every other keyframe is shared with Degraded and every other expression, as the rigs' are, so any of them
+/// can come in or go out there over the same fog. A frame finds the particles on their way (each lane's particles born at
+/// its ring frame of this ring and the rings before, still short of the crust), the crust's recent landings, and the
+/// core's push. A particle's ribbon is its place now and its knots behind it, <see cref="Places"/> in all, read straight
+/// from the lane's 16-bit knots. Positions are in the orb's units, before the fog's turn. Every buffer is kept from frame
+/// to frame, so a frame allocates nothing. Used by one thread at a time.
+/// </summary>
+internal sealed class OrbFog
+{
+    /// <summary>The places along each particle's ribbon: its place now, then a knot every <see cref="OrbFogLanes.KnotFrames"/> frames behind.</summary>
+    internal const int Places = 1 + (OrbFlow.Trail / OrbFogLanes.KnotFrames);
+
+    private const long LandingTicks = (long)(OrbFlow.LandingSeconds * OrbOpening.FramesPerSecond);
+
+    private readonly OrbFogLanes _baseLanes;
+    private readonly OrbFogLanes _fasterLanes;
+    private readonly int[] _lane;
+    private readonly int[] _age;
+    private readonly int[] _landLane;
+    private readonly long[] _landTick;
+    private readonly float[] _window = new float[(Places + 1) * OrbFogLanes.Channels];
+    private OrbFogLanes _lanes;
+    private long _tick = long.MinValue;
+    private int _count;
+    private int _landings;
+
+    private OrbFog(OrbFogLanes baseLanes, OrbFogLanes fasterLanes)
+    {
+        _baseLanes = baseLanes;
+        _fasterLanes = fasterLanes;
+        _lanes = baseLanes;
+        Copies = Math.Max(MostCopies(baseLanes), MostCopies(fasterLanes));
+        int most = Math.Max(baseLanes.MostAlive, fasterLanes.MostAlive);
+        _lane = new int[most];
+        _age = new int[most];
+        int landings = Math.Max(baseLanes.Count, fasterLanes.Count) * (int)((LandingTicks / OrbFogLanes.RingFrames) + 1);
+        _landLane = new int[landings];
+        _landTick = new long[landings];
+    }
+
+    /// <summary>Gets the most particles on their way at once.</summary>
+    internal int MostAlive => _lane.Length;
+
+    /// <summary>Gets the most particles one lane holds at once: a particle's own number is its lane's times this, and which.</summary>
+    internal int Copies { get; }
+
+    /// <summary>Gets the tick the fog stands at, or <see cref="long.MinValue"/> before its first.</summary>
+    internal long Tick => _tick;
+
+    /// <summary>Gets the lanes now playing.</summary>
+    internal OrbFogLanes Lanes => _lanes;
+
+    /// <summary>Gets the particles on their way at the fog's tick.</summary>
+    internal int Count => _count;
+
+    /// <summary>Gets the crust's landings within <see cref="OrbFlow.LandingSeconds"/> of the fog's tick.</summary>
+    internal int Landings => _landings;
+
+    /// <summary>Creates the fog over the stored motion embedded in the app.</summary>
+    /// <param name="motion">The stored motion.</param>
+    /// <returns>The fog, before its first tick.</returns>
+    internal static OrbFog Create(OrbMotion motion)
+    {
+        ArgumentNullException.ThrowIfNull(motion);
+        return new OrbFog(motion.BaseFog, motion.FasterFog);
+    }
+
+    /// <summary>Moves the fog to a time of the frame clock.</summary>
+    /// <param name="seconds">The frame clock's time.</param>
+    /// <param name="faster">Whether the faster mode plays: the OS Reduce Motion setting is off.</param>
+    internal void MoveTo(double seconds, bool faster) => MoveToTick(OrbFlow.TickAt(seconds), faster);
+
+    /// <summary>Moves the fog to a tick of the frame clock: the particles on their way there and the crust's recent landings.</summary>
+    /// <param name="tick">The tick.</param>
+    /// <param name="faster">Whether the faster mode plays.</param>
+    internal void MoveToTick(long tick, bool faster)
+    {
+        tick = Math.Max(0, tick);
+        OrbFogLanes lanes = faster ? _fasterLanes : _baseLanes;
+        if (tick == _tick && lanes == _lanes)
+        {
+            return;
+        }
+
+        _tick = tick;
+        _lanes = lanes;
+        _count = 0;
+        _landings = 0;
+        ReadOnlySpan<int> births = lanes.Births;
+        for (int lane = 0; lane < lanes.Count; lane++)
+        {
+            int taken = lanes.TakenAge(lane);
+            for (long age = Ring(tick - births[lane]); age < taken; age += OrbFogLanes.RingFrames)
+            {
+                _lane[_count] = lane;
+                _age[_count++] = (int)age;
+            }
+
+            for (long since = Ring(tick - births[lane] - taken); since < LandingTicks; since += OrbFogLanes.RingFrames)
+            {
+                _landLane[_landings] = lane;
+                _landTick[_landings++] = tick - since;
+            }
+        }
+    }
+
+    /// <summary>Gets a particle's lane.</summary>
+    /// <param name="particle">The particle, one of <see cref="Count"/>.</param>
+    /// <returns>The lane.</returns>
+    internal int Lane(int particle) => _lane[particle];
+
+    /// <summary>Gets how many frames a particle has been on its way.</summary>
+    /// <param name="particle">The particle.</param>
+    /// <returns>The frames since it left the core.</returns>
+    internal int Age(int particle) => _age[particle];
+
+    /// <summary>Gets a particle's own number, the same every frame of its trip: its lane's, and which of the lane's it is.</summary>
+    /// <param name="particle">The particle.</param>
+    /// <returns>The number.</returns>
+    internal int Id(int particle) => (_lane[particle] * Copies) + (_age[particle] / OrbFogLanes.RingFrames);
+
+    /// <summary>Gets whether a particle has broken away from its stream.</summary>
+    /// <param name="particle">The particle.</param>
+    /// <returns>Whether it strays.</returns>
+    internal bool Stray(int particle)
+    {
+        int stray = _lanes.Strays[_lane[particle]];
+        return stray >= 0 && _age[particle] >= stray * OrbFogLanes.KnotFrames;
+    }
+
+    /// <summary>Gets a landing on the crust: where its particle was taken in, before the fog's turn, and its tick.</summary>
+    /// <param name="landing">The landing, one of <see cref="Landings"/>.</param>
+    /// <param name="tick">The tick it landed.</param>
+    /// <returns>Its direction from the centre, a unit vector: x, y and z.</returns>
+    internal ReadOnlySpan<float> Landing(int landing, out long tick)
+    {
+        tick = _landTick[landing];
+        return _lanes.Landing(_landLane[landing]);
+    }
+
+    /// <summary>Gets how hard the core is pushing now: the ring's stored push at the fog's tick.</summary>
+    /// <returns>The drive, 1 on average.</returns>
+    internal double Drive() => _lanes.Push[(int)Ring(_tick)];
+
+    /// <summary>
+    /// Reads a particle's ribbon: its place now, between the two knots about it, then the knots behind it, newest first,
+    /// each the lane's first knot once the ribbon reaches back past its birth.
+    /// </summary>
+    /// <param name="particle">The particle.</param>
+    /// <param name="places">The ribbon's <see cref="Places"/> places: x, y, z and the width for each.</param>
+    internal void Trail(int particle, Span<float> places)
+    {
+        const int Channels = OrbFogLanes.Channels;
+        const int Knot = OrbFogLanes.KnotFrames;
+        int age = _age[particle];
+        int top = (age + Knot - 1) / Knot;
+        int low = Math.Max(0, top - (Places - 1));
+        OrbPacked.Widen(_lanes.Knots.Slice((_lanes.Start(_lane[particle]) + low) * Channels, (top - low + 1) * Channels), _lanes.Scale, _window);
+        int head = (top - low) * Channels;
+        float share = (float)(age % Knot) / Knot;
+        for (int channel = 0; channel < Channels; channel++)
+        {
+            float to = _window[head + channel];
+            places[channel] = share > 0 ? to + ((_window[head - Channels + channel] - to) * (1 - share)) : to;
+        }
+
+        for (int place = 1; place < Places; place++)
+        {
+            _window.AsSpan((Math.Max(0, top - place) - low) * Channels, Channels).CopyTo(places[(place * Channels)..]);
+        }
+    }
+
+    /// <summary>Gets the frames behind a particle's place now that each place of its ribbon lies.</summary>
+    /// <param name="particle">The particle.</param>
+    /// <param name="place">The place along its ribbon.</param>
+    /// <returns>The frames.</returns>
+    internal int FramesBehind(int particle, int place)
+    {
+        int age = _age[particle];
+        return place == 0 ? 0 : (place * OrbFogLanes.KnotFrames) - ((OrbFogLanes.KnotFrames - (age % OrbFogLanes.KnotFrames)) % OrbFogLanes.KnotFrames);
+    }
+
+    private static long Ring(long frames) => ((frames % OrbFogLanes.RingFrames) + OrbFogLanes.RingFrames) % OrbFogLanes.RingFrames;
+
+    private static int MostCopies(OrbFogLanes lanes)
+    {
+        int most = 0;
+        for (int lane = 0; lane < lanes.Count; lane++)
+        {
+            most = Math.Max(most, (lanes.TakenAge(lane) / OrbFogLanes.RingFrames) + 1);
+        }
+
+        return most;
+    }
+}

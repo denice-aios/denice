@@ -87,15 +87,16 @@ public sealed class OrbPlanetCostTests(ITestOutputHelper output)
         using var nothing = new SKNoDrawCanvas(Size, Size);
         var slot = SKRect.Create(Size, Size);
         OrbPose idle = OrbPose.AtRest(OrbLook.Idle) with { Faster = true };
-        OrbFlow flow = OrbFlow.Create();
+        OrbFog fog = OrbFog.Create(OrbMotion.Stored);
         OrbCrust crust = OrbCrust.Create(OrbParticles.Create());
-        OrbLines ribbons = OrbLines.Create(OrbFlow.Count, OrbFlow.Trail);
+        OrbLines ribbons = OrbLines.Create(fog.MostAlive, OrbFog.Places);
+        float[] trail = new float[OrbFog.Places * OrbFogLanes.Channels];
         using var paint = new SKPaint { BlendMode = SKBlendMode.Plus };
         double turnBetween = (2 * Math.PI / OrbScene.FogTurnSeconds) - (2 * Math.PI / OrbScene.CrustTurnSeconds);
         double[][] rounds = [.. Enumerable.Range(0, 5).Select(_ => new double[Rounds])];
         long tick = 10 * OrbOpening.FramesPerSecond;
         scene.Draw(nothing, (double)tick / OrbOpening.FramesPerSecond, slot, idle);
-        flow.MoveToTick(tick, idle.Faster);
+        fog.MoveToTick(tick, idle.Faster);
         long allocated = 0;
         int strips = 0;
         for (int round = 0; round < Rounds; round++)
@@ -104,20 +105,27 @@ public sealed class OrbPlanetCostTests(ITestOutputHelper output)
             long allocatedFrom = GC.GetAllocatedBytesForCurrentThread();
             rounds[0][round] = Time(clock, frame => scene.Draw(nothing, (double)(first + frame) / OrbOpening.FramesPerSecond, slot, idle));
             allocated = (GC.GetAllocatedBytesForCurrentThread() - allocatedFrom) / RoundFrames;
-            rounds[1][round] = Time(clock, frame => flow.MoveToTick(first + frame, idle.Faster));
-            rounds[2][round] = Time(clock, _ => crust.Feed(flow, turnBetween));
-            strips = Strips(flow, ribbons);
+            rounds[1][round] = Time(clock, frame =>
+            {
+                fog.MoveToTick(first + frame, idle.Faster);
+                for (int particle = 0; particle < fog.Count; particle++)
+                {
+                    fog.Trail(particle, trail);
+                }
+            });
+            rounds[2][round] = Time(clock, _ => crust.Feed(fog, turnBetween));
+            strips = Strips(fog, ribbons, trail);
             rounds[3][round] = Time(clock, _ =>
             {
                 ribbons.Draw(nothing, paint);
-                Strips(flow, ribbons);
+                Strips(fog, ribbons, trail);
             });
-            rounds[4][round] = Time(clock, _ => Strips(flow, ribbons));
+            rounds[4][round] = Time(clock, _ => Strips(fog, ribbons, trail));
             ribbons.Draw(nothing, paint);
             tick = first + RoundFrames;
         }
 
-        return new Parts(Median(rounds[0]), Median(rounds[1]), Median(rounds[2]), Math.Max(0, Median(rounds[3]) - Median(rounds[4])), (long)strips * OrbFlow.Trail * 3, allocated);
+        return new Parts(Median(rounds[0]), Median(rounds[1]), Median(rounds[2]), Math.Max(0, Median(rounds[3]) - Median(rounds[4])), (long)strips * OrbFog.Places * 3, allocated);
     }
 
     // The average milliseconds of one round's frames.
@@ -138,34 +146,27 @@ public sealed class OrbPlanetCostTests(ITestOutputHelper output)
         return sorted[sorted.Length / 2];
     }
 
-    // The flow's live particles' trails as strips, straight from their places: the count and shape of the ribbons Skia takes.
-    private static int Strips(OrbFlow flow, OrbLines ribbons)
+    // The fog's particles' ribbons as strips, straight from their places: the count and shape of the ribbons Skia takes.
+    private static int Strips(OrbFog fog, OrbLines ribbons, float[] trail)
     {
-        Span<SKPoint> places = stackalloc SKPoint[OrbFlow.Trail];
-        Span<float> widths = stackalloc float[OrbFlow.Trail];
-        Span<SKColor> colors = stackalloc SKColor[OrbFlow.Trail];
+        Span<SKPoint> places = stackalloc SKPoint[OrbFog.Places];
+        Span<float> widths = stackalloc float[OrbFog.Places];
+        Span<SKColor> colors = stackalloc SKColor[OrbFog.Places];
         colors.Fill(SKColors.White);
-        ReadOnlySpan<float> kept = flow.Places;
-        int strips = 0;
-        for (int particle = 0; particle < OrbFlow.Count; particle++)
+        for (int particle = 0; particle < fog.Count; particle++)
         {
-            if (!flow.Alive(particle))
+            fog.Trail(particle, trail);
+            for (int m = 0; m < OrbFog.Places; m++)
             {
-                continue;
-            }
-
-            for (int m = 0; m < OrbFlow.Trail; m++)
-            {
-                int at = ((particle * OrbFlow.Trail) + m) * 4;
-                places[m] = new SKPoint((Size / 2f) + (kept[at] * 9), (Size / 2f) - (kept[at + 1] * 9));
-                widths[m] = kept[at + 3];
+                int at = m * OrbFogLanes.Channels;
+                places[m] = new SKPoint((Size / 2f) + (trail[at] * 9), (Size / 2f) - (trail[at + 1] * 9));
+                widths[m] = trail[at + 3];
             }
 
             ribbons.Add(places, widths, colors);
-            strips++;
         }
 
-        return strips;
+        return fog.Count;
     }
 
     [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Auto)]
