@@ -4,7 +4,7 @@
 # build and output the result"): launches Denice through its REAL loader from an install layout, recording, with this
 # build's diagnostics script, and checks the run.
 #
-# Usage: eng/run-diagnostics.sh <install-layout> <rid> <out-dir>
+# Usage: eng/run-diagnostics.sh <install-layout> <rid> <out-dir> [repository-script]
 #   <install-layout>  a layout built by eng/build-install-layout.sh (the loader, versions/<version>/...)
 #   <rid>             osx-arm64 | osx-x64 | win-x64 | win-arm64 | linux-x64 | linux-arm64
 #   <out-dir>         receives diagnostics-<os>.mp4, diagnostics-<os>.txt (the run's result) and diagnostics-<os>.log
@@ -42,7 +42,7 @@
 # and the step fails when it cannot).
 set -euo pipefail
 
-[ $# -eq 3 ] || { echo "usage: $0 <install-layout> <rid> <out-dir>" >&2; exit 2; }
+[ $# -eq 3 ] || [ $# -eq 4 ] || { echo "usage: $0 <install-layout> <rid> <out-dir> [repository-script]" >&2; exit 2; }
 LAYOUT="$(cd "$1" && pwd)"
 RID="$2"
 mkdir -p "$3"
@@ -63,9 +63,25 @@ case "$RID" in
 esac
 [ -x "$LOADER" ] || { echo "run-diagnostics: no loader at $LOADER" >&2; exit 2; }
 
-NAME="$(tr -d '[:space:]' < "$REPO_ROOT/diagnostics/this-build")"
-SCRIPT="$REPO_ROOT/diagnostics/$NAME"
-[ -n "$NAME" ] && [ -f "$SCRIPT" ] || { echo "run-diagnostics: diagnostics/this-build names no script in diagnostics/ ('$NAME')" >&2; exit 2; }
+if [ $# -eq 3 ] && [ -n "${DIAGNOSTICS_SCRIPTS:-}" ]; then
+  # The plan supplies sorted repository paths, one per line.
+  status=0
+  index=0
+  while IFS= read -r path; do
+    index=$((index + 1))
+    directory="$(printf '%03d' "$index")"
+    printf 'Recording %s into %s/%s\n' "$path" "$OUT" "$directory"
+    if ! bash "$REPO_ROOT/eng/run-diagnostics.sh" "$LAYOUT" "$RID" "$OUT/$directory" "$path"; then
+      status=1
+    fi
+  done <<< "$DIAGNOSTICS_SCRIPTS"
+  printf '%s\n' "$DIAGNOSTICS_SCRIPTS" > "$OUT/scripts.txt"
+  exit "$status"
+fi
+NAME="${4:-diagnostics/$(tr -d '[:space:]' < "$REPO_ROOT/diagnostics/this-build")}"
+case "$NAME" in /*|../*|*/../*|*/..) echo "run-diagnostics: invalid repository script path '$NAME'" >&2; exit 2;; esac
+SCRIPT="$REPO_ROOT/$NAME"
+[ -f "$SCRIPT" ] || { echo "run-diagnostics: no repository script at '$NAME'" >&2; exit 2; }
 RECORDING_SIZE=1920x1080
 VIDEO="$OUT/diagnostics-$OS.mp4"
 RESULT="$OUT/diagnostics-$OS.txt"
@@ -83,6 +99,11 @@ trap 'rm -rf "$HOME_DIR" "$START_MARK"' EXIT
 if [ "$OS" = macos ]; then
   mkdir -p "$HOME_DIR/Library/Application Support/Denice/versions"
   cp -R "$LAYOUT/versions/." "$HOME_DIR/Library/Application Support/Denice/versions/"
+elif [ $# -eq 4 ]; then
+  # The loader writes beside the non-Mac layout. Each script starts from the same clean build.
+  mkdir -p "$HOME_DIR/layout"
+  cp -R "$LAYOUT/." "$HOME_DIR/layout/"
+  LOADER="$HOME_DIR/layout/${LOADER##*/}"
 fi
 
 # Git Bash on Windows: the loader takes Windows paths.
@@ -241,7 +262,7 @@ fi
 
 {
   echo "Denice diagnostics on $OS ($RID)"
-  echo "script: diagnostics/$NAME"
+  echo "script: $NAME"
   echo "commit: $COMMIT"
   echo "exit: $exit_code"
   [ -z "$killed" ] || echo "killed: $killed"

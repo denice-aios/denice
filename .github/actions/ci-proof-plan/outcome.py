@@ -1,0 +1,70 @@
+"""Check that each scheduled probe unit and reused result produced its declared evidence."""
+import json
+import os
+from pathlib import Path
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from proofs import run  # noqa: E402
+
+
+def main():
+    env = os.environ
+    units = json.loads(env["PROBE_UNITS"])
+    needs = json.loads(env["PROBE_NEEDS"])
+    repo, run_id = env["GITHUB_REPOSITORY"], env["GITHUB_RUN_ID"]
+    pages = json.loads(run("gh", "api", "--paginate", "--slurp",
+                           f"repos/{repo}/actions/runs/{run_id}/artifacts?per_page=100"))
+    run_url = f"https://github.com/{repo}/actions/runs/{run_id}"
+    artifacts = {item["name"]: f"{run_url}/artifacts/{item['id']}" for page in pages for item in page["artifacts"]
+                 if not item["expired"]}
+    failures = []
+    outcomes = {}
+    for name, unit in units.items():
+        job = needs[unit["job"]]
+        state = job["result"]
+        proof_name = "probe-proof-" + unit["key"]
+        if unit["hit"]:
+            state = "reused"
+        elif name in {"gpu-linux", "gpu-windows"}:
+            if job["outputs"].get("gpu_passed") == "true":
+                state = "success"
+            elif state == "success":
+                state = "hardware tests produced no passing result"
+        elif proof_name in artifacts:
+            # An independent phase in a bundled job can succeed before a different phase fails.
+            state = "success"
+        declared = unit["artifacts"]
+        missing = sorted(set(declared) - artifacts.keys())
+        if state not in {"success", "reused"} or missing:
+            failures.append(f"{name}: {state}" + (f"; missing {', '.join(missing)}" if missing else ""))
+        outcomes[name] = {
+            "status": state, "job": unit["job"], "selection": unit["selection"],
+            "reused_from": f"https://github.com/{repo}/actions/runs/{unit['hit']['run_id']}" if unit["hit"] else None,
+            "artifacts": {artifact: artifacts.get(artifact) for artifact in declared},
+        }
+    for name, result in needs.items():
+        if result["result"] not in {"success", "skipped"}:
+            failures.append(f"{name}: {result['result']}")
+    if needs["version"]["result"] != "success":
+        failures.append("version did not succeed")
+    if needs["windows-start"]["result"] != "skipped" and needs["windows-stop"]["result"] != "success":
+        failures.append("windows-stop did not complete successfully after windows-start")
+    Path(env["RUNNER_TEMP"], "probe-outcome.json").write_text(json.dumps({
+        "sha": env["GITHUB_SHA"], "workflow_sha": env["GITHUB_WORKFLOW_SHA"], "run": run_url,
+        "units": outcomes, "failures": failures,
+    }, indent=2) + "\n", encoding="utf-8")
+    with open(env["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
+        summary.write("### Probe outcomes\n\n| Unit | Result | Evidence |\n|---|---|---|\n")
+        for name, outcome in outcomes.items():
+            links = [f"[{artifact}]({url})" for artifact, url in outcome["artifacts"].items() if url]
+            if outcome["reused_from"]:
+                links.insert(0, f"[prior run]({outcome['reused_from']})")
+            summary.write(f"| {name} | {outcome['status']} | {', '.join(links)} |\n")
+    for failure in failures:
+        print(f"::error::{failure}")
+    return int(bool(failures))
+
+
+if __name__ == "__main__":
+    sys.exit(main())
