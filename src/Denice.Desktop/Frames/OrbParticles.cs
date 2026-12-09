@@ -4,7 +4,7 @@ namespace Denice.Desktop.Frames;
 
 /// <summary>
 /// The approved orb's seeded particles (denice-orb.js, seed 11), drawn once in its order: the sphere's draws (passed over
-/// to keep the seed's order: the fog is now a flow, <see cref="OrbFlow"/>, of as many particles), the crust's thin shell
+/// to keep the seed's order: the fog is now a flow, <see cref="OrbFlow"/>, of as many particles, baked into lanes), the crust's thin shell
 /// and its links, the core's points at rest (the nexus, the living core,
 /// where the approved orb's core points start) and each core point's stagger in the morph. Every group is doubled from the
 /// approved orb's (Tim: "I THOUGHT I DOUBLED IT."): core 12,000, sphere 4,000, crust 5,200. The core follows the core rig

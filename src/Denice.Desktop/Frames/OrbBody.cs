@@ -8,7 +8,7 @@ namespace Denice.Desktop.Frames;
 /// (<see cref="OrbSkin"/>). The core's points have two patterns at rest, the nexus (the living core) and the Adaptive AI
 /// Enterprise mark (<see cref="OrbMark"/>), each tied to the core rig where it lies, and each point moves from one to the
 /// other by the look's morph and its own stagger. The planet's crust turns as one body and its fog is a flow
-/// (<see cref="OrbCrust"/>, <see cref="OrbFlow"/>), so neither follows the shell rig. Positions are in the orb's units; the
+/// (<see cref="OrbCrust"/>, <see cref="OrbFog"/>), so neither follows the shell rig. Positions are in the orb's units; the
 /// orb (<see cref="OrbScene"/>) places the core inside its turn and size. Used by one thread at a time.
 /// </summary>
 internal sealed class OrbBody

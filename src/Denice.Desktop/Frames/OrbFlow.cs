@@ -24,7 +24,11 @@ namespace Denice.Desktop.Frames;
 /// the same video. The base design keeps each particle's sudden changes (its corners and its new widths) at least a third
 /// of a second apart, at most 3 a second (Tim: "WE LIMITED all motion to 3 per seciond BY DESIGN"); the faster mode, while
 /// the OS Reduce Motion setting is off, changes at the design's own moments. Positions are in the orb's units, before the
-/// fog's turn. Used by one thread at a time.
+/// fog's turn. Every birth and every taking in falls on a knot of the fog's lanes (<see cref="OrbFogLanes.KnotFrames"/>).
+/// </para>
+/// <para>
+/// The app no longer runs it each frame: it is the formula the fog's lanes are baked from ahead of time
+/// (<see cref="OrbFogBake"/>), and the fog is played from them (<see cref="OrbFog"/>). Used by one thread at a time.
 /// </para>
 /// </summary>
 internal sealed class OrbFlow
