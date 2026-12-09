@@ -1,5 +1,6 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
+using System.Text;
 using System.Threading.Channels;
 using Denice.Abstractions.Contracts;
 using Denice.Composition;
@@ -17,25 +18,16 @@ namespace Denice.Tests;
 /// <summary>
 /// The forced crash of the web engine's graphics as a script runs it (diagnostics/graphics-crash.yaml): the message card,
 /// the pause, the crash action that ends when the part reports Down through the status door, and the loop that reads the
-/// part's state as the fact <c>webengine.graphics</c>. The status door is the real one; the crash is a test trigger and
+/// part's state as the fact <c>webengine.graphics</c>, then the CPU card once the part is up again. The status door is the real one; the crash is a test trigger and
 /// the clock is fake, advanced timer by timer.
 /// </summary>
 public sealed class GraphicsCrashScriptTests : IDisposable
 {
     private const string Message = "Display Graphics System Crash";
 
-    // diagnostics/graphics-crash.yaml, line for line.
-    private static readonly string CrashScript = TestScripts.Script(
-        $"- call: {{ action: diagnostics.show, with: {{ card: message, message: \"{Message}\" }} }}",
-        "- call: { action: diagnostics.show, with: { card: os } }",
-        "- call: { action: pause, with: { seconds: 3 } }",
-        "- call: { action: webengine.graphics.crash }",
-        "- while:",
-        "    test: { equal: [ { fact: webengine.graphics }, down ] }",
-        "    do:",
-        "      - call: { action: pause, with: { seconds: 0.1 } }",
-        "- call: { action: pause, with: { seconds: 5 } }",
-        "- end:");
+    // diagnostics/graphics-crash.yaml itself, embedded in this assembly (Denice.Tests.csproj), so the tests below run the
+    // script CI runs.
+    private static readonly string CrashScript = EmbeddedScript("Denice.Tests.Diagnostics.graphics-crash.yaml");
 
     private readonly ScriptRunLog _log = new();
     private readonly FakeTimeProvider _time = new();
@@ -61,7 +53,7 @@ public sealed class GraphicsCrashScriptTests : IDisposable
     public void Dispose() => _registered?.Dispose();
 
     [Fact]
-    public async Task TheCrashScript_ShowsTheMessageThenTheOs_ForcesTheCrash_WaitsWhileDown_UntilUpAgain_AndPasses()
+    public async Task TheCrashScript_ShowsTheMessageThenTheOs_ForcesTheCrash_WaitsWhileDown_UntilUpAgain_ThenShowsTheCpu_AndPasses()
     {
         var trigger = TestGraphicsCrashTrigger.Create(_log, () => Report(PartState.Down, "process 2 ended"));
         using TestLayer t = Layer(trigger);
@@ -84,9 +76,11 @@ public sealed class GraphicsCrashScriptTests : IDisposable
             "7 Passed",
             "10 Passed",
             "11 Passed",
-            "12 Passed");
+            "12 Passed",
+            "13 Passed",
+            "14 Passed");
         end.State.Should().Be(StepState.Passed);
-        _log.Shown.Should().Equal(DiagnosticsCard.Message, DiagnosticsCard.Os);
+        _log.Shown.Should().Equal(DiagnosticsCard.Message, DiagnosticsCard.Os, DiagnosticsCard.Cpu);
         _log.Messages.Should().Equal(Message);
         _log.Crashes.Should().Be(1);
         StatusLines().Should().Equal(
@@ -130,6 +124,16 @@ public sealed class GraphicsCrashScriptTests : IDisposable
 
     // Each step as "line state".
     private static string[] Listing(RunSnapshot run) => [.. run.Steps.Select(step => $"{step.Line} {step.State}")];
+
+    // An embedded script's text.
+    private static string EmbeddedScript(string resource)
+    {
+        using Stream stream = typeof(GraphicsCrashScriptTests).Assembly.GetManifestResourceStream(resource)
+            ?? throw new InvalidOperationException($"Denice.Tests is missing its embedded script {resource}.");
+        using var bytes = new MemoryStream();
+        stream.CopyTo(bytes);
+        return Encoding.UTF8.GetString(bytes.ToArray());
+    }
 
     // A part's report, as the watcher of the web engine's graphics process makes it.
     private static void Report(PartState state, string reason) => ServiceLookup.Get<IStatus>().Report(IStatus.WebEngineGraphics, state, reason);
