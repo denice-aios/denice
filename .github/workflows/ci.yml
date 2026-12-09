@@ -1808,7 +1808,7 @@ jobs:
           keys: ${{ needs.plan.outputs.keys }}
 
   probe-outcome:
-    needs: [plan, version, restore, macos, windows, linux, linux-media, target-tests, rust-gate, coverage, gpu-linux, gpu-windows, gpu-proof-save, windows-start, windows-stop, requirements, release-checks, backmerge-checks, devsetup-checks]
+    needs: [plan, version, restore, macos, windows, linux, linux-media, target-tests, rust-gate, coverage, gpu-linux, gpu-windows, gpu-proof-save, windows-start, windows-stop, linux-start, linux-stop, requirements, release-checks, backmerge-checks, devsetup-checks]
     if: ${{ always() && needs.plan.outputs.mode == 'probe' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -1917,13 +1917,14 @@ jobs:
 
   # The Linux GPU check of the fast and main stages (Tim, 2026-11-29: "fast | Internal releases | Linux GPU tests",
   # spend approved; main is ALL GPU): every pull request into fast or main and every push to fast or main runs the
-  # linux-x64 hardware fixtures on the hosted NVIDIA T4, on this run's own build. The gate requires it there, so a
-  # failure blocks the merge and the release.
+  # linux-x64 hardware fixtures on the Azure NVIDIA T4 VM, on this run's own build. The gate requires it there, so a
+  # failure blocks the merge and the release. linux-start (which holds this job's run condition) starts the VM first;
+  # linux-stop deallocates it after, the same way as gpu-windows.
   gpu-linux:
     # linux (or restore, when linux is proven) provides the linux-x64 layout its diagnostics run launches.
-    needs: [version, linux-media, plan, linux, restore]
+    needs: [version, linux-media, plan, linux-start, linux, restore]
     # The plan runs it on the fast and main stages unless a passing linux-x64 GPU proof of the same source exists.
-    if: ${{ !cancelled() && contains(needs.plan.outputs.run, '"gpu-linux"') && needs.version.result == 'success' && contains(fromJSON('["success","skipped"]'), needs.linux-media.result) && (contains(fromJSON('["success","skipped"]'), needs.linux.result) || (needs.plan.outputs.mode == 'probe' && needs.linux.outputs.probe_build_ready == 'true')) && contains(fromJSON('["success","skipped"]'), needs.restore.result) }}
+    if: ${{ !cancelled() && needs.linux-start.result == 'success' && contains(needs.plan.outputs.run, '"gpu-linux"') && needs.version.result == 'success' && contains(fromJSON('["success","skipped"]'), needs.linux-media.result) && (contains(fromJSON('["success","skipped"]'), needs.linux.result) || (needs.plan.outputs.mode == 'probe' && needs.linux.outputs.probe_build_ready == 'true')) && contains(fromJSON('["success","skipped"]'), needs.restore.result) }}
     uses: ./.github/workflows/desktop-capability.yml
     permissions:
       contents: read
@@ -2019,37 +2020,67 @@ jobs:
           keys: ${{ needs.plan.outputs.keys }}
           artifacts: diagnostics-windows
 
-  # The Windows GPU runner is one of several Azure T4 VMs, one per region, kept deallocated (eng/windows-gpu-vm.sh).
-  # windows-start starts the first one with Azure capacity before gpu-windows and windows-stop deallocates every one after
-  # it whatever happens, unless another run still needs them (a job of it queued or running on their runners' label, or
-  # between its own windows-start and windows-stop): then that run's stop, the reaper or the Azure backstop does. Both
-  # call windows-gpu-vm.yml, whose job runs in the windows-gpu environment, because only its jobs can read the AZURE_*
-  # secrets: desktop-capability.yml is called with no secrets and no id-token permission. The first GPU proof
-  # (gpu-first-proof.yml) starts and stops the VM the same way.
+  # The Windows and Linux GPU runners are each one of several Azure T4 VMs, one per region, kept deallocated
+  # (eng/gpu-vm.sh). <os>-start starts the first one with Azure capacity before gpu-<os> and <os>-stop deallocates every
+  # one of that OS after it whatever happens, unless another run still needs them (a job of it queued or running on
+  # their runners' label, or between its own <os>-start and <os>-stop): then that run's stop, the reaper or the Azure
+  # backstop does. All call gpu-vm.yml, whose job runs in the windows-gpu environment, because only its jobs can read the
+  # AZURE_* secrets: desktop-capability.yml is called with no secrets and no id-token permission. The first GPU proof
+  # (gpu-first-proof.yml) starts and stops the VMs the same way.
   windows-start:
     needs: [version, plan]
     # On the dev and main stages the plan runs gpu-windows (and so boots the VM) only without a passing win-x64 GPU proof
     # of the same source.
     if: ${{ !cancelled() && contains(needs.plan.outputs.run, '"gpu-windows"') && (needs.plan.outputs.mode == 'legacy' || needs.version.result == 'success') }}
-    uses: ./.github/workflows/windows-gpu-vm.yml
+    uses: ./.github/workflows/gpu-vm.yml
     permissions:
       contents: read
       actions: read
       id-token: write
     secrets: inherit
     with:
+      os: windows
       command: start
 
   windows-stop:
     needs: [windows-start, gpu-windows]
     if: always() && needs.windows-start.result != 'skipped'
-    uses: ./.github/workflows/windows-gpu-vm.yml
+    uses: ./.github/workflows/gpu-vm.yml
     permissions:
       contents: read
       actions: read
       id-token: write
     secrets: inherit
     with:
+      os: windows
+      command: deallocate
+
+  linux-start:
+    needs: [version, plan]
+    # On the fast and main stages the plan runs gpu-linux (and so boots a VM) only without a passing linux-x64 GPU proof
+    # of the same source.
+    if: ${{ !cancelled() && contains(needs.plan.outputs.run, '"gpu-linux"') && needs.version.result == 'success' }}
+    uses: ./.github/workflows/gpu-vm.yml
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+    secrets: inherit
+    with:
+      os: linux
+      command: start
+
+  linux-stop:
+    needs: [linux-start, gpu-linux]
+    if: always() && needs.linux-start.result != 'skipped'
+    uses: ./.github/workflows/gpu-vm.yml
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+    secrets: inherit
+    with:
+      os: linux
       command: deallocate
 
   # The loader work's finish line (rust/REQUIREMENTS.md E2), as its own check (Tim, pkg-d4e90c3ce176 first-release:

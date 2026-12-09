@@ -298,8 +298,8 @@ jobs:
           overwrite: ${{ env.CI_PROBE == 'true' }}
           retention-days: 7
 
-  # Hosted Windows targets run on the Azure T4 VM (eng/windows-gpu-vm.sh), which this workflow never starts or stops:
-  # the callers' windows-start / windows-stop jobs (windows-gpu-vm.yml) do, in the windows-gpu environment, so no Azure secret or id-token
+  # Hosted Windows targets run on the Azure T4 VM (eng/gpu-vm.sh), which this workflow never starts or stops:
+  # the callers' windows-start / windows-stop jobs (gpu-vm.yml) do, in the windows-gpu environment, so no Azure secret or id-token
   # permission reaches this workflow (and no caller passes it secrets). The VM must be running when this job is queued.
   windows:
     needs: [prepare, windows-fixtures]
@@ -622,6 +622,8 @@ jobs:
           overwrite: ${{ env.CI_PROBE == 'true' }}
           retention-days: 7
 
+  # Hosted Linux targets run on the Azure T4 VM the same way: the callers' linux-start / linux-stop jobs start and
+  # deallocate it (eng/gpu-vm.sh). The VM must be running when this job is queued.
   linux:
     needs: [prepare, windows, linux-fixtures]
     if: always() && needs.prepare.result == 'success' && (needs.linux-fixtures.result == 'success' || needs.linux-fixtures.result == 'skipped' || (inputs.probe && inputs.probe_diagnostics != '')) && (inputs.target == 'hosted-linux' || inputs.target == 'hosted-both')

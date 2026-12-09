@@ -3,7 +3,8 @@
 # the pull request, its head and that run are the ones in the DENICE_GPU_PROOF_* variables. It is its own workflow so a
 # label never starts ci.yml: a labeled ci.yml run skipped every job and posted those skips under CI's own check names,
 # gate included, and GitHub counts a skipped required check as passing. desktop-capability.yml's prepare job checks the
-# same identity again. windows-start starts a Windows GPU VM for a target with a Windows leg; windows-stop deallocates it.
+# same identity again. windows-start / linux-start start a GPU VM of that OS for a target with that leg (eng/gpu-vm.sh);
+# windows-stop / linux-stop deallocate them.
 name: First GPU proof
 
 on:
@@ -28,26 +29,40 @@ jobs:
   windows-start:
     needs: approved
     if: vars.DENICE_GPU_PROOF_TARGET == 'hosted-windows' || vars.DENICE_GPU_PROOF_TARGET == 'hosted-both'
-    uses: ./.github/workflows/windows-gpu-vm.yml
+    uses: ./.github/workflows/gpu-vm.yml
     permissions:
       contents: read
       actions: read
       id-token: write
     secrets: inherit
     with:
+      os: windows
       command: start
 
-  # The Linux leg runs whatever happens to the Windows VM: when windows-start fails, hosted-both runs as hosted-linux (the
-  # Windows leg would only wait on a runner that never comes), and hosted-windows has nothing left to run.
+  linux-start:
+    needs: approved
+    if: vars.DENICE_GPU_PROOF_TARGET == 'hosted-linux' || vars.DENICE_GPU_PROOF_TARGET == 'hosted-both'
+    uses: ./.github/workflows/gpu-vm.yml
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+    secrets: inherit
+    with:
+      os: linux
+      command: start
+
+  # Each leg runs whatever happens to the other OS's VM: when one start fails, hosted-both runs as the other OS's target
+  # (the failed leg would only wait on a runner that never comes). A target with no hosted leg starts no VM.
   gpu-proof:
-    needs: [approved, windows-start]
-    if: ${{ !cancelled() && needs.approved.result == 'success' && (contains(fromJSON('["success","skipped"]'), needs.windows-start.result) || vars.DENICE_GPU_PROOF_TARGET == 'hosted-both') }}
+    needs: [approved, windows-start, linux-start]
+    if: ${{ !cancelled() && needs.approved.result == 'success' && (needs.windows-start.result == 'success' || needs.linux-start.result == 'success' || (needs.windows-start.result == 'skipped' && needs.linux-start.result == 'skipped')) }}
     uses: ./.github/workflows/desktop-capability.yml
     permissions:
       contents: read
       actions: read
     with:
-      target: ${{ vars.DENICE_GPU_PROOF_TARGET == 'hosted-both' && needs.windows-start.result != 'success' && 'hosted-linux' || vars.DENICE_GPU_PROOF_TARGET }}
+      target: ${{ needs.windows-start.result == 'success' && needs.linux-start.result == 'success' && 'hosted-both' || needs.windows-start.result == 'success' && 'hosted-windows' || needs.linux-start.result == 'success' && 'hosted-linux' || vars.DENICE_GPU_PROOF_TARGET }}
       windows_check: hardware-fixtures
       linux_check: hardware-fixtures
       build_run_id: ${{ vars.DENICE_GPU_PROOF_BUILD_RUN }}
@@ -55,11 +70,25 @@ jobs:
   windows-stop:
     needs: [windows-start, gpu-proof]
     if: always() && needs.windows-start.result != 'skipped'
-    uses: ./.github/workflows/windows-gpu-vm.yml
+    uses: ./.github/workflows/gpu-vm.yml
     permissions:
       contents: read
       actions: read
       id-token: write
     secrets: inherit
     with:
+      os: windows
+      command: deallocate
+
+  linux-stop:
+    needs: [linux-start, gpu-proof]
+    if: always() && needs.linux-start.result != 'skipped'
+    uses: ./.github/workflows/gpu-vm.yml
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+    secrets: inherit
+    with:
+      os: linux
       command: deallocate

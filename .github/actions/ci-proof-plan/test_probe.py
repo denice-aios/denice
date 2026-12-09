@@ -248,7 +248,7 @@ class ProbeOutcome(unittest.TestCase):
         units = {name: {"job": "gpu-windows", "key": key, "hit": None, "selection": "inherited or selected by system",
                         "artifacts": [artifact]} for (name, key), artifact in
                  zip(self.KEYS.items(), ("probe-gpu-windows-evidence", "diagnostics-windows"))}
-        needs = {name: {"result": "skipped", "outputs": {}} for name in ("windows-start", "windows-stop")}
+        needs = {name: {"result": "skipped", "outputs": {}} for name in ("windows-start", "windows-stop", "linux-start", "linux-stop")}
         needs.update({"version": {"result": "success", "outputs": {}},
                       "gpu-windows": {"result": job_result, "outputs": job_outputs}})
         names = ["probe-gpu-windows-evidence", "diagnostics-windows"]
