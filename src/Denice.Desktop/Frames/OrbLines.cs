@@ -8,7 +8,10 @@ namespace Denice.Desktop.Frames;
 /// The orb's lines (the crust's links) and its ribbons (the fog's trails of light), gathered each frame and drawn in a few
 /// batched calls instead of one call each. Each is a feathered strip through its places: full light along its middle and
 /// none at its edges, its half-width out on each side, so a line carries the light of an antialiased line of that width
-/// and a ribbon's light falls off softly across it (Skia's own strokes cannot change width along their length). A line is
+/// and a ribbon's light falls off softly across it (Skia's own strokes cannot change width along their length). A strip
+/// is two vertices across, one at each edge, each with the place's colour; the feather across it is a gradient the
+/// vertices' texture places map onto, from none at one edge through full light at the middle to none at the other, so it
+/// takes a third fewer vertices and half the triangles of a strip with a vertex at its middle. A line is
 /// a strip of two places; a ribbon's places each have their own width and light, so it can taper and fade, and each
 /// ribbon has as many places as it needs, up to the most the strips were made with (a straight run needs only its ends).
 /// The strips add their light as the orb's lines do. The strips are packed one after another into batches small enough
@@ -20,10 +23,21 @@ internal sealed class OrbLines
     /// <summary>The lines (strips of two places) one draw call takes.</summary>
     internal const int BatchLines = BatchVertices / (2 * Across);
 
-    // 2,048 places a batch: small enough that a frame's last, part-filled batch wastes little.
+    // 3,072 places a batch: small enough that a frame's last, part-filled batch wastes little.
     private const int BatchVertices = 6144;
-    private const int Across = 3;
-    private const int IndicesPerSegment = 12;
+    private const int Across = 2;
+    private const int IndicesPerSegment = 6;
+
+    // The feather across a strip, on the vertices' texture places: 0 at one edge, 1 at the other.
+    private static readonly SKShader Feather = SKShader.CreateLinearGradient(
+        new SKPoint(0, 0),
+        new SKPoint(1, 0),
+        [SKColors.White.WithAlpha(0), SKColors.White, SKColors.White.WithAlpha(0)],
+        [0, 0.5f, 1],
+        SKShaderTileMode.Clamp);
+
+    private static readonly SKPoint Edge = new(0, 0);
+    private static readonly SKPoint OtherEdge = new(1, 0);
     private readonly List<Batch> _batches = [];
     private readonly int _places;
     private readonly int _capacity;
@@ -111,14 +125,12 @@ internal sealed class OrbLines
             SKColor middle = colors[place];
             int v = first + (place * Across);
             batch.Positions[v] = places[place] - normal;
-            batch.Positions[v + 1] = places[place];
-            batch.Positions[v + 2] = places[place] + normal;
-            batch.Colors[v] = middle.WithAlpha(0);
+            batch.Positions[v + 1] = places[place] + normal;
+            batch.Colors[v] = middle;
             batch.Colors[v + 1] = middle;
-            batch.Colors[v + 2] = middle.WithAlpha(0);
         }
 
-        // Each segment is two quads, edge to middle on each side.
+        // Each segment is a quad from edge to edge.
         Span<ushort> indices = batch.Indices.AsSpan(batch.IndexCount, (count - 1) * IndicesPerSegment);
         for (int segment = 0; segment < count - 1; segment++)
         {
@@ -137,6 +149,8 @@ internal sealed class OrbLines
     {
         ArgumentNullException.ThrowIfNull(canvas);
         ArgumentNullException.ThrowIfNull(paint);
+        using SKPaint feathered = paint.Clone();
+        feathered.Shader = Feather;
         Handed = 0;
         Drawn = _count;
         DrawnPlaces = 0;
@@ -153,8 +167,8 @@ internal sealed class OrbLines
                 Array.Clear(batch.Indices, batch.IndexCount, batch.Cleared - batch.IndexCount);
             }
 
-            // The vertices' own colours are the light (Dst keeps them); the paint adds it to the frame.
-            canvas.DrawVertices(SKVertexMode.Triangles, batch.Positions, null, batch.Colors, SKBlendMode.Dst, batch.Indices, paint);
+            // The vertices' own colours are the light, feathered across (Modulate); the paint adds it to the frame.
+            canvas.DrawVertices(SKVertexMode.Triangles, batch.Positions, batch.Places, batch.Colors, SKBlendMode.Modulate, batch.Indices, feathered);
             Handed += batch.Positions.Length;
             DrawnPlaces += batch.Vertices / Across;
             batch.Cleared = batch.IndexCount;
@@ -166,21 +180,15 @@ internal sealed class OrbLines
         _batch = 0;
     }
 
-    /// <summary>A segment's two quads, edge to middle on each side, from its first place's first vertex.</summary>
+    /// <summary>A segment's quad, edge to edge, from its first place's first vertex.</summary>
     private static void Quads(Span<ushort> into, int v)
     {
-        into[11] = (ushort)(v + 4);
+        into[5] = (ushort)(v + 2);
         into[0] = (ushort)v;
         into[1] = (ushort)(v + 1);
-        into[2] = (ushort)(v + 3);
+        into[2] = (ushort)(v + 2);
         into[3] = (ushort)(v + 1);
-        into[4] = (ushort)(v + 4);
-        into[5] = (ushort)(v + 3);
-        into[6] = (ushort)(v + 1);
-        into[7] = (ushort)(v + 2);
-        into[8] = (ushort)(v + 4);
-        into[9] = (ushort)(v + 2);
-        into[10] = (ushort)(v + 5);
+        into[4] = (ushort)(v + 3);
     }
 
     /// <summary>The batch with room for a strip of a number of places: the one being filled, or the next.</summary>
@@ -203,6 +211,9 @@ internal sealed class OrbLines
     private sealed class Batch(int indexRoom)
     {
         internal SKPoint[] Positions { get; } = new SKPoint[BatchVertices];
+
+        // Each vertex's place on the feather: every place's first vertex at one edge, its second at the other.
+        internal SKPoint[] Places { get; } = [.. Enumerable.Range(0, BatchVertices).Select(v => v % Across == 0 ? Edge : OtherEdge)];
 
         internal SKColor[] Colors { get; } = new SKColor[BatchVertices];
 
