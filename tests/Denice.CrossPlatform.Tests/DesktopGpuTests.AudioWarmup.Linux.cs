@@ -86,7 +86,7 @@ public sealed partial class DesktopGpuTests
     {
         TimeProvider clock = ServiceLookup.Get<TimeProvider>();
         var trace = new AudioWarmupTrace(clock);
-        using FakeMixerOutput? speakers = productionOutput ? null : new FakeMixerOutput(renderCycle: trace.Render, observeWake: trace.Wake);
+        using FakeMixerOutput? speakers = productionOutput ? null : new FakeMixerOutput(renderCycle: trace.Render, observeWake: trace.Wake, missedSlots: LinuxMissedSlots);
         if (speakers is not null)
         {
             layer.Use<IMixerOutput>(speakers);
@@ -97,7 +97,7 @@ public sealed partial class DesktopGpuTests
             outputDevice.ObservePulseRender = trace.PulseRender;
         }
 
-        trace.Event(productionOutput ? "production Linux audio output; headless PulseAudio null sink" : "simulated output; fixed 240-frame slots");
+        trace.Event(productionOutput ? "production Linux audio output; headless PulseAudio null sink" : "simulated output; fixed 240-frame slots, missed slots rendered as PulseAudio requests them");
         layer.Use<IRedirectionProbe>(trace).Wrap<IVideoEncoder>(encoder => new WindowSizeHost(encoder, trace.Observe, trace.Video));
         var showFinished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         IStartupTimeline startup = new StartupTimeline(clock.GetTimestamp(), line => trace.Event(line), () => showFinished.TrySetResult());

@@ -58,6 +58,13 @@ public sealed partial class DesktopGpuTests
     private const int RecordingDebugPort = 9225;
 
     /// <summary>
+    /// What the device-free output of a fixture that records the mix does with the slots a late wake missed: on Linux the
+    /// mixer plays through a PulseAudio playback stream, which requests every frame of its timeline and plays a late request
+    /// from its server buffer, so the output renders the missed slots rather than skipping them as a Core Audio device does.
+    /// </summary>
+    private const FakeMixerOutput.MissedSlots LinuxMissedSlots = FakeMixerOutput.MissedSlots.Render;
+
+    /// <summary>
     /// The recording scenario's duration from the first application page: the rest of the boot show (4.5 s from the first
     /// frame), then the ramps, which start after it and take 3.5 s.
     /// </summary>
@@ -510,7 +517,7 @@ public sealed partial class DesktopGpuTests
     private static void AssertDesktopRecording(TestLayer t, string output)
     {
         string recording = Path.Combine(output, "linux-desktop-recording.mp4");
-        using var speakers = new FakeMixerOutput();
+        using var speakers = new FakeMixerOutput(missedSlots: LinuxMissedSlots);
         WindowSizeHost? host = null;
         t.Use<IMixerOutput>(speakers).Wrap<IVideoEncoder>(encoder => host = new WindowSizeHost(encoder));
         IPlatformDesktop desktop = ServiceLookup.Get<IPlatformDesktop>();
