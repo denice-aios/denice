@@ -52,6 +52,12 @@ internal sealed class LinuxVideoEncoder : IVideoEncoder
     /// <inheritdoc />
     public string Readiness => string.Create(CultureInfo.InvariantCulture, $"source queue {Graph.QueuedFrames}/{GstRecordingGraph.MaximumQueuedFrames}, CUDA frames held {Cuda.OutstandingFrames}/{MaximumOutstandingFrames} (slot x GStreamer references: {Cuda.HeldFrames})");
 
+    /// <summary>Gets the number of video buffers currently queued in appsrc.</summary>
+    internal ulong QueuedVideoBuffers => Graph.QueuedFrames;
+
+    /// <summary>Gets the CUDA input frames currently held by the recording graph.</summary>
+    internal int HeldVideoFrames => Cuda.OutstandingFrames;
+
     private GstRecordingGraph Graph => _graph!;
 
     private LinuxCudaContext Cuda => _cuda!;

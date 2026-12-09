@@ -9,10 +9,12 @@ namespace Denice.CrossPlatform.Tests;
 /// A test-only mixer output with no device that behaves like one: a background loop renders one cycle of its I/O buffer
 /// (by default 240 frames, 5 ms at 48 kHz) per buffer period of the injected clock, stamped with the cycle's output time and
 /// sample time (the start plus one buffer period, and one buffer of frames, per slot), so the mixer core runs at real-time
-/// pace on any OS, including hosts with no audio endpoint. Like a Core Audio device it never renders cycles back to back to
-/// catch up: a wake later than a whole buffer past the next cycle's slot renders the slot due now, and the slots it missed
-/// are skipped, counted (<see cref="SkippedCycles"/>, <see cref="LateWakes"/>) and visible to the mixer as the jump in host
-/// and sample time.
+/// pace on any OS, including hosts with no audio endpoint. A wake later than a whole buffer past the next cycle's slot is
+/// counted (<see cref="LateWakes"/>, <see cref="LongestLate"/>) and handled as the modelled device handles it
+/// (<see cref="MissedSlots"/>): like a Core Audio device by default, it never renders cycles back to back to catch up; it
+/// renders the slot due now, and the slots it missed are skipped, counted (<see cref="SkippedCycles"/>) and visible to the
+/// mixer as the jump in host and sample time. Like a PulseAudio playback stream, which asks for every frame of its timeline
+/// and absorbs a late request in its server-side buffer, it renders the missed slots back to back instead.
 /// Nothing reaches any device. A recording output also keeps every cycle's host time and its left channel (empty when
 /// silent), the drained mix a fixture reads back (<see cref="Recorded"/>). An OS whose mixer renders through its own
 /// device structures (the macOS Core Audio cycle) supplies the <see cref="CycleRenderer"/> that fills one cycle.
@@ -28,6 +30,8 @@ internal sealed class FakeMixerOutput : IMixerOutput
     private readonly int _bufferFrames;
     private readonly bool _record;
     private readonly CycleRenderer _renderCycle;
+    private readonly Action<long, long, long, long>? _observeWake;
+    private readonly MissedSlots _missedSlots;
     private readonly Lock _recording = new();
     private readonly List<float[]> _packets = [];
     private readonly List<long> _packetTimes = [];
@@ -45,7 +49,9 @@ internal sealed class FakeMixerOutput : IMixerOutput
     /// <param name="record">Whether to keep every cycle's host time and left channel.</param>
     /// <param name="renderCycle">Fills one cycle; by default the mixer's own <see cref="IMixerRender.RenderCycle"/>.</param>
     /// <param name="bufferFrames">The I/O buffer the output models: the frames of one cycle, rendered once per their duration.</param>
-    internal FakeMixerOutput(bool record = false, CycleRenderer? renderCycle = null, int bufferFrames = CycleFrames)
+    /// <param name="observeWake">Optional wait-start ticks, wake ticks, next slot and chosen slot.</param>
+    /// <param name="missedSlots">What a late wake does with the slots that passed while the loop slept.</param>
+    internal FakeMixerOutput(bool record = false, CycleRenderer? renderCycle = null, int bufferFrames = CycleFrames, Action<long, long, long, long>? observeWake = null, MissedSlots missedSlots = MissedSlots.Skip)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(bufferFrames);
         _bufferFrames = bufferFrames;
@@ -53,6 +59,8 @@ internal sealed class FakeMixerOutput : IMixerOutput
         _right = new float[bufferFrames];
         _record = record;
         _renderCycle = renderCycle ?? RenderDirectly;
+        _observeWake = observeWake;
+        _missedSlots = missedSlots;
     }
 
     /// <summary>Fills one cycle of the mixer into the output's channels, as the OS's device callback would.</summary>
@@ -62,6 +70,20 @@ internal sealed class FakeMixerOutput : IMixerOutput
     /// <param name="hostNanoseconds">The cycle's output time on the host clock.</param>
     /// <param name="sampleTime">The cycle's first frame on the device's sample timeline, which a skipped cycle leaves a gap in.</param>
     internal delegate void CycleRenderer(IMixerRender render, float[] left, float[] right, long hostNanoseconds, long sampleTime);
+
+    /// <summary>What a late wake does with the slots that passed while the output's loop slept: the device it models.</summary>
+    internal enum MissedSlots
+    {
+        /// <summary>Skip them and render the slot due now, as a Core Audio device drops the cycles an overload misses.</summary>
+        Skip,
+
+        /// <summary>
+        /// Render them back to back, each at its own slot, as a PulseAudio playback stream requests every frame of its
+        /// timeline: a late client request is played from the server's buffer and the next request asks for the frames
+        /// that followed, never a jump.
+        /// </summary>
+        Render,
+    }
 
     /// <summary>Gets the time one cycle covers, one buffer at 48 kHz: the loop renders a cycle each period on the injected clock.</summary>
     internal TimeSpan Period => Slot(1);
@@ -75,7 +97,7 @@ internal sealed class FakeMixerOutput : IMixerOutput
     /// <summary>Gets the times the loop woke from its wait (each wake renders one cycle).</summary>
     internal long Wakes => Interlocked.Read(ref _wakes);
 
-    /// <summary>Gets the wakes that came a whole buffer or more after the next cycle's slot.</summary>
+    /// <summary>Gets the wakes that came a whole buffer or more after the next cycle's slot, whatever was done with the missed slots.</summary>
     internal long LateWakes => Interlocked.Read(ref _lateWakes);
 
     /// <summary>Gets the cycles skipped because their slot passed while the loop slept, as a device's overload drops them.</summary>
@@ -172,6 +194,7 @@ internal sealed class FakeMixerOutput : IMixerOutput
 
             _ = Interlocked.Increment(ref _cycles);
             long next = cycle + 1;
+            long waitStarted = _observeWake is null ? 0 : clock.GetTimestamp();
             TimeSpan wait = Slot(next) - clock.GetElapsedTime(origin);
             if (wait > TimeSpan.Zero)
             {
@@ -186,13 +209,16 @@ internal sealed class FakeMixerOutput : IMixerOutput
             }
 
             _ = Interlocked.Increment(ref _wakes);
-            cycle = NextCycle(next, clock.GetElapsedTime(origin));
+            long woke = clock.GetTimestamp();
+            cycle = NextCycle(next, clock.GetElapsedTime(origin, woke));
+            _observeWake?.Invoke(waitStarted, woke, next, cycle);
         }
     }
 
     /// <summary>
-    /// Gets the cycle to render after a wake: the next one, or, when its slot has already passed, the slot due now, skipping
-    /// the missed ones as a device does rather than rendering them back to back.
+    /// Gets the cycle to render after a wake: the next one, or, when its slot has already passed and the output skips missed
+    /// slots, the slot due now. An output that renders missed slots renders the next one at once and the loop's next waits are
+    /// already over, so it renders the missed slots back to back until it is back on its schedule.
     /// </summary>
     private long NextCycle(long next, TimeSpan elapsed)
     {
@@ -203,13 +229,18 @@ internal sealed class FakeMixerOutput : IMixerOutput
         }
 
         _ = Interlocked.Increment(ref _lateWakes);
-        _ = Interlocked.Add(ref _skippedCycles, due - next);
         long late = (elapsed - Slot(next)).Ticks;
         if (late > Interlocked.Read(ref _longestLateTicks))
         {
             _ = Interlocked.Exchange(ref _longestLateTicks, late);
         }
 
+        if (_missedSlots == MissedSlots.Render)
+        {
+            return next;
+        }
+
+        _ = Interlocked.Add(ref _skippedCycles, due - next);
         return due;
     }
 

@@ -27,7 +27,10 @@ internal sealed class GstAudioInput : IAudioTrackInput
     }
 
     /// <inheritdoc />
-    public bool IsReady => ServiceLookup.Get<IGstMedia>().QueuedBuffers(_source) < MaximumQueuedBuffers;
+    public bool IsReady => QueuedBuffers < MaximumQueuedBuffers;
+
+    /// <summary>Gets the available GStreamer appsrc queue's current buffer count.</summary>
+    internal ulong QueuedBuffers => ServiceLookup.Get<IGstMedia>().QueuedBuffers(_source);
 
     /// <inheritdoc />
     public void Write(float[] interleaved, int frames, long samplePosition)

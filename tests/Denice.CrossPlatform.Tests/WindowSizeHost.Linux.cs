@@ -14,13 +14,17 @@ namespace Denice.CrossPlatform.Tests;
 /// encoder.
 /// </summary>
 /// <param name="encoder">The OS's real encoder.</param>
-internal sealed class WindowSizeHost(IVideoEncoder encoder) : IVideoEncoder
+/// <param name="observeAudio">An optional test tap for the recorder's audio input.</param>
+/// <param name="observeVideo">An optional test tap for video capture, submission and the end-of-stream signal.</param>
+internal sealed class WindowSizeHost(IVideoEncoder encoder, Func<IAudioTrackInput, IAudioTrackInput>? observeAudio = null, Action<IVideoEncoder, string, long>? observeVideo = null) : IVideoEncoder
 {
+    private IAudioTrackInput? _audio;
+
     /// <inheritdoc />
     public string Name => encoder.Name;
 
     /// <inheritdoc />
-    public IAudioTrackInput Audio => encoder.Audio;
+    public IAudioTrackInput Audio => observeAudio is null ? encoder.Audio : _audio ??= observeAudio(encoder.Audio);
 
     /// <inheritdoc />
     public bool IsReadyForVideo => encoder.IsReadyForVideo;
@@ -45,16 +49,31 @@ internal sealed class WindowSizeHost(IVideoEncoder encoder) : IVideoEncoder
     public void ThrowIfFailed() => encoder.ThrowIfFailed();
 
     /// <inheritdoc />
-    public void Capture(long frameIndex) => encoder.Capture(frameIndex);
+    public void Capture(long frameIndex)
+    {
+        observeVideo?.Invoke(encoder, "capture-start", frameIndex);
+        encoder.Capture(frameIndex);
+        observeVideo?.Invoke(encoder, "capture-end", frameIndex);
+    }
 
     /// <inheritdoc />
     public bool IsCaptured(long frameIndex) => encoder.IsCaptured(frameIndex);
 
     /// <inheritdoc />
-    public void Submit(long frameIndex, int fps) => encoder.Submit(frameIndex, fps);
+    public void Submit(long frameIndex, int fps)
+    {
+        observeVideo?.Invoke(encoder, "submit-start", frameIndex);
+        encoder.Submit(frameIndex, fps);
+        observeVideo?.Invoke(encoder, "submit-end", frameIndex);
+    }
 
     /// <inheritdoc />
-    public void EndVideo() => encoder.EndVideo();
+    public void EndVideo()
+    {
+        observeVideo?.Invoke(encoder, "end-video-start", -1);
+        encoder.EndVideo();
+        observeVideo?.Invoke(encoder, "end-video-end", -1);
+    }
 
     /// <inheritdoc />
     public bool FinishWriting() => encoder.FinishWriting();

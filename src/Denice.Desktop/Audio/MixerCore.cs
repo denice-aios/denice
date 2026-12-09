@@ -78,7 +78,16 @@ internal sealed class MixerCore : IMixerRender
     internal int LastCycleFrames { get; private set; }
 
     /// <inheritdoc />
-    public void RenderCycle(Span<float> left, Span<float> right, long hostNanoseconds)
+    public void RenderCycle(Span<float> left, Span<float> right, long hostNanoseconds) =>
+        RenderCycle(left, right, hostNanoseconds, hostNanoseconds, hostNanoseconds);
+
+    /// <summary>Renders a cycle whose capture timestamp is provided by the output's sample clock.</summary>
+    /// <param name="left">The left channel to fill.</param>
+    /// <param name="right">The right channel to fill.</param>
+    /// <param name="hostNanoseconds">The host timestamp used by the mixer to schedule sound.</param>
+    /// <param name="captureNanoseconds">The position of the first mixed sample on the capture timeline.</param>
+    /// <param name="silentThroughNanoseconds">The latest capture time known to be silent if the cycle has no source.</param>
+    internal void RenderCycle(Span<float> left, Span<float> right, long hostNanoseconds, long captureNanoseconds, long silentThroughNanoseconds)
     {
         // Real-time thread: no locks, no allocation; sources are read from an immutable snapshot.
         long cycle = Interlocked.Read(ref _cycles);
@@ -105,17 +114,16 @@ internal sealed class MixerCore : IMixerRender
             int sound = _sounds.MixInto(mixLeft, mixRight, hostNanoseconds);
 
             // A cycle with no source, no speech and no host sound is silence: it is not queued, which keeps the queue empty
-            // while CEF starts up and the main thread cannot drain it. Only its start is kept, so the recording's audio can be
-            // silence to there (DrainTo); an encoder that interleaves its tracks holds the video back while audio stops. Not
-            // its end: an output that renders cycles back to back (libpulse's write requests) stamps the next cycle before
-            // this one's end, and silence past that would cut the start of the sound that follows.
+            // while CEF starts up and the main thread cannot drain it. A known sample-clock boundary can commit the
+            // whole silent cycle. Without one, only its start is safe: the next cycle can be timestamped before its
+            // predecessor's inferred end, and committing silence that far could cut off its first sound.
             if (claims.Length > 0 || speech > 0 || sound > 0)
             {
-                _ = _mixed.TryWrite(mixLeft, mixRight, hostNanoseconds);
+                _ = _mixed.TryWrite(mixLeft, mixRight, captureNanoseconds);
             }
             else
             {
-                Volatile.Write(ref _silentThrough, hostNanoseconds);
+                Volatile.Write(ref _silentThrough, silentThroughNanoseconds);
             }
         }
         catch (Exception error) when (Failures.Record(CallbackSites.MixerRender, error))

@@ -58,6 +58,13 @@ public sealed partial class DesktopGpuTests
     private const int RecordingDebugPort = 9225;
 
     /// <summary>
+    /// What the device-free output of a fixture that records the mix does with the slots a late wake missed: on Linux the
+    /// mixer plays through a PulseAudio playback stream, which requests every frame of its timeline and plays a late request
+    /// from its server buffer, so the output renders the missed slots rather than skipping them as a Core Audio device does.
+    /// </summary>
+    private const FakeMixerOutput.MissedSlots LinuxMissedSlots = FakeMixerOutput.MissedSlots.Render;
+
+    /// <summary>
     /// The recording scenario's duration from the first application page: the rest of the boot show (4.5 s from the first
     /// frame), then the ramps, which start after it and take 3.5 s.
     /// </summary>
@@ -303,13 +310,27 @@ public sealed partial class DesktopGpuTests
 
     [Fact]
     [Trait("Category", "GpuHardware")]
+    [Trait("Diagnostic", AudioWarmupDiagnostic)]
+    [Trait(AudioOutputTrait, AudioOutputDiagnostic)]
     [Trait(TestStability.Trait, TestStability.Unstable)]
     [Trait(TestStability.CauseTrait, CefXFreeAllocatorMismatch)]
     [Trait(TestStability.SignatureTrait, CefXFreeAbort)]
     public async Task DesktopRecordingCarriesVideoAndBrowserAudioFromTheFirstSample()
     {
-        // The desktop's CEF runs on the main application thread, so the scenario runs in a bounded child of this executable.
         using TestLayer t = TestLookup.Begin(Unfaked.Production);
+        if (AudioDiagnosticSelected("Diagnostic", AudioWarmupDiagnostic))
+        {
+            await RunAudioDiagnosticAsync(AudioWarmupPreparedScenario);
+            return;
+        }
+
+        if (AudioDiagnosticSelected(AudioOutputTrait, AudioOutputDiagnostic))
+        {
+            await RunAudioDiagnosticAsync(AudioOutputProductionScenario);
+            return;
+        }
+
+        // The desktop's CEF runs on the main application thread, so the scenario runs in a bounded child of this executable.
         string directory = Path.Combine(ServiceLookup.Get<IEnvironment>().GetBaseDirectory(), "hardware-fixture-output");
         int exitCode = await FixtureChildProcess.RunAsync(_output, DesktopRecordingScenario, directory, [], (processId, artifacts) => CaptureThreadStatesAsync(processId, artifacts));
         Assert.Equal(0, exitCode);
@@ -366,6 +387,9 @@ public sealed partial class DesktopGpuTests
         {
             CefImportScenario => AssertCefImport,
             DesktopRecordingScenario => AssertDesktopRecording,
+            AudioWarmupColdScenario => (layer, output) => RecordAudioWarmup(layer, output, warm: false),
+            AudioWarmupPreparedScenario => (layer, output) => RecordAudioWarmup(layer, output, warm: true),
+            AudioOutputProductionScenario => (layer, output) => RecordAudioWarmup(layer, output, warm: false, productionOutput: true),
             SpeechRecoveryScenario => AssertSpeechRecovery,
             SoftwareBrowserAudioScenario => AssertSoftwareBrowserAudio,
             SecondBrowserScenario.Name => (layer, output) => AssertSecondBrowser(layer, output, software: false),
@@ -493,7 +517,7 @@ public sealed partial class DesktopGpuTests
     private static void AssertDesktopRecording(TestLayer t, string output)
     {
         string recording = Path.Combine(output, "linux-desktop-recording.mp4");
-        using var speakers = new FakeMixerOutput();
+        using var speakers = new FakeMixerOutput(missedSlots: LinuxMissedSlots);
         WindowSizeHost? host = null;
         t.Use<IMixerOutput>(speakers).Wrap<IVideoEncoder>(encoder => host = new WindowSizeHost(encoder));
         IPlatformDesktop desktop = ServiceLookup.Get<IPlatformDesktop>();
