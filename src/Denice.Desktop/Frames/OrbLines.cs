@@ -5,48 +5,68 @@ using SkiaSharp;
 namespace Denice.Desktop.Frames;
 
 /// <summary>
-/// The orb's lines (its filaments and the crust's links), gathered each frame and drawn in a few batched calls instead of
-/// one call each. Each line is a feathered strip: full light along the line and none at its edges, one line width out on
-/// each side, so it carries the light of an antialiased line of that width. The strips add their light as the orb's lines
-/// do. A batch holds at most <see cref="BatchLines"/> lines, the most one call's 16-bit indexes reach; its arrays are
-/// kept from frame to frame, and the room a frame leaves empty holds lines of no length, which draw nothing.
+/// The orb's lines (the crust's links) and its ribbons (the fog's trails of light), gathered each frame and drawn in a few
+/// batched calls instead of one call each. Each is a feathered strip through its places: full light along its middle and
+/// none at its edges, its half-width out on each side, so a line carries the light of an antialiased line of that width
+/// and a ribbon's light falls off softly across it (Skia's own strokes cannot change width along their length). A line is
+/// a strip of two places; a ribbon's places each have their own width and light, so it can taper and fade. The strips add
+/// their light as the orb's lines do. A batch holds as many strips as one call's 16-bit indexes reach; its arrays are kept
+/// from frame to frame, and the room a frame leaves empty holds strips of no area, which draw nothing.
 /// </summary>
 internal sealed class OrbLines
 {
-    /// <summary>The lines one draw call takes.</summary>
-    internal const int BatchLines = 10000;
+    /// <summary>The lines (strips of two places) one draw call takes.</summary>
+    internal const int BatchLines = BatchVertices / (2 * Across);
 
-    private const int VerticesPerLine = 6;
-    private const int IndicesPerLine = 12;
-    private static readonly ushort[] BatchIndices = Indices();
+    private const int BatchVertices = 60000;
+    private const int Across = 3;
+    private const int IndicesPerSegment = 12;
+    private static readonly ushort[] LineIndices = Indices(2, BatchLines);
     private readonly SKPoint[][] _positions;
     private readonly SKColor[][] _colors;
+    private readonly ushort[] _indices;
+    private readonly int _places;
+    private readonly int _perBatch;
     private readonly int _capacity;
     private int _count;
 
-    private OrbLines(int capacity)
+    private OrbLines(int capacity, int places)
     {
         _capacity = capacity;
-        int batches = (capacity + BatchLines - 1) / BatchLines;
+        _places = places;
+        _perBatch = BatchVertices / (places * Across);
+        _indices = places == 2 ? LineIndices : Indices(places, _perBatch);
+        int batches = (capacity + _perBatch - 1) / _perBatch;
         _positions = new SKPoint[batches][];
         _colors = new SKColor[batches][];
         for (int batch = 0; batch < batches; batch++)
         {
-            _positions[batch] = new SKPoint[BatchLines * VerticesPerLine];
-            _colors[batch] = new SKColor[BatchLines * VerticesPerLine];
+            _positions[batch] = new SKPoint[_perBatch * places * Across];
+            _colors[batch] = new SKColor[_perBatch * places * Across];
         }
     }
 
-    /// <summary>Gets the lines gathered since the last draw.</summary>
+    /// <summary>Gets the strips gathered since the last draw.</summary>
     internal int Count => _count;
+
+    /// <summary>Gets the strips one draw call takes.</summary>
+    internal int PerBatch => _perBatch;
 
     /// <summary>Creates room for a frame's lines.</summary>
     /// <param name="capacity">The most lines one frame draws.</param>
     /// <returns>The empty lines.</returns>
-    internal static OrbLines Create(int capacity)
+    internal static OrbLines Create(int capacity) => Create(capacity, 2);
+
+    /// <summary>Creates room for a frame's strips, each through the same number of places.</summary>
+    /// <param name="capacity">The most strips one frame draws.</param>
+    /// <param name="places">The places along each strip, at least 2.</param>
+    /// <returns>The empty strips.</returns>
+    internal static OrbLines Create(int capacity, int places)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(capacity);
-        return new OrbLines(capacity);
+        ArgumentOutOfRangeException.ThrowIfLessThan(places, 2);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(places, BatchVertices / Across);
+        return new OrbLines(capacity, places);
     }
 
     /// <summary>Adds one line, unless the frame's room is full.</summary>
@@ -54,68 +74,88 @@ internal sealed class OrbLines
     /// <param name="to">The line's end, in scene coordinates.</param>
     /// <param name="width">The line's width, in scene coordinates.</param>
     /// <param name="color">The line's colour and light along its middle.</param>
-    internal void Add(SKPoint from, SKPoint to, float width, SKColor color)
+    internal void Add(SKPoint from, SKPoint to, float width, SKColor color) => Add([from, to], [width, width], [color, color]);
+
+    /// <summary>
+    /// Adds one strip through its places, unless the frame's room is full. Each place is widened across the strip's way
+    /// there (the way from the place before to the place after); where the way has no length, the strip has no width.
+    /// </summary>
+    /// <param name="places">The strip's places, in scene coordinates, as many as the strips were made with.</param>
+    /// <param name="halfWidths">The strip's half-width at each place, in scene coordinates.</param>
+    /// <param name="colors">The strip's colour and light along its middle at each place.</param>
+    internal void Add(ReadOnlySpan<SKPoint> places, ReadOnlySpan<float> halfWidths, ReadOnlySpan<SKColor> colors)
     {
+        if (places.Length != _places || halfWidths.Length != _places || colors.Length != _places)
+        {
+            throw new ArgumentException("A strip has the places the strips were made with.", nameof(places));
+        }
+
         if (_count == _capacity)
         {
             return;
         }
 
-        float dx = to.X - from.X;
-        float dy = to.Y - from.Y;
-        float length = MathF.Sqrt((dx * dx) + (dy * dy));
-        float scale = length > 0 ? width / length : 0;
-        var normal = new SKPoint(-dy * scale, dx * scale);
-        SKColor edge = color.WithAlpha(0);
-        SKPoint[] positions = _positions[_count / BatchLines];
-        SKColor[] colors = _colors[_count / BatchLines];
-        int at = (_count % BatchLines) * VerticesPerLine;
-        positions[at] = from - normal;
-        positions[at + 1] = from;
-        positions[at + 2] = from + normal;
-        positions[at + 3] = to - normal;
-        positions[at + 4] = to;
-        positions[at + 5] = to + normal;
-        colors[at] = edge;
-        colors[at + 1] = color;
-        colors[at + 2] = edge;
-        colors[at + 3] = edge;
-        colors[at + 4] = color;
-        colors[at + 5] = edge;
+        SKPoint[] positions = _positions[_count / _perBatch];
+        SKColor[] colours = _colors[_count / _perBatch];
+        int at = (_count % _perBatch) * _places * Across;
+        for (int place = 0; place < _places; place++)
+        {
+            SKPoint before = places[Math.Max(0, place - 1)];
+            SKPoint after = places[Math.Min(_places - 1, place + 1)];
+            float dx = after.X - before.X;
+            float dy = after.Y - before.Y;
+            float length = MathF.Sqrt((dx * dx) + (dy * dy));
+            float scale = length > 0 ? halfWidths[place] / length : 0;
+            var normal = new SKPoint(-dy * scale, dx * scale);
+            SKColor middle = colors[place];
+            int v = at + (place * Across);
+            positions[v] = places[place] - normal;
+            positions[v + 1] = places[place];
+            positions[v + 2] = places[place] + normal;
+            colours[v] = middle.WithAlpha(0);
+            colours[v + 1] = middle;
+            colours[v + 2] = middle.WithAlpha(0);
+        }
+
         _count++;
     }
 
-    /// <summary>Draws the gathered lines, adding their light, and empties the frame's room.</summary>
+    /// <summary>Draws the gathered strips, adding their light, and empties the frame's room.</summary>
     /// <param name="canvas">The destination canvas, in scene coordinates.</param>
     /// <param name="paint">The paint whose blend adds the light.</param>
     internal void Draw(SKCanvas canvas, SKPaint paint)
     {
         ArgumentNullException.ThrowIfNull(canvas);
         ArgumentNullException.ThrowIfNull(paint);
-        for (int batch = 0; batch * BatchLines < _count; batch++)
+        int vertices = _places * Across;
+        for (int batch = 0; batch * _perBatch < _count; batch++)
         {
-            int lines = Math.Min(BatchLines, _count - (batch * BatchLines));
-            Array.Clear(_positions[batch], lines * VerticesPerLine, (BatchLines - lines) * VerticesPerLine);
+            int strips = Math.Min(_perBatch, _count - (batch * _perBatch));
+            Array.Clear(_positions[batch], strips * vertices, (_perBatch - strips) * vertices);
 
             // The vertices' own colours are the light (Dst keeps them); the paint adds it to the frame.
-            canvas.DrawVertices(SKVertexMode.Triangles, _positions[batch], null, _colors[batch], SKBlendMode.Dst, BatchIndices, paint);
+            canvas.DrawVertices(SKVertexMode.Triangles, _positions[batch], null, _colors[batch], SKBlendMode.Dst, _indices, paint);
         }
 
         _count = 0;
     }
 
-    /// <summary>One batch's triangles: each line's strip is two quads, edge to middle on each side.</summary>
-    private static ushort[] Indices()
+    /// <summary>One batch's triangles: each segment of a strip is two quads, edge to middle on each side.</summary>
+    private static ushort[] Indices(int places, int strips)
     {
-        var indices = new ushort[BatchLines * IndicesPerLine];
-        for (int line = 0; line < BatchLines; line++)
+        int segments = places - 1;
+        var indices = new ushort[strips * segments * IndicesPerSegment];
+        ReadOnlySpan<int> quads = [0, 1, 3, 1, 4, 3, 1, 2, 4, 2, 5, 4];
+        int at = 0;
+        for (int strip = 0; strip < strips; strip++)
         {
-            int v = line * VerticesPerLine;
-            int at = line * IndicesPerLine;
-            ReadOnlySpan<int> strip = [0, 1, 3, 1, 4, 3, 1, 2, 4, 2, 5, 4];
-            for (int corner = 0; corner < IndicesPerLine; corner++)
+            for (int segment = 0; segment < segments; segment++)
             {
-                indices[at + corner] = (ushort)(v + strip[corner]);
+                int v = ((strip * places) + segment) * Across;
+                for (int corner = 0; corner < IndicesPerSegment; corner++)
+                {
+                    indices[at++] = (ushort)(v + quads[corner]);
+                }
             }
         }
 
