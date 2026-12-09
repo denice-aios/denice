@@ -13,7 +13,9 @@ namespace Denice.Desktop.Frames;
 /// a point around at most about twice a second, and a route bows sideways to its step, so it never sends a point back the
 /// way it came. The core rig (<see cref="CorePrimaries"/> primaries, <see cref="CoreRoutes"/> routes for each step) and the
 /// shell rig (<see cref="ShellPrimaries"/> primaries, <see cref="ShellRoutes"/> routes for each step) are baked the same
-/// way (Tim: "Yes, the 192 and 64 is much better.  Shell of 100, yes that's okay."). The boot clips' looks, jitter draws
+/// way (Tim: "Yes, the 192 and 64 is much better.  Shell of 100, yes that's okay."), and so is the fog rig (the shell's
+/// primaries, <see cref="FogRoutes"/> routes for each step, a gentler reach), which the fog's stream paths
+/// (<see cref="OrbStreamBake"/>) follow. The boot clips' looks, jitter draws
 /// and tumbles are sampled from the approved boot show (<see cref="BootShow.LookAt"/>) at 60 Hz. The embedded file is this
 /// bake's output; a test holds the two together.
 /// </summary>
@@ -34,6 +36,9 @@ internal static class OrbMotionBake
     /// <summary>The shell rig's routes for each step.</summary>
     internal const int ShellRoutes = 100;
 
+    /// <summary>The fog rig's routes for each step.</summary>
+    internal const int FogRoutes = 4;
+
     /// <summary>The jitter's stored variations.</summary>
     internal const int JitterVariations = 4;
 
@@ -45,6 +50,7 @@ internal static class OrbMotionBake
     private const double SecondHarmonic = 0.4;
     private const double CoreReach = 1.5;
     private const double ShellReach = 1.0;
+    private const double FogReach = 0.35;
     private const double MarkReach = 0.25;
     private const double RouteSpread = 0.5;
     private const double RouteFloor = 0.05;
@@ -52,6 +58,7 @@ internal static class OrbMotionBake
     private const double TumbleSettle = 1.5;
     private const uint CoreSeed = 29;
     private const uint ShellSeed = 31;
+    private const uint FogSeed = 37;
     private const uint RouteSeed = 17;
     private const uint JitterSeed = 7;
 
@@ -68,8 +75,10 @@ internal static class OrbMotionBake
         Chain chain = Chain.Build();
         OrbGraph graph = OrbGraph.Create(chain.Frames.Length, chain.Edges);
         OrbRig core = BakeRig(graph, chain, Shells(CoreShells), CoreSeed, CoreRoutes, CoreEnvelope);
-        OrbRig shell = BakeRig(graph, chain, Shells(ShellShells), ShellSeed, ShellRoutes, ShellEnvelope);
-        return OrbMotion.Create(core, shell, Opening());
+        OrbRig shell = BakeRig(graph, chain, Shells(ShellShells), ShellSeed, ShellRoutes, StillAtStart(ShellReach));
+        OrbRig fogRig = BakeRig(graph, chain, Shells(ShellShells), FogSeed, FogRoutes, StillAtStart(FogReach));
+        OrbFog fog = OrbFog.Create(fogRig, OrbStreamBake.Bake(faster: false), OrbStreamBake.Bake(faster: true));
+        return OrbMotion.Create(core, shell, fog, Opening());
     }
 
     /// <summary>The core's reach at a frame of the walk: still at the start, quieter while the mark is formed so it reads.</summary>
@@ -97,8 +106,9 @@ internal static class OrbMotionBake
         return share * CoreReach;
     }
 
-    /// <summary>The shell's reach at a frame of the walk: still at the start, then the field's whole reach.</summary>
-    private static double ShellEnvelope(int frame, bool ring) => (ring ? 1 : OrbLook.Smooth((double)frame / OrbOpening.FramesPerSecond / StillStart)) * ShellReach;
+    /// <summary>The shell's and the fog's reach at a frame of the walk: still at the start, then the field's whole reach.</summary>
+    private static Func<int, bool, double> StillAtStart(double reach) =>
+        (frame, ring) => (ring ? 1 : OrbLook.Smooth((double)frame / OrbOpening.FramesPerSecond / StillStart)) * reach;
 
     private static float[] Shells((int Count, double Radius)[] shells)
     {

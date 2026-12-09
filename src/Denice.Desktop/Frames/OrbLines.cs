@@ -10,18 +10,19 @@ namespace Denice.Desktop.Frames;
 /// none at its edges, its half-width out on each side, so a line carries the light of an antialiased line of that width
 /// and a ribbon's light falls off softly across it (Skia's own strokes cannot change width along their length). A line is
 /// a strip of two places; a ribbon's places each have their own width and light, so it can taper and fade. The strips add
-/// their light as the orb's lines do. A batch holds as many strips as one call's 16-bit indexes reach; its arrays are kept
-/// from frame to frame, and the room a frame leaves empty holds strips of no area, which draw nothing.
+/// their light as the orb's lines do. The room for a frame's strips is split evenly into batches of at most 15,000 vertices,
+/// small enough that the room a frame leaves empty costs little, as Skia copies every vertex of each batch it is handed;
+/// a batch's arrays are kept from frame to frame, its empty room holds strips of no area, which draw nothing, and a batch a
+/// frame leaves empty is not handed over.
 /// </summary>
 internal sealed class OrbLines
 {
-    /// <summary>The lines (strips of two places) one draw call takes.</summary>
+    /// <summary>The most lines (strips of two places) one draw call takes.</summary>
     internal const int BatchLines = BatchVertices / (2 * Across);
 
-    private const int BatchVertices = 60000;
+    private const int BatchVertices = 15000;
     private const int Across = 3;
     private const int IndicesPerSegment = 12;
-    private static readonly ushort[] LineIndices = Indices(2, BatchLines);
     private readonly SKPoint[][] _positions;
     private readonly SKColor[][] _colors;
     private readonly ushort[] _indices;
@@ -34,9 +35,10 @@ internal sealed class OrbLines
     {
         _capacity = capacity;
         _places = places;
-        _perBatch = BatchVertices / (places * Across);
-        _indices = places == 2 ? LineIndices : Indices(places, _perBatch);
-        int batches = (capacity + _perBatch - 1) / _perBatch;
+        int most = BatchVertices / (places * Across);
+        int batches = (capacity + most - 1) / most;
+        _perBatch = (capacity + batches - 1) / batches;
+        _indices = Indices(places, _perBatch);
         _positions = new SKPoint[batches][];
         _colors = new SKColor[batches][];
         for (int batch = 0; batch < batches; batch++)
@@ -51,6 +53,9 @@ internal sealed class OrbLines
 
     /// <summary>Gets the strips one draw call takes.</summary>
     internal int PerBatch => _perBatch;
+
+    /// <summary>Gets the vertices the last draw handed to Skia: every batch it drew, whole.</summary>
+    internal int Handed { get; private set; }
 
     /// <summary>Creates room for a frame's lines.</summary>
     /// <param name="capacity">The most lines one frame draws.</param>
@@ -128,6 +133,7 @@ internal sealed class OrbLines
         ArgumentNullException.ThrowIfNull(canvas);
         ArgumentNullException.ThrowIfNull(paint);
         int vertices = _places * Across;
+        Handed = 0;
         for (int batch = 0; batch * _perBatch < _count; batch++)
         {
             int strips = Math.Min(_perBatch, _count - (batch * _perBatch));
@@ -135,6 +141,7 @@ internal sealed class OrbLines
 
             // The vertices' own colours are the light (Dst keeps them); the paint adds it to the frame.
             canvas.DrawVertices(SKVertexMode.Triangles, _positions[batch], null, _colors[batch], SKBlendMode.Dst, _indices, paint);
+            Handed += _positions[batch].Length;
         }
 
         _count = 0;

@@ -45,6 +45,8 @@ internal sealed class OrbCrust
     private const double Peak = 1.7;
     private const double FeedSeconds = 0.5;
     private const double FeedGain = 0.35;
+    private const double LandingSeconds = OrbFlow.LandingSeconds;
+    private const int FedKeys = (int)(LandingSeconds / OrbGraph.KeySeconds) + 1;
 
     // The points' directions sorted into cubes of the feeding's reach, so a landing looks only at the points beside it.
     private const double Cell = 0.06;
@@ -65,6 +67,7 @@ internal sealed class OrbCrust
     private readonly int[] _cellStart = new int[(Cells * Cells * Cells) + 1];
     private readonly int[] _cellPoints = new int[OrbParticles.CrustCount];
     private readonly double[] _feed = new double[OrbParticles.CrustCount];
+    private readonly Touched[] _touched = [.. Enumerable.Range(0, FedKeys).Select(_ => new Touched())];
 
     private OrbCrust(ReadOnlySpan<double> crust)
     {
@@ -142,41 +145,30 @@ internal sealed class OrbCrust
     }
 
     /// <summary>
-    /// Brightens the crust where the flow's particles were taken in: each point near a landing, more the nearer, fading
-    /// over half a second. A landing is turned from the fog's turn into the crust's own as the turns stood at its tick.
+    /// Brightens the crust where the fog's particles were taken in: each point near a landing, more the nearer, fading
+    /// over half a second. The crust takes particles in only at keyframes; each keyframe's landings are turned from the
+    /// fog's turn into the crust's own as the turns stood then, and the points they touch are found once, when the keyframe
+    /// is first fed, and kept while its landings still brighten the crust.
     /// </summary>
-    /// <param name="flow">The flow, at the frame's tick.</param>
+    /// <param name="fog">The fog, at the frame's pose.</param>
+    /// <param name="keyTick">The frame clock's tick at the fog's last keyframe.</param>
     /// <param name="turnBetween">How fast the fog turns ahead of the crust, in radians a second about the turn's axis.</param>
-    internal void Feed(OrbFlow flow, double turnBetween)
+    internal void Feed(OrbFogPlay fog, long keyTick, double turnBetween)
     {
-        ArgumentNullException.ThrowIfNull(flow);
+        ArgumentNullException.ThrowIfNull(fog);
         Array.Clear(_feed);
-        Span<double> landed = stackalloc double[3];
-        for (int particle = 0; particle < OrbFlow.Count; particle++)
+        for (int back = 0; back < FedKeys; back++)
         {
-            if (!flow.Landed(particle, landed, out long tick))
+            double age = (back + fog.Into) * OrbGraph.KeySeconds;
+            if (age >= LandingSeconds)
             {
-                continue;
+                break;
             }
 
-            (double sin, double cos) = Math.SinCos(turnBetween * tick * OrbFlow.TickSeconds);
-            double x = (landed[0] * cos) + (landed[2] * sin);
-            double y = landed[1];
-            double z = (-landed[0] * sin) + (landed[2] * cos);
-            double fade = FeedGain * Math.Exp(-(flow.Tick - tick) * OrbFlow.TickSeconds / FeedSeconds) / (1 - FeedReach);
-            int cx = CellOf(x);
-            int cy = CellOf(y);
-            int cz = CellOf(z);
-            for (int ix = Math.Max(0, cx - 1); ix <= Math.Min(Cells - 1, cx + 1); ix++)
-            {
-                for (int iy = Math.Max(0, cy - 1); iy <= Math.Min(Cells - 1, cy + 1); iy++)
-                {
-                    for (int iz = Math.Max(0, cz - 1); iz <= Math.Min(Cells - 1, cz + 1); iz++)
-                    {
-                        FeedCell((((ix * Cells) + iy) * Cells) + iz, x, y, z, fade);
-                    }
-                }
-            }
+            long key = fog.Key - back;
+            Touched touched = _touched[(int)(((key % FedKeys) + FedKeys) % FedKeys)];
+            touched.Find(this, fog, key, keyTick - (back * OrbGraph.KeyFrames), turnBetween);
+            touched.Add(_feed, FeedGain * Math.Exp(-age / FeedSeconds) / (1 - FeedReach));
         }
 
         for (int point = 0; point < _feed.Length; point++)
@@ -228,8 +220,8 @@ internal sealed class OrbCrust
         }
     }
 
-    /// <summary>Feeds the points of one cube that are within the feeding's reach of a landing, more the nearer.</summary>
-    private void FeedCell(int cell, double x, double y, double z, double fade)
+    /// <summary>Finds the points of one cube within the feeding's reach of a landing: each with how near it is.</summary>
+    private void TouchCell(int cell, double x, double y, double z, List<int> points, List<double> nearness)
     {
         for (int at = _cellStart[cell]; at < _cellStart[cell + 1]; at++)
         {
@@ -237,7 +229,70 @@ internal sealed class OrbCrust
             double facing = (x * _directions[point * 3]) + (y * _directions[(point * 3) + 1]) + (z * _directions[(point * 3) + 2]);
             if (facing > FeedReach)
             {
-                _feed[point] += (facing - FeedReach) * fade;
+                points.Add(point);
+                nearness.Add(facing - FeedReach);
+            }
+        }
+    }
+
+    /// <summary>Finds the points within the feeding's reach of a landing in the crust's own turn, from its cube and those beside it.</summary>
+    private void Touch(double x, double y, double z, List<int> points, List<double> nearness)
+    {
+        int cx = CellOf(x);
+        int cy = CellOf(y);
+        int cz = CellOf(z);
+        for (int ix = Math.Max(0, cx - 1); ix <= Math.Min(Cells - 1, cx + 1); ix++)
+        {
+            for (int iy = Math.Max(0, cy - 1); iy <= Math.Min(Cells - 1, cy + 1); iy++)
+            {
+                for (int iz = Math.Max(0, cz - 1); iz <= Math.Min(Cells - 1, cz + 1); iz++)
+                {
+                    TouchCell((((ix * Cells) + iy) * Cells) + iz, x, y, z, points, nearness);
+                }
+            }
+        }
+    }
+
+    /// <summary>The crust's points one keyframe's landings touch, with how near each is, found once for the keyframe.</summary>
+    private sealed class Touched
+    {
+        private readonly List<int> _points = [];
+        private readonly List<double> _nearness = [];
+        private long _key = long.MinValue;
+        private long _tick = long.MinValue;
+        private OrbStreams? _streams;
+
+        /// <summary>Finds the points a keyframe's landings touch, unless they are the ones found last.</summary>
+        internal void Find(OrbCrust crust, OrbFogPlay fog, long key, long tick, double turnBetween)
+        {
+            if (key == _key && tick == _tick && fog.Streams == _streams)
+            {
+                return;
+            }
+
+            _key = key;
+            _tick = tick;
+            _streams = fog.Streams;
+            _points.Clear();
+            _nearness.Clear();
+            Span<double> landed = stackalloc double[3];
+            (double sin, double cos) = Math.SinCos(turnBetween * tick / OrbOpening.FramesPerSecond);
+            for (int stream = 0; stream < fog.Streams.Count; stream++)
+            {
+                if (fog.Lands(stream, key))
+                {
+                    fog.End(stream, landed);
+                    crust.Touch((landed[0] * cos) + (landed[2] * sin), landed[1], (-landed[0] * sin) + (landed[2] * cos), _points, _nearness);
+                }
+            }
+        }
+
+        /// <summary>Adds the touched points' feeding, each its nearness times the keyframe's fade.</summary>
+        internal void Add(double[] feed, double fade)
+        {
+            for (int at = 0; at < _points.Count; at++)
+            {
+                feed[_points[at]] += _nearness[at] * fade;
             }
         }
     }

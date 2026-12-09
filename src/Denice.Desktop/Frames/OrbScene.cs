@@ -10,16 +10,18 @@ namespace Denice.Desktop.Frames;
 /// "Okay let's start with this, I may change it later but we'lls tart with this."): the crust (<see cref="OrbCrust"/>), a
 /// thin, crisp shell of 5,200 round dots of mixed sizes and brightness with surface features, lit from the upper left and
 /// turning as one body once every 25 s about an axis that leans a little right and toward the viewer, its edge always a
-/// perfect circle; the fog (<see cref="OrbFlow"/>), 4,000 particles flowing out from the core to the crust in many fine
-/// currents, drawn only as ribbons of light (<see cref="OrbLines"/>) and turning with the orb once every 38 s; and the
+/// perfect circle; the fog (<see cref="OrbFogPlay"/>), about 3,600 particles flowing out from the core to the crust in many
+/// fine currents along their stored streams, drawn only as ribbons of light (<see cref="OrbLines"/>) and turning with the
+/// orb once every 38 s; and the
 /// idle core, the feeding heart, which is no separate object: near the centre the fog's own ribbons grow wider and brighter
 /// and swell as the core pushes out more (Tim: "Feeding heart looks the best."). The active core of the start (12,000
 /// points), whose activity is its mode, the living core or the Adaptive AI Enterprise mark (<see cref="OrbMark"/>), plays
 /// the orb's stored motion (<see cref="OrbMotion"/>) as before: each frame's <see cref="OrbPose"/> names a stored step and
 /// the time into it, and the body (<see cref="OrbBody"/>) places its points from the core rig, inside the active core's
 /// own turn and breath; the old solid core and its halo show only with it (Tim: "NOT somethign that replaces active but
-/// somethign."). The fog and the crust are placed from the frame clock's time and seeds alone, so the same run draws the
-/// same frames. The modifiers, Degraded's jerk and amber and the jitter's knocks, apply to every point of the crust, the
+/// somethign."). The fog plays its stored motion too: the pose places every particle on its stream and the fog rig moves
+/// the streams, so nothing of it is simulated as it plays. The fog and the crust are placed from the stored motion, the
+/// pose and the frame clock's time alone, so the same run draws the same frames. The modifiers, Degraded's jerk and amber and the jitter's knocks, apply to every point of the crust, the
 /// fog and the core the same way; the jitter's knocks, flicker, shakes and tumble are the clip's stored draws. Lines and
 /// ribbons are drawn in batches and points as sprites. It also holds the one mapping from a window's own input units to
 /// the scene. Its sprites live on the window's GPU context: the window creates the sprites' surface
@@ -86,23 +88,23 @@ internal sealed class OrbScene : IDisposable
     private static readonly SKColor Blue = new(76, 168, 232);
     private static readonly SKColor CoreLight = new(216, 243, 255);
 
-    // Along each ribbon, from its head to its tail: its light fading and its width narrowing.
-    private static readonly double[] Fade = [.. Enumerable.Range(0, OrbFlow.Trail).Select(m => Math.Pow(1 - ((double)m / (OrbFlow.Trail - 1)), 1.4))];
-    private static readonly double[] Taper = [.. Enumerable.Range(0, OrbFlow.Trail).Select(m => 1 - (0.5 * m / (OrbFlow.Trail - 1)))];
+    // Along each ribbon, frame by frame of its way behind its head to its tail: its light fading and its width narrowing.
+    private static readonly double[] Fade = [.. Enumerable.Range(0, OrbFlow.Trail).Select(m => Math.Pow(1 - ((double)m / (OrbFlow.Trail - 1)), 1.4)), 0];
+    private static readonly double[] Taper = [.. Enumerable.Range(0, OrbFlow.Trail + 1).Select(m => 1 - (0.5 * m / (OrbFlow.Trail - 1)))];
 
     private readonly OrbMark _mark;
     private readonly SKImage _sprite;
     private readonly OrbParticles _particles;
     private readonly OrbCrust _crust;
-    private readonly OrbFlow _flow;
+    private readonly OrbFogPlay _fog;
     private readonly OrbGraph _graph;
     private readonly OrbOpening _opening;
     private readonly OrbBody _body;
     private readonly OrbLines _lines;
     private readonly OrbLines _ribbons;
-    private readonly SKPoint[] _ribbonPlaces = new SKPoint[OrbFlow.Trail];
-    private readonly float[] _ribbonWidths = new float[OrbFlow.Trail];
-    private readonly SKColor[] _ribbonColors = new SKColor[OrbFlow.Trail];
+    private readonly SKPoint[] _ribbonPlaces = new SKPoint[OrbFogPlay.RibbonPlaces];
+    private readonly float[] _ribbonWidths = new float[OrbFogPlay.RibbonPlaces];
+    private readonly SKColor[] _ribbonColors = new SKColor[OrbFogPlay.RibbonPlaces];
     private readonly SKPoint[] _crustProjected = new SKPoint[OrbParticles.CrustCount];
     private readonly double[] _crustLight = new double[OrbParticles.CrustCount];
     private readonly SKRect[] _coreRects = new SKRect[OrbParticles.CoreCount];
@@ -125,12 +127,12 @@ internal sealed class OrbScene : IDisposable
         _mark = mark;
         _particles = OrbParticles.Create();
         _crust = OrbCrust.Create(_particles);
-        _flow = OrbFlow.Create();
+        _fog = OrbFogPlay.Create(motion.Fog);
         _graph = motion.Graph;
         _opening = motion.Opening;
         _body = OrbBody.Create(_particles, mark, motion);
         _lines = OrbLines.Create(_particles.CrustLinks.Length / 2);
-        _ribbons = OrbLines.Create(OrbFlow.Count, OrbFlow.Trail);
+        _ribbons = OrbLines.Create(_fog.Capacity, OrbFogPlay.RibbonPlaces);
         Array.Fill(_crustRects, SKRect.Create(DotAt, 0, DotSize, DotSize));
         Array.Fill(_coreRects, SKRect.Create(SpriteSize, SpriteSize));
     }
@@ -150,8 +152,11 @@ internal sealed class OrbScene : IDisposable
     /// <summary>Gets the crust's links: pairs of crust point indexes, each line drawn from the first to the second.</summary>
     internal ReadOnlySpan<int> CrustLinks => _particles.CrustLinks;
 
-    /// <summary>Gets the fog's flow, as the last frame drew it.</summary>
-    internal OrbFlow Flow => _flow;
+    /// <summary>Gets the fog, as the last frame drew it.</summary>
+    internal OrbFogPlay Fog => _fog;
+
+    /// <summary>Gets the vertices the last frame handed to Skia: its links' and its ribbons'.</summary>
+    internal int Vertices => _lines.Handed + _ribbons.Handed;
 
     /// <inheritdoc />
     public void Dispose() => _sprite.Dispose();
@@ -329,8 +334,9 @@ internal sealed class OrbScene : IDisposable
         using var sprites = new SKPaint { BlendMode = SKBlendMode.Plus, Color = SKColors.White };
         OrbJerk? jerk = OrbJerk.Of(pose.Degraded, pose.Pace);
         double amber = pose.Degraded.Amber;
-        _flow.MoveTo(seconds, pose.Faster);
-        _crust.Feed(_flow, (2 * Math.PI / FogTurnSeconds) - (2 * Math.PI / CrustTurnSeconds));
+        _fog.Move(pose);
+        long keyTick = (long)Math.Round((seconds - pose.Seconds) * OrbOpening.FramesPerSecond);
+        _crust.Feed(_fog, keyTick, (2 * Math.PI / FogTurnSeconds) - (2 * Math.PI / CrustTurnSeconds));
         ProjectCrust(frame, look, jerk, amber);
         GatherFog(frame, look, jerk, amber);
         _lines.Draw(canvas, lines);
@@ -345,6 +351,14 @@ internal sealed class OrbScene : IDisposable
     }
 
     private static SKColor Lit(SKColor color, double alpha) => color.WithAlpha(OrbAmber.Alpha(alpha));
+
+    /// <summary>A ribbon's table at a number of frames of its way behind its head, between the frames either side; past its end, its last.</summary>
+    private static double Along(double[] table, double behind)
+    {
+        int before = Math.Min((int)behind, table.Length - 2);
+        double share = Math.Min(1, behind - before);
+        return table[before] + ((table[before + 1] - table[before]) * share);
+    }
 
     /// <summary>Sets a sprite of side <paramref name="size"/> centred at the point, from the atlas's sprite of side <paramref name="side"/>.</summary>
     private static SKRotationScaleMatrix Square(double x, double y, double size, int side = SpriteSize)
@@ -508,47 +522,52 @@ internal sealed class OrbScene : IDisposable
     }
 
     /// <summary>
-    /// The fog: each particle's ribbon, from its head back along its path, brightest at its head and fading behind, its width
-    /// its own changing thickness, narrowing behind. It fades in as it leaves the core and dims in its last stretch, as it
-    /// is taken into the crust; a break-away is a little brighter. The feeding heart is the same ribbons near the centre,
-    /// wider and brighter as the core pushes, as much as the core is idle (the active core shows instead). The ribbons are
-    /// as bright as the orb is dense, the same as idle's at idle's density.
+    /// The fog: each particle's ribbon, from its head back along its stream, brightest at its head and fading behind, its
+    /// width the stream's own changing width, narrowing behind. It fades in as it leaves the core and dims in its last
+    /// stretch, as it is taken into the crust; past its stream's break-away it is a little brighter. The feeding heart is
+    /// the same ribbons near the centre, wider and brighter as the core pushes, as much as the core is idle (the active core
+    /// shows instead). The ribbons are as bright as the orb is dense, the same as idle's at idle's density.
     /// </summary>
     private void GatherFog(in Frame frame, in OrbLook look, OrbJerk? jerk, double amber)
     {
         double heart = 1 - Math.Clamp(look.Core, 0, 1);
         double gain = FlowLight * (0.25 + (0.5 * look.Density)) / (0.25 + (0.5 * OrbLook.Idle.Density)) * frame.Light;
-        double push = _flow.Drive();
+        double push = _fog.Drive();
         double heartReach = HeartReach * (0.85 + (0.15 * push));
         double halfWidth = RibbonHalfWidth * 2 * frame.Half;
         double radius = OrbParticles.CrustRadius * frame.Scale;
         double reach = heartReach * heartReach;
         Turn turn = frame.FogTurn;
-        ReadOnlySpan<float> places = _flow.Places;
-        int head = _flow.Head;
-        for (int particle = 0; particle < OrbFlow.Count; particle++)
+        OrbStreams streams = _fog.Streams;
+        Span<double> ribbon = stackalloc double[OrbFogPlay.RibbonPlaces * OrbFogPlay.RibbonValues];
+        for (int particle = 0; particle < _fog.Count; particle++)
         {
-            if (!_flow.Alive(particle))
+            int stream = _fog.Stream(particle);
+            double head = _fog.Head(particle);
+            double fadeIn = OrbLook.Smooth(head * OrbFogPlay.FramesPerPoint / OrbOpening.FramesPerSecond / 0.1);
+            if (fadeIn <= 0)
             {
+                // Just born: no light yet, and no ribbon behind it.
                 continue;
             }
 
-            double light = gain * OrbLook.Smooth(_flow.Age(particle) / 0.1)
-                * (1 - (0.75 * OrbLook.Smooth((_flow.Radius(particle) - 22.5) / (OrbFlow.Taken - 22.5))))
-                * (_flow.Stray(particle) ? StrayLight : 1);
-            for (int m = 0; m < OrbFlow.Trail; m++)
+            _fog.Ribbon(particle, ribbon);
+            double light = gain * fadeIn
+                * (1 - (0.75 * OrbLook.Smooth((Math.Sqrt((ribbon[0] * ribbon[0]) + (ribbon[1] * ribbon[1]) + (ribbon[2] * ribbon[2])) - 22.5) / (OrbFogPlay.Taken - 22.5))))
+                * (head >= streams.StrayFrom(stream) ? StrayLight : 1);
+            for (int m = 0, at = 0; m < OrbFogPlay.RibbonPlaces; m++, at += OrbFogPlay.RibbonValues)
             {
-                int at = ((particle * OrbFlow.Trail) + ((head - m + OrbFlow.Trail) % OrbFlow.Trail)) * 4;
-                double x = places[at];
-                double y = places[at + 1];
-                double z = places[at + 2];
-                Placed p = frame.Place(turn, x, y, z, particle * 2);
-                double front = ((p.Z / radius) + 1) / 2;
+                double x = ribbon[at];
+                double y = ribbon[at + 1];
+                double z = ribbon[at + 2];
                 double away = (x * x) + (y * y) + (z * z);
+                double behind = ribbon[at + 4];
+                Placed p = frame.Place(turn, x, y, z, stream * 2);
+                double front = ((p.Z / radius) + 1) / 2;
                 double near = away < reach ? (1 - OrbLook.Smooth(Math.Sqrt(away / reach))) * push * heart : 0;
                 _ribbonPlaces[m] = Jerked(p.Point, frame, jerk);
-                _ribbonWidths[m] = (float)(halfWidth * places[at + 3] * (0.65 + (0.5 * front)) * Taper[m] * (1 + (HeartWider * near)));
-                _ribbonColors[m] = OrbAmber.Of(particle, Blue, light * Fade[m] * (0.5 + (0.5 * front)) * (1 + (HeartBrighter * near * near)), amber);
+                _ribbonWidths[m] = (float)(halfWidth * ribbon[at + 3] * (0.65 + (0.5 * front)) * Along(Taper, behind) * (1 + (HeartWider * near)));
+                _ribbonColors[m] = OrbAmber.Of(stream, Blue, light * Along(Fade, behind) * (0.5 + (0.5 * front)) * (1 + (HeartBrighter * near * near)), amber);
             }
 
             _ribbons.Add(_ribbonPlaces, _ribbonWidths, _ribbonColors);

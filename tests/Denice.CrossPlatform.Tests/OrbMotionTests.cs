@@ -8,9 +8,9 @@ using Xunit;
 namespace Denice.CrossPlatform.Tests;
 
 /// <summary>
-/// The orb's stored motion on every OS: the embedded file is the bake; both rigs follow one motion graph whose steps are
-/// all 10 frames, the core rig with 192 primaries and 10 routes for each step and the shell rig with 64 primaries and 100
-/// routes, each primary giving two calculated secondaries; every route starts and ends on its keyframes and joins the next
+/// The orb's stored motion on every OS: the embedded file is the bake; the rigs follow one motion graph whose steps are
+/// all 10 frames, the core rig with 192 primaries and 10 routes for each step, the shell rig with 64 primaries and 100
+/// routes and the fog rig with 64 primaries and its routes, each primary giving two calculated secondaries; every route starts and ends on its keyframes and joins the next
 /// route smoothly; the boot clips are the lead-in's chain, the mark's loop and the jitter's chain into the idle ring of ten
 /// keyframes; the file reads back what was written and refuses any other; and the orb's lines are drawn in batches.
 /// </summary>
@@ -26,13 +26,19 @@ public sealed class OrbMotionTests
 
         stored.Graph.KeyCount.Should().Be(baked.Graph.KeyCount);
         stored.Graph.Edges.ToArray().Should().Equal(baked.Graph.Edges.ToArray());
-        foreach ((OrbRig was, OrbRig bake) in new[] { (stored.Core, baked.Core), (stored.Shell, baked.Shell) })
+        foreach ((OrbRig was, OrbRig bake) in new[] { (stored.Core, baked.Core), (stored.Shell, baked.Shell), (stored.Fog.Rig, baked.Fog.Rig) })
         {
             was.Routes.Should().Be(bake.Routes);
             Farthest(was.PrimaryRest, bake.PrimaryRest).Should().BeLessThan(Stored);
             Farthest(was.KeyPoses, bake.KeyPoses).Should().BeLessThan(Stored);
             Farthest(was.KeyTangents, bake.KeyTangents).Should().BeLessThan(Stored);
             Farthest(was.RouteSamples, bake.RouteSamples).Should().BeLessThan(Stored);
+        }
+
+        foreach ((OrbStreams was, OrbStreams bake) in new[] { (stored.Fog.Steady, baked.Fog.Steady), (stored.Fog.Faster, baked.Fog.Faster) })
+        {
+            was.Streams.ToArray().Should().Equal(bake.Streams.ToArray());
+            was.Points.ToArray().Should().Equal(bake.Points.ToArray());
         }
 
         Farthest(stored.Opening.Shakes, baked.Opening.Shakes).Should().BeLessThan(Stored);
@@ -58,7 +64,9 @@ public sealed class OrbMotionTests
         motion.Core.Routes.Should().Be(10);
         motion.Shell.PrimaryCount.Should().Be(64);
         motion.Shell.Routes.Should().Be(100, "Tim: \"Shell of 100, yes that's okay.\"");
-        foreach (OrbRig rig in new[] { motion.Core, motion.Shell })
+        motion.Fog.Rig.PrimaryCount.Should().Be(64);
+        motion.Fog.Rig.Routes.Should().Be(OrbMotionBake.FogRoutes);
+        foreach (OrbRig rig in new[] { motion.Core, motion.Shell, motion.Fog.Rig })
         {
             rig.ControlRest.Length.Should().Be(rig.PrimaryRest.Length * (1 + OrbRig.SecondariesPerPrimary));
             rig.ControlRest[..rig.PrimaryRest.Length].ToArray().Should().Equal(rig.PrimaryRest.ToArray());

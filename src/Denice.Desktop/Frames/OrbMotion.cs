@@ -8,22 +8,23 @@ namespace Denice.Desktop.Frames;
 
 /// <summary>
 /// The orb's stored motion, embedded in the app as one file (orb-motion.bin) that <see cref="OrbMotionBake"/> writes ahead
-/// of time: the motion graph (<see cref="OrbGraph"/>), the core rig and the shell rig (<see cref="OrbRig"/>), and the boot
-/// show's channels (<see cref="OrbOpening"/>). Tim: "only the "key points" and formulas needed to quickly rerunder with high
+/// of time: the motion graph (<see cref="OrbGraph"/>), the core rig and the shell rig (<see cref="OrbRig"/>), the fog's
+/// rig and stream paths (<see cref="OrbFog"/>), and the boot show's channels (<see cref="OrbOpening"/>). Tim: "only the "key points" and formulas needed to quickly rerunder with high
 /// fedlity". The file is little-endian: a four-byte mark, its version, then each part's counts and 32-bit floats in a fixed
-/// order.
+/// order, the fog's streams in 16-bit numbers.
 /// </summary>
 internal sealed class OrbMotion
 {
-    private const int Version = 2;
+    private const int Version = 3;
     private static readonly byte[] Mark = "DORB"u8.ToArray();
     private static readonly Lazy<OrbMotion> Embedded = new(() => Read(BootAssets.Read(BootAssets.OrbMotion)));
 
-    private OrbMotion(OrbGraph graph, OrbRig core, OrbRig shell, OrbOpening opening)
+    private OrbMotion(OrbGraph graph, OrbRig core, OrbRig shell, OrbFog fog, OrbOpening opening)
     {
         Graph = graph;
         Core = core;
         Shell = shell;
+        Fog = fog;
         Opening = opening;
     }
 
@@ -39,23 +40,28 @@ internal sealed class OrbMotion
     /// <summary>Gets the shell rig: the sphere and the crust follow it.</summary>
     internal OrbRig Shell { get; }
 
+    /// <summary>Gets the fog's rig and stream paths.</summary>
+    internal OrbFog Fog { get; }
+
     /// <summary>Gets the boot show's channels.</summary>
     internal OrbOpening Opening { get; }
 
     /// <summary>Creates stored motion from its parts.</summary>
     /// <param name="core">The core rig.</param>
     /// <param name="shell">The shell rig, over the same motion graph.</param>
+    /// <param name="fog">The fog's rig, over the same motion graph, and its streams.</param>
     /// <param name="opening">The boot show's channels.</param>
     /// <returns>The motion.</returns>
     /// <exception cref="InvalidDataException">The rigs follow different motion graphs.</exception>
-    internal static OrbMotion Create(OrbRig core, OrbRig shell, OrbOpening opening)
+    internal static OrbMotion Create(OrbRig core, OrbRig shell, OrbFog fog, OrbOpening opening)
     {
         ArgumentNullException.ThrowIfNull(core);
         ArgumentNullException.ThrowIfNull(shell);
+        ArgumentNullException.ThrowIfNull(fog);
         ArgumentNullException.ThrowIfNull(opening);
-        return core.Graph == shell.Graph
-            ? new OrbMotion(core.Graph, core, shell, opening)
-            : throw new InvalidDataException("The orb's two rigs follow different motion graphs.");
+        return core.Graph == shell.Graph && core.Graph == fog.Rig.Graph
+            ? new OrbMotion(core.Graph, core, shell, fog, opening)
+            : throw new InvalidDataException("The orb's rigs follow different motion graphs.");
     }
 
     /// <summary>Reads stored motion from its file's bytes.</summary>
@@ -83,6 +89,7 @@ internal sealed class OrbMotion
             OrbGraph graph = OrbGraph.Create(keys, edges);
             OrbRig core = ReadRig(reader, graph);
             OrbRig shell = ReadRig(reader, graph);
+            OrbFog fog = OrbFog.Create(ReadRig(reader, graph), ReadStreams(reader), ReadStreams(reader));
             float[][] looks = Tracks(reader);
             float[][] jitter = Tracks(reader);
             float[][] spin = Tracks(reader);
@@ -92,7 +99,7 @@ internal sealed class OrbMotion
                 throw new InvalidDataException("The orb's stored motion has bytes past its end.");
             }
 
-            return new OrbMotion(graph, core, shell, opening);
+            return new OrbMotion(graph, core, shell, fog, opening);
         }
         catch (EndOfStreamException exception)
         {
@@ -120,6 +127,9 @@ internal sealed class OrbMotion
 
             WriteRig(writer, Core);
             WriteRig(writer, Shell);
+            WriteRig(writer, Fog.Rig);
+            WriteStreams(writer, Fog.Steady);
+            WriteStreams(writer, Fog.Faster);
             Write(writer, Opening.Looks);
             Write(writer, Opening.Jitter);
             Write(writer, Opening.Spin);
@@ -145,6 +155,18 @@ internal sealed class OrbMotion
         Write(writer, rig.KeyTangents);
         writer.Write(rig.Routes);
         Write(writer, rig.RouteSamples);
+    }
+
+    private static OrbStreams ReadStreams(BinaryReader reader)
+    {
+        short[] streams = Shorts(reader);
+        return OrbStreams.Create(streams, Shorts(reader));
+    }
+
+    private static void WriteStreams(BinaryWriter writer, OrbStreams streams)
+    {
+        Write(writer, streams.Streams);
+        Write(writer, streams.Points);
     }
 
     private static int Count(BinaryReader reader)
@@ -173,6 +195,24 @@ internal sealed class OrbMotion
         return values;
     }
 
+    private static short[] Shorts(BinaryReader reader)
+    {
+        int count = Count(reader);
+        byte[] bytes = reader.ReadBytes(count * sizeof(short));
+        if (bytes.Length != count * sizeof(short))
+        {
+            throw new EndOfStreamException();
+        }
+
+        var values = new short[count];
+        for (int at = 0; at < count; at++)
+        {
+            values[at] = BinaryPrimitives.ReadInt16LittleEndian(bytes.AsSpan(at * sizeof(short)));
+        }
+
+        return values;
+    }
+
     private static float[][] Tracks(BinaryReader reader)
     {
         var tracks = new float[Count(reader)][];
@@ -191,6 +231,17 @@ internal sealed class OrbMotion
         foreach (float value in values)
         {
             BinaryPrimitives.WriteSingleLittleEndian(bytes, value);
+            writer.Write(bytes);
+        }
+    }
+
+    private static void Write(BinaryWriter writer, ReadOnlySpan<short> values)
+    {
+        writer.Write(values.Length);
+        Span<byte> bytes = stackalloc byte[sizeof(short)];
+        foreach (short value in values)
+        {
+            BinaryPrimitives.WriteInt16LittleEndian(bytes, value);
             writer.Write(bytes);
         }
     }

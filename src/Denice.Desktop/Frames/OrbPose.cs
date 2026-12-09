@@ -19,6 +19,9 @@ internal readonly record struct OrbPose(OrbLook Look, int Edge, int CoreRoute, i
     /// <summary>Gets the time into the step's clip, from the clip's first step: a boot clip's looks and jitter are stored on it.</summary>
     internal double ClipSeconds { get; init; }
 
+    /// <summary>Gets the fog rig's route for the edge.</summary>
+    internal int FogRoute { get; init; }
+
     /// <summary>Gets the jitter's stored variation, played through the jitter to start.</summary>
     internal int Variation { get; init; }
 

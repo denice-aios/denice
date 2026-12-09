@@ -26,6 +26,10 @@ namespace Denice.Desktop.Frames;
 /// the OS Reduce Motion setting is off, changes at the design's own moments. Positions are in the orb's units, before the
 /// fog's turn. Used by one thread at a time.
 /// </para>
+/// <para>
+/// The orb no longer plays the flow live: the bake plays it ahead of time and keeps its particles' ways as the fog's stream
+/// paths (<see cref="OrbStreamBake"/>), which the orb plays through the keyframes (<see cref="OrbFogPlay"/>).
+/// </para>
 /// </summary>
 internal sealed class OrbFlow
 {

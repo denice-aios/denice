@@ -52,12 +52,15 @@ internal sealed class BootShow
     private const double MarkRadius = 0.75;
     private const double TightFadeIn = 0.25;
     private const uint WalkSeed = 23;
+    private const uint FogWalkSeed = 43;
     private readonly OrbGraph _graph;
     private readonly int _coreRoutes;
     private readonly int _shellRoutes;
+    private readonly int _fogRoutes;
     private readonly OrbOpening _opening;
     private readonly OrbDegraded _degraded = OrbDegraded.Create();
     private readonly SeededRandom _walk = new(WalkSeed);
+    private readonly SeededRandom _fogWalk = new(FogWalkSeed);
     private readonly Queue<int> _plannedLoops = new();
     private readonly HostSound _sound;
     private double _jitterAt = double.PositiveInfinity;
@@ -65,6 +68,7 @@ internal sealed class BootShow
     private int _edge;
     private int _coreRoute;
     private int _shellRoute;
+    private int _fogRoute;
     private int _loopSteps;
     private int _variation;
     private long _key;
@@ -76,6 +80,7 @@ internal sealed class BootShow
         _graph = motion.Graph;
         _coreRoutes = motion.Core.Routes;
         _shellRoutes = motion.Shell.Routes;
+        _fogRoutes = motion.Fog.Rig.Routes;
         _opening = motion.Opening;
         _sound = sound;
         _edge = _graph.FindEdge(OrbClip.LeadIn);
@@ -192,6 +197,7 @@ internal sealed class BootShow
         double into = seconds - _stepStart;
         return new OrbPose(_opening.Look(clip, seconds - _clipStart), _edge, _coreRoute, _shellRoute, into)
         {
+            FogRoute = _fogRoute,
             ClipSeconds = seconds - _clipStart,
             Variation = _variation,
             Key = _key,
@@ -211,6 +217,9 @@ internal sealed class BootShow
         OrbPose pose = Advance(seconds);
         return pose with { Degraded = _degraded.Next(pose, seconds, anyDown) };
     }
+
+    // The fog's routes are drawn from their own walk, so the rest of the show draws what it drew before the fog had a rig.
+    private static int Pick(SeededRandom walk, int count) => Math.Min(count - 1, (int)(walk.Next() * count));
 
     private static double Smooth(double x) => OrbLook.Smooth(x);
 
@@ -290,9 +299,10 @@ internal sealed class BootShow
     {
         _coreRoute = Pick(_coreRoutes);
         _shellRoute = Pick(_shellRoutes);
+        _fogRoute = Pick(_fogWalk, _fogRoutes);
     }
 
     private int PickLoop() => LoopStepsMin + Pick(LoopStepsMax - LoopStepsMin + 1);
 
-    private int Pick(int count) => Math.Min(count - 1, (int)(_walk.Next() * count));
+    private int Pick(int count) => Pick(_walk, count);
 }

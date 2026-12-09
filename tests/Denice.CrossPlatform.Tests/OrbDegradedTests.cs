@@ -244,21 +244,11 @@ public sealed class OrbDegradedTests
     {
         private readonly OrbGraph _graph;
         private readonly OrbDegraded _degraded = OrbDegraded.Create();
-        private readonly int _firstKey;
 
-        private IdleWalk(OrbGraph graph)
-        {
-            _graph = graph;
-            _firstKey = graph.Edges[graph.FindEdge(OrbClip.Idle)].From;
-        }
+        private IdleWalk(OrbGraph graph) => _graph = graph;
 
         internal static IdleWalk Over(OrbGraph graph) => new(graph);
 
-        internal OrbDegradedLook Next(int frame, bool anyDown)
-        {
-            int edge = _graph.FindEdge(OrbClip.Idle, _firstKey + ((frame / 10) % 10));
-            var pose = new OrbPose(OrbLook.Idle, edge, 0, 0, (frame % 10) * Frame) { Key = frame / 10 };
-            return _degraded.Next(pose, frame * Frame, anyDown);
-        }
+        internal OrbDegradedLook Next(int frame, bool anyDown) => _degraded.Next(OrbIdleRing.Pose(_graph, frame), frame * Frame, anyDown);
     }
 }

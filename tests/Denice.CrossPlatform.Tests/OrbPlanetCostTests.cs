@@ -50,7 +50,7 @@ public sealed class OrbPlanetCostTests(ITestOutputHelper output)
 
         output.WriteLine($"Planet orb at {Size} points, best of {Runs} runs of {Frames} frames on the boot show's idle walk:");
         output.WriteLine($"  built a frame (everything but drawing): {built:0.00} ms; drawn on the CPU raster: {rastered:0.00} ms");
-        output.WriteLine($"  vertices handed to Skia a frame: {Vertices(scene):N0}; the orb's own memory (allocated making it, the stored motion already read): {sceneAllocated / 1e6:0.0} MB");
+        output.WriteLine($"  vertices handed to Skia a frame: {scene.Vertices:N0}; the orb's own memory (allocated making it, the stored motion already read): {sceneAllocated / 1e6:0.0} MB");
         built.Should().BePositive();
         rastered.Should().BePositive();
     }
@@ -61,16 +61,21 @@ public sealed class OrbPlanetCostTests(ITestOutputHelper output)
     {
         using TestLayer layer = TestLookup.Begin(Unfaked.Production);
         TimeProvider clock = ServiceLookup.Get<TimeProvider>();
-        OrbFlow flow = OrbFlow.Create();
-        flow.MoveTo(Seconds(0), faster: true);
-        double flowed = Best(clock, frame => flow.MoveTo(Seconds(frame), faster: true));
+        OrbPose[] walk = Walk();
+        OrbFogPlay fog = OrbFogPlay.Create(OrbMotion.Stored.Fog);
+        double moved = Best(clock, frame => fog.Move(walk[frame]));
         OrbCrust crust = OrbCrust.Create(OrbParticles.Create());
-        double glowed = Best(clock, _ => crust.Feed(flow, (2 * Math.PI / OrbScene.FogTurnSeconds) - (2 * Math.PI / OrbScene.CrustTurnSeconds)));
-        OrbLines ribbons = OrbLines.Create(OrbFlow.Count, OrbFlow.Trail);
-        double handed = Best(clock, _ => Strips(ribbons, OrbFlow.Count, OrbFlow.Trail));
+        double glowed = Best(clock, frame =>
+        {
+            fog.Move(walk[frame]);
+            crust.Feed(fog, (long)Math.Round((Seconds(frame) - walk[frame].Seconds) * OrbOpening.FramesPerSecond), (2 * Math.PI / OrbScene.FogTurnSeconds) - (2 * Math.PI / OrbScene.CrustTurnSeconds));
+        }) - moved;
+        int particles = fog.Count;
+        OrbLines ribbons = OrbLines.Create(fog.Capacity, OrbFogPlay.RibbonPlaces);
+        double handed = Best(clock, _ => Strips(ribbons, particles, OrbFogPlay.RibbonPlaces));
 
-        output.WriteLine($"Fog's parts a frame: the flow moved on {flowed:0.00} ms; the crust's glow {glowed:0.00} ms; {OrbFlow.Count:N0} ribbons of {OrbFlow.Trail} places made strips and handed to Skia {handed:0.00} ms");
-        flowed.Should().BePositive();
+        output.WriteLine($"Fog's parts a frame: the fog moved to its pose {moved:0.00} ms; the crust's glow {glowed:0.00} ms; {particles:N0} ribbons of {OrbFogPlay.RibbonPlaces} places made strips and handed to Skia {handed:0.00} ms");
+        moved.Should().BePositive();
     }
 
     [Fact]
@@ -93,15 +98,6 @@ public sealed class OrbPlanetCostTests(ITestOutputHelper output)
 
     private static OrbScene Scene() =>
         OrbScene.Create((width, height) => SKSurface.Create(new SKImageInfo(width, height, SKColorType.Bgra8888, SKAlphaType.Premul)));
-
-    /// <summary>The vertices a frame hands to Skia: every batch of the crust's links and of the fog's ribbons, whole.</summary>
-    private static int Vertices(OrbScene scene)
-    {
-        OrbLines ribbons = OrbLines.Create(OrbFlow.Count, OrbFlow.Trail);
-        int ribbonBatches = (OrbFlow.Count + ribbons.PerBatch - 1) / ribbons.PerBatch;
-        int linkBatches = ((scene.CrustLinks.Length / 2) + OrbLines.BatchLines - 1) / OrbLines.BatchLines;
-        return (ribbonBatches * ribbons.PerBatch * OrbFlow.Trail * 3) + (linkBatches * OrbLines.BatchLines * 2 * 3);
-    }
 
     /// <summary>Strips of a number of places, made and handed to Skia on a canvas that draws nothing.</summary>
     private static void Strips(OrbLines ribbons, int count, int places)
