@@ -1,7 +1,6 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System.Numerics;
-using System.Runtime.InteropServices;
 
 namespace Denice.Desktop.Frames;
 
@@ -9,19 +8,15 @@ namespace Denice.Desktop.Frames;
 /// Which of a ribbon's places it is drawn through: its corners and its ends, and no more of a straight run than its ends.
 /// A fog particle keeps a place every tick, but between its corners its path runs nearly straight and moves less than a
 /// pixel or two a tick, so most places lie on the line between their neighbours and add vertices without adding anything
-/// that shows. Walking from the first place, a run goes on while each place stays within a tolerance of the run's line
-/// (the run's first place to its second), keeps going forward along it, and keeps its width within
-/// <see cref="WidthChange"/> of the run's first; the place before the first that does not ends the run and starts the
-/// next. A corner sharper than the tolerance is kept, so the ribbon's jagged path stays as it is. The light and width
-/// between kept places are drawn straight, so the places given at once are few enough for the ribbon's fading to stay
-/// smooth (<see cref="OrbRibbonKeys"/>). The places are the particle's own, before the fog's turn, so the choice is the
-/// same however the orb turns.
+/// that shows. Walking from the first place, a run (<see cref="OrbRibbonRun"/>) goes on while each place stays within a
+/// tolerance of the run's line, keeps going forward along it, and keeps its width; the place before the first that does
+/// not ends the run and starts the next. A corner sharper than the tolerance is kept, so the ribbon's jagged path stays
+/// as it is. The light and width between kept places are drawn straight, so the places given at once are few enough for
+/// the ribbon's fading to stay smooth (<see cref="OrbRibbonKeys"/>). The places are the particle's own, before the fog's
+/// turn, so the choice is the same however the orb turns.
 /// </summary>
 internal static class OrbRibbonPlaces
 {
-    /// <summary>How much a place's width may differ from its run's first, as a share of the wider, and still be left out.</summary>
-    internal const float WidthChange = 0.2f;
-
     /// <summary>Picks the places a ribbon is drawn through.</summary>
     /// <param name="places">The ribbon's places, in order along it.</param>
     /// <param name="widths">The ribbon's width at each place.</param>
@@ -31,34 +26,21 @@ internal static class OrbRibbonPlaces
     internal static int Keep(ReadOnlySpan<Vector3> places, ReadOnlySpan<float> widths, float tolerance, Span<int> kept)
     {
         int count = places.Length;
-        float most = tolerance * tolerance;
         if (count <= 2)
         {
             return All(count, kept);
         }
 
         int kepts = 0;
-        int start = 0;
         kept[kepts++] = 0;
-        var line = new Line(places[0], places[1]);
-        float along = line.Along(places[1]);
+        var run = new OrbRibbonRun(places[0], places[1], widths[0], tolerance);
         for (int place = 2; place < count; place++)
         {
-            Vector3 at = places[place];
-            float ahead = line.Along(at);
-            bool inRun = line.OffSquared(at) <= most
-                && ahead >= along - tolerance
-                && MathF.Abs(widths[place] - widths[start]) <= WidthChange * MathF.Max(widths[place], widths[start]);
-            if (inRun)
+            if (!run.Takes(places[place], widths[place]))
             {
-                along = ahead;
-                continue;
+                kept[kepts++] = place - 1;
+                run = new OrbRibbonRun(places[place - 1], places[place], widths[place - 1], tolerance);
             }
-
-            start = place - 1;
-            kept[kepts++] = start;
-            line = new Line(places[start], at);
-            along = line.Along(at);
         }
 
         kept[kepts++] = count - 1;
@@ -77,27 +59,5 @@ internal static class OrbRibbonPlaces
         }
 
         return count;
-    }
-
-    /// <summary>A run's line: through its first place, along the way to its second (or nowhere, when they meet).</summary>
-    [StructLayout(LayoutKind.Auto)]
-    private readonly struct Line
-    {
-        private readonly Vector3 _from;
-        private readonly Vector3 _way;
-
-        internal Line(Vector3 from, Vector3 to)
-        {
-            _from = from;
-            float length = Vector3.Distance(from, to);
-            _way = length > 0 ? (to - from) / length : Vector3.Zero;
-        }
-
-        /// <summary>How far a place lies along the line from its first place.</summary>
-        internal float Along(Vector3 place) => Vector3.Dot(place - _from, _way);
-
-        /// <summary>How far a place lies off the line, squared: from its first place, when the line has no way.</summary>
-        internal float OffSquared(Vector3 place) =>
-            _way == Vector3.Zero ? Vector3.DistanceSquared(place, _from) : Vector3.Cross(place - _from, _way).LengthSquared();
     }
 }

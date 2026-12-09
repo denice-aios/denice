@@ -628,7 +628,7 @@ internal sealed class OrbScene : IDisposable
         double y = places[at + 1];
         double z = places[at + 2];
         Placed p = frame.Place(frame.FogTurn, x, y, z, particle * 2);
-        double front = ((p.Z / fog.Radius) + 1) / 2;
+        double front = ((p.Z * fog.PerRadius) + 1) / 2;
         double away = (x * x) + (y * y) + (z * z);
         double near = away < fog.Reach ? (1 - OrbLook.Smooth(Math.Sqrt(away / fog.Reach))) * fog.Heart : 0;
         _keptPlaces[k] = Jerked(p.Point, frame, jerk);
@@ -701,6 +701,8 @@ internal sealed class OrbScene : IDisposable
     private readonly record struct Fog(double Gain, double Heart, double Reach, double HalfWidth, double Radius, double Amber)
     {
         internal double Brightest { get; } = (1 + (HeartBrighter * Heart * Heart)) * (1 + (OrbAmber.Brighter * Amber));
+
+        internal double PerRadius { get; } = 1 / Radius;
     }
 
     /// <summary>A point once turned, in the orb's units.</summary>
@@ -891,7 +893,8 @@ internal sealed class OrbScene : IDisposable
         {
             (double tx, double ty, double tz) = turn.Of((x * Scale) + Shake(shaken), (y * Scale) + Shake(shaken + 1), z * Scale);
             double depth = CameraZ - tz;
-            return new Placed(new SKPoint((float)(Centre.X + (Focal * tx / depth)), (float)(Centre.Y - (Focal * ty / depth))), depth, tx, ty, tz);
+            double scale = Focal / depth;
+            return new Placed(new SKPoint((float)(Centre.X + (scale * tx)), (float)(Centre.Y - (scale * ty))), depth, tx, ty, tz);
         }
     }
 }
