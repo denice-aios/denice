@@ -56,8 +56,9 @@ def main():
             failures.append(f"{name}: {result['result']}")
     if needs["version"]["result"] != "success":
         failures.append("version did not succeed")
-    if needs["windows-start"]["result"] != "skipped" and needs["windows-stop"]["result"] != "success":
-        failures.append("windows-stop did not complete successfully after windows-start")
+    for os_name in ("windows", "linux"):
+        if needs[f"{os_name}-start"]["result"] != "skipped" and needs[f"{os_name}-stop"]["result"] != "success":
+            failures.append(f"{os_name}-stop did not complete successfully after {os_name}-start")
     Path(env["RUNNER_TEMP"], "probe-outcome.json").write_text(json.dumps({
         "sha": env["GITHUB_SHA"], "workflow_sha": env["GITHUB_WORKFLOW_SHA"], "run": run_url,
         "units": outcomes, "failures": failures,

@@ -1,6 +1,9 @@
-name: Windows GPU VM
-description: Signs in to Azure as the denice-github-ci-gpu app (OIDC; the job must use environment windows-gpu with id-token write and actions read) and runs eng/windows-gpu-vm.sh start, deallocate or reap on the Windows GPU CI VMs.
+name: GPU VM
+description: Signs in to Azure as the denice-github-ci-gpu app (OIDC; the job must use environment windows-gpu with id-token write and actions read) and runs eng/gpu-vm.sh start, deallocate or reap on one OS's GPU CI VMs.
 inputs:
+  os:
+    description: windows | linux
+    required: true
   command:
     description: start | deallocate | reap
     required: true
@@ -44,7 +47,8 @@ runs:
         AZURE_SUBSCRIPTION_ID: ${{ inputs.subscription-id }}
         VM_RESOURCE_GROUP: ${{ inputs.resource-group }}
         VM_NAMES: ${{ inputs.vm-names }}
+        GPU_VM_OS: ${{ inputs.os }}
         COMMAND: ${{ inputs.command }}
         GH_TOKEN: ${{ inputs.github-token }}
         RUNNER_LABEL: ${{ inputs.runner-label }}
-      run: bash "$GITHUB_WORKSPACE/eng/windows-gpu-vm.sh" "$COMMAND"
+      run: bash "$GITHUB_WORKSPACE/eng/gpu-vm.sh" "$COMMAND"
