@@ -122,6 +122,7 @@ internal sealed class OrbScene : IDisposable
     private readonly SKRect[] _crustRects = new SKRect[OrbParticles.CrustCount];
     private readonly double[] _spin = new double[3];
     private readonly double[] _spinStart = new double[3];
+    private Turn _fogTurn;
     private double _motionSeconds;
     private double _turn;
     private double _lastSeconds = double.NaN;
@@ -515,9 +516,12 @@ internal sealed class OrbScene : IDisposable
             double light = day * land[index] * (1 - (OrbCrust.DepthLight * 2 * (0.5 - front)));
             light = (light * (1 + (0.6 * fed[index]))) + (0.08 * fed[index]);
             _crustLight[index] = light;
-            double fromCentre = Math.Sqrt(Math.Pow(p.Point.X - frame.Centre.X, 2) + Math.Pow(p.Point.Y - frame.Centre.Y, 2));
-            double edge = Math.Min(1, fromCentre / (radius * frame.Focal / p.Depth));
-            double limb = Math.Pow(edge, OrbCrust.RimPower) * OrbCrust.Rim * (OrbCrust.RimNight + ((1 - OrbCrust.RimNight) * Math.Min(1, day)));
+            double dx = p.Point.X - frame.Centre.X;
+            double dy = p.Point.Y - frame.Centre.Y;
+            double edge = Math.Min(1, Math.Sqrt((dx * dx) + (dy * dy)) / (radius * frame.Focal / p.Depth));
+
+            // The edge's glow is the edge's nearness to the 16th power: inside half the radius it is below a hundred-thousandth.
+            double limb = edge < 0.5 ? 0 : Math.Pow(edge, OrbCrust.RimPower) * OrbCrust.Rim * (OrbCrust.RimNight + ((1 - OrbCrust.RimNight) * Math.Min(1, day)));
             double side = size * dots[index] * (1 - (OrbCrust.DepthSize / 2) + (OrbCrust.DepthSize * front));
             double alpha = ((OrbCrust.Surface * light) + limb) * brightness[index] * Math.Min(1, side * side) * frame.Light;
             _crustTransforms[index] = Square(_crustProjected[index].X, _crustProjected[index].Y, side, DotSize);
@@ -569,6 +573,7 @@ internal sealed class OrbScene : IDisposable
 
         // How far in the orb's units a ribbon may pass from a place it leaves out: RibbonTolerance where the orb is nearest
         // the camera, so no more anywhere.
+        _fogTurn = frame.FogTurn;
         _keys.Update(_flow, (float)(RibbonTolerance * (CameraZ - fog.Radius) / (frame.Scale * frame.Focal)));
         for (int particle = 0; particle < OrbFlow.Count; particle++)
         {
@@ -627,7 +632,7 @@ internal sealed class OrbScene : IDisposable
         double x = places[at];
         double y = places[at + 1];
         double z = places[at + 2];
-        Placed p = frame.Place(frame.FogTurn, x, y, z, particle * 2);
+        Placed p = frame.Place(_fogTurn, x, y, z, particle * 2);
         double front = ((p.Z * fog.PerRadius) + 1) / 2;
         double away = (x * x) + (y * y) + (z * z);
         double near = away < fog.Reach ? (1 - OrbLook.Smooth(Math.Sqrt(away / fog.Reach))) * fog.Heart : 0;
