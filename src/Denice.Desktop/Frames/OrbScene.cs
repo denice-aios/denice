@@ -88,8 +88,8 @@ internal sealed class OrbScene : IDisposable
     private static readonly SKColor CoreLight = new(216, 243, 255);
 
     // Along each ribbon, by the frames behind its head: its light fading and its width narrowing, out to the trail's end.
-    private static readonly double[] Fade = [.. Enumerable.Range(0, OrbFog.Places * OrbFogLanes.KnotFrames).Select(m => Math.Pow(1 - (Behind(m) / (OrbFlow.Trail - 1)), 1.4))];
-    private static readonly double[] Taper = [.. Enumerable.Range(0, OrbFog.Places * OrbFogLanes.KnotFrames).Select(m => 1 - (0.5 * Behind(m) / (OrbFlow.Trail - 1)))];
+    private static readonly double[] Fade = [.. Enumerable.Range(0, OrbFog.Places * OrbFog.PlaceFrames).Select(m => Math.Pow(1 - (Behind(m) / (OrbFlow.Trail - 1)), 1.4))];
+    private static readonly double[] Taper = [.. Enumerable.Range(0, OrbFog.Places * OrbFog.PlaceFrames).Select(m => 1 - (0.5 * Behind(m) / (OrbFlow.Trail - 1)))];
 
     private readonly OrbMark _mark;
     private readonly SKImage _sprite;

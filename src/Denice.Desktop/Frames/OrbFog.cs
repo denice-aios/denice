@@ -16,8 +16,14 @@ namespace Denice.Desktop.Frames;
 /// </summary>
 internal sealed class OrbFog
 {
-    /// <summary>The places along each particle's ribbon: its place now, then a knot every <see cref="OrbFogLanes.KnotFrames"/> frames behind.</summary>
-    internal const int Places = 1 + (OrbFlow.Trail / OrbFogLanes.KnotFrames);
+    /// <summary>The frames between the places along a ribbon behind its head: every knot, or every few.</summary>
+    internal const int PlaceFrames = OrbFogLanes.KnotFrames * Stride;
+
+    /// <summary>The places along each particle's ribbon: its place now, then a knot every <see cref="PlaceFrames"/> frames behind.</summary>
+    internal const int Places = 1 + (OrbFlow.Trail / PlaceFrames);
+
+    // The knots from one ribbon place to the next.
+    private const int Stride = 2;
 
     private const long LandingTicks = (long)(OrbFlow.LandingSeconds * OrbOpening.FramesPerSecond);
 
@@ -27,7 +33,7 @@ internal sealed class OrbFog
     private readonly int[] _age;
     private readonly int[] _landLane;
     private readonly long[] _landTick;
-    private readonly float[] _window = new float[(Places + 1) * OrbFogLanes.Channels];
+    private readonly float[] _window = new float[(((Places - 1) * Stride) + 2) * OrbFogLanes.Channels];
     private OrbFogLanes _lanes;
     private long _tick = long.MinValue;
     private int _count;
@@ -163,7 +169,7 @@ internal sealed class OrbFog
         const int Knot = OrbFogLanes.KnotFrames;
         int age = _age[particle];
         int top = (age + Knot - 1) / Knot;
-        int low = Math.Max(0, top - (Places - 1));
+        int low = Math.Max(0, top - ((Places - 1) * Stride));
         OrbPacked.Widen(_lanes.Knots.Slice((_lanes.Start(_lane[particle]) + low) * Channels, (top - low + 1) * Channels), _lanes.Scale, _window);
         int head = (top - low) * Channels;
         float share = (float)(age % Knot) / Knot;
@@ -175,7 +181,7 @@ internal sealed class OrbFog
 
         for (int place = 1; place < Places; place++)
         {
-            _window.AsSpan((Math.Max(0, top - place) - low) * Channels, Channels).CopyTo(places[(place * Channels)..]);
+            _window.AsSpan((Math.Max(0, top - (place * Stride)) - low) * Channels, Channels).CopyTo(places[(place * Channels)..]);
         }
     }
 
@@ -186,7 +192,7 @@ internal sealed class OrbFog
     internal int FramesBehind(int particle, int place)
     {
         int age = _age[particle];
-        return place == 0 ? 0 : (place * OrbFogLanes.KnotFrames) - ((OrbFogLanes.KnotFrames - (age % OrbFogLanes.KnotFrames)) % OrbFogLanes.KnotFrames);
+        return place == 0 ? 0 : (place * PlaceFrames) - ((OrbFogLanes.KnotFrames - (age % OrbFogLanes.KnotFrames)) % OrbFogLanes.KnotFrames);
     }
 
     private static long Ring(long frames) => ((frames % OrbFogLanes.RingFrames) + OrbFogLanes.RingFrames) % OrbFogLanes.RingFrames;
