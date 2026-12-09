@@ -151,7 +151,7 @@ public sealed class OrbPlanetTests
     {
         OrbLines ribbons = OrbLines.Create(2, 3);
         ribbons.Add([new SKPoint(10, 20), new SKPoint(50, 20), new SKPoint(90, 20)], [1, 4, 8], [SKColors.White, SKColors.White.WithAlpha(128), SKColors.White]);
-        Action wrong = () => ribbons.Add([new SKPoint(0, 0), new SKPoint(1, 1)], [1, 1], [SKColors.White, SKColors.White]);
+        Action wrong = () => ribbons.Add([new SKPoint(0, 0), new SKPoint(1, 1), new SKPoint(2, 2), new SKPoint(3, 3)], [1, 1, 1, 1], [SKColors.White, SKColors.White, SKColors.White, SKColors.White]);
         wrong.Should().Throw<ArgumentException>();
         using SKSurface target = SKSurface.Create(new SKImageInfo(100, 40, SKColorType.Bgra8888, SKAlphaType.Premul));
         target.Canvas.Clear(SKColors.Black);

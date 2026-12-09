@@ -18,6 +18,9 @@ internal readonly record struct OrbDegradedLook(double Amber, long Path, double 
     /// <summary>Gets the normal orb: no amber, no jerk.</summary>
     internal static OrbDegradedLook Normal => default;
 
+    /// <summary>Gets a value indicating whether this path is the one going in, from normal to Degraded.</summary>
+    internal bool GoingIn { get; init; }
+
     /// <summary>Gets a value indicating whether a jerk path plays.</summary>
     internal bool Jerking => Path > 0;
 }

@@ -84,7 +84,7 @@ internal sealed class OrbDegraded
         double progress = Math.Clamp((seconds - _pathStart) / PathSeconds, 0, 1);
         return _kind switch
         {
-            PathKind.GoingIn => new OrbDegradedLook(Ease(progress), _path, progress),
+            PathKind.GoingIn => new OrbDegradedLook(Ease(progress), _path, progress) { GoingIn = true },
             PathKind.Held => new OrbDegradedLook(1, _path, progress),
             PathKind.ComingOut => new OrbDegradedLook(1 - Ease(progress), _path, progress),
             _ => OrbDegradedLook.Normal,

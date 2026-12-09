@@ -90,33 +90,63 @@ public sealed class OrbDegradedTests
         marked.Should().BeGreaterThan(AmberPixels(OrbDegradedLook.Normal, pose.Look), "the mark's points turn amber with the shell's");
     }
 
-    [Fact]
-    public void TheBaseDesign_ShovesThreeTimesASecond_AndTheFasterModeAtItsPace()
+    [Theory]
+    [InlineData(1, 1)]
+    [InlineData(2, 3)]
+    public void EachStep_ShovesSharplyOnceWithReduceMotionOnAndThreeTimesInTheFasterMode_AndIsStillAtBothSharedKeyframes(double pace, int shoves)
     {
-        var look = new OrbDegradedLook(1, 3, 0.5);
+        // Tim: "My point was we should design for the reduced limit, and allow a faster mode for people who are not
+        // affected by it."; with Reduce Motion on, 3 a second ("WE LIMITED all motion to 3 per seciond BY DESIGN"); off, as
+        // ring.html ("That's it it's all in all").
+        foreach (long path in new long[] { 3, 4, 11 })
+        {
+            double[] sizes = [.. Enumerable.Range(0, OrbDegraded.PathFrames + 1).Select(frame => Size(OrbJerk.Of(new OrbDegradedLook(1, path, (double)frame / OrbDegraded.PathFrames), pace)!.Value))];
+            int jumps = Enumerable.Range(1, OrbDegraded.PathFrames).Count(frame => sizes[frame] > 0.5 && sizes[frame] > 3 * sizes[frame - 1]);
 
-        (OrbJerk.Of(look, 1)!.Value.Shoves / OrbDegraded.PathSeconds).Should().BeLessThanOrEqualTo(3 + 1e-9, "Tim: \"WE LIMITED all motion to 3 per seciond BY DESIGN\"");
-        OrbJerk.Of(look, 2)!.Value.Shoves.Should().Be(2);
+            OrbJerk.Of(new OrbDegradedLook(1, path, 0.5), pace)!.Value.Shoves.Should().Be(shoves);
+            jumps.Should().Be(shoves, "each shove starts at its full size in one frame, a sharp jump, not a slide out of nothing");
+            sizes[0].Should().Be(0, "still at the shared keyframe it starts on");
+            sizes[^1].Should().BeLessThan(1e-6, "still again by the shared keyframe it ends on");
+            sizes.Max().Should().BeLessThanOrEqualTo((0.35 * 3) + 1e-6, "the approved Light (0.35)");
+        }
+
+        (OrbJerk.Of(new OrbDegradedLook(1, 3, 0.5), 1)!.Value.Shoves / OrbDegraded.PathSeconds).Should().BeLessThanOrEqualTo(3 + 1e-9, "Tim: \"WE LIMITED all motion to 3 per seciond BY DESIGN\"");
     }
 
     [Fact]
-    public void AJerkPath_ShovesSlicesAtItsOwnAngle_AndIsStillAtBothSharedKeyframes()
+    public void AJerkPath_ShovesSlicesAtItsOwnAngle()
     {
-        OrbJerk start = OrbJerk.Of(new OrbDegradedLook(1, 3, 0), 1)!.Value;
-        OrbJerk end = OrbJerk.Of(new OrbDegradedLook(1, 3, 1), 1)!.Value;
-        OrbJerk middle = OrbJerk.Of(new OrbDegradedLook(1, 3, 0.05), 1)!.Value;
-        OrbJerk other = OrbJerk.Of(new OrbDegradedLook(1, 4, 0.05), 1)!.Value;
-        SKPoint[] points = [.. Enumerable.Range(0, 400).Select(at => new SKPoint(((at % 20) * 3) - 30, ((at / 20) * 3) - 30))];
-
-        points.Select(point => start.Shove(point.X, point.Y)).Should().AllSatisfy(shove => shove.Should().Be(SKPoint.Empty));
-        points.Select(point => end.Shove(point.X, point.Y).Length).Should().AllSatisfy(length => length.Should().BeLessThan(1e-6f));
-        SKPoint[] shoved = [.. points.Select(point => middle.Shove(point.X, point.Y)).Where(shove => shove != SKPoint.Empty)];
+        OrbJerk middle = OrbJerk.Of(new OrbDegradedLook(1, 3, 0.3), 1)!.Value;
+        OrbJerk other = OrbJerk.Of(new OrbDegradedLook(1, 4, 0.3), 1)!.Value;
+        SKPoint[] shoved = [.. Grid().Select(point => middle.Shove(point.X, point.Y)).Where(shove => shove != SKPoint.Empty)];
         shoved.Should().NotBeEmpty("some slices are shoved");
-        shoved.Length.Should().BeLessThan(points.Length, "not every slice is shoved");
-        shoved.Max(shove => shove.Length).Should().BeLessThanOrEqualTo(0.35f * 3, "Light (0.35)");
-        SKPoint[] otherShoved = [.. points.Select(point => other.Shove(point.X, point.Y)).Where(shove => shove != SKPoint.Empty)];
+        shoved.Length.Should().BeLessThan(Grid().Length, "not every slice is shoved");
+        SKPoint[] otherShoved = [.. Grid().Select(point => other.Shove(point.X, point.Y)).Where(shove => shove != SKPoint.Empty)];
         Angle(otherShoved[0]).Should().NotBeApproximately(Angle(shoved[0]), 1e-3, "each burst has a new angle");
         OrbJerk.Of(OrbDegradedLook.Normal, 1).Should().BeNull("normal never jerks");
+    }
+
+    [Fact]
+    public void EveryPath_JerksWhileDegraded_GoingIn_EveryHeldStep_AndComingOut()
+    {
+        // Tim: "That's it it's all in all".
+        OrbDegraded degraded = OrbDegraded.Create();
+        var kinds = new List<(bool Jerking, double Amber, bool GoingIn)>();
+        for (int frame = 0; frame < OrbDegraded.PathFrames * 8; frame++)
+        {
+            double seconds = (double)frame / OrbOpening.FramesPerSecond;
+            var pose = new OrbPose(OrbLook.Idle, 0, 0, 0, seconds % OrbGraph.KeySeconds) { Key = frame / OrbGraph.KeyFrames };
+            OrbDegradedLook look = degraded.Next(pose, seconds, anyDown: frame < OrbDegraded.PathFrames * 4);
+            if (frame % OrbDegraded.PathFrames == OrbDegraded.PathFrames / 2)
+            {
+                kinds.Add((look.Jerking, look.Amber, look.GoingIn));
+            }
+        }
+
+        kinds[0].Should().Be((true, kinds[0].Amber, true), "the path going in jerks");
+        kinds.Skip(1).Take(3).Should().AllSatisfy(kind => kind.Jerking.Should().BeTrue("every held path jerks"));
+        kinds[4].Jerking.Should().BeTrue("the path coming out jerks");
+        kinds.Skip(5).Should().AllSatisfy(kind => kind.Jerking.Should().BeFalse("normal again"));
     }
 
     [Fact]
@@ -187,6 +217,11 @@ public sealed class OrbDegradedTests
         host.Window.Presented[^2].Degraded.Jerking.Should().BeTrue("the frame before it was the end of coming out");
         (goingIn + back).Should().BeLessThan(120, "each change waits at most for the next shared keyframes");
     }
+
+    // The largest shove any point of the orb takes in a frame of a jerk path.
+    private static double Size(OrbJerk jerk) => Grid().Max(point => jerk.Shove(point.X, point.Y).Length);
+
+    private static SKPoint[] Grid() => [.. Enumerable.Range(0, 3600).Select(at => new SKPoint(((at % 60) * 1f) - 30, ((at / 60) * 1f) - 30))];
 
     private static double Angle(SKPoint shove) => Math.Abs(Math.Atan2(shove.Y, shove.X) % Math.PI);
 

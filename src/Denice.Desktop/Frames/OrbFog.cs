@@ -10,12 +10,16 @@ namespace Denice.Desktop.Frames;
 /// lane's knots. Every other keyframe is shared with Degraded and every other expression, as the rigs' are, so any of them
 /// can come in or go out there over the same fog. A frame finds the particles on their way (each lane's particles born at
 /// its ring frame of this ring and the rings before, still short of the crust), the crust's recent landings, and the
-/// core's push. A particle's ribbon is its place now and its knots behind it, <see cref="Places"/> in all, read straight
+/// core's push. There is one set of lanes, from the base design's flow: the faster mode, while the OS Reduce Motion setting
+/// is off, plays the same paths <see cref="FasterPace"/> times as fast, so both modes ship one set. A particle's ribbon is its place now and its knots behind it, <see cref="Places"/> in all, read straight
 /// from the lane's 16-bit knots. Positions are in the orb's units, before the fog's turn. Every buffer is kept from frame
 /// to frame, so a frame allocates nothing. Used by one thread at a time.
 /// </summary>
 internal sealed class OrbFog
 {
+    /// <summary>How many times as fast the faster mode plays the fog's paths.</summary>
+    internal const int FasterPace = 2;
+
     /// <summary>The frames between the places along a ribbon behind its head: every knot, or every few.</summary>
     internal const int PlaceFrames = OrbFogLanes.KnotFrames * Stride;
 
@@ -27,28 +31,24 @@ internal sealed class OrbFog
 
     private const long LandingTicks = (long)(OrbFlow.LandingSeconds * OrbOpening.FramesPerSecond);
 
-    private readonly OrbFogLanes _baseLanes;
-    private readonly OrbFogLanes _fasterLanes;
+    private readonly OrbFogLanes _lanes;
     private readonly int[] _lane;
     private readonly int[] _age;
     private readonly int[] _landLane;
     private readonly long[] _landTick;
     private readonly float[] _window = new float[(((Places - 1) * Stride) + 2) * OrbFogLanes.Channels];
-    private OrbFogLanes _lanes;
     private long _tick = long.MinValue;
     private int _count;
     private int _landings;
 
-    private OrbFog(OrbFogLanes baseLanes, OrbFogLanes fasterLanes)
+    private OrbFog(OrbFogLanes lanes)
     {
-        _baseLanes = baseLanes;
-        _fasterLanes = fasterLanes;
-        _lanes = baseLanes;
-        Copies = Math.Max(MostCopies(baseLanes), MostCopies(fasterLanes));
-        int most = Math.Max(baseLanes.MostAlive, fasterLanes.MostAlive);
+        _lanes = lanes;
+        Copies = MostCopies(lanes);
+        int most = lanes.MostAlive;
         _lane = new int[most];
         _age = new int[most];
-        int landings = Math.Max(baseLanes.Count, fasterLanes.Count) * (int)((LandingTicks / OrbFogLanes.RingFrames) + 1);
+        int landings = lanes.Count * (int)((LandingTicks / OrbFogLanes.RingFrames) + 1);
         _landLane = new int[landings];
         _landTick = new long[landings];
     }
@@ -61,6 +61,9 @@ internal sealed class OrbFog
 
     /// <summary>Gets the tick the fog stands at, or <see cref="long.MinValue"/> before its first.</summary>
     internal long Tick => _tick;
+
+    /// <summary>Gets how many times as fast as the frame clock the fog's clock runs: 1, or <see cref="FasterPace"/> in the faster mode.</summary>
+    internal int Pace { get; private set; } = 1;
 
     /// <summary>Gets the lanes now playing.</summary>
     internal OrbFogLanes Lanes => _lanes;
@@ -77,28 +80,31 @@ internal sealed class OrbFog
     internal static OrbFog Create(OrbMotion motion)
     {
         ArgumentNullException.ThrowIfNull(motion);
-        return new OrbFog(motion.BaseFog, motion.FasterFog);
+        return new OrbFog(motion.Fog);
     }
 
     /// <summary>Moves the fog to a time of the frame clock.</summary>
     /// <param name="seconds">The frame clock's time.</param>
     /// <param name="faster">Whether the faster mode plays: the OS Reduce Motion setting is off.</param>
-    internal void MoveTo(double seconds, bool faster) => MoveToTick(OrbFlow.TickAt(seconds), faster);
+    internal void MoveTo(double seconds, bool faster) => MoveToTick(OrbFlow.TickAt(seconds) * (faster ? FasterPace : 1), faster);
 
-    /// <summary>Moves the fog to a tick of the frame clock: the particles on their way there and the crust's recent landings.</summary>
-    /// <param name="tick">The tick.</param>
+    /// <summary>
+    /// Moves the fog to a tick of its own clock, which runs <see cref="Pace"/> times as fast as the frame clock: the particles
+    /// on their way there and the crust's recent landings.
+    /// </summary>
+    /// <param name="tick">The tick of the fog's clock.</param>
     /// <param name="faster">Whether the faster mode plays.</param>
     internal void MoveToTick(long tick, bool faster)
     {
         tick = Math.Max(0, tick);
-        OrbFogLanes lanes = faster ? _fasterLanes : _baseLanes;
-        if (tick == _tick && lanes == _lanes)
+        Pace = faster ? FasterPace : 1;
+        if (tick == _tick)
         {
             return;
         }
 
+        OrbFogLanes lanes = _lanes;
         _tick = tick;
-        _lanes = lanes;
         _count = 0;
         _landings = 0;
         ReadOnlySpan<int> births = lanes.Births;

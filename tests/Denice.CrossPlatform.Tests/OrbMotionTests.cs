@@ -27,6 +27,8 @@ public sealed class OrbMotionTests
 
         stored.Graph.KeyCount.Should().Be(baked.Graph.KeyCount);
         stored.Graph.Edges.ToArray().Should().Equal(baked.Graph.Edges.ToArray());
+        stored.ShellGraph.Edges.ToArray().Should().Equal(baked.ShellGraph.Edges.ToArray());
+        stored.LogoTurns.ToArray().Should().Equal(baked.LogoTurns.ToArray());
         foreach ((OrbRig was, OrbRig bake) in new[] { (stored.Core, baked.Core), (stored.Shell, baked.Shell) })
         {
             was.Routes.Should().Be(bake.Routes);
@@ -36,7 +38,7 @@ public sealed class OrbMotionTests
             Farthest(Bows(was), Bows(bake)).Should().BeLessThan(Stored);
         }
 
-        foreach ((OrbFogLanes was, OrbFogLanes bake) in new[] { (stored.BaseFog, baked.BaseFog), (stored.FasterFog, baked.FasterFog) })
+        foreach ((OrbFogLanes was, OrbFogLanes bake) in new[] { (stored.Fog, baked.Fog) })
         {
             was.Lengths.ToArray().Should().Equal(bake.Lengths.ToArray(), "the fog's lanes are the bake's, knot for knot");
             was.Births.ToArray().Should().Equal(bake.Births.ToArray());
@@ -73,7 +75,7 @@ public sealed class OrbMotionTests
             rig.ControlRest.Length.Should().Be(rig.PrimaryRest.Length * (1 + OrbRig.SecondariesPerPrimary));
             rig.ControlRest[..rig.PrimaryRest.Length].ToArray().Should().Equal(rig.PrimaryRest.ToArray());
             double[] displacement = new double[rig.ControlRest.Length];
-            rig.Evaluate(motion.Graph.FindEdge(OrbClip.Idle), 0, OrbGraph.KeySeconds / 3, displacement);
+            rig.Evaluate(rig.Graph.FindEdge(OrbClip.Idle), 0, OrbGraph.KeySeconds / 3, displacement);
             double[] rest = Array.ConvertAll(rig.ControlRest.ToArray(), value => (double)value);
             for (int secondary = rig.PrimaryCount; secondary < rest.Length / 3; secondary++)
             {
@@ -94,9 +96,9 @@ public sealed class OrbMotionTests
             int pose = rig.PrimaryRest.Length;
             double[] start = new double[rig.ControlRest.Length];
             double[] end = new double[rig.ControlRest.Length];
-            for (int edge = 0; edge < motion.Graph.Edges.Length; edge++)
+            for (int edge = 0; edge < rig.Graph.Edges.Length; edge++)
             {
-                OrbEdge played = motion.Graph.Edges[edge];
+                OrbEdge played = rig.Graph.Edges[edge];
                 for (int route = 0; route < rig.Routes; route += Math.Max(1, rig.Routes / 10))
                 {
                     rig.Evaluate(edge, route, 0, start);
@@ -114,7 +116,7 @@ public sealed class OrbMotionTests
     public void TheRoutesBetweenAPairOfKeyframesDiffer()
     {
         OrbRig shell = OrbMotion.Stored.Shell;
-        int idle = OrbMotion.Stored.Graph.FindEdge(OrbClip.Idle);
+        int idle = OrbMotion.Stored.ShellGraph.FindEdge(OrbClip.Idle);
         double[] first = new double[shell.ControlRest.Length];
         double[] other = new double[shell.ControlRest.Length];
 

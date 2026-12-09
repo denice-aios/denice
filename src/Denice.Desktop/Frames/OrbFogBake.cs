@@ -19,21 +19,23 @@ internal static class OrbFogBake
     private const int RingsChosenFrom = 40;
     private const int AverageOver = 240 * OrbOpening.FramesPerSecond / OrbFogLanes.RingFrames;
 
-    /// <summary>Bakes one mode's lanes.</summary>
-    /// <param name="faster">Whether the faster mode's: the OS Reduce Motion setting is off.</param>
+    /// <summary>
+    /// Bakes the fog's one set of lanes, from the base design's flow (each particle's sudden changes at most 3 a second):
+    /// both modes play it, the faster mode faster (<see cref="OrbFog"/>).
+    /// </summary>
     /// <returns>The lanes.</returns>
-    internal static OrbFogLanes Bake(bool faster)
+    internal static OrbFogLanes Bake()
     {
         long from = RingStart();
         OrbFlow flow = OrbFlow.Create();
-        flow.MoveToTick(from - 1, faster);
+        flow.MoveToTick(from - 1, faster: false);
         var open = new Lane?[OrbFlow.Count];
         var lanes = new List<Lane>();
         Span<double> landed = stackalloc double[3];
         int recording = 0;
         for (long tick = from; tick < from + OrbFogLanes.RingFrames || recording > 0; tick++)
         {
-            flow.MoveToTick(tick, faster);
+            flow.MoveToTick(tick, faster: false);
             ReadOnlySpan<float> places = flow.Places;
             for (int particle = 0; particle < OrbFlow.Count; particle++)
             {

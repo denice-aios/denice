@@ -77,7 +77,7 @@ public sealed class OrbFogTests
     {
         (OrbGraph.KeyFrames % OrbFogLanes.KnotFrames).Should().Be(0, "every keyframe falls on a knot");
         (Ring % OrbGraph.KeyFrames).Should().Be(0);
-        foreach (OrbFogLanes lanes in new[] { OrbMotion.Stored.BaseFog, OrbMotion.Stored.FasterFog })
+        foreach (OrbFogLanes lanes in new[] { OrbMotion.Stored.Fog })
         {
             float[] knots = OrbPacked.Widened(lanes.Knots, lanes.Scale);
             for (int lane = 0; lane < lanes.Count; lane++)
@@ -139,7 +139,7 @@ public sealed class OrbFogTests
     [Fact]
     public void LanesThatDoNotLineUpAreRefused()
     {
-        OrbFogLanes lanes = OrbMotion.Stored.BaseFog;
+        OrbFogLanes lanes = OrbMotion.Stored.Fog;
         int[] births = lanes.Births.ToArray();
         births[0] = 1;
 

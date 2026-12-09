@@ -47,6 +47,7 @@ internal sealed class DesktopFrames
     private SKRect _popupDestination;
     private bool _popupShown;
     private SKRect? _orbSlot;
+    private SKRect? _shownSlot;
     private SKSizeI _pixels;
     private SKSizeI _points;
     private SKSizeI _window;
@@ -547,12 +548,17 @@ internal sealed class DesktopFrames
         SKSizeI size = _points;
         OrbPose pose = _show.Advance(seconds, ServiceLookup.Get<IStatus>().AnyDown);
         NoteOrbChange();
+
+        // While Degraded goes in, the orb keeps the slot it had, so a new layout's slide (as the page lays out again after a
+        // graphics restart) never hides the going-in jerk; it moves on once that step has played.
+        SKRect? slot = pose.Degraded.GoingIn && _shownSlot is { } held ? held : _orbSlot ?? _layout.NoneOrbSlot(size);
+        _shownSlot = slot;
         return new SceneLayout(
             scene,
             size,
             SKRect.Create(_pixels.Width, _pixels.Height),
             _window,
-            _orbSlot ?? _layout.NoneOrbSlot(size),
+            slot,
             _page.OnScreen,
             _popupShown ? _popup.OnScreen : null,
             _popupDestination,

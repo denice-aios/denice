@@ -3,13 +3,16 @@
 namespace Denice.Desktop.Frames;
 
 /// <summary>
-/// The active core's points placed for one frame from the stored motion (<see cref="OrbMotion"/>), before they are turned,
+/// The core and fog layer's rig for one frame (<see cref="Move"/>), which the fog's strings are carried by, and the active
+/// core's points placed for one frame from the stored motion (<see cref="OrbMotion"/>), before they are turned,
 /// sized and drawn: the core rig evaluated on the frame's step and route, the core's points following it through their ties
 /// (<see cref="OrbSkin"/>). The core's points have two patterns at rest, the nexus (the living core) and the Adaptive AI
 /// Enterprise mark (<see cref="OrbMark"/>), each tied to the core rig where it lies, and each point moves from one to the
 /// other by the look's morph and its own stagger. The planet's crust turns as one body and its fog is a flow
 /// (<see cref="OrbCrust"/>, <see cref="OrbFog"/>), so neither follows the shell rig. Positions are in the orb's units; the
-/// orb (<see cref="OrbScene"/>) places the core inside its turn and size. Used by one thread at a time.
+/// orb (<see cref="OrbScene"/>) places the core inside its turn and size. The mark's points lie on the coin's face
+/// (<see cref="OrbCoin"/>) and turn with it. The core's points are worked out only while the core shows
+/// (<see cref="Place"/>): once it has faded, only the rig moves. Used by one thread at a time.
 /// </summary>
 internal sealed class OrbBody
 {
@@ -45,6 +48,9 @@ internal sealed class OrbBody
     /// <summary>Gets the core's points: x, y and z for each, in the orb's units.</summary>
     internal ReadOnlySpan<double> Core => _core;
 
+    /// <summary>Gets the core rig's displacement for the frame: every control point's, primaries first, x, y and z for each.</summary>
+    internal ReadOnlySpan<double> Displacement => _coreDisplacement;
+
     /// <summary>Gets how far each core point has become the mark, 0..1.</summary>
     internal ReadOnlySpan<double> CoreMorph => _coreMorph;
 
@@ -61,7 +67,7 @@ internal sealed class OrbBody
         return new OrbBody(particles, mark, motion);
     }
 
-    /// <summary>Places the core's points for a frame: the core rig on the pose's step, between its patterns by the look's morph.</summary>
+    /// <summary>Moves the core rig for a frame: on the pose's step and route.</summary>
     /// <param name="pose">The frame's pose.</param>
     internal void Move(in OrbPose pose)
     {
@@ -73,9 +79,12 @@ internal sealed class OrbBody
         {
             Array.Clear(_coreDisplacement);
         }
-
-        PlaceCore(pose.Look.Morph);
     }
+
+    /// <summary>Places the core's points for the frame the rig was moved to: between the nexus and the turned coin's face by the morph.</summary>
+    /// <param name="morph">How far the core has become the mark.</param>
+    /// <param name="coinTurns">The coin's turns now.</param>
+    internal void Place(double morph, double coinTurns) => PlaceCore(morph, coinTurns);
 
     /// <summary>The mark's points at rest, one for each core point: flat, facing the camera, y up.</summary>
     private static double[] MarkRest(OrbMark mark)
@@ -86,13 +95,14 @@ internal sealed class OrbBody
             OrbMark.MarkPoint point = mark[index % mark.Count];
             rest[index * 3] = point.X * MarkSize;
             rest[(index * 3) + 1] = -point.Y * MarkSize;
+            rest[(index * 3) + 2] = OrbCoin.Face * MarkSize;
         }
 
         return rest;
     }
 
     /// <summary>The core's points: the nexus, the mark, or between them, each point by its own stagger in the morph.</summary>
-    private void PlaceCore(double morph)
+    private void PlaceCore(double morph, double coinTurns)
     {
         if (morph <= 0)
         {
@@ -102,6 +112,12 @@ internal sealed class OrbBody
         }
 
         _markSkin.Pose(_markRest, _coreDisplacement, _marked);
+        (double sin, double cos) = Math.SinCos(2 * Math.PI * coinTurns);
+        for (int at = 0; at < _marked.Length; at += 3)
+        {
+            (_marked[at], _marked[at + 2]) = ((_marked[at] * cos) + (_marked[at + 2] * sin), (-_marked[at] * sin) + (_marked[at + 2] * cos));
+        }
+
         if (morph >= 1)
         {
             _marked.CopyTo(_core, 0);

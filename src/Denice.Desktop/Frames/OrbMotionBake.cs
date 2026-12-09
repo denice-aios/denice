@@ -19,8 +19,23 @@ namespace Denice.Desktop.Frames;
 /// </summary>
 internal static class OrbMotionBake
 {
-    /// <summary>The idle ring's keyframes.</summary>
+    /// <summary>The core and fog layer's idle ring's keyframes.</summary>
     internal const int IdleKeys = 10;
+
+    /// <summary>
+    /// The shell layer's idle ring's keyframes: its own ring, a different length from the core's, so the two layers walk
+    /// their own keyframes and routes and are put together only as a frame is drawn.
+    /// </summary>
+    internal const int ShellIdleKeys = 15;
+
+    /// <summary>The coin's two full turns: the first keyframe they start at and the keyframe they end at (Tim: "I want 2 full rotations in the scene and space on both sides with no rotation.").</summary>
+    internal const int TurnFromKey = 6;
+
+    /// <summary>The keyframe the coin's turns end at: 50 frames after they start, 2.4 turns a second.</summary>
+    internal const int TurnToKey = 11;
+
+    /// <summary>The coin's full turns.</summary>
+    internal const int LogoTurns = 2;
 
     /// <summary>The core rig's primary control points.</summary>
     internal const int CorePrimaries = 192;
@@ -39,7 +54,6 @@ internal static class OrbMotionBake
 
     private const int LeadInSteps = (int)(BootShow.JitterFrom * OrbOpening.FramesPerSecond) / OrbGraph.KeyFrames;
     private const int JitterSteps = (int)((BootShow.End - BootShow.JitterFrom) * OrbOpening.FramesPerSecond) / OrbGraph.KeyFrames;
-    private const int RingFrames = IdleKeys * OrbGraph.KeyFrames;
     private const int JitterFrames = 24;
     private const int ShakeCount = 4096;
     private const double SecondHarmonic = 0.4;
@@ -65,12 +79,22 @@ internal static class OrbMotionBake
     /// <returns>The motion.</returns>
     internal static OrbMotion Bake()
     {
-        Chain chain = Chain.Build();
+        Chain chain = Chain.Build(IdleKeys);
         OrbGraph graph = OrbGraph.Create(chain.Frames.Length, chain.Edges);
         OrbRig core = BakeRig(graph, chain, Shells(CoreShells), CoreSeed, CoreRoutes, CoreEnvelope);
-        OrbRig shell = BakeRig(graph, chain, Shells(ShellShells), ShellSeed, ShellRoutes, ShellEnvelope);
-        return OrbMotion.Create(core, shell, Opening(), OrbFogBake.Bake(faster: false), OrbFogBake.Bake(faster: true));
+        Chain shellChain = Chain.Build(ShellIdleKeys);
+        OrbGraph shellGraph = OrbGraph.Create(shellChain.Frames.Length, shellChain.Edges);
+        OrbRig shell = BakeRig(shellGraph, shellChain, Shells(ShellShells), ShellSeed, ShellRoutes, ShellEnvelope);
+        return OrbMotion.Create(core, Turns(chain), shell, Opening(), OrbFogBake.Bake());
     }
+
+    /// <summary>
+    /// The coin's turns at each of the core layer's keyframes: none until <see cref="TurnFromKey"/>, then evenly to
+    /// <see cref="LogoTurns"/> full turns at <see cref="TurnToKey"/>, and those turns from there on, so it is still before
+    /// and after and every step between keyframes turns at the same pace.
+    /// </summary>
+    private static float[] Turns(Chain chain) =>
+        [.. chain.Frames.Select((frame, key) => chain.InRing[key] ? LogoTurns : (float)(LogoTurns * Math.Clamp((frame - (TurnFromKey * OrbGraph.KeyFrames)) / (double)((TurnToKey - TurnFromKey) * OrbGraph.KeyFrames), 0, 1)))];
 
     /// <summary>The core's reach at a frame of the walk: still at the start, quieter while the mark is formed so it reads.</summary>
     private static double CoreEnvelope(int frame, bool ring)
@@ -164,7 +188,7 @@ internal static class OrbMotionBake
         for (int key = 0; key < poses.Length; key++)
         {
             int frame = chain.Frames[key];
-            double angle = 2 * Math.PI * (frame % RingFrames) / RingFrames;
+            double angle = 2 * Math.PI * (frame % chain.RingFrames) / chain.RingFrames;
             double scale = envelope(frame, chain.InRing[key]);
             poses[key] = new double[pose];
             for (int at = 0; at < pose; at++)
@@ -228,7 +252,7 @@ internal static class OrbMotionBake
         }
     }
 
-    /// <summary>The boot clips' looks, and each jitter variation's draws and tumble, at 60 Hz.</summary>
+    /// <summary>The boot clips' looks, the shell's share of them, and each jitter variation's draws and tumble, at 60 Hz.</summary>
     private static OrbOpening Opening()
     {
         double jitterSeconds = BootShow.End - BootShow.JitterFrom;
@@ -325,8 +349,9 @@ internal static class OrbMotionBake
     /// </summary>
     private sealed class Chain
     {
-        private Chain(int[] frames, bool[] inRing, int[] before, int[] after, OrbEdge[] edges)
+        private Chain(int[] frames, bool[] inRing, int[] before, int[] after, OrbEdge[] edges, int ringFrames)
         {
+            RingFrames = ringFrames;
             Frames = frames;
             InRing = inRing;
             Before = before;
@@ -336,6 +361,8 @@ internal static class OrbMotionBake
 
         internal int[] Frames { get; }
 
+        internal int RingFrames { get; }
+
         internal bool[] InRing { get; }
 
         internal int[] Before { get; }
@@ -344,12 +371,12 @@ internal static class OrbMotionBake
 
         internal OrbEdge[] Edges { get; }
 
-        internal static Chain Build()
+        internal static Chain Build(int idleKeys)
         {
             int mark = LeadInSteps;
             int firstRing = mark + JitterSteps;
-            int keys = firstRing + IdleKeys;
-            int landing = firstRing + ((JitterSteps + LeadInSteps) % IdleKeys);
+            int keys = firstRing + idleKeys;
+            int landing = firstRing + ((JitterSteps + LeadInSteps) % idleKeys);
             var frames = new int[keys];
             var inRing = new bool[keys];
             var before = new int[keys];
@@ -364,17 +391,17 @@ internal static class OrbMotionBake
             }
 
             edges.Insert(mark, new OrbEdge(OrbClip.Loop, mark, mark));
-            for (int key = 0; key < IdleKeys; key++)
+            for (int key = 0; key < idleKeys; key++)
             {
                 int at = firstRing + key;
                 frames[at] = key * OrbGraph.KeyFrames;
                 inRing[at] = true;
-                before[at] = firstRing + ((key + IdleKeys - 1) % IdleKeys);
-                after[at] = firstRing + ((key + 1) % IdleKeys);
+                before[at] = firstRing + ((key + idleKeys - 1) % idleKeys);
+                after[at] = firstRing + ((key + 1) % idleKeys);
                 edges.Add(new OrbEdge(OrbClip.Idle, at, after[at]));
             }
 
-            return new Chain(frames, inRing, before, after, [.. edges]);
+            return new Chain(frames, inRing, before, after, [.. edges], idleKeys * OrbGraph.KeyFrames);
         }
     }
 }

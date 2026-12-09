@@ -90,14 +90,9 @@ internal sealed class OrbCrust
             _directions[at + 2] = nz / n;
             _size[index] = DotSize(random);
             _light[index] = 0.45 + (0.95 * random.Next());
-            double field = 0;
-            foreach (double[] wave in Lands)
-            {
-                field += Math.Sin((wave[3] * ((wave[0] * nx) + (wave[1] * ny) + (wave[2] * nz)) / n) + wave[4]);
-            }
 
             // Dark seas (x0.08) and bright lands (x2.1).
-            _land[index] = 0.08 + (2.0 * OrbLook.Smooth(((field / Lands.Length) + 0.05) / 0.3));
+            _land[index] = 0.08 + (2.0 * OrbLook.Smooth(Feature(nx / n, ny / n, nz / n)));
         }
 
         SortIntoCells();
@@ -142,6 +137,26 @@ internal sealed class OrbCrust
     }
 
     /// <summary>
+    /// Gets the surface features at a direction from the centre: the three large, low waves, from sea (0 and below) through
+    /// the coast (0.5) to land (1 and above), unclamped. The crust's geographic shapes (<see cref="OrbCrustMap"/>) are its
+    /// contours.
+    /// </summary>
+    /// <param name="x">The direction's x, a unit vector's.</param>
+    /// <param name="y">The direction's y.</param>
+    /// <param name="z">The direction's z.</param>
+    /// <returns>The feature.</returns>
+    internal static double Feature(double x, double y, double z)
+    {
+        double field = 0;
+        foreach (double[] wave in Lands)
+        {
+            field += Math.Sin((wave[3] * ((wave[0] * x) + (wave[1] * y) + (wave[2] * z))) + wave[4]);
+        }
+
+        return ((field / Lands.Length) + 0.05) / 0.3;
+    }
+
+    /// <summary>
     /// Brightens the crust where the fog's particles were taken in: each point near a landing, more the nearer, fading
     /// over half a second. A landing is turned from the fog's turn into the crust's own as the turns stood at its tick.
     /// </summary>
@@ -154,11 +169,11 @@ internal sealed class OrbCrust
         for (int landing = 0; landing < fog.Landings; landing++)
         {
             ReadOnlySpan<float> landed = fog.Landing(landing, out long tick);
-            (double sin, double cos) = Math.SinCos(turnBetween * tick * OrbFlow.TickSeconds);
+            (double sin, double cos) = Math.SinCos(turnBetween * tick * OrbFlow.TickSeconds / fog.Pace);
             double x = (landed[0] * cos) + (landed[2] * sin);
             double y = landed[1];
             double z = (-landed[0] * sin) + (landed[2] * cos);
-            double fade = FeedGain * Math.Exp(-(fog.Tick - tick) * OrbFlow.TickSeconds / FeedSeconds) / (1 - FeedReach);
+            double fade = FeedGain * Math.Exp(-(fog.Tick - tick) * OrbFlow.TickSeconds / fog.Pace / FeedSeconds) / (1 - FeedReach);
             int cx = CellOf(x);
             int cy = CellOf(y);
             int cz = CellOf(z);
