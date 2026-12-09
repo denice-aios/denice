@@ -39,6 +39,12 @@ internal sealed class OrbDegraded
         ComingOut,
     }
 
+    /// <summary>
+    /// Gets a value indicating whether the orb is Degraded: from the shared keyframe where it starts going in until the
+    /// shared keyframe where it has come all the way back out.
+    /// </summary>
+    internal bool Shown => _kind != PathKind.Normal;
+
     /// <summary>Creates the Degraded play over the orb's motion graph, normal until its first shared keyframe.</summary>
     /// <param name="rig">The rig whose idle ring the orb walks.</param>
     /// <returns>The play.</returns>

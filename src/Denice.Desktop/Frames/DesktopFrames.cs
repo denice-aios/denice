@@ -55,6 +55,7 @@ internal sealed class DesktopFrames
     private bool _presented;
     private bool _drawing;
     private long _lastSignaled = -1;
+    private bool _degraded;
 
     private DesktopFrames(IDesktopWindow window, RecordingPipeline recording, FrameStatistics statistics, BootShow show, LayoutNumbers layout, SKSizeI? composition, TimeSpan pictureTimeout)
     {
@@ -541,6 +542,8 @@ internal sealed class DesktopFrames
 
         // The scene covers the whole composition, which the window shows fitted into its drawable.
         SKSizeI size = _points;
+        OrbPose pose = _show.Advance(seconds, ServiceLookup.Get<IStatus>().AnyDown);
+        NoteOrbChange();
         return new SceneLayout(
             scene,
             size,
@@ -550,6 +553,21 @@ internal sealed class DesktopFrames
             _page.OnScreen,
             _popupShown ? _popup.OnScreen : null,
             _popupDestination,
-            _show.Advance(seconds, ServiceLookup.Get<IStatus>().AnyDown));
+            pose);
+    }
+
+    /// <summary>
+    /// Writes one run-output line, with its time on the run's clock, each time the orb goes Degraded and each time it has
+    /// come back: <c>orb state=degraded ms=...</c> and <c>orb state=normal ms=...</c>.
+    /// </summary>
+    private void NoteOrbChange()
+    {
+        if (_show.Degraded == _degraded)
+        {
+            return;
+        }
+
+        _degraded = _show.Degraded;
+        ServiceLookup.Get<IConsole>().WriteLine(string.Create(CultureInfo.InvariantCulture, $"orb state={(_degraded ? "degraded" : "normal")} ms={ServiceLookup.Get<IRunClock>().Milliseconds}"));
     }
 }

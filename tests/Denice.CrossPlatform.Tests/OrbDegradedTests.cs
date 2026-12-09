@@ -144,6 +144,32 @@ public sealed class OrbDegradedTests
         ServiceLookup.Get<IStatus>().Report(IStatus.WebEngineGraphics, PartState.Up, "gpu process 42 started");
         Render(frames, 60);
         host.Window.Presented[^10..].Should().AllSatisfy(shown => shown.Degraded.Should().Be(OrbDegradedLook.Normal), "it comes back out once nothing is Down");
+        host.Console.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries).Should().SatisfyRespectively(
+            going => going.Should().MatchRegex("^orb state=degraded ms=[0-9]+$"),
+            back => back.Should().MatchRegex("^orb state=normal ms=[0-9]+$"));
+    }
+
+    [Fact]
+    public void TheFrames_WriteTheOrbsDegradedLines_AtTheFramesWhereItGoesInAndHasComeBack()
+    {
+        using var host = FakeDesktopHost.Begin(_clock);
+        DesktopFrames frames = host.CreateFrames(RecordingPipeline.Create(), FrameStatistics.Create(), BootShow.Create());
+        frames.Start(encoders: null);
+        frames.Ready();
+        _clock.Advance(TimeSpan.FromSeconds(8));
+        frames.Render();
+        host.Console.Output.Should().BeEmpty("nothing is Down, so the orb is normal and nothing changed");
+
+        ServiceLookup.Get<IStatus>().Report(IStatus.WebEngineGraphics, PartState.Down, "gpu process 41 exited");
+        int goingIn = RenderUntil(frames, host, "orb state=degraded");
+        host.Window.Presented[^1].Degraded.Jerking.Should().BeTrue("the line is written on the frame the orb starts going in");
+        host.Window.Presented[^2].Degraded.Should().Be(OrbDegradedLook.Normal, "the frame before it was still normal");
+
+        ServiceLookup.Get<IStatus>().Report(IStatus.WebEngineGraphics, PartState.Up, "gpu process 42 drawing the page for 1 s");
+        int back = RenderUntil(frames, host, "orb state=normal");
+        host.Window.Presented[^1].Degraded.Should().Be(OrbDegradedLook.Normal, "the line is written on the first frame back to normal");
+        host.Window.Presented[^2].Degraded.Jerking.Should().BeTrue("the frame before it was the end of coming out");
+        (goingIn + back).Should().BeLessThan(120, "each change waits at most for the next shared keyframes");
     }
 
     private static double Angle(SKPoint shove) => Math.Abs(Math.Atan2(shove.Y, shove.X) % Math.PI);
@@ -170,6 +196,22 @@ public sealed class OrbDegradedTests
         }
 
         return amber;
+    }
+
+    // Renders frame by frame until the run output gains the line; gives how many frames that took.
+    private int RenderUntil(DesktopFrames frames, FakeDesktopHost host, string line)
+    {
+        for (int frame = 1; frame <= 120; frame++)
+        {
+            _clock.Advance(TimeSpan.FromSeconds(Frame));
+            frames.Render();
+            if (host.Console.Output.Contains(line, StringComparison.Ordinal))
+            {
+                return frame;
+            }
+        }
+
+        throw new Xunit.Sdk.XunitException($"No \"{line}\" within 120 frames.");
     }
 
     private void Render(DesktopFrames frames, int count)

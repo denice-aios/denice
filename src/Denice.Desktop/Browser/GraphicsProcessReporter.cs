@@ -7,18 +7,20 @@ using Denice.Composition;
 namespace Denice.Desktop.Browser;
 
 /// <summary>
-/// The reporter of Chromium's graphics (status engineering design S4): when Chromium's graphics process announces itself
-/// it reports <c>webengine.graphics</c> Up to the status door (<see cref="IStatus"/>) and waits on that process with the
-/// OS's exit signal (<see cref="IProcessExits"/>) on a thread of its own; when the process ends it reports Down. The next
-/// graphics process Chromium starts announces itself in turn, which reports Up again. Each reported end is also a
-/// <see cref="GraphicsLosses"/> request, on which the browser replaces itself. The end of a process that is no
-/// longer the current one, or of the current one once the browser has stopped watching (it is shutting down), is not
-/// reported. Thread-safe. One per process, made only in the assembly's Register method.
+/// The watcher of Chromium's graphics process (status engineering design S4): when the process announces itself it
+/// becomes the current one, a run-output line notes it (<c>webengine.graphics process=N started ms=...</c>), and it is
+/// waited on with the OS's exit signal (<see cref="IProcessExits"/>) on a thread of its own; when it ends,
+/// <c>webengine.graphics</c> is reported Down to the status door (<see cref="IStatus"/>): the pictures stopped. A new
+/// process starting is not Up: Up is reported only once the page draws again (<see cref="GraphicsStatusWatch"/>). Each
+/// reported end is also a <see cref="GraphicsLosses"/> request, on which the browser replaces itself. The end of a process
+/// that is no longer the current one, or of the current one once the browser has stopped watching (it is shutting down),
+/// is not reported. Thread-safe. One per process, made only in the assembly's Register method.
 /// </summary>
 internal sealed class GraphicsProcessReporter
 {
     private int _current;
     private int _announced;
+    private int _losses;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="GraphicsProcessReporter"/> class, watching no process. Made only in
@@ -31,14 +33,20 @@ internal sealed class GraphicsProcessReporter
     /// <summary>Gets how many graphics processes have announced themselves (probe).</summary>
     internal int Announcements => Volatile.Read(ref _announced);
 
-    /// <summary>A graphics process announced itself: it is the current one, Up, and watched until it ends.</summary>
+    /// <summary>Gets the current graphics process's id, or 0 while none is running that has announced itself.</summary>
+    internal int Current => Volatile.Read(ref _current);
+
+    /// <summary>Gets how many ends of the current graphics process have been reported Down.</summary>
+    internal int Losses => Volatile.Read(ref _losses);
+
+    /// <summary>A graphics process announced itself: it is the current one, noted, and watched until it ends.</summary>
     /// <param name="processId">The process's id.</param>
     /// <returns>A task that completes once the process has ended and its end is handled.</returns>
     internal Task Announced(int processId)
     {
         Volatile.Write(ref _current, processId);
         Interlocked.Increment(ref _announced);
-        ServiceLookup.Get<IStatus>().Report(IStatus.WebEngineGraphics, PartState.Up, $"gpu process {processId} started");
+        ServiceLookup.Get<IConsole>().WriteLine(string.Create(CultureInfo.InvariantCulture, $"{IStatus.WebEngineGraphics} process={processId} started ms={ServiceLookup.Get<IRunClock>().Milliseconds}"));
         return Task.Factory.StartNew(() => Watch(processId), CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
     }
 
@@ -66,6 +74,7 @@ internal sealed class GraphicsProcessReporter
 
         if (Interlocked.CompareExchange(ref _current, 0, processId) == processId)
         {
+            Interlocked.Increment(ref _losses);
             ServiceLookup.Get<IStatus>().Report(IStatus.WebEngineGraphics, PartState.Down, Exited(processId, exitCode));
             ServiceLookup.Get<GraphicsLosses>().Ask();
         }

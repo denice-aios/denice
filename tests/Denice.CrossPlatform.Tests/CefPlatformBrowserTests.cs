@@ -16,7 +16,7 @@ namespace Denice.CrossPlatform.Tests;
 /// start order, the redirected audio's lifetime, the pump's failure rethrow, navigation, viewport, input, close and
 /// shutdown. The CEF handler shells only translate callbacks into <see cref="BrowserState"/> (BrowserStateTests).
 /// </summary>
-public sealed class CefPlatformBrowserTests : IDisposable
+public sealed partial class CefPlatformBrowserTests : IDisposable
 {
     private static readonly Uri Page = new("http://127.0.0.1:5000/app#start");
 
@@ -70,21 +70,23 @@ public sealed class CefPlatformBrowserTests : IDisposable
         string announce = initialize["initialize /cache 0 ".Length..];
         Assert.Matches("^[0-9]+:0{30}aa$", announce);
 
-        // The graphics process announces itself on that port, and is Up.
+        // The graphics process announces itself on that port: it is the current one, but not Up until the page draws.
         using (var helper = new System.Net.Sockets.TcpClient())
         {
             await helper.ConnectAsync(System.Net.IPAddress.Loopback, int.Parse(announce[..announce.IndexOf(':', StringComparison.Ordinal)], System.Globalization.CultureInfo.InvariantCulture));
             await helper.GetStream().WriteAsync(System.Text.Encoding.ASCII.GetBytes(announce[(announce.IndexOf(':', StringComparison.Ordinal) + 1)..] + " 41\n"));
         }
 
-        await _status.CountAsync(1);
+        GraphicsProcessReporter reporter = ServiceLookup.Get<GraphicsProcessReporter>();
+        Assert.True(SpinWait.SpinUntil(() => reporter.Current == 41, TimeSpan.FromSeconds(30)));
         browser.RequestClose();
         _runtime.State!.OnBeforeClose();
         browser.Shutdown();
 
         // Its end with CEF's is Denice closing, not the part going down.
         _exits.Exit(41, 0);
-        Assert.Equal(["webengine.graphics up gpu process 41 started"], _status.Reports);
+        Assert.Empty(_status.Reports);
+        Assert.Matches("^webengine.graphics process=41 started ms=[0-9]+\n$", _console.Output);
     }
 
     [Fact]
@@ -435,6 +437,7 @@ public sealed class CefPlatformBrowserTests : IDisposable
         .Use<IProcessExits>(_exits)
         .Use<IRandomGenerator>(FixedGuidFactory.Create())
         .Use(_console.Console)
+        .Use(TestRunClock.Create(_clock))
         .Shared(_ => new GraphicsCrashRequests())
         .Shared(_ => new GraphicsLosses())
         .Shared(_ => new GraphicsAnnouncements())

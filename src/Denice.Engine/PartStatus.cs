@@ -12,8 +12,8 @@ namespace Denice.Engine;
 /// The one status door (<see cref="IStatus"/>, status engineering design S1 and S2). A report of a part's new state
 /// replaces the snapshot under a lock and writes its one run-output line,
 /// <c>status part=&lt;name&gt; state=&lt;up|down&gt; reason="&lt;why&gt;" ms=&lt;elapsed&gt;</c>, in the startup lines'
-/// shape and counted from the same zero (<see cref="CountFrom"/>); a report of the state the part is already in is
-/// ignored. Reads take the snapshot without a lock. One per process, made only in the assembly's Register method.
+/// shape and counted from the same zero (the run's clock, <see cref="IRunClock"/>); a report of the state the part is
+/// already in is ignored. Reads take the snapshot without a lock. One per process, made only in the assembly's Register method.
 /// </summary>
 internal sealed class PartStatus : IStatus
 {
@@ -21,13 +21,12 @@ internal sealed class PartStatus : IStatus
 
     private readonly Lock _gate = new();
     private ImmutableDictionary<string, PartState> _states = ImmutableDictionary.Create<string, PartState>(StringComparer.Ordinal);
-    private long _zero;
 
     /// <summary>
-    /// Initializes a new instance of the <see cref="PartStatus"/> class: no part has reported, and its lines count from now
-    /// until <see cref="CountFrom"/> gives the run's zero. Made only in the assembly's Register method.
+    /// Initializes a new instance of the <see cref="PartStatus"/> class: no part has reported, and the run's clock counts
+    /// from now at the latest, until the run's start gives its zero. Made only in the assembly's Register method.
     /// </summary>
-    internal PartStatus() => _zero = ServiceLookup.Get<TimeProvider>().GetTimestamp();
+    internal PartStatus() => _ = ServiceLookup.Get<IRunClock>().Milliseconds;
 
     /// <inheritdoc />
     public bool AnyDown => Volatile.Read(ref _states).ContainsValue(PartState.Down);
@@ -45,7 +44,7 @@ internal sealed class PartStatus : IStatus
             }
 
             Volatile.Write(ref _states, _states.SetItem(part, state));
-            long milliseconds = (long)ServiceLookup.Get<TimeProvider>().GetElapsedTime(Volatile.Read(ref _zero)).TotalMilliseconds;
+            long milliseconds = ServiceLookup.Get<IRunClock>().Milliseconds;
             string word = IStatus.Word(state);
             ServiceLookup.Get<IConsole>().WriteLine(string.Create(
                 CultureInfo.InvariantCulture,
@@ -61,10 +60,6 @@ internal sealed class PartStatus : IStatus
             ? new MachineFact<PartState>(state)
             : new MachineFact<PartState>(MachineFactState.Unknown, $"{part} has not reported yet.");
     }
-
-    /// <summary>Counts the lines' milliseconds from the run's zero, the one its startup lines count from.</summary>
-    /// <param name="zero">The clock timestamp the run counts from.</param>
-    internal void CountFrom(long zero) => Volatile.Write(ref _zero, zero);
 
     private static void Check(string part)
     {

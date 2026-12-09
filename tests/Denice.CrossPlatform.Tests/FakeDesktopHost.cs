@@ -49,6 +49,8 @@ internal sealed class FakeDesktopHost : IDisposable
             .RecordsCallbackFailures()
             .Use(clock)
             .Use(RecordingStatus.Create(Status))
+            .Use(Console.Console)
+            .Use(TestRunClock.Create(clock))
             .Use<IDesktopWindow>(Window)
             .Use<IVideoEncoder>(Encoder)
             .Use<IFrameRunner>(_frames)
@@ -65,6 +67,9 @@ internal sealed class FakeDesktopHost : IDisposable
 
     /// <summary>Gets how long an import waits for a free picture in frames the tests make: long, so only a stuck GPU reaches it.</summary>
     internal static TimeSpan PictureTimeout { get; } = TimeSpan.FromSeconds(5);
+
+    /// <summary>Gets the run output the desktop writes, such as the orb's Degraded lines.</summary>
+    internal RecordingConsole Console { get; } = new();
 
     /// <summary>Gets the desktop run under test, fresh for this test.</summary>
     internal IPlatformDesktop Desktop { get; }

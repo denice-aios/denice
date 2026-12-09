@@ -45,6 +45,8 @@ internal sealed class CefPlatformBrowser : IPlatformBrowser
 
     private readonly BrowserState _state = new();
     private readonly RedirectedBrowserAudio _audio = new();
+    private readonly GraphicsStatusWatch _graphics = new();
+    private PagePoint? _pointer;
     private bool _initialized;
     private bool _replacing;
     private int _probeAnnounced;
@@ -132,6 +134,11 @@ internal sealed class CefPlatformBrowser : IPlatformBrowser
         }
 
         ReplaceAfterGraphicsLoss();
+        if (!_state.Closing)
+        {
+            _graphics.Tick(_state, _replacing, _pointer ?? new PagePoint(_state.Width / 2, _state.Height / 2));
+        }
+
         ProbeTick();
 
         // The crash of Chromium's graphics process a diagnostics script asked for: Chromium crashes its graphics on its own
@@ -209,6 +216,7 @@ internal sealed class CefPlatformBrowser : IPlatformBrowser
     /// <inheritdoc />
     public void MouseMove(int x, int y, bool leave)
     {
+        _pointer = leave ? null : new PagePoint(x, y);
         if (_state.Browser is { } browser)
         {
             ServiceLookup.Get<IBrowserView>().MouseMove(browser, x, y, leave);

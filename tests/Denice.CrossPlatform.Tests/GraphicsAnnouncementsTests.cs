@@ -4,8 +4,10 @@ using System.Net;
 using System.Net.Sockets;
 using System.Text;
 using Denice.Abstractions.Contracts;
+using Denice.Composition;
 using Denice.Desktop.Browser;
 using Denice.TestHelpers;
+using Microsoft.Extensions.Time.Testing;
 using Xunit;
 
 namespace Denice.CrossPlatform.Tests;
@@ -13,7 +15,7 @@ namespace Denice.CrossPlatform.Tests;
 /// <summary>
 /// Where the graphics process announces itself (status engineering design S4): the announcement's parsing, and the
 /// loopback listener the browser helper connects to, which hands a process announced with the run's secret to the reporter
-/// and refuses any other line. No process is started: the test connects as the helper would, and the OS exit signal has no
+/// and refuses any other line; an announced process is the current one, not Up (Up waits for the page to draw). No process is started: the test connects as the helper would, and the OS exit signal has no
 /// process behind it (<see cref="FakeProcessExits"/>).
 /// </summary>
 public sealed class GraphicsAnnouncementsTests
@@ -48,18 +50,18 @@ public sealed class GraphicsAnnouncementsTests
         Assert.Null(GraphicsAnnouncements.ProcessIdIn(line, "abc"));
 
     [Fact]
-    public async Task AProcessAnnouncedWithTheRunsSecret_IsUp_AndClosingStopsItsEndBeingReported()
+    public async Task AProcessAnnouncedWithTheRunsSecret_IsTheCurrentOne_AndClosingStopsItsEndBeingReported()
     {
         using TestLayer t = Begin();
         using var announcements = new GraphicsAnnouncements();
         int port = PortOf(announcements.Open());
 
         await AnnounceAsync(port, $"{Secret} 41\n");
-        await _status.CountAsync(1);
+        Assert.True(SpinWait.SpinUntil(() => ServiceLookup.Get<GraphicsProcessReporter>().Current == 41, TimeSpan.FromSeconds(30)));
         announcements.Close();
         _exits.Exit(41, 0);
 
-        Assert.Equal(["webengine.graphics up gpu process 41 started"], _status.Reports);
+        Assert.Empty(_status.Reports);
         Assert.Empty(_console.Error);
     }
 
@@ -72,9 +74,9 @@ public sealed class GraphicsAnnouncementsTests
 
         await AnnounceAsync(port, "0123456789abcdef0123456789abcdef 41\n");
         await AnnounceAsync(port, $"{Secret} 42\n");
-        await _status.CountAsync(1);
+        Assert.True(SpinWait.SpinUntil(() => ServiceLookup.Get<GraphicsProcessReporter>().Current == 42, TimeSpan.FromSeconds(30)));
 
-        Assert.Equal(["webengine.graphics up gpu process 42 started"], _status.Reports);
+        Assert.Equal(1, ServiceLookup.Get<GraphicsProcessReporter>().Announcements);
         Assert.Contains("refused an announcement", _console.Error, StringComparison.Ordinal);
         _exits.Exit(42, 0);
     }
@@ -107,5 +109,6 @@ public sealed class GraphicsAnnouncementsTests
         .Use<IProcessExits>(_exits)
         .Use<IRandomGenerator>(FixedGuidFactory.Create())
         .Use(_console.Console)
+        .Use(TestRunClock.Create(new FakeTimeProvider()))
         .Shared(_ => new GraphicsProcessReporter());
 }

@@ -68,6 +68,9 @@ internal sealed class FakeChromiumRuntime : IChromiumRuntime
         /// <summary>Gets the browsers released, in order.</summary>
         internal List<BrowserHandle> Released { get; } = [];
 
+        /// <summary>Gets each script run in a page, in order; kept apart from the events.</summary>
+        internal List<string> Scripts { get; } = [];
+
         /// <summary>Gets or sets what closing does after it is recorded (CEF can close a browser at once, inside the call).</summary>
         internal Action? OnClose { get; set; }
 
@@ -89,10 +92,7 @@ internal sealed class FakeChromiumRuntime : IChromiumRuntime
 
         public void MouseWheel(BrowserHandle browser, int x, int y, int deltaX, int deltaY) => events.Add($"wheel {x},{y} {deltaX},{deltaY}");
 
-        // Probe only: the page probe script is not part of any test.
-        public void RunScript(BrowserHandle browser, string script)
-        {
-        }
+        public void RunScript(BrowserHandle browser, string script) => Scripts.Add(script);
 
         public void Release(BrowserHandle browser) => Released.Add(browser);
     }

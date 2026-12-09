@@ -52,7 +52,7 @@ internal interface IBrowserView
     /// <param name="deltaY">The vertical wheel delta.</param>
     void MouseWheel(BrowserHandle browser, int x, int y, int deltaX, int deltaY);
 
-    /// <summary>Runs a script in the main frame (probe).</summary>
+    /// <summary>Runs a script in the main frame, such as a question Denice asks the page (<see cref="PageQuestions"/>).</summary>
     /// <param name="browser">The live browser.</param>
     /// <param name="script">The script.</param>
     void RunScript(BrowserHandle browser, string script);

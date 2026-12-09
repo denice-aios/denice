@@ -87,6 +87,26 @@ public sealed class ScriptRunnerTests
     }
 
     [Fact]
+    public void EachStep_KeepsWhenItStartedAndEnded_OnTheClock_AndAStepNeverReachedKeepsNeither()
+    {
+        long zero = _time.GetTimestamp();
+        IDiagnosticsDisplay display = TestDiagnosticsDisplay.Create(_log, (card, _) =>
+        {
+            _time.Advance(TimeSpan.FromMilliseconds(card == DiagnosticsCard.Os ? 300 : 500));
+            return card == DiagnosticsCard.Cpu ? throw new InvalidOperationException("The screen is gone.") : Task.CompletedTask;
+        });
+
+        RunSnapshot end = Run(TestScripts.YourScript, display);
+
+        Milliseconds(zero, end.Steps[0].Started).Should().Be(0);
+        Milliseconds(zero, end.Steps[0].Ended).Should().Be(300, "showing the OS took 300 ms");
+        Milliseconds(zero, end.Steps[1].Started).Should().Be(300);
+        Milliseconds(zero, end.Steps[1].Ended).Should().Be(800, "a step that fails ends too");
+        end.Steps[2].Started.Should().BeNull("the end step was skipped");
+        end.Steps[2].Ended.Should().BeNull();
+    }
+
+    [Fact]
     public void YourScript_StartsWithEveryStepWaiting_AndIsStoppingTheRecordingWhenTheRecordingIsToldToStop()
     {
         Run(TestScripts.YourScript);
@@ -407,6 +427,9 @@ public sealed class ScriptRunnerTests
         using TestLayer t = Layer(display ?? TestDiagnosticsDisplay.Showing(_log), _time, TestRunRecorder.Create(_log, recordingFailure));
         return ScriptEngine.Create().Load(script).Run(_log.Changed, stopping);
     }
+
+    // A step's moment, in whole milliseconds after the zero; null for a moment it never reached.
+    private long? Milliseconds(long zero, long? at) => at is { } moment ? (long)_time.GetElapsedTime(zero, moment).TotalMilliseconds : null;
 
     // The first snapshot in which a step is in a state.
     private int FirstWith(int step, StepState state) => _log.Snapshots.FindIndex(snapshot => snapshot.Steps[step].State == state);

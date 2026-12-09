@@ -81,6 +81,9 @@ internal sealed class BootShow
     /// <summary>Gets the time the sound starts, its lead before the jitter, once ready has reached the show; otherwise positive infinity.</summary>
     internal double SoundAt { get; private set; } = double.PositiveInfinity;
 
+    /// <summary>Gets a value indicating whether the orb is Degraded now (<see cref="OrbDegraded.Shown"/>).</summary>
+    internal bool Degraded => _degraded.Shown;
+
     /// <summary>Creates the show with the embedded Inviting sounds.</summary>
     /// <returns>The show, before its first frame.</returns>
     internal static BootShow Create() =>
