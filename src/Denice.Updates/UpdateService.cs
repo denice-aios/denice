@@ -126,7 +126,6 @@ public sealed class UpdateService : IDisposable
             return UpdateOutcome.Disabled;
         }
 
-        var lastCheck = new LastUpdateCheck();
         string running = ServiceLookup.Get<IBuildInfo>().SemVer;
         DeniceVersion runningVersion = DeniceVersion.Parse(running)
             ?? throw new InvalidDataException($"The running version '{running}' is not a Denice version.");
@@ -135,7 +134,7 @@ public sealed class UpdateService : IDisposable
         ReleaseCandidate? newest = ReleaseCandidate.Highest(releases, settings.Channel, rid);
         if (newest is null || DeniceVersion.Order.Compare(newest.Version, runningVersion) <= 0)
         {
-            lastCheck.Record(ServiceLookup.Get<TimeProvider>().GetUtcNow());
+            LastUpdateCheck.Record(ServiceLookup.Get<TimeProvider>().GetUtcNow());
             return UpdateOutcome.NoNewerVersion;
         }
 
@@ -145,7 +144,7 @@ public sealed class UpdateService : IDisposable
         // A newer version the loader marked as failing to start is not offered again (it would restart every interval).
         if (ServiceLookup.Get<IFileReader>().Exists(Path.Combine(installed, LoaderProtocol.BadMarker)))
         {
-            lastCheck.Record(ServiceLookup.Get<TimeProvider>().GetUtcNow());
+            LastUpdateCheck.Record(ServiceLookup.Get<TimeProvider>().GetUtcNow());
             return UpdateOutcome.NoNewerVersion;
         }
 
@@ -155,7 +154,7 @@ public sealed class UpdateService : IDisposable
             await new VersionInstaller(handshake.InstallRoot, rid, _trust).InstallAsync(zip, ct).ConfigureAwait(false);
         }
 
-        lastCheck.Record(ServiceLookup.Get<TimeProvider>().GetUtcNow());
+        LastUpdateCheck.Record(ServiceLookup.Get<TimeProvider>().GetUtcNow());
         return UpdateOutcome.Installed(version);
     }
 

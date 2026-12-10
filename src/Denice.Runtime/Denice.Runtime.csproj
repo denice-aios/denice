@@ -47,6 +47,9 @@
          Boundaries itself and imports the per-OS selection, so threading the RID to Engine alone keeps that selection
          consistent across restore and build. -->
     <ProjectReference Include="../Denice.Updates/Denice.Updates.csproj" />
+    <!-- The settings code (Denice.Settings): only Runtime references it (settings-guards); Registration.Register calls its
+         Registration.Register, because Engine and Updates both read settings and Runtime sits above both. -->
+    <ProjectReference Include="../Denice.Settings/Denice.Settings.csproj" />
     <!-- The gui command's diagnostics-script option loads and runs a diagnostics script (Denice.Scripting) on the Diagnostics screen. -->
     <ProjectReference Include="../Denice.Scripting/Denice.Scripting.csproj" />
     <ProjectReference Include="../Denice.Engine/Denice.Engine.csproj">

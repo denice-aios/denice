@@ -13,6 +13,7 @@ using Denice.Engine;
 using Denice.Engine.Diagnostics;
 using Denice.Engine.Messages;
 using Denice.Updates;
+using SettingsVersion = Denice.Updates.SettingsVersion;
 
 namespace Denice.Runtime;
 

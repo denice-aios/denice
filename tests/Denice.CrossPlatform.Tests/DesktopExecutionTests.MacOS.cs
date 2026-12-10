@@ -98,7 +98,7 @@ public sealed partial class DesktopExecutionTests(ITestOutputHelper output)
     [InlineData(SecondBrowserScenario.Name)]
     public async Task NativeDesktopCompletesWithRenderedContent(string scenario)
     {
-        using TestLayer layer = TestLookup.Begin(Unfaked.Production);
+        using TestLayer layer = TestLookup.BeginReal();
         string directory = Path.Combine(ServiceLookup.Get<IEnvironment>().GetBaseDirectory(), "TestArtifacts", "desktop-" + scenario);
         string browserLibrary = Path.Combine(ServiceLookup.Get<IEnvironment>().GetBaseDirectory(), LoaderProtocol.BrowserLibraryMacOS);
         Dictionary<string, string> addedEnvironment = new(StringComparer.Ordinal) { [InsertLibrariesVariable] = browserLibrary };

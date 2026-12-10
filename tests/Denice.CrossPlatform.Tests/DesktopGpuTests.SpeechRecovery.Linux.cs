@@ -69,7 +69,7 @@ public sealed partial class DesktopGpuTests
     public async Task PageSpeechDuringAnUtteranceRecoversThroughTheSupervisorsNewAttemptAndTheFollowersNavigation()
     {
         // The desktop's CEF runs on the main application thread, so the scenario runs in a bounded child of this executable.
-        using TestLayer t = TestLookup.Begin(Unfaked.Production);
+        using TestLayer t = TestLookup.BeginReal();
         string directory = Path.Combine(ServiceLookup.Get<IEnvironment>().GetBaseDirectory(), "hardware-fixture-output");
         int exitCode = await FixtureChildProcess.RunAsync(_output, SpeechRecoveryScenario, directory, [], (processId, artifacts) => CaptureThreadStatesAsync(processId, artifacts));
         Assert.Equal(0, exitCode);

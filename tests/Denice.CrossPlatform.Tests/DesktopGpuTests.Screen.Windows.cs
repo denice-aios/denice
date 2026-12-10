@@ -23,7 +23,7 @@ public sealed partial class DesktopGpuTests
     [Trait("Category", "GpuHardware")]
     public async Task TheScreenStartsInNoneAndDiagnosticsOpensAndClosesTheEmptyDisplayInGoldenRight()
     {
-        using TestLayer t = TestLookup.Begin(Unfaked.Production);
+        using TestLayer t = TestLookup.BeginReal();
         string directory = Path.Combine(ServiceLookup.Get<IEnvironment>().GetBaseDirectory(), "hardware-fixture-output");
         int exitCode = await FixtureChildProcess.RunAsync(_output, ScreenSlice.Scenario, directory, [], static (_, _) => Task.CompletedTask);
         Assert.Equal(0, exitCode);
@@ -35,7 +35,7 @@ public sealed partial class DesktopGpuTests
     [Trait("Category", "GpuHardware")]
     public async Task TheCoreOpensDiagnosticsAndShowsTheOsAndCpuCardsWithTheRunner()
     {
-        using TestLayer t = TestLookup.Begin(Unfaked.Production);
+        using TestLayer t = TestLookup.BeginReal();
         string directory = Path.Combine(ServiceLookup.Get<IEnvironment>().GetBaseDirectory(), "hardware-fixture-output");
         int exitCode = await FixtureChildProcess.RunAsync(_output, DiagnosticsSlice.Scenario, directory, [], static (_, _) => Task.CompletedTask);
         Assert.Equal(0, exitCode);

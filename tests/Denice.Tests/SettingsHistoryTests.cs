@@ -11,6 +11,7 @@ using Denice.Updates;
 using FluentAssertions;
 using Microsoft.Extensions.Time.Testing;
 using Xunit;
+using SettingsVersion = Denice.Updates.SettingsVersion;
 
 namespace Denice.Tests;
 
@@ -239,7 +240,7 @@ public sealed class SettingsHistoryTests : IDisposable
     {
         if (home is not null)
         {
-            ServiceLookup.Process.Production<IDirectoryWriter>().DeleteDirectory(home, recursive: true);
+            ServiceLookup.Get<IDirectoryWriter>().DeleteDirectory(home, recursive: true);
         }
     }
 

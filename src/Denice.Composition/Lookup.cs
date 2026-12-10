@@ -20,12 +20,13 @@ internal sealed class Lookup : Resolver
     private readonly AsyncLocal<Layer?> test = new();
     private int started;
     private Layer? production;
+    private Layer? processTests;
     private Layer? wholeProcess;
     private bool testing;
 
     /// <summary>
     /// Gets the layer a request starts at: the test layer this flow of work is in, else the test layer for the whole
-    /// process (which threads the operating system starts see), else production.
+    /// process (which threads the operating system starts see), else the test process's own layer, else production.
     /// </summary>
     private Layer Current
     {
@@ -38,10 +39,15 @@ internal sealed class Lookup : Resolver
     }
 
     /// <summary>
-    /// Gets the test layer this flow of work is in, else the one for the whole process, else production; null before
-    /// production starts.
+    /// Gets the test layer this flow of work is in, else the one for the whole process, else the test process's own layer,
+    /// else production; null before production starts.
     /// </summary>
-    private Layer? TestOrProduction => test.Value ?? Volatile.Read(ref wholeProcess) ?? Volatile.Read(ref production);
+    private Layer? TestOrProduction => test.Value ?? Volatile.Read(ref wholeProcess) ?? ProcessTestsOrProduction;
+
+    /// <summary>
+    /// Gets the test process's own layer on top of production, else production; null before production starts.
+    /// </summary>
+    private Layer? ProcessTestsOrProduction => Volatile.Read(ref processTests) ?? Volatile.Read(ref production);
 
     /// <summary>
     /// Starts production: runs <paramref name="register"/>, locks production, and builds every registration once.
@@ -74,20 +80,22 @@ internal sealed class Lookup : Resolver
     internal void StartForTests(Action<Registrar> register)
     {
         ArgumentNullException.ThrowIfNull(register);
-        lock (test)
-        {
-            int was = Interlocked.CompareExchange(ref started, StartedForTests, NotStarted);
-            if (was == StartedByTheApp)
-            {
-                throw new InvalidOperationException(
-                    "ServiceLookup.Start already started production as the app: a process that runs the app cannot run tests.");
-            }
+        StartOnce(register, prepare: null);
+    }
 
-            if (was == NotStarted)
-            {
-                Volatile.Write(ref production, Build(register));
-            }
-        }
+    /// <summary>
+    /// Starts production for a test process, once, as <see cref="StartForTests(Action{Registrar})"/> does, then puts the
+    /// test process's own layer on top of it: every test layer begins on it, and <paramref name="prepare"/> fakes on it
+    /// what no test of the process may reach for real (the per-user data folder). Later calls do nothing.
+    /// </summary>
+    /// <param name="register">Registers every production service (the top assembly's <c>Register</c> method).</param>
+    /// <param name="prepare">Fakes, once, what the test process's own layer answers instead of production.</param>
+    /// <exception cref="InvalidOperationException">The app's own <see cref="Start"/> already ran in this process.</exception>
+    internal void StartForTests(Action<Registrar> register, Action<Layer> prepare)
+    {
+        ArgumentNullException.ThrowIfNull(register);
+        ArgumentNullException.ThrowIfNull(prepare);
+        StartOnce(register, prepare);
     }
 
     /// <summary>
@@ -120,9 +128,25 @@ internal sealed class Lookup : Resolver
     }
 
     /// <summary>
+    /// Begins one test's layer directly on production, below the test process's own layer, current for this flow of work
+    /// until <see cref="End"/>. Services the test does not register are production's.
+    /// </summary>
+    /// <returns>The test's layer.</returns>
+    /// <exception cref="InvalidOperationException">
+    /// The app's own <see cref="Start"/> ran in this process, or production has not started for tests.
+    /// </exception>
+    internal Layer BeginReal()
+    {
+        Layer layer = NewTestLayer(Volatile.Read(ref production), fallsThrough: true);
+        test.Value = layer;
+        return layer;
+    }
+
+    /// <summary>
     /// Begins a test layer for the whole process: current for every flow of work that is in no test layer of its own,
     /// threads the operating system starts included (a native audio or render thread carries no flow of work). One at a
-    /// time; for a test process that runs one scenario, such as a fixture child process.
+    /// time; for a test process that runs one scenario, such as a fixture child process. It sits directly on production,
+    /// below the test process's own layer, because such a scenario runs the real platform.
     /// </summary>
     /// <param name="fallsThrough">
     /// Whether a service the test does not register is answered by production; when false, asking for one fails by name.
@@ -150,9 +174,9 @@ internal sealed class Lookup : Resolver
         ArgumentNullException.ThrowIfNull(layer);
         if (ReferenceEquals(test.Value, layer))
         {
-            // A test layer below this one (a test that began inside another) becomes current again; production is never
-            // held as a test layer.
-            test.Value = layer.Below is { Depth: > 0 } below ? below : null;
+            // A test layer below this one (a test that began inside another) becomes current again; production and the
+            // test process's own layer are never held as a flow's test layer.
+            test.Value = layer.Below is { Depth: > 0 } below && !ReferenceEquals(below, Volatile.Read(ref processTests)) ? below : null;
         }
 
         _ = Interlocked.CompareExchange(ref wholeProcess, null, layer);
@@ -198,8 +222,20 @@ internal sealed class Lookup : Resolver
         return service;
     }
 
+    /// <summary>
+    /// Gets every item added for a type, from the current layer: production's first, then each test layer's on top. A
+    /// factory that asks while it builds records the need, like <see cref="Fast{T}"/>.
+    /// </summary>
+    /// <typeparam name="T">The type the items were added as.</typeparam>
+    /// <returns>The items, lowest layer first.</returns>
+    internal IReadOnlyList<T> AllOf<T>()
+        where T : class => Resolution.Building is { } scope ? scope.All<T>() : All<T>();
+
     /// <inheritdoc />
     protected override object Resolve(Type type) => new Resolution(Current).Answer(type);
+
+    /// <inheritdoc />
+    protected override IReadOnlyList<object> ResolveAll(Type type) => Current.All(type);
 
     /// <summary>
     /// Builds production: runs the registrations, locks the layer and runs the startup check.
@@ -246,6 +282,38 @@ internal sealed class Lookup : Resolver
         if (problems.Count > 0)
         {
             throw new ServiceRegistrationException(problems, causes.Count == 0 ? null : new AggregateException(causes));
+        }
+    }
+
+    /// <summary>
+    /// Starts production for a test process once and, when <paramref name="prepare"/> is given, the test process's own
+    /// layer on top of it.
+    /// </summary>
+    private void StartOnce(Action<Registrar> register, Action<Layer>? prepare)
+    {
+        lock (test)
+        {
+            int was = Interlocked.CompareExchange(ref started, StartedForTests, NotStarted);
+            if (was == StartedByTheApp)
+            {
+                throw new InvalidOperationException(
+                    "ServiceLookup.Start already started production as the app: a process that runs the app cannot run tests.");
+            }
+
+            if (was != NotStarted)
+            {
+                return;
+            }
+
+            Layer built = Build(register);
+            Volatile.Write(ref production, built);
+            if (prepare is not null)
+            {
+                var layer = new Layer(built, fallsThrough: true);
+                prepare(layer);
+                Volatile.Write(ref processTests, layer);
+                Volatile.Write(ref testing, true);
+            }
         }
     }
 

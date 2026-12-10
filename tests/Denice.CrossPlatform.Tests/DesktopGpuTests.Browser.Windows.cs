@@ -31,7 +31,7 @@ public sealed partial class DesktopGpuTests
     [Trait("Category", "SoftwareGraphics")]
     public async Task CefBrowserPaintsAndStopsCleanlyWithSoftwareGraphics()
     {
-        using TestLayer t = TestLookup.Begin(Unfaked.Production);
+        using TestLayer t = TestLookup.BeginReal();
         string directory = Path.Combine(ServiceLookup.Get<IEnvironment>().GetBaseDirectory(), "software-fixture-output", SoftwareBrowserScenario);
         int exitCode = await FixtureChildProcess.RunAsync(_output, SoftwareBrowserScenario, directory, [], static (_, _) => Task.CompletedTask);
         Assert.Equal(0, exitCode);
@@ -54,7 +54,7 @@ public sealed partial class DesktopGpuTests
 
     private static async Task RunBrowserScenarioAsync(ITestOutputHelper output, string scenario)
     {
-        using TestLayer t = TestLookup.Begin(Unfaked.Production);
+        using TestLayer t = TestLookup.BeginReal();
         string directory = Path.Combine(ServiceLookup.Get<IEnvironment>().GetBaseDirectory(), "fixture-output", scenario);
         int exitCode = await FixtureChildProcess.RunAsync(output, scenario, directory, [], static (_, _) => Task.CompletedTask).ConfigureAwait(false);
         Assert.Equal(0, exitCode);

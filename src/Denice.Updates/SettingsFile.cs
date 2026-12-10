@@ -51,7 +51,7 @@ public sealed class SettingsFile
     /// <c>LOCALAPPDATA</c> is not set to an absolute path).</exception>
     public SettingsFile()
     {
-        string folder = ResolveFolder();
+        string folder = ServiceLookup.Get<IUserDataFolder>().Path;
         FilePath = Path.Combine(folder, FileName);
         _history = new SettingsHistory(folder);
     }
@@ -197,33 +197,9 @@ public sealed class SettingsFile
             SettingsCandidate chosen = versions.FirstOrDefault(candidate => candidate.Version.Number == number)
                 ?? throw new InvalidSettingException(
                     $"There is no settings version {number}; the versions are 0 to {versions.Count - 1} (see 'denice settings history').");
-            AtomicTextFile.Write(FilePath, chosen.Text);
+            ServiceLookup.Get<IUserDataFolder>().WriteTextAtomically(FileName, chosen.Text);
             return chosen.Version;
         });
-
-    /// <summary>
-    /// Resolves the per-user Denice data folder: the platform says where it is on this OS (DN0009 keeps the OS knowledge
-    /// in the platform layer), and the base it names is read through the owned environment.
-    /// </summary>
-    /// <returns>The per-user Denice data folder's absolute path.</returns>
-    /// <exception cref="InvalidOperationException">The folder's base cannot be resolved.</exception>
-    internal static string ResolveFolder()
-    {
-        UserDataFolder folder = ServiceLookup.Get<IPlatformFileSystem>().UserDataFolder;
-        if (folder.EnvironmentVariable is null)
-        {
-            return Path.Combine(ServiceLookup.Get<IEnvironment>().GetHomeDirectory(), folder.RelativePath);
-        }
-
-        string? root = ServiceLookup.Get<IEnvironment>().GetEnvironmentVariable(folder.EnvironmentVariable);
-        if (string.IsNullOrEmpty(root) || !Path.IsPathRooted(root))
-        {
-            throw new InvalidOperationException(
-                $"Denice keeps its settings under the folder the environment variable {folder.EnvironmentVariable} names, but it is not set to an absolute path.");
-        }
-
-        return Path.Combine(root, folder.RelativePath);
-    }
 
     private static SettingDefinition Require(string name)
     {
@@ -244,6 +220,10 @@ public sealed class SettingsFile
             return action();
         }
     }
+
+    // Rewrites the whole file in one step (IUserDataFolder), so a crash never leaves half a file.
+    private static void Write(IReadOnlyDictionary<string, string> set) =>
+        ServiceLookup.Get<IUserDataFolder>().WriteTextAtomically(FileName, SettingsYaml.Format(set));
 
     // Reads the values the file sets. A file that loads is added to the history; a file that cannot be read as valid is
     // replaced by the last known good version. A missing file is every default and is not saved: that is version 0.
@@ -275,8 +255,9 @@ public sealed class SettingsFile
     private IReadOnlyDictionary<string, string> RestoreLastKnownGood(string brokenText, InvalidDataException broken)
     {
         SettingsCandidate lastKnownGood = Versions()[0];
-        AtomicTextFile.Write(BrokenFilePath, brokenText);
-        AtomicTextFile.Write(FilePath, lastKnownGood.Text);
+        IUserDataFolder folder = ServiceLookup.Get<IUserDataFolder>();
+        folder.WriteTextAtomically(FileName + BrokenSuffix, brokenText);
+        folder.WriteTextAtomically(FileName, lastKnownGood.Text);
         ServiceLookup.Get<IConsole>().ErrorWriteLine(
             $"The settings file was broken: {broken.Message} Denice restored settings {lastKnownGood.Version.Description}; the broken file is kept at {BrokenFilePath}.");
         return lastKnownGood.Values;
@@ -309,8 +290,4 @@ public sealed class SettingsFile
         versions.Add(new SettingsCandidate(new SettingsVersion(SettingsVersion.Original, null, []), SettingsYaml.Format(none), none));
         return versions;
     }
-
-    // Rewrites the whole file in one step (AtomicTextFile), so a crash never leaves half a file.
-    private void Write(IReadOnlyDictionary<string, string> set) =>
-        AtomicTextFile.Write(FilePath, SettingsYaml.Format(set));
 }

@@ -7,20 +7,20 @@ using System.IO;
 using Denice.Abstractions.Contracts;
 using Denice.Composition;
 using Denice.TestHelpers;
-using Denice.Updates;
 using FluentAssertions;
 using Xunit;
 
 namespace Denice.Tests;
 
 /// <summary>
-/// Where <c>settings.yaml</c> lives: Windows <c>%LOCALAPPDATA%\Denice\</c>, macOS
+/// Denice's per-user data folder (<see cref="IUserDataFolder"/>, moved from <c>SettingsFile.ResolveFolder</c> and
+/// <c>AtomicTextFile</c>), where <c>settings.yaml</c> lives: Windows <c>%LOCALAPPDATA%\Denice\</c>, macOS
 /// <c>~/Library/Application Support/Denice/</c>, Linux <c>~/.config/denice/</c>. The real platform this test runs on
 /// must report its own OS's folder — told apart without an OS branch by the platform's code-signature format, the one
 /// per-OS value that already distinguishes all three — and the resolution of every OS's folder runs on every OS through
-/// the simulated platform.
+/// the simulated platform. A file is written there whole in one step through the owned file services.
 /// </summary>
-public sealed class SettingsFolderTests : IDisposable
+public sealed class UserDataFolderTests : IDisposable
 {
     private const string LocalAppData = "LOCALAPPDATA";
 
@@ -37,8 +37,8 @@ public sealed class SettingsFolderTests : IDisposable
     [Fact]
     public void TheRealPlatform_ReportsItsOwnOperatingSystemsFolder()
     {
-        using TestLayer t = TestLookup.Begin(Unfaked.Production);
-        IPlatformFileSystem platform = ServiceLookup.Get<IPlatformFileSystem>();
+        // The test process's own layer points the user data folder at an in-memory one, so ask production itself.
+        IPlatformFileSystem platform = ServiceLookup.Process.Production<IPlatformFileSystem>();
 
         platform.UserDataFolder.Should().Be(FolderByOs[platform.CodeSignatureFormat]);
     }
@@ -54,9 +54,7 @@ public sealed class SettingsFolderTests : IDisposable
         string expectedBase = folder.EnvironmentVariable is null ? home! : localAppData!;
         Simulate(t, folder, localAppData);
 
-        var settings = new SettingsFile();
-
-        settings.FilePath.Should().Be(Path.Combine(expectedBase, folder.RelativePath, SettingsFile.FileName));
+        ServiceLookup.Get<IUserDataFolder>().Path.Should().Be(Path.Combine(expectedBase, folder.RelativePath));
     }
 
     [Theory]
@@ -68,7 +66,7 @@ public sealed class SettingsFolderTests : IDisposable
         using TestLayer t = Begin();
         Simulate(t, FolderByOs[CodeSignatureFormat.Authenticode], value);
 
-        Action act = () => _ = new SettingsFile();
+        Action act = () => _ = ServiceLookup.Get<IUserDataFolder>().Path;
 
         act.Should().Throw<InvalidOperationException>().WithMessage("*LOCALAPPDATA*not set to an absolute path*");
     }
@@ -84,9 +82,24 @@ public sealed class SettingsFolderTests : IDisposable
         act.Should().Throw<InvalidOperationException>().WithMessage("*SimulateUserDataFolder*");
     }
 
+    [Fact]
+    public void WriteTextAtomically_CreatesTheFolder_AndLeavesOnlyTheFile()
+    {
+        using TestLayer t = Begin();
+        Simulate(t, FolderByOs[CodeSignatureFormat.None], localAppData);
+        IUserDataFolder folder = ServiceLookup.Get<IUserDataFolder>();
+
+        folder.WriteTextAtomically(Path.Combine("nested", "file.txt"), "first");
+        folder.WriteTextAtomically(Path.Combine("nested", "file.txt"), "second");
+
+        string nested = Path.Combine(folder.Path, "nested");
+        ServiceLookup.Get<IFileReader>().ReadAllText(Path.Combine(nested, "file.txt")).Should().Be("second");
+        ServiceLookup.Get<IDirectoryEnumerator>().EnumerateChildren(nested).Should().ContainSingle();
+    }
+
     public void Dispose()
     {
-        IDirectoryWriter writer = ServiceLookup.Process.Production<IDirectoryWriter>();
+        IDirectoryWriter writer = ServiceLookup.Get<IDirectoryWriter>();
         foreach (string? folder in new[] { home, localAppData })
         {
             if (folder is not null)

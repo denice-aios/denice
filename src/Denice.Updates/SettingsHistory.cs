@@ -83,7 +83,7 @@ internal sealed class SettingsHistory
         DateTimeOffset saved = ServiceLookup.Get<TimeProvider>().GetUtcNow();
         string name = sequence.ToString(SequenceFormat, CultureInfo.InvariantCulture) + "-"
             + saved.UtcDateTime.ToString(SavedFormat, CultureInfo.InvariantCulture) + Extension;
-        AtomicTextFile.Write(Path.Combine(FolderPath, name), text);
+        ServiceLookup.Get<IUserDataFolder>().WriteTextAtomically(Path.Combine(FolderName, name), text);
 
         IFileWriter writer = ServiceLookup.Get<IFileWriter>();
         foreach (SettingsHistoryEntry oldest in entries.Skip(Capacity - 1))

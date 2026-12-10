@@ -162,7 +162,7 @@ public sealed class UpdateServiceTests : IDisposable
     public async Task AnUnreadableLastCheck_CountsAsNoCheck()
     {
         using TestLayer t = Begin();
-        new LastUpdateCheck().Record(Start);
+        LastUpdateCheck.Record(Start);
         ServiceLookup.Get<IFileWriter>().WriteAllText(new LastUpdateCheck().FilePath, "yesterday");
         ServeReleases();
 
@@ -174,7 +174,7 @@ public sealed class UpdateServiceTests : IDisposable
     {
         using TestLayer t = Begin();
         var lastCheck = new LastUpdateCheck();
-        lastCheck.Record(Start);
+        LastUpdateCheck.Record(Start);
 
         Path.GetDirectoryName(lastCheck.FilePath).Should().Be(Path.GetDirectoryName(new SettingsFile().FilePath));
         Path.GetFileName(lastCheck.FilePath).Should().Be("last-update-check.txt");
@@ -1177,7 +1177,7 @@ public sealed class UpdateServiceTests : IDisposable
         return text.ToString();
     }
 
-    private static void RecordLastCheck(DateTimeOffset when) => new LastUpdateCheck().Record(when);
+    private static void RecordLastCheck(DateTimeOffset when) => LastUpdateCheck.Record(when);
 
     private static DateTimeOffset? LastCheck() => new LastUpdateCheck().Read();
 

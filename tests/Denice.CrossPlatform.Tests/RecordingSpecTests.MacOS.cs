@@ -38,7 +38,7 @@ public sealed class RecordingSpecTests : IDisposable
             return;
         }
 
-        using TestLayer cleanup = TestLookup.Begin(Unfaked.Production);
+        using TestLayer cleanup = TestLookup.BeginReal();
         ServiceLookup.Get<IDirectoryWriter>().DeleteDirectory(_directory, recursive: true);
     }
 
@@ -104,8 +104,8 @@ public sealed class RecordingSpecTests : IDisposable
     public void NativeEncoderFinalizesVideoAndCapturedPcm(int width, int height, int totalFrames, int audioFrameLimit, bool audioBeforeVideo, int audioStartFrame, int startupSkipFrames)
     {
         // Real time: the hardware encoder is paced and measured on the real clock.
+        using TestLayer layer = Begin(clock: null);
         TimeProvider clock = ServiceLookup.Get<TimeProvider>();
-        using TestLayer layer = Begin(clock);
         string path = Path.Combine(_directory, $"encoder-fixture-{width}x{height}-{totalFrames}-{audioBeforeVideo}.mp4");
         var left = new float[800];
         var right = new float[800];
@@ -167,8 +167,8 @@ public sealed class RecordingSpecTests : IDisposable
     [Trait("Category", "GpuHardware")]
     public void NativeEncoderKeepsUnevenFrameTimes()
     {
+        using TestLayer layer = Begin(clock: null);
         TimeProvider clock = ServiceLookup.Get<TimeProvider>();
-        using TestLayer layer = Begin(clock);
         string path = Path.Combine(_directory, "uneven-frame-times.mp4");
         using MacGpuWindow window = Window(layer, new WindowGeometry(256, 256, 1));
         using CapturedPixels video = CapturedPixels.Fill(layer, 256, 256);
@@ -256,11 +256,18 @@ public sealed class RecordingSpecTests : IDisposable
 
     /// <summary>
     /// Begins the test's layer over production, which gives the real writer, pool buffers, Core Media and AAC input, with
-    /// the given clock, and makes the test's fresh temporary directory.
+    /// the given clock (or production's real one), and makes the test's fresh temporary directory. It sits directly on
+    /// production (real-platform-tests): the encoder writes a real file, so the directory is on the real disk. A real-time
+    /// test asks for production's clock after this, inside its layer, so it never asks before production has started.
     /// </summary>
-    private TestLayer Begin(TimeProvider clock)
+    private TestLayer Begin(TimeProvider? clock)
     {
-        TestLayer layer = TestLookup.Begin(Unfaked.Production).Use(clock);
+        TestLayer layer = TestLookup.BeginReal();
+        if (clock is not null)
+        {
+            layer.Use(clock);
+        }
+
         _directory = ServiceLookup.Get<IDirectoryWriter>().CreateTempSubdirectory("denice-recording-spec-");
         return layer;
     }

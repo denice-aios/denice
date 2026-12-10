@@ -43,6 +43,27 @@ public abstract class Registrar
     }
 
     /// <summary>
+    /// Adds one item of a type that has many, such as each setting or each settings provider. The items of a type are
+    /// handed out together by <see cref="Resolver.All{T}"/>, in the order they were added: production's first, then each
+    /// test layer's on top. Like every registration, it is allowed only while registering.
+    /// </summary>
+    /// <typeparam name="T">The type the item is handed out as.</typeparam>
+    /// <param name="item">The item, already made.</param>
+    public void Add<T>(T item)
+        where T : class
+    {
+        ArgumentNullException.ThrowIfNull(item);
+        AddItem(typeof(T), item);
+    }
+
+    /// <summary>
+    /// Records one item of a type that has many.
+    /// </summary>
+    /// <param name="type">The type the item is handed out as.</param>
+    /// <param name="item">The item.</param>
+    protected abstract void AddItem(Type type, object item);
+
+    /// <summary>
     /// Records one registration.
     /// </summary>
     /// <param name="type">The service type.</param>
