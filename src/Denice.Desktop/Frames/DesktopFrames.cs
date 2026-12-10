@@ -209,7 +209,8 @@ internal sealed class DesktopFrames
 
     /// <summary>
     /// Binds the window's draw context to the calling thread, which becomes the frames thread, and makes the orb's sprite on
-    /// it. <see cref="Start"/> begins drawing when it has not begun.
+    /// it, with its fog's work split across half the machine's logical processors (<see cref="OrbWorkers.CountFor"/>).
+    /// <see cref="Start"/> begins drawing when it has not begun.
     /// </summary>
     internal void BeginDrawing()
     {
@@ -220,7 +221,7 @@ internal sealed class DesktopFrames
 
         ServiceLookup.Get<IDesktopWindow>().BeginDrawing();
         _drawing = true;
-        _scene = OrbScene.Create(ServiceLookup.Get<IDesktopWindow>().CreateSurface);
+        _scene = OrbScene.Create(ServiceLookup.Get<IDesktopWindow>().CreateSurface, OrbWorkers.CountFor(ServiceLookup.Get<IMachineFacts>().Processor.LogicalThreads));
     }
 
     /// <summary>

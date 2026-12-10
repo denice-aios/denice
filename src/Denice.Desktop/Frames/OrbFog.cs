@@ -13,7 +13,8 @@ namespace Denice.Desktop.Frames;
 /// core's push. There is one set of lanes, from the base design's flow: the faster mode, while the OS Reduce Motion setting
 /// is off, plays the same paths <see cref="FasterPace"/> times as fast, so both modes ship one set. A particle's ribbon is its place now and its knots behind it, <see cref="Places"/> in all, read straight
 /// from the lane's 16-bit knots. Positions are in the orb's units, before the fog's turn. Every buffer is kept from frame
-/// to frame, so a frame allocates nothing. Used by one thread at a time.
+/// to frame, so a frame allocates nothing. It is moved by one thread at a time; between moves, any number of threads may
+/// read its ribbons at once, each into its own window (<see cref="WindowLength"/>).
 /// </summary>
 internal sealed class OrbFog
 {
@@ -26,6 +27,9 @@ internal sealed class OrbFog
     /// <summary>The places along each particle's ribbon: its place now, then a knot every <see cref="PlaceFrames"/> frames behind.</summary>
     internal const int Places = 1 + (OrbFlow.Trail / PlaceFrames);
 
+    /// <summary>The floats a window that a ribbon is read through holds: its knots, every channel of each.</summary>
+    internal const int WindowLength = (((Places - 1) * Stride) + 2) * OrbFogLanes.Channels;
+
     // The knots from one ribbon place to the next.
     private const int Stride = 2;
 
@@ -36,7 +40,7 @@ internal sealed class OrbFog
     private readonly int[] _age;
     private readonly int[] _landLane;
     private readonly long[] _landTick;
-    private readonly float[] _window = new float[(((Places - 1) * Stride) + 2) * OrbFogLanes.Channels];
+    private readonly float[] _window = new float[WindowLength];
     private long _tick = long.MinValue;
     private int _count;
     private int _landings;
@@ -179,28 +183,40 @@ internal sealed class OrbFog
     /// <param name="y">The y of each place.</param>
     /// <param name="z">The z of each place.</param>
     /// <param name="width">The width at each place.</param>
-    internal void Trail(int particle, Span<float> x, Span<float> y, Span<float> z, Span<float> width)
+    internal void Trail(int particle, Span<float> x, Span<float> y, Span<float> z, Span<float> width) => Trail(particle, x, y, z, width, _window);
+
+    /// <summary>
+    /// Reads a particle's ribbon as <see cref="Trail(int, Span{float}, Span{float}, Span{float}, Span{float})"/> does,
+    /// through a window of the caller's: so threads, each with its own window, can read their own particles at once.
+    /// </summary>
+    /// <param name="particle">The particle.</param>
+    /// <param name="x">The x of each of the ribbon's <see cref="Places"/> places.</param>
+    /// <param name="y">The y of each place.</param>
+    /// <param name="z">The z of each place.</param>
+    /// <param name="width">The width at each place.</param>
+    /// <param name="window">The calling thread's own window, <see cref="WindowLength"/> floats.</param>
+    internal void Trail(int particle, Span<float> x, Span<float> y, Span<float> z, Span<float> width, Span<float> window)
     {
         const int Channels = OrbFogLanes.Channels;
         const int Knot = OrbFogLanes.KnotFrames;
         int age = _age[particle];
         int top = (age + Knot - 1) / Knot;
         int low = Math.Max(0, top - ((Places - 1) * Stride));
-        OrbPacked.Widen(_lanes.Knots.Slice((_lanes.Start(_lane[particle]) + low) * Channels, (top - low + 1) * Channels), _lanes.Scale, _window);
+        OrbPacked.Widen(_lanes.Knots.Slice((_lanes.Start(_lane[particle]) + low) * Channels, (top - low + 1) * Channels), _lanes.Scale, window);
         int head = (top - low) * Channels;
         float share = (float)(age % Knot) / Knot;
         int before = share > 0 ? head - Channels : head;
-        x[0] = _window[head] + ((_window[before] - _window[head]) * (1 - share));
-        y[0] = _window[head + 1] + ((_window[before + 1] - _window[head + 1]) * (1 - share));
-        z[0] = _window[head + 2] + ((_window[before + 2] - _window[head + 2]) * (1 - share));
-        width[0] = _window[head + 3] + ((_window[before + 3] - _window[head + 3]) * (1 - share));
+        x[0] = window[head] + ((window[before] - window[head]) * (1 - share));
+        y[0] = window[head + 1] + ((window[before + 1] - window[head + 1]) * (1 - share));
+        z[0] = window[head + 2] + ((window[before + 2] - window[head + 2]) * (1 - share));
+        width[0] = window[head + 3] + ((window[before + 3] - window[head + 3]) * (1 - share));
         for (int place = 1; place < Places; place++)
         {
             int at = (Math.Max(0, top - (place * Stride)) - low) * Channels;
-            x[place] = _window[at];
-            y[place] = _window[at + 1];
-            z[place] = _window[at + 2];
-            width[place] = _window[at + 3];
+            x[place] = window[at];
+            y[place] = window[at + 1];
+            z[place] = window[at + 2];
+            width[place] = window[at + 3];
         }
     }
 

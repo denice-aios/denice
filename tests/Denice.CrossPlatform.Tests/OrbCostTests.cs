@@ -1,6 +1,7 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System.Globalization;
+using Denice.Abstractions.Contracts;
 using Denice.Composition;
 using Denice.Desktop.Boot;
 using Denice.Desktop.Frames;
@@ -38,6 +39,7 @@ public sealed class OrbCostTests(ITestOutputHelper output)
     {
         using TestLayer layer = TestLookup.Begin(Unfaked.Production);
         long shipped = new[] { BootAssets.OrbMotion, BootAssets.Coin, BootAssets.Mark }.Sum(name => (long)BootAssets.Read(name).Length);
+        output.WriteLine($"The fog's work split across {Workers()} workers: half of this machine's logical processors.");
         output.WriteLine($"Bytes the orb ships (both Reduce Motion modes play the same files): {shipped:N0}, of which motion {BootAssets.Read(BootAssets.OrbMotion).Length:N0}, coin {BootAssets.Read(BootAssets.Coin).Length:N0}, mark {BootAssets.Read(BootAssets.Mark).Length:N0}.");
         foreach (bool reduced in new[] { true, false })
         {
@@ -71,7 +73,7 @@ public sealed class OrbCostTests(ITestOutputHelper output)
     private static Measured Measure(Part part, bool reduced)
     {
         TimeProvider clock = ServiceLookup.Get<TimeProvider>();
-        using OrbScene scene = OrbScene.Create((width, height) => SKSurface.Create(new SKImageInfo(width, height, SKColorType.Bgra8888, SKAlphaType.Premul)));
+        using OrbScene scene = OrbScene.Create((width, height) => SKSurface.Create(new SKImageInfo(width, height, SKColorType.Bgra8888, SKAlphaType.Premul)), Workers());
         using var nothing = new SKNoDrawCanvas(Size, Size);
         using SKSurface raster = SKSurface.Create(new SKImageInfo(Size, Size, SKColorType.Bgra8888, SKAlphaType.Premul));
         var slot = SKRect.Create(Size, Size);
@@ -104,6 +106,9 @@ public sealed class OrbCostTests(ITestOutputHelper output)
         double rastered = clock.GetElapsedTime(start).TotalMilliseconds / poses.Length;
         return new Measured(built, rastered, vertices / poses.Length, most, stages);
     }
+
+    // The fog's workers, as the app splits it on this machine: half its logical processors.
+    private static int Workers() => OrbWorkers.CountFor(ServiceLookup.Get<IMachineFacts>().Processor.LogicalThreads);
 
     private static void Play(OrbScene scene, SKCanvas canvas, SKRect slot, OrbPose[] poses, Part part)
     {
