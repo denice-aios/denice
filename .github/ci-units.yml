@@ -84,7 +84,8 @@
 - {id: release-checks, job: release-checks, gate: true}
 - {id: backmerge-checks, job: backmerge-checks, gate: true}
 - {id: devsetup-checks/macOS, job: devsetup-checks, matrix: {os: macOS, runner: macos-latest}, gate: true}
-- {id: devsetup-checks/Linux, job: devsetup-checks, matrix: {os: Linux, runner: ubuntu-latest}, gate: true}
+- {id: devsetup-checks/Linux, job: devsetup-checks, matrix: {os: Linux, runner: ubuntu-latest}, gate: true,
+   paths: [.github/actions/ci-proof-plan]}
 - {id: devsetup-checks/Windows, job: devsetup-checks, matrix: {os: Windows, runner: windows-latest}, gate: true}
 # The Rust gate is keyed on the rust/ subtree only (source: rust), the scripts and files it reads outside it
 # (eng/loader-protocol.json is read at run time by a test, which dep-info cannot see), and the inputs outside
