@@ -16,6 +16,11 @@ namespace Denice.Desktop.Frames;
 [StructLayout(LayoutKind.Auto)]
 internal readonly record struct OrbSlices(OrbJerk? Jerk, SKPoint Centre, double Unit)
 {
+    // How far across the slices a shown point lies is affine in its scene coordinates: worked out once, from the jerk's own
+    // measure at three shown points, so each point costs two multiplies and two adds.
+    private readonly double _across = Jerk?.Across(-Centre.X / Unit, Centre.Y / Unit) ?? 0;
+    private readonly double _acrossPerX = Jerk is { } jerk ? jerk.Across((1 - Centre.X) / Unit, Centre.Y / Unit) - jerk.Across(-Centre.X / Unit, Centre.Y / Unit) : 0;
+    private readonly double _acrossPerY = Jerk is { } jerk ? jerk.Across(-Centre.X / Unit, (Centre.Y - 1) / Unit) - jerk.Across(-Centre.X / Unit, Centre.Y / Unit) : 0;
     private readonly SKPoint[]? _shoves;
     private readonly int _first;
     private readonly int _count;
@@ -34,45 +39,36 @@ internal readonly record struct OrbSlices(OrbJerk? Jerk, SKPoint Centre, double 
     /// <summary>Gets how far across the slices a shown point lies, counted in slices.</summary>
     /// <param name="point">The shown point.</param>
     /// <returns>The slices across; its whole part is the point's slice.</returns>
-    internal double Across(SKPoint point) => Jerk is { } jerk ? jerk.Across(X(point), Y(point)) : 0;
+    internal double Across(SKPoint point) => _across + (point.X * _acrossPerX) + (point.Y * _acrossPerY);
 
     /// <summary>Gets a shown point moved by its own slice's shove.</summary>
     /// <param name="point">The shown point.</param>
     /// <returns>The point, shoved.</returns>
-    internal SKPoint Shoved(SKPoint point) => Jerk is { } jerk ? Shoved(point, jerk.Slice(X(point), Y(point))) : point;
+    internal SKPoint Shoved(SKPoint point) => Jerk is null ? point : Shoved(point, (int)Math.Floor(Across(point)));
 
     /// <summary>Gets a shown point moved by a given slice's shove: a point on a slice's edge, taken with either slice.</summary>
     /// <param name="point">The shown point.</param>
     /// <param name="slice">The slice whose shove moves it.</param>
     /// <returns>The point, shoved.</returns>
-    internal SKPoint Shoved(SKPoint point, int slice)
-    {
-        if (Jerk is null)
-        {
-            return point;
-        }
+    internal SKPoint Shoved(SKPoint point, int slice) => point + Shove(slice);
 
-        SKPoint shove = Shove(slice);
-        return new SKPoint((float)(point.X + (shove.X * Unit)), (float)(point.Y - (shove.Y * Unit)));
-    }
-
-    /// <summary>Gets a slice's shove, in the orb's units, up positive: from the worked-out shoves where it has them.</summary>
+    /// <summary>Gets a slice's shove as shown, in scene points, down positive: from the worked-out shoves where it has them.</summary>
     /// <param name="slice">The slice.</param>
     /// <returns>The shove, or none.</returns>
     internal SKPoint Shove(int slice)
     {
         int at = slice - _first;
-        if (_shoves is not null && at >= 0 && at < _count)
+        if (_shoves is not null && (uint)at < (uint)_count)
         {
             return _shoves[at];
         }
 
-        return Jerk is { } jerk ? jerk.SliceShove(slice) : SKPoint.Empty;
+        return Jerk is { } jerk ? Shown(jerk.SliceShove(slice)) : SKPoint.Empty;
     }
 
     /// <summary>
-    /// Gets these slices with every shove within a reach of the centre worked out once into a buffer, so a frame's many
-    /// points each look their slice's shove up instead of working it out.
+    /// Gets these slices with every shove within a reach of the centre worked out once into a buffer, as shown, so a frame's
+    /// many points each look their slice's shove up instead of working it out.
     /// </summary>
     /// <param name="shoves">The buffer, kept from frame to frame; slices past its length are worked out as needed.</param>
     /// <param name="reach">How far from the centre the shoves are worked out, in scene points.</param>
@@ -91,13 +87,12 @@ internal readonly record struct OrbSlices(OrbJerk? Jerk, SKPoint Centre, double 
         int count = Math.Min(shoves.Length, (int)Math.Floor(corners.Max()) - first + 1);
         for (int at = 0; at < count; at++)
         {
-            shoves[at] = jerk.SliceShove(first + at);
+            shoves[at] = Shown(jerk.SliceShove(first + at));
         }
 
         return new OrbSlices(jerk, Centre, Unit, shoves, first, count);
     }
 
-    private double X(SKPoint point) => (point.X - Centre.X) / Unit;
-
-    private double Y(SKPoint point) => (Centre.Y - point.Y) / Unit;
+    // A shove in the orb's units, up positive, as shown: in scene points, down positive.
+    private SKPoint Shown(SKPoint shove) => new((float)(shove.X * Unit), (float)(-shove.Y * Unit));
 }

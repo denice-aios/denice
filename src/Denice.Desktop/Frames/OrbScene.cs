@@ -415,8 +415,7 @@ internal sealed class OrbScene : IDisposable
         // Lines, ribbons and sprites add their light, as the design's additive WebGL does; the sprites take their colours from the atlas.
         using var lines = new SKPaint { BlendMode = SKBlendMode.Plus, Color = SKColors.White };
         using var sprites = new SKPaint { BlendMode = SKBlendMode.Plus, Color = SKColors.White };
-        OrbJerk? jerk = OrbJerk.Of(pose.Degraded, pose.Pace);
-        _slices = new OrbSlices(jerk, frame.Centre, frame.Focal / CameraZ).Worked(_sliceShoves, frame.Half * 2);
+        _slices = new OrbSlices(OrbJerk.Of(pose.Degraded, pose.Pace), frame.Centre, frame.Focal / CameraZ).Worked(_sliceShoves, frame.Half * 2);
         double amber = pose.Degraded.Amber;
         Cost?.Start();
         _fog.MoveTo(seconds, pose.Faster);
@@ -424,9 +423,9 @@ internal sealed class OrbScene : IDisposable
         _crust.Feed(_fog, (2 * Math.PI / FogTurnSeconds) - (2 * Math.PI / CrustTurnSeconds));
         Cost?.Lap(OrbFrameStage.Glow);
         _painter.Reset();
-        var view = new ShapeView(frame.Centre, frame.Focal, CameraZ);
+        var view = new ShapeView(frame.Centre, frame.Focal, CameraZ) { Slices = _slices };
         ProjectCrust(frame, look, amber);
-        DrawMap(frame, view, jerk, amber);
+        DrawMap(frame, view, amber);
         Cost?.Lap(OrbFrameStage.Crust);
         GatherFog(frame, look, amber);
         Cost?.Lap(OrbFrameStage.Ribbons);
@@ -435,10 +434,10 @@ internal sealed class OrbScene : IDisposable
         _ribbons.Draw(canvas, lines);
         DrawSprites(canvas, sprites, _crustRects, _crustTransforms, _crustColors);
         double heart = (1 - Math.Clamp(look.Core, 0, 1)) * _fog.Drive() * frame.Light;
-        _painter.Draw(canvas, _heart, _heart.Placement.World(Quaternion.Identity) * Matrix4x4.CreateScale((float)frame.Scale), view, heart, (float)frame.LineWidth, jerk, amber, 0);
+        _painter.Draw(canvas, _heart, _heart.Placement.World(Quaternion.Identity) * Matrix4x4.CreateScale((float)frame.Scale), view, heart, (float)frame.LineWidth, amber, 0);
         Cost?.Lap(OrbFrameStage.HandOff);
 
-        bool active = DrawActive(canvas, lines, sprites, frame, pose, jerk, view);
+        bool active = DrawActive(canvas, lines, sprites, frame, pose, view);
         Cost?.Lap(OrbFrameStage.Core);
         Cost?.End(
             _lines.Handed + _shapeLines.Handed + _ribbons.Handed + _painter.Handed,
@@ -784,7 +783,7 @@ internal sealed class OrbScene : IDisposable
     /// the coin, then JARVIS's solid core.
     /// </summary>
     /// <returns>Whether the active core showed.</returns>
-    private bool DrawActive(SKCanvas canvas, SKPaint lines, SKPaint sprites, in Frame frame, in OrbPose pose, OrbJerk? jerk, in ShapeView view)
+    private bool DrawActive(SKCanvas canvas, SKPaint lines, SKPaint sprites, in Frame frame, in OrbPose pose, in ShapeView view)
     {
         OrbLook look = pose.Look;
         bool active = look.Core > 0.01 || look.Morph > 0.001;
@@ -793,7 +792,7 @@ internal sealed class OrbScene : IDisposable
             // The coin turns by its own turns alone: neither the core's steady turn nor the jitter's tumble moves it.
             Matrix4x4 coinTurn = Matrix4x4.CreateFromQuaternion(OrbCoin.Turn(pose.CoinTurns));
             _body.Place(look.Morph, frame.CoreRotation, coinTurn);
-            DrawCoreMode(canvas, sprites, frame, look, jerk, pose.Degraded.Amber, view, coinTurn);
+            DrawCoreMode(canvas, sprites, frame, look, pose.Degraded.Amber, view, coinTurn);
             _shapeLines.Draw(canvas, lines);
         }
 
@@ -805,10 +804,10 @@ internal sealed class OrbScene : IDisposable
     /// The crust's geographic shapes (<see cref="OrbCrustMap"/>): wrapped onto the shell, carried a little by the shell
     /// layer's rig, turned with the crust, lit by the fixed light and drawn as lines with the crust's links.
     /// </summary>
-    private void DrawMap(in Frame frame, in ShapeView view, OrbJerk? jerk, double amber)
+    private void DrawMap(in Frame frame, in ShapeView view, double amber)
     {
         Matrix4x4 turn = frame.CrustTurn.Matrix;
-        var outline = new ShapePainter.Outline(frame.Light, (float)frame.LineWidth, jerk, amber, 0);
+        var outline = new ShapePainter.Outline(frame.Light, (float)frame.LineWidth, amber, 0);
         for (int shape = 0; shape < _map.Shapes.Count; shape++)
         {
             ShapeObject map = _map.Shapes[shape];
@@ -822,7 +821,7 @@ internal sealed class OrbScene : IDisposable
     /// the shell's turn and size. While the mark forms, a dark disc dims what is behind it, and the formed mark is drawn
     /// opaque over it. Degraded's jerk and amber move and colour the core's points as they do the shell's.
     /// </summary>
-    private void DrawCoreMode(SKCanvas canvas, SKPaint sprites, in Frame frame, in OrbLook look, OrbJerk? jerk, double amber, in ShapeView view, Matrix4x4 coinTurn)
+    private void DrawCoreMode(SKCanvas canvas, SKPaint sprites, in Frame frame, in OrbLook look, double amber, in ShapeView view, Matrix4x4 coinTurn)
     {
         double coin = OrbLook.Smooth((look.Morph - CoinFrom) / (1 - CoinFrom));
         double markSize = OrbBody.MarkSize * frame.Scale;
@@ -860,7 +859,7 @@ internal sealed class OrbScene : IDisposable
         {
             Matrix4x4 placed = coinTurn * Matrix4x4.CreateScale((float)(OrbBody.MarkSize * frame.Scale)) * frame.CoreBreath;
             CoinPlaced = placed;
-            _coin.Draw(canvas, _painter, placed, view, coin * frame.Light, (float)frame.LineWidth, jerk, amber);
+            _coin.Draw(canvas, _painter, placed, view, coin * frame.Light, (float)frame.LineWidth, amber);
         }
 
         // The formed mark is drawn opaque (source-over), as the review draws its strands; on the way it is added light.

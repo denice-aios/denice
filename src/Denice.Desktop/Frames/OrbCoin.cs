@@ -76,9 +76,8 @@ internal sealed class OrbCoin
     /// <param name="view">How the frame sees it.</param>
     /// <param name="light">How much of the coin shows, 0 to 1.</param>
     /// <param name="lineWidth">Its lines' half-width, in points.</param>
-    /// <param name="jerk">A Degraded jerk, or <see langword="null"/>.</param>
     /// <param name="amber">How far Degraded has come in.</param>
-    internal void Draw(SKCanvas canvas, ShapePainter painter, Matrix4x4 coin, in ShapeView view, double light, float lineWidth, OrbJerk? jerk, double amber)
+    internal void Draw(SKCanvas canvas, ShapePainter painter, Matrix4x4 coin, in ShapeView view, double light, float lineWidth, double amber)
     {
         ArgumentNullException.ThrowIfNull(painter);
         for (int part = 0; part < _parts.Length; part++)
@@ -91,7 +90,7 @@ internal sealed class OrbCoin
         foreach (int part in _order)
         {
             Matrix4x4 world = _parts[part].Placement.World(Quaternion.Identity) * coin;
-            painter.Draw(canvas, _parts[part], world, view, light, lineWidth, jerk, amber, part);
+            painter.Draw(canvas, _parts[part], world, view, light, lineWidth, amber, part);
         }
     }
 
