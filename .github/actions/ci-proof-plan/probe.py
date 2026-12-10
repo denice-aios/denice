@@ -26,6 +26,12 @@ SYSTEM_NAMES = (*SYSTEMS, *GPU_TARGETS)
 # A pull request's own additions to its run: one line `CI: +name +name ...` in its description (Tim, 2026-12-09: "I want
 # the PRs to specify this without A physical cange to the CI.yaml script becuase that needs to be conssitent all the time.").
 CI_LINE = re.compile(r"^[ \t]*CI:(.*)$", re.MULTILINE)
+# The check jobs' runner per OS, by system: a check leg (`matrix: {os, runner}`) on one of these runners belongs to it.
+CHECK_RUNNERS = {
+    "macOS": (("osx-arm64", "macos-latest"), ("osx-x64", "macos-15-intel")),
+    "Windows": (("win-x64", "windows-latest"), ("win-arm64", "windows-11-arm")),
+    "Linux": (("linux-arm64", "ubuntu-24.04-arm"), ("linux-x64", "ubuntu-24.04")),
+}
 CHECKS = ("rust-gate", "requirements", "release-checks", "backmerge-checks", "devsetup-checks")
 TEST_JOBS = {"tests", "target-tests", "coverage", "gpu-linux", "gpu-windows",
              "rust-gate", "release-checks", "backmerge-checks", "devsetup-checks"}
@@ -373,11 +379,7 @@ def resolve(request, catalog, source):
         else:
             for rid, test_unit in tests.items():
                 add(f"coverage/{rid}", "coverage", upstream=(test_unit,))
-    runners = {
-        "macOS": select_runner(selected, ("osx-arm64", "macos-latest"), ("osx-x64", "macos-15-intel")),
-        "Windows": select_runner(selected, ("win-x64", "windows-latest"), ("win-arm64", "windows-11-arm")),
-        "Linux": select_runner(selected, ("linux-arm64", "ubuntu-24.04-arm"), ("linux-x64", "ubuntu-24.04")),
-    }
+    runners = {os: select_runner(selected, *choices) for os, choices in CHECK_RUNNERS.items()}
     for check in CHECKS:
         if not include(check, baseline):
             continue
@@ -438,8 +440,9 @@ def read_ci_line(body):
 
 
 def system_units(names, catalog):
-    """The ordinary CI units the named systems add, with the units they need: a hosted system's build, its tests and its
-    coverage; a GPU system's job and its x64 system (as a probe resolves them)."""
+    """The ordinary CI units the named systems add, with the units they need: a hosted system's build, its tests, its
+    coverage and the check legs on its runner (CHECK_RUNNERS); a GPU system's job and its x64 system (as a probe resolves
+    them)."""
     available = {unit["id"]: unit for unit in catalog}
     pending = []
     for name in names:
@@ -447,6 +450,10 @@ def system_units(names, catalog):
         if name in GPU_TARGETS:
             pending.append(name)
         pending += [*SYSTEMS[rid][:2], f"coverage/{rid}"]
+        for unit in catalog:
+            matrix = unit.get("matrix") or {}
+            if unit["job"] in CHECKS and (rid, matrix.get("runner")) in CHECK_RUNNERS.get(matrix.get("os"), ()):
+                pending.append(unit["id"])
     units = set()
     while pending:
         uid = pending.pop()

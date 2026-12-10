@@ -11,8 +11,9 @@
 # Stage defaults (Tim, 2026-12-09: "move Widnows up with linux for fast and maybe even swap mac and Linux for working" /
 # "It means I don't get Mac vides unless I do a specail run but I suppose that is okay."): a unit with `stages:` runs by
 # default only on those stages, one without on every stage. working runs the ordinary Windows and Linux builds and tests
-# and gpu-linux; the macOS legs, their coverage and gpu-windows join from fast (fast, dev, main); later stages reuse the
-# proofs. A pull request adds systems to its own run with a `CI: +name ...` line in its description (the probe's
+# and gpu-linux; the macOS legs, their coverage, the macOS devsetup and Rust checks (Tim, 2026-12-09: "Yes move them on
+# to fast also so we are consistent and acheiving the objective.") and gpu-windows join from fast (fast, dev, main);
+# later stages reuse the proofs. A pull request adds systems to its own run with a `CI: +name ...` line in its description (the probe's
 # system names, .github/actions/ci-proof-plan/probe.py); the line is never part of a proof key.
 - id: macos/osx-arm64
   job: macos
@@ -92,7 +93,7 @@
 - {id: requirements, job: requirements, paths: [rust/REQUIREMENTS.md]}
 - {id: release-checks, job: release-checks, gate: true}
 - {id: backmerge-checks, job: backmerge-checks, gate: true}
-- {id: devsetup-checks/macOS, job: devsetup-checks, matrix: {os: macOS, runner: macos-latest}, gate: true}
+- {id: devsetup-checks/macOS, job: devsetup-checks, matrix: {os: macOS, runner: macos-latest}, gate: true, stages: [fast, dev, main]}
 - {id: devsetup-checks/Linux, job: devsetup-checks, matrix: {os: Linux, runner: ubuntu-latest}, gate: true}
 - {id: devsetup-checks/Windows, job: devsetup-checks, matrix: {os: Windows, runner: windows-latest}, gate: true}
 # The Rust gate is keyed on the rust/ subtree only (source: rust), the scripts and files it reads outside it
@@ -102,6 +103,7 @@
   job: rust-gate
   matrix: {os: macOS, runner: macos-latest}
   gate: true
+  stages: [fast, dev, main]
   source: rust
   paths: [eng/rust-checks.sh, eng/loader-protocol.json, eng/devsetup.sh, eng/devsetup.ps1, eng/dev-tools.json]
   artifacts:

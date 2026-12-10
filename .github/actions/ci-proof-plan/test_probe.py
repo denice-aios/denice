@@ -203,7 +203,7 @@ class Planning(unittest.TestCase):
 
 class PullRequestLine(unittest.TestCase):
     """The stage defaults and a pull request description's `CI: +name ...` line."""
-    MAC_UNITS = {"macos/osx-arm64", "coverage/osx-arm64"}
+    MAC_UNITS = {"macos/osx-arm64", "coverage/osx-arm64", "devsetup-checks/macOS", "rust-gate/macOS"}
 
     @classmethod
     def setUpClass(cls):
@@ -226,7 +226,8 @@ class PullRequestLine(unittest.TestCase):
         units = lambda *names: system_units(names, self.catalog)
         self.assertEqual(units("osx-arm64"), self.MAC_UNITS)
         self.assertEqual(units("osx-x64"), {"macos/osx-x64", "coverage/osx-x64"})
-        self.assertEqual(units("gpu-windows"), {"gpu-windows", "windows", "coverage/win-x64"})
+        self.assertEqual(units("gpu-windows"), {"gpu-windows", "windows", "coverage/win-x64", "devsetup-checks/Windows",
+                                                "rust-gate/Windows"})
         self.assertEqual(units("gpu-linux"), {"gpu-linux", "linux-media/linux-x64", "linux-media/linux-arm64", "linux",
                                               "target-tests/linux-x64", "coverage/linux-x64"})
         self.assertEqual(units(), set())

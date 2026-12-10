@@ -23,8 +23,8 @@ Work lands on `working`, the default branch, and is promoted upward. By default 
 |---|---|---|
 | `main` | public releases | everything `fast` runs |
 | `dev` | beta releases | everything `fast` runs |
-| `fast` | internal releases | everything `working` runs, plus the macOS builds and tests (`osx-arm64`, `osx-x64`, with their coverage and the osx-arm64 GPU tests) and the Windows GPU tests (`gpu-windows`) |
-| `working` | default branch, quick merges | the Windows and Linux builds and tests (`win-x64`, `win-arm64`, `linux-x64`, `linux-arm64`, with their coverage) and the Linux GPU tests (`gpu-linux`), plus the Rust and repository checks |
+| `fast` | internal releases | everything `working` runs, plus the macOS builds and tests (`osx-arm64`, `osx-x64`, with their coverage and the osx-arm64 GPU tests), the macOS devsetup and Rust checks, and the Windows GPU tests (`gpu-windows`) |
+| `working` | default branch, quick merges | the Windows and Linux builds and tests (`win-x64`, `win-arm64`, `linux-x64`, `linux-arm64`, with their coverage) and the Linux GPU tests (`gpu-linux`), plus the repository checks and the Windows and Linux devsetup and Rust checks |
 
 A job that already passed for the same source is not run again: a later branch reuses its saved result. The list of
 jobs and their branches is `.github/ci-units.yml`.
@@ -38,8 +38,8 @@ CI: +osx-arm64 +osx-x64 +gpu-windows
 ```
 
 The names are the probe tool's system names: `osx-arm64`, `osx-x64`, `win-x64`, `win-arm64`, `linux-x64`,
-`linux-arm64`, `gpu-linux` and `gpu-windows`. Each adds that system's build, tests and coverage; a GPU name adds its GPU
-tests and its x64 build. A name the branch already runs changes nothing. An unknown name fails the run with the list of
+`linux-arm64`, `gpu-linux` and `gpu-windows`. Each adds that system's build, tests and coverage, and the devsetup and
+Rust checks that run on its machine (`osx-arm64` adds the macOS ones); a GPU name adds its GPU tests and its x64 build. A name the branch already runs changes nothing. An unknown name fails the run with the list of
 valid names. Set the line when the work needs it, for example when it changes GPU code. Editing the line on an open pull
 request starts a run that runs only what the change added; everything that already passed is reused. Editing anything
 else in the description, or the title, runs nothing. A job run because of the line saves the same result as when a
