@@ -26,10 +26,12 @@ internal abstract class OrbStripBuilder
     private readonly SKPoint[] _pieceEdges;
     private readonly SKColor[] _pieceEdgeColors;
 
-    // The strip being given: its piece's places so far, the jerk's slices it is cut at, and its last place given (before
-    // any shove), with how far across the slices it lies and its slice.
+    // The strip being given: its piece's places so far, the jerk's slices it is cut at (and whether they cut), and its last
+    // place given (before any shove), with how far across the slices it lies, its slice and that slice's shove.
     private int _pieceCount;
     private OrbSlices _slices = Whole;
+    private bool _cutting;
+    private SKPoint _lastShove;
     private SKPoint _last;
     private float _lastWidth;
     private SKColor _lastColor;
@@ -63,6 +65,7 @@ internal abstract class OrbStripBuilder
     internal void Begin(in OrbSlices slices)
     {
         _slices = slices;
+        _cutting = slices.Cutting;
         _pieceCount = 0;
     }
 
@@ -72,17 +75,24 @@ internal abstract class OrbStripBuilder
     /// <param name="color">The strip's colour and light along its middle there.</param>
     internal void Put(SKPoint place, float halfWidth, SKColor color)
     {
-        if (!_slices.Cutting)
+        if (!_cutting)
         {
             Append(place, halfWidth, color);
             return;
         }
 
+        // A place in the last place's slice is moved by the shove already looked up; only a place in another slice can be
+        // cut from the last.
         double across = _slices.Across(place);
         int to = (int)Math.Floor(across);
-        if (_pieceCount > 0)
+        if (_pieceCount == 0 || to != _lastSlice)
         {
-            Cut(place, halfWidth, color, across, to);
+            if (_pieceCount > 0)
+            {
+                Cut(place, halfWidth, color, across, to);
+            }
+
+            _lastShove = _slices.Shove(to);
         }
 
         _last = place;
@@ -90,7 +100,7 @@ internal abstract class OrbStripBuilder
         _lastColor = color;
         _lastAcross = across;
         _lastSlice = to;
-        Append(_slices.Shoved(place, to), halfWidth, color);
+        Append(place + _lastShove, halfWidth, color);
     }
 
     /// <summary>Ends the strip begun, handing on its last piece; one place adds nothing.</summary>
