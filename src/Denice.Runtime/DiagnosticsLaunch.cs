@@ -60,7 +60,7 @@ internal sealed class DiagnosticsLaunch : IDisposable
     /// <exception cref="InvalidOperationException">No script is named in the <c>run.diagnosticsScript</c> setting.</exception>
     internal bool Load()
     {
-        string path = RunInputs.Read<string?>(RunInputs.DiagnosticsScript)
+        string path = ServiceLookup.Get<ISettings>().Read(RunSettings.DiagnosticsScript)
             ?? throw new InvalidOperationException("Diagnostics loads only a script run.diagnosticsScript names.");
         string full = Path.GetFullPath(path, ServiceLookup.Get<IEnvironment>().GetCurrentDirectory());
         try
@@ -175,7 +175,7 @@ internal sealed class DiagnosticsLaunch : IDisposable
     // once: when the script's own finish has stopped it, the finally's stop does nothing.
     private RunOutcome Run(ScriptProgram program)
     {
-        ServiceLookup.Get<RunRecording>().Open(RunInputs.Read<string?>(RunInputs.Record) is not null, _desktopEnded.Task);
+        ServiceLookup.Get<RunRecording>().Open(ServiceLookup.Get<ISettings>().Read(RunSettings.Record) is not null, _desktopEnded.Task);
         try
         {
             RunOutcome outcome;

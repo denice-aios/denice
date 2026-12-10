@@ -167,9 +167,9 @@ public sealed class DiagnosticsCliTests
         // Opens the desktop with the run settings the test gives, as the command line would.
         internal Task<int> RunAsync(string? record = null, string? script = null, TimeSpan? duration = null)
         {
-            Layer.Settings(s => s.Override(RunInputs.Find<string?>(RunInputs.Record), record)
-                .Override(RunInputs.Find<string?>(RunInputs.DiagnosticsScript), script)
-                .Override(RunInputs.Find<TimeSpan?>(RunInputs.Duration), duration));
+            Layer.Settings(s => s.Override(RunSettings.Record, record)
+                .Override(RunSettings.DiagnosticsScript, script)
+                .Override(RunSettings.Duration, duration));
             return new Program(["gui"]).Run();
         }
     }

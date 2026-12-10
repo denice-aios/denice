@@ -235,7 +235,7 @@ internal sealed class Program
     private static int RunGui(long started)
     {
         ScreenChannel channel = ScreenChannel.Create(ServiceLookup.Get<IRandomGenerator>().NewGuid().ToString("N"), ServiceLookup.Get<IConsole>().ErrorWriteLine);
-        using DiagnosticsLaunch? diagnostics = RunInputs.Read<string?>(RunInputs.DiagnosticsScript) is null ? null : new DiagnosticsLaunch(DiagnosticsScreen.Create(channel));
+        using DiagnosticsLaunch? diagnostics = ServiceLookup.Get<ISettings>().Read(RunSettings.DiagnosticsScript) is null ? null : new DiagnosticsLaunch(DiagnosticsScreen.Create(channel));
         if (diagnostics?.Load() == false)
         {
             return 1;

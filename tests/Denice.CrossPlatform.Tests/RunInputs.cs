@@ -1,6 +1,6 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
-using Denice.Desktop.Settings;
+using Denice.Abstractions.Contracts;
 using Denice.TestHelpers;
 
 namespace Denice.CrossPlatform.Tests;

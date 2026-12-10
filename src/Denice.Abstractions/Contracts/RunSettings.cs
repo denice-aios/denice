@@ -2,25 +2,25 @@
 
 using System;
 using System.Globalization;
-using Denice.Abstractions.Contracts;
 
-namespace Denice.Desktop.Settings;
+namespace Denice.Abstractions.Contracts;
 
 /// <summary>
 /// The run settings (run-inputs-are-settings): how a desktop run is recorded, how long it lasts and which diagnostics
 /// script it runs. They are this run's inputs, never saved, given on the command line (<c>--run.record</c>,
-/// <c>--run.duration</c>, <c>--run.diagnosticsScript</c>) or by a test; none is set by default. Registered in this
-/// assembly's Register method.
+/// <c>--run.duration</c>, <c>--run.diagnosticsScript</c>) or by a test; none is set by default. Declared here so the
+/// desktop (which records and ends the run) and the runtime (which runs the diagnostics script) read the same settings;
+/// registered once, in Denice.Desktop's Register method, which every composition that runs the desktop includes.
 /// </summary>
-internal static class RunSettings
+public sealed record RunSettings
 {
     /// <summary>Where the run is recorded: a new MP4 file; none records nothing.</summary>
-    internal static readonly Setting<string?> Record = Path(
+    public static readonly Setting<string?> Record = Path(
         "run.record",
         "Record the complete window to a new MP4 file.");
 
     /// <summary>How long the run lasts before Denice closes and finishes its recording; none runs until it is closed.</summary>
-    internal static readonly Setting<TimeSpan?> Duration = new(
+    public static readonly Setting<TimeSpan?> Duration = new(
         "run.duration",
         "Close after this many seconds and finalize recording.",
         null,
@@ -31,7 +31,7 @@ internal static class RunSettings
         commandLine: true);
 
     /// <summary>The diagnostics script the run loads and runs once the boot show finishes; none runs no script.</summary>
-    internal static readonly Setting<string?> DiagnosticsScript = Path(
+    public static readonly Setting<string?> DiagnosticsScript = Path(
         "run.diagnosticsScript",
         "Run a diagnostics script once the boot show finishes. With --run.record, its end stops the recording and closes Denice.");
 
