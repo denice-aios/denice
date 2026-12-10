@@ -141,12 +141,7 @@ internal sealed class OrbScene : IDisposable
     private readonly float[] _fogPlaceY;
     private readonly float[] _fogFront;
     private readonly float[] _fogNear;
-    private readonly SKPoint[] _ribbonPlaces = new SKPoint[OrbFog.Places];
-    private readonly float[] _ribbonWidths = new float[OrbFog.Places];
-    private readonly SKColor[] _ribbonColors = new SKColor[OrbFog.Places];
-    private readonly Vector3[] _ribbonRaw = new Vector3[OrbFog.Places];
-    private readonly float[] _ribbonRawWidths = new float[OrbFog.Places];
-    private readonly int[] _ribbonKept = new int[OrbFog.Places];
+    private readonly FogPlaces _fogPlaces;
     private readonly SKPoint[] _crustProjected = new SKPoint[OrbParticles.CrustCount];
     private readonly SKPoint[] _sliceShoves = new SKPoint[512];
     private readonly double[] _crustLight = new double[OrbParticles.CrustCount];
@@ -197,6 +192,7 @@ internal sealed class OrbScene : IDisposable
         _fogPlaceY = new float[places];
         _fogFront = new float[places];
         _fogNear = new float[places];
+        _fogPlaces = new FogPlaces(_fogX, _fogY, _fogZ, _fogWidth, _fogPlaceX, _fogPlaceY, _fogFront, _fogNear);
         Array.Fill(_crustRects, SKRect.Create(DotAt, 0, DotSize, DotSize));
         Array.Fill(_coreRects, SKRect.Create(SpriteSize, SpriteSize));
     }
@@ -370,6 +366,59 @@ internal sealed class OrbScene : IDisposable
     }
 
     /// <summary>
+    /// Adds one particle's ribbon in one pass over its places: up to where its fading light falls below <see cref="Faint"/>,
+    /// and of those, unless every place must be drawn, its corners and the ends of its straight runs
+    /// (<see cref="OrbRibbonPlaces"/>), chosen on its own places before the fog's turn; each place as it is chosen given its
+    /// width and light and handed to the ribbon's strip, which is cut at a Degraded jerk's slices as it goes.
+    /// </summary>
+    /// <param name="ribbons">The fog's ribbons.</param>
+    /// <param name="slices">The jerk's slices.</param>
+    /// <param name="places">The fog's places this frame.</param>
+    /// <param name="look">What the frame's ribbons share.</param>
+    /// <param name="from">The particle's first place among the fog's places.</param>
+    /// <param name="age">How many frames the particle has been on its way.</param>
+    /// <param name="id">The particle's own number.</param>
+    /// <param name="light">The ribbon's light at its head.</param>
+    internal static void AddRibbon(OrbLines ribbons, in OrbSlices slices, FogPlaces places, in RibbonLook look, int from, int age, int id, double light)
+    {
+        int count = OrbFog.Places;
+        double peak = light * look.Brightest;
+        while (look.LeaveOut && count > 1 && peak * Fade[OrbFog.FramesBehindAt(age, count - 1)] < Faint)
+        {
+            count--;
+        }
+
+        ribbons.Begin(slices);
+        if (look.LeaveOut)
+        {
+            var walk = new OrbRibbonPlaces.Walk(look.Tolerance);
+            for (int place = 0; place < count; place++)
+            {
+                int at = from + place;
+                int keep = walk.Next(place, new Vector3(places.X[at], places.Y[at], places.Z[at]), places.Widths[at]);
+                if (keep >= 0)
+                {
+                    Put(ribbons, places, look, from + keep, OrbFog.FramesBehindAt(age, keep), id, light);
+                }
+            }
+
+            if (count > 1)
+            {
+                Put(ribbons, places, look, from + count - 1, OrbFog.FramesBehindAt(age, count - 1), id, light);
+            }
+        }
+        else
+        {
+            for (int place = 0; place < count; place++)
+            {
+                Put(ribbons, places, look, from + place, OrbFog.FramesBehindAt(age, place), id, light);
+            }
+        }
+
+        ribbons.End();
+    }
+
+    /// <summary>
     /// Gets where a point of the planet shows in a slot at a time of the frame clock, at idle, as a frame draws it: turned
     /// with the crust or with the fog.
     /// </summary>
@@ -444,6 +493,17 @@ internal sealed class OrbScene : IDisposable
             _crustRects.Length + (active ? 2 * _coreRects.Length : 0),
             _lines.Drawn + _shapeLines.Drawn + _ribbons.Drawn,
             _lines.DrawnPlaces + _shapeLines.DrawnPlaces + _ribbons.DrawnPlaces);
+    }
+
+    /// <summary>Hands one kept place of a fog ribbon to its strip: where it shows, its width and its light.</summary>
+    private static void Put(OrbLines ribbons, FogPlaces places, in RibbonLook look, int at, int behind, int id, double light)
+    {
+        double front = places.Front[at];
+        double near = places.Near[at];
+        ribbons.Put(
+            new SKPoint(places.PlaceX[at], places.PlaceY[at]),
+            (float)(look.HalfWidth * places.Widths[at] * (0.65 + (0.5 * front)) * Taper[behind] * (1 + (HeartWider * near))),
+            OrbAmber.Of(id, Blue, light * Fade[behind] * (0.5 + (0.5 * front)) * (1 + (HeartBrighter * near * near)), look.Amber));
     }
 
     private static SKColor Lit(SKColor color, double alpha) => color.WithAlpha(OrbAmber.Alpha(alpha));
@@ -652,59 +712,15 @@ internal sealed class OrbScene : IDisposable
         // in the orb's units, a ribbon may pass from a place it leaves out: RibbonTolerance where the orb is nearest the camera.
         double brightest = (1 + (HeartBrighter * push * heart * push * heart)) * (1 + (OrbAmber.Brighter * amber));
         float tolerance = (float)(RibbonTolerance * (CameraZ - (OrbParticles.CrustRadius * frame.Scale)) / (frame.Scale * frame.Focal));
+        var ribbon = new RibbonLook(halfWidth, brightest, amber, tolerance, !EveryPlace);
         for (int particle = 0; particle < _fog.Count; particle++)
         {
             int from = particle * OrbFog.Places;
-            int id = _fog.Id(particle);
             double light = gain * OrbLook.Smooth(_fog.Age(particle) * OrbFlow.TickSeconds / 0.1)
                 * (1 - (0.75 * OrbLook.Smooth((Math.Sqrt((_fogX[from] * _fogX[from]) + (_fogY[from] * _fogY[from]) + (_fogZ[from] * _fogZ[from])) - 22.5) / (OrbFlow.Taken - 22.5))))
                 * (_fog.Stray(particle) ? StrayLight : 1);
-            int kept = KeptPlaces(particle, from, light * brightest, tolerance, !EveryPlace);
-            for (int k = 0; k < kept; k++)
-            {
-                int m = _ribbonKept[k];
-                int at = from + m;
-                int behind = _fog.FramesBehind(particle, m);
-                double front = _fogFront[at];
-                double near = _fogNear[at];
-                _ribbonPlaces[k] = new SKPoint(_fogPlaceX[at], _fogPlaceY[at]);
-                _ribbonWidths[k] = (float)(halfWidth * _fogWidth[at] * (0.65 + (0.5 * front)) * Taper[behind] * (1 + (HeartWider * near)));
-                _ribbonColors[k] = OrbAmber.Of(id, Blue, light * Fade[behind] * (0.5 + (0.5 * front)) * (1 + (HeartBrighter * near * near)), amber);
-            }
-
-            if (kept >= 2)
-            {
-                _ribbons.Add(_ribbonPlaces.AsSpan(0, kept), _ribbonWidths.AsSpan(0, kept), _ribbonColors.AsSpan(0, kept), _slices);
-            }
+            AddRibbon(_ribbons, _slices, _fogPlaces, ribbon, from, _fog.Age(particle), _fog.Id(particle), light);
         }
-    }
-
-    /// <summary>
-    /// The places of a particle's ribbon that are drawn (into <see cref="_ribbonKept"/>): up to where its fading light falls
-    /// below <see cref="Faint"/>, and of those, unless every place must be drawn, its corners and the ends of its straight
-    /// runs (<see cref="OrbRibbonPlaces"/>), chosen on its own places before the fog's turn.
-    /// </summary>
-    /// <returns>How many places are drawn; fewer than 2 draws nothing.</returns>
-    private int KeptPlaces(int particle, int from, double peak, float tolerance, bool leaveOut)
-    {
-        int count = OrbFog.Places;
-        while (leaveOut && count > 1 && peak * Fade[_fog.FramesBehind(particle, count - 1)] < Faint)
-        {
-            count--;
-        }
-
-        if (!leaveOut || count <= 2)
-        {
-            return OrbRibbonPlaces.All(count, _ribbonKept);
-        }
-
-        for (int m = 0; m < count; m++)
-        {
-            _ribbonRaw[m] = new Vector3(_fogX[from + m], _fogY[from + m], _fogZ[from + m]);
-            _ribbonRawWidths[m] = _fogWidth[from + m];
-        }
-
-        return OrbRibbonPlaces.Keep(_ribbonRaw.AsSpan(0, count), _ribbonRawWidths.AsSpan(0, count), tolerance, _ribbonKept);
     }
 
     /// <summary>
@@ -872,6 +888,15 @@ internal sealed class OrbScene : IDisposable
     /// <summary>Draws one square sprite per transform, each in its colour (the white sprite modulated by it).</summary>
     private void DrawSprites(SKCanvas canvas, SKPaint sprites, SKRect[] rects, SKRotationScaleMatrix[] transforms, SKColor[] colors) =>
         canvas.DrawAtlas(_sprite, rects, transforms, colors, SKBlendMode.Modulate, new SKSamplingOptions(SKFilterMode.Linear), sprites);
+
+    /// <summary>What a frame's fog ribbons share.</summary>
+    /// <param name="HalfWidth">A ribbon's half-width, in scene points, before its own width, depth, taper and the heart.</param>
+    /// <param name="Brightest">The most a place is raised above its ribbon's light, by the heart and the amber.</param>
+    /// <param name="Amber">How amber Degraded turns the light.</param>
+    /// <param name="Tolerance">How far, in the orb's units, a ribbon may pass from a place it leaves out.</param>
+    /// <param name="LeaveOut">Whether what does not show is left out; if not, every place is drawn.</param>
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Auto)]
+    internal readonly record struct RibbonLook(double HalfWidth, double Brightest, double Amber, float Tolerance, bool LeaveOut);
 
     /// <summary>A projected point: its place in the scene and its depth from the camera.</summary>
     [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Auto)]
@@ -1103,4 +1128,19 @@ internal sealed class OrbScene : IDisposable
             return new Placed(new SKPoint((float)(Centre.X + (Focal * tx / depth)), (float)(Centre.Y - (Focal * ty / depth))), depth, tx, ty, tz);
         }
     }
+
+    /// <summary>
+    /// The fog's places for a frame, each particle's <see cref="OrbFog.Places"/> one after another: where each is (in the
+    /// orb's units, before the fog's turn) and its width; where it shows in the scene; how far toward the viewer it is (0 at
+    /// the back of the crust, 1 at its front); and how much of the feeding heart is there.
+    /// </summary>
+    /// <param name="X">The x of each place.</param>
+    /// <param name="Y">The y of each place.</param>
+    /// <param name="Z">The z of each place.</param>
+    /// <param name="Widths">The ribbon's own width at each place.</param>
+    /// <param name="PlaceX">Where each place shows in the scene: its x.</param>
+    /// <param name="PlaceY">Its y.</param>
+    /// <param name="Front">How far toward the viewer each place is.</param>
+    /// <param name="Near">How much of the feeding heart is at each place.</param>
+    internal sealed record FogPlaces(float[] X, float[] Y, float[] Z, float[] Widths, float[] PlaceX, float[] PlaceY, float[] Front, float[] Near);
 }
