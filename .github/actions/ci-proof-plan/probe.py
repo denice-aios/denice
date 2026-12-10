@@ -22,6 +22,10 @@ SYSTEMS = {
     "linux-arm64": ("linux", "linux", None),
 }
 GPU_TARGETS = {"gpu-linux": "linux-x64", "gpu-windows": "win-x64"}
+SYSTEM_NAMES = (*SYSTEMS, *GPU_TARGETS)
+# A pull request's own additions to its run: one line `CI: +name +name ...` in its description (Tim, 2026-12-09: "I want
+# the PRs to specify this without A physical cange to the CI.yaml script becuase that needs to be conssitent all the time.").
+CI_LINE = re.compile(r"^[ \t]*CI:(.*)$", re.MULTILINE)
 CHECKS = ("rust-gate", "requirements", "release-checks", "backmerge-checks", "devsetup-checks")
 TEST_JOBS = {"tests", "target-tests", "coverage", "gpu-linux", "gpu-windows",
              "rust-gate", "release-checks", "backmerge-checks", "devsetup-checks"}
@@ -110,7 +114,7 @@ def read_request(text):
     if systems != "default":
         systems = string_list(systems, "systems")
         for system in systems:
-            choice(system, (*SYSTEMS, *GPU_TARGETS), "systems")
+            choice(system, SYSTEM_NAMES, "systems")
     tests = set_mode(request.get("tests", "default"), "filters", "tests")
     diagnostics = set_mode(request.get("diagnostics", "default"), "scripts", "diagnostics")
     jobs = request.get("jobs", "default")
@@ -276,7 +280,7 @@ def resolve(request, catalog, source):
 
     gpu_tests = {}
     for gpu, rid in GPU_TARGETS.items():
-        default_gpu = (gpu in selected or (default_systems and stage in available[gpu]["stages"])
+        default_gpu = (gpu in selected or (default_systems and in_stage(available[gpu], stage))
                        or (selection("gpu-proof-save") == "include" and rid in hosted_targets))
         gpu_tests[gpu] = include(gpu, default_gpu)
         if gpu in omitted:
@@ -413,6 +417,43 @@ def resolve(request, catalog, source):
         "omitted": omitted, "gpu_proof_save": overrides.get("gpu-proof-save", {}).get("execution", request["policy"]) if save_gpu else "",
         "version_tests": bool(tests) and (baseline or selection("tests") == "include"),
     }
+
+
+def in_stage(unit, stage):
+    """A unit with `stages:` runs by default only on those stages; one without, on every stage."""
+    return "stages" not in unit or stage in unit["stages"]
+
+
+def read_ci_line(body):
+    """The system names a pull request description's `CI: +name +name ...` line adds (none without a line)."""
+    lines = CI_LINE.findall(body or "")
+    if len(lines) > 1:
+        raise RequestError("the pull request description has more than one CI: line")
+    names = []
+    for token in lines[0].split() if lines else ():
+        if not token.startswith("+") or token[1:] not in SYSTEM_NAMES:
+            raise RequestError(f"CI line: {token!r} is not one of " + " ".join("+" + name for name in SYSTEM_NAMES))
+        names.append(token[1:])
+    return list(dict.fromkeys(names))
+
+
+def system_units(names, catalog):
+    """The ordinary CI units the named systems add, with the units they need: a hosted system's build, its tests and its
+    coverage; a GPU system's job and its x64 system (as a probe resolves them)."""
+    available = {unit["id"]: unit for unit in catalog}
+    pending = []
+    for name in names:
+        rid = GPU_TARGETS.get(name, name)
+        if name in GPU_TARGETS:
+            pending.append(name)
+        pending += [*SYSTEMS[rid][:2], f"coverage/{rid}"]
+    units = set()
+    while pending:
+        uid = pending.pop()
+        if uid in available and uid not in units:
+            units.add(uid)
+            pending += available[uid].get("upstream", [])
+    return units
 
 
 def select_runner(systems, *choices):

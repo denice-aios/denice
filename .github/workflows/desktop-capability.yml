@@ -16,12 +16,12 @@ on:
       build_run_id:
         type: string
         required: true
-      # 'fast' or 'main': the staged Linux GPU check of ci.yml on every pull request into, and every push to, that
-      # branch (Tim, 2026-11-29: "fast | Internal releases | Linux GPU tests", spend approved; main is ALL GPU). It runs
-      # on its own CI run's artifacts, so it needs no first-proof approval variables. Empty: the first-proof label
-      # path, unchanged.
-      # 'dev' or 'main' with target hosted-windows: the staged Windows GPU check (Tim, 2026-11-25: dev Windows GPU; main
-      # ALL GPU) on the Azure T4 VM, which ci.yml starts before calling this workflow and deallocates after it.
+      # 'working', 'fast', 'dev' or 'main': ci.yml's staged GPU check (hosted-linux: the Linux T4; hosted-windows: the
+      # Azure T4 VM, which ci.yml starts before calling this workflow and deallocates after it) on a pull request into,
+      # a merge group targeting, or a push to that branch. Which stages run which GPU check is ci.yml's plan's decision
+      # (.github/ci-units.yml stage defaults, 2026-12-09, and a pull request's CI line), not this workflow's. It runs on
+      # its own CI run's artifacts, so it needs no first-proof approval variables. Empty: the first-proof label path,
+      # unchanged.
       stage:
         type: string
         required: false
@@ -83,8 +83,8 @@ permissions:
 # one, because under the HEADGREEN merge queue the newer run contains every entry ahead of it (a cancel is always
 # inclusive). Pull-request runs (a promotion PR into dev, say) queue per PR number, so two different PRs never cancel
 # each other's GPU checks. The dispatch / first-proof path (empty stage) has its own queue. Runs of different queues
-# that need the same machine (Linux T4: fast and main; Azure VM: dev and main) wait for its runner instead: GitHub keeps
-# a job queued until a matching runner is online and idle (up to 24 hours).
+# that need the same machine (the Linux T4 and the Azure VM each serve every stage that runs their check) wait for its
+# runner instead: GitHub keeps a job queued until a matching runner is online and idle (up to 24 hours).
 concurrency:
   group: ${{ inputs.probe && format('denice-desktop-probe-{0}-{1}', github.ref, inputs.target) || format('denice-desktop-capability-{0}{1}', inputs.stage || 'proof', github.event_name == 'pull_request' && format('-pr-{0}', github.event.pull_request.number) || '') }}
   cancel-in-progress: false
@@ -136,11 +136,11 @@ jobs:
             [[ "$INVOKING_EVENT" == workflow_dispatch && "$INVOKING_REF" == refs/heads/probe/* &&
                "$BUILD_RUN_ID" == "$INVOKING_RUN" && ( "$TARGET" == hosted-windows || "$TARGET" == hosted-linux ) ]] ||
               { echo 'CI probes must use their own pinned workflow dispatch and hosted graphics runner.' >&2; exit 2; }
-          elif [[ "$STAGE" == fast || "$STAGE" == dev || "$STAGE" == main ]]; then
+          elif [[ "$STAGE" == working || "$STAGE" == fast || "$STAGE" == dev || "$STAGE" == main ]]; then
             # A staged run: only this repository's pull requests into the stage's branch and pushes to it, on this run's
-            # own build. fast and main run the Linux hardware fixtures; dev and main the Windows ones.
+            # own build, with the hardware fixtures. ci.yml's plan decides which stages run which GPU check.
             [[ "$BUILD_RUN_ID" == "$INVOKING_RUN" ]] || { echo "The $STAGE stage runs on its own CI run only." >&2; exit 2; }
-            [[ ( "$TARGET" == hosted-linux && "$STAGE" != dev && "$LINUX_CHECK" == hardware-fixtures ) || ( "$TARGET" == hosted-windows && "$STAGE" != fast && "$WINDOWS_CHECK" == hardware-fixtures ) ]] || { echo "The $STAGE stage does not run $TARGET with these checks." >&2; exit 2; }
+            [[ ( "$TARGET" == hosted-linux && "$LINUX_CHECK" == hardware-fixtures ) || ( "$TARGET" == hosted-windows && "$WINDOWS_CHECK" == hardware-fixtures ) ]] || { echo "The $STAGE stage does not run $TARGET with these checks." >&2; exit 2; }
             [[ ( "$INVOKING_EVENT" == pull_request && "$INVOKING_BASE" == "$STAGE" && "$INVOKING_REPOSITORY" == "$REPOSITORY" ) || ( "$INVOKING_EVENT" == push && "$INVOKING_REF" == "refs/heads/$STAGE" ) || ( "$INVOKING_EVENT" == merge_group && "$MERGE_GROUP_BASE" == "refs/heads/$STAGE" ) ]] || { echo "The $STAGE stage runs only for pull requests into $STAGE, merge groups targeting $STAGE and pushes to $STAGE." >&2; exit 2; }
           elif [[ -n "$STAGE" ]]; then
             echo "Unknown stage '$STAGE'." >&2; exit 2
@@ -436,7 +436,7 @@ jobs:
           ./eng/windows/run-desktop-smoke.ps1 -PayloadDirectory payload -OutputDirectory evidence -HardwareFixtures -TimeoutSeconds 300 @options
           # A probe's filters can select no GpuHardware test on this machine (run-desktop-smoke.ps1 records it).
           if (Test-Path -LiteralPath evidence/hardware-selection-empty.txt) { 'selection=empty' | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append }
-      # The ci.yml gate requires more than 0 on the dev and main stages (as for osx-arm64). The fixtures run only
+      # The ci.yml gate requires more than 0 wherever its plan holds gpu-windows (as for osx-arm64). The fixtures run only
       # Category=GpuHardware (run-desktop-smoke.ps1), all in DesktopGpuTests; a result from any other class means the
       # filter was not applied, and fails here instead of counting as a GPU test.
       - name: Count the GpuHardware tests this run executed
