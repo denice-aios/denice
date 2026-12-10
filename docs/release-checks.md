@@ -99,3 +99,13 @@ Run `eng/probe.sh request.yaml` or `.\eng\probe.ps1 request.yaml` from the repos
 The command prints the GitHub run link. With `wait: true` it downloads logs, the request and resolved plan, job results, and retained recordings. With `wait: false`, collect them later using `eng/probe.sh --collect RUN_ID` or the PowerShell equivalent. The results directory defaults to `.private/probe-results/RUN_ID`. Collection removes the temporary probe branch after it downloads the evidence.
 
 Dispatching `ci.yml` without inputs still runs the Windows GPU fixtures and VM cleanup.
+
+## Rerun a CI run after a GPU failure
+
+GitHub's **Re-run failed jobs** reruns only the failed jobs and the jobs after them. `gpu-windows` and `gpu-linux` run on an Azure VM that `windows-start` or `linux-start` starts, so a rerun of only the failed GPU job finds the VM deallocated and waits forever. Run `eng/ci-rerun.sh RUN_ID` or `.\eng\ci-rerun.ps1 RUN_ID` instead, with GitHub CLI authenticated:
+
+- When `gpu-windows` or `gpu-linux` failed or was cancelled, it reruns that GPU job's start job. GitHub then also reruns the test and stop jobs after it.
+- When both failed, it reruns `windows-start`, waits for that attempt to finish (GitHub refuses a rerun while an attempt is running), then reruns `linux-start`. If you stop it while it waits, run it again after the attempt finishes.
+- Otherwise it reruns the failed jobs only.
+
+It refuses a run that is still in progress or has nothing failed, and prints what it reran and the run link. `--dry-run` prints what it would rerun without rerunning anything. Add `--attempt N` to a dry run to read an earlier attempt.

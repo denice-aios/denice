@@ -2181,6 +2181,10 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: ./eng/probe.ps1 --help
+      - name: Exercise the CI rerun command on Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./eng/ci-rerun.ps1 --help
       - name: Save this job's proof
         uses: ./.github/actions/ci-proof-save
         with:

@@ -450,5 +450,69 @@ class Launcher(unittest.TestCase):
                 cleanup.assert_called_once_with("probe/specimen", SHA)
 
 
+def ci_job(job_id, name, conclusion):
+    return {"databaseId": job_id, "name": name, "status": "completed", "conclusion": conclusion}
+
+
+class Rerun(unittest.TestCase):
+    """eng/ci-rerun.py against a faked gh: every call is recorded, none reaches GitHub."""
+    URL = "https://github.com/test/repo/actions/runs/9"
+
+    @classmethod
+    def setUpClass(cls):
+        spec = importlib.util.spec_from_file_location("ci_rerun", ROOT / "eng/ci-rerun.py")
+        cls.tool = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cls.tool)
+
+    def attempt(self, *jobs, status="completed"):
+        return {"status": status, "conclusion": "failure", "attempt": 1, "url": self.URL, "jobs": list(jobs)}
+
+    def rerun(self, attempts, dry_run=False):
+        """Runs the tool with gh run view answering from attempts in turn; returns the gh run rerun calls."""
+        views = iter(attempts)
+        reruns = []
+
+        def gh(*args):
+            if args[:3] == ("gh", "run", "view"):
+                return json.dumps(next(views))
+            reruns.append(args[args.index("--repo") + 2:])
+            return ""
+
+        with patch.object(self.tool, "run", side_effect=gh), patch.object(self.tool.time, "sleep"), \
+                contextlib.redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(self.tool.rerun("test/repo", 9, dry_run), 0)
+        self.assertIn(self.URL, output.getvalue())
+        return reruns
+
+    def test_a_failed_gpu_job_reruns_its_start_job(self):
+        shape = self.attempt(ci_job(1, "windows-start / windows-start", "success"),
+                             ci_job(2, "gpu-windows / windows", "failure"), ci_job(3, "gate", "failure"),
+                             ci_job(4, "linux-start", "skipped"), ci_job(5, "gpu-linux", "skipped"))
+        self.assertEqual(self.rerun([shape]), [("--job", "1")])
+        cancelled = self.attempt(ci_job(6, "linux-start", "success"), ci_job(7, "gpu-linux / linux", "cancelled"))
+        self.assertEqual(self.rerun([cancelled]), [("--job", "6")])
+
+    def test_both_gpu_jobs_rerun_one_attempt_after_the_other(self):
+        first = self.attempt(ci_job(1, "windows-start / windows-start", "success"), ci_job(2, "gpu-windows / windows", "failure"),
+                             ci_job(3, "linux-start", "success"), ci_job(4, "gpu-linux / linux", "failure"))
+        running = self.attempt(ci_job(11, "windows-start / windows-start", "success"), status="in_progress")
+        second = self.attempt(ci_job(11, "windows-start / windows-start", "success"), ci_job(12, "gpu-windows / windows", "success"),
+                              ci_job(13, "linux-start", "success"), ci_job(14, "gpu-linux / linux", "failure"))
+        self.assertEqual(self.rerun([first, running, second, second]), [("--job", "1"), ("--job", "13")])
+        self.assertEqual(self.rerun([first], dry_run=True), [])
+
+    def test_other_failures_rerun_the_failed_jobs_only(self):
+        shape = self.attempt(ci_job(1, "macos (osx-arm64)", "failure"), ci_job(2, "windows-start / windows-start", "success"),
+                             ci_job(3, "gpu-windows / windows", "success"))
+        self.assertEqual(self.rerun([shape]), [("--failed",)])
+
+    def test_refuses_a_running_run_or_one_with_nothing_failed(self):
+        for shape, message in ((self.attempt(ci_job(1, "macos", "failure"), status="in_progress"), "in_progress"),
+                               (self.attempt(ci_job(1, "macos", "success")), "no failed"),
+                               (self.attempt(ci_job(2, "gpu-windows / windows", "failure")), "one windows-start")):
+            with self.subTest(message), self.assertRaisesRegex(RequestError, message):
+                self.rerun([shape])
+
+
 if __name__ == "__main__":
     unittest.main()
