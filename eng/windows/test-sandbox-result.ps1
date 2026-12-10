@@ -82,6 +82,20 @@ try {
     $hardwareResult = & $readHardware
     if ($hardwareResult.checkKind -ne 'hardware-fixtures') { throw 'Hardware result was not accepted.' }
     $passed++
+    # The coverage pass's reports, one for each batch: each must instrument the Windows implementation.
+    $coverage = New-Item -ItemType Directory -Force -Path (Join-Path $directory 'hardware-coverage')
+    Assert-Rejected 'hardware coverage with no report' $readHardware
+    $batch = New-Item -ItemType Directory -Force -Path (Join-Path $coverage.FullName 'batch-1')
+    $report = Join-Path $batch.FullName 'coverage.cobertura.xml'
+    '<coverage><packages><package name="Denice.CrossPlatform.Windows"><classes><class filename="a.cs"><lines><line number="1" hits="1" /></lines></class></classes></package></packages></coverage>' | Set-Content $report
+    $null = & $readHardware
+    $passed++
+    '<coverage><packages><package name="Denice.Engine" /></packages></coverage>' | Set-Content $report
+    Assert-Rejected 'hardware coverage without the Windows implementation' $readHardware
+    Remove-Item -LiteralPath $coverage.FullName -Recurse -Force
+    $batches = Get-DeniceCoverageBatches -Path (Join-Path $PSScriptRoot '../gpu-coverage-batches.json')
+    if ($batches.Count -lt 2) { throw 'The coverage pass has no batches.' }
+    $passed++
     if (Test-DeniceEmptyHardwareSelection -OutputDirectory $directory) { throw 'A run with passing fixtures was read as an empty selection.' }
     $passed++
     # VSTest's report when a probe's filter matches no GpuHardware test on this machine (run 48199233412).
