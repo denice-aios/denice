@@ -185,7 +185,7 @@ public sealed class WindowsDesktopWindowTests : IDisposable
 
     private TestLayer Fake() => _gpu.Use(TestLookup.Begin(Unfaked.Production)).Use<IAngle>(_angle).Use<ISkiaGpu>(_skia);
 
-    private void Open() => _window.Open(64, 48, new CallbackFailures(), TimeSpan.FromSeconds(10));
+    private void Open() => _window.Open(64, 48, new CallbackFailures());
 
     private void ImportPage(int picture) =>
         _window.ImportBrowserFrame(BrowserLayer.Page, picture, new BrowserGpuBuffer(BrowserTexture), (int)CefColorType.Bgra8888, 64, 48);

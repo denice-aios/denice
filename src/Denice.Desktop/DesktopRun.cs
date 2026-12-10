@@ -1,6 +1,5 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
-using System.Drawing;
 using Denice.Abstractions.Contracts;
 using Denice.Composition;
 using Denice.CrossPlatform.Failures;
@@ -8,6 +7,7 @@ using Denice.Desktop.Audio;
 using Denice.Desktop.Browser;
 using Denice.Desktop.Frames;
 using Denice.Desktop.Recording;
+using Denice.Desktop.Settings;
 using SkiaSharp;
 
 namespace Denice.Desktop;
@@ -61,12 +61,10 @@ internal sealed class DesktopRun : IPlatformDesktop, IPlatformBrowserFrameSink, 
     public string LastFrameStatistics => _statistics.Describe(LastAudioError);
 
     /// <inheritdoc />
-    public int Run(IApplicationSession application, IStartupTimeline startup, string? recordingPath, double? durationSeconds, IRunControl control, TimeProvider clock, string browserCachePath, int browserDebugPort, TimeSpan browserGpuCopyTimeout, bool webEngineGpuOwnProcess, Size? recordingSize)
+    public int Run(IApplicationSession application, IStartupTimeline startup, string? recordingPath, double? durationSeconds)
     {
         ArgumentNullException.ThrowIfNull(application);
         ArgumentNullException.ThrowIfNull(startup);
-        ArgumentNullException.ThrowIfNull(control);
-        ArgumentNullException.ThrowIfNull(clock);
         if (_windowRetained || _shutdownPending)
         {
             throw new InvalidOperationException("A prior desktop run has not finished shutdown: its browser did not close, or it was not shut down.");
@@ -80,8 +78,8 @@ internal sealed class DesktopRun : IPlatformDesktop, IPlatformBrowserFrameSink, 
         bool completed = false;
         try
         {
-            IDesktopWindow window = OpenWindow(browserGpuCopyTimeout);
-            DesktopFrames frames = DesktopFrames.Create(window, _recording, _statistics, BootShow.Create(), Composition(recordingPath, recordingSize), browserGpuCopyTimeout);
+            IDesktopWindow window = OpenWindow();
+            DesktopFrames frames = DesktopFrames.Create(window, _recording, _statistics, BootShow.Create(), Composition(recordingPath));
             _frames = frames;
             IFrameRunner frameThread = StartFrames(frames, recordingPath);
             ReportFirstFrame(frames, startup);
@@ -89,16 +87,16 @@ internal sealed class DesktopRun : IPlatformDesktop, IPlatformBrowserFrameSink, 
             // The browser's audio output plays before CEF loads, so Chromium's first stream is pulled from its first sample.
             // An output that cannot start ends the run with its error. From the mixer's start its packets, placed where they
             // were produced, define the recording's audio (MixerStarted).
-            ServiceLookup.Get<BrowserMixer>().Start(clock);
+            ServiceLookup.Get<BrowserMixer>().Start(ServiceLookup.Get<TimeProvider>());
             frameThread.Invoke(_recording.MixerStarted);
 
             // Page speech, when the OS serves it, is up before the browser starts.
-            ServiceLookup.Get<IPageSpeech>().Start(application, clock);
+            ServiceLookup.Get<IPageSpeech>().Start(application, ServiceLookup.Get<TimeProvider>());
             browserStartAttempted = true;
             _browserStarted = true;
             _viewport = frames.Scene;
-            ServiceLookup.Get<IPlatformBrowser>().Start(application.StartupPage, _viewport.Width, _viewport.Height, browserCachePath, browserDebugPort, webEngineGpuOwnProcess);
-            RunFrames(window, frames, frameThread, application, startup, durationSeconds, control, clock);
+            ServiceLookup.Get<IPlatformBrowser>().Start(application.StartupPage, _viewport.Width, _viewport.Height);
+            RunFrames(window, frames, frameThread, application, startup, durationSeconds);
             StopFrames(frameThread, application);
             completed = true;
         }
@@ -113,7 +111,7 @@ internal sealed class DesktopRun : IPlatformDesktop, IPlatformBrowserFrameSink, 
             StopRendering();
 
             application.RequestStop();
-            CloseBrowserAndFinishRecording(browserStartAttempted, clock);
+            CloseBrowserAndFinishRecording(browserStartAttempted);
         }
 
         return 0;
@@ -208,9 +206,13 @@ internal sealed class DesktopRun : IPlatformDesktop, IPlatformBrowserFrameSink, 
         return true;
     }
 
-    /// <summary>The fixed composition of a run recorded at a fixed size; any other run follows the window.</summary>
-    private static SKSizeI? Composition(string? recordingPath, Size? recordingSize) =>
-        recordingPath is not null && recordingSize is { } size ? new SKSizeI(size.Width, size.Height) : null;
+    /// <summary>
+    /// The fixed composition of a run recorded at a fixed size (setting recording.size); any other run follows the window.
+    /// </summary>
+    private static SKSizeI? Composition(string? recordingPath) =>
+        recordingPath is not null && ServiceLookup.Get<ISettings>().Read(RecordingSettings.Size) is { } size
+            ? new SKSizeI(size.Width, size.Height)
+            : null;
 
     /// <summary>Stops the frames thread's rendering, when it was opened.</summary>
     private static void StopRendering()
@@ -235,10 +237,10 @@ internal sealed class DesktopRun : IPlatformDesktop, IPlatformBrowserFrameSink, 
     }
 
     /// <summary>Opens the registered window at the scene's size; it stays retained until the browser has closed.</summary>
-    private IDesktopWindow OpenWindow(TimeSpan browserGpuCopyTimeout)
+    private IDesktopWindow OpenWindow()
     {
         IDesktopWindow window = ServiceLookup.Get<IDesktopWindow>();
-        window.Open(OrbScene.Width, OrbScene.Height, _graphics, browserGpuCopyTimeout);
+        window.Open(OrbScene.Width, OrbScene.Height, _graphics);
         _windowRetained = true;
         _statistics.Renderer = window.Renderer;
         return window;
@@ -283,7 +285,7 @@ internal sealed class DesktopRun : IPlatformDesktop, IPlatformBrowserFrameSink, 
         frameThread.Invoke(_recording.StopIntake);
     }
 
-    private void RunFrames(IDesktopWindow window, DesktopFrames frames, IFrameRunner frameThread, IApplicationSession application, IStartupTimeline startup, double? durationSeconds, IRunControl control, TimeProvider clock)
+    private void RunFrames(IDesktopWindow window, DesktopFrames frames, IFrameRunner frameThread, IApplicationSession application, IStartupTimeline startup, double? durationSeconds)
     {
         var follower = new ApplicationPageFollower();
         bool firstFrameReported = ReportFirstFrame(frames, startup);
@@ -317,7 +319,7 @@ internal sealed class DesktopRun : IPlatformDesktop, IPlatformBrowserFrameSink, 
                 }
 
                 // The run's normal break point: the duration has passed, or code asked the run to end.
-                if (control.EndRequested || (follower.FirstApplicationReady is { } ready && durationSeconds.HasValue && clock.GetElapsedTime(ready).TotalSeconds >= durationSeconds.Value))
+                if (ServiceLookup.Get<IRunControl>().EndRequested || (follower.FirstApplicationReady is { } ready && durationSeconds.HasValue && ServiceLookup.Get<TimeProvider>().GetElapsedTime(ready).TotalSeconds >= durationSeconds.Value))
                 {
                     break;
                 }
@@ -331,7 +333,7 @@ internal sealed class DesktopRun : IPlatformDesktop, IPlatformBrowserFrameSink, 
                 }
             }
 
-            Task.Delay(PumpInterval, clock).GetAwaiter().GetResult();
+            Task.Delay(PumpInterval, ServiceLookup.Get<TimeProvider>()).GetAwaiter().GetResult();
         }
     }
 
@@ -362,13 +364,13 @@ internal sealed class DesktopRun : IPlatformDesktop, IPlatformBrowserFrameSink, 
     /// not run between the close and the finish, and the finished recording takes no packet the pump or CEF's shutdown hands
     /// over after it. A browser that did not close cannot deliver one either, and the recording is still finalized.
     /// </summary>
-    private void CloseBrowserAndFinishRecording(bool browserStartAttempted, TimeProvider clock)
+    private void CloseBrowserAndFinishRecording(bool browserStartAttempted)
     {
         try
         {
             if (browserStartAttempted)
             {
-                CloseBrowser(clock);
+                CloseBrowser();
             }
         }
         finally
@@ -379,7 +381,7 @@ internal sealed class DesktopRun : IPlatformDesktop, IPlatformBrowserFrameSink, 
 
     /// <summary>Requests the browser's close and pumps until it closes; fails after ten seconds.</summary>
     /// <exception cref="IOException">Chromium did not close in time.</exception>
-    private void CloseBrowser(TimeProvider clock)
+    private void CloseBrowser()
     {
         if (ServiceLookup.Get<IPlatformBrowser>().IsClosed)
         {
@@ -387,8 +389,8 @@ internal sealed class DesktopRun : IPlatformDesktop, IPlatformBrowserFrameSink, 
         }
 
         ServiceLookup.Get<IPlatformBrowser>().RequestClose();
-        long closing = clock.GetTimestamp();
-        while (!ServiceLookup.Get<IPlatformBrowser>().IsClosed && clock.GetElapsedTime(closing) < BrowserCloseTimeout)
+        long closing = ServiceLookup.Get<TimeProvider>().GetTimestamp();
+        while (!ServiceLookup.Get<IPlatformBrowser>().IsClosed && ServiceLookup.Get<TimeProvider>().GetElapsedTime(closing) < BrowserCloseTimeout)
         {
             if (_windowRetained)
             {
@@ -404,7 +406,7 @@ internal sealed class DesktopRun : IPlatformDesktop, IPlatformBrowserFrameSink, 
                 ServiceLookup.Get<IPlatformBrowser>().Pump();
             }
 
-            Task.Delay(PumpInterval, clock).GetAwaiter().GetResult();
+            Task.Delay(PumpInterval, ServiceLookup.Get<TimeProvider>()).GetAwaiter().GetResult();
         }
 
         if (!ServiceLookup.Get<IPlatformBrowser>().IsClosed)

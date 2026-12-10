@@ -49,14 +49,13 @@ public sealed partial class DesktopGpuTests
     private static void RecordScreen(TestLayer t, string output, string name, double seconds, Func<TimeProvider, Action<string>, Func<IApplicationSession, IStartupTimeline, int>, Func<string>, BootSeen> slice)
     {
         string recording = Path.Combine(output, name + "-windows.mp4");
-        string cache = Path.Combine(output, name + "-cache");
 
         // The fixture child measures real time on the real clock; the browser's audio goes to the fixture's mixer output.
         TimeProvider clock = ServiceLookup.Get<TimeProvider>();
         using var speakers = new FakeMixerOutput();
-        _ = t.Use<IMixerOutput>(speakers);
+        _ = t.Use<IMixerOutput>(speakers).Settings(ScreenSlice.Settings);
         IPlatformDesktop desktop = ServiceLookup.Get<IPlatformDesktop>();
-        BootSeen seen = slice(clock, FixtureChildProcess.Stage, (application, startup) => desktop.RunAndShutDown(run => run.Run(application, startup, recording, seconds, new RunControl(), clock, cache, ScreenSlice.DebugPort, TimeSpan.FromSeconds(10), webEngineGpuOwnProcess: ShippedSettings.WebEngineGpuOwnProcess, ScreenSlice.RecordingSize)), () => desktop.LastFrameStatistics);
+        BootSeen seen = slice(clock, FixtureChildProcess.Stage, (application, startup) => desktop.RunAndShutDown(run => run.Run(application, startup, recording, seconds)), () => desktop.LastFrameStatistics);
         ScreenSlice.AssertRecordedInSync(recording, desktop.LastRecordingError, desktop.LastFrameStatistics, seen, new WindowsRecordingDecoder());
     }
 }

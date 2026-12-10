@@ -8,6 +8,7 @@ using Denice.Desktop.Audio;
 using Denice.Desktop.Browser;
 using Denice.Desktop.Frames;
 using Denice.Desktop.Recording;
+using Denice.Desktop.Settings;
 using Denice.Engine;
 using Denice.TestHelpers;
 using SkiaSharp;
@@ -45,7 +46,10 @@ internal sealed class FakeDesktopHost : IDisposable
         Desktop = desktop;
         FrameSink = (IPlatformBrowserFrameSink)desktop;
         AudioSink = (IPlatformBrowserAudioSink)desktop;
+
+        // An import waits for a free picture at most 5 s (browser.gpuCopyTimeoutSeconds): long, so only a stuck GPU reaches it.
         _layer = TestLookup.Begin(Unfaked.Fail)
+            .Settings(s => s.Override(BrowserSettings.GpuCopyTimeout, TimeSpan.FromSeconds(5)))
             .RecordsCallbackFailures()
             .Use(clock)
             .Use(RecordingStatus.Create(Status))
@@ -67,11 +71,11 @@ internal sealed class FakeDesktopHost : IDisposable
             .Use(AudioSink);
     }
 
-    /// <summary>Gets how long an import waits for a free picture in frames the tests make: long, so only a stuck GPU reaches it.</summary>
-    internal static TimeSpan PictureTimeout { get; } = TimeSpan.FromSeconds(5);
-
     /// <summary>Gets the run output the desktop writes, such as the orb's Degraded lines.</summary>
     internal RecordingConsole Console { get; } = new();
+
+    /// <summary>Gets the host's test layer, for the settings a test gives the run (<see cref="TestLayer.Settings"/>).</summary>
+    internal TestLayer Layer => _layer;
 
     /// <summary>Gets the desktop run under test, fresh for this test.</summary>
     internal IPlatformDesktop Desktop { get; }
@@ -153,7 +157,7 @@ internal sealed class FakeDesktopHost : IDisposable
     /// <returns>The frames.</returns>
     internal DesktopFrames CreateFrames(RecordingPipeline recording, FrameStatistics statistics, BootShow show, SKSizeI? composition = null)
     {
-        DesktopFrames frames = DesktopFrames.Create(Window, recording, statistics, show, composition, PictureTimeout);
+        DesktopFrames frames = DesktopFrames.Create(Window, recording, statistics, show, composition);
         Window.Frames = frames;
         return frames;
     }

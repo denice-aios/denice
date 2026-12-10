@@ -2,6 +2,7 @@
 
 using Denice.Abstractions.Contracts;
 using Denice.Composition;
+using Denice.Desktop.Settings;
 using Xilium.CefGlue;
 
 namespace Denice.Desktop.Browser;
@@ -34,9 +35,11 @@ internal sealed class CefChromiumRuntime : IChromiumRuntime
     public void Load() => ServiceLookup.Get<ICefRuntimeLoader>().Load();
 
     /// <inheritdoc />
-    public void Initialize(string cachePath, int debugPort, string? graphicsAnnounce)
+    public void Initialize(string? graphicsAnnounce)
     {
         _graphics.Announce = graphicsAnnounce;
+        string cachePath = BrowserSettings.CachePath();
+        int debugPort = ServiceLookup.Get<ISettings>().Read(BrowserSettings.DebugPort);
         var settings = new CefSettings
         {
             RootCachePath = cachePath,

@@ -484,7 +484,7 @@ public sealed class WindowsVideoEncoderTests : IDisposable
         var run = new Run(layer, _window, _encoder);
         try
         {
-            _window.Open(64, 48, new CallbackFailures(), TimeSpan.FromSeconds(10));
+            _window.Open(64, 48, new CallbackFailures());
             _window.Gpu.CreatePresentationTarget(64, 48).Dispose();
             return run;
         }

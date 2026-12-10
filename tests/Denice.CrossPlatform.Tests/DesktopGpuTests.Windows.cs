@@ -87,7 +87,7 @@ public sealed partial class DesktopGpuTests
         string path = HardwareArtifact(_output, "hardware.mp4");
         using (IDesktopWindow window = ServiceLookup.Get<IDesktopWindow>())
         {
-            window.Open(256, 256, new CallbackFailures(), TimeSpan.FromSeconds(10));
+            window.Open(256, 256, new CallbackFailures());
             window.BeginDrawing();
             WindowsGpuContext context = ((WindowsDesktopWindow)window).Gpu;
 
@@ -143,7 +143,7 @@ public sealed partial class DesktopGpuTests
         string path = HardwareArtifact(_output, "windows-uneven-frame-times.mp4");
         using (IDesktopWindow window = ServiceLookup.Get<IDesktopWindow>())
         {
-            window.Open(256, 256, new CallbackFailures(), TimeSpan.FromSeconds(10));
+            window.Open(256, 256, new CallbackFailures());
             window.BeginDrawing();
             WindowsGpuContext context = ((WindowsDesktopWindow)window).Gpu;
             IVideoEncoder encoder = ServiceLookup.Get<IVideoEncoder>();

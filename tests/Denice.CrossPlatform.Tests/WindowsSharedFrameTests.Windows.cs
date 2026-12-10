@@ -4,6 +4,7 @@ using Denice.Abstractions.Contracts;
 using Denice.CrossPlatform.Windows.Desktop;
 using Denice.CrossPlatform.Windows.Hardware.Desktop;
 using Denice.Desktop.Browser;
+using Denice.Desktop.Settings;
 using Denice.TestHelpers;
 using FluentAssertions;
 using Microsoft.Extensions.Time.Testing;
@@ -209,19 +210,14 @@ public sealed class WindowsSharedFrameTests
         _draw.IsDisposed.Should().BeFalse();
     }
 
-    [Fact]
-    public void ACopyTimeoutMustBePositive()
-    {
-        using TestLayer t = Fake();
-        Action create = () => new WindowsSharedFrame(_device.State, _draw.State, TimeSpan.Zero).Dispose();
-
-        create.Should().Throw<ArgumentOutOfRangeException>();
-    }
-
     private static void Copy(WindowsSharedFrame frame, int width, int height) => frame.Copy(0, new BrowserGpuBuffer(Handle), width, height);
 
-    /// <summary>Begins the test's layer with this test's GPU and clock, and an environment whose fail-fast throws.</summary>
-    private TestLayer Fake() => _gpu.Use(TestLookup.Begin(Unfaked.Fail)).Use<TimeProvider>(_clock).Use<IEnvironment>(FakeEnvironment.ForHost());
+    /// <summary>
+    /// Begins the test's layer with this test's GPU and clock, an environment whose fail-fast throws, and the browser's GPU
+    /// copy deadline (browser.gpuCopyTimeoutSeconds) at <see cref="Deadline"/>.
+    /// </summary>
+    private TestLayer Fake() => _gpu.Use(TestLookup.Begin(Unfaked.Fail)).Use<TimeProvider>(_clock).Use<IEnvironment>(FakeEnvironment.ForHost())
+        .Settings(s => s.Override(BrowserSettings.GpuCopyTimeout, Deadline));
 
-    private WindowsSharedFrame NewFrame() => new(_device.State, _draw.State, Deadline);
+    private WindowsSharedFrame NewFrame() => new(_device.State, _draw.State);
 }

@@ -86,7 +86,7 @@ public sealed class MotionPreferenceTests : IDisposable
         host.Window.OpenWhen = () => _clock.GetElapsedTime(started) < TimeSpan.FromMilliseconds(100);
         IStartupTimeline startup = new StartupTimeline(_clock.GetTimestamp(), _ => { }, () => { });
 
-        _ = host.Desktop.RunAndShutDown(desktop => desktop.Run(FixedApplicationSession.Create(new Uri("data:text/html,startup")), startup, null, durationSeconds: null, new RunControl(), _clock, "cache", 0, TimeSpan.FromSeconds(10), webEngineGpuOwnProcess: ShippedSettings.WebEngineGpuOwnProcess, null));
+        _ = host.Desktop.RunAndShutDown(desktop => desktop.Run(FixedApplicationSession.Create(new Uri("data:text/html,startup")), startup, null, durationSeconds: null));
 
         changedAt.Should().BePositive("the setting changed while the run was drawing");
         host.Window.Presented.Take(changedAt).Should().OnlyContain(frame => !frame.Faster, "Reduce Motion is on: the base design");

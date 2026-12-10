@@ -35,7 +35,7 @@ internal sealed class FakeChromiumRuntime : IChromiumRuntime
 
     public void Load() => Events.Add("load");
 
-    public void Initialize(string cachePath, int debugPort, string? graphicsAnnounce) => Events.Add($"initialize {cachePath} {debugPort} {graphicsAnnounce ?? "in-process"}");
+    public void Initialize(string? graphicsAnnounce) => Events.Add($"initialize {graphicsAnnounce ?? "in-process"}");
 
     public void CreateBrowser(Uri url, BrowserState state)
     {

@@ -148,7 +148,7 @@ public sealed partial class CefPlatformBrowserTests
     private static Started StartWithProcess41()
     {
         var browser = new CefPlatformBrowser();
-        browser.Start(Page, 10, 10, "/cache", 0, gpuOwnProcess: true);
+        browser.Start(Page, 10, 10);
         return new Started(browser, ServiceLookup.Get<GraphicsProcessReporter>().Announced(41));
     }
 

@@ -20,6 +20,7 @@ using Denice.Desktop.Audio;
 using Denice.Desktop.Browser;
 using Denice.Desktop.Frames;
 using Denice.Desktop.Recording;
+using Denice.Desktop.Settings;
 using Denice.Engine;
 using Denice.TestHelpers;
 using Denice.Updates;
@@ -250,21 +251,21 @@ public sealed partial class DesktopExecutionTests(ITestOutputHelper output)
         }
         else if (string.Equals(scenario, SecondBrowserScenario.Name, StringComparison.Ordinal))
         {
-            BrowserAudioFixture.RunSecondBrowser(layer, directory, FixtureChildProcess.Stage);
+            BrowserAudioFixture.RunSecondBrowser(layer, FixtureChildProcess.Stage);
         }
         else if (string.Equals(scenario, "compositor", StringComparison.Ordinal))
         {
-            AssertCompositor(layer, directory);
+            AssertCompositor(layer);
         }
         else if (string.Equals(scenario, ScreenSlice.Scenario, StringComparison.Ordinal))
         {
             // The screen's first slice, recorded on the Mac GPU (TestArtifacts/desktop-screen/screen-macos-*.mp4).
-            RecordScreen(directory, "screen", ScreenSlice.RunSeconds, ScreenSlice.Run);
+            RecordScreen(layer, directory, "screen", ScreenSlice.RunSeconds, ScreenSlice.Run);
         }
         else if (string.Equals(scenario, DiagnosticsSlice.Scenario, StringComparison.Ordinal))
         {
             // The Diagnostics display driven by the core, recorded on the Mac GPU (TestArtifacts/desktop-diagnostics/diagnostics-macos-*.mp4).
-            RecordScreen(directory, "diagnostics", DiagnosticsSlice.RunSeconds, (clock, stage, run, statistics) => DiagnosticsSlice.Run(clock, NewId(), stage, run, statistics));
+            RecordScreen(layer, directory, "diagnostics", DiagnosticsSlice.RunSeconds, (clock, stage, run, statistics) => DiagnosticsSlice.Run(clock, NewId(), stage, run, statistics));
         }
         else if (scenario is "recovery" or "recovery-audio")
         {
@@ -285,11 +286,10 @@ public sealed partial class DesktopExecutionTests(ITestOutputHelper output)
     {
         TimeProvider clock = ServiceLookup.Get<TimeProvider>();
         string recording = Path.Combine(directory, "desktop-" + NewId() + ".mp4");
-        string cache = Path.Combine(directory, "cache-" + NewId());
         const string html = "<html><body style='margin:0;background:transparent'><button style='background:red;width:150px;height:80px'>Native fixture</button></body></html>";
         IPlatformDesktop desktop = ServiceLookup.Get<IPlatformDesktop>();
         FixtureChildProcess.Stage("desktop run");
-        int exit = desktop.RunAndShutDown(run => run.Run(FixedApplicationSession.Create(new Uri("data:text/html," + Uri.EscapeDataString(html))), QuietStartup.Create(clock), recording, 2, new RunControl(), clock, cache, 0, TimeSpan.FromSeconds(10), webEngineGpuOwnProcess: ShippedSettings.WebEngineGpuOwnProcess, recordingSize: null));
+        int exit = desktop.RunAndShutDown(run => run.Run(FixedApplicationSession.Create(new Uri("data:text/html," + Uri.EscapeDataString(html))), QuietStartup.Create(clock), recording, 2));
         Assert.Equal(0, exit);
         RecordingAssert.NoError(desktop.LastRecordingError);
         Assert.True(ServiceLookup.Get<IFileReader>().ReadAllBytes(recording).Length > 1024, "The finalized recording must contain encoded frame data.");
@@ -301,14 +301,14 @@ public sealed partial class DesktopExecutionTests(ITestOutputHelper output)
     /// Records a screen slice on the Mac GPU (<see cref="ScreenSlice"/> or <see cref="DiagnosticsSlice"/>) to
     /// TestArtifacts/desktop-{name}/{name}-macos-*.mp4.
     /// </summary>
-    private static void RecordScreen(string directory, string name, double seconds, Func<TimeProvider, Action<string>, Func<IApplicationSession, IStartupTimeline, int>, Func<string>, BootSeen> slice)
+    private static void RecordScreen(TestLayer layer, string directory, string name, double seconds, Func<TimeProvider, Action<string>, Func<IApplicationSession, IStartupTimeline, int>, Func<string>, BootSeen> slice)
     {
         TimeProvider clock = ServiceLookup.Get<TimeProvider>();
         string id = NewId();
         string recording = Path.Combine(directory, name + "-macos-" + id + ".mp4");
         IPlatformDesktop desktop = ServiceLookup.Get<IPlatformDesktop>();
-        string cache = Path.Combine(directory, "cache-" + id);
-        BootSeen seen = slice(clock, FixtureChildProcess.Stage, (application, startup) => desktop.RunAndShutDown(run => run.Run(application, startup, recording, seconds, new RunControl(), clock, cache, ScreenSlice.DebugPort, TimeSpan.FromSeconds(10), webEngineGpuOwnProcess: ShippedSettings.WebEngineGpuOwnProcess, ScreenSlice.RecordingSize)), () => desktop.LastFrameStatistics);
+        _ = layer.Settings(ScreenSlice.Settings);
+        BootSeen seen = slice(clock, FixtureChildProcess.Stage, (application, startup) => desktop.RunAndShutDown(run => run.Run(application, startup, recording, seconds)), () => desktop.LastFrameStatistics);
 
         ScreenSlice.AssertRecordedInSync(recording, desktop.LastRecordingError, desktop.LastFrameStatistics, seen, new MacRecordingDecoder());
     }
@@ -322,7 +322,6 @@ public sealed partial class DesktopExecutionTests(ITestOutputHelper output)
         TimeProvider clock = ServiceLookup.Get<TimeProvider>();
         IConsole console = ServiceLookup.Get<IConsole>();
         string recording = Path.Combine(directory, "recovery-" + NewId() + ".mp4");
-        string cache = Path.Combine(directory, "cache-" + NewId());
         string html = tone ? RecoveryTonePage : "<html><body style='margin:0;background:transparent'><button style='background:red;width:150px;height:80px'>Recovery fixture</button></body></html>";
         IApplicationSession session = ScriptedOutageSession.Create(new Uri("data:text/html," + Uri.EscapeDataString(html)), clock, OutageAt, RestartAt);
 
@@ -330,7 +329,7 @@ public sealed partial class DesktopExecutionTests(ITestOutputHelper output)
         using FakeMixerOutput? silent = tone ? MixerHarness.SilentCoreAudioOutput() : null;
         if (silent is not null)
         {
-            _ = layer.Use<IMixerOutput>(silent);
+            _ = layer.Use<IMixerOutput>(silent).Settings(s => s.Override(BrowserSettings.DebugPort, RecoveryAudioDebugPort));
         }
 
         IPlatformDesktop desktop = ServiceLookup.Get<IPlatformDesktop>();
@@ -338,7 +337,7 @@ public sealed partial class DesktopExecutionTests(ITestOutputHelper output)
         Task<int> plays = tone ? Task.Run(() => PlayOnEachLoadAsync(clock, stopPlaying.Token)) : Task.FromResult(0);
         FixtureChildProcess.Stage("recovery run");
         long started = clock.GetTimestamp();
-        int exit = desktop.RunAndShutDown(run => run.Run(session, QuietStartup.Create(clock), recording, 6, new RunControl(), clock, cache, tone ? RecoveryAudioDebugPort : 0, TimeSpan.FromSeconds(10), webEngineGpuOwnProcess: ShippedSettings.WebEngineGpuOwnProcess, recordingSize: null));
+        int exit = desktop.RunAndShutDown(run => run.Run(session, QuietStartup.Create(clock), recording, 6));
         double seconds = clock.GetElapsedTime(started).TotalSeconds;
         stopPlaying.Cancel();
         int played = plays.WaitAsync(TimeSpan.FromSeconds(30), clock).GetAwaiter().GetResult();
@@ -468,13 +467,13 @@ public sealed partial class DesktopExecutionTests(ITestOutputHelper output)
 
     private static bool IsPage(JsonNode target) => string.Equals((string?)target["type"], "page", StringComparison.Ordinal);
 
-    private static void AssertCompositor(TestLayer layer, string directory)
+    private static void AssertCompositor(TestLayer layer)
     {
         // The registered window, which the frames present to.
         using var window = (MacGpuWindow)ServiceLookup.Get<IDesktopWindow>();
-        window.Open(MacGpuWindow.Width, MacGpuWindow.Height, new CallbackFailures(), TimeSpan.FromSeconds(10));
+        window.Open(MacGpuWindow.Width, MacGpuWindow.Height, new CallbackFailures());
         FixtureChildProcess.Stage("application and GPU window created");
-        DesktopFrames frames = DesktopFrames.Create(window, RecordingPipeline.Create(), FrameStatistics.Create(), BootShow.Create(), composition: null, TimeSpan.FromSeconds(10));
+        DesktopFrames frames = DesktopFrames.Create(window, RecordingPipeline.Create(), FrameStatistics.Create(), BootShow.Create(), composition: null);
 
         // This thread is both the main thread, which imports, and the frames thread, which draws.
         frames.BeginDrawing();
@@ -496,7 +495,7 @@ public sealed partial class DesktopExecutionTests(ITestOutputHelper output)
                 first.AsSpan(center, 3).SequenceEqual(first.AsSpan(0, 3)),
                 "The center of the rendered orb must differ from the background.");
             FixtureChildProcess.Stage("native frames rendered");
-            AssertBrowserContent(layer, window, frames, directory);
+            AssertBrowserContent(layer, window, frames);
             ServiceLookup.Get<IConsole>().WriteLine($"Native rendered content: {recorded.Width}x{recorded.Height}.");
         }
         finally
@@ -505,7 +504,7 @@ public sealed partial class DesktopExecutionTests(ITestOutputHelper output)
         }
     }
 
-    private static void AssertBrowserContent(TestLayer layer, MacGpuWindow window, DesktopFrames frames, string directory)
+    private static void AssertBrowserContent(TestLayer layer, MacGpuWindow window, DesktopFrames frames)
     {
         TimeProvider clock = ServiceLookup.Get<TimeProvider>();
         const string html = "<html><body style='margin:0;background:transparent'><button onclick=\"this.style.background='lime'\" style='border:0;background:red;width:150px;height:80px'>Click</button></body></html>";
@@ -529,10 +528,9 @@ public sealed partial class DesktopExecutionTests(ITestOutputHelper output)
         using BrowserMixer mixer = ServiceLookup.Get<BrowserMixer>();
         mixer.Start(clock);
         IPlatformBrowser browser = ServiceLookup.Get<IPlatformBrowser>();
-        string cache = Path.Combine(directory, "browser-" + NewId());
         try
         {
-            browser.Start(new Uri("data:text/html," + Uri.EscapeDataString(html)), MacGpuWindow.Width, MacGpuWindow.Height, cache, 0, gpuOwnProcess: ShippedSettings.WebEngineGpuOwnProcess);
+            browser.Start(new Uri("data:text/html," + Uri.EscapeDataString(html)), MacGpuWindow.Width, MacGpuWindow.Height);
             FixtureChildProcess.Stage("browser started");
             WaitForColor(browser, window, frames, frameStats, red: true);
             FixtureChildProcess.Stage("browser content rendered");

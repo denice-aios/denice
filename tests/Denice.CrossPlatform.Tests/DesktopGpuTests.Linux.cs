@@ -16,6 +16,7 @@ using Denice.Desktop.Audio;
 using Denice.Desktop.Browser;
 using Denice.Desktop.Frames;
 using Denice.Desktop.Recording;
+using Denice.Desktop.Settings;
 using Denice.Engine;
 using Denice.TestHelpers;
 using SkiaSharp;
@@ -165,7 +166,7 @@ public sealed partial class DesktopGpuTests
         TimeProvider clock = ServiceLookup.Get<TimeProvider>();
         string path = HardwareArtifact(_output, "linux-hardware.mp4");
         using var window = (LinuxDesktopWindow)ServiceLookup.Get<IDesktopWindow>();
-        window.Open(256, 256, new CallbackFailures(), TimeSpan.FromSeconds(10));
+        window.Open(256, 256, new CallbackFailures());
         IVideoEncoder encoder = ServiceLookup.Get<IVideoEncoder>();
 
         // The recording runs through the shared pipeline on this test's thread, at 50 frames per second so each frame
@@ -218,7 +219,7 @@ public sealed partial class DesktopGpuTests
         t.Register(PlatformServices.Register);
         string path = HardwareArtifact(_output, "linux-uneven-frame-times.mp4");
         using var window = (LinuxDesktopWindow)ServiceLookup.Get<IDesktopWindow>();
-        window.Open(256, 256, new CallbackFailures(), TimeSpan.FromSeconds(10));
+        window.Open(256, 256, new CallbackFailures());
         window.BeginDrawing();
 
         // The encoder starts first, as the desktop starts it: its start gives the window the recording size, so the frame
@@ -301,7 +302,7 @@ public sealed partial class DesktopGpuTests
         t.Use<IMixerOutput>(refusedOutput);
         IPlatformDesktop refused = ServiceLookup.Get<IPlatformDesktop>();
 
-        Assert.Throws<IOException>(() => refused.RunAndShutDown(run => run.Run(FixedApplicationSession.Create(new Uri("http://127.0.0.1/")), QuietStartup.Create(ServiceLookup.Get<TimeProvider>()), existing, 1, new RunControl(), ServiceLookup.Get<TimeProvider>(), Path.Combine(output, "desktop-recording-refused-cache"), 0, TimeSpan.FromSeconds(10), webEngineGpuOwnProcess: ShippedSettings.WebEngineGpuOwnProcess, recordingSize: null)));
+        Assert.Throws<IOException>(() => refused.RunAndShutDown(run => run.Run(FixedApplicationSession.Create(new Uri("http://127.0.0.1/")), QuietStartup.Create(ServiceLookup.Get<TimeProvider>()), existing, 1)));
 
         Assert.Equal("existing recording", ServiceLookup.Get<IFileReader>().ReadAllText(existing));
         Assert.Equal(0, refusedOutput.Cycles);
@@ -359,7 +360,7 @@ public sealed partial class DesktopGpuTests
         Assert.Equal(0, exitCode);
     }
 
-    private static void AssertSecondBrowser(TestLayer t, string output, bool software)
+    private static void AssertSecondBrowser(TestLayer t, bool software)
     {
         if (software)
         {
@@ -367,7 +368,7 @@ public sealed partial class DesktopGpuTests
         }
 
         using var speakers = new FakeMixerOutput();
-        SecondBrowserScenario.RunOnSilentMixer(t, speakers, browser => browser.PumpAndBeginFrame, ServiceLookup.Get<TimeProvider>(), output, FixtureChildProcess.Stage);
+        SecondBrowserScenario.RunOnSilentMixer(t, speakers, browser => browser.PumpAndBeginFrame, ServiceLookup.Get<TimeProvider>(), FixtureChildProcess.Stage);
     }
 
     /// <summary>Runs only the selected CEF fixture, on the OS main thread.</summary>
@@ -392,8 +393,8 @@ public sealed partial class DesktopGpuTests
             AudioOutputProductionScenario => (layer, output) => RecordAudioWarmup(layer, output, warm: false, productionOutput: true),
             SpeechRecoveryScenario => AssertSpeechRecovery,
             SoftwareBrowserAudioScenario => AssertSoftwareBrowserAudio,
-            SecondBrowserScenario.Name => (layer, output) => AssertSecondBrowser(layer, output, software: false),
-            SoftwareSecondBrowserScenario => (layer, output) => AssertSecondBrowser(layer, output, software: true),
+            SecondBrowserScenario.Name => (layer, _) => AssertSecondBrowser(layer, software: false),
+            SoftwareSecondBrowserScenario => (layer, _) => AssertSecondBrowser(layer, software: true),
             ScreenSlice.Scenario => AssertScreen,
             DiagnosticsSlice.Scenario => AssertDiagnostics,
             _ => null,
@@ -444,7 +445,7 @@ public sealed partial class DesktopGpuTests
         IPlatformBrowser browser = ServiceLookup.Get<IPlatformBrowser>();
         try
         {
-            browser.Start(new Uri("data:text/html," + Uri.EscapeDataString(html)), OrbScene.Width, OrbScene.Height, Path.Combine(output, "cef-import-cache"), 0, gpuOwnProcess: ShippedSettings.WebEngineGpuOwnProcess);
+            browser.Start(new Uri("data:text/html," + Uri.EscapeDataString(html)), OrbScene.Width, OrbScene.Height);
             FixtureChildProcess.Stage("browser started");
             WaitForImportedColor(graphics, browser, stats, red: true, Path.Combine(output, "cef-import-red.png"));
             FixtureChildProcess.Stage("red button imported");
@@ -491,7 +492,7 @@ public sealed partial class DesktopGpuTests
         Action pump = browser.PumpAndBeginFrame;
         try
         {
-            browser.Start(new Uri("data:text/html," + Uri.EscapeDataString(TonePage)), 400, 200, Path.Combine(output, "browser-audio-cache"), 0, gpuOwnProcess: ShippedSettings.WebEngineGpuOwnProcess);
+            browser.Start(new Uri("data:text/html," + Uri.EscapeDataString(TonePage)), 400, 200);
             FixtureChildProcess.Stage("browser started with the audio redirection installed");
             BrowserAudioScenario.ClickUntilTone(browser, pump, clock, () => browser.IsReady, log, stage => FixtureChildProcess.Stage(stage));
         }
@@ -539,7 +540,8 @@ public sealed partial class DesktopGpuTests
             return await StartRampsAsync(ServiceLookup.Get<TimeProvider>()).ConfigureAwait(false);
         });
         FixtureChildProcess.Stage("recording run");
-        int exit = desktop.RunAndShutDown(run => run.Run(FixedApplicationSession.Create(new Uri("data:text/html," + Uri.EscapeDataString(RampPage))), startup, recording, RecordingSeconds, new RunControl(), ServiceLookup.Get<TimeProvider>(), Path.Combine(output, "desktop-recording-cache"), RecordingDebugPort, TimeSpan.FromSeconds(10), webEngineGpuOwnProcess: ShippedSettings.WebEngineGpuOwnProcess, recordingSize: null));
+        _ = t.Settings(s => s.Override(BrowserSettings.DebugPort, RecordingDebugPort));
+        int exit = desktop.RunAndShutDown(run => run.Run(FixedApplicationSession.Create(new Uri("data:text/html," + Uri.EscapeDataString(RampPage))), startup, recording, RecordingSeconds));
         ServiceLookup.Get<IConsole>().WriteLine(desktop.LastFrameStatistics);
         ServiceLookup.Get<IConsole>().WriteLine("Recording artifact: " + recording);
         Assert.Equal(0, exit);
@@ -899,7 +901,7 @@ public sealed partial class DesktopGpuTests
                     _stats.Picture = picture = made;
                 }
 
-                _importer.Copy(in buffer, format, picture, TimeSpan.FromSeconds(10));
+                _importer.Copy(in buffer, format, picture);
                 if (first)
                 {
                     FixtureChildProcess.Stage("first frame imported");

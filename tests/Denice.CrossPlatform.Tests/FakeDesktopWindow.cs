@@ -122,7 +122,7 @@ internal sealed class FakeDesktopWindow : IDesktopWindow
     internal int Closes { get; private set; }
 
     /// <inheritdoc />
-    public void Open(int width, int height, CallbackFailures graphics, TimeSpan browserGpuCopyTimeout)
+    public void Open(int width, int height, CallbackFailures graphics)
     {
         _events.Add($"window open {width}x{height}");
         if (OpenFailure is { } failure)

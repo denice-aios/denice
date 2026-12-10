@@ -35,7 +35,7 @@ internal sealed class ScriptedRecoveryBrowser : IPlatformBrowser
         script.LoadError = null;
     }
 
-    public void Start(Uri url, int width, int height, string cachePath, int debugPort, bool gpuOwnProcess) => throw new NotSupportedException();
+    public void Start(Uri url, int width, int height) => throw new NotSupportedException();
 
     public void Pump()
     {

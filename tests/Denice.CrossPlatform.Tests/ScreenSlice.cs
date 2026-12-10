@@ -9,7 +9,9 @@ using System.Text.Json.Nodes;
 using Denice.Abstractions.Contracts;
 using Denice.Composition;
 using Denice.Desktop.Frames;
+using Denice.Desktop.Settings;
 using Denice.Engine;
+using Denice.TestHelpers;
 using SkiaSharp;
 using Xunit;
 
@@ -69,6 +71,17 @@ internal static class ScreenSlice
 
     private static readonly TimeSpan Step = TimeSpan.FromSeconds(10);
     private static readonly TimeSpan Settle = TimeSpan.FromSeconds(2.5);
+
+    /// <summary>
+    /// Gives a screen fixture's run its settings: the browser's debugging port at <see cref="DebugPort"/>, and the run
+    /// recorded at <see cref="RecordingSize"/>.
+    /// </summary>
+    /// <param name="settings">The fixture layer's test settings (<see cref="TestLayer.Settings"/>).</param>
+    internal static void Settings(TestSettings settings)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+        _ = settings.Override(BrowserSettings.DebugPort, DebugPort).Override(RecordingSettings.Size, RecordingSize);
+    }
 
     /// <summary>
     /// Runs the slice: the real application supervisor serves the screen while the fixture's desktop run records it, and

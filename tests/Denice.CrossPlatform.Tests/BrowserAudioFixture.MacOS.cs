@@ -42,11 +42,10 @@ internal static class BrowserAudioFixture
         MixerCore mixer = ServiceLookup.Get<MixerCore>();
         log.SpeechProgress = () => mixer.SpeechFramesMixed;
         IPlatformBrowser browser = ServiceLookup.Get<IPlatformBrowser>();
-        string cache = Path.Combine(directory, "browser-" + ServiceLookup.Get<IRandomGenerator>().NewGuid().ToString("N"));
         Action pump = Pump(app, browser);
         try
         {
-            browser.Start(new Uri("data:text/html," + Uri.EscapeDataString(BrowserAudioScenario.ToneSpeechTonePage)), 400, 200, cache, 0, gpuOwnProcess: ShippedSettings.WebEngineGpuOwnProcess);
+            browser.Start(new Uri("data:text/html," + Uri.EscapeDataString(BrowserAudioScenario.ToneSpeechTonePage)), 400, 200);
             stage("browser started with the audio redirection installed");
             BrowserAudioScenario.PlayToneSpeechTone(browser, pump, clock, () => browser.IsReady && frames.Frames >= 1, log, mixer, stage);
         }
@@ -65,14 +64,13 @@ internal static class BrowserAudioFixture
 
     /// <summary>Runs the second-instance scenario (<see cref="SecondBrowserScenario"/>) on the AppKit main thread, silently.</summary>
     /// <param name="layer">The fixture child's layer, over production with the browser host the scenario selected.</param>
-    /// <param name="directory">The fixture's working directory.</param>
     /// <param name="stage">Writes a progress marker.</param>
-    internal static void RunSecondBrowser(TestLayer layer, string directory, Action<string> stage)
+    internal static void RunSecondBrowser(TestLayer layer, Action<string> stage)
     {
         IAppKitApplication app = ServiceLookup.Get<IAppKitApplication>();
         app.Start();
         using FakeMixerOutput output = SilentCoreAudioOutput();
-        SecondBrowserScenario.RunOnSilentMixer(layer, output, browser => Pump(app, browser), ServiceLookup.Get<TimeProvider>(), directory, stage);
+        SecondBrowserScenario.RunOnSilentMixer(layer, output, browser => Pump(app, browser), ServiceLookup.Get<TimeProvider>(), stage);
     }
 
     /// <summary>One pump of the browser and of the AppKit main thread.</summary>

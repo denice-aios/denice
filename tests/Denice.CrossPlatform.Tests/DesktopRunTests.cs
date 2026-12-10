@@ -7,6 +7,7 @@ using Denice.Desktop.Audio;
 using Denice.Desktop.Browser;
 using Denice.Desktop.Frames;
 using Denice.Desktop.Recording;
+using Denice.Desktop.Settings;
 using Denice.Engine;
 using Denice.TestHelpers;
 using FluentAssertions;
@@ -75,13 +76,13 @@ public sealed class DesktopRunTests : IDisposable
         using var host = FakeDesktopHost.Begin(_clock);
         CloseWindowAfter(host, TimeSpan.FromMilliseconds(50));
 
-        int exit = host.Desktop.Run(_session, _startup, Recording, durationSeconds: null, new RunControl(), _clock, "cache", 0, TimeSpan.FromSeconds(10), webEngineGpuOwnProcess: ShippedSettings.WebEngineGpuOwnProcess, recordingSize: null);
+        int exit = host.Desktop.Run(_session, _startup, Recording, durationSeconds: null);
 
         exit.Should().Be(0);
         host.Events.Should().ContainInOrder("browser close", "encoder finish");
         host.Events.Should().NotContain(["browser shutdown", "speech stop", "audio release", "end drawing", "window close"], "CEF shuts down, and the desktop is released, only once the run's results are written");
         host.Encoder.Closes.Should().Be(1, "the recording is finished and released before CEF shuts down");
-        Action again = () => host.Desktop.Run(_session, _startup, Recording, durationSeconds: null, new RunControl(), _clock, "cache", 0, TimeSpan.FromSeconds(10), webEngineGpuOwnProcess: ShippedSettings.WebEngineGpuOwnProcess, recordingSize: null);
+        Action again = () => host.Desktop.Run(_session, _startup, Recording, durationSeconds: null);
         again.Should().Throw<InvalidOperationException>().WithMessage("A prior desktop run has not finished shutdown*", "a run that was not shut down keeps its window");
 
         host.Desktop.Shutdown().Should().Be(0);
@@ -96,7 +97,7 @@ public sealed class DesktopRunTests : IDisposable
     {
         using var host = FakeDesktopHost.Begin(_clock);
         CloseWindowAfter(host, TimeSpan.FromMilliseconds(50));
-        int exit = host.Desktop.Run(_session, _startup, Recording, durationSeconds: null, new RunControl(), _clock, "cache", 0, TimeSpan.FromSeconds(10), webEngineGpuOwnProcess: ShippedSettings.WebEngineGpuOwnProcess, recordingSize: null);
+        int exit = host.Desktop.Run(_session, _startup, Recording, durationSeconds: null);
         exit.Should().Be(0);
         int written = host.Encoder.AacInput.Writes.Count;
         host.Encoder.AacInput.Ended.Should().BeTrue("the recording finished once the page had closed");
@@ -411,7 +412,8 @@ public sealed class DesktopRunTests : IDisposable
         };
         CloseWindowAfter(host, TimeSpan.FromMilliseconds(100));
 
-        _ = Run(host, Recording, new Size(1920, 1080));
+        host.Layer.Settings(s => s.Override(RecordingSettings.Size, new Size(1920, 1080)));
+        _ = Run(host, Recording);
 
         host.Script.StartViewport.Should().Be(new SKSizeI(1920, 1080), "the page is laid out at the fixed size on every OS");
         host.Script.Viewports.Should().BeEmpty("the fixed scene never follows the window");
@@ -429,7 +431,8 @@ public sealed class DesktopRunTests : IDisposable
         host.Window.PointSize = new SKSizeI(1280, 800);
         CloseWindowAfter(host, TimeSpan.FromMilliseconds(5));
 
-        _ = Run(host, null, new Size(1920, 1080));
+        host.Layer.Settings(s => s.Override(RecordingSettings.Size, new Size(1920, 1080)));
+        _ = Run(host, null);
 
         host.Script.StartViewport.Should().Be(new SKSizeI(1280, 800), "only a recorded run is drawn at the fixed size");
         host.Window.Fits.Should().OnlyContain(fit => fit == SceneFit.FollowsWindow);
@@ -758,6 +761,6 @@ public sealed class DesktopRunTests : IDisposable
         host.Window.OpenWhen = () => _clock.GetElapsedTime(started) < open;
     }
 
-    private int Run(FakeDesktopHost host, string? recordingPath, Size? recordingSize = null) =>
-        host.Desktop.RunAndShutDown(desktop => desktop.Run(_session, _startup, recordingPath, durationSeconds: null, new RunControl(), _clock, "cache", 0, TimeSpan.FromSeconds(10), webEngineGpuOwnProcess: ShippedSettings.WebEngineGpuOwnProcess, recordingSize));
+    private int Run(FakeDesktopHost host, string? recordingPath) =>
+        host.Desktop.RunAndShutDown(desktop => desktop.Run(_session, _startup, recordingPath, durationSeconds: null));
 }

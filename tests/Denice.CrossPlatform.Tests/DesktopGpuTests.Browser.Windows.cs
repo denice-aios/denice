@@ -70,8 +70,8 @@ public sealed partial class DesktopGpuTests
         Action<TestLayer, string>? scenario = args.Length != 2 ? null : args[0] switch
         {
             SoftwareBrowserScenario => AssertSoftwareBrowser,
-            SecondBrowserScenario.Name => (layer, output) => AssertSecondBrowser(layer, output, software: false),
-            SoftwareSecondBrowserScenario => (layer, output) => AssertSecondBrowser(layer, output, software: true),
+            SecondBrowserScenario.Name => (layer, _) => AssertSecondBrowser(layer, software: false),
+            SoftwareSecondBrowserScenario => (layer, _) => AssertSecondBrowser(layer, software: true),
             ScreenSlice.Scenario => AssertScreen,
             DiagnosticsSlice.Scenario => AssertDiagnostics,
             _ => null,
@@ -110,7 +110,7 @@ public sealed partial class DesktopGpuTests
         Action pump = browser.PumpAndBeginFrame;
         try
         {
-            browser.Start(new Uri("data:text/html," + Uri.EscapeDataString(BrowserAudioScenario.ToneSpeechTonePage)), 400, 200, Path.Combine(output, "browser-audio-cache"), 0, gpuOwnProcess: ShippedSettings.WebEngineGpuOwnProcess);
+            browser.Start(new Uri("data:text/html," + Uri.EscapeDataString(BrowserAudioScenario.ToneSpeechTonePage)), 400, 200);
             stage("browser started with the audio redirection installed");
             BrowserAudioScenario.ClickUntilTone(browser, pump, clock, () => browser.IsReady, log, stage);
         }
@@ -124,7 +124,7 @@ public sealed partial class DesktopGpuTests
         BrowserAudioScenario.AssertEndedCleanly(log, mixer);
     }
 
-    private static void AssertSecondBrowser(TestLayer t, string output, bool software)
+    private static void AssertSecondBrowser(TestLayer t, bool software)
     {
         if (software)
         {
@@ -132,7 +132,7 @@ public sealed partial class DesktopGpuTests
         }
 
         using var speakers = new FakeMixerOutput();
-        SecondBrowserScenario.RunOnSilentMixer(t, speakers, browser => browser.PumpAndBeginFrame, ServiceLookup.Get<TimeProvider>(), output, FixtureChildProcess.Stage);
+        SecondBrowserScenario.RunOnSilentMixer(t, speakers, browser => browser.PumpAndBeginFrame, ServiceLookup.Get<TimeProvider>(), FixtureChildProcess.Stage);
     }
 
     /// <summary>Writes the redirection's trace events to the fixture log.</summary>

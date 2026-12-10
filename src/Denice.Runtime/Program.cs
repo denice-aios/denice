@@ -140,12 +140,12 @@ internal sealed class Program
     /// Runs the desktop on the session, then stops the session on every path and waits up to ten seconds for its
     /// server to be released; a teardown failure or timeout is reported and makes the exit nonzero.
     /// </summary>
-    private static int RunDesktop(IApplicationSession application, IStartupTimeline startup, SettingsFile settings, string? recordingPath, double? seconds)
+    private static int RunDesktop(IApplicationSession application, IStartupTimeline startup, string? recordingPath, double? seconds)
     {
         int result = 1;
         try
         {
-            result = ServiceLookup.Get<IPlatformDesktop>().Run(application, startup, recordingPath, seconds, ServiceLookup.Get<IRunControl>(), ServiceLookup.Get<TimeProvider>(), settings.ReadBrowserCachePath(), settings.ReadBrowserDebugPort(), settings.ReadBrowserGpuCopyTimeout(), settings.ReadWebEngineGpuOwnProcess(), settings.ReadRecordingSize());
+            result = ServiceLookup.Get<IPlatformDesktop>().Run(application, startup, recordingPath, seconds);
         }
         finally
         {
@@ -208,7 +208,6 @@ internal sealed class Program
         IStartupTimeline startup = ServiceLookup.Get<StartupTimelineMaker>()(started, ServiceLookup.Get<IConsole>().WriteLine, () => diagnostics?.Start());
         try
         {
-            var settings = new SettingsFile();
             IApplicationSession application = ServiceLookup.Get<ApplicationSessionMaker>()(
                 address => ServiceLookup.Get<IConsole>().WriteLine($"DENICE interface: {address}"),
                 ServiceLookup.Get<IConsole>().ErrorWriteLine);
@@ -217,7 +216,7 @@ internal sealed class Program
             int result = 1;
             try
             {
-                result = RunDesktop(application, startup, settings, recordingPath, seconds);
+                result = RunDesktop(application, startup, recordingPath, seconds);
                 if (diagnostics is not null)
                 {
                     result = diagnostics.Finish(result);
