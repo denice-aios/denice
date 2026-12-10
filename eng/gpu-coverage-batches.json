@@ -1,0 +1,34 @@
+{
+  "about": "The GPU runs' hardware coverage pass (eng/run-linux-desktop-smoke.sh --hardware-coverage, eng/windows/run-desktop-smoke.ps1 -HardwareCoverage): after the fixtures' timing pass, which runs without coverage, the hardware fixtures run again with coverage in these batches, each its own test run under the same 300 s limit. Every fixture of the class is in exactly one batch; the orb cost measures are left out (they cover Denice.Desktop, which the ordinary runs cover). The slowest fixtures (measured without coverage, run 48604816725) each have a batch of their own.",
+  "class": "Denice.CrossPlatform.Tests.DesktopGpuTests",
+  "win-x64": [
+    ["TheScreenStartsInNoneAndDiagnosticsOpensAndClosesTheEmptyDisplayInGoldenRight"],
+    ["TheCoreOpensDiagnosticsAndShowsTheOsAndCpuCardsWithTheRunner"],
+    [
+      "HardwareWindowSubmitsDistinctGpuFramesAndCloses",
+      "HardwareEncoderDecodesFramesWithCorrectOrientationAndTimes",
+      "HardwareEncoderKeepsUnevenFrameTimes",
+      "ImportedTexturePreservesColorAndOrientation",
+      "ImportDevicePicturesOpenOnTheDrawDeviceAndTheSharedFenceReachesEveryFrame",
+      "SecondBrowserInstanceRunsInItsOwnRequestContext"
+    ]
+  ],
+  "linux-x64": [
+    ["PageSpeechDuringAnUtteranceRecoversThroughTheSupervisorsNewAttemptAndTheFollowersNavigation"],
+    ["TheScreenStartsInNoneAndDiagnosticsOpensAndClosesTheEmptyDisplayInGoldenRight"],
+    ["TheCoreOpensDiagnosticsAndShowsTheOsAndCpuCardsWithTheRunner"],
+    [
+      "ADesktopRecordingThatCannotStart_EndsBeforeTheBrowserStarts_AndKeepsTheExistingFile",
+      "APlatformRegisteredFreshAfterGStreamerStartedInTheProcessCreatesPackagedElements",
+      "ASharedContextOnItsOwnThreadWritesPicturesTheWindowContextReadsAndFencesPassBothWays",
+      "CefDmaBufFramesImportThroughLinuxSharedFrameAndKeepTheirColors",
+      "CudaMapOnAStreamOrdersEachRecordingCopyAfterTheWindowsGlWorkWithoutAGlFinish",
+      "DesktopRecordingCarriesVideoAndBrowserAudioFromTheFirstSample",
+      "HardwareEncoderFinalizesGpuFramesWithOriginalTimestamps",
+      "HardwareEncoderKeepsUnevenFrameTimes",
+      "HardwareWindowRendersDistinctFramebuffersAndPresents",
+      "RecordingDestinationCreatesExclusivelyAndPreservesExistingBytes",
+      "SecondBrowserInstanceRunsInItsOwnRequestContext"
+    ]
+  ]
+}

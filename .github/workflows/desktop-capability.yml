@@ -98,6 +98,8 @@ jobs:
     timeout-minutes: 3
     outputs:
       build_sha: ${{ steps.check.outputs.build_sha }}
+      # The git tree of build_sha: hardware coverage is bound to it (eng/coverage-gate.sh accepts it only for the same tree).
+      build_tree: ${{ steps.check.outputs.build_tree }}
     steps:
       - id: check
         name: Validate configured runners and selected build
@@ -200,6 +202,7 @@ jobs:
               build_sha=$(jq -r .checkout_sha media-source/source.json)
               gh api "repos/$REPOSITORY/git/commits/$build_sha" > checkout-commit.json
               jq -e --arg sha "$build_sha" '.sha == $sha' checkout-commit.json >/dev/null || { echo "The commit API did not return checkout commit $build_sha." >&2; exit 2; }
+              echo "build_tree=$(jq -r .tree.sha checkout-commit.json)" >> "$GITHUB_OUTPUT"
               if [[ "$build_sha" != "$(jq -r .head_sha media-source/source.json)" ]]; then
                 jq -e --arg head "$(jq -r .head_sha media-source/source.json)" --arg base "$(jq -r .base_sha media-source/source.json)" '([.parents[].sha] | index($head) != null and index($base) != null)' checkout-commit.json >/dev/null || { echo "Checkout commit $build_sha does not have the source head and base as parents." >&2; exit 2; }
               fi
@@ -302,7 +305,8 @@ jobs:
     needs: [prepare, windows-fixtures]
     if: always() && needs.prepare.result == 'success' && (needs.windows-fixtures.result == 'success' || needs.windows-fixtures.result == 'skipped' || (inputs.probe && inputs.probe_diagnostics != '')) && (inputs.target == 'hosted-windows' || inputs.target == 'hosted-both' || inputs.target == 'windows-sandbox')
     runs-on: ${{ inputs.target == 'windows-sandbox' && fromJSON('["self-hosted","Windows","X64","denice-sandbox"]') || vars.DENICE_WINDOWS_GPU_RUNNER }}
-    timeout-minutes: ${{ inputs.probe && inputs.probe_timeout || 20 }}
+    # 30: the fixtures' timing pass and each batch of the hardware coverage pass run under their own 300 s limit.
+    timeout-minutes: ${{ inputs.probe && inputs.probe_timeout || 30 }}
     outputs:
       diagnostics_passed: ${{ steps.diagnostics.outcome == 'success' }}
       gpu_passed: ${{ steps.gpucount.outcome == 'success' }}
@@ -452,6 +456,34 @@ jobs:
           # The start's timeline the screen fixture logged (main, first frame, ready), into the summary and the evidence.
           bash eng/startup-times.sh win-x64 evidence/hardware.trx | Tee-Object -FilePath evidence/startup-times-win-x64.txt | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      # The hardware coverage pass (eng/gpu-coverage-batches.json): after the timing pass passed every fixture, the
+      # fixtures again with coverage, in batches that each run under the same 300 s limit. Not in probes or filtered runs.
+      - name: Run the win-x64 hardware fixtures again with coverage, in batches
+        id: coverage
+        if: steps.fixtures.outcome == 'success' && !inputs.probe && inputs.hardware_filter == ''
+        run: ./eng/windows/run-desktop-smoke.ps1 -PayloadDirectory payload -OutputDirectory evidence -HardwareCoverage -TimeoutSeconds 300
+      # win-x64 hardware coverage, bound to the exact source tree, published only after every required fixture passed in
+      # both passes.
+      - name: Bind win-x64 hardware coverage to the exact source tree
+        id: bind
+        if: steps.coverage.outcome == 'success' && needs.prepare.outputs.build_tree != ''
+        shell: bash
+        env:
+          TARGET: win-x64
+          MP4: hardware.mp4
+          TREE: ${{ needs.prepare.outputs.build_tree }}
+          CHECKOUT: ${{ needs.prepare.outputs.build_sha }}
+          BUILD_RUN_ID: ${{ inputs.build_run_id }}
+        run: bash eng/bind-hardware-coverage.sh "$TARGET" "$MP4"
+      - name: Publish tree-bound win-x64 hardware coverage
+        if: steps.bind.outcome == 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: hardware-coverage-win-x64-${{ needs.prepare.outputs.build_tree }}
+          path: hardware-coverage/
+          if-no-files-found: error
+          overwrite: ${{ env.CI_PROBE == 'true' }}
+          retention-days: 30
       # The one diagnostics test step (eng/run-diagnostics.sh): the CI run's win-x64 install layout launched through its
       # real loader, recording, with the script diagnostics/this-build names. It runs with the hardware fixtures, on
       # every build run that has a layout (a dispatched proof run, build run 0, has none).
@@ -605,7 +637,8 @@ jobs:
     needs: [prepare, windows, linux-fixtures]
     if: always() && needs.prepare.result == 'success' && (needs.linux-fixtures.result == 'success' || needs.linux-fixtures.result == 'skipped' || (inputs.probe && inputs.probe_diagnostics != '')) && (inputs.target == 'hosted-linux' || inputs.target == 'hosted-both')
     runs-on: ${{ inputs.probe && vars.DENICE_LINUX_GPU_PROBE_RUNNER || vars.DENICE_LINUX_GPU_RUNNER }}
-    timeout-minutes: ${{ inputs.probe && inputs.probe_timeout || 20 }}
+    # 30: the fixtures' timing pass and each batch of the hardware coverage pass run under their own 300 s limit.
+    timeout-minutes: ${{ inputs.probe && inputs.probe_timeout || 30 }}
     outputs:
       diagnostics_passed: ${{ steps.diagnostics.outcome == 'success' }}
       gpu_passed: ${{ steps.fixtures.outcome == 'success' && steps.fixtures.outputs.selection != 'empty' && (inputs.hardware_filter != '' || steps.renderer.outcome == 'success') }}
@@ -880,6 +913,34 @@ jobs:
         if: inputs.linux_check == 'hardware-fixtures' && inputs.hardware_filter == ''
         run: |
           grep -E 'GL renderer: .*(NVIDIA|Tesla)' evidence/hardware.trx
+      # The hardware coverage pass (eng/gpu-coverage-batches.json): after the timing pass passed every fixture on the NVIDIA
+      # renderer, the fixtures again with coverage, in batches that each run under the same 300 s limit. Not in probes.
+      - name: Run the linux-x64 hardware fixtures again with coverage, in batches
+        id: coverage
+        if: steps.fixtures.outcome == 'success' && !inputs.probe && steps.renderer.outcome == 'success'
+        run: bash eng/run-linux-desktop-smoke.sh payload evidence --hardware-coverage
+      # linux-x64 hardware coverage, bound to the exact source tree, published only after every required fixture passed in
+      # both passes on the NVIDIA renderer.
+      - name: Bind linux-x64 hardware coverage to the exact source tree
+        id: bind
+        if: steps.coverage.outcome == 'success' && needs.prepare.outputs.build_tree != ''
+        shell: bash
+        env:
+          TARGET: linux-x64
+          MP4: linux-hardware.mp4
+          TREE: ${{ needs.prepare.outputs.build_tree }}
+          CHECKOUT: ${{ needs.prepare.outputs.build_sha }}
+          BUILD_RUN_ID: ${{ inputs.build_run_id }}
+        run: bash eng/bind-hardware-coverage.sh "$TARGET" "$MP4"
+      - name: Publish tree-bound linux-x64 hardware coverage
+        if: steps.bind.outcome == 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: hardware-coverage-linux-x64-${{ needs.prepare.outputs.build_tree }}
+          path: hardware-coverage/
+          if-no-files-found: error
+          overwrite: ${{ env.CI_PROBE == 'true' }}
+          retention-days: 30
       # The one diagnostics test step (eng/run-diagnostics.sh): the CI run's linux-x64 install layout (unpacked above)
       # launched through its real loader on the fixtures' Xorg and PulseAudio null sink, recording, with the script
       # diagnostics/this-build names. It does not depend on the hardware fixtures: a probe can ask for it alone.
