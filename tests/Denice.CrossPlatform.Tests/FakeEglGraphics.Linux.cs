@@ -499,13 +499,15 @@ internal sealed class FakeEglGraphics : IEglGraphics
 
     /// <summary>
     /// Begins a test layer on which this fake is the GPU, <see cref="Window"/> the X11 display, and the real X11 startup
-    /// error scope runs over it; anything else the code asks for fails by name, or is production's.
+    /// error scope runs over it; anything else the code asks for fails by name, or is production's. On a layer that fails
+    /// what it does not fake, the per-user data folder is faked too (<see cref="FakeUserDataFolder"/>): a test's settings
+    /// override (<see cref="OpenWindow"/>) reads the settings.yaml provider below it to tell whether the read value changed.
     /// </summary>
     /// <param name="unfaked">What a service the test does not fake is.</param>
     /// <returns>The layer; dispose it when the test ends.</returns>
     internal TestLayer Begin(Unfaked unfaked = Unfaked.Fail)
     {
-        TestLayer t = TestLookup.Begin(unfaked);
+        TestLayer t = unfaked == Unfaked.Fail ? FakeUserDataFolder.Use(TestLookup.Begin(unfaked)) : TestLookup.Begin(unfaked);
         t.Use<IEglGraphics>(this);
         t.Use<IX11Display>(Window);
         t.Shared<IX11StartupErrors>(_ => new X11StartupErrors());

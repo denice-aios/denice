@@ -18,7 +18,9 @@ namespace Denice.CrossPlatform.Tests;
 /// recorder uses (the hardware assembly's sink writer, without a GPU video input), with the shared audio track over the
 /// encoder's audio input, and decoded again. The encoder's audio input needs a started encoder, which needs a GPU, so the
 /// track writes through <see cref="AudioOnlyEncoder"/>: the same PCM conversion (<see cref="Pcm16"/>) and sample writes
-/// (<see cref="WindowsVideoEncoder.WriteAudioSamples"/>) the encoder's input makes, on an audio-only writer.
+/// (<see cref="WindowsVideoEncoder.WriteAudioSamples"/>) the encoder's input makes, on an audio-only writer. Each test runs
+/// on a real layer (<see cref="TestLookup.BeginReal"/>): Media Foundation writes and reads the MP4 at a path on the real
+/// disk, so its folder must be made there, not in the test process's in-memory file system.
 /// </summary>
 public sealed class WindowsRecorderAudioTests
 {
@@ -27,7 +29,7 @@ public sealed class WindowsRecorderAudioTests
     [Fact]
     public void TheAacTrackHoldsSilenceThenTheBrowsersPacketsAtTheirTimes()
     {
-        using TestLayer t = TestLookup.Begin(Unfaked.Production);
+        using TestLayer t = TestLookup.BeginReal();
         string path = NewRecordingPath();
 
         using (MfNative.Session session = MfNative.OpenSession())
@@ -61,7 +63,7 @@ public sealed class WindowsRecorderAudioTests
     [Fact]
     public void AnAacTrackThatCannotBeCreatedFailsTheRecordingStartWithItsName()
     {
-        using TestLayer t = TestLookup.Begin(Unfaked.Production);
+        using TestLayer t = TestLookup.BeginReal();
         string path = NewRecordingPath();
 
         using MfNative.Session session = MfNative.OpenSession();
@@ -86,7 +88,7 @@ public sealed class WindowsRecorderAudioTests
     [Fact]
     public void AudioTheEncoderRejectsIsARecordingException()
     {
-        using TestLayer t = TestLookup.Begin(Unfaked.Production);
+        using TestLayer t = TestLookup.BeginReal();
         string path = NewRecordingPath();
 
         using MfNative.Session session = MfNative.OpenSession();
