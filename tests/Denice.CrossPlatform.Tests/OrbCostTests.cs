@@ -17,14 +17,19 @@ namespace Denice.CrossPlatform.Tests;
 /// The one shared measure of what the orb costs, on the real clock (so it runs with the hardware fixtures): for each part of
 /// the show (the logo stretch, the idle orb, and the idle orb while Degraded), in each Reduce Motion mode, the CPU
 /// milliseconds a frame takes to build (everything worked out and handed to Skia, on a canvas that draws nothing) and to
-/// draw on a CPU raster surface, and the vertices a frame hands to Skia; and the bytes the orb ships. It sets no limit: the
-/// runners measure with coverage on, which slows the code many times over, so the numbers are read, not checked.
+/// draw on a CPU raster surface, and the vertices a frame hands to Skia; and the bytes the orb ships. The numbers are read,
+/// not checked; the one limit, Degraded's cost against idle's, is relative and enforced only without coverage, which slows
+/// the code many times over.
 /// </summary>
 [Trait("Category", "GpuHardware")]
 public sealed class OrbCostTests(ITestOutputHelper output)
 {
     private const int Size = 560;
     private const double Frame = 1.0 / OrbOpening.FramesPerSecond;
+
+    // The Degraded check's timed passes of each part, taken in turn: a runner's other work slows some passes, so each part's
+    // fastest pass is its cost.
+    private const int Passes = 5;
 
     // Each part: when it starts and ends (from the show's start, Ready at its start) and whether a part is Down.
     private static Part[] Parts =>
@@ -60,84 +65,133 @@ public sealed class OrbCostTests(ITestOutputHelper output)
     {
         // Degraded must hold 60 frames a second: its frame is built in no more than a quarter more time than idle's, which a
         // Release build on the Mac takes well inside 16.7 ms (relative, as runners differ); enforced in the pass without coverage.
+        // Idle and Degraded are timed in turn, Passes times each, and each part's fastest pass is compared: a slow spell on
+        // the runner then slows both parts' passes alike instead of one part's only.
         using TestLayer layer = TestLookup.Begin(Unfaked.Production);
-        Measured idle = Measure(Parts[1], reduced: false);
-        Measured degraded = Measure(Parts[2], reduced: false);
-        output.WriteLine($"Idle {idle.Built:0.00} ms a frame built; Degraded {degraded.Built:0.00} ms.");
+        using var idleScene = new Played(Parts[1], reduced: false);
+        using var degradedScene = new Played(Parts[2], reduced: false);
+        Built? idle = null;
+        Built? degraded = null;
+        for (int pass = 0; pass < Passes; pass++)
+        {
+            Built idlePass = idleScene.Build();
+            Built degradedPass = degradedScene.Build();
+            output.WriteLine($"Pass {pass + 1}: idle {idlePass.Milliseconds:0.00} ms a frame built, Degraded {degradedPass.Milliseconds:0.00} ms.");
+            idle = idle is { } fastestIdle && fastestIdle.Milliseconds <= idlePass.Milliseconds ? fastestIdle : idlePass;
+            degraded = degraded is { } fastestDegraded && fastestDegraded.Milliseconds <= degradedPass.Milliseconds ? fastestDegraded : degradedPass;
+        }
+
+        output.WriteLine($"Fastest passes: idle {idle!.Milliseconds:0.00} ms a frame built; Degraded {degraded!.Milliseconds:0.00} ms; limit {idle.Milliseconds * 1.25:0.00} ms.");
         output.WriteLine($"Idle by stage: {idle.Stages}.");
         output.WriteLine($"Degraded by stage: {degraded.Stages}.");
-        CoverageRun.RealTimeLimit(() => degraded.Built.Should().BeLessThan(idle.Built * 1.25, "cutting the lines at the slices costs little"), output.WriteLine, "Degraded's cost");
+        CoverageRun.RealTimeLimit(() => degraded.Milliseconds.Should().BeLessThan(idle.Milliseconds * 1.25, "cutting the lines at the slices costs little"), output.WriteLine, "Degraded's cost");
         degraded.Vertices.Should().BeLessThan(idle.Vertices * 6 / 5, "a jerk leaves out what does not show, as idle does");
     }
 
     private static Measured Measure(Part part, bool reduced)
     {
-        TimeProvider clock = ServiceLookup.Get<TimeProvider>();
-        using OrbScene scene = OrbScene.Create((width, height) => SKSurface.Create(new SKImageInfo(width, height, SKColorType.Bgra8888, SKAlphaType.Premul)), Workers());
-        using var nothing = new SKNoDrawCanvas(Size, Size);
-        using SKSurface raster = SKSurface.Create(new SKImageInfo(Size, Size, SKColorType.Bgra8888, SKAlphaType.Premul));
-        var slot = SKRect.Create(Size, Size);
-        OrbPose[] poses = Poses(part, reduced);
-        var cost = new OrbFrameCost();
-
-        // Once untimed, so the timed frames run the fully compiled code.
-        Play(scene, nothing, slot, poses, part);
-        scene.Cost = cost;
-        long most = 0;
-        long vertices = 0;
-        long start = clock.GetTimestamp();
-        for (int frame = 0; frame < poses.Length; frame++)
-        {
-            scene.Draw(nothing, (part.From + frame) * Frame, slot, poses[frame]);
-            vertices += cost.Vertices;
-            most = Math.Max(most, cost.Vertices);
-        }
-
-        double built = clock.GetElapsedTime(start).TotalMilliseconds / poses.Length;
-        string stages = string.Join(", ", Enum.GetValues<OrbFrameStage>().Select(stage => string.Create(CultureInfo.InvariantCulture, $"{stage} {cost.Milliseconds(stage):0.00}")));
-        scene.Cost = null;
-        start = clock.GetTimestamp();
-        for (int frame = 0; frame < poses.Length; frame++)
-        {
-            raster.Canvas.Clear(OrbScene.Ground);
-            scene.Draw(raster.Canvas, (part.From + frame) * Frame, slot, poses[frame]);
-        }
-
-        double rastered = clock.GetElapsedTime(start).TotalMilliseconds / poses.Length;
-        return new Measured(built, rastered, vertices / poses.Length, most, stages);
+        using var played = new Played(part, reduced);
+        Built built = played.Build();
+        return new Measured(built.Milliseconds, played.Raster(), built.Vertices, built.MostVertices, built.Stages);
     }
 
     // The fog's workers, as the app splits it on this machine: half its logical processors.
     private static int Workers() => OrbWorkers.CountFor(ServiceLookup.Get<IMachineFacts>().Processor.LogicalThreads);
 
-    private static void Play(OrbScene scene, SKCanvas canvas, SKRect slot, OrbPose[] poses, Part part)
-    {
-        for (int frame = 0; frame < poses.Length; frame++)
-        {
-            scene.Draw(canvas, (part.From + frame) * Frame, slot, poses[frame]);
-        }
-    }
+    private sealed record Part(string Name, int From, int To, bool Down);
 
-    // The show's poses over a part, played from its start with Denice ready at once.
-    private static OrbPose[] Poses(Part part, bool reduced)
+    // One timed pass of a part's frames built: the milliseconds a frame, the vertices a frame on average and at most, and the
+    // milliseconds by stage.
+    private sealed record Built(double Milliseconds, long Vertices, long MostVertices, string Stages);
+
+    // A part's frames played in a scene of their own, once untimed when made (so the timed frames run the fully compiled
+    // code), then timed as often as asked.
+    private sealed class Played : IDisposable
     {
-        BootShow show = BootShow.Create();
-        show.FollowMotion(reduced);
-        show.Ready(0);
-        var poses = new List<OrbPose>();
-        for (int frame = 0; frame < part.To; frame++)
+        private readonly TimeProvider _clock = ServiceLookup.Get<TimeProvider>();
+        private readonly OrbScene _scene = OrbScene.Create((width, height) => SKSurface.Create(new SKImageInfo(width, height, SKColorType.Bgra8888, SKAlphaType.Premul)), Workers());
+        private readonly SKNoDrawCanvas _nothing = new(Size, Size);
+        private readonly SKRect _slot = SKRect.Create(Size, Size);
+        private readonly Part _part;
+        private readonly OrbPose[] _poses;
+
+        internal Played(Part part, bool reduced)
         {
-            OrbPose pose = show.Advance(frame * Frame, anyDown: part.Down && frame >= part.From - 60);
-            if (frame >= part.From)
+            _part = part;
+            _poses = Poses(part, reduced);
+            Play(_nothing);
+        }
+
+        public void Dispose()
+        {
+            _nothing.Dispose();
+            _scene.Dispose();
+        }
+
+        // Every frame built on a canvas that draws nothing, timed.
+        internal Built Build()
+        {
+            var cost = new OrbFrameCost();
+            _scene.Cost = cost;
+            long most = 0;
+            long vertices = 0;
+            long start = _clock.GetTimestamp();
+            for (int frame = 0; frame < _poses.Length; frame++)
             {
-                poses.Add(pose);
+                _scene.Draw(_nothing, Seconds(frame), _slot, _poses[frame]);
+                vertices += cost.Vertices;
+                most = Math.Max(most, cost.Vertices);
+            }
+
+            double built = _clock.GetElapsedTime(start).TotalMilliseconds / _poses.Length;
+            _scene.Cost = null;
+            string stages = string.Join(", ", Enum.GetValues<OrbFrameStage>().Select(stage => string.Create(CultureInfo.InvariantCulture, $"{stage} {cost.Milliseconds(stage):0.00}")));
+            return new Built(built, vertices / _poses.Length, most, stages);
+        }
+
+        // Every frame drawn on a CPU raster surface: the milliseconds a frame.
+        internal double Raster()
+        {
+            using SKSurface raster = SKSurface.Create(new SKImageInfo(Size, Size, SKColorType.Bgra8888, SKAlphaType.Premul));
+            long start = _clock.GetTimestamp();
+            for (int frame = 0; frame < _poses.Length; frame++)
+            {
+                raster.Canvas.Clear(OrbScene.Ground);
+                _scene.Draw(raster.Canvas, Seconds(frame), _slot, _poses[frame]);
+            }
+
+            return _clock.GetElapsedTime(start).TotalMilliseconds / _poses.Length;
+        }
+
+        // The show's poses over a part, played from its start with Denice ready at once.
+        private static OrbPose[] Poses(Part part, bool reduced)
+        {
+            BootShow show = BootShow.Create();
+            show.FollowMotion(reduced);
+            show.Ready(0);
+            var poses = new List<OrbPose>();
+            for (int frame = 0; frame < part.To; frame++)
+            {
+                OrbPose pose = show.Advance(frame * Frame, anyDown: part.Down && frame >= part.From - 60);
+                if (frame >= part.From)
+                {
+                    poses.Add(pose);
+                }
+            }
+
+            return [.. poses];
+        }
+
+        private void Play(SKCanvas canvas)
+        {
+            for (int frame = 0; frame < _poses.Length; frame++)
+            {
+                _scene.Draw(canvas, Seconds(frame), _slot, _poses[frame]);
             }
         }
 
-        return [.. poses];
+        private double Seconds(int frame) => (_part.From + frame) * Frame;
     }
-
-    private sealed record Part(string Name, int From, int To, bool Down);
 
     private sealed record Measured(double Built, double Rastered, long Vertices, long MostVertices, string Stages);
 }
