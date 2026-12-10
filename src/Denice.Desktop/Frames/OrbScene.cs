@@ -128,6 +128,7 @@ internal sealed class OrbScene : IDisposable
     private readonly OrbLines _ribbons;
     private readonly OrbMotion _motion;
     private readonly OrbCoin _coin;
+    private readonly OrbCoin.Order _coinOrder;
     private readonly OrbCrustMap _map;
     private readonly OrbLines _shapeLines;
     private readonly ShapePainter _painter;
@@ -172,6 +173,7 @@ internal sealed class OrbScene : IDisposable
         _mark = mark;
         _motion = motion;
         _coin = OrbCoin.Aaie;
+        _coinOrder = _coin.NewOrder();
         _map = OrbCrustMap.Create(Blue);
         _fogField = OrbRigField.Create(motion.Core, OrbParticles.CrustRadius + 2);
         _shellField = OrbRigField.Create(motion.Shell, OrbParticles.CrustRadius + 2);
@@ -932,7 +934,7 @@ internal sealed class OrbScene : IDisposable
         {
             Matrix4x4 placed = coinTurn * Matrix4x4.CreateScale((float)(OrbBody.MarkSize * frame.Scale)) * frame.CoreBreath;
             CoinPlaced = placed;
-            _coin.Draw(canvas, _painter, placed, view, coin * frame.Light, (float)frame.LineWidth, amber);
+            _coin.Draw(canvas, _painter, _coinOrder, placed, view, coin * frame.Light, (float)frame.LineWidth, amber);
         }
 
         // The formed mark is drawn opaque (source-over), as the review draws its strands; on the way it is added light.

@@ -13,7 +13,9 @@ namespace Denice.Desktop.Frames;
 /// shape.  That way it can rotate."), each part's outline a symbol extruded into the coin's face, the icons raised above the
 /// leaves, all standing on the coin's glass body, the enterprise circle. It turns about its upright axis by the boot
 /// show's turns alone (<see cref="BootShow.CoinTurnsAt"/>), never by the core's steady turn or the jitter's tumble; the core's points gather onto its face and turn with it
-/// (<see cref="OrbBody"/>). Its parts are drawn far to near each frame. Its units are the mark's half-width, y up.
+/// (<see cref="OrbBody"/>). Its parts are drawn far to near each frame, sorted in the drawer's own room
+/// (<see cref="Order"/>): the coin is read once and shared, so it holds nothing a frame changes. Its units are the mark's
+/// half-width, y up.
 /// </summary>
 internal sealed class OrbCoin
 {
@@ -22,15 +24,8 @@ internal sealed class OrbCoin
 
     private static readonly Lazy<OrbCoin> Embedded = new(Load);
     private readonly ShapeObject[] _parts;
-    private readonly float[] _depths;
-    private readonly int[] _order;
 
-    private OrbCoin(ShapeObject[] parts)
-    {
-        _parts = parts;
-        _depths = new float[parts.Length];
-        _order = new int[parts.Length];
-    }
+    private OrbCoin(ShapeObject[] parts) => _parts = parts;
 
     /// <summary>Gets the coin embedded in the app.</summary>
     internal static OrbCoin Aaie => Embedded.Value;
@@ -69,25 +64,31 @@ internal sealed class OrbCoin
     /// <returns>The turn.</returns>
     internal static Quaternion Turn(double turns) => Quaternion.CreateFromAxisAngle(Vector3.UnitY, (float)(2 * Math.PI * turns));
 
+    /// <summary>Creates the room one drawer of the coin sorts its parts in (<see cref="Draw"/>), kept from frame to frame.</summary>
+    /// <returns>The room.</returns>
+    internal Order NewOrder() => new(_parts.Length);
+
     /// <summary>Draws the coin's parts far to near.</summary>
     /// <param name="canvas">The canvas, in scene coordinates.</param>
     /// <param name="painter">The painter.</param>
+    /// <param name="order">The drawer's own room its parts are sorted in (<see cref="NewOrder"/>).</param>
     /// <param name="coin">The coin's transform into the orb's units as seen: its size, its turn, the core's turn.</param>
     /// <param name="view">How the frame sees it.</param>
     /// <param name="light">How much of the coin shows, 0 to 1.</param>
     /// <param name="lineWidth">Its lines' half-width, in points.</param>
     /// <param name="amber">How far Degraded has come in.</param>
-    internal void Draw(SKCanvas canvas, ShapePainter painter, Matrix4x4 coin, in ShapeView view, double light, float lineWidth, double amber)
+    internal void Draw(SKCanvas canvas, ShapePainter painter, Order order, Matrix4x4 coin, in ShapeView view, double light, float lineWidth, double amber)
     {
         ArgumentNullException.ThrowIfNull(painter);
+        ArgumentNullException.ThrowIfNull(order);
         for (int part = 0; part < _parts.Length; part++)
         {
-            _depths[part] = Vector3.Transform(_parts[part].Placement.Position, coin).Z;
-            _order[part] = part;
+            order.Depths[part] = Vector3.Transform(_parts[part].Placement.Position, coin).Z;
+            order.Parts[part] = part;
         }
 
-        Array.Sort(_depths, _order);
-        foreach (int part in _order)
+        Array.Sort(order.Depths, order.Parts);
+        foreach (int part in order.Parts)
         {
             Matrix4x4 world = _parts[part].Placement.World(Quaternion.Identity) * coin;
             painter.Draw(canvas, _parts[part], world, view, light, lineWidth, amber, part);
@@ -103,5 +104,19 @@ internal sealed class OrbCoin
         }
 
         return new SKColor(rgb[0].GetByte(), rgb[1].GetByte(), rgb[2].GetByte());
+    }
+
+    /// <summary>
+    /// The room one drawer of the coin sorts its parts in, far to near, kept from frame to frame: each drawer its own, so
+    /// orbs drawn at once never sort in each other's.
+    /// </summary>
+    /// <param name="parts">The coin's parts.</param>
+    internal sealed class Order(int parts)
+    {
+        /// <summary>Gets each part's depth this frame, sorted with <see cref="Parts"/>.</summary>
+        internal float[] Depths { get; } = new float[parts];
+
+        /// <summary>Gets the parts, far to near once sorted.</summary>
+        internal int[] Parts { get; } = new int[parts];
     }
 }

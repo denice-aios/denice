@@ -12,12 +12,16 @@ namespace Denice.Desktop.Frames;
 /// long-lived threads, made once, do the others at the same time; it returns when every part is done. Nothing is
 /// allocated to run work: the work is one delegate made once by its owner, and each part learns only its number. With one
 /// worker no thread is made and the work runs on the calling thread alone. Used by one thread at a time.
+/// Each worker says it is done by releasing one count of a semaphore, which the calling thread takes once for each worker:
+/// a count is taken whole, so a worker's word that it is done can never be taken as part of the next run's (a
+/// <see cref="CountdownEvent"/> sets its event after its count reaches 0, so a late set could end the next run's wait
+/// before its workers had done their parts), and the semaphore's lock is made with it, so waiting allocates nothing.
 /// </summary>
 internal sealed class OrbWorkers : IDisposable
 {
     private readonly Thread[] _threads;
     private readonly SemaphoreSlim[] _go;
-    private readonly CountdownEvent _done = new(0);
+    private readonly SemaphoreSlim _done = new(0);
     private Action<int>? _work;
     private ExceptionDispatchInfo? _failure;
     private volatile bool _stopping;
@@ -104,7 +108,6 @@ internal sealed class OrbWorkers : IDisposable
 
         _work = work;
         _failure = null;
-        _done.Reset(_threads.Length);
         foreach (SemaphoreSlim go in _go)
         {
             _ = go.Release();
@@ -116,7 +119,11 @@ internal sealed class OrbWorkers : IDisposable
         }
         finally
         {
-            _done.Wait();
+            for (int worker = 0; worker < _threads.Length; worker++)
+            {
+                _done.Wait();
+            }
+
             _work = null;
         }
 
@@ -145,7 +152,7 @@ internal sealed class OrbWorkers : IDisposable
             }
             finally
             {
-                _ = _done.Signal();
+                _ = _done.Release();
             }
         }
     }
