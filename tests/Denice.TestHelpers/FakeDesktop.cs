@@ -47,7 +47,7 @@ public sealed class FakeDesktop : IPlatformDesktop
 
     /// <summary>Reports the screen ready on the start's timeline at once, runs <c>during</c>, then returns the selected outcome.</summary>
     /// <inheritdoc />
-    public int Run(IApplicationSession application, IStartupTimeline startup, string? recordingPath, double? durationSeconds)
+    public int Run(IApplicationSession application, IStartupTimeline startup)
     {
         ArgumentNullException.ThrowIfNull(startup);
         startup.Ready();

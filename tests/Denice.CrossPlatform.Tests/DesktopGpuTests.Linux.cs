@@ -302,7 +302,8 @@ public sealed partial class DesktopGpuTests
         t.Use<IMixerOutput>(refusedOutput);
         IPlatformDesktop refused = ServiceLookup.Get<IPlatformDesktop>();
 
-        Assert.Throws<IOException>(() => refused.RunAndShutDown(run => run.Run(FixedApplicationSession.Create(new Uri("http://127.0.0.1/")), QuietStartup.Create(ServiceLookup.Get<TimeProvider>()), existing, 1)));
+        _ = t.Settings(s => s.Run(existing, 1));
+        Assert.Throws<IOException>(() => refused.RunAndShutDown(run => run.Run(FixedApplicationSession.Create(new Uri("http://127.0.0.1/")), QuietStartup.Create(ServiceLookup.Get<TimeProvider>()))));
 
         Assert.Equal("existing recording", ServiceLookup.Get<IFileReader>().ReadAllText(existing));
         Assert.Equal(0, refusedOutput.Cycles);
@@ -540,8 +541,8 @@ public sealed partial class DesktopGpuTests
             return await StartRampsAsync(ServiceLookup.Get<TimeProvider>()).ConfigureAwait(false);
         });
         FixtureChildProcess.Stage("recording run");
-        _ = t.Settings(s => s.Override(BrowserSettings.DebugPort, RecordingDebugPort));
-        int exit = desktop.RunAndShutDown(run => run.Run(FixedApplicationSession.Create(new Uri("data:text/html," + Uri.EscapeDataString(RampPage))), startup, recording, RecordingSeconds));
+        _ = t.Settings(s => s.Override(BrowserSettings.DebugPort, RecordingDebugPort).Run(recording, RecordingSeconds));
+        int exit = desktop.RunAndShutDown(run => run.Run(FixedApplicationSession.Create(new Uri("data:text/html," + Uri.EscapeDataString(RampPage))), startup));
         ServiceLookup.Get<IConsole>().WriteLine(desktop.LastFrameStatistics);
         ServiceLookup.Get<IConsole>().WriteLine("Recording artifact: " + recording);
         Assert.Equal(0, exit);

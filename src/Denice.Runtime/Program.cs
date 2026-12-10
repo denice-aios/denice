@@ -140,12 +140,12 @@ internal sealed class Program
     /// Runs the desktop on the session, then stops the session on every path and waits up to ten seconds for its
     /// server to be released; a teardown failure or timeout is reported and makes the exit nonzero.
     /// </summary>
-    private static int RunDesktop(IApplicationSession application, IStartupTimeline startup, string? recordingPath, double? seconds)
+    private static int RunDesktop(IApplicationSession application, IStartupTimeline startup)
     {
         int result = 1;
         try
         {
-            result = ServiceLookup.Get<IPlatformDesktop>().Run(application, startup, recordingPath, seconds);
+            result = ServiceLookup.Get<IPlatformDesktop>().Run(application, startup);
         }
         finally
         {
@@ -216,7 +216,7 @@ internal sealed class Program
             int result = 1;
             try
             {
-                result = RunDesktop(application, startup, recordingPath, seconds);
+                result = RunDesktop(application, startup);
                 if (diagnostics is not null)
                 {
                     result = diagnostics.Finish(result);

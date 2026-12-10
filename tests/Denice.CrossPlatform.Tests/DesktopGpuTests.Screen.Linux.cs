@@ -54,9 +54,9 @@ public sealed partial class DesktopGpuTests
     {
         string recording = Path.Combine(output, name + "-linux.mp4");
         using var speakers = new FakeMixerOutput();
-        t.Use<IMixerOutput>(speakers).Settings(ScreenSlice.Settings);
+        t.Use<IMixerOutput>(speakers).Settings(ScreenSlice.Settings).Settings(s => s.Run(recording, seconds));
         IPlatformDesktop desktop = ServiceLookup.Get<IPlatformDesktop>();
-        BootSeen seen = slice(ServiceLookup.Get<TimeProvider>(), text => FixtureChildProcess.Stage(text), (application, startup) => desktop.RunAndShutDown(run => run.Run(application, startup, recording, seconds)), () => desktop.LastFrameStatistics);
+        BootSeen seen = slice(ServiceLookup.Get<TimeProvider>(), text => FixtureChildProcess.Stage(text), (application, startup) => desktop.RunAndShutDown(run => run.Run(application, startup)), () => desktop.LastFrameStatistics);
         ScreenSlice.AssertRecordedInSync(recording, desktop.LastRecordingError, desktop.LastFrameStatistics, seen, new LinuxRecordingDecoder(ServiceLookup.Get<IFileReader>(), ServiceLookup.Get<TimeProvider>()));
     }
 }

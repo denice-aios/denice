@@ -61,7 +61,7 @@ internal sealed class DesktopRun : IPlatformDesktop, IPlatformBrowserFrameSink, 
     public string LastFrameStatistics => _statistics.Describe(LastAudioError);
 
     /// <inheritdoc />
-    public int Run(IApplicationSession application, IStartupTimeline startup, string? recordingPath, double? durationSeconds)
+    public int Run(IApplicationSession application, IStartupTimeline startup)
     {
         ArgumentNullException.ThrowIfNull(application);
         ArgumentNullException.ThrowIfNull(startup);
@@ -79,9 +79,9 @@ internal sealed class DesktopRun : IPlatformDesktop, IPlatformBrowserFrameSink, 
         try
         {
             IDesktopWindow window = OpenWindow();
-            DesktopFrames frames = DesktopFrames.Create(window, _recording, _statistics, BootShow.Create(), Composition(recordingPath));
+            DesktopFrames frames = DesktopFrames.Create(window, _recording, _statistics, BootShow.Create(), Composition());
             _frames = frames;
-            IFrameRunner frameThread = StartFrames(frames, recordingPath);
+            IFrameRunner frameThread = StartFrames(frames);
             ReportFirstFrame(frames, startup);
 
             // The browser's audio output plays before CEF loads, so Chromium's first stream is pulled from its first sample.
@@ -96,7 +96,7 @@ internal sealed class DesktopRun : IPlatformDesktop, IPlatformBrowserFrameSink, 
             _browserStarted = true;
             _viewport = frames.Scene;
             ServiceLookup.Get<IPlatformBrowser>().Start(application.StartupPage, _viewport.Width, _viewport.Height);
-            RunFrames(window, frames, frameThread, application, startup, durationSeconds);
+            RunFrames(window, frames, frameThread, application, startup);
             StopFrames(frameThread, application);
             completed = true;
         }
@@ -207,10 +207,11 @@ internal sealed class DesktopRun : IPlatformDesktop, IPlatformBrowserFrameSink, 
     }
 
     /// <summary>
-    /// The fixed composition of a run recorded at a fixed size (setting recording.size); any other run follows the window.
+    /// The fixed composition of a run recorded (setting run.record) at a fixed size (setting recording.size); any other run
+    /// follows the window.
     /// </summary>
-    private static SKSizeI? Composition(string? recordingPath) =>
-        recordingPath is not null && ServiceLookup.Get<ISettings>().Read(RecordingSettings.Size) is { } size
+    private static SKSizeI? Composition() =>
+        ServiceLookup.Get<ISettings>().Read(RunSettings.Record) is not null && ServiceLookup.Get<ISettings>().Read(RecordingSettings.Size) is { } size
             ? new SKSizeI(size.Width, size.Height)
             : null;
 
@@ -253,11 +254,11 @@ internal sealed class DesktopRun : IPlatformDesktop, IPlatformBrowserFrameSink, 
     /// </summary>
     /// <remarks>An encoder that cannot start, its audio track included, ends the run with its error.</remarks>
     /// <returns>The frames thread, rendering.</returns>
-    private IFrameRunner StartFrames(DesktopFrames frames, string? recordingPath)
+    private IFrameRunner StartFrames(DesktopFrames frames)
     {
         IFrameRunner frameThread = ServiceLookup.Get<IFrameRunner>();
         frameThread.Open(frames);
-        if (recordingPath is null)
+        if (ServiceLookup.Get<ISettings>().Read(RunSettings.Record) is not { } recordingPath)
         {
             frameThread.StartFrames(null);
             return frameThread;
@@ -285,7 +286,7 @@ internal sealed class DesktopRun : IPlatformDesktop, IPlatformBrowserFrameSink, 
         frameThread.Invoke(_recording.StopIntake);
     }
 
-    private void RunFrames(IDesktopWindow window, DesktopFrames frames, IFrameRunner frameThread, IApplicationSession application, IStartupTimeline startup, double? durationSeconds)
+    private void RunFrames(IDesktopWindow window, DesktopFrames frames, IFrameRunner frameThread, IApplicationSession application, IStartupTimeline startup)
     {
         var follower = new ApplicationPageFollower();
         bool firstFrameReported = ReportFirstFrame(frames, startup);
@@ -319,7 +320,7 @@ internal sealed class DesktopRun : IPlatformDesktop, IPlatformBrowserFrameSink, 
                 }
 
                 // The run's normal break point: the duration has passed, or code asked the run to end.
-                if (ServiceLookup.Get<IRunControl>().EndRequested || (follower.FirstApplicationReady is { } ready && durationSeconds.HasValue && ServiceLookup.Get<TimeProvider>().GetElapsedTime(ready).TotalSeconds >= durationSeconds.Value))
+                if (ServiceLookup.Get<IRunControl>().EndRequested || (follower.FirstApplicationReady is { } ready && ServiceLookup.Get<ISettings>().Read(RunSettings.Duration) is { } duration && ServiceLookup.Get<TimeProvider>().GetElapsedTime(ready) >= duration))
                 {
                     break;
                 }

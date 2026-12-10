@@ -278,18 +278,19 @@ public sealed partial class DesktopExecutionTests(ITestOutputHelper output)
         }
         else
         {
-            AssertDesktop(directory);
+            AssertDesktop(layer, directory);
         }
     }
 
-    private static void AssertDesktop(string directory)
+    private static void AssertDesktop(TestLayer layer, string directory)
     {
         TimeProvider clock = ServiceLookup.Get<TimeProvider>();
         string recording = Path.Combine(directory, "desktop-" + NewId() + ".mp4");
         const string html = "<html><body style='margin:0;background:transparent'><button style='background:red;width:150px;height:80px'>Native fixture</button></body></html>";
         IPlatformDesktop desktop = ServiceLookup.Get<IPlatformDesktop>();
         FixtureChildProcess.Stage("desktop run");
-        int exit = desktop.RunAndShutDown(run => run.Run(FixedApplicationSession.Create(new Uri("data:text/html," + Uri.EscapeDataString(html))), QuietStartup.Create(clock), recording, 2));
+        _ = layer.Settings(s => s.Run(recording, 2));
+        int exit = desktop.RunAndShutDown(run => run.Run(FixedApplicationSession.Create(new Uri("data:text/html," + Uri.EscapeDataString(html))), QuietStartup.Create(clock)));
         Assert.Equal(0, exit);
         RecordingAssert.NoError(desktop.LastRecordingError);
         Assert.True(ServiceLookup.Get<IFileReader>().ReadAllBytes(recording).Length > 1024, "The finalized recording must contain encoded frame data.");
@@ -307,8 +308,8 @@ public sealed partial class DesktopExecutionTests(ITestOutputHelper output)
         string id = NewId();
         string recording = Path.Combine(directory, name + "-macos-" + id + ".mp4");
         IPlatformDesktop desktop = ServiceLookup.Get<IPlatformDesktop>();
-        _ = layer.Settings(ScreenSlice.Settings);
-        BootSeen seen = slice(clock, FixtureChildProcess.Stage, (application, startup) => desktop.RunAndShutDown(run => run.Run(application, startup, recording, seconds)), () => desktop.LastFrameStatistics);
+        _ = layer.Settings(ScreenSlice.Settings).Settings(s => s.Run(recording, seconds));
+        BootSeen seen = slice(clock, FixtureChildProcess.Stage, (application, startup) => desktop.RunAndShutDown(run => run.Run(application, startup)), () => desktop.LastFrameStatistics);
 
         ScreenSlice.AssertRecordedInSync(recording, desktop.LastRecordingError, desktop.LastFrameStatistics, seen, new MacRecordingDecoder());
     }
@@ -337,7 +338,8 @@ public sealed partial class DesktopExecutionTests(ITestOutputHelper output)
         Task<int> plays = tone ? Task.Run(() => PlayOnEachLoadAsync(clock, stopPlaying.Token)) : Task.FromResult(0);
         FixtureChildProcess.Stage("recovery run");
         long started = clock.GetTimestamp();
-        int exit = desktop.RunAndShutDown(run => run.Run(session, QuietStartup.Create(clock), recording, 6));
+        _ = layer.Settings(s => s.Run(recording, 6));
+        int exit = desktop.RunAndShutDown(run => run.Run(session, QuietStartup.Create(clock)));
         double seconds = clock.GetElapsedTime(started).TotalSeconds;
         stopPlaying.Cancel();
         int played = plays.WaitAsync(TimeSpan.FromSeconds(30), clock).GetAwaiter().GetResult();

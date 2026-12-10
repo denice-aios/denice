@@ -75,14 +75,15 @@ public sealed class DesktopRunTests : IDisposable
     {
         using var host = FakeDesktopHost.Begin(_clock);
         CloseWindowAfter(host, TimeSpan.FromMilliseconds(50));
+        _ = host.Layer.Settings(s => s.Run(Recording));
 
-        int exit = host.Desktop.Run(_session, _startup, Recording, durationSeconds: null);
+        int exit = host.Desktop.Run(_session, _startup);
 
         exit.Should().Be(0);
         host.Events.Should().ContainInOrder("browser close", "encoder finish");
         host.Events.Should().NotContain(["browser shutdown", "speech stop", "audio release", "end drawing", "window close"], "CEF shuts down, and the desktop is released, only once the run's results are written");
         host.Encoder.Closes.Should().Be(1, "the recording is finished and released before CEF shuts down");
-        Action again = () => host.Desktop.Run(_session, _startup, Recording, durationSeconds: null);
+        Action again = () => host.Desktop.Run(_session, _startup);
         again.Should().Throw<InvalidOperationException>().WithMessage("A prior desktop run has not finished shutdown*", "a run that was not shut down keeps its window");
 
         host.Desktop.Shutdown().Should().Be(0);
@@ -97,7 +98,8 @@ public sealed class DesktopRunTests : IDisposable
     {
         using var host = FakeDesktopHost.Begin(_clock);
         CloseWindowAfter(host, TimeSpan.FromMilliseconds(50));
-        int exit = host.Desktop.Run(_session, _startup, Recording, durationSeconds: null);
+        _ = host.Layer.Settings(s => s.Run(Recording));
+        int exit = host.Desktop.Run(_session, _startup);
         exit.Should().Be(0);
         int written = host.Encoder.AacInput.Writes.Count;
         host.Encoder.AacInput.Ended.Should().BeTrue("the recording finished once the page had closed");
@@ -761,6 +763,9 @@ public sealed class DesktopRunTests : IDisposable
         host.Window.OpenWhen = () => _clock.GetElapsedTime(started) < open;
     }
 
-    private int Run(FakeDesktopHost host, string? recordingPath) =>
-        host.Desktop.RunAndShutDown(desktop => desktop.Run(_session, _startup, recordingPath, durationSeconds: null));
+    private int Run(FakeDesktopHost host, string? recordingPath)
+    {
+        _ = host.Layer.Settings(s => s.Run(recordingPath));
+        return host.Desktop.RunAndShutDown(desktop => desktop.Run(_session, _startup));
+    }
 }

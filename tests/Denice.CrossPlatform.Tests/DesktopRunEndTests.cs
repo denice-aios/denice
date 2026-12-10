@@ -71,6 +71,9 @@ public sealed class DesktopRunEndTests : IDisposable
         control.EndRequested.Should().BeTrue();
     }
 
-    private int Run(FakeDesktopHost host, string? recordingPath) =>
-        host.Desktop.RunAndShutDown(desktop => desktop.Run(_session, QuietStartup.Create(_clock), recordingPath, durationSeconds: null));
+    private int Run(FakeDesktopHost host, string? recordingPath)
+    {
+        _ = host.Layer.Settings(s => s.Run(recordingPath));
+        return host.Desktop.RunAndShutDown(desktop => desktop.Run(_session, QuietStartup.Create(_clock)));
+    }
 }
