@@ -488,9 +488,10 @@ class Rerun(unittest.TestCase):
         shape = self.attempt(ci_job(1, "windows-start / windows-start", "success"),
                              ci_job(2, "gpu-windows / windows", "failure"), ci_job(3, "gate", "failure"),
                              ci_job(4, "linux-start", "skipped"), ci_job(5, "gpu-linux", "skipped"))
-        self.assertEqual(self.rerun([shape]), [("--job", "1")])
+        passed = self.attempt(ci_job(11, "gpu-windows / windows", "success"), ci_job(12, "gate", "success"))
+        self.assertEqual(self.rerun([shape, passed]), [("--job", "1")])
         cancelled = self.attempt(ci_job(6, "linux-start", "success"), ci_job(7, "gpu-linux / linux", "cancelled"))
-        self.assertEqual(self.rerun([cancelled]), [("--job", "6")])
+        self.assertEqual(self.rerun([cancelled, passed]), [("--job", "6")])
 
     def test_both_gpu_jobs_rerun_one_attempt_after_the_other(self):
         first = self.attempt(ci_job(1, "windows-start / windows-start", "success"), ci_job(2, "gpu-windows / windows", "failure"),
@@ -498,8 +499,20 @@ class Rerun(unittest.TestCase):
         running = self.attempt(ci_job(11, "windows-start / windows-start", "success"), status="in_progress")
         second = self.attempt(ci_job(11, "windows-start / windows-start", "success"), ci_job(12, "gpu-windows / windows", "success"),
                               ci_job(13, "linux-start", "success"), ci_job(14, "gpu-linux / linux", "failure"))
-        self.assertEqual(self.rerun([first, running, second, second]), [("--job", "1"), ("--job", "13")])
+        passed = self.attempt(ci_job(21, "gpu-windows / windows", "success"), ci_job(22, "gpu-linux / linux", "success"))
+        self.assertEqual(self.rerun([first, running, second, passed]), [("--job", "1"), ("--job", "13")])
         self.assertEqual(self.rerun([first], dry_run=True), [])
+
+    def test_mixed_failures_rerun_the_gpu_start_then_the_jobs_still_failed(self):
+        first = self.attempt(ci_job(1, "windows-start / windows-start", "success"), ci_job(2, "gpu-windows / windows", "failure"),
+                             ci_job(3, "macos (osx-arm64)", "failure"), ci_job(4, "gate", "failure"))
+        running = self.attempt(ci_job(1, "macos (osx-arm64)", "failure"), status="in_progress")
+        after = self.attempt(ci_job(11, "gpu-windows / windows", "success"), ci_job(12, "macos (osx-arm64)", "failure"),
+                             ci_job(13, "gate", "failure"))
+        self.assertEqual(self.rerun([first, running, after]), [("--job", "1"), ("--failed",)])
+        again = self.attempt(ci_job(11, "gpu-windows / windows", "failure"), ci_job(12, "macos (osx-arm64)", "failure"))
+        with self.assertRaisesRegex(RequestError, "gpu-windows failed again"):
+            self.rerun([first, again])
 
     def test_other_failures_rerun_the_failed_jobs_only(self):
         shape = self.attempt(ci_job(1, "macos (osx-arm64)", "failure"), ci_job(2, "windows-start / windows-start", "success"),

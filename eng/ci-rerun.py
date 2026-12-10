@@ -3,7 +3,8 @@
 
 GitHub's "re-run failed jobs" reruns only failed jobs and their dependents. gpu-windows and gpu-linux run on a VM that
 windows-start or linux-start boots, and the stop job deallocates it after, so rerunning only the failed GPU job queues
-forever. Rerunning the start job instead reruns start, test and stop. Any other failure reruns the failed jobs only.
+forever. Rerunning the start job instead reruns start, test and stop; once that attempt finishes, any jobs still
+failed are rerun too. A run without a failed GPU job reruns its failed jobs only.
 """
 import argparse
 import importlib.util
@@ -58,11 +59,21 @@ def plan(status):
     return starts or None
 
 
-def wait_for_completion(repo, run_id):
+def finished_attempt(repo, run_id, next_step):
+    """Waits for the running attempt, then reads it. GitHub refuses a rerun while an attempt is running, and job ids
+    change with every attempt, so each later step reads the latest attempt again."""
+    print(f"Waiting for that attempt to finish before {next_step}", flush=True)
     while True:
         time.sleep(POLL_SECONDS)
-        if read_run(repo, run_id)["status"] == "completed":
-            return
+        status = read_run(repo, run_id)
+        if status["status"] == "completed":
+            return status
+
+
+def rerun_failed(repo, run_id, status, prefix, dry_run):
+    if not dry_run:
+        run("gh", "run", "rerun", str(run_id), "--repo", repo, "--failed")
+    print(f"{prefix} the failed jobs of run {run_id}: {status['url']}")
 
 
 def rerun(repo, run_id, dry_run, attempt=None):
@@ -70,22 +81,31 @@ def rerun(repo, run_id, dry_run, attempt=None):
     starts = plan(status)
     prefix = "Would rerun" if dry_run else "Reran"
     if starts is None:
-        if not dry_run:
-            run("gh", "run", "rerun", str(run_id), "--repo", repo, "--failed")
-        print(f"{prefix} the failed jobs of run {run_id}: {status['url']}")
+        rerun_failed(repo, run_id, status, prefix, dry_run)
         return 0
     for index, start in enumerate(starts):
-        if index:
-            # GitHub refuses a rerun while an attempt is running, so the second start job waits for the first rerun.
-            # Job ids change with every attempt, so the start job is found again in the latest attempt.
-            if not dry_run:
-                print(f"Waiting for that attempt to finish before rerunning {start}", flush=True)
-                wait_for_completion(repo, run_id)
-                status = read_run(repo, run_id)
+        if index and not dry_run:
+            status = finished_attempt(repo, run_id, f"rerunning {start}")
         job_id = start_job_id(status["jobs"], start)
         if not dry_run:
             run("gh", "run", "rerun", str(run_id), "--repo", repo, "--job", str(job_id))
         print(f"{prefix} {start} (job {job_id}) and the jobs after it in run {run_id}: {status['url']}", flush=True)
+    if dry_run:
+        print(f"Then, once that attempt finishes, {prefix.lower()} any jobs still failed in run {run_id}")
+        return 0
+    # Jobs that failed apart from the GPU chain (Tim, 2026-12-09: GPU start jobs first, then the remaining failed
+    # jobs, in one command) are rerun once the GPU attempt is done. A GPU job that failed again is not rerun here:
+    # --failed would rerun it without its VM.
+    status = finished_attempt(repo, run_id, "rerunning the jobs still failed")
+    failed = {job_group(job["name"]) for job in status["jobs"] if job["conclusion"] in FAILED}
+    again = sorted(failed & GPU_START.keys())
+    if again:
+        raise RequestError(f"{', '.join(again)} failed again in {status['url']}; nothing else was rerun. "
+                           "Run this command again to rerun the GPU job with its VM and the other failed jobs.")
+    if failed:
+        rerun_failed(repo, run_id, status, prefix, dry_run)
+    else:
+        print(f"Run {run_id} passed: {status['url']}")
     return 0
 
 
