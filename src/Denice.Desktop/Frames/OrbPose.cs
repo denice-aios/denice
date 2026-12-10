@@ -5,17 +5,25 @@ using System.Runtime.InteropServices;
 namespace Denice.Desktop.Frames;
 
 /// <summary>
-/// What the orb plays in one frame: its look, and where it is in its motion graph (<see cref="OrbGraph"/>), the step (an
-/// edge), each rig's route for it and the time into it. The orb only evaluates what is stored there.
+/// What the orb plays in one frame: its look, and where each of its two layers is in its own motion graph
+/// (<see cref="OrbGraph"/>): the core and fog layer's step (an edge) and route, and the shell layer's own step and route, and
+/// the time into the step, on the keyframes' one grid. The layers walk apart and are put together only here and as the frame
+/// is drawn. The orb only evaluates what is stored there.
 /// </summary>
-/// <param name="Look">How the orb looks.</param>
-/// <param name="Edge">The graph's edge being played, or -1 for the orb at rest.</param>
-/// <param name="CoreRoute">The core rig's route for the edge.</param>
-/// <param name="ShellRoute">The shell rig's route for the edge.</param>
+/// <param name="Look">How the orb looks: the core layer's share of it with the shell layer's.</param>
+/// <param name="Edge">The core layer's edge being played, or -1 for the orb at rest.</param>
+/// <param name="CoreRoute">The core layer's route for its edge.</param>
+/// <param name="ShellRoute">The shell layer's route for its edge.</param>
 /// <param name="Seconds">The time into the step, in seconds.</param>
 [StructLayout(LayoutKind.Auto)]
 internal readonly record struct OrbPose(OrbLook Look, int Edge, int CoreRoute, int ShellRoute, double Seconds)
 {
+    /// <summary>Gets the shell layer's edge being played, in its own motion graph, or -1 at rest.</summary>
+    internal int ShellEdge { get; init; } = -1;
+
+    /// <summary>Gets the coin's turns, in full turns: still, then its one full turn (two flips) in the warm-up, then still.</summary>
+    internal double CoinTurns { get; init; }
+
     /// <summary>Gets the time into the step's clip, from the clip's first step: a boot clip's looks and jitter are stored on it.</summary>
     internal double ClipSeconds { get; init; }
 

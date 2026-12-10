@@ -82,9 +82,9 @@
 # (<deployment>/In/<host>/coverage.cobertura.xml, byte-identical to the <guid>/ report) are skipped, so each run counts
 # once; of several runs of one test project, only the newest (the current run) is merged.
 #
-# Hardware coverage (optional, --hardware): one report from a GPU run for the SAME target and the SAME source tree
-# (binding.json: target, tree_sha == `git rev-parse HEAD^{tree}`) is merged into the per-OS number; anything else is
-# refused. Every report's file paths are resolved against its <source> roots, then normalized to repo-relative before
+# Hardware coverage (optional, --hardware): the reports of a GPU run's coverage pass (one for each batch of fixtures,
+# eng/gpu-coverage-batches.json) for the SAME target and the SAME source tree (one binding.json: target, tree_sha ==
+# `git rev-parse HEAD^{tree}`) are merged into the per-OS number; anything else is refused. Every report's file paths are resolved against its <source> roots, then normalized to repo-relative before
 # merging (checkout roots differ between machines; the source-less hardware payload's root is `/_/src/` and its file
 # names carry no `src/`; generated files live under `obj/<cfg>/<tfm>[/<rid>]/`), so one
 # source line is one coverable line whichever machine measured it. A hardware report whose coverable line set for the
@@ -303,15 +303,15 @@ if [ "${#REPORTS[@]}" -eq 0 ]; then
   exit 1
 fi
 
-# Hardware input: one downloaded, already-validated artifact holding exactly one report and its binding.json, which must
-# name this target and this exact source tree.
-HW_REPORT=""
+# Hardware input: one downloaded, already-validated artifact holding its coverage pass's reports (one for each batch) and
+# one binding.json, which must name this target and this exact source tree.
+HW_REPORTS=()
 USE_HARDWARE=no
 if [ -n "$HARDWARE_DIR" ]; then
   found=()
-  while IFS= read -r f; do [ -n "$f" ] && found+=("$f"); done < <(find "$HARDWARE_DIR" -type f -name coverage.cobertura.xml)
-  if [ "${#found[@]}" -ne 1 ] || [ ! -f "$HARDWARE_DIR/binding.json" ]; then
-    echo "::error::hardware coverage dir '$HARDWARE_DIR' must hold exactly one coverage.cobertura.xml (found ${#found[@]}) and binding.json." >&2
+  while IFS= read -r f; do [ -n "$f" ] && found+=("$f"); done < <(find "$HARDWARE_DIR" -type f -name coverage.cobertura.xml | sort)
+  if [ "${#found[@]}" -eq 0 ] || [ ! -f "$HARDWARE_DIR/binding.json" ]; then
+    echo "::error::hardware coverage dir '$HARDWARE_DIR' must hold at least one coverage.cobertura.xml (found ${#found[@]}) and binding.json." >&2
     exit 1
   fi
   "$PYTHON" - "$HARDWARE_DIR/binding.json" "$TARGET" "$TREE" <<'PY'
@@ -324,13 +324,13 @@ if b.get("tree_sha") != tree:
     sys.exit("::error::hardware coverage refused: binding tree %r is not this source tree %s." % (b.get("tree_sha"), tree))
 sys.stderr.write("coverage-gate: hardware coverage for %s bound to tree %s (GPU run %s).\n" % (target, tree, b.get("gpu_run_id")))
 PY
-  HW_REPORT="${found[0]}"
+  HW_REPORTS=("${found[@]}")
   USE_HARDWARE=yes
 fi
 
 # Normalize every report into $WORK/n (ordinary) and $WORK/h (hardware); ReportGenerator merges only normalized copies.
 HW_ARGS=()
-[ "$USE_HARDWARE" = no ] || HW_ARGS=("$HW_REPORT")
+[ "$USE_HARDWARE" = no ] || HW_ARGS=("${HW_REPORTS[@]}")
 "$PYTHON" - "$WORK" "${#REPORTS[@]}" "${REPORTS[@]}" ${HW_ARGS[@]+"${HW_ARGS[@]}"} <<'PY'
 import os, re, sys, xml.etree.ElementTree as ET
 work, n_ord, paths = sys.argv[1], int(sys.argv[2]), sys.argv[3:]

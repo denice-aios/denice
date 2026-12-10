@@ -305,7 +305,8 @@ jobs:
     needs: [prepare, windows-fixtures]
     if: always() && needs.prepare.result == 'success' && (needs.windows-fixtures.result == 'success' || needs.windows-fixtures.result == 'skipped' || (inputs.probe && inputs.probe_diagnostics != '')) && (inputs.target == 'hosted-windows' || inputs.target == 'hosted-both' || inputs.target == 'windows-sandbox')
     runs-on: ${{ inputs.target == 'windows-sandbox' && fromJSON('["self-hosted","Windows","X64","denice-sandbox"]') || vars.DENICE_WINDOWS_GPU_RUNNER }}
-    timeout-minutes: ${{ inputs.probe && inputs.probe_timeout || 20 }}
+    # 30: the fixtures' timing pass and each batch of the hardware coverage pass run under their own 300 s limit.
+    timeout-minutes: ${{ inputs.probe && inputs.probe_timeout || 30 }}
     outputs:
       diagnostics_passed: ${{ steps.diagnostics.outcome == 'success' }}
       gpu_passed: ${{ steps.gpucount.outcome == 'success' }}
@@ -437,27 +438,35 @@ jobs:
           # A probe's filters can select no GpuHardware test on this machine (run-desktop-smoke.ps1 records it).
           if (Test-Path -LiteralPath evidence/hardware-selection-empty.txt) { 'selection=empty' | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append }
       # The ci.yml gate requires more than 0 wherever its plan holds gpu-windows (as for osx-arm64). The fixtures run only
-      # Category=GpuHardware (run-desktop-smoke.ps1), all in DesktopGpuTests; a result from any other class means the
-      # filter was not applied, and fails here instead of counting as a GPU test.
+      # Category=GpuHardware (run-desktop-smoke.ps1), all in DesktopGpuTests and OrbCostTests (Test-DeniceHardwareFixtureClass);
+      # a result from any other class means the filter was not applied, and fails here instead of counting as a GPU test.
       - name: Count the GpuHardware tests this run executed
         id: gpucount
         if: steps.fixtures.outcome == 'success' && steps.fixtures.outputs.selection != 'empty'
         run: |
           [xml]$trx = Get-Content -Raw -LiteralPath evidence/hardware.trx
           $results = @($trx.TestRun.Results.UnitTestResult)
-          $other = @($results | Where-Object { $_.testName -notlike 'Denice.CrossPlatform.Tests.DesktopGpuTests.*' })
+          . ./eng/windows/read-sandbox-result.ps1
+          $other = @($results | Where-Object { -not (Test-DeniceHardwareFixtureClass -Name $_.testName) })
           if ($results.Count -eq 0) { Write-Output '::error::hardware.trx has no test results'; exit 1 }
-          if ($other.Count -ne 0) { Write-Output "::error::hardware.trx has $($other.Count) results outside DesktopGpuTests: the Category=GpuHardware filter was not applied"; exit 1 }
+          if ($other.Count -ne 0) { Write-Output "::error::hardware.trx has $($other.Count) results outside DesktopGpuTests and OrbCostTests: the Category=GpuHardware filter was not applied"; exit 1 }
           $passed = @($results | Where-Object { $_.outcome -eq 'Passed' }).Count
           "GpuHardware tests executed on win-x64: $passed of $($results.Count)" | Tee-Object -FilePath evidence/gpu-tests-executed-win-x64.txt
           "win_x64=$passed" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
           # The start's timeline the screen fixture logged (main, first frame, ready), into the summary and the evidence.
           bash eng/startup-times.sh win-x64 evidence/hardware.trx | Tee-Object -FilePath evidence/startup-times-win-x64.txt | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      # win-x64 hardware coverage, bound to the exact source tree, published only after every required fixture passed.
+      # The hardware coverage pass (eng/gpu-coverage-batches.json): after the timing pass passed every fixture, the
+      # fixtures again with coverage, in batches that each run under the same 300 s limit. Not in probes or filtered runs.
+      - name: Run the win-x64 hardware fixtures again with coverage, in batches
+        id: coverage
+        if: steps.fixtures.outcome == 'success' && !inputs.probe && inputs.hardware_filter == ''
+        run: ./eng/windows/run-desktop-smoke.ps1 -PayloadDirectory payload -OutputDirectory evidence -HardwareCoverage -TimeoutSeconds 300
+      # win-x64 hardware coverage, bound to the exact source tree, published only after every required fixture passed in
+      # both passes.
       - name: Bind win-x64 hardware coverage to the exact source tree
         id: bind
-        if: steps.fixtures.outcome == 'success' && !inputs.probe && needs.prepare.outputs.build_tree != ''
+        if: steps.coverage.outcome == 'success' && needs.prepare.outputs.build_tree != ''
         shell: bash
         env:
           TARGET: win-x64
@@ -628,7 +637,8 @@ jobs:
     needs: [prepare, windows, linux-fixtures]
     if: always() && needs.prepare.result == 'success' && (needs.linux-fixtures.result == 'success' || needs.linux-fixtures.result == 'skipped' || (inputs.probe && inputs.probe_diagnostics != '')) && (inputs.target == 'hosted-linux' || inputs.target == 'hosted-both')
     runs-on: ${{ inputs.probe && vars.DENICE_LINUX_GPU_PROBE_RUNNER || vars.DENICE_LINUX_GPU_RUNNER }}
-    timeout-minutes: ${{ inputs.probe && inputs.probe_timeout || 20 }}
+    # 30: the fixtures' timing pass and each batch of the hardware coverage pass run under their own 300 s limit.
+    timeout-minutes: ${{ inputs.probe && inputs.probe_timeout || 30 }}
     outputs:
       diagnostics_passed: ${{ steps.diagnostics.outcome == 'success' }}
       gpu_passed: ${{ steps.fixtures.outcome == 'success' && steps.fixtures.outputs.selection != 'empty' && (inputs.hardware_filter != '' || steps.renderer.outcome == 'success') }}
@@ -903,11 +913,17 @@ jobs:
         if: inputs.linux_check == 'hardware-fixtures' && inputs.hardware_filter == ''
         run: |
           grep -E 'GL renderer: .*(NVIDIA|Tesla)' evidence/hardware.trx
-      # linux-x64 hardware coverage, bound to the exact source tree, published only after every required fixture passed on
-      # the NVIDIA renderer.
+      # The hardware coverage pass (eng/gpu-coverage-batches.json): after the timing pass passed every fixture on the NVIDIA
+      # renderer, the fixtures again with coverage, in batches that each run under the same 300 s limit. Not in probes.
+      - name: Run the linux-x64 hardware fixtures again with coverage, in batches
+        id: coverage
+        if: steps.fixtures.outcome == 'success' && !inputs.probe && steps.renderer.outcome == 'success'
+        run: bash eng/run-linux-desktop-smoke.sh payload evidence --hardware-coverage
+      # linux-x64 hardware coverage, bound to the exact source tree, published only after every required fixture passed in
+      # both passes on the NVIDIA renderer.
       - name: Bind linux-x64 hardware coverage to the exact source tree
         id: bind
-        if: steps.fixtures.outcome == 'success' && !inputs.probe && steps.renderer.outcome == 'success' && needs.prepare.outputs.build_tree != ''
+        if: steps.coverage.outcome == 'success' && needs.prepare.outputs.build_tree != ''
         shell: bash
         env:
           TARGET: linux-x64

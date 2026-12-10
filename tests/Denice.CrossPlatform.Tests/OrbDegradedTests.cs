@@ -13,11 +13,12 @@ using Xunit;
 namespace Denice.CrossPlatform.Tests;
 
 /// <summary>
-/// The Degraded orb (ring.html; decided 2026-12-06 and 2026-12-07): the keyframes are 10 frames apart and Degraded goes in
-/// and out only at every other one, 20 frames (1/3 s) apart, in the boot show as in idle; going in and coming out are each
-/// one jerk path with the amber easing over it, every path jerks while Degraded, each path at a new angle, the shove is zero
-/// at the shared keyframes, and the base design shoves 3 times a second; 72 of each 100 points and lines turn amber, 25%
-/// brighter, the mark's too; the frames read the status door each frame. Fakes only: a walk of the stored idle ring, a
+/// The Degraded orb (ring.html; decided 2026-12-06 and 2026-12-07; Tim: "Start right away... let's see if that does it"):
+/// Degraded goes in on the frame a part goes Down and comes out on the frame none is, with no keyframe wait and no least
+/// hold; the amber eases in and out over one step (20 frames, 1/3 s), its first frame the one it changes on; the orb is
+/// torn from going in until it has come all the way out, by shoves twice a second with Reduce Motion on and four times in
+/// the faster mode, each holding its whole slot, counted from the moment it went in; 72 of each 100 points and lines turn
+/// amber, 25% brighter, the mark's too; the frames read the status door each frame. Fakes only: the Degraded play, a
 /// raster surface, the fake desktop host.
 /// </summary>
 public sealed class OrbDegradedTests
@@ -28,50 +29,41 @@ public sealed class OrbDegradedTests
     [Fact]
     public void WithNothingDown_TheOrbStaysNormal()
     {
-        var walk = IdleWalk.Over(OrbMotion.Stored.Graph);
-
-        for (int frame = 0; frame < 200; frame++)
-        {
-            walk.Next(frame, anyDown: false).Should().Be(OrbDegradedLook.Normal);
-        }
+        Walk(frames: 200, down: _ => false).Should().AllSatisfy(look => look.Should().Be(OrbDegradedLook.Normal));
     }
 
     [Fact]
-    public void ADown_GoesInAtTheNextSharedKeyframe_HoldsWhileDown_AndComesOutAtASharedKeyframe()
+    public void ADown_GoesInOnItsOwnFrame_FullAmberByAThirdOfASecond_HeldWhileDown_AndComesOutOnTheFrameNoneIs()
     {
-        var walk = IdleWalk.Over(OrbMotion.Stored.Graph);
-        var looks = new OrbDegradedLook[140];
+        // Down from frame 25, between keyframes; Up again from frame 70.
+        OrbDegradedLook[] looks = Walk(frames: 140, down: frame => frame is >= 25 and < 70);
+        const int full = 25 + OrbDegraded.EaseFrames - 1;
+        const int whole = 70 + OrbDegraded.EaseFrames - 1;
 
-        // Down from frame 25, between shared keyframes; Up again from frame 70.
-        for (int frame = 0; frame < looks.Length; frame++)
-        {
-            looks[frame] = walk.Next(frame, anyDown: frame is >= 25 and < 70);
-        }
-
-        looks[..40].Should().AllSatisfy(look => look.Should().Be(OrbDegradedLook.Normal), "Degraded waits for the shared keyframe at 40");
-        looks[40].Amber.Should().Be(0, "going in starts from the normal colour");
-        looks[40].Jerking.Should().BeTrue("going in is a jerk path");
-        looks[50].Amber.Should().BeApproximately(0.5, 1e-9, "the colour eases over the 20-frame path");
-        looks[59].Amber.Should().BeInRange(0.9, 1);
-        looks[60..80].Should().AllSatisfy(look => (look.Amber, look.Jerking).Should().Be((1.0, true)), "every path jerks while Degraded");
-        looks[80].Amber.Should().Be(1, "coming out starts at the shared keyframe after Up");
-        looks[80].Jerking.Should().BeTrue("coming out is a jerk path");
-        looks[90].Amber.Should().BeApproximately(0.5, 1e-9);
-        looks[100..].Should().AllSatisfy(look => look.Should().Be(OrbDegradedLook.Normal));
-        new[] { looks[40].Path, looks[60].Path, looks[80].Path }.Should().OnlyHaveUniqueItems("each path is a new burst");
+        looks[..25].Should().AllSatisfy(look => look.Should().Be(OrbDegradedLook.Normal), "nothing was Down yet");
+        looks[25].Jerking.Should().BeTrue("Degraded goes in on the frame the part goes Down");
+        looks[25].Amber.Should().BePositive("the amber starts rising on that very frame");
+        looks[25..full].Select(look => look.Amber).Should().BeInAscendingOrder().And.OnlyHaveUniqueItems("it eases in, rising each frame");
+        ((full - 25) / (double)OrbOpening.FramesPerSecond).Should().BeLessThanOrEqualTo(OrbDegraded.EaseSeconds);
+        looks[full..70].Should().AllSatisfy(look => (look.Amber, look.Jerking).Should().Be((1.0, true)), "full amber by a third of a second, held while Down");
+        looks[70].Amber.Should().BeLessThan(1, "coming out starts on the frame nothing is Down");
+        looks[70..whole].Select(look => look.Amber).Should().BeInDescendingOrder().And.OnlyHaveUniqueItems("it eases out, falling each frame");
+        looks[70..whole].Should().AllSatisfy(look => look.Jerking.Should().BeTrue("torn until it has come all the way out"));
+        looks[whole..].Should().AllSatisfy(look => look.Should().Be(OrbDegradedLook.Normal), "out a third of a second after the Up");
+        looks[25..whole].Select(look => look.Episode).Distinct().Should().ContainSingle("one time in");
     }
 
     [Fact]
-    public void ADownAtAnInBetweenKeyframe_WaitsForTheSharedOne()
+    public void ADownWhileComingOut_TurnsBackFromWhereTheAmberStood_AsTheSameTimeIn()
     {
-        var walk = IdleWalk.Over(OrbMotion.Stored.Graph);
+        OrbDegradedLook[] looks = Walk(frames: 120, down: frame => frame is < 40 or >= 48);
 
-        for (int frame = 0; frame < 40; frame++)
-        {
-            walk.Next(frame, anyDown: frame >= 30).Should().Be(OrbDegradedLook.Normal, "frame 30 is an in-between keyframe");
-        }
-
-        walk.Next(40, anyDown: true).Jerking.Should().BeTrue();
+        looks[47].Amber.Should().BeInRange(0.01, 0.99, "partly out");
+        looks[48].Amber.Should().BeGreaterThan(looks[47].Amber, "it turns back on the frame the part goes Down again, with no jump");
+        (looks[48].Amber - looks[47].Amber).Should().BeLessThan(0.2);
+        looks[48].Episode.Should().Be(looks[47].Episode, "it never came out, so the shoves keep counting");
+        looks[48].Seconds.Should().BeApproximately(48 * Frame, 1e-9);
+        looks[^1].Amber.Should().Be(1);
     }
 
     [Fact]
@@ -85,36 +77,52 @@ public sealed class OrbDegradedTests
         }
 
         pose.Look.Morph.Should().Be(1, "the mark is showing");
-        pose.Degraded.Jerking.Should().BeTrue("Degraded went in at the shared keyframe at frame 80, while the mark showed");
+        pose.Degraded.Jerking.Should().BeTrue("Degraded went in at frame 70, while the mark showed");
         int marked = AmberPixels(pose.Degraded, pose.Look);
         marked.Should().BeGreaterThan(AmberPixels(OrbDegradedLook.Normal, pose.Look), "the mark's points turn amber with the shell's");
     }
 
-    [Fact]
-    public void TheBaseDesign_ShovesThreeTimesASecond_AndTheFasterModeAtItsPace()
+    [Theory]
+    [InlineData(1, 2, 0)]
+    [InlineData(2, 4, 0)]
+    [InlineData(1, 2, 7)]
+    [InlineData(2, 4, 13)]
+    public void ShovesTwiceASecondWithReduceMotionOnAndFourTimesInTheFasterMode_EachLastingItsWholeSlot_BackToBack_FromGoingIn(double pace, int perSecond, int downAt)
     {
-        var look = new OrbDegradedLook(1, 3, 0.5);
+        // Tim: "there can be 4 shoves a second (2 in reduced) but they must last .25 seconds or .5 seconds respectrively."
+        const int seconds = 4;
+        int upAt = downAt + (OrbOpening.FramesPerSecond * seconds);
+        OrbJerk?[] jerks = [.. Walk(upAt + OrbOpening.FramesPerSecond, frame => frame >= downAt && frame < upAt).Select(look => OrbJerk.Of(look, pace))];
+        int degraded = Array.FindLastIndex(jerks, jerk => jerk is not null) + 1;
+        int slot = OrbOpening.FramesPerSecond / perSecond;
 
-        (OrbJerk.Of(look, 1)!.Value.Shoves / OrbDegraded.PathSeconds).Should().BeLessThanOrEqualTo(3 + 1e-9, "Tim: \"WE LIMITED all motion to 3 per seciond BY DESIGN\"");
-        OrbJerk.Of(look, 2)!.Value.Shoves.Should().Be(2);
+        jerks.Take(downAt).Should().NotContain(jerk => jerk != null, "whole before the part goes Down");
+        jerks[downAt..degraded].Should().AllSatisfy(jerk => jerk.Should().NotBeNull("from going in to coming out the orb is always torn"));
+        jerks[degraded..].Should().AllSatisfy(jerk => jerk.Should().BeNull("whole again once it has come out"));
+        degraded.Should().Be(upAt + OrbDegraded.EaseFrames - 1, "it comes out over one step from the Up, with no keyframe wait");
+        for (int frame = downAt; frame < degraded; frame++)
+        {
+            jerks[frame]!.Value.Slot.Should().Be((frame - downAt) / slot, $"frame {frame}: each shove holds its whole {slot}-frame slot from going in, and the next replaces it at once");
+        }
+
+        for (int second = 0; second < seconds; second++)
+        {
+            Enumerable.Range(downAt + (second * OrbOpening.FramesPerSecond), OrbOpening.FramesPerSecond).Select(frame => jerks[frame]!.Value.Slot).Distinct().Should().HaveCount(perSecond, $"{perSecond} shoves in second {second}");
+        }
+
+        double[] sizes = [.. jerks[downAt..degraded].Select(jerk => Size(jerk!.Value))];
+        sizes.Should().AllSatisfy(size => size.Should().BePositive().And.BeLessThanOrEqualTo((0.35 * 3) + 1e-6, "the approved Light (0.35)"));
     }
 
     [Fact]
-    public void AJerkPath_ShovesSlicesAtItsOwnAngle_AndIsStillAtBothSharedKeyframes()
+    public void AJerkPath_ShovesSlicesAtItsOwnAngle()
     {
-        OrbJerk start = OrbJerk.Of(new OrbDegradedLook(1, 3, 0), 1)!.Value;
-        OrbJerk end = OrbJerk.Of(new OrbDegradedLook(1, 3, 1), 1)!.Value;
-        OrbJerk middle = OrbJerk.Of(new OrbDegradedLook(1, 3, 0.05), 1)!.Value;
-        OrbJerk other = OrbJerk.Of(new OrbDegradedLook(1, 4, 0.05), 1)!.Value;
-        SKPoint[] points = [.. Enumerable.Range(0, 400).Select(at => new SKPoint(((at % 20) * 3) - 30, ((at / 20) * 3) - 30))];
-
-        points.Select(point => start.Shove(point.X, point.Y)).Should().AllSatisfy(shove => shove.Should().Be(SKPoint.Empty));
-        points.Select(point => end.Shove(point.X, point.Y).Length).Should().AllSatisfy(length => length.Should().BeLessThan(1e-6f));
-        SKPoint[] shoved = [.. points.Select(point => middle.Shove(point.X, point.Y)).Where(shove => shove != SKPoint.Empty)];
+        OrbJerk middle = OrbJerk.Of(new OrbDegradedLook(1, 3, 0.2), 1)!.Value;
+        OrbJerk other = OrbJerk.Of(new OrbDegradedLook(1, 4, 0.2), 1)!.Value;
+        SKPoint[] shoved = [.. Grid().Select(point => middle.Shove(point.X, point.Y)).Where(shove => shove != SKPoint.Empty)];
         shoved.Should().NotBeEmpty("some slices are shoved");
-        shoved.Length.Should().BeLessThan(points.Length, "not every slice is shoved");
-        shoved.Max(shove => shove.Length).Should().BeLessThanOrEqualTo(0.35f * 3, "Light (0.35)");
-        SKPoint[] otherShoved = [.. points.Select(point => other.Shove(point.X, point.Y)).Where(shove => shove != SKPoint.Empty)];
+        shoved.Length.Should().BeLessThan(Grid().Length, "not every slice is shoved");
+        SKPoint[] otherShoved = [.. Grid().Select(point => other.Shove(point.X, point.Y)).Where(shove => shove != SKPoint.Empty)];
         Angle(otherShoved[0]).Should().NotBeApproximately(Angle(shoved[0]), 1e-3, "each burst has a new angle");
         OrbJerk.Of(OrbDegradedLook.Normal, 1).Should().BeNull("normal never jerks");
     }
@@ -166,6 +174,37 @@ public sealed class OrbDegradedTests
     }
 
     [Fact]
+    public void TheOrbKeepsItsSpot_FromAPartGoingDownUntilItIsNormalAgain_ThoughThePageReportsPassingSlotsAsItLaysOutAgain()
+    {
+        // The take's recording: after the graphics restart the reloading page reported the orb's slot in the middle of a page
+        // with no panel yet, and the orb left its spot just as Degraded went in.
+        using var host = FakeDesktopHost.Begin(_clock);
+        DesktopFrames frames = host.CreateFrames(RecordingPipeline.Create(), FrameStatistics.Create(), BootShow.Create());
+        var spot = SKRect.Create(100, 200, 300, 300);
+        var passing = SKRect.Create(362, 200, 300, 300);
+        frames.OrbSlot = spot;
+        frames.Start(encoders: null);
+        frames.Ready();
+        _clock.Advance(TimeSpan.FromSeconds(8));
+        frames.Render();
+        int before = host.Window.Presented.Count;
+
+        ServiceLookup.Get<IStatus>().Report(IStatus.WebEngineGraphics, PartState.Down, "gpu process 41 exited");
+        Render(frames, 3);
+        frames.OrbSlot = passing;
+        Render(frames, 60);
+        ServiceLookup.Get<IStatus>().Report(IStatus.WebEngineGraphics, PartState.Up, "gpu process 42 started");
+        frames.OrbSlot = spot;
+        int back = RenderUntil(frames, host, "orb state=normal");
+
+        host.Window.Presented.Skip(before).Take(63 + back).Should().AllSatisfy(shown => shown.OrbSlot.Should().Be(spot), "the orb stays in its spot through going in, held and coming out");
+        host.Window.Presented.Skip(before).Should().Contain(shown => shown.Degraded.Jerking, "Degraded went in meanwhile");
+        frames.OrbSlot = passing;
+        Render(frames, 1);
+        host.Window.Presented[^1].OrbSlot.Should().Be(passing, "once normal, the orb follows the page again");
+    }
+
+    [Fact]
     public void TheFrames_WriteTheOrbsDegradedLines_AtTheFramesWhereItGoesInAndHasComeBack()
     {
         using var host = FakeDesktopHost.Begin(_clock);
@@ -176,17 +215,34 @@ public sealed class OrbDegradedTests
         frames.Render();
         host.Console.Output.Should().BeEmpty("nothing is Down, so the orb is normal and nothing changed");
 
+        int beforeDown = host.Window.Presented.Count;
         ServiceLookup.Get<IStatus>().Report(IStatus.WebEngineGraphics, PartState.Down, "gpu process 41 exited");
-        int goingIn = RenderUntil(frames, host, "orb state=degraded");
+        RenderUntil(frames, host, "orb state=degraded");
+        int goingIn = host.Window.Presented.Count - beforeDown;
         host.Window.Presented[^1].Degraded.Jerking.Should().BeTrue("the line is written on the frame the orb starts going in");
         host.Window.Presented[^2].Degraded.Should().Be(OrbDegradedLook.Normal, "the frame before it was still normal");
 
+        int beforeUp = host.Window.Presented.Count;
         ServiceLookup.Get<IStatus>().Report(IStatus.WebEngineGraphics, PartState.Up, "gpu process 42 drawing the page for 1 s");
-        int back = RenderUntil(frames, host, "orb state=normal");
+        RenderUntil(frames, host, "orb state=normal");
+        int back = host.Window.Presented.Count - beforeUp;
         host.Window.Presented[^1].Degraded.Should().Be(OrbDegradedLook.Normal, "the line is written on the first frame back to normal");
         host.Window.Presented[^2].Degraded.Jerking.Should().BeTrue("the frame before it was the end of coming out");
-        (goingIn + back).Should().BeLessThan(120, "each change waits at most for the next shared keyframes");
+        goingIn.Should().Be(1, "it goes in on the first frame drawn after the part went Down");
+        back.Should().Be(OrbDegraded.EaseFrames, "it comes out over one step from the first frame drawn after the Up, and the next is normal");
     }
+
+    // The Degraded looks of a run of frames, from frame 0, Down in the frames given.
+    private static OrbDegradedLook[] Walk(int frames, Func<int, bool> down)
+    {
+        OrbDegraded degraded = OrbDegraded.Create();
+        return [.. Enumerable.Range(0, frames).Select(frame => degraded.Next(frame * Frame, down(frame)))];
+    }
+
+    // The largest shove any point of the orb takes in a frame of a jerk path.
+    private static double Size(OrbJerk jerk) => Grid().Max(point => jerk.Shove(point.X, point.Y).Length);
+
+    private static SKPoint[] Grid() => [.. Enumerable.Range(0, 3600).Select(at => new SKPoint(((at % 60) * 1f) - 30, ((at / 60) * 1f) - 30))];
 
     private static double Angle(SKPoint shove) => Math.Abs(Math.Atan2(shove.Y, shove.X) % Math.PI);
 
@@ -236,29 +292,6 @@ public sealed class OrbDegradedTests
         {
             _clock.Advance(TimeSpan.FromSeconds(Frame));
             frames.Render();
-        }
-    }
-
-    /// <summary>A walk of the stored idle ring, one 10-frame route per keyframe, frame by frame from its first keyframe.</summary>
-    private sealed class IdleWalk
-    {
-        private readonly OrbGraph _graph;
-        private readonly OrbDegraded _degraded = OrbDegraded.Create();
-        private readonly int _firstKey;
-
-        private IdleWalk(OrbGraph graph)
-        {
-            _graph = graph;
-            _firstKey = graph.Edges[graph.FindEdge(OrbClip.Idle)].From;
-        }
-
-        internal static IdleWalk Over(OrbGraph graph) => new(graph);
-
-        internal OrbDegradedLook Next(int frame, bool anyDown)
-        {
-            int edge = _graph.FindEdge(OrbClip.Idle, _firstKey + ((frame / 10) % 10));
-            var pose = new OrbPose(OrbLook.Idle, edge, 0, 0, (frame % 10) * Frame) { Key = frame / 10 };
-            return _degraded.Next(pose, frame * Frame, anyDown);
         }
     }
 }

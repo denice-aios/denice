@@ -440,12 +440,13 @@ public sealed class WindowsGpuContextTests
     [Fact]
     public void TheOrbsParticleSpriteIsAnOffscreenSurfaceOnTheContextsSkia()
     {
+        // The sprite's size is the orb's, checked once for every system (DesktopRunTests); here only where it is made.
         using TestLayer t = Fake();
         using WindowsGpuContext context = Open();
 
         using (OrbScene scene = OrbScene.Create(context.CreateSurface))
         {
-            _skia.Surfaces.Should().Equal(new SKSizeI(8, 8));
+            _skia.Surfaces.Should().ContainSingle("the orb's sprite surface is made on this context's Skia");
         }
 
         _angle.Calls.Should().Contain("MakeCurrent", "the surface is created on the current context");

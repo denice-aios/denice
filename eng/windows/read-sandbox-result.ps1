@@ -48,21 +48,78 @@ function Read-DeniceHardwareFixtureResult {
         throw 'Hardware fixture report is incomplete, skipped, or failed.'
     }
     if ($Filtered) {
-        if (@($results | Where-Object { $_.testName -notlike 'Denice.CrossPlatform.Tests.DesktopGpuTests.*' }).Count -ne 0) {
+        if (@($results | Where-Object { -not (Test-DeniceHardwareFixtureClass -Name $_.testName) }).Count -ne 0) {
             throw 'The filtered hardware results contain a different fixture class.'
         }
     } else {
         Assert-DeniceHardwareFixtureNames -Names @($results | ForEach-Object { $_.testName })
     }
-    $coverage = Join-Path $OutputDirectory 'hardware-coverage/coverage.cobertura.xml'
+    # The hardware coverage, when present: one report for each batch of the coverage pass (eng/gpu-coverage-batches.json).
+    $coverage = Join-Path $OutputDirectory 'hardware-coverage'
     if (Test-Path -LiteralPath $coverage) {
-        $item = Get-Item -LiteralPath $coverage -Force
-        if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Hardware coverage must be a regular file.' }
-        [xml]$cobertura = Get-Content -LiteralPath $coverage -Raw
-        $packages = @($cobertura.coverage.packages.package | Where-Object { $_.name -eq 'Denice.CrossPlatform.Windows' })
-        if (-not $Filtered -and ($packages.Count -ne 1 -or @($packages[0].SelectNodes('.//line')).Count -eq 0)) { throw 'Hardware coverage does not instrument Denice.CrossPlatform.Windows.' }
+        $folder = Get-Item -LiteralPath $coverage -Force
+        if (-not $folder.PSIsContainer -or ($folder.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Hardware coverage must be a regular directory.' }
+        $reports = @(Get-ChildItem -LiteralPath $coverage -Recurse -Force -Filter coverage.cobertura.xml)
+        if ($reports.Count -eq 0) { throw 'Hardware coverage holds no report.' }
+        foreach ($item in $reports) {
+            if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Hardware coverage must be regular files.' }
+            [xml]$cobertura = Get-Content -LiteralPath $item.FullName -Raw
+            $packages = @($cobertura.coverage.packages.package | Where-Object { $_.name -eq 'Denice.CrossPlatform.Windows' })
+            if (-not $Filtered -and ($packages.Count -ne 1 -or @($packages[0].SelectNodes('.//line')).Count -eq 0)) { throw 'Hardware coverage does not instrument Denice.CrossPlatform.Windows.' }
+        }
     }
     return $report
+}
+
+
+# The coverage pass's batches (eng/gpu-coverage-batches.json): every Windows hardware fixture in exactly one batch, and
+# nothing else; the orb cost measures are left out. Each batch is its fixtures' full names.
+function Get-DeniceCoverageBatches {
+    [CmdletBinding()]
+    param([Parameter(Mandatory = $true)][string]$Path)
+    $data = Get-Content -LiteralPath $Path -Raw | ConvertFrom-Json
+    $batches = @(foreach ($batch in $data.'win-x64') { , @($batch | ForEach-Object { $data.class + '.' + $_ }) })
+    $named = @($batches | ForEach-Object { $_ })
+    $fixtures = @(@($script:DeniceGpuFixtureCases + 'ImportedTexturePreservesColorAndOrientation') | ForEach-Object { $data.class + '.' + $_ })
+    if (@($batches | Where-Object { $_.Count -eq 0 }).Count -ne 0 -or @($named | Select-Object -Unique).Count -ne $named.Count) {
+        throw 'A coverage batch is empty, or a fixture is in more than one batch.'
+    }
+    if (@(Compare-Object -ReferenceObject $fixtures -DifferenceObject $named).Count -ne 0) {
+        throw 'The coverage batches must hold exactly the Windows hardware fixtures.'
+    }
+    return , $batches
+}
+
+# One VSTest filter for a coverage batch.
+function Get-DeniceCoverageBatchFilter {
+    [CmdletBinding()]
+    param([Parameter(Mandatory = $true)][string[]]$Batch)
+    return (@($Batch | ForEach-Object { 'FullyQualifiedName=' + $_ }) -join '|')
+}
+
+# Each batch ran exactly its fixtures (a theory's cases by its method), every one passed, and wrote one coverage report
+# (vstest's attachment copy under In\ is the same report), moved to hardware-coverage\batch-<n>\.
+function Read-DeniceCoverageBatchResults {
+    [CmdletBinding()]
+    param([Parameter(Mandatory = $true)][string]$OutputDirectory, [Parameter(Mandatory = $true)][object[]]$Batches)
+    for ($index = 0; $index -lt $Batches.Count; $index++) {
+        $number = $index + 1
+        $run = Join-Path $OutputDirectory "coverage-batches/$number"
+        [xml]$report = Get-Content -LiteralPath (Join-Path $run 'coverage.trx') -Raw
+        $results = @($report.TestRun.Results.UnitTestResult)
+        $counters = $report.TestRun.ResultSummary.Counters
+        if ($report.TestRun.ResultSummary.outcome -ne 'Completed' -or $results.Count -lt 1 -or
+            [int]$counters.executed -ne $results.Count -or [int]$counters.passed -ne $results.Count -or
+            @($results | Where-Object { $_.outcome -ne 'Passed' }).Count -ne 0) {
+            throw "Coverage batch $number is incomplete, skipped, or failed."
+        }
+        $ran = @($results | ForEach-Object { $_.testName.Split('(')[0].Trim() } | Select-Object -Unique)
+        if (@(Compare-Object -ReferenceObject @($Batches[$index]) -DifferenceObject $ran).Count -ne 0) { throw "Coverage batch $number did not run exactly its fixtures." }
+        $reports = @(Get-ChildItem -LiteralPath $run -Recurse -File -Filter coverage.cobertura.xml | Where-Object { $_.FullName -notmatch '[\\/]In[\\/]' })
+        if ($reports.Count -ne 1) { throw "Coverage batch $number expected one coverage report, found $($reports.Count)." }
+        $target = New-Item -ItemType Directory -Force -Path (Join-Path $OutputDirectory "hardware-coverage/batch-$number")
+        Move-Item -LiteralPath $reports[0].FullName -Destination (Join-Path $target.FullName 'coverage.cobertura.xml')
+    }
 }
 
 
@@ -134,12 +191,22 @@ function Assert-DeniceFixturePayload {
 }
 
 
-# One required-case definition serves discovery and completed-result validation.
+# One required-case definition serves discovery, completed-result validation and the coverage batches: the Windows hardware
+# fixtures (besides the texture import's two cases, checked by format) and the orb cost measures.
+$script:DeniceGpuFixtureCases = @('HardwareWindowSubmitsDistinctGpuFramesAndCloses', 'HardwareEncoderDecodesFramesWithCorrectOrientationAndTimes', 'HardwareEncoderKeepsUnevenFrameTimes', 'TheScreenStartsInNoneAndDiagnosticsOpensAndClosesTheEmptyDisplayInGoldenRight', 'TheCoreOpensDiagnosticsAndShowsTheOsAndCpuCardsWithTheRunner', 'ImportDevicePicturesOpenOnTheDrawDeviceAndTheSharedFenceReachesEveryFrame', 'SecondBrowserInstanceRunsInItsOwnRequestContext')
+$script:DeniceOrbCostCases = @('TheOrbsCostIsMeasuredPartByPart', 'ADegradedFrame_CostsLittleMoreThanAnIdleOne')
+# The classes whose Category=GpuHardware tests run on win-x64: the fixtures, and the orb's cost measured on the real clock.
+function Test-DeniceHardwareFixtureClass {
+    [CmdletBinding()]
+    param([Parameter(Mandatory = $true)][string]$Name)
+    return $Name -like 'Denice.CrossPlatform.Tests.DesktopGpuTests.*' -or $Name -like 'Denice.CrossPlatform.Tests.OrbCostTests.*'
+}
+
 function Assert-DeniceHardwareFixtureNames {
     [CmdletBinding()]
     param([Parameter(Mandatory = $true)][AllowEmptyCollection()][string[]]$Names)
-    if ($Names.Count -ne 9) { throw 'Expected exactly the nine Windows GPU cases.' }
-    foreach ($name in @('HardwareWindowSubmitsDistinctGpuFramesAndCloses', 'HardwareEncoderDecodesFramesWithCorrectOrientationAndTimes', 'HardwareEncoderKeepsUnevenFrameTimes', 'TheScreenStartsInNoneAndDiagnosticsOpensAndClosesTheEmptyDisplayInGoldenRight', 'TheCoreOpensDiagnosticsAndShowsTheOsAndCpuCardsWithTheRunner', 'ImportDevicePicturesOpenOnTheDrawDeviceAndTheSharedFenceReachesEveryFrame', 'SecondBrowserInstanceRunsInItsOwnRequestContext')) {
+    if ($Names.Count -ne 11) { throw 'Expected exactly the nine Windows GPU cases and the two orb cost measures.' }
+    foreach ($name in @($script:DeniceGpuFixtureCases + $script:DeniceOrbCostCases)) {
         if (@($Names | Where-Object { $_ -match ('(^|\.)' + $name + '$') }).Count -ne 1) {
             throw "Required hardware fixture is absent or duplicated: $name"
         }
@@ -160,6 +227,6 @@ function Assert-DeniceHardwareFixtureDiscovery {
     if (@($lines | Where-Object { $_ -match '(?i)(Test Run Aborted|TestPlatformException|fatal error|No test matches|^\s*Error\b|exited with error)' }).Count -ne 0) {
         throw 'Published fixture discovery reported an error, regardless of its process exit code.'
     }
-    $names = @($lines | Where-Object { $_ -match '^\s+Denice\.CrossPlatform\.Tests\.DesktopGpuTests\.' } | ForEach-Object { $_.Trim() })
+    $names = @($lines | Where-Object { $_ -match '^\s+' -and (Test-DeniceHardwareFixtureClass -Name $_.Trim()) } | ForEach-Object { $_.Trim() })
     Assert-DeniceHardwareFixtureNames -Names $names
 }
