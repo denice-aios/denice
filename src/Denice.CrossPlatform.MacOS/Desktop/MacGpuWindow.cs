@@ -97,7 +97,7 @@ internal sealed class MacGpuWindow : IDesktopWindow
     private MetalSignalState Signal => _signal ?? throw NotOpen();
 
     /// <inheritdoc />
-    public void Open(int width, int height, CallbackFailures graphics, TimeSpan browserGpuCopyTimeout)
+    public void Open(int width, int height, CallbackFailures graphics)
     {
         if (_gpu is not null)
         {

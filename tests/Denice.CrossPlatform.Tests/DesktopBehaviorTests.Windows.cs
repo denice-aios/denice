@@ -109,8 +109,10 @@ public sealed class DesktopBehaviorTests
             var session = FixedApplicationSession.Create(new Uri("http://127.0.0.1/"));
             IPlatformDesktop desktop = ServiceLookup.Get<IPlatformDesktop>();
 
+            // The run's clock, from the lookup: one whose short waits end at once.
             TimeProvider clock = InstantWaitClock.Create();
-            Exception? failure = Record.Exception(() => desktop.RunAndShutDown(run => run.Run(session, QuietStartup.Create(clock), existing, 1, new RunControl(), clock, Path.Combine(directory, "cache"), 0, TimeSpan.FromSeconds(10), webEngineGpuOwnProcess: ShippedSettings.WebEngineGpuOwnProcess, recordingSize: null)));
+            _ = t.Use(clock).Settings(s => s.Run(existing, 1));
+            Exception? failure = Record.Exception(() => desktop.RunAndShutDown(run => run.Run(session, QuietStartup.Create(clock))));
 
             Assert.NotNull(failure);
             Assert.Equal("existing recording", ServiceLookup.Get<IFileReader>().ReadAllText(existing));

@@ -11,14 +11,15 @@ internal interface IChromiumRuntime
     /// <summary>Loads the native CEF runtime; no Chromium stream exists yet.</summary>
     void Load();
 
-    /// <summary>Initializes CEF in this process with the shared and the OS's settings and switches.</summary>
-    /// <param name="cachePath">The selected browser profile directory.</param>
-    /// <param name="debugPort">The optional localhost debugging port, or zero.</param>
+    /// <summary>
+    /// Initializes CEF in this process with the shared and the OS's settings and switches: the selected browser profile's
+    /// folder and the optional localhost debugging port (settings browser.profile and browser.debugPort, read here).
+    /// </summary>
     /// <param name="graphicsAnnounce">
     /// <see langword="null"/> to run Chromium's graphics inside this process; otherwise they run as their own process, and
     /// each graphics process Chromium starts is given this value as its <see cref="GraphicsAnnouncements.Switch"/>.
     /// </param>
-    void Initialize(string cachePath, int debugPort, string? graphicsAnnounce);
+    void Initialize(string? graphicsAnnounce);
 
     /// <summary>
     /// Creates the windowless browser, whose callbacks report into <paramref name="state"/> and hand frames and audio to the

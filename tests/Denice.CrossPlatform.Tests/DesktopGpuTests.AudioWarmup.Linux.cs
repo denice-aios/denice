@@ -12,6 +12,7 @@ using Denice.CrossPlatform.Linux.Recording;
 using Denice.Desktop;
 using Denice.Desktop.Audio;
 using Denice.Desktop.Recording;
+using Denice.Desktop.Settings;
 using Denice.Engine;
 using Denice.TestHelpers;
 using Xunit;
@@ -121,7 +122,8 @@ public sealed partial class DesktopGpuTests
         try
         {
             IApplicationSession session = FixedApplicationSession.Create(new Uri("data:text/html," + Uri.EscapeDataString(page)));
-            int exit = desktop.RunAndShutDown(run => run.Run(session, startup, recording, AudioWarmupRunSeconds, control, clock, Path.Combine(output, "browser-cache"), RecordingDebugPort, TimeSpan.FromSeconds(10), webEngineGpuOwnProcess: ShippedSettings.WebEngineGpuOwnProcess, recordingSize: null));
+            _ = layer.Settings(s => s.Override(BrowserSettings.DebugPort, RecordingDebugPort).Run(recording, AudioWarmupRunSeconds));
+            int exit = desktop.RunAndShutDown(run => run.Run(session, startup));
             Assert.Equal(0, exit);
             Assert.True(drive.IsCompleted, "The diagnostic driver did not finish before the recording stopped.");
             drive.GetAwaiter().GetResult();

@@ -32,7 +32,6 @@ internal sealed class LinuxDesktopWindow : IDesktopWindow
     private LinuxOwnedTexture? _presentation;
     private LinuxOwnedTexture? _recording;
     private SKSizeI _recordingSize;
-    private TimeSpan _browserGpuCopyTimeout;
     private bool _drawing;
     private long _completed;
 
@@ -77,7 +76,7 @@ internal sealed class LinuxDesktopWindow : IDesktopWindow
     public void Dispose() => Close();
 
     /// <inheritdoc />
-    public void Open(int width, int height, CallbackFailures graphics, TimeSpan browserGpuCopyTimeout)
+    public void Open(int width, int height, CallbackFailures graphics)
     {
         ArgumentNullException.ThrowIfNull(graphics);
         if (_graphics is not null)
@@ -99,7 +98,6 @@ internal sealed class LinuxDesktopWindow : IDesktopWindow
         }
 
         _graphics = context;
-        _browserGpuCopyTimeout = browserGpuCopyTimeout;
         Volatile.Write(ref _completed, 0);
         ReleaseFailed = false;
     }
@@ -175,7 +173,7 @@ internal sealed class LinuxDesktopWindow : IDesktopWindow
     public void ImportBrowserFrame(BrowserLayer layer, int picture, scoped in BrowserGpuBuffer buffer, int format, int width, int height)
     {
         GpuTexture target = Picture(layer == BrowserLayer.Popup ? _popup : _page, picture, width, height);
-        Import.Copy(in buffer, format, target, _browserGpuCopyTimeout);
+        Import.Copy(in buffer, format, target);
     }
 
     /// <inheritdoc />

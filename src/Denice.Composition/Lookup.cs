@@ -165,6 +165,47 @@ internal sealed class Lookup : Resolver
     }
 
     /// <summary>
+    /// Makes a layer beside a test layer that fails what it does not fake: on the same layer below, falling through to it.
+    /// It is never current by itself; work that must see what production answers, not the test layer's failures, runs on
+    /// it with <see cref="Within{T}"/> (the settings services on a test layer that fails by name). End it with
+    /// <see cref="End"/> when its test layer ends.
+    /// </summary>
+    /// <param name="layer">The test layer.</param>
+    /// <returns>The layer beside it.</returns>
+    /// <exception cref="InvalidOperationException">The test layer has no layer below it.</exception>
+    internal Layer Beside(Layer layer)
+    {
+        ArgumentNullException.ThrowIfNull(layer);
+        return NewTestLayer(
+            layer.Below ?? throw new InvalidOperationException("A layer beside production cannot be made: there is nothing below it."),
+            fallsThrough: true);
+    }
+
+    /// <summary>
+    /// Runs work with a given layer current for this flow of work, then makes the layer that was current before current
+    /// again, also when the work throws.
+    /// </summary>
+    /// <typeparam name="T">What the work returns.</typeparam>
+    /// <param name="layer">The layer current while the work runs, from <see cref="Beside"/>.</param>
+    /// <param name="work">The work.</param>
+    /// <returns>What the work returned.</returns>
+    internal T Within<T>(Layer layer, Func<T> work)
+    {
+        ArgumentNullException.ThrowIfNull(layer);
+        ArgumentNullException.ThrowIfNull(work);
+        Layer? was = test.Value;
+        test.Value = layer;
+        try
+        {
+            return work();
+        }
+        finally
+        {
+            test.Value = was;
+        }
+    }
+
+    /// <summary>
     /// Ends a test's layer: the flow of work returns to the layer below it, and everything the test layer built and kept
     /// is disposed.
     /// </summary>

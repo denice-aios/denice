@@ -1,7 +1,9 @@
 // Copyright (c) Denice.ai. All rights reserved.
 
 using System.Globalization;
+using Denice.Abstractions.Contracts;
 using Denice.Composition;
+using Denice.Desktop.Settings;
 using SkiaSharp;
 
 namespace Denice.Desktop.Browser;
@@ -78,7 +80,7 @@ internal sealed class CefPlatformBrowser : IPlatformBrowser
     public SKRect? OrbSlot => _state.OrbSlot;
 
     /// <inheritdoc />
-    public void Start(Uri url, int width, int height, string cachePath, int debugPort, bool gpuOwnProcess)
+    public void Start(Uri url, int width, int height)
     {
         ArgumentNullException.ThrowIfNull(url);
         if (_initialized)
@@ -95,7 +97,7 @@ internal sealed class CefPlatformBrowser : IPlatformBrowser
 
         // After CefRuntime.Load and before Initialize: the redirection must be in place before CEF creates any audio stream.
         _audio.Install();
-        runtime.Initialize(cachePath, debugPort, gpuOwnProcess ? ServiceLookup.Get<GraphicsAnnouncements>().Open() : null);
+        runtime.Initialize(ServiceLookup.Get<ISettings>().Read(WebEngineSettings.GpuProcess) == GpuProcess.OwnProcess ? ServiceLookup.Get<GraphicsAnnouncements>().Open() : null);
         _initialized = true;
         try
         {
