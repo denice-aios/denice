@@ -59,14 +59,14 @@ public sealed class OrbCostTests(ITestOutputHelper output)
     public void ADegradedFrame_CostsLittleMoreThanAnIdleOne()
     {
         // Degraded must hold 60 frames a second: its frame is built in no more than a quarter more time than idle's, which a
-        // Release build on the Mac takes well inside 16.7 ms (the runners measure with coverage on, so the limit is relative).
+        // Release build on the Mac takes well inside 16.7 ms (relative, as runners differ); enforced in the pass without coverage.
         using TestLayer layer = TestLookup.Begin(Unfaked.Production);
         Measured idle = Measure(Parts[1], reduced: false);
         Measured degraded = Measure(Parts[2], reduced: false);
         output.WriteLine($"Idle {idle.Built:0.00} ms a frame built; Degraded {degraded.Built:0.00} ms.");
         output.WriteLine($"Idle by stage: {idle.Stages}.");
         output.WriteLine($"Degraded by stage: {degraded.Stages}.");
-        degraded.Built.Should().BeLessThan(idle.Built * 1.25, "cutting the lines at the slices costs little");
+        CoverageRun.RealTimeLimit(() => degraded.Built.Should().BeLessThan(idle.Built * 1.25, "cutting the lines at the slices costs little"), output.WriteLine, "Degraded's cost");
         degraded.Vertices.Should().BeLessThan(idle.Vertices * 6 / 5, "a jerk leaves out what does not show, as idle does");
     }
 

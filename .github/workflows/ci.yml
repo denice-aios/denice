@@ -396,22 +396,22 @@ jobs:
           DENICE_COVERAGE_TARGET: ${{ matrix.rid }}
           DENICE_EXPECT_ARCH: ${{ matrix.arch }}
           SOLUTION: ${{ steps.tests.outputs.solution }}
-          # The tests that measure real time (the desktop scenarios' frame pacing and sound-and-picture sync, the orb's cost)
-          # run in a second pass without coverage collection, which slows the code many times over (Tim, 2026-12-10). Every
-          # other test runs in the first pass with coverage, which the per-target gate reads.
+          # Every test runs in the first pass, with coverage, which the per-target gate reads. The tests that measure real time
+          # (the desktop scenarios' sound-and-picture sync, the orb's cost) run again in a second pass without coverage
+          # collection, which slows the code many times over: their real-time limits are enforced there only, and the
+          # coverage pass checks everything else (CoverageRun in the tests; Tim, 2026-12-10).
           REAL_TIME_TESTS: >-
             Denice.CrossPlatform.Tests.DesktopExecutionTests.NativeDesktopCompletesWithRenderedContent
             Denice.CrossPlatform.Tests.OrbCostTests.
         # At a user-launched app's priority, not the runner's QoS clamp (eng/macos/run-unclamped.sh, issue #195).
         run: |
           set -euo pipefail
-          covered="" real=""
+          real=""
           for name in $REAL_TIME_TESTS; do
-            covered+="${covered:+&}FullyQualifiedName!~$name"
             real+="${real:+|}FullyQualifiedName~$name"
           done
           scope="${TEST_FILTER:+($TEST_FILTER)&}"
-          eng/macos/run-unclamped.sh dotnet test "$SOLUTION" -c Release $AG --filter "$scope$covered" -l "console;verbosity=detailed" --logger "trx;LogFileName=macos-${{ matrix.rid }}.trx"
+          eng/macos/run-unclamped.sh dotnet test "$SOLUTION" -c Release $AG ${TEST_FILTER:+--filter "$TEST_FILTER"} -l "console;verbosity=detailed" --logger "trx;LogFileName=macos-${{ matrix.rid }}.trx"
           # An empty RunSettingsFilePath drops the shared .runsettings (Directory.Build.props), whose collector is coverage.
           eng/macos/run-unclamped.sh dotnet test "$SOLUTION" -c Release $AG --no-build -p:RunSettingsFilePath= --filter "$scope($real)" -l "console;verbosity=detailed" --logger "trx;LogFileName=macos-${{ matrix.rid }}.real-time.trx"
       - name: Require results for the selected tests
